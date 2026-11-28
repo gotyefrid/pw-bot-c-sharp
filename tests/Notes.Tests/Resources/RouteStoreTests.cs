@@ -118,7 +118,7 @@ public class RouteStoreTests : IDisposable
         var second = new RouteSettings { Points = Points(10, 20) };
 
         Assert.Equal(RouteSync.Imported, store.Sync(first, "Маршрут А"));
-        Assert.Equal(RouteSync.Imported, store.Sync(second, "Маршрут Б"));
+        Assert.Equal(RouteSync.Imported, store.Sync(second, "Маршрут Перс"));
 
         Assert.Equal(["Маршрут А"], store.All().Select(r => r.Name));
         Assert.Equal(first.RouteId, second.RouteId);
