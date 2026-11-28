@@ -139,7 +139,7 @@ public class SceneTreesTests
         Assert.SkipUnless(System.IO.Directory.Exists(Directory), $"Не задана {Variable} — папка element клиента Comeback 1.3.6");
 
         var format = new ProfileCatalog().Load("comeback136").Data.GameFiles.Pck;
-        // Двор у домов, где 09.11 проверяли обход (окно перса): рядом несколько деревьев
+        // Двор у домов, где 09.11 проверяли обход: рядом несколько деревьев
         var trees = SceneTrees.LoadFromGameDirectory(Directory, "world", 870, 3125, 970, 3225, format, out var problem);
 
         Assert.Null(problem);

@@ -73,11 +73,11 @@ public class LaunchFileTests : IDisposable
     [Fact]
     public void Cp1251BatKeepsCyrillicRole()
     {
-        var path = PutBat("main_pers.bat", "start ElementClient.exe startbypatcher user:u pwd:p role:Мелок", Encoding.GetEncoding(1251));
+        var path = PutBat("main_pers.bat", "start ElementClient.exe startbypatcher user:u pwd:p role:Перс", Encoding.GetEncoding(1251));
 
         var launch = LaunchFile.Read(path);
 
-        Assert.Equal("Мелок", launch.Role);
+        Assert.Equal("Перс", launch.Role);
         Assert.Equal("ElementClient.exe", Path.GetFileName(launch.ExePath));
     }
 

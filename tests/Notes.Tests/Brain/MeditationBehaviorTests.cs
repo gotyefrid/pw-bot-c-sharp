@@ -243,7 +243,7 @@ public class MeditationBehaviorTests
         Assert.Equal(flights, _actions.FlyPoints.Count);
     }
 
-    // 19.11: MP 12/1884, а бот бил моба за мобом и ни разу не сел
+    // Было 19.11: MP 12/1884, а бот бил моба за мобом и ни разу не сел
     [Fact]
     public void AfterKillSitsBeforeNextMob()
     {

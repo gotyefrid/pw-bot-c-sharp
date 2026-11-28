@@ -117,12 +117,12 @@ public class RouteStoreTests : IDisposable
         var first = new RouteSettings { Points = Points(10, 20) };
         var second = new RouteSettings { Points = Points(10, 20) };
 
-        Assert.Equal(RouteSync.Imported, store.Sync(first, "Маршрут А"));
+        Assert.Equal(RouteSync.Imported, store.Sync(first, "Маршрут Перс"));
         Assert.Equal(RouteSync.Imported, store.Sync(second, "Маршрут Перс"));
 
-        Assert.Equal(["Маршрут А"], store.All().Select(r => r.Name));
+        Assert.Equal(["Маршрут Перс"], store.All().Select(r => r.Name));
         Assert.Equal(first.RouteId, second.RouteId);
-        Assert.Equal(RouteSync.Unchanged, store.Sync(first, "Маршрут А"));
+        Assert.Equal(RouteSync.Unchanged, store.Sync(first, "Маршрут Перс"));
     }
 
     [Fact]
@@ -130,7 +130,7 @@ public class RouteStoreTests : IDisposable
     {
         var route = new RouteSettings();
 
-        Assert.Equal(RouteSync.Unchanged, Store().Sync(route, "Маршрут А"));
+        Assert.Equal(RouteSync.Unchanged, Store().Sync(route, "Маршрут Перс"));
         Assert.Equal("", route.RouteId);
         Assert.False(System.IO.File.Exists(File));
     }
@@ -144,7 +144,7 @@ public class RouteStoreTests : IDisposable
 
         Store().SavePoints(saved.Id, Points(10, 20, 30));
 
-        Assert.Equal(RouteSync.Loaded, store.Sync(mine, "Маршрут А"));
+        Assert.Equal(RouteSync.Loaded, store.Sync(mine, "Маршрут Перс"));
         Assert.Equal([10f, 20f, 30f], mine.Points.Select(p => p.X));
     }
 
@@ -158,7 +158,7 @@ public class RouteStoreTests : IDisposable
 
         Assert.True(Store().Remove(saved.Id));
 
-        Assert.Equal(RouteSync.Deleted, store.Sync(mine, "Маршрут А"));
+        Assert.Equal(RouteSync.Deleted, store.Sync(mine, "Маршрут Перс"));
         Assert.Equal("", mine.RouteId);
         Assert.Empty(mine.Points);
         Assert.Empty(store.All());
@@ -171,10 +171,10 @@ public class RouteStoreTests : IDisposable
         // Папку %AppData% почистили — маршрут не удаляли: возвращается в файл с тем же номером
         var mine = new RouteSettings { RouteId = "abc", Points = Points(10, 20) };
 
-        Assert.Equal(RouteSync.Imported, Store().Sync(mine, "Маршрут А"));
+        Assert.Equal(RouteSync.Imported, Store().Sync(mine, "Маршрут Перс"));
 
         var back = Store().Find("abc")!;
-        Assert.Equal("Маршрут А", back.Name);
+        Assert.Equal("Маршрут Перс", back.Name);
         Assert.Equal(2, back.Points.Count);
     }
 

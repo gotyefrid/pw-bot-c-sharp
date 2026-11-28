@@ -8,7 +8,7 @@ namespace Notes.Tests.World;
 
 public class SkillRangeReaderTests
 {
-    // Как у перса (1.3.6, 09.11): объект скилла → ElementSkill (+4) → описание (+4); функция дальности — в таблице +0x1C
+    // Как у перса на 1.3.6 (09.11): объект скилла → ElementSkill (+4) → описание (+4); функция дальности — в таблице +0x1C
     private const uint Skill = 0x1000, Element = 0x2000, Stub = 0x3000, Table = 0x4000, Function = 0x5000, A = 0x6000, B = 0x6008;
 
     private static readonly SkillRangeOffsets Offsets = new()
