@@ -33,8 +33,22 @@ public sealed class DeathNotifier(IStatsSink? inner, Func<ChatNotifySettings> se
     public static bool Revives(BotSettings s)
         => s.Target.ReviveAndReturn && s.Mode is BotMode.FarmMobs or BotMode.GatherResources;
 
-    /// <summary>«<code>Ник</code> — погиб (убил: Злой бык), встану в городе и вернусь» (или «бот остановлен»).</summary>
+    /// <summary>
+    /// «<code>Ник</code> — погиб (убил: Злой бык), встану в городе и вернусь» (или «бот остановлен»). Убил игрок — новой строкой
+    /// шёпот ему от нашего персонажа, копируется нажатием: «/w Ник Убийца » — вставить, дописать и отправить.
+    /// </summary>
     public static string Format(string host, bool revives, string? killer = null)
         => $"{TelegramCommands.Code(host)} — погиб{(killer is null ? "" : $" (убил: {TelegramCommands.Escape(killer)})")}, " +
-           (revives ? "встану в городе и вернусь" : "бот остановлен");
+           (revives ? "встану в городе и вернусь" : "бот остановлен") +
+           (PlayerNick(killer) is { } nick ? "\n" +TelegramCommands.Code($"/w {host} {nick} ") : "");
+
+    // «игрок Злодей (убийца, ур. 104)» → «Злодей»; моб — null (ники в игре без пробелов)
+    private static string? PlayerNick(string? killer)
+    {
+        const string prefix = "игрок ";
+        if (killer is null || !killer.StartsWith(prefix, StringComparison.Ordinal))
+            return null;
+        var nick = killer.Substring(prefix.Length).Split(' ')[0];
+        return nick.Length > 0 ? nick : null;
+    }
 }

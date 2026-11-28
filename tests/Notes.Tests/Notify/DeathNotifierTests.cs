@@ -39,9 +39,19 @@ public class DeathNotifierTests
     [Fact]
     public void NamesKiller()
     {
-        new DeathNotifier(null, () => _settings, () => "Ник", () => _revives, _sent.Add, _ => "игрок <Itori>").Add(Event(StatKind.Death));
+        new DeathNotifier(null, () => _settings, () => "Ник", () => _revives, _sent.Add, _ => "Злой бык").Add(Event(StatKind.Death));
 
-        Assert.Equal(["<code>Ник</code> — погиб (убил: игрок &lt;Itori&gt;), встану в городе и вернусь"], _sent);
+        Assert.Equal(["<code>Ник</code> — погиб (убил: Злой бык), встану в городе и вернусь"], _sent);
+    }
+
+    [Fact]
+    public void KillerPlayerGetsWhisperLine()
+    {
+        new DeathNotifier(null, () => _settings, () => "Перс", () => _revives, _sent.Add, _ => "игрок Злодей (убийца, ур. 104)")
+            .Add(Event(StatKind.Death));
+
+        Assert.Equal(["<code>Перс</code> — погиб (убил: игрок Злодей (убийца, ур. 104)), встану в городе и вернусь\n"
+            + "<code>/w Перс Злодей </code>"], _sent);
     }
 
     [Fact]
