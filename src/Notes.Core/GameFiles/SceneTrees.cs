@@ -171,7 +171,7 @@ public static class SceneTrees
     /// прочиталось — в <paramref name="problem"/>.
     /// </summary>
     public static SceneObstacles LoadFromGameDirectory(string gameDirectory, string map, float minX, float minY, float maxX, float maxY,
-        PckFormat format, out string? problem)
+        PckFormat format, out string? problem, bool wholeTree = false)
     {
         var scenePath = Path.Combine(gameDirectory, "maps", map, map + ".ecwld");
         var archive = Path.Combine(gameDirectory, Archive);
@@ -202,7 +202,7 @@ public static class SceneTrees
             for (var i = 0; i < kinds.Length; i++)
             {
                 if (files[i] is { } shape && paths[i].Length > 0)
-                    shapes[kinds[i]] = ReadShape(shape).Where(b => b.MinHeight < TrunkHeight).ToList();
+                    shapes[kinds[i]] = ReadShape(shape).Where(b => wholeTree || b.MinHeight < TrunkHeight).ToList();
                 else
                     missing++;
             }

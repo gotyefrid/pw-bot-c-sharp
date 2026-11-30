@@ -1,0 +1,101 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using Notes.Core.GameFiles;
+
+namespace Notes.Core.Navigation;
+
+/// <summary>Воздух над картой по файлам клиента: рельеф (<see cref="TerrainHeights"/>) и тела моделей сцены и деревьев целиком.</summary>
+public sealed class AirSpace : IAirSpace
+{
+    private const float BucketSize = 16f;
+    private readonly Func<float, float, float?> _ground;
+    private readonly Dictionary<(int, int), List<ConvexBrush>> _buckets = [];
+
+    public AirSpace(Func<float, float, float?> ground, IEnumerable<ConvexBrush> brushes)
+    {
+        _ground = ground;
+        Brushes = brushes.ToList();
+        foreach (var brush in Brushes)
+            for (var bx = Bucket(brush.MinX); bx <= Bucket(brush.MaxX); bx++)
+                for (var by = Bucket(brush.MinY); by <= Bucket(brush.MaxY); by++)
+                {
+                    if (!_buckets.TryGetValue((bx, by), out var list))
+                        _buckets[(bx, by)] = list = [];
+                    list.Add(brush);
+                }
+    }
+
+    public IReadOnlyList<ConvexBrush> Brushes { get; }
+
+    public float? Ground(float x, float y) => _ground(x, y);
+
+    public bool Blocked(float x, float h, float y, float radius)
+    {
+        // Шар может задеть тело из соседней корзины — смотрим корзины, которые задевает квадрат вокруг шара
+        for (var bx = Bucket(x - radius); bx <= Bucket(x + radius); bx++)
+            for (var by = Bucket(y - radius); by <= Bucket(y + radius); by++)
+                if (_buckets.TryGetValue((bx, by), out var list))
+                    foreach (var brush in list)
+                        if (brush.Contains(x, h, y, radius))
+                            return true;
+        return false;
+    }
+
+    private static int Bucket(float v) => (int)Math.Floor(v / BucketSize);
+}
+
+/// <summary>
+/// Воздух карты для полётного пути: рельеф и тела (модели сцены, деревья целиком) по квадратам 1024 м, прочитанные квадраты
+/// держатся в памяти. Чтение квадрата — секунды (большой архив моделей), поэтому <see cref="Space"/> читает их в этом потоке:
+/// звать не из мозга бота, а из фона или проверки.
+/// </summary>
+public sealed class AirMap
+{
+    private readonly string _gameDirectory;
+    private readonly string _map;
+    private readonly PckFormat _format;
+    private readonly Action<string>? _report;
+    private readonly ConcurrentDictionary<int, IReadOnlyList<ConvexBrush>> _tiles = new();
+
+    private AirMap(string gameDirectory, string map, PckFormat format, TerrainHeights terrain, Action<string>? report)
+    {
+        _gameDirectory = gameDirectory;
+        _map = map;
+        _format = format;
+        Terrain = terrain;
+        _report = report;
+    }
+
+    public TerrainHeights Terrain { get; }
+
+    public static AirMap? Open(string gameDirectory, string map, PckFormat format, out string? problem, Action<string>? report = null)
+        => TerrainHeights.Load(gameDirectory, map, out problem) is { } terrain ? new AirMap(gameDirectory, map, format, terrain, report) : null;
+
+    /// <summary>Воздух в прямоугольнике (с телами только из него).</summary>
+    public AirSpace Space(float minX, float minY, float maxX, float maxY)
+    {
+        var tiles = Terrain.TilesIn(minX, minY, maxX, maxY).ToList();
+        foreach (var tile in tiles)
+            Terrain.Tile(tile);
+        var brushes = tiles.SelectMany(Brushes)
+            .Where(b => b.MaxX > minX && b.MinX < maxX && b.MaxY > minY && b.MinY < maxY)
+            .ToList();
+        return new AirSpace(Terrain.GroundAt, brushes);
+    }
+
+    private IReadOnlyList<ConvexBrush> Brushes(int tile)
+        => _tiles.GetOrAdd(tile, t =>
+        {
+            var rows = Terrain.TileRows;
+            var columns = Terrain.TileColumns;
+            var models = SceneObstacles.LoadFromGameDirectory(_gameDirectory, _map, [t], _format, out var modelsProblem);
+            var (minX, minY, maxX, maxY) = ObstacleMap.TileBounds(t, rows, columns);
+            var trees = SceneTrees.LoadFromGameDirectory(_gameDirectory, _map, minX, minY, maxX, maxY, _format, out var treesProblem, wholeTree: true);
+            _report?.Invoke($"Воздух: квадрат {t} — тел моделей {models.Brushes.Count}, деревьев {trees.TreeCount}"
+                            + (modelsProblem is null ? "" : $"; модели: {modelsProblem}")
+                            + (treesProblem is null ? "" : $"; деревья: {treesProblem}"));
+            return models.Brushes.Concat(trees.Brushes).ToList();
+        });
+}

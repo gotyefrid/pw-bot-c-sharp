@@ -43,6 +43,23 @@ public sealed class ConvexBrush
     public readonly record struct Plane(float NX, float NH, float NY, float D);
 
     /// <summary>
+    /// Точка внутри тела, раздутого на <paramref name="grow"/> м во все стороны (каждая плоскость отодвинута наружу) — для
+    /// летящего перса: он не точка, а шар.
+    /// </summary>
+    public bool Contains(float x, float h, float y, float grow = 0)
+    {
+        if (x < MinX - grow || x > MaxX + grow || y < MinY - grow || y > MaxY + grow || h < MinHeight - grow || h > MaxHeight + grow)
+            return false;
+        foreach (var p in _planes)
+        {
+            var length = (float)Math.Sqrt(p.NX * p.NX + p.NH * p.NH + p.NY * p.NY);
+            if (p.NX * x + p.NH * h + p.NY * y > p.D + grow * length)
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>
     /// Где тело на вертикали над точкой (x, y): нижняя и верхняя высота; null — вертикаль тело не задевает. Считается точно по
     /// плоскостям: каждая ограничивает высоту сверху или снизу.
     /// </summary>
