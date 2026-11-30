@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using Notes.Core.Clients;
 using Notes.Core.GameFiles;
 using Notes.Core.Memory;
 using Notes.Core.Navigation;
@@ -65,7 +66,10 @@ internal static class AirCommand
 
         var file = words.FirstOrDefault(w => w.EndsWith(".html", StringComparison.OrdinalIgnoreCase)) ?? "air.html";
         var here = words.FirstOrDefault() == "here";
-        var numbers = words.Where(w => w != "here" && !w.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
+        // Число — PID запущенного клиента (выбор окна) — не координата
+        var clients = NativeWindows.FindClientProcesses();
+        var numbers = words.Where(w => w != "here" && !w.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
+                                        && !(int.TryParse(w, out var pid) && clients.Contains(pid)))
             .Select(Number).ToList();
         if (numbers.Any(n => n is null) || numbers.Count != (here ? 3 : 6))
         {
