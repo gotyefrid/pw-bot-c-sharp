@@ -71,7 +71,7 @@ public class TerrainHeightsTests
     public void RejectsUnknownVersion()
     {
         var data = Tile(0, 0, new float[9]);
-        data[4] = 5;
+        data[4] = 5; // 4 и 6 — знаем, 5 — нет
         Assert.Throws<InvalidDataException>(() => TerrainHeights.ReadBlocks(data, Grid));
     }
 }

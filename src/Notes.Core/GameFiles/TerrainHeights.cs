@@ -14,8 +14,9 @@ namespace Notes.Core.GameFiles;
 /// (32), +0x1C строк блоков, +0x20 столбцов блоков, +0x44 шаг сетки (float, 2 м). Центр карты — точка (0, 0) мира.
 /// </para>
 /// <para>
-/// .t2bk («BKBT», int версия 6): int число блоков, int (неизвестно), смещения блоков (int). Блок: int флаги, short строка и short
-/// столбец блока во всей карте (строки с севера, столбцы с запада), float, int, 5 int — размеры сжатых (zlib) потоков, затем потоки.
+/// .t2bk («BKBT», int версия 6 или 4): int число блоков, int (неизвестно), смещения блоков (int). Блок: int флаги, short строка и
+/// short столбец блока во всей карте (строки с севера, столбцы с запада), float, int, 5 int (в версии 4 — 4) — размеры сжатых
+/// (zlib) потоков, затем потоки.
 /// Поток 0 — высоты: (клеток+1)² float, строка 0 — северный край блока, столбец 0 — западный. Проверено 30.11 на Comeback 1.4.6:
 /// высота земли совпала с высотой четырёх записанных наземных точек (до 0,3 м).
 /// </para>
@@ -153,8 +154,10 @@ public sealed class TerrainHeights
         if (data.Length < 16 || BitConverter.ToInt32(data, 0) != BlockMagic)
             throw new InvalidDataException("Не файл блоков рельефа .t2bk (нет «BKBT» в начале)");
         var version = BitConverter.ToInt32(data, 4);
-        if (version != 6)
-            throw new InvalidDataException($"Версия блоков рельефа {version} — разобрана только 6");
+        // Версия 6 (Comeback 1.4.6) — 5 сжатых потоков в заголовке блока, 4 (Comeback 1.3.6, PW Classic) — 4; высоты — первый в обеих
+        if (version is not (4 or 6))
+            throw new InvalidDataException($"Версия блоков рельефа {version} — разобраны только 4 и 6");
+        var header = version == 6 ? BlockHeader : BlockHeader - 4;
         var count = BitConverter.ToInt32(data, 8);
         if (count < 0 || 16 + count * 4 > data.Length)
             throw new InvalidDataException($"Непонятное число блоков рельефа: {count}");
@@ -164,16 +167,16 @@ public sealed class TerrainHeights
         for (var b = 0; b < count; b++)
         {
             var at = BitConverter.ToInt32(data, 16 + b * 4);
-            if (at < 0 || at + BlockHeader > data.Length)
+            if (at < 0 || at + header > data.Length)
                 throw new InvalidDataException($"Блок рельефа {b} за концом файла");
             var row = BitConverter.ToInt16(data, at + 4);
             var column = BitConverter.ToInt16(data, at + 6);
             var packed = BitConverter.ToInt32(data, at + 16);
-            if (packed <= 2 || at + BlockHeader + packed > data.Length)
+            if (packed <= 2 || at + header + packed > data.Length)
                 throw new InvalidDataException($"Блок рельефа {b}: непонятный размер высот {packed}");
 
             // zlib: 2 байта заголовка, дальше deflate
-            using var input = new MemoryStream(data, at + BlockHeader + 2, packed - 2);
+            using var input = new MemoryStream(data, at + header + 2, packed - 2);
             using var inflate = new DeflateStream(input, CompressionMode.Decompress);
             var raw = new byte[nodes * 4];
             var read = 0;
