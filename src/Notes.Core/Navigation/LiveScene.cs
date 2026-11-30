@@ -16,12 +16,12 @@ namespace Notes.Core.Navigation;
 /// Отладка: живая 3D-картинка «как видит бот» в браузере. Маленький сервер только на этом компьютере (localhost): страница
 /// (<see cref="AirScene.Page"/>) раз в 250 мс спрашивает /state — перс, мобы, куда бот идёт и умный путь туда; землю и тела —
 /// /scene, когда перс ушёл далеко. Только читает снимок мира, который бот и так делает: на игру и бота не влияет.
-/// Умный путь только показывается — бот по нему не летает.
+/// Умный путь (<see cref="PathPlanner"/>) только показывается — бот по нему пока не ходит.
 /// </summary>
 public sealed class LiveScene : IDisposable
 {
     /// <summary>Что сейчас: снимок мира, что пишет бот, куда идёт (null — никуда).</summary>
-    /// <param name="Walking">Бот идёт по земле (не летит): путь — земной обход (<see cref="PathFinder"/>), как ходит сам бот.</param>
+    /// <param name="Walking">Бот идёт по земле (не летит): путь по земле, иначе по воздуху.</param>
     public readonly record struct Now(WorldState? World, string? Status, Position? Goal, string? GoalName, bool Walking = false);
 
     // Земля и тела в /scene — квадрат с такой половиной стороны вокруг перса, м
@@ -33,24 +33,20 @@ public sealed class LiveScene : IDisposable
 
     private readonly AirMap _map;
     private readonly Func<Now> _now;
-    private readonly Func<Position, (IWalkArea Tight, IWalkArea Comfort)?>? _groundArea;
-    private List<float[]>? _turns;
+    private readonly PathPlanner _planner;
     private readonly HttpListener _listener = new();
     private readonly object _lock = new();
     private Task? _planning;
     private DateTime _plannedAt;
-    private AirPathResult? _path;
+    private PlannedPath? _path;
     private string? _pathInfo;
-    private (int, int, int, int)? _spaceKey;
-    private AirSpace? _space;
     private bool _disposed;
 
-    /// <param name="groundArea">Поле для земного обхода вокруг точки (<see cref="ObstacleMap.Around"/>); null — земной путь не показываем.</param>
-    public LiveScene(AirMap map, Func<Now> now, Func<Position, (IWalkArea Tight, IWalkArea Comfort)?>? groundArea = null)
+    public LiveScene(AirMap map, Func<Now> now)
     {
         _map = map;
         _now = now;
-        _groundArea = groundArea;
+        _planner = new PathPlanner(map);
         var port = FreePort();
         Url = $"http://localhost:{port}/";
         _listener.Prefixes.Add(Url);
@@ -136,13 +132,13 @@ public sealed class LiveScene : IDisposable
         {
             state.Goal = AirScene.Point(goal);
             state.GoalName = now.GoalName;
-            PlanInBackground(w, goal, now.Walking);
+            PlanInBackground(w, goal, now.Walking && w.Host.Flying != true ? PathMode.Ground : PathMode.Air);
             lock (_lock)
             {
                 if (_path is { Found: true } path)
                 {
-                    state.Path = path.Points.Select(AirScene.Point).ToList();
-                    state.Turns = _turns;
+                    state.Path = AirScene.Line(path, _planner.SpaceAround(path.Points[0], path.Points[path.Points.Count - 1])).Select(AirScene.Point).ToList();
+                    state.Turns = path.Mode == PathMode.Ground ? path.Points.Skip(1).Take(path.Points.Count - 2).Select(AirScene.Point).ToList() : null;
                 }
                 state.Info = _pathInfo;
             }
@@ -150,104 +146,34 @@ public sealed class LiveScene : IDisposable
         return state;
     }
 
-    // Путь считается в фоне: первый раз квадраты читаются секунды, а /state должен отвечать сразу
-    private void PlanInBackground(WorldState w, Position goal, bool walking)
+    // Путь считается в фоне: первый раз место читается секунды, а /state должен отвечать сразу
+    private void PlanInBackground(WorldState w, Position goal, PathMode mode)
     {
         lock (_lock)
         {
             if (_planning is { IsCompleted: false } || DateTime.UtcNow - _plannedAt < Replan)
                 return;
             _plannedAt = DateTime.UtcNow;
-            _planning = Task.Run(() =>
-            {
-                if (walking && w.Host.Flying != true)
-                    PlanWalk(w, goal);
-                else
-                    Plan(w, goal);
-            });
+            _planning = Task.Run(() => Plan(w, goal, mode));
         }
     }
 
-    // По земле — по рельефу (склоны медленнее, круче 55° — стена) и телам: самый быстрый путь; высота точек — земля из рельефа
-    private void PlanWalk(WorldState w, Position goal)
+    // Тот же наш путь, что поведёт бота (PathPlanner): по земле или по воздуху (с облётом агра)
+    private void Plan(WorldState w, Position goal, PathMode mode)
     {
         var from = w.Host.Position;
         if (from.HorizontalDistanceTo(goal) > MaxPath)
         {
-            Set(null, $"бежит к цели в {from.HorizontalDistanceTo(goal):0} м — дальше {MaxPath:0} м путь не считаю");
+            Set(null, $"цель в {from.HorizontalDistanceTo(goal):0} м — дальше {MaxPath:0} м путь не считаю");
             return;
         }
 
         try
         {
             var started = DateTime.UtcNow;
-            var space = SpaceAround(from, goal);
-            var finder = new GroundPathFinder(space);
-            var path = finder.Find(from, goal);
+            var path = _planner.Plan(from, goal, mode, mode == PathMode.Air ? AirDanger.FromMobs(w.Npcs, AggroMargin) : null);
             var ms = (DateTime.UtcNow - started).TotalMilliseconds;
-            if (!path.Found)
-            {
-                Set(null, $"по земле пути нет: {path.Problem}");
-                return;
-            }
-
-            // Отрезки — через 2 м по земле, чтобы линия шла по рельефу, а не сквозь холм
-            var points = new List<Position>();
-            var turns = new List<float[]>();
-            for (var i = 0; i < path.Points.Count; i++)
-            {
-                var b = path.Points[i];
-                if (i > 0)
-                {
-                    var a = path.Points[i - 1];
-                    var steps = Math.Max(1, (int)(a.HorizontalDistanceTo(b) / 2));
-                    for (var k = 1; k < steps; k++)
-                        points.Add(OnGround(a.X + (b.X - a.X) * k / steps, a.Y + (b.Y - a.Y) * k / steps, from.Height));
-                }
-                points.Add(i == 0 ? from : i == path.Points.Count - 1 ? goal : OnGround(b.X, b.Y, from.Height));
-                if (i > 0 && i < path.Points.Count - 1)
-                    turns.Add(AirScene.Point(points[points.Count - 1]));
-            }
-
-            var straight = finder.Segment(from.X, from.Y, goal.X, goal.Y);
-            lock (_lock)
-            {
-                _path = new AirPathResult(points, null, path.Explored);
-                _turns = turns;
-                _pathInfo = string.Format(CultureInfo.CurrentCulture, "по земле {0:0} м, {1:0} с (прямо {2}), отрезков {3}, {4:0} мс",
-                    path.Length, path.Seconds, straight is { } st ? $"{st / finder.Options.RunSpeed:0} с" : "не пройти",
-                    path.Points.Count - 1, ms);
-            }
-        }
-        catch (Exception e)
-        {
-            Set(null, "путь по земле не посчитался: " + e.Message);
-        }
-    }
-
-    private Position OnGround(float x, float y, float fallback) => new(x, (_map.Terrain.GroundAt(x, y) ?? fallback) + 0.3f, y);
-
-    private void Plan(WorldState w, Position goal)
-    {
-        var from = w.Host.Position;
-        var flat = Math.Sqrt((goal.X - from.X) * (goal.X - from.X) + (goal.Y - from.Y) * (goal.Y - from.Y));
-        if (flat > MaxPath)
-        {
-            Set(null, $"цель в {flat:0} м — дальше {MaxPath:0} м путь не считаю");
-            return;
-        }
-
-        try
-        {
-            var space = SpaceAround(from, goal);
-            var started = DateTime.UtcNow;
-            var finder = new AirPathFinder(space, new AirPathOptions { Dangers = AirDanger.FromMobs(w.Npcs, AggroMargin) });
-            var path = finder.Find(from, goal);
-            var ms = (DateTime.UtcNow - started).TotalMilliseconds;
-            Set(path, path.Found
-                ? string.Format(CultureInfo.CurrentCulture, "умный путь {0:0} м (прямо {1:0} м), отрезков {2}, набор высоты {3:0} м, {4:0} мс",
-                    path.Length, AirPathResult.Distance(from, goal), path.Points.Count - 1, path.Climb, ms)
-                : $"умного пути нет: {path.Problem}");
+            Set(path, $"умный путь {path}, {ms:0} мс");
         }
         catch (Exception e)
         {
@@ -255,33 +181,13 @@ public sealed class LiveScene : IDisposable
         }
     }
 
-    private void Set(AirPathResult? path, string info)
+    private void Set(PlannedPath? path, string info)
     {
         lock (_lock)
         {
             _path = path;
-            _turns = null;
             _pathInfo = info;
         }
-    }
-
-    // Воздух — квадратом по 200 м с запасом вокруг перса и цели; тот же квадрат — тот же воздух, не пересобираем
-    private AirSpace SpaceAround(Position a, Position b)
-    {
-        const float grid = 200f;
-        var margin = Math.Max(60f, Math.Min(400f, AirPathResult.Distance(a, b) * 0.4f)) + 20;
-        var key = ((int)Math.Floor((Math.Min(a.X, b.X) - margin) / grid), (int)Math.Floor((Math.Min(a.Y, b.Y) - margin) / grid),
-            (int)Math.Ceiling((Math.Max(a.X, b.X) + margin) / grid), (int)Math.Ceiling((Math.Max(a.Y, b.Y) + margin) / grid));
-        lock (_lock)
-            if (_spaceKey == key && _space is not null)
-                return _space;
-        var space = _map.Space(key.Item1 * grid, key.Item2 * grid, key.Item3 * grid, key.Item4 * grid);
-        lock (_lock)
-        {
-            _spaceKey = key;
-            _space = space;
-        }
-        return space;
     }
 
     private string Scene(string? xs, string? ys)

@@ -1,0 +1,94 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using Notes.Core.World;
+
+namespace Notes.Core.Navigation;
+
+/// <summary>Как идём: по земле (бег) или по воздуху (полёт).</summary>
+public enum PathMode
+{
+    Ground,
+    Air,
+}
+
+/// <summary>
+/// Построенный путь: точки поворотов (первая — откуда, последняя — куда), сколько секунд по нему, или причина, почему пути нет.
+/// По земле высота точек — земля из рельефа; в воздухе — высота полёта.
+/// </summary>
+public sealed record PlannedPath(PathMode Mode, IReadOnlyList<Position> Points, float Seconds, string? Problem)
+{
+    public bool Found => Problem is null;
+
+    /// <summary>Длина: по земле — по горизонтали, в воздухе — в 3D, м.</summary>
+    public float Length => Points.Zip(Points.Skip(1), (a, b) => Mode == PathMode.Ground ? a.HorizontalDistanceTo(b) : a.DistanceTo(b)).Sum();
+
+    public override string ToString()
+        => Found
+            ? string.Format(CultureInfo.CurrentCulture, "{0} {1:0} м, {2:0} с, отрезков {3}", Mode == PathMode.Ground ? "по земле" : "по воздуху",
+                Length, Seconds, Points.Count - 1)
+            : $"{(Mode == PathMode.Ground ? "по земле" : "по воздуху")} пути нет: {Problem}";
+}
+
+/// <summary>
+/// Наш умный путь — одна точка входа: «построй путь отсюда туда по земле или по воздуху». По земле — <see cref="GroundPathFinder"/>
+/// (рельеф: склоны медленнее, круче 55° — стена; камни, дома, стволы), по воздуху — <see cref="AirPathFinder"/> (рельеф, тела целиком,
+/// шары агра мобов). Воздух вокруг (рельеф и тела) читает и держит сам: квадрат 200 м с запасом вокруг начала и цели, тот же квадрат —
+/// тот же воздух. Первое чтение места — секунды (файлы клиента): звать не из хода мозга, а из фона или Probe.
+/// Вести по пути — <see cref="PathFollower"/>.
+/// </summary>
+public sealed class PathPlanner
+{
+    /// <summary>Скорость полёта, м/с: замер 30.11 (1.3.6) — 5,5 во все стороны.</summary>
+    public const float FlySpeed = 5.5f;
+
+    private const float SpaceGrid = 200f;
+
+    private readonly Func<float, float, float, float, IAirSpace> _spaceFor;
+    private readonly object _lock = new();
+    private (int, int, int, int)? _key;
+    private IAirSpace? _space;
+
+    /// <param name="spaceFor">Воздух в прямоугольнике (minX, minY, maxX, maxY): у бота — <see cref="AirMap.Space"/>, в тестах — свой.</param>
+    public PathPlanner(Func<float, float, float, float, IAirSpace> spaceFor) => _spaceFor = spaceFor;
+
+    public PathPlanner(AirMap map) : this(map.Space)
+    {
+    }
+
+    public GroundPathOptions Ground { get; init; } = new();
+    public AirPathOptions Air { get; init; } = new();
+
+    /// <summary>Путь отсюда туда. <paramref name="dangers"/> — шары агра, облетать (только в воздухе).</summary>
+    public PlannedPath Plan(Position from, Position to, PathMode mode, IReadOnlyList<AirDanger>? dangers = null)
+    {
+        var space = SpaceAround(from, to);
+        if (mode == PathMode.Ground)
+        {
+            var path = new GroundPathFinder(space, Ground).Find(from, to);
+            return new PlannedPath(mode, path.Points, path.Seconds, path.Problem);
+        }
+
+        var air = new AirPathFinder(space, dangers is { Count: > 0 } ? Air with { Dangers = dangers } : Air).Find(from, to);
+        return new PlannedPath(mode, air.Points, air.Found ? air.Length / FlySpeed : 0, air.Problem);
+    }
+
+    /// <summary>Воздух вокруг двух точек (для показа: земля и тела).</summary>
+    public IAirSpace SpaceAround(Position a, Position b)
+    {
+        var margin = Math.Max(80f, Math.Min(420f, a.DistanceTo(b) * 0.5f)) + 20;
+        var key = ((int)Math.Floor((Math.Min(a.X, b.X) - margin) / SpaceGrid), (int)Math.Floor((Math.Min(a.Y, b.Y) - margin) / SpaceGrid),
+            (int)Math.Ceiling((Math.Max(a.X, b.X) + margin) / SpaceGrid), (int)Math.Ceiling((Math.Max(a.Y, b.Y) + margin) / SpaceGrid));
+        lock (_lock)
+            if (_key == key && _space is not null)
+                return _space;
+        var space = _spaceFor(key.Item1 * SpaceGrid, key.Item2 * SpaceGrid, key.Item3 * SpaceGrid, key.Item4 * SpaceGrid);
+        lock (_lock)
+        {
+            _key = key;
+            _space = space;
+        }
+        return space;
+    }
+}

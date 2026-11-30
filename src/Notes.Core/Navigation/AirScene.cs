@@ -116,6 +116,27 @@ public static class AirScene
         return json.ToString();
     }
 
+    /// <summary>Линия пути для показа: по земле — через 2 м по рельефу (чтобы не шла сквозь холм), в воздухе — как есть.</summary>
+    public static List<Position> Line(PlannedPath path, IAirSpace space)
+    {
+        if (path.Mode == PathMode.Air || path.Points.Count == 0)
+            return path.Points.ToList();
+        var line = new List<Position> { path.Points[0] };
+        for (var i = 1; i < path.Points.Count; i++)
+        {
+            var a = path.Points[i - 1];
+            var b = path.Points[i];
+            var steps = Math.Max(1, (int)(a.HorizontalDistanceTo(b) / 2));
+            for (var k = 1; k < steps; k++)
+            {
+                float x = a.X + (b.X - a.X) * k / steps, y = a.Y + (b.Y - a.Y) * k / steps;
+                line.Add(new Position(x, (space.Ground(x, y) ?? a.Height) + 0.3f, y));
+            }
+            line.Add(b);
+        }
+        return line;
+    }
+
     /// <summary>Страница со вшитым снимком (неподвижное + подвижное) — файл для Probe.</summary>
     public static string SnapshotPage(string sceneJson, State state)
         => Page.Replace("/*SNAPSHOT*/null", $"{{\"scene\":{sceneJson},\"state\":{JsonConvert.SerializeObject(state)}}}");

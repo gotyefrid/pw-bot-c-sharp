@@ -452,7 +452,7 @@ public sealed class ClientConnection : IDisposable
                 var move = (brain as BotBrain)?.Pending.OfType<MoveAction>().LastOrDefault();
                 return new Navigation.LiveScene.Now(_lastWorld, brain?.Status, move?.Point,
                     move?.Name, move is { Fly: false, Swim: false });
-            }, Obstacles().Around);
+            });
             return _liveScene.Url;
         }
     }

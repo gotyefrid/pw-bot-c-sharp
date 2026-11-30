@@ -1,0 +1,107 @@
+using System;
+using Notes.Core.Navigation;
+using Notes.Core.World;
+using Xunit;
+
+namespace Notes.Tests.Navigation;
+
+public class PathFollowerTests
+{
+    private sealed class Space(Func<float, float, float?> ground, Func<float, float, float, bool>? blocked = null) : IAirSpace
+    {
+        public float? Ground(float x, float y) => ground(x, y);
+        public bool Blocked(float x, float h, float y, float radius) => blocked?.Invoke(x, h, y) ?? false;
+    }
+
+    private static PathPlanner Planner(IAirSpace space) => new((_, _, _, _) => space);
+
+    private static readonly DateTime T0 = new(2026, 11, 30, 12, 0, 0, DateTimeKind.Utc);
+
+    // Перс бежит к последней посланной точке со скоростью speed м/с, ход — 0,1 с; true — дошёл
+    private static (bool Arrived, int Steps, PathFollower Follower) Run(PathFollower follower, Position start, float speed = 5f, int limit = 2000)
+    {
+        var here = start;
+        Position? target = null;
+        for (var i = 0; i < limit; i++)
+        {
+            var step = follower.Tick(T0.AddSeconds(i * 0.1), here);
+            if (step.State == FollowState.Arrived)
+                return (true, i, follower);
+            if (step.State == FollowState.Failed)
+                return (false, i, follower);
+            if (step.State == FollowState.Go)
+                target = step.Point;
+            if (target is { } t)
+            {
+                var d = here.HorizontalDistanceTo(t);
+                var move = Math.Min(d, speed * 0.1f);
+                if (d > 0)
+                    here = new Position(here.X + (t.X - here.X) * move / d, t.Height, here.Y + (t.Y - here.Y) * move / d);
+            }
+        }
+        return (false, limit, follower);
+    }
+
+    [Fact]
+    public void GoesStraightToGoalOnFlatGround()
+    {
+        var follower = new PathFollower(Planner(new Space((_, _) => 0)), new Position(40, 0, 0), PathMode.Ground);
+        var first = follower.Tick(T0, new Position(0, 0, 0));
+        Assert.Equal(FollowState.Go, first.State);
+        Assert.Equal(40, first.Point!.Value.X, 1);
+        Assert.True(Run(follower, new Position(0, 0, 0)).Arrived);
+    }
+
+    [Fact]
+    public void LeadsAroundRockPointByPoint()
+    {
+        var rock = new Space((_, _) => 0, (x, _, y) => (x - 20) * (x - 20) + y * y < 16);
+        var (arrived, steps, follower) = Run(new PathFollower(Planner(rock), new Position(40, 0, 0), PathMode.Ground), new Position(0, 0, 0));
+        Assert.True(arrived);
+        Assert.True(follower.Replans > 1, "путь не пересчитывался");
+        Assert.InRange(steps, 80, 140); // ~42 м бегом 5 м/с
+    }
+
+    [Fact]
+    public void FailsWhenStandingStill()
+    {
+        var follower = new PathFollower(Planner(new Space((_, _) => 0)), new Position(40, 0, 0), PathMode.Ground);
+        var here = new Position(0, 0, 0);
+        FollowStep step = default;
+        for (var i = 0; i < 200 && step.State != FollowState.Failed; i++)
+            step = follower.Tick(T0.AddSeconds(i * 0.1), here);
+        Assert.Equal(FollowState.Failed, step.State);
+        Assert.Contains("застрял", step.Note);
+    }
+
+    [Fact]
+    public void ResendsCommandWhenStuck()
+    {
+        var follower = new PathFollower(Planner(new Space((_, _) => 0)), new Position(40, 0, 0), PathMode.Ground);
+        var here = new Position(0, 0, 0);
+        var sends = 0;
+        for (var i = 0; i < 25; i++)
+            if (follower.Tick(T0.AddSeconds(i * 0.1), here).State == FollowState.Go)
+                sends++;
+        Assert.Equal(2, sends);
+    }
+
+    [Fact]
+    public void FailsWhenNoPath()
+    {
+        // Цель на плато за стенами со всех сторон
+        var follower = new PathFollower(Planner(new Space((x, y) => Math.Abs(x - 40) < 10 && Math.Abs(y) < 10 ? 50 : 0)), new Position(40, 50, 0),
+            PathMode.Ground);
+        var step = follower.Tick(T0, new Position(0, 0, 0));
+        Assert.Equal(FollowState.Failed, step.State);
+    }
+
+    [Fact]
+    public void FliesIn3D()
+    {
+        var follower = new PathFollower(Planner(new Space((_, _) => 0)), new Position(40, 30, 0), PathMode.Air);
+        var step = follower.Tick(T0, new Position(0, 20, 0));
+        Assert.Equal(FollowState.Go, step.State);
+        Assert.Equal(30, step.Point!.Value.Height, 1);
+    }
+}
