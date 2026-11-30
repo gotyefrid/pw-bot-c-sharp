@@ -108,6 +108,8 @@ internal static class Program
                     return WithClient(rest, (profile, game) => MoveMapCommand.Run(profile, game, rest));
                 case "walk":
                     return WalkCommand.Run(LoadProfile(rest), rest);
+                case "speed":
+                    return WithClient(rest, (profile, game) => SpeedCommand.Run(profile, game, rest));
                 case "air":
                     return AirCommand.Run(LoadProfile(rest), rest);
             }
@@ -161,6 +163,7 @@ internal static class Program
         Console.WriteLine(MoveMapCommand.Usage);
         Console.WriteLine(WalkCommand.Usage);
         Console.WriteLine(AirCommand.Usage);
+        Console.WriteLine(SpeedCommand.Usage);
         Console.WriteLine("  selftest  проверить, что снимок разумный (HP ≤ MaxHP, типы мобов…), и замерить скорость");
         Console.WriteLine();
         Console.WriteLine("ЗАПУСК КЛИЕНТА (открывает игру — запускает владелец):");
