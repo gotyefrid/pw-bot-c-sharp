@@ -18,7 +18,9 @@ internal static class SpeedCommand
 {
     public const string Usage =
         "  speed [секунд]  замер скоростей: двигайте перса (бег, полёт прямо, вверх, вниз, с ускорением) — раз в секунду\n"
-        + "            скорость по земле и по высоте, в конце — средние по участкам (60 с); только чтение памяти";
+        + "            скорость по земле и по высоте, в конце — средние по участкам (60 с); только чтение памяти;\n"
+        + "            --target — ещё каждые 0,1 с расстояние до цели перса (замер дальности удара и скиллов);\n"
+        + "            --resource — то же до ближайшего ресурса (замер дальности копания)";
 
     private readonly record struct Sample(double T, Position P, bool? Flying);
 
@@ -27,6 +29,8 @@ internal static class SpeedCommand
         var seconds = args.Select(a => int.TryParse(a, out var n) && n is > 0 and <= 600 ? n : 0).FirstOrDefault(n => n > 0);
         if (seconds == 0)
             seconds = 60;
+        var target = args.Contains("--target");
+        var resource = args.Contains("--resource");
         var roots = GameRoots.Find(game, game.MainModuleBase, profile.Data);
         var reader = new WorldReader(game, roots, profile.Data, _ => null);
         var samples = new List<Sample>();
@@ -35,8 +39,16 @@ internal static class SpeedCommand
         var nextPrint = 1.0;
         while (clock.Elapsed.TotalSeconds < seconds)
         {
-            var host = reader.Read().Host;
+            var world = reader.Read();
+            var host = world.Host;
             samples.Add(new Sample(clock.Elapsed.TotalSeconds, host.Position, host.Flying));
+            // --target: каждые 0,1 с — до цели (прямо и по карте), цель жива ли, кастуем ли, копаем ли
+            if (resource && world.GroundItems.Where(i => i.Kind == GroundItemKind.Resource).OrderBy(i => i.Offset.Direct).FirstOrDefault() is { } r)
+                Console.WriteLine($"{clock.Elapsed.TotalSeconds,6:0.0} с  до {r.Name} {r.Offset.Direct,5:0.00} м (по карте {r.Offset.Horizontal,5:0.00})"
+                                  + $"{(host.Gather is { Active: true } ? "  копаю" : "")}");
+            if (target && (world.Target is { } t))
+                Console.WriteLine($"{clock.Elapsed.TotalSeconds,6:0.0} с  до цели {t.Offset.Direct,5:0.00} м (по карте {t.Offset.Horizontal,5:0.00})"
+                                  + $"  HP {t.Hp}{(host.IsCasting ? "  каст" : "")}{(host.Gather is { Active: true } ? "  копаю" : "")}");
             if (clock.Elapsed.TotalSeconds >= nextPrint)
             {
                 var from = samples.Where(s => s.T <= nextPrint - 1).DefaultIfEmpty(samples[0]).Last();
