@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
@@ -24,6 +24,7 @@ public class RouteScenarioTests
     private readonly BotSettings _settings = new();
     private IBotRunner? _brain;
     private int _routeStart;
+    private Notes.Core.Navigation.PathPlanner? _planner;
     private string? _stopped;
 
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
@@ -46,7 +47,7 @@ public class RouteScenarioTests
             if (_brain is not null)
                 return _brain;
             _brain = BotModes.Create(BotMode.GatherResources, new ActionRunner(new GameControl(_actions), NullLogger.Instance), Skills, _settings,
-                new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), [Pickaxe], _routeStart, new Random(1));
+                new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), [Pickaxe], _routeStart, new Random(1), planner: _planner);
             _brain.StopRequested += reason => _stopped = reason;
             return _brain;
         }
@@ -86,6 +87,77 @@ public class RouteScenarioTests
             _actions.Calls);
         Assert.Contains(_log, e => e.Message.StartsWith("На точке 1/2 — ищу: все ресурсы"));
         Assert.Contains(_log, e => e.Message.StartsWith("Точка 2 — здесь всё; дальше 1/2"));
+    }
+
+    private sealed class OpenSpace : Notes.Core.Navigation.IAirSpace
+    {
+        public float? Ground(float x, float y) => 0;
+        public bool Blocked(float x, float h, float y, float radius) => false;
+    }
+
+    // Наш путь по ровному месту, место уже прочитано
+    private void OurPath()
+    {
+        _planner = new Notes.Core.Navigation.PathPlanner((_, _, _, _) => new OpenSpace());
+        _planner.SpaceAround(new Position(0, 0, 0), new Position(100, 0, 0));
+    }
+
+    [Fact]
+    public void FliesToPointAroundAggroByOurPath()
+    {
+        OurPath();
+        _settings.Route.Points = [RoutePoint.At("Руда", new Position(80, 30, 0), flying: true)];
+        _world.Flying = true;
+        _world.Position = new Position(0, 30, 0);
+        // Агромоб на середине прямой
+        var wolf = _world.AddMob(0x80000001, "Волк", 40);
+        _world.Replace(wolf, m => m with { Position = new Position(40, 30, 0), Aggressive = true, AggroRadius = 10 });
+
+        // Путь считается в фоне: под нагрузкой (все тесты разом) — не за один ход
+        for (var i = 0; i < 40 && !_actions.Calls.Any(c => c.StartsWith("fly")); i++)
+            Tick();
+
+        var first = _actions.Calls.First(c => c.StartsWith("fly"));
+        Assert.NotEqual("fly (80,0; 0,0; h 30,0)", first); // не напрямик через агр
+        Assert.Contains(_log, e => e.Message.Contains("нашим путём"));
+    }
+
+    [Fact]
+    public void AfterDiggingGoesStraightToNextPointByOurPath()
+    {
+        // Копали у точки 1 и отошли на 8 м: к точке 2 — сразу оттуда, без возврата на точку 1
+        OurPath();
+        Route(20, 60);
+        _world.Position = new Position(20, 0, 0);
+        AddResource(0xC0000001, 22, "Железная руда");
+        Tick(); // на точке 1
+        Tick(); // копать
+        Assert.Contains(_actions.Calls, c => c.StartsWith("gather"));
+
+        _world.Ground.Clear(); // выкопали
+        _world.Position = new Position(28, 0, 0);
+        _actions.Calls.Clear();
+        for (var i = 0; i < 6; i++)
+            Tick(1);
+
+        Assert.DoesNotContain(_log, e => e.Message.Contains("возвращаюсь на неё"));
+        Assert.Contains("move (60,0; 0,0; h 0,0)", _actions.Calls);
+    }
+
+    [Fact]
+    public void SeenResourceOnTheWayIsDugWithoutReachingPoint()
+    {
+        // Точка в 60 м, её руда уже видна в 2 м от нас (в радиусе точки) — сразу копать, до точки не идём
+        OurPath();
+        Route(60);
+        AddResource(0xC0000001, 2, "Железная руда");
+
+        Tick();
+        Tick();
+
+        Assert.Contains(_log, e => e.Message.StartsWith("Вижу ресурс у точки 1/1"));
+        Assert.Contains("gather C0000001", _actions.Calls);
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("move (60"));
     }
 
     [Fact]

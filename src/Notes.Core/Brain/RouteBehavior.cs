@@ -13,7 +13,10 @@ namespace Notes.Core.Brain;
 /// Обход маршрута в режиме «Собирать ресурсы»: точки по порядку, после последней — снова первая. Сначала добираемся до
 /// текущей точки (по дороге ничего не копаем), потом <see cref="GatherBehavior"/> (стоит раньше; что и где копать, говорит
 /// обход — <see cref="IGatherScope"/>) копает то, что задано у этой точки, в радиусе от неё; напавших бьёт бой. Копать больше
-/// нечего — к следующей точке. Как добираться, решает сама точка. «В воздухе» — летим на её высоте и копаем с полётника (на
+/// нечего — сразу к следующей точке (не возвращаясь на эту). Путь до точки — наш (<see cref="SmartWalk"/>): в воздухе — полётом
+/// по гипотенузе в обход гор, деревьев и агра мобов, по земле — бегом по рельефу в обход агра; холостые точки «облететь
+/// гору» не нужны. На подлёте уже видно нужный ресурс у точки — сразу к нему (копание ведёт нашим путём), до самой точки
+/// не летим; его не взяли (нет кирки и т.п.) — тогда всё-таки к точке. Нашего пути нет (нет рельефа, в воде) — как раньше. Как добираться, решает сама точка. «В воздухе» — летим на её высоте и копаем с полётника (на
 /// земле взлетаем, в воде сначала всплываем — <see cref="WaterExit"/>; ниже точки больше чем на 3 м — сначала вертикально
 /// вверх на её высоту, потом к ней). На земле — уже летим: долетаем до неё, слезаем с полётника и копаем пешком; идём
 /// пешком: так и идём (с автопутём), не взлетаем.
@@ -50,6 +53,12 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
     // Вода: всплыть перед взлётом
     private readonly WaterExit _water = new();
     private DateTime _flyAt = DateTime.MinValue;
+    // Наш путь до точки (в обход агра)
+    private readonly SmartWalk _walk = new();
+    // На точку «пришли» раньше: увидели её ресурс на подлёте; к самой точке не летали
+    private bool _early;
+    // У этой точки ранний приход уже не вышел (ресурс не взяли) — только долететь до неё
+    private bool _noEarly;
 
     public string Name => "обход";
     public string? Status { get; private set; }
@@ -135,9 +144,16 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
             if (w.BagFull && w.GroundItems.Any(i => Blocked(c, i)))
                 return c.RequestStop("сумка полна — добыча ресурсов не помещается");
 
-            // Путь между точками — от точки к точке: отошли копать (в полёте — и по высоте) — сначала назад на точку
+            // Без нашего пути — от точки к точке: отошли копать (в полёте — и по высоте) — сначала назад на точку (путь между
+            // точками проложен игроком). Нашим путём — сразу к следующей: он сам обойдёт горы и мобов
             var away = _inAir == true ? w.Host.Position.DistanceTo(point.Position) : w.Host.Position.HorizontalDistanceTo(point.Position);
-            if (away > ArriveDistance)
+            if (_early && SeesResource(c, point))
+            {
+                // Пришли раньше ради ресурса, а он всё лежит — копание его не берёт: долетим до самой точки и поищем там
+                (_arrived, _early, _noEarly) = (false, false, true);
+                c.Log.Info($"Точка {_index + 1}: ресурс на подлёте не взял — лечу на саму точку");
+            }
+            else if (away > ArriveDistance && !OurPath(c))
             {
                 _arrived = false;
                 _returning = true;
@@ -191,6 +207,39 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
 
         var distance = w.Host.Position.HorizontalDistanceTo(point.Position);
         var where = $"точке {_index + 1}/{points.Count} ({point.Describe()}), {distance:0} м";
+
+        // Наш путь до точки: в воздухе — полётом, по земле — бегом; агромобов обходим всегда (драка — только у точки)
+        if (OurPath(c))
+        {
+            // На подлёте видно нужный ресурс у точки — сразу к нему (так же летим или идём, как у точки)
+            if (!_returning && !_leaving && !_noEarly && point.Flying == (w.Host.Flying == true) && SeesResource(c, point))
+            {
+                _walk.Stop(c);
+                (_arrived, _early) = (true, true);
+                _lastVisited = _index;
+                c.Log.Info($"Вижу ресурс у точки {_index + 1}/{points.Count} ({distance:0} м до точки) — сразу к нему");
+                Status = $"на точке {_index + 1}/{points.Count}";
+                return true;
+            }
+
+            if (!_walk.Active && distance > ArriveDistance)
+                c.Log.Info((_inAir == true ? "Лечу к " : "Иду к ") + where + " — нашим путём");
+            switch (_walk.Step(c, point.Position, $"точки {_index + 1}", MoveTolerance, ActionPriority.Background, avoidAggro: true))
+            {
+                case WalkStep.Walking:
+                    Status = (_inAir == true ? "лечу к " : "иду к ") + where;
+                    return true;
+                case WalkStep.Arrived:
+                    // Дошли: со следующего хода — «на точке» (возврат на неё — тоже)
+                    _returning = false;
+                    _failures = 0;
+                    return true;
+                case WalkStep.Failed:
+                    if (++_failures >= FailuresToSkip)
+                        Next(c, $"не дошли нашим путём {FailuresToSkip} раза подряд, пропускаю");
+                    return true;
+            }
+        }
         if (pending is not null && pending.Point == point.Position)
         {
             Status = (_inAir == true ? "лечу к " : "иду к ") + where;
@@ -328,6 +377,7 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         _returning = true;
         _leaving = false;
         _climbFailed = false;
+        (_early, _noEarly) = (false, false);
     }
 
     /// <summary>
@@ -341,6 +391,15 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         _returning = false;
         Next(c, why);
     }
+
+    // Видно нужный ресурс в радиусе точки, без опасного моба рядом и с местом в сумке
+    private bool SeesResource(BrainContext c, RoutePoint point)
+        => c.World.GroundItems.Any(i => i.Kind == GroundItemKind.Resource && i.Position.HorizontalDistanceTo(point.Position) <= point.Radius
+                                        && (i.Special ? point.Lists(i.Name) : point.Wants(i.Name) && c.World.FitsInBag(i))
+                                        && Guard(c, i.Position) is null);
+
+    // Наш путь есть и годится здесь: рельеф прочитан, не в воде
+    private static bool OurPath(BrainContext c) => c.Planner is not null && !c.Swimming && c.World.Host.InWater != true;
 
     // Нужный обычный ресурс у точки, который не ляжет в сумку
     private bool Blocked(BrainContext c, GroundItem item)
@@ -356,6 +415,7 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         _leaving = false;
         _failures = 0;
         _climbFailed = false;
+        (_early, _noEarly) = (false, false);
         c.Log.Info($"Точка {was + 1} — {why}; дальше {_index + 1}/{points.Count}");
     }
 
@@ -408,6 +468,8 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         _routeId = null;
         _water.Reset();
         _flyAt = DateTime.MinValue;
+        _walk.Reset();
+        (_early, _noEarly) = (false, false);
         Status = null;
     }
 }
