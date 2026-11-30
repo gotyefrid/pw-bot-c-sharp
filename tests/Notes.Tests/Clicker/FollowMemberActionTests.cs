@@ -80,7 +80,7 @@ public class FollowMemberActionTests
     {
         InParty(new Position(20, 0, 0));
 
-        Assert.EndsWith("умно", WithKey(BotLeads(FollowWay.Smart)).Single());
+        Assert.EndsWith("автопуть", WithKey(BotLeads(FollowWay.Smart)).Single());
     }
 
     [Fact]

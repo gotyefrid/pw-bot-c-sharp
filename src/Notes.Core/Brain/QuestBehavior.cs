@@ -402,10 +402,10 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
         {
             if (walking.Point.HorizontalDistanceTo(point) <= 3)
                 return true;
-            return c.Replace(new MoveAction(point, tolerance: 2f, smart: true)) is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
+            return c.Replace(new MoveAction(point, tolerance: 2f, MoveWay.GameRoute)) is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
         }
 
-        return c.Submit(new MoveAction(point, tolerance: 2f, smart: true));
+        return c.Submit(new MoveAction(point, tolerance: 2f, MoveWay.GameRoute));
     }
 
     private static void ForgetWalk(BrainContext c)

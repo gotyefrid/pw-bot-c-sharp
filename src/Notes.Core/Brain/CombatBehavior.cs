@@ -499,7 +499,7 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
     private static MoveAction Approach(BrainContext c, Position point, bool smart)
         => c.World.Host.Flying == true ? new MoveAction(point, ApproachTolerance, fly: true)
             : c.Swimming ? new MoveAction(point, ApproachTolerance, swim: true)
-            : new MoveAction(point, ApproachTolerance, smart);
+            : new MoveAction(point, ApproachTolerance, smart ? MoveWay.GameRoute : MoveWay.Straight);
 
     // Точка на линии «моб → перс» на расстоянии distance от моба
     private static Position PointNear(Position from, Position mob, float distance)

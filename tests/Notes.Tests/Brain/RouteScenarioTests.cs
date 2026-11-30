@@ -82,7 +82,7 @@ public class RouteScenarioTests
         Tick();
 
         Assert.Equal(
-            ["move (50,0; 0,0; h 0,0) умно", "move (100,0; 0,0; h 0,0) умно", "move (50,0; 0,0; h 0,0) умно"],
+            ["move (50,0; 0,0; h 0,0) автопуть", "move (100,0; 0,0; h 0,0) автопуть", "move (50,0; 0,0; h 0,0) автопуть"],
             _actions.Calls);
         Assert.Contains(_log, e => e.Message.StartsWith("На точке 1/2 — ищу: все ресурсы"));
         Assert.Contains(_log, e => e.Message.StartsWith("Точка 2 — здесь всё; дальше 1/2"));
@@ -96,7 +96,7 @@ public class RouteScenarioTests
 
         Tick();
 
-        Assert.Equal(["move (150,0; 0,0; h 0,0) умно"], _actions.Calls);
+        Assert.Equal(["move (150,0; 0,0; h 0,0) автопуть"], _actions.Calls);
         Assert.Contains(_log, e => e.Message.StartsWith("Обход: 3 точек, начинаю с 3-й"));
     }
 
@@ -495,7 +495,7 @@ public class RouteScenarioTests
         Tick();
         Tick();
 
-        Assert.Equal(["move (300,0; 0,0; h 0,0) умно"], _actions.Calls);
+        Assert.Equal(["move (300,0; 0,0; h 0,0) автопуть"], _actions.Calls);
         Assert.Contains(_log, e => e.Message == "Точка 1 — напал Тигр; дальше 2/2");
     }
 
@@ -696,7 +696,7 @@ public class RouteScenarioTests
         Tick();
 
         Assert.DoesNotContain("fly-toggle", _actions.Calls);
-        Assert.EndsWith("умно", _actions.Calls.Last());
+        Assert.EndsWith("автопуть", _actions.Calls.Last());
     }
 
     [Fact]
@@ -940,14 +940,14 @@ public class RouteScenarioTests
         Route(0, 100, 200);
         _settings.Route.RouteId = "a";
         Tick();
-        Assert.Equal(["move (100,0; 0,0; h 0,0) умно"], _actions.Calls);
+        Assert.Equal(["move (100,0; 0,0; h 0,0) автопуть"], _actions.Calls);
 
         Route(50, 300);
         _settings.Route.RouteId = "b";
         Brain.UpdateSettings(_settings);
         Tick();
 
-        Assert.Equal("move (50,0; 0,0; h 0,0) умно", _actions.Calls.Last());
+        Assert.Equal("move (50,0; 0,0; h 0,0) автопуть", _actions.Calls.Last());
         Assert.Contains(_log, e => e.Message == "Маршрут сменился: 2 точек, начинаю с 1-й");
     }
 
@@ -1045,7 +1045,7 @@ public class RouteScenarioTests
         AddResource(0xC0000001, 90, "Шалфей");
 
         Tick();
-        Assert.Equal(["move (100,0; 0,0; h 0,0) умно"], _actions.Calls);
+        Assert.Equal(["move (100,0; 0,0; h 0,0) автопуть"], _actions.Calls);
 
         _world.Position = new Position(100, 0, 0);
         Tick();
@@ -1121,7 +1121,7 @@ public class RouteScenarioTests
         for (var i = 0; i < 40; i++)
             Tick();
 
-        Assert.Contains("move (100,0; 0,0; h 0,0) умно", _actions.Calls);
+        Assert.Contains("move (100,0; 0,0; h 0,0) автопуть", _actions.Calls);
         Assert.Contains(_log, e => e.Message.Contains("не дошли 2 раза подряд, пропускаю"));
     }
 
@@ -1254,7 +1254,7 @@ public class RouteScenarioTests
         Tick();
         Tick();
 
-        Assert.Equal(["move (50,0; 0,0; h 0,0) умно", "move (100,0; 0,0; h 0,0) умно"], _actions.Calls);
+        Assert.Equal(["move (50,0; 0,0; h 0,0) автопуть", "move (100,0; 0,0; h 0,0) автопуть"], _actions.Calls);
     }
 
     [Fact]
@@ -1301,7 +1301,7 @@ public class RouteScenarioTests
         Tick(); // на точке 1
         Tick(); // шалфей за радиусом — к следующей
         Assert.DoesNotContain("gather C0000001", _actions.Calls);
-        Assert.Contains("move (300,0; 0,0; h 0,0) умно", _actions.Calls);
+        Assert.Contains("move (300,0; 0,0; h 0,0) автопуть", _actions.Calls);
 
         _world.Position = new Position(300, 0, 0);
         Tick(); // на точке 2

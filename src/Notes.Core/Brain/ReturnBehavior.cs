@@ -99,7 +99,7 @@ public sealed class ReturnBehavior : IBehavior
         var move = w.Host.Flying == true
             ? new MoveAction(below ? center : center with { Height = w.Host.Position.Height }, tolerance: 2f, fly: true) { Priority = ActionPriority.Background }
             : c.Swimming ? new MoveAction(center, tolerance: 2f, swim: true) { Priority = ActionPriority.Background }
-            : new MoveAction(center, tolerance: 2f, smart) { Priority = ActionPriority.Background };
+            : new MoveAction(center, tolerance: 2f, smart ? MoveWay.GameRoute : MoveWay.Straight) { Priority = ActionPriority.Background };
         var sent = c.Send(move);
         if (sent == SubmitStatus.Sent)
             c.Log.Info(inside

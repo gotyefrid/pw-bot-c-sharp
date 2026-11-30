@@ -181,7 +181,7 @@ public class StartTripBehaviorTests
 
         TickFor(2);
 
-        Assert.Contains(_actions.Calls, c => c.StartsWith("move") && c.EndsWith("умно"));
+        Assert.Contains(_actions.Calls, c => c.StartsWith("move") && c.EndsWith("автопуть"));
         Assert.Empty(_actions.FlyPoints);
         Assert.Equal(new Position(500, 0, 0), _world.Position);
     }

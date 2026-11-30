@@ -66,7 +66,8 @@ internal static class ActCommands
           act pickup            подобрать ближайший предмет «как мышкой»
           act cancel            прервать каст или копание (как Esc)
           act gather            собрать ближайший ресурс (до 50 м) «как мышкой»; для руды нужна кирка в сумке
-          act move <dx> <dy>    отойти на dx, dy метров от текущего места
+          act move <dx> <dy>    отойти напрямик на dx, dy метров (как клик по земле)
+          act move-auto <dx> <dy>  то же автопутём игры (как клик по миникарте: с полётником игра сама взлетит)
           act move-mob [имя]    дойти «умно» до ближайшего живого моба (в названии которого есть «имя»)
           act npc-go [имя]      подойти к NPC и заговорить, как вторым кликом по нему (ведёт игра)
           act move-npc [имя]    дойти до NPC в цели или до ближайшего NPC, в имени которого есть «имя» (Банкир)
@@ -559,16 +560,18 @@ internal static class ActCommands
                 return resource is { Offset.Direct: <= 50 } ? new GatherAction(resource) : null;
 
             case "move":
+            case "move-auto":
                 var numbers = args.Select(a => float.TryParse(a, NumberStyles.Float, CultureInfo.InvariantCulture, out var f) ? f : (float?)null)
                     .Where(f => f is not null).Select(f => f!.Value).ToList();
                 if (numbers.Count < 2 || Math.Abs(numbers[0]) > 50 || Math.Abs(numbers[1]) > 50)
                 {
-                    problem = "нужно: act move <dx> <dy>, не дальше 50 м";
+                    problem = $"нужно: act {name} <dx> <dy>, не дальше 50 м";
                     return null;
                 }
 
                 var p = w.Host.Position;
-                return new MoveAction(new Position(p.X + numbers[0], p.Height, p.Y + numbers[1]), smart: true);
+                return new MoveAction(new Position(p.X + numbers[0], p.Height, p.Y + numbers[1]),
+                    way: name == "move-auto" ? MoveWay.GameRoute : MoveWay.Straight);
 
             case "move-to":
                 var coords = args.Select(a => float.TryParse(a, NumberStyles.Float, CultureInfo.InvariantCulture, out var f) ? f : (float?)null)
@@ -583,7 +586,7 @@ internal static class ActCommands
                 var target = new Position(coords[0] * 10 - 4000, w.Host.Position.Height, coords[1] * 10 - 5500);
                 Console.WriteLine($"Сейчас: карта {(w.Host.Position.X + 4000) / 10:0.0} {(w.Host.Position.Y + 5500) / 10:0.0}");
                 problem = $"точка в {w.Host.Position.HorizontalDistanceTo(target):0} м — дальше 1000 м";
-                return w.Host.Position.HorizontalDistanceTo(target) <= 1000 ? new MoveAction(target, smart: true) : null;
+                return w.Host.Position.HorizontalDistanceTo(target) <= 1000 ? new MoveAction(target, way: MoveWay.GameRoute) : null;
 
             case "fly":
                 Console.WriteLine($"Сейчас: {(w.Host.Flying switch { true => "в воздухе", false => "на земле", _ => "неизвестно где" })}, высота {w.Host.Position.Height:0.0}");
@@ -629,14 +632,14 @@ internal static class ActCommands
                 var stopAt = new Position(hostAt.X + dx * keep, npc.Position.Height, hostAt.Y + dy * keep);
                 Console.WriteLine($"Идти к {npc.Name}: до него {length:0.0} м, точка {stopAt} — в {npc.Position.DistanceTo(stopAt):0.0} м от него");
                 // walk-npc — «умно» (автопуть в обход препятствий), move-npc — по прямой
-                return new MoveAction(stopAt, tolerance: 1f, smart: name == "walk-npc");
+                return new MoveAction(stopAt, tolerance: 1f, way: name == "walk-npc" ? MoveWay.GameRoute : MoveWay.Straight);
 
             case "move-mob":
                 var nearWord = Word(args);
                 var near = w.Mobs.Where(m => !m.IsDead && (nearWord is null || m.Name.IndexOf(nearWord, StringComparison.OrdinalIgnoreCase) >= 0))
                     .OrderBy(m => m.Offset.Horizontal).FirstOrDefault();
                 problem = near is null ? "рядом нет живых мобов" + (nearWord is null ? "" : $" «{nearWord}»") : $"{near.Name} дальше 50 м";
-                return near is { Offset.Horizontal: <= 50 } ? new MoveAction(near.Position, smart: true) : null;
+                return near is { Offset.Horizontal: <= 50 } ? new MoveAction(near.Position, way: MoveWay.GameRoute) : null;
 
             default:
                 problem = $"неизвестное действие «{name}»\n{Usage}";

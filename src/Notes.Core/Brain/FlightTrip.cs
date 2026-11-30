@@ -178,7 +178,7 @@ public sealed class FlightTrip
         }
 
         if (_walk)
-            c.Submit(new MoveAction(To, tolerance: 3f, smart: true));
+            c.Submit(new MoveAction(To, tolerance: 3f, MoveWay.GameRoute));
         else if (host.Flying != true)
         {
             if (c.Now >= _takeoffAt)

@@ -108,7 +108,7 @@ public sealed class FollowBehavior(LeaderBoard board) : IBehavior
         var w = c.World;
         var move = w.Host.Flying == true ? new MoveAction(at, stop, fly: true)
             : c.Swimming ? new MoveAction(at, stop, swim: true)
-            : new MoveAction(at, stop, smart: c.Settings.Follow.Path == FollowPath.Client);
+            : new MoveAction(at, stop, c.Settings.Follow.Path == FollowPath.Client ? MoveWay.GameRoute : MoveWay.Straight);
 
         if (c.Mine.OfType<MoveAction>().FirstOrDefault() is { } walking)
         {

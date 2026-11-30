@@ -141,7 +141,7 @@ public class FollowModeTests
 
         Tick();
 
-        Assert.Equal(["move (30,0; 0,0; h 0,0) умно"], _actions.Calls);
+        Assert.Equal(["move (30,0; 0,0; h 0,0) автопуть"], _actions.Calls);
     }
 
     [Fact]

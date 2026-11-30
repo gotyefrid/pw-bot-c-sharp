@@ -420,7 +420,7 @@ public class ExpDrainBehaviorTests
 
         TickFor(12);
 
-        Assert.Contains(_actions.Calls, c => c.StartsWith("move") && c.EndsWith("умно"));
+        Assert.Contains(_actions.Calls, c => c.StartsWith("move") && c.EndsWith("автопуть"));
         Assert.Empty(_actions.FlyPoints);
         Assert.True(Logged("на месте — собираю мобов"));
         Assert.Null(_stop);

@@ -128,7 +128,7 @@ public interface IGameActions
     CallResult RecallPet();
 
     /// <summary>Бежать в точку: по прямой или <paramref name="smart"/> — с автопутём (если умеет, иначе по прямой).</summary>
-    CallResult MoveTo(Position point, bool smart);
+    CallResult MoveTo(Position point, MoveWay way);
 
     /// <summary>Собрать ресурс (трава, руда) как кликом мыши: PickupObject с gather — клиент подходит и копает сам.</summary>
     CallResult Gather(GroundItem resource);

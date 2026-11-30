@@ -5,6 +5,7 @@ using System.IO;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
+using Notes.Core.Actions;
 using Notes.Core.GameFiles;
 using Notes.Core.Memory;
 using Notes.Core.Navigation;
@@ -159,7 +160,7 @@ internal static class WalkCommand
     private static void StopAndCast(WorldReader reader, GameCalls calls, NpcInfo target, int? skill)
     {
         var here = reader.Read().Host.Position;
-        calls.Caller.MoveTo(here, smart: false);
+        calls.Caller.MoveTo(here, MoveWay.Straight);
         if (skill is null)
             return;
 
@@ -206,7 +207,7 @@ internal static class WalkCommand
             var target = path.Points[i];
             PathPoint? next = i + 1 < path.Points.Count ? path.Points[i + 1] : null;
             var start = reader.Read().Host.Position;
-            var sent = calls.Caller.MoveTo(new Position(target.X, start.Height, target.Y), smart: false);
+            var sent = calls.Caller.MoveTo(new Position(target.X, start.Height, target.Y), MoveWay.Straight);
             if (!sent.Ok)
                 return $"команда «бежать» не прошла: {sent.Details}";
             Console.WriteLine($"→ точка {i}/{path.Points.Count - 1} {target}");
@@ -238,7 +239,7 @@ internal static class WalkCommand
                     {
                         resent = true;
                         Console.WriteLine($"   стоит — команда ещё раз");
-                        var again = calls.Caller.MoveTo(new Position(target.X, p.Height, target.Y), smart: false);
+                        var again = calls.Caller.MoveTo(new Position(target.X, p.Height, target.Y), MoveWay.Straight);
                         if (!again.Ok)
                             return $"команда «бежать» не прошла: {again.Details}";
                         lastMoved = DateTime.UtcNow;

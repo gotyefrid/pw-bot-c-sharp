@@ -1108,7 +1108,7 @@ public class ActionRunnerTests
         public CallResult UseItem(InventoryItem item) => Slow();
         public CallResult SummonPet(int cage) => Slow();
         public CallResult RecallPet() => Slow();
-        public CallResult MoveTo(Position point, bool smart) => Slow();
+        public CallResult MoveTo(Position point, MoveWay way) => Slow();
         public CallResult Gather(GroundItem resource) => Slow();
         public CallResult ToggleFly() => Slow();
         public CallResult FlyTo(Position point) => Slow();

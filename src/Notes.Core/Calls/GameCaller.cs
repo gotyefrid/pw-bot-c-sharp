@@ -620,11 +620,11 @@ public sealed class GameCaller : IGameActions
         => Capabilities.WhyNot(Capability.FlyTo) is { } why ? CallResult.Refused(why) : MoveTo(point, _profile.MoveTypes.Fly);
 
     /// <summary>
-    /// Идти в точку: по прямой, как кликом по земле, или <paramref name="smart"/> — с автопутём, как кликом по карте (если он есть
-    /// у сервера, иначе по прямой). Тип точки — из <see cref="MoveTypes"/> (2 — направление, бежит бесконечно, не использовать).
+    /// Идти в точку: напрямик, как кликом по земле, или автопутём игры, как кликом по миникарте (если он есть у сервера, иначе
+    /// напрямик). Тип точки — из <see cref="MoveTypes"/> (2 — направление, бежит бесконечно, не использовать).
     /// </summary>
-    public CallResult MoveTo(Position point, bool smart)
-        => MoveTo(point, smart && Capabilities.Has(Capability.SmartMove) ? _profile.MoveTypes.Smart : _profile.MoveTypes.Direct);
+    public CallResult MoveTo(Position point, MoveWay way)
+        => MoveTo(point, way == MoveWay.GameRoute && Capabilities.Has(Capability.SmartMove) ? _profile.MoveTypes.Smart : _profile.MoveTypes.Direct);
 
     // Три вызова одной заглушкой: work = WorkMan->CreateWork(1); work->SetDestination(…); WorkMan->StartWork(…)
     private CallResult MoveTo(Position point, uint type)

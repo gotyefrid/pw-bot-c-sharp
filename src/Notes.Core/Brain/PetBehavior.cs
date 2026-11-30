@@ -214,7 +214,7 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null) :
 
         var move = w.Host.Flying == true ? new MoveAction(center with { Height = w.Host.Position.Height }, AtCenter, fly: true)
             : c.Swimming ? new MoveAction(center, AtCenter, swim: true)
-            : new MoveAction(center, AtCenter, smart: true);
+            : new MoveAction(center, AtCenter, MoveWay.GameRoute);
         var sent = c.Send(move);
         if (sent == SubmitStatus.Sent)
             c.Log.Info($"Пет отсюда не призывается — иду в центр фарма, {w.Host.Position.HorizontalDistanceTo(center):0} м");

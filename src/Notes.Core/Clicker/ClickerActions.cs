@@ -623,7 +623,7 @@ internal sealed class FollowMemberRun(uint wid, string name, int stop, bool smar
     {
         var move = c.World.Host.Flying == true ? new MoveAction(at, stop, fly: true)
             : c.Swimming ? new MoveAction(at, stop, swim: true)
-            : new MoveAction(at, stop, smart);
+            : new MoveAction(at, stop, smart ? MoveWay.GameRoute : MoveWay.Straight);
         switch (replace ? c.Replace(move) : c.Send(move))
         {
             case SubmitStatus.Sent:

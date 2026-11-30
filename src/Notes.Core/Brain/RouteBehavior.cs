@@ -219,7 +219,7 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         var move = _inAir == true
             ? new MoveAction(point.Position, MoveTolerance, fly: true) { Priority = ActionPriority.Background }
             : c.Swimming ? new MoveAction(point.Position, MoveTolerance, swim: true) { Priority = ActionPriority.Background }
-            : new MoveAction(point.Position, MoveTolerance, smart: true) { Priority = ActionPriority.Background };
+            : new MoveAction(point.Position, MoveTolerance, MoveWay.GameRoute) { Priority = ActionPriority.Background };
         // Ещё долетаем до прошлой точки — сразу к новой
         var sent = pending is null ? c.Send(move) : c.Replace(move);
         if (sent == SubmitStatus.Sent)

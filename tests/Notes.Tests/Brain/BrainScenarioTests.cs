@@ -301,7 +301,7 @@ public class BrainScenarioTests
         Tick(9); // призыв не подтвердился за 8 с
         Tick();
         Assert.StartsWith("move", LastCall);
-        Assert.EndsWith(" умно", LastCall);
+        Assert.EndsWith(" автопуть", LastCall);
 
         _world.Position = new Position(0, 0, 0);
         Tick();
@@ -868,7 +868,7 @@ public class BrainScenarioTests
         Tick();
 
         Assert.StartsWith("move", LastCall);
-        Assert.DoesNotContain(" умно", LastCall);
+        Assert.DoesNotContain(" автопуть", LastCall);
     }
 
     [Fact]
@@ -2404,7 +2404,7 @@ public class BrainScenarioTests
 
         IdleUntilReturn();
 
-        Assert.Equal(["move (50,0; 0,0; h 0,0) умно"], _actions.Calls);
+        Assert.Equal(["move (50,0; 0,0; h 0,0) автопуть"], _actions.Calls);
         Assert.Contains(_log, e => e.Message.StartsWith("Вне радиуса фарма, целей нет — возвращаюсь в центр"));
     }
 
@@ -2466,7 +2466,7 @@ public class BrainScenarioTests
         for (var i = 0; i < 8; i++)
             Tick();
 
-        Assert.Equal(goes ? [$"move ({fromCenter:0.0}; 0,0; h 0,0) умно"] : [], _actions.Calls);
+        Assert.Equal(goes ? [$"move ({fromCenter:0.0}; 0,0; h 0,0) автопуть"] : [], _actions.Calls);
         if (goes)
             Assert.Contains(_log, e => e.Message.StartsWith("Целей рядом нет 10 с — иду в центр фарма"));
     }
@@ -2659,7 +2659,7 @@ public class BrainScenarioTests
         for (var i = 0; i < 16; i++) // 4 с
             Tick();
 
-        Assert.Equal(["gather C0000001", "move (30,0; 0,0; h 0,0) умно"], _actions.Calls);
+        Assert.Equal(["gather C0000001", "move (30,0; 0,0; h 0,0) автопуть"], _actions.Calls);
         Assert.Contains(_log, e => e.Message.StartsWith("Выкопал, целей рядом нет — иду в центр фарма, 18 м"));
     }
 

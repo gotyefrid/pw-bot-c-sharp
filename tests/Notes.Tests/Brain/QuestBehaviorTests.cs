@@ -97,7 +97,7 @@ public class QuestBehaviorTests
         Tick();
 
         // Встаёт в 2,5 м от NPC, «умно»
-        Assert.Equal(["move (27,5; 0,0; h 0,0) умно"], _actions.Calls);
+        Assert.Equal(["move (27,5; 0,0; h 0,0) автопуть"], _actions.Calls);
     }
 
     [Fact]
@@ -107,7 +107,7 @@ public class QuestBehaviorTests
 
         Tick();
 
-        Assert.Equal(["move (100,0; 40,0; h 5,0) умно"], _actions.Calls);
+        Assert.Equal(["move (100,0; 40,0; h 5,0) автопуть"], _actions.Calls);
     }
 
     [Fact]
@@ -280,7 +280,7 @@ public class QuestBehaviorTests
 
         Tick();
 
-        Assert.Equal(["move (25,0; 0,0; h 0,0) умно"], _actions.Calls);
+        Assert.Equal(["move (25,0; 0,0; h 0,0) автопуть"], _actions.Calls);
     }
 
     [Fact]
@@ -291,7 +291,7 @@ public class QuestBehaviorTests
 
         Tick();
 
-        Assert.Equal(["move (120,0; 0,0; h 0,0) умно"], _actions.Calls);
+        Assert.Equal(["move (120,0; 0,0; h 0,0) автопуть"], _actions.Calls);
     }
 
     [Fact]
