@@ -4,6 +4,7 @@ using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain;
 using Notes.Core.Logging;
+using Notes.Core.Navigation;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
 using Notes.Core.World;
@@ -22,6 +23,7 @@ public class StartTripBehaviorTests
     private readonly List<LogEntry> _log = [];
     private readonly BotSettings _settings = new();
     private IBotRunner? _brain;
+    private PathPlanner? _planner;
     private int _seen;
     private int _flown;
     private int _walked;
@@ -52,7 +54,7 @@ public class StartTripBehaviorTests
     }
 
     private IBotRunner Brain => _brain ??= BotModes.Create(BotMode.FarmMobs, new ActionRunner(new GameControl(_actions), NullLogger.Instance),
-        Skills, _settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1));
+        Skills, _settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1), planner: _planner);
 
     // Шаг мозга, потом ответ «игры» на то, что он отправил
     private void Tick()
@@ -94,6 +96,27 @@ public class StartTripBehaviorTests
     }
 
     private bool Logged(string text) => _log.Any(e => e.Message.Contains(text));
+
+    private sealed class FlatSpace : IAirSpace
+    {
+        public float? Ground(float x, float y) => 0;
+        public bool Blocked(float x, float h, float y, float radius) => false;
+    }
+
+    [Fact]
+    public void NearStartWalksToCenterInsteadOfFlying()
+    {
+        // Центр на земле в 80 м (ближе «пешком, если ближе» — 150): идём нашим путём, не взлетаем
+        _planner = new PathPlanner((_, _, _, _) => new FlatSpace());
+        FarmAt(new Position(80, 0, 0));
+
+        TickFor(5);
+
+        Assert.DoesNotContain("fly-toggle", _actions.Calls);
+        Assert.Contains("move (80,0; 0,0; h 0,0)", _actions.Calls);
+        Assert.True(Logged("иду туда пешком"));
+        Assert.True(Logged("Дошёл"));
+    }
 
     [Fact]
     public void FarStartTakesOffClimbsAndLandsAtCenter()

@@ -1,4 +1,5 @@
 using Notes.Core.Actions;
+using Notes.Core.World;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
@@ -6,9 +7,10 @@ using Notes.Core.Settings;
 namespace Notes.Core.Brain;
 
 /// <summary>
-/// «Старт» не в центре фарма — сначала долететь до него (<see cref="FlightTrip"/> на высоте <see cref="TargetSettings.TravelHeight"/>),
-/// как бы близко ни был: с полётом — всегда; без полёта — автопутём пешком, только если центр дальше
-/// <see cref="TargetSettings.TravelFrom"/> (0 — никуда не летим и не идём). Центр фарма на земле, а перс на земле в радиусе фарма
+/// «Старт» не в центре фарма — сначала добраться до него. Пешком нашим путём (<see cref="SmartWalk"/>: рельеф, камни, дома) —
+/// если перс и центр на земле и центр ближе <see cref="TargetSettings.WalkUpTo"/>, и без полётника (тогда — только если центр дальше
+/// <see cref="TargetSettings.TravelFrom"/>); иначе — перелётом (<see cref="FlightTrip"/> на высоте <see cref="TargetSettings.TravelHeight"/>).
+/// <see cref="TargetSettings.TravelFrom"/> 0 — никуда не летим и не идём. Нашего пути нет (рельеф не прочитан) — как раньше перелётом. Центр фарма на земле, а перс на земле в радиусе фарма
 /// (<see cref="TargetSettings.FarmRadius"/>; радиус не задан — ближе <see cref="TargetSettings.TravelFrom"/>) — уже на фарме, никуда
 /// не летим: бой найдёт мобов и отсюда. Прилетев — как стоял перс, когда точку запоминали:
 /// центр на земле — сесть (и дождаться, пока упадёт), в воздухе — взлететь и зависнуть на его высоте, в воде — нырнуть. Только раз за «Старт». Пора сливать опыт
@@ -26,10 +28,13 @@ public sealed class StartTripBehavior : IBehavior, IMultiStepBehavior
 
     private bool _checked;
     private FlightTrip? _trip;
+    // Пешком нашим путём: куда (null — не идём)
+    private Position? _walkTo;
+    private readonly SmartWalk _walk = new();
 
     public string Name => "к центру фарма";
     public string? Status { get; private set; }
-    public string? InMiddle => _trip is null ? null : "лечу на место";
+    public string? InMiddle => _trip is not null ? "лечу на место" : _walkTo is not null ? "иду на место" : null;
 
     public bool Tick(BrainContext c)
     {
@@ -38,9 +43,11 @@ public sealed class StartTripBehavior : IBehavior, IMultiStepBehavior
         {
             _checked = true;
             _trip = Plan(c);
-            if (_trip is null)
+            if (_trip is null && _walkTo is null)
                 return false;
         }
+        if (_walkTo is { } walkTo)
+            return WalkOn(c, walkTo);
         if (_trip is null)
             return false;
 
@@ -62,7 +69,7 @@ public sealed class StartTripBehavior : IBehavior, IMultiStepBehavior
         return false;
     }
 
-    private static FlightTrip? Plan(BrainContext c)
+    private FlightTrip? Plan(BrainContext c)
     {
         var target = c.Settings.Target;
         if (target.TravelFrom <= 0 || !c.Runner.Capabilities.Has(Capability.Move))
@@ -95,8 +102,38 @@ public sealed class StartTripBehavior : IBehavior, IMultiStepBehavior
             return null;
         }
 
+        // Пешком нашим путём: оба на земле и недалеко, или полётника нет
+        var walk = spot.End == TripEnd.Ground && host.Flying != true && host.InWater != true && c.Planner is not null
+                   && (!FlightTrip.CanFly(c) || distance <= target.WalkUpTo);
+        if (walk)
+        {
+            c.Log.Info($"{where} в {distance:0} м — иду туда пешком");
+            _walkTo = spot.Position;
+            return null;
+        }
+
         c.Log.Info($"{where} в {distance:0} м — лечу туда на высоте {target.TravelHeight:0}");
         return new FlightTrip(spot, target.TravelHeight * 10);
+    }
+
+    private bool WalkOn(BrainContext c, Position to)
+    {
+        Status = $"иду на место, {c.World.Host.Position.HorizontalDistanceTo(to):0} м";
+        switch (_walk.Step(c, to, "центра фарма", tolerance: 2f))
+        {
+            case WalkStep.Walking:
+                return true;
+            case WalkStep.Arrived:
+                c.Log.Info("Дошёл");
+                break;
+            case WalkStep.Failed:
+                c.Log.Warning("Не дошёл — остаюсь здесь");
+                break;
+        }
+        _walkTo = null;
+        _walk.Reset();
+        Status = null;
+        return false;
     }
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome) => _trip?.OnOutcome(c, outcome);
@@ -105,6 +142,8 @@ public sealed class StartTripBehavior : IBehavior, IMultiStepBehavior
     {
         _checked = false;
         _trip = null;
+        _walkTo = null;
+        _walk.Reset();
         Status = null;
     }
 }

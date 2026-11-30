@@ -177,6 +177,7 @@ public sealed class BotSettings
         Target.MobTimeoutSeconds = Clamp(Target.MobTimeoutSeconds, 10, 3600);
         Target.FarmRadius = Clamp(Target.FarmRadius, 0, 500);
         Target.TravelFrom = Clamp(Target.TravelFrom, 0, 3000);
+        Target.WalkUpTo = Clamp(Target.WalkUpTo, 0, 3000);
         Target.TravelHeight = Clamp(Target.TravelHeight, 0, 800);
         Target.FarmPoints = FarmPoint.Clean(Target.FarmPoints);
         Target.FarmCenter = Target.FarmCenter?.Trim() ?? "";
@@ -383,10 +384,17 @@ public sealed class TargetSettings : SettingsPart
 
     private int _travelFrom = 100;
     /// <summary>
-    /// «Старт» без полёта дальше этого от центра фарма (сохранённой точки) — сначала дойти до него автопутём; с полётом летим
-    /// всегда. 0 — никуда не летим и не идём.
+    /// «Старт» без полётника дальше этого от центра фарма (сохранённой точки) — сначала дойти до него; с полётником — см.
+    /// <see cref="WalkUpTo"/>. 0 — никуда не летим и не идём.
     /// </summary>
     public int TravelFrom { get => _travelFrom; set => Set(ref _travelFrom, value); }
+
+    private int _walkUpTo = 150;
+    /// <summary>
+    /// «Старт» с полётником, перс на земле и центр фарма на земле ближе этого — идём пешком нашим путём (<see cref="Brain.SmartWalk"/>),
+    /// дальше — летим. 0 — всегда летим.
+    /// </summary>
+    public int WalkUpTo { get => _walkUpTo; set => Set(ref _walkUpTo, value); }
 
     private float _travelHeight = 23;
     /// <summary>На какой высоте лететь к центру фарма при «Старт» — как в игре (в памяти — в 10 раз больше).</summary>
