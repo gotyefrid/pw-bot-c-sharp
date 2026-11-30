@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Notes.Core.World;
 
@@ -33,10 +33,24 @@ public readonly record struct FollowStep(FollowState State, Position? Point = nu
 /// по горизонтали, в воздухе — в 3D): допуск игры в 2 м здесь не годится, срезает углы о стену. Стоим на месте
 /// <see cref="StuckTime"/> — команду ещё раз, потом пересчёт; <see cref="MaxStucks"/> раз подряд — не дойти.
 /// </para>
+/// <para>
+/// Цель дальше <see cref="Horizon"/> — путь считается по этапам: только до точки в <see cref="Horizon"/> м в сторону цели (загорожена —
+/// чуть в сторону), а по мере хода этап сдвигается дальше. Весь километровый путь целиком не считаем: секунда счёта и много
+/// памяти, а мобы по дороге всё равно сдвинутся. Тупик дальше этапа (озеро, хребет) этот способ не видит.
+/// </para>
 /// </summary>
 public sealed class PathFollower
 {
-    public static readonly TimeSpan ReplanPeriod = TimeSpan.FromSeconds(1);
+    public static readonly TimeSpan ReplanPeriod = TimeSpan.FromSeconds(0.5);
+
+    /// <summary>Дальше этого путь считается по этапам такой длины, м (по горизонтали).</summary>
+    public const float Horizon = 200f;
+
+    // До конца этапа осталось меньше этого (а цель дальше) — новый этап, даже если старый путь ещё годится
+    private const float StageLeft = Horizon / 2;
+
+    // Этап загорожен (точка в горе, в доме) — пробуем такие повороты от направления на цель, градусы
+    private static readonly int[] StageTurns = [0, 20, -20, 45, -45, 70, -70, 90, -90];
     public static readonly TimeSpan StuckTime = TimeSpan.FromSeconds(1.5);
     public const float StuckMove = 0.3f;
     public const int MaxStucks = 4;
@@ -115,12 +129,14 @@ public sealed class PathFollower
 
         if (_path is null || now - _plannedAt >= ReplanPeriod)
         {
-            var path = _planner.Plan(here, Goal, _mode, dangers);
+            var path = PlanStage(here, dangers);
             _plannedAt = now;
             // Старый путь годится и новый не быстрее заметно — идём старым: у цели соседние клетки сетки меняются от пересчёта
-            // к пересчёту, и перс петлял бы между ними (30.11, Probe go в воздухе)
+            // к пересчёту, и перс петлял бы между ними (30.11, Probe go в воздухе). Этапы сравниваем вместе с прямой от конца
+            // этапа до цели; до конца старого этапа осталось мало — берём новый
             var keep = _path is not null && !stuck && StillGood(here, dangers) is { } left
-                       && (!path.Found || path.Seconds > left * KeepIfFaster - 0.5f);
+                       && !StageEnding(here)
+                       && (!path.Found || Estimate(path, path.Seconds) > Estimate(_path, left) * KeepIfFaster - 0.5f);
             if (path.Found && !keep)
             {
                 note ??= _path is null ? $"путь: {path}" : $"новый путь: {path}";
@@ -144,6 +160,50 @@ public sealed class PathFollower
             return new FollowStep(FollowState.Wait, Note: note);
         _sent = target;
         return new FollowStep(FollowState.Go, target, note);
+    }
+
+    // Путь до цели или до этапа в Horizon м в её сторону
+    private PlannedPath PlanStage(Position here, IReadOnlyList<AirDanger>? dangers)
+    {
+        var flat = here.HorizontalDistanceTo(Goal);
+        if (flat <= Horizon)
+            return _planner.Plan(here, Goal, _mode, dangers);
+
+        var dx = (Goal.X - here.X) / flat;
+        var dy = (Goal.Y - here.Y) / flat;
+        PlannedPath? first = null;
+        foreach (var turn in StageTurns)
+        {
+            var a = turn * Math.PI / 180;
+            float cx = (float)(dx * Math.Cos(a) - dy * Math.Sin(a)), cy = (float)(dx * Math.Sin(a) + dy * Math.Cos(a));
+            // Высота этапа: по земле — земля; в воздухе — своя, но не ниже 10 м над землёй
+            float sx = here.X + cx * Horizon, sy = here.Y + cy * Horizon;
+            var ground = _planner.SpaceAround(here, new Position(sx, here.Height, sy)).Ground(sx, sy);
+            var height = ground is not { } g ? here.Height : _mode == PathMode.Ground ? g : Math.Max(here.Height, g + 10);
+            var stage = new Position(sx, height, sy);
+            var path = _planner.Plan(here, stage, _mode, dangers);
+            if (path.Found)
+                return path;
+            first ??= path;
+        }
+        return first!;
+    }
+
+    // Секунды пути плюс прямая от его конца до цели
+    private float Estimate(PlannedPath path, float seconds)
+    {
+        var end = path.Points[path.Points.Count - 1];
+        var speed = _mode == PathMode.Ground ? _planner.Ground.RunSpeed : PathPlanner.FlySpeed;
+        return seconds + Distance(end, Goal) / speed;
+    }
+
+    // Идём по этапу (не до самой цели), и до его конца осталось меньше StageLeft
+    private bool StageEnding(Position here)
+    {
+        if (_path is not { Found: true } path)
+            return false;
+        var end = path.Points[path.Points.Count - 1];
+        return Distance(end, Goal) > Tolerance && Distance(here, end) < StageLeft;
     }
 
     private float Distance(Position a, Position b) => _mode == PathMode.Ground ? a.HorizontalDistanceTo(b) : a.DistanceTo(b);

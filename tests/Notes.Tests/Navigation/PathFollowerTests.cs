@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using Notes.Core.Navigation;
 using Notes.Core.World;
 using Xunit;
@@ -40,6 +40,29 @@ public class PathFollowerTests
             }
         }
         return (false, limit, follower);
+    }
+
+    [Fact]
+    public void FarGoalIsPlannedByStages()
+    {
+        // До цели 1 км: путь считается только на 200 м вперёд, перс всё равно доходит
+        var follower = new PathFollower(Planner(new Space((_, _) => 0)), new Position(1000, 0, 0), PathMode.Ground);
+        follower.Tick(T0, new Position(0, 0, 0));
+        Assert.Equal(PathFollower.Horizon, follower.Path!.Length, 0);
+
+        var (arrived, steps, _) = Run(follower, new Position(0, 0, 0), limit: 3000);
+        Assert.True(arrived);
+        Assert.InRange(steps * 0.1, 195, 215); // 1000 м по 5 м/с — без лишних крюков
+    }
+
+    [Fact]
+    public void BlockedStageTurnsAside()
+    {
+        // Прямо по курсу на 200 м — стена (точка этапа в ней): этап берётся чуть в сторону
+        var wall = new Space((_, _) => 0, (x, _, y) => x > 190 && x < 210 && Math.Abs(y) < 30);
+        var follower = new PathFollower(Planner(wall), new Position(1000, 0, 0), PathMode.Ground);
+        var (arrived, _, _) = Run(follower, new Position(0, 0, 0), limit: 4000);
+        Assert.True(arrived);
     }
 
     [Fact]

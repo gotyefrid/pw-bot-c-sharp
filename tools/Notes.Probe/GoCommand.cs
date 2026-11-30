@@ -24,7 +24,7 @@ internal static class GoCommand
 {
     public const string Usage =
         "  go X Y H [--mobs [запас м]]  вести перса нашим умным путём в точку мира (x, y, высота): на земле — бегом по рельефу,\n"
-        + "            в воздухе — полётом; --mobs — обходить агр (по земле и в воздухе); пересчёт пути раз в секунду; Ctrl+C — стоп";
+        + "            в воздухе — полётом; --mobs — обходить агр (по земле и в воздухе); пересчёт пути раз в полсекунды, дальние — по этапам 200 м; Ctrl+C — стоп";
 
     private static readonly TimeSpan Limit = TimeSpan.FromMinutes(30);
 
