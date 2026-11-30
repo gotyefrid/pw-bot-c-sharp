@@ -1,0 +1,77 @@
+using System;
+using System.IO;
+using System.IO.Compression;
+using Notes.Core.GameFiles;
+using Xunit;
+
+namespace Notes.Tests.GameFiles;
+
+public class TerrainHeightsTests
+{
+    private const int Grid = 2; // клеток в стороне блока: узлов 3×3
+
+    // .t2bk из одного блока (строка, столбец) с высотами узлов
+    private static byte[] Tile(short row, short column, float[] heights)
+    {
+        var raw = new byte[heights.Length * 4];
+        Buffer.BlockCopy(heights, 0, raw, 0, raw.Length);
+        var packed = new MemoryStream();
+        packed.WriteByte(0x78);
+        packed.WriteByte(0x01);
+        using (var deflate = new DeflateStream(packed, CompressionMode.Compress, true))
+            deflate.Write(raw, 0, raw.Length);
+
+        var file = new MemoryStream();
+        var w = new BinaryWriter(file);
+        w.Write(0x54424B42); // BKBT
+        w.Write(6);
+        w.Write(1);
+        w.Write(0);
+        w.Write(20); // смещение блока
+        w.Write(0x304);
+        w.Write(row);
+        w.Write(column);
+        w.Write(1f);
+        w.Write(0);
+        w.Write((int)packed.Length);
+        w.Write(0);
+        w.Write(0);
+        w.Write(0);
+        w.Write(0);
+        w.Write(packed.ToArray());
+        return file.ToArray();
+    }
+
+    // Карта 8×8 м, блок 4 м (2 клетки по 2 м), квадрат 1024 м — все четыре блока в квадрате 1
+    private static TerrainHeights Terrain(byte[] tile) => new(8, 8, 4, Grid, t => t == 1 ? tile : null);
+
+    [Fact]
+    public void ReadsHeightsOfBlockNorthRowFirst()
+    {
+        // Блок в строке 0 (север), столбце 1 (восток): x от 0 до 4, y от 4 до 0
+        float[] h = [10, 11, 12, 20, 21, 22, 30, 31, 32];
+        var terrain = Terrain(Tile(0, 1, h));
+
+        Assert.Equal(10, terrain.GroundAt(0, 4)!.Value, 3); // северо-запад блока
+        Assert.Equal(12, terrain.GroundAt(3.999f, 4)!.Value, 1);
+        Assert.Equal(30, terrain.GroundAt(0, 0.001f)!.Value, 1); // юго-запад
+        Assert.Equal(21, terrain.GroundAt(2, 2)!.Value, 3); // середина
+        Assert.Equal(15.5f, terrain.GroundAt(1, 3)!.Value, 3); // между узлами — двулинейно
+    }
+
+    [Fact]
+    public void NoHeightWhereBlockOrTileIsMissing()
+    {
+        var terrain = Terrain(Tile(0, 1, new float[9]));
+        Assert.Null(terrain.GroundAt(-2, 2)); // блок (0, 0) в файле нет
+        Assert.Null(terrain.GroundAt(100, 100)); // за краем карты
+    }
+
+    [Fact]
+    public void RejectsUnknownVersion()
+    {
+        var data = Tile(0, 0, new float[9]);
+        data[4] = 5;
+        Assert.Throws<InvalidDataException>(() => TerrainHeights.ReadBlocks(data, Grid));
+    }
+}
