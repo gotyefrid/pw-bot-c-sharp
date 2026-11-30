@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using Notes.Core.World;
 
 namespace Notes.Core.Navigation;
@@ -129,7 +130,9 @@ public sealed class PathFollower
 
         if (_path is null || now - _plannedAt >= ReplanPeriod)
         {
-            var path = PlanStage(here, dangers);
+            // Новый путь — с запасом к агру, годность старого — без запаса: моб сдвинулся на пару шагов — путь ещё годится
+            // (30.11: без запаса путь ложился вплотную к агру, и каждый шаг моба давал новый — перс топтался 7 с)
+            var path = PlanStage(here, Widen(dangers));
             _plannedAt = now;
             // Старый путь годится и новый не быстрее заметно — идём старым: у цели соседние клетки сетки меняются от пересчёта
             // к пересчёту, и перс петлял бы между ними (30.11, Probe go в воздухе). Этапы сравниваем вместе с прямой от конца
@@ -161,6 +164,12 @@ public sealed class PathFollower
         _sent = target;
         return new FollowStep(FollowState.Go, target, note);
     }
+
+    /// <summary>Запас к агру при построении пути (сверх годности старого), м.</summary>
+    public const float DangerSlack = 2f;
+
+    private static IReadOnlyList<AirDanger>? Widen(IReadOnlyList<AirDanger>? dangers)
+        => dangers?.Select(d => d with { Radius = d.Radius + DangerSlack }).ToList();
 
     // Путь до цели или до этапа в Horizon м в её сторону
     private PlannedPath PlanStage(Position here, IReadOnlyList<AirDanger>? dangers)
