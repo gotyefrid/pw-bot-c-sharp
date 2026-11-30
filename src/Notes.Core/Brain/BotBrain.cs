@@ -136,6 +136,9 @@ public sealed class BotBrain : IBotRunner
     /// <summary>Действия, отправленные в игру и ещё не проверенные (отладка: куда бот идёт).</summary>
     public IReadOnlyList<GameAction> Pending => _context.Runner.Pending;
 
+    /// <summary>Куда идём нашим путём (последний ход ведения); null — не идём.</summary>
+    public WalkShown? Walk => _context.Walk;
+
     // Те же признаки «посреди дела», что ждёт слив опыта, и ещё: на нас напали, перс мёртв (встаёт)
     private string? BusyNow(WorldState world)
     {

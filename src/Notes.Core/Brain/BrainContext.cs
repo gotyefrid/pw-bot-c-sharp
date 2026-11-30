@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Notes.Core.Actions;
 using Notes.Core.Logging;
@@ -59,6 +59,9 @@ public sealed class BrainContext
 
     /// <summary>Наш умный путь (рельеф, тела, агр) для <see cref="SmartWalk"/>; null — рельефа нет, ходим как раньше.</summary>
     public Navigation.PathPlanner? Planner { get; init; }
+
+    /// <summary>Куда бот идёт нашим путём сейчас (для 3D-картинки); null — не идёт. Ставит <see cref="SmartWalk"/>.</summary>
+    public WalkShown? Walk { get; set; }
 
     /// <summary>Куда мозг отдаёт события статистики (<see cref="StatsWatcher"/>); null — не ведём. Поведениям не нужна.</summary>
     internal IStatsSink? Stats { get; init; }
@@ -208,3 +211,6 @@ public interface IWatchingBehavior
     /// <param name="acted">Кто занял ход; null — никто.</param>
     void Observe(BrainContext context, IBehavior? acted);
 }
+
+/// <summary>Наш путь, по которому бот идёт: цель, что это, сам путь (весь этап) и когда обновлён.</summary>
+public sealed record WalkShown(Position Goal, string What, Navigation.PlannedPath? Path, DateTime At);

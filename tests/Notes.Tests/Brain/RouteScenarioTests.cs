@@ -214,6 +214,25 @@ public class RouteScenarioTests
     }
 
     [Fact]
+    public void ResourceDugByOthersOnTheWayGoesToNextPoint()
+    {
+        // Летим к руде у точки 1, её выкопал другой — шаг к ней бросаем и сразу к точке 2
+        OurPath();
+        Route(60, -60);
+        AddResource(0xC0000001, 40, "Железная руда");
+        for (var i = 0; i < 20 && !_actions.Calls.Any(c => c.StartsWith("move (40")); i++)
+            Tick();
+        Assert.Contains("move (40,0; 0,0; h 0,0)", _actions.Calls);
+
+        _world.Ground.Clear();
+        for (var i = 0; i < 20 && !_actions.Calls.Any(c => c.StartsWith("move (-60")); i++)
+            Tick();
+
+        Assert.Contains(_log, e => e.Message == "Ресурс, к которому шёл, пропал — дальше");
+        Assert.Contains("move (-60,0; 0,0; h 0,0)", _actions.Calls);
+    }
+
+    [Fact]
     public void StartsFromChosenPoint()
     {
         Route(50, 100, 150);

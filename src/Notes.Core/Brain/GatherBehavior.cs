@@ -123,7 +123,13 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             .OrderBy(i => i.Offset.Direct)
             .FirstOrDefault(i => Safe(c, i));
         if (resource is null)
+        {
+            // Шли к ресурсу, а его выкопали другие (или стал не нужен) — шаг к нему не долетать: обход сразу идёт дальше
+            if (_walk.Active)
+                c.Log.Info("Ресурс, к которому шёл, пропал — дальше");
+            _walk.Stop(c);
             return false;
+        }
 
         if (!resource.Special && w.BagFull)
             c.Say($"gather-into-stack-{resource.Id:X8}", $"Сумка полна, но добыча {resource.Name} ляжет в начатую стопку — копаю", seconds: 600);
