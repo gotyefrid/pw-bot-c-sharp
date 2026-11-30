@@ -57,9 +57,6 @@ public sealed class BrainContext
     public ILogger Log { get; }
     public Random Random { get; }
 
-    /// <summary>Камни, дома и деревья вокруг перса для обхода (<see cref="ObstacleWalk"/>); null — не знаем, ходим как раньше.</summary>
-    public Navigation.ObstacleMap? Obstacles { get; init; }
-
     /// <summary>Наш умный путь (рельеф, тела, агр) для <see cref="SmartWalk"/>; null — рельефа нет, ходим как раньше.</summary>
     public Navigation.PathPlanner? Planner { get; init; }
 

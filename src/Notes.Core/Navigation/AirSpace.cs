@@ -91,7 +91,7 @@ public sealed class AirMap
             var rows = Terrain.TileRows;
             var columns = Terrain.TileColumns;
             var models = SceneObstacles.LoadFromGameDirectory(_gameDirectory, _map, [t], _format, out var modelsProblem);
-            var (minX, minY, maxX, maxY) = ObstacleMap.TileBounds(t, rows, columns);
+            var (minX, minY, maxX, maxY) = TerrainHeights.TileBounds(t, rows, columns);
             var trees = SceneTrees.LoadFromGameDirectory(_gameDirectory, _map, minX, minY, maxX, maxY, _format, out var treesProblem, wholeTree: true);
             _report?.Invoke($"Воздух: квадрат {t} — тел моделей {models.Brushes.Count}, деревьев {trees.TreeCount}"
                             + (modelsProblem is null ? "" : $"; модели: {modelsProblem}")

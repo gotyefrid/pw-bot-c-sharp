@@ -110,12 +110,37 @@ public sealed class PathPlanner
         return seconds;
     }
 
+    /// <summary>
+    /// Место вокруг двух точек уже прочитано — путь посчитается быстро. Нет — начинает читать в фоне и отвечает false: звать из хода
+    /// мозга перед <see cref="StillGood"/> и <see cref="Plan"/>, чтобы ход не ждал секунды чтения файлов.
+    /// </summary>
+    public bool Ready(Position a, Position b)
+    {
+        var key = Key(a, b);
+        lock (_lock)
+        {
+            if (_key == key && _space is not null)
+                return true;
+            if (_loading is { IsCompleted: false })
+                return false;
+            _loading = System.Threading.Tasks.Task.Run(() => SpaceAround(a, b));
+            return false;
+        }
+    }
+
+    private System.Threading.Tasks.Task? _loading;
+
+    private static (int, int, int, int) Key(Position a, Position b)
+    {
+        var margin = Math.Max(80f, Math.Min(420f, a.DistanceTo(b) * 0.5f)) + 20;
+        return ((int)Math.Floor((Math.Min(a.X, b.X) - margin) / SpaceGrid), (int)Math.Floor((Math.Min(a.Y, b.Y) - margin) / SpaceGrid),
+            (int)Math.Ceiling((Math.Max(a.X, b.X) + margin) / SpaceGrid), (int)Math.Ceiling((Math.Max(a.Y, b.Y) + margin) / SpaceGrid));
+    }
+
     /// <summary>Воздух вокруг двух точек (для показа: земля и тела).</summary>
     public IAirSpace SpaceAround(Position a, Position b)
     {
-        var margin = Math.Max(80f, Math.Min(420f, a.DistanceTo(b) * 0.5f)) + 20;
-        var key = ((int)Math.Floor((Math.Min(a.X, b.X) - margin) / SpaceGrid), (int)Math.Floor((Math.Min(a.Y, b.Y) - margin) / SpaceGrid),
-            (int)Math.Ceiling((Math.Max(a.X, b.X) + margin) / SpaceGrid), (int)Math.Ceiling((Math.Max(a.Y, b.Y) + margin) / SpaceGrid));
+        var key = Key(a, b);
         lock (_lock)
             if (_key == key && _space is not null)
                 return _space;

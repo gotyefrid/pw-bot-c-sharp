@@ -90,8 +90,8 @@ internal static class MoveMapCommand
         Console.WriteLine($"Деревьев рядом: {trees.TreeCount}, тел у них: {trees.Brushes.Count}"
                           + (trees.TreeKindsWithoutShape > 0 ? $", видов без формы (кусты): {trees.TreeKindsWithoutShape}" : ""));
         var obstacles = new SceneObstacles(all.Brushes.Concat(trees.Brushes).Where(b => b.MaxX > minX && b.MinX < maxX && b.MaxY > minY && b.MinY < maxY
-                                                                  && b.MaxHeight > me.Height - WalkArea.Below
-                                                                  && b.MinHeight < me.Height + WalkArea.Above).ToList());
+                                                                  && b.MaxHeight > me.Height - Below
+                                                                  && b.MinHeight < me.Height + Above).ToList());
         Console.WriteLine($"Тел столкновений (камни, постройки) в квадратах {string.Join(", ", tiles)}: {all.Brushes.Count}, рядом: {obstacles.Brushes.Count}");
         if (!useMoveMap)
         {
@@ -99,12 +99,14 @@ internal static class MoveMapCommand
             map = new MoveMap(map.Name, map.Rows, map.Columns, []);
         }
 
-        return new Scene(map, obstacles, new WalkArea(map, obstacles, me.Height),
-            new WalkArea(map, obstacles, me.Height, WalkArea.ComfortRadius)) { Trees = trees };
+        return new Scene(map, obstacles) { Trees = trees };
     }
 
-    /// <summary><see cref="Area"/> — впритирку, <see cref="Comfort"/> — с запасом от препятствий.</summary>
-    public sealed record Scene(MoveMap Map, SceneObstacles Obstacles, WalkArea Area, WalkArea Comfort)
+    // Тела в полосе от Below ниже ног до Above выше — мешают ходьбе (так рисуем)
+    private const float Below = 2f;
+    private const float Above = 2.5f;
+
+    public sealed record Scene(MoveMap Map, SceneObstacles Obstacles)
     {
         /// <summary>Только деревья — на картинке своим цветом.</summary>
         public SceneObstacles Trees { get; init; } = SceneObstacles.Empty;
@@ -120,7 +122,7 @@ internal static class MoveMapCommand
             true => "клетка проходима",
             false => "клетка непроходима (стоит у края препятствия, в воздухе или карта не та)",
             _ => "здесь у клиента карты нет",
-        } + (scene.Area.IsFree(me.X, me.Y) ? "" : "; вплотную к препятствию"));
+        });
 
         var size = radius * 2 * Scale;
         using (var image = new Bitmap(size, size, PixelFormat.Format24bppRgb))
@@ -132,8 +134,8 @@ internal static class MoveMapCommand
                 {
                     var x = center.X - radius + (px + 0.5f) / Scale;
                     var y = center.Y + radius - (py + 0.5f) / Scale;
-                    var color = scene.Trees.Blocks(x, y, me.Height - WalkArea.Below, me.Height + WalkArea.Above) ? Tree
-                        : scene.Obstacles.Blocks(x, y, me.Height - WalkArea.Below, me.Height + WalkArea.Above) ? Rock
+                    var color = scene.Trees.Blocks(x, y, me.Height - Below, me.Height + Above) ? Tree
+                        : scene.Obstacles.Blocks(x, y, me.Height - Below, me.Height + Above) ? Rock
                         : scene.Map.Walkable(x, y) switch { true => Open, false => Closed, _ => Unknown };
                     image.SetPixel(px, py, color);
                 }
@@ -194,3 +196,6 @@ internal static class MoveMapCommand
                           + (trail is { Count: > 1 } ? "; красная линия — где перс шёл на самом деле" : ""));
     }
 }
+
+/// <summary>Точка по земле (x, y мира) — для картинки карты.</summary>
+internal readonly record struct PathPoint(float X, float Y);

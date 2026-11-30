@@ -86,6 +86,16 @@ public sealed class TerrainHeights
         return new TerrainHeights(BitConverter.ToSingle(trn, 8), BitConverter.ToSingle(trn, 12), blockSize, blockGrid, readTile);
     }
 
+    /// <summary>Границы квадрата карты по номеру (как у папок litmodels: с северо-запада, с 1).</summary>
+    public static (float MinX, float MinY, float MaxX, float MaxY) TileBounds(int tile, int rows, int columns)
+    {
+        var row = (tile - 1) / columns;
+        var column = (tile - 1) % columns;
+        var minX = column * MoveMap.TileSize - columns * MoveMap.TileSize / 2f;
+        var minY = (rows - row - 1) * MoveMap.TileSize - rows * MoveMap.TileSize / 2f;
+        return (minX, minY, minX + MoveMap.TileSize, minY + MoveMap.TileSize);
+    }
+
     /// <summary>Номер квадрата (с 1) по точке мира; null — за краем карты.</summary>
     public int? TileAt(float x, float y)
     {

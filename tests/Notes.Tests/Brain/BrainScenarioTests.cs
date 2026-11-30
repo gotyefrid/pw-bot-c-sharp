@@ -1695,6 +1695,24 @@ public class BrainScenarioTests
     }
 
     [Fact]
+    public void ResourceBehindRockIsReachedBySmartWalk()
+    {
+        // Камень в 25 м на прямой до руды в 50 м: сначала обход нашим путём («напрямик» в сторону), потом копать
+        _planner = new PathPlanner((_, _, _, _) => new RockSpace());
+        _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0)); // место уже прочитано
+        GatherWithPickaxe();
+        AddOre(0xC0000001, 50);
+
+        Tick();
+        Tick();
+
+        var first = _actions.Calls.First();
+        Assert.StartsWith("move", first);
+        Assert.DoesNotContain("автопуть", first);
+        Assert.Contains(_log, e => e.Message.StartsWith("Обход до"));
+    }
+
+    [Fact]
     public void GatherDigsResourcesBeforeMobs()
     {
         GatherWithPickaxe();

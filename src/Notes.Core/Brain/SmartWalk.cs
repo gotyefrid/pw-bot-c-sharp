@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Notes.Core.Actions;
 using Notes.Core.Logging;
@@ -39,6 +40,7 @@ public sealed class SmartWalk
     private PathFollower? _follower;
     private Task<FollowStep>? _tick;
     private string _what = "";
+    private MoveAction? _move;
 
     /// <summary>Идём ли сейчас нашим путём.</summary>
     public bool Active => _follower is not null;
@@ -106,15 +108,27 @@ public sealed class SmartWalk
                 var move = new MoveAction(point, follower.Reached, fly: follower.Mode == PathMode.Air) { Priority = priority };
                 if (c.Replace(move) == SubmitStatus.Failed)
                     c.Log.Debug($"Наш путь до {_what}: команда не отправилась");
+                else
+                    _move = move;
                 return WalkStep.Walking;
             default:
                 return WalkStep.Walking;
         }
     }
 
+    /// <summary>Бросить путь (цель сменилась, ход забрал другой): свою команду ходьбы забываем.</summary>
+    public void Stop(BrainContext c)
+    {
+        if (_move is not null && c.Mine.Contains(_move))
+            c.Forget(_move);
+        Reset();
+    }
+
+    /// <summary>Сброс без контекста (бот остановлен): действия ходьбы исполнитель сбросит сам.</summary>
     public void Reset()
     {
         _follower = null;
         _tick = null;
+        _move = null;
     }
 }
