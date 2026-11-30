@@ -143,12 +143,11 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null) :
 
         if (inCage.HpPercent < settings.HealPercent && c.World.Skill(c.Skills.HealPet) is { IsReady: true })
         {
-            // Пета загораживает камень, дом или дерево — сначала обходим: лечение «как кнопкой» ведёт перса по прямой в препятствие
-            // В радиусе лечения (дальность скилла, как в подсказке, с запасом 1 м) — лечим сквозь препятствия, не обходим
+            // Сначала подходим нашим путём на дальность лечения (дальность скилла, как в подсказке, с запасом 1 м), потом лечим
             var range = c.World.Skill(c.Skills.HealPet)?.Range is { } r ? r - 1 : 0;
-            if (c.World.Npcs.FirstOrDefault(n => n.Wid == pet.ActiveWid) is { } petNpc && _walk.Step(c, petNpc.Position, "пета", within: range))
+            if (c.World.Npcs.FirstOrDefault(n => n.Wid == pet.ActiveWid) is { } petNpc && _walk.Step(c, petNpc.Position, "пета", range))
             {
-                Status = "обхожу препятствие к пету";
+                Status = "иду к пету";
                 return true;
             }
 
@@ -254,7 +253,7 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null) :
             c.Log.Info(_feeding.Report(feed.Item.Tid, outcome.Status == ActionStatus.Confirmed, c.Now));
     }
 
-    private readonly ObstacleWalk _walk = new();
+    private readonly ApproachWalk _walk = new();
 
     public void Reset()
     {

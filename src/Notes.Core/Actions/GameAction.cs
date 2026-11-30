@@ -931,7 +931,7 @@ public sealed class GatherAction(GroundItem resource) : GameAction
 
 /// <summary>
 /// Как идти по земле одной командой (<see cref="MoveAction"/>). Обход препятствий — не здесь: это массив команд «напрямик»
-/// (<see cref="Brain.ObstacleWalk"/>, полётный путь <see cref="Navigation.AirPathFinder"/>).
+/// (<see cref="Brain.ApproachWalk"/>, полётный путь <see cref="Navigation.AirPathFinder"/>).
 /// </summary>
 public enum MoveWay
 {

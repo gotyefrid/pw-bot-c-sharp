@@ -14,7 +14,7 @@ public enum DealStep
 }
 
 /// <summary>
-/// Одна услуга NPC: подойти по прямой (загораживает препятствие — своим обходом, <see cref="ObstacleWalk"/>; не автопутём клиента)
+/// Одна услуга NPC: подойти по прямой (загораживает препятствие — своим обходом, <see cref="ApproachWalk"/>; не автопутём клиента)
 /// на <see cref="TalkDistance"/>, «привет», через <see cref="DialogWait"/> — попросить (взять или сдать задание, выучить скилл),
 /// дождаться итога в снимке (<see cref="DealWait"/>), закрыть окно. Не вышло — ещё раз, всего <see cref="Tries"/> раза. Тот же
 /// разговор, что у «Прокачать друида» (<see cref="QuestBehavior"/>), без его скриптов после сдачи.
@@ -37,7 +37,7 @@ public sealed class NpcDeal
     private Stage _stage;
     private DateTime _at;
     private int _tries;
-    private readonly ObstacleWalk _walk = new();
+    private readonly ApproachWalk _walk = new();
 
     /// <param name="npcTid">К какому NPC (tid).</param>
     /// <param name="key">Что делаем — номер задания или скилла (для списка «не вышло» у вызывающего).</param>
@@ -129,7 +129,7 @@ public sealed class NpcDeal
             return Fail($"{npc.Name} {(npc.Offset.Vertical > 0 ? "выше" : "ниже")} на {Math.Abs(npc.Offset.Vertical):0} м — не подойти");
 
         var point = Toward(w.Host.Position, npc.Position, Math.Max(1f, npc.Offset.FlatWithin(NpcStop)));
-        if (_walk.Step(c, point, npc.Name))
+        if (_walk.Step(c, npc.Position, npc.Name, TalkDistance))
             return DealStep.Going;
         if (c.Mine.OfType<MoveAction>().FirstOrDefault() is { } going && going.Point.HorizontalDistanceTo(point) <= 3)
             return DealStep.Going;

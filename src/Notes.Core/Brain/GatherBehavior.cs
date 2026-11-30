@@ -163,11 +163,10 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             c.Log.Info($"Не спустился к {resource.Name} (полёт не отправился) — копаю, путь выберет игра");
         }
 
-        // Ресурс за камнем, домом или деревом — сначала обходим: копание «как мышкой» бежит по прямой и упирается. Шаги фоновые,
-        // как сам бег к ресурсу: нападут — бой их перебьёт
-        if (_walk.Step(c, resource.Position, resource.Name, ActionPriority.Background))
+        // Сначала подходим нашим путём на 2,5 м, потом копаем. Шаги фоновые, как сам бег к ресурсу: нападут — бой их перебьёт
+        if (_walk.Step(c, resource.Position, resource.Name, ApproachWalk.PickupReach, ActionPriority.Background))
         {
-            Status = $"обхожу препятствие к {resource.Name}, {resource.Offset.Direct:0} м";
+            Status = $"иду к {resource.Name}, {resource.Offset.Direct:0} м";
             return true;
         }
 
@@ -394,7 +393,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         c.Log.Warning($"{gather.Item.Name}: {why} — не копаю {SkipFor.TotalMinutes:0} мин");
     }
 
-    private readonly ObstacleWalk _walk = new();
+    private readonly ApproachWalk _walk = new();
 
     public void Reset()
     {

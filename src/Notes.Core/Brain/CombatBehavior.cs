@@ -300,7 +300,7 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
 
     private bool Leaves(BrainContext c, NpcInfo mob) => leaveDangerous && DangerZones.Flee(mob, c.Settings.Route);
 
-    private readonly ObstacleWalk _walk = new();
+    private readonly ApproachWalk _walk = new();
 
     // Запас к выученной дальности скилла: моб чуть сдвинется — всё ещё в радиусе
     private const float RangeMargin = 1f;
@@ -331,18 +331,20 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
                 return true;
         }
 
-        // Моба загораживает камень, дом или дерево — обходим, пока прямая до него не откроется (скилл «как кнопкой» иначе ведёт
-        // перса по прямой в препятствие). Скилл бьёт сквозь препятствия: моб уже в радиусе скилла (с запасом 1 м) и не дальше
-        // «подходить на» — не обходим, бьём с места
+        // Сначала подходим нашим путём на дальность (скилл — его дальность с запасом 1 м, но не дальше «подходить на»; только
+        // удар — 3 м), потом бьём. Скилл бьёт сквозь препятствия: в дальности — с места
         var combo = combat.UseSkill && combat.UseCombo ? _combo.Pick(combat.Combo, w, mob, c.Now - _fightStarted, c.Now) : null;
         var range = combo is not null ? combo.Row is { } row ? w.Skill(row.SkillId)?.Range : ComboRange(w, combat.Combo)
             : combat.UseSkill ? w.Skill(combat.AttackSkillId)?.Range : null;
-        var within = range is { } r ? r - RangeMargin : 0;
-        if (within > 0 && combat.ComeCloser)
-            within = Math.Min(within, combat.ComeCloserDistance);
-        if (_walk.Step(c, mob.Position, mob.Name, within: within))
+        // Скиллу жать сейчас нечего (перезарядка, в связке ничего не подходит) — бьём ударом: подходим на 3 м
+        var skillNow = combo is not null ? combo.Row is not null || combo.Waiting is not null
+            : combat.UseSkill && w.Skill(combat.AttackSkillId) is { IsReady: true };
+        var reach = range is { } r && (skillNow || !combat.UseSword) ? r - RangeMargin : combat.UseSword ? ApproachWalk.MeleeReach : 0;
+        if (reach > 0 && combat.ComeCloser)
+            reach = Math.Min(reach, combat.ComeCloserDistance);
+        if (_walk.Step(c, mob.Position, mob.Name, reach))
         {
-            Status = $"обхожу препятствие к {mob.Name}";
+            Status = $"бой: {mob.Name} — подхожу, {mob.Offset}";
             return true;
         }
 

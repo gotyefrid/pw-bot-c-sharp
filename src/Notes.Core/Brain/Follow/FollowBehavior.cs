@@ -24,7 +24,7 @@ internal static class Leader
 
 /// <summary>
 /// «Следовать»: идти за главным. Отстал дальше <see cref="Settings.FollowSettings.Distance"/> — идёт к нему по земле, как выбрано
-/// (<see cref="FollowPath"/>: по прямой; по прямой со своим обходом препятствий, <see cref="ObstacleWalk"/>; автопутём клиента; в воздухе —
+/// (<see cref="FollowPath"/>: по прямой; по прямой со своим обходом препятствий, <see cref="ApproachWalk"/>; автопутём клиента; в воздухе —
 /// летит с его высотой, в воде — плывёт) и останавливается примерно на половине этого расстояния; главный ушёл от точки,
 /// к которой идём, — к новому месту. Главный взлетел — взлетает (если включено «летать»); главный на земле, а мы рядом в воздухе —
 /// садится. Главный дальше <see cref="TooFar"/> (телепорт) — ждёт на месте. Главного не видно — ждёт, бота не останавливает.
@@ -42,7 +42,7 @@ public sealed class FollowBehavior(LeaderBoard board) : IBehavior
     private const float LandMargin = 5f;
 
     private DateTime _movedAt;
-    private readonly ObstacleWalk _walk = new();
+    private readonly ApproachWalk _walk = new();
 
     public string Name => "следовать";
     public string? Status { get; private set; }
@@ -96,10 +96,11 @@ public sealed class FollowBehavior(LeaderBoard board) : IBehavior
         }
 
         Status = $"иду за {name}: {distance:0} м";
-        // Свой обход — только по земле (в воздухе и в воде он сам не нужен)
-        if (s.Path == FollowPath.Obstacles && _walk.Step(c, at, name))
+        // Свой путь: подходим на дистанцию следования (в воде — как раньше, по прямой)
+        var stop = Math.Max(FollowSettings.MinDistance, s.Distance / 2f);
+        if (s.Path == FollowPath.Obstacles && _walk.Step(c, at, name, stop))
             return true;
-        return Go(c, at, Math.Max(FollowSettings.MinDistance, s.Distance / 2f));
+        return Go(c, at, stop);
     }
 
     // Идти к главному; уже идём к точке рядом с ним — ждём, он ушёл от неё — к новому месту

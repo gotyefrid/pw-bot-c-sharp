@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
@@ -30,7 +30,6 @@ public sealed class LootBehavior : IBehavior
     private static readonly TimeSpan DropWait = TimeSpan.FromSeconds(0.5);
     // Предметы не поднимаются (сумка полна, а мы этого не видим) — сколько неудач подряд терпим и на сколько бросаем
     // Ближе этого к предмету обход препятствий не нужен — подбираем с места. 3 м — начальная прикидка, проверить в игре
-    private const float PickupReach = 3f;
 
     private const int ItemFailuresToPause = 2;
     private static readonly TimeSpan ItemPause = TimeSpan.FromMinutes(3);
@@ -83,8 +82,9 @@ public sealed class LootBehavior : IBehavior
         }
 
         // Подбор занимает тело: ждём прошлый подбор, бег, каст (скилл, заказанный ещё по живому, кастуется после смерти;
-        // клиент 1.4.6 при касте молча отбрасывает подбор). Ждём здесь, а не отправляем «в занято», — иначе считали бы попытки
-        if (c.Runner.BodyBusy(w) is { } busy)
+        // клиент 1.4.6 при касте молча отбрасывает подбор). Ждём здесь, а не отправляем «в занято», — иначе считали бы попытки.
+        // Свой подход к предмету не ждём: его ведёт и бросает _walk
+        if (!_walk.Active && c.Runner.BodyBusy(w) is { } busy)
         {
             Status = $"лут: жду — {busy}";
             return true;
@@ -132,11 +132,10 @@ public sealed class LootBehavior : IBehavior
             return Done(c);
         }
 
-        // Предмет за камнем, домом или деревом — сначала обходим: подбор «как мышкой» бежит по прямой и упирается.
-        // Рядом (PickupReach) не обходим: подбор дотянется с места
-        if (_walk.Step(c, item.Position, item.Name, within: PickupReach))
+        // Сначала подходим нашим путём на 2,5 м, потом подбор
+        if (_walk.Step(c, item.Position, item.Name, ApproachWalk.PickupReach))
         {
-            Status = $"лут: обхожу препятствие к {item.Name}";
+            Status = $"лут: иду к {item.Name}";
             return true;
         }
 
@@ -202,7 +201,7 @@ public sealed class LootBehavior : IBehavior
         return false;
     }
 
-    private readonly ObstacleWalk _walk = new();
+    private readonly ApproachWalk _walk = new();
 
     public void Reset()
     {

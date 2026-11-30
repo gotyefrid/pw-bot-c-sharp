@@ -582,7 +582,7 @@ public enum FollowPath
 {
     /// <summary>По прямой, как клик по земле: препятствия главный обходит или перепрыгивает сам, помощник повторяет.</summary>
     Direct,
-    /// <summary>По прямой, а камни, дома и деревья обходит свой путь бота (<see cref="Brain.ObstacleWalk"/>).</summary>
+    /// <summary>По прямой, а камни, дома и деревья обходит свой путь бота (<see cref="Brain.ApproachWalk"/>).</summary>
     Obstacles,
     /// <summary>Автопуть клиента, как клик по карте. Нет у сервера — по прямой.</summary>
     Client,
@@ -660,7 +660,7 @@ public sealed class CombatSettings : SettingsPart
     private float _comeCloserDistance = 8;
     public float ComeCloserDistance { get => _comeCloserDistance; set => Set(ref _comeCloserDistance, value); }
 
-    // Как подходить к мобу, больше не выбирается: по прямой, а камни, дома и деревья обходит свой путь (ObstacleWalk).
+    // Как подходить к мобу, больше не выбирается: по прямой, а камни, дома и деревья обходит свой путь (ApproachWalk).
     // Старый ключ «ApproachPath» в файлах настроек просто пропускается
 }
 

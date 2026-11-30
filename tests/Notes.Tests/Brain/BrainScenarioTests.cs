@@ -1243,7 +1243,7 @@ public class BrainScenarioTests
         Tick();
 
         // К месту смерти не идём — подбор «как мышкой» сам подводит к предмету
-        Assert.Equal("pickup-approach C0000002", LastCall);
+                Assert.Equal("pickup-approach C0000002", LastCall);
         Assert.DoesNotContain("pickup-approach C0000001", _actions.Calls);
         Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("move"));
     }
@@ -1482,7 +1482,7 @@ public class BrainScenarioTests
         _world.Ground.Add(new GroundItem(0, 0xC0000003, 3044, GroundItemKind.Money, new Position(4, 0, 0), "Монета"));
 
         Tick();
-        Assert.Equal("pickup-approach C0000002", LastCall); // ляжет в стопку
+                Assert.Equal("pickup-approach C0000002", LastCall); // ляжет в стопку
         _world.Ground.RemoveAt(1);
         Tick(2);
         Tick(1.5); // пауза между подборами 0.7–1.3 с
@@ -1530,7 +1530,7 @@ public class BrainScenarioTests
         for (var i = 0; i < 2; i++)
         {
             Tick();
-            Assert.Equal("pickup-approach C0000002", LastCall);
+                    Assert.Equal("pickup-approach C0000002", LastCall);
 
             _world.SetPet(1, hpRatio: 0.5f);
             _world.SetCooldown(330, 0);
@@ -1543,7 +1543,7 @@ public class BrainScenarioTests
         }
 
         Tick();
-        Assert.Equal("pickup-approach C0000002", LastCall);
+                Assert.Equal("pickup-approach C0000002", LastCall);
         Assert.DoesNotContain(_log, e => e.Message.Contains("только монеты"));
     }
 
@@ -1564,7 +1564,7 @@ public class BrainScenarioTests
         _world.Ground.Add(new GroundItem(0, 0xC0000002, 3044, GroundItemKind.Money, new Position(3, 0, 0), "Монета"));
         Tick();
 
-        Assert.Equal("pickup-approach C0000002", LastCall);
+                Assert.Equal("pickup-approach C0000002", LastCall);
     }
 
     [Fact]
@@ -1579,7 +1579,7 @@ public class BrainScenarioTests
         _world.Replace(mob, m => m with { State = NpcState.Dead });
         _world.Ground.Add(new GroundItem(0, 0xC0000002, 3044, GroundItemKind.Money, new Position(3, 0, 0), "Монета"));
         Tick();
-        Assert.Equal("pickup-approach C0000002", LastCall);
+                Assert.Equal("pickup-approach C0000002", LastCall);
 
         var attacker = _world.AddMob(0x80000009, "Медведь", 6, targetWid: FakeWorld.HostWid);
         _world.Ground.Clear();
@@ -1635,7 +1635,7 @@ public class BrainScenarioTests
         var first = _actions.Calls.First();
         Assert.StartsWith("move", first);
         Assert.DoesNotContain("автопуть", first);
-        Assert.Contains(_log, e => e.Message.StartsWith("Обход до"));
+        Assert.Contains(_log, e => e.Message.StartsWith("Подход к"));
     }
 
     [Fact]
@@ -2376,6 +2376,75 @@ public class BrainScenarioTests
     {
         public float? Ground(float x, float y) => 0;
         public bool Blocked(float x, float h, float y, float radius) => (x - 25) * (x - 25) + y * y < (3 + radius) * (3 + radius);
+    }
+
+    private sealed class OpenSpace : IAirSpace
+    {
+        public float? Ground(float x, float y) => 0;
+        public bool Blocked(float x, float h, float y, float radius) => false;
+    }
+
+    // Наш путь по ровному месту, место уже прочитано
+    private void OpenGround()
+    {
+        _planner = new PathPlanner((_, _, _, _) => new OpenSpace());
+        _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0));
+    }
+
+    [Fact]
+    public void OreIsApproachedTo2_5mThenDug()
+    {
+        OpenGround();
+        GatherWithPickaxe();
+        AddOre(0xC0000001, 20);
+
+        Tick();
+        Tick();
+        Assert.StartsWith("move", _actions.Calls.First());
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather") || c.Contains("автопуть"));
+
+        _world.Position = new Position(18, 0, 0); // дошли: 2 м
+        Tick();
+        Tick();
+        Assert.Equal("gather C0000001", LastCall);
+    }
+
+    [Fact]
+    public void SwordRunsTo3mThenAttacks()
+    {
+        OpenGround();
+        _settings.Target.KillMobs = true;
+        _settings.Combat.UseSword = true;
+        _world.TargetWid = _world.AddMob(0x80000001, "Волк", 15, hp: 500).Wid;
+
+        Tick();
+        Tick();
+        Assert.StartsWith("move", _actions.Calls.First());
+        Assert.DoesNotContain("attack", _actions.Calls);
+
+        _world.Position = new Position(12.5f, 0, 0); // 2,5 м
+        Tick();
+        Tick();
+        Assert.Equal("attack", LastCall);
+    }
+
+    [Fact]
+    public void LootIsApproachedTo2_5mThenPicked()
+    {
+        OpenGround();
+        _settings.Loot.Radius = 10;
+        KillMobForLoot(); // моб умер в 2 м
+        _world.Ground.Add(new GroundItem(0, 0xC0000002, 8094, GroundItemKind.Item, new Position(9, 0, 0), "Мягкий мех"));
+
+        Tick();
+        Tick();
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("pickup"));
+        Assert.StartsWith("move", LastCall);
+
+        _world.Position = new Position(7, 0, 0); // 2 м
+        Tick();
+        Tick();
+                Assert.Equal("pickup-approach C0000002", LastCall);
     }
 
     [Fact]
