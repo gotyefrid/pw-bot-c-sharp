@@ -68,6 +68,17 @@ public class GroundPathFinderTests
     }
 
     [Fact]
+    public void GoesDownCliffStraightButNotUp()
+    {
+        // Стенка 70° высотой 8,25 м поперёк всего поля: вниз — напрямик (съезжаем), вверх — никак
+        var finder = new GroundPathFinder(new Space((x, _) => Math.Max(0, Math.Min(23 - x, 3)) * 2.75f));
+        var down = finder.Find(P(10, 0, 8.25f), P(40, 0));
+        Assert.True(down.Found, down.Problem);
+        Assert.Equal(2, down.Points.Count);
+        Assert.False(finder.Find(P(40, 0), P(10, 0, 8.25f)).Found);
+    }
+
+    [Fact]
     public void PrefersFlatDetourWhenClimbIsSlower()
     {
         // Холм 50° высотой 25 м посреди пути, обход по ровному рядом: через холм 2·21 м × (1 + 1,42) ≈ 100 «ровных» м против

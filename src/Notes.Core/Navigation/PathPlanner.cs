@@ -74,6 +74,42 @@ public sealed class PathPlanner
         return new PlannedPath(mode, air.Points, air.Found ? air.Length / FlySpeed : 0, air.Problem);
     }
 
+    /// <summary>
+    /// Остаток старого пути (от <paramref name="here"/> через <paramref name="rest"/>) ещё годится: каждый отрезок проходим (по земле —
+    /// не круче предела и без тел, в воздухе — свободен и не задевает шары агра). Сколько секунд по нему; null — не годится.
+    /// </summary>
+    public float? StillGood(Position here, IReadOnlyList<Position> rest, PathMode mode, IReadOnlyList<AirDanger>? dangers = null)
+    {
+        if (rest.Count == 0)
+            return null;
+        var space = SpaceAround(here, rest[rest.Count - 1]);
+        var seconds = 0f;
+        var from = here;
+        if (mode == PathMode.Ground)
+        {
+            var ground = new GroundPathFinder(space, Ground);
+            foreach (var to in rest)
+            {
+                if (ground.Segment(from.X, from.Y, to.X, to.Y) is not { } cost)
+                    return null;
+                seconds += cost / Ground.RunSpeed;
+                from = to;
+            }
+            return seconds;
+        }
+
+        var air = new AirPathFinder(space, dangers is { Count: > 0 } ? Air with { Dangers = dangers } : Air);
+        for (var i = 0; i < rest.Count; i++)
+        {
+            var to = rest[i];
+            if (!air.SegmentFree(from, to, i == 0, i == rest.Count - 1) || air.DangerLength(from, to) > 0)
+                return null;
+            seconds += from.DistanceTo(to) / FlySpeed;
+            from = to;
+        }
+        return seconds;
+    }
+
     /// <summary>Воздух вокруг двух точек (для показа: земля и тела).</summary>
     public IAirSpace SpaceAround(Position a, Position b)
     {

@@ -28,7 +28,8 @@ public readonly record struct FollowStep(FollowState State, Position? Point = nu
 /// Сам в игру ничего не шлёт — шлёт вызывающий (бот, Probe), поэтому одно ведение на всех и проверяется без игры.
 /// <para>
 /// Путь пересчитывается от текущего места раз в <see cref="ReplanPeriod"/> (мобы двигаются, видно новых; от нового места прямая
-/// часто уже свободна — угол срезается сам), и сразу, если застряли. Точка пути пройдена — ближе <see cref="Reached"/> (по земле —
+/// часто уже свободна — угол срезается сам), и сразу, если застряли. Новый путь заменяет старый, только если старый стал
+/// непроходим (агр, препятствие) или новый заметно быстрее (<see cref="KeepIfFaster"/>). Точка пути пройдена — ближе <see cref="Reached"/> (по земле —
 /// по горизонтали, в воздухе — в 3D): допуск игры в 2 м здесь не годится, срезает углы о стену. Стоим на месте
 /// <see cref="StuckTime"/> — команду ещё раз, потом пересчёт; <see cref="MaxStucks"/> раз подряд — не дойти.
 /// </para>
@@ -39,6 +40,9 @@ public sealed class PathFollower
     public static readonly TimeSpan StuckTime = TimeSpan.FromSeconds(1.5);
     public const float StuckMove = 0.3f;
     public const int MaxStucks = 4;
+
+    /// <summary>Новый путь берём, только если он быстрее остатка старого хотя бы на 10 % (и на полсекунды).</summary>
+    public const float KeepIfFaster = 0.9f;
 
     private readonly PathPlanner _planner;
     private PathMode _mode;
@@ -113,22 +117,25 @@ public sealed class PathFollower
         {
             var path = _planner.Plan(here, Goal, _mode, dangers);
             _plannedAt = now;
-            if (path.Found)
+            // Старый путь годится и новый не быстрее заметно — идём старым: у цели соседние клетки сетки меняются от пересчёта
+            // к пересчёту, и перс петлял бы между ними (30.11, Probe go в воздухе)
+            var keep = _path is not null && !stuck && StillGood(here, dangers) is { } left
+                       && (!path.Found || path.Seconds > left * KeepIfFaster - 0.5f);
+            if (path.Found && !keep)
             {
-                if (_path is null || !SameStart(path, _path))
-                    note ??= _path is null ? $"путь: {path}" : $"новый путь: {path}";
+                note ??= _path is null ? $"путь: {path}" : $"новый путь: {path}";
                 _path = path;
                 _next = 1;
                 Replans++;
             }
-            else if (_path is null)
+            else if (!path.Found && _path is null)
             {
                 return new FollowStep(FollowState.Failed, Note: path.ToString());
             }
         }
 
         // Пройденные точки — дальше (последнюю — нет: это цель, до неё — Tolerance)
-        var points = _path.Points;
+        var points = _path!.Points;
         while (_next < points.Count - 1 && Distance(here, points[_next]) <= Reached)
             _next++;
         var target = points[_next];
@@ -141,7 +148,14 @@ public sealed class PathFollower
 
     private float Distance(Position a, Position b) => _mode == PathMode.Ground ? a.HorizontalDistanceTo(b) : a.DistanceTo(b);
 
-    // Тот же путь: первая точка, куда идти, почти та же
-    private bool SameStart(PlannedPath a, PlannedPath b)
-        => a.Points.Count > 1 && b.Points.Count > _next && Distance(a.Points[1], b.Points[Math.Min(_next, b.Points.Count - 1)]) < 1f;
+    // Секунды по остатку текущего пути отсюда; null — остаток не годится (агр, препятствие) или пути нет
+    private float? StillGood(Position here, IReadOnlyList<AirDanger>? dangers)
+    {
+        if (_path is not { Found: true } path || _next >= path.Points.Count)
+            return null;
+        var rest = new List<Position>();
+        for (var i = _next; i < path.Points.Count; i++)
+            rest.Add(path.Points[i]);
+        return _planner.StillGood(here, rest, _mode, dangers);
+    }
 }

@@ -45,7 +45,8 @@ public sealed record GroundPathResult(IReadOnlyList<Position> Points, string? Pr
 /// <summary>
 /// Путь по земле по рельефу и телам (камни, дома, стволы — <see cref="IAirSpace"/>): самый быстрый, а не самый короткий. Замер
 /// 30.11 (1.3.6): на склоне вверх и вниз скорость одна — по горизонтали 5,1·cos²θ, поэтому шаг длиной d с перепадом dh стоит
-/// d·(1 + (dh/d)²) «ровных» метров; круче <see cref="GroundPathOptions.MaxSlope"/> — стена. Прямая свободна и не медленнее —
+/// d·(1 + (dh/d)²) «ровных» метров; круче <see cref="GroundPathOptions.MaxSlope"/> — стена на подъёме и поперёк склона, а вниз
+/// по ней можно — перс съезжает. Прямая свободна и не медленнее —
 /// прямая; иначе A* по сетке (8 соседей; шаг растёт с расстоянием: на километр — 8 м), каждый шаг проверяется по рельефу через метр
 /// (стенка уже клетки не пропадёт). Потом срезаются углы, если срез не медленнее.
 /// <para>Воду не знает: озеро для него — ровное дно.</para>
@@ -53,6 +54,9 @@ public sealed record GroundPathResult(IReadOnlyList<Position> Points, string? Pr
 public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options = null)
 {
     private const float SampleStep = 1f;
+
+    // Спуск — тангенс 20°: круче вниз стена не мешает (съезжаем)
+    private const float DownRise = 0.36f;
 
     public GroundPathOptions Options { get; } = options ?? new GroundPathOptions();
 
@@ -78,9 +82,9 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         var grid = new Grid(this, from, to, flat);
         if (grid.Cells > 20_000_000)
             return new GroundPathResult([], $"слишком далеко: {flat:0} м", 0);
-        if (grid.Anchor(from) is not { } start)
+        if (grid.Anchor(from, true) is not { } start)
             return new GroundPathResult([], "от начала никуда не выйти (стена или препятствие вплотную)", 0) { Cell = grid.Step };
-        if (grid.Anchor(to) is not { } goal)
+        if (grid.Anchor(to, false) is not { } goal)
             return new GroundPathResult([], "к цели не подойти (стена или препятствие вокруг)", 0) { Cell = grid.Step };
 
         var (cells, explored) = grid.Search(start, goal, Options.MaxExplored);
@@ -138,11 +142,14 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             if (prev is { } p0 && g is { } g1)
             {
                 // Стена — по крутизне самой поверхности, а не подъёму вдоль пути: наискосок по склону 67° игра не пустила
-                // (30.11, 1.3.6: вдоль пути было 50°), хотя прямо вверх по 59° шла. Скорость — по подъёму вдоль пути
+                // (30.11, 1.3.6: вдоль пути было 50°), хотя прямо вверх по 59° шла. Скорость — по подъёму вдоль пути.
+                // Вниз (заметно, круче 20°) — можно и по стене: с неё перс съезжает (30.11 спустилась напрямик по 67°), это быстро
                 var rise = Math.Abs(g1 - p0) / d;
-                if (rise > maxRise || Steepness(x - (bx - ax) * 0.5f / steps, y - (by - ay) * 0.5f / steps) > maxRise)
+                var down = p0 - g1 > d * DownRise;
+                var steep = rise > maxRise || Steepness(x - (bx - ax) * 0.5f / steps, y - (by - ay) * 0.5f / steps) > maxRise;
+                if (steep && !down)
                     return null;
-                cost += d * (1 + rise * rise);
+                cost += steep ? d : d * (1 + rise * rise);
             }
             else
             {
@@ -235,7 +242,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         }
 
         /// <summary>Ближайшая свободная клетка, до которой от точки дойти по прямой.</summary>
-        public int? Anchor(Position p)
+        public int? Anchor(Position p, bool isStart)
         {
             var ci = (int)Math.Round((p.X - _minX) / Step);
             var cj = (int)Math.Round((p.Y - _minY) / Step);
@@ -251,8 +258,8 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                         if (!Free(k))
                             continue;
                         var (x, y) = Center(k);
-                        // Сегмент в обе стороны: к цели — от клетки к точке, от начала — от точки к клетке; рельеф симметричен
-                        if (_finder.Segment(p.X, p.Y, x, y) is { } c && c < bestCost)
+                        // От начала — от точки к клетке, к цели — от клетки к точке: вниз по стене можно, вверх нет
+                        if ((isStart ? _finder.Segment(p.X, p.Y, x, y) : _finder.Segment(x, y, p.X, p.Y)) is { } c && c < bestCost)
                         {
                             best = k;
                             bestCost = c;
