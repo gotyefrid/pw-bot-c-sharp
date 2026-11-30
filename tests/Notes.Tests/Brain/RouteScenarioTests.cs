@@ -735,7 +735,13 @@ public class RouteScenarioTests
         _world.Position = new Position(30, 30, 0);
         Tick();
         Tick();
-        Assert.Equal(["fly (30,0; 0,0; h 30,0)", "gather C0000001"], _actions.Calls);
+        // Над рудой — вниз полётом до 2 м над ней, оттуда копать
+        Assert.Equal(["fly (30,0; 0,0; h 30,0)", "fly (30,0; 0,0; h 2,0)"], _actions.Calls);
+        Assert.Contains(_log, e => e.Message.StartsWith("Спускаюсь к Железная руда"));
+        _world.Position = new Position(30, 2, 0);
+        Tick();
+        Tick();
+        Assert.Equal(["fly (30,0; 0,0; h 30,0)", "fly (30,0; 0,0; h 2,0)", "gather C0000001"], _actions.Calls);
 
         _world.Position = new Position(30, 0, 0);
         _world.Gather = new GatherProgress(true, 1000, 5000);
@@ -771,7 +777,10 @@ public class RouteScenarioTests
         _world.Position = new Position(30, 30, 0);
         Tick();
         Tick();
-        Assert.Equal(["fly (30,0; 0,0; h 30,0)", "gather C0000001"], _actions.Calls);
+        _world.Position = new Position(30, 2, 0);
+        Tick();
+        Tick();
+        Assert.Equal(["fly (30,0; 0,0; h 30,0)", "fly (30,0; 0,0; h 2,0)", "gather C0000001"], _actions.Calls);
         _world.Position = new Position(30, 0, 0);
         _world.Gather = new GatherProgress(true, 1000, 5000);
         Tick();
@@ -800,7 +809,27 @@ public class RouteScenarioTests
         _world.Position = new Position(-40, 30, 0);
         Tick();
         Tick();
+        Assert.Equal("fly (-40,0; 0,0; h 2,0)", _actions.Calls.Last());
+        _world.Position = new Position(-40, 2, 0);
+        Tick();
+        Tick();
         Assert.Equal("gather C0000002", _actions.Calls.Last());
+    }
+
+    [Fact]
+    public void DescentBlockedMakesBotDigStraightAway()
+    {
+        // Вниз не долетели (упёрлись в дерево) — «копать» сразу, путь к руде выберет игра
+        HoverAtPoint();
+        AddResource(0xC0000001, 0, "Железная руда");
+        _actions.Refuse.Add("fly (0,0; 0,0; h 2,0)");
+
+        Tick();
+        Tick();
+        Tick();
+
+        Assert.Equal("gather C0000001", _actions.Calls.Last());
+        Assert.Contains(_log, e => e.Message.StartsWith("Не спустился к Железная руда"));
     }
 
     [Fact]
@@ -1045,12 +1074,15 @@ public class RouteScenarioTests
         Tick();
         Assert.Equal(["fly (50,0; 0,0; h 40,0)", "fly (80,0; 0,0; h 40,0)"], _actions.Calls);
 
-        // Над камнем — копать
+        // Над камнем — вниз, потом копать
         _world.Position = new Position(80, 40, 0);
         Tick();
         Tick();
+        _world.Position = new Position(80, 2, 0);
+        Tick();
+        Tick();
 
-        Assert.Equal(["fly (50,0; 0,0; h 40,0)", "fly (80,0; 0,0; h 40,0)", "gather C0000001"], _actions.Calls);
+        Assert.Equal(["fly (50,0; 0,0; h 40,0)", "fly (80,0; 0,0; h 40,0)", "fly (80,0; 0,0; h 2,0)", "gather C0000001"], _actions.Calls);
     }
 
     [Fact]

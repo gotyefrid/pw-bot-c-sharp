@@ -19,6 +19,8 @@ namespace Notes.Core.Brain;
 /// Обход в полёте (<see cref="IGatherScope.FromAbove"/>): к ресурсу ниже перса сначала летим сами на своей высоте точно над ним,
 /// потом «копать» — игра ведёт к ресурсу по прямой, то есть вертикально вниз, мимо мобов вокруг. Путь (к точке над ресурсом и вниз)
 /// тоже проверяем на зоны опасных мобов. Не долетели над ресурсом дважды (упёрлись) — копаем как раньше, путь выберет игра.
+/// Над ресурсом вниз — тоже сами, полётом до <see cref="DescentStop"/> м над ним (игра при «копать» ведёт медленнее), потом «копать»;
+/// не спустились (упёрлись) — «копать» сразу.
 /// Выкопали ресурс, у точки есть ещё — сначала вертикально вверх на высоту точки (<see cref="IGatherScope.FlightHeight"/>), оттуда
 /// над следующим и вниз; ресурс в <see cref="NoClimbWithin"/> м — копаем сразу, без подъёма.
 /// </para>
@@ -41,6 +43,8 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     private const float NoClimbWithin = 5f;
     // Столько раз не долетели над ресурсом — копаем без подлёта
     private const int AboveFailuresToGiveUp = 2;
+    // Над ресурсом: спускаемся полётом (быстрее, чем ведёт игра при «копать») до этой высоты над ним, дальше — «копать»
+    private const float DescentStop = 2f;
 
     private readonly Dictionary<uint, DateTime> _skipped = [];
 
@@ -53,6 +57,9 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     // Подлёт сверху: к какому ресурсу летим сейчас и сколько раз не долетели над каждым
     private GroundItem? _above;
     private readonly Dictionary<uint, int> _aboveFailures = [];
+    // Спуск к ресурсу: идёт ли сейчас, и к каким ресурсам не вышло (упёрлись) — к ним «копать» сразу, путь выберет игра
+    private bool _descending;
+    private readonly HashSet<uint> _descentFailed = [];
 
     public string Name => "сбор";
     public string? Status { get; private set; }
@@ -87,12 +94,15 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             var now = w.GroundItems.FirstOrDefault(i => i.Id == target.Id);
             if (now is not null && Safe(c, now))
             {
-                Status = $"лечу над {target.Name}, {w.Host.Position.HorizontalDistanceTo(target.Position):0} м";
+                Status = _descending
+                    ? $"спускаюсь к {target.Name}, {w.Host.Position.Height - target.Position.Height:0} м"
+                    : $"лечу над {target.Name}, {w.Host.Position.HorizontalDistanceTo(target.Position):0} м";
                 return true;
             }
 
             c.Forget(above);
             _above = null;
+            _descending = false;
             if (now is null)
                 c.Log.Info($"{target.Name} пропал, пока летел над ним");
         }
@@ -133,6 +143,24 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
                     : $"Лечу над {resource.Name}{_scope.Where(c)}, {resource.Offset}");
             }
             return flown is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
+        }
+
+        // Уже над ресурсом, а он далеко внизу — вниз полётом, «копать» — у самого ресурса
+        if (Descent(c, resource) is { } down)
+        {
+            Status = $"спускаюсь к {resource.Name}, {w.Host.Position.Height - resource.Position.Height:0} м";
+            var move = new MoveAction(down, AboveTolerance, fly: true) { Priority = ActionPriority.Background };
+            var flown = c.Send(move);
+            if (flown == SubmitStatus.Sent)
+            {
+                (_above, _descending) = (resource, true);
+                c.Log.Info($"Спускаюсь к {resource.Name}{_scope.Where(c)}, {resource.Offset}");
+            }
+            if (flown is SubmitStatus.Sent or SubmitStatus.AlreadyPending)
+                return true;
+            // Спуск не отправился — копаем сразу, путь выберет игра
+            _descentFailed.Add(resource.Id);
+            c.Log.Info($"Не спустился к {resource.Name} (полёт не отправился) — копаю, путь выберет игра");
         }
 
         // Ресурс за камнем, домом или деревом — сначала обходим: копание «как мышкой» бежит по прямой и упирается. Шаги фоновые,
@@ -208,6 +236,17 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         return host.Height < height - ClimbFirst
             ? new Position(host.X, height, host.Y)
             : new Position(item.Position.X, Math.Max(host.Height, height), item.Position.Y);
+    }
+
+    // Куда спускаться: обход в полёте, перс над ресурсом (по карте ближе AboveTolerance) и выше него больше чем на MinDrop над
+    // точкой остановки; null — спуск не нужен или к этому ресурсу не вышел
+    private Position? Descent(BrainContext c, GroundItem item)
+    {
+        var host = c.World.Host.Position;
+        if (!_scope.FromAbove(c) || _descentFailed.Contains(item.Id) || host.HorizontalDistanceTo(item.Position) > AboveTolerance
+            || host.Height - item.Position.Height < DescentStop + MinDrop)
+            return null;
+        return new Position(item.Position.X, item.Position.Height + DescentStop, item.Position.Y);
     }
 
     // Высота подлёта: не ниже высоты полёта точки; ресурс рядом — своя
@@ -288,14 +327,24 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     {
         if (outcome.Action is MoveAction)
         {
+            // Не спустились (упёрлись в дерево, скалу) — к этому ресурсу «копать» сразу, путь выберет игра
+            if (_descending && outcome.Status != ActionStatus.Confirmed && _above is { } low)
+            {
+                if (outcome.Status != ActionStatus.Cancelled)
+                {
+                    _descentFailed.Add(low.Id);
+                    c.Log.Info($"Не спустился к {low.Name} ({outcome.Details}) — копаю, путь выберет игра");
+                }
+            }
             // Не долетели над ресурсом (упёрлись, сели) — ещё раз; дважды — копаем без подлёта, путь выберет игра
-            if (outcome.Status == ActionStatus.Rejected && _above is { } above)
+            else if (outcome.Status == ActionStatus.Rejected && _above is { } above)
             {
                 var failures = _aboveFailures[above.Id] = _aboveFailures.TryGetValue(above.Id, out var n) ? n + 1 : 1;
                 if (failures >= AboveFailuresToGiveUp)
                     c.Log.Warning($"Не долетел над {above.Name} {failures} раза ({outcome.Details}) — копаю без подлёта сверху");
             }
             _above = null;
+            _descending = false;
             return;
         }
 
@@ -309,6 +358,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
                 _knockdowns.Remove(id);
                 _notStarted.Remove(id);
                 _aboveFailures.Remove(id);
+                _descentFailed.Remove(id);
                 c.GatheredAt = c.Now;
                 // Добыча пришла в том же снимке, где кончилась копка, — шага «жду добычу» не было, «выкопал» пишем здесь
                 if (gather.DigTime is { } dig && !(ReferenceEquals(_logged, gather) && _loggedPhase == GatherPhase.Dug))
@@ -354,6 +404,8 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         _notStarted.Clear();
         _above = null;
         _aboveFailures.Clear();
+        _descending = false;
+        _descentFailed.Clear();
         Status = null;
     }
 }
