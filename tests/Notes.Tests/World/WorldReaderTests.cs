@@ -37,59 +37,6 @@ public class WorldReaderTests
         => new(_memory, new GameRoots(_memory, BasePointer, profile ?? Profile, chatList, expTable: expTable), profile ?? Profile);
 
     [Fact]
-    public void MacrosAreTheNonEmptyOnes()
-    {
-        // Макросы — в настройках игры: [база + configs] + list, по size байт, первый — иконка (0 — макроса нет)
-        var comeback = new ProfileCatalog().Load("comeback136").Data;
-        var host = BuildWorld(profile: comeback);
-        _memory.Map(host, 0x2000);
-        const uint configs = 0x1005_0000;
-        _memory.WriteUInt32(0x1000_0000 + comeback.Base.Configs, configs);
-        _memory.Map(configs, 0x1000);
-        var m = comeback.Macros;
-        // 1-й: иконка 1, «Жалящий рой» и обычная атака; 2-й пустой, хоть в нём и мусор; 3-й: иконка 5
-        _memory.WriteBytes(configs + m.List, [1, 0x2B, 0x01, 0xFF, 0xFF]);
-        _memory.WriteBytes(configs + m.List + m.Size + 1, [0xCE, 0xC3]);
-        _memory.WriteBytes(configs + m.List + 2 * m.Size, [5]);
-
-        var macros = Reader(comeback).Read().Macros;
-
-        Assert.Equal([new MacroInfo(1, 1), new MacroInfo(3, 5)], macros);
-    }
-
-    [Fact]
-    public void MacroRunningIsTheLinkAndItsDoneByte()
-    {
-        // [перс + running] — объект идущего макроса; байт done в нём — 1, когда макрос кончился сам (объект остаётся)
-        var comeback = new ProfileCatalog().Load("comeback146").Data;
-        var host = BuildWorld(profile: comeback);
-        _memory.Map(host, 0x2000);
-        const uint macro = 0x1005_0000;
-        _memory.Map(macro, 0x40);
-        var m = comeback.Macros;
-
-        Assert.False(Reader(comeback).Read().MacroRunning);
-
-        _memory.WriteUInt32(host + m.Running, macro);
-        Assert.True(Reader(comeback).Read().MacroRunning);
-
-        _memory.WriteBytes(macro + m.Done, [1]);
-        Assert.False(Reader(comeback).Read().MacroRunning);
-    }
-
-    [Fact]
-    public void MacroRunningIsUnknownWhenNotFoundForServer()
-    {
-        // Сервер, где поле ещё не найдено (пусто в профиле), — не знаем
-        var json = new ProfileCatalog().ReadJson("comeback146");
-        Assert.Contains("\"running\": \"0x1A40\"", json);
-        var unknown = ProfileJson.Parse(json.Replace("\"running\": \"0x1A40\"", "\"running\": \"\""));
-        _memory.Map(BuildWorld(profile: unknown), 0x2000);
-
-        Assert.Null(Reader(unknown).Read().MacroRunning);
-    }
-
-    [Fact]
     public void PartyIsReadWithNamesFromTheNameTable()
     {
         // [перс + team] → пати: лидер, массив участников; ники — в таблице ников игры (корзины, в узле WID и указатель на ник)

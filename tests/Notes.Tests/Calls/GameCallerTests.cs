@@ -315,43 +315,11 @@ public class GameCallerTests
     }
 
     [Fact]
-    public void MacroIsStartedLikePanelButton()
+    public void CancelIsOneCallLikeEsc()
     {
-        // Как кнопка макроса на панели: у персонажа, номер с 0, повтор не пропускать, «атаковать силой» — как в настройках (-1)
-        PutHost();
-        var caller = Caller();
-
-        var result = caller.ApplyMacro(1);
-
-        Assert.True(result.Ok, result.Details);
-        Assert.Equal(StubBuilder.Call(Address(GameFunctions.HostApplyComboSkill), CallingConvention.Thiscall, Host, [0, 0, 0xFFFFFFFF]),
-            _runner.Runs.Single().Stub);
-        Assert.Contains("вне 1..8", caller.ApplyMacro(9).Details);
-        Assert.Single(_runner.Runs);
-    }
-
-    [Fact]
-    public void CancelStopsMacroFirst()
-    {
-        // Кончился каст, даже отменённый, — игра сама жмёт следующий шаг макроса: сначала убрать макрос, потом отменить
         PutHost();
 
         var result = Caller().CancelAction();
-
-        Assert.True(result.Ok, result.Details);
-        Assert.Collection(_runner.Runs,
-            run => Assert.Equal(StubBuilder.Call(Address(GameFunctions.HostClearComboSkill), CallingConvention.Thiscall, Host, []), run.Stub),
-            run => Assert.Equal(StubBuilder.Call(Address(GameFunctions.CancelAction), CallingConvention.Thiscall, Session, []), run.Stub));
-    }
-
-    [Fact]
-    public void CancelGoesEvenIfMacroCannotBeStopped()
-    {
-        PutHost();
-        var caller = Caller();
-        _memory.WriteBytes(Address(GameFunctions.HostClearComboSkill), [0xCC, 0xCC, 0xCC, 0xCC]);
-
-        var result = caller.CancelAction();
 
         Assert.True(result.Ok, result.Details);
         Assert.Equal(StubBuilder.Call(Address(GameFunctions.CancelAction), CallingConvention.Thiscall, Session, []), _runner.Runs.Single().Stub);

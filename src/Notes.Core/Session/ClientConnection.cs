@@ -55,7 +55,6 @@ public sealed class ClientConnection : IDisposable
     private readonly WorldMonitor _monitor;
     private volatile SkillNames _skillNames = SkillNames.Empty;
     private volatile SkillIcons _skillIcons = SkillIcons.Empty;
-    private volatile IconAtlas _macroIcons = IconAtlas.Empty;
     // Строки окон игры (шаблон «Вы говорите с …») — читаются при первом шёпоте
     private volatile UiStrings? _uiStrings;
     private RunningBot? _bot;
@@ -146,12 +145,6 @@ public sealed class ClientConnection : IDisposable
 
     /// <summary>Иконки скиллов клиента; пока не загрузились (или их нет) — пусто.</summary>
     public SkillIcons SkillIcons => _skillIcons;
-
-    /// <summary>
-    /// Иконка макроса: клетка набора iconlist_skillgrp = номер иконки + 1, как в окне макросов игры (клетки 0 и 1 — значки
-    /// «обычная атака» и «повтор» для шагов макроса); null — нет. Проверено: PW Classic, номер 13 — череп на огне, клетка 14.
-    /// </summary>
-    public IconImage? MacroIcon(MacroInfo macro) => _macroIcons.GetAt(macro.Icon + 1);
 
     /// <summary>Текущий бот; null — не запущен.</summary>
     public RunningBot? Bot
@@ -389,13 +382,6 @@ public sealed class ClientConnection : IDisposable
                 _log.Warning("Названия скиллов: " + problem);
             else
                 _log.Debug($"Названия скиллов: {names.Count}");
-
-            if (_profile.Macros.List != 0)
-            {
-                _macroIcons = IconAtlas.LoadFromGameDirectory(directory, "skillgrp", pck, out problem);
-                if (problem is not null)
-                    _log.Warning("Иконки макросов: " + problem);
-            }
 
             try
             {

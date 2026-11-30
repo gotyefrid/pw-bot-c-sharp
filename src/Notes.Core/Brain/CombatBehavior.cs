@@ -16,7 +16,7 @@ namespace Notes.Core.Brain;
 /// <item>Поиск: самый опасный моб (<see cref="Threat"/>: бьёт меня → бьёт меня или пета; белый список не важен) →
 /// текущая цель, если подходит → ближайший разрешённый.</item>
 /// <item>Бой: другой моб опаснее текущего — переходим на него. Приказ пету; «подойти ближе» — сначала подходим, потом бьём;
-/// скилл «как кнопкой» или макрос персонажа; меч раз в ~5 с. Через N с (120) моба бросаем, а если его HP не падает 30 с — раньше. Убит — лут (ход переходит к <see cref="LootBehavior"/>
+/// скилл «как кнопкой» или связка; меч раз в ~5 с. Через N с (120) моба бросаем, а если его HP не падает 30 с — раньше. Убит — лут (ход переходит к <see cref="LootBehavior"/>
 /// на том же снимке).</item>
 /// <item>Лут: бой важнее — напали во время лута, лут бросаем и бьём напавшего.</item>
 /// <item>Каждый снимок, даже когда ход занял кто-то до боя, — лог нападений (<see cref="AttackWatch"/>): кто напал, что решил
@@ -36,8 +36,6 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
 
     // Обычная атака: перс бьёт сам, пока не собьют; повтор раз в секунду — сбили (подход, каст) — снова бьёт почти сразу
     private static readonly TimeSpan SwordPeriod = TimeSpan.FromSeconds(1);
-    // Макрос: только запускаем, дальше игра крутит его сама; запуск поверх идущего начинает его сначала — не чаще раза в секунду
-    private static readonly TimeSpan MacroPeriod = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan PetOrderPeriod = TimeSpan.FromSeconds(5);
     // Пауза между выбором цели и приказом пету: приказ сразу после выбора игра может не успеть связать с новой целью
     private static readonly TimeSpan PetOrderDelay = TimeSpan.FromSeconds(1);
@@ -65,7 +63,6 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
     private DateTime _lowestHpAt;
     private DateTime? _targetLostAt;
     private DateTime _lastSword = DateTime.MinValue;
-    private DateTime _lastMacro = DateTime.MinValue;
     private DateTime _lastPetOrder = DateTime.MinValue;
     private DateTime _lastApproach;
     // Бой начат по просьбе другого поведения (<see cref="FightState.Prey"/>), а не потому, что моб напал
@@ -162,7 +159,6 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         _lowestHp = 0;
         _targetLostAt = null;
         _lastSword = DateTime.MinValue;
-        _lastMacro = DateTime.MinValue;
         _lastPetOrder = DateTime.MinValue;
         _combo.NewFight();
         c.Log.Info($"Бой: {mob.Name} 0x{mob.Wid:X8}{(mob.EffectName is { } effect ? $" «{effect}»" : "")}, {mob.Offset}{(why.Length > 0 ? " — " + why : "")}");
@@ -340,7 +336,7 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         // «подходить на» — не обходим, бьём с места
         var combo = combat.UseSkill && combat.UseCombo ? _combo.Pick(combat.Combo, w, mob, c.Now - _fightStarted, c.Now) : null;
         var range = combo is not null ? combo.Row is { } row ? w.Skill(row.SkillId)?.Range : ComboRange(w, combat.Combo)
-            : combat.UseSkill && combat.AttackMacro == 0 ? w.Skill(combat.AttackSkillId)?.Range : null;
+            : combat.UseSkill ? w.Skill(combat.AttackSkillId)?.Range : null;
         var within = range is { } r ? r - RangeMargin : 0;
         if (within > 0 && combat.ComeCloser)
             within = Math.Min(within, combat.ComeCloserDistance);
@@ -358,11 +354,6 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         if (combo is not null)
         {
             if (Combo(c, combo, mob))
-                return true;
-        }
-        else if (combat.UseSkill && combat.AttackMacro > 0)
-        {
-            if (Macro(c, combat.AttackMacro))
                 return true;
         }
         else if (combat.UseSkill && w.Skill(combat.AttackSkillId) is { IsReady: true }
@@ -415,32 +406,6 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         _combo.Pressed(choice, c.Now);
         c.Log.Debug(choice.Skipped.Count == 0 ? $"Связка: строка {choice.Index + 1}, {row.Title}"
             : $"Связка: строка {choice.Index + 1}, {row.Title}; пропущены: {string.Join("; ", choice.Skipped)}");
-        return true;
-    }
-
-    /// <summary>Запустить макрос и идти дальше, ничего не ждать: что в нём и сработал ли, решает игрок. true — запущен сейчас.</summary>
-    private bool Macro(BrainContext c, int macro)
-    {
-        if (c.Runner.Capabilities.WhyNot(Capability.Macro) is { } why)
-        {
-            c.Say("no-macro", $"Макросы недоступны ({why}) — выберите атакующий скилл", LogLevel.Warning, 60);
-            return false;
-        }
-
-        if (c.World.Macros.All(m => m.Number != macro))
-        {
-            c.Say("no-macro", $"Макроса {macro} у персонажа нет — выберите другой", LogLevel.Warning, 60);
-            return false;
-        }
-
-        // Макрос ещё идёт — не жмём: повторный запуск начал бы его сначала. Флаг не прочитан (null) — жмём по таймеру, как раньше
-        if (c.World.MacroRunning == true)
-            return false;
-
-        if (c.Now - _lastMacro < MacroPeriod || c.Send(new MacroAction(macro)) != SubmitStatus.Sent)
-            return false;
-
-        _lastMacro = c.Now;
         return true;
     }
 

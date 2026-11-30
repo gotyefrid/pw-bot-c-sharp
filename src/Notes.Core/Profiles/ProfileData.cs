@@ -34,7 +34,6 @@ public sealed class ProfileData
     public PotionOffsets Potion { get; init; } = new();
     public PetFoodOffsets PetFood { get; init; } = new();
     public SkillOffsets Skill { get; init; } = new();
-    public MacroOffsets Macros { get; init; } = new();
     public AttackOffsets Attacks { get; init; } = new();
     public ChatOffsets Chat { get; init; } = new();
     public QuestOffsets Quests { get; init; } = new();
@@ -282,8 +281,6 @@ public sealed class BaseOffsets
     public uint Game { get; init; }
     /// <summary>[база + Session] — объект связи с сервером (в нём SendGameData); this для функций с "this": "session".</summary>
     public uint Session { get; init; }
-    /// <summary>[база + Configs] — настройки игры: в них макросы персонажа (<see cref="MacroOffsets"/>).</summary>
-    public uint Configs { get; init; }
     /// <summary>[game + GameMessages] — очередь сообщений игры; this для функций с "this": "messages" (плюс thisOffset).</summary>
     public uint GameMessages { get; init; }
 }
@@ -825,27 +822,6 @@ public sealed class SkillRangeOffsets
 }
 
 /// <summary>
-/// Макросы персонажа (собирает игрок в окне скиллов) — в настройках игры: [[база + <see cref="BaseOffsets.Configs"/>] + <see cref="List"/>],
-/// <see cref="Count"/> подряд по <see cref="Size"/> байт. Первый байт макроса — номер иконки, 0 — макроса нет. Бот только
-/// запускает макрос (<see cref="GameFunctions.HostApplyComboSkill"/>), что внутри — не читает. <see cref="List"/> 0 — не найдено.
-/// </summary>
-public sealed class MacroOffsets
-{
-    public uint List { get; init; }
-    public uint Size { get; init; }
-    public int Count { get; init; }
-
-    /// <summary>
-    /// [перс + Running] — идущий макрос (0 — нет). Кончился сам — объект остаётся, но байт [макрос + <see cref="Done"/>] = 1.
-    /// 0 — не найдено (идёт ли макрос, не знаем).
-    /// </summary>
-    public uint Running { get; init; }
-
-    /// <summary>Байт в объекте идущего макроса: 1 — макрос кончился.</summary>
-    public uint Done { get; init; }
-}
-
-/// <summary>
 /// Удары, которые игра сейчас показывает (менеджер атак мира): кто, кого, сколько урона. Узел списка: +0x0 следующий; у цели
 /// первое поле — WID. <see cref="Manager"/> 0 — не найдено.
 /// </summary>
@@ -984,8 +960,6 @@ public static class GameFunctions
     public const string RecallPet = "recallPet";
     public const string PetCtrl = "petCtrl";
     public const string HostApplySkill = "hostApplySkill";
-    public const string HostApplyComboSkill = "hostApplyComboSkill";
-    public const string HostClearComboSkill = "hostClearComboSkill";
     public const string HostPickupObject = "hostPickupObject";
     public const string HostFly = "hostFly";
     public const string WorkCreate = "workCreate";

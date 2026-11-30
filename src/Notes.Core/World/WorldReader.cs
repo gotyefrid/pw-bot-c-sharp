@@ -134,8 +134,6 @@ public sealed class WorldReader
             QuestItems = Requests.Quests && _p.Host.QuestItems != 0 ? ReadInventory(Field(hostBlock, _p.Host.QuestItems), out _) : null,
             Equipment = equipment,
             HasFlyer = _p.Host.Equipment == 0 || _p.Host.FlyerSlot is not { } flyer ? null : equipment.Any(i => i.Slot == flyer),
-            Macros = ReadMacros(),
-            MacroRunning = ReadMacroRunning(hostBlock),
             Attacks = ReadAttacks(world),
             Chat = ReadChat(),
             Party = ReadParty(game, hostBlock) ?? PartyInfo.None,
@@ -1052,40 +1050,6 @@ public sealed class WorldReader
     private sealed record PetHpFormula(int LevelRequire, float A, float B, float C)
     {
         public int MaxHp(int level) => (int)(float)((float)((float)(level - (float)(LevelRequire * B)) + C) * A);
-    }
-
-    // Макросы — в настройках игры, а не у персонажа; читаем только, какие есть и их иконки
-    private List<MacroInfo> ReadMacros()
-    {
-        var m = _p.Macros;
-        var macros = new List<MacroInfo>();
-        var size = (int)m.Size;
-        var bytes = new byte[size * m.Count];
-        if (m.List == 0 || bytes.Length == 0 || _p.Base.Configs == 0 || !_roots.TryBase(out var basePointer)
-            || !_memory.TryReadUInt32(basePointer + _p.Base.Configs, out var configs) || configs == 0
-            || !_memory.TryRead(configs + m.List, bytes, bytes.Length))
-            return macros;
-
-        for (var i = 0; i < m.Count; i++)
-        {
-            var icon = bytes[i * size];
-            if (icon != 0)
-                macros.Add(new MacroInfo(i + 1, icon));
-        }
-
-        return macros;
-    }
-
-    // Идущий макрос: ссылка у перса и байт «кончился» в его объекте — как кнопки панели в самой игре
-    private bool? ReadMacroRunning(MemoryBlock hostBlock)
-    {
-        var m = _p.Macros;
-        if (m.Running == 0 || hostBlock.Address == 0 || !_memory.TryReadUInt32(hostBlock.Address + m.Running, out var macro))
-            return null;
-        if (macro == 0)
-            return false;
-        var done = new byte[1];
-        return _memory.TryRead(macro + m.Done, done, 1) ? done[0] == 0 : null;
     }
 
     private string ReadName(uint pointer, int maxChars = 64)

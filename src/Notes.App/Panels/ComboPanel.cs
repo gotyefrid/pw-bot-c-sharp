@@ -135,7 +135,7 @@ public sealed class ComboPanel : ObservableObject, IDisposable
 
     public ComboLine? SelectedRow { get => _selectedRow; set => SetProperty(ref _selectedRow, value); }
 
-    /// <summary>Скиллы для строки: атакующие изученные (как в «Атаке», без макросов), а скиллы строк, которых нет, — с пометкой.</summary>
+    /// <summary>Скиллы для строки: атакующие изученные (как в «Атаке»), а скиллы строк, которых нет, — с пометкой.</summary>
     public ObservableCollection<ComboSkillChoice> SkillChoices { get; } = new();
 
     /// <summary>Скиллы для проверок «скилл готов» и др.: все изученные.</summary>

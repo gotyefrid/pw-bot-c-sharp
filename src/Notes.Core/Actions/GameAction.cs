@@ -47,8 +47,6 @@ public enum ActionSlot
     Attack,
     /// <summary>Скилл; в ключе — его ID.</summary>
     Skill,
-    /// <summary>Макрос персонажа; в ключе — его номер.</summary>
-    Macro,
     /// <summary>Банка или корм; в ключе — ячейка сумки.</summary>
     Item,
     /// <summary>Подбор с земли; в ключе — ID предмета.</summary>
@@ -548,21 +546,7 @@ public sealed class CloseBankAction : GameAction
 }
 
 /// <summary>
-/// Остановить идущий макрос — дальше игра его шаги не жмёт; каст, который уже идёт, не прерывает. Подтверждение — макрос не идёт;
-/// идёт ли, не знаем (поле не найдено для сервера) — ушло в игру, и сделано.
-/// </summary>
-public sealed class StopMacroGameAction : GameAction
-{
-    public override string Name => "остановить макрос";
-    public override ActionSlot Slot => ActionSlot.Cancel;
-    public override TimeSpan Timeout => TimeSpan.FromSeconds(2);
-    public override CallResult Send(GameControl control, WorldState now) => control.Calls.StopMacro();
-    public override Verdict Check(WorldState start, WorldState now) => now.MacroRunning != true ? Verdict.Confirmed() : Verdict.Pending;
-}
-
-/// <summary>
-/// Прервать каст или копание — как Esc (нужно срочно лечить пета) — и идущий макрос: иначе игра сразу начнёт его следующий
-/// каст. Тело не занимает: оно его освобождает.
+/// Прервать каст или копание — как Esc (нужно срочно лечить пета). Тело не занимает: оно его освобождает.
 /// Подтверждение — персонаж больше не кастует и не копает.
 /// </summary>
 public sealed class CancelAction(string what) : GameAction
@@ -600,31 +584,9 @@ public sealed class NormalAttackAction : GameAction
 }
 
 /// <summary>
-/// Макрос персонажа — как кнопкой на панели, дальше игра крутит его сама. Что внутри и сработал ли, бот не смотрит: ушла
-/// команда — сделано (так решил владелец). Тело занимает на миг, как обычная атака: во время каста не жмётся.
-/// </summary>
-public sealed class MacroAction(int macro) : GameAction
-{
-    public int Macro { get; } = macro;
-    public override string Name => $"макрос {Macro}";
-    public override ActionSlot Slot => ActionSlot.Macro;
-    public override uint SlotId => (uint)Macro;
-    public override TimeSpan Timeout => TimeSpan.FromSeconds(2);
-    public override ActionResource Resource => ActionResource.Body;
-    public override bool Quiet => true;
-
-    public override string? Precondition(WorldState now)
-        => now.Target is null ? "нет цели" : now.Macros.Any(m => m.Number == Macro) ? null : $"макроса {Macro} нет";
-
-    public override CallResult Send(GameControl control, WorldState now) => control.Calls.ApplyMacro(Macro);
-
-    public override Verdict Check(WorldState start, WorldState now) => Verdict.Confirmed();
-}
-
-/// <summary>
 /// Скилл как кнопкой на панели (кликер): по текущей цели, до дальности клиент подбежит сам. Итог не ждём: когда начнётся
-/// перезарядка, зависит от времени каста каждого скилла. Ушла команда — сделано; тело занимает на миг, как макрос: во время
-/// каста не жмётся.
+/// перезарядка, зависит от времени каста каждого скилла. Ушла команда — сделано; тело занимает на миг, как обычная атака: во
+/// время каста не жмётся.
 /// </summary>
 public sealed class SkillButtonAction(int skill, string title) : GameAction
 {

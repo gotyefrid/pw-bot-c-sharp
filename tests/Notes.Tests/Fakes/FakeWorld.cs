@@ -49,14 +49,12 @@ internal sealed class FakeWorld
     /// <summary>Надетое (ячейка = место), с прочностью.</summary>
     public List<InventoryItem> Equipment { get; } = [];
     public List<SkillInfo> Skills { get; } = [];
-    public List<MacroInfo> Macros { get; } = [];
     /// <summary>Удары, которые «показывает игра».</summary>
     public List<AttackEvent> Attacks { get; } = [];
     public List<ChatMessage> Chat { get; } = [];
     public PartyInfo Party { get; set; } = PartyInfo.None;
 
     /// <summary>Идёт ли макрос; null — не знаем.</summary>
-    public bool? MacroRunning { get; set; }
 
     /// <summary>Полоска копания (null — сервер её не показывает).</summary>
     public GatherProgress? Gather { get; set; }
@@ -103,7 +101,7 @@ internal sealed class FakeWorld
         Time, TimeSpan.Zero,
         new HostState(0x1FA1F868, Wid, Name, Level, Hp, MaxHp, Mp, MaxMp, Position, TargetWid, Casting, PetFoodCooldownMs)
             { Gather = Gather, CastingSkillId = CastingSkillId, Flying = Flying, Jumps = Jumps, InWater = InWater, Sitting = Sitting, Exp = Exp, ExpToLevel = ExpToLevel, Money = Money },
-        Npcs.ToList(), Ground.ToList(), Bag.ToList(), Skills.ToList(), Pet) { InventorySlots = BagSlots, Waypoints = Waypoints.ToList(), TeleportRunes = Bag.Where(i => Runes.Contains(i.Tid)).ToList(), Bank = Bank?.ToList(), BankSlots = BankSlots, Macros = Macros.ToList(), Attacks = Attacks.ToList(), Players = Players.ToList(), Chat = Chat.ToList(), Quests = Quests?.ToList(), AvailableQuests = AvailableQuests?.ToList(), QuestCandidates = QuestCandidates?.ToList(), QuestItems = QuestItems?.ToList(), HasFlyer = HasFlyer, Equipment = Equipment.ToList(), Party = Party, MacroRunning = MacroRunning };
+        Npcs.ToList(), Ground.ToList(), Bag.ToList(), Skills.ToList(), Pet) { InventorySlots = BagSlots, Waypoints = Waypoints.ToList(), TeleportRunes = Bag.Where(i => Runes.Contains(i.Tid)).ToList(), Bank = Bank?.ToList(), BankSlots = BankSlots, Attacks = Attacks.ToList(), Players = Players.ToList(), Chat = Chat.ToList(), Quests = Quests?.ToList(), AvailableQuests = AvailableQuests?.ToList(), QuestCandidates = QuestCandidates?.ToList(), QuestItems = QuestItems?.ToList(), HasFlyer = HasFlyer, Equipment = Equipment.ToList(), Party = Party };
 
     /// <param name="state">Не задано: с целью — бьёт, без — стоит.</param>
     public NpcInfo AddMob(uint wid, string name, float distance, uint targetWid = 0, NpcState? state = null, int hp = 0,
@@ -194,9 +192,7 @@ internal sealed class FakeActions : IGameActions, IGameKeys
     public CallResult CastSkill(int skillId, uint targetWid) => Record($"cast {skillId} {targetWid:X}");
     public CallResult ApplySkill(int skillId, uint targetWid) => Record($"apply {skillId} {targetWid:X}");
     public CallResult PetAttack(uint targetWid) => Record($"pet-attack {targetWid:X}");
-    public CallResult ApplyMacro(int macro) => Record($"macro {macro}");
     public CallResult CancelAction() => Record("cancel");
-    public CallResult StopMacro() => Record("stop-macro");
     public CallResult OpenBank() => Record("bank");
     public CallResult OpenShop() => Record("shop");
     public CallResult ReviveInTown() => Record("revive-town");

@@ -177,22 +177,6 @@ public class QuestBehaviorTests
         Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("cast"));
     }
 
-    [Fact]
-    public void QuestMob_HitWithCombatMacro()
-    {
-        _settings.Combat.UseSkill = true;
-        _settings.Combat.AttackMacro = 2;
-        _world.Macros.Add(new MacroInfo(2, 0));
-        _world.Quests = [KillMoths(3)];
-        var moth = AddMob(0x80103FA0, Moth, "Малахитовый мотыль", 12);
-
-        Tick();
-        _world.TargetWid = moth.Wid;
-        Tick();
-
-        Assert.Equal("macro 2", _actions.Calls.Last());
-    }
-
     // Жалоба из игры: моб умер, а скилл по нему ждал подтверждения 8 с — бот стоял
     [Fact]
     public void QuestMobDied_NextOneWithoutWaitingForSkillTimeout()

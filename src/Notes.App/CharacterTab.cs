@@ -150,7 +150,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Potions = new PotionsPanel(() => Settings, SettingsEdited);
         Repair = new RepairPanel(() => Settings, _log, SettingsEdited);
         Farm = new FarmPanel(() => Settings, () => _lastWorld, () => _profile, id => _connection?.SkillIcons.Get(id),
-            macro => _connection?.MacroIcon(macro), _log, SettingsEdited, () =>
+            _log, SettingsEdited, () =>
         {
             // Список скиллов пересобран — выбор в окне перечитать заново
             OnPropertyChanged(nameof(Settings));

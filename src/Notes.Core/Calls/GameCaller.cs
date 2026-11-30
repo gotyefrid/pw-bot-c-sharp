@@ -95,11 +95,8 @@ public sealed class GameCaller : IGameActions
         [GameFunctions.CastSkill] = ["skill", "pvpMask", "count", DataArg],
         [GameFunctions.CancelAction] = [],
         [GameFunctions.PetCtrl] = ["target", "command", DataArg, "size"],
-        // Второй — «шаг макроса»: так макрос жмёт свои скиллы; 0 — нажат не макросом, и игра заодно убирает идущий макрос
+        // Второй — флаг игры «нажато из её макроса»: 0 — нажато кнопкой
         [GameFunctions.HostApplySkill] = ["skill", "fromMacro", "target", "pvp"],
-        // Как кнопка макроса на панели: номер с 0, повтор не пропускать, «атаковать силой» — как в настройках игры
-        [GameFunctions.HostApplyComboSkill] = ["group", "0", "0xFFFFFFFF"],
-        [GameFunctions.HostClearComboSkill] = [],
         [GameFunctions.HostPickupObject] = ["id", "gather"],
         [GameFunctions.HostFly] = ["force"],
         // 1.3.6: SetDestination(type, &point), StartWork(1, work, 1, 0)
@@ -570,18 +567,8 @@ public sealed class GameCaller : IGameActions
     public CallResult CastSkill(int skillId, uint targetWid)
         => Call(GameFunctions.CastSkill, BitConverter.GetBytes(targetWid), ("skill", (uint)skillId), ("pvpMask", 0), ("count", targetWid != 0 ? 1u : 0u));
 
-    /// <summary>
-    /// Отменить текущее действие персонажа (каст, копание) — как Esc — и идущий макрос: кончился каст, даже отменённый, — игра
-    /// сама жмёт следующий шаг макроса. Макрос не остановился (нет функции в клиенте) — действие всё равно отменяем.
-    /// </summary>
-    public CallResult CancelAction()
-    {
-        Call(GameFunctions.HostClearComboSkill, null);
-        return Call(GameFunctions.CancelAction, null);
-    }
-
-    /// <summary>Остановить идущий макрос (удалить его у персонажа), как игра при нажатии скилла не макросом. Каст не прерывает.</summary>
-    public CallResult StopMacro() => Call(GameFunctions.HostClearComboSkill, null);
+    /// <summary>Отменить текущее действие персонажа (каст, копание) — как Esc.</summary>
+    public CallResult CancelAction() => Call(GameFunctions.CancelAction, null);
 
     /// <summary>Приказ пету атаковать цель (данные — 1 байт pvpMask = 0).</summary>
     public CallResult PetAttack(uint targetWid)
@@ -591,14 +578,6 @@ public sealed class GameCaller : IGameActions
     public CallResult ApplySkill(int skillId, uint targetWid)
         => Call(GameFunctions.HostApplySkill, null, ("skill", (uint)skillId), ("fromMacro", 0), ("target", targetWid), ("pvp", 0xFFFFFFFF));
 
-    /// <summary>Запустить макрос 1..N, как кнопкой на панели: дальше игра крутит его сама. Запуск поверх идущего начинает его сначала.</summary>
-    public CallResult ApplyMacro(int macro)
-    {
-        var count = _profile.Macros.Count;
-        return macro < 1 || macro > count
-            ? CallResult.Refused($"макрос {macro} вне 1..{count}")
-            : Call(GameFunctions.HostApplyComboSkill, null, ("group", (uint)(macro - 1)));
-    }
 
     /// <summary>Подобрать как кликом мыши: клиент подводит персонажа и сам отправляет подбор.</summary>
     public CallResult PickupObject(GroundItem item) => PickupObject(item.Id, gather: false);

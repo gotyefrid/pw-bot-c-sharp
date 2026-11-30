@@ -130,12 +130,6 @@ public sealed record WorldState(
 
     public SkillInfo? Skill(int id) => Skills.FirstOrDefault(s => s.Id == id);
 
-    /// <summary>Макросы персонажа (только непустые); пусто — нет или на этом сервере не найдены.</summary>
-    public IReadOnlyList<MacroInfo> Macros { get; init; } = [];
-
-    /// <summary>Идёт ли макрос (какой-нибудь); null — не знаем (поле не найдено для сервера).</summary>
-    public bool? MacroRunning { get; init; }
-
     /// <summary>Сообщения окна чата, старые первыми; пусто — нет или на этом сервере не найдены.</summary>
     public IReadOnlyList<ChatMessage> Chat { get; init; } = [];
 
@@ -591,8 +585,6 @@ public static class QuestGoals
     };
 }
 
-/// <summary>Макрос персонажа: номер 1..N и номер иконки (в наборе iconlist_skillgrp — клетка номер + 1).</summary>
-public sealed record MacroInfo(int Number, int Icon);
 
 /// <summary>
 /// Удар (обычная атака или скилл по цели), который игра сейчас показывает: от ответа сервера до попадания, 0,4…2 с. Один удар

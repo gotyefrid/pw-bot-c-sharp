@@ -34,14 +34,8 @@ public interface IGameActions
 
     CallResult PetAttack(uint targetWid);
 
-    /// <summary>Запустить макрос персонажа 1..N, как кнопкой на панели.</summary>
-    CallResult ApplyMacro(int macro);
-
-    /// <summary>Отменить текущее действие (каст, копание) — как Esc — и идущий макрос персонажа.</summary>
+    /// <summary>Отменить текущее действие (каст, копание) — как Esc.</summary>
     CallResult CancelAction();
-
-    /// <summary>Остановить идущий макрос персонажа; каст не прерывает.</summary>
-    CallResult StopMacro();
 
     /// <summary>Открыть банк (хранилище) из сумки — где угодно, в том числе в бою.</summary>
     CallResult OpenBank();
