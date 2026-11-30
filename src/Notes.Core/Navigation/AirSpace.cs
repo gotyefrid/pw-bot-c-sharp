@@ -57,7 +57,11 @@ public sealed class AirMap
     private readonly string _map;
     private readonly PckFormat _format;
     private readonly Action<string>? _report;
-    private readonly ConcurrentDictionary<int, IReadOnlyList<ConvexBrush>> _tiles = new();
+    // Тела — недавние квадраты 1 км (боты одного клиента делят карту — на четверых в разных местах с запасом): остальные забываем
+    private readonly TileCache<IReadOnlyList<ConvexBrush>> _tiles = new(16);
+
+    // Карта одна на все копии бота с этим клиентом (те же файлы): квадрат, прочитанный одним, есть у всех
+    private static readonly Dictionary<string, AirMap> Shared = new(StringComparer.OrdinalIgnoreCase);
 
     private AirMap(string gameDirectory, string map, PckFormat format, TerrainHeights terrain, Action<string>? report)
     {
@@ -72,6 +76,25 @@ public sealed class AirMap
 
     public static AirMap? Open(string gameDirectory, string map, PckFormat format, out string? problem, Action<string>? report = null)
         => TerrainHeights.Load(gameDirectory, map, out problem) is { } terrain ? new AirMap(gameDirectory, map, format, terrain, report) : null;
+
+    /// <summary>
+    /// Как <see cref="Open"/>, но одна карта на процесс для этой папки игры и карты: копии бота с одним клиентом не читают и не
+    /// держат одно и то же по разу каждая. Лог чтения квадратов — в лог того, кто открыл первым.
+    /// </summary>
+    public static AirMap? OpenShared(string gameDirectory, string map, PckFormat format, out string? problem, Action<string>? report = null)
+    {
+        var key = $"{System.IO.Path.GetFullPath(gameDirectory)}|{map}|{format}";
+        lock (Shared)
+        {
+            problem = null;
+            if (Shared.TryGetValue(key, out var have))
+                return have;
+            var opened = Open(gameDirectory, map, format, out problem, report);
+            if (opened is not null)
+                Shared[key] = opened;
+            return opened;
+        }
+    }
 
     /// <summary>Воздух в прямоугольнике (с телами только из него).</summary>
     public AirSpace Space(float minX, float minY, float maxX, float maxY)
@@ -93,7 +116,8 @@ public sealed class AirMap
             var models = SceneObstacles.LoadFromGameDirectory(_gameDirectory, _map, [t], _format, out var modelsProblem);
             var (minX, minY, maxX, maxY) = TerrainHeights.TileBounds(t, rows, columns);
             var trees = SceneTrees.LoadFromGameDirectory(_gameDirectory, _map, minX, minY, maxX, maxY, _format, out var treesProblem, wholeTree: true);
-            _report?.Invoke($"Воздух: квадрат {t} — тел моделей {models.Brushes.Count}, деревьев {trees.TreeCount}"
+            _report?.Invoke($"Воздух: квадрат {t} — тел моделей {models.Brushes.Count}, деревьев {trees.TreeCount}; в памяти квадратов "
+                            + $"{_tiles.Count + 1}/{_tiles.Capacity}, у бота {GC.GetTotalMemory(false) / (1024 * 1024)} МБ"
                             + (modelsProblem is null ? "" : $"; модели: {modelsProblem}")
                             + (treesProblem is null ? "" : $"; деревья: {treesProblem}"));
             return models.Brushes.Concat(trees.Brushes).ToList();

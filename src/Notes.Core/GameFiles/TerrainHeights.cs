@@ -28,7 +28,8 @@ public sealed class TerrainHeights
     private const int BlockHeader = 36;
 
     private readonly Func<int, byte[]?> _readTile;
-    private readonly ConcurrentDictionary<int, IReadOnlyDictionary<(int Row, int Column), float[]>> _tiles = new();
+    // Высоты — недавние квадраты (на 4 бота в разных местах по 2×2 и запас): остальные забываем, понадобятся — прочитаем снова
+    private readonly TileCache<IReadOnlyDictionary<(int Row, int Column), float[]>> _tiles = new(24);
 
     public TerrainHeights(float width, float height, float blockSize, int blockGrid, Func<int, byte[]?> readTile)
     {
@@ -128,7 +129,7 @@ public sealed class TerrainHeights
     }
 
     /// <summary>Прочитан ли квадрат (или его нет — тогда тоже «готов»): чтение — пара десятков мс, лучше заранее.</summary>
-    public bool Loaded(int tile) => _tiles.ContainsKey(tile);
+    public bool Loaded(int tile) => _tiles.Contains(tile);
 
     /// <summary>Квадраты, которые задевает прямоугольник.</summary>
     public IEnumerable<int> TilesIn(float minX, float minY, float maxX, float maxY)
@@ -143,19 +144,20 @@ public sealed class TerrainHeights
     /// <summary>Прочитать квадрат сейчас (в этом потоке); не прочитался — квадрат без рельефа.</summary>
     public IReadOnlyDictionary<(int Row, int Column), float[]>? Tile(int tile)
     {
-        if (_tiles.TryGetValue(tile, out var ready))
-            return ready.Count == 0 ? null : ready;
-        IReadOnlyDictionary<(int, int), float[]> blocks;
+        var blocks = _tiles.GetOrAdd(tile, ReadTile);
+        return blocks.Count == 0 ? null : blocks;
+    }
+
+    private IReadOnlyDictionary<(int Row, int Column), float[]> ReadTile(int tile)
+    {
         try
         {
-            blocks = _readTile(tile) is { } data ? ReadBlocks(data, BlockGrid) : new Dictionary<(int, int), float[]>();
+            return _readTile(tile) is { } data ? ReadBlocks(data, BlockGrid) : new Dictionary<(int, int), float[]>();
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
         {
-            blocks = new Dictionary<(int, int), float[]>();
+            return new Dictionary<(int, int), float[]>();
         }
-        _tiles[tile] = blocks;
-        return blocks.Count == 0 ? null : blocks;
     }
 
     /// <summary>Блоки квадрата .t2bk: (строка, столбец во всей карте) → высоты узлов.</summary>

@@ -1,0 +1,62 @@
+using System;
+using System.Collections.Concurrent;
+using System.Linq;
+using System.Threading;
+
+namespace Notes.Core.GameFiles;
+
+/// <summary>
+/// Прочитанные квадраты карты: держит не больше <see cref="Capacity"/> последних нужных, остальные забывает (понадобятся снова —
+/// прочитаются заново). Без предела бот, который много летает, за часы набирал бы всю карту (квадрат с городом — десятки тысяч
+/// тел), а процесс 32-битный. Один квадрат читается один раз, даже если его просят сразу из нескольких потоков.
+/// </summary>
+public sealed class TileCache<T>(int capacity)
+{
+    private sealed class Entry(Lazy<T> value)
+    {
+        public readonly Lazy<T> Value = value;
+        public long Used;
+    }
+
+    private readonly ConcurrentDictionary<int, Entry> _entries = new();
+    private long _clock;
+    // Сколько квадратов: Count словаря берёт все его замки — на каждый вопрос о высоте это дорого
+    private int _size;
+
+    public int Capacity { get; } = capacity;
+
+    /// <summary>Сколько квадратов сейчас в памяти.</summary>
+    public int Count => Volatile.Read(ref _size);
+
+    /// <summary>Квадрат уже прочитан (или читается).</summary>
+    public bool Contains(int tile) => _entries.ContainsKey(tile);
+
+    public T GetOrAdd(int tile, Func<int, T> read)
+    {
+        // Быстрый путь — уже прочитан (высоты земли спрашивают миллионы раз за путь: без лишних выделений памяти)
+        if (!_entries.TryGetValue(tile, out var entry))
+        {
+            var created = new Entry(new Lazy<T>(() => read(tile), LazyThreadSafetyMode.ExecutionAndPublication));
+            entry = _entries.GetOrAdd(tile, created);
+            if (ReferenceEquals(entry, created))
+                Interlocked.Increment(ref _size);
+        }
+        entry.Used = Interlocked.Increment(ref _clock);
+        var value = entry.Value.Value;
+        if (Volatile.Read(ref _size) > Capacity)
+            Trim(tile);
+        return value;
+    }
+
+    // Лишние — самые давно нужные (не тот, что только что просили)
+    private void Trim(int keep)
+    {
+        while (Volatile.Read(ref _size) > Capacity)
+        {
+            var oldest = _entries.Where(e => e.Key != keep).OrderBy(e => e.Value.Used).Select(e => (int?)e.Key).FirstOrDefault();
+            if (oldest is not { } key || !_entries.TryRemove(key, out _))
+                return;
+            Interlocked.Decrement(ref _size);
+        }
+    }
+}

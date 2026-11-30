@@ -349,7 +349,7 @@ public sealed class ClientConnection : IDisposable
                 return _airMap;
             _airMapTried = true;
             var log = _logger.For(LogSources.Brain);
-            _airMap = Navigation.AirMap.Open(Path.GetDirectoryName(_game.MainModulePath)!, GuidePoints.MainWorld, _profile.GameFiles.Pck,
+            _airMap = Navigation.AirMap.OpenShared(Path.GetDirectoryName(_game.MainModulePath)!, GuidePoints.MainWorld, _profile.GameFiles.Pck,
                 out var problem, message => log.Info(message));
             if (problem is not null)
                 log.Warning($"Наш умный путь недоступен: {problem}");
