@@ -1,3 +1,4 @@
+using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.World;
 using Notes.Core.Logging;
@@ -120,6 +121,11 @@ public sealed class StartTripBehavior : IBehavior, IMultiStepBehavior
         switch (_walk.Step(c, to, "центра фарма", tolerance: 2f))
         {
             case WalkStep.Walking:
+                return true;
+            case WalkStep.Unavailable when c.Planner is not null && c.World.Host.InWater != true:
+                // Место ещё читается — не стоим: пока автопутём игры, наш путь подхватит, как прочитается
+                if (!c.Mine.OfType<MoveAction>().Any())
+                    c.Submit(new MoveAction(to, tolerance: 2f, MoveWay.GameRoute));
                 return true;
             case WalkStep.Arrived:
                 c.Log.Info("Дошёл");

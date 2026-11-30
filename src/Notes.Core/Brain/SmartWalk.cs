@@ -20,7 +20,7 @@ public enum WalkStep
     /// <summary>Не дойти: пути нет или застряли (сказано в лог).</summary>
     Failed,
 
-    /// <summary>Нашего пути здесь нет (нет рельефа, перс в воде) — поведение ходит по-своему.</summary>
+    /// <summary>Нашего пути здесь нет (нет рельефа, перс в воде) или место ещё читается — поведение ходит по-своему.</summary>
     Unavailable,
 }
 
@@ -69,6 +69,10 @@ public sealed class SmartWalk
 
         _motion.Observe(c.Now, w.Npcs);
         var mode = w.Host.Flying == true ? PathMode.Air : PathMode.Ground;
+        // Место ещё не прочитано (первый раз здесь, секунды) — не стоим: пока ходим по-своему, место читается в фоне. Уже идём —
+        // не бросаем: ведение само дочитает следующий квадрат, а перс тем временем идёт к последней точке
+        if (_follower is null && !planner.ReadyToward(w.Host.Position, goal))
+            return WalkStep.Unavailable;
         if (_follower is null || _follower.Goal.DistanceTo(goal) > GoalMoved || Math.Abs(_follower.Tolerance - tolerance) > 0.01f)
         {
             Reset();

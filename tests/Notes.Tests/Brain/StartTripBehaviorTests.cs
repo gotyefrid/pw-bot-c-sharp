@@ -96,6 +96,16 @@ public class StartTripBehaviorTests
 
     private bool Logged(string text) => _log.Any(e => e.Message.Contains(text));
 
+    // Место уже прочитано (как после подгрузки на старте): путь к центру сразу нашим путём
+    private void Preload()
+    {
+        var goal = _settings.Target.FarmPoints.FirstOrDefault()?.Position;
+        if (goal is not { } g)
+            return;
+        while (!_planner!.ReadyToward(_world.Position, g))
+            System.Threading.Thread.Sleep(5);
+    }
+
     private sealed class FlatSpace : IAirSpace
     {
         public float? Ground(float x, float y) => 0;
@@ -108,6 +118,7 @@ public class StartTripBehaviorTests
         // Центр на земле в 80 м (ближе «пешком, если ближе» — 150): идём нашим путём, не взлетаем
         _planner = new PathPlanner((_, _, _, _) => new FlatSpace());
         FarmAt(new Position(80, 0, 0));
+        Preload();
 
         TickFor(5);
 
@@ -137,6 +148,7 @@ public class StartTripBehaviorTests
         // Центр в 500 м: взлёт, дальше наш путь по этапам (без подъёма столбом на высоту полёта), над центром — сесть
         _planner = new PathPlanner((_, _, _, _) => new FlatSpace());
         FarmAt(new Position(500, 0, 0));
+        Preload();
 
         TickFor(60);
 
@@ -298,6 +310,7 @@ public class StartTripBehaviorTests
         _planner = new PathPlanner((_, _, _, _) => new FlatSpace());
         _world.HasFlyer = false;
         FarmAt(new Position(300, 0, 0));
+        Preload();
 
         TickFor(3);
 

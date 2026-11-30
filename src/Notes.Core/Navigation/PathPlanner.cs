@@ -47,8 +47,9 @@ public sealed class PathPlanner
 
     private readonly Func<float, float, float, float, IAirSpace> _spaceFor;
     private readonly object _lock = new();
-    private (int, int, int, int)? _key;
-    private IAirSpace? _space;
+    // Прочитанные места, последнее — первым: два — чтобы место до следующей точки, прочитанное заранее, не вытесняло то, где стоим
+    private readonly List<((int, int, int, int) Key, IAirSpace Space)> _spaces = [];
+    private const int KeepSpaces = 2;
 
     /// <param name="spaceFor">Воздух в прямоугольнике (minX, minY, maxX, maxY): у бота — <see cref="AirMap.Space"/>, в тестах — свой.</param>
     public PathPlanner(Func<float, float, float, float, IAirSpace> spaceFor) => _spaceFor = spaceFor;
@@ -122,7 +123,7 @@ public sealed class PathPlanner
         var key = Key(a, b);
         lock (_lock)
         {
-            if (_key == key && _space is not null)
+            if (Covering(key) is not null)
                 return true;
             if (_loading is { IsCompleted: false })
                 return false;
@@ -132,6 +133,35 @@ public sealed class PathPlanner
     }
 
     private System.Threading.Tasks.Task? _loading;
+
+    /// <summary>
+    /// <see cref="Ready"/> для пути к <paramref name="goal"/>: дальняя цель считается по этапам (<see cref="PathFollower.Horizon"/>),
+    /// поэтому — место только до первого этапа, а не всё до цели.
+    /// </summary>
+    public bool ReadyToward(Position here, Position goal)
+    {
+        var flat = here.HorizontalDistanceTo(goal);
+        if (flat <= PathFollower.Horizon)
+            return Ready(here, goal);
+        var k = PathFollower.Horizon / flat;
+        return Ready(here, new Position(here.X + (goal.X - here.X) * k, here.Height, here.Y + (goal.Y - here.Y) * k));
+    }
+
+    // Прочитанное место, целиком покрывающее нужное; null — нет (под замком)
+    private IAirSpace? Covering((int, int, int, int) key)
+    {
+        foreach (var (have, space) in _spaces)
+            if (have.Item1 <= key.Item1 && have.Item2 <= key.Item2 && have.Item3 >= key.Item3 && have.Item4 >= key.Item4)
+                return space;
+        return null;
+    }
+
+    /// <summary>Начать читать (в фоне) место вокруг точки — с запасом на первый этап пути в любую сторону.</summary>
+    public void Preload(Position here)
+    {
+        var r = PathFollower.Horizon;
+        Ready(new Position(here.X - r, here.Height, here.Y - r), new Position(here.X + r, here.Height, here.Y + r));
+    }
 
     private static (int, int, int, int) Key(Position a, Position b)
     {
@@ -145,13 +175,14 @@ public sealed class PathPlanner
     {
         var key = Key(a, b);
         lock (_lock)
-            if (_key == key && _space is not null)
-                return _space;
+            if (Covering(key) is { } have)
+                return have;
         var space = _spaceFor(key.Item1 * SpaceGrid, key.Item2 * SpaceGrid, key.Item3 * SpaceGrid, key.Item4 * SpaceGrid);
         lock (_lock)
         {
-            _key = key;
-            _space = space;
+            _spaces.Insert(0, (key, space));
+            if (_spaces.Count > KeepSpaces)
+                _spaces.RemoveAt(_spaces.Count - 1);
         }
         return space;
     }

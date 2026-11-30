@@ -22,7 +22,7 @@ namespace Notes.Core.Brain;
 /// пешком: так и идём (с автопутём), не взлетаем.
 /// </summary>
 /// <param name="start">С какой точки начинать (с 0) — выбранная в окне или ближайшая к персонажу; не настройка, в файл не пишется.</param>
-public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0) : IBehavior, IRouteProgress, IGatherScope
+public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0) : IBehavior, IRouteProgress, IGatherScope, IWatchingBehavior
 {
     // Дошли — ближе этого к точке по земле (высота не важна: в полёте точку могли записать у земли)
     private const float ArriveDistance = 5f;
@@ -92,6 +92,15 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
     {
         var points = c.Settings.Route.Points;
         return points.Count == 0 ? null : points[_index % points.Count];
+    }
+
+    // Каждый снимок, даже когда ход у копания: на точке — заранее читать место до следующей (иначе после копки перс стоял, пока
+    // читался квадрат: 30.11 — 8 с на квадрат с 12 тыс. моделей)
+    public void Observe(BrainContext c, IBehavior? acted)
+    {
+        var points = c.Settings.Route.Points;
+        if (_arrived && c.Planner is { } planner && points.Count > 1)
+            planner.ReadyToward(c.World.Host.Position, points[(_index + 1) % points.Count].Position);
     }
 
     public bool Tick(BrainContext c)

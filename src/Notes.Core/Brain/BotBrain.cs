@@ -66,7 +66,12 @@ public sealed class BotBrain : IBotRunner
             }
 
             _context.World = world;
-            _context.StartPosition ??= world.Host.Position;
+            if (_context.StartPosition is null)
+            {
+                _context.StartPosition = world.Host.Position;
+                // Карта места вокруг перса — сразу, в фоне: пока проверяем банки и пета, наш путь будет готов
+                _context.Planner?.Preload(world.Host.Position);
+            }
 
             _context.Executor.Update(world);
             Deliver();
