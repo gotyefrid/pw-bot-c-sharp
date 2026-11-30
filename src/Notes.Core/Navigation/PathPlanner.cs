@@ -60,13 +60,13 @@ public sealed class PathPlanner
     public GroundPathOptions Ground { get; init; } = new();
     public AirPathOptions Air { get; init; } = new();
 
-    /// <summary>Путь отсюда туда. <paramref name="dangers"/> — шары агра, облетать (только в воздухе).</summary>
+    /// <summary>Путь отсюда туда. <paramref name="dangers"/> — агр мобов, обходить (по земле и в воздухе); null — на мобов не смотрим.</summary>
     public PlannedPath Plan(Position from, Position to, PathMode mode, IReadOnlyList<AirDanger>? dangers = null)
     {
         var space = SpaceAround(from, to);
         if (mode == PathMode.Ground)
         {
-            var path = new GroundPathFinder(space, Ground).Find(from, to);
+            var path = new GroundPathFinder(space, WithDangers(dangers)).Find(from, to);
             return new PlannedPath(mode, path.Points, path.Seconds, path.Problem);
         }
 
@@ -76,7 +76,7 @@ public sealed class PathPlanner
 
     /// <summary>
     /// Остаток старого пути (от <paramref name="here"/> через <paramref name="rest"/>) ещё годится: каждый отрезок проходим (по земле —
-    /// не круче предела и без тел, в воздухе — свободен и не задевает шары агра). Сколько секунд по нему; null — не годится.
+    /// не круче предела и без тел, в воздухе — свободен) и не задевает агр <paramref name="dangers"/>. Сколько секунд по нему; null — не годится.
     /// </summary>
     public float? StillGood(Position here, IReadOnlyList<Position> rest, PathMode mode, IReadOnlyList<AirDanger>? dangers = null)
     {
@@ -87,10 +87,10 @@ public sealed class PathPlanner
         var from = here;
         if (mode == PathMode.Ground)
         {
-            var ground = new GroundPathFinder(space, Ground);
+            var ground = new GroundPathFinder(space, WithDangers(dangers));
             foreach (var to in rest)
             {
-                if (ground.Segment(from.X, from.Y, to.X, to.Y) is not { } cost)
+                if (ground.Segment(from.X, from.Y, to.X, to.Y) is not { } cost || ground.DangerLength(from.X, from.Y, to.X, to.Y) > 0)
                     return null;
                 seconds += cost / Ground.RunSpeed;
                 from = to;
@@ -109,6 +109,9 @@ public sealed class PathPlanner
         }
         return seconds;
     }
+
+    private GroundPathOptions WithDangers(IReadOnlyList<AirDanger>? dangers)
+        => dangers is { Count: > 0 } ? Ground with { Dangers = dangers } : Ground;
 
     /// <summary>
     /// Место вокруг двух точек уже прочитано — путь посчитается быстро. Нет — начинает читать в фоне и отвечает false: звать из хода

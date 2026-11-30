@@ -25,6 +25,12 @@ public sealed record GroundPathOptions
 
     /// <summary>Больше клеток не перебирать — пути нет.</summary>
     public int MaxExplored { get; init; } = 400_000;
+
+    /// <summary>Агр мобов, который обходить (пусто — не смотрим на мобов). Шар агра проверяется на высоте груди над землёй.</summary>
+    public IReadOnlyList<AirDanger> Dangers { get; init; } = [];
+
+    /// <summary>Во сколько раз метр в агре дороже обычного: насквозь — только если обход совсем далёкий (узкий проход).</summary>
+    public float DangerCost { get; init; } = 20f;
 }
 
 /// <summary>Путь по земле: точки поворотов (первая — откуда, последняя — куда) или причина, почему пути нет.</summary>
@@ -155,12 +161,45 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             {
                 cost += d;
             }
+            if (InDanger(x, y, g))
+                cost += (Options.DangerCost - 1) * d;
             // Конец (цель у камня, ресурс у стены) — без проверки тел: туда подходит сама игра
             if (i < steps && Blocked(x, y, g))
                 return null;
             prev = g;
         }
         return cost;
+    }
+
+    // Грудь перса (1 м над землёй) в шаре агра
+    private bool InDanger(float x, float y, float? ground)
+    {
+        if (Options.Dangers.Count == 0)
+            return false;
+        var h = (ground ?? 0) + 1f;
+        foreach (var danger in Options.Dangers)
+            if (ground is null ? (x - danger.Center.X) * (x - danger.Center.X) + (y - danger.Center.Y) * (y - danger.Center.Y) < danger.Radius * danger.Radius
+                : danger.Inside(x, h, y))
+                return true;
+        return false;
+    }
+
+    /// <summary>Сколько метров прямой (по горизонтали) идёт через агр.</summary>
+    public float DangerLength(float ax, float ay, float bx, float by)
+    {
+        if (Options.Dangers.Count == 0)
+            return 0;
+        var length = (float)Math.Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+        var steps = Math.Max(1, (int)Math.Ceiling(length / SampleStep));
+        var inside = 0;
+        for (var i = 0; i < steps; i++)
+        {
+            var t = (i + 0.5f) / steps;
+            float x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
+            if (InDanger(x, y, space.Ground(x, y)))
+                inside++;
+        }
+        return length * inside / steps;
     }
 
     private bool Blocked(float x, float y, float? ground)

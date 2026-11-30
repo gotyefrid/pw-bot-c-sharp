@@ -34,6 +34,9 @@ public sealed class SmartWalk
     // Цель сдвинулась дальше — ведение заново
     private const float GoalMoved = 3f;
 
+    /// <summary>Запас к радиусу агра моба при обходе, м.</summary>
+    public const float AggroMargin = 5f;
+
     // Сколько ход мозга ждёт ход ведения, прежде чем отложить его на следующий
     private static readonly TimeSpan TickWait = TimeSpan.FromMilliseconds(50);
 
@@ -51,7 +54,9 @@ public sealed class SmartWalk
     /// <summary>Ход к <paramref name="goal"/>.</summary>
     /// <param name="what">Куда идём — для лога («центр фарма»).</param>
     /// <param name="tolerance">Ближе — дошли, м (по земле — по горизонтали).</param>
-    public WalkStep Step(BrainContext c, Position goal, string what, float tolerance = 1f, ActionPriority priority = ActionPriority.Normal)
+    /// <param name="avoidAggro">Обходить агр мобов (по земле и в воздухе); false — на мобов не смотрим (идём к мобу бить).</param>
+    public WalkStep Step(BrainContext c, Position goal, string what, float tolerance = 1f, ActionPriority priority = ActionPriority.Normal,
+        bool avoidAggro = false)
     {
         var w = c.World;
         if (c.Planner is not { } planner || w.Host.InWater == true || w.Host.Flying is null)
@@ -76,7 +81,8 @@ public sealed class SmartWalk
             var follower = _follower;
             var now = c.Now;
             var here = w.Host.Position;
-            _tick = Task.Run(() => follower.Tick(now, here));
+            var dangers = avoidAggro ? AirDanger.FromMobs(w.Npcs, AggroMargin) : null;
+            _tick = Task.Run(() => follower.Tick(now, here, dangers));
         }
         if (!_tick.Wait(TickWait))
             return WalkStep.Walking;

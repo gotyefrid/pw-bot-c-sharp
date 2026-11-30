@@ -171,7 +171,7 @@ public sealed class LiveScene : IDisposable
         try
         {
             var started = DateTime.UtcNow;
-            var path = _planner.Plan(from, goal, mode, mode == PathMode.Air ? AirDanger.FromMobs(w.Npcs, AggroMargin) : null);
+            var path = _planner.Plan(from, goal, mode, AirDanger.FromMobs(w.Npcs, AggroMargin));
             var ms = (DateTime.UtcNow - started).TotalMilliseconds;
             Set(path, $"умный путь {path}, {ms:0} мс");
         }

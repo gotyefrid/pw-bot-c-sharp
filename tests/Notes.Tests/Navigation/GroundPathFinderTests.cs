@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using Notes.Core.Navigation;
 using Notes.Core.World;
@@ -29,6 +29,35 @@ public class GroundPathFinderTests
         var path = new GroundPathFinder(new Space((_, _) => 0)).Find(P(0, 0), P(50, 20));
         Assert.Equal(2, path.Points.Count);
         Assert.Equal(Math.Sqrt(50 * 50 + 20 * 20) / 5.1, path.Seconds, 1);
+    }
+
+    [Fact]
+    public void GoesAroundAggroOnGround()
+    {
+        // Агр 15 м на середине прямой: обход в стороне, ни метра в агре
+        var danger = new AirDanger(P(50, 0), 15, "Волк");
+        var finder = new GroundPathFinder(new Space((_, _) => 0), new GroundPathOptions { Dangers = [danger] });
+        var path = finder.Find(P(0, 0), P(100, 0));
+        AssertWalkable(finder, path);
+        Assert.True(path.Points.Count > 2);
+        for (var i = 1; i < path.Points.Count; i++)
+            Assert.Equal(0, finder.DangerLength(path.Points[i - 1].X, path.Points[i - 1].Y, path.Points[i].X, path.Points[i].Y));
+    }
+
+    [Fact]
+    public void WithoutDangersIgnoresMobs()
+    {
+        var path = new GroundPathFinder(new Space((_, _) => 0)).Find(P(0, 0), P(100, 0));
+        Assert.Equal(2, path.Points.Count);
+    }
+
+    [Fact]
+    public void PlannerDropsOldGroundPathWhenMobComes()
+    {
+        var planner = new PathPlanner((_, _, _, _) => new Space((_, _) => 0));
+        Assert.NotNull(planner.StillGood(P(0, 0), [P(100, 0)], PathMode.Ground));
+        Assert.Null(planner.StillGood(P(0, 0), [P(100, 0)], PathMode.Ground, [new AirDanger(P(50, 0), 15)]));
+        Assert.True(planner.Plan(P(0, 0), P(100, 0), PathMode.Ground, [new AirDanger(P(50, 0), 15)]).Points.Count > 2);
     }
 
     [Fact]

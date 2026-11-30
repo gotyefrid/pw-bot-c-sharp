@@ -17,16 +17,16 @@ namespace Notes.Probe;
 
 /// <summary>
 /// Вести перса нашим умным путём (<see cref="PathPlanner"/> + <see cref="PathFollower"/>) до точки мира: на земле — бегом по рельефу,
-/// в воздухе — полётом (с облётом агра, если --mobs). Команды в игру — только «напрямик» (бег или полёт в точку). Вызывает функции
+/// в воздухе — полётом; с --mobs — в обход агра (и по земле, и в воздухе). Команды в игру — только «напрямик» (бег или полёт в точку). Вызывает функции
 /// клиента — запускает владелец (или по его просьбе).
 /// </summary>
 internal static class GoCommand
 {
     public const string Usage =
         "  go X Y H [--mobs [запас м]]  вести перса нашим умным путём в точку мира (x, y, высота): на земле — бегом по рельефу,\n"
-        + "            в воздухе — полётом; --mobs — облетать агр (в полёте); пересчёт пути раз в секунду; Ctrl+C — стоп";
+        + "            в воздухе — полётом; --mobs — обходить агр (по земле и в воздухе); пересчёт пути раз в секунду; Ctrl+C — стоп";
 
-    private static readonly TimeSpan Limit = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan Limit = TimeSpan.FromMinutes(30);
 
     public static int Run(ServerProfile profile, string[] args)
     {
@@ -76,7 +76,7 @@ internal static class GoCommand
         {
             world = tracker.Track(reader.Read());
             follower.SwitchMode(world.Host.Flying == true ? PathMode.Air : PathMode.Ground);
-            var dangers = mobs is { } margin && follower.Mode == PathMode.Air ? AirDanger.FromMobs(world.Npcs, margin) : null;
+            var dangers = mobs is { } margin ? AirDanger.FromMobs(world.Npcs, margin) : null;
             var step = follower.Tick(DateTime.UtcNow, world.Host.Position, dangers);
             if (step.Note is { } note)
                 Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с  {note}");
