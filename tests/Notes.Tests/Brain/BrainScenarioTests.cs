@@ -2427,6 +2427,28 @@ public class BrainScenarioTests
         Assert.Contains(_log, e => e.Message.StartsWith("Пет отсюда не призывается — иду в центр фарма"));
     }
 
+    // Камень на прямой между персом (0) и центром фарма (50)
+    private sealed class RockSpace : IAirSpace
+    {
+        public float? Ground(float x, float y) => 0;
+        public bool Blocked(float x, float h, float y, float radius) => (x - 25) * (x - 25) + y * y < (3 + radius) * (3 + radius);
+    }
+
+    [Fact]
+    public void SmartReturnGoesAroundRockBySmartWalk()
+    {
+        _planner = new PathPlanner((_, _, _, _) => new RockSpace());
+        FarmAt(50);
+
+        IdleUntilReturn();
+
+        // Первая команда — «напрямик» в обход камня (не в центр и не автопуть игры)
+        var first = _actions.Calls.First(c => c.StartsWith("move"));
+        Assert.DoesNotContain("автопуть", first);
+        Assert.NotEqual("move (50,0; 0,0; h 0,0)", first);
+        Assert.Contains(_log, e => e.Message.StartsWith("Наш путь до центра фарма: путь: по земле"));
+    }
+
     [Fact]
     public void NoTargetsFarFromCenterRunsBack()
     {

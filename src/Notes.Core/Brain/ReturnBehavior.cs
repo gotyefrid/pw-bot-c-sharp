@@ -52,9 +52,15 @@ public sealed class ReturnBehavior : IBehavior
         if (!c.Settings.Target.ReturnToCenter || c.FarmCenter is not { } center || !c.Runner.Capabilities.Has(Capability.Move))
             return false;
         if (c.Fight.Busy)
+        {
+            _walk.Reset();
             return false;
+        }
 
         var w = c.World;
+        // «Умно» — идём нашим путём: каждый ход — шаг ведения (отрезки «напрямик» в обход гор, камней, домов)
+        if (_walk.Active)
+            return WalkOn(c, center);
         if (c.Mine.Any(a => a is MoveAction or FlyAction))
         {
             // Своё ждём — делать всё ещё нечего: взлетели — сразу к центру, без новых 10 с
@@ -94,6 +100,16 @@ public sealed class ReturnBehavior : IBehavior
         }
 
         var smart = c.Settings.Target.ReturnPath == ApproachPath.Smart;
+        if (smart && !c.Swimming && c.Planner is not null)
+        {
+            c.Log.Info(inside
+                ? below ? $"{NoTargets()} — поднимаюсь к центру фарма, {center.Height - w.Host.Position.Height:0} м вверх"
+                : $"{NoTargets()} — иду в центр фарма, {distance:0} м"
+                : $"Вне радиуса фарма, целей нет — возвращаюсь в центр, {distance:0} м");
+            _below = below;
+            return WalkOn(c, center);
+        }
+
         // В воздухе — летим к центру на своей высоте (обычный ход в полёте высоту не держит, а к земле на перелёте — в склон);
         // в воде — плывём прямо в центр: обычный ход держит глубину и до центра не доводит. Ниже центра в воздухе — к нему, с его высотой
         var move = w.Host.Flying == true
@@ -109,6 +125,29 @@ public sealed class ReturnBehavior : IBehavior
         Status = "возвращаюсь в центр фарма";
         return sent is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
     }
+
+    // Шаг нашего пути к центру: в воздухе — на своей высоте (ниже центра — к нему, с его высотой), как и одной командой
+    private bool WalkOn(BrainContext c, Position center)
+    {
+        var w = c.World;
+        var goal = w.Host.Flying == true && !_below ? center with { Height = w.Host.Position.Height } : center;
+        switch (_walk.Step(c, goal, "центра фарма", tolerance: 2f, ActionPriority.Background))
+        {
+            case WalkStep.Walking:
+                _lastIdle = c.Now;
+                Status = "возвращаюсь в центр фарма";
+                return true;
+            case WalkStep.Failed:
+                _nextTry = c.Now + RetryAfter;
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    // Наш путь к центру («Умно») и шёл ли он к центру в воздухе снизу
+    private readonly SmartWalk _walk = new();
+    private bool _below;
 
     private string NoTargets() => _afterDig ? "Выкопал, целей рядом нет" : $"Целей рядом нет {IdleInside.TotalSeconds:0} с";
 
@@ -128,7 +167,9 @@ public sealed class ReturnBehavior : IBehavior
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
         // Не дошли (не взлетели) — не долбим заново каждый шаг
-        if (outcome.Action is MoveAction or FlyAction && outcome.Status is ActionStatus.Rejected or ActionStatus.Timeout or ActionStatus.Failed)
+        // (Отрезки нашего пути — не в счёт: застревания на них разбирает сам SmartWalk)
+        if (outcome.Action is MoveAction or FlyAction && !_walk.Active
+            && outcome.Status is ActionStatus.Rejected or ActionStatus.Timeout or ActionStatus.Failed)
             _nextTry = c.Now + RetryAfter;
     }
 
@@ -137,6 +178,7 @@ public sealed class ReturnBehavior : IBehavior
         _nextTry = DateTime.MinValue;
         _idleSince = _lastIdle = DateTime.MinValue;
         _afterDig = false;
+        _walk.Reset();
         Status = null;
     }
 }

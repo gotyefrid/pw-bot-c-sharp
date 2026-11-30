@@ -662,7 +662,7 @@ public sealed class CombatSettings : SettingsPart
 /// <summary>Как бежать в центр фарма (<see cref="TargetSettings.ReturnPath"/>).</summary>
 public enum ApproachPath
 {
-    /// <summary>Автопуть, как клик по карте: в обход препятствий. Нет у сервера — по прямой.</summary>
+    /// <summary>Наш умный путь (<see cref="Brain.SmartWalk"/>): отрезками в обход гор, камней, домов; где его нет — автопуть игры.</summary>
     Smart,
     /// <summary>По прямой, как клик по земле.</summary>
     Direct,
