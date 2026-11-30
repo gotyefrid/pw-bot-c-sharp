@@ -161,6 +161,25 @@ public class RouteScenarioTests
     }
 
     [Fact]
+    public void FliesDownToResourceDiagonallyByOurPath()
+    {
+        // Висим на точке на 30 м, руда внизу в 20 м в сторону: наискосок к ней, без «вверх — над ней — вниз»
+        OurPath();
+        _settings.Route.Points = [RoutePoint.At("Руда", new Position(0, 30, 0), flying: true)];
+        _world.Flying = true;
+        _world.Position = new Position(0, 30, 0);
+        AddResource(0xC0000001, 20, "Железная руда");
+
+        for (var i = 0; i < 40 && !_actions.Calls.Any(c => c.StartsWith("fly")); i++)
+            Tick();
+
+        Assert.DoesNotContain(_log, e => e.Message.StartsWith("Лечу над") || e.Message.StartsWith("Спускаюсь к"));
+        var first = _actions.Calls.First(c => c.StartsWith("fly"));
+        Assert.Contains("h 0,", first); // сразу вниз к руде (у земли), а не на высоте над ней
+        Assert.Contains(_log, e => e.Message.StartsWith("Подход к Железная руда"));
+    }
+
+    [Fact]
     public void StartsFromChosenPoint()
     {
         Route(50, 100, 150);

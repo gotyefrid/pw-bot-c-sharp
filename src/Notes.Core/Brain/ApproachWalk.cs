@@ -48,7 +48,9 @@ public sealed class ApproachWalk
     /// </summary>
     /// <param name="reach">Дальность действия, м (по прямой, с высотой); 0 и меньше — подходить не нужно.</param>
     /// <param name="priority">Важность шагов: у копания фоновая — бой, если нападут, должен их перебить.</param>
-    public bool Step(BrainContext c, Position target, string what, float reach, ActionPriority priority = ActionPriority.Normal)
+    /// <param name="avoidAggro">Обходить агр мобов по дороге (к ресурсу); к мобу, которого бьём, — нет.</param>
+    public bool Step(BrainContext c, Position target, string what, float reach, ActionPriority priority = ActionPriority.Normal,
+        bool avoidAggro = false)
     {
         var w = c.World;
         var me = w.Host.Position;
@@ -76,7 +78,7 @@ public sealed class ApproachWalk
             _offUntil = c.Now + OffFor;
             return Stop(c);
         }
-        switch (_walk.Step(c, target, what, tolerance: System.Math.Max(0.5f, reach - Margin), priority))
+        switch (_walk.Step(c, target, what, tolerance: System.Math.Max(0.5f, reach - Margin), priority, avoidAggro))
         {
             case WalkStep.Walking:
                 return true;

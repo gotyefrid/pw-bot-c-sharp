@@ -163,8 +163,9 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             c.Log.Info($"Не спустился к {resource.Name} (полёт не отправился) — копаю, путь выберет игра");
         }
 
-        // Сначала подходим нашим путём на 2,5 м, потом копаем. Шаги фоновые, как сам бег к ресурсу: нападут — бой их перебьёт
-        if (_walk.Step(c, resource.Position, resource.Name, ApproachWalk.PickupReach, ActionPriority.Background))
+        // Сначала подходим (подлетаем) нашим путём на 2,5 м в обход агра, потом копаем. Шаги фоновые, как сам бег к ресурсу:
+        // нападут — бой их перебьёт
+        if (_walk.Step(c, resource.Position, resource.Name, ApproachWalk.PickupReach, ActionPriority.Background, avoidAggro: true))
         {
             Status = $"иду к {resource.Name}, {resource.Offset.Direct:0} м";
             return true;
@@ -225,7 +226,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     {
         var host = c.World.Host.Position;
         var horizontal = host.HorizontalDistanceTo(item.Position);
-        if (!_scope.FromAbove(c) || horizontal <= AboveTolerance
+        if (!_scope.FromAbove(c) || OurPath(c) || horizontal <= AboveTolerance
             || (_aboveFailures.TryGetValue(item.Id, out var failures) && failures >= AboveFailuresToGiveUp))
             return null;
 
@@ -242,11 +243,14 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     private Position? Descent(BrainContext c, GroundItem item)
     {
         var host = c.World.Host.Position;
-        if (!_scope.FromAbove(c) || _descentFailed.Contains(item.Id) || host.HorizontalDistanceTo(item.Position) > AboveTolerance
+        if (!_scope.FromAbove(c) || OurPath(c) || _descentFailed.Contains(item.Id) || host.HorizontalDistanceTo(item.Position) > AboveTolerance
             || host.Height - item.Position.Height < DescentStop + MinDrop)
             return null;
         return new Position(item.Position.X, item.Position.Height + DescentStop, item.Position.Y);
     }
+
+    // Наш путь годится: к ресурсу — одним путём (в воздухе — наискосок, в обход гор и агра), без «вверх — над ним — вниз»
+    private static bool OurPath(BrainContext c) => c.Planner is not null && !c.Swimming && c.World.Host.InWater != true;
 
     // Высота подлёта: не ниже высоты полёта точки; ресурс рядом — своя
     private float Height(BrainContext c, float horizontal)
@@ -266,7 +270,8 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             return false;
         }
 
-        if (!_scope.FromAbove(c))
+        // Нашим путём агр по дороге обойдём (или пройдём краем, если обхода нет) — пропускать ресурс незачем
+        if (!_scope.FromAbove(c) || OurPath(c))
             return true;
 
         // Сверху путь — (вертикально вверх на высоту полёта,) к точке над ресурсом и вертикально вниз; без подлёта (уже над ним,
