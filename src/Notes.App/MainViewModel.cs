@@ -45,6 +45,24 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             text => UiThread.Run(() => Selected.ChatLog.Info(text)), text => UiThread.Run(() => Selected.ChatLog.Warning(text)));
         AddTabCommand = new RelayCommand(AddTab);
         CloseTabCommand = new RelayCommand<CharacterTab>(CloseTab);
+        StartAllCommand = new RelayCommand(() => RunAll(t => t.StartCommand), () => Tabs.Any(t => t.StartCommand.CanExecute(null)));
+        StopAllCommand = new RelayCommand(() => RunAll(t => t.StopCommand), () => Tabs.Any(t => t.StopCommand.CanExecute(null)));
+    }
+
+    /// <summary>«Старт все»: запустить ботов на всех вкладках, где клиент подключён, а бот стоит.</summary>
+    public ICommand StartAllCommand { get; }
+
+    /// <summary>«Стоп все»: остановить всех работающих ботов.</summary>
+    public ICommand StopAllCommand { get; }
+
+    private void RunAll(Func<CharacterTab, ICommand> command)
+    {
+        foreach (var tab in Tabs.ToList())
+        {
+            var c = command(tab);
+            if (c.CanExecute(null))
+                c.Execute(null);
+        }
     }
 
     public ObservableCollection<CharacterTab> Tabs { get; } = new();
