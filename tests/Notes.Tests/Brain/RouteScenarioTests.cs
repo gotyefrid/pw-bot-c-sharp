@@ -164,6 +164,62 @@ public class RouteScenarioTests
     }
 
     [Fact]
+    public void GroundMobAttackingWhileFlyingMakesBotLandBeforeFighting()
+    {
+        // Точка в воздухе, напал наземный волк: сначала сесть, бить — уже на земле (иначе пет над ним, волк в «возврате»)
+        AirRoute(0, 300);
+        _settings.Combat.UseSword = true;
+        _world.Flying = true;
+        Tick();
+        Tick();
+        var wolf = _world.AddMob(0x80000002, "Волк", 4, targetWid: FakeWorld.HostWid, hp: 100);
+        _world.Replace(wolf, m => m with { Habitat = Habitat.Ground });
+        _actions.Calls.Clear();
+
+        Tick();
+        Assert.Equal(["fly-toggle"], _actions.Calls);
+        Assert.Contains(_log, e => e.Message == "Волк наземный, а я в воздухе — сажусь, чтобы драться на земле");
+
+        _world.Flying = false;
+        Tick();
+        Tick(1);
+        Assert.Contains(_actions.Calls, a => a.StartsWith("select") || a.StartsWith("attack"));
+    }
+
+    [Fact]
+    public void FlyingMobAttackingOnGroundMakesBotTakeOff()
+    {
+        Route(0, 300);
+        _settings.Combat.UseSword = true;
+        Tick();
+        Tick();
+        var bird = _world.AddMob(0x80000002, "Птица", 4, targetWid: FakeWorld.HostWid, hp: 100);
+        _world.Replace(bird, m => m with { Habitat = Habitat.Air });
+        _actions.Calls.Clear();
+
+        Tick();
+
+        Assert.Equal(["fly-toggle"], _actions.Calls);
+        Assert.Contains(_log, e => e.Message == "Птица летающий, а я на земле — взлетаю, чтобы драться в воздухе");
+    }
+
+    [Fact]
+    public void MobWithUnknownHabitatIsFoughtAsIs()
+    {
+        AirRoute(0, 300);
+        _settings.Combat.UseSword = true;
+        _world.Flying = true;
+        Tick();
+        Tick();
+        _world.AddMob(0x80000002, "Волк", 4, targetWid: FakeWorld.HostWid, hp: 100);
+        _actions.Calls.Clear();
+
+        Tick();
+
+        Assert.DoesNotContain("fly-toggle", _actions.Calls);
+    }
+
+    [Fact]
     public void ExceptListedSkipsDangerousResourceAtThisPointOnly()
     {
         // У точки 1 «Шалфей» часто у агро моба — «всё, кроме шалфея»; у точки 2 его копаем
