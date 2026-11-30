@@ -23,8 +23,8 @@ namespace Notes.Probe;
 internal static class GoCommand
 {
     public const string Usage =
-        "  go X Y H [--mobs [запас м]]  вести перса нашим умным путём в точку мира (x, y, высота): на земле — бегом по рельефу,\n"
-        + "            в воздухе — полётом; --mobs — обходить агр (по земле и в воздухе); пересчёт пути раз в полсекунды, дальние — по этапам 200 м; Ctrl+C — стоп";
+        "  go X Y H [--mobs [запас м]] [--live]  вести перса нашим умным путём в точку мира (x, y, высота): на земле — бегом по рельефу,\n"
+        + "            в воздухе — полётом; --mobs — обходить агр (по земле и в воздухе); пересчёт пути раз в полсекунды, дальние — по этапам 200 м; --live — 3D-картинка в браузере с путём; Ctrl+C — стоп";
 
     private static readonly TimeSpan Limit = TimeSpan.FromMinutes(30);
 
@@ -32,6 +32,7 @@ internal static class GoCommand
     {
         var words = args.TakeWhile(a => a != "--server").ToList();
         float? mobs = null;
+        var live = words.Remove("--live");
         var mobsAt = words.IndexOf("--mobs");
         if (mobsAt >= 0)
         {
@@ -69,12 +70,26 @@ internal static class GoCommand
         var world = tracker.Track(reader.Read());
         var mode = world.Host.Flying == true ? PathMode.Air : PathMode.Ground;
         var follower = new PathFollower(new PathPlanner(map), goal, mode);
+        var gate = new object();
+        WorldState shown = world;
+        using var scene = live ? new LiveScene(map, () =>
+        {
+            lock (gate)
+                return new LiveScene.Now(shown, "Probe go: иду нашим путём", goal, "цель", follower.Mode == PathMode.Ground, follower.Path);
+        }) : null;
+        if (scene is not null)
+        {
+            Console.WriteLine($"3D: {scene.Url}");
+            Process.Start(scene.Url);
+        }
         Console.WriteLine($"Перс {Fmt(world.Host.Position)}, {(mode == PathMode.Air ? "в воздухе" : "на земле")}; цель {Fmt(goal)}, "
                           + $"{world.Host.Position.DistanceTo(goal):0} м");
         var clock = Stopwatch.StartNew();
         while (clock.Elapsed < Limit)
         {
             world = tracker.Track(reader.Read());
+            lock (gate)
+                shown = world;
             follower.SwitchMode(world.Host.Flying == true ? PathMode.Air : PathMode.Ground);
             var dangers = mobs is { } margin ? AirDanger.FromMobs(world.Npcs, margin) : null;
             var step = follower.Tick(DateTime.UtcNow, world.Host.Position, dangers);

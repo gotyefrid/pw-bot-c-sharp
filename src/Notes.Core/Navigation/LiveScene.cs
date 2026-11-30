@@ -22,7 +22,9 @@ public sealed class LiveScene : IDisposable
 {
     /// <summary>Что сейчас: снимок мира, что пишет бот, куда идёт (null — никуда).</summary>
     /// <param name="Walking">Бот идёт по земле (не летит): путь по земле, иначе по воздуху.</param>
-    public readonly record struct Now(WorldState? World, string? Status, Position? Goal, string? GoalName, bool Walking = false);
+    /// <param name="Path">Путь, по которому перс идёт сейчас (ведение, этап): показать его, а не считать свой.</param>
+    public readonly record struct Now(WorldState? World, string? Status, Position? Goal, string? GoalName, bool Walking = false,
+        PlannedPath? Path = null);
 
     // Земля и тела в /scene — квадрат с такой половиной стороны вокруг перса, м
     private const float SceneReach = 300f;
@@ -132,7 +134,10 @@ public sealed class LiveScene : IDisposable
         {
             state.Goal = AirScene.Point(goal);
             state.GoalName = now.GoalName;
-            PlanInBackground(w, goal, now.Walking && w.Host.Flying != true ? PathMode.Ground : PathMode.Air);
+            if (now.Path is { } walking)
+                Set(walking, $"иду: {walking}");
+            else
+                PlanInBackground(w, goal, now.Walking && w.Host.Flying != true ? PathMode.Ground : PathMode.Air);
             lock (_lock)
             {
                 if (_path is { Found: true } path)
