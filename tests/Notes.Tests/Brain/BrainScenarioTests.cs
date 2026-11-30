@@ -2354,6 +2354,7 @@ public class BrainScenarioTests
     public void PetNotSummonedGoesToCenterBySmartWalk()
     {
         _planner = new PathPlanner((_, _, _, _) => new FlatSpace());
+        _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0)); // место уже прочитано
         FarmAt(50, radius: 100);
         _settings.Target.ReturnToCenter = false;
         _settings.Pet.Enabled = true;
@@ -2451,6 +2452,7 @@ public class BrainScenarioTests
     public void SmartReturnGoesAroundRockBySmartWalk()
     {
         _planner = new PathPlanner((_, _, _, _) => new RockSpace());
+        _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0)); // место уже прочитано
         FarmAt(50);
 
         IdleUntilReturn();

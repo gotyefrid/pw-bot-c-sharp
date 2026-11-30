@@ -45,6 +45,31 @@ public class GroundPathFinderTests
     }
 
     [Fact]
+    public void EntersOnlyUnavoidableAggro()
+    {
+        // Цель в агре моба A (не избежать), на прямой — моб B: в агр B не входим, драка одна
+        var a = new AirDanger(P(100, 0), 10, "A", 1);
+        var b = new AirDanger(P(50, 0), 15, "B", 2);
+        var finder = new GroundPathFinder(new Space((_, _) => 0), new GroundPathOptions { Dangers = [a, b] });
+        var path = finder.Find(P(0, 0), P(100, 0));
+        AssertWalkable(finder, path);
+        var entries = 0;
+        for (var i = 1; i < path.Points.Count; i++)
+            entries += AirDanger.Entered([a, b], path.Points[i - 1], path.Points[i], 1, (_, _) => 1);
+        Assert.Equal(1, entries);
+    }
+
+    [Fact]
+    public void CountsEntriesPerMobNotPerBall()
+    {
+        // Идущий моб — цепочка шаров одного WID: сквозь всю цепочку — одна драка; два разных моба — две
+        var chain = new[] { new AirDanger(P(50, 0), 10, "A", 1), new AirDanger(P(50, 8), 10, "A", 1) };
+        Assert.Equal(1, AirDanger.Entered(chain, P(50, -30), P(50, 40)));
+        var two = new[] { new AirDanger(P(30, 0), 5, "A", 1), new AirDanger(P(60, 0), 5, "B", 2) };
+        Assert.Equal(2, AirDanger.Entered(two, P(0, 0), P(100, 0)));
+    }
+
+    [Fact]
     public void WithoutDangersIgnoresMobs()
     {
         var path = new GroundPathFinder(new Space((_, _) => 0)).Find(P(0, 0), P(100, 0));

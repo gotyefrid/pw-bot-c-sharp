@@ -17,8 +17,47 @@ public interface IAirSpace
 }
 
 /// <summary>Шар, куда лучше не залетать: агр моба (радиус агра + запас).</summary>
-public readonly record struct AirDanger(Position Center, float Radius, string? Name = null)
+/// <param name="Mob">Чей шар (WID): у идущего моба шаров несколько — вход в любой из них = одна драка; 0 — сам по себе.</param>
+public readonly record struct AirDanger(Position Center, float Radius, string? Name = null, uint Mob = 0)
 {
+    /// <summary>
+    /// Во скольких мобов агр входим на прямой a→b (по шагам <paramref name="step"/> м): был снаружи всех шаров моба — стал внутри
+    /// хоть одного. Каждый такой вход — драка; путь выбирает, где их меньше.
+    /// </summary>
+    public static int Entered(IReadOnlyList<AirDanger> dangers, Position a, Position b, float step = 1f, Func<float, float, float>? height = null)
+    {
+        if (dangers.Count == 0)
+            return 0;
+        var length = a.DistanceTo(b);
+        var steps = Math.Max(1, (int)Math.Ceiling(length / step));
+        var inside = Groups(dangers, a.X, a.Height, a.Y);
+        var entered = 0;
+        for (var i = 1; i <= steps; i++)
+        {
+            var t = (float)i / steps;
+            float x = a.X + (b.X - a.X) * t, y = a.Y + (b.Y - a.Y) * t;
+            var h = height?.Invoke(x, y) ?? a.Height + (b.Height - a.Height) * t;
+            var now = Groups(dangers, x, h, y);
+            foreach (var g in now)
+                if (!inside.Contains(g))
+                    entered++;
+            inside = now;
+        }
+        return entered;
+    }
+
+    // Чьи шары содержат точку
+    private static HashSet<long> Groups(IReadOnlyList<AirDanger> dangers, float x, float h, float y)
+    {
+        HashSet<long>? result = null;
+        for (var i = 0; i < dangers.Count; i++)
+            if (dangers[i].Inside(x, h, y))
+                (result ??= []).Add(dangers[i].Mob != 0 ? dangers[i].Mob : -1 - i);
+        return result ?? None;
+    }
+
+    private static readonly HashSet<long> None = [];
+
     public bool Inside(float x, float h, float y)
     {
         float dx = x - Center.X, dh = h - Center.Height, dy = y - Center.Y;
@@ -39,7 +78,7 @@ public readonly record struct AirDanger(Position Center, float Radius, string? N
         foreach (var m in mobs.Where(m => m is { Kind: NpcKind.Mob, IsDead: false, Aggressive: true, AggroRadius: > 0 }))
         {
             var radius = m.AggroRadius + margin;
-            result.Add(new AirDanger(m.Position, radius, m.Name));
+            result.Add(new AirDanger(m.Position, radius, m.Name, m.Wid));
             if (motion is null || from is not { } here)
                 continue;
             var v = motion.Velocity(m.Wid);
@@ -52,7 +91,7 @@ public readonly record struct AirDanger(Position Center, float Radius, string? N
             for (var i = 1; i <= steps; i++)
             {
                 var t = ahead * i / steps;
-                result.Add(new AirDanger(new Position(m.Position.X + v.X * t, m.Position.Height + v.Height * t, m.Position.Y + v.Y * t), radius, m.Name));
+                result.Add(new AirDanger(new Position(m.Position.X + v.X * t, m.Position.Height + v.Height * t, m.Position.Y + v.Y * t), radius, m.Name, m.Wid));
             }
         }
         return result;
@@ -80,6 +119,12 @@ public sealed record AirPathOptions
 
     /// <summary>Во сколько раз метр внутри шара агра дороже обычного: насквозь — только если обход совсем далёкий.</summary>
     public float DangerCost { get; init; } = 20f;
+
+    /// <summary>
+    /// Вход в агр ещё одного моба — как столько метров крюка: сквозь агр — только если обхода в разумных пределах нет, и тогда —
+    /// через как можно меньше мобов (каждый — драка).
+    /// </summary>
+    public float EntryCost { get; init; } = 300f;
 
     /// <summary>Выше не летать (потолок карты), м; null — без потолка.</summary>
     public float? Ceiling { get; init; }
@@ -227,7 +272,10 @@ public sealed class AirPathFinder(IAirSpace space, AirPathOptions? options = nul
                 var along = 0f;
                 for (var k = i; k < j; k++)
                     along += DangerLength(raw[k], raw[k + 1]);
-                if (DangerLength(raw[i], raw[j]) <= along + 0.5f)
+                var entries = 0;
+                for (var k = i; k < j; k++)
+                    entries += AirDanger.Entered(Options.Dangers, raw[k], raw[k + 1]);
+                if (DangerLength(raw[i], raw[j]) <= along + 0.5f && AirDanger.Entered(Options.Dangers, raw[i], raw[j]) <= entries)
                 {
                     next = j;
                     break;
@@ -401,6 +449,8 @@ public sealed class AirPathFinder(IAirSpace space, AirPathOptions? options = nul
                             var cost = length + (o.ClimbCost - 1) * Math.Max(0, there.Height - here.Height);
                             if (o.Dangers.Count > 0 && _finder.InDanger((here.X + there.X) / 2, (here.Height + there.Height) / 2, (here.Y + there.Y) / 2))
                                 cost += (o.DangerCost - 1) * length;
+                            if (o.Dangers.Count > 0)
+                                cost += o.EntryCost * AirDanger.Entered(o.Dangers, here, there, length);
                             var total = gk + cost;
                             if (g.TryGetValue(n, out var old) && old <= total)
                                 continue;

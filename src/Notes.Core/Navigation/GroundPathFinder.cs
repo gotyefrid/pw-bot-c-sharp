@@ -31,6 +31,9 @@ public sealed record GroundPathOptions
 
     /// <summary>Во сколько раз метр в агре дороже обычного: насквозь — только если обход совсем далёкий (узкий проход).</summary>
     public float DangerCost { get; init; } = 20f;
+
+    /// <summary>Вход в агр ещё одного моба — как столько метров крюка (см. <see cref="AirPathOptions.EntryCost"/>).</summary>
+    public float EntryCost { get; init; } = 300f;
 }
 
 /// <summary>Путь по земле: точки поворотов (первая — откуда, последняя — куда) или причина, почему пути нет.</summary>
@@ -139,6 +142,8 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         var cost = 0f;
         // Начало тела не проверяет: перс бывает прижат к камню — мешает только то, что дальше
         var prev = space.Ground(ax, ay);
+        // Чей агр вокруг: вход в агр нового моба — штраф EntryCost
+        var inside = Options.Dangers.Count > 0 ? Groups(ax, ay, prev) : NoGroups;
         for (var i = 1; i <= steps; i++)
         {
             var t = (float)i / steps;
@@ -163,12 +168,38 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             }
             if (InDanger(x, y, g))
                 cost += (Options.DangerCost - 1) * d;
+            if (Options.Dangers.Count > 0)
+            {
+                var now = Groups(x, y, g);
+                foreach (var m in now)
+                    if (!inside.Contains(m))
+                        cost += Options.EntryCost;
+                inside = now;
+            }
             // Конец (цель у камня, ресурс у стены) — без проверки тел: туда подходит сама игра
             if (i < steps && Blocked(x, y, g))
                 return null;
             prev = g;
         }
         return cost;
+    }
+
+    private static readonly HashSet<long> NoGroups = [];
+
+    // Чей агр (WID; без него — номер шара) у груди перса в этой точке
+    private HashSet<long> Groups(float x, float y, float? ground)
+    {
+        HashSet<long>? result = null;
+        var h = (ground ?? 0) + 1f;
+        for (var i = 0; i < Options.Dangers.Count; i++)
+        {
+            var d = Options.Dangers[i];
+            var inside = ground is null ? (x - d.Center.X) * (x - d.Center.X) + (y - d.Center.Y) * (y - d.Center.Y) < d.Radius * d.Radius
+                : d.Inside(x, h, y);
+            if (inside)
+                (result ??= []).Add(d.Mob != 0 ? d.Mob : -1 - i);
+        }
+        return result ?? NoGroups;
     }
 
     // Грудь перса (1 м над землёй) в шаре агра
