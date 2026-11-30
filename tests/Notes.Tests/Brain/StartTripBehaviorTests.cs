@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
@@ -126,6 +126,23 @@ public class StartTripBehaviorTests
 
         Assert.Equal("fly-toggle", _actions.Calls[0]);
         Assert.Equal(new Position(0, 230, 0), _actions.FlyPoints[0]);
+        Assert.True(_world.Position.HorizontalDistanceTo(new Position(500, 0, 0)) <= FlightTrip.Arrived);
+        Assert.False(_world.Flying);
+        Assert.True(Logged("Долетел"));
+    }
+
+    [Fact]
+    public void FarStartFliesByOurPathAndLands()
+    {
+        // Центр в 500 м: взлёт, дальше наш путь по этапам (без подъёма столбом на высоту полёта), над центром — сесть
+        _planner = new PathPlanner((_, _, _, _) => new FlatSpace());
+        FarmAt(new Position(500, 0, 0));
+
+        TickFor(60);
+
+        Assert.Equal("fly-toggle", _actions.Calls[0]);
+        Assert.NotEqual(new Position(0, 230, 0), _actions.FlyPoints[0]);
+        Assert.True(Logged("Наш путь до места"));
         Assert.True(_world.Position.HorizontalDistanceTo(new Position(500, 0, 0)) <= FlightTrip.Arrived);
         Assert.False(_world.Flying);
         Assert.True(Logged("Долетел"));

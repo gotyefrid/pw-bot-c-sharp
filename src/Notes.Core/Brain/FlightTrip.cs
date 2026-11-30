@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
@@ -38,6 +39,8 @@ public enum TripStep
 /// не взлетели, жмём снова через <see cref="TakeoffRetry"/>, сколько угодно раз. Не знаем, надет ли, — не взлетели, идём пешком.
 /// Не сели — жмём «Полёт» снова через <see cref="LandRetry"/>; не сели <see cref="LandFails"/> раз — не добрались: «на месте»
 /// в воздухе над земной точкой не бывает (было: висел на 65 м и часами выбирал моба в цель).
+/// Есть наш путь (<see cref="BrainContext.Planner"/>, не в воде) — в полёте и пешком ведёт он (<see cref="SmartWalk"/>, по этапам
+/// 200 м): по гипотенузе, в обход гор, домов и агра мобов, без подъёма столбом и отрезков; не вышло — как раньше.
 /// Не поведение, а деталь поведения: шаги — из его Tick, итоги — из его OnOutcome; действия уходят от его имени.
 /// </summary>
 public sealed class FlightTrip
@@ -82,6 +85,9 @@ public sealed class FlightTrip
     // Где были на прошлом шаге и с какого времени висим над точкой: садимся после остановки
     private Position? _last;
     private DateTime? _overSince;
+    // Наш путь; не вышел (пути нет, застряли) — до конца перелёта как раньше
+    private readonly SmartWalk _smart = new();
+    private bool _noSmart;
 
     /// <param name="cruise">Высота полёта, как в памяти. Зависнуть в воздухе — не ниже высоты точки.</param>
     public FlightTrip(Spot to, float cruise)
@@ -145,12 +151,29 @@ public sealed class FlightTrip
         var here = host.Position;
         var last = _last;
         _last = here;
+        var left = here.HorizontalDistanceTo(To);
+        var air = _end == TripEnd.Air && !_walk;
+        var over = left <= Arrived && (!air || Math.Abs(here.Height - To.Height) <= Arrived);
+
+        // Наш путь: в полёте — полётом, пешком — бегом; свои шаги он ведёт сам (ход идёт и пока шаг в пути)
+        if (!over && !_noSmart && (host.Flying == true || _walk) && c.Planner is not null && host.InWater != true && !c.Swimming
+            && !c.Mine.OfType<FlyAction>().Any())
+        {
+            switch (_smart.Step(c, To, "места", tolerance: 3f, avoidAggro: true))
+            {
+                case WalkStep.Walking:
+                    return TripStep.Going;
+                case WalkStep.Failed:
+                    _noSmart = true;
+                    _smart.Stop(c);
+                    c.Log.Info("Перелёт: нашим путём не вышло — дальше как раньше");
+                    break;
+            }
+        }
         if (c.Mine.Count > 0)
             return TripStep.Going;
 
-        var left = here.HorizontalDistanceTo(To);
-        var air = _end == TripEnd.Air && !_walk;
-        if (left <= Arrived && (!air || Math.Abs(here.Height - To.Height) <= Arrived))
+        if (over)
         {
             // Зависнуть можно только в полёте: на земле над точкой — взлететь
             if (air && host.Flying != true)
