@@ -71,6 +71,7 @@ internal static class GoCommand
         var mode = world.Host.Flying == true ? PathMode.Air : PathMode.Ground;
         var follower = new PathFollower(new PathPlanner(map), goal, mode);
         var gate = new object();
+        var motion = new MobMotion();
         WorldState shown = world;
         using var scene = live ? new LiveScene(map, () =>
         {
@@ -91,7 +92,9 @@ internal static class GoCommand
             lock (gate)
                 shown = world;
             follower.SwitchMode(world.Host.Flying == true ? PathMode.Air : PathMode.Ground);
-            var dangers = mobs is { } margin ? AirDanger.FromMobs(world.Npcs, margin) : null;
+            motion.Observe(DateTime.UtcNow, world.Npcs);
+            var speed = follower.Mode == PathMode.Air ? PathPlanner.FlySpeed : 5.1f;
+            var dangers = mobs is { } margin ? AirDanger.FromMobs(world.Npcs, margin, motion, world.Host.Position, speed) : null;
             var step = follower.Tick(DateTime.UtcNow, world.Host.Position, dangers);
             if (step.Note is { } note)
                 Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с  {note}");

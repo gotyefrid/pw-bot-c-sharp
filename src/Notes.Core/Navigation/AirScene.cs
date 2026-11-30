@@ -59,7 +59,8 @@ public static class AirScene
     private static float Round(float v) => (float)Math.Round(v, 2);
 
     /// <summary>Подвижное из снимка мира: перс, мобы (агрессивные — с шаром агра), пет, ресурсы и предметы.</summary>
-    public static State FromWorld(WorldState w, float aggroMargin = 0)
+    /// <param name="motion">Куда идут мобы: у идущего агр — «колбаса» вперёд по ходу, как его видит обход.</param>
+    public static State FromWorld(WorldState w, float aggroMargin = 0, MobMotion? motion = null)
     {
         var state = new State
         {
@@ -76,7 +77,7 @@ public static class AirScene
                 AttacksUs = w.AttacksUs(n), Target = n.Wid == w.Host.TargetWid,
             });
         }
-        state.Dangers = AirDanger.FromMobs(w.Npcs, aggroMargin)
+        state.Dangers = AirDanger.FromMobs(w.Npcs, aggroMargin, motion, w.Host.Position, w.Host.Flying == true ? PathPlanner.FlySpeed : 5.1f)
             .Select(d => new[] { Round(d.Center.X), Round(d.Center.Height), Round(d.Center.Y), d.Radius }).ToList();
         if (w.Pet?.ActiveWid is { } pet and not 0 && w.Npcs.FirstOrDefault(n => n.Wid == pet) is { } p)
             state.Pet = Point(p.Position);

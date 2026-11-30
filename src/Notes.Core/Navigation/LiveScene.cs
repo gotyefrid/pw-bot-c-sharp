@@ -36,6 +36,7 @@ public sealed class LiveScene : IDisposable
     private readonly AirMap _map;
     private readonly Func<Now> _now;
     private readonly PathPlanner _planner;
+    private readonly MobMotion _motion = new();
     private readonly HttpListener _listener = new();
     private readonly object _lock = new();
     private Task? _planning;
@@ -128,7 +129,8 @@ public sealed class LiveScene : IDisposable
         if (now.World is not { } w)
             return new AirScene.State { Status = "мир не читается (перс не в игре?)" };
 
-        var state = AirScene.FromWorld(w, AggroMargin);
+        _motion.Observe(w.Time, w.Npcs);
+        var state = AirScene.FromWorld(w, AggroMargin, _motion);
         state.Status = now.Status;
         if (now.Goal is { } goal)
         {
@@ -176,7 +178,8 @@ public sealed class LiveScene : IDisposable
         try
         {
             var started = DateTime.UtcNow;
-            var path = _planner.Plan(from, goal, mode, AirDanger.FromMobs(w.Npcs, AggroMargin));
+            var speed = mode == PathMode.Air ? PathPlanner.FlySpeed : _planner.Ground.RunSpeed;
+            var path = _planner.Plan(from, goal, mode, AirDanger.FromMobs(w.Npcs, AggroMargin, _motion, from, speed));
             var ms = (DateTime.UtcNow - started).TotalMilliseconds;
             Set(path, $"умный путь {path}, {ms:0} мс");
         }

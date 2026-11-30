@@ -40,6 +40,8 @@ public sealed class SmartWalk
     // Сколько ход мозга ждёт ход ведения, прежде чем отложить его на следующий
     private static readonly TimeSpan TickWait = TimeSpan.FromMilliseconds(50);
 
+    // Куда идут мобы (для обхода агра)
+    private readonly MobMotion _motion = new();
     private PathFollower? _follower;
     private Task<FollowStep>? _tick;
     private string _what = "";
@@ -65,6 +67,7 @@ public sealed class SmartWalk
             return WalkStep.Unavailable;
         }
 
+        _motion.Observe(c.Now, w.Npcs);
         var mode = w.Host.Flying == true ? PathMode.Air : PathMode.Ground;
         if (_follower is null || _follower.Goal.DistanceTo(goal) > GoalMoved || Math.Abs(_follower.Tolerance - tolerance) > 0.01f)
         {
@@ -81,7 +84,9 @@ public sealed class SmartWalk
             var follower = _follower;
             var now = c.Now;
             var here = w.Host.Position;
-            var dangers = avoidAggro ? AirDanger.FromMobs(w.Npcs, AggroMargin) : null;
+            var dangers = avoidAggro
+                ? AirDanger.FromMobs(w.Npcs, AggroMargin, _motion, here, mode == PathMode.Air ? PathPlanner.FlySpeed : planner.Ground.RunSpeed)
+                : null;
             _tick = Task.Run(() => follower.Tick(now, here, dangers));
         }
         if (!_tick.Wait(TickWait))
