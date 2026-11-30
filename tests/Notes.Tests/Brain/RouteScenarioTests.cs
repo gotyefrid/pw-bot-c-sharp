@@ -138,6 +138,32 @@ public class RouteScenarioTests
     }
 
     [Fact]
+    public void AfterFightInterruptedDiggingBotDigsSameResourceAgain()
+    {
+        // Копаем у точки 1 — напал моб, убили; ресурс на месте — копаем его снова, а не летим к точке 2
+        Route(0, 300);
+        _settings.Combat.UseSword = true;
+        AddResource(0xC0000001, 3, "Железная руда");
+        Tick();
+        Tick();
+        Assert.Equal(["gather C0000001"], _actions.Calls);
+
+        var wolf = _world.AddMob(0x80000002, "Волк", 4, targetWid: FakeWorld.HostWid, hp: 100);
+        Tick();
+        _world.TargetWid = wolf.Wid;
+        Tick(1);
+        Tick(1);
+        _world.Replace(wolf, m => m with { State = NpcState.Dead, TargetWid = 0 });
+        _world.TargetWid = 0;
+        _actions.Calls.Clear();
+        for (var i = 0; i < 20; i++)
+            Tick(0.5);
+
+        Assert.DoesNotContain(_log, e => e.Message.StartsWith("Точка 1 — здесь всё"));
+        Assert.Equal("gather C0000001", _actions.Calls.FirstOrDefault(c => !c.StartsWith("attack") && !c.StartsWith("select") && !c.StartsWith("unselect")));
+    }
+
+    [Fact]
     public void ExceptListedSkipsDangerousResourceAtThisPointOnly()
     {
         // У точки 1 «Шалфей» часто у агро моба — «всё, кроме шалфея»; у точки 2 его копаем

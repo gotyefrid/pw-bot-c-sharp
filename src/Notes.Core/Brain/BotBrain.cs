@@ -85,6 +85,9 @@ public sealed class BotBrain : IBotRunner
             else
             {
                 IBehavior? acted = null;
+                // Бой или лут кончился посреди прохода — проход тоже: поведения выше (копание) видели «идёт бой» и уступили,
+                // поведения ниже (маршрут) иначе решили бы за них — «здесь всё» у недокопанного ресурса
+                var fightBusy = _context.Fight.Busy;
                 foreach (var behavior in _behaviors)
                 {
                     _context.Owner = behavior;
@@ -93,6 +96,8 @@ public sealed class BotBrain : IBotRunner
                         acted = behavior;
                         break;
                     }
+                    if (fightBusy && !_context.Fight.Busy)
+                        break;
                 }
 
                 _context.Owner = null;
