@@ -57,7 +57,7 @@ public class BrainScenarioTests
         _settings.Target.KillMobs = false;
         _settings.Pet.Enabled = false;
         _settings.Potions.MpPercent = 0;
-        _settings.Target.TravelFrom = 0; // «Старт» в центр фарма не летит: сценарии — не про перелёт
+        _settings.Target.NoStartTrip = true; // «Старт» в центр фарма не летит: сценарии — не про перелёт
     }
 
     // ── Банки ───────────────────────────────────────────────────────────────

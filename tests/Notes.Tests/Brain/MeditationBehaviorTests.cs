@@ -30,7 +30,7 @@ public class MeditationBehaviorTests
         _settings.Pet.Enabled = false;
         _settings.Potions.UseHp = false;
         _settings.Potions.UseMp = false;
-        _settings.Target.TravelFrom = 0;
+        _settings.Target.NoStartTrip = true;
         var m = _settings.Meditation;
         m.Enabled = true;
         m.UseHp = true;

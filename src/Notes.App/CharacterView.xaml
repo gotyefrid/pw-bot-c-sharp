@@ -683,13 +683,8 @@
                         ToolTip="Умно — в обход препятствий, как клик по карте. Прямо — по прямой, как клик по земле" />
             </DockPanel>
             <DockPanel Style="{StaticResource SettingRow}">
-              <TextBlock Text="Без полётника — идти к центру при старте, если дальше, м" VerticalAlignment="Center"
-                         ToolTip="Полётника нет — при «Старт» бот идёт в центр фарма пешком в обход гор и камней, если центр дальше этого. 0 — при старте никуда не идёт и не летит" />
-              <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Text="{Binding Settings.Target.TravelFrom, UpdateSourceTrigger=PropertyChanged}" />
-            </DockPanel>
-            <DockPanel Style="{StaticResource SettingRow}">
-              <TextBlock Text="С полётником — пешком к центру, если ближе, м" VerticalAlignment="Center"
-                         ToolTip="При «Старт» перс на земле, центр фарма на земле и ближе этого — бот идёт пешком в обход гор и камней. Дальше (или центр в воздухе) — летит: взлетает, поднимается и летит. 0 — всегда летит" />
+              <TextBlock Text="Пешком к центру, если ближе, м" VerticalAlignment="Center"
+                         ToolTip="При «Старт» не в центре фарма: ближе этого — бот идёт пешком в обход гор и камней, дальше — летит. Полётника нет — всегда пешком. Центр в воздухе — всегда летит" />
               <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Text="{Binding Settings.Target.WalkUpTo, UpdateSourceTrigger=PropertyChanged}" />
             </DockPanel>
             <DockPanel Style="{StaticResource SettingRow}">

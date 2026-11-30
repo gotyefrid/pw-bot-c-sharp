@@ -7,12 +7,11 @@ using Notes.Core.Settings;
 namespace Notes.Core.Brain;
 
 /// <summary>
-/// «Старт» не в центре фарма — сначала добраться до него. Пешком нашим путём (<see cref="SmartWalk"/>: рельеф, камни, дома) —
-/// если перс и центр на земле и центр ближе <see cref="TargetSettings.WalkUpTo"/>, и без полётника (тогда — только если центр дальше
-/// <see cref="TargetSettings.TravelFrom"/>); иначе — перелётом (<see cref="FlightTrip"/> на высоте <see cref="TargetSettings.TravelHeight"/>).
-/// <see cref="TargetSettings.TravelFrom"/> 0 — никуда не летим и не идём. Нашего пути нет (рельеф не прочитан) — как раньше перелётом. Центр фарма на земле, а перс на земле в радиусе фарма
-/// (<see cref="TargetSettings.FarmRadius"/>; радиус не задан — ближе <see cref="TargetSettings.TravelFrom"/>) — уже на фарме, никуда
-/// не летим: бой найдёт мобов и отсюда. Прилетев — как стоял перс, когда точку запоминали:
+/// «Старт» не в центре фарма — сначала добраться до него: ближе <see cref="TargetSettings.WalkUpTo"/> — пешком нашим путём
+/// (<see cref="SmartWalk"/>: рельеф, камни, дома), дальше — перелётом (<see cref="FlightTrip"/> на высоте <see cref="TargetSettings.TravelHeight"/>).
+/// Полётника нет — пешком всегда; центр в воздухе — перелётом всегда. Нашего пути нет (рельеф не прочитан) — перелётом, как раньше.
+/// Центр фарма на земле, а перс на земле в радиусе фарма (<see cref="TargetSettings.FarmRadius"/>; радиус не задан — ближе
+/// <see cref="ReturnBehavior.NearCenter"/>) — уже на фарме, никуда не идём: бой найдёт мобов и отсюда. Прилетев — как стоял перс, когда точку запоминали:
 /// центр на земле — сесть (и дождаться, пока упадёт), в воздухе — взлететь и зависнуть на его высоте, в воде — нырнуть. Только раз за «Старт». Пора сливать опыт
 /// (<see cref="ExpDrainBehavior.Due"/>) и задана точка для смертей — летим сразу на неё: на фарм слив вернёт сам.
 /// <list type="bullet">
@@ -72,7 +71,7 @@ public sealed class StartTripBehavior : IBehavior, IMultiStepBehavior
     private FlightTrip? Plan(BrainContext c)
     {
         var target = c.Settings.Target;
-        if (target.TravelFrom <= 0 || !c.Runner.Capabilities.Has(Capability.Move))
+        if (target.NoStartTrip || !c.Runner.Capabilities.Has(Capability.Move))
             return null;
 
         // Пора сливать опыт и есть точка для смертей — сразу туда: на фарм всё равно вернёмся после слива
@@ -89,12 +88,11 @@ public sealed class StartTripBehavior : IBehavior, IMultiStepBehavior
         var host = c.World.Host;
         var distance = host.Position.HorizontalDistanceTo(spot.Position);
         // Центр фарма на земле, и сами на земле в радиусе фарма — уже на фарме: перелёт на десяток метров ни к чему
-        var radius = target.FarmRadius > 0 ? target.FarmRadius : target.TravelFrom;
+        var radius = target.FarmRadius > 0 ? target.FarmRadius : ReturnBehavior.NearCenter;
         if (farm && spot.End == TripEnd.Ground && host.Flying != true && host.InWater != true && distance <= radius)
             return null;
-        // С полётом — всегда, если уже не на месте (в воздухе над центром на земле — сесть, на земле под центром в воздухе — взлететь);
-        // пешком — только издалека
-        if (FlightTrip.CanFly(c) ? FlightTrip.There(c, spot) : distance <= target.TravelFrom)
+        // Уже на месте (над центром на земле в воздухе — сесть, под центром в воздухе на земле — взлететь: это не «на месте»)
+        if (FlightTrip.There(c, spot))
             return null;
         if (distance > MaxTrip)
         {
@@ -102,9 +100,9 @@ public sealed class StartTripBehavior : IBehavior, IMultiStepBehavior
             return null;
         }
 
-        // Пешком нашим путём: оба на земле и недалеко, или полётника нет
+        // Пешком нашим путём: оба на земле и центр ближе «пешком, если ближе» (или полётника нет)
         var walk = spot.End == TripEnd.Ground && host.Flying != true && host.InWater != true && c.Planner is not null
-                   && (!FlightTrip.CanFly(c) || distance <= target.WalkUpTo);
+                   && (!FlightTrip.CanFly(c) || distance < target.WalkUpTo);
         if (walk)
         {
             c.Log.Info($"{where} в {distance:0} м — иду туда пешком");

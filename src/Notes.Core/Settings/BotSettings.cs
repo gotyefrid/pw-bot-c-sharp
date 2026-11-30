@@ -87,7 +87,12 @@ public sealed class BotSettings
 
     private void PartChanged(object? sender, PropertyChangedEventArgs e) => Edited?.Invoke();
 
-    public BotSettings Clone() => SettingsJson.Parse(SettingsJson.Serialize(this));
+    public BotSettings Clone()
+    {
+        var copy = SettingsJson.Parse(SettingsJson.Serialize(this));
+        copy.Target.NoStartTrip = Target.NoStartTrip; // не в файле — переносим сами
+        return copy;
+    }
 
     // ── Сохранённые точки: свои у центра фарма (TargetSettings.FarmPoints) и у места для смертей (ExpDrainSettings.DeathPoints) ──
 
@@ -176,7 +181,6 @@ public sealed class BotSettings
         Target.MobNames = MobNameFilter.Clean(Target.MobNames);
         Target.MobTimeoutSeconds = Clamp(Target.MobTimeoutSeconds, 10, 3600);
         Target.FarmRadius = Clamp(Target.FarmRadius, 0, 500);
-        Target.TravelFrom = Clamp(Target.TravelFrom, 0, 3000);
         Target.WalkUpTo = Clamp(Target.WalkUpTo, 0, 3000);
         Target.TravelHeight = Clamp(Target.TravelHeight, 0, 800);
         Target.FarmPoints = FarmPoint.Clean(Target.FarmPoints);
@@ -382,19 +386,16 @@ public sealed class TargetSettings : SettingsPart
     /// <summary>Умер (не слив опыта) — встать в ближнем городе и вернуться в центр фарма; выключено — бот останавливается.</summary>
     public bool ReviveAndReturn { get => _reviveAndReturn; set => Set(ref _reviveAndReturn, value); }
 
-    private int _travelFrom = 100;
-    /// <summary>
-    /// «Старт» без полётника дальше этого от центра фарма (сохранённой точки) — сначала дойти до него; с полётником — см.
-    /// <see cref="WalkUpTo"/>. 0 — никуда не летим и не идём.
-    /// </summary>
-    public int TravelFrom { get => _travelFrom; set => Set(ref _travelFrom, value); }
-
     private int _walkUpTo = 150;
     /// <summary>
-    /// «Старт» с полётником, перс на земле и центр фарма на земле ближе этого — идём пешком нашим путём (<see cref="Brain.SmartWalk"/>),
-    /// дальше — летим. 0 — всегда летим.
+    /// «Старт» не в центре фарма: центр ближе этого — идём пешком нашим путём (<see cref="Brain.SmartWalk"/>), дальше — летим.
+    /// Полётника нет — пешком всегда; центр в воздухе — летим всегда.
     /// </summary>
     public int WalkUpTo { get => _walkUpTo; set => Set(ref _walkUpTo, value); }
+
+    /// <summary>Тестам: «Старт» никуда не ведёт (сценарии не про дорогу к центру). В окне такого нет.</summary>
+    [JsonIgnore]
+    internal bool NoStartTrip { get; set; }
 
     private float _travelHeight = 23;
     /// <summary>На какой высоте лететь к центру фарма при «Старт» — как в игре (в памяти — в 10 раз больше).</summary>

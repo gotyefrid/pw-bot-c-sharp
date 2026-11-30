@@ -39,7 +39,7 @@ public class BrainStatsTests
     {
         _settings.Pet.Enabled = false;
         _settings.Potions.MpPercent = 0;
-        _settings.Target.TravelFrom = 0;
+        _settings.Target.NoStartTrip = true;
         _settings.Target.KillMobs = true;
         _settings.Combat.UseSword = true;
         _settings.Loot.Enabled = true;

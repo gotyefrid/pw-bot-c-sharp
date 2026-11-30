@@ -43,7 +43,6 @@ public class StartTripBehaviorTests
         _settings.Pet.Enabled = false;
         _settings.Potions.MpPercent = 0;
         _settings.Potions.UseHp = false;
-        _settings.Target.TravelFrom = 100;
         _settings.Target.TravelHeight = 23;
     }
 
@@ -210,17 +209,6 @@ public class StartTripBehaviorTests
     }
 
     [Fact]
-    public void OffDoesNotFly()
-    {
-        _settings.Target.TravelFrom = 0;
-        FarmAt(new Position(500, 0, 0));
-
-        TickFor(3);
-
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("fly"));
-    }
-
-    [Fact]
     public void NearGroundPointFliesAndLands()
     {
         // С полётом — всегда перелётом, даже в 80 м: пешком по прямой — в дом или в гору
@@ -259,12 +247,12 @@ public class StartTripBehaviorTests
         Assert.True(_world.Position.HorizontalDistanceTo(new Position(50, 0, 0)) <= FlightTrip.Arrived);
     }
 
-    // Радиус не задан — «в радиусе» всегда: тогда рядом — ближе «идти от», как пешком
+    // Радиус не задан — «на месте» ближе NearCenter (15 м)
     [Fact]
-    public void NoFarmRadiusUsesTravelFrom()
+    public void NoFarmRadiusStaysNearCenter()
     {
         _settings.Target.FarmRadius = 0;
-        FarmAt(new Position(50, 0, 0));
+        FarmAt(new Position(10, 0, 0));
         TickFor(3);
         Assert.Empty(_actions.Calls);
 
@@ -287,16 +275,18 @@ public class StartTripBehaviorTests
     }
 
     [Fact]
-    public void NearWithoutFlyerDoesNotWalk()
+    public void WithoutFlyerWalksEvenFar()
     {
+        // Полётника нет — пешком всегда, хоть дальше «пешком, если ближе»
+        _planner = new PathPlanner((_, _, _, _) => new FlatSpace());
         _world.HasFlyer = false;
-        FarmAt(new Position(80, 0, 0));
+        FarmAt(new Position(300, 0, 0));
 
         TickFor(3);
 
-        // Бежать в центр потом может возврат («целей нет»), но не перелёт при «Старт»
         Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("fly"));
-        Assert.False(Logged("лечу туда"));
+        Assert.Contains("move (300,0; 0,0; h 0,0)", _actions.Calls);
+        Assert.True(Logged("иду туда пешком"));
     }
 
     [Fact]
