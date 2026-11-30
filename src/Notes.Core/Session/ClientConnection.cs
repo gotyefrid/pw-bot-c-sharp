@@ -93,7 +93,11 @@ public sealed class ClientConnection : IDisposable
         var tracker = new NpcTracker();
         _requests = reader.Requests;
         _monitor = new WorldMonitor(() => tracker.Track(reader.Read()), SnapshotPeriod);
-        _monitor.Updated += world => WorldUpdated?.Invoke(world);
+        _monitor.Updated += world =>
+        {
+            _lastWorld = world;
+            WorldUpdated?.Invoke(world);
+        };
         _monitor.Failed += message => WorldFailed?.Invoke(message);
     }
 
@@ -338,6 +342,8 @@ public sealed class ClientConnection : IDisposable
     // Препятствия для обхода — одни на подключение: квадраты карты читаются в фоне и остаются в памяти между запусками бота.
     // Пока только основной мир: на какой карте перс (подземелье), из памяти ещё не читаем
     private Navigation.ObstacleMap? _obstacles;
+    private volatile WorldState? _lastWorld;
+    private Navigation.LiveScene? _liveScene;
 
     private Navigation.ObstacleMap Obstacles()
     {
@@ -422,6 +428,35 @@ public sealed class ClientConnection : IDisposable
     /// Остановился — снимаем обработчик окна игры (<see cref="RemoveWindowHandler"/>), не дождались — оставляем: бот ещё
     /// может быть посреди вызова через него.
     /// </summary>
+    /// <summary>
+    /// Отладка: живая 3D-картинка «как видит бот» (<see cref="Navigation.LiveScene"/>) — адрес страницы; одна на подключение.
+    /// null и причина — рельеф карты не прочитался.
+    /// </summary>
+    public string? LiveSceneUrl(out string? problem)
+    {
+        lock (_lock)
+        {
+            if (_liveScene is not null)
+            {
+                problem = null;
+                return _liveScene.Url;
+            }
+
+            var log = _logger.For(LogSources.Brain);
+            if (Navigation.AirMap.Open(Path.GetDirectoryName(_game.MainModulePath)!, GuidePoints.MainWorld, _profile.GameFiles.Pck,
+                    out problem, message => log.Info(message)) is not { } map)
+                return null;
+            _liveScene = new Navigation.LiveScene(map, () =>
+            {
+                var brain = Bot?.Brain;
+                var move = (brain as BotBrain)?.Pending.OfType<MoveAction>().LastOrDefault();
+                return new Navigation.LiveScene.Now(_lastWorld, brain?.Status, move?.Point,
+                    move is null ? null : move.Fly ? "лечу" : "иду");
+            });
+            return _liveScene.Url;
+        }
+    }
+
     public void Dispose()
     {
         if (_disposed)
@@ -432,6 +467,7 @@ public sealed class ClientConnection : IDisposable
             RemoveWindowHandler();
         else
             _log.Warning($"Бот не остановился за {StopWait.TotalSeconds:0} с — отключаюсь, он закроет вызовы сам, когда закончит ход");
+        _liveScene?.Dispose();
         _monitor.Dispose();
         _game.Dispose();
         _clientLock?.Dispose();

@@ -128,6 +128,9 @@ public sealed class BotBrain : IBotRunner
 
     public string? Busy => _busy;
 
+    /// <summary>Действия, отправленные в игру и ещё не проверенные (отладка: куда бот идёт).</summary>
+    public IReadOnlyList<GameAction> Pending => _context.Runner.Pending;
+
     // Те же признаки «посреди дела», что ждёт слив опыта, и ещё: на нас напали, перс мёртв (встаёт)
     private string? BusyNow(WorldState world)
     {

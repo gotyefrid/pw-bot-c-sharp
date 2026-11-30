@@ -1335,6 +1335,35 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Status.SnapshotInfo = message;
     }
 
+    /// <summary>
+    /// Отладка (Ctrl+Shift+D, не для игрока): открыть в браузере живую 3D-картинку «как видит бот» — землю, камни, мобов,
+    /// куда идёт и умный путь туда.
+    /// </summary>
+    public void OpenLiveScene()
+    {
+        if (_connection is null)
+        {
+            _log.Info("Картинка «как видит бот»: сначала подключитесь к клиенту");
+            return;
+        }
+
+        if (_connection.LiveSceneUrl(out var problem) is not { } url)
+        {
+            _log.Warning($"Картинка «как видит бот» не открылась: {problem}");
+            return;
+        }
+
+        _log.Info($"Картинка «как видит бот»: {url}");
+        try
+        {
+            System.Diagnostics.Process.Start(url);
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            _log.Warning($"Браузер не открылся ({e.Message}) — откройте адрес сами: {url}");
+        }
+    }
+
     // Мир не читается (другой сервер, загрузка, отключились) — старое состояние не показываем, как будто оно верное
     private void ClearWorld()
     {

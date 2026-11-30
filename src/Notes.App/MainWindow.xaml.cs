@@ -31,6 +31,15 @@ public partial class MainWindow : Window
         _host.TabClosed += Removed;
         _host.PropertyChanged += SelectionChanged;
         ShowSelected();
+        // Отладка: Ctrl+Shift+D — живая картинка «как видит бот» у выбранной вкладки
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.D && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+            {
+                _host.Selected.OpenLiveScene();
+                e.Handled = true;
+            }
+        };
         // Первый список клиентов — когда окно уже показано; никуда не подключаемся, только «Подключить»
         Loaded += (_, _) => _host.StartUp();
     }
