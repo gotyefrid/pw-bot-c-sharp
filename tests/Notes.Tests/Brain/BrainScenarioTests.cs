@@ -4,6 +4,7 @@ using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain;
 using Notes.Core.Logging;
+using Notes.Core.Navigation;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
 using Notes.Core.World;
@@ -22,6 +23,7 @@ public class BrainScenarioTests
     private readonly List<LogEntry> _log = [];
     private readonly BotSettings _settings = new();
     private IBotRunner? _brain;
+    private PathPlanner? _planner;
 
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
     {
@@ -30,7 +32,7 @@ public class BrainScenarioTests
 
     private IBotRunner Brain => _brain ??= BotModes.Create(BotMode.FarmMobs,
         new ActionRunner(new GameControl(_actions), NullLogger.Instance), Skills, _settings,
-        new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), [Pickaxe], random: new Random(1));
+        new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), [Pickaxe], random: new Random(1), planner: _planner);
 
     private const uint Pickaxe = 3073;
 
@@ -2395,6 +2397,34 @@ public class BrainScenarioTests
         Tick();
 
         Assert.Equal(["select 80000002"], _actions.Calls);
+    }
+
+    // Ровная земля без препятствий — наш умный путь
+    private sealed class FlatSpace : IAirSpace
+    {
+        public float? Ground(float x, float y) => 0;
+        public bool Blocked(float x, float h, float y, float radius) => false;
+    }
+
+    [Fact]
+    public void PetNotSummonedGoesToCenterBySmartWalk()
+    {
+        _planner = new PathPlanner((_, _, _, _) => new FlatSpace());
+        FarmAt(50, radius: 100);
+        _settings.Target.ReturnToCenter = false;
+        _settings.Pet.Enabled = true;
+        _world.SetPets(null, new PetInCage(1, 1, 0) { Name = "Скорпион", Habitat = Habitat.Ground });
+        Tick();
+        Assert.Equal(["summon 1"], _actions.Calls);
+
+        Tick(9); // призыв не подтвердился за 8 с
+        for (var i = 0; i < 6; i++)
+            Tick();
+
+        // Наш путь: команда «напрямик» в центр, не автопуть игры
+        Assert.Contains("move (50,0; 0,0; h 0,0)", _actions.Calls);
+        Assert.DoesNotContain(_actions.Calls, c => c.EndsWith("автопуть"));
+        Assert.Contains(_log, e => e.Message.StartsWith("Пет отсюда не призывается — иду в центр фарма"));
     }
 
     [Fact]

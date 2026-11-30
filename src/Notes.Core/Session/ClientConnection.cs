@@ -205,7 +205,7 @@ public sealed class ClientConnection : IDisposable
 
             var runner = new ActionRunner(new GameControl(calls.Caller, new WindowKeys(_game.Pid), _requests), _logger.For(LogSources.Actions));
             var brain = BotModes.Create(mode, runner, _profile.Skills, settings, _logger.For(LogSources.Brain), _profile.GatherTools, routeStart,
-                quests: mode == BotMode.LevelUp ? LoadQuestGuide() : null, stats: stats, obstacles: Obstacles());
+                quests: mode == BotMode.LevelUp ? LoadQuestGuide() : null, stats: stats, obstacles: Obstacles(), planner: Planner());
             var memoryLog = _logger.For(LogSources.Memory);
             var inspector = new ProcessInspector(_game);
             var guard = new GameMemoryGuard(inspector.QueryFreeMemory, memoryLog);
@@ -345,6 +345,29 @@ public sealed class ClientConnection : IDisposable
     private volatile WorldState? _lastWorld;
     private Navigation.LiveScene? _liveScene;
 
+    // Наш умный путь — один на подключение (рельеф и тела места держатся между запусками бота); рельефа нет — null
+    private Navigation.PathPlanner? _planner;
+    private Navigation.AirMap? _airMap;
+    private bool _airMapTried;
+
+    private Navigation.AirMap? AirMap()
+    {
+        lock (_lock)
+        {
+            if (_airMapTried)
+                return _airMap;
+            _airMapTried = true;
+            var log = _logger.For(LogSources.Brain);
+            _airMap = Navigation.AirMap.Open(Path.GetDirectoryName(_game.MainModulePath)!, GuidePoints.MainWorld, _profile.GameFiles.Pck,
+                out var problem, message => log.Info(message));
+            if (problem is not null)
+                log.Warning($"Наш умный путь недоступен: {problem}");
+            return _airMap;
+        }
+    }
+
+    private Navigation.PathPlanner? Planner() => _planner ??= AirMap() is { } map ? new Navigation.PathPlanner(map) : null;
+
     private Navigation.ObstacleMap Obstacles()
     {
         var log = _logger.For(LogSources.Brain);
@@ -442,10 +465,11 @@ public sealed class ClientConnection : IDisposable
                 return _liveScene.Url;
             }
 
-            var log = _logger.For(LogSources.Brain);
-            if (Navigation.AirMap.Open(Path.GetDirectoryName(_game.MainModulePath)!, GuidePoints.MainWorld, _profile.GameFiles.Pck,
-                    out problem, message => log.Info(message)) is not { } map)
+            if (AirMap() is not { } map)
+            {
+                problem = "рельеф карты не прочитан (причина — в логе)";
                 return null;
+            }
             _liveScene = new Navigation.LiveScene(map, () =>
             {
                 var brain = Bot?.Brain;
@@ -453,6 +477,7 @@ public sealed class ClientConnection : IDisposable
                 return new Navigation.LiveScene.Now(_lastWorld, brain?.Status, move?.Point,
                     move?.Name, move is { Fly: false, Swim: false });
             });
+            problem = null;
             return _liveScene.Url;
         }
     }

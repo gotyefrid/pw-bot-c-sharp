@@ -1,0 +1,120 @@
+using System;
+using System.Threading.Tasks;
+using Notes.Core.Actions;
+using Notes.Core.Logging;
+using Notes.Core.Navigation;
+using Notes.Core.World;
+
+namespace Notes.Core.Brain;
+
+/// <summary>Чем кончился ход <see cref="SmartWalk"/>.</summary>
+public enum WalkStep
+{
+    /// <summary>Идём (ход занят).</summary>
+    Walking,
+
+    /// <summary>Дошли.</summary>
+    Arrived,
+
+    /// <summary>Не дойти: пути нет или застряли (сказано в лог).</summary>
+    Failed,
+
+    /// <summary>Нашего пути здесь нет (нет рельефа, перс в воде) — поведение ходит по-своему.</summary>
+    Unavailable,
+}
+
+/// <summary>
+/// Наш умный путь в боте: ведение (<see cref="PathFollower"/>) по пути из <see cref="BrainContext.Planner"/> командами «напрямик»
+/// (по земле — бег, в воздухе — полёт). Одна на поведение: её действия ходьбы — его. Путь считается в фоне: ход мозга ждёт его
+/// не дольше 50 мс (обычно хватает), первое чтение места (секунды) — не ждёт, результат берётся на следующем ходу.
+/// </summary>
+public sealed class SmartWalk
+{
+    // Цель сдвинулась дальше — ведение заново
+    private const float GoalMoved = 3f;
+
+    // Сколько ход мозга ждёт ход ведения, прежде чем отложить его на следующий
+    private static readonly TimeSpan TickWait = TimeSpan.FromMilliseconds(50);
+
+    private PathFollower? _follower;
+    private Task<FollowStep>? _tick;
+    private string _what = "";
+
+    /// <summary>Идём ли сейчас нашим путём.</summary>
+    public bool Active => _follower is not null;
+
+    /// <summary>Ход к <paramref name="goal"/>.</summary>
+    /// <param name="what">Куда идём — для лога («центр фарма»).</param>
+    /// <param name="tolerance">Ближе — дошли, м (по земле — по горизонтали).</param>
+    public WalkStep Step(BrainContext c, Position goal, string what, float tolerance = 1f, ActionPriority priority = ActionPriority.Normal)
+    {
+        var w = c.World;
+        if (c.Planner is not { } planner || w.Host.InWater == true || w.Host.Flying is null)
+        {
+            Reset();
+            return WalkStep.Unavailable;
+        }
+
+        var mode = w.Host.Flying == true ? PathMode.Air : PathMode.Ground;
+        if (_follower is null || _follower.Goal.DistanceTo(goal) > GoalMoved || Math.Abs(_follower.Tolerance - tolerance) > 0.01f)
+        {
+            Reset();
+            _follower = new PathFollower(planner, goal, mode, tolerance);
+            _what = what;
+        }
+        _follower.SwitchMode(mode);
+
+        // Ход ведения — в фоне: обычно готов за десятки мс (ждём до TickWait и исполняем сразу), первое чтение места — секунды
+        // (тогда ход мозга не ждёт: результат возьмём на следующем)
+        if (_tick is null)
+        {
+            var follower = _follower;
+            var now = c.Now;
+            var here = w.Host.Position;
+            _tick = Task.Run(() => follower.Tick(now, here));
+        }
+        if (!_tick.Wait(TickWait))
+            return WalkStep.Walking;
+
+        var done = _tick;
+        _tick = null;
+        var result = Apply(c, done.Status == TaskStatus.RanToCompletion ? done.Result : new FollowStep(FollowState.Failed, Note: "путь не посчитался"),
+            priority);
+        if (result != WalkStep.Walking)
+            Reset();
+        return result;
+    }
+
+    private WalkStep Apply(BrainContext c, FollowStep step, ActionPriority priority)
+    {
+        var follower = _follower!;
+        if (step.Note is { } note)
+        {
+            if (step.State == FollowState.Failed)
+                c.Log.Warning($"Наш путь до {_what}: {note}");
+            else
+                c.Log.Info($"Наш путь до {_what}: {note}");
+        }
+
+        switch (step.State)
+        {
+            case FollowState.Arrived:
+                return WalkStep.Arrived;
+            case FollowState.Failed:
+                return WalkStep.Failed;
+            case FollowState.Go when step.Point is { } point:
+                var move = new MoveAction(point, follower.Reached, fly: follower.Mode == PathMode.Air) { Priority = priority };
+                if (c.Replace(move) == SubmitStatus.Failed)
+                    c.Log.Debug($"Наш путь до {_what}: команда не отправилась");
+                return WalkStep.Walking;
+            default:
+                return WalkStep.Walking;
+        }
+    }
+
+    public void Reset()
+    {
+        _follower = null;
+        _tick = null;
+    }
+}

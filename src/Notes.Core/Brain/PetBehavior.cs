@@ -199,20 +199,35 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null) :
         => pet.ActiveCage is int cage && pet.InCage(cage) is { } active && active.HpPercent < c.Settings.Pet.HealPercent
            && c.World.Skill(c.Skills.HealPet) is { CooldownLeftMs: <= HealWaitMs };
 
-    // Ход к центру фарма: true — идём (ход занят); false — дошли, не можем или не идём — зовём пета здесь
+    // Ход к центру фарма: true — идём (ход занят); false — дошли, не можем или не идём — зовём пета здесь.
+    // Нашим путём (SmartWalk: рельеф, камни, в воздухе — полёт), где его нет (вода, нет рельефа) — как раньше одной командой
     private bool GoToCenter(BrainContext c)
     {
         var w = c.World;
-        if (c.Mine.Any(a => a is MoveAction))
-            return true;
         if (retreat?.Invoke(c) is not { } center || !c.Runner.Capabilities.Has(Capability.Move)
-            || w.Host.Position.HorizontalDistanceTo(center) <= AtCenter || c.Runner.BodyBusy(w) is not null)
+            || w.Host.Position.HorizontalDistanceTo(center) <= AtCenter || c.Runner.BodyBusy(w) is not null && !_center.Active)
         {
+            _center.Reset();
             _toCenter = false;
             return false;
         }
 
-        var move = w.Host.Flying == true ? new MoveAction(center with { Height = w.Host.Position.Height }, AtCenter, fly: true)
+        // В воздухе — к центру на своей высоте, как раньше: пет зовётся там, где перс
+        var goal = w.Host.Flying == true ? center with { Height = w.Host.Position.Height } : center;
+        if (!_center.Active && c.Planner is not null && w.Host.InWater != true)
+            c.Log.Info($"Пет отсюда не призывается — иду в центр фарма, {w.Host.Position.HorizontalDistanceTo(center):0} м");
+        switch (_center.Step(c, goal, "центра фарма", AtCenter))
+        {
+            case WalkStep.Walking:
+                return true;
+            case WalkStep.Arrived or WalkStep.Failed:
+                _toCenter = false;
+                return false;
+        }
+
+        if (c.Mine.Any(a => a is MoveAction))
+            return true;
+        var move = w.Host.Flying == true ? new MoveAction(goal, AtCenter, fly: true)
             : c.Swimming ? new MoveAction(center, AtCenter, swim: true)
             : new MoveAction(center, AtCenter, MoveWay.GameRoute);
         var sent = c.Send(move);
@@ -224,12 +239,16 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null) :
         return false;
     }
 
+    // Наш путь к центру фарма — свои действия ходьбы
+    private readonly SmartWalk _center = new();
+
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
         // Не призвался — в центр фарма; дошли или не дошли до центра — зовём снова оттуда, где стоим
         if (outcome.Action is SummonPetAction && outcome.Status is ActionStatus.Rejected or ActionStatus.Timeout)
             _toCenter = true;
-        if (outcome.Action is MoveAction)
+        // Своим путём шаги — отрезки: дошли ли до центра, решает SmartWalk
+        if (outcome.Action is MoveAction && !_center.Active)
             _toCenter = false;
         if (outcome.Action is UseItemAction { Use: ItemUse.PetFood } feed && outcome.Status != ActionStatus.Failed)
             c.Log.Info(_feeding.Report(feed.Item.Tid, outcome.Status == ActionStatus.Confirmed, c.Now));
@@ -240,6 +259,7 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null) :
     public void Reset()
     {
         _walk.Reset();
+        _center.Reset();
         Status = null;
         _calmSince = null;
         _toCenter = false;
