@@ -25,6 +25,7 @@ internal static class AirCommand
         + "            рельефа, камней, домов и деревьев; рисует 3D-сцену в .html (открыть в браузере). Клиент не нужен;\n"
         + "  air here X2 Y2 H2 [файл.html] [--mobs [запас м]] [--climb N]  от перса (клиент запущен); --mobs — облетать агр\n"
         + "            агрессивных мобов вокруг (шары радиуса агра + запас, 5 м); --climb — цена метра вверх (1: в полёте скорость одна во все стороны);\n"
+        + "            --ground — путь по земле (рельеф: склоны медленнее, круче 55° — стена) вместо полётного;\n"
         + "  air live [X Y H]  живая 3D-картинка в браузере от перса (как Ctrl+Shift+D в боте), только чтение памяти; с точкой —\n"
         + "            умный путь до неё; Enter — выход";
 
@@ -49,6 +50,8 @@ internal static class AirCommand
                     break;
                 case "--climb" when i + 1 < args.Length:
                     climb = Number(args[++i]) ?? climb;
+                    break;
+                case "--ground":
                     break;
                 case "--mobs":
                     mobs = 5f;
@@ -137,16 +140,50 @@ internal static class AirCommand
             Console.WriteLine($"❌ пути нет за {timer.ElapsedMilliseconds} мс: {path.Problem}");
         }
 
+        string? groundInfo = null;
+        if (args.Contains("--ground"))
+        {
+            // По земле: самый быстрый путь по рельефу и телам — рисуется вместо полётного, линия — через 2 м по земле
+            timer.Restart();
+            var walker = new GroundPathFinder(space);
+            var walk = walker.Find(from, to);
+            var straight = walker.Segment(from.X, from.Y, to.X, to.Y);
+            groundInfo = walk.Found
+                ? $"по земле {walk.Length:0} м, {walk.Seconds:0} с (прямо {(straight is { } st ? $"{st / walker.Options.RunSpeed:0} с" : "не пройти")}), отрезков {walk.Points.Count - 1}"
+                : $"по земле пути нет: {walk.Problem}";
+            Console.WriteLine($"{(walk.Found ? "✅" : "❌")} {groundInfo}, {timer.ElapsedMilliseconds} мс, клеток {walk.Explored}, шаг {walk.Cell:0.#} м");
+            foreach (var p in walk.Points)
+                Console.WriteLine($"   {Fmt(p)}");
+            var line = new List<Position>();
+            for (var i = 0; i < walk.Points.Count; i++)
+            {
+                if (i > 0)
+                {
+                    var a = walk.Points[i - 1];
+                    var b = walk.Points[i];
+                    var steps = Math.Max(1, (int)(a.HorizontalDistanceTo(b) / 2));
+                    for (var k = 1; k < steps; k++)
+                    {
+                        float x = a.X + (b.X - a.X) * k / steps, y = a.Y + (b.Y - a.Y) * k / steps;
+                        line.Add(new Position(x, (space.Ground(x, y) ?? a.Height) + 0.3f, y));
+                    }
+                }
+                line.Add(walk.Points[i]);
+            }
+            path = walk.Found ? new AirPathResult(line, null, walk.Explored) : new AirPathResult([], walk.Problem, walk.Explored);
+        }
+
         var state = new AirScene.State
         {
+            Turns = groundInfo is null ? null : [],
             Host = AirScene.Point(from),
             Name = here ? "перс" : "откуда",
             Goal = AirScene.Point(to),
             GoalName = "куда",
             Path = path.Found ? path.Points.Select(AirScene.Point).ToList() : null,
-            Info = path.Found
+            Info = groundInfo ?? (path.Found
                 ? $"путь {path.Length:0} м (прямо {direct:0} м), отрезков {path.Points.Count - 1}, набор высоты {path.Climb:0} м"
-                : $"пути нет: {path.Problem}",
+                : $"пути нет: {path.Problem}"),
             Dangers = dangers.Select(d => new[] { d.Center.X, d.Center.Height, d.Center.Y, d.Radius }).ToList(),
             Mobs = mobsSeen.Select(m => new AirScene.Mob { P = AirScene.Point(m.Position), Name = m.Name, Aggressive = m.Aggressive == true, AggroRadius = m.AggroRadius }).ToList(),
         };

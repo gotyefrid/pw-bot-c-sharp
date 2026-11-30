@@ -168,57 +168,60 @@ public sealed class LiveScene : IDisposable
         }
     }
 
-    // По земле — тот же обход, которым ходит бот (камни, дома, стволы); высота точек — земля из рельефа
+    // По земле — по рельефу (склоны медленнее, круче 55° — стена) и телам: самый быстрый путь; высота точек — земля из рельефа
     private void PlanWalk(WorldState w, Position goal)
     {
-        var from = new PathPoint(w.Host.Position.X, w.Host.Position.Y);
-        var to = new PathPoint(goal.X, goal.Y);
-        if (from.DistanceTo(to) > PathFinder.MaxDistance)
+        var from = w.Host.Position;
+        if (from.HorizontalDistanceTo(goal) > MaxPath)
         {
-            Set(null, $"бежит к цели в {from.DistanceTo(to):0} м — земной обход дальше {PathFinder.MaxDistance:0} м не строится, бот бежит по прямой");
-            return;
-        }
-        if (_groundArea?.Invoke(w.Host.Position) is not { } area)
-        {
-            Set(null, "земной обход: препятствия ещё читаются");
+            Set(null, $"бежит к цели в {from.HorizontalDistanceTo(goal):0} м — дальше {MaxPath:0} м путь не считаю");
             return;
         }
 
-        var started = DateTime.UtcNow;
-        var path = PathFinder.FindWithMargin(area.Comfort, area.Tight, from, to);
-        var ms = (DateTime.UtcNow - started).TotalMilliseconds;
-        if (!path.Found)
+        try
         {
-            Set(null, $"по земле пути нет: {path.Problem}");
-            return;
-        }
-
-        // Отрезки — через 2 м по земле, чтобы линия шла по рельефу, а не сквозь холм
-        var points = new List<Position>();
-        var turns = new List<float[]>();
-        for (var i = 0; i < path.Points.Count; i++)
-        {
-            var b = path.Points[i];
-            if (i > 0)
+            var started = DateTime.UtcNow;
+            var space = SpaceAround(from, goal);
+            var finder = new GroundPathFinder(space);
+            var path = finder.Find(from, goal);
+            var ms = (DateTime.UtcNow - started).TotalMilliseconds;
+            if (!path.Found)
             {
-                var a = path.Points[i - 1];
-                var steps = Math.Max(1, (int)(a.DistanceTo(b) / 2));
-                for (var k = 1; k < steps; k++)
-                    points.Add(OnGround(a.X + (b.X - a.X) * k / steps, a.Y + (b.Y - a.Y) * k / steps, w.Host.Position.Height));
+                Set(null, $"по земле пути нет: {path.Problem}");
+                return;
             }
-            var p = i == 0 ? w.Host.Position : i == path.Points.Count - 1 ? goal : OnGround(b.X, b.Y, w.Host.Position.Height);
-            points.Add(p);
-            if (i > 0 && i < path.Points.Count - 1)
-                turns.Add(AirScene.Point(p));
-        }
 
-        var result = new AirPathResult(points, null, path.Explored);
-        lock (_lock)
+            // Отрезки — через 2 м по земле, чтобы линия шла по рельефу, а не сквозь холм
+            var points = new List<Position>();
+            var turns = new List<float[]>();
+            for (var i = 0; i < path.Points.Count; i++)
+            {
+                var b = path.Points[i];
+                if (i > 0)
+                {
+                    var a = path.Points[i - 1];
+                    var steps = Math.Max(1, (int)(a.HorizontalDistanceTo(b) / 2));
+                    for (var k = 1; k < steps; k++)
+                        points.Add(OnGround(a.X + (b.X - a.X) * k / steps, a.Y + (b.Y - a.Y) * k / steps, from.Height));
+                }
+                points.Add(i == 0 ? from : i == path.Points.Count - 1 ? goal : OnGround(b.X, b.Y, from.Height));
+                if (i > 0 && i < path.Points.Count - 1)
+                    turns.Add(AirScene.Point(points[points.Count - 1]));
+            }
+
+            var straight = finder.Segment(from.X, from.Y, goal.X, goal.Y);
+            lock (_lock)
+            {
+                _path = new AirPathResult(points, null, path.Explored);
+                _turns = turns;
+                _pathInfo = string.Format(CultureInfo.CurrentCulture, "по земле {0:0} м, {1:0} с (прямо {2}), отрезков {3}, {4:0} мс",
+                    path.Length, path.Seconds, straight is { } st ? $"{st / finder.Options.RunSpeed:0} с" : "не пройти",
+                    path.Points.Count - 1, ms);
+            }
+        }
+        catch (Exception e)
         {
-            _path = result;
-            _turns = turns;
-            _pathInfo = string.Format(CultureInfo.CurrentCulture, "по земле {0:0} м (прямо {1:0} м), отрезков {2}{3}, {4:0} мс",
-                path.Length, from.DistanceTo(to), path.Points.Count - 1, path.Tight ? ", впритирку" : "", ms);
+            Set(null, "путь по земле не посчитался: " + e.Message);
         }
     }
 

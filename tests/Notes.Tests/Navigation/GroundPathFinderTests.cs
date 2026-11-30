@@ -1,0 +1,89 @@
+using System;
+using System.Linq;
+using Notes.Core.Navigation;
+using Notes.Core.World;
+using Xunit;
+
+namespace Notes.Tests.Navigation;
+
+public class GroundPathFinderTests
+{
+    private sealed class Space(Func<float, float, float?> ground, Func<float, float, float, bool>? blocked = null) : IAirSpace
+    {
+        public float? Ground(float x, float y) => ground(x, y);
+        public bool Blocked(float x, float h, float y, float radius) => blocked?.Invoke(x, h, y) ?? false;
+    }
+
+    private static Position P(float x, float y, float h = 0) => new(x, h, y);
+
+    private static void AssertWalkable(GroundPathFinder finder, GroundPathResult path)
+    {
+        Assert.True(path.Found, path.Problem);
+        for (var i = 1; i < path.Points.Count; i++)
+            Assert.NotNull(finder.Segment(path.Points[i - 1].X, path.Points[i - 1].Y, path.Points[i].X, path.Points[i].Y));
+    }
+
+    [Fact]
+    public void GoesStraightOnFlatGround()
+    {
+        var path = new GroundPathFinder(new Space((_, _) => 0)).Find(P(0, 0), P(50, 20));
+        Assert.Equal(2, path.Points.Count);
+        Assert.Equal(Math.Sqrt(50 * 50 + 20 * 20) / 5.1, path.Seconds, 1);
+    }
+
+    [Fact]
+    public void SlopeSlowsRunAsCosSquared()
+    {
+        // Подъём 45° на 30 м: по замеру 2,55 м/с по горизонтали — вдвое медленнее ровного
+        var path = new GroundPathFinder(new Space((x, _) => x)).Find(P(0, 0), P(30, 0, 30));
+        Assert.Equal(2, path.Points.Count);
+        Assert.Equal(30 * 2 / 5.1, path.Seconds, 1);
+    }
+
+    [Fact]
+    public void GoesAroundCliffInsteadOfThroughIt()
+    {
+        // Плато 8,25 м: в середине (|y| < 25) край — стенка 70°, по бокам (|y| > 35) — пологий заход, между — плавный переход
+        static float? Ground(float x, float y)
+        {
+            var cliff = Math.Max(0, Math.Min(x - 20, 3)) * 2.75f;
+            var gentle = Math.Max(0, Math.Min((x - 20) * 0.3f, 8.25f));
+            var t = Math.Max(0, Math.Min((Math.Abs(y) - 25) / 10, 1));
+            return cliff + (gentle - cliff) * t;
+        }
+
+        var finder = new GroundPathFinder(new Space(Ground));
+        Assert.Null(finder.Segment(0, 0, 60, 0));
+        var path = finder.Find(P(0, 0), P(60, 0, 8.25f));
+        AssertWalkable(finder, path);
+        Assert.Contains(path.Points, p => Math.Abs(p.Y) > 25);
+    }
+
+    [Fact]
+    public void DoesNotWalkDiagonallyAcrossSteepFace()
+    {
+        // Поверхность 67° вдоль x; путь наискосок (под 60° к склону) даёт подъём вдоль пути меньше предела, но игра не пускает
+        var finder = new GroundPathFinder(new Space((x, _) => x * 2.36f));
+        Assert.Null(finder.Segment(0, 0, 2, 4));
+    }
+
+    [Fact]
+    public void PrefersFlatDetourWhenClimbIsSlower()
+    {
+        // Холм 50° высотой 25 м посреди пути, обход по ровному рядом: через холм 2·21 м × (1 + 1,42) ≈ 100 «ровных» м против
+        // обхода ~70 м — бот должен обойти
+        var finder = new GroundPathFinder(new Space((x, y) => Math.Abs(y) < 15 ? Math.Max(0, 25 - Math.Abs(x - 50) * 1.19f) : 0));
+        var path = finder.Find(P(0, 0), P(100, 0));
+        AssertWalkable(finder, path);
+        Assert.True(path.Points.Max(p => p.Height) < 5, "полез на холм, хотя обход быстрее");
+    }
+
+    [Fact]
+    public void AvoidsRockOnTheWay()
+    {
+        var finder = new GroundPathFinder(new Space((_, _) => 0, (x, _, y) => (x - 20) * (x - 20) + y * y < 9));
+        var path = finder.Find(P(0, 0), P(40, 0));
+        AssertWalkable(finder, path);
+        Assert.True(path.Points.Count > 2);
+    }
+}
