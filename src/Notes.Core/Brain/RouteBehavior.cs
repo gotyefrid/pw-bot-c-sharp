@@ -31,6 +31,9 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
     private const int FailuresToSkip = 2;
     // В полёте ниже точки больше чем на столько — сначала подъём на её высоту
     private const float ClimbFirst = 3f;
+    // Вещи на земле игра показывает не дальше ~74 м (замер 30.11, 1.3.6: пропадает на 79, появляется на 74,5) — ближе этого
+    // видим всё, что лежит
+    private const float SightRange = 70f;
     // Не взлетели или не слезли (не отправилось) — пробуем снова не чаще этого
     private static readonly TimeSpan FlyRetry = TimeSpan.FromSeconds(2);
 
@@ -220,6 +223,17 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         // Наш путь до точки: в воздухе — полётом, по земле — бегом; агромобов обходим всегда (драка — только у точки)
         if (OurPath(c))
         {
+            // Весь круг точки уже на виду, а нужного в нём нет — к следующей, к самой точке лететь незачем
+            if (points.Count > 1 && !_returning && !_leaving && w.Host.Position.DistanceTo(point.Position) + point.Radius <= SightRange
+                && !w.GroundItems.Any(i => i.Kind == GroundItemKind.Resource && i.Position.HorizontalDistanceTo(point.Position) <= point.Radius
+                                           && (point.Wants(i.Name) || point.Lists(i.Name))))
+            {
+                _walk.Stop(c);
+                _lastVisited = _index;
+                Next(c, $"вся видна ({distance:0} м до неё), нужного нет");
+                return true;
+            }
+
             // На подлёте видно нужный ресурс у точки — сразу к нему (так же летим или идём, как у точки)
             if (!_returning && !_leaving && !_noEarly && point.Flying == (w.Host.Flying == true) && SeesResource(c, point))
             {

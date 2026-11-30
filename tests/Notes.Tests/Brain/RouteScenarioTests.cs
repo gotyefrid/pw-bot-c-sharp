@@ -179,6 +179,40 @@ public class RouteScenarioTests
         Assert.Contains(_log, e => e.Message.StartsWith("Подход к Железная руда"));
     }
 
+    private static RoutePoint WithRadius(RoutePoint point, int radius)
+    {
+        point.Radius = radius;
+        return point;
+    }
+
+    [Fact]
+    public void EmptyPointInSightIsSkipped()
+    {
+        // Точка в 30 м радиусом 20: весь круг ближе 70 м, нужного в нём нет — сразу к следующей
+        OurPath();
+        _settings.Route.Points = [WithRadius(RoutePoint.At("Пусто", new Position(30, 0, 0)), 20), RoutePoint.At("Дальше", new Position(90, 0, 0))];
+        AddResource(0xC0000001, 60, "Железная руда"); // вне круга первой точки
+
+        for (var i = 0; i < 10; i++)
+            Tick();
+
+        Assert.Contains(_log, e => e.Message.StartsWith("Точка 1 — вся видна"));
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("move (30"));
+    }
+
+    [Fact]
+    public void FarPointIsNotSkippedBlind()
+    {
+        // Точка в 60 м радиусом 30: дальний край в 90 м — не видно, летим смотреть
+        OurPath();
+        _settings.Route.Points = [WithRadius(RoutePoint.At("Далеко", new Position(60, 0, 0)), 30), RoutePoint.At("Дальше", new Position(-60, 0, 0))];
+
+        for (var i = 0; i < 10; i++)
+            Tick();
+
+        Assert.DoesNotContain(_log, e => e.Message.Contains("вся видна"));
+    }
+
     [Fact]
     public void StartsFromChosenPoint()
     {

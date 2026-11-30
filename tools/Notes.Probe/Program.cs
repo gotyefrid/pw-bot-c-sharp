@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.Linq;
 using Notes.Core.Actions;
@@ -108,6 +108,8 @@ internal static class Program
                     return WithClient(rest, (profile, game) => MoveMapCommand.Run(profile, game, rest));
                 case "speed":
                     return WithClient(rest, (profile, game) => SpeedCommand.Run(profile, game, rest));
+                case "sight":
+                    return WithClient(rest, (profile, game) => SightCommand.Run(profile, game, rest));
                 case "go":
                     return GoCommand.Run(LoadProfile(rest), rest);
                 case "air":
@@ -164,6 +166,7 @@ internal static class Program
         Console.WriteLine(AirCommand.Usage);
         Console.WriteLine(GoCommand.Usage);
         Console.WriteLine(SpeedCommand.Usage);
+        Console.WriteLine(SightCommand.Usage);
         Console.WriteLine("  selftest  проверить, что снимок разумный (HP ≤ MaxHP, типы мобов…), и замерить скорость");
         Console.WriteLine();
         Console.WriteLine("ЗАПУСК КЛИЕНТА (открывает игру — запускает владелец):");
