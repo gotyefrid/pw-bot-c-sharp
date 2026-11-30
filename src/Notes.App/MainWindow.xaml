@@ -78,6 +78,21 @@
       </Grid>
       <!-- Старт/стоп всех вкладок сразу: запускаются только подключённые и стоящие -->
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+        <!-- Отладка: картинка «как видит бот» у выбранной вкладки (то же, что Ctrl+Shift+D); горит — сервер включён -->
+        <Button Command="{Binding Selected.LiveSceneCommand}" Margin="0,0,10,0"
+                ToolTip="Как видит бот: 3D-картинка в браузере (то же, что Ctrl+Shift+D). Горит зелёным — включена; нажать — выключить">
+          <Button.Style>
+            <Style TargetType="Button" BasedOn="{StaticResource FlatButton}">
+              <Setter Property="Content" Value="3D выкл" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding Selected.LiveSceneOn}" Value="True">
+                  <Setter Property="Content" Value="3D ● вкл" />
+                  <Setter Property="Foreground" Value="#3DDC84" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Button.Style>
+        </Button>
         <Button Style="{StaticResource FlatButton}" Content="Старт все" Command="{Binding StartAllCommand}"
                 ToolTip="Запустить ботов на всех подключённых вкладках" />
         <Button Style="{StaticResource FlatButton}" Content="Стоп все" Command="{Binding StopAllCommand}" Margin="4,0,0,0"

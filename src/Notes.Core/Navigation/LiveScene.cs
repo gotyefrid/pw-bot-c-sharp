@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Net;
@@ -20,7 +21,8 @@ namespace Notes.Core.Navigation;
 public sealed class LiveScene : IDisposable
 {
     /// <summary>Что сейчас: снимок мира, что пишет бот, куда идёт (null — никуда).</summary>
-    public readonly record struct Now(WorldState? World, string? Status, Position? Goal, string? GoalName);
+    /// <param name="Walking">Бот идёт по земле (не летит): путь — земной обход (<see cref="PathFinder"/>), как ходит сам бот.</param>
+    public readonly record struct Now(WorldState? World, string? Status, Position? Goal, string? GoalName, bool Walking = false);
 
     // Земля и тела в /scene — квадрат с такой половиной стороны вокруг перса, м
     private const float SceneReach = 300f;
@@ -31,6 +33,8 @@ public sealed class LiveScene : IDisposable
 
     private readonly AirMap _map;
     private readonly Func<Now> _now;
+    private readonly Func<Position, (IWalkArea Tight, IWalkArea Comfort)?>? _groundArea;
+    private List<float[]>? _turns;
     private readonly HttpListener _listener = new();
     private readonly object _lock = new();
     private Task? _planning;
@@ -41,10 +45,12 @@ public sealed class LiveScene : IDisposable
     private AirSpace? _space;
     private bool _disposed;
 
-    public LiveScene(AirMap map, Func<Now> now)
+    /// <param name="groundArea">Поле для земного обхода вокруг точки (<see cref="ObstacleMap.Around"/>); null — земной путь не показываем.</param>
+    public LiveScene(AirMap map, Func<Now> now, Func<Position, (IWalkArea Tight, IWalkArea Comfort)?>? groundArea = null)
     {
         _map = map;
         _now = now;
+        _groundArea = groundArea;
         var port = FreePort();
         Url = $"http://localhost:{port}/";
         _listener.Prefixes.Add(Url);
@@ -130,11 +136,14 @@ public sealed class LiveScene : IDisposable
         {
             state.Goal = AirScene.Point(goal);
             state.GoalName = now.GoalName;
-            PlanInBackground(w, goal);
+            PlanInBackground(w, goal, now.Walking);
             lock (_lock)
             {
                 if (_path is { Found: true } path)
+                {
                     state.Path = path.Points.Select(AirScene.Point).ToList();
+                    state.Turns = _turns;
+                }
                 state.Info = _pathInfo;
             }
         }
@@ -142,16 +151,78 @@ public sealed class LiveScene : IDisposable
     }
 
     // Путь считается в фоне: первый раз квадраты читаются секунды, а /state должен отвечать сразу
-    private void PlanInBackground(WorldState w, Position goal)
+    private void PlanInBackground(WorldState w, Position goal, bool walking)
     {
         lock (_lock)
         {
             if (_planning is { IsCompleted: false } || DateTime.UtcNow - _plannedAt < Replan)
                 return;
             _plannedAt = DateTime.UtcNow;
-            _planning = Task.Run(() => Plan(w, goal));
+            _planning = Task.Run(() =>
+            {
+                if (walking && w.Host.Flying != true)
+                    PlanWalk(w, goal);
+                else
+                    Plan(w, goal);
+            });
         }
     }
+
+    // По земле — тот же обход, которым ходит бот (камни, дома, стволы); высота точек — земля из рельефа
+    private void PlanWalk(WorldState w, Position goal)
+    {
+        var from = new PathPoint(w.Host.Position.X, w.Host.Position.Y);
+        var to = new PathPoint(goal.X, goal.Y);
+        if (from.DistanceTo(to) > PathFinder.MaxDistance)
+        {
+            Set(null, $"бежит к цели в {from.DistanceTo(to):0} м — земной обход дальше {PathFinder.MaxDistance:0} м не строится, бот бежит по прямой");
+            return;
+        }
+        if (_groundArea?.Invoke(w.Host.Position) is not { } area)
+        {
+            Set(null, "земной обход: препятствия ещё читаются");
+            return;
+        }
+
+        var started = DateTime.UtcNow;
+        var path = PathFinder.FindWithMargin(area.Comfort, area.Tight, from, to);
+        var ms = (DateTime.UtcNow - started).TotalMilliseconds;
+        if (!path.Found)
+        {
+            Set(null, $"по земле пути нет: {path.Problem}");
+            return;
+        }
+
+        // Отрезки — через 2 м по земле, чтобы линия шла по рельефу, а не сквозь холм
+        var points = new List<Position>();
+        var turns = new List<float[]>();
+        for (var i = 0; i < path.Points.Count; i++)
+        {
+            var b = path.Points[i];
+            if (i > 0)
+            {
+                var a = path.Points[i - 1];
+                var steps = Math.Max(1, (int)(a.DistanceTo(b) / 2));
+                for (var k = 1; k < steps; k++)
+                    points.Add(OnGround(a.X + (b.X - a.X) * k / steps, a.Y + (b.Y - a.Y) * k / steps, w.Host.Position.Height));
+            }
+            var p = i == 0 ? w.Host.Position : i == path.Points.Count - 1 ? goal : OnGround(b.X, b.Y, w.Host.Position.Height);
+            points.Add(p);
+            if (i > 0 && i < path.Points.Count - 1)
+                turns.Add(AirScene.Point(p));
+        }
+
+        var result = new AirPathResult(points, null, path.Explored);
+        lock (_lock)
+        {
+            _path = result;
+            _turns = turns;
+            _pathInfo = string.Format(CultureInfo.CurrentCulture, "по земле {0:0} м (прямо {1:0} м), отрезков {2}{3}, {4:0} мс",
+                path.Length, from.DistanceTo(to), path.Points.Count - 1, path.Tight ? ", впритирку" : "", ms);
+        }
+    }
+
+    private Position OnGround(float x, float y, float fallback) => new(x, (_map.Terrain.GroundAt(x, y) ?? fallback) + 0.3f, y);
 
     private void Plan(WorldState w, Position goal)
     {
@@ -186,6 +257,7 @@ public sealed class LiveScene : IDisposable
         lock (_lock)
         {
             _path = path;
+            _turns = null;
             _pathInfo = info;
         }
     }

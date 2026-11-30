@@ -30,6 +30,8 @@ public static class AirScene
         [JsonProperty("goal")] public float[]? Goal { get; set; }
         [JsonProperty("goalName")] public string? GoalName { get; set; }
         [JsonProperty("path")] public List<float[]>? Path { get; set; }
+        /// <summary>Повороты пути (если путь разбит на мелкие отрезки по земле); null — каждая точка пути — поворот.</summary>
+        [JsonProperty("turns")] public List<float[]>? Turns { get; set; }
         [JsonProperty("info")] public string? Info { get; set; }
         [JsonProperty("dangers")] public List<float[]> Dangers { get; set; } = [];
         [JsonProperty("time")] public string? Time { get; set; }
@@ -278,7 +280,7 @@ function drawState(s) {
   if (s.path && s.path.length > 1) {
     const curve = new THREE.CatmullRomCurve3(s.path.map(VP), false, 'catmullrom', 0);
     dyn.add(new THREE.Mesh(new THREE.TubeGeometry(curve, s.path.length * 30, 0.5, 6, false), new THREE.MeshBasicMaterial({ color: 0xffd54f })));
-    for (const p of s.path.slice(1, -1)) ball(dyn, p, 0.8, 0xffd54f, 1);
+    for (const p of (s.turns || s.path.slice(1, -1))) ball(dyn, p, 0.8, 0xffd54f, 1);
   }
   scene.add(dyn);
 

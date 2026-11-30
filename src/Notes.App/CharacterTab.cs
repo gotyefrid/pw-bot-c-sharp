@@ -1266,6 +1266,11 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
         _lastWorld = w;
         _lastWorldAt = DateTime.UtcNow;
+        if (_liveSceneShown != LiveSceneOn)
+        {
+            _liveSceneShown = LiveSceneOn;
+            OnPropertyChanged(nameof(LiveSceneOn));
+        }
         // «Задания»: варианты списка «не брать» — из «Доступных», их читаем, пока выбран этот режим. Ушли из режима — не читаем,
         // кроме запущенного бота: он сам просит задания каждый тик, пока работает
         // «Следовать»: журнал нужен и помощнику, и главному, у которого его просит помощник другой вкладки
@@ -1339,6 +1344,27 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     /// Отладка (Ctrl+Shift+D, не для игрока): открыть в браузере живую 3D-картинку «как видит бот» — землю, камни, мобов,
     /// куда идёт и умный путь туда.
     /// </summary>
+    /// <summary>Кнопка «3D» вверху окна: выключена — включить и открыть (как Ctrl+Shift+D), включена — выключить сервер.</summary>
+    public ICommand LiveSceneCommand => _liveSceneCommand ??= new RelayCommand(() =>
+    {
+        if (_connection?.LiveSceneRunning == true)
+        {
+            _connection.StopLiveScene();
+            _log.Info("Картинка «как видит бот» выключена");
+        }
+        else
+        {
+            OpenLiveScene();
+        }
+        OnPropertyChanged(nameof(LiveSceneOn));
+    }, () => IsConnected);
+
+    private ICommand? _liveSceneCommand;
+    private bool _liveSceneShown;
+
+    /// <summary>Картинка «как видит бот» включена у этой вкладки.</summary>
+    public bool LiveSceneOn => _connection?.LiveSceneRunning == true;
+
     public void OpenLiveScene()
     {
         if (_connection is null)
@@ -1354,6 +1380,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         }
 
         _log.Info($"Картинка «как видит бот»: {url}");
+        OnPropertyChanged(nameof(LiveSceneOn));
         try
         {
             System.Diagnostics.Process.Start(url);

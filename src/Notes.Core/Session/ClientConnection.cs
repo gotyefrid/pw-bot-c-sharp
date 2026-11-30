@@ -451,9 +451,29 @@ public sealed class ClientConnection : IDisposable
                 var brain = Bot?.Brain;
                 var move = (brain as BotBrain)?.Pending.OfType<MoveAction>().LastOrDefault();
                 return new Navigation.LiveScene.Now(_lastWorld, brain?.Status, move?.Point,
-                    move is null ? null : move.Fly ? "лечу" : "иду");
-            });
+                    move is null ? null : move.Fly ? "лечу" : "иду", move is { Fly: false, Swim: false });
+            }, Obstacles().Around);
             return _liveScene.Url;
+        }
+    }
+
+    /// <summary>Картинка «как видит бот» включена (сервер слушает).</summary>
+    public bool LiveSceneRunning
+    {
+        get
+        {
+            lock (_lock)
+                return _liveScene is not null;
+        }
+    }
+
+    /// <summary>Выключить картинку «как видит бот»: сервер перестаёт отвечать, страница пишет «бот не отвечает».</summary>
+    public void StopLiveScene()
+    {
+        lock (_lock)
+        {
+            _liveScene?.Dispose();
+            _liveScene = null;
         }
     }
 
