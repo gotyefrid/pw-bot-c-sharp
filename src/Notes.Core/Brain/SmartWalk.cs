@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Notes.Core.Actions;
@@ -44,6 +44,9 @@ public sealed class SmartWalk
 
     /// <summary>Идём ли сейчас нашим путём.</summary>
     public bool Active => _follower is not null;
+
+    /// <summary>Путь уже дал шаг (команда ходьбы ушла).</summary>
+    public bool Moving => _move is not null;
 
     /// <summary>Ход к <paramref name="goal"/>.</summary>
     /// <param name="what">Куда идём — для лога («центр фарма»).</param>

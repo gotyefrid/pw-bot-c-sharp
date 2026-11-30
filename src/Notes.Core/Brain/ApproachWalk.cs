@@ -29,7 +29,15 @@ public sealed class ApproachWalk
     // Пешком высоту не набрать: цель над или под нами, а по горизонтали ближе этого — подошли, как могли
     private const float UnderTarget = 1f;
 
+    // Сколько ждать первый шаг пути
+    private static readonly System.TimeSpan NoPathLimit = System.TimeSpan.FromSeconds(2);
+
     private readonly SmartWalk _walk = new();
+    private System.DateTime _started;
+
+    // Наш путь не вышел — столько подходит само действие, не перебиваем его новыми попытками
+    private static readonly System.TimeSpan OffFor = System.TimeSpan.FromSeconds(5);
+    private System.DateTime _offUntil;
 
     /// <summary>Идём ли сейчас нашим путём (для показа).</summary>
     public bool Active => _walk.Active;
@@ -51,17 +59,30 @@ public sealed class ApproachWalk
             return Stop(c);
         }
 
-        if (c.Planner is null || w.Host.InWater == true || me.HorizontalDistanceTo(target) > MaxRange)
+        // Место ещё читается (секунды) — не ждём: подходит само действие
+        if (c.Planner is not { } planner || w.Host.InWater == true || me.HorizontalDistanceTo(target) > MaxRange
+            || !planner.Ready(me, target) || c.Now < _offUntil)
             return Stop(c);
 
         if (!Active)
+        {
+            _started = c.Now;
             c.Log.Info($"Подход к {what} на {reach:0.0} м: иду нашим путём, {me.DistanceTo(target):0.0} м");
+        }
+        // Путь так и не дал ни шага — не стоим на месте: подходит само действие
+        if (!_walk.Moving && c.Now - _started > NoPathLimit)
+        {
+            c.Say($"approach-slow:{what}", $"Подход к {what}: путь не считается — подходит само действие", LogLevel.Info, 30);
+            _offUntil = c.Now + OffFor;
+            return Stop(c);
+        }
         switch (_walk.Step(c, target, what, tolerance: System.Math.Max(0.5f, reach - Margin), priority))
         {
             case WalkStep.Walking:
                 return true;
             case WalkStep.Failed:
                 c.Say($"approach:{what}", $"Подход к {what}: нашим путём не вышло — подходит само действие", LogLevel.Info, 30);
+                _offUntil = c.Now + OffFor;
                 return Stop(c);
             default:
                 // Дошли (по горизонтали), а по прямой ещё далеко — цель выше или ниже: действию виднее
@@ -85,5 +106,9 @@ public sealed class ApproachWalk
     }
 
     /// <summary>Сброс без контекста (бот остановлен): действия ходьбы исполнитель сбросит сам.</summary>
-    public void Reset() => _walk.Reset();
+    public void Reset()
+    {
+        _walk.Reset();
+        _offUntil = default;
+    }
 }
