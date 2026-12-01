@@ -24,7 +24,7 @@ internal static class GoCommand
 {
     public const string Usage =
         "  go X Y H [--mobs [запас м]] [--live]  вести перса нашим умным путём в точку мира (x, y, высота): на земле — бегом по рельефу,\n"
-        + "            в воздухе — полётом; --mobs — обходить агр (по земле и в воздухе); пересчёт пути раз в полсекунды, дальние — по этапам 200 м; --live — 3D-картинка в браузере с путём; Ctrl+C — стоп\n"
+        + "            в воздухе — полётом; --mobs — обходить агр (по земле и в воздухе); пересчёт пути раз в полсекунды, дальние — по этапам 200 м; --live — 3D-картинка в браузере с путём; Ctrl+C — стоп; --plan — только показать путь, перса не двигать; --no-jumps — без прыжков\n"
         + "  go X Y H --jump D [--single]  опыт прыжка: бежать к точке напрямик (без нашего пути), за D м до неё (по горизонтали) прыгнуть,\n"
         + "            в верхней точке — второй прыжок (--single — без второго; --second V — второй, когда скорость вверх упала до V м/с); раз в 0,1 с — где перс и на какой высоте";
 
@@ -36,6 +36,7 @@ internal static class GoCommand
         float? mobs = null;
         var live = words.Remove("--live");
         var noJumps = words.Remove("--no-jumps");
+        var planOnly = words.Remove("--plan");
         var single = words.Remove("--single");
         var second = 0.5f;
         var secondIdx = words.IndexOf("--second");
@@ -106,6 +107,31 @@ internal static class GoCommand
         }
         Console.WriteLine($"Перс {Fmt(world.Host.Position)}, {(mode == PathMode.Air ? "в воздухе" : "на земле")}; цель {Fmt(goal)}, "
                           + $"{world.Host.Position.DistanceTo(goal):0} м");
+        if (planOnly)
+        {
+            var planner = new PathPlanner(map) { Ground = new GroundPathOptions { Jumps = canJump && !noJumps } };
+            var dangers0 = mobs is { } m0 ? AirDanger.FromMobs(world.Npcs, m0) : null;
+            var plan = planner.Plan(world.Host.Position, goal, mode, dangers0, noJumps: noJumps);
+            Console.WriteLine($"путь (перса не двигаю): {plan}");
+            // Дуга прыжка к цели с места: где земля, где тело
+            var here0 = world.Host.Position;
+            var space0 = planner.SpaceAround(here0, goal);
+            var dx0 = goal.X - here0.X; var dy0 = goal.Y - here0.Y; var len0 = (float)Math.Sqrt(dx0 * dx0 + dy0 * dy0);
+            var g0 = space0.Ground(here0.X, here0.Y) ?? here0.Height;
+            for (var t = 0.1f; t <= 3.5f; t += 0.1f)
+            {
+                var run = JumpArc.Forward * t;
+                float x = here0.X + dx0 / len0 * run, y = here0.Y + dy0 / len0 * run;
+                var h = g0 + JumpArc.Height(t, true);
+                var g = space0.Ground(x, y);
+                var body = space0.Blocked(x, h + 1.1f, y, 0.6f) || space0.Blocked(x, h + 0.5f, y, 0.6f);
+                var bodyGround = g is { } gg && space0.Blocked(x, gg + 1.1f, y, 0.6f);
+                Console.WriteLine($"  t {t:0.0}: {run:0.0} м вперёд, дуга h {h:0.0}, земля {g:0.0}{(body ? "  ТЕЛО на дуге" : "")}{(bodyGround ? "  (у земли тело)" : "")}");
+            }
+            for (var i = 0; i < plan.Points.Count; i++)
+                Console.WriteLine($"  {i}: {Fmt(plan.Points[i])}{(plan.Jumps.TryGetValue(i, out var t) ? (t ? "  ⤴ двойной к следующей" : "  ⤴ прыжок к следующей") : "")}");
+            return 0;
+        }
         var clock = Stopwatch.StartNew();
         while (clock.Elapsed < Limit)
         {

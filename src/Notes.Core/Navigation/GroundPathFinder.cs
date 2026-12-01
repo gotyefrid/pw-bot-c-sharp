@@ -42,7 +42,7 @@ public sealed record GroundPathOptions
     public bool Jumps { get; init; }
 
     /// <summary>Прыжок дороже своего времени на столько секунд: не долетел, сполз — путь заново.</summary>
-    public float JumpPenalty { get; init; } = 1f;
+    public float JumpPenalty { get; init; } = 0.3f;
 }
 
 /// <summary>
@@ -171,8 +171,8 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     /// <summary>
     /// Прыжок с места (ax; ay) в сторону (dx; dy): дуга <see cref="JumpArc"/>, бег вперёд не дальше <paramref name="reach"/> м (дальше —
     /// стоим в воздухе над этой точкой, как в игре: бег до точки и стоп). Где сели: дуга опустилась до земли; там не круче предела и
-    /// свободно, по пути ноги над землёй и голова не в теле. Null — не сесть (врезались, круто, тело) или сели не выше, чем прыгали
-    /// (такой прыжок не нужен: бег быстрее).
+    /// свободно, по пути ноги над землёй и голова не в теле. Null — не сесть (врезались, круто, тело). Нужен ли прыжок (на уступ,
+    /// через камень) — решает цена: бегом по ровному быстрее.
     /// </summary>
     public JumpLanding? Jump(float ax, float ay, float dx, float dy, bool twice, float reach = float.MaxValue)
     {
@@ -199,7 +199,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             }
             // Ноги дошли до земли: на подъёме дуги — врезались в склон; на спуске — сели
             var up = JumpArc.Height(t, twice) > JumpArc.Height(t - JumpDt, twice);
-            if (up || Steepness(x, y) > maxRise || Blocked(x, y, g) || g < start + 1f)
+            if (up || Steepness(x, y) > maxRise || Blocked(x, y, g))
                 return null;
             return new JumpLanding(x, y, g, twice, t);
         }
@@ -465,7 +465,10 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         // Прыжки, найденные поиском: (откуда, куда) → двойной ли
         private readonly Dictionary<(int, int), bool> _leaps = [];
         // Где уже пробовали прыгать: клетка → куда сели (клетка, цена, двойной)
-        private readonly Dictionary<int, List<(int To, float Cost, bool Twice)>> _tried = [];
+        private readonly Dictionary<int, List<(int From, int To, float Cost, bool Twice)>> _tried = [];
+
+        /// <summary>Прыгать с разбега: пробуем с клеток до стольких метров перед стеной или камнем (вплотную дуга задевает край).</summary>
+        private const float RunUp = 5f;
 
         /// <summary>Сесть ближе этого к центру клетки приземления, м.</summary>
         public static float LeapNear(float step) => Math.Max(1.5f, step * 0.75f);
@@ -473,17 +476,31 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         /// <summary>Шаг пути из клетки a в b — прыжок (двойной ли); null — бег.</summary>
         public bool? Leap(int a, int b) => _leaps.TryGetValue((a, b), out var twice) ? twice : null;
 
-        // Прыжки из клетки: по 8 сторонам и к цели, обычный и двойной; сели в свободную клетку выше — ребро
-        private List<(int To, float Cost, bool Twice)> Leaps(int k, (float X, float Y) target)
+        // Прыжки у стены или камня (клетка k): по 8 сторонам и к цели, обычный и двойной, с клеток в 0–RunUp м перед k (уже
+        // дошли до них — known); сели в свободную клетку — ребро «откуда → куда»
+        private List<(int From, int To, float Cost, bool Twice)> Leaps(int k, (float X, float Y) target, Func<int, bool> known)
         {
             if (_tried.TryGetValue(k, out var have))
                 return have;
-            var result = new List<(int, float, bool)>();
-            var (x, y) = Center(k);
-            var directions = new List<(float, float)>(Sides) { (target.X - x, target.Y - y) };
-            foreach (var (dx, dy) in directions)
+            var result = new List<(int, int, float, bool)>();
+            var (kx, ky) = Center(k);
+            var directions = new List<(float, float)>(Sides) { (target.X - kx, target.Y - ky) };
+            foreach (var (ddx, ddy) in directions)
+                for (var back = 0f; back <= RunUp; back += Math.Max(1f, Step))
                 foreach (var twice in Twice)
                 {
+                    var dl = (float)Math.Sqrt(ddx * ddx + ddy * ddy);
+                    if (dl < 0.01f)
+                        continue;
+                    float dx = ddx / dl, dy = ddy / dl;
+                    var bi = (int)Math.Round((kx - dx * back - _minX) / Step);
+                    var bj = (int)Math.Round((ky - dy * back - _minY) / Step);
+                    if (bi < 0 || bj < 0 || bi >= _nx || bj >= _ny)
+                        continue;
+                    var b = bi * _ny + bj;
+                    if (b != k && (!known(b) || !Free(b)))
+                        continue;
+                    var (x, y) = Center(b);
                     if (_finder.Jump(x, y, dx, dy, twice) is not { } land)
                         continue;
                     var i = (int)Math.Round((land.X - _minX) / Step);
@@ -491,13 +508,13 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                     if (i < 0 || j < 0 || i >= _nx || j >= _ny)
                         continue;
                     var n = i * _ny + j;
-                    if (n == k || !Free(n))
+                    if (n == b || !Free(n))
                         continue;
                     var (cx, cy) = Center(n);
                     // Сели не точно в центр клетки: проверяем прыжок прямо в неё
                     if (_finder.JumpTo(x, y, cx, cy, twice, LeapNear(Step)) is not { } cost)
                         continue;
-                    result.Add((n, cost, twice));
+                    result.Add((b, n, cost, twice));
                 }
             _tried[k] = result;
             return result;
@@ -580,8 +597,13 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                         if (ni < 0 || nj < 0 || ni >= _nx || nj >= _ny)
                             continue;
                         var n = ni * _ny + nj;
-                        if (closed.Contains(n) || !Free(n))
+                        if (closed.Contains(n))
                             continue;
+                        if (!Free(n))
+                        {
+                            walled = true; // камень, ствол — через него можно перепрыгнуть
+                            continue;
+                        }
                         if (di != 0 && dj != 0 && (!Free(i * _ny + nj) || !Free(ni * _ny + j)))
                             continue;
                         var there = Center(n);
@@ -592,11 +614,11 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                         }
                         Relax(k, n, cost, null);
                     }
-                // Рядом стена вверх — пробуем на неё запрыгнуть
+                // Рядом стена вверх или камень — пробуем запрыгнуть на неё или перепрыгнуть его
                 if (walled && _finder.Options.Jumps)
-                    foreach (var (n, cost, twice) in Leaps(k, target))
+                    foreach (var (b, n, cost, twice) in Leaps(k, target, g.ContainsKey))
                         if (!closed.Contains(n))
-                            Relax(k, n, cost, twice);
+                            Relax(b, n, cost, twice);
             }
             return (null, explored);
 
