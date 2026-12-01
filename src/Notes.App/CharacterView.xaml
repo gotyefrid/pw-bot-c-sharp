@@ -851,6 +851,25 @@
 
         <Border Style="{StaticResource Card}">
           <StackPanel>
+            <TextBlock Text="АВТОПУТЬ" Style="{StaticResource CardTitle}" />
+            <CheckBox Style="{StaticResource Switch}" Content="Свой путь" IsChecked="{Binding Settings.Walk.Smart}"
+                      ToolTip="Бот сам строит путь: в обход камней, домов, деревьев и гор, с прыжками. Выключено — автопуть игры и бег по прямой, как раньше" />
+            <CheckBox Style="{StaticResource Switch}" Content="Прыгать" IsChecked="{Binding Settings.Walk.Jumps}"
+                      IsEnabled="{Binding Settings.Walk.Smart}"
+                      ToolTip="Запрыгивать на уступы, перепрыгивать камни, прыгать на склонах — где это быстрее обхода" />
+            <CheckBox Style="{StaticResource Switch}" Content="Обходить агр мобов везде" IsChecked="{Binding Settings.Walk.AvoidAggro}"
+                      IsEnabled="{Binding Settings.Walk.Smart}"
+                      ToolTip="И к мобу, которого бить, — в обход агра других мобов. Выключено — агр обходится только в полёте, к ресурсам и по точкам маршрута" />
+            <DockPanel Style="{StaticResource SettingRow}">
+              <TextBlock Text="Запас от агра, м" VerticalAlignment="Center"
+                         ToolTip="Насколько дальше радиуса агра держаться при обходе. Мобы цепляются на подходе — поставьте больше" />
+              <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Text="{Binding Settings.Walk.AggroMargin, UpdateSourceTrigger=PropertyChanged}" />
+            </DockPanel>
+          </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource Card}">
+          <StackPanel>
             <TextBlock Text="ЛУТ" Style="{StaticResource CardTitle}" />
             <DockPanel Style="{StaticResource SettingRow}">
               <CheckBox Style="{StaticResource Switch}" Content="Собирать лут, попыток" IsChecked="{Binding Settings.Loot.Enabled}" VerticalAlignment="Center" />

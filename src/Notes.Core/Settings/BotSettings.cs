@@ -29,10 +29,11 @@ public sealed class BotSettings
     private ExpDrainSettings _expDrain = new();
     private RepairSettings _repair = new();
     private FollowSettings _follow = new();
+    private WalkSettings _walk = new();
 
     public BotSettings()
     {
-        foreach (var part in new SettingsPart[] { _target, _combat, _loot, _potions, _meditation, _pet, _route, _clicker, _quests, _expDrain, _repair, _follow })
+        foreach (var part in new SettingsPart[] { _target, _combat, _loot, _potions, _meditation, _pet, _route, _clicker, _quests, _expDrain, _repair, _follow, _walk })
             part.PropertyChanged += PartChanged;
     }
 
@@ -71,6 +72,9 @@ public sealed class BotSettings
     public ExpDrainSettings ExpDrain { get => _expDrain; set => Part(ref _expDrain, value); }
     public RepairSettings Repair { get => _repair; set => Part(ref _repair, value); }
     public FollowSettings Follow { get => _follow; set => Part(ref _follow, value); }
+
+    /// <summary>Наш автопуть: свой путь или игры, прыжки, обход агра.</summary>
+    public WalkSettings Walk { get => _walk; set => Part(ref _walk, value); }
 
     // Часть заменили целиком (чтение файла, Normalize): слушаем новую
     private void Part<T>(ref T field, T value) where T : SettingsPart
@@ -177,6 +181,7 @@ public sealed class BotSettings
         ExpDrain ??= new();
         Repair ??= new();
         Follow ??= new();
+        Walk ??= new();
 
         Target.MobNames = MobNameFilter.Clean(Target.MobNames);
         Target.MobTimeoutSeconds = Clamp(Target.MobTimeoutSeconds, 10, 3600);
@@ -220,6 +225,7 @@ public sealed class BotSettings
         Quests.SkipNames = MobNameFilter.Clean(Quests.SkipNames);
         Follow.Leader = Follow.Leader?.Trim() ?? "";
         Follow.Distance = Clamp(Follow.Distance, FollowSettings.MinDistance, FollowSettings.MaxDistance);
+        Walk.AggroMargin = Clamp(Walk.AggroMargin, 0, 30);
         ExpDrain.MaxLevel = Clamp(ExpDrain.MaxLevel, 1, 150);
         ExpDrain.StartPercent = Clamp(ExpDrain.StartPercent, 1, 100);
         // «До» не меньше «от» — не правим молча (окно поменяло бы второе поле само), слив пишет об этом в лог
@@ -533,6 +539,29 @@ public sealed class QuestSettings : SettingsPart
 /// «Следовать»: за кем идти (главный — персонаж другой вкладки этого окна бота) и что за ним повторять. Бой у помощника — из
 /// «Общего».
 /// </summary>
+/// <summary>Наш автопуть (вкладка «Общее», карточка «Автопуть»).</summary>
+public sealed class WalkSettings : SettingsPart
+{
+    private bool _smart = true;
+    /// <summary>Ходить нашим путём (в обход камней, домов, гор; с прыжками); false — автопутём игры и по прямой, как раньше.</summary>
+    public bool Smart { get => _smart; set => Set(ref _smart, value); }
+
+    private bool _jumps = true;
+    /// <summary>Прыгать в пути: на уступы, через камни, на склонах — где быстрее обхода.</summary>
+    public bool Jumps { get => _jumps; set => Set(ref _jumps, value); }
+
+    private bool _avoidAggro;
+    /// <summary>
+    /// Везде обходить агр мобов (и к мобу в цели — в обход чужого агра). false — только где бот обходит его и так: в полёте,
+    /// к ресурсам, по точкам маршрута.
+    /// </summary>
+    public bool AvoidAggro { get => _avoidAggro; set => Set(ref _avoidAggro, value); }
+
+    private int _aggroMargin = 5;
+    /// <summary>Запас к радиусу агра моба при обходе, м.</summary>
+    public int AggroMargin { get => _aggroMargin; set => Set(ref _aggroMargin, value); }
+}
+
 public sealed class FollowSettings : SettingsPart
 {
     public const float MinDistance = 0.1f;

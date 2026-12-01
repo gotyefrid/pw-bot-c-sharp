@@ -34,8 +34,6 @@ public sealed class SmartWalk
     // Цель сдвинулась дальше — ведение заново
     private const float GoalMoved = 3f;
 
-    /// <summary>Запас к радиусу агра моба при обходе, м.</summary>
-    public const float AggroMargin = 5f;
 
     // Сколько ход мозга ждёт ход ведения, прежде чем отложить его на следующий
     private static readonly TimeSpan TickWait = TimeSpan.FromMilliseconds(50);
@@ -64,7 +62,7 @@ public sealed class SmartWalk
         bool avoidAggro = false, float? cruise = null)
     {
         var w = c.World;
-        if (c.Planner is not { } planner || w.Host.InWater == true || w.Host.Flying is null)
+        if (!c.Settings.Walk.Smart || c.Planner is not { } planner || w.Host.InWater == true || w.Host.Flying is null)
         {
             Reset();
             return WalkStep.Unavailable;
@@ -84,6 +82,7 @@ public sealed class SmartWalk
             _what = what;
         }
         _follower.SwitchMode(mode);
+        _follower.Jumps = c.Settings.Walk.Jumps;
 
         if (_jump is not null)
             return Jumping(c);
@@ -95,8 +94,10 @@ public sealed class SmartWalk
             var follower = _follower;
             var now = c.Now;
             var here = w.Host.Position;
-            var dangers = avoidAggro
-                ? AirDanger.FromMobs(w.Npcs, AggroMargin, _motion, here, mode == PathMode.Air ? PathPlanner.FlySpeed : planner.Ground.RunSpeed)
+            // Агр обходим, где просит поведение или везде по настройке; моб в цели и моб у самой цели (к нему идём) — не помеха
+            var dangers = avoidAggro || c.Settings.Walk.AvoidAggro
+                ? AirDanger.FromMobs(w.Npcs.Where(n => n.Wid != w.Host.TargetWid && n.Position.HorizontalDistanceTo(goal) > 2f),
+                    c.Settings.Walk.AggroMargin, _motion, here, mode == PathMode.Air ? PathPlanner.FlySpeed : planner.Ground.RunSpeed)
                 : null;
             _tick = Task.Run(() => follower.Tick(now, here, dangers));
         }

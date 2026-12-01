@@ -248,7 +248,10 @@ public sealed class PathFollower
         return first!;
     }
 
-    private bool NoJumps => _jumpFails >= MaxJumpFails;
+    private bool NoJumps => !Jumps || _jumpFails >= MaxJumpFails;
+
+    /// <summary>Можно прыгать (настройка игрока); false — путь без прыжков.</summary>
+    public bool Jumps { get; set; } = true;
 
     // Секунды пути плюс прямая от его конца до цели
     private float Estimate(PlannedPath path, float seconds)

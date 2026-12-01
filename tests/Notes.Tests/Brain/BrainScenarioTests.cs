@@ -2382,6 +2382,32 @@ public class BrainScenarioTests
     [Fact]
     public void SmartWalkJumpsOntoLedge()
     {
+        WalkToLedge();
+
+        // До уступа — бегом; у него — прыжок (двойной: 8 м одинарным не взять)
+        Assert.Contains(_log, e => e.Message.Contains("двойной прыжок — на уступ"));
+        Assert.Contains("jump", _actions.Calls);
+    }
+
+    [Fact]
+    public void NoJumpsWhenSwitchedOff()
+    {
+        _settings.Walk.Jumps = false;
+        WalkToLedge();
+        Assert.DoesNotContain("jump", _actions.Calls);
+    }
+
+    [Fact]
+    public void GameRouteWhenSmartWalkSwitchedOff()
+    {
+        _settings.Walk.Smart = false;
+        WalkToLedge();
+        Assert.DoesNotContain("jump", _actions.Calls);
+        Assert.DoesNotContain(_log, e => e.Message.StartsWith("Наш путь"));
+    }
+
+    private void WalkToLedge()
+    {
         _planner = new PathPlanner((_, _, _, _) => new LedgeSpace()) { Ground = new GroundPathOptions { Jumps = true } };
         _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0));
         _world.Position = new Position(26, 0, 0); // разбег до уступа — 4 м
@@ -2401,10 +2427,6 @@ public class BrainScenarioTests
                 _world.Position = new Position(float.Parse(xyz[0]), 0, float.Parse(xyz[1]));
             }
         }
-
-        // До уступа — бегом; у него — прыжок (двойной: 8 м одинарным не взять)
-        Assert.Contains(_log, e => e.Message.Contains("двойной прыжок — на уступ"));
-        Assert.Contains("jump", _actions.Calls);
     }
 
     // Камень на прямой между персом (0) и центром фарма (50)
