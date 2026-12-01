@@ -38,6 +38,22 @@ internal static class GoCommand
         var noJumps = words.Remove("--no-jumps");
         var planOnly = words.Remove("--plan");
         var single = words.Remove("--single");
+        // Опыт управления в воздухе: --air BX BY T — через T с после отрыва команда «бежать в B»; BX = stop — «стоять» (бег в своё место)
+        (float? X, float? Y, float T)? air = null;
+        // --land BX BY: прыжок у A ведёт JumpRun (как в боте) с приземлением в B
+        (float X, float Y)? land = null;
+        var landIdx = words.IndexOf("--land");
+        if (landIdx >= 0 && landIdx + 2 < words.Count)
+        {
+            land = (Number(words[landIdx + 1]) ?? 0, Number(words[landIdx + 2]) ?? 0);
+            words.RemoveRange(landIdx, 3);
+        }
+        var airIdx = words.IndexOf("--air");
+        if (airIdx >= 0 && airIdx + 3 < words.Count)
+        {
+            air = words[airIdx + 1] == "stop" ? (null, null, Number(words[airIdx + 2]) ?? 0) : (Number(words[airIdx + 1]), Number(words[airIdx + 2]), Number(words[airIdx + 3]) ?? 0);
+            words.RemoveRange(airIdx, words[airIdx + 1] == "stop" ? 3 : 4);
+        }
         var second = 0.5f;
         var secondIdx = words.IndexOf("--second");
         if (secondIdx >= 0 && secondIdx + 1 < words.Count)
@@ -87,6 +103,10 @@ internal static class GoCommand
         }
 
         var world = tracker.Track(reader.Read());
+        if (jumpAt is { } landAt && land is { } l)
+            return LandTest(reader, calls.Caller, goal, landAt, new Position(l.X, goal.Height, l.Y));
+        if (jumpAt is { } airAt && air is { } a)
+            return AirTest(reader, calls.Caller, goal, airAt, a.X, a.Y, a.T);
         if (jumpAt is { } at)
             return Leap(reader, calls.Caller, goal, at, single, second);
         var mode = world.Host.Flying == true ? PathMode.Air : PathMode.Ground;
@@ -161,11 +181,13 @@ internal static class GoCommand
                     while (true)
                     {
                         var h = reader.Read().Host;
-                        var cmd = run.Tick(DateTime.UtcNow, h.Jumps, h.JumpSpeed);
+                        var cmd = run.Tick(DateTime.UtcNow, h.Jumps, h.JumpSpeed, h.Position);
                         if (cmd == JumpCommand.Jump)
                             Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с    прыжок (вверх {h.JumpSpeed:0.0}) {calls.Caller.Jump().Details}");
                         else if (cmd == JumpCommand.Run)
                             calls.Caller.MoveTo(landing, MoveWay.Straight);
+                        else if (cmd == JumpCommand.Stop)
+                            Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с    над местом — стоять {calls.Caller.MoveTo(h.Position, MoveWay.Straight).Details}");
                         else if (cmd == JumpCommand.Done)
                         {
                             var ok = follower.JumpDone(DateTime.UtcNow, h.Position);
@@ -189,6 +211,85 @@ internal static class GoCommand
     }
 
     // Напрямик к точке с прыжком за at м до неё; второй — когда скорость вверх упала до нуля
+    // Бег к A, прыжок за at м до A, через t с после отрыва — команда в B (или «стоять»); след раз в 50 мс до приземления + 1,5 с
+    private static int AirTest(WorldReader reader, GameCaller caller, Position a, float at, float? bx, float? by, float t)
+    {
+        var clock = Stopwatch.StartNew();
+        Console.WriteLine($"бег к A {Fmt(a)}: {caller.MoveTo(a, MoveWay.Straight).Details}");
+        double? off = null, landed = null;
+        var sentB = false;
+        Position? last = null;
+        while (clock.Elapsed < TimeSpan.FromSeconds(25))
+        {
+            var h = reader.Read().Host;
+            var now = clock.Elapsed.TotalSeconds;
+            if (off is null && h.Jumps is 0 && h.Position.HorizontalDistanceTo(a) <= at && !sentB)
+            {
+                caller.Jump();
+                Console.WriteLine($"{now,5:0.00} с  прыжок");
+                sentB = false;
+                off = -1;
+            }
+            if (off == -1 && h.Jumps > 0)
+                off = now;
+            if (off > 0 && !sentB && now - off >= t)
+            {
+                sentB = true;
+                var b = bx is { } x && by is { } y ? new Position(x, h.Position.Height, y) : h.Position;
+                Console.WriteLine($"{now,5:0.00} с  команда {(bx is null ? "стоять" : $"в B {Fmt(b)}")}: {caller.MoveTo(b, MoveWay.Straight).Details}");
+            }
+            if (off > 0 && landed is null && h.Jumps == 0)
+                landed = now;
+            var v = last is { } l ? l.HorizontalDistanceTo(h.Position) / 0.05f : 0;
+            Console.WriteLine($"{now,5:0.00} с  {Fmt(h.Position)} прыжков {h.Jumps} вверх {h.JumpSpeed:0.0} скорость {v:0.0} до A {h.Position.HorizontalDistanceTo(a):0.0}");
+            last = h.Position;
+            if (landed is { } ld && now - ld > 1.5)
+                return 0;
+            Thread.Sleep(50);
+        }
+        return 3;
+    }
+
+    private static int LandTest(WorldReader reader, GameCaller caller, Position a, float at, Position landing)
+    {
+        var clock = Stopwatch.StartNew();
+        caller.MoveTo(a, MoveWay.Straight);
+        JumpRun? run = null;
+        while (clock.Elapsed < TimeSpan.FromSeconds(25))
+        {
+            var h = reader.Read().Host;
+            var now = clock.Elapsed.TotalSeconds;
+            if (run is null && h.Position.HorizontalDistanceTo(a) <= at)
+                run = new JumpRun(landing, false);
+            if (run is not null)
+            {
+                var cmd = run.Tick(DateTime.UtcNow, h.Jumps, h.JumpSpeed, h.Position);
+                if (cmd == JumpCommand.Jump)
+                    caller.Jump();
+                else if (cmd == JumpCommand.Run)
+                    caller.MoveTo(landing, MoveWay.Straight);
+                else if (cmd == JumpCommand.Stop)
+                    caller.MoveTo(h.Position, MoveWay.Straight);
+                if (cmd != JumpCommand.None)
+                    Console.WriteLine($"{now,5:0.00} с  {cmd}");
+                if (cmd == JumpCommand.Done)
+                {
+                    for (var i = 0; i < 15; i++)
+                    {
+                        Thread.Sleep(100);
+                        var p = reader.Read().Host.Position;
+                        if (i % 5 == 4)
+                            Console.WriteLine($"  после: {Fmt(p)}, до места {p.HorizontalDistanceTo(landing):0.0} м");
+                    }
+                    return 0;
+                }
+            }
+            Console.WriteLine($"{now,5:0.00} с  {Fmt(h.Position)} прыжков {h.Jumps} до места {h.Position.HorizontalDistanceTo(landing):0.0}");
+            Thread.Sleep(50);
+        }
+        return 3;
+    }
+
     private static int Leap(WorldReader reader, GameCaller caller, Position goal, float at, bool single, float second)
     {
         var clock = Stopwatch.StartNew();

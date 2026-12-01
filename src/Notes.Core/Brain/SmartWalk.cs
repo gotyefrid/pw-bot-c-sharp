@@ -152,7 +152,7 @@ public sealed class SmartWalk
     {
         var run = _jump!;
         var host = c.World.Host;
-        switch (run.Tick(c.Now, host.Jumps, host.JumpSpeed))
+        switch (run.Tick(c.Now, host.Jumps, host.JumpSpeed, host.Position))
         {
             case JumpCommand.Jump:
                 c.Send(new JumpAction());
@@ -161,6 +161,11 @@ public sealed class SmartWalk
                 var move = new MoveAction(run.Landing, 1f) { Priority = ActionPriority.Normal };
                 if (c.Replace(move) != SubmitStatus.Failed)
                     _move = move;
+                break;
+            case JumpCommand.Stop:
+                var stop = new MoveAction(host.Position, 1f) { Priority = ActionPriority.Normal };
+                if (c.Replace(stop) != SubmitStatus.Failed)
+                    _move = stop;
                 break;
             case JumpCommand.Done:
                 _jump = null;

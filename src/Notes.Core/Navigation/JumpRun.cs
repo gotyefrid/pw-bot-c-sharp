@@ -15,6 +15,13 @@ public enum JumpCommand
     /// <summary>Бег напрямик в точку приземления.</summary>
     Run,
 
+    /// <summary>
+    /// Стоять: над местом приземления — команда «бежать» в своё же место. Замер 01.12 (1.3.6): команда «бежать в точку» в воздухе
+    /// меняет направление, но у точки не останавливает — перс пролетает её и после приземления бежит обратно; «стоять» в воздухе
+    /// гасит бег сразу, перс падает отвесно.
+    /// </summary>
+    Stop,
+
     /// <summary>Прыжок кончился (сели или не вышло) — дальше <see cref="PathFollower.JumpDone"/>.</summary>
     Done,
 }
@@ -35,13 +42,18 @@ public sealed class JumpRun(Position landing, bool twice)
     private int _takeoffs;
     private bool _air;
     private bool _second;
+    private bool _stopped;
+
+    /// <summary>Над местом приземления ближе этого (по горизонтали) — «стоять», м: за 0,1 с хода перс пролетает ~0,5 м.</summary>
+    public const float StopWithin = 0.8f;
 
     public Position Landing { get; } = landing;
     public bool Twice { get; } = twice;
 
     /// <param name="jumps">Счётчик прыжков перса (0 — на земле); null — не знаем: прыжок не ведём.</param>
     /// <param name="speed">Скорость вверх, м/с.</param>
-    public JumpCommand Tick(DateTime now, int? jumps, float? speed)
+    /// <param name="here">Где перс (для «стоять» над местом приземления); null — не останавливаем.</param>
+    public JumpCommand Tick(DateTime now, int? jumps, float? speed, Position? here = null)
     {
         if (jumps is not { } count)
             return JumpCommand.Done;
@@ -67,6 +79,12 @@ public sealed class JumpRun(Position landing, bool twice)
         {
             _second = true;
             return JumpCommand.Jump;
+        }
+        // Над местом приземления — стоять (второй прыжок, если нужен, уже дан: его высота нужна до самого места)
+        if (!_stopped && (!Twice || _second) && here is { } p && p.HorizontalDistanceTo(Landing) <= StopWithin)
+        {
+            _stopped = true;
+            return JumpCommand.Stop;
         }
         return JumpCommand.None;
     }
