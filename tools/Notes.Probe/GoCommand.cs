@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -24,7 +24,9 @@ internal static class GoCommand
 {
     public const string Usage =
         "  go X Y H [--mobs [запас м]] [--live]  вести перса нашим умным путём в точку мира (x, y, высота): на земле — бегом по рельефу,\n"
-        + "            в воздухе — полётом; --mobs — обходить агр (по земле и в воздухе); пересчёт пути раз в полсекунды, дальние — по этапам 200 м; --live — 3D-картинка в браузере с путём; Ctrl+C — стоп";
+        + "            в воздухе — полётом; --mobs — обходить агр (по земле и в воздухе); пересчёт пути раз в полсекунды, дальние — по этапам 200 м; --live — 3D-картинка в браузере с путём; Ctrl+C — стоп\n"
+        + "  go X Y H --jump D [--single]  опыт прыжка: бежать к точке напрямик (без нашего пути), за D м до неё (по горизонтали) прыгнуть,\n"
+        + "            в верхней точке — второй прыжок (--single — без второго); раз в 0,1 с — где перс и на какой высоте";
 
     private static readonly TimeSpan Limit = TimeSpan.FromMinutes(30);
 
@@ -33,6 +35,14 @@ internal static class GoCommand
         var words = args.TakeWhile(a => a != "--server").ToList();
         float? mobs = null;
         var live = words.Remove("--live");
+        var single = words.Remove("--single");
+        float? jumpAt = null;
+        var jumpIdx = words.IndexOf("--jump");
+        if (jumpIdx >= 0 && jumpIdx + 1 < words.Count)
+        {
+            jumpAt = Number(words[jumpIdx + 1]);
+            words.RemoveRange(jumpIdx, 2);
+        }
         var mobsAt = words.IndexOf("--mobs");
         if (mobsAt >= 0)
         {
@@ -68,6 +78,8 @@ internal static class GoCommand
         }
 
         var world = tracker.Track(reader.Read());
+        if (jumpAt is { } at)
+            return Leap(reader, calls.Caller, goal, at, single);
         var mode = world.Host.Flying == true ? PathMode.Air : PathMode.Ground;
         var follower = new PathFollower(new PathPlanner(map), goal, mode);
         var gate = new object();
@@ -116,6 +128,45 @@ internal static class GoCommand
         }
 
         Console.WriteLine($"❌ не дошёл за {Limit.TotalMinutes:0} мин");
+        return 3;
+    }
+
+    // Напрямик к точке с прыжком за at м до неё; второй — когда скорость вверх упала до нуля
+    private static int Leap(WorldReader reader, GameCaller caller, Position goal, float at, bool single)
+    {
+        var clock = Stopwatch.StartNew();
+        var sent = caller.MoveTo(goal, MoveWay.Straight);
+        Console.WriteLine($"бегу напрямик к {Fmt(goal)}{(sent.Ok ? "" : $" ❌ {sent.Details}")}");
+        var jumped = 0;
+        var top = float.MinValue;
+        var wasAir = false;
+        while (clock.Elapsed < TimeSpan.FromSeconds(20))
+        {
+            var h = reader.Read().Host;
+            var flat = h.Position.HorizontalDistanceTo(goal);
+            top = Math.Max(top, h.Position.Height);
+            if (jumped == 0 && flat <= at)
+            {
+                Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с  прыжок 1: {caller.Jump().Details}");
+                jumped = 1;
+            }
+            else if (jumped == 1 && !single && h.Jumps == 1 && h.JumpSpeed is <= 0.5f)
+            {
+                Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с  прыжок 2: {caller.Jump().Details}");
+                jumped = 2;
+            }
+            Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с  {Fmt(h.Position)} до цели {flat:0.0} м, прыжков {h.Jumps}, вверх {h.JumpSpeed:0.0}");
+            wasAir |= h.Jumps > 0;
+            if (jumped > 0 && wasAir && h.Jumps == 0 && (flat < 1.5f || clock.Elapsed.TotalSeconds > 1))
+            {
+                Thread.Sleep(600);
+                var end = reader.Read().Host.Position;
+                Console.WriteLine($"приземлился: {Fmt(end)}, до цели {end.HorizontalDistanceTo(goal):0.0} м, выше всего h {top:0.0}");
+                return 0;
+            }
+            Thread.Sleep(100);
+        }
+        Console.WriteLine("❌ за 20 с не прыгнул и не приземлился");
         return 3;
     }
 
