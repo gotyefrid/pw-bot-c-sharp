@@ -35,6 +35,7 @@ internal static class GoCommand
         var words = args.TakeWhile(a => a != "--server").ToList();
         float? mobs = null;
         var live = words.Remove("--live");
+        var noJumps = words.Remove("--no-jumps");
         var single = words.Remove("--single");
         var second = 0.5f;
         var secondIdx = words.IndexOf("--second");
@@ -88,7 +89,8 @@ internal static class GoCommand
         if (jumpAt is { } at)
             return Leap(reader, calls.Caller, goal, at, single, second);
         var mode = world.Host.Flying == true ? PathMode.Air : PathMode.Ground;
-        var follower = new PathFollower(new PathPlanner(map), goal, mode);
+        var canJump = data.Packets.JumpMessage != 0 && data.Host.JumpCount != 0 && data.Host.JumpSpeed != 0;
+        var follower = new PathFollower(new PathPlanner(map) { Ground = new GroundPathOptions { Jumps = canJump && !noJumps } }, goal, mode);
         var gate = new object();
         var motion = new MobMotion();
         WorldState shown = world;
@@ -126,6 +128,28 @@ internal static class GoCommand
                     Console.WriteLine($"❌ не дошёл: {step.Note}");
                     calls.Caller.MoveTo(world.Host.Position, MoveWay.Straight);
                     return 3;
+                case FollowState.Jump when step.Point is { } landing:
+                {
+                    Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с  ⤴ прыжок{(step.Twice ? " двойной" : "")} к {Fmt(landing)} от {Fmt(world.Host.Position)}");
+                    var run = new JumpRun(landing, step.Twice);
+                    while (true)
+                    {
+                        var h = reader.Read().Host;
+                        var cmd = run.Tick(DateTime.UtcNow, h.Jumps, h.JumpSpeed);
+                        if (cmd == JumpCommand.Jump)
+                            Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с    прыжок (вверх {h.JumpSpeed:0.0}) {calls.Caller.Jump().Details}");
+                        else if (cmd == JumpCommand.Run)
+                            calls.Caller.MoveTo(landing, MoveWay.Straight);
+                        else if (cmd == JumpCommand.Done)
+                        {
+                            var ok = follower.JumpDone(DateTime.UtcNow, h.Position);
+                            Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с    {(ok ? "сел" : "❌ не туда")}: {Fmt(h.Position)}");
+                            break;
+                        }
+                        Thread.Sleep(50);
+                    }
+                    break;
+                }
                 case FollowState.Go when step.Point is { } point:
                     var sent = follower.Mode == PathMode.Air ? calls.Caller.FlyTo(point) : calls.Caller.MoveTo(point, MoveWay.Straight);
                     Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с  → {Fmt(point)}{(sent.Ok ? "" : $" ❌ {sent.Details}")}");

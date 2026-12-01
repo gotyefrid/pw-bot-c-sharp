@@ -21,14 +21,19 @@ public sealed record PlannedPath(PathMode Mode, IReadOnlyList<Position> Points, 
 {
     public bool Found => Problem is null;
 
+    /// <summary>Прыжки (по земле): номер точки, откуда прыгать к следующей, → двойной ли.</summary>
+    public IReadOnlyDictionary<int, bool> Jumps { get; init; } = GroundPathResult.NoJumps;
+
     /// <summary>Длина: по земле — по горизонтали, в воздухе — в 3D, м.</summary>
     public float Length => Points.Zip(Points.Skip(1), (a, b) => Mode == PathMode.Ground ? a.HorizontalDistanceTo(b) : a.DistanceTo(b)).Sum();
 
     public override string ToString()
         => Found
             ? string.Format(CultureInfo.CurrentCulture, "{0} {1:0} м, {2:0} с, отрезков {3}", Mode == PathMode.Ground ? "по земле" : "по воздуху",
-                Length, Seconds, Points.Count - 1)
+                Length, Seconds, Points.Count - 1) + JumpsText
             : $"{(Mode == PathMode.Ground ? "по земле" : "по воздуху")} пути нет: {Problem}";
+
+    private string JumpsText => Jumps.Count == 0 ? "" : $", прыжков {Jumps.Count}";
 }
 
 /// <summary>
@@ -63,13 +68,16 @@ public sealed class PathPlanner
 
     /// <summary>Путь отсюда туда. <paramref name="dangers"/> — агр мобов, обходить (по земле и в воздухе); null — на мобов не смотрим.</summary>
     /// <param name="cruise">Высота перелёта (в воздухе), см. <see cref="AirPathOptions.Cruise"/>; null — не держим.</param>
-    public PlannedPath Plan(Position from, Position to, PathMode mode, IReadOnlyList<AirDanger>? dangers = null, float? cruise = null)
+    /// <param name="noJumps">По земле без прыжков (прыжок здесь не вышел).</param>
+    public PlannedPath Plan(Position from, Position to, PathMode mode, IReadOnlyList<AirDanger>? dangers = null, float? cruise = null,
+        bool noJumps = false)
     {
         var space = SpaceAround(from, to);
         if (mode == PathMode.Ground)
         {
-            var path = new GroundPathFinder(space, WithDangers(dangers)).Find(from, to);
-            return new PlannedPath(mode, path.Points, path.Seconds, path.Problem);
+            var groundOptions = WithDangers(dangers);
+            var path = new GroundPathFinder(space, noJumps ? groundOptions with { Jumps = false } : groundOptions).Find(from, to);
+            return new PlannedPath(mode, path.Points, path.Seconds, path.Problem) { Jumps = path.Jumps };
         }
 
         var options = dangers is { Count: > 0 } ? Air with { Dangers = dangers } : Air;
@@ -81,7 +89,9 @@ public sealed class PathPlanner
     /// Остаток старого пути (от <paramref name="here"/> через <paramref name="rest"/>) ещё годится: каждый отрезок проходим (по земле —
     /// не круче предела и без тел, в воздухе — свободен) и не задевает агр <paramref name="dangers"/>. Сколько секунд по нему; null — не годится.
     /// </summary>
-    public float? StillGood(Position here, IReadOnlyList<Position> rest, PathMode mode, IReadOnlyList<AirDanger>? dangers = null)
+    /// <param name="jumps">Прыжки остатка: номер точки в <paramref name="rest"/>, к которой прыгать (с прошлой или с <paramref name="here"/>), → двойной ли.</param>
+    public float? StillGood(Position here, IReadOnlyList<Position> rest, PathMode mode, IReadOnlyList<AirDanger>? dangers = null,
+        IReadOnlyDictionary<int, bool>? jumps = null)
     {
         if (rest.Count == 0)
             return null;
@@ -91,9 +101,13 @@ public sealed class PathPlanner
         if (mode == PathMode.Ground)
         {
             var ground = new GroundPathFinder(space, WithDangers(dangers));
-            foreach (var to in rest)
+            for (var i = 0; i < rest.Count; i++)
             {
-                if (ground.Segment(from.X, from.Y, to.X, to.Y) is not { } cost || ground.DangerLength(from.X, from.Y, to.X, to.Y) > 0)
+                var to = rest[i];
+                var step = jumps is not null && jumps.TryGetValue(i, out var twice)
+                    ? ground.JumpTo(from.X, from.Y, to.X, to.Y, twice, 3f)
+                    : ground.Segment(from.X, from.Y, to.X, to.Y);
+                if (step is not { } cost || ground.DangerLength(from.X, from.Y, to.X, to.Y) > 0)
                     return null;
                 seconds += cost / Ground.RunSpeed;
                 from = to;

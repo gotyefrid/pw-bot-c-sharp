@@ -19,10 +19,16 @@ public enum FollowState
 
     /// <summary>Не дойти: пути нет или застряли — причина в <see cref="FollowStep.Note"/>.</summary>
     Failed,
+
+    /// <summary>
+    /// Прыгнуть к <see cref="FollowStep.Point"/> (двойной — <see cref="FollowStep.Twice"/>): ведёт <see cref="JumpRun"/>, потом —
+    /// <see cref="PathFollower.JumpDone"/>; пока прыгаем, <see cref="PathFollower.Tick"/> не звать.
+    /// </summary>
+    Jump,
 }
 
 /// <summary>Ход ведения: что делать, куда слать, и что сказать в лог (новый путь, застряли; null — нечего).</summary>
-public readonly record struct FollowStep(FollowState State, Position? Point = null, string? Note = null);
+public readonly record struct FollowStep(FollowState State, Position? Point = null, string? Note = null, bool Twice = false);
 
 /// <summary>
 /// Ведение по нашему пути (<see cref="PathPlanner"/>): каждый ход говорит, куда послать команду «напрямик», дошли ли, застряли ли.
@@ -68,6 +74,15 @@ public sealed class PathFollower
     private Position _lastPlace;
     private DateTime _movedAt;
     private int _stucks;
+    // Прыжок к точке с этим номером уже дан (ждём JumpDone); не вышло столько раз — дальше без прыжков
+    private int _jumpGiven = -1;
+    private int _jumpFails;
+
+    /// <summary>Столько раз прыжок не вышел — путь дальше без прыжков.</summary>
+    public const int MaxJumpFails = 2;
+
+    /// <summary>Сели ближе этого к точке прыжка (по горизонтали) — прыжок вышел, м.</summary>
+    public const float JumpLanded = 3f;
 
     /// <param name="tolerance">До цели ближе — дошли, м (по земле — по горизонтали).</param>
     /// <param name="cruise">Высота перелёта в воздухе (<see cref="AirPathOptions.Cruise"/>); null — не держим.</param>
@@ -142,7 +157,7 @@ public sealed class PathFollower
             // Старый путь годится и новый не быстрее заметно — идём старым: у цели соседние клетки сетки меняются от пересчёта
             // к пересчёту, и перс петлял бы между ними (30.11, Probe go в воздухе). Этапы сравниваем вместе с прямой от конца
             // этапа до цели; до конца старого этапа осталось мало — берём новый
-            var keep = _path is not null && !stuck && StillGood(here, dangers) is { } left
+            var keep = _path is not null && !stuck && !(_jumpFails >= MaxJumpFails && _path.Jumps.Count > 0) && StillGood(here, dangers) is { } left
                        && !StageEnding(here)
                        && (!path.Found || Estimate(path, path.Seconds) > Estimate(_path, left) * KeepIfFaster - 0.5f);
             if (path.Found && !keep)
@@ -164,10 +179,36 @@ public sealed class PathFollower
             _next++;
         var target = points[_next];
 
+        // Сюда — прыжком: один раз, дальше ждём JumpDone
+        if (_mode == PathMode.Ground && _path.Jumps.TryGetValue(_next - 1, out var twice) && _jumpGiven != _next)
+        {
+            _jumpGiven = _next;
+            _sent = null;
+            return new FollowStep(FollowState.Jump, target, note, twice);
+        }
+
         if (_sent is { } sent && Distance(sent, target) < 0.3f)
             return new FollowStep(FollowState.Wait, Note: note);
         _sent = target;
         return new FollowStep(FollowState.Go, target, note);
+    }
+
+    /// <summary>Прыжок кончился (сели): рядом с его точкой — дальше по пути; нет — путь заново (после <see cref="MaxJumpFails"/> — без прыжков).</summary>
+    /// <returns>Прыжок вышел.</returns>
+    public bool JumpDone(DateTime now, Position here)
+    {
+        var ok = _path is { Found: true } path && _next < path.Points.Count && here.HorizontalDistanceTo(path.Points[_next]) <= JumpLanded;
+        if (ok && _next < _path!.Points.Count - 1)
+            _next++;
+        if (!ok)
+        {
+            _jumpFails++;
+            _plannedAt = DateTime.MinValue;
+        }
+        _jumpGiven = -1;
+        _sent = null;
+        (_lastPlace, _movedAt) = (here, now);
+        return ok;
     }
 
     /// <summary>Запас к агру при построении пути (сверх годности старого), м.</summary>
@@ -181,7 +222,7 @@ public sealed class PathFollower
     {
         var flat = here.HorizontalDistanceTo(Goal);
         if (flat <= Horizon)
-            return _planner.Plan(here, Goal, _mode, dangers, Cruise);
+            return _planner.Plan(here, Goal, _mode, dangers, Cruise, NoJumps);
 
         var dx = (Goal.X - here.X) / flat;
         var dy = (Goal.Y - here.Y) / flat;
@@ -199,13 +240,15 @@ public sealed class PathFollower
             air = Math.Min(air, Math.Max(_planner.Air.Ceiling ?? air, here.Height));
             var height = _mode == PathMode.Ground ? ground ?? here.Height : air;
             var stage = new Position(sx, height, sy);
-            var path = _planner.Plan(here, stage, _mode, dangers, Cruise);
+            var path = _planner.Plan(here, stage, _mode, dangers, Cruise, NoJumps);
             if (path.Found)
                 return path;
             first ??= path;
         }
         return first!;
     }
+
+    private bool NoJumps => _jumpFails >= MaxJumpFails;
 
     // Секунды пути плюс прямая от его конца до цели
     private float Estimate(PlannedPath path, float seconds)
@@ -232,8 +275,13 @@ public sealed class PathFollower
         if (_path is not { Found: true } path || _next >= path.Points.Count)
             return null;
         var rest = new List<Position>();
+        Dictionary<int, bool>? jumps = null;
         for (var i = _next; i < path.Points.Count; i++)
+        {
+            if (path.Jumps.TryGetValue(i - 1, out var twice))
+                (jumps ??= [])[rest.Count] = twice;
             rest.Add(path.Points[i]);
-        return _planner.StillGood(here, rest, _mode, dangers);
+        }
+        return _planner.StillGood(here, rest, _mode, dangers, jumps);
     }
 }
