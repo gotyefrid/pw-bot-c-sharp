@@ -187,9 +187,17 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     /// через камень) — решает цена: бегом по ровному быстрее.
     /// </summary>
     public JumpLanding? Jump(float ax, float ay, float dx, float dy, bool twice, float reach = float.MaxValue)
+        => Jump(ax, ay, dx, dy, twice, reach, out _);
+
+    /// <summary><see cref="Jump(float, float, float, float, bool, float)"/> с причиной, почему не сесть (для Probe).</summary>
+    public JumpLanding? Jump(float ax, float ay, float dx, float dy, bool twice, float reach, out string? why)
     {
+        why = null;
         if (space.Ground(ax, ay) is not { } start)
+        {
+            why = "земли под стартом нет";
             return null;
+        }
         var length = (float)Math.Sqrt(dx * dx + dy * dy);
         if (length < 0.01f)
             return null;
@@ -202,19 +210,31 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             float x = ax + dx * run, y = ay + dy * run;
             var h = start + JumpArc.Height(t, twice);
             if (space.Ground(x, y) is not { } g)
+            {
+                why = "земли нет";
                 return null;
+            }
             if (h > g)
             {
                 if (Blocked(x, y, h))
+                {
+                    why = $"тело на дуге через {run:0.0} м, на {h - start:+0.0;-0.0} м";
                     return null;
+                }
                 continue;
             }
             // Ноги дошли до земли: на подъёме дуги — врезались в склон; на спуске — сели
             var up = JumpArc.Height(t, twice) > JumpArc.Height(t - JumpDt, twice);
-            if (up || Steepness(x, y) > maxRise || Blocked(x, y, g))
+            // Круче предела сесть можно, если склон дальше по ходу идёт вниз — съедем (как бегом вниз по стене); вверх — стена
+            var steepUp = Steepness(x, y) > maxRise && !(space.Ground(x + dx, y + dy) is { } ahead && ahead < g - 0.3f);
+            if (up || steepUp || Blocked(x, y, g))
+            {
+                why = up ? $"врезался в склон через {run:0.0} м" : steepUp ? $"сел на круче предела через {run:0.0} м" : $"у места приземления тело ({run:0.0} м)";
                 return null;
+            }
             return new JumpLanding(x, y, g, twice, t);
         }
+        why = "дольше 4 с в воздухе";
         return null;
     }
 
@@ -608,6 +628,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                 var here = Center(k);
                 var walled = false;
                 var steep = false;
+                var downhill = false;
                 for (var di = -1; di <= 1; di++)
                     for (var dj = -1; dj <= 1; dj++)
                     {
@@ -633,13 +654,18 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                             continue;
                         }
                         // Крутой подъём или спуск (бежать медленно) — тоже место для прыжка: в прыжке вперёд скорость полная
-                        if (Math.Abs((_finder.GroundAt(there.X, there.Y) ?? 0) - (_finder.GroundAt(here.X, here.Y) ?? 0)) > SlowRise * Step * (di != 0 && dj != 0 ? 1.41f : 1))
+                        var drop = (_finder.GroundAt(there.X, there.Y) ?? 0) - (_finder.GroundAt(here.X, here.Y) ?? 0);
+                        var slow = SlowRise * Step * (di != 0 && dj != 0 ? 1.41f : 1);
+                        if (drop > slow)
                             steep = true;
+                        else if (-drop > slow)
+                            downhill = true; // вниз прыжок почти без риска — без надбавки за склон
+                        
                         Relax(k, n, cost, null);
                     }
                 // Рядом стена вверх или камень — пробуем запрыгнуть на неё или перепрыгнуть его
-                if ((walled || steep) && _finder.Options.Jumps)
-                    foreach (var (b, n, cost, twice) in Leaps(k, target, g.ContainsKey, !walled))
+                if ((walled || steep || downhill) && _finder.Options.Jumps)
+                    foreach (var (b, n, cost, twice) in Leaps(k, target, g.ContainsKey, !walled && !downhill))
                         if (!closed.Contains(n))
                             Relax(b, n, cost, twice);
             }

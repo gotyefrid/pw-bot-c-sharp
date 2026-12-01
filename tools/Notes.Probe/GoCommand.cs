@@ -133,6 +133,21 @@ internal static class GoCommand
             var dangers0 = mobs is { } m0 ? AirDanger.FromMobs(world.Npcs, m0) : null;
             var plan = planner.Plan(world.Host.Position, goal, mode, dangers0, noJumps: noJumps);
             Console.WriteLine($"путь (перса не двигаю): {plan}");
+            // Спуски бегом: почему не прыжок
+            var finder0 = new GroundPathFinder(planner.SpaceAround(world.Host.Position, goal), planner.Ground);
+            for (var i = 0; i + 1 < plan.Points.Count; i++)
+            {
+                var (pa, pb) = (plan.Points[i], plan.Points[i + 1]);
+                if (plan.Jumps.ContainsKey(i) || pa.Height - pb.Height < 4)
+                    continue;
+                foreach (var tw in new[] { false, true })
+                {
+                    var jl = finder0.Jump(pa.X, pa.Y, pb.X - pa.X, pb.Y - pa.Y, tw, pa.HorizontalDistanceTo(pb), out var why);
+                    var run0 = finder0.Segment(pa.X, pa.Y, pb.X, pb.Y);
+                    Console.WriteLine($"  спуск {i}→{i + 1} ({pa.HorizontalDistanceTo(pb):0} м, вниз {pa.Height - pb.Height:0} м, бег {run0 / 5.1f:0.0} с), {(tw ? "двойной" : "прыжок")}: "
+                                      + (jl is { } q ? $"сел через {pa.HorizontalDistanceTo(new Position(q.X, q.Height, q.Y)):0.0} м за {q.Seconds:0.0} с" : why));
+                }
+            }
             // Дуга прыжка к цели с места: где земля, где тело
             var here0 = world.Host.Position;
             var space0 = planner.SpaceAround(here0, goal);
