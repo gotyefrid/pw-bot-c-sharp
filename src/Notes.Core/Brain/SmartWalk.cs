@@ -46,6 +46,8 @@ public sealed class SmartWalk
     private Task<FollowStep>? _tick;
     private string _what = "";
     private MoveAction? _move;
+    // Прыжок по пути: пока идёт, ведение не тикаем
+    private JumpRun? _jump;
 
     /// <summary>Идём ли сейчас нашим путём.</summary>
     public bool Active => _follower is not null;
@@ -82,6 +84,9 @@ public sealed class SmartWalk
             _what = what;
         }
         _follower.SwitchMode(mode);
+
+        if (_jump is not null)
+            return Jumping(c);
 
         // Ход ведения — в фоне: обычно готов за десятки мс (ждём до TickWait и исполняем сразу), первое чтение места — секунды
         // (тогда ход мозга не ждёт: результат возьмём на следующем)
@@ -125,6 +130,10 @@ public sealed class SmartWalk
                 return WalkStep.Arrived;
             case FollowState.Failed:
                 return WalkStep.Failed;
+            case FollowState.Jump when step.Point is { } landing:
+                c.Log.Info($"Наш путь до {_what}: {(step.Twice ? "двойной прыжок" : "прыжок")} — {(landing.Height - c.World.Host.Position.Height > 1.5f ? "на уступ" : "через препятствие")}");
+                _jump = new JumpRun(landing, step.Twice);
+                return Jumping(c);
             case FollowState.Go when step.Point is { } point:
                 var move = new MoveAction(point, follower.Reached, fly: follower.Mode == PathMode.Air) { Priority = priority };
                 if (c.Replace(move) == SubmitStatus.Failed)
@@ -135,6 +144,30 @@ public sealed class SmartWalk
             default:
                 return WalkStep.Walking;
         }
+    }
+
+    // Ход прыжка: прыжок, бег в воздухе к месту приземления, второй прыжок; сели — ведение дальше (не вышло — оно само решит)
+    private WalkStep Jumping(BrainContext c)
+    {
+        var run = _jump!;
+        var host = c.World.Host;
+        switch (run.Tick(c.Now, host.Jumps, host.JumpSpeed))
+        {
+            case JumpCommand.Jump:
+                c.Send(new JumpAction());
+                break;
+            case JumpCommand.Run:
+                var move = new MoveAction(run.Landing, 1f) { Priority = ActionPriority.Normal };
+                if (c.Replace(move) != SubmitStatus.Failed)
+                    _move = move;
+                break;
+            case JumpCommand.Done:
+                _jump = null;
+                if (!_follower!.JumpDone(c.Now, host.Position))
+                    c.Log.Info($"Наш путь до {_what}: прыжок не вышел — путь заново");
+                break;
+        }
+        return WalkStep.Walking;
     }
 
     /// <summary>Бросить путь (цель сменилась, ход забрал другой): свою команду ходьбы забываем.</summary>
@@ -151,5 +184,6 @@ public sealed class SmartWalk
         _follower = null;
         _tick = null;
         _move = null;
+        _jump = null;
     }
 }

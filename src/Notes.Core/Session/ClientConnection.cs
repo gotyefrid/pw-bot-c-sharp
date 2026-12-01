@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
@@ -357,7 +357,10 @@ public sealed class ClientConnection : IDisposable
         }
     }
 
-    private Navigation.PathPlanner? Planner() => _planner ??= AirMap() is { } map ? new Navigation.PathPlanner(map) : null;
+    // Прыжки в пути по земле — если профиль умеет прыгать и видеть прыжок в памяти (иначе только бег)
+    private Navigation.PathPlanner? Planner() => _planner ??= AirMap() is { } map
+        ? new Navigation.PathPlanner(map) { Ground = new Navigation.GroundPathOptions { Jumps = _profile.CanJump } }
+        : null;
 
     private QuestGuide LoadQuestGuide()
     {

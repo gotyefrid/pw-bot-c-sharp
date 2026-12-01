@@ -16,6 +16,9 @@ public sealed class ProfileData
 
     public BaseOffsets Base { get; init; } = new();
     public HostOffsets Host { get; init; } = new();
+
+    /// <summary>Прыгать можно и прыжок виден в памяти: есть сообщение прыжка, счётчик прыжков и скорость вверх.</summary>
+    public bool CanJump => Packets.JumpMessage != 0 && Host.JumpCount != 0 && Host.JumpSpeed != 0;
     public PetManagerOffsets PetManager { get; init; } = new();
     public PetOffsets Pet { get; init; } = new();
     public WorldOffsets World { get; init; } = new();

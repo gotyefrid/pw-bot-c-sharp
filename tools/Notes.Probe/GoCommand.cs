@@ -90,7 +90,7 @@ internal static class GoCommand
         if (jumpAt is { } at)
             return Leap(reader, calls.Caller, goal, at, single, second);
         var mode = world.Host.Flying == true ? PathMode.Air : PathMode.Ground;
-        var canJump = data.Packets.JumpMessage != 0 && data.Host.JumpCount != 0 && data.Host.JumpSpeed != 0;
+        var canJump = data.CanJump;
         var follower = new PathFollower(new PathPlanner(map) { Ground = new GroundPathOptions { Jumps = canJump && !noJumps } }, goal, mode);
         var gate = new object();
         var motion = new MobMotion();
