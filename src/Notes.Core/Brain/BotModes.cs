@@ -151,7 +151,8 @@ public static class BotModes
     }
 
     /// <summary>
-    /// Обход ресурсов: после смерти → выжить → (прервать каст без цели) → уйти вверх от опасного моба → драться на высоте моба (наземный — сесть) → пет → медитация → убрать в банк (после лута) → копать у текущей точки → защита
+    /// Обход ресурсов: после смерти → выжить → (прервать каст без цели) → уйти вверх от опасного моба → драться на высоте моба (наземный — сесть) → пет (центра
+    /// фарма нет: не призвался — зовёт снова на месте, никуда не уходит) → медитация → убрать в банк (после лута) → копать у текущей точки → защита
     /// (бьём только напавших, опасных — никогда) → лут → к следующей точке. «После смерти» — включено «встать и вернуться»: встать в городе и долететь
     /// до точки, у которой погибли (дальше обход как обычно); выключено — стоп; пока встаёт и летит, ход у него.
     /// </summary>
@@ -160,7 +161,7 @@ public static class BotModes
         var combat = new CombatBehavior(defendOnly: true, leaveDangerous: true, area: InFarmArea);
         var route = new RouteBehavior(tools, routeStart);
         return new BotBrain(context,
-            [new DeathReturnBehavior(route.AfterDeath), new SurvivalBehavior(), new UselessCastBehavior(), new EscapeBehavior(route), new FightStanceBehavior(), new PetBehavior(FarmCenter),
+            [new DeathReturnBehavior(route.AfterDeath), new SurvivalBehavior(), new UselessCastBehavior(), new EscapeBehavior(route), new FightStanceBehavior(), new PetBehavior(),
              new MeditationBehavior(), new StashBehavior(), new GatherBehavior(tools, route), combat, new LootBehavior(), route],
             main: combat);
     }
