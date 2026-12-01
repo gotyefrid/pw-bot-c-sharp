@@ -94,6 +94,12 @@ public sealed class ClientConnection : IDisposable
         _monitor = new WorldMonitor(() => tracker.Track(reader.Read()), SnapshotPeriod);
         _monitor.Updated += world =>
         {
+            // Первый снимок — в фоне читаем место вокруг перса для нашего пути (рельеф, камни, деревья — секунды): к «Старту» уже готово
+            if (_lastWorld is null)
+            {
+                var here = world.Host.Position;
+                System.Threading.Tasks.Task.Run(() => Planner()?.Preload(here));
+            }
             _lastWorld = world;
             WorldUpdated?.Invoke(world);
         };
@@ -358,9 +364,14 @@ public sealed class ClientConnection : IDisposable
     }
 
     // Прыжки в пути по земле — если профиль умеет прыгать и видеть прыжок в памяти (иначе только бег)
-    private Navigation.PathPlanner? Planner() => _planner ??= AirMap() is { } map
-        ? new Navigation.PathPlanner(map) { Ground = new Navigation.GroundPathOptions { Jumps = _profile.CanJump } }
-        : null;
+    // Один на подключение: зовут и мозг при старте, и чтение места заранее (фон) — под замком
+    private Navigation.PathPlanner? Planner()
+    {
+        lock (_lock)
+            return _planner ??= AirMap() is { } map
+                ? new Navigation.PathPlanner(map) { Ground = new Navigation.GroundPathOptions { Jumps = _profile.CanJump } }
+                : null;
+    }
 
     private QuestGuide LoadQuestGuide()
     {
