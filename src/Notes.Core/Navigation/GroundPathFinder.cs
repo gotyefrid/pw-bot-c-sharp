@@ -478,6 +478,9 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         /// <summary>Прыгать с разбега: пробуем с клеток до стольких метров перед стеной или камнем (вплотную дуга задевает край).</summary>
         private const float RunUp = 5f;
 
+        /// <summary>Подъём круче этого (тангенс, ~25°) бежать заметно медленнее — пробуем прыжок.</summary>
+        private const float SlowRise = 0.47f;
+
         /// <summary>Сесть ближе этого к центру клетки приземления, м.</summary>
         public static float LeapNear(float step) => Math.Max(1.5f, step * 0.75f);
 
@@ -620,6 +623,9 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                             walled |= (_finder.GroundAt(there.X, there.Y) ?? 0) > (_finder.GroundAt(here.X, here.Y) ?? 0);
                             continue;
                         }
+                        // Крутой подъём (бежать медленно) — тоже место для прыжка
+                        if ((_finder.GroundAt(there.X, there.Y) ?? 0) - (_finder.GroundAt(here.X, here.Y) ?? 0) > SlowRise * Step * (di != 0 && dj != 0 ? 1.41f : 1))
+                            walled = true;
                         Relax(k, n, cost, null);
                     }
                 // Рядом стена вверх или камень — пробуем запрыгнуть на неё или перепрыгнуть его
