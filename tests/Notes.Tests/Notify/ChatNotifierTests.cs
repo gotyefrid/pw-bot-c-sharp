@@ -146,6 +146,7 @@ public class ChatNotifierTests
     [InlineData("Тихоня шепчет: привет", "Тихоня", "привет")]
     [InlineData("Странник: написал в группу: важно", "Странник", "написал в группу: важно")]
     [InlineData("без двоеточия", null, "без двоеточия")]
+    [InlineData("РЕСОкоп8 шепчет:", "РЕСОкоп8", "(смайлик)")]
     public void SenderIsTakenFromText(string plain, string? from, string text)
     {
         Assert.Equal((from, text), ChatNotifier.Split(plain));

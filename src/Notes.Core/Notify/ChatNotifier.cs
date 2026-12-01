@@ -92,18 +92,21 @@ public sealed class ChatNotifier(ChatChannels channels, Func<ChatNotifySettings>
 
     /// <summary>
     /// Кто написал и что: игра пишет «Ник: текст», в личке — «Ник шепчет: текст». Ник — до первого «: »; не нашли —
-    /// отправитель null, текст целиком.
+    /// отправитель null, текст целиком. Прислали только смайлик — после чистки строка кончается на «:», текст — «(смайлик)».
     /// </summary>
     public static (string? From, string Text) Split(string plain)
     {
         var colon = plain.IndexOf(": ", StringComparison.Ordinal);
+        if (colon <= 0 && plain.EndsWith(":", StringComparison.Ordinal))
+            colon = plain.Length - 1;
         if (colon <= 0)
             return (null, plain);
         var from = plain.Substring(0, colon).Trim();
         const string whispers = " шепчет";
         if (from.EndsWith(whispers, StringComparison.Ordinal))
             from = from.Substring(0, from.Length - whispers.Length).Trim();
-        return from.Length == 0 ? (null, plain) : (from, plain.Substring(colon + 2).Trim());
+        var text = colon + 2 <= plain.Length ? plain.Substring(colon + 2).Trim() : "";
+        return from.Length == 0 ? (null, plain) : (from, text.Length == 0 ? "(смайлик)" : text);
     }
 
     // Название канала, если о нём писать; null — не писать
