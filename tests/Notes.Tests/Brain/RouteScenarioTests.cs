@@ -179,6 +179,68 @@ public class RouteScenarioTests
         Assert.Contains(_log, e => e.Message.StartsWith("Подход к Железная руда"));
     }
 
+    // Висим на точке на 30 м, руда внизу в 20 м в сторону, у неё агрессивный волк (не опасный — уровень не задан); пет «только для боя»
+    private void ResourceWithAggressiveWolf(Habitat petLives, bool wolf = true)
+    {
+        OurPath();
+        _settings.Route.Points = [RoutePoint.At("Руда", new Position(0, 30, 0), flying: true)];
+        _settings.Pet.Enabled = true;
+        _settings.Pet.OnlyForFight = true;
+        _world.Flying = true;
+        _world.Position = new Position(0, 30, 0);
+        _world.SetPets(null, new PetInCage(1, 1, 0) { Habitat = petLives });
+        AddResource(0xC0000001, 20, "Железная руда");
+        if (wolf)
+            AddAggressive(0x80000001, "Волк", 24, level: 10);
+    }
+
+    [Fact]
+    public void FlyingPetIsSummonedInAirBeforeGoingToResourceWithAggressiveMobs()
+    {
+        ResourceWithAggressiveWolf(Habitat.Air);
+
+        for (var i = 0; i < 10; i++)
+            Tick();
+        Assert.Equal(["summon 1"], _actions.Calls);
+        Assert.Contains(_log, e => e.Message == "У Железная руда агрессивные мобы: Волк — зову пета заранее, в полёте");
+
+        // Пет появился — к руде; боя нет, а пета не отзываем, пока копаем
+        _world.SetPets(1, new PetInCage(1, 1, 0) { Habitat = Habitat.Air });
+        for (var i = 0; i < 40; i++)
+            Tick();
+        Assert.Contains(_actions.Calls, c => c.StartsWith("fly (") || c.StartsWith("move (") || c.StartsWith("gather"));
+        Assert.DoesNotContain("recall", _actions.Calls);
+    }
+
+    [Fact]
+    public void OnlyGroundPetMakesBotLandOutsideAggroAndSummonThere()
+    {
+        ResourceWithAggressiveWolf(Habitat.Ground);
+
+        Tick();
+        Tick();
+        Assert.Equal(["fly-toggle"], _actions.Calls);
+        Assert.Contains(_log, e => e.Message == "У Железная руда агрессивные мобы: Волк — сажусь здесь, позову наземного пета и пойду с ним");
+
+        _world.Flying = false;
+        _world.Position = new Position(0, 0, 0);
+        for (var i = 0; i < 10; i++)
+            Tick();
+        Assert.Equal(["fly-toggle", "summon 1"], _actions.Calls);
+    }
+
+    [Fact]
+    public void WithoutAggressiveMobsPetIsNotSummonedAhead()
+    {
+        ResourceWithAggressiveWolf(Habitat.Air, wolf: false);
+
+        for (var i = 0; i < 40; i++)
+            Tick();
+
+        Assert.DoesNotContain("summon 1", _actions.Calls);
+        Assert.Contains(_actions.Calls, c => c.StartsWith("fly (") || c.StartsWith("gather"));
+    }
+
     private static RoutePoint WithRadius(RoutePoint point, int radius)
     {
         point.Radius = radius;

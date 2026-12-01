@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Logging;
@@ -50,8 +50,8 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null) :
 
         if (settings.OnlyForFight && c.Runner.Capabilities.Has(Capability.RecallPet))
         {
-            // Бой — кто-то бьёт перса или пета, или бой/лут уже идёт
-            if (TargetSelector.Aggressor(c.World) is not null || c.Fight.Busy)
+            // Бой — кто-то бьёт перса или пета, бой/лут уже идёт или сбор позвал пета заранее (у ресурса агрессивные мобы)
+            if (TargetSelector.Aggressor(c.World) is not null || c.Fight.Busy || c.PetAhead)
                 _calmSince = null;
             else
             {
@@ -75,9 +75,11 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null) :
 
         var where = PetPicker.Where(c.World.Host);
         var inCage = PetPicker.Pick(pet, settings, where, out var problem);
-        // Призван другой (позвали руками), но он здесь живёт — он и есть наш пет; летающий на земле — только если и выбранный не наземный
+        // Призван другой (позвали руками), но он здесь живёт — он и есть наш пет; летающий на земле — только если и выбранный не наземный.
+        // Позван заранее у агрессивных мобов (летающий — в полёте) — не меняем, пока здесь может быть: смена у мобов — без пета
         if (pet.ActiveCage is int active && pet.InCage(active) is { } summoned
-            && (summoned.Lives(where) || inCage is not null && !inCage.Lives(where) && summoned.CanSummon(where)))
+            && (summoned.Lives(where) || inCage is not null && !inCage.Lives(where) && summoned.CanSummon(where)
+                || c.PetAhead && summoned.CanSummon(where)))
             inCage = summoned;
         if (inCage is null)
         {

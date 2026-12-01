@@ -72,6 +72,15 @@ public sealed class BrainContext
     /// <summary>Идёт ли бой или лут и с кем — пишут бой и лут, остальные читают (см. <see cref="FightState"/>).</summary>
     public FightState Fight { get; } = new();
 
+    /// <summary>
+    /// Пет нужен заранее (у ресурса агрессивные мобы): до этого времени пет зовётся и без боя, не отзывается и не меняется на
+    /// «здешнего». Продлевает сбор, пока работает с таким ресурсом.
+    /// </summary>
+    public DateTime PetAheadUntil { get; internal set; } = DateTime.MinValue;
+
+    /// <summary>Пет нужен заранее — см. <see cref="PetAheadUntil"/>.</summary>
+    public bool PetAhead => Now < PetAheadUntil;
+
     /// <summary>Когда последний раз выкопали ресурс (копка подтвердилась). Пишет копание; возврат в центр после копки не ждёт.</summary>
     public DateTime? GatheredAt { get; internal set; }
 

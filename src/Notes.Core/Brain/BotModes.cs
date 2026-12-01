@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Notes.Core.Actions;
 using Notes.Core.Brain.Follow;
@@ -152,7 +152,7 @@ public static class BotModes
 
     /// <summary>
     /// Обход ресурсов: после смерти → выжить → (прервать каст без цели) → уйти вверх от опасного моба → драться на высоте моба (наземный — сесть) → пет (центра
-    /// фарма нет: не призвался — зовёт снова на месте, никуда не уходит) → медитация → убрать в банк (после лута) → копать у текущей точки → защита
+    /// фарма нет: не призвался — зовёт снова на месте, никуда не уходит) → медитация → убрать в банк (после лута) → копать у текущей точки (у ресурса агрессивные мобы — сначала пет: летающий в полёте, наземный — сесть вне агра) → защита
     /// (бьём только напавших, опасных — никогда) → лут → к следующей точке. «После смерти» — включено «встать и вернуться»: встать в городе и долететь
     /// до точки, у которой погибли (дальше обход как обычно); выключено — стоп; пока встаёт и летит, ход у него.
     /// </summary>
@@ -162,7 +162,7 @@ public static class BotModes
         var route = new RouteBehavior(tools, routeStart);
         return new BotBrain(context,
             [new DeathReturnBehavior(route.AfterDeath), new SurvivalBehavior(), new UselessCastBehavior(), new EscapeBehavior(route), new FightStanceBehavior(), new PetBehavior(),
-             new MeditationBehavior(), new StashBehavior(), new GatherBehavior(tools, route), combat, new LootBehavior(), route],
+             new MeditationBehavior(), new StashBehavior(), new GatherBehavior(tools, route, petAhead: true), combat, new LootBehavior(), route],
             main: combat);
     }
 }

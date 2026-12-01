@@ -1,4 +1,5 @@
-using System;
+﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Settings;
 using Notes.Core.World;
@@ -36,6 +37,31 @@ public static class DangerZones
             .Where(m => IsDangerous(m, route) && Inside(m, point, route.DangerMargin))
             .OrderBy(m => m.Position.HorizontalDistanceTo(point))
             .FirstOrDefault();
+
+    /// <summary>Нападает сам: живой агрессивный моб с известным радиусом агра — опасный он или нет.</summary>
+    public static bool Aggressive(NpcInfo mob) => mob is { Kind: NpcKind.Mob, IsDead: false, Aggressive: true, AggroRadius: > 0 };
+
+    /// <summary>
+    /// Агрессивные мобы (любые, не только опасные), в зоне которых (с запасом <paramref name="margin"/>) точка <paramref name="to"/>
+    /// или прямая к ней от <paramref name="from"/>; ближние к точке — первыми.
+    /// </summary>
+    public static List<NpcInfo> AggressiveAround(WorldState world, Position from, Position to, int margin)
+    {
+        var mobs = world.Mobs.Where(Aggressive).ToList();
+        if (mobs.Count == 0)
+            return mobs;
+        var steps = Math.Max(1, (int)Math.Ceiling(from.DistanceTo(to) / PathStep));
+        var found = new HashSet<uint>();
+        for (var i = 0; i <= steps; i++)
+        {
+            var t = (float)i / steps;
+            var point = new Position(from.X + (to.X - from.X) * t, from.Height + (to.Height - from.Height) * t, from.Y + (to.Y - from.Y) * t);
+            foreach (var m in mobs.Where(m => Inside(m, point, margin)))
+                found.Add(m.Wid);
+        }
+
+        return mobs.Where(m => found.Contains(m.Wid)).OrderBy(m => m.Position.DistanceTo(to)).ToList();
+    }
 
     // Шаг проверки пути, м: зона — не меньше запаса 1 м, проскочить её между шагами нельзя
     private const float PathStep = 1f;

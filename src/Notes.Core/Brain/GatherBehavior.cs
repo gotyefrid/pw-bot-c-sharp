@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
@@ -24,8 +24,14 @@ namespace Notes.Core.Brain;
 /// Выкопали ресурс, у точки есть ещё — сначала вертикально вверх на высоту точки (<see cref="IGatherScope.FlightHeight"/>), оттуда
 /// над следующим и вниз; ресурс в <see cref="NoClimbWithin"/> м — копаем сразу, без подъёма.
 /// </para>
+/// <para>
+/// Пет заранее (<paramref name="petAhead"/>, обход): у ресурса или по прямой к нему агрессивные мобы, а пет не призван — сначала
+/// зовём его (<see cref="BrainContext.PetAheadUntil"/>: пет зовётся и без боя и не отзывается, пока работаем с ресурсом): в полёте —
+/// летающего прямо в воздухе; есть только наземный — садимся здесь, если тут не достанут, и идём к ресурсу уже с петом. Сами стоим
+/// в зоне агра, сесть негде или пет не появился за <see cref="PetWait"/> — к ресурсу без пета, как раньше.
+/// </para>
 /// </summary>
-public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope? scope = null) : IBehavior
+public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope? scope = null, bool petAhead = false) : IBehavior
 {
     private readonly IGatherScope _scope = scope ?? FarmAreaScope.Instance;
 
@@ -47,6 +53,15 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     private const float DescentStop = 2f;
 
     private readonly Dictionary<uint, DateTime> _skipped = [];
+
+    // Пет заранее: держим «нужен» столько после последней работы с ресурсом; ждём пета не дольше
+    private static readonly TimeSpan PetHold = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan PetWait = TimeSpan.FromSeconds(20);
+    // Ради какого ресурса зовём пета, с каких пор, и что уже сказали в лог
+    private uint? _petFor;
+    private DateTime _petSince;
+    private bool _petAsked;
+    private bool _petGaveUp;
 
     // Какой шаг копания уже записан в лог — пишем каждый шаг один раз
     private GatherAction? _logged;
@@ -72,6 +87,10 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
 
         var w = c.World;
         var pending = c.Mine.OfType<GatherAction>().FirstOrDefault();
+
+        // Копаем или летим над ресурсом, ради которого звали пета заранее, — пет нужен до конца
+        if (_petFor is { } petFor && (pending?.Item.Id == petFor || _above?.Id == petFor))
+            c.PetAheadUntil = c.Now + PetHold;
 
         // Напали — ход бою; копание фоновое, его прервёт первое же действие боя (решает исполнитель)
         if (TargetSelector.Aggressor(w) is { } aggressor)
@@ -133,6 +152,9 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
 
         if (!resource.Special && w.BagFull)
             c.Say($"gather-into-stack-{resource.Id:X8}", $"Сумка полна, но добыча {resource.Name} ляжет в начатую стопку — копаю", seconds: 600);
+
+        if (PetFirst(c, resource))
+            return true;
 
         if (Over(c, resource) is { } over)
         {
@@ -299,6 +321,84 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         return false;
     }
 
+    // Пет заранее: true — ждём пета (зовёт поведение пета, оно раньше нас) или садимся ради наземного; false — идём к ресурсу
+    private bool PetFirst(BrainContext c, GroundItem resource)
+    {
+        var w = c.World;
+        var settings = c.Settings.Pet;
+        if (!petAhead || !settings.Enabled || w.Pet is not { } pet || w.Host.InWater == true)
+            return false;
+
+        var margin = c.Settings.Route.DangerMargin;
+        var mobs = DangerZones.AggressiveAround(w, w.Host.Position, resource.Position, margin);
+        if (mobs.Count == 0)
+            return false;
+
+        c.PetAheadUntil = c.Now + PetHold;
+        if (_petFor != resource.Id)
+            (_petFor, _petSince, _petAsked, _petGaveUp) = (resource.Id, c.Now, false, false);
+        if (pet.IsSummoned || _petGaveUp)
+            return false;
+
+        if (c.Now - _petSince > PetWait)
+            return GiveUpPet(c, resource, $"пет не появился за {PetWait.TotalSeconds:0} с");
+        // Сами в зоне агра — стоять и звать там нельзя: собьют
+        if (w.Mobs.FirstOrDefault(m => DangerZones.Aggressive(m) && DangerZones.Inside(m, w.Host.Position, margin)) is { } near)
+            return GiveUpPet(c, resource, $"стою в зоне агра {near.Name}");
+
+        var where = PetPicker.Where(w.Host);
+        var here = PetPicker.Pick(pet, settings, where, out _);
+        if (here is { IsAlive: false } && c.World.Skill(c.Skills.RevivePet) is not { IsReady: true })
+            return GiveUpPet(c, resource, "пет мёртв, воскрешение не готово");
+
+        var why = $"у {resource.Name} агрессивные мобы: {Names(mobs)}";
+        if (here is not null)
+        {
+            StopForPet(c);
+            if (!_petAsked)
+                c.Log.Info($"{char.ToUpper(why[0])}{why.Substring(1)} — зову пета заранее{(w.Host.Flying == true ? ", в полёте" : "")}");
+            _petAsked = true;
+            Status = "зову пета заранее — у ресурса агрессивные мобы";
+            return true;
+        }
+
+        // В полёте, а пет только наземный — садимся там, где не достанут (по карте вне зон агра)
+        if (w.Host.Flying != true || PetPicker.Pick(pet, settings, Habitat.Ground, out _) is null)
+            return false;
+        if (w.Mobs.FirstOrDefault(m => DangerZones.Aggressive(m) && m.Position.HorizontalDistanceTo(w.Host.Position) < m.AggroRadius + margin) is { } below)
+            return GiveUpPet(c, resource, $"садиться негде: внизу зона агра {below.Name}");
+
+        StopForPet(c);
+        Status = "сажусь, чтобы позвать наземного пета";
+        if (c.Mine.OfType<FlyAction>().Any())
+            return true;
+        var sent = c.Send(new FlyAction(up: false) { Priority = ActionPriority.Normal });
+        if (sent == SubmitStatus.Sent)
+            c.Log.Info($"{char.ToUpper(why[0])}{why.Substring(1)} — сажусь здесь, позову наземного пета и пойду с ним");
+        if (sent is SubmitStatus.Sent or SubmitStatus.AlreadyPending)
+            return true;
+        return GiveUpPet(c, resource, "сесть не вышло");
+    }
+
+    private bool GiveUpPet(BrainContext c, GroundItem resource, string why)
+    {
+        _petGaveUp = true;
+        c.Log.Info($"Пета заранее не зову ({why}) — к {resource.Name} без него");
+        return false;
+    }
+
+    // Ждём пета на месте: свой подход и полёт над ресурсом — стоп
+    private void StopForPet(BrainContext c)
+    {
+        _walk.Stop(c);
+        foreach (var move in c.Mine.OfType<MoveAction>().ToList())
+            c.Forget(move);
+        (_above, _descending) = (null, false);
+    }
+
+    private static string Names(IReadOnlyCollection<NpcInfo> mobs)
+        => string.Join(", ", mobs.GroupBy(m => m.Name).Select(g => g.Count() > 1 ? $"{g.Key} ×{g.Count()}" : g.Key));
+
     // Обычные ресурсы: нужна кирка в сумке, список лута разрешает, при полной сумке — добыча ляжет в начатые стопки
     private IEnumerable<GroundItem> Regular(BrainContext c, IEnumerable<GroundItem> resources)
     {
@@ -416,6 +516,8 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         _aboveFailures.Clear();
         _descending = false;
         _descentFailed.Clear();
+        _petFor = null;
+        _petGaveUp = false;
         Status = null;
     }
 }
