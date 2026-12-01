@@ -26,7 +26,7 @@ internal static class GoCommand
         "  go X Y H [--mobs [запас м]] [--live]  вести перса нашим умным путём в точку мира (x, y, высота): на земле — бегом по рельефу,\n"
         + "            в воздухе — полётом; --mobs — обходить агр (по земле и в воздухе); пересчёт пути раз в полсекунды, дальние — по этапам 200 м; --live — 3D-картинка в браузере с путём; Ctrl+C — стоп\n"
         + "  go X Y H --jump D [--single]  опыт прыжка: бежать к точке напрямик (без нашего пути), за D м до неё (по горизонтали) прыгнуть,\n"
-        + "            в верхней точке — второй прыжок (--single — без второго); раз в 0,1 с — где перс и на какой высоте";
+        + "            в верхней точке — второй прыжок (--single — без второго; --second V — второй, когда скорость вверх упала до V м/с); раз в 0,1 с — где перс и на какой высоте";
 
     private static readonly TimeSpan Limit = TimeSpan.FromMinutes(30);
 
@@ -36,6 +36,13 @@ internal static class GoCommand
         float? mobs = null;
         var live = words.Remove("--live");
         var single = words.Remove("--single");
+        var second = 0.5f;
+        var secondIdx = words.IndexOf("--second");
+        if (secondIdx >= 0 && secondIdx + 1 < words.Count)
+        {
+            second = Number(words[secondIdx + 1]) ?? second;
+            words.RemoveRange(secondIdx, 2);
+        }
         float? jumpAt = null;
         var jumpIdx = words.IndexOf("--jump");
         if (jumpIdx >= 0 && jumpIdx + 1 < words.Count)
@@ -79,7 +86,7 @@ internal static class GoCommand
 
         var world = tracker.Track(reader.Read());
         if (jumpAt is { } at)
-            return Leap(reader, calls.Caller, goal, at, single);
+            return Leap(reader, calls.Caller, goal, at, single, second);
         var mode = world.Host.Flying == true ? PathMode.Air : PathMode.Ground;
         var follower = new PathFollower(new PathPlanner(map), goal, mode);
         var gate = new object();
@@ -132,12 +139,19 @@ internal static class GoCommand
     }
 
     // Напрямик к точке с прыжком за at м до неё; второй — когда скорость вверх упала до нуля
-    private static int Leap(WorldReader reader, GameCaller caller, Position goal, float at, bool single)
+    private static int Leap(WorldReader reader, GameCaller caller, Position goal, float at, bool single, float second)
     {
         var clock = Stopwatch.StartNew();
-        var sent = caller.MoveTo(goal, MoveWay.Straight);
-        Console.WriteLine($"бегу напрямик к {Fmt(goal)}{(sent.Ok ? "" : $" ❌ {sent.Details}")}");
+        // Уже близко — прыжок с места, бег — сразу после него (вместе с бегом игра прыжок не берёт); далеко — сначала бег
+        var start = reader.Read().Host.Position;
+        var ranFirst = start.HorizontalDistanceTo(goal) > at;
+        if (ranFirst)
+        {
+            var sent = caller.MoveTo(goal, MoveWay.Straight);
+            Console.WriteLine($"бегу напрямик к {Fmt(goal)}{(sent.Ok ? "" : $" ❌ {sent.Details}")}");
+        }
         var jumped = 0;
+        var ranAfter = ranFirst;
         var top = float.MinValue;
         var wasAir = false;
         while (clock.Elapsed < TimeSpan.FromSeconds(20))
@@ -145,12 +159,21 @@ internal static class GoCommand
             var h = reader.Read().Host;
             var flat = h.Position.HorizontalDistanceTo(goal);
             top = Math.Max(top, h.Position.Height);
+            if (!ranAfter && h.Jumps >= 1)
+            {
+                ranAfter = true;
+                Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с  в воздухе — бег к цели: {caller.MoveTo(goal, MoveWay.Straight).Details}");
+            }
+            else if (jumped == 1 && h.Jumps == 0 && !wasAir && clock.Elapsed.TotalSeconds > 0.5)
+            {
+                Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с  прыжок 1 не взят — снова: {caller.Jump().Details}");
+            }
             if (jumped == 0 && flat <= at)
             {
                 Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с  прыжок 1: {caller.Jump().Details}");
                 jumped = 1;
             }
-            else if (jumped == 1 && !single && h.Jumps == 1 && h.JumpSpeed is <= 0.5f)
+            else if (jumped == 1 && !single && h.Jumps == 1 && h.JumpSpeed <= second)
             {
                 Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с  прыжок 2: {caller.Jump().Details}");
                 jumped = 2;
