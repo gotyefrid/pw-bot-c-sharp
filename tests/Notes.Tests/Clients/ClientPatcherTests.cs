@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Notes.Core.Clients;
 using Notes.Core.Logging;
+using Notes.Core.Memory;
 using Notes.Core.Profiles;
 using Xunit;
 
@@ -412,6 +413,95 @@ public class ClientPatcherTests
     public void Comeback136RecipeBuildsReferencePatch()
     {
         Assert.Equal(ClientPatchState.Patched, BuildFromProfile("comeback136", "NOTES_COMEBACK136_DIR"));
+    }
+
+    /// <summary>
+    /// Переходы рецепта — обычные rel32 от места правки, а не от «базы − 0x400000»: каждый хук обязан вести
+    /// внутрь своего блока кода. Там же проверяется возврат из лога и адрес стоп-листа (фильтр считает его
+    /// от edx = база − 0x400000). Так ловится ошибка, которую не видит сверка sha: сборка сходится сама с собой,
+    /// но прыгает в середину .text.
+    /// </summary>
+    [Theory]
+    [InlineData("comeback146", "NOTES_COMEBACK146_DIR")]
+    [InlineData("comeback136", "NOTES_COMEBACK136_DIR")]
+    public void PatchJumpsLeadToRecipeCode(string profileId, string envVariable)
+    {
+        var directory = Environment.GetEnvironmentVariable(envVariable) ?? "";
+        var recipe = new ProfileCatalog().Load(profileId).Data.Patch!;
+        var source = new[] { "ElementClient.exe", "ElementClient.exe.orig" }
+            .Select(name => Path.Combine(directory, name))
+            .Where(File.Exists)
+            .FirstOrDefault(path => Same(Sha(File.ReadAllBytes(path)), recipe.OriginalSha256));
+        Assert.SkipUnless(source is not null, $"Не задана {envVariable} с оригиналом клиента этого билда");
+
+        var patched = ClientPatcher.Build(File.ReadAllBytes(source!), recipe);
+        var sections = PeHeaders.Sections((offset, count) => Slice(patched, (int)offset, count));
+
+        uint Rva(uint fileOffset)
+        {
+            foreach (var section in sections)
+                if (fileOffset >= section.RawOffset && fileOffset < section.RawOffset + section.RawSize)
+                    return section.VirtualAddress + (fileOffset - section.RawOffset);
+            throw new InvalidOperationException($"Смещение 0x{fileOffset:X} вне секций");
+        }
+
+        bool Executable(uint rva)
+        {
+            foreach (var section in sections)
+                if (rva >= section.VirtualAddress && rva < section.VirtualAddress + Math.Max(section.VirtualSize, section.RawSize))
+                    return (section.Characteristics & 0x20000000) != 0; // IMAGE_SCN_MEM_EXECUTE
+            return false;
+        }
+
+        var codeBlobs = recipe.Edits
+            .Where(e => e.New.Length >= 64 && Executable(Rva(e.Offset)) && (e.New[0] is 0x55 or 0x60 or 0xE9 or 0xFF))
+            .Select(e => (FileOffset: e.Offset, Start: Rva(e.Offset), End: Rva(e.Offset) + (uint)e.New.Length, e.New))
+            .ToList();
+        Assert.NotEmpty(codeBlobs);
+
+        var hooks = recipe.Edits
+            .Where(e => e.New.Length >= 5 && e.New[0] == 0xE9 &&
+                        e.Expected.Length >= 3 && e.Expected[0] == 0x55 && e.Expected[1] == 0x8B && e.Expected[2] == 0xEC)
+            .ToList();
+        Assert.NotEmpty(hooks);
+
+        foreach (var hook in hooks)
+        {
+            var target = Rva(hook.Offset) + 5 + (uint)BitConverter.ToInt32(hook.New, 1);
+            Assert.Contains(codeBlobs, blob => target >= blob.Start && target < blob.End);
+        }
+
+        foreach (var blob in codeBlobs)
+        {
+            for (var i = 0; i + 10 <= blob.New.Length; i++)
+            {
+                // Вставка лога восстанавливает пролог функции и сразу прыгает обратно на его 5-й байт.
+                if (blob.New[i] != 0x55 || blob.New[i + 1] != 0x8B || blob.New[i + 2] != 0xEC ||
+                    blob.New[i + 3] != 0x6A || blob.New[i + 4] != 0xFF || blob.New[i + 5] != 0xE9)
+                    continue;
+
+                var target = blob.Start + (uint)i + 10 + (uint)BitConverter.ToInt32(blob.New, i + 6);
+                Assert.Contains(hooks, hook => Rva(hook.Offset) + 5 == target);
+            }
+        }
+
+        var stopList = recipe.Edits.First(e => e.Expected.Length > 100 && e.Expected.All(x => x == 0) &&
+                                               codeBlobs.All(blob => blob.FileOffset != e.Offset));
+        var stopRva = Rva(stopList.Offset);
+        var stopPointerFound = false;
+        foreach (var blob in codeBlobs)
+        {
+            for (var i = 0; i + 6 <= blob.New.Length; i++)
+            {
+                if (blob.New[i] != 0x81 || blob.New[i + 1] != 0xC7) // add edi, imm32
+                    continue;
+
+                // edi = база − 0x400000, поэтому imm32 − 0x400000 — это RVA стоп-листа.
+                Assert.Equal(stopRva, BitConverter.ToUInt32(blob.New, i + 2) - 0x400000);
+                stopPointerFound = true;
+            }
+        }
+        Assert.True(stopPointerFound, "В коде фильтра не найден указатель на стоп-лист");
     }
 
     /// <summary>
