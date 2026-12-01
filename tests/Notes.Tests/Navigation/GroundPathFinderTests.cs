@@ -151,4 +151,52 @@ public class GroundPathFinderTests
         AssertWalkable(finder, path);
         Assert.True(path.Points.Count > 2);
     }
+
+    // Камень поперёк всего пути (не обойти): высота 1,5 м, x от 50 до 52
+    private static bool Stone(float x, float h, float y) => x > 49.4f && x < 52.6f && h < 1.5f;
+
+    [Fact]
+    public void JumpsOverStoneWithSingleJump()
+    {
+        var finder = new GroundPathFinder(new Space((_, _) => 0, Stone), new GroundPathOptions { Jumps = true });
+        var path = finder.Find(P(30, 0), P(80, 0));
+        Assert.True(path.Found, path.Problem);
+        Assert.Single(path.Jumps);
+        Assert.False(path.Jumps.Values.Single(), "через камень 1,5 м хватает одинарного");
+    }
+
+    [Fact]
+    public void JumpsOnHighLedgeWithDoubleJump()
+    {
+        // Уступ 8 м: одинарный (+5 м) не достаёт
+        var finder = new GroundPathFinder(new Space((x, _) => x >= 50 ? 8 : 0), new GroundPathOptions { Jumps = true });
+        var path = finder.Find(P(30, 0), P(70, 0, 8));
+        Assert.True(path.Found, path.Problem);
+        Assert.Single(path.Jumps);
+        Assert.True(path.Jumps.Values.Single(), "на уступ 8 м — двойной");
+    }
+
+    [Fact]
+    public void JumpsOnLowLedgeWithSingleJump()
+    {
+        var finder = new GroundPathFinder(new Space((x, _) => x >= 50 ? 3 : 0), new GroundPathOptions { Jumps = true });
+        var path = finder.Find(P(30, 0), P(70, 0, 3));
+        Assert.True(path.Found, path.Problem);
+        Assert.Single(path.Jumps);
+        Assert.False(path.Jumps.Values.Single(), "на уступ 3 м хватает одинарного");
+    }
+
+    [Fact]
+    public void WithoutJumpsWallIsWall()
+    {
+        var finder = new GroundPathFinder(new Space((x, _) => x >= 50 ? 8 : 0));
+        Assert.False(finder.Find(P(30, 0), P(70, 0, 8)).Found);
+    }
+
+    [Fact]
+    public void LedgeTooHighForAnyJump()
+    {
+        var finder = new GroundPathFinder(new Space((x, _) => x >= 50 ? 12 : 0), new GroundPathOptions { Jumps = true });
+        Assert.False(finder.Find(P(30, 0), P(70, 0, 12)).Found);
+    }
 }

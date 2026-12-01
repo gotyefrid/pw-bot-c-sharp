@@ -43,6 +43,12 @@ public sealed record GroundPathOptions
 
     /// <summary>Прыжок дороже своего времени на столько секунд: не долетел, сполз — путь заново.</summary>
     public float JumpPenalty { get; init; } = 0.3f;
+
+    /// <summary>
+    /// Двойной дороже ещё на столько секунд: хватает одинарного — он (второе нажатие — лишний риск, в воздухе перс хуже управляется);
+    /// двойной — только куда одинарный не достаёт.
+    /// </summary>
+    public float DoubleJumpPenalty { get; init; } = 0.5f;
 }
 
 /// <summary>
@@ -152,7 +158,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             if (run > 0)
                 points.Add(landing);
             points.Add(to);
-            var result = Result(points, (land.Seconds + Options.JumpPenalty) * Options.RunSpeed + run, 0, 0)
+            var result = Result(points, (land.Seconds + Penalty(twice)) * Options.RunSpeed + run, 0, 0)
                 with { Jumps = new Dictionary<int, bool> { [0] = twice } };
             if (best is null || result.Seconds < best.Seconds)
                 best = result;
@@ -216,8 +222,10 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         if (Jump(ax, ay, bx - ax, by - ay, twice, reach) is not { } land)
             return null;
         var miss = (float)Math.Sqrt((land.X - bx) * (land.X - bx) + (land.Y - by) * (land.Y - by));
-        return miss <= near ? (land.Seconds + Options.JumpPenalty) * Options.RunSpeed : null;
+        return miss <= near ? (land.Seconds + Penalty(twice)) * Options.RunSpeed : null;
     }
+
+    private float Penalty(bool twice) => Options.JumpPenalty + (twice ? Options.DoubleJumpPenalty : 0);
 
     private GroundPathResult Search(Position from, Position to, float flat)
     {
