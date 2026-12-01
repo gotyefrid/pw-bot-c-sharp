@@ -632,8 +632,8 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                             walled |= (_finder.GroundAt(there.X, there.Y) ?? 0) > (_finder.GroundAt(here.X, here.Y) ?? 0);
                             continue;
                         }
-                        // Крутой подъём (бежать медленно) — тоже место для прыжка
-                        if ((_finder.GroundAt(there.X, there.Y) ?? 0) - (_finder.GroundAt(here.X, here.Y) ?? 0) > SlowRise * Step * (di != 0 && dj != 0 ? 1.41f : 1))
+                        // Крутой подъём или спуск (бежать медленно) — тоже место для прыжка: в прыжке вперёд скорость полная
+                        if (Math.Abs((_finder.GroundAt(there.X, there.Y) ?? 0) - (_finder.GroundAt(here.X, here.Y) ?? 0)) > SlowRise * Step * (di != 0 && dj != 0 ? 1.41f : 1))
                             steep = true;
                         Relax(k, n, cost, null);
                     }
