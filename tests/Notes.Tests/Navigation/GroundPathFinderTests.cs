@@ -162,7 +162,7 @@ public class GroundPathFinderTests
         var path = finder.Find(P(30, 0), P(80, 0));
         Assert.True(path.Found, path.Problem);
         Assert.Single(path.Jumps);
-        Assert.False(path.Jumps.Values.Single(), "через камень 1,5 м хватает одинарного");
+        Assert.Equal(JumpKind.Single, path.Jumps.Values.Single());
     }
 
     [Fact]
@@ -173,7 +173,7 @@ public class GroundPathFinderTests
         var path = finder.Find(P(30, 0), P(70, 0, 8));
         Assert.True(path.Found, path.Problem);
         Assert.Single(path.Jumps);
-        Assert.True(path.Jumps.Values.Single(), "на уступ 8 м — двойной");
+        Assert.Equal(JumpKind.Double, path.Jumps.Values.Single());
     }
 
     [Fact]
@@ -183,7 +183,7 @@ public class GroundPathFinderTests
         var path = finder.Find(P(30, 0), P(70, 0, 3));
         Assert.True(path.Found, path.Problem);
         Assert.Single(path.Jumps);
-        Assert.False(path.Jumps.Values.Single(), "на уступ 3 м хватает одинарного");
+        Assert.Equal(JumpKind.Single, path.Jumps.Values.Single());
     }
 
     [Fact]

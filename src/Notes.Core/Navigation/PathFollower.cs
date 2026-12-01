@@ -21,14 +21,14 @@ public enum FollowState
     Failed,
 
     /// <summary>
-    /// Прыгнуть к <see cref="FollowStep.Point"/> (двойной — <see cref="FollowStep.Twice"/>): ведёт <see cref="JumpRun"/>, потом —
+    /// Прыгнуть к <see cref="FollowStep.Point"/> (какой — <see cref="FollowStep.Kind"/>): ведёт <see cref="JumpRun"/>, потом —
     /// <see cref="PathFollower.JumpDone"/>; пока прыгаем, <see cref="PathFollower.Tick"/> не звать.
     /// </summary>
     Jump,
 }
 
 /// <summary>Ход ведения: что делать, куда слать, и что сказать в лог (новый путь, застряли; null — нечего).</summary>
-public readonly record struct FollowStep(FollowState State, Position? Point = null, string? Note = null, bool Twice = false);
+public readonly record struct FollowStep(FollowState State, Position? Point = null, string? Note = null, JumpKind Kind = JumpKind.Single);
 
 /// <summary>
 /// Ведение по нашему пути (<see cref="PathPlanner"/>): каждый ход говорит, куда послать команду «напрямик», дошли ли, застряли ли.
@@ -343,7 +343,7 @@ public sealed class PathFollower
         if (_path is not { Found: true } path || _next >= path.Points.Count)
             return null;
         var rest = new List<Position>();
-        Dictionary<int, bool>? jumps = null;
+        Dictionary<int, JumpKind>? jumps = null;
         for (var i = _next; i < path.Points.Count; i++)
         {
             if (path.Jumps.TryGetValue(i - 1, out var twice))

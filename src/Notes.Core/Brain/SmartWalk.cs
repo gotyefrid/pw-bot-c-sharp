@@ -132,8 +132,8 @@ public sealed class SmartWalk
             case FollowState.Failed:
                 return WalkStep.Failed;
             case FollowState.Jump when step.Point is { } landing:
-                c.Log.Info($"Наш путь до {_what}: {(step.Twice ? "двойной прыжок" : "прыжок")} — {(landing.Height - c.World.Host.Position.Height > 1.5f ? "на уступ" : "через препятствие")}");
-                _jump = new JumpRun(landing, step.Twice);
+                c.Log.Info($"Наш путь до {_what}: {KindText(step.Kind)} — {(landing.Height - c.World.Host.Position.Height > 1.5f ? "на уступ" : "через препятствие")}");
+                _jump = new JumpRun(landing, step.Kind);
                 return Jumping(c);
             case FollowState.Go when step.Point is { } point:
                 var move = new MoveAction(point, follower.Reached, fly: follower.Mode == PathMode.Air) { Priority = priority };
@@ -146,6 +146,13 @@ public sealed class SmartWalk
                 return WalkStep.Walking;
         }
     }
+
+    private static string KindText(JumpKind kind) => kind switch
+    {
+        JumpKind.Double => "двойной прыжок",
+        JumpKind.Long => "дальний двойной прыжок",
+        _ => "прыжок",
+    };
 
     // Ход прыжка: прыжок, бег в воздухе к месту приземления, второй прыжок; сели — ведение дальше (не вышло — оно само решит)
     private WalkStep Jumping(BrainContext c)

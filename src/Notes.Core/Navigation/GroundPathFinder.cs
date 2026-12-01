@@ -57,6 +57,18 @@ public sealed record GroundPathOptions
     public float DoubleJumpPenalty { get; init; } = 0.5f;
 }
 
+/// <summary>Какой прыжок: одинарный, двойной высокий (второй на подъёме) или двойной дальний (второй перед землёй).</summary>
+public enum JumpKind
+{
+    Single,
+
+    /// <summary>Второй — на подъёме первого (скорость вверх <see cref="JumpArc.SecondAt"/>): выше всего, на уступ.</summary>
+    Double,
+
+    /// <summary>Второй — уже на спуске, перед землёй (скорость <see cref="JumpArc.LongAt"/>): дольше в воздухе, дальше — вниз по склону.</summary>
+    Long,
+}
+
 /// <summary>
 /// Дуга прыжка по замеру 01.12 (Comeback 1.3.6, Probe go --jump): скорость вверх в начале <see cref="Speed"/>, падает на
 /// <see cref="Gravity"/> в секунду; вперёд — бег (<see cref="Forward"/>). Двойной: второй прыжок, когда скорость вверх упала до
@@ -70,22 +82,36 @@ public static class JumpArc
     public const float Forward = 5.1f;
     public const float SecondAt = 4f;
 
+    /// <summary>Дальний двойной: второй, когда скорость вниз дошла до 8 м/с (через 1,8 с; на ровном земля через 2 с).</summary>
+    public const float LongAt = -8f;
+
+    /// <summary>Скорость вверх, при которой жать второй прыжок; null — одинарный.</summary>
+    public static float? SecondSpeed(JumpKind kind) => kind switch
+    {
+        JumpKind.Double => SecondAt,
+        JumpKind.Long => LongAt,
+        _ => null,
+    };
+
     /// <summary>Через сколько секунд после первого прыжка жать второй.</summary>
     public const float SecondTime = (Speed - SecondAt) / Gravity;
 
     /// <summary>Высота над точкой прыжка через <paramref name="t"/> с.</summary>
-    public static float Height(float t, bool twice)
+    public static float Height(float t, JumpKind kind)
     {
-        if (!twice || t <= SecondTime)
+        if (SecondSpeed(kind) is not { } at)
             return Speed * t - Gravity * t * t / 2;
-        var h0 = Speed * SecondTime - Gravity * SecondTime * SecondTime / 2;
-        var u = t - SecondTime;
+        var second = (Speed - at) / Gravity;
+        if (t <= second)
+            return Speed * t - Gravity * t * t / 2;
+        var h0 = Speed * second - Gravity * second * second / 2;
+        var u = t - second;
         return h0 + Speed * u - Gravity * u * u / 2;
     }
 }
 
 /// <summary>Прыжок в пути: откуда, куда сели, двойной ли, сколько секунд в воздухе.</summary>
-public readonly record struct JumpLanding(float X, float Y, float Height, bool Twice, float Seconds);
+public readonly record struct JumpLanding(float X, float Y, float Height, JumpKind Kind, float Seconds);
 
 /// <summary>Путь по земле: точки поворотов (первая — откуда, последняя — куда) или причина, почему пути нет.</summary>
 public sealed record GroundPathResult(IReadOnlyList<Position> Points, string? Problem, int Explored)
@@ -102,9 +128,9 @@ public sealed record GroundPathResult(IReadOnlyList<Position> Points, string? Pr
     public float Length => Points.Zip(Points.Skip(1), (a, b) => a.HorizontalDistanceTo(b)).Sum();
 
     /// <summary>Прыжки: номер точки, откуда прыгать к следующей, → двойной ли. Пусто — только бег.</summary>
-    public IReadOnlyDictionary<int, bool> Jumps { get; init; } = NoJumps;
+    public IReadOnlyDictionary<int, JumpKind> Jumps { get; init; } = NoJumps;
 
-    public static readonly IReadOnlyDictionary<int, bool> NoJumps = new Dictionary<int, bool>();
+    public static readonly IReadOnlyDictionary<int, JumpKind> NoJumps = new Dictionary<int, JumpKind>();
 }
 
 /// <summary>
@@ -165,14 +191,14 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                 points.Add(landing);
             points.Add(to);
             var result = Result(points, (land.Seconds + Penalty(twice)) * Options.RunSpeed + run, 0, 0)
-                with { Jumps = new Dictionary<int, bool> { [0] = twice } };
+                with { Jumps = new Dictionary<int, JumpKind> { [0] = twice } };
             if (best is null || result.Seconds < best.Seconds)
                 best = result;
         }
         return best;
     }
 
-    private static readonly bool[] Twice = [false, true];
+    private static readonly JumpKind[] Twice = [JumpKind.Single, JumpKind.Double, JumpKind.Long];
 
     /// <summary>Шаг дуги прыжка при проверке, с.</summary>
     private const float JumpDt = 0.05f;
@@ -186,11 +212,11 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     /// свободно, по пути ноги над землёй и голова не в теле. Null — не сесть (врезались, круто, тело). Нужен ли прыжок (на уступ,
     /// через камень) — решает цена: бегом по ровному быстрее.
     /// </summary>
-    public JumpLanding? Jump(float ax, float ay, float dx, float dy, bool twice, float reach = float.MaxValue)
+    public JumpLanding? Jump(float ax, float ay, float dx, float dy, JumpKind twice, float reach = float.MaxValue)
         => Jump(ax, ay, dx, dy, twice, reach, out _);
 
     /// <summary><see cref="Jump(float, float, float, float, bool, float)"/> с причиной, почему не сесть (для Probe).</summary>
-    public JumpLanding? Jump(float ax, float ay, float dx, float dy, bool twice, float reach, out string? why)
+    public JumpLanding? Jump(float ax, float ay, float dx, float dy, JumpKind twice, float reach, out string? why)
     {
         why = null;
         if (space.Ground(ax, ay) is not { } start)
@@ -243,7 +269,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     /// (время в воздухе и штраф); null — не годится.
     /// </summary>
     /// <param name="extra">Надбавка к цене, с (прыжок на склоне — <see cref="GroundPathOptions.SlopeJumpPenalty"/>).</param>
-    public float? JumpTo(float ax, float ay, float bx, float by, bool twice, float near = 2f, float extra = 0)
+    public float? JumpTo(float ax, float ay, float bx, float by, JumpKind twice, float near = 2f, float extra = 0)
     {
         var reach = (float)Math.Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
         if (Jump(ax, ay, bx - ax, by - ay, twice, reach) is not { } land)
@@ -252,7 +278,8 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         return miss <= near ? (land.Seconds + Penalty(twice) + extra) * Options.RunSpeed : null;
     }
 
-    private float Penalty(bool twice) => Options.JumpPenalty + (twice ? Options.DoubleJumpPenalty : 0);
+    // Высокий двойной дороже (хватает одинарного — он); дальний — чуть-чуть (по ровному при равенстве — одинарный), он для пролёта вниз
+    private float Penalty(JumpKind kind) => Options.JumpPenalty + kind switch { JumpKind.Double => Options.DoubleJumpPenalty, JumpKind.Long => 0.1f, _ => 0 };
 
     private GroundPathResult Search(Position from, Position to, float flat)
     {
@@ -273,12 +300,12 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         raw.AddRange(cells.Select(grid.Center));
         raw.Add((to.X, to.Y));
         // Прыжки сетки (клетка → клетка): срезаем углы только между ними, сам прыжок — как есть
-        var leaps = new Dictionary<int, bool>();
+        var leaps = new Dictionary<int, JumpKind>();
         for (var i = 0; i + 1 < cells.Count; i++)
             if (grid.Leap(cells[i], cells[i + 1]) is { } twice)
                 leaps[i + 1] = twice;
         var smooth = new List<(float X, float Y)>();
-        var jumps = new Dictionary<int, bool>();
+        var jumps = new Dictionary<int, JumpKind>();
         var piece = 0;
         foreach (var at in leaps.Keys.OrderBy(k => k).Concat([raw.Count - 1]))
         {
@@ -498,9 +525,9 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         public (float X, float Y) Center(int k) => (_minX + k / _ny * Step, _minY + k % _ny * Step);
 
         // Прыжки, найденные поиском: (откуда, куда) → двойной ли
-        private readonly Dictionary<(int, int), bool> _leaps = [];
+        private readonly Dictionary<(int, int), JumpKind> _leaps = [];
         // Где уже пробовали прыгать: клетка → куда сели (клетка, цена, двойной)
-        private readonly Dictionary<int, List<(int From, int To, float Cost, bool Twice)>> _tried = [];
+        private readonly Dictionary<int, List<(int From, int To, float Cost, JumpKind Twice)>> _tried = [];
 
         /// <summary>Прыгать с разбега: пробуем с клеток до стольких метров перед стеной или камнем (вплотную дуга задевает край).</summary>
         private const float RunUp = 5f;
@@ -512,16 +539,16 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         public static float LeapNear(float step) => Math.Max(1.5f, step * 0.75f);
 
         /// <summary>Шаг пути из клетки a в b — прыжок (двойной ли); null — бег.</summary>
-        public bool? Leap(int a, int b) => _leaps.TryGetValue((a, b), out var twice) ? twice : null;
+        public JumpKind? Leap(int a, int b) => _leaps.TryGetValue((a, b), out var twice) ? twice : null;
 
         // Прыжки у стены или камня (клетка k): по 8 сторонам и к цели, обычный и двойной, с клеток в 0–RunUp м перед k (уже
         // дошли до них — known); сели в свободную клетку — ребро «откуда → куда»
-        private List<(int From, int To, float Cost, bool Twice)> Leaps(int k, (float X, float Y) target, Func<int, bool> known, bool slopeOnly)
+        private List<(int From, int To, float Cost, JumpKind Twice)> Leaps(int k, (float X, float Y) target, Func<int, bool> known, bool slopeOnly)
         {
             var key = slopeOnly ? -1 - k : k;
             if (_tried.TryGetValue(key, out var have))
                 return have;
-            var result = new List<(int, int, float, bool)>();
+            var result = new List<(int, int, float, JumpKind)>();
             var (kx, ky) = Center(k);
             var directions = new List<(float, float)>(Sides) { (target.X - kx, target.Y - ky) };
             foreach (var (ddx, ddy) in directions)
@@ -671,7 +698,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             }
             return (null, explored);
 
-            void Relax(int k, int n, float cost, bool? twice)
+            void Relax(int k, int n, float cost, JumpKind? twice)
             {
                 var there = Center(n);
                 var total = g[k] + cost;

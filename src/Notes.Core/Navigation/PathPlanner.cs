@@ -22,7 +22,7 @@ public sealed record PlannedPath(PathMode Mode, IReadOnlyList<Position> Points, 
     public bool Found => Problem is null;
 
     /// <summary>Прыжки (по земле): номер точки, откуда прыгать к следующей, → двойной ли.</summary>
-    public IReadOnlyDictionary<int, bool> Jumps { get; init; } = GroundPathResult.NoJumps;
+    public IReadOnlyDictionary<int, JumpKind> Jumps { get; init; } = GroundPathResult.NoJumps;
 
     /// <summary>Длина: по земле — по горизонтали, в воздухе — в 3D, м.</summary>
     public float Length => Points.Zip(Points.Skip(1), (a, b) => Mode == PathMode.Ground ? a.HorizontalDistanceTo(b) : a.DistanceTo(b)).Sum();
@@ -94,7 +94,7 @@ public sealed class PathPlanner
     /// </summary>
     /// <param name="jumps">Прыжки остатка: номер точки в <paramref name="rest"/>, к которой прыгать (с прошлой или с <paramref name="here"/>), → двойной ли.</param>
     public float? StillGood(Position here, IReadOnlyList<Position> rest, PathMode mode, IReadOnlyList<AirDanger>? dangers = null,
-        IReadOnlyDictionary<int, bool>? jumps = null)
+        IReadOnlyDictionary<int, JumpKind>? jumps = null)
     {
         if (rest.Count == 0)
             return null;

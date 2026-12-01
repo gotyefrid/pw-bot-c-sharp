@@ -140,11 +140,11 @@ internal static class GoCommand
                 var (pa, pb) = (plan.Points[i], plan.Points[i + 1]);
                 if (plan.Jumps.ContainsKey(i) || pa.Height - pb.Height < 4)
                     continue;
-                foreach (var tw in new[] { false, true })
+                foreach (var tw in new[] { JumpKind.Single, JumpKind.Double, JumpKind.Long })
                 {
                     var jl = finder0.Jump(pa.X, pa.Y, pb.X - pa.X, pb.Y - pa.Y, tw, pa.HorizontalDistanceTo(pb), out var why);
                     var run0 = finder0.Segment(pa.X, pa.Y, pb.X, pb.Y);
-                    Console.WriteLine($"  спуск {i}→{i + 1} ({pa.HorizontalDistanceTo(pb):0} м, вниз {pa.Height - pb.Height:0} м, бег {run0 / 5.1f:0.0} с), {(tw ? "двойной" : "прыжок")}: "
+                    Console.WriteLine($"  спуск {i}→{i + 1} ({pa.HorizontalDistanceTo(pb):0} м, вниз {pa.Height - pb.Height:0} м, бег {run0 / 5.1f:0.0} с), {tw}: "
                                       + (jl is { } q ? $"сел через {pa.HorizontalDistanceTo(new Position(q.X, q.Height, q.Y)):0.0} м за {q.Seconds:0.0} с" : why));
                 }
             }
@@ -157,14 +157,14 @@ internal static class GoCommand
             {
                 var run = JumpArc.Forward * t;
                 float x = here0.X + dx0 / len0 * run, y = here0.Y + dy0 / len0 * run;
-                var h = g0 + JumpArc.Height(t, true);
+                var h = g0 + JumpArc.Height(t, JumpKind.Double);
                 var g = space0.Ground(x, y);
                 var body = space0.Blocked(x, h + 1.1f, y, 0.6f) || space0.Blocked(x, h + 0.5f, y, 0.6f);
                 var bodyGround = g is { } gg && space0.Blocked(x, gg + 1.1f, y, 0.6f);
                 Console.WriteLine($"  t {t:0.0}: {run:0.0} м вперёд, дуга h {h:0.0}, земля {g:0.0}{(body ? "  ТЕЛО на дуге" : "")}{(bodyGround ? "  (у земли тело)" : "")}");
             }
             for (var i = 0; i < plan.Points.Count; i++)
-                Console.WriteLine($"  {i}: {Fmt(plan.Points[i])}{(plan.Jumps.TryGetValue(i, out var t) ? (t ? "  ⤴ двойной к следующей" : "  ⤴ прыжок к следующей") : "")}");
+                Console.WriteLine($"  {i}: {Fmt(plan.Points[i])}{(plan.Jumps.TryGetValue(i, out var t) ? $"  ⤴ {t} к следующей" : "")}");
             return 0;
         }
         var clock = Stopwatch.StartNew();
@@ -191,8 +191,8 @@ internal static class GoCommand
                     return 3;
                 case FollowState.Jump when step.Point is { } landing:
                 {
-                    Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с  ⤴ прыжок{(step.Twice ? " двойной" : "")} к {Fmt(landing)} от {Fmt(world.Host.Position)}");
-                    var run = new JumpRun(landing, step.Twice);
+                    Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с  ⤴ прыжок{(step.Kind == JumpKind.Double ? " двойной" : step.Kind == JumpKind.Long ? " дальний" : "")} к {Fmt(landing)} от {Fmt(world.Host.Position)}");
+                    var run = new JumpRun(landing, step.Kind);
                     while (true)
                     {
                         var h = reader.Read().Host;
@@ -275,7 +275,7 @@ internal static class GoCommand
             var h = reader.Read().Host;
             var now = clock.Elapsed.TotalSeconds;
             if (run is null && h.Position.HorizontalDistanceTo(a) <= at)
-                run = new JumpRun(landing, false);
+                run = new JumpRun(landing, JumpKind.Single);
             if (run is not null)
             {
                 var cmd = run.Tick(DateTime.UtcNow, h.Jumps, h.JumpSpeed, h.Position);

@@ -32,7 +32,7 @@ public enum JumpCommand
 /// сели (счётчик 0) — конец. Не оторвались за <see cref="TakeoffWait"/> — прыжок ещё раз, потом конец.
 /// Сам в игру не шлёт: говорит, что послать (бот, Probe).
 /// </summary>
-public sealed class JumpRun(Position landing, bool twice)
+public sealed class JumpRun(Position landing, JumpKind kind)
 {
     public static readonly TimeSpan TakeoffWait = TimeSpan.FromSeconds(0.6);
     public static readonly TimeSpan MaxAir = TimeSpan.FromSeconds(6);
@@ -48,7 +48,7 @@ public sealed class JumpRun(Position landing, bool twice)
     public const float StopWithin = 0.8f;
 
     public Position Landing { get; } = landing;
-    public bool Twice { get; } = twice;
+    public JumpKind Kind { get; } = kind;
 
     /// <param name="jumps">Счётчик прыжков перса (0 — на земле); null — не знаем: прыжок не ведём.</param>
     /// <param name="speed">Скорость вверх, м/с.</param>
@@ -75,13 +75,13 @@ public sealed class JumpRun(Position landing, bool twice)
         }
         if (count == 0 || now - _jumpedAt >= MaxAir)
             return JumpCommand.Done;
-        if (Twice && !_second && count == 1 && speed <= JumpArc.SecondAt)
+        if (JumpArc.SecondSpeed(Kind) is { } at && !_second && count == 1 && speed <= at)
         {
             _second = true;
             return JumpCommand.Jump;
         }
         // Над местом приземления — стоять (второй прыжок, если нужен, уже дан: его высота нужна до самого места)
-        if (!_stopped && (!Twice || _second) && here is { } p && p.HorizontalDistanceTo(Landing) <= StopWithin)
+        if (!_stopped && (Kind == JumpKind.Single || _second) && here is { } p && p.HorizontalDistanceTo(Landing) <= StopWithin)
         {
             _stopped = true;
             return JumpCommand.Stop;
