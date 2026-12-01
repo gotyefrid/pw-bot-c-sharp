@@ -91,7 +91,7 @@ internal static class GoCommand
             return Leap(reader, calls.Caller, goal, at, single, second);
         var mode = world.Host.Flying == true ? PathMode.Air : PathMode.Ground;
         var canJump = data.CanJump;
-        var follower = new PathFollower(new PathPlanner(map) { Ground = new GroundPathOptions { Jumps = canJump && !noJumps } }, goal, mode);
+        var follower = new PathFollower(new PathPlanner(map) { Ground = new GroundPathOptions { Jumps = canJump && !noJumps } }, goal, mode) { Background = true };
         var gate = new object();
         var motion = new MobMotion();
         WorldState shown = world;

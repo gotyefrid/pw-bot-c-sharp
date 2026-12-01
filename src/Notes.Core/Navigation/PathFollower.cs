@@ -148,23 +148,59 @@ public sealed class PathFollower
             _plannedAt = DateTime.MinValue;
         }
 
-        if (_path is null || now - _plannedAt >= ReplanPeriod)
+        if (stuck)
+            _stuckReplan = true;
+        // Добежали до места прыжка — прыгаем по этому пути, не пересчитывая: новый путь от этого места выбрал бы разбег рядом,
+        // и перс бегал бы между двумя такими местами, не прыгая
+        if (!stuck && _path is { Found: true } current && _mode == PathMode.Ground)
+        {
+            while (_next < current.Points.Count - 1 && Distance(here, current.Points[_next]) <= Reached)
+                _next++;
+            if (current.Jumps.ContainsKey(_next - 1) && Distance(here, current.Points[_next - 1]) <= Reached * 2)
+                return Proceed(here, note);
+        }
+        PlannedPath? fresh = null;
+        if (Background)
+        {
+            // Путь считается в фоне (на горах с прыжками — секунды): пока считается, идём по старому — не стоим на каждой точке
+            if (_planning is { IsCompleted: true } done)
+            {
+                _planning = null;
+                fresh = done.Status == System.Threading.Tasks.TaskStatus.RanToCompletion ? done.Result : null;
+            }
+            if (_planning is null && fresh is null && (_path is null || now - _plannedAt >= ReplanPeriod))
+            {
+                var from = here;
+                var widened = Widen(dangers);
+                _planning = System.Threading.Tasks.Task.Run(() => PlanStage(from, widened));
+                _plannedAt = now;
+            }
+            if (fresh is null && _path is null)
+                return new FollowStep(FollowState.Wait, Note: note);
+        }
+        else if (_path is null || now - _plannedAt >= ReplanPeriod)
+        {
+            fresh = PlanStage(here, Widen(dangers));
+            _plannedAt = now;
+        }
+
+        if (fresh is { } path)
         {
             // Новый путь — с запасом к агру, годность старого — без запаса: моб сдвинулся на пару шагов — путь ещё годится
             // (30.11: без запаса путь ложился вплотную к агру, и каждый шаг моба давал новый — перс топтался 7 с)
-            var path = PlanStage(here, Widen(dangers));
-            _plannedAt = now;
+            var wasStuck = _stuckReplan;
+            _stuckReplan = false;
             // Старый путь годится и новый не быстрее заметно — идём старым: у цели соседние клетки сетки меняются от пересчёта
             // к пересчёту, и перс петлял бы между ними (30.11, Probe go в воздухе). Этапы сравниваем вместе с прямой от конца
             // этапа до цели; до конца старого этапа осталось мало — берём новый
-            var keep = _path is not null && !stuck && !(_jumpFails >= MaxJumpFails && _path.Jumps.Count > 0) && StillGood(here, dangers) is { } left
+            var keep = _path is not null && !wasStuck && !(_jumpFails >= MaxJumpFails && _path.Jumps.Count > 0) && StillGood(here, dangers) is { } left
                        && !StageEnding(here)
                        && (!path.Found || Estimate(path, path.Seconds) > Estimate(_path, left) * KeepIfFaster - 0.5f);
             if (path.Found && !keep)
             {
                 note ??= _path is null ? $"путь: {path}" : $"новый путь: {path}";
                 _path = path;
-                _next = 1;
+                _next = Background ? Nearest(path, here) : 1;
                 Replans++;
             }
             else if (!path.Found && _path is null)
@@ -173,6 +209,12 @@ public sealed class PathFollower
             }
         }
 
+        return Proceed(here, note);
+    }
+
+    // Пройденные точки — дальше, и команда к текущей (прыжок — один раз)
+    private FollowStep Proceed(Position here, string? note)
+    {
         // Пройденные точки — дальше (последнюю — нет: это цель, до неё — Tolerance)
         var points = _path!.Points;
         while (_next < points.Count - 1 && Distance(here, points[_next]) <= Reached)
@@ -209,6 +251,29 @@ public sealed class PathFollower
         _sent = null;
         (_lastPlace, _movedAt) = (here, now);
         return ok;
+    }
+
+    /// <summary>
+    /// Путь считать в фоне: <see cref="Tick"/> не ждёт расчёта и ведёт по старому пути, новый подхватывает, когда готов (бот, Probe).
+    /// false — считать прямо в <see cref="Tick"/> (проверки без игры).
+    /// </summary>
+    public bool Background { get; init; }
+
+    private System.Threading.Tasks.Task<PlannedPath>? _planning;
+    private bool _stuckReplan;
+
+    // Путь посчитан от места, где перс был раньше: к какой точке идти теперь — за ближайшей, если мимо неё уже идём к следующей
+    private int Nearest(PlannedPath path, Position here)
+    {
+        var points = path.Points;
+        var best = 1;
+        for (var i = 1; i < points.Count; i++)
+            if (Distance(here, points[i]) < Distance(here, points[best]))
+                best = i;
+        if (best < points.Count - 1 && !path.Jumps.ContainsKey(best)
+            && Distance(here, points[best + 1]) < Distance(points[best], points[best + 1]))
+            best++;
+        return best;
     }
 
     /// <summary>Запас к агру при построении пути (сверх годности старого), м.</summary>

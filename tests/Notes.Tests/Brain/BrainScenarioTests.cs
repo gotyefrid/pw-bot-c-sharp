@@ -2385,7 +2385,7 @@ public class BrainScenarioTests
         WalkToLedge();
 
         // До уступа — бегом; у него — прыжок (двойной: 8 м одинарным не взять)
-        Assert.Contains(_log, e => e.Message.Contains("двойной прыжок — на уступ"));
+        Assert.True(_log.Any(e => e.Message.Contains("двойной прыжок — на уступ")), string.Join(" | ", _actions.Calls));
         Assert.Contains("jump", _actions.Calls);
     }
 
@@ -2418,7 +2418,7 @@ public class BrainScenarioTests
         Tick();
         Tick(9);
         // Перс сразу оказывается там, куда послан бег (игры нет)
-        for (var i = 0; i < 12 && !_actions.Calls.Contains("jump"); i++)
+        for (var i = 0; i < 30 && !_actions.Calls.Contains("jump"); i++)
         {
             Tick();
             if (_actions.Calls.LastOrDefault(c => c.StartsWith("move (")) is { } move)

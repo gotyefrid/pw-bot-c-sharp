@@ -78,7 +78,7 @@ public sealed class SmartWalk
             || _follower.Cruise != cruise)
         {
             Reset();
-            _follower = new PathFollower(planner, goal, mode, tolerance, cruise);
+            _follower = new PathFollower(planner, goal, mode, tolerance, cruise) { Background = planner.Background };
             _what = what;
         }
         _follower.SwitchMode(mode);

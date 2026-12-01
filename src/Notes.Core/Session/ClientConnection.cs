@@ -369,7 +369,7 @@ public sealed class ClientConnection : IDisposable
     {
         lock (_lock)
             return _planner ??= AirMap() is { } map
-                ? new Navigation.PathPlanner(map) { Ground = new Navigation.GroundPathOptions { Jumps = _profile.CanJump } }
+                ? new Navigation.PathPlanner(map) { Ground = new Navigation.GroundPathOptions { Jumps = _profile.CanJump }, Background = true }
                 : null;
     }
 

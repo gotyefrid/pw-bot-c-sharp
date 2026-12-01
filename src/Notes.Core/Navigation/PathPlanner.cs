@@ -66,6 +66,9 @@ public sealed class PathPlanner
     public GroundPathOptions Ground { get; init; } = new();
     public AirPathOptions Air { get; init; } = new();
 
+    /// <summary>Ведение по путям этого планировщика считает путь в фоне (<see cref="PathFollower.Background"/>): у бота — да, в проверках без игры — нет.</summary>
+    public bool Background { get; init; }
+
     /// <summary>Путь отсюда туда. <paramref name="dangers"/> — агр мобов, обходить (по земле и в воздухе); null — на мобов не смотрим.</summary>
     /// <param name="cruise">Высота перелёта (в воздухе), см. <see cref="AirPathOptions.Cruise"/>; null — не держим.</param>
     /// <param name="noJumps">По земле без прыжков (прыжок здесь не вышел).</param>

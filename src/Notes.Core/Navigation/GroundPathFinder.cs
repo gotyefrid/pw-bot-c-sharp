@@ -45,6 +45,12 @@ public sealed record GroundPathOptions
     public float JumpPenalty { get; init; } = 0.3f;
 
     /// <summary>
+    /// Прыжок там, где можно и взбежать (крутой склон, не стена и не камень), дороже ещё на столько секунд: на длинной горе иначе
+    /// перс скачет как кролик (01.12: 16 прыжков на 240 м). С 0,4 — 7 прыжков, только где выигрыш заметный.
+    /// </summary>
+    public float SlopeJumpPenalty { get; init; } = 0.4f;
+
+    /// <summary>
     /// Двойной дороже ещё на столько секунд: хватает одинарного — он (второе нажатие — лишний риск, в воздухе перс хуже управляется);
     /// двойной — только куда одинарный не достаёт.
     /// </summary>
@@ -216,13 +222,14 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     /// Прыжок из a в сторону b годится: садимся рядом с b (ближе <paramref name="near"/> м, по горизонтали). Цена — в «ровных» метрах
     /// (время в воздухе и штраф); null — не годится.
     /// </summary>
-    public float? JumpTo(float ax, float ay, float bx, float by, bool twice, float near = 2f)
+    /// <param name="extra">Надбавка к цене, с (прыжок на склоне — <see cref="GroundPathOptions.SlopeJumpPenalty"/>).</param>
+    public float? JumpTo(float ax, float ay, float bx, float by, bool twice, float near = 2f, float extra = 0)
     {
         var reach = (float)Math.Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
         if (Jump(ax, ay, bx - ax, by - ay, twice, reach) is not { } land)
             return null;
         var miss = (float)Math.Sqrt((land.X - bx) * (land.X - bx) + (land.Y - by) * (land.Y - by));
-        return miss <= near ? (land.Seconds + Penalty(twice)) * Options.RunSpeed : null;
+        return miss <= near ? (land.Seconds + Penalty(twice) + extra) * Options.RunSpeed : null;
     }
 
     private float Penalty(bool twice) => Options.JumpPenalty + (twice ? Options.DoubleJumpPenalty : 0);
@@ -489,15 +496,16 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
 
         // Прыжки у стены или камня (клетка k): по 8 сторонам и к цели, обычный и двойной, с клеток в 0–RunUp м перед k (уже
         // дошли до них — known); сели в свободную клетку — ребро «откуда → куда»
-        private List<(int From, int To, float Cost, bool Twice)> Leaps(int k, (float X, float Y) target, Func<int, bool> known)
+        private List<(int From, int To, float Cost, bool Twice)> Leaps(int k, (float X, float Y) target, Func<int, bool> known, bool slopeOnly)
         {
-            if (_tried.TryGetValue(k, out var have))
+            var key = slopeOnly ? -1 - k : k;
+            if (_tried.TryGetValue(key, out var have))
                 return have;
             var result = new List<(int, int, float, bool)>();
             var (kx, ky) = Center(k);
             var directions = new List<(float, float)>(Sides) { (target.X - kx, target.Y - ky) };
             foreach (var (ddx, ddy) in directions)
-                for (var back = 0f; back <= RunUp; back += Math.Max(1f, Step))
+                for (var back = 0f; back <= RunUp; back += Math.Max(2f, Step))
                 foreach (var twice in Twice)
                 {
                     var dl = (float)Math.Sqrt(ddx * ddx + ddy * ddy);
@@ -523,11 +531,11 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                         continue;
                     var (cx, cy) = Center(n);
                     // Сели не точно в центр клетки: проверяем прыжок прямо в неё
-                    if (_finder.JumpTo(x, y, cx, cy, twice, LeapNear(Step)) is not { } cost)
+                    if (_finder.JumpTo(x, y, cx, cy, twice, LeapNear(Step), slopeOnly ? _finder.Options.SlopeJumpPenalty : 0) is not { } cost)
                         continue;
                     result.Add((b, n, cost, twice));
                 }
-            _tried[k] = result;
+            _tried[key] = result;
             return result;
         }
 
@@ -599,6 +607,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                 int i = k / _ny, j = k % _ny;
                 var here = Center(k);
                 var walled = false;
+                var steep = false;
                 for (var di = -1; di <= 1; di++)
                     for (var dj = -1; dj <= 1; dj++)
                     {
@@ -625,12 +634,12 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                         }
                         // Крутой подъём (бежать медленно) — тоже место для прыжка
                         if ((_finder.GroundAt(there.X, there.Y) ?? 0) - (_finder.GroundAt(here.X, here.Y) ?? 0) > SlowRise * Step * (di != 0 && dj != 0 ? 1.41f : 1))
-                            walled = true;
+                            steep = true;
                         Relax(k, n, cost, null);
                     }
                 // Рядом стена вверх или камень — пробуем запрыгнуть на неё или перепрыгнуть его
-                if (walled && _finder.Options.Jumps)
-                    foreach (var (b, n, cost, twice) in Leaps(k, target, g.ContainsKey))
+                if ((walled || steep) && _finder.Options.Jumps)
+                    foreach (var (b, n, cost, twice) in Leaps(k, target, g.ContainsKey, !walled))
                         if (!closed.Contains(n))
                             Relax(b, n, cost, twice);
             }
