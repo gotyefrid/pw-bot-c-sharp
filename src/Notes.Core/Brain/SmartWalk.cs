@@ -56,9 +56,10 @@ public sealed class SmartWalk
     /// <summary>Ход к <paramref name="goal"/>.</summary>
     /// <param name="what">Куда идём — для лога («центр фарма»).</param>
     /// <param name="tolerance">Ближе — дошли, м (по земле — по горизонтали).</param>
+    /// <param name="cruise">Высота перелёта в полёте (<see cref="AirPathOptions.Cruise"/>); null — не держим.</param>
     /// <param name="avoidAggro">Обходить агр мобов (по земле и в воздухе); false — на мобов не смотрим (идём к мобу бить).</param>
     public WalkStep Step(BrainContext c, Position goal, string what, float tolerance = 1f, ActionPriority priority = ActionPriority.Normal,
-        bool avoidAggro = false)
+        bool avoidAggro = false, float? cruise = null)
     {
         var w = c.World;
         if (c.Planner is not { } planner || w.Host.InWater == true || w.Host.Flying is null)
@@ -73,10 +74,11 @@ public sealed class SmartWalk
         // не бросаем: ведение само дочитает следующий квадрат, а перс тем временем идёт к последней точке
         if (_follower is null && !planner.ReadyToward(w.Host.Position, goal))
             return WalkStep.Unavailable;
-        if (_follower is null || _follower.Goal.DistanceTo(goal) > GoalMoved || Math.Abs(_follower.Tolerance - tolerance) > 0.01f)
+        if (_follower is null || _follower.Goal.DistanceTo(goal) > GoalMoved || Math.Abs(_follower.Tolerance - tolerance) > 0.01f
+            || _follower.Cruise != cruise)
         {
             Reset();
-            _follower = new PathFollower(planner, goal, mode, tolerance);
+            _follower = new PathFollower(planner, goal, mode, tolerance, cruise);
             _what = what;
         }
         _follower.SwitchMode(mode);

@@ -1,7 +1,8 @@
-using System;
+﻿using System;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Logging;
+using Notes.Core.Navigation;
 using Notes.Core.Profiles;
 using Notes.Core.World;
 
@@ -40,7 +41,8 @@ public enum TripStep
 /// Не сели — жмём «Полёт» снова через <see cref="LandRetry"/>; не сели <see cref="LandFails"/> раз — не добрались: «на месте»
 /// в воздухе над земной точкой не бывает (было: висел на 65 м и часами выбирал моба в цель).
 /// Есть наш путь (<see cref="BrainContext.Planner"/>, не в воде) — в полёте и пешком ведёт он (<see cref="SmartWalk"/>, по этапам
-/// 200 м): по гипотенузе, в обход гор, домов и агра мобов, без подъёма столбом и отрезков; не вышло — как раньше.
+/// 200 м): набирает высоту полёта по пути, держит её, облетая горы, дома и агр мобов, и снижается к точке — без подъёма столбом
+/// и отрезков; не вышло — как раньше. Выше потолка игры (<see cref="AirPathOptions.MapCeiling"/>) не летаем.
 /// Не поведение, а деталь поведения: шаги — из его Tick, итоги — из его OnOutcome; действия уходят от его имени.
 /// </summary>
 public sealed class FlightTrip
@@ -94,7 +96,8 @@ public sealed class FlightTrip
     {
         To = to.Position;
         _end = to.End;
-        _cruise = Math.Max(cruise, _end == TripEnd.Air ? To.Height : 0);
+        // Не выше потолка игры (точка в воздухе выше него — туда как есть)
+        _cruise = Math.Max(Math.Min(cruise, AirPathOptions.MapCeiling), _end == TripEnd.Air ? To.Height : 0);
     }
 
     public Position To { get; }
@@ -159,7 +162,7 @@ public sealed class FlightTrip
         if (!over && !_noSmart && (host.Flying == true || _walk) && c.Planner is not null && host.InWater != true && !c.Swimming
             && !c.Mine.OfType<FlyAction>().Any())
         {
-            switch (_smart.Step(c, To, "места", tolerance: 3f, avoidAggro: true))
+            switch (_smart.Step(c, To, "места", tolerance: 3f, avoidAggro: true, cruise: _cruise > 0 ? _cruise : null))
             {
                 case WalkStep.Walking:
                     return TripStep.Going;
@@ -264,7 +267,7 @@ public sealed class FlightTrip
                 _walk = true;
                 break;
             case MoveAction { Fly: true }:
-                _cruise += FailClimb;
+                _cruise = Math.Max(_cruise, Math.Min(_cruise + FailClimb, AirPathOptions.MapCeiling));
                 c.Log.Info($"Не долетел — поднимаюсь до {_cruise / 10:0.0}");
                 break;
             case MoveAction { Swim: true }:

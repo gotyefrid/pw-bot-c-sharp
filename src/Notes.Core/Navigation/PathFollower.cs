@@ -70,8 +70,10 @@ public sealed class PathFollower
     private int _stucks;
 
     /// <param name="tolerance">До цели ближе — дошли, м (по земле — по горизонтали).</param>
-    public PathFollower(PathPlanner planner, Position goal, PathMode mode, float tolerance = 1f)
+    /// <param name="cruise">Высота перелёта в воздухе (<see cref="AirPathOptions.Cruise"/>); null — не держим.</param>
+    public PathFollower(PathPlanner planner, Position goal, PathMode mode, float tolerance = 1f, float? cruise = null)
     {
+        Cruise = cruise;
         _planner = planner;
         Goal = goal;
         _mode = mode;
@@ -80,6 +82,9 @@ public sealed class PathFollower
 
     public Position Goal { get; }
     public float Tolerance { get; }
+
+    /// <summary>Высота перелёта в воздухе; null — не держим.</summary>
+    public float? Cruise { get; }
     public PathMode Mode => _mode;
 
     /// <summary>Текущий путь (для показа); null — ещё не строили.</summary>
@@ -176,7 +181,7 @@ public sealed class PathFollower
     {
         var flat = here.HorizontalDistanceTo(Goal);
         if (flat <= Horizon)
-            return _planner.Plan(here, Goal, _mode, dangers);
+            return _planner.Plan(here, Goal, _mode, dangers, Cruise);
 
         var dx = (Goal.X - here.X) / flat;
         var dy = (Goal.Y - here.Y) / flat;
@@ -185,12 +190,16 @@ public sealed class PathFollower
         {
             var a = turn * Math.PI / 180;
             float cx = (float)(dx * Math.Cos(a) - dy * Math.Sin(a)), cy = (float)(dx * Math.Sin(a) + dy * Math.Cos(a));
-            // Высота этапа: по земле — земля; в воздухе — своя, но не ниже 10 м над землёй
+            // Высота этапа: по земле — земля; в воздухе — своя (есть высота перелёта — она), но не ниже 10 м над землёй и не выше потолка
             float sx = here.X + cx * Horizon, sy = here.Y + cy * Horizon;
             var ground = _planner.SpaceAround(here, new Position(sx, here.Height, sy)).Ground(sx, sy);
-            var height = ground is not { } g ? here.Height : _mode == PathMode.Ground ? g : Math.Max(here.Height, g + 10);
+            var air = Cruise is { } cruise ? Math.Max(cruise, here.Height) : here.Height;
+            if (ground is { } under)
+                air = Math.Max(air, under + 10);
+            air = Math.Min(air, Math.Max(_planner.Air.Ceiling ?? air, here.Height));
+            var height = _mode == PathMode.Ground ? ground ?? here.Height : air;
             var stage = new Position(sx, height, sy);
-            var path = _planner.Plan(here, stage, _mode, dangers);
+            var path = _planner.Plan(here, stage, _mode, dangers, Cruise);
             if (path.Found)
                 return path;
             first ??= path;

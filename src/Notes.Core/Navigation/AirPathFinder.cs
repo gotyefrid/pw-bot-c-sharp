@@ -126,8 +126,27 @@ public sealed record AirPathOptions
     /// </summary>
     public float EntryCost { get; init; } = 300f;
 
+    /// <summary>
+    /// Потолок полёта во всей игре, как в памяти: 71 по высоте на экране игры (на экране — память / 10; выше 72 игра не пускает,
+    /// берём на 1 ниже). Высота абсолютная, не от земли. Проверить на другом клиенте: взлететь до упора, посмотреть высоту.
+    /// </summary>
+    public const float MapCeiling = 710f;
+
     /// <summary>Выше не летать (потолок карты), м; null — без потолка.</summary>
-    public float? Ceiling { get; init; }
+    public float? Ceiling { get; init; } = MapCeiling;
+
+    /// <summary>
+    /// Высота перелёта, м (абсолютная, как у перса); null — не держим, летим как короче. Путь набирает её по пути, держит, облетая
+    /// препятствия, и снижается к цели; ниже неё метр дороже в <see cref="LowCost"/> раз. Короткий перелёт (по горизонтали меньше
+    /// <see cref="CruiseRatio"/> подъёмов до неё) — без неё: подъём не окупится.
+    /// </summary>
+    public float? Cruise { get; init; }
+
+    /// <summary>Во сколько раз метр ниже высоты перелёта дороже обычного.</summary>
+    public float LowCost { get; init; } = 2f;
+
+    /// <summary>Перелёт по горизонтали короче стольких подъёмов до высоты перелёта — без неё.</summary>
+    public const float CruiseRatio = 2f;
 
     /// <summary>Больше клеток не перебирать — пути нет.</summary>
     public int MaxExplored { get; init; } = 400_000;
@@ -178,10 +197,19 @@ public sealed class AirPathFinder(IAirSpace space, AirPathOptions? options = nul
     public AirPathResult Find(Position from, Position to)
     {
         var o = Options;
-        if (SegmentFree(from, to, true, true) && DangerLength(from, to) <= 0)
+        var flat = (float)Math.Sqrt((to.X - from.X) * (to.X - from.X) + (to.Y - from.Y) * (to.Y - from.Y));
+        // Высота перелёта: не выше потолка; короткий перелёт — без неё
+        if (o.Cruise is { } cruise)
+        {
+            cruise = Math.Min(cruise, o.Ceiling ?? cruise);
+            var climb = cruise - Math.Max(from.Height, to.Height);
+            var keep = climb > 0 && flat >= climb * AirPathOptions.CruiseRatio;
+            if (!keep || cruise != o.Cruise)
+                return new AirPathFinder(space, o with { Cruise = keep ? cruise : null }).Find(from, to);
+        }
+        if (SegmentFree(from, to, true, true) && DangerLength(from, to) <= 0 && LowLength(from, to) <= 0)
             return new AirPathResult([from, to], null, 0);
 
-        var flat = (float)Math.Sqrt((to.X - from.X) * (to.X - from.X) + (to.Y - from.Y) * (to.Y - from.Y));
         var grid = new Grid(this, from, to, flat);
         if (grid.Cells > 40_000_000)
             return new AirPathResult([], $"слишком далеко: {flat:0} м", 0);
@@ -249,6 +277,23 @@ public sealed class AirPathFinder(IAirSpace space, AirPathOptions? options = nul
         return length * inside / steps;
     }
 
+    /// <summary>Сколько метров прямой ниже высоты перелёта (0 — её нет).</summary>
+    public float LowLength(Position a, Position b)
+    {
+        if (Options.Cruise is not { } cruise)
+            return 0;
+        var length = AirPathResult.Distance(a, b);
+        var steps = Math.Max(1, (int)Math.Ceiling(length / SampleStep));
+        var low = 0;
+        for (var i = 0; i < steps; i++)
+            if (a.Height + (b.Height - a.Height) * (i + 0.5f) / steps < cruise - LowSlack)
+                low++;
+        return length * low / steps;
+    }
+
+    // Ниже высоты перелёта на столько — ещё не «ниже» (сетка по высоте — слоями)
+    private const float LowSlack = 2f;
+
     private bool InDanger(float x, float h, float y)
     {
         foreach (var d in Options.Dangers)
@@ -275,7 +320,11 @@ public sealed class AirPathFinder(IAirSpace space, AirPathOptions? options = nul
                 var entries = 0;
                 for (var k = i; k < j; k++)
                     entries += AirDanger.Entered(Options.Dangers, raw[k], raw[k + 1]);
-                if (DangerLength(raw[i], raw[j]) <= along + 0.5f && AirDanger.Entered(Options.Dangers, raw[i], raw[j]) <= entries)
+                var low = 0f;
+                for (var k = i; k < j; k++)
+                    low += LowLength(raw[k], raw[k + 1]);
+                if (DangerLength(raw[i], raw[j]) <= along + 0.5f && AirDanger.Entered(Options.Dangers, raw[i], raw[j]) <= entries
+                    && LowLength(raw[i], raw[j]) <= low + 0.5f)
                 {
                     next = j;
                     break;
@@ -329,6 +378,8 @@ public sealed class AirPathFinder(IAirSpace space, AirPathOptions? options = nul
                 }
 
             _base = (float)Math.Floor(low);
+            if (o.Cruise is { } cruise)
+                high = Math.Max(high, cruise);
             var top = high + Step * 3;
             if (o.Ceiling is { } ceiling)
                 top = Math.Min(top, Math.Max(ceiling, Math.Max(from.Height, to.Height)));
@@ -451,6 +502,8 @@ public sealed class AirPathFinder(IAirSpace space, AirPathOptions? options = nul
                                 cost += (o.DangerCost - 1) * length;
                             if (o.Dangers.Count > 0)
                                 cost += o.EntryCost * AirDanger.Entered(o.Dangers, here, there, length);
+                            if (o.Cruise is { } cruise && (here.Height + there.Height) / 2 < cruise - LowSlack)
+                                cost += (o.LowCost - 1) * length;
                             var total = gk + cost;
                             if (g.TryGetValue(n, out var old) && old <= total)
                                 continue;

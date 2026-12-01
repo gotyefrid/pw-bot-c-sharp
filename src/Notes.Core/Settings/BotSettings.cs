@@ -182,7 +182,7 @@ public sealed class BotSettings
         Target.MobTimeoutSeconds = Clamp(Target.MobTimeoutSeconds, 10, 3600);
         Target.FarmRadius = Clamp(Target.FarmRadius, 0, 500);
         Target.WalkUpTo = Clamp(Target.WalkUpTo, 0, 3000);
-        Target.TravelHeight = Clamp(Target.TravelHeight, 0, 800);
+        Target.TravelHeight = Clamp(Target.TravelHeight, 0, MaxFlightHeight);
         Target.FarmPoints = FarmPoint.Clean(Target.FarmPoints);
         Target.FarmCenter = Target.FarmCenter?.Trim() ?? "";
         Combat.ComeCloserDistance = Clamp(Combat.ComeCloserDistance, 1, 30);
@@ -203,7 +203,7 @@ public sealed class BotSettings
         Meditation.StandMpPercent = Clamp(Meditation.StandMpPercent, 1, 100);
         Meditation.Point = Meditation.Point?.Trim() ?? "";
         Meditation.Points = FarmPoint.Clean(Meditation.Points);
-        Meditation.FlightHeight = Clamp(Meditation.FlightHeight, 0, 800);
+        Meditation.FlightHeight = Clamp(Meditation.FlightHeight, 0, MaxFlightHeight);
         // Клеток у серверов разное число (1.3.6 — 10, Comeback 1.4.6 — 20); точный предел проверяет вызов по профилю
         Pet.Cage = Clamp(Pet.Cage, 1, 32);
         Pet.HealPercent = Clamp(Pet.HealPercent, 0, 100);
@@ -225,15 +225,15 @@ public sealed class BotSettings
         // «До» не меньше «от» — не правим молча (окно поменяло бы второе поле само), слив пишет об этом в лог
         ExpDrain.TargetPercent = Clamp(ExpDrain.TargetPercent, 0, 99);
         ExpDrain.Mobs = Clamp(ExpDrain.Mobs, 1, 10);
-        ExpDrain.FirstFlightHeight = Clamp(ExpDrain.FirstFlightHeight, 0, 800);
-        ExpDrain.FlightHeight = Clamp(ExpDrain.FlightHeight, 0, 800);
-        ExpDrain.FarmFlightHeight = Clamp(ExpDrain.FarmFlightHeight, 0, 800);
+        ExpDrain.FirstFlightHeight = Clamp(ExpDrain.FirstFlightHeight, 0, MaxFlightHeight);
+        ExpDrain.FlightHeight = Clamp(ExpDrain.FlightHeight, 0, MaxFlightHeight);
+        ExpDrain.FarmFlightHeight = Clamp(ExpDrain.FarmFlightHeight, 0, MaxFlightHeight);
         ExpDrain.DeathPoint = ExpDrain.DeathPoint?.Trim() ?? "";
         ExpDrain.DeathPoints = FarmPoint.Clean(ExpDrain.DeathPoints);
         ExpDrain.DeathMobNames = MobNameFilter.Clean(ExpDrain.DeathMobNames);
         MoveOldDeathPoint();
         Repair.BelowPercent = Clamp(Repair.BelowPercent, 1, 99);
-        Repair.FlightHeight = Clamp(Repair.FlightHeight, 0, 800);
+        Repair.FlightHeight = Clamp(Repair.FlightHeight, 0, MaxFlightHeight);
         if (Repair.Npc is { } npc)
             npc.Name = npc.Name?.Trim() ?? "";
         if (Repair.Npc is { Name.Length: 0 })
@@ -251,6 +251,9 @@ public sealed class BotSettings
         if (Target.SelectedFarmPoint != old)
             Target.FarmPoints.Remove(old);
     }
+
+    /// <summary>Высота полёта в настройках — как на экране игры: выше потолка игры (71) не бывает.</summary>
+    public const int MaxFlightHeight = (int)(Navigation.AirPathOptions.MapCeiling / 10);
 
     private static int Clamp(int value, int min, int max) => Math.Min(max, Math.Max(min, value));
     private static float Clamp(float value, float min, float max) => Math.Min(max, Math.Max(min, value));

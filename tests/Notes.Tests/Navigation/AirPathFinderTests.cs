@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using Notes.Core.Navigation;
 using Notes.Core.World;
@@ -118,4 +118,37 @@ public class AirPathFinderTests
         var path = finder.Find(P(0, 0, 15), P(200, 0, 15));
         Assert.False(path.Found);
     }
+
+    [Fact]
+    public void HoldsCruiseHeightAndDescendsToGoal()
+    {
+        // С земли на землю за 400 м, высота перелёта 40: посередине пути — на ней, а не у самой земли
+        var finder = new AirPathFinder(new Space((_, _) => 0), new AirPathOptions { Cruise = 40 });
+        var path = finder.Find(P(0, 0, 0), P(400, 0, 0));
+        AssertFlyable(finder, path);
+        Assert.True(path.Points.Max(p => p.Height) >= 37, $"не поднялся: выше всего {path.Points.Max(p => p.Height):0} м");
+        Assert.True(path.Climb < 60, $"лишний набор: {path.Climb:0} м");
+    }
+
+    [Fact]
+    public void ShortTripIgnoresCruiseHeight()
+    {
+        // 50 м по горизонтали, а подниматься на 40 — не окупается: прямо
+        var finder = new AirPathFinder(new Space((_, _) => 0), new AirPathOptions { Cruise = 40 });
+        var path = finder.Find(P(0, 0, 10), P(50, 0, 10));
+        Assert.Equal(2, path.Points.Count);
+    }
+
+    [Fact]
+    public void CruiseAboveCeilingFliesAtCeiling()
+    {
+        var finder = new AirPathFinder(new Space((_, _) => 0), new AirPathOptions { Cruise = 900, Ceiling = 60 });
+        var path = finder.Find(P(0, 0, 10), P(400, 0, 10));
+        AssertFlyable(finder, path);
+        Assert.All(path.Points, p => Assert.True(p.Height <= 60.01f, $"выше потолка: {p.Height:0} м"));
+        Assert.True(path.Points.Max(p => p.Height) >= 55, "не поднялся до потолка");
+    }
+
+    [Fact]
+    public void DefaultCeilingIsGameCeiling() => Assert.Equal(AirPathOptions.MapCeiling, new AirPathOptions().Ceiling);
 }

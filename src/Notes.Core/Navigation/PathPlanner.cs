@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -62,7 +62,8 @@ public sealed class PathPlanner
     public AirPathOptions Air { get; init; } = new();
 
     /// <summary>Путь отсюда туда. <paramref name="dangers"/> — агр мобов, обходить (по земле и в воздухе); null — на мобов не смотрим.</summary>
-    public PlannedPath Plan(Position from, Position to, PathMode mode, IReadOnlyList<AirDanger>? dangers = null)
+    /// <param name="cruise">Высота перелёта (в воздухе), см. <see cref="AirPathOptions.Cruise"/>; null — не держим.</param>
+    public PlannedPath Plan(Position from, Position to, PathMode mode, IReadOnlyList<AirDanger>? dangers = null, float? cruise = null)
     {
         var space = SpaceAround(from, to);
         if (mode == PathMode.Ground)
@@ -71,7 +72,8 @@ public sealed class PathPlanner
             return new PlannedPath(mode, path.Points, path.Seconds, path.Problem);
         }
 
-        var air = new AirPathFinder(space, dangers is { Count: > 0 } ? Air with { Dangers = dangers } : Air).Find(from, to);
+        var options = dangers is { Count: > 0 } ? Air with { Dangers = dangers } : Air;
+        var air = new AirPathFinder(space, cruise is null ? options : options with { Cruise = cruise }).Find(from, to);
         return new PlannedPath(mode, air.Points, air.Found ? air.Length / FlySpeed : 0, air.Problem);
     }
 
