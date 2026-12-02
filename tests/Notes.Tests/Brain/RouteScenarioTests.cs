@@ -242,6 +242,62 @@ public class RouteScenarioTests
     }
 
     [Fact]
+    public void GroundPetUnderAggroZoneFliesToNearestFreeSpotThenLands()
+    {
+        // Под персом (10, 0) — зона второго волка (8, 0): сесть нельзя. Ближайшее место вне зон (агр 8 м + запас 2) — в 10 м сбоку, не по пути
+        ResourceWithAggressiveWolf(Habitat.Ground);
+        _world.Npcs.Add(new NpcInfo(0x80000002, 0x80000002, NpcKind.Mob, NpcState.Standing, 0, new Position(8, 0, 0), "Волк", 0)
+            { Level = 10, Aggressive = true, AggroRadius = 8 });
+        _world.Position = new Position(10, 30, 0);
+
+        Tick();
+        Tick();
+        Assert.Contains(_log, e => e.Message.Contains("внизу зона агра Волк; лечу к свободному месту в 10 м"));
+        var spot = _actions.FlyPoints.Last();
+        Assert.Equal(10, new Position(10, 30, 0).HorizontalDistanceTo(spot), 1);
+        Assert.Equal(30, spot.Height, 1);
+
+        _world.Position = spot;
+        for (var i = 0; i < 4; i++)
+            Tick();
+        Assert.Equal("fly-toggle", _actions.Calls.Last());
+
+        _world.Flying = false;
+        _world.Position = spot with { Height = 0 };
+        for (var i = 0; i < 10; i++)
+            Tick();
+        Assert.Contains("summon 1", _actions.Calls);
+    }
+
+    [Fact]
+    public void ResourceWithMoreThanTwoAggressiveMobsAroundIsSkipped()
+    {
+        ResourceWithAggressiveWolf(Habitat.Air, wolf: false);
+        AddAggressive(0x80000001, "Скорпион", 25, level: 10);
+        AddAggressive(0x80000002, "Меченосец", 30, level: 10);
+        AddAggressive(0x80000003, "Скорпион", 12, level: 10);
+
+        for (var i = 0; i < 10; i++)
+            Tick();
+
+        Assert.Contains(_log, e => e.Message.StartsWith("Не копаю Железная руда: рядом 3 агрессивных моба"));
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather"));
+    }
+
+    [Fact]
+    public void ResourceWithTwoAggressiveMobsAroundIsNotSkipped()
+    {
+        ResourceWithAggressiveWolf(Habitat.Air, wolf: false);
+        AddAggressive(0x80000001, "Скорпион", 25, level: 10);
+        AddAggressive(0x80000002, "Меченосец", 30, level: 10);
+
+        for (var i = 0; i < 10; i++)
+            Tick();
+
+        Assert.DoesNotContain(_log, e => e.Message.StartsWith("Не копаю Железная руда"));
+    }
+
+    [Fact]
     public void MobOnStraightLineButNotOnOurPathDoesNotNeedPet()
     {
         // Волк висит ровно на прямой к руде, но наш путь его облетает, а руда вне его зоны — пета не зовём
