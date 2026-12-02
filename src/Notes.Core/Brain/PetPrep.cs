@@ -9,7 +9,7 @@ namespace Notes.Core.Brain;
 /// <summary>
 /// Пет перед вылетом из города на место фарма: мёртв — воскресить, призвать, вылечить до полного HP и отозвать. На месте (там бывают
 /// мобы, что нападают сами) остаётся только призвать — без долгого воскрешения и лечения под ударами. Готовим того пета, что нужен
-/// на месте (<see cref="PetPicker"/> для среды точки: в воздухе — летающий). Пет выключен или петов нет — готово сразу. Не вышло за
+/// на месте (<see cref="PetPicker"/> для среды точки: в воздухе — летающий, а нет его — наземный: ради него сядем). Пет выключен или петов нет — готово сразу. Не вышло за
 /// <see cref="MaxTime"/> (нет скилла, сервер не даёт) — в лог почему, и готово: летим как есть. Отзыва у сервера нет — летим с
 /// призванным, но вылеченным петом.
 /// Не поведение, а деталь поведения: шаги — из его Tick; действия уходят от его имени.
@@ -46,7 +46,9 @@ public sealed class PetPrep(Habitat where, DateTime started)
         if (c.Now - started >= MaxTime)
             return Done(c, $"за {MaxTime.TotalSeconds:0} с пета подготовить не вышло — лечу как есть", LogLevel.Warning);
 
-        var inCage = PetPicker.Pick(pet, settings, where, out var problem);
+        // Для места нужного нет (точка в воздухе, а пет только наземный) — готовим наземного: на месте бот сядет ради него
+        var inCage = PetPicker.Pick(pet, settings, where, out var problem)
+                     ?? (where == Habitat.Ground ? null : PetPicker.Pick(pet, settings, Habitat.Ground, out _));
         if (inCage is null)
             return Done(c, $"{problem} — пета не готовлю");
         var here = PetPicker.Where(c.World.Host);

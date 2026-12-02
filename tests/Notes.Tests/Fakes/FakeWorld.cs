@@ -161,9 +161,12 @@ internal sealed class FakeWorld
     public void SetPets(int? active, params PetInCage[] cages)
         => Pet = new PetState(active, active is null ? 0 : PetWid, cages);
 
+    /// <summary>Где живёт пет из <see cref="SetPet"/>; null — не знаем (как без найденных полей).</summary>
+    public Habitat? PetHabitat { get; set; }
+
     public void SetPet(int cage, float hpRatio = 1, int hunger = 0, bool summoned = true)
     {
-        Pet = new PetState(summoned ? cage : null, summoned ? PetWid : 0, [new PetInCage(cage, hpRatio, hunger)]);
+        Pet = new PetState(summoned ? cage : null, summoned ? PetWid : 0, [new PetInCage(cage, hpRatio, hunger) { Habitat = PetHabitat }]);
         Npcs.RemoveAll(n => n.Kind == NpcKind.Pet);
         if (summoned)
             Npcs.Add(new NpcInfo(1, PetWid, NpcKind.Pet, NpcState.Standing, 0, new Position(2, 0, 0), "Пет", 0));

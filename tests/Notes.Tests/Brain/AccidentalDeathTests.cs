@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
@@ -109,6 +109,7 @@ public class AccidentalDeathTests
                     break;
                 case "revive-town":
                     _world.Hp = _world.MaxHp;
+                    _world.Flying = false;
                     _world.Position = Town;
                     break;
             }
@@ -209,6 +210,19 @@ public class AccidentalDeathTests
         Assert.Equal(1f, PetHp);
         Assert.Equal("summon 1", _actions.Calls.Last());
         Assert.True(Logged("Пет вылечен — отзываю"));
+    }
+
+    [Fact]
+    public void OnlyGroundPetForAirSpotIsStillRevivedAndHealedInTown()
+    {
+        // Место в воздухе, а пет только наземный — всё равно готовим его в городе: на месте бот сядет ради него
+        _settings.Target.FarmPoints = [FarmPoint.At("Поляна", new Position(0, 0, 0), flying: true)];
+        _world.PetHabitat = Habitat.Ground;
+        DieWithPet(0, summoned: false);
+
+        var heal = $"apply {Skills.HealPet} {FakeWorld.PetWid:X}";
+        Assert.Equal([$"cast {Skills.RevivePet} 0", "summon 1", heal, heal, heal, "recall"], InTown());
+        Assert.False(Logged("пета не готовлю"));
     }
 
     [Fact]
