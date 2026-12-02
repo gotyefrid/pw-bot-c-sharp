@@ -432,7 +432,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     private bool TakeOff(BrainContext c, GroundItem resource)
     {
         var w = c.World;
-        if (!_scope.AirPoint(c) || w.Host.Flying != false || w.Host.InWater == true || c.Planner is not { } planner
+        if (!_scope.AirPoint(c) || w.Host.Flying != false || w.Host.InWater == true
             || w.HasFlyer == false || !c.Runner.Capabilities.Has(Capability.FlyTo))
             return false;
         if (c.Mine.OfType<FlyAction>().Any())
@@ -450,8 +450,22 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             c.Log.Info($"К {resource.Name} — пешком: с наземным петом");
             return false;
         }
-        // Место ещё не прочитано — пока идём пешком, решим, когда прочитается
-        if (!planner.Ready(host, resource.Position))
+        // Всё лётом — взлетаем, если до ресурса не пара шагов
+        if (_scope.AlwaysFly(c))
+        {
+            _takeOffFor = resource.Id;
+            if (host.HorizontalDistanceTo(resource.Position) <= ApproachWalk.PickupReach + 1)
+                return false;
+            _walk.Stop(c);
+            var up = c.Send(new FlyAction(up: true) { Priority = ActionPriority.Normal });
+            if (up == SubmitStatus.Sent)
+                c.Log.Info($"К {resource.Name} — лётом (всё лётом)");
+            Status = $"взлетаю — к {resource.Name}";
+            return up is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
+        }
+
+        // Без нашего пути сравнить не с чем — пешком; место ещё не прочитано — пока идём пешком, решим, когда прочитается
+        if (c.Planner is not { } planner || !planner.Ready(host, resource.Position))
             return false;
 
         var dangers = AirDanger.FromMobs(w.Npcs, c.Settings.Walk.AggroMargin);

@@ -450,6 +450,13 @@ public sealed class RouteSettings : SettingsPart
     /// </summary>
     public bool AvoidFights { get => _avoidFights; set => Set(ref _avoidFights, value); }
 
+    private bool _chooseTravel = true;
+    /// <summary>
+    /// Сам выбирать, пешком или лётом: сел (бой, пет) у точки «в воздухе» — к ресурсу лётом, только если так быстрее. Выключено —
+    /// все переходы лётом (и к точкам «на земле»), на землю — только для боя и с наземным петом, позванным заранее.
+    /// </summary>
+    public bool ChooseTravel { get => _chooseTravel; set => Set(ref _chooseTravel, value); }
+
     private int _dangerMargin = 1;
     /// <summary>Запас к радиусу агра опасного моба, м (не меньше 1).</summary>
     public int DangerMargin { get => _dangerMargin; set => Set(ref _dangerMargin, value); }

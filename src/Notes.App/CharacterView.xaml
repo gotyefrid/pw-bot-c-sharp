@@ -425,6 +425,12 @@
                         ToolTip="Ничего не выбрано — «Старт» начнёт с ближайшей точки (то же — Esc в таблице)" />
               </StackPanel>
             </DockPanel>
+            <CheckBox Style="{StaticResource Switch}" Content="Сам выбирать: пешком или лётом" IsChecked="{Binding Settings.Route.ChooseTravel}" Margin="0,8,0,0">
+              <CheckBox.ToolTip>
+                <TextBlock MaxWidth="320" TextWrapping="Wrap"
+                           Text="Включено — сел у точки «в воздухе» (бой, пет) — к следующему ресурсу лётом, только если так быстрее, иначе пешком. Точки «на земле» — пешком.&#10;&#10;Выключено — все переходы лётом, и к точкам «на земле» тоже. На землю — только для боя и с наземным петом, позванным заранее у агрессивных мобов." />
+              </CheckBox.ToolTip>
+            </CheckBox>
             <CheckBox Style="{StaticResource Switch}" Content="Вставать после смерти" IsChecked="{Binding Settings.Target.ReviveAndReturn}" Margin="0,8,0,0">
               <CheckBox.ToolTip>
                 <TextBlock MaxWidth="320" TextWrapping="Wrap"

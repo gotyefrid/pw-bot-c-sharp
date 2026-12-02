@@ -91,7 +91,12 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
 
     public NpcInfo? GuardOnPath(BrainContext c, Position from, Position to) => DangerZones.GuardOnPath(c.World, from, to, c.Settings.Route);
 
-    public bool AirPoint(BrainContext c) => Current(c)?.Flying == true;
+    public bool AirPoint(BrainContext c) => Current(c) is { } point && Flies(c, point);
+
+    public bool AlwaysFly(BrainContext c) => !c.Settings.Route.ChooseTravel;
+
+    // К точке и у неё — лётом: точка записана в полёте, или выключено «Сам выбирать: пешком или лётом» (тогда всё лётом)
+    private static bool Flies(BrainContext c, RoutePoint point) => point.Flying || !c.Settings.Route.ChooseTravel;
 
     private RoutePoint? Current(BrainContext c)
     {
@@ -195,7 +200,7 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
             else
             {
                 // Точка на земле, а летим (к ней летели на её высоте): слезть с полётника — копать пешком
-                if (!point.Flying && w.Host.Flying == true)
+                if (!Flies(c, point) && w.Host.Flying == true)
                 {
                     Status = $"слезаю с полётника у точки {_index + 1}/{points.Count}";
                     if (c.Now >= _flyAt && c.Send(new FlyAction(up: false) { Priority = ActionPriority.Normal }) == SubmitStatus.Failed)
@@ -237,7 +242,7 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
             }
 
             // На подлёте видно нужный ресурс у точки — сразу к нему (так же летим или идём, как у точки)
-            if (!_returning && !_leaving && !_noEarly && point.Flying == (w.Host.Flying == true) && SeesResource(c, point))
+            if (!_returning && !_leaving && !_noEarly && Flies(c, point) == (w.Host.Flying == true) && SeesResource(c, point))
             {
                 _walk.Stop(c);
                 (_arrived, _early) = (true, true);
@@ -313,8 +318,8 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
     {
         var w = c.World;
 
-        // Точка в воздухе: пешком до неё не дойти — обязаны лететь. С земли взлетаем, из воды сначала всплывём
-        if (point.Flying)
+        // Точка в воздухе (или всё лётом): пешком до неё не дойти — обязаны лететь. С земли взлетаем, из воды сначала всплывём
+        if (Flies(c, point))
         {
             if (!c.Runner.Capabilities.Has(Capability.FlyTo))
                 return c.RequestStop($"точка {_index + 1} в воздухе, а летать в точку на этом сервере бот не умеет");
@@ -329,12 +334,12 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
             {
                 _inAir = true;
                 if (w.Host.Flying != true)
-                    c.Log.Info($"Точка {_index + 1} в воздухе — взлетаю");
+                    c.Log.Info(point.Flying ? $"Точка {_index + 1} в воздухе — взлетаю" : $"Точка {_index + 1} на земле, но всё лётом — взлетаю");
             }
         }
 
         // Точка на земле, а перс не в воздухе (слез у прошлой точки, упал, полётник сняли) — к ней пешком, не взлетаем
-        if (!point.Flying && _inAir == true && w.Host.Flying == false)
+        if (!Flies(c, point) && _inAir == true && w.Host.Flying == false)
         {
             _inAir = false;
             c.Log.Info($"Точка {_index + 1} на земле — дальше пешком");
@@ -385,7 +390,7 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
 
         BackToLastVisited(c);
         var point = points[_index % points.Count];
-        return new Spot(point.Position, point.Flying ? TripEnd.Air : TripEnd.Ground);
+        return new Spot(point.Position, Flies(c, point) ? TripEnd.Air : TripEnd.Ground);
     }
 
     /// <summary>

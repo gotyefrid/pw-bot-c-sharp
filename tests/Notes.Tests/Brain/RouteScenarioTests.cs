@@ -311,6 +311,41 @@ public class RouteScenarioTests
         Assert.Contains(_log, e => e.Message == "К Железная руда: пешком 4 с, лётом 5 с — иду пешком");
     }
 
+    [Fact]
+    public void AlwaysFlyTakesOffToNearResourceWithoutComparing()
+    {
+        // «Сам выбирать» выключено: сели — к руде в 20 м всё равно лётом (при выборе пошли бы пешком)
+        OurPath();
+        AirRoute(0);
+        _settings.Route.ChooseTravel = false;
+        _world.Flying = true;
+        AddResource(0xC0000001, 20, "Железная руда");
+        Tick();
+        Tick();
+
+        _world.Flying = false;
+        _actions.Calls.Clear();
+        Tick();
+        Tick();
+
+        Assert.Equal(["fly-toggle"], _actions.Calls);
+        Assert.Contains(_log, e => e.Message == "К Железная руда — лётом (всё лётом)");
+    }
+
+    [Fact]
+    public void AlwaysFlyFliesToGroundPointsToo()
+    {
+        Route(50);
+        _settings.Route.ChooseTravel = false;
+        _world.Flying = false;
+
+        Tick();
+        Tick();
+
+        Assert.Contains("fly-toggle", _actions.Calls);
+        Assert.Contains(_log, e => e.Message == "Точка 1 на земле, но всё лётом — взлетаю");
+    }
+
     private static RoutePoint WithRadius(RoutePoint point, int radius)
     {
         point.Radius = radius;

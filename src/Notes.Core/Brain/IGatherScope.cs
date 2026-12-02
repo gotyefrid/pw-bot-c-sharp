@@ -33,6 +33,9 @@ public interface IGatherScope
     /// <summary>Точка записана в полёте: сели (бой, пет) — к следующему ресурсу можно взлететь, если так быстрее.</summary>
     bool AirPoint(BrainContext c);
 
+    /// <summary>Всё лётом (выключено «Сам выбирать: пешком или лётом»): сели — к ресурсу взлетаем, не сравнивая с пешим путём.</summary>
+    bool AlwaysFly(BrainContext c);
+
     /// <summary>
     /// На какой высоте лететь над ресурсом при подлёте сверху: ниже неё (выкопали предыдущий) — сначала вертикально вверх на неё.
     /// null — на своей высоте.
@@ -60,6 +63,7 @@ public sealed class FarmAreaScope : IGatherScope
     public NpcInfo? Guard(BrainContext c, Position p) => null;
     public bool FromAbove(BrainContext c) => false;
     public bool AirPoint(BrainContext c) => false;
+    public bool AlwaysFly(BrainContext c) => false;
     public float? FlightHeight(BrainContext c) => null;
     public NpcInfo? GuardOnPath(BrainContext c, Position from, Position to) => null;
 }
