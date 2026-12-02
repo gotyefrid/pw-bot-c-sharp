@@ -179,7 +179,8 @@ public class RouteScenarioTests
         Assert.Contains(_log, e => e.Message.StartsWith("Подход к Железная руда"));
     }
 
-    // Висим на точке на 30 м, руда внизу в 20 м в сторону, у неё агрессивный волк (не опасный — уровень не задан); пет «только для боя»
+    // Висим на точке на 30 м, руда внизу в 20 м в сторону; пет «только для боя». Волк (агрессивный, не опасный — уровень не задан)
+    // в 4 м от руды: его зона (8 + 1 м) накрывает её
     private void ResourceWithAggressiveWolf(Habitat petLives, bool wolf = true)
     {
         OurPath();
@@ -195,44 +196,70 @@ public class RouteScenarioTests
     }
 
     [Fact]
-    public void FlyingPetIsSummonedInAirBeforeGoingToResourceWithAggressiveMobs()
+    public void FlyingPetIsSummonedInAirNearAggroZoneOfResource()
     {
         ResourceWithAggressiveWolf(Habitat.Air);
 
-        for (var i = 0; i < 10; i++)
+        // Далеко от зоны (24 м по карте, край — в 9) — летим как обычно
+        for (var i = 0; i < 4; i++)
             Tick();
-        Assert.Equal(["summon 1"], _actions.Calls);
-        Assert.Contains(_log, e => e.Message == "У Железная руда агрессивные мобы: Волк — зову пета заранее, в полёте");
+        Assert.DoesNotContain("summon 1", _actions.Calls);
+        Assert.Contains(_actions.Calls, c => c.StartsWith("fly ("));
 
-        // Пет появился — к руде; боя нет, а пета не отзываем, пока копаем
+        // В 5 м от края — встаём и зовём
+        _world.Position = new Position(10, 30, 0);
+        for (var i = 0; i < 4; i++)
+            Tick();
+        Assert.Contains("summon 1", _actions.Calls);
+        Assert.Contains(_log, e => e.Message == "Железная руда: Волк в 4 м от ресурса (агр 8 м) — зову пета заранее, в полёте");
+
+        // Пет появился, волк ушёл — к руде дальше, а пета до конца ресурса не отзываем
         _world.SetPets(1, new PetInCage(1, 1, 0) { Habitat = Habitat.Air });
+        _world.Npcs.RemoveAll(n => n.Name == "Волк");
+        _actions.Calls.Clear();
         for (var i = 0; i < 40; i++)
             Tick();
-        Assert.Contains(_actions.Calls, c => c.StartsWith("fly (") || c.StartsWith("move (") || c.StartsWith("gather"));
+        Assert.Contains(_actions.Calls, c => c.StartsWith("fly (") || c.StartsWith("gather"));
         Assert.DoesNotContain("recall", _actions.Calls);
     }
 
     [Fact]
-    public void OnlyGroundPetMakesBotLandOutsideAggroAndSummonThere()
+    public void OnlyGroundPetMakesBotLandNearAggroZoneAndSummonThere()
     {
         ResourceWithAggressiveWolf(Habitat.Ground);
+        _world.Position = new Position(10, 30, 0);
 
         Tick();
         Tick();
-        Assert.Equal(["fly-toggle"], _actions.Calls);
-        Assert.Contains(_log, e => e.Message == "У Железная руда агрессивные мобы: Волк — сажусь здесь, позову наземного пета и пойду с ним");
+        Assert.Equal("fly-toggle", _actions.Calls.Last());
+        Assert.Contains(_log, e => e.Message == "Железная руда: Волк в 4 м от ресурса (агр 8 м) — сажусь у края зоны, позову наземного пета и пойду с ним");
 
         _world.Flying = false;
-        _world.Position = new Position(0, 0, 0);
+        _world.Position = new Position(10, 0, 0);
         for (var i = 0; i < 10; i++)
             Tick();
-        Assert.Equal(["fly-toggle", "summon 1"], _actions.Calls);
+        Assert.Contains("summon 1", _actions.Calls);
+    }
+
+    [Fact]
+    public void MobOnStraightLineButNotOnOurPathDoesNotNeedPet()
+    {
+        // Волк висит ровно на прямой к руде, но наш путь его облетает, а руда вне его зоны — пета не зовём
+        ResourceWithAggressiveWolf(Habitat.Air, wolf: false);
+        AddAggressive(0x80000001, "Волк", 10, level: 10, aggro: 3, height: 15);
+
+        for (var i = 0; i < 20; i++)
+            Tick();
+
+        Assert.DoesNotContain("summon 1", _actions.Calls);
+        Assert.Contains(_actions.Calls, c => c.StartsWith("fly ("));
     }
 
     [Fact]
     public void WithoutAggressiveMobsPetIsNotSummonedAhead()
     {
         ResourceWithAggressiveWolf(Habitat.Air, wolf: false);
+        _world.Position = new Position(10, 30, 0);
 
         for (var i = 0; i < 40; i++)
             Tick();
