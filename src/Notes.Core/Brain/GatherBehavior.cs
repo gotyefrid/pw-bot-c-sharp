@@ -366,7 +366,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
 
         if (_petFor != resource.Id)
             (_petFor, _petSince, _petAsked, _petGaveUp, _landAt) = (resource.Id, null, false, false, null);
-        // Уже звали ради этого ресурса — пет нужен до конца, даже если мобы ушли
+        // Уже звали ради этого ресурса — пет нужен до конца (пришёл — не отзываем, даже если мобы ушли)
         if (_petAsked)
             c.PetAheadUntil = c.Now + PetHold;
         if (pet.IsSummoned || _petGaveUp)
@@ -377,6 +377,15 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
 
         var margin = c.Settings.Route.DangerMargin;
         var guards = Guards(c, resource, margin);
+        // Звали, а пет ещё не пришёл (здесь не призвать — в мелкой воде), и наш путь к ресурсу теперь целиком вне агра — пет не
+        // нужен: не ждём его, просто идём
+        if (_petAsked && _landAt is null && guards.Count == 0 && PathTo(c, resource))
+        {
+            (_petAsked, _petSince) = (false, null);
+            c.PetAheadUntil = DateTime.MinValue;
+            c.Log.Info($"{resource.Name}: наш путь к ресурсу теперь вне агра — пет не нужен, иду без него");
+            return false;
+        }
         if (guards.Count == 0 && _landAt is null)
             return false;
 
@@ -438,7 +447,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             .Select(m => (m, $"{m.Name} в {m.Position.HorizontalDistanceTo(resource.Position):0} м от ресурса (агр {m.AggroRadius} м)"))
             .ToList();
 
-        if (c.Walk is { Path.Points: { Count: > 0 } points } walk && walk.Goal.HorizontalDistanceTo(resource.Position) <= GoalNear)
+        if (PathTo(c, resource) && c.Walk!.Path!.Points is var points)
         {
             var from = w.Host.Position;
             foreach (var to in points)
@@ -454,6 +463,10 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
 
     // Наш путь ведёт к этому ресурсу: цель пути не дальше этого от него (подход — на 2,5 м)
     private const float GoalNear = 4f;
+
+    // Наш путь построен, и он — к этому ресурсу
+    private static bool PathTo(BrainContext c, GroundItem resource)
+        => c.Walk is { Path.Points.Count: > 0 } walk && walk.Goal.HorizontalDistanceTo(resource.Position) <= GoalNear;
 
     // Взлёт на земле у точки «в воздухе» (сели для боя или ради пета): к ресурсу лётом, если так быстрее, чем пешком — сравниваем
     // время обоих наших путей (по скоростям перса) плюс взлёт; разница меньше TakeOffGain — пешком. Решаем один раз на ресурс.

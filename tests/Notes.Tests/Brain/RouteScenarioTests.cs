@@ -242,6 +242,31 @@ public class RouteScenarioTests
     }
 
     [Fact]
+    public void PetNotSummonedAndPathNowFreeOfAggroMeansNoPetNeeded()
+    {
+        // Сели ради наземного пета, а он не призывается (мелкая вода), волк ушёл — путь свободен: пета больше не зовём, идём
+        ResourceWithAggressiveWolf(Habitat.Ground);
+        _world.Position = new Position(10, 30, 0);
+        Tick();
+        Tick();
+        _world.Flying = false;
+        _world.Position = new Position(10, 0, 0);
+        for (var i = 0; i < 4; i++)
+            Tick();
+        Assert.Contains("summon 1", _actions.Calls);
+
+        _world.Npcs.RemoveAll(n => n.Name == "Волк");
+        for (var i = 0; i < 4; i++)
+            Tick();
+        Assert.Contains(_log, e => e.Message == "Железная руда: наш путь к ресурсу теперь вне агра — пет не нужен, иду без него");
+
+        _actions.Calls.Clear();
+        for (var i = 0; i < 60; i++)
+            Tick();
+        Assert.DoesNotContain("summon 1", _actions.Calls);
+    }
+
+    [Fact]
     public void GroundPetUnderAggroZoneFliesToNearestFreeSpotThenLands()
     {
         // Под персом (10, 0) — зона второго волка (8, 0): сесть нельзя. Ближайшее место вне зон (агр 8 м + запас 2) — в 10 м сбоку, не по пути
