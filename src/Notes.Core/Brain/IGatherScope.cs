@@ -1,4 +1,4 @@
-using Notes.Core.Settings;
+﻿using Notes.Core.Settings;
 using Notes.Core.World;
 
 namespace Notes.Core.Brain;
@@ -30,6 +30,9 @@ public interface IGatherScope
     /// <summary>Подлетать к ресурсу сверху: сначала на своей высоте точно над ним, потом копать (игра опустит вертикально).</summary>
     bool FromAbove(BrainContext c);
 
+    /// <summary>Точка записана в полёте: сели (бой, пет) — к следующему ресурсу можно взлететь, если так быстрее.</summary>
+    bool AirPoint(BrainContext c);
+
     /// <summary>
     /// На какой высоте лететь над ресурсом при подлёте сверху: ниже неё (выкопали предыдущий) — сначала вертикально вверх на неё.
     /// null — на своей высоте.
@@ -56,6 +59,7 @@ public sealed class FarmAreaScope : IGatherScope
     public string Where(BrainContext c) => "";
     public NpcInfo? Guard(BrainContext c, Position p) => null;
     public bool FromAbove(BrainContext c) => false;
+    public bool AirPoint(BrainContext c) => false;
     public float? FlightHeight(BrainContext c) => null;
     public NpcInfo? GuardOnPath(BrainContext c, Position from, Position to) => null;
 }

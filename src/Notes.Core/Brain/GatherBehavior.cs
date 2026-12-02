@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Logging;
+using Notes.Core.Navigation;
+using Notes.Core.Profiles;
 using Notes.Core.World;
 
 namespace Notes.Core.Brain;
@@ -195,6 +197,9 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             _descentFailed.Add(resource.Id);
             c.Log.Info($"Не спустился к {resource.Name} (полёт не отправился) — копаю, путь выберет игра");
         }
+
+        if (TakeOff(c, resource))
+            return true;
 
         // Сначала подходим (подлетаем) нашим путём на 2,5 м в обход агра, потом копаем. Шаги фоновые, как сам бег к ресурсу:
         // нападут — бой их перебьёт
@@ -421,6 +426,61 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     // Наш путь ведёт к этому ресурсу: цель пути не дальше этого от него (подход — на 2,5 м)
     private const float GoalNear = 4f;
 
+    // Взлёт на земле у точки «в воздухе» (сели для боя или ради пета): к ресурсу лётом, если так быстрее, чем пешком — сравниваем
+    // время обоих наших путей (по скоростям перса) плюс взлёт; разница меньше TakeOffGain — пешком. Решаем один раз на ресурс.
+    // Наземный пет, позванный заранее, — пешком: он должен идти рядом. true — взлетаем (ход занят)
+    private bool TakeOff(BrainContext c, GroundItem resource)
+    {
+        var w = c.World;
+        if (!_scope.AirPoint(c) || w.Host.Flying != false || w.Host.InWater == true || c.Planner is not { } planner
+            || w.HasFlyer == false || !c.Runner.Capabilities.Has(Capability.FlyTo))
+            return false;
+        if (c.Mine.OfType<FlyAction>().Any())
+        {
+            Status = $"взлетаю — к {resource.Name} лётом быстрее";
+            return true;
+        }
+        if (_takeOffFor == resource.Id)
+            return false;
+
+        var host = w.Host.Position;
+        if (c.PetAhead && w.Pet is { ActiveCage: int active } pet && pet.InCage(active) is { Habitat: not null } summoned && !summoned.Lives(Habitat.Air))
+        {
+            _takeOffFor = resource.Id;
+            c.Log.Info($"К {resource.Name} — пешком: с наземным петом");
+            return false;
+        }
+        // Место ещё не прочитано — пока идём пешком, решим, когда прочитается
+        if (!planner.Ready(host, resource.Position))
+            return false;
+
+        var dangers = AirDanger.FromMobs(w.Npcs, c.Settings.Walk.AggroMargin);
+        var ground = planner.Plan(host, resource.Position, PathMode.Ground, dangers);
+        var air = planner.Plan(host, resource.Position, PathMode.Air, dangers);
+        _takeOffFor = resource.Id;
+        if (!air.Found)
+            return false;
+        var flying = air.Seconds + TakeOffSeconds;
+        var walkText = ground.Found ? $"пешком {ground.Seconds:0} с" : "пешком пути нет";
+        if (ground.Found && ground.Seconds - flying < TakeOffGain)
+        {
+            c.Log.Info($"К {resource.Name}: {walkText}, лётом {flying:0} с — иду пешком");
+            return false;
+        }
+
+        _walk.Stop(c);
+        var sent = c.Send(new FlyAction(up: true) { Priority = ActionPriority.Normal });
+        if (sent == SubmitStatus.Sent)
+            c.Log.Info($"К {resource.Name}: {walkText}, лётом {flying:0} с — взлетаю");
+        Status = $"взлетаю — к {resource.Name} лётом быстрее";
+        return sent is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
+    }
+
+    // Взлёт — около секунды; лётом должно выйти быстрее хотя бы на столько, иначе пешком (не взлетать ради мелочи)
+    private const float TakeOffSeconds = 1.5f;
+    private const float TakeOffGain = 2f;
+    private uint? _takeOffFor;
+
     private bool GiveUpPet(BrainContext c, GroundItem resource, string why)
     {
         _petGaveUp = true;
@@ -559,6 +619,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         _descentFailed.Clear();
         _petFor = null;
         _petGaveUp = false;
+        _takeOffFor = null;
         Status = null;
     }
 }

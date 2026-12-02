@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
@@ -90,6 +90,8 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
     public float? FlightHeight(BrainContext c) => FromAbove(c) ? Current(c)?.Position.Height : null;
 
     public NpcInfo? GuardOnPath(BrainContext c, Position from, Position to) => DangerZones.GuardOnPath(c.World, from, to, c.Settings.Route);
+
+    public bool AirPoint(BrainContext c) => Current(c)?.Flying == true;
 
     private RoutePoint? Current(BrainContext c)
     {

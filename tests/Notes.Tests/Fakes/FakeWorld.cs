@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
@@ -61,6 +61,9 @@ internal sealed class FakeWorld
 
     /// <summary>В воздухе (null — сервер не показывает).</summary>
     public bool? Flying { get; set; } = false;
+    /// <summary>Скорости перса, м/с; null — не прочитаны (путь берёт прежние).</summary>
+    public float? RunSpeed { get; set; }
+    public float? FlySpeed { get; set; }
     public int? Jumps { get; set; } = 0;
 
     /// <summary>Надет полётник; null — не знаем (как на сервере без ячейки полётника в профиле).</summary>
@@ -100,7 +103,7 @@ internal sealed class FakeWorld
     public WorldState Snapshot() => new(
         Time, TimeSpan.Zero,
         new HostState(0x1FA1F868, Wid, Name, Level, Hp, MaxHp, Mp, MaxMp, Position, TargetWid, Casting, PetFoodCooldownMs)
-            { Gather = Gather, CastingSkillId = CastingSkillId, Flying = Flying, Jumps = Jumps, InWater = InWater, Sitting = Sitting, Exp = Exp, ExpToLevel = ExpToLevel, Money = Money },
+            { Gather = Gather, CastingSkillId = CastingSkillId, Flying = Flying, Jumps = Jumps, InWater = InWater, Sitting = Sitting, Exp = Exp, ExpToLevel = ExpToLevel, Money = Money, RunSpeed = RunSpeed, FlySpeed = FlySpeed },
         Npcs.ToList(), Ground.ToList(), Bag.ToList(), Skills.ToList(), Pet) { InventorySlots = BagSlots, Waypoints = Waypoints.ToList(), TeleportRunes = Bag.Where(i => Runes.Contains(i.Tid)).ToList(), Bank = Bank?.ToList(), BankSlots = BankSlots, Attacks = Attacks.ToList(), Players = Players.ToList(), Chat = Chat.ToList(), Quests = Quests?.ToList(), AvailableQuests = AvailableQuests?.ToList(), QuestCandidates = QuestCandidates?.ToList(), QuestItems = QuestItems?.ToList(), HasFlyer = HasFlyer, Equipment = Equipment.ToList(), Party = Party };
 
     /// <param name="state">Не задано: с целью — бьёт, без — стоит.</param>

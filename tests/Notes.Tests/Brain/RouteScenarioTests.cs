@@ -268,6 +268,49 @@ public class RouteScenarioTests
         Assert.Contains(_actions.Calls, c => c.StartsWith("fly (") || c.StartsWith("gather"));
     }
 
+    [Fact]
+    public void OnGroundAtAirPointBotTakesOffWhenFlyingIsFaster()
+    {
+        // Точка «в воздухе», перс сел (бой), руда в 80 м: пешком 80 / 5,1 ≈ 16 с, лётом ≈ 85 м / 8,3 + взлёт ≈ 12 с — взлетаем
+        OurPath();
+        AirRoute(0);
+        _world.Flying = true;
+        _world.RunSpeed = 5.1f;
+        _world.FlySpeed = 8.3f;
+        AddResource(0xC0000001, 80, "Железная руда");
+        Tick();
+        Tick(); // на точке, к руде лётом
+
+        _world.Flying = false; // сели (бой)
+        Tick();
+        Tick();
+
+        Assert.Equal("fly-toggle", _actions.Calls.Last());
+        Assert.Contains(_log, e => e.Message == "К Железная руда: пешком 16 с, лётом 12 с — взлетаю");
+    }
+
+    [Fact]
+    public void OnGroundAtAirPointBotWalksWhenFlyingIsNotMuchFaster()
+    {
+        // Руда в 20 м: пешком ≈ 4 с, лётом 20 / 5,5 + взлёт ≈ 5 с — идём пешком, не взлетаем
+        OurPath();
+        AirRoute(0);
+        _world.Flying = true;
+        _world.RunSpeed = 5.1f;
+        _world.FlySpeed = 5.5f;
+        AddResource(0xC0000001, 20, "Железная руда");
+        Tick();
+        Tick();
+
+        _world.Flying = false;
+        _actions.Calls.Clear();
+        for (var i = 0; i < 6; i++)
+            Tick();
+
+        Assert.DoesNotContain("fly-toggle", _actions.Calls);
+        Assert.Contains(_log, e => e.Message == "К Железная руда: пешком 4 с, лётом 5 с — иду пешком");
+    }
+
     private static RoutePoint WithRadius(RoutePoint point, int radius)
     {
         point.Radius = radius;
