@@ -326,6 +326,10 @@ public sealed class HostOffsets
     public uint JumpCount { get; init; }
     /// <summary>Скорость вверх в прыжке (float, м/с): +9 в начале, 0 в верхней точке, дальше минус. 0 — не найдено.</summary>
     public uint JumpSpeed { get; init; }
+    /// <summary>Скорость бега (float, м/с), как «Скорость» в окне персонажа. 0 — не найдено.</summary>
+    public uint RunSpeed { get; init; }
+    /// <summary>Скорость полёта (float, м/с): базовые 5 + обычный полёт полётника (без ускорения). 0 — не найдено.</summary>
+    public uint FlySpeed { get; init; }
     /// <summary>Координаты: X, высота, Y — три float подряд.</summary>
     public uint Location { get; init; }
     /// <summary>Указатель на объект скилла, который кастуется сейчас (0 — не кастует); номер — по <see cref="SkillOffsets.Id"/>.</summary>

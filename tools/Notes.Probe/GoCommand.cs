@@ -111,7 +111,9 @@ internal static class GoCommand
             return Leap(reader, calls.Caller, goal, at, single, second);
         var mode = world.Host.Flying == true ? PathMode.Air : PathMode.Ground;
         var canJump = data.CanJump;
-        var follower = new PathFollower(new PathPlanner(map) { Ground = new GroundPathOptions { Jumps = canJump && !noJumps } }, goal, mode) { Background = true };
+        var walkPlanner = new PathPlanner(map) { Ground = new GroundPathOptions { Jumps = canJump && !noJumps } };
+        walkPlanner.UseSpeeds(world.Host.RunSpeed, world.Host.FlySpeed);
+        var follower = new PathFollower(walkPlanner, goal, mode) { Background = true };
         var gate = new object();
         var motion = new MobMotion();
         WorldState shown = world;
@@ -130,6 +132,7 @@ internal static class GoCommand
         if (planOnly)
         {
             var planner = new PathPlanner(map) { Ground = new GroundPathOptions { Jumps = canJump && !noJumps } };
+            planner.UseSpeeds(world.Host.RunSpeed, world.Host.FlySpeed);
             var dangers0 = mobs is { } m0 ? AirDanger.FromMobs(world.Npcs, m0) : null;
             var plan = planner.Plan(world.Host.Position, goal, mode, dangers0, noJumps: noJumps);
             Console.WriteLine($"путь (перса не двигаю): {plan}");
@@ -175,7 +178,8 @@ internal static class GoCommand
                 shown = world;
             follower.SwitchMode(world.Host.Flying == true ? PathMode.Air : PathMode.Ground);
             motion.Observe(DateTime.UtcNow, world.Npcs);
-            var speed = follower.Mode == PathMode.Air ? PathPlanner.FlySpeed : 5.1f;
+            walkPlanner.UseSpeeds(world.Host.RunSpeed, world.Host.FlySpeed);
+            var speed = follower.Mode == PathMode.Air ? walkPlanner.Fly : walkPlanner.Run;
             var dangers = mobs is { } margin ? AirDanger.FromMobs(world.Npcs, margin, motion, world.Host.Position, speed) : null;
             var step = follower.Tick(DateTime.UtcNow, world.Host.Position, dangers);
             if (step.Note is { } note)

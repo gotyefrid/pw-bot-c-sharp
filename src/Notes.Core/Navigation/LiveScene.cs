@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -169,6 +169,7 @@ public sealed class LiveScene : IDisposable
     private void Plan(WorldState w, Position goal, PathMode mode)
     {
         var from = w.Host.Position;
+        _planner.UseSpeeds(w.Host.RunSpeed, w.Host.FlySpeed);
         if (from.HorizontalDistanceTo(goal) > MaxPath)
         {
             Set(null, $"цель в {from.HorizontalDistanceTo(goal):0} м — дальше {MaxPath:0} м путь не считаю");
@@ -178,7 +179,7 @@ public sealed class LiveScene : IDisposable
         try
         {
             var started = DateTime.UtcNow;
-            var speed = mode == PathMode.Air ? PathPlanner.FlySpeed : _planner.Ground.RunSpeed;
+            var speed = mode == PathMode.Air ? _planner.Fly : _planner.Run;
             var path = _planner.Plan(from, goal, mode, AirDanger.FromMobs(w.Npcs, AggroMargin, _motion, from, speed));
             var ms = (DateTime.UtcNow - started).TotalMilliseconds;
             Set(path, $"умный путь {path}, {ms:0} мс");

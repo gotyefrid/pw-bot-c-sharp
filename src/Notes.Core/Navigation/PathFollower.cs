@@ -322,7 +322,7 @@ public sealed class PathFollower
     private float Estimate(PlannedPath path, float seconds)
     {
         var end = path.Points[path.Points.Count - 1];
-        var speed = _mode == PathMode.Ground ? _planner.Ground.RunSpeed : PathPlanner.FlySpeed;
+        var speed = _mode == PathMode.Ground ? _planner.Run : _planner.Fly;
         return seconds + Distance(end, Goal) / speed;
     }
 

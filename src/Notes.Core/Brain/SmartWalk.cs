@@ -97,7 +97,7 @@ public sealed class SmartWalk
             // Агр обходим, где просит поведение или везде по настройке; моб в цели и моб у самой цели (к нему идём) — не помеха
             var dangers = avoidAggro || c.Settings.Walk.AvoidAggro
                 ? AirDanger.FromMobs(w.Npcs.Where(n => n.Wid != w.Host.TargetWid && n.Position.HorizontalDistanceTo(goal) > 2f),
-                    c.Settings.Walk.AggroMargin, _motion, here, mode == PathMode.Air ? PathPlanner.FlySpeed : planner.Ground.RunSpeed)
+                    c.Settings.Walk.AggroMargin, _motion, here, mode == PathMode.Air ? planner.Fly : planner.Run)
                 : null;
             _tick = Task.Run(() => follower.Tick(now, here, dangers));
         }

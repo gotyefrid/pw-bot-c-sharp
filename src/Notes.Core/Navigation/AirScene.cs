@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -77,7 +77,7 @@ public static class AirScene
                 AttacksUs = w.AttacksUs(n), Target = n.Wid == w.Host.TargetWid,
             });
         }
-        state.Dangers = AirDanger.FromMobs(w.Npcs, aggroMargin, motion, w.Host.Position, w.Host.Flying == true ? PathPlanner.FlySpeed : 5.1f)
+        state.Dangers = AirDanger.FromMobs(w.Npcs, aggroMargin, motion, w.Host.Position, w.Host.Flying == true ? w.Host.FlySpeed ?? PathPlanner.FlySpeed : w.Host.RunSpeed ?? 5.1f)
             .Select(d => new[] { Round(d.Center.X), Round(d.Center.Height), Round(d.Center.Y), d.Radius }).ToList();
         if (w.Pet?.ActiveWid is { } pet and not 0 && w.Npcs.FirstOrDefault(n => n.Wid == pet) is { } p)
             state.Pet = Point(p.Position);

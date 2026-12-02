@@ -259,6 +259,12 @@ public sealed record HostState(
     /// <summary>Скорость вверх в прыжке, м/с (0 — верхняя точка, минус — падает); null — поле не найдено для этого сервера.</summary>
     public float? JumpSpeed { get; init; }
 
+    /// <summary>Скорость бега, м/с (с вещами и бафами); null — поле не найдено для этого сервера.</summary>
+    public float? RunSpeed { get; init; }
+
+    /// <summary>Скорость полёта, м/с (с полётником); null — поле не найдено для этого сервера.</summary>
+    public float? FlySpeed { get; init; }
+
     public double? ExpPercent => Exp is { } exp && ExpToLevel is > 0 and { } need ? exp * 100.0 / need : null;
 
     public int HpPercent => MaxHp > 0 ? Hp * 100 / MaxHp : 0;

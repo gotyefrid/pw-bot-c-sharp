@@ -45,8 +45,26 @@ public sealed record PlannedPath(PathMode Mode, IReadOnlyList<Position> Points, 
 /// </summary>
 public sealed class PathPlanner
 {
-    /// <summary>Скорость полёта, м/с: замер 30.11 (1.3.6) — 5,5 во все стороны.</summary>
+    /// <summary>Скорость полёта, м/с, если перс свою не знает: замер 30.11 (1.3.6) — 5,5 во все стороны.</summary>
     public const float FlySpeed = 5.5f;
+
+    private float _fly = FlySpeed;
+    private float? _run;
+
+    /// <summary>Скорость полёта перса сейчас, м/с (<see cref="UseSpeeds"/>), иначе <see cref="FlySpeed"/>.</summary>
+    public float Fly => _fly;
+
+    /// <summary>Скорость бега перса сейчас, м/с (<see cref="UseSpeeds"/>), иначе — из <see cref="Ground"/>.</summary>
+    public float Run => _run ?? Ground.RunSpeed;
+
+    /// <summary>
+    /// Скорости перса (из памяти: вещи, бафы, полётник) — по ним время путей и выбор «через гору или в обход». null — прежние.
+    /// </summary>
+    public void UseSpeeds(float? run, float? fly)
+    {
+        _run = run;
+        _fly = fly ?? FlySpeed;
+    }
 
     private const float SpaceGrid = 200f;
 
@@ -85,7 +103,7 @@ public sealed class PathPlanner
 
         var options = dangers is { Count: > 0 } ? Air with { Dangers = dangers } : Air;
         var air = new AirPathFinder(space, cruise is null ? options : options with { Cruise = cruise }).Find(from, to);
-        return new PlannedPath(mode, air.Points, air.Found ? air.Length / FlySpeed : 0, air.Problem);
+        return new PlannedPath(mode, air.Points, air.Found ? air.Length / Fly : 0, air.Problem);
     }
 
     /// <summary>
@@ -112,7 +130,7 @@ public sealed class PathPlanner
                     : ground.Segment(from.X, from.Y, to.X, to.Y);
                 if (step is not { } cost || ground.DangerLength(from.X, from.Y, to.X, to.Y) > 0)
                     return null;
-                seconds += cost / Ground.RunSpeed;
+                seconds += cost / Run;
                 from = to;
             }
             return seconds;
@@ -124,14 +142,18 @@ public sealed class PathPlanner
             var to = rest[i];
             if (!air.SegmentFree(from, to, i == 0, i == rest.Count - 1) || air.DangerLength(from, to) > 0)
                 return null;
-            seconds += from.DistanceTo(to) / FlySpeed;
+            seconds += from.DistanceTo(to) / Fly;
             from = to;
         }
         return seconds;
     }
 
+    // Настройки пути по земле: скорость бега перса, агр — если есть
     private GroundPathOptions WithDangers(IReadOnlyList<AirDanger>? dangers)
-        => dangers is { Count: > 0 } ? Ground with { Dangers = dangers } : Ground;
+    {
+        var ground = _run is { } run ? Ground with { RunSpeed = run } : Ground;
+        return dangers is { Count: > 0 } ? ground with { Dangers = dangers } : ground;
+    }
 
     /// <summary>
     /// Место вокруг двух точек уже прочитано — путь посчитается быстро. Нет — начинает читать в фоне и отвечает false: звать из хода

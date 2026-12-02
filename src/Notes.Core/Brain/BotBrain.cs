@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
@@ -66,6 +66,8 @@ public sealed class BotBrain : IBotRunner
             }
 
             _context.World = world;
+            // Пути — по скоростям перса сейчас (вещи, бафы, полётник)
+            _context.Planner?.UseSpeeds(world.Host.RunSpeed, world.Host.FlySpeed);
             if (_context.StartPosition is null)
             {
                 _context.StartPosition = world.Host.Position;
