@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
@@ -6,16 +6,21 @@ using Notes.Core.GameFiles;
 
 namespace Notes.Core.Navigation;
 
-/// <summary>Воздух над картой по файлам клиента: рельеф (<see cref="TerrainHeights"/>) и тела моделей сцены и деревьев целиком.</summary>
-public sealed class AirSpace : IAirSpace
+/// <summary>
+/// Воздух над картой по файлам клиента: рельеф (<see cref="TerrainHeights"/>), тела моделей сцены и деревьев целиком, вода
+/// (<see cref="SceneWater"/>).
+/// </summary>
+public sealed class AirSpace : IAirSpace, IWaterSpace
 {
     private const float BucketSize = 16f;
     private readonly Func<float, float, float?> _ground;
+    private readonly SceneWater _water;
     private readonly Dictionary<(int, int), List<ConvexBrush>> _buckets = [];
 
-    public AirSpace(Func<float, float, float?> ground, IEnumerable<ConvexBrush> brushes)
+    public AirSpace(Func<float, float, float?> ground, IEnumerable<ConvexBrush> brushes, SceneWater? water = null)
     {
         _ground = ground;
+        _water = water ?? SceneWater.None;
         Brushes = brushes.ToList();
         foreach (var brush in Brushes)
             for (var bx = Bucket(brush.MinX); bx <= Bucket(brush.MaxX); bx++)
@@ -30,6 +35,11 @@ public sealed class AirSpace : IAirSpace
     public IReadOnlyList<ConvexBrush> Brushes { get; }
 
     public float? Ground(float x, float y) => _ground(x, y);
+
+    public float? WaterSurface(float x, float y) => _water.SurfaceAt(x, y);
+
+    /// <summary>Глубина воды в точке, м; 0 — суша.</summary>
+    public float WaterDepth(float x, float y) => _ground(x, y) is { } g ? _water.Depth(x, y, g) : 0;
 
     public bool Blocked(float x, float h, float y, float radius)
     {
@@ -74,6 +84,26 @@ public sealed class AirMap
 
     public TerrainHeights Terrain { get; }
 
+    /// <summary>Вода карты: читается один раз, при первом <see cref="Space"/> (весь мир — пара мегабайт).</summary>
+    public SceneWater Water
+    {
+        get
+        {
+            lock (_waterLock)
+            {
+                if (_water is null)
+                {
+                    _water = SceneWater.Load(_gameDirectory, _map, out var problem);
+                    _report?.Invoke(problem ?? $"Вода: областей {_water.Areas.Count}");
+                }
+                return _water;
+            }
+        }
+    }
+
+    private readonly object _waterLock = new();
+    private SceneWater? _water;
+
     public static AirMap? Open(string gameDirectory, string map, PckFormat format, out string? problem, Action<string>? report = null)
         => TerrainHeights.Load(gameDirectory, map, out problem) is { } terrain ? new AirMap(gameDirectory, map, format, terrain, report) : null;
 
@@ -105,7 +135,7 @@ public sealed class AirMap
         var brushes = tiles.SelectMany(Brushes)
             .Where(b => b.MaxX > minX && b.MinX < maxX && b.MaxY > minY && b.MinY < maxY)
             .ToList();
-        return new AirSpace(Terrain.GroundAt, brushes);
+        return new AirSpace(Terrain.GroundAt, brushes, Water.Within(minX, minY, maxX, maxY));
     }
 
     private IReadOnlyList<ConvexBrush> Brushes(int tile)

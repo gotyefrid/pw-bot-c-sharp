@@ -14,6 +14,14 @@ public class GroundPathFinderTests
         public bool Blocked(float x, float h, float y, float radius) => blocked?.Invoke(x, h, y) ?? false;
     }
 
+    // Ровно, вода (поверхность 1 над землёй 0) — где скажут
+    private sealed class WetSpace(Func<float, float, bool> wet) : IAirSpace, IWaterSpace
+    {
+        public float? Ground(float x, float y) => 0;
+        public bool Blocked(float x, float h, float y, float radius) => false;
+        public float? WaterSurface(float x, float y) => wet(x, y) ? 1 : null;
+    }
+
     private static Position P(float x, float y, float h = 0) => new(x, h, y);
 
     private static void AssertWalkable(GroundPathFinder finder, GroundPathResult path)
@@ -29,6 +37,37 @@ public class GroundPathFinderTests
         var path = new GroundPathFinder(new Space((_, _) => 0)).Find(P(0, 0), P(50, 20));
         Assert.Equal(2, path.Points.Count);
         Assert.Equal(Math.Sqrt(50 * 50 + 20 * 20) / 5.1, path.Seconds, 1);
+    }
+
+    [Fact]
+    public void GoesAroundPondInsteadOfWadingThrough()
+    {
+        // Пруд поперёк прямой (x 10…20, y −30…30): в обход ≈ 67 м, вброд — 30 м, но 10 м воды дороже — обходим, ни шага в воде
+        var finder = new GroundPathFinder(new WetSpace((x, y) => x is > 10 and < 20 && y is > -30 and < 30));
+        var path = finder.Find(P(0, 0), P(30, 0));
+
+        AssertWalkable(finder, path);
+        Assert.True(path.Length > 50, $"путь {path.Length:0} м");
+        for (var i = 1; i < path.Points.Count; i++)
+        {
+            var a = path.Points[i - 1];
+            var b = path.Points[i];
+            for (var t = 0f; t <= 1; t += 0.05f)
+            {
+                var x = a.X + (b.X - a.X) * t;
+                var y = a.Y + (b.Y - a.Y) * t;
+                Assert.False(x is > 10.5f and < 19.5f && y is > -29.5f and < 29.5f, $"шаг в воде: {x:0.0} {y:0.0}");
+            }
+        }
+    }
+
+    [Fact]
+    public void WadesThroughWaterWhenNoWayAround()
+    {
+        // Вода во всю ширину — иначе не пройти: путь есть, через воду
+        var path = new GroundPathFinder(new WetSpace((x, _) => x is > 10 and < 20)).Find(P(0, 0), P(30, 0));
+
+        Assert.True(path.Found, path.Problem);
     }
 
     [Fact]

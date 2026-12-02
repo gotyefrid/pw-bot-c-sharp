@@ -89,16 +89,20 @@ public class RouteScenarioTests
         Assert.Contains(_log, e => e.Message.StartsWith("Точка 2 — здесь всё; дальше 1/2"));
     }
 
-    private sealed class OpenSpace : Notes.Core.Navigation.IAirSpace
+    private sealed class OpenSpace(Func<float, float, bool> wet) : Notes.Core.Navigation.IAirSpace, Notes.Core.Navigation.IWaterSpace
     {
         public float? Ground(float x, float y) => 0;
         public bool Blocked(float x, float h, float y, float radius) => false;
+        public float? WaterSurface(float x, float y) => wet(x, y) ? 1 : null;
     }
+
+    // Где вода (поверхность 1 над землёй 0); нет — суша везде
+    private Func<float, float, bool>? _wet;
 
     // Наш путь по ровному месту, место уже прочитано
     private void OurPath()
     {
-        _planner = new Notes.Core.Navigation.PathPlanner((_, _, _, _) => new OpenSpace());
+        _planner = new Notes.Core.Navigation.PathPlanner((_, _, _, _) => new OpenSpace((x, y) => _wet?.Invoke(x, y) ?? false));
         _planner.SpaceAround(new Position(0, 0, 0), new Position(100, 0, 0));
     }
 
@@ -292,6 +296,38 @@ public class RouteScenarioTests
         for (var i = 0; i < 10; i++)
             Tick();
         Assert.Contains("summon 1", _actions.Calls);
+    }
+
+    [Fact]
+    public void GroundPetOverWaterFliesToNearestDryLandThenLands()
+    {
+        // Под персом (10, 0) вода до x 14 — сесть нельзя (пета не призвать): ближайшая суша вне агра волка — в 10 м
+        ResourceWithAggressiveWolf(Habitat.Ground);
+        _wet = (x, _) => x < 14;
+        _world.Position = new Position(10, 30, 0);
+
+        Tick();
+        Tick();
+
+        Assert.Contains(_log, e => e.Message.Contains("внизу вода; лечу к свободному месту в 10 м"));
+        Assert.True(_actions.FlyPoints.Last().X >= 14);
+    }
+
+    [Fact]
+    public void StandingInShallowWaterBotDoesNotSummonGroundPetAhead()
+    {
+        // Стоим по колено в воде у ресурса с волком: наземного не призвать — идём без пета, не долбим призыв
+        ResourceWithAggressiveWolf(Habitat.Ground);
+        _settings.Route.Points = [RoutePoint.At("Руда", new Position(0, 0, 0))];
+        _wet = (_, _) => true;
+        _world.Flying = false;
+        _world.Position = new Position(10, 0, 0);
+
+        for (var i = 0; i < 10; i++)
+            Tick();
+
+        Assert.Contains(_log, e => e.Message == "Пета заранее не зову (под ногами вода — пета здесь не призвать) — к Железная руда без него");
+        Assert.DoesNotContain("summon 1", _actions.Calls);
     }
 
     [Fact]

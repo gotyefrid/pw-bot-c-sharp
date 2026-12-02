@@ -30,8 +30,8 @@ namespace Notes.Core.Brain;
 /// Пет заранее (<paramref name="petAhead"/>, обход): ресурс в зоне агра агрессивного моба или наш путь к нему (уже с обходом агра)
 /// всё равно заходит в зону — значит, обойти нельзя. Тогда идём как обычно, а в <see cref="SummonNear"/> м от края такой зоны
 /// встаём и зовём пета (<see cref="BrainContext.PetAheadUntil"/>: пет зовётся и без боя и не отзывается до конца ресурса): в полёте —
-/// летающего прямо в воздухе; есть только наземный — садимся, если под нами не достанут, а достанут — сначала летим к ближайшему
-/// месту вне зон агра (не дальше <see cref="LandSearch"/> м, в любую сторону), и идём к ресурсу уже с петом. Уже в зоне,
+/// летающего прямо в воздухе; есть только наземный — садимся, если под нами не достанут и не вода, иначе — сначала летим к ближайшему
+/// месту вне зон агра и не над водой (не дальше <see cref="LandSearch"/> м, в любую сторону), и идём к ресурсу уже с петом. Уже в зоне,
 /// сесть негде или пет не появился за <see cref="PetWait"/> — к ресурсу без пета, как раньше.
 /// </para>
 /// <para>
@@ -397,13 +397,17 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         if (_landAt is null && !guards.Any(g => host.HorizontalDistanceTo(g.Mob.Position) <= g.Mob.AggroRadius + margin + SummonNear))
             return false;
 
+        var where = PetPicker.Where(w.Host);
+        var here = PetPicker.Pick(pet, settings, where, out _);
+        // Стоим в воде (у берега идём по дну) — наземного здесь не призвать (игра: «Здесь невозможно призвать питомца»)
+        if (here is not null && w.Host.Flying != true && Wet(c, host.X, host.Y) && !here.Lives(Habitat.Air))
+            return GiveUpPet(c, resource, "под ногами вода — пета здесь не призвать");
+
         c.PetAheadUntil = c.Now + PetHold;
         _petSince ??= c.Now;
         if (c.Now - _petSince > PetWait)
             return GiveUpPet(c, resource, $"пет не появился за {PetWait.TotalSeconds:0} с");
 
-        var where = PetPicker.Where(w.Host);
-        var here = PetPicker.Pick(pet, settings, where, out _);
         if (here is { IsAlive: false } && w.Skill(c.Skills.RevivePet) is not { IsReady: true })
             return GiveUpPet(c, resource, "пет мёртв, воскрешение не готово");
 
@@ -418,11 +422,13 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             return true;
         }
 
-        // В полёте, а пет только наземный — садимся, если под нами не достанут (по карте вне зон агра)
+        // В полёте, а пет только наземный — садимся, если под нами не достанут (по карте вне зон агра) и не вода
         if (w.Host.Flying != true || PetPicker.Pick(pet, settings, Habitat.Ground, out _) is null)
             return false;
         if (w.Mobs.FirstOrDefault(m => DangerZones.Aggressive(m) && m.Position.HorizontalDistanceTo(host) < m.AggroRadius + margin) is { } below)
-            return FlyToLand(c, resource, why, below, margin);
+            return FlyToLand(c, resource, why, $"зона агра {below.Name}", margin);
+        if (Wet(c, host.X, host.Y))
+            return FlyToLand(c, resource, why, "вода", margin);
 
         StopForPet(c);
         _petAsked = true;
@@ -537,18 +543,18 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     private const float TakeOffGain = 2f;
     private uint? _takeOffFor;
 
-    // Под нами зона агра — летим к ближайшему месту вне всех зон (любая сторона) на своей высоте; там сядем (PetFirst увидит,
-    // что внизу чисто). Нет такого места в LandSearch м — без пета
-    private bool FlyToLand(BrainContext c, GroundItem resource, string why, NpcInfo below, int margin)
+    // Под нами зона агра или вода — летим к ближайшему месту вне всех зон и не над водой (любая сторона) на своей высоте; там сядем
+    // (PetFirst увидит, что внизу чисто). Нет такого места в LandSearch м — без пета
+    private bool FlyToLand(BrainContext c, GroundItem resource, string why, string below, int margin)
     {
         var host = c.World.Host.Position;
         if (_landAt is null)
         {
-            if (LandingSpot(c.World, host, margin) is not { } spot)
-                return GiveUpPet(c, resource, $"садиться негде: внизу зона агра {below.Name}, свободного места ближе {LandSearch:0} м нет");
+            if (LandingSpot(c, host, margin) is not { } spot)
+                return GiveUpPet(c, resource, $"садиться негде: внизу {below}, свободного места ближе {LandSearch:0} м нет");
             _landAt = new Position(spot.X, host.Height, spot.Y);
             StopForPet(c);
-            c.Log.Info($"{resource.Name}: {why} — внизу зона агра {below.Name}; лечу к свободному месту в {host.HorizontalDistanceTo(spot):0} м, " +
+            c.Log.Info($"{resource.Name}: {why} — внизу {below}; лечу к свободному месту в {host.HorizontalDistanceTo(spot):0} м, " +
                        "там сяду, позову наземного пета и пойду с ним");
         }
 
@@ -562,11 +568,11 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         return GiveUpPet(c, resource, "к месту посадки не полетел");
     }
 
-    // Ближайшее к персу место, над которым нет зоны агра (по карте, с запасом LandSpare): кольца через 5 м до LandSearch,
+    // Ближайшее к персу место, над которым нет зоны агра (по карте, с запасом LandSpare) и воды: кольца через 5 м до LandSearch,
     // на кольце — где дальше всего от края зон
-    private static Position? LandingSpot(WorldState w, Position host, int margin)
+    private static Position? LandingSpot(BrainContext c, Position host, int margin)
     {
-        var mobs = w.Mobs.Where(DangerZones.Aggressive).ToList();
+        var mobs = c.World.Mobs.Where(DangerZones.Aggressive).ToList();
         float Clearance(float x, float y)
             => mobs.Count == 0 ? float.MaxValue
                 : mobs.Min(m => m.Position.HorizontalDistanceTo(new Position(x, host.Height, y)) - m.AggroRadius - margin);
@@ -581,7 +587,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
                 var x = host.X + r * (float)Math.Cos(angle);
                 var y = host.Y + r * (float)Math.Sin(angle);
                 var clear = Clearance(x, y);
-                if (clear >= bestClear)
+                if (clear >= bestClear && !Wet(c, x, y))
                     (best, bestClear) = (new Position(x, host.Height, y), clear);
             }
             if (best is not null)
@@ -590,10 +596,19 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         return null;
     }
 
+    // Вода в точке по нашей карте (место уже прочитано: ждать чтения файлов ход не будет); не знаем — суша
+    private static bool Wet(BrainContext c, float x, float y)
+    {
+        var at = new Position(x, 0, y);
+        return c.Planner is { } planner && planner.Ready(at, at) && planner.SpaceAround(at, at) is var space
+               && space is IWaterSpace water && space.Ground(x, y) is { } ground && water.WaterSurface(x, y) > ground;
+    }
+
     private bool GiveUpPet(BrainContext c, GroundItem resource, string why)
     {
         _petGaveUp = true;
         _landAt = null;
+        c.PetAheadUntil = DateTime.MinValue;
         c.Log.Info($"Пета заранее не зову ({why}) — к {resource.Name} без него");
         return false;
     }

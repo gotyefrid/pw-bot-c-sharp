@@ -32,6 +32,12 @@ public sealed record GroundPathOptions
     /// <summary>Во сколько раз метр в агре дороже обычного: насквозь — только если обход совсем далёкий (узкий проход).</summary>
     public float DangerCost { get; init; } = 20f;
 
+    /// <summary>
+    /// Во сколько раз метр по воде (<see cref="IWaterSpace"/>) дороже метра по суше: через воду — только если обход очень далёкий.
+    /// У берега перс идёт по дну, но там не призвать пета, а с берега бывает не выйти (02.12: стояла по колено 1,5 часа).
+    /// </summary>
+    public float WaterCost { get; init; } = 10f;
+
     /// <summary>Вход в агр ещё одного моба — как столько метров крюка (см. <see cref="AirPathOptions.EntryCost"/>).</summary>
     public float EntryCost { get; init; } = 300f;
 
@@ -388,6 +394,8 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             }
             if (InDanger(x, y, g))
                 cost += (Options.DangerCost - 1) * d;
+            if (space is IWaterSpace water && g is { } wet && water.WaterSurface(x, y) > wet)
+                cost += (Options.WaterCost - 1) * d;
             if (Options.Dangers.Count > 0)
             {
                 var now = Groups(x, y, g);

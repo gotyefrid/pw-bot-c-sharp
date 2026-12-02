@@ -16,6 +16,17 @@ public interface IAirSpace
     bool Blocked(float x, float h, float y, float radius);
 }
 
+/// <summary>
+/// Вода над картой (по файлам клиента, <see cref="SceneWater"/>): у места, где её не знают (проверки без файлов), — нет. По земле
+/// вода дорогая (<see cref="GroundPathOptions.WaterCost"/>): у берега перс идёт по дну, но там не призвать пета, и с берега бывает
+/// не выйти.
+/// </summary>
+public interface IWaterSpace
+{
+    /// <summary>Высота поверхности воды над точкой; null — воды нет. Вода там, где земля ниже поверхности.</summary>
+    float? WaterSurface(float x, float y);
+}
+
 /// <summary>Шар, куда лучше не залетать: агр моба (радиус агра + запас).</summary>
 /// <param name="Mob">Чей шар (WID): у идущего моба шаров несколько — вход в любой из них = одна драка; 0 — сам по себе.</param>
 public readonly record struct AirDanger(Position Center, float Radius, string? Name = null, uint Mob = 0)
