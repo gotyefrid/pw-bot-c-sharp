@@ -13,6 +13,9 @@ namespace Notes.Core.Brain;
 /// </summary>
 public static class DangerZones
 {
+    /// <summary>Обход: больше стольких агрессивных мобов у ресурса или напавших сразу (на перса и пета) — не справиться и с петом.</summary>
+    public const int MaxCrowd = 2;
+
     public static bool IsDangerous(NpcInfo mob, RouteSettings route)
         => mob is { Kind: NpcKind.Mob, IsDead: false, Aggressive: true, AggroRadius: > 0 }
            && ((route.DangerLevel > 0 && mob.Level >= route.DangerLevel) || MobNameFilter.Contains(route.DangerMobs, mob.Name));

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
@@ -16,6 +16,8 @@ namespace Notes.Core.Brain;
 /// отагр) — не бьёт <see cref="StaleAfter"/> — считаем отставшим и не трогаем его, пока снова не ударит.
 /// Не вышло (полётника нет, полёта нет, моб всё бьёт через <see cref="GiveUpAfter"/>, поднялись на <see cref="MaxClimb"/>) — всё равно не
 /// дерёмся (бой опасных не трогает), а бросаем точку и уходим к следующей. Стоит сразу после выживания: банки пьём и при подъёме.
+/// Толпа: на перса и пета напали сразу больше <see cref="DangerZones.MaxCrowd"/> мобов (любых) — так же уходим вверх, пока не отстанут
+/// все (не «пока их не станет двое»); потом — на точку, а там ресурс проверяется заново (толпа у него — пропустим).
 /// </summary>
 public sealed class EscapeBehavior(RouteBehavior route) : IBehavior
 {
@@ -30,6 +32,8 @@ public sealed class EscapeBehavior(RouteBehavior route) : IBehavior
     private const float StateHitReach = 30f;
 
     private NpcInfo? _from;
+    // Уходим от толпы: ждём, пока отстанут все напавшие
+    private bool _crowd;
     private DateTime _since;
     private DateTime _lastHit;
     private float _startHeight;
@@ -49,29 +53,35 @@ public sealed class EscapeBehavior(RouteBehavior route) : IBehavior
     {
         Status = null;
         var w = c.World;
+        var crowdStarts = !_crowd && Attackers(c).Count > DangerZones.MaxCrowd;
+        if (crowdStarts)
+            _crowd = true;
         var threat = Threat(c);
         if (threat is null)
         {
             if (_from is { } was)
-                Shaken(c, was, w.Npcs.FirstOrDefault(n => n.Wid == was.Wid) is { } now
+                Shaken(c, was, _crowd ? "все" : w.Npcs.FirstOrDefault(n => n.Wid == was.Wid) is { } now
                     ? now.Returning ? "возвращается" : "бросил цель"
                     : "пропал из виду");
             return false;
         }
 
-        if (_from is null || _from.Wid != threat.Wid && !_gaveUp)
+        if (_from is null || crowdStarts || !_crowd && _from.Wid != threat.Wid && !_gaveUp)
         {
             (_from, _since, _lastHit, _startHeight, _recallTried, _gaveUp, _climb, _fly) = (threat, c.Now, c.Now, w.Host.Position.Height, false, false, null, null);
             c.Fight.Abort();
-            c.Log.Warning(DangerZones.IsDangerous(threat, c.Settings.Route)
-                ? $"Напал опасный {threat.Name} (ур. {threat.Level}) — улетаю вверх"
-                : $"Напал {threat.Name} (ур. {threat.Level}), «Не драться» — улетаю вверх");
+            var attackers = Attackers(c);
+            c.Log.Warning(_crowd
+                ? $"Напали сразу {attackers.Count} моба ({string.Join(", ", attackers.Select(m => m.Name))}) — улетаю вверх, пока не отстанут все"
+                : DangerZones.IsDangerous(threat, c.Settings.Route)
+                    ? $"Напал опасный {threat.Name} (ур. {threat.Level}) — улетаю вверх"
+                    : $"Напал {threat.Name} (ур. {threat.Level}), «Не драться» — улетаю вверх");
         }
 
         if (_gaveUp)
             return false;
 
-        if (Hits(w, threat))
+        if (_crowd ? Attackers(c).Any(m => Hits(w, m)) : Hits(w, threat))
             _lastHit = c.Now;
         var climbed = w.Host.Position.Height - _startHeight;
         if (w.Host.Flying is null)
@@ -85,8 +95,9 @@ public sealed class EscapeBehavior(RouteBehavior route) : IBehavior
             return GiveUp(c, $"бьёт {GiveUpAfter.TotalSeconds:0} с");
         if (c.Now - _lastHit > StaleAfter)
         {
-            // Цель застряла на нас (клиент не узнал об отагре), а моб давно не бьёт — отстал
-            _shaken.Add(threat.Wid);
+            // Цель застряла на нас (клиент не узнал об отагре), а моб давно не бьёт — отстал (толпа — все разом)
+            foreach (var mob in _crowd ? Attackers(c) : [threat])
+                _shaken.Add(mob.Wid);
             Shaken(c, threat, $"не бьёт {StaleAfter.TotalSeconds:0} с");
             return false;
         }
@@ -149,11 +160,15 @@ public sealed class EscapeBehavior(RouteBehavior route) : IBehavior
         var petWid = w.Pet?.ActiveWid ?? 0;
         foreach (var back in w.Mobs.Where(m => _shaken.Contains(m.Wid) && (Hits(w, m) || m.TargetWid != w.Host.Wid && m.TargetWid != petWid)).ToList())
             _shaken.Remove(back.Wid);
-        return w.Mobs
-            .Where(m => w.AttacksUs(m) && !_shaken.Contains(m.Wid) && DangerZones.Flee(m, c.Settings.Route))
+        return Attackers(c)
+            .Where(m => _crowd || DangerZones.Flee(m, c.Settings.Route))
             .OrderBy(m => m.Offset.Horizontal)
             .FirstOrDefault();
     }
+
+    // Кто сейчас нападает на перса или пета (кроме отставших с застрявшей целью)
+    private List<NpcInfo> Attackers(BrainContext c)
+        => c.World.Mobs.Where(m => c.World.AttacksUs(m) && !_shaken.Contains(m.Wid)).ToList();
 
     // Отстал — недолетевший подъём забываем (держал бы тело) и снова к последней посещённой точке
     private void Shaken(BrainContext c, NpcInfo mob, string how)
@@ -161,12 +176,12 @@ public sealed class EscapeBehavior(RouteBehavior route) : IBehavior
         // Точку у него уже бросили — назад к ней не возвращаемся, обход идёт дальше
         if (_gaveUp)
         {
-            c.Log.Info($"{mob.Name} отстал ({how})");
+            c.Log.Info(_crowd ? $"Мобы отстали ({how})" : $"{mob.Name} отстал ({how})");
             Forget();
             return;
         }
 
-        c.Log.Info($"{mob.Name} отстал ({how}) на высоте +{c.World.Host.Position.Height - _startHeight:0} м — возвращаюсь на точку");
+        c.Log.Info($"{(_crowd ? "Мобы отстали" : $"{mob.Name} отстал")} ({how}) на высоте +{c.World.Host.Position.Height - _startHeight:0} м — возвращаюсь на точку");
         if (_climb is not null)
             c.Forget(_climb);
         route.BackToLastVisited(c);
@@ -176,11 +191,11 @@ public sealed class EscapeBehavior(RouteBehavior route) : IBehavior
     private bool GiveUp(BrainContext c, string why)
     {
         _gaveUp = true;
-        c.Log.Warning($"Не ушёл вверх от {_from!.Name} ({why}) — не дерусь, ухожу к следующей точке");
+        c.Log.Warning($"Не ушёл вверх от {(_crowd ? "толпы" : _from!.Name)} ({why}) — не дерусь, ухожу к следующей точке");
         if (_climb is not null)
             c.Forget(_climb);
         c.Fight.Abort();
-        route.Skip(c, $"напал {_from.Name}");
+        route.Skip(c, _crowd ? "напала толпа" : $"напал {_from!.Name}");
         return false;
     }
 
@@ -200,6 +215,7 @@ public sealed class EscapeBehavior(RouteBehavior route) : IBehavior
     private void Forget()
     {
         _from = null;
+        _crowd = false;
         _gaveUp = false;
         _climb = null;
         _fly = null;

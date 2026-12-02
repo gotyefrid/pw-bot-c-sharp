@@ -708,6 +708,78 @@ public class RouteScenarioTests
         Assert.Contains(_log, e => e.Message == "Напал опасный Тигр (ур. 30) — улетаю вверх");
     }
 
+    // У точки 1 в воздухе (h 30) напали обычные мобы: столько на перса, столько на пета
+    private List<NpcInfo> Attacked(int onHost, int onPet)
+    {
+        _settings.Route.Points = [RoutePoint.At("1", new Position(0, 30, 0), flying: true), RoutePoint.At("2", new Position(300, 30, 0), flying: true)];
+        _world.Flying = true;
+        _world.Position = new Position(0, 30, 0);
+        _world.SetPets(1, new PetInCage(1, 1, 0));
+        Tick();
+        Tick(); // на точке 1
+        var mobs = new List<NpcInfo>();
+        for (var i = 0; i < onHost + onPet; i++)
+        {
+            var mob = AddAggressive(0x80000001u + (uint)i, i % 2 == 0 ? "Скорпион" : "Меченосец", 4 + i, level: 10, height: 30);
+            _world.Replace(mob, m => m with { TargetWid = i < onHost ? FakeWorld.HostWid : _world.Pet!.ActiveWid, State = NpcState.Attacking });
+            mobs.Add(mob);
+        }
+        _actions.Calls.Clear();
+        return mobs;
+    }
+
+    [Fact]
+    public void MoreThanTwoAttackersAtOnceMakeBotRecallPetAndClimb()
+    {
+        Attacked(onHost: 1, onPet: 2);
+
+        Tick();
+        Assert.Equal(["recall"], _actions.Calls);
+        Assert.Contains(_log, e => e.Message == "Напали сразу 3 моба (Скорпион, Меченосец, Скорпион) — улетаю вверх, пока не отстанут все");
+
+        // Пета отозвали — двое за ним потеряли цель, на перса бьёт один: всё равно вверх, пока не отстанут все
+        _world.SetPets(null, new PetInCage(1, 1, 0));
+        Tick();
+        Tick();
+        Assert.Equal("fly (0,0; 0,0; h 40,0)", _actions.Calls.Last());
+        Assert.DoesNotContain(_actions.Calls, a => a.StartsWith("select") || a.StartsWith("attack"));
+    }
+
+    [Fact]
+    public void TwoAttackersAreFoughtAsBefore()
+    {
+        Attacked(onHost: 1, onPet: 1);
+
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.DoesNotContain("recall", _actions.Calls);
+        Assert.DoesNotContain(_log, e => e.Message.Contains("улетаю вверх"));
+    }
+
+    [Fact]
+    public void CrowdEscapeLastsUntilAllAttackersGiveUpThenBackToPoint()
+    {
+        var mobs = Attacked(onHost: 3, onPet: 0);
+        _world.SetPets(null, new PetInCage(1, 1, 0));
+        Tick();
+        _world.Position = new Position(0, 70, 0);
+
+        // Один отстал, двое ещё бьют — висим и ждём
+        _world.Replace(mobs[0], m => m with { TargetWid = 0, State = NpcState.Standing });
+        Tick();
+        Assert.DoesNotContain(_log, e => e.Message.StartsWith("Мобы отстали"));
+
+        foreach (var mob in mobs.Skip(1))
+            _world.Replace(mob, m => m with { TargetWid = 0, State = NpcState.Standing });
+        _actions.Calls.Clear();
+        Tick();
+        Tick();
+
+        Assert.Equal(["fly (0,0; 0,0; h 30,0)"], _actions.Calls);
+        Assert.Contains(_log, e => e.Message == "Мобы отстали (все) на высоте +40 м — возвращаюсь на точку");
+    }
+
     [Fact]
     public void AfterDangerousMobGivesUpBotReturnsToLastVisitedPoint()
     {

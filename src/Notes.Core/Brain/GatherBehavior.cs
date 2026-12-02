@@ -79,7 +79,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     private const float LandSpare = 2f;
     // У ресурса столько агрессивных мобов и больше — пропускаем (обход)
     private const float CrowdRadius = 20f;
-    private const int MaxCrowd = 2;
+    private const int MaxCrowd = DangerZones.MaxCrowd;
 
     // Какой шаг копания уже записан в лог — пишем каждый шаг один раз
     private GatherAction? _logged;
