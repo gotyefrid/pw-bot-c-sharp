@@ -461,6 +461,41 @@ public sealed class SplitStackAction(InventoryItem item, int toSlot, int count) 
 }
 
 /// <summary>
+/// Доложить в стопку: <c>count</c> штук из ячейки <c>From</c> на стопку того же предмета в ячейке <c>To</c> — как мышкой бросить
+/// стопку на такую же (та же команда «переложить в сумке», что и отделение части). Подтверждение — в ячейке <c>To</c> стало
+/// столько, сколько ждали.
+/// </summary>
+public sealed class MergeStackAction(StackMerge merge) : GameAction
+{
+    public StackMerge Merge { get; } = merge;
+    public override string Name => $"доложить {Merge.Count} шт. tid {Merge.From.Tid}: ячейка {Merge.From.Slot} → {Merge.To.Slot}";
+    public override ActionSlot Slot => ActionSlot.Bank;
+    public override uint SlotId => (uint)Merge.From.Slot + 4001;
+    public override TimeSpan Timeout => TimeSpan.FromSeconds(3);
+
+    public override string? Precondition(WorldState now)
+    {
+        var from = now.Inventory.FirstOrDefault(i => i.Slot == Merge.From.Slot);
+        var to = now.Inventory.FirstOrDefault(i => i.Slot == Merge.To.Slot);
+        if (from is null || from.Tid != Merge.From.Tid || from.Count < Merge.Count)
+            return "в ячейке нет столько";
+        if (to is null || to.Tid != Merge.From.Tid)
+            return "в ячейке-цели другой предмет";
+        return to.MaxCount > 0 && to.Count + Merge.Count > to.MaxCount ? "в стопку столько не влезет" : null;
+    }
+
+    public override CallResult Send(GameControl control, WorldState now) => control.Calls.BagMove(Merge.From.Slot, Merge.To.Slot, Merge.Count);
+
+    public override Verdict Check(WorldState start, WorldState now)
+    {
+        var before = start.Inventory.FirstOrDefault(i => i.Slot == Merge.To.Slot)?.Count ?? 0;
+        return now.Inventory.Any(i => i.Slot == Merge.To.Slot && i.Tid == Merge.From.Tid && i.Count >= before + Merge.Count)
+            ? Verdict.Confirmed()
+            : Verdict.Pending;
+    }
+}
+
+/// <summary>
 /// Положить стопку из ячейки сумки в ПУСТУЮ ячейку банка (основная вкладка). Банк должен быть открыт (<see cref="OpenBankAction"/>);
 /// что ячейка банка пуста, проверяет тот, кто ставит действие (банк в снимок мира не входит): в занятую ячейку это был бы обмен.
 /// Подтверждение — в ячейке сумки больше нет этого предмета.

@@ -49,6 +49,7 @@ internal static class ActCommands
           act repair-all        починить всё, как кнопкой «Починить все» (лавка открыта: act shop-open)
           act shop-close        закрыть лавку, как крестиком (смотреть в игре: лавка и сумка спрятались)
           act bag-split ЯЧ ПУСТАЯ_ЯЧ ЧИСЛО   отделить часть стопки в сумке в пустую ячейку
+          act bag-merge [--check]  слить в сумке стопки одного предмета, сколько влезет в стопку; --check — только показать
           act bank-put ЯЧ_СУМКИ ЯЧ_БАНКА [ЧИСЛО]   положить стопку из сумки в пустую ячейку банка или доложить (ЧИСЛО штук,
                                 по умолчанию сколько влезет) на стопку того же предмета (банк открыт)
           act bank-take ЯЧ_БАНКА ЯЧ_СУМКИ  взять стопку из банка в пустую ячейку сумки (банк открыт)
@@ -175,6 +176,8 @@ internal static class ActCommands
             return QuestCheck(reader, world, calls.Caller);
         if (name == "whisper")
             return Whisper(calls.Caller, rest);
+        if (name == "bag-merge")
+            return BagMerge(reader, runner, world, rest.Contains("--check"));
 
         var action = Build(name, rest, world, data, reader, out var problem);
         if (action is null)
@@ -212,6 +215,65 @@ internal static class ActCommands
 
         Console.WriteLine("❌ нет ответа");
         return 4;
+    }
+
+    private static string ItemText(InventoryItem i) => $"{i.Name ?? "?"} (tid {i.Tid})";
+
+    // Слить стопки: по одному переносу, после каждого — сумка заново (ячейки и числа берутся из свежего снимка)
+    private static int BagMerge(WorldReader reader, ActionRunner runner, WorldState world, bool checkOnly)
+    {
+        var unknown = world.Inventory.Where(i => i.MaxCount == 0).GroupBy(i => i.Tid).Where(g => g.Count() > 1).ToList();
+        foreach (var g in unknown)
+            Console.WriteLine($"  ? {ItemText(g.First())}: в ячейках {string.Join(", ", g.Select(i => i.Slot))} — максимум стопки неизвестен, не трогаю");
+
+        var plan = BagStacks.Plan(world.Inventory);
+        if (plan.Count == 0)
+        {
+            Console.WriteLine($"Сливать нечего (занято {world.Inventory.Count} ячеек)");
+            return 0;
+        }
+
+        Console.WriteLine($"План: {plan.Count} перенос(ов), занято {world.Inventory.Count} ячеек");
+        foreach (var m in plan)
+            Console.WriteLine($"  {ItemText(m.From)}, в стопке до {m.To.MaxCount}: {m.Count} шт. из ячейки {m.From.Slot} (×{m.From.Count}) → ячейка {m.To.Slot} (×{m.To.Count})");
+        if (checkOnly)
+            return 0;
+
+        var done = 0;
+        for (var step = 0; step < plan.Count + 5 && BagStacks.Next(world.Inventory) is { } merge; step++)
+        {
+            var action = new MergeStackAction(merge);
+            Console.WriteLine($"Действие: {action.Name}");
+            var submit = runner.Submit(new ActionOwner("probe"), action, world);
+            if (!submit.Sent)
+            {
+                Console.WriteLine($"❌ не отправлено: {submit.Outcome?.Details}");
+                return 3;
+            }
+
+            var watch = Stopwatch.StartNew();
+            ActionOutcome? outcome = null;
+            while (outcome is null && watch.Elapsed < action.Timeout + TimeSpan.FromSeconds(1))
+            {
+                Thread.Sleep(200);
+                world = reader.Read();
+                outcome = runner.Update(world).FirstOrDefault();
+            }
+
+            if (outcome is not { Status: ActionStatus.Confirmed })
+            {
+                Console.WriteLine($"❌ {(outcome is null ? "нет ответа" : outcome.ToString())}");
+                return 4;
+            }
+
+            done++;
+            Console.WriteLine($"  ✅ за {watch.ElapsedMilliseconds} мс");
+            Thread.Sleep(300);
+            world = reader.Read();
+        }
+
+        Console.WriteLine($"Готово: {done} перенос(ов), занято {world.Inventory.Count} ячеек");
+        return 0;
     }
 
     // Что видно по ходу действия — печатается при каждой перемене: каст; у воскрешения ещё скилл и пет в клетке
