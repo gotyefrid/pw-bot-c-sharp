@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -74,7 +74,7 @@ internal static class ActCommands
           act walk-npc [имя]    то же «умно» — в обход препятствий, как клик по карте
           act move-to <x> <y>   дойти до точки в координатах карты игры (как в углу экрана), не дальше 1000 м
           act fly               взлететь (на земле) или сесть (в воздухе) — как кнопкой «Полёт»
-          act fly-to <dx> <dy> <dh>  в воздухе: лететь на dx, dy метров в сторону и dh вверх (минус — вниз), не дальше 100 м
+          act fly-to <dx> <dy> <dh>  в воздухе (в воде — плыть): на dx, dy метров в сторону и dh вверх (минус — вниз, нырнуть), не дальше 100 м
           act swim-up           в воде: всплыть на шаг движением «плыть в точку» (без клавиш)
         """;
 
@@ -653,7 +653,9 @@ internal static class ActCommands
 
                 var from = w.Host.Position;
                 Console.WriteLine($"Сейчас высота {from.Height:0.0}, лечу на {from.Height + shift[2]:0.0}");
-                return new MoveAction(new Position(from.X + shift[0], from.Height + shift[2], from.Y + shift[1]), fly: true);
+                // В воде то же 3D-движение — плыть (вниз — нырнуть)
+                var swim = w.Host.InWater == true && w.Host.Flying != true;
+                return new MoveAction(new Position(from.X + shift[0], from.Height + shift[2], from.Y + shift[1]), fly: !swim, swim: swim);
 
             case "swim-up":
                 problem = "персонаж не в воде";
