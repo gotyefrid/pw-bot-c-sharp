@@ -406,7 +406,11 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             return false;
 
         var where = PetPicker.Where(w.Host, c.Water);
-        var here = PetPicker.Pick(pet, settings, where, out _);
+        // Мобы у ресурса наземные (драться с ними — на земле), а мы в полёте — летающего не зовём: сразу садимся и зовём наземного
+        // (03.12: позвали пчелу, оборотни напали — сели уже под ударами и меняли пета после боя). Решили садиться — до посадки так
+        var groundFight = w.Host.Flying == true && PetPicker.Pick(pet, settings, Habitat.Ground, out _) is not null
+                          && (_landAt is not null || guards.Count > 0 && guards.All(g => g.Mob.Lives(Habitat.Ground) && !g.Mob.Lives(Habitat.Air)));
+        var here = groundFight ? null : PetPicker.Pick(pet, settings, where, out _);
         // Стоим в воде (у берега идём по дну) — наземного здесь не призвать (игра: «Здесь невозможно призвать питомца»); водного нет
         if (here is null && c.Water.Wet)
             return GiveUpPet(c, resource, "под ногами вода — пета здесь не призвать");

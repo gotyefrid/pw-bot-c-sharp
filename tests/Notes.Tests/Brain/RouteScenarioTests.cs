@@ -242,6 +242,38 @@ public class RouteScenarioTests
     }
 
     [Fact]
+    public void GroundMobsAtResource_LandsForGroundPetEvenIfFlyingPetExists()
+    {
+        // 03.12: у ресурса наземные оборотни, есть и пчела, и скорпион — позвали пчелу в полёте. Мобы наземные — садимся,
+        // зовём наземного
+        ResourceWithAggressiveWolf(Habitat.Ground);
+        _world.SetPets(null, new PetInCage(1, 1, 0) { Habitat = Habitat.Ground }, new PetInCage(2, 1, 0) { Habitat = Habitat.Air });
+        _world.Replace(_world.Npcs.Single(n => n.Name == "Волк"), m => m with { Habitat = Habitat.Ground });
+        _world.Position = new Position(10, 30, 0);
+
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.DoesNotContain("summon 2", _actions.Calls);
+        Assert.Contains(_log, e => e.Message.StartsWith("Железная руда: Волк в 4 м от ресурса (агр 8 м) — сажусь у края зоны, позову наземного пета"));
+    }
+
+    [Fact]
+    public void FlyingMobsAtResource_FlyingPetInAir()
+    {
+        ResourceWithAggressiveWolf(Habitat.Ground);
+        _world.SetPets(null, new PetInCage(1, 1, 0) { Habitat = Habitat.Ground }, new PetInCage(2, 1, 0) { Habitat = Habitat.Air });
+        _world.Replace(_world.Npcs.Single(n => n.Name == "Волк"), m => m with { Habitat = Habitat.Air });
+        _world.Position = new Position(10, 30, 0);
+
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.Contains("summon 2", _actions.Calls);
+        Assert.DoesNotContain("fly-toggle", _actions.Calls);
+    }
+
+    [Fact]
     public void FlyingPetIsSummonedInAirNearAggroZoneOfResource()
     {
         ResourceWithAggressiveWolf(Habitat.Air);
