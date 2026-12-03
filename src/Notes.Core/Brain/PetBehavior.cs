@@ -17,7 +17,9 @@ namespace Notes.Core.Brain;
 /// </summary>
 /// <param name="retreat">Куда отойти, если пет отсюда не призывается (обычно — центр фарма); null — некуда (или режим не даёт):
 /// зовём снова там, где стоим.</param>
-public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null) : IBehavior
+/// <param name="stepAside">Центра нет, а пет не призвался — отойти на 5–20 м (подальше от воды) и звать там (сбор ресурсов); false —
+/// звать снова там, где стоим («Следовать»: держимся за главным).</param>
+public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, bool stepAside = false) : IBehavior
 {
     // Боя нет столько — отзываем (не сразу: моб мог отойти на шаг, лут ещё собирается)
     private static readonly TimeSpan CalmBeforeRecall = TimeSpan.FromSeconds(3);
@@ -81,6 +83,17 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null) :
             && (summoned.Lives(where) || inCage is not null && !inCage.Lives(where) && summoned.CanSummon(where)
                 || c.PetAhead && summoned.CanSummon(where)))
             inCage = summoned;
+        // У воды (на суше, но вода ближе 5 м) наземный появится в воде — сначала отойти от неё
+        if (inCage is null && !pet.IsSummoned && c.Water.Shore && PetPicker.Pick(pet, settings, Habitat.Ground, out _) is not null)
+        {
+            if (AwayFromWater(c))
+                return true;
+            c.Say("pet-shore", $"У воды (ближе {WaterHere.ShoreRadius:0} м) наземного пета не призвать, а места дальше от воды в {AwaySearch:0} м нет — пета пропускаю",
+                seconds: 300);
+            return false;
+        }
+        _dryAt = null;
+
         if (inCage is null)
         {
             c.Say($"pet-none-{where}", $"{char.ToUpper(problem![0])}{problem.Substring(1)} — пета пропускаю", seconds: 300);
@@ -202,9 +215,54 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null) :
 
     // Ход к центру фарма: true — идём (ход занят); false — дошли, не можем или не идём — зовём пета здесь.
     // Нашим путём (SmartWalk: рельеф, камни, в воздухе — полёт), где его нет (вода, нет рельефа) — как раньше одной командой
+    // Отойти от воды, чтобы позвать наземного: к ближайшему месту, где воды нет в ShoreRadius м (ищем до AwaySearch). true — идём
+    private const float AwaySearch = 20f;
+    private Position? _dryAt;
+
+    private bool AwayFromWater(BrainContext c)
+    {
+        var w = c.World;
+        if (!c.Runner.Capabilities.Has(Capability.Move) || c.Runner.BodyBusy(w) is not null && !_center.Active)
+            return false;
+        if (_dryAt is null)
+        {
+            _dryAt = DryLand.Nearest(c, w.Host.Position, AwaySearch);
+            if (_dryAt is { } dry)
+                c.Log.Info($"У воды (ближе {WaterHere.ShoreRadius:0} м) наземного пета не призвать — отхожу от неё на {w.Host.Position.HorizontalDistanceTo(dry):0} м");
+        }
+        if (_dryAt is not { } at)
+            return false;
+        Status = "отхожу от воды, чтобы позвать пета";
+        return Walk(c, at, "места подальше от воды");
+    }
+
+    // Дойти до точки: нашим путём, иначе — игрой. true — идём
+    private bool Walk(BrainContext c, Position goal, string what)
+    {
+        var w = c.World;
+        switch (_center.Step(c, goal, what, AtCenter))
+        {
+            case WalkStep.Walking:
+                return true;
+            case WalkStep.Arrived or WalkStep.Failed:
+                return false;
+        }
+        if (w.Host.Position.HorizontalDistanceTo(goal) <= AtCenter)
+            return false;
+        if (c.Mine.Any(a => a is MoveAction))
+            return true;
+        var move = w.Host.Flying == true ? new MoveAction(goal, AtCenter, fly: true)
+            : c.Swimming ? new MoveAction(goal, AtCenter, swim: true)
+            : new MoveAction(goal, AtCenter, MoveWay.GameRoute);
+        return c.Send(move) is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
+    }
+
     private bool GoToCenter(BrainContext c)
     {
         var w = c.World;
+        // Центра нет (сбор ресурсов): отойти на новое место — с того же звать бесполезно (у воды, вплотную к камню)
+        if (retreat is null && stepAside && _toCenter)
+            return StepAside(c);
         if (retreat?.Invoke(c) is not { } center || !c.Runner.Capabilities.Has(Capability.Move)
             || w.Host.Position.HorizontalDistanceTo(center) <= AtCenter || c.Runner.BodyBusy(w) is not null && !_center.Active)
         {
@@ -240,6 +298,33 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null) :
         return false;
     }
 
+    // Пет не призвался, центра нет — к ближайшему месту в 5–20 м подальше от воды, оттуда звать снова
+    private Position? _aside;
+
+    private bool StepAside(BrainContext c)
+    {
+        var w = c.World;
+        if (!c.Runner.Capabilities.Has(Capability.Move) || c.Runner.BodyBusy(w) is not null && !_center.Active)
+        {
+            (_toCenter, _aside) = (false, null);
+            return false;
+        }
+        if (_aside is null)
+        {
+            _aside = DryLand.Nearest(c, w.Host.Position, AwaySearch) ?? DryLand.Nearest(c, w.Host.Position, AwaySearch, clear: 0);
+            if (_aside is not { } to)
+            {
+                _toCenter = false;
+                return false;
+            }
+            c.Log.Info($"Пет отсюда не призывается — отхожу на {w.Host.Position.HorizontalDistanceTo(to):0} м и зову там");
+        }
+        if (Walk(c, _aside.Value, "места, откуда позвать пета"))
+            return true;
+        (_toCenter, _aside) = (false, null);
+        return false;
+    }
+
     // Наш путь к центру фарма — свои действия ходьбы
     private readonly SmartWalk _center = new();
 
@@ -249,7 +334,7 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null) :
         if (outcome.Action is SummonPetAction && outcome.Status is ActionStatus.Rejected or ActionStatus.Timeout)
             _toCenter = true;
         // Своим путём шаги — отрезки: дошли ли до центра, решает SmartWalk
-        if (outcome.Action is MoveAction && !_center.Active)
+        if (outcome.Action is MoveAction && !_center.Active && retreat is not null)
             _toCenter = false;
         if (outcome.Action is UseItemAction { Use: ItemUse.PetFood } feed && outcome.Status != ActionStatus.Failed)
             c.Log.Info(_feeding.Report(feed.Item.Tid, outcome.Status == ActionStatus.Confirmed, c.Now));
@@ -264,5 +349,7 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null) :
         Status = null;
         _calmSince = null;
         _toCenter = false;
+        _dryAt = null;
+        _aside = null;
     }
 }

@@ -161,7 +161,7 @@ public static class BotModes
         var combat = new CombatBehavior(defendOnly: true, leaveDangerous: true, area: InFarmArea);
         var route = new RouteBehavior(tools, routeStart);
         return new BotBrain(context,
-            [new DeathReturnBehavior(route.AfterDeath), new SurvivalBehavior(), new UselessCastBehavior(), new EscapeBehavior(route), new FightStanceBehavior(), new PetBehavior(),
+            [new DeathReturnBehavior(route.AfterDeath), new SurvivalBehavior(), new UselessCastBehavior(), new EscapeBehavior(route), new FightStanceBehavior(), new PetBehavior(stepAside: true),
              new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new GatherBehavior(tools, route, petAhead: true), combat, new LootBehavior(), route],
             main: combat);
     }

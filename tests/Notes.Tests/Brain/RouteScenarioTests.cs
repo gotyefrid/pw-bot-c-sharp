@@ -343,7 +343,7 @@ public class RouteScenarioTests
     [Fact]
     public void GroundPetOverWaterFliesToNearestDryLandThenLands()
     {
-        // Под персом (10, 0) вода до x 14 — сесть нельзя (пета не призвать): ближайшая суша вне агра волка — в 10 м
+        // Под персом (10, 0) вода до x 14 — сесть нельзя (пета не призвать): ближайшая суша вне агра волка и в 5 м от воды — в 15 м
         ResourceWithAggressiveWolf(Habitat.Ground);
         _wet = (x, _) => x < 14;
         _world.Position = new Position(10, 30, 0);
@@ -351,7 +351,7 @@ public class RouteScenarioTests
         Tick();
         Tick();
 
-        Assert.Contains(_log, e => e.Message.Contains("внизу вода; лечу к свободному месту в 10 м"));
+        Assert.Contains(_log, e => e.Message.Contains("внизу вода; лечу к свободному месту в 15 м"));
         Assert.True(_actions.FlyPoints.Last().X >= 14);
     }
 
@@ -396,6 +396,56 @@ public class RouteScenarioTests
             Tick();
         Assert.Contains("summon 1", _actions.Calls);
         Assert.Contains(_log, e => e.Message == "Вода: вышел на сушу");
+    }
+
+    // Перс на суше у точки (10, 0), наземный пет не призван и нужен
+    private void GroundPetOnLand(Position at)
+    {
+        OurPath();
+        _settings.Route.Points = [RoutePoint.At("Руда", at)];
+        _settings.Pet.Enabled = true;
+        _world.Flying = false;
+        _world.Position = at;
+        _world.SetPets(null, new PetInCage(1, 1, 0) { Habitat = Habitat.Ground });
+    }
+
+    [Fact]
+    public void OnShoreWaterCloserThan5m_WalksAwayFromWaterThenSummons()
+    {
+        // 03.12: перс на суше, вода в 1 м — пет появлялся в воде, сервер отказывал раз за разом. Сначала отойти от воды на 5 м
+        GroundPetOnLand(new Position(10, 0, 0));
+        _wet = (x, _) => x < 9;
+
+        for (var i = 0; i < 4; i++)
+            Tick();
+        Assert.DoesNotContain("summon 1", _actions.Calls);
+        Assert.Contains(_log, e => e.Message.StartsWith("У воды (ближе 5 м) наземного пета не призвать — отхожу от неё на 5 м"));
+        var away = _actions.MovePoints.Last();
+        Assert.True(away.X >= 14, $"отхожу в {away}");
+
+        _world.Position = away;
+        for (var i = 0; i < 4; i++)
+            Tick();
+        Assert.Contains("summon 1", _actions.Calls);
+    }
+
+    [Fact]
+    public void PetNotSummoned_StepsAsideAndCallsThere()
+    {
+        // Призыв не подтвердился (рядом камень, вода, которой нет в файлах) — центра нет, с того же места звать бесполезно: отойти
+        GroundPetOnLand(new Position(10, 0, 0));
+
+        Tick();
+        Assert.Contains("summon 1", _actions.Calls);
+        for (var i = 0; i < 40; i++)
+            Tick(0.25); // 10 с — призыв не подтвердился
+        Assert.Contains(_log, e => e.Message.StartsWith("Пет отсюда не призывается — отхожу на 5 м и зову там"));
+        Assert.Equal(1, _actions.Calls.Count(a => a == "summon 1"));
+
+        _world.Position = _actions.MovePoints.Last();
+        for (var i = 0; i < 4; i++)
+            Tick();
+        Assert.Equal(2, _actions.Calls.Count(a => a == "summon 1"));
     }
 
     [Fact]
@@ -685,7 +735,7 @@ public class RouteScenarioTests
     [Fact]
     public void GroundMobAttackingOverWater_BotFliesToDryLandBeforeLanding()
     {
-        // Под персом (0, 0) вода до x 12: садиться не в воду — сначала к ближайшей суше, там «Полёт»
+        // Под персом (0, 0) вода до x 12: садиться не в воду — к ближайшей суше не ближе 5 м от воды (x 20), там «Полёт»
         OurPath();
         _wet = (x, _) => x < 12;
         AirRoute(0, 300);
@@ -700,7 +750,7 @@ public class RouteScenarioTests
         Tick();
         Assert.DoesNotContain("fly-toggle", _actions.Calls);
         Assert.True(_actions.FlyPoints.Last().X >= 12, $"летим в {_actions.FlyPoints.Last()}");
-        Assert.Contains(_log, e => e.Message.StartsWith("Волк наземный, а внизу вода — лечу к суше в 15 м"));
+        Assert.Contains(_log, e => e.Message.StartsWith("Волк наземный, а внизу вода — лечу к суше в 20 м"));
 
         // Долетели до суши — садимся
         _world.Position = _actions.FlyPoints.Last();

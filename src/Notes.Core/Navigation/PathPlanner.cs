@@ -231,6 +231,26 @@ public sealed class PathPlanner
         return depth >= WetDepth ? depth : 0;
     }
 
+    /// <summary>
+    /// Есть ли вода ближе <paramref name="radius"/> м от точки (под ней или вокруг: кольца через метр, 16 направлений); null — место
+    /// ещё не прочитано.
+    /// </summary>
+    public bool? WaterWithin(float x, float y, float radius)
+    {
+        if (WaterDepth(x, y) is not { } here)
+            return null;
+        if (here > 0)
+            return true;
+        for (var r = 1f; r <= radius; r += 1f)
+            for (var i = 0; i < 16; i++)
+            {
+                var a = 2 * Math.PI * i / 16;
+                if (WaterDepth(x + r * (float)Math.Cos(a), y + r * (float)Math.Sin(a)) > 0)
+                    return true;
+            }
+        return false;
+    }
+
     /// <summary>Воздух вокруг двух точек (для показа: земля и тела).</summary>
     public IAirSpace SpaceAround(Position a, Position b)
     {

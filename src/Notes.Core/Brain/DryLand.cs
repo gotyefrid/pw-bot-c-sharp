@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using Notes.Core.World;
 
 namespace Notes.Core.Brain;
@@ -15,13 +15,17 @@ public static class DryLand
     /// <summary>Под точкой вода.</summary>
     public static bool Wet(BrainContext c, float x, float y) => c.Planner?.WaterDepth(x, y) > 0;
 
+    /// <summary>Вода ближе <paramref name="radius"/> м (или под точкой).</summary>
+    public static bool NearWater(BrainContext c, float x, float y, float radius)
+        => radius <= 0 ? Wet(c, x, y) : c.Planner?.WaterWithin(x, y, radius) == true;
+
     /// <summary>
     /// Ближайшее сухое место вокруг <paramref name="from"/> (на его высоте): кольца через 5 м до <paramref name="search"/> м, 24
     /// направления; на кольце — с самой большой оценкой <paramref name="score"/> (не меньше <paramref name="minScore"/>; без оценки —
-    /// первое). null — нет.
+    /// первое). Сухое — и воды ближе <paramref name="clear"/> м нет (там садимся звать наземного пета: он появляется рядом). null — нет.
     /// </summary>
     public static Position? Nearest(BrainContext c, Position from, float search = Search, Func<float, float, float>? score = null,
-        float minScore = float.MinValue)
+        float minScore = float.MinValue, float clear = WaterHere.ShoreRadius)
     {
         for (var r = 5f; r <= search; r += 5f)
         {
@@ -34,7 +38,7 @@ public static class DryLand
                 var x = from.X + r * (float)Math.Cos(angle);
                 var y = from.Y + r * (float)Math.Sin(angle);
                 var s = score?.Invoke(x, y) ?? 0;
-                if (s < bestScore || Wet(c, x, y))
+                if (s < bestScore || NearWater(c, x, y, clear))
                     continue;
                 if (score is null)
                     return new Position(x, from.Height, y);

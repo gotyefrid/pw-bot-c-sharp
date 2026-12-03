@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using Notes.Core.Navigation;
 using Notes.Core.World;
 
@@ -11,8 +11,15 @@ namespace Notes.Core.Brain;
 /// </summary>
 /// <param name="Swimming">Плывёт (память).</param>
 /// <param name="Depth">Глубина под ногами по файлам клиента, м: 0 — суша; null — не знаем (место ещё читается, файлов нет).</param>
-public readonly record struct WaterHere(bool Swimming, float? Depth)
+/// <param name="Shore">На суше, но вода ближе <see cref="ShoreRadius"/> м: наземного пета не призвать — он появляется рядом, в воду.</param>
+public readonly record struct WaterHere(bool Swimming, float? Depth, bool Shore = false)
 {
+    /// <summary>
+    /// Ближе столько метров к воде наземного пета не призвать: появляется рядом с персом, бывает — в воде (03.12: перс на суше,
+    /// вода в 1 м — «не подтвердилось» раз за разом). 5 м — с запасом, согласовано с владельцем.
+    /// </summary>
+    public const float ShoreRadius = 5f;
+
     public static readonly WaterHere Dry = new(false, 0);
 
     /// <summary>Перс в воде: плывёт или стоит в ней.</summary>
@@ -26,11 +33,14 @@ public readonly record struct WaterHere(bool Swimming, float? Depth)
         if (host.Flying == true)
             return Dry;
         var depth = planner?.WaterDepth(host.Position.X, host.Position.Y);
-        return new WaterHere(host.InWater == true, depth);
+        var water = new WaterHere(host.InWater == true, depth);
+        return water.Wet || depth is null ? water
+            : water with { Shore = planner!.WaterWithin(host.Position.X, host.Position.Y, ShoreRadius) == true };
     }
 
     public override string ToString()
-        => Swimming ? $"плывёт{DepthText}" : Depth > 0 ? $"стоит в воде{DepthText}" : Depth is null ? "не знаю, есть ли вода" : "на суше";
+        => Swimming ? $"плывёт{DepthText}" : Depth > 0 ? $"стоит в воде{DepthText}" : Depth is null ? "не знаю, есть ли вода"
+            : Shore ? $"на берегу (вода ближе {ShoreRadius:0} м)" : "на суше";
 
     private string DepthText => Depth > 0 ? string.Format(CultureInfo.CurrentCulture, ", глубина {0:0.0} м", Depth) : "";
 }

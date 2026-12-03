@@ -446,7 +446,7 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
             return null;
         if (!DryLand.Wet(c, point.X, point.Y) && here.HorizontalDistanceTo(point) > 2f)
             return point with { Height = here.Height };
-        return DryLand.Nearest(c, here);
+        return DryLand.Nearest(c, here) ?? DryLand.Nearest(c, here, clear: 0);
     }
 
     private static bool OurPath(BrainContext c) => c.Planner is not null && !c.Swimming && c.World.Host.InWater != true;

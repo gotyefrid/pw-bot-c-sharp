@@ -95,7 +95,7 @@ public sealed class FightStanceBehavior : IBehavior
             _landAt = null;
             if (DryLand.Wet(c, here.X, here.Y))
             {
-                _landAt = DryLand.Nearest(c, here);
+                _landAt = DryLand.Nearest(c, here) ?? DryLand.Nearest(c, here, clear: 0);
                 c.Log.Info(_landAt is { } dry
                     ? $"{mob.Name} наземный, а внизу вода — лечу к суше в {here.HorizontalDistanceTo(dry):0} м и сяду там"
                     : $"{mob.Name} наземный, внизу вода, а суши ближе {DryLand.Search:0} м нет — сажусь в воду");
