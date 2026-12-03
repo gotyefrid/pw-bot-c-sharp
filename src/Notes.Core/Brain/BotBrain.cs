@@ -54,6 +54,19 @@ public sealed class BotBrain : IBotRunner
             _newSettings = settings.Clone();
     }
 
+    // Вошёл в воду, вышел, поплыл — в лог; глубину ещё не знаем (место читается) — прежнее, пока не прочитается
+    private void NoteWater(WaterHere now)
+    {
+        var was = _context.Water;
+        if (!now.Swimming && now.Depth is null && was.Depth is not null && was.Wet)
+            now = was with { Swimming = false };
+        _context.Water = now;
+        if (Kind(now) != Kind(was) && now.Depth is not null | now.Swimming)
+            _context.Log.Info(now.Wet ? $"Вода: {now}" : "Вода: вышел на сушу");
+    }
+
+    private static int Kind(WaterHere w) => w.Swimming ? 2 : w.Wading ? 1 : 0;
+
     public void Tick(WorldState world)
     {
         string? stop = null;
@@ -76,6 +89,7 @@ public sealed class BotBrain : IBotRunner
             }
 
             _context.Executor.Update(world);
+            NoteWater(WaterHere.Of(world.Host, _context.Planner));
             Deliver();
             _context.InMiddle = _behaviors.OfType<IMultiStepBehavior>().Select(b => b.InMiddle).FirstOrDefault(s => s is not null);
 

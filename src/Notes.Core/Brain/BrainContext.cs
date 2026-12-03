@@ -117,6 +117,9 @@ public sealed class BrainContext
 
     public DateTime Now => World.Time;
 
+    /// <summary>Перс и вода: плывёт или стоит в воде (по файлам клиента — и мелкой, которую память не показывает). Ставит мозг перед ходом.</summary>
+    public WaterHere Water { get; internal set; } = WaterHere.Dry;
+
     /// <summary>Перс в воде, и сервер умеет ход в точку с высотой — ходить «плыть в» (<see cref="MoveAction.Swim"/>), иначе глубина не меняется.</summary>
     public bool Swimming => World.Host.InWater == true && Runner.Capabilities.Has(Capability.FlyTo);
 

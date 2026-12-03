@@ -211,6 +211,26 @@ public sealed class PathPlanner
             (int)Math.Ceiling((Math.Max(a.X, b.X) + margin) / SpaceGrid), (int)Math.Ceiling((Math.Max(a.Y, b.Y) + margin) / SpaceGrid));
     }
 
+    /// <summary>Мельче этого (м) — суша: у кромки рельеф и вода из файлов расходятся на сантиметры.</summary>
+    public const float WetDepth = 0.1f;
+
+    /// <summary>
+    /// Глубина воды в точке по файлам клиента (поверхность − земля), м: 0 — суша (или мельче <see cref="WetDepth"/>); null — место
+    /// ещё не прочитано (начинает читать в фоне, как <see cref="Ready"/>) или воды здесь не знаем. Память игры мелкую воду не
+    /// показывает: по колено перс «на земле», а наземного пета сервер уже не даёт.
+    /// </summary>
+    public float? WaterDepth(float x, float y)
+    {
+        var at = new Position(x, 0, y);
+        if (!Ready(at, at) || SpaceAround(at, at) is not IWaterSpace water)
+            return null;
+        var space = SpaceAround(at, at);
+        if (space.Ground(x, y) is not { } ground)
+            return null;
+        var depth = water.WaterSurface(x, y) is { } surface ? surface - ground : 0;
+        return depth >= WetDepth ? depth : 0;
+    }
+
     /// <summary>Воздух вокруг двух точек (для показа: земля и тела).</summary>
     public IAirSpace SpaceAround(Position a, Position b)
     {

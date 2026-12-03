@@ -400,7 +400,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         var where = PetPicker.Where(w.Host);
         var here = PetPicker.Pick(pet, settings, where, out _);
         // Стоим в воде (у берега идём по дну) — наземного здесь не призвать (игра: «Здесь невозможно призвать питомца»)
-        if (here is not null && w.Host.Flying != true && Wet(c, host.X, host.Y) && !here.Lives(Habitat.Air))
+        if (here is not null && c.Water.Wet && !here.Lives(Habitat.Air))
             return GiveUpPet(c, resource, "под ногами вода — пета здесь не призвать");
 
         c.PetAheadUntil = c.Now + PetHold;
@@ -597,12 +597,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     }
 
     // Вода в точке по нашей карте (место уже прочитано: ждать чтения файлов ход не будет); не знаем — суша
-    private static bool Wet(BrainContext c, float x, float y)
-    {
-        var at = new Position(x, 0, y);
-        return c.Planner is { } planner && planner.Ready(at, at) && planner.SpaceAround(at, at) is var space
-               && space is IWaterSpace water && space.Ground(x, y) is { } ground && water.WaterSurface(x, y) > ground;
-    }
+    private static bool Wet(BrainContext c, float x, float y) => c.Planner?.WaterDepth(x, y) > 0;
 
     private bool GiveUpPet(BrainContext c, GroundItem resource, string why)
     {

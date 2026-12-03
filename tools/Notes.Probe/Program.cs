@@ -110,6 +110,8 @@ internal static class Program
                     return WithClient(rest, (profile, game) => SpeedCommand.Run(profile, game, rest));
                 case "sight":
                     return WithClient(rest, (profile, game) => SightCommand.Run(profile, game, rest));
+                case "water":
+                    return WithClient(rest, (profile, game) => WaterCommand.Run(profile, game, rest));
                 case "go":
                     return GoCommand.Run(LoadProfile(rest), rest);
                 case "air":
@@ -167,6 +169,7 @@ internal static class Program
         Console.WriteLine(GoCommand.Usage);
         Console.WriteLine(SpeedCommand.Usage);
         Console.WriteLine(SightCommand.Usage);
+        Console.WriteLine(WaterCommand.Usage);
         Console.WriteLine("  selftest  проверить, что снимок разумный (HP ≤ MaxHP, типы мобов…), и замерить скорость");
         Console.WriteLine();
         Console.WriteLine("ЗАПУСК КЛИЕНТА (открывает игру — запускает владелец):");
