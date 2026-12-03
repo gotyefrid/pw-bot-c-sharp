@@ -26,6 +26,13 @@ public sealed record GroundPathOptions
     /// <summary>Больше клеток не перебирать — пути нет.</summary>
     public int MaxExplored { get; init; } = 400_000;
 
+    /// <summary>
+    /// Дольше не искать — пути нет (прямая проходима — идём по ней). Поиск идёт и в ходе мозга: 03.12 ресурс за волком (перс и ресурс
+    /// в его агре) — вся сетка дорогая, перебор с прыжками на каждой клетке шёл 74 с, бот стоял, пока волк его бил. Обычный поиск —
+    /// до 2 с.
+    /// </summary>
+    public TimeSpan TimeLimit { get; init; } = TimeSpan.FromSeconds(2.5);
+
     /// <summary>Агр мобов, который обходить (пусто — не смотрим на мобов). Шар агра проверяется на высоте груди над землёй.</summary>
     public IReadOnlyList<AirDanger> Dangers { get; init; } = [];
 
@@ -298,9 +305,10 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         if (grid.Anchor(to, false) is not { } goal)
             return new GroundPathResult([], "к цели не подойти (стена или препятствие вокруг)", 0) { Cell = grid.Step };
 
-        var (cells, explored) = grid.Search(start, goal, Options.MaxExplored);
+        var (cells, explored, outOfTime) = grid.Search(start, goal, Options.MaxExplored, Options.TimeLimit);
         if (cells is null)
-            return new GroundPathResult([], explored >= Options.MaxExplored ? $"пути нет: перебрано {explored} клеток" : "пути нет: всё закрыто", explored)
+            return new GroundPathResult([], outOfTime ? $"путь не посчитался за {Options.TimeLimit.TotalSeconds:0.#} с (перебрано {explored} клеток)"
+                    : explored >= Options.MaxExplored ? $"пути нет: перебрано {explored} клеток" : "пути нет: всё закрыто", explored)
                 { Cell = grid.Step };
 
         var raw = new List<(float X, float Y)> { (from.X, from.Y) };
@@ -639,8 +647,9 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             return best;
         }
 
-        public (List<int>? Path, int Explored) Search(int start, int goal, int maxExplored)
+        public (List<int>? Path, int Explored, bool OutOfTime) Search(int start, int goal, int maxExplored, TimeSpan timeLimit)
         {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             var target = Center(goal);
             var g = new Dictionary<int, float> { [start] = 0 };
             var parent = new Dictionary<int, int>();
@@ -660,10 +669,13 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                     while (parent.TryGetValue(k, out var p))
                         path.Add(k = p);
                     path.Reverse();
-                    return (path, explored);
+                    return (path, explored, false);
                 }
                 if (++explored >= maxExplored)
-                    return (null, explored);
+                    return (null, explored, false);
+                // Часы — не на каждой клетке: клетка с прыжками — единицы миллисекунд
+                if ((explored & 63) == 0 && clock.Elapsed > timeLimit)
+                    return (null, explored, true);
 
                 int i = k / _ny, j = k % _ny;
                 var here = Center(k);
@@ -710,7 +722,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                         if (!closed.Contains(n))
                             Relax(b, n, cost, twice);
             }
-            return (null, explored);
+            return (null, explored, false);
 
             void Relax(int k, int n, float cost, JumpKind? twice)
             {

@@ -247,4 +247,28 @@ public class GroundPathFinderTests
         var finder = new GroundPathFinder(new Space((x, _) => x >= 50 ? 12 : 0), new GroundPathOptions { Jumps = true });
         Assert.False(finder.Find(P(30, 0), P(70, 0, 12)).Found);
     }
+
+    [Fact]
+    public void GivesUpSearchOutOfTimeButKeepsStraight()
+    {
+        // 03.12: перс и ресурс в агре волка между ними — вся сетка дорогая, поиск шёл 74 с, бот стоял под ударами.
+        // Не уложился в предел — прямая (она проходима) как есть
+        var danger = new AirDanger(P(5, 0), 13, "Волк");
+        var finder = new GroundPathFinder(new Space((_, _) => 0), new GroundPathOptions { Dangers = [danger], TimeLimit = TimeSpan.Zero });
+        var path = finder.Find(P(0, 0), P(16, 0));
+
+        Assert.True(path.Found, path.Problem);
+        Assert.Equal(2, path.Points.Count);
+    }
+
+    [Fact]
+    public void SaysOutOfTimeWhenNoStraight()
+    {
+        // Стена поперёк прямой с проходом сбоку: без поиска пути нет, предел вышел — так и говорим
+        var finder = new GroundPathFinder(new Space((x, y) => x is > 9 and < 11 && y < 40 ? 50 : 0), new GroundPathOptions { TimeLimit = TimeSpan.Zero });
+        var path = finder.Find(P(0, 0), P(20, 0));
+
+        Assert.False(path.Found);
+        Assert.Contains("не посчитался", path.Problem);
+    }
 }
