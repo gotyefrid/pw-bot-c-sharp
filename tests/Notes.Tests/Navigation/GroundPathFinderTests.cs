@@ -39,35 +39,44 @@ public class GroundPathFinderTests
         Assert.Equal(Math.Sqrt(50 * 50 + 20 * 20) / 5.1, path.Seconds, 1);
     }
 
-    [Fact]
-    public void GoesAroundPondInsteadOfWadingThrough()
+    // Пруд: дно на 5 м ниже берега, поверхность — вровень с берегом (0); берег под водой — отвесная стенка
+    private sealed class PondSpace(Func<float, float, bool> wet) : IAirSpace, IWaterSpace
     {
-        // Пруд поперёк прямой (x 10…20, y −30…30): в обход ≈ 67 м, вброд — 30 м, но 10 м воды дороже — обходим, ни шага в воде
+        public float? Ground(float x, float y) => wet(x, y) ? -5 : 0;
+        public bool Blocked(float x, float h, float y, float radius) => false;
+        public float? WaterSurface(float x, float y) => wet(x, y) ? 0 : null;
+    }
+
+    [Fact]
+    public void GoesStraightThroughPond()
+    {
+        // Вода для ходьбы — ровное место: пруд поперёк прямой не обходим, идём напрямик
         var finder = new GroundPathFinder(new WetSpace((x, y) => x is > 10 and < 20 && y is > -30 and < 30));
         var path = finder.Find(P(0, 0), P(30, 0));
 
         AssertWalkable(finder, path);
-        Assert.True(path.Length > 50, $"путь {path.Length:0} м");
-        for (var i = 1; i < path.Points.Count; i++)
-        {
-            var a = path.Points[i - 1];
-            var b = path.Points[i];
-            for (var t = 0f; t <= 1; t += 0.05f)
-            {
-                var x = a.X + (b.X - a.X) * t;
-                var y = a.Y + (b.Y - a.Y) * t;
-                Assert.False(x is > 10.5f and < 19.5f && y is > -29.5f and < 29.5f, $"шаг в воде: {x:0.0} {y:0.0}");
-            }
-        }
+        Assert.Equal(2, path.Points.Count);
     }
 
     [Fact]
-    public void WadesThroughWaterWhenNoWayAround()
+    public void LeavesDeepPondWithoutJumping()
     {
-        // Вода во всю ширину — иначе не пройти: путь есть, через воду
-        var path = new GroundPathFinder(new WetSpace((x, _) => x is > 10 and < 20)).Find(P(0, 0), P(30, 0));
+        // 03.12: перс в пруду у берега, ресурс на суше. По дну берег — стенка 5 м, и путь ждал прыжка; по воде — ровно, выходим шагом
+        var finder = new GroundPathFinder(new PondSpace((x, _) => x < 10), new GroundPathOptions { Jumps = true });
+        var path = finder.Find(P(7, 0, -5), P(30, 0));
 
-        Assert.True(path.Found, path.Problem);
+        AssertWalkable(finder, path);
+        Assert.Empty(path.Jumps);
+        Assert.Equal(2, path.Points.Count);
+    }
+
+    [Fact]
+    public void NoJumpFromWater()
+    {
+        var finder = new GroundPathFinder(new PondSpace((x, _) => x < 10), new GroundPathOptions { Jumps = true });
+
+        Assert.Null(finder.Jump(7, 0, 1, 0, JumpKind.Single, 5, out var why));
+        Assert.Contains("из воды", why);
     }
 
     [Fact]

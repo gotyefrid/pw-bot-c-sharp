@@ -32,12 +32,6 @@ public sealed record GroundPathOptions
     /// <summary>Во сколько раз метр в агре дороже обычного: насквозь — только если обход совсем далёкий (узкий проход).</summary>
     public float DangerCost { get; init; } = 20f;
 
-    /// <summary>
-    /// Во сколько раз метр по воде (<see cref="IWaterSpace"/>) дороже метра по суше: через воду — только если обход очень далёкий.
-    /// У берега перс идёт по дну, но там не призвать пета, а с берега бывает не выйти (02.12: стояла по колено 1,5 часа).
-    /// </summary>
-    public float WaterCost { get; init; } = 10f;
-
     /// <summary>Вход в агр ещё одного моба — как столько метров крюка (см. <see cref="AirPathOptions.EntryCost"/>).</summary>
     public float EntryCost { get; init; } = 300f;
 
@@ -146,7 +140,9 @@ public sealed record GroundPathResult(IReadOnlyList<Position> Points, string? Pr
 /// по ней можно — перс съезжает. Прямая свободна и не медленнее —
 /// прямая; иначе A* по сетке (8 соседей; шаг растёт с расстоянием: на километр — 8 м), каждый шаг проверяется по рельефу через метр
 /// (стенка уже клетки не пропадёт). Потом срезаются углы, если срез не медленнее.
-/// <para>Воду не знает: озеро для него — ровное дно.</para>
+/// <para>Вода (<see cref="IWaterSpace"/>) — ровное место на уровне её поверхности, как суша: по мелкой перс идёт, по глубокой плывёт,
+/// на берег выходит сам. Дна под водой не видим — иначе берег из-под воды выглядит уступом, и путь ждёт прыжка (03.12: перс час
+/// прыгал на месте по колено в пруду). Из воды не прыгаем: по ровному прыжок не нужен.</para>
 /// </summary>
 public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options = null)
 {
@@ -225,9 +221,14 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     public JumpLanding? Jump(float ax, float ay, float dx, float dy, JumpKind twice, float reach, out string? why)
     {
         why = null;
-        if (space.Ground(ax, ay) is not { } start)
+        if (Ground(ax, ay) is not { } start)
         {
             why = "земли под стартом нет";
+            return null;
+        }
+        if (InWater(ax, ay))
+        {
+            why = "старт в воде — из воды не прыгаем";
             return null;
         }
         var length = (float)Math.Sqrt(dx * dx + dy * dy);
@@ -241,7 +242,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             var run = Math.Min(reach, JumpArc.Forward * t);
             float x = ax + dx * run, y = ay + dy * run;
             var h = start + JumpArc.Height(t, twice);
-            if (space.Ground(x, y) is not { } g)
+            if (Ground(x, y) is not { } g)
             {
                 why = "земли нет";
                 return null;
@@ -258,7 +259,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             // Ноги дошли до земли: на подъёме дуги — врезались в склон; на спуске — сели
             var up = JumpArc.Height(t, twice) > JumpArc.Height(t - JumpDt, twice);
             // Круче предела сесть можно, если склон дальше по ходу идёт вниз — съедем (как бегом вниз по стене); вверх — стена
-            var steepUp = Steepness(x, y) > maxRise && !(space.Ground(x + dx, y + dy) is { } ahead && ahead < g - 0.3f);
+            var steepUp = Steepness(x, y) > maxRise && !(Ground(x + dx, y + dy) is { } ahead && ahead < g - 0.3f);
             if (up || steepUp || Blocked(x, y, g))
             {
                 why = up ? $"врезался в склон через {run:0.0} м" : steepUp ? $"сел на круче предела через {run:0.0} м" : $"у места приземления тело ({run:0.0} м)";
@@ -341,16 +342,23 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     private GroundPathResult Result(List<Position> points, float cost, int explored, float cell)
         => new(points, null, explored) { Seconds = cost / Options.RunSpeed, Cell = cell };
 
-    private Position OnGround(float x, float y, float fallback) => new(x, space.Ground(x, y) ?? fallback, y);
+    private Position OnGround(float x, float y, float fallback) => new(x, Ground(x, y) ?? fallback, y);
 
-    private float? GroundAt(float x, float y) => space.Ground(x, y);
+    private float? GroundAt(float x, float y) => Ground(x, y);
+
+    // Где ступает перс: земля, а в воде — её поверхность (см. описание класса)
+    private float? Ground(float x, float y)
+        => space.Ground(x, y) is { } g && space is IWaterSpace water && water.WaterSurface(x, y) is { } surface && surface > g ? surface : space.Ground(x, y);
+
+    private bool InWater(float x, float y)
+        => space is IWaterSpace water && space.Ground(x, y) is { } g && water.WaterSurface(x, y) > g;
 
     // Крутизна поверхности (тангенс угла): перепад по x и по y на полметра в обе стороны
     private float Steepness(float x, float y)
     {
         const float h = 0.5f;
-        if (space.Ground(x - h, y) is not { } w || space.Ground(x + h, y) is not { } e
-            || space.Ground(x, y - h) is not { } s || space.Ground(x, y + h) is not { } n)
+        if (Ground(x - h, y) is not { } w || Ground(x + h, y) is not { } e
+            || Ground(x, y - h) is not { } s || Ground(x, y + h) is not { } n)
             return 0;
         float gx = (e - w) / (2 * h), gy = (n - s) / (2 * h);
         return (float)Math.Sqrt(gx * gx + gy * gy);
@@ -367,7 +375,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         var maxRise = MaxRise;
         var cost = 0f;
         // Начало тела не проверяет: перс бывает прижат к камню — мешает только то, что дальше
-        var prev = space.Ground(ax, ay);
+        var prev = Ground(ax, ay);
         // Чей агр вокруг: вход в агр нового моба — штраф EntryCost
         var inside = Options.Dangers.Count > 0 ? Groups(ax, ay, prev) : NoGroups;
         for (var i = 1; i <= steps; i++)
@@ -375,7 +383,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             var t = (float)i / steps;
             var x = ax + (bx - ax) * t;
             var y = ay + (by - ay) * t;
-            var g = space.Ground(x, y);
+            var g = Ground(x, y);
             if (prev is { } p0 && g is { } g1)
             {
                 // Стена — по крутизне самой поверхности, а не подъёму вдоль пути: наискосок по склону 67° игра не пустила
@@ -394,8 +402,6 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             }
             if (InDanger(x, y, g))
                 cost += (Options.DangerCost - 1) * d;
-            if (space is IWaterSpace water && g is { } wet && water.WaterSurface(x, y) > wet)
-                cost += (Options.WaterCost - 1) * d;
             if (Options.Dangers.Count > 0)
             {
                 var now = Groups(x, y, g);
@@ -455,7 +461,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         {
             var t = (i + 0.5f) / steps;
             float x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
-            if (InDanger(x, y, space.Ground(x, y)))
+            if (InDanger(x, y, Ground(x, y)))
                 inside++;
         }
         return length * inside / steps;

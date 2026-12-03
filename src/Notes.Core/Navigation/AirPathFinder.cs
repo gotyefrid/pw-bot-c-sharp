@@ -18,8 +18,7 @@ public interface IAirSpace
 
 /// <summary>
 /// Вода над картой (по файлам клиента, <see cref="SceneWater"/>): у места, где её не знают (проверки без файлов), — нет. По земле
-/// вода дорогая (<see cref="GroundPathOptions.WaterCost"/>): у берега перс идёт по дну, но там не призвать пета, и с берега бывает
-/// не выйти.
+/// вода — ровное место на уровне поверхности (<see cref="GroundPathFinder"/>): для ходьбы не препятствие, только для наземного пета.
 /// </summary>
 public interface IWaterSpace
 {
