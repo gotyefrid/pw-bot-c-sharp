@@ -132,6 +132,8 @@ public sealed class LiveScene : IDisposable
         _motion.Observe(w.Time, w.Npcs);
         var state = AirScene.FromWorld(w, AggroMargin, _motion);
         state.Status = now.Status;
+        if (Brain.WaterHere.Of(w.Host, _planner) is { Wet: true } water)
+            state.Water = water.ToString();
         if (now.Goal is { } goal)
         {
             state.Goal = AirScene.Point(goal);

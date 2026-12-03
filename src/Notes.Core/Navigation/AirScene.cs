@@ -23,6 +23,8 @@ public static class AirScene
         [JsonProperty("host")] public float[]? Host { get; set; }
         [JsonProperty("name")] public string? Name { get; set; }
         [JsonProperty("flying")] public bool Flying { get; set; }
+        /// <summary>Перс в воде — как видит бот («стоит в воде, глубина 0,4 м», «плывёт…»); не в воде — null.</summary>
+        [JsonProperty("water")] public string? Water { get; set; }
         [JsonProperty("status")] public string? Status { get; set; }
         [JsonProperty("mobs")] public List<Mob> Mobs { get; set; } = [];
         [JsonProperty("items")] public List<Item> Items { get; set; } = [];
@@ -103,6 +105,17 @@ public static class AirScene
                 if (i + j > 0)
                     json.Append(',');
                 json.Append(space.Ground(minX + i * step, minY + j * step) is { } g ? F(g) : "null");
+            }
+        // Вода: высота поверхности в узле, где она выше земли; иначе null
+        json.Append("],\"water\":[");
+        var water = space as IWaterSpace;
+        for (var j = 0; j < ny; j++)
+            for (var i = 0; i < nx; i++)
+            {
+                if (i + j > 0)
+                    json.Append(',');
+                float x = minX + i * step, y = minY + j * step;
+                json.Append(water?.WaterSurface(x, y) is { } top && space.Ground(x, y) is { } g && top > g ? F(top) : "null");
             }
         json.Append("],\"brushes\":[");
         var first = true;
@@ -190,11 +203,12 @@ public static class AirScene
 </head><body><div id="info"><b id="head">загрузка…</b><br><span id="status"></span><br>
 <span class="k" style="background:#3ddc84"></span>перс <span class="k" style="background:#ff5252"></span>куда
 <span class="k" style="background:#ffd54f"></span>умный путь <span class="k" style="background:#888"></span>прямая
-<span class="k" style="background:#c77dff"></span>камни, дома, деревья<br>
+<span class="k" style="background:#c77dff"></span>камни, дома, деревья <span class="k" style="background:#2196f3"></span>вода<br>
 <span class="k" style="background:#ff7043"></span>агрессивный (шар — агр) <span class="k" style="background:#90caf9"></span>мирный
 <span class="k" style="background:#e53935"></span>бьёт нас <span class="k" style="background:#4dd0e1"></span>пет <span class="k" style="background:#a1887f"></span>ресурс<br>
 <label><input type="checkbox" id="follow" checked> следить за персом</label> &nbsp;
 <label><input type="checkbox" id="bodies" checked> тела</label> &nbsp;
+<label><input type="checkbox" id="water" checked> вода</label> &nbsp;
 <label><input type="checkbox" id="spheres" checked> шары агра</label><br>
 <small>Мышь: левая — крутить, правая — сдвиг, колесо — ближе. Север — от вас.</small></div><div id="tip"></div>
 <script type="module">
@@ -219,7 +233,7 @@ const controls = new OrbitControls(camera, renderer.domElement);
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
 // ── Неподвижное: земля и тела ──
-let world = null, worldGroup = null, bodiesGroup = null, loading = false;
+let world = null, worldGroup = null, bodiesGroup = null, waterGroup = null, loading = false;
 function groundAt(x, y) {
   if (!world) return null;
   const i = Math.round((x - world.minX) / world.step), j = Math.round((y - world.minY) / world.step);
@@ -253,9 +267,32 @@ function buildWorld(w) {
   }
   bodiesGroup.visible = $('bodies').checked;
   worldGroup.add(bodiesGroup);
+  // Вода — полупрозрачная гладь на высоте поверхности: клетки, у которых вода во всех четырёх углах
+  waterGroup = new THREE.Group();
+  if (w.water) {
+    const wg = new THREE.BufferGeometry(), wp = [], wi = [], at = new Map();
+    const node = (i, j) => {
+      const k = j * w.nx + i;
+      if (!at.has(k)) { const p = V(w.minX + i * w.step, w.water[k], w.minY + j * w.step); at.set(k, wp.length / 3); wp.push(p.x, p.y, p.z); }
+      return at.get(k);
+    };
+    for (let j = 0; j < w.ny - 1; j++) for (let i = 0; i < w.nx - 1; i++) {
+      const a = j * w.nx + i;
+      if (w.water[a] === null || w.water[a + 1] === null || w.water[a + w.nx] === null || w.water[a + w.nx + 1] === null) continue;
+      const na = node(i, j), nb = node(i + 1, j), nc = node(i, j + 1), nd = node(i + 1, j + 1);
+      wi.push(na, nc, nb, nb, nc, nd);
+    }
+    if (wi.length) {
+      wg.setAttribute('position', new THREE.Float32BufferAttribute(wp, 3)); wg.setIndex(wi); wg.computeVertexNormals();
+      waterGroup.add(new THREE.Mesh(wg, new THREE.MeshLambertMaterial({ color: 0x2196f3, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false })));
+    }
+  }
+  waterGroup.visible = $('water').checked;
+  worldGroup.add(waterGroup);
   scene.add(worldGroup);
 }
 $('bodies').onchange = () => { if (bodiesGroup) bodiesGroup.visible = $('bodies').checked; };
+$('water').onchange = () => { if (waterGroup) waterGroup.visible = $('water').checked; };
 
 // ── Подвижное: пересобирается на каждый ответ ──
 let dyn = null, firstView = true, lastHost = null;
@@ -272,7 +309,7 @@ function line(g, pts, c, dashed) {
 function drawState(s) {
   if (dyn) { scene.remove(dyn); dyn.traverse(o => { o.geometry && o.geometry.dispose(); o.material && o.material.dispose(); }); }
   dyn = new THREE.Group(); tipItems.length = 0;
-  $('head').textContent = (s.name || '') + (s.time ? ' · ' + s.time : '') + (s.flying ? ' · в полёте' : ' · на земле');
+  $('head').textContent = (s.name || '') + (s.time ? ' · ' + s.time : '') + (s.flying ? ' · в полёте' : s.water ? ' · ' + s.water : ' · на земле');
   $('status').textContent = [s.status, s.info].filter(Boolean).join(' · ');
   if (s.host) {
     const h = ball(dyn, s.host, 1.4, 0x3ddc84, 1); tipItems.push([h, s.name || 'перс']);
