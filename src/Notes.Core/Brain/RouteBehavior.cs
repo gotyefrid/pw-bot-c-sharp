@@ -202,6 +202,14 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
                 // Точка на земле, а летим (к ней летели на её высоте): слезть с полётника — копать пешком
                 if (!Flies(c, point) && w.Host.Flying == true)
                 {
+                    // Под нами вода — сначала к суше (точка сухая — к ней, иначе к ближайшей): в воде наземного пета не призвать
+                    if (DryAbove(c, point.Position) is { } dry)
+                    {
+                        Status = $"лечу к суше у точки {_index + 1}/{points.Count}, чтобы слезть";
+                        if (!c.Mine.OfType<MoveAction>().Any())
+                            c.Send(new MoveAction(dry, 2f, fly: true) { Priority = ActionPriority.Normal });
+                        return true;
+                    }
                     Status = $"слезаю с полётника у точки {_index + 1}/{points.Count}";
                     if (c.Now >= _flyAt && c.Send(new FlyAction(up: false) { Priority = ActionPriority.Normal }) == SubmitStatus.Failed)
                         _flyAt = c.Now + FlyRetry;
@@ -429,6 +437,18 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
                                         && Guard(c, i.Position) is null);
 
     // Наш путь есть и годится здесь: рельеф прочитан, не в воде
+    // Куда долететь, чтобы слезть не в воду: под нами суша — никуда (null); вода — точка, если она сухая, иначе ближайшая суша;
+    // суши рядом нет — слезаем как есть
+    private static Position? DryAbove(BrainContext c, Position point)
+    {
+        var here = c.World.Host.Position;
+        if (!DryLand.Wet(c, here.X, here.Y))
+            return null;
+        if (!DryLand.Wet(c, point.X, point.Y) && here.HorizontalDistanceTo(point) > 2f)
+            return point with { Height = here.Height };
+        return DryLand.Nearest(c, here);
+    }
+
     private static bool OurPath(BrainContext c) => c.Planner is not null && !c.Swimming && c.World.Host.InWater != true;
 
     // Нужный обычный ресурс у точки, который не ляжет в сумку

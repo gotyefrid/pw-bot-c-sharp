@@ -75,7 +75,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     // Под нами зона агра — летим сюда (место вне зон), там сядем
     private Position? _landAt;
     // Ищем, где сесть, не дальше этого, м; от края зоны — с этим запасом, м
-    private const float LandSearch = 40f;
+    private const float LandSearch = DryLand.Search;
     private const float LandSpare = 2f;
     // У ресурса столько агрессивных мобов и больше — пропускаем (обход)
     private const float CrowdRadius = 20f;
@@ -576,28 +576,10 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         float Clearance(float x, float y)
             => mobs.Count == 0 ? float.MaxValue
                 : mobs.Min(m => m.Position.HorizontalDistanceTo(new Position(x, host.Height, y)) - m.AggroRadius - margin);
-        for (var r = 5f; r <= LandSearch; r += 5f)
-        {
-            Position? best = null;
-            var bestClear = LandSpare;
-            const int directions = 24;
-            for (var i = 0; i < directions; i++)
-            {
-                var angle = 2 * Math.PI * i / directions;
-                var x = host.X + r * (float)Math.Cos(angle);
-                var y = host.Y + r * (float)Math.Sin(angle);
-                var clear = Clearance(x, y);
-                if (clear >= bestClear && !Wet(c, x, y))
-                    (best, bestClear) = (new Position(x, host.Height, y), clear);
-            }
-            if (best is not null)
-                return best;
-        }
-        return null;
+        return DryLand.Nearest(c, host, LandSearch, Clearance, LandSpare);
     }
 
-    // Вода в точке по нашей карте (место уже прочитано: ждать чтения файлов ход не будет); не знаем — суша
-    private static bool Wet(BrainContext c, float x, float y) => c.Planner?.WaterDepth(x, y) > 0;
+    private static bool Wet(BrainContext c, float x, float y) => DryLand.Wet(c, x, y);
 
     private bool GiveUpPet(BrainContext c, GroundItem resource, string why)
     {

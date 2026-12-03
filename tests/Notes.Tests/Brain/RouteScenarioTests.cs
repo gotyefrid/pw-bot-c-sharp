@@ -641,6 +641,52 @@ public class RouteScenarioTests
     }
 
     [Fact]
+    public void GroundMobAttackingOverWater_BotFliesToDryLandBeforeLanding()
+    {
+        // Под персом (0, 0) вода до x 12: садиться не в воду — сначала к ближайшей суше, там «Полёт»
+        OurPath();
+        _wet = (x, _) => x < 12;
+        AirRoute(0, 300);
+        _settings.Combat.UseSword = true;
+        _world.Flying = true;
+        Tick();
+        Tick();
+        var wolf = _world.AddMob(0x80000002, "Волк", 4, targetWid: FakeWorld.HostWid, hp: 100);
+        _world.Replace(wolf, m => m with { Habitat = Habitat.Ground });
+        _actions.Calls.Clear();
+
+        Tick();
+        Assert.DoesNotContain("fly-toggle", _actions.Calls);
+        Assert.True(_actions.FlyPoints.Last().X >= 12, $"летим в {_actions.FlyPoints.Last()}");
+        Assert.Contains(_log, e => e.Message.StartsWith("Волк наземный, а внизу вода — лечу к суше в 15 м"));
+
+        // Долетели до суши — садимся
+        _world.Position = _actions.FlyPoints.Last();
+        _actions.Calls.Clear();
+        Tick(1);
+        Assert.Contains("fly-toggle", _actions.Calls);
+    }
+
+    [Fact]
+    public void GroundRoutePointOverWater_BotFliesToDryPointBeforeLanding()
+    {
+        // Точка на суше (20, 0), а долетели и висим над водой (x < 18) в 3 м от неё — слезать не в воду: сначала к самой точке
+        OurPath();
+        _wet = (x, _) => x < 18;
+        _settings.Route.Points = [RoutePoint.At("Руда", new Position(20, 0, 0))];
+        _world.Flying = true;
+        _world.Position = new Position(17, 0, 0);
+
+        Tick();
+        Assert.DoesNotContain("fly-toggle", _actions.Calls);
+        Assert.Equal(new Position(20, 0, 0), _actions.FlyPoints.Last());
+
+        _world.Position = new Position(20, 0, 0);
+        Tick(1);
+        Assert.Contains("fly-toggle", _actions.Calls);
+    }
+
+    [Fact]
     public void FlyingMobAttackingOnGroundMakesBotTakeOff()
     {
         Route(0, 300);
