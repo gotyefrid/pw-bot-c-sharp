@@ -331,6 +331,32 @@ public class RouteScenarioTests
     }
 
     [Fact]
+    public void WadingInShallowWater_GroundPetIsNotSummonedUntilDryLand()
+    {
+        // 03.12: по колено в пруду память пишет «земля», а сервер пета не даёт — бот звал его каждые 8 с. В воде — не зовём;
+        // вышли на сушу — зовём
+        OurPath();
+        _settings.Route.Points = [RoutePoint.At("Руда", new Position(0, 0, 0))];
+        _settings.Pet.Enabled = true;
+        _world.Flying = false;
+        _world.Position = new Position(10, 0, 0);
+        _world.SetPets(null, new PetInCage(1, 1, 0) { Habitat = Habitat.Ground });
+        _wet = (_, _) => true;
+
+        for (var i = 0; i < 6; i++)
+            Tick();
+        Assert.DoesNotContain("summon 1", _actions.Calls);
+        Assert.Contains(_log, e => e.Message.StartsWith("Вода: стоит в воде"));
+
+        _wet = (_, _) => false;
+        OurPath();
+        for (var i = 0; i < 6; i++)
+            Tick();
+        Assert.Contains("summon 1", _actions.Calls);
+        Assert.Contains(_log, e => e.Message == "Вода: вышел на сушу");
+    }
+
+    [Fact]
     public void ResourceWithMoreThanTwoAggressiveMobsAroundIsSkipped()
     {
         ResourceWithAggressiveWolf(Habitat.Air, wolf: false);

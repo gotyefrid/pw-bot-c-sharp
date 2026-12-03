@@ -397,10 +397,10 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         if (_landAt is null && !guards.Any(g => host.HorizontalDistanceTo(g.Mob.Position) <= g.Mob.AggroRadius + margin + SummonNear))
             return false;
 
-        var where = PetPicker.Where(w.Host);
+        var where = PetPicker.Where(w.Host, c.Water);
         var here = PetPicker.Pick(pet, settings, where, out _);
-        // Стоим в воде (у берега идём по дну) — наземного здесь не призвать (игра: «Здесь невозможно призвать питомца»)
-        if (here is not null && c.Water.Wet && !here.Lives(Habitat.Air))
+        // Стоим в воде (у берега идём по дну) — наземного здесь не призвать (игра: «Здесь невозможно призвать питомца»); водного нет
+        if (here is null && c.Water.Wet)
             return GiveUpPet(c, resource, "под ногами вода — пета здесь не призвать");
 
         c.PetAheadUntil = c.Now + PetHold;

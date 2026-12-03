@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using Notes.Core.Actions;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
@@ -51,7 +51,7 @@ public sealed class PetPrep(Habitat where, DateTime started)
                      ?? (where == Habitat.Ground ? null : PetPicker.Pick(pet, settings, Habitat.Ground, out _));
         if (inCage is null)
             return Done(c, $"{problem} — пета не готовлю");
-        var here = PetPicker.Where(c.World.Host);
+        var here = PetPicker.Where(c.World.Host, c.Water);
         // Где живёт, не знаем (поля не найдены) — пробуем, как и PetBehavior
         if (inCage.Habitat is not null && !inCage.CanSummon(here))
             return Done(c, $"пета для места ({PetPicker.Text(where)}) {PetPicker.Text(here)} не призвать — подготовлю на месте");

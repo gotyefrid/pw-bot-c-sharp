@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using Notes.Core.Settings;
 using Notes.Core.World;
@@ -49,6 +49,13 @@ public static class PetPicker
     /// <summary>Где персонаж: летит — воздух, в воде — вода, иначе (и если не знаем) — земля.</summary>
     public static Habitat Where(HostState host)
         => host.Flying == true ? Habitat.Air : host.InWater == true ? Habitat.Water : Habitat.Ground;
+
+    /// <summary>
+    /// То же, но «в воде» — и по колено (<see cref="WaterHere"/>: по файлам клиента): память там пишет «земля», а наземного пета
+    /// сервер уже не даёт («Здесь невозможно призвать питомца»).
+    /// </summary>
+    public static Habitat Where(HostState host, WaterHere water)
+        => host.Flying == true ? Habitat.Air : water.Wet ? Habitat.Water : Where(host);
 
     public static string Text(Habitat where) => where switch
     {

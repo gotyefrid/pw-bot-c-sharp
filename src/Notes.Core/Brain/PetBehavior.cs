@@ -73,7 +73,7 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null) :
         else if (settings.OnlyForFight)
             c.Say("pet-no-recall", "«Пет только на время боя»: на этом сервере отзыв пета не найден — пет остаётся призванным", LogLevel.Warning, 3600);
 
-        var where = PetPicker.Where(c.World.Host);
+        var where = PetPicker.Where(c.World.Host, c.Water);
         var inCage = PetPicker.Pick(pet, settings, where, out var problem);
         // Призван другой (позвали руками), но он здесь живёт — он и есть наш пет; летающий на земле — только если и выбранный не наземный.
         // Позван заранее у агрессивных мобов (летающий — в полёте) — не меняем, пока здесь может быть: смена у мобов — без пета
