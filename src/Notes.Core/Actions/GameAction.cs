@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Calls;
@@ -701,9 +701,11 @@ public enum ItemUse
 {
     Potion,
     PetFood,
+    /// <summary>Счастливый билет (коробка, мешок…): открыть — пропадает, даёт награду.</summary>
+    Ticket,
 }
 
-/// <summary>Банка или корм. Подтверждение — стопка в ячейке уменьшилась. Не уменьшилась за срок — отказ игры.</summary>
+/// <summary>Банка, корм или счастливый билет. Подтверждение — стопка в ячейке уменьшилась. Не уменьшилась за срок — отказ игры.</summary>
 /// <param name="potion">Банка: от чего пьём (HP или MP) — выпитая действует какое-то время, такую же пока не пить.</param>
 public sealed class UseItemAction(InventoryItem item, ItemUse use, PotionKind? potion = null) : GameAction
 {
@@ -713,12 +715,12 @@ public sealed class UseItemAction(InventoryItem item, ItemUse use, PotionKind? p
     /// <summary>Банка: HP или MP; null — не банка (или неважно).</summary>
     public PotionKind? Potion { get; } = potion;
 
-    public override string Name => $"{(Use == ItemUse.Potion ? "банка" : "корм")} tid {Item.Tid} (ячейка {Item.Slot}, ×{Item.Count})";
+    public override string Name => $"{Use switch { ItemUse.Potion => "банка", ItemUse.PetFood => "корм", _ => "билет" }} tid {Item.Tid} (ячейка {Item.Slot}, ×{Item.Count})";
     public override ActionSlot Slot => ActionSlot.Item;
     public override uint SlotId => (uint)Item.Slot;
 
     // Банка уходит из стопки за 0,3–0,8 с; нет за секунду — игра не приняла (перезарядка), жать снова, не ждать.
-    // Корм пету подтверждается дольше (до 1,3 с) — ему 3 с
+    // Корм пету подтверждается дольше (до 1,3 с) — ему 3 с; билету — столько же
     public override TimeSpan Timeout => TimeSpan.FromSeconds(Use == ItemUse.Potion ? 1 : 3);
     public override ActionStatus TimeoutStatus => ActionStatus.Rejected;
 

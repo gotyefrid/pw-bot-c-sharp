@@ -102,7 +102,7 @@ public static class BotModes
     }
 
     /// <summary>
-    /// Прокачать друида: выжить → (прервать каст без цели) → пет → медитация → бой (напавших — первыми, потом моба задания, которого выбрали
+    /// Прокачать друида: выжить → (прервать каст без цели) → пет → медитация → открыть счастливые билеты → бой (напавших — первыми, потом моба задания, которого выбрали
     /// задания; бьёт тем, что настроено в «Общем») → лут (как настроен; он же возвращает бой к поиску после убийства) → задания по
     /// журналу: найти моба цели и подойти к нему, ходить «умно», брать и сдавать у NPC.
     /// </summary>
@@ -114,13 +114,13 @@ public static class BotModes
     {
         var quests = new QuestBehavior(guide);
         return new BotBrain(context,
-            [new SurvivalBehavior(), new UselessCastBehavior(), new PetBehavior(FarmCenter), new MeditationBehavior(), new CombatBehavior(defendOnly: true, area: InFarmArea), new LootBehavior(),
+            [new SurvivalBehavior(), new UselessCastBehavior(), new PetBehavior(FarmCenter), new MeditationBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true, area: InFarmArea), new LootBehavior(),
              quests],
             main: quests);
     }
 
     /// <summary>
-    /// Следовать за главным (персонаж другой вкладки): прыгнуть, как он (хода не занимает) → выжить → «Городской портал», если его кастует главный → (прервать каст без цели) → пет → бой (напавших — первыми, потом
+    /// Следовать за главным (персонаж другой вкладки): прыгнуть, как он (хода не занимает) → выжить → «Городской портал», если его кастует главный → (прервать каст без цели) → пет → открыть счастливые билеты → бой (напавших — первыми, потом
     /// моба, которого просят: бьёт главный или нужен своему заданию; бьёт тем, что настроено в «Общем») → лут → телепорт у мастера, если у него телепортировался главный → ассист (просьба бою)
     /// → задания за главным (взять и сдать у NPC рядом) → скиллы за главным (у того же учителя) → идти за главным.
     /// </summary>
@@ -128,13 +128,13 @@ public static class BotModes
     {
         var follow = new FollowBehavior(leaders);
         return new BotBrain(context,
-            [new FollowJumpBehavior(leaders), new SurvivalBehavior(), new FollowPortalBehavior(leaders), new UselessCastBehavior(), new PetBehavior(), new CombatBehavior(defendOnly: true),
+            [new FollowJumpBehavior(leaders), new SurvivalBehavior(), new FollowPortalBehavior(leaders), new UselessCastBehavior(), new PetBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true),
              new LootBehavior(), new FollowTeleportBehavior(leaders), new AssistBehavior(leaders), new FollowQuestBehavior(leaders), new FollowSkillsBehavior(leaders), follow],
             main: follow);
     }
 
     /// <summary>
-    /// Фарм мобов: после смерти → долететь до центра фарма («Старт» издалека) → слив опыта → выжить → (прервать каст без цели) → пет → медитация → убрать в банк (после лута) → копать ресурсы в радиусе фарма →
+    /// Фарм мобов: после смерти → долететь до центра фарма («Старт» издалека) → слив опыта → выжить → (прервать каст без цели) → пет → медитация → открыть счастливые билеты → убрать в банк (после лута) → копать ресурсы в радиусе фарма →
     /// бой → лут → вернуться в центр фарма. Первой — запись центра фарма в лог; ни она, ни прерывание каста хода не занимают.
     /// «После смерти» — встать в городе и вернуться: смерть ждали (слив опыта) — куда скажет слив, нет — в центр фарма, если включено
     /// «встать и вернуться»; пока встаёт и летит, ход у него.
@@ -145,14 +145,14 @@ public static class BotModes
         var combat = new CombatBehavior(area: InFarmArea);
         var afterDeath = new DeathReturnBehavior(c => c.FarmSpot);
         return new BotBrain(context,
-            [new FarmCenterLog(), afterDeath, new RepairBehavior(c => c.FarmSpot), new StartTripBehavior(), new ExpDrainBehavior(new DeathDrain(afterDeath), c => c.FarmSpot), new SurvivalBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(), new PetBehavior(FarmCenter), new MeditationBehavior(), new StashBehavior(), new GatherBehavior(tools),
+            [new FarmCenterLog(), afterDeath, new RepairBehavior(c => c.FarmSpot), new StartTripBehavior(), new ExpDrainBehavior(new DeathDrain(afterDeath), c => c.FarmSpot), new SurvivalBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(), new PetBehavior(FarmCenter), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new GatherBehavior(tools),
              combat, new LootBehavior(), new ReturnBehavior()],
             main: combat);
     }
 
     /// <summary>
     /// Обход ресурсов: после смерти → выжить → (прервать каст без цели) → уйти вверх от опасного моба → драться на высоте моба (наземный — сесть) → пет (центра
-    /// фарма нет: не призвался — зовёт снова на месте, никуда не уходит) → медитация → убрать в банк (после лута) → копать у текущей точки (у ресурса агрессивные мобы — сначала пет: летающий в полёте, наземный — сесть вне агра) → защита
+    /// фарма нет: не призвался — зовёт снова на месте, никуда не уходит) → медитация → открыть счастливые билеты → убрать в банк (после лута) → копать у текущей точки (у ресурса агрессивные мобы — сначала пет: летающий в полёте, наземный — сесть вне агра) → защита
     /// (бьём только напавших, опасных — никогда) → лут → к следующей точке. «После смерти» — включено «встать и вернуться»: встать в городе и долететь
     /// до точки, у которой погибли (дальше обход как обычно); выключено — стоп; пока встаёт и летит, ход у него.
     /// </summary>
@@ -162,7 +162,7 @@ public static class BotModes
         var route = new RouteBehavior(tools, routeStart);
         return new BotBrain(context,
             [new DeathReturnBehavior(route.AfterDeath), new SurvivalBehavior(), new UselessCastBehavior(), new EscapeBehavior(route), new FightStanceBehavior(), new PetBehavior(),
-             new MeditationBehavior(), new StashBehavior(), new GatherBehavior(tools, route, petAhead: true), combat, new LootBehavior(), route],
+             new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new GatherBehavior(tools, route, petAhead: true), combat, new LootBehavior(), route],
             main: combat);
     }
 }

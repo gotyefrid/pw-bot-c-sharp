@@ -904,6 +904,8 @@
             <app:TagPicker Margin="0,4,0,0" Selected="{Binding Farm.LootNames}" Options="{Binding Farm.LootOptions}"
                            Placeholder="Предметы не выбраны" EmptyOptionsText="На земле ничего нет — дождитесь лута"
                            ToolTip="Только лут с мобов. Варианты — предметы на земле вокруг, те, что встречались за сессию, и группы: «Оружие», «Броня», «Украшения», «Банки», «Снаряды», «Предметы ДК», «Корм пета» — все предметы такого вида. Ресурсы — в режиме фарма, под «Копать ресурсы»" />
+            <CheckBox Style="{StaticResource Switch}" Content="Открывать счастливые билеты" IsChecked="{Binding Settings.Loot.OpenTickets}" Margin="0,8,0,0"
+                      ToolTip="Билет, карту, мешок, коробку или звезду из сумки бот откроет, как правой кнопкой, — когда на персонажа не нападают. По одному; не открылся (мал уровень, нет места) — ещё раз через 30 с" />
             <StackPanel Visibility="{Binding CanStashToBank, Converter={StaticResource Visible}}">
               <CheckBox Style="{StaticResource Switch}" Content="Убирать в банк" IsChecked="{Binding Settings.Loot.StashToBank}" Margin="0,8,0,0"
                         ToolTip="При запуске и после сбора лута с каждого моба, если выбранное лежит в сумке и на персонажа не нападают, бот откроет банк из сумки, доложит на неполные стопки того же предмета, остальное положит в пустые ячейки и закроет банк. Только основная вкладка, банк без пароля. Банк полон — пишет в лог" />

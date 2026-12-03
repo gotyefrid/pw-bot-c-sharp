@@ -766,6 +766,13 @@ public sealed class LootSettings : SettingsPart
     private List<string> _stashNames = [];
     /// <summary>Что убирать в банк: названия предметов или группы лута («Предметы ДК»). Пусто — ничего.</summary>
     public List<string> StashNames { get => _stashNames; set => Set(ref _stashNames, value); }
+
+    private bool _openTickets;
+    /// <summary>
+    /// Открывать счастливые билеты (группа «Счастливые билеты»: карта, билет, мешок, коробка, звезда) из сумки, как правой кнопкой.
+    /// Не зависит от <see cref="Enabled"/>: откроет и те, что уже лежали в сумке.
+    /// </summary>
+    public bool OpenTickets { get => _openTickets; set => Set(ref _openTickets, value); }
 }
 
 public enum LootListMode
