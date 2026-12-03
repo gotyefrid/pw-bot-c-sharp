@@ -120,6 +120,11 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
 
         if (pending is not null)
         {
+            // Игра ведёт к ресурсу, а не подходим — та же страховка, что у нашего пути
+            if (pending.Phase == GatherPhase.Approach && Unstick(c, pending.Item))
+                return true;
+            if (_skipped.ContainsKey(pending.Item.Id))
+                return false;
             LogStep(c, pending);
             Status = Step(w, pending);
             return true;
@@ -129,7 +134,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         if (c.Mine.OfType<MoveAction>().FirstOrDefault() is { } above && _above is { } target)
         {
             var now = w.GroundItems.FirstOrDefault(i => i.Id == target.Id);
-            if (now is not null && Safe(c, now))
+            if (now is not null && Safe(c, now) && !Unstick(c, now) && !_skipped.ContainsKey(now.Id))
             {
                 if (PetFirst(c, now))
                     return true;
@@ -172,6 +177,9 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
 
         if (!resource.Special && w.BagFull)
             c.Say($"gather-into-stack-{resource.Id:X8}", $"Сумка полна, но добыча {resource.Name} ляжет в начатую стопку — копаю", seconds: 600);
+
+        if (Unstick(c, resource))
+            return true;
 
         if (PetFirst(c, resource))
             return true;
@@ -638,6 +646,8 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
+        if (_unsticking)
+            _water.OnOutcome(c, outcome);
         if (outcome.Action is MoveAction)
         {
             // Не спустились (упёрлись в дерево, скалу) — к этому ресурсу «копать» сразу, путь выберет игра
@@ -707,6 +717,95 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         c.Log.Warning($"{gather.Item.Name}: {why} — не копаю {SkipFor.TotalMinutes:0} мин");
     }
 
+    // Застревание (03.12: перс час прыгал по колено в пруду в 22 м от ресурса). Пешком StuckFor не стали ближе хотя бы на
+    // CloserBy — взлетаем (плывём — сначала всплыть) и к ресурсу лётом, без посадки ради пета; GiveUpAfter нет продвижения
+    // вообще — ресурс бросаем на GiveUpFor. Пока идёт бой (мы здесь не ходим), время не идёт
+    private static readonly TimeSpan StuckFor = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan GiveUpAfter = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan GiveUpFor = TimeSpan.FromMinutes(10);
+    private const float CloserBy = 1f;
+    private static readonly TimeSpan TickGap = TimeSpan.FromSeconds(2);
+
+    private uint? _progressFor;
+    private float _closest;
+    private DateTime _closerAt;
+    private DateTime _lastTick;
+    private bool _unsticking;
+    private readonly WaterExit _water = new();
+
+    private bool Unstick(BrainContext c, GroundItem resource)
+    {
+        var w = c.World;
+        var distance = w.Host.Position.HorizontalDistanceTo(resource.Position);
+        if (_progressFor != resource.Id)
+        {
+            (_progressFor, _closest, _closerAt, _unsticking) = (resource.Id, distance, c.Now, false);
+            _water.Reset();
+        }
+        else
+        {
+            // Время идёт, только пока идём к ресурсу (нашим путём, игра ведёт к нему копанием, летим над ним): ждём пета, дерёмся — нет
+            var approaching = _walk.Active || c.Mine.OfType<GatherAction>().Any(g => g.Phase == GatherPhase.Approach)
+                              || _above?.Id == resource.Id;
+            if (c.Now - _lastTick > TickGap || !approaching && !_unsticking)
+                _closerAt += c.Now - _lastTick;
+        }
+        _lastTick = c.Now;
+
+        // Подошли ближе или уже у ресурса (копаем) — продвижение есть
+        if (distance <= _closest - CloserBy || distance <= ApproachWalk.PickupReach + 1)
+        {
+            _closest = Math.Min(_closest, distance);
+            _closerAt = c.Now;
+        }
+
+        if (c.Now - _closerAt >= GiveUpAfter)
+        {
+            _skipped[resource.Id] = c.Now + GiveUpFor;
+            foreach (var gather in c.Mine.OfType<GatherAction>().ToList())
+                c.Forget(gather);
+            c.Log.Warning($"{resource.Name}: {GiveUpAfter.TotalSeconds:0} с не подхожу ближе ({distance:0} м) — не копаю {GiveUpFor.TotalMinutes:0} мин");
+            _walk.Stop(c);
+            (_progressFor, _unsticking) = (null, false);
+            return false;
+        }
+
+        if (_unsticking)
+        {
+            if (w.Host.Flying == true)
+            {
+                _unsticking = false;
+                _water.Reset();
+                c.Log.Info($"Взлетел — к {resource.Name} лётом");
+                return false;
+            }
+            Status = $"застрял — взлетаю, к {resource.Name} лётом";
+            if (c.Water.Swimming)
+            {
+                if (_water.Step(c) == WaterExitStep.Failed)
+                    _unsticking = false;
+                return true;
+            }
+            if (!c.Mine.OfType<FlyAction>().Any())
+                c.Send(new FlyAction(up: true) { Priority = ActionPriority.Normal });
+            return true;
+        }
+
+        if (w.Host.Flying != false || c.Now - _closerAt < StuckFor || w.HasFlyer == false || !c.Runner.Capabilities.Has(Capability.FlyTo))
+            return false;
+
+        _unsticking = true;
+        _closerAt = c.Now;
+        foreach (var gather in c.Mine.OfType<GatherAction>().ToList())
+            c.Forget(gather);
+        // Лётом и без пета: посадка ради пета вернула бы туда же
+        (_takeOffFor, _petGaveUp, _landAt) = (resource.Id, true, null);
+        _walk.Stop(c);
+        c.Log.Warning($"{resource.Name}: {StuckFor.TotalSeconds:0} с пешком не подхожу ближе ({distance:0} м{(c.Water.Wet ? $", {c.Water}" : "")}) — " +
+                      $"{(c.Water.Swimming ? "всплываю и " : "")}взлетаю, дальше лётом");
+        return true;
+    }
+
     private readonly ApproachWalk _walk = new();
 
     public void Reset()
@@ -723,6 +822,8 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         _petGaveUp = false;
         _landAt = null;
         _takeOffFor = null;
+        (_progressFor, _unsticking) = (null, false);
+        _water.Reset();
         Status = null;
     }
 }

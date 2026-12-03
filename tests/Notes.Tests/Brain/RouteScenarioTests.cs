@@ -149,6 +149,48 @@ public class RouteScenarioTests
     }
 
     [Fact]
+    public void StuckOnFootTakesOffThenGivesUpResourceIfStillNoCloser()
+    {
+        // 03.12: перс час прыгал на месте в 22 м от ресурса. Пешком 15 с не ближе — взлетаем и лётом; минуту не ближе — бросаем
+        Route(0);
+        AddResource(0xC0000001, 20, "Железная руда");
+
+        for (var i = 0; i < 40; i++)
+            Tick(0.25); // 10 с — ещё идём
+        Assert.DoesNotContain("fly-toggle", _actions.Calls);
+
+        for (var i = 0; i < 24; i++)
+            Tick(0.25);
+        Assert.Contains(_log, e => e.Message.StartsWith("Железная руда: 15 с пешком не подхожу ближе (20 м) — взлетаю, дальше лётом"));
+        Assert.Contains("fly-toggle", _actions.Calls);
+
+        _world.Flying = true;
+        Tick();
+        Assert.Contains(_log, e => e.Message == "Взлетел — к Железная руда лётом");
+
+        // И лётом не ближе — ресурс бросаем (своим пределом копания или нашей минутой — что раньше), по кругу не ходим
+        for (var i = 0; i < 300 && !_log.Any(e => e.Message.Contains("— не копаю")); i++)
+            Tick(0.25);
+        Assert.Contains(_log, e => e.Message.StartsWith("Железная руда:") && e.Message.Contains("— не копаю"));
+    }
+
+    [Fact]
+    public void WalkingCloserIsNotStuck()
+    {
+        Route(0);
+        AddResource(0xC0000001, 40, "Железная руда");
+
+        for (var i = 0; i < 100; i++)
+        {
+            Tick(0.25);
+            _world.Position = new Position(i * 0.3f, 0, 0); // 1,2 м/с — медленно, но ближе
+        }
+
+        Assert.DoesNotContain(_log, e => e.Message.Contains("не подхожу ближе"));
+        Assert.DoesNotContain("fly-toggle", _actions.Calls);
+    }
+
+    [Fact]
     public void SeenResourceOnTheWayIsDugWithoutReachingPoint()
     {
         // Точка в 60 м, её руда уже видна в 2 м от нас (в радиусе точки) — сразу копать, до точки не идём
