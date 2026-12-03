@@ -25,6 +25,7 @@ internal static class GoCommand
     public const string Usage =
         "  go X Y H [--mobs [запас м]] [--live]  вести перса нашим умным путём в точку мира (x, y, высота): на земле — бегом по рельефу,\n"
         + "            в воздухе — полётом; --mobs — обходить агр (по земле и в воздухе); пересчёт пути раз в полсекунды, дальние — по этапам 200 м; --live — 3D-картинка в браузере с путём; Ctrl+C — стоп; --plan — только показать путь, перса не двигать; --no-jumps — без прыжков\n"
+        + "            --danger X Y H R — ещё шар агра радиусом R м (моб понарошку, можно несколько); с --plan — сколько считаются пути по земле и по воздуху\n"
         + "  go X Y H --jump D [--single]  опыт прыжка: бежать к точке напрямик (без нашего пути), за D м до неё (по горизонтали) прыгнуть,\n"
         + "            в верхней точке — второй прыжок (--single — без второго; --second V — второй, когда скорость вверх упала до V м/с); раз в 0,1 с — где перс и на какой высоте";
 
@@ -67,6 +68,13 @@ internal static class GoCommand
         {
             jumpAt = Number(words[jumpIdx + 1]);
             words.RemoveRange(jumpIdx, 2);
+        }
+        var extra = new System.Collections.Generic.List<AirDanger>();
+        for (var dangerAt = words.IndexOf("--danger"); dangerAt >= 0 && dangerAt + 4 < words.Count; dangerAt = words.IndexOf("--danger"))
+        {
+            extra.Add(new AirDanger(new Position(Number(words[dangerAt + 1]) ?? 0, Number(words[dangerAt + 3]) ?? 0, Number(words[dangerAt + 2]) ?? 0),
+                Number(words[dangerAt + 4]) ?? 0, "понарошку", 0));
+            words.RemoveRange(dangerAt, 5);
         }
         var mobsAt = words.IndexOf("--mobs");
         if (mobsAt >= 0)
@@ -134,8 +142,19 @@ internal static class GoCommand
             var planner = new PathPlanner(map) { Ground = new GroundPathOptions { Jumps = canJump && !noJumps } };
             planner.UseSpeeds(world.Host.RunSpeed, world.Host.FlySpeed);
             var dangers0 = mobs is { } m0 ? AirDanger.FromMobs(world.Npcs, m0) : null;
+            if (extra.Count > 0)
+                dangers0 = [.. dangers0 ?? [], .. extra];
+            planner.SpaceAround(world.Host.Position, goal);
+            var timer = Stopwatch.StartNew();
             var plan = planner.Plan(world.Host.Position, goal, mode, dangers0, noJumps: noJumps);
-            Console.WriteLine($"путь (перса не двигаю): {plan}");
+            Console.WriteLine($"путь (перса не двигаю): {plan}; посчитан за {timer.ElapsedMilliseconds} мс");
+            // Как бот перед подходом к ресурсу (взлетать ли): оба пути
+            foreach (var other in new[] { PathMode.Ground, PathMode.Air })
+            {
+                timer.Restart();
+                var both = planner.Plan(world.Host.Position, goal, other, dangers0, noJumps: noJumps);
+                Console.WriteLine($"  {(other == PathMode.Ground ? "по земле" : "по воздуху")}: {both}; {timer.ElapsedMilliseconds} мс");
+            }
             // Спуски бегом: почему не прыжок
             var finder0 = new GroundPathFinder(planner.SpaceAround(world.Host.Position, goal), planner.Ground);
             for (var i = 0; i + 1 < plan.Points.Count; i++)
