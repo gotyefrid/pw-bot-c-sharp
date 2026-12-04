@@ -151,7 +151,8 @@ public static class BotModes
     }
 
     /// <summary>
-    /// Обход ресурсов: после смерти → выжить → (прервать каст без цели) → уйти вверх от опасного моба → драться на высоте моба (наземный — сесть) → пет (центра
+    /// Обход ресурсов: после смерти → ремонт (как в «Бить мобов», по общим настройкам: боя нет — поношено — чиним из сумки или у NPC;
+    /// от NPC не возвращаемся — обход сам летит к своей точке) → выжить → (прервать каст без цели) → уйти вверх от опасного моба → драться на высоте моба (наземный — сесть) → пет (центра
     /// фарма нет: не призвался — зовёт снова на месте, никуда не уходит) → медитация → открыть счастливые билеты → убрать в банк (после лута) → копать у текущей точки (у ресурса агрессивные мобы — сначала пет: летающий в полёте, наземный — сесть вне агра) → защита
     /// (бьём только напавших, опасных — никогда) → лут → к следующей точке. «После смерти» — включено «встать и вернуться»: встать в городе и долететь
     /// до точки, у которой погибли (дальше обход как обычно); выключено — стоп; пока встаёт и летит, ход у него.
@@ -161,7 +162,7 @@ public static class BotModes
         var combat = new CombatBehavior(defendOnly: true, leaveDangerous: true, area: InFarmArea);
         var route = new RouteBehavior(tools, routeStart);
         return new BotBrain(context,
-            [new DeathReturnBehavior(route.AfterDeath), new SurvivalBehavior(), new UselessCastBehavior(), new EscapeBehavior(route), new FightStanceBehavior(), new PetBehavior(stepAside: true),
+            [new DeathReturnBehavior(route.AfterDeath), new RepairBehavior(_ => null), new SurvivalBehavior(), new UselessCastBehavior(), new EscapeBehavior(route), new FightStanceBehavior(), new PetBehavior(stepAside: true),
              new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new GatherBehavior(tools, route, petAhead: true), combat, new LootBehavior(), route],
             main: combat);
     }

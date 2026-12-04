@@ -23,6 +23,7 @@ public class RepairBehaviorTests
     private readonly List<LogEntry> _log = [];
     private readonly BotSettings _settings = new();
     private IBotRunner? _brain;
+    private BotMode _mode = BotMode.FarmMobs;
     private int _seen;
     private int _flown;
     private int _walked;
@@ -71,7 +72,7 @@ public class RepairBehaviorTests
         }
     }
 
-    private IBotRunner Brain => _brain ??= BotModes.Create(BotMode.FarmMobs, new ActionRunner(new GameControl(_actions), NullLogger.Instance),
+    private IBotRunner Brain => _brain ??= BotModes.Create(_mode, new ActionRunner(new GameControl(_actions), NullLogger.Instance),
         Skills, _settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1));
 
     // Шаг мозга, потом ответ «игры»: взлёт, полёт, ход, ремонт
@@ -199,6 +200,42 @@ public class RepairBehaviorTests
         TickFor(4);
 
         Assert.Empty(_actions.Calls);
+    }
+
+    [Fact]
+    public void GatherResources_RepairsAfterFight()
+    {
+        // Сбор ресурсов: чинимся по тем же общим настройкам — когда драка кончилась, а не посреди неё
+        _mode = BotMode.GatherResources;
+        _settings.Route.Points = [RoutePoint.At("Руда", new Position(0, 0, 0))];
+        FromBag();
+        var wolf = _world.AddMob(0x80000001, "Волк", 4, targetWid: FakeWorld.HostWid, hp: 100);
+
+        TickFor(3);
+        Assert.DoesNotContain("shop", _actions.Calls);
+
+        _world.Replace(wolf, m => m with { State = NpcState.Dead, TargetWid = 0 });
+        TickFor(10);
+
+        Assert.Equal(1, Count("shop"));
+        Assert.Equal(1, Count("repair-all"));
+        Assert.Equal(1, Count("shop-close"));
+        Assert.True(Logged("Починил"));
+    }
+
+    [Fact]
+    public void GatherResources_AfterNpcRepairRouteGoesOnFromItsPoint()
+    {
+        // У NPC починились — обратно не летим сами: обход дальше, к своей точке
+        _mode = BotMode.GatherResources;
+        _settings.Route.Points = [RoutePoint.At("Руда", new Position(0, 0, 0))];
+        Smith(new Position(300, 0, 0));
+
+        TickFor(60);
+
+        Assert.Equal(1, Count("repair-all"));
+        Assert.Contains(_actions.FlyPoints, p => p.HorizontalDistanceTo(new Position(300, 0, 0)) < 1);
+        Assert.True(_world.Position.HorizontalDistanceTo(new Position(0, 0, 0)) < 5, $"стоим в {_world.Position}");
     }
 
     [Fact]
