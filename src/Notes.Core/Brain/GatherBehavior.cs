@@ -687,6 +687,12 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
                 _aboveFailures.Remove(id);
                 _descentFailed.Remove(id);
                 c.GatheredAt = c.Now;
+                // Выкопали ресурс, ради которого звали пета заранее, — пет больше не нужен (бой — нужен бою, иначе его отзовут)
+                if (_petAsked && _petFor == id)
+                {
+                    (_petAsked, _petSince) = (false, null);
+                    c.PetAheadUntil = DateTime.MinValue;
+                }
                 // Добыча пришла в том же снимке, где кончилась копка, — шага «жду добычу» не было, «выкопал» пишем здесь
                 if (gather.DigTime is { } dig && !(ReferenceEquals(_logged, gather) && _loggedPhase == GatherPhase.Dug))
                     c.Log.Info($"Выкопал {gather.Item.Name} за {dig.TotalSeconds:0.0} с");

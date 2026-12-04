@@ -50,6 +50,8 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
         if (!settings.Enabled || pet is null)
             return false;
 
+        // «Только на время боя», а боя нет: пет скоро отзовём — не тот не меняем (отзыв, призыв, через 3 с снова отзыв — впустую)
+        var calm = false;
         if (settings.OnlyForFight && c.Runner.Capabilities.Has(Capability.RecallPet))
         {
             // Бой — кто-то бьёт перса или пета, бой/лут уже идёт или сбор позвал пета заранее (у ресурса агрессивные мобы)
@@ -57,6 +59,7 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
                 _calmSince = null;
             else
             {
+                calm = true;
                 _calmSince ??= c.Now;
                 if (!pet.IsSummoned)
                 {
@@ -78,10 +81,11 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
         var where = PetPicker.Where(c.World.Host, c.Water);
         var inCage = PetPicker.Pick(pet, settings, where, out var problem);
         // Призван другой (позвали руками), но он здесь живёт — он и есть наш пет; летающий на земле — только если и выбранный не наземный.
-        // Позван заранее у агрессивных мобов (летающий — в полёте) — не меняем, пока здесь может быть: смена у мобов — без пета
+        // Позван заранее у агрессивных мобов (летающий — в полёте) — не меняем, пока здесь может быть: смена у мобов — без пета.
+        // «Только на время боя» и боя нет — не меняем совсем: скоро отзовём (04.12: взлёт после ресурса — смена на пчелу и через 3 с отзыв)
         if (pet.ActiveCage is int active && pet.InCage(active) is { } summoned
             && (summoned.Lives(where) || inCage is not null && !inCage.Lives(where) && summoned.CanSummon(where)
-                || c.PetAhead && summoned.CanSummon(where)))
+                || c.PetAhead && summoned.CanSummon(where) || calm))
             inCage = summoned;
         // У воды (на суше, но вода ближе 5 м) наземный появится в воде — сначала отойти от неё
         if (inCage is null && !pet.IsSummoned && c.Water.Shore && PetPicker.Pick(pet, settings, Habitat.Ground, out _) is not null)

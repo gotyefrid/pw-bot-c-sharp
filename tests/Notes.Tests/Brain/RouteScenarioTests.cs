@@ -320,6 +320,45 @@ public class RouteScenarioTests
     }
 
     [Fact]
+    public void ResourceDugWithGroundPetAhead_TakeOffDoesNotSwapPet()
+    {
+        // 04.12: выкопали ресурс с наземным петом, позванным заранее, взлетели к следующей точке — «здесь нужен из
+        // клетки 2»: отозвали скорпиона, позвали пчелу и через 3 с отозвали и её (120 раз за день). Ресурс выкопан — пет заранее
+        // не нужен: не меняем, просто отзываем
+        ResourceWithAggressiveWolf(Habitat.Ground);
+        var ground = new PetInCage(1, 1, 0) { Habitat = Habitat.Ground };
+        var air = new PetInCage(2, 1, 0) { Habitat = Habitat.Air };
+        _world.SetPets(null, ground, air);
+        _world.Replace(_world.Npcs.Single(n => n.Name == "Волк"), m => m with { Habitat = Habitat.Ground });
+        _world.Position = new Position(10, 30, 0);
+        Tick();
+        Tick();
+        _world.Flying = false;
+        _world.Position = new Position(10, 0, 0);
+        for (var i = 0; i < 6 && !_actions.Calls.Contains("summon 1"); i++)
+            Tick();
+        Assert.Contains("summon 1", _actions.Calls);
+
+        _world.SetPets(1, ground, air);
+        _world.Position = new Position(19, 0, 0);
+        for (var i = 0; i < 40 && !_actions.Calls.Any(c => c.StartsWith("gather")); i++)
+            Tick();
+        Assert.Contains(_actions.Calls, c => c.StartsWith("gather"));
+
+        // Выкопали (ресурс пропал) и взлетели
+        _world.Ground.Clear();
+        Tick();
+        _world.Flying = true;
+        _actions.Calls.Clear();
+        for (var i = 0; i < 6; i++)
+            Tick(1);
+
+        Assert.DoesNotContain("summon 2", _actions.Calls);
+        Assert.Contains("recall", _actions.Calls);
+        Assert.DoesNotContain(_log, e => e.Message.Contains("позову нужного"));
+    }
+
+    [Fact]
     public void PetNotSummonedAndPathNowFreeOfAggroMeansNoPetNeeded()
     {
         // Сели ради наземного пета, а он не призывается (мелкая вода), волк ушёл — путь свободен: пета больше не зовём, идём
