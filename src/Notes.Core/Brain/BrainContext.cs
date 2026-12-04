@@ -224,5 +224,6 @@ public interface IWatchingBehavior
     void Observe(BrainContext context, IBehavior? acted);
 }
 
-/// <summary>Наш путь, по которому бот идёт: цель, что это, сам путь (весь этап) и когда обновлён.</summary>
-public sealed record WalkShown(Position Goal, string What, Navigation.PlannedPath? Path, DateTime At);
+/// <summary>Наш путь, по которому бот идёт: цель, что это, сам путь (весь этап), когда обновлён и номер точки, к которой идём
+/// (до неё — пройдено).</summary>
+public sealed record WalkShown(Position Goal, string What, Navigation.PlannedPath? Path, DateTime At, int Next = 1);

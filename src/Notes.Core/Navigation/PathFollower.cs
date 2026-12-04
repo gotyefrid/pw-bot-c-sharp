@@ -108,6 +108,9 @@ public sealed class PathFollower
     /// <summary>Сколько раз пересчитали путь (для лога).</summary>
     public int Replans { get; private set; }
 
+    /// <summary>Номер точки пути, к которой идём сейчас (до неё — пройдено).</summary>
+    public int Next => _next;
+
     /// <summary>Точка пути, к которой идём сейчас.</summary>
     public Position? Target => _path is { Found: true } p && _next < p.Points.Count ? p.Points[_next] : null;
 

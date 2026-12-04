@@ -455,8 +455,9 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         return GiveUpPet(c, resource, "сесть не вышло");
     }
 
-    // Из-за кого нужен пет: моб, в зоне которого ресурс, и моб, в зону которого заходит наш путь к ресурсу (путь уже с обходом
-    // агра — значит, обойти нельзя). Без нашего пути — только у ресурса
+    // Из-за кого нужен пет: моб, в зоне которого ресурс, и моб, в зону которого заходит остаток нашего пути к ресурсу (путь уже
+    // с обходом агра — значит, обойти нельзя). Без нашего пути — только у ресурса. Пройденное не смотрим: прямая от перса назад к
+    // началу пути срезала обход зоны (04.12: «путь не обходит агр» в 5 м от чистого ресурса — садились и звали пета зря)
     private static List<(NpcInfo Mob, string Why)> Guards(BrainContext c, GroundItem resource, int margin)
     {
         var w = c.World;
@@ -468,7 +469,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         if (PathTo(c, resource) && c.Walk!.Path!.Points is var points)
         {
             var from = w.Host.Position;
-            foreach (var to in points)
+            foreach (var to in points.Skip(Math.Max(1, c.Walk.Next)))
             {
                 foreach (var m in DangerZones.AggressiveAround(w, from, to, margin).Where(m => result.All(r => r.Item1.Wid != m.Wid)))
                     result.Add((m, $"путь к ресурсу не обходит агр {m.Name} (агр {m.AggroRadius} м)"));

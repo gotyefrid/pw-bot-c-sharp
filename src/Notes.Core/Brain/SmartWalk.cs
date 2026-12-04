@@ -106,7 +106,7 @@ public sealed class SmartWalk
 
         var done = _tick;
         _tick = null;
-        c.Walk = new WalkShown(_follower.Goal, _what, _follower.Path, c.Now);
+        c.Walk = new WalkShown(_follower.Goal, _what, _follower.Path, c.Now, _follower.Next);
         var result = Apply(c, done.Status == TaskStatus.RanToCompletion ? done.Result : new FollowStep(FollowState.Failed, Note: "путь не посчитался"),
             priority);
         if (result != WalkStep.Walking)

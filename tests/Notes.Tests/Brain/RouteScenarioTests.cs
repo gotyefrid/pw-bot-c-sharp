@@ -562,6 +562,54 @@ public class RouteScenarioTests
     }
 
     [Fact]
+    public void FlownPartOfPathAroundAggroDoesNotNeedPet()
+    {
+        // 04.12: путь облетел зону волка, до ресурса осталось чуть-чуть — а проверка вела прямую от перса назад к началу
+        // пути: она срезала обход через зону — «путь к ресурсу не обходит агр», сели и звали пета зря. Смотрим только остаток пути
+        OurPath();
+        _settings.Route.Points = [RoutePoint.At("Руда", new Position(0, 30, 0), flying: true)];
+        _settings.Pet.Enabled = true;
+        _settings.Pet.OnlyForFight = true;
+        _world.Flying = true;
+        _world.Position = new Position(0, 30, 0);
+        _world.SetPets(null, new PetInCage(1, 1, 0) { Habitat = Habitat.Air });
+        AddResource(0xC0000001, 40, "Железная руда");
+        // Волк в воздухе ровно на прямой к руде (агр 3 + запас 1 м), руда вне его зоны
+        var wolf = AddAggressive(0x80000001, "Волк", 28, level: 10, aggro: 3, height: 9);
+
+        for (var i = 0; i < 40 && !_actions.Calls.Any(c => c.StartsWith("fly")); i++)
+            Tick();
+        var points = ((BotBrain)Brain).Walk!.Path!.Points;
+
+        // Место на пути после обхода: до волка по карте ближе 12 м (там зовут пета), а прямая отсюда к началу пути — через его зону
+        int segment = 0;
+        Position at = default;
+        for (var k = 2; k < points.Count && segment == 0; k++)
+            for (var t = 0.1f; t < 1 && segment == 0; t += 0.1f)
+            {
+                var p = new Position(points[k - 1].X + (points[k].X - points[k - 1].X) * t, points[k - 1].Height + (points[k].Height - points[k - 1].Height) * t,
+                    points[k - 1].Y + (points[k].Y - points[k - 1].Y) * t);
+                if (p.HorizontalDistanceTo(wolf.Position) <= 12 && !DangerZones.Inside(wolf, p, 1)
+                    && DangerZones.AggressiveAround(_world.Snapshot(), p, points[0], 1).Count > 0)
+                    (segment, at) = (k, p);
+            }
+        Assert.True(segment > 0, $"путь {string.Join(" → ", points)}: нет места, откуда прямая назад идёт через зону");
+
+        // Летим по пути: пройденные точки, потом это место
+        for (var k = 1; k < segment; k++)
+        {
+            _world.Position = points[k];
+            Tick();
+        }
+        _world.Position = at;
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.DoesNotContain(_log, e => e.Message.Contains("зову пета заранее") || e.Message.Contains("сажусь у края"));
+        Assert.DoesNotContain("summon 1", _actions.Calls);
+    }
+
+    [Fact]
     public void WithoutAggressiveMobsPetIsNotSummonedAhead()
     {
         ResourceWithAggressiveWolf(Habitat.Air, wolf: false);
