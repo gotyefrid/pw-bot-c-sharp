@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Brain;
@@ -192,6 +192,57 @@ public class SkillComboPickerTests
         Assert.Null(Picked([Row(1, Num(ComboCheck.Distance, below: true, 4))]));
         Assert.Null(Picked([Row(1, Num(ComboCheck.FightSeconds, below: false, 10))], fightSeconds: 5));
         Assert.Equal(1, Picked([Row(1, Num(ComboCheck.FightSeconds, below: false, 10))], fightSeconds: 11));
+    }
+
+    [Fact]
+    public void PetDistanceToTarget()
+    {
+        // Моб в 5 м по X, пет в 2 м — между ними 3 м
+        _world.AddSkill(1);
+        _world.SetPet(0);
+
+        Assert.Equal(1, Picked([Row(1, Num(ComboCheck.PetDistance, below: true, 4))]));
+        Assert.Null(Picked([Row(1, Num(ComboCheck.PetDistance, below: true, 2))]));
+        Assert.Equal(1, Picked([Row(1, Num(ComboCheck.PetDistance, below: false, 2))]));
+    }
+
+    [Fact]
+    public void PetDistanceCountsHeight()
+    {
+        // Пет над мобом на 10 м: по плоскости рядом, на деле — нет
+        _world.AddSkill(1);
+        _world.SetPet(0);
+        var pet = _world.Npcs.Single(n => n.Wid == FakeWorld.PetWid);
+        _world.Replace(pet, p => p with { Position = new Position(5, 10, 0) });
+
+        Assert.Null(Picked([Row(1, Num(ComboCheck.PetDistance, below: true, 5))]));
+    }
+
+    [Fact]
+    public void NoPetMeansPetDistanceNotMet()
+    {
+        _world.AddSkill(1);
+        _world.SetPet(0, summoned: false);
+
+        var choice = Pick([Row(1, Num(ComboCheck.PetDistance, below: false, 0))]);
+
+        Assert.Null(choice.Row);
+        Assert.Contains(choice.Skipped, s => s.Contains("пета нет"));
+    }
+
+    [Fact]
+    public void PetDistanceFollowsTheTarget()
+    {
+        // Цель сменилась — расстояние до новой
+        _world.AddSkill(1);
+        _world.SetPet(0);
+        var far = _world.AddMob(0x80000002, "Медведь", 30, hp: 100);
+        var w = _world.Snapshot();
+
+        var choice = _picker.Pick([Row(1, Num(ComboCheck.PetDistance, below: true, 5))], w, w.Npcs.Single(n => n.Wid == far.Wid),
+            TimeSpan.Zero, w.Time);
+
+        Assert.Null(choice.Row);
     }
 
     [Fact]

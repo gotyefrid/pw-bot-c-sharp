@@ -108,6 +108,7 @@ public sealed class ComboCondition
                 ComboCheck.MyMp => $"моя MP {op} {Value}%",
                 ComboCheck.Distance => $"до моба {op} {Value} м",
                 ComboCheck.FightSeconds => $"бой идёт {op} {Value} с",
+                ComboCheck.PetDistance => $"пет до моба {op} {Value} м",
                 ComboCheck.SkillReady => $"готов {skill}",
                 ComboCheck.SkillCooling => $"на перезарядке {skill}",
                 ComboCheck.LastSkill => $"последним был {skill}",
@@ -157,4 +158,7 @@ public enum ComboCheck
     /// <see cref="ComboCondition.Below"/> — нет его.
     /// </summary>
     MobEffect,
+
+    /// <summary>Расстояние от призванного пета до цели, м (с высотой). Пета нет или не виден — не выполнено.</summary>
+    PetDistance,
 }

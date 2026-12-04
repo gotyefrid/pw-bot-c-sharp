@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using Notes.Core.Settings;
 using Notes.Core.World;
 
@@ -122,6 +123,12 @@ public sealed class SkillComboPicker
         return null;
     }
 
+    // От призванного пета до моба, с высотой (летающий пет над наземным мобом — не рядом); пета нет или не виден — null
+    private static float? PetToMob(WorldState world, NpcInfo mob)
+        => world.Pet is { ActiveWid: not 0 } pet && world.Npcs.FirstOrDefault(n => n.Wid == pet.ActiveWid) is { } petNpc
+            ? petNpc.Position.DistanceTo(mob.Position)
+            : null;
+
     // Почему условие не выполнено; null — выполнено. Значение неизвестно (поле не найдено для сервера) — не выполнено
     private string? Fails(ComboCondition condition, WorldState world, NpcInfo mob, TimeSpan fightTime)
     {
@@ -133,6 +140,7 @@ public sealed class SkillComboPicker
             ComboCheck.MyMp => host.MaxMp > 0 ? host.Mp * 100f / host.MaxMp.Value : null,
             ComboCheck.Distance => mob.Offset.Direct,
             ComboCheck.FightSeconds => (float)fightTime.TotalSeconds,
+            ComboCheck.PetDistance => PetToMob(world, mob),
             _ => null,
         };
 
@@ -148,6 +156,8 @@ public sealed class SkillComboPicker
             return null;
         if (condition.AboutSkill || condition.AboutEffect)
             return $"не выполнено «{condition.Text}»";
+        if (condition.Check == ComboCheck.PetDistance && value is null)
+            return $"не выполнено «{condition.Text}» (пета нет)";
         return value is { } now ? $"не выполнено «{condition.Text}» (сейчас {now:0})" : $"неизвестно для «{condition.Text}»";
     }
 }
