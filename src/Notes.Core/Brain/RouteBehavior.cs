@@ -20,7 +20,8 @@ namespace Notes.Core.Brain;
 /// нужного там нет) — сразу к следующей. Нашего пути нет (нет рельефа, в воде) — как раньше. Как добираться, решает сама точка. «В воздухе» — летим на её высоте и копаем с полётника (на
 /// земле взлетаем, в воде сначала всплываем — <see cref="WaterExit"/>; ниже точки больше чем на 3 м — сначала вертикально
 /// вверх на её высоту, потом к ней). На земле — уже летим: долетаем до неё, слезаем с полётника и копаем пешком; идём
-/// пешком: так и идём (с автопутём), не взлетаем.
+/// пешком: так и идём (с автопутём), не взлетаем. Слезаем, только остановившись над точкой (<see cref="LandingStop"/>): на ходу
+/// по инерции пролетели бы дальше.
 /// <para>
 /// У точки нужного нет, а нужный ей ресурс вот-вот появится (знаем, когда он здесь пропал) — не уходим, ждём у самой точки
 /// (<see cref="RespawnWait"/>): в полёте — висим на её высоте. Ждём «ходом» обхода — бой, лут и банки работают как обычно.
@@ -69,6 +70,8 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
     private bool _noEarly;
     // Ждём у точки ресурс, который вот-вот появится
     private readonly RespawnWait _respawn = new();
+    // Перед тем как слезть у точки на земле — остановиться в воздухе
+    private readonly LandingStop _landStop = new();
 
     public string Name => "обход";
     public string? Status { get; private set; }
@@ -118,6 +121,9 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         var points = c.Settings.Route.Points;
         if (_arrived && c.Planner is { } planner && points.Count > 1)
             planner.ReadyToward(c.World.Host.Position, points[(_index + 1) % points.Count].Position);
+        // Останавливались перед посадкой, а ход взял другой (бой) — «зависнуть» не держит ему тело
+        if (acted is not null && acted != this)
+            _landStop.Cancel(c);
 
         // Ждали ресурс у точки — появился: ждать больше нечего, копает копание (оно раньше нас)
         if (_respawn.Active && Current(c) is { } point
@@ -253,7 +259,14 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
                         return true;
                     }
                     Status = $"слезаю с полётника у точки {_index + 1}/{points.Count}";
-                    if (c.Now >= _flyAt && c.Send(new FlyAction(up: false) { Priority = ActionPriority.Normal }) == SubmitStatus.Failed)
+                    if (c.Mine.OfType<FlyAction>().Any() || c.Now < _flyAt)
+                        return true;
+                    if (!_landStop.Stopped(c))
+                    {
+                        Status = $"останавливаюсь у точки {_index + 1}/{points.Count}, потом слезаю";
+                        return true;
+                    }
+                    if (c.Send(new FlyAction(up: false) { Priority = ActionPriority.Normal }) == SubmitStatus.Failed)
                         _flyAt = c.Now + FlyRetry;
                     return true;
                 }
@@ -598,6 +611,7 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         _walk.Reset();
         (_early, _noEarly) = (false, false);
         _respawn.Reset();
+        _landStop.Reset();
         Status = null;
     }
 }

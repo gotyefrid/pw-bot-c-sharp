@@ -31,7 +31,8 @@ namespace Notes.Core.Brain;
 /// всё равно заходит в зону — значит, обойти нельзя. Тогда идём как обычно, а в <see cref="SummonNear"/> м от края такой зоны
 /// встаём и зовём пета (<see cref="BrainContext.PetAheadUntil"/>: пет зовётся и без боя и не отзывается до конца ресурса): в полёте —
 /// летающего прямо в воздухе; есть только наземный — садимся, если под нами не достанут и не вода, иначе — сначала летим к ближайшему
-/// месту вне зон агра и не над водой (не дальше <see cref="LandSearch"/> м, в любую сторону), и идём к ресурсу уже с петом. Уже в зоне,
+/// месту вне зон агра и не над водой (не дальше <see cref="LandSearch"/> м, в любую сторону), и идём к ресурсу уже с петом. Перед
+/// посадкой — остановиться в воздухе (<see cref="LandingStop"/>): слезть на ходу — по инерции упадём дальше, в зону. Уже в зоне,
 /// сесть негде или пет не появился за <see cref="PetWait"/> (считаем только время, пока ждём его сами) — к ресурсу без пета, как раньше.
 /// Пет уже призван (остался после боя), а у ресурса такие мобы — он нужен так же: не отзываем до конца ресурса.
 /// </para>
@@ -79,6 +80,9 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     private bool _petGaveUp;
     // Под нами зона агра — летим сюда (место вне зон), там сядем
     private Position? _landAt;
+    // Перед посадкой ради пета — остановиться в воздухе; садимся ли на этом ходу
+    private readonly LandingStop _landStop = new();
+    private bool _landing;
     // Ищем, где сесть, не дальше этого, м; от края зоны — с этим запасом, м
     private const float LandSearch = DryLand.Search;
     private const float LandSpare = 2f;
@@ -117,6 +121,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         // Напали — ход бою; копание фоновое, его прервёт первое же действие боя (решает исполнитель)
         if (TargetSelector.Aggressor(w) is { } aggressor)
         {
+            _landStop.Cancel(c);
             if (pending is not null)
                 c.Say($"gather-attacked-{pending.Item.Id:X8}", $"{aggressor.Name} напал — бросаю копать {pending.Item.Name}", seconds: 600);
             return false;
@@ -371,6 +376,16 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     // Пет заранее: true — ждём пета (зовёт поведение пета, оно раньше нас) или садимся ради наземного; false — идём к ресурсу
     private bool PetFirst(BrainContext c, GroundItem resource)
     {
+        _landing = false;
+        var busy = PetFirstStep(c, resource);
+        // Посадку на этом ходу не продолжили (мобы ушли, летим к другому месту, без пета) — «зависнуть» не держит тело
+        if (!_landing)
+            _landStop.Cancel(c);
+        return busy;
+    }
+
+    private bool PetFirstStep(BrainContext c, GroundItem resource)
+    {
         var w = c.World;
         var settings = c.Settings.Pet;
         if (!petAhead || !settings.Enabled || w.Pet is not { } pet || w.Host.InWater == true)
@@ -470,6 +485,12 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         Status = "сажусь, чтобы позвать наземного пета";
         if (c.Mine.OfType<FlyAction>().Any())
             return true;
+        _landing = true;
+        if (!_landStop.Stopped(c))
+        {
+            Status = "останавливаюсь, потом сяду и позову наземного пета";
+            return true;
+        }
         var sent = c.Send(new FlyAction(up: false) { Priority = ActionPriority.Normal });
         if (sent == SubmitStatus.Sent)
             c.Log.Info($"{resource.Name}: {why} — сажусь у края зоны, позову наземного пета и пойду с ним");
@@ -872,6 +893,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         _petFor = null;
         _petGaveUp = false;
         _landAt = null;
+        _landStop.Reset();
         (_takeOffFor, _flyTo) = (null, null);
         (_progressFor, _unsticking) = (null, false);
         _water.Reset();

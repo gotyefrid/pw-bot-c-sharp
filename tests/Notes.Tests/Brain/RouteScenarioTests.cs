@@ -309,6 +309,9 @@ public class RouteScenarioTests
 
         Tick();
         Tick();
+        // Сначала зависнуть на месте, остановились — «Полёт»
+        Assert.Equal("fly (10,0; 0,0; h 30,0)", _actions.Calls.Last());
+        Tick();
         Assert.Equal("fly-toggle", _actions.Calls.Last());
         Assert.Contains(_log, e => e.Message == "Железная руда: Волк в 4 м от ресурса (агр 8 м) — сажусь у края зоны, позову наземного пета и пойду с ним");
 
@@ -317,6 +320,52 @@ public class RouteScenarioTests
         for (var i = 0; i < 10; i++)
             Tick();
         Assert.Contains("summon 1", _actions.Calls);
+    }
+
+    [Fact]
+    public void LandsAtAggroEdgeOnlyAfterStoppingInAir()
+    {
+        // 05.12: слез с полётника на ходу — по инерции пролетел вперёд и упал в зону агра. Сначала зависнуть; ещё летим — не
+        // слезаем, остановились — «Полёт»
+        ResourceWithAggressiveWolf(Habitat.Ground);
+        _world.Position = new Position(10, 30, 0);
+        Tick();
+        Tick();
+        Assert.Equal(new Position(10, 30, 0), _actions.FlyPoints.Last());
+
+        for (var i = 1; i <= 4; i++)
+        {
+            _world.Position = new Position(10 - 0.5f * i, 30, 0); // 2 м/с, от волка
+            Tick();
+        }
+        Assert.DoesNotContain("fly-toggle", _actions.Calls);
+        Assert.Equal("останавливаюсь, потом сяду и позову наземного пета", Brain.Status);
+
+        Tick();
+        Assert.Equal("fly-toggle", _actions.Calls.Last());
+        Assert.Contains(_log, e => e.Message.EndsWith("сажусь у края зоны, позову наземного пета и пойду с ним"));
+    }
+
+    [Fact]
+    public void NotStoppingInAirLandsAnywayAfterTwoSeconds()
+    {
+        ResourceWithAggressiveWolf(Habitat.Ground);
+        _world.Position = new Position(10, 30, 0);
+        Tick();
+        Tick();
+        Assert.Equal(new Position(10, 30, 0), _actions.FlyPoints.Last());
+
+        // Всё время сносит на 0,8 м/с — не висим вечно: через 2 с садимся
+        for (var i = 1; i <= 7; i++)
+        {
+            _world.Position = new Position(10 - 0.2f * i, 30, 0);
+            Tick();
+        }
+        Assert.DoesNotContain("fly-toggle", _actions.Calls);
+
+        _world.Position = new Position(8.4f, 30, 0);
+        Tick();
+        Assert.Equal("fly-toggle", _actions.Calls.Last());
     }
 
     [Fact]
@@ -1000,6 +1049,7 @@ public class RouteScenarioTests
 
         _world.Position = new Position(20, 0, 0);
         Tick(1);
+        Tick(); // остановились над точкой — слезаем
         Assert.Contains("fly-toggle", _actions.Calls);
     }
 
@@ -2206,6 +2256,31 @@ public class RouteScenarioTests
         Assert.Equal("gather C0000001", _actions.Calls.Last());
         Assert.Equal(1, _actions.Calls.Count(c => c == "fly-toggle"));
         Assert.Contains(_log, e => e.Message == "Точка 1 на земле — дальше пешком");
+    }
+
+    [Fact]
+    public void FlyingToGroundPointBotStopsBeforeGettingOff()
+    {
+        // Долетели до точки на земле, а ещё летим по инерции — сначала зависнуть, слезаем, когда остановились
+        _settings.Route.Points = [RoutePoint.At("На земле", new Position(100, 0, 0))];
+        _world.HasFlyer = true;
+        _world.Flying = true;
+        _world.Position = new Position(0, 30, 0);
+        Tick();
+
+        _world.Position = new Position(98, 0.5f, 0);
+        Tick();
+        Assert.Equal(new Position(98, 0.5f, 0), _actions.FlyPoints.Last());
+        for (var i = 1; i <= 3; i++)
+        {
+            _world.Position = new Position(98 + 0.5f * i, 0.5f, 0);
+            Tick();
+        }
+        Assert.DoesNotContain("fly-toggle", _actions.Calls);
+        Assert.Equal("останавливаюсь у точки 1/1, потом слезаю", Brain.Status);
+
+        Tick();
+        Assert.Equal("fly-toggle", _actions.Calls.Last());
     }
 
     [Fact]
