@@ -86,6 +86,50 @@ public class PathFollowerTests
     }
 
     [Fact]
+    public void KeepsPathThroughUnavoidableAggro()
+    {
+        // 05.12: пешком к руде в 56 м путь каждые 0,5 с менялся между двумя почти равными (~60 м) — перс дёргался туда-сюда.
+        // Обойти агр нельзя (коридор 12 м, моб посередине): старый путь в агре «не годился», и брался новый. Годность — по цене
+        // (вход в агр — та же цена и у нового пути), а не «задел агр — заново»: старый держим, пока новый не заметно быстрее
+        var corridor = new Space((_, _) => 0, (x, _, y) => Math.Abs(y) > 6);
+        var dangers = new[] { new AirDanger(new Position(30, 1, 0.5f), 8, "Голем", 1) };
+        var follower = new PathFollower(Planner(corridor), new Position(60, 0, 0), PathMode.Ground);
+        var here = new Position(0, 0, 0);
+        Position? target = null;
+        for (var i = 0; i < 300 && Distance(here) > 1; i++)
+        {
+            var step = follower.Tick(T0.AddSeconds(i * 0.1), here, dangers);
+            Assert.NotEqual(FollowState.Failed, step.State);
+            if (step.State == FollowState.Go)
+                target = step.Point;
+            if (target is { } t && here.HorizontalDistanceTo(t) is var d and > 0)
+            {
+                var move = Math.Min(d, 0.5f);
+                here = new Position(here.X + (t.X - here.X) * move / d, 0, here.Y + (t.Y - here.Y) * move / d);
+            }
+        }
+
+        Assert.True(Distance(here) <= 1, "не дошёл");
+        Assert.InRange(follower.Replans, 1, 3);
+
+        static float Distance(Position p) => p.HorizontalDistanceTo(new Position(60, 0, 0));
+    }
+
+    [Fact]
+    public void MobOnOldPathMakesNewPathAround()
+    {
+        // Моб встал на прямую, обойти можно — старый путь через его агр дороже обхода намного: берём обход
+        var follower = new PathFollower(Planner(new Space((_, _) => 0)), new Position(60, 0, 0), PathMode.Ground);
+        Assert.Equal(60, follower.Tick(T0, new Position(0, 0, 0)).Point!.Value.X, 1);
+
+        var dangers = new[] { new AirDanger(new Position(30, 1, 0), 6, "Волк", 1) };
+        var step = follower.Tick(T0.AddSeconds(1), new Position(5, 0, 0), dangers);
+
+        Assert.Equal(FollowState.Go, step.State);
+        Assert.True(Math.Abs(step.Point!.Value.Y) > 5, $"не в обход: {step.Point}");
+    }
+
+    [Fact]
     public void FailsWhenStandingStill()
     {
         var follower = new PathFollower(Planner(new Space((_, _) => 0)), new Position(40, 0, 0), PathMode.Ground);

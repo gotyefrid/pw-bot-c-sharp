@@ -108,7 +108,9 @@ public sealed class PathPlanner
 
     /// <summary>
     /// Остаток старого пути (от <paramref name="here"/> через <paramref name="rest"/>) ещё годится: каждый отрезок проходим (по земле —
-    /// не круче предела и без тел, в воздухе — свободен) и не задевает агр <paramref name="dangers"/>. Сколько секунд по нему; null — не годится.
+    /// не круче предела и без тел, в воздухе — свободен). Сколько секунд по нему; null — не годится. Агр <paramref name="dangers"/>: в воздухе
+    /// задел — не годится; по земле — в цене, как у нового пути (вход в агр — <see cref="GroundPathOptions.EntryCost"/>, метры в нём
+    /// дороже): моб встал на старый путь — новый, в обход, выйдет намного быстрее; обойти нельзя — у нового та же цена, и старый остаётся.
     /// </summary>
     /// <param name="jumps">Прыжки остатка: номер точки в <paramref name="rest"/>, к которой прыгать (с прошлой или с <paramref name="here"/>), → двойной ли.</param>
     public float? StillGood(Position here, IReadOnlyList<Position> rest, PathMode mode, IReadOnlyList<AirDanger>? dangers = null,
@@ -128,7 +130,9 @@ public sealed class PathPlanner
                 var step = jumps is not null && jumps.TryGetValue(i, out var twice)
                     ? ground.JumpTo(from.X, from.Y, to.X, to.Y, twice, 3f)
                     : ground.Segment(from.X, from.Y, to.X, to.Y);
-                if (step is not { } cost || ground.DangerLength(from.X, from.Y, to.X, to.Y) > 0)
+                // Агр — не «не годится», а цена (05.12: путь в неизбежном агре «не годился» на каждом пересчёте, и новый, почти такой
+                // же, брался каждые 0,5 с — перс дёргался между двумя)
+                if (step is not { } cost)
                     return null;
                 seconds += cost / Run;
                 from = to;

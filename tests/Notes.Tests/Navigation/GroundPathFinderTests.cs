@@ -140,12 +140,17 @@ public class GroundPathFinderTests
     }
 
     [Fact]
-    public void PlannerDropsOldGroundPathWhenMobComes()
+    public void PlannerPricesOldGroundPathWhenMobComes()
     {
+        // Моб встал на старый путь: остаток годится, но с ценой агра — намного дороже обхода, ведение возьмёт обход
         var planner = new PathPlanner((_, _, _, _) => new Space((_, _) => 0));
-        Assert.NotNull(planner.StillGood(P(0, 0), [P(100, 0)], PathMode.Ground));
-        Assert.Null(planner.StillGood(P(0, 0), [P(100, 0)], PathMode.Ground, [new AirDanger(P(50, 0), 15)]));
-        Assert.True(planner.Plan(P(0, 0), P(100, 0), PathMode.Ground, [new AirDanger(P(50, 0), 15)]).Points.Count > 2);
+        var clean = planner.StillGood(P(0, 0), [P(100, 0)], PathMode.Ground);
+        var through = planner.StillGood(P(0, 0), [P(100, 0)], PathMode.Ground, [new AirDanger(P(50, 0), 15)]);
+        var around = planner.Plan(P(0, 0), P(100, 0), PathMode.Ground, [new AirDanger(P(50, 0), 15)]);
+
+        Assert.Equal(100 / 5.1, clean!.Value, 1);
+        Assert.True(around.Points.Count > 2);
+        Assert.True(through > around.Seconds * 2, $"через агр {through:0} с, в обход {around.Seconds:0} с");
     }
 
     [Fact]
