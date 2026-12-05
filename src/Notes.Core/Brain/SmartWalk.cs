@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Notes.Core.Actions;
@@ -96,11 +97,10 @@ public sealed class SmartWalk
             var follower = _follower;
             var now = c.Now;
             var here = w.Host.Position;
-            // Агр обходим, где просит поведение или везде по настройке; моб в цели и моб у самой цели (к нему идём) — не помеха
-            var at = near ?? goal;
+            // Агр обходим, где просит поведение или везде по настройке; моб в цели и сторожа цели — не помеха
             var dangers = avoidAggro || c.Settings.Walk.AvoidAggro
-                ? AirDanger.FromMobs(w.Npcs.Where(n => n.Wid != w.Host.TargetWid && n.Position.HorizontalDistanceTo(at) > 2f),
-                    c.Settings.Walk.AggroMargin, _motion, here, mode == PathMode.Air ? planner.Fly : planner.Run)
+                ? WithoutGuards(AirDanger.FromMobs(w.Npcs.Where(n => n.Wid != w.Host.TargetWid),
+                    c.Settings.Walk.AggroMargin, _motion, here, mode == PathMode.Air ? planner.Fly : planner.Run), mode, goal, near)
                 : null;
             _tick = Task.Run(() => follower.Tick(now, here, dangers));
         }
@@ -115,6 +115,33 @@ public sealed class SmartWalk
         if (result != WalkStep.Walking)
             Reset();
         return result;
+    }
+
+    // Высота груди над землёй: по земле шар агра проверяется на ней (как в GroundPathFinder)
+    private const float Chest = 1f;
+
+    /// <summary>
+    /// Шары агра без сторожей цели: моб, чей шар (как его обходит путь — с <see cref="PathFollower.DangerSlack"/>) накрывает цель пути
+    /// или то, к чему идём (<paramref name="near"/>), — все его шары (и «колбаса» идущего). Его всё равно не обойти: идём к ресурсу
+    /// у него, драться будем там. Без этого каждый путь к цели платил вход в его агр, перебор шёл на сотни метров — путь не
+    /// считался за 2 с (игра бежала напрямик) или выходил крюк, новый при каждом пересчёте (05.12: прямо 11 м — путь 98 м).
+    /// Остальных мобов обходим как раньше. По земле цель проверяем на высоте груди, в воздухе — как есть.
+    /// </summary>
+    public static IReadOnlyList<AirDanger> WithoutGuards(IReadOnlyList<AirDanger> dangers, PathMode mode, Position goal, Position? near = null)
+    {
+        var lift = mode == PathMode.Ground ? Chest : 0f;
+        var guards = new HashSet<uint>();
+        var covers = new bool[dangers.Count];
+        for (var i = 0; i < dangers.Count; i++)
+        {
+            var wide = dangers[i] with { Radius = dangers[i].Radius + PathFollower.DangerSlack };
+            covers[i] = wide.Inside(goal.X, goal.Height + lift, goal.Y) || near is { } n && wide.Inside(n.X, n.Height + lift, n.Y);
+            if (covers[i] && dangers[i].Mob != 0)
+                guards.Add(dangers[i].Mob);
+        }
+        if (!covers.Contains(true))
+            return dangers;
+        return dangers.Where((d, i) => !covers[i] && !(d.Mob != 0 && guards.Contains(d.Mob))).ToList();
     }
 
     private WalkStep Apply(BrainContext c, FollowStep step, ActionPriority priority)

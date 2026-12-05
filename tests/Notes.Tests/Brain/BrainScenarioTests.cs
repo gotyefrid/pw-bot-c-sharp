@@ -2550,6 +2550,55 @@ public class BrainScenarioTests
         Assert.Equal("gather C0000001", LastCall);
     }
 
+    // Агрессивный моб: агр radius м, стоит в (x; y)
+    private void AddAggressive(uint wid, string name, float x, float y, int radius)
+    {
+        var mob = _world.AddMob(wid, name, x);
+        _world.Replace(mob, m => m with { Position = new Position(x, 0, y), Aggressive = true, AggroRadius = radius });
+    }
+
+    // Длина первого нашего пути до руды по логу, м
+    private float FirstPathLength()
+    {
+        var line = _log.First(e => e.Message.StartsWith("Наш путь до Железная руда: путь: по земле")).Message;
+        var text = line.Substring(line.IndexOf("по земле", StringComparison.Ordinal) + 9);
+        return float.Parse(text.Substring(0, text.IndexOf(' ')));
+    }
+
+    [Fact]
+    public void OreInGuardAggroIsApproachedStraight()
+    {
+        // 05.12: руда в агре сторожа (к ней идём драться с петом), а путь «обходил» и его: вход в его агр платил каждый путь — перебор на
+        // сотни метров, путь не считался или выходил крюк. Сторож у цели — не помеха: прямо к руде
+        OpenGround();
+        GatherWithPickaxe();
+        AddOre(0xC0000001, 60);
+        AddAggressive(0x80000001, "Волк", 52, 0, 10); // руда в 8 м от него — в агре, встать — в 6 м
+
+        for (var i = 0; i < 8 && !_actions.Calls.Any(c => c.StartsWith("move")); i++)
+            Tick();
+
+        Assert.Equal("move (58,0; 0,0; h 0,0)", _actions.Calls.First(c => c.StartsWith("move")));
+    }
+
+    [Fact]
+    public void OreInGuardAggroOtherMobOnTheWayIsAvoided()
+    {
+        // Руда в агре сторожа, на прямой к ней — агр другого моба: его обходим, а сторожа — нет (к руде, не кругом сторожа)
+        OpenGround();
+        GatherWithPickaxe();
+        AddOre(0xC0000001, 60);
+        AddAggressive(0x80000001, "Волк", 52, 0, 10);
+        AddAggressive(0x80000002, "Кабан", 18, 0, 4);
+
+        for (var i = 0; i < 8 && !_actions.Calls.Any(c => c.StartsWith("move")); i++)
+            Tick();
+
+        var first = _actions.Calls.First(c => c.StartsWith("move"));
+        Assert.NotEqual("move (58,0; 0,0; h 0,0)", first); // не напрямик через кабана
+        Assert.InRange(FirstPathLength(), 58, 70);         // крюк — только вокруг кабана
+    }
+
     [Fact]
     public void SwimmingApproachKeepsOurPathNotGameRoute()
     {
