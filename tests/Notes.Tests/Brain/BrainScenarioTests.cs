@@ -2522,25 +2522,44 @@ public class BrainScenarioTests
     }
 
     [Theory]
-    [InlineData(40, 0, 24, false, 16, 0)]     // ровно: в 24 м от цели
-    [InlineData(30, 8, 24, false, 7.37, 0)]   // цель на 8 м выше: по карте 22,6 м — по прямой как раз 24
-    [InlineData(10, 0, 24, false, 0, 0)]      // уже ближе — стоим
-    [InlineData(30, 30, 24, false, 30, 0)]    // цель выше дальности — под неё
-    [InlineData(40, 30, 24, true, 20.8, 15.6)] // в полёте — по прямой с высотой: 50 м, встать в 24 м от цели
-    public void StandIsAtRangeOnLineToTarget(float x, float height, float distance, bool flying, float standX, float standHeight)
+    [InlineData(40, 0, 24, 16)]    // ровно: в 24 м от цели
+    [InlineData(30, 8, 24, 7.37)]  // цель на 8 м выше: по карте 22,6 м — по прямой как раз 24
+    [InlineData(10, 0, 24, 0)]     // уже ближе — стоим
+    [InlineData(30, 30, 24, 30)]   // цель выше дальности — под неё
+    public void StandIsAtRangeOnLineToTarget(float x, float height, float distance, float standX)
     {
-        var stand = ApproachWalk.Stand(new Position(0, 0, 0), new Position(x, height, 0), distance, flying);
+        var stand = ApproachWalk.Stand(new Position(0, 0, 0), new Position(x, height, 0), distance);
 
         Assert.Equal(standX, stand.X, 1);
         Assert.Equal(0, stand.Y, 1);
-        Assert.Equal(standHeight, stand.Height, 1);
+        Assert.Equal(0, stand.Height, 1);
+    }
+
+    [Fact]
+    public void FlyingApproachGoesToTargetItself()
+    {
+        // В полёте — к самой цели, как раньше: место на дальности от ресурса висит у земли, так низко полётник не опускается
+        OpenGround();
+        _settings.Target.KillMobs = true;
+        _settings.Combat.UseSkill = true;
+        _settings.Combat.AttackSkillId = 299;
+        var skill = _world.AddSkill(299);
+        _world.Skills[_world.Skills.IndexOf(skill)] = skill with { Range = 25.5f };
+        _world.Flying = true;
+        _world.Position = new Position(0, 10, 0);
+        _world.TargetWid = _world.AddMob(0x80000001, "Волк", 40, hp: 500).Wid;
+
+        Tick();
+        Tick();
+
+        Assert.StartsWith("fly (40,0; 0,0", _actions.Calls.First(c => c.StartsWith("fly")));
     }
 
     [Fact]
     public void StandSkipsPlaceWhereCannotStand()
     {
         // Место на прямой (16; 0) — в камне (или вода, дерево): берём ближайшее на той же дальности, 15° в сторону
-        var stand = ApproachWalk.Stand(new Position(0, 0, 0), new Position(40, 0, 0), 24, false,
+        var stand = ApproachWalk.Stand(new Position(0, 0, 0), new Position(40, 0, 0), 24,
             (x, y) => (x - 16) * (x - 16) + y * y < 9 ? null : 0);
 
         Assert.Equal(24, stand.HorizontalDistanceTo(new Position(40, 0, 0)), 1);
@@ -2552,7 +2571,7 @@ public class BrainScenarioTests
     public void StandCountsGroundHeightOfThePlace()
     {
         // Перс на 0, цель на 8; земля у места — на 4: до цели по прямой 24 — по карте √(24² − 4²) = 23,7, а не 22,6
-        var stand = ApproachWalk.Stand(new Position(0, 0, 0), new Position(40, 8, 0), 24, false, (_, _) => 4);
+        var stand = ApproachWalk.Stand(new Position(0, 0, 0), new Position(40, 8, 0), 24, (_, _) => 4);
 
         Assert.Equal(40 - 23.66, stand.X, 1);
         Assert.Equal(4, stand.Height, 1);
@@ -2561,7 +2580,7 @@ public class BrainScenarioTests
     [Fact]
     public void StandOnLineWhenNowhereToStand()
     {
-        var stand = ApproachWalk.Stand(new Position(0, 0, 0), new Position(40, 0, 0), 24, false, (_, _) => null);
+        var stand = ApproachWalk.Stand(new Position(0, 0, 0), new Position(40, 0, 0), 24, (_, _) => null);
 
         Assert.Equal(16, stand.X, 1);
         Assert.Equal(0, stand.Y, 1);

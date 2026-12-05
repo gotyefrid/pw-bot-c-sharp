@@ -221,8 +221,7 @@ public class RouteScenarioTests
 
         Assert.DoesNotContain(_log, e => e.Message.StartsWith("Лечу над") || e.Message.StartsWith("Спускаюсь к"));
         var first = _actions.Calls.First(c => c.StartsWith("fly"));
-        // Сразу вниз к руде — в место в 2 м от неё по прямой (у земли), а не на высоте над ней
-        Assert.Equal("fly (18,9; 0,0; h 1,7)", first);
+        Assert.Contains("h 0,", first); // сразу вниз к руде (у земли), а не на высоте над ней
         Assert.Contains(_log, e => e.Message.StartsWith("Подход к Железная руда"));
     }
 

@@ -8,7 +8,8 @@ namespace Notes.Core.Brain;
 /// <summary>
 /// Первая половина любого действия с дальностью — «подойти на дальность»: удар (3 м), скилл и лечение пета (дальность
 /// скилла с запасом), подбор и копание (2,5 м), NPC, «следовать». Ведём перса нашим путём (<see cref="SmartWalk"/>: рельеф,
-/// склоны, камни, дома, деревья) в место на дальности от цели (<see cref="Stand"/>), а не к ней самой; цель двигается — путь идёт за ней. В дальности — ходьбу бросаем, дальше поведение шлёт само
+/// склоны, камни, дома, деревья); пешком — в место на дальности от цели (<see cref="Stand"/>), а не к ней самой, в полёте — к цели;
+/// цель двигается — путь идёт за ней. В дальности — ходьбу бросаем, дальше поведение шлёт само
 /// действие (вторая половина). Нашего пути нет (<see cref="BrainContext.Planner"/>), перс в воде, цель дальше
 /// <see cref="MaxRange"/> или путь не нашёлся — подход отдаём действию, как раньше. Один на поведение: действия ходьбы — его.
 /// </summary>
@@ -89,14 +90,15 @@ public sealed class ApproachWalk
         // Идём не к самой цели, а в место на дальности от неё: наш путь кончается там, и игра там же встаёт. Путь к самой цели
         // кончался бы у цели — игра бежала бы туда и после «дошли», пока перса не остановит следующее действие (05.12: к мобу
         // в 21,6 м — ~13 м лишних, в его агр). Место — пока цель не сдвинулась: иначе путь пересчитывался бы на каждом шаге
-        // Пешком — только где можно встать (не вода, не камень, дом или дерево, не круча); в полёте — где угодно
-        if (!Active || _standFor.DistanceTo(target) > StandMoved)
-        {
-            var flying = w.Host.Flying == true;
-            var footing = flying ? null : (System.Func<float, float, float?>)((x, y) => planner.Footing(me, target, x, y));
-            (_stand, _standFor) = (Stand(me, target, System.Math.Max(0.5f, reach - Margin), flying, footing), target);
-        }
-        switch (_walk.Step(c, _stand, what, tolerance: StandTolerance, priority, avoidAggro, near: target))
+        // Пешком — только где можно встать (не вода, не камень, дом или дерево, не круча).
+        // В полёте — к самой цели: место на дальности от ресурса висит над самой землёй, а так низко полётник не опускается —
+        // перс завис в 1,5 м от места, «застрял» (05.12); к цели — летит в землю и садится рядом
+        var flying = w.Host.Flying == true;
+        if (!flying && (!Active || _standFor.DistanceTo(target) > StandMoved))
+            (_stand, _standFor) = (Stand(me, target, System.Math.Max(0.5f, reach - Margin), (x, y) => planner.Footing(me, target, x, y)), target);
+        var step = flying ? _walk.Step(c, target, what, tolerance: System.Math.Max(0.5f, reach - Margin), priority, avoidAggro)
+            : _walk.Step(c, _stand, what, tolerance: StandTolerance, priority, avoidAggro, near: target);
+        switch (step)
         {
             case WalkStep.Walking:
                 return true;
@@ -119,25 +121,14 @@ public sealed class ApproachWalk
     }
 
     /// <summary>
-    /// Где встать, чтобы до <paramref name="target"/> было <paramref name="distance"/> по прямой с высотой: на прямой от цели к персу.
-    /// Пешком — по горизонтали, сколько остаётся за вычетом разницы высот (цель выше на 8 м, дальность 19,5 — встать в 17,8 м
-    /// по карте); выше дальности — под целью. Уже ближе — где стоим. Пешком и с <paramref name="footing"/> — только где можно
-    /// встать: там нельзя — ближайшее к прямой место на той же дальности; в полёте — как есть.
+    /// Где встать пешком, чтобы до <paramref name="target"/> было <paramref name="distance"/> по прямой с высотой: на прямой от цели
+    /// к персу, по горизонтали — сколько остаётся за вычетом разницы высот (цель выше на 8 м, дальность 19,5 — встать в 17,8 м
+    /// по карте); выше дальности — под целью. Уже ближе — где стоим. С <paramref name="footing"/> — только где можно встать:
+    /// там нельзя — ближайшее к прямой место на той же дальности.
     /// </summary>
     /// <param name="footing">Можно ли встать в (x; y): высота земли или null (<see cref="PathPlanner.Footing"/>); null — не проверяем.</param>
-    public static Position Stand(Position me, Position target, float distance, bool flying,
-        System.Func<float, float, float?>? footing = null)
+    public static Position Stand(Position me, Position target, float distance, System.Func<float, float, float?>? footing = null)
     {
-        if (flying)
-        {
-            var direct = me.DistanceTo(target);
-            if (direct <= distance)
-                return me;
-            var k = distance / direct;
-            return new Position(target.X + (me.X - target.X) * k, target.Height + (me.Height - target.Height) * k,
-                target.Y + (me.Y - target.Y) * k);
-        }
-
         var flat = Flat(distance, target.Height - me.Height);
         var away = me.HorizontalDistanceTo(target);
         if (away <= flat)
