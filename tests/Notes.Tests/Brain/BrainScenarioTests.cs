@@ -78,19 +78,22 @@ public class BrainScenarioTests
     }
 
     [Fact]
-    public void PotionNotRepeatedWhileItWorks()
+    public void PotionNotPressedOnCooldown()
     {
         _settings.Potions.HpPercent = 50;
         _world.Hp = 150;
-        _world.AddPotion(3, 8617, 10, hp: 30, seconds: 10);
+        _world.AddPotion(3, 8617, 10, hp: 30);
+        _world.HpPotionCooldownMs = 0;
 
         Tick();
         _world.Consume(3);
+        _world.HpPotionCooldownMs = 15_000;
         for (var i = 0; i < 20; i++)
-            Tick(0.25); // 5 с — банка ещё действует
+            Tick(0.25); // 5 с — банка на перезарядке
 
         Assert.Single(_actions.Calls);
-        Tick(6);
+        _world.HpPotionCooldownMs = 0;
+        Tick();
         Assert.Equal(2, _actions.Calls.Count);
     }
 

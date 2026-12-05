@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.World;
 
@@ -17,14 +16,13 @@ public readonly record struct ChosenPotion(bool Missing, int NeedsLevel);
 /// <summary>
 /// Какую банку пить. Только банки с перезарядкой 10 с (время действия из описания банки; у малых 10 с — подтверждено в игре,
 /// это же перезарядка банки): выбранную по названию, а «Авто» (пустое название) — самую слабую подходящую по уровню.
-/// После выпитой банки такую же (HP или MP) не пить, пока она действует.
+/// Банка этого вида (HP или MP) на перезарядке — не пить: сколько осталось, читаем из памяти перса (у HP и MP — свои, по 15 с).
+/// Поля нет для сервера — не знаем: жмём, игра на перезарядке просто откажет.
 /// </summary>
 public sealed class PotionPolicy
 {
     /// <summary>Перезарядка банок, из которых выбираем, — секунды действия в описании банки.</summary>
     public const int CooldownSeconds = 10;
-
-    private readonly Dictionary<PotionKind, DateTime> _activeUntil = [];
 
     /// <summary>Банка этого вида с перезарядкой 10 с (по уровню не смотрим).</summary>
     public static bool Fits(InventoryItem item, PotionKind kind)
@@ -41,9 +39,9 @@ public sealed class PotionPolicy
     {
         why = "";
         state = default;
-        if (_activeUntil.TryGetValue(kind, out var until) && world.Time < until)
+        if ((kind == PotionKind.Hp ? world.Host.HpPotionCooldownMs : world.Host.MpPotionCooldownMs) is > 0 and var left)
         {
-            why = $"банка {kind} ещё действует {(until - world.Time).TotalSeconds:0} с";
+            why = $"банка {kind} на перезарядке ещё {left / 1000.0:0.0} с";
             return null;
         }
 
@@ -67,13 +65,6 @@ public sealed class PotionPolicy
         if (potion is null)
             why = $"нет банок {kind}";
         return potion;
-    }
-
-    /// <summary>Банку выпили (стопка уменьшилась) — такую же не пить, пока действует.</summary>
-    public void Drunk(InventoryItem potion, PotionKind kind, DateTime time)
-    {
-        var seconds = kind == PotionKind.Hp ? potion.Potion!.HpSeconds : potion.Potion!.MpSeconds;
-        _activeUntil[kind] = time + TimeSpan.FromSeconds(Math.Max(seconds, 1));
     }
 
     private static int Amount(PotionInfo potion, PotionKind kind) => kind == PotionKind.Hp ? potion.Hp : potion.Mp;

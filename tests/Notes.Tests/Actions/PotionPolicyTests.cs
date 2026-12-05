@@ -23,17 +23,30 @@ public class PotionPolicyTests
     }
 
     [Fact]
-    public void SameKindNotDrunkWhileActive()
+    public void PotionOnCooldownIsNotChosen()
     {
-        var hp = _world.AddPotion(2, 8617, 2, hp: 30, seconds: 10);
+        _world.AddPotion(2, 8617, 2, hp: 30);
         _world.AddPotion(4, 8647, 1, mp: 40);
+        _world.HpPotionCooldownMs = 3_400;
+        _world.MpPotionCooldownMs = 0;
 
-        _policy.Drunk(hp, PotionKind.Hp, _world.Time);
-
-        Assert.Null(_policy.Choose(_world.Wait(9).Snapshot(), PotionKind.Hp, out var why));
-        Assert.Contains("действует", why);
+        Assert.Null(_policy.Choose(_world.Snapshot(), PotionKind.Hp, out var why));
+        Assert.Contains("на перезарядке", why);
+        // У MP перезарядка своя
         Assert.NotNull(_policy.Choose(_world.Snapshot(), PotionKind.Mp, out _));
-        Assert.NotNull(_policy.Choose(_world.Wait(1.5).Snapshot(), PotionKind.Hp, out _));
+
+        _world.HpPotionCooldownMs = 0;
+        Assert.NotNull(_policy.Choose(_world.Snapshot(), PotionKind.Hp, out _));
+    }
+
+    [Fact]
+    public void UnknownCooldownDoesNotBlock()
+    {
+        // Поля нет для сервера — не знаем: жмём, игра на перезарядке откажет
+        _world.AddPotion(2, 8617, 2, hp: 30);
+        _world.HpPotionCooldownMs = null;
+
+        Assert.NotNull(_policy.Choose(_world.Snapshot(), PotionKind.Hp, out _));
     }
 
     [Fact]

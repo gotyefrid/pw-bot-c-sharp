@@ -18,7 +18,7 @@ public interface IPotionFallback
 /// <summary>
 /// Выжить: банка HP, когда HP ниже порога в % (и банка HP готова); банка MP, когда MP ниже порога в % — если такие
 /// банки включены. Пьём выбранную банку, «Авто» — самую слабую подходящую по уровню (только банки с перезарядкой 10 с);
-/// пока выпитая действует — такую же не пить. Выбранной нет в сумке — пишем в лог (раз за сессию) и переходим на «Авто»;
+/// банка этого вида на перезарядке (из памяти) — не жмём, проверим на следующем ходу. Выбранной нет в сумке — пишем в лог (раз за сессию) и переходим на «Авто»;
 /// не хватает уровня — пишем (раз за сессию) и пьём «Авто», выбор не трогаем.
 /// </summary>
 public sealed class SurvivalBehavior : IBehavior, IPotionFallback
@@ -95,8 +95,6 @@ public sealed class SurvivalBehavior : IBehavior, IPotionFallback
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
-        if (outcome.Action is UseItemAction { Potion: { } kind } drink && outcome.Status == ActionStatus.Confirmed)
-            _policy.Drunk(drink.Item, kind, c.Now);
     }
 
     public void Reset() => Status = null;
