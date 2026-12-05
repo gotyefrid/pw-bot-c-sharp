@@ -657,6 +657,14 @@ internal static class WorldCommands
         return new WorldReader(game, GameRoots.Find(game, game.MainModuleBase, profile.Data), profile.Data, loaded.Get);
     }
 
+    // Перезарядка банок для снимка: «можно», «ещё 7,3 из 15 с» или «?» (поле не найдено)
+    private static string PotionCooldown(int? leftMs, int? fullMs) => leftMs switch
+    {
+        null => "?",
+        0 => "можно",
+        _ => $"ещё {leftMs / 1000.0:0.0}{(fullMs > 0 ? $" из {fullMs / 1000.0:0}" : "")} с",
+    };
+
     private static string Describe(WorldState w, bool full, SkillIcons? icons = null)
     {
         var s = new StringBuilder();
@@ -666,7 +674,7 @@ internal static class WorldCommands
         s.AppendLine($"       опыт {h.Exp?.ToString() ?? "?"}/{h.ExpToLevel?.ToString() ?? "?"}{(h.ExpPercent is { } exp ? $" ({exp:0.0} %)" : "")}"
                      + $", деньги {h.Money?.ToString() ?? "?"}, бег {h.RunSpeed?.ToString("0.0#") ?? "?"} м/с, полёт {h.FlySpeed?.ToString("0.0#") ?? "?"} м/с");
         s.AppendLine($"       HP {h.Hp}/{h.MaxHp} ({h.HpPercent} %)  MP {h.Mp}/{h.MaxMp?.ToString() ?? "?"}  ярость {h.Chi?.ToString() ?? "?"}  {h.Position}");
-        s.AppendLine($"       каст: {(h.IsCasting ? "да" : "нет")}, корм пета: {(h.PetFoodCooldownMs == 0 ? "можно" : $"перезарядка {h.PetFoodCooldownMs / 1000.0:0} с")}{(h.Sitting switch { true => ", сидит (медитация)", false => "", _ => ", сидит: неизвестно" })}");
+        s.AppendLine($"       каст: {(h.IsCasting ? "да" : "нет")}, корм пета: {(h.PetFoodCooldownMs == 0 ? "можно" : $"перезарядка {h.PetFoodCooldownMs / 1000.0:0} с")}, банки HP: {PotionCooldown(h.HpPotionCooldownMs, h.HpPotionCooldownFullMs)}, MP: {PotionCooldown(h.MpPotionCooldownMs, h.MpPotionCooldownFullMs)}{(h.Sitting switch { true => ", сидит (медитация)", false => "", _ => ", сидит: неизвестно" })}");
 
         var target = w.Target;
         s.AppendLine(h.TargetWid == 0 ? "Цель   нет" : target is null

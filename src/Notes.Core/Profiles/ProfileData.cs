@@ -322,6 +322,14 @@ public sealed class HostOffsets
     public uint TargetId { get; init; }
     /// <summary>Перезарядка корма пета, мс осталось (0 — можно кормить).</summary>
     public uint PetFoodCooldown { get; init; }
+    /// <summary>Перезарядка банок HP (int), мс осталось: 0 — можно пить. 0 в профиле — не найдено.</summary>
+    public uint HpPotionCooldown { get; init; }
+    /// <summary>Полная перезарядка банок HP (int), мс; 0 — банку HP с захода в игру ещё не пили. 0 в профиле — не найдено.</summary>
+    public uint HpPotionCooldownFull { get; init; }
+    /// <summary>Перезарядка банок MP (int), мс осталось: 0 — можно пить. 0 в профиле — не найдено.</summary>
+    public uint MpPotionCooldown { get; init; }
+    /// <summary>Полная перезарядка банок MP (int), мс; 0 — банку MP с захода в игру ещё не пили. 0 в профиле — не найдено.</summary>
+    public uint MpPotionCooldownFull { get; init; }
     /// <summary>Счётчик прыжков (int): 0 — на земле, 1 — прыгнул, 2 — двойной прыжок. 0 — не найдено.</summary>
     public uint JumpCount { get; init; }
     /// <summary>Скорость вверх в прыжке (float, м/с): +9 в начале, 0 в верхней точке, дальше минус. 0 — не найдено.</summary>

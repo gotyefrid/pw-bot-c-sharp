@@ -38,6 +38,10 @@ internal sealed class FakeWorld
     public Position Position { get; set; } = new(0, 0, 0);
     public uint TargetWid { get; set; }
     public int PetFoodCooldownMs { get; set; }
+
+    /// <summary>Перезарядка банок HP и MP, мс осталось; null — не найдено на сервере.</summary>
+    public int? HpPotionCooldownMs { get; set; }
+    public int? MpPotionCooldownMs { get; set; }
     public bool Casting { get; set; }
 
     /// <summary>Какой скилл кастуется (0 — никакой, null — сервер не показывает).</summary>
@@ -106,7 +110,7 @@ internal sealed class FakeWorld
     public WorldState Snapshot() => new(
         Time, TimeSpan.Zero,
         new HostState(0x1FA1F868, Wid, Name, Level, Hp, MaxHp, Mp, MaxMp, Position, TargetWid, Casting, PetFoodCooldownMs)
-            { Gather = Gather, CastingSkillId = CastingSkillId, Flying = Flying, Jumps = Jumps, InWater = InWater, Sitting = Sitting, Exp = Exp, ExpToLevel = ExpToLevel, Chi = Chi, Money = Money, RunSpeed = RunSpeed, FlySpeed = FlySpeed },
+            { Gather = Gather, CastingSkillId = CastingSkillId, Flying = Flying, Jumps = Jumps, InWater = InWater, Sitting = Sitting, Exp = Exp, ExpToLevel = ExpToLevel, Chi = Chi, Money = Money, RunSpeed = RunSpeed, FlySpeed = FlySpeed, HpPotionCooldownMs = HpPotionCooldownMs, MpPotionCooldownMs = MpPotionCooldownMs },
         Npcs.ToList(), Ground.ToList(), Bag.ToList(), Skills.ToList(), Pet) { InventorySlots = BagSlots, Waypoints = Waypoints.ToList(), TeleportRunes = Bag.Where(i => Runes.Contains(i.Tid)).ToList(), Bank = Bank?.ToList(), BankSlots = BankSlots, Attacks = Attacks.ToList(), Players = Players.ToList(), Chat = Chat.ToList(), Quests = Quests?.ToList(), AvailableQuests = AvailableQuests?.ToList(), QuestCandidates = QuestCandidates?.ToList(), QuestItems = QuestItems?.ToList(), HasFlyer = HasFlyer, Equipment = Equipment.ToList(), Party = Party };
 
     /// <param name="state">Не задано: с целью — бьёт, без — стоит.</param>

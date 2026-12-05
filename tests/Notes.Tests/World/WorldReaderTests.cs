@@ -387,6 +387,35 @@ public class WorldReaderTests
     }
 
     [Fact]
+    public void PotionCooldownsAreRead()
+    {
+        // Comeback 1.4.6: банка HP выпита 3 с назад, банку MP с захода в игру не пили (полная — 0)
+        var comeback = new ProfileCatalog().Load("comeback146").Data;
+        var host = BuildWorld(profile: comeback);
+        _memory.Map(host, 0x2000);
+        _memory.WriteUInt32(host + comeback.Host.HpPotionCooldown, 12000);
+        _memory.WriteUInt32(host + comeback.Host.HpPotionCooldownFull, 15000);
+
+        var h = Reader(comeback).Read().Host;
+
+        Assert.Equal((12000, 15000), (h.HpPotionCooldownMs, h.HpPotionCooldownFullMs));
+        Assert.Equal((0, 0), (h.MpPotionCooldownMs, h.MpPotionCooldownFullMs));
+    }
+
+    [Fact]
+    public void PotionCooldownUnknownWhereNotFound()
+    {
+        var json = new ProfileCatalog().ReadJson("pwclassic136");
+        var profile = ProfileJson.Parse(json.Replace("\"hpPotionCooldown\": \"0xB8C\"", "\"hpPotionCooldown\": \"\""));
+        BuildWorld(profile: profile);
+
+        var h = Reader(profile).Read().Host;
+
+        Assert.Null(h.HpPotionCooldownMs);
+        Assert.Equal(0, h.MpPotionCooldownMs);
+    }
+
+    [Fact]
     public void ExpUnknownWhereNotFound()
     {
         // Сервер, где опыт не найден ("exp": ""), таблицы нет

@@ -280,6 +280,21 @@ public sealed record HostState(
     /// <summary>Скорость полёта, м/с (с полётником); null — поле не найдено для этого сервера.</summary>
     public float? FlySpeed { get; init; }
 
+    /// <summary>
+    /// Сколько мс осталось до конца перезарядки банок HP (0 — можно пить); null — поле не найдено для этого сервера.
+    /// У банок HP и MP перезарядки свои: банка MP на откате HP пьётся.
+    /// </summary>
+    public int? HpPotionCooldownMs { get; init; }
+
+    /// <summary>Полная перезарядка банок HP, мс (0 — с захода в игру банку HP не пили); null — поле не найдено для этого сервера.</summary>
+    public int? HpPotionCooldownFullMs { get; init; }
+
+    /// <summary>Сколько мс осталось до конца перезарядки банок MP (0 — можно пить); null — поле не найдено для этого сервера.</summary>
+    public int? MpPotionCooldownMs { get; init; }
+
+    /// <summary>Полная перезарядка банок MP, мс (0 — с захода в игру банку MP не пили); null — поле не найдено для этого сервера.</summary>
+    public int? MpPotionCooldownFullMs { get; init; }
+
     public double? ExpPercent => Exp is { } exp && ExpToLevel is > 0 and { } need ? exp * 100.0 / need : null;
 
     public int HpPercent => MaxHp > 0 ? Hp * 100 / MaxHp : 0;

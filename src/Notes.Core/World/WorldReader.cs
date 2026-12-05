@@ -82,6 +82,7 @@ public sealed class WorldReader
 
         var h = profile.Host;
         _hostSize = BlockSize(h.NamePointer, h.CastFlag, h.Wid, h.Level, h.Hp, h.Mp, h.MaxHp, h.MaxMp, h.TargetId, h.PetFoodCooldown,
+            h.HpPotionCooldown, h.HpPotionCooldownFull, h.MpPotionCooldown, h.MpPotionCooldownFull,
             h.Location + 8, h.Inventory, h.Bank, h.Equipment, h.QuestItems, h.Skills, h.SkillsCount, h.PetManager, h.GatherTarget, h.WorkMan, h.GatherElapsed, h.GatherTotal, h.CastingSkill, h.MoveEnv, h.Sitting, h.Exp, h.Chi, h.Money, h.Class, h.JumpCount, h.JumpSpeed, h.RunSpeed, h.FlySpeed);
         var n = profile.Npc;
         // Расстояние из памяти не читаем — считаем из координат (WorldState); его смещение нужно только сверке в Probe selftest
@@ -207,6 +208,10 @@ public sealed class WorldReader
             JumpSpeed = h.JumpSpeed == 0 ? null : block.Float(h.JumpSpeed),
             RunSpeed = h.RunSpeed == 0 ? null : Speed(block.Float(h.RunSpeed)),
             FlySpeed = h.FlySpeed == 0 ? null : Speed(block.Float(h.FlySpeed)),
+            HpPotionCooldownMs = h.HpPotionCooldown == 0 ? null : Math.Max(0, block.Int32(h.HpPotionCooldown)),
+            HpPotionCooldownFullMs = h.HpPotionCooldownFull == 0 ? null : Math.Max(0, block.Int32(h.HpPotionCooldownFull)),
+            MpPotionCooldownMs = h.MpPotionCooldown == 0 ? null : Math.Max(0, block.Int32(h.MpPotionCooldown)),
+            MpPotionCooldownFullMs = h.MpPotionCooldownFull == 0 ? null : Math.Max(0, block.Int32(h.MpPotionCooldownFull)),
         };
     }
 
