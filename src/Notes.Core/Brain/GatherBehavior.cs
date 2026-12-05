@@ -308,8 +308,8 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         return new Position(item.Position.X, item.Position.Height + DescentStop, item.Position.Y);
     }
 
-    // Наш путь годится: к ресурсу — одним путём (в воздухе — наискосок, в обход гор и агра), без «вверх — над ним — вниз»
-    private static bool OurPath(BrainContext c) => c.Planner is not null && !c.Swimming && c.World.Host.InWater != true;
+    // Наш путь годится: к ресурсу — одним путём (в воздухе — наискосок, в обход гор и агра), без «вверх — над ним — вниз»; в воде — тоже
+    private static bool OurPath(BrainContext c) => c.Planner is not null;
 
     // Высота подлёта: не ниже высоты полёта точки; ресурс рядом — своя
     private float Height(BrainContext c, float horizontal)

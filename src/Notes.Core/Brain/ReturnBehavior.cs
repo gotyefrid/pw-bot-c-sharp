@@ -100,7 +100,7 @@ public sealed class ReturnBehavior : IBehavior
         }
 
         var smart = c.Settings.Target.ReturnPath == ApproachPath.Smart;
-        if (smart && !c.Swimming && c.Planner is not null)
+        if (smart && c.Planner is not null)
         {
             c.Log.Info(inside
                 ? below ? $"{NoTargets()} — поднимаюсь к центру фарма, {center.Height - w.Host.Position.Height:0} м вверх"

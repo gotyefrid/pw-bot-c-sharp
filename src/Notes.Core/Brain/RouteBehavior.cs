@@ -449,7 +449,8 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         return DryLand.Nearest(c, here) ?? DryLand.Nearest(c, here, clear: 0);
     }
 
-    private static bool OurPath(BrainContext c) => c.Planner is not null && !c.Swimming && c.World.Host.InWater != true;
+    // Наш путь — и в воде: вода для пути — земля (поплыли — ведёт дальше, не отдаёт игре)
+    private static bool OurPath(BrainContext c) => c.Planner is not null;
 
     // Нужный обычный ресурс у точки, который не ляжет в сумку
     private bool Blocked(BrainContext c, GroundItem item)

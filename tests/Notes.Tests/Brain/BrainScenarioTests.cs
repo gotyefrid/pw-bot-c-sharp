@@ -2550,6 +2550,28 @@ public class BrainScenarioTests
         Assert.Equal("gather C0000001", LastCall);
     }
 
+    [Fact]
+    public void SwimmingApproachKeepsOurPathNotGameRoute()
+    {
+        // 05.12: перс поплыл посреди нашего пути — подход отдавался игре («Бегу к …»), та вела напрямик в агр. Вода для пути — земля:
+        // ведём дальше обычной командой (в воде она держит глубину), на берегу — так же
+        OpenGround();
+        GatherWithPickaxe();
+        AddOre(0xC0000001, 20);
+        _world.InWater = true;
+
+        Tick();
+        Tick();
+        Assert.Equal("move (18,0; 0,0; h 0,0)", _actions.Calls.First());
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather") || c.StartsWith("fly") || c.Contains("автопуть"));
+
+        _world.InWater = false; // вышли на берег
+        _world.Position = new Position(10, 0, 0);
+        Tick();
+        Tick();
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather") || c.StartsWith("fly") || c.Contains("автопуть"));
+    }
+
     // Ровно; первое чтение земли не в потоке проверки (путь в фоне) — 3 с: ходы проверки за это время пути не дождутся
     private sealed class SlowSpace(int main) : IAirSpace
     {

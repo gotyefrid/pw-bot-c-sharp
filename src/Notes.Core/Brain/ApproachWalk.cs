@@ -10,7 +10,7 @@ namespace Notes.Core.Brain;
 /// скилла с запасом), подбор и копание (2,5 м), NPC, «следовать». Ведём перса нашим путём (<see cref="SmartWalk"/>: рельеф,
 /// склоны, камни, дома, деревья); пешком — в место на дальности от цели (<see cref="Stand"/>), а не к ней самой, в полёте — к цели;
 /// цель двигается — путь идёт за ней. В дальности — ходьбу бросаем, дальше поведение шлёт само
-/// действие (вторая половина). Нашего пути нет (<see cref="BrainContext.Planner"/>), перс в воде, цель дальше
+/// действие (вторая половина). Перс плывёт — ведём так же (вода для пути — земля). Нашего пути нет (<see cref="BrainContext.Planner"/>), цель дальше
 /// <see cref="MaxRange"/> или путь не нашёлся — подход отдаём действию, как раньше. Один на поведение: действия ходьбы — его.
 /// </summary>
 public sealed class ApproachWalk
@@ -75,7 +75,7 @@ public sealed class ApproachWalk
         }
 
         // Место ещё читается (секунды) — не ждём: подходит само действие
-        if (c.Planner is not { } planner || w.Host.InWater == true || me.HorizontalDistanceTo(target) > MaxRange
+        if (c.Planner is not { } planner || me.HorizontalDistanceTo(target) > MaxRange
             || !planner.Ready(me, target) || c.Now < _offUntil)
             return Stop(c);
 

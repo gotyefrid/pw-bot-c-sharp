@@ -20,13 +20,14 @@ public enum WalkStep
     /// <summary>Не дойти: пути нет или застряли (сказано в лог).</summary>
     Failed,
 
-    /// <summary>Нашего пути здесь нет (нет рельефа, перс в воде) или место ещё читается — поведение ходит по-своему.</summary>
+    /// <summary>Нашего пути здесь нет (нет рельефа) или место ещё читается — поведение ходит по-своему.</summary>
     Unavailable,
 }
 
 /// <summary>
 /// Наш умный путь в боте: ведение (<see cref="PathFollower"/>) по пути из <see cref="BrainContext.Planner"/> командами «напрямик»
-/// (по земле — бег, в воздухе — полёт). Одна на поведение: её действия ходьбы — его. Путь считается в фоне: ход мозга ждёт его
+/// (по земле — бег, в воздухе — полёт). Вода для пути — та же земля: поплыли — ведём дальше той же командой, она в воде держит
+/// глубину (перс плывёт у поверхности), на берегу — снова бег; управление игре не отдаём. Одна на поведение: её действия ходьбы — его. Путь считается в фоне: ход мозга ждёт его
 /// не дольше 50 мс (обычно хватает), первое чтение места (секунды) — не ждёт, результат берётся на следующем ходу.
 /// </summary>
 public sealed class SmartWalk
@@ -63,7 +64,7 @@ public sealed class SmartWalk
         bool avoidAggro = false, float? cruise = null, Position? near = null)
     {
         var w = c.World;
-        if (!c.Settings.Walk.Smart || c.Planner is not { } planner || w.Host.InWater == true || w.Host.Flying is null)
+        if (!c.Settings.Walk.Smart || c.Planner is not { } planner || w.Host.Flying is null)
         {
             Reset();
             return WalkStep.Unavailable;
