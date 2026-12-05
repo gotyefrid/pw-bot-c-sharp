@@ -36,8 +36,9 @@ namespace Notes.Core.Brain;
 /// Пет уже призван (остался после боя), а у ресурса такие мобы — он нужен так же: не отзываем до конца ресурса.
 /// </para>
 /// <para>
-/// Обход (<paramref name="petAhead"/>): у ресурса (ближе <see cref="CrowdRadius"/> м) больше <see cref="MaxCrowd"/> агрессивных
-/// мобов — ресурс пропускаем: с толпой не справиться и с петом.
+/// Обход (<paramref name="petAhead"/>): больше <see cref="MaxCrowd"/> агрессивных мобов, чей агр достаёт до ресурса или до места, где
+/// перс будет копать (шар агр + запас + <see cref="ApproachWalk.PickupReach"/> вокруг моба накрывает ресурс), — ресурс пропускаем:
+/// с толпой не справиться и с петом. Мобы рядом, но с агром не до ресурса, — не толпа.
 /// </para>
 /// </summary>
 public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope? scope = null, bool petAhead = false) : IBehavior
@@ -81,8 +82,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     // Ищем, где сесть, не дальше этого, м; от края зоны — с этим запасом, м
     private const float LandSearch = DryLand.Search;
     private const float LandSpare = 2f;
-    // У ресурса столько агрессивных мобов и больше — пропускаем (обход)
-    private const float CrowdRadius = 20f;
+    // Агр больше стольких агрессивных мобов достаёт до ресурса — пропускаем (обход)
     private const int MaxCrowd = DangerZones.MaxCrowd;
 
     // Какой шаг копания уже записан в лог — пишем каждый шаг один раз
@@ -333,10 +333,10 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             return false;
         }
 
-        if (petAhead && Crowd(c.World, item.Position) is { Count: > MaxCrowd } crowd)
+        if (petAhead && Crowd(c.World, item.Position, c.Settings.Walk.AggroMargin) is { Count: > MaxCrowd } crowd)
         {
             c.Say($"gather-crowd-{item.Id:X8}",
-                $"Не копаю {item.Name}: рядом {crowd.Count} агрессивных моба ({Names(crowd)}) ближе {CrowdRadius:0} м — пропускаю", seconds: 300);
+                $"Не копаю {item.Name}: рядом {crowd.Count} агрессивных моба ({Names(crowd)}), их агр достаёт до ресурса — пропускаю", seconds: 300);
             return false;
         }
 
@@ -363,10 +363,10 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         return false;
     }
 
-    // Агрессивные мобы у точки: ближе CrowdRadius по карте и по высоте
-    private static List<NpcInfo> Crowd(WorldState w, Position point)
-        => w.Mobs.Where(m => DangerZones.Aggressive(m) && m.Position.HorizontalDistanceTo(point) <= CrowdRadius
-                             && Math.Abs(m.Position.Height - point.Height) <= CrowdRadius).ToList();
+    // Агрессивные мобы, чей агр достаёт до ресурса или до места, где перс будет копать: шар агр + запас + дальность копания вокруг
+    // моба накрывает ресурс. Рядом, но агр не достаёт, — не считаем: пока копаем, такой не нападёт
+    private static List<NpcInfo> Crowd(WorldState w, Position point, int margin)
+        => w.Mobs.Where(m => DangerZones.Aggressive(m) && m.Position.DistanceTo(point) < m.AggroRadius + margin + ApproachWalk.PickupReach).ToList();
 
     // Пет заранее: true — ждём пета (зовёт поведение пета, оно раньше нас) или садимся ради наземного; false — идём к ресурсу
     private bool PetFirst(BrainContext c, GroundItem resource)

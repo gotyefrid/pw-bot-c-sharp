@@ -13,7 +13,7 @@ namespace Notes.Core.Brain;
 /// </summary>
 public static class DangerZones
 {
-    /// <summary>Обход: больше стольких агрессивных мобов у ресурса или напавших сразу (на перса и пета) — не справиться и с петом.</summary>
+    /// <summary>Обход: больше стольких агрессивных мобов, чей агр достаёт до ресурса, или напавших сразу (на перса и пета) — не справиться и с петом.</summary>
     public const int MaxCrowd = 2;
 
     public static bool IsDangerous(NpcInfo mob, RouteSettings route)

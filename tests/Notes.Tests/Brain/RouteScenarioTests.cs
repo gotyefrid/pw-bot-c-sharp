@@ -550,6 +550,41 @@ public class RouteScenarioTests
     }
 
     [Fact]
+    public void AggressiveMobsNearButAggroNotReachingResourceAreNotCrowd()
+    {
+        // Четыре агрессивных моба в 15–19 м от руды, агр 8 + запас 1 + дальность копания 2,5 = 11,5 м — до руды не достают: копаем
+        ResourceWithAggressiveWolf(Habitat.Air, wolf: false);
+        _settings.Walk.AggroMargin = 1;
+        AddAggressive(0x80000001, "Меченосец", 35, level: 10);
+        AddAggressive(0x80000002, "Меченосец", 36, level: 10);
+        AddAggressive(0x80000003, "Меченосец", 37, level: 10);
+        AddAggressive(0x80000004, "Меченосец", 39, level: 10);
+
+        for (var i = 0; i < 40 && !_actions.Calls.Any(c => c.StartsWith("fly (") || c.StartsWith("gather")); i++)
+            Tick();
+
+        Assert.DoesNotContain(_log, e => e.Message.StartsWith("Не копаю Железная руда"));
+        Assert.Contains(_actions.Calls, c => c.StartsWith("fly (") || c.StartsWith("gather"));
+    }
+
+    [Fact]
+    public void ThreeMobsWhoseAggroReachesDiggingSpotAreCrowd()
+    {
+        // Три моба в 10–11 м от руды: вне агра с запасом (9 м), но перс копает в 2,5 м от руды — там их агр достаёт: толпа
+        ResourceWithAggressiveWolf(Habitat.Air, wolf: false);
+        _settings.Walk.AggroMargin = 1;
+        AddAggressive(0x80000001, "Меченосец", 30, level: 10);
+        AddAggressive(0x80000002, "Меченосец", 31, level: 10);
+        AddAggressive(0x80000003, "Меченосец", 9.5f, level: 10);
+
+        for (var i = 0; i < 10; i++)
+            Tick();
+
+        Assert.Contains(_log, e => e.Message == "Не копаю Железная руда: рядом 3 агрессивных моба (Меченосец ×3), их агр достаёт до ресурса — пропускаю");
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather"));
+    }
+
+    [Fact]
     public void MobOnStraightLineButNotOnOurPathDoesNotNeedPet()
     {
         // Волк висит ровно на прямой к руде, но наш путь его облетает, а руда вне его зоны — пета не зовём
