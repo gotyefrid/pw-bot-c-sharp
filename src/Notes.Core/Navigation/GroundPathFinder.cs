@@ -475,6 +475,13 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         return length * inside / steps;
     }
 
+    /// <summary>
+    /// Можно ли встать в (x; y): там земля (не вода), не круче предела и тело ни во что не упирается (камень, дом, дерево).
+    /// Высота земли; null — нельзя.
+    /// </summary>
+    public float? Footing(float x, float y)
+        => space.Ground(x, y) is { } g && !InWater(x, y) && Steepness(x, y) <= MaxRise && !Blocked(x, y, g) ? g : null;
+
     // Тело в прыжке: ноги на высоте h — столб до роста
     private bool Blocked(float x, float y, float h) => Blocked(x, y, (float?)h);
 

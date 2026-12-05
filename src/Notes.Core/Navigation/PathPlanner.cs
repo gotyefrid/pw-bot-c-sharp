@@ -148,6 +148,12 @@ public sealed class PathPlanner
         return seconds;
     }
 
+    /// <summary>
+    /// Можно ли встать в (x; y) по земле (<see cref="GroundPathFinder.Footing"/>): высота земли; null — нельзя (вода, круче предела,
+    /// камень, дом, дерево). Место между <paramref name="a"/> и <paramref name="b"/> — уже прочитанное (<see cref="Ready"/>).
+    /// </summary>
+    public float? Footing(Position a, Position b, float x, float y) => new GroundPathFinder(SpaceAround(a, b), Ground).Footing(x, y);
+
     // Настройки пути по земле: скорость бега перса, агр — если есть
     private GroundPathOptions WithDangers(IReadOnlyList<AirDanger>? dangers)
     {

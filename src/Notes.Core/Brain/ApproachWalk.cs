@@ -89,8 +89,13 @@ public sealed class ApproachWalk
         // Идём не к самой цели, а в место на дальности от неё: наш путь кончается там, и игра там же встаёт. Путь к самой цели
         // кончался бы у цели — игра бежала бы туда и после «дошли», пока перса не остановит следующее действие (05.12: к мобу
         // в 21,6 м — ~13 м лишних, в его агр). Место — пока цель не сдвинулась: иначе путь пересчитывался бы на каждом шаге
+        // Пешком — только где можно встать (не вода, не камень, дом или дерево, не круча); в полёте — где угодно
         if (!Active || _standFor.DistanceTo(target) > StandMoved)
-            (_stand, _standFor) = (Stand(me, target, System.Math.Max(0.5f, reach - Margin), w.Host.Flying == true), target);
+        {
+            var flying = w.Host.Flying == true;
+            var footing = flying ? null : (System.Func<float, float, float?>)((x, y) => planner.Footing(me, target, x, y));
+            (_stand, _standFor) = (Stand(me, target, System.Math.Max(0.5f, reach - Margin), flying, footing), target);
+        }
         switch (_walk.Step(c, _stand, what, tolerance: StandTolerance, priority, avoidAggro, near: target))
         {
             case WalkStep.Walking:
@@ -116,9 +121,12 @@ public sealed class ApproachWalk
     /// <summary>
     /// Где встать, чтобы до <paramref name="target"/> было <paramref name="distance"/> по прямой с высотой: на прямой от цели к персу.
     /// Пешком — по горизонтали, сколько остаётся за вычетом разницы высот (цель выше на 8 м, дальность 19,5 — встать в 17,8 м
-    /// по карте); выше дальности — под целью. Уже ближе — где стоим.
+    /// по карте); выше дальности — под целью. Уже ближе — где стоим. Пешком и с <paramref name="footing"/> — только где можно
+    /// встать: там нельзя — ближайшее к прямой место на той же дальности; в полёте — как есть.
     /// </summary>
-    public static Position Stand(Position me, Position target, float distance, bool flying)
+    /// <param name="footing">Можно ли встать в (x; y): высота земли или null (<see cref="PathPlanner.Footing"/>); null — не проверяем.</param>
+    public static Position Stand(Position me, Position target, float distance, bool flying,
+        System.Func<float, float, float?>? footing = null)
     {
         if (flying)
         {
@@ -130,14 +138,47 @@ public sealed class ApproachWalk
                 target.Y + (me.Y - target.Y) * k);
         }
 
-        var dh = target.Height - me.Height;
-        var flat = (float)System.Math.Sqrt(System.Math.Max(0f, distance * distance - dh * dh));
+        var flat = Flat(distance, target.Height - me.Height);
         var away = me.HorizontalDistanceTo(target);
         if (away <= flat)
             return me;
         var part = flat / away;
         // Высота — перса: по земле её выбирает земля (и путь, и команда «напрямик» меряют по горизонтали)
-        return new Position(target.X + (me.X - target.X) * part, me.Height, target.Y + (me.Y - target.Y) * part);
+        var line = new Position(target.X + (me.X - target.X) * part, me.Height, target.Y + (me.Y - target.Y) * part);
+        if (footing is null)
+            return line;
+
+        // Встать можно не везде: вода, камень, дом, дерево, крутой склон. Ищем на той же дальности от цели — сначала на прямой к персу,
+        // потом всё дальше от неё в обе стороны (ближе к персу — раньше), до четверти круга: дальше — уже за целью, мимо неё
+        var toMe = System.Math.Atan2(me.Y - target.Y, me.X - target.X);
+        for (var step = 0; step <= 90 / StandStep; step++)
+            foreach (var side in step == 0 ? [0] : new[] { 1, -1 })
+                if (Foot(target, toMe + side * step * StandStep * System.Math.PI / 180, flat, distance, footing) is { } foot)
+                    return foot;
+        // Встать негде — как раньше, на прямой: путь подойдёт, как сможет
+        return line;
+    }
+
+    // Через сколько градусов пробовать места на круге вокруг цели
+    private const int StandStep = 15;
+
+    // По горизонтали до цели, чтобы по прямой было distance при разнице высот dh; выше дальности — 0 (под целью)
+    private static float Flat(float distance, float dh) => (float)System.Math.Sqrt(System.Math.Max(0f, distance * distance - dh * dh));
+
+    // Место на круге вокруг цели в сторону angle, если там можно встать; радиус — по высоте земли в самом месте (на склоне круг другой)
+    private static Position? Foot(Position target, double angle, float flat, float distance, System.Func<float, float, float?> footing)
+    {
+        float cos = (float)System.Math.Cos(angle), sin = (float)System.Math.Sin(angle);
+        if (footing(target.X + flat * cos, target.Y + flat * sin) is not { } ground)
+            return null;
+        var exact = Flat(distance, target.Height - ground);
+        if (System.Math.Abs(exact - flat) > 0.3f)
+        {
+            if (footing(target.X + exact * cos, target.Y + exact * sin) is not { } there)
+                return null;
+            (flat, ground) = (exact, there);
+        }
+        return new Position(target.X + flat * cos, ground, target.Y + flat * sin);
     }
 
     /// <summary>Бросить подход (цель сменилась, бой кончился): своё действие ходьбы забываем.</summary>

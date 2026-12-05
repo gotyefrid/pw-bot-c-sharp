@@ -48,6 +48,21 @@ public class GroundPathFinderTests
     }
 
     [Fact]
+    public void FootingOnlyOnDryFlatFreeGround()
+    {
+        // Ровно на высоте 3 (встать можно); вода при x > 10; камень у (0; 10); склон 70° при y < −10
+        var wet = new WetSpace((x, _) => x > 10);
+        Assert.Equal(0, new GroundPathFinder(wet).Footing(0, 0));
+        Assert.Null(new GroundPathFinder(wet).Footing(15, 0));
+
+        var finder = new GroundPathFinder(new Space((_, y) => y < -10 ? 3 + (-10 - y) * 2.75f : 3,
+            (x, _, y) => x * x + (y - 10) * (y - 10) < 4));
+        Assert.Equal(3, finder.Footing(0, 0));
+        Assert.Null(finder.Footing(0, 10));  // в камне (дом, дерево)
+        Assert.Null(finder.Footing(0, -20)); // круче предела — не устоять
+    }
+
+    [Fact]
     public void GoesStraightThroughPond()
     {
         // Вода для ходьбы — ровное место: пруд поперёк прямой не обходим, идём напрямик

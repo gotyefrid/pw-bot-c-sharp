@@ -2537,6 +2537,66 @@ public class BrainScenarioTests
     }
 
     [Fact]
+    public void StandSkipsPlaceWhereCannotStand()
+    {
+        // Место на прямой (16; 0) — в камне (или вода, дерево): берём ближайшее на той же дальности, 15° в сторону
+        var stand = ApproachWalk.Stand(new Position(0, 0, 0), new Position(40, 0, 0), 24, false,
+            (x, y) => (x - 16) * (x - 16) + y * y < 9 ? null : 0);
+
+        Assert.Equal(24, stand.HorizontalDistanceTo(new Position(40, 0, 0)), 1);
+        Assert.Equal(16.8, stand.X, 1);
+        Assert.Equal(6.2, Math.Abs(stand.Y), 1);
+    }
+
+    [Fact]
+    public void StandCountsGroundHeightOfThePlace()
+    {
+        // Перс на 0, цель на 8; земля у места — на 4: до цели по прямой 24 — по карте √(24² − 4²) = 23,7, а не 22,6
+        var stand = ApproachWalk.Stand(new Position(0, 0, 0), new Position(40, 8, 0), 24, false, (_, _) => 4);
+
+        Assert.Equal(40 - 23.66, stand.X, 1);
+        Assert.Equal(4, stand.Height, 1);
+    }
+
+    [Fact]
+    public void StandOnLineWhenNowhereToStand()
+    {
+        var stand = ApproachWalk.Stand(new Position(0, 0, 0), new Position(40, 0, 0), 24, false, (_, _) => null);
+
+        Assert.Equal(16, stand.X, 1);
+        Assert.Equal(0, stand.Y, 1);
+    }
+
+    // Ровно, камень на месте в 24 м от моба (моб в 40 м) — на прямой к нему не встать
+    private sealed class RockAtStandSpace : IAirSpace
+    {
+        public float? Ground(float x, float y) => 0;
+        public bool Blocked(float x, float h, float y, float radius) => (x - 16) * (x - 16) + y * y < (2 + radius) * (2 + radius);
+    }
+
+    [Fact]
+    public void SkillApproachRunsAroundRockToStand()
+    {
+        _planner = new PathPlanner((_, _, _, _) => new RockAtStandSpace());
+        _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0));
+        _settings.Target.KillMobs = true;
+        _settings.Combat.UseSkill = true;
+        _settings.Combat.AttackSkillId = 299;
+        var skill = _world.AddSkill(299);
+        _world.Skills[_world.Skills.IndexOf(skill)] = skill with { Range = 25.5f };
+        _world.TargetWid = _world.AddMob(0x80000001, "Волк", 40, hp: 500).Wid;
+
+        Tick();
+        Tick();
+
+        // Не в камень (16; 0), а рядом — в 24 м от моба, где можно встать
+        var move = _actions.Calls.First(c => c.StartsWith("move"));
+        Assert.DoesNotContain("move (16,0; 0,0", move);
+        Assert.Contains(_log, e => e.Message.StartsWith("Подход к Волк"));
+        Assert.Equal("move (16,8; -6,2; h 0,0)", move);
+    }
+
+    [Fact]
     public void LootIsApproachedTo2_5mThenPicked()
     {
         OpenGround();
