@@ -64,13 +64,35 @@ public enum ComboRepeat
     Interval,
 }
 
-/// <summary>Условие строки связки: что проверяем, больше или меньше, с чем сравниваем.</summary>
+/// <summary>Условие строки связки: что проверяем, больше, меньше или равно, с чем сравниваем.</summary>
 public sealed class ComboCondition
 {
     public ComboCheck Check { get; set; }
 
-    /// <summary>Для числовых проверок: true — меньше <see cref="Value"/>, false — больше.</summary>
+    /// <summary>
+    /// Для числовых проверок: true — меньше <see cref="Value"/>, false — больше (если не <see cref="Equal"/>). Для эффекта моба:
+    /// true — эффекта нет.
+    /// </summary>
     public bool Below { get; set; }
+
+    /// <summary>
+    /// Для числовых проверок: равно <see cref="Value"/> (у дробного значения — целая часть), <see cref="Below"/> не важно. В файл
+    /// пишется, только когда включено: связки без него читаются как раньше, по <see cref="Below"/>.
+    /// </summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public bool Equal { get; set; }
+
+    /// <summary>Как сравнивать число — одним полем для окна: из <see cref="Below"/> и <see cref="Equal"/>.</summary>
+    [JsonIgnore]
+    public ComboCompare Compare
+    {
+        get => Equal ? ComboCompare.Equal : Below ? ComboCompare.Below : ComboCompare.Above;
+        set
+        {
+            Equal = value == ComboCompare.Equal;
+            Below = value == ComboCompare.Below;
+        }
+    }
 
     /// <summary>Проценты (HP, MP), метры (дистанция) или секунды (время боя).</summary>
     public int Value { get; set; }
@@ -93,14 +115,19 @@ public sealed class ComboCondition
     [JsonIgnore]
     public string EffectText => Value == 0 ? "любой эффект" : $"«{World.MobEffects.Name(Value)}»";
 
-    /// <summary>Как условие читается в окне и логе: «HP моба &lt; 30%», «готов «Молния»».</summary>
+    /// <summary>Как условие читается в окне и логе: «HP моба &lt; 30%», «HP моба = 30%», «готов «Молния»».</summary>
     [JsonIgnore]
     public string Text
     {
         get
         {
             var skill = SkillName.Length > 0 ? $"«{SkillName}»" : $"скилл {SkillId}";
-            var op = Below ? "<" : ">";
+            var op = Compare switch
+            {
+                ComboCompare.Below => "<",
+                ComboCompare.Equal => "=",
+                _ => ">",
+            };
             return Check switch
             {
                 ComboCheck.MobHp => $"HP моба {op} {Value}%",
@@ -124,6 +151,22 @@ public sealed class ComboCondition
         SkillName = SkillName?.Trim() ?? "";
         return this;
     }
+
+    /// <summary>Подходит ли число под сравнение: «=» — по целой части (HP 30,7 % — это «= 30»).</summary>
+    public bool Fits(float value) => Compare switch
+    {
+        ComboCompare.Below => value < Value,
+        ComboCompare.Equal => Math.Floor(value) == Value,
+        _ => value > Value,
+    };
+}
+
+/// <summary>Как числовое условие связки сравнивает с <see cref="ComboCondition.Value"/>: меньше, больше или равно.</summary>
+public enum ComboCompare
+{
+    Below,
+    Above,
+    Equal,
 }
 
 /// <summary>Что проверяет условие связки. Только то, что бот уже точно читает из игры.</summary>

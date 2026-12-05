@@ -77,6 +77,7 @@ public static class ComboEditing
 
         var fresh = NewCondition(check, condition.SkillId, condition.SkillName);
         condition.Below = fresh.Below;
+        condition.Equal = fresh.Equal;
         condition.Value = fresh.Value;
     }
 
@@ -98,7 +99,7 @@ public static class ComboEditing
         target.SkillName = edited.SkillName;
         target.Conditions = edited.Conditions.Select(c => new ComboCondition
         {
-            Check = c.Check, Below = c.Below, Value = c.Value, SkillId = c.SkillId, SkillName = c.SkillName,
+            Check = c.Check, Below = c.Below, Equal = c.Equal, Value = c.Value, SkillId = c.SkillId, SkillName = c.SkillName,
         }).ToList();
         target.WaitReady = edited.WaitReady;
         target.Repeat = edited.Repeat;

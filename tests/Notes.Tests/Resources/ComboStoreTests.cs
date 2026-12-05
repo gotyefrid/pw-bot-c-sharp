@@ -65,6 +65,37 @@ public class ComboStoreTests : IDisposable
     }
 
     [Fact]
+    public void OldFileWithoutEqualReadsAsBefore()
+    {
+        // Связки от версии без «=»: только «below»
+        var store = Store();
+        File.WriteAllText(store.Path, """
+            { "version": 1, "combos": [ { "id": "a", "name": "Старая", "rows": [ { "skillId": 1, "conditions": [
+              { "check": "MobHp", "below": true, "value": 30 }, { "check": "MyMp", "below": false, "value": 20 } ] } ] } ] }
+            """);
+
+        var conditions = store.Find("a")!.Rows[0].Conditions;
+
+        Assert.Equal([ComboCompare.Below, ComboCompare.Above], conditions.ConvertAll(c => c.Compare));
+        Assert.Equal(["HP моба < 30%", "моя MP > 20%"], conditions.ConvertAll(c => c.Text));
+    }
+
+    [Fact]
+    public void EqualIsSavedOnlyWhenSet()
+    {
+        var store = Store();
+        var rows = Rows(1);
+        rows[0].Conditions.Add(new ComboCondition { Check = ComboCheck.MyHp, Compare = ComboCompare.Equal, Value = 50 });
+        var combo = store.Create(rows);
+
+        var conditions = Store().Find(combo.Id)!.Rows[0].Conditions;
+
+        Assert.Equal([ComboCompare.Below, ComboCompare.Equal], conditions.ConvertAll(c => c.Compare));
+        // «equal» — только у условия с «=»: остальные пишутся как раньше
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(store.Path), "\"equal\""));
+    }
+
+    [Fact]
     public void CreateCopiesRows()
     {
         var rows = Rows(7);

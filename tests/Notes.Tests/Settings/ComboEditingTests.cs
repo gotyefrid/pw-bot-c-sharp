@@ -73,6 +73,32 @@ public class ComboEditingTests
     }
 
     [Fact]
+    public void ChangeCheckKeepsEqualOfSameKind()
+    {
+        var condition = new ComboCondition { Check = ComboCheck.MobHp, Compare = ComboCompare.Equal, Value = 30 };
+
+        ComboEditing.ChangeCheck(condition, ComboCheck.FightSeconds);
+        Assert.Equal(ComboCompare.Equal, condition.Compare);
+        Assert.Equal("бой идёт = 30 с", condition.Text);
+
+        // Эффект моба — другой род: «равно» не тянется
+        ComboEditing.ChangeCheck(condition, ComboCheck.MobEffect);
+        Assert.False(condition.Equal);
+    }
+
+    [Theory]
+    [InlineData(ComboCompare.Below, true, false, "<")]
+    [InlineData(ComboCompare.Above, false, false, ">")]
+    [InlineData(ComboCompare.Equal, false, true, "=")]
+    public void CompareIsBelowAndEqual(ComboCompare compare, bool below, bool equal, string op)
+    {
+        var condition = new ComboCondition { Check = ComboCheck.MobHp, Value = 30, Compare = compare };
+
+        Assert.Equal((below, equal), (condition.Below, condition.Equal));
+        Assert.Equal($"HP моба {op} 30%", condition.Text);
+    }
+
+    [Fact]
     public void ChangeCheckToOtherKindTakesDefaults()
     {
         var condition = new ComboCondition { Check = ComboCheck.SkillReady, SkillId = 7, SkillName = "Молния" };
@@ -128,6 +154,30 @@ public class ComboEditingTests
         Assert.Equal((7, "Молния", false, true, ComboRepeat.OncePerFight, 20), (row.SkillId, row.SkillName, row.Enabled, row.WaitReady, row.Repeat, row.IntervalSeconds));
         Assert.Equal("готов «Молния»", ComboEditing.ConditionsText(row));
         Assert.NotSame(edited.Conditions[0], row.Conditions[0]);
+    }
+
+    [Fact]
+    public void ApplyAndCopyKeepCompare()
+    {
+        var edited = new ComboRow
+        {
+            SkillId = 1,
+            Conditions =
+            [
+                new ComboCondition { Check = ComboCheck.MobHp, Compare = ComboCompare.Equal, Value = 30 },
+                new ComboCondition { Check = ComboCheck.MyHp, Compare = ComboCompare.Below, Value = 50 },
+                new ComboCondition { Check = ComboCheck.MyMp, Compare = ComboCompare.Above, Value = 20 },
+            ],
+        };
+        var row = new ComboRow { SkillId = 1 };
+
+        ComboEditing.Apply(row, edited);
+        var copy = ComboEditing.Copy(edited);
+
+        ComboCompare[] expected = [ComboCompare.Equal, ComboCompare.Below, ComboCompare.Above];
+        Assert.Equal(expected, row.Conditions.Select(c => c.Compare));
+        Assert.Equal(expected, copy.Conditions.Select(c => c.Compare));
+        Assert.Equal("HP моба = 30% и моё HP < 50% и моя MP > 20%", ComboEditing.ConditionsText(row));
     }
 
     [Fact]

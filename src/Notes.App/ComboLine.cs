@@ -80,8 +80,11 @@ public sealed record ComboCheckChoice(ComboCheck Check, string Title);
 /// <summary>Эффект моба в условии связки; 0 — любой.</summary>
 public sealed record ComboEffectChoice(int Id, string Name);
 
-/// <summary>Больше или меньше: «&lt;» / «&gt;».</summary>
-public sealed record ComboOpChoice(bool Below, string Title);
+/// <summary>Сравнение числа: «&lt;», «&gt;», «=».</summary>
+public sealed record ComboOpChoice(ComboCompare Compare, string Title);
+
+/// <summary>Эффект моба: «есть» / «нет».</summary>
+public sealed record ComboEffectOpChoice(bool Below, string Title);
 
 /// <summary>
 /// Условие в окне строки связки: что проверяем, больше/меньше и число или про какой скилл. Правка — сразу в условие (копии
@@ -92,9 +95,10 @@ public sealed class ComboConditionLine(ComboCondition condition, ObservableColle
     private static readonly IReadOnlyList<ComboCheckChoice> AllChecks =
         ComboEditing.Checks.Select(c => new ComboCheckChoice(c, ComboEditing.CheckTitle(c))).ToList();
 
-    private static readonly IReadOnlyList<ComboOpChoice> AllOps = [new(true, "<"), new(false, ">")];
+    private static readonly IReadOnlyList<ComboOpChoice> AllOps =
+        [new(ComboCompare.Below, "<"), new(ComboCompare.Above, ">"), new(ComboCompare.Equal, "=")];
 
-    private static readonly IReadOnlyList<ComboOpChoice> AllEffectOps = [new(false, "есть"), new(true, "нет")];
+    private static readonly IReadOnlyList<ComboEffectOpChoice> AllEffectOps = [new(false, "есть"), new(true, "нет")];
 
     private static readonly IReadOnlyList<ComboEffectChoice> AllEffects =
         [new(0, "любой эффект"), .. Core.World.MobEffects.All.Select(e => new ComboEffectChoice(e.Id, e.Name))];
@@ -104,7 +108,7 @@ public sealed class ComboConditionLine(ComboCondition condition, ObservableColle
 
     public IReadOnlyList<ComboOpChoice> Ops => AllOps;
 
-    public IReadOnlyList<ComboOpChoice> EffectOps => AllEffectOps;
+    public IReadOnlyList<ComboEffectOpChoice> EffectOps => AllEffectOps;
 
     public IReadOnlyList<ComboEffectChoice> Effects => AllEffects;
 
@@ -138,6 +142,7 @@ public sealed class ComboConditionLine(ComboCondition condition, ObservableColle
 
     public bool AboutEffect => Condition.AboutEffect;
 
+    /// <summary>Эффект моба: true — «нет».</summary>
     public bool Below
     {
         get => Condition.Below;
@@ -147,6 +152,22 @@ public sealed class ComboConditionLine(ComboCondition condition, ObservableColle
                 return;
             Condition.Below = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(Compare));
+            edited();
+        }
+    }
+
+    /// <summary>Число: меньше, больше или равно.</summary>
+    public ComboCompare Compare
+    {
+        get => Condition.Compare;
+        set
+        {
+            if (Condition.Compare == value)
+                return;
+            Condition.Compare = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(Below));
             edited();
         }
     }
@@ -189,6 +210,7 @@ public sealed class ComboConditionLine(ComboCondition condition, ObservableColle
         OnPropertyChanged(nameof(AboutNumber));
         OnPropertyChanged(nameof(AboutEffect));
         OnPropertyChanged(nameof(Below));
+        OnPropertyChanged(nameof(Compare));
         OnPropertyChanged(nameof(Value));
         OnPropertyChanged(nameof(SkillId));
     }

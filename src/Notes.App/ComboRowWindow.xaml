@@ -33,9 +33,9 @@
               <ComboBox Width="180" ItemsSource="{Binding Checks}" DisplayMemberPath="Title"
                         SelectedValuePath="Check" SelectedValue="{Binding Check}" ToolTip="Что проверяем" />
               <ComboBox Width="50" Margin="6,0,0,0" ItemsSource="{Binding Ops}" DisplayMemberPath="Title"
-                        SelectedValuePath="Below" SelectedValue="{Binding Below}"
+                        SelectedValuePath="Compare" SelectedValue="{Binding Compare}"
                         Visibility="{Binding AboutNumber, Converter={StaticResource Visible}}"
-                        ToolTip="Меньше или больше числа" />
+                        ToolTip="Меньше, больше или равно числу. «Равно» — по целой части: HP 30,7 % — это 30" />
               <TextBox Style="{StaticResource Number}" Width="60" Margin="6,0,0,0"
                        Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
                        Visibility="{Binding AboutNumber, Converter={StaticResource Visible}}"

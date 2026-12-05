@@ -161,7 +161,7 @@ public sealed class SkillComboPicker
             ComboCheck.SkillCooling => world.Skill(condition.SkillId) is { IsReady: false },
             ComboCheck.LastSkill => LastSkill == condition.SkillId,
             ComboCheck.MobEffect => (condition.Value == 0 ? mob.Effect != 0 : mob.Effect == condition.Value) != condition.Below,
-            _ => value is { } v && (condition.Below ? v < condition.Value : v > condition.Value),
+            _ => value is { } v && condition.Fits(v),
         };
         if (met)
             return null;
@@ -169,7 +169,10 @@ public sealed class SkillComboPicker
             return $"не выполнено «{condition.Text}»";
         if (condition.Check == ComboCheck.PetDistance && value is null)
             return $"не выполнено «{condition.Text}» (пета нет)";
-        return value is { } now ? $"не выполнено «{condition.Text}» (сейчас {now:0})" : $"неизвестно для «{condition.Text}»";
+        // Для «=» — целую часть, как сравнивали: 30,7 при «= 31» — «сейчас 30», а не округлённое «31»
+        return value is { } now
+            ? $"не выполнено «{condition.Text}» (сейчас {(condition.Equal ? Math.Floor(now) : now):0})"
+            : $"неизвестно для «{condition.Text}»";
     }
 }
 

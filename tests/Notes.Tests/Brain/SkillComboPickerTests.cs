@@ -194,6 +194,35 @@ public class SkillComboPickerTests
         Assert.Equal(1, Picked([Row(1, Num(ComboCheck.FightSeconds, below: false, 10))], fightSeconds: 11));
     }
 
+    private static ComboCondition Eq(ComboCheck check, int value) => new() { Check = check, Compare = ComboCompare.Equal, Value = value };
+
+    [Fact]
+    public void EqualForWholeNumber()
+    {
+        // Моб в 5 м, бой идёт 10 с
+        _world.AddSkill(1);
+
+        Assert.Equal(1, Picked([Row(1, Eq(ComboCheck.Distance, 5))]));
+        Assert.Null(Picked([Row(1, Eq(ComboCheck.Distance, 4))]));
+        Assert.Null(Picked([Row(1, Eq(ComboCheck.Distance, 6))]));
+        Assert.Equal(1, Picked([Row(1, Eq(ComboCheck.FightSeconds, 10))], fightSeconds: 10));
+        Assert.Equal("до моба = 5 м", Eq(ComboCheck.Distance, 5).Text);
+    }
+
+    [Fact]
+    public void EqualForFractionComparesWholePart()
+    {
+        // HP моба 61 из 200 — 30,5 %: «= 30» да, «= 31» нет (не округляем); в логе — целая часть
+        _world.AddSkill(1);
+        _world.Replace(_mob, m => m with { Hp = 61 });
+
+        Assert.Equal(1, Picked([Row(1, Eq(ComboCheck.MobHp, 30))]));
+        var choice = Pick([Row(1, Eq(ComboCheck.MobHp, 31))]);
+        Assert.Null(choice.Row);
+        Assert.Contains(choice.Skipped, s => s.Contains("«HP моба = 31%» (сейчас 30)"));
+        Assert.Equal(1, Picked([Row(1, Eq(ComboCheck.FightSeconds, 7))], fightSeconds: 7.9));
+    }
+
     [Fact]
     public void PetDistanceToTarget()
     {
