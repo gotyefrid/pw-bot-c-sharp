@@ -14,19 +14,14 @@ public enum PotionKind
 public readonly record struct ChosenPotion(bool Missing, int NeedsLevel);
 
 /// <summary>
-/// Какую банку пить. Только банки с перезарядкой 10 с (время действия из описания банки; у малых 10 с — подтверждено в игре,
-/// это же перезарядка банки): выбранную по названию, а «Авто» (пустое название) — самую слабую подходящую по уровню.
+/// Какую банку пить: выбранную по названию, а «Авто» (пустое название) — самую слабую подходящую по уровню.
 /// Банка этого вида (HP или MP) на перезарядке — не пить: сколько осталось, читаем из памяти перса (у HP и MP — свои, по 15 с).
 /// Поля нет для сервера — не знаем: жмём, игра на перезарядке просто откажет.
 /// </summary>
 public sealed class PotionPolicy
 {
-    /// <summary>Перезарядка банок, из которых выбираем, — секунды действия в описании банки.</summary>
-    public const int CooldownSeconds = 10;
-
-    /// <summary>Банка этого вида с перезарядкой 10 с (по уровню не смотрим).</summary>
-    public static bool Fits(InventoryItem item, PotionKind kind)
-        => item.Potion is { } p && Amount(p, kind) > 0 && Seconds(p, kind) == CooldownSeconds;
+    /// <summary>Банка этого вида: лечит HP (MP) (по уровню не смотрим).</summary>
+    public static bool Fits(InventoryItem item, PotionKind kind) => item.Potion is { } p && Amount(p, kind) > 0;
 
     /// <summary>Банка «Авто» — самая слабая подходящая (как <see cref="Choose(WorldState, PotionKind, string, out string, out ChosenPotion)"/> без выбора).</summary>
     public InventoryItem? Choose(WorldState world, PotionKind kind, out string why) => Choose(world, kind, "", out why, out _);
@@ -68,6 +63,4 @@ public sealed class PotionPolicy
     }
 
     private static int Amount(PotionInfo potion, PotionKind kind) => kind == PotionKind.Hp ? potion.Hp : potion.Mp;
-
-    private static int Seconds(PotionInfo potion, PotionKind kind) => kind == PotionKind.Hp ? potion.HpSeconds : potion.MpSeconds;
 }

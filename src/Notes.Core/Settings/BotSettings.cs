@@ -791,7 +791,7 @@ public sealed class PotionSettings : SettingsPart
     public int HpPercent { get => _hpPercent; set => Set(ref _hpPercent, value); }
 
     private string _hpPotion = "";
-    /// <summary>Какую банку HP пить — название; пусто — «Авто»: самую слабую из банок с перезарядкой 10 с.</summary>
+    /// <summary>Какую банку HP пить — название; пусто — «Авто»: самую слабую подходящую по уровню.</summary>
     public string HpPotion { get => _hpPotion; set => Set(ref _hpPotion, value); }
 
     private bool _useMp = true;

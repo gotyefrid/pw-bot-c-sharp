@@ -111,9 +111,9 @@ public class BrainScenarioTests
     }
 
     [Fact]
-    public void OnlyTenSecondPotionsAreUsed()
+    public void AutoTakesWeakestWhateverItsHealTime()
     {
-        // «Авто» — самая слабая, но только из банок с перезарядкой 10 с
+        // «Авто» — самая слабая; сколько секунд банка лечит, не важно
         _settings.Potions.HpPercent = 50;
         _world.Hp = 150;
         _world.AddPotion(1, 8617, 10, hp: 30, seconds: 30);
@@ -121,7 +121,7 @@ public class BrainScenarioTests
 
         Tick();
 
-        Assert.Equal(["use 2"], _actions.Calls);
+        Assert.Equal(["use 1"], _actions.Calls);
     }
 
     [Fact]
