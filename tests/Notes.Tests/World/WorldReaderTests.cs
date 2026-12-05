@@ -375,6 +375,18 @@ public class WorldReaderTests
     }
 
     [Fact]
+    public void ChiIsRead()
+    {
+        // Comeback 1.3.6: перс набил 30 ед. ярости — в поле 30 (проверено 05.12)
+        var comeback = new ProfileCatalog().Load("comeback136").Data;
+        var host = BuildWorld(profile: comeback);
+        _memory.Map(host, 0x2000);
+        _memory.WriteUInt32(host + comeback.Host.Chi, 30);
+
+        Assert.Equal(30, Reader(comeback).Read().Host.Chi);
+    }
+
+    [Fact]
     public void ExpUnknownWhereNotFound()
     {
         // Сервер, где опыт не найден ("exp": ""), таблицы нет

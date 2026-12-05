@@ -40,6 +40,7 @@ public sealed class WorldReader
     private readonly ProfileData _p;
     private readonly Func<int, string?> _skillName;
     private readonly SkillRangeReader _ranges;
+    private readonly SkillCostReader _costs;
     private readonly TeleportReader _teleports;
     private readonly int _hostSize;
     private readonly int _npcSize;
@@ -76,11 +77,12 @@ public sealed class WorldReader
         _p = profile;
         _skillName = skillName ?? (_ => null);
         _ranges = new SkillRangeReader(memory, profile.Skill.Range);
+        _costs = new SkillCostReader(memory, profile.Skill.Range);
         _teleports = new TeleportReader(memory, roots, profile);
 
         var h = profile.Host;
         _hostSize = BlockSize(h.NamePointer, h.CastFlag, h.Wid, h.Level, h.Hp, h.Mp, h.MaxHp, h.MaxMp, h.TargetId, h.PetFoodCooldown,
-            h.Location + 8, h.Inventory, h.Bank, h.Equipment, h.QuestItems, h.Skills, h.SkillsCount, h.PetManager, h.GatherTarget, h.WorkMan, h.GatherElapsed, h.GatherTotal, h.CastingSkill, h.MoveEnv, h.Sitting, h.Exp, h.Money, h.Class, h.JumpCount, h.JumpSpeed, h.RunSpeed, h.FlySpeed);
+            h.Location + 8, h.Inventory, h.Bank, h.Equipment, h.QuestItems, h.Skills, h.SkillsCount, h.PetManager, h.GatherTarget, h.WorkMan, h.GatherElapsed, h.GatherTotal, h.CastingSkill, h.MoveEnv, h.Sitting, h.Exp, h.Chi, h.Money, h.Class, h.JumpCount, h.JumpSpeed, h.RunSpeed, h.FlySpeed);
         var n = profile.Npc;
         // Расстояние из памяти не читаем — считаем из координат (WorldState); его смещение нужно только сверке в Probe selftest
         _npcSize = BlockSize(n.Wid, n.Tid, n.Type, n.State, n.Level, n.Hp, n.MaxHp, n.Target, n.CastTarget, n.AttackTarget, n.PetTarget, n.NamePointer, n.Location + 8, n.Essence,
@@ -197,6 +199,7 @@ public sealed class WorldReader
             InWater = h.MoveEnv == 0 ? null : block.Int32(h.MoveEnv) == MoveEnvWater,
             Sitting = h.Sitting == 0 ? null : (block.Int32(h.Sitting) & SittingBit) != 0,
             Exp = h.Exp == 0 ? null : block.Int32(h.Exp),
+            Chi = h.Chi == 0 ? null : block.Int32(h.Chi),
             ExpToLevel = ReadExpToLevel((int)Field(block, h.Level)),
             Money = h.Money == 0 ? null : block.Int32(h.Money),
             Class = h.Class == 0 ? null : block.Int32(h.Class),
@@ -989,9 +992,13 @@ public sealed class WorldReader
 
             var id = b.Int32(s.Id);
             var level = b.Int32(s.Level);
+            var skill = pointers.UInt32((uint)i * 4);
+            var cost = _costs.Read(skill, level);
             result.Add(new SkillInfo(id, level, b.Int32(s.CooldownLeft), b.Int32(s.CooldownFull), b.UInt32(s.Flags), _skillName(id))
             {
-                Range = _ranges.Read(pointers.UInt32((uint)i * 4), level),
+                Range = _ranges.Read(skill, level),
+                ChiCost = cost.Chi,
+                ManaCost = cost.Mana,
             });
         }
 

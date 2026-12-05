@@ -665,7 +665,7 @@ internal static class WorldCommands
         s.AppendLine($"Перс   {h.Name}, ур. {h.Level}, WID 0x{h.Wid:X8}");
         s.AppendLine($"       опыт {h.Exp?.ToString() ?? "?"}/{h.ExpToLevel?.ToString() ?? "?"}{(h.ExpPercent is { } exp ? $" ({exp:0.0} %)" : "")}"
                      + $", деньги {h.Money?.ToString() ?? "?"}, бег {h.RunSpeed?.ToString("0.0#") ?? "?"} м/с, полёт {h.FlySpeed?.ToString("0.0#") ?? "?"} м/с");
-        s.AppendLine($"       HP {h.Hp}/{h.MaxHp} ({h.HpPercent} %)  MP {h.Mp}/{h.MaxMp?.ToString() ?? "?"}  {h.Position}");
+        s.AppendLine($"       HP {h.Hp}/{h.MaxHp} ({h.HpPercent} %)  MP {h.Mp}/{h.MaxMp?.ToString() ?? "?"}  ярость {h.Chi?.ToString() ?? "?"}  {h.Position}");
         s.AppendLine($"       каст: {(h.IsCasting ? "да" : "нет")}, корм пета: {(h.PetFoodCooldownMs == 0 ? "можно" : $"перезарядка {h.PetFoodCooldownMs / 1000.0:0} с")}{(h.Sitting switch { true => ", сидит (медитация)", false => "", _ => ", сидит: неизвестно" })}");
 
         var target = w.Target;
@@ -736,6 +736,8 @@ internal static class WorldCommands
         foreach (var k in w.Skills)
             s.AppendLine($"       {k.Id,5} ур. {k.Level,2}  {k.Name ?? "(нет названия)",-28} {(k.IsReady ? "готов" : $"перезарядка {k.CooldownLeftMs / 1000.0:0.0}/{k.CooldownFullMs / 1000.0:0.0} с")}"
                          + (k.Range is { } range ? $"  дальность {range:0.0} м" : "")
+                         + $"  мана {k.ManaCost?.ToString("0.#") ?? "?"}" + (k.ChiCost is > 0 and { } chi ? $"  ярость {chi}" : k.ChiCost is null ? "  ярость ?" : "")
+                         + (w.SkillShortage(k) is { } lack ? $"  [{lack}]" : "")
                          + (icons is null ? "" : icons.Get(k.Id) is null ? "  без иконки" : $"  {icons.FileOf(k.Id)}"));
 
         return s.ToString();

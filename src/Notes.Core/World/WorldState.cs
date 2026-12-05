@@ -130,6 +130,18 @@ public sealed record WorldState(
 
     public SkillInfo? Skill(int id) => Skills.FirstOrDefault(s => s.Id == id);
 
+    /// <summary>
+    /// Чего не хватает персу на скилл: «мало ярости: 30 из 100», «мало маны: 12 из 41». null — всего хватает, скилла нет или
+    /// стоимость не знаем (тогда решит игра).
+    /// </summary>
+    public string? SkillShortage(int id) => Skill(id) is { } skill ? SkillShortage(skill) : null;
+
+    /// <inheritdoc cref="SkillShortage(int)"/>
+    public string? SkillShortage(SkillInfo skill)
+        => skill.ChiCost is > 0 and { } chi && Host.Chi is { } have && have < chi ? $"мало ярости: {have} из {chi}"
+            : skill.ManaCost is > 0 and { } mana && Host.Mp < mana ? $"мало маны: {Host.Mp} из {Math.Ceiling(mana):0}"
+            : null;
+
     /// <summary>Сообщения окна чата, старые первыми; пусто — нет или на этом сервере не найдены.</summary>
     public IReadOnlyList<ChatMessage> Chat { get; init; } = [];
 
@@ -242,6 +254,9 @@ public sealed record HostState(
 
     /// <summary>Опыт на текущем уровне; null — поле не найдено для этого сервера.</summary>
     public int? Exp { get; init; }
+
+    /// <summary>Ярость (100 — одна капля); null — поле не найдено для этого сервера.</summary>
+    public int? Chi { get; init; }
 
     /// <summary>Сколько опыта нужно до следующего уровня (как в окне персонажа); null — таблица не найдена для этого сервера.</summary>
     public int? ExpToLevel { get; init; }
@@ -614,6 +629,12 @@ public sealed record SkillInfo(int Id, int Level, int CooldownLeftMs, int Cooldo
 
     /// <summary>Дальность, как в подсказке скилла, м; null — скилл на себя, не знаем или на этом сервере не найдено.</summary>
     public float? Range { get; init; }
+
+    /// <summary>Сколько ярости тратит (100 — одна капля, 0 — не тратит); null — не знаем или на этом сервере не найдено.</summary>
+    public int? ChiCost { get; init; }
+
+    /// <summary>Сколько маны тратит; null — не знаем (код функции маны незнакомый) или на этом сервере не найдено.</summary>
+    public float? ManaCost { get; init; }
 }
 
 /// <summary>
