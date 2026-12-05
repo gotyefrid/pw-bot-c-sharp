@@ -762,6 +762,48 @@ public class RouteScenarioTests
         Assert.DoesNotContain(_log, e => e.Message.Contains("вся видна"));
     }
 
+    // Точка 1 радиусом 20, у неё руда в 35 м от нас, вокруг руды три агрессивных моба (агр 8 + запас 1 накрывает её) — толпа,
+    // копание руду пропускает
+    private void CrowdedResourceAtPoint(float point, int radius)
+    {
+        OurPath();
+        _settings.Walk.AggroMargin = 1;
+        _settings.Route.Points = [WithRadius(RoutePoint.At("Руда", new Position(point, 0, 0)), radius), RoutePoint.At("Дальше", new Position(-60, 0, 0), radius: 20)];
+        AddResource(0xC0000001, 35, "Железная руда");
+        AddAggressive(0x80000001, "Меченосец", 37, level: 10);
+        AddAggressive(0x80000002, "Меченосец", 39, level: 10);
+        AddAggressive(0x80000003, "Меченосец", 33, level: 10);
+    }
+
+    [Fact]
+    public void SkippedResourceOnTheWayWithWholePointInSightGoesToNextPoint()
+    {
+        // 05.12: на подлёте руду у точки пропустили (толпа), полетели на саму точку — 17 с впустую, там «здесь всё». Весь круг
+        // точки на виду (30 + 20 м) — другого нужного там нет: сразу к следующей
+        CrowdedResourceAtPoint(30, 20);
+
+        for (var i = 0; i < 10; i++)
+            Tick();
+
+        Assert.Contains(_log, e => e.Message.StartsWith("Не копаю Железная руда"));
+        Assert.Contains(_log, e => e.Message.StartsWith("Точка 1 — Железная руда на подлёте не взял, весь круг на виду (30 м до неё) — на точку не лечу; дальше 2/2"));
+        Assert.DoesNotContain(_log, e => e.Message.Contains("лечу на саму точку"));
+        Assert.DoesNotContain(_actions.MovePoints, p => p.X > 0);
+    }
+
+    [Fact]
+    public void SkippedResourceOnTheWayWithPointNotWhollyInSightFliesToPoint()
+    {
+        // Точка в 50 м радиусом 30: дальний край в 80 м не видно — там может лежать другая руда, летим на точку, как раньше
+        CrowdedResourceAtPoint(50, 30);
+
+        for (var i = 0; i < 10; i++)
+            Tick();
+
+        Assert.Contains(_log, e => e.Message == "Точка 1: ресурс на подлёте не взял — лечу на саму точку");
+        Assert.DoesNotContain(_log, e => e.Message.Contains("на точку не лечу"));
+    }
+
     [Fact]
     public void ResourceDugByOthersOnTheWayGoesToNextPoint()
     {

@@ -16,7 +16,8 @@ namespace Notes.Core.Brain;
 /// нечего — сразу к следующей точке (не возвращаясь на эту). Путь до точки — наш (<see cref="SmartWalk"/>): в воздухе — полётом
 /// по гипотенузе в обход гор, деревьев и агра мобов, по земле — бегом по рельефу в обход агра; холостые точки «облететь
 /// гору» не нужны. На подлёте уже видно нужный ресурс у точки — сразу к нему (копание ведёт нашим путём), до самой точки
-/// не летим; его не взяли (нет кирки и т.п.) — тогда всё-таки к точке. Нашего пути нет (нет рельефа, в воде) — как раньше. Как добираться, решает сама точка. «В воздухе» — летим на её высоте и копаем с полётника (на
+/// не летим; его не взяли (толпа мобов, нет кирки и т.п.) — тогда всё-таки к точке, а если весь её круг уже на виду (другого
+/// нужного там нет) — сразу к следующей. Нашего пути нет (нет рельефа, в воде) — как раньше. Как добираться, решает сама точка. «В воздухе» — летим на её высоте и копаем с полётника (на
 /// земле взлетаем, в воде сначала всплываем — <see cref="WaterExit"/>; ниже точки больше чем на 3 м — сначала вертикально
 /// вверх на её высоту, потом к ней). На земле — уже летим: долетаем до неё, слезаем с полётника и копаем пешком; идём
 /// пешком: так и идём (с автопутём), не взлетаем.
@@ -166,7 +167,18 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
             // Без нашего пути — от точки к точке: отошли копать (в полёте — и по высоте) — сначала назад на точку (путь между
             // точками проложен игроком). Нашим путём — сразу к следующей: он сам обойдёт горы и мобов
             var away = _inAir == true ? w.Host.Position.DistanceTo(point.Position) : w.Host.Position.HorizontalDistanceTo(point.Position);
-            if (_early && SeesResource(c, point))
+            var missed = _early ? Seen(c, point) : [];
+            if (missed.Count > 0 && points.Count > 1 && InSight(c, point))
+            {
+                // Пришли раньше ради ресурса, копание его пропустило (толпа, «не копаю N мин» и т.п.), а весь круг точки на виду —
+                // другого нужного там нет, на саму точку лететь незачем (05.12: летели 17 с, чтобы там сказать «здесь всё»)
+                var names = string.Join(", ", missed.Select(i => i.Name).Distinct());
+                Next(c, $"{names} на подлёте не взял, весь круг на виду ({w.Host.Position.HorizontalDistanceTo(point.Position):0} м до неё) — на точку не лечу");
+                point = points[_index];
+                if (PrepareTravel(c, point))
+                    return true;
+            }
+            else if (missed.Count > 0)
             {
                 // Пришли раньше ради ресурса, а он всё лежит — копание его не берёт: долетим до самой точки и поищем там
                 (_arrived, _early, _noEarly) = (false, false, true);
@@ -239,7 +251,7 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         if (OurPath(c))
         {
             // Весь круг точки уже на виду, а нужного в нём нет — к следующей, к самой точке лететь незачем
-            if (points.Count > 1 && !_returning && !_leaving && w.Host.Position.DistanceTo(point.Position) + point.Radius <= SightRange
+            if (points.Count > 1 && !_returning && !_leaving && InSight(c, point)
                 && !w.GroundItems.Any(i => i.Kind == GroundItemKind.Resource && i.Position.HorizontalDistanceTo(point.Position) <= point.Radius
                                            && (point.Wants(i.Name) || point.Lists(i.Name))))
             {
@@ -437,10 +449,15 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
     }
 
     // Видно нужный ресурс в радиусе точки, без опасного моба рядом и с местом в сумке
-    private bool SeesResource(BrainContext c, RoutePoint point)
-        => c.World.GroundItems.Any(i => i.Kind == GroundItemKind.Resource && i.Position.HorizontalDistanceTo(point.Position) <= point.Radius
-                                        && (i.Special ? point.Lists(i.Name) : point.Wants(i.Name) && c.World.FitsInBag(i))
-                                        && Guard(c, i.Position) is null);
+    private bool SeesResource(BrainContext c, RoutePoint point) => Seen(c, point).Count > 0;
+
+    private List<GroundItem> Seen(BrainContext c, RoutePoint point)
+        => c.World.GroundItems.Where(i => i.Kind == GroundItemKind.Resource && i.Position.HorizontalDistanceTo(point.Position) <= point.Radius
+                                          && (i.Special ? point.Lists(i.Name) : point.Wants(i.Name) && c.World.FitsInBag(i))
+                                          && Guard(c, i.Position) is null).ToList();
+
+    // Весь круг ресурсов точки уже на виду: всё, что в нём лежит, видно отсюда
+    private static bool InSight(BrainContext c, RoutePoint point) => c.World.Host.Position.DistanceTo(point.Position) + point.Radius <= SightRange;
 
     // Наш путь есть и годится здесь: рельеф прочитан, не в воде
     // Куда долететь, чтобы слезть не в воду: под нами суша — никуда (null); вода — точка, если она сухая, иначе ближайшая суша;
