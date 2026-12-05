@@ -133,7 +133,7 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
             }
 
             Status = "воскрешаю пета";
-            if (c.Send(new RevivePetAction(inCage.Cage, c.Skills.RevivePet)) != SubmitStatus.Sent)
+            if (!c.Affords(c.Skills.RevivePet) || c.Send(new RevivePetAction(inCage.Cage, c.Skills.RevivePet)) != SubmitStatus.Sent)
                 return false;
             c.Log.Info("Пет мёртв — воскрешаю");
             return true;
@@ -160,7 +160,7 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
             return true;
         }
 
-        if (inCage.HpPercent < settings.HealPercent && c.World.Skill(c.Skills.HealPet) is { IsReady: true })
+        if (inCage.HpPercent < settings.HealPercent && c.World.Skill(c.Skills.HealPet) is { IsReady: true } && c.Affords(c.Skills.HealPet))
         {
             // Сначала подходим нашим путём на дальность лечения (дальность скилла, как в подсказке, с запасом 1 м), потом лечим
             var range = c.World.Skill(c.Skills.HealPet)?.Range is { } r ? r - 1 : 0;

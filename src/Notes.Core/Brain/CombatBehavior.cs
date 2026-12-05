@@ -334,11 +334,15 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         // Сначала подходим нашим путём на дальность (скилл — его дальность с запасом 1 м, но не дальше «подходить на»; только
         // удар — 3 м), потом бьём. Скилл бьёт сквозь препятствия: в дальности — с места
         var combo = combat.UseSkill && combat.UseCombo ? _combo.Pick(combat.Combo, w, mob, c.Now - _fightStarted, c.Now) : null;
+        // Строки, на которые не хватило ярости или маны, — в лог (не чаще раза в 30 с на скилл)
+        foreach (var lacking in combo?.Lacking ?? [])
+            c.Affords(lacking);
+        // Один скилл атаки: готов и на него хватает ярости и маны. Не хватает — бьём мечом
+        var attackSkill = combo is null && combat.UseSkill && w.Skill(combat.AttackSkillId) is { IsReady: true } && c.Affords(combat.AttackSkillId);
         var range = combo is not null ? combo.Row is { } row ? w.Skill(row.SkillId)?.Range : ComboRange(w, combat.Combo)
             : combat.UseSkill ? w.Skill(combat.AttackSkillId)?.Range : null;
         // Скиллу жать сейчас нечего (перезарядка, в связке ничего не подходит) — бьём ударом: подходим на 3 м
-        var skillNow = combo is not null ? combo.Row is not null || combo.Waiting is not null
-            : combat.UseSkill && w.Skill(combat.AttackSkillId) is { IsReady: true };
+        var skillNow = combo is not null ? combo.Row is not null || combo.Waiting is not null : attackSkill;
         var reach = range is { } r && (skillNow || !combat.UseSword) ? r - RangeMargin : combat.UseSword ? ApproachWalk.MeleeReach : 0;
         if (reach > 0 && combat.ComeCloser)
             reach = Math.Min(reach, combat.ComeCloserDistance);
@@ -358,7 +362,7 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
             if (Combo(c, combo, mob))
                 return true;
         }
-        else if (combat.UseSkill && w.Skill(combat.AttackSkillId) is { IsReady: true }
+        else if (attackSkill
                  && c.Submit(new SkillAction(combat.AttackSkillId, 0, approach: true, $"атака скиллом {combat.AttackSkillId}")))
         {
             return true;

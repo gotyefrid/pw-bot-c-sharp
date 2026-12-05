@@ -8,7 +8,8 @@ namespace Notes.Core.Brain;
 
 /// <summary>
 /// Какую строку связки скиллов жать сейчас: строки сверху вниз, первая подходящая — включена, условия выполнены, правило
-/// повтора разрешает, скилл изучен и готов.
+/// повтора разрешает, скилл изучен, хватает ярости и маны и он готов. Не хватает — строку пропускаем, как с невыполненным условием
+/// (и в очереди «ждать» тоже): ждать ярость или ману на месте незачем, бьём тем, что есть.
 /// Строки «ждать» (<see cref="ComboRow.WaitReady"/>) — очередь по кругу: из них в ход идёт только одна — следующая после
 /// нажатой (с начала боя — верхняя); не выполнены её условия — следующая за ней. Она на перезарядке — поиск
 /// останавливается, ждём её. Так «ждать» на всех строках — строго 1 → 2 → 3 → 1. Строки без «ждать» — как обычно, по месту.
@@ -37,6 +38,7 @@ public sealed class SkillComboPicker
     public ComboChoice Pick(IReadOnlyList<ComboRow> rows, WorldState world, NpcInfo mob, TimeSpan fightTime, DateTime now)
     {
         var skipped = new List<string>();
+        var lacks = new List<int>();
         var queue = QueueRow(rows, world, mob, fightTime, now);
         for (var i = 0; i < rows.Count; i++)
         {
@@ -46,14 +48,14 @@ public sealed class SkillComboPicker
 
             if (row.WaitReady && i != queue)
             {
-                if (queue >= 0)
-                    skipped.Add($"{row.Title} — очередь у {rows[queue].Title}");
-                else if (WhyNotNow(row, i, world, mob, fightTime, now) is { } blocked)
+                if ((WhyNotNow(row, i, world, mob, fightTime, now) ?? Lack(row, world, lacks)) is { } blocked)
                     skipped.Add($"{row.Title} — {blocked}");
+                else if (queue >= 0)
+                    skipped.Add($"{row.Title} — очередь у {rows[queue].Title}");
                 continue;
             }
 
-            if (WhyNotNow(row, i, world, mob, fightTime, now) is { } why)
+            if ((WhyNotNow(row, i, world, mob, fightTime, now) ?? Lack(row, world, lacks)) is { } why)
             {
                 skipped.Add($"{row.Title} — {why}");
                 continue;
@@ -65,16 +67,16 @@ public sealed class SkillComboPicker
                     skipped.Add($"{row.Title} — не изучен");
                     continue;
                 case { IsReady: false } skill when row.WaitReady:
-                    return new ComboChoice(null, $"жду {row.Title}: перезарядка {skill.CooldownLeftMs / 1000.0:0.0} с", skipped);
+                    return new ComboChoice(null, $"жду {row.Title}: перезарядка {skill.CooldownLeftMs / 1000.0:0.0} с", skipped) { Lacking = lacks };
                 case { IsReady: false } skill:
                     skipped.Add($"{row.Title} — перезарядка {skill.CooldownLeftMs / 1000.0:0.0} с");
                     continue;
                 default:
-                    return new ComboChoice(row, null, skipped) { Index = i };
+                    return new ComboChoice(row, null, skipped) { Index = i, Lacking = lacks };
             }
         }
 
-        return new ComboChoice(null, null, skipped);
+        return new ComboChoice(null, null, skipped) { Lacking = lacks };
     }
 
     /// <summary>Строку нажали (действие ушло в игру).</summary>
@@ -90,19 +92,28 @@ public sealed class SkillComboPicker
             _queueFrom = choice.Index + 1;
     }
 
-    // Чья очередь среди строк «ждать»: первая по кругу от _queueFrom, у которой выполнены условия и повтор и скилл изучен.
-    // Перезарядка не в счёт — её как раз и ждём. -1 — никого
+    // Чья очередь среди строк «ждать»: первая по кругу от _queueFrom, у которой выполнены условия и повтор, скилл изучен и на него
+    // хватает ярости и маны. Перезарядка не в счёт — её как раз и ждём. -1 — никого
     private int QueueRow(IReadOnlyList<ComboRow> rows, WorldState world, NpcInfo mob, TimeSpan fightTime, DateTime now)
     {
         for (var step = 0; step < rows.Count; step++)
         {
             var i = (_queueFrom + step) % rows.Count;
             var row = rows[i];
-            if (row.Enabled && row.WaitReady && world.Skill(row.SkillId) is not null
+            if (row.Enabled && row.WaitReady && world.Skill(row.SkillId) is { } skill && world.SkillShortage(skill) is null
                 && WhyNotNow(row, i, world, mob, fightTime, now) is null)
                 return i;
         }
         return -1;
+    }
+
+    // Не хватает ярости или маны — почему (и скилл в список для лога); null — хватает или не знаем
+    private static string? Lack(ComboRow row, WorldState world, List<int> lacks)
+    {
+        if (world.SkillShortage(row.SkillId) is not { } lack)
+            return null;
+        lacks.Add(row.SkillId);
+        return lack;
     }
 
     // Правило повтора и условия; null — можно жать
@@ -170,4 +181,7 @@ public sealed record ComboChoice(ComboRow? Row, string? Waiting, IReadOnlyList<s
 {
     /// <summary>Номер выбранной строки (с 0).</summary>
     public int Index { get; init; } = -1;
+
+    /// <summary>Скиллы строк, пропущенных из-за нехватки ярости или маны (для лога).</summary>
+    public IReadOnlyList<int> Lacking { get; init; } = [];
 }

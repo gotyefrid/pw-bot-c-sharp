@@ -336,6 +336,8 @@ public sealed class UseSkillAction : ClickerAction
             {
                 null => ClickerRuns.Failed($"{Title} — не изучен"),
                 { IsReady: false } s => ClickerRuns.Skipped($"{Title} на перезарядке ещё {s.CooldownLeftMs / 1000.0:0.0} с"),
+                // Не хватает ярости или маны — строка в лог, шаг пропускаем
+                { } s when !c.Affords(s.Id) => ClickerRuns.Skipped($"{Title} — {c.World.SkillShortage(s)}"),
                 _ => ClickerRuns.Send(new SkillButtonAction(Skill, $"скилл {Title}"), doneWhenSent: true),
             };
 

@@ -176,6 +176,18 @@ public sealed class BrainContext
         _lastSaid[key] = Now;
         Log.Log(level, message);
     }
+
+    /// <summary>
+    /// Хватает ли персу ярости и маны на скилл (<see cref="WorldState.SkillShortage(int)"/>). Не хватает — строка в лог (не чаще
+    /// раза в 30 с на скилл) и false: скилл не жать. Скилла нет или стоимость не знаем — true, решит игра.
+    /// </summary>
+    public bool Affords(int skill)
+    {
+        if (World.SkillShortage(skill) is not { } lack)
+            return true;
+        Say($"skill-lack-{skill}", $"Скилл «{World.Skill(skill)?.Name ?? skill.ToString()}» пропускаю: {lack}");
+        return false;
+    }
 }
 
 /// <summary>Одно поведение мозга (банки, пет, бой). Маленький класс с одной задачей. Хозяин своих действий.</summary>

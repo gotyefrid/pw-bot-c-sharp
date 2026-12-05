@@ -35,6 +35,16 @@ public class UseSkillActionTests
     }
 
     [Fact]
+    public void WithoutManaSkipsAndLogs()
+    {
+        _script.World.Mp = 5;
+        _script.World.AddSkill(101, mana: 20);
+
+        Assert.Equal(["key F1"], WithKey(Fireball));
+        Assert.Contains(_script.Log, e => e.Level == LogLevel.Info && e.Message.Contains("пропускаю: мало маны: 5 из 20"));
+    }
+
+    [Fact]
     public void NotLearnedIsReported()
     {
         Assert.Equal(["key F1"], WithKey(Fireball));

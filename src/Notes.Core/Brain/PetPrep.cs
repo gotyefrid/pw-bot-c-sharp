@@ -71,7 +71,7 @@ public sealed class PetPrep(Habitat where, DateTime started)
             if (revive is null)
                 return Done(c, "пет мёртв, а скилла воскрешения нет — воскрешу на месте", LogLevel.Warning);
             Status = "воскрешаю пета";
-            if (!revive.IsReady)
+            if (!revive.IsReady || !c.Affords(c.Skills.RevivePet))
                 return false;
             if (c.Send(new RevivePetAction(inCage.Cage, c.Skills.RevivePet)) == SubmitStatus.Sent)
                 c.Log.Info("Пет мёртв — воскрешаю в городе");
@@ -87,7 +87,7 @@ public sealed class PetPrep(Habitat where, DateTime started)
             if (heal is null)
                 return Recall(c, "скилла лечения пета нет");
             Status = $"лечу пета, HP {inCage.HpPercent} %";
-            if (heal.IsReady && c.Send(new SkillAction(c.Skills.HealPet, pet.ActiveWid, approach: true, "лечение пета", HealTimeout))
+            if (heal.IsReady && c.Affords(c.Skills.HealPet) && c.Send(new SkillAction(c.Skills.HealPet, pet.ActiveWid, approach: true, "лечение пета", HealTimeout))
                     == SubmitStatus.Sent)
                 c.Log.Info($"HP пета {inCage.HpPercent} % — лечу до полного перед вылетом");
             return false;

@@ -47,6 +47,20 @@ public class ActionRunnerTests
     }
 
     [Fact]
+    public void SkillWithoutChiIsNotSent()
+    {
+        // Игра молча откажет — не жмём и не держим тело до срока подтверждения
+        _world.Chi = 30;
+        _world.AddSkill(299, chi: 100);
+
+        var result = _runner.Submit(Bot, new SkillAction(299, 0, approach: true), _world.Snapshot());
+
+        Assert.Equal(SubmitStatus.Failed, result.Status);
+        Assert.Contains("мало ярости: 30 из 100", result.Outcome!.Details);
+        Assert.Empty(_actions.Calls);
+    }
+
+    [Fact]
     public void SkillNotResentWhileApproaching()
     {
         // Перс идёт к цели 3 снимка — скилл не отправляется повторно

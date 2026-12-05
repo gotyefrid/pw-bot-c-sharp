@@ -164,11 +164,11 @@ public sealed class MobPull(int need, Func<NpcInfo, bool> allowed, bool inSpace)
             .FirstOrDefault();
 
     // Атакующий скилл боя (даже если в бою бьёт пет и «Бить скиллом» выключено: издалека подманивать быстрее), иначе основной
-    // атакующий скилл класса — если он у перса есть; 0 — обычная атака
+    // атакующий скилл класса — если он у перса есть и на него хватает ярости и маны; 0 — обычная атака
     private static int AttackSkill(BrainContext c)
     {
         foreach (var skill in new[] { c.Settings.Combat.AttackSkillId, c.Skills.DefaultAttack })
-            if (skill != 0 && c.World.Skill(skill) is not null)
+            if (skill != 0 && c.World.Skill(skill) is not null && c.Affords(skill))
                 return skill;
         return 0;
     }

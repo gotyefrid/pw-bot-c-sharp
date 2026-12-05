@@ -527,6 +527,25 @@ public class BrainScenarioTests
     }
 
     [Fact]
+    public void PetIsNotHealedWithoutMana()
+    {
+        _settings.Pet.Enabled = true;
+        _settings.Pet.HealPercent = 70;
+        _world.SetPet(1, hpRatio: 0.5f);
+        _world.Mp = 10;
+        _world.AddSkill(330, mana: 15);
+
+        Tick();
+
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("apply 330"));
+        Assert.Contains(_log, e => e.Message == "Скилл «скилл 330» пропускаю: мало маны: 10 из 15");
+
+        _world.Mp = 300;
+        Tick(1);
+        Assert.Equal($"apply 330 {FakeWorld.PetWid:X}", LastCall);
+    }
+
+    [Fact]
     public void NoPetAtAllMeansNoPetActionsAndNoPetLog()
     {
         // Не друид: петов нет, а галочка «пет» включена по умолчанию
@@ -1220,6 +1239,54 @@ public class BrainScenarioTests
         Tick();
 
         Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("apply") || c.StartsWith("attack"));
+    }
+
+    [Fact]
+    public void ComboSkipsRowWithoutChiAndLogsIt()
+    {
+        // На «Удар дракона» нужно 100 ярости, есть 30 — не стоим, бьём следующей строкой; в лог — почему
+        _settings.Target.KillMobs = true;
+        _settings.Combat.UseSkill = true;
+        _settings.Combat.UseCombo = true;
+        _settings.Combat.Combo = [new ComboRow { SkillId = 1, WaitReady = true }, new ComboRow { SkillId = 2 }];
+        _world.Chi = 30;
+        _world.AddSkill(1, chi: 100);
+        _world.AddSkill(2);
+        _world.TargetWid = _world.AddMob(0x80000001, "Волк", 2, hp: 100).Wid;
+
+        Tick();
+        Tick();
+        Tick();
+
+        Assert.Equal("apply 2 0", LastCall);
+        Assert.DoesNotContain(_actions.Calls, c => c == "apply 1 0");
+        Assert.Single(_log, e => e.Level == LogLevel.Info && e.Message == "Скилл «скилл 1» пропускаю: мало ярости: 30 из 100");
+
+        // Ярость набралась — строка снова в ходу
+        _world.Skills[1] = _world.Skills[1] with { CooldownLeftMs = 3000 };
+        _world.Chi = 120;
+        Tick();
+        Tick();
+        Assert.Equal("apply 1 0", LastCall);
+    }
+
+    [Fact]
+    public void AttackSkillWithoutManaFallsBackToSword()
+    {
+        _settings.Target.KillMobs = true;
+        _settings.Combat.UseSkill = true;
+        _settings.Combat.UseSword = true;
+        _settings.Combat.AttackSkillId = 299;
+        _world.Mp = 20;
+        _world.AddSkill(299, mana: 40.6f);
+        _world.TargetWid = _world.AddMob(0x80000001, "Волк", 2, hp: 100).Wid;
+
+        Tick();
+        Tick();
+
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("apply"));
+        Assert.Contains(_actions.Calls, c => c.StartsWith("attack"));
+        Assert.Contains(_log, e => e.Message == "Скилл «скилл 299» пропускаю: мало маны: 20 из 41");
     }
 
     [Fact]

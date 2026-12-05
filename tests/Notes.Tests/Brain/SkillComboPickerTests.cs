@@ -327,6 +327,48 @@ public class SkillComboPickerTests
     }
 
     [Fact]
+    public void RowWithoutChiOrManaIsSkipped()
+    {
+        _world.Chi = 30;
+        _world.Mp = 10;
+        _world.AddSkill(1, chi: 100);
+        _world.AddSkill(2, mana: 20);
+        _world.AddSkill(3, chi: 30, mana: 10);
+
+        var choice = Pick([Row(1), Row(2), Row(3)]);
+
+        Assert.Equal(3, choice.Row?.SkillId);
+        Assert.Equal([1, 2], choice.Lacking);
+        Assert.Equal(["«с1» — мало ярости: 30 из 100", "«с2» — мало маны: 10 из 20"], choice.Skipped);
+    }
+
+    [Fact]
+    public void WaitRowWithoutChiGivesTurnToNext()
+    {
+        // «Ждать» — только перезарядку: ярость на месте не ждём, очередь — следующей строке
+        _world.Chi = 0;
+        _world.AddSkill(1, chi: 100);
+        _world.AddSkill(2);
+        ComboRow[] rows = [Row(1), Row(2)];
+        foreach (var row in rows)
+            row.WaitReady = true;
+
+        Assert.Equal(2, Picked(rows));
+    }
+
+    [Fact]
+    public void UnknownChiIsNotChecked()
+    {
+        // Сервер не показывает ярость перса или стоимость скилла — решит игра
+        _world.AddSkill(1, chi: 100);
+        Assert.Equal(1, Picked([Row(1)]));
+
+        _world.Chi = 0;
+        _world.Skills[0] = _world.Skills[0] with { ChiCost = null };
+        Assert.Equal(1, Picked([Row(1)]));
+    }
+
+    [Fact]
     public void OncePerFight()
     {
         _world.AddSkill(1);

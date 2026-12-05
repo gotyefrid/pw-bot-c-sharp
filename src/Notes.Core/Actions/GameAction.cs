@@ -639,6 +639,7 @@ public sealed class SkillButtonAction(int skill, string title) : GameAction
         {
             null => $"{title}: не изучен",
             { IsReady: false } s => $"{title}: перезарядка {s.CooldownLeftMs / 1000.0:0.0} с",
+            { } s when now.SkillShortage(s) is { } lack => $"{title}: {lack}",
             _ => null,
         };
 
@@ -708,6 +709,8 @@ public sealed class SkillAction : GameAction
         {
             null => $"скилл {Skill} не изучен",
             { IsReady: false } s => $"{Title}: перезарядка {s.CooldownLeftMs / 1000.0:0.0} с",
+            // Игра молча откажет, а мы прождали бы подтверждения до срока, заняв тело
+            { } s when now.SkillShortage(s) is { } lack => $"{Title}: {lack}",
             _ => null,
         };
 
@@ -1221,7 +1224,7 @@ public sealed class RevivePetAction(int cage, int skill) : GameAction
     public override string? Precondition(WorldState now)
         => now.Pet?.InCage(Cage) is not { IsAlive: false } ? "пет в клетке не мёртв"
             : now.Skill(skill) is not { IsReady: true } ? $"скилл {skill} не готов или не изучен"
-            : null;
+            : now.SkillShortage(skill);
 
     public override CallResult Send(GameControl control, WorldState now) => control.Calls.CastSkill(skill, 0);
 
