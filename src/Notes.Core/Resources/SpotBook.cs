@@ -11,7 +11,7 @@ namespace Notes.Core.Resources;
 /// Работает в любом режиме и без «Старт» — точки копятся, пока игрок ходит сам. Общий на все серверы и персонажей:
 /// ресурсы во всех версиях игры лежат на одних и тех же местах.
 /// </summary>
-public sealed class SpotBook(IEnumerable<ResourceSpot> spots, ILogger? log = null)
+public sealed class SpotBook(IEnumerable<ResourceSpot> spots, ILogger? log = null) : IGoneResources
 {
     /// <summary>
     /// Ресурс с тем же названием ближе — та же точка (участок), если у неё на этом сервере нет другого номера:
@@ -57,6 +57,8 @@ public sealed class SpotBook(IEnumerable<ResourceSpot> spots, ILogger? log = nul
     // Рядом с точкой без ресурса: с какого момента; и о каких «пусто» уже сказали (до следующего ухода или появления)
     private readonly Dictionary<ResourceSpot, DateTime> _emptySince = [];
     private readonly HashSet<ResourceSpot> _emptyReported = [];
+    // Что пропало у нас на глазах в этом запуске: где, когда и кто выкопал (в общем файле — только время, и от других копий бота)
+    private readonly Dictionary<ResourceSpot, GoneResource> _goneHere = [];
 
     // Наша копка: пошла полоска копания у перса — запоминаем ресурс рядом и сумку. Он пропал вскоре после полоски — выкопали мы
     private const float DigReach = 8f;
@@ -143,6 +145,7 @@ public sealed class SpotBook(IEnumerable<ResourceSpot> spots, ILogger? log = nul
             spot.Gone[Server] = since;
             Changed = true;
             var (who, gained, digSeconds) = WhoDug(w, spot, since);
+            _goneHere[spot] = new GoneResource(spot.Name, at, since, who);
             var loot = string.Join(", ", gained.Select(g => $"{g.Key}×{g.Value}"));
             _log.Info(who == "мы"
                 ? $"{spot.Name}: выкопали мы (копка {digSeconds:0.0} с), в сумку {(loot.Length > 0 ? loot : "ничего не прибавилось")}"
@@ -218,6 +221,12 @@ public sealed class SpotBook(IEnumerable<ResourceSpot> spots, ILogger? log = nul
         }
     }
 
+    /// <inheritdoc/>
+    public IReadOnlyList<GoneResource> GoneNear(Position center, float radius)
+        // Время в точке другое (появился, копка другой копии бота свежее, другой сервер) — наше наблюдение устарело
+        => _goneHere.Where(g => g.Key.GoneOn(Server) == g.Value.Time && g.Value.At.HorizontalDistanceTo(center) <= radius)
+            .Select(g => g.Value).ToList();
+
     private uint IdHere(ResourceSpot spot) => Server.Length > 0 && spot.Ids.TryGetValue(Server, out var id) ? id : 0;
 
     private void Tell(SpotEventKind kind, DateTime time, ResourceSpot spot, Position at, uint id, Position host, float fromCenter = 0,
@@ -264,6 +273,7 @@ public sealed class SpotBook(IEnumerable<ResourceSpot> spots, ILogger? log = nul
         _present.Remove(spot);
         _at.Remove(spot);
         _missingSince.Remove(spot);
+        _goneHere.Remove(spot);
         _removed.Add(spot);
         Changed = true;
         _log.Info($"Точка «{spot.Name}» удалена, осталось {_spots.Count}");
@@ -340,6 +350,12 @@ public sealed class SpotBook(IEnumerable<ResourceSpot> spots, ILogger? log = nul
                     _at.Remove(b);
                 }
                 _missingSince.Remove(b);
+                if (_goneHere.TryGetValue(b, out var gone))
+                {
+                    _goneHere.Remove(b);
+                    if (!_goneHere.TryGetValue(a, out var known) || gone.Time > known.Time)
+                        _goneHere[a] = gone;
+                }
                 merged++;
             }
         }
@@ -429,6 +445,7 @@ public sealed class SpotBook(IEnumerable<ResourceSpot> spots, ILogger? log = nul
         _emptySince.Remove(spot);
         _emptyReported.Remove(spot);
         spot.Gone.Remove(Server);
+        _goneHere.Remove(spot);
         if (spot.Seen == 0)
         {
             // Ручная точка — туда, где ресурс правда появился

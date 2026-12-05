@@ -60,6 +60,9 @@ public sealed class BrainContext
     /// <summary>Наш умный путь (рельеф, тела, агр) для <see cref="SmartWalk"/>; null — рельефа нет, ходим как раньше.</summary>
     public Navigation.PathPlanner? Planner { get; init; }
 
+    /// <summary>Блокнот ресурсов: что пропало у нас на глазах и когда — обход ждёт у точки появления; null — не знаем (не ждём).</summary>
+    public Resources.IGoneResources? GoneResources { get; init; }
+
     /// <summary>Куда бот идёт нашим путём сейчас (для 3D-картинки); null — не идёт. Ставит <see cref="SmartWalk"/>.</summary>
     public WalkShown? Walk { get; set; }
 

@@ -21,6 +21,10 @@ namespace Notes.Core.Brain;
 /// земле взлетаем, в воде сначала всплываем — <see cref="WaterExit"/>; ниже точки больше чем на 3 м — сначала вертикально
 /// вверх на её высоту, потом к ней). На земле — уже летим: долетаем до неё, слезаем с полётника и копаем пешком; идём
 /// пешком: так и идём (с автопутём), не взлетаем.
+/// <para>
+/// У точки нужного нет, а нужный ей ресурс вот-вот появится (знаем, когда он здесь пропал) — не уходим, ждём у самой точки
+/// (<see cref="RespawnWait"/>): в полёте — висим на её высоте. Ждём «ходом» обхода — бой, лут и банки работают как обычно.
+/// </para>
 /// </summary>
 /// <param name="start">С какой точки начинать (с 0) — выбранная в окне или ближайшая к персонажу; не настройка, в файл не пишется.</param>
 public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0) : IBehavior, IRouteProgress, IGatherScope, IWatchingBehavior
@@ -63,6 +67,8 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
     private bool _early;
     // У этой точки ранний приход уже не вышел (ресурс не взяли) — только долететь до неё
     private bool _noEarly;
+    // Ждём у точки ресурс, который вот-вот появится
+    private readonly RespawnWait _respawn = new();
 
     public string Name => "обход";
     public string? Status { get; private set; }
@@ -112,6 +118,12 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         var points = c.Settings.Route.Points;
         if (_arrived && c.Planner is { } planner && points.Count > 1)
             planner.ReadyToward(c.World.Host.Position, points[(_index + 1) % points.Count].Position);
+
+        // Ждали ресурс у точки — появился: ждать больше нечего, копает копание (оно раньше нас)
+        if (_respawn.Active && Current(c) is { } point
+            && c.World.GroundItems.FirstOrDefault(i => i is { Kind: GroundItemKind.Resource, Special: false }
+                                                       && i.Position.HorizontalDistanceTo(point.Position) <= point.Radius && point.Wants(i.Name)) is { } item)
+            _respawn.Appeared(c, _index, item.Name);
     }
 
     public bool Tick(BrainContext c)
@@ -140,6 +152,7 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
             _routeId = route.RouteId;
             (_index, _arrived, _returning, _leaving, _failures, _lastVisited, _climbFailed) = (0, false, false, false, 0, null, false);
             _water.Reset();
+            _respawn.Reset();
             _flyAt = DateTime.MinValue;
             c.Log.Info($"Маршрут сменился: {points.Count} точек, начинаю с 1-й");
         }
@@ -184,6 +197,16 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
                 (_arrived, _early, _noEarly) = (false, false, true);
                 c.Log.Info($"Точка {_index + 1}: ресурс на подлёте не взял — лечу на саму точку");
             }
+            else if (_respawn.Start(c, point, _index))
+            {
+                // Нужный ресурс вот-вот появится — ждём у точки; не дождались — дальше
+                if (!_respawn.Expired(c))
+                    return HoldForRespawn(c, point);
+                Next(c, _respawn.GiveUp());
+                point = points[_index];
+                if (PrepareTravel(c, point))
+                    return true;
+            }
             else if (away > ArriveDistance && !OurPath(c))
             {
                 _arrived = false;
@@ -201,6 +224,13 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         }
         else if (!_returning && w.Host.Position.HorizontalDistanceTo(point.Position) <= ArriveDistance && pending?.Point != point.Position)
         {
+            if (_leaving && _respawn.Start(c, point, _index))
+            {
+                // Вернулись на отработанную точку, а нужный ресурс вот-вот появится — ждём здесь (как у точки после поиска)
+                (_arrived, _leaving) = (true, false);
+                _lastVisited = _index;
+                return HoldForRespawn(c, point);
+            }
             if (_leaving)
             {
                 // Вернулись на отработанную точку — сразу к следующей, без нового поиска
@@ -250,10 +280,12 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         // Наш путь до точки: в воздухе — полётом, по земле — бегом; агромобов обходим всегда (драка — только у точки)
         if (OurPath(c))
         {
-            // Весь круг точки уже на виду, а нужного в нём нет — к следующей, к самой точке лететь незачем
+            // Весь круг точки уже на виду, а нужного в нём нет — к следующей, к самой точке лететь незачем. Нужный вот-вот появится —
+            // летим на точку ждать его
             if (points.Count > 1 && !_returning && !_leaving && InSight(c, point)
                 && !w.GroundItems.Any(i => i.Kind == GroundItemKind.Resource && i.Position.HorizontalDistanceTo(point.Position) <= point.Radius
-                                           && (point.Wants(i.Name) || point.Lists(i.Name))))
+                                           && (point.Wants(i.Name) || point.Lists(i.Name)))
+                && !_respawn.Start(c, point, _index))
             {
                 _walk.Stop(c);
                 _lastVisited = _index;
@@ -314,11 +346,7 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
             return climbing is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
         }
 
-        // В воде — плывём в точку с её высотой: обычный ход держит глубину
-        var move = _inAir == true
-            ? new MoveAction(point.Position, MoveTolerance, fly: true) { Priority = ActionPriority.Background }
-            : c.Swimming ? new MoveAction(point.Position, MoveTolerance, swim: true) { Priority = ActionPriority.Background }
-            : new MoveAction(point.Position, MoveTolerance, MoveWay.GameRoute) { Priority = ActionPriority.Background };
+        var move = MoveTo(c, point);
         // Ещё долетаем до прошлой точки — сразу к новой
         var sent = pending is null ? c.Send(move) : c.Replace(move);
         if (sent == SubmitStatus.Sent)
@@ -328,6 +356,29 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         }
         Status = (_inAir == true ? "лечу к " : "иду к ") + where;
         return sent is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
+    }
+
+    // Ход к точке одной командой: в воздухе — на её высоту, в воде — плывём в точку с её высотой (обычный ход держит глубину),
+    // по земле — автопутём игры
+    private MoveAction MoveTo(BrainContext c, RoutePoint point)
+        => _inAir == true ? new MoveAction(point.Position, MoveTolerance, fly: true) { Priority = ActionPriority.Background }
+            : c.Swimming ? new MoveAction(point.Position, MoveTolerance, swim: true) { Priority = ActionPriority.Background }
+            : new MoveAction(point.Position, MoveTolerance, MoveWay.GameRoute) { Priority = ActionPriority.Background };
+
+    // Ждём ресурс у точки: стоим у самой точки (в полёте — висим на её высоте); отошли копать — назад на неё. Ход занят
+    private bool HoldForRespawn(BrainContext c, RoutePoint point)
+    {
+        var w = c.World;
+        Status = _respawn.Status(c, _index, c.Settings.Route.Points.Count);
+        var away = _inAir == true ? w.Host.Position.DistanceTo(point.Position) : w.Host.Position.HorizontalDistanceTo(point.Position);
+        if (away <= ArriveDistance)
+            return true;
+
+        if (OurPath(c) && _walk.Step(c, point.Position, $"точки {_index + 1}", MoveTolerance, ActionPriority.Background, avoidAggro: true) == WalkStep.Walking)
+            return true;
+        if (!c.Mine.OfType<MoveAction>().Any())
+            c.Send(MoveTo(c, point));
+        return true;
     }
 
     /// <summary>
@@ -434,6 +485,7 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         _leaving = false;
         _climbFailed = false;
         (_early, _noEarly) = (false, false);
+        _respawn.Reset();
     }
 
     /// <summary>
@@ -490,6 +542,7 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         _failures = 0;
         _climbFailed = false;
         (_early, _noEarly) = (false, false);
+        _respawn.Reset();
         c.Log.Info($"Точка {was + 1} — {why}; дальше {_index + 1}/{points.Count}");
     }
 
@@ -544,6 +597,7 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         _flyAt = DateTime.MinValue;
         _walk.Reset();
         (_early, _noEarly) = (false, false);
+        _respawn.Reset();
         Status = null;
     }
 }

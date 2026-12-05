@@ -12,9 +12,10 @@ namespace Notes.Core.Resources;
 /// журнал событий (появился / выкопан / пропал), перенос старого файла из папки бота. Своих потоков нет: <see cref="Observe"/>
 /// зовут на каждом снимке из потока снимков (не из окна — окну достаётся только последний снимок, а блокноту нужен каждый:
 /// прыжок больше 30 м он считает телепортом, начало копки ловит по переходу «не копал → копает»). Окно читает точки и
-/// сохраняет при закрытии из своего потока — поэтому всё под одним замком.
+/// сохраняет при закрытии из своего потока, обход бота спрашивает, что пропало у нас на глазах (<see cref="GoneNear"/>), —
+/// поэтому всё под одним замком.
 /// </summary>
-public sealed class SpotService
+public sealed class SpotService : IGoneResources
 {
     /// <summary>Сохранять не чаще, если что-то менялось.</summary>
     public static readonly TimeSpan SaveEvery = TimeSpan.FromSeconds(10);
@@ -91,6 +92,13 @@ public sealed class SpotService
                 _synced = now;
             }
         }
+    }
+
+    /// <inheritdoc/>
+    public IReadOnlyList<GoneResource> GoneNear(Position center, float radius)
+    {
+        lock (_lock)
+            return _book.GoneNear(center, radius);
     }
 
     /// <summary>Мир не читается (другой персонаж, загрузка): что было видно — забыть.</summary>

@@ -362,6 +362,41 @@ public class SpotBookTests : IDisposable
     }
 
     [Fact]
+    public void GoneNearTellsWhenAndWhoUntilResourceAppearsAgain()
+    {
+        // Для обхода: что пропало у нас на глазах рядом с точкой — когда и кто выкопал; появился снова — забыто
+        _world.Gather = new GatherProgress(false, 0, 0);
+        var root = Resource("Высохший древесный корень", 3);
+        var sage = Resource("Шалфей", 30);
+        Observe();
+        _world.Gather = new GatherProgress(true, 1000, 5000);
+        Observe();
+        _world.Gather = new GatherProgress(false, 0, 0);
+        _world.Ground.Remove(root);
+        Observe();
+        var goneAt = _world.Time;
+        for (var i = 0; i < 12; i++)
+            Observe();
+
+        var gone = Assert.Single(_book.GoneNear(new Position(0, 0, 0), 10));
+        Assert.Equal(("Высохший древесный корень", goneAt, "мы"), (gone.Name, gone.Time, gone.Who));
+        Assert.Empty(_book.GoneNear(new Position(100, 0, 0), 10));
+
+        // Шалфей ушёл из виду (перс отошёл) — не «пропал на глазах»
+        _world.Position = new Position(-29, 0, 0);
+        Observe();
+        _world.Ground.Remove(sage);
+        for (var i = 0; i < 12; i++)
+            Observe();
+        Assert.Single(_book.GoneNear(new Position(0, 0, 0), 100));
+
+        // Корень появился снова — ждать нечего
+        _world.Ground.Add(root);
+        Observe();
+        Assert.Empty(_book.GoneNear(new Position(0, 0, 0), 100));
+    }
+
+    [Fact]
     public void ResourceRespawnsAnywhereInItsAreaWithSameId()
     {
         // Как в игре: тот же номер возродился в 90 м от прежнего места — тот же участок, не новая точка
