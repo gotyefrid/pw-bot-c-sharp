@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Linq;
 using Notes.Core.Navigation;
 using Notes.Core.World;
 using Xunit;
@@ -127,6 +129,29 @@ public class PathFollowerTests
 
         Assert.Equal(FollowState.Go, step.State);
         Assert.True(Math.Abs(step.Point!.Value.Y) > 5, $"не в обход: {step.Point}");
+        Assert.StartsWith("новый путь", step.Note);
+        Assert.False(step.Minor); // путь сменился заметно — в лог
+    }
+
+    [Fact]
+    public void SamePathShorterByProgressIsMinorNote()
+    {
+        // 05.12: в полёте «новый путь: по воздуху 75 м… 72 м… 70 м…» каждые 0,5 с — тот же путь, длина убывает по ходу. Такой — рядовой
+        var follower = new PathFollower(Planner(new Space((_, _) => 0)), new Position(60, 20, 0), PathMode.Air);
+        var dangers = new[] { new AirDanger(new Position(62, 20, 0), 6, "Волк", 1) }; // цель в агре: старый путь «не годится» каждый раз
+        var here = new Position(0, 20, 0);
+        var notes = new List<FollowStep>();
+        for (var i = 0; i < 40; i++)
+        {
+            var step = follower.Tick(T0.AddSeconds(i * 0.1), here, dangers);
+            if (step.Note is not null)
+                notes.Add(step);
+            here = new Position(here.X + 0.55f, 20, 0);
+        }
+
+        Assert.False(notes[0].Minor); // первый путь
+        Assert.True(notes.Count > 3);
+        Assert.All(notes.Skip(1), s => Assert.True(s.Minor, s.Note));
     }
 
     [Fact]

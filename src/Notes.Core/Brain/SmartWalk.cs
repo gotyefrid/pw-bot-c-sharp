@@ -151,6 +151,8 @@ public sealed class SmartWalk
         {
             if (step.State == FollowState.Failed)
                 c.Log.Warning($"Наш путь до {_what}: {note}");
+            else if (step.Minor)
+                c.Log.Debug($"Наш путь до {_what}: {note}"); // почти тот же путь — в лог незачем (в полёте: 75 м… 72 м… 70 м… каждые 0,5 с)
             else
                 c.Log.Info($"Наш путь до {_what}: {note}");
         }

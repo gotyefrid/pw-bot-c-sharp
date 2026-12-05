@@ -28,7 +28,14 @@ public enum FollowState
 }
 
 /// <summary>Ход ведения: что делать, куда слать, и что сказать в лог (новый путь, застряли; null — нечего).</summary>
-public readonly record struct FollowStep(FollowState State, Position? Point = null, string? Note = null, JumpKind Kind = JumpKind.Single);
+public readonly record struct FollowStep(FollowState State, Position? Point = null, string? Note = null, JumpKind Kind = JumpKind.Single)
+{
+    /// <summary>
+    /// <see cref="Note"/> — рядовой новый путь: почти тот же, что остаток старого (по длине и по месту не дальше
+    /// <see cref="PathFollower.MinorChange"/>) — писать не важно (в полёте длина просто убывает по ходу).
+    /// </summary>
+    public bool Minor { get; init; }
+}
 
 /// <summary>
 /// Ведение по нашему пути (<see cref="PathPlanner"/>): каждый ход говорит, куда послать команду «напрямик», дошли ли, застряли ли.
@@ -164,6 +171,7 @@ public sealed class PathFollower
                 return Proceed(here, note);
         }
         PlannedPath? fresh = null;
+        var minor = false;
         if (Background)
         {
             // Путь считается в фоне (на горах с прыжками — секунды): пока считается, идём по старому — не стоим на каждой точке
@@ -202,7 +210,11 @@ public sealed class PathFollower
                        && (!path.Found || Estimate(path, path.Seconds) > Estimate(_path, left) * KeepIfFaster - 0.5f);
             if (path.Found && !keep)
             {
-                note ??= _path is null ? $"путь: {path}" : $"новый путь: {path}";
+                if (note is null)
+                {
+                    note = _path is null ? $"путь: {path}" : $"новый путь: {path}";
+                    minor = _path is not null && Same(path);
+                }
                 _path = path;
                 _next = Background ? Nearest(path, here) : 1;
                 Replans++;
@@ -213,7 +225,39 @@ public sealed class PathFollower
             }
         }
 
-        return Proceed(here, note);
+        var result = Proceed(here, note);
+        return minor ? result with { Minor = true } : result;
+    }
+
+    /// <summary>Новый путь — почти тот же, что остаток старого, если длиннее или короче не больше чем на столько и ни одной точкой не дальше от него, м.</summary>
+    public const float MinorChange = 3f;
+
+    // Новый путь почти совпадает с остатком старого: длина та же (± MinorChange) и все его точки — у остатка. Остаток — от начала нового
+    // пути: в фоне тот считается от места полсекунды назад (в полёте это до 4 м)
+    private bool Same(PlannedPath fresh)
+    {
+        var old = new List<Position> { fresh.Points[0] };
+        for (var i = _next; i < _path!.Points.Count; i++)
+            old.Add(_path.Points[i]);
+        var length = 0f;
+        for (var i = 1; i < old.Count; i++)
+            length += Distance(old[i - 1], old[i]);
+        return Math.Abs(fresh.Length - length) <= MinorChange && fresh.Points.All(p => ToLine(p, old) <= MinorChange);
+    }
+
+    // До ломаной, м (по земле — по горизонтали)
+    private float ToLine(Position p, List<Position> line)
+    {
+        var best = Distance(p, line[0]);
+        for (var i = 1; i < line.Count; i++)
+        {
+            Position a = line[i - 1], b = line[i];
+            float dx = b.X - a.X, dy = b.Y - a.Y, dh = _mode == PathMode.Ground ? 0 : b.Height - a.Height;
+            var len2 = dx * dx + dy * dy + dh * dh;
+            var t = len2 == 0 ? 0 : Math.Max(0, Math.Min(1, ((p.X - a.X) * dx + (p.Y - a.Y) * dy + (_mode == PathMode.Ground ? 0 : (p.Height - a.Height) * dh)) / len2));
+            best = Math.Min(best, Distance(p, new Position(a.X + dx * t, a.Height + (b.Height - a.Height) * t, a.Y + dy * t)));
+        }
+        return best;
     }
 
     // Пройденные точки — дальше, и команда к текущей (прыжок — один раз)
