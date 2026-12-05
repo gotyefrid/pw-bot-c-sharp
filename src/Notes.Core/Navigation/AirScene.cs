@@ -204,12 +204,13 @@ public static class AirScene
 <span class="k" style="background:#3ddc84"></span>перс <span class="k" style="background:#ff5252"></span>куда
 <span class="k" style="background:#ffd54f"></span>умный путь <span class="k" style="background:#888"></span>прямая
 <span class="k" style="background:#c77dff"></span>камни, дома, деревья <span class="k" style="background:#2196f3"></span>вода<br>
-<span class="k" style="background:#ff7043"></span>агрессивный (шар — агр) <span class="k" style="background:#90caf9"></span>мирный
+<span class="k" style="background:#ff7043"></span>агрессивный (шар — его агр) <span class="k" style="background:#90caf9"></span>мирный
 <span class="k" style="background:#e53935"></span>бьёт нас <span class="k" style="background:#4dd0e1"></span>пет <span class="k" style="background:#a1887f"></span>ресурс<br>
 <label><input type="checkbox" id="follow" checked> следить за персом</label> &nbsp;
 <label><input type="checkbox" id="bodies" checked> тела</label> &nbsp;
 <label><input type="checkbox" id="water" checked> вода</label> &nbsp;
-<label><input type="checkbox" id="spheres" checked> шары агра</label><br>
+<label><input type="checkbox" id="spheres" checked> шары агра</label> &nbsp;
+<label><input type="checkbox" id="margin"> с запасом обхода</label><br>
 <small>Мышь: левая — крутить, правая — сдвиг, колесо — ближе. Север — от вас.</small></div><div id="tip"></div>
 <script type="module">
 import * as THREE from 'three';
@@ -327,9 +328,17 @@ function drawState(s) {
     tipItems.push([cone, m.name + (m.aggr ? ` (агр ${m.r} м)` : '') + (m.us ? ' — бьёт нас' : '') + (m.target ? ' — цель' : '')]);
     if (m.target) { const r = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.15, 6, 24), new THREE.MeshBasicMaterial({ color: 0xffffff })); r.rotation.x = Math.PI / 2; r.position.copy(VP(m.p)).add(new THREE.Vector3(0, 0.2, 0)); dyn.add(r); }
   }
+  // Шар агра — настоящий радиус агра моба, где он стоит; «с запасом» — как обходит бот: агр + запас из настроек, у идущего
+  // моба — цепочка шаров вперёд по ходу (сеткой, чтобы под ней был виден настоящий)
   if ($('spheres').checked)
+    for (const m of s.mobs) {
+      if (!m.aggr || !(m.r > 0)) continue;
+      const sphere = new THREE.Mesh(new THREE.SphereGeometry(m.r, 24, 16), new THREE.MeshLambertMaterial({ color: 0xff7043, transparent: true, opacity: 0.16, depthWrite: false }));
+      sphere.position.copy(VP(m.p)); dyn.add(sphere);
+    }
+  if ($('margin').checked)
     for (const [x, h, y, r] of s.dangers) {
-      const m = new THREE.Mesh(new THREE.SphereGeometry(r, 24, 16), new THREE.MeshLambertMaterial({ color: 0xff7043, transparent: true, opacity: 0.16, depthWrite: false }));
+      const m = new THREE.Mesh(new THREE.SphereGeometry(r, 24, 16), new THREE.MeshBasicMaterial({ color: 0xffab91, wireframe: true, transparent: true, opacity: 0.25, depthWrite: false }));
       m.position.copy(V(x, h, y)); dyn.add(m);
     }
   if (s.goal) {
@@ -383,7 +392,8 @@ async function poll() {
 
 if (SNAPSHOT) { buildWorld(SNAPSHOT.scene); drawState(SNAPSHOT.state); $('follow').checked = false; }
 else poll();
-$('spheres').onchange = () => { };
+// Живая картинка перерисуется сама на следующем опросе; снимок — сразу
+$('spheres').onchange = $('margin').onchange = () => { if (SNAPSHOT) drawState(SNAPSHOT.state); };
 renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
 </script></body></html>
 """;

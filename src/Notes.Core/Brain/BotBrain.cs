@@ -42,6 +42,9 @@ public sealed class BotBrain : IBotRunner
     /// <summary>Что делает бот — для окна.</summary>
     public string Status => _status;
 
+    /// <summary>Запас к агру при обходе (настройка «Ходьба»), м — для картинки «как видит бот».</summary>
+    public int AggroMargin => _context.Settings.Walk.AggroMargin;
+
     public event Action<string>? StatusChanged;
 
     /// <summary>Мозг сам просит остановку (персонаж погиб или поведение попросило).</summary>

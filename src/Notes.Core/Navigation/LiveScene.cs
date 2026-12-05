@@ -23,14 +23,17 @@ public sealed class LiveScene : IDisposable
     /// <summary>Что сейчас: снимок мира, что пишет бот, куда идёт (null — никуда).</summary>
     /// <param name="Walking">Бот идёт по земле (не летит): путь по земле, иначе по воздуху.</param>
     /// <param name="Path">Путь, по которому перс идёт сейчас (ведение, этап): показать его, а не считать свой.</param>
+    /// <param name="AggroMargin">Запас к агру, как у бота (настройка «Ходьба»), м: шары «с запасом» и свой путь.</param>
     public readonly record struct Now(WorldState? World, string? Status, Position? Goal, string? GoalName, bool Walking = false,
-        PlannedPath? Path = null);
+        PlannedPath? Path = null, float AggroMargin = DefaultAggroMargin);
+
+    /// <summary>Запас к агру, если бот не запущен (как в настройках по умолчанию), м.</summary>
+    public const float DefaultAggroMargin = 5f;
 
     // Земля и тела в /scene — квадрат с такой половиной стороны вокруг перса, м
     private const float SceneReach = 300f;
     // Дальше этого путь не считаем: чтение квадратов на десятки секунд
     private const float MaxPath = 1000f;
-    private const float AggroMargin = 5f;
     private static readonly TimeSpan Replan = TimeSpan.FromMilliseconds(700);
 
     private readonly AirMap _map;
@@ -130,7 +133,7 @@ public sealed class LiveScene : IDisposable
             return new AirScene.State { Status = "мир не читается (перс не в игре?)" };
 
         _motion.Observe(w.Time, w.Npcs);
-        var state = AirScene.FromWorld(w, AggroMargin, _motion);
+        var state = AirScene.FromWorld(w, now.AggroMargin, _motion);
         state.Status = now.Status;
         if (Brain.WaterHere.Of(w.Host, _planner) is { Wet: true } water)
             state.Water = water.ToString();
@@ -141,7 +144,7 @@ public sealed class LiveScene : IDisposable
             if (now.Path is { } walking)
                 Set(walking, $"иду: {walking}");
             else
-                PlanInBackground(w, goal, now.Walking && w.Host.Flying != true ? PathMode.Ground : PathMode.Air);
+                PlanInBackground(w, goal, now.Walking && w.Host.Flying != true ? PathMode.Ground : PathMode.Air, now.AggroMargin);
             lock (_lock)
             {
                 if (_path is { Found: true } path)
@@ -156,19 +159,19 @@ public sealed class LiveScene : IDisposable
     }
 
     // Путь считается в фоне: первый раз место читается секунды, а /state должен отвечать сразу
-    private void PlanInBackground(WorldState w, Position goal, PathMode mode)
+    private void PlanInBackground(WorldState w, Position goal, PathMode mode, float margin)
     {
         lock (_lock)
         {
             if (_planning is { IsCompleted: false } || DateTime.UtcNow - _plannedAt < Replan)
                 return;
             _plannedAt = DateTime.UtcNow;
-            _planning = Task.Run(() => Plan(w, goal, mode));
+            _planning = Task.Run(() => Plan(w, goal, mode, margin));
         }
     }
 
     // Тот же наш путь, что поведёт бота (PathPlanner): по земле или по воздуху (с облётом агра)
-    private void Plan(WorldState w, Position goal, PathMode mode)
+    private void Plan(WorldState w, Position goal, PathMode mode, float margin)
     {
         var from = w.Host.Position;
         _planner.UseSpeeds(w.Host.RunSpeed, w.Host.FlySpeed);
@@ -182,7 +185,7 @@ public sealed class LiveScene : IDisposable
         {
             var started = DateTime.UtcNow;
             var speed = mode == PathMode.Air ? _planner.Fly : _planner.Run;
-            var path = _planner.Plan(from, goal, mode, AirDanger.FromMobs(w.Npcs, AggroMargin, _motion, from, speed));
+            var path = _planner.Plan(from, goal, mode, AirDanger.FromMobs(w.Npcs, margin, _motion, from, speed));
             var ms = (DateTime.UtcNow - started).TotalMilliseconds;
             Set(path, $"умный путь {path}, {ms:0} мс");
         }

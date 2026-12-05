@@ -464,13 +464,14 @@ public sealed class ClientConnection : IDisposable
             _liveScene = new Navigation.LiveScene(map, () =>
             {
                 var brain = Bot?.Brain;
+                var margin = (brain as BotBrain)?.AggroMargin ?? Navigation.LiveScene.DefaultAggroMargin;
                 // Идём нашим путём (ход ведения не старше 2 с) — весь путь и настоящая цель; иначе — куда идёт команда ходьбы
                 if (brain is BotBrain { Walk: { } walk } && _lastWorld is { } seen && seen.Time - walk.At < TimeSpan.FromSeconds(2))
                     return new Navigation.LiveScene.Now(_lastWorld, brain.Status, walk.Goal, walk.What,
-                        walk.Path?.Mode == Navigation.PathMode.Ground, walk.Path);
+                        walk.Path?.Mode == Navigation.PathMode.Ground, walk.Path, margin);
                 var move = (brain as BotBrain)?.Pending.OfType<MoveAction>().LastOrDefault();
                 return new Navigation.LiveScene.Now(_lastWorld, brain?.Status, move?.Point,
-                    move?.Name, move is { Fly: false, Swim: false });
+                    move?.Name, move is { Fly: false, Swim: false }, AggroMargin: margin);
             });
             problem = null;
             return _liveScene.Url;
