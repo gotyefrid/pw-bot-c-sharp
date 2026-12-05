@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -557,16 +557,16 @@ public class ActionRunnerTests
         => _world.Replace(_world.Npcs.Single(n => n.Kind == NpcKind.Pet), p => p with { TargetWid = mob, State = NpcState.Attacking });
 
     [Fact]
-    public void PetOrderPressedEverySnapshotThenChecked()
+    public void PetOrderPressedAllTimesThenChecked()
     {
-        // Приказ иногда теряется: жмём все нажатия, даже если пет уже взялся, и только потом проверяем
+        // Приказ иногда теряется: жмём все нажатия (не чаще ограничителя игры), даже если пет уже взялся, и только потом проверяем
         _world.SetPet(1);
         var mob = _world.AddMob(0x80000001, "Волк", 10);
         Assert.True(_runner.Submit(Bot, new PetAttackAction(mob.Wid, presses: 3), _world.Snapshot()).Sent);
         PetFights(mob.Wid);
 
-        Assert.Empty(_runner.Update(_world.Wait(0.25).Snapshot()));
-        Assert.Empty(_runner.Update(_world.Wait(0.25).Snapshot()));
+        Assert.Empty(_runner.Update(_world.Wait(0.5).Snapshot()));
+        Assert.Empty(_runner.Update(_world.Wait(0.5).Snapshot()));
         Assert.Equal(3, _actions.Calls.Count);
 
         Assert.Equal(ActionStatus.Confirmed, Single(_runner.Update(_world.Wait(0.25).Snapshot())).Status);
@@ -574,14 +574,34 @@ public class ActionRunnerTests
     }
 
     [Fact]
-    public void PetOrderNotPressedAgainBeforeInterval()
+    public void PetOrderNotPressedAgainBeforeGameLimit()
     {
+        // Чаще 400 мс клиент приказ пету молча выбрасывает: повтор — через 450 мс, а не через обычные 200
         _world.SetPet(1);
         _runner.Submit(Bot, new PetAttackAction(1, presses: 2), _world.Snapshot());
 
-        _runner.Update(_world.Wait(0.1).Snapshot());
+        _runner.Update(_world.Wait(0.25).Snapshot());
+        _runner.Update(_world.Wait(0.15).Snapshot());
         Assert.Single(_actions.Calls);
-        _runner.Update(_world.Wait(0.1).Snapshot());
+        _runner.Update(_world.Wait(0.05).Snapshot());
+        Assert.Equal(2, _actions.Calls.Count);
+    }
+
+    [Fact]
+    public void OtherPetOrderWaitsForGameLimit()
+    {
+        // Скилл пета сразу после «атакуй» игра бы выбросила: исполнитель отвечает «занято», поведение попробует позже
+        _world.SetPet(1);
+        Assert.True(_runner.Submit(Bot, new PetAttackAction(1, presses: 1), _world.Snapshot()).Sent);
+
+        var early = _runner.Submit(Bot, new PetSkillAction(759, "«Прочная шкура»", FakeWorld.PetWid), _world.Wait(0.25).Snapshot());
+        Assert.Equal(SubmitStatus.Busy, early.Status);
+        Assert.Contains("ограничитель", early.Busy);
+        Assert.Single(_actions.Calls);
+
+        var pet = _world.Pet!;
+        _world.Pet = pet with { Cages = [pet.Cages[0] with { Skills = [new SkillInfo(759, 1, 0, 60000, 0, null)] }] };
+        Assert.True(_runner.Submit(Bot, new PetSkillAction(759, "«Прочная шкура»", FakeWorld.PetWid), _world.Wait(0.25).Snapshot()).Sent);
         Assert.Equal(2, _actions.Calls.Count);
     }
 
@@ -591,8 +611,8 @@ public class ActionRunnerTests
         // Срок 6 с (расстояние не известно) — от третьего нажатия, а не от первого
         _world.SetPet(1);
         _runner.Submit(Bot, new PetAttackAction(1, presses: 3), _world.Snapshot());
-        _runner.Update(_world.Wait(0.25).Snapshot());
-        _runner.Update(_world.Wait(0.25).Snapshot());
+        _runner.Update(_world.Wait(0.5).Snapshot());
+        _runner.Update(_world.Wait(0.5).Snapshot());
 
         Assert.Empty(_runner.Update(_world.Wait(5.75).Snapshot()));
         Assert.Equal(ActionStatus.Timeout, Single(_runner.Update(_world.Wait(0.25).Snapshot())).Status);

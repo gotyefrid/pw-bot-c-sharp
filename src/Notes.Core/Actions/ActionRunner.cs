@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Calls;
@@ -73,6 +73,21 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
 {
     private readonly object _lock = new();
     private readonly List<Waiting> _pending = [];
+
+    // Когда последний раз нажато действие группы ограничителя игры (GameRate)
+    private readonly Dictionary<GameRate, DateTime> _rateSent = [];
+
+    // Сколько ещё ждать ограничитель игры; null — можно слать
+    private TimeSpan? RateWait(GameAction action, WorldState now)
+        => action.Rate is { } rate && _rateSent.TryGetValue(rate, out var last) && now.Time - last < rate.Gap
+            ? rate.Gap - (now.Time - last)
+            : null;
+
+    private void RateSent(GameAction action, WorldState now)
+    {
+        if (action.Rate is { } rate)
+            _rateSent[rate] = now.Time;
+    }
 
     /// <summary>Ждущее действие: снимок при первой отправке, сколько раз уже нажато и когда последний раз.</summary>
     private sealed class Waiting(GameAction action, WorldState start)
@@ -176,6 +191,10 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
         if (action.Resource == ActionResource.Body && FreeBody(action, now, reports) is { } busy)
             return new SubmitResult(SubmitStatus.Busy, Busy: busy);
 
+        // Раньше порога игра команду молча выбросит — не шлём, пусть поведение попробует на следующем ходу
+        if (RateWait(action, now) is { } wait)
+            return new SubmitResult(SubmitStatus.Busy, Busy: $"{action.Rate!.Name}: ограничитель игры, ещё {wait.TotalMilliseconds:0} мс");
+
         ActionOutcome outcome;
         if (action.Precondition(now) is { } reason)
         {
@@ -186,6 +205,7 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
             var call = action.Send(Control, now);
             if (call.Ok)
             {
+                RateSent(action, now);
                 _pending.Add(new Waiting(action, now));
                 log.Debug($"→ {action.Name}");
                 return new SubmitResult(SubmitStatus.Sent);
@@ -266,7 +286,7 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
                 // Ещё не все нажатия: жмём снова, когда прошла пауза; проверять — только после последнего
                 if (waiting.Pressed < action.Presses)
                 {
-                    if (now.Time - waiting.LastPress >= action.PressInterval)
+                    if (now.Time - waiting.LastPress >= action.PressInterval && RateWait(action, now) is null)
                         PressAgain(waiting, now);
                     continue;
                 }
@@ -311,6 +331,7 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
             return;
         }
 
+        RateSent(action, now);
         waiting.Pressed++;
         waiting.LastPress = now.Time;
         log.Debug($"→ {action.Name}: нажатие {waiting.Pressed}");

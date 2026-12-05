@@ -91,6 +91,20 @@ public enum ActionPriority
 }
 
 /// <summary>
+/// Группа команд под одним ограничителем частоты игры и промежуток с запасом. Клиент держит для команды серверу счётчик мс с
+/// прошлой отправки и порог; счётчик меньше порога — команда молча не уходит. Таблица — в объекте связи +0x104 (хэш по номеру
+/// команды, 193 корзины; узел {следующий, номер, указатель на {прошло мс, порог мс}}).
+/// </summary>
+public sealed record GameRate(string Name, TimeSpan Gap)
+{
+    /// <summary>
+    /// Приказы пету (c2s 0x67: атаковать, скилл, следовать): порог 400 мс (1.4.6, прочитано в ограничителе); берём 450 — запас на
+    /// то, что снимки и отправка идут не ровно.
+    /// </summary>
+    public static GameRate PetOrder { get; } = new("приказ пету", TimeSpan.FromMilliseconds(450));
+}
+
+/// <summary>
 /// Действие бота: как отправить (<see cref="Send"/>) и как по снимкам понять, что оно сработало (<see cref="Check"/>).
 /// Пока не подтверждено (или не вышел срок), такое же действие (<see cref="Key"/>) повторно не отправляется.
 /// Подтверждение — по условию над снимком; если проверять нечего (например, нажатие клавиши), <see cref="Check"/> сразу
@@ -140,6 +154,13 @@ public abstract class GameAction
 
     /// <summary>Пауза между повторами (<see cref="Presses"/>); на деле — до ближайшего снимка после неё.</summary>
     public virtual TimeSpan PressInterval => TimeSpan.FromMilliseconds(200);
+
+    /// <summary>
+    /// Ограничитель частоты игры (<see cref="GameRate"/>): у команды серверу свой наименьший промежуток, чаще клиент её молча
+    /// выбрасывает. null — не ограничено. Исполнитель не шлёт действие группы, пока с прошлого её нажатия (любого действия этой
+    /// группы) не прошло <see cref="GameRate.Gap"/>.
+    /// </summary>
+    public virtual GameRate? Rate => null;
 
     /// <summary>Сколько ждать подтверждения.</summary>
     public abstract TimeSpan Timeout { get; }
@@ -1303,6 +1324,7 @@ public sealed class PetSkillAction(int skillId, string title, uint targetWid, fl
     public override string Name => $"скилл пета {title} → 0x{TargetWid:X8}{(distance is { } d ? $" ({d:0} м от пета)" : "")}";
     public override ActionSlot Slot => ActionSlot.PetSkill;
     public override uint SlotId => (uint)SkillId;
+    public override GameRate? Rate => GameRate.PetOrder;
     // Что и почему нажато, пишет поведение (с условиями строки); подтверждение — в подробный лог
     public override bool Quiet => true;
 
@@ -1345,6 +1367,8 @@ public sealed class PetAttackAction(uint targetWid, float? distance = null, int?
     public override string Name => $"пет атакует 0x{TargetWid:X8}{(Distance is { } d ? $" ({d:0} м от пета)" : "")}, нажатий {Presses}";
     public override ActionSlot Slot => ActionSlot.PetOrder;
     public override int Presses { get; } = presses ?? NextPresses();
+    // Чаще 400 мс клиент приказ пету молча выбрасывает: повторы ждут ограничитель (см. Rate), а не 200 мс
+    public override GameRate? Rate => GameRate.PetOrder;
 
     private static int NextPresses()
     {

@@ -43,8 +43,11 @@ public class BrainScenarioTests
     private int PetPresses => _actions.Calls.Count(c => c.StartsWith("pet-attack"));
 
     /// <summary>Приказ пету жмётся 2–3 раза по снимкам: дожать до конца, вернуть, сколько нажатий ушло.</summary>
+    // Повторы приказа — не чаще ограничителя игры (450 мс): все нажатия укладываются в секунду
     private int FinishPetOrder()
     {
+        Tick();
+        Tick();
         Tick();
         Tick();
         Assert.InRange(PetPresses, 2, 3);
@@ -1061,8 +1064,8 @@ public class BrainScenarioTests
         Tick();
         Tick(1);
         var presses = FinishPetOrder();
+        // Последнее нажатие — через 1 с после первого (повторы не чаще 450 мс): срок 4 с вышел, и 5 с с прошлого приказа прошли
         Tick(4.25);
-        Tick(1);
 
         // Новый приказ — его первое нажатие
         Assert.Equal(presses + 1, PetPresses);
