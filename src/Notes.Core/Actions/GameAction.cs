@@ -1303,6 +1303,8 @@ public sealed class PetSkillAction(int skillId, string title, uint targetWid, fl
     public override string Name => $"скилл пета {title} → 0x{TargetWid:X8}{(distance is { } d ? $" ({d:0} м от пета)" : "")}";
     public override ActionSlot Slot => ActionSlot.PetSkill;
     public override uint SlotId => (uint)SkillId;
+    // Что и почему нажато, пишет поведение (с условиями строки); подтверждение — в подробный лог
+    public override bool Quiet => true;
 
     public override TimeSpan Timeout => distance is { } d
         ? TimeSpan.FromSeconds(Math.Max(MinTimeout.TotalSeconds, d / PetSpeed + Reserve.TotalSeconds))

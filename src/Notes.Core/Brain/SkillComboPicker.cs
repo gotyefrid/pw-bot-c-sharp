@@ -14,9 +14,32 @@ namespace Notes.Core.Brain;
 /// нажатой (с начала боя — верхняя); не выполнены её условия — следующая за ней. Она на перезарядке — поиск
 /// останавливается, ждём её. Так «ждать» на всех строках — строго 1 → 2 → 3 → 1. Строки без «ждать» — как обычно, по месту.
 /// Помнит, что жали, — для «раз за бой», «не чаще N с», «последним был» и очереди.
+/// <para>
+/// Тот же выбор — у скиллов пета (<see cref="ForPet"/>): скиллы строк и проверок «готов / на перезарядке» — призванного пета,
+/// ярость и ману не считаем. Моба может не быть (бафф, когда бьют пета): условия про моба тогда не выполнены.
+/// </para>
 /// </summary>
 public sealed class SkillComboPicker
 {
+    private readonly Func<WorldState, int, SkillInfo?> _skillOf;
+    private readonly bool _countCost;
+    private readonly string _missing;
+
+    /// <summary>Связка перса: его изученные скиллы, ярость и мана.</summary>
+    public SkillComboPicker() : this((w, id) => w.Skill(id), countCost: true, missing: "не изучен")
+    {
+    }
+
+    private SkillComboPicker(Func<WorldState, int, SkillInfo?> skillOf, bool countCost, string missing)
+    {
+        _skillOf = skillOf;
+        _countCost = countCost;
+        _missing = missing;
+    }
+
+    /// <summary>Скиллы пета: скиллы призванного пета; ярость и ману перса не считаем.</summary>
+    public static SkillComboPicker ForPet() => new((w, id) => w.Pet?.Summoned?.Skill(id), countCost: false, missing: "у пета нет");
+
     // Когда жали строку: ключ — номер строки и скилл, чтобы после перестановки строк не путать
     private readonly Dictionary<(int Row, int Skill), DateTime> _pressed = [];
     private readonly HashSet<(int Row, int Skill)> _thisFight = [];
@@ -35,7 +58,10 @@ public sealed class SkillComboPicker
         _queueFrom = 0;
     }
 
-    public ComboChoice Pick(IReadOnlyList<ComboRow> rows, WorldState world, NpcInfo mob, TimeSpan fightTime, DateTime now)
+    /// <param name="mob">С кем бой; null — моба нет (условия про моба не выполнены).</param>
+    /// <param name="unusable">Почему скилл сейчас не нажать (скилл пета на моба, а моба нет); null — можно.</param>
+    public ComboChoice Pick(IReadOnlyList<ComboRow> rows, WorldState world, NpcInfo? mob, TimeSpan fightTime, DateTime now,
+        Func<SkillInfo, string?>? unusable = null)
     {
         var skipped = new List<string>();
         var lacks = new List<int>();
@@ -61,10 +87,13 @@ public sealed class SkillComboPicker
                 continue;
             }
 
-            switch (world.Skill(row.SkillId))
+            switch (_skillOf(world, row.SkillId))
             {
                 case null:
-                    skipped.Add($"{row.Title} — не изучен");
+                    skipped.Add($"{row.Title} — {_missing}");
+                    continue;
+                case { } skill when unusable?.Invoke(skill) is { } cannot:
+                    skipped.Add($"{row.Title} — {cannot}");
                     continue;
                 case { IsReady: false } skill when row.WaitReady:
                     return new ComboChoice(null, $"жду {row.Title}: перезарядка {skill.CooldownLeftMs / 1000.0:0.0} с", skipped) { Lacking = lacks };
@@ -94,13 +123,13 @@ public sealed class SkillComboPicker
 
     // Чья очередь среди строк «ждать»: первая по кругу от _queueFrom, у которой выполнены условия и повтор, скилл изучен и на него
     // хватает ярости и маны. Перезарядка не в счёт — её как раз и ждём. -1 — никого
-    private int QueueRow(IReadOnlyList<ComboRow> rows, WorldState world, NpcInfo mob, TimeSpan fightTime, DateTime now)
+    private int QueueRow(IReadOnlyList<ComboRow> rows, WorldState world, NpcInfo? mob, TimeSpan fightTime, DateTime now)
     {
         for (var step = 0; step < rows.Count; step++)
         {
             var i = (_queueFrom + step) % rows.Count;
             var row = rows[i];
-            if (row.Enabled && row.WaitReady && world.Skill(row.SkillId) is { } skill && world.SkillShortage(skill) is null
+            if (row.Enabled && row.WaitReady && _skillOf(world, row.SkillId) is { } skill && (!_countCost || world.SkillShortage(skill) is null)
                 && WhyNotNow(row, i, world, mob, fightTime, now) is null)
                 return i;
         }
@@ -108,16 +137,16 @@ public sealed class SkillComboPicker
     }
 
     // Не хватает ярости или маны — почему (и скилл в список для лога); null — хватает или не знаем
-    private static string? Lack(ComboRow row, WorldState world, List<int> lacks)
+    private string? Lack(ComboRow row, WorldState world, List<int> lacks)
     {
-        if (world.SkillShortage(row.SkillId) is not { } lack)
+        if (!_countCost || world.SkillShortage(row.SkillId) is not { } lack)
             return null;
         lacks.Add(row.SkillId);
         return lack;
     }
 
     // Правило повтора и условия; null — можно жать
-    private string? WhyNotNow(ComboRow row, int index, WorldState world, NpcInfo mob, TimeSpan fightTime, DateTime now)
+    private string? WhyNotNow(ComboRow row, int index, WorldState world, NpcInfo? mob, TimeSpan fightTime, DateTime now)
     {
         var key = (index, row.SkillId);
         switch (row.Repeat)
@@ -147,35 +176,42 @@ public sealed class SkillComboPicker
             ? world.Mobs.Count(m => !m.IsDead && !m.Returning && m.TargetWid == pet.ActiveWid)
             : null;
 
+    // HP призванного пета, %; пета нет — null
+    private static float? PetHp(WorldState world) => world.Pet?.Summoned is { } pet ? pet.HpRatio * 100f : null;
+
     // Почему условие не выполнено; null — выполнено. Значение неизвестно (поле не найдено для сервера) — не выполнено
-    private string? Fails(ComboCondition condition, WorldState world, NpcInfo mob, TimeSpan fightTime)
+    private string? Fails(ComboCondition condition, WorldState world, NpcInfo? mob, TimeSpan fightTime)
     {
+        if (mob is null && condition.AboutMob)
+            return $"не выполнено «{condition.Text}» (моба нет)";
+
         var host = world.Host;
         float? value = condition.Check switch
         {
-            ComboCheck.MobHp => mob.MaxHp > 0 ? mob.Hp * 100f / mob.MaxHp : null,
+            ComboCheck.MobHp => mob!.MaxHp > 0 ? mob.Hp * 100f / mob.MaxHp : null,
             ComboCheck.MyHp => host.MaxHp > 0 ? host.Hp * 100f / host.MaxHp : null,
             ComboCheck.MyMp => host.MaxMp > 0 ? host.Mp * 100f / host.MaxMp.Value : null,
-            ComboCheck.Distance => mob.Offset.Direct,
+            ComboCheck.Distance => mob!.Offset.Direct,
             ComboCheck.FightSeconds => (float)fightTime.TotalSeconds,
-            ComboCheck.PetDistance => PetToMob(world, mob),
+            ComboCheck.PetDistance => PetToMob(world, mob!),
             ComboCheck.PetAttackers => PetAttackers(world),
+            ComboCheck.PetHp => PetHp(world),
             _ => null,
         };
 
         var met = condition.Check switch
         {
-            ComboCheck.SkillReady => world.Skill(condition.SkillId) is { IsReady: true },
-            ComboCheck.SkillCooling => world.Skill(condition.SkillId) is { IsReady: false },
+            ComboCheck.SkillReady => _skillOf(world, condition.SkillId) is { IsReady: true },
+            ComboCheck.SkillCooling => _skillOf(world, condition.SkillId) is { IsReady: false },
             ComboCheck.LastSkill => LastSkill == condition.SkillId,
-            ComboCheck.MobEffect => (condition.Value == 0 ? mob.Effect != 0 : mob.Effect == condition.Value) != condition.Below,
+            ComboCheck.MobEffect => (condition.Value == 0 ? mob!.Effect != 0 : mob!.Effect == condition.Value) != condition.Below,
             _ => value is { } v && condition.Fits(v),
         };
         if (met)
             return null;
         if (condition.AboutSkill || condition.AboutEffect)
             return $"не выполнено «{condition.Text}»";
-        if (condition.Check is ComboCheck.PetDistance or ComboCheck.PetAttackers && value is null)
+        if (condition.Check is ComboCheck.PetDistance or ComboCheck.PetAttackers or ComboCheck.PetHp && value is null)
             return $"не выполнено «{condition.Text}» (пета нет)";
         // Для «=» — целую часть, как сравнивали: 30,7 при «= 31» — «сейчас 30», а не округлённое «31»
         return value is { } now

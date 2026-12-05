@@ -94,7 +94,7 @@ public sealed class ComboCondition
         }
     }
 
-    /// <summary>Проценты (HP, MP), метры (дистанция), секунды (время боя) или число мобов.</summary>
+    /// <summary>Проценты (HP, MP, HP пета), метры (дистанция), секунды (время боя) или число мобов.</summary>
     public int Value { get; set; }
 
     /// <summary>Для проверок про скилл (<see cref="ComboCheck.SkillReady"/> и др.): какой скилл.</summary>
@@ -106,6 +106,11 @@ public sealed class ComboCondition
     /// <summary>Проверка про скилл, а не число.</summary>
     [JsonIgnore]
     public bool AboutSkill => Check is ComboCheck.SkillReady or ComboCheck.SkillCooling or ComboCheck.LastSkill;
+
+    /// <summary>Проверка про моба или бой с ним: без моба (скилл пета, когда бьют пета) не выполнена.</summary>
+    [JsonIgnore]
+    public bool AboutMob => Check is ComboCheck.MobHp or ComboCheck.Distance or ComboCheck.FightSeconds or ComboCheck.PetDistance
+        or ComboCheck.MobEffect;
 
     /// <summary>Проверка про эффект моба: «есть / нет» и какой эффект.</summary>
     [JsonIgnore]
@@ -137,6 +142,7 @@ public sealed class ComboCondition
                 ComboCheck.FightSeconds => $"бой идёт {op} {Value} с",
                 ComboCheck.PetDistance => $"пет до моба {op} {Value} м",
                 ComboCheck.PetAttackers => $"бьют пета {op} {Value}",
+                ComboCheck.PetHp => $"HP пета {op} {Value}%",
                 ComboCheck.SkillReady => $"готов {skill}",
                 ComboCheck.SkillCooling => $"на перезарядке {skill}",
                 ComboCheck.LastSkill => $"последним был {skill}",
@@ -210,4 +216,7 @@ public enum ComboCheck
     /// Сколько мобов вокруг бьют призванного пета (живые, не убегают домой, цель — пет), не только цель. Пета нет — не выполнено.
     /// </summary>
     PetAttackers,
+
+    /// <summary>HP призванного пета, %. Пета нет — не выполнено.</summary>
+    PetHp,
 }

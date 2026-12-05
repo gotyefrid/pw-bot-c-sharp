@@ -193,6 +193,7 @@ public sealed class BotSettings
         Combat.ComeCloserDistance = Clamp(Combat.ComeCloserDistance, 1, 30);
         Combat.ComboId = Combat.ComboId?.Trim() ?? "";
         Combat.Combo = ComboRow.Clean(Combat.Combo);
+        Pet.Skills = ComboRow.Clean(Pet.Skills);
         Loot.ItemNames = MobNameFilter.Clean(Loot.ItemNames);
         Loot.ResourceNames = MobNameFilter.Clean(Loot.ResourceNames);
         Loot.StashNames = MobNameFilter.Clean(Loot.StashNames);
@@ -927,6 +928,17 @@ public sealed class PetSettings : SettingsPart
     /// простым (меньше верности).
     /// </summary>
     public string Food { get => _food; set => Set(ref _food, value); }
+
+    private bool _useSkills;
+    /// <summary>Жать скиллы пета по строкам <see cref="Skills"/> (<see cref="Brain.PetSkillBehavior"/>).</summary>
+    public bool UseSkills { get => _useSkills; set => Set(ref _useSkills, value); }
+
+    private List<ComboRow> _skills = [];
+    /// <summary>
+    /// Скиллы пета: строки как у связки — скилл пета, условия, как часто; жмётся первая подходящая. Скилла нет у призванного
+    /// пета — строка пропускается: так одни строки годятся для разных петов.
+    /// </summary>
+    public List<ComboRow> Skills { get => _skills; set => Set(ref _skills, value); }
 }
 
 /// <summary>

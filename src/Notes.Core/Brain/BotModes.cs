@@ -115,7 +115,7 @@ public static class BotModes
     {
         var quests = new QuestBehavior(guide);
         return new BotBrain(context,
-            [new SurvivalBehavior(), new UselessCastBehavior(), new PetBehavior(FarmCenter), new MeditationBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true, area: InFarmArea), new LootBehavior(),
+            [new SurvivalBehavior(), new UselessCastBehavior(), new PetSkillBehavior(), new PetBehavior(FarmCenter), new MeditationBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true, area: InFarmArea), new LootBehavior(),
              quests],
             main: quests);
     }
@@ -129,7 +129,7 @@ public static class BotModes
     {
         var follow = new FollowBehavior(leaders);
         return new BotBrain(context,
-            [new FollowJumpBehavior(leaders), new SurvivalBehavior(), new FollowPortalBehavior(leaders), new UselessCastBehavior(), new PetBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true),
+            [new FollowJumpBehavior(leaders), new SurvivalBehavior(), new FollowPortalBehavior(leaders), new UselessCastBehavior(), new PetSkillBehavior(), new PetBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true),
              new LootBehavior(), new FollowTeleportBehavior(leaders), new AssistBehavior(leaders), new FollowQuestBehavior(leaders), new FollowSkillsBehavior(leaders), follow],
             main: follow);
     }
@@ -146,7 +146,7 @@ public static class BotModes
         var combat = new CombatBehavior(area: InFarmArea);
         var afterDeath = new DeathReturnBehavior(c => c.FarmSpot);
         return new BotBrain(context,
-            [new FarmCenterLog(), afterDeath, new RepairBehavior(c => c.FarmSpot), new StartTripBehavior(), new ExpDrainBehavior(new DeathDrain(afterDeath), c => c.FarmSpot), new SurvivalBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(), new PetBehavior(FarmCenter), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new GatherBehavior(tools),
+            [new FarmCenterLog(), afterDeath, new RepairBehavior(c => c.FarmSpot), new StartTripBehavior(), new ExpDrainBehavior(new DeathDrain(afterDeath), c => c.FarmSpot), new SurvivalBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(), new PetSkillBehavior(), new PetBehavior(FarmCenter), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new GatherBehavior(tools),
              combat, new LootBehavior(), new ReturnBehavior()],
             main: combat);
     }
@@ -163,7 +163,7 @@ public static class BotModes
         var combat = new CombatBehavior(defendOnly: true, leaveDangerous: true, area: InFarmArea);
         var route = new RouteBehavior(tools, routeStart);
         return new BotBrain(context,
-            [new DeathReturnBehavior(route.AfterDeath), new RepairBehavior(_ => null), new SurvivalBehavior(), new UselessCastBehavior(), new EscapeBehavior(route), new FightStanceBehavior(), new PetBehavior(stepAside: true),
+            [new DeathReturnBehavior(route.AfterDeath), new RepairBehavior(_ => null), new SurvivalBehavior(), new UselessCastBehavior(), new EscapeBehavior(route), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(stepAside: true),
              new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new GatherBehavior(tools, route, petAhead: true), combat, new LootBehavior(), route],
             main: combat);
     }
