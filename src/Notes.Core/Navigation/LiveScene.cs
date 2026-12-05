@@ -46,6 +46,11 @@ public sealed class LiveScene : IDisposable
     private DateTime _plannedAt;
     private PlannedPath? _path;
     private string? _pathInfo;
+    // Куда вёл показанный путь: цель сменилась — старый путь не показываем, пока не будет нового
+    private Position? _pathGoal;
+
+    // Цель ближе этого к цели показанного пути — та же (цель-моб ходит, место у него пересчитывается)
+    private const float SameGoal = 3f;
     private bool _disposed;
 
     public LiveScene(AirMap map, Func<Now> now)
@@ -142,17 +147,19 @@ public sealed class LiveScene : IDisposable
             state.Goal = AirScene.Point(goal);
             state.GoalName = now.GoalName;
             if (now.Path is { } walking)
-                Set(walking, $"иду: {walking}");
+                Set(walking, $"иду: {walking}", goal);
             else
                 PlanInBackground(w, goal, now.Walking && w.Host.Flying != true ? PathMode.Ground : PathMode.Air, now.AggroMargin);
             lock (_lock)
             {
-                if (_path is { Found: true } path)
+                // Путь к прошлой цели (выкопали, новая цель, а нового пути ещё нет) — не показываем: мелькал старый путь
+                var current = _pathGoal is { } was && was.DistanceTo(goal) <= SameGoal;
+                if (current && _path is { Found: true } path)
                 {
                     state.Path = AirScene.Line(path, _planner.SpaceAround(path.Points[0], path.Points[path.Points.Count - 1])).Select(AirScene.Point).ToList();
                     state.Turns = path.Mode == PathMode.Ground ? path.Points.Skip(1).Take(path.Points.Count - 2).Select(AirScene.Point).ToList() : null;
                 }
-                state.Info = _pathInfo;
+                state.Info = current ? _pathInfo : "считаю путь…";
             }
         }
         return state;
@@ -177,7 +184,7 @@ public sealed class LiveScene : IDisposable
         _planner.UseSpeeds(w.Host.RunSpeed, w.Host.FlySpeed);
         if (from.HorizontalDistanceTo(goal) > MaxPath)
         {
-            Set(null, $"цель в {from.HorizontalDistanceTo(goal):0} м — дальше {MaxPath:0} м путь не считаю");
+            Set(null, $"цель в {from.HorizontalDistanceTo(goal):0} м — дальше {MaxPath:0} м путь не считаю", goal);
             return;
         }
 
@@ -187,20 +194,21 @@ public sealed class LiveScene : IDisposable
             var speed = mode == PathMode.Air ? _planner.Fly : _planner.Run;
             var path = _planner.Plan(from, goal, mode, AirDanger.FromMobs(w.Npcs, margin, _motion, from, speed));
             var ms = (DateTime.UtcNow - started).TotalMilliseconds;
-            Set(path, $"умный путь {path}, {ms:0} мс");
+            Set(path, $"умный путь {path}, {ms:0} мс", goal);
         }
         catch (Exception e)
         {
-            Set(null, "путь не посчитался: " + e.Message);
+            Set(null, "путь не посчитался: " + e.Message, goal);
         }
     }
 
-    private void Set(PlannedPath? path, string info)
+    private void Set(PlannedPath? path, string info, Position goal)
     {
         lock (_lock)
         {
             _path = path;
             _pathInfo = info;
+            _pathGoal = goal;
         }
     }
 
