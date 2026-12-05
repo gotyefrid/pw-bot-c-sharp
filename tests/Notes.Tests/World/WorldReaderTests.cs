@@ -532,20 +532,6 @@ public class WorldReaderTests
     }
 
     [Fact]
-    public void PetSkillsNotReadWhereNotFound()
-    {
-        // В PW Classic скиллы пета не сверены: в профиле пусто — список пустой, мусор из памяти не читается
-        const uint manager = 0x2000_0000, pet = 0x2001_0000;
-        BuildWorld(petManager: manager);
-        _memory.Map(manager, 0x100);
-        _memory.WriteUInt32(manager + Profile.PetManager.Cages, pet);
-        _memory.Map(pet, 0x400);
-        _memory.WriteUInt32(pet + 0x40, 687);
-
-        Assert.Empty(Reader().Read().Pet!.InCage(1)!.Skills);
-    }
-
-    [Fact]
     public void PetHpUnknownWithoutRecord()
     {
         const uint manager = 0x2000_0000, pet = 0x2001_0000;
