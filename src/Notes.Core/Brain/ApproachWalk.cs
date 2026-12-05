@@ -39,8 +39,12 @@ public sealed class ApproachWalk
     // Цель сдвинулась дальше — место встать считаем заново, м
     private const float StandMoved = 3f;
 
+    // Ход занимали другие дольше этого (бой, пет, банки) — ожидание первого шага считаем заново
+    private static readonly System.TimeSpan Paused = System.TimeSpan.FromSeconds(1);
+
     private readonly SmartWalk _walk = new();
     private System.DateTime _started;
+    private System.DateTime _lastStep;
     private Position _stand;
     private Position _standFor;
 
@@ -76,10 +80,12 @@ public sealed class ApproachWalk
             return Stop(c);
 
         if (!Active)
-        {
-            _started = c.Now;
             c.Log.Info($"Подход к {what} на {reach:0.0} м: иду нашим путём, {me.DistanceTo(target):0.0} м");
-        }
+        // Ждём первый шаг только своими ходами: пока ход был у боя или пета, путь не мог дать шаг (05.12: после боя на 17 с
+        // «путь не считается» сразу — и перс бежал к руде напрямик, игрой, в агр следующего моба)
+        if (!Active || c.Now - _lastStep > Paused)
+            _started = c.Now;
+        _lastStep = c.Now;
         // Путь так и не дал ни шага — не стоим на месте: подходит само действие
         if (!_walk.Moving && c.Now - _started > NoPathLimit)
         {

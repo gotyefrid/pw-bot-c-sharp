@@ -2550,6 +2550,46 @@ public class BrainScenarioTests
         Assert.Equal("gather C0000001", LastCall);
     }
 
+    // Ровно; первое чтение земли не в потоке проверки (путь в фоне) — 3 с: ходы проверки за это время пути не дождутся
+    private sealed class SlowSpace(int main) : IAirSpace
+    {
+        private int _slept;
+
+        public float? Ground(float x, float y)
+        {
+            if (System.Environment.CurrentManagedThreadId != main && System.Threading.Interlocked.Exchange(ref _slept, 1) == 0)
+                System.Threading.Thread.Sleep(3000);
+            return 0;
+        }
+
+        public bool Blocked(float x, float h, float y, float radius) => false;
+    }
+
+    [Fact]
+    public void ApproachWaitsForPathOnlyOnItsOwnTurns()
+    {
+        // 05.12: подход начался, ход забрал бой на 17 с — после боя «путь не считается» сразу, и перс бежал к руде игрой, напрямик
+        // Поток проверки — тот, что ходит мозгом; место может читаться и в фоне (Ready)
+        var main = System.Environment.CurrentManagedThreadId;
+        _planner = new PathPlanner((_, _, _, _) => new SlowSpace(main)) { Background = true };
+        _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0));
+        GatherWithPickaxe();
+        AddOre(0xC0000001, 20);
+
+        Tick();
+        Tick();
+        Tick(10); // ход был у других
+        Tick();
+
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather"));
+        Assert.DoesNotContain(_log, e => e.Message.Contains("путь не считается"));
+
+        Tick(1);
+        Tick(1);
+        Tick(1); // своими ходами — больше 2 с без шага
+        Assert.Contains(_log, e => e.Message.Contains("путь не считается"));
+    }
+
     [Fact]
     public void SwordRunsTo3mThenAttacks()
     {
