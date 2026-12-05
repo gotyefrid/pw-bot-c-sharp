@@ -32,7 +32,8 @@ namespace Notes.Core.Brain;
 /// встаём и зовём пета (<see cref="BrainContext.PetAheadUntil"/>: пет зовётся и без боя и не отзывается до конца ресурса): в полёте —
 /// летающего прямо в воздухе; есть только наземный — садимся, если под нами не достанут и не вода, иначе — сначала летим к ближайшему
 /// месту вне зон агра и не над водой (не дальше <see cref="LandSearch"/> м, в любую сторону), и идём к ресурсу уже с петом. Уже в зоне,
-/// сесть негде или пет не появился за <see cref="PetWait"/> — к ресурсу без пета, как раньше.
+/// сесть негде или пет не появился за <see cref="PetWait"/> (считаем только время, пока ждём его сами) — к ресурсу без пета, как раньше.
+/// Пет уже призван (остался после боя), а у ресурса такие мобы — он нужен так же: не отзываем до конца ресурса.
 /// </para>
 /// <para>
 /// Обход (<paramref name="petAhead"/>): у ресурса (ближе <see cref="CrowdRadius"/> м) больше <see cref="MaxCrowd"/> агрессивных
@@ -68,6 +69,9 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     // Ради какого ресурса зовём пета, с каких пор, и что уже сказали в лог
     private uint? _petFor;
     private DateTime? _petSince;
+    // Когда последний раз ждали пета сами; ход был у других дольше PetPaused (бой, банки, пет отходил от воды) — это время не считаем
+    private DateTime _petLast;
+    private static readonly TimeSpan PetPaused = TimeSpan.FromSeconds(1);
     // Зовём пета, когда до края зоны агра осталось столько, м
     private const float SummonNear = 8f;
     private bool _petAsked;
@@ -377,13 +381,26 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         // Уже звали ради этого ресурса — пет нужен до конца (пришёл — не отзываем, даже если мобы ушли)
         if (_petAsked)
             c.PetAheadUntil = c.Now + PetHold;
-        if (pet.IsSummoned || _petGaveUp)
+        var margin = c.Settings.Walk.AggroMargin;
+        if (pet.IsSummoned)
+        {
+            (_landAt, _petSince) = (null, null);
+            // Пет уже здесь (остался после боя), а у ресурса агрессивные мобы — он нужен: не отзываем до конца ресурса (05.12: отозвали
+            // за 3 с без боя, тут же захотели снова — и к волку пошли без пета)
+            if (!_petAsked && Guards(c, resource, margin) is { Count: > 0 } held)
+            {
+                _petAsked = true;
+                c.PetAheadUntil = c.Now + PetHold;
+                c.Log.Info($"{resource.Name}: {string.Join("; ", held.Select(g => g.Why))} — пет уже призван, не отзываю");
+            }
+            return false;
+        }
+        if (_petGaveUp)
         {
             _landAt = null;
             return false;
         }
 
-        var margin = c.Settings.Walk.AggroMargin;
         var guards = Guards(c, resource, margin);
         // Звали, а пет ещё не пришёл (здесь не призвать — в мелкой воде), и наш путь к ресурсу теперь целиком вне агра — пет не
         // нужен: не ждём его, просто идём
@@ -416,7 +433,13 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             return GiveUpPet(c, resource, "под ногами вода — пета здесь не призвать");
 
         c.PetAheadUntil = c.Now + PetHold;
-        _petSince ??= c.Now;
+        // Ждём пета только своими ходами: пока ход был у других, время не идёт (05.12: таймер шёл с ожидания до боя с големом — после
+        // боя через секунду «пет не появился за 20 с», и к волку пошли без пета)
+        if (_petSince is null)
+            _petSince = c.Now;
+        else if (c.Now - _petLast > PetPaused)
+            _petSince += c.Now - _petLast;
+        _petLast = c.Now;
         if (c.Now - _petSince > PetWait)
             return GiveUpPet(c, resource, $"пет не появился за {PetWait.TotalSeconds:0} с");
 
@@ -501,6 +524,8 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             Status = $"взлетаю — к {resource.Name} лётом быстрее";
             return true;
         }
+        if (_flyTo == resource.Id)
+            return Up(c, resource);
         if (_takeOffFor == resource.Id)
             return false;
 
@@ -517,12 +542,9 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             _takeOffFor = resource.Id;
             if (host.HorizontalDistanceTo(resource.Position) <= ApproachWalk.PickupReach + 1)
                 return false;
-            _walk.Stop(c);
-            var up = c.Send(new FlyAction(up: true) { Priority = ActionPriority.Normal });
-            if (up == SubmitStatus.Sent)
-                c.Log.Info($"К {resource.Name} — лётом (всё лётом)");
-            Status = $"взлетаю — к {resource.Name}";
-            return up is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
+            c.Log.Info($"К {resource.Name} — лётом (всё лётом)");
+            _flyTo = resource.Id;
+            return Up(c, resource);
         }
 
         // Без нашего пути сравнить не с чем — пешком; место ещё не прочитано — пока идём пешком, решим, когда прочитается
@@ -543,12 +565,30 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             return false;
         }
 
+        c.Log.Info($"К {resource.Name}: {walkText}, лётом {flying:0} с — взлетаю");
+        _flyTo = resource.Id;
+        return Up(c, resource);
+    }
+
+    // К какому ресурсу решили лететь: взлёт может подождать отзыва пета
+    private uint? _flyTo;
+
+    // Взлёт решён. Пет «на время боя» призван, а боя нет — сначала отозвать: отзыв через 3 с после взлёта отменил бы полёт
+    // (05.12: перс висел 1,5–2 с). «Полёт» не ушёл — пешком
+    private bool Up(BrainContext c, GroundItem resource)
+    {
         _walk.Stop(c);
+        if (PetBehavior.RecallBeforeTakeOff(c))
+        {
+            Status = $"отзываю пета, потом взлетаю к {resource.Name}";
+            return true;
+        }
+        Status = $"взлетаю — к {resource.Name}";
         var sent = c.Send(new FlyAction(up: true) { Priority = ActionPriority.Normal });
-        if (sent == SubmitStatus.Sent)
-            c.Log.Info($"К {resource.Name}: {walkText}, лётом {flying:0} с — взлетаю");
-        Status = $"взлетаю — к {resource.Name} лётом быстрее";
-        return sent is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
+        if (sent is SubmitStatus.Sent or SubmitStatus.AlreadyPending)
+            return true;
+        _flyTo = null;
+        return false;
     }
 
     // Взлёт — около секунды; лётом должно выйти быстрее хотя бы на столько, иначе пешком (не взлетать ради мелочи)
@@ -832,7 +872,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         _petFor = null;
         _petGaveUp = false;
         _landAt = null;
-        _takeOffFor = null;
+        (_takeOffFor, _flyTo) = (null, null);
         (_progressFor, _unsticking) = (null, false);
         _water.Reset();
         Status = null;

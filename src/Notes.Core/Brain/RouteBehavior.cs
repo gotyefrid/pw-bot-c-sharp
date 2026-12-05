@@ -377,6 +377,12 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
             Status = "взлетаю";
             if (c.Now < _flyAt)
                 return true;
+            // Пет «на время боя» призван, а боя нет — сначала отозвать: отзыв после взлёта отменил бы полёт
+            if (PetBehavior.RecallBeforeTakeOff(c))
+            {
+                Status = "отзываю пета, потом взлетаю";
+                return true;
+            }
             var sent = c.Send(new FlyAction(up: true) { Priority = ActionPriority.Normal });
             if (sent == SubmitStatus.Failed)
                 _flyAt = c.Now + FlyRetry;

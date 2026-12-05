@@ -689,6 +689,32 @@ public class RouteScenarioTests
     }
 
     [Fact]
+    public void TakeOffToResourceRecallsPetFirst()
+    {
+        // Сели (бой), пет «на время боя» остался: к руде лётом — сначала отозвать пета, потом взлёт (отзыв после взлёта отменил бы полёт)
+        OurPath();
+        AirRoute(0);
+        _settings.Route.ChooseTravel = false;
+        _settings.Pet.Enabled = true;
+        _settings.Pet.OnlyForFight = true;
+        _world.Flying = true;
+        AddResource(0xC0000001, 20, "Железная руда");
+        Tick();
+        Tick();
+
+        _world.Flying = false;
+        _world.SetPets(2, Bee());
+        _actions.Calls.Clear();
+        Tick();
+        Assert.Equal(["recall"], _actions.Calls);
+
+        _world.SetPets(null, Bee());
+        Tick();
+        Tick();
+        Assert.Equal(["recall", "fly-toggle"], _actions.Calls);
+    }
+
+    [Fact]
     public void AlwaysFlyFliesToGroundPointsToo()
     {
         Route(50);
@@ -1956,7 +1982,7 @@ public class RouteScenarioTests
     }
 
     [Fact]
-    public void AttackedSummonsPetThenRecallsItWhenCalmEvenInFlight()
+    public void AttackedSummonsPetThenRecallsItWhenCalmAndStanding()
     {
         PetOnlyForFight();
         _world.SetPets(null, Bee());
@@ -1965,14 +1991,83 @@ public class RouteScenarioTests
         Tick();
         Assert.Equal(["summon 2"], _actions.Calls);
 
-        // Пет пришёл, кабан убит и исчез; обход полетел дальше — через 3 с без боя пет уходит (перелёт не помеха)
+        // Пет пришёл, кабан убит и исчез; обход пошёл дальше. Отзыв — каст, перс на нём встаёт: пока идём — не отзываем
+        // (05.12: отзыв отменял бег и полёт, перс стоял 1,5–2 с), встали — через 3 с без боя пет уходит
         _world.SetPets(2, Bee());
         _world.Npcs.Remove(boar);
+        for (var i = 0; i < 30; i++)
+        {
+            Tick();
+            _world.Position = new Position(_world.Position.X + 1, 0, 0);
+        }
+        Assert.DoesNotContain("recall", _actions.Calls);
+
         for (var i = 0; i < 80 && !_actions.Calls.Contains("recall"); i++)
             Tick();
-
         Assert.Contains("recall", _actions.Calls);
         Assert.Contains(_log, e => e.Message == "Боя нет 3 с — отзываю пета");
+    }
+
+    [Fact]
+    public void PetIsRecalledBeforeTakeOffNotAfter()
+    {
+        // 05.12: после копки взлетели к следующей точке, а через 3 с отзыв пета отменил полёт — перс висел 1,5–2 с. Сначала отзыв,
+        // потом взлёт
+        _settings.Pet.Enabled = true;
+        _settings.Pet.OnlyForFight = true;
+        AirRoute(0, 300);
+        _world.Flying = false;
+        _world.SetPets(2, Bee());
+
+        Tick();
+        Assert.Equal(["recall"], _actions.Calls);
+        Assert.Contains(_log, e => e.Message == "Боя нет — перед взлётом отзываю пета");
+
+        _world.SetPets(null, Bee());
+        Tick();
+        Tick();
+        Assert.Equal(["recall", "fly-toggle"], _actions.Calls);
+    }
+
+    [Fact]
+    public void SummonedPetIsKeptForGuardedResource()
+    {
+        // 05.12: пет остался после боя, а у следующего ресурса волк-сторож — через 3 с без боя пета отозвали, тут же захотели снова
+        // и к волку пошли без пета. Пет уже здесь — он нужен: не отзываем до конца ресурса
+        OurPath();
+        _settings.Pet.Enabled = true;
+        _settings.Pet.OnlyForFight = true;
+        Route(0);
+        _world.SetPets(1, new PetInCage(1, 1, 0) { Habitat = Habitat.Ground });
+        AddResource(0xC0000001, 40, "Железная руда");
+        AddAggressive(0x80000001, "Волк", 44, level: 10);
+
+        for (var i = 0; i < 40; i++)
+            Tick();
+
+        Assert.DoesNotContain("recall", _actions.Calls);
+        Assert.Contains(_log, e => e.Message == "Железная руда: Волк в 4 м от ресурса (агр 8 м) — пет уже призван, не отзываю");
+    }
+
+    [Fact]
+    public void PetWaitCountsOnlyOwnWaiting()
+    {
+        // 05.12: ждать пета (20 с) начали ещё до боя с големом — после боя через секунду «пет не появился за 20 с», и к волку пошли
+        // без пета. Время, пока ход был у боя, не считаем
+        ResourceWithAggressiveWolf(Habitat.Air);
+        _world.Position = new Position(10, 30, 0);
+        for (var i = 0; i < 4; i++)
+            Tick();
+        Assert.Contains("summon 1", _actions.Calls);
+
+        var boar = _world.AddMob(0x80000002, "Кабан", 12, targetWid: FakeWorld.HostWid);
+        for (var i = 0; i < 25; i++)
+            Tick(1); // бой 25 с
+        _world.Npcs.Remove(boar);
+        Tick();
+        Tick();
+
+        Assert.DoesNotContain(_log, e => e.Message.StartsWith("Пета заранее не зову (пет не появился"));
     }
 
     [Fact]

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Logging;
@@ -92,6 +92,12 @@ public sealed class ReturnBehavior : IBehavior
         // Под центром в воздухе на земле — сначала взлететь
         if (below && w.Host.Flying != true)
         {
+            // Пет «на время боя» призван — сначала отозвать: отзыв после взлёта отменил бы полёт
+            if (PetBehavior.RecallBeforeTakeOff(c))
+            {
+                Status = "отзываю пета, потом взлетаю к центру фарма";
+                return true;
+            }
             var takeoff = c.Send(new FlyAction(up: true) { Priority = ActionPriority.Background });
             if (takeoff == SubmitStatus.Sent)
                 c.Log.Info($"{NoTargets()}, центр фарма в воздухе — взлетаю к нему");
