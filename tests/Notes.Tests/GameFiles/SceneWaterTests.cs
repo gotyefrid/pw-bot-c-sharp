@@ -32,6 +32,42 @@ public class SceneWaterTests
         Assert.Equal(0, OneCell.Depth(5, 5, 50));
     }
 
+    [Theory]
+    [InlineData(0x10002000u, false)]
+    [InlineData(0x10003000u, true)]
+    public void CellsStartAfterExtraByteSinceVersion3000(uint version, bool extraByte)
+    {
+        // Запись: 2×1 клетки по 10 м с центром (10; 5), поверхность 100; вода — только в восточной клетке
+        var record = new System.Collections.Generic.List<byte>();
+        foreach (var v in new[] { (int)version, 7, 0, 0, 0, 2, 1 })
+            record.AddRange(BitConverter.GetBytes(v));
+        foreach (var f in new[] { 10f, 10f, 100f, 5f })
+            record.AddRange(BitConverter.GetBytes(f));
+        if (extraByte)
+            record.Add(1);
+        record.AddRange([0, 1]);
+        record.AddRange(BitConverter.GetBytes(0));
+
+        var area = SceneWater.ReadArea(record.ToArray(), 0, 7)!;
+
+        Assert.Equal(0, area.MinX);
+        Assert.False(area.Covers(5, 5));
+        Assert.True(area.Covers(15, 5));
+    }
+
+    [Fact]
+    public void RiverBankWhereCharacterFarmedIsWater()
+    {
+        // 05.12 у реки (≈1660; −450) низина у берега на картинке бота была сушей: клетки воды читались со сдвигом на 32 м
+        Assert.SkipUnless(Directory.Exists(ComebackDirectory), $"Не задана {ComebackVariable} — папка element клиента Comeback 1.4.6");
+        var water = SceneWater.Load(ComebackDirectory, "world", out _);
+        var terrain = TerrainHeights.Load(ComebackDirectory, "world", out _)!;
+
+        var ground = terrain.GroundAt(1658, -450)!.Value;
+        Assert.True(ground < 215, $"земля {ground}");
+        Assert.Equal(216, water.SurfaceAt(1658, -450));
+    }
+
     [Fact]
     public void ShallowWaterWhereCharacterGotStuckIsFoundInWorldMap()
     {
@@ -74,6 +110,6 @@ public class SceneWaterTests
         }
 
         Assert.True(low > 100);
-        Assert.True(wet > low * 0.9, $"низких клеток {low}, в воде {wet}");
+        Assert.True(wet > low * 0.97, $"низких клеток {low}, в воде {wet}");
     }
 }

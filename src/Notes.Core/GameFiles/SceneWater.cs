@@ -22,8 +22,9 @@ namespace Notes.Core.GameFiles;
 /// </para>
 /// <para>
 /// Запись — A3DWaterArea::Load (0x9F9220): int версия (0x1000xxxx), int номер, int цвет, float, float, int ширина и int высота
-/// в клетках, float сторона клетки, float x, высота поверхности, y центра; дальше байт на клетку (не 0 — вода), строками с севера
-/// (сверено по рельефу 1.4.6: низкие места — в помеченных клетках так, а не с юга).
+/// в клетках, float сторона клетки, float x, высота поверхности, y центра; с версии 0x10003000 — ещё байт (A3DWaterArea +0x18,
+/// в A3DWaterArea::Load читается перед клетками); дальше байт на клетку (не 0 — вода), строками с севера (сверено по рельефу 1.4.6:
+/// низкие места — в помеченных клетках так, а не с юга). Пропустить байт — вся вода съезжает на клетку (32 м) на восток.
 /// </para>
 /// </summary>
 public sealed class SceneWater
@@ -202,19 +203,21 @@ public sealed class SceneWater
 
     internal static Area? ReadArea(byte[] data, int at, int id)
     {
-        const int Fixed = 4 * 5 + 4 * 3 + 4 * 3;
-        if (at < 0 || at + Fixed > data.Length || (BitConverter.ToUInt32(data, at) >> 24) != 0x10)
+        const int Header = 4 * 5 + 4 * 3 + 4 * 3;
+        if (at < 0 || at + Header + 1 > data.Length || (BitConverter.ToUInt32(data, at) >> 24) != 0x10)
             return null;
+        // С версии 0x10003000 перед клетками — байт A3DWaterArea +0x18 (что это, не важно: клетки — после него)
+        var cellsAt = Header + (BitConverter.ToUInt32(data, at) >= 0x10003000 ? 1 : 0);
         var columns = BitConverter.ToInt32(data, at + 20);
         var rows = BitConverter.ToInt32(data, at + 24);
         var cell = BitConverter.ToSingle(data, at + 28);
         var x = BitConverter.ToSingle(data, at + 32);
         var surface = BitConverter.ToSingle(data, at + 36);
         var y = BitConverter.ToSingle(data, at + 40);
-        if (columns is <= 0 or > 4096 || rows is <= 0 or > 4096 || cell <= 0 || at + Fixed + (long)columns * rows > data.Length)
+        if (columns is <= 0 or > 4096 || rows is <= 0 or > 4096 || cell <= 0 || at + cellsAt + (long)columns * rows > data.Length)
             return null;
         var cells = new byte[columns * rows];
-        Buffer.BlockCopy(data, at + Fixed, cells, 0, cells.Length);
+        Buffer.BlockCopy(data, at + cellsAt, cells, 0, cells.Length);
         return new Area(id, x - columns * cell / 2, y - rows * cell / 2, cell, columns, rows, surface, cells);
     }
 
