@@ -322,6 +322,27 @@ public class SkillComboPickerTests
     }
 
     [Fact]
+    public void MyAttackersCountsMobsOnMe()
+    {
+        // «бьют меня > 1»: все живые мобы с целью «перс», не только наша цель; на пете, убегающий домой, мёртвый — не в счёт
+        _world.AddSkill(1);
+        _world.SetPet(0);
+        _world.AddMob(0x80000010, "Волк", 8, targetWid: FakeWorld.HostWid);
+        _world.AddMob(0x80000011, "Волк", 8, targetWid: FakeWorld.PetWid);
+        var running = _world.AddMob(0x80000012, "Волк", 8, targetWid: FakeWorld.HostWid);
+        _world.Replace(running, m => m with { Returning = true });
+        _world.AddMob(0x80000013, "Волк", 8, targetWid: FakeWorld.HostWid, state: NpcState.Dead);
+
+        var choice = Pick([Row(1, Num(ComboCheck.MyAttackers, below: false, 1))]);
+        Assert.Null(choice.Row);
+        Assert.Contains(choice.Skipped, s => s.Contains("«бьют меня > 1» (сейчас 1)"));
+
+        _world.AddMob(0x80000014, "Волк", 8, targetWid: FakeWorld.HostWid);
+        Assert.Equal(1, Picked([Row(1, Num(ComboCheck.MyAttackers, below: false, 1))]));
+        Assert.Equal(1, Picked([Row(1, Eq(ComboCheck.MyAttackers, 2))]));
+    }
+
+    [Fact]
     public void PetDistanceFollowsTheTarget()
     {
         // Цель сменилась — расстояние до новой

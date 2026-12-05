@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Settings;
 using Notes.Core.World;
@@ -57,6 +57,8 @@ public class ComboEditingTests
 
         Assert.Equal("бьют пета > 1", ComboEditing.NewCondition(ComboCheck.PetAttackers).Text);
         Assert.Equal("бьют пета, мобов", ComboEditing.CheckTitle(ComboCheck.PetAttackers));
+        Assert.Equal("бьют меня > 1", ComboEditing.NewCondition(ComboCheck.MyAttackers).Text);
+        Assert.Equal("бьют меня, мобов", ComboEditing.CheckTitle(ComboCheck.MyAttackers));
 
         var ready = ComboEditing.NewCondition(ComboCheck.SkillReady, 7, "Молния");
         Assert.Equal(7, ready.SkillId);

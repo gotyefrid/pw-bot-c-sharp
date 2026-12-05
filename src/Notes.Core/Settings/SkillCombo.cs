@@ -142,6 +142,7 @@ public sealed class ComboCondition
                 ComboCheck.FightSeconds => $"бой идёт {op} {Value} с",
                 ComboCheck.PetDistance => $"пет до моба {op} {Value} м",
                 ComboCheck.PetAttackers => $"бьют пета {op} {Value}",
+                ComboCheck.MyAttackers => $"бьют меня {op} {Value}",
                 ComboCheck.PetHp => $"HP пета {op} {Value}%",
                 ComboCheck.SkillReady => $"готов {skill}",
                 ComboCheck.SkillCooling => $"на перезарядке {skill}",
@@ -219,4 +220,7 @@ public enum ComboCheck
 
     /// <summary>HP призванного пета, %. Пета нет — не выполнено.</summary>
     PetHp,
+
+    /// <summary>Сколько мобов вокруг бьют перса (живые, не убегают домой, цель — перс), не только цель.</summary>
+    MyAttackers,
 }

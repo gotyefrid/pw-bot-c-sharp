@@ -176,6 +176,10 @@ public sealed class SkillComboPicker
             ? world.Mobs.Count(m => !m.IsDead && !m.Returning && m.TargetWid == pet.ActiveWid)
             : null;
 
+    // Сколько мобов вокруг бьют перса — то же правило, что «бьют пета», только цель — перс; не только наша цель
+    private static float MyAttackers(WorldState world)
+        => world.Mobs.Count(m => !m.IsDead && !m.Returning && m.TargetWid != 0 && m.TargetWid == world.Host.Wid);
+
     // HP призванного пета, %; пета нет — null
     private static float? PetHp(WorldState world) => world.Pet?.Summoned is { } pet ? pet.HpRatio * 100f : null;
 
@@ -195,6 +199,7 @@ public sealed class SkillComboPicker
             ComboCheck.FightSeconds => (float)fightTime.TotalSeconds,
             ComboCheck.PetDistance => PetToMob(world, mob!),
             ComboCheck.PetAttackers => PetAttackers(world),
+            ComboCheck.MyAttackers => MyAttackers(world),
             ComboCheck.PetHp => PetHp(world),
             _ => null,
         };

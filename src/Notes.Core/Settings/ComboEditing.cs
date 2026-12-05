@@ -14,8 +14,8 @@ public static class ComboEditing
     /// <summary>Что можно проверять — в порядке списка в окне.</summary>
     public static IReadOnlyList<ComboCheck> Checks { get; } =
     [
-        ComboCheck.MobHp, ComboCheck.MyHp, ComboCheck.MyMp, ComboCheck.Distance, ComboCheck.PetDistance, ComboCheck.PetAttackers,
-        ComboCheck.PetHp, ComboCheck.FightSeconds,
+        ComboCheck.MobHp, ComboCheck.MyHp, ComboCheck.MyMp, ComboCheck.Distance, ComboCheck.MyAttackers, ComboCheck.PetDistance,
+        ComboCheck.PetAttackers, ComboCheck.PetHp, ComboCheck.FightSeconds,
         ComboCheck.SkillReady, ComboCheck.SkillCooling, ComboCheck.LastSkill, ComboCheck.MobEffect,
     ];
 
@@ -28,6 +28,7 @@ public static class ComboEditing
         ComboCheck.Distance => "до моба, м",
         ComboCheck.PetDistance => "пет до моба, м",
         ComboCheck.PetAttackers => "бьют пета, мобов",
+        ComboCheck.MyAttackers => "бьют меня, мобов",
         ComboCheck.PetHp => "HP пета, %",
         ComboCheck.FightSeconds => "бой идёт, с",
         ComboCheck.SkillReady => "скилл готов",
@@ -60,6 +61,7 @@ public static class ComboEditing
         ComboCheck.Distance => new ComboCondition { Check = check, Below = true, Value = 5 },
         ComboCheck.PetDistance => new ComboCondition { Check = check, Below = true, Value = 5 },
         ComboCheck.PetAttackers => new ComboCondition { Check = check, Below = false, Value = 1 },
+        ComboCheck.MyAttackers => new ComboCondition { Check = check, Below = false, Value = 1 },
         ComboCheck.PetHp => new ComboCondition { Check = check, Below = true, Value = 50 },
         ComboCheck.FightSeconds => new ComboCondition { Check = check, Below = false, Value = 10 },
         ComboCheck.MobEffect => new ComboCondition { Check = check, Below = false, Value = World.MobEffects.StrongAttack },
