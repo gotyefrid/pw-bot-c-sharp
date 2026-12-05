@@ -1102,6 +1102,13 @@
                           SelectedValuePath="Value" SelectedValue="{Binding Pets.Food}"
                           ToolTip="Чем кормить голодного пета. Выбранного нет в сумке или пет его не ест — кормим другим, сначала самым простым. Корма нет — не кормим" />
               </DockPanel>
+              <DockPanel Style="{StaticResource SettingRow}">
+                <CheckBox Style="{StaticResource Switch}" Content="Скиллы пета" IsChecked="{Binding Settings.Pet.UseSkills}" VerticalAlignment="Center"
+                          ToolTip="Жать скиллы пета по строкам: скилл пета и при каких условиях (как связка скиллов). Например, бафф «Прочная шкура», когда пета бьют больше 2 мобов" />
+                <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="26" Height="26" Margin="6,0,0,0" Content="&#xE713;"
+                        HorizontalAlignment="Right" Click="OpenPetSkills"
+                        ToolTip="Скиллы пета: какие жать, по порядку и при каких условиях" />
+              </DockPanel>
             </StackPanel>
           </StackPanel>
         </Border>

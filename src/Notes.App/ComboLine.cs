@@ -10,9 +10,10 @@ namespace Notes.App;
 
 /// <summary>Скилл в списке окна связки: иконка (только в игре), название и пометка «не изучен».</summary>
 /// <param name="Missing">Персонаж в игре, а этого скилла у него нет.</param>
-public sealed record ComboSkillChoice(int Id, string Name, ImageSource? Icon, bool Missing)
+/// <param name="MissingText">Пометка для <paramref name="Missing"/>: «не изучен», у скиллов пета — «нет у петов».</param>
+public sealed record ComboSkillChoice(int Id, string Name, ImageSource? Icon, bool Missing, string MissingText = "не изучен")
 {
-    public string Title => Missing ? $"{Name} (не изучен)" : Name;
+    public string Title => Missing ? $"{Name} ({MissingText})" : Name;
 }
 
 /// <summary>
@@ -40,7 +41,7 @@ public sealed class ComboLine(int number, ComboRow row, Action edited) : Observa
         }
     }
 
-    /// <summary>Название скилла; нет у персонажа в игре — «(не изучен)».</summary>
+    /// <summary>Название скилла; нет у персонажа в игре — «(не изучен)» (у скиллов пета — «(нет у петов)»).</summary>
     public string Title => _skill?.Title ?? (Row.SkillName.Length > 0 ? Row.SkillName : $"скилл {Row.SkillId}");
 
     public ImageSource? Icon => _skill?.Icon;

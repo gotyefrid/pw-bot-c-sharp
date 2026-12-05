@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
@@ -23,12 +23,17 @@ public sealed class ComboRowDraft : ObservableObject
     /// <param name="skills">Скиллы для строки (общий список панели, она его пересобирает).</param>
     /// <param name="conditionSkills">Скиллы для проверок про скилл (общий список панели).</param>
     /// <param name="save">Записать правку в строку; вернуть, почему не вышло (null — записано).</param>
+    /// <param name="pet">Строка скиллов пета: свой заголовок и подсказка, без «ждать» (у пета нет очереди).</param>
     public ComboRowDraft(int number, ComboRow row, ObservableCollection<ComboSkillChoice> skills,
-        ObservableCollection<ComboSkillChoice> conditionSkills, Func<ComboRow, string?> save)
+        ObservableCollection<ComboSkillChoice> conditionSkills, Func<ComboRow, string?> save, bool pet = false)
     {
         _row = ComboEditing.Copy(row);
         _save = save;
-        Title = $"Строка {number} связки";
+        Title = pet ? $"Строка {number} скиллов пета" : $"Строка {number} связки";
+        CanWait = !pet;
+        SkillTip = pet
+            ? "Какой скилл пета жать. Скиллы петов из клеток; скилла нет у призванного пета — бот строку пропустит"
+            : "Какой скилл жать. Атакующие изученные скиллы персонажа, как в «Атаке»";
         SkillChoices = skills;
         ConditionSkills = conditionSkills;
         foreach (var condition in _row.Conditions)
@@ -38,6 +43,12 @@ public sealed class ComboRowDraft : ObservableObject
     }
 
     public string Title { get; }
+
+    /// <summary>Есть ли у строки «ждать, если на перезарядке» (у скиллов пета нет).</summary>
+    public bool CanWait { get; }
+
+    /// <summary>Подсказка к выбору скилла.</summary>
+    public string SkillTip { get; }
 
     /// <summary>Скиллы для строки: атакующие изученные, а скиллы строк, которых нет, — с пометкой.</summary>
     public ObservableCollection<ComboSkillChoice> SkillChoices { get; }

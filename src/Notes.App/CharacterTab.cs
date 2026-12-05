@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
@@ -162,6 +162,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
             () => IsRunning ? _connection?.Bot?.Brain.Part<IRouteProgress>()?.Index : null, _spots, _log, SettingsEdited,
             _routes, () => _config.Character, dialogs);
         Combos = new ComboPanel(() => Settings, () => _lastWorld, () => _profile, Farm.SkillImage, _log, SettingsEdited, _combos, dialogs);
+        PetSkills = new PetSkillsPanel(() => Settings, () => _lastWorld, Farm.SkillImage, _log, SettingsEdited);
         Clicker = new ClickerPanel(() => Settings,
             () => IsRunning ? _connection?.Bot?.Brain.Part<IClickerProgress>()?.Current : null,
             new ClickerChoices(() => Farm.LootOptions(), () => Route.RouteOptions(), () => Farm.TargetOptions(),
@@ -172,6 +173,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Farm.Load();
         Route.Load();
         Combos.Load();
+        PetSkills.Load();
         Clicker.Load();
         Quests.Load();
 
@@ -861,6 +863,9 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     /// <summary>Окно «Связка скиллов»: строки связки, выбор и правка общих связок.</summary>
     public ComboPanel Combos { get; }
 
+    /// <summary>Окно «Скиллы пета»: строки скилл пета + условия.</summary>
+    public PetSkillsPanel PetSkills { get; }
+
     /// <summary>Вкладка «Кликер»: сценарий — шаги по кругу, у каждого действие и условие.</summary>
     public ClickerPanel Clicker { get; }
 
@@ -1293,6 +1298,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Status.Show(w);
         Farm.ShowFor(w);
         Combos.Observe();
+        PetSkills.Observe();
         Route.ShowDistances(w);
         Clicker.ShowCurrent();
         ShowLeaderChoices(w);
@@ -1425,6 +1431,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Farm.Load();
         Route.Load();
         Combos.Load();
+        PetSkills.Load();
         Clicker.Load();
         Quests.Load();
         ModeChanged();

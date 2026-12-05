@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Specialized;
 using System.Linq;
 using System.Windows;
@@ -132,6 +132,23 @@ public partial class CharacterView : UserControl
             combos.Dialogs = dialogs;
             combos.AskName = askName;
             combos.EditRequested = null;
+        }
+    }
+
+    // Окно скиллов пета: пока оно открыто, окно строки — поверх него
+    private void OpenPetSkills(object sender, RoutedEventArgs e)
+    {
+        var panel = _model.PetSkills;
+        var window = new PetSkillsWindow { Owner = Owner, DataContext = panel };
+        panel.EditRequested = draft => new ComboRowWindow { Owner = window, DataContext = draft }.ShowDialog();
+        panel.Observe();
+        try
+        {
+            window.ShowDialog();
+        }
+        finally
+        {
+            panel.EditRequested = null;
         }
     }
 
