@@ -94,7 +94,7 @@ public sealed class ComboCondition
         }
     }
 
-    /// <summary>Проценты (HP, MP), метры (дистанция) или секунды (время боя).</summary>
+    /// <summary>Проценты (HP, MP), метры (дистанция), секунды (время боя) или число мобов.</summary>
     public int Value { get; set; }
 
     /// <summary>Для проверок про скилл (<see cref="ComboCheck.SkillReady"/> и др.): какой скилл.</summary>
@@ -136,6 +136,7 @@ public sealed class ComboCondition
                 ComboCheck.Distance => $"до моба {op} {Value} м",
                 ComboCheck.FightSeconds => $"бой идёт {op} {Value} с",
                 ComboCheck.PetDistance => $"пет до моба {op} {Value} м",
+                ComboCheck.PetAttackers => $"бьют пета {op} {Value}",
                 ComboCheck.SkillReady => $"готов {skill}",
                 ComboCheck.SkillCooling => $"на перезарядке {skill}",
                 ComboCheck.LastSkill => $"последним был {skill}",
@@ -204,4 +205,9 @@ public enum ComboCheck
 
     /// <summary>Расстояние от призванного пета до цели, м (с высотой). Пета нет или не виден — не выполнено.</summary>
     PetDistance,
+
+    /// <summary>
+    /// Сколько мобов вокруг бьют призванного пета (живые, не убегают домой, цель — пет), не только цель. Пета нет — не выполнено.
+    /// </summary>
+    PetAttackers,
 }

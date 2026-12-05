@@ -259,6 +259,68 @@ public class SkillComboPickerTests
         Assert.Contains(choice.Skipped, s => s.Contains("пета нет"));
     }
 
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(2, true)]
+    public void PetAttackersCountsMobsOnPet(int onPet, bool met)
+    {
+        // «бьют пета > 1»: считаются все мобы на пете, а не только наша цель (она пета не бьёт)
+        _world.AddSkill(1);
+        _world.SetPet(0);
+        for (var i = 0; i < onPet; i++)
+            _world.AddMob(0x80000010 + (uint)i, "Волк", 8, targetWid: FakeWorld.PetWid);
+
+        var choice = Pick([Row(1, Num(ComboCheck.PetAttackers, below: false, 1))]);
+
+        Assert.Equal(met ? 1 : (int?)null, choice.Row?.SkillId);
+        if (!met)
+            Assert.Contains(choice.Skipped, s => s.Contains($"«бьют пета > 1» (сейчас {onPet})"));
+    }
+
+    [Fact]
+    public void PetAttackersEqualAndBelow()
+    {
+        _world.AddSkill(1);
+        _world.SetPet(0);
+        _world.AddMob(0x80000010, "Волк", 8, targetWid: FakeWorld.PetWid);
+
+        Assert.Equal(1, Picked([Row(1, Eq(ComboCheck.PetAttackers, 1))]));
+        Assert.Null(Picked([Row(1, Eq(ComboCheck.PetAttackers, 2))]));
+        Assert.Equal(1, Picked([Row(1, Num(ComboCheck.PetAttackers, below: true, 2))]));
+    }
+
+    [Fact]
+    public void PetAttackersSkipsMobsOnUsReturningAndDead()
+    {
+        // Бьёт перса, убегает домой, мёртвый — не в счёт; на пете на деле один
+        _world.AddSkill(1);
+        _world.SetPet(0);
+        _world.AddMob(0x80000010, "Волк", 8, targetWid: FakeWorld.PetWid);
+        _world.AddMob(0x80000011, "Волк", 8, targetWid: FakeWorld.HostWid);
+        var running = _world.AddMob(0x80000012, "Волк", 8, targetWid: FakeWorld.PetWid);
+        _world.Replace(running, m => m with { Returning = true });
+        _world.AddMob(0x80000013, "Волк", 8, targetWid: FakeWorld.PetWid, state: NpcState.Dead);
+
+        Assert.Equal(1, Picked([Row(1, Eq(ComboCheck.PetAttackers, 1))]));
+    }
+
+    [Fact]
+    public void NoPetMeansPetAttackersNotMet()
+    {
+        // Даже «бьют пета < 1» без пета — не выполнено: считать некого
+        _world.AddSkill(1);
+        _world.SetPet(0, summoned: false);
+
+        var choice = Pick([Row(1, Num(ComboCheck.PetAttackers, below: true, 1))]);
+
+        Assert.Null(choice.Row);
+        Assert.Contains(choice.Skipped, s => s.Contains("«бьют пета < 1» (пета нет)"));
+
+        _world.Pet = null;
+        Assert.Null(Picked([Row(1, Num(ComboCheck.PetAttackers, below: true, 1))]));
+    }
+
     [Fact]
     public void PetDistanceFollowsTheTarget()
     {

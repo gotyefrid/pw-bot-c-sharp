@@ -39,7 +39,7 @@
               <TextBox Style="{StaticResource Number}" Width="60" Margin="6,0,0,0"
                        Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
                        Visibility="{Binding AboutNumber, Converter={StaticResource Visible}}"
-                       ToolTip="Проценты (HP, MP), метры до моба или секунды боя" />
+                       ToolTip="Проценты (HP, MP), метры до моба, секунды боя или число мобов" />
               <ComboBox Width="60" Margin="6,0,0,0" ItemsSource="{Binding EffectOps}" DisplayMemberPath="Title"
                         SelectedValuePath="Below" SelectedValue="{Binding Below}"
                         Visibility="{Binding AboutEffect, Converter={StaticResource Visible}}"

@@ -140,6 +140,13 @@ public sealed class SkillComboPicker
             ? petNpc.Position.DistanceTo(mob.Position)
             : null;
 
+    // Сколько мобов вокруг бьют призванного пета — по тому же правилу, что «бьют нас» (WorldState.AttacksUs), только цель —
+    // пет; не только наша цель. Пета нет — null
+    private static float? PetAttackers(WorldState world)
+        => world.Pet is { ActiveWid: not 0 } pet
+            ? world.Mobs.Count(m => !m.IsDead && !m.Returning && m.TargetWid == pet.ActiveWid)
+            : null;
+
     // Почему условие не выполнено; null — выполнено. Значение неизвестно (поле не найдено для сервера) — не выполнено
     private string? Fails(ComboCondition condition, WorldState world, NpcInfo mob, TimeSpan fightTime)
     {
@@ -152,6 +159,7 @@ public sealed class SkillComboPicker
             ComboCheck.Distance => mob.Offset.Direct,
             ComboCheck.FightSeconds => (float)fightTime.TotalSeconds,
             ComboCheck.PetDistance => PetToMob(world, mob),
+            ComboCheck.PetAttackers => PetAttackers(world),
             _ => null,
         };
 
@@ -167,7 +175,7 @@ public sealed class SkillComboPicker
             return null;
         if (condition.AboutSkill || condition.AboutEffect)
             return $"не выполнено «{condition.Text}»";
-        if (condition.Check == ComboCheck.PetDistance && value is null)
+        if (condition.Check is ComboCheck.PetDistance or ComboCheck.PetAttackers && value is null)
             return $"не выполнено «{condition.Text}» (пета нет)";
         // Для «=» — целую часть, как сравнивали: 30,7 при «= 31» — «сейчас 30», а не округлённое «31»
         return value is { } now

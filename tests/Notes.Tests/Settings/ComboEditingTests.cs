@@ -55,6 +55,9 @@ public class ComboEditingTests
         Assert.True(hp.Below);
         Assert.Equal(30, hp.Value);
 
+        Assert.Equal("бьют пета > 1", ComboEditing.NewCondition(ComboCheck.PetAttackers).Text);
+        Assert.Equal("бьют пета, мобов", ComboEditing.CheckTitle(ComboCheck.PetAttackers));
+
         var ready = ComboEditing.NewCondition(ComboCheck.SkillReady, 7, "Молния");
         Assert.Equal(7, ready.SkillId);
         Assert.Equal("Молния", ready.SkillName);
