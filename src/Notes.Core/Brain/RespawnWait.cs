@@ -17,15 +17,16 @@ namespace Notes.Core.Brain;
 public sealed class RespawnWait
 {
     /// <summary>
-    /// Ресурс появляется снова через столько после копки (владелец: ровно 10 мин; в журнале бота «появился снова через» —
-    /// от 10,2 мин: это от пропажи до того, как бот снова его увидел).
+    /// Ресурс появляется снова через столько после копки — по верхней границе: в журнале бота «появился снова через» чаще
+    /// всего 10,2–10,3 мин (от пропажи до того, как бот снова его увидел), владелец выбрал 10,3. С ровными 10 мин бот прилетал
+    /// на 10:05, считал, что ресурс уже должен стоять, и не ждал, хотя тот появлялся секунд через 10.
     /// </summary>
-    public static readonly TimeSpan Respawn = TimeSpan.FromMinutes(10);
+    public static readonly TimeSpan Respawn = TimeSpan.FromMinutes(10.3);
 
     /// <summary>До появления меньше этого — ждём у точки (владелец).</summary>
     public static readonly TimeSpan Ahead = TimeSpan.FromSeconds(30);
 
-    /// <summary>Ждём не дольше этого от начала ожидания: <see cref="Ahead"/> и запас — ресурс появляется и на 10–20 с позже 10 мин.</summary>
+    /// <summary>Ждём не дольше этого от начала ожидания: <see cref="Ahead"/> и запас на разброс появления.</summary>
     public static readonly TimeSpan Limit = TimeSpan.FromSeconds(45);
 
     private GoneResource? _for;

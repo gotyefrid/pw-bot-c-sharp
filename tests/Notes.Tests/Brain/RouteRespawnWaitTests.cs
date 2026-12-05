@@ -85,11 +85,11 @@ public class RouteRespawnWaitTests
     {
         // 05.12: выкопали в 15:20:56, на следующем круге в 15:30:44 ушли дальше — не хватило ~12 с
         Route(0, 100);
-        OreGone(TimeSpan.FromMinutes(9) + TimeSpan.FromSeconds(48));
+        OreGone(TimeSpan.FromMinutes(10) + TimeSpan.FromSeconds(6));
 
         Tick(0); // на точке 1
         Tick(0); // нужного нет — а руда вот-вот появится
-        Assert.Contains(_log, e => e.Message == "Точка 1: Железная руда выкопали мы 9 мин 48 с назад — жду появления ~12 с");
+        Assert.Contains(_log, e => e.Message == "Точка 1: Железная руда выкопали мы 10 мин 6 с назад — жду появления ~12 с");
         Assert.Equal("жду Железная руда у точки 1/2, ~12 с", Brain.Status);
 
         for (var i = 0; i < 20; i++)
@@ -109,19 +109,19 @@ public class RouteRespawnWaitTests
     public void GoneOnOurEyesByOtherPlayer_AlsoWaits()
     {
         Route(0, 100);
-        OreGone(TimeSpan.FromMinutes(9.75), who: "другой");
+        OreGone(TimeSpan.FromMinutes(10.05), who: "другой");
 
         Tick(0);
         Tick(0);
 
-        Assert.Contains(_log, e => e.Message == "Точка 1: Железная руда выкопал кто-то другой 9 мин 45 с назад — жду появления ~15 с");
+        Assert.Contains(_log, e => e.Message == "Точка 1: Железная руда выкопал кто-то другой 10 мин 3 с назад — жду появления ~15 с");
     }
 
     [Fact]
     public void RespawnFurtherThan30s_GoesOn()
     {
         Route(0, 100);
-        OreGone(TimeSpan.FromMinutes(9) + TimeSpan.FromSeconds(29));
+        OreGone(TimeSpan.FromMinutes(9) + TimeSpan.FromSeconds(47));
 
         Tick(0);
         Tick(0);
@@ -135,7 +135,7 @@ public class RouteRespawnWaitTests
     {
         // Не мы и не на глазах: блокнот ничего не знает о руде у точки (её время из общего файла сюда не идёт) — не ждём
         Route(0, 100);
-        _gone.Items.Add(new GoneResource(Ore, new Position(500, 0, 0), _world.Time - TimeSpan.FromMinutes(9.8), "мы")); // у другого места
+        _gone.Items.Add(new GoneResource(Ore, new Position(500, 0, 0), _world.Time - TimeSpan.FromMinutes(10.1), "мы")); // у другого места
 
         Tick(0);
         Tick(0);
@@ -145,10 +145,10 @@ public class RouteRespawnWaitTests
     }
 
     [Fact]
-    public void TenMinutesAlreadyPassed_GoesOn()
+    public void RespawnTimeAlreadyPassed_GoesOn()
     {
         Route(0, 100);
-        OreGone(TimeSpan.FromMinutes(10) + TimeSpan.FromSeconds(5));
+        OreGone(TimeSpan.FromMinutes(10) + TimeSpan.FromSeconds(23));
 
         Tick(0);
         Tick(0);
@@ -163,7 +163,7 @@ public class RouteRespawnWaitTests
         Route(0, 100);
         _settings.Route.Points[0].ListMode = LootListMode.OnlyListed;
         _settings.Route.Points[0].Resources = ["Медная руда"];
-        OreGone(TimeSpan.FromMinutes(9.8));
+        OreGone(TimeSpan.FromMinutes(10.1));
 
         Tick(0);
         Tick(0);
@@ -175,7 +175,7 @@ public class RouteRespawnWaitTests
     public void NotAppearedWithinLimit_GoesToNextPointAndDoesNotWaitAgain()
     {
         Route(0, 100);
-        OreGone(TimeSpan.FromMinutes(9.8));
+        OreGone(TimeSpan.FromMinutes(10.1));
 
         Tick(0);
         Tick(0);
@@ -198,7 +198,7 @@ public class RouteRespawnWaitTests
         // Ждём «ходом» обхода: напали — бой как обычно
         Route(0, 100);
         _settings.Combat.UseSword = true;
-        OreGone(TimeSpan.FromMinutes(9.8));
+        OreGone(TimeSpan.FromMinutes(10.1));
         Tick(0);
         Tick(0);
         Assert.True(Waiting);
@@ -219,7 +219,7 @@ public class RouteRespawnWaitTests
         _world.HasFlyer = true;
         _world.Flying = true;
         _world.Position = new Position(0, 30, 0);
-        OreGone(TimeSpan.FromMinutes(9.8));
+        OreGone(TimeSpan.FromMinutes(10.1));
 
         Tick(0);
         Tick(0);
@@ -238,13 +238,13 @@ public class RouteRespawnWaitTests
         _planner = new Notes.Core.Navigation.PathPlanner((_, _, _, _) => new OpenSpace());
         _planner.SpaceAround(new Position(0, 0, 0), new Position(100, 0, 0));
         _settings.Route.Points = [RoutePoint.At("Руда", new Position(30, 0, 0), radius: 20), RoutePoint.At("Дальше", new Position(-60, 0, 0), radius: 20)];
-        OreGone(TimeSpan.FromMinutes(9.8), x: 32);
+        OreGone(TimeSpan.FromMinutes(10.1), x: 32);
 
         for (var i = 0; i < 10; i++)
             Tick();
 
         Assert.DoesNotContain(_log, e => e.Message.Contains("вся видна"));
-        Assert.Contains(_log, e => e.Message.StartsWith("Точка 1: Железная руда выкопали мы 9 мин 4") && e.Message.Contains("жду появления"));
+        Assert.Contains(_log, e => e.Message.StartsWith("Точка 1: Железная руда выкопали мы 10 мин ") && e.Message.Contains("жду появления"));
         Assert.Contains(_actions.MovePoints, p => p.X > 0);
     }
 }
