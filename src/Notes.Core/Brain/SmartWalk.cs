@@ -58,8 +58,9 @@ public sealed class SmartWalk
     /// <param name="tolerance">Ближе — дошли, м (по земле — по горизонтали).</param>
     /// <param name="cruise">Высота перелёта в полёте (<see cref="AirPathOptions.Cruise"/>); null — не держим.</param>
     /// <param name="avoidAggro">Обходить агр мобов (по земле и в воздухе); false — на мобов не смотрим (идём к мобу бить).</param>
+    /// <param name="near">К чему идём, если <paramref name="goal"/> — место рядом с ним (встать на дальности): мобы у него — не помеха.</param>
     public WalkStep Step(BrainContext c, Position goal, string what, float tolerance = 1f, ActionPriority priority = ActionPriority.Normal,
-        bool avoidAggro = false, float? cruise = null)
+        bool avoidAggro = false, float? cruise = null, Position? near = null)
     {
         var w = c.World;
         if (!c.Settings.Walk.Smart || c.Planner is not { } planner || w.Host.InWater == true || w.Host.Flying is null)
@@ -95,8 +96,9 @@ public sealed class SmartWalk
             var now = c.Now;
             var here = w.Host.Position;
             // Агр обходим, где просит поведение или везде по настройке; моб в цели и моб у самой цели (к нему идём) — не помеха
+            var at = near ?? goal;
             var dangers = avoidAggro || c.Settings.Walk.AvoidAggro
-                ? AirDanger.FromMobs(w.Npcs.Where(n => n.Wid != w.Host.TargetWid && n.Position.HorizontalDistanceTo(goal) > 2f),
+                ? AirDanger.FromMobs(w.Npcs.Where(n => n.Wid != w.Host.TargetWid && n.Position.HorizontalDistanceTo(at) > 2f),
                     c.Settings.Walk.AggroMargin, _motion, here, mode == PathMode.Air ? planner.Fly : planner.Run)
                 : null;
             _tick = Task.Run(() => follower.Tick(now, here, dangers));

@@ -221,7 +221,8 @@ public class RouteScenarioTests
 
         Assert.DoesNotContain(_log, e => e.Message.StartsWith("Лечу над") || e.Message.StartsWith("Спускаюсь к"));
         var first = _actions.Calls.First(c => c.StartsWith("fly"));
-        Assert.Contains("h 0,", first); // сразу вниз к руде (у земли), а не на высоте над ней
+        // Сразу вниз к руде — в место в 2 м от неё по прямой (у земли), а не на высоте над ней
+        Assert.Equal("fly (18,9; 0,0; h 1,7)", first);
         Assert.Contains(_log, e => e.Message.StartsWith("Подход к Железная руда"));
     }
 
@@ -741,9 +742,10 @@ public class RouteScenarioTests
         OurPath();
         Route(60, -60);
         AddResource(0xC0000001, 40, "Железная руда");
-        for (var i = 0; i < 20 && !_actions.Calls.Any(c => c.StartsWith("move (40")); i++)
+        // Идём в 2 м от руды (дальность копания), а не к ней самой
+        for (var i = 0; i < 20 && !_actions.Calls.Any(c => c.StartsWith("move (38")); i++)
             Tick();
-        Assert.Contains("move (40,0; 0,0; h 0,0)", _actions.Calls);
+        Assert.Contains("move (38,0; 0,0; h 0,0)", _actions.Calls);
 
         _world.Ground.Clear();
         for (var i = 0; i < 20 && !_actions.Calls.Any(c => c.StartsWith("move (-60")); i++)

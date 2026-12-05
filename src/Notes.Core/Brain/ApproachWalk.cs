@@ -8,7 +8,7 @@ namespace Notes.Core.Brain;
 /// <summary>
 /// Первая половина любого действия с дальностью — «подойти на дальность»: удар (3 м), скилл и лечение пета (дальность
 /// скилла с запасом), подбор и копание (2,5 м), NPC, «следовать». Ведём перса нашим путём (<see cref="SmartWalk"/>: рельеф,
-/// склоны, камни, дома, деревья); цель двигается — путь идёт за ней. В дальности — ходьбу бросаем, дальше поведение шлёт само
+/// склоны, камни, дома, деревья) в место на дальности от цели (<see cref="Stand"/>), а не к ней самой; цель двигается — путь идёт за ней. В дальности — ходьбу бросаем, дальше поведение шлёт само
 /// действие (вторая половина). Нашего пути нет (<see cref="BrainContext.Planner"/>), перс в воде, цель дальше
 /// <see cref="MaxRange"/> или путь не нашёлся — подход отдаём действию, как раньше. Один на поведение: действия ходьбы — его.
 /// </summary>
@@ -32,8 +32,16 @@ public sealed class ApproachWalk
     // Сколько ждать первый шаг пути
     private static readonly System.TimeSpan NoPathLimit = System.TimeSpan.FromSeconds(2);
 
+    // Дошли до места — ближе этого, м (по земле — по горизонтали): до цели тогда не дальше дальности
+    private const float StandTolerance = 0.5f;
+
+    // Цель сдвинулась дальше — место встать считаем заново, м
+    private const float StandMoved = 3f;
+
     private readonly SmartWalk _walk = new();
     private System.DateTime _started;
+    private Position _stand;
+    private Position _standFor;
 
     // Наш путь не вышел — столько подходит само действие, не перебиваем его новыми попытками
     private static readonly System.TimeSpan OffFor = System.TimeSpan.FromSeconds(5);
@@ -78,7 +86,12 @@ public sealed class ApproachWalk
             _offUntil = c.Now + OffFor;
             return Stop(c);
         }
-        switch (_walk.Step(c, target, what, tolerance: System.Math.Max(0.5f, reach - Margin), priority, avoidAggro))
+        // Идём не к самой цели, а в место на дальности от неё: наш путь кончается там, и игра там же встаёт. Путь к самой цели
+        // кончался бы у цели — игра бежала бы туда и после «дошли», пока перса не остановит следующее действие (05.12: к мобу
+        // в 21,6 м — ~13 м лишних, в его агр). Место — пока цель не сдвинулась: иначе путь пересчитывался бы на каждом шаге
+        if (!Active || _standFor.DistanceTo(target) > StandMoved)
+            (_stand, _standFor) = (Stand(me, target, System.Math.Max(0.5f, reach - Margin), w.Host.Flying == true), target);
+        switch (_walk.Step(c, _stand, what, tolerance: StandTolerance, priority, avoidAggro, near: target))
         {
             case WalkStep.Walking:
                 return true;
@@ -98,6 +111,33 @@ public sealed class ApproachWalk
         var me = w.Host.Position;
         return me.DistanceTo(target) <= reach
                || w.Host.Flying == false && w.Host.InWater != true && me.HorizontalDistanceTo(target) <= UnderTarget;
+    }
+
+    /// <summary>
+    /// Где встать, чтобы до <paramref name="target"/> было <paramref name="distance"/> по прямой с высотой: на прямой от цели к персу.
+    /// Пешком — по горизонтали, сколько остаётся за вычетом разницы высот (цель выше на 8 м, дальность 19,5 — встать в 17,8 м
+    /// по карте); выше дальности — под целью. Уже ближе — где стоим.
+    /// </summary>
+    public static Position Stand(Position me, Position target, float distance, bool flying)
+    {
+        if (flying)
+        {
+            var direct = me.DistanceTo(target);
+            if (direct <= distance)
+                return me;
+            var k = distance / direct;
+            return new Position(target.X + (me.X - target.X) * k, target.Height + (me.Height - target.Height) * k,
+                target.Y + (me.Y - target.Y) * k);
+        }
+
+        var dh = target.Height - me.Height;
+        var flat = (float)System.Math.Sqrt(System.Math.Max(0f, distance * distance - dh * dh));
+        var away = me.HorizontalDistanceTo(target);
+        if (away <= flat)
+            return me;
+        var part = flat / away;
+        // Высота — перса: по земле её выбирает земля (и путь, и команда «напрямик» меряют по горизонтали)
+        return new Position(target.X + (me.X - target.X) * part, me.Height, target.Y + (me.Y - target.Y) * part);
     }
 
     /// <summary>Бросить подход (цель сменилась, бой кончился): своё действие ходьбы забываем.</summary>

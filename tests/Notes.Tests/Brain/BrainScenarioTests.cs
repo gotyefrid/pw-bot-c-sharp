@@ -2503,6 +2503,40 @@ public class BrainScenarioTests
     }
 
     [Fact]
+    public void SkillApproachRunsToRangeNotToMob()
+    {
+        // Моб в 40 м, скилл бьёт с 25,5: бежим в место в 24 м от моба (дальность − 1 м запаса − 0,5), а не к самому мобу —
+        // иначе игра бежит к мобу и после «дошли», пока перса не остановит каст (05.12: пробегал в агр моба)
+        OpenGround();
+        _settings.Target.KillMobs = true;
+        _settings.Combat.UseSkill = true;
+        _settings.Combat.AttackSkillId = 299;
+        var skill = _world.AddSkill(299);
+        _world.Skills[_world.Skills.IndexOf(skill)] = skill with { Range = 25.5f };
+        _world.TargetWid = _world.AddMob(0x80000001, "Волк", 40, hp: 500).Wid;
+
+        Tick();
+        Tick();
+
+        Assert.Equal("move (16,0; 0,0; h 0,0)", _actions.Calls.First(c => c.StartsWith("move")));
+    }
+
+    [Theory]
+    [InlineData(40, 0, 24, false, 16, 0)]     // ровно: в 24 м от цели
+    [InlineData(30, 8, 24, false, 7.37, 0)]   // цель на 8 м выше: по карте 22,6 м — по прямой как раз 24
+    [InlineData(10, 0, 24, false, 0, 0)]      // уже ближе — стоим
+    [InlineData(30, 30, 24, false, 30, 0)]    // цель выше дальности — под неё
+    [InlineData(40, 30, 24, true, 20.8, 15.6)] // в полёте — по прямой с высотой: 50 м, встать в 24 м от цели
+    public void StandIsAtRangeOnLineToTarget(float x, float height, float distance, bool flying, float standX, float standHeight)
+    {
+        var stand = ApproachWalk.Stand(new Position(0, 0, 0), new Position(x, height, 0), distance, flying);
+
+        Assert.Equal(standX, stand.X, 1);
+        Assert.Equal(0, stand.Y, 1);
+        Assert.Equal(standHeight, stand.Height, 1);
+    }
+
+    [Fact]
     public void LootIsApproachedTo2_5mThenPicked()
     {
         OpenGround();
