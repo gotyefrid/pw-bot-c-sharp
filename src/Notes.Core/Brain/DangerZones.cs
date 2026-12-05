@@ -8,8 +8,8 @@ namespace Notes.Core.Brain;
 
 /// <summary>
 /// Опасные мобы обхода (<see cref="RouteSettings"/>): агрессивный моб от порога уровня или из списка (боссы). Пассивные не
-/// опасны — сами не нападают. Зона — цилиндр вокруг моба: радиус — агро + запас, по высоте — столько же вверх и вниз. Как игра
-/// считает агро по высоте (от координат моба или от тела), не знаем — цилиндр накрывает оба случая.
+/// опасны — сами не нападают. Зона — шар вокруг моба: агр + запас «Запас от агра» (<see cref="WalkSettings.AggroMargin"/>) — тот же,
+/// что обходит наш путь (<see cref="Navigation.AirDanger"/>) и что рисует картинка «как видит бот».
 /// </summary>
 public static class DangerZones
 {
@@ -27,17 +27,13 @@ public static class DangerZones
     public static bool Flee(NpcInfo mob, RouteSettings route)
         => route.AvoidFights ? mob is { Kind: NpcKind.Mob, IsDead: false } : IsDangerous(mob, route);
 
-    /// <summary>Точка внутри зоны моба (с запасом <paramref name="margin"/>, м).</summary>
-    public static bool Inside(NpcInfo mob, Position point, int margin)
-    {
-        var reach = mob.AggroRadius + margin;
-        return mob.Position.HorizontalDistanceTo(point) < reach && Math.Abs(point.Height - mob.Position.Height) <= reach;
-    }
+    /// <summary>Точка внутри зоны моба: шар радиусом агр + <paramref name="margin"/>, м.</summary>
+    public static bool Inside(NpcInfo mob, Position point, int margin) => mob.Position.DistanceTo(point) < mob.AggroRadius + margin;
 
-    /// <summary>Ближайший опасный моб, в зоне которого точка; null — точка безопасна.</summary>
-    public static NpcInfo? Guard(WorldState world, Position point, RouteSettings route)
+    /// <summary>Ближайший опасный моб, в зоне которого точка (запас <paramref name="margin"/>, м); null — точка безопасна.</summary>
+    public static NpcInfo? Guard(WorldState world, Position point, RouteSettings route, int margin)
         => world.Mobs
-            .Where(m => IsDangerous(m, route) && Inside(m, point, route.DangerMargin))
+            .Where(m => IsDangerous(m, route) && Inside(m, point, margin))
             .OrderBy(m => m.Position.HorizontalDistanceTo(point))
             .FirstOrDefault();
 
@@ -66,18 +62,18 @@ public static class DangerZones
         return mobs.Where(m => found.Contains(m.Wid)).OrderBy(m => m.Position.DistanceTo(to)).ToList();
     }
 
-    // Шаг проверки пути, м: зона — не меньше запаса 1 м, проскочить её между шагами нельзя
+    // Шаг проверки пути, м: зона — не меньше радиуса агра (метры), проскочить её между шагами нельзя
     private const float PathStep = 1f;
 
     /// <summary>Первый опасный моб, через зону которого проходит отрезок от <paramref name="from"/> до <paramref name="to"/>; null — путь чист.</summary>
-    public static NpcInfo? GuardOnPath(WorldState world, Position from, Position to, RouteSettings route)
+    public static NpcInfo? GuardOnPath(WorldState world, Position from, Position to, RouteSettings route, int margin)
     {
         var steps = Math.Max(1, (int)Math.Ceiling(from.DistanceTo(to) / PathStep));
         for (var i = 0; i <= steps; i++)
         {
             var t = (float)i / steps;
             var point = new Position(from.X + (to.X - from.X) * t, from.Height + (to.Height - from.Height) * t, from.Y + (to.Y - from.Y) * t);
-            if (Guard(world, point, route) is { } guard)
+            if (Guard(world, point, route, margin) is { } guard)
                 return guard;
         }
 

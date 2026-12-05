@@ -448,7 +448,7 @@
             <StackPanel>
               <TextBlock Text="ОПАСНЫЕ МОБЫ" Style="{StaticResource CardTitle}" />
               <TextBlock TextWrapping="Wrap" Style="{StaticResource Muted}" Margin="0,0,0,8"
-                         Text="В полёте бот летит к ресурсу на своей высоте и спускается к нему сверху. К ресурсу в зоне агра опасного моба (или если путь к нему через зону) бот не летит: копает другие, на следующем круге проверит снова. Опасны только агрессивные — от уровня или из списка (боссы). Пассивные не опасны." />
+                         Text="В полёте бот летит к ресурсу на своей высоте и спускается к нему сверху. К ресурсу в зоне агра опасного моба (или если путь к нему через зону) бот не летит: копает другие, на следующем круге проверит снова. Опасны только агрессивные — от уровня или из списка (боссы). Пассивные не опасны. Зона моба — его агр плюс «Запас от агра» (вкладка «Общее», «Автопуть»)." />
               <CheckBox Style="{StaticResource Switch}" Content="Не драться — уходить от всех" IsChecked="{Binding Settings.Route.AvoidFights}" Margin="0,0,0,8">
                 <CheckBox.ToolTip>
                   <TextBlock MaxWidth="320" TextWrapping="Wrap"
@@ -459,12 +459,6 @@
                 <TextBlock Text="Агрессивные от уровня" VerticalAlignment="Center" />
                 <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Text="{Binding Settings.Route.DangerLevel, UpdateSourceTrigger=PropertyChanged}"
                          ToolTip="Агрессивный моб этого уровня и выше — опасен. 0 — по уровню не считать, только список" />
-                <Grid />
-              </DockPanel>
-              <DockPanel Margin="0,0,0,4">
-                <TextBlock Text="Запас к радиусу агра, м" VerticalAlignment="Center" />
-                <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Text="{Binding Settings.Route.DangerMargin, UpdateSourceTrigger=PropertyChanged}"
-                         ToolTip="Зона моба — его радиус агра (из игры) плюс запас, вокруг и по высоте. Не меньше 1 м" />
                 <Grid />
               </DockPanel>
               <app:TagPicker Margin="0,4,0,0" Selected="{Binding Route.DangerNames}" Options="{Binding Farm.MobOptions}"
@@ -868,7 +862,7 @@
                       ToolTip="И к мобу, которого бить, — в обход агра других мобов. Выключено — агр обходится только в полёте, к ресурсам и по точкам маршрута" />
             <DockPanel Style="{StaticResource SettingRow}">
               <TextBlock Text="Запас от агра, м" VerticalAlignment="Center"
-                         ToolTip="Насколько дальше радиуса агра держаться при обходе. Мобы цепляются на подходе — поставьте больше" />
+                         ToolTip="Насколько дальше радиуса агра держаться при обходе. Он же — зона моба у ресурсов: пропустить ресурс у опасного, позвать пета заранее. Мобы цепляются на подходе — поставьте больше" />
               <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Text="{Binding Settings.Walk.AggroMargin, UpdateSourceTrigger=PropertyChanged}" />
             </DockPanel>
           </StackPanel>

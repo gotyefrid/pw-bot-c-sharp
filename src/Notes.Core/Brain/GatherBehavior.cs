@@ -383,7 +383,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             return false;
         }
 
-        var margin = c.Settings.Route.DangerMargin;
+        var margin = c.Settings.Walk.AggroMargin;
         var guards = Guards(c, resource, margin);
         // Звали, а пет ещё не пришёл (здесь не призвать — в мелкой воде), и наш путь к ресурсу теперь целиком вне агра — пет не
         // нужен: не ждём его, просто идём

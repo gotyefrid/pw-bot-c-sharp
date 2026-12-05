@@ -81,7 +81,7 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
     public string Where(BrainContext c)
         => c.Settings.Route.Points.Count > 0 ? $" у точки {_index % c.Settings.Route.Points.Count + 1}/{c.Settings.Route.Points.Count}" : "";
 
-    public NpcInfo? Guard(BrainContext c, Position p) => DangerZones.Guard(c.World, p, c.Settings.Route);
+    public NpcInfo? Guard(BrainContext c, Position p) => DangerZones.Guard(c.World, p, c.Settings.Route, c.Settings.Walk.AggroMargin);
 
     // Обход в полёте — к ресурсу сверху: по земле и в воде путь выбирает игра, как раньше
     public bool FromAbove(BrainContext c) => _inAir == true && c.World.Host.Flying == true;
@@ -89,7 +89,7 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
     // Между ресурсами у точки — на высоте самой точки: она записана в полёте над мобами и рельефом
     public float? FlightHeight(BrainContext c) => FromAbove(c) ? Current(c)?.Position.Height : null;
 
-    public NpcInfo? GuardOnPath(BrainContext c, Position from, Position to) => DangerZones.GuardOnPath(c.World, from, to, c.Settings.Route);
+    public NpcInfo? GuardOnPath(BrainContext c, Position from, Position to) => DangerZones.GuardOnPath(c.World, from, to, c.Settings.Route, c.Settings.Walk.AggroMargin);
 
     public bool AirPoint(BrainContext c) => Current(c) is { } point && Flies(c, point);
 

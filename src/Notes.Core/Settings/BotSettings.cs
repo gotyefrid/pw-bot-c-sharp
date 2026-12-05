@@ -220,7 +220,6 @@ public sealed class BotSettings
         Route.Points = RoutePoint.Clean(Route.Points);
         Route.DangerLevel = Clamp(Route.DangerLevel, 0, 150);
         Route.DangerMobs = MobNameFilter.Clean(Route.DangerMobs);
-        Route.DangerMargin = Clamp(Route.DangerMargin, 1, 50);
         Clicker.Steps = ClickerStep.Clean(Clicker.Steps);
         Quests.SkipNames = MobNameFilter.Clean(Quests.SkipNames);
         Follow.Leader = Follow.Leader?.Trim() ?? "";
@@ -456,10 +455,6 @@ public sealed class RouteSettings : SettingsPart
     /// все переходы лётом (и к точкам «на земле»), на землю — только для боя и с наземным петом, позванным заранее.
     /// </summary>
     public bool ChooseTravel { get => _chooseTravel; set => Set(ref _chooseTravel, value); }
-
-    private int _dangerMargin = 1;
-    /// <summary>Запас к радиусу агра опасного моба, м (не меньше 1).</summary>
-    public int DangerMargin { get => _dangerMargin; set => Set(ref _dangerMargin, value); }
 }
 
 /// <summary>
@@ -565,7 +560,7 @@ public sealed class WalkSettings : SettingsPart
     public bool AvoidAggro { get => _avoidAggro; set => Set(ref _avoidAggro, value); }
 
     private int _aggroMargin = 5;
-    /// <summary>Запас к радиусу агра моба при обходе, м.</summary>
+    /// <summary>Запас к радиусу агра моба, м: при обходе и зона моба у ресурсов (<see cref="Brain.DangerZones"/>) — один на всё.</summary>
     public int AggroMargin { get => _aggroMargin; set => Set(ref _aggroMargin, value); }
 }
 

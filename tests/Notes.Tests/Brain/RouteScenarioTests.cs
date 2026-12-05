@@ -388,6 +388,7 @@ public class RouteScenarioTests
     {
         // Под персом (10, 0) — зона второго волка (8, 0): сесть нельзя. Ближайшее место вне зон (агр 8 м + запас 2) — в 10 м сбоку, не по пути
         ResourceWithAggressiveWolf(Habitat.Ground);
+        _settings.Walk.AggroMargin = 1;
         _world.Npcs.Add(new NpcInfo(0x80000002, 0x80000002, NpcKind.Mob, NpcState.Standing, 0, new Position(8, 0, 0), "Волк", 0)
             { Level = 10, Aggressive = true, AggroRadius = 8 });
         _world.Position = new Position(10, 30, 0);
@@ -416,6 +417,7 @@ public class RouteScenarioTests
     {
         // Под персом (10, 0) вода до x 14 — сесть нельзя (пета не призвать): ближайшая суша вне агра волка и в 5 м от воды — в 15 м
         ResourceWithAggressiveWolf(Habitat.Ground);
+        _settings.Walk.AggroMargin = 1;
         _wet = (x, _) => x < 14;
         _world.Position = new Position(10, 30, 0);
 
@@ -961,6 +963,7 @@ public class RouteScenarioTests
     {
         // Ближний шалфей у агрессивного моба 30 уровня (агро 8 + запас 1 = 9 м) — копаем дальнюю руду
         Route(0, 300);
+        _settings.Walk.AggroMargin = 1;
         _settings.Route.DangerLevel = 25;
         AddResource(0xC0000001, 10, "Шалфей");
         AddResource(0xC0000002, 30, "Железная руда");
@@ -998,6 +1001,7 @@ public class RouteScenarioTests
     {
         // Порог по уровню выключен; босс из списка — 10 уровня. Руда в 9,5 м от него — вне зоны (8 + 1), шалфей в 6 м — в зоне
         Route(0, 300);
+        _settings.Walk.AggroMargin = 1;
         _settings.Route.DangerMobs = ["Король пауков"];
         AddResource(0xC0000001, 14, "Шалфей");
         AddResource(0xC0000002, 29.5f, "Железная руда");
@@ -1012,11 +1016,27 @@ public class RouteScenarioTests
     [Fact]
     public void MobHighAboveResourceDoesNotGuardIt()
     {
-        // Зона — цилиндр: по высоте агро + запас (9 м) вверх и вниз. Моб на скале в 20 м над ресурсом его не сторожит
+        // Зона — шар агро + запас: моб на скале в 20 м над ресурсом его не сторожит
         Route(0, 300);
         _settings.Route.DangerLevel = 25;
         AddResource(0xC0000001, 10, "Шалфей");
         AddAggressive(0x80000001, "Орёл", 12, level: 30, height: 20);
+
+        Tick();
+        Tick();
+
+        Assert.Equal(["gather C0000001"], _actions.Calls);
+    }
+
+    [Fact]
+    public void DangerZoneIsSphereNotCylinder()
+    {
+        // Моб в 6 м сбоку и 7 м выше ресурса: по прямой 9,2 м — вне шара агр 8 + запас 1 (цилиндр 9 м вширь и ввысь его бы взял)
+        Route(0, 300);
+        _settings.Route.DangerLevel = 25;
+        _settings.Walk.AggroMargin = 1;
+        AddResource(0xC0000001, 10, "Шалфей");
+        AddAggressive(0x80000001, "Орёл", 16, level: 30, height: 7);
 
         Tick();
         Tick();
@@ -1643,6 +1663,7 @@ public class RouteScenarioTests
     {
         // Тигр (агро 8 + 1) в 10 м от руды на земле: ни руда, ни путь «над рудой на 30 м и вниз» его зону не задевают — копаем
         HoverAtPoint();
+        _settings.Walk.AggroMargin = 1;
         _settings.Route.DangerLevel = 25;
         AddResource(0xC0000001, 30, "Железная руда");
         AddAggressive(0x80000001, "Тигр", 20, level: 30);
@@ -1797,17 +1818,6 @@ public class RouteScenarioTests
         Assert.Contains(_log, e => e.Message.StartsWith("Не поднялся на высоту точки"));
     }
 
-    [Fact]
-    public void DangerMarginIsAtLeastOneMetre()
-    {
-        var settings = new BotSettings();
-        settings.Route.DangerMargin = 0;
-
-        settings.Normalize();
-
-        Assert.Equal(1, settings.Route.DangerMargin);
-        Assert.Equal(1, new BotSettings().Route.DangerMargin);
-    }
 
     [Fact]
     public void EmptyListDigsAnyRegularResource()
