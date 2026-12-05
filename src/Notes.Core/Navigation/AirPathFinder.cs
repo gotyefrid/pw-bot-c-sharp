@@ -28,7 +28,9 @@ public interface IWaterSpace
 
 /// <summary>Шар, куда лучше не залетать: агр моба (радиус агра + запас).</summary>
 /// <param name="Mob">Чей шар (WID): у идущего моба шаров несколько — вход в любой из них = одна драка; 0 — сам по себе.</param>
-public readonly record struct AirDanger(Position Center, float Radius, string? Name = null, uint Mob = 0)
+/// <param name="OnGround">Моб наземный: ходит только по земле, шар ездит с ним по земле и вверх не поднимается — над шаром безопасно
+/// всегда, а сбоку моб может повернуть к нам. Рядом с таким шаром сбоку и ниже верха метр полёта дороже (<see cref="AirPathOptions.NearBand"/>).</param>
+public readonly record struct AirDanger(Position Center, float Radius, string? Name = null, uint Mob = 0, bool OnGround = false)
 {
     /// <summary>
     /// Во скольких мобов агр входим на прямой a→b (по шагам <paramref name="step"/> м): был снаружи всех шаров моба — стал внутри
@@ -75,7 +77,22 @@ public readonly record struct AirDanger(Position Center, float Radius, string? N
     }
 
     /// <summary>
-    /// Агрессивные живые мобы с известным радиусом агра — шары радиусом агра + <paramref name="margin"/> м.
+    /// Точка рядом с наземным мобом: по горизонтали не дальше <paramref name="band"/> м от края шара и ниже его верха (центр + радиус).
+    /// Внутри шара — тоже «рядом». У не наземного — никогда.
+    /// </summary>
+    public bool Near(float x, float h, float y, float band)
+    {
+        if (!OnGround || band <= 0 || h >= Center.Height + Radius)
+            return false;
+        float dx = x - Center.X, dy = y - Center.Y, reach = Radius + band;
+        return dx * dx + dy * dy < reach * reach;
+    }
+
+    /// <summary>
+    /// Агрессивные живые мобы с известным радиусом агра — шары радиусом агра + <paramref name="margin"/> м. Наземный (<see cref="OnGround"/>) —
+    /// кто живёт на земле и не летает (земля, земля + вода). Где живёт, неизвестно (поле не найдено для сервера) — тоже наземный: таких
+    /// мобов больше всего, и ошибка в эту сторону стоит лишь чуть более длинного пути поверху, а в другую — подлёта сбоку к тому, кто
+    /// может повернуть к нам. Летающий (поднимется к нам и над шаром) и водный — не наземные, для них всё как раньше.
     /// </summary>
     /// <param name="motion">Куда идут мобы: идущий — не шар, а «колбаса» шаров от того, где он сейчас, до того, где будет, когда
     /// мы с ним поравняемся (не дальше <see cref="MobMotion.MaxAhead"/> с); null — только где стоят сейчас.</param>
@@ -88,7 +105,8 @@ public readonly record struct AirDanger(Position Center, float Radius, string? N
         foreach (var m in mobs.Where(m => m is { Kind: NpcKind.Mob, IsDead: false, Aggressive: true, AggroRadius: > 0 }))
         {
             var radius = m.AggroRadius + margin;
-            result.Add(new AirDanger(m.Position, radius, m.Name, m.Wid));
+            var onGround = m.Habitat is null || m.Lives(Habitat.Ground) && !m.Lives(Habitat.Air);
+            result.Add(new AirDanger(m.Position, radius, m.Name, m.Wid, onGround));
             if (motion is null || from is not { } here)
                 continue;
             var v = motion.Velocity(m.Wid);
@@ -101,7 +119,8 @@ public readonly record struct AirDanger(Position Center, float Radius, string? N
             for (var i = 1; i <= steps; i++)
             {
                 var t = ahead * i / steps;
-                result.Add(new AirDanger(new Position(m.Position.X + v.X * t, m.Position.Height + v.Height * t, m.Position.Y + v.Y * t), radius, m.Name, m.Wid));
+                result.Add(new AirDanger(new Position(m.Position.X + v.X * t, m.Position.Height + v.Height * t, m.Position.Y + v.Y * t), radius, m.Name, m.Wid,
+                    onGround));
             }
         }
         return result;
@@ -135,6 +154,19 @@ public sealed record AirPathOptions
     /// через как можно меньше мобов (каждый — драка).
     /// </summary>
     public float EntryCost { get; init; } = 300f;
+
+    /// <summary>
+    /// Полоса у наземного моба (<see cref="AirDanger.OnGround"/>), м: столько по горизонтали от края шара агра, ниже его верха. Моб
+    /// ходит по земле и может повернуть к нам сбоку, а над шаром безопасно всегда — путь охотнее идёт поверху. 0 — полосы нет.
+    /// Сам шар не меняется: это агр из файлов игры, полоса — только цена.
+    /// </summary>
+    public float NearBand { get; init; } = 10f;
+
+    /// <summary>
+    /// Во сколько раз метр в полосе у наземного моба (<see cref="NearBand"/>) дороже обычного: сбоку — только если поверху сильно
+    /// дальше (скала, мост, потолок).
+    /// </summary>
+    public float NearCost { get; init; } = 3f;
 
     /// <summary>
     /// Потолок полёта во всей игре, как в памяти: 71 по высоте на экране игры (на экране — память / 10; выше 72 игра не пускает,
@@ -187,7 +219,8 @@ public sealed record AirPathResult(IReadOnlyList<Position> Points, string? Probl
 /// <summary>
 /// Путь в полёте в обход рельефа (гор, холмов), камней, домов и деревьев и, если просят, шаров агра мобов: прямая свободна —
 /// прямая; иначе поиск A* по объёмной сетке вокруг начала и цели (26 соседей), цена — длина (подъём можно сделать дороже, <see cref="AirPathOptions.ClimbCost"/>)
-/// + метры в агре дороже (<see cref="AirPathOptions.DangerCost"/>). Так сам выходит выбор «над горой или сбоку»: что дешевле.
+/// + метры в агре дороже (<see cref="AirPathOptions.DangerCost"/>) + метры сбоку от наземного моба дороже (<see cref="AirPathOptions.NearBand"/>).
+/// Так сам выходит выбор «над горой или сбоку»: что дешевле.
 /// Потом из пути оставляются самые дальние точки, до которых видно по прямой — выходят несколько отрезков.
 /// <para>
 /// Начало и цель могут быть у самой земли (перс стоит, ресурс лежит): у них запас над землёй не нужен — подлёт к ним свободен,
@@ -217,7 +250,7 @@ public sealed class AirPathFinder(IAirSpace space, AirPathOptions? options = nul
             if (!keep || cruise != o.Cruise)
                 return new AirPathFinder(space, o with { Cruise = keep ? cruise : null }).Find(from, to);
         }
-        if (SegmentFree(from, to, true, true) && DangerLength(from, to) <= 0 && LowLength(from, to) <= 0)
+        if (SegmentFree(from, to, true, true) && DangerLength(from, to) <= 0 && LowLength(from, to) <= 0 && NearLength(from, to) <= 0)
             return new AirPathResult([from, to], null, 0);
 
         var grid = new Grid(this, from, to, flat);
@@ -287,6 +320,23 @@ public sealed class AirPathFinder(IAirSpace space, AirPathOptions? options = nul
         return length * inside / steps;
     }
 
+    /// <summary>Сколько метров прямой в полосе у наземных мобов (<see cref="AirPathOptions.NearBand"/>); полосы нет или она не дороже — 0.</summary>
+    public float NearLength(Position a, Position b)
+    {
+        if (Options.Dangers.Count == 0 || Options.NearBand <= 0 || Options.NearCost <= 1)
+            return 0;
+        var length = AirPathResult.Distance(a, b);
+        var steps = Math.Max(1, (int)Math.Ceiling(length / SampleStep));
+        var near = 0;
+        for (var i = 0; i < steps; i++)
+        {
+            var t = (i + 0.5f) / steps;
+            if (InNear(a.X + (b.X - a.X) * t, a.Height + (b.Height - a.Height) * t, a.Y + (b.Y - a.Y) * t))
+                near++;
+        }
+        return length * near / steps;
+    }
+
     /// <summary>Сколько метров прямой ниже высоты перелёта (0 — её нет).</summary>
     public float LowLength(Position a, Position b)
     {
@@ -312,7 +362,16 @@ public sealed class AirPathFinder(IAirSpace space, AirPathOptions? options = nul
         return false;
     }
 
-    // Из пути — самые дальние видимые точки: срезать можно, если прямая свободна и в агре по ней не дольше, чем по срезаемому куску
+    private bool InNear(float x, float h, float y)
+    {
+        foreach (var d in Options.Dangers)
+            if (d.Near(x, h, y, Options.NearBand))
+                return true;
+        return false;
+    }
+
+    // Из пути — самые дальние видимые точки: срезать можно, если прямая свободна и в агре, в полосе у наземных мобов и ниже высоты
+    // перелёта по ней не дольше, чем по срезаемому куску
     private List<Position> Smooth(List<Position> raw)
     {
         var result = new List<Position> { raw[0] };
@@ -333,8 +392,11 @@ public sealed class AirPathFinder(IAirSpace space, AirPathOptions? options = nul
                 var low = 0f;
                 for (var k = i; k < j; k++)
                     low += LowLength(raw[k], raw[k + 1]);
+                var near = 0f;
+                for (var k = i; k < j; k++)
+                    near += NearLength(raw[k], raw[k + 1]);
                 if (DangerLength(raw[i], raw[j]) <= along + 0.5f && AirDanger.Entered(Options.Dangers, raw[i], raw[j]) <= entries
-                    && LowLength(raw[i], raw[j]) <= low + 0.5f)
+                    && LowLength(raw[i], raw[j]) <= low + 0.5f && NearLength(raw[i], raw[j]) <= near + 0.5f)
                 {
                     next = j;
                     break;
@@ -390,6 +452,12 @@ public sealed class AirPathFinder(IAirSpace space, AirPathOptions? options = nul
             _base = (float)Math.Floor(low);
             if (o.Cruise is { } cruise)
                 high = Math.Max(high, cruise);
+            // Над шаром наземного моба (в пределах сетки) — место, чтобы его перелететь: иначе сетка ниже его верха и поверху не пройти
+            if (o.NearBand > 0 && o.NearCost > 1)
+                foreach (var d in o.Dangers)
+                    if (d.OnGround && d.Center.X + d.Radius > _minX && d.Center.Y + d.Radius > _minY
+                        && d.Center.X - d.Radius < _minX + (_nx - 1) * Step && d.Center.Y - d.Radius < _minY + (_ny - 1) * Step)
+                        high = Math.Max(high, d.Center.Height + d.Radius);
             var top = high + Step * 3;
             if (o.Ceiling is { } ceiling)
                 top = Math.Min(top, Math.Max(ceiling, Math.Max(from.Height, to.Height)));
@@ -512,6 +580,10 @@ public sealed class AirPathFinder(IAirSpace space, AirPathOptions? options = nul
                                 cost += (o.DangerCost - 1) * length;
                             if (o.Dangers.Count > 0)
                                 cost += o.EntryCost * AirDanger.Entered(o.Dangers, here, there, length);
+                            // Сбоку от наземного моба, ниже верха его шара: он может повернуть к нам, поверху безопаснее
+                            if (o.Dangers.Count > 0 && o.NearBand > 0 && o.NearCost > 1
+                                && _finder.InNear((here.X + there.X) / 2, (here.Height + there.Height) / 2, (here.Y + there.Y) / 2))
+                                cost += (o.NearCost - 1) * length;
                             if (o.Cruise is { } cruise && (here.Height + there.Height) / 2 < cruise - LowSlack)
                                 cost += (o.LowCost - 1) * length;
                             var total = gk + cost;

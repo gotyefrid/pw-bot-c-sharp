@@ -103,6 +103,69 @@ public class AirPathFinderTests
             Assert.Equal(0, finder.DangerLength(path.Points[i - 1], path.Points[i]));
     }
 
+    // Моб стоит на ровной земле посреди прямой: шар агра 20 м, верх шара — 20 м над землёй
+    private static AirDanger Snake(bool onGround, float y = 0) => new(P(100, y, 0), 20, "Змея", 1, onGround);
+
+    private static string Text(AirPathResult path) => string.Join(" ", path.Points.Select(p => $"({p.X:0};{p.Y:0};h{p.Height:0})"));
+
+    [Fact]
+    public void FliesOverGroundMobInsteadOfPassingBeside()
+    {
+        // Обход сбоку и поверху почти одной длины: у наземного моба сбоку дороже — поверху, выше верха шара
+        var finder = new AirPathFinder(new Space((_, _) => 0), new AirPathOptions { Dangers = [Snake(true)] });
+        var path = finder.Find(P(0, 0, 5), P(200, 0, 5));
+        AssertFlyable(finder, path);
+        for (var i = 1; i < path.Points.Count; i++)
+            Assert.Equal(0, finder.DangerLength(path.Points[i - 1], path.Points[i]));
+        Assert.True(path.Points.Max(p => p.Height) >= 20, $"не поверху: {Text(path)}");
+        Assert.All(path.Points, p => Assert.True(Math.Abs(p.Y) < 5, $"ушёл в сторону: {Text(path)}"));
+    }
+
+    [Fact]
+    public void FlyingMobKeepsOldPath()
+    {
+        // Летающий моб: полосы нет — путь тот же, что и без неё (здесь — наискосок сбоку, ниже верха шара)
+        var options = new AirPathOptions { Dangers = [Snake(false)] };
+        var path = new AirPathFinder(new Space((_, _) => 0), options).Find(P(0, 0, 5), P(200, 0, 5));
+        var old = new AirPathFinder(new Space((_, _) => 0), options with { NearBand = 0 }).Find(P(0, 0, 5), P(200, 0, 5));
+        Assert.True(path.Found, path.Problem);
+        Assert.Equal(old.Points, path.Points);
+        Assert.True(path.Points.Max(p => p.Height) < 20, $"полетел поверху: {Text(path)}");
+    }
+
+    [Fact]
+    public void PassesBesideGroundMobWhenCeilingIsLow()
+    {
+        // Потолок ниже верха шара: поверху не пролететь — сбоку, но путь есть и в агр не заходит
+        var finder = new AirPathFinder(new Space((_, _) => 0), new AirPathOptions { Dangers = [Snake(true)], Ceiling = 15 });
+        var path = finder.Find(P(0, 0, 5), P(200, 0, 5));
+        AssertFlyable(finder, path);
+        for (var i = 1; i < path.Points.Count; i++)
+            Assert.Equal(0, finder.DangerLength(path.Points[i - 1], path.Points[i]));
+        Assert.All(path.Points, p => Assert.True(p.Height <= 15.01f, $"выше потолка: {Text(path)}"));
+        Assert.True(path.Points.Any(p => Math.Abs(p.Y) > 10), $"не обошёл сбоку: {Text(path)}");
+    }
+
+    [Fact]
+    public void GroundMobFarFromLineKeepsStraightPath()
+    {
+        // Моб в 60 м от прямой: до края его шара 40 м, полоса (10 м) прямую не задевает — летим прямо
+        var finder = new AirPathFinder(new Space((_, _) => 0), new AirPathOptions { Dangers = [Snake(true, 60)] });
+        var path = finder.Find(P(0, 0, 5), P(200, 0, 5));
+        Assert.Equal(2, path.Points.Count);
+        Assert.Equal(0, path.Explored);
+    }
+
+    [Fact]
+    public void FromMobsMarksGroundMobs()
+    {
+        NpcInfo Mob(uint wid, Habitat? habitat) => new(0, wid, NpcKind.Mob, NpcState.Standing, 0, P(wid * 50, 0, 0), "Моб", 0)
+            { Aggressive = true, AggroRadius = 10, Habitat = habitat };
+        var dangers = AirDanger.FromMobs([Mob(1, Habitat.Ground), Mob(2, Habitat.Ground | Habitat.Water), Mob(3, null),
+            Mob(4, Habitat.Air), Mob(5, Habitat.Ground | Habitat.Air), Mob(6, Habitat.Water)], 5);
+        Assert.Equal([true, true, true, false, false, false], dangers.Select(d => d.OnGround));
+    }
+
     [Fact]
     public void IgnoresAggroWhenNotAsked()
     {
