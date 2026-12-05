@@ -19,9 +19,9 @@ internal static class WorldCommands
 {
     public static int Snapshot(ServerProfile profile, GameProcess game)
     {
-        var reader = CreateReader(profile, game, out var names);
-        Console.WriteLine(names.Count > 0 ? $"Названия скиллов: {names.Count} из {Path.GetFileName(names.Source)}" : "Названия скиллов не прочитаны");
         var icons = LoadIcons(profile, game);
+        var reader = CreateReader(profile, game, out var names, icons);
+        Console.WriteLine(names.Count > 0 ? $"Названия скиллов: {names.Count} из {Path.GetFileName(names.Source)}" : "Названия скиллов не прочитаны");
         Console.Write(Describe(reader.Read(), full: true, icons));
         return 0;
     }
@@ -523,8 +523,8 @@ internal static class WorldCommands
     /// <summary>Читает снимок и проверяет, что значения разумные. Плюс замер скорости.</summary>
     public static int SelfTest(ServerProfile profile, GameProcess game)
     {
-        var reader = CreateReader(profile, game, out var names);
         var icons = LoadIcons(profile, game);
+        var reader = CreateReader(profile, game, out var names, icons);
         var world = reader.Read();
         var checks = new List<(bool Ok, string Text)>();
         void Check(bool ok, string text) => checks.Add((ok, text));
@@ -643,7 +643,8 @@ internal static class WorldCommands
         return icons;
     }
 
-    private static WorldReader CreateReader(ServerProfile profile, GameProcess game, out SkillNames names)
+    /// <param name="icons">Описания скиллов — для типа скилла (на кого жать скилл пета); null — тип неизвестен.</param>
+    private static WorldReader CreateReader(ServerProfile profile, GameProcess game, out SkillNames names, SkillIcons? icons = null)
     {
         names = SkillNames.LoadFromGameDirectory(Path.GetDirectoryName(game.MainModulePath)!, profile.Data.GameFiles.Pck, out var problem);
         if (problem is not null)
@@ -654,7 +655,23 @@ internal static class WorldCommands
             Console.WriteLine("⚠️ свойства вещей: " + addonsProblem);
 
         var loaded = names;
-        return new WorldReader(game, GameRoots.Find(game, game.MainModuleBase, profile.Data), profile.Data, loaded.Get);
+        return new WorldReader(game, GameRoots.Find(game, game.MainModuleBase, profile.Data), profile.Data, loaded.Get,
+            id => icons?.KindOf(id) ?? SkillKind.Unknown);
+    }
+
+    // Скилл пета для снимка: «Яростная атака» 687 ур. 1, атака, готов / перезарядка 2,0 из 8 с
+    private static string PetSkillText(SkillInfo skill)
+    {
+        var kind = skill.Kind switch
+        {
+            SkillKind.Attack => "атака",
+            SkillKind.Bless => "бафф",
+            SkillKind.Curse => "проклятие",
+            SkillKind.Unknown => "тип ?",
+            _ => $"тип {(int)skill.Kind}",
+        };
+        var cooldown = skill.IsReady ? "готов" : $"перезарядка {skill.CooldownLeftMs / 1000.0:0.0} из {skill.CooldownFullMs / 1000.0:0.#} с";
+        return $"«{skill.Name ?? "?"}» {skill.Id} ур. {skill.Level}, {kind}, {cooldown}";
     }
 
     // Перезарядка банок для снимка: «можно», «ещё 7,3 из 15 с» или «?» (поле не найдено)
@@ -685,6 +702,8 @@ internal static class WorldCommands
             ? $"Пет    {(pet.IsSummoned ? $"призван из клетки {pet.ActiveCage}, WID 0x{pet.ActiveWid:X8}" : "не призван")}; " +
               string.Join("; ", pet.Cages.Select(c => $"клетка {c.Cage}: {(c.Name is { } name ? $"{name} ({Habitats.Text(c.Habitat)}), " : "")}HP {c.HpPercent} %{(c.Hp is { } hp ? $" ({hp}/{c.MaxHp})" : "")}, ур. {c.Level}, сытость {c.Hunger}{(c.IsAlive ? "" : " (мёртв)")}"))
             : "Пет    нет");
+        foreach (var cage in w.Pet?.Cages.Where(c => c.Skills.Count > 0) ?? [])
+            s.AppendLine($"       скиллы клетки {cage.Cage}: " + string.Join(", ", cage.Skills.Select(PetSkillText)));
 
         var npcs = w.Npcs.OrderBy(n => n.Offset.Horizontal).Take(full ? 10 : 5).ToList();
         s.AppendLine($"Мобы   {w.Npcs.Count} (в игре {w.NpcCountInGame?.ToString() ?? "?"}), ближайшие:");

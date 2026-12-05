@@ -408,6 +408,19 @@ public sealed class PetOffsets
     public uint EssenceHpA { get; init; }
     public uint EssenceHpB { get; init; }
     public uint EssenceHpC { get; init; }
+    /// <summary>
+    /// Скиллы пета: <see cref="SkillSlots"/> ячеек подряд с шагом <see cref="SkillStep"/>, в начале ячейки — номер скилла (int, 0 —
+    /// пусто). 0 в профиле — не найдено: скиллы пета не читаются.
+    /// </summary>
+    public uint Skills { get; init; }
+    public uint SkillSlots { get; init; }
+    public uint SkillStep { get; init; }
+    /// <summary>В ячейке скилла: уровень (int).</summary>
+    public uint SkillLevel { get; init; }
+    /// <summary>В ячейке скилла: сколько осталось перезарядки, мс (int).</summary>
+    public uint SkillCooldownLeft { get; init; }
+    /// <summary>В ячейке скилла: полная перезарядка, мс (int).</summary>
+    public uint SkillCooldownFull { get; init; }
 }
 
 public sealed class WorldOffsets

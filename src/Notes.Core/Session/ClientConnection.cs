@@ -87,7 +87,7 @@ public sealed class ClientConnection : IDisposable
         {
             _log.Warning(e.Message);
         }
-        var reader = new WorldReader(game, _roots, profile, id => _skillNames.Get(id));
+        var reader = new WorldReader(game, _roots, profile, id => _skillNames.Get(id), id => _skillIcons.KindOf(id));
         // Читатель — факты из памяти, трекер — то, что требует истории (застрявшая цель, кто напал)
         var tracker = new NpcTracker();
         _requests = reader.Requests;

@@ -1,4 +1,4 @@
-using System.Linq;
+﻿using System.Linq;
 using Notes.Core.Memory;
 using Notes.Core.Profiles;
 using Notes.Core.World;
@@ -500,6 +500,49 @@ public class WorldReaderTests
         var scorpion = Reader(p).Read().Pet!.InCage(1)!;
 
         Assert.Equal((level, hp, maxHp), (scorpion.Level, scorpion.Hp, scorpion.MaxHp));
+    }
+
+    [Fact]
+    public void PetSkillsWithCooldownAndKind()
+    {
+        // Числа с живого Comeback 1.4.6: Ледяной монах — 749 ур. 2, перезарядка 2000 из 8000 мс; 759 «Прочная шкура» — бафф пета.
+        // Пустые ячейки (номер 0) пропускаются
+        var p = new ProfileCatalog().Load("comeback146").Data;
+        const uint manager = 0x2000_0000, pet = 0x2001_0000;
+        BuildWorld(petManager: manager, profile: p);
+        _memory.Map(manager, 0x100);
+        _memory.WriteUInt32(manager + p.PetManager.ActiveCage, 0);
+        _memory.WriteUInt32(manager + p.PetManager.Cages, pet);
+        _memory.Map(pet, 0x400);
+        var slot = pet + p.Pet.Skills;
+        _memory.WriteUInt32(slot, 749);
+        _memory.WriteUInt32(slot + p.Pet.SkillLevel, 2);
+        _memory.WriteUInt32(slot + p.Pet.SkillCooldownLeft, 2000);
+        _memory.WriteUInt32(slot + p.Pet.SkillCooldownFull, 8000);
+        _memory.WriteUInt32(slot + 2 * p.Pet.SkillStep, 759);
+        _memory.WriteUInt32(slot + 2 * p.Pet.SkillStep + p.Pet.SkillLevel, 2);
+        var reader = new WorldReader(_memory, new GameRoots(_memory, BasePointer, p), p, skillKind: id => id == 759 ? SkillKind.PetBless : SkillKind.Attack);
+
+        var skills = reader.Read().Pet!.InCage(1)!.Skills;
+
+        Assert.Equal([749, 759], skills.Select(s => s.Id));
+        Assert.Equal((2, 2000, 8000, false), (skills[0].Level, skills[0].CooldownLeftMs, skills[0].CooldownFullMs, skills[0].IsReady));
+        Assert.True(skills[1].IsReady);
+        Assert.Equal(SkillKind.PetBless, skills[1].Kind);
+    }
+
+    [Fact]
+    public void PetSkillsNotReadWhereNotFound()
+    {
+        // В PW Classic скиллы пета не сверены: в профиле пусто — список пустой, мусор из памяти не читается
+        const uint manager = 0x2000_0000, pet = 0x2001_0000;
+        BuildWorld(petManager: manager);
+        _memory.Map(manager, 0x100);
+        _memory.WriteUInt32(manager + Profile.PetManager.Cages, pet);
+        _memory.Map(pet, 0x400);
+        _memory.WriteUInt32(pet + 0x40, 687);
+
+        Assert.Empty(Reader().Read().Pet!.InCage(1)!.Skills);
     }
 
     [Fact]

@@ -61,6 +61,8 @@ public enum ActionSlot
     Pet,
     /// <summary>Приказ пету.</summary>
     PetOrder,
+    /// <summary>Скилл пета; в ключе — его ID.</summary>
+    PetSkill,
     /// <summary>Прервать каст или копание.</summary>
     Cancel,
     /// <summary>Открыть панель банка.</summary>
@@ -1281,6 +1283,43 @@ public sealed class RevivePetAction(int cage, int skill) : GameAction
             ? Verdict.Rejected($"каст сбили через {(_castEnded.Value - start.Time).TotalSeconds:0.0} с")
             : Verdict.Pending;
     }
+}
+
+/// <summary>
+/// Скилл пета, как кнопкой панели пета. Подтверждение — скилл призванного пета ушёл на перезарядку. Атаку пет жмёт, только
+/// добежав до моба, поэтому срок — по тому, сколько ему бежать (как у <see cref="PetAttackAction"/>); бафф на себя — сразу.
+/// Тело перса не занимает: идёт вместе с боем и кастами.
+/// </summary>
+/// <param name="targetWid">Моб (атака, проклятие) или сам пет (бафф).</param>
+/// <param name="distance">Сколько метров пету до цели; null — не знаем или бафф.</param>
+public sealed class PetSkillAction(int skillId, string title, uint targetWid, float? distance = null) : GameAction
+{
+    private const float PetSpeed = 4f;
+    private static readonly TimeSpan Reserve = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan MinTimeout = TimeSpan.FromSeconds(3);
+
+    public int SkillId { get; } = skillId;
+    public uint TargetWid { get; } = targetWid;
+    public override string Name => $"скилл пета {title} → 0x{TargetWid:X8}{(distance is { } d ? $" ({d:0} м от пета)" : "")}";
+    public override ActionSlot Slot => ActionSlot.PetSkill;
+    public override uint SlotId => (uint)SkillId;
+
+    public override TimeSpan Timeout => distance is { } d
+        ? TimeSpan.FromSeconds(Math.Max(MinTimeout.TotalSeconds, d / PetSpeed + Reserve.TotalSeconds))
+        : MinTimeout;
+
+    public override string? Precondition(WorldState now) => now.Pet?.Summoned switch
+    {
+        null => "пет не призван",
+        { } pet when pet.Skill(SkillId) is null => "у пета нет этого скилла",
+        { } pet when pet.Skill(SkillId) is { IsReady: false } => "скилл пета на перезарядке",
+        _ => null,
+    };
+
+    public override CallResult Send(GameControl control, WorldState now) => control.Calls.PetSkill(SkillId, TargetWid);
+
+    public override Verdict Check(WorldState start, WorldState now)
+        => now.Pet?.Summoned?.Skill(SkillId) is { IsReady: false } ? Verdict.Confirmed() : Verdict.Pending;
 }
 
 /// <summary>

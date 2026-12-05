@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -34,6 +34,8 @@ public sealed class GameCaller : IGameActions
 {
     /// <summary>Номер приказа пету «атаковать» (как Alt+1).</summary>
     public const uint PetCommandAttack = 1;
+    // Приказ пету «скилл»: данные — номер скилла (int) и pvpMask (1 байт), как шлёт кнопка панели пета
+    public const uint PetCommandSkill = 4;
 
     /// <summary>Адрес данных, записанных рядом с заглушкой.</summary>
     private const string DataArg = "data";
@@ -573,6 +575,10 @@ public sealed class GameCaller : IGameActions
     /// <summary>Приказ пету атаковать цель (данные — 1 байт pvpMask = 0).</summary>
     public CallResult PetAttack(uint targetWid)
         => Call(GameFunctions.PetCtrl, [0], ("target", targetWid), ("command", PetCommandAttack), ("size", 1));
+
+    /// <summary>Скилл пета, как кнопкой панели пета: цель — моб (атака, проклятие) или сам пет (бафф).</summary>
+    public CallResult PetSkill(int skillId, uint targetWid)
+        => Call(GameFunctions.PetCtrl, [.. BitConverter.GetBytes(skillId), 0], ("target", targetWid), ("command", PetCommandSkill), ("size", 5));
 
     /// <summary>Скилл как нажатием кнопки: клиент сам подходит на дальность. target 0 — текущая цель.</summary>
     public CallResult ApplySkill(int skillId, uint targetWid)

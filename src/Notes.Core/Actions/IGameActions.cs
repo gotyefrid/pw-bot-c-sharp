@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using Notes.Core.Calls;
 using Notes.Core.Profiles;
 using Notes.Core.World;
@@ -33,6 +33,9 @@ public interface IGameActions
     CallResult ApplySkill(int skillId, uint targetWid);
 
     CallResult PetAttack(uint targetWid);
+
+    /// <summary>Скилл пета: цель — моб (атака, проклятие) или сам пет (бафф).</summary>
+    CallResult PetSkill(int skillId, uint targetWid);
 
     /// <summary>Отменить текущее действие (каст, копание) — как Esc.</summary>
     CallResult CancelAction();

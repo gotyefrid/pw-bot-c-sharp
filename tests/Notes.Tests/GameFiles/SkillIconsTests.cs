@@ -1,7 +1,8 @@
-using System;
+﻿using System;
 using System.Text;
 using Notes.Core.GameFiles;
 using Notes.Core.Memory;
+using Notes.Core.World;
 using Xunit;
 
 namespace Notes.Tests.GameFiles;
@@ -73,6 +74,30 @@ public class SkillIconsTests
         Assert.Equal("剧毒蛊.dds", files[299]);
         Assert.Equal("治疗宠物.dds", files[330]);
         Assert.Equal("水煞.dds", files[167]);
+    }
+
+    [Fact]
+    public void KindComesFromSkillDescription()
+    {
+        // Тип — байт +0x1C описания (как его читает GNET::ElementSkill::GetType): атака, проклятие, бафф пета
+        var memory = LibraryImage();
+        var attack = Text(memory, Constants + 0x100, "冰弹.dds");
+        var taunt = Text(memory, Constants + 0x120, "怒吼.dds");
+        var shell = Text(memory, Constants + 0x140, "硬皮.dds");
+        Describe(memory, Data, Constants, 749, attack);
+        memory.WriteBytes(Data + 0x1C, [1]);
+        Describe(memory, Data + 0xA0, Constants, 753, taunt);
+        memory.WriteBytes(Data + 0xA0 + 0x1C, [3]);
+        Describe(memory, Data + 0x140, Constants, 759, shell);
+        memory.WriteBytes(Data + 0x140 + 0x1C, [10]);
+
+        var stubs = SkillIcons.ReadStubs(memory, Library);
+
+        Assert.Equal(SkillKind.Attack, stubs[749].Kind);
+        Assert.Equal(SkillKind.Curse, stubs[753].Kind);
+        Assert.Equal(SkillKind.PetBless, stubs[759].Kind);
+        Assert.True(stubs[753].Kind.HitsEnemy());
+        Assert.False(stubs[759].Kind.HitsEnemy());
     }
 
     [Fact]

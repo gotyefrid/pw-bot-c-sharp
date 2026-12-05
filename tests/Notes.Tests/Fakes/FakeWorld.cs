@@ -207,6 +207,7 @@ internal sealed class FakeActions : IGameActions, IGameKeys
     public CallResult CastSkill(int skillId, uint targetWid) => Record($"cast {skillId} {targetWid:X}");
     public CallResult ApplySkill(int skillId, uint targetWid) => Record($"apply {skillId} {targetWid:X}");
     public CallResult PetAttack(uint targetWid) => Record($"pet-attack {targetWid:X}");
+    public CallResult PetSkill(int skillId, uint targetWid) => Record($"pet-skill {skillId} {targetWid:X}");
     public CallResult CancelAction() => Record("cancel");
     public CallResult OpenBank() => Record("bank");
     public CallResult OpenShop() => Record("shop");

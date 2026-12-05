@@ -1091,6 +1091,7 @@ public class ActionRunnerTests
         public CallResult CastSkill(int skillId, uint targetWid) => Slow();
         public CallResult ApplySkill(int skillId, uint targetWid) => Slow();
         public CallResult PetAttack(uint targetWid) => Slow();
+        public CallResult PetSkill(int skillId, uint targetWid) => Slow();
         public CallResult CancelAction() => Slow();
         public CallResult OpenBank() => Slow();
         public CallResult OpenShop() => Slow();

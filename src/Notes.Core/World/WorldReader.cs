@@ -39,6 +39,7 @@ public sealed class WorldReader
     private readonly GameRoots _roots;
     private readonly ProfileData _p;
     private readonly Func<int, string?> _skillName;
+    private readonly Func<int, SkillKind> _skillKind;
     private readonly SkillRangeReader _ranges;
     private readonly SkillCostReader _costs;
     private readonly TeleportReader _teleports;
@@ -70,12 +71,14 @@ public sealed class WorldReader
     private const int MoveEnvAir = 2;
     private const int SittingBit = 0x20;
 
-    public WorldReader(IMemory memory, GameRoots roots, ProfileData profile, Func<int, string?>? skillName = null)
+    /// <param name="skillKind">Тип скилла по номеру (библиотека скиллов клиента); null — не знаем.</param>
+    public WorldReader(IMemory memory, GameRoots roots, ProfileData profile, Func<int, string?>? skillName = null, Func<int, SkillKind>? skillKind = null)
     {
         _memory = memory;
         _roots = roots;
         _p = profile;
         _skillName = skillName ?? (_ => null);
+        _skillKind = skillKind ?? (_ => SkillKind.Unknown);
         _ranges = new SkillRangeReader(memory, profile.Skill.Range);
         _costs = new SkillCostReader(memory, profile.Skill.Range);
         _teleports = new TeleportReader(memory, roots, profile);
@@ -1034,6 +1037,7 @@ public sealed class WorldReader
                 Habitat = essence?.Habitat,
                 Level = level,
                 MaxHp = level > 0 && essence?.Hp is { } hp ? hp.MaxHp(level) : 0,
+                Skills = ReadPetSkills(address),
             });
         }
 
@@ -1042,6 +1046,28 @@ public sealed class WorldReader
 
         var active = b.Int32(m.ActiveCage);
         return new PetState(active >= 0 && active < m.CageCount ? active + 1 : null, b.UInt32(m.ActivePetWid), cages);
+    }
+
+    // Скиллы пета: ячейки подряд, пустая — номер 0
+    private IReadOnlyList<SkillInfo> ReadPetSkills(uint pet)
+    {
+        var p = _p.Pet;
+        if (p.Skills == 0 || p.SkillSlots == 0 || p.SkillStep == 0
+            || !MemoryBlock.TryRead(_memory, pet + p.Skills, (int)(p.SkillSlots * p.SkillStep), out var b))
+            return [];
+
+        var skills = new List<SkillInfo>();
+        for (var slot = 0u; slot < p.SkillSlots; slot++)
+        {
+            var at = slot * p.SkillStep;
+            var id = b.Int32(at);
+            if (id is <= 0 or > 0xFFFF)
+                continue;
+            skills.Add(new SkillInfo(id, b.Int32(at + p.SkillLevel), Math.Max(0, b.Int32(at + p.SkillCooldownLeft)),
+                b.Int32(at + p.SkillCooldownFull), 0, _skillName(id)) { Kind = _skillKind(id) });
+        }
+
+        return skills;
     }
 
     // Запись питомца в справочнике не меняется, пока клиент запущен, — по tid читаем один раз (не нашли — попробуем в другой раз)

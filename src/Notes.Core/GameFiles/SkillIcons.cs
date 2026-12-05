@@ -1,10 +1,11 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
 using Notes.Core.Memory;
 using Notes.Core.Profiles;
+using Notes.Core.World;
 
 namespace Notes.Core.GameFiles;
 
@@ -19,6 +20,10 @@ namespace Notes.Core.GameFiles;
 /// 1..65535. Верное расстояние даёт больше всех разных номеров: у Comeback 1.3.6 и 1.4.6 и PW Classic это −0x10 (номер +4,
 /// иконка +0x14), в 3–6 раз больше следующего.
 /// </para>
+/// <para>
+/// Там же — тип скилла (атака, бафф, проклятие): байт +0x1C описания, то есть номер + 0x18. Так его читает функция библиотеки
+/// GNET::ElementSkill::GetType (экспорт по имени) — у всех трёх серверов «return *(char*)(описание + 0x1c)».
+/// </para>
 /// </summary>
 public sealed class SkillIcons
 {
@@ -32,17 +37,24 @@ public sealed class SkillIcons
     private const int Reach = 0x40;
     // Второе по числу скиллов расстояние должно отставать хотя бы вдвое — иначе неясно, где номер
     private const int MinLead = 2;
+    // Тип скилла — от номера в описании (номер +4, тип +0x1C)
+    private const int KindFromId = 0x18;
 
     private readonly Dictionary<int, string> _files;
+    private readonly Dictionary<int, SkillKind> _kinds;
     private readonly IconAtlas _atlas;
 
-    private SkillIcons(Dictionary<int, string> files, IconAtlas atlas)
+    private SkillIcons(Dictionary<int, string> files, Dictionary<int, SkillKind> kinds, IconAtlas atlas)
     {
         _files = files;
+        _kinds = kinds;
         _atlas = atlas;
     }
 
-    public static SkillIcons Empty { get; } = new(new Dictionary<int, string>(), IconAtlas.Empty);
+    public static SkillIcons Empty { get; } = new(new Dictionary<int, string>(), new Dictionary<int, SkillKind>(), IconAtlas.Empty);
+
+    /// <summary>Тип скилла из его описания; <see cref="SkillKind.Unknown"/> — описания нет.</summary>
+    public SkillKind KindOf(int skillId) => _kinds.TryGetValue(skillId, out var kind) ? kind : SkillKind.Unknown;
 
     /// <summary>У скольких скиллов нашлась картинка.</summary>
     public int Count => _files.Count(f => _atlas.Contains(f.Value));
@@ -59,12 +71,15 @@ public sealed class SkillIcons
     public static SkillIcons Load(GameProcess game, ProfileData profile, out string? problem)
     {
         var files = new Dictionary<int, string>();
+        var kinds = new Dictionary<int, SkillKind>();
         foreach (var library in game.ModuleBasesStartingWith(Library))
         {
-            foreach (var file in ReadFiles(game, library))
+            foreach (var stub in ReadStubs(game, library))
             {
-                if (!files.ContainsKey(file.Key))
-                    files[file.Key] = file.Value;
+                if (files.ContainsKey(stub.Key))
+                    continue;
+                files[stub.Key] = stub.Value.File;
+                kinds[stub.Key] = stub.Value.Kind;
             }
         }
 
@@ -74,12 +89,20 @@ public sealed class SkillIcons
             return Empty;
         }
 
+        // Картинок нет — типы скиллов всё равно нужны (на кого жать скилл пета)
         var atlas = IconAtlas.LoadFromGameDirectory(Path.GetDirectoryName(game.MainModulePath)!, "skill", profile.GameFiles.Pck, out problem);
-        return atlas.Count == 0 ? Empty : new SkillIcons(files, atlas);
+        return new SkillIcons(files, kinds, atlas.Count == 0 ? IconAtlas.Empty : atlas);
     }
 
     /// <summary>Номер скилла → имя файла иконки по описаниям в данных библиотеки; не узнали, где номер, — пусто.</summary>
     internal static Dictionary<int, string> ReadFiles(IMemory memory, uint library)
+        => ReadStubs(memory, library).ToDictionary(s => s.Key, s => s.Value.File);
+
+    /// <summary>Описание скилла: файл иконки и тип.</summary>
+    internal readonly record struct Stub(string File, SkillKind Kind);
+
+    /// <summary>Номер скилла → иконка и тип по описаниям в данных библиотеки; не узнали, где номер, — пусто.</summary>
+    internal static Dictionary<int, Stub> ReadStubs(IMemory memory, uint library)
     {
         var sections = ModuleSections.Read(memory, library)
             .Where(s => !s.IsCode && s.Size > 0)
@@ -122,9 +145,9 @@ public sealed class SkillIcons
         }
 
         // Номер на расстоянии shift от указателя на иконку; у одного скилла бывает несколько описаний — берём первое
-        Dictionary<int, string> FilesAt(int shift)
+        Dictionary<int, Stub> FilesAt(int shift)
         {
-            var files = new Dictionary<int, string>();
+            var files = new Dictionary<int, Stub>();
             foreach (var (bytes, at, file) in icons)
             {
                 var id = at + shift;
@@ -132,7 +155,7 @@ public sealed class SkillIcons
                     continue;
                 var skill = BitConverter.ToInt32(bytes, id);
                 if (skill is > 0 and <= MaxSkillId && !files.ContainsKey(skill) && Constant(BitConverter.ToUInt32(bytes, id - 4), out _) is not null)
-                    files[skill] = file;
+                    files[skill] = new Stub(file, id + KindFromId < bytes.Length ? (SkillKind)bytes[id + KindFromId] : SkillKind.Unknown);
             }
 
             return files;
@@ -142,6 +165,6 @@ public sealed class SkillIcons
             .Select(FilesAt).OrderByDescending(f => f.Count).Take(2).ToList();
         return ranked.Count > 0 && ranked[0].Count > 0 && (ranked.Count < 2 || ranked[1].Count * MinLead <= ranked[0].Count)
             ? ranked[0]
-            : new Dictionary<int, string>();
+            : new Dictionary<int, Stub>();
     }
 }

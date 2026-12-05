@@ -8,6 +8,7 @@ using Notes.Core.Actions;
 using Notes.Core.Calls;
 using Notes.Core.Clicker;
 using Notes.Core.Clients;
+using Notes.Core.GameFiles;
 using Notes.Core.Logging;
 using Notes.Core.Memory;
 using Notes.Core.Profiles;
@@ -63,6 +64,7 @@ internal static class ActCommands
           act pet-heal          вылечить призванного пета
           act pet-revive [клетка]  воскресить мёртвого пета
           act pet-attack [WID]  приказать пету атаковать цель; с WID (hex, как в snapshot) — этого моба, а не цель
+          act pet-skill [номер]  скилл призванного пета (без номера — первый); атака и проклятие — на цель перса, бафф — на пета
           act pickup            подобрать ближайший предмет «как мышкой»
           act cancel            прервать каст или копание (как Esc)
           act gather            собрать ближайший ресурс (до 50 м) «как мышкой»; для руды нужна кирка в сумке
@@ -156,7 +158,9 @@ internal static class ActCommands
         rest = rest.Where(a => a != game.Pid.ToString(CultureInfo.InvariantCulture)).ToArray();
         var data = profile.Data;
         var roots = GameRoots.Find(game, game.MainModuleBase, data);
-        var reader = new WorldReader(game, roots, data);
+        // Тип скилла (на кого жать скилл пета) — из описаний скиллов в памяти клиента; читаем, только когда нужен
+        var icons = name == "pet-skill" ? SkillIcons.Load(game, data, out _) : SkillIcons.Empty;
+        var reader = new WorldReader(game, roots, data, skillKind: icons.KindOf);
 
         // Вызовы — в главном потоке игры через её окно; --thread — по-старому, отдельным потоком
         var transport = rest.Contains("--thread") ? CallTransport.Thread : CallTransport.Window;
@@ -583,6 +587,22 @@ internal static class ActCommands
 
             case "pet-revive":
                 return new RevivePetAction(number ?? 1, skills.RevivePet);
+
+            case "pet-skill":
+                problem = "пет не призван";
+                if (w.Pet?.Summoned is not { } summoned)
+                    return null;
+                problem = number is { } wanted ? $"у пета нет скилла {wanted}" : "у пета нет скиллов";
+                if ((number is { } id ? summoned.Skill(id) : summoned.Skills.FirstOrDefault()) is not { } petSkill)
+                    return null;
+                problem = "нет цели для атаки пета";
+                var onEnemy = petSkill.Kind.HitsEnemy();
+                if (onEnemy && w.Host.TargetWid == 0)
+                    return null;
+                var to = onEnemy ? w.Host.TargetWid : w.Pet.ActiveWid;
+                var petNpc = w.Npcs.FirstOrDefault(n => n.Wid == w.Pet.ActiveWid);
+                var aim = onEnemy ? w.Npcs.FirstOrDefault(n => n.Wid == to) : null;
+                return new PetSkillAction(petSkill.Id, petSkill.Name is { } skillName ? $"«{skillName}»" : $"скилл {petSkill.Id}", to, aim is not null && petNpc is not null ? petNpc.Position.DistanceTo(aim.Position) : null);
 
             case "pet-attack":
                 if (args.Select(a => a.StartsWith("0x") ? a.Substring(2) : a)

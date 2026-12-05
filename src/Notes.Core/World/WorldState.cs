@@ -650,6 +650,33 @@ public sealed record SkillInfo(int Id, int Level, int CooldownLeftMs, int Cooldo
 
     /// <summary>Сколько маны тратит; null — не знаем (код функции маны незнакомый) или на этом сервере не найдено.</summary>
     public float? ManaCost { get; init; }
+
+    /// <summary>Тип скилла из библиотеки скиллов клиента; <see cref="SkillKind.Unknown"/> — не знаем.</summary>
+    public SkillKind Kind { get; init; }
+}
+
+/// <summary>Тип скилла, как его знает игра (поле описания скилла в elementskill*.dll; другие числа — пассивные, предметные и т. п.).</summary>
+public enum SkillKind : byte
+{
+    Unknown = 0,
+    /// <summary>Атака: бьёт цель.</summary>
+    Attack = 1,
+    /// <summary>Бафф: на себя или своего.</summary>
+    Bless = 2,
+    /// <summary>Проклятие (дебафф) на цель.</summary>
+    Curse = 3,
+    /// <summary>Бафф пета на себя: «Прочная шкура» (1.4.6).</summary>
+    PetBless = 10,
+}
+
+public static class SkillKinds
+{
+    /// <summary>
+    /// Бьёт врага (атака или проклятие): жать на моба. Остальное игра у пета жмёт на самого пета — так шлёт кнопка панели пета
+    /// (тип 1 или 3 — цель перса, иначе — сам пет). Как найти: обработчик кнопки скилла пета шлёт приказ пету 4, перед ним
+    /// GNET::ElementSkill::GetType и «cmp al, 1 / cmp al, 3» — тогда цель [перс + цель], иначе WID призванного пета.
+    /// </summary>
+    public static bool HitsEnemy(this SkillKind kind) => kind is SkillKind.Attack or SkillKind.Curse;
 }
 
 /// <summary>
@@ -660,6 +687,9 @@ public sealed record PetState(int? ActiveCage, uint ActiveWid, IReadOnlyList<Pet
     public bool IsSummoned => ActiveCage is not null && ActiveWid != 0;
 
     public PetInCage? InCage(int cage) => Cages.FirstOrDefault(p => p.Cage == cage);
+
+    /// <summary>Призванный пет (его клетка); null — не призван.</summary>
+    public PetInCage? Summoned => IsSummoned && ActiveCage is { } cage ? InCage(cage) : null;
 }
 
 /// <summary>Пет в клетке (1..10).</summary>
@@ -687,6 +717,11 @@ public sealed record PetInCage(int Cage, float HpRatio, int Hunger)
 
     /// <summary>Как в старом боте: сытость больше 0 — пора кормить.</summary>
     public bool IsHungry => Hunger > 0;
+
+    /// <summary>Скиллы пета (кнопки панели пета) с перезарядкой; пусто — нет или на этом сервере не найдено.</summary>
+    public IReadOnlyList<SkillInfo> Skills { get; init; } = [];
+
+    public SkillInfo? Skill(int id) => Skills.FirstOrDefault(s => s.Id == id);
 
     public bool Lives(Habitat where) => Habitat is { } h && (h & where) != 0;
 
