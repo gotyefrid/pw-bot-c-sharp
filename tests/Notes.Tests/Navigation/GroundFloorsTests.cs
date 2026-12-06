@@ -357,4 +357,34 @@ public class GroundFloorsTests
 
         Assert.False(path.Found);
     }
+
+    [Fact]
+    public void JumpsOntoDeckHigherThanTwoMeters()
+    {
+        // Настил 2,5…2,8 м на сваях (под ним проходят), подъёма нет: прыжок сетки на +2,8 м — как у PW Classic на настил +2,2…2,4 м
+        var space = Space(0, Box(0, 0, 2.5f, 30, 30, 2.8f));
+
+        var path = new GroundPathFinder(space, WithJumps).Find(P(-10, 15), P(15, 15, 2.8f));
+
+        Assert.True(path.Found, path.Problem);
+        Assert.NotEmpty(path.Jumps);
+        Assert.Equal(2.8f, path.Points[path.Points.Count - 1].Height);
+    }
+
+    // Дом 6 м x 10…30, y −8…8 между началом (0; 0) и целью (40; 0): по земле — обход 47 м, по крыше — двойной на +6 м
+    private static AirSpace HouseBetween() => Space(0, Box(10, -8, 0, 30, 8, 6));
+
+    [Fact]
+    public void WalksAroundHouseRatherThanOverRoofWhenNearlyAsFast()
+    {
+        // Крыша быстрее обхода на секунду: надбавка за подъём выше 2 м (4 м × 0,5 с) её перевешивает — путь по земле
+        var path = new GroundPathFinder(HouseBetween(), WithJumps).Find(P(0, 0), P(40, 0));
+        Assert.True(path.Found, path.Problem);
+        Assert.All(path.Points, p => Assert.Equal(0f, p.Height));
+
+        // Без надбавки — по крыше
+        var roof = new GroundPathFinder(HouseBetween(), WithJumps with { ModelClimbPenalty = 0 }).Find(P(0, 0), P(40, 0));
+        Assert.True(roof.Found, roof.Problem);
+        Assert.Contains(roof.Points, p => p.Height > 5);
+    }
 }
