@@ -49,6 +49,11 @@ public readonly record struct FollowStep(FollowState State, Position? Point = nu
 /// <see cref="StuckTime"/> — команду ещё раз, потом пересчёт; <see cref="MaxStucks"/> раз подряд — не дойти.
 /// </para>
 /// <para>
+/// По земле полов в одном месте бывает несколько (дорога и мост над ней, земля и плита): точка пути пройдена и цель достигнута,
+/// только если перс ещё и на её этаже — ноги не дальше <see cref="FloorGap"/> по высоте от пола точки. Стоим — сдвиг меньше
+/// <see cref="StuckMove"/> в 3D: сошёл с плиты вниз на месте — сдвинулся, а не застрял.
+/// </para>
+/// <para>
 /// Цель дальше <see cref="Horizon"/> — путь считается по этапам: только до точки в <see cref="Horizon"/> м в сторону цели (загорожена —
 /// чуть в сторону), а по мере хода этап сдвигается дальше. Весь километровый путь целиком не считаем: секунда счёта и много
 /// памяти, а мобы по дороге всё равно сдвинутся. Тупик дальше этапа (озеро, хребет) этот способ не видит.
@@ -92,6 +97,14 @@ public sealed class PathFollower
     /// <summary>Сели ближе этого к точке прыжка (по горизонтали) — прыжок вышел, м.</summary>
     public const float JumpLanded = 3f;
 
+    /// <summary>
+    /// По земле перс на этаже точки, если его ноги и пол точки расходятся по высоте не больше этого, м. Перс опирается на самое
+    /// высокое место пола в круге тела: на пандусе 28° он до 0,3 м выше плоскости под центром, а у точки стоит не ровно в ней (до
+    /// <see cref="Reached"/> 0,5 м — ещё ±0,27 м по пандусу); уступ до 0,6 м перс берёт шагом — это тот же этаж. Соседний этаж —
+    /// не ближе уступа, который шагом не взять (плиты в городе — 1,4 м), а мост — выше роста (2,2 м). 1 м — между ними.
+    /// </summary>
+    public const float FloorGap = 1f;
+
     /// <param name="tolerance">До цели ближе — дошли, м (по земле — по горизонтали).</param>
     /// <param name="cruise">Высота перелёта в воздухе (<see cref="AirPathOptions.Cruise"/>); null — не держим.</param>
     public PathFollower(PathPlanner planner, Position goal, PathMode mode, float tolerance = 1f, float? cruise = null)
@@ -122,7 +135,7 @@ public sealed class PathFollower
     /// <summary>Точка пути, к которой идём сейчас.</summary>
     public Position? Target => _path is { Found: true } p && _next < p.Points.Count ? p.Points[_next] : null;
 
-    /// <summary>Точка пройдена ближе этого, м: по земле — 0,5 (по горизонтали), в воздухе — 1.</summary>
+    /// <summary>Точка пройдена ближе этого, м: по земле — 0,5 (по горизонтали, и на её этаже — <see cref="FloorGap"/>), в воздухе — 1.</summary>
     public float Reached => _mode == PathMode.Ground ? 0.5f : 1f;
 
     /// <summary>Перс сел или взлетел — дальше вести так (путь пересчитается сразу).</summary>
@@ -137,11 +150,11 @@ public sealed class PathFollower
     /// <summary>Ход ведения: где перс сейчас, когда, и шары агра (для полёта; null — не облетать).</summary>
     public FollowStep Tick(DateTime now, Position here, IReadOnlyList<AirDanger>? dangers = null)
     {
-        if (Distance(here, Goal) <= Tolerance)
+        if (Distance(here, Goal) <= Tolerance && OnGoalFloor(here))
             return new FollowStep(FollowState.Arrived);
 
-        // Стоим ли: с прошлого сдвига меньше StuckMove за StuckTime
-        if (_sent is null || Distance(here, _lastPlace) > StuckMove)
+        // Стоим ли: с прошлого сдвига меньше StuckMove за StuckTime (в 3D: спуск с плиты или подъём по ступеням на месте — сдвиг)
+        if (_sent is null || here.DistanceTo(_lastPlace) > StuckMove)
         {
             if (_sent is not null)
                 _stucks = 0;
@@ -165,9 +178,9 @@ public sealed class PathFollower
         // и перс бегал бы между двумя такими местами, не прыгая
         if (!stuck && _path is { Found: true } current && _mode == PathMode.Ground)
         {
-            while (_next < current.Points.Count - 1 && Distance(here, current.Points[_next]) <= Reached)
+            while (_next < current.Points.Count - 1 && At(here, current, _next, Reached))
                 _next++;
-            if (current.Jumps.ContainsKey(_next - 1) && Distance(here, current.Points[_next - 1]) <= Reached * 2)
+            if (current.Jumps.ContainsKey(_next - 1) && At(here, current, _next - 1, Reached * 2))
                 return Proceed(here, note);
         }
         PlannedPath? fresh = null;
@@ -265,7 +278,7 @@ public sealed class PathFollower
     {
         // Пройденные точки — дальше (последнюю — нет: это цель, до неё — Tolerance)
         var points = _path!.Points;
-        while (_next < points.Count - 1 && Distance(here, points[_next]) <= Reached)
+        while (_next < points.Count - 1 && At(here, _path, _next, Reached))
             _next++;
         var target = points[_next];
 
@@ -310,13 +323,14 @@ public sealed class PathFollower
     private System.Threading.Tasks.Task<PlannedPath>? _planning;
     private bool _stuckReplan;
 
-    // Путь посчитан от места, где перс был раньше: к какой точке идти теперь — за ближайшей, если мимо неё уже идём к следующей
+    // Путь посчитан от места, где перс был раньше: к какой точке идти теперь — за ближайшей (с учётом этажа), если мимо неё уже идём
+    // к следующей
     private int Nearest(PlannedPath path, Position here)
     {
         var points = path.Points;
         var best = 1;
         for (var i = 1; i < points.Count; i++)
-            if (Distance(here, points[i]) < Distance(here, points[best]))
+            if (Apart(here, path, i) < Apart(here, path, best))
                 best = i;
         if (best < points.Count - 1 && !path.Jumps.ContainsKey(best)
             && Distance(here, points[best + 1]) < Distance(points[best], points[best + 1]))
@@ -384,6 +398,51 @@ public sealed class PathFollower
     }
 
     private float Distance(Position a, Position b) => _mode == PathMode.Ground ? a.HorizontalDistanceTo(b) : a.DistanceTo(b);
+
+    // Перс у точки пути с номером i: ближе radius (по земле — по горизонтали) и на её этаже
+    private bool At(Position here, PlannedPath path, int i, float radius)
+        => Distance(here, path.Points[i]) <= radius && OnFloor(here, path, i);
+
+    // По земле ноги перса на этаже точки i (у конца пути, если он — цель, — на полу цели); на воде, в воздухе — всегда
+    private bool OnFloor(Position here, PlannedPath path, int i)
+    {
+        if (_mode != PathMode.Ground || path.Mode != PathMode.Ground || path.Wet is { } wet && i < wet.Count && wet[i])
+            return true;
+        if (i == path.Points.Count - 1 && path.Points[i].HorizontalDistanceTo(Goal) < 0.01f)
+            return OnGoalFloor(here);
+        return Math.Abs(here.Height - path.Points[i].Height) <= FloorGap;
+    }
+
+    // Для выбора ближайшей точки: по земле на чужом этаже — дальше на 10 м за каждый метр сверх FloorGap
+    private float Apart(Position here, PlannedPath path, int i)
+    {
+        var d = Distance(here, path.Points[i]);
+        if (_mode != PathMode.Ground || OnFloor(here, path, i))
+            return d;
+        return d + 10 * (Math.Abs(here.Height - path.Points[i].Height) - FloorGap);
+    }
+
+    // Пол цели: считается один раз, когда перс у цели по горизонтали (место вокруг уже прочитано); null — не знаем
+    private Floor? _goalFloor;
+    private bool _goalFloorKnown;
+
+    /// <summary>
+    /// По земле перс на этаже цели: ноги не дальше от её пола (<see cref="PathPlanner.FloorOf"/>), чем <see cref="FloorGap"/>, а при
+    /// большом <see cref="Tolerance"/> (стрелять издали) — чем Tolerance: допуск — цилиндр, не ниже этажа. Цель на воде (плывём на
+    /// любой глубине) или пола не знаем — как раньше, по горизонтали; в воздухе — всегда (там расстояние в 3D).
+    /// </summary>
+    private bool OnGoalFloor(Position here)
+    {
+        if (_mode != PathMode.Ground)
+            return true;
+        if (!_goalFloorKnown)
+        {
+            _goalFloor = _planner.FloorOf(here, Goal, Goal);
+            _goalFloorKnown = true;
+        }
+        return _goalFloor is not { } floor || floor.Kind == FloorKind.Water
+               || Math.Abs(here.Height - floor.Height) <= Math.Max(FloorGap, Tolerance);
+    }
 
     // Секунды по остатку текущего пути отсюда; null — остаток не годится (агр, препятствие) или пути нет
     private float? StillGood(Position here, IReadOnlyList<AirDanger>? dangers)

@@ -24,6 +24,12 @@ public sealed record PlannedPath(PathMode Mode, IReadOnlyList<Position> Points, 
     /// <summary>Прыжки (по земле): номер точки, откуда прыгать к следующей, → двойной ли.</summary>
     public IReadOnlyDictionary<int, JumpKind> Jumps { get; init; } = GroundPathResult.NoJumps;
 
+    /// <summary>
+    /// По земле: точка на воде (её высота — поверхность). Высоту ног у такой точки ведение не сверяет: в воде перс плывёт на любой
+    /// глубине, по колено стоит на дне. null — не знаем (в воздухе, пути нет).
+    /// </summary>
+    public IReadOnlyList<bool>? Wet { get; init; }
+
     /// <summary>Длина: по земле — по горизонтали, в воздухе — в 3D, м.</summary>
     public float Length => Points.Zip(Points.Skip(1), (a, b) => Mode == PathMode.Ground ? a.HorizontalDistanceTo(b) : a.DistanceTo(b)).Sum();
 
@@ -97,8 +103,13 @@ public sealed class PathPlanner
         if (mode == PathMode.Ground)
         {
             var groundOptions = WithDangers(dangers);
-            var path = new GroundPathFinder(space, noJumps ? groundOptions with { Jumps = false } : groundOptions).Find(from, to);
-            return new PlannedPath(mode, path.Points, path.Seconds, path.Problem) { Jumps = path.Jumps };
+            var finder = new GroundPathFinder(space, noJumps ? groundOptions with { Jumps = false } : groundOptions);
+            var path = finder.Find(from, to);
+            return new PlannedPath(mode, path.Points, path.Seconds, path.Problem)
+            {
+                Jumps = path.Jumps,
+                Wet = path.Found ? path.Points.Select(p => finder.FloorOf(p) is { Kind: FloorKind.Water }).ToList() : null,
+            };
         }
 
         var options = dangers is { Count: > 0 } ? Air with { Dangers = dangers } : Air;
@@ -165,6 +176,12 @@ public sealed class PathPlanner
     /// на плите — на плите, под мостом — под ним.
     /// </summary>
     public float? Footing(Position a, Position b, float x, float y, float h) => new GroundPathFinder(SpaceAround(a, b), Ground).Footing(x, y, h);
+
+    /// <summary>
+    /// Пол точки <paramref name="at"/> (<see cref="GroundPathFinder.FloorOf"/>): на плите — плита, под мостом — дорога, в воде — её
+    /// поверхность. Место между <paramref name="a"/> и <paramref name="b"/> — уже прочитанное (<see cref="Ready"/>).
+    /// </summary>
+    public Floor? FloorOf(Position a, Position b, Position at) => new GroundPathFinder(SpaceAround(a, b), Ground).FloorOf(at);
 
     // Настройки пути по земле: скорость бега перса, агр — если есть
     private GroundPathOptions WithDangers(IReadOnlyList<AirDanger>? dangers)

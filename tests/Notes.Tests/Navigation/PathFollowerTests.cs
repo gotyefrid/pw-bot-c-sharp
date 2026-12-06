@@ -196,4 +196,129 @@ public class PathFollowerTests
         Assert.Equal(FollowState.Go, step.State);
         Assert.Equal(30, step.Point!.Value.Height, 1);
     }
+
+    // ----- Этажи: плиты, пандусы, мосты (кирпичи-тела) -----
+
+    // Перс бежит к последней посланной точке по 0,5 м за ход (0,1 с) и стоит на полу, куда попал: вверх — не выше уступа, вниз — на
+    // любой; опоры нет (стена плиты) — стоит на месте. Прыжков здесь нет
+    private static (bool Arrived, Position Here, List<string> Notes) WalkOnFloors(PathFollower follower, IAirSpace space, Position start, int limit = 600)
+    {
+        var here = start;
+        Position? target = null;
+        var notes = new List<string>();
+        for (var i = 0; i < limit; i++)
+        {
+            var step = follower.Tick(T0.AddSeconds(i * 0.1), here);
+            if (step.Note is { } note)
+                notes.Add(note);
+            if (step.State == FollowState.Arrived)
+                return (true, here, notes);
+            if (step.State is FollowState.Failed or FollowState.Jump)
+                return (false, here, notes);
+            if (step.State == FollowState.Go)
+                target = step.Point;
+            if (target is { } t && here.HorizontalDistanceTo(t) is var d and > 0)
+            {
+                var move = Math.Min(d, 0.5f);
+                float x = here.X + (t.X - here.X) * move / d, y = here.Y + (t.Y - here.Y) * move / d;
+                if (space.SupportAt(x, y, here.Height) is { } floor)
+                    here = new Position(x, floor.Height, y);
+            }
+        }
+        return (false, here, notes);
+    }
+
+    // Плита 1,4 м x 0…20, y 0…20; пандус 19° к ней с запада у y 8…12
+    private static AirSpace PlateWithRamp() => Bricks.Space(0, Bricks.Box(0, 0, -1, 20, 20, 1.4f), Bricks.Ramp(-4, 8, -1, 0, 12, 0, 1.4f));
+
+    [Fact]
+    public void ClimbsRampOntoPlate()
+    {
+        // Цель на плите, перс внизу: путь через пандус, высоты точек растут, перс дошёл и стоит на плите
+        var space = PlateWithRamp();
+        var follower = new PathFollower(Planner(space), new Position(5, 1.4f, 10), PathMode.Ground);
+
+        var (arrived, here, notes) = WalkOnFloors(follower, space, new Position(-10, 0, 2));
+
+        Assert.True(arrived, string.Join("; ", notes));
+        Assert.Equal(1.4f, here.Height, 2);
+        var points = follower.Path!.Points;
+        for (var i = 1; i < points.Count; i++)
+            Assert.True(points[i].Height >= points[i - 1].Height - 0.01f, $"точка {i} ниже прошлой: {string.Join(" ", points)}");
+        Assert.DoesNotContain(notes, n => n.Contains("стою") || n.Contains("застрял"));
+    }
+
+    [Fact]
+    public void GoalOnPlateIsNotReachedFromBelowItsEdge()
+    {
+        // 06.12: главный на плите у края, помощник внизу у её края — по горизонтали ближе допуска, но этаж не тот: не «дошли», а путь
+        // (через пандус)
+        var follower = new PathFollower(Planner(PlateWithRamp()), new Position(0.5f, 1.4f, 5), PathMode.Ground);
+
+        var step = follower.Tick(T0, new Position(-0.4f, 0, 5));
+
+        Assert.NotEqual(FollowState.Arrived, step.State);
+        Assert.Equal(FollowState.Go, step.State);
+        Assert.Contains(follower.Path!.Points, p => p.X is > -5 and < 1 && p.Y is > 7 and < 13);
+    }
+
+    // Мост 3…3,5 м над дорогой (x −10…10, y −6…6), пандус к нему с запада; на мосту столб (x −1…1, y −6…2) — обход по северу моста
+    private static AirSpace BridgeWithPost()
+        => Bricks.Space(0, Bricks.Box(-10, -6, 3, 10, 6, 3.5f), Bricks.Ramp(-22, -6, -1, -10, 6, 0, 3.5f), Bricks.Box(-1, -6, 3.5f, 1, 2, 6));
+
+    [Fact]
+    public void PointOnBridgeIsNotPassedFromRoadUnderIt()
+    {
+        var space = BridgeWithPost();
+        var follower = new PathFollower(Planner(space), new Position(8, 3.5f, -4), PathMode.Ground);
+        Assert.Equal(FollowState.Go, follower.Tick(T0, new Position(-30, 0, -4)).State);
+        var points = follower.Path!.Points;
+        var deck = points[1];
+        Assert.True(points.Count > 2 && deck.Height > 3 && Math.Abs(deck.X) < 10 && Math.Abs(deck.Y) < 6, string.Join(" ", points));
+
+        // Перс на дороге прямо под точкой на мосту — не пройдена; на мосту в ней — пройдена
+        follower.Tick(T0.AddSeconds(0.05), new Position(deck.X, 0, deck.Y));
+        Assert.Equal(1, follower.Next);
+        follower.Tick(T0.AddSeconds(0.1), new Position(deck.X, 3.5f, deck.Y));
+        Assert.Equal(2, follower.Next);
+    }
+
+    [Fact]
+    public void GoalOnBridgeIsNotReachedFromRoadUnderIt()
+    {
+        // Цель на мосту, перс под ней на дороге: не «дошли» — путь наверх через пандус; на мосту — дошли
+        var space = BridgeWithPost();
+        var follower = new PathFollower(Planner(space), new Position(5, 3.5f, 0), PathMode.Ground);
+
+        Assert.NotEqual(FollowState.Arrived, follower.Tick(T0, new Position(5, 0, 0)).State);
+        Assert.Contains(follower.Path!.Points, p => p.X < -9);
+        Assert.Equal(FollowState.Arrived, follower.Tick(T0.AddSeconds(0.1), new Position(5, 3.5f, 0.3f)).State);
+    }
+
+    [Fact]
+    public void ClimbsStepsWithoutGettingStuck()
+    {
+        // Лестница: ступени по 0,3 м через метр (x 0…9), наверху площадка 3 м (x 9…20); бока — отвесные стены 3 м
+        var steps = Enumerable.Range(0, 10).Select(k => Bricks.Box(k, -3, -1, 20, 3, 0.3f * (k + 1))).ToArray();
+        var space = Bricks.Space(0, steps);
+        var follower = new PathFollower(Planner(space), new Position(15, 3, 0), PathMode.Ground);
+
+        var (arrived, here, notes) = WalkOnFloors(follower, space, new Position(-5, 0, 0));
+
+        Assert.True(arrived, string.Join("; ", notes));
+        Assert.Equal(3f, here.Height, 2);
+        Assert.DoesNotContain(notes, n => n.Contains("стою") || n.Contains("застрял"));
+    }
+
+    [Fact]
+    public void FallingToLowerFloorInPlaceIsNotStuck()
+    {
+        // Сошёл с края плиты: 1,6 с по горизонтали на месте, но падает вниз — это ход, а не «стою»
+        var follower = new PathFollower(Planner(PlateWithRamp()), new Position(40, 0, 5), PathMode.Ground);
+        var notes = new List<string>();
+        for (var i = 0; i <= 16; i++)
+            if (follower.Tick(T0.AddSeconds(i * 0.1), new Position(20.3f, 1.4f - i * 0.0875f, 5)).Note is { } note)
+                notes.Add(note);
+        Assert.DoesNotContain(notes, n => n.Contains("стою"));
+    }
 }

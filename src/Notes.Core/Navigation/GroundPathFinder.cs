@@ -235,6 +235,30 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     // Пол цели может быть выше её высоты на столько, м
     private const float GoalAbove = 1f;
 
+    /// <summary>
+    /// Пол точки (цели, этапа пути) с его видом — рельеф, вода, модель: как пол цели у поиска — опора не выше её высоты или пол над
+    /// ней не выше 1 м. Высота точки внутри тела (задана по рельефу, а там плита) — ближайший к ней настоящий пол столба (верх плиты).
+    /// null — земли под точкой не знаем.
+    /// </summary>
+    public Floor? FloorOf(Position p)
+    {
+        var floors = space.FloorsAt(p.X, p.Y);
+        var best = space.SupportAt(p.X, p.Y, p.Height - (FloorRules.StepHeight - StandAbove));
+        // Опоры нет — рельеф под точкой, если он настоящий пол (тела на нём нет)
+        if (best is null && FloorSpace.Base(space, p.X, p.Y, false) is { } ground
+            && (space is not IFloorSpace || floors.Any(f => f.Kind != FloorKind.Model && Math.Abs(f.Height - ground.Height) < 0.05f)))
+            best = ground;
+        foreach (var floor in floors)
+            if (floor.Standable && floor.Height > p.Height + StandAbove && floor.Height <= p.Height + GoalAbove
+                && (best is not { } b || Math.Abs(floor.Height - p.Height) < Math.Abs(b.Height - p.Height)))
+                best = floor;
+        if (best is null)
+            foreach (var floor in floors)
+                if (floor.Standable && (best is not { } b || Math.Abs(floor.Height - p.Height) < Math.Abs(b.Height - p.Height)))
+                    best = floor;
+        return best ?? FloorSpace.Base(space, p.X, p.Y, false);
+    }
+
     // Пришли на тот же пол, что у цели (не под плиту и не на мост над ней): разница — не больше шага
     private static bool SameFloor(float height, float? goal) => goal is not { } g || Math.Abs(height - g) <= FloorRules.StepHeight;
 
