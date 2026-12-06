@@ -599,10 +599,69 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     /// null — не пройти.
     /// <para>Где у моделей пола нет (<see cref="IFloorSpace.ModelsNear"/>), шаг — метр по рельефу, как без моделей; у моделей — по
     /// <see cref="FloorSampleStep"/>: пандус 50° за метр поднимается выше уступа.</para>
+    /// <para>Начало — там, где стоит перс (или точка пути): пол под ним годен, даже если по нашим правилам на нём не стоять (просвет
+    /// меньше роста, круче предела) — игра его сюда пустила. Над началом тесно (просвет меньше роста) — пока не вышли туда, где тело
+    /// во весь рост свободно, рост — не выше просвета в начале, а пол — не теснее, чем там: где перс уже стоит, там и пройдёт.</para>
     /// </summary>
-    public GroundRun? Segment(float ax, float ay, float ha, float bx, float by) => Walk(ax, ay, Stand(ax, ay, ha), bx, by);
+    public GroundRun? Segment(float ax, float ay, float ha, float bx, float by)
+        => Walk(ax, ay, Here(ax, ay, ha, out var room), bx, by, room < Options.BodyHeight ? room - CrampSlack : null);
 
-    private GroundRun? Walk(float ax, float ay, Foot? start, float bx, float by)
+    /// <summary>Рост в тесном начале — ниже просвета над ним на столько (потолок над соседним шагом бывает чуть ниже), м.</summary>
+    private const float CrampSlack = 0.05f;
+
+    /// <summary>
+    /// Где стоит перс с ногами около <paramref name="h"/>: как <see cref="Stand"/>, но и на полу, где по правилам не стоять (просвет
+    /// меньше роста, верх модели круче предела) — перс уже здесь. <paramref name="room"/> — просвет над этим полом (бесконечность —
+    /// тел над ним нет или стоим на опоре по кругу, выше пола под центром).
+    /// </summary>
+    private Foot? Here(float x, float y, float h, out float room)
+    {
+        var foot = Stand(x, y, h);
+        room = float.PositiveInfinity;
+        // Коробки модели над центром нет — полы только рельеф и вода, над ними свободно
+        if (space is not IFloorSpace floors || !floors.ModelsNear(x, y, 0, float.MinValue, float.MaxValue))
+            return foot;
+        Floor? under = null;
+        foreach (var floor in floors.Floors(x, y))
+            if (floor.Height <= h + StandAbove && (under is null || floor.Height > under.Value.Height))
+                under = floor;
+        if (under is not { } u || (foot is { } f && f.Height > u.Height + SameLevel))
+            return foot;
+        room = u.Clearance;
+        return foot is { } g && g.Height >= u.Height - SameLevel ? g : new Foot(u.Height, u.Kind == FloorKind.Model);
+    }
+
+    // Высоты пола ближе этого — тот же пол, м
+    private const float SameLevel = 0.05f;
+
+    /// <summary>
+    /// Пол в тесном начале пути (см. <see cref="Segment(float, float, float, float, float)"/>): самый высокий в столбе, на который
+    /// шагнуть с высоты <paramref name="h"/>, с просветом не меньше <paramref name="low"/>. null — такого нет.
+    /// </summary>
+    private Floor? Cramped(float x, float y, float h, float low)
+    {
+        Floor? best = null;
+        foreach (var floor in space.FloorsAt(x, y))
+            if (floor.Clearance >= low && FloorSpace.Reaches(floor, h) && (best is null || floor.Height > best.Value.Height))
+                best = floor;
+        return best;
+    }
+
+    /// <summary>
+    /// Тело в точке шага: свободно во весь рост — тесное начало кончилось (<paramref name="cramped"/> = null); упёрлись — в тесном
+    /// начале годится и тело ростом <paramref name="cramped"/>.
+    /// </summary>
+    private bool Fits(float x, float y, float? ground, ref float? cramped)
+    {
+        if (!Blocked(x, y, ground))
+        {
+            cramped = null;
+            return true;
+        }
+        return cramped is { } low && !Blocked(x, y, ground, low);
+    }
+
+    private GroundRun? Walk(float ax, float ay, Foot? start, float bx, float by, float? cramped = null)
     {
         var length = (float)Math.Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
         var steps = Math.Max(1, (int)Math.Ceiling(length / SampleStep));
@@ -625,7 +684,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             var onFloors = foot is { } f && floors is not null
                            && (f.OnModel || floors.ModelsNear((px + x) / 2, (py + y) / 2, FloorRules.FootRadius + d / 2,
                                f.Height - ModelsBelow, f.Height + FloorRules.StepHeight + maxRise * d + ModelsAbove))
-                ? FloorWalk(px, py, x, y, d, i == steps, ref foot, ref cost, ref inside)
+                ? FloorWalk(px, py, x, y, d, i == steps, ref foot, ref cost, ref inside, ref cramped)
                 : null;
             if (onFloors is { } walked)
             {
@@ -653,7 +712,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                 }
                 cost += Danger(x, y, g, d, ref inside);
                 // Конец (цель у камня, ресурс у стены) — без проверки тел: туда подходит сама игра
-                if (i < steps && Blocked(x, y, g))
+                if (i < steps && !Fits(x, y, g, ref cramped))
                     return null;
                 foot = g is { } stand ? new Foot(stand, false) : null;
             }
@@ -680,7 +739,8 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     /// не на модели: шаг решает рельеф по-старому (без моделей путь за городом не меняется). True — прошли: где встали — в
     /// <paramref name="foot"/>, цена и агр — в <paramref name="cost"/>; false — стена или тело.
     /// </summary>
-    private bool? FloorWalk(float px, float py, float x, float y, float d, bool end, ref Foot? foot, ref float cost, ref HashSet<long> inside)
+    private bool? FloorWalk(float px, float py, float x, float y, float d, bool end, ref Foot? foot, ref float cost, ref HashSet<long> inside,
+        ref float? cramped)
     {
         var from = foot!.Value;
         var maxRise = MaxRise;
@@ -696,6 +756,8 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             Floor floor;
             if (space.SupportAt(qx, qy, h) is { } support)
                 floor = support;
+            else if (cramped is { } low && Cramped(qx, qy, h, low) is { } tight)
+                floor = tight;
             else if (end && k == n && Ground(qx, qy) is { } g)
                 floor = new Floor(g, FloorKind.Ground, 0, float.PositiveInfinity); // конец — как у рельефа, туда подходит игра
             else
@@ -729,7 +791,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             cost += Danger(qx, qy, _heights[k], e, ref inside);
             // Тела — в конце метра, как у рельефа (шар 0,6 м щелей не оставит); конец прямой — без проверки. Сошли вниз — тело от
             // прежней высоты: шар шире круга опоры и у края уступа задевает его самого (сошли с бока пандуса — упёрлись бы)
-            if (k == n && !end && Blocked(qx, qy, Math.Max(_heights[k], _heights[k - 1])))
+            if (k == n && !end && !Fits(qx, qy, Math.Max(_heights[k], _heights[k - 1]), ref cramped))
                 return false;
         }
         foot = new Foot(h, onModel);
@@ -843,14 +905,18 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     // Тело в прыжке: ноги на высоте h — столб до роста
     private bool Blocked(float x, float y, float h) => Blocked(x, y, (float?)h);
 
-    private bool Blocked(float x, float y, float? ground)
+    private bool Blocked(float x, float y, float? ground) => Blocked(x, y, ground, Options.BodyHeight);
+
+    // Столб тела высотой height (в тесном начале пути — ниже роста, см. Walk)
+    private bool Blocked(float x, float y, float? ground, float height)
     {
         if (ground is not { } g)
             return false;
-        var r = Options.BodyRadius;
+        // Столб ниже 0,5 м + два радиуса — шары уже, чтобы уместиться в нём
+        var r = Math.Min(Options.BodyRadius, Math.Max(0.1f, (height - 0.5f) / 2));
         // Столб от колен до роста — тремя шарами (у воздуха по файлам — за один перебор тел): низ нижнего — на 0,5 м (ниже — уступ,
         // его берём шагом), верх верхнего — на росте, средний — посередине между ними (при высоком росте закрывает щель)
-        float knee = g + 0.5f + r, head = Math.Max(knee, g + Options.BodyHeight - r), waist = (knee + head) / 2;
+        float knee = g + 0.5f + r, head = Math.Max(knee, g + height - r), waist = (knee + head) / 2;
         if (space is AirSpace air)
             return air.Blocked(x, y, r, knee, waist, head);
         return space.Blocked(x, knee, y, r) || space.Blocked(x, waist, y, r) || space.Blocked(x, head, y, r);

@@ -69,6 +69,30 @@ public class GroundFloorsTests
     }
 
     [Fact]
+    public void StartUnderLowCeilingWalksOut()
+    {
+        // Перс стоит под настилом с просветом 1,7 м (ниже роста) в 0,8 м от края — игра его туда пустила: выйти можно. Дальше —
+        // обычные правила: под такой же второй настил путь не идёт
+        var slab = Box(0, -5, 1.7f, 10, 5, 2f);
+        var path = new GroundPathFinder(Space(0, slab)).Find(P(9.2f, 0), P(20, 0));
+        Assert.True(path.Found, path.Problem);
+        Assert.All(path.Points, p => Assert.Equal(0f, p.Height));
+
+        Assert.Null(new GroundPathFinder(Space(0, slab, Box(14, -5, 1.7f, 16, 5, 2f))).Segment(9.2f, 0, 0, 20, 0));
+    }
+
+    [Fact]
+    public void StartOnPlateUnderLowRoofWalksOut()
+    {
+        // Перс на плите 1,4 м под навесом с просветом 1,7 м, в 1 м от края навеса: стоит на плите (а не под ней) и выходит по плите
+        var space = Space(0, Box(0, -10, -1, 20, 10, 1.4f), Box(0, -3, 3.1f, 10, 3, 3.4f));
+
+        var path = new GroundPathFinder(space).Find(P(9, 0, 1.4f), P(16, 0, 1.4f));
+        Assert.True(path.Found, path.Problem);
+        Assert.All(path.Points, p => Assert.Equal(1.4f, p.Height));
+    }
+
+    [Fact]
     public void ClimbsStepsWithGaps()
     {
         // Ступени по 0,5 м с зазорами 0,5 м, каждая на 0,3 выше, наверху — площадка: центр над зазором, а опора — ступень
