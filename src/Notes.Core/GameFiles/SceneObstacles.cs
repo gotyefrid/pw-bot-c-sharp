@@ -136,10 +136,21 @@ public sealed class ConvexBrush
 /// 69 байт материала (у меша 0x10000004 — Comeback 1.3.6 — материала нет, остальное то же; у 0x10000006 после числа треугольников байт, не 0 — ещё два цвета по 4 байта на вершину). Затем int N, N списков (int число и столько int), N кирпичей: 12 float (центр, полуразмер, min, max —
 /// по x, высоте, y), int, int плоскостей, плоскость — нормаль 3 float, d, байт.
 /// </para>
+/// <para>
+/// Игра ставит не все файлы папки квадрата, а только модели из списка сцены (блок сцены 0x8A6940 → украшения 0x8A7840 →
+/// 0x8A1ED0 → CECOrnament 0x842600): украшения блоков .ecwld (<see cref="SceneTrees.Scene.OrnamentRecords"/>) указывают на
+/// записи в element\maps\&lt;карта&gt;\&lt;карта&gt;.ecbsd. Файл .ecbsd: «MOXB», «FDSB», int версия (12); запись — 0x28 байт (место,
+/// направление и верх модели — нам не нужны: место тел берётся из самого .bmd), int длина и путь GBK «NN\litmodel_N.bmd» —
+/// игра дописывает спереди «LitModels\&lt;карта&gt;\». Файл папки не из списка в игре не стоит: его тела — пустое место.
+/// </para>
 /// </summary>
 public sealed class SceneObstacles
 {
     private const string Archive = "litmodels.pck";
+    private const int MoxbMagic = 0x42584F4D;
+    private const int ModelListMagic = 0x42534446;
+    // Запись модели в .ecbsd: до длины пути — место, направление, верх
+    private const int ModelRecordSize = 0x28;
     private const int ModelVersion = 0x10000002;
     private const int MeshVersion = 0x10000005;
     // Comeback 1.3.6: как 0x10000005, но без материала в конце
@@ -158,6 +169,14 @@ public sealed class SceneObstacles
     public int TreeCount { get; init; }
 
     public int TreeKindsWithoutShape { get; init; }
+
+    /// <summary>Для моделей: сколько файлов .bmd прочитано и взяты ли они по списку игры (иначе — все файлы папок квадратов).</summary>
+    public int ModelCount { get; init; }
+
+    public bool FromGameList { get; init; }
+
+    /// <summary>Файлы папок квадратов, которых нет в списке игры (лишние): не читались.</summary>
+    public int SkippedModels { get; init; }
 
     /// <summary>
     /// Есть ли тело на вертикали над (x, y) между высотами <paramref name="from"/> и <paramref name="to"/> — персонаж
@@ -182,8 +201,9 @@ public sealed class SceneObstacles
     }
 
     /// <summary>
-    /// Формы моделей из квадратов <paramref name="tiles"/> карты <paramref name="map"/>. Не прочитанные файлы пропускаются —
-    /// сколько и почему, в <paramref name="problem"/>.
+    /// Формы моделей из квадратов <paramref name="tiles"/> карты <paramref name="map"/> — только тех, что игра ставит (список
+    /// сцены). Нет списка — все файлы папок квадратов. Не прочитанные файлы пропускаются; сколько и почему, и почему нет списка —
+    /// в <paramref name="problem"/>.
     /// </summary>
     public static SceneObstacles LoadFromGameDirectory(string gameDirectory, string map, IEnumerable<int> tiles, PckFormat format,
         out string? problem)
@@ -196,11 +216,14 @@ public sealed class SceneObstacles
         }
 
         var prefixes = tiles.Distinct().Select(t => $"litmodels\\{map}\\{t}\\").ToList();
-        var files = PckArchive.List(path, format)
+        var inTiles = PckArchive.List(path, format)
             .Where(e => e.Path.EndsWith(".bmd", StringComparison.OrdinalIgnoreCase)
                         && prefixes.Any(p => e.Path.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
             .Select(e => e.Path)
             .ToArray();
+        string? listProblem = null;
+        var list = inTiles.Length == 0 ? null : LoadModelList(gameDirectory, map, out listProblem);
+        var files = list is null ? inTiles : inTiles.Where(list.Contains).ToArray();
 
         var brushes = new List<ConvexBrush>();
         var failed = 0;
@@ -219,17 +242,83 @@ public sealed class SceneObstacles
             }
         }
 
-        problem = files.Length == 0 ? $"В {Archive} нет моделей карты {map} в квадратах {string.Join(", ", prefixes)}"
-            : failed > 0 ? $"Не разобрано моделей: {failed} из {files.Length} (первая — {firstError})"
-            : null;
-        return new SceneObstacles(brushes);
+        var problems = new List<string>();
+        if (inTiles.Length == 0)
+            problems.Add($"В {Archive} нет моделей карты {map} в квадратах {string.Join(", ", prefixes)}");
+        else if (list is null)
+            problems.Add($"{listProblem} — взяты все файлы папок квадратов");
+        if (failed > 0)
+            problems.Add($"Не разобрано моделей: {failed} из {files.Length} (первая — {firstError})");
+        problem = problems.Count == 0 ? null : string.Join("; ", problems);
+        return new SceneObstacles(brushes)
+        {
+            ModelCount = files.Length, FromGameList = list is not null, SkippedModels = inTiles.Length - files.Length,
+        };
+    }
+
+    /// <summary>
+    /// Модели, которые игра ставит на карту <paramref name="map"/>: пути как в архиве (litmodels\карта\NN\litmodel_N.bmd).
+    /// null — нет файлов сцены или они не разобраны, почему — в <paramref name="problem"/>.
+    /// </summary>
+    public static HashSet<string>? LoadModelList(string gameDirectory, string map, out string? problem)
+    {
+        var scenePath = Path.Combine(gameDirectory, "maps", map, map + ".ecwld");
+        var modelsPath = Path.Combine(gameDirectory, "maps", map, map + ".ecbsd");
+        if (!File.Exists(scenePath) || !File.Exists(modelsPath))
+        {
+            problem = $"Нет списка моделей сцены: нет {(File.Exists(scenePath) ? modelsPath : scenePath)}";
+            return null;
+        }
+
+        try
+        {
+            problem = null;
+            return ReadModelList(map, ReadShared(scenePath), ReadShared(modelsPath));
+        }
+        catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            problem = $"Список моделей сцены не разобран: {e.Message}";
+            return null;
+        }
+    }
+
+    /// <summary>Список моделей сцены: украшения из файла сцены .ecwld → пути из файла моделей .ecbsd (как в архиве).</summary>
+    internal static HashSet<string> ReadModelList(string map, byte[] scene, byte[] models)
+    {
+        if (models.Length < 12 || BitConverter.ToInt32(models, 0) != MoxbMagic || BitConverter.ToInt32(models, 4) != ModelListMagic)
+            throw new InvalidDataException("не файл моделей сцены .ecbsd (нет «MOXB», «FDSB»)");
+
+        var list = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var at in SceneTrees.ReadScene(scene).OrnamentRecords())
+        {
+            if (at < 12 || (long)at + ModelRecordSize + 4 > models.Length)
+                throw new InvalidDataException("сцена .ecbsd: запись модели за концом файла");
+            var length = BitConverter.ToInt32(models, at + ModelRecordSize);
+            if (length < 0 || (long)at + ModelRecordSize + 4 + length > models.Length)
+                throw new InvalidDataException("сцена .ecbsd: путь модели обрывается");
+            var model = PckArchive.Gbk.GetString(models, at + ModelRecordSize + 4, length).TrimEnd('\0').Replace('/', '\\');
+            list.Add($"litmodels\\{map}\\{model}");
+        }
+
+        return list;
+    }
+
+    // Файлы держит клиент — читаем, не мешая ему
+    private static byte[] ReadShared(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        var data = new byte[stream.Length];
+        var read = 0;
+        while (read < data.Length && stream.Read(data, read, data.Length - read) is var n and > 0)
+            read += n;
+        return data;
     }
 
     /// <summary>Кирпичи столкновений одного файла .bmd (у моделей без них — пусто).</summary>
     internal static IReadOnlyList<ConvexBrush> ReadModel(byte[] data)
     {
         using var reader = new BinaryReader(new MemoryStream(data), Encoding.ASCII);
-        if (reader.ReadInt32() != 0x42584F4D)
+        if (reader.ReadInt32() != MoxbMagic)
             throw new InvalidDataException("нет «MOXB» в начале");
 
         if (reader.ReadInt32() == unchecked((int)0x80000001))

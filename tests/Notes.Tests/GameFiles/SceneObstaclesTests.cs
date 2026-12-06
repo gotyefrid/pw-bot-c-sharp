@@ -124,6 +124,84 @@ public class SceneObstaclesTests
     }
 
     [Fact]
+    public void ModelListGivesArchivePathsOfOrnaments()
+    {
+        // Три записи в .ecbsd, на сцене — только две: третья (лишняя) в список не попадает
+        var (models, records) = SceneFiles.ModelList("38\\litmodel_1.bmd", "39/litmodel_2.bmd", "38\\litmodel_3.bmd");
+        var scene = SceneFiles.Scene(new SceneFiles.Block(1, 0, (5, records[0])), null, new SceneFiles.Block(0, 0, (6, records[1])), null);
+
+        var list = SceneObstacles.ReadModelList("world", scene, models);
+
+        Assert.Equal(2, list.Count);
+        Assert.Contains("litmodels\\world\\38\\LitModel_1.bmd", list);
+        Assert.Contains("litmodels\\world\\39\\litmodel_2.bmd", list);
+        models[4] = (byte)'X';
+        Assert.Throws<InvalidDataException>(() => SceneObstacles.ReadModelList("world", scene, models));
+    }
+
+    [Fact]
+    public void TakesOnlyModelsFromGameList()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "notes-tests-" + Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(Path.Combine(directory, "maps", "world"));
+        try
+        {
+            // В папке квадрата 38 три модели, игра ставит две (и одну в квадрате 39 — её не просили)
+            SceneFiles.Pck(Path.Combine(directory, "litmodels.pck"),
+                ("litmodels\\world\\38\\litmodel_1.bmd", Model()), ("litmodels\\world\\38\\litmodel_2.bmd", Model()),
+                ("litmodels\\world\\38\\litmodel_3.bmd", Model()), ("litmodels\\world\\39\\litmodel_4.bmd", Model()));
+            var (models, records) = SceneFiles.ModelList("38\\litmodel_1.bmd", "38\\litmodel_3.bmd", "39\\litmodel_4.bmd");
+            File.WriteAllBytes(Path.Combine(directory, "maps", "world", "world.ecwld"),
+                SceneFiles.Scene(new SceneFiles.Block(0, 0, (1, records[0]), (2, records[1]), (3, records[2])), null, null, null));
+            File.WriteAllBytes(Path.Combine(directory, "maps", "world", "world.ecbsd"), models);
+
+            var listed = SceneObstacles.LoadFromGameDirectory(directory, "world", [38], PckFormat.Standard, out var problem);
+
+            Assert.Null(problem);
+            Assert.True(listed.FromGameList);
+            Assert.Equal(2, listed.ModelCount);
+            Assert.Equal(1, listed.SkippedModels);
+            Assert.Equal(2, listed.Brushes.Count);
+
+            // Нет файла моделей сцены — как раньше, все файлы папки, и причина в problem
+            File.Delete(Path.Combine(directory, "maps", "world", "world.ecbsd"));
+            var all = SceneObstacles.LoadFromGameDirectory(directory, "world", [38], PckFormat.Standard, out problem);
+
+            Assert.False(all.FromGameList);
+            Assert.Equal(3, all.ModelCount);
+            Assert.Equal(0, all.SkippedModels);
+            Assert.Equal(3, all.Brushes.Count);
+            Assert.Contains("world.ecbsd", problem);
+        }
+        finally
+        {
+            System.IO.Directory.Delete(directory, true);
+        }
+    }
+
+    // На файлах настоящих клиентов (папка element — в переменной окружения, нет — пропуск): сколько моделей в списке игры по
+    // всей карте и в квадрате с лишними файлами (у 1.4.6 в квадрате 1 списка нет вовсе — все 72 файла лишние)
+    [Theory]
+    [InlineData("comeback136", "NOTES_COMEBACK136_DIR", 13738, 38, 547, 62)]
+    [InlineData("comeback146", "NOTES_COMEBACK146_DIR", 22985, 1, 0, 72)]
+    [InlineData("pwclassic136", "NOTES_PWCLASSIC136_DIR", 13736, 11, 58, 1)]
+    public void RealClientTakesModelsFromGameList(string server, string variable, int listed, int tile, int models, int skipped)
+    {
+        var directory = Environment.GetEnvironmentVariable(variable) ?? "";
+        Assert.SkipUnless(Directory.Exists(directory), $"Не задана {variable} — папка element клиента {server}");
+
+        var list = SceneObstacles.LoadModelList(directory, "world", out var listProblem);
+        var obstacles = SceneObstacles.LoadFromGameDirectory(directory, "world", [tile], new ProfileCatalog().Load(server).Data.GameFiles.Pck,
+            out _);
+
+        Assert.Null(listProblem);
+        Assert.Equal(listed, list!.Count);
+        Assert.True(obstacles.FromGameList);
+        Assert.Equal(models, obstacles.ModelCount);
+        Assert.Equal(skipped, obstacles.SkippedModels);
+    }
+
+    [Fact]
     public void RealClientHasRocksNearFarmSpot()
     {
         Assert.SkipUnless(Directory.Exists(ComebackDirectory), $"Не задана {ComebackVariable} — папка element клиента Comeback 1.4.6");

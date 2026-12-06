@@ -1,9 +1,12 @@
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
+using Notes.Core.GameFiles;
 
 namespace Notes.Tests.GameFiles;
 
-/// <summary>Маленькие файлы сцены для тестов — в тех же форматах, что у клиента.</summary>
+/// <summary>Маленькие файлы сцены и архив .pck для тестов — в тех же форматах, что у клиента.</summary>
 internal static class SceneFiles
 {
     /// <summary>Блок сцены: сколько деревьев и воды (содержимое — нули) и украшения — номер и где запись в .ecbsd.</summary>
@@ -54,5 +57,63 @@ internal static class SceneFiles
         }
 
         return stream.ToArray();
+    }
+
+    /// <summary>Файл моделей сцены .ecbsd с записями путей; Records — где каждая запись.</summary>
+    public static (byte[] Data, int[] Records) ModelList(params string[] paths)
+    {
+        using var stream = new MemoryStream();
+        using var w = new BinaryWriter(stream);
+        w.Write(Encoding.ASCII.GetBytes("MOXBFDSB"));
+        w.Write(12);
+        var records = new List<int>();
+        foreach (var path in paths)
+        {
+            records.Add((int)stream.Position);
+            w.Write(new byte[0x28]);
+            var bytes = PckArchive.Gbk.GetBytes(path);
+            w.Write(bytes.Length);
+            w.Write(bytes);
+        }
+
+        w.Flush();
+        return (stream.ToArray(), records.ToArray());
+    }
+
+    /// <summary>Архив .pck со стандартными ключами: файлы без сжатия.</summary>
+    public static void Pck(string path, params (string Path, byte[] Data)[] files)
+    {
+        var format = PckFormat.Standard;
+        using var stream = File.Create(path);
+        using var w = new BinaryWriter(stream);
+        var offsets = new List<uint>();
+        foreach (var (_, data) in files)
+        {
+            offsets.Add((uint)stream.Position);
+            w.Write(data);
+        }
+
+        var table = (uint)stream.Position;
+        for (var i = 0; i < files.Length; i++)
+        {
+            w.Write(0x114u ^ format.Key1);
+            w.Write(0x114u ^ format.Key2);
+            var name = new byte[260];
+            PckArchive.Gbk.GetBytes(files[i].Path).CopyTo(name, 0);
+            w.Write(name);
+            w.Write(offsets[i]);
+            w.Write(files[i].Data.Length);
+            w.Write(files[i].Data.Length);
+            w.Write(0); // до 0x114 байт записи
+        }
+
+        w.Write(0xFDFDFEEE);
+        w.Write(0x00020002);
+        w.Write(table ^ format.OffsetKey);
+        w.Write(0);
+        w.Write(new byte[0xFC]);
+        w.Write(0xF00DBEEF);
+        w.Write(files.Length);
+        w.Write(0x00020002);
     }
 }
