@@ -43,6 +43,8 @@ public enum TripStep
 /// Есть наш путь (<see cref="BrainContext.Planner"/>, не в воде) — в полёте и пешком ведёт он (<see cref="SmartWalk"/>, по этапам
 /// 200 м): набирает высоту полёта по пути, держит её, облетая горы, дома и агр мобов, и снижается к точке — без подъёма столбом
 /// и отрезков; не вышло — как раньше. Выше потолка игры (<see cref="AirPathOptions.MapCeiling"/>) не летаем.
+/// Точка на земле — «на месте» и на её этаже: сели над точкой, а она под нами (NPC под крышей, под мостом) или над нами (на
+/// помосте, балконе) — пешком нашим путём на её пол (<see cref="ApproachWalk.OtherFloor"/>); пути туда нет — на месте, как раньше.
 /// Не поведение, а деталь поведения: шаги — из его Tick, итоги — из его OnOutcome; действия уходят от его имени.
 /// </summary>
 public sealed class FlightTrip
@@ -117,7 +119,7 @@ public sealed class FlightTrip
 
     /// <summary>
     /// Уже на месте, лететь некуда: над точкой (по карте ближе <see cref="Arrived"/>) и как велит <see cref="TripEnd"/> — в воздухе
-    /// на её высоте или не в полёте (на земле, в воде).
+    /// на её высоте или не в полёте (на земле, в воде); на земле — и на её этаже (<see cref="FloorAway"/>).
     /// </summary>
     public static bool There(BrainContext c, Spot to)
     {
@@ -126,8 +128,16 @@ public sealed class FlightTrip
             return false;
         return to.End == TripEnd.Air
             ? host.Flying == true && Math.Abs(host.Position.Height - to.Position.Height) <= Arrived
-            : host.Flying != true;
+            : host.Flying != true && !FloorAway(c, to);
     }
+
+    /// <summary>
+    /// Пешком у точки на земле, а она на другом этаже (<see cref="ApproachWalk.OtherFloor"/>): на мосту над ней, внизу под помостом.
+    /// В воде и без нашего пути — нет.
+    /// </summary>
+    private static bool FloorAway(BrainContext c, Spot to)
+        => to.End == TripEnd.Ground && c.World.Host.Flying != true && c.World.Host.InWater != true && !c.Swimming
+           && ApproachWalk.OtherFloor(c.Planner, c.World.Host.Position, to.Position);
 
     /// <summary>Почему не добрались; null — в пути или на месте.</summary>
     public string? Failed { get; private set; }
@@ -156,10 +166,12 @@ public sealed class FlightTrip
         _last = here;
         var left = here.HorizontalDistanceTo(To);
         var air = _end == TripEnd.Air && !_walk;
-        var over = left <= Arrived && (!air || Math.Abs(here.Height - To.Height) <= Arrived);
+        // Над точкой, но не на её этаже — дойти нашим путём (не вышел — на месте, как раньше)
+        var floorAway = left <= Arrived && !_noSmart && FloorAway(c, new Spot(To, _end));
+        var over = left <= Arrived && (!air || Math.Abs(here.Height - To.Height) <= Arrived) && !floorAway;
 
         // Наш путь: в полёте — полётом, пешком — бегом; свои шаги он ведёт сам (ход идёт и пока шаг в пути)
-        if (!over && !_noSmart && (host.Flying == true || _walk) && c.Planner is not null && host.InWater != true && !c.Swimming
+        if (!over && !_noSmart && (host.Flying == true || _walk || floorAway) && c.Planner is not null && host.InWater != true && !c.Swimming
             && !c.Mine.OfType<FlyAction>().Any())
         {
             switch (_smart.Step(c, To, "места", tolerance: 3f, avoidAggro: true, cruise: _cruise > 0 ? _cruise : null))
@@ -171,6 +183,11 @@ public sealed class FlightTrip
                     _smart.Stop(c);
                     c.Log.Info("Перелёт: нашим путём не вышло — дальше как раньше");
                     break;
+                // Путь «дошёл» по горизонтали, а этаж не тот — больше его не ждём: на месте, как раньше
+                case WalkStep.Arrived when floorAway:
+                    _noSmart = true;
+                    _smart.Stop(c);
+                    return TripStep.Going;
             }
         }
         if (c.Mine.Count > 0)

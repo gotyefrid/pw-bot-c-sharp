@@ -4,11 +4,13 @@ using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain;
 using Notes.Core.Logging;
+using Notes.Core.Navigation;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
+using Bricks = Notes.Tests.Navigation.Bricks;
 
 namespace Notes.Tests.Brain;
 
@@ -23,6 +25,7 @@ public class RepairBehaviorTests
     private readonly List<LogEntry> _log = [];
     private readonly BotSettings _settings = new();
     private IBotRunner? _brain;
+    private PathPlanner? _planner;
     private BotMode _mode = BotMode.FarmMobs;
     private int _seen;
     private int _flown;
@@ -73,7 +76,7 @@ public class RepairBehaviorTests
     }
 
     private IBotRunner Brain => _brain ??= BotModes.Create(_mode, new ActionRunner(new GameControl(_actions), NullLogger.Instance),
-        Skills, _settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1));
+        Skills, _settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1), planner: _planner);
 
     // Шаг мозга, потом ответ «игры»: взлёт, полёт, ход, ремонт
     private void Tick()
@@ -310,6 +313,23 @@ public class RepairBehaviorTests
 
         Assert.Equal(0, Count("npc-hello"));
         Assert.True(Logged("ниже на 10 м"));
+    }
+
+    [Fact]
+    public void NpcBelowDaisEdgeIsReachedByOurPath()
+    {
+        // Стоим на помосте 4 м, кузнец внизу у края в 3,5 м по карте: раньше «на месте» по горизонтали и «ниже на 4 м — не
+        // спуститься»; с помоста сойти можно — сходим нашим путём и чиним
+        _planner = new PathPlanner((_, _, _, _) => Bricks.Space(0, Bricks.Box(-10, -10, -1, 1, 10, 4)));
+        _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0));
+        Smith(new Position(3.5f, 0, 0));
+        _world.Position = new Position(0, 4, 0);
+
+        TickFor(8);
+
+        Assert.False(Logged("не спуститься"));
+        Assert.Equal(1, Count("npc-hello"));
+        Assert.Equal(1, Count("repair-all"));
     }
 
     [Fact]
