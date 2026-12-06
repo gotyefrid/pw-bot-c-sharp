@@ -93,7 +93,7 @@ public sealed class FightStanceBehavior : IBehavior
         {
             _landFor = mob.Wid;
             _landAt = null;
-            if (DryLand.Wet(c, here.X, here.Y))
+            if (DryLand.Wet(c, here.X, here.Y, here.Height))
             {
                 _landAt = DryLand.Nearest(c, here) ?? DryLand.Nearest(c, here, clear: 0);
                 c.Log.Info(_landAt is { } dry

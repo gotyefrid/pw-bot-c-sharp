@@ -532,9 +532,9 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
     private static Position? DryAbove(BrainContext c, Position point)
     {
         var here = c.World.Host.Position;
-        if (!DryLand.Wet(c, here.X, here.Y))
+        if (!DryLand.Wet(c, here.X, here.Y, here.Height))
             return null;
-        if (!DryLand.Wet(c, point.X, point.Y) && here.HorizontalDistanceTo(point) > 2f)
+        if (!DryLand.Wet(c, point.X, point.Y, here.Height) && here.HorizontalDistanceTo(point) > 2f)
             return point with { Height = here.Height };
         return DryLand.Nearest(c, here) ?? DryLand.Nearest(c, here, clear: 0);
     }

@@ -32,10 +32,12 @@ public readonly record struct WaterHere(bool Swimming, float? Depth, bool Shore 
     {
         if (host.Flying == true)
             return Dry;
-        var depth = planner?.WaterDepth(host.Position.X, host.Position.Y);
+        // Глубина — под ногами: на мосту над водой — суша
+        var at = host.Position;
+        var depth = planner?.WaterDepth(at.X, at.Y, at.Height);
         var water = new WaterHere(host.InWater == true, depth);
         return water.Wet || depth is null ? water
-            : water with { Shore = planner!.WaterWithin(host.Position.X, host.Position.Y, ShoreRadius) == true };
+            : water with { Shore = planner!.WaterWithin(at.X, at.Y, ShoreRadius, at.Height) == true };
     }
 
     public override string ToString()

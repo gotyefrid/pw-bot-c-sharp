@@ -477,7 +477,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             return false;
         if (w.Mobs.FirstOrDefault(m => DangerZones.Aggressive(m) && m.Position.HorizontalDistanceTo(host) < m.AggroRadius + margin) is { } below)
             return FlyToLand(c, resource, why, $"зона агра {below.Name}", margin);
-        if (Wet(c, host.X, host.Y))
+        if (DryLand.Wet(c, host.X, host.Y, host.Height))
             return FlyToLand(c, resource, why, "вода", margin);
 
         StopForPet(c);
@@ -652,8 +652,6 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
                 : mobs.Min(m => m.Position.HorizontalDistanceTo(new Position(x, host.Height, y)) - m.AggroRadius - margin);
         return DryLand.Nearest(c, host, LandSearch, Clearance, LandSpare);
     }
-
-    private static bool Wet(BrainContext c, float x, float y) => DryLand.Wet(c, x, y);
 
     private bool GiveUpPet(BrainContext c, GroundItem resource, string why)
     {

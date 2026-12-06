@@ -1,4 +1,7 @@
 using Notes.Core.Brain;
+using Notes.Core.GameFiles;
+using Notes.Core.Navigation;
+using Notes.Core.World;
 using Xunit;
 
 namespace Notes.Tests.Brain;
@@ -34,4 +37,24 @@ public class WaterHereTests
         Assert.False(new WaterHere(false, null).Wet);
         Assert.Equal("на суше", WaterHere.Dry.ToString());
     }
+
+    [Fact]
+    public void OnBridgeOverWater_IsDryButUnderItIsWet()
+    {
+        // Мост над водой, как у (1794,5; 1090) на 1.3.6: вода 216, дно 204, настил 218,04…218,54. По рельефу под мостом — 12 м воды
+        var water = SceneWater.Of([new SceneWater.Area(1, -50, -50, 100, 1, 1, 216, [1])]);
+        var planner = new PathPlanner((_, _, _, _) => new AirSpace((_, _) => 204, [Notes.Tests.Navigation.Bricks.Box(0, 0, 218.04f, 10, 4, 218.54f)], water));
+        planner.SpaceAround(new Position(5, 0, 2), new Position(5, 0, 2));
+
+        Assert.Equal(0f, WaterHere.Of(Host(5, 218.54f, 2), planner).Depth);         // на настиле — суша
+        Assert.Equal(12f, WaterHere.Of(Host(5, 214f, 2, swimming: true), planner).Depth); // плывёт под мостом — вода
+        Assert.Equal(12f, WaterHere.Of(Host(20, 216f, 2), planner).Depth);          // рядом с мостом — вода, как раньше
+        Assert.Equal(12f, planner.WaterDepth(5, 2));                                 // без высоты — по рельефу, как раньше
+        // С полёта над мостом садимся на него — под нами суша; над водой рядом — вода
+        Assert.Equal(0f, planner.WaterDepth(5, 2, 240));
+        Assert.Equal(12f, planner.WaterDepth(20, 2, 240));
+    }
+
+    private static HostState Host(float x, float h, float y, bool swimming = false)
+        => new(0, 1, "Перс", 10, 100, 100, 0, null, new Position(x, h, y), 0, false, 0) { Flying = false, InWater = swimming };
 }

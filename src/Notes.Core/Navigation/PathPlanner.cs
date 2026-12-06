@@ -253,8 +253,10 @@ public sealed class PathPlanner
     /// Глубина воды в точке по файлам клиента (поверхность − земля), м: 0 — суша (или мельче <see cref="WetDepth"/>); null — место
     /// ещё не прочитано (начинает читать в фоне, как <see cref="Ready"/>) или воды здесь не знаем. Память игры мелкую воду не
     /// показывает: по колено перс «на земле», а наземного пета сервер уже не даёт.
+    /// <para>С высотой ног <paramref name="h"/> — под персом с ней: стоит (или сядет сверху) на модели — дно её верх, мост над водой —
+    /// суша (мост 1.3.6 у (1794,5; 1090): настил 218,54, вода 216,00 — по рельефу «в воде» на 12 м). Без высоты — по рельефу.</para>
     /// </summary>
-    public float? WaterDepth(float x, float y)
+    public float? WaterDepth(float x, float y, float? h = null)
     {
         var at = new Position(x, 0, y);
         if (!Ready(at, at) || SpaceAround(at, at) is not IWaterSpace water)
@@ -262,17 +264,22 @@ public sealed class PathPlanner
         var space = SpaceAround(at, at);
         if (space.Ground(x, y) is not { } ground)
             return null;
-        var depth = water.WaterSurface(x, y) is { } surface ? surface - ground : 0;
+        if (water.WaterSurface(x, y) is not { } surface)
+            return 0;
+        // Опора — пол под ногами (с полёта — куда сядем): верх модели — дно; вода и рельеф — как без высоты
+        var bottom = h is { } feet && space.SupportAt(x, y, feet) is { Kind: FloorKind.Model } floor ? Math.Max(ground, floor.Height) : ground;
+        var depth = surface - bottom;
         return depth >= WetDepth ? depth : 0;
     }
 
     /// <summary>
     /// Есть ли вода ближе <paramref name="radius"/> м от точки (под ней или вокруг: кольца через метр, 16 направлений); null — место
-    /// ещё не прочитано.
+    /// ещё не прочитано. С высотой ног <paramref name="h"/> — вода под персом на этой высоте (<see cref="WaterDepth"/>): с моста вода под
+    /// ним не в счёт.
     /// </summary>
-    public bool? WaterWithin(float x, float y, float radius)
+    public bool? WaterWithin(float x, float y, float radius, float? h = null)
     {
-        if (WaterDepth(x, y) is not { } here)
+        if (WaterDepth(x, y, h) is not { } here)
             return null;
         if (here > 0)
             return true;
@@ -280,7 +287,7 @@ public sealed class PathPlanner
             for (var i = 0; i < 16; i++)
             {
                 var a = 2 * Math.PI * i / 16;
-                if (WaterDepth(x + r * (float)Math.Cos(a), y + r * (float)Math.Sin(a)) > 0)
+                if (WaterDepth(x + r * (float)Math.Cos(a), y + r * (float)Math.Sin(a), h) > 0)
                     return true;
             }
         return false;
