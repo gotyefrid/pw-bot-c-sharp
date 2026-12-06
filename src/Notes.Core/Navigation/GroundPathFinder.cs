@@ -8,11 +8,8 @@ namespace Notes.Core.Navigation;
 /// <summary>Настройки пути по земле.</summary>
 public sealed record GroundPathOptions
 {
-    /// <summary>
-    /// Круче — не пройти, градусы. Замер 30.11 (1.3.6): склон 59° по файлу рельефа перс проходит, на 64–67° встаёт;
-    /// 55° — с запасом: внутри клетки рельефа крутизна неровная.
-    /// </summary>
-    public float MaxSlope { get; init; } = 55f;
+    /// <summary>Круче — не пройти, градусы (рельеф; у верха моделей — свой предел в полу). По умолчанию — <see cref="FloorRules.MaxSlope"/>.</summary>
+    public float MaxSlope { get; init; } = FloorRules.MaxSlope;
 
     /// <summary>Бег по ровному, м/с (окно перса «Скорость»; замер 5,1). Нужен только для секунд в описании пути.</summary>
     public float RunSpeed { get; init; } = 5.1f;
@@ -20,8 +17,8 @@ public sealed record GroundPathOptions
     /// <summary>Перс — столб такого радиуса от земли до роста: на столько держимся от камней, домов и стволов, м.</summary>
     public float BodyRadius { get; init; } = 0.6f;
 
-    /// <summary>Рост: выше этого над землёй тела не мешают (крона, мост над головой), м.</summary>
-    public float BodyHeight { get; init; } = 2.2f;
+    /// <summary>Рост: выше этого над ногами тела не мешают (крона, мост над головой), м. По умолчанию — <see cref="FloorRules.BodyHeight"/>.</summary>
+    public float BodyHeight { get; init; } = FloorRules.BodyHeight;
 
     /// <summary>Больше клеток не перебирать — пути нет.</summary>
     public int MaxExplored { get; init; } = 400_000;
