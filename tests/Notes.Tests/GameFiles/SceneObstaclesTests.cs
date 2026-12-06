@@ -72,6 +72,7 @@ public class SceneObstaclesTests
             Assert.Equal(10f, brush.MinX);
             Assert.Equal(24f, brush.MaxY);
             Assert.Equal(6, brush.Planes.Count);
+            Assert.Equal(BrushKind.Model, brush.Kind);
         }
     }
 

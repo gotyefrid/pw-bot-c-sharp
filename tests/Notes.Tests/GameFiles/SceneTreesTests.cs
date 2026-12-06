@@ -104,6 +104,7 @@ public class SceneTreesTests
         Assert.Equal(2, brushes.Count);
         Assert.Equal(6f, brushes[0].MaxHeight);
         Assert.Equal(-3f, brushes[1].MinX);
+        Assert.All(brushes, b => Assert.Equal(BrushKind.Tree, b.Kind));
     }
 
     [Fact]
@@ -113,6 +114,7 @@ public class SceneTreesTests
 
         Assert.Equal((20f, 26f), trunk.VerticalSpan(100, -50));
         Assert.Null(trunk.VerticalSpan(101, -50));
+        Assert.Equal(BrushKind.Tree, trunk.Kind);
     }
 
     [Fact]

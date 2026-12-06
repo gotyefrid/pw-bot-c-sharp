@@ -6,6 +6,13 @@ using System.Text;
 
 namespace Notes.Core.GameFiles;
 
+/// <summary>Откуда тело: модель сцены (камень, дом, мост) или дерево. Верх модели — пол, на нём стоят; верх дерева — нет (крона).</summary>
+public enum BrushKind
+{
+    Model,
+    Tree,
+}
+
 /// <summary>
 /// Выпуклое тело столкновений («кирпич», CConvexHullData клиента): игра не пускает персонажа внутрь. Координаты мира:
 /// X, Y — по земле (как у позиций в памяти), Height — высота. Внутри — где для всех плоскостей n·p ≤ d.
@@ -32,12 +39,15 @@ public sealed class ConvexBrush
     public float MaxHeight { get; }
     public float MaxY { get; }
 
+    /// <summary>Модель или дерево: для полёта и столкновений всё равно, полом бывает только модель.</summary>
+    public BrushKind Kind { get; init; }
+
     public IReadOnlyList<Plane> Planes => _planes;
 
     /// <summary>То же тело, сдвинутое на (dx, dh, dy): формы деревьев в .tbh — относительно ствола.</summary>
     public ConvexBrush Moved(float dx, float dh, float dy)
         => new(MinX + dx, MinHeight + dh, MinY + dy, MaxX + dx, MaxHeight + dh, MaxY + dy,
-            _planes.Select(p => p with { D = p.D + p.NX * dx + p.NH * dh + p.NY * dy }).ToList());
+            _planes.Select(p => p with { D = p.D + p.NX * dx + p.NH * dh + p.NY * dy }).ToList()) { Kind = Kind };
 
     /// <summary>Плоскость: нормаль (по X, по высоте, по Y) и d — точка внутри, если NX·x + NH·h + NY·y ≤ D.</summary>
     public readonly record struct Plane(float NX, float NH, float NY, float D);
@@ -227,7 +237,7 @@ public sealed class SceneObstacles
     /// Один кирпич (CConvexHullData, загрузка 0xB8C0F0): 12 float (центр, полуразмер, min, max — по x, высоте, y), int, int
     /// плоскостей, плоскость — нормаль 3 float, d, байт.
     /// </summary>
-    internal static ConvexBrush ReadBrush(BinaryReader reader)
+    internal static ConvexBrush ReadBrush(BinaryReader reader, BrushKind kind = BrushKind.Model)
     {
         var box = Floats(reader, 12);
         reader.ReadInt32();
@@ -240,7 +250,7 @@ public sealed class SceneObstacles
             planes[p] = new ConvexBrush.Plane(f[0], f[1], f[2], f[3]);
         }
 
-        return new ConvexBrush(box[6], box[7], box[8], box[9], box[10], box[11], planes);
+        return new ConvexBrush(box[6], box[7], box[8], box[9], box[10], box[11], planes) { Kind = kind };
     }
 
     private static void SkipMesh(BinaryReader reader)

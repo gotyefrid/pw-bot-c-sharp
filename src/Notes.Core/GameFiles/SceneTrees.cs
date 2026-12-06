@@ -141,7 +141,7 @@ public static class SceneTrees
         for (var i = 0; i < count; i++)
         {
             SkipHull(reader);
-            brushes.Add(SceneObstacles.ReadBrush(reader));
+            brushes.Add(SceneObstacles.ReadBrush(reader, BrushKind.Tree));
         }
 
         return brushes;
