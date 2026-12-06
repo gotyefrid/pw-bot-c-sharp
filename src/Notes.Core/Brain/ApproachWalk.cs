@@ -27,7 +27,8 @@ public sealed class ApproachWalk
     // Насколько ближе дальности ведём: дошли — уже точно в ней, даже если цель чуть сдвинулась
     private const float Margin = 0.5f;
 
-    // Пешком высоту не набрать: цель над или под нами, а по горизонтали ближе этого — подошли, как могли
+    // Пешком высоту не набрать: цель над или под нами (не на другом этаже — см. OtherFloor), а по горизонтали ближе этого — подошли,
+    // как могли
     private const float UnderTarget = 1f;
 
     // Сколько ждать первый шаг пути
@@ -67,7 +68,7 @@ public sealed class ApproachWalk
     {
         var w = c.World;
         var me = w.Host.Position;
-        if (reach <= 0 || InReach(w, target, reach))
+        if (reach <= 0 || InReach(w, target, reach, c.Planner))
         {
             if (Active)
                 c.Log.Debug($"Подход к {what}: в дальности {reach:0.0} м — действую");
@@ -96,12 +97,14 @@ public sealed class ApproachWalk
         // Идём не к самой цели, а в место на дальности от неё: наш путь кончается там, и игра там же встаёт. Путь к самой цели
         // кончался бы у цели — игра бежала бы туда и после «дошли», пока перса не остановит следующее действие (05.12: к мобу
         // в 21,6 м — ~13 м лишних, в его агр). Место — пока цель не сдвинулась: иначе путь пересчитывался бы на каждом шаге
-        // Пешком — только где можно встать (не вода, не камень, дом или дерево, не круча).
+        // Пешком — только где можно встать (не вода, не камень, дом или дерево, не круча), и на этаже цели: цель на плите — встаём
+        // на плите, моб под мостом — внизу, под мостом.
         // В полёте — к самой цели: место на дальности от ресурса висит над самой землёй, а так низко полётник не опускается —
         // перс завис в 1,5 м от места, «застрял» (05.12); к цели — летит в землю и садится рядом
         var flying = w.Host.Flying == true;
         if (!flying && (!Active || _standFor.DistanceTo(target) > StandMoved))
-            (_stand, _standFor) = (Stand(me, target, System.Math.Max(0.5f, reach - Margin), (x, y) => planner.Footing(me, target, x, y)), target);
+            (_stand, _standFor) = (Stand(me, target, System.Math.Max(0.5f, reach - Margin),
+                (x, y) => planner.FootingNear(me, target, x, y, target.Height)), target);
         var step = flying ? _walk.Step(c, target, what, tolerance: System.Math.Max(0.5f, reach - Margin), priority, avoidAggro)
             : _walk.Step(c, _stand, what, tolerance: StandTolerance, priority, avoidAggro, near: target);
         switch (step)
@@ -118,21 +121,45 @@ public sealed class ApproachWalk
         }
     }
 
-    /// <summary>В дальности: по прямой с высотой; пешком под (над) целью — по горизонтали вплотную.</summary>
-    public static bool InReach(WorldState w, Position target, float reach)
+    /// <summary>
+    /// В дальности: по прямой с высотой; пешком под (над) целью — по горизонтали вплотную. Но не под (над) ней этажом ниже (выше):
+    /// цель на мосту, а мы под ним (или наоборот) — до её пола дойти можно, значит, ещё не подошли (полы — по <paramref name="planner"/>;
+    /// без него или место не прочитано — по горизонтали, как без полов).
+    /// </summary>
+    public static bool InReach(WorldState w, Position target, float reach, PathPlanner? planner = null)
     {
         var me = w.Host.Position;
         return me.DistanceTo(target) <= reach
-               || w.Host.Flying == false && w.Host.InWater != true && me.HorizontalDistanceTo(target) <= UnderTarget;
+               || w.Host.Flying == false && w.Host.InWater != true && me.HorizontalDistanceTo(target) <= UnderTarget
+               && !OtherFloor(planner, me, target);
     }
+
+    /// <summary>
+    /// Цель стоит на другом этаже, чем перс: пол цели (ближайший к её высоте, не дальше <see cref="OnFloor"/>) и пол под персом
+    /// расходятся больше шага, и один из них — модель (плита, мост). На рельефе — нет: гора под целью пешком не меняется, а летающий
+    /// моб пола под собой не имеет. Место ещё не прочитано — нет.
+    /// </summary>
+    public static bool OtherFloor(PathPlanner? planner, Position me, Position target)
+    {
+        if (planner is null || !planner.Ready(me, target)
+            || planner.FloorNear(me, target, target.X, target.Y, target.Height) is not { } theirs || System.Math.Abs(theirs.Height - target.Height) > OnFloor
+            || planner.FloorNear(me, target, me.X, me.Y, me.Height) is not { } mine)
+            return false;
+        return System.Math.Abs(theirs.Height - mine.Height) > FloorRules.StepHeight
+               && (theirs.Kind == FloorKind.Model || mine.Kind == FloorKind.Model);
+    }
+
+    // Цель стоит на полу, если он не дальше этого от её высоты, м (высоту цели задают и с запасом: «221» на площадке 221,82)
+    private const float OnFloor = 1f;
 
     /// <summary>
     /// Где встать пешком, чтобы до <paramref name="target"/> было <paramref name="distance"/> по прямой с высотой: на прямой от цели
     /// к персу, по горизонтали — сколько остаётся за вычетом разницы высот (цель выше на 8 м, дальность 19,5 — встать в 17,8 м
     /// по карте); выше дальности — под целью. Уже ближе — где стоим. С <paramref name="footing"/> — только где можно встать:
-    /// там нельзя — ближайшее к прямой место на той же дальности.
+    /// там нельзя — ближайшее к прямой место на той же дальности. Круг мест — на этаже цели: его радиус — от её пола (цель на плите
+    /// 1,4 м, дальность 2,5 — круг 2,5 м по плите, а не 2,1 м от земли), высота места — пол в нём, ближайший к цели.
     /// </summary>
-    /// <param name="footing">Можно ли встать в (x; y): высота земли или null (<see cref="PathPlanner.Footing"/>); null — не проверяем.</param>
+    /// <param name="footing">Можно ли встать в (x; y): высота пола или null (<see cref="PathPlanner.FootingNear"/> — на этаже цели); null — не проверяем.</param>
     public static Position Stand(Position me, Position target, float distance, System.Func<float, float, float?>? footing = null)
     {
         var flat = Flat(distance, target.Height - me.Height);
@@ -148,9 +175,11 @@ public sealed class ApproachWalk
         // Встать можно не везде: вода, камень, дом, дерево, крутой склон. Ищем на той же дальности от цели — сначала на прямой к персу,
         // потом всё дальше от неё в обе стороны (ближе к персу — раньше), до четверти круга: дальше — уже за целью, мимо неё
         var toMe = System.Math.Atan2(me.Y - target.Y, me.X - target.X);
+        // Радиус — от пола цели: стоять будем на нём, если можно (под целью встать нельзя — от нашей высоты, как без полов)
+        var ring = footing(target.X, target.Y) is { } floor ? Flat(distance, target.Height - floor) : flat;
         for (var step = 0; step <= 90 / StandStep; step++)
             foreach (var side in step == 0 ? [0] : new[] { 1, -1 })
-                if (Foot(target, toMe + side * step * StandStep * System.Math.PI / 180, flat, distance, footing) is { } foot)
+                if (Foot(target, toMe + side * step * StandStep * System.Math.PI / 180, ring, distance, footing) is { } foot)
                     return foot;
         // Встать негде — как раньше, на прямой: путь подойдёт, как сможет
         return line;
@@ -162,7 +191,8 @@ public sealed class ApproachWalk
     // По горизонтали до цели, чтобы по прямой было distance при разнице высот dh; выше дальности — 0 (под целью)
     private static float Flat(float distance, float dh) => (float)System.Math.Sqrt(System.Math.Max(0f, distance * distance - dh * dh));
 
-    // Место на круге вокруг цели в сторону angle, если там можно встать; радиус — по высоте земли в самом месте (на склоне круг другой)
+    // Место на круге вокруг цели в сторону angle, если там можно встать; радиус — по высоте пола в самом месте (на склоне и на плите
+    // у цели круг другой)
     private static Position? Foot(Position target, double angle, float flat, float distance, System.Func<float, float, float?> footing)
     {
         float cos = (float)System.Math.Cos(angle), sin = (float)System.Math.Sin(angle);

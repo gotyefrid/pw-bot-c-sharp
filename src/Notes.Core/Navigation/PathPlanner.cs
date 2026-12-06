@@ -183,6 +183,27 @@ public sealed class PathPlanner
     /// </summary>
     public Floor? FloorOf(Position a, Position b, Position at) => new GroundPathFinder(SpaceAround(a, b), Ground).FloorOf(at);
 
+    /// <summary>
+    /// Пол в столбе над (x; y), ближайший к высоте <paramref name="h"/> (где можно стоять): у цели — пол её этажа (на плите — плита,
+    /// под мостом — дорога). Где моделей нет — рельеф (в воде — её поверхность). null — пола не знаем. Место — как у
+    /// <see cref="Footing(Position, Position, float, float)"/>.
+    /// </summary>
+    public Floor? FloorNear(Position a, Position b, float x, float y, float h)
+    {
+        Floor? best = null;
+        foreach (var floor in SpaceAround(a, b).FloorsAt(x, y))
+            if (floor.Standable && (best is not { } have || Math.Abs(floor.Height - h) < Math.Abs(have.Height - h)))
+                best = floor;
+        return best;
+    }
+
+    /// <summary>
+    /// <see cref="Footing(Position, Position, float, float)"/> на полу, ближайшем к высоте <paramref name="h"/> (<see cref="FloorNear"/>):
+    /// встать у цели на её этаже. Где моделей нет — то же, что без высоты.
+    /// </summary>
+    public float? FootingNear(Position a, Position b, float x, float y, float h)
+        => FloorNear(a, b, x, y, h) is { } floor ? Footing(a, b, x, y, floor.Height) : null;
+
     // Настройки пути по земле: скорость бега перса, агр — если есть
     private GroundPathOptions WithDangers(IReadOnlyList<AirDanger>? dangers)
     {
