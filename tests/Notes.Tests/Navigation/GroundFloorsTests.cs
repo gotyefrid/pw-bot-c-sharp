@@ -69,6 +69,29 @@ public class GroundFloorsTests
     }
 
     [Fact]
+    public void JumpLandsOnPlate()
+    {
+        // Одинарный прыжок с разбега на плиту 1,4 м — сел на верх (замер 06.12); по земле (так прыгает сетка) на плиту не сесть
+        var finder = new GroundPathFinder(Space(0, Box(8, 0, -1, 18, 10, 1.4f)));
+
+        var land = finder.Jump(3, 5, 0, 1, 0, JumpKind.Single);
+        Assert.NotNull(land);
+        Assert.Equal(1.4f, land!.Value.Height);
+        Assert.InRange(land.Value.X, 7.5f, 18);
+        Assert.Null(finder.Jump(3, 5, 1, 0, JumpKind.Single));
+    }
+
+    [Fact]
+    public void NoJumpUnderLowCeiling()
+    {
+        // Над плитой навес с 3 м (просвет 1,6 м): дуга упирается в него
+        var finder = new GroundPathFinder(Space(0, Box(8, 0, -1, 18, 10, 1.4f), Box(6, 0, 3, 18, 10, 10)));
+
+        Assert.Null(finder.Jump(3, 5, 0, 1, 0, JumpKind.Single));
+        Assert.Null(finder.Jump(3, 5, 0, 1, 0, JumpKind.Double));
+    }
+
+    [Fact]
     public void JumpFromPlateStartsOnPlate()
     {
         // С края плиты 1,4 м — вниз на землю: в воздухе дольше, чем с земли (2 с)

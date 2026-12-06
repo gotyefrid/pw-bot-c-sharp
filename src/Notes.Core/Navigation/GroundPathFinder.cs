@@ -151,7 +151,7 @@ public sealed record GroundPathResult(IReadOnlyList<Position> Points, string? Pr
 /// на берег выходит сам. Дна под водой не видим — иначе берег из-под воды выглядит уступом, и путь ждёт прыжка (03.12: перс час
 /// прыгал на месте по колено в пруду). Из воды не прыгаем: по ровному прыжок не нужен.</para>
 /// <para>Модели (<see cref="IFloorSpace"/>) — не только тела, но и пол: прямая идёт по опоре перса (плитка, пандус, плита, мост),
-/// прыжок — с пола, на котором стоит. Сетка поиска пока по рельефу: клетка — на рельефе (или плитке над ним), прыжки сетки — с
+/// прыжок напрямик садится на верх модели. Сетка поиска пока по рельефу: клетка — на рельефе (или плитке над ним), прыжки сетки — с
 /// рельефа на рельеф.</para>
 /// </summary>
 public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options = null)
@@ -219,30 +219,33 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     private const float JumpMaxTime = 4f;
 
     /// <summary>
-    /// Прыжок с земли (ax; ay) в сторону (dx; dy): дуга <see cref="JumpArc"/>, бег вперёд не дальше <paramref name="reach"/> м (дальше —
-    /// стоим в воздухе над этой точкой, как в игре: бег до точки и стоп). Где сели: дуга опустилась до земли; там не круче предела и
-    /// свободно, по пути ноги над землёй и голова не в теле. Null — не сесть (врезались, круто, тело). Нужен ли прыжок (на уступ,
-    /// через камень) — решает цена: бегом по ровному быстрее.
+    /// Прыжок с земли (ax; ay) на землю в сторону (dx; dy): дуга <see cref="JumpArc"/>, бег вперёд не дальше <paramref name="reach"/> м
+    /// (дальше — стоим в воздухе над этой точкой, как в игре: бег до точки и стоп). Где сели: дуга опустилась до рельефа (воды); там не
+    /// круче предела и свободно, по пути ноги над землёй и голова не в теле. Null — не сесть (врезались, круто, тело). Нужен ли прыжок
+    /// (на уступ, через камень) — решает цена: бегом по ровному быстрее. Модели здесь — только тела (так прыжки ищет сетка поиска);
+    /// сесть на модель — <see cref="Jump(float, float, float, float, float, JumpKind, float)"/>.
     /// </summary>
     public JumpLanding? Jump(float ax, float ay, float dx, float dy, JumpKind twice, float reach = float.MaxValue)
         => Jump(ax, ay, dx, dy, twice, reach, out _);
 
     /// <summary><see cref="Jump(float, float, float, float, JumpKind, float)"/> с причиной, почему не сесть (для Probe).</summary>
     public JumpLanding? Jump(float ax, float ay, float dx, float dy, JumpKind twice, float reach, out string? why)
-        => Leap(ax, ay, OnBase(ax, ay), dx, dy, twice, reach, out why);
+        => Leap(ax, ay, OnBase(ax, ay), dx, dy, twice, reach, false, out why);
 
     /// <summary>
     /// <see cref="Jump(float, float, float, float, JumpKind, float)"/> с пола, на котором стоит перс с ногами на высоте
-    /// <paramref name="ha"/> (с плиты — с плиты, см. <see cref="Stand"/>).
+    /// <paramref name="ha"/> (с плиты — с плиты, см. <see cref="Stand"/>), и на пол: ноги дошли до верха модели в круге тела
+    /// (<see cref="IFloorSpace.Support"/>) — сели на неё (на плиту 1,4 м с разбега — да, замер 06.12).
     /// </summary>
     public JumpLanding? Jump(float ax, float ay, float ha, float dx, float dy, JumpKind twice, float reach = float.MaxValue)
         => Jump(ax, ay, ha, dx, dy, twice, reach, out _);
 
     /// <summary><see cref="Jump(float, float, float, float, float, JumpKind, float)"/> с причиной, почему не сесть (для Probe).</summary>
     public JumpLanding? Jump(float ax, float ay, float ha, float dx, float dy, JumpKind twice, float reach, out string? why)
-        => Leap(ax, ay, Stand(ax, ay, ha), dx, dy, twice, reach, out why);
+        => Leap(ax, ay, Stand(ax, ay, ha), dx, dy, twice, reach, true, out why);
 
-    private JumpLanding? Leap(float ax, float ay, Foot? from, float dx, float dy, JumpKind twice, float reach, out string? why)
+    // onModels — садиться и на верх моделей; нет — только на рельеф (воду)
+    private JumpLanding? Leap(float ax, float ay, Foot? from, float dx, float dy, JumpKind twice, float reach, bool onModels, out string? why)
     {
         why = null;
         if (from is not { } foot)
@@ -262,6 +265,8 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         dx /= length;
         dy /= length;
         var maxRise = MaxRise;
+        var floors = onModels ? space as IFloorSpace : null;
+        var before = start;
         for (var t = JumpDt; t <= JumpMaxTime; t += JumpDt)
         {
             var run = Math.Min(reach, JumpArc.Forward * t);
@@ -272,7 +277,18 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                 why = "земли нет";
                 return null;
             }
-            if (h > g)
+            // Пол, до которого дошли ноги: верх модели в круге тела, который был под ногами на прошлом шаге дуги, а теперь не ниже
+            // их (между шагами ноги падают до метра), или рельеф (вода)
+            float? top = null;
+            var onModel = false;
+            var above = Math.Max(h, before);
+            if (floors is not null && floors.ModelsNear(x, y, FloorRules.FootRadius, h - 0.1f, above + 0.1f)
+                && floors.Support(x, y, above - FloorRules.StepHeight) is { } floor && floor.Height >= h)
+                (top, onModel) = (floor.Height, floor.Kind == FloorKind.Model);
+            if (top is null && h <= g)
+                top = g;
+            before = h;
+            if (top is not { } land)
             {
                 if (Blocked(x, y, h))
                 {
@@ -281,40 +297,41 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                 }
                 continue;
             }
-            // Ноги дошли до земли: на подъёме дуги — врезались в склон; на спуске — сели
+            // Ноги дошли до пола: на подъёме дуги — врезались в склон; на спуске — сели
             var up = JumpArc.Height(t, twice) > JumpArc.Height(t - JumpDt, twice);
-            // Круче предела сесть можно, если склон дальше по ходу идёт вниз — съедем (как бегом вниз по стене); вверх — стена
-            var steepUp = Steepness(x, y) > maxRise && !(Ground(x + dx, y + dy) is { } ahead && ahead < g - 0.3f);
-            if (up || steepUp || Blocked(x, y, g))
+            // Круче предела сесть можно, если склон дальше по ходу идёт вниз — съедем (как бегом вниз по стене); вверх — стена.
+            // Верх модели круче предела полом не бывает
+            var steepUp = !onModel && Steepness(x, y) > maxRise && !(Ground(x + dx, y + dy) is { } ahead && ahead < g - 0.3f);
+            if (up || steepUp || Blocked(x, y, land))
             {
                 why = up ? $"врезался в склон через {run:0.0} м" : steepUp ? $"сел на круче предела через {run:0.0} м" : $"у места приземления тело ({run:0.0} м)";
                 return null;
             }
-            return new JumpLanding(x, y, g, twice, t);
+            return new JumpLanding(x, y, land, twice, t);
         }
         why = "дольше 4 с в воздухе";
         return null;
     }
 
     /// <summary>
-    /// Прыжок из a в сторону b годится: садимся рядом с b (ближе <paramref name="near"/> м, по горизонтали). Цена — в «ровных» метрах
-    /// (время в воздухе и штраф); null — не годится.
+    /// Прыжок с земли a на землю в сторону b годится (<see cref="Jump(float, float, float, float, JumpKind, float)"/>): садимся рядом
+    /// с b (ближе <paramref name="near"/> м, по горизонтали). Цена — в «ровных» метрах (время в воздухе и штраф); null — не годится.
     /// </summary>
     /// <param name="extra">Надбавка к цене, с (прыжок на склоне — <see cref="GroundPathOptions.SlopeJumpPenalty"/>).</param>
     public float? JumpTo(float ax, float ay, float bx, float by, JumpKind twice, float near = 2f, float extra = 0)
-        => Hop(ax, ay, OnBase(ax, ay), bx, by, twice, near, extra)?.Cost;
+        => Hop(ax, ay, OnBase(ax, ay), bx, by, twice, near, extra, false)?.Cost;
 
     /// <summary>
     /// <see cref="JumpTo(float, float, float, float, JumpKind, float, float)"/> с пола, на котором стоит перс с ногами на высоте
-    /// <paramref name="ha"/>: цена и высота, на которую сели.
+    /// <paramref name="ha"/>, и на пол (<see cref="Jump(float, float, float, float, float, JumpKind, float)"/>): цена и высота, на которую сели.
     /// </summary>
     public GroundRun? JumpTo(float ax, float ay, float ha, float bx, float by, JumpKind twice, float near = 2f, float extra = 0)
-        => Hop(ax, ay, Stand(ax, ay, ha), bx, by, twice, near, extra);
+        => Hop(ax, ay, Stand(ax, ay, ha), bx, by, twice, near, extra, true);
 
-    private GroundRun? Hop(float ax, float ay, Foot? from, float bx, float by, JumpKind twice, float near, float extra)
+    private GroundRun? Hop(float ax, float ay, Foot? from, float bx, float by, JumpKind twice, float near, float extra, bool onModels)
     {
         var reach = (float)Math.Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
-        if (Leap(ax, ay, from, bx - ax, by - ay, twice, reach, out _) is not { } land)
+        if (Leap(ax, ay, from, bx - ax, by - ay, twice, reach, onModels, out _) is not { } land)
             return null;
         var miss = (float)Math.Sqrt((land.X - bx) * (land.X - bx) + (land.Y - by) * (land.Y - by));
         return miss <= near ? new GroundRun((land.Seconds + Penalty(twice) + extra) * Options.RunSpeed, land.Height) : null;
@@ -347,13 +364,13 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         for (var i = 0; i + 1 < cells.Count; i++)
             if (grid.Leap(cells[i], cells[i + 1]) is { } twice)
                 leaps[i + 1] = twice;
-        // Высота ног в точках сетки — по цепочке отрезков от начала (у прыжка — где сели): от неё срез углов
+        // Высота ног в точках сетки — по цепочке отрезков от начала (у прыжка сетки — где сели на рельеф): от неё срез углов
         var raw = new List<(float X, float Y, float H)> { (from.X, from.Y, from.Height) };
         for (var i = 1; i < flatRaw.Count; i++)
         {
             var (a, b) = (raw[i - 1], flatRaw[i]);
             var run = leaps.TryGetValue(i - 1, out var twice)
-                ? Hop(a.X, a.Y, OnBase(a.X, a.Y), b.X, b.Y, twice, Grid.LeapNear(grid.Step), 0)
+                ? Hop(a.X, a.Y, OnBase(a.X, a.Y), b.X, b.Y, twice, Grid.LeapNear(grid.Step), 0, false)
                 : Segment(a.X, a.Y, a.H, b.X, b.Y);
             raw.Add((b.X, b.Y, Landed(b.X, b.Y, run) ?? Ground(b.X, b.Y) ?? a.H));
         }
@@ -383,9 +400,9 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         for (var i = 1; i < smooth.Count; i++)
         {
             var (a, b) = (smooth[i - 1], smooth[i]);
-            // Прыжки сетки — с рельефа, как их нашла сетка (сетка по этажам — потом)
+            // Прыжки сетки — с рельефа на рельеф, как их нашла сетка (сетка по этажам — потом)
             var run = jumps.TryGetValue(i - 1, out var twice)
-                ? Hop(a.X, a.Y, OnBase(a.X, a.Y), b.X, b.Y, twice, Grid.LeapNear(grid.Step), 0)
+                ? Hop(a.X, a.Y, OnBase(a.X, a.Y), b.X, b.Y, twice, Grid.LeapNear(grid.Step), 0, false)
                 : Segment(a.X, a.Y, h, b.X, b.Y);
             cost += run?.Cost ?? 0;
             h = Landed(b.X, b.Y, run) ?? b.H;

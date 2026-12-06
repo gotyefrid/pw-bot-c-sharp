@@ -128,7 +128,7 @@ public sealed class PathPlanner
             {
                 var to = rest[i];
                 // Отрезок — с пола под своим началом (перс или точка пути на плите — с плиты, на мосту — по мосту). Прыжок — как его
-                // нашла сетка, с рельефа; не вышел — с пола (с плиты вниз)
+                // нашла сетка, с рельефа на рельеф; не вышел — с пола на пол (напрямик на плиту)
                 var step = jumps is not null && jumps.TryGetValue(i, out var twice)
                     ? ground.JumpTo(from.X, from.Y, to.X, to.Y, twice, 3f) ?? ground.JumpTo(from.X, from.Y, from.Height, to.X, to.Y, twice, 3f)?.Cost
                     : ground.Segment(from.X, from.Y, from.Height, to.X, to.Y)?.Cost;
