@@ -259,6 +259,32 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         return best ?? FloorSpace.Base(space, p.X, p.Y, false);
     }
 
+    /// <summary>
+    /// Шаг готового пути (годен ли остаток, <see cref="PathPlanner.StillGood"/>): с пола под <paramref name="a"/> (ноги на его высоте)
+    /// к точке <paramref name="b"/> бегом или прыжком <paramref name="jump"/> — и пришли на её этаж: на пол около её высоты (± уступ),
+    /// а у конца пути (<paramref name="last"/>) — на пол цели, как у <see cref="Find"/>. Перс под мостом, точка на мосту — не годится.
+    /// Прыжок по рельефу (за городом) — как его нашла сетка, с рельефа на рельеф (не вышло — с пола на пол), без сверки этажа; на модель
+    /// или с неё — только с пола на пол и с посадкой на этаж точки. Цена в «ровных» метрах; null — не годится.
+    /// </summary>
+    public float? PathStep(Position a, Position b, JumpKind? jump, float near, bool last)
+    {
+        GroundRun? run;
+        if (jump is { } twice)
+        {
+            if (!OnModel(a) && !OnModel(b))
+                return JumpTo(a.X, a.Y, b.X, b.Y, twice, near) ?? JumpTo(a.X, a.Y, a.Height, b.X, b.Y, twice, near)?.Cost;
+            run = JumpTo(a.X, a.Y, a.Height, b.X, b.Y, twice, near);
+        }
+        else
+        {
+            run = Segment(a.X, a.Y, a.Height, b.X, b.Y);
+        }
+        if (run is not { } r)
+            return null;
+        var floor = last ? GoalFloor(b) : Ground(b.X, b.Y) is null ? null : b.Height;
+        return SameFloor(Landed(b.X, b.Y, r) ?? r.Height, floor) ? r.Cost : null;
+    }
+
     // Пришли на тот же пол, что у цели (не под плиту и не на мост над ней): разница — не больше шага
     private static bool SameFloor(float height, float? goal) => goal is not { } g || Math.Abs(height - g) <= FloorRules.StepHeight;
 

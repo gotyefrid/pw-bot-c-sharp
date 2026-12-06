@@ -160,6 +160,17 @@ public class GroundFloorsTests
         Assert.Null(planner.StillGood(P(20, 5), [P(5, 5, 1.4f)], PathMode.Ground));
     }
 
+    [Fact]
+    public void PlannerDropsPathWhoseLineRunsUnderBridgePoint()
+    {
+        // Остаток пути: точка на мосту, перс на дороге — прямая к ней проходит под мостом и приходит на дорогу, а не на мост: не
+        // годится. С моста по мосту — годится
+        var planner = new PathPlanner((_, _, _, _) => Bridge());
+
+        Assert.Null(planner.StillGood(P(0, -15), [P(0, 0, 3.5f), P(5, 0, 3.5f)], PathMode.Ground));
+        Assert.NotNull(planner.StillGood(P(-5, 0, 3.5f), [P(0, 0, 3.5f), P(5, 0, 3.5f)], PathMode.Ground));
+    }
+
     private static readonly GroundPathOptions WithJumps = new() { Jumps = true };
 
     // Плита 1,4 м x 0…20, y 0…length; пандус 19° к ней с запада у y rampY…rampY + 4
