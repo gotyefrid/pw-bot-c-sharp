@@ -351,8 +351,15 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
 
     // onModels — садиться и на верх моделей; нет — только на рельеф (воду)
     private JumpLanding? Leap(float ax, float ay, Foot? from, float dx, float dy, JumpKind twice, float reach, bool onModels, out string? why)
+        => Leap(ax, ay, from, dx, dy, twice, reach, onModels, out why, out _);
+
+    // end — время в дуге, на котором всё решилось (сели или нет); до него дуга шла только по своим точкам: у двойного, решившегося
+    // раньше второго нажатия, итог тот же, что у одинарного (см. Grid.Flights)
+    private JumpLanding? Leap(float ax, float ay, Foot? from, float dx, float dy, JumpKind twice, float reach, bool onModels, out string? why,
+        out float end)
     {
         why = null;
+        end = 0;
         if (from is not { } foot)
         {
             why = "земли под стартом нет";
@@ -378,6 +385,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         var before = start;
         for (var t = JumpDt; t <= JumpMaxTime; t += JumpDt)
         {
+            end = t;
             var run = Math.Min(reach, JumpArc.Forward * t);
             float x = ax + dx * run, y = ay + dy * run;
             var h = start + JumpArc.Height(t, twice);
@@ -419,6 +427,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             return new JumpLanding(x, y, land, twice, t);
         }
         why = "дольше 4 с в воздухе";
+        end = float.MaxValue;
         return null;
     }
 
@@ -444,6 +453,16 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             return null;
         var miss = (float)Math.Sqrt((land.X - bx) * (land.X - bx) + (land.Y - by) * (land.Y - by));
         return miss <= near ? new GroundRun((land.Seconds + Penalty(twice) + extra) * Options.RunSpeed, land.Height) : null;
+    }
+
+    // Прыжок с пола foot к точке (bx; by), как JumpTo с пола: где сели (ближе near к точке) и время конца дуги (см. Leap)
+    private JumpLanding? HopLanding(float ax, float ay, Foot? foot, float bx, float by, JumpKind twice, float near, out float end)
+    {
+        var reach = (float)Math.Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+        if (Leap(ax, ay, foot, bx - ax, by - ay, twice, reach, true, out _, out end) is not { } land)
+            return null;
+        var miss = (float)Math.Sqrt((land.X - bx) * (land.X - bx) + (land.Y - by) * (land.Y - by));
+        return miss <= near ? land : null;
     }
 
     // Высокий двойной дороже (хватает одинарного — он); дальний — чуть-чуть (по ровному при равенстве — одинарный), он для пролёта вниз
@@ -1003,73 +1022,137 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             var result = new List<(int, int, float, JumpKind)>();
             var kc = k / Layers;
             var (kx, ky) = CellCenter(kc);
+            var runUps = new List<(int B, (int To, float Seconds)[] Flights)>();
             for (var side = 0; side <= Sides.Length; side++)
             {
                 var (ddx, ddy) = side < Sides.Length ? Sides[side] : (target.X - kx, target.Y - ky);
+                var dl = (float)Math.Sqrt(ddx * ddx + ddy * ddy);
+                if (dl < 0.01f)
+                    continue;
+                float dx = ddx / dl, dy = ddy / dl;
                 for (var back = 0f; back <= RunUp; back += Math.Max(2f, Step))
-                    for (var kind = 0; kind < Twice.Length; kind++)
-                    {
-                        var dl = (float)Math.Sqrt(ddx * ddx + ddy * ddy);
-                        if (dl < 0.01f)
-                            continue;
-                        float dx = ddx / dl, dy = ddy / dl;
-                        var bi = (int)Math.Round((kx - dx * back - _minX) / Step);
-                        var bj = (int)Math.Round((ky - dy * back - _minY) / Step);
-                        if (bi < 0 || bj < 0 || bi >= _nx || bj >= _ny)
-                            continue;
-                        var bc = bi * _ny + bj;
-                        if (bc == kc)
-                        {
-                            Add(k);
-                            continue;
-                        }
+                {
+                    var bi = (int)Math.Round((kx - dx * back - _minX) / Step);
+                    var bj = (int)Math.Round((ky - dy * back - _minY) / Step);
+                    if (bi < 0 || bj < 0 || bi >= _nx || bj >= _ny)
+                        continue;
+                    var bc = bi * _ny + bj;
+                    runUps.Clear();
+                    if (bc == kc)
+                        runUps.Add((k, Flights(k, side, dx, dy)));
+                    else
                         for (var l = 0; l < Count(bc); l++)
                             if (known(bc * Layers + l) && Free(bc * Layers + l))
-                                Add(bc * Layers + l);
-
-                        void Add(int b)
-                        {
-                            // Прыжок по стороне с того же узла уже пробовали (у соседнего узла у той же стены) — тот же итог
-                            var jumpKey = side < Sides.Length ? (((long)b * Sides.Length + side) * Twice.Length + kind) * 2 + (slopeOnly ? 1 : 0) : -1;
-                            if (jumpKey < 0 || !_jumps.TryGetValue(jumpKey, out var jump))
-                            {
-                                jump = TryFrom(b, dx, dy, Twice[kind], slopeOnly);
-                                if (jumpKey >= 0)
-                                    _jumps[jumpKey] = jump;
-                            }
-                            if (jump.To >= 0)
-                                result.Add((b, jump.To, jump.Cost, Twice[kind]));
-                        }
-                    }
+                                runUps.Add((bc * Layers + l, Flights(bc * Layers + l, side, dx, dy)));
+                    for (var kind = 0; kind < Twice.Length; kind++)
+                        foreach (var (b, flights) in runUps)
+                            if (flights[kind].To >= 0)
+                                result.Add((b, flights[kind].To, Cost(flights[kind].Seconds, Twice[kind], slopeOnly), Twice[kind]));
+                }
             }
             _tried[key] = result;
             return result;
         }
 
-        // Прыжки, уже посчитанные: (узел, сторона, какой прыжок, на склоне ли) → куда сели (узел; -1 — не сели) и цена
-        private readonly Dictionary<long, (int To, float Cost)> _jumps = [];
+        // Цена прыжка в «ровных» метрах — как у JumpTo: время в воздухе, штраф, на склоне — надбавка
+        private float Cost(float seconds, JumpKind twice, bool slopeOnly)
+            => (seconds + _finder.Penalty(twice) + (slopeOnly ? _finder.Options.SlopeJumpPenalty : 0)) * _finder.Options.RunSpeed;
 
-        // Прыжок с пола узла b в сторону (dx; dy): сели на свободный пол другой клетки — узел и цена; нет — -1
-        private (int To, float Cost) TryFrom(int b, float dx, float dy, JumpKind twice, bool slopeOnly)
+        // Прыжки, уже посчитанные: (узел, сторона) → по каждому виду прыжка куда сели (узел; -1 — не сели) и время в воздухе
+        private readonly Dictionary<long, (int To, float Seconds)[]> _jumps = [];
+
+        // Прыжки с узла b по стороне side (8 — к цели: направление своё у каждого k, не запоминаем)
+        private (int To, float Seconds)[] Flights(int b, int side, float dx, float dy)
         {
-            var none = (-1, 0f);
-            var (x, y) = Center(b);
-            if (Height(b) is not { } hb || _finder.Jump(x, y, hb, dx, dy, twice) is not { } land)
-                return none;
-            var i = (int)Math.Round((land.X - _minX) / Step);
-            var j = (int)Math.Round((land.Y - _minY) / Step);
-            if (i < 0 || j < 0 || i >= _nx || j >= _ny)
-                return none;
-            var n = i * _ny + j;
-            if (n == b / Layers || LevelAt(n, land.Height) is not (>= 0 and var l) || !Free(n * Layers + l) || TooHigh(n, land.Height, hb))
-                return none;
-            var (cx, cy) = CellCenter(n);
-            // Сели не точно в центр клетки: проверяем прыжок прямо в неё
-            if (_finder.JumpTo(x, y, hb, cx, cy, twice, LeapNear(Step), slopeOnly ? _finder.Options.SlopeJumpPenalty : 0) is not { } run
-                || LevelAt(n, run.Height) is not (>= 0 and var to) || !Free(n * Layers + to) || TooHigh(n, run.Height, hb))
-                return none;
-            return (n * Layers + to, run.Cost);
+            if (side >= Sides.Length)
+                return Flights(b, dx, dy);
+            var key = (long)b * Sides.Length + side;
+            if (!_jumps.TryGetValue(key, out var flights))
+                _jumps[key] = flights = Flights(b, dx, dy);
+            return flights;
         }
+
+        /// <summary>
+        /// Прыжки с пола узла b в сторону (dx; dy) — каждого вида из <see cref="Twice"/>: сели на свободный пол другой клетки — узел и
+        /// время в воздухе; нет — -1. Двойной до второго нажатия летит как одинарный: дуга одинарного решилась раньше (сел, врезался) —
+        /// у двойного она та же, заново не считаем. Сели в клетку, где все полы уже закрыты поиском, — как не сели: путь туда уже
+        /// найден, и ребро поиск всё равно не взял бы.
+        /// </summary>
+        private (int To, float Seconds)[] Flights(int b, float dx, float dy)
+        {
+            var result = new (int To, float Seconds)[Twice.Length];
+            for (var kind = 0; kind < result.Length; kind++)
+                result[kind] = (-1, 0);
+            var (x, y) = Center(b);
+            if (Height(b) is not { } hb)
+                return result;
+            var foot = _finder.Stand(x, y, hb);
+            // Одинарный: дуга по стороне и дуга в центр клетки, где сел (клетка и конец дуги)
+            JumpLanding? single = null, singleHop = null;
+            float singleEnd = 0, singleHopEnd = 0;
+            var singleCell = -1;
+            for (var kind = 0; kind < Twice.Length; kind++)
+            {
+                var twice = Twice[kind];
+                var split = SecondPress(twice);
+                JumpLanding? land;
+                if (kind > 0 && singleEnd < split)
+                {
+                    land = single;
+                }
+                else
+                {
+                    land = _finder.Leap(x, y, foot, dx, dy, twice, float.MaxValue, true, out _, out var end);
+                    if (kind == 0)
+                        (single, singleEnd) = (land, end);
+                }
+                if (land is not { } at)
+                    continue;
+                var i = (int)Math.Round((at.X - _minX) / Step);
+                var j = (int)Math.Round((at.Y - _minY) / Step);
+                if (i < 0 || j < 0 || i >= _nx || j >= _ny)
+                    continue;
+                var n = i * _ny + j;
+                if (n == b / Layers || LevelAt(n, at.Height) is not (>= 0 and var l) || !Free(n * Layers + l) || TooHigh(n, at.Height, hb)
+                    || Settled(n))
+                    continue;
+                var (cx, cy) = CellCenter(n);
+                // Сели не точно в центр клетки: проверяем прыжок прямо в неё
+                JumpLanding? hop;
+                if (kind > 0 && singleCell == n && singleHopEnd < split)
+                {
+                    hop = singleHop;
+                }
+                else
+                {
+                    hop = _finder.HopLanding(x, y, foot, cx, cy, twice, LeapNear(Step), out var end);
+                    if (kind == 0)
+                        (singleHop, singleHopEnd, singleCell) = (hop, end, n);
+                }
+                if (hop is not { } run || LevelAt(n, run.Height) is not (>= 0 and var to) || !Free(n * Layers + to) || TooHigh(n, run.Height, hb))
+                    continue;
+                result[kind] = (n * Layers + to, run.Seconds);
+            }
+            return result;
+        }
+
+        // Время второго нажатия (до него двойной летит как одинарный) с запасом в полшага дуги; у одинарного — никогда
+        private static float SecondPress(JumpKind twice)
+            => JumpArc.SecondSpeed(twice) is { } at ? (JumpArc.Speed - at) / JumpArc.Gravity - JumpDt / 2 : float.MaxValue;
+
+        // Все свободные полы клетки уже закрыты поиском (у каждого найден лучший путь)
+        private bool Settled(int k)
+        {
+            if (_closed is not { } closed)
+                return false;
+            for (var l = 0; l < Count(k); l++)
+                if (Free(k * Layers + l) && !closed.Contains(k * Layers + l))
+                    return false;
+            return true;
+        }
+
+        // Закрытые узлы идущего поиска
+        private HashSet<int>? _closed;
 
         // Сели на модель выше предела подъёма (GroundPathOptions.MaxModelClimb)
         private bool TooHigh(int k, float height, float from) => Levels(k) is not null && height > from + _finder.Options.MaxModelClimb;
@@ -1181,7 +1264,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             var target = Center(goal);
             var g = new Dictionary<int, float> { [start] = 0 };
             var parent = new Dictionary<int, int>();
-            var closed = new HashSet<int>();
+            var closed = _closed = new HashSet<int>();
             var open = new SortedSet<(float F, int K)>();
             open.Add((H(Center(start)), start));
             var explored = 0;
