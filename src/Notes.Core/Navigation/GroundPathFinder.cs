@@ -679,6 +679,20 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     public float? Footing(float x, float y)
         => space.Ground(x, y) is { } g && !InWater(x, y) && Steepness(x, y) <= MaxRise && !Blocked(x, y, g) ? g : null;
 
+    /// <summary>
+    /// Можно ли встать в (x; y), придя туда с ногами около высоты <paramref name="h"/>: пол под ногами (не выше h + 0,3 м, см.
+    /// <see cref="Stand"/>; ниже — сходим на него) годен для стояния — не вода, рельеф не круче предела, тело ни во что не упирается.
+    /// Высота пола; null — нельзя.
+    /// </summary>
+    public float? Footing(float x, float y, float h)
+    {
+        if (space.SupportAt(x, y, h - (FloorRules.StepHeight - StandAbove)) is not { } floor || floor.Kind == FloorKind.Water)
+            return null;
+        if (floor.Kind == FloorKind.Ground && Steepness(x, y) > MaxRise)
+            return null;
+        return Blocked(x, y, floor.Height) ? null : floor.Height;
+    }
+
     // Тело в прыжке: ноги на высоте h — столб до роста
     private bool Blocked(float x, float y, float h) => Blocked(x, y, (float?)h);
 

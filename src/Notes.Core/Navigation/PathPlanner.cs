@@ -160,6 +160,12 @@ public sealed class PathPlanner
     /// </summary>
     public float? Footing(Position a, Position b, float x, float y) => new GroundPathFinder(SpaceAround(a, b), Ground).Footing(x, y);
 
+    /// <summary>
+    /// <see cref="Footing(Position, Position, float, float)"/> на полу около высоты <paramref name="h"/> (<see cref="GroundPathFinder.Footing(float, float, float)"/>):
+    /// на плите — на плите, под мостом — под ним.
+    /// </summary>
+    public float? Footing(Position a, Position b, float x, float y, float h) => new GroundPathFinder(SpaceAround(a, b), Ground).Footing(x, y, h);
+
     // Настройки пути по земле: скорость бега перса, агр — если есть
     private GroundPathOptions WithDangers(IReadOnlyList<AirDanger>? dangers)
     {

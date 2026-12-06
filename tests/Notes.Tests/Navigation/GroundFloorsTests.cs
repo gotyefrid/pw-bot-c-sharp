@@ -1,3 +1,4 @@
+using Notes.Core.GameFiles;
 using Notes.Core.Navigation;
 using Notes.Core.World;
 using Xunit;
@@ -101,6 +102,22 @@ public class GroundFloorsTests
         Assert.NotNull(land);
         Assert.Equal(0f, land!.Value.Height);
         Assert.True(land.Value.Seconds > 2.05f, $"в воздухе {land.Value.Seconds} с");
+    }
+
+    [Fact]
+    public void FootingAtHeight()
+    {
+        var finder = new GroundPathFinder(Space(0, Box(0, 0, -1, 10, 10, 1.4f)));
+
+        Assert.Equal(1.4f, finder.Footing(5, 5, 1.4f)); // на плите
+        Assert.Null(finder.Footing(5, 5, 0));            // под плитой — внутри тела
+        Assert.Equal(0f, finder.Footing(15, 5, 0));      // рядом на земле
+        Assert.Equal(0f, finder.Footing(15, 5, 1.4f));   // с высоты плиты — сходим вниз
+        Assert.Null(finder.Footing(10.3f, 5, 0));        // вплотную к плите — тело мешает
+        Assert.Null(finder.Footing(5, 5));               // без высоты — по рельефу, как раньше
+
+        var water = SceneWater.Of([new SceneWater.Area(1, -50, -50, 100, 1, 1, 2, [1])]);
+        Assert.Null(new GroundPathFinder(new AirSpace((_, _) => 0, [], water)).Footing(20, 20, 2));
     }
 
     [Fact]
