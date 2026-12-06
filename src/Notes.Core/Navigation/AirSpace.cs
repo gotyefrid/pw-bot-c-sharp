@@ -21,9 +21,10 @@ public sealed class AirSpace : IAirSpace, IWaterSpace, IFloorSpace
     private const float BucketSize = 16f;
     private readonly Func<float, float, float?> _ground;
     private readonly SceneWater _water;
-    private readonly Dictionary<(int, int), List<ConvexBrush>> _buckets = [];
+    // Корзины тел — сплошным массивом по прямоугольнику тел: путь спрашивает их на каждом шаге, массив быстрее словаря
+    private readonly BucketGrid<List<ConvexBrush>> _buckets;
     // Только модели — для полов
-    private readonly Dictionary<(int, int), List<ConvexBrush>> _models = [];
+    private readonly BucketGrid<List<ConvexBrush>> _models;
 
     // Тела ближе по высоте — одно тело (стопка), м
     private const float MergeGap = 0.01f;
@@ -48,21 +49,26 @@ public sealed class AirSpace : IAirSpace, IWaterSpace, IFloorSpace
         _ground = ground;
         _water = water ?? SceneWater.None;
         Brushes = brushes.ToList();
+        int x0 = int.MaxValue, y0 = int.MaxValue, x1 = int.MinValue, y1 = int.MinValue;
+        foreach (var brush in Brushes)
+        {
+            x0 = Math.Min(x0, Bucket(brush.MinX));
+            y0 = Math.Min(y0, Bucket(brush.MinY));
+            x1 = Math.Max(x1, Bucket(brush.MaxX));
+            y1 = Math.Max(y1, Bucket(brush.MaxY));
+        }
+        if (Brushes.Count == 0)
+            (x0, y0, x1, y1) = (0, 0, -1, -1);
+        _buckets = new BucketGrid<List<ConvexBrush>>(x0, y0, x1, y1);
+        _models = new BucketGrid<List<ConvexBrush>>(x0, y0, x1, y1);
         foreach (var brush in Brushes)
             for (var bx = Bucket(brush.MinX); bx <= Bucket(brush.MaxX); bx++)
                 for (var by = Bucket(brush.MinY); by <= Bucket(brush.MaxY); by++)
                 {
-                    Add(_buckets, (bx, by), brush);
+                    _buckets.GetOrAdd(bx, by).Add(brush);
                     if (brush.Kind == BrushKind.Model)
-                        Add(_models, (bx, by), brush);
+                        _models.GetOrAdd(bx, by).Add(brush);
                 }
-    }
-
-    private static void Add(Dictionary<(int, int), List<ConvexBrush>> buckets, (int, int) key, ConvexBrush brush)
-    {
-        if (!buckets.TryGetValue(key, out var list))
-            buckets[key] = list = [];
-        list.Add(brush);
     }
 
     public IReadOnlyList<ConvexBrush> Brushes { get; }
@@ -79,7 +85,7 @@ public sealed class AirSpace : IAirSpace, IWaterSpace, IFloorSpace
         // Шар может задеть тело из соседней корзины — смотрим корзины, которые задевает квадрат вокруг шара
         for (var bx = Bucket(x - radius); bx <= Bucket(x + radius); bx++)
             for (var by = Bucket(y - radius); by <= Bucket(y + radius); by++)
-                if (_buckets.TryGetValue((bx, by), out var list))
+                if (_buckets[bx, by] is { } list)
                     foreach (var brush in list)
                         if (brush.Contains(x, h, y, radius))
                             return true;
@@ -91,14 +97,28 @@ public sealed class AirSpace : IAirSpace, IWaterSpace, IFloorSpace
     {
         float qx = x * LatticePerMeter, qy = y * LatticePerMeter;
         int i = (int)Math.Round(qx), j = (int)Math.Round(qy);
-        return Math.Abs(qx - i) < OnLattice && Math.Abs(qy - j) < OnLattice ? Cached(i, j) : Column(x, y);
+        if (!(Math.Abs(qx - i) < OnLattice && Math.Abs(qy - j) < OnLattice))
+            return Column(x, y);
+        // В кеше крутизны рельефа нет (опоре она не нужна, а считать её — втрое дороже столба): здесь — досчитать
+        var floors = Cached(i, j);
+        for (var k = 0; k < floors.Length; k++)
+            if (floors[k].Kind == FloorKind.Ground && FloorSpace.Base(this, x, y) is { } ground)
+            {
+                var copy = (Floor[])floors.Clone();
+                copy[k] = copy[k] with { Slope = ground.Slope };
+                return copy;
+            }
+        return floors;
     }
 
     public Floor? Support(float x, float y, float h)
     {
         Floor? best = null;
-        // Под центром — все полы: рельеф и вода держат перса только здесь (верх моделей — по кругу)
-        foreach (var floor in Floors(x, y))
+        // Под центром — все полы: рельеф и вода держат перса только здесь (верх моделей — по кругу). Крутизна рельефа опоре не
+        // нужна — без неё столб втрое дешевле (путь спрашивает опору на каждой четверти метра)
+        float qx = x * LatticePerMeter, qy = y * LatticePerMeter;
+        int ci = (int)Math.Round(qx), cj = (int)Math.Round(qy);
+        foreach (var floor in Math.Abs(qx - ci) < OnLattice && Math.Abs(qy - cj) < OnLattice ? Cached(ci, cj) : Column(x, y, false))
             Consider(floor, h, ref best);
 
         // Верх моделей — по узлам сетки в круге тела
@@ -142,15 +162,15 @@ public sealed class AirSpace : IAirSpace, IWaterSpace, IFloorSpace
         var have = Volatile.Read(ref columns[slot]);
         if (have is not null && have.I == i && have.J == j)
             return have.Floors;
-        var floors = Column((float)i / LatticePerMeter, (float)j / LatticePerMeter);
+        var floors = Column((float)i / LatticePerMeter, (float)j / LatticePerMeter, false);
         Volatile.Write(ref columns[slot], new CachedColumn(i, j, floors));
         return floors;
     }
 
-    private Floor[] Column(float x, float y)
+    private Floor[] Column(float x, float y, bool slope = true)
     {
         var solids = Solids(x, y);
-        var baseFloor = FloorSpace.Base(this, x, y);
+        var baseFloor = FloorSpace.Base(this, x, y, slope);
         var floors = new List<Floor>(solids.Count + 1);
         if (baseFloor is { } b)
         {
@@ -181,7 +201,7 @@ public sealed class AirSpace : IAirSpace, IWaterSpace, IFloorSpace
     {
         var solids = _solids ??= [];
         solids.Clear();
-        if (!_models.TryGetValue((Bucket(x), Bucket(y)), out var list))
+        if (_models[Bucket(x), Bucket(y)] is not { } list)
             return solids;
         foreach (var brush in list)
         {
@@ -211,6 +231,32 @@ public sealed class AirSpace : IAirSpace, IWaterSpace, IFloorSpace
     private static int Bucket(float v) => (int)Math.Floor(v / BucketSize);
 
     private readonly record struct Solid(float Low, float High, float Slope);
+
+    // Корзины в прямоугольнике номеров x0…x1, y0…y1 (вне его — пусто); заполняется в конструкторе, потом только читается
+    private sealed class BucketGrid<T> where T : class, new()
+    {
+        private readonly int _x0, _y0, _width, _height;
+        private readonly T?[] _cells;
+
+        public BucketGrid(int x0, int y0, int x1, int y1)
+        {
+            (_x0, _y0) = (x0, y0);
+            _width = Math.Max(0, x1 - x0 + 1);
+            _height = Math.Max(0, y1 - y0 + 1);
+            _cells = new T?[_width * _height];
+        }
+
+        public T? this[int bx, int by]
+        {
+            get
+            {
+                int i = bx - _x0, j = by - _y0;
+                return (uint)i < (uint)_width && (uint)j < (uint)_height ? _cells[i * _height + j] : null;
+            }
+        }
+
+        public T GetOrAdd(int bx, int by) => _cells[(bx - _x0) * _height + by - _y0] ??= new T();
+    }
 
     private sealed class CachedColumn(int i, int j, Floor[] floors)
     {

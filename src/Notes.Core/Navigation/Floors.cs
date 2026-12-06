@@ -84,9 +84,9 @@ public static class FloorSpace
 
     /// <summary>
     /// Рельеф (в воде — её поверхность, как в <see cref="GroundPathFinder"/>) без тел над ним: просвет бесконечный, крутизна — по
-    /// высотам в полуметре в четыре стороны. null — рельефа здесь не знаем.
+    /// высотам в полуметре в четыре стороны (<paramref name="slope"/> = false — 0, не считаем). null — рельефа здесь не знаем.
     /// </summary>
-    internal static Floor? Base(IAirSpace space, float x, float y)
+    internal static Floor? Base(IAirSpace space, float x, float y, bool slope = true)
     {
         if (space.Ground(x, y) is not { } ground)
             return null;
@@ -97,12 +97,12 @@ public static class FloorSpace
         const float d = 0.5f;
         float? Level(float px, float py)
             => space.Ground(px, py) is { } g && water?.WaterSurface(px, py) is { } s && s > g ? s : space.Ground(px, py);
-        var slope = 0f;
-        if (Level(x - d, y) is { } w && Level(x + d, y) is { } e && Level(x, y - d) is { } s && Level(x, y + d) is { } n)
+        var degrees = 0f;
+        if (slope && Level(x - d, y) is { } w && Level(x + d, y) is { } e && Level(x, y - d) is { } s && Level(x, y + d) is { } n)
         {
             float gx = (e - w) / (2 * d), gy = (n - s) / (2 * d);
-            slope = (float)(Math.Atan(Math.Sqrt(gx * gx + gy * gy)) * 180 / Math.PI);
+            degrees = (float)(Math.Atan(Math.Sqrt(gx * gx + gy * gy)) * 180 / Math.PI);
         }
-        return new Floor(ground, FloorKind.Ground, slope, float.PositiveInfinity);
+        return new Floor(ground, FloorKind.Ground, degrees, float.PositiveInfinity);
     }
 }
