@@ -24,7 +24,7 @@ public sealed class AirSpace : IAirSpace, IWaterSpace, IFloorSpace
     // Корзины тел — сплошным массивом по прямоугольнику тел: путь спрашивает их на каждом шаге, массив быстрее словаря
     private readonly BucketGrid<List<ConvexBrush>> _buckets;
     // Только модели — для полов
-    private readonly BucketGrid<List<ConvexBrush>> _models;
+    private readonly BucketGrid<ModelBucket> _models;
 
     // Тела ближе по высоте — одно тело (стопка), м
     private const float MergeGap = 0.01f;
@@ -60,14 +60,14 @@ public sealed class AirSpace : IAirSpace, IWaterSpace, IFloorSpace
         if (Brushes.Count == 0)
             (x0, y0, x1, y1) = (0, 0, -1, -1);
         _buckets = new BucketGrid<List<ConvexBrush>>(x0, y0, x1, y1);
-        _models = new BucketGrid<List<ConvexBrush>>(x0, y0, x1, y1);
+        _models = new BucketGrid<ModelBucket>(x0, y0, x1, y1);
         foreach (var brush in Brushes)
             for (var bx = Bucket(brush.MinX); bx <= Bucket(brush.MaxX); bx++)
                 for (var by = Bucket(brush.MinY); by <= Bucket(brush.MaxY); by++)
                 {
                     _buckets.GetOrAdd(bx, by).Add(brush);
                     if (brush.Kind == BrushKind.Model)
-                        _models.GetOrAdd(bx, by).Add(brush);
+                        _models.GetOrAdd(bx, by).Brushes.Add(brush);
                 }
     }
 
@@ -141,6 +141,38 @@ public sealed class AirSpace : IAirSpace, IWaterSpace, IFloorSpace
         return best;
     }
 
+    public bool ModelsNear(float x, float y, float radius, float low, float high)
+    {
+        for (var bx = Bucket(x - radius); bx <= Bucket(x + radius); bx++)
+            for (var by = Bucket(y - radius); by <= Bucket(y + radius); by++)
+            {
+                if (_models[bx, by] is not { } models)
+                    continue;
+                var list = models.Brushes;
+                var tops = models.TopLows();
+                for (var i = 0; i < list.Count; i++)
+                {
+                    var brush = list[i];
+                    if (brush.MaxX >= x - radius && brush.MinX <= x + radius && brush.MaxY >= y - radius && brush.MinY <= y + radius
+                        && brush.MaxHeight >= low && tops[i] <= high)
+                        return true;
+                }
+            }
+        return false;
+    }
+
+    // Верх тела — по сетке 5 × 5 точек его коробки (с краями): у выпуклого тела верх ниже всего на краю, у пандуса — у его начала
+    private static float TopLow(ConvexBrush brush)
+    {
+        const int n = 4;
+        var low = float.MaxValue;
+        for (var i = 0; i <= n; i++)
+            for (var j = 0; j <= n; j++)
+                if (brush.VerticalSpan(brush.MinX + (brush.MaxX - brush.MinX) * i / n, brush.MinY + (brush.MaxY - brush.MinY) * j / n) is { } span)
+                    low = Math.Min(low, span.High);
+        return low == float.MaxValue ? brush.MinHeight : low;
+    }
+
     private static void Consider(Floor floor, float h, ref Floor? best)
     {
         if (floor.Standable && FloorSpace.Reaches(floor, h) && (best is null || floor.Height > best.Value.Height))
@@ -201,8 +233,9 @@ public sealed class AirSpace : IAirSpace, IWaterSpace, IFloorSpace
     {
         var solids = _solids ??= [];
         solids.Clear();
-        if (_models[Bucket(x), Bucket(y)] is not { } list)
+        if (_models[Bucket(x), Bucket(y)] is not { } models)
             return solids;
+        var list = models.Brushes;
         foreach (var brush in list)
         {
             if (brush.VerticalSpan(x, y, out var slope) is not { } span)
@@ -231,6 +264,25 @@ public sealed class AirSpace : IAirSpace, IWaterSpace, IFloorSpace
     private static int Bucket(float v) => (int)Math.Floor(v / BucketSize);
 
     private readonly record struct Solid(float Low, float High, float Slope);
+
+    // Тела моделей корзины и самое низкое место верха каждого (в том же порядке): считается при первом вопросе, полёту не нужно
+    private sealed class ModelBucket
+    {
+        public readonly List<ConvexBrush> Brushes = [];
+        private float[]? _topLows;
+
+        // Из разных потоков: посчитать дважды не страшно, массив готов целиком до записи
+        public float[] TopLows()
+        {
+            if (Volatile.Read(ref _topLows) is { } have)
+                return have;
+            var tops = new float[Brushes.Count];
+            for (var i = 0; i < tops.Length; i++)
+                tops[i] = TopLow(Brushes[i]);
+            Volatile.Write(ref _topLows, tops);
+            return tops;
+        }
+    }
 
     // Корзины в прямоугольнике номеров x0…x1, y0…y1 (вне его — пусто); заполняется в конструкторе, потом только читается
     private sealed class BucketGrid<T> where T : class, new()

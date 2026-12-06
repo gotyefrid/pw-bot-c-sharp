@@ -164,8 +164,8 @@ internal static class GoCommand
                     continue;
                 foreach (var tw in new[] { JumpKind.Single, JumpKind.Double, JumpKind.Long })
                 {
-                    var jl = finder0.Jump(pa.X, pa.Y, pb.X - pa.X, pb.Y - pa.Y, tw, pa.HorizontalDistanceTo(pb), out var why);
-                    var run0 = finder0.Segment(pa.X, pa.Y, pb.X, pb.Y);
+                    var jl = finder0.Jump(pa.X, pa.Y, pa.Height, pb.X - pa.X, pb.Y - pa.Y, tw, pa.HorizontalDistanceTo(pb), out var why);
+                    var run0 = finder0.Segment(pa.X, pa.Y, pa.Height, pb.X, pb.Y)?.Cost;
                     Console.WriteLine($"  спуск {i}→{i + 1} ({pa.HorizontalDistanceTo(pb):0} м, вниз {pa.Height - pb.Height:0} м, бег {run0 / 5.1f:0.0} с), {tw}: "
                                       + (jl is { } q ? $"сел через {pa.HorizontalDistanceTo(new Position(q.X, q.Height, q.Y)):0.0} м за {q.Seconds:0.0} с" : why));
                 }

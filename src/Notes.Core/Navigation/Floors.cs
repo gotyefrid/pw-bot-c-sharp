@@ -68,6 +68,13 @@ public interface IFloorSpace
     /// Вода — опора и снизу: из-под воды перс всплывает. null — опоры нет.
     /// </summary>
     Floor? Support(float x, float y, float h);
+
+    /// <summary>
+    /// Есть ли у круга радиуса <paramref name="radius"/> вокруг (x, y) тела моделей, с которых может выйти пол между
+    /// <paramref name="low"/> и <paramref name="high"/>: верх тела не ниже low, а самое низкое место верха — не выше high. По коробкам
+    /// тел, с запасом: false — полы здесь только рельеф и вода (путь проверяет их по-старому, без опоры по кругу).
+    /// </summary>
+    bool ModelsNear(float x, float y, float radius, float low, float high);
 }
 
 /// <summary>Полы любого воздуха: у <see cref="IFloorSpace"/> — его, у прочих — один пол, рельеф (в воде — её поверхность).</summary>

@@ -1,0 +1,121 @@
+using Notes.Core.Navigation;
+using Notes.Core.World;
+using Xunit;
+using static Notes.Tests.Navigation.Bricks;
+
+namespace Notes.Tests.Navigation;
+
+// Путь по земле по полу: уступы, пандусы, плиты и мосты из кирпичей-тел (замеры 06.12, Comeback 1.3.6, Город Драконов)
+public class GroundFloorsTests
+{
+    private static Position P(float x, float y, float h = 0) => new(x, h, y);
+
+    [Fact]
+    public void HalfMeterLedgeIsStepButSeventyCentimetersIsWall()
+    {
+        // Уступ поперёк прямой при x = 10: 0,5 м перс берёт сам, 0,7 м — упирается (предел шага игры ≈ 0,65)
+        var low = new GroundPathFinder(Space(0, Box(10, -5, -1, 20, 5, 0.5f))).Segment(0, 0, 0, 15, 0);
+        Assert.Equal(0.5f, low?.Height);
+
+        Assert.Null(new GroundPathFinder(Space(0, Box(10, -5, -1, 20, 5, 0.7f))).Segment(0, 0, 0, 15, 0));
+    }
+
+    [Fact]
+    public void RampOf28DegreesIsRoadAnd60IsWall()
+    {
+        // Пандус к плите, как в Городе Драконов (~28°): по нему на плиту бегом; подъём медленнее ровного
+        var top = 4 * Slope(28);
+        var gentle = new GroundPathFinder(Space(0, Ramp(0, 0, -1, 4, 4, 0, top), Box(4, 0, -1, 10, 4, top)));
+        var run = gentle.Segment(-3, 2, 0, 8, 2);
+        Assert.NotNull(run);
+        Assert.Equal(top, run!.Value.Height, 2);
+        Assert.True(run.Value.Cost > 11.5f, $"цена {run.Value.Cost}");
+
+        var steep = 4 * Slope(60);
+        Assert.Null(new GroundPathFinder(Space(0, Ramp(0, 0, -1, 4, 4, 0, steep), Box(4, 0, -1, 10, 4, steep))).Segment(-3, 2, 0, 8, 2));
+    }
+
+    [Fact]
+    public void StepsDownFromPlateEdgeButNotUp()
+    {
+        // Плита 1,4 м: с неё просто сходим вниз, на неё с земли без пандуса — стена
+        var finder = new GroundPathFinder(Space(0, Box(0, 0, -1, 10, 10, 1.4f)));
+
+        Assert.Equal(0f, finder.Segment(5, 5, 1.4f, 15, 5)?.Height);
+        Assert.Null(finder.Segment(15, 5, 0, 5, 5));
+    }
+
+    [Fact]
+    public void StraightLineStaysOnFloorItStartedOn()
+    {
+        // Мост 3…3,5 м над дорогой: с моста — по мосту и с его конца вниз, с дороги — под мостом
+        var finder = new GroundPathFinder(Space(0, Box(0, -2, 3, 10, 2, 3.5f)));
+
+        Assert.Equal(3.5f, finder.Segment(2, 0, 3.5f, 8, 0)?.Height);
+        Assert.Equal(0f, finder.Segment(2, 0, 0, 8, 0)?.Height);
+        Assert.Equal(0f, finder.Segment(5, -6, 0, 5, 6)?.Height);
+        Assert.Equal(0f, finder.Segment(5, 0, 3.5f, 15, 0)?.Height);
+    }
+
+    [Fact]
+    public void ClimbsStepsWithGaps()
+    {
+        // Ступени по 0,5 м с зазорами 0,5 м, каждая на 0,3 выше, наверху — площадка: центр над зазором, а опора — ступень
+        var finder = new GroundPathFinder(Space(0,
+            Box(1, 0, -1, 1.5f, 4, 0.3f), Box(2, 0, -1, 2.5f, 4, 0.6f), Box(3, 0, -1, 3.5f, 4, 0.9f), Box(4, 0, -1, 4.5f, 4, 1.2f),
+            Box(5, 0, -1, 10, 4, 1.5f)));
+
+        Assert.Equal(1.5f, finder.Segment(-1, 2, 0, 8, 2)?.Height);
+    }
+
+    [Fact]
+    public void JumpFromPlateStartsOnPlate()
+    {
+        // С края плиты 1,4 м — вниз на землю: в воздухе дольше, чем с земли (2 с)
+        var finder = new GroundPathFinder(Space(0, Box(0, 0, -1, 10, 10, 1.4f)));
+
+        var land = finder.Jump(9, 5, 1.4f, 1, 0, JumpKind.Single);
+        Assert.NotNull(land);
+        Assert.Equal(0f, land!.Value.Height);
+        Assert.True(land.Value.Seconds > 2.05f, $"в воздухе {land.Value.Seconds} с");
+    }
+
+    [Fact]
+    public void FindsStraightPathOverRampOntoPlateAndDown()
+    {
+        // С земли через пандус на плиту — прямая; с плиты вниз — тоже
+        var top = 4 * Slope(28);
+        var finder = new GroundPathFinder(Space(0, Ramp(0, 0, -1, 4, 4, 0, top), Box(4, 0, -1, 14, 4, top)));
+
+        var up = finder.Find(P(-5, 2), P(10, 2, top));
+        Assert.True(up.Found, up.Problem);
+        Assert.Equal(2, up.Points.Count);
+
+        var down = finder.Find(P(10, 2, top), P(20, 2));
+        Assert.True(down.Found, down.Problem);
+        Assert.Equal(2, down.Points.Count);
+    }
+
+    [Fact]
+    public void SearchStartsFromPlateEdge()
+    {
+        // Перс на краю плиты 1,4 м, цель за стеной 3 м (проход — сбоку): сетка начинает с земли у плиты, точки пути — на земле
+        var finder = new GroundPathFinder(Space(0, Box(0, 0, -1, 10, 10, 1.4f), Box(20, -10, -1, 21, 12, 3)));
+
+        var path = finder.Find(P(9, 5, 1.4f), P(30, 5));
+        Assert.True(path.Found, path.Problem);
+        Assert.True(path.Points.Count > 2);
+        for (var i = 1; i < path.Points.Count - 1; i++)
+            Assert.Equal(0f, path.Points[i].Height);
+    }
+
+    [Fact]
+    public void PlannerKeepsPathFromPlateButNotOntoIt()
+    {
+        // Остаток пути: с плиты вниз — годится, с земли на плиту без пандуса — нет
+        var planner = new PathPlanner((_, _, _, _) => Space(0, Box(0, 0, -1, 10, 10, 1.4f)));
+
+        Assert.NotNull(planner.StillGood(P(5, 5, 1.4f), [P(20, 5)], PathMode.Ground));
+        Assert.Null(planner.StillGood(P(20, 5), [P(5, 5, 1.4f)], PathMode.Ground));
+    }
+}

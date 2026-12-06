@@ -127,9 +127,11 @@ public sealed class PathPlanner
             for (var i = 0; i < rest.Count; i++)
             {
                 var to = rest[i];
+                // Отрезок — с пола под своим началом (перс или точка пути на плите — с плиты, на мосту — по мосту). Прыжок — как его
+                // нашла сетка, с рельефа; не вышел — с пола (с плиты вниз)
                 var step = jumps is not null && jumps.TryGetValue(i, out var twice)
-                    ? ground.JumpTo(from.X, from.Y, to.X, to.Y, twice, 3f)
-                    : ground.Segment(from.X, from.Y, to.X, to.Y);
+                    ? ground.JumpTo(from.X, from.Y, to.X, to.Y, twice, 3f) ?? ground.JumpTo(from.X, from.Y, from.Height, to.X, to.Y, twice, 3f)?.Cost
+                    : ground.Segment(from.X, from.Y, from.Height, to.X, to.Y)?.Cost;
                 // Агр — не «не годится», а цена (05.12: путь в неизбежном агре «не годился» на каждом пересчёте, и новый, почти такой
                 // же, брался каждые 0,5 с — перс дёргался между двумя)
                 if (step is not { } cost)
