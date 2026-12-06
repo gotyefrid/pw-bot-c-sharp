@@ -14,7 +14,7 @@ namespace Notes.Core.Brain;
 /// Центр фарма на земле, а перс на земле в радиусе фарма (<see cref="TargetSettings.FarmRadius"/>; радиус не задан — ближе
 /// <see cref="ReturnBehavior.NearCenter"/>) — уже на фарме, никуда не идём: бой найдёт мобов и отсюда. Прилетев — как стоял перс, когда точку запоминали:
 /// центр на земле — сесть (и дождаться, пока упадёт), в воздухе — взлететь и зависнуть на его высоте, в воде — нырнуть. Только раз за «Старт». Пора сливать опыт
-/// (<see cref="ExpDrainBehavior.Due"/>) и задана точка для смертей — летим сразу на неё: на фарм слив вернёт сам.
+/// (<see cref="ExpDrainBehavior.Due"/>: опыт от порога или слив не закончен) и задана точка для смертей — летим сразу на неё: на фарм слив вернёт сам.
 /// <list type="bullet">
 /// <item>Стоит раньше слива опыта: решает первым, лететь ли, — слив начнётся или на месте сразу, или долетев (а не в воздухе
 /// на полпути и не после боя, который успел начаться, пока решали). Пока летим, ход у перелёта: банки, бой, лут и пет ждут.</item>
@@ -80,7 +80,7 @@ public sealed class StartTripBehavior : IBehavior, IMultiStepBehavior
         string where;
         var farm = false;
         if (ExpDrainBehavior.Due(c) && ExpDrainBehavior.DeathSpot(c) is { } death)
-            (spot, where) = (death, $"Опыта больше порога — точка для смертей «{c.Settings.ExpDrain.DeathPoint}»");
+            (spot, where) = (death, $"Пора сливать опыт — точка для смертей «{c.Settings.ExpDrain.DeathPoint}»");
         else if (target.SelectedFarmPoint is { } point)
             (spot, where, farm) = (new Spot(point.Position, BrainContext.SpotEnd(point)), $"Центр фарма «{point.Name}»", true);
         else

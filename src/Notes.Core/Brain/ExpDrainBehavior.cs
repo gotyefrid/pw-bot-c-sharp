@@ -72,6 +72,9 @@ public interface IExpDrainMethod
 /// <item>Где умирать: точка из настроек (<see cref="Settings.ExpDrainSettings.DeathPoint"/>) или место фарма. На месте фарма — от
 /// любых мобов рядом, как стоим; в точке — от любых или из списка (<see cref="Settings.ExpDrainSettings.DeathMobNames"/>),
 /// ждём смерть, как стоял перс, когда точку запоминали.</item>
+/// <item>Слив идёт — отметка (<see cref="BrainContext.DrainMark"/>): бота перезапустили или слив бросили — при опыте выше цели
+/// слив продолжается и ниже порога. Снимается, когда слили, слив выключили, уровень не тот.</item>
+/// <item>Брошен не у фарма (на точке для смертей) — перс стоит там: почему и что поправить — в лог и в Telegram.</item>
 /// </list>
 /// </summary>
 public sealed class ExpDrainBehavior(IExpDrainMethod method, Func<BrainContext, Spot?> home) : IBehavior
@@ -99,6 +102,8 @@ public sealed class ExpDrainBehavior(IExpDrainMethod method, Func<BrainContext, 
     public bool Tick(BrainContext c)
     {
         Status = null;
+        if (!c.Settings.ExpDrain.Enabled)
+            Unmark(c, "слив выключен");
         if (!_active)
             return c.Settings.ExpDrain.Enabled && TryStart(c);
         if (!c.Settings.ExpDrain.Enabled)
@@ -123,7 +128,7 @@ public sealed class ExpDrainBehavior(IExpDrainMethod method, Func<BrainContext, 
             case DrainStepKind.GaveUp:
                 if (NearLevelUp(c))
                     return StopNearLevelUp(c, step.Why!);
-                c.Log.Warning($"Слив опыта брошен: {step.Why} — фармлю дальше, попробую через {RetryAfter.TotalMinutes:0} мин");
+                GaveUp(c, step.Why!);
                 _retryAt = c.Now + RetryAfter;
                 End(c);
                 return false;
@@ -134,6 +139,30 @@ public sealed class ExpDrainBehavior(IExpDrainMethod method, Func<BrainContext, 
                 c.Log.Warning($"Слив опыта: {step.Why} — выключаю слив до перезапуска бота");
                 return Finish(c);
         }
+    }
+
+    // Брошен у фарма — фармим дальше; не у фарма — стоим, где бросили (возврат в центр так далеко не ходит): нужен игрок
+    private void GaveUp(BrainContext c, string why)
+    {
+        var retry = $"попробую слить снова через {RetryAfter.TotalMinutes:0} мин";
+        var farm = _plan!.Farm.Position;
+        var distance = c.World.Host.Position.HorizontalDistanceTo(farm);
+        if (distance <= Math.Max(c.Settings.Target.FarmRadius, NearFarm))
+        {
+            c.Log.Warning($"Слив опыта брошен: {why} — фармлю дальше, {retry}");
+            return;
+        }
+        c.Alarm("drain-gave-up", $"Слив опыта брошен: {why}. Стою здесь: до фарма {distance:0} м, сам туда не иду; {retry}. "
+                                 + "Поправьте в «Слив опыта» мобов или точку для смертей");
+    }
+
+    // Отметку «слив идёт» — снять (слили, выключили, уровень не тот)
+    private static void Unmark(BrainContext c, string why)
+    {
+        if (c.DrainMark is not { Active: true } mark)
+            return;
+        mark.Set(false);
+        c.Log.Info($"Слив опыта: отметку «слив идёт» снимаю — {why}");
     }
 
     // Слив не вышел, а до уровня чуть-чуть: фармить дальше — апнуть уровень, которого смертью уже не снять
@@ -149,12 +178,22 @@ public sealed class ExpDrainBehavior(IExpDrainMethod method, Func<BrainContext, 
     {
         var host = c.World.Host;
         var settings = c.Settings.ExpDrain;
-        if (_off is not null || c.Now < _retryAt || host.Level < settings.MaxLevel)
+        if (_off is not null || c.Now < _retryAt)
+            return false;
+        if (host.Level > 0 && host.Level != settings.MaxLevel)
+            Unmark(c, $"перс {host.Level} ур., а сливаем на {settings.MaxLevel}");
+        if (host.Level < settings.MaxLevel)
             return false;
         // Уровень смертью не снять, а фармить дальше — качаться ещё выше: останавливаемся, пусть игрок решит
         if (host.Level > settings.MaxLevel)
             return c.RequestStop($"перс {host.Level} ур. — выше уровня слива опыта ({settings.MaxLevel}), уровень смертью не снять");
-        if (host.ExpPercent is not { } percent || percent < settings.StartPercent)
+        if (host.ExpPercent is not { } percent)
+            return false;
+        if (percent <= settings.TargetPercent)
+            Unmark(c, $"опыт {percent:0.0} % — уже слит");
+        // Слив не закончен (бота перезапускали или слив бросили) — продолжаем и ниже порога, пока опыт выше цели
+        var resume = c.DrainMark?.Active == true && percent < settings.StartPercent;
+        if (percent < settings.StartPercent && !resume)
             return false;
         if (settings.TargetPercent >= settings.StartPercent)
         {
@@ -173,7 +212,9 @@ public sealed class ExpDrainBehavior(IExpDrainMethod method, Func<BrainContext, 
 
         _plan = Plan(c);
         c.Fight.Abort();
-        c.Log.Info($"Опыт {percent:0.0} % на {host.Level} ур. (порог {settings.StartPercent} %) — сливаю {method.Name} до {settings.TargetPercent} %, "
+        c.DrainMark?.Set(true);
+        c.Log.Info((resume ? $"Слив опыта не закончен: опыт {percent:0.0} % на {host.Level} ур. — продолжаю {method.Name} до {settings.TargetPercent} %, "
+                       : $"Опыт {percent:0.0} % на {host.Level} ур. (порог {settings.StartPercent} %) — сливаю {method.Name} до {settings.TargetPercent} %, ")
                    + (_plan.DeathAtFarm ? "на месте фарма от любых мобов" : $"на месте фарма от любых мобов, со второй смерти — в точке «{settings.DeathPoint}» {MobsText(_plan.Mobs)}"));
         method.Begin(c, _plan);
         _active = true;
@@ -221,7 +262,8 @@ public sealed class ExpDrainBehavior(IExpDrainMethod method, Func<BrainContext, 
     {
         var s = c.Settings.ExpDrain;
         return s.Enabled && c.World.Host.Level == s.MaxLevel && s.TargetPercent < s.StartPercent
-               && c.World.Host.ExpPercent is { } percent && percent >= s.StartPercent;
+               && c.World.Host.ExpPercent is { } percent
+               && (percent >= s.StartPercent || c.DrainMark?.Active == true && percent > s.TargetPercent);
     }
 
     /// <summary>Точка для смертей и как на ней ждать смерть; null — точки нет, умирать на месте фарма.</summary>
@@ -249,6 +291,7 @@ public sealed class ExpDrainBehavior(IExpDrainMethod method, Func<BrainContext, 
     private bool Finish(BrainContext c)
     {
         c.Log.Info($"Слив опыта закончен: опыт {c.World.Host.ExpPercent:0.0} % — фармлю дальше");
+        c.DrainMark?.Set(false);
         End(c);
         return false;
     }

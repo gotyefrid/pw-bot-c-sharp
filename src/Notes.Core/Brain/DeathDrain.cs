@@ -196,13 +196,31 @@ public sealed class DeathDrain(DeathReturnBehavior afterDeath) : IExpDrainMethod
             case PullStep.NoMobs:
                 _noMobsSince ??= c.Now;
                 if (c.Now - _noMobsSince >= NoMobsLimit)
-                    return DrainStep.GaveUp($"рядом нет подходящих мобов {NoMobsLimit.TotalSeconds:0} с");
+                    return DrainStep.GaveUp(NoMobs(c));
                 Status = "жду мобов рядом";
                 return DrainStep.Working;
             default:
                 _noMobsSince = null;
                 return DrainStep.Working;
         }
+    }
+
+    // Почему некого собрать — понятно игроку: на точке для смертей — каких мобов ждали и кто рядом есть на самом деле
+    private string NoMobs(BrainContext c)
+    {
+        var wait = $"{NoMobsLimit.TotalSeconds:0} с";
+        if (Mobs is not { } names)
+            return $"рядом нет подходящих мобов {wait}";
+
+        var near = c.World.Mobs
+            .Where(m => m.Kind == NpcKind.Mob && !m.IsDead)
+            .OrderBy(m => m.Offset.Horizontal)
+            .Select(m => m.Name)
+            .Distinct()
+            .Take(5)
+            .ToList();
+        return $"рядом нет подходящих мобов {wait}: на точке «{c.Settings.ExpDrain.DeathPoint}» жду {string.Join(", ", names)}, а рядом "
+               + (near.Count > 0 ? string.Join(", ", near) : "мобов нет");
     }
 
     private DrainStep WaitDeath(BrainContext c)

@@ -69,6 +69,12 @@ public sealed class BrainContext
     /// <summary>Куда мозг отдаёт события статистики (<see cref="StatsWatcher"/>); null — не ведём. Поведениям не нужна.</summary>
     internal IStatsSink? Stats { get; init; }
 
+    /// <summary>Отметка «слив опыта идёт» — переживает перезапуск бота; null — не храним (слив только по порогу).</summary>
+    internal IExpDrainMark? DrainMark { get; init; }
+
+    /// <summary>Куда отдать сообщение игроку «бот стоит, нужна ваша помощь» (Telegram); null — только в лог.</summary>
+    internal Action<string>? Alert { get; init; }
+
     /// <summary>Копия настроек для мозга (окно правит свою, сюда попадает новая копия между шагами).</summary>
     public BotSettings Settings { get; internal set; } = new();
 
@@ -178,6 +184,20 @@ public sealed class BrainContext
 
         _lastSaid[key] = Now;
         Log.Log(level, message);
+    }
+
+    /// <summary>
+    /// Бот стоит и сам дальше не пойдёт, нужен игрок: предупреждение в лог — каждый раз, в Telegram (<see cref="Alert"/>) — не чаще
+    /// раза в <paramref name="seconds"/> с для одного ключа.
+    /// </summary>
+    public void Alarm(string key, string message, double seconds = 1800)
+    {
+        Log.Warning(message);
+        if (Alert is null || _lastSaid.TryGetValue("alarm:" + key, out var last) && Now - last < TimeSpan.FromSeconds(seconds))
+            return;
+
+        _lastSaid["alarm:" + key] = Now;
+        Alert(message);
     }
 
     /// <summary>

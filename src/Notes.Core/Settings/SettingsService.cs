@@ -80,6 +80,10 @@ public sealed class SettingsService
         return true;
     }
 
+    /// <summary>Отметка «слив опыта идёт» текущего персонажа (файл рядом с его настройками); персонаж неизвестен — null.</summary>
+    public Brain.IExpDrainMark? DrainMark()
+        => Character is { } nick && Server is { } server ? new Brain.ExpDrainMarkFile(_characters.DrainMarkFor(server, nick), _log) : null;
+
     /// <summary>Общие настройки — в settings.json.</summary>
     public void SaveApp()
     {

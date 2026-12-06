@@ -64,14 +64,17 @@ public static class BotModes
     /// <param name="planner">Наш умный путь; нет — ходим как раньше.</param>
     /// <param name="leaders">«Следовать»: где брать снимки главного; нет — общее табло окна (<see cref="LeaderBoard.Shared"/>).</param>
     /// <param name="gone">Блокнот ресурсов: что пропало у нас на глазах (обход ждёт появления у точки); нет — не ждём.</param>
+    /// <param name="drainMark">Отметка «слив опыта идёт» (переживает перезапуск); нет — слив только по порогу.</param>
+    /// <param name="alert">Куда писать «бот стоит, нужна помощь» (Telegram); нет — только в лог.</param>
     public static IBotRunner Create(BotMode mode, ActionRunner runner, ClassSkills skills, BotSettings settings, ILogger log,
         IReadOnlyCollection<uint>? gatherTools = null, int routeStart = 0, Random? random = null, QuestGuide? quests = null,
-        IStatsSink? stats = null, LeaderBoard? leaders = null, Navigation.PathPlanner? planner = null, Resources.IGoneResources? gone = null)
+        IStatsSink? stats = null, LeaderBoard? leaders = null, Navigation.PathPlanner? planner = null, Resources.IGoneResources? gone = null,
+        IExpDrainMark? drainMark = null, Action<string>? alert = null)
     {
         // Копия настроек: окно может менять свои дальше (новые мозг получит через UpdateSettings)
         var context = new BrainContext(runner, skills, log, random ?? new Random())
         {
-            Settings = settings.Clone(), Stats = stats, Planner = planner, GoneResources = gone,
+            Settings = settings.Clone(), Stats = stats, Planner = planner, GoneResources = gone, DrainMark = drainMark, Alert = alert,
         };
         var tools = gatherTools ?? [];
         return mode switch

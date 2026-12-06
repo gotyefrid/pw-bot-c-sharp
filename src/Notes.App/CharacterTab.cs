@@ -785,7 +785,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         // Смерть на фарме — в Telegram: её замечает статистика мозга, поэтому уведомление стоит перед книгой статистики
         var stats = new DeathNotifier(Stats.Book, () => _config.App.ChatNotify, () => Nick, () => DeathNotifier.Revives(Settings), Notify,
             time => _killer?.KillerAt(time));
-        var result = _connection.StartBot(Settings.Mode, Settings, routeStart ?? Route.StartIndex, transport, stats, _spots);
+        var result = _connection.StartBot(Settings.Mode, Settings, routeStart ?? Route.StartIndex, transport, stats, _spots,
+            _config.DrainMark(), Alarm);
         switch (result.Status)
         {
             case StartStatus.Started:
@@ -997,6 +998,14 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         var s = _config.App.ChatNotify;
         _chatLog.Info($"В Telegram: {TelegramCommands.Plain(html).Replace('\n', ' ')}");
         _telegram.Post(s.Token, s.ChatId, html, _chatLog, html: true);
+    }
+
+    // Бот стоит, нужна помощь игрока — в Telegram, если включено (в лог мозг уже написал)
+    private void Alarm(string text)
+    {
+        var s = _config.App.ChatNotify;
+        if (s.CanSend && s.Stuck)
+            Notify($"{TelegramCommands.Code(Nick ?? "Персонаж")} — {TelegramCommands.Escape(text)}");
     }
 
     // ── Внутреннее ──────────────────────────────────────────────────────────

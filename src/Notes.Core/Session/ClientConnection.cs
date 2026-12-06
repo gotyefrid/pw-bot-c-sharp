@@ -186,8 +186,10 @@ public sealed class ClientConnection : IDisposable
     /// <param name="routeStart">Обход: с какой точки начинать (с 0).</param>
     /// <param name="stats">Статистика персонажа: куда бот пишет убийства, добычу, смерти; нет — не ведём.</param>
     /// <param name="gone">Блокнот ресурсов: что пропало у нас на глазах (обход ждёт появления у точки); нет — не ждём.</param>
+    /// <param name="drainMark">Отметка «слив опыта идёт» персонажа (переживает перезапуск); нет — слив только по порогу.</param>
+    /// <param name="alert">Куда писать «бот стоит, нужна помощь» (Telegram); нет — только в лог.</param>
     public StartResult StartBot(BotMode mode, BotSettings settings, int routeStart, CallTransport transport, IStatsSink? stats = null,
-        Resources.IGoneResources? gone = null)
+        Resources.IGoneResources? gone = null, Brain.IExpDrainMark? drainMark = null, Action<string>? alert = null)
     {
         lock (_lock)
         {
@@ -206,7 +208,8 @@ public sealed class ClientConnection : IDisposable
 
             var runner = new ActionRunner(new GameControl(calls.Caller, new WindowKeys(_game.Pid), _requests), _logger.For(LogSources.Actions));
             var brain = BotModes.Create(mode, runner, _profile.Skills, settings, _logger.For(LogSources.Brain), _profile.GatherTools, routeStart,
-                quests: mode == BotMode.LevelUp ? LoadQuestGuide() : null, stats: stats, planner: Planner(), gone: gone);
+                quests: mode == BotMode.LevelUp ? LoadQuestGuide() : null, stats: stats, planner: Planner(), gone: gone,
+                drainMark: drainMark, alert: alert);
             var memoryLog = _logger.For(LogSources.Memory);
             var inspector = new ProcessInspector(_game);
             var guard = new GameMemoryGuard(inspector.QueryFreeMemory, memoryLog);

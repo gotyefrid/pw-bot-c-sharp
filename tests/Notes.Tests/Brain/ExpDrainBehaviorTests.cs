@@ -57,6 +57,16 @@ public class ExpDrainBehaviorTests
         public void Write(LogEntry entry) => entries.Add(entry);
     }
 
+    // Отметка «слив идёт» в памяти, а не в файле
+    private sealed class Mark : IExpDrainMark
+    {
+        public bool Active { get; set; }
+        public void Set(bool active) => Active = active;
+    }
+
+    private readonly Mark _mark = new();
+    private readonly List<string> _alerts = [];
+
     public ExpDrainBehaviorTests()
     {
         _settings.Target.KillMobs = false;
@@ -84,7 +94,8 @@ public class ExpDrainBehaviorTests
         {
             if (_brain is not null)
                 return _brain;
-            return UseBrain(BotModes.Create(BotMode.FarmMobs, Runner(), Skills, _settings, BrainLog(), random: new Random(1)));
+            return UseBrain(BotModes.Create(BotMode.FarmMobs, Runner(), Skills, _settings, BrainLog(), random: new Random(1),
+                drainMark: _mark, alert: _alerts.Add));
         }
     }
 
@@ -206,6 +217,102 @@ public class ExpDrainBehaviorTests
 
         Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("apply"));
         Assert.True(Logged("Слив опыта брошен: рядом нет подходящих мобов"));
+    }
+
+    [Fact]
+    public void DrainSetsMarkAndClearsItWhenDone()
+    {
+        PullTwo();
+        Assert.True(_mark.Active);
+
+        _world.Hp = 0;
+        _world.Exp = 50;
+        TickFor(12);
+
+        Assert.True(Logged("Слив опыта закончен"));
+        Assert.False(_mark.Active);
+    }
+
+    // Бота перезапустили посреди слива: опыт уже ниже порога, но выше цели — сливаем дальше
+    [Fact]
+    public void MarkContinuesDrainBelowThreshold()
+    {
+        _mark.Active = true;
+        _world.Exp = 500;
+        AddGroundMobs();
+
+        TickFor(3);
+
+        Assert.True(Logged("Слив опыта не закончен: опыт 50,0 %"));
+        Assert.Contains("select 80000002", _actions.Calls);
+    }
+
+    [Fact]
+    public void MarkWithExpAtTargetIsCleared()
+    {
+        _mark.Active = true;
+        _world.Exp = 50;
+        AddGroundMobs();
+
+        TickFor(2);
+
+        Assert.False(_mark.Active);
+        Assert.Empty(_actions.Calls);
+    }
+
+    [Fact]
+    public void MarkIsClearedWhenDrainIsOff()
+    {
+        _mark.Active = true;
+        _settings.ExpDrain.Enabled = false;
+
+        TickFor(1);
+
+        Assert.False(_mark.Active);
+    }
+
+    // Перезапуск с отметкой не у фарма: на точке для смертей нет мобов из списка — стоим, почему — в лог и в Telegram (раз в 30 мин);
+    // отметка остаётся, через 5 мин — снова
+    [Fact]
+    public void GaveUpAtDeathPointKeepsMarkAndAlerts()
+    {
+        _mark.Active = true;
+        _world.Exp = 500;
+        _settings.Target.FarmRadius = 30;
+        _settings.Target.FarmPoints = [FarmPoint.At("Фарм", new Position(0, 0, 0))];
+        _settings.Target.FarmCenter = "Фарм";
+        _settings.ExpDrain.DeathPoints = [FarmPoint.At("Смерть", new Position(100, 0, 0))];
+        _settings.ExpDrain.DeathPoint = "Смерть";
+        _settings.ExpDrain.DeathMobNames = ["Бес"];
+        _world.Position = new Position(100, 0, 0);
+        _world.Npcs.Add(new NpcInfo(0x80000009, 0x80000009, NpcKind.Mob, NpcState.Standing, 0, new Position(104, 0, 0), "Бык", 0));
+
+        TickFor(65);
+
+        var alert = Assert.Single(_alerts);
+        Assert.Contains("жду Бес, а рядом Бык", alert);
+        Assert.Contains("до фарма 100 м", alert);
+        Assert.True(_mark.Active);
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("select"));
+
+        TickFor(6 * 60);
+        Assert.Equal(2, _log.Count(e => e.Message.Contains("Слив опыта не закончен")));
+        Assert.Single(_alerts);
+    }
+
+    // «Старт» вдали от точки для смертей, слив не закончен — летим сразу туда
+    [Fact]
+    public void StartWithMarkFliesToDeathPoint()
+    {
+        _settings.Target.NoStartTrip = false;
+        _mark.Active = true;
+        _world.Exp = 500;
+        _settings.ExpDrain.DeathPoints = [FarmPoint.At("Смерть", new Position(100, 0, 0))];
+        _settings.ExpDrain.DeathPoint = "Смерть";
+
+        TickFor(1);
+
+        Assert.True(Logged("Пора сливать опыт — точка для смертей «Смерть» в 100 м"));
     }
 
     [Fact]

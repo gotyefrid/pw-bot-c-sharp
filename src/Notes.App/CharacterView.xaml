@@ -621,6 +621,8 @@
             <TextBlock Text="Сообщать о событиях" Style="{StaticResource Muted}" Margin="0,8,0,4" />
             <CheckBox Style="{StaticResource Switch}" Content="Смерть персонажа" IsChecked="{Binding Chat.Death}"
                       ToolTip="Персонаж погиб, пока работал бот. Смерти при сливе опыта не в счёт" />
+            <CheckBox Style="{StaticResource Switch}" Content="Бот стоит, нужна помощь" IsChecked="{Binding Chat.Stuck}"
+                      ToolTip="Бот сам дальше не пойдёт: например, слив опыта брошен на точке для смертей — нет мобов из списка. Пишет, почему и что поправить" />
           </StackPanel>
         </Border>
       </StackPanel>

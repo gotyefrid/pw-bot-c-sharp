@@ -17,6 +17,9 @@ public sealed class CharacterSettings(string directory)
     public string PathFor(string server, string nick)
         => Path.Combine(Directory, SafeName(server, nameof(server)), SafeName(nick, nameof(nick)) + ".json");
 
+    /// <summary>Отметка «слив опыта идёт» (<see cref="Brain.ExpDrainMarkFile"/>) — рядом с файлом персонажа.</summary>
+    public string DrainMarkFor(string server, string nick) => Path.ChangeExtension(PathFor(server, nick), ".drain.json");
+
     /// <summary>Файл от прошлых версий бота — без папки сервера.</summary>
     public string OldPathFor(string nick) => Path.Combine(Directory, SafeName(nick, nameof(nick)) + ".json");
 

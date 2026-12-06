@@ -76,6 +76,12 @@ public sealed class ChatPanel : ObservableObject
         set => Edit(S.Death, value, v => S.Death = v);
     }
 
+    public bool Stuck
+    {
+        get => S.Stuck;
+        set => Edit(S.Stuck, value, v => S.Stuck = v);
+    }
+
     // Переключатель канала — только если его номер на этом сервере проверен в игре: о непроверенном бот не напишет
     private ChatChannels Channels => _profile().Data.Chat.Channels;
     public bool HasPrivate => Channels.Private is not null;

@@ -324,6 +324,9 @@ public sealed class ChatNotifySettings
     /// <summary>Персонаж погиб, пока работал бот (не в сливе опыта).</summary>
     public bool Death { get; set; } = true;
 
+    /// <summary>Бот стоит и сам дальше не пойдёт (слив опыта брошен вдали от фарма): почему и что поправить.</summary>
+    public bool Stuck { get; set; } = true;
+
     /// <summary>Есть кому и через кого писать.</summary>
     [JsonIgnore]
     public bool CanSend => Token.Length > 0 && ChatId.Length > 0;
