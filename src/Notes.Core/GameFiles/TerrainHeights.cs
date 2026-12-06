@@ -30,6 +30,8 @@ public sealed class TerrainHeights
     private readonly Func<int, byte[]?> _readTile;
     // Высоты — недавние квадраты (на 4 бота в разных местах по 2×2 и запас): остальные забываем, понадобятся — прочитаем снова
     private readonly TileCache<IReadOnlyDictionary<(int Row, int Column), float[]>> _tiles = new(24);
+    // Чтение квадрата — одним делегатом на всё время: высоту спрашивают миллионы раз за путь, новый делегат на вопрос — мусор для GC
+    private readonly Func<int, IReadOnlyDictionary<(int Row, int Column), float[]>> _read;
 
     public TerrainHeights(float width, float height, float blockSize, int blockGrid, Func<int, byte[]?> readTile)
     {
@@ -38,6 +40,7 @@ public sealed class TerrainHeights
         BlockSize = blockSize;
         BlockGrid = blockGrid;
         _readTile = readTile;
+        _read = ReadTile;
         BlockRows = (int)Math.Round(height / blockSize);
         BlockColumns = (int)Math.Round(width / blockSize);
         BlocksPerTile = (int)Math.Round(MoveMap.TileSize / blockSize);
@@ -144,7 +147,7 @@ public sealed class TerrainHeights
     /// <summary>Прочитать квадрат сейчас (в этом потоке); не прочитался — квадрат без рельефа.</summary>
     public IReadOnlyDictionary<(int Row, int Column), float[]>? Tile(int tile)
     {
-        var blocks = _tiles.GetOrAdd(tile, ReadTile);
+        var blocks = _tiles.GetOrAdd(tile, _read);
         return blocks.Count == 0 ? null : blocks;
     }
 
