@@ -61,6 +61,14 @@ public class GroundFloorsTests
     }
 
     [Fact]
+    public void WalksUnderDeckHigherThanBodyButNotLower()
+    {
+        // Рост 1,8 м (замер под настилом PW Classic): под настилом с просветом 1,9 м проходим, под 1,7 м — упираемся
+        Assert.Equal(0f, new GroundPathFinder(Space(0, Box(10, -5, 1.9f, 20, 5, 2.2f))).Segment(0, 0, 0, 30, 0)?.Height);
+        Assert.Null(new GroundPathFinder(Space(0, Box(10, -5, 1.7f, 20, 5, 2f))).Segment(0, 0, 0, 30, 0));
+    }
+
+    [Fact]
     public void ClimbsStepsWithGaps()
     {
         // Ступени по 0,5 м с зазорами 0,5 м, каждая на 0,3 выше, наверху — площадка: центр над зазором, а опора — ступень

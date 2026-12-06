@@ -30,9 +30,10 @@ public static class FloorRules
 {
     /// <summary>
     /// Рост, м: пол, над которым свободно меньше, — не пол (стол, скамья, ступени под настилом); тела выше ног на столько пути не
-    /// мешают (<see cref="GroundPathOptions.BodyHeight"/>). Проход под потолком 1,6–2,2 м не проверен — держим рост целиком.
+    /// мешают (<see cref="GroundPathOptions.BodyHeight"/>). Замер под настилом на сваях (PW Classic): где просвет по файлам 2,1 и
+    /// 1,8 м — перс проходит и стоит, где 1,7 — упирается. Игра держит рост около 1,75 м; 1,8 — проходит.
     /// </summary>
-    public const float BodyHeight = 2.2f;
+    public const float BodyHeight = 1.8f;
 
     /// <summary>
     /// Круче — не пол и не пройти вверх, градусы (<see cref="GroundPathOptions.MaxSlope"/>). Верх модели: на камень с гранью 47° перс

@@ -135,10 +135,15 @@ public class FloorsTests
         Assert.Equal(new[] { (216f, FloorKind.Water), (218.54f, FloorKind.Model) }, under.Select(f => (f.Height, f.Kind)));
         Assert.Equal(2.04f, under[0].Clearance, 3);
 
-        // Опора с моста — мост; из-под воды рядом с мостом — поверхность (всплывает), под низким мостом — нет
+        // Опора с моста — мост; из-под воды рядом с мостом — поверхность (всплывает); под мостом просвет 2,04 м — выше роста: и там
         Assert.Equal(218.54f, space.Support(5, 2, 218.54f)?.Height);
         Assert.Equal(FloorKind.Water, space.Support(20, 2, 210)?.Kind);
-        Assert.Null(space.Support(5, 2, 210));
+        Assert.Equal(FloorKind.Water, space.Support(5, 2, 210)?.Kind);
+
+        // Под мостом ниже роста (просвет 1,5 м) — не всплыть
+        var low = new AirSpace((_, _) => 204, [Box(0, 0, 217.5f, 10, 4, 218f)], water);
+        Assert.False(low.Floors(5, 2)[0].Standable);
+        Assert.Null(low.Support(5, 2, 210));
     }
 
     [Fact]

@@ -848,8 +848,9 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         if (ground is not { } g)
             return false;
         var r = Options.BodyRadius;
-        // Столб от колен до роста — тремя шарами (у воздуха по файлам — за один перебор тел)
-        float knee = g + 0.5f + r, waist = g + Options.BodyHeight / 2 + 0.3f, head = g + Options.BodyHeight - r;
+        // Столб от колен до роста — тремя шарами (у воздуха по файлам — за один перебор тел): низ нижнего — на 0,5 м (ниже — уступ,
+        // его берём шагом), верх верхнего — на росте, средний — посередине между ними (при высоком росте закрывает щель)
+        float knee = g + 0.5f + r, head = Math.Max(knee, g + Options.BodyHeight - r), waist = (knee + head) / 2;
         if (space is AirSpace air)
             return air.Blocked(x, y, r, knee, waist, head);
         return space.Blocked(x, knee, y, r) || space.Blocked(x, waist, y, r) || space.Blocked(x, head, y, r);
