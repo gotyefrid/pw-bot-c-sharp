@@ -128,6 +128,20 @@ public class StartTripBehaviorTests
         Assert.True(Logged("Дошёл"));
     }
 
+    // Нашего пути нет (место не прочитано, «Умно» выключено) — автопутём игры; дошли — всё, а не команда «идти» на месте каждый шаг
+    [Fact]
+    public void GameRouteWalkEndsAtCenter()
+    {
+        _planner = new PathPlanner((_, _, _, _) => new FlatSpace());
+        _settings.Walk.Smart = false;
+        FarmAt(new Position(80, 0, 0));
+
+        TickFor(5);
+
+        Assert.Single(_actions.Calls, c => c.StartsWith("move"));
+        Assert.True(Logged("Дошёл"));
+    }
+
     [Fact]
     public void FarStartTakesOffClimbsAndLandsAtCenter()
     {

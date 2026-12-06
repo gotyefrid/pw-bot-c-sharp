@@ -26,6 +26,9 @@ public sealed class StartTripBehavior : IBehavior, IMultiStepBehavior
     /// <summary>Дальше — видимо, точка из другой локации: не летим.</summary>
     public const float MaxTrip = DeathReturnBehavior.MaxTrip;
 
+    // Ближе — дошли пешком, м
+    private const float Arrive = 2f;
+
     private bool _checked;
     private FlightTrip? _trip;
     // Пешком нашим путём: куда (null — не идём)
@@ -118,15 +121,18 @@ public sealed class StartTripBehavior : IBehavior, IMultiStepBehavior
     private bool WalkOn(BrainContext c, Position to)
     {
         Status = $"иду на место, {c.World.Host.Position.HorizontalDistanceTo(to):0} м";
-        switch (_walk.Step(c, to, "центра фарма", tolerance: 2f))
+        switch (_walk.Step(c, to, "центра фарма", tolerance: Arrive))
         {
             case WalkStep.Walking:
                 return true;
-            case WalkStep.Unavailable when c.Planner is not null && c.World.Host.InWater != true:
-                // Место ещё читается — не стоим: пока автопутём игры, наш путь подхватит, как прочитается
+            // Место ещё читается — не стоим: пока автопутём игры, наш путь подхватит, как прочитается. Дошли автопутём — всё
+            // (было: команда «идти» на месте каждые 0,3 с, слив на точке для смертей так и не начался)
+            case WalkStep.Unavailable when c.Planner is not null && c.World.Host.InWater != true
+                                           && c.World.Host.Position.HorizontalDistanceTo(to) > Arrive:
                 if (!c.Mine.OfType<MoveAction>().Any())
-                    c.Submit(new MoveAction(to, tolerance: 2f, MoveWay.GameRoute));
+                    c.Submit(new MoveAction(to, tolerance: Arrive, MoveWay.GameRoute));
                 return true;
+            case WalkStep.Unavailable when c.Planner is not null && c.World.Host.InWater != true:
             case WalkStep.Arrived:
                 c.Log.Info("Дошёл");
                 break;
