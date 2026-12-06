@@ -18,16 +18,27 @@ public enum DealStep
 /// на <see cref="TalkDistance"/>, «привет», через <see cref="DialogWait"/> — попросить (взять или сдать задание, выучить скилл),
 /// дождаться итога в снимке (<see cref="DealWait"/>), закрыть окно. Не вышло — ещё раз, всего <see cref="Tries"/> раза. Тот же
 /// разговор, что у «Прокачать друида» (<see cref="QuestBehavior"/>), без его скриптов после сдачи.
+/// В полёте (ближе <see cref="TraceRange"/>) и пешком, когда ближе не подойти (NPC этажом выше или ниже), подход и «привет» отдаём
+/// игре — как второй клик по NPC (<see cref="TalkToAction"/>): она сама летит к NPC по прямой, снижаясь, и заговаривает; дальность
+/// разговора — её. Перс встал (<see cref="StillTime"/>) — дошли, окно открыто, дальше — как после своего «привет».
 /// </summary>
 public sealed class NpcDeal
 {
     public const int Tries = 3;
     private const float TalkDistance = 4f;
     private const float NpcStop = 2.5f;
+    // В полёте ближе этого (по прямой) подход отдаём игре
+    private const float TraceRange = 15f;
+    // Подход игры: перс не двигался столько — дошёл (или упёрся)
+    private static readonly TimeSpan StillTime = TimeSpan.FromSeconds(0.6);
+    // Подход игры не кончился за столько — не вышло
+    private static readonly TimeSpan TraceWait = TimeSpan.FromSeconds(10);
+    // Сдвинулся меньше — стоит, м
+    private const float StillMove = 0.05f;
     private static readonly TimeSpan DialogWait = TimeSpan.FromSeconds(0.5);
     private static readonly TimeSpan DealWait = TimeSpan.FromSeconds(4);
 
-    private enum Stage { Walk, Hello, Deal }
+    private enum Stage { Walk, Trace, Hello, Deal }
 
     private readonly int _npcTid;
     private readonly Func<GameAction> _request;
@@ -38,6 +49,10 @@ public sealed class NpcDeal
     private DateTime _at;
     private int _tries;
     private readonly ApproachWalk _walk = new();
+    // Подход игрой: где перс был на прошлом ходу, когда сдвинулся последний раз; игра не дала его начать — больше не просим
+    private Position _traceAt;
+    private DateTime _movedAt;
+    private bool _noTrace;
 
     /// <param name="npcTid">К какому NPC (tid).</param>
     /// <param name="key">Что делаем — номер задания или скилла (для списка «не вышло» у вызывающего).</param>
@@ -90,6 +105,9 @@ public sealed class NpcDeal
         var w = c.World;
         switch (_stage)
         {
+            case Stage.Trace:
+                return Trace(c);
+
             case Stage.Hello:
                 if (c.Now - _at < DialogWait)
                     return DealStep.Going;
@@ -131,7 +149,15 @@ public sealed class NpcDeal
             return DealStep.Going;
         }
 
-        if (npc.Offset.WithinOnFoot(TalkDistance, NpcStop))
+        var cannotWalk = npc.Offset.WithinOnFoot(TalkDistance, NpcStop);
+        if (!_noTrace && (w.Host.Flying == true ? npc.Offset.Direct <= TraceRange : cannotWalk))
+        {
+            var traced = StartTrace(c, npc);
+            if (traced is not null)
+                return traced.Value;
+        }
+
+        if (cannotWalk)
             return Fail($"{npc.Name} {(npc.Offset.Vertical > 0 ? "выше" : "ниже")} на {Math.Abs(npc.Offset.Vertical):0} м — не подойти");
 
         var point = Toward(w.Host.Position, npc.Position, Math.Max(1f, npc.Offset.FlatWithin(NpcStop)));
@@ -141,6 +167,41 @@ public sealed class NpcDeal
             return DealStep.Going;
         var sent = c.Mine.OfType<MoveAction>().Any() ? c.Replace(new MoveAction(point, 2f)) : c.Send(new MoveAction(point, 2f));
         return sent == SubmitStatus.Failed ? Fail("не идёт к NPC") : DealStep.Going;
+    }
+
+    // Подход и «привет» — игрой, как второй клик по NPC. null — игра не дала (нет функций в профиле): дальше сами
+    private DealStep? StartTrace(BrainContext c, NpcInfo npc)
+    {
+        _walk.Stop(c);
+        foreach (var walking in c.Mine.OfType<MoveAction>().ToList())
+            c.Forget(walking);
+        switch (c.Send(new TalkToAction(npc.Wid)))
+        {
+            case SubmitStatus.Sent:
+                (_stage, _at, _movedAt, _traceAt) = (Stage.Trace, c.Now, c.Now, c.World.Host.Position);
+                return DealStep.Going;
+            case SubmitStatus.Failed:
+                c.Log.Debug($"{What}: подход игрой не вышел — иду сам");
+                _noTrace = true;
+                return null;
+            default:
+                return DealStep.Going;
+        }
+    }
+
+    // Ждём, пока игра доведёт перса до NPC: встал — заговорил (окно открывает ответ сервера)
+    private DealStep Trace(BrainContext c)
+    {
+        var at = c.World.Host.Position;
+        if (at.DistanceTo(_traceAt) > StillMove)
+            (_movedAt, _traceAt) = (c.Now, at);
+        if (c.Now - _movedAt >= StillTime)
+        {
+            (_stage, _at) = (Stage.Hello, c.Now);
+            return DealStep.Going;
+        }
+
+        return c.Now - _at < TraceWait ? DealStep.Going : Fail("игра не довела до NPC");
     }
 
     private DealStep Fail(string why)

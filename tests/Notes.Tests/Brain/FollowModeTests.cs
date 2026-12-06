@@ -813,6 +813,44 @@ public class FollowModeTests
         Assert.Equal(["npc-hello", $"return-task {Task}", "npc-back"], _actions.Calls);
     }
 
+    // NPC почти под нами (1 м по земле), на 5 м ниже: своим «привет» не достать
+    private void AddNpcBelow() => _me.Npcs.Add(new NpcInfo(0x80103F91, 0x80103F91, NpcKind.Npc, NpcState.Standing, 0,
+        new Position(1, -5, 0), "Фан Шэн", 0) { Tid = (int)Giver });
+
+    [Fact]
+    public void LeaderHandedInFlying_NpcBelow_GameFliesToNpcAndTalks()
+    {
+        _me.Flying = true;
+        _leader.Flying = true;
+        AddNpcBelow();
+        _me.Quests = [Quest(done: 10)];
+        _leader.Quests = [Quest(done: 10)];
+        Tick();
+
+        _leader.Quests = [];
+        Tick();
+        Assert.Equal(["talk 80103F91"], _actions.Calls);
+
+        // Игра довела и заговорила: перс встал — просим сдать
+        Tick(0.7);
+        Tick(0.6);
+        Assert.Equal(["talk 80103F91", $"return-task {Task}"], _actions.Calls);
+    }
+
+    [Fact]
+    public void LeaderHandedIn_NpcFloorBelow_OnFoot_GameLeadsToNpc()
+    {
+        AddNpcBelow();
+        _me.Quests = [Quest(done: 10)];
+        _leader.Quests = [Quest(done: 10)];
+        Tick();
+
+        _leader.Quests = [];
+        Tick();
+
+        Assert.Equal(["talk 80103F91"], _actions.Calls);
+    }
+
     [Fact]
     public void LeaderHandedIn_MineNotDone_BeatsQuestMobNearby()
     {
