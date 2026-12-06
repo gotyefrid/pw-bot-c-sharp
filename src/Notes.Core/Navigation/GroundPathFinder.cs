@@ -217,8 +217,23 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     // Точка пути — на модели: выше рельефа (воды) заметно больше неточности высоты
     private bool OnModel(Position p) => Ground(p.X, p.Y) is { } g && p.Height > g + 0.3f;
 
-    /// <summary>Пол, на котором стоит цель: ближайший к её высоте (<see cref="Stand"/>); null — земли под ней не знаем.</summary>
-    private float? GoalFloor(Position to) => Stand(to.X, to.Y, to.Height)?.Height;
+    /// <summary>
+    /// Пол, на котором стоит цель: ближайший к её высоте — опора не выше неё (<see cref="Stand"/>) или пол над ней не выше
+    /// <see cref="GoalAbove"/> (высоту цели задают и с запасом вниз: «221» на площадке 221,82 — это площадка, а не рельеф под ней).
+    /// null — земли под ней не знаем.
+    /// </summary>
+    private float? GoalFloor(Position to)
+    {
+        var best = Stand(to.X, to.Y, to.Height)?.Height;
+        foreach (var floor in space.FloorsAt(to.X, to.Y))
+            if (floor.Standable && floor.Height > to.Height + StandAbove && floor.Height <= to.Height + GoalAbove
+                && (best is not { } b || Math.Abs(floor.Height - to.Height) < Math.Abs(b - to.Height)))
+                best = floor.Height;
+        return best;
+    }
+
+    // Пол цели может быть выше её высоты на столько, м
+    private const float GoalAbove = 1f;
 
     // Пришли на тот же пол, что у цели (не под плиту и не на мост над ней): разница — не больше шага
     private static bool SameFloor(float height, float? goal) => goal is not { } g || Math.Abs(height - g) <= FloorRules.StepHeight;

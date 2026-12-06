@@ -179,6 +179,16 @@ public class GroundFloorsTests
     }
 
     [Fact]
+    public void TargetSlightlyBelowPlateTopIsOnPlate()
+    {
+        // Высота цели на 0,6 м ниже верха плиты (задана с запасом): цель — на плите, путь — через пандус, а не к её краю по земле
+        var path = new GroundPathFinder(PlateWithRamp(20, 8)).Find(P(-10, 2), P(5, 10, 0.8f));
+
+        Assert.True(path.Found, path.Problem);
+        Assert.Contains(path.Points, p => p.X is > -5 and < 1 && p.Y is > 7 and < 13 && p.Height > 0.3f);
+    }
+
+    [Fact]
     public void JumpsOntoPlateWhenRampIsFar()
     {
         // Пандус в 50 м: прыжок на край плиты быстрее; без прыжков — к пандусу и обратно поверху
