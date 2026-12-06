@@ -315,6 +315,27 @@ public class ExpDrainBehaviorTests
         Assert.True(Logged("Пора сливать опыт — точка для смертей «Смерть» в 100 м"));
     }
 
+    // Убили по пути на точку для смертей (слив ещё не начался) — встаём и летим туда же, а не на фарм
+    [Fact]
+    public void KilledOnWayToDeathPointFliesBackThere()
+    {
+        _settings.Target.NoStartTrip = false;
+        _settings.Target.ReviveAndReturn = true;
+        _mark.Active = true;
+        _world.Exp = 500;
+        _settings.ExpDrain.DeathPoints = [FarmPoint.At("Смерть", new Position(100, 0, 0))];
+        _settings.ExpDrain.DeathPoint = "Смерть";
+
+        TickFor(1);
+        Assert.True(Logged("Пора сливать опыт"));
+        _world.Hp = 0;
+        _world.Exp = 450;
+        TickFor(15);
+
+        Assert.True(Logged("Лечу на место, 200 м"));
+        Assert.True(_world.Position.HorizontalDistanceTo(new Position(100, 0, 0)) <= 5);
+    }
+
     [Fact]
     public void BelowThresholdDoesNothing()
     {

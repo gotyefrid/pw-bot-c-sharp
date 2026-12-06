@@ -20,6 +20,7 @@ public sealed record DeathRecord(int? ExpBefore, int? ExpAfter, double? PercentB
 /// высоте полёта к центру; иначе бот останавливается. Убили снова раньше, чем отфармили <see cref="QuietFarm"/> после возвращения
 /// (или по пути), — перед вылетом стоим в городе, и с каждой такой смертью дольше на <see cref="PauseStep"/>: у места, видимо, тот,
 /// кто убивает раз за разом, — пусть уйдёт. Отфармили <see cref="QuietFarm"/> без смерти — снова без паузы.
+/// Пора сливать опыт и есть точка для смертей — после случайной смерти летим на неё, а не на фарм (<see cref="ExpDrainBehavior.Due"/>).
 /// Перед вылетом на фарм после случайной смерти пет готовится в городе (<see cref="PetPrep"/>: воскресить, вылечить до полного,
 /// отозвать) — на месте, где мобы нападают сами, остаётся только призвать. Готовим во время паузы, если она есть.
 /// <list type="bullet">
@@ -170,10 +171,14 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null) 
         }
 
         _accidentTrip = true;
-        _whereTo = c => home(c) ?? new Spot(c.World.Host.Position, TripEnd.Ground);
-        _cruise = c => c.Settings.Target.TravelHeight * 10;
+        _whereTo = c => DrainSpot(c) ?? home(c) ?? new Spot(c.World.Host.Position, TripEnd.Ground);
+        _cruise = c => (DrainSpot(c) is not null ? c.Settings.ExpDrain.FlightHeight : c.Settings.Target.TravelHeight) * 10;
         return true;
     }
+
+    // Пора сливать опыт (или слив не закончен), а убили раньше, чем слив начался (по пути на точку для смертей), — на точку для
+    // смертей, а не на фарм: слив начнётся там
+    private static Spot? DrainSpot(BrainContext c) => ExpDrainBehavior.Due(c) ? ExpDrainBehavior.DeathSpot(c) : null;
 
     // Первый живой снимок после смерти: сколько опыта сняли
     private bool Revived(BrainContext c)
