@@ -299,7 +299,8 @@ public class GroundFloorsTests
         Assert.All(path.Points, p => Assert.Equal(1.4f, p.Height));
     }
 
-    // Настил 1,6…1,9 м над землёй x 0…30, y 0…30; на нём будка x 12…18, y 12…18: стены 0,3 м до 4,4 м, крыша 4,4…4,7. door — проём в западной стене (y 14…16.4), roof — крыша над будкой. Как павильон на настиле у PW Classic (1888; 138)
+    // Настил 1,6…1,9 м над землёй x 0…30, y 0…30; на нём будка x 12…18, y 12…18: стены 0,3 м до 4,4 м, крыша 4,4…4,7. door —
+    // проём в западной стене (y 14…16,4), roof — крыша над будкой. Как павильон на настиле у PW Classic (1888; 138)
     private static AirSpace DeckWithBooth(bool door, bool roof)
     {
         var bricks = new System.Collections.Generic.List<ConvexBrush>

@@ -1392,8 +1392,10 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             // Прыжок садится на луче от узла разбега не дальше reach (4 с в воздухе); узел разбега — не дальше RunUp от узла, где прыгают
             var reach = JumpArc.Forward * JumpMaxTime + Step;
             var around = reach + RunUp + 2 * Step;
-            int i0 = Math.Max(0, (int)Math.Floor((x0 - around - _minX) / Step)), i1 = Math.Min(_nx - 1, (int)Math.Ceiling((x1 + around - _minX) / Step));
-            int j0 = Math.Max(0, (int)Math.Floor((y0 - around - _minY) / Step)), j1 = Math.Min(_ny - 1, (int)Math.Ceiling((y1 + around - _minY) / Step));
+            int i0 = Math.Max(0, (int)Math.Floor((x0 - around - _minX) / Step));
+            int i1 = Math.Min(_nx - 1, (int)Math.Ceiling((x1 + around - _minX) / Step));
+            int j0 = Math.Max(0, (int)Math.Floor((y0 - around - _minY) / Step));
+            int j1 = Math.Min(_ny - 1, (int)Math.Ceiling((y1 + around - _minY) / Step));
             // Узлы, где поиск может прыгать, — от ближних к двору: прыжок во двор (если он есть) находится быстрее
             var near = new List<(float D, int Cell)>();
             for (var i = i0; i <= i1; i++)
