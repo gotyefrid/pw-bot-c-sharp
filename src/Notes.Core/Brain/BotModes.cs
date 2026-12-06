@@ -129,7 +129,7 @@ public static class BotModes
     {
         var follow = new FollowBehavior(leaders);
         return new BotBrain(context,
-            [new FollowJumpBehavior(leaders), new SurvivalBehavior(), new FollowPortalBehavior(leaders), new UselessCastBehavior(), new PetSkillBehavior(), new PetBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true),
+            [new FollowJumpBehavior(leaders), new FollowFlightBehavior(leaders), new SurvivalBehavior(), new FollowPortalBehavior(leaders), new UselessCastBehavior(), new PetSkillBehavior(), new PetBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true),
              new LootBehavior(), new FollowTeleportBehavior(leaders), new AssistBehavior(leaders), new FollowQuestBehavior(leaders), new FollowSkillsBehavior(leaders), new FollowDialogBehavior(), follow],
             main: follow);
     }

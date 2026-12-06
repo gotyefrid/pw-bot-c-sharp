@@ -26,8 +26,8 @@ internal static class Leader
 /// «Следовать»: идти за главным. Отстал дальше <see cref="Settings.FollowSettings.Distance"/> — идёт к нему по земле, как выбрано
 /// (<see cref="FollowPath"/>: по прямой; по прямой со своим обходом препятствий, <see cref="ApproachWalk"/>; автопутём клиента; в воздухе —
 /// летит с его высотой, в воде — плывёт) и останавливается примерно на половине этого расстояния; главный ушёл от точки,
-/// к которой идём, — к новому месту. Главный взлетел — взлетает (если включено «летать»); главный на земле, а мы рядом в воздухе —
-/// садится. Главный дальше <see cref="TooFar"/> (телепорт) — ждёт на месте. Главного не видно — ждёт, бота не останавливает.
+/// к которой идём, — к новому месту. Взлёт и посадка за главным — <see cref="FollowFlightBehavior"/>. Главный дальше
+/// <see cref="TooFar"/> (телепорт) — ждёт на месте. Главного не видно — ждёт, бота не останавливает.
 /// Ход не занимает, пока рядом: бой, лут и задания помощника — раньше по порядку.
 /// </summary>
 public sealed class FollowBehavior(LeaderBoard board) : IBehavior
@@ -38,9 +38,6 @@ public sealed class FollowBehavior(LeaderBoard board) : IBehavior
     // Главный отошёл от точки, к которой идём, дальше этого — идти к новому месту, не чаще RetargetPeriod
     private const float RetargetDistance = 5f;
     private static readonly TimeSpan RetargetPeriod = TimeSpan.FromSeconds(1);
-    // В воздухе над землёй главного садиться — когда по горизонтали ближе этого (сверх дистанции следования)
-    private const float LandMargin = 5f;
-
     private DateTime _movedAt;
     private readonly ApproachWalk _walk = new();
 
@@ -64,22 +61,7 @@ public sealed class FollowBehavior(LeaderBoard board) : IBehavior
         }
 
         var name = leader.Host.Name;
-        var me = c.World.Host;
         var at = leader.Host.Position;
-        var leaderFlies = leader.Host.Flying == true;
-        var iFly = me.Flying == true;
-
-        if (s.Fly && leaderFlies && me.Flying == false && c.World.HasFlyer != false)
-        {
-            Status = $"{name} взлетел — взлетаю";
-            return c.Submit(new FlyAction(up: true));
-        }
-
-        if (iFly && (!leaderFlies || !s.Fly) && me.Position.HorizontalDistanceTo(at) <= s.Distance + LandMargin)
-        {
-            Status = $"{name} на земле — сажусь";
-            return c.Submit(new FlyAction(up: false));
-        }
 
         var distance = Distance(c, at);
         if (distance <= s.Distance)

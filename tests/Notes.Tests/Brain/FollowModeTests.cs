@@ -238,6 +238,59 @@ public class FollowModeTests
     }
 
     [Fact]
+    public void LeaderRemountedWhileWeFall_DropsLandingAndTakesOff()
+    {
+        // Главный слез над нами — садимся; «сесть» ждёт земли, а мы падаем
+        _me.Flying = true;
+        _me.Position = new Position(0, 100, 0);
+        _leader.Position = new Position(1, 100, 0);
+        Tick();
+        Assert.Equal(["fly-toggle"], _actions.Calls);
+
+        _me.Flying = false;
+        _me.Position = new Position(0, 95, 0);
+        Tick();
+
+        // Главный снова на полётнике — не ждём земли, жмём «Полёт» в падении
+        _leader.Flying = true;
+        _me.Position = new Position(0, 90, 0);
+        Tick();
+
+        Assert.Equal(["fly-toggle", "fly-toggle"], _actions.Calls);
+    }
+
+    [Fact]
+    public void LeaderTookOff_MobAttacks_TakesOffFirst()
+    {
+        _leader.Flying = true;
+        _leader.Position = new Position(2, 300, 0);
+        _me.AddMob(0x80200001, "Мотылёк", 10, targetWid: _me.Wid);
+
+        Tick();
+
+        Assert.Equal("fly-toggle", _actions.Calls.First());
+    }
+
+    [Fact]
+    public void LeaderFlies_WeInWater_SwimUpThenTakeOff()
+    {
+        _leader.Flying = true;
+        _leader.Position = new Position(2, 300, 0);
+        _me.InWater = true;
+        _me.Position = new Position(0, -3, 0);
+
+        Tick();
+        Assert.Single(_actions.FlyPoints);
+        Assert.DoesNotContain("fly-toggle", _actions.Calls);
+
+        // Выше не поднимает — на поверхности: «Полёт»
+        Tick(4);
+        Tick();
+
+        Assert.Equal("fly-toggle", _actions.Calls.Last());
+    }
+
+    [Fact]
     public void LeaderJumped_JumpsOnce()
     {
         _leader.Jumps = 1;
