@@ -48,7 +48,7 @@ public class BotModesTests
     [Fact]
     public void EveryModeHasTitle()
     {
-        Assert.Equal(["Бить мобов", "Собирать ресурсы", "Кликер"],
-            new[] { BotMode.FarmMobs, BotMode.GatherResources, BotMode.Clicker }.Select(BotModes.Title));
+        Assert.Equal(["Бить мобов", "Собирать ресурсы", "Следовать", "Кликер"],
+            new[] { BotMode.FarmMobs, BotMode.GatherResources, BotMode.Follow, BotMode.Clicker }.Select(BotModes.Title));
     }
 }
