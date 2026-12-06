@@ -21,6 +21,8 @@ public enum DealStep
 /// В полёте (ближе <see cref="TraceRange"/>) и пешком, когда ближе не подойти (NPC этажом выше или ниже), подход и «привет» отдаём
 /// игре — как второй клик по NPC (<see cref="TalkToAction"/>): она сама летит к NPC по прямой, снижаясь, и заговаривает; дальность
 /// разговора — её. Перс встал (<see cref="StillTime"/>) — дошли, окно открыто, дальше — как после своего «привет».
+/// Пешком к NPC на модели (помост, балкон), до пола которого есть наш путь (пандус, лестница, прыжок), — идём им
+/// (<see cref="ApproachWalk.OtherFloor"/>); пути нет — как выше.
 /// </summary>
 public sealed class NpcDeal
 {
@@ -150,6 +152,10 @@ public sealed class NpcDeal
         }
 
         var cannotWalk = npc.Offset.WithinOnFoot(TalkDistance, NpcStop);
+        // Под (над) NPC, но он на другом этаже, куда можно дойти: идём нашим путём на его пол. Не вышло (пути нет) — подход игрой
+        if (cannotWalk && w.Host.Flying != true && ApproachWalk.OtherFloor(c.Planner, w.Host.Position, npc.Position)
+            && _walk.Step(c, npc.Position, npc.Name, TalkDistance))
+            return DealStep.Going;
         if (!_noTrace && (w.Host.Flying == true ? npc.Offset.Direct <= TraceRange : cannotWalk))
         {
             var traced = StartTrace(c, npc);

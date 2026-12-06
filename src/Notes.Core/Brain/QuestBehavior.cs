@@ -76,6 +76,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
     private bool _hunting;
     // С какого времени стоим под (над) NPC, а по высоте до него не достать
     private DateTime? _highSince;
+    // Подход нашим путём к NPC на другом этаже (помост, балкон)
+    private readonly ApproachWalk _npcWalk = new();
 
     public QuestBehavior(QuestGuide guide) => _guide = guide;
 
@@ -282,6 +284,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
         if (npc is { Offset.Direct: <= TalkDistance })
         {
             _highSince = null;
+            _npcWalk.Stop(c);
             if (c.Runner.BodyBusy(w) is not null)
                 return true;
             ForgetWalk(c);
@@ -291,6 +294,13 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
             c.Log.Info($"Задания: {what} — говорю с {name}");
             return true;
         }
+
+        // Под (над) NPC, а он на другом этаже (помост, балкон), до пола которого есть наш путь, — идём им, пока не придём на его пол
+        // (путь уводит в сторону, к пандусу, — не бросаем его ради хода игры обратно под NPC); пути нет — как раньше (подождать и встать)
+        if (npc is not null && w.Host.Flying != true && (_npcWalk.Active || npc.Offset.WithinOnFoot(TalkDistance, NpcStop))
+            && ApproachWalk.OtherFloor(c.Planner, w.Host.Position, npc.Position) && _npcWalk.Step(c, npc.Position, name, TalkDistance))
+            return true; // ожидание «не подойти» не сбрасываем: путь то есть, то нет — не ходить так по кругу
+        _npcWalk.Stop(c);
 
         if (npc is not null && npc.Offset.WithinOnFoot(TalkDistance, NpcStop))
         {
@@ -450,6 +460,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
         _refused.Clear();
         _mobWid = 0;
         _highSince = null;
+        _npcWalk.Reset();
         _skip.Clear();
         _visited.Clear();
         Status = null;

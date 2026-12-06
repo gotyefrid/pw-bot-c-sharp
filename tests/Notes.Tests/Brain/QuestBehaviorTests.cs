@@ -5,12 +5,14 @@ using Notes.Core.Actions;
 using Notes.Core.Brain;
 using Notes.Core.GameFiles;
 using Notes.Core.Logging;
+using Notes.Core.Navigation;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
 using Notes.Core.World;
 using Newtonsoft.Json.Linq;
 using Notes.Tests.Fakes;
 using Xunit;
+using Bricks = Notes.Tests.Navigation.Bricks;
 
 namespace Notes.Tests.Brain;
 
@@ -39,6 +41,7 @@ public class QuestBehaviorTests
     private readonly Dictionary<int, QuestScript> _scripts = [];
     private string? _stopped;
     private IBotRunner? _brain;
+    private PathPlanner? _planner;
 
     public QuestBehaviorTests()
     {
@@ -56,7 +59,7 @@ public class QuestBehaviorTests
 
             _brain = BotModes.Create(BotMode.LevelUp, new ActionRunner(new GameControl(_actions, requests: _requests), NullLogger.Instance),
                 new ClassSkills(), _settings, NullLogger.Instance, random: new Random(1),
-                quests: new QuestGuide(new GuidePoints(_points), _scripts));
+                quests: new QuestGuide(new GuidePoints(_points), _scripts), planner: _planner);
             _brain.StopRequested += reason => _stopped = reason;
             return _brain;
         }
@@ -143,6 +146,25 @@ public class QuestBehaviorTests
             Tick();
         Assert.DoesNotContain("npc-hello", _actions.Calls);
         Assert.Contains("ниже на 10 м", _stopped);
+    }
+
+    [Fact]
+    public void MentorOnDaisAbove_WalksUpByOurPath()
+    {
+        // Наставница на помосте 4 м у края, мы под ней: раньше — ждать 10 с и «выше на 4 м — не подойти»; пандус есть — идём нашим путём
+        _planner = new PathPlanner((_, _, _, _) => Bricks.Space(0, Bricks.Box(10, 0, -1, 20, 10, 4), Bricks.Ramp(0, 0, -1, 10, 4, 0, 4)));
+        _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0));
+        _world.Position = new Position(9, 0, 8);
+        var npc = AddNpc(0x80103F91, Mentor, "Наставница", 11);
+        _world.Replace(npc, n => n with { Position = new Position(11, 4, 8) });
+
+        Tick();
+        Tick();
+
+        Assert.DoesNotContain("npc-hello", _actions.Calls);
+        Assert.StartsWith("move", _actions.Calls.First());
+        Assert.DoesNotContain(_actions.Calls, c => c.EndsWith("автопуть"));
+        Assert.Null(_stopped);
     }
 
     [Fact]

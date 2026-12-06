@@ -4,11 +4,13 @@ using Notes.Core.Actions;
 using Notes.Core.Brain;
 using Notes.Core.Brain.Follow;
 using Notes.Core.Logging;
+using Notes.Core.Navigation;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
+using Bricks = Notes.Tests.Navigation.Bricks;
 
 namespace Notes.Tests.Brain;
 
@@ -27,6 +29,7 @@ public class FollowModeTests
     private readonly BotSettings _settings = new();
     private string? _stopped;
     private IBotRunner? _brain;
+    private PathPlanner? _planner;
 
     public FollowModeTests()
     {
@@ -44,7 +47,7 @@ public class FollowModeTests
             if (_brain is not null)
                 return _brain;
             _brain = BotModes.Create(BotMode.Follow, new ActionRunner(new GameControl(_actions), NullLogger.Instance), new ClassSkills { TownPortal = Portal },
-                _settings, NullLogger.Instance, random: new Random(1), leaders: _board);
+                _settings, NullLogger.Instance, random: new Random(1), leaders: _board, planner: _planner);
             _brain.StopRequested += reason => _stopped = reason;
             return _brain;
         }
@@ -902,6 +905,53 @@ public class FollowModeTests
         Tick();
 
         Assert.Equal(["talk 80103F91"], _actions.Calls);
+    }
+
+    // Помост 4 м (x 10…20, y 0…10) и пандус к нему с запада (x 0…10, y 0…4, 22°); место уже прочитано
+    private static PathPlanner DaisPlanner()
+    {
+        var planner = new PathPlanner((_, _, _, _) => Bricks.Space(0, Bricks.Box(10, 0, -1, 20, 10, 4), Bricks.Ramp(0, 0, -1, 10, 4, 0, 4)));
+        planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0));
+        return planner;
+    }
+
+    [Fact]
+    public void LeaderHandedIn_NpcOnDais_WalksUpByOurPath()
+    {
+        // NPC на помосте у края, мы внизу под ним: раньше — «выше на 4 м» и подход игрой; путь на помост по пандусу есть — идём им
+        _planner = DaisPlanner();
+        _me.Position = _leader.Position = new Position(9, 0, 8);
+        _me.Npcs.Add(new NpcInfo(0x80103F91, 0x80103F91, NpcKind.Npc, NpcState.Standing, 0, new Position(11, 4, 8), "Фан Шэн", 0) { Tid = (int)Giver });
+        _me.Quests = [Quest(done: 10)];
+        _leader.Quests = [Quest(done: 10)];
+        Tick();
+
+        _leader.Quests = [];
+        Tick();
+        Tick();
+
+        Assert.DoesNotContain("talk 80103F91", _actions.Calls);
+        Assert.Contains(_actions.Calls, c => c.StartsWith("move"));
+        Assert.Null(_stopped);
+    }
+
+    [Fact]
+    public void LeaderHandedIn_NpcOnDaisWithoutWayUp_GameLeadsToNpc()
+    {
+        // Помост без пандуса и без прыжков: нашего пути нет — как раньше, подход игрой
+        _planner = new PathPlanner((_, _, _, _) => Bricks.Space(0, Bricks.Box(10, 0, -1, 20, 10, 4)));
+        _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0));
+        _me.Position = _leader.Position = new Position(9, 0, 8);
+        _me.Npcs.Add(new NpcInfo(0x80103F91, 0x80103F91, NpcKind.Npc, NpcState.Standing, 0, new Position(11, 4, 8), "Фан Шэн", 0) { Tid = (int)Giver });
+        _me.Quests = [Quest(done: 10)];
+        _leader.Quests = [Quest(done: 10)];
+        Tick();
+
+        _leader.Quests = [];
+        for (var i = 0; i < 16 && !_actions.Calls.Contains("talk 80103F91"); i++)
+            Tick();
+
+        Assert.Contains("talk 80103F91", _actions.Calls);
     }
 
     [Fact]
