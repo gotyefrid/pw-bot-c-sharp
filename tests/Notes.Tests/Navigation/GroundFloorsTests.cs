@@ -298,4 +298,63 @@ public class GroundFloorsTests
         Assert.True(path.Points.Count > 2);
         Assert.All(path.Points, p => Assert.Equal(1.4f, p.Height));
     }
+
+    // Настил 1,6…1,9 м над землёй x 0…30, y 0…30; на нём будка x 12…18, y 12…18: стены 0,3 м до 4,4 м, крыша 4,4…4,7. door — проём в западной стене (y 14…16.4), roof — крыша над будкой. Как павильон на настиле у PW Classic (1888; 138)
+    private static AirSpace DeckWithBooth(bool door, bool roof)
+    {
+        var bricks = new System.Collections.Generic.List<ConvexBrush>
+        {
+            Box(0, 0, 1.6f, 30, 30, 1.9f),
+            Box(12, 17.7f, 1.9f, 18, 18, 4.4f), Box(12, 12, 1.9f, 18, 12.3f, 4.4f), Box(17.7f, 12, 1.9f, 18, 18, 4.4f),
+        };
+        if (door)
+            bricks.AddRange([Box(12, 12, 1.9f, 12.3f, 14, 4.4f), Box(12, 16.4f, 1.9f, 12.3f, 18, 4.4f)]);
+        else
+            bricks.Add(Box(12, 12, 1.9f, 12.3f, 18, 4.4f));
+        if (roof)
+            bricks.Add(Box(11.5f, 11.5f, 4.4f, 18.5f, 18.5f, 4.7f));
+        return Space(0, bricks.ToArray());
+    }
+
+    [Fact]
+    public void ClosedBoothOnDeckIsNoPathWithoutFullSearch()
+    {
+        // Цель в будке без проёма под крышей: не дойти и не допрыгнуть. Ответ «пути нет» — по закрытому двору цели, а не перебором
+        // всей сетки с прыжками у каждого края настила (у PW Classic это шло до предела времени)
+        var path = new GroundPathFinder(DeckWithBooth(door: false, roof: true), WithJumps).Find(P(-10, 15), P(15, 15, 1.9f));
+
+        Assert.False(path.Found);
+        Assert.Contains("закрытом месте", path.Problem + $" ({path.Explored})");
+        Assert.True(path.Explored < 1000, $"перебрано {path.Explored}");
+    }
+
+    [Fact]
+    public void BoothWithDoorIsReachedByJumpOntoDeck()
+    {
+        // Проём есть: прыжок на настил, по нему — в будку
+        var path = new GroundPathFinder(DeckWithBooth(door: true, roof: true), WithJumps).Find(P(-10, 15), P(15, 15, 1.9f));
+
+        Assert.True(path.Found, path.Problem);
+        Assert.NotEmpty(path.Jumps);
+        Assert.Equal(1.9f, path.Points[path.Points.Count - 1].Height);
+    }
+
+    [Fact]
+    public void BoothWithoutRoofIsReachedOverWall()
+    {
+        // Будка без проёма, но и без крыши: во двор цели садится прыжок через стену — «закрытое место» его не прячет
+        var path = new GroundPathFinder(DeckWithBooth(door: false, roof: false), WithJumps).Find(P(-10, 15), P(15, 15, 1.9f));
+
+        Assert.True(path.Found, path.Problem);
+        Assert.True(path.Jumps.Count >= 2, $"прыжков {path.Jumps.Count}");
+        Assert.Equal(1.9f, path.Points[path.Points.Count - 1].Height);
+    }
+
+    [Fact]
+    public void ClosedBoothWithoutJumpsIsNoPath()
+    {
+        var path = new GroundPathFinder(DeckWithBooth(door: true, roof: true)).Find(P(-10, 15), P(15, 15, 1.9f));
+
+        Assert.False(path.Found);
+    }
 }

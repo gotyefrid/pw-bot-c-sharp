@@ -481,6 +481,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         var (nodes, explored, outOfTime) = grid.Search(start, goal, Options.MaxExplored, Options.TimeLimit);
         if (nodes is null)
             return new GroundPathResult([], outOfTime ? $"путь не посчитался за {Options.TimeLimit.TotalSeconds:0.#} с (перебрано {explored} клеток)"
+                    : grid.Fence ? "пути нет: цель в закрытом месте — не дойти и не допрыгнуть"
                     : explored >= Options.MaxExplored ? $"пути нет: перебрано {explored} клеток" : "пути нет: всё закрыто", explored)
                 { Cell = grid.Step };
 
@@ -1258,6 +1259,239 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             return best;
         }
 
+        /// <summary>
+        /// Шаг пешком с узла k (клетка i, j; пол на высоте hk) в соседнюю клетку (ni, nj): узел, куда пришли, и пробежка. -1 — не
+        /// пройти (<paramref name="wall"/> — упёрлись в стену или камень: место для прыжка); -2 — узел уже закрыт поиском
+        /// (<paramref name="closed"/>), не считаем: у клетки с одним полом — ещё до пробежки.
+        /// </summary>
+        private int Walk(int k, int i, int j, float hk, int ni, int nj, HashSet<int>? closed, out GroundRun run, out bool wall)
+        {
+            run = default;
+            wall = false;
+            var nc = ni * _ny + nj;
+            var levels = Levels(nc);
+            // Один пол (рельеф): узел известен заранее — закрытый не считаем, как без моделей
+            if (levels is null && closed is not null && closed.Contains(nc * Layers))
+                return -2;
+            if (levels is null ? !Free(nc * Layers) : !AnyFree(nc))
+            {
+                wall = true; // камень, ствол — через него можно перепрыгнуть
+                return -1;
+            }
+            if (ni != i && nj != j && (!Corner(i * _ny + nj, hk) || !Corner(ni * _ny + j, hk)))
+                return -1;
+            var there = CellCenter(nc);
+            if (Run(k, there.X, there.Y) is not { } got)
+            {
+                wall = Top(nc) > hk;
+                return -1;
+            }
+            run = got;
+            // Пол, куда пришли: у рельефа — он сам; у моделей — по высоте конца (по мосту — мост, под ним — дорога)
+            var n = nc * Layers;
+            if (levels is not null)
+            {
+                var l = LevelAt(nc, got.Height);
+                if (l < 0 || !Free(nc * Layers + l))
+                {
+                    wall = true;
+                    return -1;
+                }
+                n += l;
+                if (closed is not null && closed.Contains(n))
+                    return -2;
+            }
+            return n;
+        }
+
+        // Крутой подъём (1) или спуск (-1) по рельефу из клетки kc (пол hk) в узел n — бежать медленно, тоже место для прыжка: в прыжке
+        // вперёд скорость полная. Пандус и край модели — нет (0): на пандус прыжок не быстрее, с края сходим и так
+        private int Slope(int kc, int n, float hk, bool diagonal)
+        {
+            var drop = (Height(n) ?? 0) - hk;
+            var slow = SlowRise * Step * (diagonal ? 1.41f : 1);
+            var terrain = Levels(n / Layers) is null && Levels(kc) is null;
+            return terrain && drop > slow ? 1 : terrain && -drop > slow ? -1 : 0;
+        }
+
+        /// <summary>Поиск кончился на закрытом дворе цели (<see cref="Fenced"/>): пути нет.</summary>
+        public bool Fence { get; private set; }
+
+        // Двор цели проверяем, когда поиск перебрал столько узлов: близкий путь находится раньше и проверки не ждёт
+        private const int YardCheckAt = 500;
+
+        // Двор больше стольких узлов — не закрытое место, проверку бросаем
+        private const int YardMax = 400;
+
+        // Прыжков, которые могут сесть во двор, проверяем не больше стольких; больше — ищем как обычно
+        private const int FenceFlights = 4000;
+
+        /// <summary>
+        /// Цель в закрытом месте (комната, павильон, площадка без подъёма): пешком к ней приходят только из узлов её «двора» (откуда до
+        /// цели дойти пешком), начала в нём нет и поиск в него ещё не пришёл (<paramref name="known"/>), а ни один прыжок, который может
+        /// попробовать поиск, во двор не садится. Тогда пути нет, и полный перебор (секунды: прыжки с каждого склона на сотню метров
+        /// вокруг) не нужен. Прыжки — все, что берёт <see cref="Leaps"/> у любого узла рядом, где он прыгает (стена, камень, склон),
+        /// с любого узла разбега, долетевшие бы до двора по лучу: их не меньше, чем попробует поиск, — найденный путь проверка не
+        /// теряет. Двор велик или прыжков слишком много — false, ищем как обычно.
+        /// </summary>
+        private bool Fenced(int start, int goal, (float X, float Y) target, Func<int, bool> known)
+        {
+            // Двор: от цели назад — соседи, с которых шаг пешком приходит в узел двора
+            var yard = new HashSet<int> { goal };
+            var queue = new Queue<int>();
+            queue.Enqueue(goal);
+            while (queue.Count > 0)
+            {
+                var m = queue.Dequeue();
+                var mc = m / Layers;
+                int mi = mc / _ny, mj = mc % _ny;
+                for (var di = -1; di <= 1; di++)
+                    for (var dj = -1; dj <= 1; dj++)
+                    {
+                        int pi = mi + di, pj = mj + dj;
+                        if (di == 0 && dj == 0 || pi < 0 || pj < 0 || pi >= _nx || pj >= _ny)
+                            continue;
+                        var pc = pi * _ny + pj;
+                        for (var l = 0; l < Count(pc); l++)
+                        {
+                            var p = pc * Layers + l;
+                            if (yard.Contains(p) || !Free(p) || Walk(p, pi, pj, Height(p) ?? 0, mi, mj, null, out _, out _) != m)
+                                continue;
+                            if (p == start || known(p) || yard.Count >= YardMax)
+                                return false;
+                            yard.Add(p);
+                            queue.Enqueue(p);
+                        }
+                    }
+            }
+            if (known(goal) || !_finder.Options.Jumps)
+                return !known(goal);
+
+            // Клетки двора и их рамка
+            var cells = new HashSet<int>();
+            float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+            foreach (var m in yard)
+            {
+                cells.Add(m / Layers);
+                var (x, y) = CellCenter(m / Layers);
+                (x0, y0, x1, y1) = (Math.Min(x0, x), Math.Min(y0, y), Math.Max(x1, x), Math.Max(y1, y));
+            }
+            // Прыжок садится на луче от узла разбега не дальше reach (4 с в воздухе); узел разбега — не дальше RunUp от узла, где прыгают
+            var reach = JumpArc.Forward * JumpMaxTime + Step;
+            var around = reach + RunUp + 2 * Step;
+            int i0 = Math.Max(0, (int)Math.Floor((x0 - around - _minX) / Step)), i1 = Math.Min(_nx - 1, (int)Math.Ceiling((x1 + around - _minX) / Step));
+            int j0 = Math.Max(0, (int)Math.Floor((y0 - around - _minY) / Step)), j1 = Math.Min(_ny - 1, (int)Math.Ceiling((y1 + around - _minY) / Step));
+            // Узлы, где поиск может прыгать, — от ближних к двору: прыжок во двор (если он есть) находится быстрее
+            var near = new List<(float D, int Cell)>();
+            for (var i = i0; i <= i1; i++)
+                for (var j = j0; j <= j1; j++)
+                {
+                    var (x, y) = CellCenter(i * _ny + j);
+                    float ox = Math.Max(0, Math.Max(x0 - x, x - x1)), oy = Math.Max(0, Math.Max(y0 - y, y - y1));
+                    near.Add((ox * ox + oy * oy, i * _ny + j));
+                }
+            near.Sort((a, b) => a.D.CompareTo(b.D));
+            var flights = 0;
+            var tries = new List<(int Side, float Dx, float Dy, int Bc)>();
+            foreach (var (_, kc) in near)
+            {
+                if (cells.Contains(kc))
+                    continue;
+                int i = kc / _ny, j = kc % _ny;
+                var (kx, ky) = CellCenter(kc);
+                // Лучи разбега клетки, которые проходят через двор (у всех полов клетки одни и те же)
+                tries.Clear();
+                for (var side = 0; side <= Sides.Length; side++)
+                {
+                    var (ddx, ddy) = side < Sides.Length ? Sides[side] : (target.X - kx, target.Y - ky);
+                    var dl = (float)Math.Sqrt(ddx * ddx + ddy * ddy);
+                    if (dl < 0.01f)
+                        continue;
+                    float dx = ddx / dl, dy = ddy / dl;
+                    for (var back = 0f; back <= RunUp; back += Math.Max(2f, Step))
+                    {
+                        var bi = (int)Math.Round((kx - dx * back - _minX) / Step);
+                        var bj = (int)Math.Round((ky - dy * back - _minY) / Step);
+                        if (bi < 0 || bj < 0 || bi >= _nx || bj >= _ny)
+                            continue;
+                        var (bx, by) = CellCenter(bi * _ny + bj);
+                        if (Hits(cells, (x0, y0, x1, y1), bx, by, dx, dy, reach))
+                            tries.Add((side, dx, dy, bi * _ny + bj));
+                    }
+                }
+                if (tries.Count == 0)
+                    continue;
+                for (var lk = 0; lk < Count(kc); lk++)
+                {
+                    var k = kc * Layers + lk;
+                    if (!Free(k) || !Springs(k, i, j))
+                        continue;
+                    foreach (var (side, dx, dy, bc) in tries)
+                        for (var l = 0; l < (bc == kc ? 1 : Count(bc)); l++)
+                        {
+                            var b = bc == kc ? k : bc * Layers + l;
+                            if (!Free(b))
+                                continue;
+                            if (++flights > FenceFlights)
+                                return false;
+                            foreach (var (to, _) in Flights(b, side, dx, dy))
+                                if (to >= 0 && yard.Contains(to))
+                                    return false;
+                        }
+                }
+            }
+            return true;
+        }
+
+        // Прыгает ли поиск с узла k (клетка i, j): рядом стена или камень, крутой подъём или спуск — как в Search, но без закрытых узлов
+        private bool Springs(int k, int i, int j)
+        {
+            var hk = Height(k) ?? 0;
+            for (var di = -1; di <= 1; di++)
+                for (var dj = -1; dj <= 1; dj++)
+                {
+                    int ni = i + di, nj = j + dj;
+                    if (di == 0 && dj == 0 || ni < 0 || nj < 0 || ni >= _nx || nj >= _ny)
+                        continue;
+                    var n = Walk(k, i, j, hk, ni, nj, null, out _, out var wall);
+                    if (wall || n >= 0 && Slope(k / Layers, n, hk, di != 0 && dj != 0) != 0)
+                        return true;
+                }
+            return false;
+        }
+
+        // Луч от (x; y) в сторону (dx; dy) длиной reach проходит через клетку двора (точка посадки округляется до ближайшей клетки)
+        private bool Hits(HashSet<int> cells, (float X0, float Y0, float X1, float Y1) box, float x, float y, float dx, float dy, float reach)
+        {
+            var near = Step * 0.75f;
+            // Сначала — рамка двора: луч проходит мимо неё (по отрезку луча через её расширенную рамку) — мимо всех клеток
+            float t0 = -near, t1 = reach + near;
+            if (!Clip(x, dx, box.X0 - near, box.X1 + near, ref t0, ref t1) || !Clip(y, dy, box.Y0 - near, box.Y1 + near, ref t0, ref t1))
+                return false;
+            foreach (var c in cells)
+            {
+                var (cx, cy) = CellCenter(c);
+                float ox = cx - x, oy = cy - y;
+                var along = ox * dx + oy * dy;
+                if (along >= -near && along <= reach + near && Math.Abs(ox * dy - oy * dx) <= near)
+                    return true;
+            }
+            return false;
+        }
+
+        // Отрезок луча p + d·t, t в [t0; t1], внутри полосы lo…hi по одной оси: сужает t0, t1; false — мимо
+        private static bool Clip(float p, float d, float lo, float hi, ref float t0, ref float t1)
+        {
+            if (Math.Abs(d) < 1e-6f)
+                return p >= lo && p <= hi;
+            float a = (lo - p) / d, b = (hi - p) / d;
+            if (a > b)
+                (a, b) = (b, a);
+            t0 = Math.Max(t0, a);
+            t1 = Math.Min(t1, b);
+            return t0 <= t1;
+        }
+
         public (List<int>? Path, int Explored, bool OutOfTime) Search(int start, int goal, int maxExplored, TimeSpan timeLimit)
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -1303,50 +1537,24 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                         int ni = i + di, nj = j + dj;
                         if (ni < 0 || nj < 0 || ni >= _nx || nj >= _ny)
                             continue;
-                        var nc = ni * _ny + nj;
-                        var levels = Levels(nc);
-                        // Один пол (рельеф): узел известен заранее — закрытый не считаем, как без моделей
-                        if (levels is null && closed.Contains(nc * Layers))
+                        var n = Walk(k, i, j, hk, ni, nj, closed, out var run, out var wall);
+                        walled |= wall;
+                        if (n < 0)
                             continue;
-                        if (levels is null ? !Free(nc * Layers) : !AnyFree(nc))
-                        {
-                            walled = true; // камень, ствол — через него можно перепрыгнуть
-                            continue;
-                        }
-                        if (di != 0 && dj != 0 && (!Corner(i * _ny + nj, hk) || !Corner(ni * _ny + j, hk)))
-                            continue;
-                        var there = CellCenter(nc);
-                        if (Run(k, there.X, there.Y) is not { } run)
-                        {
-                            walled |= Top(nc) > hk;
-                            continue;
-                        }
-                        // Пол, куда пришли: у рельефа — он сам; у моделей — по высоте конца (по мосту — мост, под ним — дорога)
-                        var n = nc * Layers;
-                        if (levels is not null)
-                        {
-                            var l = LevelAt(nc, run.Height);
-                            if (l < 0 || !Free(nc * Layers + l))
-                            {
-                                walled = true;
-                                continue;
-                            }
-                            n += l;
-                            if (closed.Contains(n))
-                                continue;
-                        }
-                        // Крутой подъём или спуск по рельефу (бежать медленно) — тоже место для прыжка: в прыжке вперёд скорость полная.
-                        // Пандус и край модели — нет: на пандус прыжок не быстрее, с края сходим и так
-                        var drop = (Height(n) ?? 0) - hk;
-                        var slow = SlowRise * Step * (di != 0 && dj != 0 ? 1.41f : 1);
-                        var terrain = levels is null && Levels(kc) is null;
-                        if (terrain && drop > slow)
+                        var slope = Slope(kc, n, hk, di != 0 && dj != 0);
+                        if (slope > 0)
                             steep = true;
-                        else if (terrain && -drop > slow)
+                        else if (slope < 0)
                             downhill = true; // вниз прыжок почти без риска — без надбавки за склон
 
                         Relax(k, n, run.Cost, null);
                     }
+                // Двор цели закрыт и в него не допрыгнуть — пути нет, дальше не перебираем
+                if (explored == YardCheckAt && Fenced(start, goal, target, g.ContainsKey))
+                {
+                    Fence = true;
+                    return (null, explored, false);
+                }
                 // Рядом стена вверх или камень — пробуем запрыгнуть на неё или перепрыгнуть его
                 if ((walled || steep || downhill) && _finder.Options.Jumps)
                     foreach (var (b, n, cost, twice) in Leaps(k, target, g.ContainsKey, !walled && !downhill))
