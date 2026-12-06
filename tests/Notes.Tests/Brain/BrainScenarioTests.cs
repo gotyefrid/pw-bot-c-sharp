@@ -1740,6 +1740,27 @@ public class BrainScenarioTests
         Assert.Equal(["gather C0000001"], _actions.Calls);
     }
 
+    [Fact]
+    public void StuckAtResourceWithGroundFarmCenterGivesUpWithoutTakingOff()
+    {
+        // 06.12: застрял у ресурса — взлетал, поза у фарма (центр на земле) тут же сажала, и так 6 часов. На земле не взлетаем — бросаем
+        GatherWithPickaxe();
+        FarmAt(0, radius: 65);
+        AddOre(0xC0000001, 26, "Ивовый брус");
+
+        for (var i = 0; i < 70; i++)
+            Tick(0.25); // 17,5 с — стоим на месте
+
+        Assert.DoesNotContain("fly-toggle", _actions.Calls);
+        Assert.Contains(_log, e => e.Message == "Ивовый брус: 15 с пешком не подхожу ближе (26 м), а здесь не летаю — не копаю 10 мин");
+
+        // Брошен: больше к нему не идём
+        _actions.Calls.Clear();
+        for (var i = 0; i < 8; i++)
+            Tick(0.25);
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather") || c.StartsWith("move"));
+    }
+
     [Theory]
     [InlineData(10, true)]  // в стопке корней место на самую большую копку (4)
     [InlineData(97, false)] // места на 2, а копка может дать 4

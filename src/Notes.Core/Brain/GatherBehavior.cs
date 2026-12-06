@@ -790,8 +790,9 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     }
 
     // Застревание (03.12: перс час прыгал по колено в пруду в 22 м от ресурса). Пешком StuckFor не стали ближе хотя бы на
-    // CloserBy — взлетаем (плывём — сначала всплыть) и к ресурсу лётом, без посадки ради пета; GiveUpAfter нет продвижения
-    // вообще — ресурс бросаем на GiveUpFor. Пока идёт бой (мы здесь не ходим), время не идёт
+    // CloserBy — взлетаем (плывём — сначала всплыть) и к ресурсу лётом, без посадки ради пета; здесь не летаем
+    // (IGatherScope.FlyWhenStuck: фарм мобов с центром на земле) — ресурс сразу бросаем на GiveUpFor. GiveUpAfter нет
+    // продвижения вообще — ресурс бросаем на GiveUpFor. Пока идёт бой (мы здесь не ходим), время не идёт
     private static readonly TimeSpan StuckFor = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan GiveUpAfter = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan GiveUpFor = TimeSpan.FromMinutes(10);
@@ -832,15 +833,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         }
 
         if (c.Now - _closerAt >= GiveUpAfter)
-        {
-            _skipped[resource.Id] = c.Now + GiveUpFor;
-            foreach (var gather in c.Mine.OfType<GatherAction>().ToList())
-                c.Forget(gather);
-            c.Log.Warning($"{resource.Name}: {GiveUpAfter.TotalSeconds:0} с не подхожу ближе ({distance:0} м) — не копаю {GiveUpFor.TotalMinutes:0} мин");
-            _walk.Stop(c);
-            (_progressFor, _unsticking) = (null, false);
-            return false;
-        }
+            return GiveUp(c, resource, $"{GiveUpAfter.TotalSeconds:0} с не подхожу ближе ({distance:0} м)");
 
         if (_unsticking)
         {
@@ -863,7 +856,11 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             return true;
         }
 
-        if (w.Host.Flying != false || c.Now - _closerAt < StuckFor || w.HasFlyer == false || !c.Runner.Capabilities.Has(Capability.FlyTo))
+        if (w.Host.Flying != false || c.Now - _closerAt < StuckFor)
+            return false;
+        if (!_scope.FlyWhenStuck(c))
+            return GiveUp(c, resource, $"{StuckFor.TotalSeconds:0} с пешком не подхожу ближе ({distance:0} м), а здесь не летаю");
+        if (w.HasFlyer == false || !c.Runner.Capabilities.Has(Capability.FlyTo))
             return false;
 
         _unsticking = true;
@@ -876,6 +873,18 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         c.Log.Warning($"{resource.Name}: {StuckFor.TotalSeconds:0} с пешком не подхожу ближе ({distance:0} м{(c.Water.Wet ? $", {c.Water}" : "")}) — " +
                       $"{(c.Water.Swimming ? "всплываю и " : "")}взлетаю, дальше лётом");
         return true;
+    }
+
+    // Ресурс бросаем на GiveUpFor: копание и путь к нему — тоже
+    private bool GiveUp(BrainContext c, GroundItem resource, string why)
+    {
+        _skipped[resource.Id] = c.Now + GiveUpFor;
+        foreach (var gather in c.Mine.OfType<GatherAction>().ToList())
+            c.Forget(gather);
+        c.Log.Warning($"{resource.Name}: {why} — не копаю {GiveUpFor.TotalMinutes:0} мин");
+        _walk.Stop(c);
+        (_progressFor, _unsticking) = (null, false);
+        return false;
     }
 
     private readonly ApproachWalk _walk = new();

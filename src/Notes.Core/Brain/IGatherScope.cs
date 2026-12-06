@@ -36,6 +36,9 @@ public interface IGatherScope
     /// <summary>Всё лётом (выключено «Сам выбирать: пешком или лётом»): сели — к ресурсу взлетаем, не сравнивая с пешим путём.</summary>
     bool AlwaysFly(BrainContext c);
 
+    /// <summary>Застрял пешком у ресурса — взлететь и долететь; false — здесь не летаем: ресурс бросить.</summary>
+    bool FlyWhenStuck(BrainContext c);
+
     /// <summary>
     /// На какой высоте лететь над ресурсом при подлёте сверху: ниже неё (выкопали предыдущий) — сначала вертикально вверх на неё.
     /// null — на своей высоте.
@@ -64,6 +67,8 @@ public sealed class FarmAreaScope : IGatherScope
     public bool FromAbove(BrainContext c) => false;
     public bool AirPoint(BrainContext c) => false;
     public bool AlwaysFly(BrainContext c) => false;
+    // Центр фарма на земле — застрявший у ресурса не взлетает: поза у фарма тут же посадит, и так по кругу
+    public bool FlyWhenStuck(BrainContext c) => c.FarmSpot?.End == TripEnd.Air;
     public float? FlightHeight(BrainContext c) => null;
     public NpcInfo? GuardOnPath(BrainContext c, Position from, Position to) => null;
 }

@@ -105,6 +105,8 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
 
     public bool AlwaysFly(BrainContext c) => !c.Settings.Route.ChooseTravel;
 
+    public bool FlyWhenStuck(BrainContext c) => true;
+
     // К точке и у неё — лётом: точка записана в полёте, или выключено «Сам выбирать: пешком или лётом» (тогда всё лётом)
     private static bool Flies(BrainContext c, RoutePoint point) => point.Flying || !c.Settings.Route.ChooseTravel;
 
