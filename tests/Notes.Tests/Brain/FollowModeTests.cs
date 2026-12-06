@@ -65,6 +65,12 @@ public class FollowModeTests
         return npc;
     }
 
+    private uint _strikeNode;
+
+    // Удар по мобу в снимке главного: от него самого или от пета (attacker). Виден, пока лежит в Attacks
+    private void Strike(uint mobWid, uint attacker = LeaderWid)
+        => _leader.Attacks.Add(new AttackEvent(++_strikeNode, 0, attacker, 0, [new AttackHit(mobWid, 100, 0)]));
+
     private static QuestInfo Quest(int done = 0) => new(Task, "Мотыльки", 0, QuestGoals.Kill, Giver, [new QuestTarget(1000, 10, done)], []);
 
     [Fact]
@@ -391,12 +397,11 @@ public class FollowModeTests
     }
 
     [Fact]
-    public void LeaderBeatsMob_SelectsSameMob()
+    public void LeaderStruckMob_SelectsSameMob()
     {
-        var mob = _leader.AddMob(0x80200001, "Мотылёк", 6, hp: 50);
-        _leader.Replace(mob, m => m with { MaxHp = 100 });
-        _leader.TargetWid = mob.Wid;
+        var mob = _leader.AddMob(0x80200001, "Мотылёк", 6);
         _me.AddMob(mob.Wid, "Мотылёк", 6);
+        Strike(mob.Wid);
 
         // Просьбу бою ассист ставит после него: выбирает бой на следующем снимке
         Tick();
@@ -406,16 +411,100 @@ public class FollowModeTests
     }
 
     [Fact]
+    public void LeaderStrikeGone_KeepsBeatingWhileMobAlive()
+    {
+        // Удар живёт в списке игры недолго: пропал из снимка главного — моба помним
+        var mob = _leader.AddMob(0x80200001, "Мотылёк", 6);
+        _me.AddMob(mob.Wid, "Мотылёк", 6);
+        Strike(mob.Wid);
+        Tick();
+        _leader.Attacks.Clear();
+
+        Tick();
+        Assert.Equal([$"select {mob.Wid:X}"], _actions.Calls);
+
+        // Моба перестали бы просить — бой бросил бы его и снял цель
+        _me.TargetWid = mob.Wid;
+        for (var i = 0; i < 4; i++)
+            Tick();
+        Assert.DoesNotContain("unselect", _actions.Calls);
+        Assert.Contains("бой: Мотылёк", Brain.Status);
+    }
+
+    [Fact]
+    public void LeaderPetStruckMob_SelectsSameMob()
+    {
+        _leader.SetPets(1, new PetInCage(1, 1, 0));
+        var mob = _leader.AddMob(0x80200001, "Мотылёк", 6);
+        _me.AddMob(mob.Wid, "Мотылёк", 6);
+        Strike(mob.Wid, FakeWorld.PetWid);
+
+        Tick();
+        Tick();
+
+        Assert.Equal([$"select {mob.Wid:X}"], _actions.Calls);
+    }
+
+    [Fact]
+    public void LeaderStruckAnother_SwitchesToIt()
+    {
+        var first = _leader.AddMob(0x80200001, "Мотылёк", 6);
+        var second = _leader.AddMob(0x80200002, "Паук", 7);
+        _me.AddMob(first.Wid, "Мотылёк", 6);
+        _me.AddMob(second.Wid, "Паук", 7);
+        Strike(first.Wid);
+        Tick();
+        Tick();
+        Assert.Equal([$"select {first.Wid:X}"], _actions.Calls);
+
+        // Старый удар ещё в списке, новый — по другому мобу
+        _me.TargetWid = first.Wid;
+        Tick();
+        _actions.Calls.Clear();
+        Strike(second.Wid);
+        Tick();
+        Tick();
+        Assert.Equal(["unselect"], _actions.Calls);
+
+        _me.TargetWid = 0;
+        Tick();
+        Assert.Equal(["unselect", $"select {second.Wid:X}"], _actions.Calls);
+    }
+
+    [Fact]
+    public void LeaderPetHoldsOne_LeaderStrikesAnother_StaysOnLeaders()
+    {
+        // Пет главного держит одного, главный бьёт другого: новые удары пета не уводят с моба главного
+        _leader.SetPets(1, new PetInCage(1, 1, 0));
+        var held = _leader.AddMob(0x80200001, "Мотылёк", 6);
+        var mob = _leader.AddMob(0x80200002, "Паук", 7);
+        _me.AddMob(held.Wid, "Мотылёк", 6);
+        _me.AddMob(mob.Wid, "Паук", 7);
+        Strike(mob.Wid);
+        Tick();
+        Tick();
+        _me.TargetWid = mob.Wid;
+
+        for (var i = 0; i < 4; i++)
+        {
+            Strike(held.Wid, FakeWorld.PetWid);
+            Tick();
+        }
+
+        Assert.Equal([$"select {mob.Wid:X}"], _actions.Calls.Where(call => call.StartsWith("select") || call == "unselect"));
+        Assert.Contains("бой: Паук", Brain.Status);
+    }
+
+    [Fact]
     public void LeaderBeatsMobFarFromStart_StillAssists()
     {
         // Радиус фарма — про фарм: за главным ушли далеко от места «Старт», его моба всё равно бьём
         _settings.Target.FarmRadius = 30;
         Tick();
         _me.Position = _leader.Position = new Position(200, 0, 0);
-        var mob = _leader.AddMob(0x80200001, "Мотылёк", 206, hp: 50);
-        _leader.Replace(mob, m => m with { MaxHp = 100 });
-        _leader.TargetWid = mob.Wid;
+        var mob = _leader.AddMob(0x80200001, "Мотылёк", 206);
         _me.AddMob(mob.Wid, "Мотылёк", 206);
+        Strike(mob.Wid);
 
         Tick();
         Tick();
@@ -442,11 +531,12 @@ public class FollowModeTests
     }
 
     [Fact]
-    public void LeaderOnlySelectedMob_DoesNotAttack()
+    public void MobInLeaderTarget_NoStrike_DoesNotAttack()
     {
-        var mob = _leader.AddMob(0x80200001, "Мотылёк", 6, hp: 100);
-        _leader.Replace(mob, m => m with { MaxHp = 100 });
+        // В цели, ранен, бьёт главного, главный кастует — а удара главного по нему нет: не трогаем
+        var mob = _leader.AddMob(0x80200001, "Мотылёк", 6, targetWid: LeaderWid, hp: 50, maxHp: 100);
         _leader.TargetWid = mob.Wid;
+        _leader.Casting = true;
         _me.AddMob(mob.Wid, "Мотылёк", 6);
 
         Tick();
@@ -456,24 +546,46 @@ public class FollowModeTests
     }
 
     [Fact]
-    public void MobAttacksLeader_HelpsHim()
+    public void MobAttacksLeader_LeaderDidNotStrike_DoesNotHelp()
     {
         var mob = _leader.AddMob(0x80200001, "Мотылёк", 6, targetWid: LeaderWid);
         _me.AddMob(mob.Wid, "Мотылёк", 6);
 
-        // Просьбу бою ассист ставит после него: выбирает бой на следующем снимке
         Tick();
         Tick();
 
-        Assert.Equal([$"select {mob.Wid:X}"], _actions.Calls);
+        Assert.Empty(_actions.Calls);
+    }
+
+    [Theory]
+    [InlineData("dead")]
+    [InlineData("returning")]
+    public void StruckMobDiedOrReturning_Forgotten(string what)
+    {
+        var mob = _leader.AddMob(0x80200001, "Мотылёк", 6);
+        _me.AddMob(mob.Wid, "Мотылёк", 6);
+        Strike(mob.Wid);
+        Tick();
+        _leader.Attacks.Clear();
+
+        _me.Replace(mob, m => what == "dead" ? m with { State = NpcState.Dead } : m with { Returning = true });
+        Tick();
+        _actions.Calls.Clear(); // бой ходит раньше ассиста: на этом снимке у него ещё прежняя просьба
+        // Тот же WID снова жив и стоит (возродился, вернулся домой) — главный его не бил, не трогаем
+        _me.Replace(mob, m => m with { State = NpcState.Standing, Returning = false });
+        Tick();
+        Tick();
+
+        Assert.Empty(_actions.Calls);
     }
 
     [Fact]
     public void AssistOff_DoesNotHelp()
     {
         _settings.Follow.Assist = false;
-        var mob = _leader.AddMob(0x80200001, "Мотылёк", 6, targetWid: LeaderWid);
+        var mob = _leader.AddMob(0x80200001, "Мотылёк", 6);
         _me.AddMob(mob.Wid, "Мотылёк", 6);
+        Strike(mob.Wid);
 
         Tick();
         Tick();
