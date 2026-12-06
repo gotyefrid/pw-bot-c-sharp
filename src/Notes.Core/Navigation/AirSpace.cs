@@ -408,7 +408,10 @@ public sealed class AirMap
             var models = SceneObstacles.LoadFromGameDirectory(_gameDirectory, _map, [t], _format, out var modelsProblem);
             var (minX, minY, maxX, maxY) = TerrainHeights.TileBounds(t, rows, columns);
             var trees = SceneTrees.LoadFromGameDirectory(_gameDirectory, _map, minX, minY, maxX, maxY, _format, out var treesProblem, wholeTree: true);
-            _report?.Invoke($"Воздух: квадрат {t} — тел моделей {models.Brushes.Count}, деревьев {trees.TreeCount}; в памяти квадратов "
+            var modelFiles = models.FromGameList
+                ? $"моделей по списку игры {models.ModelCount}, лишних файлов пропущено {models.SkippedModels}"
+                : $"моделей {models.ModelCount} (все файлы папки)";
+            _report?.Invoke($"Воздух: квадрат {t} — {modelFiles}, тел моделей {models.Brushes.Count}, деревьев {trees.TreeCount}; в памяти квадратов "
                             + $"{_tiles.Count + 1}/{_tiles.Capacity}, у бота {GC.GetTotalMemory(false) / (1024 * 1024)} МБ"
                             + (modelsProblem is null ? "" : $"; модели: {modelsProblem}")
                             + (treesProblem is null ? "" : $"; деревья: {treesProblem}"));
