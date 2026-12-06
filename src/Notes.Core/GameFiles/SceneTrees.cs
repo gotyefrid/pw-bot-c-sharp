@@ -14,8 +14,10 @@ namespace Notes.Core.GameFiles;
 /// блока (64 м), +0x18 блоков, +0x1C строк, +0x20 столбцов, +0x24 где список видов деревьев, +0x2C сколько видов. Вид — две
 /// строки (int длина и байты GBK): путь .spt и текстура. Сразу за заголовком — смещения блоков (int на блок), блоки — строками
 /// с севера, в строке с запада. Блок (CECSceneBlock::Load 0x8A6940): int номер, затем числа объектов (у версии ≥ 9 — 10 int,
-/// &lt; 9 — 9, &lt; 7 — 8, &lt; 4 — 5), первое — деревья; дальше деревья (0x8A6E60) по 16 байт у версии ≥ 5: int вид, float x,
-/// высота земли, y — координаты мира.
+/// &lt; 9 — 9, &lt; 7 — 8, &lt; 4 — 5): первое — деревья, второе — вода, четвёртое — украшения (модели сцены). Дальше по порядку
+/// деревья (0x8A6E60) по 16 байт у версии ≥ 5: int вид, float x, высота земли, y — координаты мира; вода (0x8A74B0) по 8 байт;
+/// украшения (0x8A7840) по 8 байт у версии ≥ 4: int номер и int где запись модели в файле моделей сцены .ecbsd
+/// (<see cref="SceneObstacles.ReadModelList"/>).
 /// </para>
 /// <para>
 /// .tbh: «MOXB», int версия (9), int кирпичей; на каждый — запись CConvexHullData (пропускаем) и кирпич как у моделей
@@ -28,6 +30,9 @@ public static class SceneTrees
     private const int SceneMagic = 0x45435744;
     private const int MaxSceneVersion = 12;
     private const int HeaderSize = 0x74;
+    private const int TreeSize = 16;
+    private const int WaterSize = 8;
+    private const int OrnamentSize = 8;
     private const int ShapeVersion = 9;
     private const int MoxbMagic = 0x42584F4D;
     // Из формы дерева — только то, что начинается ниже этой высоты над землёй под деревом (ствол, низкие ветки): крона выше
@@ -38,7 +43,7 @@ public static class SceneTrees
     /// <summary>Дерево на карте: вид (номер в списке сцены) и место у земли.</summary>
     public readonly record struct Tree(int Kind, float X, float Height, float Y);
 
-    /// <summary>Файл сцены: виды деревьев (путь .spt) и деревья в прямоугольнике.</summary>
+    /// <summary>Файл сцены: виды деревьев (путь .spt), деревья в прямоугольнике и украшения (модели сцены).</summary>
     public sealed class Scene
     {
         private readonly byte[] _data;
@@ -96,11 +101,11 @@ public static class SceneTrees
                         continue;
                     var count = SceneObstacles.Checked(BitConverter.ToInt32(_data, at + 4), "деревьев в блоке");
                     var first = at + 4 * (1 + Counts);
-                    if (first + count * 16 > _data.Length)
+                    if (first + count * TreeSize > _data.Length)
                         throw new InvalidDataException($"сцена .ecwld: блок {row}×{column} обрывается");
                     for (var i = 0; i < count; i++)
                     {
-                        var p = first + i * 16;
+                        var p = first + i * TreeSize;
                         trees.Add(new Tree(BitConverter.ToInt32(_data, p), BitConverter.ToSingle(_data, p + 4),
                             BitConverter.ToSingle(_data, p + 8), BitConverter.ToSingle(_data, p + 12)));
                     }
@@ -108,6 +113,32 @@ public static class SceneTrees
             }
 
             return trees;
+        }
+
+        /// <summary>
+        /// Украшения (модели сцены) всех блоков карты: где запись каждого в файле моделей сцены .ecbsd. Одно украшение может
+        /// быть в нескольких блоках — здесь оно один раз (игра тоже грузит его один раз, по номеру).
+        /// </summary>
+        public IReadOnlyCollection<int> OrnamentRecords()
+        {
+            var records = new HashSet<int>();
+            var header = 4 * (1 + Counts);
+            for (var block = 0; block < _rows * _columns; block++)
+            {
+                var at = BitConverter.ToInt32(_data, HeaderSize + block * 4);
+                if (at <= 0 || at + header > _data.Length)
+                    continue;
+                var trees = SceneObstacles.Checked(BitConverter.ToInt32(_data, at + 4), "деревьев в блоке");
+                var water = SceneObstacles.Checked(BitConverter.ToInt32(_data, at + 8), "воды в блоке");
+                var count = SceneObstacles.Checked(BitConverter.ToInt32(_data, at + 16), "украшений в блоке");
+                var first = (long)at + header + (long)trees * TreeSize + (long)water * WaterSize;
+                if (first + (long)count * OrnamentSize > _data.Length)
+                    throw new InvalidDataException($"сцена .ecwld: блок {block} обрывается");
+                for (var i = 0; i < count; i++)
+                    records.Add(BitConverter.ToInt32(_data, (int)first + i * OrnamentSize + 4));
+            }
+
+            return records;
         }
 
         // Сколько чисел объектов в заголовке блока

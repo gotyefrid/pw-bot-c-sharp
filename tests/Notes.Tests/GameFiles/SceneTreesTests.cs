@@ -129,6 +129,17 @@ public class SceneTreesTests
     }
 
     [Fact]
+    public void ListsOrnamentsOfAllBlocksOnce()
+    {
+        // Украшения лежат после деревьев и воды блока; одно украшение (номер 2) — в двух блоках
+        var scene = SceneTrees.ReadScene(SceneFiles.Scene(
+            new SceneFiles.Block(2, 1, (1, 100), (2, 200)), null, null, new SceneFiles.Block(0, 3, (2, 200), (3, 300))));
+
+        Assert.Equal(new[] { 100, 200, 300 }, scene.OrnamentRecords().OrderBy(r => r));
+        Assert.Empty(SceneTrees.ReadScene(Scene()).OrnamentRecords());
+    }
+
+    [Fact]
     public void ShapeFileIsNextToSpeedTreeFile()
     {
         Assert.Equal("trees\\树\\oak.tbh", SceneTrees.ShapePath("Trees\\树\\Oak.spt"));
