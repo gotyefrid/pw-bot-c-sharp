@@ -176,6 +176,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
 
     public GroundPathResult Find(Position from, Position to)
     {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         var flat = from.HorizontalDistanceTo(to);
         // Пол цели: на плите — плита, под мостом — дорога. Путь, пришедший к цели на другой пол (снизу под плиту), не годится
         var goal = GoalFloor(to);
@@ -189,12 +190,32 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             var around = Search(from, to, flat, goal);
             return around.Found && around.Seconds < straight.Seconds ? around : straight;
         }
-        var search = Search(from, to, flat, goal);
+        var search = PreferWalk(Search(from, to, flat, goal), from, to, flat, goal, clock);
         // Напрямик прыжком к цели (уступ перед ней): сели — дальше бегом по прямой; быстрее обхода — он
         if (DirectJump(from, to, goal) is { } leap && (!search.Found || leap.Seconds < search.Seconds))
             return leap;
         return search;
     }
+
+    /// <summary>
+    /// Прыжок сетки на модель или с неё (на плиту рядом с пандусом): сетка сравнивает пешие пути по клеткам (с изломами), а прыжок —
+    /// напрямик, и пешком через пандус после среза углов бывает быстрее прыжка (06.12, Город Драконов: на плиту прыжком 6 с, по
+    /// пандусу 5 с). Тогда — тот же поиск без прыжков в оставшееся время, и из двух — быстрейший, при равенстве — пешком. Прыжки по
+    /// рельефу (за городом) так не перепроверяются: там путь прежний.
+    /// </summary>
+    private GroundPathResult PreferWalk(GroundPathResult found, Position from, Position to, float flat, float? goal, System.Diagnostics.Stopwatch clock)
+    {
+        if (!found.Found || !Options.Jumps || !found.Jumps.Keys.Any(i => OnModel(found.Points[i]) || OnModel(found.Points[i + 1])))
+            return found;
+        var left = Options.TimeLimit - clock.Elapsed;
+        if (left <= TimeSpan.Zero)
+            return found;
+        var walk = new GroundPathFinder(space, Options with { Jumps = false, TimeLimit = left }).Search(from, to, flat, goal);
+        return walk.Found && walk.Seconds <= found.Seconds ? walk : found;
+    }
+
+    // Точка пути — на модели: выше рельефа (воды) заметно больше неточности высоты
+    private bool OnModel(Position p) => Ground(p.X, p.Y) is { } g && p.Height > g + 0.3f;
 
     /// <summary>Пол, на котором стоит цель: ближайший к её высоте (<see cref="Stand"/>); null — земли под ней не знаем.</summary>
     private float? GoalFloor(Position to) => Stand(to.X, to.Y, to.Height)?.Height;
