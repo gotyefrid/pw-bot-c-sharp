@@ -140,11 +140,11 @@ public sealed class ApproachWalk
     /// <summary>
     /// Цель стоит на другом этаже, чем перс: пол цели (ближайший к её высоте, не дальше <see cref="OnFloor"/>) и пол под персом
     /// расходятся больше шага, и один из них — модель (плита, мост). На рельефе — нет: гора под целью пешком не меняется, а летающий
-    /// моб пола под собой не имеет. Место ещё не прочитано — нет.
+    /// моб пола под собой не имеет. Место ещё не прочитано или цель дальше <see cref="MaxRange"/> (её место не читаем) — нет.
     /// </summary>
     public static bool OtherFloor(PathPlanner? planner, Position me, Position target)
     {
-        if (planner is null || !planner.Ready(me, target)
+        if (planner is null || me.HorizontalDistanceTo(target) > MaxRange || !planner.Ready(me, target)
             || planner.FloorNear(me, target, target.X, target.Y, target.Height) is not { } theirs || System.Math.Abs(theirs.Height - target.Height) > OnFloor
             || planner.FloorNear(me, target, me.X, me.Y, me.Height) is not { } mine)
             return false;
