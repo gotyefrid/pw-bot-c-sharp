@@ -346,6 +346,22 @@ public class PathFollowerTests
     }
 
     [Fact]
+    public void StageOnPlateIsOnItsTop()
+    {
+        // Цель в 1 км, точка этапа (200 м) — на плите 1,4 м (x 190…210, y −30…30, пандус с запада): этап — на её верху, а не на
+        // рельефе внутри плиты (к такой точке «не подойти», и этап уходил в сторону)
+        var space = Bricks.Space(0, Bricks.Box(190, -30, -1, 210, 30, 1.4f), Bricks.Ramp(186, -2, -1, 190, 2, 0, 1.4f));
+        var follower = new PathFollower(Planner(space), new Position(1000, 0, 0), PathMode.Ground);
+
+        follower.Tick(T0, new Position(0, 0, 0));
+
+        var end = follower.Path!.Points[follower.Path.Points.Count - 1];
+        Assert.Equal(200, end.X, 1);
+        Assert.Equal(0, end.Y, 1);
+        Assert.Equal(1.4f, end.Height, 2);
+    }
+
+    [Fact]
     public void FallingToLowerFloorInPlaceIsNotStuck()
     {
         // Сошёл с края плиты: 1,6 с по горизонтали на месте, но падает вниз — это ход, а не «стою»

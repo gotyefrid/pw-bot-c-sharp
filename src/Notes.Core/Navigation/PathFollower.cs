@@ -359,14 +359,21 @@ public sealed class PathFollower
         {
             var a = turn * Math.PI / 180;
             float cx = (float)(dx * Math.Cos(a) - dy * Math.Sin(a)), cy = (float)(dx * Math.Sin(a) + dy * Math.Cos(a));
-            // Высота этапа: по земле — земля; в воздухе — своя (есть высота перелёта — она), но не ниже 10 м над землёй и не выше потолка
+            // Высота этапа: по земле — пол у рельефа; в воздухе — своя (есть высота перелёта — она), но не ниже 10 м над землёй и не выше
+            // потолка
             float sx = here.X + cx * Horizon, sy = here.Y + cy * Horizon;
-            var ground = _planner.SpaceAround(here, new Position(sx, here.Height, sy)).Ground(sx, sy);
+            var level = new Position(sx, here.Height, sy);
+            var ground = _planner.SpaceAround(here, level).Ground(sx, sy);
             var air = Cruise is { } cruise ? Math.Max(cruise, here.Height) : here.Height;
             if (ground is { } under)
                 air = Math.Max(air, under + 10);
             air = Math.Min(air, Math.Max(_planner.Air.Ceiling ?? air, here.Height));
-            var height = _mode == PathMode.Ground ? ground ?? here.Height : air;
+            var height = air;
+            // По земле — пол у рельефа там, как его возьмёт путь: плита на рельефе — её верх, вода — поверхность; без моделей — рельеф
+            if (_mode == PathMode.Ground)
+                height = ground is { } bottom && _planner.FloorOf(here, level, new Position(sx, bottom, sy)) is { } floor
+                    ? floor.Height
+                    : ground ?? here.Height;
             var stage = new Position(sx, height, sy);
             var path = _planner.Plan(here, stage, _mode, dangers, Cruise, NoJumps);
             if (path.Found)
