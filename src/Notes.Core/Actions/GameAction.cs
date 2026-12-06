@@ -71,6 +71,8 @@ public enum ActionSlot
     Key,
     /// <summary>Прыжок.</summary>
     Jump,
+    /// <summary>Сообщение в чат игры.</summary>
+    Chat,
 }
 
 /// <summary>«То же самое действие»: слот и, где нужно, что в нём (ID скилла, ячейка, предмет); у остальных 0.</summary>
@@ -335,6 +337,18 @@ public sealed class NpcDialogCloseAction : GameAction
     public override ActionSlot Slot => ActionSlot.Bank;
     public override TimeSpan Timeout => TimeSpan.FromSeconds(2);
     public override CallResult Send(GameControl control, WorldState now) => control.Calls.NpcDialogClose();
+    public override Verdict Check(WorldState start, WorldState now) => Verdict.Confirmed();
+}
+
+/// <summary>Написать игроку в личку. Дошло ли, видно только у получателя — итог не ждём.</summary>
+public sealed class WhisperAction(string nick, string text) : GameAction
+{
+    public string Nick { get; } = nick;
+    public string Text { get; } = text;
+    public override string Name => $"личка {Nick}: {Text}";
+    public override ActionSlot Slot => ActionSlot.Chat;
+    public override TimeSpan Timeout => TimeSpan.FromSeconds(2);
+    public override CallResult Send(GameControl control, WorldState now) => control.Calls.PrivateChat(Nick, Text);
     public override Verdict Check(WorldState start, WorldState now) => Verdict.Confirmed();
 }
 

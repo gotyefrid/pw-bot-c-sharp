@@ -76,6 +76,12 @@ public sealed class NpcDeal
     public int Key { get; }
     public string What { get; }
 
+    /// <summary>Сколько раз NPC уже отказал (сделка пробует снова, пока не <see cref="Tries"/>).</summary>
+    public int Refusals => _tries;
+
+    /// <summary>Чего NPC не сделал в последний отказ: «NPC не принял задание 823».</summary>
+    public string LastRefusal => $"NPC не {_refused}";
+
     /// <summary>Почему не вышло (<see cref="DealStep.Failed"/>).</summary>
     public string? Failed { get; private set; }
 

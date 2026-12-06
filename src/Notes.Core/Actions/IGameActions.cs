@@ -94,6 +94,9 @@ public interface IGameActions
     /// <summary>«Следовать» за игроком: ведёт сам клиент.</summary>
     CallResult Follow(uint wid);
 
+    /// <summary>Написать в личку игроку по нику (<paramref name="wid"/> 0 — только по нику).</summary>
+    CallResult PrivateChat(string nick, string text, uint wid = 0);
+
     /// <summary>Прыжок, как «Пробелом» (в воздухе — второй).</summary>
     CallResult Jump();
 

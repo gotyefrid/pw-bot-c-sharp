@@ -747,7 +747,7 @@ public class FollowModeTests
         for (var i = 0; i < 20; i++)
             Tick(1);
 
-        Assert.Empty(_actions.Calls);
+        Assert.Equal(["whisper Главный: Не могу сдать «Триумф»: не знаю, какую награду ты выбрал"], _actions.Calls);
         Assert.Null(_stopped);
     }
 
@@ -910,6 +910,112 @@ public class FollowModeTests
         Tick(31);
 
         Assert.Equal(["npc-hello"], _actions.Calls);
+    }
+
+    [Fact]
+    public void GameRefusedQuest_ChecksAgainIn2Seconds()
+    {
+        AddNpc(_me, Giver, 3);
+        _me.QuestCandidates = [new QuestInfo(Task, "Мотыльки", 0, QuestGoals.Kill, Giver, [], []) { GiverNpc = Giver }];
+        _actions.QuestCheckAnswers[Task] = 15;
+        _leader.Quests = [Quest()];
+        Tick();
+
+        _actions.QuestCheckAnswers.Remove(Task);
+        Tick(2.1);
+
+        Assert.Contains("npc-hello", _actions.Calls);
+    }
+
+    [Fact]
+    public void LeaderJustTookQuest_GameSaysNo_TellsLeaderOnce()
+    {
+        AddNpc(_me, Giver, 3);
+        _me.QuestCandidates = [new QuestInfo(Task, "Мотыльки", 0, QuestGoals.Kill, Giver, [], []) { GiverNpc = Giver }];
+        _actions.QuestCheckAnswers[Task] = 15;
+        Tick();
+
+        _leader.Quests = [Quest()];
+        for (var i = 0; i < 10; i++)
+            Tick(1);
+
+        Assert.Equal(["whisper Главный: Не могу взять «Мотыльки»: игра не даёт (код 15)"], _actions.Calls);
+    }
+
+    [Fact]
+    public void LeaderHadQuestBeforeStart_DoesNotTellLeader()
+    {
+        _me.QuestCandidates = [new QuestInfo(Task, "Мотыльки", 0, QuestGoals.Kill, Giver, [], []) { GiverNpc = Giver }];
+        _leader.Quests = [Quest()];
+
+        for (var i = 0; i < 5; i++)
+            Tick(1);
+
+        Assert.DoesNotContain(_actions.Calls, call => call.StartsWith("whisper"));
+    }
+
+    [Fact]
+    public void LeaderHandedIn_MineNotDone_TellsLeaderAtOnce()
+    {
+        AddNpc(_me, Giver, 3);
+        _me.Quests = [Quest(done: 3)];
+        _leader.Quests = [Quest(done: 10)];
+        Tick();
+
+        _leader.Quests = [];
+        Tick();
+
+        Assert.Equal(["whisper Главный: Не могу сдать «Мотыльки»: не выполнено, моб 1000 3/10"], _actions.Calls);
+    }
+
+    [Fact]
+    public void LeaderHandedIn_NpcNotSeen_TellsLeader()
+    {
+        _me.Quests = [Quest(done: 10)];
+        _leader.Quests = [Quest(done: 10)];
+        Tick();
+
+        _leader.Quests = [];
+        Tick();
+
+        Assert.Equal(["whisper Главный: Не могу сдать «Мотыльки»: не вижу NPC"], _actions.Calls);
+    }
+
+    [Fact]
+    public void NpcRefusedHandIn_TellsLeaderAfterFirstRefusal()
+    {
+        AddNpc(_me, Giver, 3);
+        _me.Quests = [Quest(done: 10)];
+        _leader.Quests = [Quest(done: 10)];
+        Tick();
+
+        _leader.Quests = [];
+        Tick();
+        Tick(1.1);
+        Tick(4.1);
+        Tick();
+
+        Assert.Contains($"whisper Главный: Не могу сдать «Мотыльки»: NPC не принял задание {Task}", _actions.Calls);
+    }
+
+    // Задание, которое главный получил сам от игры (у нас его взять «пока не берём»), а потом сдал: сдаём сразу, пропуск взятия не держит
+    [Fact]
+    public void SkippedTakingDoesNotDelayHandingIn()
+    {
+        AddNpc(_me, Giver, 3);
+        _me.Quests = [];
+        Tick();
+
+        // Главный получил задание от игры (кто даёт — не знаем): «пока не берём»
+        _leader.Quests = [Quest(done: 10)];
+        Tick();
+        // Нам игра выдала то же, главный сдал
+        _me.Quests = [Quest(done: 10)];
+        _leader.Quests = [];
+        Tick();
+        Tick(1.1);
+
+        Assert.Contains($"return-task {Task}", _actions.Calls);
     }
 
     [Fact]

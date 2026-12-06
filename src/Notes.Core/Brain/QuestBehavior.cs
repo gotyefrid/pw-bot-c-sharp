@@ -428,10 +428,10 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
     internal static bool Enough(WorldState w, QuestTarget mob)
         => mob.DropItem != 0 ? w.QuestItemCount(mob.DropItem) >= mob.DropNeed : (mob.Done ?? 0) >= mob.Need;
 
-    private static string Progress(WorldState w, QuestTarget mob)
+    internal static string Progress(WorldState w, QuestTarget mob)
         => mob.DropItem != 0 ? $"предмет {w.QuestItemCount(mob.DropItem)}/{mob.DropNeed}" : $"{mob.Done ?? 0}/{mob.Need}";
 
-    private static string MobName(WorldState w, uint tid) =>
+    internal static string MobName(WorldState w, uint tid) =>
         w.Npcs.FirstOrDefault(n => n.Tid == tid)?.Name ?? $"моб {tid}";
 
     private static string Title(IReadOnlyList<QuestInfo> quests, int id) =>

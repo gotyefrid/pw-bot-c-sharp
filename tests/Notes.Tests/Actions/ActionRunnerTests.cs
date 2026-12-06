@@ -1130,6 +1130,7 @@ public class ActionRunnerTests
         public CallResult TeamAssist(uint wid) => Slow();
         public CallResult Meditate(bool sit) => Slow();
         public CallResult Follow(uint wid) => Slow();
+        public CallResult PrivateChat(string nick, string text, uint wid = 0) => Slow();
         public CallResult Jump() => Slow();
         public CallResult QuestChecks(IReadOnlyList<int> taskIds) => Slow();
         public CallResult NpcHatchPet(int slot, uint eggTid) => Slow();

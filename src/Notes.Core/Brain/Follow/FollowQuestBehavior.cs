@@ -18,7 +18,11 @@ namespace Notes.Core.Brain.Follow;
 /// рядом (просьба бою, <see cref="FightState.Prey"/>), сами за ними далеко не ходим. Награда на выбор — та же, что взял главный
 /// (табло узнаёт её по его сумке, <see cref="LeaderBoard.RewardChoice"/>); не узнали за <see cref="LeaderBoard.RewardWait"/> —
 /// не гадаем: задание не сдаём, пишем в лог, сдать — руками. NPC не дал или не принял <see cref="NpcDeal.Tries"/>
-/// раза — задание пропускаем на <see cref="DealRetry"/>, бота не останавливаем.
+/// раза — задание пропускаем на <see cref="DealRetry"/>, бота не останавливаем. Пропуски взятия и сдачи — отдельные: «пока не
+/// беру» (игра выдаст сама) не держит сдачу того же задания.
+/// Не вышло взять или сдать то, что главный только что взял или сдал, — сразу пишем главному в личку («Не могу сдать «Х»: не
+/// выполнено»), по разу на задание: главный улетает от NPC и должен знать, что кто-то не успел. О заданиях, которые были у
+/// главного (или прошли) ещё до первого чтения журналов, не пишем — это не его свежие действия.
 /// </summary>
 public sealed class FollowQuestBehavior(LeaderBoard board) : IBehavior
 {
@@ -28,8 +32,16 @@ public sealed class FollowQuestBehavior(LeaderBoard board) : IBehavior
     // Мобов цели своего задания ищем не дальше
     private const float HuntRange = 40f;
 
-    // Не берём и не сдаём до этого времени: игра пока не даёт (не сдано предыдущее), NPC отказал, не знаем, кто даёт
-    private readonly Dictionary<int, DateTime> _skip = [];
+    // Не берём до этого времени: игра пока не даёт (не сдано предыдущее), NPC отказал, не знаем, кто даёт
+    private readonly Dictionary<int, DateTime> _skipTake = [];
+    // Не сдаём до этого времени: NPC не принял, не узнали награду
+    private readonly Dictionary<int, DateTime> _skipHand = [];
+    // Когда увидели задание в журнале главного впервые
+    private readonly Dictionary<int, DateTime> _leaderGot = [];
+    // Первое чтение журналов: что было у главного до него — не его свежие действия, о них главному не пишем
+    private DateTime _firstRead;
+    // О чём уже написали главному («take 1951», «hand 1951»); вышло — снимаем
+    private readonly HashSet<string> _told = [];
     // Когда заметили, что главный сдал задание
     private readonly Dictionary<int, DateTime> _leaderHanded = [];
     // Задания, которые видели в журнале главного: пропало оттуда — он его сдал (подзадание цепочки — тоже)
@@ -37,6 +49,7 @@ public sealed class FollowQuestBehavior(LeaderBoard board) : IBehavior
     // Choice: ждём, какую награду выбрал главный
     private bool _waitingReward;
     private NpcDeal? _deal;
+    private bool _dealTakes;
     // Кого просили убить ради своего задания
     private uint _hunted;
 
@@ -68,7 +81,12 @@ public sealed class FollowQuestBehavior(LeaderBoard board) : IBehavior
             return false;
         }
 
+        if (_firstRead == default)
+            _firstRead = c.Now;
         _leaderHad.UnionWith(theirs.Select(q => q.Id));
+        foreach (var quest in theirs)
+            if (!_leaderGot.ContainsKey(quest.Id))
+                _leaderGot[quest.Id] = c.Now;
 
         if (c.Runner.IsPending(ActionSlot.Bank))
         {
@@ -77,17 +95,18 @@ public sealed class FollowQuestBehavior(LeaderBoard board) : IBehavior
         }
 
         if (_deal is { } deal)
-            return Continue(c, deal);
+            return Continue(c, leader.Host.Name, deal);
 
         // Главный прошёл — сдаём и мы (выполненное), не выполненное — добиваем мобов рядом. «Прошёл» — задание было у него в журнале и
         // пропало (подзадание цепочки, а дальше по ней — следующее), или у него нет ни задания, ни его цепочки: номера подзаданий у
         // главного и у нас бывают разные, а сдать он мог быстрее, чем мы увидели
-        foreach (var quest in mine.Where(q => Passed(q, mine, theirs, _leaderHad) && !Skipped(c, q.Id)))
+        foreach (var quest in mine.Where(q => Passed(q, mine, theirs, _leaderHad) && !Skipped(c, _skipHand, q.Id)))
         {
             if (quest.AwardNpc == 0)
                 continue;
             if (!_leaderHanded.ContainsKey(quest.Id))
                 _leaderHanded[quest.Id] = c.Now;
+            var fresh = _leaderHanded[quest.Id] > _firstRead;
             if (Done(c.World, quest))
             {
                 // Ждём, какую награду выбрал главный, — стоим у NPC
@@ -95,21 +114,28 @@ public sealed class FollowQuestBehavior(LeaderBoard board) : IBehavior
                 {
                     if (_waitingReward)
                         return true;
+                    if (fresh && Skipped(c, _skipHand, quest.Id))
+                        Tell(c, leader.Host.Name, $"hand {quest.Id}", $"Не могу сдать «{quest.Name}»: не знаю, какую награду ты выбрал");
                     continue;
                 }
                 if (Npc(c.World, quest.AwardNpc) is { } npc)
                     return Begin(c, NpcDeal.Task(npc.Tid, quest.Id, accept: false,
-                        choice > 0 || quest.RewardChoices is { Count: > 1 } ? $"сдать «{quest.Name}», награда {choice + 1}" : $"сдать «{quest.Name}»", choice));
+                        choice > 0 || quest.RewardChoices is { Count: > 1 } ? $"сдать «{quest.Name}», награда {choice + 1}" : $"сдать «{quest.Name}»", choice), takes: false);
                 Status = $"задания: сдать «{quest.Name}» — не вижу NPC рядом";
+                if (fresh)
+                    Tell(c, leader.Host.Name, $"hand {quest.Id}", $"Не могу сдать «{quest.Name}»: не вижу NPC");
                 continue;
             }
+            if (fresh)
+                Tell(c, leader.Host.Name, $"hand {quest.Id}", $"Не могу сдать «{quest.Name}»: не выполнено{Progress(c.World, quest)}");
             if (Hunt(c, quest))
                 return false;
         }
 
         // Главный взял — берём и мы
-        foreach (var quest in theirs.Where(t => mine.All(q => q.Id != t.Id) && !Skipped(c, t.Id)))
+        foreach (var quest in theirs.Where(t => mine.All(q => q.Id != t.Id) && !Skipped(c, _skipTake, t.Id)))
         {
+            var fresh = _leaderGot[quest.Id] > _firstRead;
             // «Выполнить одно из подзаданий»: само не берётся — берём подзадание, как главный (оно тоже в его журнале)
             if (ChooseOne(c.World, quest.Id))
                 continue;
@@ -118,50 +144,84 @@ public sealed class FollowQuestBehavior(LeaderBoard board) : IBehavior
             if (giver == 0)
             {
                 c.Log.Debug($"Задания: «{quest.Name}» у главного — его выдаёт игра или не знаю кто; не беру сам");
-                Skip(c, quest.Id, Recheck);
+                Skip(c, _skipTake, quest.Id, Recheck);
                 continue;
             }
 
             if (c.Executor.Control.Calls.QuestChecks([quest.Id]) is { Ok: true, Values: { Count: 1 } codes } && codes[0] != 0)
             {
                 c.Say($"follow-take-{quest.Id}", $"Задания: «{quest.Name}» у главного, а мне игра его пока не даёт (код {codes[0]}) — "
-                                                 + "проверю позже (не сдано предыдущее?)", seconds: 300);
-                Skip(c, quest.Id, Recheck);
+                                                 + "проверяю снова (не сдано предыдущее?)", seconds: 300);
+                if (fresh)
+                    Tell(c, leader.Host.Name, $"take {quest.Id}", $"Не могу взять «{quest.Name}»: игра не даёт (код {codes[0]})");
+                Skip(c, _skipTake, quest.Id, Recheck);
                 continue;
             }
 
             if (Npc(c.World, giver) is { } npc)
-                return Begin(c, NpcDeal.Task(npc.Tid, quest.Id, accept: true, $"взять «{quest.Name}»"));
+                return Begin(c, NpcDeal.Task(npc.Tid, quest.Id, accept: true, $"взять «{quest.Name}»"), takes: true);
             Status = $"задания: взять «{quest.Name}» — не вижу NPC рядом";
+            if (fresh)
+                Tell(c, leader.Host.Name, $"take {quest.Id}", $"Не могу взять «{quest.Name}»: не вижу NPC");
         }
+
+        // Всё, что главный взял, у нас тоже есть; всё, что он сдал, мы сдали — снова писать можно
+        _told.RemoveWhere(key => key.StartsWith("take ", StringComparison.Ordinal) ? mine.Any(q => $"take {q.Id}" == key)
+            : mine.All(q => $"hand {q.Id}" != key));
 
         return false;
     }
 
-    private bool Begin(BrainContext c, NpcDeal deal)
+    private bool Begin(BrainContext c, NpcDeal deal, bool takes)
     {
         c.Log.Info($"Задания за главным: {deal.What}");
         _deal = deal;
-        return Continue(c, deal);
+        _dealTakes = takes;
+        return Continue(c, Leader.Of(c, board)?.Host.Name, deal);
     }
 
-    private bool Continue(BrainContext c, NpcDeal deal)
+    private bool Continue(BrainContext c, string? leader, NpcDeal deal)
     {
         var step = deal.Tick(c);
         Status = $"задания: {deal.What}";
+        var key = $"{(_dealTakes ? "take" : "hand")} {deal.Key}";
         switch (step)
         {
             case DealStep.Going:
+                // NPC отказал в первый раз — пишем сразу, сделка пробует ещё
+                if (deal.Refusals > 0 && leader is not null)
+                    Tell(c, leader, key, $"Не могу {deal.What}: {deal.LastRefusal}");
                 return true;
             case DealStep.Done:
                 _deal = null;
                 return true;
             default:
-                c.Log.Warning($"Задания за главным: {deal.What} — не вышло ({deal.Failed}), пропускаю");
-                Skip(c, deal.Key, DealRetry);
+                c.Log.Warning($"Задания за главным: {deal.What} — не вышло ({deal.Failed}), пробую снова через {DealRetry.TotalSeconds:0} с");
+                if (leader is not null)
+                    Tell(c, leader, key, $"Не могу {deal.What}: {deal.Failed}");
+                Skip(c, _dealTakes ? _skipTake : _skipHand, deal.Key, DealRetry);
                 _deal = null;
                 return true;
         }
+    }
+
+    // Написать главному в личку, по разу на задание (снимается, когда вышло). Не ушло (чат занят) — попробуем на следующем ходу
+    private void Tell(BrainContext c, string leader, string key, string text)
+    {
+        if (_told.Contains(key))
+            return;
+        if (c.Send(new WhisperAction(leader, text)) != SubmitStatus.Sent)
+            return;
+        _told.Add(key);
+        c.Log.Info($"Пишу главному: {text}");
+    }
+
+    // «, Мотылёк 3/10» по целям, которых не хватает (не больше двух); нечего показать — пусто
+    private static string Progress(WorldState w, QuestInfo quest)
+    {
+        var lacking = quest.Monsters.Where(m => !QuestBehavior.Enough(w, m)).Take(2)
+            .Select(m => $"{QuestBehavior.MobName(w, m.Tid)} {QuestBehavior.Progress(w, m)}").ToList();
+        return lacking.Count == 0 ? "" : ", " + string.Join(", ", lacking);
     }
 
     // Своё задание «убить» не выполнено, а главный уже сдал: моб цели рядом — просим бой. true — попросили
@@ -205,16 +265,17 @@ public sealed class FollowQuestBehavior(LeaderBoard board) : IBehavior
 
         c.Log.Warning($"Задания: «{quest.Name}» — не узнал, какую награду выбрал главный (сумка полна или награда не пришла); "
                       + "не сдаю — сдайте руками");
-        Skip(c, quest.Id, TimeSpan.FromDays(1));
+        Skip(c, _skipHand, quest.Id, TimeSpan.FromDays(1));
         return null;
     }
 
-    private static readonly TimeSpan Recheck = TimeSpan.FromSeconds(30);
-    private static readonly TimeSpan DealRetry = TimeSpan.FromSeconds(60);
+    // Главный улетает от NPC быстро — пробуем часто
+    private static readonly TimeSpan Recheck = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan DealRetry = TimeSpan.FromSeconds(2);
 
-    private bool Skipped(BrainContext c, int task) => _skip.TryGetValue(task, out var until) && c.Now < until;
+    private static bool Skipped(BrainContext c, Dictionary<int, DateTime> skip, int task) => skip.TryGetValue(task, out var until) && c.Now < until;
 
-    private void Skip(BrainContext c, int task, TimeSpan time) => _skip[task] = c.Now + time;
+    private static void Skip(BrainContext c, Dictionary<int, DateTime> skip, int task, TimeSpan time) => skip[task] = c.Now + time;
 
     // Задание было у главного и пропало, или у него нет ни задания, ни его цепочки (верхнего задания в нашем журнале)
     private static bool Passed(QuestInfo quest, IReadOnlyList<QuestInfo> mine, IReadOnlyList<QuestInfo> theirs, HashSet<int> had)
@@ -261,7 +322,11 @@ public sealed class FollowQuestBehavior(LeaderBoard board) : IBehavior
 
     public void Reset()
     {
-        _skip.Clear();
+        _skipTake.Clear();
+        _skipHand.Clear();
+        _leaderGot.Clear();
+        _firstRead = default;
+        _told.Clear();
         _leaderHanded.Clear();
         _leaderHad.Clear();
         _deal = null;

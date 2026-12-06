@@ -227,6 +227,7 @@ internal sealed class FakeActions : IGameActions, IGameKeys
     public CallResult TeamAssist(uint wid) => Record($"assist {wid:X}");
     public CallResult Meditate(bool sit) => Record(sit ? "sit" : "stand");
     public CallResult Follow(uint wid) => Record($"follow {wid:X}");
+    public CallResult PrivateChat(string nick, string text, uint wid = 0) => Record($"whisper {nick}: {text}");
 
     public CallResult Jump() => Record("jump");
 
