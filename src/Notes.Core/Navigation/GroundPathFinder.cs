@@ -59,6 +59,14 @@ public sealed record GroundPathOptions
     /// двойной — только куда одинарный не достаёт.
     /// </summary>
     public float DoubleJumpPenalty { get; init; } = 0.5f;
+
+    /// <summary>
+    /// Прыжок сетки на верх модели — не выше стольких метров над полом, с которого прыгаем, м: на плиту 1,4–1,6 м — да (замер 06.12),
+    /// на площадки 2,2 м, стены и крыши — нет. Иначе поиск в городе лазает по крышам (Город Драконов, путь 120 м: двойным на крышу
+    /// +9 м) и путь 200 м не укладывается в <see cref="TimeLimit"/>. Прыжок прямо к цели (с места на плиту, где она стоит) — без
+    /// этого предела.
+    /// </summary>
+    public float MaxModelClimb { get; init; } = 2f;
 }
 
 /// <summary>Какой прыжок: одинарный, двойной высокий (второй на подъёме) или двойной дальний (второй перед землёй).</summary>
@@ -151,8 +159,9 @@ public sealed record GroundPathResult(IReadOnlyList<Position> Points, string? Pr
 /// на берег выходит сам. Дна под водой не видим — иначе берег из-под воды выглядит уступом, и путь ждёт прыжка (03.12: перс час
 /// прыгал на месте по колено в пруду). Из воды не прыгаем: по ровному прыжок не нужен.</para>
 /// <para>Модели (<see cref="IFloorSpace"/>) — не только тела, но и пол: прямая идёт по опоре перса (плитка, пандус, плита, мост),
-/// прыжок напрямик садится на верх модели. Сетка поиска пока по рельефу: клетка — на рельефе (или плитке над ним), прыжки сетки — с
-/// рельефа на рельеф.</para>
+/// прыжок напрямик садится на верх модели. Сетка поиска — по этажам: узел — клетка и пол в ней (под мостом и на мосту — разные),
+/// сосед — пол, куда приводит прямая; прыжки сетки — с пола на пол. Начало — пол под персом, цель — пол, ближайший к её высоте:
+/// путь, пришедший к цели на другой пол (под плиту, на которой она стоит), не годится.</para>
 /// </summary>
 public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options = null)
 {
@@ -168,24 +177,33 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     public GroundPathResult Find(Position from, Position to)
     {
         var flat = from.HorizontalDistanceTo(to);
-        if (Segment(from.X, from.Y, from.Height, to.X, to.Y)?.Cost is { } direct)
+        // Пол цели: на плите — плита, под мостом — дорога. Путь, пришедший к цели на другой пол (снизу под плиту), не годится
+        var goal = GoalFloor(to);
+        if (Segment(from.X, from.Y, from.Height, to.X, to.Y) is { } line && SameFloor(line.Height, goal))
         {
             // Прямая проходима; сетка нужна, только если обход может быть быстрее (прямо через гору) — ищем и сравниваем
+            var direct = line.Cost;
             var straight = Result([from, to], direct, 0, 0);
             if (direct <= flat * 1.05f)
                 return straight;
-            var around = Search(from, to, flat);
+            var around = Search(from, to, flat, goal);
             return around.Found && around.Seconds < straight.Seconds ? around : straight;
         }
-        var search = Search(from, to, flat);
+        var search = Search(from, to, flat, goal);
         // Напрямик прыжком к цели (уступ перед ней): сели — дальше бегом по прямой; быстрее обхода — он
-        if (DirectJump(from, to) is { } leap && (!search.Found || leap.Seconds < search.Seconds))
+        if (DirectJump(from, to, goal) is { } leap && (!search.Found || leap.Seconds < search.Seconds))
             return leap;
         return search;
     }
 
+    /// <summary>Пол, на котором стоит цель: ближайший к её высоте (<see cref="Stand"/>); null — земли под ней не знаем.</summary>
+    private float? GoalFloor(Position to) => Stand(to.X, to.Y, to.Height)?.Height;
+
+    // Пришли на тот же пол, что у цели (не под плиту и не на мост над ней): разница — не больше шага
+    private static bool SameFloor(float height, float? goal) => goal is not { } g || Math.Abs(height - g) <= FloorRules.StepHeight;
+
     // Прыжок с места в сторону цели, после приземления — бег по прямой до неё
-    private GroundPathResult? DirectJump(Position from, Position to)
+    private GroundPathResult? DirectJump(Position from, Position to, float? goal)
     {
         if (!Options.Jumps)
             return null;
@@ -195,9 +213,10 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             if (Jump(from.X, from.Y, from.Height, to.X - from.X, to.Y - from.Y, twice, to.HorizontalDistanceTo(from)) is not { } land)
                 continue;
             var landing = new Position(land.X, land.Height, land.Y);
-            var rest = landing.HorizontalDistanceTo(to) < 0.5f ? 0 : Segment(land.X, land.Y, land.Height, to.X, to.Y)?.Cost;
-            if (rest is not { } run)
+            var end = landing.HorizontalDistanceTo(to) < 0.5f ? new GroundRun(0, land.Height) : Segment(land.X, land.Y, land.Height, to.X, to.Y);
+            if (end is not { } after || !SameFloor(after.Height, goal))
                 continue;
+            var run = after.Cost;
             var points = new List<Position> { from };
             if (run > 0)
                 points.Add(landing);
@@ -222,7 +241,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     /// Прыжок с земли (ax; ay) на землю в сторону (dx; dy): дуга <see cref="JumpArc"/>, бег вперёд не дальше <paramref name="reach"/> м
     /// (дальше — стоим в воздухе над этой точкой, как в игре: бег до точки и стоп). Где сели: дуга опустилась до рельефа (воды); там не
     /// круче предела и свободно, по пути ноги над землёй и голова не в теле. Null — не сесть (врезались, круто, тело). Нужен ли прыжок
-    /// (на уступ, через камень) — решает цена: бегом по ровному быстрее. Модели здесь — только тела (так прыжки ищет сетка поиска);
+    /// (на уступ, через камень) — решает цена: бегом по ровному быстрее. Модели здесь — только тела;
     /// сесть на модель — <see cref="Jump(float, float, float, float, float, JumpKind, float)"/>.
     /// </summary>
     public JumpLanding? Jump(float ax, float ay, float dx, float dy, JumpKind twice, float reach = float.MaxValue)
@@ -266,6 +285,10 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         dy /= length;
         var maxRise = MaxRise;
         var floors = onModels ? space as IFloorSpace : null;
+        // Моделей у всей дуги нет (за городом почти всегда) — садимся только на рельеф, без вопроса о моделях на каждом шаге
+        var span = Math.Min(reach, JumpArc.Forward * JumpMaxTime) / 2;
+        if (floors is not null && !floors.ModelsNear(ax + dx * span, ay + dy * span, span + FloorRules.FootRadius, float.MinValue, float.MaxValue))
+            floors = null;
         var before = start;
         for (var t = JumpDt; t <= JumpMaxTime; t += JumpDt)
         {
@@ -340,40 +363,36 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     // Высокий двойной дороже (хватает одинарного — он); дальний — чуть-чуть (по ровному при равенстве — одинарный), он для пролёта вниз
     private float Penalty(JumpKind kind) => Options.JumpPenalty + kind switch { JumpKind.Double => Options.DoubleJumpPenalty, JumpKind.Long => 0.1f, _ => 0 };
 
-    private GroundPathResult Search(Position from, Position to, float flat)
+    private GroundPathResult Search(Position from, Position to, float flat, float? goalFloor)
     {
         var grid = new Grid(this, from, to, flat);
         if (grid.Cells > 20_000_000)
             return new GroundPathResult([], $"слишком далеко: {flat:0} м", 0);
-        if (grid.Anchor(from, true) is not { } start)
+        if (grid.Anchor(from, true, null) is not { } start)
             return new GroundPathResult([], "от начала никуда не выйти (стена или препятствие вплотную)", 0) { Cell = grid.Step };
-        if (grid.Anchor(to, false) is not { } goal)
+        if (grid.Anchor(to, false, goalFloor) is not { } goal)
             return new GroundPathResult([], "к цели не подойти (стена или препятствие вокруг)", 0) { Cell = grid.Step };
 
-        var (cells, explored, outOfTime) = grid.Search(start, goal, Options.MaxExplored, Options.TimeLimit);
-        if (cells is null)
+        var (nodes, explored, outOfTime) = grid.Search(start, goal, Options.MaxExplored, Options.TimeLimit);
+        if (nodes is null)
             return new GroundPathResult([], outOfTime ? $"путь не посчитался за {Options.TimeLimit.TotalSeconds:0.#} с (перебрано {explored} клеток)"
                     : explored >= Options.MaxExplored ? $"пути нет: перебрано {explored} клеток" : "пути нет: всё закрыто", explored)
                 { Cell = grid.Step };
 
-        var flatRaw = new List<(float X, float Y)> { (from.X, from.Y) };
-        flatRaw.AddRange(cells.Select(grid.Center));
-        flatRaw.Add((to.X, to.Y));
-        // Прыжки сетки (клетка → клетка): срезаем углы только между ними, сам прыжок — как есть
+        // Прыжки сетки (узел → узел): срезаем углы только между ними, сам прыжок — как есть
         var leaps = new Dictionary<int, JumpKind>();
-        for (var i = 0; i + 1 < cells.Count; i++)
-            if (grid.Leap(cells[i], cells[i + 1]) is { } twice)
+        for (var i = 0; i + 1 < nodes.Count; i++)
+            if (grid.Leap(nodes[i], nodes[i + 1]) is { } twice)
                 leaps[i + 1] = twice;
-        // Высота ног в точках сетки — по цепочке отрезков от начала (у прыжка сетки — где сели на рельеф): от неё срез углов
+        // Высота ног в точках сетки — пол узла (с опорой по кругу тела): от неё срез углов; у цели — её пол
         var raw = new List<(float X, float Y, float H)> { (from.X, from.Y, from.Height) };
-        for (var i = 1; i < flatRaw.Count; i++)
+        foreach (var node in nodes)
         {
-            var (a, b) = (raw[i - 1], flatRaw[i]);
-            var run = leaps.TryGetValue(i - 1, out var twice)
-                ? Hop(a.X, a.Y, OnBase(a.X, a.Y), b.X, b.Y, twice, Grid.LeapNear(grid.Step), 0, false)
-                : Segment(a.X, a.Y, a.H, b.X, b.Y);
-            raw.Add((b.X, b.Y, Landed(b.X, b.Y, run) ?? Ground(b.X, b.Y) ?? a.H));
+            var (x, y) = grid.Center(node);
+            var level = grid.Height(node) ?? raw[raw.Count - 1].H;
+            raw.Add((x, y, Stand(x, y, level)?.Height ?? level));
         }
+        raw.Add((to.X, to.Y, goalFloor ?? to.Height));
         var smooth = new List<(float X, float Y, float H)>();
         var jumps = new Dictionary<int, JumpKind>();
         var piece = 0;
@@ -400,9 +419,9 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         for (var i = 1; i < smooth.Count; i++)
         {
             var (a, b) = (smooth[i - 1], smooth[i]);
-            // Прыжки сетки — с рельефа на рельеф, как их нашла сетка (сетка по этажам — потом)
+            // Прыжки сетки — с пола на пол, как их нашла сетка
             var run = jumps.TryGetValue(i - 1, out var twice)
-                ? Hop(a.X, a.Y, OnBase(a.X, a.Y), b.X, b.Y, twice, Grid.LeapNear(grid.Step), 0, false)
+                ? Hop(a.X, a.Y, Stand(a.X, a.Y, h), b.X, b.Y, twice, Grid.LeapNear(grid.Step), 0, true)
                 : Segment(a.X, a.Y, h, b.X, b.Y);
             cost += run?.Cost ?? 0;
             h = Landed(b.X, b.Y, run) ?? b.H;
@@ -418,6 +437,8 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         => new(points, null, explored) { Seconds = cost / Options.RunSpeed, Cell = cell };
 
     private float? GroundAt(float x, float y) => Ground(x, y);
+
+    private IAirSpace Space => space;
 
     // Где ступает перс: земля, а в воде — её поверхность (см. описание класса)
     private float? Ground(float x, float y)
@@ -446,7 +467,10 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     /// замедление на склонах); null — не пройти: круче предела или тело на пути. По пути перс ступает и на модели (см.
     /// <see cref="Segment(float, float, float, float, float)"/>).
     /// </summary>
-    public float? Segment(float ax, float ay, float bx, float by) => Walk(ax, ay, Ground(ax, ay) is { } g ? Stand(ax, ay, g) : null, bx, by)?.Cost;
+    public float? Segment(float ax, float ay, float bx, float by) => RunFrom(ax, ay, Ground(ax, ay), bx, by)?.Cost;
+
+    // Пробежка с пола около высоты h (null — земли под началом нет: шаги по рельефу, как без моделей)
+    private GroundRun? RunFrom(float ax, float ay, float? h, float bx, float by) => Walk(ax, ay, h is { } v ? Stand(ax, ay, v) : null, bx, by);
 
     /// <summary>
     /// Пробежка по прямой по полу: перс начинает на полу под ногами (высота <paramref name="ha"/>, см. <see cref="Stand"/>) и на каждом
@@ -747,12 +771,25 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         return result;
     }
 
+    /// <summary>
+    /// Сетка поиска по этажам. Узел — клетка и пол в ней (номер узла = клетка × <see cref="Layers"/> + номер пола снизу): под мостом и
+    /// на мосту — разные узлы. Где моделей нет, у клетки один пол — рельеф (в воде — её поверхность), и всё считается как без
+    /// моделей: те же проверки тем же порядком, номер узла — клетка × <see cref="Layers"/>.
+    /// </summary>
     private sealed class Grid
     {
+        /// <summary>Полов в клетке не больше этого (выше — не смотрим).</summary>
+        private const int Layers = 8;
+
         private readonly GroundPathFinder _finder;
         private readonly float _minX, _minY;
         private readonly int _nx, _ny;
+        // Свободен ли пол 0 клетки (0 — не смотрели); полы выше — в словаре
         private readonly sbyte[] _free;
+        private readonly Dictionary<int, bool> _freeUp = [];
+        // Полы клетки: 0 — не смотрели, 1 — один пол, рельеф (как без моделей), 2 — полы с моделями (высоты в _levels)
+        private readonly byte[] _kind;
+        private readonly Dictionary<int, float[]> _levels = [];
 
         public Grid(GroundPathFinder finder, Position from, Position to, float flat)
         {
@@ -765,16 +802,97 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             _ny = (int)Math.Ceiling((Math.Max(from.Y, to.Y) + margin - _minY) / Step) + 1;
             Cells = (long)_nx * _ny;
             _free = Cells <= 20_000_000 ? new sbyte[Cells] : [];
+            _kind = Cells <= 20_000_000 ? new byte[Cells] : [];
         }
 
         public float Step { get; }
         public long Cells { get; }
 
-        public (float X, float Y) Center(int k) => (_minX + k / _ny * Step, _minY + k % _ny * Step);
+        /// <summary>Центр клетки узла.</summary>
+        public (float X, float Y) Center(int node) => CellCenter(node / Layers);
+
+        private (float X, float Y) CellCenter(int k) => (_minX + k / _ny * Step, _minY + k % _ny * Step);
+
+        /// <summary>Высота пола узла; null — земли под клеткой не знаем.</summary>
+        public float? Height(int node)
+        {
+            var k = node / Layers;
+            if (Levels(k) is { } levels)
+                return levels[node % Layers];
+            var (x, y) = CellCenter(k);
+            return _finder.GroundAt(x, y);
+        }
+
+        /// <summary>
+        /// Полы клетки снизу вверх (на которых можно стоять: над полом рост свободен, верх модели не круче предела); null — один пол,
+        /// рельеф: моделей над центром клетки нет. Считаются один раз на клетку.
+        /// </summary>
+        private float[]? Levels(int k)
+        {
+            switch (_kind[k])
+            {
+                case 1:
+                    return null;
+                case 2:
+                    return _levels[k];
+            }
+            var (x, y) = CellCenter(k);
+            float[]? result = null;
+            // Коробка модели над центром — тогда столб (перебор тел дороже коробок); верха моделей в столбе нет — рельеф, как раньше
+            if (_finder.Space is IFloorSpace floors && floors.ModelsNear(x, y, 0, float.MinValue, float.MaxValue))
+            {
+                var column = floors.Floors(x, y);
+                var models = false;
+                foreach (var floor in column)
+                    models |= floor.Kind == FloorKind.Model;
+                if (models)
+                {
+                    var list = new List<float>(column.Count);
+                    foreach (var floor in column)
+                        if (floor.Standable && list.Count < Layers)
+                            list.Add(floor.Height);
+                    result = list.ToArray();
+                }
+            }
+            if (result is null)
+            {
+                _kind[k] = 1;
+                return null;
+            }
+            _levels[k] = result;
+            _kind[k] = 2;
+            return result;
+        }
+
+        /// <summary>
+        /// Пол клетки, на котором оказался перс с ногами на высоте <paramref name="h"/> (пришёл сюда отрезком или прыжком): выше всех,
+        /// но не выше h + шаг (опора по кругу тела бывает выше пола под центром). -1 — такого нет (стоим не на полу клетки).
+        /// </summary>
+        private int LevelAt(int k, float h)
+        {
+            if (Levels(k) is not { } levels)
+                return 0;
+            for (var l = levels.Length - 1; l >= 0; l--)
+                if (levels[l] <= h + FloorRules.StepHeight)
+                    return l;
+            return -1;
+        }
+
+        // Сколько полов у клетки
+        private int Count(int k) => Levels(k)?.Length ?? 1;
+
+        // Самый верхний пол клетки (у рельефа — сам рельеф, неизвестный — 0)
+        private float Top(int k)
+        {
+            if (Levels(k) is { } levels)
+                return levels.Length > 0 ? levels[levels.Length - 1] : float.MinValue;
+            var (x, y) = CellCenter(k);
+            return _finder.GroundAt(x, y) ?? 0;
+        }
 
         // Прыжки, найденные поиском: (откуда, куда) → двойной ли
         private readonly Dictionary<(int, int), JumpKind> _leaps = [];
-        // Где уже пробовали прыгать: клетка → куда сели (клетка, цена, двойной)
+        // Где уже пробовали прыгать: узел → куда сели (узел, цена, двойной)
         private readonly Dictionary<int, List<(int From, int To, float Cost, JumpKind Twice)>> _tried = [];
 
         /// <summary>Прыгать с разбега: пробуем с клеток до стольких метров перед стеной или камнем (вплотную дуга задевает край).</summary>
@@ -786,18 +904,19 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         /// <summary>Сесть ближе этого к центру клетки приземления, м.</summary>
         public static float LeapNear(float step) => Math.Max(1.5f, step * 0.75f);
 
-        /// <summary>Шаг пути из клетки a в b — прыжок (двойной ли); null — бег.</summary>
+        /// <summary>Шаг пути из узла a в b — прыжок (двойной ли); null — бег.</summary>
         public JumpKind? Leap(int a, int b) => _leaps.TryGetValue((a, b), out var twice) ? twice : null;
 
-        // Прыжки у стены или камня (клетка k): по 8 сторонам и к цели, обычный и двойной, с клеток в 0–RunUp м перед k (уже
-        // дошли до них — known); сели в свободную клетку — ребро «откуда → куда»
+        // Прыжки у стены или камня (узел k): по 8 сторонам и к цели, обычный и двойной, с узлов в 0–RunUp м перед k (уже дошли до
+        // них — known), с их пола; сели на свободный пол другой клетки — ребро «откуда → куда»
         private List<(int From, int To, float Cost, JumpKind Twice)> Leaps(int k, (float X, float Y) target, Func<int, bool> known, bool slopeOnly)
         {
             var key = slopeOnly ? -1 - k : k;
             if (_tried.TryGetValue(key, out var have))
                 return have;
             var result = new List<(int, int, float, JumpKind)>();
-            var (kx, ky) = Center(k);
+            var kc = k / Layers;
+            var (kx, ky) = CellCenter(kc);
             for (var side = 0; side <= Sides.Length; side++)
             {
                 var (ddx, ddy) = side < Sides.Length ? Sides[side] : (target.X - kx, target.Y - ky);
@@ -812,71 +931,120 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                         var bj = (int)Math.Round((ky - dy * back - _minY) / Step);
                         if (bi < 0 || bj < 0 || bi >= _nx || bj >= _ny)
                             continue;
-                        var b = bi * _ny + bj;
-                        if (b != k && (!known(b) || !Free(b)))
-                            continue;
-                        // Прыжок по стороне с той же клетки уже пробовали (у соседней клетки у той же стены) — тот же итог
-                        var jumpKey = side < Sides.Length ? (((long)b * Sides.Length + side) * Twice.Length + kind) * 2 + (slopeOnly ? 1 : 0) : -1;
-                        if (jumpKey < 0 || !_jumps.TryGetValue(jumpKey, out var jump))
+                        var bc = bi * _ny + bj;
+                        if (bc == kc)
                         {
-                            jump = TryFrom(b, dx, dy, Twice[kind], slopeOnly);
-                            if (jumpKey >= 0)
-                                _jumps[jumpKey] = jump;
+                            Add(k);
+                            continue;
                         }
-                        if (jump.To >= 0)
-                            result.Add((b, jump.To, jump.Cost, Twice[kind]));
+                        for (var l = 0; l < Count(bc); l++)
+                            if (known(bc * Layers + l) && Free(bc * Layers + l))
+                                Add(bc * Layers + l);
+
+                        void Add(int b)
+                        {
+                            // Прыжок по стороне с того же узла уже пробовали (у соседнего узла у той же стены) — тот же итог
+                            var jumpKey = side < Sides.Length ? (((long)b * Sides.Length + side) * Twice.Length + kind) * 2 + (slopeOnly ? 1 : 0) : -1;
+                            if (jumpKey < 0 || !_jumps.TryGetValue(jumpKey, out var jump))
+                            {
+                                jump = TryFrom(b, dx, dy, Twice[kind], slopeOnly);
+                                if (jumpKey >= 0)
+                                    _jumps[jumpKey] = jump;
+                            }
+                            if (jump.To >= 0)
+                                result.Add((b, jump.To, jump.Cost, Twice[kind]));
+                        }
                     }
             }
             _tried[key] = result;
             return result;
         }
 
-        // Прыжки, уже посчитанные: (клетка, сторона, какой прыжок, на склоне ли) → куда сели (клетка; -1 — не сели) и цена
+        // Прыжки, уже посчитанные: (узел, сторона, какой прыжок, на склоне ли) → куда сели (узел; -1 — не сели) и цена
         private readonly Dictionary<long, (int To, float Cost)> _jumps = [];
 
-        // Прыжок из клетки b в сторону (dx; dy): сели в свободную другую клетку — она и цена; нет — -1
+        // Прыжок с пола узла b в сторону (dx; dy): сели на свободный пол другой клетки — узел и цена; нет — -1
         private (int To, float Cost) TryFrom(int b, float dx, float dy, JumpKind twice, bool slopeOnly)
         {
             var none = (-1, 0f);
             var (x, y) = Center(b);
-            if (_finder.Jump(x, y, dx, dy, twice) is not { } land)
+            if (Height(b) is not { } hb || _finder.Jump(x, y, hb, dx, dy, twice) is not { } land)
                 return none;
             var i = (int)Math.Round((land.X - _minX) / Step);
             var j = (int)Math.Round((land.Y - _minY) / Step);
             if (i < 0 || j < 0 || i >= _nx || j >= _ny)
                 return none;
             var n = i * _ny + j;
-            if (n == b || !Free(n))
+            if (n == b / Layers || LevelAt(n, land.Height) is not (>= 0 and var l) || !Free(n * Layers + l) || TooHigh(n, land.Height, hb))
                 return none;
-            var (cx, cy) = Center(n);
+            var (cx, cy) = CellCenter(n);
             // Сели не точно в центр клетки: проверяем прыжок прямо в неё
-            if (_finder.JumpTo(x, y, cx, cy, twice, LeapNear(Step), slopeOnly ? _finder.Options.SlopeJumpPenalty : 0) is not { } cost)
+            if (_finder.JumpTo(x, y, hb, cx, cy, twice, LeapNear(Step), slopeOnly ? _finder.Options.SlopeJumpPenalty : 0) is not { } run
+                || LevelAt(n, run.Height) is not (>= 0 and var to) || !Free(n * Layers + to) || TooHigh(n, run.Height, hb))
                 return none;
-            return (n, cost);
+            return (n * Layers + to, run.Cost);
         }
+
+        // Сели на модель выше предела подъёма (GroundPathOptions.MaxModelClimb)
+        private bool TooHigh(int k, float height, float from) => Levels(k) is not null && height > from + _finder.Options.MaxModelClimb;
 
         private static readonly (float, float)[] Sides = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
 
-        private bool Free(int k)
+        /// <summary>Перс стоит на полу узла и ни во что не упирается.</summary>
+        private bool Free(int node)
         {
-            if (_free[k] != 0)
+            var k = node / Layers;
+            var l = node % Layers;
+            if (l == 0 && _free[k] != 0)
                 return _free[k] > 0;
-            var (x, y) = Center(k);
-            var ok = !_finder.Blocked(x, y, _finder.GroundAt(x, y));
-            _free[k] = (sbyte)(ok ? 1 : -1);
+            if (l > 0 && _freeUp.TryGetValue(node, out var have))
+                return have;
+            var (x, y) = CellCenter(k);
+            bool ok;
+            if (Levels(k) is { } levels)
+                ok = l < levels.Length && !_finder.Blocked(x, y, levels[l]);
+            else
+                ok = !_finder.Blocked(x, y, _finder.GroundAt(x, y));
+            if (l == 0)
+                _free[k] = (sbyte)(ok ? 1 : -1);
+            else
+                _freeUp[node] = ok;
             return ok;
         }
 
+        // Есть ли у клетки свободный пол
+        private bool AnyFree(int k)
+        {
+            for (var l = 0; l < Count(k); l++)
+                if (Free(k * Layers + l))
+                    return true;
+            return false;
+        }
+
+        // Угол клетки при ходе наискось: свободен пол, на котором окажемся с высоты h (у рельефа — он сам)
+        private bool Corner(int k, float h) => LevelAt(k, h) is >= 0 and var l && Free(k * Layers + l);
+
+        // Пробежка от пола узла по прямой до точки
+        private GroundRun? Run(int node, float bx, float by)
+        {
+            var (x, y) = Center(node);
+            return _finder.RunFrom(x, y, Height(node), bx, by);
+        }
+
         /// <summary>
-        /// Ближайшая свободная клетка, до которой от точки дойти по прямой: от начала — с его пола (с плиты сходим вниз), к цели — с
-        /// рельефа клетки.
+        /// Ближайший свободный узел, до которого от точки дойти по прямой: от начала — с его пола в пол клетки, куда пришли (с плиты —
+        /// на плиту или вниз); к цели — с пола узла, и прийти надо на пол цели <paramref name="goalFloor"/> (не под плиту, на которой
+        /// цель). У цели узел на её же полу лучше узла на модели этажом выше или ниже, даже если с того шаг до цели короче: цель
+        /// внизу у края плиты — подходим по земле, а не через пандус на плиту и с неё вниз.
         /// </summary>
-        public int? Anchor(Position p, bool isStart)
+        public int? Anchor(Position p, bool isStart, float? goalFloor)
         {
             var ci = (int)Math.Round((p.X - _minX) / Step);
             var cj = (int)Math.Round((p.Y - _minY) / Step);
             int? best = null;
             var bestCost = float.MaxValue;
+            // Пока не нашли — «лучший не на полу цели»: первый годный узел берём любой
+            var bestAside = true;
             for (var r = 0; r <= 3 && best is null; r++)
                 for (var i = ci - r; i <= ci + r; i++)
                     for (var j = cj - r; j <= cj + r; j++)
@@ -884,14 +1052,38 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                         if (i < 0 || j < 0 || i >= _nx || j >= _ny)
                             continue;
                         var k = i * _ny + j;
-                        if (!Free(k))
-                            continue;
-                        var (x, y) = Center(k);
-                        // От начала — от точки к клетке, к цели — от клетки к точке: вниз по стене можно, вверх нет
-                        if ((isStart ? _finder.Segment(p.X, p.Y, p.Height, x, y)?.Cost : _finder.Segment(x, y, p.X, p.Y)) is { } c && c < bestCost)
+                        var (x, y) = CellCenter(k);
+                        GroundRun? into = null;
+                        for (var l = 0; l < Count(k); l++)
                         {
-                            best = k;
-                            bestCost = c;
+                            var node = k * Layers + l;
+                            if (!Free(node))
+                                continue;
+                            // От начала — от точки к клетке, к цели — от клетки к точке: вниз по стене можно, вверх нет
+                            GroundRun? run;
+                            if (isStart)
+                            {
+                                run = into ??= _finder.Segment(p.X, p.Y, p.Height, x, y);
+                                if (run is { } got && LevelAt(k, got.Height) != l)
+                                    continue;
+                            }
+                            else
+                            {
+                                run = Run(node, p.X, p.Y);
+                                if (run is { } got && !SameFloor(got.Height, goalFloor))
+                                    continue;
+                            }
+                            if (run?.Cost is not { } c)
+                                continue;
+                            // Узел на модели не на полу цели (где моделей нет, полы не сравниваем — как без них)
+                            var aside = !isStart && goalFloor is { } floor && Levels(k) is { } levels && Math.Abs(levels[l] - floor) > FloorRules.StepHeight;
+                            // Цена NaN (прямая нулевой длины) не годится никогда — как в сравнении «c < лучшей»
+                            if ((bestAside && !aside && c < float.MaxValue) || (aside == bestAside && c < bestCost))
+                            {
+                                best = node;
+                                bestCost = c;
+                                bestAside = aside;
+                            }
                         }
                     }
             return best;
@@ -927,8 +1119,10 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                 if ((explored & 63) == 0 && clock.Elapsed > timeLimit)
                     return (null, explored, true);
 
-                int i = k / _ny, j = k % _ny;
+                var kc = k / Layers;
+                int i = kc / _ny, j = kc % _ny;
                 var here = Center(k);
+                var hk = Height(k) ?? 0;
                 var walled = false;
                 var steep = false;
                 var downhill = false;
@@ -940,31 +1134,49 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                         int ni = i + di, nj = j + dj;
                         if (ni < 0 || nj < 0 || ni >= _nx || nj >= _ny)
                             continue;
-                        var n = ni * _ny + nj;
-                        if (closed.Contains(n))
+                        var nc = ni * _ny + nj;
+                        var levels = Levels(nc);
+                        // Один пол (рельеф): узел известен заранее — закрытый не считаем, как без моделей
+                        if (levels is null && closed.Contains(nc * Layers))
                             continue;
-                        if (!Free(n))
+                        if (levels is null ? !Free(nc * Layers) : !AnyFree(nc))
                         {
                             walled = true; // камень, ствол — через него можно перепрыгнуть
                             continue;
                         }
-                        if (di != 0 && dj != 0 && (!Free(i * _ny + nj) || !Free(ni * _ny + j)))
+                        if (di != 0 && dj != 0 && (!Corner(i * _ny + nj, hk) || !Corner(ni * _ny + j, hk)))
                             continue;
-                        var there = Center(n);
-                        if (_finder.Segment(here.X, here.Y, there.X, there.Y) is not { } cost)
+                        var there = CellCenter(nc);
+                        if (Run(k, there.X, there.Y) is not { } run)
                         {
-                            walled |= (_finder.GroundAt(there.X, there.Y) ?? 0) > (_finder.GroundAt(here.X, here.Y) ?? 0);
+                            walled |= Top(nc) > hk;
                             continue;
                         }
-                        // Крутой подъём или спуск (бежать медленно) — тоже место для прыжка: в прыжке вперёд скорость полная
-                        var drop = (_finder.GroundAt(there.X, there.Y) ?? 0) - (_finder.GroundAt(here.X, here.Y) ?? 0);
+                        // Пол, куда пришли: у рельефа — он сам; у моделей — по высоте конца (по мосту — мост, под ним — дорога)
+                        var n = nc * Layers;
+                        if (levels is not null)
+                        {
+                            var l = LevelAt(nc, run.Height);
+                            if (l < 0 || !Free(nc * Layers + l))
+                            {
+                                walled = true;
+                                continue;
+                            }
+                            n += l;
+                            if (closed.Contains(n))
+                                continue;
+                        }
+                        // Крутой подъём или спуск по рельефу (бежать медленно) — тоже место для прыжка: в прыжке вперёд скорость полная.
+                        // Пандус и край модели — нет: на пандус прыжок не быстрее, с края сходим и так
+                        var drop = (Height(n) ?? 0) - hk;
                         var slow = SlowRise * Step * (di != 0 && dj != 0 ? 1.41f : 1);
-                        if (drop > slow)
+                        var terrain = levels is null && Levels(kc) is null;
+                        if (terrain && drop > slow)
                             steep = true;
-                        else if (-drop > slow)
+                        else if (terrain && -drop > slow)
                             downhill = true; // вниз прыжок почти без риска — без надбавки за склон
-                        
-                        Relax(k, n, cost, null);
+
+                        Relax(k, n, run.Cost, null);
                     }
                 // Рядом стена вверх или камень — пробуем запрыгнуть на неё или перепрыгнуть его
                 if ((walled || steep || downhill) && _finder.Options.Jumps)

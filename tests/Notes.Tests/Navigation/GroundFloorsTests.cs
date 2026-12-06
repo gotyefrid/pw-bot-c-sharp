@@ -1,3 +1,4 @@
+using System;
 using Notes.Core.GameFiles;
 using Notes.Core.Navigation;
 using Notes.Core.World;
@@ -157,5 +158,109 @@ public class GroundFloorsTests
 
         Assert.NotNull(planner.StillGood(P(5, 5, 1.4f), [P(20, 5)], PathMode.Ground));
         Assert.Null(planner.StillGood(P(20, 5), [P(5, 5, 1.4f)], PathMode.Ground));
+    }
+
+    private static readonly GroundPathOptions WithJumps = new() { Jumps = true };
+
+    // Плита 1,4 м x 0…20, y 0…length; пандус 19° к ней с запада у y rampY…rampY + 4
+    private static AirSpace PlateWithRamp(float length, float rampY)
+        => Space(0, Box(0, 0, -1, 20, length, 1.4f), Ramp(-4, rampY, -1, 0, rampY + 4, 0, 1.4f));
+
+    [Fact]
+    public void ClimbsRampOntoPlateWhenItIsNear()
+    {
+        // Прямая к цели упирается в край плиты, пандус — в шаге в сторону: по нему, без прыжка
+        var path = new GroundPathFinder(PlateWithRamp(20, 8), WithJumps).Find(P(-10, 2), P(5, 10, 1.4f));
+
+        Assert.True(path.Found, path.Problem);
+        Assert.Empty(path.Jumps);
+        Assert.Equal(1.4f, path.Points[path.Points.Count - 1].Height);
+        Assert.Contains(path.Points, p => p.X is > -5 and < 1 && p.Y is > 7 and < 13);
+    }
+
+    [Fact]
+    public void JumpsOntoPlateWhenRampIsFar()
+    {
+        // Пандус в 50 м: прыжок на край плиты быстрее; без прыжков — к пандусу и обратно поверху
+        var space = PlateWithRamp(60, 52);
+
+        var jump = new GroundPathFinder(space, WithJumps).Find(P(-10, 5), P(5, 5, 1.4f));
+        Assert.True(jump.Found, jump.Problem);
+        Assert.NotEmpty(jump.Jumps);
+        Assert.True(jump.Length < 30, $"длина {jump.Length}");
+        Assert.Equal(1.4f, jump.Points[jump.Points.Count - 1].Height);
+
+        var walk = new GroundPathFinder(space).Find(P(-10, 5), P(5, 5, 1.4f));
+        Assert.True(walk.Found, walk.Problem);
+        Assert.Empty(walk.Jumps);
+        Assert.True(walk.Length > 90, $"длина {walk.Length}");
+        Assert.Contains(walk.Points, p => p.Y > 50);
+    }
+
+    [Fact]
+    public void NoRampAndNoJumpsMeansNoPathOntoPlate()
+    {
+        // Цель на плите без пандуса, прыгать нельзя: путь не приводит под плиту, а говорит «пути нет»
+        var path = new GroundPathFinder(Space(0, Box(0, 0, -1, 20, 20, 1.4f))).Find(P(-10, 2), P(5, 10, 1.4f));
+
+        Assert.False(path.Found);
+    }
+
+    [Fact]
+    public void WalksDownFromPlatformAroundWall()
+    {
+        // С плиты на восток мешает стена на ней: сходим с края плиты и обходим стену по земле (поворот — уже внизу)
+        var finder = new GroundPathFinder(Space(0, Box(0, 0, -1, 10, 10, 1.4f), Box(8, -1, 1.4f, 9, 11, 4)));
+
+        var path = finder.Find(P(5, 5, 1.4f), P(20, 5));
+        Assert.True(path.Found, path.Problem);
+        Assert.True(path.Points.Count > 2);
+        for (var i = 1; i < path.Points.Count; i++)
+            Assert.Equal(0f, path.Points[i].Height);
+        Assert.Contains(path.Points, p => p.Y is < 0 or > 10);
+    }
+
+    // Мост 3…3,5 м над дорогой вдоль x (−10…10, y −2…2), пандусы 16° к нему с запада и востока; под мостом просвет 3 м
+    private static AirSpace Bridge()
+        => Space(0, Box(-10, -2, 3, 10, 2, 3.5f), Ramp(-22, -2, -1, -10, 2, 0, 3.5f), Ramp(10, -2, -1, 22, 2, 3.5f, 0));
+
+    [Fact]
+    public void ReachesBridgeDeckOverRoadByRamp()
+    {
+        // Цель — на мосту прямо над дорогой: прямая с дороги приводит под мост, путь — через пандус. С прыжками — ещё и двойным
+        // прямо на мост (прыжок к самой цели выше не ограничен); в любом случае конец — на мосту, а не под ним
+        var path = new GroundPathFinder(Bridge()).Find(P(0, -15), P(0, 0, 3.5f));
+        Assert.True(path.Found, path.Problem);
+        Assert.Equal(3.5f, path.Points[path.Points.Count - 1].Height);
+        Assert.Contains(path.Points, p => Math.Abs(p.X) > 9);
+
+        var jump = new GroundPathFinder(Bridge(), WithJumps).Find(P(0, -15), P(0, 0, 3.5f));
+        Assert.True(jump.Found, jump.Problem);
+        Assert.Equal(3.5f, jump.Points[jump.Points.Count - 1].Height);
+        Assert.True(jump.Seconds <= path.Seconds);
+    }
+
+    [Fact]
+    public void ReachesRoadUnderBridgeFromDeck()
+    {
+        // С моста к точке под ним (те же x, y, этаж ниже): сходим с края моста вниз, а не стоим над целью
+        var path = new GroundPathFinder(Bridge()).Find(P(5, 0, 3.5f), P(0, 0));
+
+        Assert.True(path.Found, path.Problem);
+        Assert.True(path.Points.Count > 2);
+        Assert.Equal(0f, path.Points[path.Points.Count - 1].Height);
+        Assert.True(path.Length < 15, $"длина {path.Length}");
+    }
+
+    [Fact]
+    public void StaysOnPlatformAroundObstacleOnIt()
+    {
+        // Старт и цель на большой плите 1,4 м, между ними столб на плите: обход по плите, все точки — на её высоте
+        var finder = new GroundPathFinder(Space(0, Box(0, 0, -1, 40, 40, 1.4f), Box(18, 10, 1.4f, 22, 30, 5)));
+
+        var path = finder.Find(P(10, 20, 1.4f), P(30, 20, 1.4f));
+        Assert.True(path.Found, path.Problem);
+        Assert.True(path.Points.Count > 2);
+        Assert.All(path.Points, p => Assert.Equal(1.4f, p.Height));
     }
 }
