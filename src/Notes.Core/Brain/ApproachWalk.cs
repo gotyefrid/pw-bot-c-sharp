@@ -56,6 +56,9 @@ public sealed class ApproachWalk
     /// <summary>Идём ли сейчас нашим путём (для показа).</summary>
     public bool Active => _walk.Active;
 
+    /// <summary>Наш путь недавно не вышел — подходит само действие (<see cref="OffFor"/>): ведения нашим путём сейчас не ждать.</summary>
+    public bool GaveUp(BrainContext c) => c.Now < _offUntil;
+
     /// <summary>
     /// Ход подхода к <paramref name="target"/> на <paramref name="reach"/>: true — идём (ход занят); false — уже в дальности
     /// или подход берёт на себя само действие — делать действие.

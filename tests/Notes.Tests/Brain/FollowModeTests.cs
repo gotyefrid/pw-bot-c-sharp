@@ -171,6 +171,54 @@ public class FollowModeTests
     }
 
     [Fact]
+    public void LeaderOnDaisNearby_ClimbsToHisFloorByOurPath()
+    {
+        // 06.12 (1.4.6): главный на плите, помощник внизу у края. По горизонтали 3 м — раньше «рядом»; своим путём — на его пол
+        _settings.Follow.Path = FollowPath.Obstacles;
+        _planner = DaisPlanner();
+        _me.Position = new Position(8, 0, 6);
+        _leader.Position = new Position(11, 4, 6);
+
+        Tick();
+        Tick();
+
+        Assert.Contains("иду за", Brain.Status);
+        Assert.StartsWith("move", _actions.Calls.First());
+        Assert.DoesNotContain(_actions.Calls, c => c.EndsWith("автопуть"));
+    }
+
+    [Fact]
+    public void LeaderOnDaisNearby_StraightPath_StandsAsBefore()
+    {
+        // По прямой (без своего пути) на помост не подняться — «рядом» по горизонтали, как раньше
+        _planner = DaisPlanner();
+        _me.Position = new Position(8, 0, 6);
+        _leader.Position = new Position(11, 4, 6);
+
+        Tick();
+
+        Assert.Empty(_actions.Calls);
+        Assert.Contains("рядом", Brain.Status);
+    }
+
+    [Fact]
+    public void LeaderOnBridgeRightAbove_IsNotNear()
+    {
+        // Главный на мосту 5 м прямо над помощником: не «рядом» — идём на мост по въезду
+        _settings.Follow.Path = FollowPath.Obstacles;
+        _planner = new PathPlanner((_, _, _, _) => Bricks.Space(0, Bricks.Box(20, -3, 4.5f, 60, 3, 5), Bricks.Ramp(0, -3, -1, 20, 3, 0, 5)));
+        _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0));
+        _me.Position = new Position(40, 0, 0);
+        _leader.Position = new Position(40.5f, 5, 0);
+
+        Tick();
+        Tick();
+
+        Assert.Contains("иду за", Brain.Status);
+        Assert.StartsWith("move", _actions.Calls.First());
+    }
+
+    [Fact]
     public void LeaderAway_ClientPath_WalksByAutopath()
     {
         _settings.Follow.Path = FollowPath.Client;

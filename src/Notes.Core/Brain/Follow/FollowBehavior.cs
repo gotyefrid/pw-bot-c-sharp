@@ -63,8 +63,12 @@ public sealed class FollowBehavior(LeaderBoard board) : IBehavior
         var name = leader.Host.Name;
         var at = leader.Host.Position;
 
-        var distance = Distance(c, at);
-        if (distance <= s.Distance)
+        var stop = Math.Max(FollowSettings.MinDistance, s.Distance / 2f);
+        // Главный на другом этаже (на мосту, а мы под ним; на плите, а мы внизу), а идём своим путём — по прямой с высотой, и «рядом» —
+        // только на дистанции подхода: путь поднимет на его пол. Пути туда нет — как раньше, по горизонтали
+        var floor = OtherFloor(c, s, at);
+        var distance = floor ? c.World.Host.Position.DistanceTo(at) : Distance(c, at);
+        if (distance <= (floor ? stop : s.Distance))
         {
             Status = $"рядом с {name}, {distance:0} м";
             return false;
@@ -79,7 +83,6 @@ public sealed class FollowBehavior(LeaderBoard board) : IBehavior
 
         Status = $"иду за {name}: {distance:0} м";
         // Свой путь: подходим на дистанцию следования (в воде — как раньше, по прямой)
-        var stop = Math.Max(FollowSettings.MinDistance, s.Distance / 2f);
         if (s.Path == FollowPath.Obstacles && _walk.Step(c, at, name, stop))
             return true;
         return Go(c, at, stop);
@@ -115,6 +118,11 @@ public sealed class FollowBehavior(LeaderBoard board) : IBehavior
         foreach (var walking in c.Mine.OfType<MoveAction>().ToList())
             c.Forget(walking);
     }
+
+    // Пешком своим путём, а главный — на другом этаже, куда этот путь доводит (не вышел недавно — нет)
+    private bool OtherFloor(BrainContext c, FollowSettings s, Position at)
+        => s.Path == FollowPath.Obstacles && c.World.Host.Flying != true && !c.Swimming && !_walk.GaveUp(c)
+           && ApproachWalk.OtherFloor(c.Planner, c.World.Host.Position, at);
 
     // Как в ходе в точку: по земле — по горизонтали, в воздухе и в воде — с высотой
     private static float Distance(BrainContext c, Position at)
