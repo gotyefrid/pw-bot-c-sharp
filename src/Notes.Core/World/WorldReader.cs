@@ -142,6 +142,7 @@ public sealed class WorldReader
             HasFlyer = _p.Host.Equipment == 0 || _p.Host.FlyerSlot is not { } flyer ? null : equipment.Any(i => i.Slot == flyer),
             Attacks = ReadAttacks(world),
             Chat = ReadChat(),
+            NpcDialogOpen = ReadNpcDialogOpen(),
             Party = ReadParty(game, hostBlock) ?? PartyInfo.None,
         };
     }
@@ -357,6 +358,16 @@ public sealed class WorldReader
     }
 
     // Список чата: [список] — начало массива записей, [список + 4] — конец
+    // Байт «окно показано» у окна разговора с NPC; окна или смещения нет в профиле — null
+    private bool? ReadNpcDialogOpen()
+    {
+        var shown = _p.LoginScreen.DialogShown;
+        if (shown == 0 || !_roots.TryNpcDialog(out var dialog))
+            return null;
+        var flag = new byte[1];
+        return _memory.TryRead(dialog + shown, flag, 1) ? flag[0] != 0 : null;
+    }
+
     private IReadOnlyList<ChatMessage> ReadChat()
     {
         var c = _p.Chat;

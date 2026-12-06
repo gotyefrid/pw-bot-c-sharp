@@ -852,6 +852,32 @@ public class FollowModeTests
     }
 
     [Fact]
+    public void NpcWindowOpenedByGame_ClosesAfterSecond()
+    {
+        _me.NpcDialogOpen = true;
+        Tick();
+        Tick(0.5);
+        Assert.DoesNotContain("npc-back", _actions.Calls);
+
+        Tick(0.6);
+        Assert.Equal(["npc-back"], _actions.Calls);
+    }
+
+    [Fact]
+    public void NpcWindowFlashed_LeavesIt()
+    {
+        _me.NpcDialogOpen = true;
+        Tick();
+        Tick(0.5);
+        _me.NpcDialogOpen = false;
+        Tick(0.6);
+        _me.NpcDialogOpen = true;
+        Tick(0.25);
+
+        Assert.Empty(_actions.Calls);
+    }
+
+    [Fact]
     public void LeaderHandedIn_MineNotDone_BeatsQuestMobNearby()
     {
         AddNpc(_me, Giver, 3);

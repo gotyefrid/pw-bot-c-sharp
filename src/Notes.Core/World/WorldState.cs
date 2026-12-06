@@ -142,6 +142,12 @@ public sealed record WorldState(
             : skill.ManaCost is > 0 and { } mana && Host.Mp < mana ? $"мало маны: {Host.Mp} из {Math.Ceiling(mana):0}"
             : null;
 
+    /// <summary>
+    /// Окно разговора с NPC (Win_NPC) показано: разговор или задание-сообщение (его игра показывает в том же окне без NPC
+    /// рядом). null — на этом сервере окно не найдено.
+    /// </summary>
+    public bool? NpcDialogOpen { get; init; }
+
     /// <summary>Сообщения окна чата, старые первыми; пусто — нет или на этом сервере не найдены.</summary>
     public IReadOnlyList<ChatMessage> Chat { get; init; } = [];
 
