@@ -29,7 +29,8 @@ public enum WalkStep
 /// Наш умный путь в боте: ведение (<see cref="PathFollower"/>) по пути из <see cref="BrainContext.Planner"/> командами «напрямик»
 /// (по земле — бег, в воздухе — полёт). Вода для пути — та же земля: поплыли — ведём дальше той же командой, она в воде держит
 /// глубину (перс плывёт у поверхности), на берегу — снова бег; управление игре не отдаём. Одна на поведение: её действия ходьбы — его. Путь считается в фоне: ход мозга ждёт его
-/// не дольше 50 мс (обычно хватает), первое чтение места (секунды) — не ждёт, результат берётся на следующем ходу.
+/// не дольше 50 мс (обычно хватает), первое чтение места (секунды) — не ждёт, результат берётся на следующем ходу. У планировщика
+/// без фона (<see cref="PathPlanner.Background"/>, проверки без игры) — прямо в ходе.
 /// </summary>
 public sealed class SmartWalk
 {
@@ -102,7 +103,12 @@ public sealed class SmartWalk
                 ? WithoutGuards(AirDanger.FromMobs(w.Npcs.Where(n => n.Wid != w.Host.TargetWid),
                     c.Settings.Walk.AggroMargin, _motion, here, mode == PathMode.Air ? planner.Fly : planner.Run), mode, goal, near)
                 : null;
-            _tick = Task.Run(() => follower.Tick(now, here, dangers));
+            // Планировщик без фона (проверки без игры) — ход ведения прямо здесь: результат в этом же ходу, а не «успел ли за 50 мс»
+            _tick = new Task<FollowStep>(() => follower.Tick(now, here, dangers));
+            if (planner.Background)
+                _tick.Start();
+            else
+                _tick.RunSynchronously();
         }
         if (!_tick.Wait(TickWait))
             return WalkStep.Walking;
