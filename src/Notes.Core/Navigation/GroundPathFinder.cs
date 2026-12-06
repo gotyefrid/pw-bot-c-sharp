@@ -798,40 +798,61 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                 return have;
             var result = new List<(int, int, float, JumpKind)>();
             var (kx, ky) = Center(k);
-            var directions = new List<(float, float)>(Sides) { (target.X - kx, target.Y - ky) };
-            foreach (var (ddx, ddy) in directions)
+            for (var side = 0; side <= Sides.Length; side++)
+            {
+                var (ddx, ddy) = side < Sides.Length ? Sides[side] : (target.X - kx, target.Y - ky);
                 for (var back = 0f; back <= RunUp; back += Math.Max(2f, Step))
-                foreach (var twice in Twice)
-                {
-                    var dl = (float)Math.Sqrt(ddx * ddx + ddy * ddy);
-                    if (dl < 0.01f)
-                        continue;
-                    float dx = ddx / dl, dy = ddy / dl;
-                    var bi = (int)Math.Round((kx - dx * back - _minX) / Step);
-                    var bj = (int)Math.Round((ky - dy * back - _minY) / Step);
-                    if (bi < 0 || bj < 0 || bi >= _nx || bj >= _ny)
-                        continue;
-                    var b = bi * _ny + bj;
-                    if (b != k && (!known(b) || !Free(b)))
-                        continue;
-                    var (x, y) = Center(b);
-                    if (_finder.Jump(x, y, dx, dy, twice) is not { } land)
-                        continue;
-                    var i = (int)Math.Round((land.X - _minX) / Step);
-                    var j = (int)Math.Round((land.Y - _minY) / Step);
-                    if (i < 0 || j < 0 || i >= _nx || j >= _ny)
-                        continue;
-                    var n = i * _ny + j;
-                    if (n == b || !Free(n))
-                        continue;
-                    var (cx, cy) = Center(n);
-                    // Сели не точно в центр клетки: проверяем прыжок прямо в неё
-                    if (_finder.JumpTo(x, y, cx, cy, twice, LeapNear(Step), slopeOnly ? _finder.Options.SlopeJumpPenalty : 0) is not { } cost)
-                        continue;
-                    result.Add((b, n, cost, twice));
-                }
+                    for (var kind = 0; kind < Twice.Length; kind++)
+                    {
+                        var dl = (float)Math.Sqrt(ddx * ddx + ddy * ddy);
+                        if (dl < 0.01f)
+                            continue;
+                        float dx = ddx / dl, dy = ddy / dl;
+                        var bi = (int)Math.Round((kx - dx * back - _minX) / Step);
+                        var bj = (int)Math.Round((ky - dy * back - _minY) / Step);
+                        if (bi < 0 || bj < 0 || bi >= _nx || bj >= _ny)
+                            continue;
+                        var b = bi * _ny + bj;
+                        if (b != k && (!known(b) || !Free(b)))
+                            continue;
+                        // Прыжок по стороне с той же клетки уже пробовали (у соседней клетки у той же стены) — тот же итог
+                        var jumpKey = side < Sides.Length ? (((long)b * Sides.Length + side) * Twice.Length + kind) * 2 + (slopeOnly ? 1 : 0) : -1;
+                        if (jumpKey < 0 || !_jumps.TryGetValue(jumpKey, out var jump))
+                        {
+                            jump = TryFrom(b, dx, dy, Twice[kind], slopeOnly);
+                            if (jumpKey >= 0)
+                                _jumps[jumpKey] = jump;
+                        }
+                        if (jump.To >= 0)
+                            result.Add((b, jump.To, jump.Cost, Twice[kind]));
+                    }
+            }
             _tried[key] = result;
             return result;
+        }
+
+        // Прыжки, уже посчитанные: (клетка, сторона, какой прыжок, на склоне ли) → куда сели (клетка; -1 — не сели) и цена
+        private readonly Dictionary<long, (int To, float Cost)> _jumps = [];
+
+        // Прыжок из клетки b в сторону (dx; dy): сели в свободную другую клетку — она и цена; нет — -1
+        private (int To, float Cost) TryFrom(int b, float dx, float dy, JumpKind twice, bool slopeOnly)
+        {
+            var none = (-1, 0f);
+            var (x, y) = Center(b);
+            if (_finder.Jump(x, y, dx, dy, twice) is not { } land)
+                return none;
+            var i = (int)Math.Round((land.X - _minX) / Step);
+            var j = (int)Math.Round((land.Y - _minY) / Step);
+            if (i < 0 || j < 0 || i >= _nx || j >= _ny)
+                return none;
+            var n = i * _ny + j;
+            if (n == b || !Free(n))
+                return none;
+            var (cx, cy) = Center(n);
+            // Сели не точно в центр клетки: проверяем прыжок прямо в неё
+            if (_finder.JumpTo(x, y, cx, cy, twice, LeapNear(Step), slopeOnly ? _finder.Options.SlopeJumpPenalty : 0) is not { } cost)
+                return none;
+            return (n, cost);
         }
 
         private static readonly (float, float)[] Sides = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
