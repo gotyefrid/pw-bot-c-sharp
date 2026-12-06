@@ -92,6 +92,24 @@ public sealed class AirSpace : IAirSpace, IWaterSpace, IFloorSpace
         return false;
     }
 
+    /// <summary>
+    /// Задевает ли тело хоть один из трёх шаров радиуса <paramref name="radius"/> над (x, y) на высотах h1, h2, h3 — то же, что три
+    /// <see cref="Blocked(float, float, float, float)"/>, но за один перебор корзин (путь по земле проверяет так столб перса на
+    /// каждом шаге).
+    /// </summary>
+    public bool Blocked(float x, float y, float radius, float h1, float h2, float h3)
+    {
+        for (var bx = Bucket(x - radius); bx <= Bucket(x + radius); bx++)
+            for (var by = Bucket(y - radius); by <= Bucket(y + radius); by++)
+                if (_buckets[bx, by] is { } list)
+                    foreach (var brush in list)
+                        // Коробка по горизонтали — как в Contains (те же вычисления): мимо неё — мимо всех трёх шаров
+                        if (!(x < brush.MinX - radius || x > brush.MaxX + radius || y < brush.MinY - radius || y > brush.MaxY + radius)
+                            && (brush.Contains(x, h1, y, radius) || brush.Contains(x, h2, y, radius) || brush.Contains(x, h3, y, radius)))
+                            return true;
+        return false;
+    }
+
     /// <summary>Полы столба снизу вверх. На узле сетки 0,25 м — из кеша (потокобезопасно), в остальных точках — заново.</summary>
     public IReadOnlyList<Floor> Floors(float x, float y)
     {

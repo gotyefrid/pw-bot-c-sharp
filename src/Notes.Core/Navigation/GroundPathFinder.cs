@@ -421,7 +421,11 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
 
     // Где ступает перс: земля, а в воде — её поверхность (см. описание класса)
     private float? Ground(float x, float y)
-        => space.Ground(x, y) is { } g && space is IWaterSpace water && water.WaterSurface(x, y) is { } surface && surface > g ? surface : space.Ground(x, y);
+    {
+        if (space.Ground(x, y) is not { } g)
+            return null;
+        return space is IWaterSpace water && water.WaterSurface(x, y) is { } surface && surface > g ? surface : g;
+    }
 
     private bool InWater(float x, float y)
         => space is IWaterSpace water && space.Ground(x, y) is { } g && water.WaterSurface(x, y) > g;
@@ -701,9 +705,11 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         if (ground is not { } g)
             return false;
         var r = Options.BodyRadius;
-        // Столб от колен до роста — тремя шарами
-        return space.Blocked(x, g + 0.5f + r, y, r) || space.Blocked(x, g + Options.BodyHeight / 2 + 0.3f, y, r)
-               || space.Blocked(x, g + Options.BodyHeight - r, y, r);
+        // Столб от колен до роста — тремя шарами (у воздуха по файлам — за один перебор тел)
+        float knee = g + 0.5f + r, waist = g + Options.BodyHeight / 2 + 0.3f, head = g + Options.BodyHeight - r;
+        if (space is AirSpace air)
+            return air.Blocked(x, y, r, knee, waist, head);
+        return space.Blocked(x, knee, y, r) || space.Blocked(x, waist, y, r) || space.Blocked(x, head, y, r);
     }
 
     // Самые дальние видимые точки, если срез не медленнее срезаемого куска и приходит на тот же пол
