@@ -51,7 +51,30 @@ public sealed class SceneWater
 
     private readonly List<Area> _areas;
 
-    private SceneWater(List<Area> areas) => _areas = areas;
+    // Области по квадратам IndexCell м (номер квадрата от _indexX, _indexY): поверхность в точке спрашивает путь по земле на каждом
+    // шаге, а областей в городе — сотня
+    private const float IndexCell = 64f;
+    private readonly float _indexX, _indexY;
+    private readonly int _indexColumns, _indexRows;
+    private readonly List<Area>?[] _index = [];
+
+    private SceneWater(List<Area> areas)
+    {
+        _areas = areas;
+        if (areas.Count == 0)
+            return;
+        _indexX = areas.Min(a => a.MinX);
+        _indexY = areas.Min(a => a.MinY);
+        _indexColumns = IndexAt(areas.Max(a => a.MaxX), _indexX) + 1;
+        _indexRows = IndexAt(areas.Max(a => a.MaxY), _indexY) + 1;
+        _index = new List<Area>?[_indexColumns * _indexRows];
+        foreach (var area in areas)
+            for (var i = IndexAt(area.MinX, _indexX); i <= IndexAt(area.MaxX, _indexX); i++)
+                for (var j = IndexAt(area.MinY, _indexY); j <= IndexAt(area.MaxY, _indexY); j++)
+                    (_index[i * _indexRows + j] ??= []).Add(area);
+    }
+
+    private static int IndexAt(float v, float origin) => (int)Math.Floor((v - origin) / IndexCell);
 
     public IReadOnlyList<Area> Areas => _areas;
 
@@ -62,7 +85,10 @@ public sealed class SceneWater
     public float? SurfaceAt(float x, float y)
     {
         float? best = null;
-        foreach (var area in _areas)
+        int i = IndexAt(x, _indexX), j = IndexAt(y, _indexY);
+        if (i < 0 || j < 0 || i >= _indexColumns || j >= _indexRows || _index[i * _indexRows + j] is not { } areas)
+            return null;
+        foreach (var area in areas)
             if (x >= area.MinX && x < area.MaxX && y >= area.MinY && y < area.MaxY && area.Covers(x, y)
                 && (best is null || area.Surface > best))
                 best = area.Surface;
