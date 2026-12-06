@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Notes.Core.GameFiles;
 using Notes.Core.Navigation;
 using Notes.Core.World;
@@ -169,6 +170,19 @@ public class GroundFloorsTests
 
         Assert.Null(planner.StillGood(P(0, -15), [P(0, 0, 3.5f), P(5, 0, 3.5f)], PathMode.Ground));
         Assert.NotNull(planner.StillGood(P(-5, 0, 3.5f), [P(0, 0, 3.5f), P(5, 0, 3.5f)], PathMode.Ground));
+    }
+
+    [Fact]
+    public void SceneLineGoesOverPlateNotUnderIt()
+    {
+        // 3D-картинка: путь по пандусу на плиту рисуется по полу (над плитой), а не по рельефу под ней
+        var space = PlateWithRamp(20, 8);
+        var path = new PathPlanner((_, _, _, _) => space).Plan(P(-10, 10), P(15, 10, 1.4f), PathMode.Ground);
+        Assert.True(path.Found, path.Problem);
+
+        var line = AirScene.Line(path, space);
+        Assert.All(line.Where(p => p.X > 0.5f), p => Assert.Equal(1.4f + AirScene.LineLift, p.Height, 2));
+        Assert.Contains(line, p => p.X is > -4 and < 0 && p.Height > AirScene.LineLift + 0.2f && p.Height < 1.4f + AirScene.LineLift - 0.2f);
     }
 
     private static readonly GroundPathOptions WithJumps = new() { Jumps = true };

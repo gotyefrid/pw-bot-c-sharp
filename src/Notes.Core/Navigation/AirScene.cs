@@ -130,26 +130,50 @@ public static class AirScene
         return json.ToString();
     }
 
-    /// <summary>Линия пути для показа: по земле — через 2 м по рельефу (чтобы не шла сквозь холм), в воздухе — как есть.</summary>
+    /// <summary>
+    /// Линия пути для показа: по земле — по полу, как идёт перс (через 2 м и на каждом уступе: по пандусу на плиту, по мосту, под
+    /// ним — на своём этаже, чтобы не шла сквозь холм и под площадкой), на <see cref="LineLift"/> над ним; прыжок — прямой от места
+    /// прыжка до посадки; в воздухе — как есть.
+    /// </summary>
     public static List<Position> Line(PlannedPath path, IAirSpace space)
     {
         if (path.Mode == PathMode.Air || path.Points.Count == 0)
             return path.Points.ToList();
-        var line = new List<Position> { path.Points[0] };
+        var line = new List<Position> { Lift(path.Points[0]) };
         for (var i = 1; i < path.Points.Count; i++)
         {
             var a = path.Points[i - 1];
             var b = path.Points[i];
-            var steps = Math.Max(1, (int)(a.HorizontalDistanceTo(b) / 2));
-            for (var k = 1; k < steps; k++)
+            if (!path.Jumps.ContainsKey(i - 1))
             {
-                float x = a.X + (b.X - a.X) * k / steps, y = a.Y + (b.Y - a.Y) * k / steps;
-                line.Add(new Position(x, (space.Ground(x, y) ?? a.Height) + 0.3f, y));
+                // Пол — от ног в начале отрезка: шагом вверх не выше уступа, вниз — на любой (как ход по прямой у пути)
+                var steps = Math.Max(1, (int)Math.Ceiling(a.HorizontalDistanceTo(b) / LineStep));
+                var h = a.Height;
+                var shown = h;
+                for (var k = 1; k < steps; k++)
+                {
+                    float x = a.X + (b.X - a.X) * k / steps, y = a.Y + (b.Y - a.Y) * k / steps;
+                    h = space.SupportAt(x, y, h)?.Height ?? space.Ground(x, y) ?? h;
+                    if (k % LineEvery == 0 || Math.Abs(h - shown) > 0.2f)
+                    {
+                        line.Add(new Position(x, h + LineLift, y));
+                        shown = h;
+                    }
+                }
             }
-            line.Add(b);
+            line.Add(Lift(b));
         }
         return line;
     }
+
+    /// <summary>Линия пути по земле — на столько выше пола, м (чтобы не тонула в нём).</summary>
+    public const float LineLift = 0.3f;
+
+    // Пол под линией — через полметра (пандус 50° за шаг — не выше уступа), в линию — каждая четвёртая точка и уступы
+    private const float LineStep = 0.5f;
+    private const int LineEvery = 4;
+
+    private static Position Lift(Position p) => new(p.X, p.Height + LineLift, p.Y);
 
     /// <summary>Страница со вшитым снимком (неподвижное + подвижное) — файл для Probe.</summary>
     public static string SnapshotPage(string sceneJson, State state)
