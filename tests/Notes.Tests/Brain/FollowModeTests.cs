@@ -71,6 +71,34 @@ public class FollowModeTests
     private void Strike(uint mobWid, uint attacker = LeaderWid)
         => _leader.Attacks.Add(new AttackEvent(++_strikeNode, 0, attacker, 0, [new AttackHit(mobWid, 100, 0)]));
 
+    private const int Bolt = 101;
+
+    // Главный кастует скилл; null — каст кончился
+    private void LeaderCasts(int? skill)
+    {
+        _leader.Casting = skill is not null;
+        _leader.CastingSkillId = skill ?? 0;
+    }
+
+    // Помощник сам кастует атаку по мобу
+    private void HelperCastsAt(NpcInfo mob)
+    {
+        _me.TargetWid = mob.Wid;
+        _me.Casting = true;
+        _me.CastingSkillId = _settings.Combat.AttackSkillId;
+    }
+
+    // Моб в цели главного, главный начал каст атаки по нему; помощник видит моба
+    private NpcInfo LeaderCastsAtMob(uint helperMobTarget = 0)
+    {
+        var mob = _leader.AddMob(0x80200001, "Мотылёк", 6);
+        _me.AddMob(mob.Wid, "Мотылёк", 6, targetWid: helperMobTarget);
+        _leader.AddSkill(Bolt, kind: SkillKind.Attack);
+        _leader.TargetWid = mob.Wid;
+        LeaderCasts(Bolt);
+        return mob;
+    }
+
     private static QuestInfo Quest(int done = 0) => new(Task, "Мотыльки", 0, QuestGoals.Kill, Giver, [new QuestTarget(1000, 10, done)], []);
 
     [Fact]
@@ -533,10 +561,9 @@ public class FollowModeTests
     [Fact]
     public void MobInLeaderTarget_NoStrike_DoesNotAttack()
     {
-        // В цели, ранен, бьёт главного, главный кастует — а удара главного по нему нет: не трогаем
+        // В цели, ранен, бьёт главного — а ни удара, ни каста главного по нему нет: не трогаем
         var mob = _leader.AddMob(0x80200001, "Мотылёк", 6, targetWid: LeaderWid, hp: 50, maxHp: 100);
         _leader.TargetWid = mob.Wid;
-        _leader.Casting = true;
         _me.AddMob(mob.Wid, "Мотылёк", 6);
 
         Tick();
@@ -577,6 +604,135 @@ public class FollowModeTests
         Tick();
 
         Assert.Empty(_actions.Calls);
+    }
+
+    [Theory]
+    [InlineData(SkillKind.Attack)]
+    [InlineData(SkillKind.Curse)]
+    [InlineData(SkillKind.Unknown)] // тип скилла не узнали — любой каст по мобу в цели
+    public void LeaderCastsAtMobInTarget_SelectsSameMobAtOnce(SkillKind kind)
+    {
+        // Удара ещё нет — главный только начал каст: помощник начинает вместе с ним
+        var mob = _leader.AddMob(0x80200001, "Мотылёк", 6);
+        _me.AddMob(mob.Wid, "Мотылёк", 6);
+        _leader.AddSkill(Bolt, kind: kind);
+        _leader.TargetWid = mob.Wid;
+        LeaderCasts(Bolt);
+
+        Tick();
+        Tick();
+
+        Assert.Equal([$"select {mob.Wid:X}"], _actions.Calls);
+    }
+
+    [Fact]
+    public void LeaderCastsBuffWithMobInTarget_DoesNotAttack()
+    {
+        const int shield = 102;
+        var mob = _leader.AddMob(0x80200001, "Мотылёк", 6);
+        _me.AddMob(mob.Wid, "Мотылёк", 6);
+        _leader.AddSkill(shield, kind: SkillKind.Bless);
+        _leader.TargetWid = mob.Wid;
+        LeaderCasts(shield);
+
+        Tick();
+        Tick();
+        Tick();
+
+        Assert.Empty(_actions.Calls);
+    }
+
+    [Fact]
+    public void LeaderCancelledCast_HelperBreaksOwnCastAndForgetsMob()
+    {
+        var mob = LeaderCastsAtMob();
+        Tick();
+        Tick();
+        HelperCastsAt(mob);
+        Tick();
+
+        // Каст главного кончился, а удара так и нет: ждём StrikeWait, потом отменяем и мы
+        LeaderCasts(null);
+        _actions.Calls.Clear();
+        Tick();
+        Tick(0.5);
+        Assert.DoesNotContain("cancel", _actions.Calls);
+        Tick(0.5);
+        Assert.Equal(["cancel"], _actions.Calls);
+
+        // Моба больше не просим — бой бросает его и снимает цель
+        _me.Casting = false;
+        _me.CastingSkillId = 0;
+        Tick();
+        Assert.Equal(["cancel", "unselect"], _actions.Calls);
+    }
+
+    [Fact]
+    public void LeaderCastEnded_StrikeCameWithinWait_KeepsBeating()
+    {
+        var mob = LeaderCastsAtMob();
+        Tick();
+        Tick();
+        HelperCastsAt(mob);
+        Tick();
+
+        // Удар от законченного каста приходит в список не сразу (ответ сервера, снимки)
+        LeaderCasts(null);
+        _actions.Calls.Clear();
+        Tick();
+        Tick(0.5);
+        Strike(mob.Wid);
+        for (var i = 0; i < 8; i++)
+            Tick();
+
+        Assert.DoesNotContain("cancel", _actions.Calls);
+        Assert.DoesNotContain("unselect", _actions.Calls);
+        Assert.Contains("бой: Мотылёк", Brain.Status);
+    }
+
+    [Fact]
+    public void LeaderStruckBefore_CancelledNextCast_KeepsBeating()
+    {
+        // Главный уже ударил моба — бой идёт: отмена следующего каста ничего не отменяет
+        var mob = _leader.AddMob(0x80200001, "Мотылёк", 6);
+        _me.AddMob(mob.Wid, "Мотылёк", 6);
+        _leader.AddSkill(Bolt, kind: SkillKind.Attack);
+        _leader.TargetWid = mob.Wid;
+        Strike(mob.Wid);
+        Tick();
+        Tick();
+        _leader.Attacks.Clear();
+        HelperCastsAt(mob);
+        LeaderCasts(Bolt);
+        Tick();
+
+        LeaderCasts(null);
+        _actions.Calls.Clear();
+        for (var i = 0; i < 8; i++)
+            Tick();
+
+        Assert.DoesNotContain("cancel", _actions.Calls);
+        Assert.DoesNotContain("unselect", _actions.Calls);
+        Assert.Contains("бой: Мотылёк", Brain.Status);
+    }
+
+    [Fact]
+    public void LeaderCancelledCast_MobBeatsHelper_FightGoesOn()
+    {
+        // Моб уже бьёт самого помощника — от него отобьётся бой, ассист свой каст не прерывает
+        var mob = LeaderCastsAtMob(helperMobTarget: _me.Wid);
+        Tick();
+        HelperCastsAt(mob);
+        Tick();
+
+        LeaderCasts(null);
+        _actions.Calls.Clear();
+        for (var i = 0; i < 8; i++)
+            Tick();
+
+        Assert.DoesNotContain("cancel", _actions.Calls);
+        Assert.DoesNotContain("unselect", _actions.Calls);
+        Assert.Contains("бой: Мотылёк", Brain.Status);
     }
 
     [Fact]

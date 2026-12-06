@@ -1007,6 +1007,7 @@ public sealed class WorldReader
                 Range = _ranges.Read(skill, level),
                 ChiCost = cost.Chi,
                 ManaCost = cost.Mana,
+                Kind = _skillKind(id),
             });
         }
 

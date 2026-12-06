@@ -587,7 +587,7 @@ public sealed class FollowSettings : SettingsPart
     /// <summary>Отстал дальше этого, м, — догонять (дробное: 0,2 — держаться вплотную).</summary>
     public float Distance { get => _distance; set => Set(ref _distance, value); }
 
-    /// <summary>Бить того, кого бьёт главный (или его пет): по удару в списке ударов игры.</summary>
+    /// <summary>Бить того, кого бьёт главный (или его пет): по удару в списке ударов игры или с начала каста главного по мобу в цели.</summary>
     public bool Assist { get => _assist; set => Set(ref _assist, value); }
 
     /// <summary>Брать и сдавать те же задания, что главный.</summary>

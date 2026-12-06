@@ -152,9 +152,10 @@ internal sealed class FakeWorld
 
     /// <param name="chi">Сколько ярости тратит (null — не знаем).</param>
     /// <param name="mana">Сколько маны тратит (null — не знаем).</param>
-    public SkillInfo AddSkill(int id, int cooldownLeftMs = 0, int? chi = null, float? mana = null)
+    /// <param name="kind">Тип скилла (атака, бафф…); <see cref="SkillKind.Unknown"/> — не знаем.</param>
+    public SkillInfo AddSkill(int id, int cooldownLeftMs = 0, int? chi = null, float? mana = null, SkillKind kind = SkillKind.Unknown)
     {
-        var skill = new SkillInfo(id, 1, cooldownLeftMs, 3000, 0, $"скилл {id}") { ChiCost = chi, ManaCost = mana };
+        var skill = new SkillInfo(id, 1, cooldownLeftMs, 3000, 0, $"скилл {id}") { ChiCost = chi, ManaCost = mana, Kind = kind };
         Skills.Add(skill);
         return skill;
     }
