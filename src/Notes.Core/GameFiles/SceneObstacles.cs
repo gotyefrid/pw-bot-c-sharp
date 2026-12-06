@@ -73,14 +73,23 @@ public sealed class ConvexBrush
     /// Где тело на вертикали над точкой (x, y): нижняя и верхняя высота; null — вертикаль тело не задевает. Считается точно по
     /// плоскостям: каждая ограничивает высоту сверху или снизу.
     /// </summary>
-    public (float Low, float High)? VerticalSpan(float x, float y)
+    public (float Low, float High)? VerticalSpan(float x, float y) => VerticalSpan(x, y, out _);
+
+    /// <summary>
+    /// Как <see cref="VerticalSpan(float, float)"/>, и ещё крутизна верха в этой точке, градусы: у плоскости, которая дала верх
+    /// (у коробки тела — 0).
+    /// </summary>
+    public (float Low, float High)? VerticalSpan(float x, float y, out float topSlope)
     {
+        topSlope = 0;
         if (x < MinX || x > MaxX || y < MinY || y > MaxY)
             return null;
 
         float low = MinHeight, high = MaxHeight;
-        foreach (var p in _planes)
+        var top = -1;
+        for (var i = 0; i < _planes.Length; i++)
         {
+            var p = _planes[i];
             var rest = p.D - p.NX * x - p.NY * y;
             if (Math.Abs(p.NH) < 1e-6f)
             {
@@ -91,12 +100,27 @@ public sealed class ConvexBrush
 
             var bound = rest / p.NH;
             if (p.NH > 0)
-                high = Math.Min(high, bound);
+            {
+                if (bound < high)
+                {
+                    high = bound;
+                    top = i;
+                }
+            }
             else
+            {
                 low = Math.Max(low, bound);
+            }
         }
 
-        return low <= high ? (low, high) : null;
+        if (low > high)
+            return null;
+        if (top >= 0)
+        {
+            var p = _planes[top];
+            topSlope = (float)(Math.Atan2(Math.Sqrt(p.NX * p.NX + p.NY * p.NY), p.NH) * 180 / Math.PI);
+        }
+        return (low, high);
     }
 }
 
