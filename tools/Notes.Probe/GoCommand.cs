@@ -185,8 +185,13 @@ internal static class GoCommand
                 var bodyGround = g is { } gg && space0.Blocked(x, gg + 1.1f, y, 0.6f);
                 Console.WriteLine($"  t {t:0.0}: {run:0.0} м вперёд, дуга h {h:0.0}, земля {g:0.0}{(body ? "  ТЕЛО на дуге" : "")}{(bodyGround ? "  (у земли тело)" : "")}");
             }
+            // Точки пути и их пол (по земле): на чём стоит перс в точке — ведение сверяет с ним высоту ног
             for (var i = 0; i < plan.Points.Count; i++)
-                Console.WriteLine($"  {i}: {Fmt(plan.Points[i])}{(plan.Jumps.TryGetValue(i, out var t) ? $"  ⤴ {t} к следующей" : "")}");
+            {
+                var floor = plan.Mode == PathMode.Ground ? planner.FloorOf(here0, goal, plan.Points[i]) : null;
+                var on = floor is { } f ? $"  пол {f.Height:0.00} {(f.Kind == FloorKind.Model ? "модель" : f.Kind == FloorKind.Water ? "вода" : "рельеф")}" : "";
+                Console.WriteLine($"  {i}: {Fmt(plan.Points[i])}{on}{(plan.Jumps.TryGetValue(i, out var t) ? $"  ⤴ {t} к следующей" : "")}");
+            }
             return 0;
         }
         var clock = Stopwatch.StartNew();
