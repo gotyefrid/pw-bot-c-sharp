@@ -113,8 +113,19 @@ public sealed class TerrainHeights
     public float? GroundAt(float x, float y)
     {
         var (row, column) = BlockAt(x, y);
-        if (TileAt(x, y) is not { } tile || Tile(tile) is not { } blocks || !blocks.TryGetValue((row, column), out var h))
-            return null;
+        // Прошлый блок этого потока: путь спрашивает высоту миллионы раз подряд в одном месте, а словари квадратов и счётчик их
+        // свежести (общий для всех потоков) — заметная доля времени. Квадрат освежается, когда поток переходит в другой блок
+        float[] h;
+        if (_last is { } last && ReferenceEquals(last.Owner, this) && last.Row == row && last.Column == column)
+        {
+            h = last.Heights;
+        }
+        else
+        {
+            if (TileAt(x, y) is not { } tile || Tile(tile) is not { } blocks || !blocks.TryGetValue((row, column), out h))
+                return null;
+            _last = new LastBlock(this, row, column, h);
+        }
 
         var n = BlockGrid + 1;
         var fx = (x + Width / 2 - column * BlockSize) / Cell;
@@ -129,6 +140,16 @@ public sealed class TerrainHeights
         var h11 = h[(i + 1) * n + j + 1];
         // Двулинейно: разница с треугольниками клиента — сантиметры, путь в полёте строится с запасом в метры
         return h00 * (1 - u) * (1 - v) + h01 * u * (1 - v) + h10 * (1 - u) * v + h11 * u * v;
+    }
+
+    [ThreadStatic] private static LastBlock? _last;
+
+    private sealed class LastBlock(TerrainHeights owner, int row, int column, float[] heights)
+    {
+        public readonly TerrainHeights Owner = owner;
+        public readonly int Row = row;
+        public readonly int Column = column;
+        public readonly float[] Heights = heights;
     }
 
     /// <summary>Прочитан ли квадрат (или его нет — тогда тоже «готов»): чтение — пара десятков мс, лучше заранее.</summary>
