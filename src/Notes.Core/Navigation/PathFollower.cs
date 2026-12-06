@@ -94,7 +94,7 @@ public sealed class PathFollower
     /// <summary>Столько раз прыжок не вышел — путь дальше без прыжков.</summary>
     public const int MaxJumpFails = 2;
 
-    /// <summary>Сели ближе этого к точке прыжка (по горизонтали) — прыжок вышел, м.</summary>
+    /// <summary>Сели ближе этого к точке прыжка (по горизонтали) — прыжок вышел, м. И на её этаже (<see cref="FloorGap"/>).</summary>
     public const float JumpLanded = 3f;
 
     /// <summary>
@@ -300,7 +300,8 @@ public sealed class PathFollower
     /// <returns>Прыжок вышел.</returns>
     public bool JumpDone(DateTime now, Position here)
     {
-        var ok = _path is { Found: true } path && _next < path.Points.Count && here.HorizontalDistanceTo(path.Points[_next]) <= JumpLanded;
+        // Сели рядом и на этаж точки: на плиту прыгали, а сели у её края внизу — не вышло
+        var ok = _path is { Found: true } path && _next < path.Points.Count && At(here, path, _next, JumpLanded);
         if (ok && _next < _path!.Points.Count - 1)
             _next++;
         if (!ok)

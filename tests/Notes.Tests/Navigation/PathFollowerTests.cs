@@ -295,6 +295,41 @@ public class PathFollowerTests
         Assert.Equal(FollowState.Arrived, follower.Tick(T0.AddSeconds(0.1), new Position(5, 3.5f, 0.3f)).State);
     }
 
+    // Пандус в 50 м (плита 1,4 м x 0…20, y 0…60), цель — у края плиты: на плиту — прыжком
+    private static PathFollower JumpOntoPlate(out Position landing)
+    {
+        var space = Bricks.Space(0, Bricks.Box(0, 0, -1, 20, 60, 1.4f), Bricks.Ramp(-4, 52, -1, 0, 56, 0, 1.4f));
+        var planner = new PathPlanner((_, _, _, _) => space) { Ground = new GroundPathOptions { Jumps = true } };
+        var follower = new PathFollower(planner, new Position(1.5f, 1.4f, 5), PathMode.Ground);
+        var here = new Position(-10, 0, 5);
+        for (var i = 0; i < 20; i++)
+        {
+            var step = follower.Tick(T0.AddSeconds(i * 0.1), here);
+            if (step.State == FollowState.Jump)
+            {
+                landing = step.Point!.Value;
+                return follower;
+            }
+            Assert.Equal(FollowState.Go, step.State);
+            here = step.Point!.Value; // добежали до места прыжка
+        }
+        throw new InvalidOperationException("прыжка нет: " + follower.Path);
+    }
+
+    [Fact]
+    public void JumpOntoPlateCountsOnlyWhenLandedOnIt()
+    {
+        var follower = JumpOntoPlate(out var landing);
+        Assert.True(landing.Height > 1.3f, $"прыжок не на плиту: {landing}");
+        Assert.True(follower.JumpDone(T0.AddSeconds(5), new Position(landing.X + 0.3f, 1.4f, landing.Y)));
+
+        // Сел ниже точки на этаж (по горизонтали — в 2 м от неё, раньше это считалось «вышел»): прыжок не вышел, путь заново
+        var fell = JumpOntoPlate(out landing);
+        var below = new Position(landing.X - 2, 0, landing.Y);
+        Assert.True(below.HorizontalDistanceTo(landing) <= PathFollower.JumpLanded);
+        Assert.False(fell.JumpDone(T0.AddSeconds(5), below));
+    }
+
     [Fact]
     public void ClimbsStepsWithoutGettingStuck()
     {
