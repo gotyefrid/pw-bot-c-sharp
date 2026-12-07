@@ -641,9 +641,10 @@
   // клиенте — в comeback136.jsonc
   "packets": {
     "sellEntrySize": "0xC",
-    // Услуги NPC «выучить скилл» и «вывести питомца»: как найти, см. comeback146.jsonc. Не проверено
-    "learnSkillService": "",
-    "hatchPetService": "",
+    // Услуги NPC «выучить скилл» и «вывести питомца»: номера те же, что в Comeback (как найти — см. comeback146.jsonc): «выучить» —
+    // rva 0x375A88: mov [esi+2],9; mov [esi+6],4; «вывести» — rva 0x20E31C: mov [esi+2],0x1C; [esi+6],8. В игре не проверено
+    "learnSkillService": "0x9",
+    "hatchPetService": "0x1C",
     // «Ассист» члена пати: пакет [0x32:2][WID:4] через sendPacket — обработчик «Assist» тот же, что в 1.4.6 (rva 0x2AA182:
     // «mov eax, 0x32; mov word [esi], ax; mov [esi+2], edi»; как найти — см. comeback146.jsonc). Проверено 04.11: член пати взял
     // ту же цель, что у лидера
@@ -657,18 +658,34 @@
     // (обработчик горячих клавиш, файл +0x3BBE71). Как найти на другом клиенте: см. comeback146. Проверено (Probe act jump):
     // прыжок; второй в воздухе — двойной
     "jumpMessage": "0x121",
-    "transmitService": "",
-    "useItemWithArg": "",
-    "teleportRunes": []
+    // Телепорт у мастера — услуга 5, как в Comeback: метод окна выбора точки строит пакет 0x25 с «mov dword [eax+2], 5» и
+    // «[eax+6], 4» (rva 0x2E4D2B; как найти — см. comeback146.jsonc). Руна — команда 0x6D, как в Comeback: rva 0x141845,
+    // mov dword [esi],0x100006D; аргумент — номер точки
+    "transmitService": "0x5",
+    "useItemWithArg": "0x6D",
+    // Руна переноса: tid 14351 — «Руна переноса» в сумке (проверено чтением сумки 07.12); действие руной в игре не проверено
+    "teleportRunes": [ 14351 ]
   },
 
-  // Телепорт у NPC и справочник игры (см. comeback146) — не проверены на этом клиенте
+  // Телепорт у NPC и справочник игры (как устроено — см. comeback146). Метод выбора точки тот же: таблица точек — в коде
+  // «mov edx, [число]; test edx, edx; jle; mov ecx, [массив]; cmp esi, [ecx]» (rva 0x2E497A; в Comeback — cmp edi), записи по
+  // 0x58; номер услуги NPC — «mov eax, [eax+0x30C]», список мастера — «cmp edx, 0x33», «mov eax, [ecx+0x44]», «lea eax, [ecx+0x48]»,
+  // строки по 0xC
   "teleports": {
-    "waypointsFind": "", "waypointsAt": "", "waypointCountAt": "", "waypointSize": "", "waypointName": "", "waypointPosition": "",
-    "npcService": "", "serviceKind": "", "destinationCount": "", "destinations": "", "destinationSize": "", "destinationFee": ""
+    "waypointsFind": "8B 15 ?? ?? ?? ?? 85 D2 7E ?? 8B 0D ?? ?? ?? ?? 3B 31 0F 84",
+    "waypointsAt": "0xC",
+    "waypointCountAt": "0x2",
+    "waypointSize": "0x58",
+    "waypointName": "0x4",
+    "waypointPosition": "0x48",
+    "npcService": "0x30C",
+    "serviceKind": "0x33", "destinationCount": "0x44", "destinations": "0x48", "destinationSize": "0xC", "destinationFee": "0x4"
   },
+  // Справочник игры: в том же методе — «mov eax, [eax+0x224]; lea esi, [eax+0xD60]; call поиск», дальше «[eax+0xE60]» — размеры
+  // записей по видам, «[eax+0xE50]» — массивы записей. Поиск в хэше (rva 0x77BF0) — байт в байт как в Comeback
   "elementData": {
-    "manager": "", "table": "", "buckets": "", "bucketCount": "", "nodeKind": "", "nodeSlot": "", "nodeKey": "", "records": "", "recordSizes": ""
+    "manager": "0x224", "table": "0xD60", "buckets": "0xC", "bucketCount": "0x18", "nodeKind": "0x8", "nodeSlot": "0xC", "nodeKey": "0x10",
+    "records": "0xE50", "recordSizes": "0xE60"
   },
 
   // Окна игры: [game + 0x14] — менеджеры окон; [+0x8] — окна в мире (CECGameUIMan), если [+0xC] = 1; в них [+0x69C] — окно
