@@ -31,6 +31,22 @@ public static class NativeWindows
         return pids.OrderBy(pid => pid).ToList();
     }
 
+    /// <summary>Видимые окна игры (свёрнутые — тоже; скрытые в трей — нет): окно и PID, по возрастанию PID.</summary>
+    public static List<(IntPtr Window, int Pid)> FindClientWindows()
+    {
+        var windows = new List<(IntPtr Window, int Pid)>();
+        EnumWindows((window, _) =>
+        {
+            if (IsWindowVisible(window) && GetWindow(window, GwOwner) == IntPtr.Zero && IsClientWindowClass(ClassName(window)))
+            {
+                GetWindowThreadProcessId(window, out var pid);
+                windows.Add((window, pid));
+            }
+            return true;
+        }, IntPtr.Zero);
+        return windows.OrderBy(w => w.Pid).ToList();
+    }
+
     public static bool IsClientWindowClass(string className) => className.StartsWith(ClientClassPrefix, StringComparison.Ordinal);
 
     /// <summary>
