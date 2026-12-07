@@ -63,16 +63,23 @@ public static class ScreenWindows
         return SetForegroundWindow(window);
     }
 
-    /// <summary>Окно — поверх всех (панель превью), в <paramref name="to"/>, не делая активным.</summary>
-    public static bool PlaceTopmost(IntPtr window, PixelRect to)
-        => SetWindowPos(window, HwndTopmost, to.X, to.Y, to.Width, to.Height, SwpNoActivate);
+    /// <summary>
+    /// Окно — вперёд среди обычных (не «поверх всех»), в <paramref name="to"/>, не делая активным: панель превью, её закрывает
+    /// любое окно, которое потом выйдет вперёд.
+    /// </summary>
+    public static bool PlaceOnTop(IntPtr window, PixelRect to)
+        => SetWindowPos(window, HwndTop, to.X, to.Y, to.Width, to.Height, SwpNoActivate);
+
+    /// <summary>Окно — вперёд среди обычных, не трогая место и не делая активным.</summary>
+    public static bool BringToTop(IntPtr window)
+        => SetWindowPos(window, HwndTop, 0, 0, 0, 0, SwpNoActivate | SwpNoMove | SwpNoSize);
 
     /// <summary>Активное окно Windows.</summary>
     public static IntPtr Foreground() => GetForegroundWindow();
 
     private const int SwRestore = 9, SwShowNoActivate = 4;
-    private const uint SwpNoZOrder = 0x0004, SwpNoActivate = 0x0010;
-    private static readonly IntPtr HwndTopmost = new(-1);
+    private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpNoZOrder = 0x0004, SwpNoActivate = 0x0010;
+    private static readonly IntPtr HwndTop = IntPtr.Zero;
     private const int DwmwaExtendedFrameBounds = 9;
     private const uint MonitorInfoFPrimary = 1;
 

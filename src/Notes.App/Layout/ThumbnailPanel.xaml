@@ -1,10 +1,11 @@
 <Window x:Class="Notes.App.Layout.ThumbnailPanel"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Окна игр" WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True" ShowActivated="False"
+        Title="Окна игр" WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" ShowActivated="False"
         Background="#151A24" Width="400" Height="600">
   <!-- Панель «Окна игр»: живые превью клиентов (рисует Windows поверх серых прямоугольников), щелчок — клиент на место главного.
-       Без прозрачности окна (AllowsTransparency): в прозрачном окне Windows превью не рисует -->
+       Без прозрачности окна (AllowsTransparency): в прозрачном окне Windows превью не рисует. Не «поверх всех»: другое окно
+       (браузер) её закрывает, а вперёд она выходит вместе с окном игры (GameWindowsLayout) -->
   <Grid Margin="6">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />

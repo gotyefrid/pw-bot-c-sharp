@@ -12,7 +12,8 @@ namespace Notes.App.Layout;
 /// «Окна игр» — отдельный модуль окна бота: главный клиент большой, остальные — живые превью на панели сбоку
 /// (<see cref="ThumbnailPanel"/>). Щелчок по превью — этот клиент встаёт на место главного и становится активным, прежний
 /// уходит за него и появляется на панели. Кроме клиентов PW — окна, добавленные вручную (другая игра, браузер); клиенты из
-/// исключений модуль не трогает (<see cref="Exclusions"/>). Все окна
+/// исключений модуль не трогает (<see cref="Exclusions"/>). Панель — не «поверх всех»: другое окно (браузер) её закрывает, а
+/// стало активным окно с панели — она выходит вперёд вместе с ним. Все окна
 /// стоят в одном месте друг под другом и не сворачиваются: превью свёрнутого окна Windows не рисует. Персонажей, ботов и игру не трогает — только окна. Настройки — layout.json.
 /// </summary>
 public sealed class GameWindowsLayout : IDisposable
@@ -27,6 +28,8 @@ public sealed class GameWindowsLayout : IDisposable
     private readonly HashSet<IntPtr> _placed = new();
     private ThumbnailPanel? _panel;
     private IntPtr _main;
+    // Активное окно в прошлый раз: панель выходит вперёд, только когда активным стало окно с панели, — один раз, не споря с другими
+    private IntPtr _foreground;
     private List<Entry> _entries = new();
 
     /// <param name="folder">Папка бота: layout.json.</param>
@@ -116,6 +119,7 @@ public sealed class GameWindowsLayout : IDisposable
         _timer.Stop();
         _placed.Clear();
         _main = IntPtr.Zero;
+        _foreground = IntPtr.Zero;
         if (_panel is { } panel)
         {
             _panel = null;
@@ -191,8 +195,14 @@ public sealed class GameWindowsLayout : IDisposable
         _entries = entries;
         _placed.IntersectWith(entries.Select(w => w.Window));
         var foreground = ScreenWindows.Foreground();
+        var switched = foreground != _foreground;
+        _foreground = foreground;
         if (entries.Any(w => w.Window == foreground))
+        {
             _main = foreground;
+            if (switched)
+                _panel.BringToFront();
+        }
         else if (entries.All(w => w.Window != _main))
             _main = entries.Count > 0 ? entries[0].Window : IntPtr.Zero;
 

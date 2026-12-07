@@ -50,7 +50,7 @@ public partial class ThumbnailPanel : Window
         {
             _handle = new WindowInteropHelper(this).Handle;
             if (_at is { } at)
-                ScreenWindows.PlaceTopmost(_handle, at);
+                ScreenWindows.PlaceOnTop(_handle, at);
         };
         SizeChanged += (_, _) => Arrange();
         Closed += (_, _) =>
@@ -68,8 +68,15 @@ public partial class ThumbnailPanel : Window
         _columns = Math.Max(1, columns);
         Slots.Columns = _columns;
         if (_handle != IntPtr.Zero)
-            ScreenWindows.PlaceTopmost(_handle, at);
+            ScreenWindows.PlaceOnTop(_handle, at);
         Arrange();
+    }
+
+    /// <summary>Выйти вперёд (не делая активной): активным стало окно с панели.</summary>
+    public void BringToFront()
+    {
+        if (_handle != IntPtr.Zero)
+            ScreenWindows.BringToTop(_handle);
     }
 
     /// <summary>Какие окна показать, по порядку. Те же окна — превью остаются, меняются только подписи.</summary>
