@@ -2689,6 +2689,69 @@ public class BrainScenarioTests
         Assert.Contains(_log, e => e.Message.Contains("путь не считается"));
     }
 
+    // Ровно; после Slow() один расчёт не в потоке проверки идёт 150 мс — дольше 50 мс, которые ход мозга ждёт ход ведения
+    private sealed class GatedSpace(int main) : IAirSpace
+    {
+        private int _slow;
+
+        public void Slow() => System.Threading.Interlocked.Exchange(ref _slow, 1);
+
+        public float? Ground(float x, float y)
+        {
+            Pause();
+            return 0;
+        }
+
+        public bool Blocked(float x, float h, float y, float radius)
+        {
+            Pause();
+            return false;
+        }
+
+        private void Pause()
+        {
+            if (System.Environment.CurrentManagedThreadId != main && System.Threading.Interlocked.Exchange(ref _slow, 0) == 1)
+                System.Threading.Thread.Sleep(150);
+        }
+    }
+
+    [Fact]
+    public void ApproachKeepsOurPathWhenTargetMovesAway()
+    {
+        // 08.12: заяц бегал — через 2 с от начала подхода он отошёл, путь стал считаться заново, и подход принял это за «путь не
+        // считается»: перс бежал к нему напрямик, за камень. Ждать первого шага — от последнего шага пути, а не от начала подхода
+        var main = System.Environment.CurrentManagedThreadId;
+        var space = new GatedSpace(main);
+        _planner = new PathPlanner((_, _, _, _) => space) { Background = true };
+        _planner.SpaceAround(new Position(0, 0, 0), new Position(80, 0, 0));
+        _settings.Target.KillMobs = true;
+        _settings.Combat.UseSword = true;
+        var mob = _world.AddMob(0x80000001, "Заяц", 40, hp: 500);
+        _world.TargetWid = mob.Wid;
+
+        for (var i = 0; i < 20 && !_actions.Calls.Any(c => c.StartsWith("move")); i++)
+            Tick();
+        Assert.Contains(_actions.Calls, c => c.StartsWith("move"));
+        Tick(1);
+        Tick(1);
+        Tick(1); // идём уже 3 с
+
+        space.Slow();
+        _world.Replace(mob, n => n with { Position = new Position(55, 0, 0) }); // отбежал
+        var moves = _actions.Calls.Count(c => c.StartsWith("move"));
+        // Ходы по 0,1 с игры: 15 ходов — 1,5 с (меньше 2 с ожидания первого шага). Расчёт пути в фоне ходы не ждут — между ними
+        // реальная пауза, как у бота: иначе все ходы проходят за миллисекунду, и путь не успевает
+        for (var i = 0; i < 15 && _actions.Calls.Count(c => c.StartsWith("move")) == moves; i++)
+        {
+            System.Threading.Thread.Sleep(50);
+            Tick(0.1);
+        }
+
+        Assert.DoesNotContain(_log, e => e.Message.Contains("путь не считается"));
+        Assert.Contains(_log, e => e.Message.Contains("иду нашим путём"));
+        Assert.Equal("move (52,5; 0,0; h 0,0)", _actions.Calls.Last(c => c.StartsWith("move")));
+    }
+
     [Fact]
     public void SwordRunsTo3mThenAttacks()
     {
