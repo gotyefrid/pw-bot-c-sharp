@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Newtonsoft.Json;
 using Notes.Core.Settings;
 
@@ -31,7 +33,33 @@ public sealed class LayoutSettings
     /// <summary>Подгонять размер главного клиента под всё место рядом с панелью (игра при этом меняет разрешение).</summary>
     public bool Stretch { get; set; }
 
-    public LayoutSettings Clone() => (LayoutSettings)MemberwiseClone();
+    /// <summary>Другие окна на панели — не клиенты PW (другая игра, браузер): добавлены вручную в настройках.</summary>
+    public List<ExtraWindow> Extra { get; set; } = new();
+
+    public LayoutSettings Clone()
+    {
+        var copy = (LayoutSettings)MemberwiseClone();
+        copy.Extra = Extra.Where(e => e is not null).Select(e => e.Clone()).ToList();
+        return copy;
+    }
+}
+
+/// <summary>
+/// Окно, добавленное на панель вручную. Ищется по программе и названию: название сменилось (вкладка браузера) — любое окно
+/// этой программы.
+/// </summary>
+public sealed class ExtraWindow
+{
+    /// <summary>Программа — имя exe без пути, например chrome.exe.</summary>
+    public string Process { get; set; } = "";
+
+    /// <summary>Название окна, когда его добавили.</summary>
+    public string Title { get; set; } = "";
+
+    /// <summary>Растягивать на всё место главного (другая игра может от этого сменить разрешение — тогда снять).</summary>
+    public bool Stretch { get; set; } = true;
+
+    public ExtraWindow Clone() => (ExtraWindow)MemberwiseClone();
 }
 
 /// <summary>layout.json в папке бота. Пишет только окно бота (одно на процесс). Нет файла или испорчен — по умолчанию.</summary>

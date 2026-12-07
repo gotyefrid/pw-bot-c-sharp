@@ -11,8 +11,8 @@ namespace Notes.App.Layout;
 /// <summary>
 /// «Окна игр» — отдельный модуль окна бота: главный клиент большой, остальные — живые превью на панели сбоку
 /// (<see cref="ThumbnailPanel"/>). Щелчок по превью — этот клиент встаёт на место главного и становится активным, прежний
-/// уходит за него и появляется на панели. Все клиенты стоят в одном месте друг под другом и не сворачиваются: превью
-/// свёрнутого окна Windows не рисует. Персонажей, ботов и игру не трогает — только окна. Настройки — layout.json.
+/// уходит за него и появляется на панели. Кроме клиентов PW — окна, добавленные вручную (другая игра, браузер). Все окна
+/// стоят в одном месте друг под другом и не сворачиваются: превью свёрнутого окна Windows не рисует. Персонажей, ботов и игру не трогает — только окна. Настройки — layout.json.
 /// </summary>
 public sealed class GameWindowsLayout : IDisposable
 {
@@ -26,6 +26,7 @@ public sealed class GameWindowsLayout : IDisposable
     private readonly HashSet<IntPtr> _placed = new();
     private ThumbnailPanel? _panel;
     private IntPtr _main;
+    private List<Entry> _entries = new();
 
     /// <param name="folder">Папка бота: layout.json.</param>
     /// <param name="log">Куда писать (лог окна выбранной вкладки).</param>
@@ -127,46 +128,67 @@ public sealed class GameWindowsLayout : IDisposable
         Refresh();
     }
 
+    // Окно на панели: клиент PW или добавленное вручную; растягивать ли на место главного
+    private sealed record Entry(IntPtr Window, string Caption, bool Stretch);
+
+    /// <summary>Добавленные вручную окна и какие из них сейчас открыты — для окна настроек.</summary>
+    public List<ExtraMatch> ExtraStatus() => OpenWindows.Match(Settings.Extra, Settings.Extra.Count > 0 ? OpenWindows.List() : []);
+
+    // Клиенты PW по возрастанию PID, за ними — добавленные вручную, как в списке настроек
+    private List<Entry> Entries()
+    {
+        var entries = NativeWindows.FindClientWindows()
+            .Select(w => new Entry(w.Window, LayoutGeometry.Caption(NativeWindows.GetTitle(w.Window), w.Pid), Settings.Stretch))
+            .ToList();
+        foreach (var match in ExtraStatus())
+        {
+            if (match.Found is { } found && entries.All(e => e.Window != found.Window))
+                entries.Add(new Entry(found.Window, found.Title, match.Wanted.Stretch));
+        }
+        return entries;
+    }
+
     private void Refresh()
     {
         if (_panel is null)
             return;
 
-        var windows = NativeWindows.FindClientWindows();
-        _placed.IntersectWith(windows.Select(w => w.Window));
+        var entries = Entries();
+        _entries = entries;
+        _placed.IntersectWith(entries.Select(w => w.Window));
         var foreground = ScreenWindows.Foreground();
-        if (windows.Any(w => w.Window == foreground))
+        if (entries.Any(w => w.Window == foreground))
             _main = foreground;
-        else if (windows.All(w => w.Window != _main))
-            _main = windows.Count > 0 ? windows[0].Window : IntPtr.Zero;
+        else if (entries.All(w => w.Window != _main))
+            _main = entries.Count > 0 ? entries[0].Window : IntPtr.Zero;
 
-        foreach (var (window, _) in windows)
+        foreach (var entry in entries)
         {
-            if (_placed.Add(window))
-                Place(window);
+            if (_placed.Add(entry.Window))
+                Place(entry);
         }
 
-        _panel.Display(windows.Where(w => w.Window != _main)
-            .Select(w => new ThumbnailItem(w.Window, LayoutGeometry.Caption(NativeWindows.GetTitle(w.Window), w.Pid),
-                ScreenWindows.IsMinimized(w.Window)))
+        _panel.Display(entries.Where(w => w.Window != _main)
+            .Select(w => new ThumbnailItem(w.Window, w.Caption, ScreenWindows.IsMinimized(w.Window)))
             .ToList());
     }
 
-    // Окно клиента — на место главного (размер — по настройке «Растягивать»)
-    private void Place(IntPtr window)
+    // Окно — на место главного; растянуть под всё место — по его настройке
+    private void Place(Entry entry)
     {
         if (ScreenWindows.Screen(Settings.Monitor) is not { } screen)
             return;
         var (main, _) = LayoutGeometry.Split(screen.Work, Settings.Side, Settings.PanelPercent);
-        var to = LayoutGeometry.Place(ScreenWindows.WindowRect(window), ScreenWindows.VisibleRect(window), main, Settings.Stretch);
-        if (!ScreenWindows.Move(window, to))
-            _log().Warning($"Окна игр: Windows не дала передвинуть окно «{NativeWindows.GetTitle(window)}»");
+        var to = LayoutGeometry.Place(ScreenWindows.WindowRect(entry.Window), ScreenWindows.VisibleRect(entry.Window), main, entry.Stretch);
+        if (!ScreenWindows.Move(entry.Window, to))
+            _log().Warning($"Окна игр: Windows не дала передвинуть окно «{entry.Caption}»");
     }
 
-    // Щёлкнули по превью: этот клиент — главный
+    // Щёлкнули по превью: это окно — главное
     private void Choose(IntPtr window)
     {
-        Place(window);
+        if (_entries.FirstOrDefault(e => e.Window == window) is { } entry)
+            Place(entry);
         _placed.Add(window);
         if (!ScreenWindows.Activate(window))
             _log().Info($"Окна игр: Windows не дала сделать окно «{NativeWindows.GetTitle(window)}» активным");

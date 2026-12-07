@@ -87,4 +87,40 @@ public class LayoutGeometryTests
             Directory.Delete(folder, recursive: true);
         }
     }
+
+    private static OpenWindow Open(int window, string process, string title) => new(new IntPtr(window), 100 + window, process, title);
+
+    [Fact]
+    public void ExtraFoundByTitleThenAnyWindowOfProgram()
+    {
+        var open = new[] { Open(1, "chrome.exe", "Почта"), Open(2, "chrome.exe", "Видео"), Open(3, "game.exe", "Другая игра") };
+        var wanted = new[]
+        {
+            new ExtraWindow { Process = "chrome.exe", Title = "Старая вкладка" },
+            new ExtraWindow { Process = "Chrome.exe", Title = "Видео" },
+            new ExtraWindow { Process = "game.exe", Title = "Другая игра" },
+            new ExtraWindow { Process = "discord.exe", Title = "Discord" },
+        };
+
+        var found = OpenWindows.Match(wanted, open);
+
+        // «Видео» — по названию; вкладка сменилась — оставшееся окно той же программы; программы нет — не открыто
+        Assert.Equal(new IntPtr(1), found[0].Found?.Window);
+        Assert.Equal(new IntPtr(2), found[1].Found?.Window);
+        Assert.Equal(new IntPtr(3), found[2].Found?.Window);
+        Assert.Null(found[3].Found);
+    }
+
+    [Fact]
+    public void CloneCopiesExtraList()
+    {
+        var settings = new LayoutSettings { Extra = { new ExtraWindow { Process = "a.exe", Title = "A" } } };
+
+        var copy = settings.Clone();
+        copy.Extra[0].Stretch = false;
+        copy.Extra.Add(new ExtraWindow());
+
+        Assert.Single(settings.Extra);
+        Assert.True(settings.Extra[0].Stretch);
+    }
 }
