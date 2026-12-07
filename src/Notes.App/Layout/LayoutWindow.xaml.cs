@@ -38,7 +38,7 @@ public partial class LayoutWindow : Window
         Closed += (_, _) => _layout.Changed -= Fill;
     }
 
-    // Показать настройки модуля (и после выключения панели не отсюда — Alt+F4 по ней)
+    // Показать настройки модуля (и после выключения не отсюда — крестиком на панели)
     private void Fill()
     {
         _filling = true;

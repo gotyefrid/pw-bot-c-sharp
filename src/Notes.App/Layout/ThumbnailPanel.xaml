@@ -6,8 +6,29 @@
   <!-- Панель «Окна игр»: живые превью клиентов (рисует Windows поверх серых прямоугольников), щелчок — клиент на место главного.
        Без прозрачности окна (AllowsTransparency): в прозрачном окне Windows превью не рисует -->
   <Grid Margin="6">
-    <UniformGrid x:Name="Slots" VerticalAlignment="Top" />
-    <TextBlock x:Name="Empty" Text="Других окон игры нет" Foreground="#8A93A6" HorizontalAlignment="Center" VerticalAlignment="Top"
-               Margin="0,20,0,0" />
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+    <!-- Крестик в углу — выключить раскладку (как переключателем в настройках); окна игры остаются, где стоят -->
+    <Button x:Name="CloseButton" HorizontalAlignment="Right" Content="✕" Cursor="Hand" Click="CloseClick"
+            ToolTip="Выключить раскладку окон — окна игры останутся, где стоят">
+      <Button.Template>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Body" Width="26" Height="22" CornerRadius="4" Background="Transparent">
+            <ContentPresenter TextElement.Foreground="#C9D0DD" TextElement.FontSize="12" HorizontalAlignment="Center"
+                              VerticalAlignment="Center" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Body" Property="Background" Value="#E5484D" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Button.Template>
+    </Button>
+    <UniformGrid x:Name="Slots" Grid.Row="1" VerticalAlignment="Top" />
+    <TextBlock x:Name="Empty" Grid.Row="1" Text="Других окон игры нет" Foreground="#8A93A6" HorizontalAlignment="Center"
+               VerticalAlignment="Top" Margin="0,20,0,0" />
   </Grid>
 </Window>

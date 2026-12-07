@@ -103,7 +103,7 @@ public sealed class GameWindowsLayout : IDisposable
         _log().Info("Окна игр: выключено — окна игры остались, где стоят");
     }
 
-    // Панель закрыли сами (Alt+F4) — выключаем, как переключателем
+    // Панель закрыли (крестик в её углу, Alt+F4) — выключаем, как переключателем
     private void PanelClosed(object? sender, EventArgs e)
     {
         _panel = null;

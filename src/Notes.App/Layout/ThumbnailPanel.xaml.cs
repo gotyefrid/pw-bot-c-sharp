@@ -133,6 +133,9 @@ public partial class ThumbnailPanel : Window
         return new Slot(frame, screen, caption, new WindowThumbnail(_handle, window));
     }
 
+    // Крестик: закрыть панель — модуль выключит раскладку (как переключателем в настройках)
+    private void CloseClick(object sender, RoutedEventArgs e) => Close();
+
     // Высота картинок: все ряды помещаются по высоте панели, форма — как у окна игры
     private void Arrange()
     {
@@ -141,7 +144,7 @@ public partial class ThumbnailPanel : Window
 
         var width = (ActualWidth - 12) / _columns - Gap - 4;
         var rows = (int)Math.Ceiling((double)_items.Count / _columns);
-        var fit = (ActualHeight - 12) / Math.Max(1, rows) - Gap - 4 - CaptionHeight;
+        var fit = (ActualHeight - 12 - CloseButton.ActualHeight) / Math.Max(1, rows) - Gap - 4 - CaptionHeight;
         var first = _slots.Values.First().Thumbnail.SourceSize();
         var aspect = first.Width > 0 && first.Height > 0 ? (double)first.Width / first.Height : Aspect;
         var height = Math.Max(20, Math.Min(width / aspect, fit));
