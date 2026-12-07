@@ -70,16 +70,23 @@ public static class ScreenWindows
     public static bool PlaceOnTop(IntPtr window, PixelRect to)
         => SetWindowPos(window, HwndTop, to.X, to.Y, to.Width, to.Height, SwpNoActivate);
 
-    /// <summary>Окно — вперёд среди обычных, не трогая место и не делая активным.</summary>
+    /// <summary>
+    /// Окно — вперёд среди обычных, не трогая место и не делая активным. Просто «вперёд» (HWND_TOP) Windows программе не в фокусе
+    /// молча не даёт (проверено: панель осталась под браузером), поэтому на миг «поверх всех» и сразу обратно: окно остаётся первым
+    /// среди обычных, а развёрнутое потом окно снова его закроет.
+    /// </summary>
     public static bool BringToTop(IntPtr window)
-        => SetWindowPos(window, HwndTop, 0, 0, 0, 0, SwpNoActivate | SwpNoMove | SwpNoSize);
+    {
+        const uint keep = SwpNoActivate | SwpNoMove | SwpNoSize;
+        return SetWindowPos(window, HwndTopmost, 0, 0, 0, 0, keep) & SetWindowPos(window, HwndNoTopmost, 0, 0, 0, 0, keep);
+    }
 
     /// <summary>Активное окно Windows.</summary>
     public static IntPtr Foreground() => GetForegroundWindow();
 
     private const int SwRestore = 9, SwShowNoActivate = 4;
     private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpNoZOrder = 0x0004, SwpNoActivate = 0x0010;
-    private static readonly IntPtr HwndTop = IntPtr.Zero;
+    private static readonly IntPtr HwndTop = IntPtr.Zero, HwndTopmost = new(-1), HwndNoTopmost = new(-2);
     private const int DwmwaExtendedFrameBounds = 9;
     private const uint MonitorInfoFPrimary = 1;
 
