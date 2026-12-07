@@ -577,6 +577,7 @@ public sealed class FollowSettings : SettingsPart
     private float _distance = 5;
     private bool _assist = true;
     private bool _quests = true;
+    private bool _sameReward = true;
     private bool _fly = true;
     private bool _skills = true;
     private bool _jump = true;
@@ -595,6 +596,10 @@ public sealed class FollowSettings : SettingsPart
 
     /// <summary>Брать и сдавать те же задания, что главный.</summary>
     public bool Quests { get => _quests; set => Set(ref _quests, value); }
+
+    /// <summary>Награду на выбор брать ту же, что главный; выключено — такие задания не сдавать, а просить главного выбрать награду
+    /// (магу одна, танку другая — сдаёт игрок руками).</summary>
+    public bool SameReward { get => _sameReward; set => Set(ref _sameReward, value); }
 
     /// <summary>Главный взлетел — взлетать и лететь за ним; выключено — идти под ним по земле.</summary>
     public bool Fly { get => _fly; set => Set(ref _fly, value); }

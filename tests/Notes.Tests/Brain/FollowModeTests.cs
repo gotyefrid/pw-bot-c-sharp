@@ -1122,6 +1122,42 @@ public class FollowModeTests
         Assert.Null(_stopped);
     }
 
+    [Fact]
+    public void LeaderHandedInWithChoice_SameRewardOff_AsksLeaderOnce()
+    {
+        _settings.Follow.SameReward = false;
+        AddNpc(_me, Giver, 3);
+        _me.Quests = [Triumph()];
+        _leader.Quests = [Triumph()];
+        Tick();
+
+        _leader.Quests = [];
+        _leader.Bag.Add(new InventoryItem(1, 12501, 0, 1, null, null));
+        _leader.Bag.Add(new InventoryItem(2, 8647, 9, 5, null, null));
+        for (var i = 0; i < 10; i++)
+            Tick(1);
+
+        Assert.Equal(["whisper Главный: Выберите мне награду за «Триумф»"], _actions.Calls);
+        Assert.Null(_stopped);
+    }
+
+    [Fact]
+    public void LeaderHandedInWithoutChoice_SameRewardOff_HandsInItself()
+    {
+        _settings.Follow.SameReward = false;
+        AddNpc(_me, Giver, 3);
+        var quest = new QuestInfo(1180, "Без выбора", 0, QuestGoals.Talk, Giver, [], []);
+        _me.Quests = [quest];
+        _leader.Quests = [quest];
+        Tick();
+
+        _leader.Quests = [];
+        Tick();
+        Tick(1.1);
+
+        Assert.Equal(["npc-hello", "return-task 1180"], _actions.Calls);
+    }
+
     private const uint Teacher = 4000;
     // Не атакующий скилл по умолчанию (тот у ведомого уже есть)
     private const int Swarm = 330;
