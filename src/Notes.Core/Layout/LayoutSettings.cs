@@ -36,10 +36,14 @@ public sealed class LayoutSettings
     /// <summary>Другие окна на панели — не клиенты PW (другая игра, браузер): добавлены вручную в настройках.</summary>
     public List<ExtraWindow> Extra { get; set; } = new();
 
+    /// <summary>Клиенты PW, которые модуль не трогает и не показывает на панели (<see cref="Exclusions"/>).</summary>
+    public List<ExcludedWindow> Excluded { get; set; } = new();
+
     public LayoutSettings Clone()
     {
         var copy = (LayoutSettings)MemberwiseClone();
         copy.Extra = Extra.Where(e => e is not null).Select(e => e.Clone()).ToList();
+        copy.Excluded = Excluded.Where(e => e is not null).Select(e => e.Clone()).ToList();
         return copy;
     }
 }
@@ -60,6 +64,21 @@ public sealed class ExtraWindow
     public bool Stretch { get; set; } = true;
 
     public ExtraWindow Clone() => (ExtraWindow)MemberwiseClone();
+}
+
+/// <summary>Клиент PW, исключённый из «Окна игр»: по нику (<see cref="Pid"/> = 0) или по PID, пока этот клиент открыт.</summary>
+public sealed class ExcludedWindow
+{
+    /// <summary>Программа — имя exe без пути, например client.exe.</summary>
+    public string Process { get; set; } = "";
+
+    /// <summary>Ник (заголовок без PID); у исключения по PID — заголовок, когда исключили (только показать).</summary>
+    public string Title { get; set; } = "";
+
+    /// <summary>0 — исключение по нику; иначе — этот процесс клиента.</summary>
+    public int Pid { get; set; }
+
+    public ExcludedWindow Clone() => (ExcludedWindow)MemberwiseClone();
 }
 
 /// <summary>layout.json в папке бота. Пишет только окно бота (одно на процесс). Нет файла или испорчен — по умолчанию.</summary>

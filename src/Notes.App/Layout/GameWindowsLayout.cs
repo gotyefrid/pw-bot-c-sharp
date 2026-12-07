@@ -11,7 +11,8 @@ namespace Notes.App.Layout;
 /// <summary>
 /// «Окна игр» — отдельный модуль окна бота: главный клиент большой, остальные — живые превью на панели сбоку
 /// (<see cref="ThumbnailPanel"/>). Щелчок по превью — этот клиент встаёт на место главного и становится активным, прежний
-/// уходит за него и появляется на панели. Кроме клиентов PW — окна, добавленные вручную (другая игра, браузер). Все окна
+/// уходит за него и появляется на панели. Кроме клиентов PW — окна, добавленные вручную (другая игра, браузер); клиенты из
+/// исключений модуль не трогает (<see cref="Exclusions"/>). Все окна
 /// стоят в одном месте друг под другом и не сворачиваются: превью свёрнутого окна Windows не рисует. Персонажей, ботов и игру не трогает — только окна. Настройки — layout.json.
 /// </summary>
 public sealed class GameWindowsLayout : IDisposable
@@ -37,6 +38,7 @@ public sealed class GameWindowsLayout : IDisposable
         Settings = _file.Load(out var problem);
         if (problem is not null)
             _log().Warning("Окна игр: " + problem);
+        DropClosedExclusions();
         _timer = new DispatcherTimer { Interval = Every };
         _timer.Tick += (_, _) => Refresh();
     }
@@ -59,8 +61,7 @@ public sealed class GameWindowsLayout : IDisposable
     {
         var wasOn = Settings.Enabled;
         Settings = settings.Clone();
-        if (_file.TrySave(Settings) is { } problem)
-            _log().Warning("Окна игр: настройки не сохранены — " + problem);
+        Save();
 
         if (Settings.Enabled && !wasOn)
             TurnOn();
@@ -69,6 +70,27 @@ public sealed class GameWindowsLayout : IDisposable
         else if (Settings.Enabled)
             Relayout();
         Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Убрать исключения по PID, чьи клиенты закрыты. Окна не раскладывает заново: остальные клиенты остаются, где стоят.
+    /// </summary>
+    public void DropClosedExclusions()
+    {
+        var left = Exclusions.WithoutClosed(Settings.Excluded, e => OpenWindows.IsRunning(e.Pid, e.Process));
+        if (left.Count == Settings.Excluded.Count)
+            return;
+        var settings = Settings.Clone();
+        settings.Excluded = left;
+        Settings = settings;
+        Save();
+        Changed?.Invoke();
+    }
+
+    private void Save()
+    {
+        if (_file.TrySave(Settings) is { } problem)
+            _log().Warning("Окна игр: настройки не сохранены — " + problem);
     }
 
     private void TurnOn()
@@ -134,11 +156,22 @@ public sealed class GameWindowsLayout : IDisposable
     /// <summary>Добавленные вручную окна и какие из них сейчас открыты — для окна настроек.</summary>
     public List<ExtraMatch> ExtraStatus() => OpenWindows.Match(Settings.Extra, Settings.Extra.Count > 0 ? OpenWindows.List() : []);
 
-    // Клиенты PW по возрастанию PID, за ними — добавленные вручную, как в списке настроек
+    /// <summary>Исключения и открыты ли сейчас их клиенты — для окна настроек.</summary>
+    public List<ExcludedMatch> ExcludedStatus()
+    {
+        var clients = Settings.Excluded.Count > 0 ? OpenWindows.Clients() : [];
+        return Settings.Excluded
+            .Select(e => new ExcludedMatch(e, clients.Any(c => Exclusions.Contains([e], c.Title, c.Pid))))
+            .ToList();
+    }
+
+    // Клиенты PW по возрастанию PID без исключённых, за ними — добавленные вручную, как в списке настроек
     private List<Entry> Entries()
     {
         var entries = NativeWindows.FindClientWindows()
-            .Select(w => new Entry(w.Window, LayoutGeometry.Caption(NativeWindows.GetTitle(w.Window), w.Pid), Settings.Stretch))
+            .Select(w => (w.Window, w.Pid, Title: NativeWindows.GetTitle(w.Window)))
+            .Where(w => !Exclusions.Contains(Settings.Excluded, w.Title, w.Pid))
+            .Select(w => new Entry(w.Window, LayoutGeometry.Caption(w.Title, w.Pid), Settings.Stretch))
             .ToList();
         foreach (var match in ExtraStatus())
         {
@@ -153,6 +186,7 @@ public sealed class GameWindowsLayout : IDisposable
         if (_panel is null)
             return;
 
+        DropClosedExclusions();
         var entries = Entries();
         _entries = entries;
         _placed.IntersectWith(entries.Select(w => w.Window));

@@ -51,6 +51,26 @@ public static class OpenWindows
         return windows;
     }
 
+    /// <summary>Окна клиентов PW (их в <see cref="List"/> нет): выбрать исключение.</summary>
+    public static List<OpenWindow> Clients()
+        => NativeWindows.FindClientWindows()
+            .Select(w => new OpenWindow(w.Window, w.Pid, ProcessName(w.Pid), NativeWindows.GetTitle(w.Window)))
+            .ToList();
+
+    /// <summary>Процесс с этим PID жив и это та же программа (PID закрытого процесса Windows отдаёт новым).</summary>
+    public static bool IsRunning(int pid, string process)
+    {
+        try
+        {
+            using var running = System.Diagnostics.Process.GetProcessById(pid);
+            return !running.HasExited && string.Equals(running.ProcessName + ".exe", process, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// Найти добавленные окна среди открытых: сначала та же программа и то же название, потом — любое ещё не взятое окно этой
     /// программы. Одно окно — одному добавленному.

@@ -52,6 +52,22 @@
         </ComboBox>
         <TextBlock Text="Добавить окно…" Style="{StaticResource Muted}" IsHitTestVisible="False" Margin="8,0,0,0" VerticalAlignment="Center" />
       </Grid>
+
+      <TextBlock Text="Окна-исключения" Style="{StaticResource CardTitle}" Margin="0,14,0,0" />
+      <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,6"
+                 Text="Эти клиенты PW остаются, где стоят, и не попадают на панель. С ником в заголовке — насовсем, без ника (запуск без бота) — пока клиент открыт." />
+      <StackPanel x:Name="ExcludedList" />
+      <!-- «Исключить окно…» — как «Добавить окно…»: выбранное сразу уходит в список выше, поле снова пустое -->
+      <Grid Margin="0,6,0,0">
+        <ComboBox x:Name="ExcludeBox" ToolTip="Открытые сейчас клиенты PW: выберите — он уйдёт с панели">
+          <ComboBox.ItemTemplate>
+            <DataTemplate>
+              <TextBlock Text="{Binding Display}" TextTrimming="CharacterEllipsis" MaxWidth="340" />
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+        <TextBlock Text="Исключить окно…" Style="{StaticResource Muted}" IsHitTestVisible="False" Margin="8,0,0,0" VerticalAlignment="Center" />
+      </Grid>
     </StackPanel>
   </Border>
 </Window>

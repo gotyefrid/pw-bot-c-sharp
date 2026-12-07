@@ -20,6 +20,7 @@ public partial class LayoutWindow : Window
         _layout = layout;
         WidthBox.ItemsSource = Widths.Select(w => $"{w} %").ToList();
         ColumnsBox.ItemsSource = Columns;
+        _layout.DropClosedExclusions();
         Fill();
 
         EnabledBox.Click += (_, _) => Apply();
@@ -34,6 +35,10 @@ public partial class LayoutWindow : Window
             .Where(w => _layout.Settings.Extra.All(e => !(string.Equals(e.Process, w.Process, System.StringComparison.OrdinalIgnoreCase) && e.Title == w.Title)))
             .OrderBy(w => w.Process).ThenBy(w => w.Title).ToList();
         AddBox.SelectionChanged += (_, _) => AddExtra();
+        ExcludeBox.DropDownOpened += (_, _) => ExcludeBox.ItemsSource = OpenWindows.Clients()
+            .Where(w => !Exclusions.Contains(_layout.Settings.Excluded, w.Title, w.Pid))
+            .OrderBy(w => w.Pid).Select(w => new ClientChoice(w)).ToList();
+        ExcludeBox.SelectionChanged += (_, _) => AddExcluded();
         _layout.Changed += Fill;
         Closed += (_, _) => _layout.Changed -= Fill;
     }
@@ -53,6 +58,7 @@ public partial class LayoutWindow : Window
         ColumnsBox.SelectedIndex = Nearest(Columns, s.Columns);
         StretchBox.IsChecked = s.Stretch;
         FillExtra();
+        FillExcluded();
         _filling = false;
     }
 
@@ -64,14 +70,14 @@ public partial class LayoutWindow : Window
         {
             var row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
             var remove = new Button { Style = (Style)FindResource("FlatButton"), Content = "✕", Padding = new Thickness(4, 0, 4, 0), ToolTip = "Убрать с панели" };
-            remove.Click += (_, _) => ChangeExtra(list => list.RemoveAt(index));
+            remove.Click += (_, _) => Change(s => s.Extra.RemoveAt(index));
             DockPanel.SetDock(remove, Dock.Right);
             var stretch = new CheckBox
             {
                 Style = (Style)FindResource("Switch"), Content = "Растягивать", IsChecked = match.Wanted.Stretch, Margin = new Thickness(8, 0, 6, 0),
                 ToolTip = "На всё место главного окна. Другая игра может от этого сменить разрешение — тогда выключите",
             };
-            stretch.Click += (_, _) => ChangeExtra(list => list[index].Stretch = stretch.IsChecked == true);
+            stretch.Click += (_, _) => Change(s => s.Extra[index].Stretch = stretch.IsChecked == true);
             DockPanel.SetDock(stretch, Dock.Right);
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             text.Children.Add(new TextBlock { Text = match.Wanted.Title, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = match.Wanted.Title });
@@ -90,16 +96,47 @@ public partial class LayoutWindow : Window
     {
         if (_filling || AddBox.SelectedItem is not OpenWindow window)
             return;
-        ChangeExtra(list => list.Add(new ExtraWindow { Process = window.Process, Title = window.Title }));
+        Change(s => s.Extra.Add(new ExtraWindow { Process = window.Process, Title = window.Title }));
         _filling = true;
         AddBox.SelectedIndex = -1;
         _filling = false;
     }
 
-    private void ChangeExtra(System.Action<System.Collections.Generic.List<ExtraWindow>> change)
+    // Исключения: ник или заголовок, программа и как держится (по нику или по PID, пока клиент открыт); крестик у каждого
+    private void FillExcluded()
+    {
+        ExcludedList.Children.Clear();
+        foreach (var (match, index) in _layout.ExcludedStatus().Select((m, i) => (m, i)))
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
+            var remove = new Button { Style = (Style)FindResource("FlatButton"), Content = "✕", Padding = new Thickness(4, 0, 4, 0), ToolTip = "Вернуть на панель" };
+            remove.Click += (_, _) => Change(s => s.Excluded.RemoveAt(index));
+            DockPanel.SetDock(remove, Dock.Right);
+            var wanted = match.Wanted;
+            var how = wanted.Pid != 0 ? $"PID {wanted.Pid} · пока открыто" : match.Open ? "по нику" : "по нику · не открыто";
+            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            text.Children.Add(new TextBlock { Text = wanted.Title, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = wanted.Title });
+            text.Children.Add(new TextBlock { Style = (Style)FindResource("Muted"), Text = $"{wanted.Process} · {how}" });
+            row.Children.Add(remove);
+            row.Children.Add(text);
+            ExcludedList.Children.Add(row);
+        }
+    }
+
+    private void AddExcluded()
+    {
+        if (_filling || ExcludeBox.SelectedItem is not ClientChoice choice)
+            return;
+        Change(s => s.Excluded.Add(Exclusions.For(choice.Window)));
+        _filling = true;
+        ExcludeBox.SelectedIndex = -1;
+        _filling = false;
+    }
+
+    private void Change(System.Action<LayoutSettings> change)
     {
         var s = _layout.Settings.Clone();
-        change(s.Extra);
+        change(s);
         _layout.Update(s);
     }
 
