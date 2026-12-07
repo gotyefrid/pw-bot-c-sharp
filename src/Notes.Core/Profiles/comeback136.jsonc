@@ -643,16 +643,18 @@
     // Прыжок: по коду 1.3.6 — 0x121, как в 1.4.6: действие кладёт 0x121 перед postMessage (rva 0x2F5A1F), обработчик —
     // rva 0x2FB0E6 (inc [host+0xF74]). Проверено (Probe act jump): прыжок; второй в воздухе — двойной
     "jumpMessage": "0x121",
-    // Телепорт у мастера: номер услуги не нашли (в 1.4.6 — 5); у руны — команда 0x6D, как в 1.4.6: rva 0x23AAC8,
+    // Телепорт у мастера — услуга 5, как в 1.4.6: метод окна выбора точки (rva 0x23DFB7) строит пакет 0x25 с «mov dword [edi+2], 5»
+    // и «[edi+6], 4», код тот же байт в байт (как найти — см. comeback146.jsonc). У руны — команда 0x6D, как в 1.4.6: rva 0x23AAC8,
     // mov dword [esi],0x100006D; аргумент — номер точки. В игре руной не проверено
-    "transmitService": "",
+    "transmitService": "0x5",
     "useItemWithArg": "0x6D",
     // Руна переноса: tid 36905 — «Руна переноса» лежит в сумке (57 шт.); действие руной в игре ещё не проверено
     "teleportRunes": [ 36905 ]
   },
 
   // Телепорт у NPC и справочник игры (см. comeback146). Таблица точек проверена 19.11 чтением живого клиента: 81 точка,
-  // названия и координаты (Снежная деревня, Ледяной поселок…). Список мастера пока не читается: не нашли elementData
+  // названия и координаты (Снежная деревня, Ледяной поселок…). Список мастера — тот же метод выбора точки, что в 1.4.6
+  // (rva 0x23DE6E): «cmp ecx, 0x33», «mov eax, [edx+0x44]», строки с +0x48 по 0xC — всё как в 1.4.6
   "teleports": {
     "waypointsFind": "8B 15 ?? ?? ?? ?? 85 D2 7E ?? 8B 0D ?? ?? ?? ?? 3B 39 0F 84",
     "waypointsAt": "0xC",
@@ -662,10 +664,14 @@
     "waypointPosition": "0x48",
     // Номер услуги в записи NPC (справочник): проверено на 136 — у tid 3581 в +0x30C лежит 0xE04
     "npcService": "0x30C",
-    "serviceKind": "", "destinationCount": "", "destinations": "", "destinationSize": "", "destinationFee": ""
+    "serviceKind": "0x33", "destinationCount": "0x44", "destinations": "0x48", "destinationSize": "0xC", "destinationFee": "0x4"
   },
+  // Справочник игры: в том же методе — «mov eax, [eax+0x224]; lea esi, [eax+0xC90]; call поиск» (хэш на 0x70 раньше, чем в
+  // 1.4.6), дальше «[edx+0xDA8]» — массивы записей по видам, «[edx+0xDB8]» — размеры записей. Поиск в хэше (rva 0x71270) — байт
+  // в байт как в 1.4.6: «div [edi+0x18]; mov eax, [edi+0xC]; cmp [eax+0x10], ecx»
   "elementData": {
-    "manager": "", "table": "", "buckets": "", "bucketCount": "", "nodeKind": "", "nodeSlot": "", "nodeKey": "", "records": "", "recordSizes": ""
+    "manager": "0x224", "table": "0xC90", "buckets": "0xC", "bucketCount": "0x18", "nodeKind": "0x8", "nodeSlot": "0xC", "nodeKey": "0x10",
+    "records": "0xDA8", "recordSizes": "0xDB8"
   },
 
   // Окна игры: [game + 0x10] — менеджеры окон; [+0x8] — окна в мире (CECGameUIMan), если [+0xC] = 1; в них [+0x734] — окно
