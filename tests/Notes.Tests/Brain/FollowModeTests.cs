@@ -1002,11 +1002,21 @@ public class FollowModeTests
         Assert.Contains("talk 80103F91", _actions.Calls);
     }
 
+    // Игра выдала задание-сообщение: в журнале новое задание, и тут же открылось окно NPC
+    private void GameGivesMessageQuest()
+    {
+        _me.Quests = [];
+        Tick();
+        _me.Quests = [new QuestInfo(1300, "Сообщение", 0, QuestGoals.Talk, Giver, [], [])];
+        _leader.Quests = _me.Quests;
+    }
+
     [Fact]
     public void NpcWindowOpenedByGame_ClosesAfterSecond()
     {
+        GameGivesMessageQuest();
         _me.NpcDialogOpen = true;
-        Tick();
+        Tick(0.25);
         Tick(0.5);
         Assert.DoesNotContain("npc-back", _actions.Calls);
 
@@ -1015,8 +1025,37 @@ public class FollowModeTests
     }
 
     [Fact]
+    public void NpcWindowOpenedByPlayer_JournalSame_LeavesIt()
+    {
+        _me.Quests = [];
+        Tick();
+        _me.NpcDialogOpen = true;
+        for (var i = 0; i < 20; i++)
+            Tick(1);
+
+        Assert.DoesNotContain("npc-back", _actions.Calls);
+    }
+
+    [Fact]
+    public void NpcWindowOpenedByPlayerLongAgo_ThenJournalChanged_LeavesIt()
+    {
+        _me.Quests = [];
+        Tick();
+        _me.NpcDialogOpen = true;
+        for (var i = 0; i < 5; i++)
+            Tick(1);
+        _me.Quests = [new QuestInfo(1300, "Взял руками", 0, QuestGoals.Talk, Giver, [], [])];
+        _leader.Quests = _me.Quests;
+        for (var i = 0; i < 5; i++)
+            Tick(1);
+
+        Assert.DoesNotContain("npc-back", _actions.Calls);
+    }
+
+    [Fact]
     public void NpcWindowFlashed_LeavesIt()
     {
+        GameGivesMessageQuest();
         _me.NpcDialogOpen = true;
         Tick();
         Tick(0.5);
