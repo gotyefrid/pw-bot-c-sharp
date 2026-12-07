@@ -1,0 +1,41 @@
+<Window x:Class="Notes.App.Layout.LayoutWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Окна игр" Width="400" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Style="{StaticResource AppWindow}">
+  <!-- Настройки модуля «Окна игр»: всё меняется сразу, без «Сохранить» -->
+  <Border Style="{StaticResource Card}" Margin="12">
+    <StackPanel>
+      <CheckBox x:Name="EnabledBox" Style="{StaticResource Switch}" Content="Раскладка окон включена" FontWeight="SemiBold" />
+      <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,4,0,8"
+                 Text="Главное окно игры — большое, остальные — маленькие живые окошки на панели сбоку. Щёлкните по окошку — оно станет главным, а прежнее уйдёт на панель." />
+
+      <DockPanel Style="{StaticResource SettingRow}">
+        <TextBlock Text="Монитор" VerticalAlignment="Center" />
+        <ComboBox x:Name="MonitorBox" DockPanel.Dock="Right" Width="200" />
+      </DockPanel>
+      <DockPanel Style="{StaticResource SettingRow}">
+        <TextBlock Text="Панель" VerticalAlignment="Center" />
+        <Border DockPanel.Dock="Right" Background="{StaticResource Track}" CornerRadius="9" Padding="3">
+          <StackPanel Orientation="Horizontal">
+            <RadioButton x:Name="LeftBox" Style="{StaticResource Segment}" Content="Слева" GroupName="Side" />
+            <RadioButton x:Name="RightBox" Style="{StaticResource Segment}" Content="Справа" GroupName="Side" />
+          </StackPanel>
+        </Border>
+      </DockPanel>
+      <DockPanel Style="{StaticResource SettingRow}">
+        <TextBlock Text="Ширина панели" VerticalAlignment="Center" />
+        <ComboBox x:Name="WidthBox" DockPanel.Dock="Right" Width="100" />
+      </DockPanel>
+      <DockPanel Style="{StaticResource SettingRow}">
+        <TextBlock Text="Окошек в ряд" VerticalAlignment="Center" />
+        <ComboBox x:Name="ColumnsBox" DockPanel.Dock="Right" Width="100" />
+      </DockPanel>
+
+      <CheckBox x:Name="StretchBox" Style="{StaticResource Switch}" Content="Растягивать главное окно на всё место" Margin="0,8,0,0" />
+      <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="44,0,0,0"
+                 Text="Игра при этом меняет разрешение. Выключено — окно остаётся своего размера и встаёт в угол." />
+    </StackPanel>
+  </Border>
+</Window>

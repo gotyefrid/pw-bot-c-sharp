@@ -8,6 +8,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using Notes.App.Layout;
 
 namespace Notes.App;
 
@@ -19,6 +20,8 @@ public partial class MainWindow : Window
 {
     private readonly MainViewModel _host;
     private readonly Dictionary<CharacterTab, CharacterView> _views = new();
+    private readonly GameWindowsLayout _layout;
+    private LayoutWindow? _layoutWindow;
 
     public MainWindow()
     {
@@ -40,8 +43,27 @@ public partial class MainWindow : Window
                 e.Handled = true;
             }
         };
+        _layout = new GameWindowsLayout(AppDomain.CurrentDomain.BaseDirectory, () => WindowLog);
         // Первый список клиентов — когда окно уже показано; никуда не подключаемся, только «Подключить»
-        Loaded += (_, _) => _host.StartUp();
+        Loaded += (_, _) =>
+        {
+            _host.StartUp();
+            _layout.StartUp();
+        };
+    }
+
+    // «Окна игр»: окно настроек модуля — одно; уже открыто — вперёд
+    private void GameWindowsClick(object sender, RoutedEventArgs e)
+    {
+        if (_layoutWindow is { } open)
+        {
+            open.Activate();
+            return;
+        }
+
+        _layoutWindow = new LayoutWindow(_layout) { Owner = this };
+        _layoutWindow.Closed += (_, _) => _layoutWindow = null;
+        _layoutWindow.Show();
     }
 
     private void Added(CharacterTab tab) => _views[tab] = new CharacterView(tab);
@@ -109,6 +131,7 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         var log = WindowLog;
+        _layout.Dispose();
         _host.Dispose();
         base.OnClosed(e);
 

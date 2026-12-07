@@ -78,6 +78,9 @@
       </Grid>
       <!-- Старт/стоп всех вкладок сразу: запускаются только подключённые и стоящие -->
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+        <!-- «Окна игр»: главный клиент большой, остальные — маленькие окошки сбоку; кнопка открывает настройки модуля -->
+        <Button Style="{StaticResource FlatButton}" Content="Окна игр" Click="GameWindowsClick" Margin="0,0,10,0"
+                ToolTip="Раскладка окон игры: главное — большое, остальные — маленькие живые окошки сбоку" />
         <!-- Отладка: картинка «как видит бот» у выбранной вкладки (то же, что Ctrl+Shift+D); горит — сервер включён -->
         <Button Command="{Binding Selected.LiveSceneCommand}" Margin="0,0,10,0"
                 ToolTip="Как видит бот: 3D-картинка в браузере (то же, что Ctrl+Shift+D). Горит зелёным — включена; нажать — выключить">
