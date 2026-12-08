@@ -89,6 +89,8 @@ public sealed class GameCaller : IGameActions
         // Что чинить: tid предмета (-1 — всё), где он и в какой ячейке
         [GameFunctions.RepairItem] = ["where", "slot", "tid"],
         [GameFunctions.NpcDialogClose] = [],
+        // Номер строки списка вариантов, с 0
+        [GameFunctions.NpcDialogChoose] = ["index"],
         [GameFunctions.ShopDialogClose] = [],
         // Номер колесницы (воскрешение на поле боя за город); обычная смерть — 0
         [GameFunctions.ReviveInTown] = ["0"],
@@ -192,6 +194,12 @@ public sealed class GameCaller : IGameActions
     /// разговор сервер помнит и дальше (продажа и ремонт проходят).
     /// </summary>
     public CallResult NpcDialogClose() => Call(GameFunctions.NpcDialogClose, null);
+
+    /// <summary>
+    /// Ответить вариантом <paramref name="index"/> (с 0) окна разговора с NPC, как щелчком по строке: игра сама делает то, что за
+    /// ним (следующая реплика, услуга NPC, выход; у задания-сообщения выход отмечает задание у сервера).
+    /// </summary>
+    public CallResult NpcDialogChoose(int index) => Call(GameFunctions.NpcDialogChoose, null, ("index", (uint)index));
 
     /// <summary>
     /// Закрыть лавку, как крестиком (или Esc): клиент прячет лавку и сумку и снимает отметки с вещей, серверу ничего не шлёт.

@@ -55,6 +55,9 @@ public interface IGameActions
     /// <summary>Закрыть окно разговора с NPC, как кнопкой «Назад».</summary>
     CallResult NpcDialogClose();
 
+    /// <summary>Ответить вариантом окна разговора с NPC (номер с 0), как щелчком по строке.</summary>
+    CallResult NpcDialogChoose(int index);
+
     /// <summary>Закрыть лавку, как крестиком.</summary>
     CallResult ShopDialogClose();
 

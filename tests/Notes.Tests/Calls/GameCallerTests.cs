@@ -739,6 +739,47 @@ public class GameCallerTests
     }
 
     private const uint GameUi = 0x3400_0000;
+    private const uint NpcWindow = 0x3500_0000;
+
+    // Comeback 1.4.6: ответ вариантом окна NPC — метод самого окна ([окна мира + ui.npcDialog])
+    private ProfileData NpcChooseProfile(uint window = NpcWindow)
+    {
+        var comeback = new ProfileCatalog().Load("comeback146").Data;
+        var choose = comeback.Functions[GameFunctions.NpcDialogChoose];
+        _memory.WriteBytes(ModuleBase + choose.Rva, CodeFor(choose.Signature!));
+        const uint basePtr = 0x1000_0000, game = 0x1001_0000, managers = 0x1002_0000;
+        _memory.WriteUInt32(BasePointer, basePtr);
+        _memory.WriteUInt32(basePtr + Profile.Base.Game, game);
+        _memory.WriteUInt32(game + comeback.Ui.Managers, managers);
+        _memory.WriteUInt32(managers + comeback.Ui.Active, 1);
+        _memory.WriteUInt32(managers + comeback.Ui.InGame, GameUi);
+        _memory.WriteUInt32(GameUi + comeback.Ui.NpcDialog, window);
+        return new ProfileData { Base = Profile.Base, Ui = comeback.Ui, Functions = new() { [GameFunctions.NpcDialogChoose] = choose } };
+    }
+
+    [Fact]
+    public void NpcDialogChooseCallsNpcWindowWithOptionIndex()
+    {
+        var profile = NpcChooseProfile();
+
+        var result = Caller(profile).NpcDialogChoose(2);
+
+        Assert.True(result.Ok, result.Details);
+        var run = Assert.Single(_runner.Runs);
+        Assert.Null(run.Data);
+        Assert.Equal(StubBuilder.Call(ModuleBase + profile.Functions[GameFunctions.NpcDialogChoose].Rva, CallingConvention.Thiscall,
+            NpcWindow, [2]), run.Stub);
+    }
+
+    [Fact]
+    public void NpcDialogChooseRefusedWithoutNpcWindowOrFunction()
+    {
+        // Окна NPC в окнах мира нет — не вызывать с пустым this
+        Assert.False(Caller(NpcChooseProfile(window: 0)).NpcDialogChoose(0).Ok);
+        // PW Classic: функция не найдена — отказ с причиной
+        Assert.False(Caller().NpcDialogChoose(0).Ok);
+        Assert.Empty(_runner.Runs);
+    }
 
     [Fact]
     public void AddChatMessageGoesToGameUiWithLineInData()

@@ -340,6 +340,35 @@ public sealed class NpcDialogCloseAction : GameAction
     public override Verdict Check(WorldState start, WorldState now) => Verdict.Confirmed();
 }
 
+/// <summary>
+/// Ответить вариантом <paramref name="index"/> (с 0) окна разговора с NPC, как щелчком по строке. Подтверждение — окно
+/// закрылось или в нём уже другое (следующая реплика, новое задание-сообщение); окна или варианта нет — не отправляется.
+/// </summary>
+public sealed class NpcDialogChooseAction(int index, string? option = null) : GameAction
+{
+    public int Index { get; } = index;
+    public override string Name => option is null ? $"ответ {Index + 1}" : $"ответ {Index + 1} «{option}»";
+    public override ActionSlot Slot => ActionSlot.Bank;
+    public override TimeSpan Timeout => TimeSpan.FromSeconds(3);
+
+    public override string? Precondition(WorldState now)
+        => now.NpcDialogOpen != true ? "окно NPC закрыто"
+            : Index < 0 || now.NpcTalk is { } talk && Index >= talk.Options.Count ? $"в окне нет варианта {Index + 1}"
+            : null;
+
+    public override CallResult Send(GameControl control, WorldState now) => control.Calls.NpcDialogChoose(Index);
+
+    public override Verdict Check(WorldState start, WorldState now)
+    {
+        if (now.NpcDialogOpen == false)
+            return Verdict.Confirmed("окно закрылось");
+        if (start.NpcTalk is { } before && now.NpcTalk is { } after
+            && (before.Text != after.Text || !before.Options.SequenceEqual(after.Options)))
+            return Verdict.Confirmed("в окне новое: " + (after.Text.Length > 80 ? after.Text.Substring(0, 80) + "…" : after.Text));
+        return Verdict.Pending;
+    }
+}
+
 /// <summary>Написать игроку в личку. Дошло ли, видно только у получателя — итог не ждём.</summary>
 public sealed class WhisperAction(string nick, string text) : GameAction
 {

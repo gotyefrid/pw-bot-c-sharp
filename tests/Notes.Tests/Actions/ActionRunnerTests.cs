@@ -1120,6 +1120,7 @@ public class ActionRunnerTests
         public CallResult NpcSell(IReadOnlyList<(InventoryItem Item, int Count)> items) => Slow();
         public CallResult NpcHello(uint wid) => Slow();
         public CallResult NpcDialogClose() => Slow();
+        public CallResult NpcDialogChoose(int index) => Slow();
         public CallResult ShopDialogClose() => Slow();
         public CallResult NpcOpenBank() => Slow();
         public CallResult NpcReturnTask(int taskId, int choice = 0) => Slow();

@@ -220,6 +220,7 @@ internal sealed class FakeActions : IGameActions, IGameKeys
         => Record("sell " + string.Join(" ", items.Select(i => $"{i.Item.Slot}x{i.Count}")));
     public CallResult NpcHello(uint wid) => Record("npc-hello");
     public CallResult NpcDialogClose() => Record("npc-back");
+    public CallResult NpcDialogChoose(int index) => Record($"npc-choose {index}");
     public CallResult ShopDialogClose() => Record("shop-close");
     public CallResult NpcOpenBank() => Record("npc-bank");
     public CallResult NpcReturnTask(int taskId, int choice = 0) => Record(choice == 0 ? $"return-task {taskId}" : $"return-task {taskId} награда {choice}");

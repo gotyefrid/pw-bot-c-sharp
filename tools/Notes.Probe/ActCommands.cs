@@ -34,6 +34,7 @@ internal static class ActCommands
           act npc-hello [имя]   начать разговор с NPC в цели или ближайшим NPC, в имени которого есть «имя» (откроется его окно)
           act npc-bank          открыть банк у банкира, стоя рядом с ним (разговор не нужен)
           act npc-back           закрыть окно разговора с NPC, как кнопкой «Назад» (разговор сервер помнит)
+          act npc-choose НОМЕР   ответить вариантом окна NPC (с 1, как в ui) — и на задание-сообщение без NPC рядом
           act revive-town        встать в ближайшем городе после смерти, как кнопкой «Ближний город» окна смерти
           act quest-return НОМЕР [НАГРАДА]  сдать задание NPC, с которым начат разговор (после npc-hello); номер — из quests,
                                 награда на выбор — с 1, как в окне (по умолчанию первая)
@@ -456,6 +457,13 @@ internal static class ActCommands
 
             case "npc-back":
                 return new NpcDialogCloseAction();
+
+            case "npc-choose":
+                problem = "нужно: act npc-choose НОМЕР (вариант окна NPC, с 1 — как в Probe ui)";
+                var option = args.Select(a => int.TryParse(a, out var v) ? v : 0).FirstOrDefault(v => v > 0);
+                if (option == 0)
+                    return null;
+                return new NpcDialogChooseAction(option - 1, w.NpcTalk?.Options.ElementAtOrDefault(option - 1));
 
             case "revive-town":
                 return new ReviveInTownAction();
