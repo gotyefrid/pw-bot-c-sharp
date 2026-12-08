@@ -1,0 +1,144 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading;
+using Notes.Core.Actions;
+using Notes.Core.Brain.Follow;
+using Notes.Core.Calls;
+using Notes.Core.GameFiles;
+using Notes.Core.Navigation;
+using Notes.Core.World;
+
+namespace Notes.Core.Session;
+
+/// <summary>
+/// Телепорт по дороге к дальней цели (<see cref="TeleportPlan"/>): мастера рядом — видимые и по файлу клиента (мастер ли — по
+/// справочнику игры, <see cref="WorldReader.TeleportsOf"/>), выбрать, подойти нашим путём, «привет», через полсекунды — просьба,
+/// ждать перса у точки, закрыть окно мастера. Не перенёс — точку в <paramref name="refused"/> (больше не просим) и пешком. Агент
+/// (<see cref="ClientConnection.Go"/>) и Probe go --teleport.
+/// </summary>
+/// <param name="act">Действие в игру с проверкой результата.</param>
+/// <param name="info">Лог: почему телепорт или пешком, чем кончилось.</param>
+/// <param name="refused">Номера точек (<see cref="TeleportPoint.Id"/>), куда мастер не перенёс.</param>
+public sealed class TeleportWalk(PathPlanner planner, WorldReader reader, Func<WorldState> read, GameCaller caller, GuidePoints guide,
+    Func<GameAction, AgentResult> act, Action<string> info, Action<string> warning, ICollection<int> refused)
+{
+    // Подойти к мастеру ближе этого, м (у ведомых так же: дальше «привет» не проходит)
+    private const float TalkDistance = 4f;
+    private const float NpcStop = 2.5f;
+    // Мастер по файлу клиента стоит не точно там: искать его в снимке не дальше этого от места из файла, м
+    private const float MasterSearch = 30f;
+    // Телепорт вышел, если перс оказался ближе этого к точке, м (как у агента и ведомых)
+    private const float AtPoint = 20f;
+    private static readonly TimeSpan TeleportWait = TimeSpan.FromSeconds(10);
+
+    /// <summary>Телепорт или пешком отсюда до цели (<see cref="TeleportPlan.Choose"/>); <paramref name="why"/> — почему.</summary>
+    public TeleportChoice? Choose(Position goal, out string why)
+    {
+        var world = read();
+        var here = world.Host.Position;
+        return TeleportPlan.Choose(here, goal, Masters(world, here), world.Host.Money, world.Host.RunSpeed ?? planner.Run, refused, out why);
+    }
+
+    /// <summary>
+    /// Телепорт, если он быстрее пешего (иначе ничего не делает). Что вышло или почему пешком — строкой для ответа (и в лог).
+    /// <paramref name="note"/> — ход пути к мастеру (Probe).
+    /// </summary>
+    public string Run(Position goal, TimeSpan limit, float? mobMargin, CancellationToken cancel, Action<string>? note = null)
+    {
+        var choice = Choose(goal, out var why);
+        info($"Идти в {SmartGo.Fmt(goal)} — {why}");
+        if (choice is null)
+            return why;
+        var world = read();
+
+        var clock = Stopwatch.StartNew();
+        var master = choice.Master;
+        // К мастеру: сначала к месту из файла (или где видим), рядом — к нему настоящему
+        var npc = Visible(world, master);
+        for (var leg = 0; leg < 2; leg++)
+        {
+            var at = npc?.Position ?? master.At;
+            if (read().Host.Position.HorizontalDistanceTo(at) <= TalkDistance)
+                break;
+            var left = limit - clock.Elapsed;
+            if (left <= TimeSpan.Zero || cancel.IsCancellationRequested)
+                return $"к мастеру {master.Name} не успел";
+            var walked = SmartGo.Run(planner, read, caller, Short(read().Host.Position, at, NpcStop), left, cancel, note, mobMargin);
+            npc = Visible(read(), master);
+            if (!walked.Arrived && npc is null)
+                return $"к мастеру {master.Name} не дошёл ({walked.Text}) — пешком";
+        }
+        if (npc is null || read().Host.Position.HorizontalDistanceTo(npc.Position) > TalkDistance + 1)
+            return $"мастера {master.Name} у места из файла клиента нет — пешком";
+
+        var point = npc.Teleports?.FirstOrDefault(p => p.Id == choice.Point.Id) ?? choice.Point;
+        var hello = act(new NpcHelloAction(npc.Wid));
+        if (!hello.Ok)
+            return $"мастер {master.Name}: «привет» не прошёл ({hello.Text}) — пешком";
+        // Просьба до ответа сервера на «привет» — «Служба недоступна» (как у ведомых)
+        Thread.Sleep(NpcDeal.DialogWait);
+        act(new NpcTeleportAction(point.Index, point.Name));
+        var wait = Stopwatch.StartNew();
+        var moved = false;
+        while (wait.Elapsed < TeleportWait && !cancel.IsCancellationRequested)
+        {
+            Thread.Sleep(250);
+            if (read().Host.Position.HorizontalDistanceTo(point.Position) <= AtPoint)
+            {
+                moved = true;
+                break;
+            }
+        }
+        // Окно мастера остаётся открытым — закрыть (и после отказа)
+        act(new NpcDialogCloseAction());
+        if (!moved)
+        {
+            refused.Add(point.Id);
+            warning($"Телепорт в «{point.Name}» не вышел (точка не открыта, мало денег или уровня?) — больше её не прошу, иду пешком");
+            return $"телепорт в «{point.Name}» не вышел — пешком";
+        }
+        info($"Телепорт в «{point.Name}» ✓ {SmartGo.Fmt(read().Host.Position)}");
+        return $"телепорт в «{point.Name}» (цена {point.Fee}) ✓";
+    }
+
+    /// <summary>Мастера не дальше <paramref name="radius"/> м от перса (для показа в Probe).</summary>
+    public List<TeleportMaster> Nearby(float radius)
+    {
+        var world = read();
+        return Masters(world, world.Host.Position, radius);
+    }
+
+    // Мастера рядом: видимые (точки — из снимка) и по файлу клиента (мастер ли — по справочнику игры)
+    private List<TeleportMaster> Masters(WorldState world, Position here, float radius = TeleportPlan.MaxToMaster)
+    {
+        var masters = new List<TeleportMaster>();
+        foreach (var n in world.Npcs)
+            if (n.Teleports is { Count: > 0 } points && masters.All(m => m.Tid != n.Tid))
+                masters.Add(new TeleportMaster(n.Tid, n.Name, n.Position, points));
+        // Вид записи «NPC» — у любого NPC в снимке (нет — не сверяем, см. DestinationsOf)
+        var sample = world.Npcs.FirstOrDefault(n => n.Kind == NpcKind.Npc && n.Tid > 0)?.Tid ?? 0;
+        foreach (var tid in guide.Within(here, radius).Select(e => e.Tid).Distinct())
+        {
+            if (masters.Any(m => m.Tid == tid) || reader.TeleportsOf(tid, sample) is not { Count: > 0 } points
+                || guide.Nearest(tid, here) is not { } at)
+                continue;
+            masters.Add(new TeleportMaster(tid, $"мастер телепортации (tid {tid})", at, points));
+        }
+        return masters;
+    }
+
+    // Мастер в снимке: тот же вид, не дальше MasterSearch от места, где ждём
+    private static NpcInfo? Visible(WorldState world, TeleportMaster master)
+        => world.Npcs.Where(n => n.Tid == master.Tid && !n.IsDead && n.Position.HorizontalDistanceTo(master.At) <= MasterSearch)
+            .OrderBy(n => n.Position.HorizontalDistanceTo(master.At)).FirstOrDefault();
+
+    // Точка на прямой от a к b, не доходя stop м (высота — b)
+    private static Position Short(Position a, Position b, float stop)
+    {
+        var d = a.HorizontalDistanceTo(b);
+        var keep = d <= stop ? 0f : (d - stop) / d;
+        return new Position(a.X + (b.X - a.X) * keep, b.Height, a.Y + (b.Y - a.Y) * keep);
+    }
+}

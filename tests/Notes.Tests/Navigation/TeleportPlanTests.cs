@@ -1,0 +1,67 @@
+using System.Collections.Generic;
+using Notes.Core.Navigation;
+using Notes.Core.World;
+using Xunit;
+
+namespace Notes.Tests.Navigation;
+
+public class TeleportPlanTests
+{
+    private static readonly Position Here = new(0, 0, 0);
+    private static readonly Position FarGoal = new(2000, 0, 0);
+
+    // Мастер в 50 м; точки — у цели (в 100 м от неё) и в стороне
+    private static TeleportMaster Master(int fee = 200) => new(1, "Мастер", new Position(50, 0, 0),
+    [
+        new TeleportPoint(0, 10, "У цели", new Position(1900, 0, 0), fee),
+        new TeleportPoint(1, 11, "В стороне", new Position(-1500, 0, 0), fee),
+    ]);
+
+    [Fact]
+    public void FarGoalWithPointNearItTeleports()
+    {
+        var choice = TeleportPlan.Choose(Here, FarGoal, [Master()], 13000, 5, new HashSet<int>(), out var why);
+
+        Assert.NotNull(choice);
+        Assert.Equal(10, choice!.Point.Id);
+        Assert.StartsWith("телепорт:", why);
+        Assert.True(choice.Seconds < choice.Walk - TeleportPlan.MinGain);
+    }
+
+    [Fact]
+    public void NearGoalWalks()
+    {
+        // До цели 150 м: дойти быстрее, чем к мастеру и обратно от точки
+        var choice = TeleportPlan.Choose(Here, new Position(150, 0, 0), [Master()], 13000, 5, new HashSet<int>(), out var why);
+
+        Assert.Null(choice);
+        Assert.StartsWith("пешком", why);
+    }
+
+    [Fact]
+    public void RefusedPointIsNotOfferedAgain()
+    {
+        // Точка у цели не открыта (мастер не перенёс) — другая дальше от цели, чем перс: пешком
+        var choice = TeleportPlan.Choose(Here, FarGoal, [Master()], 13000, 5, new HashSet<int> { 10 }, out _);
+
+        Assert.Null(choice);
+    }
+
+    [Fact]
+    public void NotEnoughMoneyWalks()
+    {
+        var choice = TeleportPlan.Choose(Here, FarGoal, [Master(fee: 500)], 300, 5, new HashSet<int>(), out var why);
+
+        Assert.Null(choice);
+        Assert.Contains("денег", why);
+    }
+
+    [Fact]
+    public void FarMasterIsIgnored()
+    {
+        var far = Master() with { At = new Position(-TeleportPlan.MaxToMaster - 10, 0, 0) };
+
+        Assert.Null(TeleportPlan.Choose(Here, FarGoal, [far], 13000, 5, new HashSet<int>(), out var why));
+        Assert.Contains("мастеров телепортации рядом нет", why);
+    }
+}

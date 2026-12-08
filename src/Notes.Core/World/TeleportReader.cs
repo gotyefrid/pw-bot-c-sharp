@@ -63,6 +63,28 @@ internal sealed class TeleportReader(IMemory memory, GameRoots roots, ProfileDat
         }
     }
 
+    /// <summary>
+    /// Куда ведёт мастер вида <paramref name="tid"/> — по справочнику, сам NPC может быть далеко (места мастеров — из файла клиента).
+    /// <paramref name="sameKindAs"/> — tid любого NPC (вид записи «NPC» берётся у него): у записи моба или ресурса на месте услуги
+    /// лежит другое, его за номер услуги не брать; 0 — NPC рядом нет, вид не сверяем (номер услуги и так должен вести к записи
+    /// «услуга телепорта», а её точки — быть в таблице точек игры). null — не мастер, не NPC или не читается.
+    /// </summary>
+    public IReadOnlyList<TeleportPoint>? DestinationsOf(int tid, int sameKindAs)
+    {
+        try
+        {
+            uint npcKind = 0;
+            if (tid <= 0 || sameKindAs > 0 && Record((uint)sameKindAs, out npcKind) is null
+                || Record((uint)tid, out var kind) is not { } record || sameKindAs > 0 && kind != npcKind)
+                return null;
+            return Destinations(record);
+        }
+        catch (MemoryAccessException)
+        {
+            return null;
+        }
+    }
+
     private IReadOnlyList<TeleportPoint>? ReadList(uint service)
     {
         var t = profile.Teleports;

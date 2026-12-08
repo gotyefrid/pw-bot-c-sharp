@@ -155,6 +155,9 @@ public sealed class WorldReader
         };
     }
 
+    /// <summary>Куда ведёт мастер телепортации вида <paramref name="tid"/>, даже вне видимости (см. <see cref="TeleportReader.DestinationsOf"/>).</summary>
+    public IReadOnlyList<TeleportPoint>? TeleportsOf(int tid, int sameKindAs) => _teleports.DestinationsOf(tid, sameKindAs);
+
     /// <summary>Только ник — для списка клиентов. null, если персонаж не в мире.</summary>
     public string? TryReadHostName()
     {
