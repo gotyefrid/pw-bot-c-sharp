@@ -40,6 +40,32 @@ public class AgentViewTests
     }
 
     [Fact]
+    public void Trader_shows_shop_pages_and_shop_lists_goods_with_gear_verdict()
+    {
+        var sword = new GearInfo(36, "Парные мечи", GearKind.Weapon, 0) { DamageLow = 10, DamageHigh = 20, Classes = 0xFFF };
+        var goods = new[]
+        {
+            new ShopGood(0, "Мечи", 0, 0, 36, "Парные мечи") { Gear = sword, Price = 80 },
+            new ShopGood(6, "Стрелы", 0, 192, 410, "Стрела Волчий клык") { Price = 2 },
+        };
+        _world.Class = 4;
+        _world.Stats = new HostStats(5, 5, 5, 5);
+        var trader = _world.AddMob(0x80000003, "Кузнец", 2) with { Kind = NpcKind.Npc, Shop = goods };
+        _world.Npcs[0] = trader;
+
+        var npc = (JObject)AgentView.World(_world.Snapshot())["npcs"]![0]!;
+        Assert.Equal(new[] { "Мечи", "Стрелы" }, npc["shop"]!["pages"]!.Select(p => (string?)p));
+        Assert.Equal(2, (int)npc["shop"]!["goods"]!);
+
+        var world = _world.Snapshot();
+        var shop = AgentView.Shop(world.Npcs[0], goods, GearCompare.Offers(goods, world, _ => null, _ => []));
+        var first = shop["pages"]![0]!["goods"]![0]!;
+        Assert.Equal(80, (int)first["price"]!);
+        Assert.True((bool)first["gear"]!["better"]!);
+        Assert.Null(shop["pages"]![1]!["goods"]![0]!["gear"]);
+    }
+
+    [Fact]
     public void Quest_monsters_get_name_from_nearby_and_progress()
     {
         var mob = _world.AddMob(0x80000001, "Росянка", 5, hp: 30) with { Tid = 3303 };

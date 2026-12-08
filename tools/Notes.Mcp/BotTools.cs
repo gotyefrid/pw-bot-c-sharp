@@ -30,8 +30,9 @@ public sealed class PipeBotWindows : IBotWindows
         "go" or "approach" => TimeSpan.FromSeconds(130),
         "stop_move" => TimeSpan.FromSeconds(5),
         "teleport" => TimeSpan.FromSeconds(20),
+        "shop_upgrade" => TimeSpan.FromSeconds(90),
         "wait" => TimeSpan.FromSeconds(70),
-        "world" or "find" or "status" or "settings" => TimeSpan.FromSeconds(15),
+        "world" or "find" or "shop" or "status" or "settings" => TimeSpan.FromSeconds(15),
         _ => TimeSpan.FromSeconds(30),
     };
 }
@@ -140,6 +141,27 @@ public static class BotTools
         yield return Tool("gather", "Собрать ближайший ресурс (name — часть названия): копать, рвать.", Props(("name", "string", "Название (часть)")));
         yield return Tool("equip", "Надеть вещь из ячейки сумки slot (bag в world) в ячейку экипировки equipSlot (оружие — 0, по умолчанию).",
             Props(("slot", "integer", "Ячейка сумки"), ("equipSlot", "integer", "Ячейка экипировки")), "slot");
+        yield return Tool("shop",
+            "Лавка NPC-торговца рядом (wid или name; торговцы в world — с полем shop): товары по вкладкам — tid, название, цена штуки "
+            + "(null — не знаем; сервер берёт около 5 % сверху). У оружия и брони — gear: что даёт (атака — средний физ. урон, защита, "
+            + "маг. защита, здоровье), место экипировки, можно ли надеть (cannotWear — почему нет) и лучше ли надетого (better, why). "
+            + "Только чтение.",
+            who);
+        yield return Tool("buy",
+            "Купить у торговца рядом (wid или name, не дальше 5 м — иначе сначала approach): tid из shop, count штук (по умолчанию 1). "
+            + "Заговорит с NPC, купит, закроет окно. Подтверждение — вещь в сумке, деньги уменьшились.",
+            Merge(who, Props(("tid", "integer", "tid товара (из shop)"), ("count", "integer", "Сколько, по умолчанию 1"))), "tid");
+        yield return Tool("sell",
+            "Продать торговцу рядом (wid или name, не дальше 5 м) из ячейки сумки slot (bag в world): count штук, по умолчанию вся "
+            + "стопка. Заговорит с NPC, продаст, закроет окно. Подтверждение — в ячейке стало меньше.",
+            Merge(who, Props(("slot", "integer", "Ячейка сумки"), ("count", "integer", "Сколько, по умолчанию всю стопку"))), "slot");
+        yield return Tool("shop_upgrade",
+            "Заменить надетое оружие и броню лучшим из лавки торговца рядом (wid или name). Лучше — только если ни один показатель "
+            + "(атака, защита, маг. защита, здоровье — с учётом свойств надетого) не ниже, а хотя бы один выше, и перс может это надеть "
+            + "(класс, уровень, сила/ловкость/интеллект/выносливость). На каждое место — лучшее из лучших, всё вместе по карману. "
+            + "buy: false (по умолчанию) — только показать; buy: true — купить и сразу надеть (снятое остаётся в сумке). maxPrice — не "
+            + "дороже за вещь.",
+            Merge(who, Props(("buy", "boolean", "Купить и надеть"), ("maxPrice", "integer", "Не дороже за вещь"))));
         yield return Tool("stats",
             "Вложить свободные очки характеристик (statPoints в world): сколько добавить в vitality (выносливость), energy (интеллект), "
             + "strength (сила), agility (ловкость). Сразу, без отмены.",

@@ -32,12 +32,13 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
     // Обход агра при «идти» с avoidMobs: запас к радиусу агра, м
     private const float AggroMargin = 5f;
 
-    private static readonly HashSet<string> ReadOnly = ["world", "find"];
+    private static readonly HashSet<string> ReadOnly = ["world", "find", "shop"];
 
     private static readonly HashSet<string> Acting =
     [
         "go", "approach", "target", "skill", "attack", "talk", "quest_take", "quest_return", "learn", "close_dialog", "dialog_choose",
-        "revive", "pickup", "gather", "equip", "stats", "hunt", "hunt_stop", "wait", "stop_move", "teleport",
+        "revive", "pickup", "gather", "equip", "stats", "hunt", "hunt_stop", "wait", "stop_move", "teleport", "buy", "sell",
+        "shop_upgrade",
     ];
 
     private sealed class Place(CharacterTab tab, int number, ClientConnection connection)
@@ -68,6 +69,10 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         {
             "world" => World(place),
             "find" => Find(place, Int(request, "tid")),
+            "shop" => Shop(place, request),
+            "buy" => Buy(place, request),
+            "sell" => Sell(place, request),
+            "shop_upgrade" => ShopUpgrade(place, request),
             "stop_move" => new JObject { ["ok"] = true, ["text"] = place.Connection.StopMove() ? "остановлено" : "никуда не шёл" },
             "teleport" => Teleport(place, request),
             "go" => Go(place, new Position(Float(request, "x"), Float(request, "h"), Float(request, "y")), request),
@@ -157,6 +162,71 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         var item = Now(place).Inventory.FirstOrDefault(i => i.Slot == slot)
             ?? throw new ControlException($"В ячейке сумки {slot} ничего нет");
         return Act(place, new EquipItemAction(item, Opt(request, "equipSlot")));
+    }
+
+    // Лавка торговца рядом: товары с ценами, у оружия и брони — лучше ли надетого
+    private static JToken Shop(Place place, JObject request)
+    {
+        var npc = Seller(place, request);
+        var world = Now(place);
+        var deal = place.Connection.Shop();
+        return AgentView.Shop(npc, deal.Goods(npc, world), deal.Offers(npc, world));
+    }
+
+    private static JToken Buy(Place place, JObject request)
+    {
+        var npc = Seller(place, request);
+        var tid = (uint)Int(request, "tid");
+        var count = (int?)request["count"] ?? 1;
+        Log(place, $"купить {count} × tid {tid} у {npc.Name}");
+        return Deal(place, place.Connection.Shop().Buy(npc, tid, count));
+    }
+
+    // Продать из ячейки сумки slot: count штук (по умолчанию всю стопку)
+    private static JToken Sell(Place place, JObject request)
+    {
+        var npc = Seller(place, request);
+        var slot = Int(request, "slot");
+        var item = Now(place).Inventory.FirstOrDefault(i => i.Slot == slot)
+            ?? throw new ControlException($"В ячейке сумки {slot} ничего нет");
+        var count = (int?)request["count"] ?? item.Count;
+        if (count <= 0 || count > item.Count)
+            throw new ControlException($"В ячейке {slot} {item.Count} шт., а продать {count}");
+        Log(place, $"продать {count} × {item.Name ?? item.Tid.ToString()} {npc.Name}");
+        return Deal(place, place.Connection.Shop().Sell(npc, [(item, count)]));
+    }
+
+    // Заменить надетое лучшим из лавки: buy false — только показать
+    private static JToken ShopUpgrade(Place place, JObject request)
+    {
+        var npc = Seller(place, request);
+        var buy = (bool?)request["buy"] == true;
+        if (buy)
+            Log(place, $"заменить надетое лучшим у {npc.Name}");
+        var result = place.Connection.Shop().Upgrade(npc, buy, (int?)request["maxPrice"]);
+        if (!result.Ok)
+            throw new ControlException(result.Text);
+        return new JObject
+        {
+            ["ok"] = true,
+            ["text"] = result.Text,
+            ["better"] = new JArray(result.Offers.Where(o => o.Better).Select(AgentView.Offer)),
+            ["steps"] = result.Steps.Count == 0 ? null : new JArray(result.Steps),
+        };
+    }
+
+    private static JToken Deal(Place place, ShopDealResult result)
+    {
+        if (!result.Ok)
+            throw new ControlException(result.Text);
+        return new JObject { ["ok"] = true, ["text"] = result.Text, ["money"] = Now(place).Host.Money };
+    }
+
+    // Торговец из запроса (wid или name); не торгует — ошибка
+    private static NpcInfo Seller(Place place, JObject request)
+    {
+        var npc = Npc(place, request);
+        return npc.Shop is { Count: > 0 } ? npc : throw new ControlException($"{npc.Name}: не торговец (лавки нет)");
     }
 
     // Ответ вариантом окна NPC (номер с 1, как в world.dialog); вернуть, что в окне стало

@@ -137,7 +137,63 @@ public static class AgentView
         ["teleports"] = n.Teleports is { Count: > 0 } points
             ? new JArray(points.Select(p => new JObject { ["name"] = p.Name, ["fee"] = p.Fee, ["at"] = At(p.Position) }))
             : null,
+        // Торговец: вкладки лавки и сколько товаров; сами товары с ценами — командой shop
+        ["shop"] = n.Shop is { Count: > 0 } goods
+            ? new JObject { ["pages"] = new JArray(goods.Select(g => g.PageTitle).Distinct()), ["goods"] = goods.Count }
+            : null,
     };
+
+    /// <summary>
+    /// Лавка торговца: товары по вкладкам (tid, название, цена штуки — null, если не знаем), у оружия и брони — что даёт (gear),
+    /// можно ли надеть и лучше ли надетого в том же месте.
+    /// </summary>
+    public static JObject Shop(NpcInfo npc, IReadOnlyList<ShopGood> goods, IReadOnlyList<GearOffer> offers)
+    {
+        var byIndex = offers.ToDictionary(o => o.Good.Index);
+        return new JObject
+        {
+            ["npc"] = npc.Name,
+            ["wid"] = Hex(npc.Wid),
+            ["distance"] = Round(npc.Offset.Horizontal),
+            ["pages"] = new JArray(goods.GroupBy(g => g.Page).Select(page => new JObject
+            {
+                ["page"] = page.First().PageTitle,
+                ["goods"] = new JArray(page.Select(g => Good(g, byIndex.TryGetValue(g.Index, out var o) ? o : null))),
+            })),
+        };
+    }
+
+    /// <summary>Оружие или броня из лавки против надетого: что даёт, можно ли надеть, лучше ли и почему.</summary>
+    public static JObject Offer(GearOffer o) => new()
+    {
+        ["tid"] = o.Good.Tid,
+        ["name"] = o.Good.Name,
+        ["price"] = o.Good.Price,
+        ["equipSlot"] = o.Gear.EquipSlot,
+        ["gives"] = o.Score.ToString(),
+        ["cannotWear"] = o.CannotWear,
+        ["better"] = o.Better,
+        ["why"] = o.Why,
+    };
+
+    private static JObject Good(ShopGood g, GearOffer? offer)
+    {
+        var good = new JObject { ["tid"] = g.Tid, ["name"] = g.Name, ["price"] = g.Price };
+        if (offer is not null)
+        {
+            good["gear"] = new JObject
+            {
+                ["kind"] = offer.Gear.Kind == GearKind.Weapon ? "оружие" : "броня",
+                ["equipSlot"] = offer.Gear.EquipSlot,
+                ["level"] = offer.Gear.Level,
+                ["gives"] = offer.Score.ToString(),
+                ["cannotWear"] = offer.CannotWear,
+                ["better"] = offer.Better,
+                ["why"] = offer.Why,
+            };
+        }
+        return good;
+    }
 
     private static JObject Quest(QuestInfo q, WorldState w) => new()
     {
