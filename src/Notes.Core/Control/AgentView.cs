@@ -132,6 +132,63 @@ public static class AgentView
     /// <summary>Координаты перса — для ответов действий.</summary>
     public static JObject HostAt(WorldState w) => At(w.Host.Position);
 
+    /// <summary>Перс коротко (ответ wait): HP, MP, уровень, опыт, координаты, мёртв ли.</summary>
+    public static JObject HostBrief(HostState h) => (JObject)WithoutNulls(new JObject
+    {
+        ["hp"] = h.Hp,
+        ["maxHp"] = h.MaxHp,
+        ["mp"] = h.Mp,
+        ["maxMp"] = h.MaxMp,
+        ["level"] = h.Level,
+        ["exp"] = h.Exp,
+        ["expToLevel"] = h.ExpToLevel,
+        ["at"] = At(h.Position),
+        ["dead"] = h.IsDead,
+    });
+
+    /// <summary>Отпечаток прогресса всех заданий: какие взяты, сколько убито и собрано по каждой цели. "" — задания не читались.</summary>
+    public static string QuestProgress(WorldState w)
+        => w.Quests is not { } quests ? "" : string.Join(";", quests.Select(q => $"{q.Id}:{Progress(q, w)}"));
+
+    /// <summary>
+    /// Что стало с заданиями от <paramref name="before"/> до <paramref name="after"/>: added — новые (с целями), removed — исчезли
+    /// (сданы, провалены), changed — сдвинулись цели (только цели). Ничего — строка «без изменений»; списка нет — «не читаются».
+    /// </summary>
+    public static JToken QuestChanges(WorldState before, WorldState after)
+    {
+        if (before.Quests is not { } was || after.Quests is not { } now)
+            return "не читаются";
+        var old = was.GroupBy(q => q.Id).ToDictionary(g => g.Key, g => g.First());
+        var fresh = now.Select(q => q.Id).ToHashSet();
+        var added = now.Where(q => !old.ContainsKey(q.Id)).ToList();
+        var removed = was.Where(q => !fresh.Contains(q.Id)).ToList();
+        var changed = now.Where(q => old.TryGetValue(q.Id, out var o) && Progress(o, before) != Progress(q, after)).ToList();
+        if (added.Count + removed.Count + changed.Count == 0)
+            return "без изменений";
+
+        var changes = new JObject();
+        if (added.Count > 0)
+            changes["added"] = new JArray(added.Select(q => Quest(q, after, full: false)));
+        if (removed.Count > 0)
+            changes["removed"] = new JArray(removed.Select(q => new JObject { ["id"] = q.Id, ["name"] = q.Name }));
+        if (changed.Count > 0)
+        {
+            changes["changed"] = new JArray(changed.Select(q =>
+            {
+                var view = Quest(q, after, full: false);
+                return new JObject { ["id"] = q.Id, ["name"] = q.Name, ["monsters"] = view["monsters"], ["items"] = view["items"] };
+            }));
+        }
+        return WithoutNulls(changes);
+    }
+
+    // Сколько убито и собрано по каждой цели задания
+    private static string Progress(QuestInfo q, WorldState w)
+        => $"{string.Join(",", q.Monsters.Select(m => $"{m.Done}/{w.QuestItemCount(m.DropItem)}"))}|{string.Join(",", q.Items.Select(i => ItemHave(i, w)))}";
+
+    private static int ItemHave(QuestTarget i, WorldState w)
+        => i.Done ?? w.QuestItemCount(i.Tid) + w.Inventory.Where(b => b.Tid == i.Tid).Sum(b => b.Count);
+
     // Перс: обычно — без признаков, которые сейчас ложны (летит, в воде, сидит, мёртв, кастует), и без характеристик, пока
     // нечего вкладывать
     private static JObject Host(HostState h, bool full)
@@ -360,7 +417,7 @@ public static class AgentView
         {
             ["tid"] = i.Tid,
             ["need"] = i.Need,
-            ["have"] = i.Done ?? w.QuestItemCount(i.Tid) + w.Inventory.Where(b => b.Tid == i.Tid).Sum(b => b.Count),
+            ["have"] = ItemHave(i, w),
         })),
         ["rewardChoices"] = q.RewardChoices is not { Count: > 0 } choices ? null
             : !full ? new JValue(choices.Count)

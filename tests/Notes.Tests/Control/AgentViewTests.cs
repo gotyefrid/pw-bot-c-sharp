@@ -248,6 +248,59 @@ public class AgentViewTests
         Assert.False((bool)full["host"]!["dead"]!);
     }
 
+    private static QuestInfo Kill(int id, string name, int done) => new(id, name, 0, QuestGoals.Kill, 3518, [new QuestTarget(3303, 10, done)], [])
+        { RewardChoices = [[new RewardItem(36, 1)], [new RewardItem(37, 1)]] };
+
+    [Fact]
+    public void Quest_changes_only_what_moved()
+    {
+        _world.Quests = [Kill(1178, "Испытание", 3), Kill(1180, "Охота", 0), Kill(1181, "Сбор", 1)];
+        var before = _world.Snapshot();
+        _world.Quests = [Kill(1178, "Испытание", 4), Kill(1181, "Сбор", 1), Kill(1182, "Новое", 0)];
+
+        var changes = (JObject)AgentView.QuestChanges(before, _world.Snapshot());
+
+        Assert.Equal(1182, (int)changes["added"]!.Single()["id"]!);
+        Assert.Equal(1180, (int)changes["removed"]!.Single()["id"]!);
+        var moved = changes["changed"]!.Single();
+        Assert.Equal(1178, (int)moved["id"]!);
+        Assert.Equal(4, (int)moved["monsters"]![0]!["done"]!);
+        // Награды и прочее неизменное — не повторяем
+        Assert.Null(moved["rewardChoices"]);
+        Assert.Null(moved["awardNpcTid"]);
+    }
+
+    [Fact]
+    public void Quest_changes_say_so_when_nothing_moved_or_not_read()
+    {
+        _world.Quests = [Kill(1178, "Испытание", 3)];
+        var before = _world.Snapshot();
+
+        Assert.Equal("без изменений", (string?)AgentView.QuestChanges(before, _world.Snapshot()));
+
+        _world.Quests = null;
+        Assert.Equal("не читаются", (string?)AgentView.QuestChanges(before, _world.Snapshot()));
+    }
+
+    [Fact]
+    public void Quest_progress_changes_with_collected_items()
+    {
+        _world.Quests = [new QuestInfo(1190, "Шкуры", 0, QuestGoals.Collect, 3518, [], [new QuestTarget(8001, 5, null)])];
+        var before = AgentView.QuestProgress(_world.Snapshot());
+        _world.QuestItems = [new InventoryItem(0, 8001, 0, 2, null, null)];
+
+        Assert.NotEqual(before, AgentView.QuestProgress(_world.Snapshot()));
+    }
+
+    [Fact]
+    public void Host_brief_has_hp_mp_level_exp_place_and_dead()
+    {
+        var brief = AgentView.HostBrief(_world.Snapshot().Host);
+
+        Assert.Equal(new[] { "hp", "maxHp", "mp", "maxMp", "level", "exp", "expToLevel", "at", "dead" }, brief.Properties().Select(p => p.Name));
+        Assert.False((bool)brief["dead"]!);
+    }
+
     [Fact]
     public void Find_gives_nearest_known_places()
     {

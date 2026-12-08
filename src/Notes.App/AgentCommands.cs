@@ -339,14 +339,14 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
 
     /// <summary>
     /// Ждать, пока что-то случится: прогресс задания, уровень, смерть, бот остановился — не дольше seconds (до 60). Вместо
-    /// частых опросов world.
+    /// частых опросов world. Ответ — перс коротко и только то, что стало с заданиями за время ожидания.
     /// </summary>
     private static JToken Wait(Place place, JObject request)
     {
         var seconds = (double?)request["seconds"] ?? 30;
         var limit = TimeSpan.FromSeconds(Math.Min(seconds, WaitMax.TotalSeconds));
-        var start = Now(place);
-        var progress = Progress(start);
+        var start = WithQuests(place);
+        var progress = AgentView.QuestProgress(start);
         var running = ControlCommands.OnUi(() => (object)place.Tab.IsRunning) is true;
         var clock = Stopwatch.StartNew();
         string reason = "время вышло";
@@ -364,7 +364,13 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
                 reason = $"новый уровень {now.Host.Level}";
                 break;
             }
-            if (Progress(now) is var p && p != progress && now.Quests is not null)
+            // Задания пришли только теперь (первый снимок с ними) — отсчёт от него, это не прогресс
+            if (start.Quests is null && now.Quests is not null)
+            {
+                (start, progress) = (now, AgentView.QuestProgress(now));
+                continue;
+            }
+            if (now.Quests is not null && AgentView.QuestProgress(now) != progress)
             {
                 reason = "прогресс заданий";
                 break;
@@ -376,20 +382,16 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
             }
         }
 
-        var world = AgentView.World(Now(place));
+        var end = Now(place);
         return new JObject
         {
             ["reason"] = reason,
             ["seconds"] = Math.Round(clock.Elapsed.TotalSeconds, 1),
-            ["host"] = world["host"],
-            ["quests"] = world["quests"],
+            ["host"] = AgentView.HostBrief(end.Host),
+            ["quests"] = AgentView.QuestChanges(start, end),
             ["bot"] = ControlCommands.OnUi(() => ControlCommands.TabStatus(place.Tab, place.Number)),
         };
     }
-
-    // Отпечаток прогресса заданий: сколько убито и собрано по каждой цели
-    private static string Progress(WorldState w) => w.Quests is not { } quests ? "" : string.Join(";", quests.Select(q =>
-        $"{q.Id}:{string.Join(",", q.Monsters.Select(m => $"{m.Done}/{w.QuestItemCount(m.DropItem)}"))}|{string.Join(",", q.Items.Select(i => i.Done ?? w.QuestItemCount(i.Tid)))}"));
 
     // NPC или моб из запроса: wid (0x… или число) или name — ближайший живой с этим названием (часть названия)
     private static NpcInfo Npc(Place place, JObject request)
