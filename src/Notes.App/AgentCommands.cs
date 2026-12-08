@@ -36,7 +36,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
     private static readonly HashSet<string> Acting =
     [
         "go", "approach", "target", "skill", "attack", "talk", "quest_take", "quest_return", "learn", "close_dialog", "dialog_choose",
-        "revive", "pickup", "gather", "equip", "stats", "hunt", "hunt_stop", "wait",
+        "revive", "pickup", "gather", "equip", "stats", "hunt", "hunt_stop", "wait", "stop_move",
     ];
 
     private sealed class Place(CharacterTab tab, int number, ClientConnection connection)
@@ -67,6 +67,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         {
             "world" => World(place),
             "find" => Find(place, Int(request, "tid")),
+            "stop_move" => new JObject { ["ok"] = true, ["text"] = place.Connection.StopMove() ? "остановлено" : "никуда не шёл" },
             "go" => Go(place, new Position(Float(request, "x"), Float(request, "h"), Float(request, "y")), request),
             "approach" => Approach(place, request),
             "target" => Act(place, new SelectTargetAction(Npc(place, request))),
@@ -116,7 +117,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         var limit = seconds > GoMax ? GoMax : seconds;
         var margin = (bool?)request["avoidMobs"] == true ? AggroMargin : (float?)null;
         Log(place, $"идти в ({goal.X:0.0}; {goal.Y:0.0}; h {goal.Height:0.0})");
-        return Result(place, place.Connection.Go(goal, limit, margin));
+        return Result(place, place.Connection.Go(goal, limit, margin, ControlRequest.Aborted.Value));
     }
 
     // К NPC или мобу: точка на линии от перса к нему, не доходя ApproachStop м; высота — его

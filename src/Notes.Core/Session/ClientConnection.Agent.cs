@@ -69,7 +69,39 @@ public sealed partial class ClientConnection
     }
 
     /// <summary>Идти нашим умным путём в точку мира, не дольше <paramref name="limit"/>.</summary>
-    public AgentResult Go(Position goal, TimeSpan limit, float? mobMargin = null)
+    public AgentResult Go(Position goal, TimeSpan limit, float? mobMargin = null, CancellationToken cancel = default)
+    {
+        using var move = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        _move = move;
+        try
+        {
+            return GoLocked(goal, limit, mobMargin, move.Token);
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _move, null, move);
+        }
+    }
+
+    /// <summary>Остановить «идти» агента (если идёт): перс встаёт на месте. false — никто не шёл.</summary>
+    public bool StopMove()
+    {
+        if (Volatile.Read(ref _move) is not { } move)
+            return false;
+        try
+        {
+            move.Cancel();
+            return true;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+    }
+
+    private CancellationTokenSource? _move;
+
+    private AgentResult GoLocked(Position goal, TimeSpan limit, float? mobMargin, CancellationToken cancel)
     {
         lock (_agentGate)
         {
@@ -82,7 +114,7 @@ public sealed partial class ClientConnection
             if (calls is null)
                 return new AgentResult(false, $"вызовы не подключились: {problem}");
 
-            var result = SmartGo.Run(planner, AgentReader(), calls.Caller, goal, limit, mobMargin: mobMargin);
+            var result = SmartGo.Run(planner, AgentReader(), calls.Caller, goal, limit, cancel, mobMargin: mobMargin);
             return new AgentResult(result.Arrived, result.Text);
         }
     }

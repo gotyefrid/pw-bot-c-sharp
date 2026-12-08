@@ -105,7 +105,32 @@ public sealed class ControlServer : IDisposable
         if (line is null)
             return;
 
-        var reply = Reply(line);
+        // Клиент закрыл канал, не дождавшись ответа (агента прервали) — долгая команда («идти») должна остановиться: ждём конца
+        // канала чтением, пока команда выполняется
+        using var aborted = new CancellationTokenSource();
+        var buffer = new byte[1];
+        _ = pipe.ReadAsync(buffer, 0, 1).ContinueWith(read =>
+        {
+            if (read.IsFaulted || read.IsCanceled || read.Result == 0)
+                try
+                {
+                    aborted.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+        }, TaskScheduler.Default);
+
+        JObject reply;
+        ControlRequest.Aborted.Value = aborted.Token;
+        try
+        {
+            reply = Reply(line);
+        }
+        finally
+        {
+            ControlRequest.Aborted.Value = CancellationToken.None;
+        }
         using var writer = new StreamWriter(pipe, ControlPipe.Utf8, 4096, leaveOpen: true) { NewLine = "\n" };
         await writer.WriteLineAsync(reply.ToString(Formatting.None)).ConfigureAwait(false);
         await writer.FlushAsync().ConfigureAwait(false);
@@ -148,4 +173,10 @@ public sealed class ControlServer : IDisposable
         }
         _stop.Dispose();
     }
+}
+
+/// <summary>Команда извне, которая сейчас выполняется: её отмена — клиент закрыл канал, не дождавшись ответа.</summary>
+public static class ControlRequest
+{
+    public static readonly AsyncLocal<CancellationToken> Aborted = new();
 }
