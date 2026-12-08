@@ -169,10 +169,17 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         return result;
     }
 
-    // Скилл учится без разговора с NPC (иначе «Служба недоступна»): сначала закрыть его окно
+    // Скилл учится без разговора с NPC и (1.4.6) при открытом окне «Умения» — иначе «Служба недоступна»: закрыть окно NPC,
+    // открыть окно умений, если оно закрыто (открытое не трогать: та же функция игры его прячет), и только потом учить
     private static JToken Learn(Place place, int id)
     {
         Act(place, new NpcDialogCloseAction());
+        if (Now(place).SkillDialogOpen == false)
+        {
+            Act(place, new OpenSkillDialogAction());
+            // Окно показывается сразу, а ответ сервера на разговор с «учителем умений» — следом
+            Thread.Sleep(300);
+        }
         return Act(place, new LearnSkillAction(id));
     }
 
