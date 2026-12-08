@@ -415,9 +415,29 @@ public class GroundFloorsTests
         Assert.True(path.Found, path.Problem);
         Assert.All(path.Points, p => Assert.Equal(0f, p.Height));
 
-        // Без надбавки — по крыше
-        var roof = new GroundPathFinder(HouseBetween(), WithJumps with { ModelClimbPenalty = 0 }).Find(P(0, 0), P(40, 0));
+        // Без надбавок за подъём и за метры по крыше — по крыше
+        var roof = new GroundPathFinder(HouseBetween(), WithJumps with { ModelClimbPenalty = 0, RoofCost = 0 }).Find(P(0, 0), P(40, 0));
         Assert.True(roof.Found, roof.Problem);
         Assert.Contains(roof.Points, p => p.Height > 5);
+    }
+
+    [Fact]
+    public void RoofMetersCostMoreThanGround()
+    {
+        // Подъём без надбавки, но 20 м по крыше 6 м дороже на 10 «ровных» метров — обход по земле (47 м против ~40) дешевле
+        var path = new GroundPathFinder(HouseBetween(), WithJumps with { ModelClimbPenalty = 0 }).Find(P(0, 0), P(40, 0));
+
+        Assert.True(path.Found, path.Problem);
+        Assert.All(path.Points, p => Assert.Equal(0f, p.Height));
+    }
+
+    [Fact]
+    public void LowPlateIsNotRoof()
+    {
+        // Плита 1,4 м — не крыша: метр по ней стоит как по земле
+        var plate = Space(0, Box(0, -5, 0, 20, 5, 1.4f));
+        var finder = new GroundPathFinder(plate, WithJumps);
+
+        Assert.Equal(10f, finder.Segment(5, 0, 1.4f, 15, 0)!.Value.Cost, 2);
     }
 }

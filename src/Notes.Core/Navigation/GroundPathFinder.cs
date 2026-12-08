@@ -80,6 +80,16 @@ public sealed record GroundPathOptions
     public float ModelClimbPenalty { get; init; } = 0.5f;
 
     /// <summary>
+    /// Метр по крыше (пол-модель выше рельефа или воды под ним больше чем на <see cref="RoofHeight"/>) дороже обычного на столько
+    /// метров: по земле, где можно пройти, лучше, чем по крышам — на крыше тросы и края, которых файлы не передают точно (08.12, шатёр
+    /// Города оборотней: путь шёл по крыше и упёрся в растяжку). Мост через реку — тоже «крыша», но обход ему обычно дороже.
+    /// </summary>
+    public float RoofCost { get; init; } = 0.5f;
+
+    /// <summary>Пол-модель выше рельефа (воды) больше чем на столько — крыша (<see cref="RoofCost"/>), м: плиты города (1,4 м) — не крыша.</summary>
+    public float RoofHeight { get; init; } = 3f;
+
+    /// <summary>
     /// Искать только в коридоре вокруг грубого пути (<see cref="GroundRouteMap"/>): клетки сетки дальше <see cref="GroundCorridor.Width"/>
     /// от его ломаной — как стена. null — в прямоугольнике вокруг начала и цели, как обычно.
     /// </summary>
@@ -829,6 +839,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     // Опоры на мелких шагах (без тел и цены): чтобы не заводить список на каждый шаг
     private readonly float[] _heights = new float[8];
     private readonly bool[] _flat = new bool[8];
+    private readonly bool[] _roof = new bool[8];
 
     /// <summary>
     /// Метр прямой (px; py) → (x; y) мелкими шагами по опоре от ног <paramref name="foot"/>. Null — пол-модель не встретился, а начали
@@ -872,6 +883,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             }
             // Уступ на модель и спуск с её края — отвесно, цена — длина шага (как съехать по стене)
             _flat[k] = steep;
+            _roof[k] = model && Options.RoofCost > 0 && Ground(qx, qy) is { } under && floor.Height - under > Options.RoofHeight;
             _heights[k] = h = floor.Height;
             onModel = model;
             used |= model;
@@ -884,6 +896,8 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             float qx = px + (x - px) * k / n, qy = py + (y - py) * k / n;
             var rise = (_heights[k] - _heights[k - 1]) / e;
             cost += _flat[k] ? e : e * (1 + rise * rise);
+            if (_roof[k])
+                cost += e * Options.RoofCost;
             cost += Danger(qx, qy, _heights[k], e, ref inside);
             // Тела — в конце метра, как у рельефа (шар 0,6 м щелей не оставит); конец прямой — без проверки. Сошли вниз — тело от
             // прежней высоты: шар шире круга опоры и у края уступа задевает его самого (сошли с бока пандуса — упёрлись бы)
