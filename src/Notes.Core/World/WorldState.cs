@@ -492,6 +492,9 @@ public sealed record NpcInfo(
     /// <summary>Название эффекта (<see cref="MobEffects.Name"/>); null — эффекта нет.</summary>
     public string? EffectName => MobEffects.Name(Effect);
 
+    /// <summary>Размер тела по модели: радиус и рост; null — неизвестен (поле не найдено для сервера или модель ещё не загрузилась).</summary>
+    public NpcBody? Body { get; init; }
+
     /// <summary>
     /// Почему цель (<see cref="TargetWid"/>) — перс или пет: что это подтвердило; ставит <see cref="NpcTracker"/>.
     /// <see cref="AggroSign.None"/> — цель не наша или моб не толковали (снимок прямо из читателя).
@@ -502,6 +505,25 @@ public sealed record NpcInfo(
     public bool InCombatPose => !IsDead && Pose is NpcPose.Fighting or NpcPose.Running;
 
     public bool IsDead => State == NpcState.Dead;
+}
+
+/// <summary>
+/// Тело моба или NPC по ящику его модели: <see cref="Radius"/> — круг на земле, в который ящик помещается при любом повороте,
+/// <see cref="Height"/> — рост от ног, м.
+/// </summary>
+public readonly record struct NpcBody(float Radius, float Height)
+{
+    /// <summary>Больше этого полуширина или полурост — не ящик модели, а мусор в памяти (модель не загрузилась), м.</summary>
+    private const float Largest = 50f;
+
+    /// <summary>
+    /// Из половин ящика модели (по X, рост, по Y): радиус — половина диагонали ящика по земле, рост — две половины. Ящик не
+    /// повёрнут вместе с моделью, поэтому круг берёт его углы. Нули, отрицательные и огромные числа — null.
+    /// </summary>
+    public static NpcBody? FromExtents(float x, float height, float y)
+        => Good(x) && Good(height) && Good(y) ? new NpcBody((float)Math.Sqrt(x * x + y * y), 2 * height) : null;
+
+    private static bool Good(float half) => half > 0 && half <= Largest;
 }
 
 public enum GroundItemKind

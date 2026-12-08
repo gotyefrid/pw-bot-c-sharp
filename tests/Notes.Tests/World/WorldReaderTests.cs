@@ -845,6 +845,31 @@ public class WorldReaderTests
         Assert.Equal(expected, Assert.Single(Reader(p).Read().Npcs).Pose);
     }
 
+    [Fact]
+    public void NpcBodyComesFromItsModelBox()
+    {
+        // Половины ящика модели: по X, рост, по Y — радиус по углам ящика, рост целиком
+        var p = new ProfileCatalog().Load("comeback146").Data;
+        var npc = ComebackWorldWithMob(p);
+        _memory.WriteUInt32(npc + p.Npc.Type, 7);
+        _memory.WriteBytes(npc + p.Npc.Extents, System.BitConverter.GetBytes(3f));
+        _memory.WriteBytes(npc + p.Npc.Extents + 4, System.BitConverter.GetBytes(2.5f));
+        _memory.WriteBytes(npc + p.Npc.Extents + 8, System.BitConverter.GetBytes(4f));
+
+        Assert.Equal(new NpcBody(5f, 5f), Assert.Single(Reader(p).Read().Npcs).Body);
+    }
+
+    [Theory]
+    [InlineData("comeback146")] // модель не загрузилась — в ящике нули
+    [InlineData("pwclassic136")] // поле не найдено для сервера
+    public void NpcBodyIsUnknownWithoutModelBox(string server)
+    {
+        var p = new ProfileCatalog().Load(server).Data;
+        ComebackWorldWithMob(p);
+
+        Assert.Null(Assert.Single(Reader(p).Read().Npcs).Body);
+    }
+
     [Theory]
     [InlineData(9, 0x80100020u)] // пет — на кого идёт
     [InlineData(6, 0u)]          // у моба в этом месте другое — не читаем

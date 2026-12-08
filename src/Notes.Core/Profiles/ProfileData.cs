@@ -531,6 +531,11 @@ public sealed class NpcOffsets
     public uint Pose { get; init; }
     /// <summary>Эффект моба — надпись под рамкой цели (<see cref="World.MobEffects"/>); 0 — не найдено.</summary>
     public uint Effect { get; init; }
+    /// <summary>
+    /// Размер модели: три float — половина ширины по X, половина роста, половина ширины по Y (ящик модели без поворота). Из него —
+    /// радиус и рост тела NPC (<see cref="World.NpcInfo.Body"/>); 0 — не найдено.
+    /// </summary>
+    public uint Extents { get; init; }
 }
 
 /// <summary>
