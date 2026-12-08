@@ -123,6 +123,13 @@ public static class BotTools
         yield return Tool("revive", "Воскреснуть в ближнем городе (перс мёртв).");
         yield return Tool("pickup", "Поднять ближайший предмет с земли (name — часть названия).", Props(("name", "string", "Название (часть)")));
         yield return Tool("gather", "Собрать ближайший ресурс (name — часть названия): копать, рвать.", Props(("name", "string", "Название (часть)")));
+        yield return Tool("equip", "Надеть вещь из ячейки сумки slot (bag в world) в ячейку экипировки equipSlot (оружие — 0, по умолчанию).",
+            Props(("slot", "integer", "Ячейка сумки"), ("equipSlot", "integer", "Ячейка экипировки")), "slot");
+        yield return Tool("stats",
+            "Вложить свободные очки характеристик (statPoints в world): сколько добавить в vitality (выносливость), energy (интеллект), "
+            + "strength (сила), agility (ловкость). Сразу, без отмены.",
+            Props(("vitality", "integer", "Выносливость"), ("energy", "integer", "Интеллект"), ("strength", "integer", "Сила"),
+                ("agility", "integer", "Ловкость")));
         yield return Tool("hunt",
             "Бой — боту: режим «Бить мобов» только по списку mobs (названия, как в world), центр — где стоит перс, радиус radius м "
             + "(по умолчанию 30), и «Старт». Бот бьёт своей связкой скиллов (настройки combat). Следить — wait, закончить — hunt_stop.",

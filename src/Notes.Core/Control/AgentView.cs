@@ -33,6 +33,11 @@ public static class AgentView
                 ["exp"] = h.Exp,
                 ["expToLevel"] = h.ExpToLevel,
                 ["money"] = h.Money,
+                ["statPoints"] = h.StatPoints,
+                ["stats"] = h.Stats is { } s ? new JObject
+                {
+                    ["vitality"] = s.Vitality, ["energy"] = s.Energy, ["strength"] = s.Strength, ["agility"] = s.Agility,
+                } : null,
                 ["at"] = At(h.Position),
                 ["flying"] = h.Flying,
                 ["inWater"] = h.InWater,

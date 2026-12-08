@@ -1129,6 +1129,8 @@ public class ActionRunnerTests
         public CallResult TeleportRune(InventoryItem rune, int waypoint) => Slow();
         public CallResult TeamAssist(uint wid) => Slow();
         public CallResult Meditate(bool sit) => Slow();
+        public CallResult EquipItem(int bagSlot, int equipSlot) => Slow();
+        public CallResult AddStats(int vitality, int energy, int strength, int agility) => Slow();
         public CallResult Follow(uint wid) => Slow();
         public CallResult PrivateChat(string nick, string text, uint wid = 0) => Slow();
         public CallResult Jump() => Slow();

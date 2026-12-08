@@ -169,6 +169,12 @@ public sealed class PacketFormats
     /// <summary>Команда «медитация: встать» (без данных). 0 — не найдено.</summary>
     public uint StandUpCommand { get; init; }
 
+    /// <summary>Команда «надеть» (данные — ячейка сумки и ячейка экипировки, по байту). 0 — не найдено.</summary>
+    public uint EquipItemCommand { get; init; }
+
+    /// <summary>Команда «вложить свободные очки» (данные — 4 числа: выносливость, интеллект, сила, ловкость). 0 — не найдено.</summary>
+    public uint AddStatsCommand { get; init; }
+
     /// <summary>Сообщение игре «следовать за игроком» (в очередь сообщений, postMessage; параметр — его WID). 0 — не найдено.</summary>
     public uint FollowMessage { get; init; }
 
@@ -312,6 +318,10 @@ public sealed class HostOffsets
     public uint Class { get; init; }
     /// <summary>Деньги перса (int, как внизу сумки). 0 — не найдено.</summary>
     public uint Money { get; init; }
+    /// <summary>Свободные очки характеристик (int, «Доступно» в окне характеристик). 0 — не найдено.</summary>
+    public uint StatPoints { get; init; }
+    /// <summary>Характеристики — четыре int подряд: выносливость, интеллект, сила, ловкость (с вещами). 0 — не найдено.</summary>
+    public uint Stats { get; init; }
     /// <summary>
     /// Код, который читает таблицу «опыт до следующего уровня» по уровню перса: на месте <see cref="ExpTableAt"/> — адрес X,
     /// нужно на уровне L — [X + L × 4]. null — не найдено для сервера.

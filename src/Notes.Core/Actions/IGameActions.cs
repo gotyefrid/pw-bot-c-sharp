@@ -91,6 +91,12 @@ public interface IGameActions
     /// <summary>Медитация: сесть (<paramref name="sit"/>) или встать.</summary>
     CallResult Meditate(bool sit);
 
+    /// <summary>Надеть вещь из ячейки сумки <paramref name="bagSlot"/> в ячейку экипировки <paramref name="equipSlot"/>.</summary>
+    CallResult EquipItem(int bagSlot, int equipSlot);
+
+    /// <summary>Вложить свободные очки: сколько добавить в выносливость, интеллект, силу и ловкость (как «Сохранить» в окне характеристик).</summary>
+    CallResult AddStats(int vitality, int energy, int strength, int agility);
+
     /// <summary>«Следовать» за игроком: ведёт сам клиент.</summary>
     CallResult Follow(uint wid);
 

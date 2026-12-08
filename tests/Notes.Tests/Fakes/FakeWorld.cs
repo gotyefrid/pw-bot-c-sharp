@@ -228,6 +228,8 @@ internal sealed class FakeActions : IGameActions, IGameKeys
     public CallResult TeleportRune(InventoryItem rune, int waypoint) => Record($"rune {rune.Tid} {waypoint}");
     public CallResult TeamAssist(uint wid) => Record($"assist {wid:X}");
     public CallResult Meditate(bool sit) => Record(sit ? "sit" : "stand");
+    public CallResult EquipItem(int bagSlot, int equipSlot) => Record($"equip {bagSlot} {equipSlot}");
+    public CallResult AddStats(int vitality, int energy, int strength, int agility) => Record($"stats {vitality} {energy} {strength} {agility}");
     public CallResult Follow(uint wid) => Record($"follow {wid:X}");
     public CallResult PrivateChat(string nick, string text, uint wid = 0) => Record($"whisper {nick}: {text}");
 

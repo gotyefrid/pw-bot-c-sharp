@@ -360,6 +360,38 @@ public sealed class GameCaller : IGameActions
         return Call(GameFunctions.SendPacket, packet, ("size", (uint)packet.Length));
     }
 
+    public CallResult EquipItem(int bagSlot, int equipSlot)
+    {
+        var command = _profile.Packets.EquipItemCommand;
+        if (command == 0)
+            return CallResult.Refused("надеть: команда не найдена (packets.equipItemCommand)");
+        if (bagSlot is < 0 or > 255 || equipSlot is < 0 or > 255)
+            return CallResult.Refused($"надеть: ячейка вне 0…255 (сумка {bagSlot}, экипировка {equipSlot})");
+
+        var packet = new byte[4];
+        BitConverter.GetBytes((ushort)command).CopyTo(packet, 0);
+        packet[2] = (byte)bagSlot;
+        packet[3] = (byte)equipSlot;
+        return Call(GameFunctions.SendPacket, packet, ("size", (uint)packet.Length));
+    }
+
+    public CallResult AddStats(int vitality, int energy, int strength, int agility)
+    {
+        var command = _profile.Packets.AddStatsCommand;
+        if (command == 0)
+            return CallResult.Refused("характеристики: команда не найдена (packets.addStatsCommand)");
+        if (vitality < 0 || energy < 0 || strength < 0 || agility < 0)
+            return CallResult.Refused("характеристики: очки только добавляются");
+
+        var packet = new byte[18];
+        BitConverter.GetBytes((ushort)command).CopyTo(packet, 0);
+        BitConverter.GetBytes(vitality).CopyTo(packet, 2);
+        BitConverter.GetBytes(energy).CopyTo(packet, 6);
+        BitConverter.GetBytes(strength).CopyTo(packet, 10);
+        BitConverter.GetBytes(agility).CopyTo(packet, 14);
+        return Call(GameFunctions.SendPacket, packet, ("size", (uint)packet.Length));
+    }
+
     /// <summary>«Ассист»: взять в цель то же, что в цели у члена пати <paramref name="wid"/>, как пунктом его меню. Цель ставит ответ сервера.</summary>
     public CallResult TeamAssist(uint wid)
     {

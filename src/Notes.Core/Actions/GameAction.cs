@@ -812,6 +812,57 @@ public sealed class UseItemAction(InventoryItem item, ItemUse use, PotionKind? p
     }
 }
 
+/// <summary>Надеть вещь из сумки в ячейку экипировки (оружие — 0). Подтверждение — в этой ячейке вещь с тем же tid.</summary>
+public sealed class EquipItemAction(InventoryItem item, int equipSlot) : GameAction
+{
+    public InventoryItem Item { get; } = item;
+    public int EquipSlot { get; } = equipSlot;
+
+    public override string Name => $"надеть {Item.Name ?? $"tid {Item.Tid}"} (ячейка {Item.Slot} → {EquipSlot})";
+    public override ActionSlot Slot => ActionSlot.Item;
+    public override uint SlotId => (uint)Item.Slot;
+    public override TimeSpan Timeout => TimeSpan.FromSeconds(3);
+    public override ActionStatus TimeoutStatus => ActionStatus.Rejected;
+
+    public override string? Precondition(WorldState now)
+        => now.Inventory.Any(i => i.Slot == Item.Slot && i.Tid == Item.Tid) ? null : "предмета уже нет в сумке";
+
+    public override CallResult Send(GameControl control, WorldState now) => control.Calls.EquipItem(Item.Slot, EquipSlot);
+
+    public override Verdict Check(WorldState start, WorldState now)
+        => now.Equipment.Any(i => i.Slot == EquipSlot && i.Tid == Item.Tid) ? Verdict.Confirmed("надето") : Verdict.Pending;
+}
+
+/// <summary>
+/// Вложить свободные очки в характеристики. Подтверждение — свободных очков стало меньше на вложенное (без поля — характеристики
+/// выросли).
+/// </summary>
+public sealed class AddStatsAction(int vitality, int energy, int strength, int agility) : GameAction
+{
+    public override string Name => $"характеристики: +{vitality} внсл, +{energy} интл, +{strength} сила, +{agility} ловк";
+    public override ActionSlot Slot => ActionSlot.Bank;
+    public override TimeSpan Timeout => TimeSpan.FromSeconds(3);
+    public override ActionStatus TimeoutStatus => ActionStatus.Rejected;
+
+    private int Total => vitality + energy + strength + agility;
+
+    public override string? Precondition(WorldState now)
+        => Total <= 0 ? "нечего вкладывать"
+            : now.Host.StatPoints is { } free && free < Total ? $"свободных очков {free}, а вложить {Total}" : null;
+
+    public override CallResult Send(GameControl control, WorldState now) => control.Calls.AddStats(vitality, energy, strength, agility);
+
+    public override Verdict Check(WorldState start, WorldState now)
+    {
+        if (start.Host.StatPoints is { } before && now.Host.StatPoints is { } after)
+            return after <= before - Total ? Verdict.Confirmed($"свободных {before} → {after}") : Verdict.Pending;
+        if (start.Host.Stats is { } was && now.Host.Stats is { } stats)
+            return stats.Vitality + stats.Energy + stats.Strength + stats.Agility >= was.Vitality + was.Energy + was.Strength + was.Agility + Total
+                ? Verdict.Confirmed() : Verdict.Pending;
+        return Verdict.Confirmed();
+    }
+}
+
 /// <summary>Подобрать «как мышкой»: персонаж бежит к предмету. Подтверждение — предмет пропал с земли.</summary>
 public sealed class PickupAction(GroundItem item) : GameAction
 {

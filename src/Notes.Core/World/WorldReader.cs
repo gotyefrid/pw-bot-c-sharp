@@ -86,7 +86,7 @@ public sealed class WorldReader
         var h = profile.Host;
         _hostSize = BlockSize(h.NamePointer, h.CastFlag, h.Wid, h.Level, h.Hp, h.Mp, h.MaxHp, h.MaxMp, h.TargetId, h.PetFoodCooldown,
             h.HpPotionCooldown, h.HpPotionCooldownFull, h.MpPotionCooldown, h.MpPotionCooldownFull,
-            h.Location + 8, h.Inventory, h.Bank, h.Equipment, h.QuestItems, h.Skills, h.SkillsCount, h.PetManager, h.GatherTarget, h.WorkMan, h.GatherElapsed, h.GatherTotal, h.CastingSkill, h.MoveEnv, h.Sitting, h.Exp, h.Chi, h.Money, h.Class, h.JumpCount, h.JumpSpeed, h.RunSpeed, h.FlySpeed);
+            h.Location + 8, h.Inventory, h.Bank, h.Equipment, h.QuestItems, h.Skills, h.SkillsCount, h.PetManager, h.GatherTarget, h.WorkMan, h.GatherElapsed, h.GatherTotal, h.CastingSkill, h.MoveEnv, h.Sitting, h.Exp, h.Chi, h.Money, h.StatPoints, h.Stats + 16, h.Class, h.JumpCount, h.JumpSpeed, h.RunSpeed, h.FlySpeed);
         var n = profile.Npc;
         // Расстояние из памяти не читаем — считаем из координат (WorldState); его смещение нужно только сверке в Probe selftest
         _npcSize = BlockSize(n.Wid, n.Tid, n.Type, n.State, n.Level, n.Hp, n.MaxHp, n.Target, n.CastTarget, n.AttackTarget, n.PetTarget, n.NamePointer, n.Location + 8, n.Essence,
@@ -207,6 +207,9 @@ public sealed class WorldReader
             Chi = h.Chi == 0 ? null : block.Int32(h.Chi),
             ExpToLevel = ReadExpToLevel((int)Field(block, h.Level)),
             Money = h.Money == 0 ? null : block.Int32(h.Money),
+            StatPoints = h.StatPoints == 0 ? null : block.Int32(h.StatPoints),
+            Stats = h.Stats == 0 ? null
+                : new HostStats(block.Int32(h.Stats), block.Int32(h.Stats + 4), block.Int32(h.Stats + 8), block.Int32(h.Stats + 12)),
             Class = h.Class == 0 ? null : block.Int32(h.Class),
             Jumps = h.JumpCount == 0 ? null : block.Int32(h.JumpCount),
             JumpSpeed = h.JumpSpeed == 0 ? null : block.Float(h.JumpSpeed),

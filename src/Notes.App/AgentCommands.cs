@@ -36,7 +36,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
     private static readonly HashSet<string> Acting =
     [
         "go", "approach", "target", "skill", "attack", "talk", "quest_take", "quest_return", "learn", "close_dialog", "revive", "pickup",
-        "gather", "hunt", "hunt_stop", "wait",
+        "gather", "equip", "stats", "hunt", "hunt_stop", "wait",
     ];
 
     private sealed class Place(CharacterTab tab, int number, ClientConnection connection)
@@ -80,6 +80,8 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
             "revive" => Act(place, new ReviveInTownAction()),
             "pickup" => Act(place, new PickupAction(Ground(place, request))),
             "gather" => Act(place, new GatherAction(Ground(place, request))),
+            "equip" => Equip(place, request),
+            "stats" => Act(place, new AddStatsAction(Opt(request, "vitality"), Opt(request, "energy"), Opt(request, "strength"), Opt(request, "agility"))),
             "hunt" => Hunt(place, request),
             "hunt_stop" => HuntStop(place),
             "wait" => Wait(place, request),
@@ -140,6 +142,16 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
             throw new ControlException("Нет цели: сначала target (или self: true — на себя, approach: true — игра подведёт к цели сама)");
         return Act(place, new SkillAction(id, approach ? 0 : target, approach));
     }
+
+    private static JToken Equip(Place place, JObject request)
+    {
+        var slot = Int(request, "slot");
+        var item = Now(place).Inventory.FirstOrDefault(i => i.Slot == slot)
+            ?? throw new ControlException($"В ячейке сумки {slot} ничего нет");
+        return Act(place, new EquipItemAction(item, Opt(request, "equipSlot")));
+    }
+
+    private static int Opt(JObject request, string name) => (int?)request[name] ?? 0;
 
     private static JToken Act(Place place, GameAction action)
     {

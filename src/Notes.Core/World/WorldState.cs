@@ -271,6 +271,12 @@ public sealed record HostState(
     /// <summary>Деньги перса; null — поле не найдено для этого сервера.</summary>
     public int? Money { get; init; }
 
+    /// <summary>Свободные очки характеристик; null — поле не найдено для этого сервера.</summary>
+    public int? StatPoints { get; init; }
+
+    /// <summary>Характеристики (с вещами); null — поле не найдено для этого сервера.</summary>
+    public HostStats? Stats { get; init; }
+
     /// <summary>Класс, номер как в игре (<see cref="PlayerClasses"/>); null — поле не найдено для этого сервера.</summary>
     public int? Class { get; init; }
 
@@ -764,3 +770,6 @@ public static class Habitats
             : string.Join(", ", new[] { (Habitat.Ground, "земля"), (Habitat.Water, "вода"), (Habitat.Air, "воздух") }
                 .Where(x => (h & x.Item1) != 0).Select(x => x.Item2));
 }
+
+/// <summary>Характеристики перса, как в окне: выносливость, интеллект, сила, ловкость.</summary>
+public sealed record HostStats(int Vitality, int Energy, int Strength, int Agility);
