@@ -693,6 +693,10 @@
   // и в interfaces.pck
   "ui": { "managers": "0x10", "inGame": "0x8", "active": "0xC", "npcDialog": "0x734", "shopDialog": "0x7E0", "whisperSentText": "233" },
 
+  // Текст и варианты окна разговора с NPC (что это и как найти — в comeback146.jsonc): здесь не проверено. Функции выбора
+  // варианта (npcDialogChoose) тоже нет
+  "npcTalk": { "options": "", "content": "", "listItems": "", "listCount": "", "itemSize": "" },
+
   // Экран входа и сообщения — окна клиента изнутри (как и что это — см. pwclassic136.jsonc). Проверено 06.11 на живом клиенте
   // (Probe ui scan): менеджер CECLoginUIMan, массив окон в +0xC4 (у PW Classic +0x414), окна Win_Agreement, Win_Login,
   // Win_Select. Элементы — как у PW Classic, но список на 8 раньше (+0x1CC), текст на 4 раньше (+0xB8), фокус +0xE8 (Tab меняет

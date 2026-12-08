@@ -51,6 +51,7 @@ public sealed class ProfileData
     /// <summary>Что сделать у NPC сразу после сдачи задания: номер задания → шаги.</summary>
     public Dictionary<int, QuestScript> QuestScripts { get; init; } = new();
     public UiOffsets Ui { get; init; } = new();
+    public NpcTalkOffsets NpcTalk { get; init; } = new();
     public LoginScreenOffsets LoginScreen { get; init; } = new();
     public GameFilesData GameFiles { get; init; } = new();
     /// <summary>Карта пришедшего с сервера кода (<see cref="ServerCodeOffsets"/>): null — на этом клиенте не проверяли.</summary>
@@ -94,6 +95,27 @@ public sealed class UiOffsets
     /// личку. 0 — не найдено: бот после лички из Telegram строку у себя не пишет.
     /// </summary>
     public uint WhisperSentText { get; init; }
+}
+
+/// <summary>
+/// Что внутри окна разговора с NPC (<see cref="UiOffsets.NpcDialog"/>): текст и варианты ответа. Текст элемента окна — по
+/// <see cref="LoginScreenOffsets.ControlText"/>. 0 — не найдено: бот окно видит, но не читает.
+/// </summary>
+public sealed class NpcTalkOffsets
+{
+    /// <summary>Поле окна: список вариантов ответа (элемент-список).</summary>
+    public uint Options { get; init; }
+    /// <summary>Поле окна: текст разговора (элемент-текст).</summary>
+    public uint Content { get; init; }
+    /// <summary>
+    /// Строки элемента-списка: [список + ListItems] — массив строк подряд по <see cref="ItemSize"/> байт; в начале строки — указатель
+    /// на её текст (UTF-16).
+    /// </summary>
+    public uint ListItems { get; init; }
+    /// <summary>Сколько строк в элементе-списке (int).</summary>
+    public uint ListCount { get; init; }
+    /// <summary>Размер строки элемента-списка, байт.</summary>
+    public uint ItemSize { get; init; }
 }
 
 /// <summary>

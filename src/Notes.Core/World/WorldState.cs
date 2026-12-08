@@ -148,6 +148,11 @@ public sealed record WorldState(
     /// </summary>
     public bool? NpcDialogOpen { get; init; }
 
+    /// <summary>
+    /// Текст и варианты ответа открытого окна разговора с NPC; null — окно закрыто или на этом сервере его содержимое не найдено.
+    /// </summary>
+    public NpcTalk? NpcTalk { get; init; }
+
     /// <summary>Сообщения окна чата, старые первыми; пусто — нет или на этом сервере не найдены.</summary>
     public IReadOnlyList<ChatMessage> Chat { get; init; } = [];
 

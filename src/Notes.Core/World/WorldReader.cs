@@ -43,6 +43,7 @@ public sealed class WorldReader
     private readonly SkillRangeReader _ranges;
     private readonly SkillCostReader _costs;
     private readonly TeleportReader _teleports;
+    private readonly NpcTalkReader _talk;
     private readonly int _hostSize;
     private readonly int _npcSize;
     private readonly int _itemSize;
@@ -82,6 +83,7 @@ public sealed class WorldReader
         _ranges = new SkillRangeReader(memory, profile.Skill.Range);
         _costs = new SkillCostReader(memory, profile.Skill.Range);
         _teleports = new TeleportReader(memory, roots, profile);
+        _talk = new NpcTalkReader(memory, roots, profile);
 
         var h = profile.Host;
         _hostSize = BlockSize(h.NamePointer, h.CastFlag, h.Wid, h.Level, h.Hp, h.Mp, h.MaxHp, h.MaxMp, h.TargetId, h.PetFoodCooldown,
@@ -122,6 +124,7 @@ public sealed class WorldReader
         var bankSlots = 0;
         var bank = Requests.Bank && _p.Host.Bank != 0 ? ReadInventory(Field(hostBlock, _p.Host.Bank), out bankSlots) : null;
         var equipment = _p.Host.Equipment != 0 ? ReadInventory(Field(hostBlock, _p.Host.Equipment), out _) : [];
+        var dialogOpen = ReadNpcDialogOpen();
 
         return new WorldState(time, watch.Elapsed, host, npcs, items, inventory, skills, pet)
         {
@@ -142,7 +145,8 @@ public sealed class WorldReader
             HasFlyer = _p.Host.Equipment == 0 || _p.Host.FlyerSlot is not { } flyer ? null : equipment.Any(i => i.Slot == flyer),
             Attacks = ReadAttacks(world),
             Chat = ReadChat(),
-            NpcDialogOpen = ReadNpcDialogOpen(),
+            NpcDialogOpen = dialogOpen,
+            NpcTalk = dialogOpen == true ? _talk.Read() : null,
             Party = ReadParty(game, hostBlock) ?? PartyInfo.None,
         };
     }

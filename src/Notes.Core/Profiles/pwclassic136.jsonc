@@ -709,6 +709,10 @@
   // interfaces\ingame.stf здесь нет — он внутри interfaces.pck
   "ui": { "managers": "0x14", "inGame": "0x8", "active": "0xC", "npcDialog": "0x69C", "shopDialog": "0x74C", "whisperSentText": "233" },
 
+  // Текст и варианты окна разговора с NPC (что это и как найти — в comeback146.jsonc): здесь не проверено. Функции выбора
+  // варианта (npcDialogChoose) тоже нет
+  "npcTalk": { "options": "", "content": "", "listItems": "", "listCount": "", "itemSize": "" },
+
   // Экран входа и сообщения — окна клиента изнутри (библиотека AUI). Текущий менеджер окон — [менеджеры + ui.inGame]: на экране
   // входа там CECLoginUIMan (ui.active = 0), в мире CECGameUIMan, пока грузится — 0. Проверено 06.11 на живом клиенте (Probe ui):
   // логин, неверный пароль, «нет сервера» (сервер закрыт на роутере), выбор персонажа, вход в мир.

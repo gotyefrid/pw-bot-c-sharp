@@ -7,6 +7,7 @@ using Notes.Core.Clients;
 using Notes.Core.Memory;
 using Notes.Core.Profiles;
 using Notes.Core.Session;
+using Notes.Core.World;
 
 namespace Notes.Probe;
 
@@ -117,6 +118,17 @@ internal static class UiCommands
                 if (!game.TryReadUInt32(node + o.ControlNext, out node))
                     break;
             }
+        }
+
+        // Варианты ответа окна NPC (и задания-сообщения) — номерами, как их ждёт act npc-choose
+        if (inWorld && roots.TryNpcDialog(out var npc) && new NpcTalkReader(game, roots, profile).Read() is { } talk)
+        {
+            var flag = new byte[1];
+            var open = game.TryRead(npc + o.DialogShown, flag, 1) && flag[0] != 0;
+            Console.WriteLine();
+            Console.WriteLine($"Окно NPC {(open ? "открыто" : "закрыто")}, вариантов: {talk.Options.Count}");
+            for (var i = 0; i < talk.Options.Count; i++)
+                Console.WriteLine($"  {i + 1}. {talk.Options[i]}");
         }
 
         return 0;
