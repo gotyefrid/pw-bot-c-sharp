@@ -271,6 +271,9 @@
     // 328, 329, 330, 167 — названия из configs.pck
     "skills": "0x1504",
     "skillsCount": "0x1508",
+    // Пассивные скиллы — как найти, см. comeback146.jsonc; здесь не проверено
+    "passiveSkills": "",
+    "passiveSkillsCount": "",
     // Где персонаж: 0x790 → 0x6D0 (6). Probe port 08.10: взлёт — 0 → 2
     "moveEnv": "0x6D0",
     // Флаги состояния, бит 0x20 — сидит в медитации. Probe 19.11: act sit — 32768 → 32800, act stand — обратно (3 раза).

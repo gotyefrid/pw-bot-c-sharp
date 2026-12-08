@@ -472,7 +472,7 @@ public sealed class NpcLearnSkillAction(int skillId) : GameAction
 /// <summary>
 /// Выучить скилл персонажу (тот же пакет, что у учителя, — услуга «выучить скилл»). На Comeback скиллы учатся где угодно, из окна
 /// «Умения», — но только без разговора с NPC: при открытом диалоге сервер отдаёт услугу этому NPC и отвечает «Служба недоступна».
-/// Подтверждение — скилл появился у перса или вырос его уровень; нет за 2 с — отказ (мало денег или духа, не тот уровень, бой).
+/// Подтверждение — скилл (активный или пассивный) появился у перса или вырос его уровень; нет за 2 с — отказ (мало денег или духа, не тот уровень, бой).
 /// </summary>
 public sealed class LearnSkillAction(int skillId) : GameAction
 {
@@ -484,8 +484,8 @@ public sealed class LearnSkillAction(int skillId) : GameAction
 
     public override Verdict Check(WorldState start, WorldState now)
     {
-        var before = start.Skill(skillId)?.Level ?? 0;
-        return now.Skill(skillId) is { } skill && skill.Level > before ? Verdict.Confirmed($"уровень {before} → {skill.Level}") : Verdict.Pending;
+        var before = start.LearnedSkill(skillId)?.Level ?? 0;
+        return now.LearnedSkill(skillId) is { } skill && skill.Level > before ? Verdict.Confirmed($"уровень {before} → {skill.Level}") : Verdict.Pending;
     }
 }
 

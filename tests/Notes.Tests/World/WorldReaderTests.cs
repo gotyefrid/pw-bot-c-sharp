@@ -545,6 +545,51 @@ public class WorldReaderTests
     }
 
     [Fact]
+    public void PassiveSkillsAreReadSeparatelyWithLevel()
+    {
+        // 1.4.6, как у оборотня в игре: активные 102 ур. 2 и 195, пассивный 109 «Сила зверя» ур. 1 — свой массив в персе
+        var p = new ProfileCatalog().Load("comeback146").Data;
+        var host = BuildWorld(profile: p);
+        _memory.Map(host, 0x2000);
+        const uint active = 0x2000_0000, passive = 0x2001_0000, hammer = 0x2002_0000, choke = 0x2003_0000, beast = 0x2004_0000;
+        _memory.WriteUInt32(host + p.Host.Skills, active);
+        _memory.WriteUInt32(host + p.Host.SkillsCount, 2);
+        _memory.WriteUInt32(host + p.Host.PassiveSkills, passive);
+        _memory.WriteUInt32(host + p.Host.PassiveSkillsCount, 1);
+        _memory.Map(active, 8);
+        _memory.WriteUInt32(active, hammer);
+        _memory.WriteUInt32(active + 4, choke);
+        _memory.Map(passive, 4);
+        _memory.WriteUInt32(passive, beast);
+        foreach (var (skill, id, level) in new[] { (hammer, 102u, 2u), (choke, 195u, 1u), (beast, 109u, 1u) })
+        {
+            _memory.Map(skill, 0x40);
+            _memory.WriteUInt32(skill + p.Skill.Id, id);
+            _memory.WriteUInt32(skill + p.Skill.Level, level);
+        }
+
+        var w = Reader(p).Read();
+
+        Assert.Equal([102, 195], w.Skills.Select(s => s.Id));
+        Assert.All(w.Skills, s => Assert.False(s.Passive));
+        var beastPower = Assert.Single(w.PassiveSkills);
+        Assert.Equal((109, 1, true), (beastPower.Id, beastPower.Level, beastPower.Passive));
+        Assert.Null(w.Skill(109));
+        Assert.Same(beastPower, w.LearnedSkill(109));
+        Assert.Equal(2, w.LearnedSkill(102)!.Level);
+    }
+
+    [Fact]
+    public void NoPassiveSkillsWhereNotFoundForServer()
+    {
+        // В профиле PW Classic пассивные не найдены ("") — список пуст, активные читаются как раньше
+        Assert.Equal(0u, Profile.Host.PassiveSkills);
+        BuildWorld();
+
+        Assert.Empty(Reader().Read().PassiveSkills);
+    }
+
+    [Fact]
     public void PetNameAndHabitatFromGameRecord()
     {
         // 1.4.6: [пет + essence] → запись справочника (id = tid пета), название +8, где живёт +0x1E8

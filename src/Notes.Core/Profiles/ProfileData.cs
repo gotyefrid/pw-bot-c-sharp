@@ -397,6 +397,9 @@ public sealed class HostOffsets
     /// <summary>[перс + Skills] — массив указателей на скиллы.</summary>
     public uint Skills { get; init; }
     public uint SkillsCount { get; init; }
+    /// <summary>[перс + PassiveSkills] — массив указателей на пассивные скиллы (объекты — как у <see cref="Skills"/>). 0 — не найдено.</summary>
+    public uint PassiveSkills { get; init; }
+    public uint PassiveSkillsCount { get; init; }
     /// <summary>[перс + PetManager] — менеджер петов.</summary>
     public uint PetManager { get; init; }
     /// <summary>Где персонаж (int): 0 — на земле, 1 — в воде, 2 — в воздухе (как MOVEENV_* в клиенте). 0 в профиле — не найдено.</summary>

@@ -767,6 +767,11 @@ internal static class WorldCommands
                          + (w.SkillShortage(k) is { } lack ? $"  [{lack}]" : "")
                          + (icons is null ? "" : icons.Get(k.Id) is null ? "  без иконки" : $"  {icons.FileOf(k.Id)}"));
 
+        if (w.PassiveSkills.Count > 0)
+            s.AppendLine($"Пассивные {w.PassiveSkills.Count}");
+        foreach (var k in w.PassiveSkills)
+            s.AppendLine($"       {k.Id,5} ур. {k.Level,2}  {k.Name ?? "(нет названия)"}");
+
         return s.ToString();
     }
 

@@ -131,6 +131,15 @@ public sealed record WorldState(
     public SkillInfo? Skill(int id) => Skills.FirstOrDefault(s => s.Id == id);
 
     /// <summary>
+    /// Пассивные скиллы перса (<see cref="SkillInfo.Passive"/>): нажать их нельзя, поэтому их нет в <see cref="Skills"/>. Пусто — нет
+    /// или на этом сервере не найдены.
+    /// </summary>
+    public IReadOnlyList<SkillInfo> PassiveSkills { get; init; } = [];
+
+    /// <summary>Выученный скилл с этим номером — активный или пассивный; null — не выучен (или пассивные на сервере не найдены).</summary>
+    public SkillInfo? LearnedSkill(int id) => Skill(id) ?? PassiveSkills.FirstOrDefault(s => s.Id == id);
+
+    /// <summary>
     /// Чего не хватает персу на скилл: «мало ярости: 30 из 100», «мало маны: 12 из 41». null — всего хватает, скилла нет или
     /// стоимость не знаем (тогда решит игра).
     /// </summary>
@@ -683,6 +692,9 @@ public sealed record SkillInfo(int Id, int Level, int CooldownLeftMs, int Cooldo
 
     /// <summary>Тип скилла из библиотеки скиллов клиента; <see cref="SkillKind.Unknown"/> — не знаем.</summary>
     public SkillKind Kind { get; init; }
+
+    /// <summary>Пассивный: действует сам, нажать нельзя (в окне «Умения» — «Пассивные»), лежит в <see cref="WorldState.PassiveSkills"/>.</summary>
+    public bool Passive { get; init; }
 }
 
 /// <summary>Тип скилла, как его знает игра (поле описания скилла в elementskill*.dll; другие числа — пассивные, предметные и т. п.).</summary>
