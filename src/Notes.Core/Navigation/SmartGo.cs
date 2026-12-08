@@ -44,7 +44,7 @@ public static class SmartGo
             planner.UseSpeeds(world.Host.RunSpeed, world.Host.FlySpeed);
             var speed = follower.Mode == PathMode.Air ? planner.Fly : planner.Run;
             var dangers = mobMargin is { } margin ? AirDanger.FromMobs(world.Npcs, margin, motion, world.Host.Position, speed) : null;
-            var step = follower.Tick(DateTime.UtcNow, world.Host.Position, dangers);
+            var step = follower.Tick(DateTime.UtcNow, world.Host.Position, dangers, GroundPillar.FromNpcs(world.Npcs));
             if (step.Note is { } text)
                 Note(text);
             switch (step.State)

@@ -573,7 +573,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             return false;
 
         var dangers = AirDanger.FromMobs(w.Npcs, c.Settings.Walk.AggroMargin);
-        var ground = planner.Plan(host, resource.Position, PathMode.Ground, dangers);
+        var ground = planner.Plan(host, resource.Position, PathMode.Ground, dangers, npcs: GroundPillar.FromNpcs(w.Npcs));
         var air = planner.Plan(host, resource.Position, PathMode.Air, dangers);
         _takeOffFor = resource.Id;
         if (!air.Found)

@@ -192,7 +192,7 @@ public sealed class LiveScene : IDisposable
         {
             var started = DateTime.UtcNow;
             var speed = mode == PathMode.Air ? _planner.Fly : _planner.Run;
-            var path = _planner.Plan(from, goal, mode, AirDanger.FromMobs(w.Npcs, margin, _motion, from, speed));
+            var path = _planner.Plan(from, goal, mode, AirDanger.FromMobs(w.Npcs, margin, _motion, from, speed), npcs: GroundPillar.FromNpcs(w.Npcs));
             var ms = (DateTime.UtcNow - started).TotalMilliseconds;
             Set(path, $"умный путь {path}, {ms:0} мс", goal);
         }

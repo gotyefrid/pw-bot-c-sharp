@@ -103,8 +103,11 @@ public sealed class SmartWalk
                 ? WithoutGuards(AirDanger.FromMobs(w.Npcs.Where(n => n.Wid != w.Host.TargetWid),
                     c.Settings.Walk.AggroMargin, _motion, here, mode == PathMode.Air ? planner.Fly : planner.Run), mode, goal, near)
                 : null;
+            // NPC по земле — столбы: перс в них упирается и стоит (город: шёл к NPC, а на прямой стоял другой). К кому идём — тоже
+            // столб: путь кончается у его края
+            var npcs = GroundPillar.FromNpcs(w.Npcs);
             // Планировщик без фона (проверки без игры) — ход ведения прямо здесь: результат в этом же ходу, а не «успел ли за 50 мс»
-            _tick = new Task<FollowStep>(() => follower.Tick(now, here, dangers));
+            _tick = new Task<FollowStep>(() => follower.Tick(now, here, dangers, npcs));
             if (planner.Background)
                 _tick.Start();
             else

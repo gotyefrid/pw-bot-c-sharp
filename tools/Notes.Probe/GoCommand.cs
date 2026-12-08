@@ -145,13 +145,14 @@ internal static class GoCommand
                 dangers0 = [.. dangers0 ?? [], .. extra];
             planner.SpaceAround(world.Host.Position, goal);
             var timer = Stopwatch.StartNew();
-            var plan = planner.Plan(world.Host.Position, goal, mode, dangers0, noJumps: noJumps);
+            var npcs0 = GroundPillar.FromNpcs(world.Npcs);
+            var plan = planner.Plan(world.Host.Position, goal, mode, dangers0, noJumps: noJumps, npcs: npcs0);
             Console.WriteLine($"путь (перса не двигаю): {plan}; посчитан за {timer.ElapsedMilliseconds} мс");
             // Как бот перед подходом к ресурсу (взлетать ли): оба пути
             foreach (var other in new[] { PathMode.Ground, PathMode.Air })
             {
                 timer.Restart();
-                var both = planner.Plan(world.Host.Position, goal, other, dangers0, noJumps: noJumps);
+                var both = planner.Plan(world.Host.Position, goal, other, dangers0, noJumps: noJumps, npcs: npcs0);
                 Console.WriteLine($"  {(other == PathMode.Ground ? "по земле" : "по воздуху")}: {both}; {timer.ElapsedMilliseconds} мс");
             }
             // Спуски бегом: почему не прыжок
