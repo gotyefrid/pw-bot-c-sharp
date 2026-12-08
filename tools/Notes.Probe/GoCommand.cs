@@ -24,7 +24,7 @@ internal static class GoCommand
 {
     public const string Usage =
         "  go X Y H [--mobs [запас м]] [--live]  вести перса нашим умным путём в точку мира (x, y, высота): на земле — бегом по рельефу,\n"
-        + "            в воздухе — полётом; --mobs — обходить агр (по земле и в воздухе); пересчёт пути раз в полсекунды, дальние — по этапам 200 м; --live — 3D-картинка в браузере с путём; Ctrl+C — стоп; --plan — только показать путь, перса не двигать; --no-jumps — без прыжков\n"
+        + "            в воздухе — полётом; --mobs — обходить агр (по земле и в воздухе); пересчёт пути раз в полсекунды; по земле дальние и обходы — по грубому пути (клетки 4 м), точный — этапами по 200 м; --live — 3D-картинка в браузере с путём; Ctrl+C — стоп; --plan — только показать путь, перса не двигать; --no-jumps — без прыжков\n"
         + "            --danger X Y H R — ещё шар агра радиусом R м (моб понарошку, можно несколько); с --plan — сколько считаются пути по земле и по воздуху\n"
         + "  go X Y H --jump D [--single]  опыт прыжка: бежать к точке напрямик (без нашего пути), за D м до неё (по горизонтали) прыгнуть,\n"
         + "            в верхней точке — второй прыжок (--single — без второго; --second V — второй, когда скорость вверх упала до V м/с); раз в 0,1 с — где перс и на какой высоте";
@@ -146,8 +146,20 @@ internal static class GoCommand
             planner.SpaceAround(world.Host.Position, goal);
             var timer = Stopwatch.StartNew();
             var npcs0 = GroundPillar.FromNpcs(world.Npcs);
-            var plan = planner.Plan(world.Host.Position, goal, mode, dangers0, noJumps: noJumps, npcs: npcs0);
+            // Как поведёт ведение: дальнюю цель и обход — по грубому пути, этапом
+            var planFollower = new PathFollower(planner, goal, mode) { Jumps = !noJumps };
+            var plan = planFollower.PlanFrom(world.Host.Position, dangers0, npcs0);
             Console.WriteLine($"путь (перса не двигаю): {plan}; посчитан за {timer.ElapsedMilliseconds} мс");
+            timer.Restart();
+            planFollower.PlanFrom(world.Host.Position, dangers0, npcs0);
+            Console.WriteLine($"  пересчёт с того же места (по ходу — раз в полсекунды): {timer.ElapsedMilliseconds} мс");
+            if (mode == PathMode.Ground)
+            {
+                timer.Restart();
+                var route = planner.Route(world.Host.Position, goal);
+                Console.WriteLine($"  грубый путь (клетки {GroundRouteMap.Cell:0} м): "
+                                  + (route.Found ? $"{route.Length:0} м, перебрано {route.Explored} клеток" : route.Problem) + $"; {timer.ElapsedMilliseconds} мс");
+            }
             // Как бот перед подходом к ресурсу (взлетать ли): оба пути
             foreach (var other in new[] { PathMode.Ground, PathMode.Air })
             {

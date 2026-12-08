@@ -118,13 +118,14 @@ internal static class AirCommand
 
         // Тот же наш путь, что поведёт бота: PathPlanner (по воздуху — с облётом агра; --ground — по земле)
         var mode = args.Contains("--ground") ? PathMode.Ground : PathMode.Air;
-        var planner = new PathPlanner(map) { Air = new AirPathOptions { ClimbCost = climb } };
+        var planner = new PathPlanner(map) { Air = new AirPathOptions { ClimbCost = climb }, Ground = new GroundPathOptions { Jumps = profile.Data.CanJump } };
         var space = (AirSpace)planner.SpaceAround(from, to);
         Console.WriteLine($"Место прочитано за {timer.ElapsedMilliseconds} мс: тел {space.Brushes.Count}, земля под началом "
                           + $"{Fmt(space.Ground(from.X, from.Y))}, под целью {Fmt(space.Ground(to.X, to.Y))}");
 
         timer.Restart();
-        var path = planner.Plan(from, to, mode, dangers);
+        // По земле — как ведение: дальнюю цель и обход — по грубому пути, этапом
+        var path = mode == PathMode.Ground ? new PathFollower(planner, to, mode).PlanFrom(from, dangers) : planner.Plan(from, to, mode, dangers);
         Console.WriteLine($"{(path.Found ? "✅" : "❌")} {path}, {timer.ElapsedMilliseconds} мс");
         foreach (var p in path.Points)
             Console.WriteLine($"   {Fmt(p)}  земля {Fmt(space.Ground(p.X, p.Y))}");
