@@ -67,7 +67,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
 
         return command switch
         {
-            "world" => World(place),
+            "world" => World(place, WorldQuery.From(request)),
             "find" => Find(place, Int(request, "tid")),
             "shop" => Shop(place, request),
             "buy" => Buy(place, request),
@@ -101,19 +101,26 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
     private static WorldState Now(Place place)
         => place.Connection.LastWorld ?? throw new ControlException($"{place.Tab.TabTitle}: мир ещё не прочитан");
 
-    private static JToken World(Place place)
+    private static JToken World(Place place, WorldQuery query)
+    {
+        var world = WithQuests(place);
+        var view = AgentView.World(world, query);
+        if (query.Has("bot"))
+            view["bot"] = ControlCommands.OnUi(() => ControlCommands.TabStatus(place.Tab, place.Number));
+        return view;
+    }
+
+    // Задания попросили только что — дождаться снимка с ними (снимки раз в 250 мс)
+    private static WorldState WithQuests(Place place)
     {
         var world = Now(place);
-        // Задания попросили только что — дождаться снимка с ними (снимки раз в 250 мс)
         var clock = Stopwatch.StartNew();
         while (world.Quests is null && place.Connection.Requests.Quests && clock.Elapsed < TimeSpan.FromSeconds(1.5))
         {
             Thread.Sleep(100);
             world = Now(place);
         }
-        var view = AgentView.World(world);
-        view["bot"] = ControlCommands.OnUi(() => ControlCommands.TabStatus(place.Tab, place.Number));
-        return view;
+        return world;
     }
 
     private static JToken Find(Place place, int tid) => AgentView.Find(place.Connection.Guide, tid, Now(place).Host.Position);
@@ -281,7 +288,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
     {
         if (!result.Ok)
             throw new ControlException(result.Text);
-        return new JObject { ["ok"] = true, ["text"] = result.Text, ["at"] = AgentView.World(Now(place))["host"]!["at"] };
+        return new JObject { ["ok"] = true, ["text"] = result.Text, ["at"] = AgentView.HostAt(Now(place)) };
     }
 
     // Бой — боту: режим «Бить мобов» только по списку, центр — где стоит перс, и «Старт»
@@ -422,7 +429,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
             {
                 // Окно мастера после телепорта остаётся открытым — закрыть, как ведомые
                 place.Connection.Act(new NpcDialogCloseAction());
-                return new JObject { ["ok"] = true, ["text"] = $"телепорт в «{point.Name}» (цена {point.Fee}): ✓", ["at"] = AgentView.World(Now(place))["host"]!["at"] };
+                return new JObject { ["ok"] = true, ["text"] = $"телепорт в «{point.Name}» (цена {point.Fee}): ✓", ["at"] = AgentView.HostAt(Now(place)) };
             }
         }
         throw new ControlException($"телепорт в «{point.Name}»: перс не у точки за 10 с — денег ({point.Fee}) или уровня не хватает?");

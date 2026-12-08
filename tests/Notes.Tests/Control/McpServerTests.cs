@@ -209,6 +209,19 @@ public class McpServerTests
     }
 
     [Fact]
+    public void World_passes_parts_and_full()
+    {
+        Window(10, "Первый");
+
+        CallTool("world", new JObject { ["parts"] = new JArray("quests", "mobs"), ["full"] = true });
+
+        var request = LastCommand().Request;
+        Assert.Equal("world", (string?)request["command"]);
+        Assert.Equal(new[] { "quests", "mobs" }, request["parts"]!.Select(p => (string?)p));
+        Assert.True((bool)request["full"]!);
+    }
+
+    [Fact]
     public void Dialog_choose_sends_option_number()
     {
         Window(10, "Первый");

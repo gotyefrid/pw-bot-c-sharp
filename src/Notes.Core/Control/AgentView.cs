@@ -8,81 +8,212 @@ using Newtonsoft.Json.Linq;
 namespace Notes.Core.Control;
 
 /// <summary>
+/// Что отдать в снимке мира для агента: части (<see cref="All"/>) и подробно ли. Без частей — <see cref="Default"/>: перс, цель,
+/// задания, NPC, мобы сводкой, окно NPC, бот — то, что нужно на каждом шаге; сумки, скиллы, доступные задания — по просьбе.
+/// </summary>
+public sealed class WorldQuery
+{
+    /// <summary>Все части, по порядку ответа. bot — состояние вкладки, его добавляет окно.</summary>
+    public static IReadOnlyList<string> All { get; } =
+        ["host", "target", "quests", "available", "questItems", "npcs", "mobs", "ground", "bag", "equipment", "skills", "dialog", "bot"];
+
+    public static IReadOnlyList<string> Default { get; } = ["host", "target", "quests", "npcs", "mobs", "dialog", "bot"];
+
+    private readonly HashSet<string> _parts;
+
+    public WorldQuery(IEnumerable<string> parts, bool full = false)
+    {
+        _parts = new HashSet<string>(parts, StringComparer.OrdinalIgnoreCase);
+        Full = full;
+    }
+
+    /// <summary>
+    /// Подробный вид, как раньше: каждый моб отдельно (HP, состояние), NPC со всеми полями, задания с наградами, перс со всеми
+    /// признаками.
+    /// </summary>
+    public bool Full { get; }
+
+    public bool Has(string part) => _parts.Contains(part);
+
+    /// <summary>
+    /// Из запроса: <c>parts</c> — список или строка через запятую («all» — все части), <c>full</c> — подробно. Незнакомая часть —
+    /// ошибка со списком знакомых.
+    /// </summary>
+    public static WorldQuery From(JObject request)
+    {
+        var full = (bool?)request["full"] == true;
+        var asked = request["parts"] switch
+        {
+            JArray list => list.Select(p => ((string?)p)?.Trim() ?? "").ToList(),
+            JValue { Type: JTokenType.String } text => ((string)text!).Split(',').Select(p => p.Trim()).ToList(),
+            _ => [],
+        };
+        asked.RemoveAll(p => p.Length == 0);
+        if (asked.Count == 0)
+            return new WorldQuery(Default, full);
+        if (asked.Any(p => p.Equals("all", StringComparison.OrdinalIgnoreCase)))
+            return new WorldQuery(All, full);
+        var unknown = asked.Where(p => !All.Contains(p, StringComparer.OrdinalIgnoreCase)).ToList();
+        if (unknown.Count > 0)
+            throw new ControlException($"Нет части {string.Join(", ", unknown)}. Есть: {string.Join(", ", All)}, all");
+        return new WorldQuery(asked, full);
+    }
+}
+
+/// <summary>
 /// Снимок мира для агента (команды извне): что видит бот, коротко и в JSON — перс, цель, кто рядом с координатами, задания с
 /// прогрессом, сумки, скиллы. Расстояния и координаты — в метрах мира, как у <see cref="Position"/> (x, y — по земле, h — высота).
+/// Пустых (null) полей внутри частей нет; часть, которую на этом сервере не прочитать, — null.
 /// </summary>
 public static class AgentView
 {
-    /// <summary>Сколько мобов и NPC отдавать — ближайших.</summary>
+    /// <summary>Сколько мобов и NPC отдавать в подробном виде — ближайших.</summary>
     public const int NpcLimit = 40;
 
-    public static JObject World(WorldState w)
+    /// <summary>Сколько NPC и видов мобов отдавать в обычном виде — ближайших.</summary>
+    public const int CompactLimit = 20;
+
+    /// <summary>Все части подробно — как раньше (для Probe и проверок).</summary>
+    public static JObject World(WorldState w) => World(w, new WorldQuery(WorldQuery.All, full: true));
+
+    public static JObject World(WorldState w, WorldQuery query)
     {
         var h = w.Host;
-        var view = new JObject
+        var full = query.Full;
+        var view = new JObject();
+        void Part(string name, Func<JToken?> value)
         {
-            ["host"] = new JObject
+            if (query.Has(name))
+                view[name] = value() is { } token ? WithoutNulls(token) : JValue.CreateNull();
+        }
+
+        Part("host", () => Host(h, full));
+        Part("target", () => w.Target is { } t ? Npc(t, h, full: true) : null);
+        Part("quests", () => w.Quests is { } quests ? new JArray(quests.Select(q => Quest(q, w, full))) : null);
+        Part("available", () => w.AvailableQuests is { } available
+            ? new JArray(available.Select(q => new JObject
             {
-                ["name"] = h.Name,
-                ["level"] = h.Level,
-                ["hp"] = h.Hp,
-                ["maxHp"] = h.MaxHp,
-                ["mp"] = h.Mp,
-                ["maxMp"] = h.MaxMp,
-                ["chi"] = h.Chi,
-                ["exp"] = h.Exp,
-                ["expToLevel"] = h.ExpToLevel,
-                ["money"] = h.Money,
-                ["statPoints"] = h.StatPoints,
-                ["stats"] = h.Stats is { } s ? new JObject
-                {
-                    ["vitality"] = s.Vitality, ["energy"] = s.Energy, ["strength"] = s.Strength, ["agility"] = s.Agility,
-                } : null,
-                ["at"] = At(h.Position),
-                ["flying"] = h.Flying,
-                ["inWater"] = h.InWater,
-                ["sitting"] = h.Sitting,
-                ["dead"] = h.IsDead,
-                ["casting"] = h.IsCasting,
-                ["targetWid"] = Hex(h.TargetWid),
-            },
-            ["target"] = w.Target is { } t ? Npc(t, h) : null,
-            ["npcs"] = new JArray(w.Npcs.Where(n => !n.IsDead || n.Kind != NpcKind.Mob).OrderBy(n => n.Offset.Horizontal).Take(NpcLimit)
-                .Select(n => Npc(n, h))),
-            ["ground"] = new JArray(w.GroundItems.OrderBy(i => i.Offset.Horizontal).Take(20).Select(i => new JObject
-            {
-                ["name"] = i.Name,
-                ["tid"] = i.Tid,
-                ["kind"] = i.Kind.ToString(),
-                ["distance"] = Round(i.Offset.Horizontal),
-                ["at"] = At(i.Position),
-            })),
-            ["quests"] = w.Quests is { } quests ? new JArray(quests.Select(q => Quest(q, w))) : null,
-            ["availableQuests"] = w.AvailableQuests is { } available
-                ? new JArray(available.Select(q => new JObject
-                {
-                    ["id"] = q.Id,
-                    ["name"] = q.Name,
-                    ["giverNpcTid"] = q.GiverNpc,
-                    ["timeLimitSec"] = q.TimeLimitInside > 0 ? q.TimeLimitInside : null,
-                }))
-                : null,
-            ["questItems"] = w.QuestItems is { } items ? new JArray(items.Select(Item)) : null,
-            ["bag"] = new JArray(w.Inventory.Select(Item)),
-            ["bagSlots"] = w.InventorySlots,
-            ["equipment"] = new JArray(w.Equipment.Select(Item)),
-            // Пассивные — в том же списке, с отметкой passive (нажать нельзя, перезарядки нет)
-            ["skills"] = new JArray(w.Skills.Concat(w.PassiveSkills).Select(s => new JObject
-            {
-                ["id"] = s.Id,
-                ["name"] = s.Name,
-                ["level"] = s.Level,
-                ["cooldownMs"] = s.Passive ? null : s.CooldownLeftMs,
-                ["passive"] = s.Passive ? true : null,
-            })),
-            ["dialog"] = Dialog(w),
-        };
+                ["id"] = q.Id,
+                ["name"] = q.Name,
+                ["giverNpcTid"] = q.GiverNpc,
+                ["timeLimitSec"] = q.TimeLimitInside > 0 ? q.TimeLimitInside : null,
+            }))
+            : null);
+        Part("questItems", () => w.QuestItems is { } items ? new JArray(items.Select(Item)) : null);
+        // NPC (и прочие не мобы); мобы — отдельно: сводкой по видам, подробно — каждый
+        Part("npcs", () => new JArray(w.Npcs.Where(n => n.Kind != NpcKind.Mob && (full || n.Kind != NpcKind.Pet))
+            .OrderBy(n => n.Offset.Horizontal).Take(full ? NpcLimit : CompactLimit).Select(n => Npc(n, h, full))));
+        Part("mobs", () => full
+            ? new JArray(w.Mobs.Where(n => !n.IsDead).OrderBy(n => n.Offset.Horizontal).Take(NpcLimit).Select(n => Npc(n, h, full: true)))
+            : MobKinds(w));
+        Part("ground", () => new JArray(w.GroundItems.OrderBy(i => i.Offset.Horizontal).Take(20).Select(i => new JObject
+        {
+            ["name"] = i.Name,
+            ["tid"] = i.Tid,
+            ["kind"] = i.Kind.ToString(),
+            ["distance"] = Round(i.Offset.Horizontal),
+            ["at"] = At(i.Position),
+        })));
+        Part("bag", () => new JObject { ["slots"] = w.InventorySlots, ["items"] = new JArray(w.Inventory.Select(Item)) });
+        Part("equipment", () => new JArray(w.Equipment.Select(Item)));
+        // Пассивные — в том же списке, с отметкой passive (нажать нельзя, перезарядки нет)
+        Part("skills", () => new JArray(w.Skills.Concat(w.PassiveSkills).Select(s => new JObject
+        {
+            ["id"] = s.Id,
+            ["name"] = s.Name,
+            ["level"] = s.Level,
+            ["cooldownMs"] = s.Passive ? null : s.CooldownLeftMs,
+            ["passive"] = s.Passive ? true : null,
+        })));
+        Part("dialog", () => Dialog(w));
         return view;
+    }
+
+    /// <summary>Координаты перса — для ответов действий.</summary>
+    public static JObject HostAt(WorldState w) => At(w.Host.Position);
+
+    // Перс: обычно — без признаков, которые сейчас ложны (летит, в воде, сидит, мёртв, кастует), и без характеристик, пока
+    // нечего вкладывать
+    private static JObject Host(HostState h, bool full)
+    {
+        bool? Flag(bool? value) => full || value == true ? value : null;
+        return new JObject
+        {
+            ["name"] = h.Name,
+            ["level"] = h.Level,
+            ["hp"] = h.Hp,
+            ["maxHp"] = h.MaxHp,
+            ["mp"] = h.Mp,
+            ["maxMp"] = h.MaxMp,
+            ["chi"] = h.Chi,
+            ["exp"] = h.Exp,
+            ["expToLevel"] = h.ExpToLevel,
+            ["money"] = h.Money,
+            ["statPoints"] = h.StatPoints,
+            ["stats"] = h.Stats is { } s && (full || h.StatPoints > 0) ? new JObject
+            {
+                ["vitality"] = s.Vitality, ["energy"] = s.Energy, ["strength"] = s.Strength, ["agility"] = s.Agility,
+            } : null,
+            ["at"] = At(h.Position),
+            ["flying"] = Flag(h.Flying),
+            ["inWater"] = Flag(h.InWater),
+            ["sitting"] = Flag(h.Sitting),
+            ["dead"] = Flag(h.IsDead),
+            ["casting"] = Flag(h.IsCasting),
+            ["targetWid"] = Hex(h.TargetWid),
+        };
+    }
+
+    // Живые мобы сводкой по видам, ближайший вид первым: сколько их, ближайший (wid, расстояние, координаты), агр и сколько
+    // бьют перса
+    private static JArray MobKinds(WorldState w)
+    {
+        var hostWid = w.Host.Wid;
+        return new JArray(w.Mobs.Where(m => !m.IsDead)
+            .GroupBy(m => (m.Tid, m.Name, m.Level))
+            .Select(kind => kind.OrderBy(m => m.Offset.Horizontal).ToList())
+            .OrderBy(kind => kind[0].Offset.Horizontal)
+            .Take(CompactLimit)
+            .Select(kind =>
+            {
+                var nearest = kind[0];
+                var attacking = kind.Count(m => m.TargetWid != 0 && m.TargetWid == hostWid);
+                return new JObject
+                {
+                    ["name"] = nearest.Name,
+                    ["tid"] = nearest.Tid == 0 ? null : nearest.Tid,
+                    ["level"] = nearest.Level == 0 ? null : nearest.Level,
+                    ["count"] = kind.Count,
+                    ["wid"] = Hex(nearest.Wid),
+                    ["distance"] = Round(nearest.Offset.Horizontal),
+                    ["at"] = At(nearest.Position),
+                    ["aggressive"] = nearest.Aggressive,
+                    ["aggroRadius"] = nearest.Aggressive == true && nearest.AggroRadius > 0 ? nearest.AggroRadius : null,
+                    ["attacksHost"] = attacking > 0 ? attacking : null,
+                };
+            }));
+    }
+
+    // Убрать пустые поля внутри (null), чтобы ответ был короче. Строка null из C# — JValue с типом «строка», но тоже пустая
+    private static JToken WithoutNulls(JToken token)
+    {
+        switch (token)
+        {
+            case JObject o:
+                foreach (var property in o.Properties().ToList())
+                {
+                    if (property.Value is JValue { Value: null })
+                        property.Remove();
+                    else
+                        WithoutNulls(property.Value);
+                }
+                break;
+            case JArray a:
+                foreach (var item in a)
+                    WithoutNulls(item);
+                break;
+        }
+        return token;
     }
 
     /// <summary>
@@ -119,29 +250,38 @@ public static class AgentView
         };
     }
 
-    private static JObject Npc(NpcInfo n, HostState host) => new()
+    // Моб или NPC. Агр — только у мобов: у NPC эти поля читаются мусором. Обычно у NPC нет HP и состояния, у точек телепорта —
+    // координат
+    private static JObject Npc(NpcInfo n, HostState host, bool full)
     {
-        ["kind"] = n.Kind.ToString(),
-        ["name"] = n.Name,
-        ["tid"] = n.Tid,
-        ["wid"] = Hex(n.Wid),
-        ["level"] = n.Level,
-        ["hp"] = n.Hp,
-        ["maxHp"] = n.MaxHp,
-        ["state"] = n.State.ToString(),
-        ["distance"] = Round(n.Offset.Horizontal),
-        ["at"] = At(n.Position),
-        ["aggressive"] = n.Aggressive,
-        ["aggroRadius"] = n.Aggressive == true ? n.AggroRadius : null,
-        ["attacksHost"] = n.TargetWid != 0 && n.TargetWid == host.Wid ? true : null,
-        ["teleports"] = n.Teleports is { Count: > 0 } points
-            ? new JArray(points.Select(p => new JObject { ["name"] = p.Name, ["fee"] = p.Fee, ["at"] = At(p.Position) }))
-            : null,
-        // Торговец: вкладки лавки и сколько товаров; сами товары с ценами — командой shop
-        ["shop"] = n.Shop is { Count: > 0 } goods
-            ? new JObject { ["pages"] = new JArray(goods.Select(g => g.PageTitle).Distinct()), ["goods"] = goods.Count }
-            : null,
-    };
+        var mob = n.Kind == NpcKind.Mob;
+        var npc = new JObject
+        {
+            ["kind"] = full ? n.Kind.ToString() : null,
+            ["name"] = n.Name,
+            ["tid"] = n.Tid == 0 ? null : n.Tid,
+            ["wid"] = Hex(n.Wid),
+            ["level"] = n.Level == 0 ? null : n.Level,
+            ["hp"] = full || mob ? n.Hp : null,
+            ["maxHp"] = (full || mob) && n.MaxHp > 0 ? n.MaxHp : null,
+            ["state"] = full ? n.State.ToString() : null,
+            ["distance"] = Round(n.Offset.Horizontal),
+            ["at"] = At(n.Position),
+            ["aggressive"] = mob ? n.Aggressive : null,
+            ["aggroRadius"] = mob && n.Aggressive == true ? n.AggroRadius : null,
+            ["attacksHost"] = n.TargetWid != 0 && n.TargetWid == host.Wid ? true : null,
+            ["teleports"] = n.Teleports is { Count: > 0 } points
+                ? new JArray(points.Select(p => full
+                    ? new JObject { ["name"] = p.Name, ["fee"] = p.Fee, ["at"] = At(p.Position) }
+                    : new JObject { ["name"] = p.Name, ["fee"] = p.Fee }))
+                : null,
+            // Торговец: вкладки лавки и сколько товаров; сами товары с ценами — командой shop
+            ["shop"] = n.Shop is { Count: > 0 } goods
+                ? new JObject { ["pages"] = new JArray(goods.Select(g => g.PageTitle).Distinct()), ["goods"] = goods.Count }
+                : null,
+        };
+        return npc;
+    }
 
     /// <summary>
     /// Лавка торговца: товары по вкладкам (tid, название, цена штуки — null, если не знаем), у оружия и брони — что даёт (gear),
@@ -195,15 +335,16 @@ public static class AgentView
         return good;
     }
 
-    private static JObject Quest(QuestInfo q, WorldState w) => new()
+    // Принятое задание с прогрессом; обычно награды на выбор — только сколько вариантов (сами — в подробном виде)
+    private static JObject Quest(QuestInfo q, WorldState w, bool full) => new()
     {
         ["id"] = q.Id,
         ["name"] = q.Name,
         ["parentId"] = q.ParentId == 0 ? null : q.ParentId,
         ["goal"] = QuestGoals.Text(q.Goal),
-        ["giverNpcTid"] = q.GiverNpc == 0 ? null : q.GiverNpc,
+        ["giverNpcTid"] = full && q.GiverNpc != 0 ? q.GiverNpc : null,
         ["awardNpcTid"] = q.AwardNpc == 0 ? null : q.AwardNpc,
-        ["timeLimitSec"] = q.TimeLimit > 0 ? q.TimeLimit : null,
+        ["timeLimitSec"] = full && q.TimeLimit > 0 ? q.TimeLimit : null,
         ["secondsLeft"] = q.SecondsLeft(DateTimeOffset.UtcNow),
         ["monsters"] = q.Monsters.Count == 0 ? null : new JArray(q.Monsters.Select(m => new JObject
         {
@@ -221,13 +362,13 @@ public static class AgentView
             ["need"] = i.Need,
             ["have"] = i.Done ?? w.QuestItemCount(i.Tid) + w.Inventory.Where(b => b.Tid == i.Tid).Sum(b => b.Count),
         })),
-        ["rewardChoices"] = q.RewardChoices is { Count: > 0 } choices
-            ? new JArray(choices.Select((c, i) => new JObject
+        ["rewardChoices"] = q.RewardChoices is not { Count: > 0 } choices ? null
+            : !full ? new JValue(choices.Count)
+            : new JArray(choices.Select((c, i) => new JObject
             {
                 ["choice"] = i + 1,
                 ["items"] = new JArray(c.Select(r => new JObject { ["tid"] = r.Tid, ["count"] = r.Count })),
-            }))
-            : null,
+            })),
     };
 
     private static JObject Item(InventoryItem i) => new()

@@ -13,6 +13,9 @@ public class AgentViewTests
 {
     private readonly FakeWorld _world = new() { Name = "Танк", Level = 2, Exp = 17, ExpToLevel = 220 };
 
+    // Как world без parts
+    private JObject Compact() => AgentView.World(_world.Snapshot(), WorldQuery.From(new JObject()));
+
     [Fact]
     public void Host_with_coordinates_x_y_and_height()
     {
@@ -32,11 +35,11 @@ public class AgentViewTests
         _world.AddMob(0x80000002, "Росянка", 12, hp: 30);
         _world.AddMob(0x80000001, "Мотыль", 3, hp: 30);
 
-        var npcs = (JArray)AgentView.World(_world.Snapshot())["npcs"]!;
+        var mobs = (JArray)AgentView.World(_world.Snapshot())["mobs"]!;
 
-        Assert.Equal(new[] { "Мотыль", "Росянка" }, npcs.Select(n => (string?)n["name"]));
-        Assert.Equal("0x80000001", (string?)npcs[0]["wid"]);
-        Assert.Equal(3, (double)npcs[0]["distance"]!);
+        Assert.Equal(new[] { "Мотыль", "Росянка" }, mobs.Select(n => (string?)n["name"]));
+        Assert.Equal("0x80000001", (string?)mobs[0]["wid"]);
+        Assert.Equal(3, (double)mobs[0]["distance"]!);
     }
 
     [Fact]
@@ -53,7 +56,7 @@ public class AgentViewTests
         var trader = _world.AddMob(0x80000003, "Кузнец", 2) with { Kind = NpcKind.Npc, Shop = goods };
         _world.Npcs[0] = trader;
 
-        var npc = (JObject)AgentView.World(_world.Snapshot())["npcs"]![0]!;
+        var npc = (JObject)Compact()["npcs"]![0]!;
         Assert.Equal(new[] { "Мечи", "Стрелы" }, npc["shop"]!["pages"]!.Select(p => (string?)p));
         Assert.Equal(2, (int)npc["shop"]!["goods"]!);
 
@@ -72,7 +75,7 @@ public class AgentViewTests
         _world.Npcs[0] = mob;
         _world.Quests = [new QuestInfo(1178, "Испытание", 1177, QuestGoals.Kill, 3518, [new QuestTarget(3303, 10, 9)], [])];
 
-        var quest = AgentView.World(_world.Snapshot())["quests"]![0]!;
+        var quest = Compact()["quests"]![0]!;
 
         Assert.Equal("убить", (string?)quest["goal"]);
         Assert.Equal(1177, (int)quest["parentId"]!);
@@ -82,7 +85,7 @@ public class AgentViewTests
 
     [Fact]
     public void Quests_null_when_not_read()
-        => Assert.Equal(JTokenType.Null, AgentView.World(_world.Snapshot())["quests"]!.Type);
+        => Assert.Equal(JTokenType.Null, Compact()["quests"]!.Type);
 
     [Fact]
     public void Dialog_open_with_text_and_options_numbered_from_one()
@@ -117,7 +120,7 @@ public class AgentViewTests
         var dialog = AgentView.World(_world.Snapshot())["dialog"]!;
 
         Assert.True((bool)dialog["open"]!);
-        Assert.Equal(JTokenType.Null, dialog["options"]!.Type);
+        Assert.Null(dialog["options"]);
     }
 
     [Fact]
@@ -130,10 +133,119 @@ public class AgentViewTests
 
         Assert.Equal(new[] { 102, 109 }, skills.Select(s => (int)s["id"]!));
         Assert.Equal(1500, (int)skills[0]["cooldownMs"]!);
-        Assert.Equal(JTokenType.Null, skills[0]["passive"]!.Type);
+        Assert.Null(skills[0]["passive"]);
         Assert.True((bool)skills[1]["passive"]!);
         Assert.Equal(1, (int)skills[1]["level"]!);
-        Assert.Equal(JTokenType.Null, skills[1]["cooldownMs"]!.Type);
+        Assert.Null(skills[1]["cooldownMs"]);
+    }
+
+    [Fact]
+    public void Default_parts_without_bags_and_skills()
+    {
+        _world.Skills.Add(new SkillInfo(102, 2, 0, 3000, 0, "Звериный молот"));
+
+        var view = Compact();
+
+        Assert.Equal(new[] { "host", "target", "quests", "npcs", "mobs", "dialog" }, view.Properties().Select(p => p.Name));
+    }
+
+    [Fact]
+    public void Only_asked_parts()
+    {
+        var query = WorldQuery.From(new JObject { ["parts"] = new JArray("bag", "skills") });
+
+        var view = AgentView.World(_world.Snapshot(), query);
+
+        Assert.Equal(new[] { "bag", "skills" }, view.Properties().Select(p => p.Name));
+        Assert.False(query.Has("bot"));
+    }
+
+    [Fact]
+    public void Parts_as_comma_string_and_all()
+    {
+        Assert.True(WorldQuery.From(new JObject { ["parts"] = "host, available" }).Has("available"));
+        Assert.All(WorldQuery.All, part => Assert.True(WorldQuery.From(new JObject { ["parts"] = new JArray("all") }).Has(part)));
+    }
+
+    [Fact]
+    public void Unknown_part_is_refused_with_list()
+    {
+        var error = Assert.Throws<ControlException>(() => WorldQuery.From(new JObject { ["parts"] = new JArray("mobz") }));
+
+        Assert.Contains("mobz", error.Message);
+        Assert.Contains("mobs", error.Message);
+    }
+
+    [Fact]
+    public void Mobs_grouped_by_kind_with_nearest_and_aggro()
+    {
+        _world.AddMob(0x80000001, "Волк", 20);
+        _world.AddMob(0x80000002, "Волк", 8, targetWid: FakeWorld.HostWid);
+        _world.AddMob(0x80000003, "Волк", 30, state: NpcState.Dead);
+        _world.AddMob(0x80000004, "Кабан", 12);
+        for (var i = 0; i < _world.Npcs.Count; i++)
+            _world.Npcs[i] = _world.Npcs[i] with
+            {
+                Tid = _world.Npcs[i].Name == "Волк" ? 3303 : 3304, Level = 5, Aggressive = _world.Npcs[i].Name == "Волк", AggroRadius = 10,
+            };
+
+        var mobs = (JArray)Compact()["mobs"]!;
+
+        Assert.Equal(2, mobs.Count);
+        var wolf = mobs[0];
+        Assert.Equal("Волк", (string?)wolf["name"]);
+        Assert.Equal(3303, (int)wolf["tid"]!);
+        Assert.Equal(2, (int)wolf["count"]!);
+        Assert.Equal("0x80000002", (string?)wolf["wid"]);
+        Assert.Equal(8, (double)wolf["distance"]!);
+        Assert.True((bool)wolf["aggressive"]!);
+        Assert.Equal(10, (int)wolf["aggroRadius"]!);
+        Assert.Equal(1, (int)wolf["attacksHost"]!);
+        Assert.False((bool)mobs[1]["aggressive"]!);
+        Assert.Null(mobs[1]["aggroRadius"]);
+        Assert.Null(mobs[1]["attacksHost"]);
+    }
+
+    [Fact]
+    public void Npc_without_aggro_hp_state_and_nulls()
+    {
+        // У NPC агр читается мусором — не отдаём
+        _world.Npcs.Add(new NpcInfo(1, 0x80000010, NpcKind.Npc, NpcState.Standing, 0, new Position(4, 0, 0), "Старейшина", 0)
+            { Tid = 3518, Aggressive = true, AggroRadius = 1_000_000 });
+
+        var npc = (JObject)Compact()["npcs"]![0]!;
+
+        Assert.Equal(new[] { "name", "tid", "wid", "distance", "at" }, npc.Properties().Select(p => p.Name));
+    }
+
+    [Fact]
+    public void Host_flags_only_when_true()
+    {
+        _world.Hp = 0;
+        var host = (JObject)Compact()["host"]!;
+
+        Assert.True((bool)host["dead"]!);
+        Assert.Null(host["flying"]);
+        Assert.Null(host["sitting"]);
+    }
+
+    [Fact]
+    public void Full_view_lists_every_mob_and_reward_items()
+    {
+        _world.AddMob(0x80000001, "Волк", 20, hp: 30);
+        _world.AddMob(0x80000002, "Волк", 8, hp: 30);
+        _world.Quests = [new QuestInfo(1178, "Испытание", 0, QuestGoals.Kill, 3518, [new QuestTarget(3303, 10, 9)], [])
+            { RewardChoices = [[new RewardItem(36, 1)], [new RewardItem(37, 1)]] }];
+
+        var compact = Compact();
+        var full = AgentView.World(_world.Snapshot(), WorldQuery.From(new JObject { ["full"] = true }));
+
+        Assert.Equal(2, (int)compact["quests"]![0]!["rewardChoices"]!);
+        Assert.Equal(36, (int)full["quests"]![0]!["rewardChoices"]![0]!["items"]![0]!["tid"]!);
+        Assert.Single((JArray)compact["mobs"]!);
+        Assert.Equal(2, ((JArray)full["mobs"]!).Count);
+        Assert.Equal("Standing", (string?)full["mobs"]![0]!["state"]);
+        Assert.False((bool)full["host"]!["dead"]!);
     }
 
     [Fact]
