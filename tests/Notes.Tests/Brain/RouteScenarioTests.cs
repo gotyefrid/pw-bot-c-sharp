@@ -559,8 +559,9 @@ public class RouteScenarioTests
 
         Tick();
         Assert.Contains("summon 1", _actions.Calls);
-        for (var i = 0; i < 40; i++)
-            Tick(0.25); // 10 с — призыв не подтвердился
+        // До 10 с — призыв не подтвердился; дальше перс идёт — переносим его к точке, пока ведение не решило, что он застрял
+        for (var i = 0; i < 40 && _actions.MovePoints.Count == 0; i++)
+            Tick(0.25);
         Assert.Contains(_log, e => e.Message.StartsWith("Пет отсюда не призывается — отхожу на 5 м и зову там"));
         Assert.Equal(1, _actions.Calls.Count(a => a == "summon 1"));
 

@@ -49,6 +49,11 @@ public readonly record struct FollowStep(FollowState State, Position? Point = nu
 /// <see cref="StuckTime"/> — команду ещё раз, потом пересчёт; <see cref="MaxStucks"/> раз подряд — не дойти.
 /// </para>
 /// <para>
+/// По земле место, где застряли, запрещается (<see cref="Blocks"/>): впереди по ходу ставится столб, как NPC (<see cref="GroundPillar"/>),
+/// и путь пересчитывается в обход — файлы клиента не знают всего, во что упирается перс (растяжка шатра, 08.12). Столбы живут, пока
+/// живёт ведение; больше <see cref="MaxBlocks"/> — не дойти: не кружить на месте.
+/// </para>
+/// <para>
 /// По земле полов в одном месте бывает несколько (дорога и мост над ней, земля и плита): точка пути пройдена и цель достигнута,
 /// только если перс ещё и на её этаже — ноги не дальше <see cref="FloorGap"/> по высоте от пола точки. Стоим — сдвиг меньше
 /// <see cref="StuckMove"/> в 3D: сошёл с плиты вниз на месте — сдвинулся, а не застрял.
@@ -76,6 +81,23 @@ public sealed class PathFollower
     public static readonly TimeSpan StuckTime = TimeSpan.FromSeconds(1.5);
     public const float StuckMove = 0.3f;
     public const int MaxStucks = 4;
+
+    /// <summary>Больше стольких запрещённых мест (<see cref="Blocks"/>) — не дойти.</summary>
+    public const int MaxBlocks = 8;
+
+    /// <summary>Запрещённое место — столб такого радиуса, м, центр — на столько впереди перса по ходу (<see cref="BlockAhead"/>).</summary>
+    public const float BlockRadius = 0.7f;
+
+    /// <summary>
+    /// Центр столба — впереди перса на столько, м: перс (радиус пути 0,6) уже в круге столба и может только выйти из него (как от
+    /// NPC, в которого упёрся), а вперёд — в обход.
+    /// </summary>
+    public const float BlockAhead = 1.2f;
+
+    private readonly List<GroundPillar> _blocks = [];
+
+    /// <summary>Запрещённые места: где застряли по земле (для показа и лога).</summary>
+    public IReadOnlyList<GroundPillar> Blocks => _blocks;
 
     /// <summary>Новый путь берём, только если он быстрее остатка старого хотя бы на 10 % (и на полсекунды).</summary>
     public const float KeepIfFaster = 0.9f;
@@ -155,6 +177,8 @@ public sealed class PathFollower
     /// </summary>
     public FollowStep Tick(DateTime now, Position here, IReadOnlyList<AirDanger>? dangers = null, IReadOnlyList<GroundPillar>? npcs = null)
     {
+        var given = npcs;
+        npcs = WithBlocks(given);
         if (Distance(here, Goal) <= Tolerance && OnGoalFloor(here))
             return new FollowStep(FollowState.Arrived);
 
@@ -172,6 +196,16 @@ public sealed class PathFollower
             if (++_stucks > MaxStucks)
                 return new FollowStep(FollowState.Failed, Note: $"застрял {MaxStucks} раза подряд, до цели {Distance(here, Goal):0.0} м");
             note = $"стою {StuckTime.TotalSeconds:0.0} с — пересчитываю путь";
+            if (_mode == PathMode.Ground && Block(here) is { } block)
+            {
+                if (_blocks.Count >= MaxBlocks)
+                    return new FollowStep(FollowState.Failed, Note: $"застрял в {MaxBlocks} местах, до цели {Distance(here, Goal):0.0} м");
+                _blocks.Add(block);
+                npcs = WithBlocks(given);
+                // Путь, который уже считается в фоне, — без этого места: не ждать его
+                _planning = null;
+                note = $"стою {StuckTime.TotalSeconds:0.0} с — место впереди ({block.X:0.0}; {block.Y:0.0}) запрещаю, пересчитываю путь в обход";
+            }
             _movedAt = now;
             _sent = null;
             _plannedAt = DateTime.MinValue;
@@ -245,6 +279,22 @@ public sealed class PathFollower
 
         var result = Proceed(here, note);
         return minor ? result with { Minor = true } : result;
+    }
+
+    // NPC и запрещённые места вместе: столбы пути (без запрещённых — как дали)
+    private IReadOnlyList<GroundPillar>? WithBlocks(IReadOnlyList<GroundPillar>? npcs)
+        => _blocks.Count == 0 ? npcs : [.. npcs ?? [], .. _blocks];
+
+    // Столб впереди перса — куда он шёл (последняя команда, иначе точка пути); не знаем куда — null
+    private GroundPillar? Block(Position here)
+    {
+        var toward = _sent ?? Target;
+        if (toward is not { } t || here.HorizontalDistanceTo(t) < 0.1f)
+            return null;
+        var d = here.HorizontalDistanceTo(t);
+        float dx = (t.X - here.X) / d, dy = (t.Y - here.Y) / d;
+        // По высоте — этаж перса: от ног вниз на метр и вверх на 3 (мост над головой и дорога под мостом не запрещаются)
+        return new GroundPillar(here.X + dx * BlockAhead, here.Y + dy * BlockAhead, here.Height - 1, BlockRadius, 4);
     }
 
     /// <summary>Новый путь — почти тот же, что остаток старого, если длиннее или короче не больше чем на столько и ни одной точкой не дальше от него, м.</summary>

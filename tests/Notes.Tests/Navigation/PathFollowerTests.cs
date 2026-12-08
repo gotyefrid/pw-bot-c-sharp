@@ -181,6 +181,46 @@ public class PathFollowerTests
     }
 
     [Fact]
+    public void ForbidsPlaceWhereStuckAndGoesAround()
+    {
+        // Поперёк прямой — преграда, которой файлы не знают (трос): x 9,4…10,6, |y| < 3. Перс в неё упирается и стоит; ведение
+        // запрещает место впереди и обходит
+        var follower = new PathFollower(Planner(new Space((_, _) => 0)), new Position(20, 0, 0), PathMode.Ground);
+        var here = new Position(0, 0, 0);
+        Position? target = null;
+        FollowStep step = default;
+        for (var i = 0; i < 600 && step.State is not (FollowState.Arrived or FollowState.Failed); i++)
+        {
+            step = follower.Tick(T0.AddSeconds(i * 0.1), here);
+            if (step.State == FollowState.Go)
+                target = step.Point;
+            if (target is not { } t || here.HorizontalDistanceTo(t) is var d && d < 1e-3f)
+                continue;
+            var move = Math.Min(d, 0.5f);
+            var next = new Position(here.X + (t.X - here.X) * move / d, 0, here.Y + (t.Y - here.Y) * move / d);
+            if (!(next.X > 9.4f && next.X < 10.6f && Math.Abs(next.Y) < 3))
+                here = next;
+        }
+
+        Assert.Equal(FollowState.Arrived, step.State);
+        Assert.NotEmpty(follower.Blocks);
+        Assert.InRange(follower.Blocks.Count, 1, PathFollower.MaxBlocks);
+    }
+
+    [Fact]
+    public void FailsWhenStuckEverywhere()
+    {
+        // Перс не двигается вовсе: место за местом запрещается, но не больше MaxBlocks — не кружит бесконечно
+        var follower = new PathFollower(Planner(new Space((_, _) => 0)), new Position(40, 0, 0), PathMode.Ground);
+        FollowStep step = default;
+        var i = 0;
+        for (; i < 2000 && step.State != FollowState.Failed; i++)
+            step = follower.Tick(T0.AddSeconds(i * 0.1), new Position(0, 0, 0));
+        Assert.Equal(FollowState.Failed, step.State);
+        Assert.InRange(follower.Blocks.Count, 1, PathFollower.MaxBlocks);
+    }
+
+    [Fact]
     public void FailsWhenNoPath()
     {
         // Цель на плато за стенами со всех сторон
