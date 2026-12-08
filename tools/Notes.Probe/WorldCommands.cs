@@ -710,7 +710,7 @@ internal static class WorldCommands
         foreach (var n in npcs)
         {
             var aggro = n.TargetWid == 0 ? "" : n.TargetWid == h.Wid ? "  ⚔ бьёт перса" : w.Pet?.ActiveWid == n.TargetWid ? "  ⚔ бьёт пета" : $"  → 0x{n.TargetWid:X8}";
-            s.AppendLine($"       {n.Offset.Horizontal,6:0.0} м {Height(n.Offset),6}  {Kind(n.Kind),-4} {(n.Level > 0 ? $"ур.{n.Level,3}" : "      ")} {n.Name,-24} 0x{n.Wid:X8}{(n.Tid > 0 ? $" tid {n.Tid}" : "")}  {State(n)}{(n.MaxHp > 0 ? $"  HP {n.Hp}/{n.MaxHp}" : n.Hp > 0 ? $"  HP {n.Hp}" : "")}{(n.Aggressive == true ? $"  агр {n.AggroRadius} м" : "")}{(n.EffectName is { } effect ? $"  «{effect}»" : "")}{(n.Habitat is not null && n.Kind == NpcKind.Mob ? $"  [{Habitats.Text(n.Habitat)}]" : "")}{aggro}");
+            s.AppendLine($"       {n.Offset.Horizontal,6:0.0} м {Height(n.Offset),6}  {Kind(n.Kind),-4} {(n.Level > 0 ? $"ур.{n.Level,3}" : "      ")} {n.Name,-24} 0x{n.Wid:X8}{(n.Tid > 0 ? $" tid {n.Tid}" : "")}  {State(n)}{(n.MaxHp > 0 ? $"  HP {n.Hp}/{n.MaxHp}" : n.Hp > 0 ? $"  HP {n.Hp}" : "")}{(n.Aggressive == true ? $"  агр {n.AggroRadius} м" : "")}{(n.EffectName is { } effect ? $"  «{effect}»" : "")}{(n.Habitat is not null && n.Kind == NpcKind.Mob ? $"  [{Habitats.Text(n.Habitat)}]" : "")}{aggro}  в ({n.Position.X:0.0}; {n.Position.Y:0.0}; h {n.Position.Height:0.0})");
             if (n.Teleports is { } teleports)
                 s.AppendLine("              телепорт: " + string.Join(", ", teleports.Select(t => $"{t.Index} {t.Name} ({t.Id}, {t.Fee})")));
         }
