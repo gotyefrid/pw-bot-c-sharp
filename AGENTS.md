@@ -20,7 +20,9 @@ MSB3027 при сборке — `Notes.exe` занят запущенным бо
 
 `src/Notes.Core` — вся логика, `src/Notes.App` — окно (MVVM, части окна в `Panels/`), `tools/Notes.Probe` — проверки на
 живом клиенте, `tools/Notes.Patcher` — отдельный патчер `client.exe` с окном WPF (быстрый полёт; ищет места по форме
-кода, делает `.orig`), `tests/Notes.Tests` — xUnit без игры (`Fakes/FakeWorld`, снимок памяти в `Fixtures/`).
+кода, делает `.orig`), `tools/Notes.Mcp` — мост MCP для Claude Code: управляет запущенными окнами бота по каналу `Core/Control` (в окне включается
+`"connection": { "control": true }` в `settings.json`, со следующего запуска); Claude Code запускает копию из
+`bin/Release/run` (обновить — скопировать туда из `net48` и переподключить `/mcp`), `tests/Notes.Tests` — xUnit без игры (`Fakes/FakeWorld`, снимок памяти в `Fixtures/`).
 
 В Core: `Profiles` — профили серверов (`*.jsonc`, вшиты в сборку), `Memory` — чтение процесса, `World` — снимок мира,
 `Calls` — вызовы функций игры (в главном потоке игры через оконную процедуру), `Actions` — действие с проверкой

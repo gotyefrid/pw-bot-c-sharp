@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Мост MCP: Claude Code запускает его сам (stdio) и через него управляет запущенными окнами бота — по каналу управления
+    (Notes.Core/Control). В окне бота канал включается в settings.json: "connection": { "control": true }
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Notes.Mcp</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Notes.Core\Notes.Core.csproj" />
+  </ItemGroup>
+</Project>

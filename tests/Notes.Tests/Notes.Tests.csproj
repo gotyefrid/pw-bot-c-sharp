@@ -16,6 +16,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Notes.Core\Notes.Core.csproj" />
+    <!-- Мост MCP: протокол и инструменты -->
+    <ProjectReference Include="..\..\tools\Notes.Mcp\Notes.Mcp.csproj" />
   </ItemGroup>
 
   <ItemGroup>
