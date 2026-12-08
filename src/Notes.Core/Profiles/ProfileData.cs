@@ -48,6 +48,8 @@ public sealed class ProfileData
     public PacketFormats Packets { get; init; } = new();
     public TeleportOffsets Teleports { get; init; } = new();
     public ElementDataOffsets ElementData { get; init; } = new();
+    public ShopOffsets Shop { get; init; } = new();
+    public GearOffsets Gear { get; init; } = new();
     /// <summary>Что сделать у NPC сразу после сдачи задания: номер задания → шаги.</summary>
     public Dictionary<int, QuestScript> QuestScripts { get; init; } = new();
     public UiOffsets Ui { get; init; } = new();
@@ -239,6 +241,60 @@ public sealed class TeleportOffsets
     public uint Destinations { get; init; }
     public uint DestinationSize { get; init; }
     public uint DestinationFee { get; init; }
+}
+
+/// <summary>
+/// Лавка NPC-торговца. Товары — запись справочника вида <see cref="ServiceKind"/> (услуга «продажа»), её номер — в записи NPC на
+/// <see cref="NpcService"/>: <see cref="PageCount"/> вкладок по <see cref="PageSize"/> байт с <see cref="Pages"/>, у вкладки
+/// название (UTF-16, 8 знаков) на <see cref="PageTitle"/> и <see cref="GoodsCount"/> мест по <see cref="GoodSize"/> байт с
+/// <see cref="Goods"/> (+0x0 — tid, 0 — место пустое). Цена покупки — у предметов лавки, которые клиент собирает, когда открыта
+/// лавка: [перс + <see cref="HostPacks"/>] — по указателю на вкладку, предметы как в сумке, цена штуки — <see cref="ItemBuyPrice"/>.
+/// 0 — не найдено для сервера.
+/// </summary>
+public sealed class ShopOffsets
+{
+    public uint NpcService { get; init; }
+    public uint ServiceKind { get; init; }
+    public uint Pages { get; init; }
+    public uint PageCount { get; init; }
+    public uint PageSize { get; init; }
+    public uint PageTitle { get; init; }
+    public uint Goods { get; init; }
+    public uint GoodsCount { get; init; }
+    public uint GoodSize { get; init; }
+    public uint HostPacks { get; init; }
+    public uint ItemBuyPrice { get; init; }
+}
+
+/// <summary>
+/// Свойства оружия и брони в справочнике (записи вида <see cref="WeaponKind"/> и <see cref="ArmorKind"/>) — для «лучше ли надетого».
+/// Требования подряд по 4 байта: сила, ловкость, интеллект, выносливость. Классы — маска (бит = номер класса). Куда надевается
+/// броня — маска мест в записи её подтипа (номер подтипа — <see cref="SubType"/> записи вещи) на <see cref="SubTypeEquipMask"/>;
+/// оружие — всегда место 0. Числа «от–до» — два поля подряд. 0 — не найдено для сервера.
+/// </summary>
+public sealed class GearOffsets
+{
+    public uint WeaponKind { get; init; }
+    public uint ArmorKind { get; init; }
+    public uint SubType { get; init; }
+    public uint SubTypeEquipMask { get; init; }
+    public uint WeaponRequirements { get; init; }
+    public uint WeaponClasses { get; init; }
+    public uint WeaponLevel { get; init; }
+    /// <summary>Физ. урон: нижний и верхний предел (у оружия — три поля: нижний, верхний «от», верхний «до»; берём первое и третье).</summary>
+    public uint WeaponDamage { get; init; }
+    public uint WeaponMagicDamage { get; init; }
+    /// <summary>Цена покупки у NPC.</summary>
+    public uint WeaponShopPrice { get; init; }
+    public uint ArmorRequirements { get; init; }
+    public uint ArmorClasses { get; init; }
+    public uint ArmorLevel { get; init; }
+    public uint ArmorDefence { get; init; }
+    /// <summary>Маг. защиты — 5 пар «от–до» (металл, дерево, вода, огонь, земля).</summary>
+    public uint ArmorMagicDefences { get; init; }
+    public uint ArmorHp { get; init; }
+    public uint ArmorMp { get; init; }
+    public uint ArmorShopPrice { get; init; }
 }
 
 /// <summary>

@@ -90,6 +90,10 @@ internal static class Program
                     return WithClient(rest, (profile, game) => ScanCommands.MobFields(profile, game, rest));
                 case "scanint":
                     return WithClient(rest, (profile, game) => ScanCommands.ScanInt(profile, game, rest));
+                case "shop":
+                    return WithClient(rest, (profile, game) => ShopCommands.Shop(profile, game, rest));
+                case "elem":
+                    return WithClient(rest, (profile, game) => ShopCommands.Element(profile, game, rest));
                 case "memints":
                     return WithClient(rest, (_, game) => ScanCommands.MemInts(game, rest));
                 case "memhex":
@@ -157,6 +161,8 @@ internal static class Program
         Console.WriteLine("  skilltext ID...  текст скилла из skillstr.txt как есть (название и описание)");
         Console.WriteLine("  mobessence [0xОТ 0xДО]  поля записи моба в справочнике (MONSTER_ESSENCE) по видам: int и float (поиск полей справочника)");
         Console.WriteLine("  scanint   ЧИСЛО... найти в структуре перса поля с этим значением (поиск «до/после»)");
+        Console.WriteLine("  shop [имя]  лавка торговца: вкладки, товары с ценой; оружие и броня — лучше ли надетого; без имени — все торговцы рядом");
+        Console.WriteLine("  elem НОМЕР [0xОТ 0xДО]  запись справочника игры по номеру (tid вещи, NPC, услуги): вид, размер, числа");
         Console.WriteLine("  memints 0xАДРЕС [0xОТ 0xДО]  числа по любому адресу, int и float (объект, таблица функций, описание)");
         Console.WriteLine("  memhex 0xАДРЕС [сколько]  байты по адресу (код функции, таблица)");
         Console.WriteLine("  memstr 0xАДРЕС  строка UTF-16 по адресу (названия, описания, статусы)");

@@ -1,0 +1,282 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using Notes.Core.Memory;
+using Notes.Core.Profiles;
+
+namespace Notes.Core.World;
+
+/// <summary>
+/// Товар лавки NPC: вкладка <see cref="Page"/> (с 0, название — <see cref="PageTitle"/>) и место на ней <see cref="Slot"/>.
+/// <see cref="Index"/> — место товара в лавке для пакета покупки. <see cref="Price"/> — цена штуки (null — не знаем: лавку не
+/// открывали, а у вещи в справочнике цены не читаем). <see cref="Gear"/> — свойства, если это оружие или броня.
+/// </summary>
+public sealed record ShopGood(int Page, string? PageTitle, int Slot, int Index, uint Tid, string? Name)
+{
+    public int? Price { get; init; }
+    public GearInfo? Gear { get; init; }
+}
+
+/// <summary>Оружие или броня.</summary>
+public enum GearKind { Weapon, Armor }
+
+/// <summary>
+/// Оружие или броня из справочника: куда надевается (<see cref="EquipSlot"/>, место экипировки), кому (маска классов, требования)
+/// и что даёт. Урон и защита — средние «от–до»; маг. защита — сумма средних пяти стихий.
+/// </summary>
+public sealed record GearInfo(uint Tid, string? Name, GearKind Kind, int EquipSlot)
+{
+    public int Level { get; init; }
+    public uint Classes { get; init; }
+    public int Strength { get; init; }
+    public int Agility { get; init; }
+    public int Energy { get; init; }
+    public int Vitality { get; init; }
+    public int DamageLow { get; init; }
+    public int DamageHigh { get; init; }
+    public int MagicDamageLow { get; init; }
+    public int MagicDamageHigh { get; init; }
+    public int Defence { get; init; }
+    public int MagicDefence { get; init; }
+    public int Hp { get; init; }
+    public int Mp { get; init; }
+    /// <summary>Цена покупки у NPC (из справочника); 0 — не знаем.</summary>
+    public int ShopPrice { get; init; }
+}
+
+/// <summary>
+/// Лавки NPC и свойства вещей из справочника игры (<see cref="ShopOffsets"/>, <see cref="GearOffsets"/>). Справочник не
+/// меняется, пока клиент запущен: товары NPC и вещи читаем по одному разу.
+/// </summary>
+public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData profile)
+{
+    // Больше вкладок и мест у лавки клиент не знает — с запасом
+    private const uint MaxPages = 16;
+    private const uint MaxGoods = 64;
+    private readonly ElementRecords _records = new(memory, roots, profile);
+    private readonly Dictionary<uint, IReadOnlyList<ShopGood>?> _byNpc = [];
+    private readonly Dictionary<uint, GearInfo?> _gear = [];
+    private readonly Dictionary<uint, string?> _names = [];
+
+    /// <summary>Читает ли сервер лавки (всё нужное есть в профиле).</summary>
+    public bool Known => profile.Shop.NpcService != 0 && profile.Shop.ServiceKind != 0 && _records.Known;
+
+    /// <summary>Товары NPC по его записи (npc.essence); null — не торговец или не читается. Цен здесь нет — см. <see cref="WithPrices"/>.</summary>
+    public IReadOnlyList<ShopGood>? Goods(uint npcRecord)
+    {
+        var s = profile.Shop;
+        if (npcRecord == 0 || !Known)
+            return null;
+        if (_byNpc.TryGetValue(npcRecord, out var known))
+            return known;
+        try
+        {
+            if (!memory.TryReadUInt32(npcRecord + s.NpcService, out var service))
+                return null;
+            return _byNpc[npcRecord] = service == 0 ? null : ReadGoods(service);
+        }
+        catch (MemoryAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Цены покупки: у предметов лавки, которые клиент раскладывает, когда она открыта (<see cref="ShopOffsets.HostPacks"/>);
+    /// годятся, только если на всех местах те же tid, что у этого NPC (иначе там лавка другого). Нет — цена из справочника у
+    /// оружия и брони.
+    /// </summary>
+    public IReadOnlyList<ShopGood> WithPrices(IReadOnlyList<ShopGood> goods, uint host)
+    {
+        var packs = PackPrices(host, goods);
+        var result = new List<ShopGood>(goods.Count);
+        foreach (var g in goods)
+        {
+            var price = packs is not null && packs.TryGetValue(g.Index, out var p) ? p : g.Gear?.ShopPrice is > 0 and var shop ? shop : (int?)null;
+            result.Add(g with { Price = price });
+        }
+        return result;
+    }
+
+    /// <summary>Оружие или броня по tid; null — не оружие и не броня (или не читается).</summary>
+    public GearInfo? Gear(uint tid)
+    {
+        if (_gear.TryGetValue(tid, out var known))
+            return known;
+        try
+        {
+            return _gear[tid] = ReadGear(tid);
+        }
+        catch (MemoryAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Название вещи по tid (записи с типом — <see cref="ProfileData.ItemEssences"/>, без типа — сразу за tid); null — нет.</summary>
+    public string? Name(uint tid)
+    {
+        if (_names.TryGetValue(tid, out var known))
+            return known;
+        try
+        {
+            return _names[tid] = _records.Find(tid, out _) is { } record ? RecordName(record) : null;
+        }
+        catch (MemoryAccessException)
+        {
+            return null;
+        }
+    }
+
+    private IReadOnlyList<ShopGood>? ReadGoods(uint service)
+    {
+        var s = profile.Shop;
+        if (_records.Find(service, out var kind) is not { } record || kind != s.ServiceKind)
+            return null;
+        var goods = new List<ShopGood>();
+        var pages = Math.Min(s.PageCount, MaxPages);
+        var count = Math.Min(s.GoodsCount, MaxGoods);
+        for (uint page = 0; page < pages; page++)
+        {
+            var at = record + s.Pages + page * s.PageSize;
+            var block = MemoryBlock.Read(memory, at, (int)(s.Goods + count * s.GoodSize));
+            var title = Text(block, s.PageTitle, 16);
+            for (uint slot = 0; slot < count; slot++)
+            {
+                var tid = block.UInt32(s.Goods + slot * s.GoodSize);
+                if (tid == 0)
+                    continue;
+                goods.Add(new ShopGood((int)page, title, (int)slot, (int)(page * count + slot), tid, Name(tid)) { Gear = Gear(tid) });
+            }
+        }
+        return goods;
+    }
+
+    // Цены с открытой лавки: место товара → цена штуки; null — лавка не открыта или в ней товары другого NPC
+    private Dictionary<int, int>? PackPrices(uint host, IReadOnlyList<ShopGood> goods)
+    {
+        var s = profile.Shop;
+        var inv = profile.Inventory;
+        if (host == 0 || s.HostPacks == 0 || s.ItemBuyPrice == 0 || goods.Count == 0)
+            return null;
+        try
+        {
+            var prices = new Dictionary<int, int>();
+            foreach (var g in goods)
+            {
+                var pack = memory.ReadUInt32(host + s.HostPacks + (uint)g.Page * 4);
+                if (pack == 0 || memory.ReadInt32(pack + inv.Size) <= g.Slot)
+                    return null;
+                var item = memory.ReadUInt32(memory.ReadUInt32(pack + inv.Items) + (uint)g.Slot * 4);
+                if (item == 0 || memory.ReadUInt32(item + inv.ItemTid) != g.Tid)
+                    return null;
+                prices[g.Index] = memory.ReadInt32(item + s.ItemBuyPrice);
+            }
+            return prices;
+        }
+        catch (MemoryAccessException)
+        {
+            return null;
+        }
+    }
+
+    private GearInfo? ReadGear(uint tid)
+    {
+        var g = profile.Gear;
+        if (g.WeaponKind == 0 && g.ArmorKind == 0 || _records.Find(tid, out var kind) is not { } record)
+            return null;
+        if (kind == g.WeaponKind && g.WeaponDamage != 0)
+        {
+            var size = _records.SizeOf(kind);
+            var b = MemoryBlock.Read(memory, record, (int)size);
+            var req = g.WeaponRequirements;
+            return new GearInfo(tid, RecordName(record), GearKind.Weapon, 0)
+            {
+                Level = b.Int32(g.WeaponLevel),
+                Classes = b.UInt32(g.WeaponClasses),
+                Strength = b.Int32(req), Agility = b.Int32(req + 4), Energy = b.Int32(req + 8), Vitality = b.Int32(req + 12),
+                // Урон: нижний, верхний «от», верхний «до» — берём нижний и верхний «до»
+                DamageLow = b.Int32(g.WeaponDamage), DamageHigh = b.Int32(g.WeaponDamage + 8),
+                MagicDamageLow = b.Int32(g.WeaponMagicDamage), MagicDamageHigh = b.Int32(g.WeaponMagicDamage + 8),
+                ShopPrice = g.WeaponShopPrice == 0 ? 0 : b.Int32(g.WeaponShopPrice),
+            };
+        }
+        if (kind == g.ArmorKind && g.ArmorDefence != 0)
+        {
+            var size = _records.SizeOf(kind);
+            var b = MemoryBlock.Read(memory, record, (int)size);
+            var slot = EquipSlot(b.UInt32(g.SubType));
+            if (slot < 0)
+                return null;
+            var req = g.ArmorRequirements;
+            var magic = 0;
+            for (uint i = 0; i < 5; i++)
+                magic += Average(b, g.ArmorMagicDefences + i * 8);
+            return new GearInfo(tid, RecordName(record), GearKind.Armor, slot)
+            {
+                Level = b.Int32(g.ArmorLevel),
+                Classes = b.UInt32(g.ArmorClasses),
+                Strength = b.Int32(req), Agility = b.Int32(req + 4), Energy = b.Int32(req + 8), Vitality = b.Int32(req + 12),
+                Defence = Average(b, g.ArmorDefence),
+                MagicDefence = magic,
+                Hp = g.ArmorHp == 0 ? 0 : Average(b, g.ArmorHp),
+                Mp = g.ArmorMp == 0 ? 0 : Average(b, g.ArmorMp),
+                ShopPrice = g.ArmorShopPrice == 0 ? 0 : b.Int32(g.ArmorShopPrice),
+            };
+        }
+        return null;
+    }
+
+    // Место экипировки брони — младший бит маски мест в записи её подтипа; -1 — не читается
+    private int EquipSlot(uint subType)
+    {
+        var g = profile.Gear;
+        if (g.SubTypeEquipMask == 0 || _records.Find(subType, out _) is not { } record
+            || !memory.TryReadUInt32(record + g.SubTypeEquipMask, out var mask) || mask == 0)
+            return -1;
+        var slot = 0;
+        while ((mask & 1) == 0)
+        {
+            mask >>= 1;
+            slot++;
+        }
+        return slot;
+    }
+
+    private static int Average(MemoryBlock b, uint at) => (b.Int32(at) + b.Int32(at + 4)) / 2;
+
+    // Название в записи: раскладки с типом — с самого дальнего места (перед названием два нулевых байта старших байтов числа),
+    // без типа — сразу за tid (inventory.plainName)
+    private string? RecordName(uint record)
+    {
+        foreach (var e in profile.ItemEssences.OrderByDescending(e => e.NameInRecord))
+        {
+            if (e.NameInRecord < 2 || !memory.TryReadUInt32(record + e.NameInRecord - 2, out var before) || (before & 0xFFFF) != 0)
+                continue;
+            if (Printable(ReadText(record + e.NameInRecord)) is { } typed)
+                return typed;
+        }
+        return profile.Inventory.PlainName == 0 ? null : Printable(ReadText(record + profile.Inventory.PlainName));
+    }
+
+    private string ReadText(uint address)
+        => MemoryBlock.TryRead(memory, address, 64, out var b) ? Text(b, 0, 64) ?? "" : "";
+
+    private static string? Printable(string text)
+        => text.Trim().Length > 0 && text.All(ch => ch >= ' ' && ch != '�') ? text.Trim() : null;
+
+    // Строка UTF-16 внутри блока, не длиннее maxBytes
+    private static string? Text(MemoryBlock block, uint offset, uint maxBytes)
+    {
+        var chars = new StringBuilder();
+        for (uint i = 0; i + 1 < maxBytes; i += 2)
+        {
+            var c = (char)block.UInt16(offset + i);
+            if (c == '\0')
+                break;
+            chars.Append(c);
+        }
+        return chars.Length == 0 ? null : chars.ToString();
+    }
+}

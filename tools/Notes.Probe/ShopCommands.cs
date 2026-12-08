@@ -1,0 +1,96 @@
+using System;
+using System.Linq;
+using Notes.Core.Clients;
+using Notes.Core.GameFiles;
+using Notes.Core.Memory;
+using Notes.Core.Profiles;
+using Notes.Core.World;
+
+namespace Notes.Probe;
+
+/// <summary>Справочник игры и торговцы: запись по номеру, товары NPC рядом.</summary>
+internal static class ShopCommands
+{
+    /// <summary>
+    /// Лавка ближайшего торговца (в имени — «имя»): товары по вкладкам, цена (у открытой лавки — как в ней, иначе у оружия и брони
+    /// — из справочника), у оружия и брони — что даёт и лучше ли надетого. shop [имя]; без имени — все торговцы рядом.
+    /// </summary>
+    public static int Shop(ServerProfile profile, GameProcess game, string[] args)
+    {
+        var roots = GameRoots.Find(game, game.MainModuleBase, profile.Data);
+        var world = new WorldReader(game, roots, profile.Data).Read();
+        var name = args.FirstOrDefault(a => a != "--server" && !uint.TryParse(a, out _) && a != profile.Id) ?? "";
+        if (name.Length == 0)
+        {
+            // Без имени — все торговцы рядом: где и что продают (названия вкладок)
+            foreach (var n in world.Npcs.Where(n => n.Shop is { Count: > 0 }).OrderBy(n => n.Offset.Horizontal))
+                Console.WriteLine($"{n.Offset.Horizontal,6:0.0} м  {n.Name} (tid {n.Tid}, в {n.Position.X:0.0} {n.Position.Y:0.0} h {n.Position.Height:0.0}): " +
+                                  string.Join(", ", n.Shop!.Select(g => g.PageTitle).Distinct()) + $" — {n.Shop!.Count} товаров");
+            return 0;
+        }
+        var seller = world.Npcs.Where(n => n.Shop is { Count: > 0 } && n.Name.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0)
+            .OrderBy(n => n.Offset.Horizontal).FirstOrDefault();
+        if (seller is null)
+        {
+            Console.WriteLine(name.Length == 0 ? "Рядом нет торговцев" : $"Рядом нет торговца «{name}»");
+            return 1;
+        }
+
+        var shops = new ShopReader(game, roots, profile.Data);
+        var goods = shops.WithPrices(seller.Shop!, world.Host.Address);
+        var addons = ItemAddonTexts.LoadFromGameDirectory(System.IO.Path.GetDirectoryName(game.MainModulePath)!, profile.Data.GameFiles, out _);
+        var offers = GearCompare.Offers(goods, world, shops.Gear, i => i.Addons.Select(addons.Describe)).ToDictionary(o => o.Good.Index);
+        Console.WriteLine($"{seller.Name} (tid {seller.Tid}), {seller.Offset.Horizontal:0.0} м; деньги {world.Host.Money}, ур. {world.Host.Level}, " +
+                          $"класс {PlayerClasses.Name(world.Host.Class)}");
+        foreach (var page in goods.GroupBy(g => g.Page))
+        {
+            Console.WriteLine($"Вкладка {page.Key} «{page.First().PageTitle}»");
+            foreach (var g in page)
+            {
+                var line = $"  {g.Slot,2} (в пакете {g.Index,3})  tid {g.Tid,6}  {g.Price?.ToString() ?? "?",7}  {g.Name}";
+                if (offers.TryGetValue(g.Index, out var o))
+                    line += $"  [{o.Score}; {(o.CannotWear is { } why ? "нельзя: " + why : o.Better ? "ЛУЧШЕ — " + o.Why : "не лучше — " + o.Why)}]";
+                Console.WriteLine(line);
+            }
+        }
+        var best = GearCompare.Best(offers.Values, world.Host.Money ?? 0);
+        Console.WriteLine(best.Count == 0 ? "Лучше надетого по карману: ничего"
+            : "Купить и надеть: " + string.Join("; ", best.Select(o => $"{o.Good.Name} (tid {o.Good.Tid}, {o.Good.Price}) → место {o.Gear.EquipSlot}")));
+        return 0;
+    }
+
+    /// <summary>
+    /// Запись справочника по номеру (tid вещи, NPC, номер услуги): вид, размер и числа — int, float и строка UTF-16 там, где она
+    /// похожа на текст. elem НОМЕР [0xОТ 0xДО].
+    /// </summary>
+    public static int Element(ServerProfile profile, GameProcess game, string[] args)
+    {
+        var clients = NativeWindows.FindClientProcesses();
+        var id = args.TakeWhile(a => a != "--server").Select(a => uint.TryParse(a, out var n) ? n : 0)
+            .FirstOrDefault(n => n > 0 && !clients.Contains((int)n));
+        var range = args.Where(a => a.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            .Select(a => Convert.ToUInt32(a.Substring(2), 16)).ToList();
+        var records = new ElementRecords(game, GameRoots.Find(game, game.MainModuleBase, profile.Data), profile.Data);
+        if (id == 0 || records.Find(id, out var kind) is not { } address)
+        {
+            Console.WriteLine(id == 0 ? "Нужно: elem НОМЕР [0xОТ 0xДО]" : $"Записи {id} в справочнике нет");
+            return 1;
+        }
+
+        var size = records.SizeOf(kind);
+        var from = range.Count > 0 ? range[0] : 0;
+        var to = range.Count > 1 ? range[1] : Math.Min(size, 0x400) - 4;
+        Console.WriteLine($"Запись {id}: вид 0x{kind:X} ({kind}), адрес 0x{address:X8}, размер 0x{size:X}");
+        var block = game.ReadBytes(address + from, (int)(to - from) + 4);
+        for (var offset = from; offset <= to; offset += 4)
+        {
+            var at = (int)(offset - from);
+            var u = BitConverter.ToUInt32(block, at);
+            var c1 = (char)(u & 0xFFFF);
+            var c2 = (char)(u >> 16);
+            var text = char.IsLetter(c1) && (c2 == 0 || char.IsLetterOrDigit(c2) || c2 == ' ') ? $"  «{c1}{(c2 == 0 ? "" : c2.ToString())}»" : "";
+            Console.WriteLine($"+0x{offset:X3}: 0x{u:X8} {unchecked((int)u),12} {BitConverter.ToSingle(block, at),12:0.##}{text}");
+        }
+        return 0;
+    }
+}

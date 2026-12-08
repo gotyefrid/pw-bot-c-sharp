@@ -43,6 +43,7 @@ public sealed class WorldReader
     private readonly SkillRangeReader _ranges;
     private readonly SkillCostReader _costs;
     private readonly TeleportReader _teleports;
+    private readonly ShopReader _shops;
     private readonly NpcTalkReader _talk;
     private readonly int _hostSize;
     private readonly int _npcSize;
@@ -83,6 +84,7 @@ public sealed class WorldReader
         _ranges = new SkillRangeReader(memory, profile.Skill.Range);
         _costs = new SkillCostReader(memory, profile.Skill.Range);
         _teleports = new TeleportReader(memory, roots, profile);
+        _shops = new ShopReader(memory, roots, profile);
         _talk = new NpcTalkReader(memory, roots, profile);
 
         var h = profile.Host;
@@ -352,6 +354,8 @@ public sealed class WorldReader
         };
         if (kind == NpcKind.Npc && n.Essence != 0 && _teleports.Destinations(b.UInt32(n.Essence)) is { } teleports)
             npc = npc with { Teleports = teleports };
+        if (kind == NpcKind.Npc && n.Essence != 0 && _shops.Goods(b.UInt32(n.Essence)) is { Count: > 0 } goods)
+            npc = npc with { Shop = goods };
         return n.Essence != 0 && ReadMonster(b.UInt32(n.Essence)) is { } m
             ? npc with { Aggressive = m.Aggressive, AggroRadius = m.Radius, Habitat = m.Habitat }
             : npc;

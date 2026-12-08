@@ -489,6 +489,9 @@ public sealed record NpcInfo(
     /// <summary>Мастер телепортации: куда ведёт (строки его списка); null — не мастер или не найдено для сервера.</summary>
     public IReadOnlyList<TeleportPoint>? Teleports { get; init; }
 
+    /// <summary>Торговец: товары его лавки (без цен — см. <see cref="ShopReader.WithPrices"/>); null — не торгует или не найдено для сервера.</summary>
+    public IReadOnlyList<ShopGood>? Shop { get; init; }
+
     /// <summary>Живёт здесь (по справочнику); неизвестно — false.</summary>
     public bool Lives(Habitat where) => Habitat is { } h && (h & where) != 0;
 
