@@ -131,6 +131,41 @@ public class RouteRespawnWaitTests
     }
 
     [Fact]
+    public void LongerWaitSetting_WaitsLongerAndGivesUpAfterItPlusSpread()
+    {
+        // Круг короче респауна: прилетаем за ~2 мин до появления — с настройкой 120 с ждём, а не теряем ресурс на круг
+        _settings.Route.RespawnWaitSeconds = 120;
+        Route(0, 100);
+        OreGone(TimeSpan.FromMinutes(8.5));
+
+        Tick(0);
+        Tick(0);
+        Assert.Contains(_log, e => e.Message == "Точка 1: Железная руда выкопали мы 8 мин 30 с назад — жду появления ~108 с");
+
+        for (var i = 0; i < 134; i++)
+            Tick(1);
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("move (100"));
+
+        Tick(1);
+        Tick(0);
+        Assert.Contains(_log, e => e.Message == "Точка 1 — Железная руда не появился за 135 с; дальше 2/2");
+    }
+
+    [Fact]
+    public void WaitSettingZero_NeverWaits()
+    {
+        _settings.Route.RespawnWaitSeconds = 0;
+        Route(0, 100);
+        OreGone(TimeSpan.FromMinutes(10) + TimeSpan.FromSeconds(6));
+
+        Tick(0);
+        Tick(0);
+
+        Assert.False(Waiting);
+        Assert.Contains(_log, e => e.Message == "Точка 1 — здесь всё; дальше 2/2");
+    }
+
+    [Fact]
     public void GoneTimeUnknown_GoesOn()
     {
         // Не мы и не на глазах: блокнот ничего не знает о руде у точки (её время из общего файла сюда не идёт) — не ждём

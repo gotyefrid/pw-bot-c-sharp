@@ -189,6 +189,7 @@ public sealed class BotSettings
         Target.WalkUpTo = Clamp(Target.WalkUpTo, 0, 3000);
         Target.TravelHeight = Clamp(Target.TravelHeight, 0, MaxFlightHeight);
         Target.FarmPoints = FarmPoint.Clean(Target.FarmPoints);
+        Route.RespawnWaitSeconds = Clamp(Route.RespawnWaitSeconds, 0, 600);
         Target.FarmCenter = Target.FarmCenter?.Trim() ?? "";
         Combat.ComeCloserDistance = Clamp(Combat.ComeCloserDistance, 1, 30);
         Combat.ComboId = Combat.ComboId?.Trim() ?? "";
@@ -437,6 +438,13 @@ public sealed class RouteSettings : SettingsPart
     /// Точки обхода по порядку — копия точек выбранного маршрута (по ним идёт бот). Записаны в полёте — бот летит на их высоте.
     /// </summary>
     public List<RoutePoint> Points { get => _points; set => Set(ref _points, value); }
+
+    private int _respawnWaitSeconds = 30;
+    /// <summary>
+    /// Ждать у точки нужный ей ресурс, если до его появления осталось не больше стольких секунд (0 — не ждать). См.
+    /// <see cref="Brain.RespawnWait"/>.
+    /// </summary>
+    public int RespawnWaitSeconds { get => _respawnWaitSeconds; set => Set(ref _respawnWaitSeconds, value); }
 
     private int _dangerLevel;
     /// <summary>Опасны агрессивные мобы от этого уровня (0 — по уровню не считаем). См. <see cref="Brain.DangerZones"/>.</summary>

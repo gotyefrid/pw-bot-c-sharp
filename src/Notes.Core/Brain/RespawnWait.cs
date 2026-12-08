@@ -11,8 +11,8 @@ namespace Notes.Core.Brain;
 /// Ждать у точки маршрута ресурс, который вот-вот появится, а не уходить к следующей: круг маршрута — те же ~10 мин, ушли за
 /// секунды до появления — ресурс потерян на целый круг (05.12: выкопали в 15:20:56, на следующем круге в 15:30:44 «вся видна,
 /// нужного нет» — не хватило ~12 с). Ждём, только если точно знаем, когда ресурс здесь пропал (<see cref="BrainContext.GoneResources"/>:
-/// выкопали мы или пропал у нас на глазах), с тех пор прошло меньше <see cref="Respawn"/> и до появления меньше <see cref="Ahead"/>.
-/// Ждём не дольше <see cref="Limit"/>; у одной точки — раз за проход. Не поведение, а деталь обхода (<see cref="RouteBehavior"/>).
+/// выкопали мы или пропал у нас на глазах), с тех пор прошло меньше <see cref="Respawn"/> и до появления не больше настройки
+/// <see cref="RouteSettings.RespawnWaitSeconds"/>. Ждём не дольше <see cref="Limit"/>; у одной точки — раз за проход. Не поведение, а деталь обхода (<see cref="RouteBehavior"/>).
 /// </summary>
 public sealed class RespawnWait
 {
@@ -23,11 +23,8 @@ public sealed class RespawnWait
     /// </summary>
     public static readonly TimeSpan Respawn = TimeSpan.FromMinutes(10.3);
 
-    /// <summary>До появления меньше этого — ждём у точки (владелец).</summary>
-    public static readonly TimeSpan Ahead = TimeSpan.FromSeconds(30);
-
-    /// <summary>Ждём не дольше этого от начала ожидания: <see cref="Ahead"/> и запас на разброс появления.</summary>
-    public static readonly TimeSpan Limit = TimeSpan.FromSeconds(45);
+    /// <summary>Запас на разброс появления: ждём не дольше настройки и ещё столько.</summary>
+    public static readonly TimeSpan Spread = TimeSpan.FromSeconds(15);
 
     private GoneResource? _for;
     private DateTime _since;
@@ -38,15 +35,21 @@ public sealed class RespawnWait
     public bool Active => _for is not null;
 
     /// <summary>Ждали дольше <see cref="Limit"/>.</summary>
-    public bool Expired(BrainContext c) => Active && c.Now - _since >= Limit;
+    public bool Expired(BrainContext c) => Active && c.Now - _since >= Limit(c);
+
+    /// <summary>Ждём не дольше этого от начала ожидания: настройка и запас <see cref="Spread"/>.</summary>
+    public static TimeSpan Limit(BrainContext c) => Ahead(c) + Spread;
+
+    // До появления не больше этого — ждём у точки (настройка на вкладке «Ресы»)
+    private static TimeSpan Ahead(BrainContext c) => TimeSpan.FromSeconds(c.Settings.Route.RespawnWaitSeconds);
 
     /// <summary>
-    /// Чего ждать у точки: пропавший у нас на глазах нужный ей ресурс, до появления которого меньше <see cref="Ahead"/>; из
+    /// Чего ждать у точки: пропавший у нас на глазах нужный ей ресурс, до появления которого не больше настройки; из
     /// нескольких — кто появится первым. null — ждать нечего (не знаем, когда пропал, или до появления ещё долго).
     /// </summary>
     public static GoneResource? Soon(BrainContext c, RoutePoint point)
-        => c.GoneResources?.GoneNear(point.Position, point.Radius)
-            .Where(g => point.Wants(g.Name) && c.Now >= g.Time && c.Now - g.Time < Respawn && g.Time + Respawn - c.Now < Ahead)
+        => Ahead(c) <= TimeSpan.Zero ? null : c.GoneResources?.GoneNear(point.Position, point.Radius)
+            .Where(g => point.Wants(g.Name) && c.Now >= g.Time && c.Now - g.Time < Respawn && g.Time + Respawn - c.Now <= Ahead(c))
             .OrderBy(g => g.Time)
             .FirstOrDefault();
 
@@ -78,9 +81,9 @@ public sealed class RespawnWait
     }
 
     /// <summary>Не дождались: почему уходим — для строки «Точка N — …; дальше …».</summary>
-    public string GiveUp()
+    public string GiveUp(BrainContext c)
     {
-        var why = $"{_for?.Name} не появился за {Limit.TotalSeconds:0} с";
+        var why = $"{_for?.Name} не появился за {Limit(c).TotalSeconds:0} с";
         End();
         return why;
     }

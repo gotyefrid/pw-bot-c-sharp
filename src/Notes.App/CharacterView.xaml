@@ -425,6 +425,15 @@
                         ToolTip="Ничего не выбрано — «Старт» начнёт с ближайшей точки (то же — Esc в таблице)" />
               </StackPanel>
             </DockPanel>
+            <DockPanel Style="{StaticResource SettingRow}">
+              <TextBlock Text="Ждать ресурс у точки, до появления, с" VerticalAlignment="Center">
+                <TextBlock.ToolTip>
+                  <TextBlock MaxWidth="320" TextWrapping="Wrap"
+                             Text="Нужного ресурса у точки нет, а бот видел, когда он здесь пропал (сам выкопал или выкопали при нём). Ресурс появляется снова примерно через 10 минут. Если до появления осталось не больше этого, бот ждёт у точки, а не улетает к следующей: иначе ресурс пропадёт на целый круг.&#10;&#10;Ждёт не дольше этого и ещё 15 с, у одной точки — раз за круг. Бой, лут и банки работают как обычно. 0 — не ждать." />
+                </TextBlock.ToolTip>
+              </TextBlock>
+              <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Text="{Binding Settings.Route.RespawnWaitSeconds, UpdateSourceTrigger=PropertyChanged}" />
+            </DockPanel>
             <CheckBox Style="{StaticResource Switch}" Content="Сам выбирать: пешком или лётом" IsChecked="{Binding Settings.Route.ChooseTravel}" Margin="0,8,0,0">
               <CheckBox.ToolTip>
                 <TextBlock MaxWidth="320" TextWrapping="Wrap"

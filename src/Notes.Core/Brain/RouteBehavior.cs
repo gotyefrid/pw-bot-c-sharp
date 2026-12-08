@@ -210,7 +210,7 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
                 // Нужный ресурс вот-вот появится — ждём у точки; не дождались — дальше
                 if (!_respawn.Expired(c))
                     return HoldForRespawn(c, point);
-                Next(c, _respawn.GiveUp());
+                Next(c, _respawn.GiveUp(c));
                 point = points[_index];
                 if (PrepareTravel(c, point))
                     return true;
