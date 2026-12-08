@@ -27,6 +27,7 @@ public static class AirScene
         [JsonProperty("water")] public string? Water { get; set; }
         [JsonProperty("status")] public string? Status { get; set; }
         [JsonProperty("mobs")] public List<Mob> Mobs { get; set; } = [];
+        [JsonProperty("npcs")] public List<Npc> Npcs { get; set; } = [];
         [JsonProperty("items")] public List<Item> Items { get; set; } = [];
         [JsonProperty("pet")] public float[]? Pet { get; set; }
         [JsonProperty("goal")] public float[]? Goal { get; set; }
@@ -49,6 +50,15 @@ public static class AirScene
         [JsonProperty("target")] public bool Target { get; set; }
     }
 
+    /// <summary>NPC — столб, который обходит путь по земле (<see cref="GroundPillar"/>): ноги, радиус и рост.</summary>
+    public sealed class Npc
+    {
+        [JsonProperty("p")] public float[] P { get; set; } = [];
+        [JsonProperty("name")] public string? Name { get; set; }
+        [JsonProperty("r")] public float Radius { get; set; }
+        [JsonProperty("tall")] public float Tall { get; set; }
+    }
+
     public sealed class Item
     {
         [JsonProperty("p")] public float[] P { get; set; } = [];
@@ -60,7 +70,7 @@ public static class AirScene
 
     private static float Round(float v) => (float)Math.Round(v, 2);
 
-    /// <summary>Подвижное из снимка мира: перс, мобы (агрессивные — с шаром агра), пет, ресурсы и предметы.</summary>
+    /// <summary>Подвижное из снимка мира: перс, мобы (агрессивные — с шаром агра), NPC (столбы обхода), пет, ресурсы и предметы.</summary>
     /// <param name="motion">Куда идут мобы: у идущего агр — «колбаса» вперёд по ходу, как его видит обход.</param>
     public static State FromWorld(WorldState w, float aggroMargin = 0, MobMotion? motion = null)
     {
@@ -81,6 +91,10 @@ public static class AirScene
         }
         state.Dangers = AirDanger.FromMobs(w.Npcs, aggroMargin, motion, w.Host.Position, w.Host.Flying == true ? w.Host.FlySpeed ?? PathPlanner.FlySpeed : w.Host.RunSpeed ?? 5.1f)
             .Select(d => new[] { Round(d.Center.X), Round(d.Center.Height), Round(d.Center.Y), d.Radius }).ToList();
+        // NPC — ровно те столбы, что обходит путь по земле (кто из снимка столб и какой он — решает GroundPillar), с именем NPC
+        foreach (var n in w.Npcs)
+            foreach (var pillar in GroundPillar.FromNpcs([n]))
+                state.Npcs.Add(new Npc { P = [Round(pillar.X), Round(pillar.Height), Round(pillar.Y)], Name = n.Name, Radius = pillar.Radius, Tall = GroundPillar.Tall });
         if (w.Pet?.ActiveWid is { } pet and not 0 && w.Npcs.FirstOrDefault(n => n.Wid == pet) is { } p)
             state.Pet = Point(p.Position);
         foreach (var i in w.GroundItems)
@@ -229,7 +243,8 @@ public static class AirScene
 <span class="k" style="background:#ffd54f"></span>умный путь <span class="k" style="background:#888"></span>прямая
 <span class="k" style="background:#c77dff"></span>камни, дома, деревья <span class="k" style="background:#2196f3"></span>вода<br>
 <span class="k" style="background:#ff7043"></span>агрессивный (шар — его агр) <span class="k" style="background:#90caf9"></span>мирный
-<span class="k" style="background:#e53935"></span>бьёт нас <span class="k" style="background:#4dd0e1"></span>пет <span class="k" style="background:#a1887f"></span>ресурс<br>
+<span class="k" style="background:#e53935"></span>бьёт нас <span class="k" style="background:#4dd0e1"></span>пет <span class="k" style="background:#a1887f"></span>ресурс
+<span class="k" style="background:#f06292"></span>NPC (столб — его обходит путь)<br>
 <label><input type="checkbox" id="follow" checked> следить за персом</label> &nbsp;
 <label><input type="checkbox" id="bodies" checked> тела</label> &nbsp;
 <label><input type="checkbox" id="water" checked> вода</label> &nbsp;
@@ -351,6 +366,12 @@ function drawState(s) {
     cone.position.copy(VP(m.p)).add(new THREE.Vector3(0, 1.3, 0)); dyn.add(cone);
     tipItems.push([cone, m.name + (m.aggr ? ` (агр ${m.r} м)` : '') + (m.us ? ' — бьёт нас' : '') + (m.target ? ' — цель' : '')]);
     if (m.target) { const r = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.15, 6, 24), new THREE.MeshBasicMaterial({ color: 0xffffff })); r.rotation.x = Math.PI / 2; r.position.copy(VP(m.p)).add(new THREE.Vector3(0, 0.2, 0)); dyn.add(r); }
+  }
+  // NPC — столб, как его обходит путь по земле: круг радиуса r у ног и рост tall вверх
+  for (const n of (s.npcs || [])) {
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(n.r, n.r, n.tall, 16), new THREE.MeshLambertMaterial({ color: 0xf06292 }));
+    pillar.position.copy(VP(n.p)).add(new THREE.Vector3(0, n.tall / 2, 0)); dyn.add(pillar);
+    tipItems.push([pillar, 'NPC: ' + (n.name || '')]);
   }
   // Шар агра — настоящий радиус агра моба, где он стоит; «с запасом» — как обходит бот: агр + запас из настроек, у идущего
   // моба — цепочка шаров вперёд по ходу (сеткой, чтобы под ней был виден настоящий)

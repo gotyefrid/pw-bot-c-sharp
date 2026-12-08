@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Navigation;
 using Notes.Core.World;
+using Notes.Tests.Fakes;
 using Xunit;
 
 namespace Notes.Tests.Navigation;
@@ -149,5 +150,22 @@ public class NpcPillarTests
 
         Assert.Equal([1f], pillars.Select(p => p.X));
         Assert.Equal(GroundPillar.NpcRadius, pillars[0].Radius);
+    }
+
+    [Fact]
+    public void SceneShowsNpcPillarsWithNames()
+    {
+        // На живой картинке NPC — тот же столб, что обходит путь: место ног, радиус и рост; мобы и питомцы — не столбы
+        var world = new FakeWorld();
+        world.Npcs.Add(new NpcInfo(0, 0x80000001, NpcKind.Npc, NpcState.Standing, 0, P(12, 5, 3), "Торговец", 100));
+        world.Npcs.Add(new NpcInfo(0, 0x80000002, NpcKind.Mob, NpcState.Standing, 0, P(20, 0), "Волк", 100));
+        world.Npcs.Add(new NpcInfo(0, 0x80000003, NpcKind.Pet, NpcState.Standing, 0, P(22, 0), "Пет", 100));
+
+        var npc = Assert.Single(AirScene.FromWorld(world.Snapshot()).Npcs);
+
+        Assert.Equal("Торговец", npc.Name);
+        Assert.Equal([12f, 3f, 5f], npc.P);
+        Assert.Equal(GroundPillar.NpcRadius, npc.Radius);
+        Assert.Equal(GroundPillar.Tall, npc.Tall);
     }
 }
