@@ -492,6 +492,28 @@ public sealed class OpenSkillDialogAction : GameAction
 }
 
 /// <summary>
+/// Закрыть окно «Умения» (как «Отмена»): та же функция игры, что открывает, открытое окно прячет. Пока окно открыто, сервер ведёт
+/// разговор с «учителем умений» — сдать или взять задание у NPC не выходит. Подтверждение — окно скрыто.
+/// </summary>
+public sealed class CloseSkillDialogAction : GameAction
+{
+    public override string Name => "закрыть окно умений";
+    public override ActionSlot Slot => ActionSlot.Bank;
+    public override TimeSpan Timeout => TimeSpan.FromSeconds(2);
+    public override ActionStatus TimeoutStatus => ActionStatus.Rejected;
+
+    public override string? Precondition(WorldState now) => now.SkillDialogOpen switch
+    {
+        null => "окно умений на этом сервере не найдено",
+        false => "окно умений уже закрыто",
+        true => null,
+    };
+
+    public override CallResult Send(GameControl control, WorldState now) => control.Calls.OpenSkillDialog();
+    public override Verdict Check(WorldState start, WorldState now) => now.SkillDialogOpen == false ? Verdict.Confirmed() : Verdict.Pending;
+}
+
+/// <summary>
 /// Выучить скилл персонажу (тот же пакет, что у учителя, — услуга «выучить скилл»). На Comeback скиллы учатся где угодно, из окна
 /// «Умения», — но только без разговора с NPC: при открытом диалоге сервер отдаёт услугу этому NPC и отвечает «Служба недоступна».
 /// На 1.4.6 окно «Умения» должно быть открыто (<see cref="OpenSkillDialogAction"/>), иначе тоже «Служба недоступна».

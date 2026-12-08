@@ -180,7 +180,16 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
             // Окно показывается сразу, а ответ сервера на разговор с «учителем умений» — следом
             Thread.Sleep(300);
         }
-        return Act(place, new LearnSkillAction(id));
+        try
+        {
+            return Act(place, new LearnSkillAction(id));
+        }
+        finally
+        {
+            // Открытое окно «Умения» держит разговор с «учителем умений» — NPC потом не принимают задания
+            if (Now(place).SkillDialogOpen == true)
+                place.Connection.Act(new CloseSkillDialogAction());
+        }
     }
 
     private static int Opt(JObject request, string name) => (int?)request[name] ?? 0;

@@ -40,6 +40,7 @@ internal static class ActCommands
                                 награда на выбор — с 1, как в окне (по умолчанию первая)
           act npc-learn НОМЕР     выучить скилл у NPC, с которым начат разговор (после npc-hello); учебник сервер берёт из сумки
           act skills-open         открыть окно «Умения», как клавишей (только закрытое: открытое та же функция прячет)
+          act skills-close        закрыть окно «Умения» (как «Отмена»): открытое окно мешает разговору с NPC
           act learn НОМЕР         выучить скилл без NPC (Comeback: окно NPC закрыто, окно «Умения» открыто — act skills-open);
                                 подтверждение — скилл (и пассивный) появился или вырос уровень
           act npc-teleport СТРОКА телепорт у мастера, с которым начат разговор (после npc-hello); строка — из snapshot («телепорт:»)
@@ -493,6 +494,9 @@ internal static class ActCommands
 
             case "skills-open":
                 return new OpenSkillDialogAction();
+
+            case "skills-close":
+                return new CloseSkillDialogAction();
 
             case "learn":
                 problem = "нужно: act learn НОМЕР_СКИЛЛА";
