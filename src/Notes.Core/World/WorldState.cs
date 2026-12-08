@@ -162,6 +162,12 @@ public sealed record WorldState(
     /// </summary>
     public NpcTalk? NpcTalk { get; init; }
 
+    /// <summary>
+    /// Окно «Умения» (Win_SkillAction) показано: на Comeback скилл учится только при нём (иначе сервер — «Служба недоступна»).
+    /// null — на этом сервере окно не найдено.
+    /// </summary>
+    public bool? SkillDialogOpen { get; init; }
+
     /// <summary>Сообщения окна чата, старые первыми; пусто — нет или на этом сервере не найдены.</summary>
     public IReadOnlyList<ChatMessage> Chat { get; init; } = [];
 

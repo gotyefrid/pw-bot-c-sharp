@@ -150,6 +150,7 @@ public sealed class WorldReader
             Chat = ReadChat(),
             NpcDialogOpen = dialogOpen,
             NpcTalk = dialogOpen == true ? _talk.Read() : null,
+            SkillDialogOpen = ReadSkillDialogOpen(),
             Party = ReadParty(game, hostBlock) ?? PartyInfo.None,
         };
     }
@@ -373,6 +374,16 @@ public sealed class WorldReader
     {
         var shown = _p.LoginScreen.DialogShown;
         if (shown == 0 || !_roots.TryNpcDialog(out var dialog))
+            return null;
+        var flag = new byte[1];
+        return _memory.TryRead(dialog + shown, flag, 1) ? flag[0] != 0 : null;
+    }
+
+    // Окно «Умения» показано — тот же флаг показа, что у всех окон
+    private bool? ReadSkillDialogOpen()
+    {
+        var shown = _p.LoginScreen.DialogShown;
+        if (shown == 0 || !_roots.TrySkillDialog(out var dialog))
             return null;
         var flag = new byte[1];
         return _memory.TryRead(dialog + shown, flag, 1) ? flag[0] != 0 : null;

@@ -781,6 +781,48 @@ public class GameCallerTests
         Assert.Empty(_runner.Runs);
     }
 
+    private const uint SkillWindow = 0x3600_0000;
+
+    // Comeback 1.4.6: открыть окно «Умения» — метод самого окна ([окна мира + ui.skillDialog])
+    private ProfileData SkillWindowProfile(uint window = SkillWindow)
+    {
+        var comeback = new ProfileCatalog().Load("comeback146").Data;
+        var show = comeback.Functions[GameFunctions.SkillDialogShow];
+        _memory.WriteBytes(ModuleBase + show.Rva, CodeFor(show.Signature!));
+        const uint basePtr = 0x1000_0000, game = 0x1001_0000, managers = 0x1002_0000;
+        _memory.WriteUInt32(BasePointer, basePtr);
+        _memory.WriteUInt32(basePtr + Profile.Base.Game, game);
+        _memory.WriteUInt32(game + comeback.Ui.Managers, managers);
+        _memory.WriteUInt32(managers + comeback.Ui.Active, 1);
+        _memory.WriteUInt32(managers + comeback.Ui.InGame, GameUi);
+        _memory.WriteUInt32(GameUi + comeback.Ui.SkillDialog, window);
+        return new ProfileData { Base = Profile.Base, Ui = comeback.Ui, Functions = new() { [GameFunctions.SkillDialogShow] = show } };
+    }
+
+    [Fact]
+    public void OpenSkillDialogCallsSkillWindowWithTabZero()
+    {
+        var profile = SkillWindowProfile();
+
+        var result = Caller(profile).OpenSkillDialog();
+
+        Assert.True(result.Ok, result.Details);
+        var run = Assert.Single(_runner.Runs);
+        Assert.Null(run.Data);
+        Assert.Equal(StubBuilder.Call(ModuleBase + profile.Functions[GameFunctions.SkillDialogShow].Rva, CallingConvention.Thiscall,
+            SkillWindow, [0]), run.Stub);
+    }
+
+    [Fact]
+    public void OpenSkillDialogRefusedWithoutWindowOrFunction()
+    {
+        // Окна умений в окнах мира нет — не вызывать с пустым this
+        Assert.False(Caller(SkillWindowProfile(window: 0)).OpenSkillDialog().Ok);
+        // PW Classic: функция не найдена — отказ с причиной
+        Assert.False(Caller().OpenSkillDialog().Ok);
+        Assert.Empty(_runner.Runs);
+    }
+
     [Fact]
     public void AddChatMessageGoesToGameUiWithLineInData()
     {

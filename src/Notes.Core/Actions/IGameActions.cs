@@ -61,6 +61,9 @@ public interface IGameActions
     /// <summary>Закрыть лавку, как крестиком.</summary>
     CallResult ShopDialogClose();
 
+    /// <summary>Открыть окно «Умения», как клавишей (открытое — прячет: звать при закрытом).</summary>
+    CallResult OpenSkillDialog();
+
     /// <summary>Встать в ближайшем городе после смерти, как кнопкой окна смерти.</summary>
     CallResult ReviveInTown();
 

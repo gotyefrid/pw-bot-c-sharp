@@ -92,6 +92,8 @@ public sealed class GameCaller : IGameActions
         // Номер строки списка вариантов, с 0
         [GameFunctions.NpcDialogChoose] = ["index"],
         [GameFunctions.ShopDialogClose] = [],
+        // Вкладка окна умений: клиент по клавише даёт 0
+        [GameFunctions.SkillDialogShow] = ["0"],
         // Номер колесницы (воскрешение на поле боя за город); обычная смерть — 0
         [GameFunctions.ReviveInTown] = ["0"],
         [GameFunctions.SummonPet] = ["index"],
@@ -205,6 +207,12 @@ public sealed class GameCaller : IGameActions
     /// Закрыть лавку, как крестиком (или Esc): клиент прячет лавку и сумку и снимает отметки с вещей, серверу ничего не шлёт.
     /// </summary>
     public CallResult ShopDialogClose() => Call(GameFunctions.ShopDialogClose, null);
+
+    /// <summary>
+    /// Открыть окно «Умения», как клавишей: клиент начинает разговор сервера с «учителем умений» (без него скилл не учится —
+    /// «Служба недоступна») и показывает окно. Открытое окно эта же функция прячет — звать только при закрытом.
+    /// </summary>
+    public CallResult OpenSkillDialog() => Call(GameFunctions.SkillDialogShow, null);
 
     /// <summary>Встать в ближайшем городе после смерти, как кнопкой «Ближний город» окна смерти (опыт теряется, как у игрока).</summary>
     public CallResult ReviveInTown() => Call(GameFunctions.ReviveInTown, null);
@@ -809,6 +817,8 @@ public sealed class GameCaller : IGameActions
             return CallResult.Refused($"{name}: окно NPC не найдено (ui в профиле)");
         if (prepared.Definition.This == FunctionThis.ShopDialog && !_roots.TryShopDialog(out thisPointer))
             return CallResult.Refused($"{name}: окно лавки не найдено (ui в профиле)");
+        if (prepared.Definition.This == FunctionThis.SkillDialog && !_roots.TrySkillDialog(out thisPointer))
+            return CallResult.Refused($"{name}: окно умений не найдено (ui в профиле)");
         if (prepared.Definition.This == FunctionThis.GameUi && !_roots.TryGameUi(out thisPointer))
             return CallResult.Refused($"{name}: окна мира не найдены (ui в профиле)");
         if (prepared.Definition.This == FunctionThis.Quests && !TryQuests(out thisPointer))

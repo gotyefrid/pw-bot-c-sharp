@@ -771,6 +771,8 @@ internal static class WorldCommands
             s.AppendLine($"Пассивные {w.PassiveSkills.Count}");
         foreach (var k in w.PassiveSkills)
             s.AppendLine($"       {k.Id,5} ур. {k.Level,2}  {k.Name ?? "(нет названия)"}");
+        if (w.SkillDialogOpen is { } skillWindow)
+            s.AppendLine($"Окно «Умения»: {(skillWindow ? "открыто" : "закрыто")}");
 
         return s.ToString();
     }

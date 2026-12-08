@@ -39,6 +39,9 @@ internal static class ActCommands
           act quest-return НОМЕР [НАГРАДА]  сдать задание NPC, с которым начат разговор (после npc-hello); номер — из quests,
                                 награда на выбор — с 1, как в окне (по умолчанию первая)
           act npc-learn НОМЕР     выучить скилл у NPC, с которым начат разговор (после npc-hello); учебник сервер берёт из сумки
+          act skills-open         открыть окно «Умения», как клавишей (только закрытое: открытое та же функция прячет)
+          act learn НОМЕР         выучить скилл без NPC (Comeback: окно NPC закрыто, окно «Умения» открыто — act skills-open);
+                                подтверждение — скилл (и пассивный) появился или вырос уровень
           act npc-teleport СТРОКА телепорт у мастера, с которым начат разговор (после npc-hello); строка — из snapshot («телепорт:»)
           act rune ТОЧКА        телепорт руной переноса из сумки в точку (номер точки — из snapshot, «телепорт:» у мастера)
           act npc-hatch ЯЧЕЙКА    вывести питомца из яйца в ячейке сумки у NPC, с которым начат разговор (после npc-hello)
@@ -487,6 +490,14 @@ internal static class ActCommands
                 problem = "нужно: act npc-learn НОМЕР_СКИЛЛА";
                 var learn = args.Select(a => int.TryParse(a, out var v) && v > 0 ? v : 0).FirstOrDefault(v => v != 0);
                 return learn == 0 ? null : new NpcLearnSkillAction(learn);
+
+            case "skills-open":
+                return new OpenSkillDialogAction();
+
+            case "learn":
+                problem = "нужно: act learn НОМЕР_СКИЛЛА";
+                var skill = args.Select(a => int.TryParse(a, out var v) && v > 0 ? v : 0).FirstOrDefault(v => v != 0);
+                return skill == 0 ? null : new LearnSkillAction(skill);
 
             case "npc-teleport":
                 problem = "нужно: act npc-teleport СТРОКА (номер из snapshot, «телепорт:» у мастера)";

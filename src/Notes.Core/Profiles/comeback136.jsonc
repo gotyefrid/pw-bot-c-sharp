@@ -694,7 +694,7 @@
   // [this+0x7E0] (как в 1.4.6)
   // Строка «Вы говорите с &%s&: %s» — номер 233 в interfaces\ingame.stf, как в 1.4.6 (что это и как найти — там); тот же текст
   // и в interfaces.pck
-  "ui": { "managers": "0x10", "inGame": "0x8", "active": "0xC", "npcDialog": "0x734", "shopDialog": "0x7E0", "whisperSentText": "233" },
+  "ui": { "managers": "0x10", "inGame": "0x8", "active": "0xC", "npcDialog": "0x734", "shopDialog": "0x7E0", "skillDialog": "", "whisperSentText": "233" },
 
   // Текст и варианты окна разговора с NPC (что это и как найти — в comeback146.jsonc): здесь не проверено. Функции выбора
   // варианта (npcDialogChoose) тоже нет

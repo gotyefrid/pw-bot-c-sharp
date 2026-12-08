@@ -81,7 +81,7 @@ public sealed class ProfileData
 /// <summary>
 /// Окна игры: менеджеры окон = [game + Managers]; окна в мире (CECGameUIMan) = [менеджеры + InGame], если
 /// [менеджеры + Active] = 1 (сейчас в мире, а не на экране входа); окно разговора с NPC = [окна в мире + NpcDialog], окно лавки —
-/// [окна в мире + ShopDialog]. 0 — не найдено.
+/// [окна в мире + ShopDialog], окно «Умения» — [окна в мире + SkillDialog]. 0 — не найдено.
 /// </summary>
 public sealed class UiOffsets
 {
@@ -90,6 +90,7 @@ public sealed class UiOffsets
     public uint Active { get; init; }
     public uint NpcDialog { get; init; }
     public uint ShopDialog { get; init; }
+    public uint SkillDialog { get; init; }
     /// <summary>
     /// Номер строки в interfaces\ingame.stf клиента — «Вы говорите с &amp;%s&amp;: %s»: так окно чата пишет у себя отправленную
     /// личку. 0 — не найдено: бот после лички из Telegram строку у себя не пишет.
@@ -989,6 +990,8 @@ public enum FunctionThis
     NpcDialog,
     /// <summary>Окно лавки (CDlgShop): см. <see cref="UiOffsets"/>.</summary>
     ShopDialog,
+    /// <summary>Окно «Умения» (CDlgSkillAction): см. <see cref="UiOffsets"/>.</summary>
+    SkillDialog,
     /// <summary>Окна мира (CECGameUIMan): [менеджеры + inGame], см. <see cref="UiOffsets"/>.</summary>
     GameUi,
     /// <summary>Объект заданий персонажа: [перс + host.quests].</summary>
@@ -1021,6 +1024,7 @@ public static class GameFunctions
     public const string NpcDialogClose = "npcDialogClose";
     public const string NpcDialogChoose = "npcDialogChoose";
     public const string ShopDialogClose = "shopDialogClose";
+    public const string SkillDialogShow = "skillDialogShow";
     public const string ReviveInTown = "reviveInTown";
     public const string CastSkill = "castSkill";
     public const string CancelAction = "cancelAction";

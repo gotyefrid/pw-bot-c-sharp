@@ -579,6 +579,34 @@ public class WorldReaderTests
         Assert.Equal(2, w.LearnedSkill(102)!.Level);
     }
 
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    public void SkillWindowShownFlagIsRead(byte shown, bool open)
+    {
+        // 1.4.6: [game + ui.managers] → менеджеры, [+inGame] → окна мира, [+skillDialog] → окно «Умения», флаг показа — как у всех окон
+        var p = new ProfileCatalog().Load("comeback146").Data;
+        BuildWorld(profile: p);
+        const uint game = 0x1001_0000, managers = 0x1005_0000, gameUi = 0x1006_0000, window = 0x1007_0000;
+        _memory.Map(managers, 0x20);
+        _memory.WriteUInt32(game + p.Ui.Managers, managers);
+        _memory.WriteUInt32(managers + p.Ui.Active, 1);
+        _memory.WriteUInt32(managers + p.Ui.InGame, gameUi);
+        _memory.Map(gameUi, 0x1000);
+        _memory.WriteUInt32(gameUi + p.Ui.SkillDialog, window);
+        _memory.Map(window, 0x300);
+        _memory.WriteBytes(window + p.LoginScreen.DialogShown, [shown]);
+
+        Assert.Equal(open, Reader(p).Read().SkillDialogOpen);
+    }
+
+    [Fact]
+    public void SkillWindowUnknownWhereNotFoundForServer()
+    {
+        BuildWorld();
+        Assert.Null(Reader().Read().SkillDialogOpen);
+    }
+
     [Fact]
     public void NoPassiveSkillsWhereNotFoundForServer()
     {
