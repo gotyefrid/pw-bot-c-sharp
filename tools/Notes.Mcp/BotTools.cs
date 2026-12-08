@@ -29,6 +29,7 @@ public sealed class PipeBotWindows : IBotWindows
     {
         "go" or "approach" => TimeSpan.FromSeconds(130),
         "stop_move" => TimeSpan.FromSeconds(5),
+        "teleport" => TimeSpan.FromSeconds(20),
         "wait" => TimeSpan.FromSeconds(70),
         "world" or "find" or "status" or "settings" => TimeSpan.FromSeconds(15),
         _ => TimeSpan.FromSeconds(30),
@@ -106,6 +107,10 @@ public static class BotTools
             + "до 120): не дошёл — вызвать ещё раз. avoidMobs — обходить агр мобов.",
             Props(("x", "number", "x"), ("y", "number", "y"), ("h", "number", "Высота (h)"), ("seconds", "number", "Не дольше, с"),
                 ("avoidMobs", "boolean", "Обходить агр")), "x", "y", "h");
+        yield return Tool("teleport",
+            "Телепорт у мастера телепортации рядом (wid или name мастера): to — название точки (часть) из его teleports в world. Деньги "
+            + "и уровень проверяет сервер. Подтверждение — перс у точки.",
+            Merge(who, Props(("to", "string", "Куда (часть названия)"))), "to");
         yield return Tool("stop_move",
             "Остановить «идти»/«подойти» агента: перс встаёт на месте. Прерванный вызов go мост останавливает сам.");
         yield return Tool("approach",

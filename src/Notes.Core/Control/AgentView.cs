@@ -134,6 +134,9 @@ public static class AgentView
         ["aggressive"] = n.Aggressive,
         ["aggroRadius"] = n.Aggressive == true ? n.AggroRadius : null,
         ["attacksHost"] = n.TargetWid != 0 && n.TargetWid == host.Wid ? true : null,
+        ["teleports"] = n.Teleports is { Count: > 0 } points
+            ? new JArray(points.Select(p => new JObject { ["name"] = p.Name, ["fee"] = p.Fee, ["at"] = At(p.Position) }))
+            : null,
     };
 
     private static JObject Quest(QuestInfo q, WorldState w) => new()

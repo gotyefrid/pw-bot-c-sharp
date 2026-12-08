@@ -36,7 +36,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
     private static readonly HashSet<string> Acting =
     [
         "go", "approach", "target", "skill", "attack", "talk", "quest_take", "quest_return", "learn", "close_dialog", "dialog_choose",
-        "revive", "pickup", "gather", "equip", "stats", "hunt", "hunt_stop", "wait", "stop_move",
+        "revive", "pickup", "gather", "equip", "stats", "hunt", "hunt_stop", "wait", "stop_move", "teleport",
     ];
 
     private sealed class Place(CharacterTab tab, int number, ClientConnection connection)
@@ -68,6 +68,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
             "world" => World(place),
             "find" => Find(place, Int(request, "tid")),
             "stop_move" => new JObject { ["ok"] = true, ["text"] = place.Connection.StopMove() ? "остановлено" : "никуда не шёл" },
+            "teleport" => Teleport(place, request),
             "go" => Go(place, new Position(Float(request, "x"), Float(request, "h"), Float(request, "y")), request),
             "approach" => Approach(place, request),
             "target" => Act(place, new SelectTargetAction(Npc(place, request))),
@@ -320,6 +321,30 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         return world.Npcs.Where(n => !n.IsDead && n.Name.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0)
                    .OrderBy(n => n.Offset.Horizontal).FirstOrDefault()
                ?? throw new ControlException($"Рядом нет «{name}»");
+    }
+
+    // Телепорт у мастера телепортации рядом (тот же путь, что у ведомых в «Следовать»): «привет» мастеру, просим строку его списка,
+    // ждём, что перс у точки. Деньги и уровень проверяет сервер — не хватило, перс остаётся на месте
+    private static JToken Teleport(Place place, JObject request)
+    {
+        var npc = Npc(place, request);
+        if (npc.Teleports is not { Count: > 0 } points)
+            throw new ControlException($"{npc.Name}: не мастер телепортации (точек нет)");
+        var to = ((string?)request["to"])?.Trim() ?? "";
+        var point = points.FirstOrDefault(p => p.Name is { } n && n.IndexOf(to, StringComparison.OrdinalIgnoreCase) >= 0 && to.Length > 0)
+                    ?? throw new ControlException($"У {npc.Name} нет «{to}»: {string.Join(", ", points.Select(p => p.Name))}");
+
+        Act(place, new NpcHelloAction(npc.Wid));
+        Act(place, new NpcTeleportAction(point.Index, point.Name));
+        var clock = Stopwatch.StartNew();
+        while (clock.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            Thread.Sleep(250);
+            var here = Now(place).Host.Position;
+            if (here.HorizontalDistanceTo(point.Position) <= 20)
+                return new JObject { ["ok"] = true, ["text"] = $"телепорт в «{point.Name}» (цена {point.Fee}): ✓", ["at"] = AgentView.World(Now(place))["host"]!["at"] };
+        }
+        throw new ControlException($"телепорт в «{point.Name}»: перс не у точки за 10 с — денег ({point.Fee}) или уровня не хватает?");
     }
 
     private static GroundItem Ground(Place place, JObject request)
