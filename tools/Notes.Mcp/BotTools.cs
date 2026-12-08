@@ -118,7 +118,7 @@ public static class BotTools
             Props(("id", "integer", "id задания (из world.availableQuests или файла заданий)")), "id");
         yield return Tool("quest_return", "Сдать задание id NPC, с которым открыт диалог; choice — награда на выбор, с 1 (rewardChoices).",
             Props(("id", "integer", "id задания"), ("choice", "integer", "Награда, с 1")), "id");
-        yield return Tool("learn", "Выучить скилл id у учителя, с которым открыт диалог.", Props(("id", "integer", "id скилла")), "id");
+        yield return Tool("learn", "Выучить скилл id персу (на Comeback — где угодно, вне боя; окно NPC закрывается само). Подтверждение — скилл появился или вырос уровень.", Props(("id", "integer", "id скилла")), "id");
         yield return Tool("close_dialog", "Закрыть окно NPC.");
         yield return Tool("revive", "Воскреснуть в ближнем городе (перс мёртв).");
         yield return Tool("pickup", "Поднять ближайший предмет с земли (name — часть названия).", Props(("name", "string", "Название (часть)")));

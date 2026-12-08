@@ -441,6 +441,26 @@ public sealed class NpcLearnSkillAction(int skillId) : GameAction
 }
 
 /// <summary>
+/// Выучить скилл персонажу (тот же пакет, что у учителя, — услуга «выучить скилл»). На Comeback скиллы учатся где угодно, из окна
+/// «Умения», — но только без разговора с NPC: при открытом диалоге сервер отдаёт услугу этому NPC и отвечает «Служба недоступна».
+/// Подтверждение — скилл появился у перса или вырос его уровень; нет за 2 с — отказ (мало денег или духа, не тот уровень, бой).
+/// </summary>
+public sealed class LearnSkillAction(int skillId) : GameAction
+{
+    public override string Name => $"выучить скилл {skillId}";
+    public override ActionSlot Slot => ActionSlot.Bank;
+    public override TimeSpan Timeout => TimeSpan.FromSeconds(2);
+    public override ActionStatus TimeoutStatus => ActionStatus.Rejected;
+    public override CallResult Send(GameControl control, WorldState now) => control.Calls.NpcLearnSkill(skillId);
+
+    public override Verdict Check(WorldState start, WorldState now)
+    {
+        var before = start.Skill(skillId)?.Level ?? 0;
+        return now.Skill(skillId) is { } skill && skill.Level > before ? Verdict.Confirmed($"уровень {before} → {skill.Level}") : Verdict.Pending;
+    }
+}
+
+/// <summary>
 /// Телепорт у мастера телепортации, с которым уже начат разговор: строка <c>index</c> его списка. Подтверждение — перс оказался у
 /// точки (смотрит вызывающий).
 /// </summary>

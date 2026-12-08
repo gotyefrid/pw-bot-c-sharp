@@ -75,7 +75,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
             "talk" => Act(place, new TalkToAction(Npc(place, request).Wid)),
             "quest_take" => Act(place, new NpcAcceptTaskAction(Int(request, "id"))),
             "quest_return" => Act(place, new NpcReturnTaskAction(Int(request, "id"), Math.Max(1, (int?)request["choice"] ?? 1) - 1)),
-            "learn" => Act(place, new NpcLearnSkillAction(Int(request, "id"))),
+            "learn" => Learn(place, Int(request, "id")),
             "close_dialog" => Act(place, new NpcDialogCloseAction()),
             "revive" => Act(place, new ReviveInTownAction()),
             "pickup" => Act(place, new PickupAction(Ground(place, request))),
@@ -149,6 +149,13 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         var item = Now(place).Inventory.FirstOrDefault(i => i.Slot == slot)
             ?? throw new ControlException($"В ячейке сумки {slot} ничего нет");
         return Act(place, new EquipItemAction(item, Opt(request, "equipSlot")));
+    }
+
+    // Скилл учится без разговора с NPC (иначе «Служба недоступна»): сначала закрыть его окно
+    private static JToken Learn(Place place, int id)
+    {
+        Act(place, new NpcDialogCloseAction());
+        return Act(place, new LearnSkillAction(id));
     }
 
     private static int Opt(JObject request, string name) => (int?)request[name] ?? 0;
