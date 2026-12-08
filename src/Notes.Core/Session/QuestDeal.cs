@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using Notes.Core.Actions;
 using Notes.Core.World;
@@ -25,7 +26,178 @@ public sealed class QuestDeal(Func<GameAction, AgentResult> act, Func<WorldState
     /// <summary>Закрыть окно NPC (перед новым разговором).</summary>
     public static readonly TimeSpan CloseWait = TimeSpan.FromSeconds(2);
 
+    /// <summary>Ответ сервера на просьбу взять или сдать задание (как у <see cref="Brain.Follow.NpcDeal"/>).</summary>
+    public static readonly TimeSpan DealWait = TimeSpan.FromSeconds(4);
+
+    /// <summary>Сколько ответов в окне NPC самое большее, когда берём задание «как игрок».</summary>
+    public const int WindowSteps = 8;
+
+    /// <summary>Пункт окна NPC со списком его заданий: «Задание», «Задания».</summary>
+    public const string QuestMenu = "Задани";
+
+    /// <summary>Прощание в окне NPC («※До встречи»): закрывает разговор — его не выбираем.</summary>
+    public const string Farewell = "До встречи";
+
     private readonly Action<TimeSpan> _pause = pause ?? Thread.Sleep;
+
+    /// <summary>
+    /// Взять задание <paramref name="id"/>. Окно NPC закрыто — сначала заговорить с <paramref name="npc"/> (не задан — с тем, кто даёт
+    /// задание, ближайшим). Сначала прямая просьба; не взялось — «как игрок» через окно NPC: пункт «Задание», строка с названием
+    /// задания, дальше — по одному ответу (не прощание), пока задание не появится или окно не закроется, не больше
+    /// <see cref="WindowSteps"/> ответов. Подтверждение — задание или его подзадание в списке принятых (задание «выполняется при
+    /// взятии» — пропало из доступных).
+    /// </summary>
+    public QuestDealResult Take(int id, NpcInfo? npc = null)
+    {
+        var steps = new List<string>();
+        var start = now();
+        if (start.Quests is not { } journal)
+            return new QuestDealResult(false, "список принятых заданий не прочитан — взялось ли, не проверить; повторите", steps);
+        var quest = Known(start, id);
+        var title = Title(id, quest?.Name);
+        if (Family(journal, id).Count > 0)
+            return new QuestDealResult(true, $"задание {title} уже в списке принятых — не брал", steps);
+
+        npc ??= Nearest(start, quest?.GiverNpc ?? 0);
+        if (start.NpcDialogOpen == false)
+        {
+            if (npc is null)
+                return new QuestDealResult(false, "окно NPC закрыто: сначала talk или укажите NPC (wid или name)", steps);
+            var talk = Talk(npc, steps);
+            if (!talk.Ok)
+                return talk;
+        }
+
+        bool Done(WorldState w) => Taken(w, id, quest, start) is not null;
+        var asked = act(new NpcAcceptTaskAction(id));
+        steps.Add(asked.Text);
+        if (asked.Ok && Until(Done, DealWait) is { } taken)
+            return new QuestDealResult(true, Taken(taken, id, quest, start)!, steps);
+        steps.Add($"прямая просьба: задания нет в списке за {DealWait.TotalSeconds:0} с — беру через окно NPC");
+        return ThroughWindow(id, quest, npc, start, steps);
+    }
+
+    // Как игрок: «Задание» → строка задания → ответы по одному, пока задание не появится или окно не закроется
+    private QuestDealResult ThroughWindow(int id, QuestInfo? quest, NpcInfo? npc, WorldState start, List<string> steps)
+    {
+        var name = string.IsNullOrWhiteSpace(quest?.Name) ? null : quest!.Name.Trim();
+        var title = Title(id, name);
+        bool talked = false, menu = false, picked = false;
+        QuestDealResult Fail(string why) => new(false, $"задание {title} не взялось: {why}", steps);
+
+        for (var answers = 0; answers < WindowSteps;)
+        {
+            var w = now();
+            if (Taken(w, id, quest, start) is { } done)
+                return new QuestDealResult(true, done + " (через окно NPC)", steps);
+
+            if (w.NpcDialogOpen != true)
+            {
+                // Ответили, и окно закрылось — задание может прийти чуть позже
+                if (picked)
+                    return Until(s => Taken(s, id, quest, start) is not null, DealWait) is { } late
+                        ? new QuestDealResult(true, Taken(late, id, quest, start) + " (через окно NPC)", steps)
+                        : Fail("окно закрылось, а в списке принятых его нет");
+                if (w.NpcDialogOpen is null)
+                    return Fail("окно NPC на этом сервере не читается");
+                if (npc is null || talked)
+                    return Fail(npc is null ? "окно NPC закрыто, а с кем говорить, не знаю — укажите NPC (wid или name)" : "окно NPC не открылось");
+                talked = true;
+                if (Talk(npc, steps) is { Ok: false } talk)
+                    return Fail(talk.Text);
+                continue;
+            }
+
+            if (w.NpcTalk is not { } window)
+                return Fail("варианты окна NPC на этом сервере не читаются — отвечайте сами (dialog_choose)");
+            var options = window.Options;
+            var index = -1;
+            if (!picked && name is not null && (index = IndexOf(options, o => Has(o, name))) >= 0)
+                picked = true;
+            else if (!picked && !menu && (index = IndexOf(options, o => Has(o, QuestMenu) && !Has(o, Farewell))) >= 0)
+                menu = true;
+            else if (picked)
+                index = IndexOf(options, o => !Has(o, Farewell));
+
+            if (index < 0)
+            {
+                // Окно не то (осталось от прямой просьбы) — заговорить заново, один раз
+                if (!picked && !menu && !talked && npc is not null)
+                {
+                    talked = true;
+                    if (Talk(npc, steps) is { Ok: false } talk)
+                        return Fail(talk.Text);
+                    continue;
+                }
+                var wanted = picked ? "ответа, кроме прощания"
+                    : name is null ? "строки задания (названия не знаю)"
+                    : $"строки «{name}»";
+                return Fail($"в окне нет {wanted}; варианты: {string.Join(" | ", options)}");
+            }
+
+            answers++;
+            var chose = act(new NpcDialogChooseAction(index, options[index]));
+            steps.Add(chose.Text);
+            if (!chose.Ok)
+                return Fail($"ответ «{options[index]}» не прошёл");
+        }
+
+        return Until(s => Taken(s, id, quest, start) is not null, DealWait) is { } last
+            ? new QuestDealResult(true, Taken(last, id, quest, start) + " (через окно NPC)", steps)
+            : Fail($"за {WindowSteps} ответов в списке принятых его нет");
+    }
+
+    // Взято ли задание: оно или его подзадание в списке принятых; «выполняется при взятии» — пропало из доступных. Текст итога или null
+    private static string? Taken(WorldState w, int id, QuestInfo? quest, WorldState start)
+    {
+        if (w.Quests is { } journal && Family(journal, id) is { Count: > 0 } family)
+        {
+            var self = family.Find(q => q.Id == id);
+            var step = family.Find(q => q.Id != id);
+            return self is not null
+                ? $"задание {Title(id, self.Name)} взято: ✓ в списке принятых" + (step is null ? "" : $", шаг {Title(step.Id, step.Name)}")
+                : $"взято подзадание {Title(step!.Id, step.Name)} задания {id}: ✓ в списке принятых";
+        }
+        if (quest?.Goal == QuestGoals.Instant && start.AvailableQuests is { } was && was.Any(q => q.Id == id)
+            && w.AvailableQuests is { } available && !available.Any(q => q.Id == id))
+            return $"задание {Title(id, quest.Name)} выполнено при взятии (в список принятых не попадает): ✓ пропало из доступных";
+        return null;
+    }
+
+    /// <summary>Задание <paramref name="id"/> и все его подзадания (любой глубины), что есть в списке принятых.</summary>
+    public static List<QuestInfo> Family(IReadOnlyList<QuestInfo> journal, int id)
+    {
+        var ids = new HashSet<int> { id };
+        for (var grew = true; grew;)
+        {
+            grew = false;
+            foreach (var q in journal)
+                grew |= ids.Contains(q.ParentId) && ids.Add(q.Id);
+        }
+        return journal.Where(q => ids.Contains(q.Id)).ToList();
+    }
+
+    // Что известно о задании до взятия: из доступных или кандидатов (с подзаданиями-вариантами)
+    private static QuestInfo? Known(WorldState w, int id)
+        => (w.AvailableQuests ?? []).Concat(w.QuestCandidates ?? []).SelectMany(q => q.Options.Prepend(q)).FirstOrDefault(q => q.Id == id);
+
+    // Ближайший NPC вида tid; 0 — не знаем, кто
+    private static NpcInfo? Nearest(WorldState w, uint tid)
+        => tid == 0 ? null : w.Npcs.Where(n => n.Kind == NpcKind.Npc && n.Tid == tid).OrderBy(n => n.Offset.Direct).FirstOrDefault();
+
+    private static string Title(int id, string? name) => string.IsNullOrWhiteSpace(name) ? id.ToString() : $"{id} «{name}»";
+
+    private static bool Has(string text, string part) => text.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0;
+
+    private static int IndexOf(IReadOnlyList<string> options, Func<string, bool> fits)
+    {
+        for (var i = 0; i < options.Count; i++)
+        {
+            if (fits(options[i]))
+                return i;
+        }
+        return -1;
+    }
 
     /// <summary>
     /// Подойти к NPC и заговорить (как второй клик по нему): ведёт игра. Открытое окно другого разговора сначала закрывается.

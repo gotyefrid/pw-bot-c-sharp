@@ -81,7 +81,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
             "skill" => Skill(place, request),
             "attack" => Act(place, new NormalAttackAction()),
             "talk" => Talk(place, Npc(place, request)),
-            "quest_take" => Act(place, new NpcAcceptTaskAction(Int(request, "id"))),
+            "quest_take" => QuestTake(place, request),
             "quest_return" => Act(place, new NpcReturnTaskAction(Int(request, "id"), Math.Max(1, (int?)request["choice"] ?? 1) - 1)),
             "learn" => Learn(place, Int(request, "id")),
             "close_dialog" => Act(place, new NpcDialogCloseAction()),
@@ -242,6 +242,17 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         Log(place, $"заговорить с {npc.Name}");
         return Deal(place, place.Connection.Quests().Talk(npc));
     }
+
+    // Взять задание с проверкой по списку принятых; не взялось прямой просьбой — через окно NPC
+    private static JToken QuestTake(Place place, JObject request)
+    {
+        var id = Int(request, "id");
+        var npc = HasNpc(request) ? Npc(place, request) : null;
+        Log(place, $"взять задание {id}");
+        return Deal(place, place.Connection.Quests().Take(id, npc));
+    }
+
+    private static bool HasNpc(JObject request) => Wid(request) is not null || !string.IsNullOrWhiteSpace((string?)request["name"]);
 
     // Итог разговора или дела с заданием: что в окне NPC после него; не вышло — ошибка с шагами
     private static JToken Deal(Place place, QuestDealResult result)

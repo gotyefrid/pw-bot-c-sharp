@@ -30,6 +30,8 @@ public sealed class PipeBotWindows : IBotWindows
         "go" or "approach" => TimeSpan.FromSeconds(130),
         "stop_move" => TimeSpan.FromSeconds(5),
         "teleport" => TimeSpan.FromSeconds(20),
+        // Разговор, прямая просьба и до 8 ответов в окне NPC — каждый ждёт снимков
+        "quest_take" => TimeSpan.FromSeconds(90),
         "shop_upgrade" => TimeSpan.FromSeconds(90),
         "wait" => TimeSpan.FromSeconds(70),
         "world" or "find" or "shop" or "status" or "settings" => TimeSpan.FromSeconds(15),
@@ -143,8 +145,12 @@ public static class BotTools
         yield return Tool("talk",
             "Заговорить с NPC (игра сама подходит и открывает диалог) — wid или name. Открытое окно другого разговора сначала "
             + "закрывается. Подтверждение — окно NPC открылось (до 15 с); возвращает, что в нём (dialog).", who);
-        yield return Tool("quest_take", "Взять задание id у NPC, с которым открыт диалог.",
-            Props(("id", "integer", "id задания (из world.availableQuests или файла заданий)")), "id");
+        yield return Tool("quest_take",
+            "Взять задание id. Окно NPC закрыто — сначала заговорит с NPC (wid или name; без них — с тем, кто даёт задание, ближайшим). "
+            + "Сначала прямая просьба; не взялось — как игрок через окно NPC: пункт «Задание», строка с названием задания, дальше по "
+            + "одному ответу (не прощание), пока задание не появится или окно не закроется (до 8 ответов). Успех — только когда задание "
+            + "(или его подзадание) появилось в списке принятых; уже взятое — успех без действий. Не взялось — ошибка с шагами.",
+            Merge(Props(("id", "integer", "id задания (из world, часть available)")), who), "id");
         yield return Tool("quest_return", "Сдать задание id NPC, с которым открыт диалог; choice — награда на выбор, с 1 (rewardChoices).",
             Props(("id", "integer", "id задания"), ("choice", "integer", "Награда, с 1")), "id");
         yield return Tool("learn", "Выучить скилл id персу (на Comeback — где угодно, вне боя; окно NPC закрывается, окно «Умения» открывается само). Подтверждение — скилл появился или вырос уровень.", Props(("id", "integer", "id скилла")), "id");

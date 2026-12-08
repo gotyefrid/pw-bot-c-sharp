@@ -88,4 +88,147 @@ public class QuestDealTests
         Assert.False(result.Ok);
         Assert.Empty(_acted);
     }
+
+    private static QuestInfo Quest(int id, string name, int parent = 0) => new(id, name, parent, QuestGoals.Kill, 3518, [], []) { GiverNpc = 3518 };
+
+    // Окно разговора открыто с вариантами
+    private void Window(params string[] options)
+    {
+        _world.NpcDialogOpen = true;
+        _world.NpcTalk = new NpcTalk("Чем могу помочь?", options);
+    }
+
+    // Окна по порядку: ответ на любой вариант открывает следующее; null — окно закрывается. Кончились — закрывается
+    private void AnswersOpen(Action? whenClosed, params string[]?[] windows)
+    {
+        var next = new Queue<string[]?>(windows);
+        _game = a =>
+        {
+            if (a is not NpcDialogChooseAction)
+                return;
+            var options = next.Count > 0 ? next.Dequeue() : null;
+            if (options is null)
+            {
+                (_world.NpcDialogOpen, _world.NpcTalk) = (false, null);
+                whenClosed?.Invoke();
+            }
+            else
+                Window(options);
+        };
+    }
+
+    [Fact]
+    public void Take_confirmed_when_quest_appears()
+    {
+        Window("Задание", "※До встречи");
+        _game = a => _world.Quests = a is NpcAcceptTaskAction ? [Quest(730, "Испытание силы")] : _world.Quests;
+
+        var result = Deal().Take(730);
+
+        Assert.True(result.Ok, result.Text);
+        Assert.Contains("✓", result.Text);
+        Assert.Equal(["взять задание 730"], _acted);
+    }
+
+    [Fact]
+    public void Take_counts_subquest_as_taken()
+    {
+        Window("Задание");
+        _game = a => _world.Quests = a is NpcAcceptTaskAction ? [Quest(731, "Первый шаг", parent: 730)] : _world.Quests;
+
+        var result = Deal().Take(730);
+
+        Assert.True(result.Ok, result.Text);
+        Assert.Contains("подзадание 731", result.Text);
+    }
+
+    [Fact]
+    public void Take_already_taken_does_nothing()
+    {
+        _world.Quests = [Quest(730, "Испытание силы")];
+
+        var result = Deal().Take(730);
+
+        Assert.True(result.Ok);
+        Assert.Contains("уже", result.Text);
+        Assert.Empty(_acted);
+    }
+
+    [Fact]
+    public void Take_falls_back_to_window_like_a_player()
+    {
+        // Прямая просьба молча не сработала (так было с 730): «Задание» → строка задания → два ответа, окно закрылось — взято
+        _world.AvailableQuests = [Quest(730, "Испытание силы")];
+        Window("Задание", "Торговля", "※До встречи");
+        AnswersOpen(() => _world.Quests = [Quest(730, "Испытание силы")],
+            ["[10] Испытание силы", "※До встречи"], ["Я готов", "※До встречи"], ["Принимаю"], null);
+
+        var result = Deal().Take(730);
+
+        Assert.True(result.Ok, result.Text);
+        Assert.Contains("через окно NPC", result.Text);
+        Assert.Equal(["взять задание 730", "ответ 1 «Задание»", "ответ 1 «[10] Испытание силы»", "ответ 1 «Я готов»", "ответ 1 «Принимаю»"],
+            _acted);
+    }
+
+    [Fact]
+    public void Take_not_confirmed_never_says_done_and_never_says_goodbye()
+    {
+        _world.AvailableQuests = [Quest(730, "Испытание силы")];
+        Window("Задание", "※До встречи");
+        AnswersOpen(null, ["Испытание силы", "※До встречи"], ["※До встречи"]);
+
+        var result = Deal().Take(730);
+
+        Assert.False(result.Ok);
+        Assert.DoesNotContain("✓", result.Text);
+        Assert.Contains("кроме прощания", result.Text);
+        Assert.DoesNotContain(_acted, a => a.Contains("До встречи"));
+    }
+
+    [Fact]
+    public void Take_through_window_stops_after_step_limit()
+    {
+        _world.AvailableQuests = [Quest(730, "Испытание силы")];
+        Window("Испытание силы");
+        var endless = new string[]?[20];
+        for (var i = 0; i < endless.Length; i++)
+            endless[i] = ["Далее"];
+        AnswersOpen(null, endless);
+
+        var result = Deal().Take(730);
+
+        Assert.False(result.Ok);
+        Assert.Equal(QuestDeal.WindowSteps, _acted.FindAll(a => a.StartsWith("ответ")).Count);
+    }
+
+    [Fact]
+    public void Take_with_closed_window_talks_to_giver_first()
+    {
+        var elder = Elder();
+        _world.AvailableQuests = [Quest(730, "Испытание силы")];
+        _game = a =>
+        {
+            if (a is TalkToAction)
+                Window("Задание");
+            if (a is NpcAcceptTaskAction)
+                _world.Quests = [Quest(730, "Испытание силы")];
+        };
+
+        var result = Deal().Take(730);
+
+        Assert.True(result.Ok, result.Text);
+        Assert.Equal(["подойти и заговорить", "взять задание 730"], _acted);
+        Assert.Equal(ElderWid, elder.Wid);
+    }
+
+    [Fact]
+    public void Take_with_closed_window_and_unknown_npc_asks_for_it()
+    {
+        var result = Deal().Take(730);
+
+        Assert.False(result.Ok);
+        Assert.Contains("talk", result.Text);
+        Assert.Empty(_acted);
+    }
 }
