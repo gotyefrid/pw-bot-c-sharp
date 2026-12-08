@@ -54,6 +54,27 @@ public class ControlPipeTests
     }
 
     [Fact]
+    public void Long_request_does_not_block_next()
+    {
+        using var release = new System.Threading.ManualResetEventSlim();
+        using var server = new ControlServer(Pid, r =>
+        {
+            if ((string?)r["command"] == "go")
+                release.Wait(Wait);
+            return r["command"];
+        }, new NoLog());
+
+        var going = System.Threading.Tasks.Task.Run(() => ControlPipe.Send(Pid, new JObject { ["command"] = "go" }, Wait));
+        System.Threading.Thread.Sleep(200);
+        var status = ControlPipe.Send(Pid, new JObject { ["command"] = "status" }, TimeSpan.FromSeconds(2));
+        Assert.False(going.IsCompleted);
+        release.Set();
+
+        Assert.Equal("status", (string?)status["result"]);
+        Assert.Equal("go", (string?)going.Result["result"]);
+    }
+
+    [Fact]
     public void Running_lists_window_while_open()
     {
         using (new ControlServer(Pid, _ => null, new NoLog()))

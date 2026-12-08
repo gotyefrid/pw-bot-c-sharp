@@ -44,18 +44,24 @@ public sealed class ControlServer : IDisposable
     {
         while (!_stop.IsCancellationRequested)
         {
+            NamedPipeServerStream? pipe = null;
             try
             {
-                using var pipe = Open();
+                pipe = Open();
                 await pipe.WaitForConnectionAsync(_stop.Token).ConfigureAwait(false);
-                await Answer(pipe).ConfigureAwait(false);
+                // Запрос — в своей задаче, канал сразу ждёт следующего: пока агент идёт (минуту), статус отвечает
+                var taken = pipe;
+                pipe = null;
+                _ = Task.Run(() => AnswerAndClose(taken));
             }
             catch (OperationCanceledException)
             {
+                pipe?.Dispose();
                 return;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ObjectDisposedException)
             {
+                pipe?.Dispose();
                 // Клиент оборвал связь — ждём следующего; канал занят чужим процессом — пробовать дальше незачем
                 if (e is UnauthorizedAccessException)
                 {
@@ -70,8 +76,23 @@ public sealed class ControlServer : IDisposable
     {
         var security = new PipeSecurity();
         security.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User, PipeAccessRights.FullControl, AccessControlType.Allow));
-        return new NamedPipeServerStream(_name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 4096, 4096,
-            security);
+        return new NamedPipeServerStream(_name, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous, 4096, 4096, security);
+    }
+
+    private async Task AnswerAndClose(NamedPipeServerStream pipe)
+    {
+        using (pipe)
+        {
+            try
+            {
+                await Answer(pipe).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException)
+            {
+                // Клиент не дождался ответа и закрыл канал
+            }
+        }
     }
 
     private async Task Answer(NamedPipeServerStream pipe)
