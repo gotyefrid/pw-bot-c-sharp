@@ -37,7 +37,7 @@ public sealed class NpcDeal
     private static readonly TimeSpan TraceWait = TimeSpan.FromSeconds(10);
     // Сдвинулся меньше — стоит, м
     private const float StillMove = 0.05f;
-    private static readonly TimeSpan DialogWait = TimeSpan.FromSeconds(0.5);
+    public static readonly TimeSpan DialogWait = TimeSpan.FromSeconds(0.5);
     private static readonly TimeSpan DealWait = TimeSpan.FromSeconds(4);
 
     private enum Stage { Walk, Trace, Hello, Deal }

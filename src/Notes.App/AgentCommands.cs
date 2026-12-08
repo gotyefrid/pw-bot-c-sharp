@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using Notes.Core.Actions;
 using Notes.Core.Brain;
+using Notes.Core.Brain.Follow;
 using Notes.Core.Control;
 using Notes.Core.Logging;
 using Notes.Core.Session;
@@ -335,6 +336,8 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
                     ?? throw new ControlException($"У {npc.Name} нет «{to}»: {string.Join(", ", points.Select(p => p.Name))}");
 
         Act(place, new NpcHelloAction(npc.Wid));
+        // Как у ведомых (NpcDeal.DialogWait): просьба до ответа сервера на «привет» — «Служба недоступна»
+        Thread.Sleep(NpcDeal.DialogWait);
         Act(place, new NpcTeleportAction(point.Index, point.Name));
         var clock = Stopwatch.StartNew();
         while (clock.Elapsed < TimeSpan.FromSeconds(10))
@@ -342,7 +345,11 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
             Thread.Sleep(250);
             var here = Now(place).Host.Position;
             if (here.HorizontalDistanceTo(point.Position) <= 20)
+            {
+                // Окно мастера после телепорта остаётся открытым — закрыть, как ведомые
+                place.Connection.Act(new NpcDialogCloseAction());
                 return new JObject { ["ok"] = true, ["text"] = $"телепорт в «{point.Name}» (цена {point.Fee}): ✓", ["at"] = AgentView.World(Now(place))["host"]!["at"] };
+            }
         }
         throw new ControlException($"телепорт в «{point.Name}»: перс не у точки за 10 с — денег ({point.Fee}) или уровня не хватает?");
     }
