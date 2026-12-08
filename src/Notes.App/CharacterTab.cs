@@ -782,6 +782,9 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     /// </summary>
     internal string? StartQuietly() => Start(CallTransport.Window, quiet: true);
 
+    /// <summary>Подключение к клиенту (команды агента извне); null — не подключены.</summary>
+    internal ClientConnection? Connection => _connection;
+
     /// <param name="routeStart">Обход: с какой точки (переподключение — где был); null — выбранная в списке (не выбрана — ближайшая к персонажу).</param>
     /// <param name="quiet">Без окон с вопросами и сообщениями (команда извне): только лог.</param>
     /// <returns>Почему не запущен; null — запущен (или уже работает).</returns>

@@ -194,6 +194,34 @@ public class McpServerTests
     }
 
     [Fact]
+    public void Agent_tool_passes_arguments_but_not_which_tab()
+    {
+        Window(10, "Первый");
+
+        CallTool("go", new JObject { ["character"] = "Первый", ["x"] = 1.5, ["y"] = 2, ["h"] = 3, ["avoidMobs"] = true });
+
+        var request = LastCommand().Request;
+        Assert.Equal("go", (string?)request["command"]);
+        Assert.Equal(1, (int)request["tab"]!);
+        Assert.Equal(1.5, (double)request["x"]!);
+        Assert.True((bool)request["avoidMobs"]!);
+        Assert.Null(request["character"]);
+    }
+
+    [Fact]
+    public void Hunt_sends_mob_list()
+    {
+        Window(10, "Первый");
+
+        CallTool("hunt", new JObject { ["mobs"] = new JArray("Малая росянка"), ["radius"] = 25 });
+
+        var request = LastCommand().Request;
+        Assert.Equal("hunt", (string?)request["command"]);
+        Assert.Equal("Малая росянка", (string?)request["mobs"]![0]);
+        Assert.Equal(25, (int)request["radius"]!);
+    }
+
+    [Fact]
     public void Window_refusal_becomes_tool_error()
     {
         _windows.Windows[10] = r => (string?)r["command"] == "status"

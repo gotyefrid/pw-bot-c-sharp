@@ -1,0 +1,155 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Notes.Core.GameFiles;
+using Notes.Core.World;
+using Newtonsoft.Json.Linq;
+
+namespace Notes.Core.Control;
+
+/// <summary>
+/// Снимок мира для агента (команды извне): что видит бот, коротко и в JSON — перс, цель, кто рядом с координатами, задания с
+/// прогрессом, сумки, скиллы. Расстояния и координаты — в метрах мира, как у <see cref="Position"/> (x, y — по земле, h — высота).
+/// </summary>
+public static class AgentView
+{
+    /// <summary>Сколько мобов и NPC отдавать — ближайших.</summary>
+    public const int NpcLimit = 40;
+
+    public static JObject World(WorldState w)
+    {
+        var h = w.Host;
+        var view = new JObject
+        {
+            ["host"] = new JObject
+            {
+                ["name"] = h.Name,
+                ["level"] = h.Level,
+                ["hp"] = h.Hp,
+                ["maxHp"] = h.MaxHp,
+                ["mp"] = h.Mp,
+                ["maxMp"] = h.MaxMp,
+                ["chi"] = h.Chi,
+                ["exp"] = h.Exp,
+                ["expToLevel"] = h.ExpToLevel,
+                ["money"] = h.Money,
+                ["at"] = At(h.Position),
+                ["flying"] = h.Flying,
+                ["inWater"] = h.InWater,
+                ["sitting"] = h.Sitting,
+                ["dead"] = h.IsDead,
+                ["casting"] = h.IsCasting,
+                ["targetWid"] = Hex(h.TargetWid),
+            },
+            ["target"] = w.Target is { } t ? Npc(t, h) : null,
+            ["npcs"] = new JArray(w.Npcs.Where(n => !n.IsDead || n.Kind != NpcKind.Mob).OrderBy(n => n.Offset.Horizontal).Take(NpcLimit)
+                .Select(n => Npc(n, h))),
+            ["ground"] = new JArray(w.GroundItems.OrderBy(i => i.Offset.Horizontal).Take(20).Select(i => new JObject
+            {
+                ["name"] = i.Name,
+                ["tid"] = i.Tid,
+                ["kind"] = i.Kind.ToString(),
+                ["distance"] = Round(i.Offset.Horizontal),
+                ["at"] = At(i.Position),
+            })),
+            ["quests"] = w.Quests is { } quests ? new JArray(quests.Select(q => Quest(q, w))) : null,
+            ["availableQuests"] = w.AvailableQuests is { } available
+                ? new JArray(available.Select(q => new JObject { ["id"] = q.Id, ["name"] = q.Name, ["giverNpcTid"] = q.GiverNpc }))
+                : null,
+            ["questItems"] = w.QuestItems is { } items ? new JArray(items.Select(Item)) : null,
+            ["bag"] = new JArray(w.Inventory.Select(Item)),
+            ["bagSlots"] = w.InventorySlots,
+            ["equipment"] = new JArray(w.Equipment.Select(Item)),
+            ["skills"] = new JArray(w.Skills.Select(s => new JObject
+            {
+                ["id"] = s.Id,
+                ["name"] = s.Name,
+                ["level"] = s.Level,
+                ["cooldownMs"] = s.CooldownLeftMs,
+            })),
+        };
+        return view;
+    }
+
+    /// <summary>Где искать моба, NPC или ресурс по tid (места из файла клиента): ближайшие к персу.</summary>
+    public static JObject Find(GuidePoints guide, int tid, Position from, int limit = 5)
+    {
+        var points = guide.Of(tid);
+        return new JObject
+        {
+            ["tid"] = tid,
+            ["known"] = points.Count,
+            ["nearest"] = new JArray(points.OrderBy(p => p.HorizontalDistanceTo(from)).Take(limit).Select(p => new JObject
+            {
+                ["at"] = At(p),
+                ["distance"] = Round(p.HorizontalDistanceTo(from)),
+            })),
+        };
+    }
+
+    private static JObject Npc(NpcInfo n, HostState host) => new()
+    {
+        ["kind"] = n.Kind.ToString(),
+        ["name"] = n.Name,
+        ["tid"] = n.Tid,
+        ["wid"] = Hex(n.Wid),
+        ["level"] = n.Level,
+        ["hp"] = n.Hp,
+        ["maxHp"] = n.MaxHp,
+        ["state"] = n.State.ToString(),
+        ["distance"] = Round(n.Offset.Horizontal),
+        ["at"] = At(n.Position),
+        ["aggressive"] = n.Aggressive,
+        ["aggroRadius"] = n.Aggressive == true ? n.AggroRadius : null,
+        ["attacksHost"] = n.TargetWid != 0 && n.TargetWid == host.Wid ? true : null,
+    };
+
+    private static JObject Quest(QuestInfo q, WorldState w) => new()
+    {
+        ["id"] = q.Id,
+        ["name"] = q.Name,
+        ["parentId"] = q.ParentId == 0 ? null : q.ParentId,
+        ["goal"] = QuestGoals.Text(q.Goal),
+        ["giverNpcTid"] = q.GiverNpc == 0 ? null : q.GiverNpc,
+        ["awardNpcTid"] = q.AwardNpc == 0 ? null : q.AwardNpc,
+        ["monsters"] = q.Monsters.Count == 0 ? null : new JArray(q.Monsters.Select(m => new JObject
+        {
+            ["tid"] = m.Tid,
+            ["name"] = w.Npcs.FirstOrDefault(n => n.Tid == m.Tid)?.Name,
+            ["need"] = m.Need,
+            ["done"] = m.Done,
+            ["dropItemTid"] = m.DropItem == 0 ? null : m.DropItem,
+            ["dropNeed"] = m.DropItem == 0 ? null : m.DropNeed,
+            ["dropHave"] = m.DropItem == 0 ? null : w.QuestItemCount(m.DropItem),
+        })),
+        ["items"] = q.Items.Count == 0 ? null : new JArray(q.Items.Select(i => new JObject
+        {
+            ["tid"] = i.Tid,
+            ["need"] = i.Need,
+            ["have"] = i.Done ?? w.QuestItemCount(i.Tid) + w.Inventory.Where(b => b.Tid == i.Tid).Sum(b => b.Count),
+        })),
+        ["rewardChoices"] = q.RewardChoices is { Count: > 0 } choices
+            ? new JArray(choices.Select((c, i) => new JObject
+            {
+                ["choice"] = i + 1,
+                ["items"] = new JArray(c.Select(r => new JObject { ["tid"] = r.Tid, ["count"] = r.Count })),
+            }))
+            : null,
+    };
+
+    private static JObject Item(InventoryItem i) => new()
+    {
+        ["slot"] = i.Slot,
+        ["name"] = i.Name,
+        ["tid"] = i.Tid,
+        ["count"] = i.Count,
+        ["group"] = i.Group,
+        ["durability"] = i.MaxDurability > 0 ? $"{i.Durability}/{i.MaxDurability}" : null,
+    };
+
+    private static JObject At(Position p) => new() { ["x"] = Round(p.X), ["y"] = Round(p.Y), ["h"] = Round(p.Height) };
+
+    private static double Round(float value) => Math.Round(value, 1);
+
+    private static string? Hex(uint wid) => wid == 0 ? null : $"0x{wid:X8}";
+}

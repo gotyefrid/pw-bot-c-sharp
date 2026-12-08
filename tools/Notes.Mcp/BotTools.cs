@@ -20,11 +20,18 @@ public interface IBotWindows
 /// <summary>Окна бота по настоящим каналам (<see cref="ControlPipe"/>).</summary>
 public sealed class PipeBotWindows : IBotWindows
 {
-    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(15);
-
     public IReadOnlyList<int> Running() => ControlPipe.Running();
 
-    public JObject Send(int pid, JObject request) => ControlPipe.Send(pid, request, Wait);
+    public JObject Send(int pid, JObject request) => ControlPipe.Send(pid, request, Wait((string?)request["command"]));
+
+    // Сколько ждать ответа окна: идти — до 2 мин, ждать события — до минуты, действие в игру — до 30 с
+    private static TimeSpan Wait(string? command) => command switch
+    {
+        "go" or "approach" => TimeSpan.FromSeconds(130),
+        "wait" => TimeSpan.FromSeconds(70),
+        "world" or "find" or "status" or "settings" => TimeSpan.FromSeconds(15),
+        _ => TimeSpan.FromSeconds(30),
+    };
 }
 
 /// <summary>
@@ -71,7 +78,81 @@ public static class BotTools
                 ["value"] = new JObject { ["description"] = "Новое значение — JSON того же вида, что в get_settings" },
             }), "path", "value"),
             a => Command(windows, a, "set", new JObject { ["path"] = a["path"], ["value"] = a["value"] })),
+        .. AgentTools(windows),
     ];
+
+    // Агент ведёт перса (эксперимент): смотреть — в любом окне; действовать — в окне агента, пока бот на вкладке стоит
+    private static IEnumerable<McpTool> AgentTools(IBotWindows windows)
+    {
+        McpTool Tool(string name, string description, JObject? properties = null, params string[] required)
+            => new(name, description, Schema(TargetProperties(properties), required), a => Pass(windows, a, name));
+
+        JObject Props(params (string Name, string Type, string Description)[] list)
+            => new(list.Select(p => new JProperty(p.Name, new JObject { ["type"] = p.Type, ["description"] = p.Description })));
+
+        var who = Props(("wid", "string", "WID из world (0x…)"), ("name", "string", "Или название (часть): ближайший живой"));
+
+        yield return Tool("world",
+            "Что видит бот на вкладке: перс (уровень, HP, MP/ярость/ци, опыт, деньги, координаты), цель, ближайшие мобы и NPC (tid, wid, "
+            + "уровень, HP, расстояние, координаты, агр), предметы на земле, задания с прогрессом и наградами на выбор, доступные задания, "
+            + "сумка, сумка заданий, надетое, скиллы с перезарядкой, состояние бота. Координаты: x, y — по земле, h — высота. Только чтение.");
+        yield return Tool("find",
+            "Где в мире моб, NPC или ресурс по tid (места из файла клиента): сколько мест известно и ближайшие к персу. Только чтение.",
+            Props(("tid", "integer", "tid моба, NPC или ресурса (из заданий в world)")), "tid");
+        yield return Tool("go",
+            "Идти нашим умным путём в точку мира (по рельефу, с прыжками; в воздухе — полётом). Не дольше seconds (по умолчанию 60, "
+            + "до 120): не дошёл — вызвать ещё раз. avoidMobs — обходить агр мобов.",
+            Props(("x", "number", "x"), ("y", "number", "y"), ("h", "number", "Высота (h)"), ("seconds", "number", "Не дольше, с"),
+                ("avoidMobs", "boolean", "Обходить агр")), "x", "y", "h");
+        yield return Tool("approach",
+            "Подойти нашим путём к NPC или мобу (wid или name), остановиться за stop м (по умолчанию 2,5).",
+            Merge(who, Props(("stop", "number", "Не доходя, м"), ("seconds", "number", "Не дольше, с"), ("avoidMobs", "boolean", "Обходить агр"))));
+        yield return Tool("target", "Выбрать цель (моба или NPC) — wid или name.", who);
+        yield return Tool("skill",
+            "Скилл id по выбранной цели. approach: true — игра сама подведёт к цели по прямой (без препятствий); self: true — на себя.",
+            Props(("id", "integer", "id скилла (из world.skills)"), ("approach", "boolean", "Игра подводит сама"), ("self", "boolean", "На себя")),
+            "id");
+        yield return Tool("attack", "Обычная атака по выбранной цели.");
+        yield return Tool("talk", "Заговорить с NPC (игра сама подходит и открывает диалог) — wid или name.", who);
+        yield return Tool("quest_take", "Взять задание id у NPC, с которым открыт диалог.",
+            Props(("id", "integer", "id задания (из world.availableQuests или файла заданий)")), "id");
+        yield return Tool("quest_return", "Сдать задание id NPC, с которым открыт диалог; choice — награда на выбор, с 1 (rewardChoices).",
+            Props(("id", "integer", "id задания"), ("choice", "integer", "Награда, с 1")), "id");
+        yield return Tool("learn", "Выучить скилл id у учителя, с которым открыт диалог.", Props(("id", "integer", "id скилла")), "id");
+        yield return Tool("close_dialog", "Закрыть окно NPC.");
+        yield return Tool("revive", "Воскреснуть в ближнем городе (перс мёртв).");
+        yield return Tool("pickup", "Поднять ближайший предмет с земли (name — часть названия).", Props(("name", "string", "Название (часть)")));
+        yield return Tool("gather", "Собрать ближайший ресурс (name — часть названия): копать, рвать.", Props(("name", "string", "Название (часть)")));
+        yield return Tool("hunt",
+            "Бой — боту: режим «Бить мобов» только по списку mobs (названия, как в world), центр — где стоит перс, радиус radius м "
+            + "(по умолчанию 30), и «Старт». Бот бьёт своей связкой скиллов (настройки combat). Следить — wait, закончить — hunt_stop.",
+            Merge(Props(("radius", "integer", "Радиус, м")), new JObject
+            {
+                ["mobs"] = new JObject { ["type"] = "array", ["items"] = new JObject { ["type"] = "string" }, ["description"] = "Названия мобов" },
+            }), "mobs");
+        yield return Tool("hunt_stop", "Остановить бой бота (после hunt); возвращает, когда бот уже стоит.");
+        yield return Tool("wait",
+            "Ждать события: прогресс задания, новый уровень, смерть, бот остановился — не дольше seconds (по умолчанию 30, до 60). "
+            + "Возвращает причину, перса, задания и состояние бота.",
+            Props(("seconds", "number", "Не дольше, с")));
+    }
+
+    private static JObject Merge(JObject a, JObject b)
+    {
+        var all = (JObject)a.DeepClone();
+        all.Merge(b);
+        return all;
+    }
+
+    // Аргументы инструмента — в запрос окну как есть (кроме того, какая вкладка)
+    private static string Pass(IBotWindows windows, JObject arguments, string command)
+    {
+        var extra = (JObject)arguments.DeepClone();
+        extra.Remove("character");
+        extra.Remove("pid");
+        extra.Remove("tab");
+        return Command(windows, arguments, command, extra);
+    }
 
     private static JObject Schema(JObject? properties = null, params string[] required)
     {

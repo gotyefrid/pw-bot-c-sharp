@@ -16,15 +16,34 @@ namespace Notes.App;
 /// Команды канала управления (<see cref="ControlServer"/>): выполняются в потоке окна, как нажатия в нём самом. Вкладки — по номеру
 /// с 1, как в окне слева направо.
 /// </summary>
-internal sealed class ControlCommands(MainViewModel window)
+internal sealed class ControlCommands
 {
     // Окно не взяло команду за это время (занято) — ответить, что не вышло, а не висеть
     private static readonly TimeSpan UiWait = TimeSpan.FromSeconds(10);
+
+    private readonly MainViewModel window;
+    private readonly AgentCommands _agent;
+
+    /// <param name="agent">Окно агента (settings.json → connection.agent): игровые команды разрешены.</param>
+    public ControlCommands(MainViewModel window, bool agent)
+    {
+        this.window = window;
+        _agent = new AgentCommands(this, agent);
+    }
 
     /// <summary>Выполнить запрос (вызывается из потока канала).</summary>
     public JToken? Handle(JObject request)
     {
         var command = (string?)request["command"] ?? throw new ControlException("Нет поля command");
+        // Команды агента ждут игру секундами — в потоке канала, в поток окна — только за его состоянием
+        if (_agent.Handles(command))
+            return _agent.Handle(command, request);
+        return OnUi(() => Run(command, request));
+    }
+
+    /// <summary>Сделать в потоке окна и вернуть результат (ошибка — как есть, в поток канала).</summary>
+    internal static T OnUi<T>(Func<T> action) where T : class
+    {
         var dispatcher = Application.Current?.Dispatcher ?? throw new ControlException("Окно закрывается");
         // Ошибку ловим в потоке окна: иначе её поймал бы общий обработчик окна (сообщение «Ошибка в окне»), а не канал
         Exception? failed = null;
@@ -32,12 +51,12 @@ internal sealed class ControlCommands(MainViewModel window)
         {
             try
             {
-                return Run(command, request);
+                return action();
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
                 failed = e;
-                return JValue.CreateNull();
+                return null;
             }
         }, DispatcherPriority.Normal, default, UiWait);
         if (failed is not null)
@@ -56,8 +75,8 @@ internal sealed class ControlCommands(MainViewModel window)
         _ => throw new ControlException($"Нет такой команды: {command}"),
     };
 
-    // Вкладка из запроса: "tab" — номер с 1
-    private (CharacterTab Tab, int Number) TabOf(JObject request)
+    // Вкладка из запроса: "tab" — номер с 1 (в потоке окна)
+    internal (CharacterTab Tab, int Number) TabOf(JObject request)
     {
         var number = (int?)request["tab"] ?? throw new ControlException("Нет поля tab (номер вкладки с 1)");
         if (number < 1 || number > window.Tabs.Count)
@@ -65,7 +84,7 @@ internal sealed class ControlCommands(MainViewModel window)
         return (window.Tabs[number - 1], number);
     }
 
-    private static JToken Start((CharacterTab Tab, int Number) at)
+    internal static JToken Start((CharacterTab Tab, int Number) at)
     {
         var tab = at.Tab;
         if (tab.IsRunning)
@@ -81,7 +100,7 @@ internal sealed class ControlCommands(MainViewModel window)
         return TabStatus(tab, at.Number);
     }
 
-    private static JToken Stop((CharacterTab Tab, int Number) at)
+    internal static JToken Stop((CharacterTab Tab, int Number) at)
     {
         var tab = at.Tab;
         if (!tab.IsRunning)
@@ -174,7 +193,7 @@ internal sealed class ControlCommands(MainViewModel window)
         };
     }
 
-    private static JObject TabStatus(CharacterTab tab, int number) => new()
+    internal static JObject TabStatus(CharacterTab tab, int number) => new()
     {
         ["tab"] = number,
         ["character"] = tab.TabTitle,

@@ -1,0 +1,300 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
+using System.Threading;
+using Notes.Core.Actions;
+using Notes.Core.Brain;
+using Notes.Core.Control;
+using Notes.Core.Logging;
+using Notes.Core.Session;
+using Notes.Core.Settings;
+using Notes.Core.World;
+using Newtonsoft.Json.Linq;
+
+namespace Notes.App;
+
+/// <summary>
+/// Команды агента (эксперимент: персонажа ведёт агент извне, бот — его руки в бою). Смотреть (world, find) можно в любом окне;
+/// действовать — только в окне агента (settings.json → connection.agent) и только пока бот на вкладке стоит. Ждут игру секундами
+/// — выполняются в потоке канала, в поток окна ходят только за вкладкой и её состоянием.
+/// </summary>
+internal sealed class AgentCommands(ControlCommands owner, bool enabled)
+{
+    // Идти — по умолчанию и не дольше: агент повторит, если не дошёл
+    private static readonly TimeSpan GoDefault = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan GoMax = TimeSpan.FromSeconds(120);
+    private static readonly TimeSpan WaitMax = TimeSpan.FromSeconds(60);
+    // Подойти к NPC или мобу: остановиться, не доходя столько метров
+    private const float ApproachStop = 2.5f;
+    // Обход агра при «идти» с avoidMobs: запас к радиусу агра, м
+    private const float AggroMargin = 5f;
+
+    private static readonly HashSet<string> ReadOnly = ["world", "find"];
+
+    private static readonly HashSet<string> Acting =
+    [
+        "go", "approach", "target", "skill", "attack", "talk", "quest_take", "quest_return", "learn", "close_dialog", "revive", "pickup",
+        "gather", "hunt", "hunt_stop", "wait",
+    ];
+
+    private sealed class Place(CharacterTab tab, int number, ClientConnection connection)
+    {
+        public CharacterTab Tab { get; } = tab;
+        public int Number { get; } = number;
+        public ClientConnection Connection { get; } = connection;
+    }
+
+    public bool Handles(string command) => ReadOnly.Contains(command) || Acting.Contains(command);
+
+    public JToken Handle(string command, JObject request)
+    {
+        if (Acting.Contains(command) && !enabled)
+            throw new ControlException("Это не окно агента: игровые команды выключены (settings.json → connection.agent)");
+
+        var place = ControlCommands.OnUi(() =>
+        {
+            var (tab, number) = owner.TabOf(request);
+            var connection = tab.Connection ?? throw new ControlException($"{tab.TabTitle}: клиент не подключён");
+            return new Place(tab, number, connection);
+        });
+        // Окну агента задания нужны всегда: читать их в каждый снимок
+        if (enabled)
+            place.Connection.Requests.Quests = true;
+
+        return command switch
+        {
+            "world" => World(place),
+            "find" => Find(place, Int(request, "tid")),
+            "go" => Go(place, new Position(Float(request, "x"), Float(request, "h"), Float(request, "y")), request),
+            "approach" => Approach(place, request),
+            "target" => Act(place, new SelectTargetAction(Npc(place, request))),
+            "skill" => Skill(place, request),
+            "attack" => Act(place, new NormalAttackAction()),
+            "talk" => Act(place, new TalkToAction(Npc(place, request).Wid)),
+            "quest_take" => Act(place, new NpcAcceptTaskAction(Int(request, "id"))),
+            "quest_return" => Act(place, new NpcReturnTaskAction(Int(request, "id"), Math.Max(1, (int?)request["choice"] ?? 1) - 1)),
+            "learn" => Act(place, new NpcLearnSkillAction(Int(request, "id"))),
+            "close_dialog" => Act(place, new NpcDialogCloseAction()),
+            "revive" => Act(place, new ReviveInTownAction()),
+            "pickup" => Act(place, new PickupAction(Ground(place, request))),
+            "gather" => Act(place, new GatherAction(Ground(place, request))),
+            "hunt" => Hunt(place, request),
+            "hunt_stop" => HuntStop(place),
+            "wait" => Wait(place, request),
+            _ => throw new ControlException($"Нет такой команды: {command}"),
+        };
+    }
+
+    private static WorldState Now(Place place)
+        => place.Connection.LastWorld ?? throw new ControlException($"{place.Tab.TabTitle}: мир ещё не прочитан");
+
+    private static JToken World(Place place)
+    {
+        var world = Now(place);
+        // Задания попросили только что — дождаться снимка с ними (снимки раз в 250 мс)
+        var clock = Stopwatch.StartNew();
+        while (world.Quests is null && place.Connection.Requests.Quests && clock.Elapsed < TimeSpan.FromSeconds(1.5))
+        {
+            Thread.Sleep(100);
+            world = Now(place);
+        }
+        var view = AgentView.World(world);
+        view["bot"] = ControlCommands.OnUi(() => ControlCommands.TabStatus(place.Tab, place.Number));
+        return view;
+    }
+
+    private static JToken Find(Place place, int tid) => AgentView.Find(place.Connection.Guide, tid, Now(place).Host.Position);
+
+    private static JToken Go(Place place, Position goal, JObject request)
+    {
+        var seconds = (double?)request["seconds"] is { } s ? TimeSpan.FromSeconds(s) : GoDefault;
+        var limit = seconds > GoMax ? GoMax : seconds;
+        var margin = (bool?)request["avoidMobs"] == true ? AggroMargin : (float?)null;
+        Log(place, $"идти в ({goal.X:0.0}; {goal.Y:0.0}; h {goal.Height:0.0})");
+        return Result(place, place.Connection.Go(goal, limit, margin));
+    }
+
+    // К NPC или мобу: точка на линии от перса к нему, не доходя ApproachStop м; высота — его
+    private static JToken Approach(Place place, JObject request)
+    {
+        var npc = Npc(place, request);
+        var from = Now(place).Host.Position;
+        var stop = (float?)request["stop"] ?? ApproachStop;
+        var dx = npc.Position.X - from.X;
+        var dy = npc.Position.Y - from.Y;
+        var length = (float)Math.Sqrt(dx * dx + dy * dy);
+        var keep = length <= stop ? 0f : (length - stop) / length;
+        var goal = new Position(from.X + dx * keep, npc.Position.Height, from.Y + dy * keep);
+        return Go(place, goal, request);
+    }
+
+    private static JToken Skill(Place place, JObject request)
+    {
+        var id = Int(request, "id");
+        var approach = (bool?)request["approach"] == true;
+        var self = (bool?)request["self"] == true;
+        var target = self ? 0 : Now(place).Host.TargetWid;
+        if (!self && !approach && target == 0)
+            throw new ControlException("Нет цели: сначала target (или self: true — на себя, approach: true — игра подведёт к цели сама)");
+        return Act(place, new SkillAction(id, approach ? 0 : target, approach));
+    }
+
+    private static JToken Act(Place place, GameAction action)
+    {
+        Log(place, action.Name);
+        return Result(place, place.Connection.Act(action));
+    }
+
+    private static JToken Result(Place place, AgentResult result)
+    {
+        if (!result.Ok)
+            throw new ControlException(result.Text);
+        return new JObject { ["ok"] = true, ["text"] = result.Text, ["at"] = AgentView.World(Now(place))["host"]!["at"] };
+    }
+
+    // Бой — боту: режим «Бить мобов» только по списку, центр — где стоит перс, и «Старт»
+    private static JToken Hunt(Place place, JObject request)
+    {
+        var mobs = request["mobs"] is JArray list ? list.Select(m => ((string?)m)?.Trim()).Where(m => !string.IsNullOrEmpty(m)).ToList() : [];
+        if (mobs.Count == 0)
+            throw new ControlException("Нет списка mobs: названия мобов, как в world");
+        var radius = (int?)request["radius"] ?? 30;
+        return ControlCommands.OnUi(() =>
+        {
+            var tab = place.Tab;
+            if (tab.IsRunning || tab.IsStopping)
+                throw new ControlException($"{tab.TabTitle}: бот уже работает — сначала hunt_stop");
+
+            var s = tab.Settings;
+            SettingsPath.Write(s, "target.killMobs", true);
+            SettingsPath.Write(s, "target.useMobList", true);
+            SettingsPath.Write(s, "target.mobNames", new JArray(mobs));
+            SettingsPath.Write(s, "target.farmRadius", radius);
+            SettingsPath.Write(s, "target.farmCenter", "");
+            SettingsPath.Write(s, "target.returnToCenter", true);
+            tab.Mode = BotMode.FarmMobs;
+            tab.SettingsChangedOutside();
+            tab.WindowLog.Info($"Агент: бить {string.Join(", ", mobs)} в радиусе {radius} м");
+            if (tab.StartQuietly() is { } problem)
+                throw new ControlException($"{tab.TabTitle}: не запустился — {problem}");
+            return ControlCommands.TabStatus(tab, place.Number);
+        });
+    }
+
+    private static JToken HuntStop(Place place)
+    {
+        ControlCommands.OnUi(() =>
+        {
+            if (!place.Tab.IsRunning)
+                throw new ControlException($"{place.Tab.TabTitle}: бот не работает");
+            place.Tab.WindowLog.Info("Агент: стоп боя");
+            place.Tab.Stop();
+            return new JObject();
+        });
+        // Остановка ждёт хода бота — вернуть, когда он уже стоит (агенту сразу действовать)
+        var clock = Stopwatch.StartNew();
+        while (clock.Elapsed < TimeSpan.FromSeconds(8) && ControlCommands.OnUi(() => (object)place.Tab.IsStopping) is true)
+            Thread.Sleep(200);
+        return ControlCommands.OnUi(() => ControlCommands.TabStatus(place.Tab, place.Number));
+    }
+
+    /// <summary>
+    /// Ждать, пока что-то случится: прогресс задания, уровень, смерть, бот остановился — не дольше seconds (до 60). Вместо
+    /// частых опросов world.
+    /// </summary>
+    private static JToken Wait(Place place, JObject request)
+    {
+        var seconds = (double?)request["seconds"] ?? 30;
+        var limit = TimeSpan.FromSeconds(Math.Min(seconds, WaitMax.TotalSeconds));
+        var start = Now(place);
+        var progress = Progress(start);
+        var running = ControlCommands.OnUi(() => (object)place.Tab.IsRunning) is true;
+        var clock = Stopwatch.StartNew();
+        string reason = "время вышло";
+        while (clock.Elapsed < limit)
+        {
+            Thread.Sleep(500);
+            var now = Now(place);
+            if (now.Host.IsDead)
+            {
+                reason = "перс умер";
+                break;
+            }
+            if (now.Host.Level != start.Host.Level)
+            {
+                reason = $"новый уровень {now.Host.Level}";
+                break;
+            }
+            if (Progress(now) is var p && p != progress && now.Quests is not null)
+            {
+                reason = "прогресс заданий";
+                break;
+            }
+            if (running && ControlCommands.OnUi(() => (object)place.Tab.IsRunning) is false)
+            {
+                reason = "бот остановился";
+                break;
+            }
+        }
+
+        var world = AgentView.World(Now(place));
+        return new JObject
+        {
+            ["reason"] = reason,
+            ["seconds"] = Math.Round(clock.Elapsed.TotalSeconds, 1),
+            ["host"] = world["host"],
+            ["quests"] = world["quests"],
+            ["bot"] = ControlCommands.OnUi(() => ControlCommands.TabStatus(place.Tab, place.Number)),
+        };
+    }
+
+    // Отпечаток прогресса заданий: сколько убито и собрано по каждой цели
+    private static string Progress(WorldState w) => w.Quests is not { } quests ? "" : string.Join(";", quests.Select(q =>
+        $"{q.Id}:{string.Join(",", q.Monsters.Select(m => $"{m.Done}/{w.QuestItemCount(m.DropItem)}"))}|{string.Join(",", q.Items.Select(i => i.Done ?? w.QuestItemCount(i.Tid)))}"));
+
+    // NPC или моб из запроса: wid (0x… или число) или name — ближайший живой с этим названием (часть названия)
+    private static NpcInfo Npc(Place place, JObject request)
+    {
+        var world = Now(place);
+        if (Wid(request) is { } wid)
+            return world.Npcs.FirstOrDefault(n => n.Wid == wid) ?? throw new ControlException($"Рядом нет 0x{wid:X8}");
+        var name = ((string?)request["name"])?.Trim();
+        if (string.IsNullOrEmpty(name))
+            throw new ControlException("Нужно wid или name");
+        return world.Npcs.Where(n => !n.IsDead && n.Name.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0)
+                   .OrderBy(n => n.Offset.Horizontal).FirstOrDefault()
+               ?? throw new ControlException($"Рядом нет «{name}»");
+    }
+
+    private static GroundItem Ground(Place place, JObject request)
+    {
+        var name = ((string?)request["name"])?.Trim() ?? "";
+        return Now(place).GroundItems.Where(i => i.Name.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0)
+                   .OrderBy(i => i.Offset.Horizontal).FirstOrDefault()
+               ?? throw new ControlException(name.Length == 0 ? "На земле рядом ничего нет" : $"На земле рядом нет «{name}»");
+    }
+
+    private static uint? Wid(JObject request) => request["wid"] switch
+    {
+        JValue { Type: JTokenType.Integer } v => (uint)(long)v,
+        JValue { Type: JTokenType.String } v when ((string)v!).Trim() is var t && t.Length > 0 =>
+            uint.TryParse(t.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? t.Substring(2) : t,
+                t.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? NumberStyles.HexNumber : NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out var w) ? w : throw new ControlException($"wid «{t}» — не число"),
+        _ => null,
+    };
+
+    private static int Int(JObject request, string name)
+        => (int?)request[name] ?? throw new ControlException($"Нет поля {name}");
+
+    private static float Float(JObject request, string name)
+        => (float?)request[name] ?? throw new ControlException($"Нет поля {name}");
+
+    private static void Log(Place place, string what) => ControlCommands.OnUi(() =>
+    {
+        place.Tab.WindowLog.Info($"Агент: {what}");
+        return new object();
+    });
+}

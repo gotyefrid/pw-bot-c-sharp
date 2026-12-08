@@ -38,7 +38,7 @@ public sealed record StartResult(StartStatus Status, string Problem = "");
 /// <see cref="StopBotAsync"/>), окно лишь просит. Закрывается по порядку: бот (дождавшись его хода) → обработчик окна игры →
 /// снимки → дескриптор → метка.
 /// </summary>
-public sealed class ClientConnection : IDisposable
+public sealed partial class ClientConnection : IDisposable
 {
     private static readonly TimeSpan SnapshotPeriod = TimeSpan.FromMilliseconds(250);
 

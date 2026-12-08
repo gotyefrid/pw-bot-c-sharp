@@ -106,8 +106,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (!_services.Settings.Value.Connection.Control)
             return;
         using var process = System.Diagnostics.Process.GetCurrentProcess();
-        _control = new ControlServer(process.Id, new ControlCommands(this).Handle, Selected.WindowLog);
-        Selected.WindowLog.Info("Управление извне включено (settings.json → connection.control)");
+        var agent = _services.Settings.Value.Connection.Agent;
+        _control = new ControlServer(process.Id, new ControlCommands(this, agent).Handle, Selected.WindowLog);
+        Selected.WindowLog.Info(agent ? "Управление извне включено, окно агента: игровые команды разрешены"
+            : "Управление извне включено (settings.json → connection.control)");
     }
 
     // Сообщение из Telegram (в потоке окна): выполнить, ответ — в тот же чат, ответом на него

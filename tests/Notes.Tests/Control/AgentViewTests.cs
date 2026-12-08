@@ -1,0 +1,72 @@
+using System.Linq;
+using Notes.Core.Control;
+using Notes.Core.GameFiles;
+using Notes.Core.World;
+using Notes.Tests.Fakes;
+using Newtonsoft.Json.Linq;
+using Xunit;
+
+namespace Notes.Tests.Control;
+
+/// <summary>Снимок мира для агента: что попадает в JSON и как считаются задания.</summary>
+public class AgentViewTests
+{
+    private readonly FakeWorld _world = new() { Name = "Танк", Level = 2, Exp = 17, ExpToLevel = 220 };
+
+    [Fact]
+    public void Host_with_coordinates_x_y_and_height()
+    {
+        _world.Position = new Position(10, 5, 20);
+        var host = (JObject)AgentView.World(_world.Snapshot())["host"]!;
+
+        Assert.Equal("Танк", (string?)host["name"]);
+        Assert.Equal(2, (int)host["level"]!);
+        Assert.Equal(10, (double)host["at"]!["x"]!);
+        Assert.Equal(20, (double)host["at"]!["y"]!);
+        Assert.Equal(5, (double)host["at"]!["h"]!);
+    }
+
+    [Fact]
+    public void Npcs_nearest_first_with_wid_and_distance()
+    {
+        _world.AddMob(0x80000002, "Росянка", 12, hp: 30);
+        _world.AddMob(0x80000001, "Мотыль", 3, hp: 30);
+
+        var npcs = (JArray)AgentView.World(_world.Snapshot())["npcs"]!;
+
+        Assert.Equal(new[] { "Мотыль", "Росянка" }, npcs.Select(n => (string?)n["name"]));
+        Assert.Equal("0x80000001", (string?)npcs[0]["wid"]);
+        Assert.Equal(3, (double)npcs[0]["distance"]!);
+    }
+
+    [Fact]
+    public void Quest_monsters_get_name_from_nearby_and_progress()
+    {
+        var mob = _world.AddMob(0x80000001, "Росянка", 5, hp: 30) with { Tid = 3303 };
+        _world.Npcs[0] = mob;
+        _world.Quests = [new QuestInfo(1178, "Испытание", 1177, QuestGoals.Kill, 3518, [new QuestTarget(3303, 10, 9)], [])];
+
+        var quest = AgentView.World(_world.Snapshot())["quests"]![0]!;
+
+        Assert.Equal("убить", (string?)quest["goal"]);
+        Assert.Equal(1177, (int)quest["parentId"]!);
+        Assert.Equal("Росянка", (string?)quest["monsters"]![0]!["name"]);
+        Assert.Equal(9, (int)quest["monsters"]![0]!["done"]!);
+    }
+
+    [Fact]
+    public void Quests_null_when_not_read()
+        => Assert.Equal(JTokenType.Null, AgentView.World(_world.Snapshot())["quests"]!.Type);
+
+    [Fact]
+    public void Find_gives_nearest_known_places()
+    {
+        var guide = new GuidePoints(new() { [3303] = [new Position(100, 0, 0), new Position(20, 0, 20)] });
+
+        var found = AgentView.Find(guide, 3303, new Position(10, 0, 20));
+
+        Assert.Equal(2, (int)found["known"]!);
+        Assert.Equal(20, (double)found["nearest"]![0]!["at"]!["x"]!);
+        Assert.Equal(10, (double)found["nearest"]![0]!["distance"]!);
+    }
+}

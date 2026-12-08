@@ -294,6 +294,12 @@ public sealed class ConnectionSettings
     /// </summary>
     public bool Control { get; set; }
 
+    /// <summary>
+    /// Окно агента: игровые команды извне (идти, задания, скиллы, бой ботом по списку мобов) — для персонажей, которых ведёт агент
+    /// (эксперимент). В окне с фармящими ботами не включать: без флага эти команды отказывают. Читается при запуске окна.
+    /// </summary>
+    public bool Agent { get; set; }
+
     /// <summary>С кем бот работал последним — при запуске выбирается его клиент.</summary>
     public string LastCharacter { get; set; } = "";
 
