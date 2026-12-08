@@ -166,6 +166,56 @@ public class NpcPillarTests
         Assert.Equal("Торговец", npc.Name);
         Assert.Equal([12f, 3f, 5f], npc.P);
         Assert.Equal(GroundPillar.NpcRadius, npc.Radius);
-        Assert.Equal(GroundPillar.Tall, npc.Tall);
+        Assert.Equal(GroundPillar.NpcTall, npc.Tall);
+    }
+
+    [Fact]
+    public void SceneShowsBigNpcByItsBody()
+    {
+        var world = new FakeWorld();
+        world.Npcs.Add(new NpcInfo(0, 0x80000001, NpcKind.Npc, NpcState.Standing, 0, P(12, 5, 3), "Великан", 100) { Body = new NpcBody(3.5f, 6f) });
+
+        var npc = Assert.Single(AirScene.FromWorld(world.Snapshot()).Npcs);
+
+        Assert.Equal((3.5f, 6f), (npc.Radius, npc.Tall));
+    }
+
+    [Fact]
+    public void PillarTakesNpcBodyButNotLessThanAPerson()
+    {
+        static NpcInfo Npc(float x, NpcBody? body) => new(0, (uint)x, NpcKind.Npc, NpcState.Standing, 0, P(x, 0), "NPC", 100) { Body = body };
+
+        var pillars = GroundPillar.FromNpcs([Npc(1, new NpcBody(4f, 7f)), Npc(2, new NpcBody(0.4f, 1.7f)), Npc(3, null)]);
+
+        // Огромный — по модели; человек и NPC без размера — не меньше прежнего круга
+        Assert.Equal((4f, 7f), (pillars[0].Radius, pillars[0].Tall));
+        Assert.Equal((GroundPillar.NpcRadius, GroundPillar.NpcTall), (pillars[1].Radius, pillars[1].Tall));
+        Assert.Equal((GroundPillar.NpcRadius, GroundPillar.NpcTall), (pillars[2].Radius, pillars[2].Tall));
+    }
+
+    [Fact]
+    public void GoesAroundBigNpcByItsRadius()
+    {
+        var big = new GroundPillar(15, 0, 0, Radius: 4f, Tall: 7f);
+
+        var path = Planner().Plan(P(0, 0), P(30, 0), PathMode.Ground, npcs: [big]);
+
+        Assert.True(path.Found, path.Problem);
+        Assert.True(Closest(path, big.X, big.Y) >= big.Radius + 0.4f, $"прошёл в {Closest(path, big.X, big.Y):0.00} м от NPC");
+        // К огромному NPC подойти можно — путь кончается у его края
+        Assert.True(Planner().Plan(P(0, 0), P(15, 0), PathMode.Ground, npcs: [big]).Found);
+    }
+
+    [Fact]
+    public void TallNpcBlocksHigherThanAPerson()
+    {
+        // Ноги NPC на 4 м ниже дороги (стоит в низине у её края): человек (рост 2 м) дороге не мешает, великан (рост 7 м) — мешает
+        var planner = Planner();
+        Assert.Equal(2, planner.Plan(P(0, 0), P(30, 0), PathMode.Ground, npcs: [new GroundPillar(15, 0, -4)]).Points.Count);
+
+        var path = planner.Plan(P(0, 0), P(30, 0), PathMode.Ground, npcs: [new GroundPillar(15, 0, -4, Tall: 7f)]);
+
+        Assert.True(path.Found, path.Problem);
+        Assert.True(Closest(path, 15, 0) >= GroundPillar.NpcRadius + 0.4f, $"прошёл в {Closest(path, 15, 0):0.00} м от NPC");
     }
 }

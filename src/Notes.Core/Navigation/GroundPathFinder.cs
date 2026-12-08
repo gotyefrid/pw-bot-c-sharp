@@ -102,21 +102,26 @@ public sealed record GroundCorridor(IReadOnlyList<Position> Line, float Width);
 /// земле путь держится от круга ещё на радиус перса (<see cref="GroundPathOptions.BodyRadius"/>); над ним и под ним (мост) — не
 /// мешает; в полёте — тоже.
 /// </summary>
-public readonly record struct GroundPillar(float X, float Y, float Height, float Radius = GroundPillar.NpcRadius)
+public readonly record struct GroundPillar(float X, float Y, float Height, float Radius = GroundPillar.NpcRadius, float Tall = GroundPillar.NpcTall)
 {
     /// <summary>
-    /// Радиус тела NPC, м — оценка, не замер: перс упирается в NPC примерно на таком расстоянии от его центра (с радиусом перса
-    /// <see cref="GroundPathOptions.BodyRadius"/> путь держится в 1,6 м от центра). Уточнить замером в игре.
+    /// Радиус тела NPC, м — меньше не бывает: перс упирается в NPC-человека примерно на таком расстоянии от его центра (с радиусом
+    /// перса <see cref="GroundPathOptions.BodyRadius"/> путь держится в 1,6 м от центра). Он же — у NPC без размера модели.
     /// </summary>
     public const float NpcRadius = 1f;
 
-    /// <summary>Рост NPC (тело от ног вверх), м — оценка: мешает только на своём этаже, мост над ним и дорога под ним — свободны.</summary>
-    public const float Tall = 2f;
+    /// <summary>Рост NPC (тело от ног вверх), м — меньше не бывает: мешает только на своём этаже, мост над ним и дорога под ним — свободны.</summary>
+    public const float NpcTall = 2f;
 
-    /// <summary>NPC из снимка мира (<see cref="NpcKind.Npc"/>, живые): мобы — агр (<see cref="AirDanger"/>), питомцы игроков ходят — не столбы.</summary>
+    /// <summary>
+    /// NPC из снимка мира (<see cref="NpcKind.Npc"/>, живые): мобы — агр (<see cref="AirDanger"/>), питомцы игроков ходят — не столбы.
+    /// Радиус и рост — по модели NPC (<see cref="NpcInfo.Body"/>), но не меньше <see cref="NpcRadius"/> и <see cref="NpcTall"/>:
+    /// огромного NPC (зверь, статуя) путь обходит по краю его модели, человека — кругом 1 м.
+    /// </summary>
     public static IReadOnlyList<GroundPillar> FromNpcs(IEnumerable<NpcInfo> npcs)
         => npcs.Where(n => n is { Kind: NpcKind.Npc, IsDead: false })
-            .Select(n => new GroundPillar(n.Position.X, n.Position.Y, n.Position.Height))
+            .Select(n => new GroundPillar(n.Position.X, n.Position.Y, n.Position.Height,
+                Math.Max(NpcRadius, n.Body?.Radius ?? 0), Math.Max(NpcTall, n.Body?.Height ?? 0)))
             .ToList();
 }
 
@@ -1028,7 +1033,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     {
         foreach (var p in Options.Pillars)
         {
-            if (g + height <= p.Height || g >= p.Height + GroundPillar.Tall)
+            if (g + height <= p.Height || g >= p.Height + p.Tall)
                 continue;
             var keep = p.Radius + r;
             var d = Apart(x, y, p);

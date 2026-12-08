@@ -94,7 +94,7 @@ public static class AirScene
         // NPC — ровно те столбы, что обходит путь по земле (кто из снимка столб и какой он — решает GroundPillar), с именем NPC
         foreach (var n in w.Npcs)
             foreach (var pillar in GroundPillar.FromNpcs([n]))
-                state.Npcs.Add(new Npc { P = [Round(pillar.X), Round(pillar.Height), Round(pillar.Y)], Name = n.Name, Radius = pillar.Radius, Tall = GroundPillar.Tall });
+                state.Npcs.Add(new Npc { P = [Round(pillar.X), Round(pillar.Height), Round(pillar.Y)], Name = n.Name, Radius = pillar.Radius, Tall = pillar.Tall });
         if (w.Pet?.ActiveWid is { } pet and not 0 && w.Npcs.FirstOrDefault(n => n.Wid == pet) is { } p)
             state.Pet = Point(p.Position);
         foreach (var i in w.GroundItems)
