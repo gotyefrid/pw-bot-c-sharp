@@ -179,6 +179,12 @@ public sealed class PacketFormats
     /// </summary>
     public uint SellEntrySize { get; init; }
 
+    /// <summary>
+    /// Номер услуги NPC «купить» (данные — 6 нулевых чисел, число записей и записи {tid, место товара в лавке NPC, сколько}).
+    /// 0 — не найдено (покупка недоступна).
+    /// </summary>
+    public uint BuyService { get; init; }
+
     /// <summary>Номер услуги NPC «выучить скилл» (данные — номер скилла). 0 — не найдено.</summary>
     public uint LearnSkillService { get; init; }
 

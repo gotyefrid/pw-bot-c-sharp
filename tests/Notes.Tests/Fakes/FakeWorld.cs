@@ -227,6 +227,9 @@ internal sealed class FakeActions : IGameActions, IGameKeys
     public CallResult NpcDialogClose() => Record("npc-back");
     public CallResult NpcDialogChoose(int index) => Record($"npc-choose {index}");
     public CallResult ShopDialogClose() => Record("shop-close");
+
+    public CallResult NpcBuy(IReadOnlyList<(uint Tid, int Index, int Count)> goods)
+        => Record("buy " + string.Join(" ", goods.Select(g => $"{g.Tid}@{g.Index}x{g.Count}")));
     public CallResult OpenSkillDialog() => Record("skills-open");
     public CallResult NpcOpenBank() => Record("npc-bank");
     public CallResult NpcReturnTask(int taskId, int choice = 0) => Record(choice == 0 ? $"return-task {taskId}" : $"return-task {taskId} награда {choice}");

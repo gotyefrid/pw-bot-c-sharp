@@ -51,6 +51,7 @@ internal static class ActCommands
           act quest-take НОМЕР    взять задание у NPC, с которым начат разговор (после npc-hello)
           act bank              открыть банк, как кнопкой в сумке (смотреть в игре)
           act shop-open         открыть лавку (торговля и ремонт), как кнопкой в сумке (смотреть в игре)
+          act buy TID [ЧИСЛО]   купить у ближайшего торговца с этим товаром (Probe shop), после act npc-hello
           act sell ЯЧ[xЧИСЛО] ...  продать одним пакетом: ячейка — вся стопка, 28x1 — часть (лавка открыта: act shop-open)
           act repair-all        починить всё, как кнопкой «Починить все» (лавка открыта: act shop-open)
           act shop-close        закрыть лавку, как крестиком (смотреть в игре: лавка и сумка спрятались)
@@ -337,6 +338,25 @@ internal static class ActCommands
         return items.Count == 0 ? null : new NpcSellAction(items);
     }
 
+    // act buy TID [ЧИСЛО]: товар ближайшего торговца с этим tid (место — из его лавки); разговор начат (npc-hello)
+    private static GameAction? BuildBuy(string[] args, WorldState w, out string problem)
+    {
+        problem = "нужно: act buy TID [ЧИСЛО] (tid — из Probe shop; сначала act npc-hello у торговца)";
+        var numbers = args.Select(a => uint.TryParse(a, out var n) ? n : 0).Where(n => n > 0).ToList();
+        if (numbers.Count == 0)
+            return null;
+        var tid = numbers[0];
+        var count = numbers.Count > 1 ? (int)numbers[1] : 1;
+        var seller = w.Npcs.Where(n => n.Shop?.Any(g => g.Tid == tid) == true).OrderBy(n => n.Offset.Horizontal).FirstOrDefault();
+        problem = $"рядом нет торговца с tid {tid}";
+        if (seller is null)
+            return null;
+        var good = seller.Shop!.First(g => g.Tid == tid);
+        Console.WriteLine($"Купить: {count} × {good.Name ?? "?"} (tid {tid}) у {seller.Name} ({seller.Offset.Horizontal:0.0} м), вкладка {good.Page}" +
+                          $" «{good.PageTitle}», место {good.Slot} → в пакете {good.Index}; деньги {w.Host.Money}");
+        return new NpcBuyAction([(tid, good.Index, count)], $"{count} × {good.Name ?? tid.ToString()}");
+    }
+
     private static GameAction? BuildBank(bool put, string[] args, WorldState w, WorldReader reader, out string problem)
     {
         problem = "";
@@ -542,6 +562,9 @@ internal static class ActCommands
 
             case "sell":
                 return BuildSell(args, w, out problem);
+
+            case "buy":
+                return BuildBuy(args, w, out problem);
 
             case "jump":
                 return new JumpAction();

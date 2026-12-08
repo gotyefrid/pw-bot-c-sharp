@@ -49,6 +49,11 @@ public interface IGameActions
     /// <summary>Продать в открытой лавке: ячейка сумки — сколько штук.</summary>
     CallResult NpcSell(IReadOnlyList<(InventoryItem Item, int Count)> items);
 
+    /// <summary>
+    /// Купить у NPC, с которым начат разговор: tid, место товара в его лавке (<see cref="World.ShopGood.Index"/>) и сколько штук.
+    /// </summary>
+    CallResult NpcBuy(IReadOnlyList<(uint Tid, int Index, int Count)> goods);
+
     /// <summary>Починить всё в открытой лавке.</summary>
     CallResult RepairAll();
 

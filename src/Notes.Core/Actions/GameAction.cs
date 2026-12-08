@@ -320,6 +320,37 @@ public sealed class NpcSellAction(IReadOnlyList<(InventoryItem Item, int Count)>
             : Verdict.Confirmed();
 }
 
+/// <summary>
+/// Купить у NPC, с которым начат разговор (после «привет»), одним пакетом. Подтверждение — этих вещей в сумке стало на столько
+/// больше и деньги уменьшились (если деньги в снимке есть); денег или места не хватило — сервер откажет, и действие кончится по
+/// времени.
+/// </summary>
+public sealed class NpcBuyAction(IReadOnlyList<(uint Tid, int Index, int Count)> goods, string? what = null) : GameAction
+{
+    public IReadOnlyList<(uint Tid, int Index, int Count)> Goods { get; } = goods;
+    public override string Name => "купить " + (what ?? string.Join(", ", Goods.Select(g => $"{g.Count}×{g.Tid}")));
+    public override ActionSlot Slot => ActionSlot.Bank;
+    public override TimeSpan Timeout => TimeSpan.FromSeconds(3);
+    public override ActionStatus TimeoutStatus => ActionStatus.Rejected;
+
+    public override CallResult Send(GameControl control, WorldState now) => control.Calls.NpcBuy(Goods);
+
+    public override Verdict Check(WorldState start, WorldState now)
+    {
+        foreach (var tid in Goods.Select(g => g.Tid).Distinct())
+        {
+            var want = Goods.Where(g => g.Tid == tid).Sum(g => g.Count);
+            if (Have(now, tid) < Have(start, tid) + want)
+                return Verdict.Pending;
+        }
+        if (start.Host.Money is { } before && now.Host.Money is { } after)
+            return after < before ? Verdict.Confirmed($"деньги {before} → {after}") : Verdict.Pending;
+        return Verdict.Confirmed("в сумке");
+    }
+
+    private static int Have(WorldState w, uint tid) => w.Inventory.Where(i => i.Tid == tid).Sum(i => i.Count);
+}
+
 /// <summary>Починить всё в открытой лавке. Прочность в снимок мира не входит — итог не ждём: ушла команда — сделано.</summary>
 public sealed class RepairAllAction : GameAction
 {

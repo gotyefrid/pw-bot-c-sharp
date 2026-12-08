@@ -596,6 +596,57 @@ public sealed class GameCaller : IGameActions
     }
 
     /// <summary>
+    /// Купить у NPC, с которым начат разговор, как кнопкой «Купить» лавки: одним пакетом, по строке на товар. Деньги и место в сумке
+    /// проверяет сервер; лавку открывать не нужно.
+    /// </summary>
+    public CallResult NpcBuy(IReadOnlyList<(uint Tid, int Index, int Count)> goods)
+    {
+        var service = _profile.Packets.BuyService;
+        if (service == 0)
+            return CallResult.Refused("купить: услуга покупки не найдена (packets.buyService)");
+        if (goods.Count == 0)
+            return CallResult.Refused("купить: пустой список");
+        foreach (var (tid, index, count) in goods)
+        {
+            if (tid == 0 || index < 0 || count <= 0)
+                return CallResult.Refused($"купить: неверная строка (tid {tid}, место {index}, {count} шт.)");
+        }
+
+        var packet = BuyPacket(service, goods);
+        return Call(GameFunctions.SendPacket, packet, ("size", (uint)packet.Length));
+    }
+
+    /// <summary>Размер записи покупки: tid, место товара, сколько.</summary>
+    public const int BuyEntrySize = 0xC;
+
+    // Шесть чисел заголовка покупки клиент всегда пишет нулями
+    private const int BuyHeaderZeros = 6 * 4;
+
+    /// <summary>
+    /// Пакет покупки, как у клиента: [0x25:2][услуга:4][длина данных = 0x1C + 0xC·N:4][6 нулевых чисел][N:4], дальше N записей:
+    /// tid, место товара в лавке, сколько.
+    /// </summary>
+    public static byte[] BuyPacket(uint service, IReadOnlyList<(uint Tid, int Index, int Count)> goods)
+    {
+        var data = BuyHeaderZeros + 4 + BuyEntrySize * goods.Count;
+        var packet = new byte[10 + data];
+        void Put(int offset, uint value) => Buffer.BlockCopy(BitConverter.GetBytes(value), 0, packet, offset, 4);
+        Buffer.BlockCopy(BitConverter.GetBytes(NpcServiceCommand), 0, packet, 0, 2);
+        Put(2, service);
+        Put(6, (uint)data);
+        Put(10 + BuyHeaderZeros, (uint)goods.Count);
+        for (var i = 0; i < goods.Count; i++)
+        {
+            var at = 10 + BuyHeaderZeros + 4 + BuyEntrySize * i;
+            Put(at, goods[i].Tid);
+            Put(at + 4, (uint)goods[i].Index);
+            Put(at + 8, (uint)goods[i].Count);
+        }
+
+        return packet;
+    }
+
+    /// <summary>
     /// Починить всё в открытой лавке, как кнопкой «Починить все» с «Да»: команда ремонта с предметом -1 (так её шлёт клиент).
     /// Чинить нечего или не хватает денег — откажет сервер.
     /// </summary>

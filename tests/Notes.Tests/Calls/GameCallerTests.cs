@@ -126,6 +126,51 @@ public class GameCallerTests
     }
 
     [Fact]
+    public void BuyPacketIsLikeClientOne()
+    {
+        // Как у клиента: 0x25, услуга 1, длина данных (0x1C + 0xC·N), шесть нулей, число строк, строки (tid, место товара, сколько)
+        var packet = GameCaller.BuyPacket(1, [(47u, 8, 1), (410u, 192, 50)]);
+
+        var expected = new List<byte> { 0x25, 0x00 };
+        foreach (var value in new uint[] { 1, 0x1C + 0xC * 2, 0, 0, 0, 0, 0, 0, 2, 47, 8, 1, 410, 192, 50 })
+            expected.AddRange(BitConverter.GetBytes(value));
+        Assert.Equal(expected, packet);
+    }
+
+    [Fact]
+    public void BuySendsPacketThroughSession()
+    {
+        PutHost();
+        var (sell, send) = SendPacketProfile();
+        var profile = new ProfileData { Base = sell.Base, Host = sell.Host, Packets = new() { BuyService = 1 }, Functions = sell.Functions };
+        _memory.WriteBytes(ModuleBase + send.Rva, CodeFor(send.Signature!));
+
+        var result = Caller(profile).NpcBuy([(47u, 8, 1)]);
+
+        Assert.True(result.Ok, result.Details);
+        var run = Assert.Single(_runner.Runs);
+        Assert.Equal(GameCaller.BuyPacket(1, [(47u, 8, 1)]), run.Data);
+    }
+
+    [Theory]
+    [InlineData(0u, 1, 1, "buyService")]
+    [InlineData(1u, -1, 1, "неверная строка")]
+    [InlineData(1u, 8, 0, "неверная строка")]
+    public void BuyIsRefusedWithoutServiceOrWithBadLine(uint service, int index, int count, string why)
+    {
+        PutHost();
+        var (sell, send) = SendPacketProfile();
+        var profile = new ProfileData { Base = sell.Base, Host = sell.Host, Packets = new() { BuyService = service }, Functions = sell.Functions };
+        _memory.WriteBytes(ModuleBase + send.Rva, CodeFor(send.Signature!));
+
+        var result = Caller(profile).NpcBuy([(47u, index, count)]);
+
+        Assert.False(result.Ok);
+        Assert.Contains(why, result.Details);
+        Assert.Empty(_runner.Runs);
+    }
+
+    [Fact]
     public void SellPacketIsLikeClientOne()
     {
         // Как у клиента: 0x25, услуга 2, длина данных, число строк, строки (tid, ячейка, сколько, цена штуки)
