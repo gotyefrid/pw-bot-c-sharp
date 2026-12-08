@@ -118,8 +118,10 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         var seconds = (double?)request["seconds"] is { } s ? TimeSpan.FromSeconds(s) : GoDefault;
         var limit = seconds > GoMax ? GoMax : seconds;
         var margin = (bool?)request["avoidMobs"] == true ? AggroMargin : (float?)null;
+        // Телепорт по дороге — по настройке «Телепорт в дальнем пути», запрос может её перебить
+        var teleport = (bool?)request["teleport"] ?? ControlCommands.OnUi(() => (object)place.Tab.Settings.Walk.Teleport) is true;
         Log(place, $"идти в ({goal.X:0.0}; {goal.Y:0.0}; h {goal.Height:0.0})");
-        return Result(place, place.Connection.Go(goal, limit, margin, ControlRequest.Aborted.Value));
+        return Result(place, place.Connection.Go(goal, limit, margin, ControlRequest.Aborted.Value, teleport));
     }
 
     // К NPC или мобу: точка на линии от перса к нему, не доходя ApproachStop м; высота — его
@@ -133,6 +135,8 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         var length = (float)Math.Sqrt(dx * dx + dy * dy);
         var keep = length <= stop ? 0f : (length - stop) / length;
         var goal = new Position(from.X + dx * keep, npc.Position.Height, from.Y + dy * keep);
+        // К NPC рядом — без телепорта
+        request["teleport"] ??= false;
         return Go(place, goal, request);
     }
 

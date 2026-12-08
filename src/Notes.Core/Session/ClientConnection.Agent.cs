@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using Notes.Core.Actions;
 using Notes.Core.Calls;
 using Notes.Core.GameFiles;
+using Notes.Core.Logging;
 using Notes.Core.Navigation;
 using Notes.Core.World;
 
@@ -68,14 +70,17 @@ public sealed partial class ClientConnection
         }
     }
 
-    /// <summary>Идти нашим умным путём в точку мира, не дольше <paramref name="limit"/>.</summary>
-    public AgentResult Go(Position goal, TimeSpan limit, float? mobMargin = null, CancellationToken cancel = default)
+    /// <summary>
+    /// Идти нашим умным путём в точку мира, не дольше <paramref name="limit"/>. <paramref name="teleport"/> — если до цели далеко и
+    /// мастер телепортации рядом переносит заметно ближе к ней (<see cref="TeleportPlan"/>), сначала к нему и телепорт.
+    /// </summary>
+    public AgentResult Go(Position goal, TimeSpan limit, float? mobMargin = null, CancellationToken cancel = default, bool teleport = false)
     {
         using var move = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         _move = move;
         try
         {
-            return GoLocked(goal, limit, mobMargin, move.Token);
+            return GoLocked(goal, limit, mobMargin, move.Token, teleport);
         }
         finally
         {
@@ -101,7 +106,7 @@ public sealed partial class ClientConnection
 
     private CancellationTokenSource? _move;
 
-    private AgentResult GoLocked(Position goal, TimeSpan limit, float? mobMargin, CancellationToken cancel)
+    private AgentResult GoLocked(Position goal, TimeSpan limit, float? mobMargin, CancellationToken cancel, bool teleport)
     {
         lock (_agentGate)
         {
@@ -114,10 +119,24 @@ public sealed partial class ClientConnection
             if (calls is null)
                 return new AgentResult(false, $"вызовы не подключились: {problem}");
 
-            var result = SmartGo.Run(planner, AgentReader(), calls.Caller, goal, limit, cancel, mobMargin: mobMargin);
-            return new AgentResult(result.Arrived, result.Text);
+            var reader = NewReader();
+            var read = Tracked(reader);
+            var clock = Stopwatch.StartNew();
+            var log = _logger.For(LogSources.Window);
+            var before = teleport
+                ? new TeleportWalk(planner, reader, read, calls.Caller, Guide, Act, log.Info, log.Warning, _teleportRefused)
+                    .Run(goal, limit, mobMargin, cancel)
+                : null;
+            var left = limit - clock.Elapsed;
+            if (left <= TimeSpan.Zero || cancel.IsCancellationRequested)
+                return new AgentResult(false, $"{before}; дальше не успел: {SmartGo.Fmt(read().Host.Position)}");
+            var result = SmartGo.Run(planner, read, calls.Caller, goal, left, cancel, mobMargin: mobMargin);
+            return new AgentResult(result.Arrived, before is null ? result.Text : $"{before}; {result.Text}");
         }
     }
+
+    // Точки телепорта, куда мастер не перенёс (не открыта игроком, уровень): больше не просим, пока клиент подключён
+    private readonly HashSet<int> _teleportRefused = [];
 
     // Агент не трогает перса, которого ведёт бот
     private AgentResult? Refusal()
@@ -129,9 +148,12 @@ public sealed partial class ClientConnection
     }
 
     // Свой читатель: снимок раз в 250 мс для прыжков и подтверждений редок, читаем сами, когда нужно
-    private Func<WorldState> AgentReader()
+    private Func<WorldState> AgentReader() => Tracked(NewReader());
+
+    private WorldReader NewReader() => new(_game, _roots, _profile, id => _skillNames.Get(id), id => _skillIcons.KindOf(id));
+
+    private static Func<WorldState> Tracked(WorldReader reader)
     {
-        var reader = new WorldReader(_game, _roots, _profile, id => _skillNames.Get(id), id => _skillIcons.KindOf(id));
         var tracker = new NpcTracker();
         return () => tracker.Track(reader.Read());
     }

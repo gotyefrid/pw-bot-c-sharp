@@ -586,6 +586,14 @@ public sealed class WalkSettings : SettingsPart
     private int _aggroMargin = 5;
     /// <summary>Запас к радиусу агра моба, м: при обходе и зона моба у ресурсов (<see cref="Brain.DangerZones"/>) — один на всё.</summary>
     public int AggroMargin { get => _aggroMargin; set => Set(ref _aggroMargin, value); }
+
+    private bool _teleport = true;
+    /// <summary>
+    /// Дальний путь агента («идти») — через мастера телепортации, если тот рядом и переносит заметно ближе к цели
+    /// (<see cref="Navigation.TeleportPlan"/>): 200 монет за полминуты и больше. Какие точки открыты у перса, бот не знает: не
+    /// перенесло — больше туда не просит и идёт пешком. Включено по умолчанию.
+    /// </summary>
+    public bool Teleport { get => _teleport; set => Set(ref _teleport, value); }
 }
 
 public sealed class FollowSettings : SettingsPart

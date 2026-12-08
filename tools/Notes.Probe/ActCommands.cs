@@ -742,7 +742,7 @@ internal static class ActCommands
         }
     }
 
-    private sealed class ConsoleSink : ILogSink
+    internal sealed class ConsoleSink : ILogSink
     {
         public void Write(LogEntry entry)
         {

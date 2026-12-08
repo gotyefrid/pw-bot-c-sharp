@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -7,6 +8,7 @@ using System.Threading;
 using Notes.Core.Actions;
 using Notes.Core.Calls;
 using Notes.Core.GameFiles;
+using Notes.Core.Logging;
 using Notes.Core.Memory;
 using Notes.Core.Navigation;
 using Notes.Core.Profiles;
@@ -26,6 +28,8 @@ internal static class GoCommand
         "  go X Y H [--mobs [запас м]] [--live]  вести перса нашим умным путём в точку мира (x, y, высота): на земле — бегом по рельефу,\n"
         + "            в воздухе — полётом; --mobs — обходить агр (по земле и в воздухе); пересчёт пути раз в полсекунды; по земле дальние и обходы — по грубому пути (клетки 4 м), точный — этапами по 200 м; --live — 3D-картинка в браузере с путём; Ctrl+C — стоп; --plan — только показать путь, перса не двигать; --no-jumps — без прыжков\n"
         + "            --danger X Y H R — ещё шар агра радиусом R м (моб понарошку, можно несколько); с --plan — сколько считаются пути по земле и по воздуху\n"
+        + "            --teleport — далеко, а мастер телепортации рядом переносит заметно ближе к цели — сначала к нему и телепорт (как «идти» агента;\n"
+        + "            с --plan — только решение: телепорт или пешком и почему)\n"
         + "  go X Y H --jump D [--single]  опыт прыжка: бежать к точке напрямик (без нашего пути), за D м до неё (по горизонтали) прыгнуть,\n"
         + "            в верхней точке — второй прыжок (--single — без второго; --second V — второй, когда скорость вверх упала до V м/с); раз в 0,1 с — где перс и на какой высоте";
 
@@ -38,6 +42,7 @@ internal static class GoCommand
         var live = words.Remove("--live");
         var noJumps = words.Remove("--no-jumps");
         var planOnly = words.Remove("--plan");
+        var teleport = words.Remove("--teleport");
         var single = words.Remove("--single");
         // Опыт управления в воздухе: --air BX BY T — через T с после отрыва команда «бежать в B»; BX = stop — «стоять» (бег в своё место)
         (float? X, float? Y, float T)? air = null;
@@ -136,6 +141,8 @@ internal static class GoCommand
         }
         Console.WriteLine($"Перс {Fmt(world.Host.Position)}, {(mode == PathMode.Air ? "в воздухе" : "на земле")}; цель {Fmt(goal)}, "
                           + $"{world.Host.Position.DistanceTo(goal):0} м");
+        if (teleport && planOnly)
+            return Teleport(walkPlanner, reader, () => tracker.Track(reader.Read()), calls.Caller, game, data, goal, mobs, true) ?? 0;
         if (planOnly)
         {
             var planner = new PathPlanner(map) { Ground = new GroundPathOptions { Jumps = canJump && !noJumps } };
@@ -206,6 +213,8 @@ internal static class GoCommand
             }
             return 0;
         }
+        if (teleport && Teleport(walkPlanner, reader, () => tracker.Track(reader.Read()), calls.Caller, game, data, goal, mobs, planOnly) is { } done)
+            return done;
         var result = SmartGo.Run(walkPlanner, () => tracker.Track(reader.Read()), calls.Caller, goal, Limit, note: Console.WriteLine,
             mobMargin: mobs, seen: (w, f) =>
             {
@@ -217,6 +226,53 @@ internal static class GoCommand
             });
         Console.WriteLine($"{(result.Arrived ? "✅" : "❌")} {result.Text}");
         return result.Arrived ? 0 : 3;
+    }
+
+    // Телепорт по дороге, как у агента (TeleportWalk): с --plan — только решение (код выхода 0); иначе — к мастеру и телепорт, дальше
+    // (null) — пешком нашим путём
+    private static int? Teleport(PathPlanner planner, WorldReader reader, Func<WorldState> read, GameCaller caller, GameProcess game,
+        ProfileData data, Position goal, float? mobs, bool planOnly)
+    {
+        var guide = GuidePoints.LoadFromGameDirectory(Path.GetDirectoryName(game.MainModulePath)!, data.GameFiles, out var problem, out _);
+        if (problem is not null)
+            Console.WriteLine($"Места NPC: {problem}");
+        var log = new Logger { MinLevel = LogLevel.Debug }.AddSink(new ActCommands.ConsoleSink()).For("телепорт");
+        var runner = new ActionRunner(new GameControl(caller), log);
+        var walk = new TeleportWalk(planner, reader, read, caller, guide, action => Act(runner, read, action), Console.WriteLine,
+            text => Console.WriteLine($"⚠ {text}"), new HashSet<int>());
+        if (planOnly)
+        {
+            // Мастера и подальше, чем смотрит решение: куда вообще можно телепортироваться
+            foreach (var master in walk.Nearby(3000))
+            {
+                Console.WriteLine($"{master.Name} в {Fmt(master.At)}:");
+                foreach (var p in master.Points)
+                    Console.WriteLine($"  {p.Index} «{p.Name}» (цена {p.Fee}) {Fmt(p.Position)} — до цели {p.Position.HorizontalDistanceTo(goal):0} м");
+            }
+            var choice = walk.Choose(goal, out var why);
+            Console.WriteLine(why);
+            if (choice is not null)
+                Console.WriteLine($"  к мастеру в {Fmt(choice.Master.At)}, точка «{choice.Point.Name}» (строка {choice.Point.Index}) {Fmt(choice.Point.Position)}");
+            return 0;
+        }
+        Console.WriteLine(walk.Run(goal, Limit, mobs, default, Console.WriteLine));
+        return null;
+    }
+
+    // Действие в игру с проверкой по снимкам (как у агента)
+    private static AgentResult Act(ActionRunner runner, Func<WorldState> read, GameAction action)
+    {
+        var submit = runner.Submit(new ActionOwner("probe"), action, read());
+        if (!submit.Sent)
+            return new AgentResult(false, $"не отправлено: {submit.Outcome?.Details ?? submit.Busy}");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.Elapsed < action.Timeout + TimeSpan.FromSeconds(1))
+        {
+            System.Threading.Thread.Sleep(200);
+            if (runner.Update(read()).FirstOrDefault() is { } outcome)
+                return new AgentResult(outcome.Status == ActionStatus.Confirmed, outcome.ToString());
+        }
+        return new AgentResult(false, $"{action.Name}: нет ответа");
     }
 
     // Напрямик к точке с прыжком за at м до неё; второй — когда скорость вверх упала до нуля
