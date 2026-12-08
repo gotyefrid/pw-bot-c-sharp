@@ -46,7 +46,9 @@ public readonly record struct FollowStep(FollowState State, Position? Point = nu
 /// непроходим (препятствие; в воздухе — и агр) или новый заметно быстрее (<see cref="KeepIfFaster"/>; по земле агр — в цене пути,
 /// см. <see cref="PathPlanner.StillGood"/>). Точка пути пройдена — ближе <see cref="Reached"/> (по земле —
 /// по горизонтали, в воздухе — в 3D): допуск игры в 2 м здесь не годится, срезает углы о стену. Стоим на месте
-/// <see cref="StuckTime"/> — команду ещё раз, потом пересчёт; <see cref="MaxStucks"/> раз подряд — не дойти.
+/// <see cref="StuckTime"/> — команду ещё раз, потом пересчёт; <see cref="MaxStucks"/> раз подряд — не дойти. Бежит, а к точке команды
+/// не ближе <see cref="BounceTime"/> — тоже застрял: клиент пустил сквозь тело, а сервер отбрасывает назад (Камень грёз, 08.12), перс
+/// сдвигается туда-сюда, но не продвигается.
 /// </para>
 /// <para>
 /// По земле место, где застряли, запрещается (<see cref="Blocks"/>): впереди по ходу ставится столб, как NPC (<see cref="GroundPillar"/>),
@@ -82,6 +84,9 @@ public sealed class PathFollower
     public const float StuckMove = 0.3f;
     public const int MaxStucks = 4;
 
+    /// <summary>Столько не ближе к точке команды хотя бы на <see cref="StuckMove"/> — застрял, даже если сдвигается (отбрасывает).</summary>
+    public static readonly TimeSpan BounceTime = TimeSpan.FromSeconds(2.5);
+
     /// <summary>Больше стольких запрещённых мест (<see cref="Blocks"/>) — не дойти.</summary>
     public const int MaxBlocks = 8;
 
@@ -110,6 +115,10 @@ public sealed class PathFollower
     private Position? _sent;
     private Position _lastPlace;
     private DateTime _movedAt;
+    // Точка команды, ближе всего к ней (3D) и когда стало ближе: перс сдвигается, а к ней не ближе — отбрасывает
+    private Position? _aim;
+    private float _closest;
+    private DateTime _closerAt;
     private int _stucks;
     // Прыжок к точке с этим номером уже дан (ждём JumpDone); не вышло столько раз — дальше без прыжков
     private int _jumpGiven = -1;
@@ -184,18 +193,30 @@ public sealed class PathFollower
 
         // Стоим ли: с прошлого сдвига меньше StuckMove за StuckTime (в 3D: спуск с плиты или подъём по ступеням на месте — сдвиг)
         if (_sent is null || here.DistanceTo(_lastPlace) > StuckMove)
-        {
-            if (_sent is not null)
-                _stucks = 0;
             (_lastPlace, _movedAt) = (here, now);
+        // Счёт застреваний подряд сбрасывает только продвижение к точке: отбрасывает — сдвиг есть, а продвижения нет
+        if (_sent is { } aim)
+        {
+            var left = here.DistanceTo(aim);
+            if (_aim != aim || left < _closest - StuckMove)
+            {
+                if (_aim == aim)
+                    _stucks = 0;
+                (_aim, _closest, _closerAt) = (aim, left, now);
+            }
         }
-        var stuck = _sent is not null && now - _movedAt >= StuckTime;
+        var standing = _sent is not null && now - _movedAt >= StuckTime;
+        var bounced = !standing && _sent is not null && now - _closerAt >= BounceTime;
+        var stuck = standing || bounced;
         string? note = null;
         if (stuck)
         {
             if (++_stucks > MaxStucks)
                 return new FollowStep(FollowState.Failed, Note: $"застрял {MaxStucks} раза подряд, до цели {Distance(here, Goal):0.0} м");
-            note = $"стою {StuckTime.TotalSeconds:0.0} с — пересчитываю путь";
+            var why = standing
+                ? $"стою {StuckTime.TotalSeconds:0.0} с"
+                : $"бегу, а к точке не ближе {BounceTime.TotalSeconds:0.0} с (отбрасывает)";
+            note = $"{why} — пересчитываю путь";
             if (_mode == PathMode.Ground && Block(here) is { } block)
             {
                 if (_blocks.Count >= MaxBlocks)
@@ -204,9 +225,10 @@ public sealed class PathFollower
                 npcs = WithBlocks(given);
                 // Путь, который уже считается в фоне, — без этого места: не ждать его
                 _planning = null;
-                note = $"стою {StuckTime.TotalSeconds:0.0} с — место впереди ({block.X:0.0}; {block.Y:0.0}) запрещаю, пересчитываю путь в обход";
+                note = $"{why} — место впереди ({block.X:0.0}; {block.Y:0.0}) запрещаю, пересчитываю путь в обход";
             }
             _movedAt = now;
+            _aim = null;
             _sent = null;
             _plannedAt = DateTime.MinValue;
         }
@@ -366,6 +388,7 @@ public sealed class PathFollower
         }
         _jumpGiven = -1;
         _sent = null;
+        _aim = null;
         (_lastPlace, _movedAt) = (here, now);
         return ok;
     }

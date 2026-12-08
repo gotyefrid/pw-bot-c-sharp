@@ -208,6 +208,39 @@ public class PathFollowerTests
     }
 
     [Fact]
+    public void GoesAroundWhenBouncedBack()
+    {
+        // Клиент пускает в преграду (x 9,4…10,6, |y| < 3), а сервер отбрасывает на метр назад: перс сдвигается всё время, но к
+        // точке не ближе — ведение считает это застреванием, запрещает место и обходит
+        var follower = new PathFollower(Planner(new Space((_, _) => 0)), new Position(20, 0, 0), PathMode.Ground);
+        var here = new Position(0, 0, 0);
+        Position? target = null;
+        FollowStep step = default;
+        var bounces = 0;
+        for (var i = 0; i < 600 && step.State is not (FollowState.Arrived or FollowState.Failed); i++)
+        {
+            step = follower.Tick(T0.AddSeconds(i * 0.1), here);
+            if (step.State == FollowState.Go)
+                target = step.Point;
+            if (target is not { } t || here.HorizontalDistanceTo(t) is var d && d < 1e-3f)
+                continue;
+            var move = Math.Min(d, 0.5f);
+            float dx = (t.X - here.X) / d, dy = (t.Y - here.Y) / d;
+            var next = new Position(here.X + dx * move, 0, here.Y + dy * move);
+            if (next.X > 9.4f && next.X < 10.6f && Math.Abs(next.Y) < 3)
+            {
+                next = new Position(here.X - dx, 0, here.Y - dy);
+                bounces++;
+            }
+            here = next;
+        }
+
+        Assert.Equal(FollowState.Arrived, step.State);
+        Assert.True(bounces > 0);
+        Assert.InRange(follower.Blocks.Count, 1, PathFollower.MaxBlocks);
+    }
+
+    [Fact]
     public void FailsWhenStuckEverywhere()
     {
         // Перс не двигается вовсе: место за местом запрещается, но не больше MaxBlocks — не кружит бесконечно
