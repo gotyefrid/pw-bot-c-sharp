@@ -7,6 +7,7 @@ using System.Windows.Threading;
 using Notes.Core.Brain;
 using Notes.Core.Control;
 using Notes.Core.Logging;
+using Notes.Core.Settings;
 using Newtonsoft.Json.Linq;
 
 namespace Notes.App;
@@ -49,6 +50,9 @@ internal sealed class ControlCommands(MainViewModel window)
         "status" => Status(),
         "start" => Start(TabOf(request)),
         "stop" => Stop(TabOf(request)),
+        "mode" => SetMode(TabOf(request), (string?)request["mode"]),
+        "settings" => ReadSettings(TabOf(request), (string?)request["path"]),
+        "set" => Set(TabOf(request), (string?)request["path"], request["value"]),
         _ => throw new ControlException($"Нет такой команды: {command}"),
     };
 
@@ -88,6 +92,74 @@ internal sealed class ControlCommands(MainViewModel window)
         return TabStatus(tab, at.Number);
     }
 
+    // Режим — по названию, как в окне, или по имени в файле настроек; только те, что есть в окне
+    private static JToken SetMode((CharacterTab Tab, int Number) at, string? name)
+    {
+        var tab = at.Tab;
+        var choice = tab.Modes.FirstOrDefault(m => string.Equals(m.Title, name?.Trim(), StringComparison.OrdinalIgnoreCase)
+                || string.Equals(m.Mode.ToString(), name?.Trim(), StringComparison.OrdinalIgnoreCase))
+            ?? throw new ControlException($"Нет режима «{name}». Есть: {string.Join(", ", tab.Modes.Select(m => m.Title))}");
+
+        if (tab.Mode != choice.Mode)
+        {
+            tab.WindowLog.Info($"Команда извне: режим «{choice.Title}»");
+            // Работающий бот при смене режима останавливается — как при выборе в окне
+            tab.Mode = choice.Mode;
+        }
+        return TabStatus(tab, at.Number);
+    }
+
+    private static JToken ReadSettings((CharacterTab Tab, int Number) at, string? path) => new JObject
+    {
+        ["owner"] = at.Tab.SettingsOwner,
+        ["path"] = path ?? "",
+        ["value"] = Read(at.Tab, path),
+    };
+
+    private static JToken Set((CharacterTab Tab, int Number) at, string? path, JToken? value)
+    {
+        var tab = at.Tab;
+        if (string.IsNullOrWhiteSpace(path))
+            throw new ControlException("Нет поля path (например walk.avoidAggro)");
+        if (value is null)
+            throw new ControlException("Нет поля value");
+        if (path!.Trim() == "mode")
+            return SetMode(at, (string?)value);
+
+        var before = Read(tab, path);
+        try
+        {
+            SettingsPath.Write(tab.Settings, path, value);
+        }
+        catch (SettingsPathException e)
+        {
+            throw new ControlException(e.Message);
+        }
+        tab.SettingsChangedOutside();
+        var after = Read(tab, path);
+        tab.WindowLog.Info($"Команда извне: {path} = {after.ToString(Newtonsoft.Json.Formatting.None)}");
+        return new JObject
+        {
+            ["owner"] = tab.SettingsOwner,
+            ["path"] = path,
+            ["before"] = before,
+            ["after"] = after,
+            ["running"] = tab.IsRunning,
+        };
+    }
+
+    private static JToken Read(CharacterTab tab, string? path)
+    {
+        try
+        {
+            return SettingsPath.Read(tab.Settings, path);
+        }
+        catch (SettingsPathException e)
+        {
+            throw new ControlException(e.Message);
+        }
+    }
+
     private JToken Status()
     {
         using var process = Process.GetCurrentProcess();
@@ -97,6 +169,7 @@ internal sealed class ControlCommands(MainViewModel window)
             ["folder"] = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\'),
             ["version"] = typeof(ControlCommands).Assembly.GetName().Version?.ToString(3),
             ["selectedTab"] = window.Tabs.IndexOf(window.Selected) + 1,
+            ["modes"] = new JArray(window.Selected.Modes.Select(m => m.Title)),
             ["tabs"] = new JArray(window.Tabs.Select((t, i) => TabStatus(t, i + 1))),
         };
     }

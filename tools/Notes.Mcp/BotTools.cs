@@ -46,20 +46,53 @@ public static class BotTools
             "Остановить бота на вкладке (как кнопка «Стоп»). Остановка дожидается хода бота — состояние «Останавливаю…» ещё несколько "
             + "секунд. Возвращает состояние вкладки.",
             Schema(TargetProperties()), a => Command(windows, a, "stop")),
+        new("set_mode",
+            "Сменить режим бота на вкладке (как список «Режим» в окне). Работающий бот при смене режима останавливается — запустить снова "
+            + "через start. Режимы — в status (modes).",
+            Schema(TargetProperties(new JObject
+            {
+                ["mode"] = new JObject { ["type"] = "string", ["description"] = "Название режима, как в окне: например «Бить мобов»" },
+            }), "mode"),
+            a => Command(windows, a, "mode", new JObject { ["mode"] = a["mode"] })),
+        new("get_settings",
+            "Настройки персонажа на вкладке — JSON, как в его файле characters\\<сервер>\\<ник>.json (без подключения, лога окна и "
+            + "Telegram). path — только часть: имена через точку, номер в списке с 0 (walk, loot.waitSeconds). Только чтение.",
+            Schema(TargetProperties(new JObject
+            {
+                ["path"] = new JObject { ["type"] = "string", ["description"] = "Часть настроек, например walk или loot.waitSeconds" },
+            })),
+            a => Command(windows, a, "settings", new JObject { ["path"] = a["path"] })),
+        new("set_setting",
+            "Поменять одну настройку персонажа (как правка в окне): сохраняется в его файл и через 0,5 с уходит работающему боту. "
+            + "path — как в get_settings; value — JSON того же вида (число, true/false, строка, список, объект). Возвращает было/стало.",
+            Schema(TargetProperties(new JObject
+            {
+                ["path"] = new JObject { ["type"] = "string", ["description"] = "Имена через точку, например walk.avoidAggro" },
+                ["value"] = new JObject { ["description"] = "Новое значение — JSON того же вида, что в get_settings" },
+            }), "path", "value"),
+            a => Command(windows, a, "set", new JObject { ["path"] = a["path"], ["value"] = a["value"] })),
     ];
 
-    private static JObject Schema(JObject? properties = null) => new()
+    private static JObject Schema(JObject? properties = null, params string[] required)
     {
-        ["type"] = "object",
-        ["properties"] = properties ?? new JObject(),
-    };
+        var schema = new JObject { ["type"] = "object", ["properties"] = properties ?? new JObject() };
+        if (required.Length > 0)
+            schema["required"] = new JArray(required);
+        return schema;
+    }
 
-    private static JObject TargetProperties() => new()
+    private static JObject TargetProperties(JObject? more = null)
     {
-        ["character"] = new JObject { ["type"] = "string", ["description"] = "Ник персонажа — надпись вкладки (из status)" },
-        ["pid"] = new JObject { ["type"] = "integer", ["description"] = "PID окна бота, если персонажа нет или ники совпадают" },
-        ["tab"] = new JObject { ["type"] = "integer", ["description"] = "Номер вкладки в окне, с 1 (вместе с pid)" },
-    };
+        var properties = new JObject
+        {
+            ["character"] = new JObject { ["type"] = "string", ["description"] = "Ник персонажа — надпись вкладки (из status)" },
+            ["pid"] = new JObject { ["type"] = "integer", ["description"] = "PID окна бота, если персонажа нет или ники совпадают" },
+            ["tab"] = new JObject { ["type"] = "integer", ["description"] = "Номер вкладки в окне, с 1 (вместе с pid)" },
+        };
+        if (more is not null)
+            properties.Merge(more);
+        return properties;
+    }
 
     private static string Status(IBotWindows windows)
     {

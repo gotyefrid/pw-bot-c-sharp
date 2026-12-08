@@ -1443,6 +1443,23 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         OpenStats(nick);
 
         _connection?.Bot?.UpdateSettings(Settings);
+        ShowSettings();
+        OnPropertyChanged(nameof(SettingsOwner));
+    }
+
+    /// <summary>
+    /// Настройки поменяли извне (канал управления): показать их заново и, как после правки в окне, через 0,5 с сохранить и отдать
+    /// работающему боту.
+    /// </summary>
+    internal void SettingsChangedOutside()
+    {
+        ShowSettings();
+        SettingsEdited();
+    }
+
+    // Все вкладки настроек — заново из Settings (другой персонаж или правка не из окна)
+    private void ShowSettings()
+    {
         OnPropertyChanged(nameof(Settings));
         Pets.Rebind();
         Potions.Rebind();
@@ -1454,7 +1471,6 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Clicker.Load();
         Quests.Load();
         ModeChanged();
-        OnPropertyChanged(nameof(SettingsOwner));
     }
 
     // Статистика персонажа: старые месяцы дочитываются в фоне, бот может писать сразу

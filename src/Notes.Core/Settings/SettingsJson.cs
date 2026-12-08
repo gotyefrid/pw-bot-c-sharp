@@ -23,6 +23,9 @@ public static class SettingsJson
         Converters = { new StringEnumConverter(), ClickerJson.Actions, ClickerJson.Conditions },
     };
 
+    /// <summary>Те же правила для правки по пути (<see cref="SettingsPath"/>): имена полей, режимы словом.</summary>
+    internal static JsonSerializer Serializer { get; } = JsonSerializer.Create(Options);
+
     public static BotSettings Parse(string json)
         => (JsonConvert.DeserializeObject<BotSettings>(json, Options) ?? new BotSettings()).Normalize();
 

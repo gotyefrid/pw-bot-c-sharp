@@ -169,6 +169,31 @@ public class McpServerTests
     }
 
     [Fact]
+    public void Set_setting_passes_path_and_json_value()
+    {
+        Window(10, "Первый");
+
+        CallTool("set_setting", new JObject { ["path"] = "loot.itemNames", ["value"] = new JArray("Камень") });
+
+        var request = LastCommand().Request;
+        Assert.Equal("set", (string?)request["command"]);
+        Assert.Equal("loot.itemNames", (string?)request["path"]);
+        Assert.Equal("Камень", (string?)request["value"]![0]);
+    }
+
+    [Fact]
+    public void Set_mode_and_get_settings_go_as_window_commands()
+    {
+        Window(10, "Первый");
+
+        CallTool("set_mode", new JObject { ["mode"] = "Кликер" });
+        Assert.Equal(("mode", "Кликер"), ((string?)LastCommand().Request["command"], (string?)LastCommand().Request["mode"]));
+
+        CallTool("get_settings", new JObject { ["path"] = "walk" });
+        Assert.Equal(("settings", "walk"), ((string?)LastCommand().Request["command"], (string?)LastCommand().Request["path"]));
+    }
+
+    [Fact]
     public void Window_refusal_becomes_tool_error()
     {
         _windows.Windows[10] = r => (string?)r["command"] == "status"
