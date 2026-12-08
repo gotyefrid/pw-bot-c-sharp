@@ -531,6 +531,8 @@ public sealed class QuestOffsets
     public uint EntryTemplate { get; init; }
     /// <summary>Сколько убито: ushort на каждого моба из цели, по порядку.</summary>
     public uint EntryKills { get; init; }
+    /// <summary>Когда взято (unix-время, секунды) — для остатка времени у заданий с лимитом; 0 — не найдено.</summary>
+    public uint EntryTaken { get; init; }
 
     /// <summary>Номер задания в записи — для проверки, что попали в нужную.</summary>
     public uint Id { get; init; }
@@ -542,6 +544,8 @@ public sealed class QuestOffsets
     public uint GiverNpc { get; init; }
     /// <summary>Кому сдать — tid NPC (как «Персонаж, дающий награду» в окне); 0 — некому.</summary>
     public uint AwardNpc { get; init; }
+    /// <summary>Лимит времени на задание (int, секунды; 0 — без лимита); поле не выровнено. 0 — не найдено.</summary>
+    public uint TimeLimit { get; init; }
     /// <summary>Мобы цели: число (int) и указатель на массив записей по <see cref="MonsterSize"/> байт: +0 tid моба, +4 сколько убить.</summary>
     public uint MonsterCount { get; init; }
     public uint Monsters { get; init; }

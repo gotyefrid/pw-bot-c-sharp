@@ -59,7 +59,13 @@ public static class AgentView
             })),
             ["quests"] = w.Quests is { } quests ? new JArray(quests.Select(q => Quest(q, w))) : null,
             ["availableQuests"] = w.AvailableQuests is { } available
-                ? new JArray(available.Select(q => new JObject { ["id"] = q.Id, ["name"] = q.Name, ["giverNpcTid"] = q.GiverNpc }))
+                ? new JArray(available.Select(q => new JObject
+                {
+                    ["id"] = q.Id,
+                    ["name"] = q.Name,
+                    ["giverNpcTid"] = q.GiverNpc,
+                    ["timeLimitSec"] = q.TimeLimitInside > 0 ? q.TimeLimitInside : null,
+                }))
                 : null,
             ["questItems"] = w.QuestItems is { } items ? new JArray(items.Select(Item)) : null,
             ["bag"] = new JArray(w.Inventory.Select(Item)),
@@ -117,6 +123,8 @@ public static class AgentView
         ["goal"] = QuestGoals.Text(q.Goal),
         ["giverNpcTid"] = q.GiverNpc == 0 ? null : q.GiverNpc,
         ["awardNpcTid"] = q.AwardNpc == 0 ? null : q.AwardNpc,
+        ["timeLimitSec"] = q.TimeLimit > 0 ? q.TimeLimit : null,
+        ["secondsLeft"] = q.SecondsLeft(DateTimeOffset.UtcNow),
         ["monsters"] = q.Monsters.Count == 0 ? null : new JArray(q.Monsters.Select(m => new JObject
         {
             ["tid"] = m.Tid,

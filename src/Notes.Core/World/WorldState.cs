@@ -598,6 +598,19 @@ public sealed record QuestInfo(int Id, string Name, int ParentId, int Goal, uint
     /// знаем (на этом сервере не найдено).
     /// </summary>
     public IReadOnlyList<IReadOnlyList<RewardItem>>? RewardChoices { get; init; }
+
+    /// <summary>Лимит времени, секунды; 0 — без лимита (или на сервере не найдено). Не успел — задание пропадает (провалено).</summary>
+    public int TimeLimit { get; init; }
+
+    /// <summary>Лимит времени у задания или у одного из его подзаданий (самый короткий) — видно ещё до взятия; 0 — нет.</summary>
+    public int TimeLimitInside { get; init; }
+
+    /// <summary>Когда взято (у принятых); null — неизвестно.</summary>
+    public DateTimeOffset? TakenAt { get; init; }
+
+    /// <summary>Сколько секунд осталось к моменту <paramref name="now"/>; null — лимита нет или не знаем, когда взято.</summary>
+    public int? SecondsLeft(DateTimeOffset now) =>
+        TimeLimit > 0 && TakenAt is { } taken ? Math.Max(0, TimeLimit - (int)(now - taken).TotalSeconds) : null;
 }
 
 /// <summary>Предмет награды за задание: tid и сколько.</summary>

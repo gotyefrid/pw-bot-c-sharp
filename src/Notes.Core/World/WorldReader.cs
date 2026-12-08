@@ -644,7 +644,9 @@ public sealed class WorldReader
             // Запись не та (задание сдано, место в списке занято другим) — номер в ней не совпадёт
             if (ReadQuestTemplate(entries.UInt32(entry + q.EntryTemplate), ids[i], parent < count ? ids[parent] : 0,
                     k => entries.UInt16(entry + q.EntryKills + (uint)k * 2)) is { } quest)
-                result.Add(quest);
+                result.Add(q.EntryTaken == 0 || entries.UInt32(entry + q.EntryTaken) is var taken && taken == 0
+                    ? quest
+                    : quest with { TakenAt = DateTimeOffset.FromUnixTimeSeconds(taken) });
         }
 
         return result;
@@ -671,8 +673,11 @@ public sealed class WorldReader
             return result;
 
         for (var i = 0; i < count; i++)
-            if (ReadQuestTemplate(pointers.UInt32((uint)i * 4), null, 0, null) is { } quest)
-                result.Add(quest);
+        {
+            var address = pointers.UInt32((uint)i * 4);
+            if (ReadQuestTemplate(address, null, 0, null) is { } quest)
+                result.Add(quest with { TimeLimitInside = SubtreeTimeLimit(address, quest.TimeLimit, 0) });
+        }
         return result;
     }
 
@@ -741,11 +746,32 @@ public sealed class WorldReader
         return quest with { Options = options };
     }
 
+    // Самый короткий лимит времени у задания и его подзаданий (по веткам вглубь); 0 — нигде нет
+    private int SubtreeTimeLimit(uint address, int own, int depth)
+    {
+        var q = _p.Quests;
+        var best = own;
+        if (q.TimeLimit == 0 || q.FirstChild == 0 || q.NextSibling == 0 || depth > 3 || !_memory.TryReadUInt32(address + q.FirstChild, out var child))
+            return best;
+        for (var n = 0; child != 0 && n < MaxQuestTargets; n++)
+        {
+            if (_memory.TryReadUInt32(child + q.TimeLimit, out var limit))
+            {
+                var inner = SubtreeTimeLimit(child, (int)limit, depth + 1);
+                if (inner > 0 && (best == 0 || inner < best))
+                    best = inner;
+            }
+            if (!_memory.TryReadUInt32(child + q.NextSibling, out child))
+                break;
+        }
+        return best;
+    }
+
     // Запись задания: номер (с проверкой, если он известен), название, цель, кому сдать, мобы и предметы цели; не читается — null
     private QuestInfo? ReadQuestTemplate(uint address, int? id, int parent, Func<int, int>? kills)
     {
         var q = _p.Quests;
-        var templateSize = BlockSize(q.Id, q.Goal, q.GiverNpc, q.AwardNpc, q.MonsterCount, q.Monsters, q.ItemCount, q.Items);
+        var templateSize = BlockSize(q.Id, q.Goal, q.GiverNpc, q.AwardNpc, q.MonsterCount, q.Monsters, q.ItemCount, q.Items, q.TimeLimit);
         if (!MemoryBlock.TryRead(_memory, address, templateSize, out var t))
             return null;
         var number = t.Int32(q.Id);
@@ -761,6 +787,7 @@ public sealed class WorldReader
         {
             GiverNpc = Field(t, q.GiverNpc),
             RewardChoices = ReadRewardChoices(address),
+            TimeLimit = q.TimeLimit == 0 ? 0 : Math.Max(0, t.Int32(q.TimeLimit)),
         };
     }
 
