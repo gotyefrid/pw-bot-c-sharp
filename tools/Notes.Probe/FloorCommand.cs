@@ -23,7 +23,9 @@ internal static class FloorCommand
         "  floor X Y [R]  карта полов вокруг точки мира по файлам клиента (метр — символ, R — радиус, 15 м): . рельеф, ~ вода,\n"
         + "            , модель ниже 0,5 м над рельефом, 1…9 — модель на столько м выше, = два пола и больше (мост, навес), # — встать\n"
         + "            нельзя; затем полы столба в точке; --speed — замер скорости полов и опоры с кешем и без;\n"
-        + "  floor X1 Y1 X2 Y2  профиль полов по линии через 0,25 м (высота, вид, крутизна, просвет) и опора перса, идущего по ней";
+        + "            --bodies — тела моделей в круге: коробка, толщина, крутизна верха, тросы (--planes — и плоскости);\n"
+        + "  floor X1 Y1 X2 Y2  профиль полов по линии через 0,25 м (высота, вид, крутизна, просвет), опора перса, идущего по ней,\n"
+        + "            упор телом и ближайшее тело над ногами (тросы, балки)";
 
     private const float DefaultRadius = 15;
     private const float LineStep = 0.25f;
@@ -69,6 +71,8 @@ internal static class FloorCommand
         else
         {
             Map(space, numbers[0], numbers[1], radius);
+            if (args.Contains("--bodies"))
+                Bodies(space, numbers[0], numbers[1], radius, args);
             if (args.Contains("--speed"))
                 Speed(numbers[0], numbers[1], radius, map, minX - margin, minY - margin, maxX + margin, maxY + margin);
         }
@@ -126,10 +130,52 @@ internal static class FloorCommand
             var support = feet is { } h ? space.Support(x, y, h) : null;
             if (support is { } s)
                 feet = s.Height;
-            var text = $"{floors}   опора {(support is { } o ? $"{o.Height:0.00}{Letter(o.Kind)}" : "нет")}";
+            // Тело перса на опоре — тремя шарами 0,6 м, как путь по земле (колени — грудь — голова)
+            var body = feet is { } f && space.Blocked(x, y, 0.6f, f + 1.1f, f + 1.15f, f + 1.2f) ? "  упор телом" : "";
+            // Ближайшее тело над опорой (шаром 0,1 м — тонкий трос тоже): на какой высоте над ногами, до 3 м
+            if (feet is { } feet0)
+                for (var up = 0.1f; up <= 3; up += 0.05f)
+                    if (space.Blocked(x, feet0 + up, y, 0.1f))
+                    {
+                        body += $"  тело над ногами +{up:0.00}";
+                        break;
+                    }
+            var text = $"{floors}   опора {(support is { } o ? $"{o.Height:0.00}{Letter(o.Kind)}" : "нет")}{body}";
             if (text != last || i == steps)
                 Console.WriteLine($"  {length * t,6:0.00} м ({x:0.00}; {y:0.00}): {text}");
             last = text;
+        }
+    }
+
+    // Тела моделей, чья коробка задевает круг: где, размер, сколько тело толщиной по вертикали (у троса — сантиметры) и уклон верха
+    private static void Bodies(AirSpace space, float cx, float cy, float radius, string[] args)
+    {
+        var near = space.Brushes
+            .Where(b => b.Kind == BrushKind.Model && b.MaxX >= cx - radius && b.MinX <= cx + radius && b.MaxY >= cy - radius && b.MinY <= cy + radius)
+            .OrderBy(b => b.MinHeight)
+            .ToList();
+        Console.WriteLine($"Тела моделей в круге {radius:0} м: {near.Count} (x, y, высота — от и до; толщина — наибольшая по вертикали; верх — крутизна)");
+        foreach (var b in near)
+        {
+            // Сетка не реже 5 см: тонкое наклонное тело (трос) иначе проскакивает между точками
+            var thick = 0f;
+            var slope = 0f;
+            var hits = 0;
+            int nx = Math.Min(400, (int)Math.Ceiling((b.MaxX - b.MinX) / 0.05f)), ny = Math.Min(400, (int)Math.Ceiling((b.MaxY - b.MinY) / 0.05f));
+            for (var i = 0; i <= nx; i++)
+                for (var j = 0; j <= ny; j++)
+                    if (b.VerticalSpan(b.MinX + (b.MaxX - b.MinX) * i / Math.Max(1, nx), b.MinY + (b.MaxY - b.MinY) * j / Math.Max(1, ny), out var s) is { } span)
+                    {
+                        thick = Math.Max(thick, span.High - span.Low);
+                        slope = Math.Max(slope, s);
+                        hits++;
+                    }
+            Console.WriteLine($"   x {b.MinX:0.00}…{b.MaxX:0.00}  y {b.MinY:0.00}…{b.MaxY:0.00}  h {b.MinHeight:0.00}…{b.MaxHeight:0.00}  "
+                              + $"размер {b.MaxX - b.MinX:0.00}×{b.MaxY - b.MinY:0.00}×{b.MaxHeight - b.MinHeight:0.00}  толщина {thick:0.00}  "
+                              + $"верх до {slope:0}°  сверху видно {hits * 100f / ((nx + 1) * (ny + 1)):0} % коробки  плоскостей {b.Planes.Count}{(b.Wire ? $"  ТРОС: раздут на {ConvexBrush.WirePad:0.0} м" : "")}");
+            if (args.Contains("--planes"))
+                foreach (var p in b.Planes)
+                    Console.WriteLine($"        n ({p.NX:R}; {p.NY:R}; h {p.NH:R})  d {p.D:R}");
         }
     }
 

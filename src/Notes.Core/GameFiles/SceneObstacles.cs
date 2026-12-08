@@ -30,7 +30,100 @@ public sealed class ConvexBrush
         MaxHeight = maxHeight;
         MaxY = maxY;
         _planes = planes.ToArray();
+        Wire = IsWire();
     }
+
+    // Трос: среди плоскостей есть пара встречных без зазора (зазор — у середины коробки: d считается от начала мира, у почти
+    // встречных нормалей сумма d ничего не значит), а тело длиннее WireLength, тоньше WireWidth и не стоит столбом. Вершин нет
+    // вовсе (плоскости друг другу противоречат) — трос, если пар без зазора две непараллельных (линия: вдоль неё — их векторное
+    // произведение, длина — диагональ коробки); одна — плита, не трос
+    private bool IsWire()
+    {
+        float cx = (MinX + MaxX) / 2, ch = (MinHeight + MaxHeight) / 2, cy = (MinY + MaxY) / 2;
+        Plane? first = null, second = null;
+        for (var i = 0; i < _planes.Length && second is null; i++)
+            for (var j = i + 1; j < _planes.Length && second is null; j++)
+            {
+                Plane a = _planes[i], b = _planes[j];
+                float la = Length(a), lb = Length(b);
+                if (la < 1e-6f || lb < 1e-6f || a.NX * b.NX + a.NH * b.NH + a.NY * b.NY > OppositeDot * la * lb
+                    || (a.D - a.NX * cx - a.NH * ch - a.NY * cy) / la + (b.D - b.NX * cx - b.NH * ch - b.NY * cy) / lb > WireGap)
+                    continue;
+                if (first is not { } f)
+                    first = a;
+                else if (Math.Abs(f.NX * a.NX + f.NH * a.NH + f.NY * a.NY) < 0.99f * Length(f) * la)
+                    second = a;
+            }
+        if (first is null)
+            return false;
+
+        var corners = Corners();
+        double length, width, up;
+        if (corners.Count >= 2)
+            (length, width, up) = Shape(corners);
+        else if (second is { } s && first is { } f)
+        {
+            double ux = f.NH * s.NY - f.NY * s.NH, uh = f.NY * s.NX - f.NX * s.NY, uy = f.NX * s.NH - f.NH * s.NX;
+            length = Math.Sqrt(Sq(MaxX - MinX, MaxHeight - MinHeight, MaxY - MinY));
+            width = 0;
+            up = uh / Math.Max(1e-9, Math.Sqrt(Sq(ux, uh, uy)));
+        }
+        else
+            return false;
+        return length >= WireLength && width < WireWidth && Math.Abs(up) < WireUp;
+    }
+
+    // Вершины тела: пересечения троек плоскостей, которые внутри всех плоскостей (с запасом 1 см)
+    private List<(double X, double H, double Y)> Corners()
+    {
+        var corners = new List<(double X, double H, double Y)>();
+        var n = _planes.Length;
+        for (var i = 0; i < n; i++)
+            for (var j = i + 1; j < n; j++)
+                for (var k = j + 1; k < n; k++)
+                {
+                    Plane p = _planes[i], q = _planes[j], r = _planes[k];
+                    var det = Det(p.NX, p.NH, p.NY, q.NX, q.NH, q.NY, r.NX, r.NH, r.NY);
+                    if (Math.Abs(det) < 1e-6)
+                        continue;
+                    var x = Det(p.D, p.NH, p.NY, q.D, q.NH, q.NY, r.D, r.NH, r.NY) / det;
+                    var h = Det(p.NX, p.D, p.NY, q.NX, q.D, q.NY, r.NX, r.D, r.NY) / det;
+                    var y = Det(p.NX, p.NH, p.D, q.NX, q.NH, q.D, r.NX, r.NH, r.D) / det;
+                    if (_planes.All(s => s.NX * x + s.NH * h + s.NY * y <= s.D + 0.01))
+                        corners.Add((x, h, y));
+                }
+        return corners;
+
+        static double Det(double a, double b, double c, double d, double e, double f, double g, double h, double i)
+            => a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+    }
+
+    // Длина набора точек (две самые далёкие друг от друга), толщина (дальше всего от прямой через них) и доля высоты в направлении
+    private static (double Length, double Width, double Up) Shape(List<(double X, double H, double Y)> points)
+    {
+        (double X, double H, double Y) a = points[0], b = points[0];
+        var longest = -1.0;
+        foreach (var p in points)
+            foreach (var q in points)
+                if (Sq(p.X - q.X, p.H - q.H, p.Y - q.Y) is var d && d > longest)
+                    (a, b, longest) = (p, q, d);
+        var length = Math.Sqrt(longest);
+        if (length < 1e-6)
+            return (0, 0, 0);
+        double ux = (b.X - a.X) / length, uh = (b.H - a.H) / length, uy = (b.Y - a.Y) / length;
+        var width = 0.0;
+        foreach (var p in points)
+        {
+            double dx = p.X - a.X, dh = p.H - a.H, dy = p.Y - a.Y;
+            var t = dx * ux + dh * uh + dy * uy;
+            width = Math.Max(width, Math.Sqrt(Sq(dx - t * ux, dh - t * uh, dy - t * uy)));
+        }
+        return (length, width, uh);
+    }
+
+    private static double Sq(double x, double h, double y) => x * x + h * h + y * y;
+
+    private static float Length(Plane p) => (float)Math.Sqrt(p.NX * p.NX + p.NH * p.NH + p.NY * p.NY);
 
     public float MinX { get; }
     public float MinHeight { get; }
@@ -43,6 +136,31 @@ public sealed class ConvexBrush
     public BrushKind Kind { get; init; }
 
     public IReadOnlyList<Plane> Planes => _planes;
+
+    /// <summary>
+    /// Трос (растяжка шатра, верёвка): тело — линия без толщины. В файле у троса пять граней тонкой призмы (~7 см) и
+    /// дополнительные плоскости (байт после плоскости не 0 — скосы для проверки коробкой), среди них пары встречных с одним d:
+    /// вместе все плоскости дают линию. Игра не пускает перса к тросу гораздо дальше, чем к линии: 08.12 (Comeback 1.4.6, шатёр
+    /// Города оборотней) перс упёрся в 1,15 м от линии по горизонтали, где трос на 1,6 и на 2,0 м выше ног, и скользил вдоль. Тело
+    /// троса для столкновений раздуто на <see cref="WirePad"/>; полом трос не бывает.
+    /// </summary>
+    public bool Wire { get; }
+
+    /// <summary>
+    /// Насколько раздуто тело троса во все стороны, м: шар тела перса (0,6 м, верх — на росте 1,8) упирается в 1,15 м от линии,
+    /// где она на 2,0 м выше ног (нужно 0,85), и проходит под тросом выше ног на 2,7 м и больше.
+    /// </summary>
+    public const float WirePad = 0.9f;
+
+    // Плоскости — пара встречных, если нормали противоположны с такой точностью, и без зазора — если между ними меньше этого, м;
+    // трос тоньше WireWidth, м (у тросов шатра 0,12 м и линия, у самого тонкого прочего тела рядом — 0,46), длиннее WireLength, м
+    // (мелкие вещи без толщины — ящики, утварь — не тросы), и наклон его не круче WireUp (доля высоты в направлении): прутья
+    // ограды и столбы стоят отвесно — их шары тела и так держат
+    private const float OppositeDot = -0.9999f;
+    private const float WireGap = 0.02f;
+    private const double WireWidth = 0.25;
+    private const double WireLength = 2;
+    private const double WireUp = 0.9;
 
     /// <summary>То же тело, сдвинутое на (dx, dh, dy): формы деревьев в .tbh — относительно ствола.</summary>
     public ConvexBrush Moved(float dx, float dh, float dy)
@@ -58,6 +176,8 @@ public sealed class ConvexBrush
     /// </summary>
     public bool Contains(float x, float h, float y, float grow = 0)
     {
+        if (Wire)
+            grow += WirePad;
         if (x < MinX - grow || x > MaxX + grow || y < MinY - grow || y > MaxY + grow || h < MinHeight - grow || h > MaxHeight + grow)
             return false;
         foreach (var p in _planes)

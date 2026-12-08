@@ -52,24 +52,31 @@ public sealed class AirSpace : IAirSpace, IWaterSpace, IFloorSpace
         int x0 = int.MaxValue, y0 = int.MaxValue, x1 = int.MinValue, y1 = int.MinValue;
         foreach (var brush in Brushes)
         {
-            x0 = Math.Min(x0, Bucket(brush.MinX));
-            y0 = Math.Min(y0, Bucket(brush.MinY));
-            x1 = Math.Max(x1, Bucket(brush.MaxX));
-            y1 = Math.Max(y1, Bucket(brush.MaxY));
+            var pad = Pad(brush);
+            x0 = Math.Min(x0, Bucket(brush.MinX - pad));
+            y0 = Math.Min(y0, Bucket(brush.MinY - pad));
+            x1 = Math.Max(x1, Bucket(brush.MaxX + pad));
+            y1 = Math.Max(y1, Bucket(brush.MaxY + pad));
         }
         if (Brushes.Count == 0)
             (x0, y0, x1, y1) = (0, 0, -1, -1);
         _buckets = new BucketGrid<List<ConvexBrush>>(x0, y0, x1, y1);
         _models = new BucketGrid<ModelBucket>(x0, y0, x1, y1);
+        // Трос раздут (ConvexBrush.WirePad) — в корзинах, которые задевает раздутый; полом не бывает
         foreach (var brush in Brushes)
-            for (var bx = Bucket(brush.MinX); bx <= Bucket(brush.MaxX); bx++)
-                for (var by = Bucket(brush.MinY); by <= Bucket(brush.MaxY); by++)
+        {
+            var pad = Pad(brush);
+            for (var bx = Bucket(brush.MinX - pad); bx <= Bucket(brush.MaxX + pad); bx++)
+                for (var by = Bucket(brush.MinY - pad); by <= Bucket(brush.MaxY + pad); by++)
                 {
                     _buckets.GetOrAdd(bx, by).Add(brush);
-                    if (brush.Kind == BrushKind.Model)
+                    if (brush.Kind == BrushKind.Model && !brush.Wire)
                         _models.GetOrAdd(bx, by).Brushes.Add(brush);
                 }
+        }
     }
+
+    private static float Pad(ConvexBrush brush) => brush.Wire ? ConvexBrush.WirePad : 0;
 
     public IReadOnlyList<ConvexBrush> Brushes { get; }
 
@@ -103,10 +110,13 @@ public sealed class AirSpace : IAirSpace, IWaterSpace, IFloorSpace
             for (var by = Bucket(y - radius); by <= Bucket(y + radius); by++)
                 if (_buckets[bx, by] is { } list)
                     foreach (var brush in list)
+                    {
                         // Коробка по горизонтали — как в Contains (те же вычисления): мимо неё — мимо всех трёх шаров
-                        if (!(x < brush.MinX - radius || x > brush.MaxX + radius || y < brush.MinY - radius || y > brush.MaxY + radius)
+                        var grow = radius + Pad(brush);
+                        if (!(x < brush.MinX - grow || x > brush.MaxX + grow || y < brush.MinY - grow || y > brush.MaxY + grow)
                             && (brush.Contains(x, h1, y, radius) || brush.Contains(x, h2, y, radius) || brush.Contains(x, h3, y, radius)))
                             return true;
+                    }
         return false;
     }
 
