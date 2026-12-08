@@ -776,11 +776,19 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
     public void Start() => Start(CallTransport.Window);
 
+    /// <summary>
+    /// Старт по команде извне (канал управления): без вопросов в окне — запасной способ вызовов не предлагается, причину
+    /// отказа видно в ответе и в логе. null — запущен.
+    /// </summary>
+    internal string? StartQuietly() => Start(CallTransport.Window, quiet: true);
+
     /// <param name="routeStart">Обход: с какой точки (переподключение — где был); null — выбранная в списке (не выбрана — ближайшая к персонажу).</param>
-    private void Start(CallTransport transport, int? routeStart = null)
+    /// <param name="quiet">Без окон с вопросами и сообщениями (команда извне): только лог.</param>
+    /// <returns>Почему не запущен; null — запущен (или уже работает).</returns>
+    private string? Start(CallTransport transport, int? routeStart = null, bool quiet = false)
     {
         if (IsRunning || IsStopping || _connection is null)
-            return;
+            return _connection is null ? "клиент не подключён" : null;
 
         // Смерть на фарме — в Telegram: её замечает статистика мозга, поэтому уведомление стоит перед книгой статистики
         var stats = new DeathNotifier(Stats.Book, () => _config.App.ChatNotify, () => Nick, () => DeathNotifier.Revives(Settings), Notify,
@@ -793,22 +801,24 @@ public sealed class CharacterTab : ObservableObject, IDisposable
                 IsRunning = true;
                 BotState = "Запуск…";
                 _log.Info($"Старт: {BotModes.Title(Settings.Mode)}{(transport == CallTransport.Thread ? " (вызовы отдельным потоком)" : "")}");
-                break;
+                return null;
 
             // Основной способ не вышел — сам на поток не переходим (на нём падал 1.4.6): спрашиваем. Выбор не запоминаем
             case StartStatus.WindowFailed:
                 _log.Warning($"Вызовы через окно игры не подключились: {result.Problem}");
+                if (quiet)
+                    return $"вызовы через окно игры не подключились ({result.Problem}); запасной способ — только кнопкой «Старт» в окне";
                 if (_dialogs.AskYesNo($"Не удалось подключиться к окну игры ({result.Problem}).\n\nМожно попробовать запасной способ — он работает, " +
                              "но на некоторых клиентах игра от него падает. Попробовать?"))
-                    Start(CallTransport.Thread);
-                else
-                    _log.Info("Запасной способ не выбран — бот не запущен");
-                break;
+                    return Start(CallTransport.Thread);
+                _log.Info("Запасной способ не выбран — бот не запущен");
+                return "запасной способ не выбран";
 
             default:
                 _log.Error($"Бот не может управлять этим клиентом: {result.Problem}");
-                _dialogs.Tell($"Не получается управлять этим клиентом:\n{result.Problem}");
-                break;
+                if (!quiet)
+                    _dialogs.Tell($"Не получается управлять этим клиентом:\n{result.Problem}");
+                return $"бот не может управлять этим клиентом: {result.Problem}";
         }
     }
 

@@ -50,7 +50,10 @@ public static class ControlPipe
         writer.WriteLine(request.ToString(Formatting.None));
         writer.Flush();
         using var reader = new StreamReader(pipe, Utf8, false, 4096, leaveOpen: true);
-        var line = reader.ReadLine() ?? throw new IOException("Окно бота закрыло канал, не ответив");
+        var reading = reader.ReadLineAsync();
+        if (!reading.Wait(timeout))
+            throw new TimeoutException($"Окно бота не ответило за {timeout.TotalSeconds:0} с");
+        var line = reading.Result ?? throw new IOException("Окно бота закрыло канал, не ответив");
         return JObject.Parse(line);
     }
 

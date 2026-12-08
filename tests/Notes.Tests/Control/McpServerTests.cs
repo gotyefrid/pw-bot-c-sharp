@@ -1,21 +1,29 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Notes.Mcp;
 using Newtonsoft.Json.Linq;
 using Xunit;
 
 namespace Notes.Tests.Control;
 
-/// <summary>Мост MCP: протокол JSON-RPC и инструмент «status» на подставных окнах бота.</summary>
+/// <summary>Мост MCP: протокол JSON-RPC и инструменты на подставных окнах бота.</summary>
 public class McpServerTests
 {
     private sealed class FakeWindows : IBotWindows
     {
-        public readonly Dictionary<int, JObject?> Replies = new();
+        // Окно: PID → что ответит на запрос (null — канал оборвался)
+        public readonly Dictionary<int, Func<JObject, JObject?>> Windows = new();
+        public readonly List<(int Pid, JObject Request)> Sent = [];
 
-        public IReadOnlyList<int> Running() => [.. Replies.Keys];
+        public IReadOnlyList<int> Running() => [.. Windows.Keys];
 
-        public JObject Send(int pid, JObject request) => Replies[pid] ?? throw new IOException("канал оборвался");
+        public JObject Send(int pid, JObject request)
+        {
+            Sent.Add((pid, request));
+            return Windows[pid](request) ?? throw new IOException("канал оборвался");
+        }
     }
 
     private readonly FakeWindows _windows = new();
@@ -23,12 +31,28 @@ public class McpServerTests
 
     public McpServerTests() => _server = new McpServer(BotTools.All(_windows), "1.0.0");
 
+    private static JObject Ok(JToken result) => new() { ["ok"] = true, ["result"] = result };
+
+    private static JObject Failed(string error) => new() { ["ok"] = false, ["error"] = error };
+
+    // Окно с вкладками-персонажами: на status — список, на прочее — «вкладка такая-то, команда такая-то»
+    private void Window(int pid, params string[] characters) => _windows.Windows[pid] = r => (string?)r["command"] == "status"
+        ? Ok(new JObject
+        {
+            ["pid"] = pid,
+            ["tabs"] = new JArray(characters.Select((c, i) => new JObject { ["tab"] = i + 1, ["character"] = c })),
+        })
+        : Ok(new JObject { ["tab"] = r["tab"], ["did"] = r["command"] });
+
     private JObject Call(string method, JObject? parameters = null)
         => _server.Handle(new JObject { ["jsonrpc"] = "2.0", ["id"] = 1, ["method"] = method, ["params"] = parameters })!;
 
-    private JObject CallTool(string name) => (JObject)Call("tools/call", new JObject { ["name"] = name })["result"]!;
+    private JObject CallTool(string name, JObject? arguments = null)
+        => (JObject)Call("tools/call", new JObject { ["name"] = name, ["arguments"] = arguments ?? new JObject() })["result"]!;
 
     private static string Text(JObject result) => (string)result["content"]![0]!["text"]!;
+
+    private (int Pid, JObject Request) LastCommand() => _windows.Sent.Last(s => (string?)s.Request["command"] != "status");
 
     [Fact]
     public void Initialize_answers_with_client_protocol_and_tools()
@@ -49,13 +73,16 @@ public class McpServerTests
         => Assert.Equal(-32601, (int)Call("resources/list")["error"]!["code"]!);
 
     [Fact]
-    public void Tools_list_has_status_with_schema()
+    public void Unknown_tool_is_error()
+        => Assert.Equal(-32602, (int)Call("tools/call", new JObject { ["name"] = "nope" })["error"]!["code"]!);
+
+    [Fact]
+    public void Every_tool_has_object_schema()
     {
         var tools = (JArray)Call("tools/list")["result"]!["tools"]!;
 
-        var status = Assert.Single(tools);
-        Assert.Equal("status", (string?)status["name"]);
-        Assert.Equal("object", (string?)status["inputSchema"]!["type"]);
+        Assert.Contains(tools, t => (string?)t["name"] == "status");
+        Assert.All(tools, t => Assert.Equal("object", (string?)t["inputSchema"]!["type"]));
     }
 
     [Fact]
@@ -70,9 +97,9 @@ public class McpServerTests
     [Fact]
     public void Status_shows_every_window_and_which_did_not_answer()
     {
-        _windows.Replies[10] = new JObject { ["ok"] = true, ["result"] = new JObject { ["pid"] = 10, ["tabs"] = new JArray() } };
-        _windows.Replies[20] = null;
-        _windows.Replies[30] = new JObject { ["ok"] = false, ["error"] = "Окно бота занято и не ответило" };
+        _windows.Windows[10] = _ => Ok(new JObject { ["pid"] = 10, ["tabs"] = new JArray() });
+        _windows.Windows[20] = _ => null;
+        _windows.Windows[30] = _ => Failed("Окно бота занято и не ответило");
 
         var all = JArray.Parse(Text(CallTool("status")));
 
@@ -83,6 +110,74 @@ public class McpServerTests
     }
 
     [Fact]
-    public void Unknown_tool_is_error()
-        => Assert.Equal(-32602, (int)Call("tools/call", new JObject { ["name"] = "nope" })["error"]!["code"]!);
+    public void Start_by_character_goes_to_its_window_and_tab()
+    {
+        Window(10, "Первый", "Второй");
+        Window(20, "Третий");
+
+        var result = CallTool("start", new JObject { ["character"] = "второй" });
+
+        Assert.False((bool)result["isError"]!);
+        var (pid, request) = LastCommand();
+        Assert.Equal(10, pid);
+        Assert.Equal(2, (int)request["tab"]!);
+        Assert.Equal("start", (string?)request["command"]);
+    }
+
+    [Fact]
+    public void Stop_by_pid_and_tab_does_not_ask_status()
+    {
+        Window(10, "Первый");
+
+        CallTool("stop", new JObject { ["pid"] = 10, ["tab"] = 1 });
+
+        var (pid, request) = Assert.Single(_windows.Sent);
+        Assert.Equal(10, pid);
+        Assert.Equal("stop", (string?)request["command"]);
+    }
+
+    [Fact]
+    public void Single_tab_needs_no_target()
+    {
+        Window(10, "Первый");
+
+        CallTool("start");
+
+        Assert.Equal((10, 1), (LastCommand().Pid, (int)LastCommand().Request["tab"]!));
+    }
+
+    [Fact]
+    public void Several_tabs_without_target_is_error_with_list()
+    {
+        Window(10, "Первый", "Второй");
+
+        var result = CallTool("start");
+
+        Assert.True((bool)result["isError"]!);
+        Assert.Contains("«Второй» (pid 10, вкладка 2)", Text(result));
+    }
+
+    [Fact]
+    public void Unknown_character_is_error()
+    {
+        Window(10, "Первый");
+
+        var result = CallTool("stop", new JObject { ["character"] = "Никто" });
+
+        Assert.True((bool)result["isError"]!);
+        Assert.Contains("Нет вкладки с персонажем «Никто»", Text(result));
+    }
+
+    [Fact]
+    public void Window_refusal_becomes_tool_error()
+    {
+        _windows.Windows[10] = r => (string?)r["command"] == "status"
+            ? Ok(new JObject { ["tabs"] = new JArray(new JObject { ["tab"] = 1, ["character"] = "Первый" }) })
+            : Failed("Первый: клиент не подключён — бот не запустится");
+
+        var result = CallTool("start");
+
+        Assert.True((bool)result["isError"]!);
+        Assert.Equal("Первый: клиент не подключён — бот не запустится", Text(result));
+    }
 }
