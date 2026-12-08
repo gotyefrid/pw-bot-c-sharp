@@ -78,9 +78,28 @@ public static class AgentView
                 ["level"] = s.Level,
                 ["cooldownMs"] = s.CooldownLeftMs,
             })),
+            ["dialog"] = Dialog(w),
         };
         return view;
     }
+
+    /// <summary>
+    /// Окно разговора с NPC (и задание-сообщение без NPC): открыто ли, текст и варианты ответа с номерами с 1 (ответить —
+    /// dialog_choose). null — на этом сервере окно не найдено.
+    /// </summary>
+    public static JObject? Dialog(WorldState w) => w.NpcDialogOpen switch
+    {
+        null => null,
+        false => new JObject { ["open"] = false },
+        true => new JObject
+        {
+            ["open"] = true,
+            ["text"] = w.NpcTalk?.Text,
+            ["options"] = w.NpcTalk is { } talk
+                ? new JArray(talk.Options.Select((o, i) => new JObject { ["option"] = i + 1, ["text"] = o }))
+                : null,
+        },
+    };
 
     /// <summary>Где искать моба, NPC или ресурс по tid (места из файла клиента): ближайшие к персу.</summary>
     public static JObject Find(GuidePoints guide, int tid, Position from, int limit = 5)

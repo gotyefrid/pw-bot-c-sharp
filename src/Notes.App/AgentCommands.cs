@@ -35,8 +35,8 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
 
     private static readonly HashSet<string> Acting =
     [
-        "go", "approach", "target", "skill", "attack", "talk", "quest_take", "quest_return", "learn", "close_dialog", "revive", "pickup",
-        "gather", "equip", "stats", "hunt", "hunt_stop", "wait",
+        "go", "approach", "target", "skill", "attack", "talk", "quest_take", "quest_return", "learn", "close_dialog", "dialog_choose",
+        "revive", "pickup", "gather", "equip", "stats", "hunt", "hunt_stop", "wait",
     ];
 
     private sealed class Place(CharacterTab tab, int number, ClientConnection connection)
@@ -77,6 +77,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
             "quest_return" => Act(place, new NpcReturnTaskAction(Int(request, "id"), Math.Max(1, (int?)request["choice"] ?? 1) - 1)),
             "learn" => Learn(place, Int(request, "id")),
             "close_dialog" => Act(place, new NpcDialogCloseAction()),
+            "dialog_choose" => Choose(place, Int(request, "option")),
             "revive" => Act(place, new ReviveInTownAction()),
             "pickup" => Act(place, new PickupAction(Ground(place, request))),
             "gather" => Act(place, new GatherAction(Ground(place, request))),
@@ -149,6 +150,23 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         var item = Now(place).Inventory.FirstOrDefault(i => i.Slot == slot)
             ?? throw new ControlException($"В ячейке сумки {slot} ничего нет");
         return Act(place, new EquipItemAction(item, Opt(request, "equipSlot")));
+    }
+
+    // Ответ вариантом окна NPC (номер с 1, как в world.dialog); вернуть, что в окне стало
+    private static JToken Choose(Place place, int option)
+    {
+        var world = Now(place);
+        if (world.NpcDialogOpen != true)
+            throw new ControlException("Окно NPC закрыто");
+        var options = world.NpcTalk?.Options;
+        if (options is not null && (option < 1 || option > options.Count))
+            throw new ControlException($"В окне нет варианта {option}: вариантов {options.Count}");
+
+        var result = (JObject)Act(place, new NpcDialogChooseAction(option - 1, options?[option - 1]));
+        // Ответ сервера (задание, предмет, новое окно) приходит не сразу, снимок — раз в 250 мс
+        Thread.Sleep(500);
+        result["dialog"] = AgentView.Dialog(Now(place));
+        return result;
     }
 
     // Скилл учится без разговора с NPC (иначе «Служба недоступна»): сначала закрыть его окно

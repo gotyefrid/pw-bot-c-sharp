@@ -59,6 +59,42 @@ public class AgentViewTests
         => Assert.Equal(JTokenType.Null, AgentView.World(_world.Snapshot())["quests"]!.Type);
 
     [Fact]
+    public void Dialog_open_with_text_and_options_numbered_from_one()
+    {
+        _world.NpcDialogOpen = true;
+        _world.NpcTalk = new NpcTalk("Поздравляем с достижением пятого уровня!", ["Отлично!", "Позже"]);
+
+        var dialog = AgentView.World(_world.Snapshot())["dialog"]!;
+
+        Assert.True((bool)dialog["open"]!);
+        Assert.Equal("Поздравляем с достижением пятого уровня!", (string?)dialog["text"]);
+        Assert.Equal(new[] { 1, 2 }, dialog["options"]!.Select(o => (int)o["option"]!));
+        Assert.Equal(new[] { "Отлично!", "Позже" }, dialog["options"]!.Select(o => (string?)o["text"]));
+    }
+
+    [Fact]
+    public void Dialog_closed_and_unknown()
+    {
+        _world.NpcDialogOpen = false;
+        Assert.False((bool)AgentView.World(_world.Snapshot())["dialog"]!["open"]!);
+
+        // На сервере, где окно не найдено, — null: «закрыто» агенту не врём
+        _world.NpcDialogOpen = null;
+        Assert.Equal(JTokenType.Null, AgentView.World(_world.Snapshot())["dialog"]!.Type);
+    }
+
+    [Fact]
+    public void Dialog_open_but_content_not_read_has_no_options()
+    {
+        _world.NpcDialogOpen = true;
+
+        var dialog = AgentView.World(_world.Snapshot())["dialog"]!;
+
+        Assert.True((bool)dialog["open"]!);
+        Assert.Equal(JTokenType.Null, dialog["options"]!.Type);
+    }
+
+    [Fact]
     public void Find_gives_nearest_known_places()
     {
         var guide = new GuidePoints(new() { [3303] = [new Position(100, 0, 0), new Position(20, 0, 20)] });

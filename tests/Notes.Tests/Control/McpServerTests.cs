@@ -209,6 +209,28 @@ public class McpServerTests
     }
 
     [Fact]
+    public void Dialog_choose_sends_option_number()
+    {
+        Window(10, "Первый");
+
+        var result = CallTool("dialog_choose", new JObject { ["option"] = 1 });
+
+        Assert.False((bool)result["isError"]!);
+        var request = LastCommand().Request;
+        Assert.Equal("dialog_choose", (string?)request["command"]);
+        Assert.Equal(1, (int)request["option"]!);
+    }
+
+    [Fact]
+    public void Dialog_choose_requires_option()
+    {
+        var tool = (JArray)Call("tools/list")["result"]!["tools"]!;
+        var schema = tool.Single(t => (string?)t["name"] == "dialog_choose")["inputSchema"]!;
+
+        Assert.Equal(["option"], schema["required"]!.Select(r => (string)r!));
+    }
+
+    [Fact]
     public void Hunt_sends_mob_list()
     {
         Window(10, "Первый");
