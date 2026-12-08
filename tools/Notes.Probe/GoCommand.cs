@@ -121,14 +121,13 @@ internal static class GoCommand
         var canJump = data.CanJump;
         var walkPlanner = new PathPlanner(map) { Ground = new GroundPathOptions { Jumps = canJump && !noJumps } };
         walkPlanner.UseSpeeds(world.Host.RunSpeed, world.Host.FlySpeed);
-        var follower = new PathFollower(walkPlanner, goal, mode) { Background = true };
         var gate = new object();
-        var motion = new MobMotion();
         WorldState shown = world;
+        PathFollower? follower = null;
         using var scene = live ? new LiveScene(map, () =>
         {
             lock (gate)
-                return new LiveScene.Now(shown, "Probe go: иду нашим путём", goal, "цель", follower.Mode == PathMode.Ground, follower.Path);
+                return new LiveScene.Now(shown, "Probe go: иду нашим путём", goal, "цель", follower?.Mode != PathMode.Air, follower?.Path);
         }) : null;
         if (scene is not null)
         {
@@ -194,63 +193,17 @@ internal static class GoCommand
             }
             return 0;
         }
-        var clock = Stopwatch.StartNew();
-        while (clock.Elapsed < Limit)
-        {
-            world = tracker.Track(reader.Read());
-            lock (gate)
-                shown = world;
-            follower.SwitchMode(world.Host.Flying == true ? PathMode.Air : PathMode.Ground);
-            motion.Observe(DateTime.UtcNow, world.Npcs);
-            walkPlanner.UseSpeeds(world.Host.RunSpeed, world.Host.FlySpeed);
-            var speed = follower.Mode == PathMode.Air ? walkPlanner.Fly : walkPlanner.Run;
-            var dangers = mobs is { } margin ? AirDanger.FromMobs(world.Npcs, margin, motion, world.Host.Position, speed) : null;
-            var step = follower.Tick(DateTime.UtcNow, world.Host.Position, dangers);
-            if (step.Note is { } note)
-                Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с  {note}");
-            switch (step.State)
+        var result = SmartGo.Run(walkPlanner, () => tracker.Track(reader.Read()), calls.Caller, goal, Limit, note: Console.WriteLine,
+            mobMargin: mobs, seen: (w, f) =>
             {
-                case FollowState.Arrived:
-                    Console.WriteLine($"✅ дошёл за {clock.Elapsed.TotalSeconds:0.0} с: {Fmt(world.Host.Position)}, пересчётов {follower.Replans}");
-                    return 0;
-                case FollowState.Failed:
-                    Console.WriteLine($"❌ не дошёл: {step.Note}");
-                    calls.Caller.MoveTo(world.Host.Position, MoveWay.Straight);
-                    return 3;
-                case FollowState.Jump when step.Point is { } landing:
+                lock (gate)
                 {
-                    Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с  ⤴ прыжок{(step.Kind == JumpKind.Double ? " двойной" : step.Kind == JumpKind.Long ? " дальний" : "")} к {Fmt(landing)} от {Fmt(world.Host.Position)}");
-                    var run = new JumpRun(landing, step.Kind);
-                    while (true)
-                    {
-                        var h = reader.Read().Host;
-                        var cmd = run.Tick(DateTime.UtcNow, h.Jumps, h.JumpSpeed, h.Position);
-                        if (cmd == JumpCommand.Jump)
-                            Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с    прыжок (вверх {h.JumpSpeed:0.0}) {calls.Caller.Jump().Details}");
-                        else if (cmd == JumpCommand.Run)
-                            calls.Caller.MoveTo(landing, MoveWay.Straight);
-                        else if (cmd == JumpCommand.Stop)
-                            Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с    над местом — стоять {calls.Caller.MoveTo(h.Position, MoveWay.Straight).Details}");
-                        else if (cmd == JumpCommand.Done)
-                        {
-                            var ok = follower.JumpDone(DateTime.UtcNow, h.Position);
-                            Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с    {(ok ? "сел" : "❌ не туда")}: {Fmt(h.Position)}");
-                            break;
-                        }
-                        Thread.Sleep(50);
-                    }
-                    break;
+                    shown = w;
+                    follower = f;
                 }
-                case FollowState.Go when step.Point is { } point:
-                    var sent = follower.Mode == PathMode.Air ? calls.Caller.FlyTo(point) : calls.Caller.MoveTo(point, MoveWay.Straight);
-                    Console.WriteLine($"{clock.Elapsed.TotalSeconds,5:0.0} с  → {Fmt(point)}{(sent.Ok ? "" : $" ❌ {sent.Details}")}");
-                    break;
-            }
-            Thread.Sleep(100);
-        }
-
-        Console.WriteLine($"❌ не дошёл за {Limit.TotalMinutes:0} мин");
-        return 3;
+            });
+        Console.WriteLine($"{(result.Arrived ? "✅" : "❌")} {result.Text}");
+        return result.Arrived ? 0 : 3;
     }
 
     // Напрямик к точке с прыжком за at м до неё; второй — когда скорость вверх упала до нуля
