@@ -116,15 +116,23 @@ public sealed class TerrainHeights
         // Прошлый блок этого потока: путь спрашивает высоту миллионы раз подряд в одном месте, а словари квадратов и счётчик их
         // свежести (общий для всех потоков) — заметная доля времени. Квадрат освежается, когда поток переходит в другой блок
         float[] h;
-        if (_last is { } last && ReferenceEquals(last.Owner, this) && last.Row == row && last.Column == column)
+        var last = _last ??= new LastBlock();
+        if (ReferenceEquals(last.Owner, this) && last.Row == row && last.Column == column)
         {
-            h = last.Heights;
+            h = last.Heights!;
+        }
+        else if (ReferenceEquals(last.Owner2, this) && last.Row2 == row && last.Column2 == column)
+        {
+            // Блок перед прошлым: у границы блоков крутизна склона спрашивает высоты то по одну, то по другую сторону
+            h = last.Heights2!;
+            last.Swap();
         }
         else
         {
             if (TileAt(x, y) is not { } tile || Tile(tile) is not { } blocks || !blocks.TryGetValue((row, column), out h))
                 return null;
-            _last = new LastBlock(this, row, column, h);
+            last.Swap();
+            (last.Owner, last.Row, last.Column, last.Heights) = (this, row, column, h);
         }
 
         var n = BlockGrid + 1;
@@ -144,12 +152,20 @@ public sealed class TerrainHeights
 
     [ThreadStatic] private static LastBlock? _last;
 
-    private sealed class LastBlock(TerrainHeights owner, int row, int column, float[] heights)
+    // Два последних блока потока (свой у каждого потока — без замков; меняется на месте — без выделения памяти на каждый переход)
+    private sealed class LastBlock
     {
-        public readonly TerrainHeights Owner = owner;
-        public readonly int Row = row;
-        public readonly int Column = column;
-        public readonly float[] Heights = heights;
+        public TerrainHeights? Owner, Owner2;
+        public int Row, Column, Row2, Column2;
+        public float[]? Heights, Heights2;
+
+        public void Swap()
+        {
+            (Owner, Owner2) = (Owner2, Owner);
+            (Row, Row2) = (Row2, Row);
+            (Column, Column2) = (Column2, Column);
+            (Heights, Heights2) = (Heights2, Heights);
+        }
     }
 
     /// <summary>Прочитан ли квадрат (или его нет — тогда тоже «готов»): чтение — пара десятков мс, лучше заранее.</summary>

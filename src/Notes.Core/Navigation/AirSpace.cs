@@ -136,8 +136,11 @@ public sealed class AirSpace : IAirSpace, IWaterSpace, IFloorSpace
         // нужна — без неё столб втрое дешевле (путь спрашивает опору на каждой четверти метра)
         float qx = x * LatticePerMeter, qy = y * LatticePerMeter;
         int ci = (int)Math.Round(qx), cj = (int)Math.Round(qy);
-        foreach (var floor in Math.Abs(qx - ci) < OnLattice && Math.Abs(qy - cj) < OnLattice ? Cached(ci, cj) : Column(x, y, false))
-            Consider(floor, h, ref best);
+        if (Math.Abs(qx - ci) < OnLattice && Math.Abs(qy - cj) < OnLattice)
+            foreach (var floor in Cached(ci, cj))
+                Consider(floor, h, ref best);
+        else
+            ConsiderColumn(x, y, h, ref best);
 
         // Верх моделей — по узлам сетки в круге тела
         const float r = FloorRules.FootRadius;
@@ -221,21 +224,47 @@ public sealed class AirSpace : IAirSpace, IWaterSpace, IFloorSpace
     {
         var solids = Solids(x, y);
         var baseFloor = FloorSpace.Base(this, x, y, slope);
-        var floors = new List<Floor>(solids.Count + 1);
+        // Сначала — в рабочий массив потока, в ответ — массив ровно по числу полов (столбы спрашивают тысячами: без лишних списков)
+        var floors = _column is { } have && have.Length > solids.Count ? have : _column = new Floor[solids.Count + 8];
+        var count = 0;
         if (baseFloor is { } b)
         {
             var covered = false;
             foreach (var s in solids)
                 covered |= s.Low < b.Height + CoverGap && s.High >= b.Height;
             if (!covered)
-                floors.Add(b with { Clearance = ClearanceAbove(solids, b.Height) });
+                floors[count++] = b with { Clearance = ClearanceAbove(solids, b.Height) };
         }
 
         // Отрезки отсортированы и не касаются друг друга: их верхи — по возрастанию, все выше рельефа, если он сам не накрыт
         foreach (var s in solids)
             if (baseFloor is not { } under || s.High >= under.Height)
-                floors.Add(new Floor(s.High, FloorKind.Model, s.Slope, ClearanceAbove(solids, s.High)));
-        return floors.Count == 0 ? NoFloors : floors.ToArray();
+                floors[count++] = new Floor(s.High, FloorKind.Model, s.Slope, ClearanceAbove(solids, s.High));
+        if (count == 0)
+            return NoFloors;
+        var result = new Floor[count];
+        Array.Copy(floors, result, count);
+        return result;
+    }
+
+    [ThreadStatic] private static Floor[]? _column;
+
+    // Полы столба (как Column без крутизны) — сразу в выбор опоры, без списка: опору спрашивают на каждой четверти метра пути
+    private void ConsiderColumn(float x, float y, float h, ref Floor? best)
+    {
+        var solids = Solids(x, y);
+        var baseFloor = FloorSpace.Base(this, x, y, false);
+        if (baseFloor is { } b)
+        {
+            var covered = false;
+            foreach (var s in solids)
+                covered |= s.Low < b.Height + CoverGap && s.High >= b.Height;
+            if (!covered)
+                Consider(b with { Clearance = ClearanceAbove(solids, b.Height) }, h, ref best);
+        }
+        foreach (var s in solids)
+            if (baseFloor is not { } under || s.High >= under.Height)
+                Consider(new Floor(s.High, FloorKind.Model, s.Slope, ClearanceAbove(solids, s.High)), h, ref best);
     }
 
     private static float ClearanceAbove(List<Solid> solids, float h)
