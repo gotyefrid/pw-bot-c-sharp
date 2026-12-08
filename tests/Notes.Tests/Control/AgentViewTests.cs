@@ -95,6 +95,22 @@ public class AgentViewTests
     }
 
     [Fact]
+    public void Passive_skills_in_the_same_list_marked_passive()
+    {
+        _world.Skills.Add(new SkillInfo(102, 2, 1500, 3000, 0, "Звериный молот"));
+        _world.PassiveSkills.Add(new SkillInfo(109, 1, 0, 0, 0, "Сила зверя") { Passive = true });
+
+        var skills = (JArray)AgentView.World(_world.Snapshot())["skills"]!;
+
+        Assert.Equal(new[] { 102, 109 }, skills.Select(s => (int)s["id"]!));
+        Assert.Equal(1500, (int)skills[0]["cooldownMs"]!);
+        Assert.Equal(JTokenType.Null, skills[0]["passive"]!.Type);
+        Assert.True((bool)skills[1]["passive"]!);
+        Assert.Equal(1, (int)skills[1]["level"]!);
+        Assert.Equal(JTokenType.Null, skills[1]["cooldownMs"]!.Type);
+    }
+
+    [Fact]
     public void Find_gives_nearest_known_places()
     {
         var guide = new GuidePoints(new() { [3303] = [new Position(100, 0, 0), new Position(20, 0, 20)] });

@@ -271,6 +271,9 @@
     // 328, 329, 330, 167 — названия из configs.pck
     "skills": "0x1504",
     "skillsCount": "0x1508",
+    // Пассивные скиллы — как найти, см. comeback146.jsonc; здесь не проверено
+    "passiveSkills": "",
+    "passiveSkillsCount": "",
     // Где персонаж: 0x790 → 0x6D0 (6). Probe port 08.10: взлёт — 0 → 2
     "moveEnv": "0x6D0",
     // Флаги состояния, бит 0x20 — сидит в медитации. Probe 19.11: act sit — 32768 → 32800, act stand — обратно (3 раза).
@@ -710,7 +713,7 @@
   // что создаёт все окна мира, — RTTI CDlgShop (.?AVCDlgShop@@): «push» его, dynamic_cast, результат кладётся в [this+0x74C]
   // Строка «Вы говорите с &%s&: %s» — номер 233, как в Comeback 1.4.6 (что это и как найти — там); отдельного
   // interfaces\ingame.stf здесь нет — он внутри interfaces.pck
-  "ui": { "managers": "0x14", "inGame": "0x8", "active": "0xC", "npcDialog": "0x69C", "shopDialog": "0x74C", "whisperSentText": "233" },
+  "ui": { "managers": "0x14", "inGame": "0x8", "active": "0xC", "npcDialog": "0x69C", "shopDialog": "0x74C", "skillDialog": "", "whisperSentText": "233" },
 
   // Текст и варианты окна разговора с NPC (что это и как найти — в comeback146.jsonc): здесь не проверено. Функции выбора
   // варианта (npcDialogChoose) тоже нет

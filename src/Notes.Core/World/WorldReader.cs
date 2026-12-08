@@ -88,7 +88,7 @@ public sealed class WorldReader
         var h = profile.Host;
         _hostSize = BlockSize(h.NamePointer, h.CastFlag, h.Wid, h.Level, h.Hp, h.Mp, h.MaxHp, h.MaxMp, h.TargetId, h.PetFoodCooldown,
             h.HpPotionCooldown, h.HpPotionCooldownFull, h.MpPotionCooldown, h.MpPotionCooldownFull,
-            h.Location + 8, h.Inventory, h.Bank, h.Equipment, h.QuestItems, h.Skills, h.SkillsCount, h.PetManager, h.GatherTarget, h.WorkMan, h.GatherElapsed, h.GatherTotal, h.CastingSkill, h.MoveEnv, h.Sitting, h.Exp, h.Chi, h.Money, h.StatPoints, h.Stats + 16, h.Class, h.JumpCount, h.JumpSpeed, h.RunSpeed, h.FlySpeed);
+            h.Location + 8, h.Inventory, h.Bank, h.Equipment, h.QuestItems, h.Skills, h.SkillsCount, h.PassiveSkills, h.PassiveSkillsCount, h.PetManager, h.GatherTarget, h.WorkMan, h.GatherElapsed, h.GatherTotal, h.CastingSkill, h.MoveEnv, h.Sitting, h.Exp, h.Chi, h.Money, h.StatPoints, h.Stats + 16, h.Class, h.JumpCount, h.JumpSpeed, h.RunSpeed, h.FlySpeed);
         var n = profile.Npc;
         // Расстояние из памяти не читаем — считаем из координат (WorldState); его смещение нужно только сверке в Probe selftest
         _npcSize = BlockSize(n.Wid, n.Tid, n.Type, n.State, n.Level, n.Hp, n.MaxHp, n.Target, n.CastTarget, n.AttackTarget, n.PetTarget, n.NamePointer, n.Location + 8, n.Essence,
@@ -120,6 +120,8 @@ public sealed class WorldReader
         var players = ReadList(world, w.Players, _playerSize, ReadPlayer, out var playerCount);
         var inventory = ReadInventory(Field(hostBlock, _p.Host.Inventory), out var slots);
         var skills = ReadSkills(Field(hostBlock, _p.Host.Skills), (int)Field(hostBlock, _p.Host.SkillsCount));
+        var passive = _p.Host.PassiveSkills == 0 ? []
+            : ReadSkills(Field(hostBlock, _p.Host.PassiveSkills), (int)Field(hostBlock, _p.Host.PassiveSkillsCount), passive: true);
         var pet = ReadPet(Field(hostBlock, _p.Host.PetManager));
         var bankSlots = 0;
         var bank = Requests.Bank && _p.Host.Bank != 0 ? ReadInventory(Field(hostBlock, _p.Host.Bank), out bankSlots) : null;
@@ -133,6 +135,7 @@ public sealed class WorldReader
             Players = players,
             PlayerCountInGame = playerCount,
             InventorySlots = slots,
+            PassiveSkills = passive,
             Waypoints = _teleports.All(),
             TeleportRunes = _p.Packets.TeleportRunes.SelectMany(t => inventory.Where(i => i.Tid == t)).ToList(),
             Bank = bank,
@@ -147,6 +150,7 @@ public sealed class WorldReader
             Chat = ReadChat(),
             NpcDialogOpen = dialogOpen,
             NpcTalk = dialogOpen == true ? _talk.Read() : null,
+            SkillDialogOpen = ReadSkillDialogOpen(),
             Party = ReadParty(game, hostBlock) ?? PartyInfo.None,
         };
     }
@@ -371,6 +375,16 @@ public sealed class WorldReader
     {
         var shown = _p.LoginScreen.DialogShown;
         if (shown == 0 || !_roots.TryNpcDialog(out var dialog))
+            return null;
+        var flag = new byte[1];
+        return _memory.TryRead(dialog + shown, flag, 1) ? flag[0] != 0 : null;
+    }
+
+    // Окно «Умения» показано — тот же флаг показа, что у всех окон
+    private bool? ReadSkillDialogOpen()
+    {
+        var shown = _p.LoginScreen.DialogShown;
+        if (shown == 0 || !_roots.TrySkillDialog(out var dialog))
             return null;
         var flag = new byte[1];
         return _memory.TryRead(dialog + shown, flag, 1) ? flag[0] != 0 : null;
@@ -1030,7 +1044,8 @@ public sealed class WorldReader
     private int ReadCastingSkill(uint skill)
         => skill != 0 && _memory.TryReadUInt32(skill + _p.Skill.Id, out var id) ? (int)id : 0;
 
-    private List<SkillInfo> ReadSkills(uint array, int count)
+    // passive — массив пассивных скиллов: объекты те же, только с отметкой SkillInfo.Passive
+    private List<SkillInfo> ReadSkills(uint array, int count, bool passive = false)
     {
         var result = new List<SkillInfo>();
         count = Math.Min(count, MaxSkills);
@@ -1054,6 +1069,7 @@ public sealed class WorldReader
                 ChiCost = cost.Chi,
                 ManaCost = cost.Mana,
                 Kind = _skillKind(id),
+                Passive = passive,
             });
         }
 

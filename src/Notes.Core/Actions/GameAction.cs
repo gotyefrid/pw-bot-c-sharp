@@ -470,9 +470,32 @@ public sealed class NpcLearnSkillAction(int skillId) : GameAction
 }
 
 /// <summary>
+/// Открыть окно «Умения», как клавишей: клиент начинает разговор сервера с «учителем умений», без него скилл не учится («Служба
+/// недоступна»). Открытое окно та же функция игры прячет — поэтому уже открытое не трогаем. Подтверждение — окно показано.
+/// </summary>
+public sealed class OpenSkillDialogAction : GameAction
+{
+    public override string Name => "открыть окно умений";
+    public override ActionSlot Slot => ActionSlot.Bank;
+    public override TimeSpan Timeout => TimeSpan.FromSeconds(2);
+    public override ActionStatus TimeoutStatus => ActionStatus.Rejected;
+
+    public override string? Precondition(WorldState now) => now.SkillDialogOpen switch
+    {
+        null => "окно умений на этом сервере не найдено",
+        true => "окно умений уже открыто",
+        false => null,
+    };
+
+    public override CallResult Send(GameControl control, WorldState now) => control.Calls.OpenSkillDialog();
+    public override Verdict Check(WorldState start, WorldState now) => now.SkillDialogOpen == true ? Verdict.Confirmed() : Verdict.Pending;
+}
+
+/// <summary>
 /// Выучить скилл персонажу (тот же пакет, что у учителя, — услуга «выучить скилл»). На Comeback скиллы учатся где угодно, из окна
 /// «Умения», — но только без разговора с NPC: при открытом диалоге сервер отдаёт услугу этому NPC и отвечает «Служба недоступна».
-/// Подтверждение — скилл появился у перса или вырос его уровень; нет за 2 с — отказ (мало денег или духа, не тот уровень, бой).
+/// На 1.4.6 окно «Умения» должно быть открыто (<see cref="OpenSkillDialogAction"/>), иначе тоже «Служба недоступна».
+/// Подтверждение — скилл (активный или пассивный) появился у перса или вырос его уровень; нет за 2 с — отказ (мало денег или духа, не тот уровень, бой).
 /// </summary>
 public sealed class LearnSkillAction(int skillId) : GameAction
 {
@@ -484,8 +507,8 @@ public sealed class LearnSkillAction(int skillId) : GameAction
 
     public override Verdict Check(WorldState start, WorldState now)
     {
-        var before = start.Skill(skillId)?.Level ?? 0;
-        return now.Skill(skillId) is { } skill && skill.Level > before ? Verdict.Confirmed($"уровень {before} → {skill.Level}") : Verdict.Pending;
+        var before = start.LearnedSkill(skillId)?.Level ?? 0;
+        return now.LearnedSkill(skillId) is { } skill && skill.Level > before ? Verdict.Confirmed($"уровень {before} → {skill.Level}") : Verdict.Pending;
     }
 }
 

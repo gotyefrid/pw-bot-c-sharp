@@ -71,12 +71,14 @@ public static class AgentView
             ["bag"] = new JArray(w.Inventory.Select(Item)),
             ["bagSlots"] = w.InventorySlots,
             ["equipment"] = new JArray(w.Equipment.Select(Item)),
-            ["skills"] = new JArray(w.Skills.Select(s => new JObject
+            // Пассивные — в том же списке, с отметкой passive (нажать нельзя, перезарядки нет)
+            ["skills"] = new JArray(w.Skills.Concat(w.PassiveSkills).Select(s => new JObject
             {
                 ["id"] = s.Id,
                 ["name"] = s.Name,
                 ["level"] = s.Level,
-                ["cooldownMs"] = s.CooldownLeftMs,
+                ["cooldownMs"] = s.Passive ? null : s.CooldownLeftMs,
+                ["passive"] = s.Passive ? true : null,
             })),
             ["dialog"] = Dialog(w),
         };
