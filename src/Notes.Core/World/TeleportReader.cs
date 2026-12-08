@@ -18,8 +18,8 @@ internal sealed class TeleportReader(IMemory memory, GameRoots roots, ProfileDat
     // Больше точек у мастера клиент не берёт; точек в игре — 123, с запасом
     private const int MaxDestinations = 32;
     private const uint MaxWaypoints = 1024;
-    private const int MaxChain = 64;
 
+    private readonly ElementRecords _records = new(memory, roots, profile);
     private readonly Dictionary<uint, IReadOnlyList<TeleportPoint>?> _byNpc = [];
     private Dictionary<int, (string? Name, Position Position)>? _waypoints;
     private IReadOnlyList<TeleportPoint>? _all;
@@ -105,30 +105,7 @@ internal sealed class TeleportReader(IMemory memory, GameRoots roots, ProfileDat
     }
 
     // Запись справочника по её номеру; null — нет такой
-    private uint? Record(uint key, out uint kind)
-    {
-        var e = profile.ElementData;
-        kind = 0;
-        if (e.Manager == 0)
-            return null;
-        var manager = memory.ReadUInt32(roots.Base() + e.Manager);
-        var table = manager + e.Table;
-        var buckets = memory.ReadUInt32(table + e.BucketCount);
-        if (manager == 0 || buckets == 0)
-            return null;
-        var node = memory.ReadUInt32(memory.ReadUInt32(table + e.Buckets) + key % buckets * 4);
-        for (var i = 0; node != 0 && i < MaxChain; i++, node = memory.ReadUInt32(node))
-        {
-            if (memory.ReadUInt32(node + e.NodeKey) != key)
-                continue;
-            kind = memory.ReadUInt32(node + e.NodeKind);
-            var slot = memory.ReadUInt32(node + e.NodeSlot);
-            var records = memory.ReadUInt32(memory.ReadUInt32(manager + e.Records) + kind * 4);
-            var size = memory.ReadUInt32(memory.ReadUInt32(manager + e.RecordSizes) + kind * 4);
-            return records + slot * size;
-        }
-        return null;
-    }
+    private uint? Record(uint key, out uint kind) => _records.Find(key, out kind);
 
     // Таблица точек игры: номер → название и координаты (не меняется — читаем один раз)
     private Dictionary<int, (string? Name, Position Position)> Waypoints()
