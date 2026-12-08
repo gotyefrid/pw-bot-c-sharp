@@ -40,6 +40,22 @@ public sealed partial class ClientConnection
         }
     }
 
+    private ShopReader? _shops;
+    private ItemAddonTexts? _addons;
+
+    /// <summary>Сделки с торговцем рядом (купить, продать, заменить надетое лучшим) — действиями агента.</summary>
+    public ShopDeal Shop()
+    {
+        var read = AgentReader();
+        lock (_guideGate)
+        {
+            _shops ??= new ShopReader(_game, _roots, _profile);
+            _addons ??= ItemAddonTexts.LoadFromGameDirectory(System.IO.Path.GetDirectoryName(_game.MainModulePath)!, _profile.GameFiles, out _);
+        }
+        var addons = _addons;
+        return new ShopDeal(Act, read, _shops, item => item.Addons.Select(addons.Describe));
+    }
+
     /// <summary>Действие в игру и ожидание подтверждения по снимкам (у действия свой срок).</summary>
     public AgentResult Act(GameAction action)
     {

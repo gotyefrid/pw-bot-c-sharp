@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using Notes.Core.Actions;
@@ -51,6 +52,9 @@ internal static class ActCommands
           act quest-take НОМЕР    взять задание у NPC, с которым начат разговор (после npc-hello)
           act bank              открыть банк, как кнопкой в сумке (смотреть в игре)
           act shop-open         открыть лавку (торговля и ремонт), как кнопкой в сумке (смотреть в игре)
+          act deal-buy ИМЯ TID [ЧИСЛО]   купить у торговца рядом, как агент: «привет», покупка, закрыть окно NPC
+          act deal-sell ИМЯ ЯЧ[xЧИСЛО]... продать торговцу рядом, как агент
+          act deal-upgrade ИМЯ [--buy] [--max ЦЕНА]  что из лавки лучше надетого; --buy — купить и надеть
           act buy TID [ЧИСЛО]   купить у ближайшего торговца с этим товаром (Probe shop), после act npc-hello
           act sell ЯЧ[xЧИСЛО] ...  продать одним пакетом: ячейка — вся стопка, 28x1 — часть (лавка открыта: act shop-open)
           act repair-all        починить всё, как кнопкой «Починить все» (лавка открыта: act shop-open)
@@ -188,6 +192,8 @@ internal static class ActCommands
             return Whisper(calls.Caller, rest);
         if (name == "bag-merge")
             return BagMerge(reader, runner, world, rest.Contains("--check"));
+        if (name.StartsWith("deal-", StringComparison.Ordinal))
+            return Deal(name, rest, game, roots, data, reader, runner);
 
         var action = Build(name, rest, world, data, reader, out var problem);
         if (action is null)
@@ -225,6 +231,69 @@ internal static class ActCommands
 
         Console.WriteLine("❌ нет ответа");
         return 4;
+    }
+
+    // Сделка с торговцем тем же путём, что у агента (ShopDeal): act deal-buy ИМЯ TID [ЧИСЛО], act deal-sell ИМЯ ЯЧ[xЧИСЛО]...,
+    // act deal-upgrade ИМЯ [--buy] [--max ЦЕНА]
+    private static int Deal(string name, string[] args, GameProcess game, GameRoots roots, ProfileData data, WorldReader reader, ActionRunner runner)
+    {
+        AgentResult Run(GameAction action)
+        {
+            var submit = runner.Submit(new ActionOwner("probe"), action, reader.Read());
+            if (!submit.Sent)
+                return new AgentResult(false, $"не отправлено: {submit.Outcome?.Details ?? submit.Busy}");
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed < action.Timeout + TimeSpan.FromSeconds(1))
+            {
+                Thread.Sleep(200);
+                if (runner.Update(reader.Read()).FirstOrDefault() is { } outcome)
+                    return new AgentResult(outcome.Status == ActionStatus.Confirmed, outcome.ToString());
+            }
+            return new AgentResult(false, $"{action.Name}: нет ответа");
+        }
+
+        var who = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal) && !char.IsDigit(a[0])) ?? "";
+        var world = reader.Read();
+        var npc = world.Npcs.Where(n => n.Shop is { Count: > 0 } && n.Name.IndexOf(who, StringComparison.OrdinalIgnoreCase) >= 0)
+            .OrderBy(n => n.Offset.Horizontal).FirstOrDefault();
+        if (npc is null)
+        {
+            Console.WriteLine($"❌ рядом нет торговца «{who}»");
+            return 2;
+        }
+
+        var addons = ItemAddonTexts.LoadFromGameDirectory(Path.GetDirectoryName(game.MainModulePath)!, data.GameFiles, out _);
+        var deal = new ShopDeal(Run, reader.Read, new ShopReader(game, roots, data), i => i.Addons.Select(addons.Describe));
+        var numbers = args.Where(a => a.Length > 0 && char.IsDigit(a[0])).ToList();
+        ShopDealResult result;
+        switch (name)
+        {
+            case "deal-buy" when numbers.Count > 0 && uint.TryParse(numbers[0], out var tid):
+                result = deal.Buy(npc, tid, numbers.Count > 1 && int.TryParse(numbers[1], out var n) ? n : 1);
+                break;
+            case "deal-sell":
+                if (BuildSell(numbers.ToArray(), world, out var problem) is not NpcSellAction sell)
+                {
+                    Console.WriteLine($"❌ {problem}");
+                    return 2;
+                }
+                result = deal.Sell(npc, sell.Items);
+                break;
+            case "deal-upgrade":
+                var max = Array.IndexOf(args, "--max") is var at and >= 0 && at + 1 < args.Length && int.TryParse(args[at + 1], out var m) ? m : (int?)null;
+                foreach (var o in deal.Offers(npc, world).Where(o => o.CannotWear is null))
+                    Console.WriteLine($"  {(o.Better ? "ЛУЧШЕ" : "не лучше")}: {o.Good.Name} (tid {o.Good.Tid}, {o.Good.Price}) — {o.Score}; {o.Why}");
+                result = deal.Upgrade(npc, args.Contains("--buy"), max);
+                break;
+            default:
+                Console.WriteLine("❌ нужно: act deal-buy ИМЯ TID [ЧИСЛО] | act deal-sell ИМЯ ЯЧ[xЧИСЛО]... | act deal-upgrade ИМЯ [--buy] [--max ЦЕНА]");
+                return 2;
+        }
+
+        foreach (var step in result.Steps)
+            Console.WriteLine($"    {step}");
+        Console.WriteLine($"{(result.Ok ? "✅" : "❌")} {result.Text}");
+        return result.Ok ? 0 : 4;
     }
 
     private static string ItemText(InventoryItem i) => $"{i.Name ?? "?"} (tid {i.Tid})";
