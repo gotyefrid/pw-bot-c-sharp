@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using Notes.App.Mvvm;
+using Notes.Core.Control;
 using Notes.Core.Logging;
 using Notes.Core.Notify;
 using Notes.Core.Session;
@@ -23,6 +24,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private readonly IDialogs _dialogs;
     private readonly OpenTabsFile _remembered;
     private readonly TelegramPoller _commands;
+    private ControlServer? _control;
     private CharacterTab _selected;
     private bool _loading = true;
 
@@ -95,6 +97,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         foreach (var tab in Tabs)
             tab.StartUp();
         _commands.Start();
+        StartControl();
+    }
+
+    // Управление извне (мост MCP): только если включено в settings.json
+    private void StartControl()
+    {
+        if (!_services.Settings.Value.Connection.Control)
+            return;
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        _control = new ControlServer(process.Id, new ControlCommands(this).Handle, Selected.WindowLog);
+        Selected.WindowLog.Info("Управление извне включено (settings.json → connection.control)");
     }
 
     // Сообщение из Telegram (в потоке окна): выполнить, ответ — в тот же чат, ответом на него
@@ -194,6 +207,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         _loading = true;
+        _control?.Dispose();
         _commands.Dispose();
         var closing = Tabs.Select(tab => tab.CloseAsync()).ToArray();
         Task.WaitAll(closing, ClientConnection.StopWait + TimeSpan.FromSeconds(1));

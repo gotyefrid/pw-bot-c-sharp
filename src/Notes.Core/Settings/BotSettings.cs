@@ -288,6 +288,12 @@ public sealed class ConnectionSettings
     /// <summary>Переименовывать окна клиентов в ник персонажа.</summary>
     public bool RenameWindows { get; set; } = true;
 
+    /// <summary>
+    /// Управление окном извне (канал <see cref="Control.ControlPipe"/>, мост MCP tools/Notes.Mcp): статус, старт, стоп. В окне
+    /// галочки нет — включается в settings.json; читается при запуске окна.
+    /// </summary>
+    public bool Control { get; set; }
+
     /// <summary>С кем бот работал последним — при запуске выбирается его клиент.</summary>
     public string LastCharacter { get; set; } = "";
 

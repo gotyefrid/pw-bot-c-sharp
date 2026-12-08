@@ -1,0 +1,130 @@
+using System;
+using System.IO;
+using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Threading;
+using System.Threading.Tasks;
+using Notes.Core.Logging;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+
+namespace Notes.Core.Control;
+
+/// <summary>Команда не выполнена по понятной причине (нет такой вкладки, бот не подключён): текст уйдёт в ответ как есть.</summary>
+public sealed class ControlException(string message) : Exception(message);
+
+/// <summary>
+/// Канал управления в окне бота (<see cref="ControlPipe"/>): принимает запросы по одному и отвечает. Что делать с запросом —
+/// решает окно (<paramref name="handle"/>: вернуть результат или бросить <see cref="ControlException"/>). Подключиться может
+/// только тот же пользователь Windows.
+/// </summary>
+public sealed class ControlServer : IDisposable
+{
+    // Подключились и молчат — не держать канал: следующий запрос ждёт
+    private static readonly TimeSpan RequestWait = TimeSpan.FromSeconds(5);
+
+    private readonly string _name;
+    private readonly Func<JObject, JToken?> _handle;
+    private readonly ILogger _log;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly Task _serving;
+
+    /// <param name="pid">PID окна (имя канала — от него).</param>
+    /// <param name="handle">Выполнить запрос (в потоке канала); результат — в <c>"result"</c> ответа.</param>
+    public ControlServer(int pid, Func<JObject, JToken?> handle, ILogger log)
+    {
+        _name = ControlPipe.NameFor(pid);
+        _handle = handle;
+        _log = log;
+        _serving = Task.Run(Serve);
+    }
+
+    private async Task Serve()
+    {
+        while (!_stop.IsCancellationRequested)
+        {
+            try
+            {
+                using var pipe = Open();
+                await pipe.WaitForConnectionAsync(_stop.Token).ConfigureAwait(false);
+                await Answer(pipe).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ObjectDisposedException)
+            {
+                // Клиент оборвал связь — ждём следующего; канал занят чужим процессом — пробовать дальше незачем
+                if (e is UnauthorizedAccessException)
+                {
+                    _log.Warning($"Управление извне не включилось: {e.Message}");
+                    return;
+                }
+            }
+        }
+    }
+
+    private NamedPipeServerStream Open()
+    {
+        var security = new PipeSecurity();
+        security.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User, PipeAccessRights.FullControl, AccessControlType.Allow));
+        return new NamedPipeServerStream(_name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 4096, 4096,
+            security);
+    }
+
+    private async Task Answer(NamedPipeServerStream pipe)
+    {
+        using var reader = new StreamReader(pipe, ControlPipe.Utf8, false, 4096, leaveOpen: true);
+        var reading = reader.ReadLineAsync();
+        if (await Task.WhenAny(reading, Task.Delay(RequestWait, _stop.Token)).ConfigureAwait(false) != reading)
+            return;
+        var line = await reading.ConfigureAwait(false);
+        if (line is null)
+            return;
+
+        var reply = Reply(line);
+        using var writer = new StreamWriter(pipe, ControlPipe.Utf8, 4096, leaveOpen: true) { NewLine = "\n" };
+        await writer.WriteLineAsync(reply.ToString(Formatting.None)).ConfigureAwait(false);
+        await writer.FlushAsync().ConfigureAwait(false);
+        pipe.WaitForPipeDrain();
+    }
+
+    private JObject Reply(string line)
+    {
+        try
+        {
+            var request = JObject.Parse(line);
+            return new JObject { ["ok"] = true, ["result"] = _handle(request) ?? JValue.CreateNull() };
+        }
+        catch (ControlException e)
+        {
+            return Failed(e.Message);
+        }
+        catch (JsonException e)
+        {
+            return Failed($"Запрос не JSON: {e.Message}");
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            _log.Error($"Команда извне не выполнена: {e.Message}");
+            return Failed($"Сбой в окне бота: {e.Message}");
+        }
+    }
+
+    private static JObject Failed(string error) => new() { ["ok"] = false, ["error"] = error };
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        try
+        {
+            _serving.Wait(TimeSpan.FromSeconds(2));
+        }
+        catch (AggregateException)
+        {
+        }
+        _stop.Dispose();
+    }
+}
