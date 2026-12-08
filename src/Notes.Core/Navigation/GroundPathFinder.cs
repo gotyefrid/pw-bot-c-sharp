@@ -39,6 +39,9 @@ public sealed record GroundPathOptions
     /// <summary>Вход в агр ещё одного моба — как столько метров крюка (см. <see cref="AirPathOptions.EntryCost"/>).</summary>
     public float EntryCost { get; init; } = 300f;
 
+    /// <summary>NPC на земле (<see cref="GroundPillar"/>): обходить, как камни и стволы. Пусто — на NPC не смотрим.</summary>
+    public IReadOnlyList<GroundPillar> Pillars { get; init; } = [];
+
     /// <summary>
     /// Можно запрыгивать на уступы, которые не взбежать (<see cref="JumpArc"/>): сервер умеет прыжок и бот видит в памяти, прыгнул ли
     /// перс. false — только бег.
@@ -75,6 +78,30 @@ public sealed record GroundPathOptions
     /// Прыжок прямо к цели на пол, где она стоит (на плиту), — без надбавки; через крышу к цели за ней — с надбавкой.
     /// </summary>
     public float ModelClimbPenalty { get; init; } = 0.5f;
+}
+
+/// <summary>
+/// Столб на земле, в который перс упирается и стоит: NPC (торговец, страж, мастер телепортации). Файлы клиента его не знают — он
+/// из снимка мира. Круг <see cref="Radius"/> вокруг ног (X; Y; высота <see cref="Height"/>) и от них на <see cref="Tall"/> вверх: по
+/// земле путь держится от круга ещё на радиус перса (<see cref="GroundPathOptions.BodyRadius"/>); над ним и под ним (мост) — не
+/// мешает; в полёте — тоже.
+/// </summary>
+public readonly record struct GroundPillar(float X, float Y, float Height, float Radius = GroundPillar.NpcRadius)
+{
+    /// <summary>
+    /// Радиус тела NPC, м — оценка, не замер: перс упирается в NPC примерно на таком расстоянии от его центра (с радиусом перса
+    /// <see cref="GroundPathOptions.BodyRadius"/> путь держится в 1,6 м от центра). Уточнить замером в игре.
+    /// </summary>
+    public const float NpcRadius = 1f;
+
+    /// <summary>Рост NPC (тело от ног вверх), м — оценка: мешает только на своём этаже, мост над ним и дорога под ним — свободны.</summary>
+    public const float Tall = 2f;
+
+    /// <summary>NPC из снимка мира (<see cref="NpcKind.Npc"/>, живые): мобы — агр (<see cref="AirDanger"/>), питомцы игроков ходят — не столбы.</summary>
+    public static IReadOnlyList<GroundPillar> FromNpcs(IEnumerable<NpcInfo> npcs)
+        => npcs.Where(n => n is { Kind: NpcKind.Npc, IsDead: false })
+            .Select(n => new GroundPillar(n.Position.X, n.Position.Y, n.Position.Height))
+            .ToList();
 }
 
 /// <summary>Какой прыжок: одинарный, двойной высокий (второй на подъёме) или двойной дальний (второй перед землёй).</summary>
@@ -651,18 +678,25 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     /// Тело в точке шага: свободно во весь рост — тесное начало кончилось (<paramref name="cramped"/> = null); упёрлись — в тесном
     /// начале годится и тело ростом <paramref name="cramped"/>.
     /// </summary>
-    private bool Fits(float x, float y, float? ground, ref float? cramped)
+    private bool Fits(float x, float y, float? ground, ref float? cramped, Ends ends)
     {
-        if (!Blocked(x, y, ground))
+        if (!Blocked(x, y, ground, Options.BodyHeight, ends))
         {
             cramped = null;
             return true;
         }
-        return cramped is { } low && !Blocked(x, y, ground, low);
+        return cramped is { } low && !Blocked(x, y, ground, low, ends);
     }
+
+    /// <summary>
+    /// Начало и конец прямой, которую проверяем: внутри круга NPC (<see cref="GroundPillar"/>), где она начинается или кончается, шаг
+    /// годится, если не глубже этого конца (<see cref="HitsPillar"/>).
+    /// </summary>
+    private readonly record struct Ends(float Ax, float Ay, float Bx, float By);
 
     private GroundRun? Walk(float ax, float ay, Foot? start, float bx, float by, float? cramped = null)
     {
+        var ends = new Ends(ax, ay, bx, by);
         var length = (float)Math.Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
         var steps = Math.Max(1, (int)Math.Ceiling(length / SampleStep));
         var d = length / steps;
@@ -684,7 +718,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             var onFloors = foot is { } f && floors is not null
                            && (f.OnModel || floors.ModelsNear((px + x) / 2, (py + y) / 2, FloorRules.FootRadius + d / 2,
                                f.Height - ModelsBelow, f.Height + FloorRules.StepHeight + maxRise * d + ModelsAbove))
-                ? FloorWalk(px, py, x, y, d, i == steps, ref foot, ref cost, ref inside, ref cramped)
+                ? FloorWalk(px, py, x, y, d, i == steps, ref foot, ref cost, ref inside, ref cramped, ends)
                 : null;
             if (onFloors is { } walked)
             {
@@ -712,7 +746,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                 }
                 cost += Danger(x, y, g, d, ref inside);
                 // Конец (цель у камня, ресурс у стены) — без проверки тел: туда подходит сама игра
-                if (i < steps && !Fits(x, y, g, ref cramped))
+                if (i < steps && !Fits(x, y, g, ref cramped, ends))
                     return null;
                 foot = g is { } stand ? new Foot(stand, false) : null;
             }
@@ -740,7 +774,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     /// <paramref name="foot"/>, цена и агр — в <paramref name="cost"/>; false — стена или тело.
     /// </summary>
     private bool? FloorWalk(float px, float py, float x, float y, float d, bool end, ref Foot? foot, ref float cost, ref HashSet<long> inside,
-        ref float? cramped)
+        ref float? cramped, Ends ends)
     {
         var from = foot!.Value;
         var maxRise = MaxRise;
@@ -791,7 +825,7 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             cost += Danger(qx, qy, _heights[k], e, ref inside);
             // Тела — в конце метра, как у рельефа (шар 0,6 м щелей не оставит); конец прямой — без проверки. Сошли вниз — тело от
             // прежней высоты: шар шире круга опоры и у края уступа задевает его самого (сошли с бока пандуса — упёрлись бы)
-            if (k == n && !end && !Fits(qx, qy, Math.Max(_heights[k], _heights[k - 1]), ref cramped))
+            if (k == n && !end && !Fits(qx, qy, Math.Max(_heights[k], _heights[k - 1]), ref cramped, ends))
                 return false;
         }
         foot = new Foot(h, onModel);
@@ -907,13 +941,15 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
 
     private bool Blocked(float x, float y, float? ground) => Blocked(x, y, ground, Options.BodyHeight);
 
-    // Столб тела высотой height (в тесном начале пути — ниже роста, см. Walk)
-    private bool Blocked(float x, float y, float? ground, float height)
+    // Столб тела высотой height (в тесном начале пути — ниже роста, см. Walk); ends — прямая, на которой шаг (см. HitsPillar)
+    private bool Blocked(float x, float y, float? ground, float height, Ends? ends = null)
     {
         if (ground is not { } g)
             return false;
         // Столб ниже 0,5 м + два радиуса — шары уже, чтобы уместиться в нём
         var r = Math.Min(Options.BodyRadius, Math.Max(0.1f, (height - 0.5f) / 2));
+        if (Options.Pillars.Count > 0 && HitsPillar(x, y, g, height, r, ends))
+            return true;
         // Столб от колен до роста — тремя шарами (у воздуха по файлам — за один перебор тел): низ нижнего — на 0,5 м (ниже — уступ,
         // его берём шагом), верх верхнего — на росте, средний — посередине между ними (при высоком росте закрывает щель)
         float knee = g + 0.5f + r, head = Math.Max(knee, g + height - r), waist = (knee + head) / 2;
@@ -921,6 +957,37 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             return air.Blocked(x, y, r, knee, waist, head);
         return space.Blocked(x, knee, y, r) || space.Blocked(x, waist, y, r) || space.Blocked(x, head, y, r);
     }
+
+    /// <summary>Внутри круга NPC шаг прямой может быть мельче на столько, чем её конец, и всё равно «не глубже» (неточность чисел), м.</summary>
+    private const float PillarSlack = 0.05f;
+
+    /// <summary>
+    /// Тело перса радиусом <paramref name="r"/> (ноги на <paramref name="g"/>, рост <paramref name="height"/>) задевает NPC
+    /// (<see cref="GroundPathOptions.Pillars"/>): по горизонтали ближе его радиуса + r, по высоте столбы перекрываются. На прямой
+    /// <paramref name="ends"/>, которая начинается или кончается в этом же круге, шаг не глубже этого конца — годится: перс упёрся в NPC
+    /// вплотную — выходит от него (вглубь и сквозь — нет); цель у самого NPC (подойти, поговорить) — путь кончается у его края.
+    /// </summary>
+    private bool HitsPillar(float x, float y, float g, float height, float r, Ends? ends)
+    {
+        foreach (var p in Options.Pillars)
+        {
+            if (g + height <= p.Height || g >= p.Height + GroundPillar.Tall)
+                continue;
+            var keep = p.Radius + r;
+            var d = Apart(x, y, p);
+            if (d >= keep)
+                continue;
+            if (ends is { } e && (Leaving(Apart(e.Ax, e.Ay, p)) || Leaving(Apart(e.Bx, e.By, p))))
+                continue;
+            return true;
+
+            // Конец прямой в круге, а шаг — не глубже него
+            bool Leaving(float end) => end < keep && d >= end - PillarSlack;
+        }
+        return false;
+    }
+
+    private static float Apart(float x, float y, GroundPillar p) => (float)Math.Sqrt((x - p.X) * (x - p.X) + (y - p.Y) * (y - p.Y));
 
     // Самые дальние видимые точки, если срез не медленнее срезаемого куска и приходит на тот же пол
     private List<(float X, float Y, float H)> Smooth(List<(float X, float Y, float H)> raw)

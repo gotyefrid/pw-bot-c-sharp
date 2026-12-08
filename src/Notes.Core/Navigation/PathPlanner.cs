@@ -96,13 +96,14 @@ public sealed class PathPlanner
     /// <summary>Путь отсюда туда. <paramref name="dangers"/> — агр мобов, обходить (по земле и в воздухе); null — на мобов не смотрим.</summary>
     /// <param name="cruise">Высота перелёта (в воздухе), см. <see cref="AirPathOptions.Cruise"/>; null — не держим.</param>
     /// <param name="noJumps">По земле без прыжков (прыжок здесь не вышел).</param>
+    /// <param name="npcs">NPC, которых обходить по земле (<see cref="GroundPillar.FromNpcs"/>); в воздухе не мешают. null — не смотрим.</param>
     public PlannedPath Plan(Position from, Position to, PathMode mode, IReadOnlyList<AirDanger>? dangers = null, float? cruise = null,
-        bool noJumps = false)
+        bool noJumps = false, IReadOnlyList<GroundPillar>? npcs = null)
     {
         var space = SpaceAround(from, to);
         if (mode == PathMode.Ground)
         {
-            var groundOptions = WithDangers(dangers);
+            var groundOptions = WithDangers(dangers, npcs);
             var finder = new GroundPathFinder(space, noJumps ? groundOptions with { Jumps = false } : groundOptions);
             var path = finder.Find(from, to);
             return new PlannedPath(mode, path.Points, path.Seconds, path.Problem)
@@ -124,8 +125,9 @@ public sealed class PathPlanner
     /// дороже): моб встал на старый путь — новый, в обход, выйдет намного быстрее; обойти нельзя — у нового та же цена, и старый остаётся.
     /// </summary>
     /// <param name="jumps">Прыжки остатка: номер точки в <paramref name="rest"/>, к которой прыгать (с прошлой или с <paramref name="here"/>), → двойной ли.</param>
+    /// <param name="npcs">NPC по земле, как у <see cref="Plan"/>: NPC встал на остаток — не годится.</param>
     public float? StillGood(Position here, IReadOnlyList<Position> rest, PathMode mode, IReadOnlyList<AirDanger>? dangers = null,
-        IReadOnlyDictionary<int, JumpKind>? jumps = null)
+        IReadOnlyDictionary<int, JumpKind>? jumps = null, IReadOnlyList<GroundPillar>? npcs = null)
     {
         if (rest.Count == 0)
             return null;
@@ -134,7 +136,7 @@ public sealed class PathPlanner
         var from = here;
         if (mode == PathMode.Ground)
         {
-            var ground = new GroundPathFinder(space, WithDangers(dangers));
+            var ground = new GroundPathFinder(space, WithDangers(dangers, npcs));
             for (var i = 0; i < rest.Count; i++)
             {
                 var to = rest[i];
@@ -204,10 +206,12 @@ public sealed class PathPlanner
     public float? FootingNear(Position a, Position b, float x, float y, float h)
         => FloorNear(a, b, x, y, h) is { } floor ? Footing(a, b, x, y, floor.Height) : null;
 
-    // Настройки пути по земле: скорость бега перса, агр — если есть
-    private GroundPathOptions WithDangers(IReadOnlyList<AirDanger>? dangers)
+    // Настройки пути по земле: скорость бега перса, агр и NPC — если есть
+    private GroundPathOptions WithDangers(IReadOnlyList<AirDanger>? dangers, IReadOnlyList<GroundPillar>? npcs)
     {
         var ground = _run is { } run ? Ground with { RunSpeed = run } : Ground;
+        if (npcs is { Count: > 0 })
+            ground = ground with { Pillars = npcs };
         return dangers is { Count: > 0 } ? ground with { Dangers = dangers } : ground;
     }
 

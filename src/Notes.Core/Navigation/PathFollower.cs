@@ -147,8 +147,11 @@ public sealed class PathFollower
         _plannedAt = DateTime.MinValue;
     }
 
-    /// <summary>Ход ведения: где перс сейчас, когда, и шары агра (для полёта; null — не облетать).</summary>
-    public FollowStep Tick(DateTime now, Position here, IReadOnlyList<AirDanger>? dangers = null)
+    /// <summary>
+    /// Ход ведения: где перс сейчас, когда, шары агра (null — не обходить) и NPC, которых обходить по земле
+    /// (<see cref="GroundPillar.FromNpcs"/>; null — не смотрим).
+    /// </summary>
+    public FollowStep Tick(DateTime now, Position here, IReadOnlyList<AirDanger>? dangers = null, IReadOnlyList<GroundPillar>? npcs = null)
     {
         if (Distance(here, Goal) <= Tolerance && OnGoalFloor(here))
             return new FollowStep(FollowState.Arrived);
@@ -197,7 +200,7 @@ public sealed class PathFollower
             {
                 var from = here;
                 var widened = Widen(dangers);
-                _planning = System.Threading.Tasks.Task.Run(() => PlanStage(from, widened));
+                _planning = System.Threading.Tasks.Task.Run(() => PlanStage(from, widened, npcs));
                 _plannedAt = now;
             }
             if (fresh is null && _path is null)
@@ -205,7 +208,7 @@ public sealed class PathFollower
         }
         else if (_path is null || now - _plannedAt >= ReplanPeriod)
         {
-            fresh = PlanStage(here, Widen(dangers));
+            fresh = PlanStage(here, Widen(dangers), npcs);
             _plannedAt = now;
         }
 
@@ -218,7 +221,7 @@ public sealed class PathFollower
             // Старый путь годится и новый не быстрее заметно — идём старым: у цели соседние клетки сетки меняются от пересчёта
             // к пересчёту, и перс петлял бы между ними (30.11, Probe go в воздухе). Этапы сравниваем вместе с прямой от конца
             // этапа до цели; до конца старого этапа осталось мало — берём новый
-            var keep = _path is not null && !wasStuck && !(_jumpFails >= MaxJumpFails && _path.Jumps.Count > 0) && StillGood(here, dangers) is { } left
+            var keep = _path is not null && !wasStuck && !(_jumpFails >= MaxJumpFails && _path.Jumps.Count > 0) && StillGood(here, dangers, npcs) is { } left
                        && !StageEnding(here)
                        && (!path.Found || Estimate(path, path.Seconds) > Estimate(_path, left) * KeepIfFaster - 0.5f);
             if (path.Found && !keep)
@@ -346,11 +349,11 @@ public sealed class PathFollower
         => dangers?.Select(d => d with { Radius = d.Radius + DangerSlack }).ToList();
 
     // Путь до цели или до этапа в Horizon м в её сторону
-    private PlannedPath PlanStage(Position here, IReadOnlyList<AirDanger>? dangers)
+    private PlannedPath PlanStage(Position here, IReadOnlyList<AirDanger>? dangers, IReadOnlyList<GroundPillar>? npcs)
     {
         var flat = here.HorizontalDistanceTo(Goal);
         if (flat <= Horizon)
-            return _planner.Plan(here, Goal, _mode, dangers, Cruise, NoJumps);
+            return _planner.Plan(here, Goal, _mode, dangers, Cruise, NoJumps, npcs);
 
         var dx = (Goal.X - here.X) / flat;
         var dy = (Goal.Y - here.Y) / flat;
@@ -375,7 +378,7 @@ public sealed class PathFollower
                     ? floor.Height
                     : ground ?? here.Height;
             var stage = new Position(sx, height, sy);
-            var path = _planner.Plan(here, stage, _mode, dangers, Cruise, NoJumps);
+            var path = _planner.Plan(here, stage, _mode, dangers, Cruise, NoJumps, npcs);
             if (path.Found)
                 return path;
             first ??= path;
@@ -453,7 +456,7 @@ public sealed class PathFollower
     }
 
     // Секунды по остатку текущего пути отсюда; null — остаток не годится (агр, препятствие) или пути нет
-    private float? StillGood(Position here, IReadOnlyList<AirDanger>? dangers)
+    private float? StillGood(Position here, IReadOnlyList<AirDanger>? dangers, IReadOnlyList<GroundPillar>? npcs)
     {
         if (_path is not { Found: true } path || _next >= path.Points.Count)
             return null;
@@ -465,6 +468,6 @@ public sealed class PathFollower
                 (jumps ??= [])[rest.Count] = twice;
             rest.Add(path.Points[i]);
         }
-        return _planner.StillGood(here, rest, _mode, dangers, jumps);
+        return _planner.StillGood(here, rest, _mode, dangers, jumps, npcs);
     }
 }
