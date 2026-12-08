@@ -47,10 +47,12 @@ public class PathFollowerTests
     [Fact]
     public void FarGoalIsPlannedByStages()
     {
-        // До цели 1 км: путь считается только на 200 м вперёд, перс всё равно доходит
+        // До цели 1 км: путь считается только на ~200 м вперёд (этап — точка грубого пути в 200 м по нему: грубый путь по клеткам
+        // 4 м чуть петляет, точный — прямой), остаток до цели — по грубому пути; перс всё равно доходит
         var follower = new PathFollower(Planner(new Space((_, _) => 0)), new Position(1000, 0, 0), PathMode.Ground);
         follower.Tick(T0, new Position(0, 0, 0));
-        Assert.Equal(PathFollower.Horizon, follower.Path!.Length, 0);
+        Assert.InRange(follower.Path!.Length, PathFollower.Horizon - 15, PathFollower.Horizon);
+        Assert.InRange(follower.Path.Rest!.Value * 5.1f, 790, 830);
 
         var (arrived, steps, _) = Run(follower, new Position(0, 0, 0), limit: 3000);
         Assert.True(arrived);
@@ -348,17 +350,20 @@ public class PathFollowerTests
     [Fact]
     public void StageOnPlateIsOnItsTop()
     {
-        // Цель в 1 км, точка этапа (200 м) — на плите 1,4 м (x 190…210, y −30…30, пандус с запада): этап — на её верху, а не на
+        // Цель в 1 км, точка этапа (~200 м) — на плите 1,4 м (x 190…210, y −30…30, пандус с запада): этап — на её верху, а не на
         // рельефе внутри плиты (к такой точке «не подойти», и этап уходил в сторону)
         var space = Bricks.Space(0, Bricks.Box(190, -30, -1, 210, 30, 1.4f), Bricks.Ramp(186, -2, -1, 190, 2, 0, 1.4f));
         var follower = new PathFollower(Planner(space), new Position(1000, 0, 0), PathMode.Ground);
 
         follower.Tick(T0, new Position(0, 0, 0));
 
+        // Этап — точка грубого пути (у ~200 м по нему): на пандусе или на плите, на их полу
         var end = follower.Path!.Points[follower.Path.Points.Count - 1];
-        Assert.Equal(200, end.X, 1);
-        Assert.Equal(0, end.Y, 1);
-        Assert.Equal(1.4f, end.Height, 2);
+        Assert.InRange(end.X, 180, 210);
+        if (end.X >= 190 && Math.Abs(end.Y) <= 30)
+            Assert.Equal(1.4f, end.Height, 2);
+        else if (end.X >= 186)
+            Assert.InRange(end.Height, (end.X - 186) / 4 * 1.4f - 0.1f, (end.X - 186) / 4 * 1.4f + 0.1f);
     }
 
     [Fact]

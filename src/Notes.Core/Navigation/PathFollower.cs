@@ -54,19 +54,21 @@ public readonly record struct FollowStep(FollowState State, Position? Point = nu
 /// <see cref="StuckMove"/> в 3D: сошёл с плиты вниз на месте — сдвинулся, а не застрял.
 /// </para>
 /// <para>
-/// Цель дальше <see cref="Horizon"/> — путь считается по этапам: только до точки в <see cref="Horizon"/> м в сторону цели (загорожена —
-/// чуть в сторону), а по мере хода этап сдвигается дальше. Весь километровый путь целиком не считаем: секунда счёта и много
-/// памяти, а мобы по дороге всё равно сдвинутся. Тупик дальше этапа (озеро, хребет) этот способ не видит.
+/// По земле дальняя цель (дальше <see cref="Horizon"/>) и обход, которого не видит точный поиск (подъём на стену в сотнях метров от
+/// ворот), — по грубому пути до самой цели (<see cref="PathPlanner.PlanFar"/>, клетки 4 м, хребты и озёра он видит), а точный путь —
+/// этапом: на <see cref="Horizon"/> м по грубому; по мере хода этап сдвигается дальше. Грубая карта места запоминается — пересчёт по
+/// ходу дешёвый. В воздухе этап — <see cref="Horizon"/> м по прямой к цели (загорожена — чуть в сторону); так же и по земле, пока
+/// место для грубого пути читается или грубого пути нет.
 /// </para>
 /// </summary>
 public sealed class PathFollower
 {
     public static readonly TimeSpan ReplanPeriod = TimeSpan.FromSeconds(0.5);
 
-    /// <summary>Дальше этого путь считается по этапам такой длины, м (по горизонтали).</summary>
+    /// <summary>Дальше этого путь считается по этапам такой длины, м (по горизонтали; по земле — по грубому пути).</summary>
     public const float Horizon = 200f;
 
-    // До конца этапа осталось меньше этого (а цель дальше) — новый этап, даже если старый путь ещё годится
+    // До конца этапа по пути осталось меньше этого (а цель дальше) — новый этап, даже если старый путь ещё годится
     private const float StageLeft = Horizon / 2;
 
     // Этап загорожен (точка в горе, в доме) — пробуем такие повороты от направления на цель, градусы
@@ -348,12 +350,67 @@ public sealed class PathFollower
     private static IReadOnlyList<AirDanger>? Widen(IReadOnlyList<AirDanger>? dangers)
         => dangers?.Select(d => d with { Radius = d.Radius + DangerSlack }).ToList();
 
+    /// <summary>
+    /// Путь отсюда так, как его построит ведение (для показа и Probe): до цели, а дальнюю — этапом. <paramref name="dangers"/> — как
+    /// у <see cref="Tick"/> (запас к агру добавится сам).
+    /// </summary>
+    public PlannedPath PlanFrom(Position here, IReadOnlyList<AirDanger>? dangers = null, IReadOnlyList<GroundPillar>? npcs = null)
+        => PlanStage(here, Widen(dangers), npcs);
+
+    // Цель рядом, а точный поиск пути к ней не нашёл (обход дальше его прямоугольника) — дальше сразу по грубому пути, не повторяя
+    // долгий неудачный поиск на каждом пересчёте
+    private bool _detour;
+
     // Путь до цели или до этапа в Horizon м в её сторону
     private PlannedPath PlanStage(Position here, IReadOnlyList<AirDanger>? dangers, IReadOnlyList<GroundPillar>? npcs)
     {
         var flat = here.HorizontalDistanceTo(Goal);
+        if (_mode == PathMode.Ground)
+            return PlanGround(here, flat, dangers, npcs);
         if (flat <= Horizon)
             return _planner.Plan(here, Goal, _mode, dangers, Cruise, NoJumps, npcs);
+        return StraightStage(here, flat, dangers, npcs);
+    }
+
+    /// <summary>
+    /// По земле. Цель ближе <see cref="Horizon"/> — точный путь прямо к ней (как всегда); не нашёлся (обход — подъём на стену в сотнях
+    /// метров, а точный поиск смотрит прямоугольник вокруг начала и цели) — по грубому пути (<see cref="PathPlanner.PlanFar"/>). Цель
+    /// дальше — сразу по грубому: этап — <see cref="Horizon"/> м по нему, а не по прямой к цели (там бывает хребет или озеро). Грубого
+    /// пути нет (подняться можно только прыжком — грубая карта прыжков не знает) — как раньше: этап по прямой; не вышло и так —
+    /// причина от грубого пути (где он оборвался).
+    /// </summary>
+    private PlannedPath PlanGround(Position here, float flat, IReadOnlyList<AirDanger>? dangers, IReadOnlyList<GroundPillar>? npcs)
+    {
+        PlannedPath? direct = null;
+        if (flat <= Horizon && !_detour)
+        {
+            direct = _planner.Plan(here, Goal, _mode, dangers, Cruise, NoJumps, npcs);
+            if (direct.Found)
+                return direct;
+        }
+        // Место для грубого пути до дальней цели ещё читается (впервые — до минуты): пока — этапом по прямой, чтобы не стоять (без фона,
+        // в проверках, — ждём чтения здесь же)
+        else if (flat > Horizon && Background && !_planner.ReadyFar(here, Goal)
+                 && StraightStage(here, flat, dangers, npcs) is { Found: true } meanwhile)
+        {
+            return meanwhile;
+        }
+        var far = _planner.PlanFar(here, Goal, dangers, NoJumps, npcs, Horizon);
+        if (far.Found)
+        {
+            _detour |= direct is not null;
+            return far;
+        }
+        if (direct is not null)
+            return far.Problem is { } why && why.StartsWith("к цели не подойти", StringComparison.Ordinal) ? far : direct with { Problem = $"{direct.Problem}; грубый путь: {far.Problem}" };
+        if (flat <= Horizon)
+            return _planner.Plan(here, Goal, _mode, dangers, Cruise, NoJumps, npcs) is { Found: true } near ? near : far;
+        return StraightStage(here, flat, dangers, npcs) is { Found: true } straight ? straight : far;
+    }
+
+    // Этап по прямой к цели: Horizon м в её сторону (загорожена — чуть в сторону)
+    private PlannedPath StraightStage(Position here, float flat, IReadOnlyList<AirDanger>? dangers, IReadOnlyList<GroundPillar>? npcs)
+    {
 
         var dx = (Goal.X - here.X) / flat;
         var dy = (Goal.Y - here.Y) / flat;
@@ -391,21 +448,29 @@ public sealed class PathFollower
     /// <summary>Можно прыгать (настройка игрока); false — путь без прыжков.</summary>
     public bool Jumps { get; set; } = true;
 
-    // Секунды пути плюс прямая от его конца до цели
+    // Секунды пути плюс остаток от его конца до цели: по грубому пути (этап дальнего пути), иначе — по прямой
     private float Estimate(PlannedPath path, float seconds)
     {
+        if (path.Rest is { } rest)
+            return seconds + rest;
         var end = path.Points[path.Points.Count - 1];
         var speed = _mode == PathMode.Ground ? _planner.Run : _planner.Fly;
         return seconds + Distance(end, Goal) / speed;
     }
 
-    // Идём по этапу (не до самой цели), и до его конца осталось меньше StageLeft
+    // Идём по этапу (не до самой цели), и до его конца по пути осталось меньше StageLeft
     private bool StageEnding(Position here)
     {
         if (_path is not { Found: true } path)
             return false;
-        var end = path.Points[path.Points.Count - 1];
-        return Distance(end, Goal) > Tolerance && Distance(here, end) < StageLeft;
+        var points = path.Points;
+        var end = points[points.Count - 1];
+        if (Distance(end, Goal) <= Tolerance)
+            return false;
+        var left = _next < points.Count ? Distance(here, points[_next]) : Distance(here, end);
+        for (var i = _next + 1; i < points.Count; i++)
+            left += Distance(points[i - 1], points[i]);
+        return left < StageLeft;
     }
 
     private float Distance(Position a, Position b) => _mode == PathMode.Ground ? a.HorizontalDistanceTo(b) : a.DistanceTo(b);

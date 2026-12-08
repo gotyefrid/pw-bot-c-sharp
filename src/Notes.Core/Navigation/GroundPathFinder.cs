@@ -78,7 +78,23 @@ public sealed record GroundPathOptions
     /// Прыжок прямо к цели на пол, где она стоит (на плиту), — без надбавки; через крышу к цели за ней — с надбавкой.
     /// </summary>
     public float ModelClimbPenalty { get; init; } = 0.5f;
+
+    /// <summary>
+    /// Искать только в коридоре вокруг грубого пути (<see cref="GroundRouteMap"/>): клетки сетки дальше <see cref="GroundCorridor.Width"/>
+    /// от его ломаной — как стена. null — в прямоугольнике вокруг начала и цели, как обычно.
+    /// </summary>
+    public GroundCorridor? Corridor { get; init; }
+
+    /// <summary>
+    /// Пробежки и прыжки сетки, посчитанные прошлыми поисками в этом же месте (<see cref="GroundGridCache"/>): пересчёт пути раз в
+    /// полсекунды идёт по тем же клеткам (сетка привязана к миру), а пробежка — микросекунды, прыжок с каждого склона — до сотни.
+    /// null — не запоминать.
+    /// </summary>
+    internal GroundGridCache? GridCache { get; init; }
 }
+
+/// <summary>Коридор поиска пути по земле: ломаная (грубый путь) и сколько метров в обе стороны от неё можно отходить.</summary>
+public sealed record GroundCorridor(IReadOnlyList<Position> Line, float Width);
 
 /// <summary>
 /// Столб на земле, в который перс упирается и стоит: NPC (торговец, страж, мастер телепортации). Файлы клиента его не знают — он
@@ -576,13 +592,51 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         return Result(points, cost, explored, grid.Step) with { Jumps = jumps };
     }
 
+    /// <summary>Срез углов грубого пути — не дальше стольких его точек вперёд (по 4 м — до ~50 м).</summary>
+    private const int RouteWindow = 12;
+
+    /// <summary>
+    /// Путь по готовой цепочке проходимых прямых — грубому пути (<see cref="GroundRouteMap"/>) от точки <paramref name="first"/> до
+    /// точки <paramref name="last"/>: углы срезаются, где срез проходим и не медленнее, цена — по отрезкам с пола на пол. Отрезок не
+    /// прошёл (место изменилось: NPC встал) — пути нет.
+    /// </summary>
+    internal GroundPathResult Along(IReadOnlyList<Position> line, int first, int last)
+    {
+        var raw = new List<(float X, float Y, float H)>(last - first + 1);
+        for (var i = first; i <= last; i++)
+            raw.Add((line[i].X, line[i].Y, line[i].Height));
+        var smooth = Smooth(raw, RouteWindow);
+        var cost = 0f;
+        var points = new List<Position>(smooth.Count) { line[first] };
+        var h = line[first].Height;
+        for (var i = 1; i < smooth.Count; i++)
+        {
+            var (a, b) = (smooth[i - 1], smooth[i]);
+            if (Segment(a.X, a.Y, h, b.X, b.Y) is not { } run)
+                return new GroundPathResult([], $"грубый путь не проходится у {SmartGo.Fmt(new Position(a.X, h, a.Y))}", 0) { Cell = GroundRouteMap.Cell };
+            cost += run.Cost;
+            h = Landed(b.X, b.Y, run) ?? b.H;
+            points.Add(i == smooth.Count - 1 ? line[last] : new Position(b.X, h, b.Y));
+        }
+        return Result(points, cost, 0, GroundRouteMap.Cell);
+    }
+
     // Высота ног в конце отрезка или прыжка в точке (x; y): после прыжка сели рядом с ней — пол в самой точке около высоты посадки
     private float? Landed(float x, float y, GroundRun? run) => run is { } r ? Stand(x, y, r.Height)?.Height ?? r.Height : null;
 
     private GroundPathResult Result(List<Position> points, float cost, int explored, float cell)
         => new(points, null, explored) { Seconds = cost / Options.RunSpeed, Cell = cell };
 
-    private float? GroundAt(float x, float y) => Ground(x, y);
+    internal float? GroundAt(float x, float y) => Ground(x, y);
+
+    // Для грубой карты (GroundRouteMap): пол цели, пробежка с пола, тот ли пол, тело в точке
+    internal float? GoalFloorOf(Position to) => GoalFloor(to);
+
+    internal GroundRun? RunFromFloor(float ax, float ay, float h, float bx, float by) => RunFrom(ax, ay, h, bx, by);
+
+    internal static bool OnFloor(float height, float? goal) => SameFloor(height, goal);
+
+    internal bool BlockedAt(float x, float y, float h) => Blocked(x, y, h);
 
     private IAirSpace Space => space;
 
@@ -649,8 +703,10 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         if (space is not IFloorSpace floors || !floors.ModelsNear(x, y, 0, float.MinValue, float.MaxValue))
             return foot;
         Floor? under = null;
-        foreach (var floor in floors.Floors(x, y))
-            if (floor.Height <= h + StandAbove && (under is null || floor.Height > under.Value.Height))
+        // По номеру, а не foreach: перебор списка через интерфейс выделяет память на каждый вызов
+        var column = floors.Floors(x, y);
+        for (var i = 0; i < column.Count; i++)
+            if (column[i] is var floor && floor.Height <= h + StandAbove && (under is null || floor.Height > under.Value.Height))
                 under = floor;
         if (under is not { } u || (foot is { } f && f.Height > u.Height + SameLevel))
             return foot;
@@ -668,8 +724,9 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     private Floor? Cramped(float x, float y, float h, float low)
     {
         Floor? best = null;
-        foreach (var floor in space.FloorsAt(x, y))
-            if (floor.Clearance >= low && FloorSpace.Reaches(floor, h) && (best is null || floor.Height > best.Value.Height))
+        var column = space.FloorsAt(x, y);
+        for (var i = 0; i < column.Count; i++)
+            if (column[i] is var floor && floor.Clearance >= low && FloorSpace.Reaches(floor, h) && (best is null || floor.Height > best.Value.Height))
                 best = floor;
         return best;
     }
@@ -990,14 +1047,15 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
     private static float Apart(float x, float y, GroundPillar p) => (float)Math.Sqrt((x - p.X) * (x - p.X) + (y - p.Y) * (y - p.Y));
 
     // Самые дальние видимые точки, если срез не медленнее срезаемого куска и приходит на тот же пол
-    private List<(float X, float Y, float H)> Smooth(List<(float X, float Y, float H)> raw)
+    // (window — смотреть не дальше стольких точек вперёд: у длинной цепочки иначе проверок — квадрат её длины)
+    private List<(float X, float Y, float H)> Smooth(List<(float X, float Y, float H)> raw, int window = int.MaxValue)
     {
         var result = new List<(float X, float Y, float H)> { raw[0] };
         var i = 0;
         while (i < raw.Count - 1)
         {
             var next = i + 1;
-            for (var j = raw.Count - 1; j > i + 1; j--)
+            for (var j = (int)Math.Min(raw.Count - 1, (long)i + window); j > i + 1; j--)
             {
                 if (Segment(raw[i].X, raw[i].Y, raw[i].H, raw[j].X, raw[j].Y) is not { } run
                     || Math.Abs(run.Height - raw[j].H) > FloorRules.StepHeight)
@@ -1047,16 +1105,73 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         public Grid(GroundPathFinder finder, Position from, Position to, float flat)
         {
             _finder = finder;
-            Step = Math.Max(1f, Math.Min(8f, flat / 120));
+            Step = Math.Max(1f, Math.Min(8f, (float)Math.Round(flat / 120 * 4) / 4));
+            float minX = Math.Min(from.X, to.X), minY = Math.Min(from.Y, to.Y), maxX = Math.Max(from.X, to.X), maxY = Math.Max(from.Y, to.Y);
+            var corridor = finder.Options.Corridor;
             var margin = Math.Max(60, Math.Min(400, flat * 0.5f));
-            _minX = Math.Min(from.X, to.X) - margin;
-            _minY = Math.Min(from.Y, to.Y) - margin;
-            _nx = (int)Math.Ceiling((Math.Max(from.X, to.X) + margin - _minX) / Step) + 1;
-            _ny = (int)Math.Ceiling((Math.Max(from.Y, to.Y) + margin - _minY) / Step) + 1;
+            if (corridor is not null)
+            {
+                // В коридоре: прямоугольник — вокруг его ломаной, с шириной коридора
+                foreach (var p in corridor.Line)
+                    (minX, minY, maxX, maxY) = (Math.Min(minX, p.X), Math.Min(minY, p.Y), Math.Max(maxX, p.X), Math.Max(maxY, p.Y));
+                margin = corridor.Width + 2 * Step;
+            }
+            _minX = minX - margin;
+            _minY = minY - margin;
+            // Сетка привязана к миру (центры клеток — на кратных шагу, шаг — кратный четверти метра): у соседних пересчётов клетки те
+            // же, прыжки с них берутся из памяти места (GroundGridCache)
+            (_gi0, _gj0) = ((int)Math.Floor(_minX / Step), (int)Math.Floor(_minY / Step));
+            (_minX, _minY) = (_gi0 * Step, _gj0 * Step);
+            _cache = finder.Options.GridCache;
+            _nx = (int)Math.Ceiling((maxX + margin - _minX) / Step) + 1;
+            _ny = (int)Math.Ceiling((maxY + margin - _minY) / Step) + 1;
             Cells = (long)_nx * _ny;
             _free = Cells <= 20_000_000 ? new sbyte[Cells] : [];
             _kind = Cells <= 20_000_000 ? new byte[Cells] : [];
+            if (corridor is not null && Cells <= 20_000_000)
+                _inside = Mask(corridor, from, to);
         }
+
+        // Клетки коридора (null — без коридора): центр клетки не дальше ширины от ломаной, и клетки у начала и цели
+        private readonly bool[]? _inside;
+
+        // Сетка коридора: номер первой клетки по миру и прыжки прошлых поисков (null — не запоминаем)
+        private readonly int _gi0, _gj0;
+        private readonly GroundGridCache? _cache;
+
+        private bool[] Mask(GroundCorridor corridor, Position from, Position to)
+        {
+            var inside = new bool[Cells];
+            var line = corridor.Line;
+            var width = corridor.Width;
+            Paint(from.X, from.Y, from.X, from.Y);
+            Paint(to.X, to.Y, to.X, to.Y);
+            for (var k = 0; k < line.Count; k++)
+                Paint(line[k].X, line[k].Y, line[Math.Min(k + 1, line.Count - 1)].X, line[Math.Min(k + 1, line.Count - 1)].Y);
+            return inside;
+
+            // Клетки не дальше width от отрезка (ax; ay) — (bx; by)
+            void Paint(float ax, float ay, float bx, float by)
+            {
+                int i0 = Math.Max(0, (int)Math.Floor((Math.Min(ax, bx) - width - _minX) / Step));
+                int i1 = Math.Min(_nx - 1, (int)Math.Ceiling((Math.Max(ax, bx) + width - _minX) / Step));
+                int j0 = Math.Max(0, (int)Math.Floor((Math.Min(ay, by) - width - _minY) / Step));
+                int j1 = Math.Min(_ny - 1, (int)Math.Ceiling((Math.Max(ay, by) + width - _minY) / Step));
+                float dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+                for (var i = i0; i <= i1; i++)
+                    for (var j = j0; j <= j1; j++)
+                    {
+                        float x = _minX + i * Step, y = _minY + j * Step;
+                        var t = len2 > 0 ? Math.Max(0, Math.Min(1, ((x - ax) * dx + (y - ay) * dy) / len2)) : 0;
+                        float ox = x - ax - dx * t, oy = y - ay - dy * t;
+                        if (ox * ox + oy * oy <= width * width)
+                            inside[i * _ny + j] = true;
+                    }
+            }
+        }
+
+        // Клетка в коридоре (без коридора — любая)
+        private bool Allowed(int cell) => _inside is null || _inside[cell];
 
         public float Step { get; }
         public long Cells { get; }
@@ -1214,11 +1329,70 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         private (int To, float Seconds, float Climb)[] Flights(int b, int side, float dx, float dy)
         {
             if (side >= Sides.Length)
-                return Flights(b, dx, dy);
+                return _cache is { } remember && Lasting(b) ? Remembered(remember, b, side, dx, dy) : Flights(b, dx, dy);
             var key = (long)b * Sides.Length + side;
             if (!_jumps.TryGetValue(key, out var flights))
-                _jumps[key] = flights = Flights(b, dx, dy);
+                _jumps[key] = flights = _cache is { } cache && Lasting(b) ? Remembered(cache, b, side, dx, dy) : Flights(b, dx, dy);
             return flights;
+        }
+
+        // Прыжок с узла b можно брать из памяти и запоминать: рядом нет NPC (они ходят, а тело перса в прыжке и на посадке их задевает)
+        private bool Lasting(int b) => Lasting(b, LastingNpc, false);
+
+        // Дальше прыжок (4 с в воздухе, ~20 м) с запасом на радиусы тела и NPC не достаёт, м
+        private const float LastingNpc = 26f;
+
+        // Шаг или прыжок с узла b не дальше reach м не зависит от NPC (тело задевает их не дальше их радиуса и своего), а с
+        // dangers — и от агра (цена метра в нём): тогда его можно брать из памяти места и запоминать
+        private bool Lasting(int b, float reach, bool dangers)
+        {
+            var (x, y) = Center(b);
+            var options = _finder.Options;
+            foreach (var p in options.Pillars)
+            {
+                var r = reach + p.Radius + options.BodyRadius;
+                if ((p.X - x) * (p.X - x) + (p.Y - y) * (p.Y - y) < r * r)
+                    return false;
+            }
+            if (dangers)
+                foreach (var d in options.Dangers)
+                {
+                    var r = reach + d.Radius;
+                    if ((d.Center.X - x) * (d.Center.X - x) + (d.Center.Y - y) * (d.Center.Y - y) < r * r)
+                        return false;
+                }
+            return true;
+        }
+
+        // Прыжки с узла b по стороне из памяти места (клетки — по миру); нет — посчитать и запомнить, если посадка не за краем сетки
+        private (int To, float Seconds, float Climb)[] Remembered(GroundGridCache cache, int b, int side, float dx, float dy)
+        {
+            var bc = b / Layers;
+            // К цели — направление своё у каждой стены: в ключе само направление (та же цель и стена — то же направление)
+            var direction = side < Sides.Length ? 0 : (long)Math.Round(dx * 1e6) << 32 | (uint)(int)Math.Round(dy * 1e6);
+            var key = (GroundGridCache.Key(Step, _gi0 + bc / _ny, _gj0 + bc % _ny, b % Layers * (Sides.Length + 1) + side), direction);
+            if (!cache.TryGet(key, out var known))
+            {
+                var flights = Flights(b, dx, dy, false, out var outside);
+                known = new GroundGridCache.Landing[flights.Length];
+                for (var kind = 0; kind < flights.Length; kind++)
+                    known[kind] = flights[kind].To < 0 ? GroundGridCache.Landing.None
+                        : new GroundGridCache.Landing(_gi0 + flights[kind].To / Layers / _ny, _gj0 + flights[kind].To / Layers % _ny,
+                            flights[kind].To % Layers, flights[kind].Seconds, flights[kind].Climb);
+                if (!outside)
+                    cache.Add(key, known);
+            }
+            // По миру — в эту сетку: за её краем и вне коридора — не сели
+            var result = new (int To, float Seconds, float Climb)[known.Length];
+            for (var kind = 0; kind < known.Length; kind++)
+            {
+                var land = known[kind];
+                int i = land.I - _gi0, j = land.J - _gj0;
+                result[kind] = land.Level < 0 || i < 0 || j < 0 || i >= _nx || j >= _ny || !Allowed(i * _ny + j)
+                    ? (-1, 0, 0)
+                    : ((i * _ny + j) * Layers + land.Level, land.Seconds, land.Climb);
+            }
+            return result;
         }
 
         /// <summary>
@@ -1227,8 +1401,13 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
         /// второго нажатия летит как одинарный: дуга одинарного решилась раньше (сел, врезался) — у двойного она та же, заново не считаем.
         /// Сели в клетку, где все полы уже закрыты поиском, — как не сели: путь туда уже найден, и ребро поиск всё равно не взял бы.
         /// </summary>
-        private (int To, float Seconds, float Climb)[] Flights(int b, float dx, float dy)
+        private (int To, float Seconds, float Climb)[] Flights(int b, float dx, float dy) => Flights(b, dx, dy, true, out _);
+
+        // search = false — без отбора по ходу поиска (коридор, закрытые клетки) — для памяти прыжков; outside — какой-то прыжок сел за
+        // краем сетки (такой ответ зависит от сетки — не запоминать)
+        private (int To, float Seconds, float Climb)[] Flights(int b, float dx, float dy, bool search, out bool outside)
         {
+            outside = false;
             var result = new (int To, float Seconds, float Climb)[Twice.Length];
             for (var kind = 0; kind < result.Length; kind++)
                 result[kind] = (-1, 0, 0);
@@ -1260,9 +1439,13 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
                 var i = (int)Math.Round((at.X - _minX) / Step);
                 var j = (int)Math.Round((at.Y - _minY) / Step);
                 if (i < 0 || j < 0 || i >= _nx || j >= _ny)
+                {
+                    outside = true;
                     continue;
+                }
                 var n = i * _ny + j;
-                if (n == b / Layers || LevelAt(n, at.Height) is not (>= 0 and var l) || !Free(n * Layers + l) || Settled(n))
+                if (n == b / Layers || (search && !Allowed(n)) || LevelAt(n, at.Height) is not (>= 0 and var l) || !Free(n * Layers + l)
+                    || (search && Settled(n)))
                     continue;
                 var (cx, cy) = CellCenter(n);
                 // Сели не точно в центр клетки: проверяем прыжок прямо в неё
@@ -1416,10 +1599,30 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             run = default;
             wall = false;
             var nc = ni * _ny + nj;
+            if (!Allowed(nc))
+                return -1;
             var levels = Levels(nc);
             // Один пол (рельеф): узел известен заранее — закрытый не считаем, как без моделей
             if (levels is null && closed is not null && closed.Contains(nc * Layers))
                 return -2;
+            var l = _cache is { } cache && Lasting(k, 1.5f * Step + 1, true)
+                ? RememberedPass(cache, k, i, j, hk, ni, nj, out run, out wall)
+                : Pass(k, i, j, hk, ni, nj, levels, out run, out wall);
+            if (l < 0)
+                return -1;
+            var n = nc * Layers + l;
+            if (levels is not null && closed is not null && closed.Contains(n))
+                return -2;
+            return n;
+        }
+
+        // Пробежка с узла k в соседнюю клетку (без поиска: закрытых узлов и коридора не смотрит): на какой пол пришли (-1 — не пройти,
+        // wall — упёрлись в стену или камень)
+        private int Pass(int k, int i, int j, float hk, int ni, int nj, float[]? levels, out GroundRun run, out bool wall)
+        {
+            run = default;
+            wall = false;
+            var nc = ni * _ny + nj;
             if (levels is null ? !Free(nc * Layers) : !AnyFree(nc))
             {
                 wall = true; // камень, ствол — через него можно перепрыгнуть
@@ -1435,20 +1638,30 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             }
             run = got;
             // Пол, куда пришли: у рельефа — он сам; у моделей — по высоте конца (по мосту — мост, под ним — дорога)
-            var n = nc * Layers;
-            if (levels is not null)
+            if (levels is null)
+                return 0;
+            var l = LevelAt(nc, got.Height);
+            if (l < 0 || !Free(nc * Layers + l))
             {
-                var l = LevelAt(nc, got.Height);
-                if (l < 0 || !Free(nc * Layers + l))
-                {
-                    wall = true;
-                    return -1;
-                }
-                n += l;
-                if (closed is not null && closed.Contains(n))
-                    return -2;
+                wall = true;
+                return -1;
             }
-            return n;
+            return l;
+        }
+
+        // Пробежка из памяти места (клетки — по миру); нет — посчитать и запомнить
+        private int RememberedPass(GroundGridCache cache, int k, int i, int j, float hk, int ni, int nj, out GroundRun run, out bool wall)
+        {
+            var key = GroundGridCache.Key(Step, _gi0 + i, _gj0 + j, k % Layers * 9 + (ni - i + 1) * 3 + nj - j + 1);
+            if (cache.TryGet(key, out var known))
+            {
+                run = new GroundRun(known.Cost, known.Height);
+                wall = known.Wall;
+                return known.Level;
+            }
+            var l = Pass(k, i, j, hk, ni, nj, Levels(ni * _ny + nj), out run, out wall);
+            cache.Add(key, new GroundGridCache.Step(l, wall, run.Cost, run.Height));
+            return l;
         }
 
         // Крутой подъём (1) или спуск (-1) по рельефу из клетки kc (пол hk) в узел n — бежать медленно, тоже место для прыжка: в прыжке
@@ -1648,13 +1861,13 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             var g = new Dictionary<int, float> { [start] = 0 };
             var parent = new Dictionary<int, int>();
             var closed = _closed = new HashSet<int>();
-            var open = new SortedSet<(float F, int K)>();
-            open.Add((H(Center(start)), start));
+            // Очередь — куча: старая запись узла (нашёлся путь дешевле) не убирается, а пропускается, когда дойдёт (узел уже закрыт)
+            var open = new GroundRouteMap.Heap();
+            open.Push(H(Center(start)), start, 0);
             var explored = 0;
             while (open.Count > 0)
             {
-                var (_, k) = open.Min;
-                open.Remove(open.Min);
+                var (_, k, _) = open.Pop();
                 if (!closed.Add(k))
                     continue;
                 if (k == goal)
@@ -1716,19 +1929,15 @@ public sealed class GroundPathFinder(IAirSpace space, GroundPathOptions? options
             {
                 var there = Center(n);
                 var total = g[k] + cost;
-                if (g.TryGetValue(n, out var old))
-                {
-                    if (old <= total)
-                        return;
-                    open.Remove((old + H(there), n));
-                }
+                if (g.TryGetValue(n, out var old) && old <= total)
+                    return;
                 g[n] = total;
                 parent[n] = k;
                 if (twice is { } t)
                     _leaps[(k, n)] = t;
                 else
                     _leaps.Remove((k, n));
-                open.Add((total + H(there), n));
+                open.Push(total + H(there), n, total);
             }
 
             float H((float X, float Y) p) => (float)Math.Sqrt((p.X - target.X) * (p.X - target.X) + (p.Y - target.Y) * (p.Y - target.Y));

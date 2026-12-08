@@ -33,11 +33,19 @@ public sealed record PlannedPath(PathMode Mode, IReadOnlyList<Position> Points, 
     /// <summary>Длина: по земле — по горизонтали, в воздухе — в 3D, м.</summary>
     public float Length => Points.Zip(Points.Skip(1), (a, b) => Mode == PathMode.Ground ? a.HorizontalDistanceTo(b) : a.DistanceTo(b)).Sum();
 
+    /// <summary>
+    /// Путь — этап дальнего пути по земле (<see cref="PathPlanner.PlanFar"/>): кончается не у цели, а на грубом пути к ней; секунд от
+    /// конца этапа до цели по грубому пути. null — путь до самой цели (или этап по прямой к ней — тогда остаток не знаем).
+    /// </summary>
+    public float? Rest { get; init; }
+
     public override string ToString()
         => Found
             ? string.Format(CultureInfo.CurrentCulture, "{0} {1:0} м, {2:0} с, отрезков {3}", Mode == PathMode.Ground ? "по земле" : "по воздуху",
-                Length, Seconds, Points.Count - 1) + JumpsText
+                Length, Seconds, Points.Count - 1) + JumpsText + RestText
             : $"{(Mode == PathMode.Ground ? "по земле" : "по воздуху")} пути нет: {Problem}";
+
+    private string RestText => Rest is { } rest ? string.Format(CultureInfo.CurrentCulture, " (этап; дальше до цели ещё ~{0:0} с)", rest) : "";
 
     private string JumpsText => Jumps.Count == 0 ? "" : $", прыжков {Jumps.Count}";
 }
@@ -46,7 +54,9 @@ public sealed record PlannedPath(PathMode Mode, IReadOnlyList<Position> Points, 
 /// Наш умный путь — одна точка входа: «построй путь отсюда туда по земле или по воздуху». По земле — <see cref="GroundPathFinder"/>
 /// (рельеф: склоны медленнее, круче 55° — стена; камни, дома, стволы), по воздуху — <see cref="AirPathFinder"/> (рельеф, тела целиком,
 /// шары агра мобов). Воздух вокруг (рельеф и тела) читает и держит сам: квадрат 200 м с запасом вокруг начала и цели, тот же квадрат —
-/// тот же воздух. Первое чтение места — секунды (файлы клиента): звать не из хода мозга, а из фона или Probe.
+/// тот же воздух. Первое чтение места — секунды (файлы клиента): звать не из хода мозга, а из фона или Probe. Дальний путь по земле —
+/// <see cref="PlanFar"/>: грубая карта места (<see cref="GroundRouteMap"/>) и точный путь в коридоре вокруг грубого; карта и посчитанные
+/// пробежки и прыжки сетки держатся, пока держится место, — пересчёт по ходу идёт по ним.
 /// Вести по пути — <see cref="PathFollower"/>.
 /// </summary>
 public sealed class PathPlanner
@@ -74,6 +84,33 @@ public sealed class PathPlanner
 
     private const float SpaceGrid = 200f;
 
+    /// <summary>Коридор точного пути вокруг грубого (<see cref="PlanFar"/>), м в каждую сторону.</summary>
+    public const float CorridorWidth = 12f;
+
+    /// <summary>
+    /// Место для грубого пути — с таким запасом вокруг начала и цели, м (не меньше): обход бывает далеко — подъём на стену у ворот
+    /// в сотнях метров от них.
+    /// </summary>
+    public const float RouteMargin = 400f;
+
+    /// <summary>Сколько искать грубый путь: первый поиск по новому месту — до секунды на километр, дальше — по памяти карты (мс).</summary>
+    public static readonly TimeSpan RouteTime = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// Точный путь в коридоре — на столько метров грубого пути вперёд (с прыжками это сотни мс на сотню метров, а пересчёт — раз в
+    /// полсекунды); дальше до конца этапа — грубый путь со срезанными углами.
+    /// </summary>
+    public const float CorridorLength = 80f;
+
+    /// <summary>Сколько искать точный путь в коридоре: не нашёлся — идём по грубому со срезанными углами.</summary>
+    public static readonly TimeSpan CorridorTime = TimeSpan.FromSeconds(1);
+
+    // Грубые карты прочитанных мест: у каждого места своя (то же место — та же карта, всё посчитанное в ней остаётся)
+    private readonly List<(IAirSpace Space, GroundRouteMap Map)> _routeMaps = [];
+
+    // Память сетки точного пути прочитанных мест (пробежки и прыжки, GroundGridCache): своя у каждого места
+    private readonly List<(IAirSpace Space, GroundGridCache Cache)> _gridCaches = [];
+
     private readonly Func<float, float, float, float, IAirSpace> _spaceFor;
     private readonly object _lock = new();
     // Прочитанные места, последнее — первым: два — чтобы место до следующей точки, прочитанное заранее, не вытесняло то, где стоим
@@ -100,10 +137,11 @@ public sealed class PathPlanner
     public PlannedPath Plan(Position from, Position to, PathMode mode, IReadOnlyList<AirDanger>? dangers = null, float? cruise = null,
         bool noJumps = false, IReadOnlyList<GroundPillar>? npcs = null)
     {
-        var space = SpaceAround(from, to);
+        var (_, space) = Around(Key(from, to));
         if (mode == PathMode.Ground)
         {
-            var groundOptions = WithDangers(dangers, npcs);
+            // Пробежки и прыжки сетки — из памяти места: пересчёт раз в полсекунды не считает их с тех же клеток заново
+            var groundOptions = WithDangers(dangers, npcs) with { GridCache = GridCache(space) };
             var finder = new GroundPathFinder(space, noJumps ? groundOptions with { Jumps = false } : groundOptions);
             var path = finder.Find(from, to);
             return new PlannedPath(mode, path.Points, path.Seconds, path.Problem)
@@ -219,16 +257,23 @@ public sealed class PathPlanner
     /// Место вокруг двух точек уже прочитано — путь посчитается быстро. Нет — начинает читать в фоне и отвечает false: звать из хода
     /// мозга перед <see cref="StillGood"/> и <see cref="Plan"/>, чтобы ход не ждал секунды чтения файлов.
     /// </summary>
-    public bool Ready(Position a, Position b)
+    public bool Ready(Position a, Position b) => Ready(Key(a, b));
+
+    /// <summary>
+    /// <see cref="Ready"/> для дальнего пути по земле (<see cref="PlanFar"/>): место с запасом <see cref="RouteMargin"/>. Дальний путь
+    /// на километр — десяток квадратов по 1 км, первое чтение — до минуты: пока читается, ведение идёт этапами по прямой.
+    /// </summary>
+    public bool ReadyFar(Position a, Position b) => Ready(Key(a, b, true));
+
+    private bool Ready((int, int, int, int) key)
     {
-        var key = Key(a, b);
         lock (_lock)
         {
             if (Covering(key) is not null)
                 return true;
             if (_loading is { IsCompleted: false })
                 return false;
-            _loading = System.Threading.Tasks.Task.Run(() => SpaceAround(a, b));
+            _loading = System.Threading.Tasks.Task.Run(() => Around(key));
             return false;
         }
     }
@@ -237,7 +282,8 @@ public sealed class PathPlanner
 
     /// <summary>
     /// <see cref="Ready"/> для пути к <paramref name="goal"/>: дальняя цель считается по этапам (<see cref="PathFollower.Horizon"/>),
-    /// поэтому — место только до первого этапа, а не всё до цели.
+    /// поэтому — место только до первого этапа, а не всё до цели (место для грубого пути до цели ведение дочитает в фоне, идя этапом
+    /// по прямой, — <see cref="ReadyFar"/>).
     /// </summary>
     public bool ReadyToward(Position here, Position goal)
     {
@@ -249,11 +295,16 @@ public sealed class PathPlanner
     }
 
     // Прочитанное место, целиком покрывающее нужное; null — нет (под замком)
-    private IAirSpace? Covering((int, int, int, int) key)
+    private IAirSpace? Covering((int, int, int, int) key) => CoveringEntry(key)?.Space;
+
+    private ((int, int, int, int) Key, IAirSpace Space)? CoveringEntry((int, int, int, int) key)
     {
-        foreach (var (have, space) in _spaces)
+        foreach (var entry in _spaces)
+        {
+            var have = entry.Key;
             if (have.Item1 <= key.Item1 && have.Item2 <= key.Item2 && have.Item3 >= key.Item3 && have.Item4 >= key.Item4)
-                return space;
+                return entry;
+        }
         return null;
     }
 
@@ -264,9 +315,9 @@ public sealed class PathPlanner
         Ready(new Position(here.X - r, here.Height, here.Y - r), new Position(here.X + r, here.Height, here.Y + r));
     }
 
-    private static (int, int, int, int) Key(Position a, Position b)
+    private static (int, int, int, int) Key(Position a, Position b, bool far = false)
     {
-        var margin = Math.Max(80f, Math.Min(420f, a.DistanceTo(b) * 0.5f)) + 20;
+        var margin = (far ? Math.Max(RouteMargin, Math.Min(800f, a.HorizontalDistanceTo(b) * 0.5f)) : Math.Max(80f, Math.Min(420f, a.DistanceTo(b) * 0.5f))) + 20;
         return ((int)Math.Floor((Math.Min(a.X, b.X) - margin) / SpaceGrid), (int)Math.Floor((Math.Min(a.Y, b.Y) - margin) / SpaceGrid),
             (int)Math.Ceiling((Math.Max(a.X, b.X) + margin) / SpaceGrid), (int)Math.Ceiling((Math.Max(a.Y, b.Y) + margin) / SpaceGrid));
     }
@@ -319,11 +370,13 @@ public sealed class PathPlanner
     }
 
     /// <summary>Воздух вокруг двух точек (для показа: земля и тела).</summary>
-    public IAirSpace SpaceAround(Position a, Position b)
+    public IAirSpace SpaceAround(Position a, Position b) => Around(Key(a, b)).Space;
+
+    // Прочитанное место, покрывающее квадрат key (прочитать, если нет), и его квадрат
+    private ((int, int, int, int) Key, IAirSpace Space) Around((int, int, int, int) key)
     {
-        var key = Key(a, b);
         lock (_lock)
-            if (Covering(key) is { } have)
+            if (CoveringEntry(key) is { } have)
                 return have;
         var space = _spaceFor(key.Item1 * SpaceGrid, key.Item2 * SpaceGrid, key.Item3 * SpaceGrid, key.Item4 * SpaceGrid);
         lock (_lock)
@@ -331,7 +384,113 @@ public sealed class PathPlanner
             _spaces.Insert(0, (key, space));
             if (_spaces.Count > KeepSpaces)
                 _spaces.RemoveAt(_spaces.Count - 1);
+            // Карты забытых мест — тоже
+            _routeMaps.RemoveAll(m => !_spaces.Exists(e => ReferenceEquals(e.Space, m.Space)));
+            _gridCaches.RemoveAll(m => !_spaces.Exists(e => ReferenceEquals(e.Space, m.Space)));
         }
-        return space;
+        return (key, space);
+    }
+
+    /// <summary>
+    /// Грубый путь по земле (<see cref="GroundRouteMap"/>) — для дальних целей и обходов: место читается с запасом
+    /// <see cref="RouteMargin"/>, карта места запоминается, и пересчёт по ходу идёт по уже посчитанному. Первое чтение места —
+    /// секунды: звать из фона.
+    /// </summary>
+    public GroundRoute Route(Position from, Position to)
+    {
+        var (key, space) = Around(Key(from, to, true));
+        return RouteMap(key, space).Find(from, to, RouteTime);
+    }
+
+    private GroundGridCache GridCache(IAirSpace space)
+    {
+        lock (_lock)
+        {
+            foreach (var (have, cache) in _gridCaches)
+                if (ReferenceEquals(have, space))
+                    return cache;
+            var made = new GroundGridCache();
+            _gridCaches.Add((space, made));
+            return made;
+        }
+    }
+
+    private GroundRouteMap RouteMap((int, int, int, int) key, IAirSpace space)
+    {
+        lock (_lock)
+        {
+            foreach (var (have, map) in _routeMaps)
+                if (ReferenceEquals(have, space))
+                    return map;
+            var made = new GroundRouteMap(space, key.Item1 * SpaceGrid, key.Item2 * SpaceGrid, key.Item3 * SpaceGrid, key.Item4 * SpaceGrid, Ground);
+            _routeMaps.Add((space, made));
+            return made;
+        }
+    }
+
+    /// <summary>
+    /// Дальний путь по земле (или обход, которого точный поиск в своём прямоугольнике не нашёл): грубый путь до цели
+    /// (<see cref="Route"/>), и по нему этап — до точки в <paramref name="stage"/> м по грубому пути (остаток меньше четверти этапа —
+    /// до самой цели). Этап — точный путь (с прыжками, в обход агра и NPC) в коридоре <see cref="CorridorWidth"/> м вокруг грубого;
+    /// не нашёлся за <see cref="CorridorTime"/> — грубый путь со срезанными углами. Секунды от конца этапа до цели —
+    /// <see cref="PlannedPath.Rest"/>. Грубого пути нет — причина (где он оборвался).
+    /// </summary>
+    public PlannedPath PlanFar(Position from, Position to, IReadOnlyList<AirDanger>? dangers = null, bool noJumps = false,
+        IReadOnlyList<GroundPillar>? npcs = null, float stage = PathFollower.Horizon)
+    {
+        var (key, space) = Around(Key(from, to, true));
+        var map = RouteMap(key, space);
+        var route = map.Find(from, to, RouteTime);
+        if (!route.Found)
+            return new PlannedPath(PathMode.Ground, [], 0, route.Problem);
+
+        var points = route.Points;
+        var last = points.Count - 1;
+        var along = 0f;
+        for (var i = 1; i < points.Count - 1; i++)
+        {
+            along += points[i - 1].HorizontalDistanceTo(points[i]);
+            if (along >= stage && route.Length - along > stage / 4)
+            {
+                last = i;
+                break;
+            }
+        }
+        // Точный путь — на первые CorridorLength м этапа (дальше до пересчёта всё равно не дойдём): точка грубого пути там
+        var near = last;
+        along = 0f;
+        for (var i = 1; i < last; i++)
+        {
+            along += points[i - 1].HorizontalDistanceTo(points[i]);
+            if (along >= CorridorLength)
+            {
+                near = i;
+                break;
+            }
+        }
+        var options = WithDangers(dangers, npcs);
+        if (noJumps)
+            options = options with { Jumps = false };
+        // Коридор — с запасом за конец точного куска: путь к нему может зайти чуть дальше
+        var line = new List<Position>();
+        for (var i = 0; i <= Math.Min(points.Count - 1, near + 2); i++)
+            line.Add(points[i]);
+        var finder = new GroundPathFinder(space, options with { Corridor = new GroundCorridor(line, CorridorWidth), TimeLimit = CorridorTime, GridCache = GridCache(space) });
+        var path = finder.Find(from, points[near]);
+        if (!path.Found)
+            path = finder.Along(points, 0, near);
+        // Дальше до конца этапа — грубый путь со срезанными углами
+        if (path.Found && near < last && finder.Along(points, near, last) is { Found: true } tail)
+            path = path with { Points = [.. path.Points, .. tail.Points.Skip(1)], Seconds = path.Seconds + tail.Seconds };
+        else if (near < last)
+            last = near;
+        if (!path.Found)
+            return new PlannedPath(PathMode.Ground, [], 0, path.Problem);
+        return new PlannedPath(PathMode.Ground, path.Points, path.Seconds, null)
+        {
+            Jumps = path.Jumps,
+            Wet = path.Points.Select(p => finder.FloorOf(p) is { Kind: FloorKind.Water }).ToList(),
+            Rest = last < points.Count - 1 ? route.CostFrom(last) / Run : null,
+        };
     }
 }
