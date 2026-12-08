@@ -140,7 +140,9 @@ public static class BotTools
             Props(("id", "integer", "id скилла (из world.skills)"), ("approach", "boolean", "Игра подводит сама"), ("self", "boolean", "На себя")),
             "id");
         yield return Tool("attack", "Обычная атака по выбранной цели.");
-        yield return Tool("talk", "Заговорить с NPC (игра сама подходит и открывает диалог) — wid или name.", who);
+        yield return Tool("talk",
+            "Заговорить с NPC (игра сама подходит и открывает диалог) — wid или name. Открытое окно другого разговора сначала "
+            + "закрывается. Подтверждение — окно NPC открылось (до 15 с); возвращает, что в нём (dialog).", who);
         yield return Tool("quest_take", "Взять задание id у NPC, с которым открыт диалог.",
             Props(("id", "integer", "id задания (из world.availableQuests или файла заданий)")), "id");
         yield return Tool("quest_return", "Сдать задание id NPC, с которым открыт диалог; choice — награда на выбор, с 1 (rewardChoices).",

@@ -56,6 +56,30 @@ public sealed partial class ClientConnection
         return new ShopDeal(Act, read, _shops, item => item.Addons.Select(addons.Describe));
     }
 
+    /// <summary>
+    /// Разговор с NPC и задания с проверкой по снимкам — действиями агента. Задания с этого момента читаются в каждый снимок.
+    /// </summary>
+    public QuestDeal Quests()
+    {
+        _requests.Quests = true;
+        return new QuestDeal(Act, FreshWorld);
+    }
+
+    // Снимок, начатый после вызова (снимки раз в 250 мс): после действия не смотреть на мир, прочитанный до него. Снимков нет
+    // (поток стоит) — свой, без заданий
+    private WorldState FreshWorld()
+    {
+        var since = DateTime.UtcNow;
+        var clock = Stopwatch.StartNew();
+        while (clock.Elapsed < TimeSpan.FromSeconds(2))
+        {
+            if (_lastWorld is { } world && world.Time >= since)
+                return world;
+            Thread.Sleep(50);
+        }
+        return AgentReader()();
+    }
+
     /// <summary>Действие в игру и ожидание подтверждения по снимкам (у действия свой срок).</summary>
     public AgentResult Act(GameAction action)
     {

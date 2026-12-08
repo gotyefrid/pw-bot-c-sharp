@@ -80,7 +80,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
             "target" => Act(place, new SelectTargetAction(Npc(place, request))),
             "skill" => Skill(place, request),
             "attack" => Act(place, new NormalAttackAction()),
-            "talk" => Act(place, new TalkToAction(Npc(place, request).Wid)),
+            "talk" => Talk(place, Npc(place, request)),
             "quest_take" => Act(place, new NpcAcceptTaskAction(Int(request, "id"))),
             "quest_return" => Act(place, new NpcReturnTaskAction(Int(request, "id"), Math.Max(1, (int?)request["choice"] ?? 1) - 1)),
             "learn" => Learn(place, Int(request, "id")),
@@ -234,6 +234,28 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
     {
         var npc = Npc(place, request);
         return npc.Shop is { Count: > 0 } ? npc : throw new ControlException($"{npc.Name}: не торговец (лавки нет)");
+    }
+
+    // Подойти и заговорить; подтверждение — окно открылось, в ответе — что в нём
+    private static JToken Talk(Place place, NpcInfo npc)
+    {
+        Log(place, $"заговорить с {npc.Name}");
+        return Deal(place, place.Connection.Quests().Talk(npc));
+    }
+
+    // Итог разговора или дела с заданием: что в окне NPC после него; не вышло — ошибка с шагами
+    private static JToken Deal(Place place, QuestDealResult result)
+    {
+        if (!result.Ok)
+            throw new ControlException(result.Steps.Count == 0 ? result.Text : $"{result.Text}. Шаги: {string.Join("; ", result.Steps)}");
+        var world = Now(place);
+        return new JObject
+        {
+            ["ok"] = true,
+            ["text"] = result.Text,
+            ["at"] = AgentView.HostAt(world),
+            ["dialog"] = AgentView.Dialog(world),
+        };
     }
 
     // Ответ вариантом окна NPC (номер с 1, как в world.dialog); вернуть, что в окне стало
