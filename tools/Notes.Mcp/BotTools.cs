@@ -32,6 +32,7 @@ public sealed class PipeBotWindows : IBotWindows
         "teleport" => TimeSpan.FromSeconds(20),
         // Разговор, прямая просьба и до 8 ответов в окне NPC — каждый ждёт снимков
         "quest_take" => TimeSpan.FromSeconds(90),
+        "quest_return" => TimeSpan.FromSeconds(45),
         "shop_upgrade" => TimeSpan.FromSeconds(90),
         "wait" => TimeSpan.FromSeconds(70),
         "world" or "find" or "shop" or "status" or "settings" => TimeSpan.FromSeconds(15),
@@ -151,8 +152,11 @@ public static class BotTools
             + "одному ответу (не прощание), пока задание не появится или окно не закроется (до 8 ответов). Успех — только когда задание "
             + "(или его подзадание) появилось в списке принятых; уже взятое — успех без действий. Не взялось — ошибка с шагами.",
             Merge(Props(("id", "integer", "id задания (из world, часть available)")), who), "id");
-        yield return Tool("quest_return", "Сдать задание id NPC, с которым открыт диалог; choice — награда на выбор, с 1 (rewardChoices).",
-            Props(("id", "integer", "id задания"), ("choice", "integer", "Награда, с 1")), "id");
+        yield return Tool("quest_return",
+            "Сдать задание id; choice — награда на выбор, с 1 (сколько их — rewardChoices в world, сами — world с full: true). Окно NPC "
+            + "закрыто — сначала заговорит с NPC (wid или name; без них — с тем, кому сдавать, ближайшим). Успех — только когда задания "
+            + "нет в списке принятых или сменился его шаг (новые задания — в text). Не принял — ошибка.",
+            Merge(Props(("id", "integer", "id задания"), ("choice", "integer", "Награда, с 1")), who), "id");
         yield return Tool("learn", "Выучить скилл id персу (на Comeback — где угодно, вне боя; окно NPC закрывается, окно «Умения» открывается само). Подтверждение — скилл появился или вырос уровень.", Props(("id", "integer", "id скилла")), "id");
         yield return Tool("close_dialog", "Закрыть окно NPC.");
         yield return Tool("dialog_choose",

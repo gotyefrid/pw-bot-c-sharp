@@ -82,7 +82,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
             "attack" => Act(place, new NormalAttackAction()),
             "talk" => Talk(place, Npc(place, request)),
             "quest_take" => QuestTake(place, request),
-            "quest_return" => Act(place, new NpcReturnTaskAction(Int(request, "id"), Math.Max(1, (int?)request["choice"] ?? 1) - 1)),
+            "quest_return" => QuestReturn(place, request),
             "learn" => Learn(place, Int(request, "id")),
             "close_dialog" => Act(place, new NpcDialogCloseAction()),
             "dialog_choose" => Choose(place, Int(request, "option")),
@@ -250,6 +250,16 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         var npc = HasNpc(request) ? Npc(place, request) : null;
         Log(place, $"взять задание {id}");
         return Deal(place, place.Connection.Quests().Take(id, npc));
+    }
+
+    // Сдать задание с проверкой: успех — его нет в списке принятых или сменился шаг
+    private static JToken QuestReturn(Place place, JObject request)
+    {
+        var id = Int(request, "id");
+        var choice = Math.Max(1, (int?)request["choice"] ?? 1) - 1;
+        var npc = HasNpc(request) ? Npc(place, request) : null;
+        Log(place, $"сдать задание {id}");
+        return Deal(place, place.Connection.Quests().Return(id, choice, npc));
     }
 
     private static bool HasNpc(JObject request) => Wid(request) is not null || !string.IsNullOrWhiteSpace((string?)request["name"]);

@@ -223,6 +223,60 @@ public class QuestDealTests
     }
 
     [Fact]
+    public void Return_confirmed_when_quest_leaves_list()
+    {
+        _world.Quests = [Quest(730, "Испытание силы")];
+        Window("Сдать задание");
+        _game = a => _world.Quests = a is NpcReturnTaskAction ? [Quest(740, "Следующее")] : _world.Quests;
+
+        var result = Deal().Return(730, choice: 1);
+
+        Assert.True(result.Ok, result.Text);
+        Assert.Contains("сдано: ✓", result.Text);
+        Assert.Contains("740", result.Text);
+        Assert.Equal(["сдать задание 730, награда 2"], _acted);
+    }
+
+    [Fact]
+    public void Return_of_step_confirmed_when_next_step_given()
+    {
+        _world.Quests = [Quest(730, "Испытание силы"), Quest(731, "Первый шаг", parent: 730)];
+        Window("Сдать задание");
+        _game = a => _world.Quests = a is NpcReturnTaskAction ? [Quest(730, "Испытание силы"), Quest(732, "Второй шаг", parent: 730)] : _world.Quests;
+
+        var result = Deal().Return(730);
+
+        Assert.True(result.Ok, result.Text);
+        Assert.Contains("шаг", result.Text);
+        Assert.Contains("732", result.Text);
+    }
+
+    [Fact]
+    public void Return_refused_when_quest_stays()
+    {
+        _world.Quests = [Quest(730, "Испытание силы")];
+        Window("Сдать задание");
+
+        var result = Deal().Return(730);
+
+        Assert.False(result.Ok);
+        Assert.DoesNotContain("✓", result.Text);
+        Assert.Contains("не принял", result.Text);
+    }
+
+    [Fact]
+    public void Return_of_quest_not_taken_is_refused_without_sending()
+    {
+        _world.Quests = [];
+        Window("Сдать задание");
+
+        var result = Deal().Return(730);
+
+        Assert.False(result.Ok);
+        Assert.Empty(_acted);
+    }
+
+    [Fact]
     public void Take_with_closed_window_and_unknown_npc_asks_for_it()
     {
         var result = Deal().Take(730);

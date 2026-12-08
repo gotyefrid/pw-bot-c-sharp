@@ -147,6 +147,49 @@ public sealed class QuestDeal(Func<GameAction, AgentResult> act, Func<WorldState
             : Fail($"за {WindowSteps} ответов в списке принятых его нет");
     }
 
+    /// <summary>
+    /// Сдать задание <paramref name="id"/>, награда на выбор <paramref name="choice"/> (с 0). Окно NPC закрыто — сначала заговорить с
+    /// <paramref name="npc"/> (не задан — с тем, кому сдавать, ближайшим). Подтверждение — задания нет в списке принятых или
+    /// сменился его шаг (подзадание сдано, выдано следующее).
+    /// </summary>
+    public QuestDealResult Return(int id, int choice = 0, NpcInfo? npc = null)
+    {
+        var steps = new List<string>();
+        var start = now();
+        if (start.Quests is not { } journal)
+            return new QuestDealResult(false, "список принятых заданий не прочитан — сдалось ли, не проверить; повторите", steps);
+        if (journal.FirstOrDefault(q => q.Id == id) is not { } quest)
+            return new QuestDealResult(false, $"задания {id} нет в списке принятых", steps);
+        var title = Title(id, quest.Name);
+        var before = Family(journal, id).Select(q => q.Id).ToHashSet();
+
+        npc ??= Nearest(start, quest.AwardNpc);
+        if (start.NpcDialogOpen == false)
+        {
+            if (npc is null)
+                return new QuestDealResult(false, "окно NPC закрыто: сначала talk или укажите NPC (wid или name)", steps);
+            var talk = Talk(npc, steps);
+            if (!talk.Ok)
+                return talk;
+        }
+
+        var asked = act(new NpcReturnTaskAction(id, choice));
+        steps.Add(asked.Text);
+        if (!asked.Ok)
+            return new QuestDealResult(false, $"задание {title} не сдано: {asked.Text}", steps);
+        if (Until(w => w.Quests is { } list && (list.All(q => q.Id != id) || !Family(list, id).Select(q => q.Id).ToHashSet().SetEquals(before)),
+                DealWait) is not { Quests: { } after })
+            return new QuestDealResult(false,
+                $"NPC не принял задание {title}: оно в списке, как было — цели выполнены? тот ли NPC (кому сдавать — awardNpcTid)?", steps);
+
+        var known = journal.Select(q => q.Id).ToHashSet();
+        var next = after.Where(q => !known.Contains(q.Id)).Select(q => Title(q.Id, q.Name)).ToList();
+        var text = after.All(q => q.Id != id)
+            ? $"задание {title} сдано: ✓ нет в списке принятых"
+            : $"шаг задания {title} сдан: ✓ подзадания сменились";
+        return new QuestDealResult(true, next.Count == 0 ? text : $"{text}; новые: {string.Join(", ", next)}", steps);
+    }
+
     // Взято ли задание: оно или его подзадание в списке принятых; «выполняется при взятии» — пропало из доступных. Текст итога или null
     private static string? Taken(WorldState w, int id, QuestInfo? quest, WorldState start)
     {
