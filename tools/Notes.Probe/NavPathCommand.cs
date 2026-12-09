@@ -103,16 +103,22 @@ internal static class NavPathCommand
 
         var memoryBefore = GC.GetTotalMemory(true);
         using var nav = NavMap.Open(store, profile.Id, files, settings, land, log: Console.WriteLine);
-        nav.SetNpcs(npcs);
-        nav.SetMobs(mobs, new WalkSettings().AggroMargin + 2);
         Console.WriteLine($"Место у начала: {Place(nav.Place(from.X, from.Y))}, у цели: {Place(nav.Place(to.X, to.Y))}");
         clock.Restart();
         nav.Prepare(from, to).Wait();
         var stats = nav.Stats().Result;
-        Console.WriteLine($"Загрузка: {clock.ElapsedMilliseconds} мс (с Местностью); квадраты {stats.Loaded}; слоёв {stats.Layers} из {stats.Capacity}, "
-                          + $"препятствий {stats.Obstacles}; память +{(GC.GetTotalMemory(true) - memoryBefore) / 1024.0 / 1024:0} МБ управляемой, "
+        Console.WriteLine($"Загрузка: {clock.ElapsedMilliseconds} мс (с Местностью); квадраты {stats.Loaded}; слоёв {stats.Layers} из {stats.Capacity}; "
+                          + $"память +{(GC.GetTotalMemory(true) - memoryBefore) / 1024.0 / 1024:0} МБ управляемой, "
                           + $"процесс {Process.GetCurrentProcess().PrivateMemorySize64 >> 20} МБ");
         Console.WriteLine($"Место у начала: {Place(nav.Place(from.X, from.Y))}, у цели: {Place(nav.Place(to.X, to.Y))}");
+        if (npcs.Count + mobs.Count > 0)
+        {
+            clock.Restart();
+            nav.SetNpcs(npcs);
+            nav.SetMobs(mobs, new WalkSettings().AggroMargin + 2);
+            nav.Settle().Wait();
+            Console.WriteLine($"Препятствия: NPC {npcs.Count}, агр {mobs.Count} — разложены по кускам за {clock.ElapsedMilliseconds} мс");
+        }
 
         var route = nav.FindPath(from, to).Result;
         // Второй раз — без первых вызовов (JIT): время поиска как в работе
