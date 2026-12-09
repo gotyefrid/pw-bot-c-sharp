@@ -131,7 +131,8 @@ public sealed class NavMap : IDriveMap, IDisposable
             walkableRadius = s.AgentHalfWidth,
             // DtTileCache считает ступеньку в клетках как (int)(climb / ch): 0,6 / 0,1 во float — 5,9999 → 5 вместо 6, как у строителя
             walkableClimb = (s.WalkableClimbCells + 0.5f) * s.CellHeight,
-            maxSimplificationError = 1.3f,
+            // Край многоугольника отходит от границы клеток не больше чем на полклетки: при 1,3 клетки (0,33 м) он съедал запас от стен
+            maxSimplificationError = 0.5f,
             maxTiles = _capacity,
             // Город: ~90 NPC, мобы, места застреваний — с запасом (DtTileCache хранит препятствия списком, номер — 16 бит)
             maxObstacles = 1024,
@@ -185,7 +186,7 @@ public sealed class NavMap : IDriveMap, IDisposable
     }).Unwrap();
 
     /// <summary>
-    /// NPC из снимка — запрет: коробка по осям, полуширина — радиус тела модели (без тела — 1 м) + полуширина коробки перса, рост — модели (без тела — 2 м),
+    /// NPC из снимка — запрет: коробка по осям, полуширина — радиус тела модели (без тела — 1 м) + полуширина коробки перса и запас, рост — модели (без тела — 2 м),
     /// от ног с запасом вниз.
     /// Пропавшие убираются, сдвинувшиеся больше чем на 1 м — переставляются.
     /// </summary>
@@ -193,7 +194,7 @@ public sealed class NavMap : IDriveMap, IDisposable
     {
         var list = npcs.ToList();
         Post(() => Sync(_npcs, list.Select(n => (n.Id, new Shape(n.Feet.X, n.Feet.Height - NpcBelow, n.Feet.Y,
-            (n.Radius > 0 ? n.Radius : NpcRadius) + _grid.Settings.AgentHalfWidth, (n.Height > 0 ? n.Height : NpcHeight) + NpcBelow,
+            (n.Radius > 0 ? n.Radius : NpcRadius) + _grid.Settings.AgentHalfWidth + _grid.Settings.Clearance, (n.Height > 0 ? n.Height : NpcHeight) + NpcBelow,
             NavArea.Null, Box: true)))));
     }
 

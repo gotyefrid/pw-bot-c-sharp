@@ -82,9 +82,10 @@ public class NavTileBuilderTests
     {
         var mesh = Mesh(new FakeMap((_, _) => 0, null, Bricks.Box(10, -20, -1, 12, 52, 5)));
 
-        // Радиус 0,6 — не пол, следующие 0,4 — полоса, дальше — земля
-        Assert.Null(mesh.AreaAt(12.4f, 16, 0));
-        Assert.Contains(NavArea.WallBand, Enumerable.Range(0, 8).Select(i => mesh.AreaAt(12.65f + i * 0.05f, 16, 0)));
+        // Клетка, которой касается грань (12…12,25), и 4 клетки запаса (коробка 0,5 + запас 0,25 + клетка тела) — не пол, следующие
+        // две клетки — полоса, дальше — земля
+        Assert.Null(mesh.AreaAt(13.1f, 16, 0));
+        Assert.Contains(NavArea.WallBand, Enumerable.Range(0, 8).Select(i => mesh.AreaAt(13.3f + i * 0.05f, 16, 0)));
         Assert.Equal(NavArea.Ground, mesh.AreaAt(14.5f, 16, 0));
         Assert.Equal(NavArea.Ground, mesh.AreaAt(20, 16, 0));
     }

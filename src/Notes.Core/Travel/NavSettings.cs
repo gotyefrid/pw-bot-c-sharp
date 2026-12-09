@@ -34,6 +34,12 @@ public sealed record NavSettings
     /// </summary>
     public float AgentHalfWidth { get; init; } = 0.5f;
 
+    /// <summary>
+    /// Запас за коробкой перса, м: край сетки — не ближе полуширины + запаса от тел, коробки NPC — шире на него. Без запаса перс,
+    /// чуть сошедший с линии пути, задевает тело (застревание у бревна 09.12).
+    /// </summary>
+    public float Clearance { get; init; } = 0.25f;
+
     /// <summary>Предел склона рельефа, градусы: 59° проходит, 64–67° — встаёт; 55 — запас.</summary>
     public float TerrainSlope { get; init; } = 55;
 
@@ -53,10 +59,10 @@ public sealed record NavSettings
     [JsonIgnore] public int WalkableHeightCells => (int)Math.Ceiling(AgentHeight / CellHeight - Eps);
     [JsonIgnore] public int WalkableClimbCells => (int)Math.Floor(AgentClimb / CellHeight + Eps);
     /// <summary>
-    /// Запас от стен, клеток: полуширина коробки и ещё клетка — край сетки идёт по границам клеток, и без неё коробка встаёт к стене
-    /// вплотную (сервер откидывает и на самом краю; перс, скользящий по стене, застревает).
+    /// Запас от стен, клеток: полуширина коробки с запасом и ещё клетка — сама клетка тела (край сетки — по границам клеток, тело
+    /// может занимать клетку не целиком).
     /// </summary>
-    [JsonIgnore] public int RadiusCells => (int)Math.Ceiling(AgentHalfWidth / Cell - Eps) + 1;
+    [JsonIgnore] public int RadiusCells => (int)Math.Ceiling((AgentHalfWidth + Clearance) / Cell - Eps) + 1;
 
     /// <summary>
     /// Эрозия вместе с полосой у стен, клеток. Полоса — не уже двух клеток: в одну клетку на косых краях она рвётся на клетки,
@@ -80,7 +86,7 @@ public sealed record NavSettings
             return $"кусок {TileSize} м не делится на клетку {Cell} м";
         if (!Divides(TileSize, PartSize) || !Divides(PartSize, NavGrid.QuadSize))
             return $"часть {PartSize} м должна делиться на кусок {TileSize} м и делить квадрат {NavGrid.QuadSize} м";
-        if (CellHeight <= 0 || AgentHeight <= 0 || AgentClimb < 0 || AgentHalfWidth < 0 || WallBand < 0)
+        if (CellHeight <= 0 || AgentHeight <= 0 || AgentClimb < 0 || AgentHalfWidth < 0 || Clearance < 0 || WallBand < 0)
             return "размеры перса и шаг по высоте должны быть положительными";
         return null;
     }
