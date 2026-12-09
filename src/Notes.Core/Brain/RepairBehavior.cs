@@ -3,6 +3,7 @@ using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
+using Notes.Core.Travel;
 using Notes.Core.World;
 
 namespace Notes.Core.Brain;
@@ -14,8 +15,9 @@ namespace Notes.Core.Brain;
 /// <item>Из сумки (<see cref="Settings.RepairSettings.FromBag"/>, сервер умеет — <see cref="Capability.RemoteRepair"/>): открыть
 /// лавку кнопкой сумки, «Починить всё», закрыть лавку, как крестиком. Без открытой лавки сервер не чинит: «Служба недоступна».
 /// Не починилось — бьём дальше и пробуем снова: через <see cref="Retry"/>, потом вдвое реже, но не реже <see cref="RetryMax"/>.</item>
-/// <item>У NPC: долететь до места, где он стоял, когда его выбрали (<see cref="FlightTrip"/> на высоте ремонта, даже рядом; без полётника —
-/// пешком), подойти по прямой (в воздухе — подлететь и сесть: говорить можно только на высоте NPC), заговорить, «Починить всё», закрыть окно и лететь обратно в центр фарма (<c>home</c>).</item>
+/// <item>У NPC: долететь до места, где он стоял, когда его выбрали (<see cref="Trip"/> на высоте ремонта, даже рядом, и сесть; без
+/// полётника — пешком), подойти на дальность разговора (<see cref="Reach.Npc"/> по прямой с высотой — водитель встаёт там и
+/// останавливается), сразу заговорить, «Починить всё», закрыть окно и лететь обратно в центр фарма (<c>home</c>).</item>
 /// </list>
 /// Начинает, когда боя нет и никто не занят многоходовым делом (слив опыта, возвращение после смерти); пора сливать опыт — слив
 /// первым. У NPC не вышло (NPC не выбран, далеко, не нашёлся, после ремонта всё ещё поношено) — пишет в лог и до следующего
@@ -24,19 +26,14 @@ namespace Notes.Core.Brain;
 /// </summary>
 public sealed class RepairBehavior(Func<BrainContext, Spot?> home) : IBehavior, IMultiStepBehavior
 {
-    public const float TalkDistance = 4f;
-    // Говорить — только на высоте NPC: из воздуха над ним сервер отвечает «Служба недоступна»
-    public const float TalkHeight = 3f;
-    // Сели — столько ждём, пока персонаж упадёт до высоты NPC
-    public static readonly TimeSpan FallMax = TimeSpan.FromSeconds(5);
-    // Куда встать у NPC: не упираться в него
-    private const float NpcStop = 2.5f;
     // NPC ищем у места, где он стоял, когда выбрали
     private const float NpcSearch = 30f;
-    // После бега сервер ещё с секунду отвечает «Выполняется другая операция»
+    // Подошли, а до NPC дальше дальности разговора на столько — ближе не встать (крыша над ним, обрыв): не говорим
+    private const float TalkSlack = 1f;
+    // Лавку из сумки — после секунды покоя: сразу после бега сервер отвечает «Выполняется другая операция»
     public static readonly TimeSpan Calm = TimeSpan.FromSeconds(1);
-    // Окно NPC открывает ответ сервера
-    public static readonly TimeSpan OpenWait = TimeSpan.FromSeconds(1.5);
+    // Окно NPC или лавки открывает ответ сервера (замер: 0,2–0,7 с после «привет»)
+    public static readonly TimeSpan OpenWait = TimeSpan.FromSeconds(1);
     // Прочность в памяти обновляет ответ сервера на ремонт
     public static readonly TimeSpan RepairWait = TimeSpan.FromSeconds(3);
     // Из сумки не починилось — снова через столько, потом вдвое дольше, но не дольше RetryMax
@@ -50,10 +47,12 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home) : IBehavior, 
     private Stage _stage;
     private bool _fromBag;
     private bool _gaveUp;
-    private FlightTrip? _trip;
+    private Trip? _trip;
+    // Подход к NPC на дальность разговора: поход и его итог (true — дошёл, false — нет, причина в _approachFailed)
+    private DriveAction? _approach;
+    private bool? _approached;
+    private string? _approachFailed;
     private DateTime? _calmSince;
-    // С какого времени у NPC ждём посадки и спуска до его высоты
-    private DateTime? _landedAt;
     private DateTime _stageAt;
     // Из сумки: когда пробовать снова и сколько раз подряд не вышло
     private DateTime? _retryAt;
@@ -120,25 +119,28 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home) : IBehavior, 
             return GiveUp(c, $"{npc.Name} в {distance:0} м — слишком далеко");
 
         _chatSeen = LastChat(w);
-        c.Log.Info($"Прочность {worn:0} % — лечу чинить к {npc.Name} ({distance:0} м)");
-        // Всегда перелётом, как бы близко ни был: пешком по прямой — в дом, в гору, под обрыв. Уже у NPC — перелёт сразу «на месте»;
-        // полётника нет — перелёт сам идёт пешком
-        _trip = new FlightTrip(new Spot(npc.Position, TripEnd.Ground), s.FlightHeight * 10);
+        (_approach, _approached, _approachFailed) = (null, null, null);
         _stage = Stage.ToNpc;
+        // Уже у NPC на его этаже — перелёт ни к чему, сразу подойти
+        if (Trip.There(c, new Spot(npc.Position, TripEnd.Ground)))
+            return Next(c, Stage.Approach, $"ремонт: иду к {npc.Name}");
+        // Всегда перелётом, как бы близко ни был: пешком по прямой — в дом, в гору, под обрыв; полётника нет — поход сам идёт пешком
+        _trip = new Trip(c, new Spot(npc.Position, TripEnd.Ground), s.FlightHeight * 10, what: npc.Name);
+        c.Log.Info($"Прочность {worn:0} % — {(_trip.Walking ? "иду" : "лечу")} чинить к {npc.Name} ({distance:0} м)");
         return Fly(c);
     }
 
     private bool Fly(BrainContext c)
     {
         var npc = c.Settings.Repair.Npc;
-        Status = $"ремонт: лечу к {npc?.Name}, {c.World.Host.Position.HorizontalDistanceTo(_trip!.To):0} м";
+        Status = $"ремонт: {(_trip!.Walking ? "иду" : "лечу")} к {npc?.Name}, {c.World.Host.Position.HorizontalDistanceTo(_trip.To):0} м";
         switch (_trip.Step(c))
         {
             case TripStep.Going:
                 return true;
             case TripStep.Arrived:
                 _trip = null;
-                return Next(c, Stage.Approach, "ремонт: иду к NPC");
+                return Next(c, Stage.Approach, $"ремонт: иду к {npc?.Name}");
             default:
                 var failed = _trip.Failed;
                 _trip = null;
@@ -146,7 +148,8 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home) : IBehavior, 
         }
     }
 
-    // У места: найти NPC (тот же вид, ближе всех к месту), подойти по прямой, постоять секунду и заговорить
+    // У места: найти NPC (тот же вид, ближе всех к месту), подойти на дальность разговора и сразу заговорить: «стоять» и «привет»
+    // игра принимает одним ходом
     private bool Approach(BrainContext c)
     {
         var w = c.World;
@@ -162,53 +165,25 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home) : IBehavior, 
             .OrderBy(n => n.Offset.Horizontal).FirstOrDefault();
         if (npc is null)
             return GiveUp(c, $"{saved.Name} на месте нет");
+        if (_approachFailed is { } why)
+            return GiveUp(c, $"не подошёл к {saved.Name}: {why}");
 
-        var here = w.Host.Position;
-        if (w.Host.Flying == true)
+        if (_approached != true)
         {
-            // В воздухе: долететь до места над NPC на своей высоте (вниз по пути — врезаться в дом) и сесть
-            _calmSince = null;
-            if (npc.Offset.Horizontal > TalkDistance)
+            _approach = new DriveAction(npc.Position, new DriveOptions
             {
-                c.Submit(new MoveAction(Toward(here, npc.Position, NpcStop) with { Height = here.Height }, tolerance: 1f, fly: true));
-                Status = $"ремонт: подлетаю к {saved.Name}";
-            }
-            else
-            {
-                _landedAt ??= c.Now;
-                if (c.Now - _landedAt >= FallMax)
-                    return GiveUp(c, $"не сел у {saved.Name}");
-                c.Submit(new FlyAction(up: false));
-                Status = "ремонт: сажусь";
-            }
-            return true;
-        }
-
-        if (npc.Offset.Horizontal > TalkDistance)
-        {
-            _calmSince = null;
-            c.Submit(new MoveAction(Toward(here, npc.Position, NpcStop), tolerance: 1f));
+                Reach = Travel.Reach.Npc, Near = npc.Position, What = saved.Name,
+                Air = w.Host.Flying == true ? new AirCosts() : null,
+            });
+            c.Submit(_approach);
             Status = $"ремонт: иду к {saved.Name}";
             return true;
         }
 
-        // Рядом по карте, но не на его высоте: после посадки ещё падаем — ждём; так и не спустились (крыша, обрыв) — не чиним.
-        // Из воздуха сервер говорить не даёт: «Служба недоступна»
-        if (Math.Abs(npc.Offset.Vertical) > TalkHeight)
-        {
-            _calmSince = null;
-            _landedAt ??= c.Now;
-            if (c.Now - _landedAt < FallMax)
-            {
-                Status = $"ремонт: спускаюсь к {saved.Name}";
-                return true;
-            }
-            return GiveUp(c, $"{saved.Name} {(npc.Offset.Vertical < 0 ? "ниже" : "выше")} на {Math.Abs(npc.Offset.Vertical):0} м — не спуститься к нему");
-        }
-        _landedAt = null;
-
-        if (!Calmed(c))
-            return true;
+        // Ближе не встать (на крыше над ним, под обрывом): из такой дали сервер говорить не даст
+        var away = w.Host.Position.DistanceTo(npc.Position);
+        if (away > Travel.Reach.Npc + TalkSlack)
+            return GiveUp(c, $"{saved.Name} в {away:0} м — ближе не подойти");
         if (c.Send(new NpcHelloAction(npc.Wid)) != SubmitStatus.Sent)
             return true;
         return Next(c, Stage.Hello, $"ремонт: говорю с {saved.Name}");
@@ -291,8 +266,8 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home) : IBehavior, 
             _stage = Stage.Idle;
             return false;
         }
-        c.Log.Info("Лечу обратно на фарм");
-        _trip = new FlightTrip(spot, c.Settings.Repair.FlightHeight * 10);
+        _trip = new Trip(c, spot, c.Settings.Repair.FlightHeight * 10, what: "места");
+        c.Log.Info(_trip.Walking ? "Иду обратно на фарм" : "Лечу обратно на фарм");
         _stage = Stage.Back;
         return Back(c);
     }
@@ -304,7 +279,7 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home) : IBehavior, 
             _stage = Stage.Idle;
             return false;
         }
-        Status = $"ремонт: лечу на фарм, {c.World.Host.Position.HorizontalDistanceTo(_trip.To):0} м";
+        Status = $"ремонт: {(_trip.Walking ? "иду" : "лечу")} на фарм, {c.World.Host.Position.HorizontalDistanceTo(_trip.To):0} м";
         switch (_trip.Step(c))
         {
             case TripStep.Going:
@@ -338,7 +313,7 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home) : IBehavior, 
     private bool Next(BrainContext c, Stage stage, string status)
     {
         (_stage, _stageAt, Status) = (stage, c.Now, status);
-        (_calmSince, _landedAt) = (null, null);
+        _calmSince = null;
         return true;
     }
 
@@ -360,17 +335,16 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home) : IBehavior, 
         c.Log.Warning($"Ремонт: {why} — до следующего «Старт» не чиню");
     }
 
-    // Точка на линии от перса к цели, не доходя до неё stop метров; высота — цели (земля у неё)
-    private static Position Toward(Position from, Position to, float stop)
+    public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
-        var dx = to.X - from.X;
-        var dy = to.Y - from.Y;
-        var length = (float)Math.Sqrt(dx * dx + dy * dy);
-        var keep = length <= stop ? 0f : (length - stop) / length;
-        return new Position(from.X + dx * keep, to.Height, from.Y + dy * keep);
+        _trip?.OnOutcome(c, outcome);
+        if (outcome.Action != _approach || outcome.Status == ActionStatus.Cancelled)
+            return;
+        _approach = null;
+        _approached = outcome.Status == ActionStatus.Confirmed;
+        if (_approached == false)
+            _approachFailed = outcome.Details;
     }
-
-    public void OnOutcome(BrainContext c, ActionOutcome outcome) => _trip?.OnOutcome(c, outcome);
 
     public void Reset()
     {
@@ -378,6 +352,7 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home) : IBehavior, 
         _gaveUp = false;
         (_failures, _retryAt) = (0, null);
         _trip = null;
+        (_approach, _approached, _approachFailed) = (null, null, null);
         _calmSince = null;
         Status = null;
     }

@@ -4,14 +4,12 @@ using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain;
 using Notes.Core.Logging;
-using Notes.Core.Navigation;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
 using Notes.Core.Travel;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
-using Bricks = Notes.Tests.Navigation.Bricks;
 
 namespace Notes.Tests.Brain;
 
@@ -29,12 +27,11 @@ public class RepairBehaviorTests
     private FakeDriver? _driver;
 
     /// <summary>Водитель-подделка (<see cref="FakeDriver"/>): походы — «drive …» в журнале вызовов, итог задаёт тест.</summary>
-    private FakeDriver Driver => _driver ??= new(_actions, _world);
+    private FakeDriver Driver => _driver ??= new(_actions, _world) { Teleport = true };
 
     /// <summary>Местность нового пути (<see cref="FakeLand"/>): своя — до первого хода мозга.</summary>
     private Land? _land = FakeLand.Flat();
 
-    private PathPlanner? _planner;
     private BotMode _mode = BotMode.FarmMobs;
     private int _seen;
     private int _flown;
@@ -85,9 +82,9 @@ public class RepairBehaviorTests
     }
 
     private IBotRunner Brain => _brain ??= BotModes.Create(_mode, new ActionRunner(new GameControl(_actions, driver: Driver), NullLogger.Instance),
-        Skills, _settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1), planner: _planner, land: _land);
+        Skills, _settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1), land: _land);
 
-    // Шаг мозга, потом ответ «игры»: взлёт, полёт, ход, ремонт
+    // Шаг мозга, потом ответ «игры»: взлёт, полёт и ход (у обхода ресурсов — свои), ремонт; походы водителя — у подделки
     private void Tick()
     {
         Brain.Tick(_world.Wait(0.25).Snapshot());
@@ -246,7 +243,7 @@ public class RepairBehaviorTests
         TickFor(60);
 
         Assert.Equal(1, Count("repair-all"));
-        Assert.Contains(_actions.FlyPoints, p => p.HorizontalDistanceTo(new Position(300, 0, 0)) < 1);
+        Assert.Contains("drive (300,0; 0,0; h 0,0) воздух сесть — Кузнец Чан Ху", _actions.Calls);
         Assert.True(_world.Position.HorizontalDistanceTo(new Position(0, 0, 0)) < 5, $"стоим в {_world.Position}");
     }
 
@@ -260,9 +257,10 @@ public class RepairBehaviorTests
         Assert.Equal(1, Count("npc-hello"));
         Assert.Equal(1, Count("repair-all"));
         Assert.Equal(1, Count("npc-back"));
-        Assert.Contains(_actions.FlyPoints, p => p.HorizontalDistanceTo(new Position(500, 0, 0)) < 1);
+        Assert.Contains("drive (500,0; 0,0; h 0,0) воздух сесть — Кузнец Чан Ху", _actions.Calls);
         // Обратно — в центр фарма: точка старта
-        Assert.True(_world.Position.HorizontalDistanceTo(new Position(0, 0, 0)) <= FlightTrip.Arrived);
+        Assert.Equal("drive (0,0; 0,0; h 0,0) воздух сесть — места", _actions.Calls.Last(c => c.StartsWith("drive")));
+        Assert.True(_world.Position.HorizontalDistanceTo(new Position(0, 0, 0)) <= Trip.Arrived);
         Assert.True(Logged("Вернулся на фарм"));
     }
 
@@ -274,8 +272,8 @@ public class RepairBehaviorTests
 
         TickFor(8);
 
-        Assert.Equal("fly-toggle", _actions.Calls[0]);
-        Assert.Contains(_actions.FlyPoints, p => p.Height == _settings.Repair.FlightHeight * 10);
+        Assert.Equal("drive (20,0; 0,0; h 0,0) воздух сесть — Кузнец Чан Ху", _actions.Calls[0]);
+        Assert.Equal(_settings.Repair.FlightHeight * 10, Driver.Options!.Air!.Cruise);
         Assert.Equal(1, Count("npc-hello"));
         Assert.Equal(1, Count("repair-all"));
     }
@@ -290,7 +288,7 @@ public class RepairBehaviorTests
 
         TickFor(8);
 
-        var landed = _actions.Calls.IndexOf("fly-toggle");
+        var landed = _actions.Calls.IndexOf("drive (2,0; 0,0; h 0,0) воздух сесть — Кузнец Чан Ху");
         var hello = _actions.Calls.IndexOf("npc-hello");
         Assert.True(landed >= 0 && hello > landed, string.Join(", ", _actions.Calls));
         Assert.Equal(1, Count("repair-all"));
@@ -305,40 +303,56 @@ public class RepairBehaviorTests
 
         TickFor(8);
 
-        // Перелётом: над ним сел, потом заговорил
-        Assert.True(_actions.Calls.IndexOf("fly-toggle") < _actions.Calls.IndexOf("npc-hello"));
+        // Перелётом: у него сел, подошёл на дальность разговора, потом заговорил
+        Assert.Equal(["drive (20,0; 0,0; h 0,0) воздух сесть — Кузнец Чан Ху", "drive (20,0; 0,0; h 0,0) дальность 4,5 — Кузнец Чан Ху", "npc-hello"],
+            _actions.Calls.Take(3));
         Assert.Equal(1, Count("repair-all"));
     }
 
     [Fact]
     public void NpcFarBelowOnGroundIsNotTalkedTo()
     {
-        // Стоим на крыше над кузнецом: вниз не спуститься — не говорим и не чиним
+        // Стоим на крыше над кузнецом: водитель «дошёл» — ближе не встать; из такой дали не говорим и не чиним
+        Driver.Teleport = false;
         Smith(new Position(2, 0, 0));
-        _world.Flying = false;
         _world.Position = new Position(0, 10, 0);
+        TickFor(1);
+        Assert.Equal("drive (2,0; 0,0; h 0,0) дальность 4,5 — Кузнец Чан Ху", _actions.Calls.Single());
 
-        TickFor(8);
+        Driver.Finish(DriveStatus.Arrived, "ближе не встать: до цели 10,2 м");
+        TickFor(2);
 
         Assert.Equal(0, Count("npc-hello"));
-        Assert.True(Logged("ниже на 10 м"));
+        Assert.True(Logged("Кузнец Чан Ху в 10 м — ближе не подойти"));
+    }
+
+    // У NPC: подойти на дальность разговора (к чему идём — он: его сторожа не помеха) и заговорить сразу, без секунды покоя
+    [Fact]
+    public void ApproachesToTalkReachAndSaysHelloAtOnce()
+    {
+        Smith(new Position(3, 0, 0));
+
+        TickFor(1);
+
+        Assert.Equal(["drive (3,0; 0,0; h 0,0) дальность 4,5 — Кузнец Чан Ху", "npc-hello"], _actions.Calls.Take(2));
+        Assert.Equal(new Position(3, 0, 0), Driver.Options!.Near);
     }
 
     [Fact]
-    public void NpcBelowDaisEdgeIsReachedByOurPath()
+    public void ApproachFailedGivesUpAndGoesBack()
     {
-        // Стоим на помосте 4 м, кузнец внизу у края в 3,5 м по карте: раньше «на месте» по горизонтали и «ниже на 4 м — не
-        // спуститься»; с помоста сойти можно — сходим нашим путём и чиним
-        _planner = new PathPlanner((_, _, _, _) => Bricks.Space(0, Bricks.Box(-10, -10, -1, 1, 10, 4)));
-        _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0));
-        Smith(new Position(3.5f, 0, 0));
-        _world.Position = new Position(0, 4, 0);
+        Driver.Teleport = false;
+        _settings.Target.FarmPoints = [FarmPoint.At("Поляна", new Position(-100, 0, 0))];
+        _settings.Target.FarmCenter = "Поляна";
+        Smith(new Position(3, 0, 0));
+        TickFor(1);
 
-        TickFor(8);
+        Driver.Finish(DriveStatus.Failed, "застрял 9 раз");
+        TickFor(1);
 
-        Assert.False(Logged("не спуститься"));
-        Assert.Equal(1, Count("npc-hello"));
-        Assert.Equal(1, Count("repair-all"));
+        Assert.True(Logged("не подошёл к Кузнец Чан Ху: застрял 9 раз"));
+        Assert.Equal(0, Count("npc-hello"));
+        Assert.StartsWith("drive (-100,0; 0,0; h 0,0) воздух сесть", _actions.Calls.Last());
     }
 
     [Fact]
@@ -370,7 +384,7 @@ public class RepairBehaviorTests
 
         Assert.True(Logged("на месте нет"));
         Assert.Equal(0, Count("npc-hello"));
-        Assert.True(_world.Position.HorizontalDistanceTo(new Position(0, 0, 0)) <= FlightTrip.Arrived);
+        Assert.True(_world.Position.HorizontalDistanceTo(new Position(0, 0, 0)) <= Trip.Arrived);
     }
 
     [Fact]
