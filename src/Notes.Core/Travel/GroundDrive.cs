@@ -112,6 +112,9 @@ public sealed record DriveState(DriveStatus Status, string Reason, Position Goal
     public static readonly DriveState Idle = new(DriveStatus.Stopped, "", default, "", [], 0, 0);
 
     public bool Done => Status is DriveStatus.Arrived or DriveStatus.Failed or DriveStatus.Stopped;
+
+    /// <summary>Номер похода у <see cref="Driver"/> (<see cref="IDriver.Go"/>); 0 — походов не было.</summary>
+    public int Trip { get; init; }
 }
 
 /// <summary>Шаг водителя: команда (null — старая ещё в силе), строки в лог, квадрат, который попросить построить.</summary>

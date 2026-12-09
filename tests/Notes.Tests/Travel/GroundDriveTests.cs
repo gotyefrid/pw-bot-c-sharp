@@ -389,8 +389,9 @@ public class DriverTests
         public volatile bool Frozen;
         public Position At = new(0, 0, 0);
         public DriveMove? Last;
+        public Position Sent;
 
-        public void RunTo(Position point) => (At, Last) = (Frozen ? At : point, DriveMove.Run);
+        public void RunTo(Position point) => (At, Last, Sent) = (Frozen ? At : point, DriveMove.Run, point);
         public void SwimTo(Position point) => (At, Last) = (Frozen ? At : point, DriveMove.Swim);
         public void Stand(Position at) => Last = DriveMove.Stand;
         public void FlyTo(Position point) => (At, Last) = (Frozen ? At : point, DriveMove.Fly);
@@ -414,5 +415,61 @@ public class DriverTests
         state = driver.Run(new Position(0, 0, 0), null, TimeSpan.FromSeconds(5), cancel.Token);
         Assert.Equal(DriveStatus.Stopped, state.Status);
         Assert.Equal(DriveMove.Stand, control.Last);
+    }
+
+    [Fact]
+    public void ReleaseEndsOnlyCurrentTripAndSendsNothing()
+    {
+        var map = new ScriptMap { Path = from => ScriptMap.Route(from, NavRouteStatus.Found, 1, (30, 0)) };
+        var control = new Teleport { Frozen = true };
+        using var driver = new Driver(map, Bricks.Flat(0), control, () => new DriveHost(control.At));
+
+        var first = driver.Go(new Position(30, 0, 0));
+        var second = driver.Go(new Position(30, 0, 0));
+        Assert.Equal(first + 1, second);
+        Assert.Equal(second, driver.State.Trip);
+        WaitFor(() => control.Last == DriveMove.Run);
+
+        // Прежний поход уже не текущий — не трогает
+        driver.Release(first);
+        Assert.False(driver.State.Done);
+
+        // Текущий — кончен без «стоять», игре больше ничего
+        driver.Release(second);
+        Assert.Equal(DriveStatus.Stopped, driver.State.Status);
+        Assert.Equal(second, driver.State.Trip);
+        control.Last = null;
+        Thread.Sleep(300);
+        Assert.Null(control.Last);
+    }
+
+    [Fact]
+    public void MoveGoalReplansOnlyAfterThreeMetersAndOneSecond()
+    {
+        var map = new ScriptMap { PathTo = (from, to) => ScriptMap.Route(from, NavRouteStatus.Found, 1, (to.X, to.Y)) };
+        var control = new Teleport { Frozen = true };
+        using var driver = new Driver(map, Bricks.Flat(0), control, () => new DriveHost(control.At));
+
+        var trip = driver.Go(new Position(100, 0, 0));
+        driver.MoveGoal(new Position(102, 0, 0));    // ближе 3 м — тот же путь
+        driver.MoveGoal(new Position(110, 0, 0));    // не прошла секунда — тот же путь
+        Assert.Equal(100, driver.State.Goal.X);
+
+        Thread.Sleep(1050);
+        driver.MoveGoal(new Position(110, 0, 0));
+        Assert.Equal(110, driver.State.Goal.X);
+        Assert.Equal(trip, driver.State.Trip);
+        WaitFor(() => control.Sent.X == 110);
+        Assert.False(driver.State.Done);
+    }
+
+    private static void WaitFor(Func<bool> condition)
+    {
+        var until = DateTime.UtcNow.AddSeconds(3);
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < until, "не дождались");
+            Thread.Sleep(10);
+        }
     }
 }
