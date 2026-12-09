@@ -24,7 +24,7 @@ public class MeditationBehaviorTests
     private FakeDriver? _driver;
 
     /// <summary>Водитель-подделка (<see cref="FakeDriver"/>): походы — «drive …» в журнале вызовов, итог задаёт тест.</summary>
-    private FakeDriver Driver => _driver ??= new(_actions, _world);
+    private FakeDriver Driver => _driver ??= new(_actions, _world) { Teleport = true };
 
     /// <summary>Местность нового пути (<see cref="FakeLand"/>): своя — до первого хода мозга.</summary>
     private Land? _land = FakeLand.Flat();
@@ -50,10 +50,8 @@ public class MeditationBehaviorTests
     }
 
     private int _seen;
-    private int _flown;
-    private int _walked;
 
-    // Шаг мозга, потом ответ «игры» на то, что он отправил: полёт, бег, сесть и встать
+    // Шаг мозга, потом ответ «игры» на то, что он отправил: сесть и встать (походы — у водителя)
     private void Tick(double seconds = 0.25)
     {
         Brain.Tick(_world.Wait(seconds).Snapshot());
@@ -61,17 +59,6 @@ public class MeditationBehaviorTests
         {
             switch (call.Split(' ')[0])
             {
-                case "fly-toggle":
-                    _world.Flying = _world.Flying != true;
-                    if (_world.Flying == false)
-                        _world.Position = _world.Position with { Height = 0 };
-                    break;
-                case "fly":
-                    _world.Position = _actions.FlyPoints[_flown++];
-                    break;
-                case "move":
-                    _world.Position = _actions.MovePoints[_walked++];
-                    break;
                 case "sit":
                     _world.Sitting = true;
                     break;
@@ -197,8 +184,10 @@ public class MeditationBehaviorTests
 
         TickUntil(() => _world.Sitting == true);
 
+        // Сесть здесь: поход «в воздухе, сесть» к себе, без высоты перелёта
+        Assert.Equal("drive (10,0; 10,0; h 100,0) воздух сесть — места медитации", _actions.Calls[0]);
+        Assert.Null(Driver.Options!.Air!.Cruise);
         Assert.False(_world.Flying);
-        Assert.True(_world.Position.HorizontalDistanceTo(new Position(10, 0, 10)) <= FlightTrip.Arrived);
     }
 
     [Fact]
@@ -210,7 +199,8 @@ public class MeditationBehaviorTests
 
         TickUntil(() => _world.Sitting == true);
 
-        Assert.True(_world.Position.HorizontalDistanceTo(new Position(300, 0, 0)) <= FlightTrip.Arrived);
+        Assert.Equal("drive (300,0; 0,0; h 0,0) воздух сесть — места медитации", _actions.Calls[0]);
+        Assert.Equal(_settings.Meditation.FlightHeight * 10, Driver.Options!.Air!.Cruise);
         Assert.False(_world.Flying);
     }
 
@@ -230,7 +220,7 @@ public class MeditationBehaviorTests
         _world.Hp = 500;
         _world.Mp = 500;
 
-        TickUntil(() => _world.Sitting == false && _world.Flying == true && _world.Position.DistanceTo(farm) <= FlightTrip.Arrived);
+        TickUntil(() => _world.Sitting == false && _world.Flying == true && _world.Position.DistanceTo(farm) <= Trip.Arrived);
     }
 
     [Fact]
@@ -238,17 +228,20 @@ public class MeditationBehaviorTests
     {
         _settings.Meditation.Points = [FarmPoint.At("Медитация 1", new Position(3000, 0, 0))];
         _settings.Meditation.Point = "Медитация 1";
+        Driver.Teleport = false;
         _world.Hp = 200;
         Tick();
         Tick();
-        var flights = _actions.FlyPoints.Count;
+        Assert.StartsWith("drive (3000,0; 0,0; h 0,0) воздух сесть", _actions.Calls[0]);
 
         _world.AddMob(0x80000001, "Волк", 5, targetWid: FakeWorld.HostWid);
         Tick();
         Tick();
 
+        // Путь брошен: водитель встал, тело свободно для боя
         Assert.Equal(0, Count("sit"));
-        Assert.Equal(flights, _actions.FlyPoints.Count);
+        Assert.Contains($"drive {_world.Position} стоять", _actions.Calls);
+        Assert.Single(_actions.Calls, c => c.StartsWith("drive (3000"));
     }
 
     // Было 19.11: MP 12/1884, а бот бил моба за мобом и ни разу не сел

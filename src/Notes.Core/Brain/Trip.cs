@@ -113,6 +113,14 @@ public sealed class Trip
         return TripStep.Going;
     }
 
+    /// <summary>Поход больше не нужен (напали, выключили): водитель встаёт, тело свободно для других.</summary>
+    public void Cancel(BrainContext c)
+    {
+        if (_drive is { } drive)
+            c.Forget(drive);
+        _drive = null;
+    }
+
     private DriveOptions Options(BrainContext c, bool air) => new()
     {
         Tolerance = WalkTolerance,

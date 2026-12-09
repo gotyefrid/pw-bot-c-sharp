@@ -11,7 +11,7 @@ namespace Notes.Core.Brain;
 /// <summary>
 /// Медитация («Общее → Медитация»): когда нет боя и HP или MP (или оба — как настроено) по порогу — сесть медитировать; сидя —
 /// держать ход, пока все включённые не поднимутся до своих порогов «вставать»; тогда встать. Где: выбрана точка медитации —
-/// долететь до неё (<see cref="FlightTrip"/> на своей высоте) и сесть на землю; «Здесь» — в воздухе сесть на землю под собой,
+/// добраться до неё (<see cref="Trip"/> на своей высоте) и сесть на землю; «Здесь» — в воздухе сесть на землю под собой (водитель садится на сушу вне агра),
 /// на земле — на месте. Улетали или садились с полётника — после медитации обратно на фарм (<see cref="BrainContext.FarmSpot"/>,
 /// как велит точка: на землю или зависнуть в воздухе). Напали или идёт бой — встаём, путь бросаем, ход — бою; после боя решаем
 /// заново. Не долетели до точки — садимся «здесь». Пора медитировать — ход не отдаём (никого в цель не берём), пока не сядем;
@@ -25,7 +25,7 @@ public sealed class MeditationBehavior : IBehavior
 
     private DateTime _nextTry = DateTime.MinValue;
     private bool _toldNoCapability;
-    private FlightTrip? _trip;
+    private Trip? _trip;
     // Путь к месту медитации (true) или обратно на фарм (false)
     private bool _toSeat;
     // Улетали с фарма или садились с полётника — после медитации обратно на фарм
@@ -44,7 +44,7 @@ public sealed class MeditationBehavior : IBehavior
         var host = w.Host;
         if (!s.Enabled)
         {
-            _trip = null;
+            Drop(c);
             return false;
         }
 
@@ -70,7 +70,7 @@ public sealed class MeditationBehavior : IBehavior
                 Stand(c);
             }
 
-            _trip = null;
+            Drop(c);
             return false;
         }
 
@@ -113,16 +113,17 @@ public sealed class MeditationBehavior : IBehavior
         // Где сесть: точка медитации (если не долетели в этот раз — здесь); в воздухе над местом — сесть на землю
         var point = _here ? null : s.FindPoint();
         var seat = point is not null ? new Spot(point.Position, TripEnd.Ground) : new Spot(host.Position, TripEnd.Ground);
-        if (point is not null && !FlightTrip.There(c, seat))
+        if (point is not null && !Trip.There(c, seat))
         {
-            c.Log.Info($"Медитация: {why} — лечу к точке «{point.Name}» ({host.Position.HorizontalDistanceTo(point.Position):0} м)");
-            return StartTrip(c, seat, toSeat: true);
+            c.Log.Info($"Медитация: {why} — к точке «{point.Name}» ({host.Position.HorizontalDistanceTo(point.Position):0} м)");
+            return StartTrip(c, seat, c.Settings.Meditation.FlightHeight * 10, toSeat: true);
         }
 
+        // Сесть здесь: поход водителя «в воздухе, сесть» к себе
         if (host.Flying == true)
         {
             c.Log.Info($"Медитация: {why} — сажусь на землю");
-            return StartTrip(c, seat, toSeat: true);
+            return StartTrip(c, seat, 0, toSeat: true);
         }
 
         c.Log.Info($"Медитация: {why} — сажусь");
@@ -133,9 +134,9 @@ public sealed class MeditationBehavior : IBehavior
         return true;
     }
 
-    private bool StartTrip(BrainContext c, Spot to, bool toSeat)
+    private bool StartTrip(BrainContext c, Spot to, float cruise, bool toSeat)
     {
-        _trip = new FlightTrip(to, c.Settings.Meditation.FlightHeight * 10);
+        _trip = new Trip(c, to, cruise, what: toSeat ? "места медитации" : "места");
         _toSeat = toSeat;
         if (toSeat)
             _mustReturn = true;
@@ -144,9 +145,10 @@ public sealed class MeditationBehavior : IBehavior
 
     private bool Fly(BrainContext c)
     {
+        var go = _trip!.Walking ? "иду" : "лечу";
         Status = _toSeat
-            ? $"медитация: лечу на место, {c.World.Host.Position.HorizontalDistanceTo(_trip!.To):0} м"
-            : $"медитация: лечу на фарм, {c.World.Host.Position.HorizontalDistanceTo(_trip!.To):0} м";
+            ? $"медитация: {go} на место, {c.World.Host.Position.HorizontalDistanceTo(_trip.To):0} м"
+            : $"медитация: {go} на фарм, {c.World.Host.Position.HorizontalDistanceTo(_trip.To):0} м";
         var step = _trip.Step(c);
         if (step == TripStep.Going)
             return true;
@@ -177,14 +179,21 @@ public sealed class MeditationBehavior : IBehavior
     // После медитации — обратно на фарм, как велит его точка; уже там или центра нет — ничего
     private bool GoBack(BrainContext c)
     {
-        if (c.FarmSpot is not { } spot || FlightTrip.There(c, spot))
+        if (c.FarmSpot is not { } spot || Trip.There(c, spot))
         {
             _mustReturn = false;
             return false;
         }
 
-        c.Log.Info("Медитация: лечу обратно на фарм");
-        return StartTrip(c, spot, toSeat: false);
+        c.Log.Info("Медитация: обратно на фарм");
+        return StartTrip(c, spot, c.Settings.Meditation.FlightHeight * 10, toSeat: false);
+    }
+
+    // Путь бросаем (напали, выключили): водитель встаёт, ход — другим
+    private void Drop(BrainContext c)
+    {
+        _trip?.Cancel(c);
+        _trip = null;
     }
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
