@@ -74,6 +74,8 @@ public sealed class NavMap : IDriveMap, IDisposable
     private const int MaxPolys = 8192, MaxStraight = 2048, IterationsPerStep = 256;
     // Проверка остатка пути: стена ближе этого к концу отрезка — не помеха (поворот пути — у края сетки, на самом её ребре), м
     private const float EdgeSlack = 0.3f, RayNudge = 0.1f;
+    // Срезанный угол у края сетки: луч упёрся посреди отрезка, а до точки поворота (она на сетке) ближе этого — не помеха, м
+    private const float CornerCut = 0.5f;
     // Шагов через задетые вершины на отрезок не больше
     private const int MaxRayHops = 16;
     // Этаж конца отрезка: пол Местности под последним многоугольником луча не дальше этого от высоты точки, м
@@ -705,9 +707,17 @@ public sealed class NavMap : IDriveMap, IDisposable
                     return null;
                 if (Step(from0, target, filter) is var (stepRef, stepAt))
                     (startRef, start) = (stepRef, stepAt);
-                // Начало отрезка — точка поворота: шаг не нашёлся (у края сетки) — луч из неё как есть; посреди — стена
+                // Начало отрезка — точка поворота: шаг не нашёлся (у края сетки) — луч из неё как есть; посреди — стена, кроме
+                // срезанного угла: до точки ближе CornerCut, а сама она на сетке (вершина у края: луч вдоль края выходит за него
+                // клином между многоугольниками — у крутого берега на 1 м отрезка) — остаток напрямик
                 else if (hops > 0)
-                    return null;
+                {
+                    var rest = Flat(end, from0);
+                    if (rest > CornerCut || Step(target, target, filter) is not var (endRef, _))
+                        return null;
+                    (cost, startRef, prevRef) = (cost + rest, endRef, 0);
+                    break;
+                }
                 var hit = new DtRaycastHit { path = _rayPath, maxPath = _rayPath.Length };
                 var status = _query.Raycast(startRef, start, target, filter, DtRaycastOptions.DT_RAYCAST_USE_COSTS, ref hit, prevRef);
                 if (status.Failed() || hit.pathCount == 0)

@@ -20,9 +20,15 @@ internal sealed class NavWorld : IDisposable
 
     public NavWorld((float MinX, float MinY, float MaxX, float MaxY) area, Func<float, float, float> ground, SceneWater? water = null,
         NavMapOptions? options = null, params ConvexBrush[] bodies)
+        : this(area, new FakeMap(ground, water is null ? null : new Func<float, float, float?>(water.SurfaceAt), bodies),
+            new Land((x, y) => ground(x, y), bodies, water), options)
     {
-        Map = new FakeMap(ground, water is null ? null : new Func<float, float, float?>(water.SurfaceAt), bodies);
-        Land = new Land((x, y) => ground(x, y), bodies, water);
+    }
+
+    /// <summary>Место из файлов клиента (или другой карты) и её Местность.</summary>
+    public NavWorld((float MinX, float MinY, float MaxX, float MaxY) area, IMapGeometry map, Land land, NavMapOptions? options = null)
+    {
+        (Map, Land) = (map, land);
         var builder = new NavTileBuilder(Map, Settings);
         var grid = builder.Grid;
         var tiles = grid.TilesIn(Snap(area.MinX, grid.OriginX, false), Snap(area.MinY, grid.OriginY, false),
@@ -36,7 +42,7 @@ internal sealed class NavWorld : IDisposable
         Nav = new NavMap(grid, (quad, part) => parts.TryGetValue((quad, part), out var p) ? p : null, Land, options);
     }
 
-    public FakeMap Map { get; }
+    public IMapGeometry Map { get; }
     public Land Land { get; }
     public NavMap Nav { get; }
 
@@ -271,6 +277,27 @@ public class NavMapTests
         world.Settle();
         Assert.Null(world.Nav.RouteCost(P(525, 490), [P(525, 550)]).Result);
         Assert.NotNull(world.Nav.RouteCost(P(525, 490), [P(530, 530), P(525, 550)]).Result);
+    }
+
+    // Крутой берег озера (1.3.6, −1239; 371): путь из воды на берег — последний метр к вершине у края сетки. Остаток пути от любого
+    // места на нём проходим (луч вдоль края выходил клином за сетку — «старый перекрыт» раз в 0,5 с до самого берега)
+    [Fact]
+    public void RealClient136RestOfRouteUpSteepBankIsPassable()
+    {
+        var land = LandFloorsTests.RealLand("comeback136", "NOTES_COMEBACK136_DIR", out var files);
+        using var world = new NavWorld((-1270, 360, -1230, 390), files, land);
+        var route = world.Path(-1260, 382, 216, -1238.8f, 370.2f, 218.02f);
+        Assert.True(route.Status == NavRouteStatus.Found, route.Reason);
+        var points = route.Points.Select(p => p.At).ToList();
+        for (var s = 0; s < points.Count - 1; s++)
+            for (var t = 0f; t < 1; t += 0.1f)
+            {
+                var (a, b) = (points[s], points[s + 1]);
+                // Перс — на полу (в воде — на поверхности: водитель ставит его так для сетки)
+                float x = a.X + (b.X - a.X) * t, y = a.Y + (b.Y - a.Y) * t, h = a.Height + (b.Height - a.Height) * t;
+                var at = new Position(x, land.FloorNear(x, y, h)?.Height ?? h, y);
+                Assert.True(world.Nav.RouteCost(at, points.Skip(s + 1).ToList()).Result is not null, $"отрезок {s}, {t:0.0}: {at}");
+            }
     }
 
     [Fact]

@@ -319,13 +319,16 @@ public class LandFloorsTests
         return ((float)Math.Round(floor.Height, 2), floor.Kind);
     }
 
-    internal static Land RealLand(string server, string variable)
+    internal static Land RealLand(string server, string variable) => RealLand(server, variable, out _);
+
+    internal static Land RealLand(string server, string variable, out MapFiles files)
     {
         var directory = Environment.GetEnvironmentVariable(variable);
         Assert.SkipUnless(System.IO.Directory.Exists(directory), $"Не задана {variable} — папка element клиента {server}");
         var format = new ProfileCatalog().Load(server).Data.GameFiles.Pck;
         var map = MapFiles.Open(directory!, GuidePoints.MainWorld, format, out var problem);
         Assert.True(map is not null, problem);
-        return new Land(map!);
+        files = map!;
+        return new Land(files);
     }
 }
