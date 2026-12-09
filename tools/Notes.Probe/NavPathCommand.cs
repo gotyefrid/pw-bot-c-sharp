@@ -24,6 +24,7 @@ internal static class NavPathCommand
         "  nav path X1 Y1 H1 X2 Y2 H2 | here X Y H [PID] [файл.html] [--store папка] [--game папка] [--build]  путь по навсетке\n"
         + "            (только расчёт): состояние места, загрузка квадратов, поиск, длина, секунды, точки с видом пола и «сетка − Местность»\n"
         + "            по высоте; высота 0 — пол по Местности; here — от перса (память только читается), NPC и агр мобов вокруг;\n"
+        + "            --mob X Y R — ненастоящий агрессивный моб с агром R м (обход агра без похода к мобам; можно несколько);\n"
         + "            --build — недостроенный квадрат построить в этом процессе перед поиском";
 
     // Картинка — место вокруг пути с запасом, м
@@ -31,6 +32,19 @@ internal static class NavPathCommand
 
     public static int Run(ServerProfile profile, string[] args, NavBuildJob job, string? gameDir, IReadOnlyList<string> words)
     {
+        // --mob X Y R — ненастоящий агрессивный моб; высота — пол по Местности
+        var fakeMobs = new List<(float X, float Y, float R)>();
+        var rest = new List<string>();
+        for (var i = 0; i < words.Count; i++)
+            if (words[i] == "--mob" && i + 3 < words.Count && Number(words[i + 1]) is { } mx && Number(words[i + 2]) is { } my
+                && Number(words[i + 3]) is { } mr)
+            {
+                fakeMobs.Add((mx, my, mr));
+                i += 3;
+            }
+            else
+                rest.Add(words[i]);
+        words = rest;
         var here = words.FirstOrDefault() == "here";
         var build = words.Contains("--build");
         var file = words.FirstOrDefault(w => w.EndsWith(".html", StringComparison.OrdinalIgnoreCase)) ?? "navpath.html";
@@ -87,6 +101,7 @@ internal static class NavPathCommand
         // Высота 0 — не знаю: пол по Местности у земли
         from = WithFloor(land, from);
         to = WithFloor(land, to);
+        mobs.AddRange(fakeMobs.Select((m, i) => new NavMob(-1 - i, WithFloor(land, new Position(m.X, 0, m.Y)), m.R)));
         Console.WriteLine($"Откуда {Fmt(from)}, куда {Fmt(to)}, по прямой {from.HorizontalDistanceTo(to):0} м; склад {store.Root}");
 
         foreach (var quad in new[] { grid.QuadAt(from.X, from.Y), grid.QuadAt(to.X, to.Y) }.OfType<int>().Distinct())
