@@ -704,8 +704,7 @@
                         ToolTip="Персонаж оказался за радиусом фарма (погнался за мобом), а целей нет 2 с — бежит в центр и ждёт там. Внутри радиуса стоит на месте" />
               <ComboBox DockPanel.Dock="Right" Width="90" Margin="6,0,0,0" ItemsSource="{Binding Farm.ApproachPaths}" DisplayMemberPath="Title"
                         SelectedValuePath="Path" SelectedValue="{Binding Settings.Target.ReturnPath}"
-                        Visibility="{Binding CanChoosePath, Converter={StaticResource Visible}}"
-                        ToolTip="Умно — в обход препятствий, как клик по карте. Прямо — по прямой, как клик по земле" />
+                        ToolTip="Умно — в обход препятствий. Прямо — по прямой, как клик по земле" />
             </DockPanel>
             <DockPanel Style="{StaticResource SettingRow}">
               <TextBlock Text="Пешком к центру, если ближе, м" VerticalAlignment="Center"

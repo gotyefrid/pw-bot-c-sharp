@@ -264,10 +264,10 @@ internal sealed class FakeActions : IGameActions, IGameKeys
     public CallResult UseItem(InventoryItem item) => Record($"use {item.Slot}");
     public CallResult SummonPet(int cage) => Record($"summon {cage}");
     public CallResult RecallPet() => Record("recall");
-    public CallResult MoveTo(Position point, MoveWay way)
+    public CallResult MoveTo(Position point)
     {
         MovePoints.Add(point);
-        return Record(way == MoveWay.GameRoute ? $"move {point} автопуть" : $"move {point}");
+        return Record($"move {point}");
     }
 
     /// <summary>Куда просили идти — по порядку.</summary>

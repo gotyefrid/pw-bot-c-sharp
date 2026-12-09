@@ -471,7 +471,7 @@ public class GameCallerTests
         PutHost(host);
         _memory.WriteUInt32(host + Profile.Host.WorkMan, workMan);
 
-        var result = Caller().MoveTo(new Position(-1800f, 220f, -110.5f), MoveWay.Straight);
+        var result = Caller().MoveTo(new Position(-1800f, 220f, -110.5f));
 
         Assert.True(result.Ok, result.Details);
         var run = _runner.Runs.Single();
@@ -500,7 +500,7 @@ public class GameCallerTests
     [Fact]
     public void MoveToTakesStartArgsFromProfile()
     {
-        // Comeback 1.4.6: SetDestination(5, &point) — автопуть, StartWork(1, work, 0) — на аргумент меньше, чем в 1.3.6
+        // Comeback 1.4.6: StartWork(1, work, 0) — на аргумент меньше, чем в 1.3.6
         const uint host = 0x1FA1F868, workMan = 0x2222_0000;
         PutHost(host);
         _memory.WriteUInt32(host + Profile.Host.WorkMan, workMan);
@@ -517,28 +517,12 @@ public class GameCallerTests
                 [GameFunctions.WorkMoveSetDestination] = new GameFunction { Rva = destination.Rva, Signature = destination.Signature,
                     Convention = destination.Convention, Args = ["type", "data"] },
             },
-            MoveTypes = new MoveTypes { Direct = 0, Smart = 5 },
+            MoveTypes = new MoveTypes { Direct = 0 },
         };
 
-        var result = Caller(profile).MoveTo(new Position(1f, 2f, 3f), MoveWay.GameRoute);
+        var result = Caller(profile).MoveTo(new Position(1f, 2f, 3f));
 
         Assert.True(result.Ok, result.Details);
-        Assert.Equal(StubBuilder.MoveTo(workMan, Address(GameFunctions.WorkCreate), Address(GameFunctions.WorkMoveSetDestination),
-            [5, DataAddress], Address(GameFunctions.WorkStart), [1, null, 0]), _runner.Runs.Single().Stub);
-    }
-
-    [Fact]
-    public void MoveToWithoutSmartPathGoesDirect()
-    {
-        // Автопуть у сервера не найден — просьба «автопуть игры» бежит по прямой (тип 0)
-        const uint host = 0x1FA1F868, workMan = 0x2222_0000;
-        PutHost(host);
-        _memory.WriteUInt32(host + Profile.Host.WorkMan, workMan);
-        var profile = new ProfileData { Base = Profile.Base, Host = Profile.Host, Functions = Profile.Functions, MoveTypes = new MoveTypes() };
-
-        Assert.Equal("у сервера нет автопути", Caller(profile).Capabilities.WhyNot(Capability.SmartMove));
-        Caller(profile).MoveTo(new Position(1f, 2f, 3f), MoveWay.GameRoute);
-
         Assert.Equal(StubBuilder.MoveTo(workMan, Address(GameFunctions.WorkCreate), Address(GameFunctions.WorkMoveSetDestination),
             [0, DataAddress], Address(GameFunctions.WorkStart), [1, null, 0]), _runner.Runs.Single().Stub);
     }

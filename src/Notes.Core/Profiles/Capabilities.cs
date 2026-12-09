@@ -10,9 +10,6 @@ public enum Capability
     /// <summary>Идти в точку: менеджер работ персонажа и три его функции.</summary>
     Move,
 
-    /// <summary>Бег с автопутём (в обход препятствий), как кликом по карте.</summary>
-    SmartMove,
-
     /// <summary>Лететь в точку вместе с её высотой.</summary>
     FlyTo,
 
@@ -87,7 +84,6 @@ public sealed class Capabilities
         }
 
         Set(Capability.Move, move);
-        Set(Capability.SmartMove, move ?? (profile.MoveTypes.Smart == 0 ? "у сервера нет автопути" : null));
         Set(Capability.FlyTo, move ?? (profile.MoveTypes.Fly == 0 ? "полёт в точку с высотой не найден для этого сервера" : null));
         Set(Capability.Cancel, First(GameFunctions.CancelAction));
         Set(Capability.RecallPet, First(GameFunctions.RecallPet));

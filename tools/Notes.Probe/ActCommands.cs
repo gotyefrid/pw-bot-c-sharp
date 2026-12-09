@@ -109,7 +109,7 @@ internal static class ActCommands
         var run = at >= 0 && at + 1 < args.Length && int.TryParse(args[at + 1], out var ms) ? ms : 0;
         if (run > 0)
         {
-            Console.WriteLine($"Бегу к NPC {run} мс: {caller.MoveTo(npc.Position, MoveWay.Straight).Details}");
+            Console.WriteLine($"Бегу к NPC {run} мс: {caller.MoveTo(npc.Position).Details}");
             Thread.Sleep(run);
             w = reader.Read();
         }
@@ -120,7 +120,7 @@ internal static class ActCommands
 
         var watch = Stopwatch.StartNew();
         if (args.Contains("--stop"))
-            Console.WriteLine($"Стоять: {caller.MoveTo(w.Host.Position, MoveWay.Straight).Details}");
+            Console.WriteLine($"Стоять: {caller.MoveTo(w.Host.Position).Details}");
         Console.WriteLine($"Привет: {caller.NpcHello(npc.Wid).Details} ({watch.ElapsedMilliseconds} мс)");
         while (watch.Elapsed < TimeSpan.FromSeconds(3))
         {

@@ -220,7 +220,6 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
             _config.App.Connection.ServerId = value.Id;
             SaveSettings();
-            OnPropertyChanged(nameof(CanChoosePath));
             OnPropertyChanged(nameof(CanRecallPet));
             OnPropertyChanged(nameof(CanStashToBank));
             OnPropertyChanged(nameof(CanRepairFromBag));
@@ -904,9 +903,6 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
     /// <summary>Карточка «Медитация» — только у сервера, где найдены команды «сесть/встать» и признак «сидит».</summary>
     public bool CanMeditate => _profile.Capabilities.Has(Capability.Meditate);
-
-    /// <summary>Выбор «Умно/Прямо» — только у сервера с автопутём; у остальных бег всегда по прямой.</summary>
-    public bool CanChoosePath => _profile.Capabilities.Has(Capability.SmartMove);
 
     /// <summary>
     /// Любая правка настройки (привязкой — сообщают сами настройки, из кода — так же или явным вызовом): через 0,5 с после

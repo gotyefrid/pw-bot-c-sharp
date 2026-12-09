@@ -15,11 +15,11 @@ namespace Notes.Core.Session;
 /// <param name="warning">Команда не ушла — почему.</param>
 public sealed class CallerDriveControl(IGameActions caller, Action<string> warning) : IDriveControl
 {
-    public void RunTo(Position point) => Report(caller.MoveTo(point, MoveWay.Straight));
+    public void RunTo(Position point) => Report(caller.MoveTo(point));
 
-    public void SwimTo(Position point) => Report(caller.FlyTo(point) is { Ok: true } done ? done : caller.MoveTo(point, MoveWay.Straight));
+    public void SwimTo(Position point) => Report(caller.FlyTo(point) is { Ok: true } done ? done : caller.MoveTo(point));
 
-    public void Stand(Position at) => Report(caller.MoveTo(at, MoveWay.Straight));
+    public void Stand(Position at) => Report(caller.MoveTo(at));
 
     public void FlyTo(Position point) => Report(caller.FlyTo(point));
 

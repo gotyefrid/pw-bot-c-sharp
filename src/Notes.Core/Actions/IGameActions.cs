@@ -17,7 +17,7 @@ public interface IGameActions
 
     /// <summary>
     /// Что доступно на этом клиенте. Нет <see cref="Capability.Move"/> — мозг не ходит сам (подбор «как мышкой» всё равно подводит
-    /// к предмету); нет <see cref="Capability.SmartMove"/> — <see cref="MoveTo"/> бежит по прямой; нет <see cref="Capability.Cancel"/> —
+    /// к предмету); нет <see cref="Capability.Cancel"/> —
     /// пет ждёт, пока персонаж освободится.
     /// </summary>
     Capabilities Capabilities { get; }
@@ -144,8 +144,8 @@ public interface IGameActions
     /// <summary>Отозвать призванного пета в клетку.</summary>
     CallResult RecallPet();
 
-    /// <summary>Бежать в точку: по прямой или <paramref name="smart"/> — с автопутём (если умеет, иначе по прямой).</summary>
-    CallResult MoveTo(Position point, MoveWay way);
+    /// <summary>Бежать в точку по прямой, как клик по земле.</summary>
+    CallResult MoveTo(Position point);
 
     /// <summary>Собрать ресурс (трава, руда) как кликом мыши: PickupObject с gather — клиент подходит и копает сам.</summary>
     CallResult Gather(GroundItem resource);

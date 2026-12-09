@@ -1192,30 +1192,13 @@ public sealed class GatherAction(GroundItem resource) : GameAction
 }
 
 /// <summary>
-/// Как идти по земле одной командой (<see cref="MoveAction"/>). Обход препятствий — не здесь: это массив команд «напрямик»
-/// (<see cref="Brain.ApproachWalk"/>, полётный путь <see cref="Navigation.AirPathFinder"/>).
+/// Идти в точку одной командой напрямик, как клик по земле (игра ничего не обходит; обход — у водителя,
+/// <see cref="DriveAction"/>); в воздухе и в воде — вместе с высотой точки. Подтверждение — дошли ближе <see cref="Tolerance"/>.
 /// </summary>
-public enum MoveWay
-{
-    /// <summary>Напрямик — как клик мышью по земле: игра ничего не обходит.</summary>
-    Straight,
-
-    /// <summary>
-    /// Автопуть игры — как клик по миникарте: маршрут строит клиент и сам решает, лететь ли (полётник надет и воздушный маршрут
-    /// нашёлся — взлетает сам, в конце садится; разбор кода 1.4.6, 30.11). Уходит: места переводятся на свой обход по одному.
-    /// </summary>
-    GameRoute,
-}
-
-/// <summary>
-/// Идти в точку одной командой: по земле — <see cref="MoveWay"/> (напрямик или автопутём игры), в воздухе и в воде — напрямик
-/// вместе с высотой точки. Подтверждение — дошли ближе <see cref="Tolerance"/>.
-/// </summary>
-public sealed class MoveAction(Position point, float tolerance = 2f, MoveWay way = MoveWay.Straight, bool fly = false, bool swim = false) : GameAction
+public sealed class MoveAction(Position point, float tolerance = 2f, bool fly = false, bool swim = false) : GameAction
 {
     public Position Point { get; } = point;
     public float Tolerance { get; } = tolerance;
-    public MoveWay Way { get; } = way;
 
     /// <summary>Лететь в точку вместе с её высотой (только в воздухе).</summary>
     public bool Fly { get; } = fly;
@@ -1226,13 +1209,11 @@ public sealed class MoveAction(Position point, float tolerance = 2f, MoveWay way
     /// </summary>
     public bool Swim { get; } = swim;
 
-    public override string Name => Fly ? $"лететь напрямик в {Point}" : Swim ? $"плыть напрямик в {Point}"
-        : Way == MoveWay.GameRoute ? $"идти автопутём игры в {Point}" : $"идти напрямик в {Point}";
+    public override string Name => Fly ? $"лететь напрямик в {Point}" : Swim ? $"плыть напрямик в {Point}" : $"идти напрямик в {Point}";
     public override ActionSlot Slot => ActionSlot.Movement;
     public override ActionResource Resource => ActionResource.Body;
 
     // Бег ~5 м/с, с запасом: 5 с + 0.4 с на метр (считается от точки отправки в Check); здесь — только верхний предел
-    // (автопуть на 1.4.6 водит и на сотни метров)
     public override TimeSpan Timeout => TimeSpan.FromMinutes(5);
 
     public override string? Precondition(WorldState now)
@@ -1241,7 +1222,7 @@ public sealed class MoveAction(Position point, float tolerance = 2f, MoveWay way
             : null;
 
     public override CallResult Send(GameControl control, WorldState now)
-        => Fly || Swim ? control.Calls.FlyTo(Point) : control.Calls.MoveTo(Point, Way);
+        => Fly || Swim ? control.Calls.FlyTo(Point) : control.Calls.MoveTo(Point);
 
     // Перс встал, не дойдя (упёрся, бег сбился) — не ждём конца времени на дорогу
     private static readonly TimeSpan StandPatience = TimeSpan.FromSeconds(2.5);

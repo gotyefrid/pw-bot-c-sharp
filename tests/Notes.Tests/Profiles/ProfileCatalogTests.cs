@@ -116,7 +116,6 @@ public class ProfileCatalogTests
         Assert.Equal(FunctionThis.Host, select.This);
         Assert.Equal(["wid"], select.Args);
         Assert.Equal(["0"], profile.Data.Functions[GameFunctions.Unselect].Args);
-        Assert.True(profile.Capabilities.Has(Capability.SmartMove));
         Assert.True(profile.Capabilities.Has(Capability.RecallPet));
         // Камни и яшма — по типу из справочника (проверено на живом клиенте: «Желтая яшма 3 ур.» 5322 — тип 5287)
         Assert.Equal([1956u, 1957u, 1958u, 1959u, 1960u], profile.Data.LootGroups.Single(g => g.Name == "Камни").Types);

@@ -905,7 +905,7 @@ public class BrainScenarioTests
     [Fact]
     public void ComeCloserGoesStraight()
     {
-        // Подход к мобу — по прямой, без автопути клиента: препятствия обходит свой путь
+        // «Подходить ближе» — одной командой по прямой
         _settings.Target.KillMobs = true;
         _settings.Combat.ComeCloser = true;
         _world.TargetWid = _world.AddMob(0x80000001, "Волк", 20).Wid;
@@ -913,7 +913,6 @@ public class BrainScenarioTests
         Tick();
 
         Assert.StartsWith("move", LastCall);
-        Assert.DoesNotContain(" автопуть", LastCall);
     }
 
     [Fact]

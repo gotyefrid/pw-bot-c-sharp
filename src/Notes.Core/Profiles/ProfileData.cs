@@ -322,14 +322,12 @@ public sealed class ElementDataOffsets
 }
 
 /// <summary>
-/// Тип точки для SetDestination (аргумент «type» в args функции workMoveSetDestination): по прямой и с автопутём, как клик по карте.
+/// Тип точки для SetDestination (аргумент «type» в args функции workMoveSetDestination): по прямой, как клик по земле, и с высотой.
 /// </summary>
 public sealed class MoveTypes
 {
     /// <summary>По прямой (как клик по земле). У известных клиентов — 0.</summary>
     public uint Direct { get; init; }
-    /// <summary>С автопутём, в обход препятствий. 0 — на этом сервере не найден (бег только по прямой).</summary>
-    public uint Smart { get; init; }
     /// <summary>Точка в пространстве (с высотой) — для полёта. 0 — не найдена (в полёте летим только по прямой на своей высоте).</summary>
     public uint Fly { get; init; }
 }
