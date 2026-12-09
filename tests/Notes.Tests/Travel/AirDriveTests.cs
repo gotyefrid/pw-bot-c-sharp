@@ -37,7 +37,7 @@ public class AirDriveTests
         {
             switch (c.Move)
             {
-                case DriveMove.TakeOff when !Flying && At.Height >= Floating - 0.5f:
+                case DriveMove.TakeOff when !Flying && At.Height >= Floating - 0.1f:
                     _takeOff = 1;
                     break;
                 case DriveMove.Land when Flying:

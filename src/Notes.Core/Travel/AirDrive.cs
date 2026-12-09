@@ -47,8 +47,9 @@ public sealed class AirDrive : IDrive
     public static readonly TimeSpan TakeOffWait = TimeSpan.FromSeconds(5);
     private const int MaxToggles = 2, WaterToggles = 3;
     // Из воды: всплыть «плыть в точку» выше на SwimRise, следующий шаг — через SwimPatience; всплыл — ноги не глубже глубины
-    // плавания + SurfaceSlack (поверхности не знаем — поднялся за шаг меньше Rose); шагов не больше MaxSwims
-    private const float SwimRise = 5f, SurfaceSlack = 0.5f, Rose = 0.5f;
+    // плавания + SurfaceSlack (10.12: на 0,37 м ниже «Полёт» не сработал; поверхности не знаем — поднялся за шаг меньше Rose);
+    // шагов не больше MaxSwims
+    private const float SwimRise = 5f, SurfaceSlack = 0.1f, Rose = 0.5f;
     public static readonly TimeSpan SwimPatience = TimeSpan.FromSeconds(2);
     private const int MaxSwims = 20;
     // Сесть нельзя (вода, агр) — к другому месту не больше стольких раз; место — с запасом LandSpare сверх края агра, м
