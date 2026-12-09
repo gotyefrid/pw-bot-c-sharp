@@ -349,8 +349,15 @@ namespace DotRecast.Detour.TileCache
         // Cylinder obstacle
         public long AddObstacle(RcVec3f pos, float radius, float height)
         {
+            return AddObstacle(pos, radius, height, 0);
+        }
+
+        // Notes: цилиндр со своим видом пола (0 — непроходимо)
+        public long AddObstacle(RcVec3f pos, float radius, float height, byte area)
+        {
             DtTileCacheObstacle ob = AllocObstacle();
             ob.type = DtTileCacheObstacleType.DT_OBSTACLE_CYLINDER;
+            ob.area = area;
 
             ob.cylinder.pos = pos;
             ob.cylinder.radius = radius;
@@ -417,6 +424,7 @@ namespace DotRecast.Detour.TileCache
             }
 
             o.state = DtObstacleState.DT_OBSTACLE_PROCESSING;
+            o.area = 0;
             o.touched.Clear();
             o.pending.Clear();
             o.next = null;
@@ -611,6 +619,8 @@ namespace DotRecast.Detour.TileCache
             DtTileCacheLayer layer = DecompressTile(tile);
 
             // Rasterize obstacles.
+            // Notes: два прохода — сначала препятствия с проходимым видом пола, потом непроходимые: непроходимое не перекрывается
+            for (int pass = 0; pass < 2; ++pass)
             for (int i = 0; i < m_obstacles.Count; ++i)
             {
                 DtTileCacheObstacle ob = m_obstacles[i];
@@ -619,11 +629,16 @@ namespace DotRecast.Detour.TileCache
                     continue;
                 }
 
+                if ((pass == 0) != (ob.area != 0))
+                {
+                    continue;
+                }
+
                 if (Contains(ob.touched, refs))
                 {
                     if (ob.type == DtTileCacheObstacleType.DT_OBSTACLE_CYLINDER)
                     {
-                        DtTileCacheBuilder.MarkCylinderArea(layer, tile.header.bmin, m_params.cs, m_params.ch, ob.cylinder.pos, ob.cylinder.radius, ob.cylinder.height, 0);
+                        DtTileCacheBuilder.MarkCylinderArea(layer, tile.header.bmin, m_params.cs, m_params.ch, ob.cylinder.pos, ob.cylinder.radius, ob.cylinder.height, ob.area);
                     }
                     else if (ob.type == DtTileCacheObstacleType.DT_OBSTACLE_BOX)
                     {

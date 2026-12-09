@@ -1872,6 +1872,9 @@ namespace DotRecast.Detour.TileCache
                     int y = layer.heights[x + z * w];
                     if (y < miny || y > maxy)
                         continue;
+                    // Notes: проходимый вид пола не делает проходимой непроходимую клетку (стена внутри агра — стена)
+                    if (areaId != DT_TILECACHE_NULL_AREA && layer.areas[x + z * w] == DT_TILECACHE_NULL_AREA)
+                        continue;
                     layer.areas[x + z * w] = areaId;
                 }
             }

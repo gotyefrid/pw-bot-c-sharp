@@ -34,6 +34,9 @@ namespace DotRecast.Detour.TileCache
         public readonly List<long> pending = new List<long>();
         public int salt;
         public DtTileCacheObstacleType type;
+
+        // Notes: вид пола внутри препятствия; 0 — непроходимо (как в оригинале), иначе — проходимо со своей ценой (агр мобов)
+        public byte area;
         public DtObstacleState state = DtObstacleState.DT_OBSTACLE_EMPTY;
         public DtTileCacheObstacle next;
 

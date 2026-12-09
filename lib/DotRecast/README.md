@@ -1,0 +1,12 @@
+# DotRecast в Notes
+
+Исходники [DotRecast](https://github.com/ikpil/DotRecast) (C#-перевод Recast & Detour, лицензия Zlib — `LICENSE.txt`), модули
+Core, Recast, Detour, TileCache — под .NET Framework 4.8. Навсетка для пути по земле (`src/Notes.Core/Travel`).
+
+Наши правки (в коде помечены `Notes:`):
+- `Compat/Net48.cs` — заменители того, чего нет в net48 (`MathF`, `Math.Clamp`, `Index`/`Range` и т. п.); вызовы `Math.Clamp`,
+  `Array.Fill`, `float.IsFinite`, `HashCode.Combine`, `MemoryMarshal.CreateSpan` переведены на `RcCompat`; три места в `RcIO`,
+  `RcByteBuffer` — без перегрузок со `Span`.
+- `TileCache/DtTileCacheObstacle`, `DtTileCache` — у препятствия-цилиндра свой вид пола (`area`): 0 — непроходимо, как в
+  оригинале, иначе — проходимо со своей ценой (агр мобов). Разметка в два прохода: непроходимое не перекрывается.
+- `TileCache/DtTileCacheBuilder.MarkCylinderArea` — проходимый вид пола не делает проходимой непроходимую клетку.
