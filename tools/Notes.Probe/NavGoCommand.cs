@@ -35,7 +35,9 @@ internal static class NavGoCommand
         + "            (время, где, команда, пересчёты, застревания), в конце итог и картинка; --limit — предел, с (120); --teleport — сначала\n"
         + "            телепорт через мастера, если он заметно быстрее (к мастеру — тем же водителем); --fly — лететь (перс в воздухе —\n"
         + "            всегда): взлёт, путь в воздухе, у цели зависнуть, --land — сесть; --cruise H — высота перелёта; --mob X Y R\n"
-        + "            [земля|воздух] — ненастоящий агрессивный моб (с --mobs: проверка обхода агра без настоящих мобов); Ctrl+C — стоп";
+        + "            [земля|воздух] — ненастоящий агрессивный моб (с --mobs: проверка обхода агра без настоящих мобов); --reach R — подойти на\n"
+        + "            дальность R м по прямой с высотой (к NPC, ресурсу); --settle — у цели встать и ждать покоя; --dive — кончить в воде на\n"
+        + "            высоте цели; Ctrl+C — стоп";
 
     // Картинка — место вокруг пути с запасом, м
     private const float PictureMargin = 30;
@@ -47,6 +49,9 @@ internal static class NavGoCommand
         var teleport = false;
         var fly = false;
         var landAtEnd = false;
+        float? reach = null;
+        var settle = false;
+        var dive = false;
         float? cruise = null;
         var fakeMobs = new List<(float X, float Y, float R, bool OnGround)>();
         var limit = 120f;
@@ -73,6 +78,12 @@ internal static class NavGoCommand
             }
             else if (word == "--fly")
                 fly = true;
+            else if (word == "--reach" && i + 1 < words.Count && Number(words[i + 1]) is { } r)
+                (reach, i) = (r, i + 1);
+            else if (word == "--settle")
+                settle = true;
+            else if (word == "--dive")
+                dive = true;
             else if (word == "--land")
                 landAtEnd = true;
             else if (word == "--cruise" && i + 1 < words.Count && Number(words[i + 1]) is { } height)
@@ -167,7 +178,7 @@ internal static class NavGoCommand
             var options = new DriveOptions
             {
                 What = "точке Probe", AvoidAggro = margin is not null, AggroMargin = margin ?? 0,
-                Air = fly ? new AirCosts { Cruise = cruise } : null, Land = landAtEnd,
+                Air = fly ? new AirCosts { Cruise = cruise } : null, Land = landAtEnd, Reach = reach, Settle = settle, Dive = dive,
             };
             // Предел — от начала похода: чтение тел квадрата из файлов игры бывает десятки секунд
             var begun = clock.Elapsed;
