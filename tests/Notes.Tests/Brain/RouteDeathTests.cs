@@ -6,6 +6,7 @@ using Notes.Core.Brain;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
+using Notes.Core.Travel;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
@@ -24,6 +25,14 @@ public class RouteDeathTests
     private readonly List<LogEntry> _log = [];
     private readonly BotSettings _settings = new();
     private IBotRunner? _brain;
+    private FakeDriver? _driver;
+
+    /// <summary>Водитель-подделка (<see cref="FakeDriver"/>): походы — «drive …» в журнале вызовов, итог задаёт тест.</summary>
+    private FakeDriver Driver => _driver ??= new(_actions, _world);
+
+    /// <summary>Местность нового пути (<see cref="FakeLand"/>): своя — до первого хода мозга.</summary>
+    private Land? _land = FakeLand.Flat();
+
     private string? _stop;
     private int _seen;
     private int _flown;
@@ -51,8 +60,8 @@ public class RouteDeathTests
         {
             if (_brain is not null)
                 return _brain;
-            _brain = BotModes.Create(BotMode.GatherResources, new ActionRunner(new GameControl(_actions), NullLogger.Instance), Skills, _settings,
-                new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), [Pickaxe], 0, new Random(1));
+            _brain = BotModes.Create(BotMode.GatherResources, new ActionRunner(new GameControl(_actions, driver: Driver), NullLogger.Instance), Skills, _settings,
+                new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), [Pickaxe], 0, new Random(1), land: _land);
             _brain.StopRequested += reason => _stop = reason;
             return _brain;
         }

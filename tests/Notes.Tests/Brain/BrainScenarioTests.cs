@@ -7,6 +7,7 @@ using Notes.Core.Logging;
 using Notes.Core.Navigation;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
+using Notes.Core.Travel;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
@@ -24,6 +25,14 @@ public class BrainScenarioTests
     private readonly List<LogEntry> _log = [];
     private readonly BotSettings _settings = new();
     private IBotRunner? _brain;
+    private FakeDriver? _driver;
+
+    /// <summary>Водитель-подделка (<see cref="FakeDriver"/>): походы — «drive …» в журнале вызовов, итог задаёт тест.</summary>
+    private FakeDriver Driver => _driver ??= new(_actions, _world);
+
+    /// <summary>Местность нового пути (<see cref="FakeLand"/>): своя — до первого хода мозга.</summary>
+    private Land? _land = FakeLand.Flat();
+
     private PathPlanner? _planner;
 
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
@@ -32,8 +41,8 @@ public class BrainScenarioTests
     }
 
     private IBotRunner Brain => _brain ??= BotModes.Create(BotMode.FarmMobs,
-        new ActionRunner(new GameControl(_actions), NullLogger.Instance), Skills, _settings,
-        new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), [Pickaxe], random: new Random(1), planner: _planner);
+        new ActionRunner(new GameControl(_actions, driver: Driver), NullLogger.Instance), Skills, _settings,
+        new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), [Pickaxe], random: new Random(1), planner: _planner, land: _land);
 
     private const uint Pickaxe = 3073;
 
