@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
 using Notes.Core.GameFiles;
 using Notes.Core.World;
 
@@ -80,6 +82,29 @@ public sealed class Land
     }
 
     private SceneWater Water => _water ??= _map!.Water;
+
+    /// <summary>
+    /// Читать заранее: квадраты, которые задевает прямоугольник мира, читаются в фоне (тела, рельеф, вода) — первый вопрос о новом
+    /// квадрате иначе ждёт чтения тел секунды. Уже прочитанные и читающиеся не трогает.
+    /// </summary>
+    public void Prepare(float minX, float minY, float maxX, float maxY)
+    {
+        if (_map is null)
+            return;
+        foreach (var quad in _map.QuadsIn(minX, minY, maxX, maxY))
+            if (!_quads!.Contains(quad))
+                Task.Run(() =>
+                {
+                    var (x0, y0, x1, y1) = _map.QuadBounds(quad);
+                    _map.Terrain.GroundAt((x0 + x1) / 2, (y0 + y1) / 2);
+                    _ = Water;
+                    _quads.GetOrAdd(quad, IndexQuad);
+                });
+    }
+
+    /// <summary>Квадраты прямоугольника прочитаны: вопросы о них быстрые (<see cref="Prepare"/>). Местность из данных — всегда.</summary>
+    public bool Ready(float minX, float minY, float maxX, float maxY)
+        => _map is null || _map.QuadsIn(minX, minY, maxX, maxY).All(_quads!.IsReady);
 
     /// <summary>Высота рельефа; null — за краем карты или рельефа не знаем.</summary>
     public float? GroundAt(float x, float y) => _ground(x, y);
