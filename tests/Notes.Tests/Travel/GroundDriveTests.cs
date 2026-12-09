@@ -187,6 +187,8 @@ public class GroundDriveTests
         Assert.True(state.Status == DriveStatus.Arrived, run.Text);
         // В воде — «плыть» (к берегу — с высотой берега); высоту в воде не сверяем — без «не на этаже»
         Assert.Contains(run.Commands, c => c.Move == DriveMove.Swim);
+        // К дальнему берегу — на своей глубине (к точке выше себя игра плывёт медленнее), у берега — с его высотой
+        Assert.Contains(run.Commands, c => c.Move == DriveMove.Swim && c.To.X > 525 && c.To.Height < -1.3f);
         Assert.DoesNotContain("Не на этаже", run.Text);
         Assert.Equal(0, map.StuckPlaces);
         Assert.InRange(body.At.Height, -0.05f, 0.05f);

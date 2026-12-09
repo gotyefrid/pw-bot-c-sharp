@@ -148,6 +148,8 @@ public sealed class GroundDrive : IDrive
     public const float SwimBelow = 1.4f;
     // Без флага памяти: вода над ногами глубже этого — плывёт, м
     private const float SwimDepth = 1f;
+    // Плывёт к берегу на своей глубине, пока точка на суше или мели дальше этого, м
+    private const float ShoreReach = 3f;
     // Застрял: сдвиг меньше StillMove (3D: сход с плиты — ход) за StandStill или не ближе к точке на Closer за NoCloser (сервер
     // откидывает назад сквозь Камень грёз)
     public static readonly TimeSpan StandStill = TimeSpan.FromSeconds(1.5), NoCloser = TimeSpan.FromSeconds(2.5);
@@ -295,7 +297,7 @@ public sealed class GroundDrive : IDrive
         CheckStuck(now, at, target, swim);
         if (Done)
             return Emit();
-        Send(swim ? new DriveCommand(DriveMove.Swim, SwimPoint(target)) : new DriveCommand(DriveMove.Run, target));
+        Send(swim ? new DriveCommand(DriveMove.Swim, SwimPoint(target, at)) : new DriveCommand(DriveMove.Run, target));
         return Emit();
     }
 
@@ -656,15 +658,17 @@ public sealed class GroundDrive : IDrive
     private bool Swimming(DriveHost host)
         => host.InWater ?? _land.WaterSurface(host.At.X, host.At.Y) is { } surface && surface - host.At.Height >= SwimDepth;
 
-    // Точка для «плыть»: над водой — на 1,4 м ниже поверхности (или ниже, если сама точка ниже: цель на дне), не ниже дна
-    private Position SwimPoint(Position p)
+    // Точка для «плыть»: над водой — на 1,4 м ниже поверхности (или ниже, если сама точка ниже: цель на дне), не ниже дна; на
+    // берегу и на мели дальше ShoreReach — не выше своей глубины: к точке выше себя игра плывёт медленнее (1.3.6: подъём 1,2 м
+    // на 22 м — 2,65 м/с вместо 2,96)
+    private Position SwimPoint(Position p, Position at)
     {
-        if (_land.WaterSurface(p.X, p.Y) is not { } surface)
-            return p;
         var ground = _land.GroundAt(p.X, p.Y) ?? float.MinValue;
-        if (surface - ground < Land.WetDepth)
-            return p;
-        return p with { Height = Math.Max(ground, Math.Min(surface - SwimBelow, p.Height)) };
+        var surface = _land.WaterSurface(p.X, p.Y);
+        var height = surface is { } s && s - ground >= Land.WetDepth ? Math.Max(ground, Math.Min(s - SwimBelow, p.Height)) : p.Height;
+        if (at.HorizontalDistanceTo(p) > ShoreReach)
+            height = Math.Min(height, Math.Max(at.Height, (surface ?? at.Height) - SwimBelow));
+        return p with { Height = height };
     }
 
     private static DriveCommand Stand(Position at, bool swim) => new(swim ? DriveMove.Swim : DriveMove.Stand, at);
