@@ -58,6 +58,12 @@ public sealed record NavRoute(NavRouteStatus Status, string Reason, IReadOnlyLis
     /// <summary>Оценка времени: бег 5,1 м/с, вплавь 3 м/с, склон ×(1 + (dh/d)²), с.</summary>
     public float Seconds { get; init; }
 
+    /// <summary>
+    /// Цена по сетке, как её считает поиск, — в «ровных метрах» (<see cref="NavCosts"/>: вода, полоса у стен, агр, склон): водитель
+    /// сравнивает её с ценой остатка старого пути (<see cref="NavMap.RouteCost"/>).
+    /// </summary>
+    public float Cost { get; init; }
+
     public TimeSpan SearchTime { get; init; }
 
     /// <summary>Шагов A* (многоугольников).</summary>
@@ -65,6 +71,9 @@ public sealed record NavRoute(NavRouteStatus Status, string Reason, IReadOnlyLis
 
     /// <summary>Квадрат, из-за которого нет сетки или ждём; null — не про это.</summary>
     public int? Quad { get; init; }
+
+    /// <summary>Нет сетки: доля частей квадрата <see cref="Quad"/>, что уже в складе (0…1); null — не про это.</summary>
+    public float? Built { get; init; }
 
     /// <summary>Есть по чему идти (хоть до ближайшего места).</summary>
     public bool HasPath => Points.Count > 1;

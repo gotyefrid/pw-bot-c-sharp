@@ -72,6 +72,14 @@ public sealed class NavMap : IDisposable
     // Сетка без detail-mesh врёт по высоте (замер: до 1,25 м в городе, до ~3 м на склоне у деревни 1.4.6) — многоугольники ищем с запасом
     private const float MeshError = 3f;
     private const int MaxPolys = 8192, MaxStraight = 2048, IterationsPerStep = 256;
+    // Проверка остатка пути: стена ближе этого к концу отрезка — не помеха (поворот пути — у края сетки, на самом её ребре), м
+    private const float EdgeSlack = 0.3f, RayNudge = 0.1f;
+    // Шагов через задетые вершины на отрезок не больше
+    private const int MaxRayHops = 16;
+    // Этаж конца отрезка: пол Местности под последним многоугольником луча не дальше этого от высоты точки, м
+    private const float FloorGap = 1f;
+    // Место застревания перестраивает куски сразу, но не дольше этого: поиск после него должен его видеть, мс
+    private const int StuckRebuildMs = 200;
 
     private readonly NavGrid _grid;
     private readonly Func<int, int, NavPart?> _readPart;
@@ -89,6 +97,7 @@ public sealed class NavMap : IDisposable
     private readonly Dictionary<long, Obstacle> _mobs = new();
     private readonly List<(Obstacle Obstacle, DateTime Until)> _stuck = new();
     private readonly List<TaskCompletionSource<bool>> _settleWaiters = new();
+    private readonly long[] _rayPath = new long[MaxPolys];
     private long _clock;
     private int _layers;
     private bool _rebuilding;
@@ -204,11 +213,15 @@ public sealed class NavMap : IDisposable
     /// Место застревания — запрет на <paramref name="life"/> (сетка одна на процесс: столб от одного поведения не должен вечно мешать
     /// другому): круг радиуса <paramref name="radius"/> + радиус перса, от ног −1 до +3 м.
     /// </summary>
-    public void AddStuck(Position at, float radius, TimeSpan life)
-        => Post(() =>
+    /// <remarks>Куски перестраиваются тут же (до 0,2 с): поиск пути, спрошенный после, обходит место.</remarks>
+    public Task AddStuck(Position at, float radius, TimeSpan life)
+        => Call(() =>
         {
             var shape = new Shape(at.X, at.Height - StuckBelow, at.Y, radius + _grid.Settings.AgentRadius, StuckHeight, NavArea.Null);
             _stuck.Add((Add(shape), DateTime.UtcNow + life));
+            var clock = Stopwatch.StartNew();
+            while (_rebuilding && clock.ElapsedMilliseconds < StuckRebuildMs)
+                _rebuilding = !_cache.Update();
         });
 
     /// <summary>Найти путь по земле (только расчёт). Высота цели — с запасом вниз: пол цели — <see cref="Land.GoalFloor"/>.</summary>
@@ -218,6 +231,16 @@ public sealed class NavMap : IDisposable
             Ensure([(from.X, from.Y), (to.X, to.Y)]);
             return Search(from, to, new NavFilter(costs ?? new NavCosts()));
         });
+
+    /// <summary>
+    /// Цена пути от <paramref name="from"/> через точки по сетке, как она сейчас (с препятствиями), — в «ровных метрах» фильтра
+    /// <see cref="NavCosts"/>; null — непроходим: отрезок упирается в стену, NPC, место застревания или кончается не на этаже своей
+    /// точки (дорога под мостом к точке на мосту). Дёшево (лучи по многоугольникам): водитель сверяет остаток старого пути с новым и
+    /// смотрит, видна ли следующая точка напрямую. Последний отрезок может кончаться вне сетки не дальше
+    /// <see cref="NavCosts.GoalSnap"/> (цель у стены).
+    /// </summary>
+    public Task<float?> RouteCost(Position from, IReadOnlyList<Position> points, NavCosts? costs = null)
+        => Call(() => Walk(from, points, new NavFilter(costs ?? new NavCosts())));
 
     /// <summary>Многоугольники сетки и препятствия в прямоугольнике — для картинки.</summary>
     public Task<(List<NavPolygon> Polygons, List<NavObstacleShape> Obstacles)> Picture(float minX, float minY, float maxX, float maxY)
@@ -620,6 +643,8 @@ public sealed class NavMap : IDisposable
             points.Add(new NavPoint(goal, points.Count > 0 ? points[points.Count - 1].Area : NavArea.Ground, goal.Height));
 
         var (length, seconds) = Measure(points, filter.Costs);
+        // Цена — так же, как остаток старого пути у водителя (сравнимы); луч не прошёл (край сетки на углу) — по длине и видам пола
+        var cost = points.Count > 1 ? Walk(points[0].At, points.Skip(1).Select(p => p.At).ToList(), filter) ?? Price(points, filter.Costs) : 0;
         var result = unfinished
             ? new NavRoute(NavRouteStatus.TooLong, $"не посчитался за {iterations} шагов, {clock.ElapsedMilliseconds} мс — точки до лучшего места", points)
             : !reached
@@ -627,7 +652,84 @@ public sealed class NavMap : IDisposable
                 : !snapped
                     ? new NavRoute(NavRouteStatus.Nearest, $"цель вне сетки — путь до ближайшего места, {Flat(goal, endPos):0.0} м от цели", points)
                     : new NavRoute(NavRouteStatus.Found, "", points);
-        return result with { Length = length, Seconds = seconds, SearchTime = clock.Elapsed, Iterations = iterations };
+        return result with { Length = length, Seconds = seconds, Cost = cost, SearchTime = clock.Elapsed, Iterations = iterations };
+    }
+
+    // Лучи по отрезкам: каждый — от многоугольника, где кончился предыдущий (этаж не теряется); цена — фильтра. null — непроходим
+    private float? Walk(Position from, IReadOnlyList<Position> points, NavFilter filter)
+    {
+        if (Anchor(from, StartUp, StartDown, StartReach, filter) is not var (startRef, start))
+            return null;
+        long prevRef = 0;
+        float cost = 0;
+        for (var i = 0; i < points.Count; i++)
+        {
+            var end = points[i];
+            var target = new RcVec3f(end.X, end.Height, end.Y);
+            if (Flat(end, start) < 0.05f)
+                continue;
+            var slack = i == points.Count - 1 ? filter.Costs.GoalSnap : EdgeSlack;
+            // Поворот пути — вершина у края сетки: луч из неё упирается в соседний по углу многоугольник сразу (t = 0), а посреди
+            // отрезка — задевает такую же вершину. Тогда шаг чуть вперёд по отрезку: там сетка — луч дальше, нет — стена
+            var from0 = start;
+            for (var hops = 0; ; hops++)
+            {
+                if (hops > MaxRayHops)
+                    return null;
+                if (Step(from0, target, filter) is var (stepRef, stepAt))
+                    (startRef, start) = (stepRef, stepAt);
+                // Начало отрезка — точка поворота: шаг не нашёлся (у края сетки) — луч из неё как есть; посреди — стена
+                else if (hops > 0)
+                    return null;
+                var hit = new DtRaycastHit { path = _rayPath, maxPath = _rayPath.Length };
+                var status = _query.Raycast(startRef, start, target, filter, DtRaycastOptions.DT_RAYCAST_USE_COSTS, ref hit, prevRef);
+                if (status.Failed() || hit.pathCount == 0)
+                    return null;
+                cost += hit.pathCost;
+                (prevRef, startRef) = (hit.pathCount > 1 ? hit.path[hit.pathCount - 2] : prevRef, hit.path[hit.pathCount - 1]);
+                if (hit.t > 1)
+                    break;
+                var left = (1 - hit.t) * Flat(end, start);
+                if (left <= slack)
+                {
+                    cost += left;
+                    break;
+                }
+                from0 = RcVec3f.Lerp(start, target, hit.t);
+            }
+            _query.ClosestPointOnPoly(startRef, target, out var at, out _);
+            var floor = _land.FloorNear(at.X, at.Z, at.Y)?.Height ?? at.Y;
+            if (Math.Abs(floor - end.Height) > FloorGap)
+                return null;
+            start = at;
+        }
+        return cost;
+    }
+
+    // Начало луча: на RayNudge вперёд от точки к цели (не дальше середины), в многоугольнике под ним того же слоя (или на его
+    // ребре); null — там сетки нет (стена, NPC)
+    private (long Ref, RcVec3f At)? Step(RcVec3f from, RcVec3f to, NavFilter filter)
+    {
+        float dx = to.X - from.X, dz = to.Z - from.Z;
+        var length = (float)Math.Sqrt(dx * dx + dz * dz);
+        var k = Math.Min(RayNudge, length / 2) / Math.Max(length, 1e-6f);
+        var nudged = new RcVec3f(from.X + dx * k, from.Y, from.Z + dz * k);
+        _query.FindNearestPoly(nudged, new RcVec3f(2 * RayNudge, FloorGap, 2 * RayNudge), filter, out var poly, out var at, out _);
+        // На ребре или внутри (шаг вдоль края сетки); дальше — за стеной
+        float ex = at.X - nudged.X, ez = at.Z - nudged.Z;
+        return poly != 0 && ex * ex + ez * ez <= RayNudge * RayNudge / 4 ? (poly, at) : null;
+    }
+
+    // Цена по точкам без сетки: длина со склоном × вид пола отрезка
+    private static float Price(List<NavPoint> points, NavCosts costs)
+    {
+        float cost = 0;
+        for (var i = 1; i < points.Count; i++)
+        {
+            var (a, b) = (points[i - 1].At, points[i].At);
+            cost += costs.Slope(b.X - a.X, b.Height - a.Height, b.Y - a.Y) * costs.Factor(points[i - 1].Area);
+        }
+        return cost;
     }
 
     // Нет сетки, грузится или за краем — ответ; готово — null
@@ -639,8 +741,9 @@ public sealed class NavMap : IDisposable
         {
             case NavPlace.NotBuilt:
                 var slot = _quads[quad];
+                var ready = slot.Parts.Count(x => x.State == NavPlace.Ready);
                 return NavRoute.Fail(NavRouteStatus.NoMesh,
-                    $"у {what} нет сетки: квадрат {quad} не построен (готово частей {slot.Parts.Count(x => x.State == NavPlace.Ready)} из {slot.Parts.Length})", quad);
+                    $"у {what} нет сетки: квадрат {quad} не построен (готово частей {ready} из {slot.Parts.Length})", quad) with { Built = (float)ready / slot.Parts.Length };
             case NavPlace.Loading:
                 return NavRoute.Fail(NavRouteStatus.Loading, $"у {what} сетка грузится: квадрат {quad}", quad);
             default:

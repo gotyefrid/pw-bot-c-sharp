@@ -219,6 +219,27 @@ public class NavMapTests
     }
 
     [Fact]
+    public void RouteCostSeesNpcAndFloor()
+    {
+        // Мост на 4 м вдоль x 510…540 над дорогой вдоль y
+        var deck = Bricks.Box(510, 518, 3.7f, 540, 522, 4);
+        var west = Bricks.Ramp(498, 518, -1, 510, 522, 0, 4);
+        var east = Bricks.Ramp(540, 518, -1, 552, 522, 4, 0);
+        using var world = new NavWorld(Here, Flat, bodies: [deck, west, east]);
+        world.Path(525, 490, 0, 525, 550, 0);
+        Position P(float x, float y, float h = 0) => new(x, h, y);
+
+        // По дороге под мостом — цена ≈ длине; к точке на мосту с дороги — непроходим (этаж конца)
+        Assert.InRange(world.Nav.RouteCost(P(525, 490), [P(525, 550)]).Result ?? -1, 59.5f, 61);
+        Assert.Null(world.Nav.RouteCost(P(525, 500), [P(525, 520, 4)]).Result);
+        // NPC встал на дорогу — непроходим
+        world.Nav.SetNpcs([new NavNpc(1, P(525, 530), 0.4f, 1.8f)]);
+        world.Settle();
+        Assert.Null(world.Nav.RouteCost(P(525, 490), [P(525, 550)]).Result);
+        Assert.NotNull(world.Nav.RouteCost(P(525, 490), [P(530, 530), P(525, 550)]).Result);
+    }
+
+    [Fact]
     public void GoalAtNpcOnPlateEndsAtItsEdgeOnPlate()
     {
         // Цель — сам NPC на плите (к нему говорить): путь — до края его столба на плите, а не на земле под плитой
