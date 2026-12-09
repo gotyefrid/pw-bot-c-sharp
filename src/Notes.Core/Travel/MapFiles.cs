@@ -1,0 +1,110 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Notes.Core.GameFiles;
+
+namespace Notes.Core.Travel;
+
+/// <summary>
+/// Файлы карты игры для пути: рельеф (<see cref="TerrainHeights"/>), тела моделей сцены и деревьев целиком по квадратам карты
+/// 1024 м, вода (<see cref="SceneWater"/>). Одна на процесс для папки игры и карты (<see cref="OpenShared"/>): копии бота с одним
+/// клиентом читают квадрат один раз.
+/// </summary>
+public sealed class MapFiles
+{
+    // Тела — недавние квадраты (четыре бота в разных местах с запасом): остальные забываем, понадобятся — прочитаем снова
+    private readonly TileCache<IReadOnlyList<ConvexBrush>> _bodies = new(16);
+    private readonly Action<string>? _report;
+    private readonly object _waterLock = new();
+    private SceneWater? _water;
+
+    private static readonly Dictionary<string, MapFiles> Shared = new(StringComparer.OrdinalIgnoreCase);
+
+    private MapFiles(string gameDirectory, string map, PckFormat format, TerrainHeights terrain, Action<string>? report)
+    {
+        GameDirectory = gameDirectory;
+        Map = map;
+        Format = format;
+        Terrain = terrain;
+        _report = report;
+    }
+
+    /// <summary>Папка element клиента.</summary>
+    public string GameDirectory { get; }
+
+    /// <summary>Карта (папка в maps: «world», подземелья).</summary>
+    public string Map { get; }
+
+    public PckFormat Format { get; }
+
+    public TerrainHeights Terrain { get; }
+
+    /// <summary>Вода карты: читается один раз, при первом обращении (весь мир — пара мегабайт).</summary>
+    public SceneWater Water
+    {
+        get
+        {
+            lock (_waterLock)
+            {
+                if (_water is null)
+                {
+                    _water = SceneWater.Load(GameDirectory, Map, out var problem);
+                    _report?.Invoke(problem ?? $"Вода: областей {_water.Areas.Count}");
+                }
+                return _water;
+            }
+        }
+    }
+
+    /// <summary>Открыть карту: читается только описание рельефа; квадраты — по мере надобности. null — рельефа нет (<paramref name="problem"/>).</summary>
+    public static MapFiles? Open(string gameDirectory, string map, PckFormat format, out string? problem, Action<string>? report = null)
+        => TerrainHeights.Load(gameDirectory, map, out problem) is { } terrain ? new MapFiles(gameDirectory, map, format, terrain, report) : null;
+
+    /// <summary>Как <see cref="Open"/>, но одна на процесс для этой папки игры и карты. Лог чтения — тому, кто открыл первым.</summary>
+    public static MapFiles? OpenShared(string gameDirectory, string map, PckFormat format, out string? problem, Action<string>? report = null)
+    {
+        var key = $"{System.IO.Path.GetFullPath(gameDirectory)}|{map}|{format}";
+        lock (Shared)
+        {
+            problem = null;
+            if (Shared.TryGetValue(key, out var have))
+                return have;
+            var opened = Open(gameDirectory, map, format, out problem, report);
+            if (opened is not null)
+                Shared[key] = opened;
+            return opened;
+        }
+    }
+
+    /// <summary>Квадраты карты (номера с 1, строки с севера), которые задевает прямоугольник мира.</summary>
+    public IEnumerable<int> QuadsIn(float minX, float minY, float maxX, float maxY) => Terrain.TilesIn(minX, minY, maxX, maxY);
+
+    /// <summary>Границы квадрата в координатах мира.</summary>
+    public (float MinX, float MinY, float MaxX, float MaxY) QuadBounds(int quad) => TerrainHeights.TileBounds(quad, Terrain.TileRows, Terrain.TileColumns);
+
+    /// <summary>Тела квадрата: модели сцены (только из списка игры) и деревья целиком. Тела бывают шире квадрата — за его край.</summary>
+    public IReadOnlyList<ConvexBrush> Bodies(int quad)
+        => _bodies.GetOrAdd(quad, q =>
+        {
+            var models = SceneObstacles.LoadFromGameDirectory(GameDirectory, Map, [q], Format, out var modelsProblem);
+            var (minX, minY, maxX, maxY) = QuadBounds(q);
+            var trees = SceneTrees.LoadFromGameDirectory(GameDirectory, Map, minX, minY, maxX, maxY, Format, out var treesProblem, wholeTree: true);
+            var modelFiles = models.FromGameList
+                ? $"моделей по списку игры {models.ModelCount}, лишних файлов пропущено {models.SkippedModels}"
+                : $"моделей {models.ModelCount} (все файлы папки)";
+            _report?.Invoke($"Карта: квадрат {q} — {modelFiles}, тел моделей {models.Brushes.Count}, деревьев {trees.TreeCount}"
+                            + (modelsProblem is null ? "" : $"; модели: {modelsProblem}")
+                            + (treesProblem is null ? "" : $"; деревья: {treesProblem}"));
+            return models.Brushes.Concat(trees.Brushes).ToList();
+        });
+
+    // Тело из соседнего квадрата заходит через границу — соседей смотрим, если прямоугольник ближе этого к ним.
+    // shortcut: 50 м — на глаз (дома, мосты), тело длиннее у самой границы потеряется; поднять, если найдётся такое
+    private const float BodyReach = 50f;
+
+    /// <summary>Тела, задевающие прямоугольник мира (из его квадратов и соседних, если он у их границы).</summary>
+    public IReadOnlyList<ConvexBrush> BodiesIn(float minX, float minY, float maxX, float maxY)
+        => QuadsIn(minX - BodyReach, minY - BodyReach, maxX + BodyReach, maxY + BodyReach).SelectMany(Bodies)
+            .Where(b => b.MaxX > minX && b.MinX < maxX && b.MaxY > minY && b.MinY < maxY)
+            .ToList();
+}
