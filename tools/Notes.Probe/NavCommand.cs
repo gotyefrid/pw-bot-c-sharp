@@ -112,9 +112,7 @@ internal static class NavCommand
             Console.WriteLine("❌ Notes.exe не найден: --process <путь к Notes.exe>");
             return 2;
         }
-        var args = new List<string> { "--navmesh", job.Server, job.GameDirectory, job.Map, job.Quad?.ToString(CultureInfo.InvariantCulture) ?? "-" };
-        args.AddRange(job.OptionArguments());
-        var start = new ProcessStartInfo(exe, string.Join(" ", args.Select(a => a.Contains(' ') ? $"\"{a}\"" : a)))
+        var start = new ProcessStartInfo(exe, job.CommandLine())
         {
             UseShellExecute = false,
             RedirectStandardOutput = true,

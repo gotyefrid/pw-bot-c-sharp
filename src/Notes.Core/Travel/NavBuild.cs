@@ -108,6 +108,14 @@ public sealed record NavBuildJob
         return args;
     }
 
+    /// <summary>Строка аргументов <c>Notes.exe --navmesh &lt;профиль&gt; &lt;папка&gt; &lt;карта&gt; &lt;квадрат | -&gt; [ключи]</c> для этого задания.</summary>
+    public string CommandLine()
+    {
+        var args = new List<string> { "--navmesh", Server, GameDirectory, Map, Quad?.ToString(CultureInfo.InvariantCulture) ?? "-" };
+        args.AddRange(OptionArguments());
+        return string.Join(" ", args.ConvertAll(a => a.IndexOf(' ') >= 0 ? $"\"{a}\"" : a));
+    }
+
     /// <summary>Построить: открыть файлы карты по профилю и строить. Код выхода — <see cref="Ok"/> и др.</summary>
     public int Run(Action<string> report)
     {
