@@ -1,10 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Notes.Core.Actions;
 using Notes.Core.Logging;
-using Notes.Core.Navigation;
 using Notes.Core.Profiles;
+using Notes.Core.Travel;
 using Notes.Core.World;
 
 namespace Notes.Core.Brain;
@@ -18,27 +19,23 @@ namespace Notes.Core.Brain;
 /// особые) — только если их название явно в списке, и тогда без всяких условий: просто пробуем копать.
 /// Ресурс в зоне опасного моба (<see cref="IGatherScope.Guard"/>, у обхода) не копаем — проверяем каждый раз заново: моб мог уйти.
 /// <para>
-/// Обход в полёте (<see cref="IGatherScope.FromAbove"/>): к ресурсу ниже перса сначала летим сами на своей высоте точно над ним,
-/// потом «копать» — игра ведёт к ресурсу по прямой, то есть вертикально вниз, мимо мобов вокруг. Путь (к точке над ресурсом и вниз)
-/// тоже проверяем на зоны опасных мобов. Не долетели над ресурсом дважды (упёрлись) — копаем как раньше, путь выберет игра.
-/// Над ресурсом вниз — тоже сами, полётом до <see cref="DescentStop"/> м над ним (игра при «копать» ведёт медленнее), потом «копать»;
-/// не спустились (упёрлись) — «копать» сразу.
-/// Выкопали ресурс, у точки есть ещё — сначала вертикально вверх на высоту точки (<see cref="IGatherScope.FlightHeight"/>), оттуда
-/// над следующим и вниз; ресурс в <see cref="NoClimbWithin"/> м — копаем сразу, без подъёма.
+/// К ресурсу — водитель (<see cref="DriveWalk"/>): одним походом на дальность копания (<see cref="Reach.Gather"/>) в обход агра (в
+/// полёте — лётом к самому ресурсу), потом «копать». Пешком не дойти (водитель не дошёл или <see cref="StuckFor"/> не ближе) — к ресурсу
+/// лётом (водитель взлетит сам, из воды тоже), здесь не летаем — ресурс бросаем; минуту не ближе — бросаем.
+/// Сели у точки «в воздухе» (бой, пет) — к ресурсу лётом, если так быстрее, чем пешком (время обоих путей — у водителя).
 /// </para>
 /// <para>
 /// Пет заранее (<paramref name="petAhead"/>, обход): ресурс в зоне агра агрессивного моба или наш путь к нему (уже с обходом агра)
 /// всё равно заходит в зону — значит, обойти нельзя. Тогда идём как обычно, а в <see cref="SummonNear"/> м от края такой зоны
 /// встаём и зовём пета (<see cref="BrainContext.PetAheadUntil"/>: пет зовётся и без боя и не отзывается до конца ресурса): в полёте —
-/// летающего прямо в воздухе; есть только наземный — садимся, если под нами не достанут и не вода, иначе — сначала летим к ближайшему
-/// месту вне зон агра и не над водой (не дальше <see cref="LandSearch"/> м, в любую сторону), и идём к ресурсу уже с петом. Перед
-/// посадкой — остановиться в воздухе (<see cref="LandingStop"/>): слезть на ходу — по инерции упадём дальше, в зону. Уже в зоне,
-/// сесть негде или пет не появился за <see cref="PetWait"/> (считаем только время, пока ждём его сами) — к ресурсу без пета, как раньше.
+/// летающего прямо в воздухе; есть только наземный — садимся водителем (остановиться; под нами агр или вода — к ближайшему месту вне
+/// зон агра и не над водой) и идём к ресурсу уже с петом. Уже в зоне, сесть негде или пет не появился за <see cref="PetWait"/>
+/// (считаем только время, пока ждём его сами) — к ресурсу без пета, как раньше.
 /// Пет уже призван (остался после боя), а у ресурса такие мобы — он нужен так же: не отзываем до конца ресурса.
 /// </para>
 /// <para>
 /// Обход (<paramref name="petAhead"/>): больше <see cref="MaxCrowd"/> агрессивных мобов, чей агр достаёт до ресурса или до места, где
-/// перс будет копать (шар агр + запас + <see cref="ApproachWalk.PickupReach"/> вокруг моба накрывает ресурс), — ресурс пропускаем:
+/// перс будет копать (шар агр + запас + <see cref="Reach.Gather"/> вокруг моба накрывает ресурс), — ресурс пропускаем:
 /// с толпой не справиться и с петом. Мобы рядом, но с агром не до ресурса, — не толпа.
 /// </para>
 /// </summary>
@@ -51,17 +48,6 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     private const int KnockdownsToSkip = 3;
     // Копание не началось (дошли и стоим) — пробуем снова; столько раз подряд — бросаем
     private const int StartsToSkip = 3;
-
-    // Над ресурсом — ближе этого по горизонтали; ресурс ниже перса меньше чем на столько — подлетать сверху незачем
-    private const float AboveTolerance = 2f;
-    private const float MinDrop = 3f;
-    // Ниже высоты полёта больше чем на столько — сначала вверх; ресурс ближе этого по карте — подниматься незачем, копаем сразу
-    private const float ClimbFirst = 3f;
-    private const float NoClimbWithin = 5f;
-    // Столько раз не долетели над ресурсом — копаем без подлёта
-    private const int AboveFailuresToGiveUp = 2;
-    // Над ресурсом: спускаемся полётом (быстрее, чем ведёт игра при «копать») до этой высоты над ним, дальше — «копать»
-    private const float DescentStop = 2f;
 
     private readonly Dictionary<uint, DateTime> _skipped = [];
 
@@ -78,14 +64,8 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     private const float SummonNear = 8f;
     private bool _petAsked;
     private bool _petGaveUp;
-    // Под нами зона агра — летим сюда (место вне зон), там сядем
-    private Position? _landAt;
-    // Перед посадкой ради пета — остановиться в воздухе; садимся ли на этом ходу
-    private readonly LandingStop _landStop = new();
-    private bool _landing;
-    // Ищем, где сесть, не дальше этого, м; от края зоны — с этим запасом, м
-    private const float LandSearch = DryLand.Search;
-    private const float LandSpare = 2f;
+    // Посадка ради наземного пета: водитель садится не в агр и не в воду
+    private readonly DriveWalk _land = new();
     // Агр больше стольких агрессивных мобов достаёт до ресурса — пропускаем (обход)
     private const int MaxCrowd = DangerZones.MaxCrowd;
 
@@ -94,13 +74,6 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     private GatherPhase _loggedPhase;
     private readonly Dictionary<uint, int> _knockdowns = [];
     private readonly Dictionary<uint, int> _notStarted = [];
-
-    // Подлёт сверху: к какому ресурсу летим сейчас и сколько раз не долетели над каждым
-    private GroundItem? _above;
-    private readonly Dictionary<uint, int> _aboveFailures = [];
-    // Спуск к ресурсу: идёт ли сейчас, и к каким ресурсам не вышло (упёрлись) — к ним «копать» сразу, путь выберет игра
-    private bool _descending;
-    private readonly HashSet<uint> _descentFailed = [];
 
     public string Name => "сбор";
     public string? Status { get; private set; }
@@ -114,14 +87,14 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         var w = c.World;
         var pending = c.Mine.OfType<GatherAction>().FirstOrDefault();
 
-        // Копаем или летим над ресурсом, ради которого звали пета заранее, — пет нужен до конца
-        if (_petAsked && _petFor is { } petFor && (pending?.Item.Id == petFor || _above?.Id == petFor))
+        // Копаем ресурс, ради которого звали пета заранее, — пет нужен до конца
+        if (_petAsked && _petFor is { } petFor && pending?.Item.Id == petFor)
             c.PetAheadUntil = c.Now + PetHold;
 
-        // Напали — ход бою; копание фоновое, его прервёт первое же действие боя (решает исполнитель)
+        // Напали — ход бою; копание фоновое, его прервёт первое же действие боя (решает исполнитель); посадку ради пета бросаем
         if (TargetSelector.Aggressor(w) is { } aggressor)
         {
-            _landStop.Cancel(c);
+            _land.Stop(c);
             if (pending is not null)
                 c.Say($"gather-attacked-{pending.Item.Id:X8}", $"{aggressor.Name} напал — бросаю копать {pending.Item.Name}", seconds: 600);
             return false;
@@ -137,27 +110,6 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             LogStep(c, pending);
             Status = Step(w, pending);
             return true;
-        }
-
-        // Летим над ресурсом: пока он на месте и путь чист — ждём; пропал (выкопали другие) или путь закрыл моб — бросаем
-        if (c.Mine.OfType<MoveAction>().FirstOrDefault() is { } above && _above is { } target)
-        {
-            var now = w.GroundItems.FirstOrDefault(i => i.Id == target.Id);
-            if (now is not null && Safe(c, now) && !Unstick(c, now) && !_skipped.ContainsKey(now.Id))
-            {
-                if (PetFirst(c, now))
-                    return true;
-                Status = _descending
-                    ? $"спускаюсь к {target.Name}, {w.Host.Position.Height - target.Position.Height:0} м"
-                    : $"лечу над {target.Name}, {w.Host.Position.HorizontalDistanceTo(target.Position):0} м";
-                return true;
-            }
-
-            c.Forget(above);
-            _above = null;
-            _descending = false;
-            if (now is null)
-                c.Log.Info($"{target.Name} пропал, пока летел над ним");
         }
 
         // Идёт бой или лут — не перебиваем
@@ -193,50 +145,19 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         if (PetFirst(c, resource))
             return true;
 
-        if (Over(c, resource) is { } over)
-        {
-            var host = w.Host.Position;
-            var climb = host.HorizontalDistanceTo(over) <= AboveTolerance;
-            Status = climb ? $"поднимаюсь на высоту точки, потом над {resource.Name}" : $"лечу над {resource.Name}, {resource.Offset.Horizontal:0} м";
-            var move = new MoveAction(over, AboveTolerance, fly: true) { Priority = ActionPriority.Background };
-            var flown = c.Send(move);
-            if (flown == SubmitStatus.Sent)
-            {
-                _above = resource;
-                c.Log.Info(climb
-                    ? $"Поднимаюсь на высоту точки (+{over.Height - host.Height:0} м), потом над {resource.Name}{_scope.Where(c)}, {resource.Offset}"
-                    : $"Лечу над {resource.Name}{_scope.Where(c)}, {resource.Offset}");
-            }
-            return flown is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
-        }
-
-        // Уже над ресурсом, а он далеко внизу — вниз полётом, «копать» — у самого ресурса
-        if (Descent(c, resource) is { } down)
-        {
-            Status = $"спускаюсь к {resource.Name}, {w.Host.Position.Height - resource.Position.Height:0} м";
-            var move = new MoveAction(down, AboveTolerance, fly: true) { Priority = ActionPriority.Background };
-            var flown = c.Send(move);
-            if (flown == SubmitStatus.Sent)
-            {
-                (_above, _descending) = (resource, true);
-                c.Log.Info($"Спускаюсь к {resource.Name}{_scope.Where(c)}, {resource.Offset}");
-            }
-            if (flown is SubmitStatus.Sent or SubmitStatus.AlreadyPending)
-                return true;
-            // Спуск не отправился — копаем сразу, путь выберет игра
-            _descentFailed.Add(resource.Id);
-            c.Log.Info($"Не спустился к {resource.Name} (полёт не отправился) — копаю, путь выберет игра");
-        }
-
         if (TakeOff(c, resource))
             return true;
 
-        // Сначала подходим (подлетаем) нашим путём на 2,5 м в обход агра, потом копаем. Шаги фоновые, как сам бег к ресурсу:
-        // нападут — бой их перебьёт
-        if (_walk.Step(c, resource.Position, resource.Name, ApproachWalk.PickupReach, ActionPriority.Background, avoidAggro: true))
+        // Сначала подходим (подлетаем) водителем на дальность копания в обход агра, потом копаем. Поход фоновый, как сам бег к
+        // ресурсу: нападут — бой его перебьёт. Решили лететь — водитель взлетит сам
+        var fly = _flyTo == resource.Id;
+        switch (_walk.Approach(c, resource.Position, resource.Name, Reach.Gather, ActionPriority.Background, avoidAggro: true, air: fly))
         {
-            Status = $"иду к {resource.Name}, {resource.Offset.Direct:0} м";
-            return true;
+            case DriveStatus.Walking:
+                Status = $"{(fly || w.Host.Flying == true ? "лечу" : "иду")} к {resource.Name}, {resource.Offset.Direct:0} м";
+                return true;
+            case DriveStatus.Failed:
+                return NotReached(c, resource, _walk.Failure);
         }
 
         Status = $"иду к {resource.Name}, {resource.Offset.Direct:0} м";
@@ -288,46 +209,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         }
     }
 
-    // Куда лететь сначала: ниже высоты полёта — вертикально вверх на неё; иначе — на этой высоте над ресурсом; null — подлёт сверху
-    // не нужен (не обход в полёте, ресурс не ниже, уже над ним, не долетали дважды) — сразу копать
-    private Position? Over(BrainContext c, GroundItem item)
-    {
-        var host = c.World.Host.Position;
-        var horizontal = host.HorizontalDistanceTo(item.Position);
-        if (!_scope.FromAbove(c) || OurPath(c) || horizontal <= AboveTolerance
-            || (_aboveFailures.TryGetValue(item.Id, out var failures) && failures >= AboveFailuresToGiveUp))
-            return null;
-
-        var height = Height(c, horizontal);
-        if (item.Position.Height > height - MinDrop)
-            return null;
-        return host.Height < height - ClimbFirst
-            ? new Position(host.X, height, host.Y)
-            : new Position(item.Position.X, Math.Max(host.Height, height), item.Position.Y);
-    }
-
-    // Куда спускаться: обход в полёте, перс над ресурсом (по карте ближе AboveTolerance) и выше него больше чем на MinDrop над
-    // точкой остановки; null — спуск не нужен или к этому ресурсу не вышел
-    private Position? Descent(BrainContext c, GroundItem item)
-    {
-        var host = c.World.Host.Position;
-        if (!_scope.FromAbove(c) || OurPath(c) || _descentFailed.Contains(item.Id) || host.HorizontalDistanceTo(item.Position) > AboveTolerance
-            || host.Height - item.Position.Height < DescentStop + MinDrop)
-            return null;
-        return new Position(item.Position.X, item.Position.Height + DescentStop, item.Position.Y);
-    }
-
-    // Наш путь годится: к ресурсу — одним путём (в воздухе — наискосок, в обход гор и агра), без «вверх — над ним — вниз»; в воде — тоже
-    private static bool OurPath(BrainContext c) => c.Planner is not null;
-
-    // Высота подлёта: не ниже высоты полёта точки; ресурс рядом — своя
-    private float Height(BrainContext c, float horizontal)
-    {
-        var host = c.World.Host.Position.Height;
-        return horizontal > NoClimbWithin && _scope.FlightHeight(c) is { } flight ? Math.Max(host, flight) : host;
-    }
-
-    // Не в зоне опасного моба, и путь к нему (сверху — над ним и вниз) не через зону; иначе — говорим (раз в 5 мин на ресурс) и не летим
+    // Не в зоне опасного моба и не в толпе (агр по дороге обходит водитель); иначе — говорим (раз в 5 мин на ресурс) и не идём
     private bool Safe(BrainContext c, GroundItem item)
     {
         if (_scope.Guard(c, item.Position) is { } guard)
@@ -345,46 +227,16 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             return false;
         }
 
-        // Нашим путём агр по дороге обойдём (или пройдём краем, если обхода нет) — пропускать ресурс незачем
-        if (!_scope.FromAbove(c) || OurPath(c))
-            return true;
-
-        // Сверху путь — (вертикально вверх на высоту полёта,) к точке над ресурсом и вертикально вниз; без подлёта (уже над ним,
-        // не долетали) — прямо к нему
-        var host = c.World.Host.Position;
-        NpcInfo? onPath;
-        if (Over(c, item) is { } first)
-        {
-            var top = new Position(item.Position.X, first.Height, item.Position.Y);
-            onPath = _scope.GuardOnPath(c, host, first) ?? _scope.GuardOnPath(c, first, top) ?? _scope.GuardOnPath(c, top, item.Position);
-        }
-        else
-            onPath = _scope.GuardOnPath(c, host, item.Position);
-        if (onPath is null)
-            return true;
-
-        c.Say($"gather-danger-path-{item.Id:X8}",
-            $"Не копаю {item.Name}: по пути к нему опасный {onPath.Name} (ур. {onPath.Level}, агро {onPath.AggroRadius} м)", seconds: 300);
-        return false;
+        return true;
     }
 
     // Агрессивные мобы, чей агр достаёт до ресурса или до места, где перс будет копать: шар агр + запас + дальность копания вокруг
     // моба накрывает ресурс. Рядом, но агр не достаёт, — не считаем: пока копаем, такой не нападёт
     private static List<NpcInfo> Crowd(WorldState w, Position point, int margin)
-        => w.Mobs.Where(m => DangerZones.Aggressive(m) && m.Position.DistanceTo(point) < m.AggroRadius + margin + ApproachWalk.PickupReach).ToList();
+        => w.Mobs.Where(m => DangerZones.Aggressive(m) && m.Position.DistanceTo(point) < m.AggroRadius + margin + Reach.Gather).ToList();
 
     // Пет заранее: true — ждём пета (зовёт поведение пета, оно раньше нас) или садимся ради наземного; false — идём к ресурсу
     private bool PetFirst(BrainContext c, GroundItem resource)
-    {
-        _landing = false;
-        var busy = PetFirstStep(c, resource);
-        // Посадку на этом ходу не продолжили (мобы ушли, летим к другому месту, без пета) — «зависнуть» не держит тело
-        if (!_landing)
-            _landStop.Cancel(c);
-        return busy;
-    }
-
-    private bool PetFirstStep(BrainContext c, GroundItem resource)
     {
         var w = c.World;
         var settings = c.Settings.Pet;
@@ -392,14 +244,20 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             return false;
 
         if (_petFor != resource.Id)
-            (_petFor, _petSince, _petAsked, _petGaveUp, _landAt) = (resource.Id, null, false, false, null);
+        {
+            (_petFor, _petSince, _petAsked, _petGaveUp) = (resource.Id, null, false, false);
+            _land.Stop(c);
+        }
+        // Сели — посадка кончилась (итог водителя может прийти и позже)
+        if (_land.Active && w.Host.Flying == false)
+            _land.Stop(c);
         // Уже звали ради этого ресурса — пет нужен до конца (пришёл — не отзываем, даже если мобы ушли)
         if (_petAsked)
             c.PetAheadUntil = c.Now + PetHold;
         var margin = c.Settings.Walk.AggroMargin;
         if (pet.IsSummoned)
         {
-            (_landAt, _petSince) = (null, null);
+            _petSince = null;
             // Пет уже здесь (остался после боя), а у ресурса агрессивные мобы — он нужен: не отзываем до конца ресурса (05.12: отозвали
             // за 3 с без боя, тут же захотели снова — и к волку пошли без пета)
             if (!_petAsked && Guards(c, resource, margin) is { Count: > 0 } held)
@@ -411,37 +269,34 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             return false;
         }
         if (_petGaveUp)
-        {
-            _landAt = null;
             return false;
-        }
 
         var guards = Guards(c, resource, margin);
-        // Звали, а пет ещё не пришёл (здесь не призвать — в мелкой воде), и наш путь к ресурсу теперь целиком вне агра — пет не
-        // нужен: не ждём его, просто идём
-        if (_petAsked && _landAt is null && guards.Count == 0 && PathTo(c, resource))
+        // Звали, а пет ещё не пришёл (здесь не призвать — в мелкой воде), а у ресурса и на известном пути к нему агра больше нет — пет
+        // не нужен: не ждём его, просто идём
+        if (_petAsked && !_land.Active && guards.Count == 0)
         {
             (_petAsked, _petSince) = (false, null);
             c.PetAheadUntil = DateTime.MinValue;
             c.Log.Info($"{resource.Name}: наш путь к ресурсу теперь вне агра — пет не нужен, иду без него");
             return false;
         }
-        if (guards.Count == 0 && _landAt is null)
+        if (guards.Count == 0 && !_land.Active)
             return false;
 
         // До края зоны ещё далеко — идём дальше; уже в зоне — звать поздно
         var host = w.Host.Position;
         if (w.Mobs.FirstOrDefault(m => DangerZones.Aggressive(m) && DangerZones.Inside(m, host, margin)) is { } inside)
             return GiveUpPet(c, resource, $"уже в зоне агра {inside.Name}");
-        // Летим к месту посадки — от края зоны уже отлетели, но решение принято
-        if (_landAt is null && !guards.Any(g => host.HorizontalDistanceTo(g.Mob.Position) <= g.Mob.AggroRadius + margin + SummonNear))
+        // Садимся (водитель мог увести к месту посадки) — от края зоны уже отлетели, но решение принято
+        if (!_land.Active && !guards.Any(g => host.HorizontalDistanceTo(g.Mob.Position) <= g.Mob.AggroRadius + margin + SummonNear))
             return false;
 
         var where = PetPicker.Where(w.Host, c.Water);
         // Мобы у ресурса наземные (драться с ними — на земле), а мы в полёте — летающего не зовём: сразу садимся и зовём наземного
         // (03.12: позвали пчелу, оборотни напали — сели уже под ударами и меняли пета после боя). Решили садиться — до посадки так
         var groundFight = w.Host.Flying == true && PetPicker.Pick(pet, settings, Habitat.Ground, out _) is not null
-                          && (_landAt is not null || guards.Count > 0 && guards.All(g => g.Mob.Lives(Habitat.Ground) && !g.Mob.Lives(Habitat.Air)));
+                          && (_land.Active || guards.Count > 0 && guards.All(g => g.Mob.Lives(Habitat.Ground) && !g.Mob.Lives(Habitat.Air)));
         var here = groundFight ? null : PetPicker.Pick(pet, settings, where, out _);
         // Стоим в воде (у берега идём по дну) — наземного здесь не призвать (игра: «Здесь невозможно призвать питомца»); водного нет
         if (here is null && c.Water.Wet)
@@ -472,37 +327,36 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             return true;
         }
 
-        // В полёте, а пет только наземный — садимся, если под нами не достанут (по карте вне зон агра) и не вода
-        if (w.Host.Flying != true || PetPicker.Pick(pet, settings, Habitat.Ground, out _) is null)
+        // В полёте, а пет только наземный — садимся водителем: остановиться; под нами агр или вода — к ближайшему месту вне зон агра
+        // и не над водой (в агре нападут раньше пета, в воде его не призвать)
+        if (w.Host.Flying != true && !_land.Active || PetPicker.Pick(pet, settings, Habitat.Ground, out _) is null)
             return false;
-        if (w.Mobs.FirstOrDefault(m => DangerZones.Aggressive(m) && m.Position.HorizontalDistanceTo(host) < m.AggroRadius + margin) is { } below)
-            return FlyToLand(c, resource, why, $"зона агра {below.Name}", margin);
-        if (DryLand.Wet(c, host.X, host.Y, host.Height))
-            return FlyToLand(c, resource, why, "вода", margin);
 
-        StopForPet(c);
+        var starting = !_land.Active;
+        if (starting)
+            StopForPet(c);
         _petAsked = true;
         Status = "сажусь, чтобы позвать наземного пета";
-        if (c.Mine.OfType<FlyAction>().Any())
-            return true;
-        _landing = true;
-        if (!_landStop.Stopped(c))
+        var options = new DriveOptions { What = "посадки", Air = new AirCosts(), Land = true, AvoidAggro = true, AggroMargin = margin };
+        switch (_land.Step(c, _land.Goal ?? host, options))
         {
-            Status = "останавливаюсь, потом сяду и позову наземного пета";
-            return true;
+            case DriveStatus.Walking:
+                if (starting && _land.Active)
+                    c.Log.Info($"{resource.Name}: {why} — сажусь (не в агр и не в воду), позову наземного пета и пойду с ним");
+                return true;
+            case DriveStatus.Failed:
+                return GiveUpPet(c, resource, $"сесть не вышло: {_land.Failure}");
+            default:
+                // Сел — со следующего хода зовём наземного здесь
+                return true;
         }
-        var sent = c.Send(new FlyAction(up: false) { Priority = ActionPriority.Normal });
-        if (sent == SubmitStatus.Sent)
-            c.Log.Info($"{resource.Name}: {why} — сажусь у края зоны, позову наземного пета и пойду с ним");
-        if (sent is SubmitStatus.Sent or SubmitStatus.AlreadyPending)
-            return true;
-        return GiveUpPet(c, resource, "сесть не вышло");
     }
 
-    // Из-за кого нужен пет: моб, в зоне которого ресурс, и моб, в зону которого заходит остаток нашего пути к ресурсу (путь уже
-    // с обходом агра — значит, обойти нельзя). Без нашего пути — только у ресурса. Пройденное не смотрим: прямая от перса назад к
-    // началу пути срезала обход зоны (04.12: «путь не обходит агр» в 5 м от чистого ресурса — садились и звали пета зря)
-    private static List<(NpcInfo Mob, string Why)> Guards(BrainContext c, GroundItem resource, int margin)
+    // Из-за кого нужен пет: моб, в зоне которого ресурс, и моб, в зону которого заходит остаток пути водителя к ресурсу (путь уже
+    // с обходом агра — значит, обойти нельзя). Путь запоминаем, пока водитель ведёт: ждём пета — поход стоит, а путь тот же. Пути
+    // ещё нет — только у ресурса. Пройденное не смотрим: прямая от перса назад к началу пути срезала обход зоны (04.12: «путь не
+    // обходит агр» в 5 м от чистого ресурса — садились и звали пета зря)
+    private List<(NpcInfo Mob, string Why)> Guards(BrainContext c, GroundItem resource, int margin)
     {
         var w = c.World;
         var result = w.Mobs
@@ -510,10 +364,12 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             .Select(m => (m, $"{m.Name} в {m.Position.HorizontalDistanceTo(resource.Position):0} м от ресурса (агр {m.AggroRadius} м)"))
             .ToList();
 
-        if (PathTo(c, resource) && c.Walk!.Path!.Points is var points)
+        if (_walk.State(c) is { } state && _walk.Goal?.HorizontalDistanceTo(resource.Position) <= GoalNear)
+            (_pathFor, _path) = (resource.Id, state.Points.Skip(Math.Max(1, state.Next)).Select(p => p.At).ToList());
+        if (_pathFor == resource.Id)
         {
             var from = w.Host.Position;
-            foreach (var to in points.Skip(Math.Max(1, c.Walk.Next)))
+            foreach (var to in _path)
             {
                 foreach (var m in DangerZones.AggressiveAround(w, from, to, margin).Where(m => result.All(r => r.Item1.Wid != m.Wid)))
                     result.Add((m, $"путь к ресурсу не обходит агр {m.Name} (агр {m.AggroRadius} м)"));
@@ -524,27 +380,23 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         return result;
     }
 
-    // Наш путь ведёт к этому ресурсу: цель пути не дальше этого от него (подход — на 2,5 м)
+    // Поход к ресурсу: цель не дальше этого от него
     private const float GoalNear = 4f;
 
-    // Наш путь построен, и он — к этому ресурсу
-    private static bool PathTo(BrainContext c, GroundItem resource)
-        => c.Walk is { Path.Points.Count: > 0 } walk && walk.Goal.HorizontalDistanceTo(resource.Position) <= GoalNear;
+    // Остаток пути водителя к ресурсу (для какого ресурса)
+    private uint? _pathFor;
+    private List<Position> _path = [];
 
-    // Взлёт на земле у точки «в воздухе» (сели для боя или ради пета): к ресурсу лётом, если так быстрее, чем пешком — сравниваем
-    // время обоих наших путей (по скоростям перса) плюс взлёт; разница меньше TakeOffGain — пешком. Решаем один раз на ресурс.
-    // Наземный пет, позванный заранее, — пешком: он должен идти рядом. true — взлетаем (ход занят)
+    // Взлёт на земле у точки «в воздухе» (сели для боя или ради пета): к ресурсу лётом, если так быстрее, чем пешком — время обоих
+    // путей у водителя (по скоростям перса) плюс взлёт; разница меньше TakeOffGain — пешком. Пока водитель считает — идём пешком;
+    // решаем один раз на ресурс. Наземный пет, позванный заранее, — пешком: он должен идти рядом. Решили лететь — подход лётом (взлетит
+    // водитель); true — ход занят (сначала отзываем пета)
     private bool TakeOff(BrainContext c, GroundItem resource)
     {
         var w = c.World;
         if (!_scope.AirPoint(c) || w.Host.Flying != false || w.Host.InWater == true
             || w.HasFlyer == false || !c.Runner.Capabilities.Has(Capability.FlyTo))
             return false;
-        if (c.Mine.OfType<FlyAction>().Any())
-        {
-            Status = $"взлетаю — к {resource.Name} лётом быстрее";
-            return true;
-        }
         if (_flyTo == resource.Id)
             return Up(c, resource);
         if (_takeOffFor == resource.Id)
@@ -561,26 +413,29 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         if (_scope.AlwaysFly(c))
         {
             _takeOffFor = resource.Id;
-            if (host.HorizontalDistanceTo(resource.Position) <= ApproachWalk.PickupReach + 1)
+            if (host.HorizontalDistanceTo(resource.Position) <= Reach.Gather + 1)
                 return false;
             c.Log.Info($"К {resource.Name} — лётом (всё лётом)");
             _flyTo = resource.Id;
             return Up(c, resource);
         }
 
-        // Без нашего пути сравнить не с чем — пешком; место ещё не прочитано — пока идём пешком, решим, когда прочитается
-        if (c.Planner is not { } planner || !planner.Ready(host, resource.Position))
+        // Время пешком и лётом — у водителя (без хода); пока считает — идём пешком, решим, когда посчитает
+        if (_estimateFor != resource.Id)
+            (_estimateFor, _estimate) = (resource.Id, c.Executor.Control.Driver?.Estimate(host, resource.Position));
+        if (_estimate is not { IsCompleted: true } estimate)
+        {
+            if (_estimate is null)
+                _takeOffFor = resource.Id;
             return false;
-
-        var dangers = AirDanger.FromMobs(w.Npcs, c.Settings.Walk.AggroMargin);
-        var ground = planner.Plan(host, resource.Position, PathMode.Ground, dangers, npcs: GroundPillar.FromNpcs(w.Npcs));
-        var air = planner.Plan(host, resource.Position, PathMode.Air, dangers);
+        }
         _takeOffFor = resource.Id;
-        if (!air.Found)
+        var (ground, air) = estimate.Status == TaskStatus.RanToCompletion ? estimate.Result : (null, null);
+        if (air is not { } airSeconds)
             return false;
-        var flying = air.Seconds + TakeOffSeconds;
-        var walkText = ground.Found ? $"пешком {ground.Seconds:0} с" : "пешком пути нет";
-        if (ground.Found && ground.Seconds - flying < TakeOffGain)
+        var flying = airSeconds + TakeOffSeconds;
+        var walkText = ground is { } g ? $"пешком {g:0} с" : "пешком пути нет";
+        if (ground is { } walk && walk - flying < TakeOffGain)
         {
             c.Log.Info($"К {resource.Name}: {walkText}, лётом {flying:0} с — иду пешком");
             return false;
@@ -591,25 +446,20 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         return Up(c, resource);
     }
 
-    // К какому ресурсу решили лететь: взлёт может подождать отзыва пета
+    // К какому ресурсу решили лететь; время пешком и лётом — для какого ресурса и задача водителя
     private uint? _flyTo;
+    private uint? _estimateFor;
+    private Task<(float? Ground, float? Air)>? _estimate;
 
     // Взлёт решён. Пет «на время боя» призван, а боя нет — сначала отозвать: отзыв через 3 с после взлёта отменил бы полёт
-    // (05.12: перс висел 1,5–2 с). «Полёт» не ушёл — пешком
+    // (05.12: перс висел 1,5–2 с). true — отзываем (ход занят); взлетит водитель на подходе
     private bool Up(BrainContext c, GroundItem resource)
     {
+        if (!PetBehavior.RecallBeforeTakeOff(c))
+            return false;
         _walk.Stop(c);
-        if (PetBehavior.RecallBeforeTakeOff(c))
-        {
-            Status = $"отзываю пета, потом взлетаю к {resource.Name}";
-            return true;
-        }
-        Status = $"взлетаю — к {resource.Name}";
-        var sent = c.Send(new FlyAction(up: true) { Priority = ActionPriority.Normal });
-        if (sent is SubmitStatus.Sent or SubmitStatus.AlreadyPending)
-            return true;
-        _flyTo = null;
-        return false;
+        Status = $"отзываю пета, потом взлетаю к {resource.Name}";
+        return true;
     }
 
     // Взлёт — около секунды; лётом должно выйти быстрее хотя бы на столько, иначе пешком (не взлетать ради мелочи)
@@ -617,59 +467,17 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     private const float TakeOffGain = 2f;
     private uint? _takeOffFor;
 
-    // Под нами зона агра или вода — летим к ближайшему месту вне всех зон и не над водой (любая сторона) на своей высоте; там сядем
-    // (PetFirst увидит, что внизу чисто). Нет такого места в LandSearch м — без пета
-    private bool FlyToLand(BrainContext c, GroundItem resource, string why, string below, int margin)
-    {
-        var host = c.World.Host.Position;
-        if (_landAt is null)
-        {
-            if (LandingSpot(c, host, margin) is not { } spot)
-                return GiveUpPet(c, resource, $"садиться негде: внизу {below}, свободного места ближе {LandSearch:0} м нет");
-            _landAt = new Position(spot.X, host.Height, spot.Y);
-            StopForPet(c);
-            c.Log.Info($"{resource.Name}: {why} — внизу {below}; лечу к свободному месту в {host.HorizontalDistanceTo(spot):0} м, " +
-                       "там сяду, позову наземного пета и пойду с ним");
-        }
-
-        _petAsked = true;
-        Status = "лечу туда, где можно сесть и позвать пета";
-        if (c.Mine.OfType<MoveAction>().Any())
-            return true;
-        var sent = c.Send(new MoveAction(_landAt.Value, AboveTolerance, fly: true) { Priority = ActionPriority.Normal });
-        if (sent is SubmitStatus.Sent or SubmitStatus.AlreadyPending)
-            return true;
-        return GiveUpPet(c, resource, "к месту посадки не полетел");
-    }
-
-    // Ближайшее к персу место, над которым нет зоны агра (по карте, с запасом LandSpare) и воды: кольца через 5 м до LandSearch,
-    // на кольце — где дальше всего от края зон
-    private static Position? LandingSpot(BrainContext c, Position host, int margin)
-    {
-        var mobs = c.World.Mobs.Where(DangerZones.Aggressive).ToList();
-        float Clearance(float x, float y)
-            => mobs.Count == 0 ? float.MaxValue
-                : mobs.Min(m => m.Position.HorizontalDistanceTo(new Position(x, host.Height, y)) - m.AggroRadius - margin);
-        return DryLand.Nearest(c, host, LandSearch, Clearance, LandSpare);
-    }
-
     private bool GiveUpPet(BrainContext c, GroundItem resource, string why)
     {
         _petGaveUp = true;
-        _landAt = null;
+        _land.Stop(c);
         c.PetAheadUntil = DateTime.MinValue;
         c.Log.Info($"Пета заранее не зову ({why}) — к {resource.Name} без него");
         return false;
     }
 
-    // Ждём пета на месте: свой подход и полёт над ресурсом — стоп
-    private void StopForPet(BrainContext c)
-    {
-        _walk.Stop(c);
-        foreach (var move in c.Mine.OfType<MoveAction>().ToList())
-            c.Forget(move);
-        (_above, _descending) = (null, false);
-    }
+    // Ждём пета на месте: свой подход — стоп
+    private void StopForPet(BrainContext c) => _walk.Stop(c);
 
     private static string Names(IReadOnlyCollection<NpcInfo> mobs)
         => string.Join(", ", mobs.GroupBy(m => m.Name).Select(g => g.Count() > 1 ? $"{g.Key} ×{g.Count()}" : g.Key));
@@ -710,31 +518,8 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
-        if (_unsticking)
-            _water.OnOutcome(c, outcome);
-        if (outcome.Action is MoveAction)
-        {
-            // Не спустились (упёрлись в дерево, скалу) — к этому ресурсу «копать» сразу, путь выберет игра
-            if (_descending && outcome.Status != ActionStatus.Confirmed && _above is { } low)
-            {
-                if (outcome.Status != ActionStatus.Cancelled)
-                {
-                    _descentFailed.Add(low.Id);
-                    c.Log.Info($"Не спустился к {low.Name} ({outcome.Details}) — копаю, путь выберет игра");
-                }
-            }
-            // Не долетели над ресурсом (упёрлись, сели) — ещё раз; дважды — копаем без подлёта, путь выберет игра
-            else if (outcome.Status == ActionStatus.Rejected && _above is { } above)
-            {
-                var failures = _aboveFailures[above.Id] = _aboveFailures.TryGetValue(above.Id, out var n) ? n + 1 : 1;
-                if (failures >= AboveFailuresToGiveUp)
-                    c.Log.Warning($"Не долетел над {above.Name} {failures} раза ({outcome.Details}) — копаю без подлёта сверху");
-            }
-            _above = null;
-            _descending = false;
-            return;
-        }
-
+        _walk.OnOutcome(c, outcome);
+        _land.OnOutcome(c, outcome);
         if (outcome.Action is not GatherAction gather)
             return;
 
@@ -744,8 +529,6 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             case ActionStatus.Confirmed:
                 _knockdowns.Remove(id);
                 _notStarted.Remove(id);
-                _aboveFailures.Remove(id);
-                _descentFailed.Remove(id);
                 c.GatheredAt = c.Now;
                 // Выкопали ресурс, ради которого звали пета заранее, — пет больше не нужен (бой — нужен бою, иначе его отзовут)
                 if (_petAsked && _petFor == id)
@@ -788,9 +571,8 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     }
 
     // Застревание (03.12: перс час прыгал по колено в пруду в 22 м от ресурса). Пешком StuckFor не стали ближе хотя бы на
-    // CloserBy — взлетаем (плывём — сначала всплыть) и к ресурсу лётом, без посадки ради пета; здесь не летаем
-    // (IGatherScope.FlyWhenStuck: фарм мобов с центром на земле) — ресурс сразу бросаем на GiveUpFor. GiveUpAfter нет
-    // продвижения вообще — ресурс бросаем на GiveUpFor. Пока идёт бой (мы здесь не ходим), время не идёт
+    // CloserBy (или водитель не дошёл) — к ресурсу лётом (NotReached). GiveUpAfter нет продвижения вообще — ресурс бросаем на
+    // GiveUpFor. Пока идёт бой (мы здесь не ходим) или ждём пета, время не идёт
     private static readonly TimeSpan StuckFor = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan GiveUpAfter = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan GiveUpFor = TimeSpan.FromMinutes(10);
@@ -801,30 +583,24 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     private float _closest;
     private DateTime _closerAt;
     private DateTime _lastTick;
-    private bool _unsticking;
-    private readonly WaterExit _water = new();
 
     private bool Unstick(BrainContext c, GroundItem resource)
     {
         var w = c.World;
         var distance = w.Host.Position.HorizontalDistanceTo(resource.Position);
         if (_progressFor != resource.Id)
-        {
-            (_progressFor, _closest, _closerAt, _unsticking) = (resource.Id, distance, c.Now, false);
-            _water.Reset();
-        }
+            (_progressFor, _closest, _closerAt) = (resource.Id, distance, c.Now);
         else
         {
-            // Время идёт, только пока идём к ресурсу (нашим путём, игра ведёт к нему копанием, летим над ним): ждём пета, дерёмся — нет
-            var approaching = _walk.Active || c.Mine.OfType<GatherAction>().Any(g => g.Phase == GatherPhase.Approach)
-                              || _above?.Id == resource.Id;
-            if (c.Now - _lastTick > TickGap || !approaching && !_unsticking)
+            // Время идёт, только пока идём к ресурсу (водитель ведёт, игра ведёт к нему копанием): ждём пета, дерёмся — нет
+            var approaching = _walk.Active || c.Mine.OfType<GatherAction>().Any(g => g.Phase == GatherPhase.Approach);
+            if (c.Now - _lastTick > TickGap || !approaching)
                 _closerAt += c.Now - _lastTick;
         }
         _lastTick = c.Now;
 
         // Подошли ближе или уже у ресурса (копаем) — продвижение есть
-        if (distance <= _closest - CloserBy || distance <= ApproachWalk.PickupReach + 1)
+        if (distance <= _closest - CloserBy || distance <= Reach.Gather + 1)
         {
             _closest = Math.Min(_closest, distance);
             _closerAt = c.Now;
@@ -833,43 +609,28 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         if (c.Now - _closerAt >= GiveUpAfter)
             return GiveUp(c, resource, $"{GiveUpAfter.TotalSeconds:0} с не подхожу ближе ({distance:0} м)");
 
-        if (_unsticking)
-        {
-            if (w.Host.Flying == true)
-            {
-                _unsticking = false;
-                _water.Reset();
-                c.Log.Info($"Взлетел — к {resource.Name} лётом");
-                return false;
-            }
-            Status = $"застрял — взлетаю, к {resource.Name} лётом";
-            if (c.Water.Swimming)
-            {
-                if (_water.Step(c) == WaterExitStep.Failed)
-                    _unsticking = false;
-                return true;
-            }
-            if (!c.Mine.OfType<FlyAction>().Any())
-                c.Send(new FlyAction(up: true) { Priority = ActionPriority.Normal });
-            return true;
-        }
-
-        if (w.Host.Flying != false || c.Now - _closerAt < StuckFor)
+        if (w.Host.Flying != false || _flyTo == resource.Id || c.Now - _closerAt < StuckFor
+            || _scope.FlyWhenStuck(c) && (w.HasFlyer == false || !c.Runner.Capabilities.Has(Capability.FlyTo)))
             return false;
+        return NotReached(c, resource, $"{StuckFor.TotalSeconds:0} с пешком не подхожу ближе ({distance:0} м)");
+    }
+
+    // Пешком не дойти. Можно лететь — к ресурсу лётом (водитель взлетит сам, из воды тоже), без посадки ради пета: посадка вернула
+    // бы туда же. Здесь не летаем (IGatherScope.FlyWhenStuck: фарм мобов с центром на земле), нечем или уже летим — бросаем на GiveUpFor
+    private bool NotReached(BrainContext c, GroundItem resource, string why)
+    {
+        var w = c.World;
         if (!_scope.FlyWhenStuck(c))
-            return GiveUp(c, resource, $"{StuckFor.TotalSeconds:0} с пешком не подхожу ближе ({distance:0} м), а здесь не летаю");
-        if (w.HasFlyer == false || !c.Runner.Capabilities.Has(Capability.FlyTo))
-            return false;
+            return GiveUp(c, resource, $"{why}, а здесь не летаю");
+        if (w.Host.Flying == true || _flyTo == resource.Id || w.HasFlyer == false || !c.Runner.Capabilities.Has(Capability.FlyTo))
+            return GiveUp(c, resource, why);
 
-        _unsticking = true;
-        _closerAt = c.Now;
+        _walk.Stop(c);
+        _land.Stop(c);
         foreach (var gather in c.Mine.OfType<GatherAction>().ToList())
             c.Forget(gather);
-        // Лётом и без пета: посадка ради пета вернула бы туда же
-        (_takeOffFor, _petGaveUp, _landAt) = (resource.Id, true, null);
-        _walk.Stop(c);
-        c.Log.Warning($"{resource.Name}: {StuckFor.TotalSeconds:0} с пешком не подхожу ближе ({distance:0} м{(c.Water.Wet ? $", {c.Water}" : "")}) — " +
-                      $"{(c.Water.Swimming ? "всплываю и " : "")}взлетаю, дальше лётом");
+        (_flyTo, _takeOffFor, _petGaveUp, _closerAt) = (resource.Id, resource.Id, true, c.Now);
+        c.Log.Warning($"{resource.Name}: {why}{(c.Water.Wet ? $" ({c.Water})" : "")} — взлетаю, дальше лётом");
         return true;
     }
 
@@ -881,11 +642,12 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             c.Forget(gather);
         c.Log.Warning($"{resource.Name}: {why} — не копаю {GiveUpFor.TotalMinutes:0} мин");
         _walk.Stop(c);
-        (_progressFor, _unsticking) = (null, false);
+        _progressFor = null;
         return false;
     }
 
-    private readonly ApproachWalk _walk = new();
+    // Поход к ресурсу
+    private readonly DriveWalk _walk = new();
 
     public void Reset()
     {
@@ -893,17 +655,11 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         _skipped.Clear();
         _knockdowns.Clear();
         _notStarted.Clear();
-        _above = null;
-        _aboveFailures.Clear();
-        _descending = false;
-        _descentFailed.Clear();
         _petFor = null;
         _petGaveUp = false;
-        _landAt = null;
-        _landStop.Reset();
-        (_takeOffFor, _flyTo) = (null, null);
-        (_progressFor, _unsticking) = (null, false);
-        _water.Reset();
+        _land.Reset();
+        (_takeOffFor, _flyTo, _estimateFor, _estimate, _pathFor) = (null, null, null, null, null);
+        _progressFor = null;
         Status = null;
     }
 }

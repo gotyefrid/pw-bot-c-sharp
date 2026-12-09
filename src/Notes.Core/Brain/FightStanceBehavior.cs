@@ -32,6 +32,9 @@ public sealed class FightStanceBehavior : IBehavior
     {
         Status = null;
         var w = c.World;
+        // Сели — посадка кончилась (итог водителя может прийти и позже)
+        if (_land.Active && w.Host.Flying == false)
+            _land.Stop(c);
         if (Mob(c) is not { Habitat: not null } mob || w.Host.InWater == true || _gaveUp.Contains(mob.Wid)
             || DangerZones.Flee(mob, c.Settings.Route))
         {
@@ -49,7 +52,7 @@ public sealed class FightStanceBehavior : IBehavior
 
         if (c.Mine.OfType<FlyAction>().Any())
         {
-            Status = wantUp ? "взлетаю — моб летающий" : "сажусь — моб наземный";
+            Status = "взлетаю — моб летающий";
             return true;
         }
 
@@ -63,15 +66,13 @@ public sealed class FightStanceBehavior : IBehavior
         if (!wantUp)
             return Land(c, mob);
 
-        var sent = c.Send(new FlyAction(wantUp) { Priority = ActionPriority.Normal });
+        var sent = c.Send(new FlyAction(up: true) { Priority = ActionPriority.Normal });
         if (sent == SubmitStatus.Sent)
         {
             _mob = mob.Wid;
-            c.Log.Info(wantUp
-                ? $"{mob.Name} летающий, а я на земле — взлетаю, чтобы драться в воздухе"
-                : $"{mob.Name} наземный, а я в воздухе — сажусь, чтобы драться на земле");
+            c.Log.Info($"{mob.Name} летающий, а я на земле — взлетаю, чтобы драться в воздухе");
         }
-        Status = wantUp ? "взлетаю — моб летающий" : "сажусь — моб наземный";
+        Status = "взлетаю — моб летающий";
         return sent is not SubmitStatus.Failed;
     }
 

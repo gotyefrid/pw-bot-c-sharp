@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
@@ -35,8 +35,6 @@ public class RouteRespawnWaitTests
     /// <summary>Местность нового пути (<see cref="FakeLand"/>): своя — до первого хода мозга.</summary>
     private Land? _land = FakeLand.Flat();
 
-    private Notes.Core.Navigation.PathPlanner? _planner;
-
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
     {
         public void Write(LogEntry entry) => entries.Add(entry);
@@ -51,13 +49,6 @@ public class RouteRespawnWaitTests
             => Items.Where(g => g.At.HorizontalDistanceTo(center) <= radius).ToList();
     }
 
-    private sealed class OpenSpace : Notes.Core.Navigation.IAirSpace, Notes.Core.Navigation.IWaterSpace
-    {
-        public float? Ground(float x, float y) => 0;
-        public bool Blocked(float x, float h, float y, float radius) => false;
-        public float? WaterSurface(float x, float y) => null;
-    }
-
     public RouteRespawnWaitTests()
     {
         _settings.Mode = BotMode.GatherResources;
@@ -68,8 +59,7 @@ public class RouteRespawnWaitTests
 
     private IBotRunner Brain
         => _brain ??= BotModes.Create(BotMode.GatherResources, new ActionRunner(new GameControl(_actions, driver: Driver), NullLogger.Instance), Skills, _settings,
-            new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), [Pickaxe], 0, new Random(1), planner: _planner,
-            gone: _gone, land: _land);
+            new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), [Pickaxe], 0, new Random(1), gone: _gone, land: _land);
 
     private void Tick(double seconds = 0.25) => Brain.Tick(_world.Wait(seconds).Snapshot());
 
@@ -103,7 +93,7 @@ public class RouteRespawnWaitTests
 
         for (var i = 0; i < 20; i++)
             Tick(0.5);
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("move (100"));
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive (100"));
         Assert.Single(_log, e => e.Message.Contains("жду появления"));
 
         AddOre(2);
@@ -153,7 +143,7 @@ public class RouteRespawnWaitTests
 
         for (var i = 0; i < 134; i++)
             Tick(1);
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("move (100"));
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive (100"));
 
         Tick(1);
         Tick(0);
@@ -227,12 +217,12 @@ public class RouteRespawnWaitTests
 
         for (var i = 0; i < 44; i++)
             Tick(1);
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("move (100"));
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive (100"));
 
         Tick(1);
         Tick(0);
         Assert.Contains(_log, e => e.Message == "Точка 1 — Железная руда не появился за 45 с; дальше 2/2");
-        Assert.Contains("move (100,0; 0,0; h 0,0) автопуть", _actions.Calls);
+        Assert.Contains("drive (100,0; 0,0; h 0,0) — точки 2", _actions.Calls);
         Assert.Single(_log, e => e.Message.Contains("жду появления"));
     }
 
@@ -252,7 +242,7 @@ public class RouteRespawnWaitTests
             Tick();
 
         Assert.Contains(_actions.Calls, c => c.StartsWith("select") || c.StartsWith("attack"));
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("move (100"));
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive (100"));
     }
 
     [Fact]
@@ -268,19 +258,17 @@ public class RouteRespawnWaitTests
         Tick(0);
         Tick(0);
         Assert.True(Waiting);
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("fly"));
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive"));
 
         _world.Position = new Position(3, 10, 0);
         Tick();
-        Assert.Equal("fly (0,0; 0,0; h 30,0)", _actions.Calls.Last());
+        Assert.Equal("drive (0,0; 0,0; h 30,0) воздух — точки 1", _actions.Calls.Last());
     }
 
     [Fact]
     public void WholePointInSightButResourceDue_FliesToPointToWait()
     {
         // Весь круг точки на виду, нужного нет — обычно сразу к следующей; руда вот-вот появится — летим на точку ждать
-        _planner = new Notes.Core.Navigation.PathPlanner((_, _, _, _) => new OpenSpace());
-        _planner.SpaceAround(new Position(0, 0, 0), new Position(100, 0, 0));
         _settings.Route.Points = [RoutePoint.At("Руда", new Position(30, 0, 0), radius: 20), RoutePoint.At("Дальше", new Position(-60, 0, 0), radius: 20)];
         OreGone(TimeSpan.FromMinutes(10.1), x: 32);
 
@@ -289,6 +277,6 @@ public class RouteRespawnWaitTests
 
         Assert.DoesNotContain(_log, e => e.Message.Contains("вся видна"));
         Assert.Contains(_log, e => e.Message.StartsWith("Точка 1: Железная руда выкопали мы 10 мин ") && e.Message.Contains("жду появления"));
-        Assert.Contains(_actions.MovePoints, p => p.X > 0);
+        Assert.Contains("drive (30,0; 0,0; h 0,0) — точки 1", _actions.Calls);
     }
 }

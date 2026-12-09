@@ -33,8 +33,6 @@ public class BrainScenarioTests
     /// <summary>Местность нового пути (<see cref="FakeLand"/>): своя — до первого хода мозга.</summary>
     private Land? _land = FakeLand.Flat();
 
-    private PathPlanner? _planner;
-
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
     {
         public void Write(LogEntry entry) => entries.Add(entry);
@@ -42,7 +40,7 @@ public class BrainScenarioTests
 
     private IBotRunner Brain => _brain ??= BotModes.Create(BotMode.FarmMobs,
         new ActionRunner(new GameControl(_actions, driver: Driver), NullLogger.Instance), Skills, _settings,
-        new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), [Pickaxe], random: new Random(1), planner: _planner, land: _land);
+        new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), [Pickaxe], random: new Random(1), land: _land);
 
     private const uint Pickaxe = 3073;
 
@@ -1725,24 +1723,6 @@ public class BrainScenarioTests
     }
 
     [Fact]
-    public void ResourceBehindRockIsReachedBySmartWalk()
-    {
-        // Камень в 25 м на прямой до руды в 50 м: сначала обход нашим путём («напрямик» в сторону), потом копать
-        _planner = new PathPlanner((_, _, _, _) => new RockSpace());
-        _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0)); // место уже прочитано
-        GatherWithPickaxe();
-        AddOre(0xC0000001, 50);
-
-        Tick();
-        Tick();
-
-        var first = _actions.Calls.First();
-        Assert.StartsWith("move", first);
-        Assert.DoesNotContain("автопуть", first);
-        Assert.Contains(_log, e => e.Message.StartsWith("Подход к"));
-    }
-
-    [Fact]
     public void GatherDigsResourcesBeforeMobs()
     {
         GatherWithPickaxe();
@@ -1751,8 +1731,10 @@ public class BrainScenarioTests
         AddOre(0xC0000001, 12);
 
         Tick();
+        Tick();
 
-        Assert.Equal(["gather C0000001"], _actions.Calls);
+        // К ближней — водитель на дальность копания (здесь — сразу у неё), потом «копать»
+        Assert.Equal(["drive (12,0; 0,0; h 0,0) дальность 3,5 — Железная руда", "gather C0000001"], _actions.Calls);
     }
 
     [Fact]
@@ -1761,6 +1743,7 @@ public class BrainScenarioTests
         // 06.12: застрял у ресурса — взлетал, поза у фарма (центр на земле) тут же сажала, и так 6 часов. На земле не взлетаем — бросаем
         GatherWithPickaxe();
         FarmAt(0, radius: 65);
+        Driver.Teleport = false;
         AddOre(0xC0000001, 26, "Ивовый брус");
 
         for (var i = 0; i < 70; i++)
@@ -1773,7 +1756,7 @@ public class BrainScenarioTests
         _actions.Calls.Clear();
         for (var i = 0; i < 8; i++)
             Tick(0.25);
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather") || c.StartsWith("move"));
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather") || c.StartsWith("drive ("));
     }
 
     [Theory]
@@ -1788,6 +1771,7 @@ public class BrainScenarioTests
         _world.Ground[_world.Ground.IndexOf(root)] = root with { Mine = new MineInfo(Pickaxe, 0, new Dictionary<uint, int> { [795] = 4 }) };
         AddOre(0xC0000001, 5); // что даёт — неизвестно: при полной сумке не копаем
 
+        Tick();
         Tick();
 
         Assert.Equal(digs ? ["gather C0000002"] : [], _actions.Calls.Where(c => c.StartsWith("gather")));
@@ -1806,6 +1790,7 @@ public class BrainScenarioTests
             Mine = new MineInfo(Pickaxe, 0, new Dictionary<uint, int> { [3102] = 1 }) { LevelRequired = levelRequired },
         };
 
+        Tick();
         Tick();
 
         Assert.Equal(digs ? ["gather C0000002"] : [], _actions.Calls.Where(c => c.StartsWith("gather")));
@@ -1828,6 +1813,7 @@ public class BrainScenarioTests
         _world.Ground[_world.Ground.IndexOf(corpse)] = corpse with { Special = true, Mine = new MineInfo(0, 1093, new Dictionary<uint, int>()) };
 
         Tick();
+        Tick();
 
         Assert.Equal(digs ? ["gather C0000003"] : [], _actions.Calls.Where(c => c.StartsWith("gather")));
     }
@@ -1841,8 +1827,9 @@ public class BrainScenarioTests
         AddOre(0xC0000001, 12);
 
         Tick();
+        Tick();
 
-        Assert.Equal(["gather C0000001"], _actions.Calls);
+        Assert.Equal(["gather C0000001"], _actions.Calls.Where(c => c.StartsWith("gather")));
     }
 
     [Fact]
@@ -1855,8 +1842,9 @@ public class BrainScenarioTests
         AddOre(0xC0000002, 15, "Залежи камня");
 
         Tick();
+        Tick();
 
-        Assert.Equal(["gather C0000002"], _actions.Calls);
+        Assert.Equal(["gather C0000002"], _actions.Calls.Where(c => c.StartsWith("gather")));
     }
 
     [Fact]
@@ -1870,8 +1858,9 @@ public class BrainScenarioTests
         AddOre(0xC0000001, 5);
 
         Tick();
+        Tick();
 
-        Assert.Equal(["gather C0000001"], _actions.Calls);
+        Assert.Equal(["gather C0000001"], _actions.Calls.Where(c => c.StartsWith("gather")));
     }
 
     [Fact]
@@ -1893,8 +1882,9 @@ public class BrainScenarioTests
         _actions.Calls.Clear();
 
         Tick();
+        Tick();
 
-        Assert.Equal(["gather C0000001"], _actions.Calls);
+        Assert.Equal(["gather C0000001"], _actions.Calls.Where(c => c.StartsWith("gather")));
     }
 
     [Fact]
@@ -1928,12 +1918,15 @@ public class BrainScenarioTests
     [Fact]
     public void GatherStepsGoToLog()
     {
-        // Бегу → копаю → выкопал: каждый шаг — одна строка, когда он начался
+        // Бегу → копаю → выкопал: каждый шаг — одна строка, когда он начался (подошёл водитель — последние 2 м ведёт игра)
         GatherWithPickaxe();
+        Driver.Teleport = false;
         var ore = AddOre(0xC0000001, 12);
         _world.Gather = new GatherProgress(false, 0, 0);
         Tick();
-        _world.Position = new Position(5, 0, 0);
+        _world.Position = new Position(10, 0, 0);
+        Driver.Finish(DriveStatus.Arrived);
+        Tick();
         Tick(1);
         _world.Position = new Position(10, 0, 0);
         _world.Gather = new GatherProgress(true, 100, 7000);
@@ -1945,7 +1938,7 @@ public class BrainScenarioTests
         Tick(1);
 
         var steps = _log.Select(e => e.Message).Where(m => m.Contains("Железная руда") && !m.StartsWith("собрать")).ToList();
-        Assert.Equal(["Бегу к Железная руда, 12,0 м", "Копаю Железная руда: дошёл за 2,0 с, полоска 7 с",
+        Assert.Equal(["Бегу к Железная руда, 2,0 м", "Копаю Железная руда: дошёл за 2,0 с, полоска 7 с",
             "Выкопал Железная руда за 7,0 с, жду добычу"], steps);
     }
 
@@ -1954,6 +1947,7 @@ public class BrainScenarioTests
     {
         GatherWithPickaxe();
         var ore = AddOre(0xC0000001, 5);
+        Tick();
         Tick();
         Assert.Equal("gather C0000001", LastCall);
 
@@ -2050,6 +2044,7 @@ public class BrainScenarioTests
         AddOre(0xC0000001, 12);
         Tick();
         Tick(1.5);
+        Tick();
         Tick();
 
         Assert.Equal("gather C0000001", LastCall);
@@ -2469,153 +2464,24 @@ public class BrainScenarioTests
         Assert.Equal(["select 80000002"], _actions.Calls);
     }
 
-    // Камень на прямой между персом (0) и центром фарма (50)
-    private sealed class RockSpace : IAirSpace
-    {
-        public float? Ground(float x, float y) => 0;
-        public bool Blocked(float x, float h, float y, float radius) => (x - 25) * (x - 25) + y * y < (3 + radius) * (3 + radius);
-    }
-
-    private sealed class OpenSpace : IAirSpace
-    {
-        public float? Ground(float x, float y) => 0;
-        public bool Blocked(float x, float h, float y, float radius) => false;
-    }
-
-    // Наш путь по ровному месту, место уже прочитано
-    private void OpenGround()
-    {
-        _planner = new PathPlanner((_, _, _, _) => new OpenSpace());
-        _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0));
-    }
-
     [Fact]
-    public void OreIsApproachedTo2_5mThenDug()
+    public void OreIsApproachedTo3_5mThenDug()
     {
-        OpenGround();
+        // К руде — водитель на дальность копания в обход агра (агр у самой руды и по дороге решает он), дошёл — «копать»
+        Driver.Teleport = false;
         GatherWithPickaxe();
         AddOre(0xC0000001, 20);
 
         Tick();
         Tick();
-        Assert.StartsWith("move", _actions.Calls.First());
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather") || c.Contains("автопуть"));
+        Assert.Equal(["drive (20,0; 0,0; h 0,0) дальность 3,5 — Железная руда"], _actions.Calls);
+        Assert.True(Driver.Options!.AvoidAggro);
+        Assert.Null(Driver.Options.Air);
 
-        _world.Position = new Position(18, 0, 0); // дошли: 2 м
-        Tick();
+        _world.Position = new Position(17, 0, 0); // дошли: 3 м
+        Driver.Finish(DriveStatus.Arrived);
         Tick();
         Assert.Equal("gather C0000001", LastCall);
-    }
-
-    // Агрессивный моб: агр radius м, стоит в (x; y)
-    private void AddAggressive(uint wid, string name, float x, float y, int radius)
-    {
-        var mob = _world.AddMob(wid, name, x);
-        _world.Replace(mob, m => m with { Position = new Position(x, 0, y), Aggressive = true, AggroRadius = radius });
-    }
-
-    // Длина первого нашего пути до руды по логу, м
-    private float FirstPathLength()
-    {
-        var line = _log.First(e => e.Message.StartsWith("Наш путь до Железная руда: путь: по земле")).Message;
-        var text = line.Substring(line.IndexOf("по земле", StringComparison.Ordinal) + 9);
-        return float.Parse(text.Substring(0, text.IndexOf(' ')));
-    }
-
-    [Fact]
-    public void OreInGuardAggroIsApproachedStraight()
-    {
-        // 05.12: руда в агре сторожа (к ней идём драться с петом), а путь «обходил» и его: вход в его агр платил каждый путь — перебор на
-        // сотни метров, путь не считался или выходил крюк. Сторож у цели — не помеха: прямо к руде
-        OpenGround();
-        GatherWithPickaxe();
-        AddOre(0xC0000001, 60);
-        AddAggressive(0x80000001, "Волк", 52, 0, 10); // руда в 8 м от него — в агре, встать — в 6 м
-
-        for (var i = 0; i < 8 && !_actions.Calls.Any(c => c.StartsWith("move")); i++)
-            Tick();
-
-        Assert.Equal("move (58,0; 0,0; h 0,0)", _actions.Calls.First(c => c.StartsWith("move")));
-    }
-
-    [Fact]
-    public void OreInGuardAggroOtherMobOnTheWayIsAvoided()
-    {
-        // Руда в агре сторожа, на прямой к ней — агр другого моба: его обходим, а сторожа — нет (к руде, не кругом сторожа)
-        OpenGround();
-        GatherWithPickaxe();
-        AddOre(0xC0000001, 60);
-        AddAggressive(0x80000001, "Волк", 52, 0, 10);
-        AddAggressive(0x80000002, "Кабан", 18, 0, 4);
-
-        for (var i = 0; i < 8 && !_actions.Calls.Any(c => c.StartsWith("move")); i++)
-            Tick();
-
-        var first = _actions.Calls.First(c => c.StartsWith("move"));
-        Assert.NotEqual("move (58,0; 0,0; h 0,0)", first); // не напрямик через кабана
-        Assert.InRange(FirstPathLength(), 58, 70);         // крюк — только вокруг кабана
-    }
-
-    [Fact]
-    public void SwimmingApproachKeepsOurPathNotGameRoute()
-    {
-        // 05.12: перс поплыл посреди нашего пути — подход отдавался игре («Бегу к …»), та вела напрямик в агр. Вода для пути — земля:
-        // ведём дальше обычной командой (в воде она держит глубину), на берегу — так же
-        OpenGround();
-        GatherWithPickaxe();
-        AddOre(0xC0000001, 20);
-        _world.InWater = true;
-
-        Tick();
-        Tick();
-        Assert.Equal("move (18,0; 0,0; h 0,0)", _actions.Calls.First());
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather") || c.StartsWith("fly") || c.Contains("автопуть"));
-
-        _world.InWater = false; // вышли на берег
-        _world.Position = new Position(10, 0, 0);
-        Tick();
-        Tick();
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather") || c.StartsWith("fly") || c.Contains("автопуть"));
-    }
-
-    // Ровно; первое чтение земли не в потоке проверки (путь в фоне) — 3 с: ходы проверки за это время пути не дождутся
-    private sealed class SlowSpace(int main) : IAirSpace
-    {
-        private int _slept;
-
-        public float? Ground(float x, float y)
-        {
-            if (System.Environment.CurrentManagedThreadId != main && System.Threading.Interlocked.Exchange(ref _slept, 1) == 0)
-                System.Threading.Thread.Sleep(3000);
-            return 0;
-        }
-
-        public bool Blocked(float x, float h, float y, float radius) => false;
-    }
-
-    [Fact]
-    public void ApproachWaitsForPathOnlyOnItsOwnTurns()
-    {
-        // 05.12: подход начался, ход забрал бой на 17 с — после боя «путь не считается» сразу, и перс бежал к руде игрой, напрямик
-        // Поток проверки — тот, что ходит мозгом; место может читаться и в фоне (Ready)
-        var main = System.Environment.CurrentManagedThreadId;
-        _planner = new PathPlanner((_, _, _, _) => new SlowSpace(main)) { Background = true };
-        _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0));
-        GatherWithPickaxe();
-        AddOre(0xC0000001, 20);
-
-        Tick();
-        Tick();
-        Tick(10); // ход был у других
-        Tick();
-
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather"));
-        Assert.DoesNotContain(_log, e => e.Message.Contains("путь не считается"));
-
-        Tick(1);
-        Tick(1);
-        Tick(1); // своими ходами — больше 2 с без шага
-        Assert.Contains(_log, e => e.Message.Contains("путь не считается"));
     }
 
     [Fact]
@@ -2804,7 +2670,8 @@ public class BrainScenarioTests
     public void OreUnderBridgeIsApproachedFromBelow()
     {
         // Руда под мостом, перс на мосту над ней: раньше — «в дальности» (по горизонтали 0,5 м) и копать с моста; теперь — вниз к ней
-        _planner = BridgePlanner();
+        _land = FakeLand.Flat(0, null, Notes.Tests.Travel.Bricks.Box(20, -3, 4.5f, 60, 3, 5));
+        Driver.Teleport = false;
         GatherWithPickaxe();
         _world.Position = new Position(40, 5, 0);
         AddOre(0xC0000001, 40.5f);
@@ -2812,9 +2679,7 @@ public class BrainScenarioTests
         Tick();
         Tick();
 
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather"));
-        Assert.StartsWith("move", _actions.Calls.First());
-        Assert.Contains(_log, e => e.Message.StartsWith("Подход к Железная руда"));
+        Assert.Equal(["drive (40,5; 0,0; h 0,0) дальность 3,5 — Железная руда"], _actions.Calls);
     }
 
     [Fact]
@@ -3109,7 +2974,7 @@ public class BrainScenarioTests
         FarmAt(30, radius: 60);
         var ore = AddOre(0xC0000001, 12);
         Tick();
-        _world.Position = new Position(12, 0, 0);
+        Tick();
         _world.Gather = new GatherProgress(true, 100, 7000);
         Tick(1);
         _world.Gather = new GatherProgress(false, 7000, 7000);
@@ -3119,7 +2984,8 @@ public class BrainScenarioTests
         for (var i = 0; i < 16; i++) // 4 с
             Tick();
 
-        Assert.Equal(["gather C0000001", "drive (30,0; 0,0; h 0,0) — центра фарма"], _actions.Calls);
+        Assert.Equal(["drive (12,0; 0,0; h 0,0) дальность 3,5 — Железная руда", "gather C0000001", "drive (30,0; 0,0; h 0,0) — центра фарма"],
+            _actions.Calls);
         Assert.Contains(_log, e => e.Message.StartsWith("Выкопал, целей рядом нет — иду в центр фарма, 18 м"));
     }
 

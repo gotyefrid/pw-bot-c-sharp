@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
@@ -113,12 +113,13 @@ public class RouteDeathTests
     public void RevivesAndFliesBackToPointWhereDiedThenGoesOn()
     {
         FlyingRoute();
+        Driver.Teleport = true; // обход: водитель довёл сразу
         TickFor(1);
         // Долетели до 2-й — там убили
-        _world.Position = new Position(200, 30, 0);
-        TickFor(1);
+        Assert.Contains(_log, e => e.Message.StartsWith("На точке 2/2"));
 
         _world.Hp = 0;
+        var before = _actions.Calls.Count;
         TickFor(40);
 
         Assert.Contains("revive-town", _actions.Calls);
@@ -133,9 +134,7 @@ public class RouteDeathTests
         Assert.Null(_stop);
 
         // У точки копать нечего — обход дальше, к 1-й
-        var flown = _actions.FlyPoints.Count;
-        TickFor(3);
-        Assert.Contains(new Position(0, 30, 0), _actions.FlyPoints.Skip(flown));
+        Assert.Contains("drive (0,0; 0,0; h 30,0) воздух — точки 1", _actions.Calls.Skip(before));
     }
 
     [Fact]

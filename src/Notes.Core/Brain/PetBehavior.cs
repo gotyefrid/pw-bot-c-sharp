@@ -76,8 +76,9 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
                     return false;
                 }
                 // Отзыв — каст (~1 с), перс на нём встаёт: бег и полёт им не перебиваем — отзываем, когда перс и так стоит (докопал,
-                // дошёл). 05.12: отзыв отменял полёт к следующей точке и бег к руде — перс висел 1,5–2 с, путь пересчитывался
-                if (c.Now - _calmSince >= CalmBeforeRecall && !NeedsHeal(c, pet) && still && c.Runner.BodyBusy(c.World) is null)
+                // дошёл; фоновый поход водителя ждёт, а перс стоит — тоже). 05.12: отзыв отменял полёт к следующей точке и бег к руде —
+                // перс висел 1,5–2 с, путь пересчитывался
+                if (c.Now - _calmSince >= CalmBeforeRecall && !NeedsHeal(c, pet) && still && FreeForRecall(c))
                 {
                     Status = "отзываю пета";
                     if (c.Send(new RecallPetAction()) == SubmitStatus.Sent)

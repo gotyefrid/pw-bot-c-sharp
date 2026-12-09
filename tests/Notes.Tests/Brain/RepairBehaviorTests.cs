@@ -239,6 +239,7 @@ public class RepairBehaviorTests
         _mode = BotMode.GatherResources;
         _settings.Route.Points = [RoutePoint.At("Руда", new Position(0, 0, 0))];
         Smith(new Position(300, 0, 0));
+        Driver.Teleport = true; // обход к своей точке — водителем
 
         TickFor(60);
 

@@ -122,12 +122,12 @@ public sealed class DriveWalk
             (_done, _doneAt) = (outcome, c.Now);
     }
 
-    /// <summary>Бросить поход (цель сменилась, дошли сами): водитель — «стоять».</summary>
+    /// <summary>Бросить поход (цель сменилась, дошли сами): водитель — «стоять». Следующий подход — снова водителем.</summary>
     public void Stop(BrainContext c)
     {
         if (_drive is { } drive && c.Mine.Contains(drive))
             c.Forget(drive);
-        (_drive, _done) = (null, null);
+        (_drive, _done, _offUntil) = (null, null, default);
     }
 
     /// <summary>Сброс без контекста (бот остановлен): походы исполнитель сбросит сам.</summary>

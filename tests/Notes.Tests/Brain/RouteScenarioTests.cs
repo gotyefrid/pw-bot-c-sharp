@@ -64,6 +64,9 @@ public class RouteScenarioTests
 
     private void Tick(double seconds = 0.25) => Brain.Tick(_world.Wait(seconds).Snapshot());
 
+    // Вызовы без «drive отпущен»: поход обхода, вытесненный другим действием (бой, уход вверх), — не шаг поведения
+    private List<string> Acts() => _actions.Calls.Where(c => c != "drive отпущен").ToList();
+
     private void Route(params float[] xs)
         => _settings.Route.Points = xs.Select((x, i) => RoutePoint.At($"Точка {i + 1}", new Position(x, 0, 0))).ToList();
 
@@ -81,18 +84,14 @@ public class RouteScenarioTests
     [Fact]
     public void PointsAreVisitedInOrderAndAfterLastComesFirst()
     {
+        // Водитель довёл (здесь — сразу у точки): «дошёл» → на точке ищем → нечего — к следующей
         Route(50, 100);
+        Driver.Teleport = true;
 
-        Tick();
-        _world.Position = new Position(50, 0, 0);
-        Tick(); // долетели — ищем ресурсы у точки
-        Tick(); // нечего — к следующей
-        _world.Position = new Position(100, 0, 0);
-        Tick();
-        Tick();
+        for (var i = 0; i < 7; i++)
+            Tick();
 
-        Assert.Equal(
-            ["move (50,0; 0,0; h 0,0) автопуть", "move (100,0; 0,0; h 0,0) автопуть", "move (50,0; 0,0; h 0,0) автопуть"],
+        Assert.Equal(["drive (50,0; 0,0; h 0,0) — точки 1", "drive (100,0; 0,0; h 0,0) — точки 2", "drive (50,0; 0,0; h 0,0) — точки 1"],
             _actions.Calls);
         Assert.Contains(_log, e => e.Message.StartsWith("На точке 1/2 — ищу: все ресурсы"));
         Assert.Contains(_log, e => e.Message.StartsWith("Точка 2 — здесь всё; дальше 1/2"));
@@ -116,30 +115,25 @@ public class RouteScenarioTests
     }
 
     [Fact]
-    public void FliesToPointAroundAggroByOurPath()
+    public void FliesToAirPointAtItsHeightAroundAggro()
     {
-        OurPath();
+        // Точка в воздухе: водителю — лётом на её высоте, в обход агра (путь — его дело)
         _settings.Route.Points = [RoutePoint.At("Руда", new Position(80, 30, 0), flying: true)];
         _world.Flying = true;
         _world.Position = new Position(0, 30, 0);
-        // Агромоб на середине прямой
-        var wolf = _world.AddMob(0x80000001, "Волк", 40);
-        _world.Replace(wolf, m => m with { Position = new Position(40, 30, 0), Aggressive = true, AggroRadius = 10 });
 
-        // Путь считается в фоне: под нагрузкой (все тесты разом) — не за один ход
-        for (var i = 0; i < 40 && !_actions.Calls.Any(c => c.StartsWith("fly")); i++)
-            Tick();
+        Tick();
 
-        var first = _actions.Calls.First(c => c.StartsWith("fly"));
-        Assert.NotEqual("fly (80,0; 0,0; h 30,0)", first); // не напрямик через агр
-        Assert.Contains(_log, e => e.Message.Contains("нашим путём"));
+        Assert.Equal(["drive (80,0; 0,0; h 30,0) воздух — точки 1"], _actions.Calls);
+        Assert.True(Driver.Options!.AvoidAggro);
+        Assert.Equal(30, Driver.Options.Air!.Cruise);
+        Assert.Contains(_log, e => e.Message.StartsWith("Лечу к точке 1/1"));
     }
 
     [Fact]
-    public void AfterDiggingGoesStraightToNextPointByOurPath()
+    public void AfterDiggingGoesStraightToNextPoint()
     {
         // Копали у точки 1 и отошли на 8 м: к точке 2 — сразу оттуда, без возврата на точку 1
-        OurPath();
         Route(20, 60);
         _world.Position = new Position(20, 0, 0);
         AddResource(0xC0000001, 22, "Железная руда");
@@ -154,7 +148,7 @@ public class RouteScenarioTests
             Tick(1);
 
         Assert.DoesNotContain(_log, e => e.Message.Contains("возвращаюсь на неё"));
-        Assert.Contains("move (60,0; 0,0; h 0,0)", _actions.Calls);
+        Assert.Contains("drive (60,0; 0,0; h 0,0) — точки 2", _actions.Calls);
     }
 
     [Fact]
@@ -166,16 +160,15 @@ public class RouteScenarioTests
 
         for (var i = 0; i < 40; i++)
             Tick(0.25); // 10 с — ещё идём
-        Assert.DoesNotContain("fly-toggle", _actions.Calls);
+        Assert.DoesNotContain(_actions.Calls, c => c.Contains("воздух"));
 
         for (var i = 0; i < 24; i++)
             Tick(0.25);
         Assert.Contains(_log, e => e.Message.StartsWith("Железная руда: 15 с пешком не подхожу ближе (20 м) — взлетаю, дальше лётом"));
-        Assert.Contains("fly-toggle", _actions.Calls);
+        // Лётом — тот же подход водителем: он и взлетит
+        Assert.Contains("drive (20,0; 0,0; h 0,0) воздух дальность 3,5 — Железная руда", _actions.Calls);
 
         _world.Flying = true;
-        Tick();
-        Assert.Contains(_log, e => e.Message == "Взлетел — к Железная руда лётом");
 
         // И лётом не ближе — ресурс бросаем (своим пределом копания или нашей минутой — что раньше), по кругу не ходим
         for (var i = 0; i < 300 && !_log.Any(e => e.Message.Contains("— не копаю")); i++)
@@ -196,14 +189,13 @@ public class RouteScenarioTests
         }
 
         Assert.DoesNotContain(_log, e => e.Message.Contains("не подхожу ближе"));
-        Assert.DoesNotContain("fly-toggle", _actions.Calls);
+        Assert.DoesNotContain(_actions.Calls, c => c.Contains("воздух"));
     }
 
     [Fact]
     public void SeenResourceOnTheWayIsDugWithoutReachingPoint()
     {
         // Точка в 60 м, её руда уже видна в 2 м от нас (в радиусе точки) — сразу копать, до точки не идём
-        OurPath();
         Route(60);
         AddResource(0xC0000001, 2, "Железная руда");
 
@@ -212,26 +204,23 @@ public class RouteScenarioTests
 
         Assert.Contains(_log, e => e.Message.StartsWith("Вижу ресурс у точки 1/1"));
         Assert.Contains("gather C0000001", _actions.Calls);
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("move (60"));
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive (60"));
     }
 
     [Fact]
-    public void FliesDownToResourceDiagonallyByOurPath()
+    public void FliesToResourceBelowByDriver()
     {
-        // Висим на точке на 30 м, руда внизу в 20 м в сторону: наискосок к ней, без «вверх — над ней — вниз»
-        OurPath();
+        // Висим на точке на 30 м, руда внизу в 20 м в сторону: к ней — водитель лётом на дальность копания (без «над ней — вниз»)
         _settings.Route.Points = [RoutePoint.At("Руда", new Position(0, 30, 0), flying: true)];
         _world.Flying = true;
         _world.Position = new Position(0, 30, 0);
         AddResource(0xC0000001, 20, "Железная руда");
 
-        for (var i = 0; i < 40 && !_actions.Calls.Any(c => c.StartsWith("fly")); i++)
-            Tick();
+        Tick();
+        Tick();
 
+        Assert.Equal(["drive (20,0; 0,0; h 0,0) воздух дальность 3,5 — Железная руда"], _actions.Calls);
         Assert.DoesNotContain(_log, e => e.Message.StartsWith("Лечу над") || e.Message.StartsWith("Спускаюсь к"));
-        var first = _actions.Calls.First(c => c.StartsWith("fly"));
-        Assert.Contains("h 0,", first); // сразу вниз к руде (у земли), а не на высоте над ней
-        Assert.Contains(_log, e => e.Message.StartsWith("Подход к Железная руда"));
     }
 
     // Висим на точке на 30 м, руда внизу в 20 м в сторону; пет «только для боя». Волк (агрессивный, не опасный — уровень не задан)
@@ -264,7 +253,7 @@ public class RouteScenarioTests
             Tick();
 
         Assert.DoesNotContain("summon 2", _actions.Calls);
-        Assert.Contains(_log, e => e.Message.StartsWith("Железная руда: Волк в 4 м от ресурса (агр 8 м) — сажусь у края зоны, позову наземного пета"));
+        Assert.Contains(_log, e => e.Message.StartsWith("Железная руда: Волк в 4 м от ресурса (агр 8 м) — сажусь (не в агр и не в воду), позову наземного пета"));
     }
 
     [Fact]
@@ -291,7 +280,7 @@ public class RouteScenarioTests
         for (var i = 0; i < 4; i++)
             Tick();
         Assert.DoesNotContain("summon 1", _actions.Calls);
-        Assert.Contains(_actions.Calls, c => c.StartsWith("fly ("));
+        Assert.Contains(_actions.Calls, c => c.StartsWith("drive ("));
 
         // В 5 м от края — встаём и зовём
         _world.Position = new Position(10, 30, 0);
@@ -306,75 +295,28 @@ public class RouteScenarioTests
         _actions.Calls.Clear();
         for (var i = 0; i < 40; i++)
             Tick();
-        Assert.Contains(_actions.Calls, c => c.StartsWith("fly (") || c.StartsWith("gather"));
+        Assert.Contains(_actions.Calls, c => c.StartsWith("drive (") || c.StartsWith("gather"));
         Assert.DoesNotContain("recall", _actions.Calls);
     }
 
     [Fact]
     public void OnlyGroundPetMakesBotLandNearAggroZoneAndSummonThere()
     {
+        // Сажает водитель (остановиться, не в агр и не в воду), сели — зовём наземного
         ResourceWithAggressiveWolf(Habitat.Ground);
         _world.Position = new Position(10, 30, 0);
 
         Tick();
         Tick();
-        // Сначала зависнуть на месте, остановились — «Полёт»
-        Assert.Equal("fly (10,0; 0,0; h 30,0)", _actions.Calls.Last());
-        Tick();
-        Assert.Equal("fly-toggle", _actions.Calls.Last());
-        Assert.Contains(_log, e => e.Message == "Железная руда: Волк в 4 м от ресурса (агр 8 м) — сажусь у края зоны, позову наземного пета и пойду с ним");
+        Assert.Equal("drive (10,0; 0,0; h 30,0) воздух сесть — посадки", _actions.Calls.Last());
+        Assert.Contains(_log, e => e.Message == "Железная руда: Волк в 4 м от ресурса (агр 8 м) — сажусь (не в агр и не в воду), позову наземного пета и пойду с ним");
 
         _world.Flying = false;
         _world.Position = new Position(10, 0, 0);
+        Driver.Finish(DriveStatus.Arrived);
         for (var i = 0; i < 10; i++)
             Tick();
         Assert.Contains("summon 1", _actions.Calls);
-    }
-
-    [Fact]
-    public void LandsAtAggroEdgeOnlyAfterStoppingInAir()
-    {
-        // 05.12: слез с полётника на ходу — по инерции пролетел вперёд и упал в зону агра. Сначала зависнуть; ещё летим — не
-        // слезаем, остановились — «Полёт»
-        ResourceWithAggressiveWolf(Habitat.Ground);
-        _world.Position = new Position(10, 30, 0);
-        Tick();
-        Tick();
-        Assert.Equal(new Position(10, 30, 0), _actions.FlyPoints.Last());
-
-        for (var i = 1; i <= 4; i++)
-        {
-            _world.Position = new Position(10 - 0.5f * i, 30, 0); // 2 м/с, от волка
-            Tick();
-        }
-        Assert.DoesNotContain("fly-toggle", _actions.Calls);
-        Assert.Equal("останавливаюсь, потом сяду и позову наземного пета", Brain.Status);
-
-        Tick();
-        Assert.Equal("fly-toggle", _actions.Calls.Last());
-        Assert.Contains(_log, e => e.Message.EndsWith("сажусь у края зоны, позову наземного пета и пойду с ним"));
-    }
-
-    [Fact]
-    public void NotStoppingInAirLandsAnywayAfterTwoSeconds()
-    {
-        ResourceWithAggressiveWolf(Habitat.Ground);
-        _world.Position = new Position(10, 30, 0);
-        Tick();
-        Tick();
-        Assert.Equal(new Position(10, 30, 0), _actions.FlyPoints.Last());
-
-        // Всё время сносит на 0,8 м/с — не висим вечно: через 2 с садимся
-        for (var i = 1; i <= 7; i++)
-        {
-            _world.Position = new Position(10 - 0.2f * i, 30, 0);
-            Tick();
-        }
-        Assert.DoesNotContain("fly-toggle", _actions.Calls);
-
-        _world.Position = new Position(8.4f, 30, 0);
-        Tick();
-        Assert.Equal("fly-toggle", _actions.Calls.Last());
     }
 
     [Fact]
@@ -393,6 +335,7 @@ public class RouteScenarioTests
         Tick();
         _world.Flying = false;
         _world.Position = new Position(10, 0, 0);
+        Driver.Finish(DriveStatus.Arrived);
         for (var i = 0; i < 6 && !_actions.Calls.Contains("summon 1"); i++)
             Tick();
         Assert.Contains("summon 1", _actions.Calls);
@@ -426,6 +369,7 @@ public class RouteScenarioTests
         Tick();
         _world.Flying = false;
         _world.Position = new Position(10, 0, 0);
+        Driver.Finish(DriveStatus.Arrived);
         for (var i = 0; i < 4; i++)
             Tick();
         Assert.Contains("summon 1", _actions.Calls);
@@ -442,48 +386,19 @@ public class RouteScenarioTests
     }
 
     [Fact]
-    public void GroundPetUnderAggroZoneFliesToNearestFreeSpotThenLands()
+    public void GroundPetLandingAvoidsAggroAndWaterByDriver()
     {
-        // Под персом (10, 0) — зона второго волка (8, 0): сесть нельзя. Ближайшее место вне зон (агр 8 м + запас 2) — в 10 м сбоку, не по пути
+        // Где сесть (не в зоне агра с запасом, не в воду), выбирает водитель: ему — «сесть» в обход агра с запасом из настроек
         ResourceWithAggressiveWolf(Habitat.Ground);
         _settings.Walk.AggroMargin = 1;
-        _world.Npcs.Add(new NpcInfo(0x80000002, 0x80000002, NpcKind.Mob, NpcState.Standing, 0, new Position(8, 0, 0), "Волк", 0)
-            { Level = 10, Aggressive = true, AggroRadius = 8 });
-        _world.Position = new Position(10, 30, 0);
-
-        Tick();
-        Tick();
-        Assert.Contains(_log, e => e.Message.Contains("внизу зона агра Волк; лечу к свободному месту в 10 м"));
-        var spot = _actions.FlyPoints.Last();
-        Assert.Equal(10, new Position(10, 30, 0).HorizontalDistanceTo(spot), 1);
-        Assert.Equal(30, spot.Height, 1);
-
-        _world.Position = spot;
-        for (var i = 0; i < 4; i++)
-            Tick();
-        Assert.Equal("fly-toggle", _actions.Calls.Last());
-
-        _world.Flying = false;
-        _world.Position = spot with { Height = 0 };
-        for (var i = 0; i < 10; i++)
-            Tick();
-        Assert.Contains("summon 1", _actions.Calls);
-    }
-
-    [Fact]
-    public void GroundPetOverWaterFliesToNearestDryLandThenLands()
-    {
-        // Под персом (10, 0) вода до x 14 — сесть нельзя (пета не призвать): ближайшая суша вне агра волка и в 5 м от воды — в 15 м
-        ResourceWithAggressiveWolf(Habitat.Ground);
-        _settings.Walk.AggroMargin = 1;
-        _wet = (x, _) => x < 14;
         _world.Position = new Position(10, 30, 0);
 
         Tick();
         Tick();
 
-        Assert.Contains(_log, e => e.Message.Contains("внизу вода; лечу к свободному месту в 15 м"));
-        Assert.True(_actions.FlyPoints.Last().X >= 14);
+        Assert.Equal("drive (10,0; 0,0; h 30,0) воздух сесть — посадки", _actions.Calls.Last());
+        Assert.True(Driver.Options!.AvoidAggro);
+        Assert.Equal(1, Driver.Options.AggroMargin);
     }
 
     [Fact]
@@ -615,7 +530,7 @@ public class RouteScenarioTests
     [Fact]
     public void AggressiveMobsNearButAggroNotReachingResourceAreNotCrowd()
     {
-        // Четыре агрессивных моба в 15–19 м от руды, агр 8 + запас 1 + дальность копания 2,5 = 11,5 м — до руды не достают: копаем
+        // Четыре агрессивных моба в 15–19 м от руды, агр 8 + запас 1 + дальность копания 3,5 = 12,5 м — до руды не достают: копаем
         ResourceWithAggressiveWolf(Habitat.Air, wolf: false);
         _settings.Walk.AggroMargin = 1;
         AddAggressive(0x80000001, "Меченосец", 35, level: 10);
@@ -623,17 +538,17 @@ public class RouteScenarioTests
         AddAggressive(0x80000003, "Меченосец", 37, level: 10);
         AddAggressive(0x80000004, "Меченосец", 39, level: 10);
 
-        for (var i = 0; i < 40 && !_actions.Calls.Any(c => c.StartsWith("fly (") || c.StartsWith("gather")); i++)
+        for (var i = 0; i < 40 && !_actions.Calls.Any(c => c.StartsWith("drive (") || c.StartsWith("gather")); i++)
             Tick();
 
         Assert.DoesNotContain(_log, e => e.Message.StartsWith("Не копаю Железная руда"));
-        Assert.Contains(_actions.Calls, c => c.StartsWith("fly (") || c.StartsWith("gather"));
+        Assert.Contains(_actions.Calls, c => c.StartsWith("drive (") || c.StartsWith("gather"));
     }
 
     [Fact]
     public void ThreeMobsWhoseAggroReachesDiggingSpotAreCrowd()
     {
-        // Три моба в 10–11 м от руды: вне агра с запасом (9 м), но перс копает в 2,5 м от руды — там их агр достаёт: толпа
+        // Три моба в 10–11 м от руды: вне агра с запасом (9 м), но перс копает в 3,5 м от руды — там их агр достаёт: толпа
         ResourceWithAggressiveWolf(Habitat.Air, wolf: false);
         _settings.Walk.AggroMargin = 1;
         AddAggressive(0x80000001, "Меченосец", 30, level: 10);
@@ -650,7 +565,7 @@ public class RouteScenarioTests
     [Fact]
     public void MobOnStraightLineButNotOnOurPathDoesNotNeedPet()
     {
-        // Волк висит ровно на прямой к руде, но наш путь его облетает, а руда вне его зоны — пета не зовём
+        // Волк висит ровно на прямой к руде, но путь водителя его облетает, а руда вне его зоны — пета не зовём
         ResourceWithAggressiveWolf(Habitat.Air, wolf: false);
         AddAggressive(0x80000001, "Волк", 10, level: 10, aggro: 3, height: 15);
 
@@ -658,55 +573,7 @@ public class RouteScenarioTests
             Tick();
 
         Assert.DoesNotContain("summon 1", _actions.Calls);
-        Assert.Contains(_actions.Calls, c => c.StartsWith("fly ("));
-    }
-
-    [Fact]
-    public void FlownPartOfPathAroundAggroDoesNotNeedPet()
-    {
-        // 04.12: путь облетел зону волка, до ресурса осталось чуть-чуть — а проверка вела прямую от перса назад к началу
-        // пути: она срезала обход через зону — «путь к ресурсу не обходит агр», сели и звали пета зря. Смотрим только остаток пути
-        OurPath();
-        _settings.Route.Points = [RoutePoint.At("Руда", new Position(0, 30, 0), flying: true)];
-        _settings.Pet.Enabled = true;
-        _settings.Pet.OnlyForFight = true;
-        _world.Flying = true;
-        _world.Position = new Position(0, 30, 0);
-        _world.SetPets(null, new PetInCage(1, 1, 0) { Habitat = Habitat.Air });
-        AddResource(0xC0000001, 40, "Железная руда");
-        // Волк в воздухе ровно на прямой к руде (агр 3 + запас 1 м), руда вне его зоны
-        var wolf = AddAggressive(0x80000001, "Волк", 28, level: 10, aggro: 3, height: 9);
-
-        for (var i = 0; i < 40 && !_actions.Calls.Any(c => c.StartsWith("fly")); i++)
-            Tick();
-        var points = ((BotBrain)Brain).Walk!.Path!.Points;
-
-        // Место на пути после обхода: до волка по карте ближе 12 м (там зовут пета), а прямая отсюда к началу пути — через его зону
-        int segment = 0;
-        Position at = default;
-        for (var k = 2; k < points.Count && segment == 0; k++)
-            for (var t = 0.1f; t < 1 && segment == 0; t += 0.1f)
-            {
-                var p = new Position(points[k - 1].X + (points[k].X - points[k - 1].X) * t, points[k - 1].Height + (points[k].Height - points[k - 1].Height) * t,
-                    points[k - 1].Y + (points[k].Y - points[k - 1].Y) * t);
-                if (p.HorizontalDistanceTo(wolf.Position) <= 12 && !DangerZones.Inside(wolf, p, 1)
-                    && DangerZones.AggressiveAround(_world.Snapshot(), p, points[0], 1).Count > 0)
-                    (segment, at) = (k, p);
-            }
-        Assert.True(segment > 0, $"путь {string.Join(" → ", points)}: нет места, откуда прямая назад идёт через зону");
-
-        // Летим по пути: пройденные точки, потом это место
-        for (var k = 1; k < segment; k++)
-        {
-            _world.Position = points[k];
-            Tick();
-        }
-        _world.Position = at;
-        for (var i = 0; i < 4; i++)
-            Tick();
-
-        Assert.DoesNotContain(_log, e => e.Message.Contains("зову пета заранее") || e.Message.Contains("сажусь у края"));
-        Assert.DoesNotContain("summon 1", _actions.Calls);
+        Assert.Contains(_actions.Calls, c => c.StartsWith("drive ("));
     }
 
     [Fact]
@@ -719,18 +586,16 @@ public class RouteScenarioTests
             Tick();
 
         Assert.DoesNotContain("summon 1", _actions.Calls);
-        Assert.Contains(_actions.Calls, c => c.StartsWith("fly (") || c.StartsWith("gather"));
+        Assert.Contains(_actions.Calls, c => c.StartsWith("drive (") || c.StartsWith("gather"));
     }
 
     [Fact]
     public void OnGroundAtAirPointBotTakesOffWhenFlyingIsFaster()
     {
-        // Точка «в воздухе», перс сел (бой), руда в 80 м: пешком 80 / 5,1 ≈ 16 с, лётом ≈ 85 м / 8,3 + взлёт ≈ 12 с — взлетаем
-        OurPath();
+        // Точка «в воздухе», перс сел (бой), руда в 80 м: пешком 16 с, лётом 10,5 + взлёт 1,5 = 12 с (время — у водителя) — к руде лётом
         AirRoute(0);
         _world.Flying = true;
-        _world.RunSpeed = 5.1f;
-        _world.FlySpeed = 8.3f;
+        Driver.Estimates = (_, _) => (16f, 10.5f);
         AddResource(0xC0000001, 80, "Железная руда");
         Tick();
         Tick(); // на точке, к руде лётом
@@ -739,19 +604,18 @@ public class RouteScenarioTests
         Tick();
         Tick();
 
-        Assert.Equal("fly-toggle", _actions.Calls.Last());
         Assert.Contains(_log, e => e.Message == "К Железная руда: пешком 16 с, лётом 12 с — взлетаю");
+        Assert.NotNull(Driver.Options!.Air);
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive (80") && !c.Contains("воздух"));
     }
 
     [Fact]
     public void OnGroundAtAirPointBotWalksWhenFlyingIsNotMuchFaster()
     {
-        // Руда в 20 м: пешком ≈ 4 с, лётом 20 / 5,5 + взлёт ≈ 5 с — идём пешком, не взлетаем
-        OurPath();
+        // Руда в 20 м: пешком 4 с, лётом 3,6 + взлёт ≈ 5 с — идём пешком, не взлетаем
         AirRoute(0);
         _world.Flying = true;
-        _world.RunSpeed = 5.1f;
-        _world.FlySpeed = 5.5f;
+        Driver.Estimates = (_, _) => (4f, 3.6f);
         AddResource(0xC0000001, 20, "Железная руда");
         Tick();
         Tick();
@@ -761,7 +625,8 @@ public class RouteScenarioTests
         for (var i = 0; i < 6; i++)
             Tick();
 
-        Assert.DoesNotContain("fly-toggle", _actions.Calls);
+        Assert.Contains("drive (20,0; 0,0; h 0,0) дальность 3,5 — Железная руда", _actions.Calls);
+        Assert.DoesNotContain(_actions.Calls, c => c.Contains("воздух"));
         Assert.Contains(_log, e => e.Message == "К Железная руда: пешком 4 с, лётом 5 с — иду пешком");
     }
 
@@ -769,7 +634,6 @@ public class RouteScenarioTests
     public void AlwaysFlyTakesOffToNearResourceWithoutComparing()
     {
         // «Сам выбирать» выключено: сели — к руде в 20 м всё равно лётом (при выборе пошли бы пешком)
-        OurPath();
         AirRoute(0);
         _settings.Route.ChooseTravel = false;
         _world.Flying = true;
@@ -782,7 +646,8 @@ public class RouteScenarioTests
         Tick();
         Tick();
 
-        Assert.Equal(["fly-toggle"], _actions.Calls);
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive (") && !c.Contains("воздух"));
+        Assert.NotNull(Driver.Options!.Air);
         Assert.Contains(_log, e => e.Message == "К Железная руда — лётом (всё лётом)");
     }
 
@@ -790,7 +655,6 @@ public class RouteScenarioTests
     public void TakeOffToResourceRecallsPetFirst()
     {
         // Сели (бой), пет «на время боя» остался: к руде лётом — сначала отозвать пета, потом взлёт (отзыв после взлёта отменил бы полёт)
-        OurPath();
         AirRoute(0);
         _settings.Route.ChooseTravel = false;
         _settings.Pet.Enabled = true;
@@ -804,12 +668,13 @@ public class RouteScenarioTests
         _world.SetPets(2, Bee());
         _actions.Calls.Clear();
         Tick();
-        Assert.Equal(["recall"], _actions.Calls);
+        Assert.Equal("recall", Acts()[0]);
+        Assert.DoesNotContain(_actions.Calls, c => c.Contains("воздух"));
 
         _world.SetPets(null, Bee());
         Tick();
         Tick();
-        Assert.Equal(["recall", "fly-toggle"], _actions.Calls);
+        Assert.Equal("drive (20,0; 0,0; h 0,0) воздух дальность 3,5 — Железная руда", _actions.Calls.Last());
     }
 
     [Fact]
@@ -822,7 +687,7 @@ public class RouteScenarioTests
         Tick();
         Tick();
 
-        Assert.Contains("fly-toggle", _actions.Calls);
+        Assert.Equal(["drive (50,0; 0,0; h 0,0) воздух — точки 1"], _actions.Calls);
         Assert.Contains(_log, e => e.Message == "Точка 1 на земле, но всё лётом — взлетаю");
     }
 
@@ -836,7 +701,6 @@ public class RouteScenarioTests
     public void EmptyPointInSightIsSkipped()
     {
         // Точка в 30 м радиусом 20: весь круг ближе 70 м, нужного в нём нет — сразу к следующей
-        OurPath();
         _settings.Route.Points = [WithRadius(RoutePoint.At("Пусто", new Position(30, 0, 0)), 20), RoutePoint.At("Дальше", new Position(90, 0, 0))];
         AddResource(0xC0000001, 60, "Железная руда"); // вне круга первой точки
 
@@ -844,14 +708,13 @@ public class RouteScenarioTests
             Tick();
 
         Assert.Contains(_log, e => e.Message.StartsWith("Точка 1 — вся видна"));
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("move (30"));
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive (30"));
     }
 
     [Fact]
     public void FarPointIsNotSkippedBlind()
     {
         // Точка в 60 м радиусом 30: дальний край в 90 м — не видно, летим смотреть
-        OurPath();
         _settings.Route.Points = [WithRadius(RoutePoint.At("Далеко", new Position(60, 0, 0)), 30), RoutePoint.At("Дальше", new Position(-60, 0, 0))];
 
         for (var i = 0; i < 10; i++)
@@ -864,7 +727,6 @@ public class RouteScenarioTests
     // копание руду пропускает
     private void CrowdedResourceAtPoint(float point, int radius)
     {
-        OurPath();
         _settings.Walk.AggroMargin = 1;
         _settings.Route.Points = [WithRadius(RoutePoint.At("Руда", new Position(point, 0, 0)), radius), RoutePoint.At("Дальше", new Position(-60, 0, 0), radius: 20)];
         AddResource(0xC0000001, 35, "Железная руда");
@@ -886,7 +748,7 @@ public class RouteScenarioTests
         Assert.Contains(_log, e => e.Message.StartsWith("Не копаю Железная руда"));
         Assert.Contains(_log, e => e.Message.StartsWith("Точка 1 — Железная руда на подлёте не взял, весь круг на виду (30 м до неё) — на точку не лечу; дальше 2/2"));
         Assert.DoesNotContain(_log, e => e.Message.Contains("лечу на саму точку"));
-        Assert.DoesNotContain(_actions.MovePoints, p => p.X > 0);
+        Assert.DoesNotContain(_actions.Calls, c => c.Contains("— точки 1"));
     }
 
     [Fact]
@@ -905,21 +767,20 @@ public class RouteScenarioTests
     [Fact]
     public void ResourceDugByOthersOnTheWayGoesToNextPoint()
     {
-        // Летим к руде у точки 1, её выкопал другой — шаг к ней бросаем и сразу к точке 2
-        OurPath();
+        // Летим к руде у точки 1, её выкопал другой — поход к ней бросаем и сразу к точке 2
         Route(60, -60);
         AddResource(0xC0000001, 40, "Железная руда");
-        // Идём в 2 м от руды (дальность копания), а не к ней самой
-        for (var i = 0; i < 20 && !_actions.Calls.Any(c => c.StartsWith("move (38")); i++)
-            Tick();
-        Assert.Contains("move (38,0; 0,0; h 0,0)", _actions.Calls);
+        // К руде — водитель на дальность копания, а не к ней самой
+        Tick();
+        Tick();
+        Assert.Contains("drive (40,0; 0,0; h 0,0) дальность 3,5 — Железная руда", _actions.Calls);
 
         _world.Ground.Clear();
-        for (var i = 0; i < 20 && !_actions.Calls.Any(c => c.StartsWith("move (-60")); i++)
+        for (var i = 0; i < 20 && !_actions.Calls.Any(c => c.StartsWith("drive (-60")); i++)
             Tick();
 
         Assert.Contains(_log, e => e.Message == "Ресурс, к которому шёл, пропал — дальше");
-        Assert.Contains("move (-60,0; 0,0; h 0,0)", _actions.Calls);
+        Assert.Contains("drive (-60,0; 0,0; h 0,0) — точки 2", _actions.Calls);
     }
 
     [Fact]
@@ -930,7 +791,7 @@ public class RouteScenarioTests
 
         Tick();
 
-        Assert.Equal(["move (150,0; 0,0; h 0,0) автопуть"], _actions.Calls);
+        Assert.Equal(["drive (150,0; 0,0; h 0,0) — точки 3"], _actions.Calls);
         Assert.Contains(_log, e => e.Message.StartsWith("Обход: 3 точек, начинаю с 3-й"));
     }
 
@@ -939,18 +800,19 @@ public class RouteScenarioTests
     {
         _settings.Route.Points = [RoutePoint.At("Над рудой", new Position(50, 30, 0), flying: true), RoutePoint.At("Дальше", new Position(100, 30, 0), flying: true)];
         _world.Flying = true;
-        // Уже на высоте точек — сразу к ней, без подъёма
         _world.Position = new Position(0, 30, 0);
 
         Tick();
-        Assert.Equal(["fly (50,0; 0,0; h 30,0)"], _actions.Calls);
+        Assert.Equal(["drive (50,0; 0,0; h 30,0) воздух — точки 1"], _actions.Calls);
 
-        // Долетели, но оказались на земле — к следующей точке снова в воздух
+        // Долетели, но оказались на земле — к следующей точке снова лётом (взлетит водитель)
         _world.Position = new Position(50, 0, 0);
         _world.Flying = false;
+        Driver.Finish(DriveStatus.Arrived);
         Tick();
         Tick();
-        Assert.Equal("fly-toggle", _actions.Calls.Last());
+        Tick();
+        Assert.Equal("drive (100,0; 0,0; h 30,0) воздух — точки 2", _actions.Calls.Last());
     }
 
     [Fact]
@@ -963,12 +825,14 @@ public class RouteScenarioTests
         AddResource(0xC0000001, 10, "Шалфей");          // не в списке
         AddResource(0xC0000002, 80, "Железная руда");   // дальше радиуса (50 м) от точки
         AddResource(0xC0000003, 30, "Железная руда");
+        Driver.Teleport = true;
 
         Tick();
         Tick();
+        Tick();
 
-        Assert.Equal(["gather C0000003"], _actions.Calls);
-        Assert.Contains(_log, e => e.Message == "Бегу к Железная руда у точки 1/2, 30,0 м");
+        Assert.Equal(["drive (30,0; 0,0; h 0,0) дальность 3,5 — Железная руда", "gather C0000003"], _actions.Calls);
+        Assert.Contains(_log, e => e.Message.StartsWith("Бегу к Железная руда у точки 1/2"));
     }
 
     [Fact]
@@ -1013,7 +877,7 @@ public class RouteScenarioTests
 
         Tick();
         // Садится водитель: остановиться, не в воду (под нами вода — к суше), «Полёт»
-        Assert.Equal(["drive (0,0; 0,0; h 0,0) воздух сесть — посадки"], _actions.Calls);
+        Assert.Equal(["drive (0,0; 0,0; h 0,0) воздух сесть — посадки"], Acts());
         Assert.Contains(_log, e => e.Message == "Волк наземный, а я в воздухе — сажусь, чтобы драться на земле");
 
         _world.Flying = false;
@@ -1049,23 +913,22 @@ public class RouteScenarioTests
     }
 
     [Fact]
-    public void GroundRoutePointOverWater_BotFliesToDryPointBeforeLanding()
+    public void FlyingNearGroundPointBotLandsByDriverFirst()
     {
-        // Точка на суше (20, 0), а долетели и висим над водой (x < 18) в 3 м от неё — слезать не в воду: сначала к самой точке
-        OurPath();
-        _wet = (x, _) => x < 18;
+        // Точка на земле в 3 м, а мы в воздухе: «на точке» — только сев (садит водитель: не в воду, не в агр)
         _settings.Route.Points = [RoutePoint.At("Руда", new Position(20, 0, 0))];
         _world.Flying = true;
         _world.Position = new Position(17, 0, 0);
 
         Tick();
-        Assert.DoesNotContain("fly-toggle", _actions.Calls);
-        Assert.Equal(new Position(20, 0, 0), _actions.FlyPoints.Last());
+        Assert.Equal(["drive (20,0; 0,0; h 0,0) воздух сесть — точки 1"], _actions.Calls);
+        Assert.DoesNotContain(_log, e => e.Message.StartsWith("На точке"));
 
-        _world.Position = new Position(20, 0, 0);
-        Tick(1);
-        Tick(); // остановились над точкой — слезаем
-        Assert.Contains("fly-toggle", _actions.Calls);
+        _world.Flying = false;
+        Driver.Finish(DriveStatus.Arrived);
+        Tick();
+        Tick();
+        Assert.Contains(_log, e => e.Message.StartsWith("На точке 1/1"));
     }
 
     [Fact]
@@ -1081,7 +944,7 @@ public class RouteScenarioTests
 
         Tick();
 
-        Assert.Equal(["fly-toggle"], _actions.Calls);
+        Assert.Equal(["fly-toggle"], Acts());
         Assert.Contains(_log, e => e.Message == "Птица летающий, а я на земле — взлетаю, чтобы драться в воздухе");
     }
 
@@ -1111,10 +974,12 @@ public class RouteScenarioTests
         AddResource(0xC0000001, 10, "Шалфей");
         AddResource(0xC0000002, 30, "Железная руда");
 
+        Driver.Teleport = true;
+        Tick();
         Tick();
         Tick();
 
-        Assert.Equal(["gather C0000002"], _actions.Calls);
+        Assert.Equal(["gather C0000002"], _actions.Calls.Where(c => c.StartsWith("gather")));
         Assert.True(_settings.Route.Points[1].Wants("Шалфей"));
     }
 
@@ -1137,10 +1002,12 @@ public class RouteScenarioTests
         AddResource(0xC0000002, 30, "Железная руда");
         AddAggressive(0x80000001, "Тигр", 18, level: 30);
 
+        Driver.Teleport = true;
+        Tick();
         Tick();
         Tick();
 
-        Assert.Equal(["gather C0000002"], _actions.Calls);
+        Assert.Equal(["gather C0000002"], _actions.Calls.Where(c => c.StartsWith("gather")));
         Assert.Contains(_log, e => e.Message == "Не копаю Шалфей: рядом опасный Тигр (ур. 30, агро 8 м) — 8 м от ресурса");
     }
 
@@ -1156,10 +1023,13 @@ public class RouteScenarioTests
         _world.Npcs.Add(new NpcInfo(0x80000002, 0x80000002, NpcKind.Mob, NpcState.Standing, 0, new Position(28, 0, 0), "Король пауков", 0)
             { Level = 40, Aggressive = false, AggroRadius = 8 });                // из списка, но пассивный
 
+        Driver.Teleport = true;
+        Tick();
         Tick();
         Tick();
         _world.Ground.RemoveAt(0);
-        Tick();
+        for (var i = 0; i < 4; i++)
+            Tick();
 
         Assert.Equal(["gather C0000001", "gather C0000002"], _actions.Calls.Where(a => a.StartsWith("gather")));
     }
@@ -1175,10 +1045,12 @@ public class RouteScenarioTests
         AddResource(0xC0000002, 29.5f, "Железная руда");
         AddAggressive(0x80000001, "Король пауков", 20, level: 10);
 
+        Driver.Teleport = true;
+        Tick();
         Tick();
         Tick();
 
-        Assert.Equal(["gather C0000002"], _actions.Calls);
+        Assert.Equal(["gather C0000002"], _actions.Calls.Where(c => c.StartsWith("gather")));
     }
 
     [Fact]
@@ -1190,10 +1062,12 @@ public class RouteScenarioTests
         AddResource(0xC0000001, 10, "Шалфей");
         AddAggressive(0x80000001, "Орёл", 12, level: 30, height: 20);
 
+        Driver.Teleport = true;
+        Tick();
         Tick();
         Tick();
 
-        Assert.Equal(["gather C0000001"], _actions.Calls);
+        Assert.Equal(["gather C0000001"], _actions.Calls.Where(c => c.StartsWith("gather")));
     }
 
     [Fact]
@@ -1206,10 +1080,12 @@ public class RouteScenarioTests
         AddResource(0xC0000001, 10, "Шалфей");
         AddAggressive(0x80000001, "Орёл", 16, level: 30, height: 7);
 
+        Driver.Teleport = true;
+        Tick();
         Tick();
         Tick();
 
-        Assert.Equal(["gather C0000001"], _actions.Calls);
+        Assert.Equal(["gather C0000001"], _actions.Calls.Where(c => c.StartsWith("gather")));
     }
 
     [Fact]
@@ -1227,16 +1103,16 @@ public class RouteScenarioTests
         _actions.Calls.Clear();
 
         Tick();
-        Assert.Equal(["recall"], _actions.Calls);
+        Assert.Equal(["recall"], Acts());
         _world.SetPets(null, new PetInCage(1, 1, 0));
         _world.Replace(tiger, m => m with { TargetWid = FakeWorld.HostWid });
         Tick();
-        Assert.Equal("fly-toggle", _actions.Calls.Last());
+        Assert.Equal("fly-toggle", Acts().Last());
         _world.Flying = true;
         Tick();
         Tick();
 
-        Assert.Equal("fly (0,0; 0,0; h 10,0)", _actions.Calls.Last());
+        Assert.Equal("fly (0,0; 0,0; h 10,0)", Acts().Last());
         Assert.DoesNotContain(_actions.Calls, a => a.StartsWith("select") || a.StartsWith("attack") || a.StartsWith("apply"));
         Assert.Contains(_log, e => e.Message == "Напал опасный Тигр (ур. 30) — улетаю вверх");
     }
@@ -1267,14 +1143,14 @@ public class RouteScenarioTests
         Attacked(onHost: 1, onPet: 2);
 
         Tick();
-        Assert.Equal(["recall"], _actions.Calls);
+        Assert.Equal(["recall"], Acts());
         Assert.Contains(_log, e => e.Message == "Напали сразу 3 моба (Скорпион, Меченосец, Скорпион) — улетаю вверх, пока не отстанут все");
 
         // Пета отозвали — двое за ним потеряли цель, на перса бьёт один: всё равно вверх, пока не отстанут все
         _world.SetPets(null, new PetInCage(1, 1, 0));
         Tick();
         Tick();
-        Assert.Equal("fly (0,0; 0,0; h 40,0)", _actions.Calls.Last());
+        Assert.Equal("fly (0,0; 0,0; h 40,0)", Acts().Last());
         Assert.DoesNotContain(_actions.Calls, a => a.StartsWith("select") || a.StartsWith("attack"));
     }
 
@@ -1309,7 +1185,7 @@ public class RouteScenarioTests
         Tick();
         Tick();
 
-        Assert.Equal(["fly (0,0; 0,0; h 30,0)"], _actions.Calls);
+        Assert.Equal(["drive (0,0; 0,0; h 30,0) воздух — точки 1"], Acts());
         Assert.Contains(_log, e => e.Message == "Мобы отстали (все) на высоте +40 м — возвращаюсь на точку");
     }
 
@@ -1333,7 +1209,7 @@ public class RouteScenarioTests
         Tick();
         Tick();
 
-        Assert.Equal(["fly (0,0; 0,0; h 30,0)"], _actions.Calls);
+        Assert.Equal(["drive (0,0; 0,0; h 30,0) воздух — точки 1"], Acts());
         Assert.Contains(_log, e => e.Message == "Тигр отстал (бросил цель) на высоте +40 м — возвращаюсь на точку");
     }
 
@@ -1357,7 +1233,7 @@ public class RouteScenarioTests
         Tick();
         Tick();
 
-        Assert.Equal(["fly (0,0; 0,0; h 30,0)"], _actions.Calls);
+        Assert.Equal(["drive (0,0; 0,0; h 30,0) воздух — точки 1"], Acts());
         Assert.Contains(_log, e => e.Message == "Тигр отстал (возвращается) на высоте +10 м — возвращаюсь на точку");
     }
 
@@ -1467,7 +1343,7 @@ public class RouteScenarioTests
         Tick();
         Tick();
 
-        Assert.Equal(["move (300,0; 0,0; h 0,0) автопуть"], _actions.Calls);
+        Assert.Equal(["drive (300,0; 0,0; h 0,0) — точки 2"], Acts());
         Assert.Contains(_log, e => e.Message == "Точка 1 — напал Тигр; дальше 2/2");
     }
 
@@ -1507,7 +1383,7 @@ public class RouteScenarioTests
         Tick();
         Tick();
 
-        Assert.Equal(["gather C0000001"], _actions.Calls);
+        Assert.Equal(["drive (30,0; 0,0; h 0,0) воздух дальность 3,5 — Железная руда"], _actions.Calls);
     }
 
     [Fact]
@@ -1542,7 +1418,7 @@ public class RouteScenarioTests
         Tick();
         Tick();
 
-        Assert.Equal(["fly (0,0; 0,0; h 10,0)"], _actions.Calls);
+        Assert.Equal(["fly (0,0; 0,0; h 10,0)"], Acts());
         Assert.Contains(_log, e => e.Message == "Напал Волк (ур. 0), «Не драться» — улетаю вверх");
     }
 
@@ -1626,7 +1502,7 @@ public class RouteScenarioTests
         for (var i = 0; i < 24; i++) // 6 с: взлёт ждёт подтверждения 5 с
             Tick();
 
-        Assert.Equal("fly-toggle", _actions.Calls.First());
+        Assert.Equal("fly-toggle", Acts().First());
         Assert.DoesNotContain(_actions.Calls, a => a.StartsWith("select") || a.StartsWith("attack"));
         Assert.Contains(_log, e => e.Message.StartsWith("Не ушёл вверх от Тигр"));
     }
@@ -1655,20 +1531,22 @@ public class RouteScenarioTests
     [Fact]
     public void FlyerLostBotGoesToGroundPointsOnFoot()
     {
-        // Точки на земле, летели к ним; полётник пропал — пешком
+        // Точки на земле, летели к ним (сесть у точки); полётник пропал — дальше пешком
         _settings.Route.Points = [RoutePoint.At("Над рудой", new Position(50, 30, 0)), RoutePoint.At("Дальше", new Position(100, 30, 0))];
         _world.Flying = true;
         Tick();
+        Assert.Equal(["drive (50,0; 0,0; h 30,0) воздух сесть — точки 1"], _actions.Calls);
 
-        // Оказались на земле, а полётника больше нет — по земле, «Полёт» не жмём
+        // Оказались на земле, а полётника больше нет — по земле
         _world.Position = new Position(50, 0, 0);
         _world.Flying = false;
         _world.HasFlyer = false;
+        Driver.Finish(DriveStatus.Arrived);
+        Tick();
         Tick();
         Tick();
 
-        Assert.DoesNotContain("fly-toggle", _actions.Calls);
-        Assert.EndsWith("автопуть", _actions.Calls.Last());
+        Assert.Equal("drive (100,0; 0,0; h 30,0) — точки 2", _actions.Calls.Last());
     }
 
     [Fact]
@@ -1687,222 +1565,9 @@ public class RouteScenarioTests
         Tick();
         Tick();
 
-        Assert.Equal("fly-toggle", _actions.Calls.First());
+        Assert.Equal("fly-toggle", Acts().First());
         Assert.DoesNotContain(_actions.Calls, a => a.StartsWith("select") || a.StartsWith("attack"));
         Assert.Contains(_log, e => e.Message.StartsWith("Не ушёл вверх от Тигр"));
-    }
-
-    [Fact]
-    public void AfterDiggingBotReturnsToPointAndFliesToNextFromIt()
-    {
-        // Точки в воздухе на 30 м; выкопали руду у земли в 30 м от точки — к следующей не от руды, а сначала назад на точку
-        _settings.Route.Points = [RoutePoint.At("1", new Position(0, 30, 0), flying: true), RoutePoint.At("2", new Position(300, 30, 0), flying: true)];
-        _world.Flying = true;
-        _world.Position = new Position(0, 30, 0);
-        var ore = AddResource(0xC0000001, 30, "Железная руда");
-        Tick();
-        Tick();
-        // Сначала над рудой на своей высоте, потом копать
-        Assert.Equal(["fly (30,0; 0,0; h 30,0)"], _actions.Calls);
-        _world.Position = new Position(30, 30, 0);
-        Tick();
-        Tick();
-        // Над рудой — вниз полётом до 2 м над ней, оттуда копать
-        Assert.Equal(["fly (30,0; 0,0; h 30,0)", "fly (30,0; 0,0; h 2,0)"], _actions.Calls);
-        Assert.Contains(_log, e => e.Message.StartsWith("Спускаюсь к Железная руда"));
-        _world.Position = new Position(30, 2, 0);
-        Tick();
-        Tick();
-        Assert.Equal(["fly (30,0; 0,0; h 30,0)", "fly (30,0; 0,0; h 2,0)", "gather C0000001"], _actions.Calls);
-
-        _world.Position = new Position(30, 0, 0);
-        _world.Gather = new GatherProgress(true, 1000, 5000);
-        Tick();
-        _world.Gather = new GatherProgress(false, 5000, 5000);
-        _world.Ground.Remove(ore);
-        Tick();
-        Tick();
-        // Ниже точки на 30 м — сначала вертикально вверх на месте, потом на её высоте к ней (не наискосок)
-        Assert.Equal("fly (30,0; 0,0; h 30,0)", _actions.Calls.Last());
-        Assert.Contains(_log, e => e.Message == "Точка 1 — здесь всё; возвращаюсь на неё, от неё — к следующей");
-        Assert.Contains(_log, e => e.Message == "Поднимаюсь на высоту точки 1 (+30 м), потом к ней");
-
-        _world.Position = new Position(30, 30, 0);
-        Tick();
-        Tick();
-        Assert.Equal("fly (0,0; 0,0; h 30,0)", _actions.Calls.Last());
-
-        _world.Position = new Position(0, 30, 0);
-        Tick();
-        Tick();
-
-        Assert.Equal("fly (300,0; 0,0; h 30,0)", _actions.Calls.Last());
-        Assert.Equal(1, _actions.Calls.Count(c => c.StartsWith("gather")));
-    }
-
-    // Над рудой (в 30 м от точки) на высоте точки, вниз, выкопали — руда пропала; перс у земли
-    private void DigOreFromAbove()
-    {
-        var ore = AddResource(0xC0000001, 30, "Железная руда");
-        Tick();
-        Tick();
-        _world.Position = new Position(30, 30, 0);
-        Tick();
-        Tick();
-        _world.Position = new Position(30, 2, 0);
-        Tick();
-        Tick();
-        Assert.Equal(["fly (30,0; 0,0; h 30,0)", "fly (30,0; 0,0; h 2,0)", "gather C0000001"], _actions.Calls);
-        _world.Position = new Position(30, 0, 0);
-        _world.Gather = new GatherProgress(true, 1000, 5000);
-        Tick();
-        _world.Gather = new GatherProgress(false, 5000, 5000);
-        _world.Ground.Remove(ore);
-        _actions.Calls.Clear();
-    }
-
-    [Fact]
-    public void AfterDiggingNextResourceAtPointIsReachedFromPointHeight()
-    {
-        // Выкопали руду у земли, у точки есть ещё камень: сначала вертикально вверх на высоту точки, оттуда над камнем, потом копать
-        HoverAtPoint();
-        AddResource(0xC0000002, -40, "Залежи камня");
-        DigOreFromAbove();
-
-        Tick();
-        Assert.Equal(["fly (30,0; 0,0; h 30,0)"], _actions.Calls);
-        Assert.Contains(_log, e => e.Message.StartsWith("Поднимаюсь на высоту точки (+30 м), потом над Залежи камня"));
-
-        _world.Position = new Position(30, 30, 0);
-        Tick();
-        Tick();
-        Assert.Equal(["fly (30,0; 0,0; h 30,0)", "fly (-40,0; 0,0; h 30,0)"], _actions.Calls);
-
-        _world.Position = new Position(-40, 30, 0);
-        Tick();
-        Tick();
-        Assert.Equal("fly (-40,0; 0,0; h 2,0)", _actions.Calls.Last());
-        _world.Position = new Position(-40, 2, 0);
-        Tick();
-        Tick();
-        Assert.Equal("gather C0000002", _actions.Calls.Last());
-    }
-
-    [Fact]
-    public void DescentBlockedMakesBotDigStraightAway()
-    {
-        // Вниз не долетели (упёрлись в дерево) — «копать» сразу, путь к руде выберет игра
-        HoverAtPoint();
-        AddResource(0xC0000001, 0, "Железная руда");
-        _actions.Refuse.Add("fly (0,0; 0,0; h 2,0)");
-
-        Tick();
-        Tick();
-        Tick();
-
-        Assert.Equal("gather C0000001", _actions.Calls.Last());
-        Assert.Contains(_log, e => e.Message.StartsWith("Не спустился к Железная руда"));
-    }
-
-    [Fact]
-    public void NextResourceRightBesideIsDugWithoutClimb()
-    {
-        // Следующий ресурс в 4 м от выкопанного — вверх незачем, копаем сразу
-        HoverAtPoint();
-        AddResource(0xC0000002, 34, "Залежи камня");
-        DigOreFromAbove();
-
-        Tick();
-        Tick();
-
-        Assert.Equal(["gather C0000002"], _actions.Calls);
-    }
-
-    // Обход в полёте: точка на 30 м над землёй, перс на ней
-    private void HoverAtPoint()
-    {
-        _settings.Route.Points = [RoutePoint.At("1", new Position(0, 30, 0), flying: true), RoutePoint.At("2", new Position(300, 30, 0), flying: true)];
-        _world.Flying = true;
-        _world.Position = new Position(0, 30, 0);
-    }
-
-    [Fact]
-    public void InAirMobBesideResourceButBelowFlightIsPassedOverFromAbove()
-    {
-        // Тигр (агро 8 + 1) в 10 м от руды на земле: ни руда, ни путь «над рудой на 30 м и вниз» его зону не задевают — копаем
-        HoverAtPoint();
-        _settings.Walk.AggroMargin = 1;
-        _settings.Route.DangerLevel = 25;
-        AddResource(0xC0000001, 30, "Железная руда");
-        AddAggressive(0x80000001, "Тигр", 20, level: 30);
-
-        Tick();
-        Tick();
-
-        Assert.Equal(["fly (30,0; 0,0; h 30,0)"], _actions.Calls);
-    }
-
-    [Fact]
-    public void InAirResourceBehindDangerousMobOnTheWayIsSkipped()
-    {
-        // Летучий опасный моб на высоте полёта между точкой и рудой — путь над рудой через его зону: руду не трогаем, берём камень
-        HoverAtPoint();
-        _settings.Route.DangerLevel = 25;
-        AddResource(0xC0000001, 30, "Железная руда");
-        AddResource(0xC0000002, -30, "Залежи камня");
-        AddAggressive(0x80000001, "Гарпия", 15, level: 30, height: 30);
-
-        Tick();
-        Tick();
-
-        Assert.Equal(["fly (-30,0; 0,0; h 30,0)"], _actions.Calls);
-        Assert.Contains(_log, e => e.Message == "Не копаю Железная руда: по пути к нему опасный Гарпия (ур. 30, агро 8 м)");
-    }
-
-    [Fact]
-    public void InAirResourceGoneWhileFlyingOverIsDropped()
-    {
-        HoverAtPoint();
-        var ore = AddResource(0xC0000001, 30, "Железная руда");
-        Tick();
-        Tick();
-        Assert.Equal(["fly (30,0; 0,0; h 30,0)"], _actions.Calls);
-
-        // Выкопал кто-то другой — копать нечего
-        _world.Position = new Position(15, 30, 0);
-        _world.Ground.Remove(ore);
-        Tick();
-        Tick();
-
-        Assert.Contains(_log, e => e.Message == "Железная руда пропал, пока летел над ним");
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather"));
-    }
-
-    [Fact]
-    public void InAirNotReachingOverResourceTwiceDigsWithoutHover()
-    {
-        // Упёрлись (стоим на месте) — второй раз над рудой; снова не вышло — копаем, путь выберет игра
-        HoverAtPoint();
-        AddResource(0xC0000001, 30, "Железная руда");
-
-        for (var i = 0; i < 60 && !_actions.Calls.Any(c => c.StartsWith("gather")); i++)
-            Tick();
-
-        Assert.Equal(["fly (30,0; 0,0; h 30,0)", "fly (30,0; 0,0; h 30,0)", "gather C0000001"], _actions.Calls);
-        Assert.Contains(_log, e => e.Message.StartsWith("Не долетел над Железная руда 2 раза"));
-    }
-
-    [Fact]
-    public void InAirResourceAtFlightHeightIsDugDirectly()
-    {
-        // Ресурс на скале почти на высоте полёта — спускаться не к чему, копаем сразу
-        HoverAtPoint();
-        _world.Ground.Add(new GroundItem(0, 0xC0000001, 3079, GroundItemKind.Resource, new Position(20, 29, 0), "Железная руда"));
-
-        Tick();
-        Tick();
-
-        Assert.Equal(["gather C0000001"], _actions.Calls);
     }
 
     [Fact]
@@ -1913,14 +1578,14 @@ public class RouteScenarioTests
         Route(0, 100, 200);
         _settings.Route.RouteId = "a";
         Tick();
-        Assert.Equal(["move (100,0; 0,0; h 0,0) автопуть"], _actions.Calls);
+        Assert.Equal(["drive (100,0; 0,0; h 0,0) — точки 2"], _actions.Calls);
 
         Route(50, 300);
         _settings.Route.RouteId = "b";
         Brain.UpdateSettings(_settings);
         Tick();
 
-        Assert.Equal("move (50,0; 0,0; h 0,0) автопуть", _actions.Calls.Last());
+        Assert.Equal("drive (50,0; 0,0; h 0,0) — точки 1", _actions.Calls.Last());
         Assert.Contains(_log, e => e.Message == "Маршрут сменился: 2 точек, начинаю с 1-й");
     }
 
@@ -1931,6 +1596,7 @@ public class RouteScenarioTests
         Route(0, 300);
         AddResource(0xC0000001, 10, "Черное железо");
         _world.Gather = new GatherProgress(false, 0, 0);
+        Driver.Teleport = true;
 
         for (var i = 0; i < 80; i++)
             Tick();
@@ -1942,9 +1608,9 @@ public class RouteScenarioTests
     }
 
     [Fact]
-    public void InAirClimbIsSentOnceWhileRising()
+    public void InAirOneTripToPointWhileRising()
     {
-        // Подъём идёт — не шлём его заново каждый снимок
+        // Ниже точки: подъём и путь к ней — один поход водителя, не шлём его заново каждый снимок
         _settings.Route.Points = [RoutePoint.At("1", new Position(100, 40, 0), flying: true)];
         _world.Flying = true;
         _world.Position = new Position(0, 0, 0);
@@ -1955,35 +1621,7 @@ public class RouteScenarioTests
         _world.Position = new Position(0, 20, 0);
         Tick();
 
-        Assert.Equal(["fly (0,0; 0,0; h 40,0)"], _actions.Calls);
-    }
-
-    [Fact]
-    public void InAirAtPointHeightFliesStraightToPoint()
-    {
-        // Уже на высоте точки (чуть ниже — меньше 3 м) — сразу к ней
-        _settings.Route.Points = [RoutePoint.At("1", new Position(100, 40, 0), flying: true)];
-        _world.Flying = true;
-        _world.Position = new Position(0, 38, 0);
-
-        Tick();
-
-        Assert.Equal(["fly (100,0; 0,0; h 40,0)"], _actions.Calls);
-    }
-
-    [Fact]
-    public void InAirClimbNotReachedFliesToPointDirectly()
-    {
-        // Не поднялись (потолок, скала над головой) — стоим 2,5 с: дальше к точке напрямую, точку не пропускаем
-        _settings.Route.Points = [RoutePoint.At("1", new Position(100, 40, 0), flying: true), RoutePoint.At("2", new Position(300, 40, 0), flying: true)];
-        _world.Flying = true;
-        _world.Position = new Position(0, 0, 0);
-
-        for (var i = 0; i < 20; i++)
-            Tick();
-
-        Assert.Equal(["fly (0,0; 0,0; h 40,0)", "fly (100,0; 0,0; h 40,0)"], _actions.Calls);
-        Assert.Contains(_log, e => e.Message.StartsWith("Не поднялся на высоту точки"));
+        Assert.Equal(["drive (100,0; 0,0; h 40,0) воздух — точки 1"], _actions.Calls);
     }
 
 
@@ -1993,58 +1631,33 @@ public class RouteScenarioTests
         Route(0, 300);
         AddResource(0xC0000001, 10, "Шалфей");
 
+        Driver.Teleport = true;
+        Tick();
         Tick();
         Tick();
 
-        Assert.Equal(["gather C0000001"], _actions.Calls);
+        Assert.Equal(["gather C0000001"], _actions.Calls.Where(c => c.StartsWith("gather")));
     }
 
     [Fact]
-    public void NothingIsDugOnTheWayOnlyAtThePoint()
+    public void ArrivedOnlyWhenTripToPointEnds()
     {
-        // Ресурс у точки виден издалека и в радиусе — но сначала долетаем, потом копаем
-        Route(100, 300);
-        AddResource(0xC0000001, 90, "Шалфей");
-
-        Tick();
-        Assert.Equal(["move (100,0; 0,0; h 0,0) автопуть"], _actions.Calls);
-
-        _world.Position = new Position(100, 0, 0);
-        Tick();
-        Tick();
-        Assert.Equal("gather C0000001", _actions.Calls.Last());
-    }
-
-    [Fact]
-    public void ArrivedOnlyWhenFlightToPointEndsThenDigs()
-    {
-        // Над точкой по горизонтали, но ниже на 20 м — полёт ещё идёт: копание получило бы «занято», а это не «копать нечего».
-        // Долетели (с высотой) — копаем камень у точки, к следующей не уходим
+        // Над точкой по горизонтали, но ниже на 20 м — поход ещё идёт: «на точке» — только когда водитель довёл
         _settings.Route.Points = [RoutePoint.At("1", new Position(50, 40, 0), flying: true), RoutePoint.At("2", new Position(200, 40, 0), flying: true)];
         _world.Flying = true;
         _world.Position = new Position(0, 40, 0);
         Tick();
         _world.Position = new Position(50, 20, 0);
-        AddResource(0xC0000001, 80, "Залежи камня");
         Tick();
         Tick();
-        Assert.Equal(["fly (50,0; 0,0; h 40,0)"], _actions.Calls);
+        Assert.Equal(["drive (50,0; 0,0; h 40,0) воздух — точки 1"], _actions.Calls);
+        Assert.DoesNotContain(_log, e => e.Message.StartsWith("На точке"));
 
         _world.Position = new Position(50, 40, 0);
+        Driver.Finish(DriveStatus.Arrived);
         Tick();
         Tick();
-        Tick();
-        Assert.Equal(["fly (50,0; 0,0; h 40,0)", "fly (80,0; 0,0; h 40,0)"], _actions.Calls);
-
-        // Над камнем — вниз, потом копать
-        _world.Position = new Position(80, 40, 0);
-        Tick();
-        Tick();
-        _world.Position = new Position(80, 2, 0);
-        Tick();
-        Tick();
-
-        Assert.Equal(["fly (50,0; 0,0; h 40,0)", "fly (80,0; 0,0; h 40,0)", "fly (80,0; 0,0; h 2,0)", "gather C0000001"], _actions.Calls);
+        Assert.Contains(_log, e => e.Message.StartsWith("На точке 1/2"));
     }
 
     [Fact]
@@ -2079,11 +1692,17 @@ public class RouteScenarioTests
     {
         Route(50, 100);
 
-        // Перс стоит на месте: бег «упирается» дважды — идём к следующей точке
-        for (var i = 0; i < 40; i++)
+        // Водитель дважды не довёл — к следующей точке
+        for (var i = 0; i < 2; i++)
+        {
             Tick();
+            Driver.Finish(DriveStatus.Failed, "не дойти: упёрся");
+            Tick();
+        }
+        Tick();
 
-        Assert.Contains("move (100,0; 0,0; h 0,0) автопуть", _actions.Calls);
+        Assert.Equal("drive (100,0; 0,0; h 0,0) — точки 2", _actions.Calls.Last());
+        Assert.Contains(_log, e => e.Message == "Не дойти до точки 1: не дойти: упёрся");
         Assert.Contains(_log, e => e.Message.Contains("не дошли 2 раза подряд, пропускаю"));
     }
 
@@ -2168,7 +1787,7 @@ public class RouteScenarioTests
         _world.SetPets(null, Bee());
         Tick();
         Tick();
-        Assert.Equal(["recall", "fly-toggle"], _actions.Calls);
+        Assert.Equal(["recall", "drive (300,0; 0,0; h 0,0) воздух — точки 2"], _actions.Calls);
     }
 
     [Fact]
@@ -2228,27 +1847,23 @@ public class RouteScenarioTests
     [Fact]
     public void PointInAirMakesBotTakeOffFromGround()
     {
-        // Точка помечена «в воздухе», а перс на земле: сам жмёт «Полёт», пешком не бежит
+        // Точка помечена «в воздухе», а перс на земле: к ней лётом на её высоте (взлетит водитель), пешком не бежит
         _settings.Route.Points = [RoutePoint.At("В воздухе", new Position(100, 30, 0), flying: true)];
         _world.HasFlyer = true;
 
         Tick();
-
-        Assert.Equal(["fly-toggle"], _actions.Calls);
-        Assert.Contains(_log, e => e.Message == "Точка 1 в воздухе — взлетаю");
-
-        // Взлетели — летим к точке на её высоте
         _world.Flying = true;
         _world.Position = new Position(0, 30, 0);
         Tick();
 
-        Assert.Equal(["fly-toggle", "fly (100,0; 0,0; h 30,0)"], _actions.Calls);
+        Assert.Equal(["drive (100,0; 0,0; h 30,0) воздух — точки 1"], _actions.Calls);
+        Assert.Contains(_log, e => e.Message == "Точка 1 в воздухе — взлетаю");
     }
 
     [Fact]
     public void FlyingToGroundPointBotLandsThereAndDigsOnFoot()
     {
-        // Летим, а точка на земле: долетаем, слезаем с полётника, копаем пешком
+        // Летим, а точка на земле: водитель долетает и садит, копаем пешком
         _settings.Route.Points = [RoutePoint.At("На земле", new Position(100, 0, 0))];
         _world.HasFlyer = true;
         _world.Flying = true;
@@ -2256,80 +1871,45 @@ public class RouteScenarioTests
         AddResource(0xC0000001, 120, "Железная руда");
 
         Tick();
-        Assert.Equal(["fly (100,0; 0,0; h 0,0)"], _actions.Calls);
+        Assert.Equal(["drive (100,0; 0,0; h 0,0) воздух сесть — точки 1"], _actions.Calls);
 
         _world.Position = new Position(100, 0, 0);
-        Tick();
-        Tick();
-        Assert.Equal("fly-toggle", _actions.Calls.Last());
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather"));
-
-        // Слез и стоит на земле (посадка ждёт, пока высота не перестанет меняться) — копает пешком, не сверху
         _world.Flying = false;
-        for (var i = 0; i < 20 && !_actions.Calls.Any(c => c.StartsWith("gather")); i++)
+        Driver.Finish(DriveStatus.Arrived);
+        for (var i = 0; i < 6; i++)
             Tick();
-        Assert.Equal("gather C0000001", _actions.Calls.Last());
-        Assert.Equal(1, _actions.Calls.Count(c => c == "fly-toggle"));
+
+        Assert.Equal("drive (120,0; 0,0; h 0,0) дальность 3,5 — Железная руда", _actions.Calls.Last());
         Assert.Contains(_log, e => e.Message == "Точка 1 на земле — дальше пешком");
-    }
-
-    [Fact]
-    public void FlyingToGroundPointBotStopsBeforeGettingOff()
-    {
-        // Долетели до точки на земле, а ещё летим по инерции — сначала зависнуть, слезаем, когда остановились
-        _settings.Route.Points = [RoutePoint.At("На земле", new Position(100, 0, 0))];
-        _world.HasFlyer = true;
-        _world.Flying = true;
-        _world.Position = new Position(0, 30, 0);
-        Tick();
-
-        _world.Position = new Position(98, 0.5f, 0);
-        Tick();
-        Assert.Equal(new Position(98, 0.5f, 0), _actions.FlyPoints.Last());
-        for (var i = 1; i <= 3; i++)
-        {
-            _world.Position = new Position(98 + 0.5f * i, 0.5f, 0);
-            Tick();
-        }
-        Assert.DoesNotContain("fly-toggle", _actions.Calls);
-        Assert.Equal("останавливаюсь у точки 1/1, потом слезаю", Brain.Status);
-
-        Tick();
-        Assert.Equal("fly-toggle", _actions.Calls.Last());
     }
 
     [Fact]
     public void FromGroundPointToGroundPointBotWalks()
     {
-        // Обе точки на земле, перс на земле: идёт пешком, полётник не трогает
+        // Обе точки на земле, перс на земле: пешком, без полёта
         Route(50, 100);
         _world.HasFlyer = true;
+        Driver.Teleport = true;
 
-        Tick();
-        _world.Position = new Position(50, 0, 0);
-        Tick();
-        Tick();
+        for (var i = 0; i < 5; i++)
+            Tick();
 
-        Assert.Equal(["move (50,0; 0,0; h 0,0) автопуть", "move (100,0; 0,0; h 0,0) автопуть"], _actions.Calls);
+        Assert.Equal(["drive (50,0; 0,0; h 0,0) — точки 1", "drive (100,0; 0,0; h 0,0) — точки 2"], _actions.Calls);
     }
 
     [Fact]
     public void FromGroundPointToAirPointBotTakesOff()
     {
-        // Отработали точку на земле, следующая в воздухе — взлетаем у точки, к следующей летим
+        // Отработали точку на земле, следующая в воздухе — к ней лётом на её высоте (взлетит водитель)
         _settings.Route.Points = [RoutePoint.At("На земле", new Position(50, 0, 0)), RoutePoint.At("В воздухе", new Position(100, 30, 0), flying: true)];
         _world.HasFlyer = true;
+        Driver.Teleport = true;
 
-        Tick();
-        _world.Position = new Position(50, 0, 0);
-        Tick();
-        Tick();
-        Assert.Equal("fly-toggle", _actions.Calls.Last());
+        for (var i = 0; i < 4; i++)
+            Tick();
 
-        // Сначала вертикально вверх на высоту точки, потом к ней
-        _world.Flying = true;
-        Tick();
-        Assert.Equal("fly (50,0; 0,0; h 30,0)", _actions.Calls.Last());
+        Assert.Equal(["drive (50,0; 0,0; h 0,0) — точки 1", "drive (100,0; 0,0; h 30,0) воздух — точки 2"], _actions.Calls);
+        Assert.Contains(_log, e => e.Message == "Точка 2 в воздухе — взлетаю");
     }
 
     [Fact]
@@ -2353,81 +1933,45 @@ public class RouteScenarioTests
         _settings.Route.Points[1].Radius = 40;
         AddResource(0xC0000001, 30, "Шалфей");
         AddResource(0xC0000002, 330, "Железная руда");
+        Driver.Teleport = true;
 
         Tick(); // на точке 1
-        Tick(); // шалфей за радиусом — к следующей
+        Tick(); // шалфей за радиусом — к следующей (руду у неё видно издалека — сразу к руде)
         Assert.DoesNotContain("gather C0000001", _actions.Calls);
-        Assert.Contains("move (300,0; 0,0; h 0,0) автопуть", _actions.Calls);
+        Assert.Contains(_log, e => e.Message.StartsWith("Точка 1 — здесь всё; дальше 2/2"));
 
-        _world.Position = new Position(300, 0, 0);
-        Tick(); // на точке 2
-        Tick(); // руда в радиусе
+        for (var i = 0; i < 5; i++) // на точке 2, руда в радиусе: подход, копать
+            Tick();
         Assert.Contains("gather C0000002", _actions.Calls);
+        Assert.DoesNotContain("gather C0000001", _actions.Calls);
     }
 
     [Fact]
-    public void InWaterBotSwimsUpBeforeTakeOff()
+    public void InWaterAirPointDriverTakesOffItself()
     {
+        // В воде, точка в воздухе: всплыть и взлететь — дело водителя; обходу — лётом к точке
         _settings.Route.Points = [RoutePoint.At("В воздухе", new Position(100, 30, 0), flying: true)];
         _world.HasFlyer = true;
         _world.InWater = true;
 
         Tick();
 
-        Assert.Contains(_log, e => e.Message == "В воде — всплываю, потом взлечу");
-        Assert.Contains(_actions.Calls, c => c.StartsWith("fly ("));
-        Assert.DoesNotContain("fly-toggle", _actions.Calls);
-
-        // Поднялись на шаг — плывём ещё
-        _world.Position = new Position(0, 5, 0);
-        Tick();
-        Assert.Equal(2, _actions.Calls.Count(c => c.StartsWith("fly (")));
-
-        // На поверхности выше не поднимаемся: всплытие движением сдаётся, жмём «Полёт»
-        for (var i = 0; i < 12; i++)
-            Tick();
-        Assert.Contains("fly-toggle", _actions.Calls);
+        Assert.Equal(["drive (100,0; 0,0; h 30,0) воздух — точки 1"], _actions.Calls);
     }
 
     [Fact]
-    public void SecondTimeInWaterBotSwimsUpAgain()
+    public void StopsWhenCannotTakeOffToAirPoint()
     {
-        // Всплыли и взлетели, потом снова оказались в воде: опять сначала всплыть движением, а не «Полёт» под водой
-        _settings.Route.Points = [RoutePoint.At("В воздухе", new Position(100, 30, 0), flying: true)];
-        _world.HasFlyer = true;
-        _world.InWater = true;
-        for (var i = 0; i < 40 && !_actions.Calls.Contains("fly-toggle"); i++)
-            Tick();
-        Assert.Contains("fly-toggle", _actions.Calls);
-
-        _world.InWater = false;
-        _world.Flying = true;
-        Tick();
-
-        _world.Flying = false;
-        _world.InWater = true;
-        _actions.Calls.Clear();
-        Tick();
-
-        Assert.Equal(2, _log.Count(e => e.Message == "В воде — всплываю, потом взлечу"));
-        Assert.StartsWith("fly (", _actions.Calls[0]);
-        Assert.DoesNotContain("fly-toggle", _actions.Calls);
-    }
-
-    [Fact]
-    public void StopsWhenCannotTakeOffFromWater()
-    {
-        // Всплыли движением, но с поверхности взлететь так и не вышло — бот останавливается, клавиш не жмёт
+        // Водитель не взлетел (из воды, полётник не держит) — к точке в воздухе не попасть: бот останавливается
         _settings.Route.Points = [RoutePoint.At("В воздухе", new Position(100, 30, 0), flying: true)];
         _world.HasFlyer = true;
         _world.InWater = true;
 
-        for (var i = 0; i < 200 && _stopped is null; i++)
-            Tick();
+        Tick();
+        Driver.Finish(DriveStatus.Failed, "не взлетел из воды");
+        Tick();
 
-        Assert.StartsWith("не взлетел из воды", _stopped);
-        Assert.Equal(3, _actions.Calls.Count(c => c == "fly-toggle"));
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("key"));
+        Assert.Equal("точка 1 в воздухе, а взлететь не вышло: не взлетел из воды", _stopped);
     }
 
     [Theory]

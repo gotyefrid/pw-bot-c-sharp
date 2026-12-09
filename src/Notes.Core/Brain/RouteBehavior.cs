@@ -5,6 +5,7 @@ using Notes.Core.Actions;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
+using Notes.Core.Travel;
 using Notes.Core.World;
 
 namespace Notes.Core.Brain;
@@ -13,15 +14,13 @@ namespace Notes.Core.Brain;
 /// Обход маршрута в режиме «Собирать ресурсы»: точки по порядку, после последней — снова первая. Сначала добираемся до
 /// текущей точки (по дороге ничего не копаем), потом <see cref="GatherBehavior"/> (стоит раньше; что и где копать, говорит
 /// обход — <see cref="IGatherScope"/>) копает то, что задано у этой точки, в радиусе от неё; напавших бьёт бой. Копать больше
-/// нечего — сразу к следующей точке (не возвращаясь на эту). Путь до точки — наш (<see cref="SmartWalk"/>): в воздухе — полётом
-/// по гипотенузе в обход гор, деревьев и агра мобов, по земле — бегом по рельефу в обход агра; холостые точки «облететь
-/// гору» не нужны. На подлёте уже видно нужный ресурс у точки — сразу к нему (копание ведёт нашим путём), до самой точки
+/// нечего — сразу к следующей точке (не возвращаясь на эту). До точки ведёт водитель (<see cref="DriveWalk"/>, один поход на
+/// точку): в воздухе — полётом в обход гор, деревьев и агра мобов, по земле — по рельефу в обход агра; холостые точки «облететь
+/// гору» не нужны. На подлёте уже видно нужный ресурс у точки — сразу к нему (копание ведёт водителем), до самой точки
 /// не летим; его не взяли (толпа мобов, нет кирки и т.п.) — тогда всё-таки к точке, а если весь её круг уже на виду (другого
-/// нужного там нет) — сразу к следующей. Нашего пути нет (нет рельефа, в воде) — как раньше. Как добираться, решает сама точка. «В воздухе» — летим на её высоте и копаем с полётника (на
-/// земле взлетаем, в воде сначала всплываем — <see cref="WaterExit"/>; ниже точки больше чем на 3 м — сначала вертикально
-/// вверх на её высоту, потом к ней). На земле — уже летим: долетаем до неё, слезаем с полётника и копаем пешком; идём
-/// пешком: так и идём (с автопутём), не взлетаем. Слезаем, только остановившись над точкой (<see cref="LandingStop"/>): на ходу
-/// по инерции пролетели бы дальше.
+/// нужного там нет) — сразу к следующей. Как добираться, решает сама точка. «В воздухе» — летим на её высоте и копаем с полётника
+/// (с земли и из воды взлетит водитель). На земле — уже летим: водитель долетает и садится у неё (не в воду и не в агр), копаем
+/// пешком; идём пешком: так и идём, не взлетаем. Не дошли до точки дважды подряд — пропускаем её.
 /// <para>
 /// У точки нужного нет, а нужный ей ресурс вот-вот появится (знаем, когда он здесь пропал) — не уходим, ждём у самой точки
 /// (<see cref="RespawnWait"/>): в полёте — висим на её высоте. Ждём «ходом» обхода — бой, лут и банки работают как обычно.
@@ -35,13 +34,9 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
     private const float MoveTolerance = 3f;
     // Столько раз подряд не дошли до точки (упёрлись) — пропускаем её
     private const int FailuresToSkip = 2;
-    // В полёте ниже точки больше чем на столько — сначала подъём на её высоту
-    private const float ClimbFirst = 3f;
     // Вещи на земле игра показывает не дальше ~74 м (замер 30.11, 1.3.6: пропадает на 79, появляется на 74,5) — ближе этого
     // видим всё, что лежит
     private const float SightRange = 70f;
-    // Не взлетели или не слезли (не отправилось) — пробуем снова не чаще этого
-    private static readonly TimeSpan FlyRetry = TimeSpan.FromSeconds(2);
 
     private int _index;
     // Долетели до текущей точки — теперь копаем у неё (сбрасывается при переходе к следующей)
@@ -52,26 +47,18 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
     private int? _lastVisited;
     // Вернуться к точке по-настоящему (с её высотой): после ухода вверх над ней «дошли по горизонтали» — неправда
     private bool _returning;
-    // У точки всё выкопано — возвращаемся на неё, чтобы к следующей лететь от точки, а не от последнего ресурса
-    private bool _leaving;
-    // Подъём на высоту точки перед полётом к ней; не поднялись (потолок, скала) — до следующей точки летим к ней напрямую
-    private MoveAction? _climb;
-    private bool _climbFailed;
     // Какой маршрут обходим (номер из общего файла): сменили в окне на ходу — начинаем новый с первой точки
     private string? _routeId;
-    // Вода: всплыть перед взлётом
-    private readonly WaterExit _water = new();
-    private DateTime _flyAt = DateTime.MinValue;
-    // Наш путь до точки (в обход агра)
-    private readonly SmartWalk _walk = new();
+    // Поход водителя к точке; условия похода — на точку, решаем в начале похода (сели по дороге — тот же поход)
+    private readonly DriveWalk _walk = new();
+    private DriveOptions _options = new();
+    private int _optionsFor = -1;
     // На точку «пришли» раньше: увидели её ресурс на подлёте; к самой точке не летали
     private bool _early;
     // У этой точки ранний приход уже не вышел (ресурс не взяли) — только долететь до неё
     private bool _noEarly;
     // Ждём у точки ресурс, который вот-вот появится
     private readonly RespawnWait _respawn = new();
-    // Перед тем как слезть у точки на земле — остановиться в воздухе
-    private readonly LandingStop _landStop = new();
 
     public string Name => "обход";
     public string? Status { get; private set; }
@@ -93,14 +80,6 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
 
     public NpcInfo? Guard(BrainContext c, Position p) => DangerZones.Guard(c.World, p, c.Settings.Route, c.Settings.Walk.AggroMargin);
 
-    // Обход в полёте — к ресурсу сверху: по земле и в воде путь выбирает игра, как раньше
-    public bool FromAbove(BrainContext c) => _inAir == true && c.World.Host.Flying == true;
-
-    // Между ресурсами у точки — на высоте самой точки: она записана в полёте над мобами и рельефом
-    public float? FlightHeight(BrainContext c) => FromAbove(c) ? Current(c)?.Position.Height : null;
-
-    public NpcInfo? GuardOnPath(BrainContext c, Position from, Position to) => DangerZones.GuardOnPath(c.World, from, to, c.Settings.Route, c.Settings.Walk.AggroMargin);
-
     public bool AirPoint(BrainContext c) => Current(c) is { } point && Flies(c, point);
 
     public bool AlwaysFly(BrainContext c) => !c.Settings.Route.ChooseTravel;
@@ -116,17 +95,9 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         return points.Count == 0 ? null : points[_index % points.Count];
     }
 
-    // Каждый снимок, даже когда ход у копания: на точке — заранее читать место до следующей (иначе после копки перс стоял, пока
-    // читался квадрат: 30.11 — 8 с на квадрат с 12 тыс. моделей)
+    // Каждый снимок, даже когда ход у копания
     public void Observe(BrainContext c, IBehavior? acted)
     {
-        var points = c.Settings.Route.Points;
-        if (_arrived && c.Planner is { } planner && points.Count > 1)
-            planner.ReadyToward(c.World.Host.Position, points[(_index + 1) % points.Count].Position);
-        // Останавливались перед посадкой, а ход взял другой (бой) — «зависнуть» не держит ему тело
-        if (acted is not null && acted != this)
-            _landStop.Cancel(c);
-
         // Ждали ресурс у точки — появился: ждать больше нечего, копает копание (оно раньше нас)
         if (_respawn.Active && Current(c) is { } point
             && c.World.GroundItems.FirstOrDefault(i => i is { Kind: GroundItemKind.Resource, Special: false }
@@ -158,10 +129,8 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         else if (_routeId != route.RouteId)
         {
             _routeId = route.RouteId;
-            (_index, _arrived, _returning, _leaving, _failures, _lastVisited, _climbFailed) = (0, false, false, false, 0, null, false);
-            _water.Reset();
+            (_index, _arrived, _returning, _failures, _lastVisited) = (0, false, false, 0, null);
             _respawn.Reset();
-            _flyAt = DateTime.MinValue;
             c.Log.Info($"Маршрут сменился: {points.Count} точек, начинаю с 1-й");
         }
 
@@ -171,7 +140,6 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         if (PrepareTravel(c, point))
             return true;
 
-        var pending = c.Mine.OfType<MoveAction>().FirstOrDefault();
         if (_arrived)
         {
             // Тело занято (подбор, каст, взлёт) — копание получило бы «занято»; это не «копать нечего», ждём
@@ -185,9 +153,7 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
             if (w.BagFull && w.GroundItems.Any(i => Blocked(c, i)))
                 return c.RequestStop("сумка полна — добыча ресурсов не помещается");
 
-            // Без нашего пути — от точки к точке: отошли копать (в полёте — и по высоте) — сначала назад на точку (путь между
-            // точками проложен игроком). Нашим путём — сразу к следующей: он сам обойдёт горы и мобов
-            var away = _inAir == true ? w.Host.Position.DistanceTo(point.Position) : w.Host.Position.HorizontalDistanceTo(point.Position);
+            // Копать нечего — сразу к следующей: водитель сам обойдёт горы и мобов
             var missed = _early ? Seen(c, point) : [];
             if (missed.Count > 0 && points.Count > 1 && InSight(c, point))
             {
@@ -215,13 +181,6 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
                 if (PrepareTravel(c, point))
                     return true;
             }
-            else if (away > ArriveDistance && !OurPath(c))
-            {
-                _arrived = false;
-                _returning = true;
-                _leaving = true;
-                c.Log.Info($"Точка {_index + 1} — здесь всё; возвращаюсь на неё, от неё — к следующей");
-            }
             else
             {
                 Next(c, "здесь всё");
@@ -230,155 +189,84 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
                     return true;
             }
         }
-        else if (!_returning && w.Host.Position.HorizontalDistanceTo(point.Position) <= ArriveDistance && pending?.Point != point.Position)
+        // Дошли (поход кончился; точка на земле — уже не в воздухе: садит водитель): со следующего шага копаем у этой точки
+        else if (!_returning && !_walk.Active && w.Host.Position.HorizontalDistanceTo(point.Position) <= ArriveDistance
+                 && (Flies(c, point) || w.Host.Flying != true))
         {
-            if (_leaving && _respawn.Start(c, point, _index))
-            {
-                // Вернулись на отработанную точку, а нужный ресурс вот-вот появится — ждём здесь (как у точки после поиска)
-                (_arrived, _leaving) = (true, false);
-                _lastVisited = _index;
-                return HoldForRespawn(c, point);
-            }
-            if (_leaving)
-            {
-                // Вернулись на отработанную точку — сразу к следующей, без нового поиска
-                Next(c, "вернулся на неё");
-                point = points[_index];
-                if (PrepareTravel(c, point))
-                    return true;
-            }
-            else
-            {
-                // Точка на земле, а летим (к ней летели на её высоте): слезть с полётника — копать пешком
-                if (!Flies(c, point) && w.Host.Flying == true)
-                {
-                    // Под нами вода — сначала к суше (точка сухая — к ней, иначе к ближайшей): в воде наземного пета не призвать
-                    if (DryAbove(c, point.Position) is { } dry)
-                    {
-                        Status = $"лечу к суше у точки {_index + 1}/{points.Count}, чтобы слезть";
-                        if (!c.Mine.OfType<MoveAction>().Any())
-                            c.Send(new MoveAction(dry, 2f, fly: true) { Priority = ActionPriority.Normal });
-                        return true;
-                    }
-                    Status = $"слезаю с полётника у точки {_index + 1}/{points.Count}";
-                    if (c.Mine.OfType<FlyAction>().Any() || c.Now < _flyAt)
-                        return true;
-                    if (!_landStop.Stopped(c))
-                    {
-                        Status = $"останавливаюсь у точки {_index + 1}/{points.Count}, потом слезаю";
-                        return true;
-                    }
-                    if (c.Send(new FlyAction(up: false) { Priority = ActionPriority.Normal }) == SubmitStatus.Failed)
-                        _flyAt = c.Now + FlyRetry;
-                    return true;
-                }
-
-                // Слезли, но ещё падаем до земли — копать рано
-                if (c.Mine.OfType<FlyAction>().Any())
-                {
-                    Status = $"сажусь у точки {_index + 1}/{points.Count}";
-                    return true;
-                }
-
-                // Долетели совсем (полёт к точке закончился, с высотой): со следующего шага копаем у этой точки
-                _arrived = true;
-                _lastVisited = _index;
-                c.Log.Info($"На точке {_index + 1}/{points.Count} — ищу: {point.Describe()}");
-                Status = $"на точке {_index + 1}/{points.Count}";
-                return true;
-            }
+            _arrived = true;
+            _lastVisited = _index;
+            c.Log.Info($"На точке {_index + 1}/{points.Count} — ищу: {point.Describe()}");
+            Status = $"на точке {_index + 1}/{points.Count}";
+            return true;
         }
 
         var distance = w.Host.Position.HorizontalDistanceTo(point.Position);
         var where = $"точке {_index + 1}/{points.Count} ({point.Describe()}), {distance:0} м";
 
-        // Наш путь до точки: в воздухе — полётом, по земле — бегом; агромобов обходим всегда (драка — только у точки)
-        if (OurPath(c))
+        // Весь круг точки уже на виду, а нужного в нём нет — к следующей, к самой точке лететь незачем. Нужный вот-вот появится —
+        // летим на точку ждать его
+        if (points.Count > 1 && !_returning && InSight(c, point)
+            && !w.GroundItems.Any(i => i.Kind == GroundItemKind.Resource && i.Position.HorizontalDistanceTo(point.Position) <= point.Radius
+                                       && (point.Wants(i.Name) || point.Lists(i.Name)))
+            && !_respawn.Start(c, point, _index))
         {
-            // Весь круг точки уже на виду, а нужного в нём нет — к следующей, к самой точке лететь незачем. Нужный вот-вот появится —
-            // летим на точку ждать его
-            if (points.Count > 1 && !_returning && !_leaving && InSight(c, point)
-                && !w.GroundItems.Any(i => i.Kind == GroundItemKind.Resource && i.Position.HorizontalDistanceTo(point.Position) <= point.Radius
-                                           && (point.Wants(i.Name) || point.Lists(i.Name)))
-                && !_respawn.Start(c, point, _index))
-            {
-                _walk.Stop(c);
-                _lastVisited = _index;
-                Next(c, $"вся видна ({distance:0} м до неё), нужного нет");
-                return true;
-            }
-
-            // На подлёте видно нужный ресурс у точки — сразу к нему (так же летим или идём, как у точки)
-            if (!_returning && !_leaving && !_noEarly && Flies(c, point) == (w.Host.Flying == true) && SeesResource(c, point))
-            {
-                _walk.Stop(c);
-                (_arrived, _early) = (true, true);
-                _lastVisited = _index;
-                c.Log.Info($"Вижу ресурс у точки {_index + 1}/{points.Count} ({distance:0} м до точки) — сразу к нему");
-                Status = $"на точке {_index + 1}/{points.Count}";
-                return true;
-            }
-
-            if (!_walk.Active && distance > ArriveDistance)
-                c.Log.Info((_inAir == true ? "Лечу к " : "Иду к ") + where + " — нашим путём");
-            switch (_walk.Step(c, point.Position, $"точки {_index + 1}", MoveTolerance, ActionPriority.Background, avoidAggro: true))
-            {
-                case WalkStep.Walking:
-                    Status = (_inAir == true ? "лечу к " : "иду к ") + where;
-                    return true;
-                case WalkStep.Arrived:
-                    // Дошли: со следующего хода — «на точке» (возврат на неё — тоже)
-                    _returning = false;
-                    _failures = 0;
-                    return true;
-                case WalkStep.Failed:
-                    if (++_failures >= FailuresToSkip)
-                        Next(c, $"не дошли нашим путём {FailuresToSkip} раза подряд, пропускаю");
-                    return true;
-            }
-        }
-        if (pending is not null && pending.Point == point.Position)
-        {
-            Status = (_inAir == true ? "лечу к " : "иду к ") + where;
+            _walk.Stop(c);
+            _lastVisited = _index;
+            Next(c, $"вся видна ({distance:0} м до неё), нужного нет");
             return true;
         }
 
-        // Ниже точки (после копки, ухода от моба) — сначала вертикально вверх на её высоту, потом к ней: не наискосок над мобами
-        if (_inAir == true && !_climbFailed && w.Host.Position.Height < point.Position.Height - ClimbFirst && distance > ArriveDistance)
+        // На подлёте видно нужный ресурс у точки — сразу к нему (так же летим или идём, как у точки)
+        if (!_returning && !_noEarly && Flies(c, point) == (w.Host.Flying == true) && SeesResource(c, point))
         {
-            Status = $"поднимаюсь на высоту точки {_index + 1}/{points.Count}, {point.Position.Height - w.Host.Position.Height:0} м";
-            if (pending is not null && ReferenceEquals(pending, _climb))
-                return true;
-
-            var climb = new MoveAction(new Position(w.Host.Position.X, point.Position.Height, w.Host.Position.Y), MoveTolerance, fly: true)
-                { Priority = ActionPriority.Background };
-            var climbing = pending is null ? c.Send(climb) : c.Replace(climb);
-            if (climbing == SubmitStatus.Sent)
-            {
-                _climb = climb;
-                c.Log.Info($"Поднимаюсь на высоту точки {_index + 1} (+{point.Position.Height - w.Host.Position.Height:0} м), потом к ней");
-            }
-            return climbing is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
+            _walk.Stop(c);
+            (_arrived, _early) = (true, true);
+            _lastVisited = _index;
+            c.Log.Info($"Вижу ресурс у точки {_index + 1}/{points.Count} ({distance:0} м до точки) — сразу к нему");
+            Status = $"на точке {_index + 1}/{points.Count}";
+            return true;
         }
 
-        var move = MoveTo(c, point);
-        // Ещё долетаем до прошлой точки — сразу к новой
-        var sent = pending is null ? c.Send(move) : c.Replace(move);
-        if (sent == SubmitStatus.Sent)
-        {
-            _returning = false;
+        // К точке — водитель: в воздухе — полётом, по земле — по рельефу; агромобов обходим всегда (драка — только у точки)
+        if (!_walk.Active && distance > ArriveDistance)
             c.Log.Info((_inAir == true ? "Лечу к " : "Иду к ") + where);
+        switch (Travel(c, point))
+        {
+            case DriveStatus.Walking:
+                Status = (_inAir == true ? "лечу к " : "иду к ") + where;
+                return true;
+            case DriveStatus.Arrived:
+                // Дошли: со следующего хода — «на точке» (возврат на неё — тоже)
+                _returning = false;
+                _failures = 0;
+                return true;
+            default:
+                // Не взлетели к точке в воздухе — обойти маршрут нельзя
+                if (Flies(c, point) && w.Host.Flying != true)
+                    return c.RequestStop($"точка {_index + 1} в воздухе, а взлететь не вышло: {_walk.Failure}");
+                c.Log.Warning($"Не дойти до точки {_index + 1}: {_walk.Failure}");
+                if (++_failures >= FailuresToSkip)
+                    Next(c, $"не дошли {FailuresToSkip} раза подряд, пропускаю");
+                return true;
         }
-        Status = (_inAir == true ? "лечу к " : "иду к ") + where;
-        return sent is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
     }
 
-    // Ход к точке одной командой: в воздухе — на её высоту, в воде — плывём в точку с её высотой (обычный ход держит глубину),
-    // по земле — автопутём игры
-    private MoveAction MoveTo(BrainContext c, RoutePoint point)
-        => _inAir == true ? new MoveAction(point.Position, MoveTolerance, fly: true) { Priority = ActionPriority.Background }
-            : c.Swimming ? new MoveAction(point.Position, MoveTolerance, swim: true) { Priority = ActionPriority.Background }
-            : new MoveAction(point.Position, MoveTolerance, MoveWay.GameRoute) { Priority = ActionPriority.Background };
+    // Поход к точке. Точка в воздухе — лётом на её высоте (с земли и из воды взлетит водитель); на земле, а летим — долететь и сесть
+    // (не в воду и не в агр); пешком — пешком. Фоновый: бой его перебьёт
+    private DriveStatus Travel(BrainContext c, RoutePoint point)
+    {
+        if (!_walk.Active || _optionsFor != _index)
+        {
+            var air = Flies(c, point);
+            _options = DriveWalk.Options(c, $"точки {_index + 1}", avoidAggro: true, air: air) with { Tolerance = MoveTolerance };
+            if (air)
+                _options = _options with { Air = new AirCosts { Cruise = point.Position.Height } };
+            else if (_options.Air is not null)
+                _options = _options with { Land = true };
+            _optionsFor = _index;
+        }
+        return _walk.Step(c, point.Position, _options, ActionPriority.Background);
+    }
 
     // Ждём ресурс у точки: стоим у самой точки (в полёте — висим на её высоте); отошли копать — назад на неё. Ход занят
     private bool HoldForRespawn(BrainContext c, RoutePoint point)
@@ -386,25 +274,20 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         var w = c.World;
         Status = _respawn.Status(c, _index, c.Settings.Route.Points.Count);
         var away = _inAir == true ? w.Host.Position.DistanceTo(point.Position) : w.Host.Position.HorizontalDistanceTo(point.Position);
-        if (away <= ArriveDistance)
-            return true;
-
-        if (OurPath(c) && _walk.Step(c, point.Position, $"точки {_index + 1}", MoveTolerance, ActionPriority.Background, avoidAggro: true) == WalkStep.Walking)
-            return true;
-        if (!c.Mine.OfType<MoveAction>().Any())
-            c.Send(MoveTo(c, point));
+        if (away > ArriveDistance || _walk.Active)
+            Travel(c, point);
         return true;
     }
 
     /// <summary>
-    /// Подготовить способ хода к точке: точка в воздухе — включить полёт (с земли взлететь, из воды всплыть); полётник
-    /// потеряли, а точка в воздухе — остановиться. true — ход занят (взлёт, всплытие или остановка), дальше не идём.
+    /// Подготовить способ хода к точке: точка в воздухе — лететь (взлетит водитель; призванного «на время боя» пета — сначала
+    /// отозвать); полётник потеряли, а точка в воздухе — остановиться. true — ход занят (отзыв пета или остановка), дальше не идём.
     /// </summary>
     private bool PrepareTravel(BrainContext c, RoutePoint point)
     {
         var w = c.World;
 
-        // Точка в воздухе (или всё лётом): пешком до неё не дойти — обязаны лететь. С земли взлетаем, из воды сначала всплывём
+        // Точка в воздухе (или всё лётом): пешком до неё не дойти — обязаны лететь. С земли и из воды взлетит водитель
         if (Flies(c, point))
         {
             if (!c.Runner.Capabilities.Has(Capability.FlyTo))
@@ -431,39 +314,11 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
             c.Log.Info($"Точка {_index + 1} на земле — дальше пешком");
         }
 
-        // Не в воде (вышли, взлетели) — прошлое всплытие забыть: следующий заход в воду снова с движения вверх
-        if (w.Host.InWater != true || w.Host.Flying == true)
-            _water.Reset();
-
-        // В воде: сначала всплыть движением, на поверхности — «Полёт»
-        if (_inAir == true && w.Host.Flying != true && w.Host.InWater == true)
+        // Точка в воздухе, а перс не в воздухе (слез у прошлой точки, упал). Пет «на время боя» призван, а боя нет — сначала отозвать:
+        // отзыв после взлёта отменил бы полёт
+        if (_inAir == true && w.Host.Flying != true && PetBehavior.RecallBeforeTakeOff(c))
         {
-            _climb = null;
-            switch (_water.Step(c))
-            {
-                case WaterExitStep.Going:
-                    Status = _water.Status ?? "всплываю";
-                    return true;
-                case WaterExitStep.Failed:
-                    return c.RequestStop(_water.Failed ?? "не выбрался из воды");
-            }
-        }
-
-        // Точка в воздухе, а перс на земле (слез у прошлой точки, упал) — взлетаем
-        if (_inAir == true && w.Host.Flying == false)
-        {
-            Status = "взлетаю";
-            if (c.Now < _flyAt)
-                return true;
-            // Пет «на время боя» призван, а боя нет — сначала отозвать: отзыв после взлёта отменил бы полёт
-            if (PetBehavior.RecallBeforeTakeOff(c))
-            {
-                Status = "отзываю пета, потом взлетаю";
-                return true;
-            }
-            var sent = c.Send(new FlyAction(up: true) { Priority = ActionPriority.Normal });
-            if (sent == SubmitStatus.Failed)
-                _flyAt = c.Now + FlyRetry;
+            Status = "отзываю пета, потом взлетаю";
             return true;
         }
 
@@ -497,8 +352,6 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         _arrived = false;
         _failures = 0;
         _returning = true;
-        _leaving = false;
-        _climbFailed = false;
         (_early, _noEarly) = (false, false);
         _respawn.Reset();
     }
@@ -526,22 +379,6 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
     // Весь круг ресурсов точки уже на виду: всё, что в нём лежит, видно отсюда
     private static bool InSight(BrainContext c, RoutePoint point) => c.World.Host.Position.DistanceTo(point.Position) + point.Radius <= SightRange;
 
-    // Наш путь есть и годится здесь: рельеф прочитан, не в воде
-    // Куда долететь, чтобы слезть не в воду: под нами суша — никуда (null); вода — точка, если она сухая, иначе ближайшая суша;
-    // суши рядом нет — слезаем как есть
-    private static Position? DryAbove(BrainContext c, Position point)
-    {
-        var here = c.World.Host.Position;
-        if (!DryLand.Wet(c, here.X, here.Y, here.Height))
-            return null;
-        if (!DryLand.Wet(c, point.X, point.Y, here.Height) && here.HorizontalDistanceTo(point) > 2f)
-            return point with { Height = here.Height };
-        return DryLand.Nearest(c, here) ?? DryLand.Nearest(c, here, clear: 0);
-    }
-
-    // Наш путь — и в воде: вода для пути — земля (поплыли — ведёт дальше, не отдаёт игре)
-    private static bool OurPath(BrainContext c) => c.Planner is not null;
-
     // Нужный обычный ресурс у точки, который не ляжет в сумку
     private bool Blocked(BrainContext c, GroundItem item)
         => item is { Kind: GroundItemKind.Resource, Special: false } && InArea(c, item.Position) && Wanted(c, item.Name)
@@ -553,48 +390,13 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         var was = _index;
         _index = (_index + 1) % points.Count;
         _arrived = false;
-        _leaving = false;
         _failures = 0;
-        _climbFailed = false;
         (_early, _noEarly) = (false, false);
         _respawn.Reset();
         c.Log.Info($"Точка {was + 1} — {why}; дальше {_index + 1}/{points.Count}");
     }
 
-    public void OnOutcome(BrainContext c, ActionOutcome outcome)
-    {
-        _water.OnOutcome(c, outcome);
-        if (outcome.Action is FlyAction && outcome.Status is ActionStatus.Failed or ActionStatus.Rejected or ActionStatus.Timeout)
-            _flyAt = c.Now + FlyRetry;
-
-        if (outcome.Action is not MoveAction move)
-            return;
-        if (ReferenceEquals(move, _climb))
-        {
-            _climb = null;
-            // Подъём не дошёл — это не «не дойти до точки»: летим к ней напрямую
-            if (outcome.Status == ActionStatus.Rejected)
-            {
-                _climbFailed = true;
-                c.Log.Warning($"Не поднялся на высоту точки ({outcome.Details}) — лечу к ней напрямую");
-            }
-            return;
-        }
-        if (outcome.Status == ActionStatus.Confirmed)
-        {
-            _failures = 0;
-            return;
-        }
-        if (outcome.Status == ActionStatus.Cancelled || c.Settings.Route.Points.Count == 0
-            || c.World.Host.Position.HorizontalDistanceTo(move.Point) <= ArriveDistance)
-            return;
-
-        _failures++;
-        if (_failures < FailuresToSkip)
-            return;
-        c.Log.Warning($"Не дойти до точки: {outcome.Details}");
-        Next(c, $"не дошли {FailuresToSkip} раза подряд, пропускаю");
-    }
+    public void OnOutcome(BrainContext c, ActionOutcome outcome) => _walk.OnOutcome(c, outcome);
 
     public void Reset()
     {
@@ -604,16 +406,11 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         _failures = 0;
         _lastVisited = null;
         _returning = false;
-        _leaving = false;
-        _climb = null;
-        _climbFailed = false;
         _routeId = null;
-        _water.Reset();
-        _flyAt = DateTime.MinValue;
         _walk.Reset();
+        _optionsFor = -1;
         (_early, _noEarly) = (false, false);
         _respawn.Reset();
-        _landStop.Reset();
         Status = null;
     }
 }
