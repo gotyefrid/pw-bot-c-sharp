@@ -44,7 +44,13 @@ namespace DotRecast.Recast
         /// @param[in,out]	compactHeightfield	The populated compact heightfield to erode.
         /// @returns True if the operation completed successfully.
         public static void ErodeWalkableArea(RcContext context, int erosionRadius, RcCompactHeightfield compactHeightfield)
+            => ErodeWalkableArea(context, erosionRadius, compactHeightfield, false);
+
+        // Notes: square — эрозия квадратом (расстояние по большей из осей, шаг по диагонали = шагу по прямой): перс для сервера —
+        // коробка по осям, не круг
+        public static void ErodeWalkableArea(RcContext context, int erosionRadius, RcCompactHeightfield compactHeightfield, bool square)
         {
+            int diagonal = square ? 2 : 3;
             int xSize = compactHeightfield.width;
             int zSize = compactHeightfield.height;
             int zStride = xSize; // For readability
@@ -133,7 +139,7 @@ namespace DotRecast.Recast
                                 int bX = aX + GetDirOffsetX(3);
                                 int bY = aY + GetDirOffsetY(3);
                                 int bIndex = compactHeightfield.cells[bX + bY * xSize].index + GetCon(aSpan, 3);
-                                newDistance = Math.Min(distanceToBoundary[bIndex] + 3, 255);
+                                newDistance = Math.Min(distanceToBoundary[bIndex] + diagonal, 255);
                                 if (newDistance < distanceToBoundary[spanIndex])
                                 {
                                     distanceToBoundary[spanIndex] = newDistance;
@@ -160,7 +166,7 @@ namespace DotRecast.Recast
                                 int bX = aX + GetDirOffsetX(2);
                                 int bY = aY + GetDirOffsetY(2);
                                 int bIndex = compactHeightfield.cells[bX + bY * xSize].index + GetCon(aSpan, 2);
-                                newDistance = Math.Min(distanceToBoundary[bIndex] + 3, 255);
+                                newDistance = Math.Min(distanceToBoundary[bIndex] + diagonal, 255);
                                 if (newDistance < distanceToBoundary[spanIndex])
                                 {
                                     distanceToBoundary[spanIndex] = newDistance;
@@ -201,7 +207,7 @@ namespace DotRecast.Recast
                                 int bX = aX + GetDirOffsetX(1);
                                 int bY = aY + GetDirOffsetY(1);
                                 int bIndex = compactHeightfield.cells[bX + bY * xSize].index + GetCon(aSpan, 1);
-                                newDistance = Math.Min(distanceToBoundary[bIndex] + 3, 255);
+                                newDistance = Math.Min(distanceToBoundary[bIndex] + diagonal, 255);
                                 if (newDistance < distanceToBoundary[i])
                                 {
                                     distanceToBoundary[i] = newDistance;
@@ -228,7 +234,7 @@ namespace DotRecast.Recast
                                 int bX = aX + GetDirOffsetX(0);
                                 int bY = aY + GetDirOffsetY(0);
                                 int bIndex = compactHeightfield.cells[bX + bY * xSize].index + GetCon(aSpan, 0);
-                                newDistance = Math.Min(distanceToBoundary[bIndex] + 3, 255);
+                                newDistance = Math.Min(distanceToBoundary[bIndex] + diagonal, 255);
                                 if (newDistance < distanceToBoundary[i])
                                 {
                                     distanceToBoundary[i] = newDistance;
