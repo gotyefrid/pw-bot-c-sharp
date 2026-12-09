@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Опыт: навсетка Recast & Detour (github.com/ikpil/DotRecast, лицензия Zlib — LICENSE.txt), исходники Core, Recast,
-       Detour под net48. Подключена только к Probe. -->
+  <!-- Навсетка Recast & Detour (github.com/ikpil/DotRecast, лицензия Zlib — LICENSE.txt), исходники Core, Recast, Detour,
+       TileCache под net48. Подключена к Notes.Core (путь Travel); в Notes.exe вшивается, как остальные dll. -->
   <PropertyGroup>
     <RootNamespace>DotRecast</RootNamespace>
     <Nullable>disable</Nullable>

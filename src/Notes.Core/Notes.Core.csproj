@@ -20,6 +20,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Навсетка Recast & Detour для нового пути (Travel) -->
+    <ProjectReference Include="..\..\lib\DotRecast\DotRecast.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Шифрование паролей персонажей средствами Windows (ProtectedData) -->
     <Reference Include="System.Security" />
   </ItemGroup>
