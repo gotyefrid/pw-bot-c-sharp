@@ -11,7 +11,9 @@ using Notes.Core.Actions;
 using Notes.Core.Calls;
 using Notes.Core.Clients;
 using Notes.Core.GameFiles;
+using Notes.Core.Logging;
 using Notes.Core.Memory;
+using Notes.Core.Navigation;
 using Notes.Core.Profiles;
 using Notes.Core.Session;
 using Notes.Core.Settings;
@@ -27,10 +29,11 @@ namespace Notes.Probe;
 internal static class NavGoCommand
 {
     public const string Usage =
-        "  nav go X Y H [PID] [--store папка] [--game папка] [--mobs [запас]] [--limit с] [файл.html]  вести перса водителем нового\n"
+        "  nav go X Y H [PID] [--store папка] [--game папка] [--mobs [запас]] [--teleport] [--limit с] [файл.html]  вести перса водителем нового\n"
         + "            пути (по земле): высота 0 — пол по Местности; NPC — препятствия, --mobs — обход агра (запас, м; без числа — из\n"
         + "            настроек); квадрата нет в складе — напрямик и строитель Notes.exe --navmesh отдельным процессом; ход — строками\n"
-        + "            (время, где, команда, пересчёты, застревания), в конце итог и картинка; --limit — предел, с (120); Ctrl+C — стоп";
+        + "            (время, где, команда, пересчёты, застревания), в конце итог и картинка; --limit — предел, с (120); --teleport — сначала\n"
+        + "            телепорт через мастера, если он заметно быстрее (к мастеру — тем же водителем); Ctrl+C — стоп";
 
     // Картинка — место вокруг пути с запасом, м
     private const float PictureMargin = 30;
@@ -39,6 +42,7 @@ internal static class NavGoCommand
     {
         var clients = NativeWindows.FindClientProcesses();
         float? margin = null;
+        var teleport = false;
         var limit = 120f;
         string? file = null;
         var numbers = new List<float?>();
@@ -52,6 +56,8 @@ internal static class NavGoCommand
                 if (numbers.Count >= 3 && i + 1 < words.Count && Number(words[i + 1]) is { } m && !IsPid(words[i + 1]))
                     (margin, i) = (m, i + 1);
             }
+            else if (word == "--teleport")
+                teleport = true;
             else if (word == "--limit" && i + 1 < words.Count && Number(words[i + 1]) is { } seconds)
                 (limit, i) = (seconds, i + 1);
             else if (word.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
@@ -141,7 +147,12 @@ internal static class NavGoCommand
         try
         {
             var options = new DriveOptions { What = "точке Probe", AvoidAggro = margin is not null, AggroMargin = margin ?? 0 };
-            var run = Task.Run(() => driver.Run(goal, options, TimeSpan.FromSeconds(limit), cancel.Token));
+            var run = Task.Run(() =>
+            {
+                if (teleport)
+                    Print(Teleport(driver, options, reader, calls.Caller, gameDir, data, goal, TimeSpan.FromSeconds(limit), Print, cancel.Token));
+                return driver.Run(goal, options, TimeSpan.FromSeconds(limit) - clock.Elapsed, cancel.Token);
+            });
             // Раз в секунду — где и сколько осталось
             while (!run.Wait(1000))
             {
@@ -199,6 +210,25 @@ internal static class NavGoCommand
         DriveMove.Swim => $"плыть {Fmt(c.To)}",
         _ => "стоять",
     };
+
+    // Телепорт по дороге (TeleportWalk): к мастеру — этим же водителем; не вышло — строка почему, дальше пешком
+    private static string Teleport(Driver driver, DriveOptions options, WorldReader reader, GameCaller caller, string gameDir, ProfileData data,
+        Position goal, TimeSpan limit, Action<string> print, CancellationToken cancel)
+    {
+        var guide = GuidePoints.LoadFromGameDirectory(gameDir, data.GameFiles, out var problem, out _);
+        if (problem is not null)
+            print($"Места NPC: {problem}");
+        var log = new Logger { MinLevel = LogLevel.Debug }.AddSink(new ActCommands.ConsoleSink()).For("телепорт");
+        var runner = new ActionRunner(new GameControl(caller), log);
+        GoResult Walk(Position to, TimeSpan left, CancellationToken c)
+        {
+            var s = driver.Run(to, options with { What = "мастеру телепортации" }, left, c);
+            return new GoResult(s.Status == DriveStatus.Arrived, s.Reason.Length > 0 ? s.Reason : Status(s.Status), reader.Read().Host.Position, 0);
+        }
+        var walk = new TeleportWalk(Walk, reader, reader.Read, caller, guide, a => GoCommand.Act(runner, reader.Read, a), print,
+            text => print($"⚠ {text}"), new HashSet<int>());
+        return walk.Run(goal, limit, cancel);
+    }
 
     private static string Status(DriveStatus status) => status switch
     {

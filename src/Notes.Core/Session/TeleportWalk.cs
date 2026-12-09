@@ -14,14 +14,15 @@ namespace Notes.Core.Session;
 
 /// <summary>
 /// Телепорт по дороге к дальней цели (<see cref="TeleportPlan"/>): мастера рядом — видимые и по файлу клиента (мастер ли — по
-/// справочнику игры, <see cref="WorldReader.TeleportsOf"/>), выбрать, подойти нашим путём, встать (на бегу «привет» сервер не
+/// справочнику игры, <see cref="WorldReader.TeleportsOf"/>), выбрать, подойти (<paramref name="walk"/> — старым путём или водителем), встать (на бегу «привет» сервер не
 /// принимает — окно не открывается), «привет», дождаться окна мастера, через полсекунды — просьба, ждать перса у точки, закрыть окно. Не перенёс — точку в <paramref name="refused"/> (больше не просим) и пешком. Агент
 /// (<see cref="ClientConnection.Go"/>) и Probe go --teleport.
 /// </summary>
+/// <param name="walk">Дойти до точки за время: старый путь (<see cref="SmartGo"/>) или водитель нового.</param>
 /// <param name="act">Действие в игру с проверкой результата.</param>
 /// <param name="info">Лог: почему телепорт или пешком, чем кончилось.</param>
 /// <param name="refused">Номера точек (<see cref="TeleportPoint.Id"/>), куда мастер не перенёс.</param>
-public sealed class TeleportWalk(PathPlanner planner, WorldReader reader, Func<WorldState> read, GameCaller caller, GuidePoints guide,
+public sealed class TeleportWalk(Func<Position, TimeSpan, CancellationToken, GoResult> walk, WorldReader reader, Func<WorldState> read, GameCaller caller, GuidePoints guide,
     Func<GameAction, AgentResult> act, Action<string> info, Action<string> warning, ICollection<int> refused)
 {
     // Подойти к мастеру ближе этого, м (у ведомых так же: дальше «привет» не проходит)
@@ -45,14 +46,13 @@ public sealed class TeleportWalk(PathPlanner planner, WorldReader reader, Func<W
     {
         var world = read();
         var here = world.Host.Position;
-        return TeleportPlan.Choose(here, goal, Masters(world, here), world.Host.Money, world.Host.RunSpeed ?? planner.Run, refused, out why);
+        return TeleportPlan.Choose(here, goal, Masters(world, here), world.Host.Money, world.Host.RunSpeed ?? Travel.NavCosts.RunSpeed, refused, out why);
     }
 
     /// <summary>
     /// Телепорт, если он быстрее пешего (иначе ничего не делает). Что вышло или почему пешком — строкой для ответа (и в лог).
-    /// <paramref name="note"/> — ход пути к мастеру (Probe).
     /// </summary>
-    public string Run(Position goal, TimeSpan limit, float? mobMargin, CancellationToken cancel, Action<string>? note = null)
+    public string Run(Position goal, TimeSpan limit, CancellationToken cancel)
     {
         var choice = Choose(goal, out var why);
         info($"Идти в {SmartGo.Fmt(goal)} — {why}");
@@ -72,7 +72,7 @@ public sealed class TeleportWalk(PathPlanner planner, WorldReader reader, Func<W
             var left = limit - clock.Elapsed;
             if (left <= TimeSpan.Zero || cancel.IsCancellationRequested)
                 return $"к мастеру {master.Name} не успел";
-            var walked = SmartGo.Run(planner, read, caller, Short(read().Host.Position, at, NpcStop), left, cancel, note, mobMargin);
+            var walked = walk(Short(read().Host.Position, at, NpcStop), left, cancel);
             npc = Visible(read(), master);
             if (!walked.Arrived && npc is null)
                 return $"к мастеру {master.Name} не дошёл ({walked.Text}) — пешком";

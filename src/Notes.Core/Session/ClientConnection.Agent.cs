@@ -164,8 +164,9 @@ public sealed partial class ClientConnection
             var clock = Stopwatch.StartNew();
             var log = _logger.For(LogSources.Window);
             var before = teleport
-                ? new TeleportWalk(planner, reader, read, calls.Caller, Guide, Act, log.Info, log.Warning, _teleportRefused)
-                    .Run(goal, limit, mobMargin, cancel)
+                ? new TeleportWalk((to, left, c) => SmartGo.Run(planner, read, calls.Caller, to, left, c, mobMargin: mobMargin), reader, read,
+                        calls.Caller, Guide, Act, log.Info, log.Warning, _teleportRefused)
+                    .Run(goal, limit, cancel)
                 : null;
             var left = limit - clock.Elapsed;
             if (left <= TimeSpan.Zero || cancel.IsCancellationRequested)
