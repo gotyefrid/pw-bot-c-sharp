@@ -219,6 +219,21 @@ public class NavMapTests
     }
 
     [Fact]
+    public void GoalAtNpcOnPlateEndsAtItsEdgeOnPlate()
+    {
+        // Цель — сам NPC на плите (к нему говорить): путь — до края его столба на плите, а не на земле под плитой
+        var plate = Bricks.Box(510, 510, -1, 530, 530, 1.4f);
+        var ramp = Bricks.Ramp(530, 517, -1, 537, 523, 1.4f, 0);
+        using var world = new NavWorld(Here, Flat, bodies: [plate, ramp]);
+        world.Nav.SetNpcs([new NavNpc(1, new Position(520, 1.4f, 520), 0.5f, 2)]);
+        var route = world.Path(545, 520, 0, 520, 520, 1.4f);
+        Assert.Equal(NavRouteStatus.Nearest, route.Status);
+        var last = route.Points[route.Points.Count - 1].At;
+        Assert.InRange(last.Height, 1.35f, 1.45f);
+        Assert.InRange(Math.Sqrt((last.X - 520) * (last.X - 520) + (last.Y - 520) * (last.Y - 520)), 1.5, 2.2);
+    }
+
+    [Fact]
     public void AggroIsWalkedAroundWhenThereIsRoom()
     {
         using var world = new NavWorld(Here, Flat);

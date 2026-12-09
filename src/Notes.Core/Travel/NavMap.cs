@@ -655,7 +655,8 @@ public sealed class NavMap : IDisposable
         return null;
     }
 
-    // Многоугольник у цели: по высоте — от пола цели −GoalDown до +GoalUp, ближайший по горизонтали (потом по высоте)
+    // Многоугольник у цели: по высоте — от пола цели −GoalDown до +GoalUp, ближайший в 3D (цель внутри столба NPC на помосте — край
+    // помоста, а не земля под ним)
     private (long Ref, RcVec3f Pos)? AnchorGoal(Position goal, IDtQueryFilter filter)
     {
         var target = new RcVec3f(goal.X, goal.Height, goal.Y);
@@ -674,7 +675,7 @@ public sealed class NavMap : IDisposable
                 if (at.Y > goal.Height + GoalUp || at.Y < goal.Height - GoalDown)
                     continue;
                 float dx = at.X - goal.X, dy = at.Z - goal.Y, dh = at.Y - goal.Height;
-                var score = dx * dx + dy * dy + 0.1f * dh * dh;
+                var score = dx * dx + dy * dy + dh * dh;
                 if (score < bestScore)
                     (best, bestScore) = ((polys[i], at), score);
             }
