@@ -3,6 +3,7 @@ using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Logging;
 using Notes.Core.Settings;
+using Notes.Core.Travel;
 using Notes.Core.World;
 
 namespace Notes.Core.Brain.Follow;
@@ -24,9 +25,9 @@ internal static class Leader
 
 /// <summary>
 /// «Следовать»: идти за главным. Отстал дальше <see cref="Settings.FollowSettings.Distance"/> — идёт к нему по земле, как выбрано
-/// (<see cref="FollowPath"/>: по прямой; по прямой со своим обходом препятствий, <see cref="ApproachWalk"/>; автопутём клиента; в воздухе —
-/// летит с его высотой, в воде — плывёт) и останавливается примерно на половине этого расстояния; главный ушёл от точки,
-/// к которой идём, — к новому месту. Взлёт и посадка за главным — <see cref="FollowFlightBehavior"/>. Главный дальше
+/// (<see cref="FollowPath"/>: по прямой одной командой — в воздухе летит с его высотой, в воде плывёт; в обход препятствий и
+/// «автопутём клиента» — водителем, <see cref="DriveAction"/>) и останавливается примерно на половине этого расстояния; главный
+/// ушёл от точки, к которой идём, — к новому месту (водителю — <see cref="DriveAction.MoveGoal"/>). Взлёт и посадка за главным — <see cref="FollowFlightBehavior"/>. Главный дальше
 /// <see cref="TooFar"/> (телепорт) — ждёт на месте. Главного не видно — ждёт, бота не останавливает.
 /// Ход не занимает, пока рядом: бой, лут и задания помощника — раньше по порядку.
 /// </summary>
@@ -39,7 +40,6 @@ public sealed class FollowBehavior(LeaderBoard board) : IBehavior
     private const float RetargetDistance = 5f;
     private static readonly TimeSpan RetargetPeriod = TimeSpan.FromSeconds(1);
     private DateTime _movedAt;
-    private readonly ApproachWalk _walk = new();
 
     public string Name => "следовать";
     public string? Status { get; private set; }
@@ -64,9 +64,10 @@ public sealed class FollowBehavior(LeaderBoard board) : IBehavior
         var at = leader.Host.Position;
 
         var stop = Math.Max(FollowSettings.MinDistance, s.Distance / 2f);
-        // Главный на другом этаже (на мосту, а мы под ним; на плите, а мы внизу), а идём своим путём — по прямой с высотой, и «рядом» —
-        // только на дистанции подхода: путь поднимет на его пол. Пути туда нет — как раньше, по горизонтали
-        var floor = OtherFloor(c, s, at);
+        // Главный на другом этаже (на мосту, а мы под ним; на плите, а мы внизу), а ведёт водитель — по прямой с высотой, и «рядом» —
+        // только на дистанции подхода: водитель поднимет на его пол
+        var floor = s.Path != FollowPath.Direct && c.World.Host.Flying != true && !c.Swimming
+                    && Reach.OtherFloor(c.Land, c.World.Host.Position, at);
         var distance = floor ? c.World.Host.Position.DistanceTo(at) : Distance(c, at);
         if (distance <= (floor ? stop : s.Distance))
         {
@@ -82,19 +83,29 @@ public sealed class FollowBehavior(LeaderBoard board) : IBehavior
         }
 
         Status = $"иду за {name}: {distance:0} м";
-        // Свой путь: подходим на дистанцию следования (в воде — как раньше, по прямой)
-        if (s.Path == FollowPath.Obstacles && _walk.Step(c, at, name, stop))
-            return true;
-        return Go(c, at, stop);
+        return s.Path == FollowPath.Direct ? Go(c, at, stop) : Drive(c, at, stop, name);
     }
 
-    // Идти к главному; уже идём к точке рядом с ним — ждём, он ушёл от неё — к новому месту
+    // Водителем на дистанцию подхода; уже идём — главный сдвинулся: новый путь водитель возьмёт сам (сдвиг > 3 м, не чаще 1 с)
+    private static bool Drive(BrainContext c, Position at, float stop, string name)
+    {
+        if (c.Mine.OfType<DriveAction>().FirstOrDefault() is { } going)
+        {
+            if (going.Goal != at)
+                going.MoveGoal(at);
+            return true;
+        }
+        var options = new DriveOptions { Reach = stop, What = name, Air = c.World.Host.Flying == true ? new AirCosts() : null };
+        return c.Send(new DriveAction(at, options)) is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
+    }
+
+    // По прямой одной командой; уже идём к точке рядом с ним — ждём, он ушёл от неё — к новому месту
     private bool Go(BrainContext c, Position at, float stop)
     {
         var w = c.World;
         var move = w.Host.Flying == true ? new MoveAction(at, stop, fly: true)
             : c.Swimming ? new MoveAction(at, stop, swim: true)
-            : new MoveAction(at, stop, c.Settings.Follow.Path == FollowPath.Client ? MoveWay.GameRoute : MoveWay.Straight);
+            : new MoveAction(at, stop);
 
         if (c.Mine.OfType<MoveAction>().FirstOrDefault() is { } walking)
         {
@@ -112,17 +123,11 @@ public sealed class FollowBehavior(LeaderBoard board) : IBehavior
         return sent is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
     }
 
-    private void Stop(BrainContext c)
+    private static void Stop(BrainContext c)
     {
-        _walk.Stop(c);
-        foreach (var walking in c.Mine.OfType<MoveAction>().ToList())
+        foreach (var walking in c.Mine.Where(a => a is MoveAction or DriveAction).ToList())
             c.Forget(walking);
     }
-
-    // Пешком своим путём, а главный — на другом этаже, куда этот путь доводит (не вышел недавно — нет)
-    private bool OtherFloor(BrainContext c, FollowSettings s, Position at)
-        => s.Path == FollowPath.Obstacles && c.World.Host.Flying != true && !c.Swimming && !_walk.GaveUp(c)
-           && ApproachWalk.OtherFloor(c.Planner, c.World.Host.Position, at);
 
     // Как в ходе в точку: по земле — по горизонтали, в воздухе и в воде — с высотой
     private static float Distance(BrainContext c, Position at)
@@ -135,7 +140,6 @@ public sealed class FollowBehavior(LeaderBoard board) : IBehavior
     public void Reset()
     {
         _movedAt = default;
-        _walk.Reset();
         Status = null;
     }
 }

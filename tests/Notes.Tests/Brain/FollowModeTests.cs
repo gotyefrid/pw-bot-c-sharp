@@ -12,6 +12,7 @@ using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
 using Bricks = Notes.Tests.Navigation.Bricks;
+using TravelBricks = Notes.Tests.Travel.Bricks;
 
 namespace Notes.Tests.Brain;
 
@@ -180,27 +181,25 @@ public class FollowModeTests
     }
 
     [Fact]
-    public void LeaderOnDaisNearby_ClimbsToHisFloorByOurPath()
+    public void LeaderOnDaisNearby_ClimbsToHisFloorByDriver()
     {
-        // 06.12 (1.4.6): главный на плите, помощник внизу у края. По горизонтали 3 м — раньше «рядом»; своим путём — на его пол
+        // 06.12 (1.4.6): главный на плите, помощник внизу у края. По горизонтали 3 м — раньше «рядом»; водитель ведёт на его пол
         _settings.Follow.Path = FollowPath.Obstacles;
-        _planner = DaisPlanner();
+        _land = DaisLand();
         _me.Position = new Position(8, 0, 6);
         _leader.Position = new Position(11, 4, 6);
 
         Tick();
-        Tick();
 
         Assert.Contains("иду за", Brain.Status);
-        Assert.StartsWith("move", _actions.Calls.First());
-        Assert.DoesNotContain(_actions.Calls, c => c.EndsWith("автопуть"));
+        Assert.Equal(["drive (11,0; 6,0; h 4,0) дальность 2,5 — Главный"], _actions.Calls);
     }
 
     [Fact]
     public void LeaderOnDaisNearby_StraightPath_StandsAsBefore()
     {
-        // По прямой (без своего пути) на помост не подняться — «рядом» по горизонтали, как раньше
-        _planner = DaisPlanner();
+        // По прямой (без водителя) на помост не подняться — «рядом» по горизонтали, как раньше
+        _land = DaisLand();
         _me.Position = new Position(8, 0, 6);
         _leader.Position = new Position(11, 4, 6);
 
@@ -213,29 +212,82 @@ public class FollowModeTests
     [Fact]
     public void LeaderOnBridgeRightAbove_IsNotNear()
     {
-        // Главный на мосту 5 м прямо над помощником: не «рядом» — идём на мост по въезду
+        // Главный на мосту 5 м прямо над помощником: не «рядом» — водитель ведёт на мост по въезду
         _settings.Follow.Path = FollowPath.Obstacles;
-        _planner = new PathPlanner((_, _, _, _) => Bricks.Space(0, Bricks.Box(20, -3, 4.5f, 60, 3, 5), Bricks.Ramp(0, -3, -1, 20, 3, 0, 5)));
-        _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0));
+        _land = FakeLand.Flat(0, null, TravelBricks.Box(20, -3, 4.5f, 60, 3, 5), TravelBricks.Ramp(0, -3, -1, 20, 3, 0, 5));
         _me.Position = new Position(40, 0, 0);
         _leader.Position = new Position(40.5f, 5, 0);
 
         Tick();
-        Tick();
 
         Assert.Contains("иду за", Brain.Status);
-        Assert.StartsWith("move", _actions.Calls.First());
+        Assert.StartsWith("drive", _actions.Calls.Single());
     }
 
     [Fact]
-    public void LeaderAway_ClientPath_WalksByAutopath()
+    public void LeaderAway_ClientPath_GoesByDriver()
     {
+        // «Автопуть клиента» в настройках остался — ведёт водитель, как «в обход препятствий»
         _settings.Follow.Path = FollowPath.Client;
         _leader.Position = new Position(30, 0, 0);
 
         Tick();
 
-        Assert.Equal(["move (30,0; 0,0; h 0,0) автопуть"], _actions.Calls);
+        Assert.Equal(["drive (30,0; 0,0; h 0,0) дальность 2,5 — Главный"], _actions.Calls);
+    }
+
+    [Fact]
+    public void LeaderMovesOn_DriverGetsNewGoalOfSameTrip()
+    {
+        _settings.Follow.Path = FollowPath.Obstacles;
+        _leader.Position = new Position(30, 0, 0);
+        Tick();
+        _leader.Position = new Position(60, 0, 0);
+
+        Tick();
+        Tick();
+
+        Assert.Equal(["drive (30,0; 0,0; h 0,0) дальность 2,5 — Главный", "drive цель (60,0; 0,0; h 0,0)"], _actions.Calls);
+    }
+
+    [Fact]
+    public void LeaderAway_Flying_FliesByDriver()
+    {
+        _settings.Follow.Path = FollowPath.Obstacles;
+        _me.Flying = _leader.Flying = true;
+        _me.Position = new Position(0, 50, 0);
+        _leader.Position = new Position(30, 50, 0);
+
+        Tick();
+
+        Assert.Equal(["drive (30,0; 0,0; h 50,0) воздух дальность 2,5 — Главный"], _actions.Calls);
+    }
+
+    [Fact]
+    public void DriverCouldNotReach_GoesAgain()
+    {
+        _settings.Follow.Path = FollowPath.Obstacles;
+        _leader.Position = new Position(30, 0, 0);
+        Tick();
+
+        Driver.Finish(DriveStatus.Failed, "не дойти");
+        Tick();
+        Tick();
+
+        Assert.Equal(2, _actions.Calls.Count(c => c.StartsWith("drive (30")));
+    }
+
+    [Fact]
+    public void LeaderTeleportedFar_StopsDriving()
+    {
+        _settings.Follow.Path = FollowPath.Obstacles;
+        _leader.Position = new Position(30, 0, 0);
+        Tick();
+
+        _leader.Position = new Position(5000, 0, 0);
+        Tick();
+
+        Assert.Equal("drive (0,0; 0,0; h 0,0) стоять", _actions.Calls.Last());
     }
 
     [Fact]
@@ -963,6 +1015,9 @@ public class FollowModeTests
 
         Assert.Equal(["talk 80103F91"], _actions.Calls);
     }
+
+    // Помост 4 м (x 10…20, y 0…10) и пандус к нему с запада (x 0…10, y 0…4, 22°)
+    private static Land DaisLand() => FakeLand.Flat(0, null, TravelBricks.Box(10, 0, -1, 20, 10, 4), TravelBricks.Ramp(0, 0, -1, 10, 4, 0, 4));
 
     // Помост 4 м (x 10…20, y 0…10) и пандус к нему с запада (x 0…10, y 0…4, 22°); место уже прочитано
     private static PathPlanner DaisPlanner()
