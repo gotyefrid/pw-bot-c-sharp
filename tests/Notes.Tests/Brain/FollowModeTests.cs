@@ -384,22 +384,37 @@ public class FollowModeTests
     }
 
     [Fact]
-    public void LeaderFlies_WeInWater_SwimUpThenTakeOff()
+    public void LeaderFlies_WeInWater_TakeOffByDriver()
     {
+        // Водитель всплывёт и нажмёт «Полёт»; висеть — над поверхностью, а не у точки под водой
+        _land = FakeLand.Flat(-10, TravelBricks.Pool(-50, -50, 100, 0));
         _leader.Flying = true;
         _leader.Position = new Position(2, 300, 0);
         _me.InWater = true;
         _me.Position = new Position(0, -3, 0);
 
         Tick();
-        Assert.Single(_actions.FlyPoints);
-        Assert.DoesNotContain("fly-toggle", _actions.Calls);
-
-        // Выше не поднимает — на поверхности: «Полёт»
-        Tick(4);
         Tick();
 
-        Assert.Equal("fly-toggle", _actions.Calls.Last());
+        Assert.Equal(["drive (0,0; 0,0; h 2,0) воздух"], _actions.Calls);
+    }
+
+    [Fact]
+    public void LeaderFlies_TakeOffFromWaterFailed_TriesAgainLater()
+    {
+        _leader.Flying = true;
+        _leader.Position = new Position(2, 300, 0);
+        _me.InWater = true;
+        _me.Position = new Position(0, -3, 0);
+        Tick();
+
+        Driver.Finish(DriveStatus.Failed, "не взлетел из воды за 3 раза");
+        Tick();
+        Tick(5);
+        Assert.Single(_actions.Calls, c => c.StartsWith("drive"));
+
+        Tick(5.1);
+        Assert.Equal(2, _actions.Calls.Count(c => c.StartsWith("drive")));
     }
 
     [Fact]
