@@ -47,8 +47,12 @@ public sealed class AirDrive : IDrive
     private const float Still = 0.05f;
     private const int StillTicks = 3;
     public static readonly TimeSpan HoverMax = TimeSpan.FromSeconds(3);
-    // Посадка: слезть — до DismountMax (не слез — ещё раз), упасть до земли — до FallMax (не ждать вечно)
+    // Посадка: слезть — до DismountMax (не слез — ещё раз), упасть до земли — до FallMax (не ждать вечно). Сел: ноги у пола Местности
+    // (ближе OnFloor) и стоит StillTicks шагов; пола рядом нет (тело не знаем) — стоит LandStillTicks шагов (10.12: слез — и ещё
+    // 0,3 с висит на месте, потом падает)
     public static readonly TimeSpan DismountMax = TimeSpan.FromSeconds(10), FallMax = TimeSpan.FromSeconds(60);
+    private const float OnFloor = 0.3f;
+    private const int LandStillTicks = 10;
     // Новый путь лучше старого, если дешевле на столько (доля) и метров
     private const float BetterShare = 0.1f, BetterBy = 5f;
     // Та же команда — ближе этого к посланной, м
@@ -179,7 +183,9 @@ public sealed class AirDrive : IDrive
                     return Emit();
                 }
                 _stillTicks = moved < Still ? _stillTicks + 1 : 0;
-                if (_stillTicks >= StillTicks || now - _phaseSince >= FallMax)
+                var floor = _land.FloorNear(at.X, at.Y, at.Height)?.Height ?? _land.GroundAt(at.X, at.Y);
+                var onFloor = floor is { } f && at.Height - f < OnFloor;
+                if (onFloor && _stillTicks >= StillTicks || _stillTicks >= LandStillTicks || now - _phaseSince >= FallMax)
                 {
                     _status = DriveStatus.Arrived;
                     _reason = "";

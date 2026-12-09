@@ -13,7 +13,7 @@ public class AirDriveTests
     private const float Dt = 0.1f;
 
     // Перс в воздухе: «Полёт» на земле — через секунду в воздухе на метр выше; летит к точке команды 5,5 м/с; «Полёт» в воздухе —
-    // слез и падает 10 м/с до земли
+    // слез, 0,5 с висит (как в игре — 0,3 с) и падает 10 м/с до земли
     private sealed class AirBody(Position at, float ground)
     {
         public Position At = at;
@@ -21,6 +21,7 @@ public class AirDriveTests
         public bool HasFlyer = true;
         public bool Frozen;
         private float? _takeOff;
+        private float _hang;
         private Position? _target;
 
         public DriveHost Host => new(At, Flying: Flying, HasFlyer: HasFlyer, Fly: 5.5f);
@@ -33,7 +34,7 @@ public class AirDriveTests
                     _takeOff = 1;
                     break;
                 case DriveMove.Land when Flying:
-                    (Flying, _target) = (false, null);
+                    (Flying, _target, _hang) = (false, null, 0.5f);
                     break;
                 case DriveMove.Fly when Flying:
                     _target = c.To;
@@ -51,7 +52,7 @@ public class AirDriveTests
                 var k = d <= 5.5f * dt ? 1 : 5.5f * dt / d;
                 At = new Position(At.X + (to.X - At.X) * k, At.Height + (to.Height - At.Height) * k, At.Y + (to.Y - At.Y) * k);
             }
-            if (!Flying && At.Height > ground)
+            if (!Flying && (_hang -= dt) <= 0 && At.Height > ground)
                 At = new Position(At.X, Math.Max(ground, At.Height - 10 * dt), At.Y);
         }
     }
