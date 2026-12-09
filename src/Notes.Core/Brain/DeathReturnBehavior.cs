@@ -133,6 +133,10 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null) 
             _phase = Phase.Dead;
             _trip = null;
             _prep = null;
+            // Поход, начатый до смерти (свой или чужой), — бросить: иначе после «Ближнего города» он повёл бы перса к старой цели, а
+            // поход на место ждал бы его конца (до 15 мин)
+            foreach (var drive in c.Runner.Pending.OfType<DriveAction>().ToList())
+                c.Forget(drive);
             _expBefore = _expAlive;
             _percentBefore = _percentAlive;
             _tries = 0;

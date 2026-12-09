@@ -157,6 +157,23 @@ public class AccidentalDeathTests
         Assert.Null(_stop);
     }
 
+    // Убили посреди похода («Старт» к фарму): поход бросается, после «Ближнего города» — свой поход на место, а не ждать старого
+    [Fact]
+    public void DeathDropsTripInProgress()
+    {
+        Driver.Teleport = false;
+        _settings.Target.FarmPoints = [FarmPoint.At("Поляна", new Position(500, 0, 0))];
+        TickFor(1);
+        Assert.Equal(1, Drives);
+
+        _world.Hp = 0;
+        TickFor(10);
+
+        Assert.Contains("drive (0,0; 0,0; h 0,0) стоять", _actions.Calls);
+        Assert.Equal(3, Drives);
+        Assert.Equal("drive (500,0; 0,0; h 0,0) воздух сесть — места", _actions.Calls.Last(c => c.StartsWith("drive")));
+    }
+
     // Не дойти и пешком — бот останавливается: в городе он не фармит
     [Fact]
     public void TripFailedStopsBot()
