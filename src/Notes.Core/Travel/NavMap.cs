@@ -137,8 +137,9 @@ public sealed class NavMap : IDriveMap, IDisposable
             walkableRadius = s.AgentHalfWidth,
             // DtTileCache считает ступеньку в клетках как (int)(climb / ch): 0,6 / 0,1 во float — 5,9999 → 5 вместо 6, как у строителя
             walkableClimb = (s.WalkableClimbCells + 0.5f) * s.CellHeight,
-            // Край многоугольника отходит от границы клеток не больше чем на полклетки: при 1,3 клетки (0,33 м) он съедал запас от стен
-            maxSimplificationError = 0.5f,
+            // Край многоугольника отходит от границы клеток до 0,9 клетки (0,23 м; запас от тел — с этим учётом). Меньше — загрузка квадрата
+            // в разы дольше (замер 09.12, квадрат 35: 1,3 — 0,75 с, 0,9 — 1,15 с, 0,7 — 4,5 с, 0,5 — 17,5 с)
+            maxSimplificationError = 0.9f,
             maxTiles = _capacity,
             // Город: ~90 NPC, мобы, места застреваний — с запасом (DtTileCache хранит препятствия списком, номер — 16 бит)
             maxObstacles = 1024,
