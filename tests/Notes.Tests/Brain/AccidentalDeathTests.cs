@@ -34,12 +34,6 @@ public class AccidentalDeathTests
 
     private string? _stop;
     private int _seen;
-    private int _flown;
-    private int _walked;
-    // После каждого отрезка полёта ещё столько шагов скользим по инерции (по 1 м за шаг); _landedDrifting — сели на ходу
-    private int _inertia;
-    private int _drift;
-    private bool _landedDrifting;
     // Лечение пета перезаряжается до этого времени
     private DateTime _healReadyAt;
 
@@ -75,11 +69,6 @@ public class AccidentalDeathTests
 
     private void Tick()
     {
-        if (_drift > 0)
-        {
-            _drift--;
-            _world.Position = _world.Position with { X = _world.Position.X + 1 };
-        }
         if (_world.Skills.Any(s => s.Id == Skills.HealPet) && _world.Time >= _healReadyAt)
             _world.SetCooldown(Skills.HealPet, 0);
         Brain.Tick(_world.Wait(0.25).Snapshot());
@@ -87,20 +76,6 @@ public class AccidentalDeathTests
         {
             switch (call.Split(' ')[0])
             {
-                case "fly-toggle":
-                    if (_world.Flying == true && _drift > 0)
-                        _landedDrifting = true;
-                    _world.Flying = _world.Flying != true;
-                    if (_world.Flying == false)
-                        _world.Position = _world.Position with { Height = 0 };
-                    break;
-                case "fly":
-                    _world.Position = _actions.FlyPoints[_flown++];
-                    _drift = _inertia;
-                    break;
-                case "move":
-                    _world.Position = _actions.MovePoints[_walked++];
-                    break;
                 // Пет: воскрешение — жив с малым HP, лечение — +40 %, призыв и отзыв — с тем же HP
                 case "cast" when call == $"cast {Skills.RevivePet} 0":
                     _world.SetPet(1, hpRatio: 0.1f, summoned: false);
@@ -145,12 +120,14 @@ public class AccidentalDeathTests
         TickFor(seconds);
     }
 
-    // Вызовы с «Ближнего города» до взлёта
+    // Вызовы с «Ближнего города» до похода на место
     private List<string> InTown()
     {
         var calls = _actions.Calls.SkipWhile(c => c != "revive-town").Skip(1).ToList();
-        return calls.TakeWhile(c => c != "fly-toggle").ToList();
+        return calls.TakeWhile(c => !c.StartsWith("drive")).ToList();
     }
+
+    private int Drives => _actions.Calls.Count(c => c.StartsWith("drive"));
 
     private void TickFor(double seconds)
     {
@@ -172,38 +149,28 @@ public class AccidentalDeathTests
         Die();
 
         Assert.Contains("revive-town", _actions.Calls);
-        Assert.Contains(new Position(300, 300, 0), _actions.FlyPoints);
-        Assert.True(_world.Position.HorizontalDistanceTo(new Position(0, 0, 0)) <= FlightTrip.Arrived);
+        Assert.Equal("drive (0,0; 0,0; h 0,0) воздух сесть — места", _actions.Calls.Last(c => c.StartsWith("drive")));
+        Assert.Equal(300, Driver.Options!.Air!.Cruise);
+        Assert.Equal(new Position(0, 0, 0), _world.Position);
         Assert.False(_world.Flying);
+        Assert.True(Logged("Вернулся на место"));
         Assert.Null(_stop);
     }
 
+    // Не дойти и пешком — бот останавливается: в городе он не фармит
     [Fact]
-    public void LandsOnlyAfterStoppingOverThePoint()
+    public void TripFailedStopsBot()
     {
-        // Долетели — а перс ещё скользит по инерции: садиться так — упадёт по дуге мимо точки. Ждём остановки
-        _inertia = 3;
+        _world.HasFlyer = false;
+        TickFor(1);
+        Driver.Teleport = false;
+
+        _world.Hp = 0;
+        TickFor(15);
+        Driver.Finish(DriveStatus.Failed, "застрял 9 раз");
         TickFor(1);
 
-        Die();
-        TickFor(5);
-
-        Assert.False(_world.Flying);
-        Assert.False(_landedDrifting);
-        Assert.Null(_stop);
-    }
-
-    [Fact]
-    public void KeepsDriftingLandsAnyway()
-    {
-        // Не останавливается дольше SettleMax — садимся всё равно, а не висим над точкой
-        _inertia = 1000;
-        TickFor(1);
-
-        Die();
-        TickFor(5);
-
-        Assert.False(_world.Flying);
+        Assert.Equal("после смерти не дошёл: застрял 9 раз", _stop);
     }
 
     [Fact]
@@ -215,7 +182,7 @@ public class AccidentalDeathTests
         var heal = $"apply {Skills.HealPet} {FakeWorld.PetWid:X}";
         Assert.Equal([$"cast {Skills.RevivePet} 0", "summon 1", heal, heal, heal, "recall"], InTown());
         // Долетели с полным петом — на месте только призвали
-        Assert.True(_world.Position.HorizontalDistanceTo(new Position(0, 0, 0)) <= FlightTrip.Arrived);
+        Assert.True(_world.Position.HorizontalDistanceTo(new Position(0, 0, 0)) <= Trip.Arrived);
         Assert.Equal(1f, PetHp);
         Assert.Equal("summon 1", _actions.Calls.Last());
         Assert.True(Logged("Пет вылечен — отзываю"));
@@ -260,7 +227,7 @@ public class AccidentalDeathTests
         DieWithPet(0, summoned: false, seconds: 90);
 
         Assert.True(Logged("пета подготовить не вышло"));
-        Assert.True(_world.Position.HorizontalDistanceTo(new Position(0, 0, 0)) <= FlightTrip.Arrived);
+        Assert.True(_world.Position.HorizontalDistanceTo(new Position(0, 0, 0)) <= Trip.Arrived);
         Assert.Null(_stop);
     }
 
@@ -290,9 +257,9 @@ public class AccidentalDeathTests
 
     private bool FliesWithin(double minutes)
     {
-        var flown = _actions.FlyPoints.Count;
+        var drives = Drives;
         TickFor(minutes * 60);
-        return _actions.FlyPoints.Count > flown;
+        return Drives > drives;
     }
 
     // Встали в городе (первый живой снимок после «Ближнего города»)
@@ -307,7 +274,7 @@ public class AccidentalDeathTests
     {
         TickFor(1);
         Die();
-        Assert.True(_world.Position.HorizontalDistanceTo(new Position(0, 0, 0)) <= FlightTrip.Arrived);
+        Assert.True(_world.Position.HorizontalDistanceTo(new Position(0, 0, 0)) <= Trip.Arrived);
 
         // Убили через 3 мин — стоим 5 мин
         TickFor(3 * 60);
@@ -348,8 +315,7 @@ public class AccidentalDeathTests
 
         Die();
 
-        Assert.Empty(_actions.FlyPoints);
-        Assert.DoesNotContain("fly-toggle", _actions.Calls);
+        Assert.Equal("drive (0,0; 0,0; h 0,0) — места", _actions.Calls.Single(c => c.StartsWith("drive")));
         Assert.Equal(new Position(0, 0, 0), _world.Position);
     }
 }

@@ -33,8 +33,6 @@ public class ExpDrainBehaviorTests
     private Land? _land = FakeLand.Flat();
 
     private int _seen;
-    private int _flown;
-    private int _walked;
     private Position _town = new(300, 0, 0);
     private string? _stop;
 
@@ -43,9 +41,6 @@ public class ExpDrainBehaviorTests
 
     /// <summary>«Ближний город» срабатывает.</summary>
     private bool _revives = true;
-
-    /// <summary>Столько нажатий «Полёт» в воздухе игра не примет (перс так и висит).</summary>
-    private int _ignoredLandings;
 
     /// <summary>Этих мобов игра в цель не берёт.</summary>
     private readonly HashSet<uint> _unselectable = [];
@@ -153,23 +148,9 @@ public class ExpDrainBehaviorTests
                 case "recall":
                     _world.SetPet(1, summoned: false);
                     break;
-                case "fly-toggle" when _world.Flying == true && _ignoredLandings > 0:
-                    _ignoredLandings--;
-                    break;
-                case "fly-toggle":
-                    _world.Flying = _world.Flying != true;
-                    if (_world.Flying == false)
-                        _world.Position = _world.Position with { Height = 0 };
-                    break;
-                case "fly":
-                    _world.Position = _actions.FlyPoints[_flown++];
-                    break;
                 case "revive-town" when _revives:
                     _world.Hp = _world.MaxHp;
                     _world.Position = _town;
-                    break;
-                case "move":
-                    _world.Position = _actions.MovePoints[_walked++];
                     break;
             }
         }
@@ -183,6 +164,11 @@ public class ExpDrainBehaviorTests
     }
 
     private bool Logged(string text) => _log.Any(e => e.Message.Contains(text));
+
+    private IEnumerable<string> Drives => _actions.Calls.Where(c => c.StartsWith("drive"));
+
+    // Высота перелёта последнего похода, как в памяти
+    private float? Cruise => Driver.Options?.Air?.Cruise;
 
     private void AddGroundMobs()
     {
@@ -408,9 +394,9 @@ public class ExpDrainBehaviorTests
         Assert.Contains(_log, e => e.Message.Contains("смерть сняла 200 опыта"));
 
         TickFor(2);
-        // Взлёт, подъём строго вверх над городом до 23 (230 в памяти), потом отрезками к месту
-        Assert.Equal(new Position(300, 230, 0), _actions.FlyPoints[0]);
-        Assert.Equal(new Position(150, 230, 0), _actions.FlyPoints[1]);
+        // Перелётом на 23 (230 в памяти) и сесть на месте
+        Assert.Equal(["drive (0,0; 0,0; h 0,0) воздух сесть — места"], Drives);
+        Assert.Equal(230, Cruise);
 
         TickFor(3);
         Assert.False(_world.Flying);
@@ -557,8 +543,7 @@ public class ExpDrainBehaviorTests
 
         TickFor(12);
 
-        Assert.Contains(_actions.Calls, c => c.StartsWith("move") && c.EndsWith("автопуть"));
-        Assert.Empty(_actions.FlyPoints);
+        Assert.Equal(["drive (0,0; 0,0; h 0,0) — места"], Drives);
         Assert.True(Logged("на месте — собираю мобов"));
         Assert.Null(_stop);
     }
@@ -573,7 +558,7 @@ public class ExpDrainBehaviorTests
         TickFor(8);
 
         Assert.Contains("не лечу", _stop);
-        Assert.Empty(_actions.FlyPoints);
+        Assert.Empty(Drives);
     }
 
     [Fact]
@@ -698,30 +683,26 @@ public class ExpDrainBehaviorTests
         _world.Npcs.Add(new NpcInfo(0x80000009, 0x80000009, NpcKind.Mob, NpcState.Standing, 0, new Position(104, 0, 0), "Чужак", 0));
         PullTwo();
 
-        int[] Heights(int from) => [.. _actions.FlyPoints.Skip(from).Select(p => (int)p.Height).Where(h => h > 0).Distinct()];
-
         // Первая смерть — у фарма: к точке для смертей на 30
         _world.Hp = 0;
         _world.Exp = 700;
         TickFor(12);
         Assert.True(_world.Position.HorizontalDistanceTo(new Position(100, 0, 0)) <= 5);
-        Assert.Equal([300], Heights(0));
-        var flown = _actions.FlyPoints.Count;
+        Assert.Equal(300, Cruise);
 
         // Умерли на точке для смертей, опыта ещё много — обратно туда на 23
         _world.Hp = 0;
         _world.Exp = 600;
         TickFor(12);
         Assert.True(_world.Position.HorizontalDistanceTo(new Position(100, 0, 0)) <= 5);
-        Assert.Equal([230], Heights(flown));
-        flown = _actions.FlyPoints.Count;
+        Assert.Equal(230, Cruise);
 
         // Слили — на фарм на 40
         _world.Hp = 0;
         _world.Exp = 50;
         TickFor(12);
         Assert.True(_world.Position.HorizontalDistanceTo(new Position(0, 0, 0)) <= 5);
-        Assert.Equal([400], Heights(flown));
+        Assert.Equal(400, Cruise);
     }
 
     // Точки для смертей нет — умираем у фарма каждый раз: к месту слива всегда «в первый раз»
@@ -734,12 +715,12 @@ public class ExpDrainBehaviorTests
 
         for (var exp = 700; exp >= 600; exp -= 100)
         {
-            var flown = _actions.FlyPoints.Count;
+            var drives = Drives.Count();
             _world.Hp = 0;
             _world.Exp = exp;
             TickFor(12);
-            Assert.Contains(_actions.FlyPoints.Skip(flown), p => p.Height == 300);
-            Assert.DoesNotContain(_actions.FlyPoints.Skip(flown), p => p.Height == 230);
+            Assert.Equal(drives + 1, Drives.Count());
+            Assert.Equal(300, Cruise);
         }
     }
 
@@ -765,7 +746,7 @@ public class ExpDrainBehaviorTests
         TickFor(12);
 
         Assert.True(_world.Position.HorizontalDistanceTo(new Position(0, 0, 0)) <= 5);
-        Assert.DoesNotContain(_actions.FlyPoints, p => p.HorizontalDistanceTo(new Position(100, 0, 0)) <= 5);
+        Assert.DoesNotContain(Drives, d => d.StartsWith("drive (100,0;"));
         Assert.True(Logged("Слив опыта закончен"));
     }
 
@@ -801,7 +782,7 @@ public class ExpDrainBehaviorTests
 
         TickFor(3);
 
-        Assert.DoesNotContain("fly-toggle", _actions.Calls);
+        Assert.Empty(Drives);
         Assert.Contains("select 80000002", _actions.Calls);
         Assert.False(Logged("Слив опыта брошен"));
     }

@@ -14,7 +14,7 @@ public sealed record DeathRecord(int? ExpBefore, int? ExpAfter, double? PercentB
 }
 
 /// <summary>
-/// После смерти: встать в ближнем городе и вернуться на место (<see cref="FlightTrip"/>). Ждёт смерть тот, кто её и устраивает
+/// После смерти: встать в ближнем городе и вернуться на место (<see cref="Trip"/>: перелётом, без полётника — пешком). Ждёт смерть тот, кто её и устраивает
 /// (слив опыта: <see cref="Expect"/>). Смерть, которую никто не ждал: включено «встать и вернуться»
 /// (<see cref="Settings.TargetSettings.ReviveAndReturn"/>) и режим сказал, куда (<c>home</c>: центр фарма), — встаём и летим туда на
 /// высоте полёта к центру; иначе бот останавливается. Убили снова раньше, чем отфармили <see cref="QuietFarm"/> после возвращения
@@ -58,7 +58,7 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null) 
     private Func<BrainContext, Spot>? _whereTo;
     private Spot _spot;
     private Func<BrainContext, float>? _cruise;
-    private FlightTrip? _trip;
+    private Trip? _trip;
     private PetPrep? _prep;
     // Случайные смерти подряд (без QuietFarm фарма между ними): от их числа — пауза в городе перед вылетом
     private int _streak;
@@ -223,8 +223,8 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null) 
             return c.RequestStop($"место в {distance:0} м от города — не лечу");
         }
 
-        c.Log.Info($"Лечу на место, {distance:0} м");
-        _trip = new FlightTrip(_spot, _cruise!(c));
+        _trip = new Trip(c, _spot, _cruise!(c), what: "места");
+        c.Log.Info($"{(_trip.Walking ? "Иду" : "Лечу")} на место, {distance:0} м");
         _phase = Phase.Return;
         return Return(c);
     }
@@ -232,8 +232,8 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null) 
     private bool Return(BrainContext c)
     {
         var left = c.World.Host.Position.HorizontalDistanceTo(_spot.Position);
-        Status = $"лечу на место, {left:0} м";
-        switch (_trip!.Step(c))
+        Status = $"{(_trip!.Walking ? "иду" : "лечу")} на место, {left:0} м";
+        switch (_trip.Step(c))
         {
             case TripStep.Going:
                 return true;

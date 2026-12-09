@@ -122,8 +122,11 @@ public class RouteDeathTests
         TickFor(40);
 
         Assert.Contains("revive-town", _actions.Calls);
-        // Из города — вверх на высоту полёта (30 → 300 в памяти), к точке, где погибли, и зависнуть на её высоте
-        Assert.Contains(new Position(1000, 300, 0), _actions.FlyPoints);
+        // Из города — перелётом на высоте полёта (30 → 300 в памяти) к точке, где погибли, и зависнуть на её высоте
+        Assert.Contains("drive (200,0; 0,0; h 30,0) воздух — места", _actions.Calls);
+        _world.Position = new Position(200, 30, 0);
+        Driver.Finish(DriveStatus.Arrived);
+        Tick();
         Assert.Equal(new Position(200, 30, 0), _world.Position);
         Assert.True(_world.Flying);
         Assert.Contains(_log, e => e.Message == "Вернулся на место");
