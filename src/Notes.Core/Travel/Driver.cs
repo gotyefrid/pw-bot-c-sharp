@@ -19,6 +19,12 @@ public interface IDriveControl
 
     /// <summary>Стоять на месте: бежать в своё место.</summary>
     void Stand(Position at);
+
+    /// <summary>Лететь в точку с её высотой.</summary>
+    void FlyTo(Position point);
+
+    /// <summary>«Полёт»: взлететь с земли, в воздухе — слезть с полётника.</summary>
+    void ToggleFly();
 }
 
 /// <summary>Что вокруг для препятствий пути: NPC и мобы, нападающие сами.</summary>
@@ -47,7 +53,8 @@ public sealed class Driver : IDisposable
     private readonly ManualResetEventSlim _done = new(true);
     private readonly Thread _thread;
     private volatile bool _quit;
-    private GroundDrive? _drive;
+    private IDrive? _drive;
+    private readonly AirNav? _air;
     // Читают без замка: шаг держит замок, пока идёт вызов игры
     private volatile DriveState _state = DriveState.Idle;
     private DriveHost? _lastHost;
@@ -57,10 +64,11 @@ public sealed class Driver : IDisposable
     /// <param name="host">Перс сейчас; null — не прочитался (шаг пропускается).</param>
     /// <param name="world">Вокруг (NPC, мобы); null — препятствия не трогать.</param>
     /// <param name="build">Попросить построить квадрат (номер, где перс) — <see cref="NavBuildService.Request"/>.</param>
+    /// <param name="air">Путь в воздухе (<see cref="DriveOptions.Air"/>); null — водитель только по земле.</param>
     public Driver(IDriveMap map, Land land, IDriveControl control, Func<DriveHost?> host, Func<DriveWorld?>? world = null,
-        Action<int, Position>? build = null)
+        Action<int, Position>? build = null, AirNav? air = null)
     {
-        (_map, _land, _control, _host, _world, _build) = (map, land, control, host, world, build);
+        (_map, _land, _control, _host, _world, _build, _air) = (map, land, control, host, world, build, air);
         _thread = new Thread(Loop) { IsBackground = true, Name = "Водитель" };
         _thread.Start();
     }
@@ -78,7 +86,9 @@ public sealed class Driver : IDisposable
     {
         lock (_gate)
         {
-            _drive = new GroundDrive(_map, _land, goal, options);
+            _drive = options?.Air is not null
+                ? new AirDrive(_air ?? throw new InvalidOperationException("водителю не дан путь в воздухе"), _land, goal, options)
+                : new GroundDrive(_map, _land, goal, options);
             _state = _drive.State;
             _obstaclesAt = default;
             _done.Reset();
@@ -158,11 +168,16 @@ public sealed class Driver : IDisposable
             if (now - _obstaclesAt >= ObstaclesEvery && _world?.Invoke() is { } world)
             {
                 _obstaclesAt = now;
-                _map.SetNpcs(world.Npcs);
-                // Обход агра выключен — убрать шары, поставленные прошлым походом (сетка одна на процесс)
-                if (drive.Options.AvoidAggro || _mobsSet)
-                    _map.SetMobs(drive.Options.AvoidAggro ? world.Mobs : [], drive.Options.AggroMargin + AggroExtra);
-                _mobsSet = drive.Options.AvoidAggro;
+                if (drive is AirDrive air)
+                    air.SetMobs(drive.Options.AvoidAggro ? world.Mobs : []);
+                else
+                {
+                    _map.SetNpcs(world.Npcs);
+                    // Обход агра выключен — убрать шары, поставленные прошлым походом (сетка одна на процесс)
+                    if (drive.Options.AvoidAggro || _mobsSet)
+                        _map.SetMobs(drive.Options.AvoidAggro ? world.Mobs : [], drive.Options.AggroMargin + AggroExtra);
+                    _mobsSet = drive.Options.AvoidAggro;
+                }
             }
             Apply(host, drive.Tick(now, host));
         }
@@ -181,6 +196,12 @@ public sealed class Driver : IDisposable
                 break;
             case { Move: DriveMove.Stand } c:
                 _control.Stand(c.To);
+                break;
+            case { Move: DriveMove.Fly } c:
+                _control.FlyTo(c.To);
+                break;
+            case { Move: DriveMove.TakeOff or DriveMove.Land }:
+                _control.ToggleFly();
                 break;
         }
         if (step.Build is { } quad)

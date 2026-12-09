@@ -33,7 +33,8 @@ internal static class NavGoCommand
         + "            пути (по земле): высота 0 — пол по Местности; NPC — препятствия, --mobs — обход агра (запас, м; без числа — из\n"
         + "            настроек); квадрата нет в складе — напрямик и строитель Notes.exe --navmesh отдельным процессом; ход — строками\n"
         + "            (время, где, команда, пересчёты, застревания), в конце итог и картинка; --limit — предел, с (120); --teleport — сначала\n"
-        + "            телепорт через мастера, если он заметно быстрее (к мастеру — тем же водителем); Ctrl+C — стоп";
+        + "            телепорт через мастера, если он заметно быстрее (к мастеру — тем же водителем); --fly — лететь (перс в воздухе —\n"
+        + "            всегда): взлёт, путь в воздухе, у цели зависнуть, --land — сесть; --cruise H — высота перелёта; Ctrl+C — стоп";
 
     // Картинка — место вокруг пути с запасом, м
     private const float PictureMargin = 30;
@@ -43,6 +44,9 @@ internal static class NavGoCommand
         var clients = NativeWindows.FindClientProcesses();
         float? margin = null;
         var teleport = false;
+        var fly = false;
+        var landAtEnd = false;
+        float? cruise = null;
         var limit = 120f;
         string? file = null;
         var numbers = new List<float?>();
@@ -56,6 +60,12 @@ internal static class NavGoCommand
                 if (numbers.Count >= 3 && i + 1 < words.Count && Number(words[i + 1]) is { } m && !IsPid(words[i + 1]))
                     (margin, i) = (m, i + 1);
             }
+            else if (word == "--fly")
+                fly = true;
+            else if (word == "--land")
+                landAtEnd = true;
+            else if (word == "--cruise" && i + 1 < words.Count && Number(words[i + 1]) is { } height)
+                (cruise, i) = (height, i + 1);
             else if (word == "--teleport")
                 teleport = true;
             else if (word == "--limit" && i + 1 < words.Count && Number(words[i + 1]) is { } seconds)
@@ -78,11 +88,8 @@ internal static class NavGoCommand
         var roots = GameRoots.Find(game, game.MainModuleBase, data);
         var reader = new WorldReader(game, roots, data, _ => null);
         var start = reader.Read();
-        if (start.Host.Flying == true)
-        {
-            Console.WriteLine("❌ перс в полёте — водитель пока ведёт только по земле");
-            return 2;
-        }
+        // В воздухе — только лётом
+        fly |= start.Host.Flying == true;
         if (MapFiles.Open(gameDir, job.Map, data.GameFiles.Pck, out var problem) is not { } files)
         {
             Console.WriteLine($"❌ {problem}");
@@ -120,16 +127,28 @@ internal static class NavGoCommand
         DriveHost? Host()
         {
             world = reader.Read();
-            return new DriveHost(world.Host.Position, world.Host.InWater, world.Host.RunSpeed, world.Host.SwimSpeed);
+            return new DriveHost(world.Host.Position, world.Host.InWater, world.Host.RunSpeed, world.Host.SwimSpeed, world.Host.Flying,
+                world.HasFlyer, world.Host.FlySpeed);
         }
         DriveWorld? Around() => new(
             world.Npcs.Where(n => n is { Kind: NpcKind.Npc, IsDead: false })
                 .Select(n => new NavNpc(n.Wid, n.Position, n.Body?.Radius ?? 0, n.Body?.Height ?? 0)).ToList(),
             world.Mobs.Where(m => m is { IsDead: false, Aggressive: true, AggroRadius: > 0 })
-                .Select(m => new NavMob(m.Wid, m.Position, m.AggroRadius)).ToList());
+                .Select(m => new NavMob(m.Wid, m.Position, m.AggroRadius, m.Habitat is null || m.Lives(Habitat.Ground) && !m.Lives(Habitat.Air))).ToList());
 
+        // Воздушные карты квадратов — на лету (0,2–1 с), тела — из склада
+        var grid = new NavGrid(files.Width, files.Height, job.Settings);
+        var stored = store.BodiesFor(profile.Id, files);
+        var air = new AirNav(grid, quad =>
+        {
+            var (minX, minY, maxX, maxY) = files.QuadBounds(quad);
+            var built = Stopwatch.StartNew();
+            var map = Notes.Core.Travel.AirMap.Build(minX, minY, files.GroundAt, stored(quad) ?? files.BodiesIn(minX, minY, maxX, maxY));
+            Print($"Воздушная карта квадрата {quad}: {built.ElapsedMilliseconds} мс");
+            return map;
+        }, files.GroundAt, (x, h, y) => land.Blocked(x, y, h));
         using var driver = new Driver(nav, land, new CallerControl(calls.Caller, Print), Host, Around,
-            builds is null ? null : (quad, at) => builds.Request(quad, at.X, at.Y));
+            builds is null ? null : (quad, at) => builds.Request(quad, at.X, at.Y), air);
         driver.Log += Print;
         driver.Stepped += (host, step) =>
         {
@@ -146,7 +165,11 @@ internal static class NavGoCommand
         Console.CancelKeyPress += stop;
         try
         {
-            var options = new DriveOptions { What = "точке Probe", AvoidAggro = margin is not null, AggroMargin = margin ?? 0 };
+            var options = new DriveOptions
+            {
+                What = "точке Probe", AvoidAggro = margin is not null, AggroMargin = margin ?? 0,
+                Air = fly ? new AirCosts { Cruise = cruise } : null, Land = landAtEnd,
+            };
             var run = Task.Run(() =>
             {
                 if (teleport)
@@ -197,6 +220,10 @@ internal static class NavGoCommand
 
         public void Stand(Position at) => Report(caller.MoveTo(at, MoveWay.Straight));
 
+        public void FlyTo(Position point) => Report(caller.FlyTo(point));
+
+        public void ToggleFly() => Report(caller.ToggleFly());
+
         private void Report(CallResult result)
         {
             if (!result.Ok)
@@ -208,6 +235,9 @@ internal static class NavGoCommand
     {
         DriveMove.Run => $"бежать {Fmt(c.To)}",
         DriveMove.Swim => $"плыть {Fmt(c.To)}",
+        DriveMove.Fly => $"лететь {Fmt(c.To)}",
+        DriveMove.TakeOff => "взлететь",
+        DriveMove.Land => "сесть",
         _ => "стоять",
     };
 

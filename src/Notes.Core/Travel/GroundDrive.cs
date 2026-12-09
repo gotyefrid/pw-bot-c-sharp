@@ -59,16 +59,26 @@ public enum DriveMove
 
     /// <summary>Стоять: бежать в своё место (иначе перс добегает до последней посланной точки).</summary>
     Stand,
+
+    /// <summary>Лететь в точку с её высотой; в своё место — зависнуть.</summary>
+    Fly,
+
+    /// <summary>Взлететь («Полёт»).</summary>
+    TakeOff,
+
+    /// <summary>Сесть («Полёт» в воздухе: слезть с полётника, дальше падает до земли).</summary>
+    Land,
 }
 
 /// <summary>Команда игре. Команда живёт в игре, пока её не заменят: водитель шлёт её только при смене.</summary>
 public readonly record struct DriveCommand(DriveMove Move, Position To);
 
 /// <summary>
-/// Перс для водителя: ноги и «плывёт» из памяти (null — флага на сервере нет: по файлам), скорости бега и плавания с бафами (null —
-/// не прочитаны: цены по умолчанию).
+/// Перс для водителя: ноги и «плывёт» из памяти (null — флага на сервере нет: по файлам), скорости бега, плавания и полёта с бафами
+/// (null — не прочитаны: цены по умолчанию), летит ли (null — поле не найдено для сервера) и есть ли полётник.
 /// </summary>
-public readonly record struct DriveHost(Position At, bool? InWater = null, float? Run = null, float? Swim = null);
+public readonly record struct DriveHost(Position At, bool? InWater = null, float? Run = null, float? Swim = null, bool? Flying = null,
+    bool? HasFlyer = null, float? Fly = null);
 
 /// <summary>Как идти.</summary>
 public sealed record DriveOptions
@@ -88,6 +98,12 @@ public sealed record DriveOptions
     public float AggroMargin { get; init; }
 
     public NavCosts? Costs { get; init; }
+
+    /// <summary>Лететь (<see cref="AirDrive"/>): цены полёта, высота перелёта; null — по земле.</summary>
+    public AirCosts? Air { get; init; }
+
+    /// <summary>В воздухе: у цели сесть (после остановки, не в воду); иначе — зависнуть.</summary>
+    public bool Land { get; init; }
 }
 
 /// <summary>Снимок водителя: что видят поведения (статус, почему, к чему идём, точки пути и номер следующей).</summary>
@@ -116,7 +132,7 @@ public sealed record DriveStep(DriveCommand? Command, IReadOnlyList<string> Log,
 /// квадраты впереди по прямой строятся заранее. Конец — «стоять».
 /// </para>
 /// </summary>
-public sealed class GroundDrive
+public sealed class GroundDrive : IDrive
 {
     public static readonly TimeSpan Replan = TimeSpan.FromSeconds(0.5);
     // Точка пройдена ближе этого по горизонтали: на углах путь у стен и бортиков (допуск 1 м — упирался в бортик у пандуса), м

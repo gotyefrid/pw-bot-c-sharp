@@ -393,6 +393,8 @@ public class DriverTests
         public void RunTo(Position point) => (At, Last) = (Frozen ? At : point, DriveMove.Run);
         public void SwimTo(Position point) => (At, Last) = (Frozen ? At : point, DriveMove.Swim);
         public void Stand(Position at) => Last = DriveMove.Stand;
+        public void FlyTo(Position point) => (At, Last) = (Frozen ? At : point, DriveMove.Fly);
+        public void ToggleFly() => Last = DriveMove.TakeOff;
     }
 
     [Fact]
