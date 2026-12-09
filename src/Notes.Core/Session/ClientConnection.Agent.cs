@@ -8,6 +8,7 @@ using Notes.Core.Calls;
 using Notes.Core.GameFiles;
 using Notes.Core.Logging;
 using Notes.Core.Navigation;
+using Notes.Core.Travel;
 using Notes.Core.World;
 
 namespace Notes.Core.Session;
@@ -16,7 +17,7 @@ namespace Notes.Core.Session;
 public sealed record AgentResult(bool Ok, string Text);
 
 /// <summary>
-/// Руки агента (команды извне — tools/Notes.Mcp): одно действие в игру с проверкой результата, путь нашим умным путём. Только
+/// Руки агента (команды извне — tools/Notes.Mcp): одно действие в игру с проверкой результата, путь водителем нового пути. Только
 /// пока бот на этом клиенте стоит — иначе агент и бот дёргали бы перса наперебой. Свои вызовы на время действия, как у Probe.
 /// Звать не из потока окна: ждут ответа игры секундами.
 /// </summary>
@@ -111,8 +112,9 @@ public sealed partial class ClientConnection
     }
 
     /// <summary>
-    /// Идти нашим умным путём в точку мира, не дольше <paramref name="limit"/>. <paramref name="teleport"/> — если до цели далеко и
-    /// мастер телепортации рядом переносит заметно ближе к ней (<see cref="Travel.TeleportPlan"/>), сначала к нему и телепорт.
+    /// Идти водителем нового пути в точку мира, не дольше <paramref name="limit"/> (в воздухе — лететь). <paramref name="teleport"/> —
+    /// если до цели далеко и мастер телепортации рядом переносит заметно ближе к ней (<see cref="TeleportPlan"/>), сначала к нему и
+    /// телепорт. Сетки места нет — водитель идёт напрямик, ответ говорит об этом.
     /// </summary>
     public AgentResult Go(Position goal, TimeSpan limit, float? mobMargin = null, CancellationToken cancel = default, bool teleport = false)
     {
@@ -152,27 +154,50 @@ public sealed partial class ClientConnection
         {
             if (Refusal() is { } refused)
                 return refused;
-            if (Planner() is not { } planner)
-                return new AgentResult(false, "наш путь недоступен: нет рельефа мира (лог «мозг»)");
+            var travel = Travel();
+            var reader = NewReader();
+            var read = Tracked(reader);
+            var flying = read().Host.Flying == true;
+            if (flying && travel.Air is null)
+                return new AgentResult(false, $"перс в воздухе, а карты места нет — не веду: {travel.Problem}");
 
             using var calls = GameCalls.Open(_game, _roots, _profile, CallTransport.Window, out var problem);
             if (calls is null)
                 return new AgentResult(false, $"вызовы не подключились: {problem}");
 
-            var reader = NewReader();
-            var read = Tracked(reader);
             var clock = Stopwatch.StartNew();
             var log = _logger.For(LogSources.Window);
+            using var driver = OpenDriver(travel, calls.Caller, () => mobMargin ?? 0);
+            // «Нет сетки — иду напрямик» водитель пишет в лог при начале и раз в 30 с — в ответ агенту одной фразой
+            var direct = false;
+            driver.Log += line => direct |= line.StartsWith("Автопуть не работает", StringComparison.Ordinal);
+            // В воздухе — только лётом (как Probe nav go)
+            var options = new DriveOptions
+            {
+                AvoidAggro = mobMargin is not null, AggroMargin = mobMargin ?? 0, Air = flying ? new AirCosts() : null,
+            };
+            GoResult Walk(Position to, TimeSpan left, CancellationToken c, string what)
+            {
+                var state = driver.Run(to, options with { What = what }, left, c);
+                var at = read().Host.Position;
+                var arrived = state.Status == DriveStatus.Arrived;
+                var text = arrived
+                    ? $"дошёл за {clock.Elapsed.TotalSeconds:0.0} с: {SmartGo.Fmt(at)}"
+                    : $"не дошёл: {(state.Reason.Length > 0 ? state.Reason : "остановлено")}: {SmartGo.Fmt(at)}";
+                return new GoResult(arrived, text, at, 0);
+            }
             var before = teleport
-                ? new TeleportWalk((to, left, c) => SmartGo.Run(planner, read, calls.Caller, to, left, c, mobMargin: mobMargin), reader, read,
-                        calls.Caller, Guide, Act, log.Info, log.Warning, _teleportRefused)
+                ? new TeleportWalk((to, left, c) => Walk(to, left, c, "мастеру телепортации"), reader, read, calls.Caller, Guide, Act, log.Info,
+                        log.Warning, _teleportRefused)
                     .Run(goal, limit, cancel)
                 : null;
-            var left = limit - clock.Elapsed;
-            if (left <= TimeSpan.Zero || cancel.IsCancellationRequested)
+            var rest = limit - clock.Elapsed;
+            if (rest <= TimeSpan.Zero || cancel.IsCancellationRequested)
                 return new AgentResult(false, $"{before}; дальше не успел: {SmartGo.Fmt(read().Host.Position)}");
-            var result = SmartGo.Run(planner, read, calls.Caller, goal, left, cancel, mobMargin: mobMargin);
-            return new AgentResult(result.Arrived, before is null ? result.Text : $"{before}; {result.Text}");
+            var result = Walk(goal, rest, cancel, "точке агента");
+            var text = before is null ? result.Text : $"{before}; {result.Text}";
+            var straight = travel.Problem is null ? "нет сетки — шёл напрямик (карта места строится)" : "нет карты места — шёл напрямик";
+            return new AgentResult(result.Arrived, direct ? $"{straight}; {text}" : text);
         }
     }
 
