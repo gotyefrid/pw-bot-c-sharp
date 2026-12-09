@@ -20,7 +20,7 @@ internal static class Bricks
     public static ConvexBrush Ramp(float minX, float minY, float low, float maxX, float maxY, float from, float to)
     {
         var k = (to - from) / (maxX - minX);
-        return new ConvexBrush(minX, low, minY, maxX, to, maxY,
+        return new ConvexBrush(minX, low, minY, maxX, Math.Max(from, to), maxY,
         [
             new ConvexBrush.Plane(-k, 1, 0, from - k * minX), new ConvexBrush.Plane(0, -1, 0, -low),
             new ConvexBrush.Plane(1, 0, 0, maxX), new ConvexBrush.Plane(-1, 0, 0, -minX),
@@ -35,6 +35,15 @@ internal static class Bricks
             new ConvexBrush.Plane(1, 0, 0, 5), new ConvexBrush.Plane(-1, 0, 0, -5),
             new ConvexBrush.Plane(0, 1, 0, h), new ConvexBrush.Plane(0, -1, 0, -h),
             new ConvexBrush.Plane(0, 0, 1, len / 2), new ConvexBrush.Plane(0, 0, -1, len / 2),
+        ]);
+
+    // Трос — линия без толщины вдоль x на высоте h над y (пары встречных плоскостей без зазора, как у растяжек шатра)
+    public static ConvexBrush Wire(float minX, float maxX, float y, float h)
+        => new(minX, h, y, maxX, h, y,
+        [
+            new ConvexBrush.Plane(0, 1, 0, h), new ConvexBrush.Plane(0, -1, 0, -h),
+            new ConvexBrush.Plane(0, 0, 1, y), new ConvexBrush.Plane(0, 0, -1, -y),
+            new ConvexBrush.Plane(1, 0, 0, maxX), new ConvexBrush.Plane(-1, 0, 0, -minX),
         ]);
 
     // Вода одной клеткой: квадрат minX…minX+side, minY…minY+side, поверхность surface

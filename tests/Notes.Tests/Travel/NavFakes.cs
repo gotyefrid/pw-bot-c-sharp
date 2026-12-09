@@ -24,40 +24,6 @@ internal sealed class FakeMap(Func<float, float, float> ground, Func<float, floa
         => bodies.Where(b => b.MaxX > minX && b.MinX < maxX && b.MaxY > minY && b.MinY < maxY).ToList();
 }
 
-/// <summary>Тела-кирпичи из плоскостей, как настоящие <see cref="ConvexBrush"/>.</summary>
-internal static class Bricks
-{
-    // Коробка: x minX…maxX, y minY…maxY, высота low…high
-    public static ConvexBrush Box(float minX, float minY, float low, float maxX, float maxY, float high, BrushKind kind = BrushKind.Model)
-        => new(minX, low, minY, maxX, high, maxY,
-        [
-            new ConvexBrush.Plane(0, 1, 0, high), new ConvexBrush.Plane(0, -1, 0, -low),
-            new ConvexBrush.Plane(1, 0, 0, maxX), new ConvexBrush.Plane(-1, 0, 0, -minX),
-            new ConvexBrush.Plane(0, 0, 1, maxY), new ConvexBrush.Plane(0, 0, -1, -minY),
-        ]) { Kind = kind };
-
-    // Пандус вдоль x: верх от from (при x = minX) до to (при x = maxX), низ — low
-    public static ConvexBrush Ramp(float minX, float minY, float low, float maxX, float maxY, float from, float to)
-    {
-        var k = (to - from) / (maxX - minX);
-        return new ConvexBrush(minX, low, minY, maxX, Math.Max(from, to), maxY,
-        [
-            new ConvexBrush.Plane(-k, 1, 0, from - k * minX), new ConvexBrush.Plane(0, -1, 0, -low),
-            new ConvexBrush.Plane(1, 0, 0, maxX), new ConvexBrush.Plane(-1, 0, 0, -minX),
-            new ConvexBrush.Plane(0, 0, 1, maxY), new ConvexBrush.Plane(0, 0, -1, -minY),
-        ]);
-    }
-
-    // Трос — линия без толщины вдоль x на высоте h над y (пары встречных плоскостей без зазора, как у растяжек шатра)
-    public static ConvexBrush Wire(float minX, float maxX, float y, float h)
-        => new(minX, h, y, maxX, h, y,
-        [
-            new ConvexBrush.Plane(0, 1, 0, h), new ConvexBrush.Plane(0, -1, 0, -h),
-            new ConvexBrush.Plane(0, 0, 1, y), new ConvexBrush.Plane(0, 0, -1, -y),
-            new ConvexBrush.Plane(1, 0, 0, maxX), new ConvexBrush.Plane(-1, 0, 0, -minX),
-        ]);
-}
-
 /// <summary>
 /// Навсетка из построенных кусков — как её соберёт рантайм: сжатые слои в TileCache, куски — в DtNavMesh. Вопросы: какой пол
 /// в точке (x — восток, y — север, h — высота), есть ли путь.
