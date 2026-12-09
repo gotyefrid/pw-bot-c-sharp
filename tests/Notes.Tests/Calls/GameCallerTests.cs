@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Notes.Core.Actions;
 using Notes.Core.Calls;
 using Notes.Core.Memory;
@@ -915,5 +918,45 @@ public class GameCallerTests
 
         Assert.False(result.Ok);
         Assert.Contains("5 с", result.Details);
+    }
+
+    // Вызовы из двух потоков: каждый уходит со своими данными, счёт отказов у сторожа окна не путается
+    private sealed class ConcurrentRunner : IRemoteRunner
+    {
+        public ConcurrentBag<string> Stubs { get; } = [];
+
+        public RemoteRunResult Run(byte[]? data, Func<uint, byte[]> buildStub)
+        {
+            Stubs.Add(Convert.ToBase64String(buildStub(DataAddress)));
+            return new RemoteRunResult(RemoteRunStatus.Done);
+        }
+    }
+
+    [Fact]
+    public void CallsFromTwoThreadsKeepTheirOwnArguments()
+    {
+        // Мозг и водитель нового пути зовут игру каждый из своего потока, через один GameCaller и один сторож окна
+        PutHost();
+        var runner = new ConcurrentRunner();
+        var watch = new WindowLossWatch(runner);
+        var caller = new GameCaller(_memory, watch, ModuleBase, new GameRoots(_memory, BasePointer, Profile), Profile);
+        using var start = new Barrier(2);
+        var failed = new ConcurrentBag<string>();
+        Task Calls(uint first) => Task.Run(() =>
+        {
+            start.SignalAndWait();
+            for (var i = 0u; i < 1000; i++)
+                if (caller.SelectTarget(first + i) is { Ok: false } refused)
+                    failed.Add(refused.Details);
+        });
+
+        Assert.True(Task.WaitAll([Calls(0x80000000), Calls(0x90000000)], TimeSpan.FromSeconds(30)));
+
+        Assert.Empty(failed);
+        var expected = Enumerable.Range(0, 1000).SelectMany(i => new[] { 0x80000000u + (uint)i, 0x90000000u + (uint)i })
+            .Select(wid => Convert.ToBase64String(StubBuilder.Call(Address(GameFunctions.SelectTarget), CallingConvention.Thiscall, Host, [wid])))
+            .OrderBy(x => x, StringComparer.Ordinal);
+        Assert.Equal(expected, runner.Stubs.OrderBy(x => x, StringComparer.Ordinal));
+        Assert.Null(watch.Broken);
     }
 }
