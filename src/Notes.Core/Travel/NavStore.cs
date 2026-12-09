@@ -187,8 +187,8 @@ public sealed class NavStore(string root)
     }
 
     /// <summary>
-    /// Отпечаток файлов игры, из которых строится квадрат: полный путь папки клиента и размер и время изменения файлов (не
-    /// содержимое — файлы гигабайты): рельеф квадрата и соседей (у края куски берут их узлы), litmodels и trees (.pck/.pkx),
+    /// Отпечаток файлов игры, из которых строится квадрат: размер и время изменения файлов (не содержимое — файлы гигабайты; без
+    /// пути папки клиента — копия клиента в другой папке не перестраивает склад): рельеф квадрата и соседей (у края куски берут их узлы), litmodels и trees (.pck/.pkx),
     /// сцена .ecwld/.ecbsd, описание рельефа, вода (BSData). Общие на карту файлы обновились — перестроится всё, это нормально.
     /// </summary>
     public static string Fingerprint(string gameDirectory, string map, NavGrid grid, int quad)
@@ -211,7 +211,7 @@ public sealed class NavStore(string root)
         if (Directory.Exists(water))
             files.AddRange(Directory.GetFiles(water).OrderBy(f => f, StringComparer.OrdinalIgnoreCase));
 
-        var text = new StringBuilder(Path.GetFullPath(gameDirectory).TrimEnd('\\', '/').ToLowerInvariant());
+        var text = new StringBuilder();
         foreach (var file in files)
         {
             var info = new FileInfo(file);
