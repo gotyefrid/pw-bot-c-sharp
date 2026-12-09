@@ -109,6 +109,26 @@ public class AirNavTests
     }
 
     [Fact]
+    public void CruiseIsSkippedWhenGoalIsFarBelow()
+    {
+        // С плато (480) под обрыв (200), высота перелёта 520: подъём 40 + спуск 320 длиннее перелёта 250 — без неё, по прямой
+        var route = Nav().FindPath(P(-300, 480, 0), P(-50, 205, 0), [], new AirCosts { Cruise = 520 });
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        Assert.Equal(2, route.Points.Count);
+    }
+
+    [Fact]
+    public void DeepGoalIsDescendedToInCone()
+    {
+        // Цель на 300 м ниже высоты перелёта: спуск к ней — наискось в конусе над ней, а не отвесно у самой цели (перебор до предела)
+        // Плато — тело до 478, обрыв у x = −260; кубы у стены обрыва мелкие
+        var route = Nav(Bricks.Box(-1000, -200, 195, -260, 200, 478)).FindPath(P(-700, 480, 0), P(-150, 205, 0), [],
+            new AirCosts { Cruise = 520 });
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        Assert.True(route.Iterations < 120_000, $"кубов {route.Iterations}");
+    }
+
+    [Fact]
     public void StartOnGroundAndGoalAtRockAreReached()
     {
         // Ресурс вплотную к камню: свободное место у цели — рядом, последний отрезок не задевает камень

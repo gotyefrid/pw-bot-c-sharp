@@ -142,13 +142,13 @@ public sealed class AirNav
         NavRoute Done(NavRoute route) => route with { SearchTime = clock.Elapsed };
     }
 
-    // Перелёт короче двух подъёмов до высоты перелёта — без неё; выше потолка — на потолке
+    // Перелёт короче подъёма до высоты перелёта и спуска с неё к цели — без неё; выше потолка — на потолке
     private static AirCosts Effective(Position from, Position to, AirCosts costs)
     {
         if (costs.Cruise is not { } cruise)
             return costs;
         cruise = Math.Min(cruise, AirMap.Ceiling - 1);
-        return from.HorizontalDistanceTo(to) < 2 * (cruise - from.Height) ? costs with { Cruise = null } : costs with { Cruise = cruise };
+        return from.HorizontalDistanceTo(to) < (cruise - from.Height) + (cruise - to.Height) ? costs with { Cruise = null } : costs with { Cruise = cruise };
     }
 
     /// <summary>
@@ -378,7 +378,10 @@ public sealed class AirNav
             var nearEnds = Flat(x, y, from) < costs.EndZone || Flat(x, y, to) < costs.EndZone;
             if (!nearEnds && nav._ground(x, y) is { } g && h < g + costs.Clearance)
                 f *= costs.LowCost;
-            if (costs.Cruise is { } cruise && h < cruise - costs.CruiseSlack && !nearEnds)
+            // Спуск к концу ниже высоты перелёта — в конусе 45° над ним не дороже: цель под обрывом на 300 м ниже перелёта иначе только
+            // отвесно у самой цели, и поиск перебирал всё у стены обрыва до предела кубов
+            if (costs.Cruise is { } cruise && h < cruise - costs.CruiseSlack && !nearEnds
+                && Flat(x, y, from) >= cruise - from.Height && Flat(x, y, to) >= cruise - to.Height)
                 f *= costs.CruiseCost;
             foreach (var m in mobs)
             {
