@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using Notes.Core.Profiles;
 using Notes.Core.Travel;
+using Notes.Core.World;
 
 namespace Notes.Probe;
 
@@ -135,34 +136,27 @@ internal static class NavCommand
         }
         var grid = new NavGrid(files.Width, files.Height, job.Settings);
         var store = new NavStore(job.StoreRoot ?? NavStore.DefaultRoot);
-        // Квадрат — с первой точкой, которой он нужен: её части строятся первыми
-        var quads = new Dictionary<int, (float X, float Y)>();
-        for (var i = 0; i < numbers.Count; i += 2)
-            foreach (var quad in grid.QuadsAround(numbers[i]!.Value, numbers[i + 1]!.Value, new NavMapOptions().NeighbourReach))
-                if (!quads.ContainsKey(quad))
-                    quads[quad] = (numbers[i]!.Value, numbers[i + 1]!.Value);
-        Console.WriteLine($"Квадратов места: {quads.Count} ({string.Join(", ", quads.Keys)})");
-        var clock = Stopwatch.StartNew();
-        var built = 0;
-        foreach (var (quad, near) in quads.Select(q => (q.Key, q.Value)))
+        job = job with { GameDirectory = gameDir! };
+        // Строит сразу, пока ждут: строитель Probe никогда не «занят»
+        int built = 0, code = NavBuildJob.Ok;
+        var prepare = new NavPrepare(grid, TravelKit.PartsBuilt(store, job, files, grid), (quad, x, y) =>
         {
-            var print = NavStore.Fingerprint(gameDir!, job.Map, grid, quad);
-            var ready = Enumerable.Range(0, grid.PartCount).Count(p => store.IsBuilt(profile.Id, job.Map, quad, p, job.Settings, print));
-            if (ready == grid.PartCount)
-            {
-                Console.WriteLine($"Квадрат {quad}: готов");
-                continue;
-            }
-            Console.WriteLine($"Квадрат {quad}: готово частей {ready} из {grid.PartCount} — строю");
-            var task = job with { Quad = quad, NearX = near.X, NearY = near.Y, GameDirectory = gameDir! };
-            var code = exe is null ? task.Build(files, print, quad, Console.WriteLine) : RunProcess(task, exe);
-            if (code != NavBuildJob.Ok)
-            {
+            var task = job with { Quad = quad, NearX = x, NearY = y };
+            code = exe is null ? task.Build(files, NavStore.Fingerprint(gameDir!, job.Map, grid, quad), quad, Console.WriteLine) : RunProcess(task, exe);
+            if (code == NavBuildJob.Ok)
+                built++;
+            else
                 Console.WriteLine($"❌ квадрат {quad} не построен, код {code}");
-                return code;
-            }
-            built++;
-        }
+            return true;
+        }, () => false, Console.WriteLine);
+        var points = Enumerable.Range(0, numbers.Count / 2).Select(i => new Position(numbers[2 * i]!.Value, 0, numbers[2 * i + 1]!.Value));
+        var quads = prepare.Add(points);
+        Console.WriteLine($"Квадратов места: {quads.Count} ({string.Join(", ", quads)})");
+        var clock = Stopwatch.StartNew();
+        while (prepare.Percent is not null && code == NavBuildJob.Ok)
+            prepare.Tick();
+        if (code != NavBuildJob.Ok)
+            return code;
         Console.WriteLine($"Готово: построено квадратов {built}, были готовы {quads.Count - built}, {clock.Elapsed.TotalSeconds:0} с");
         return 0;
     }
