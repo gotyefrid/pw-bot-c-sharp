@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Logging;
+using Notes.Core.Travel;
 using Notes.Core.World;
 
 namespace Notes.Core.Brain.Follow;
@@ -14,20 +15,19 @@ public enum DealStep
 }
 
 /// <summary>
-/// Одна услуга NPC: подойти по прямой (загораживает препятствие — своим обходом, <see cref="ApproachWalk"/>; не автопутём клиента)
-/// на <see cref="TalkDistance"/>, «привет», через <see cref="DialogWait"/> — попросить (взять или сдать задание, выучить скилл),
+/// Одна услуга NPC: подойти водителем (<see cref="DriveAction"/>) на дальность разговора <see cref="Reach.Npc"/> (по прямой с
+/// высотой), «стоять» и «привет» одним ходом, через <see cref="DialogWait"/> — попросить (взять или сдать задание, выучить скилл),
 /// дождаться итога в снимке (<see cref="DealWait"/>), закрыть окно. Не вышло — ещё раз, всего <see cref="Tries"/> раза. Тот же
 /// разговор, что у «Прокачать друида» (<see cref="QuestBehavior"/>), без его скриптов после сдачи.
 /// В полёте (ближе <see cref="TraceRange"/>) и пешком, когда ближе не подойти (NPC этажом выше или ниже), подход и «привет» отдаём
 /// игре — как второй клик по NPC (<see cref="TalkToAction"/>): она сама летит к NPC по прямой, снижаясь, и заговаривает; дальность
 /// разговора — её. Перс встал (<see cref="StillTime"/>) — дошли, окно открыто, дальше — как после своего «привет».
-/// Пешком к NPC на модели (помост, балкон), до пола которого есть наш путь (пандус, лестница, прыжок), — идём им
-/// (<see cref="ApproachWalk.OtherFloor"/>); пути нет — как выше.
+/// Пешком к NPC на модели (помост, балкон) — водителем на его пол (<see cref="Reach.OtherFloor"/>).
 /// </summary>
 public sealed class NpcDeal
 {
     public const int Tries = 3;
-    private const float TalkDistance = 4f;
+    // Под (над) NPC ближе этого по земле — пешком высоту не набрать, м
     private const float NpcStop = 2.5f;
     // В полёте ближе этого (по прямой) подход отдаём игре
     private const float TraceRange = 15f;
@@ -50,11 +50,12 @@ public sealed class NpcDeal
     private Stage _stage;
     private DateTime _at;
     private int _tries;
-    private readonly ApproachWalk _walk = new();
     // Подход игрой: где перс был на прошлом ходу, когда сдвинулся последний раз; игра не дала его начать — больше не просим
     private Position _traceAt;
     private DateTime _movedAt;
     private bool _noTrace;
+    // Поход водителя к NPC: кончился, а до разговора не дошли (стоим под ним, на его пол не дойти) — подход игрой
+    private DriveAction? _drive;
 
     /// <param name="npcTid">К какому NPC (tid).</param>
     /// <param name="key">Что делаем — номер задания или скилла (для списка «не вышло» у вызывающего).</param>
@@ -138,24 +139,21 @@ public sealed class NpcDeal
         if (npc is null)
             return Fail($"NPC {_npcTid} пропал из виду");
 
-        // Говорить — по прямой, с высотой: NPC на этаж выше или ниже сервер не слышит
-        if (npc.Offset.Direct <= TalkDistance)
+        // Говорить — по прямой, с высотой: NPC на этаж выше или ниже сервер не слышит. «Стоять» (забыть поход) и «привет» — одним ходом
+        if (npc.Offset.Direct <= Reach.Npc)
         {
-            _walk.Stop(c);
+            ForgetWalk(c);
             if (c.Runner.BodyBusy(w) is not null)
                 return DealStep.Going;
-            foreach (var walking in c.Mine.OfType<MoveAction>().ToList())
-                c.Forget(walking);
             if (c.Send(new NpcHelloAction(npc.Wid)) == SubmitStatus.Sent)
                 (_stage, _at) = (Stage.Hello, c.Now);
             return DealStep.Going;
         }
 
-        var cannotWalk = npc.Offset.WithinOnFoot(TalkDistance, NpcStop);
-        // Под (над) NPC, но он на другом этаже, куда можно дойти: идём нашим путём на его пол. Не вышло (пути нет) — подход игрой
-        if (cannotWalk && w.Host.Flying != true && ApproachWalk.OtherFloor(c.Planner, w.Host.Position, npc.Position)
-            && _walk.Step(c, npc.Position, npc.Name, TalkDistance))
-            return DealStep.Going;
+        // Под (над) NPC: на другой этаж, куда можно дойти, — водителем на его пол; иначе — подход игрой
+        var drove = _drive is not null && !c.Mine.Contains(_drive);
+        var cannotWalk = npc.Offset.WithinOnFoot(Reach.Npc, NpcStop)
+                         && (w.Host.Flying == true || drove || !Reach.OtherFloor(c.Land, w.Host.Position, npc.Position));
         if (!_noTrace && (w.Host.Flying == true ? npc.Offset.Direct <= TraceRange : cannotWalk))
         {
             var traced = StartTrace(c, npc);
@@ -166,21 +164,34 @@ public sealed class NpcDeal
         if (cannotWalk)
             return Fail($"{npc.Name} {(npc.Offset.Vertical > 0 ? "выше" : "ниже")} на {Math.Abs(npc.Offset.Vertical):0} м — не подойти");
 
-        var point = Toward(w.Host.Position, npc.Position, Math.Max(1f, npc.Offset.FlatWithin(NpcStop)));
-        if (_walk.Step(c, npc.Position, npc.Name, TalkDistance))
+        if (c.Mine.Any(a => a is DriveAction))
             return DealStep.Going;
-        if (c.Mine.OfType<MoveAction>().FirstOrDefault() is { } going && going.Point.HorizontalDistanceTo(point) <= 3)
-            return DealStep.Going;
-        var sent = c.Mine.OfType<MoveAction>().Any() ? c.Replace(new MoveAction(point, 2f)) : c.Send(new MoveAction(point, 2f));
-        return sent == SubmitStatus.Failed ? Fail("не идёт к NPC") : DealStep.Going;
+        var options = new DriveOptions
+        {
+            Reach = Reach.Npc, Near = npc.Position, What = npc.Name, Air = w.Host.Flying == true ? new AirCosts() : null,
+        };
+        var drive = new DriveAction(npc.Position, options);
+        switch (c.Send(drive))
+        {
+            case SubmitStatus.Failed:
+                return Fail("не идёт к NPC");
+            case SubmitStatus.Sent:
+                _drive = drive;
+                break;
+        }
+        return DealStep.Going;
+    }
+
+    private static void ForgetWalk(BrainContext c)
+    {
+        foreach (var walking in c.Mine.Where(a => a is MoveAction or DriveAction).ToList())
+            c.Forget(walking);
     }
 
     // Подход и «привет» — игрой, как второй клик по NPC. null — игра не дала (нет функций в профиле): дальше сами
     private DealStep? StartTrace(BrainContext c, NpcInfo npc)
     {
-        _walk.Stop(c);
-        foreach (var walking in c.Mine.OfType<MoveAction>().ToList())
-            c.Forget(walking);
+        ForgetWalk(c);
         switch (c.Send(new TalkToAction(npc.Wid)))
         {
             case SubmitStatus.Sent:
@@ -214,15 +225,5 @@ public sealed class NpcDeal
     {
         Failed = why;
         return DealStep.Failed;
-    }
-
-    // Точка на линии от перса к цели, не доходя до неё stop метров; высота — цели
-    private static Position Toward(Position from, Position to, float stop)
-    {
-        var dx = to.X - from.X;
-        var dy = to.Y - from.Y;
-        var length = (float)Math.Sqrt(dx * dx + dy * dy);
-        var keep = length <= stop ? 0f : (length - stop) / length;
-        return new Position(from.X + dx * keep, to.Height, from.Y + dy * keep);
     }
 }

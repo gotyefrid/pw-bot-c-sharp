@@ -52,7 +52,7 @@ public sealed class FollowPortalBehavior(LeaderBoard board) : IBehavior
         }
 
         c.Log.Info("Главный кастует «Городской портал» — кастую тоже");
-        foreach (var walking in c.Mine.OfType<MoveAction>().ToList())
+        foreach (var walking in c.Mine.Where(a => a is MoveAction or DriveAction).ToList())
             c.Forget(walking);
         c.Send(new SkillAction(skill, 0, approach: true, title: "Городской портал"));
         Status = "портал за главным: кастую";

@@ -11,8 +11,7 @@ using Notes.Core.Travel;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
-using Bricks = Notes.Tests.Navigation.Bricks;
-using TravelBricks = Notes.Tests.Travel.Bricks;
+using Bricks = Notes.Tests.Travel.Bricks;
 
 namespace Notes.Tests.Brain;
 
@@ -214,7 +213,7 @@ public class FollowModeTests
     {
         // Главный на мосту 5 м прямо над помощником: не «рядом» — водитель ведёт на мост по въезду
         _settings.Follow.Path = FollowPath.Obstacles;
-        _land = FakeLand.Flat(0, null, TravelBricks.Box(20, -3, 4.5f, 60, 3, 5), TravelBricks.Ramp(0, -3, -1, 20, 3, 0, 5));
+        _land = FakeLand.Flat(0, null, Bricks.Box(20, -3, 4.5f, 60, 3, 5), Bricks.Ramp(0, -3, -1, 20, 3, 0, 5));
         _me.Position = new Position(40, 0, 0);
         _leader.Position = new Position(40.5f, 5, 0);
 
@@ -387,7 +386,7 @@ public class FollowModeTests
     public void LeaderFlies_WeInWater_TakeOffByDriver()
     {
         // Водитель всплывёт и нажмёт «Полёт»; висеть — над поверхностью, а не у точки под водой
-        _land = FakeLand.Flat(-10, TravelBricks.Pool(-50, -50, 100, 0));
+        _land = FakeLand.Flat(-10, Bricks.Pool(-50, -50, 100, 0));
         _leader.Flying = true;
         _leader.Position = new Position(2, 300, 0);
         _me.InWater = true;
@@ -1032,22 +1031,32 @@ public class FollowModeTests
     }
 
     // Помост 4 м (x 10…20, y 0…10) и пандус к нему с запада (x 0…10, y 0…4, 22°)
-    private static Land DaisLand() => FakeLand.Flat(0, null, TravelBricks.Box(10, 0, -1, 20, 10, 4), TravelBricks.Ramp(0, 0, -1, 10, 4, 0, 4));
+    private static Land DaisLand() => FakeLand.Flat(0, null, Bricks.Box(10, 0, -1, 20, 10, 4), Bricks.Ramp(0, 0, -1, 10, 4, 0, 4));
 
-    // Помост 4 м (x 10…20, y 0…10) и пандус к нему с запада (x 0…10, y 0…4, 22°); место уже прочитано
-    private static PathPlanner DaisPlanner()
+    [Fact]
+    public void LeaderHandedIn_NpcFar_DriverToTalkReach_ThenStandAndHelloAtOnce()
     {
-        var planner = new PathPlanner((_, _, _, _) => Bricks.Space(0, Bricks.Box(10, 0, -1, 20, 10, 4), Bricks.Ramp(0, 0, -1, 10, 4, 0, 4)));
-        planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0));
-        return planner;
+        AddNpc(_me, Giver, 30);
+        _me.Quests = [Quest(done: 10)];
+        _leader.Quests = [Quest(done: 10)];
+        Tick();
+
+        _leader.Quests = [];
+        Tick();
+        Assert.Equal(["drive (30,0; 0,0; h 0,0) дальность 4,5 — Старейшина"], _actions.Calls);
+
+        // Подошли на 4,5 м, водитель ещё не сказал «дошёл»: «стоять» и «привет» одним ходом
+        _me.Position = new Position(26, 0, 0);
+        Tick();
+        Assert.Equal(["drive (30,0; 0,0; h 0,0) дальность 4,5 — Старейшина", "drive (26,0; 0,0; h 0,0) стоять", "npc-hello"], _actions.Calls);
     }
 
     [Fact]
-    public void LeaderHandedIn_NpcOnDais_WalksUpByOurPath()
+    public void LeaderHandedIn_NpcOnDais_DriverLeadsUp()
     {
-        // NPC на помосте у края, мы внизу под ним: раньше — «выше на 4 м» и подход игрой; путь на помост по пандусу есть — идём им
-        _planner = DaisPlanner();
-        _me.Position = _leader.Position = new Position(9, 0, 8);
+        // NPC на помосте у края, мы внизу под ним: раньше — «выше на 4 м» и подход игрой; на его пол ведёт водитель
+        _land = DaisLand();
+        _me.Position = _leader.Position = new Position(8.8f, 0, 8);
         _me.Npcs.Add(new NpcInfo(0x80103F91, 0x80103F91, NpcKind.Npc, NpcState.Standing, 0, new Position(11, 4, 8), "Фан Шэн", 0) { Tid = (int)Giver });
         _me.Quests = [Quest(done: 10)];
         _leader.Quests = [Quest(done: 10)];
@@ -1058,27 +1067,27 @@ public class FollowModeTests
         Tick();
 
         Assert.DoesNotContain("talk 80103F91", _actions.Calls);
-        Assert.Contains(_actions.Calls, c => c.StartsWith("move"));
+        Assert.Equal(["drive (11,0; 8,0; h 4,0) дальность 4,5 — Фан Шэн"], _actions.Calls);
         Assert.Null(_stopped);
     }
 
     [Fact]
-    public void LeaderHandedIn_NpcOnDaisWithoutWayUp_GameLeadsToNpc()
+    public void LeaderHandedIn_NpcOnDaisDriverCouldNotGetUp_GameLeadsToNpc()
     {
-        // Помост без пандуса и без прыжков: нашего пути нет — как раньше, подход игрой
-        _planner = new PathPlanner((_, _, _, _) => Bricks.Space(0, Bricks.Box(10, 0, -1, 20, 10, 4)));
-        _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0));
-        _me.Position = _leader.Position = new Position(9, 0, 8);
+        // Водитель на помост не довёл (пути нет — «ближе нельзя»), а мы всё под NPC: подход игрой
+        _land = DaisLand();
+        _me.Position = _leader.Position = new Position(8.8f, 0, 8);
         _me.Npcs.Add(new NpcInfo(0x80103F91, 0x80103F91, NpcKind.Npc, NpcState.Standing, 0, new Position(11, 4, 8), "Фан Шэн", 0) { Tid = (int)Giver });
         _me.Quests = [Quest(done: 10)];
         _leader.Quests = [Quest(done: 10)];
         Tick();
-
         _leader.Quests = [];
-        for (var i = 0; i < 16 && !_actions.Calls.Contains("talk 80103F91"); i++)
-            Tick();
+        Tick();
 
-        Assert.Contains("talk 80103F91", _actions.Calls);
+        Driver.Finish(DriveStatus.Arrived, "ближе нельзя");
+        Tick();
+
+        Assert.Equal("talk 80103F91", _actions.Calls.Last());
     }
 
     // Игра выдала задание-сообщение: в журнале новое задание, и тут же открылось окно NPC

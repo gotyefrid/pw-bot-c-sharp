@@ -138,7 +138,7 @@ public sealed class FollowTeleportBehavior(LeaderBoard board) : IBehavior
             _rune = null;
             return false;
         }
-        foreach (var walking in c.Mine.OfType<MoveAction>().ToList())
+        foreach (var walking in c.Mine.Where(a => a is MoveAction or DriveAction).ToList())
             c.Forget(walking);
         if (c.Runner.BodyBusy(w) is not null)
             return true;
