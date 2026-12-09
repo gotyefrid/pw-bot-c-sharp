@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using Notes.Core.GameFiles;
 using Notes.Core.Travel;
 using Xunit;
 
@@ -68,6 +69,39 @@ public sealed class NavStoreTests : IDisposable
     }
 
     [Fact]
+    public void BodiesAreWrittenAndReadBackExactly()
+    {
+        var store = new NavStore(_root);
+        ConvexBrush[] bodies =
+        [
+            Bricks.Box(1, 2, -1, 3, 4, 2.5f),
+            Bricks.Ramp(10, 0, 0, 20, 4, 0, 3),
+            Bricks.Wire(0, 30, 5, 2),
+            Bricks.Box(40, 40, 0, 41, 41, 9, BrushKind.Tree),
+        ];
+        store.WriteBodies("s", "world", 7, bodies, "abc");
+
+        var read = store.ReadBodies("s", "world", 7, "abc");
+        Assert.NotNull(read);
+        Assert.Equal(bodies.Length, read!.Count);
+        for (var i = 0; i < bodies.Length; i++)
+        {
+            var (a, b) = (bodies[i], read[i]);
+            Assert.Equal((a.MinX, a.MinHeight, a.MinY, a.MaxX, a.MaxHeight, a.MaxY), (b.MinX, b.MinHeight, b.MinY, b.MaxX, b.MaxHeight, b.MaxY));
+            Assert.Equal(a.Planes, b.Planes);
+            Assert.Equal((a.Kind, a.Wire), (b.Kind, b.Wire));
+        }
+        Assert.True(read[2].Wire);
+
+        // Другой отпечаток или квадрат, оборванный файл — нет тел (читать из файлов игры)
+        Assert.Null(store.ReadBodies("s", "world", 7, "другой"));
+        Assert.Null(store.ReadBodies("s", "world", 8, "abc"));
+        var path = store.BodiesPath("s", "world", 7);
+        File.WriteAllBytes(path, File.ReadAllBytes(path).Take(60).ToArray());
+        Assert.Null(store.ReadBodies("s", "world", 7, "abc"));
+    }
+
+    [Fact]
     public void IndexListsBuiltParts()
     {
         var store = new NavStore(_root);
@@ -126,10 +160,19 @@ public sealed class NavStoreTests : IDisposable
         Assert.Equal(4, store.ReadIndex("s", "world").Quads["2"].Parts.Count);
         // Ближняя к точке часть — первой: правая верхняя (номер 1)
         Assert.StartsWith("  часть  1 ", log[1]);
+        // Тела квадрата для Местности — в складе с тем же отпечатком
+        Assert.Single(store.ReadBodies("s", "world", 2, "abc")!);
 
         log.Clear();
         Assert.Equal(NavBuildJob.Ok, job.Build(map, "abc", 2, log.Add));
-        Assert.Contains(log, l => l.Contains("построено частей 0") && l.Contains("уже были готовы 4"));
+        Assert.Contains(log, l => l.Contains("построено частей 0") && l.Contains("уже были готовы 4") && l.Contains("тела уже были"));
+
+        // Сетка готова, тел нет (склад до тел) — строитель пишет только тела
+        File.Delete(store.BodiesPath("s", "world", 2));
+        log.Clear();
+        Assert.Equal(NavBuildJob.Ok, job.Build(map, "abc", 2, log.Add));
+        Assert.Contains(log, l => l.Contains("построено частей 0") && l.Contains("тел 1"));
+        Assert.Single(store.ReadBodies("s", "world", 2, "abc")!);
 
         using (store.LockQuad("s", "world", 2))
             Assert.Equal(NavBuildJob.Busy, job.Build(map, "other", 2, log.Add));

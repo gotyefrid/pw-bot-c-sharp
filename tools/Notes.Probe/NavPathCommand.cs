@@ -77,10 +77,10 @@ internal static class NavPathCommand
             Console.WriteLine($"❌ {problem}");
             return 2;
         }
-        var land = new Land(files);
         var settings = job.Settings;
         var grid = new NavGrid(files.Width, files.Height, settings);
         var store = new NavStore(job.StoreRoot ?? NavStore.DefaultRoot);
+        var land = new Land(files, store.BodiesFor(profile.Id, files));
 
         // Высота 0 — не знаю: пол по Местности у земли
         from = WithFloor(land, from);

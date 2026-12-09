@@ -97,10 +97,10 @@ internal static class NavGoCommand
                 Console.WriteLine($"{clock.Elapsed.TotalSeconds,6:0.0} {line}");
         }
 
-        var land = new Land(files);
+        var store = new NavStore(job.StoreRoot ?? NavStore.DefaultRoot);
+        var land = new Land(files, store.BodiesFor(profile.Id, files));
         goal = NavPathCommand.WithFloor(land, goal);
         var from = start.Host.Position;
-        var store = new NavStore(job.StoreRoot ?? NavStore.DefaultRoot);
         Print($"Перс {Fmt(from)}, цель {Fmt(goal)}, по прямой {from.HorizontalDistanceTo(goal):0} м; склад {store.Root}"
               + (margin is { } mm ? $"; обход агра, запас {mm:0.#} м" : ""));
         using var nav = NavMap.Open(store, profile.Id, files, job.Settings, land, log: Print);

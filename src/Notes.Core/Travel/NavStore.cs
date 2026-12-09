@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Serialization;
+using Notes.Core.GameFiles;
 using Notes.Core.Resources;
 using Notes.Core.Settings;
 
@@ -21,6 +22,10 @@ namespace Notes.Core.Travel;
 /// отпечатка файлов игры, int квадрат, int часть, int кусков, на кусок — int x, int y, int слоёв и слои (int длина, сжатый слой
 /// TileCache); int переходов, на переход — байт вида и 7 float (откуда x, h, y; куда x, h, y; радиус). Строки — как у BinaryWriter.
 /// </para>
+/// <para>
+/// Тела квадрата для Местности — <c>&lt;квадрат&gt;\bodies.bin</c>: «NBOD», int версия, строка отпечатка, int квадрат, int тел, на
+/// тело — 6 float коробки (min x, h, y; max x, h, y), байт вида, байт «трос», int плоскостей и по 4 float на плоскость (nx, nh, ny, d).
+/// </para>
 /// Не совпали версия, параметры или отпечаток — часть считается непостроенной. Пишет только строитель: часть — атомарно
 /// (временный файл → подмена), index.json — под своим замком; квадрат строит один процесс (замок квадрата).
 /// </summary>
@@ -30,6 +35,8 @@ public sealed class NavStore(string root)
     public const int FormatVersion = 1;
 
     private const string Magic = "NNAV";
+    private const string BodiesMagic = "NBOD";
+    private const int BodiesVersion = 2;
     private const string IndexFile = "index.json";
 
     /// <summary>Замок постройки, не обновлявшийся дольше, — брошен (строитель освежает его после каждой части).</summary>
@@ -53,6 +60,87 @@ public sealed class NavStore(string root)
 
     public string PartPath(string server, string map, int quad, int part)
         => Path.Combine(MapFolder(server, map), quad.ToString(CultureInfo.InvariantCulture), part.ToString(CultureInfo.InvariantCulture) + ".bin");
+
+    public string BodiesPath(string server, string map, int quad)
+        => Path.Combine(MapFolder(server, map), quad.ToString(CultureInfo.InvariantCulture), "bodies.bin");
+
+    /// <summary>Записать тела квадрата для Местности (свои и заходящие от соседей) атомарно; размер файла.</summary>
+    public long WriteBodies(string server, string map, int quad, IReadOnlyList<ConvexBrush> bodies, string fingerprint)
+    {
+        var path = BodiesPath(server, map, quad);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temp = $"{path}.{System.Diagnostics.Process.GetCurrentProcess().Id}.tmp";
+        using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+        using (var w = new BinaryWriter(new BufferedStream(stream), Encoding.UTF8))
+        {
+            w.Write(Encoding.ASCII.GetBytes(BodiesMagic));
+            w.Write(BodiesVersion);
+            w.Write(fingerprint);
+            w.Write(quad);
+            w.Write(bodies.Count);
+            foreach (var b in bodies)
+            {
+                foreach (var f in new[] { b.MinX, b.MinHeight, b.MinY, b.MaxX, b.MaxHeight, b.MaxY })
+                    w.Write(f);
+                w.Write((byte)b.Kind);
+                w.Write(b.Wire);
+                w.Write(b.Planes.Count);
+                foreach (var p in b.Planes)
+                {
+                    w.Write(p.NX);
+                    w.Write(p.NH);
+                    w.Write(p.NY);
+                    w.Write(p.D);
+                }
+            }
+        }
+        var bytes = new FileInfo(temp).Length;
+        if (File.Exists(path))
+            File.Replace(temp, path, destinationBackupFileName: null);
+        else
+            File.Move(temp, path);
+        return bytes;
+    }
+
+    /// <summary>Тела квадрата из склада; нет файла, битый, другая версия или отпечаток — null (читать из файлов игры).</summary>
+    public IReadOnlyList<ConvexBrush>? ReadBodies(string server, string map, int quad, string fingerprint)
+    {
+        var path = BodiesPath(server, map, quad);
+        if (!File.Exists(path))
+            return null;
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var r = new BinaryReader(new BufferedStream(stream), Encoding.UTF8);
+            if (Encoding.ASCII.GetString(r.ReadBytes(4)) != BodiesMagic || r.ReadInt32() != BodiesVersion || r.ReadString() != fingerprint
+                || r.ReadInt32() != quad)
+                return null;
+            var bodies = new ConvexBrush[r.ReadInt32()];
+            for (var i = 0; i < bodies.Length; i++)
+            {
+                float minX = r.ReadSingle(), minH = r.ReadSingle(), minY = r.ReadSingle(), maxX = r.ReadSingle(), maxH = r.ReadSingle(), maxY = r.ReadSingle();
+                var kind = (BrushKind)r.ReadByte();
+                var wire = r.ReadBoolean();
+                var planes = new ConvexBrush.Plane[r.ReadInt32()];
+                for (var j = 0; j < planes.Length; j++)
+                    planes[j] = new ConvexBrush.Plane(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+                bodies[i] = new ConvexBrush(minX, minH, minY, maxX, maxH, maxY, planes, wire) { Kind = kind };
+            }
+            return bodies;
+        }
+        catch (Exception e) when (e is IOException or EndOfStreamException or UnauthorizedAccessException or ArgumentException
+                                       or OverflowException or OutOfMemoryException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Источник тел для <see cref="Land"/>: тела квадрата из склада с отпечатком этого квадрата; нет — null.</summary>
+    public Func<int, IReadOnlyList<ConvexBrush>?> BodiesFor(string server, MapFiles files)
+    {
+        var grid = new NavGrid(files.Width, files.Height, new NavSettings());
+        return quad => ReadBodies(server, files.Map, quad, Fingerprint(files.GameDirectory, files.Map, grid, quad));
+    }
 
     /// <summary>Замок постройки квадрата; строит другой живой процесс — null.</summary>
     public NavLock? LockQuad(string server, string map, int quad)

@@ -48,6 +48,7 @@ public sealed class Land
 
     private readonly Func<float, float, float?> _ground;
     private readonly MapFiles? _map;
+    private readonly Func<int, IReadOnlyList<ConvexBrush>?>? _stored;
     private readonly TileCache<BodyIndex>? _quads;
     private readonly BodyIndex? _bodies;
     private SceneWater? _water;
@@ -56,10 +57,15 @@ public sealed class Land
     [ThreadStatic] private static Floor[]? _column;
     [ThreadStatic] private static ConvexBrush[]?[]? _around;
 
-    /// <summary>Местность по файлам карты: тела квадрата индексируются при первом вопросе о нём (чтение квадрата — секунды).</summary>
-    public Land(MapFiles map)
+    /// <summary>
+    /// Местность по файлам карты: тела квадрата индексируются при первом вопросе о нём. Тела — из склада
+    /// (<paramref name="stored"/>, <see cref="NavStore.BodiesFor"/>: доли секунды), а нет там — из файлов игры (свои и соседних
+    /// квадратов: до 20 с).
+    /// </summary>
+    public Land(MapFiles map, Func<int, IReadOnlyList<ConvexBrush>?>? stored = null)
     {
         _map = map;
+        _stored = stored;
         _ground = map.Terrain.GroundAt;
         // Индексы — стольких же последних квадратов, сколько тел держит MapFiles
         _quads = new TileCache<BodyIndex>(16);
@@ -433,7 +439,7 @@ public sealed class Land
     private BodyIndex IndexQuad(int quad)
     {
         var (minX, minY, maxX, maxY) = _map!.QuadBounds(quad);
-        return new BodyIndex(_map.BodiesIn(minX, minY, maxX, maxY), minX, minY, maxX, maxY);
+        return new BodyIndex(_stored?.Invoke(quad) ?? _map.BodiesIn(minX, minY, maxX, maxY), minX, minY, maxX, maxY);
     }
 
     // Трос раздут (ConvexBrush.WirePad) — лежит во всех клетках, которые задевает раздутый

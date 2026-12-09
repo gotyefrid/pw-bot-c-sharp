@@ -189,8 +189,18 @@ public sealed record NavBuildJob
                        + $"пик {self.PeakWorkingSet64 >> 20} МБ"
                        + (part.Errors > 0 ? $"; ⚠ не построено кусков {part.Errors}: {FirstError(part)}" : ""));
             }
+            // Тела для Местности: без них первое чтение квадрата в боте — десятки секунд (модели свои и восьми соседей)
+            var bodies = "тела уже были";
+            if (store.ReadBodies(Server, Map, quad, fingerprint) is null)
+            {
+                var clock = Stopwatch.StartNew();
+                var (minX, minY, maxX, maxY) = builder.Grid.QuadBounds(quad);
+                var list = map.BodiesIn(minX, minY, maxX, maxY);
+                var size = store.WriteBodies(Server, Map, quad, list, fingerprint);
+                bodies = $"тел {list.Count}, {size / 1024.0 / 1024:0.0} МБ, {clock.Elapsed.TotalSeconds:0.0} с";
+            }
             report($"Квадрат {quad} готов: построено частей {built} за {total.Elapsed.TotalSeconds:0} с ({bytes / 1024.0 / 1024:0.0} МБ), "
-                   + $"уже были готовы {ready}");
+                   + $"уже были готовы {ready}; {bodies}");
             return Ok;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
