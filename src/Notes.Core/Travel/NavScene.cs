@@ -1,0 +1,152 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+using Notes.Core.World;
+
+namespace Notes.Core.Travel;
+
+/// <summary>
+/// Отладка нового пути в 3D для браузера (three.js): рельеф, вода, тела, многоугольники сетки цветом по виду пола, препятствия
+/// (NPC, агр, места застреваний), путь с точками. Страница одна, снимок вшит в неё. Оси сцены: x — восток, y — высота,
+/// z = −y мира (север — от зрителя).
+/// </summary>
+public static class NavScene
+{
+    /// <summary>Страница со снимком прямоугольника мира.</summary>
+    public static string Page(IMapGeometry map, float minX, float minY, float maxX, float maxY, IEnumerable<NavPolygon> polygons,
+        IEnumerable<NavObstacleShape> obstacles, NavRoute? route, Position from, Position to, string info)
+    {
+        var json = new StringBuilder("{");
+        var step = Math.Max(map.GroundStep, Math.Max(maxX - minX, maxY - minY) / 250);
+        int nx = (int)Math.Ceiling((maxX - minX) / step) + 1, ny = (int)Math.Ceiling((maxY - minY) / step) + 1;
+        json.Append($"\"minX\":{F(minX)},\"minY\":{F(minY)},\"step\":{F(step)},\"nx\":{nx},\"ny\":{ny},\"ground\":[");
+        Grid((x, y) => map.GroundAt(x, y));
+        // Вода — высота поверхности там, где она выше земли
+        json.Append("],\"water\":[");
+        Grid((x, y) => map.WaterSurfaceAt(x, y) is { } w && map.GroundAt(x, y) is { } g && w > g ? w : null);
+        json.Append("],\"bodies\":[");
+        json.Append(string.Join(",", map.BodiesIn(minX, minY, maxX, maxY).Select(b =>
+            $"[{(b.Kind == GameFiles.BrushKind.Tree ? 1 : 0)},{string.Join(",", b.Corners().Select(c => $"{F(c.X)},{F(c.H)},{F(c.Y)}"))}]")));
+        json.Append("],\"polys\":[");
+        json.Append(string.Join(",", polygons.Select(p => $"[{(int)p.Area},{string.Join(",", p.Points.Select(F))}]")));
+        json.Append("],\"obstacles\":[");
+        json.Append(string.Join(",", obstacles.Select(o => $"[{F(o.X)},{F(o.H)},{F(o.Y)},{F(o.Radius)},{F(o.Height)},{(int)o.Area}]")));
+        json.Append("],\"path\":[");
+        json.Append(string.Join(",", (route?.Points ?? []).Select(p => $"[{F(p.At.X)},{F(p.At.Height)},{F(p.At.Y)},{(int)p.Area}]")));
+        json.Append($"],\"from\":[{F(from.X)},{F(from.Height)},{F(from.Y)}],\"to\":[{F(to.X)},{F(to.Height)},{F(to.Y)}],");
+        json.Append($"\"info\":\"{info.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n")}\"}}");
+        return Html.Replace("/*SCENE*/null", json.ToString());
+
+        void Grid(Func<float, float, float?> value)
+        {
+            for (var j = 0; j < ny; j++)
+                for (var i = 0; i < nx; i++)
+                {
+                    if (i + j > 0)
+                        json.Append(',');
+                    json.Append(value(minX + i * step, minY + j * step) is { } v ? F(v) : "null");
+                }
+        }
+    }
+
+    private static string F(float v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+
+    private static string F(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+
+    private const string Html = """
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>Навсетка: путь</title>
+<style>
+ html,body{margin:0;height:100%;background:#1b1f24;color:#dde;font:13px system-ui,sans-serif;overflow:hidden}
+ #info{position:absolute;left:12px;top:10px;background:#000b;padding:8px 10px;border-radius:6px;max-width:72ch;line-height:1.5;white-space:pre-wrap}
+ .k{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+ label{cursor:pointer;user-select:none}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head><body><div id="info"><span id="text"></span>
+<span class="k" style="background:#4caf50"></span>земля <span class="k" style="background:#2196f3"></span>вода <span class="k" style="background:#ffb300"></span>полоса у стен <span class="k" style="background:#e53935"></span>агр
+<span class="k" style="background:#c77dff"></span>тела <span class="k" style="background:#f06292"></span>запрет (NPC, застревание) <span class="k" style="background:#fff"></span>путь
+<label><input type="checkbox" id="mesh" checked> сетка</label> <label><input type="checkbox" id="bodies" checked> тела</label> <label><input type="checkbox" id="ground" checked> рельеф</label>
+<small>Мышь: левая — крутить, правая — сдвиг, колесо — ближе. Север — от вас.</small></div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
+const S = /*SCENE*/null;
+const V = (x, h, y) => new THREE.Vector3(x, h, -y);
+const $ = id => document.getElementById(id);
+const AREA = { 1: 0x4caf50, 2: 0x2196f3, 3: 0xffb300, 4: 0xe53935 };
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x1b1f24);
+const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.3, 20000);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight); renderer.setPixelRatio(devicePixelRatio); document.body.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.0); sun.position.set(300, 500, 200); scene.add(sun);
+const controls = new OrbitControls(camera, renderer.domElement);
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+$('text').textContent = S.info + '\n';
+
+// Рельеф и вода — сеткой узлов
+function grid(values, color, opacity) {
+  const geo = new THREE.BufferGeometry(), pos = [], idx = [];
+  for (let j = 0; j < S.ny; j++) for (let i = 0; i < S.nx; i++) { const p = V(S.minX + i * S.step, values[j * S.nx + i] ?? -1e4, S.minY + j * S.step); pos.push(p.x, p.y, p.z); }
+  for (let j = 0; j < S.ny - 1; j++) for (let i = 0; i < S.nx - 1; i++) {
+    const a = j * S.nx + i, b = a + 1, c = a + S.nx, d = c + 1;
+    if ([a, b, c, d].some(k => values[k] === null)) continue;
+    idx.push(a, c, b, b, c, d);
+  }
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeVertexNormals();
+  return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color, transparent: opacity < 1, opacity, side: THREE.DoubleSide, depthWrite: opacity >= 1 }));
+}
+const ground = grid(S.ground, 0x6d7a5a, 1); scene.add(ground);
+scene.add(grid(S.water, 0x2196f3, 0.35));
+const bodies = new THREE.Group(); scene.add(bodies);
+const bodyMat = [new THREE.MeshLambertMaterial({ color: 0xc77dff, transparent: true, opacity: 0.55 }), new THREE.MeshLambertMaterial({ color: 0x2e7d32, transparent: true, opacity: 0.45 })];
+for (const b of S.bodies) {
+  const pts = []; for (let k = 1; k < b.length; k += 3) pts.push(V(b[k], b[k + 1], b[k + 2]));
+  try { bodies.add(new THREE.Mesh(new ConvexGeometry(pts), bodyMat[b[0]])); } catch (e) { }
+}
+
+// Сетка: многоугольники веером, чуть выше пола; края — линиями
+const mesh = new THREE.Group(); scene.add(mesh);
+const byArea = {}, edges = [];
+for (const p of S.polys) {
+  const a = p[0], v = []; for (let k = 1; k < p.length; k += 3) v.push(V(p[k], p[k + 1] + 0.05, p[k + 2]));
+  const t = byArea[a] ??= [];
+  for (let k = 1; k + 1 < v.length; k++) t.push(v[0], v[k], v[k + 1]);
+  for (let k = 0; k < v.length; k++) edges.push(v[k], v[(k + 1) % v.length]);
+}
+for (const a in byArea) {
+  const geo = new THREE.BufferGeometry().setFromPoints(byArea[a]);
+  mesh.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: AREA[a] ?? 0x999999, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false })));
+}
+mesh.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(edges), new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35 })));
+
+// Препятствия — цилиндры от ног
+for (const [x, h, y, r, tall, area] of S.obstacles) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, tall, 24, 1, area !== 0),
+    new THREE.MeshLambertMaterial({ color: area === 4 ? 0xe53935 : 0xf06292, transparent: true, opacity: area === 4 ? 0.15 : 0.6, side: THREE.DoubleSide, depthWrite: false }));
+  m.position.copy(V(x, h + tall / 2, y)); scene.add(m);
+}
+
+// Путь: отрезки цветом вида пола, точки — шарики; откуда — зелёный, куда — красный
+function ball(p, r, color) { const m = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), new THREE.MeshLambertMaterial({ color })); m.position.copy(V(p[0], p[1], p[2])); scene.add(m); }
+for (let i = 1; i < S.path.length; i++) {
+  const a = S.path[i - 1], b = S.path[i];
+  const geo = new THREE.BufferGeometry().setFromPoints([V(a[0], a[1] + 0.3, a[2]), V(b[0], b[1] + 0.3, b[2])]);
+  scene.add(new THREE.Line(geo, new THREE.LineBasicMaterial({ color: a[3] === 1 ? 0xffffff : AREA[a[3]] ?? 0xffffff })));
+}
+for (const p of S.path) ball([p[0], p[1] + 0.3, p[2]], 0.35, 0xffffff);
+ball(S.from, 0.9, 0x3ddc84); ball(S.to, 0.9, 0xff5252);
+scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(...S.from), V(...S.to)]), new THREE.LineDashedMaterial({ color: 0x888888, dashSize: 3, gapSize: 2 })).computeLineDistances());
+
+const c = V(...S.from); camera.position.copy(c).add(new THREE.Vector3(-40, 60, 90)); controls.target.copy(c);
+$('mesh').onchange = () => mesh.visible = $('mesh').checked;
+$('bodies').onchange = () => bodies.visible = $('bodies').checked;
+$('ground').onchange = () => ground.visible = $('ground').checked;
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+</script></body></html>
+""";
+}
