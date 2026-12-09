@@ -178,7 +178,7 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
             // поход за ним), потом лечим
             var range = c.World.Skill(c.Skills.HealPet)?.Range is { } r ? r - 1 : 0;
             if (c.World.Npcs.FirstOrDefault(n => n.Wid == pet.ActiveWid) is { } petNpc
-                && _walk.Approach(c, petNpc.Position, "пета", range) == DriveStatus.Walking)
+                && _walk.Approach(c, petNpc.Position, "пета", range) != DriveStatus.Arrived)
             {
                 Status = "иду к пету";
                 return true;

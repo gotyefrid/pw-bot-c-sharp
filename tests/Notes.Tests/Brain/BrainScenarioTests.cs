@@ -1342,6 +1342,30 @@ public class BrainScenarioTests
     }
 
     [Fact]
+    public void LootDriverFailedGoesStraightThenPicksInReach()
+    {
+        // Водитель не довёл — 5 с одна команда напрямик к месту на дальности, подбор — только в дальности (игра сама не подводит)
+        KillMobForLoot();
+        _world.TargetWid = 0;
+        Driver.Teleport = false;
+        _world.Ground.Add(new GroundItem(0, 0xC0000001, 8094, GroundItemKind.Item, new Position(7, 0, 0), "Мягкий мех"));
+        Tick();
+        Tick();
+        Assert.StartsWith("drive (7,0; 0,0; h 0,0)", LastCall);
+
+        Driver.Finish(DriveStatus.Failed, "застрял");
+        Tick();
+        Tick();
+        Assert.Single(_actions.Calls, c => c.StartsWith("move "));
+        Assert.Equal(5, _actions.MovePoints.Single().X, 1);
+        Assert.DoesNotContain("pickup-approach C0000001", _actions.Calls);
+
+        _world.Position = new Position(5, 0, 0);
+        Tick();
+        Assert.Equal("pickup-approach C0000001", LastCall);
+    }
+
+    [Fact]
     public void LootWaitsWhileCasting()
     {
         // Скилл, заказанный по живому мобу, кастуется уже после его смерти — подбор в это время клиент отбрасывает

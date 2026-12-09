@@ -53,7 +53,7 @@ public class BrainStatsTests
         Tick();
         _world.Replace(wolf, m => m with { State = NpcState.Dead });
         _world.TargetWid = 0;
-        _world.Ground.Add(new GroundItem(0, 0xC0000001, 3044, GroundItemKind.Money, new Position(3, 0, 0), "Монета"));
+        _world.Ground.Add(new GroundItem(0, 0xC0000001, 3044, GroundItemKind.Money, new Position(2, 0, 0), "Монета"));
         Tick();
         Assert.Contains("pickup-approach C0000001", _actions.Calls);
 

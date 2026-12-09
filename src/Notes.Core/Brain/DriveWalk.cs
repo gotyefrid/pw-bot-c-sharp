@@ -17,7 +17,7 @@ public sealed class DriveWalk
     // Цель сдвинулась больше этого — сказать водителю, м (новый путь он берёт сам: дальше 3 м и не чаще раза в секунду)
     private const float GoalMoved = 0.5f;
 
-    // Подход не вышел — столько подходит само действие (игра ведёт сама), новых походов не начинаем
+    // Подход не вышел — столько идём одной командой напрямик, новых походов не начинаем
     private static readonly TimeSpan OffFor = TimeSpan.FromSeconds(5);
 
     // Итог старше этого (поведение не ходило: ход был у других) — уже не про этот ход: новый поход
@@ -27,6 +27,7 @@ public sealed class DriveWalk
     private ActionOutcome? _done;
     private DateTime _doneAt;
     private DateTime _offUntil;
+    private MoveAction? _straight;
 
     /// <summary>Идёт ли поход.</summary>
     public bool Active => _drive is not null;
@@ -82,7 +83,8 @@ public sealed class DriveWalk
     /// <summary>
     /// Подойти на дальность <paramref name="reach"/> (по прямой с высотой, <see cref="Reach"/>): пешком — к месту на дальности на этаже
     /// цели, в полёте — к ней самой. <see cref="DriveStatus.Arrived"/> — в дальности (или подходить не нужно): делать действие;
-    /// <see cref="DriveStatus.Failed"/> — не дойти, следующие 5 с подходит само действие (новых походов нет).
+    /// <see cref="DriveStatus.Failed"/> — водитель не довёл (<see cref="Failure"/>): следующие 5 с — одна команда напрямик к месту на
+    /// дальности (<see cref="DriveStatus.Walking"/>, новых походов нет). Действие — только в дальности.
     /// </summary>
     /// <param name="priority">Важность похода: у копания фоновая — бой, если нападут, её перебьёт.</param>
     /// <param name="avoidAggro">Обходить агр мобов (к ресурсу); к мобу, которого бьём, — нет (если не включено в настройках).</param>
@@ -97,12 +99,30 @@ public sealed class DriveWalk
             return DriveStatus.Arrived;
         }
         if (c.Now < _offUntil)
-            return DriveStatus.Failed;
+            return Straight(c, target, reach, priority);
+        _straight = null;
 
         var status = Step(c, target, Options(c, what, avoidAggro, air) with { Reach = reach }, priority);
         if (status == DriveStatus.Failed)
+        {
             _offUntil = c.Now + OffFor;
+            Straight(c, target, reach, priority);
+        }
         return status;
+    }
+
+    // Одна команда напрямик к месту на дальности (без пути) на паузу после неудачи водителя; дошли не в дальности — стоим до конца паузы
+    private DriveStatus Straight(BrainContext c, Position target, float reach, ActionPriority priority)
+    {
+        if (_straight is null)
+        {
+            var host = c.World.Host;
+            var stand = Reach.Stand(host.Position, target, Math.Max(Reach.Margin, reach - Reach.Margin));
+            var move = new MoveAction(stand, Reach.Margin, fly: host.Flying == true, swim: host.InWater == true) { Priority = priority };
+            if (c.Replace(move) == SubmitStatus.Sent)
+                _straight = move;
+        }
+        return DriveStatus.Walking;
     }
 
     /// <summary>Как идти: обход агра (по просьбе поведения или везде по настройке) с запасом из настроек; летим — лётом.</summary>
@@ -127,11 +147,13 @@ public sealed class DriveWalk
     {
         if (_drive is { } drive && c.Mine.Contains(drive))
             c.Forget(drive);
-        (_drive, _done, _offUntil) = (null, null, default);
+        if (_straight is { } straight && c.Mine.Contains(straight))
+            c.Forget(straight);
+        (_drive, _done, _offUntil, _straight) = (null, null, default, null);
     }
 
     /// <summary>Сброс без контекста (бот остановлен): походы исполнитель сбросит сам.</summary>
-    public void Reset() => (_drive, _done, _offUntil) = (null, null, default);
+    public void Reset() => (_drive, _done, _offUntil, _straight) = (null, null, default, null);
 
     private DriveStatus Fail(string why)
     {

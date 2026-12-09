@@ -134,7 +134,7 @@ public sealed class LootBehavior : IBehavior
         }
 
         // Сначала подходим водителем на дальность подбора, потом подбор
-        if (_walk.Approach(c, item.Position, item.Name, Reach.Pickup) == DriveStatus.Walking)
+        if (_walk.Approach(c, item.Position, item.Name, Reach.Pickup) != DriveStatus.Arrived)
         {
             Status = $"лут: иду к {item.Name}";
             return true;
