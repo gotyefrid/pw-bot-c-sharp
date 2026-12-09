@@ -43,7 +43,7 @@ public sealed class TerrainHeights
         _read = ReadTile;
         BlockRows = (int)Math.Round(height / blockSize);
         BlockColumns = (int)Math.Round(width / blockSize);
-        BlocksPerTile = (int)Math.Round(MoveMap.TileSize / blockSize);
+        BlocksPerTile = (int)Math.Round(SceneObstacles.TileSize / blockSize);
     }
 
     public float Width { get; }
@@ -95,9 +95,9 @@ public sealed class TerrainHeights
     {
         var row = (tile - 1) / columns;
         var column = (tile - 1) % columns;
-        var minX = column * MoveMap.TileSize - columns * MoveMap.TileSize / 2f;
-        var minY = (rows - row - 1) * MoveMap.TileSize - rows * MoveMap.TileSize / 2f;
-        return (minX, minY, minX + MoveMap.TileSize, minY + MoveMap.TileSize);
+        var minX = column * SceneObstacles.TileSize - columns * SceneObstacles.TileSize / 2f;
+        var minY = (rows - row - 1) * SceneObstacles.TileSize - rows * SceneObstacles.TileSize / 2f;
+        return (minX, minY, minX + SceneObstacles.TileSize, minY + SceneObstacles.TileSize);
     }
 
     /// <summary>Номер квадрата (с 1) по точке мира; null — за краем карты.</summary>

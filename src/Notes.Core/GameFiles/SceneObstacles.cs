@@ -294,6 +294,11 @@ public sealed class ConvexBrush
 /// </summary>
 public sealed class SceneObstacles
 {
+    /// <summary>
+    /// Сторона квадрата карты, м: файлы мира (рельеф, тела, папки litmodels) поделены на квадраты по 1024 м, центр карты — (0, 0).
+    /// </summary>
+    public const int TileSize = 1024;
+
     private const string Archive = "litmodels.pck";
     private const int MoxbMagic = 0x42584F4D;
     private const int ModelListMagic = 0x42534446;
@@ -341,8 +346,8 @@ public sealed class SceneObstacles
     /// <summary>Номер квадрата карты (как папка в litmodels) с точкой (x, y); вне карты — null.</summary>
     public static int? TileNumber(float x, float y, int rows, int columns)
     {
-        var column = (int)Math.Floor((x + columns * MoveMap.TileSize / 2f) / MoveMap.TileSize);
-        var rowFromSouth = (int)Math.Floor((y + rows * MoveMap.TileSize / 2f) / MoveMap.TileSize);
+        var column = (int)Math.Floor((x + columns * TileSize / 2f) / TileSize);
+        var rowFromSouth = (int)Math.Floor((y + rows * TileSize / 2f) / TileSize);
         if (column < 0 || column >= columns || rowFromSouth < 0 || rowFromSouth >= rows)
             return null;
         return (rows - 1 - rowFromSouth) * columns + column + 1;

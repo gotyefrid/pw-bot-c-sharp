@@ -14,7 +14,7 @@ namespace Notes.Core.Travel;
 public sealed class NavGrid(float mapWidth, float mapHeight, NavSettings settings)
 {
     /// <summary>Сторона квадрата карты, м (файлы рельефа и моделей — по квадратам).</summary>
-    public const float QuadSize = MoveMap.TileSize;
+    public const float QuadSize = SceneObstacles.TileSize;
 
     public float MapWidth { get; } = mapWidth;
     public float MapHeight { get; } = mapHeight;
