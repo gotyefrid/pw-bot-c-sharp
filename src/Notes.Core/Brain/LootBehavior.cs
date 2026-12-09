@@ -149,7 +149,7 @@ public sealed class LootBehavior : IBehavior
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
-        _walk.OnOutcome(outcome);
+        _walk.OnOutcome(c, outcome);
         if (outcome.Action is not PickupAction pickup)
             return;
 

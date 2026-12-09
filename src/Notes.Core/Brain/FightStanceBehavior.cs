@@ -3,6 +3,7 @@ using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
+using Notes.Core.Travel;
 using Notes.Core.World;
 
 namespace Notes.Core.Brain;
@@ -12,7 +13,8 @@ namespace Notes.Core.Brain;
 /// летающий (на земле не живёт) напал, а перс на земле — взлетаем. Иначе пет летает выше, чем дотянется наземный моб, тот уходит
 /// в «возврат» (неуязвим), и бой тянется без толку. Где живёт моб, не знаем — ничего не делаем.
 /// От кого уходим (<see cref="DangerZones.Flee"/>: опасный, «не драться») — не трогаем: там решает уход.
-/// В наборе — перед петом: пет зовётся по позе перса (на земле — наземный). Не сели/не взлетели дважды на этого моба — деремся как есть.
+/// В наборе — перед петом: пет зовётся по позе перса (на земле — наземный). Садится водитель (сначала остановиться, не в воду: под нами
+/// вода — к ближайшей суше), взлёт — «Полёт» на месте; каст сначала прервать. Не сели/не взлетели дважды на этого моба — деремся как есть.
 /// </summary>
 public sealed class FightStanceBehavior : IBehavior
 {
@@ -51,21 +53,15 @@ public sealed class FightStanceBehavior : IBehavior
             return true;
         }
 
-        // Под нами вода — сначала к ближайшей суше: в воде наземного пета не призвать, а бой без пета — смерть (03.12)
-        if (!wantUp && DryGround(c, mob) is { } dry)
-        {
-            Status = "лечу к суше, чтобы сесть — моб наземный";
-            if (!c.Mine.OfType<MoveAction>().Any())
-                c.Send(new MoveAction(dry, LandNear, fly: true) { Priority = ActionPriority.Normal });
-            return true;
-        }
-
         // Каст ещё идёт — игра «Полёт» не примет: сначала прервать
-        if (w.Host.IsCasting)
+        if (w.Host.IsCasting && !_land.Active)
         {
             Status = "прерываю каст, чтобы " + (wantUp ? "взлететь" : "сесть");
             return c.Send(new CancelAction("каст")) is not SubmitStatus.Failed;
         }
+
+        if (!wantUp)
+            return Land(c, mob);
 
         var sent = c.Send(new FlyAction(wantUp) { Priority = ActionPriority.Normal });
         if (sent == SubmitStatus.Sent)
@@ -79,31 +75,36 @@ public sealed class FightStanceBehavior : IBehavior
         return sent is not SubmitStatus.Failed;
     }
 
-    // Садиться прямо здесь — над сушей ближе этого, м
-    private const float LandNear = 2f;
+    // Сесть здесь водителем: остановиться, не в воду (под нами вода — к ближайшей суше; в воде наземного пета не призвать, а бой без
+    // пета — смерть, 03.12). Место — одно на посадку
+    private readonly DriveWalk _land = new();
 
-    // Куда лететь садиться: под нами вода — ближайшая суша (решаем один раз на моба); суша под нами или суши рядом нет — null
-    private Position? _landAt;
-    private uint _landFor;
-
-    private Position? DryGround(BrainContext c, NpcInfo mob)
+    private bool Land(BrainContext c, NpcInfo mob)
     {
-        var here = c.World.Host.Position;
-        if (_landFor != mob.Wid)
+        var starting = !_land.Active;
+        var options = new DriveOptions { What = "посадки", Air = new AirCosts(), Land = true };
+        switch (_land.Step(c, _land.Goal ?? c.World.Host.Position, options))
         {
-            _landFor = mob.Wid;
-            _landAt = null;
-            if (DryLand.Wet(c, here.X, here.Y, here.Height))
-            {
-                _landAt = DryLand.Nearest(c, here) ?? DryLand.Nearest(c, here, clear: 0);
-                c.Log.Info(_landAt is { } dry
-                    ? $"{mob.Name} наземный, а внизу вода — лечу к суше в {here.HorizontalDistanceTo(dry):0} м и сяду там"
-                    : $"{mob.Name} наземный, внизу вода, а суши ближе {DryLand.Search:0} м нет — сажусь в воду");
-            }
+            case DriveStatus.Walking:
+                if (starting && _land.Active)
+                {
+                    _mob = mob.Wid;
+                    c.Log.Info($"{mob.Name} наземный, а я в воздухе — сажусь, чтобы драться на земле");
+                }
+                Status = "сажусь — моб наземный";
+                return true;
+            case DriveStatus.Failed:
+                if (++_fails >= FailsToGiveUp)
+                {
+                    _gaveUp.Add(mob.Wid);
+                    _fails = 0;
+                    c.Log.Warning($"Не смог сесть {FailsToGiveUp} раза ({_land.Failure}) — дерусь как есть");
+                }
+                return false;
+            default:
+                _fails = 0;
+                return false;
         }
-        if (_landAt is { } at && here.HorizontalDistanceTo(at) <= LandNear)
-            _landAt = null;
-        return _landAt;
     }
 
     // С кем деремся: напавший, иначе цель боя
@@ -113,6 +114,7 @@ public sealed class FightStanceBehavior : IBehavior
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
+        _land.OnOutcome(c, outcome);
         if (outcome.Action is not FlyAction fly || _mob == 0)
             return;
         if (outcome.Status is ActionStatus.Confirmed)
@@ -130,8 +132,7 @@ public sealed class FightStanceBehavior : IBehavior
 
     public void Reset()
     {
-        _landAt = null;
-        _landFor = 0;
+        _land.Reset();
         _mob = 0;
         _fails = 0;
         _gaveUp.Clear();

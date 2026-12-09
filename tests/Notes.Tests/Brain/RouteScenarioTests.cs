@@ -1012,21 +1012,21 @@ public class RouteScenarioTests
         _actions.Calls.Clear();
 
         Tick();
-        Assert.Equal(["fly-toggle"], _actions.Calls);
+        // Садится водитель: остановиться, не в воду (под нами вода — к суше), «Полёт»
+        Assert.Equal(["drive (0,0; 0,0; h 0,0) воздух сесть — посадки"], _actions.Calls);
         Assert.Contains(_log, e => e.Message == "Волк наземный, а я в воздухе — сажусь, чтобы драться на земле");
 
         _world.Flying = false;
+        Driver.Finish(DriveStatus.Arrived);
         Tick();
         Tick(1);
         Assert.Contains(_actions.Calls, a => a.StartsWith("select") || a.StartsWith("attack"));
     }
 
     [Fact]
-    public void GroundMobAttackingOverWater_BotFliesToDryLandBeforeLanding()
+    public void GroundMobAttackingWhileFlying_NotLandedTwice_FightsInAir()
     {
-        // Под персом (0, 0) вода до x 12: садиться не в воду — к ближайшей суше не ближе 5 м от воды (x 20), там «Полёт»
-        OurPath();
-        _wet = (x, _) => x < 12;
+        // Водитель дважды не посадил (агр вокруг, суши нет) — деремся как есть, в воздухе
         AirRoute(0, 300);
         _settings.Combat.UseSword = true;
         _world.Flying = true;
@@ -1034,18 +1034,18 @@ public class RouteScenarioTests
         Tick();
         var wolf = _world.AddMob(0x80000002, "Волк", 4, targetWid: FakeWorld.HostWid, hp: 100);
         _world.Replace(wolf, m => m with { Habitat = Habitat.Ground });
-        _actions.Calls.Clear();
 
-        Tick();
-        Assert.DoesNotContain("fly-toggle", _actions.Calls);
-        Assert.True(_actions.FlyPoints.Last().X >= 12, $"летим в {_actions.FlyPoints.Last()}");
-        Assert.Contains(_log, e => e.Message.StartsWith("Волк наземный, а внизу вода — лечу к суше в 20 м"));
-
-        // Долетели до суши — садимся
-        _world.Position = _actions.FlyPoints.Last();
-        _actions.Calls.Clear();
+        for (var i = 0; i < 2; i++)
+        {
+            Tick();
+            Assert.EndsWith("воздух сесть — посадки", _actions.Calls.Last(c => c.StartsWith("drive (")));
+            Driver.Finish(DriveStatus.Failed, "садиться негде");
+            Tick();
+        }
         Tick(1);
-        Assert.Contains("fly-toggle", _actions.Calls);
+
+        Assert.Contains(_log, e => e.Message == "Не смог сесть 2 раза (садиться негде) — дерусь как есть");
+        Assert.Contains(_actions.Calls, a => a.StartsWith("select") || a.StartsWith("attack"));
     }
 
     [Fact]

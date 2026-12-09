@@ -486,7 +486,7 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         return new Position(mob.X + (from.X - mob.X) * k, mob.Height + (from.Height - mob.Height) * k, mob.Y + (from.Y - mob.Y) * k);
     }
 
-    public void OnOutcome(BrainContext c, ActionOutcome outcome) => _walk.OnOutcome(outcome);
+    public void OnOutcome(BrainContext c, ActionOutcome outcome) => _walk.OnOutcome(c, outcome);
 
     public void Observe(BrainContext c, IBehavior? acted)
     {

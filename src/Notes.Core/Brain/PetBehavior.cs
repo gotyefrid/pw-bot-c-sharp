@@ -333,8 +333,8 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
         // Не призвался — в центр фарма; дошли или не дошли до центра — зовём снова оттуда, где стоим
         if (outcome.Action is SummonPetAction && outcome.Status is ActionStatus.Rejected or ActionStatus.Timeout)
             _toCenter = true;
-        _center.OnOutcome(outcome);
-        _walk.OnOutcome(outcome);
+        _center.OnOutcome(c, outcome);
+        _walk.OnOutcome(c, outcome);
         if (outcome.Action is UseItemAction { Use: ItemUse.PetFood } feed && outcome.Status != ActionStatus.Failed)
             c.Log.Info(_feeding.Report(feed.Item.Tid, outcome.Status == ActionStatus.Confirmed, c.Now));
     }

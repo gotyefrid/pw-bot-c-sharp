@@ -174,7 +174,7 @@ public sealed class ReturnBehavior : IBehavior
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
-        _walk.OnOutcome(outcome);
+        _walk.OnOutcome(c, outcome);
         // Напрямик не дошли — не долбим заново каждый шаг (поход водителя — по его итогу, в WalkOn)
         if (outcome.Action is MoveAction && outcome.Status is ActionStatus.Rejected or ActionStatus.Timeout or ActionStatus.Failed)
             _nextTry = c.Now + RetryAfter;

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Travel;
@@ -20,8 +20,12 @@ public sealed class DriveWalk
     // Подход не вышел — столько подходит само действие (игра ведёт сама), новых походов не начинаем
     private static readonly TimeSpan OffFor = TimeSpan.FromSeconds(5);
 
+    // Итог старше этого (поведение не ходило: ход был у других) — уже не про этот ход: новый поход
+    private static readonly TimeSpan Stale = TimeSpan.FromSeconds(1);
+
     private DriveAction? _drive;
     private ActionOutcome? _done;
+    private DateTime _doneAt;
     private DateTime _offUntil;
 
     /// <summary>Идёт ли поход.</summary>
@@ -46,6 +50,8 @@ public sealed class DriveWalk
         if (_done is { } done)
         {
             (_drive, _done) = (null, null);
+            if (c.Now - _doneAt > Stale)
+                done = done with { Status = ActionStatus.Cancelled };
             if (done.Status == ActionStatus.Confirmed)
                 return DriveStatus.Arrived;
             if (done.Status != ActionStatus.Cancelled)
@@ -110,10 +116,10 @@ public sealed class DriveWalk
         };
 
     /// <summary>Итог своего действия (поведение отдаёт все свои итоги — чужие походы здесь не в счёт).</summary>
-    public void OnOutcome(ActionOutcome outcome)
+    public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
         if (ReferenceEquals(outcome.Action, _drive))
-            _done = outcome;
+            (_done, _doneAt) = (outcome, c.Now);
     }
 
     /// <summary>Бросить поход (цель сменилась, дошли сами): водитель — «стоять».</summary>
