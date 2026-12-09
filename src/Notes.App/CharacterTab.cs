@@ -1376,7 +1376,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
     /// <summary>
     /// Отладка (Ctrl+Shift+D, не для игрока): открыть в браузере живую 3D-картинку «как видит бот» — землю, камни, мобов,
-    /// куда идёт и умный путь туда.
+    /// куда идёт и путь водителя туда.
     /// </summary>
     /// <summary>Кнопка «3D» вверху окна: выключена — включить и открыть (как Ctrl+Shift+D), включена — выключить сервер.</summary>
     public ICommand LiveSceneCommand => _liveSceneCommand ??= new RelayCommand(() =>

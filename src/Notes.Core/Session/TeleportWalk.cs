@@ -21,7 +21,7 @@ public sealed record GoResult(bool Arrived, string Text, Position At);
 /// справочнику игры, <see cref="WorldReader.TeleportsOf"/>), выбрать, подойти (<paramref name="walk"/> — водителем: поход кончается
 /// «стоять», а «стоять» и «привет» игра принимает одним ходом — замер), «привет», дождаться окна мастера, через секунду — просьба,
 /// ждать перса у точки, закрыть окно. Не перенёс — точку в <paramref name="refused"/> (больше не просим) и пешком. Агент
-/// (<see cref="ClientConnection.Go"/>) и Probe go --teleport.
+/// (<see cref="ClientConnection.Go"/>) и Probe nav go --teleport.
 /// </summary>
 /// <param name="walk">Дойти до точки за время (водитель: кончает поход «стоять»).</param>
 /// <param name="act">Действие в игру с проверкой результата.</param>

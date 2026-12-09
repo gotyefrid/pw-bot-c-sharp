@@ -869,7 +869,7 @@ internal static class ActCommands
                 if (npc is null)
                     return null;
 
-                // По прямой (автопуть до NPC в городе петляет — под мост и т. п.) в точку рядом с NPC: на линии от перса к нему,
+                // По прямой в точку рядом с NPC: на линии от перса к нему,
                 // не доходя NpcStop метров, — не упираться в него. Высота — NPC (земля у него)
                 var hostAt = w.Host.Position;
                 var dx = npc.Position.X - hostAt.X;

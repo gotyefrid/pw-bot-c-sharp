@@ -404,7 +404,7 @@ public sealed class TargetSettings : SettingsPart
     public bool ReturnToCenter { get => _returnToCenter; set => Set(ref _returnToCenter, value); }
 
     private ApproachPath _returnPath = ApproachPath.Smart;
-    /// <summary>Как бежать в центр: с автопутём или напрямик (отдельно от подхода к мобу).</summary>
+    /// <summary>Как бежать в центр: нашим путём или напрямик (отдельно от подхода к мобу).</summary>
     public ApproachPath ReturnPath { get => _returnPath; set => Set(ref _returnPath, value); }
 
     private bool _reviveAndReturn;
