@@ -144,6 +144,18 @@ public class AirDriveTests
     }
 
     [Fact]
+    public void UnknownFlyingAnswersWithoutCommands()
+    {
+        // Сервер без поля «где перс»: понятный отказ, ни «Полёт», ни «лететь»
+        var drive = new AirDrive(Nav(), Bricks.Flat(200), new Position(30, 210, 0), new DriveOptions { Air = new AirCosts() }, background: false);
+        var step = drive.Tick(new DateTime(2026, 1, 1), new DriveHost(new Position(-30, 200, 0), HasFlyer: true));
+        Assert.True(drive.Done);
+        Assert.Equal(DriveStatus.Failed, drive.State.Status);
+        Assert.Contains("не знаем, летит ли", drive.State.Reason);
+        Assert.True(step.Command is null or { Move: DriveMove.Stand });
+    }
+
+    [Fact]
     public void StuckInAirFailsAfterRetries()
     {
         var body = new AirBody(new Position(-30, 210, 0), 200) { Flying = true, Frozen = true };
