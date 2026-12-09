@@ -4,6 +4,7 @@ using Notes.Core.Actions;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
+using Notes.Core.Travel;
 using Notes.Core.World;
 
 namespace Notes.Core.Brain;
@@ -15,7 +16,8 @@ namespace Notes.Core.Brain;
 /// не видны, и перс стоял бы там вечно. Центр в воздухе (точку запоминали в полёте), а перс ниже его больше чем на
 /// <see cref="NearCenter"/> (сел копать) — тоже не на месте: снизу мобов в воздухе клиенту не видно; взлетаем и поднимаемся к
 /// центру. Только что выкопали ресурс — внутри радиуса ждём не <see cref="IdleInside"/>, а <see cref="IdleBefore"/>: копали — значит,
-/// мобов рядом и так не было. Радиус 0 — не возвращаемся. Бег фоновый: любое действие боя его перебивает.
+/// мобов рядом и так не было. Радиус 0 — не возвращаемся. «Умно» — походом водителя (в воздухе — лётом на своей высоте, снизу к
+/// центру в воздухе — взлёт и к нему), «напрямик» — одной командой. Ход фоновый: любое действие боя его перебивает.
 /// </summary>
 public sealed class ReturnBehavior : IBehavior
 {
@@ -53,15 +55,14 @@ public sealed class ReturnBehavior : IBehavior
             return false;
         if (c.Fight.Busy)
         {
-            _walk.Reset();
+            _walk.Stop(c);
             return false;
         }
 
         var w = c.World;
-        // «Умно» — идём нашим путём: каждый ход — шаг ведения (отрезки «напрямик» в обход гор, камней, домов)
         if (_walk.Active)
-            return WalkOn(c, center);
-        if (c.Mine.Any(a => a is MoveAction or FlyAction))
+            return WalkOn(c);
+        if (c.Mine.Any(a => a is MoveAction))
         {
             // Своё ждём — делать всё ещё нечего: взлетели — сразу к центру, без новых 10 с
             _lastIdle = c.Now;
@@ -89,39 +90,40 @@ public sealed class ReturnBehavior : IBehavior
             return false;
         }
 
-        // Под центром в воздухе на земле — сначала взлететь
-        if (below && w.Host.Flying != true)
+        // Под центром в воздухе на земле — взлететь (водитель) и к нему; пет «на время боя» призван — сначала отозвать: отзыв после
+        // взлёта отменил бы полёт
+        var takeOff = below && w.Host.Flying != true;
+        if (takeOff && PetBehavior.RecallBeforeTakeOff(c))
         {
-            // Пет «на время боя» призван — сначала отозвать: отзыв после взлёта отменил бы полёт
-            if (PetBehavior.RecallBeforeTakeOff(c))
-            {
-                Status = "отзываю пета, потом взлетаю к центру фарма";
-                return true;
-            }
-            var takeoff = c.Send(new FlyAction(up: true) { Priority = ActionPriority.Background });
-            if (takeoff == SubmitStatus.Sent)
-                c.Log.Info($"{NoTargets()}, центр фарма в воздухе — взлетаю к нему");
-            Status = "взлетаю к центру фарма";
-            return takeoff is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
+            Status = "отзываю пета, потом взлетаю к центру фарма";
+            return true;
         }
 
-        var smart = c.Settings.Target.ReturnPath == ApproachPath.Smart;
-        if (smart && c.Planner is not null)
+        if (takeOff || c.Settings.Target.ReturnPath == ApproachPath.Smart)
         {
-            c.Log.Info(inside
-                ? below ? $"{NoTargets()} — поднимаюсь к центру фарма, {center.Height - w.Host.Position.Height:0} м вверх"
-                : $"{NoTargets()} — иду в центр фарма, {distance:0} м"
-                : $"Вне радиуса фарма, целей нет — возвращаюсь в центр, {distance:0} м");
-            _below = below;
-            return WalkOn(c, center);
+            c.Log.Info(takeOff ? $"{NoTargets()}, центр фарма в воздухе — взлетаю к нему"
+                : inside
+                    ? below ? $"{NoTargets()} — поднимаюсь к центру фарма, {center.Height - w.Host.Position.Height:0} м вверх"
+                    : $"{NoTargets()} — иду в центр фарма, {distance:0} м"
+                    : $"Вне радиуса фарма, целей нет — возвращаюсь в центр, {distance:0} м");
+            // В воздухе — к центру на своей высоте (ниже центра — к нему, с его высотой): решаем один раз на поход
+            var flying = w.Host.Flying == true || takeOff;
+            var goal = flying && !below ? center with { Height = w.Host.Position.Height } : center;
+            // Не дошёл за вдвое больше, чем бежать напрямик, и ещё 10 с — где-то застрял: пауза и снова (тело не держим 15 мин)
+            _options = DriveWalk.Options(c, "центра фарма", air: takeOff)
+                with { Tolerance = 2f, Limit = TimeSpan.FromSeconds(10 + 2 * w.Host.Position.DistanceTo(goal) / NavCosts.RunSpeed) };
+            if (flying)
+                _options = _options with { Air = new AirCosts { Cruise = goal.Height } };
+            _goal = goal;
+            return WalkOn(c);
         }
 
-        // В воздухе — летим к центру на своей высоте (обычный ход в полёте высоту не держит, а к земле на перелёте — в склон);
-        // в воде — плывём прямо в центр: обычный ход держит глубину и до центра не доводит. Ниже центра в воздухе — к нему, с его высотой
+        // Напрямик одной командой. В воздухе — к центру на своей высоте (обычный ход в полёте высоту не держит, а к земле на перелёте —
+        // в склон); в воде — плывём прямо в центр: обычный ход держит глубину и до центра не доводит. Ниже центра в воздухе — к нему
         var move = w.Host.Flying == true
             ? new MoveAction(below ? center : center with { Height = w.Host.Position.Height }, tolerance: 2f, fly: true) { Priority = ActionPriority.Background }
             : c.Swimming ? new MoveAction(center, tolerance: 2f, swim: true) { Priority = ActionPriority.Background }
-            : new MoveAction(center, tolerance: 2f, smart ? MoveWay.GameRoute : MoveWay.Straight) { Priority = ActionPriority.Background };
+            : new MoveAction(center, tolerance: 2f) { Priority = ActionPriority.Background };
         var sent = c.Send(move);
         if (sent == SubmitStatus.Sent)
             c.Log.Info(inside
@@ -132,18 +134,17 @@ public sealed class ReturnBehavior : IBehavior
         return sent is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
     }
 
-    // Шаг нашего пути к центру: в воздухе — на своей высоте (ниже центра — к нему, с его высотой), как и одной командой
-    private bool WalkOn(BrainContext c, Position center)
+    // Ход похода к центру
+    private bool WalkOn(BrainContext c)
     {
-        var w = c.World;
-        var goal = w.Host.Flying == true && !_below ? center with { Height = w.Host.Position.Height } : center;
-        switch (_walk.Step(c, goal, "центра фарма", tolerance: 2f, ActionPriority.Background))
+        switch (_walk.Step(c, _goal, _options, ActionPriority.Background))
         {
-            case WalkStep.Walking:
+            case DriveStatus.Walking:
                 _lastIdle = c.Now;
                 Status = "возвращаюсь в центр фарма";
                 return true;
-            case WalkStep.Failed:
+            case DriveStatus.Failed:
+                c.Log.Info($"До центра фарма не дойти: {_walk.Failure} — пробую через {RetryAfter.TotalSeconds:0} с");
                 _nextTry = c.Now + RetryAfter;
                 return false;
             default:
@@ -151,9 +152,10 @@ public sealed class ReturnBehavior : IBehavior
         }
     }
 
-    // Наш путь к центру («Умно») и шёл ли он к центру в воздухе снизу
-    private readonly SmartWalk _walk = new();
-    private bool _below;
+    // Поход к центру: куда и как (решено при начале)
+    private readonly DriveWalk _walk = new();
+    private Position _goal;
+    private DriveOptions _options = new();
 
     private string NoTargets() => _afterDig ? "Выкопал, целей рядом нет" : $"Целей рядом нет {IdleInside.TotalSeconds:0} с";
 
@@ -172,10 +174,9 @@ public sealed class ReturnBehavior : IBehavior
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
-        // Не дошли (не взлетели) — не долбим заново каждый шаг
-        // (Отрезки нашего пути — не в счёт: застревания на них разбирает сам SmartWalk)
-        if (outcome.Action is MoveAction or FlyAction && !_walk.Active
-            && outcome.Status is ActionStatus.Rejected or ActionStatus.Timeout or ActionStatus.Failed)
+        _walk.OnOutcome(outcome);
+        // Напрямик не дошли — не долбим заново каждый шаг (поход водителя — по его итогу, в WalkOn)
+        if (outcome.Action is MoveAction && outcome.Status is ActionStatus.Rejected or ActionStatus.Timeout or ActionStatus.Failed)
             _nextTry = c.Now + RetryAfter;
     }
 

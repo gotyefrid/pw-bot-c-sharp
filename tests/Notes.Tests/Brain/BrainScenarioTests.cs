@@ -2837,29 +2837,13 @@ public class BrainScenarioTests
     }
 
     [Fact]
-    public void SmartReturnGoesAroundRockBySmartWalk()
-    {
-        _planner = new PathPlanner((_, _, _, _) => new RockSpace());
-        _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0)); // место уже прочитано
-        FarmAt(50);
-
-        IdleUntilReturn();
-
-        // Первая команда — «напрямик» в обход камня (не в центр и не автопуть игры)
-        var first = _actions.Calls.First(c => c.StartsWith("move"));
-        Assert.DoesNotContain("автопуть", first);
-        Assert.NotEqual("move (50,0; 0,0; h 0,0)", first);
-        Assert.Contains(_log, e => e.Message.StartsWith("Наш путь до центра фарма: путь: по земле"));
-    }
-
-    [Fact]
     public void NoTargetsFarFromCenterRunsBack()
     {
         FarmAt(50);
 
         IdleUntilReturn();
 
-        Assert.Equal(["move (50,0; 0,0; h 0,0) автопуть"], _actions.Calls);
+        Assert.Equal(["drive (50,0; 0,0; h 0,0) — центра фарма"], _actions.Calls);
         Assert.Contains(_log, e => e.Message.StartsWith("Вне радиуса фарма, целей нет — возвращаюсь в центр"));
     }
 
@@ -2921,16 +2905,35 @@ public class BrainScenarioTests
         for (var i = 0; i < 8; i++)
             Tick();
 
-        Assert.Equal(goes ? [$"move ({fromCenter:0.0}; 0,0; h 0,0) автопуть"] : [], _actions.Calls);
+        Assert.Equal(goes ? [$"drive ({fromCenter:0.0}; 0,0; h 0,0) — центра фарма"] : [], _actions.Calls);
         if (goes)
             Assert.Contains(_log, e => e.Message.StartsWith("Целей рядом нет 10 с — иду в центр фарма"));
     }
 
     [Fact]
+    public void ReturnFailedWaitsBeforeTryingAgain()
+    {
+        // Водитель не дошёл — пауза 30 с, а не новый поход на каждом снимке
+        FarmAt(30, radius: 60);
+        Driver.Teleport = false;
+        for (var i = 0; i < 44; i++) // 11 с: через 10 с без целей — в центр
+            Tick();
+        Assert.Equal(["drive (30,0; 0,0; h 0,0) — центра фарма"], _actions.Calls);
+
+        Driver.Finish(DriveStatus.Failed, "застрял");
+        for (var i = 0; i < 40; i++) // 10 с
+            Tick();
+
+        Assert.Single(_actions.Calls);
+        Assert.Contains(_log, e => e.Message == "До центра фарма не дойти: застрял — пробую через 30 с");
+    }
+
+    [Fact]
     public void ReturnNotSentWaitsBeforeTryingAgain()
     {
-        // Бег не отправляется (клиент отказал) — пауза, а не попытка на каждом снимке
+        // «Напрямик»: бег не отправляется (клиент отказал) — пауза, а не попытка на каждом снимке
         FarmAt(30, radius: 60);
+        _settings.Target.ReturnPath = ApproachPath.Direct;
         _actions.Refuse.Add("move");
 
         for (var i = 0; i < 64; i++) // 16 с: через 10 с без целей — в центр, отказ, дальше ждём
@@ -2944,13 +2947,15 @@ public class BrainScenarioTests
     {
         // В воздухе за радиусом — к центру на своей высоте, а не к земле (на перелёте — в склон); сядет уже в радиусе
         FarmAt(30, radius: 60);
+        Driver.Teleport = false;
         _world.Flying = true;
         _world.Position = new Position(-40, 25, 0);
 
         for (var i = 0; i < 44; i++)
             Tick();
 
-        Assert.Equal(["fly (30,0; 0,0; h 25,0)"], _actions.Calls);
+        Assert.Equal(["drive (30,0; 0,0; h 25,0) воздух — центра фарма"], _actions.Calls);
+        Assert.Equal(25, Driver.Options!.Air!.Cruise);
     }
 
     [Fact]
@@ -3114,7 +3119,7 @@ public class BrainScenarioTests
         for (var i = 0; i < 16; i++) // 4 с
             Tick();
 
-        Assert.Equal(["gather C0000001", "move (30,0; 0,0; h 0,0) автопуть"], _actions.Calls);
+        Assert.Equal(["gather C0000001", "drive (30,0; 0,0; h 0,0) — центра фарма"], _actions.Calls);
         Assert.Contains(_log, e => e.Message.StartsWith("Выкопал, целей рядом нет — иду в центр фарма, 18 м"));
     }
 
@@ -3136,8 +3141,9 @@ public class BrainScenarioTests
     [Fact]
     public void ReturnInWaterSwimsToCenterWithItsHeight()
     {
-        // В воде к центру — с его высотой: обычный ход держит глубину и до центра не доводит
+        // «Напрямик» в воде к центру — с его высотой: обычный ход держит глубину и до центра не доводит (водитель плывёт так сам)
         FarmAt(30, radius: 60);
+        _settings.Target.ReturnPath = ApproachPath.Direct;
         _world.InWater = true;
         _world.Position = new Position(0, -6, 0);
 
@@ -3155,7 +3161,7 @@ public class BrainScenarioTests
         _settings.Combat.UseSkill = true;
         _world.AddSkill(299);
         IdleUntilReturn();
-        Assert.StartsWith("move", LastCall);
+        Assert.StartsWith("drive", LastCall);
 
         _world.TargetWid = _world.AddMob(0x80000001, "Волк", 5).Wid;
         Tick();
@@ -3187,12 +3193,13 @@ public class BrainScenarioTests
     {
         // Бежим в центр — моб уже ближе нужного: бьём сразу, не «добегаем» до центра
         FarmAt(50, radius: 48);
+        Driver.Teleport = false;
         _settings.Combat.ComeCloser = true;
         _settings.Combat.ComeCloserDistance = 8;
         _settings.Combat.UseSkill = true;
         _world.AddSkill(299);
         IdleUntilReturn();
-        Assert.StartsWith("move", LastCall);
+        Assert.StartsWith("drive", LastCall);
 
         _world.TargetWid = _world.AddMob(0x80000001, "Волк", 5).Wid;
         Tick();
