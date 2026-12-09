@@ -1,0 +1,48 @@
+using System;
+using Notes.Core.GameFiles;
+using Notes.Core.Travel;
+
+namespace Notes.Tests.Travel;
+
+/// <summary>Тела-кирпичи из плоскостей (как настоящие <see cref="ConvexBrush"/>) и простая местность для проверок без игры.</summary>
+internal static class Bricks
+{
+    // Кирпич-коробка: x minX…maxX, y minY…maxY, высота low…high
+    public static ConvexBrush Box(float minX, float minY, float low, float maxX, float maxY, float high, BrushKind kind = BrushKind.Model)
+        => new(minX, low, minY, maxX, high, maxY,
+        [
+            new ConvexBrush.Plane(0, 1, 0, high), new ConvexBrush.Plane(0, -1, 0, -low),
+            new ConvexBrush.Plane(1, 0, 0, maxX), new ConvexBrush.Plane(-1, 0, 0, -minX),
+            new ConvexBrush.Plane(0, 0, 1, maxY), new ConvexBrush.Plane(0, 0, -1, -minY),
+        ]) { Kind = kind };
+
+    // Пандус вдоль x: верх от from (при x = minX) до to (при x = maxX), низ — low
+    public static ConvexBrush Ramp(float minX, float minY, float low, float maxX, float maxY, float from, float to)
+    {
+        var k = (to - from) / (maxX - minX);
+        return new ConvexBrush(minX, low, minY, maxX, to, maxY,
+        [
+            new ConvexBrush.Plane(-k, 1, 0, from - k * minX), new ConvexBrush.Plane(0, -1, 0, -low),
+            new ConvexBrush.Plane(1, 0, 0, maxX), new ConvexBrush.Plane(-1, 0, 0, -minX),
+            new ConvexBrush.Plane(0, 0, 1, maxY), new ConvexBrush.Plane(0, 0, -1, -minY),
+        ]);
+    }
+
+    // Трос поперёк x = 5 на высоте h, y от −len/2 до len/2: две пары встречных плоскостей без зазора и торцы, как в файлах клиента
+    public static ConvexBrush Rope(float h, float len = 40)
+        => new(5, h, -len / 2, 5, h, len / 2,
+        [
+            new ConvexBrush.Plane(1, 0, 0, 5), new ConvexBrush.Plane(-1, 0, 0, -5),
+            new ConvexBrush.Plane(0, 1, 0, h), new ConvexBrush.Plane(0, -1, 0, -h),
+            new ConvexBrush.Plane(0, 0, 1, len / 2), new ConvexBrush.Plane(0, 0, -1, len / 2),
+        ]);
+
+    // Вода одной клеткой: квадрат minX…minX+side, minY…minY+side, поверхность surface
+    public static SceneWater Pool(float minX, float minY, float side, float surface)
+        => SceneWater.Of([new SceneWater.Area(1, minX, minY, side, 1, 1, surface, [1])]);
+
+    // Ровный рельеф на высоте ground и тела
+    public static Land Flat(float ground, params ConvexBrush[] bodies) => new((_, _) => ground, bodies);
+
+    public static float Slope(float degrees) => (float)Math.Tan(degrees * Math.PI / 180);
+}
