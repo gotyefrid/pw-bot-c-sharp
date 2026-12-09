@@ -6,6 +6,7 @@ using Notes.Core.Brain;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
+using Notes.Core.Travel;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
@@ -23,6 +24,14 @@ public class ExpDrainBehaviorTests
     private readonly List<LogEntry> _log = [];
     private readonly BotSettings _settings = new();
     private IBotRunner? _brain;
+    private FakeDriver? _driver;
+
+    /// <summary>Водитель-подделка (<see cref="FakeDriver"/>): походы — «drive …» в журнале вызовов, итог задаёт тест.</summary>
+    private FakeDriver Driver => _driver ??= new(_actions, _world);
+
+    /// <summary>Местность нового пути (<see cref="FakeLand"/>): своя — до первого хода мозга.</summary>
+    private Land? _land = FakeLand.Flat();
+
     private int _seen;
     private int _flown;
     private int _walked;
@@ -95,11 +104,11 @@ public class ExpDrainBehaviorTests
             if (_brain is not null)
                 return _brain;
             return UseBrain(BotModes.Create(BotMode.FarmMobs, Runner(), Skills, _settings, BrainLog(), random: new Random(1),
-                drainMark: _mark, alert: _alerts.Add));
+                drainMark: _mark, alert: _alerts.Add, land: _land));
         }
     }
 
-    private ActionRunner Runner() => new(new GameControl(_actions), NullLogger.Instance);
+    private ActionRunner Runner() => new(new GameControl(_actions, driver: Driver), NullLogger.Instance);
     private ILogger BrainLog() => new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг");
 
     private IBotRunner UseBrain(IBotRunner brain)
@@ -112,7 +121,7 @@ public class ExpDrainBehaviorTests
     // Свой набор: первым — тот, кто бывает посреди дела, дальше — как у фарма
     private void UseBrainWith(Holder holder)
     {
-        var context = new BrainContext(Runner(), Skills, BrainLog(), new Random(1)) { Settings = _settings.Clone() };
+        var context = new BrainContext(Runner(), Skills, BrainLog(), new Random(1)) { Settings = _settings.Clone(), Land = _land };
         var afterDeath = new DeathReturnBehavior();
         var combat = new CombatBehavior();
         UseBrain(new BotBrain(context, [holder, afterDeath, new ExpDrainBehavior(new DeathDrain(afterDeath), c => c.FarmSpot), combat], combat));
