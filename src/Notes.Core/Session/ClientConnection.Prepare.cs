@@ -1,0 +1,119 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using Notes.Core.Brain;
+using Notes.Core.Logging;
+using Notes.Core.Settings;
+using Notes.Core.Travel;
+using Notes.Core.World;
+
+namespace Notes.Core.Session;
+
+/// <summary>
+/// Карта места заранее (<see cref="NavPrepare"/>): места бота — при «Старт», места мобов и NPC задания — когда оно появилось в журнале,
+/// квадрат перса — раз в 30 с, пока бот работает. Очередь ходит раз в секунду своим таймером (до отключения: начатое достраивает
+/// и после «Стоп»).
+/// </summary>
+public sealed partial class ClientConnection
+{
+    private static readonly TimeSpan PrepareStep = TimeSpan.FromSeconds(1);
+    // Квадрат перса — раз в столько ходов очереди (30 с)
+    private const int HereEvery = 30;
+    // Мест моба задания — ближайших к персу: дальние на другом краю карты строить незачем
+    private const int QuestSpots = 3;
+
+    private readonly object _prepareGate = new();
+    private readonly HashSet<int> _questsSeen = [];
+    private Timer? _prepareTimer;
+    private int _prepareTicks;
+    private QuestGuide? _prepareQuests;
+    private string? _mapStatus;
+
+    /// <summary>Строится карта места — «строится карта места, N %»; null — не строится. Из потока таймера.</summary>
+    public event Action<string?>? MapStatusChanged;
+
+    // «Старт»: места бота — в очередь, таймер очереди — один на подключение
+    private void PrepareMap(TravelKit travel, BotMode mode, BotSettings settings, QuestGuide? quests)
+    {
+        if (travel.Prepare is not { } prepare)
+            return;
+        lock (_prepareGate)
+        {
+            (_prepareQuests, _prepareTicks) = (quests, 0);
+            _questsSeen.Clear();
+        }
+        Queue(prepare, StartPlaces(mode, settings, _lastWorld?.Host.Position));
+        lock (_lock)
+            _prepareTimer ??= new Timer(_ => PrepareTick(prepare), null, PrepareStep, PrepareStep);
+    }
+
+    private void PrepareTick(NavPrepare prepare)
+    {
+        if (!Monitor.TryEnter(_prepareGate))
+            return;
+        try
+        {
+            if (Bot is not null && _lastWorld is { } world)
+            {
+                if (++_prepareTicks % HereEvery == 0)
+                    Queue(prepare, [world.Host.Position]);
+                if (_prepareQuests is { } guide && world.Quests is { } quests)
+                    foreach (var quest in quests.Where(q => _questsSeen.Add(q.Id)))
+                        Queue(prepare, QuestPlaces(guide, quest, world.Host.Position));
+            }
+            prepare.Tick();
+            var status = prepare.Percent is { } percent ? $"строится карта места, {percent} %" : null;
+            if (status != _mapStatus)
+            {
+                _mapStatus = status;
+                MapStatusChanged?.Invoke(status);
+            }
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            // Таймер: исключение отсюда закрыло бы программу
+            _log.Warning($"Карта места: {e.Message}");
+        }
+        finally
+        {
+            Monitor.Exit(_prepareGate);
+        }
+    }
+
+    private void Queue(NavPrepare prepare, IEnumerable<Position> places)
+    {
+        if (prepare.Add(places) is { Count: > 0 } quads)
+            _logger.For(LogSources.Brain).Info($"Карта места: в очередь квадраты {string.Join(", ", quads)}");
+    }
+
+    // Где бот будет ходить: перс, центр фарма, точки маршрута, медитация, NPC ремонта, точка смертей слива
+    private static IEnumerable<Position> StartPlaces(BotMode mode, BotSettings s, Position? here)
+    {
+        if (here is { } h)
+            yield return h;
+        if (mode is BotMode.Clicker or BotMode.Follow)
+            yield break;
+        if (mode == BotMode.GatherResources)
+            foreach (var point in s.Route.Points)
+                yield return point.Position;
+        if (s.Target.SelectedFarmPoint is { } farm)
+            yield return farm.Position;
+        if (s.Meditation.Enabled && s.Meditation.FindPoint() is { } sit)
+            yield return sit.Position;
+        if (s.Repair is { Enabled: true, FromBag: false, Npc: { } npc })
+            yield return npc.Position;
+        if (s.ExpDrain.Enabled && s.ExpDrain.FindDeathPoint() is { } death)
+            yield return death.Position;
+    }
+
+    // Задание: ближайшие места мобов цели и NPC, которому сдавать
+    private static IEnumerable<Position> QuestPlaces(QuestGuide guide, QuestInfo quest, Position here)
+    {
+        foreach (var mob in quest.Monsters)
+            foreach (var spot in guide.Points.Of((int)mob.Tid).OrderBy(p => p.HorizontalDistanceTo(here)).Take(QuestSpots))
+                yield return spot;
+        if (quest.AwardNpc != 0 && guide.Points.Nearest((int)quest.AwardNpc, here) is { } npc)
+            yield return npc;
+    }
+}

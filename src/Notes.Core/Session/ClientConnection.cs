@@ -209,12 +209,13 @@ public sealed partial class ClientConnection : IDisposable
                 _log.Warning($"Функция {name} недоступна: {why}");
 
             var travel = Travel();
+            var quests = mode == BotMode.LevelUp ? LoadQuestGuide() : null;
             // Запас агра — из настроек мозга (их меняют на ходу); мозга ещё нет — из настроек запуска
             IBotRunner? made = null;
             driver = OpenDriver(travel, calls.Caller, () => (made as BotBrain)?.AggroMargin ?? settings.Walk.AggroMargin);
             var runner = new ActionRunner(new GameControl(calls.Caller, new WindowKeys(_game.Pid), _requests, driver), _logger.For(LogSources.Actions));
             var brain = made = BotModes.Create(mode, runner, _profile.Skills, settings, _logger.For(LogSources.Brain), _profile.GatherTools, routeStart,
-                quests: mode == BotMode.LevelUp ? LoadQuestGuide() : null, stats: stats, planner: Planner(), gone: gone,
+                quests: quests, stats: stats, planner: Planner(), gone: gone,
                 drainMark: drainMark, alert: alert, land: travel.Land);
             var memoryLog = _logger.For(LogSources.Memory);
             var inspector = new ProcessInspector(_game);
@@ -230,6 +231,7 @@ public sealed partial class ClientConnection : IDisposable
                 _bot = bot;
             bot.Start();
             WatchLink();
+            PrepareMap(travel, mode, settings, quests);
             return new StartResult(StartStatus.Started);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
@@ -571,6 +573,8 @@ public sealed partial class ClientConnection : IDisposable
             return;
 
         _disposed = true;
+        lock (_lock)
+            _prepareTimer?.Dispose();
         if (StopBotAsync().Wait(StopWait))
         {
             RemoveWindowHandler();
