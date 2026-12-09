@@ -38,11 +38,7 @@ public static class PckArchive
 
     public sealed record Entry(string Path, uint Offset, int Size, int PackedSize);
 
-    public static IReadOnlyList<Entry> List(string pckFile, PckFormat format)
-    {
-        using var stream = Open(pckFile);
-        return ReadEntries(stream, format);
-    }
+    public static IReadOnlyList<Entry> List(string pckFile, PckFormat format) => Table(pckFile, format).Entries;
 
     /// <summary>Содержимое первого файла, путь которого заканчивается на <paramref name="suffix"/>, или null.</summary>
     public static byte[]? ReadFile(string pckFile, string suffix, PckFormat format) => ReadFiles(pckFile, format, suffix)[0];
@@ -51,11 +47,11 @@ public static class PckArchive
     public static byte[]?[] ReadFiles(string pckFile, PckFormat format, params string[] suffixes)
     {
         var files = new byte[]?[suffixes.Length];
+        var table = Table(pckFile, format);
         using var stream = Open(pckFile);
-        foreach (var entry in ReadEntries(stream, format))
+        for (var i = 0; i < suffixes.Length; i++)
         {
-            var i = Array.FindIndex(suffixes, s => entry.Path.EndsWith(s, StringComparison.OrdinalIgnoreCase));
-            if (i < 0 || files[i] is not null)
+            if (table.Find(suffixes[i]) is not { } entry)
                 continue;
 
             stream.Position = entry.Offset;
@@ -64,6 +60,75 @@ public static class PckArchive
         }
 
         return files;
+    }
+
+    // Оглавление большого архива разбирается секунду (litmodels.pck — 99 тыс. записей), а Местность читает его на каждый квадрат —
+    // помним последние, пока файл тот же (размер и время записи)
+    private const int RememberedTables = 4;
+    private static readonly List<(string Key, ArchiveTable Table)> Tables = new();
+
+    private static ArchiveTable Table(string pckFile, PckFormat format)
+    {
+        var continuation = Path.ChangeExtension(pckFile, ".pkx");
+        var key = string.Join("|", Path.GetFullPath(pckFile), Stamp(pckFile), Stamp(continuation), format.Key1, format.Key2, format.OffsetKey,
+            format.TailSize);
+        lock (Tables)
+        {
+            var i = Tables.FindIndex(t => t.Key == key);
+            if (i >= 0)
+                return Tables[i].Table;
+        }
+
+        ArchiveTable table;
+        using (var stream = Open(pckFile))
+            table = new ArchiveTable(ReadEntries(stream, format));
+        lock (Tables)
+        {
+            Tables.RemoveAll(t => t.Key == key);
+            Tables.Add((key, table));
+            if (Tables.Count > RememberedTables)
+                Tables.RemoveAt(0);
+        }
+        return table;
+    }
+
+    private static string Stamp(string path)
+    {
+        var file = new FileInfo(path);
+        return file.Exists ? $"{file.Length}:{file.LastWriteTimeUtc.Ticks}" : "-";
+    }
+
+    /// <summary>Оглавление и поиск по окончанию пути через имя файла: не перебирать все записи на каждый файл.</summary>
+    private sealed class ArchiveTable
+    {
+        private readonly Dictionary<string, List<Entry>> _byName = new(StringComparer.OrdinalIgnoreCase);
+
+        public ArchiveTable(List<Entry> entries)
+        {
+            Entries = entries;
+            foreach (var entry in entries)
+            {
+                var name = FileName(entry.Path);
+                if (!_byName.TryGetValue(name, out var list))
+                    _byName[name] = list = new List<Entry>(1);
+                list.Add(entry);
+            }
+        }
+
+        public IReadOnlyList<Entry> Entries { get; }
+
+        // Первый по оглавлению файл, путь которого кончается на suffix: с папкой («\\skillstr.txt») — среди файлов с тем же именем,
+        // без папки («list_1.txt» подходит и к «iconlist_1.txt») — перебором
+        public Entry? Find(string suffix)
+        {
+            var candidates = suffix.IndexOfAny(['\\', '/']) < 0 ? Entries : _byName.TryGetValue(FileName(suffix), out var list) ? list : [];
+            foreach (var entry in candidates)
+                if (entry.Path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                    return entry;
+            return null;
+        }
+
+        private static string FileName(string path) => path.Substring(path.LastIndexOfAny(['\\', '/']) + 1);
     }
 
     private static Stream Open(string pckFile)
