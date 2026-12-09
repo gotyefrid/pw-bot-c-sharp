@@ -49,6 +49,15 @@ public sealed class NavGrid(float mapWidth, float mapHeight, NavSettings setting
         return (x, top - size, x + size, top);
     }
 
+    /// <summary>Часть квадрата, в которой точка мира (точка — в квадрате).</summary>
+    public int PartAt(int quad, float x, float y)
+    {
+        var (minX, _, _, maxY) = QuadBounds(quad);
+        var last = PartsPerSide - 1;
+        int column = (int)Math.Floor((x - minX) / Settings.PartSize), row = (int)Math.Floor((maxY - y) / Settings.PartSize);
+        return Math.Min(last, Math.Max(0, row)) * PartsPerSide + Math.Min(last, Math.Max(0, column));
+    }
+
     /// <summary>Части квадрата: ближние к точке — первыми (без точки — по порядку).</summary>
     public IReadOnlyList<int> PartsByDistance(int quad, float? nearX, float? nearY)
     {

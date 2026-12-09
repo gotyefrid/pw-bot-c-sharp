@@ -1,0 +1,765 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using DotRecast.Core.Numerics;
+using DotRecast.Detour;
+using DotRecast.Detour.TileCache;
+using DotRecast.Detour.TileCache.Io.Compress;
+using Notes.Core.World;
+
+namespace Notes.Core.Travel;
+
+/// <summary>Сетка вокруг перса: сколько держать в памяти и как дробить работу.</summary>
+public sealed record NavMapOptions
+{
+    /// <summary>Соседний квадрат подгружается, если точка ближе стольких метров к его краю.</summary>
+    public float NeighbourReach { get; init; } = 200;
+
+    /// <summary>Квадратов в памяти не больше (лишние — давно не нужные — выгружаются).</summary>
+    public int MaxQuads { get; init; } = 4;
+
+    /// <summary>
+    /// Слоёв на кусок в среднем — запас мест под куски (maxTiles DtNavMesh/DtTileCache): в городе до 17 слоёв на кусок, в среднем
+    /// по квадрату — меньше 2.
+    /// </summary>
+    public int LayersPerTile { get; init; } = 4;
+
+    /// <summary>Работа за раз (подгрузка, перестройка кусков после препятствий), мс: между порциями — вопросы спрашивающих.</summary>
+    public int SliceMs { get; init; } = 10;
+
+    /// <summary>Непостроенную часть проверять в складе снова не чаще этого (строитель достраивает квадрат).</summary>
+    public TimeSpan RecheckMissing { get; init; } = TimeSpan.FromSeconds(10);
+}
+
+/// <summary>Что в памяти сетки: для лога и Probe.</summary>
+public sealed record NavMapStats(int Quads, int Layers, int Capacity, int Obstacles, int PendingRebuilds, string Loaded);
+
+/// <summary>Многоугольник сетки для картинки: вид пола и вершины (x, h, y подряд).</summary>
+public sealed record NavPolygon(NavArea Area, float[] Points);
+
+/// <summary>Препятствие для картинки: цилиндр от ног, вид пола (Null — запрет, Aggro — агр).</summary>
+public sealed record NavObstacleShape(float X, float H, float Y, float Radius, float Height, NavArea Area);
+
+/// <summary>
+/// Сетка вокруг перса в памяти: DtTileCache + DtNavMesh на общей сетке кусков (<see cref="NavGrid"/>). Квадраты подгружаются из
+/// склада по частям (сжатые слои → AddTile → BuildNavMeshTile), дальние выгружаются. Препятствия — NPC (запрет), агр мобов (вид
+/// пола <see cref="NavArea.Aggro"/>), места застреваний (запрет со сроком). Поиск пути — <see cref="FindPath"/>.
+/// <para>
+/// Один владелец: DtNavMesh, DtTileCache и DtNavMeshQuery не потокобезопасны — вся работа с ними в своём потоке с очередью;
+/// снаружи — асинхронные вопросы. Подгрузка и перестройка — порциями по <see cref="NavMapOptions.SliceMs"/>, между ними —
+/// вопросы из очереди.
+/// </para>
+/// </summary>
+public sealed class NavMap : IDisposable
+{
+    // NPC: перс упирается в человека примерно в 1 м от центра, рост — не меньше 2 м; цилиндр — от ног с запасом вниз
+    private const float NpcRadius = 1f, NpcHeight = 2f, NpcBelow = 0.5f;
+    // Сдвинулся больше — переставить препятствие, м
+    private const float Moved = 1f;
+    // Агр — по груди перса: пол до метра ниже шара в счёт
+    private const float Chest = 1f;
+    // Место застревания — от ног −1 до +3 м: мост над головой и дорога под ним не запрещаются
+    private const float StuckBelow = 1f, StuckHeight = 4f;
+    // Начало вне сетки — ищем пол сетки не дальше, м (по горизонтали), и по высоте ±
+    private static readonly float[] StartReach = [1, 4, 10];
+    private const float StartHeight = 2.5f;
+    // Цель: многоугольник выше её пола не больше чем на GoalUp (сетка на холмах врёт до метра), ниже — до GoalDown, м
+    private const float GoalUp = 1f, GoalDown = 3f;
+    private static readonly float[] GoalReach = [0, 5, 15];
+    private const int MaxPolys = 8192, MaxStraight = 2048, IterationsPerStep = 256;
+
+    private readonly NavGrid _grid;
+    private readonly Func<int, int, NavPart?> _readPart;
+    private readonly Land _land;
+    private readonly NavMapOptions _options;
+    private readonly Action<string>? _log;
+    private readonly int _capacity;
+
+    // Только у владельца
+    private readonly DtNavMesh _mesh = new();
+    private readonly DtTileCache _cache;
+    private readonly DtNavMeshQuery _query;
+    private readonly Dictionary<int, QuadSlot> _quads = new();
+    private readonly Dictionary<long, Obstacle> _npcs = new();
+    private readonly Dictionary<long, Obstacle> _mobs = new();
+    private readonly List<(Obstacle Obstacle, DateTime Until)> _stuck = new();
+    private readonly List<TaskCompletionSource<bool>> _settleWaiters = new();
+    private long _clock;
+    private int _layers;
+    private bool _rebuilding;
+    private bool _overflowReported;
+
+    // Снаружи: очередь владельцу и состояние частей для Place
+    private readonly BlockingCollection<Action> _jobs = new();
+    private readonly ConcurrentDictionary<(int Quad, int Part), NavPlace> _places = new();
+    private readonly Thread _owner;
+
+    public NavMap(NavGrid grid, Func<int, int, NavPart?> readPart, Land land, NavMapOptions? options = null, Action<string>? log = null)
+    {
+        _grid = grid;
+        _readPart = readPart;
+        _land = land;
+        _options = options ?? new NavMapOptions();
+        _log = log;
+        var s = grid.Settings;
+        var tilesPerQuad = (int)Math.Round(NavGrid.QuadSize / s.TileSize);
+        _capacity = DtUtils.NextPow2(_options.MaxQuads * tilesPerQuad * tilesPerQuad * _options.LayersPerTile);
+        var orig = new RcVec3f(grid.OriginX, 0, grid.OriginY);
+        _mesh.Init(new DtNavMeshParams { orig = orig, tileWidth = s.TileSize, tileHeight = s.TileSize, maxTiles = _capacity, maxPolys = 1 << 12 }, 6);
+        var cacheParams = new DtTileCacheParams
+        {
+            orig = orig,
+            cs = s.Cell,
+            ch = s.CellHeight,
+            width = s.TileCells,
+            height = s.TileCells,
+            walkableHeight = s.AgentHeight,
+            walkableRadius = s.AgentRadius,
+            // DtTileCache считает ступеньку в клетках как (int)(climb / ch): 0,6 / 0,1 во float — 5,9999 → 5 вместо 6, как у строителя
+            walkableClimb = (s.WalkableClimbCells + 0.5f) * s.CellHeight,
+            maxSimplificationError = 1.3f,
+            maxTiles = _capacity,
+            // Город: ~90 NPC, мобы, места застреваний — с запасом (DtTileCache хранит препятствия списком, номер — 16 бит)
+            maxObstacles = 1024,
+        };
+        _cache = new DtTileCache(cacheParams, NavTileBuilder.Storage, _mesh, DtTileCacheCompressorFactory.Shared.Create(0), new WalkFlags());
+        _query = new DtNavMeshQuery(_mesh);
+        _owner = new Thread(Loop) { IsBackground = true, Name = "Навсетка" };
+        _owner.Start();
+    }
+
+    /// <summary>Сетка по складу: части квадрата — из <see cref="NavStore"/> с отпечатком файлов игры этого квадрата.</summary>
+    public static NavMap Open(NavStore store, string server, MapFiles files, NavSettings settings, Land land, NavMapOptions? options = null,
+        Action<string>? log = null)
+    {
+        var grid = new NavGrid(files.Width, files.Height, settings);
+        var prints = new ConcurrentDictionary<int, string>();
+        return new NavMap(grid, (quad, part) => store.ReadPart(server, files.Map, quad, part, settings,
+            prints.GetOrAdd(quad, q => NavStore.Fingerprint(files.GameDirectory, files.Map, grid, q))), land, options, log);
+    }
+
+    public NavGrid Grid => _grid;
+
+    /// <summary>Мест под слои кусков в памяти.</summary>
+    public int Capacity => _capacity;
+
+    /// <summary>
+    /// Сетка у точки: нет в складе / грузится / готово. Заодно просит владельца держать это место (и соседние квадраты, если близко)
+    /// в памяти. Ещё не спрошенное место — «грузится».
+    /// </summary>
+    public NavPlace Place(float x, float y)
+    {
+        if (_grid.QuadAt(x, y) is not { } quad)
+            return NavPlace.OffMap;
+        Post(() => Ensure([(x, y)]));
+        return PlaceKnown(quad, x, y);
+    }
+
+    /// <summary>Подгрузить место у точек (квадраты и близкие соседи); ответ — когда всё загружено или известно, что не построено.</summary>
+    public Task Prepare(params Position[] points)
+    {
+        var where = points.Select(p => (p.X, p.Y)).ToArray();
+        return Call(() => Ensure(where)).ContinueWith(_ => Settle()).Unwrap();
+    }
+
+    /// <summary>Всё спрошенное загружено, препятствия разложены по кускам, Местность прочитана.</summary>
+    public Task Settle() => Call(() =>
+    {
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _settleWaiters.Add(tcs);
+        return tcs.Task;
+    }).Unwrap();
+
+    /// <summary>
+    /// NPC из снимка — запрет: цилиндр радиуса max(1 м, модель) + радиус перса, рост max(2 м, модель), от ног с запасом вниз.
+    /// Пропавшие убираются, сдвинувшиеся больше чем на 1 м — переставляются.
+    /// </summary>
+    public void SetNpcs(IEnumerable<NavNpc> npcs)
+    {
+        var list = npcs.ToList();
+        Post(() => Sync(_npcs, list.Select(n => (n.Id, new Shape(n.Feet.X, n.Feet.Height - NpcBelow, n.Feet.Y,
+            Math.Max(NpcRadius, n.Radius) + _grid.Settings.AgentRadius, Math.Max(NpcHeight, n.Height) + NpcBelow, NavArea.Null)))));
+    }
+
+    /// <summary>
+    /// Агр мобов, нападающих сами, — вид пола <see cref="NavArea.Aggro"/> (дорого, но проходимо): цилиндр радиуса агр + запас,
+    /// по высоте — пол, где грудь перса (1 м над полом) в шаре. Пропавшие убираются, сдвинувшиеся — переставляются.
+    /// </summary>
+    public void SetMobs(IEnumerable<NavMob> mobs, float margin)
+    {
+        var list = mobs.Where(m => m.AggroRadius > 0).ToList();
+        Post(() => Sync(_mobs, list.Select(m =>
+        {
+            var r = m.AggroRadius + margin;
+            return (m.Id, new Shape(m.At.X, m.At.Height - r - Chest, m.At.Y, r, 2 * r + Chest, NavArea.Aggro));
+        })));
+    }
+
+    /// <summary>
+    /// Место застревания — запрет на <paramref name="life"/> (сетка одна на процесс: столб от одного поведения не должен вечно мешать
+    /// другому): круг радиуса <paramref name="radius"/> + радиус перса, от ног −1 до +3 м.
+    /// </summary>
+    public void AddStuck(Position at, float radius, TimeSpan life)
+        => Post(() =>
+        {
+            var shape = new Shape(at.X, at.Height - StuckBelow, at.Y, radius + _grid.Settings.AgentRadius, StuckHeight, NavArea.Null);
+            _stuck.Add((Add(shape), DateTime.UtcNow + life));
+        });
+
+    /// <summary>Найти путь по земле (только расчёт). Высота цели — с запасом вниз: пол цели — <see cref="Land.GoalFloor"/>.</summary>
+    public Task<NavRoute> FindPath(Position from, Position to, NavCosts? costs = null)
+        => Call(() =>
+        {
+            Ensure([(from.X, from.Y), (to.X, to.Y)]);
+            return Search(from, to, new NavFilter(costs ?? new NavCosts()));
+        });
+
+    /// <summary>Многоугольники сетки и препятствия в прямоугольнике — для картинки.</summary>
+    public Task<(List<NavPolygon> Polygons, List<NavObstacleShape> Obstacles)> Picture(float minX, float minY, float maxX, float maxY)
+        => Call(() =>
+        {
+            var polygons = new List<NavPolygon>();
+            for (var i = 0; i < _mesh.GetMaxTiles(); i++)
+            {
+                var data = _mesh.GetTile(i)?.data;
+                if (data?.header is not { } h || h.bmax.X < minX || h.bmin.X > maxX || h.bmax.Z < minY || h.bmin.Z > maxY)
+                    continue;
+                for (var p = 0; p < h.polyCount; p++)
+                {
+                    var poly = data.polys[p];
+                    if (poly.GetPolyType() != DtPolyTypes.DT_POLYTYPE_GROUND)
+                        continue;
+                    var points = new float[poly.vertCount * 3];
+                    for (var k = 0; k < poly.vertCount; k++)
+                    {
+                        var v = poly.verts[k] * 3;
+                        (points[k * 3], points[k * 3 + 1], points[k * 3 + 2]) = (data.verts[v], data.verts[v + 1], data.verts[v + 2]);
+                    }
+                    polygons.Add(new NavPolygon((NavArea)poly.GetArea(), points));
+                }
+            }
+            var obstacles = _npcs.Values.Concat(_mobs.Values).Concat(_stuck.Select(s => s.Obstacle))
+                .Select(o => o.Shape)
+                .Where(s => s.X + s.Radius >= minX && s.X - s.Radius <= maxX && s.Y + s.Radius >= minY && s.Y - s.Radius <= maxY)
+                .Select(s => new NavObstacleShape(s.X, s.Low, s.Y, s.Radius, s.Height, s.Area))
+                .ToList();
+            return (polygons, obstacles);
+        });
+
+    public Task<NavMapStats> Stats() => Call(() => new NavMapStats(_quads.Count, _layers, _capacity,
+        _npcs.Count + _mobs.Count + _stuck.Count, _rebuilding ? 1 : 0,
+        string.Join(", ", _quads.Values.OrderBy(q => q.Quad).Select(q => $"{q.Quad}: {q.Parts.Count(p => p.State == NavPlace.Ready)}/{q.Parts.Length}"))));
+
+    public void Dispose()
+    {
+        _jobs.CompleteAdding();
+        _owner.Join(TimeSpan.FromSeconds(5));
+    }
+
+    // ── Поток-владелец ──
+
+    private void Post(Action job)
+    {
+        if (!_jobs.IsAddingCompleted)
+            _jobs.Add(job);
+    }
+
+    private Task<T> Call<T>(Func<T> job)
+    {
+        var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Post(() =>
+        {
+            try
+            {
+                tcs.SetResult(job());
+            }
+            catch (Exception e)
+            {
+                tcs.SetException(e);
+            }
+        });
+        return tcs.Task;
+    }
+
+    private Task Call(Action job) => Call(() =>
+    {
+        job();
+        return true;
+    });
+
+    private void Loop()
+    {
+        try
+        {
+            while (!_jobs.IsCompleted)
+            {
+                // Вопросы — первыми; работа в фоне — порцией, когда очередь пуста
+                var busy = HasWork();
+                var wait = busy ? 0 : _stuck.Count > 0 || _settleWaiters.Count > 0 ? 100 : Timeout.Infinite;
+                if (_jobs.TryTake(out var job, wait))
+                {
+                    job();
+                    continue;
+                }
+                if (busy)
+                    Slice();
+                Expire();
+                if (_settleWaiters.Count > 0 && !HasWork() && LandReady())
+                {
+                    foreach (var waiter in _settleWaiters)
+                        waiter.TrySetResult(true);
+                    _settleWaiters.Clear();
+                }
+            }
+        }
+        catch (InvalidOperationException) when (_jobs.IsAddingCompleted)
+        {
+            // Закрыли, пока ждали очередь
+        }
+    }
+
+    private bool HasWork() => _rebuilding || _quads.Values.Any(q => q.Parts.Any(p => p.State == NavPlace.Loading));
+
+    // Местность нужна только там, где есть сетка: квадрат без неё читать незачем (тела города — секунды)
+    private bool LandReady() => _quads.Values.All(q => !q.LandAsked || LandReady(q.Quad));
+
+    // Местность квадрата прочитана; прямоугольник — внутри квадрата на метр: на самом краю он задел бы и соседей
+    private bool LandReady(int quad)
+    {
+        var (minX, minY, maxX, maxY) = _grid.QuadBounds(quad);
+        return _land.Ready(minX + 1, minY + 1, maxX - 1, maxY - 1);
+    }
+
+    // Порция фоновой работы: подгрузка ближних частей, потом перестройка кусков после препятствий
+    private void Slice()
+    {
+        var clock = Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < _options.SliceMs)
+        {
+            var next = _quads.Values.OrderByDescending(q => q.Used)
+                .SelectMany(q => q.Order.Select(p => (Slot: q, Part: q.Parts[p])))
+                .FirstOrDefault(x => x.Part.State == NavPlace.Loading);
+            if (next.Slot is not null)
+            {
+                LoadSome(next.Slot, next.Part, clock);
+                continue;
+            }
+            if (!_rebuilding)
+                return;
+            try
+            {
+                _rebuilding = !_cache.Update();
+            }
+            catch (Exception e)
+            {
+                // Кусок не перестроился (областей больше байта и т. п.) — остаётся прежним
+                _log?.Invoke($"Навсетка: кусок не перестроился после препятствий — {e.Message}");
+            }
+        }
+    }
+
+    // Часть: прочитать из склада, потом слои — пока есть время порции
+    private void LoadSome(QuadSlot slot, PartSlot part, Stopwatch clock)
+    {
+        if (part.Data is null)
+        {
+            part.Data = _readPart(slot.Quad, part.Part);
+            if (part.Data is null)
+            {
+                Finish(slot, part, NavPlace.NotBuilt);
+                return;
+            }
+        }
+        var tiles = part.Data.Tiles;
+        while (part.Tile < tiles.Count && clock.ElapsedMilliseconds < _options.SliceMs)
+        {
+            var tile = tiles[part.Tile];
+            if (part.Layer >= tile.Layers.Count)
+            {
+                (part.Tile, part.Layer) = (part.Tile + 1, 0);
+                continue;
+            }
+            var layer = tile.Layers[part.Layer++];
+            if (_layers >= _capacity)
+            {
+                if (!_overflowReported)
+                    _log?.Invoke($"⚠ Навсетка: мест под слои кусков не хватило ({_capacity}) — часть сетки не загружена");
+                _overflowReported = true;
+                continue;
+            }
+            try
+            {
+                var tileRef = _cache.AddTile(layer, 0);
+                if (tileRef == 0)
+                    continue;
+                part.Refs.Add(tileRef);
+                _layers++;
+                _cache.BuildNavMeshTile(tileRef);
+            }
+            catch (Exception e)
+            {
+                _log?.Invoke($"Навсетка: кусок {tile.X}×{tile.Y} квадрата {slot.Quad} не загрузился — {e.Message}");
+            }
+        }
+        if (part.Tile >= tiles.Count)
+            Finish(slot, part, NavPlace.Ready);
+    }
+
+    private void Finish(QuadSlot slot, PartSlot part, NavPlace state)
+    {
+        part.State = state;
+        part.Data = null;
+        part.Checked = DateTime.UtcNow;
+        _places[(slot.Quad, part.Part)] = state;
+        if (state == NavPlace.Ready && !slot.LandAsked)
+        {
+            slot.LandAsked = true;
+            var (minX, minY, maxX, maxY) = _grid.QuadBounds(slot.Quad);
+            _land.Prepare(minX + 1, minY + 1, maxX - 1, maxY - 1);
+        }
+        if (slot.Clock is { } clock && slot.Parts.All(p => p.State != NavPlace.Loading))
+        {
+            slot.Clock = null;
+            int ready = slot.Parts.Count(p => p.State == NavPlace.Ready), missing = slot.Parts.Length - ready;
+            // Проверка непостроенных частей заново ничего не нашла — не повторять ту же строку
+            if (ready == slot.Reported)
+                return;
+            slot.Reported = ready;
+            _log?.Invoke($"Навсетка: квадрат {slot.Quad} — загружено частей {ready}" + (missing > 0 ? $", нет в складе {missing}" : "")
+                         + $", слоёв {slot.Parts.Sum(p => p.Refs.Count)}, {clock.ElapsedMilliseconds} мс");
+        }
+    }
+
+    // Держать квадраты точек и соседние, к которым точки ближе NeighbourReach; лишние давно не нужные — выгрузить
+    private void Ensure(IReadOnlyList<(float X, float Y)> points)
+    {
+        var tick = ++_clock;
+        var needed = new HashSet<int>();
+        var reach = _options.NeighbourReach;
+        foreach (var (x, y) in points)
+        {
+            foreach (var dx in new[] { -reach, 0, reach })
+                foreach (var dy in new[] { -reach, 0, reach })
+                    if (_grid.QuadAt(x + dx, y + dy) is { } quad && needed.Add(quad))
+                        Want(quad, x, y, tick);
+        }
+        foreach (var quad in needed)
+            _quads[quad].Used = tick;
+        while (_quads.Count > Math.Max(_options.MaxQuads, needed.Count))
+            Unload(_quads.Values.Where(q => !needed.Contains(q.Quad)).OrderBy(q => q.Used).First());
+    }
+
+    private void Want(int quad, float x, float y, long tick)
+    {
+        if (!_quads.TryGetValue(quad, out var slot))
+        {
+            slot = new QuadSlot(quad, _grid.PartCount) { Used = tick, Clock = Stopwatch.StartNew() };
+            _quads[quad] = slot;
+        }
+        // Части — ближние к точке первыми; непостроенную — проверить снова, если давно
+        if (_grid.QuadAt(x, y) == quad)
+            slot.Order = _grid.PartsByDistance(quad, x, y).ToArray();
+        var now = DateTime.UtcNow;
+        foreach (var part in slot.Parts)
+            if (part.State == NavPlace.NotBuilt && now - part.Checked > _options.RecheckMissing)
+            {
+                part.State = NavPlace.Loading;
+                slot.Clock ??= Stopwatch.StartNew();
+            }
+        foreach (var part in slot.Parts)
+            if (part.State == NavPlace.Loading)
+                _places[(quad, part.Part)] = NavPlace.Loading;
+    }
+
+    private void Unload(QuadSlot slot)
+    {
+        foreach (var part in slot.Parts)
+        {
+            foreach (var tileRef in part.Refs)
+            {
+                if (_cache.GetTileByRef(tileRef)?.header is { } h)
+                    _mesh.RemoveTile(_mesh.GetTileRefAt(h.tx, h.ty, h.tlayer));
+                _cache.RemoveTile(tileRef);
+                _layers--;
+            }
+            _places.TryRemove((slot.Quad, part.Part), out _);
+        }
+        _quads.Remove(slot.Quad);
+        _overflowReported = false;
+        _log?.Invoke($"Навсетка: квадрат {slot.Quad} выгружен");
+    }
+
+    // Место готово, если часть загружена и Местность у неё прочитана
+    private NavPlace PlaceKnown(int quad, float x, float y)
+    {
+        if (!_places.TryGetValue((quad, _grid.PartAt(quad, x, y)), out var place))
+            return NavPlace.Loading;
+        return place != NavPlace.Ready || LandReady(quad) ? place : NavPlace.Loading;
+    }
+
+    // ── Препятствия ──
+
+    private readonly record struct Shape(float X, float Low, float Y, float Radius, float Height, NavArea Area);
+
+    private sealed record Obstacle(long Ref, Shape Shape);
+
+    private Obstacle Add(Shape s)
+    {
+        _rebuilding = true;
+        return new Obstacle(_cache.AddObstacle(new RcVec3f(s.X, s.Low, s.Y), s.Radius, s.Height, (byte)s.Area), s);
+    }
+
+    private void Remove(Obstacle o)
+    {
+        _rebuilding = true;
+        _cache.RemoveObstacle(o.Ref);
+    }
+
+    private void Sync(Dictionary<long, Obstacle> have, IEnumerable<(long Id, Shape Shape)> wanted)
+    {
+        var seen = new HashSet<long>();
+        foreach (var (id, shape) in wanted)
+        {
+            if (!seen.Add(id))
+                continue;
+            if (have.TryGetValue(id, out var old))
+            {
+                var s = old.Shape;
+                float dx = s.X - shape.X, dy = s.Y - shape.Y, dh = s.Low - shape.Low;
+                if (dx * dx + dy * dy + dh * dh < Moved * Moved && Math.Abs(s.Radius - shape.Radius) < Moved)
+                    continue;
+                Remove(old);
+            }
+            have[id] = Add(shape);
+        }
+        foreach (var id in have.Keys.Where(id => !seen.Contains(id)).ToList())
+        {
+            Remove(have[id]);
+            have.Remove(id);
+        }
+    }
+
+    private void Expire()
+    {
+        var now = DateTime.UtcNow;
+        for (var i = _stuck.Count - 1; i >= 0; i--)
+            if (_stuck[i].Until <= now)
+            {
+                Remove(_stuck[i].Obstacle);
+                _stuck.RemoveAt(i);
+            }
+    }
+
+    // ── Поиск ──
+
+    private NavRoute Search(Position from, Position to, NavFilter filter)
+    {
+        var clock = Stopwatch.StartNew();
+        if (Problem(from, "начала", NavRouteStatus.StartOff) is { } startProblem)
+            return startProblem;
+        if (Problem(to, "цели", NavRouteStatus.GoalOff) is { } goalProblem)
+            return goalProblem;
+
+        var goalHeight = _land.GoalFloor(to.X, to.Y, to.Height)?.Height ?? to.Height;
+        var goal = new Position(to.X, goalHeight, to.Y);
+        if (AnchorStart(from, filter) is not var (startRef, startPos))
+            return NavRoute.Fail(NavRouteStatus.StartOff, $"начало вне сетки: пола сетки ближе {StartReach[StartReach.Length - 1]:0} м нет");
+        if (AnchorGoal(goal, filter) is not var (endRef, endPos))
+            return NavRoute.Fail(NavRouteStatus.GoalOff, $"цель вне сетки: пола сетки ближе {GoalReach[GoalReach.Length - 1]:0} м нет");
+        var snapped = Flat(goal, endPos) <= filter.Costs.GoalSnap;
+
+        var corridor = new long[MaxPolys];
+        var status = _query.InitSlicedFindPath(startRef, endRef, startPos, endPos, filter, 0);
+        var iterations = 0;
+        while (status.InProgress() && iterations < filter.Costs.MaxIterations && clock.Elapsed < filter.Costs.MaxTime)
+        {
+            status = _query.UpdateSlicedFindPath(IterationsPerStep, out var done);
+            iterations += done;
+        }
+        var unfinished = status.InProgress();
+        var final = _query.FinalizeSlicedFindPath(corridor, out var count, corridor.Length);
+        if (status.Failed() || final.Failed() || count == 0)
+            return NavRoute.Fail(NavRouteStatus.StartOff, "поиск не начался: начало или цель пропали из сетки") with { SearchTime = clock.Elapsed };
+
+        var reached = corridor[count - 1] == endRef;
+        var end = endPos;
+        if (!reached)
+            _query.ClosestPointOnPoly(corridor[count - 1], endPos, out end, out _);
+        var straight = new DtStraightPath[MaxStraight];
+        _query.FindStraightPath(startPos, end, corridor, count, straight, out var corners, straight.Length,
+            DtStraightPathOptions.DT_STRAIGHTPATH_AREA_CROSSINGS);
+
+        var points = new List<NavPoint>();
+        // Перс вне сетки (прижат к камню, в столбе NPC) — первый отрезок напрямик к ближайшей точке сетки
+        if (Flat(from, startPos) > 0.05f)
+            points.Add(new NavPoint(from, AreaOf(startRef), from.Height));
+        var cursor = 0;
+        for (var i = 0; i < corners; i++)
+        {
+            var p = straight[i].pos;
+            var area = i + 1 < corners ? AreaBetween(p, straight[i + 1].pos, corridor, count, ref cursor) : AreaOf(corridor[count - 1]);
+            var floor = _land.FloorNear(p.X, p.Z, p.Y)?.Height ?? p.Y;
+            var point = new NavPoint(new Position(p.X, floor, p.Z), area, p.Y);
+            // Смена вида пола у самого поворота — одна точка, вид пола — отрезка после неё
+            if (points.Count > 0 && Flat(points[points.Count - 1].At, point.At) < 0.05f && Math.Abs(points[points.Count - 1].At.Height - floor) < 0.05f)
+                points[points.Count - 1] = points[points.Count - 1] with { Area = area };
+            else
+                points.Add(point);
+        }
+        // Цель у края сетки (ресурс у стены) — последний отрезок напрямик
+        if (reached && snapped && !unfinished && Flat(goal, endPos) > 0.05f)
+            points.Add(new NavPoint(goal, points.Count > 0 ? points[points.Count - 1].Area : NavArea.Ground, goal.Height));
+
+        var (length, seconds) = Measure(points, filter.Costs);
+        var result = unfinished
+            ? new NavRoute(NavRouteStatus.TooLong, $"не посчитался за {iterations} шагов, {clock.ElapsedMilliseconds} мс — точки до лучшего места", points)
+            : !reached
+                ? new NavRoute(NavRouteStatus.Nearest, $"цель недостижима — путь до ближайшего места, {Flat(goal, points[points.Count - 1].At):0.0} м от цели", points)
+                : !snapped
+                    ? new NavRoute(NavRouteStatus.Nearest, $"цель вне сетки — путь до ближайшего места, {Flat(goal, endPos):0.0} м от цели", points)
+                    : new NavRoute(NavRouteStatus.Found, "", points);
+        return result with { Length = length, Seconds = seconds, SearchTime = clock.Elapsed, Iterations = iterations };
+    }
+
+    // Нет сетки, грузится или за краем — ответ; готово — null
+    private NavRoute? Problem(Position p, string what, NavRouteStatus off)
+    {
+        if (_grid.QuadAt(p.X, p.Y) is not { } quad)
+            return NavRoute.Fail(off, $"у {what} — край карты");
+        switch (PlaceKnown(quad, p.X, p.Y))
+        {
+            case NavPlace.NotBuilt:
+                var slot = _quads[quad];
+                return NavRoute.Fail(NavRouteStatus.NoMesh,
+                    $"у {what} нет сетки: квадрат {quad} не построен (готово частей {slot.Parts.Count(x => x.State == NavPlace.Ready)} из {slot.Parts.Length})", quad);
+            case NavPlace.Loading:
+                return NavRoute.Fail(NavRouteStatus.Loading, $"у {what} сетка грузится: квадрат {quad}", quad);
+            default:
+                return null;
+        }
+    }
+
+    private (long Ref, RcVec3f Pos)? AnchorStart(Position from, IDtQueryFilter filter)
+    {
+        var center = new RcVec3f(from.X, from.Height, from.Y);
+        foreach (var r in StartReach)
+        {
+            _query.FindNearestPoly(center, new RcVec3f(r, StartHeight, r), filter, out var poly, out var at, out _);
+            if (poly != 0)
+                return (poly, at);
+        }
+        return null;
+    }
+
+    // Многоугольник у цели: по высоте — от пола цели −GoalDown до +GoalUp, ближайший по горизонтали (потом по высоте)
+    private (long Ref, RcVec3f Pos)? AnchorGoal(Position goal, IDtQueryFilter filter)
+    {
+        var target = new RcVec3f(goal.X, goal.Height, goal.Y);
+        var polys = new long[256];
+        foreach (var reach in GoalReach)
+        {
+            var r = Math.Max(reach, 0.1f);
+            var collect = new DtCollectPolysQuery(polys, polys.Length);
+            _query.QueryPolygons(new RcVec3f(goal.X, goal.Height + (GoalUp - GoalDown) / 2, goal.Y), new RcVec3f(r + 1.5f, (GoalUp + GoalDown) / 2, r + 1.5f),
+                filter, ref collect);
+            (long Ref, RcVec3f Pos)? best = null;
+            var bestScore = float.MaxValue;
+            for (var i = 0; i < collect.NumCollected(); i++)
+            {
+                _query.ClosestPointOnPoly(polys[i], target, out var at, out _);
+                if (at.Y > goal.Height + GoalUp || at.Y < goal.Height - GoalDown)
+                    continue;
+                float dx = at.X - goal.X, dy = at.Z - goal.Y, dh = at.Y - goal.Height;
+                var score = dx * dx + dy * dy + 0.1f * dh * dh;
+                if (score < bestScore)
+                    (best, bestScore) = ((polys[i], at), score);
+            }
+            if (best is not null)
+                return best;
+        }
+        return null;
+    }
+
+    // Вид пола отрезка: многоугольник коридора, где середина отрезка (смены вида пола — точки прямого пути, внутри отрезка он один).
+    // Отметка прямого пути у поворота («многоугольник, куда входим») бывает соседним по углу, а не тем, по которому дальше идём.
+    private NavArea AreaBetween(RcVec3f a, RcVec3f b, long[] corridor, int count, ref int cursor)
+    {
+        var middle = RcVec3f.Lerp(a, b, 0.5f);
+        var verts = new float[DtDetour.DT_VERTS_PER_POLYGON * 3];
+        for (var k = cursor; k < count; k++)
+        {
+            _mesh.GetTileAndPolyByRefUnsafe(corridor[k], out var tile, out var poly);
+            for (var v = 0; v < poly.vertCount; v++)
+                Array.Copy(tile.data.verts, poly.verts[v] * 3, verts, v * 3, 3);
+            if (DtUtils.PointInPolygon(middle, verts, poly.vertCount))
+            {
+                cursor = k;
+                return (NavArea)poly.GetArea();
+            }
+        }
+        return AreaOf(corridor[Math.Min(cursor, count - 1)]);
+    }
+
+    private NavArea AreaOf(long poly)
+    {
+        _mesh.GetTileAndPolyByRefUnsafe(poly, out _, out var p);
+        return (NavArea)p.GetArea();
+    }
+
+    private static float Flat(Position a, RcVec3f b) => (float)Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Z) * (a.Y - b.Z));
+
+    private static float Flat(Position a, Position b) => a.HorizontalDistanceTo(b);
+
+    // Длина в 3D и секунды: бег или вплавь по виду пола отрезка, склон ×(1 + (dh/d)²)
+    private static (float Length, float Seconds) Measure(List<NavPoint> points, NavCosts costs)
+    {
+        float length = 0, seconds = 0;
+        for (var i = 1; i < points.Count; i++)
+        {
+            var (a, b) = (points[i - 1].At, points[i].At);
+            float dx = b.X - a.X, dh = b.Height - a.Height, dy = b.Y - a.Y;
+            length += (float)Math.Sqrt(dx * dx + dh * dh + dy * dy);
+            seconds += costs.Slope(dx, dh, dy) / (points[i - 1].Area == NavArea.Water ? NavCosts.SwimSpeed : NavCosts.RunSpeed);
+        }
+        return (length, seconds);
+    }
+
+    // ── Состояние квадратов ──
+
+    private sealed class QuadSlot(int quad, int parts)
+    {
+        public readonly int Quad = quad;
+        public readonly PartSlot[] Parts = Enumerable.Range(0, parts).Select(p => new PartSlot(p)).ToArray();
+        public int[] Order = Enumerable.Range(0, parts).ToArray();
+        public long Used;
+        // Пока грузится — время с начала, для лога; сколько частей было готово в прошлой строке лога
+        public Stopwatch? Clock;
+        public int Reported = -1;
+        // Местность квадрата попросили прочитать (есть готовая часть)
+        public bool LandAsked;
+    }
+
+    private sealed class PartSlot(int part)
+    {
+        public readonly int Part = part;
+        public NavPlace State = NavPlace.Loading;
+        public DateTime Checked;
+        public NavPart? Data;
+        public int Tile, Layer;
+        public readonly List<long> Refs = new();
+    }
+
+    // Все многоугольники — «ходить»: что пропускать — решает фильтр по виду пола
+    private sealed class WalkFlags : IDtTileCacheMeshProcess
+    {
+        public void Process(DtNavMeshCreateParams option)
+        {
+            for (var i = 0; i < option.polyCount; i++)
+                option.polyFlags[i] = 1;
+        }
+    }
+}

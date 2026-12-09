@@ -1,0 +1,303 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Notes.Core.GameFiles;
+using Notes.Core.Travel;
+using Notes.Core.World;
+using Xunit;
+
+namespace Notes.Tests.Travel;
+
+/// <summary>
+/// Место из тел для сетки вокруг перса: рельеф, вода и тела — одни и те же у строителя (<see cref="FakeMap"/>) и Местности; куски
+/// строятся только в прямоугольнике, остальные части квадратов — «нет в складе». Оси точек: x — восток, y — север, h — высота.
+/// </summary>
+internal sealed class NavWorld : IDisposable
+{
+    private static readonly NavSettings Settings = new() { PartSize = 64 };
+
+    public NavWorld((float MinX, float MinY, float MaxX, float MaxY) area, Func<float, float, float> ground, SceneWater? water = null,
+        NavMapOptions? options = null, params ConvexBrush[] bodies)
+    {
+        Map = new FakeMap(ground, water is null ? null : new Func<float, float, float?>(water.SurfaceAt), bodies);
+        Land = new Land((x, y) => ground(x, y), bodies, water);
+        var builder = new NavTileBuilder(Map, Settings);
+        var grid = builder.Grid;
+        var tiles = grid.TilesIn(Snap(area.MinX, grid.OriginX, false), Snap(area.MinY, grid.OriginY, false),
+            Snap(area.MaxX, grid.OriginX, true), Snap(area.MaxY, grid.OriginY, true)).ToList();
+        var built = new NavTile[tiles.Count];
+        Parallel.For(0, tiles.Count, i => built[i] = builder.BuildTile(tiles[i].X, tiles[i].Y));
+        Assert.All(built, t => Assert.Null(t.Error));
+        var parts = new ConcurrentDictionary<(int, int), NavPart>();
+        foreach (var group in built.GroupBy(t => Where(grid, t)))
+            parts[group.Key] = new NavPart(group.Key.Quad, group.Key.Part, group.ToList(), []);
+        Nav = new NavMap(grid, (quad, part) => parts.TryGetValue((quad, part), out var p) ? p : null, Land, options);
+    }
+
+    public FakeMap Map { get; }
+    public Land Land { get; }
+    public NavMap Nav { get; }
+
+    public void Dispose() => Nav.Dispose();
+
+    /// <summary>Путь от (x1; y1; h1) к (x2; y2; h2), когда всё загружено и препятствия разложены.</summary>
+    public NavRoute Path(float x1, float y1, float h1, float x2, float y2, float h2, NavCosts? costs = null)
+    {
+        var (from, to) = (new Position(x1, h1, y1), new Position(x2, h2, y2));
+        Assert.True(Nav.Prepare(from, to).Wait(TimeSpan.FromSeconds(30)), "сетка не загрузилась за 30 с");
+        var route = Nav.FindPath(from, to, costs).Result;
+        Assert.True(route.HasPath || route.Status is not (NavRouteStatus.Found or NavRouteStatus.Nearest), route.Reason);
+        return route;
+    }
+
+    public void Settle() => Assert.True(Nav.Settle().Wait(TimeSpan.FromSeconds(30)));
+
+    // Квадрат и часть, где кусок
+    private static (int Quad, int Part) Where(NavGrid grid, NavTile tile)
+    {
+        var (minX, minY, maxX, maxY) = grid.TileBounds(tile.X, tile.Y);
+        float x = (minX + maxX) / 2, y = (minY + maxY) / 2;
+        var quad = grid.QuadAt(x, y)!.Value;
+        return (quad, grid.PartAt(quad, x, y));
+    }
+
+    // Граница прямоугольника — на границу кусков (наружу)
+    private static float Snap(float v, float origin, bool up)
+    {
+        var k = (v - origin) / Settings.TileSize;
+        return origin + (float)(up ? Math.Ceiling(k) : Math.Floor(k)) * Settings.TileSize;
+    }
+}
+
+public class NavMapTests
+{
+    // Место вдали от границ квадратов карты 2×2 (квадрат 2: x 0…1024, y 0…1024)
+    private static readonly (float, float, float, float) Here = (480, 480, 560, 560);
+
+    private static float Flat(float _, float __) => 0;
+
+    // Расстояние по горизонтали от точки до ломаной пути
+    private static float Clearance(NavRoute route, float x, float y)
+    {
+        var best = float.MaxValue;
+        for (var i = 1; i < route.Points.Count; i++)
+        {
+            var (a, b) = (route.Points[i - 1].At, route.Points[i].At);
+            float dx = b.X - a.X, dy = b.Y - a.Y;
+            var t = Math.Max(0, Math.Min(1, ((x - a.X) * dx + (y - a.Y) * dy) / Math.Max(1e-6f, dx * dx + dy * dy)));
+            float px = a.X + t * dx - x, py = a.Y + t * dy - y;
+            best = Math.Min(best, (float)Math.Sqrt(px * px + py * py));
+        }
+        return best;
+    }
+
+    [Fact]
+    public void StraightOnFlatAndAroundStone()
+    {
+        using var open = new NavWorld(Here, Flat);
+        var straight = open.Path(500, 520, 0, 540, 520, 0);
+        Assert.Equal(NavRouteStatus.Found, straight.Status);
+        Assert.Equal(2, straight.Points.Count);
+        Assert.InRange(straight.Length, 39.9f, 40.1f);
+        Assert.InRange(straight.Seconds, 40 / 5.1f - 0.1f, 40 / 5.1f + 0.1f);
+
+        using var stone = new NavWorld(Here, Flat, bodies: [Bricks.Box(518, 518, -1, 522, 522, 3)]);
+        var around = stone.Path(500, 520, 0, 540, 520, 0);
+        Assert.Equal(NavRouteStatus.Found, around.Status);
+        Assert.True(around.Points.Count > 2);
+        // Камень 4×4: путь не ближе радиуса перса к его краю (угол — 2,83 м от центра)
+        Assert.True(Clearance(around, 520, 520) > 2.5f, $"{Clearance(around, 520, 520)}");
+        Assert.InRange(around.Length, 40, 44);
+    }
+
+    [Fact]
+    public void RampLeadsOntoPlateAndPointsAreOnPlate()
+    {
+        // Плита 1,4 м x 515…525; пандус — с её восточного края вниз до x = 532
+        var plate = Bricks.Box(515, 515, -1, 525, 525, 1.4f);
+        var ramp = Bricks.Ramp(525, 517, -1, 532, 523, 1.4f, 0);
+        using var world = new NavWorld(Here, Flat, bodies: [plate, ramp]);
+
+        // С запада: обход плиты к пандусу; цель задана «с запасом вниз» — пол цели плита
+        var route = world.Path(500, 520, 0, 520, 520, 0.8f);
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        Assert.Contains(route.Points, p => p.At.X > 524 && p.At.X < 533 && Math.Abs(p.At.Y - 520) < 3.1f);
+        var last = route.Points[route.Points.Count - 1].At;
+        Assert.InRange(last.Height, 1.35f, 1.45f);
+        Assert.InRange(last.X, 519.9f, 520.1f);
+        // Точки на плите — на её высоте по Местности
+        Assert.All(route.Points.Where(p => p.At.X is > 515.5f and < 524.5f && p.At.Y is > 515.5f and < 524.5f),
+            p => Assert.InRange(p.At.Height, 1.35f, 1.45f));
+
+        // Обратно вниз — тоже по пандусу
+        var back = world.Path(520, 520, 1.4f, 500, 520, 0);
+        Assert.Equal(NavRouteStatus.Found, back.Status);
+        Assert.Contains(back.Points, p => p.At.X > 524 && p.At.X < 533);
+    }
+
+    [Fact]
+    public void BridgeOverRoad()
+    {
+        // Мост на 4 м вдоль x 510…540 (ширина 4 м), пандусы с обоих концов; дорога под ним — вдоль y
+        var deck = Bricks.Box(510, 518, 3.7f, 540, 522, 4);
+        var west = Bricks.Ramp(498, 518, -1, 510, 522, 0, 4);
+        var east = Bricks.Ramp(540, 518, -1, 552, 522, 4, 0);
+        using var world = new NavWorld(Here, Flat, bodies: [deck, west, east]);
+
+        // Сбоку от моста — к пандусу, по нему наверх; цель на мосту — на его высоте
+        var onBridge = world.Path(505, 505, 0, 525, 520, 4);
+        Assert.Equal(NavRouteStatus.Found, onBridge.Status);
+        Assert.InRange(onBridge.Points[onBridge.Points.Count - 1].At.Height, 3.95f, 4.05f);
+        Assert.Contains(onBridge.Points, p => p.At.X is > 494 and < 511 && p.At.Y is > 517 and < 523);
+
+        var under = world.Path(525, 500, 0, 525, 540, 0);
+        Assert.Equal(NavRouteStatus.Found, under.Status);
+        Assert.All(under.Points, p => Assert.InRange(p.At.Height, -0.05f, 0.05f));
+        Assert.InRange(under.Length, 39.9f, 40.5f);
+    }
+
+    // Вода: прямоугольник клетками по 2 м, поверхность 0; как в игре, вода шире ямы — у берега мельче 0,1 м (суша)
+    private static SceneWater Lake(float minX, float minY, float maxX, float maxY)
+    {
+        int columns = (int)((maxX - minX) / 2), rows = (int)((maxY - minY) / 2);
+        return SceneWater.Of([new SceneWater.Area(1, minX, minY, 2, columns, rows, 0, Enumerable.Repeat((byte)1, columns * rows).ToArray())]);
+    }
+
+    // Яма глубиной 2 м в прямоугольнике, вокруг — ровно на 0
+    private static Func<float, float, float> Pit(float minX, float minY, float maxX, float maxY)
+        => (x, y) => x > minX && x < maxX && y > minY && y < maxY ? -2 : 0;
+
+    [Fact]
+    public void PondIsWalkedAroundWhenCloseAndCrossedWhenNot()
+    {
+        // Пруд 10×10 поперёк прямой: обход вбок короче, чем 10 м вплавь (×1,7)
+        using var small = new NavWorld(Here, Pit(515, 515, 525, 525), Lake(510, 510, 530, 530));
+        var around = small.Path(500, 520, 0, 540, 520, 0);
+        Assert.True(around.Status == NavRouteStatus.Found, around.Reason);
+        // Обход — к краю пруда (y 515) и дальше; край он задевает: цены — по серединам рёбер многоугольников, неточно
+        Assert.Contains(around.Points, p => Math.Abs(p.At.Y - 520) >= 5);
+        Assert.InRange(around.Length, 40, 45);
+
+        // Река поперёк всего места: обхода нет — вплавь, и отрезок в воде помечен
+        using var wide = new NavWorld(Here, Pit(514, 300, 526, 700), Lake(510, 300, 530, 700));
+        var across = wide.Path(500, 520, 0, 540, 520, 0);
+        Assert.True(across.Status == NavRouteStatus.Found, across.Reason);
+        Assert.Contains(across.Points, p => p.Area == NavArea.Water);
+        Assert.InRange(across.Length, 39.9f, 41);
+        // Вплавь медленнее: около 12 м по 3 м/с
+        Assert.True(across.Seconds > 28 / 5.1f + 12 / 3f - 0.5f, $"{across.Seconds}");
+    }
+
+    [Fact]
+    public void PathKeepsOffWallWhereThereIsRoom()
+    {
+        // Камень на прямой: обход идёт по краю полосы у стен (0,6…1,0 м от камня), а не впритирку, как без её цены
+        using var world = new NavWorld(Here, Flat, bodies: [Bricks.Box(518, 518, -1, 522, 522, 3)]);
+        var kept = world.Path(500, 520, 0, 540, 520, 0);
+        var tight = world.Path(500, 520, 0, 540, 520, 0, new NavCosts { WallBand = 1 });
+        Assert.Equal(NavRouteStatus.Found, kept.Status);
+        Assert.True(Clearance(kept, 520, 520) > Clearance(tight, 520, 520) + 0.25f, $"{Clearance(kept, 520, 520)} / {Clearance(tight, 520, 520)}");
+        Assert.DoesNotContain(kept.Points.Take(kept.Points.Count - 1), p => p.Area == NavArea.WallBand);
+    }
+
+    [Fact]
+    public void NpcIsWalkedAroundAndForgottenWhenGone()
+    {
+        using var world = new NavWorld(Here, Flat);
+        world.Nav.SetNpcs([new NavNpc(7, new Position(520, 0, 520), 0.4f, 1.8f)]);
+        world.Settle();
+        var around = world.Path(500, 520, 0, 540, 520, 0);
+        Assert.Equal(NavRouteStatus.Found, around.Status);
+        // Столб NPC: 1 м + радиус перса 0,6
+        Assert.True(Clearance(around, 520, 520) > 1.45f, $"{Clearance(around, 520, 520)}");
+
+        world.Nav.SetNpcs([]);
+        world.Settle();
+        Assert.Equal(2, world.Path(500, 520, 0, 540, 520, 0).Points.Count);
+    }
+
+    [Fact]
+    public void AggroIsWalkedAroundWhenThereIsRoom()
+    {
+        using var world = new NavWorld(Here, Flat);
+        world.Nav.SetMobs([new NavMob(3, new Position(520, 0, 520), 6)], 1);
+        world.Settle();
+        var route = world.Path(500, 520, 0, 540, 520, 0);
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        Assert.DoesNotContain(route.Points, p => p.Area == NavArea.Aggro);
+        Assert.True(Clearance(route, 520, 520) > 6.5f, $"{Clearance(route, 520, 520)}");
+    }
+
+    [Fact]
+    public void UnavoidableAggroIsCrossed()
+    {
+        // Проход 8 м между скалами (скалы шире всего места), моб посреди прохода
+        using var world = new NavWorld((460, 490, 580, 550), Flat, bodies:
+        [
+            Bricks.Box(300, 524, -1, 700, 600, 10), Bricks.Box(300, 400, -1, 700, 516, 10),
+        ]);
+        world.Nav.SetMobs([new NavMob(3, new Position(520, 0, 520), 8)], 0);
+        world.Settle();
+        var route = world.Path(470, 520, 0, 570, 520, 0);
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        Assert.Contains(route.Points, p => p.Area == NavArea.Aggro);
+        Assert.InRange(route.Length, 99.9f, 101);
+    }
+
+    [Fact]
+    public void UnreachableGoalGivesNearestPlace()
+    {
+        // Плита 1,4 м без пандуса: на неё шагом не попасть — путь до ближайшего места внизу
+        using var world = new NavWorld(Here, Flat, bodies: [Bricks.Box(515, 515, -1, 525, 525, 1.4f)]);
+        var route = world.Path(500, 520, 0, 520, 520, 1.4f);
+        Assert.Equal(NavRouteStatus.Nearest, route.Status);
+        Assert.True(route.HasPath);
+        // Конец — внизу, у края плиты
+        var last = route.Points[route.Points.Count - 1].At;
+        Assert.InRange(last.Height, -0.05f, 0.05f);
+        Assert.InRange(Math.Max(Math.Abs(last.X - 520), Math.Abs(last.Y - 520)), 5, 7.5f);
+    }
+
+    [Fact]
+    public void SearchLimitAnswersTooLong()
+    {
+        using var world = new NavWorld(Here, Flat, bodies: [Bricks.Box(518, 518, -1, 522, 522, 3)]);
+        var route = world.Path(500, 520, 0, 540, 520, 0, new NavCosts { MaxTime = TimeSpan.Zero });
+        Assert.Equal(NavRouteStatus.TooLong, route.Status);
+    }
+
+    [Fact]
+    public void PathCrossesQuadSeam()
+    {
+        // Граница квадратов 1 и 2 — x = 0; камень на самой границе
+        using var world = new NavWorld((-40, 480, 40, 560), Flat, bodies: [Bricks.Box(-2, 518, -1, 2, 522, 3)]);
+        var route = world.Path(-20, 520, 0, 20, 520, 0);
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        Assert.True(Clearance(route, 0, 520) > 2.5f);
+        Assert.Equal(2, world.Nav.Stats().Result.Quads);
+    }
+
+    [Fact]
+    public void QuadIsUnloadedAndLoadedAgainWithObstacles()
+    {
+        // Держим один квадрат: путь во втором выгружает первый; NPC первого — снова на месте после подгрузки
+        var options = new NavMapOptions { MaxQuads = 1, NeighbourReach = 0 };
+        using var world = new NavWorld((480, 480, 560, 560), Flat, options: options);
+        world.Nav.SetNpcs([new NavNpc(1, new Position(520, 0, 520), 0, 0)]);
+        var first = world.Path(500, 520, 0, 540, 520, 0);
+        Assert.True(Clearance(first, 520, 520) > 1.45f);
+
+        Assert.Equal(NavRouteStatus.NoMesh, world.Path(-500, 520, 0, -460, 520, 0).Status);
+        var stats = world.Nav.Stats().Result;
+        Assert.Equal(1, stats.Quads);
+        Assert.Equal(0, stats.Layers);
+
+        var again = world.Path(500, 520, 0, 540, 520, 0);
+        Assert.Equal(NavRouteStatus.Found, again.Status);
+        Assert.True(Clearance(again, 520, 520) > 1.45f, $"{Clearance(again, 520, 520)}");
+        Assert.Equal(NavPlace.Ready, world.Nav.Place(520, 500));
+        Assert.Equal(NavPlace.NotBuilt, world.Nav.Place(900, 900));
+    }
+}
