@@ -27,8 +27,10 @@ public static class NavScene
         json.Append("],\"water\":[");
         Grid((x, y) => map.WaterSurfaceAt(x, y) is { } w && map.GroundAt(x, y) is { } g && w > g ? w : null);
         json.Append("],\"bodies\":[");
-        json.Append(string.Join(",", map.BodiesIn(minX, minY, maxX, maxY).Select(b =>
-            $"[{(b.Kind == GameFiles.BrushKind.Tree ? 1 : 0)},{string.Join(",", b.Corners().Select(c => $"{F(c.X)},{F(c.H)},{F(c.Y)}"))}]")));
+        json.Append(string.Join(",", map.BodiesIn(minX, minY, maxX, maxY)
+            .Select(b => (Tree: b.Kind == GameFiles.BrushKind.Tree, Corners: b.Corners()))
+            .Where(b => b.Corners.Count >= 4)
+            .Select(b => $"[{(b.Tree ? 1 : 0)},{string.Join(",", b.Corners.Select(c => $"{F(c.X)},{F(c.H)},{F(c.Y)}"))}]")));
         json.Append("],\"polys\":[");
         json.Append(string.Join(",", polygons.Select(p => $"[{(int)p.Area},{string.Join(",", p.Points.Select(F))}]")));
         json.Append("],\"obstacles\":[");
