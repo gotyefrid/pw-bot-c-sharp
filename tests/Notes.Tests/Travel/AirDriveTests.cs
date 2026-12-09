@@ -118,6 +118,21 @@ public class AirDriveTests
     }
 
     [Fact]
+    public void DoesNotLandInAggro()
+    {
+        // Цель в 10 м от моба с агром 8 и запасом 5: долетел, висит, «не сажусь»
+        var body = new AirBody(new Position(-30, 200, 0), 200);
+        var drive = new AirDrive(Nav(), Bricks.Flat(200), new Position(30, 200, 0),
+            new DriveOptions { Air = new AirCosts(), Land = true, AggroMargin = 5 }, background: false);
+        drive.SetMobs([new NavMob(7, new Position(40, 200, 0), 8)]);
+        var (state, commands, _, _) = Go(drive, body, 60);
+        Assert.Equal(DriveStatus.Failed, state.Status);
+        Assert.Contains("не сажусь", state.Reason);
+        Assert.DoesNotContain(commands, c => c.Move == DriveMove.Land);
+        Assert.True(body.Flying);
+    }
+
+    [Fact]
     public void NoFlyerDoesNotPressFly()
     {
         var body = new AirBody(new Position(-30, 200, 0), 200) { HasFlyer = false };

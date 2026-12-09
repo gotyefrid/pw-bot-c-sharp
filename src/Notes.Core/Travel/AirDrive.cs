@@ -25,7 +25,7 @@ public interface IDrive
 /// взлёт (без полётника «Полёт» не жать), путь по воздушной карте (<see cref="AirNav"/>) в фоне, «лететь в точку» к ближайшему
 /// повороту; путь заново раз в секунду — новый берётся, если остаток старого задевает тело или новый дешевле на 10 % (мобы ходят).
 /// Не ближе к точке 2,5 с — застрял: путь заново, больше 5 раз — «не дойти». У цели — зависнуть; посадка
-/// (<see cref="DriveOptions.Land"/>) — после полной остановки, не в воду, потом ждать, пока не упадёт до земли.
+/// (<see cref="DriveOptions.Land"/>) — после полной остановки, не в воду и не в агр (с запасом), потом ждать, пока не упадёт до земли.
 /// </summary>
 public sealed class AirDrive : IDrive
 {
@@ -164,6 +164,9 @@ public sealed class AirDrive : IDrive
                     return Emit();
                 if (_land.WaterDepth(at.X, at.Y) is > 0)
                     return Finish(DriveStatus.Failed, "под персом вода — не сажусь", host);
+                // Наземный моб рядом подойдёт к севшему (10.12: сел в 10 м от скорпиона с агром 8 — убит); в воздухе над ним — висеть
+                if (_mobs.FirstOrDefault(m => at.HorizontalDistanceTo(m.At) <= m.AggroRadius + _options.AggroMargin) is { Id: not 0 } mob)
+                    return Finish(DriveStatus.Failed, $"рядом агр моба ({at.HorizontalDistanceTo(mob.At):0} м, агр {mob.AggroRadius:0} м) — не сажусь", host);
                 Enter(Phase.Landing, now);
                 (_toggledAt, _toggles) = (now, 1);
                 Send(new DriveCommand(DriveMove.Land, at));
