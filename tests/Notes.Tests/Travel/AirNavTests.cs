@@ -76,7 +76,8 @@ public class AirNavTests
         var route = nav.FindPath(P(-40, 210, 0), P(40, 210, 0), [], new AirCosts());
         AssertFree(nav, route);
         Assert.True(route.Length > 81 && route.Length < 130, $"длина {route.Length:0.0}");
-        Assert.True(route.SearchTime.TotalMilliseconds < 2000, $"{route.SearchTime.TotalMilliseconds:0} мс");
+        // Быстрота поиска — по числу кубов (~7 тыс., одному ~0,2 с), а не по часам: под нагрузкой параллельных тестов время скачет
+        Assert.True(route.Iterations < 20_000, $"кубов {route.Iterations}");
     }
 
     [Fact]
