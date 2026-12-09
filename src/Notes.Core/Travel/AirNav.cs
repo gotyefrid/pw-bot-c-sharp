@@ -49,9 +49,10 @@ public sealed record AirCosts
 
     /// <summary>
     /// Вес оценки остатка: с 1 поиск перебирает всё внутри «эллипсоида» вокруг прямой, а у земли кубы — по метру (км-перелёт с высотой
-    /// перелёта — 200 тыс. кубов); путь с весом длиннее лучшего не больше чем во столько раз, обычно — на проценты.
+    /// перелёта — больше 200 тыс. кубов); путь с весом дороже лучшего не больше чем во столько раз. Замер 10.12: 1,2 — км-перелёт 18 тыс.
+    /// кубов, 60 мс; 1,5 — 6 тыс., 25 мс, но сбоку от наземного моба вместо «поверху».
     /// </summary>
-    public float HeuristicWeight { get; init; } = 1.5f;
+    public float HeuristicWeight { get; init; } = 1.2f;
 
     /// <summary>Предел поиска, кубов: дальше — путь к лучшему месту, что нашёл.</summary>
     public int MaxCells { get; init; } = 200_000;
@@ -71,7 +72,7 @@ public sealed class AirNav
     private const float CostStep = 1f;
     // Срез угла — если дороже пути по углам не больше чем на столько, м
     private const float CutSlack = 0.5f;
-    // Точка в кубе — на столько внутри от грани: на самой грани она принадлежала бы соседу
+    // Точка входа в куб — на общей грани, вдоль грани — на столько внутри от её края (на ребре она принадлежала бы третьему кубу)
     private const float Inset = 0.01f;
 
     private readonly NavGrid _grid;
@@ -95,12 +96,7 @@ public sealed class AirNav
     public NavRoute FindPath(Position from, Position to, IReadOnlyList<NavMob> mobs, AirCosts costs)
     {
         var clock = Stopwatch.StartNew();
-        // Перелёт короче двух подъёмов до высоты перелёта — без неё; выше потолка — на потолке
-        if (costs.Cruise is { } cruise)
-        {
-            cruise = Math.Min(cruise, AirMap.Ceiling - 1);
-            costs = from.HorizontalDistanceTo(to) < 2 * (cruise - from.Height) ? costs with { Cruise = null } : costs with { Cruise = cruise };
-        }
+        costs = Effective(from, to, costs);
         var search = new Search(this, from, to, mobs, costs);
         if (Snap(from, costs.EndReach) is not { } start)
             return Done(NavRoute.Fail(NavRouteStatus.StartOff, "начало в теле: свободного места рядом нет"));
@@ -143,6 +139,35 @@ public sealed class AirNav
         return Done(Route(status, reason, points, search, costs) with { Iterations = cells });
 
         NavRoute Done(NavRoute route) => route with { SearchTime = clock.Elapsed };
+    }
+
+    // Перелёт короче двух подъёмов до высоты перелёта — без неё; выше потолка — на потолке
+    private static AirCosts Effective(Position from, Position to, AirCosts costs)
+    {
+        if (costs.Cruise is not { } cruise)
+            return costs;
+        cruise = Math.Min(cruise, AirMap.Ceiling - 1);
+        return from.HorizontalDistanceTo(to) < 2 * (cruise - from.Height) ? costs with { Cruise = null } : costs with { Cruise = cruise };
+    }
+
+    /// <summary>
+    /// Цена пути по точкам (от перса через повороты к цели), как сейчас (мобы ходят); null — отрезок между поворотами задевает тело
+    /// (первый — от перса и последний — к цели не проверяются: их концы бывают у земли и тел).
+    /// </summary>
+    public float? PathCost(IReadOnlyList<Position> points, IReadOnlyList<NavMob> mobs, AirCosts costs)
+    {
+        if (points.Count < 2)
+            return 0;
+        var (from, to) = (points[0], points[points.Count - 1]);
+        var search = new Search(this, from, to, mobs, Effective(from, to, costs));
+        var cost = 0f;
+        for (var i = 0; i + 1 < points.Count; i++)
+        {
+            if (i > 0 && i + 2 < points.Count && !SegmentFree(points[i], points[i + 1]))
+                return null;
+            cost += search.Cost(points[i], points[i + 1]);
+        }
+        return cost;
     }
 
     private static NavRoute Route(NavRouteStatus status, string reason, List<Position> points, Search search, AirCosts costs)
@@ -260,8 +285,8 @@ public sealed class AirNav
         return state == AirMap.Cell.Free ? new Node(q, box) : null;
     }
 
-    // Свободные соседи через шесть граней (в том числе в соседнем квадрате)
-    private void Neighbors(Node n, List<Node> into, List<AirMap.Box> boxes)
+    // Свободные соседи через шесть граней (в том числе в соседнем квадрате): куб, ось грани и где грань (координата мира)
+    private void Neighbors(Node n, List<(Node Node, int Axis, float Plane)> into, List<AirMap.Box> boxes)
     {
         var map = Map(n.Quad);
         var b = n.Box;
@@ -278,30 +303,32 @@ public sealed class AirNav
                 }
                 if (pz < 0 || pz >= AirMap.Side)
                     continue;
+                var edge = high ? b.Size : 0;
+                var plane = axis switch { 0 => map.MinX + b.X + edge, 1 => AirMap.Low + b.Z + edge, _ => map.MinY + b.Y + edge };
                 float wx = map.MinX + px + 0.5f, wy = map.MinY + py + 0.5f;
                 if (_grid.QuadAt(wx, wy) is not { } q)
                     continue;
                 var other = q == n.Quad ? map : Map(q);
                 var (state, node, box) = other.Find((int)Math.Floor(wx - other.MinX), pz, (int)Math.Floor(wy - other.MinY), b.Size);
                 if (state == AirMap.Cell.Free)
-                    into.Add(new Node(q, box));
+                    into.Add((new Node(q, box), axis, plane));
                 else if (state is AirMap.Cell.Mixed or AirMap.Cell.Bits)
                 {
                     boxes.Clear();
                     other.Collect(node, box, axis, !high, boxes);
                     foreach (var c in boxes)
-                        into.Add(new Node(q, c));
+                        into.Add((new Node(q, c), axis, plane));
                 }
             }
     }
 
-    // Точка куба, ближайшая к p (чуть внутри)
-    private Position Clamp(Position p, Node n)
+    // Точка входа в куб из p: на общей грани (ось axis, координата plane), ближайшая к p. Отрезок от p до неё — внутри прошлого куба
+    private Position Enter(Position p, Node n, int axis, float plane)
     {
         var map = Map(n.Quad);
         var b = n.Box;
         float x0 = map.MinX + b.X, z0 = AirMap.Low + b.Z, y0 = map.MinY + b.Y, s = b.Size;
-        return new Position(Clamp(p.X, x0, s), Clamp(p.Height, z0, s), Clamp(p.Y, y0, s));
+        return new Position(axis == 0 ? plane : Clamp(p.X, x0, s), axis == 1 ? plane : Clamp(p.Height, z0, s), axis == 2 ? plane : Clamp(p.Y, y0, s));
 
         static float Clamp(float v, float min, float size) => Math.Max(min + Inset, Math.Min(min + size - Inset, v));
     }
@@ -378,7 +405,7 @@ public sealed class AirNav
             open.Push(costs.HeuristicWeight * Distance(start, goal), startKey);
             var bestKey = startKey;
             var bestLeft = Distance(start, goal);
-            var near = new List<Node>();
+            var near = new List<(Node Node, int Axis, float Plane)>();
             var boxes = new List<AirMap.Box>();
             var cells = 0;
             var full = false;
@@ -401,12 +428,12 @@ public sealed class AirNav
                     (bestLeft, bestKey) = (left, key);
                 near.Clear();
                 nav.Neighbors(nodes[key], near, boxes);
-                foreach (var n in near)
+                foreach (var (n, axis, plane) in near)
                 {
                     var k = Key(n);
                     if (closed.Contains(k))
                         continue;
-                    var p = k == goalKey ? goal : nav.Clamp(here, n);
+                    var p = k == goalKey ? goal : nav.Enter(here, n, axis, plane);
                     var cost = g[key] + Cost(here, p);
                     if (g.TryGetValue(k, out var old) && old <= cost)
                         continue;

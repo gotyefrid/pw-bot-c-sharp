@@ -26,7 +26,7 @@ public class AirNavTests
     {
         Assert.Equal(NavRouteStatus.Found, route.Status);
         for (var i = 1; i + 2 < route.Points.Count; i++)
-            Assert.True(nav.SegmentFree(route.Points[i].At, route.Points[i + 1].At), $"отрезок {i} задевает тело");
+            Assert.True(nav.SegmentFree(route.Points[i].At, route.Points[i + 1].At), $"отрезок {i} задевает тело: {string.Join(" ", route.Points.Select(p => $"({p.At.X:0.000} {p.At.Y:0.000} {p.At.Height:0.000})"))}");
     }
 
     [Fact]
