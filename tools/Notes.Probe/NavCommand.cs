@@ -12,7 +12,7 @@ namespace Notes.Probe;
 
 /// <summary>
 /// Склад сеток нового пути (<see cref="NavStore"/>): постройка квадрата по файлам игры (клиент не нужен), что лежит в складе, путь
-/// (<see cref="NavPathCommand"/>).
+/// (<see cref="NavPathCommand"/>), ход водителем (<see cref="NavGoCommand"/>).
 /// </summary>
 internal static class NavCommand
 {
@@ -22,7 +22,8 @@ internal static class NavCommand
         + "            время, куски, слои (до скольки на кусок), размер, память; --process — отдельным процессом Notes.exe --navmesh;\n"
         + "            без --game — папка из NOTES_<ПРОФИЛЬ>_DIR; --store — склад не в %AppData%\\Notes\\navmesh\n"
         + "  nav store [--store папка]  что лежит в складе: квадраты, готовые части, размер, когда построены (--server — только он)\n"
-        + NavPathCommand.Usage;
+        + NavPathCommand.Usage + "\n"
+        + NavGoCommand.Usage;
 
     public static int Run(ServerProfile profile, string[] args)
     {
@@ -66,6 +67,8 @@ internal static class NavCommand
                 break;
             case "path":
                 return NavPathCommand.Run(profile, args, job, gameDir, rest.Skip(1).ToList());
+            case "go":
+                return NavGoCommand.Run(profile, args, job, gameDir, rest.Skip(1).ToList());
             default:
                 Console.WriteLine(Usage);
                 return 1;
@@ -128,7 +131,7 @@ internal static class NavCommand
     }
 
     // Сборка из этой же копии репозитория: tools\Notes.Probe\bin\Release\net48 → src\Notes.App\bin\Release\net48
-    private static string? FindNotesExe()
+    internal static string? FindNotesExe()
     {
         for (var dir = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory); dir is not null; dir = dir.Parent)
         {

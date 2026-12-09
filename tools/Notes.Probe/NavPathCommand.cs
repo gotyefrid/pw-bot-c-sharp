@@ -148,7 +148,7 @@ internal static class NavPathCommand
         return route.Status == NavRouteStatus.Found ? 0 : 3;
     }
 
-    private static Position WithFloor(Land land, Position p)
+    internal static Position WithFloor(Land land, Position p)
         => p.Height != 0 ? p : new Position(p.X, land.FloorNear(p.X, p.Y, land.GroundAt(p.X, p.Y) ?? 0)?.Height ?? 0, p.Y);
 
     private static string Place(NavPlace place) => place switch

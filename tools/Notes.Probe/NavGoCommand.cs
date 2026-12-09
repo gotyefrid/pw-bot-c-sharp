@@ -1,0 +1,218 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Notes.Core.Actions;
+using Notes.Core.Calls;
+using Notes.Core.Clients;
+using Notes.Core.GameFiles;
+using Notes.Core.Memory;
+using Notes.Core.Profiles;
+using Notes.Core.Session;
+using Notes.Core.Settings;
+using Notes.Core.Travel;
+using Notes.Core.World;
+
+namespace Notes.Probe;
+
+/// <summary>
+/// Ведёт перса водителем нового пути (<see cref="Driver"/>) по навсетке из склада: ход в консоль, итог, картинка. Квадрата нет —
+/// напрямик и строитель отдельным процессом. Ctrl+C — стоп с «стоять».
+/// </summary>
+internal static class NavGoCommand
+{
+    public const string Usage =
+        "  nav go X Y H [PID] [--store папка] [--game папка] [--mobs [запас]] [--limit с] [файл.html]  вести перса водителем нового\n"
+        + "            пути (по земле): высота 0 — пол по Местности; NPC — препятствия, --mobs — обход агра (запас, м; без числа — из\n"
+        + "            настроек); квадрата нет в складе — напрямик и строитель Notes.exe --navmesh отдельным процессом; ход — строками\n"
+        + "            (время, где, команда, пересчёты, застревания), в конце итог и картинка; --limit — предел, с (120); Ctrl+C — стоп";
+
+    // Картинка — место вокруг пути с запасом, м
+    private const float PictureMargin = 30;
+
+    public static int Run(ServerProfile profile, string[] args, NavBuildJob job, string? gameDir, IReadOnlyList<string> words)
+    {
+        var clients = NativeWindows.FindClientProcesses();
+        float? margin = null;
+        var limit = 120f;
+        string? file = null;
+        var numbers = new List<float?>();
+        for (var i = 0; i < words.Count; i++)
+        {
+            var word = words[i];
+            if (word == "--mobs")
+            {
+                margin = new WalkSettings().AggroMargin;
+                // Число после --mobs — запас, если координаты уже есть (они первыми)
+                if (numbers.Count >= 3 && i + 1 < words.Count && Number(words[i + 1]) is { } m && !IsPid(words[i + 1]))
+                    (margin, i) = (m, i + 1);
+            }
+            else if (word == "--limit" && i + 1 < words.Count && Number(words[i + 1]) is { } seconds)
+                (limit, i) = (seconds, i + 1);
+            else if (word.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
+                file = word;
+            else if (!IsPid(word))
+                numbers.Add(Number(word));
+        }
+        if (numbers.Count != 3 || numbers.Any(n => n is null))
+        {
+            Console.WriteLine(Usage);
+            return 1;
+        }
+        var goal = new Position(numbers[0]!.Value, numbers[2]!.Value, numbers[1]!.Value);
+
+        using var game = Program.OpenClient(args, GameProcessRights.Execute);
+        gameDir ??= Path.GetDirectoryName(game.MainModulePath)!;
+        var data = profile.Data;
+        var roots = GameRoots.Find(game, game.MainModuleBase, data);
+        var reader = new WorldReader(game, roots, data, _ => null);
+        var start = reader.Read();
+        if (start.Host.Flying == true)
+        {
+            Console.WriteLine("❌ перс в полёте — водитель пока ведёт только по земле");
+            return 2;
+        }
+        if (MapFiles.Open(gameDir, job.Map, data.GameFiles.Pck, out var problem) is not { } files)
+        {
+            Console.WriteLine($"❌ {problem}");
+            return 2;
+        }
+        using var calls = GameCalls.Open(game, roots, data, CallTransport.Window, out var callsProblem);
+        if (calls is null)
+        {
+            Console.WriteLine($"❌ вызовы не подключились: {callsProblem}");
+            return 4;
+        }
+
+        var clock = Stopwatch.StartNew();
+        var gate = new object();
+        void Print(string line)
+        {
+            lock (gate)
+                Console.WriteLine($"{clock.Elapsed.TotalSeconds,6:0.0} {line}");
+        }
+
+        var land = new Land(files);
+        goal = NavPathCommand.WithFloor(land, goal);
+        var from = start.Host.Position;
+        var store = new NavStore(job.StoreRoot ?? NavStore.DefaultRoot);
+        Print($"Перс {Fmt(from)}, цель {Fmt(goal)}, по прямой {from.HorizontalDistanceTo(goal):0} м; склад {store.Root}"
+              + (margin is { } mm ? $"; обход агра, запас {mm:0.#} м" : ""));
+        using var nav = NavMap.Open(store, profile.Id, files, job.Settings, land, log: Print);
+        var exe = NavCommand.FindNotesExe();
+        if (exe is null)
+            Print("⚠ Notes.exe не найден — квадраты без сетки строить некому");
+        var builds = exe is null ? null : new NavBuildService(exe, job with { GameDirectory = gameDir }, Print);
+
+        // Снимок мира — каждый шаг водителя (перс), NPC и мобы — из него же
+        WorldState world = start;
+        DriveHost? Host()
+        {
+            world = reader.Read();
+            return new DriveHost(world.Host.Position, world.Host.InWater);
+        }
+        DriveWorld? Around() => new(
+            world.Npcs.Where(n => n is { Kind: NpcKind.Npc, IsDead: false })
+                .Select(n => new NavNpc(n.Wid, n.Position, n.Body?.Radius ?? 0, n.Body?.Height ?? 0)).ToList(),
+            world.Mobs.Where(m => m is { IsDead: false, Aggressive: true, AggroRadius: > 0 })
+                .Select(m => new NavMob(m.Wid, m.Position, m.AggroRadius)).ToList());
+
+        using var driver = new Driver(nav, land, new CallerControl(calls.Caller, Print), Host, Around,
+            builds is null ? null : (quad, at) => builds.Request(quad, at.X, at.Y));
+        driver.Log += Print;
+        driver.Stepped += (host, step) =>
+        {
+            if (step.Command is { } c)
+                Print($"{Fmt(host.At)} → {Move(c)}");
+        };
+
+        using var cancel = new CancellationTokenSource();
+        ConsoleCancelEventHandler stop = (_, e) =>
+        {
+            e.Cancel = true;
+            cancel.Cancel();
+        };
+        Console.CancelKeyPress += stop;
+        try
+        {
+            var options = new DriveOptions { What = "точке Probe", AvoidAggro = margin is not null, AggroMargin = margin ?? 0 };
+            var run = Task.Run(() => driver.Run(goal, options, TimeSpan.FromSeconds(limit), cancel.Token));
+            // Раз в секунду — где и сколько осталось
+            while (!run.Wait(1000))
+            {
+                var s = driver.State;
+                var at = world.Host.Position;
+                Print($"{Fmt(at)} {Status(s.Status)}, точка {s.Next}/{s.Points.Count}, до цели {at.HorizontalDistanceTo(goal):0.0} м"
+                      + (s.Stuck > 0 ? $", застреваний {s.Stuck}" : ""));
+            }
+            var state = run.Result;
+            var end = world.Host.Position;
+            Print($"{(state.Status == DriveStatus.Arrived ? "✅" : "❌")} {Status(state.Status)}{(state.Reason.Length > 0 ? ": " + state.Reason : "")}; "
+                  + $"перс {Fmt(end)}, до цели {end.HorizontalDistanceTo(goal):0.0} м (по высоте {end.Height - goal.Height:+0.0;-0.0}), "
+                  + $"застреваний {state.Stuck}, {clock.Elapsed.TotalSeconds:0} с");
+
+            if (file is not null)
+            {
+                var all = state.Points.Select(p => p.At).Concat([from, goal, end]).ToList();
+                float minX = all.Min(p => p.X) - PictureMargin, maxX = all.Max(p => p.X) + PictureMargin;
+                float minY = all.Min(p => p.Y) - PictureMargin, maxY = all.Max(p => p.Y) + PictureMargin;
+                var (polygons, obstacles) = nav.Picture(minX, minY, maxX, maxY).Result;
+                var route = new NavRoute(NavRouteStatus.Found, "", state.Points);
+                File.WriteAllText(file, NavScene.Page(files, minX, minY, maxX, maxY, polygons, obstacles, route, end, goal,
+                    $"{Status(state.Status)} {state.Reason} · последний путь, перс в конце"), new UTF8Encoding(false));
+                Print($"Картинка: {Path.GetFullPath(file)}");
+            }
+            return state.Status == DriveStatus.Arrived ? 0 : 3;
+        }
+        finally
+        {
+            Console.CancelKeyPress -= stop;
+        }
+
+        bool IsPid(string word) => int.TryParse(word, out var pid) && clients.Contains(pid);
+    }
+
+    // Команды водителя — вызовами игры: бег напрямик, «плыть» — полёт в точку (нет FlyTo на сервере — бег), «стоять» — бег в своё место
+    private sealed class CallerControl(GameCaller caller, Action<string> log) : IDriveControl
+    {
+        public void RunTo(Position point) => Report(caller.MoveTo(point, MoveWay.Straight));
+
+        public void SwimTo(Position point) => Report(caller.FlyTo(point) is { Ok: true } done ? done : caller.MoveTo(point, MoveWay.Straight));
+
+        public void Stand(Position at) => Report(caller.MoveTo(at, MoveWay.Straight));
+
+        private void Report(CallResult result)
+        {
+            if (!result.Ok)
+                log($"⚠ команда не ушла: {result.Details}");
+        }
+    }
+
+    private static string Move(DriveCommand c) => c.Move switch
+    {
+        DriveMove.Run => $"бежать {Fmt(c.To)}",
+        DriveMove.Swim => $"плыть {Fmt(c.To)}",
+        _ => "стоять",
+    };
+
+    private static string Status(DriveStatus status) => status switch
+    {
+        DriveStatus.Walking => "иду по пути",
+        DriveStatus.Direct => "иду напрямик",
+        DriveStatus.Waiting => "жду сетку",
+        DriveStatus.Link => "переход",
+        DriveStatus.Arrived => "дошёл",
+        DriveStatus.Failed => "не дойти",
+        _ => "остановлен",
+    };
+
+    private static float? Number(string s)
+        => float.TryParse(s.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var f) ? f : null;
+
+    private static string Fmt(Position p) => $"({p.X:0.0}; {p.Y:0.0}; h {p.Height:0.00})";
+}
