@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using Notes.Core.World;
 
 namespace Notes.Core.Travel;
@@ -333,8 +334,12 @@ public sealed class AirNav
         static float Clamp(float v, float min, float size) => Math.Max(min + Inset, Math.Min(min + size - Inset, v));
     }
 
-    private sealed class Search(AirNav nav, Position from, Position to, IReadOnlyList<NavMob> mobs, AirCosts costs)
+    private sealed class Search(AirNav nav, Position from, Position to, IReadOnlyList<NavMob> all, AirCosts costs)
     {
+        // Шар, в котором цель, не дороже: войти в него всё равно придётся (решает поведение), а с доплатой поиск перебирал бы всё вокруг
+        // до предела кубов (10.12: цель в 10 м от скорпиона)
+        private readonly List<NavMob> mobs = all.Where(m => Distance(to, m.At) > m.AggroRadius + costs.AggroMargin).ToList();
+
         /// <summary>Цена отрезка, м: длина × доплаты по точкам через 1 м + вход в шар нового моба.</summary>
         public float Cost(Position a, Position b)
         {

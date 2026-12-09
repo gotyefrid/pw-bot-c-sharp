@@ -72,6 +72,17 @@ public class AirNavTests
     }
 
     [Fact]
+    public void GoalInAggroIsReachedQuickly()
+    {
+        // Цель в шаре агра — войти в него придётся: путь без перебора всего вокруг
+        var nav = Nav();
+        var mob = new NavMob(1, P(60, 200, 0), 12, OnGround: false);
+        var route = nav.FindPath(P(-60, 210, 0), P(55, 200, 0), [mob], new AirCosts());
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        Assert.True(route.Iterations < 20_000, $"кубов {route.Iterations}");
+    }
+
+    [Fact]
     public void GroundMobIsPassedOverNotAtSide()
     {
         // Наземный моб: сбоку, в полосе 10 м ниже верха шара, метр втрое дороже — путь над шаром
