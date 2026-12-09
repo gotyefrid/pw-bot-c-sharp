@@ -112,7 +112,7 @@ public sealed partial class ClientConnection
 
     /// <summary>
     /// Идти нашим умным путём в точку мира, не дольше <paramref name="limit"/>. <paramref name="teleport"/> — если до цели далеко и
-    /// мастер телепортации рядом переносит заметно ближе к ней (<see cref="TeleportPlan"/>), сначала к нему и телепорт.
+    /// мастер телепортации рядом переносит заметно ближе к ней (<see cref="Travel.TeleportPlan"/>), сначала к нему и телепорт.
     /// </summary>
     public AgentResult Go(Position goal, TimeSpan limit, float? mobMargin = null, CancellationToken cancel = default, bool teleport = false)
     {

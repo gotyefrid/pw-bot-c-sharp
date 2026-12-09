@@ -1,9 +1,9 @@
 using System.Collections.Generic;
-using Notes.Core.Navigation;
+using Notes.Core.Travel;
 using Notes.Core.World;
 using Xunit;
 
-namespace Notes.Tests.Navigation;
+namespace Notes.Tests.Travel;
 
 public class TeleportPlanTests
 {

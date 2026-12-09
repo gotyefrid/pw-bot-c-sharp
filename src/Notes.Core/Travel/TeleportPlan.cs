@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using Notes.Core.World;
 
-namespace Notes.Core.Navigation;
+namespace Notes.Core.Travel;
 
 /// <summary>Мастер телепортации, к которому можно подойти: его вид (tid), название, где стоит и куда ведёт.</summary>
 public sealed record TeleportMaster(int Tid, string Name, Position At, IReadOnlyList<TeleportPoint> Points);

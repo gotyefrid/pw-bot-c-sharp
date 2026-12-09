@@ -8,6 +8,7 @@ using Notes.Core.Brain.Follow;
 using Notes.Core.Calls;
 using Notes.Core.GameFiles;
 using Notes.Core.Navigation;
+using Notes.Core.Travel;
 using Notes.Core.World;
 
 namespace Notes.Core.Session;

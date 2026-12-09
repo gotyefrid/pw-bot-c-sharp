@@ -590,7 +590,7 @@ public sealed class WalkSettings : SettingsPart
     private bool _teleport = true;
     /// <summary>
     /// Дальний путь агента («идти») — через мастера телепортации, если тот рядом и переносит заметно ближе к цели
-    /// (<see cref="Navigation.TeleportPlan"/>): 200 монет за полминуты и больше. Какие точки открыты у перса, бот не знает: не
+    /// (<see cref="Travel.TeleportPlan"/>): 200 монет за полминуты и больше. Какие точки открыты у перса, бот не знает: не
     /// перенесло — больше туда не просит и идёт пешком. Включено по умолчанию.
     /// </summary>
     public bool Teleport { get => _teleport; set => Set(ref _teleport, value); }
