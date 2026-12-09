@@ -29,16 +29,6 @@ public readonly record struct WaterHere(bool Swimming, float? Depth, bool Shore 
     /// <summary>Стоит в воде ногами (плыть не начал): в памяти «на земле».</summary>
     public bool Wading => !Swimming && Depth > 0;
 
-    public static WaterHere Of(HostState host, Navigation.PathPlanner planner)
-    {
-        if (host.Flying == true)
-            return Dry;
-        var at = host.Position;
-        var depth = planner.WaterDepth(at.X, at.Y, at.Height);
-        var water = new WaterHere(host.InWater == true, depth);
-        return water.Wet || depth is null ? water : water with { Shore = planner.WaterWithin(at.X, at.Y, ShoreRadius, at.Height) == true };
-    }
-
     /// <summary>По Местности (<see cref="Land.WaterDepth"/>, <see cref="Land.WaterWithin"/>); нет её — глубину не знаем.</summary>
     public static WaterHere Of(HostState host, Land? land)
     {

@@ -7,7 +7,6 @@ using Notes.Core.Actions;
 using Notes.Core.Calls;
 using Notes.Core.GameFiles;
 using Notes.Core.Logging;
-using Notes.Core.Navigation;
 using Notes.Core.Travel;
 using Notes.Core.World;
 
@@ -182,9 +181,9 @@ public sealed partial class ClientConnection
                 var at = read().Host.Position;
                 var arrived = state.Status == DriveStatus.Arrived;
                 var text = arrived
-                    ? $"дошёл за {clock.Elapsed.TotalSeconds:0.0} с: {SmartGo.Fmt(at)}"
-                    : $"не дошёл: {(state.Reason.Length > 0 ? state.Reason : "остановлено")}: {SmartGo.Fmt(at)}";
-                return new GoResult(arrived, text, at, 0);
+                    ? $"дошёл за {clock.Elapsed.TotalSeconds:0.0} с: {TeleportWalk.Fmt(at)}"
+                    : $"не дошёл: {(state.Reason.Length > 0 ? state.Reason : "остановлено")}: {TeleportWalk.Fmt(at)}";
+                return new GoResult(arrived, text, at);
             }
             var before = teleport
                 ? new TeleportWalk((to, left, c) => Walk(to, left, c, "мастеру телепортации"), reader, read, Guide, Act, log.Info,
@@ -193,7 +192,7 @@ public sealed partial class ClientConnection
                 : null;
             var rest = limit - clock.Elapsed;
             if (rest <= TimeSpan.Zero || cancel.IsCancellationRequested)
-                return new AgentResult(false, $"{before}; дальше не успел: {SmartGo.Fmt(read().Host.Position)}");
+                return new AgentResult(false, $"{before}; дальше не успел: {TeleportWalk.Fmt(read().Host.Position)}");
             var result = Walk(goal, rest, cancel, "точке агента");
             var text = before is null ? result.Text : $"{before}; {result.Text}";
             var straight = travel.Problem is null ? "нет сетки — шёл напрямик (карта места строится)" : "нет карты места — шёл напрямик";

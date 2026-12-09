@@ -9,7 +9,7 @@ namespace Notes.Core.Brain;
 /// <summary>
 /// Опасные мобы обхода (<see cref="RouteSettings"/>): агрессивный моб от порога уровня или из списка (боссы). Пассивные не
 /// опасны — сами не нападают. Зона — шар вокруг моба: агр + запас «Запас от агра» (<see cref="WalkSettings.AggroMargin"/>) — тот же,
-/// что обходит наш путь (<see cref="Navigation.AirDanger"/>) и что рисует картинка «как видит бот».
+/// что обходит наш путь (<see cref="Travel.DriveWorldOf"/>) и что рисует картинка «как видит бот».
 /// </summary>
 public static class DangerZones
 {

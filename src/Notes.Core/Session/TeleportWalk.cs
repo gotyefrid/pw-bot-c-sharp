@@ -1,22 +1,25 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using Notes.Core.Actions;
 using Notes.Core.Brain.Follow;
 using Notes.Core.Calls;
 using Notes.Core.GameFiles;
-using Notes.Core.Navigation;
 using Notes.Core.Travel;
 using Notes.Core.World;
 
 namespace Notes.Core.Session;
 
+/// <summary>Чем кончился поход к точке: дошёл или нет, почему, где перс.</summary>
+public sealed record GoResult(bool Arrived, string Text, Position At);
+
 /// <summary>
 /// Телепорт по дороге к дальней цели (<see cref="TeleportPlan"/>): мастера рядом — видимые и по файлу клиента (мастер ли — по
 /// справочнику игры, <see cref="WorldReader.TeleportsOf"/>), выбрать, подойти (<paramref name="walk"/> — водителем: поход кончается
-/// «стоять», а «стоять» и «привет» игра принимает одним ходом — замер), «привет», дождаться окна мастера, через полсекунды — просьба,
+/// «стоять», а «стоять» и «привет» игра принимает одним ходом — замер), «привет», дождаться окна мастера, через секунду — просьба,
 /// ждать перса у точки, закрыть окно. Не перенёс — точку в <paramref name="refused"/> (больше не просим) и пешком. Агент
 /// (<see cref="ClientConnection.Go"/>) и Probe go --teleport.
 /// </summary>
@@ -39,6 +42,9 @@ public sealed class TeleportWalk(Func<Position, TimeSpan, CancellationToken, GoR
     private static readonly TimeSpan WindowWait = TimeSpan.FromSeconds(2);
     private const int HelloTries = 2;
 
+    /// <summary>Точка для лога и ответа агенту: «(x; y; h высота)».</summary>
+    public static string Fmt(Position p) => string.Format(CultureInfo.GetCultureInfo("ru-RU"), "({0:0.0}; {1:0.0}; h {2:0.0})", p.X, p.Y, p.Height);
+
     /// <summary>Телепорт или пешком отсюда до цели (<see cref="TeleportPlan.Choose"/>); <paramref name="why"/> — почему.</summary>
     public TeleportChoice? Choose(Position goal, out string why)
     {
@@ -53,7 +59,7 @@ public sealed class TeleportWalk(Func<Position, TimeSpan, CancellationToken, GoR
     public string Run(Position goal, TimeSpan limit, CancellationToken cancel)
     {
         var choice = Choose(goal, out var why);
-        info($"Идти в {SmartGo.Fmt(goal)} — {why}");
+        info($"Идти в {Fmt(goal)} — {why}");
         if (choice is null)
             return why;
         var world = read();
@@ -101,7 +107,7 @@ public sealed class TeleportWalk(Func<Position, TimeSpan, CancellationToken, GoR
             warning($"Телепорт в «{point.Name}» не вышел (точка не открыта, мало денег или уровня?) — больше её не прошу, иду пешком");
             return $"телепорт в «{point.Name}» не вышел — пешком";
         }
-        info($"Телепорт в «{point.Name}» ✓ {SmartGo.Fmt(read().Host.Position)}");
+        info($"Телепорт в «{point.Name}» ✓ {Fmt(read().Host.Position)}");
         return $"телепорт в «{point.Name}» (цена {point.Fee}) ✓";
     }
 

@@ -13,7 +13,6 @@ using Notes.Core.Clients;
 using Notes.Core.GameFiles;
 using Notes.Core.Logging;
 using Notes.Core.Memory;
-using Notes.Core.Navigation;
 using Notes.Core.Profiles;
 using Notes.Core.Session;
 using Notes.Core.Settings;
@@ -252,11 +251,27 @@ internal static class NavGoCommand
         GoResult Walk(Position to, TimeSpan left, CancellationToken c)
         {
             var s = driver.Run(to, options with { What = "мастеру телепортации" }, left, c);
-            return new GoResult(s.Status == DriveStatus.Arrived, s.Reason.Length > 0 ? s.Reason : Status(s.Status), reader.Read().Host.Position, 0);
+            return new GoResult(s.Status == DriveStatus.Arrived, s.Reason.Length > 0 ? s.Reason : Status(s.Status), reader.Read().Host.Position);
         }
-        var walk = new TeleportWalk(Walk, reader, reader.Read, guide, a => GoCommand.Act(runner, reader.Read, a), print,
+        var walk = new TeleportWalk(Walk, reader, reader.Read, guide, a => Act(runner, reader.Read, a), print,
             text => print($"⚠ {text}"), new HashSet<int>());
         return walk.Run(goal, limit, cancel);
+    }
+
+    // Действие одной командой с проверкой итога (для «привет» и телепорта у мастера)
+    private static AgentResult Act(ActionRunner runner, Func<WorldState> read, GameAction action)
+    {
+        var submit = runner.Submit(new ActionOwner("probe"), action, read());
+        if (!submit.Sent)
+            return new AgentResult(false, $"не отправлено: {submit.Outcome?.Details ?? submit.Busy}");
+        var clock = Stopwatch.StartNew();
+        while (clock.Elapsed < action.Timeout + TimeSpan.FromSeconds(1))
+        {
+            Thread.Sleep(200);
+            if (runner.Update(read()).FirstOrDefault() is { } outcome)
+                return new AgentResult(outcome.Status == ActionStatus.Confirmed, outcome.ToString());
+        }
+        return new AgentResult(false, $"{action.Name}: нет ответа");
     }
 
     private static string Status(DriveStatus status) => status switch

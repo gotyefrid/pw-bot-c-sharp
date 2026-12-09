@@ -260,7 +260,7 @@ public sealed class BotSettings
     }
 
     /// <summary>Высота полёта в настройках — как на экране игры: выше потолка игры (71) не бывает.</summary>
-    public const int MaxFlightHeight = (int)(Navigation.AirPathOptions.MapCeiling / 10);
+    public const int MaxFlightHeight = (int)(Travel.AirMap.Ceiling / 10);
 
     private static int Clamp(int value, int min, int max) => Math.Min(max, Math.Max(min, value));
     private static float Clamp(float value, float min, float max) => Math.Min(max, Math.Max(min, value));
