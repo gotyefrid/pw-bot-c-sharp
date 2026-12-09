@@ -7,6 +7,7 @@ using Notes.Core.Clicker;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
+using Notes.Core.Travel;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Newtonsoft.Json.Linq;
@@ -26,6 +27,14 @@ internal sealed class ClickerScript
     public FakeActions Game { get; } = new();
     public BotSettings Settings { get; } = new() { Mode = BotMode.Clicker };
     public List<LogEntry> Log { get; } = [];
+
+    private FakeDriver? _driver;
+
+    /// <summary>Водитель-подделка (<see cref="FakeDriver"/>): походы — «drive …» в журнале вызовов, итог задаёт тест.</summary>
+    public FakeDriver Driver => _driver ??= new(Game, World);
+
+    /// <summary>Местность нового пути (<see cref="FakeLand"/>): своя — до <see cref="Start"/>.</summary>
+    public Land? Land { get; set; } = FakeLand.Flat();
 
     /// <summary>Почему бот попросил остановку; null — не просил.</summary>
     public string? Stopped { get; private set; }
@@ -49,8 +58,8 @@ internal sealed class ClickerScript
     public IBotRunner Start()
     {
         var log = new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(Log));
-        var bot = BotModes.Create(BotMode.Clicker, new ActionRunner(new GameControl(Game, Game), log.For("действия")),
-            new ClassSkills(), Settings, log.For("мозг"));
+        var bot = BotModes.Create(BotMode.Clicker, new ActionRunner(new GameControl(Game, Game, driver: Driver), log.For("действия")),
+            new ClassSkills(), Settings, log.For("мозг"), land: Land);
         bot.StopRequested += reason => Stopped = reason;
         return bot;
     }

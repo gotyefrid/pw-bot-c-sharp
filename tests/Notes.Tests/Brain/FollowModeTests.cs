@@ -7,6 +7,7 @@ using Notes.Core.Logging;
 using Notes.Core.Navigation;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
+using Notes.Core.Travel;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
@@ -29,6 +30,14 @@ public class FollowModeTests
     private readonly BotSettings _settings = new();
     private string? _stopped;
     private IBotRunner? _brain;
+    private FakeDriver? _driver;
+
+    /// <summary>Водитель-подделка (<see cref="FakeDriver"/>): походы — «drive …» в журнале вызовов, итог задаёт тест.</summary>
+    private FakeDriver Driver => _driver ??= new(_actions, _me);
+
+    /// <summary>Местность нового пути (<see cref="FakeLand"/>): своя — до первого хода мозга.</summary>
+    private Land? _land = FakeLand.Flat();
+
     private PathPlanner? _planner;
 
     public FollowModeTests()
@@ -46,8 +55,8 @@ public class FollowModeTests
         {
             if (_brain is not null)
                 return _brain;
-            _brain = BotModes.Create(BotMode.Follow, new ActionRunner(new GameControl(_actions), NullLogger.Instance), new ClassSkills { TownPortal = Portal },
-                _settings, NullLogger.Instance, random: new Random(1), leaders: _board, planner: _planner);
+            _brain = BotModes.Create(BotMode.Follow, new ActionRunner(new GameControl(_actions, driver: Driver), NullLogger.Instance), new ClassSkills { TownPortal = Portal },
+                _settings, NullLogger.Instance, random: new Random(1), leaders: _board, planner: _planner, land: _land);
             _brain.StopRequested += reason => _stopped = reason;
             return _brain;
         }

@@ -8,6 +8,7 @@ using Notes.Core.Logging;
 using Notes.Core.Navigation;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
+using Notes.Core.Travel;
 using Notes.Core.World;
 using Newtonsoft.Json.Linq;
 using Notes.Tests.Fakes;
@@ -41,6 +42,14 @@ public class QuestBehaviorTests
     private readonly Dictionary<int, QuestScript> _scripts = [];
     private string? _stopped;
     private IBotRunner? _brain;
+    private FakeDriver? _driver;
+
+    /// <summary>Водитель-подделка (<see cref="FakeDriver"/>): походы — «drive …» в журнале вызовов, итог задаёт тест.</summary>
+    private FakeDriver Driver => _driver ??= new(_actions, _world);
+
+    /// <summary>Местность нового пути (<see cref="FakeLand"/>): своя — до первого хода мозга.</summary>
+    private Land? _land = FakeLand.Flat();
+
     private PathPlanner? _planner;
 
     public QuestBehaviorTests()
@@ -57,9 +66,9 @@ public class QuestBehaviorTests
             if (_brain is not null)
                 return _brain;
 
-            _brain = BotModes.Create(BotMode.LevelUp, new ActionRunner(new GameControl(_actions, requests: _requests), NullLogger.Instance),
+            _brain = BotModes.Create(BotMode.LevelUp, new ActionRunner(new GameControl(_actions, requests: _requests, driver: Driver), NullLogger.Instance),
                 new ClassSkills(), _settings, NullLogger.Instance, random: new Random(1),
-                quests: new QuestGuide(new GuidePoints(_points), _scripts), planner: _planner);
+                quests: new QuestGuide(new GuidePoints(_points), _scripts), planner: _planner, land: _land);
             _brain.StopRequested += reason => _stopped = reason;
             return _brain;
         }
