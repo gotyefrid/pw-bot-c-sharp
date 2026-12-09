@@ -39,6 +39,27 @@ public class AirNavTests
     }
 
     [Fact]
+    public void KeepsOnlyRecentQuadMaps()
+    {
+        // 17 квадратов подряд: в памяти — 16 недавних, первый вытеснен и строится снова; недавний — нет
+        var grid = new NavGrid(20480, 2048, new NavSettings());
+        var built = new List<int>();
+        var nav = new AirNav(grid, q =>
+        {
+            built.Add(q);
+            var (minX, minY, _, _) = grid.QuadBounds(q);
+            return AirMap.Build(minX, minY, (_, _) => 200, []);
+        }, (_, _) => 200);
+        float X(int i) => -10240 + 512 + 1024 * i;
+        for (var i = 0; i < 17; i++)
+            nav.Free(X(i), 210, -512);
+        nav.Free(X(16), 210, -512);
+        Assert.Equal(17, built.Count);
+        nav.Free(X(0), 210, -512);
+        Assert.Equal(18, built.Count);
+    }
+
+    [Fact]
     public void OutOfAggroInSameEmptyCubeIsTwoPoints()
     {
         // Перс в шаре агра, цель в 5 м вне его (тот же пустой куб): путь из двух точек, а не из одной

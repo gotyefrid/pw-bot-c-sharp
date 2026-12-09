@@ -1,8 +1,8 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using Notes.Core.GameFiles;
 using Notes.Core.World;
 
 namespace Notes.Core.Travel;
@@ -80,7 +80,9 @@ public sealed class AirNav
     private readonly Func<int, AirMap> _build;
     private readonly Func<float, float, float?> _ground;
     private readonly Func<float, float, float, bool>? _body;
-    private readonly ConcurrentDictionary<int, Lazy<AirMap>> _maps = new();
+    // Карты квадратов (3–6 МБ каждая) — недавние MaxMaps: давние вытесняются, понадобятся — построятся снова (0,2–1 с)
+    private const int MaxMaps = 16;
+    private readonly TileCache<AirMap> _maps = new(MaxMaps);
 
     /// <param name="build">Карта квадрата.</param>
     /// <param name="ground">Высота земли (для доплаты «низко»).</param>
@@ -88,7 +90,7 @@ public sealed class AirNav
     public AirNav(NavGrid grid, Func<int, AirMap> build, Func<float, float, float?> ground, Func<float, float, float, bool>? body = null)
         => (_grid, _build, _ground, _body) = (grid, build, ground, body);
 
-    private AirMap Map(int quad) => _maps.GetOrAdd(quad, q => new Lazy<AirMap>(() => _build(q))).Value;
+    private AirMap Map(int quad) => _maps.GetOrAdd(quad, _build);
 
     /// <summary>Центр перса может быть здесь; за краем карты — нет.</summary>
     public bool Free(float x, float h, float y) => _grid.QuadAt(x, y) is { } q && Map(q).Free(x, h, y);
