@@ -19,9 +19,25 @@ public static class NavScene
         IEnumerable<NavObstacleShape> obstacles, NavRoute? route, Position from, Position to, string info)
     {
         var json = new StringBuilder("{");
+        AppendPlace(json, map, minX, minY, maxX, maxY);
+        json.Append(',');
+        AppendMesh(json, polygons, obstacles);
+        json.Append(",\"path\":[");
+        json.Append(string.Join(",", (route?.Points ?? []).Select(p => $"[{F(p.At.X)},{F(p.At.Height)},{F(p.At.Y)},{(int)p.Area}]")));
+        json.Append($"],\"from\":[{F(from.X)},{F(from.Height)},{F(from.Y)}],\"to\":[{F(to.X)},{F(to.Height)},{F(to.Y)}],");
+        json.Append($"\"info\":\"{info.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n")}\"}}");
+        return Html.Replace("/*SCENE*/null", json.ToString());
+    }
+
+    /// <summary>
+    /// Неподвижное в прямоугольнике (поля JSON без скобок): границы, шаг и число узлов, рельеф и вода узлами (до ~250 на сторону),
+    /// тела вершинами (первое число — 1 у дерева).
+    /// </summary>
+    internal static void AppendPlace(StringBuilder json, IMapGeometry map, float minX, float minY, float maxX, float maxY)
+    {
         var step = Math.Max(map.GroundStep, Math.Max(maxX - minX, maxY - minY) / 250);
         int nx = (int)Math.Ceiling((maxX - minX) / step) + 1, ny = (int)Math.Ceiling((maxY - minY) / step) + 1;
-        json.Append($"\"minX\":{F(minX)},\"minY\":{F(minY)},\"step\":{F(step)},\"nx\":{nx},\"ny\":{ny},\"ground\":[");
+        json.Append($"\"minX\":{F(minX)},\"minY\":{F(minY)},\"maxX\":{F(maxX)},\"maxY\":{F(maxY)},\"step\":{F(step)},\"nx\":{nx},\"ny\":{ny},\"ground\":[");
         Grid((x, y) => map.GroundAt(x, y));
         // Вода — высота поверхности там, где она выше земли
         json.Append("],\"water\":[");
@@ -31,15 +47,7 @@ public static class NavScene
             .Select(b => (Tree: b.Kind == GameFiles.BrushKind.Tree, Corners: b.Corners()))
             .Where(b => b.Corners.Count >= 4)
             .Select(b => $"[{(b.Tree ? 1 : 0)},{string.Join(",", b.Corners.Select(c => $"{F(c.X)},{F(c.H)},{F(c.Y)}"))}]")));
-        json.Append("],\"polys\":[");
-        json.Append(string.Join(",", polygons.Select(p => $"[{(int)p.Area},{string.Join(",", p.Points.Select(F))}]")));
-        json.Append("],\"obstacles\":[");
-        json.Append(string.Join(",", obstacles.Select(o => $"[{F(o.X)},{F(o.H)},{F(o.Y)},{F(o.Radius)},{F(o.Height)},{(int)o.Area},{(o.Box ? 1 : 0)}]")));
-        json.Append("],\"path\":[");
-        json.Append(string.Join(",", (route?.Points ?? []).Select(p => $"[{F(p.At.X)},{F(p.At.Height)},{F(p.At.Y)},{(int)p.Area}]")));
-        json.Append($"],\"from\":[{F(from.X)},{F(from.Height)},{F(from.Y)}],\"to\":[{F(to.X)},{F(to.Height)},{F(to.Y)}],");
-        json.Append($"\"info\":\"{info.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n")}\"}}");
-        return Html.Replace("/*SCENE*/null", json.ToString());
+        json.Append(']');
 
         void Grid(Func<float, float, float?> value)
         {
@@ -53,7 +61,17 @@ public static class NavScene
         }
     }
 
-    private static string F(float v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+    /// <summary>Сетка и препятствия (поля JSON без скобок): многоугольники — вид пола и вершины, препятствия — x, h, y, радиус, рост, вид, коробка.</summary>
+    internal static void AppendMesh(StringBuilder json, IEnumerable<NavPolygon> polygons, IEnumerable<NavObstacleShape> obstacles)
+    {
+        json.Append("\"polys\":[");
+        json.Append(string.Join(",", polygons.Select(p => $"[{(int)p.Area},{string.Join(",", p.Points.Select(F))}]")));
+        json.Append("],\"obstacles\":[");
+        json.Append(string.Join(",", obstacles.Select(o => $"[{F(o.X)},{F(o.H)},{F(o.Y)},{F(o.Radius)},{F(o.Height)},{(int)o.Area},{(o.Box ? 1 : 0)}]")));
+        json.Append(']');
+    }
+
+    internal static string F(float v) => v.ToString("0.##", CultureInfo.InvariantCulture);
 
     private static string F(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
 
