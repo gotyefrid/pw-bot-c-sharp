@@ -162,6 +162,18 @@ public class AirDriveTests
     }
 
     [Fact]
+    public void LandingSpotOnHighBankIsAboveIt()
+    {
+        // Пруд в низине, берег на 214,5 — выше перса над водой (210): к месту посадки — над берегом, а не в склон
+        var land = new Land((x, y) => x is >= 20 and <= 40 && y is >= -10 and <= 10 ? 200 : 214.5f, [], Bricks.Pool(20, -10, 20, 201));
+        var body = new AirBody(new Position(30, 210, 0), 200) { Flying = true };
+        var drive = new AirDrive(Nav(), land, new Position(30, 210, 0), new DriveOptions { Air = new AirCosts(), Land = true }, background: false);
+        var (_, commands, _, log) = Go(drive, body, 5);
+        Assert.Contains("под персом вода — сяду", log);
+        Assert.Contains(commands, c => c.Move == DriveMove.Fly && c.To.Height >= 216.5f - 0.01f);
+    }
+
+    [Fact]
     public void NoDryLandNearFails()
     {
         // Вода на 100 м вокруг: садиться негде — «не дойти» в воздухе, «Полёт» не жал

@@ -461,7 +461,10 @@ public sealed class AirDrive : IDrive
         var margin = _options.AggroMargin;
         float Clearance(float x, float y)
             => mobs.Count == 0 ? float.MaxValue : mobs.Min(m => m.At.HorizontalDistanceTo(new Position(x, at.Height, y)) - m.AggroRadius - margin);
-        return _land.NearestDry(at, Land.DrySearch, Clearance, LandSpare);
+        // Высота — над верхним полом места: берег бывает выше перса над водой (10.12: висел у склона на 3 м ниже его верха)
+        return _land.NearestDry(at, Land.DrySearch, Clearance, LandSpare) is { } spot
+            ? spot with { Height = Math.Max(at.Height, _land.Floors(spot.X, spot.Y).Where(f => f.Standable).Select(f => f.Height + GoalHeight).DefaultIfEmpty(0).Max()) }
+            : null;
     }
 
     // ── Застревание ──
