@@ -402,6 +402,9 @@ public sealed class AirNav
             if (nav.Locate(start) is not { } first || nav.Locate(goal) is not { } last)
                 return ([start, goal], 0, false);
             var goalKey = Key(last);
+            // Начало и цель в одном пустом кубе — прямо (иначе путь из одной точки: «не долететь» в 5 м от цели)
+            if (Key(first) == goalKey)
+                return ([start, goal], 0, true);
             var g = new Dictionary<long, float>();
             var at = new Dictionary<long, Position>();
             var parent = new Dictionary<long, long>();

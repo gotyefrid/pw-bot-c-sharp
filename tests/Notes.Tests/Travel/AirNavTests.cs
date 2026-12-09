@@ -39,6 +39,15 @@ public class AirNavTests
     }
 
     [Fact]
+    public void OutOfAggroInSameEmptyCubeIsTwoPoints()
+    {
+        // Перс в шаре агра, цель в 5 м вне его (тот же пустой куб): путь из двух точек, а не из одной
+        var route = Nav().FindPath(P(30, 210, 0), P(24, 210, 0), [new NavMob(7, P(40, 200, 0), 8)], new AirCosts { AggroMargin = 5 });
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        Assert.Equal(2, route.Points.Count);
+    }
+
+    [Fact]
     public void WallIsPassedAroundOrOver()
     {
         // Стена 2 м толщиной, 60 м шириной, до 240 — между началом и целью на высоте 210
