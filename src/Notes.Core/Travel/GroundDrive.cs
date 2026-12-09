@@ -102,7 +102,8 @@ public sealed record DriveStep(DriveCommand? Command, IReadOnlyList<string> Log,
 /// Путь от перса заново раз в 0,5 с; новый заменяет старый, только если остаток старого непроходим или новый дешевле на секунду
 /// бега и на 10 %. Бег — к ближайшему повороту дальше 0,45 м; за 1 м до поворота, если следующая точка видна напрямую, — сразу к
 /// ней. Этаж: ноги дальше 1 м от пола пути — путь заново. Застрял (стоит 1,5 с или 2,5 с не ближе к точке) — место впереди
-/// запрещается на минуту, путь в обход; больше 8 раз — «не дойти». Конец — «стоять».
+/// запрещается на минуту, путь в обход; больше 8 раз — «не дойти». Цель занята или недостижима — дошёл до ближайшего места, ближе
+/// нельзя: «дошёл» с причиной. Конец — «стоять».
 /// </para>
 /// </summary>
 public sealed class GroundDrive
@@ -311,8 +312,10 @@ public sealed class GroundDrive
         }
         if (!route.HasPath)
         {
-            // Путь из одной точки — уже на месте (дошёл ли — решает проверка цели)
-            if (route.Status != NavRouteStatus.Found)
+            // Путь из одной точки — уже на месте (дошёл ли — решает проверка цели); цель занята — ближе нельзя, дошёл
+            if (route.Status == NavRouteStatus.Nearest)
+                Finish(DriveStatus.Arrived, $"ближе нельзя: {route.Reason}", at, swim);
+            else if (route.Status != NavRouteStatus.Found)
                 Fail($"не дойти: {route.Reason}", at, swim);
             return;
         }
@@ -410,9 +413,10 @@ public sealed class GroundDrive
             return;
         _routeEnded = true;
         var route = _route!;
+        // Цель занята (NPC, камень) или недостижима — дошёл до ближайшего места, ближе нельзя
         if (route.Status == NavRouteStatus.Nearest)
         {
-            Fail($"не дойти: {route.Reason}", at, swim);
+            Finish(DriveStatus.Arrived, $"ближе нельзя: {route.Reason}", at, swim);
             return;
         }
         var why = route.Status == NavRouteStatus.TooLong ? route.Reason : "конец пути не у цели";
@@ -545,7 +549,7 @@ public sealed class GroundDrive
         Send(Stand(at, swim));
         Log(status switch
         {
-            DriveStatus.Arrived => $"Дошёл{About()}",
+            DriveStatus.Arrived => $"Дошёл{About()}" + (reason.Length > 0 ? $" ({reason})" : ""),
             DriveStatus.Stopped => $"Остановлен{About()}",
             _ => $"Не дошёл{About()}: {reason}",
         });

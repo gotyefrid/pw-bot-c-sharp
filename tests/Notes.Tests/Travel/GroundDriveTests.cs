@@ -264,13 +264,14 @@ public class GroundDriveTests
     }
 
     [Fact]
-    public void UnreachableGoalEndsAtNearestPlaceWithReason()
+    public void UnreachableGoalArrivesAtNearestPlaceWithReason()
     {
-        // Плита 1,4 м без пандуса: путь до ближайшего места внизу, там — «не дойти» с причиной
+        // Плита 1,4 м без пандуса: путь до ближайшего места внизу, там — «дошёл, ближе нельзя» с причиной
         using var world = new NavWorld(Here, Flat, bodies: [Bricks.Box(515, 515, -1, 525, 525, 1.4f)]);
         var (_, run, body, _) = Start(world, At(500, 520), At(520, 520, 1.4f));
         var state = run.Go(20);
-        Assert.Equal(DriveStatus.Failed, state.Status);
+        Assert.Equal(DriveStatus.Arrived, state.Status);
+        Assert.Contains("ближе нельзя", state.Reason);
         Assert.Contains("недостижима", state.Reason);
         // Конец — внизу у края плиты
         Assert.InRange(Math.Max(Math.Abs(body.At.X - 520), Math.Abs(body.At.Y - 520)), 5, 7.5f);
