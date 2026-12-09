@@ -1,10 +1,9 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain;
 using Notes.Core.Logging;
-using Notes.Core.Navigation;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
 using Notes.Core.Travel;
@@ -14,7 +13,7 @@ using Xunit;
 
 namespace Notes.Tests.Brain;
 
-/// <summary>«Старт» вдали от центра фарма: долететь до него, потом фармить.</summary>
+/// <summary>«Старт» вдали от центра фарма: добраться до него походом водителя, потом фармить.</summary>
 public class StartTripBehaviorTests
 {
     private static readonly ClassSkills Skills = new() { HealPet = 330, RevivePet = 329, DefaultAttack = 299, NotAttack = [167, 329, 330] };
@@ -27,19 +26,10 @@ public class StartTripBehaviorTests
     private FakeDriver? _driver;
 
     /// <summary>Водитель-подделка (<see cref="FakeDriver"/>): походы — «drive …» в журнале вызовов, итог задаёт тест.</summary>
-    private FakeDriver Driver => _driver ??= new(_actions, _world);
+    private FakeDriver Driver => _driver ??= new(_actions, _world) { Teleport = true };
 
     /// <summary>Местность нового пути (<see cref="FakeLand"/>): своя — до первого хода мозга.</summary>
     private Land? _land = FakeLand.Flat();
-
-    private PathPlanner? _planner;
-    private int _seen;
-    private int _flown;
-    private int _walked;
-    // Слез с полётника — падает к земле на столько метров за шаг (0 — сразу на земле)
-    private float _fallStep;
-    // Столько нажатий «Полёт» в воздухе игра не примет (перс так и висит)
-    private int _ignoredLandings;
 
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
     {
@@ -62,40 +52,9 @@ public class StartTripBehaviorTests
     }
 
     private IBotRunner Brain => _brain ??= BotModes.Create(BotMode.FarmMobs, new ActionRunner(new GameControl(_actions, driver: Driver), NullLogger.Instance),
-        Skills, _settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1), planner: _planner, land: _land);
+        Skills, _settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1), land: _land);
 
-    // Шаг мозга, потом ответ «игры» на то, что он отправил
-    private void Tick()
-    {
-        if (_world.Flying == false && _world.Position.Height > 0)
-            _world.Position = _world.Position with { Height = Math.Max(0, _world.Position.Height - _fallStep) };
-        Brain.Tick(_world.Wait(0.25).Snapshot());
-        foreach (var call in _actions.Calls.Skip(_seen).ToList())
-        {
-            switch (call.Split(' ')[0])
-            {
-                // Отказ клиента — не взлетели
-                case "fly-toggle" when _world.Flying == true && _ignoredLandings > 0:
-                    _ignoredLandings--;
-                    break;
-                case "fly-toggle" when !_actions.Refuse.Contains("fly-toggle"):
-                    _world.Flying = _world.Flying != true;
-                    if (_world.Flying == false && _fallStep == 0)
-                        _world.Position = _world.Position with { Height = 0 };
-                    break;
-                case "fly":
-                    _world.Position = _actions.FlyPoints[_flown++];
-                    // С падением: полёт до земли не опускает — висит над ней
-                    if (_fallStep > 0)
-                        _world.Position = _world.Position with { Height = Math.Max(_world.Position.Height, 100) };
-                    break;
-                case "move":
-                    _world.Position = _actions.MovePoints[_walked++];
-                    break;
-            }
-        }
-        _seen = _actions.Calls.Count;
-    }
+    private void Tick() => Brain.Tick(_world.Wait(0.25).Snapshot());
 
     private void TickFor(double seconds)
     {
@@ -105,135 +64,34 @@ public class StartTripBehaviorTests
 
     private bool Logged(string text) => _log.Any(e => e.Message.Contains(text));
 
-    // Место уже прочитано (как после подгрузки на старте): путь к центру сразу нашим путём
-    private void Preload()
-    {
-        var goal = _settings.Target.FarmPoints.FirstOrDefault()?.Position;
-        if (goal is not { } g)
-            return;
-        while (!_planner!.ReadyToward(_world.Position, g))
-            System.Threading.Thread.Sleep(5);
-    }
-
-    private sealed class FlatSpace : IAirSpace
-    {
-        public float? Ground(float x, float y) => 0;
-        public bool Blocked(float x, float h, float y, float radius) => false;
-    }
+    private IEnumerable<string> Drives => _actions.Calls.Where(c => c.StartsWith("drive"));
 
     [Fact]
     public void NearStartWalksToCenterInsteadOfFlying()
     {
-        // Центр на земле в 80 м (ближе «пешком, если ближе» — 150): идём нашим путём, не взлетаем
-        _planner = new PathPlanner((_, _, _, _) => new FlatSpace());
+        // Центр на земле в 80 м (ближе «пешком, если ближе» — 150): пешком, не взлетаем
         FarmAt(new Position(80, 0, 0));
-        Preload();
 
-        TickFor(5);
+        TickFor(2);
 
-        Assert.DoesNotContain("fly-toggle", _actions.Calls);
-        Assert.Contains("move (80,0; 0,0; h 0,0)", _actions.Calls);
+        Assert.Equal(["drive (80,0; 0,0; h 0,0) — места"], Drives);
         Assert.True(Logged("иду туда пешком"));
         Assert.True(Logged("Дошёл"));
     }
 
-    // Нашего пути нет (место не прочитано, «Умно» выключено) — автопутём игры; дошли — всё, а не команда «идти» на месте каждый шаг
     [Fact]
-    public void GameRouteWalkEndsAtCenter()
-    {
-        _planner = new PathPlanner((_, _, _, _) => new FlatSpace());
-        _settings.Walk.Smart = false;
-        FarmAt(new Position(80, 0, 0));
-
-        TickFor(5);
-
-        Assert.Single(_actions.Calls, c => c.StartsWith("move"));
-        Assert.True(Logged("Дошёл"));
-    }
-
-    [Fact]
-    public void FarStartTakesOffClimbsAndLandsAtCenter()
+    public void FarStartFliesAtTravelHeightAndLands()
     {
         FarmAt(new Position(500, 0, 0));
 
-        TickFor(10);
+        TickFor(2);
 
-        Assert.Equal("fly-toggle", _actions.Calls[0]);
-        Assert.Equal(new Position(0, 230, 0), _actions.FlyPoints[0]);
-        Assert.True(_world.Position.HorizontalDistanceTo(new Position(500, 0, 0)) <= FlightTrip.Arrived);
+        Assert.Equal(["drive (500,0; 0,0; h 0,0) воздух сесть — места"], Drives);
+        Assert.Equal(230, Driver.Options!.Air!.Cruise);
+        Assert.True(Driver.Options.AvoidAggro);
         Assert.False(_world.Flying);
+        Assert.True(Logged("лечу туда на высоте 23"));
         Assert.True(Logged("Долетел"));
-    }
-
-    [Fact]
-    public void FarStartFliesByOurPathAndLands()
-    {
-        // Центр в 500 м: взлёт, дальше наш путь по этапам (без подъёма столбом на высоту полёта), над центром — сесть
-        _planner = new PathPlanner((_, _, _, _) => new FlatSpace());
-        FarmAt(new Position(500, 0, 0));
-        Preload();
-
-        TickFor(60);
-
-        Assert.Equal("fly-toggle", _actions.Calls[0]);
-        Assert.NotEqual(new Position(0, 230, 0), _actions.FlyPoints[0]);
-        Assert.True(Logged("Наш путь до места"));
-        Assert.True(_world.Position.HorizontalDistanceTo(new Position(500, 0, 0)) <= FlightTrip.Arrived);
-        Assert.False(_world.Flying);
-        Assert.True(Logged("Долетел"));
-    }
-
-    // Было: слез с полётника — сразу «долетел» (потом — через 5 с), а перс ещё падал, и призыв пета в падении не срабатывал
-    [Fact]
-    public void AfterLandingWaitsUntilFallEnds()
-    {
-        // С 100 по 3 за шаг — ~8 с падения
-        _fallStep = 3;
-        FarmAt(new Position(500, 0, 0));
-
-        // Взлёт и посадка — два нажатия «Полёт»
-        for (var i = 0; i < 40 && _actions.Calls.Count(x => x == "fly-toggle") < 2; i++)
-            Tick();
-        Assert.False(_world.Flying);
-        Assert.True(_world.Position.Height > 0);
-
-        while (_world.Position.Height > 0)
-        {
-            Assert.False(Logged("Долетел"));
-            Tick();
-        }
-        TickFor(1);
-        Assert.True(Logged("Долетел"));
-    }
-
-    // Было: «сесть» не подтвердилось — путь всё равно «на месте», перс висел на 65 м и часами выбирал моба в цель
-    [Fact]
-    public void LandingIgnoredIsPressedAgain()
-    {
-        _ignoredLandings = 2;
-        FarmAt(new Position(500, 0, 0));
-
-        TickFor(60);
-
-        Assert.False(_world.Flying);
-        Assert.Equal(4, _actions.Calls.Count(x => x == "fly-toggle"));
-        Assert.True(Logged("Не сел"));
-        Assert.True(Logged("Долетел"));
-    }
-
-    [Fact]
-    public void NeverLandsIsNotArrived()
-    {
-        _ignoredLandings = int.MaxValue;
-        FarmAt(new Position(500, 0, 0));
-
-        TickFor(120);
-
-        Assert.True(_world.Flying);
-        // Поездка бросила посадку; поза у фарма потом пробует сесть ещё, раз в 30 с
-        Assert.True(_actions.Calls.Count(x => x == "fly-toggle") >= 1 + FlightTrip.LandFails);
-        Assert.True(Logged("не смог сесть"));
-        Assert.False(Logged("Долетел"));
     }
 
     [Fact]
@@ -241,37 +99,113 @@ public class StartTripBehaviorTests
     {
         FarmAt(new Position(500, 300, 0), flying: true);
 
-        TickFor(10);
+        TickFor(2);
 
+        Assert.Equal(["drive (500,0; 0,0; h 300,0) воздух — места"], Drives);
         Assert.True(_world.Flying);
         Assert.Equal(new Position(500, 300, 0), _world.Position);
     }
 
     [Fact]
-    public void WithoutFlightWalksSmart()
+    public void WaterPointDives()
+    {
+        _settings.Target.FarmPoints = [FarmPoint.At("Озеро", new Position(500, -5, 0), inWater: true)];
+        _settings.Target.FarmCenter = "Озеро";
+
+        TickFor(1);
+
+        Assert.True(Driver.Options!.Dive);
+        Assert.False(Driver.Options.Land);
+    }
+
+    [Fact]
+    public void WithoutFlightWalks()
     {
         _actions.Capabilities = Capabilities.All.Without(Capability.FlyTo, "нет полёта в точку");
         FarmAt(new Position(500, 0, 0));
 
         TickFor(2);
 
-        Assert.Contains(_actions.Calls, c => c.StartsWith("move") && c.EndsWith("автопуть"));
-        Assert.Empty(_actions.FlyPoints);
-        Assert.Equal(new Position(500, 0, 0), _world.Position);
+        Assert.Equal(["drive (500,0; 0,0; h 0,0) — места"], Drives);
+        Assert.True(Logged("Лететь не умею (нет полёта в точку) — иду пешком"));
+    }
+
+    // PWC: сервер не знает, в воздухе ли перс, — водитель лететь не возьмётся: сразу пешком, без остановки бота
+    [Fact]
+    public void UnknownFlyingWalks()
+    {
+        _world.Flying = null;
+        FarmAt(new Position(500, 0, 0));
+
+        TickFor(2);
+
+        Assert.Equal(["drive (500,0; 0,0; h 0,0) — места"], Drives);
+        Assert.True(Logged("Сервер не знает, в воздухе ли перс"));
     }
 
     [Fact]
-    public void NearGroundPointFliesAndLands()
+    public void WithoutFlyerWalksEvenFar()
     {
-        // С полётом — всегда перелётом, даже в 80 м: пешком по прямой — в дом или в гору
+        // Полётника нет — пешком всегда, хоть дальше «пешком, если ближе»
+        _world.HasFlyer = false;
+        FarmAt(new Position(300, 0, 0));
+
+        TickFor(2);
+
+        Assert.Equal(["drive (300,0; 0,0; h 0,0) — места"], Drives);
+        Assert.True(Logged("Полётника нет — иду пешком"));
+        Assert.True(Logged("иду туда пешком"));
+    }
+
+    // Перелёт не удался, а полётника, оказывается, нет — дальше пешком
+    [Fact]
+    public void AirFailedWithoutFlyerWalks()
+    {
+        Driver.Teleport = false;
+        FarmAt(new Position(500, 0, 0));
+        Tick();
+
+        _world.HasFlyer = false;
+        Driver.Finish(DriveStatus.Failed, "полётника нет — «Полёт» не жму");
+        TickFor(1);
+
+        Assert.Equal(["drive (500,0; 0,0; h 0,0) воздух сесть — места", "drive (500,0; 0,0; h 0,0) — места"], Drives);
+        Assert.True(Logged("иду пешком"));
+    }
+
+    [Fact]
+    public void FiveAirFailsThenWalks()
+    {
+        Driver.Teleport = false;
+        _world.HasFlyer = true;
+        FarmAt(new Position(500, 0, 0));
+        Tick();
+
+        for (var i = 0; i < Trip.AirFails; i++)
+        {
+            Driver.Finish(DriveStatus.Failed, "застрял 5 раз");
+            TickFor(0.5);
+        }
+
+        var drives = Drives.ToList();
+        Assert.Equal(Trip.AirFails + 1, drives.Count);
+        Assert.All(drives.Take(Trip.AirFails), d => Assert.Contains("воздух", d));
+        Assert.DoesNotContain("воздух", drives.Last());
+        Assert.True(Logged("дальше пешком"));
+    }
+
+    [Fact]
+    public void WalkFailedStaysHere()
+    {
+        Driver.Teleport = false;
         FarmAt(new Position(80, 0, 0));
+        Tick();
 
-        TickFor(10);
+        Driver.Finish(DriveStatus.Failed, "застрял 9 раз");
+        TickFor(1);
 
-        Assert.Equal("fly-toggle", _actions.Calls[0]);
-        Assert.Contains(_actions.FlyPoints, p => p.Height == 230);
-        Assert.False(_world.Flying);
-        Assert.True(_world.Position.HorizontalDistanceTo(new Position(80, 0, 0)) <= FlightTrip.Arrived);
+        Assert.Single(Drives);
+        Assert.True(Logged("Не добрался: не дошёл: застрял 9 раз — остаюсь здесь"));
     }
 
     // Было: в 10 м от центра на земле взлетал и садился почти туда же
@@ -283,20 +217,19 @@ public class StartTripBehaviorTests
 
         TickFor(3);
 
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("fly") || c.StartsWith("move"));
+        Assert.Empty(Drives);
         Assert.False(Logged("лечу туда"));
     }
 
     [Fact]
-    public void GroundPointOutsideFarmRadiusFlies()
+    public void GroundPointOutsideFarmRadiusGoes()
     {
         _settings.Target.FarmRadius = 30;
         FarmAt(new Position(50, 0, 0));
 
-        TickFor(10);
+        TickFor(2);
 
-        Assert.Equal("fly-toggle", _actions.Calls[0]);
-        Assert.True(_world.Position.HorizontalDistanceTo(new Position(50, 0, 0)) <= FlightTrip.Arrived);
+        Assert.Equal(["drive (50,0; 0,0; h 0,0) — места"], Drives);
     }
 
     // Радиус не задан — «на месте» ближе NearCenter (15 м)
@@ -311,7 +244,7 @@ public class StartTripBehaviorTests
         _brain = null;
         FarmAt(new Position(500, 0, 0));
         TickFor(1);
-        Assert.Equal("fly-toggle", _actions.Calls[0]);
+        Assert.StartsWith("drive (500,0; 0,0; h 0,0) воздух", _actions.Calls[0]);
     }
 
     // В воде над центром на земле — не «на земле»: летим, как раньше
@@ -327,31 +260,15 @@ public class StartTripBehaviorTests
     }
 
     [Fact]
-    public void WithoutFlyerWalksEvenFar()
-    {
-        // Полётника нет — пешком всегда, хоть дальше «пешком, если ближе»
-        _planner = new PathPlanner((_, _, _, _) => new FlatSpace());
-        _world.HasFlyer = false;
-        FarmAt(new Position(300, 0, 0));
-        Preload();
-
-        TickFor(3);
-
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("fly"));
-        Assert.Contains("move (300,0; 0,0; h 0,0)", _actions.Calls);
-        Assert.True(Logged("иду туда пешком"));
-    }
-
-    [Fact]
     public void FlyingOverGroundPointLands()
     {
         _world.Flying = true;
         _world.Position = new Position(0, 100, 0);
         FarmAt(new Position(2, 0, 0));
 
-        TickFor(3);
+        TickFor(2);
 
-        Assert.Contains("fly-toggle", _actions.Calls);
+        Assert.Equal(["drive (2,0; 0,0; h 0,0) воздух сесть — места"], Drives);
         Assert.False(_world.Flying);
     }
 
@@ -371,26 +288,10 @@ public class StartTripBehaviorTests
         _world.HasFlyer = true;
         FarmAt(new Position(30, 260, 0), flying: true);
 
-        TickFor(10);
+        TickFor(2);
 
-        Assert.Equal("fly-toggle", _actions.Calls[0]);
+        Assert.Equal(["drive (30,0; 0,0; h 260,0) воздух — места"], Drives);
         Assert.True(_world.Flying);
-        Assert.Equal(new Position(30, 260, 0), _world.Position);
-    }
-
-    [Fact]
-    public void NearAirPointAlreadyFlyingFliesToIt()
-    {
-        _world.HasFlyer = true;
-        _world.Flying = true;
-        _world.Position = new Position(0, 250, 0);
-        FarmAt(new Position(30, 260, 0), flying: true);
-
-        TickFor(10);
-
-        Assert.DoesNotContain("fly-toggle", _actions.Calls);
-        Assert.True(_world.Flying);
-        Assert.Equal(new Position(30, 260, 0), _world.Position);
     }
 
     [Fact]
@@ -407,11 +308,11 @@ public class StartTripBehaviorTests
     }
 
     [Fact]
-    public void StartPointCenterDoesNotFly()
+    public void StartPointCenterDoesNotGo()
     {
         TickFor(3);
 
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("fly"));
+        Assert.Empty(Drives);
     }
 
     [Fact]
@@ -429,19 +330,19 @@ public class StartTripBehaviorTests
     public void OnlyOncePerStart()
     {
         FarmAt(new Position(500, 0, 0));
-        TickFor(10);
-        var calls = _actions.Calls.Count;
+        TickFor(3);
 
         _world.Position = new Position(0, 0, 0);
         TickFor(3);
 
-        Assert.Equal(calls, _actions.Calls.Count);
+        Assert.Single(Drives);
     }
 
     // Слив опыта стоит раньше, но в воздухе на полпути не начинается
     [Fact]
     public void ExpDrainWaitsUntilArrived()
     {
+        Driver.Teleport = false;
         _settings.ExpDrain.Enabled = true;
         _settings.ExpDrain.MaxLevel = 10;
         _settings.ExpDrain.StartPercent = 80;
@@ -450,11 +351,13 @@ public class StartTripBehaviorTests
         _world.ExpToLevel = 1000;
         FarmAt(new Position(500, 0, 0));
 
-        Tick();
+        TickFor(2);
 
-        Assert.Equal("fly-toggle", _actions.Calls[0]);
+        Assert.StartsWith("drive (500,0; 0,0; h 0,0) воздух", _actions.Calls[0]);
         Assert.False(Logged("сливаю"));
-        TickFor(10);
+        _world.Position = new Position(500, 0, 0);
+        Driver.Finish(DriveStatus.Arrived);
+        TickFor(1);
         Assert.True(Logged("Долетел"));
         Assert.True(Logged("сливаю"));
     }
@@ -480,47 +383,9 @@ public class StartTripBehaviorTests
         Assert.False(Logged("Бой:"));
     }
 
-    [Fact]
-    public void NoFlyerWalksWithoutPressingFly()
-    {
-        _world.HasFlyer = false;
-        FarmAt(new Position(500, 0, 0));
-
-        TickFor(2);
-
-        Assert.DoesNotContain("fly-toggle", _actions.Calls);
-        Assert.StartsWith("move", _actions.Calls[0]);
-        Assert.True(Logged("Полётника нет — иду пешком"));
-    }
-
-    // Полётник надет, а взлёт не вышел — жмём снова, пешком не идём
-    [Fact]
-    public void FlyerOnRetriesTakeoffEndlessly()
-    {
-        _world.HasFlyer = true;
-        _actions.Refuse.Add("fly-toggle");
-        FarmAt(new Position(500, 0, 0));
-
-        TickFor(60);
-
-        Assert.True(_actions.Calls.Count(c => c == "fly-toggle") >= 10);
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("move"));
-    }
-
-    [Fact]
-    public void UnknownFlyerFailedTakeoffWalks()
-    {
-        _actions.Refuse.Add("fly-toggle");
-        FarmAt(new Position(500, 0, 0));
-
-        TickFor(3);
-
-        Assert.Contains(_actions.Calls, c => c.StartsWith("move"));
-    }
-
     // Пора сливать и есть точка для смертей — сразу туда, а не на фарм; слив начинается там, на фарм вернёт сам
     [Fact]
-    public void DrainDueFliesStraightToDeathPoint()
+    public void DrainDueGoesStraightToDeathPoint()
     {
         _settings.ExpDrain.Enabled = true;
         _settings.ExpDrain.MaxLevel = 10;
@@ -532,10 +397,26 @@ public class StartTripBehaviorTests
         _world.ExpToLevel = 1000;
         FarmAt(new Position(20, 0, 0));
 
-        TickFor(10);
+        TickFor(3);
 
         Assert.True(Logged("точка для смертей «Смерть» в 400 м"));
-        Assert.True(_world.Position.HorizontalDistanceTo(new Position(0, 0, 400)) <= FlightTrip.Arrived);
+        Assert.StartsWith("drive (0,0; 400,0; h 0,0) воздух сесть", _actions.Calls[0]);
         Assert.True(Logged("сливаю"));
     }
+
+    // Пет «только на время боя» призван — перед взлётом отозвать: отзыв — каст, он сбил бы полёт
+    [Fact]
+    public void RecallsPetBeforeTakeOff()
+    {
+        _settings.Pet.Enabled = true;
+        _settings.Pet.OnlyForFight = true;
+        _world.SetPet(0);
+        FarmAt(new Position(500, 0, 0));
+
+        Tick();
+
+        Assert.Equal(["recall"], _actions.Calls);
+        Assert.True(Logged("перед взлётом отзываю пета"));
+    }
 }
+

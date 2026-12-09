@@ -27,7 +27,7 @@ public class AccidentalDeathTests
     private FakeDriver? _driver;
 
     /// <summary>Водитель-подделка (<see cref="FakeDriver"/>): походы — «drive …» в журнале вызовов, итог задаёт тест.</summary>
-    private FakeDriver Driver => _driver ??= new(_actions, _world);
+    private FakeDriver Driver => _driver ??= new(_actions, _world) { Teleport = true };
 
     /// <summary>Местность нового пути (<see cref="FakeLand"/>): своя — до первого хода мозга.</summary>
     private Land? _land = FakeLand.Flat();

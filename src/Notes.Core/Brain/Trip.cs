@@ -1,0 +1,155 @@
+using System;
+using Notes.Core.Logging;
+using Notes.Core.Actions;
+using Notes.Core.Profiles;
+using Notes.Core.Travel;
+using Notes.Core.World;
+
+namespace Notes.Core.Brain;
+
+public enum TripStep
+{
+    /// <summary>В пути: ход занят.</summary>
+    Going,
+    Arrived,
+    /// <summary>Не добрались — причина в <see cref="Trip.Failed"/>.</summary>
+    Failed,
+}
+
+/// <summary>
+/// Дальний поход до точки (из города на место фарма, к NPC ремонта, на точку медитации) одним походом водителя
+/// (<see cref="DriveAction"/>): пешком — если ближе <c>walkUpTo</c> (оба на земле) или лететь нельзя (сервер не умеет полёт в
+/// точку, полётника нет, сервер не знает, в воздухе ли перс); иначе — перелётом на высоте <c>cruise</c> (подъём, облёт гор и агра,
+/// посадка на сушу вне агра — у водителя). Чем кончить — как велит <see cref="TripEnd"/>: сесть, зависнуть на высоте точки или
+/// нырнуть до неё. Перелёт не удался: полётника нет — дальше пешком; иначе пробуем снова, не долетели <see cref="AirFails"/> раз —
+/// пешком. Пешком не дошли — не добрались. Перед взлётом пет «только на время боя» отзывается
+/// (<see cref="PetBehavior.RecallBeforeTakeOff"/>).
+/// Не поведение, а деталь поведения: шаги — из его Tick, итоги — из его OnOutcome; поход уходит от его имени.
+/// </summary>
+public sealed class Trip
+{
+    /// <summary>Над точкой — ближе этого по горизонтали: уже на месте (<see cref="There"/>).</summary>
+    public const float Arrived = 5f;
+
+    /// <summary>Столько раз не долетели — дальше пешком.</summary>
+    public const int AirFails = 5;
+
+    // Пешком дошли — ближе этого, м
+    private const float WalkTolerance = 2f;
+
+    private readonly Spot _to;
+    private readonly float _cruise;
+    private readonly string _what;
+    private DriveAction? _drive;
+    private bool _arrived;
+    private int _fails;
+
+    /// <param name="cruise">Высота перелёта, как в памяти (0 — без неё).</param>
+    /// <param name="walkUpTo">Оба на земле и ближе этого — пешком, м (0 — всегда перелётом, если можно).</param>
+    /// <param name="what">К чему идём — для лога водителя и окна.</param>
+    public Trip(BrainContext c, Spot to, float cruise, float walkUpTo = 0, string what = "")
+    {
+        _to = to;
+        _cruise = cruise;
+        _what = what;
+        var host = c.World.Host;
+        if (host.Flying == true)
+            return;
+        if (c.Runner.Capabilities.WhyNot(Capability.FlyTo) is { } why)
+            WalkBecause(c, $"Лететь не умею ({why}) — иду пешком");
+        else if (host.Flying is null)
+            WalkBecause(c, "Сервер не знает, в воздухе ли перс, — иду пешком");
+        else if (c.World.HasFlyer == false)
+            WalkBecause(c, "Полётника нет — иду пешком");
+        else if (to.End == TripEnd.Ground && host.InWater != true && host.Position.HorizontalDistanceTo(to.Position) < walkUpTo)
+            Walking = true;
+    }
+
+    public Position To => _to.Position;
+
+    /// <summary>Идём пешком (иначе — перелётом).</summary>
+    public bool Walking { get; private set; }
+
+    /// <summary>Почему не добрались; null — в пути или на месте.</summary>
+    public string? Failed { get; private set; }
+
+    /// <summary>
+    /// Можно лететь: уже в полёте или сервер умеет полёт в точку, знает, в воздухе ли перс, и полётник не «точно нет».
+    /// </summary>
+    public static bool CanFly(BrainContext c)
+        => c.World.Host.Flying == true
+           || c.World.Host.Flying is not null && c.World.HasFlyer != false && c.Runner.Capabilities.Has(Capability.FlyTo);
+
+    /// <summary>
+    /// Уже на месте, идти некуда: над точкой (по карте ближе <see cref="Arrived"/>) и как велит <see cref="TripEnd"/> — в воздухе на
+    /// её высоте или не в полёте (на земле, в воде); на земле — и на её этаже (<see cref="Reach.OtherFloor"/>: на мосту над ней — не на
+    /// месте).
+    /// </summary>
+    public static bool There(BrainContext c, Spot to)
+    {
+        var host = c.World.Host;
+        if (host.Position.HorizontalDistanceTo(to.Position) > Arrived)
+            return false;
+        if (to.End == TripEnd.Air)
+            return host.Flying == true && Math.Abs(host.Position.Height - to.Position.Height) <= Arrived;
+        return host.Flying != true
+               && (to.End != TripEnd.Ground || host.InWater == true || !Reach.OtherFloor(c.Land, host.Position, to.Position));
+    }
+
+    public TripStep Step(BrainContext c)
+    {
+        if (Failed is not null)
+            return TripStep.Failed;
+        if (_arrived)
+            return TripStep.Arrived;
+        if (c.Mine.Count > 0)
+            return TripStep.Going;
+
+        var air = !Walking;
+        if (air && c.World.Host.Flying != true && PetBehavior.RecallBeforeTakeOff(c))
+            return TripStep.Going;
+        _drive = new DriveAction(_to.Position, Options(c, air));
+        c.Submit(_drive);
+        return TripStep.Going;
+    }
+
+    private DriveOptions Options(BrainContext c, bool air) => new()
+    {
+        Tolerance = WalkTolerance,
+        What = _what,
+        AvoidAggro = true,
+        AggroMargin = c.Settings.Walk.AggroMargin,
+        Air = air ? new AirCosts { Cruise = _cruise > 0 ? _cruise : null } : null,
+        Land = air && _to.End == TripEnd.Ground,
+        Dive = _to.End == TripEnd.Water,
+    };
+
+    public void OnOutcome(BrainContext c, ActionOutcome outcome)
+    {
+        if (outcome.Action != _drive || outcome.Status == ActionStatus.Cancelled)
+            return;
+        _drive = null;
+        if (outcome.Status == ActionStatus.Confirmed)
+        {
+            _arrived = true;
+            return;
+        }
+        if (Walking)
+        {
+            Failed = $"не дошёл: {outcome.Details}";
+            return;
+        }
+        if (!CanFly(c))
+            WalkBecause(c, $"Не долетел ({outcome.Details}) — иду пешком");
+        else if (++_fails >= AirFails)
+            WalkBecause(c, $"Не долетел {AirFails} раз ({outcome.Details}) — дальше пешком");
+        else
+            c.Log.Warning($"Не долетел ({outcome.Details}) — пробую снова");
+    }
+
+    private void WalkBecause(BrainContext c, string why)
+    {
+        Walking = true;
+        c.Log.Info(why);
+    }
+}

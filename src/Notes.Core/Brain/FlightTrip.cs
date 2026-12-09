@@ -8,15 +8,6 @@ using Notes.Core.World;
 
 namespace Notes.Core.Brain;
 
-public enum TripStep
-{
-    /// <summary>В пути: ход занят.</summary>
-    Going,
-    Arrived,
-    /// <summary>Не добрались — причина в <see cref="FlightTrip.Failed"/>.</summary>
-    Failed,
-}
-
 /// <summary>
 /// Долгий путь до точки (из города на место фарма): взлёт, подъём строго вверх до высоты полёта (подъём по пути может врезаться в
 /// дом или гору), отрезки по прямой по <see cref="LegLength"/>, над точкой — как велит <see cref="TripEnd"/>: сесть, зависнуть на
