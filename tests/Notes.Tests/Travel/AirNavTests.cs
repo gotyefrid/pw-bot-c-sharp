@@ -1,0 +1,118 @@
+using System.Collections.Generic;
+using System.Linq;
+using Notes.Core.GameFiles;
+using Notes.Core.Travel;
+using Notes.Core.World;
+using Xunit;
+
+namespace Notes.Tests.Travel;
+
+public class AirNavTests
+{
+    // Карта 2×2 квадрата по 1024 м от (−1024; −1024), земля ровная на 200
+    private static AirNav Nav(params ConvexBrush[] bodies)
+    {
+        var grid = new NavGrid(2048, 2048, new NavSettings());
+        return new AirNav(grid, q =>
+        {
+            var (minX, minY, _, _) = grid.QuadBounds(q);
+            return AirMap.Build(minX, minY, (_, _) => 200, bodies);
+        }, (_, _) => 200, (x, h, y) => bodies.Any(b => b.Contains(x, h, y)));
+    }
+
+    private static Position P(float x, float h, float y) => new(x, h, y);
+
+    private static void AssertFree(AirNav nav, NavRoute route)
+    {
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        for (var i = 1; i + 2 < route.Points.Count; i++)
+            Assert.True(nav.SegmentFree(route.Points[i].At, route.Points[i + 1].At), $"отрезок {i} задевает тело");
+    }
+
+    [Fact]
+    public void OpenSkyIsStraight()
+    {
+        var route = Nav().FindPath(P(-100, 220, -100), P(100, 230, 100), [], new AirCosts());
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        Assert.Equal(2, route.Points.Count);
+        Assert.Equal(0, route.Iterations);
+    }
+
+    [Fact]
+    public void WallIsPassedAroundOrOver()
+    {
+        // Стена 2 м толщиной, 60 м шириной, до 240 — между началом и целью на высоте 210
+        var nav = Nav(Bricks.Box(-1, -30, 195, 1, 30, 240));
+        var route = nav.FindPath(P(-40, 210, 0), P(40, 210, 0), [], new AirCosts());
+        AssertFree(nav, route);
+        Assert.True(route.Length > 81 && route.Length < 130, $"длина {route.Length:0.0}");
+        Assert.True(route.SearchTime.TotalMilliseconds < 2000, $"{route.SearchTime.TotalMilliseconds:0} мс");
+    }
+
+    [Fact]
+    public void GapBetweenCrownsIsUsed()
+    {
+        // Две кроны 202…230 с просветом 6 м (центру перса остаётся 3 м): сквозь просвет, а не над кронами
+        var nav = Nav(Bricks.Box(-10, -60, 202, 10, -3, 230, BrushKind.Tree), Bricks.Box(-10, 3, 202, 10, 60, 230, BrushKind.Tree));
+        var route = nav.FindPath(P(-30, 210, 0), P(30, 210, 0), [], new AirCosts());
+        AssertFree(nav, route);
+        Assert.True(route.Points.Max(p => p.At.Height) < 215, $"выше {route.Points.Max(p => p.At.Height):0.0}");
+        Assert.True(route.Length < 65, $"длина {route.Length:0.0}");
+    }
+
+    [Fact]
+    public void AggroSphereIsAvoided()
+    {
+        var nav = Nav();
+        var mob = new NavMob(1, P(0, 200, 0), 20, OnGround: false);
+        var route = nav.FindPath(P(-60, 210, 0), P(60, 210, 0), [mob], new AirCosts());
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        Assert.DoesNotContain(route.Points, p => p.Area == NavArea.Aggro);
+        Assert.True(route.Length < 160, $"длина {route.Length:0.0}");
+    }
+
+    [Fact]
+    public void GroundMobIsPassedOverNotAtSide()
+    {
+        // Наземный моб: сбоку, в полосе 10 м ниже верха шара, метр втрое дороже — путь над шаром
+        var nav = Nav();
+        var mob = new NavMob(1, P(0, 200, 0), 15);
+        var route = nav.FindPath(P(-60, 210, 0), P(60, 210, 0), [mob], new AirCosts());
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        Assert.DoesNotContain(route.Points, p => p.Area == NavArea.Aggro);
+        Assert.True(route.Points.Max(p => p.At.Height) >= 215, $"выше {route.Points.Max(p => p.At.Height):0.0}");
+    }
+
+    [Fact]
+    public void CruiseIsClimbedStraightUp()
+    {
+        var nav = Nav();
+        var route = nav.FindPath(P(-300, 200, 0), P(300, 200, 0), [], new AirCosts { Cruise = 260 });
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        // Первая точка на высоте перелёта — над началом
+        var up = route.Points.First(p => p.At.Height > 259).At;
+        Assert.Equal(-300, up.X, 0.01f);
+        // Дальше держит высоту, к цели снижается
+        Assert.True(route.Points.Count(p => p.At.Height > 255) >= 2);
+        Assert.Equal(200, route.Points[route.Points.Count - 1].At.Height, 0.01f);
+    }
+
+    [Fact]
+    public void StartOnGroundAndGoalAtRockAreReached()
+    {
+        // Ресурс вплотную к камню: свободное место у цели — рядом, последний отрезок не задевает камень
+        var nav = Nav(Bricks.Box(49, -3, 195, 55, 3, 206));
+        var route = nav.FindPath(P(-50, 200, 0), P(48.5f, 200, 0), [], new AirCosts());
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        Assert.Equal(48.5f, route.Points[route.Points.Count - 1].At.X, 0.01f);
+    }
+
+    [Fact]
+    public void WallAcrossQuadBorderIsSearchedInBoth()
+    {
+        // Граница квадратов — x = 0: стена у самой границы, обход — по обоим квадратам
+        var nav = Nav(Bricks.Box(1, -30, 195, 3, 30, 240));
+        var route = nav.FindPath(P(-20, 210, 0), P(25, 210, 0), [], new AirCosts());
+        AssertFree(nav, route);
+    }
+}

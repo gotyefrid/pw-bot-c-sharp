@@ -1,0 +1,490 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using Notes.Core.World;
+
+namespace Notes.Core.Travel;
+
+/// <summary>Цены и пределы поиска в воздухе (правила старого поиска в воздухе — <c>код-старого-пути.md</c> 5).</summary>
+public sealed record AirCosts
+{
+    /// <summary>Скорость полёта, м/с: во все стороны одна (замер 30.11).</summary>
+    public float FlySpeed { get; init; } = 5.5f;
+
+    /// <summary>Ниже земли + столько метр дороже в <see cref="LowCost"/> раз, кроме <see cref="EndZone"/> у концов, м.</summary>
+    public float Clearance { get; init; } = 3f;
+
+    public float LowCost { get; init; } = 3f;
+
+    /// <summary>У начала и цели (по горизонтали) низко — не дороже, м: к ресурсу и от него летим у земли.</summary>
+    public float EndZone { get; init; } = 9f;
+
+    /// <summary>Высота перелёта (абсолютная); null — без неё. Перелёт короче двух подъёмов до неё — без неё.</summary>
+    public float? Cruise { get; init; }
+
+    /// <summary>Ниже высоты перелёта больше чем на <see cref="CruiseSlack"/> м метр дороже в <see cref="CruiseCost"/> раз.</summary>
+    public float CruiseSlack { get; init; } = 2f;
+
+    public float CruiseCost { get; init; } = 2f;
+
+    /// <summary>Шар агра — радиус агра + столько, м.</summary>
+    public float AggroMargin { get; init; }
+
+    /// <summary>Метр в шаре агра дороже во столько раз; вход в шар нового моба — ещё <see cref="EnterCost"/> м.</summary>
+    public float AggroCost { get; init; } = 20f;
+
+    public float EnterCost { get; init; } = 300f;
+
+    /// <summary>
+    /// Полоса у наземного моба (<see cref="NavMob.OnGround"/>): столько по горизонтали от края шара, ниже его верха — метр дороже в
+    /// <see cref="NearCost"/> раз: сбоку моб может повернуть к нам, над шаром безопасно (05.12: змея напала сбоку).
+    /// </summary>
+    public float NearBand { get; init; } = 10f;
+
+    public float NearCost { get; init; } = 3f;
+
+    /// <summary>Свободное место у начала и цели (центр перса в теле или у земли) — не дальше, м.</summary>
+    public float EndReach { get; init; } = 3f;
+
+    /// <summary>
+    /// Вес оценки остатка: с 1 поиск перебирает всё внутри «эллипсоида» вокруг прямой, а у земли кубы — по метру (км-перелёт с высотой
+    /// перелёта — 200 тыс. кубов); путь с весом длиннее лучшего не больше чем во столько раз, обычно — на проценты.
+    /// </summary>
+    public float HeuristicWeight { get; init; } = 1.5f;
+
+    /// <summary>Предел поиска, кубов: дальше — путь к лучшему месту, что нашёл.</summary>
+    public int MaxCells { get; init; } = 200_000;
+}
+
+/// <summary>
+/// Поиск пути в воздухе по воздушным картам квадратов (<see cref="AirMap"/>, строятся при первом вопросе о квадрате, ~0,2–1 с). Прямая
+/// свободна и без доплат (агр, полоса, низко, ниже перелёта) — прямая. Иначе A* по свободным кубам карты (соседи — через грани;
+/// точка в кубе — ближайшая к прошлой, путь не ходит по центрам больших кубов), потом срез углов прямыми, если не дороже. Начало и
+/// цель в теле или у земли — к ближайшему свободному месту (вверх — первым) отрезком, который не задевает тела без раздувания.
+/// </summary>
+public sealed class AirNav
+{
+    // Прямая свободна — по точкам через столько, м
+    private const float SegmentStep = 0.5f;
+    // Цена отрезка — по точкам через столько, м
+    private const float CostStep = 1f;
+    // Срез угла — если дороже пути по углам не больше чем на столько, м
+    private const float CutSlack = 0.5f;
+    // Точка в кубе — на столько внутри от грани: на самой грани она принадлежала бы соседу
+    private const float Inset = 0.01f;
+
+    private readonly NavGrid _grid;
+    private readonly Func<int, AirMap> _build;
+    private readonly Func<float, float, float?> _ground;
+    private readonly Func<float, float, float, bool>? _body;
+    private readonly ConcurrentDictionary<int, Lazy<AirMap>> _maps = new();
+
+    /// <param name="build">Карта квадрата.</param>
+    /// <param name="ground">Высота земли (для доплаты «низко»).</param>
+    /// <param name="body">Тело перса в точке (x, высота, y) задевает тело — для отрезков к началу и цели; null — не проверять.</param>
+    public AirNav(NavGrid grid, Func<int, AirMap> build, Func<float, float, float?> ground, Func<float, float, float, bool>? body = null)
+        => (_grid, _build, _ground, _body) = (grid, build, ground, body);
+
+    private AirMap Map(int quad) => _maps.GetOrAdd(quad, q => new Lazy<AirMap>(() => _build(q))).Value;
+
+    /// <summary>Центр перса может быть здесь; за краем карты — нет.</summary>
+    public bool Free(float x, float h, float y) => _grid.QuadAt(x, y) is { } q && Map(q).Free(x, h, y);
+
+    /// <summary>Путь от <paramref name="from"/> к <paramref name="to"/>; мобы — шары агра.</summary>
+    public NavRoute FindPath(Position from, Position to, IReadOnlyList<NavMob> mobs, AirCosts costs)
+    {
+        var clock = Stopwatch.StartNew();
+        // Перелёт короче двух подъёмов до высоты перелёта — без неё; выше потолка — на потолке
+        if (costs.Cruise is { } cruise)
+        {
+            cruise = Math.Min(cruise, AirMap.Ceiling - 1);
+            costs = from.HorizontalDistanceTo(to) < 2 * (cruise - from.Height) ? costs with { Cruise = null } : costs with { Cruise = cruise };
+        }
+        var search = new Search(this, from, to, mobs, costs);
+        if (Snap(from, costs.EndReach) is not { } start)
+            return Done(NavRoute.Fail(NavRouteStatus.StartOff, "начало в теле: свободного места рядом нет"));
+        if (Snap(to, costs.EndReach) is not { } goal)
+            return Done(NavRoute.Fail(NavRouteStatus.GoalOff, "цель в теле: свободного места рядом нет"));
+
+        var points = new List<Position> { from };
+        if (start != from)
+            points.Add(start);
+        // Высоту перелёта набирать строго вверх: подъём по пути может врезаться в дом или гору
+        if (costs.Cruise is { } up && start.Height < up - costs.CruiseSlack)
+        {
+            var top = new Position(start.X, up, start.Y);
+            if (SegmentFree(start, top))
+            {
+                points.Add(top);
+                start = top;
+            }
+        }
+
+        int cells = 0;
+        var status = NavRouteStatus.Found;
+        var reason = "";
+        List<Position> middle;
+        if (SegmentFree(start, goal) && search.Cost(start, goal) <= start.DistanceTo(goal) + CutSlack)
+            middle = [start, goal];
+        else
+        {
+            (middle, cells, var full) = search.Run(start, goal);
+            if (!full)
+            {
+                status = NavRouteStatus.TooLong;
+                reason = $"поиск не уложился в {costs.MaxCells} кубов — путь до ближайшего места";
+            }
+            middle = Smooth(middle, search);
+        }
+        points.AddRange(middle.GetRange(1, middle.Count - 1));
+        if (goal != to && status == NavRouteStatus.Found)
+            points.Add(to);
+        return Done(Route(status, reason, points, search, costs) with { Iterations = cells });
+
+        NavRoute Done(NavRoute route) => route with { SearchTime = clock.Elapsed };
+    }
+
+    private static NavRoute Route(NavRouteStatus status, string reason, List<Position> points, Search search, AirCosts costs)
+    {
+        float length = 0, cost = 0;
+        var result = new List<NavPoint>(points.Count);
+        for (var i = 0; i < points.Count; i++)
+        {
+            var area = NavArea.Ground;
+            if (i + 1 < points.Count)
+            {
+                var (a, b) = (points[i], points[i + 1]);
+                length += a.DistanceTo(b);
+                cost += search.Cost(a, b);
+                if (search.InAggro(new Position((a.X + b.X) / 2, (a.Height + b.Height) / 2, (a.Y + b.Y) / 2)))
+                    area = NavArea.Aggro;
+            }
+            result.Add(new NavPoint(points[i], area, points[i].Height));
+        }
+        return new NavRoute(status, reason, result) { Length = length, Seconds = length / costs.FlySpeed, Cost = cost };
+    }
+
+    // Срез углов: от точки — к самой дальней следующей, до которой прямая свободна и не дороже пути по углам
+    private List<Position> Smooth(List<Position> path, Search search)
+    {
+        if (path.Count < 3)
+            return path;
+        var along = new float[path.Count];
+        for (var i = 1; i < path.Count; i++)
+            along[i] = along[i - 1] + search.Cost(path[i - 1], path[i]);
+        var result = new List<Position> { path[0] };
+        var from = 0;
+        while (from < path.Count - 1)
+        {
+            var to = from + 1;
+            while (to + 1 < path.Count && SegmentFree(path[from], path[to + 1])
+                   && search.Cost(path[from], path[to + 1]) <= along[to + 1] - along[from] + CutSlack)
+                to++;
+            result.Add(path[to]);
+            from = to;
+        }
+        return result;
+    }
+
+    /// <summary>Прямая a→b свободна для центра перса (по точкам через 0,5 м).</summary>
+    public bool SegmentFree(Position a, Position b)
+    {
+        var steps = Math.Max(1, (int)Math.Ceiling(a.DistanceTo(b) / SegmentStep));
+        for (var i = 0; i <= steps; i++)
+        {
+            var t = (float)i / steps;
+            if (!Free(a.X + (b.X - a.X) * t, a.Height + (b.Height - a.Height) * t, a.Y + (b.Y - a.Y) * t))
+                return false;
+        }
+        return true;
+    }
+
+    // Свободное место у точки: сама, иначе ближайшее в EndReach (вверх — дешевле в 4 раза), к которому отрезок не задевает тела
+    private Position? Snap(Position p, float reach)
+    {
+        if (Free(p.X, p.Height, p.Y))
+            return p;
+        var r = (int)Math.Ceiling(reach);
+        var offsets = new List<(int X, int Z, int Y, float Score)>();
+        for (var dz = 0; dz <= r; dz++)
+            for (var dx = -r; dx <= r; dx++)
+                for (var dy = -r; dy <= r; dy++)
+                    if (dx * dx + dy * dy + dz * dz <= reach * reach + 0.01f)
+                        offsets.Add((dx, dz, dy, dx * dx + dy * dy + dz * dz / 4f));
+        offsets.Sort((a, b) => a.Score.CompareTo(b.Score));
+        foreach (var o in offsets)
+        {
+            var c = new Position(p.X + o.X, p.Height + o.Z, p.Y + o.Y);
+            if (Free(c.X, c.Height, c.Y) && Clear(p, c))
+                return c;
+        }
+        return null;
+    }
+
+    // Отрезок к началу или цели не задевает тела без раздувания (по точкам через 0,25 м)
+    private bool Clear(Position a, Position b)
+    {
+        if (_body is null)
+            return true;
+        var steps = Math.Max(1, (int)Math.Ceiling(a.DistanceTo(b) / 0.25f));
+        for (var i = 1; i <= steps; i++)
+        {
+            var t = (float)i / steps;
+            if (_body(a.X + (b.X - a.X) * t, a.Height + (b.Height - a.Height) * t, a.Y + (b.Y - a.Y) * t))
+                return false;
+        }
+        return true;
+    }
+
+    // Куб: квадрат и куб его карты
+    private readonly record struct Node(int Quad, AirMap.Box Box);
+
+    private static long Key(Node n)
+    {
+        var level = 0;
+        while (1 << level < n.Box.Size)
+            level++;
+        return ((long)n.Quad << 34) | ((long)level << 30) | ((long)n.Box.X << 20) | ((long)n.Box.Z << 10) | (uint)n.Box.Y;
+    }
+
+    private Node? Locate(Position p)
+    {
+        if (_grid.QuadAt(p.X, p.Y) is not { } q)
+            return null;
+        var map = Map(q);
+        int ix = (int)Math.Floor(p.X - map.MinX), iz = (int)Math.Floor(p.Height - AirMap.Low), iy = (int)Math.Floor(p.Y - map.MinY);
+        if (iz < 0 || iz >= AirMap.Side)
+            return null;
+        var (state, _, box) = map.Find(Math.Min(ix, AirMap.Side - 1), iz, Math.Min(iy, AirMap.Side - 1), 1);
+        return state == AirMap.Cell.Free ? new Node(q, box) : null;
+    }
+
+    // Свободные соседи через шесть граней (в том числе в соседнем квадрате)
+    private void Neighbors(Node n, List<Node> into, List<AirMap.Box> boxes)
+    {
+        var map = Map(n.Quad);
+        var b = n.Box;
+        for (var axis = 0; axis < 3; axis++)
+            foreach (var high in new[] { false, true })
+            {
+                int px = b.X, pz = b.Z, py = b.Y;
+                var step = high ? b.Size : -1;
+                switch (axis)
+                {
+                    case 0: px += step; break;
+                    case 1: pz += step; break;
+                    default: py += step; break;
+                }
+                if (pz < 0 || pz >= AirMap.Side)
+                    continue;
+                float wx = map.MinX + px + 0.5f, wy = map.MinY + py + 0.5f;
+                if (_grid.QuadAt(wx, wy) is not { } q)
+                    continue;
+                var other = q == n.Quad ? map : Map(q);
+                var (state, node, box) = other.Find((int)Math.Floor(wx - other.MinX), pz, (int)Math.Floor(wy - other.MinY), b.Size);
+                if (state == AirMap.Cell.Free)
+                    into.Add(new Node(q, box));
+                else if (state is AirMap.Cell.Mixed or AirMap.Cell.Bits)
+                {
+                    boxes.Clear();
+                    other.Collect(node, box, axis, !high, boxes);
+                    foreach (var c in boxes)
+                        into.Add(new Node(q, c));
+                }
+            }
+    }
+
+    // Точка куба, ближайшая к p (чуть внутри)
+    private Position Clamp(Position p, Node n)
+    {
+        var map = Map(n.Quad);
+        var b = n.Box;
+        float x0 = map.MinX + b.X, z0 = AirMap.Low + b.Z, y0 = map.MinY + b.Y, s = b.Size;
+        return new Position(Clamp(p.X, x0, s), Clamp(p.Height, z0, s), Clamp(p.Y, y0, s));
+
+        static float Clamp(float v, float min, float size) => Math.Max(min + Inset, Math.Min(min + size - Inset, v));
+    }
+
+    private sealed class Search(AirNav nav, Position from, Position to, IReadOnlyList<NavMob> mobs, AirCosts costs)
+    {
+        /// <summary>Цена отрезка, м: длина × доплаты по точкам через 1 м + вход в шар нового моба.</summary>
+        public float Cost(Position a, Position b)
+        {
+            var length = a.DistanceTo(b);
+            if (length < 1e-4f)
+                return 0;
+            var steps = Math.Max(1, (int)Math.Ceiling(length / CostStep));
+            var piece = length / steps;
+            var cost = 0f;
+            for (var i = 0; i < steps; i++)
+            {
+                var t = (i + 0.5f) / steps;
+                cost += piece * Factor(a.X + (b.X - a.X) * t, a.Height + (b.Height - a.Height) * t, a.Y + (b.Y - a.Y) * t);
+            }
+            // Вход в шар моба, снаружи которого был в начале отрезка
+            foreach (var m in mobs)
+            {
+                var r = m.AggroRadius + costs.AggroMargin;
+                if (Distance(a, m.At) > r && SegmentDistance(a, b, m.At) <= r)
+                    cost += costs.EnterCost;
+            }
+            return cost;
+        }
+
+        public bool InAggro(Position p)
+        {
+            foreach (var m in mobs)
+                if (Distance(p, m.At) <= m.AggroRadius + costs.AggroMargin)
+                    return true;
+            return false;
+        }
+
+        private float Factor(float x, float h, float y)
+        {
+            var f = 1f;
+            var nearEnds = Flat(x, y, from) < costs.EndZone || Flat(x, y, to) < costs.EndZone;
+            if (!nearEnds && nav._ground(x, y) is { } g && h < g + costs.Clearance)
+                f *= costs.LowCost;
+            if (costs.Cruise is { } cruise && h < cruise - costs.CruiseSlack && !nearEnds)
+                f *= costs.CruiseCost;
+            foreach (var m in mobs)
+            {
+                var r = m.AggroRadius + costs.AggroMargin;
+                float dx = x - m.At.X, dh = h - m.At.Height, dy = y - m.At.Y;
+                var flat = (float)Math.Sqrt(dx * dx + dy * dy);
+                if (dx * dx + dh * dh + dy * dy <= r * r)
+                    f = Math.Max(f, costs.AggroCost);
+                else if (m.OnGround && flat <= r + costs.NearBand && h < m.At.Height + r)
+                    f = Math.Max(f, costs.NearCost);
+            }
+            return f;
+        }
+
+        // A* по кубам: (точки от start до goal, перебрано кубов, дошёл ли до цели)
+        public (List<Position> Path, int Cells, bool Full) Run(Position start, Position goal)
+        {
+            if (nav.Locate(start) is not { } first || nav.Locate(goal) is not { } last)
+                return ([start, goal], 0, false);
+            var goalKey = Key(last);
+            var g = new Dictionary<long, float>();
+            var at = new Dictionary<long, Position>();
+            var parent = new Dictionary<long, long>();
+            var nodes = new Dictionary<long, Node>();
+            var closed = new HashSet<long>();
+            var open = new MinHeap();
+            var startKey = Key(first);
+            (g[startKey], at[startKey], nodes[startKey]) = (0, start, first);
+            open.Push(costs.HeuristicWeight * Distance(start, goal), startKey);
+            var bestKey = startKey;
+            var bestLeft = Distance(start, goal);
+            var near = new List<Node>();
+            var boxes = new List<AirMap.Box>();
+            var cells = 0;
+            var full = false;
+            while (open.Count > 0)
+            {
+                var key = open.Pop();
+                if (!closed.Add(key))
+                    continue;
+                if (key == goalKey)
+                {
+                    full = true;
+                    bestKey = key;
+                    break;
+                }
+                if (++cells > costs.MaxCells)
+                    break;
+                var here = at[key];
+                var left = Distance(here, goal);
+                if (left < bestLeft)
+                    (bestLeft, bestKey) = (left, key);
+                near.Clear();
+                nav.Neighbors(nodes[key], near, boxes);
+                foreach (var n in near)
+                {
+                    var k = Key(n);
+                    if (closed.Contains(k))
+                        continue;
+                    var p = k == goalKey ? goal : nav.Clamp(here, n);
+                    var cost = g[key] + Cost(here, p);
+                    if (g.TryGetValue(k, out var old) && old <= cost)
+                        continue;
+                    (g[k], at[k], parent[k], nodes[k]) = (cost, p, key, n);
+                    open.Push(cost + costs.HeuristicWeight * Distance(p, goal), k);
+                }
+            }
+            var path = new List<Position>();
+            for (var k = bestKey; ; k = parent[k])
+            {
+                path.Add(at[k]);
+                if (k == startKey)
+                    break;
+            }
+            path.Reverse();
+            return (path, cells, full);
+        }
+
+        private static float Flat(float x, float y, Position p) => (float)Math.Sqrt((x - p.X) * (x - p.X) + (y - p.Y) * (y - p.Y));
+    }
+
+    private static float Distance(Position a, Position b) => a.DistanceTo(b);
+
+    // Расстояние от точки до отрезка в 3D
+    private static float SegmentDistance(Position a, Position b, Position p)
+    {
+        float vx = b.X - a.X, vh = b.Height - a.Height, vy = b.Y - a.Y;
+        float wx = p.X - a.X, wh = p.Height - a.Height, wy = p.Y - a.Y;
+        var len2 = vx * vx + vh * vh + vy * vy;
+        var t = len2 < 1e-6f ? 0 : Math.Max(0, Math.Min(1, (wx * vx + wh * vh + wy * vy) / len2));
+        float dx = wx - vx * t, dh = wh - vh * t, dy = wy - vy * t;
+        return (float)Math.Sqrt(dx * dx + dh * dh + dy * dy);
+    }
+
+    // Куча по цене: повторы ключа допустимы (устаревшие пропускает закрытый список)
+    private sealed class MinHeap
+    {
+        private readonly List<(float F, long Key)> _items = [];
+
+        public int Count => _items.Count;
+
+        public void Push(float f, long key)
+        {
+            _items.Add((f, key));
+            var i = _items.Count - 1;
+            while (i > 0)
+            {
+                var up = (i - 1) / 2;
+                if (_items[up].F <= _items[i].F)
+                    break;
+                (_items[up], _items[i]) = (_items[i], _items[up]);
+                i = up;
+            }
+        }
+
+        public long Pop()
+        {
+            var top = _items[0].Key;
+            var last = _items[_items.Count - 1];
+            _items.RemoveAt(_items.Count - 1);
+            if (_items.Count > 0)
+            {
+                _items[0] = last;
+                var i = 0;
+                while (true)
+                {
+                    int l = 2 * i + 1, r = l + 1, min = i;
+                    if (l < _items.Count && _items[l].F < _items[min].F)
+                        min = l;
+                    if (r < _items.Count && _items[r].F < _items[min].F)
+                        min = r;
+                    if (min == i)
+                        break;
+                    (_items[min], _items[i]) = (_items[i], _items[min]);
+                    i = min;
+                }
+            }
+            return top;
+        }
+    }
+}

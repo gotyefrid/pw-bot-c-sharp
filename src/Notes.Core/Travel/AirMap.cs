@@ -105,6 +105,68 @@ public sealed class AirMap
 
     private static int Voxel(int x, int z, int y) => x | (z << 2) | (y << 4);
 
+    /// <summary>Куб карты: угол (от угла корня, м: X, высота Z, Y) и сторона.</summary>
+    public readonly record struct Box(int X, int Z, int Y, int Size);
+
+    /// <summary>
+    /// Лист, где точка (целые м от угла корня), но не мельче <paramref name="size"/>: свободный, занятый (кирпич мельче size — его
+    /// клетка 1 м) или ровно size и делится (<see cref="Cell.Mixed"/>, <see cref="Cell.Bits"/>) — тогда его дети у грани берёт
+    /// <see cref="Collect"/>.
+    /// </summary>
+    public (Cell State, int Node, Box Box) Find(int ix, int iz, int iy, int size)
+    {
+        int node = 0, s = Side, x0 = 0, z0 = 0, y0 = 0;
+        while (true)
+        {
+            var state = _state[node];
+            if (state is Cell.Free or Cell.Solid || s == size)
+                return (state, node, new Box(x0, z0, y0, s));
+            if (state == Cell.Bits)
+            {
+                var solid = (_bits[node] & (1UL << Voxel(ix - x0, iz - z0, iy - y0))) != 0;
+                return (solid ? Cell.Solid : Cell.Free, node, new Box(ix, iz, iy, 1));
+            }
+            s /= 2;
+            int bx = (ix - x0) & s, bz = (iz - z0) & s, by = (iy - y0) & s;
+            node = _child[node] + (bx != 0 ? 1 : 0) + (bz != 0 ? 2 : 0) + (by != 0 ? 4 : 0);
+            (x0, z0, y0) = (x0 + bx, z0 + bz, y0 + by);
+        }
+    }
+
+    /// <summary>
+    /// Свободные листья узла у его грани: ось 0 — X, 1 — высота, 2 — Y; <paramref name="high"/> — грань с большей координатой.
+    /// </summary>
+    public void Collect(int node, Box box, int axis, bool high, List<Box> into)
+    {
+        switch (_state[node])
+        {
+            case Cell.Free:
+                into.Add(box);
+                return;
+            case Cell.Solid:
+                return;
+            case Cell.Bits:
+                var bits = _bits[node];
+                var at = high ? Brick - 1 : 0;
+                for (var a = 0; a < Brick; a++)
+                    for (var b = 0; b < Brick; b++)
+                    {
+                        var (x, z, y) = axis switch { 0 => (at, a, b), 1 => (a, at, b), _ => (a, b, at) };
+                        if ((bits & (1UL << Voxel(x, z, y))) == 0)
+                            into.Add(new Box(box.X + x, box.Z + z, box.Y + y, 1));
+                    }
+                return;
+        }
+        var half = box.Size / 2;
+        for (var c = 0; c < 8; c++)
+        {
+            if (((c >> axis) & 1) != (high ? 1 : 0))
+                continue;
+            Collect(_child[node] + c, new Box(box.X + ((c & 1) != 0 ? half : 0), box.Z + ((c & 2) != 0 ? half : 0),
+                box.Y + ((c & 4) != 0 ? half : 0), half), axis, high, into);
+        }
+    }
+
     private int Add(Cell state)
     {
         _child.Add(-1);

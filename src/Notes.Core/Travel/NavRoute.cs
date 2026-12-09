@@ -84,5 +84,8 @@ public sealed record NavRoute(NavRouteStatus Status, string Reason, IReadOnlyLis
 /// <summary>NPC — запрет для пути: ноги и тело по модели (0 — неизвестно). Id — свой у каждого (WID).</summary>
 public readonly record struct NavNpc(long Id, Position Feet, float Radius, float Height);
 
-/// <summary>Моб, нападающий сам: где он и радиус агра, м. Id — свой у каждого (WID).</summary>
-public readonly record struct NavMob(long Id, Position At, float AggroRadius);
+/// <summary>
+/// Моб, нападающий сам: где он и радиус агра, м. Id — свой у каждого (WID). <paramref name="OnGround"/> — ходит только по земле
+/// (или среда неизвестна): в полёте над его шаром безопасно, сбоку он может повернуть к нам (<see cref="AirCosts.NearBand"/>).
+/// </summary>
+public readonly record struct NavMob(long Id, Position At, float AggroRadius, bool OnGround = true);
