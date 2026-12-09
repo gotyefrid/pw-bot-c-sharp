@@ -58,8 +58,11 @@ public enum DriveMove
 /// <summary>Команда игре. Команда живёт в игре, пока её не заменят: водитель шлёт её только при смене.</summary>
 public readonly record struct DriveCommand(DriveMove Move, Position To);
 
-/// <summary>Перс для водителя: ноги и «плывёт» из памяти (null — флага на сервере нет: по файлам).</summary>
-public readonly record struct DriveHost(Position At, bool? InWater = null);
+/// <summary>
+/// Перс для водителя: ноги и «плывёт» из памяти (null — флага на сервере нет: по файлам), скорости бега и плавания с бафами (null —
+/// не прочитаны: цены по умолчанию).
+/// </summary>
+public readonly record struct DriveHost(Position At, bool? InWater = null, float? Run = null, float? Swim = null);
 
 /// <summary>Как идти.</summary>
 public sealed record DriveOptions
@@ -143,6 +146,9 @@ public sealed class GroundDrive
     private readonly Land _land;
     private readonly Position _goal;
     private readonly DriveOptions _options;
+    private static readonly NavCosts Default = new();
+    // Цены шага: из настроек и скоростей перса сейчас (бафы меняют их по ходу)
+    private NavCosts _costs = Default;
 
     private DriveStatus _status = DriveStatus.Waiting;
     private string _reason = "ищу путь";
@@ -198,6 +204,7 @@ public sealed class GroundDrive
             return DriveStep.None;
         var at = host.At;
         var swim = Swimming(host);
+        _costs = (_options.Costs ?? Default).WithSpeeds(host.Run, host.Swim);
         if (_start is null)
         {
             _start = now;
@@ -260,9 +267,9 @@ public sealed class GroundDrive
         if (_plan is not null || (now < _nextPlan && !_force))
             return;
         (_planForce, _force, _nextPlan) = (_force, false, now + Replan);
-        _plan = _map.FindPath(at, _goal, _options.Costs);
+        _plan = _map.FindPath(at, _goal, _costs);
         _planOld = _status == DriveStatus.Walking && _route is not null && !_planForce
-            ? _map.RouteCost(at, _route.Points.Skip(_next).Select(p => p.At).ToList(), _options.Costs)
+            ? _map.RouteCost(at, _route.Points.Skip(_next).Select(p => p.At).ToList(), _costs)
             : null;
     }
 
@@ -383,7 +390,7 @@ public sealed class GroundDrive
         }
         if (_peek is null && _peekedAt != _next && _next < points.Count - 1 && Flat(at, points[_next].At) <= Lookahead)
         {
-            _peek = (_next, _map.RouteCost(MapPoint(at, swim), [points[_next + 1].At], _options.Costs));
+            _peek = (_next, _map.RouteCost(MapPoint(at, swim), [points[_next + 1].At], _costs));
             _peekedAt = _next;
         }
 

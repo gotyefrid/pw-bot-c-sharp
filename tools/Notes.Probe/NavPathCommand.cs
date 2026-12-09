@@ -46,6 +46,7 @@ internal static class NavPathCommand
         }
 
         Position from;
+        var costs = new NavCosts();
         var npcs = new List<NavNpc>();
         var mobs = new List<NavMob>();
         if (here)
@@ -54,6 +55,7 @@ internal static class NavPathCommand
             gameDir ??= Path.GetDirectoryName(game.MainModulePath)!;
             var world = new WorldReader(game, GameRoots.Find(game, game.MainModuleBase, profile.Data), profile.Data, _ => null).Read();
             from = world.Host.Position;
+            costs = costs.WithSpeeds(world.Host.RunSpeed, world.Host.SwimSpeed);
             npcs.AddRange(world.Npcs.Where(n => n is { Kind: NpcKind.Npc, IsDead: false })
                 .Select(n => new NavNpc(n.Wid, n.Position, n.Body?.Radius ?? 0, n.Body?.Height ?? 0)));
             mobs.AddRange(world.Mobs.Where(m => m is { IsDead: false, Aggressive: true, AggroRadius: > 0 })
@@ -120,9 +122,9 @@ internal static class NavPathCommand
             Console.WriteLine($"Препятствия: NPC {npcs.Count}, агр {mobs.Count} — разложены по кускам за {clock.ElapsedMilliseconds} мс");
         }
 
-        var route = nav.FindPath(from, to).Result;
+        var route = nav.FindPath(from, to, costs).Result;
         // Второй раз — без первых вызовов (JIT): время поиска как в работе
-        var again = nav.FindPath(from, to).Result;
+        var again = nav.FindPath(from, to, costs).Result;
         Console.WriteLine($"{(route.Status == NavRouteStatus.Found ? "✅" : "❌")} {Status(route.Status)}{(route.Reason.Length > 0 ? ": " + route.Reason : "")}");
         Console.WriteLine($"Длина {route.Length:0.0} м, ~{route.Seconds:0.0} с; поиск {route.SearchTime.TotalMilliseconds:0.0} мс (повтор {again.SearchTime.TotalMilliseconds:0.00} мс), "
                           + $"шагов A* {route.Iterations}, точек {route.Points.Count}");

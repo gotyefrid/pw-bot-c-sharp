@@ -10,8 +10,14 @@ namespace Notes.Core.Travel;
 /// </summary>
 public sealed record NavCosts
 {
-    /// <summary>Метр вплавь: бег 5,1 м/с, вплавь ~3 м/с. Пруды не обходить любой ценой — только если обход не сильно дальше.</summary>
-    public float Water { get; init; } = RunSpeed / SwimSpeed;
+    /// <summary>Бег перса, м/с (из памяти, с бафами).</summary>
+    public float Run { get; init; } = RunSpeed;
+
+    /// <summary>Плавание перса, м/с (из памяти, с бафами); вся вода — вплавь, мелководье не отделяем.</summary>
+    public float Swim { get; init; } = SwimSpeed;
+
+    /// <summary>Метр вплавь — во сколько раз дольше бега. Пруды не обходить любой ценой — только если обход не сильно дальше.</summary>
+    public float Water => Run / Swim;
 
     /// <summary>Метр в полосе у стен (<see cref="NavArea.WallBand"/>): путь держится дальше от тел, где есть место.</summary>
     public float WallBand { get; init; } = 1.5f;
@@ -43,13 +49,17 @@ public sealed record NavCosts
     /// </summary>
     public float GoalSnap { get; init; } = 1.2f;
 
-    /// <summary>Бег, м/с — оценка секунд пути.</summary>
+    /// <summary>Бег, м/с, когда скорость перса не известна.</summary>
     public const float RunSpeed = 5.1f;
 
-    /// <summary>Вплавь, м/с.</summary>
+    /// <summary>Вплавь, м/с, когда скорость перса не известна.</summary>
     public const float SwimSpeed = 3f;
 
     /// <summary>Множитель метра по виду пола.</summary>
+    /// <summary>Цены со скоростями перса (null — не прочитана: остаётся как есть).</summary>
+    public NavCosts WithSpeeds(float? run, float? swim)
+        => run is null && swim is null ? this : this with { Run = run ?? Run, Swim = swim ?? Swim };
+
     public float Factor(NavArea area) => area switch
     {
         NavArea.Water => Water,

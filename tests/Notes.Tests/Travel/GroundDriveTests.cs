@@ -264,6 +264,20 @@ public class GroundDriveTests
     }
 
     [Fact]
+    public void SearchUsesHostSpeedsNow()
+    {
+        // Скорости — из памяти перса на каждом шаге (баф на плавание меняет цену воды по ходу); не прочитаны — по умолчанию
+        var map = new ScriptMap();
+        var drive = new GroundDrive(map, Bricks.Flat(0), At(50, 0));
+        var now = new DateTime(2026, 1, 1);
+        drive.Tick(now, new DriveHost(At(0, 0)));
+        Assert.Equal(NavCosts.RunSpeed / NavCosts.SwimSpeed, map.Costs!.Water, 3);
+
+        drive.Tick(now.AddSeconds(1), new DriveHost(At(0, 0), null, 5, 2.5f));
+        Assert.Equal(2, map.Costs!.Water, 3);
+    }
+
+    [Fact]
     public void UnreachableGoalArrivesAtNearestPlaceWithReason()
     {
         // Плита 1,4 м без пандуса: путь до ближайшего места внизу, там — «дошёл, ближе нельзя» с причиной

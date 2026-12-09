@@ -831,7 +831,7 @@ public sealed class NavMap : IDriveMap, IDisposable
             var (a, b) = (points[i - 1].At, points[i].At);
             float dx = b.X - a.X, dh = b.Height - a.Height, dy = b.Y - a.Y;
             length += (float)Math.Sqrt(dx * dx + dh * dh + dy * dy);
-            seconds += costs.Slope(dx, dh, dy) / (points[i - 1].Area == NavArea.Water ? NavCosts.SwimSpeed : NavCosts.RunSpeed);
+            seconds += costs.Slope(dx, dh, dy) / (points[i - 1].Area == NavArea.Water ? costs.Swim : costs.Run);
         }
         return (length, seconds);
     }

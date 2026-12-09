@@ -114,9 +114,13 @@ internal sealed class ScriptMap : IDriveMap
 
     public int Searches { get; private set; }
 
+    /// <summary>Цены последнего поиска.</summary>
+    public NavCosts? Costs { get; private set; }
+
     public Task<NavRoute> FindPath(Position from, Position to, NavCosts? costs = null)
     {
         Searches++;
+        Costs = costs;
         return Task.FromResult(Path(from));
     }
 

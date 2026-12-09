@@ -114,7 +114,7 @@ internal static class NavGoCommand
         DriveHost? Host()
         {
             world = reader.Read();
-            return new DriveHost(world.Host.Position, world.Host.InWater);
+            return new DriveHost(world.Host.Position, world.Host.InWater, world.Host.RunSpeed, world.Host.SwimSpeed);
         }
         DriveWorld? Around() => new(
             world.Npcs.Where(n => n is { Kind: NpcKind.Npc, IsDead: false })
