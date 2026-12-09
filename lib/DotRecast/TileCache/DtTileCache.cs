@@ -277,7 +277,29 @@ namespace DotRecast.Detour.TileCache
             tile.compressed = Align4(buf.Position());
             tile.flags = flags;
 
-            return GetTileRef(tile);
+            // Notes: препятствия, поставленные раньше куска, задевают и его — BuildNavMeshTile их разметит (в оригинале
+            // препятствие знает только куски, что были в памяти при его постановке)
+            long added = GetTileRef(tile);
+            RcVec3f tbmin = new RcVec3f();
+            RcVec3f tbmax = new RcVec3f();
+            CalcTightTileBounds(header, ref tbmin, ref tbmax);
+            foreach (DtTileCacheObstacle ob in m_obstacles)
+            {
+                if (ob.state != DtObstacleState.DT_OBSTACLE_PROCESSING && ob.state != DtObstacleState.DT_OBSTACLE_PROCESSED)
+                {
+                    continue;
+                }
+
+                RcVec3f obmin = new RcVec3f();
+                RcVec3f obmax = new RcVec3f();
+                GetObstacleBounds(ob, ref obmin, ref obmax);
+                if (DtUtils.OverlapBounds(obmin, obmax, tbmin, tbmax))
+                {
+                    ob.touched.Add(added);
+                }
+            }
+
+            return added;
         }
 
         private int Align4(int i)
@@ -327,6 +349,18 @@ namespace DotRecast.Detour.TileCache
 
                 prev = cur;
                 cur = cur.next;
+            }
+
+            // Notes: забыть кусок и в препятствиях, и в очереди перестройки — иначе Update перестраивал бы кусок, которого нет
+            // («Invalid tile salt»); препятствие, ждавшее только этот кусок, обработано
+            m_update.Remove(refs);
+            foreach (DtTileCacheObstacle ob in m_obstacles)
+            {
+                ob.touched.Remove(refs);
+                if (ob.pending.Remove(refs) && ob.pending.Count == 0)
+                {
+                    FinishObstacle(ob);
+                }
             }
 
             tile.header = null;
@@ -545,6 +579,12 @@ namespace DotRecast.Detour.TileCache
 
                             ob.pending.Add(j);
                         }
+
+                        // Notes: куски препятствия выгружены — перестраивать нечего, место свободно сразу
+                        if (0 == ob.pending.Count)
+                        {
+                            FinishObstacle(ob);
+                        }
                     }
                 }
 
@@ -572,30 +612,36 @@ namespace DotRecast.Detour.TileCache
                         // If all pending tiles processed, change state.
                         if (0 == ob.pending.Count)
                         {
-                            if (ob.state == DtObstacleState.DT_OBSTACLE_PROCESSING)
-                            {
-                                ob.state = DtObstacleState.DT_OBSTACLE_PROCESSED;
-                            }
-                            else if (ob.state == DtObstacleState.DT_OBSTACLE_REMOVING)
-                            {
-                                ob.state = DtObstacleState.DT_OBSTACLE_EMPTY;
-                                // Update salt, salt should never be zero.
-                                ob.salt = (ob.salt + 1) & ((1 << 16) - 1);
-                                if (ob.salt == 0)
-                                {
-                                    ob.salt++;
-                                }
-
-                                // Return obstacle to free list.
-                                ob.next = m_nextFreeObstacle;
-                                m_nextFreeObstacle = ob;
-                            }
+                            FinishObstacle(ob);
                         }
                     }
                 }
             }
 
             return 0 == m_update.Count && 0 == m_reqs.Count;
+        }
+
+        // Notes: вынесено из Update — то же нужно, когда последний ждавший кусок выгружен (RemoveTile)
+        private void FinishObstacle(DtTileCacheObstacle ob)
+        {
+            if (ob.state == DtObstacleState.DT_OBSTACLE_PROCESSING)
+            {
+                ob.state = DtObstacleState.DT_OBSTACLE_PROCESSED;
+            }
+            else if (ob.state == DtObstacleState.DT_OBSTACLE_REMOVING)
+            {
+                ob.state = DtObstacleState.DT_OBSTACLE_EMPTY;
+                // Update salt, salt should never be zero.
+                ob.salt = (ob.salt + 1) & ((1 << 16) - 1);
+                if (ob.salt == 0)
+                {
+                    ob.salt++;
+                }
+
+                // Return obstacle to free list.
+                ob.next = m_nextFreeObstacle;
+                m_nextFreeObstacle = ob;
+            }
         }
 
         public void BuildNavMeshTile(long refs)
