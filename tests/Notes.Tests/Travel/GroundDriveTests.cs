@@ -381,6 +381,160 @@ public class GroundDriveTests
         Assert.InRange(run.Time, 1.9f, 2.2f);
         EndsStanding(run, body);
     }
+
+    // ── На дальность ──
+
+    [Fact]
+    public void ReachStopsAtDistanceNotAtTarget()
+    {
+        using var world = new NavWorld(Here, Flat);
+        var target = At(540, 520);
+        var (_, run, body, _) = Start(world, At(500, 520), target, options: new DriveOptions { Reach = 3 });
+        var state = run.Go(20);
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.Equal("", state.Reason);
+        Assert.Equal(target, state.Goal);
+        Assert.InRange(body.At.DistanceTo(target), 2, 3);
+        EndsStanding(run, body);
+    }
+
+    [Fact]
+    public void ReachOnPlateStandsOnTargetFloor()
+    {
+        // NPC посреди плиты 1,4 м (пандус с востока): место встать — на плите, а не на земле под ней
+        var plate = Bricks.Box(510, 510, -1, 530, 530, 1.4f);
+        var ramp = Bricks.Ramp(530, 517, -1, 537, 523, 1.4f, 0);
+        using var world = new NavWorld(Here, Flat, bodies: [plate, ramp]);
+        var target = At(520, 520, 1.4f);
+        var (_, run, body, _) = Start(world, At(545, 520), target, options: new DriveOptions { Reach = Reach.Npc });
+        var state = run.Go(30);
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.InRange(body.At.Height, 1.3f, 1.5f);
+        Assert.True(body.At.DistanceTo(target) <= Reach.Npc, $"{body.At}");
+    }
+
+    [Fact]
+    public void ReachUnderFlyingTargetIsOneMeterFlat()
+    {
+        // Моб висит на 6 м: дальность 2,5 по прямой не достать — подошёл под него (по горизонтали до 1 м), «дошёл»
+        using var world = new NavWorld(Here, Flat);
+        var target = At(530, 520, 6);
+        var (_, run, body, _) = Start(world, At(500, 520), target, options: new DriveOptions { Reach = Reach.Pickup });
+        var state = run.Go(20);
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.True(body.At.HorizontalDistanceTo(target) <= Reach.UnderTarget, $"{body.At}");
+    }
+
+    [Fact]
+    public void ReachAtWallStandsBeside()
+    {
+        // Ресурс у западной стены камня, перс — с востока за камнем: место — на круге дальности, где можно встать (не в камне)
+        var stone = Bricks.Box(520.5f, 510, -1, 530, 530, 3);
+        using var world = new NavWorld(Here, Flat, bodies: [stone]);
+        var target = At(520, 520);
+        var (_, run, body, _) = Start(world, At(540, 521), target, options: new DriveOptions { Reach = Reach.Gather });
+        var state = run.Go(40);
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.True(body.At.DistanceTo(target) <= Reach.Gather, $"{body.At}");
+        Assert.False(stone.Contains(body.At.X, body.At.Height + 1, body.At.Y));
+    }
+
+    [Fact]
+    public void OtherFloorUnderBridgeIsNotInReach()
+    {
+        // Цель на мосту на 4 м, перс под ней на дороге: по горизонтали вплотную, но этаж другой — не в дальности
+        var deck = Bricks.Box(510, 518, 3.7f, 540, 522, 4);
+        var land = Bricks.Flat(0, deck);
+        Assert.True(Reach.OtherFloor(land, At(525, 520), At(525, 520, 4)));
+        Assert.False(Reach.InReach(At(525, 520.5f), At(525, 520, 4), 2.5f, onFoot: true, land));
+        // На рельефе (гора под целью) — не этаж: под летающим мобом — в дальности
+        Assert.True(Reach.InReach(At(525, 500.5f), At(525, 500, 6), 2.5f, onFoot: true, land));
+    }
+
+    // ── Цель движется ──
+
+    [Fact]
+    public void MovedGoalKeepsWalkingOnOldRouteUntilNew()
+    {
+        // Цель сдвинулась на 10 м: тот же поход, «Иду…» одна, не стоял (нет «стоять» до конца), дошёл к новой
+        var map = new ScriptMap { PathTo = (from, to) => ScriptMap.Route(from, NavRouteStatus.Found, 1, (to.X, to.Y)) };
+        var drive = new GroundDrive(map, Bricks.Flat(0), At(50, 0));
+        var body = new FakeBody(Bricks.Flat(0), At(0, 0));
+        var run = new DriveRun(drive, body);
+        run.Go(3);
+        drive.MoveGoal(At(50, 10));
+        var state = run.Go(20);
+        Assert.Equal(DriveStatus.Arrived, state.Status);
+        Assert.Equal(At(50, 10), state.Goal);
+        Assert.Single(run.Log, l => l.StartsWith("Иду"));
+        Assert.DoesNotContain("Путь (заново)", run.Text);
+        Assert.Single(run.Commands, c => c.Move == DriveMove.Stand);
+        Assert.True(body.At.HorizontalDistanceTo(At(50, 10)) <= 1);
+    }
+
+    [Fact]
+    public void MovedGoalWithReachTakesNewPlace()
+    {
+        using var world = new NavWorld(Here, Flat);
+        var (drive, run, body, _) = Start(world, At(500, 520), At(540, 520), options: new DriveOptions { Reach = Reach.Melee });
+        run.Go(2);
+        drive.MoveGoal(At(540, 530));
+        var state = run.Go(20);
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.True(body.At.DistanceTo(At(540, 530)) <= Reach.Melee, $"{body.At}");
+    }
+
+    // ── Встать и ждать покоя ──
+
+    [Fact]
+    public void SettleStandsThenArrivesWhenStill()
+    {
+        var map = new ScriptMap { Path = from => ScriptMap.Route(from, NavRouteStatus.Found, 1, (20, 0)) };
+        var drive = new GroundDrive(map, Bricks.Flat(0), At(20, 0), new DriveOptions { Settle = true });
+        var body = new FakeBody(Bricks.Flat(0), At(0, 0));
+        var run = new DriveRun(drive, body);
+        float? standAt = null;
+        var state = run.Go(10, r => standAt ??= r.Commands.LastOrDefault().Move == DriveMove.Stand ? r.Time : null);
+        Assert.Equal(DriveStatus.Arrived, state.Status);
+        // «Стоять» — одна (в конце без второй), «дошёл» — через 3 шага покоя после неё
+        Assert.Single(run.Commands, c => c.Move == DriveMove.Stand);
+        Assert.InRange(run.Time - standAt!.Value, 0.25f, 0.6f);
+    }
+
+    [Fact]
+    public void SettleGivesUpWaitingAfterTwoSeconds()
+    {
+        // Перса толкает (качка): покоя нет — «дошёл» через 2 с
+        var map = new ScriptMap { Path = from => ScriptMap.Route(from, NavRouteStatus.Found, 1, (20, 0)) };
+        var drive = new GroundDrive(map, Bricks.Flat(0), At(20, 0), new DriveOptions { Settle = true, Tolerance = 2 });
+        var body = new FakeBody(Bricks.Flat(0), At(0, 0));
+        var run = new DriveRun(drive, body);
+        float? standAt = null;
+        var state = run.Go(15, r =>
+        {
+            if (standAt is null && r.Commands.LastOrDefault().Move == DriveMove.Stand)
+                standAt = r.Time;
+            if (standAt is not null)
+                body.At = body.At with { X = body.At.X + (r.Time * 10 % 2 < 1 ? 0.1f : -0.1f) };
+        });
+        Assert.Equal(DriveStatus.Arrived, state.Status);
+        Assert.InRange(run.Time - standAt!.Value, 1.9f, 2.3f);
+    }
+
+    // ── Конец в воде ──
+
+    [Fact]
+    public void DiveSwimsToGoalHeight()
+    {
+        // Точка «в воде» на глубине 1,9 (ниже уровня плавания): у неё — «плыть в точку» с её высотой, «дошёл» — по прямой ближе 2 м
+        using var world = River();
+        var goal = At(520, 530, -1.9f);
+        var (_, run, body, _) = Start(world, At(500, 520), goal, options: new DriveOptions { Dive = true });
+        var state = run.Go(30);
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.Contains(run.Commands, c => c.Move == DriveMove.Swim && c.To == goal);
+        Assert.True(body.At.DistanceTo(goal) <= GroundDrive.DiveTolerance);
+    }
 }
 
 public class DriverTests
@@ -463,6 +617,30 @@ public class DriverTests
         Assert.Equal(trip, driver.State.Trip);
         WaitFor(() => control.Sent.X == 110);
         Assert.False(driver.State.Done);
+    }
+
+    [Fact]
+    public void EstimateGivesSecondsWithoutMoving()
+    {
+        // Пешком — по сетке (скорость бега перса), лётом — по воздушной карте; перса не двигает
+        var map = new ScriptMap { PathTo = (from, to) => ScriptMap.Route(from, NavRouteStatus.Found, 1, (to.X, to.Y)) };
+        var control = new Teleport();
+        var grid = new NavGrid(2048, 2048, new NavSettings());
+        var air = new AirNav(grid, q =>
+        {
+            var (minX, minY, _, _) = grid.QuadBounds(q);
+            return AirMap.Build(minX, minY, (_, _) => 0, []);
+        }, (_, _) => 0);
+        using var driver = new Driver(map, Bricks.Flat(0), control, () => new DriveHost(control.At), air: air);
+
+        var (ground, flight) = driver.Estimate(new Position(0, 0, 0), new Position(51, 0, 0)).Result;
+        Assert.Equal(10, ground!.Value, 1);
+        Assert.InRange(flight!.Value, 51 / 5.5f - 0.5f, 51 / 5.5f + 3);
+        Assert.Null(control.Last);
+
+        // Пути нет — null
+        map.PathTo = (_, _) => NavRoute.Fail(NavRouteStatus.NoMesh, "нет сетки", 2);
+        Assert.Null(driver.Estimate(new Position(0, 0, 0), new Position(51, 0, 0)).Result.Ground);
     }
 
     private static void WaitFor(Func<bool> condition)

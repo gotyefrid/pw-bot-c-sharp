@@ -102,8 +102,29 @@ public sealed record DriveOptions
     /// <summary>Лететь (<see cref="AirDrive"/>): цены полёта, высота перелёта; null — по земле.</summary>
     public AirCosts? Air { get; init; }
 
-    /// <summary>В воздухе: у цели сесть (после остановки, не в воду); иначе — зависнуть.</summary>
+    /// <summary>
+    /// В воздухе: у цели сесть (после остановки, на сушу и вне агра: иначе — на ближайшую такую в 40 м); иначе — зависнуть. Уже на
+    /// земле у цели — «дошёл» без взлёта (сесть здесь).
+    /// </summary>
     public bool Land { get; init; }
+
+    /// <summary>
+    /// Подойти на дальность к цели (объекту), м, по прямой с высотой (<see cref="Travel.Reach"/>): пешком — к месту на дальности на
+    /// её этаже, в полёте — к самой цели; «дошёл» — в дальности. null — к самой точке с допуском <see cref="Tolerance"/>.
+    /// </summary>
+    public float? Reach { get; init; }
+
+    /// <summary>К чему идём, если цель — место рядом с ним (встать у NPC): мобы у него — не помеха пути.</summary>
+    public Position? Near { get; init; }
+
+    /// <summary>У цели — «стоять» и ждать покоя: сдвиг меньше 0,05 м за шаг 3 шага подряд или 2 с; потом «дошёл».</summary>
+    public bool Settle { get; init; }
+
+    /// <summary>
+    /// Кончить в воде на высоте цели (точка «в воде»): плыть к ней («плыть в точку» с её высотой), с полёта — слезть над ней и
+    /// нырнуть; «дошёл» — по прямой с высотой ближе 2 м.
+    /// </summary>
+    public bool Dive { get; init; }
 }
 
 /// <summary>Снимок водителя: что видят поведения (статус, почему, к чему идём, точки пути и номер следующей).</summary>
@@ -179,10 +200,20 @@ public sealed class GroundDrive : IDrive
     // Квадраты впереди по прямой к цели (до BuildReach м, через BuildStep) — непостроенный строить заранее, проверка раз в BuildEvery
     private const float BuildReach = 2048f, BuildStep = 32f;
     public static readonly TimeSpan BuildEvery = TimeSpan.FromSeconds(10);
+    // На дальность: место встать пройдено ближе этого (до цели тогда не дальше дальности), м
+    private const float StandTolerance = 0.5f;
+    // Встать и ждать покоя: сдвиг меньше Still за шаг StillTicks шагов подряд, но не дольше SettleMax
+    private const float Still = 0.05f;
+    private const int StillTicks = 3;
+    public static readonly TimeSpan SettleMax = TimeSpan.FromSeconds(2);
+    // Конец в воде: «дошёл» по прямой с высотой ближе этого; ближе DiveNear по горизонтали — плыть прямо к цели с её высотой, м
+    public const float DiveTolerance = 2f;
+    private const float DiveNear = 3f;
 
     private readonly IDriveMap _map;
     private readonly Land _land;
-    private readonly Position _goal;
+    // Цель (к чему идём, в снимке) и куда ведём путь: она сама или место на дальности от неё
+    private Position _aim, _goal;
     private readonly DriveOptions _options;
     // Куда ищем путь сейчас: цель или точка участка
     private Position _leg;
@@ -207,6 +238,14 @@ public sealed class GroundDrive : IDrive
     private Task<NavRoute>? _plan;
     private Task<float?>? _planOld;
     private bool _planForce, _force;
+    // Цель сдвинулась (MoveGoal): новый путь — без строки в лог, старый держим до него
+    private bool _planMoved, _moved;
+    private Position _at;
+    // Ждём покоя у цели (Settle): с какого времени, где был на прошлом шаге, сколько шагов стоит, с чем «дошёл»
+    private DateTime? _settleSince;
+    private Position _settleLast;
+    private int _settleStill;
+    private string _settleReason = "";
     private DateTime _nextPlan;
     private (int Index, Task<float?> Task)? _peek;
     private int _peekedAt = -1;
@@ -231,41 +270,53 @@ public sealed class GroundDrive : IDrive
     {
         _map = map;
         _land = land;
-        _goal = _leg = goal;
+        _aim = _goal = _leg = goal;
         _options = options ?? new DriveOptions();
     }
 
-    public Position Goal => _goal;
+    /// <summary>Цель (к чему идём).</summary>
+    public Position Goal => _aim;
 
     public DriveOptions Options => _options;
 
     public bool Done => _status is DriveStatus.Arrived or DriveStatus.Failed or DriveStatus.Stopped;
 
-    public DriveState State => new(_status, _reason, _goal, _options.What, _route?.Points ?? [], _next, _stuck);
+    public DriveState State => new(_status, _reason, _aim, _options.What, _route?.Points ?? [], _next, _stuck);
 
     /// <summary>Шаг ведения: перс сейчас в <paramref name="host"/>.</summary>
     public DriveStep Tick(DateTime now, DriveHost host)
     {
         if (Done)
             return DriveStep.None;
-        var at = host.At;
+        var at = _at = host.At;
         var swim = Swimming(host);
+        if (_settleSince is not null)
+            return Settling(now, at, swim);
         _costs = (_options.Costs ?? Default).WithSpeeds(host.Run, host.Swim);
         if (_start is null)
         {
             _start = now;
             _nextPlan = now;
+            if (_options.Reach is not null)
+                _goal = _leg = Place(at);
             Reset(now, at, _goal);
-            Log($"Иду{About()}: {_goal}, по прямой {at.HorizontalDistanceTo(_goal):0} м");
+            Log($"Иду{About()}: {_aim}, по прямой {at.HorizontalDistanceTo(_aim):0} м"
+                + (_options.Reach is { } reach ? $", на дальность {reach:0.#} м" : ""));
         }
         if (_options.Limit is { } limit && now - _start >= limit)
         {
             Finish(DriveStatus.Failed, $"не дошёл за {limit.TotalSeconds:0} с", at, swim);
             return Emit();
         }
-        if (ArrivedAt(at, swim))
+        if (Reached(at, swim) is { } arrived)
         {
-            Finish(DriveStatus.Arrived, "", at, swim);
+            Arrive(now, at, swim, arrived);
+            return Emit();
+        }
+        // Конец в воде: у цели — прямо к ней с её высотой (путь сетки — по поверхности)
+        if (_options.Dive && swim && Flat(at, _goal) <= DiveNear)
+        {
+            Send(new DriveCommand(DriveMove.Swim, _goal with { Height = Math.Max(_goal.Height, _land.GroundAt(_goal.X, _goal.Y) ?? float.MinValue) }));
             return Emit();
         }
 
@@ -310,13 +361,33 @@ public sealed class GroundDrive : IDrive
         return Emit();
     }
 
+    /// <summary>
+    /// Цель сдвинулась: место на дальности — заново, путь к новой цели — со следующего шага; пока его нет, идём по старому (без
+    /// «Иду…» и без ожидания). Ждали покоя у цели — идём дальше.
+    /// </summary>
+    public void MoveGoal(Position goal)
+    {
+        if (Done)
+            return;
+        _aim = goal;
+        _goal = _options.Reach is null || _start is null ? goal : Place(_at);
+        if (_start is null)
+            _leg = _goal;
+        (_goalFloor, _restarts, _settleSince, _routeEnded) = (null, 0, null, false);
+        (_force, _moved) = (true, true);
+    }
+
     // ── Путь ──
+
+    // Место встать пешком на дальности от цели — на её этаже, где можно встать
+    private Position Place(Position at)
+        => Reach.Stand(at, _aim, Math.Max(StandTolerance, _options.Reach!.Value - Reach.Margin), (x, y) => _land.FootingNear(x, y, _aim.Height));
 
     private void Plan(DateTime now, Position at)
     {
         if (_plan is not null || (now < _nextPlan && !_force))
             return;
-        (_planForce, _force, _nextPlan) = (_force, false, now + Replan);
+        (_planForce, _planMoved, _force, _moved, _nextPlan) = (_force, _moved, false, false, now + Replan);
         _plan = _map.FindPath(at, _leg, _costs);
         _planOld = _status == DriveStatus.Walking && _route is not null && !_planForce
             ? _map.RouteCost(at, _route.Points.Skip(_next).Select(p => p.At).ToList(), _costs)
@@ -333,7 +404,7 @@ public sealed class GroundDrive : IDrive
             : NavRoute.Fail(NavRouteStatus.StartOff, $"поиск упал: {plan.Exception?.GetBaseException().Message}");
         var checkedOld = _planOld is not null;
         float? oldCost = _planOld is { Status: TaskStatus.RanToCompletion } old ? old.Result : null;
-        var force = _planForce;
+        var (force, moved) = (_planForce, _planMoved);
         (_plan, _planOld) = (null, null);
 
         switch (route.Status)
@@ -376,13 +447,13 @@ public sealed class GroundDrive : IDrive
             if (_leg != _goal)
                 _legDone = true;
             else if (route.Status == NavRouteStatus.Nearest)
-                Finish(DriveStatus.Arrived, $"ближе нельзя: {route.Reason}", at, swim);
+                Arrive(now, at, swim, $"ближе нельзя: {route.Reason}");
             else if (route.Status != NavRouteStatus.Found)
                 Fail($"не дойти: {route.Reason}", at, swim);
             return;
         }
         if (_status != DriveStatus.Walking || _route is null || force)
-            Adopt(route, now, at, force ? "заново" : null);
+            Adopt(route, now, at, force && !moved ? "заново" : null, moved);
         else if (checkedOld && oldCost is null)
             Adopt(route, now, at, "старый перекрыт");
         else if (oldCost is { } cost && Better(route, cost))
@@ -397,9 +468,10 @@ public sealed class GroundDrive : IDrive
         return gain >= BetterBy && gain >= BetterShare * oldCost;
     }
 
-    private void Adopt(NavRoute route, DateTime now, Position at, string? why)
+    private void Adopt(NavRoute route, DateTime now, Position at, string? why, bool silent = false)
     {
-        var quiet = why is null && _status == DriveStatus.Walking && _route is not null && Similar(_route, _next, route);
+        var quiet = silent && _status == DriveStatus.Walking
+                    || why is null && _status == DriveStatus.Walking && _route is not null && Similar(_route, _next, route);
         var wasDirect = _status == DriveStatus.Direct && _downLogged;
         _downLogged = false;
         (_route, _next, _routeEnded, _peek, _peekedAt) = (route, 1, false, null, -1);
@@ -552,7 +624,7 @@ public sealed class GroundDrive : IDrive
         // Цель занята (NPC, камень) или недостижима — дошёл до ближайшего места, ближе нельзя
         if (route.Status == NavRouteStatus.Nearest)
         {
-            Finish(DriveStatus.Arrived, $"ближе нельзя: {route.Reason}", at, swim);
+            Arrive(now, at, swim, $"ближе нельзя: {route.Reason}");
             return;
         }
         var why = route.Status == NavRouteStatus.TooLong ? route.Reason : "конец пути не у цели";
@@ -638,9 +710,42 @@ public sealed class GroundDrive : IDrive
 
     // ── Цель, вода, команды ──
 
-    private bool ArrivedAt(Position at, bool swim)
+    // Дошёл: на дальности (или у места встать на ней — ближе нельзя) либо у точки; причина «дошёл» ("" — просто дошёл), null — нет
+    private string? Reached(Position at, bool swim)
     {
-        var tolerance = _options.Tolerance;
+        if (_options.Reach is not { } reach)
+            return ArrivedAt(at, swim, _options.Tolerance) ? "" : null;
+        if (Reach.InReach(at, _aim, reach, !swim, _land))
+            return "";
+        return ArrivedAt(at, swim, StandTolerance) ? $"ближе не встать: до цели {at.DistanceTo(_aim):0.0} м" : null;
+    }
+
+    // Дошёл: с ожиданием покоя (Settle) — сначала «стоять», «дошёл» — когда встал
+    private void Arrive(DateTime now, Position at, bool swim, string reason)
+    {
+        if (!_options.Settle)
+        {
+            Finish(DriveStatus.Arrived, reason, at, swim);
+            return;
+        }
+        (_settleSince, _settleLast, _settleStill, _settleReason) = (now, at, 0, reason);
+        _sent = null;
+        Send(Stand(at, swim));
+    }
+
+    private DriveStep Settling(DateTime now, Position at, bool swim)
+    {
+        _settleStill = at.DistanceTo(_settleLast) < Still ? _settleStill + 1 : 0;
+        _settleLast = at;
+        if (_settleStill >= StillTicks || now - _settleSince!.Value >= SettleMax)
+            Finish(DriveStatus.Arrived, _settleReason, at, swim, stand: false);
+        return Emit();
+    }
+
+    private bool ArrivedAt(Position at, bool swim, float tolerance)
+    {
+        if (_options.Dive && swim)
+            return at.DistanceTo(_goal) <= Math.Max(DiveTolerance, tolerance);
         if (Flat(at, _goal) > tolerance)
             return false;
         if (swim)
@@ -680,11 +785,15 @@ public sealed class GroundDrive : IDrive
         _sent = _out = command;
     }
 
-    private void Finish(DriveStatus status, string reason, Position at, bool swim)
+    // Конец — «стоять» (уже стоит после ожидания покоя — без новой команды: «привет» сразу за ней ждал бы её конца)
+    private void Finish(DriveStatus status, string reason, Position at, bool swim, bool stand = true)
     {
         (_status, _reason) = (status, reason);
-        _sent = null;
-        Send(Stand(at, swim));
+        if (stand)
+        {
+            _sent = null;
+            Send(Stand(at, swim));
+        }
         Log(status switch
         {
             DriveStatus.Arrived => $"Дошёл{About()}" + (reason.Length > 0 ? $" ({reason})" : ""),

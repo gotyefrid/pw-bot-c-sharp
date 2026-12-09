@@ -13,30 +13,38 @@ public class AirDriveTests
     private const float Dt = 0.1f;
 
     // Перс в воздухе: «Полёт» на земле — через секунду в воздухе на метр выше; летит к точке команды 5,5 м/с; «Полёт» в воздухе —
-    // слез, 0,5 с висит (как в игре — 0,3 с) и падает 10 м/с до земли
+    // слез, 0,5 с висит (как в игре — 0,3 с) и падает 10 м/с до земли. Вода (Surface над всей землёй): падает до глубины плавания
+    // (1,4 м под поверхностью), «плыть в точку» — 3 м/с не выше неё и не ниже дна; из-под воды (глубже 0,5 м) «Полёт» не взлетает
     private sealed class AirBody(Position at, float ground)
     {
+        private const float SwimBelow = 1.4f;
         public Position At = at;
         public bool Flying;
         public bool HasFlyer = true;
         public bool Frozen;
+        public float? Surface;
         private float? _takeOff;
         private float _hang;
         private Position? _target;
 
-        public DriveHost Host => new(At, Flying: Flying, HasFlyer: HasFlyer, Fly: 5.5f);
+        private float Floating => Surface is { } s && s > ground ? s - SwimBelow : ground;
+
+        public bool InWater => !Flying && Surface is { } s && At.Height < s - 0.5f;
+
+        public DriveHost Host => new(At, InWater: Surface is null ? null : InWater, Flying: Flying, HasFlyer: HasFlyer, Fly: 5.5f);
 
         public void Command(DriveCommand c)
         {
             switch (c.Move)
             {
-                case DriveMove.TakeOff when !Flying:
+                case DriveMove.TakeOff when !Flying && At.Height >= Floating - 0.5f:
                     _takeOff = 1;
                     break;
                 case DriveMove.Land when Flying:
                     (Flying, _target, _hang) = (false, null, 0.5f);
                     break;
                 case DriveMove.Fly when Flying:
+                case DriveMove.Swim when InWater:
                     _target = c.To;
                     break;
             }
@@ -46,14 +54,16 @@ public class AirDriveTests
         {
             if (_takeOff is { } t && (_takeOff = t - dt) <= 0)
                 (_takeOff, Flying, At, _target) = (null, true, new Position(At.X, At.Height + 1, At.Y), null);
-            if (Flying && _target is { } to && !Frozen)
+            if (_target is { } to && !Frozen && (Flying || InWater))
             {
+                var speed = Flying ? 5.5f : 3f;
                 var d = At.DistanceTo(to);
-                var k = d <= 5.5f * dt ? 1 : 5.5f * dt / d;
-                At = new Position(At.X + (to.X - At.X) * k, At.Height + (to.Height - At.Height) * k, At.Y + (to.Y - At.Y) * k);
+                var k = d <= speed * dt ? 1 : speed * dt / d;
+                var h = At.Height + (to.Height - At.Height) * k;
+                At = new Position(At.X + (to.X - At.X) * k, Flying ? h : Math.Max(ground, Math.Min(Floating, h)), At.Y + (to.Y - At.Y) * k);
             }
-            if (!Flying && (_hang -= dt) <= 0 && At.Height > ground)
-                At = new Position(At.X, Math.Max(ground, At.Height - 10 * dt), At.Y);
+            if (!Flying && (_hang -= dt) <= 0 && At.Height > Floating)
+                At = new Position(At.X, Math.Max(Floating, At.Height - 10 * dt), At.Y);
         }
     }
 
@@ -118,18 +128,182 @@ public class AirDriveTests
     }
 
     [Fact]
-    public void DoesNotLandInAggro()
+    public void LandsOutOfAggroNearby()
     {
-        // Цель в 10 м от моба с агром 8 и запасом 5: долетел, висит, «не сажусь»
-        var body = new AirBody(new Position(-30, 200, 0), 200);
-        var drive = new AirDrive(Nav(), Bricks.Flat(200), new Position(30, 200, 0),
+        // Цель в 10 м от моба с агром 8 и запасом 5: долетел, висит — садится не там, а рядом вне агра (с запасом 2 м)
+        var body = new AirBody(new Position(-30, 210, 0), 200);
+        var drive = new AirDrive(Nav(), Bricks.Flat(200), new Position(30, 210, 0),
             new DriveOptions { Air = new AirCosts(), Land = true, AggroMargin = 5 }, background: false);
-        drive.SetMobs([new NavMob(7, new Position(40, 200, 0), 8)]);
-        var (state, commands, _, _) = Go(drive, body, 60);
+        var mob = new Position(40, 200, 0);
+        drive.SetMobs([new NavMob(7, mob, 8)]);
+        var (state, commands, track, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.Contains("рядом агр моба", log);
+        Assert.Single(commands, c => c.Move == DriveMove.Land);
+        Assert.False(body.Flying);
+        Assert.InRange(body.At.HorizontalDistanceTo(mob), 8 + 5 + 2 - 0.5f, 30);
+        // Сел, где висел: после «Полёт» по горизонтали не сдвинулся
+        Assert.True(body.At.HorizontalDistanceTo(track[track.Count - 1]) < 0.01f);
+        Assert.Equal(new Position(30, 210, 0), state.Goal);
+    }
+
+    [Fact]
+    public void LandsOnDryGroundNotIntoWater()
+    {
+        // Под целью пруд 20×20 (вода на 1 м): сесть — на ближайшей суше, где воды ближе 5 м нет
+        var land = new Land((_, _) => 200, [], Bricks.Pool(20, -10, 20, 201));
+        var body = new AirBody(new Position(-30, 210, 0), 200);
+        var drive = new AirDrive(Nav(), land, new Position(30, 210, 0), new DriveOptions { Air = new AirCosts(), Land = true }, background: false);
+        var (state, _, _, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.Contains("под персом вода", log);
+        Assert.False(body.Flying);
+        Assert.Equal(false, land.WaterWithin(body.At.X, body.At.Y, 4.5f));
+    }
+
+    [Fact]
+    public void NoDryLandNearFails()
+    {
+        // Вода на 100 м вокруг: садиться негде — «не дойти» в воздухе, «Полёт» не жал
+        var land = new Land((_, _) => 200, [], Bricks.Pool(-50, -50, 100, 201));
+        var body = new AirBody(new Position(-10, 210, 0), 200);
+        var drive = new AirDrive(Nav(), land, new Position(0, 210, 0), new DriveOptions { Air = new AirCosts(), Land = true }, background: false);
+        var (state, commands, _, _) = Go(drive, body, 30);
         Assert.Equal(DriveStatus.Failed, state.Status);
-        Assert.Contains("не сажусь", state.Reason);
+        Assert.Contains("садиться негде", state.Reason);
         Assert.DoesNotContain(commands, c => c.Move == DriveMove.Land);
         Assert.True(body.Flying);
+    }
+
+    [Fact]
+    public void TakesOffFromUnderWater()
+    {
+        // Перс в озере на 3 м под поверхностью: «плыть вверх» до поверхности, там «Полёт», дальше — к цели
+        var land = new Land((_, _) => 195, [], Bricks.Pool(-100, -100, 200, 205));
+        var body = new AirBody(new Position(0, 200, 0), 195) { Surface = 205 };
+        var drive = new AirDrive(Nav(), land, new Position(20, 215, 0), new DriveOptions { Air = new AirCosts() }, background: false);
+        var (state, commands, _, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.Contains("всплываю", log);
+        var takeOff = commands.FindIndex(c => c.Move == DriveMove.TakeOff);
+        Assert.True(takeOff > 0, log);
+        Assert.All(commands.Take(takeOff), c => Assert.Equal(DriveMove.Swim, c.Move));
+        Assert.Single(commands, c => c.Move == DriveMove.TakeOff);
+    }
+
+    [Fact]
+    public void TakeOffFromWaterFailsAfterThreeTries()
+    {
+        // На поверхности «Полёт» не взлетает (нет места): 3 раза — «не взлетел из воды»
+        var land = new Land((_, _) => 195, [], Bricks.Pool(-100, -100, 200, 205));
+        var body = new AirBody(new Position(0, 203.6f, 0), 195) { Surface = 205, Frozen = true };
+        var drive = new AirDrive(Nav(), land, new Position(20, 215, 0), new DriveOptions { Air = new AirCosts() }, background: false);
+        body.Command(new DriveCommand(DriveMove.Swim, body.At));
+        var commands = new List<DriveCommand>();
+        var start = new DateTime(2026, 1, 1);
+        for (var t = 0f; t < 30 && !drive.Done; t += Dt)
+            if (drive.Tick(start.AddSeconds(t), body.Host with { Flying = false }).Command is { } c)
+                commands.Add(c);
+        Assert.Equal(DriveStatus.Failed, drive.State.Status);
+        Assert.Contains("не взлетел из воды за 3", drive.State.Reason);
+        Assert.Equal(3, commands.Count(c => c.Move == DriveMove.TakeOff));
+    }
+
+    [Fact]
+    public void TakeOffHereHovers()
+    {
+        // Взлететь и висеть: цель — где стоит
+        var body = new AirBody(new Position(0, 200, 0), 200);
+        var drive = new AirDrive(Nav(), Bricks.Flat(200), new Position(0, 200, 0), new DriveOptions { Air = new AirCosts() }, background: false);
+        var (state, commands, _, log) = Go(drive, body, 10);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.Equal(DriveMove.TakeOff, commands[0].Move);
+        Assert.True(body.Flying);
+    }
+
+    [Fact]
+    public void LandHereFromAirAndOnGround()
+    {
+        // Сесть здесь: в воздухе — зависнуть, остановиться, «Полёт»; на земле — сразу «дошёл», «Полёт» не жать
+        var body = new AirBody(new Position(0, 210, 0), 200) { Flying = true };
+        var options = new DriveOptions { Air = new AirCosts(), Land = true };
+        var (state, commands, _, log) = Go(new AirDrive(Nav(), Bricks.Flat(200), body.At, options, background: false), body, 30);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.Single(commands, c => c.Move == DriveMove.Land);
+        Assert.False(body.Flying);
+        Assert.Equal(200, body.At.Height, 0.01f);
+
+        (state, commands, _, _) = Go(new AirDrive(Nav(), Bricks.Flat(200), body.At, options, background: false), body, 10);
+        Assert.Equal(DriveStatus.Arrived, state.Status);
+        Assert.Equal("уже на земле", state.Reason);
+        Assert.DoesNotContain(commands, c => c.Move is DriveMove.TakeOff or DriveMove.Land);
+    }
+
+    [Fact]
+    public void ReachInAirFliesToTargetItself()
+    {
+        // Ресурс на земле, дальность 2,5: летит к самому ресурсу, «долетел» — по прямой с высотой в дальности
+        var body = new AirBody(new Position(-30, 210, 0), 200) { Flying = true };
+        var target = new Position(30, 200, 0);
+        var drive = new AirDrive(Nav(), Bricks.Flat(200), target, new DriveOptions { Air = new AirCosts(), Reach = 2.5f }, background: false);
+        var (state, _, _, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.InRange(body.At.DistanceTo(target), 1.5f, 2.5f);
+    }
+
+    [Fact]
+    public void SettleHoversUntilStill()
+    {
+        var body = new AirBody(new Position(-30, 210, 0), 200) { Flying = true };
+        var drive = new AirDrive(Nav(), Bricks.Flat(200), new Position(30, 210, 0), new DriveOptions { Air = new AirCosts(), Settle = true }, background: false);
+        var (state, commands, track, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.Equal(DriveMove.Fly, commands[commands.Count - 1].Move);
+        // Последние шаги — на месте
+        Assert.True(track[track.Count - 1].DistanceTo(track[track.Count - 3]) < 0.05f);
+    }
+
+    [Fact]
+    public void MovedGoalKeepsTripAndRoute()
+    {
+        // Цель сдвинулась на 10 м посреди полёта: тот же поход, без «Лечу» и без зависания — долетает к новой
+        var body = new AirBody(new Position(-30, 210, 0), 200) { Flying = true };
+        var drive = new AirDrive(Nav(), Bricks.Flat(200), new Position(30, 210, 0), new DriveOptions { Air = new AirCosts() }, background: false);
+        var start = new DateTime(2026, 1, 1);
+        var log = new List<string>();
+        var hovered = false;
+        for (var t = 0f; t < 60 && !drive.Done; t += Dt)
+        {
+            if (Math.Abs(t - 4) < Dt / 2)
+                drive.MoveGoal(new Position(30, 210, 10));
+            var step = drive.Tick(start.AddSeconds(t), body.Host);
+            if (step.Command is { } c)
+            {
+                hovered |= t > 4 && !drive.Done && c.Move == DriveMove.Fly && c.To.DistanceTo(body.At) < 0.01f;
+                body.Command(c);
+            }
+            log.AddRange(step.Log);
+            body.Advance(Dt);
+        }
+        Assert.Equal(DriveStatus.Arrived, drive.State.Status);
+        Assert.Single(log, l => l.StartsWith("Лечу"));
+        Assert.False(hovered);
+        Assert.True(body.At.HorizontalDistanceTo(new Position(30, 210, 10)) <= 1);
+    }
+
+    [Fact]
+    public void DiveFromAirEndsUnderWaterAtGoalHeight()
+    {
+        // Точка «в воде» на 2 м глубже уровня плавания: долетел, слез над ней, упал в воду, плывёт к её высоте
+        var land = new Land((_, _) => 195, [], Bricks.Pool(-100, -100, 200, 205));
+        var body = new AirBody(new Position(-30, 215, 0), 195) { Flying = true, Surface = 205 };
+        var goal = new Position(20, 201, 0);
+        var drive = new AirDrive(Nav(), land, goal, new DriveOptions { Air = new AirCosts(), Dive = true }, background: false);
+        var (state, commands, _, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.Contains(commands, c => c.Move == DriveMove.Swim && Math.Abs(c.To.Height - 201) < 0.01f);
+        Assert.True(body.At.DistanceTo(goal) <= GroundDrive.DiveTolerance);
+        Assert.True(body.InWater);
     }
 
     [Fact]

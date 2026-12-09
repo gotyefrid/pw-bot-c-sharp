@@ -18,6 +18,9 @@ public interface IDrive
     DriveStep Tick(DateTime now, DriveHost host);
 
     DriveStep Stop(DriveHost host);
+
+    /// <summary>Цель сдвинулась: путь к новой, не бросая старого (по нему идём, пока не найден новый); поход тот же.</summary>
+    void MoveGoal(Position goal);
 }
 
 /// <summary>
@@ -42,7 +45,15 @@ public sealed class AirDrive : IDrive
     public const int MaxStuck = 5;
     // Взлёт: «в воздухе» после «Полёт» — около секунды; не взлетел за TakeOffWait — ещё раз, всего MaxToggles
     public static readonly TimeSpan TakeOffWait = TimeSpan.FromSeconds(5);
-    private const int MaxToggles = 2;
+    private const int MaxToggles = 2, WaterToggles = 3;
+    // Из воды: всплыть «плыть в точку» выше на SwimRise, следующий шаг — через SwimPatience; всплыл — ноги не глубже глубины
+    // плавания + SurfaceSlack (поверхности не знаем — поднялся за шаг меньше Rose); шагов не больше MaxSwims
+    private const float SwimRise = 5f, SurfaceSlack = 0.5f, Rose = 0.5f;
+    public static readonly TimeSpan SwimPatience = TimeSpan.FromSeconds(2);
+    private const int MaxSwims = 20;
+    // Сесть нельзя (вода, агр) — к другому месту не больше стольких раз; место — с запасом LandSpare сверх края агра, м
+    private const int MaxLandMoves = 3;
+    private const float LandSpare = 2f;
     // Перед посадкой — стоит: сдвиг меньше Still за шаг StillTicks шагов подряд, но не дольше HoverMax
     private const float Still = 0.05f;
     private const int StillTicks = 3;
@@ -69,8 +80,16 @@ public sealed class AirDrive : IDrive
     private readonly AirNav _map;
     private readonly bool _background;
     private readonly Land _land;
-    private readonly Position _goal;
+    // Цель (в снимке) и куда летим: она сама или место посадки рядом (под ней вода или агр)
+    private Position _aim, _goal;
+    // Куда искался путь, ответ которого ждём: цель с тех пор сменилась — ответ не нужен
+    private Position _planGoal;
     private readonly DriveOptions _options;
+    private int _landMoves;
+    // Всплытие перед взлётом: когда послано «плыть вверх», с какой высоты, сколько раз
+    private DateTime? _swimAt;
+    private float _swimFrom;
+    private int _swims;
     private IReadOnlyList<NavMob> _mobs = [];
     // Скорость полёта перса с бафами (null — не прочитана: из цен)
     private float? _fly;
@@ -84,6 +103,8 @@ public sealed class AirDrive : IDrive
     private Task<(NavRoute Route, float? Old)>? _plan;
     private DateTime _nextPlan;
     private bool _force;
+    // Цель сдвинулась (MoveGoal, место посадки) — путь к новой берётся без сравнения цен со старым
+    private bool _retarget, _planRetarget;
 
     private DateTime? _toggledAt;
     private int _toggles;
@@ -108,15 +129,26 @@ public sealed class AirDrive : IDrive
         _background = background;
         _map = map;
         _land = land;
-        _goal = goal;
+        _aim = goal;
         _options = options ?? new DriveOptions { Air = new AirCosts() };
+        _goal = FlyGoal(goal);
     }
 
     public DriveOptions Options => _options;
 
     public bool Done => _status is DriveStatus.Arrived or DriveStatus.Failed or DriveStatus.Stopped;
 
-    public DriveState State => new(_status, _reason, _goal, _options.What, _route?.Points ?? [], _next, _stuck);
+    public DriveState State => new(_status, _reason, _aim, _options.What, _route?.Points ?? [], _next, _stuck);
+
+    /// <summary>Цель сдвинулась: путь к ней заново, по старому летим, пока нет нового; висели у старой — летим дальше.</summary>
+    public void MoveGoal(Position goal)
+    {
+        if (Done)
+            return;
+        (_aim, _goal, _force, _retarget, _landMoves) = (goal, FlyGoal(goal), true, true, 0);
+        if (_phase == Phase.Hover)
+            _phase = Phase.Fly;
+    }
 
     /// <summary>Шары агра для пути (водитель — раз в 0,5 с из снимка; пустой — не обходить).</summary>
     public void SetMobs(IReadOnlyList<NavMob> mobs) => _mobs = mobs;
@@ -148,12 +180,32 @@ public sealed class AirDrive : IDrive
                     Log("Взлетел");
                     break;
                 }
+                // Сесть здесь, а уже на земле — взлетать незачем
+                if (_options.Land && at.HorizontalDistanceTo(_goal) <= Math.Max(1, _options.Tolerance))
+                {
+                    Log($"Уже на земле{About()}");
+                    return Finish(DriveStatus.Arrived, "уже на земле", host);
+                }
                 if (host.HasFlyer == false)
                     return Finish(DriveStatus.Failed, "полётника нет — «Полёт» не жму", host);
+                var wet = Swimming(host);
+                if (wet && !Surfaced(now, at))
+                {
+                    // Из-под воды «Полёт» не взлетает — сначала всплыть: «плыть в точку» выше на SwimRise, пока поднимается
+                    if (_swimAt is { } swum && now - swum < SwimPatience)
+                        return Emit();
+                    if (++_swims > MaxSwims)
+                        return Finish(DriveStatus.Failed, $"не всплыл за {MaxSwims} раз", host);
+                    if (_swims == 1)
+                        Log("В воде — всплываю, потом взлечу");
+                    (_swimAt, _swimFrom, _sent) = (now, at.Height, null);
+                    Send(new DriveCommand(DriveMove.Swim, at with { Height = at.Height + SwimRise }));
+                    return Emit();
+                }
                 if (_toggledAt is not { } pressed || now - pressed >= TakeOffWait)
                 {
-                    if (_toggles >= MaxToggles)
-                        return Finish(DriveStatus.Failed, $"не взлетел за {_toggles} раза", host);
+                    if (_toggles >= (wet ? WaterToggles : MaxToggles))
+                        return Finish(DriveStatus.Failed, $"не взлетел{(wet ? " из воды" : "")} за {_toggles} раза", host);
                     (_toggledAt, _toggles) = (now, _toggles + 1);
                     _sent = null;
                     Send(new DriveCommand(DriveMove.TakeOff, at));
@@ -164,11 +216,22 @@ public sealed class AirDrive : IDrive
                 _stillTicks = moved < Still ? _stillTicks + 1 : 0;
                 if (_stillTicks < StillTicks && now - _phaseSince < HoverMax)
                     return Emit();
-                if (_land.WaterDepth(at.X, at.Y) is > 0)
-                    return Finish(DriveStatus.Failed, "под персом вода — не сажусь", host);
-                // Наземный моб рядом подойдёт к севшему (10.12: сел в 10 м от скорпиона с агром 8 — убит); в воздухе над ним — висеть
-                if (_mobs.FirstOrDefault(m => at.HorizontalDistanceTo(m.At) <= m.AggroRadius + _options.AggroMargin) is { Id: not 0 } mob)
-                    return Finish(DriveStatus.Failed, $"рядом агр моба ({at.HorizontalDistanceTo(mob.At):0} м, агр {mob.AggroRadius:0} м) — не сажусь", host);
+                if (!_options.Land && !_options.Dive)
+                {
+                    Log($"Долетел{About()}");
+                    return Finish(DriveStatus.Arrived, "", host);
+                }
+                if (_options.Land && NoLanding(at) is { } why)
+                {
+                    // Сесть нельзя — к ближайшей суше вне агра (на своей высоте), там снова зависнуть и сесть
+                    if (++_landMoves > MaxLandMoves || LandingSpot(at) is not { } spot)
+                        return Finish(DriveStatus.Failed, $"{why} — садиться негде ближе {Land.DrySearch:0} м", host);
+                    Log($"{why} — сяду в {at.HorizontalDistanceTo(spot):0} м: {spot}");
+                    (_goal, _route, _hold) = (spot, null, null);
+                    (_force, _retarget) = (true, true);
+                    Enter(Phase.Fly, now);
+                    return Emit();
+                }
                 Enter(Phase.Landing, now);
                 (_toggledAt, _toggles) = (now, 1);
                 Send(new DriveCommand(DriveMove.Land, at));
@@ -185,6 +248,19 @@ public sealed class AirDrive : IDrive
                         _sent = null;
                         Send(new DriveCommand(DriveMove.Land, at));
                     }
+                    return Emit();
+                }
+                // Нырнуть: упал в воду — плыть к цели с её высотой
+                if (_options.Dive && Swimming(host))
+                {
+                    if (at.DistanceTo(_aim) <= GroundDrive.DiveTolerance)
+                    {
+                        Log($"Нырнул{About()}");
+                        return Finish(DriveStatus.Arrived, "", host);
+                    }
+                    if (now - _phaseSince >= FallMax)
+                        return Finish(DriveStatus.Failed, $"не доплыл за {FallMax.TotalSeconds:0} с", host);
+                    Send(new DriveCommand(DriveMove.Swim, _aim with { Height = Math.Max(_aim.Height, _land.GroundAt(_aim.X, _aim.Y) ?? float.MinValue) }));
                     return Emit();
                 }
                 _stillTicks = moved < Still ? _stillTicks + 1 : 0;
@@ -209,7 +285,8 @@ public sealed class AirDrive : IDrive
         }
         if (Arrived(at))
         {
-            if (_options.Land)
+            // Сесть, нырнуть или ждать покоя — сначала зависнуть и остановиться
+            if (_options.Land || _options.Dive || _options.Settle)
             {
                 Enter(Phase.Hover, now);
                 _stillTicks = 0;
@@ -246,9 +323,10 @@ public sealed class AirDrive : IDrive
     {
         if (_plan is not null || (now < _nextPlan && !_force))
             return;
-        (_force, _nextPlan) = (false, now + Replan);
-        var (mobs, costs, old) = (_mobs, Costs(), _route is null ? null : Remaining(at));
-        (NavRoute, float?) Work() => (_map.FindPath(at, _goal, mobs, costs), old is null ? null : _map.PathCost(old, mobs, costs));
+        (_force, _planRetarget, _retarget, _nextPlan) = (false, _retarget, false, now + Replan);
+        var (mobs, costs, old, goal) = (_mobs, Costs(), _route is null ? null : Remaining(at), _goal);
+        _planGoal = goal;
+        (NavRoute, float?) Work() => (_map.FindPath(at, goal, mobs, costs), old is null ? null : _map.PathCost(old, mobs, costs));
         _plan = _background ? Task.Run(Work) : Task.FromResult(Work());
     }
 
@@ -263,20 +341,26 @@ public sealed class AirDrive : IDrive
             return;
         }
         var (route, old) = done.Result;
+        // Цель сменилась, пока искали: путь к новой — со следующего шага, старый пока в силе
+        if (_planGoal != _goal)
+            return;
         if (!route.HasPath)
         {
-            if (_route is null)
+            if (_route is null || _planRetarget)
                 Finish(DriveStatus.Failed, $"не долететь: {route.Reason}", null);
             return;
         }
-        if (_route is not null && old is { } cost && route.Cost > cost * (1 - BetterShare) - BetterBy)
+        // Путь к той же цели — новый, только если заметно дешевле; к сдвинутой — всегда
+        if (_route is not null && !_planRetarget && old is { } cost && route.Cost > cost * (1 - BetterShare) - BetterBy)
             return;
+        var quiet = _route is not null && _planRetarget;
         var first = _route is null;
         _hold = null;
         (_route, _next, _status, _reason) = (route, 1, DriveStatus.Walking, route.Status == NavRouteStatus.Found ? "" : route.Reason);
         ResetStuck(now, at);
-        Log($"{(first ? "Путь" : "Путь (заново)")} в воздухе: {route.Length:0} м, ~{route.Seconds:0} с, точек {route.Points.Count}"
-            + (route.Status == NavRouteStatus.Found ? "" : $" — {route.Reason}"));
+        if (!quiet)
+            Log($"{(first ? "Путь" : "Путь (заново)")} в воздухе: {route.Length:0} м, ~{route.Seconds:0} с, точек {route.Points.Count}"
+                + (route.Status == NavRouteStatus.Found ? "" : $" — {route.Reason}"));
     }
 
     // Остаток пути от перса: перс и точки с той, к которой летим
@@ -304,8 +388,49 @@ public sealed class AirDrive : IDrive
         return costs with { AggroMargin = _options.AggroMargin, FlySpeed = _fly ?? costs.FlySpeed };
     }
 
+    // На дальности — по прямой с высотой (в полёте — к самой цели), иначе — над точкой на её высоте
     private bool Arrived(Position at)
-        => at.HorizontalDistanceTo(_goal) <= Math.Max(1, _options.Tolerance) && Math.Abs(at.Height - _goal.Height) <= Math.Max(GoalHeight, _options.Tolerance);
+        => _options.Reach is { } reach && _goal == _aim
+            ? at.DistanceTo(_goal) <= reach
+            : at.HorizontalDistanceTo(_goal) <= Math.Max(1, _options.Tolerance) && Math.Abs(at.Height - _goal.Height) <= Math.Max(GoalHeight, _options.Tolerance);
+
+    // ── Вода и посадка ──
+
+    // Куда лететь: точка «в воде» (нырнуть) — над ней, над поверхностью (под водой не летают)
+    private Position FlyGoal(Position goal)
+        => _options.Dive && _land.WaterSurface(goal.X, goal.Y) is { } surface ? goal with { Height = Math.Max(goal.Height, surface + GoalHeight) } : goal;
+
+    // Плывёт: флаг памяти, без него — вода над ногами глубже метра (по файлам)
+    private bool Swimming(DriveHost host)
+        => host.Flying != true && (host.InWater ?? _land.WaterSurface(host.At.X, host.At.Y) is { } s && s - host.At.Height >= 1);
+
+    // Всплыл: поверхность по файлам — ноги на глубине плавания (ниже не держится); не знаем — за SwimPatience поднялся меньше Rose
+    private bool Surfaced(DateTime now, Position at)
+        => _land.WaterSurface(at.X, at.Y) is { } surface
+            ? at.Height >= surface - GroundDrive.SwimBelow - SurfaceSlack
+            : _swimAt is { } swum && now - swum >= SwimPatience && at.Height - _swimFrom < Rose;
+
+    // Почему здесь не сесть: вода внизу или агр моба рядом (наземный подойдёт к севшему: 10.12 сел в 10 м от скорпиона с агром 8 —
+    // убит); null — можно
+    private string? NoLanding(Position at)
+    {
+        if (_land.WaterDepth(at.X, at.Y, at.Height) is > 0)
+            return "под персом вода";
+        foreach (var m in _mobs)
+            if (at.HorizontalDistanceTo(m.At) <= m.AggroRadius + _options.AggroMargin)
+                return $"рядом агр моба ({at.HorizontalDistanceTo(m.At):0} м, агр {m.AggroRadius:0} м)";
+        return null;
+    }
+
+    // Где сесть: ближайшая суша (воды ближе 5 м нет) не дальше 40 м, на кольце — дальше всех от края зон агра (с запасом LandSpare)
+    private Position? LandingSpot(Position at)
+    {
+        var mobs = _mobs;
+        var margin = _options.AggroMargin;
+        float Clearance(float x, float y)
+            => mobs.Count == 0 ? float.MaxValue : mobs.Min(m => m.At.HorizontalDistanceTo(new Position(x, at.Height, y)) - m.AggroRadius - margin);
+        return _land.NearestDry(at, Land.DrySearch, Clearance, LandSpare);
+    }
 
     // ── Застревание ──
 
@@ -352,11 +477,11 @@ public sealed class AirDrive : IDrive
         (_status, _reason) = (status, reason);
         if (status == DriveStatus.Failed)
             Log($"Не долететь{About()}: {reason}");
-        // Конец: в воздухе — зависнуть на месте, на земле — стоять
+        // Конец: в воздухе — зависнуть на месте, в воде — плыть в своё место, на земле — стоять
         if (host is { } h)
         {
             _sent = null;
-            Send(new DriveCommand(h.Flying == true ? DriveMove.Fly : DriveMove.Stand, h.At));
+            Send(new DriveCommand(h.Flying == true ? DriveMove.Fly : Swimming(h) ? DriveMove.Swim : DriveMove.Stand, h.At));
         }
         return Emit();
     }

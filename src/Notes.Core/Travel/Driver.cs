@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
+using System.Threading.Tasks;
 using Notes.Core.World;
 
 namespace Notes.Core.Travel;
@@ -62,9 +63,9 @@ public sealed class Driver : IDriver, IDisposable
     private volatile DriveState _state = DriveState.Idle;
     private DriveHost? _lastHost;
     private DateTime _obstaclesAt;
-    // Номер похода, когда начат и когда последний раз взят новый путь к цели
+    // Номер похода и когда последний раз взят новый путь к цели
     private int _trip;
-    private DateTime _tripAt, _goalAt;
+    private DateTime _goalAt;
     private bool _mobsSet;
 
     /// <param name="host">Перс сейчас; null — не прочитался (шаг пропускается).</param>
@@ -93,7 +94,7 @@ public sealed class Driver : IDriver, IDisposable
         lock (_gate)
         {
             _drive = NewDrive(goal, options);
-            (_trip, _tripAt, _goalAt) = (_trip + 1, DateTime.UtcNow, DateTime.UtcNow);
+            (_trip, _goalAt) = (_trip + 1, DateTime.UtcNow);
             _state = _drive.State with { Trip = _trip };
             _obstaclesAt = default;
             _done.Reset();
@@ -104,7 +105,7 @@ public sealed class Driver : IDriver, IDisposable
 
     /// <summary>
     /// Цель движется: путь к новой цели, если сдвиг больше 3 м и с прошлого пути прошла 1 с — иначе ничего (поведение зовёт каждый
-    /// ход, новое место возьмётся позже). Поход и номер те же, предел похода — от его начала.
+    /// ход, новое место возьмётся позже). Поход, номер и старый путь те же: по нему идём, пока не найден новый.
     /// </summary>
     public void MoveGoal(Position goal)
     {
@@ -113,13 +114,30 @@ public sealed class Driver : IDriver, IDisposable
             var now = DateTime.UtcNow;
             if (_drive is not { Done: false } drive || drive.State.Goal.DistanceTo(goal) <= GoalMoved || now - _goalAt < GoalMoveEvery)
                 return;
-            var options = drive.Options.Limit is { } limit ? drive.Options with { Limit = limit - (now - _tripAt) } : drive.Options;
-            _drive = NewDrive(goal, options);
+            drive.MoveGoal(goal);
             _goalAt = now;
-            _state = _drive.State with { Trip = _trip };
+            _state = drive.State with { Trip = _trip };
         }
         _wake.Set();
     }
+
+    /// <summary>
+    /// Сколько секунд от <paramref name="from"/> до <paramref name="to"/> пешком и лётом — по сетке и воздушной карте, скорости перса
+    /// с последнего шага; перса не двигает. null — пути нет или не узнать (сетка не готова, полёта у водителя нет).
+    /// </summary>
+    public Task<(float? Ground, float? Air)> Estimate(Position from, Position to)
+    {
+        var host = _lastHost;
+        var ground = _map.FindPath(from, to, new NavCosts().WithSpeeds(host?.Run, host?.Swim));
+        var mobs = _world?.Invoke()?.Mobs ?? [];
+        var air = _air is { } nav
+            ? Task.Run(() => nav.FindPath(from, to, mobs, new AirCosts { FlySpeed = host?.Fly ?? new AirCosts().FlySpeed }))
+            : Task.FromResult(NavRoute.Fail(NavRouteStatus.NoMesh, "полёта нет"));
+        return Task.WhenAll(ground, air).ContinueWith(_ => (Seconds(ground), Seconds(air)));
+    }
+
+    private static float? Seconds(Task<NavRoute> route)
+        => route.Status == TaskStatus.RanToCompletion && route.Result is { Status: NavRouteStatus.Found } found ? found.Seconds : null;
 
     /// <summary>Поход <paramref name="trip"/> больше не нужен: кончить без «стоять», если он ещё текущий (под замком — шаг не идёт).</summary>
     public void Release(int trip)

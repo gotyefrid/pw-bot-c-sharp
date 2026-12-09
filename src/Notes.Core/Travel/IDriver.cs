@@ -1,3 +1,4 @@
+using System.Threading.Tasks;
 using Notes.Core.World;
 
 namespace Notes.Core.Travel;
@@ -24,4 +25,10 @@ public interface IDriver
     /// <paramref name="trip"/> ещё текущий. После возврата водитель игре больше ничего не шлёт.
     /// </summary>
     void Release(int trip);
+
+    /// <summary>
+    /// Секунды от <paramref name="from"/> до <paramref name="to"/> пешком и лётом без хода (поведение решает, лететь ли); не ждать в
+    /// ходе мозга — проверять задачу в следующих. null — пути нет или не узнать.
+    /// </summary>
+    Task<(float? Ground, float? Air)> Estimate(Position from, Position to);
 }
