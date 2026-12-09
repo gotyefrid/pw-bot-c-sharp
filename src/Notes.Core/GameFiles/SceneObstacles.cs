@@ -193,6 +193,31 @@ public sealed class ConvexBrush
     }
 
     /// <summary>
+    /// Куб (центр, половина стороны <paramref name="half"/>) и тело, раздутое как в <see cref="Contains"/>: −1 — куб целиком снаружи,
+    /// 1 — целиком внутри, 0 — задевает. По каждой плоскости — дальняя и ближняя к ней вершины куба.
+    /// </summary>
+    public int Overlap(float x, float h, float y, float half, float grow = 0)
+    {
+        if (Wire)
+            grow += WirePad;
+        if (x + half < MinX - grow || x - half > MaxX + grow || y + half < MinY - grow || y - half > MaxY + grow
+            || h + half < MinHeight - grow || h - half > MaxHeight + grow)
+            return -1;
+        var inside = true;
+        foreach (var p in _planes)
+        {
+            var length = (float)Math.Sqrt(p.NX * p.NX + p.NH * p.NH + p.NY * p.NY);
+            var v = p.NX * x + p.NH * h + p.NY * y - p.D - grow * length;
+            var e = half * (Math.Abs(p.NX) + Math.Abs(p.NH) + Math.Abs(p.NY));
+            if (v - e > 0)
+                return -1;
+            if (v + e > 0)
+                inside = false;
+        }
+        return inside ? 1 : 0;
+    }
+
+    /// <summary>
     /// Где тело на вертикали над точкой (x, y): нижняя и верхняя высота; null — вертикаль тело не задевает. Считается точно по
     /// плоскостям: каждая ограничивает высоту сверху или снизу.
     /// </summary>

@@ -1,0 +1,40 @@
+using Notes.Core.Travel;
+using Xunit;
+
+namespace Notes.Tests.Travel;
+
+public class AirMapTests
+{
+    // Квадрат от (0; 0), земля ровная на 200, дом 10×10×20 в (100…110; 100…110)
+    private static readonly AirMap Map = AirMap.Build(0, 0, (_, _) => 200, [Bricks.Box(100, 100, 200, 110, 110, 220)]);
+
+    [Fact]
+    public void SkyIsFreeAndGroundIsNot()
+    {
+        Assert.True(Map.Free(500, 400, 500));
+        Assert.True(Map.Free(500, 202, 500));
+        Assert.False(Map.Free(500, 199.8f, 500));
+        Assert.False(Map.Free(500, 150, 500));
+        Assert.False(Map.Free(500, AirMap.Ceiling + 1, 500));
+    }
+
+    [Fact]
+    public void BodyIsGrownByHostSphere()
+    {
+        // Шар 1,5 м: у стены в метре — занято, в 2,5 м — свободно; над крышей так же
+        Assert.False(Map.Free(105, 210, 105));
+        Assert.False(Map.Free(98.9f, 210, 105));
+        Assert.True(Map.Free(97.4f, 210, 105));
+        Assert.False(Map.Free(105, 221, 105));
+        Assert.True(Map.Free(105, 222.6f, 105));
+    }
+
+    [Fact]
+    public void EmptySkyIsFewBigCubes()
+    {
+        // Ровная земля — слой кирпичей по ней (65 тыс.) и их родители; дом — сотни узлов, а не весь квадрат метрами
+        var empty = AirMap.Build(0, 0, (_, _) => 200, []);
+        Assert.True(empty.Nodes < 200_000, $"узлов {empty.Nodes}");
+        Assert.True(Map.Nodes - empty.Nodes < 5_000, $"дом добавил {Map.Nodes - empty.Nodes}");
+    }
+}

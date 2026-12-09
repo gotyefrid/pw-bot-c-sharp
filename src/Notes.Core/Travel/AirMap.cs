@@ -1,0 +1,246 @@
+using System;
+using System.Collections.Generic;
+using Notes.Core.GameFiles;
+
+namespace Notes.Core.Travel;
+
+/// <summary>
+/// Воздушная карта квадрата: где может быть центр летящего перса (шар <see cref="Radius"/>). Дерево кубов: корень — квадрат
+/// <see cref="Side"/> м под потолком полёта; куб целиком свободный или целиком занятый — лист, задетый телом или землёй — делится на 8,
+/// до кирпича <see cref="Brick"/> м, в нём 64 клетки по 1 м битами (клетка занята, если её центр в раздутом теле или ниже земли +
+/// <see cref="GroundGap"/>). Пустое небо — несколько крупных кубов, мелко — только у тел и земли.
+/// </summary>
+public sealed class AirMap
+{
+    /// <summary>Шар летящего перса: столько от тел, м (как у старого поиска в воздухе).</summary>
+    public const float Radius = 1.5f;
+
+    /// <summary>Центр перса не ниже земли + столько, м: ниже — уже земля.</summary>
+    public const float GroundGap = 0.5f;
+
+    /// <summary>Потолок полёта во всей игре (71 на экране = 710 в памяти; выше 72 игра не пускает).</summary>
+    public const float Ceiling = 710f;
+
+    /// <summary>Сторона корня, м (= квадрат карты).</summary>
+    public const int Side = 1024;
+
+    /// <summary>Сторона кирпича (лист из 64 клеток по 1 м), м.</summary>
+    public const int Brick = 4;
+
+    public enum Cell : byte
+    {
+        Free,
+        Solid,
+        // Делится на 8 детей
+        Mixed,
+        // Кирпич: клетки битами
+        Bits,
+    }
+
+    private readonly List<int> _child = [];
+    private readonly List<Cell> _state = [];
+    private readonly List<ulong> _bits = [];
+
+    private AirMap(float minX, float minY) => (MinX, MinY) = (minX, minY);
+
+    public float MinX { get; }
+    public float MinY { get; }
+
+    /// <summary>Низ корня: потолок − сторона.</summary>
+    public static float Low => Ceiling - Side;
+
+    public int Nodes => _state.Count;
+
+    public long Bytes => _state.Count * (4L + 1 + 8);
+
+    /// <summary>Сколько узлов каждого вида (для замеров).</summary>
+    public (int Free, int Solid, int Mixed, int Bits) Count()
+    {
+        int free = 0, solid = 0, mixed = 0, bits = 0;
+        foreach (var s in _state)
+            _ = s switch { Cell.Free => free++, Cell.Solid => solid++, Cell.Mixed => mixed++, _ => bits++ };
+        return (free, solid, mixed, bits);
+    }
+
+    /// <summary>
+    /// Построить по земле и телам. <paramref name="bodies"/> — тела, задевающие квадрат (и соседние у края): деревья целиком, с кроной.
+    /// </summary>
+    public static AirMap Build(float minX, float minY, Func<float, float, float?> ground, IReadOnlyList<ConvexBrush> bodies)
+    {
+        var map = new AirMap(minX, minY);
+        var heights = new GroundPyramid(minX, minY, ground);
+        map.Add(Cell.Free);
+        var around = new List<ConvexBrush>();
+        foreach (var b in bodies)
+            if (b.Overlap(minX + Side / 2f, Low + Side / 2f, minY + Side / 2f, Side / 2f, Radius) >= 0)
+                around.Add(b);
+        map.Fill(0, 0, 0, 0, Side, around.ToArray(), heights);
+        return map;
+    }
+
+    /// <summary>Центр перса может быть здесь. За краем квадрата — не знаем: свободно; выше потолка и ниже корня — нет.</summary>
+    public bool Free(float x, float h, float y)
+    {
+        float dx = x - MinX, dz = h - Low, dy = y - MinY;
+        if (dz < 0 || dz >= Side)
+            return false;
+        if (dx < 0 || dy < 0 || dx >= Side || dy >= Side)
+            return true;
+        int ix = (int)dx, iz = (int)dz, iy = (int)dy, node = 0, size = Side;
+        while (true)
+        {
+            switch (_state[node])
+            {
+                case Cell.Free:
+                    return true;
+                case Cell.Solid:
+                    return false;
+                case Cell.Bits:
+                    return (_bits[node] & (1UL << Voxel(ix % Brick, iz % Brick, iy % Brick))) == 0;
+            }
+            size /= 2;
+            node = _child[node] + ((ix & size) != 0 ? 1 : 0) + ((iz & size) != 0 ? 2 : 0) + ((iy & size) != 0 ? 4 : 0);
+        }
+    }
+
+    private static int Voxel(int x, int z, int y) => x | (z << 2) | (y << 4);
+
+    private int Add(Cell state)
+    {
+        _child.Add(-1);
+        _state.Add(state);
+        _bits.Add(0);
+        return _state.Count - 1;
+    }
+
+    // Узел node — куб от (ix, iz, iy) м (от угла корня) со стороной size; candidates — тела, которые задевают родителя
+    private void Fill(int node, int ix, int iz, int iy, int size, ConvexBrush[] candidates, GroundPyramid heights)
+    {
+        var half = size / 2f;
+        float cx = MinX + ix + half, ch = Low + iz + half, cy = MinY + iy + half;
+        var (gmin, gmax) = heights.Range(ix, iy, size);
+        // Самая высокая клетка куба ниже земли + зазор — весь куб земля; самая низкая выше — земля куб не задевает
+        if (ch + half - 0.5f < gmin + GroundGap)
+        {
+            _state[node] = Cell.Solid;
+            return;
+        }
+        var aboveGround = ch - half + 0.5f >= gmax + GroundGap;
+        var touching = new List<ConvexBrush>();
+        foreach (var b in candidates)
+        {
+            var overlap = b.Overlap(cx, ch, cy, half, Radius);
+            if (overlap > 0)
+            {
+                _state[node] = Cell.Solid;
+                return;
+            }
+            if (overlap == 0)
+                touching.Add(b);
+        }
+        if (aboveGround && touching.Count == 0)
+        {
+            _state[node] = Cell.Free;
+            return;
+        }
+        if (size == Brick)
+        {
+            var bits = 0UL;
+            for (var y = 0; y < Brick; y++)
+                for (var x = 0; x < Brick; x++)
+                {
+                    var floor = heights.Max(ix + x, iy + y) + GroundGap;
+                    for (var z = 0; z < Brick; z++)
+                    {
+                        float px = MinX + ix + x + 0.5f, ph = Low + iz + z + 0.5f, py = MinY + iy + y + 0.5f;
+                        var solid = ph < floor;
+                        for (var k = 0; k < touching.Count && !solid; k++)
+                            solid = touching[k].Contains(px, ph, py, Radius);
+                        if (solid)
+                            bits |= 1UL << Voxel(x, z, y);
+                    }
+                }
+            _state[node] = bits == 0 ? Cell.Free : bits == ulong.MaxValue ? Cell.Solid : Cell.Bits;
+            _bits[node] = bits;
+            return;
+        }
+
+        // Восемь детей подряд; всё, что добавлено после них, — их поддерево: одинаковые листья схлопнуть, хвост списков отрезать
+        var first = _state.Count;
+        for (var c = 0; c < 8; c++)
+            Add(Cell.Free);
+        _child[node] = first;
+        _state[node] = Cell.Mixed;
+        var arr = touching.ToArray();
+        var h2 = size / 2;
+        for (var c = 0; c < 8; c++)
+            Fill(first + c, ix + ((c & 1) != 0 ? h2 : 0), iz + ((c & 2) != 0 ? h2 : 0), iy + ((c & 4) != 0 ? h2 : 0), h2, arr, heights);
+        var same = _state[first];
+        for (var c = 1; c < 8 && same is Cell.Free or Cell.Solid; c++)
+            if (_state[first + c] != same)
+                same = Cell.Mixed;
+        if (same is Cell.Free or Cell.Solid)
+        {
+            _state[node] = same;
+            _child[node] = -1;
+            var tail = _state.Count - first;
+            _child.RemoveRange(first, tail);
+            _state.RemoveRange(first, tail);
+            _bits.RemoveRange(first, tail);
+        }
+    }
+
+    // Наименьшая и наибольшая высота земли над квадратами 2^k м: по узлам каждого метра (рельеф — сетка 2 м, между узлами — ровно)
+    private sealed class GroundPyramid
+    {
+        private readonly float[][] _min, _max;
+
+        public GroundPyramid(float minX, float minY, Func<float, float, float?> ground)
+        {
+            var levels = 0;
+            while (1 << levels < Side)
+                levels++;
+            _min = new float[levels + 1][];
+            _max = new float[levels + 1][];
+            const int n = Side + 1;
+            var samples = new float[n * n];
+            for (var i = 0; i < n; i++)
+                for (var j = 0; j < n; j++)
+                    samples[i * n + j] = ground(minX + i, minY + j) ?? float.NegativeInfinity;
+            _min[0] = new float[Side * Side];
+            _max[0] = new float[Side * Side];
+            for (var i = 0; i < Side; i++)
+                for (var j = 0; j < Side; j++)
+                {
+                    float a = samples[i * n + j], b = samples[(i + 1) * n + j], c = samples[i * n + j + 1], d = samples[(i + 1) * n + j + 1];
+                    _min[0][i * Side + j] = Math.Min(Math.Min(a, b), Math.Min(c, d));
+                    _max[0][i * Side + j] = Math.Max(Math.Max(a, b), Math.Max(c, d));
+                }
+            for (var k = 1; k <= levels; k++)
+            {
+                int side = Side >> k, below = side * 2;
+                _min[k] = new float[side * side];
+                _max[k] = new float[side * side];
+                for (var i = 0; i < side; i++)
+                    for (var j = 0; j < side; j++)
+                    {
+                        int a = 2 * i * below + 2 * j, b = a + 1, c = a + below, d = c + 1;
+                        _min[k][i * side + j] = Math.Min(Math.Min(_min[k - 1][a], _min[k - 1][b]), Math.Min(_min[k - 1][c], _min[k - 1][d]));
+                        _max[k][i * side + j] = Math.Max(Math.Max(_max[k - 1][a], _max[k - 1][b]), Math.Max(_max[k - 1][c], _max[k - 1][d]));
+                    }
+            }
+        }
+
+        public (float Min, float Max) Range(int ix, int iy, int size)
+        {
+            var k = 0;
+            while (1 << k < size)
+                k++;
+            var side = Side >> k;
+            var at = (ix >> k) * side + (iy >> k);
+            return (_min[k][at], _max[k][at]);
+        }
+
+        public float Max(int ix, int iy) => _max[0][ix * Side + iy];
+    }
+}

@@ -24,6 +24,7 @@ internal static class NavCommand
         + "  nav store [--store папка]  что лежит в складе: квадраты, готовые части, размер, когда построены (--server — только он)\n"
         + "  nav prepare X Y [X Y …] [--game папка] [--process [Notes.exe]]  подготовить карту места: квадраты точек и соседние (точка\n"
         + "            ближе 200 м к их краю) — непостроенные построить по очереди, готовые пропустить\n"
+        + NavAirCommand.Usage + "\n"
         + NavPathCommand.Usage + "\n"
         + NavGoCommand.Usage;
 
@@ -67,6 +68,8 @@ internal static class NavCommand
                 return Store(job.StoreRoot ?? NavStore.DefaultRoot, args.Contains("--server") ? profile.Id : null);
             case "build":
                 break;
+            case "air":
+                return NavAirCommand.Run(profile, job, gameDir, rest.Skip(1).ToList());
             case "prepare":
                 return Prepare(profile, job, gameDir, process ? exe ?? FindNotesExe() ?? "" : null, rest.Skip(1).ToList());
             case "path":
