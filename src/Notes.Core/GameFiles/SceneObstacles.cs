@@ -21,7 +21,10 @@ public sealed class ConvexBrush
 {
     private readonly Plane[] _planes;
 
-    public ConvexBrush(float minX, float minHeight, float minY, float maxX, float maxHeight, float maxY, IReadOnlyList<Plane> planes)
+    /// <param name="wire">Трос ли (<see cref="Wire"/>) — уже известно (склад); null — посчитать по плоскостям (у тела с сотней плоскостей —
+    /// долго: тройки плоскостей).</param>
+    public ConvexBrush(float minX, float minHeight, float minY, float maxX, float maxHeight, float maxY, IReadOnlyList<Plane> planes,
+        bool? wire = null)
     {
         MinX = minX;
         MinHeight = minHeight;
@@ -30,7 +33,7 @@ public sealed class ConvexBrush
         MaxHeight = maxHeight;
         MaxY = maxY;
         _planes = planes.ToArray();
-        Wire = IsWire();
+        Wire = wire ?? IsWire();
     }
 
     // Трос: среди плоскостей есть пара встречных без зазора (зазор — у середины коробки: d считается от начала мира, у почти
@@ -162,10 +165,10 @@ public sealed class ConvexBrush
     private const double WireLength = 2;
     private const double WireUp = 0.9;
 
-    /// <summary>То же тело, сдвинутое на (dx, dh, dy): формы деревьев в .tbh — относительно ствола.</summary>
+    /// <summary>То же тело, сдвинутое на (dx, dh, dy): формы деревьев в .tbh — относительно ствола. Трос от сдвига не меняется.</summary>
     public ConvexBrush Moved(float dx, float dh, float dy)
         => new(MinX + dx, MinHeight + dh, MinY + dy, MaxX + dx, MaxHeight + dh, MaxY + dy,
-            _planes.Select(p => p with { D = p.D + p.NX * dx + p.NH * dh + p.NY * dy }).ToList()) { Kind = Kind };
+            _planes.Select(p => p with { D = p.D + p.NX * dx + p.NH * dh + p.NY * dy }).ToList(), Wire) { Kind = Kind };
 
     /// <summary>Плоскость: нормаль (по X, по высоте, по Y) и d — точка внутри, если NX·x + NH·h + NY·y ≤ D.</summary>
     public readonly record struct Plane(float NX, float NH, float NY, float D);
