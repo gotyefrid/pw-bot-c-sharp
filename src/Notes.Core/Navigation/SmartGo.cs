@@ -28,7 +28,7 @@ public static class SmartGo
         var world = read();
         planner.UseSpeeds(world.Host.RunSpeed, world.Host.FlySpeed);
         var follower = new PathFollower(planner, goal, world.Host.Flying == true ? PathMode.Air : PathMode.Ground) { Background = true };
-        var motion = new MobMotion();
+        var motion = new Travel.MobMotion();
         var clock = Stopwatch.StartNew();
         void Note(string text) => note?.Invoke($"{clock.Elapsed.TotalSeconds,5:0.0} с  {text}");
 

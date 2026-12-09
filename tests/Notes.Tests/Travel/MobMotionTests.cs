@@ -1,0 +1,41 @@
+using System;
+using Notes.Core.Travel;
+using Notes.Core.World;
+using Xunit;
+
+namespace Notes.Tests.Travel;
+
+public class MobMotionTests
+{
+    private static readonly DateTime T0 = new(2026, 11, 30, 12, 0, 0, DateTimeKind.Utc);
+
+    private static NpcInfo Wolf(float x, float y)
+        => new(0x80000001, 0x80000001, NpcKind.Mob, NpcState.Standing, 0, new Position(x, 0, y), "Волк", 100)
+            { Aggressive = true, AggroRadius = 10 };
+
+    // Моб шёл по y со скоростью 2 м/с последнюю секунду
+    private static MobMotion Walking(float x, float y, float vy)
+    {
+        var motion = new MobMotion();
+        for (var i = 0; i <= 4; i++)
+            motion.Observe(T0.AddSeconds(i * 0.25), [Wolf(x, y - vy * (1 - i * 0.25f))]);
+        return motion;
+    }
+
+    [Fact]
+    public void SpeedFromSnapshots()
+    {
+        var v = Walking(50, 0, 2).Velocity(0x80000001);
+        Assert.Equal(0, v.X, 2);
+        Assert.Equal(2, v.Y, 2);
+    }
+
+    [Fact]
+    public void StandingMobHasNoSpeed()
+    {
+        var motion = new MobMotion();
+        for (var i = 0; i <= 4; i++)
+            motion.Observe(T0.AddSeconds(i * 0.25), [Wolf(50, i % 2 * 0.1f)]);
+        Assert.Equal(default, motion.Velocity(0x80000001));
+    }
+}

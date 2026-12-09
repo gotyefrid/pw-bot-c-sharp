@@ -95,10 +95,10 @@ public readonly record struct AirDanger(Position Center, float Radius, string? N
     /// может повернуть к нам. Летающий (поднимется к нам и над шаром) и водный — не наземные, для них всё как раньше.
     /// </summary>
     /// <param name="motion">Куда идут мобы: идущий — не шар, а «колбаса» шаров от того, где он сейчас, до того, где будет, когда
-    /// мы с ним поравняемся (не дальше <see cref="MobMotion.MaxAhead"/> с); null — только где стоят сейчас.</param>
+    /// мы с ним поравняемся (не дальше <see cref="Travel.MobMotion.MaxAhead"/> с); null — только где стоят сейчас.</param>
     /// <param name="from">Откуда идём (для времени до моба).</param>
     /// <param name="speed">Наша скорость, м/с.</param>
-    public static IReadOnlyList<AirDanger> FromMobs(IEnumerable<NpcInfo> mobs, float margin, MobMotion? motion = null, Position? from = null,
+    public static IReadOnlyList<AirDanger> FromMobs(IEnumerable<NpcInfo> mobs, float margin, Travel.MobMotion? motion = null, Position? from = null,
         float speed = 5f)
     {
         var result = new List<AirDanger>();
@@ -113,7 +113,7 @@ public readonly record struct AirDanger(Position Center, float Radius, string? N
             if (v.X == 0 && v.Y == 0 && v.Height == 0)
                 continue;
             // Пока дойдём до края его агра, моб пройдёт столько; шаги — по полрадиуса, чтобы между шарами не было щелей
-            var ahead = Math.Min(MobMotion.MaxAhead, Math.Max(0, here.DistanceTo(m.Position) - radius) / Math.Max(1f, speed));
+            var ahead = Math.Min(Travel.MobMotion.MaxAhead, Math.Max(0, here.DistanceTo(m.Position) - radius) / Math.Max(1f, speed));
             var travel = (float)Math.Sqrt(v.X * v.X + v.Y * v.Y + v.Height * v.Height) * ahead;
             var steps = (int)Math.Ceiling(travel / (radius / 2));
             for (var i = 1; i <= steps; i++)

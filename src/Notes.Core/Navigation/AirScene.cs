@@ -72,7 +72,7 @@ public static class AirScene
 
     /// <summary>Подвижное из снимка мира: перс, мобы (агрессивные — с шаром агра), NPC (столбы обхода), пет, ресурсы и предметы.</summary>
     /// <param name="motion">Куда идут мобы: у идущего агр — «колбаса» вперёд по ходу, как его видит обход.</param>
-    public static State FromWorld(WorldState w, float aggroMargin = 0, MobMotion? motion = null)
+    public static State FromWorld(WorldState w, float aggroMargin = 0, Travel.MobMotion? motion = null)
     {
         var state = new State
         {

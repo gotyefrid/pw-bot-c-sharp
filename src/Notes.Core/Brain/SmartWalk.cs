@@ -42,7 +42,7 @@ public sealed class SmartWalk
     private static readonly TimeSpan TickWait = TimeSpan.FromMilliseconds(50);
 
     // Куда идут мобы (для обхода агра)
-    private readonly MobMotion _motion = new();
+    private readonly Travel.MobMotion _motion = new();
     private PathFollower? _follower;
     private Task<FollowStep>? _tick;
     private string _what = "";

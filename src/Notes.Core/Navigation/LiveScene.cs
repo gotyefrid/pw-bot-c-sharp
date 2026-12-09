@@ -39,7 +39,7 @@ public sealed class LiveScene : IDisposable
     private readonly AirMap _map;
     private readonly Func<Now> _now;
     private readonly PathPlanner _planner;
-    private readonly MobMotion _motion = new();
+    private readonly Travel.MobMotion _motion = new();
     private readonly HttpListener _listener = new();
     private readonly object _lock = new();
     private Task? _planning;

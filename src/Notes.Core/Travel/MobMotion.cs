@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.World;
 
-namespace Notes.Core.Navigation;
+namespace Notes.Core.Travel;
 
 /// <summary>
 /// Куда идут мобы: по снимкам за последние <see cref="Window"/> — скорость каждого (м/с). Нужна обходу агра: моб идёт вправо —
