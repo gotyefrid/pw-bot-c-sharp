@@ -91,6 +91,8 @@ public sealed class AirDrive : IDrive
     private Position _last;
     private int _stillTicks;
 
+    // Где висеть, пока ищется первый путь (после взлёта перс ещё поднимается — команда «висеть» на каждом шаге)
+    private Position? _hold;
     private Position _target;
     private float _best;
     private DateTime _bestSince;
@@ -225,7 +227,8 @@ public sealed class AirDrive : IDrive
         if (_route is null)
         {
             // Первый путь ищется (карта квадрата строится до секунды) — висеть на месте
-            Send(new DriveCommand(DriveMove.Fly, at));
+            _hold ??= at;
+            Send(new DriveCommand(DriveMove.Fly, _hold.Value));
             return Emit();
         }
         var target = Follow(at);
@@ -269,6 +272,7 @@ public sealed class AirDrive : IDrive
         if (_route is not null && old is { } cost && route.Cost > cost * (1 - BetterShare) - BetterBy)
             return;
         var first = _route is null;
+        _hold = null;
         (_route, _next, _status, _reason) = (route, 1, DriveStatus.Walking, route.Status == NavRouteStatus.Found ? "" : route.Reason);
         ResetStuck(now, at);
         Log($"{(first ? "Путь" : "Путь (заново)")} в воздухе: {route.Length:0} м, ~{route.Seconds:0} с, точек {route.Points.Count}"
