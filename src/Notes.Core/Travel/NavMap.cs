@@ -56,7 +56,7 @@ public sealed record NavObstacleShape(float X, float H, float Y, float Radius, f
 /// </summary>
 public sealed class NavMap : IDriveMap, IDisposable
 {
-    // NPC: перс упирается в человека примерно в 1 м от центра, рост — не меньше 2 м; цилиндр — от ног с запасом вниз
+    // NPC без тела модели в снимке: радиус 1 м, рост 2 м; коробка — от ног с запасом вниз
     private const float NpcRadius = 1f, NpcHeight = 2f, NpcBelow = 0.5f;
     // Сдвинулся больше — переставить препятствие, м
     private const float Moved = 1f;
@@ -185,7 +185,7 @@ public sealed class NavMap : IDriveMap, IDisposable
     }).Unwrap();
 
     /// <summary>
-    /// NPC из снимка — запрет: коробка по осям, полуширина max(1 м, радиус модели) + полуширина коробки перса, рост max(2 м, модель),
+    /// NPC из снимка — запрет: коробка по осям, полуширина — радиус тела модели (без тела — 1 м) + полуширина коробки перса, рост — модели (без тела — 2 м),
     /// от ног с запасом вниз.
     /// Пропавшие убираются, сдвинувшиеся больше чем на 1 м — переставляются.
     /// </summary>
@@ -193,7 +193,8 @@ public sealed class NavMap : IDriveMap, IDisposable
     {
         var list = npcs.ToList();
         Post(() => Sync(_npcs, list.Select(n => (n.Id, new Shape(n.Feet.X, n.Feet.Height - NpcBelow, n.Feet.Y,
-            Math.Max(NpcRadius, n.Radius) + _grid.Settings.AgentHalfWidth, Math.Max(NpcHeight, n.Height) + NpcBelow, NavArea.Null, Box: true)))));
+            (n.Radius > 0 ? n.Radius : NpcRadius) + _grid.Settings.AgentHalfWidth, (n.Height > 0 ? n.Height : NpcHeight) + NpcBelow,
+            NavArea.Null, Box: true)))));
     }
 
     /// <summary>
@@ -603,7 +604,8 @@ public sealed class NavMap : IDriveMap, IDisposable
             return NavRoute.Fail(NavRouteStatus.StartOff, $"начало вне сетки: пола сетки ближе {StartReach[StartReach.Length - 1]:0} м нет");
         if (Anchor(goal, GoalUp, GoalDown, GoalReach, filter) is not var (endRef, endPos))
             return NavRoute.Fail(NavRouteStatus.GoalOff, $"цель вне сетки: пола сетки ближе {GoalReach[GoalReach.Length - 1]:0} м нет");
-        var snapped = Flat(goal, endPos) <= filter.Costs.GoalSnap;
+        // Цель на самом NPC (к нему говорить) — не напрямик в него, а до ближайшего места у его коробки
+        var snapped = Flat(goal, endPos) <= filter.Costs.GoalSnap && !InNpc(goal);
 
         var corridor = new long[MaxPolys];
         var status = _query.InitSlicedFindPath(startRef, endRef, startPos, endPos, filter, 0);
@@ -812,6 +814,9 @@ public sealed class NavMap : IDriveMap, IDisposable
         _mesh.GetTileAndPolyByRefUnsafe(poly, out _, out var p);
         return (NavArea)p.GetArea();
     }
+
+    private bool InNpc(Position p) => _npcs.Values.Any(o => o.Shape is var s && Math.Abs(p.X - s.X) < s.Radius && Math.Abs(p.Y - s.Y) < s.Radius
+        && p.Height >= s.Low && p.Height <= s.Low + s.Height);
 
     private static float Flat(Position a, RcVec3f b) => (float)Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Z) * (a.Y - b.Z));
 

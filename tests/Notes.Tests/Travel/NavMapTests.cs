@@ -225,8 +225,8 @@ public class NavMapTests
         world.Settle();
         var around = world.Path(500, 520, 0, 540, 520, 0);
         Assert.Equal(NavRouteStatus.Found, around.Status);
-        // Коробка NPC: 1 м + полуширина перса 0,5
-        Assert.True(Clearance(around, 520, 520) > 1.45f, $"{Clearance(around, 520, 520)}");
+        // Коробка NPC: радиус тела 0,4 + полуширина перса 0,5
+        Assert.True(Clearance(around, 520, 520) > 0.85f, $"{Clearance(around, 520, 520)}");
 
         world.Nav.SetNpcs([]);
         world.Settle();
@@ -266,7 +266,7 @@ public class NavMapTests
         Assert.Equal(NavRouteStatus.Nearest, route.Status);
         var last = route.Points[route.Points.Count - 1].At;
         Assert.InRange(last.Height, 1.35f, 1.45f);
-        Assert.InRange(Math.Sqrt((last.X - 520) * (last.X - 520) + (last.Y - 520) * (last.Y - 520)), 1.5, 2.2);
+        Assert.InRange(Math.Sqrt((last.X - 520) * (last.X - 520) + (last.Y - 520) * (last.Y - 520)), 0.95, 1.7);
     }
 
     [Fact]

@@ -149,7 +149,7 @@ public class GroundDriveTests
         Assert.Equal(DriveStatus.Arrived, state.Status);
         Assert.Contains("перекрыт", run.Text);
         Assert.Equal(0, map.StuckPlaces);
-        Assert.True(closest > 1.4f, $"{closest}");
+        Assert.True(closest > 0.85f, $"{closest}");
     }
 
     [Fact]
