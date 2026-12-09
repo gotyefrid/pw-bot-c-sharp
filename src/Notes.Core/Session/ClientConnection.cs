@@ -409,7 +409,7 @@ public sealed partial class ClientConnection : IDisposable
     // Прокачка: места мобов, NPC и ресурсов — вшитый справочник и поверх него файл клиента
     // Пока только основной мир: на какой карте перс (подземелье), из памяти ещё не читаем
     private volatile WorldState? _lastWorld;
-    private Navigation.LiveScene? _liveScene;
+    private LiveNav? _liveScene;
 
     // Наш умный путь — один на подключение (рельеф и тела места держатся между запусками бота); рельефа нет — null
     private Navigation.PathPlanner? _planner;
@@ -512,37 +512,26 @@ public sealed partial class ClientConnection : IDisposable
     /// может быть посреди вызова через него.
     /// </summary>
     /// <summary>
-    /// Отладка: живая 3D-картинка «как видит бот» (<see cref="Navigation.LiveScene"/>) — адрес страницы; одна на подключение.
-    /// null и причина — рельеф карты не прочитался.
+    /// Отладка: живая 3D-картинка «как видит бот» (<see cref="LiveNav"/>) — адрес страницы; одна на подключение. Земля и сетка — нового
+    /// пути (<see cref="Travel"/>), путь — водителя запущенного бота. null и причина — нет файлов карты.
     /// </summary>
     public string? LiveSceneUrl(out string? problem)
     {
         lock (_lock)
         {
+            problem = null;
             if (_liveScene is not null)
-            {
-                problem = null;
                 return _liveScene.Url;
-            }
 
-            if (AirMap() is not { } map)
+            var travel = Travel();
+            if (travel.Files is not { } files || travel.Nav is not { } nav)
             {
-                problem = "рельеф карты не прочитан (причина — в логе)";
+                problem = travel.Problem ?? "нет карты места";
                 return null;
             }
-            _liveScene = new Navigation.LiveScene(map, () =>
-            {
-                var brain = Bot?.Brain;
-                var margin = (brain as BotBrain)?.AggroMargin ?? Navigation.LiveScene.DefaultAggroMargin;
-                // Идём нашим путём (ход ведения не старше 2 с) — весь путь и настоящая цель; иначе — куда идёт команда ходьбы
-                if (brain is BotBrain { Walk: { } walk } && _lastWorld is { } seen && seen.Time - walk.At < TimeSpan.FromSeconds(2))
-                    return new Navigation.LiveScene.Now(_lastWorld, brain.Status, walk.Goal, walk.What,
-                        walk.Path?.Mode == Navigation.PathMode.Ground, walk.Path, margin);
-                var move = (brain as BotBrain)?.Pending.OfType<MoveAction>().LastOrDefault();
-                return new Navigation.LiveScene.Now(_lastWorld, brain?.Status, move?.Point,
-                    move?.Name, move is { Fly: false, Swim: false }, AggroMargin: margin);
-            });
-            problem = null;
+            _liveScene = new LiveNav(files, nav, () => Bot is { } bot
+                ? new LiveNav.Now(_lastWorld, bot.Brain.Status, bot.Driver?.State)
+                : new LiveNav.Now(_lastWorld, null, null));
             return _liveScene.Url;
         }
     }
@@ -575,6 +564,8 @@ public sealed partial class ClientConnection : IDisposable
         _disposed = true;
         lock (_lock)
             _prepareTimer?.Dispose();
+        // Картинка спрашивает сетку — закрыть раньше неё
+        _liveScene?.Dispose();
         if (StopBotAsync().Wait(StopWait))
         {
             RemoveWindowHandler();
@@ -583,7 +574,6 @@ public sealed partial class ClientConnection : IDisposable
         }
         else
             _log.Warning($"Бот не остановился за {StopWait.TotalSeconds:0} с — отключаюсь, он закроет вызовы сам, когда закончит ход");
-        _liveScene?.Dispose();
         _monitor.Dispose();
         _game.Dispose();
         _clientLock?.Dispose();

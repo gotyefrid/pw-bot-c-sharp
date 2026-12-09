@@ -61,6 +61,9 @@ public sealed class RunningBot : IDisposable
     /// <summary>Мозг — для окна (номер точки маршрута); управлять им снаружи нельзя.</summary>
     public IBotRunner Brain => _brain;
 
+    /// <summary>Водитель нового пути — для картинки «как видит бот» (его снимок); null — без водителя.</summary>
+    public IDriver? Driver => _driver;
+
     /// <summary>Начать ходить по снимкам. Отдельно от конструктора: сначала подписаться на события бота, потом пойдут ходы.</summary>
     public void Start()
     {
