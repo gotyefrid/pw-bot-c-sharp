@@ -874,16 +874,11 @@
         <Border Style="{StaticResource Card}">
           <StackPanel>
             <TextBlock Text="АВТОПУТЬ" Style="{StaticResource CardTitle}" />
-            <CheckBox Style="{StaticResource Switch}" Content="Свой путь" IsChecked="{Binding Settings.Walk.Smart}"
-                      ToolTip="Бот сам строит путь: в обход камней, домов, деревьев и гор, с прыжками. Выключено — автопуть игры и бег по прямой, как раньше" />
             <CheckBox Style="{StaticResource Switch}" Content="Прыгать" IsChecked="{Binding Settings.Walk.Jumps}"
-                      IsEnabled="{Binding Settings.Walk.Smart}"
                       ToolTip="Запрыгивать на уступы, перепрыгивать камни, прыгать на склонах — где это быстрее обхода" />
             <CheckBox Style="{StaticResource Switch}" Content="Обходить агр мобов везде" IsChecked="{Binding Settings.Walk.AvoidAggro}"
-                      IsEnabled="{Binding Settings.Walk.Smart}"
                       ToolTip="И к мобу, которого бить, — в обход агра других мобов. Выключено — агр обходится только в полёте, к ресурсам и по точкам маршрута" />
             <CheckBox Style="{StaticResource Switch}" Content="Телепорт в дальнем пути" IsChecked="{Binding Settings.Walk.Teleport}"
-                      IsEnabled="{Binding Settings.Walk.Smart}"
                       ToolTip="Агент: до дальней цели — через мастера телепортации рядом, если он переносит заметно ближе (быстрее хотя бы на полминуты). Стоит денег; точка, куда не перенесло (не открыта), больше не просится" />
             <DockPanel Style="{StaticResource SettingRow}">
               <TextBlock Text="Запас от агра, м" VerticalAlignment="Center"

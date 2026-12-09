@@ -45,14 +45,15 @@ public class SettingsTests
     [Fact]
     public void MissingFieldsGetDefaultsAndUnknownAreIgnored()
     {
-        // Файл от другой версии бота: части полей нет, есть лишнее
-        var s = SettingsJson.Parse("""{ "pet": { "cage": 3 }, "oldThing": 1, "potions": { "hpPercent": 50, "extra": true } }""");
+        // Файл от другой версии бота: части полей нет, есть лишнее (и убранные ключи, как «свой путь» walk.smart)
+        var s = SettingsJson.Parse("""{ "pet": { "cage": 3 }, "oldThing": 1, "potions": { "hpPercent": 50, "extra": true }, "walk": { "smart": false, "aggroMargin": 7 } }""");
 
         Assert.Equal(3, s.Pet.Cage);
         Assert.True(s.Pet.Enabled);
         Assert.Equal(50, s.Potions.HpPercent);
         Assert.Equal(30, s.Potions.MpPercent);
         Assert.Equal(4, s.Loot.Attempts);
+        Assert.Equal(7, s.Walk.AggroMargin);
     }
 
     [Fact]

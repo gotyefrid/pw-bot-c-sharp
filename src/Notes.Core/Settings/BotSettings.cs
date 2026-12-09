@@ -73,7 +73,7 @@ public sealed class BotSettings
     public RepairSettings Repair { get => _repair; set => Part(ref _repair, value); }
     public FollowSettings Follow { get => _follow; set => Part(ref _follow, value); }
 
-    /// <summary>Наш автопуть: свой путь или игры, прыжки, обход агра.</summary>
+    /// <summary>Наш путь: прыжки, обход агра, телепорт в дальнем пути.</summary>
     public WalkSettings Walk { get => _walk; set => Part(ref _walk, value); }
 
     // Часть заменили целиком (чтение файла, Normalize): слушаем новую
@@ -565,13 +565,9 @@ public sealed class QuestSettings : SettingsPart
 /// «Следовать»: за кем идти (главный — персонаж другой вкладки этого окна бота) и что за ним повторять. Бой у помощника — из
 /// «Общего».
 /// </summary>
-/// <summary>Наш автопуть (вкладка «Общее», карточка «Автопуть»).</summary>
+/// <summary>Наш путь (вкладка «Общее», карточка «Автопуть»). Старый ключ «smart» в файлах настроек просто пропускается.</summary>
 public sealed class WalkSettings : SettingsPart
 {
-    private bool _smart = true;
-    /// <summary>Ходить нашим путём (в обход камней, домов, гор; с прыжками); false — автопутём игры и по прямой, как раньше.</summary>
-    public bool Smart { get => _smart; set => Set(ref _smart, value); }
-
     private bool _jumps = true;
     /// <summary>Прыгать в пути: на уступы, через камни, на склонах — где быстрее обхода.</summary>
     public bool Jumps { get => _jumps; set => Set(ref _jumps, value); }
