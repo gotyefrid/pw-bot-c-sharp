@@ -753,9 +753,7 @@ public sealed class NavMap : IDriveMap, IDisposable
 
     // Многоугольник у точки: ближайший (по горизонтали и по этажу) из тех, чей этаж — пол Местности, ближайший к высоте сетки, —
     // от высоты точки не ниже down и не выше up. Этаж решает Местность, а не сетка: без detail-mesh сетка на холмах врёт на метры.
-    // Ищется в квадратах reach м вокруг, первый же круг с кандидатом — ответ. К расстоянию — и расхождение сетки с полом Местности:
-    // под помостом сетка видит закрытый карман на земле, Местность там пола не знает и даёт ему пол помоста — без этого карман у
-    // столба на помосте ближе самого помоста (помост Старейшины, 1.4.6: с пандуса путь из кармана, «цель недостижима»).
+    // Ищется в квадратах reach м вокруг, первый же круг с кандидатом — ответ.
     private (long Ref, RcVec3f Pos)? Anchor(Position p, float up, float down, float[] reaches, IDtQueryFilter filter)
     {
         var target = new RcVec3f(p.X, p.Height, p.Y);
@@ -773,8 +771,8 @@ public sealed class NavMap : IDriveMap, IDisposable
                 var floor = _land.FloorNear(at.X, at.Z, at.Y)?.Height ?? at.Y;
                 if (floor > p.Height + up || floor < p.Height - down)
                     continue;
-                float dx = at.X - p.X, dy = at.Z - p.Y, dh = floor - p.Height, error = at.Y - floor;
-                var score = dx * dx + dy * dy + dh * dh + error * error;
+                float dx = at.X - p.X, dy = at.Z - p.Y, dh = floor - p.Height;
+                var score = dx * dx + dy * dy + dh * dh;
                 if (score < bestScore)
                     (best, bestScore) = ((polys[i], at), score);
             }

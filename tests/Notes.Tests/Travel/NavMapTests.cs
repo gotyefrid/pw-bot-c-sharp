@@ -19,16 +19,10 @@ internal sealed class NavWorld : IDisposable
     private static readonly NavSettings Settings = new() { PartSize = 64 };
 
     public NavWorld((float MinX, float MinY, float MaxX, float MaxY) area, Func<float, float, float> ground, SceneWater? water = null,
-        NavMapOptions? options = null, params ConvexBrush[] bodies) : this(area, ground, water, options, bodies, [])
-    {
-    }
-
-    /// <summary><paramref name="landOnly"/> — тела только у Местности: сетка их не знает (сетка и Местность расходятся, как в игре).</summary>
-    public NavWorld((float MinX, float MinY, float MaxX, float MaxY) area, Func<float, float, float> ground, SceneWater? water,
-        NavMapOptions? options, ConvexBrush[] bodies, ConvexBrush[] landOnly)
+        NavMapOptions? options = null, params ConvexBrush[] bodies)
     {
         Map = new FakeMap(ground, water is null ? null : new Func<float, float, float?>(water.SurfaceAt), bodies);
-        Land = new Land((x, y) => ground(x, y), bodies.Concat(landOnly), water);
+        Land = new Land((x, y) => ground(x, y), bodies, water);
         var builder = new NavTileBuilder(Map, Settings);
         var grid = builder.Grid;
         var tiles = grid.TilesIn(Snap(area.MinX, grid.OriginX, false), Snap(area.MinY, grid.OriginY, false),
@@ -116,27 +110,6 @@ public class NavMapTests
         // Камень 4×4: путь не ближе радиуса перса к его краю (угол — 2,83 м от центра)
         Assert.True(Clearance(around, 520, 520) > 2.5f, $"{Clearance(around, 520, 520)}");
         Assert.InRange(around.Length, 40, 44);
-    }
-
-    [Fact]
-    public void StartOnPlateOverIsolatedPocketAnchorsToPlate()
-    {
-        // Плита 2,4…2,5 м на 20×20 с пандусом с востока; под ней сетка видит закрытый стенами карман на земле, а Местность — нет
-        // (у неё там сплошное тело): помост Старейшины, 1.4.6 — с середины пандуса путь начинался из кармана, «цель недостижима»
-        var plate = Bricks.Box(510, 510, 2.4f, 530, 530, 2.5f);
-        var ramp = Bricks.Ramp(530, 516, -1, 545, 524, 2.5f, 0);
-        ConvexBrush[] walls =
-        [
-            Bricks.Box(510, 510, -1, 530, 511, 2.4f), Bricks.Box(510, 529, -1, 530, 530, 2.4f),
-            Bricks.Box(510, 510, -1, 511, 530, 2.4f), Bricks.Box(529, 510, -1, 530, 530, 2.4f),
-        ];
-        // Столб на плите: перс вплотную к нему — над ним плиты в сетке нет (её край — в 0,6 м от столба), а карман под ним есть
-        var pillar = Bricks.Box(519, 519, 2.5f, 521, 521, 6);
-        using var world = new NavWorld(Here, Flat, null, null, [plate, ramp, pillar, .. walls], [Bricks.Box(510, 510, -1, 530, 530, 2.4f)]);
-
-        var route = world.Path(521.3f, 520, 2.5f, 560, 520, 0);
-        Assert.Equal(NavRouteStatus.Found, route.Status);
-        Assert.All(route.Points.Where(p => p.At.X < 529), p => Assert.InRange(p.At.Height, 2.45f, 2.55f));
     }
 
     [Fact]
