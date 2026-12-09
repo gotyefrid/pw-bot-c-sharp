@@ -13,7 +13,7 @@ using Notes.Core.World;
 using Newtonsoft.Json.Linq;
 using Notes.Tests.Fakes;
 using Xunit;
-using Bricks = Notes.Tests.Navigation.Bricks;
+using Bricks = Notes.Tests.Travel.Bricks;
 
 namespace Notes.Tests.Brain;
 
@@ -102,24 +102,50 @@ public class QuestBehaviorTests
     }
 
     [Fact]
-    public void NoQuests_WalksSmartToMentor()
+    public void NoQuests_DriverToMentorTalkReach()
     {
         AddNpc(0x80103F91, Mentor, "Наставница", 30);
 
         Tick();
+        Tick();
 
-        // Встаёт в 2,5 м от NPC, «умно»
-        Assert.Equal(["move (27,5; 0,0; h 0,0) автопуть"], _actions.Calls);
+        Assert.Equal(["drive (30,0; 0,0; h 0,0) дальность 4,5 — Наставница"], _actions.Calls);
     }
 
     [Fact]
-    public void NoQuestsMentorNotSeen_WalksToHerGuidePoint()
+    public void NoQuestsMentorNotSeen_DriverToHerGuidePoint()
     {
         _points[(int)Mentor] = [new Position(100, 5, 40)];
 
         Tick();
 
-        Assert.Equal(["move (100,0; 40,0; h 5,0) автопуть"], _actions.Calls);
+        Assert.Equal([$"drive (100,0; 40,0; h 5,0) дальность 4,5 — NPC {Mentor}"], _actions.Calls);
+    }
+
+    [Fact]
+    public void MentorComesInSight_SameTripGoesToHer()
+    {
+        _points[(int)Mentor] = [new Position(100, 0, 0)];
+        Tick();
+
+        AddNpc(0x80103F91, Mentor, "Наставница", 95);
+        Tick();
+
+        Assert.Equal([$"drive (100,0; 0,0; h 0,0) дальность 4,5 — NPC {Mentor}", "drive отпущен",
+            "drive (95,0; 0,0; h 0,0) дальность 4,5 — Наставница"], _actions.Calls);
+    }
+
+    [Fact]
+    public void MentorInTalkReach_StandAndHelloAtOnce()
+    {
+        AddNpc(0x80103F91, Mentor, "Наставница", 30);
+        Tick();
+
+        // Подошли на 4,5 м, водитель ещё не сказал «дошёл»
+        _world.Position = new Position(26, 0, 0);
+        Tick();
+
+        Assert.Equal(["drive (30,0; 0,0; h 0,0) дальность 4,5 — Наставница", "drive (26,0; 0,0; h 0,0) стоять", "npc-hello"], _actions.Calls);
     }
 
     [Fact]
@@ -143,7 +169,7 @@ public class QuestBehaviorTests
 
     // Как с кузнецом в игре: стоим над NPC (2 м по карте), а он на 10 м ниже — сервер не слышит («Служба недоступна»)
     [Fact]
-    public void MentorNearOnMapButFarBelow_WalksThenStops()
+    public void MentorNearOnMapButFarBelow_WaitsThenStops()
     {
         var npc = AddNpc(0x80103F91, Mentor, "Наставница", 2);
         _world.Replace(npc, n => n with { Position = n.Position with { Height = -10 } });
@@ -157,23 +183,40 @@ public class QuestBehaviorTests
         Assert.Contains("ниже на 10 м", _stopped);
     }
 
-    [Fact]
-    public void MentorOnDaisAbove_WalksUpByOurPath()
+    // Помост 4 м (x 10…20, y 0…10) и пандус к нему с запада (x 0…10, y 0…4, 22°); Наставница на нём у края, мы под ней
+    private void MentorOnDais()
     {
-        // Наставница на помосте 4 м у края, мы под ней: раньше — ждать 10 с и «выше на 4 м — не подойти»; пандус есть — идём нашим путём
-        _planner = new PathPlanner((_, _, _, _) => Bricks.Space(0, Bricks.Box(10, 0, -1, 20, 10, 4), Bricks.Ramp(0, 0, -1, 10, 4, 0, 4)));
-        _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0));
-        _world.Position = new Position(9, 0, 8);
+        _land = FakeLand.Flat(0, null, Bricks.Box(10, 0, -1, 20, 10, 4), Bricks.Ramp(0, 0, -1, 10, 4, 0, 4));
+        _world.Position = new Position(8.8f, 0, 8);
         var npc = AddNpc(0x80103F91, Mentor, "Наставница", 11);
         _world.Replace(npc, n => n with { Position = new Position(11, 4, 8) });
+    }
+
+    [Fact]
+    public void MentorOnDaisAbove_DriverLeadsUp()
+    {
+        // Раньше — ждать 10 с и «выше на 4 м — не подойти»; на её пол ведёт водитель
+        MentorOnDais();
 
         Tick();
         Tick();
 
-        Assert.DoesNotContain("npc-hello", _actions.Calls);
-        Assert.StartsWith("move", _actions.Calls.First());
-        Assert.DoesNotContain(_actions.Calls, c => c.EndsWith("автопуть"));
+        Assert.Equal(["drive (11,0; 8,0; h 4,0) дальность 4,5 — Наставница"], _actions.Calls);
         Assert.Null(_stopped);
+    }
+
+    [Fact]
+    public void MentorOnDaisAbove_DriverCouldNotGetUp_WaitsThenStops()
+    {
+        MentorOnDais();
+        Tick();
+
+        Driver.Finish(DriveStatus.Arrived, "ближе нельзя");
+        for (var i = 0; i < 50 && _stopped is null; i++)
+            Tick();
+
+        Assert.Single(_actions.Calls);
+        Assert.Contains("выше на 4 м", _stopped);
     }
 
     [Fact]
@@ -187,7 +230,7 @@ public class QuestBehaviorTests
 
         Tick();
 
-        Assert.StartsWith("move", _actions.Calls.Single());
+        Assert.StartsWith("drive (15,0; 0,0; h 12,0) дальность 15", _actions.Calls.Single());
     }
 
     [Fact]
@@ -287,7 +330,7 @@ public class QuestBehaviorTests
     }
 
     [Fact]
-    public void QuestMobTooFar_WalksSmartIntoCastRange()
+    public void QuestMobTooFar_DriverIntoCastRange()
     {
         _world.Quests = [KillMoths(3)];
         var moth = AddMob(0x80103FA0, Moth, "Малахитовый мотыль", 40);
@@ -295,7 +338,35 @@ public class QuestBehaviorTests
 
         Tick();
 
-        Assert.Equal(["move (25,0; 0,0; h 0,0) автопуть"], _actions.Calls);
+        Assert.Equal(["drive (40,0; 0,0; h 0,0) дальность 15 — Малахитовый мотыль"], _actions.Calls);
+    }
+
+    [Fact]
+    public void QuestMobMoves_DriverGetsNewGoalOfSameTrip()
+    {
+        _world.Quests = [KillMoths(3)];
+        var moth = AddMob(0x80103FA0, Moth, "Малахитовый мотыль", 40);
+        _world.TargetWid = moth.Wid;
+        Tick();
+
+        _world.Replace(moth, m => m with { Position = new Position(50, 0, 0) });
+        Tick();
+
+        Assert.Equal(["drive (40,0; 0,0; h 0,0) дальность 15 — Малахитовый мотыль", "drive цель (50,0; 0,0; h 0,0)"], _actions.Calls);
+    }
+
+    [Fact]
+    public void QuestMobInRange_StopsDriving()
+    {
+        _world.Quests = [KillMoths(3)];
+        var moth = AddMob(0x80103FA0, Moth, "Малахитовый мотыль", 40);
+        _world.TargetWid = moth.Wid;
+        Tick();
+
+        _world.Position = new Position(25, 0, 0);
+        Tick();
+
+        Assert.Equal("drive (25,0; 0,0; h 0,0) стоять", _actions.Calls[1]);
     }
 
     [Fact]
@@ -306,7 +377,8 @@ public class QuestBehaviorTests
 
         Tick();
 
-        Assert.Equal(["move (120,0; 0,0; h 0,0) автопуть"], _actions.Calls);
+        Assert.Equal([$"drive (120,0; 0,0; h 0,0) — месту, где водятся моб {Moth}"], _actions.Calls);
+        Assert.Equal(2, Driver.Options!.Tolerance);
     }
 
     [Fact]

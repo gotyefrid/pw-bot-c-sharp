@@ -6,6 +6,7 @@ using Notes.Core.Brain.Quests;
 using Notes.Core.GameFiles;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
+using Notes.Core.Travel;
 using Notes.Core.World;
 
 namespace Notes.Core.Brain;
@@ -16,10 +17,11 @@ namespace Notes.Core.Brain;
 public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, QuestScript>? Scripts = null);
 
 /// <summary>
-/// «Прокачать друида»: делает принятые задания по журналу. Убить — сам не бьёт: видит моба цели — далеко — подходит «умно» на дальность
-/// скилла, рядом — выбирает целью и просит бой (<see cref="FightState.Prey"/>), а бьёт бой из «Общего» (<see cref="CombatBehavior"/>:
-/// скилл, связка, меч, пет — что настроено; напавшие — раньше); нет рядом — идёт к местам, где они водятся. Цель
-/// выполнена или задание «поговорить» — идёт «умно» к NPC, заговаривает, сдаёт и закрывает окно. Следующее задание игра выдаёт
+/// «Прокачать друида»: делает принятые задания по журналу. Ходит водителем (<see cref="DriveAction"/>). Убить — сам не бьёт: видит
+/// моба цели — далеко — подходит на дальность скилла (моб идёт — водитель берёт новое место сам), рядом — выбирает целью и просит бой
+/// (<see cref="FightState.Prey"/>), а бьёт бой из «Общего» (<see cref="CombatBehavior"/>: скилл, связка, меч, пет — что настроено;
+/// напавшие — раньше); нет рядом — идёт к местам, где они водятся. Цель выполнена или задание «поговорить» — идёт к NPC на дальность
+/// разговора (<see cref="Reach.Npc"/>), «стоять» и «привет» одним ходом, сдаёт и закрывает окно. Следующее задание игра выдаёт
 /// сама; принятых нет — берёт первое из «Доступных», которого нет в списке «не брать» (<see cref="Settings.QuestSettings"/>), у
 /// NPC, который его даёт; «Доступные» — как у окна игры: задания по уровню и проверка игры «можно взять». Брать нечего — встаёт:
 /// задания закончились. Задание «выполняется при взятии» (в журнал не попадает) — засчитывает, когда игра перестала его давать.
@@ -30,11 +32,11 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
 /// </summary>
 public sealed class QuestBehavior : IBehavior, IWatchingBehavior
 {
-    // С какого расстояния NPC слышит разговор (сервер отказывает дальше ~5 м)
-    private const float TalkDistance = 4f;
-    // Куда встать у NPC: не упираться в него
+    // Под NPC (над ним) ближе этого по земле — пешком высоту не набрать, м
     private const float NpcStop = 2.5f;
-    // Стоим под NPC (над ним), а он дальше TalkDistance по высоте — столько ждём (лестница, падение), потом встаём с причиной
+    // До мест, где водятся мобы цели, — с таким допуском, м
+    private const float SpotTolerance = 2f;
+    // Стоим под NPC (над ним), а он дальше дальности разговора по высоте — столько ждём (лестница, падение), потом встаём с причиной
     private static readonly TimeSpan HighNpcWait = TimeSpan.FromSeconds(10);
     // С какого расстояния бьём скиллом; дальше — подходим до CastRange - 3
     private const float CastRange = 18f;
@@ -76,8 +78,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
     private bool _hunting;
     // С какого времени стоим под (над) NPC, а по высоте до него не достать
     private DateTime? _highSince;
-    // Подход нашим путём к NPC на другом этаже (помост, балкон)
-    private readonly ApproachWalk _npcWalk = new();
+    // Поход водителя к NPC: кончился, а до разговора не дошли (стоим под ним, на его пол не дойти) — ждать и встать с причиной
+    private DriveAction? _npcDrive;
 
     public QuestBehavior(QuestGuide guide) => _guide = guide;
 
@@ -177,7 +179,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
             if (!mob.Offset.WithinOnFoot(CastRange, NpcStop))
             {
                 c.Fight.Prey = 0;
-                return Walk(c, Toward(w.Host.Position, mob.Position, Math.Max(1f, mob.Offset.FlatWithin(CastRange - 3))));
+                return Walk(c, mob.Position, new DriveOptions { Reach = CastRange - 3, What = mob.Name });
             }
 
             ForgetWalk(c);
@@ -205,7 +207,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
         }
 
         Status += " — ищу";
-        return Walk(c, fresh.OrderBy(s => s.HorizontalDistanceTo(here)).First());
+        var where = $"месту, где водятся {string.Join(", ", tids.Select(t => MobName(w, t)))}";
+        return Walk(c, fresh.OrderBy(s => s.HorizontalDistanceTo(here)).First(), new DriveOptions { Tolerance = SpotTolerance, What = where });
     }
 
     // Текущего моба цели не убить за MobLimit (застрял за камнем, не достать) — бросить: больше его не выбирать и не просить бой
@@ -280,14 +283,14 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
         var name = npc?.Name ?? $"NPC {npcTid}";
         Status = $"задания: {what} — {name}";
 
-        // Говорить — по прямой, с высотой: NPC на этаж выше или под нами сервер не слышит («Служба недоступна»)
-        if (npc is { Offset.Direct: <= TalkDistance })
+        // Говорить — по прямой, с высотой: NPC на этаж выше или под нами сервер не слышит («Служба недоступна»). «Стоять» (забыть
+        // поход) и «привет» — одним ходом: окно открывается и так (замер в игре)
+        if (npc is { Offset.Direct: <= Reach.Npc })
         {
-            _highSince = null;
-            _npcWalk.Stop(c);
+            (_highSince, _npcDrive) = (null, null);
+            ForgetWalk(c);
             if (c.Runner.BodyBusy(w) is not null)
                 return true;
-            ForgetWalk(c);
             if (c.Send(new NpcHelloAction(npc.Wid)) != SubmitStatus.Sent)
                 return true;
             (_stage, _stageAt, _dealTask, _dealAccept) = (Stage.Hello, c.Now, task, accept);
@@ -295,29 +298,26 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
             return true;
         }
 
-        // Под (над) NPC, а он на другом этаже (помост, балкон), до пола которого есть наш путь, — идём им, пока не придём на его пол
-        // (путь уводит в сторону, к пандусу, — не бросаем его ради хода игры обратно под NPC); пути нет — как раньше (подождать и встать)
-        if (npc is not null && w.Host.Flying != true && (_npcWalk.Active || npc.Offset.WithinOnFoot(TalkDistance, NpcStop))
-            && ApproachWalk.OtherFloor(c.Planner, w.Host.Position, npc.Position) && _npcWalk.Step(c, npc.Position, name, TalkDistance))
-            return true; // ожидание «не подойти» не сбрасываем: путь то есть, то нет — не ходить так по кругу
-        _npcWalk.Stop(c);
-
-        if (npc is not null && npc.Offset.WithinOnFoot(TalkDistance, NpcStop))
+        // Под (над) NPC, а он на другом этаже (помост, балкон) — водитель ведёт на его пол; на том же (вершина скалы над нами) —
+        // подождать (идём по лестнице, падаем), потом встать с причиной
+        if (npc is not null && npc.Offset.WithinOnFoot(Reach.Npc, NpcStop)
+            && (w.Host.Flying == true || _npcDrive is { } drove && !c.Mine.Contains(drove)
+                || !Reach.OtherFloor(c.Land, w.Host.Position, npc.Position)))
         {
-            // Под NPC (над ним), а по высоте не достать: подождать (идём по лестнице, падаем), потом встать с причиной
             _highSince ??= c.Now;
             if (c.Now - _highSince >= HighNpcWait)
                 return c.RequestStop($"{name} {(npc.Offset.Vertical > 0 ? "выше" : "ниже")} на {Math.Abs(npc.Offset.Vertical):0} м — "
                                      + $"не подойти, чтобы заговорить ({what}) — останавливаюсь");
+            return true;
         }
-        else
-            _highSince = null;
+        _highSince = null;
 
-        var point = npc is not null ? Toward(w.Host.Position, npc.Position, Math.Max(1f, npc.Offset.FlatWithin(NpcStop)))
-            : _guide.Points.Nearest((int)npcTid, w.Host.Position);
+        var point = npc?.Position ?? _guide.Points.Nearest((int)npcTid, w.Host.Position);
         if (point is null)
             return c.RequestStop($"Не знаю, где {name} ({what}) — останавливаюсь");
-        return Walk(c, point.Value);
+        var walking = Walk(c, point.Value, new DriveOptions { Reach = Reach.Npc, Near = point, What = name });
+        _npcDrive = c.Mine.OfType<DriveAction>().FirstOrDefault();
+        return walking;
     }
 
     // Разговор начат: подождать окно → взять или сдать → дождаться списка → закрыть окно
@@ -405,33 +405,26 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
         return true;
     }
 
-    // Идти «умно»; уже идём туда же — ждём, в другое место — заменить
-    private static bool Walk(BrainContext c, Position point)
+    // Идти водителем (в воздухе — лётом); уже идём так же (те же опции: моб того же вида, места мобов) — цель сдвинулась: новый
+    // путь водитель возьмёт сам (сдвиг > 3 м, не чаще 1 с); к другому — новый поход
+    private static bool Walk(BrainContext c, Position goal, DriveOptions options)
     {
-        if (c.Mine.OfType<MoveAction>().FirstOrDefault() is { } walking)
+        if (c.World.Host.Flying == true)
+            options = options with { Air = new AirCosts() };
+        if (c.Mine.OfType<DriveAction>().FirstOrDefault() is { } going && going.Options == options)
         {
-            if (walking.Point.HorizontalDistanceTo(point) <= 3)
-                return true;
-            return c.Replace(new MoveAction(point, tolerance: 2f, MoveWay.GameRoute)) is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
+            if (going.Goal != goal)
+                going.MoveGoal(goal);
+            return true;
         }
 
-        return c.Submit(new MoveAction(point, tolerance: 2f, MoveWay.GameRoute));
+        return c.Replace(new DriveAction(goal, options)) is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
     }
 
     private static void ForgetWalk(BrainContext c)
     {
-        foreach (var walking in c.Mine.OfType<MoveAction>().ToList())
+        foreach (var walking in c.Mine.Where(a => a is MoveAction or DriveAction).ToList())
             c.Forget(walking);
-    }
-
-    // Точка на линии от перса к цели, не доходя до неё stop метров; высота — цели (земля у неё)
-    private static Position Toward(Position from, Position to, float stop)
-    {
-        var dx = to.X - from.X;
-        var dy = to.Y - from.Y;
-        var length = (float)Math.Sqrt(dx * dx + dy * dy);
-        var keep = length <= stop ? 0f : (length - stop) / length;
-        return new Position(from.X + dx * keep, to.Height, from.Y + dy * keep);
     }
 
     // Цель по мобу выполнена: с него падает предмет — хватает ли их в сумке заданий; иначе — убито ли сколько нужно
@@ -460,7 +453,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
         _refused.Clear();
         _mobWid = 0;
         _highSince = null;
-        _npcWalk.Reset();
+        _npcDrive = null;
         _skip.Clear();
         _visited.Clear();
         Status = null;
