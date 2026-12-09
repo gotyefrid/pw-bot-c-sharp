@@ -34,7 +34,8 @@ internal static class NavGoCommand
         + "            настроек); квадрата нет в складе — напрямик и строитель Notes.exe --navmesh отдельным процессом; ход — строками\n"
         + "            (время, где, команда, пересчёты, застревания), в конце итог и картинка; --limit — предел, с (120); --teleport — сначала\n"
         + "            телепорт через мастера, если он заметно быстрее (к мастеру — тем же водителем); --fly — лететь (перс в воздухе —\n"
-        + "            всегда): взлёт, путь в воздухе, у цели зависнуть, --land — сесть; --cruise H — высота перелёта; Ctrl+C — стоп";
+        + "            всегда): взлёт, путь в воздухе, у цели зависнуть, --land — сесть; --cruise H — высота перелёта; --mob X Y R\n"
+        + "            [земля|воздух] — ненастоящий агрессивный моб (с --mobs: проверка обхода агра без настоящих мобов); Ctrl+C — стоп";
 
     // Картинка — место вокруг пути с запасом, м
     private const float PictureMargin = 30;
@@ -47,6 +48,7 @@ internal static class NavGoCommand
         var fly = false;
         var landAtEnd = false;
         float? cruise = null;
+        var fakeMobs = new List<(float X, float Y, float R, bool OnGround)>();
         var limit = 120f;
         string? file = null;
         var numbers = new List<float?>();
@@ -59,6 +61,15 @@ internal static class NavGoCommand
                 // Число после --mobs — запас, если координаты уже есть (они первыми)
                 if (numbers.Count >= 3 && i + 1 < words.Count && Number(words[i + 1]) is { } m && !IsPid(words[i + 1]))
                     (margin, i) = (m, i + 1);
+            }
+            else if (word == "--mob" && i + 3 < words.Count && Number(words[i + 1]) is { } mx && Number(words[i + 2]) is { } my
+                     && Number(words[i + 3]) is { } mr)
+            {
+                i += 3;
+                var onGround = !(i + 1 < words.Count && words[i + 1] == "воздух");
+                if (i + 1 < words.Count && words[i + 1] is "земля" or "воздух")
+                    i++;
+                fakeMobs.Add((mx, my, mr, onGround));
             }
             else if (word == "--fly")
                 fly = true;
@@ -134,7 +145,9 @@ internal static class NavGoCommand
             world.Npcs.Where(n => n is { Kind: NpcKind.Npc, IsDead: false })
                 .Select(n => new NavNpc(n.Wid, n.Position, n.Body?.Radius ?? 0, n.Body?.Height ?? 0)).ToList(),
             world.Mobs.Where(m => m is { IsDead: false, Aggressive: true, AggroRadius: > 0 })
-                .Select(m => new NavMob(m.Wid, m.Position, m.AggroRadius, m.Habitat is null || m.Lives(Habitat.Ground) && !m.Lives(Habitat.Air))).ToList());
+                .Select(m => new NavMob(m.Wid, m.Position, m.AggroRadius, m.Habitat is null || m.Lives(Habitat.Ground) && !m.Lives(Habitat.Air)))
+                .Concat(fakeMobs.Select((f, i) => new NavMob(-1 - i, new Position(f.X, files.GroundAt(f.X, f.Y) ?? 0, f.Y), f.R, f.OnGround)))
+                .ToList());
 
         // Воздушные карты квадратов — на лету (0,2–1 с), тела — из склада
         var grid = new NavGrid(files.Width, files.Height, job.Settings);
@@ -170,11 +183,13 @@ internal static class NavGoCommand
                 What = "точке Probe", AvoidAggro = margin is not null, AggroMargin = margin ?? 0,
                 Air = fly ? new AirCosts { Cruise = cruise } : null, Land = landAtEnd,
             };
+            // Предел — от начала похода: чтение тел квадрата из файлов игры бывает десятки секунд
+            var begun = clock.Elapsed;
             var run = Task.Run(() =>
             {
                 if (teleport)
                     Print(Teleport(driver, options, reader, calls.Caller, gameDir, data, goal, TimeSpan.FromSeconds(limit), Print, cancel.Token));
-                return driver.Run(goal, options, TimeSpan.FromSeconds(limit) - clock.Elapsed, cancel.Token);
+                return driver.Run(goal, options, TimeSpan.FromSeconds(limit) - (clock.Elapsed - begun), cancel.Token);
             });
             // Раз в секунду — где и сколько осталось
             while (!run.Wait(1000))
