@@ -6,18 +6,21 @@ using System.Threading;
 using Notes.Core.Actions;
 using Notes.Core.Brain;
 using Notes.Core.Calls;
+using Notes.Core.GameFiles;
 using Notes.Core.Logging;
 using Notes.Core.Memory;
 using Notes.Core.Profiles;
 using Notes.Core.Session;
 using Notes.Core.Settings;
+using Notes.Core.Travel;
 using Notes.Core.World;
 
 namespace Notes.Probe;
 
 /// <summary>
 /// Ремонт, как его делает бот в «Бить мобов»: тот же <see cref="RepairBehavior"/> с настройками персонажа из файла бота —
-/// долететь до NPC, сесть, подойти, заговорить, «Починить всё», закрыть окно. ВЫЗЫВАЕТ ФУНКЦИИ ИГРЫ — запускает владелец.
+/// долететь до NPC водителем нового пути, сесть, подойти на дальность разговора, заговорить, «Починить всё», закрыть окно.
+/// ВЫЗЫВАЕТ ФУНКЦИИ ИГРЫ — запускает владелец.
 /// Печатает лог бота, прочность и ответы сервера в чате.
 /// </summary>
 internal static class RepairCommand
@@ -58,16 +61,39 @@ internal static class RepairCommand
         }
 
         var log = new Logger { MinLevel = LogLevel.Debug }.AddSink(new ConsoleSink());
-        var runner = new ActionRunner(new GameControl(calls.Caller), log.For("действия"));
-
         var world = reader.Read();
+
+        // Водитель, как у бота: перс — своим читателем раз в 0,1 с, препятствия — из последнего снимка хода
+        using var travel = TravelKit.Open(
+            new NavBuildJob { Server = profile.Id, GameDirectory = Path.GetDirectoryName(game.MainModulePath)!, Map = GuidePoints.MainWorld },
+            data.GameFiles.Pck, NavCommand.FindNotesExe(), log.For("путь").Info);
+        var hostReader = new WorldReader(game, roots, data);
+        var around = new DriveWorldOf();
+        var margin = settings.Walk.AggroMargin + Driver.AggroExtra;
+        Driver? driver = null;
+        DriveHost? Host()
+        {
+            try
+            {
+                return hostReader.ReadDriveHost(world.HasFlyer);
+            }
+            catch (Exception e) when (e is WorldNotReadyException or MemoryAccessException)
+            {
+                return null;
+            }
+        }
+        DriveWorld? Around() => driver?.State is { Done: false } s ? around.Read(world, s.Goal, margin, s.Near) : around.Read(world, null, margin);
+        using var opened = driver = travel.Open(new CallerDriveControl(calls.Caller, log.For("путь").Warning), Host, Around);
+        driver.Log += log.For("путь").Info;
+        var runner = new ActionRunner(new GameControl(calls.Caller, driver: driver), log.For("действия"));
+
         var repair = settings.Repair;
         Console.WriteLine($"Ремонт: {(repair.Enabled ? "включён" : "ВЫКЛЮЧЕН")}, {(repair.FromBag ? "из сумки" : "у NPC")}, "
                           + $"чинить ниже {repair.BelowPercent} %, NPC: {repair.Npc?.Name ?? "не выбран"}, высота {repair.FlightHeight * 10:0} м");
         PrintGear(world);
         var chatSeen = world.Chat.Count == 0 ? 0 : world.Chat.Max(m => m.Number);
 
-        var brain = BotModes.RepairOnly(runner, data.Skills, settings, log.For("мозг"), back: rest.Contains("--back"));
+        var brain = BotModes.RepairOnly(runner, data.Skills, settings, log.For("мозг"), back: rest.Contains("--back"), land: travel.Land);
         var started = false;
         var done = false;
         brain.StatusChanged += status =>

@@ -93,9 +93,9 @@ public static class BotModes
     /// Только ремонт у NPC или из сумки — тот же <see cref="RepairBehavior"/>, что в «Бить мобов»: проверка ремонта на живом
     /// клиенте (Probe repair). <paramref name="back"/> — после ремонта лететь обратно в центр фарма, как бот; нет — остаться у NPC.
     /// </summary>
-    public static IBotRunner RepairOnly(ActionRunner runner, ClassSkills skills, BotSettings settings, ILogger log, bool back)
+    public static IBotRunner RepairOnly(ActionRunner runner, ClassSkills skills, BotSettings settings, ILogger log, bool back, Travel.Land? land = null)
     {
-        var context = new BrainContext(runner, skills, log, new Random()) { Settings = settings.Clone() };
+        var context = new BrainContext(runner, skills, log, new Random()) { Settings = settings.Clone(), Land = land };
         var repair = new RepairBehavior(c => back ? c.FarmSpot : null);
         return new BotBrain(context, [repair], main: repair);
     }
