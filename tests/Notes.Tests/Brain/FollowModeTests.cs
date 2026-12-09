@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain;
@@ -504,7 +504,7 @@ public class FollowModeTests
 
         _leader.Position = Bridge;
         Tick();
-        Tick(0.6);
+        Tick(1);
 
         Assert.Equal(["npc-hello", "teleport 5"], _actions.Calls);
     }
@@ -571,7 +571,7 @@ public class FollowModeTests
 
         _leader.Position = Bridge;
         Tick();
-        Tick(0.6);
+        Tick(1);
 
         Assert.Equal(["npc-hello", "teleport 5"], _actions.Calls);
     }
@@ -1012,7 +1012,7 @@ public class FollowModeTests
 
         // Игра довела и заговорила: перс встал — просим сдать
         Tick(0.7);
-        Tick(0.6);
+        Tick(1);
         Assert.Equal(["talk 80103F91", $"return-task {Task}"], _actions.Calls);
     }
 
