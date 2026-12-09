@@ -1,0 +1,180 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using Notes.Core.Clients;
+using Notes.Core.GameFiles;
+using Notes.Core.Profiles;
+using Notes.Core.Settings;
+using Notes.Core.Travel;
+using Notes.Core.World;
+
+namespace Notes.Probe;
+
+/// <summary>
+/// Путь по навсетке из склада — только расчёт (перс не двигается): состояние места, загрузка, поиск, точки с видом пола и
+/// ошибкой высоты сетки, 3D-картинка. «here» — от перса: память только читается, NPC — препятствия, агрессивные мобы — агр.
+/// </summary>
+internal static class NavPathCommand
+{
+    public const string Usage =
+        "  nav path X1 Y1 H1 X2 Y2 H2 | here X Y H [PID] [файл.html] [--store папка] [--game папка] [--build]  путь по навсетке\n"
+        + "            (только расчёт): состояние места, загрузка квадратов, поиск, длина, секунды, точки с видом пола и «сетка − Местность»\n"
+        + "            по высоте; высота 0 — пол по Местности; here — от перса (память только читается), NPC и агр мобов вокруг;\n"
+        + "            --build — недостроенный квадрат построить в этом процессе перед поиском";
+
+    // Картинка — место вокруг пути с запасом, м
+    private const float PictureMargin = 30;
+
+    public static int Run(ServerProfile profile, string[] args, NavBuildJob job, string? gameDir, IReadOnlyList<string> words)
+    {
+        var here = words.FirstOrDefault() == "here";
+        var build = words.Contains("--build");
+        var file = words.FirstOrDefault(w => w.EndsWith(".html", StringComparison.OrdinalIgnoreCase)) ?? "navpath.html";
+        // Число — PID запущенного клиента, а не координата
+        var clients = here ? NativeWindows.FindClientProcesses() : [];
+        var numbers = words.Where(w => w is not ("here" or "--build") && !w.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
+                                       && !(int.TryParse(w, out var pid) && clients.Contains(pid)))
+            .Select(Number).ToList();
+        if (numbers.Count != (here ? 3 : 6) || numbers.Any(n => n is null))
+        {
+            Console.WriteLine(Usage);
+            return 1;
+        }
+
+        Position from;
+        var npcs = new List<NavNpc>();
+        var mobs = new List<NavMob>();
+        if (here)
+        {
+            using var game = Program.OpenClient(args);
+            gameDir ??= Path.GetDirectoryName(game.MainModulePath)!;
+            var world = new WorldReader(game, GameRoots.Find(game, game.MainModuleBase, profile.Data), profile.Data, _ => null).Read();
+            from = world.Host.Position;
+            npcs.AddRange(world.Npcs.Where(n => n is { Kind: NpcKind.Npc, IsDead: false })
+                .Select(n => new NavNpc(n.Wid, n.Position, n.Body?.Radius ?? 0, n.Body?.Height ?? 0)));
+            mobs.AddRange(world.Mobs.Where(m => m is { IsDead: false, Aggressive: true, AggroRadius: > 0 })
+                .Select(m => new NavMob(m.Wid, m.Position, m.AggroRadius)));
+            Console.WriteLine($"Перс: {Fmt(from)}{(world.Host.Flying == true ? ", в полёте" : "")}; NPC {npcs.Count}, агрессивных мобов {mobs.Count}");
+        }
+        else
+            from = new Position(numbers[0]!.Value, numbers[2]!.Value, numbers[1]!.Value);
+        var n0 = here ? 0 : 3;
+        var to = new Position(numbers[n0]!.Value, numbers[n0 + 2]!.Value, numbers[n0 + 1]!.Value);
+
+        gameDir ??= Environment.GetEnvironmentVariable("NOTES_" + profile.Name.Replace(".", "").Replace(" ", "").ToUpperInvariant() + "_DIR");
+        if (string.IsNullOrEmpty(gameDir))
+        {
+            Console.WriteLine("❌ не знаю папку игры: --game <папка element>");
+            return 2;
+        }
+        var clock = Stopwatch.StartNew();
+        if (MapFiles.Open(gameDir!, job.Map, profile.Data.GameFiles.Pck, out var problem) is not { } files)
+        {
+            Console.WriteLine($"❌ {problem}");
+            return 2;
+        }
+        var land = new Land(files);
+        var settings = job.Settings;
+        var grid = new NavGrid(files.Width, files.Height, settings);
+        var store = new NavStore(job.StoreRoot ?? NavStore.DefaultRoot);
+
+        // Высота 0 — не знаю: пол по Местности у земли
+        from = WithFloor(land, from);
+        to = WithFloor(land, to);
+        Console.WriteLine($"Откуда {Fmt(from)}, куда {Fmt(to)}, по прямой {from.HorizontalDistanceTo(to):0} м; склад {store.Root}");
+
+        foreach (var quad in new[] { grid.QuadAt(from.X, from.Y), grid.QuadAt(to.X, to.Y) }.OfType<int>().Distinct())
+        {
+            var print = NavStore.Fingerprint(gameDir!, job.Map, grid, quad);
+            var built = Enumerable.Range(0, grid.PartCount).Count(p => store.IsBuilt(profile.Id, job.Map, quad, p, settings, print));
+            Console.WriteLine($"Квадрат {quad}: в складе частей {built} из {grid.PartCount}");
+            if (build && built < grid.PartCount)
+            {
+                var point = grid.QuadAt(from.X, from.Y) == quad ? from : to;
+                var code = (job with { Quad = quad, NearX = point.X, NearY = point.Y, GameDirectory = gameDir! }).Build(files, print, quad, Console.WriteLine);
+                if (code != NavBuildJob.Ok)
+                    return code;
+            }
+        }
+
+        var memoryBefore = GC.GetTotalMemory(true);
+        using var nav = NavMap.Open(store, profile.Id, files, settings, land, log: Console.WriteLine);
+        nav.SetNpcs(npcs);
+        nav.SetMobs(mobs, new WalkSettings().AggroMargin + 2);
+        Console.WriteLine($"Место у начала: {Place(nav.Place(from.X, from.Y))}, у цели: {Place(nav.Place(to.X, to.Y))}");
+        clock.Restart();
+        nav.Prepare(from, to).Wait();
+        var stats = nav.Stats().Result;
+        Console.WriteLine($"Загрузка: {clock.ElapsedMilliseconds} мс (с Местностью); квадраты {stats.Loaded}; слоёв {stats.Layers} из {stats.Capacity}, "
+                          + $"препятствий {stats.Obstacles}; память +{(GC.GetTotalMemory(true) - memoryBefore) / 1024.0 / 1024:0} МБ управляемой, "
+                          + $"процесс {Process.GetCurrentProcess().PrivateMemorySize64 >> 20} МБ");
+        Console.WriteLine($"Место у начала: {Place(nav.Place(from.X, from.Y))}, у цели: {Place(nav.Place(to.X, to.Y))}");
+
+        var route = nav.FindPath(from, to).Result;
+        // Второй раз — без первых вызовов (JIT): время поиска как в работе
+        var again = nav.FindPath(from, to).Result;
+        Console.WriteLine($"{(route.Status == NavRouteStatus.Found ? "✅" : "❌")} {Status(route.Status)}{(route.Reason.Length > 0 ? ": " + route.Reason : "")}");
+        Console.WriteLine($"Длина {route.Length:0.0} м, ~{route.Seconds:0.0} с; поиск {route.SearchTime.TotalMilliseconds:0.0} мс (повтор {again.SearchTime.TotalMilliseconds:0.00} мс), "
+                          + $"шагов A* {route.Iterations}, точек {route.Points.Count}");
+        var worst = 0f;
+        for (var i = 0; i < route.Points.Count; i++)
+        {
+            var p = route.Points[i];
+            var error = p.MeshHeight - p.At.Height;
+            worst = Math.Max(worst, Math.Abs(error));
+            Console.WriteLine($"  {i,3} {Fmt(p.At)} {Area(p.Area),-8} сетка − Местность {error:+0.00;-0.00}");
+        }
+        if (route.Points.Count > 0)
+            Console.WriteLine($"Ошибка высоты сетки: до {worst:0.00} м");
+
+        var all = route.Points.Select(p => p.At).Concat([from, to]).ToList();
+        float minX = all.Min(p => p.X) - PictureMargin, maxX = all.Max(p => p.X) + PictureMargin;
+        float minY = all.Min(p => p.Y) - PictureMargin, maxY = all.Max(p => p.Y) + PictureMargin;
+        var (polygons, obstacles) = nav.Picture(minX, minY, maxX, maxY).Result;
+        var info = $"{Status(route.Status)}{(route.Reason.Length > 0 ? ": " + route.Reason : "")} · {route.Length:0} м, ~{route.Seconds:0} с, "
+                   + $"поиск {route.SearchTime.TotalMilliseconds:0.0} мс · многоугольников {polygons.Count}, препятствий {obstacles.Count}";
+        File.WriteAllText(file, NavScene.Page(files, minX, minY, maxX, maxY, polygons, obstacles, route, from, to, info), new UTF8Encoding(false));
+        Console.WriteLine($"Картинка: {Path.GetFullPath(file)}");
+        return route.Status == NavRouteStatus.Found ? 0 : 3;
+    }
+
+    private static Position WithFloor(Land land, Position p)
+        => p.Height != 0 ? p : new Position(p.X, land.FloorNear(p.X, p.Y, land.GroundAt(p.X, p.Y) ?? 0)?.Height ?? 0, p.Y);
+
+    private static string Place(NavPlace place) => place switch
+    {
+        NavPlace.OffMap => "за краем карты",
+        NavPlace.NotBuilt => "нет в складе",
+        NavPlace.Loading => "грузится",
+        _ => "готово",
+    };
+
+    private static string Status(NavRouteStatus status) => status switch
+    {
+        NavRouteStatus.Found => "найден",
+        NavRouteStatus.Nearest => "до ближайшего места",
+        NavRouteStatus.NoMesh => "нет сетки",
+        NavRouteStatus.Loading => "грузится",
+        NavRouteStatus.TooLong => "не посчитался",
+        NavRouteStatus.StartOff => "начало вне сетки",
+        _ => "цель вне сетки",
+    };
+
+    private static string Area(NavArea area) => area switch
+    {
+        NavArea.Ground => "земля",
+        NavArea.Water => "вода",
+        NavArea.WallBand => "у стен",
+        NavArea.Aggro => "агр",
+        _ => area.ToString(),
+    };
+
+    private static float? Number(string s)
+        => float.TryParse(s.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var f) ? f : null;
+
+    private static string Fmt(Position p) => $"({p.X:0.0}; {p.Y:0.0}; h {p.Height:0.00})";
+}

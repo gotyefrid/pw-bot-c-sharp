@@ -11,7 +11,8 @@ using Notes.Core.Travel;
 namespace Notes.Probe;
 
 /// <summary>
-/// Склад сеток нового пути (<see cref="NavStore"/>): постройка квадрата по файлам игры (клиент не нужен) и что лежит в складе.
+/// Склад сеток нового пути (<see cref="NavStore"/>): постройка квадрата по файлам игры (клиент не нужен), что лежит в складе, путь
+/// (<see cref="NavPathCommand"/>).
 /// </summary>
 internal static class NavCommand
 {
@@ -20,7 +21,8 @@ internal static class NavCommand
         + "            [--cell 0,25] [--radius 0,6] [--band 0,4]  построить квадрат навсетки в склад по частям (ближние к точке — первыми):\n"
         + "            время, куски, слои (до скольки на кусок), размер, память; --process — отдельным процессом Notes.exe --navmesh;\n"
         + "            без --game — папка из NOTES_<ПРОФИЛЬ>_DIR; --store — склад не в %AppData%\\Notes\\navmesh\n"
-        + "  nav store [--store папка]  что лежит в складе: квадраты, готовые части, размер, когда построены (--server — только он)";
+        + "  nav store [--store папка]  что лежит в складе: квадраты, готовые части, размер, когда построены (--server — только он)\n"
+        + NavPathCommand.Usage;
 
     public static int Run(ServerProfile profile, string[] args)
     {
@@ -62,6 +64,8 @@ internal static class NavCommand
                 return Store(job.StoreRoot ?? NavStore.DefaultRoot, args.Contains("--server") ? profile.Id : null);
             case "build":
                 break;
+            case "path":
+                return NavPathCommand.Run(profile, args, job, gameDir, rest.Skip(1).ToList());
             default:
                 Console.WriteLine(Usage);
                 return 1;
