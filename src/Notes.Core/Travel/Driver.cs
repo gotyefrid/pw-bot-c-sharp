@@ -71,7 +71,7 @@ public sealed class Driver : IDriver, IDisposable
     /// <param name="host">Перс сейчас; null — не прочитался (шаг пропускается).</param>
     /// <param name="world">Вокруг (NPC, мобы); null — препятствия не трогать.</param>
     /// <param name="build">Попросить построить квадрат (номер, где перс) — <see cref="NavBuildService.Request"/>.</param>
-    /// <param name="air">Путь в воздухе (<see cref="DriveOptions.Air"/>); null — водитель только по земле.</param>
+    /// <param name="air">Путь в воздухе (<see cref="DriveOptions.Air"/>); null — карты нет: в воздухе напрямик.</param>
     public Driver(IDriveMap map, Land land, IDriveControl control, Func<DriveHost?> host, Func<DriveWorld?>? world = null,
         Action<int, Position>? build = null, AirNav? air = null)
     {
@@ -95,7 +95,7 @@ public sealed class Driver : IDriver, IDisposable
         {
             _drive = NewDrive(goal, options);
             (_trip, _goalAt) = (_trip + 1, DateTime.UtcNow);
-            _state = _drive.State with { Trip = _trip };
+            _state = _drive.State with { Trip = _trip, Near = _drive.Options.Near };
             _obstaclesAt = default;
             _done.Reset();
         }
@@ -116,7 +116,7 @@ public sealed class Driver : IDriver, IDisposable
                 return;
             drive.MoveGoal(goal);
             _goalAt = now;
-            _state = drive.State with { Trip = _trip };
+            _state = drive.State with { Trip = _trip, Near = drive.Options.Near };
         }
         _wake.Set();
     }
@@ -153,7 +153,7 @@ public sealed class Driver : IDriver, IDisposable
 
     private IDrive NewDrive(Position goal, DriveOptions? options)
         => options?.Air is not null
-            ? new AirDrive(_air ?? throw new InvalidOperationException("водителю не дан путь в воздухе"), _land, goal, options)
+            ? new AirDrive(_air, _land, goal, options)
             : new GroundDrive(_map, _land, goal, options);
 
     /// <summary>Остановить: «стоять на месте».</summary>
@@ -270,7 +270,7 @@ public sealed class Driver : IDriver, IDisposable
             Log?.Invoke(line);
         if (step != DriveStep.None)
             Stepped?.Invoke(host, step);
-        _state = _drive!.State with { Trip = _trip };
+        _state = _drive!.State with { Trip = _trip, Near = _drive.Options.Near };
         if (_state.Done)
             _done.Set();
     }

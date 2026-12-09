@@ -620,6 +620,18 @@ public class DriverTests
     }
 
     [Fact]
+    public void AirTripWithoutAirMapAndNearInState()
+    {
+        // Водитель без воздушной карты: поход в воздухе не падает (напрямик); «к чему идём» — в снимке для препятствий
+        var control = new Teleport { Frozen = true };
+        using var driver = new Driver(new ScriptMap(), Bricks.Flat(0), control, () => new DriveHost(control.At, Flying: true));
+        var near = new Position(31, 0, 0);
+        driver.Go(new Position(30, 5, 0), new DriveOptions { Air = new AirCosts(), Near = near });
+        Assert.Equal(near, driver.State.Near);
+        WaitFor(() => driver.State.Status == DriveStatus.Direct);
+    }
+
+    [Fact]
     public void EstimateGivesSecondsWithoutMoving()
     {
         // Пешком — по сетке (скорость бега перса), лётом — по воздушной карте; перса не двигает

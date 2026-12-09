@@ -210,6 +210,19 @@ public class AirDriveTests
     }
 
     [Fact]
+    public void WithoutAirMapFliesStraight()
+    {
+        // Карты места нет (подземелье, нет файлов): прямо к цели, одна строка в лог
+        var body = new AirBody(new Position(-30, 200, 0), 200);
+        var drive = new AirDrive(null, Bricks.Flat(200), new Position(30, 210, 0), new DriveOptions { Air = new AirCosts() }, background: false);
+        var (state, commands, _, log) = Go(drive, body, 30);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.Single(log.Split('\n'), l => l.StartsWith("Лечу напрямик (карты места нет)"));
+        // После взлёта — одна команда «лететь» прямо в цель
+        Assert.Single(commands, c => c.Move == DriveMove.Fly && c.To == new Position(30, 210, 0));
+    }
+
+    [Fact]
     public void TakeOffHereHovers()
     {
         // Взлететь и висеть: цель — где стоит

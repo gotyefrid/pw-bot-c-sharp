@@ -136,6 +136,9 @@ public sealed record DriveState(DriveStatus Status, string Reason, Position Goal
 
     /// <summary>Номер похода у <see cref="Driver"/> (<see cref="IDriver.Go"/>); 0 — походов не было.</summary>
     public int Trip { get; init; }
+
+    /// <summary>К чему идём, если цель — место рядом с ним (<see cref="DriveOptions.Near"/>): для препятствий (<see cref="DriveWorldOf"/>).</summary>
+    public Position? Near { get; init; }
 }
 
 /// <summary>Шаг водителя: команда (null — старая ещё в силе), строки в лог, квадрат, который попросить построить.</summary>

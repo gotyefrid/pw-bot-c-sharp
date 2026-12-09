@@ -77,7 +77,9 @@ public sealed class AirDrive : IDrive
         Landing,
     }
 
-    private readonly AirNav _map;
+    // Воздушная карта; null — карты места нет (не главный мир, нет файлов игры): напрямик
+    private readonly AirNav? _map;
+    private const string NoMap = "карты места нет";
     private readonly bool _background;
     private readonly Land _land;
     // Цель (в снимке) и куда летим: она сама или место посадки рядом (под ней вода или агр)
@@ -123,8 +125,9 @@ public sealed class AirDrive : IDrive
     private DriveCommand? _out;
     private List<string> _log = [];
 
+    /// <param name="map">Воздушная карта; null — карты места нет: лететь напрямик.</param>
     /// <param name="background">Путь искать в фоне (проверки без потоков — сразу, в шаге).</param>
-    public AirDrive(AirNav map, Land land, Position goal, DriveOptions? options = null, bool background = true)
+    public AirDrive(AirNav? map, Land land, Position goal, DriveOptions? options = null, bool background = true)
     {
         _background = background;
         _map = map;
@@ -323,11 +326,34 @@ public sealed class AirDrive : IDrive
     {
         if (_plan is not null || (now < _nextPlan && !_force))
             return;
+        // Карты нет — прямая к цели одна на поход (заново — только к сдвинутой цели или после застревания)
+        if (_map is null && _route is not null && !_retarget)
+        {
+            (_force, _nextPlan) = (false, now + Replan);
+            return;
+        }
         (_force, _planRetarget, _retarget, _nextPlan) = (false, _retarget, false, now + Replan);
         var (mobs, costs, old, goal) = (_mobs, Costs(), _route is null ? null : Remaining(at), _goal);
         _planGoal = goal;
-        (NavRoute, float?) Work() => (_map.FindPath(at, goal, mobs, costs), old is null ? null : _map.PathCost(old, mobs, costs));
+        if (_map is not { } map)
+        {
+            _plan = Task.FromResult<(NavRoute, float?)>((Straight(at, goal, costs), null));
+            return;
+        }
+        (NavRoute, float?) Work() => (map.FindPath(at, goal, mobs, costs), old is null ? null : map.PathCost(old, mobs, costs));
         _plan = _background ? Task.Run(Work) : Task.FromResult(Work());
+    }
+
+    // Без карты места — напрямик: путь из двух точек
+    private static NavRoute Straight(Position at, Position goal, AirCosts costs)
+    {
+        var length = at.DistanceTo(goal);
+        return new NavRoute(NavRouteStatus.Found, "", [new NavPoint(at, NavArea.Ground, at.Height), new NavPoint(goal, NavArea.Ground, goal.Height)])
+        {
+            Length = length,
+            Seconds = length / costs.FlySpeed,
+            Cost = length,
+        };
     }
 
     private void Collect(DateTime now, Position at)
@@ -356,9 +382,15 @@ public sealed class AirDrive : IDrive
         var quiet = _route is not null && _planRetarget;
         var first = _route is null;
         _hold = null;
-        (_route, _next, _status, _reason) = (route, 1, DriveStatus.Walking, route.Status == NavRouteStatus.Found ? "" : route.Reason);
+        (_route, _next, _status, _reason) = _map is null
+            ? (route, 1, DriveStatus.Direct, NoMap)
+            : (route, 1, DriveStatus.Walking, route.Status == NavRouteStatus.Found ? "" : route.Reason);
         ResetStuck(now, at);
-        if (!quiet)
+        if (quiet)
+            return;
+        if (_map is null)
+            Log($"Лечу напрямик ({NoMap}): {route.Length:0} м, ~{route.Seconds:0} с");
+        else
             Log($"{(first ? "Путь" : "Путь (заново)")} в воздухе: {route.Length:0} м, ~{route.Seconds:0} с, точек {route.Points.Count}"
                 + (route.Status == NavRouteStatus.Found ? "" : $" — {route.Reason}"));
     }
@@ -377,7 +409,7 @@ public sealed class AirDrive : IDrive
         while (_next < points.Count - 1 && at.DistanceTo(points[_next].At) <= PointReached)
             _next++;
         // Поворот близко, до следующей прямая свободна — сразу к ней (игра пропускает команду, данную сразу после прихода в точку)
-        if (_next < points.Count - 1 && at.DistanceTo(points[_next].At) <= Lookahead && _map.SegmentFree(at, points[_next + 1].At))
+        if (_next < points.Count - 1 && at.DistanceTo(points[_next].At) <= Lookahead && _map?.SegmentFree(at, points[_next + 1].At) == true)
             _next++;
         return points[_next].At;
     }

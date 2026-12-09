@@ -290,7 +290,9 @@ public sealed partial class ClientConnection : IDisposable
         {
             if (_lastWorld is not { } world)
                 return null;
-            return around.Read(world, driver?.State is { Done: false } state ? state.Goal : null, margin() + Driver.AggroExtra);
+            return driver?.State is { Done: false } state
+                ? around.Read(world, state.Goal, margin() + Driver.AggroExtra, state.Near)
+                : around.Read(world, null, margin() + Driver.AggroExtra);
         }
         driver = travel.Open(new CallerDriveControl(caller, log.Warning), Host, World);
         driver.Log += log.Info;
