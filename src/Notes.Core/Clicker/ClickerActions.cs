@@ -6,6 +6,7 @@ using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain;
 using Notes.Core.Settings;
+using Notes.Core.Travel;
 using Notes.Core.World;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -564,21 +565,23 @@ public enum FollowWay
     Game,
     /// <summary>Бот — по прямой.</summary>
     Direct,
-    /// <summary>Бот — автопутём игры (в обход препятствий); нет его у сервера — по прямой.</summary>
+    /// <summary>Бот — в обход препятствий, водителем (<see cref="Actions.DriveAction"/>).</summary>
     Smart,
 }
 
 /// <summary>
-/// Бот идёт к члену пати: ходом в точку, где тот сейчас (в воздухе — летит с его высотой, в воде — плывёт). Уже ближе
-/// <c>stop</c> м — в игру ничего не шлём. Пока идём, он отошёл от точки дальше <see cref="RetargetDistance"/> — идём к новому месту.
-/// Сделано — дошли; встали, не дойдя, или не дошли за время — «не вышло». Где он, игра не знает (далеко) — «не вышло».
+/// Бот идёт к члену пати: по прямой — ходом в точку, где тот сейчас (в воздухе — летит с его высотой, в воде — плывёт); в обход
+/// препятствий (<c>smart</c>) — водителем на дальность <c>stop</c> одним походом. Уже ближе <c>stop</c> м — в игру ничего не шлём.
+/// Пока идём, он отошёл от точки дальше <see cref="RetargetDistance"/> — идём к новому месту (водителю — новая цель того же похода).
+/// Сделано — дошли (у водителя — весь путь, а не поворот); встали, не дойдя, или не дошли за время — «не вышло». Где он, игра не
+/// знает (далеко) — «не вышло».
 /// </summary>
 internal sealed class FollowMemberRun(uint wid, string name, int stop, bool smart) : IClickerRun
 {
     private const float RetargetDistance = 5f;
     private static readonly TimeSpan RetargetPeriod = TimeSpan.FromSeconds(1);
 
-    private MoveAction? _move;
+    private GameAction? _move;
     private DateTime _movedAt;
     private ActionOutcome? _outcome;
 
@@ -603,17 +606,26 @@ internal sealed class FollowMemberRun(uint wid, string name, int stop, bool smar
         if (_outcome is { } outcome)
             return outcome.Status == ActionStatus.Confirmed ? StepState.Done : StepState.Failed(outcome.ToString());
 
+        // Водитель сам решает, когда брать новый путь (сдвиг > 3 м, не чаще 1 с)
+        if (_move is DriveAction drive)
+        {
+            if (position is { } there && there != drive.Goal)
+                drive.MoveGoal(there);
+            return StepState.Running;
+        }
         // Отошёл от точки, к которой идём, — сразу к новому месту (не чаще раза в секунду)
-        if (position is { } now && now.DistanceTo(_move.Point) > RetargetDistance && c.Now - _movedAt >= RetargetPeriod)
+        if (position is { } now && _move is MoveAction walk && now.DistanceTo(walk.Point) > RetargetDistance && c.Now - _movedAt >= RetargetPeriod)
             return Go(c, now, replace: true);
         return StepState.Running;
     }
 
     private StepState Go(BrainContext c, Position at, bool replace)
     {
-        var move = c.World.Host.Flying == true ? new MoveAction(at, stop, fly: true)
+        var flying = c.World.Host.Flying == true;
+        GameAction move = smart ? new DriveAction(at, new DriveOptions { Reach = stop, What = name, Air = flying ? new AirCosts() : null })
+            : flying ? new MoveAction(at, stop, fly: true)
             : c.Swimming ? new MoveAction(at, stop, swim: true)
-            : new MoveAction(at, stop, smart ? MoveWay.GameRoute : MoveWay.Straight);
+            : new MoveAction(at, stop);
         switch (replace ? c.Replace(move) : c.Send(move))
         {
             case SubmitStatus.Sent:

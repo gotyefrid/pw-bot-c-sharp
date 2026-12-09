@@ -1,6 +1,7 @@
 using System.Linq;
 using Notes.Core.Clicker;
 using Notes.Core.Logging;
+using Notes.Core.Travel;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
@@ -9,7 +10,8 @@ namespace Notes.Tests.Clicker;
 
 /// <summary>
 /// Действие «Пати: Следовать»: по нику из пати в снимке. Ведёт игра — итог не ждёт; ведёт бот — идёт туда, где член пати, до
-/// «остановиться ближе», за отошедшим — к новому месту. Не в пати, его нет в пати, выбран сам персонаж — «не вышло».
+/// «остановиться ближе», за отошедшим — к новому месту; в обход препятствий — водителем, сделано — когда он дошёл. Не в пати, его
+/// нет в пати, выбран сам персонаж — «не вышло».
 /// </summary>
 public class FollowMemberActionTests
 {
@@ -76,11 +78,44 @@ public class FollowMemberActionTests
     }
 
     [Fact]
-    public void SmartWayGoesAroundObstacles()
+    public void SmartWayGoesByDriver_DoneWhenItArrives()
     {
         InParty(new Position(20, 0, 0));
+        var bot = _script.Step(BotLeads(FollowWay.Smart)).Key("F1").Start();
 
-        Assert.EndsWith("автопуть", WithKey(BotLeads(FollowWay.Smart)).Single());
+        Assert.Equal(["drive (20,0; 0,0; h 0,0) дальность 3 — Друг"], _script.Run(bot, 1));
+
+        // Перс уже в 3 м, а водитель ещё идёт (поворот, а не весь путь) — шаг не сделан
+        _script.World.Position = new Position(18, 0, 0);
+        Assert.DoesNotContain(_script.Run(bot, 2), turn => turn.Contains("key F1"));
+
+        _script.Driver.Finish(DriveStatus.Arrived);
+        Assert.Contains(_script.Run(bot, 2), turn => turn.Contains("key F1"));
+    }
+
+    [Fact]
+    public void SmartWayDriverCouldNotReach_StepFailed()
+    {
+        InParty(new Position(20, 0, 0));
+        var bot = _script.Step(BotLeads(FollowWay.Smart)).Key("F1").Start();
+        _script.Run(bot, 1);
+
+        _script.Driver.Finish(DriveStatus.Failed, "не дойти: застрял 8 раз");
+
+        Assert.Contains(_script.Run(bot, 2), turn => turn.Contains("key F1"));
+        Assert.Contains(_script.Log, e => e.Level == LogLevel.Warning && e.Message.Contains("застрял 8 раз"));
+    }
+
+    [Fact]
+    public void SmartWayMateMovedAway_DriverGetsNewGoalOfSameTrip()
+    {
+        InParty(new Position(20, 0, 0));
+        var bot = _script.Step(BotLeads(FollowWay.Smart)).Key("F1").Start();
+        _script.Run(bot, 1);
+
+        InParty(new Position(40, 0, 0));
+
+        Assert.Equal(["drive цель (40,0; 0,0; h 0,0)"], _script.Run(bot, 1));
     }
 
     [Fact]
