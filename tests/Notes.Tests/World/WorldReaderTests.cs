@@ -1246,4 +1246,26 @@ public class WorldReaderTests
         Assert.Equal(0u, npc.TargetWid);
         Assert.Equal(1, state.NpcCountInGame);
     }
+
+    [Fact]
+    public void DriveHostIsWhereEnvironmentAndSpeedsWithFlyerFromSnapshot()
+    {
+        // Водителю — только где перс, среда (воздух) и скорости; полётник — из снимка мозга
+        var comeback = new ProfileCatalog().Load("comeback146").Data;
+        var h = comeback.Host;
+        var host = BuildWorld(profile: comeback);
+        _memory.Map(host, 0x2000);
+        void Float(uint offset, float value) => _memory.WriteBytes(host + offset, System.BitConverter.GetBytes(value));
+        Float(h.Location, 100.5f);
+        Float(h.Location + 4, 20);
+        Float(h.Location + 8, -300);
+        _memory.WriteUInt32(host + h.MoveEnv, 2);
+        Float(h.RunSpeed, 5.1f);
+        Float(h.SwimSpeed, 3);
+        Float(h.FlySpeed, 1000); // мусор — не скорость
+
+        var drive = Reader(comeback).ReadDriveHost(hasFlyer: true);
+
+        Assert.Equal(new Notes.Core.Travel.DriveHost(new Position(100.5f, 20, -300), false, 5.1f, 3, true, true, null), drive);
+    }
 }
