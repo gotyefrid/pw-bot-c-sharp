@@ -546,15 +546,18 @@ public class RouteScenarioTests
         // 03.12: перс на суше, вода в 1 м — пет появлялся в воде, сервер отказывал раз за разом. Сначала отойти от воды на 5 м
         GroundPetOnLand(new Position(10, 0, 0));
         _wet = (x, _) => x < 9;
+        _land = FakeLand.Flat(0, Notes.Tests.Travel.Bricks.Pool(-1991, -1000, 2000, 1)); // вода там же: x < 9
 
         for (var i = 0; i < 4; i++)
             Tick();
         Assert.DoesNotContain("summon 1", _actions.Calls);
         Assert.Contains(_log, e => e.Message.StartsWith("У воды (ближе 5 м) наземного пета не призвать — отхожу от неё на 5 м"));
-        var away = _actions.MovePoints.Last();
+        var away = Driver.State.Goal;
+        Assert.Equal($"drive {away} — места подальше от воды", _actions.Calls.Last());
         Assert.True(away.X >= 14, $"отхожу в {away}");
 
         _world.Position = away;
+        Driver.Finish(DriveStatus.Arrived);
         for (var i = 0; i < 4; i++)
             Tick();
         Assert.Contains("summon 1", _actions.Calls);
@@ -568,13 +571,14 @@ public class RouteScenarioTests
 
         Tick();
         Assert.Contains("summon 1", _actions.Calls);
-        // До 10 с — призыв не подтвердился; дальше перс идёт — переносим его к точке, пока ведение не решило, что он застрял
-        for (var i = 0; i < 40 && _actions.MovePoints.Count == 0; i++)
+        // До 10 с — призыв не подтвердился; дальше перс идёт в сторону — водитель довёл
+        for (var i = 0; i < 40 && !_actions.Calls.Any(a => a.StartsWith("drive")); i++)
             Tick(0.25);
         Assert.Contains(_log, e => e.Message.StartsWith("Пет отсюда не призывается — отхожу на 5 м и зову там"));
         Assert.Equal(1, _actions.Calls.Count(a => a == "summon 1"));
 
-        _world.Position = _actions.MovePoints.Last();
+        _world.Position = Driver.State.Goal;
+        Driver.Finish(DriveStatus.Arrived);
         for (var i = 0; i < 4; i++)
             Tick();
         Assert.Equal(2, _actions.Calls.Count(a => a == "summon 1"));

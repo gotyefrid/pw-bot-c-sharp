@@ -317,15 +317,10 @@ public class BrainScenarioTests
         Assert.Equal(["summon 1"], _actions.Calls);
 
         _world.Position = new Position(20, 0, 0);
-        Tick(9); // призыв не подтвердился за 8 с
+        Tick(9); // призыв не подтвердился за 8 с — в центр (водитель — сразу у цели)
         Tick();
-        Assert.StartsWith("move", LastCall);
-        Assert.EndsWith(" автопуть", LastCall);
-
-        _world.Position = new Position(0, 0, 0);
-        Tick();
-        Tick();
-        Assert.Equal("summon 1", LastCall);
+        Assert.Equal(["summon 1", "drive (0,0; 0,0; h 0,0) — центра фарма", "summon 1"], _actions.Calls);
+        Assert.Contains(_log, e => e.Message.StartsWith("Пет отсюда не призывается — иду в центр фарма"));
     }
 
     [Fact]
@@ -2472,92 +2467,6 @@ public class BrainScenarioTests
         Tick();
 
         Assert.Equal(["select 80000002"], _actions.Calls);
-    }
-
-    // Ровная земля без препятствий — наш умный путь
-    private sealed class FlatSpace : IAirSpace
-    {
-        public float? Ground(float x, float y) => 0;
-        public bool Blocked(float x, float h, float y, float radius) => false;
-    }
-
-    [Fact]
-    public void PetNotSummonedGoesToCenterBySmartWalk()
-    {
-        _planner = new PathPlanner((_, _, _, _) => new FlatSpace());
-        _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0)); // место уже прочитано
-        FarmAt(50, radius: 100);
-        _settings.Target.ReturnToCenter = false;
-        _settings.Pet.Enabled = true;
-        _world.SetPets(null, new PetInCage(1, 1, 0) { Name = "Скорпион", Habitat = Habitat.Ground });
-        Tick();
-        Assert.Equal(["summon 1"], _actions.Calls);
-
-        Tick(9); // призыв не подтвердился за 8 с
-        for (var i = 0; i < 6; i++)
-            Tick();
-
-        // Наш путь: команда «напрямик» в центр, не автопуть игры
-        Assert.Contains("move (50,0; 0,0; h 0,0)", _actions.Calls);
-        Assert.DoesNotContain(_actions.Calls, c => c.EndsWith("автопуть"));
-        Assert.Contains(_log, e => e.Message.StartsWith("Пет отсюда не призывается — иду в центр фарма"));
-    }
-
-    // Уступ 8 м поперёк пути: с x = 30 земля выше — не взбежать, только запрыгнуть
-    private sealed class LedgeSpace : IAirSpace
-    {
-        public float? Ground(float x, float y) => x >= 30 ? 8 : 0;
-        public bool Blocked(float x, float h, float y, float radius) => false;
-    }
-
-    [Fact]
-    public void SmartWalkJumpsOntoLedge()
-    {
-        WalkToLedge();
-
-        // До уступа — бегом; у него — прыжок (двойной: 8 м одинарным не взять)
-        Assert.True(_log.Any(e => e.Message.Contains("двойной прыжок — на уступ")), string.Join(" | ", _actions.Calls));
-        Assert.Contains("jump", _actions.Calls);
-    }
-
-    [Fact]
-    public void NoJumpsWhenSwitchedOff()
-    {
-        _settings.Walk.Jumps = false;
-        WalkToLedge();
-        Assert.DoesNotContain("jump", _actions.Calls);
-    }
-
-    [Fact]
-    public void GameRouteWhenSmartWalkSwitchedOff()
-    {
-        _settings.Walk.Smart = false;
-        WalkToLedge();
-        Assert.DoesNotContain("jump", _actions.Calls);
-        Assert.DoesNotContain(_log, e => e.Message.StartsWith("Наш путь"));
-    }
-
-    private void WalkToLedge()
-    {
-        _planner = new PathPlanner((_, _, _, _) => new LedgeSpace()) { Ground = new GroundPathOptions { Jumps = true } };
-        _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0));
-        _world.Position = new Position(26, 0, 0); // разбег до уступа — 4 м
-        FarmAt(50, radius: 100);
-        _settings.Target.ReturnToCenter = false;
-        _settings.Pet.Enabled = true;
-        _world.SetPets(null, new PetInCage(1, 1, 0) { Name = "Скорпион", Habitat = Habitat.Ground });
-        Tick();
-        Tick(9);
-        // Перс сразу оказывается там, куда послан бег (игры нет)
-        for (var i = 0; i < 30 && !_actions.Calls.Contains("jump"); i++)
-        {
-            Tick();
-            if (_actions.Calls.LastOrDefault(c => c.StartsWith("move (")) is { } move)
-            {
-                var xyz = move.Substring(6, move.IndexOf(')') - 6).Split(';');
-                _world.Position = new Position(float.Parse(xyz[0]), 0, float.Parse(xyz[1]));
-            }
-        }
     }
 
     // Камень на прямой между персом (0) и центром фарма (50)
