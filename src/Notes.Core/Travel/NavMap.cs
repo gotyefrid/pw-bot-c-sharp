@@ -54,7 +54,7 @@ public sealed record NavObstacleShape(float X, float H, float Y, float Radius, f
 /// вопросы из очереди.
 /// </para>
 /// </summary>
-public sealed class NavMap : IDisposable
+public sealed class NavMap : IDriveMap, IDisposable
 {
     // NPC: перс упирается в человека примерно в 1 м от центра, рост — не меньше 2 м; цилиндр — от ног с запасом вниз
     private const float NpcRadius = 1f, NpcHeight = 2f, NpcBelow = 0.5f;

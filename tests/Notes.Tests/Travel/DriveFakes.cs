@@ -1,0 +1,196 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Notes.Core.Travel;
+using Notes.Core.World;
+using Xunit;
+
+namespace Notes.Tests.Travel;
+
+/// <summary>
+/// Тело перса для водителя: бежит к последней команде 5,1 м/с по горизонтали, в глубокой воде — 3 м/с на 1,4 м ниже поверхности;
+/// высота — опора Местности (с плиты падает, на пандус поднимается); тела не пускают — упирается и стоит. Своя Местность: в ней
+/// бывают тела, которых нет в сетке (растяжка, Камень грёз).
+/// </summary>
+internal sealed class FakeBody(Land land, Position at)
+{
+    private const float Run = 5.1f, Swim = 3f, SwimBelow = 1.4f, SwimDepth = 1.6f;
+
+    private DriveCommand? _command;
+    private (float X, float Y, float R)? _throwBack;
+    private Position? _back;
+
+    public Position At { get; set; } = at;
+
+    /// <summary>Флаг «плывёт» из памяти (как на 1.4.6): в глубокой воде ниже поверхности (на мосту над ней — нет).</summary>
+    public bool Swimming => Deep(At.X, At.Y) is { } surface && At.Height < surface - 0.5f;
+
+    public DriveHost Host => new(At, Swimming);
+
+    /// <summary>Сервер откидывает назад: вошёл в круг — следующим шагом обратно, где был (клиент пускает, сервер — нет).</summary>
+    public void ThrowBack(float x, float y, float r) => _throwBack = (x, y, r);
+
+    public void Command(DriveCommand command) => _command = command;
+
+    public void Advance(float dt)
+    {
+        if (_back is { } back)
+        {
+            (At, _back) = (back, null);
+            return;
+        }
+        if (_command is not { } command)
+            return;
+        float dx = command.To.X - At.X, dy = command.To.Y - At.Y;
+        var distance = (float)Math.Sqrt(dx * dx + dy * dy);
+        if (distance < 1e-3f)
+            return;
+        var step = Math.Min(distance, (Swimming ? Swim : Run) * dt);
+        float x = At.X + dx / distance * step, y = At.Y + dy / distance * step;
+        // Опора — от ног, а плывёт — от поверхности (выходит на берег); вода глубокая — плывёт, мелкая — идёт по дну
+        var from = Swimming ? land.WaterSurface(At.X, At.Y) ?? At.Height : At.Height;
+        if (land.Support(x, y, from) is not { } floor)
+            return;
+        float h;
+        if (floor.Kind == FloorKind.Water)
+            h = Deep(x, y) is { } surface ? surface - SwimBelow : land.GroundAt(x, y) ?? floor.Height;
+        else
+        {
+            h = floor.Height;
+            if (land.Blocked(x, y, h))
+                return;
+        }
+        var was = At;
+        At = new Position(x, h, y);
+        if (_throwBack is { } t && (x - t.X) * (x - t.X) + (y - t.Y) * (y - t.Y) < t.R * t.R)
+            _back = was;
+    }
+
+    private float? Deep(float x, float y)
+        => land.WaterSurface(x, y) is { } s && s - (land.GroundAt(x, y) ?? s) >= SwimDepth ? s : null;
+}
+
+/// <summary>Сетка вокруг перса без ожидания: ответ готов сразу, препятствия разложены до следующего вопроса (шаги детерминированы).</summary>
+internal sealed class SyncMap(NavMap nav) : IDriveMap
+{
+    public int StuckPlaces { get; private set; }
+
+    public Task<NavRoute> FindPath(Position from, Position to, NavCosts? costs = null) => Task.FromResult(nav.FindPath(from, to, costs).Result);
+
+    public Task<float?> RouteCost(Position from, IReadOnlyList<Position> points, NavCosts? costs = null)
+        => Task.FromResult(nav.RouteCost(from, points, costs).Result);
+
+    public Task AddStuck(Position at, float radius, TimeSpan life)
+    {
+        StuckPlaces++;
+        nav.AddStuck(at, radius, life).Wait();
+        Settle();
+        return Task.CompletedTask;
+    }
+
+    public void SetNpcs(IEnumerable<NavNpc> npcs)
+    {
+        nav.SetNpcs(npcs);
+        Settle();
+    }
+
+    public void SetMobs(IEnumerable<NavMob> mobs, float margin)
+    {
+        nav.SetMobs(mobs, margin);
+        Settle();
+    }
+
+    private void Settle() => Assert.True(nav.Settle().Wait(TimeSpan.FromSeconds(30)));
+}
+
+/// <summary>Сетка по сценарию теста: путь и цена остатка — функции от места перса.</summary>
+internal sealed class ScriptMap : IDriveMap
+{
+    public Func<Position, NavRoute> Path { get; set; } = _ => NavRoute.Fail(NavRouteStatus.Loading, "грузится", 5);
+
+    /// <summary>Цена остатка старого пути; по умолчанию — длина ломаной.</summary>
+    public Func<Position, IReadOnlyList<Position>, float?> Cost { get; set; } = Length;
+
+    public int Searches { get; private set; }
+
+    public Task<NavRoute> FindPath(Position from, Position to, NavCosts? costs = null)
+    {
+        Searches++;
+        return Task.FromResult(Path(from));
+    }
+
+    public Task<float?> RouteCost(Position from, IReadOnlyList<Position> points, NavCosts? costs = null) => Task.FromResult(Cost(from, points));
+
+    public Task AddStuck(Position at, float radius, TimeSpan life) => Task.CompletedTask;
+
+    public void SetNpcs(IEnumerable<NavNpc> npcs)
+    {
+    }
+
+    public void SetMobs(IEnumerable<NavMob> mobs, float margin)
+    {
+    }
+
+    public static float? Length(Position from, IReadOnlyList<Position> points)
+    {
+        float length = 0;
+        var a = from;
+        foreach (var b in points)
+            (length, a) = (length + a.HorizontalDistanceTo(b), b);
+        return length;
+    }
+
+    /// <summary>Путь по ровному через точки (x; y), цена — длина × <paramref name="factor"/>.</summary>
+    public static NavRoute Route(Position from, NavRouteStatus status, float factor, params (float X, float Y)[] points)
+    {
+        var all = new[] { new NavPoint(from, NavArea.Ground, from.Height) }
+            .Concat(points.Select(p => new NavPoint(new Position(p.X, 0, p.Y), NavArea.Ground, 0))).ToList();
+        var length = Length(from, all.Skip(1).Select(p => p.At).ToList())!.Value;
+        return new NavRoute(status, status == NavRouteStatus.Found ? "" : "не посчитался", all)
+        {
+            Length = length,
+            Seconds = length / NavCosts.RunSpeed,
+            Cost = length * factor,
+        };
+    }
+}
+
+/// <summary>Прогон водителя шагами по 0,1 с с телом: команды — телу, строки и просьбы постройки — в списки.</summary>
+internal sealed class DriveRun(GroundDrive drive, FakeBody body)
+{
+    public const float Dt = 0.1f;
+
+    public List<DriveCommand> Commands { get; } = new();
+    public List<string> Log { get; } = new();
+    public List<int> Builds { get; } = new();
+
+    /// <summary>Время с начала, с.</summary>
+    public float Time { get; private set; }
+
+    public DateTime Now => new DateTime(2026, 1, 1).AddSeconds(Time);
+
+    /// <summary>Шаги, пока не кончится поход или не выйдет время; <paramref name="each"/> — перед шагом (опыт меняет мир).</summary>
+    public DriveState Go(float seconds, Action<DriveRun>? each = null)
+    {
+        var until = Time + seconds;
+        while (Time < until - 1e-3f && !drive.Done)
+        {
+            each?.Invoke(this);
+            var step = drive.Tick(Now, body.Host);
+            if (step.Command is { } command)
+            {
+                Commands.Add(command);
+                body.Command(command);
+            }
+            Log.AddRange(step.Log);
+            if (step.Build is { } quad)
+                Builds.Add(quad);
+            body.Advance(Dt);
+            Time += Dt;
+        }
+        return drive.State;
+    }
+
+    public string Text => string.Join("\n", Log);
+}
