@@ -73,6 +73,19 @@ internal sealed class NavWorld : IDisposable
 
 public class NavMapTests
 {
+    [Fact]
+    public void QuadsAroundAreOwnAndNeighboursNearEdges()
+    {
+        // Карта 4×4 квадрата по 1024 м от (-2048; -2048): точка посреди квадрата — только он, у угла — и три соседних
+        var grid = new NavGrid(4096, 4096, new NavSettings());
+        Assert.Equal([grid.QuadAt(-1536, -1536)!.Value], grid.QuadsAround(-1536, -1536, 200));
+        var corner = grid.QuadsAround(-1100, -1100, 200).ToList();
+        Assert.Equal(4, corner.Count);
+        Assert.Contains(grid.QuadAt(-900, -900)!.Value, corner);
+        // У края карты соседей за краем нет
+        Assert.Single(grid.QuadsAround(-2040, -1536, 200));
+    }
+
     // Место вдали от границ квадратов карты 2×2 (квадрат 2: x 0…1024, y 0…1024)
     private static readonly (float, float, float, float) Here = (480, 480, 560, 560);
 

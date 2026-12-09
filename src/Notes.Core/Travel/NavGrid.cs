@@ -41,6 +41,14 @@ public sealed class NavGrid(float mapWidth, float mapHeight, NavSettings setting
         return column < 0 || row < 0 || column >= QuadColumns || row >= QuadRows ? null : row * QuadColumns + column + 1;
     }
 
+    /// <summary>
+    /// Квадраты места у точки: свой и соседние, если точка ближе <paramref name="reach"/> м к их краю (так сетка подгружает соседей,
+    /// так же их строить заранее). Без повторов.
+    /// </summary>
+    public IEnumerable<int> QuadsAround(float x, float y, float reach)
+        => new[] { -reach, 0, reach }.SelectMany(dx => new[] { -reach, 0, reach }.Select(dy => QuadAt(x + dx, y + dy)))
+            .OfType<int>().Distinct();
+
     public (float MinX, float MinY, float MaxX, float MaxY) PartBounds(int quad, int part)
     {
         var (minX, _, _, maxY) = QuadBounds(quad);

@@ -22,6 +22,8 @@ internal static class NavCommand
         + "            время, куски, слои (до скольки на кусок), размер, память; --process — отдельным процессом Notes.exe --navmesh;\n"
         + "            без --game — папка из NOTES_<ПРОФИЛЬ>_DIR; --store — склад не в %AppData%\\Notes\\navmesh\n"
         + "  nav store [--store папка]  что лежит в складе: квадраты, готовые части, размер, когда построены (--server — только он)\n"
+        + "  nav prepare X Y [X Y …] [--game папка] [--process [Notes.exe]]  подготовить карту места: квадраты точек и соседние (точка\n"
+        + "            ближе 200 м к их краю) — непостроенные построить по очереди, готовые пропустить\n"
         + NavPathCommand.Usage + "\n"
         + NavGoCommand.Usage;
 
@@ -65,6 +67,8 @@ internal static class NavCommand
                 return Store(job.StoreRoot ?? NavStore.DefaultRoot, args.Contains("--server") ? profile.Id : null);
             case "build":
                 break;
+            case "prepare":
+                return Prepare(profile, job, gameDir, process ? exe ?? FindNotesExe() ?? "" : null, rest.Skip(1).ToList());
             case "path":
                 return NavPathCommand.Run(profile, args, job, gameDir, rest.Skip(1).ToList());
             case "go":
@@ -104,6 +108,60 @@ internal static class NavCommand
         using var self = Process.GetCurrentProcess();
         Console.WriteLine($"Код выхода {code}, {clock.Elapsed.TotalSeconds:0} с" + (process ? "" : $"; пик памяти Probe {self.PeakWorkingSet64 >> 20} МБ"));
         return code;
+    }
+
+    // Подготовить карту места: квадраты точек и соседей у края (как подгружает сетка), непостроенные — по очереди
+    private static int Prepare(ServerProfile profile, NavBuildJob job, string? gameDir, string? exe, IReadOnlyList<string> words)
+    {
+        var numbers = words.Select(Number).ToList();
+        if (numbers.Count == 0 || numbers.Count % 2 != 0 || numbers.Any(n => n is null))
+        {
+            Console.WriteLine(Usage);
+            return 1;
+        }
+        gameDir ??= Environment.GetEnvironmentVariable("NOTES_" + profile.Name.Replace(".", "").Replace(" ", "").ToUpperInvariant() + "_DIR");
+        if (string.IsNullOrEmpty(gameDir))
+        {
+            Console.WriteLine("❌ не знаю папку игры: --game <папка element>");
+            return 2;
+        }
+        if (MapFiles.Open(gameDir!, job.Map, profile.Data.GameFiles.Pck, out var problem) is not { } files)
+        {
+            Console.WriteLine($"❌ {problem}");
+            return 2;
+        }
+        var grid = new NavGrid(files.Width, files.Height, job.Settings);
+        var store = new NavStore(job.StoreRoot ?? NavStore.DefaultRoot);
+        // Квадрат — с первой точкой, которой он нужен: её части строятся первыми
+        var quads = new Dictionary<int, (float X, float Y)>();
+        for (var i = 0; i < numbers.Count; i += 2)
+            foreach (var quad in grid.QuadsAround(numbers[i]!.Value, numbers[i + 1]!.Value, new NavMapOptions().NeighbourReach))
+                if (!quads.ContainsKey(quad))
+                    quads[quad] = (numbers[i]!.Value, numbers[i + 1]!.Value);
+        Console.WriteLine($"Квадратов места: {quads.Count} ({string.Join(", ", quads.Keys)})");
+        var clock = Stopwatch.StartNew();
+        var built = 0;
+        foreach (var (quad, near) in quads.Select(q => (q.Key, q.Value)))
+        {
+            var print = NavStore.Fingerprint(gameDir!, job.Map, grid, quad);
+            var ready = Enumerable.Range(0, grid.PartCount).Count(p => store.IsBuilt(profile.Id, job.Map, quad, p, job.Settings, print));
+            if (ready == grid.PartCount)
+            {
+                Console.WriteLine($"Квадрат {quad}: готов");
+                continue;
+            }
+            Console.WriteLine($"Квадрат {quad}: готово частей {ready} из {grid.PartCount} — строю");
+            var task = job with { Quad = quad, NearX = near.X, NearY = near.Y, GameDirectory = gameDir! };
+            var code = exe is null ? task.Build(files, print, quad, Console.WriteLine) : RunProcess(task, exe);
+            if (code != NavBuildJob.Ok)
+            {
+                Console.WriteLine($"❌ квадрат {quad} не построен, код {code}");
+                return code;
+            }
+            built++;
+        }
+        Console.WriteLine($"Готово: построено квадратов {built}, были готовы {quads.Count - built}, {clock.Elapsed.TotalSeconds:0} с");
+        return 0;
     }
 
     // Строитель отдельным процессом — как его запустит бот: Notes.exe --navmesh <профиль> <папка> <карта> <квадрат> [ключи]

@@ -493,14 +493,10 @@ public sealed class NavMap : IDriveMap, IDisposable
     {
         var tick = ++_clock;
         var needed = new HashSet<int>();
-        var reach = _options.NeighbourReach;
         foreach (var (x, y) in points)
-        {
-            foreach (var dx in new[] { -reach, 0, reach })
-                foreach (var dy in new[] { -reach, 0, reach })
-                    if (_grid.QuadAt(x + dx, y + dy) is { } quad && needed.Add(quad))
-                        Want(quad, x, y, tick);
-        }
+            foreach (var quad in _grid.QuadsAround(x, y, _options.NeighbourReach))
+                if (needed.Add(quad))
+                    Want(quad, x, y, tick);
         foreach (var quad in needed)
             _quads[quad].Used = tick;
         while (_quads.Count > Math.Max(_options.MaxQuads, needed.Count))
