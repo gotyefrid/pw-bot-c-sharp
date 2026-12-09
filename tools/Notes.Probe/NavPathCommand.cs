@@ -78,6 +78,9 @@ internal static class NavPathCommand
             // Где агрессивные — чтобы выбрать цель вне агра до похода
             foreach (var m in world.Mobs.Where(m => m is { IsDead: false, Aggressive: true, AggroRadius: > 0 }))
                 Console.WriteLine($"  агр {m.AggroRadius} м: {m.Name}, ур. {m.Level}, {Fmt(m.Position)}");
+            // NPC — цели для подхода на дальность (nav go --reach)
+            foreach (var n in world.Npcs.Where(n => n is { Kind: NpcKind.Npc, IsDead: false }).OrderBy(n => n.Position.HorizontalDistanceTo(from)))
+                Console.WriteLine($"  NPC {n.Name}: {Fmt(n.Position)}, {n.Position.HorizontalDistanceTo(from):0} м");
         }
         else
             from = new Position(numbers[0]!.Value, numbers[2]!.Value, numbers[1]!.Value);
