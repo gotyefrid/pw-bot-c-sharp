@@ -737,6 +737,10 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     private string _botState = "Ожидание";
     public string BotState { get => _botState; private set => SetProperty(ref _botState, value); }
 
+    private string? _mapState;
+    /// <summary>«Строится карта места, N %»; null — не строится.</summary>
+    public string? MapState { get => _mapState; private set => SetProperty(ref _mapState, value); }
+
     // ── Команды ──────────────────────────────────────────────────────────────
 
     public ICommand RefreshCommand { get; }
@@ -1187,6 +1191,11 @@ public sealed class CharacterTab : ObservableObject, IDisposable
                     ShowFailure(message);
             });
             connection.BotStatusChanged += status => UiThread.Run(() => BotState = Capitalize(status));
+            connection.MapStatusChanged += status => UiThread.Run(() =>
+            {
+                if (_connection == connection)
+                    MapState = status is null ? null : Capitalize(status);
+            });
             // Из хода бота — остановку не здесь, а в потоке окна (бот ждёт как раз этот ход)
             connection.BotStopRequested += _ => UiThread.Run(Stop);
             connection.LinkLost += reason => UiThread.Run(() => Reconnect(connection, reason));
@@ -1226,6 +1235,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
             _log.Info("Стоп");
         IsStopping = false;
         BotState = "Ожидание";
+        MapState = null;
         IsConnected = false;
         ConnectionText = "";
         Nick = null;

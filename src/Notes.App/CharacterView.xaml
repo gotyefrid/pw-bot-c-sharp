@@ -282,6 +282,17 @@
             <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
               <TextBlock Text="БОТ" Style="{StaticResource CardTitle}" Margin="0,0,0,2" />
               <TextBlock Text="{Binding BotState}" FontWeight="SemiBold" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding MapState}" FontSize="11" Margin="0,2,0,0" ToolTip="Бот заранее готовит карту мест, где будет ходить">
+                <TextBlock.Style>
+                  <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding MapState}" Value="{x:Null}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </TextBlock.Style>
+              </TextBlock>
               <TextBlock Text="{Binding Status.SnapshotInfo}" Style="{StaticResource Muted}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
               <TextBlock Text="{Binding Log.LastEvent}" Style="{StaticResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0"
                          ToolTip="Последняя запись лога. Весь лог — на вкладке «Лог»" />
