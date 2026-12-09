@@ -293,19 +293,15 @@ public sealed class NavMap : IDisposable
 
     private void Loop()
     {
-        try
+        while (!_jobs.IsCompleted)
         {
-            while (!_jobs.IsCompleted)
+            try
             {
-                // Вопросы — первыми; работа в фоне — порцией, когда очередь пуста
-                var busy = HasWork();
-                var wait = busy ? 0 : _stuck.Count > 0 || _settleWaiters.Count > 0 ? 100 : Timeout.Infinite;
+                // Вопрос из очереди, потом порция фоновой работы: спрашивающий ждёт не дольше порции
+                var wait = HasWork() ? 0 : _stuck.Count > 0 || _settleWaiters.Count > 0 ? 100 : Timeout.Infinite;
                 if (_jobs.TryTake(out var job, wait))
-                {
                     job();
-                    continue;
-                }
-                if (busy)
+                if (HasWork())
                     Slice();
                 Expire();
                 if (_settleWaiters.Count > 0 && !HasWork() && LandReady())
@@ -315,10 +311,11 @@ public sealed class NavMap : IDisposable
                     _settleWaiters.Clear();
                 }
             }
-        }
-        catch (InvalidOperationException) when (_jobs.IsAddingCompleted)
-        {
-            // Закрыли, пока ждали очередь
+            catch (Exception e) when (e is not ThreadAbortException)
+            {
+                // Поток-владелец не должен умереть от одной ошибки: без него сетка встанет целиком
+                _log?.Invoke($"Навсетка: ошибка — {e.Message}");
+            }
         }
     }
 
@@ -367,7 +364,14 @@ public sealed class NavMap : IDisposable
     {
         if (part.Data is null)
         {
-            part.Data = _readPart(slot.Quad, part.Part);
+            try
+            {
+                part.Data = _readPart(slot.Quad, part.Part);
+            }
+            catch (Exception e)
+            {
+                _log?.Invoke($"Навсетка: часть {part.Part} квадрата {slot.Quad} не прочиталась — {e.Message}");
+            }
             if (part.Data is null)
             {
                 Finish(slot, part, NavPlace.NotBuilt);
