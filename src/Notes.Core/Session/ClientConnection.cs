@@ -13,6 +13,7 @@ using Notes.Core.Memory;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
 using Notes.Core.Stats;
+using Notes.Core.Travel;
 using Notes.Core.World;
 
 namespace Notes.Core.Session;
@@ -201,22 +202,27 @@ public sealed partial class ClientConnection : IDisposable
         if (calls is null)
             return new StartResult(transport == CallTransport.Window ? StartStatus.WindowFailed : StartStatus.Failed, problem);
 
+        Driver? driver = null;
         try
         {
             foreach (var (name, why) in calls.Caller.Problems)
                 _log.Warning($"Функция {name} недоступна: {why}");
 
-            var runner = new ActionRunner(new GameControl(calls.Caller, new WindowKeys(_game.Pid), _requests), _logger.For(LogSources.Actions));
-            var brain = BotModes.Create(mode, runner, _profile.Skills, settings, _logger.For(LogSources.Brain), _profile.GatherTools, routeStart,
+            var travel = Travel();
+            // Запас агра — из настроек мозга (их меняют на ходу); мозга ещё нет — из настроек запуска
+            IBotRunner? made = null;
+            driver = OpenDriver(travel, calls.Caller, () => (made as BotBrain)?.AggroMargin ?? settings.Walk.AggroMargin);
+            var runner = new ActionRunner(new GameControl(calls.Caller, new WindowKeys(_game.Pid), _requests, driver), _logger.For(LogSources.Actions));
+            var brain = made = BotModes.Create(mode, runner, _profile.Skills, settings, _logger.For(LogSources.Brain), _profile.GatherTools, routeStart,
                 quests: mode == BotMode.LevelUp ? LoadQuestGuide() : null, stats: stats, planner: Planner(), gone: gone,
-                drainMark: drainMark, alert: alert);
+                drainMark: drainMark, alert: alert, land: travel.Land);
             var memoryLog = _logger.For(LogSources.Memory);
             var inspector = new ProcessInspector(_game);
             var guard = new GameMemoryGuard(inspector.QueryFreeMemory, memoryLog);
             if (inspector.QueryFreeMemory() is FreeMemory free)
                 memoryLog.Info($"Свободно у игры {free.TotalMb} МБ, кусок подряд {free.Largest / 1024} КБ");
 
-            var bot = new RunningBot(_monitor, brain, calls, guard.Check, () => calls.Broken, _log);
+            var bot = new RunningBot(_monitor, brain, calls, guard.Check, () => calls.Broken, _log, driver);
             bot.StatusChanged += status => BotStatusChanged?.Invoke(status);
             bot.StopRequested += reason => BotStopRequested?.Invoke(reason);
             bot.RestartRequested += reason => RestartRequested?.Invoke(reason);
@@ -228,9 +234,65 @@ public sealed partial class ClientConnection : IDisposable
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
+            driver?.Dispose();
             calls.Dispose();
             return new StartResult(StartStatus.Failed, e.Message);
         }
+    }
+
+    // Новый путь — один на подключение: сетка своя, земля, тела и воздух — общие на процесс (TravelKit)
+    private TravelKit? _travel;
+
+    /// <summary>
+    /// Новый путь этого клиента (открывается при первом вопросе): карта главного мира из его папки игры, сетка, водители. Файлов
+    /// карты нет — водитель только напрямик (строка в лог один раз).
+    /// </summary>
+    public TravelKit Travel()
+    {
+        lock (_lock)
+            return _travel ??= TravelKit.Open(
+                new NavBuildJob { Server = _profile.Id, GameDirectory = Path.GetDirectoryName(_game.MainModulePath)!, Map = GuidePoints.MainWorld },
+                _profile.GameFiles.Pck, BuilderExe(), _logger.For(LogSources.Brain).Info);
+    }
+
+    // Строитель квадратов — этот же Notes.exe с --navmesh; другой процесс (тесты, Probe) строителем не запускаем
+    private static string? BuilderExe()
+        => System.Reflection.Assembly.GetEntryAssembly()?.Location is { } exe
+           && string.Equals(Path.GetFileName(exe), "Notes.exe", StringComparison.OrdinalIgnoreCase)
+            ? exe
+            : null;
+
+    /// <summary>
+    /// Водитель на вызовы <paramref name="caller"/> (бот, агент): перс — своим читателем раз в 0,1 с (полётник — из последнего снимка),
+    /// препятствия — из последнего снимка (<see cref="DriveWorldOf"/>). Команды — игре напрямую (<see cref="CallerDriveControl"/>).
+    /// </summary>
+    /// <param name="margin">Запас к агру мобов, как в настройках (водитель добавляет свой), м.</param>
+    private Driver OpenDriver(TravelKit travel, IGameActions caller, Func<float> margin)
+    {
+        var log = _logger.For(LogSources.Brain);
+        var reader = NewReader();
+        var around = new DriveWorldOf();
+        Driver? driver = null;
+        DriveHost? Host()
+        {
+            try
+            {
+                return reader.ReadDriveHost(_lastWorld?.HasFlyer);
+            }
+            catch (Exception e) when (e is WorldNotReadyException or MemoryAccessException)
+            {
+                return null;
+            }
+        }
+        DriveWorld? World()
+        {
+            if (_lastWorld is not { } world)
+                return null;
+            return around.Read(world, driver?.State is { Done: false } state ? state.Goal : null, margin() + Driver.AggroExtra);
+        }
+        driver = travel.Open(new CallerDriveControl(caller, log.Warning), Host, World);
+        driver.Log += log.Info;
+        return driver;
     }
 
     /// <summary>
@@ -510,7 +572,11 @@ public sealed partial class ClientConnection : IDisposable
 
         _disposed = true;
         if (StopBotAsync().Wait(StopWait))
+        {
             RemoveWindowHandler();
+            // Сетку — только когда бот встал: его водитель мог бы ещё спрашивать путь
+            _travel?.Dispose();
+        }
         else
             _log.Warning($"Бот не остановился за {StopWait.TotalSeconds:0} с — отключаюсь, он закроет вызовы сам, когда закончит ход");
         _liveScene?.Dispose();
