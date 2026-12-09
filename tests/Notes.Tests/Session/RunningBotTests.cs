@@ -6,6 +6,7 @@ using Notes.Core.Brain;
 using Notes.Core.Memory;
 using Notes.Core.Session;
 using Notes.Core.Settings;
+using Notes.Core.Travel;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
@@ -93,9 +94,37 @@ public class RunningBotTests
         public T? Part<T>() where T : class => null;
     }
 
-    private RunningBot Start(Func<DateTime, GameMemoryState>? memory = null, Func<string?>? broken = null)
+    // Водитель нового пути: свой поток шлёт команды на те же вызовы
+    private sealed class Driver(List<string> events) : IDriver, IDisposable
     {
-        var bot = new RunningBot(_feed, _brain, _calls, memory, broken);
+        public DriveState State => DriveState.Idle;
+
+        public int Go(Position goal, DriveOptions? options = null) => 1;
+
+        public void MoveGoal(Position goal)
+        {
+        }
+
+        public void Stop()
+        {
+            lock (events)
+                events.Add("водитель: стоять");
+        }
+
+        public void Release(int trip)
+        {
+        }
+
+        public void Dispose()
+        {
+            lock (events)
+                events.Add("водитель закрыт");
+        }
+    }
+
+    private RunningBot Start(Func<DateTime, GameMemoryState>? memory = null, Func<string?>? broken = null, IDriver? driver = null)
+    {
+        var bot = new RunningBot(_feed, _brain, _calls, memory, broken, driver: driver);
         bot.Start();
         return bot;
     }
@@ -127,6 +156,18 @@ public class RunningBotTests
         _feed.Push(_world);
 
         Assert.Equal(["вызов", "сброс", "закрыты"], Events());
+    }
+
+    [Fact]
+    public void DriverStopsBeforeCallsClose()
+    {
+        // После «Стоп» в игру ни одного вызова — и от водителя: он встаёт и кончает поток до закрытия вызовов
+        var bot = Start(driver: new Driver(_events));
+        _feed.Push(_world);
+
+        bot.Dispose();
+
+        Assert.Equal(["вызов", "сброс", "водитель: стоять", "водитель закрыт", "закрыты"], Events());
     }
 
     [Fact]

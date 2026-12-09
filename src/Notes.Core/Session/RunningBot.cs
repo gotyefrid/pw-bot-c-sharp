@@ -4,6 +4,7 @@ using Notes.Core.Brain;
 using Notes.Core.Logging;
 using Notes.Core.Memory;
 using Notes.Core.Settings;
+using Notes.Core.Travel;
 using Notes.Core.World;
 
 namespace Notes.Core.Session;
@@ -14,7 +15,8 @@ namespace Notes.Core.Session;
 /// Гарантия остановки: все вызовы в игру идут только из хода мозга, а он идёт под <c>_tick</c> и только пока бот не
 /// останавливается. <see cref="Dispose"/> дожидается хода, который уже идёт (вызов в игру — до 5 с), и только потом закрывает
 /// вызовы — после него в игру не уходит ни одного вызова. Отписки от ленты мало: событие копирует подписчиков до отписки,
-/// и ход, начатый раньше, иначе прошёл бы параллельно с закрытием.
+/// и ход, начатый раньше, иначе прошёл бы параллельно с закрытием. Водитель нового пути шлёт команды из своего потока — его
+/// останавливают («стоять», поток кончен) до закрытия вызовов.
 /// </para>
 /// </summary>
 public sealed class RunningBot : IDisposable
@@ -28,6 +30,7 @@ public sealed class RunningBot : IDisposable
     private string? _waitingFor;
     private readonly Func<string?> _broken;
     private readonly ILogger _log;
+    private readonly IDriver? _driver;
     private volatile bool _stopping;
     // Поток, который сейчас делает ход: Dispose из самого хода (подписчик StopRequested) не ждёт себя, а просит закрыть после хода
     private volatile Thread? _ticking;
@@ -40,9 +43,11 @@ public sealed class RunningBot : IDisposable
     /// <param name="calls">Транспорт вызовов (<see cref="GameCalls"/>); закрывается последним.</param>
     /// <param name="memory">Память игры по времени снимка (<see cref="GameMemoryGuard"/>): мало или критично — перезапуск клиента.</param>
     /// <param name="broken">После хода: вызовы больше не доходят (<see cref="GameCalls.Broken"/>) — причина; null — всё в порядке.</param>
+    /// <param name="driver">Водитель нового пути на эти вызовы (<see cref="Driver"/>); останавливается и закрывается до них.</param>
     public RunningBot(IWorldFeed feed, IBotRunner brain, IDisposable calls, Func<DateTime, GameMemoryState>? memory = null,
-        Func<string?>? broken = null, ILogger? log = null)
+        Func<string?>? broken = null, ILogger? log = null, IDriver? driver = null)
     {
+        _driver = driver;
         _feed = feed;
         _brain = brain;
         _calls = calls;
@@ -151,8 +156,8 @@ public sealed class RunningBot : IDisposable
     }
 
     /// <summary>
-    /// Остановить: больше ни одного хода; дождаться хода, который идёт; сбросить мозг; вернуть обработчик окна игры и закрыть
-    /// дескриптор вызовов. Из самого хода (подписчик <see cref="StopRequested"/>) — не ждёт себя: закроет сразу после хода.
+    /// Остановить: больше ни одного хода; дождаться хода, который идёт; сбросить мозг; остановить водителя; вернуть обработчик окна
+    /// игры и закрыть дескриптор вызовов. Из самого хода (подписчик <see cref="StopRequested"/>) — не ждёт себя: закроет сразу после хода.
     /// Повторный вызов ничего не делает.
     /// </summary>
     public void Dispose()
@@ -178,6 +183,9 @@ public sealed class RunningBot : IDisposable
 
         lock (_tick)
             _brain.Reset();
+        // Водитель: «стоять», если шёл (ждёт шаг, который идёт), и поток кончен — после него в игру ни одной его команды
+        _driver?.Stop();
+        (_driver as IDisposable)?.Dispose();
         _calls.Dispose();
     }
 }
