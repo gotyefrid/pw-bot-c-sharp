@@ -4,13 +4,14 @@ using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Logging;
 using Notes.Core.Settings;
+using Notes.Core.Travel;
 using Notes.Core.World;
 
 namespace Notes.Core.Brain;
 
 /// <summary>
 /// Лут после убийства (<see cref="FightPhase.Looting"/>): до N раз подобрать ближайший разрешённый фильтром предмет в радиусе
-/// от места смерти «как мышкой» (клиент сам подводит), пауза 0.7–1.3 с. Кончился — ход отдаём (первым решает копание ресурсов).
+/// от места смерти: водитель подводит на дальность подбора (<see cref="DriveWalk"/>), потом подбор, пауза 0.7–1.3 с. Кончился — ход отдаём (первым решает копание ресурсов).
 /// Стоит сразу за боем: моб умер — лут начинается на том же снимке; напали во время лута — бой бросает лут сам.
 /// Лут, до которого не дошло (во время лута напал следующий моб — бой бросил лут), не теряется: бой копит места смертей
 /// (<see cref="FightState.LootSpots"/>), и на луте смотрим радиус вокруг каждого — у каждого свои N подборов. Список мест
@@ -132,8 +133,8 @@ public sealed class LootBehavior : IBehavior
             return Done(c);
         }
 
-        // Сначала подходим нашим путём на 2,5 м, потом подбор
-        if (_walk.Step(c, item.Position, item.Name, ApproachWalk.PickupReach))
+        // Сначала подходим водителем на дальность подбора, потом подбор
+        if (_walk.Approach(c, item.Position, item.Name, Reach.Pickup) == DriveStatus.Walking)
         {
             Status = $"лут: иду к {item.Name}";
             return true;
@@ -148,6 +149,7 @@ public sealed class LootBehavior : IBehavior
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
+        _walk.OnOutcome(outcome);
         if (outcome.Action is not PickupAction pickup)
             return;
 
@@ -201,7 +203,7 @@ public sealed class LootBehavior : IBehavior
         return false;
     }
 
-    private readonly ApproachWalk _walk = new();
+    private readonly DriveWalk _walk = new();
 
     public void Reset()
     {

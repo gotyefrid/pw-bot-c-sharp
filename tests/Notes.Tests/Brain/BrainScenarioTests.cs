@@ -71,6 +71,7 @@ public class BrainScenarioTests
         _settings.Pet.Enabled = false;
         _settings.Potions.MpPercent = 0;
         _settings.Target.NoStartTrip = true; // «Старт» в центр фарма не летит: сценарии — не про перелёт
+        Driver.Teleport = true; // походы водителя — сразу у цели: сценарии — не про ход (про ход — со своим итогом)
     }
 
     // ── Банки ───────────────────────────────────────────────────────────────
@@ -1340,9 +1341,11 @@ public class BrainScenarioTests
         _world.Ground.Add(new GroundItem(0, 0xC0000001, 3089, GroundItemKind.Resource, new Position(10, 0, 0), "Шахта угля"));
         _world.Ground.Add(new GroundItem(0, 0xC0000002, 8094, GroundItemKind.Item, new Position(11, 0, 0), "Мягкий мех"));
         Tick();
+        Tick();
 
-        // К месту смерти не идём — подбор «как мышкой» сам подводит к предмету
-                Assert.Equal("pickup-approach C0000002", LastCall);
+        // К месту смерти не идём — водитель подводит к самому предмету
+        Assert.Equal("pickup-approach C0000002", LastCall);
+        Assert.Contains("drive (11,0; 0,0; h 0,0) дальность 2,5 — Мягкий мех", _actions.Calls);
         Assert.DoesNotContain("pickup-approach C0000001", _actions.Calls);
         Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("move"));
     }
@@ -1359,6 +1362,7 @@ public class BrainScenarioTests
 
         _world.Casting = false;
         Tick();
+        Tick();
         Assert.Equal("pickup-approach C0000001", LastCall);
     }
 
@@ -1373,6 +1377,7 @@ public class BrainScenarioTests
         Assert.Equal("лут: жду, пока упадёт", Brain.Status);
 
         _world.Ground.Add(new GroundItem(0, 0xC0000001, 3044, GroundItemKind.Money, new Position(3, 0, 0), "Монета"));
+        Tick();
         Tick();
 
         Assert.Equal("pickup-approach C0000001", LastCall);
@@ -1404,6 +1409,7 @@ public class BrainScenarioTests
         KillMobForLoot();
         _world.Ground.Add(new GroundItem(0, 0xC0000002, 8094, GroundItemKind.Item, new Position(9, 0, 0), "Мягкий мех"));
         Tick();
+        Tick();
 
         Assert.Equal(picked, _actions.Calls.Contains("pickup-approach C0000002"));
     }
@@ -1422,6 +1428,7 @@ public class BrainScenarioTests
         _world.Replace(mob, m => m with { State = NpcState.Dead });
         _world.Ground.Add(new GroundItem(0, 0xC0000001, 3044, GroundItemKind.Money, new Position(3, 0, 0), "Монета"));
         _world.Ground.Add(new GroundItem(0, 0xC0000002, 8094, GroundItemKind.Item, new Position(-12, 0, 0), "Мягкий мех"));
+        Tick();
         Tick();
         Assert.Equal("pickup-approach C0000001", LastCall);
 
@@ -1581,7 +1588,8 @@ public class BrainScenarioTests
         _world.Ground.Add(new GroundItem(0, 0xC0000003, 3044, GroundItemKind.Money, new Position(4, 0, 0), "Монета"));
 
         Tick();
-                Assert.Equal("pickup-approach C0000002", LastCall); // ляжет в стопку
+        Tick();
+        Assert.Equal("pickup-approach C0000002", LastCall); // ляжет в стопку
         _world.Ground.RemoveAt(1);
         Tick(2);
         Tick(1.5); // пауза между подборами 0.7–1.3 с
@@ -1604,7 +1612,8 @@ public class BrainScenarioTests
         // Два предмета подряд не поднялись (лежат на земле дольше 10 с)
         Tick();
         Tick(10.5);
-        Tick(2);
+        Tick(2); // водитель — ко второму
+        Tick();
         Tick(10.5);
         Tick(2);
 
@@ -1625,11 +1634,12 @@ public class BrainScenarioTests
         _world.AddSkill(330);
         KillMobForLoot();
         _world.Ground.Add(new GroundItem(0, 0xC0000002, 8094, GroundItemKind.Item, new Position(3, 0, 0), "Мягкий мех"));
+        Tick(); // водитель подвёл к меху
 
         for (var i = 0; i < 2; i++)
         {
             Tick();
-                    Assert.Equal("pickup-approach C0000002", LastCall);
+            Assert.Equal("pickup-approach C0000002", LastCall);
 
             _world.SetPet(1, hpRatio: 0.5f);
             _world.SetCooldown(330, 0);
@@ -1662,8 +1672,9 @@ public class BrainScenarioTests
         _world.Ground.Add(new GroundItem(0, 0xC0000001, 8083, GroundItemKind.Item, new Position(1, 0, 0), "Разорванный мех"));
         _world.Ground.Add(new GroundItem(0, 0xC0000002, 3044, GroundItemKind.Money, new Position(3, 0, 0), "Монета"));
         Tick();
+        Tick();
 
-                Assert.Equal("pickup-approach C0000002", LastCall);
+        Assert.Equal("pickup-approach C0000002", LastCall);
     }
 
     [Fact]
@@ -1678,7 +1689,8 @@ public class BrainScenarioTests
         _world.Replace(mob, m => m with { State = NpcState.Dead });
         _world.Ground.Add(new GroundItem(0, 0xC0000002, 3044, GroundItemKind.Money, new Position(3, 0, 0), "Монета"));
         Tick();
-                Assert.Equal("pickup-approach C0000002", LastCall);
+        Tick();
+        Assert.Equal("pickup-approach C0000002", LastCall);
 
         var attacker = _world.AddMob(0x80000009, "Медведь", 6, targetWid: FakeWorld.HostWid);
         _world.Ground.Clear();
@@ -2979,7 +2991,7 @@ public class BrainScenarioTests
     [Fact]
     public void LootIsApproachedTo2_5mThenPicked()
     {
-        OpenGround();
+        Driver.Teleport = false;
         _settings.Loot.Radius = 10;
         KillMobForLoot(); // моб умер в 2 м
         _world.Ground.Add(new GroundItem(0, 0xC0000002, 8094, GroundItemKind.Item, new Position(9, 0, 0), "Мягкий мех"));
@@ -2987,12 +2999,12 @@ public class BrainScenarioTests
         Tick();
         Tick();
         Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("pickup"));
-        Assert.StartsWith("move", LastCall);
+        Assert.Equal("drive (9,0; 0,0; h 0,0) дальность 2,5 — Мягкий мех", LastCall);
 
         _world.Position = new Position(7, 0, 0); // 2 м
+        Driver.Finish(DriveStatus.Arrived);
         Tick();
-        Tick();
-                Assert.Equal("pickup-approach C0000002", LastCall);
+        Assert.Equal("pickup-approach C0000002", LastCall);
     }
 
     [Fact]
