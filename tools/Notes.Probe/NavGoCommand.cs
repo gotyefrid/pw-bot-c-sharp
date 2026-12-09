@@ -101,11 +101,6 @@ internal static class NavGoCommand
         var start = reader.Read();
         // В воздухе — только лётом
         fly |= start.Host.Flying == true;
-        if (MapFiles.Open(gameDir, job.Map, data.GameFiles.Pck, out var problem) is not { } files)
-        {
-            Console.WriteLine($"❌ {problem}");
-            return 2;
-        }
         using var calls = GameCalls.Open(game, roots, data, CallTransport.Window, out var callsProblem);
         if (calls is null)
         {
@@ -121,17 +116,20 @@ internal static class NavGoCommand
                 Console.WriteLine($"{clock.Elapsed.TotalSeconds,6:0.0} {line}");
         }
 
-        var store = new NavStore(job.StoreRoot ?? NavStore.DefaultRoot);
-        var land = new Land(files, store.BodiesFor(profile.Id, files));
-        goal = NavPathCommand.WithFloor(land, goal);
-        var from = start.Host.Position;
-        Print($"Перс {Fmt(from)}, цель {Fmt(goal)}, по прямой {from.HorizontalDistanceTo(goal):0} м; склад {store.Root}"
-              + (margin is { } mm ? $"; обход агра, запас {mm:0.#} м" : ""));
-        using var nav = NavMap.Open(store, profile.Id, files, job.Settings, land, log: Print);
         var exe = NavCommand.FindNotesExe();
         if (exe is null)
             Print("⚠ Notes.exe не найден — квадраты без сетки строить некому");
-        var builds = exe is null ? null : new NavBuildService(exe, job with { GameDirectory = gameDir }, Print);
+        using var travel = TravelKit.Open(job with { GameDirectory = gameDir }, data.GameFiles.Pck, exe, Print);
+        if (travel is not { Files: { } files, Nav: { } nav })
+        {
+            Console.WriteLine($"❌ {travel.Problem}");
+            return 2;
+        }
+        var land = travel.Land;
+        goal = NavPathCommand.WithFloor(land, goal);
+        var from = start.Host.Position;
+        Print($"Перс {Fmt(from)}, цель {Fmt(goal)}, по прямой {from.HorizontalDistanceTo(goal):0} м; склад {travel.Store.Root}"
+              + (margin is { } mm ? $"; обход агра, запас {mm:0.#} м" : ""));
 
         // Снимок мира — каждый шаг водителя (перс), NPC и мобы — из него же
         WorldState world = start;
@@ -149,19 +147,7 @@ internal static class NavGoCommand
                 .Concat(fakeMobs.Select((f, i) => new NavMob(-1 - i, new Position(f.X, files.GroundAt(f.X, f.Y) ?? 0, f.Y), f.R, f.OnGround)))
                 .ToList());
 
-        // Воздушные карты квадратов — на лету (0,2–1 с), тела — из склада
-        var grid = new NavGrid(files.Width, files.Height, job.Settings);
-        var stored = store.BodiesFor(profile.Id, files);
-        var air = new AirNav(grid, quad =>
-        {
-            var (minX, minY, maxX, maxY) = files.QuadBounds(quad);
-            var built = Stopwatch.StartNew();
-            var map = Notes.Core.Travel.AirMap.Build(minX, minY, files.GroundAt, stored(quad) ?? files.BodiesIn(minX, minY, maxX, maxY));
-            Print($"Воздушная карта квадрата {quad}: {built.ElapsedMilliseconds} мс");
-            return map;
-        }, files.GroundAt, (x, h, y) => land.Blocked(x, y, h));
-        using var driver = new Driver(nav, land, new CallerControl(calls.Caller, Print), Host, Around,
-            builds is null ? null : (quad, at) => builds.Request(quad, at.X, at.Y), air);
+        using var driver = travel.Open(new CallerDriveControl(calls.Caller, text => Print($"⚠ {text}")), Host, Around);
         driver.Log += Print;
         driver.Stepped += (host, step) =>
         {
@@ -231,26 +217,6 @@ internal static class NavGoCommand
         }
 
         bool IsPid(string word) => int.TryParse(word, out var pid) && clients.Contains(pid);
-    }
-
-    // Команды водителя — вызовами игры: бег напрямик, «плыть» — полёт в точку (нет FlyTo на сервере — бег), «стоять» — бег в своё место
-    private sealed class CallerControl(GameCaller caller, Action<string> log) : IDriveControl
-    {
-        public void RunTo(Position point) => Report(caller.MoveTo(point, MoveWay.Straight));
-
-        public void SwimTo(Position point) => Report(caller.FlyTo(point) is { Ok: true } done ? done : caller.MoveTo(point, MoveWay.Straight));
-
-        public void Stand(Position at) => Report(caller.MoveTo(at, MoveWay.Straight));
-
-        public void FlyTo(Position point) => Report(caller.FlyTo(point));
-
-        public void ToggleFly() => Report(caller.ToggleFly());
-
-        private void Report(CallResult result)
-        {
-            if (!result.Ok)
-                log($"⚠ команда не ушла: {result.Details}");
-        }
     }
 
     private static string Move(DriveCommand c) => c.Move switch
