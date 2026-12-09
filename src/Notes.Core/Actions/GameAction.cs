@@ -179,6 +179,15 @@ public abstract class GameAction
     /// <summary>Сравнивает снимок в момент отправки и текущий.</summary>
     public abstract Verdict Check(WorldState start, WorldState now);
 
+    /// <summary>
+    /// Исполнитель больше не ждёт действия без итога из игры: вытеснено важнее, срок вышел, всё забыто (<paramref name="stop"/> —
+    /// false) или его забыл сам хозяин (true). Зовётся под замком исполнителя и до отправки вытеснившего. По умолчанию — ничего: игра
+    /// сама заменит работу следующей.
+    /// </summary>
+    public virtual void Dropped(GameControl control, bool stop)
+    {
+    }
+
     public override string ToString() => Name;
 }
 

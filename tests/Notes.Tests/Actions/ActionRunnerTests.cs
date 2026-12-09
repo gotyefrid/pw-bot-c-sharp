@@ -7,6 +7,7 @@ using Notes.Core.Actions;
 using Notes.Core.Calls;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
+using Notes.Core.Travel;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
@@ -1151,5 +1152,114 @@ public class ActionRunnerTests
         public CallResult Gather(GroundItem resource) => Slow();
         public CallResult ToggleFly() => Slow();
         public CallResult FlyTo(Position point) => Slow();
+    }
+
+    // ── Поход водителем (DriveAction) ──────────────────────────────────────────
+
+    private (ActionRunner Runner, FakeDriver Driver) WithDriver()
+    {
+        var driver = new FakeDriver(_actions, _world);
+        return (new ActionRunner(new GameControl(_actions, driver: driver), NullLogger.Instance), driver);
+    }
+
+    private static DriveAction Trip(float x = 30) => new(new Position(x, 0, 0), new DriveOptions { What = "банкиру" });
+
+    [Fact]
+    public void DriveDisplacedBySkill_ReleasedBeforeCast()
+    {
+        // Иначе шаг водителя пошлёт «бежать» сразу после каста и собьёт его
+        var (runner, driver) = WithDriver();
+        _world.AddSkill(330);
+        var trip = Trip();
+        Assert.True(runner.Submit(Bot, trip, _world.Snapshot()).Sent);
+
+        Assert.True(runner.Submit(Bot, UrgentHeal(), _world.Snapshot()).Sent);
+
+        Assert.Equal([$"drive {trip.Goal} — банкиру", "drive отпущен", $"apply 330 {FakeWorld.PetWid:X}"], _actions.Calls);
+        Assert.Equal(DriveStatus.Stopped, driver.State.Status);
+    }
+
+    [Fact]
+    public void DriveForgottenByOwner_Stands()
+    {
+        var (runner, _) = WithDriver();
+        var trip = Trip();
+        runner.Submit(Bot, trip, _world.Snapshot());
+
+        runner.Forget(trip);
+
+        Assert.Equal($"drive {_world.Position} стоять", _actions.Calls.Last());
+        Assert.Empty(runner.Pending);
+    }
+
+    [Fact]
+    public void DriveTimeout_Released()
+    {
+        var (runner, _) = WithDriver();
+        var trip = new DriveAction(new Position(30, 0, 0), new DriveOptions { Limit = TimeSpan.FromSeconds(5) });
+        runner.Submit(Bot, trip, _world.Snapshot());
+
+        Assert.Empty(runner.Update(_world.Wait(4).Snapshot()));
+        Assert.Equal(ActionStatus.Timeout, Single(runner.Update(_world.Wait(1.5).Snapshot())).Status);
+        Assert.Equal("drive отпущен", _actions.Calls.Last());
+    }
+
+    [Fact]
+    public void DriveReplacedOrCleared_Released()
+    {
+        var (runner, driver) = WithDriver();
+        runner.Submit(Bot, Trip(), _world.Snapshot());
+        runner.Replace(Bot, Trip(40), _world.Snapshot());
+        Assert.Equal("drive отпущен", _actions.Calls[1]);
+        Assert.Equal(2, driver.State.Trip);
+        Assert.False(driver.State.Done);
+
+        runner.Clear();
+        Assert.Equal("drive отпущен", _actions.Calls.Last());
+        Assert.True(driver.State.Done);
+    }
+
+    [Theory]
+    [InlineData(DriveStatus.Arrived, ActionStatus.Confirmed)]
+    [InlineData(DriveStatus.Failed, ActionStatus.Rejected)]
+    [InlineData(DriveStatus.Stopped, ActionStatus.Cancelled)]
+    public void DriveOutcomeIsTripOutcome(DriveStatus status, ActionStatus expected)
+    {
+        var (runner, driver) = WithDriver();
+        runner.Submit(Bot, Trip(), _world.Snapshot());
+        Assert.Empty(runner.Update(_world.Wait(0.3).Snapshot()));
+
+        driver.Finish(status, "почему");
+        var outcome = Single(runner.Update(_world.Wait(0.3).Snapshot()));
+
+        Assert.Equal(expected, outcome.Status);
+        Assert.Equal("почему", outcome.Details);
+    }
+
+    [Fact]
+    public void DriveCancelledWhenDriverTookOtherTrip_AndDoesNotMoveItsGoal()
+    {
+        var (runner, driver) = WithDriver();
+        var trip = Trip();
+        runner.Submit(Bot, trip, _world.Snapshot());
+        driver.Go(new Position(0, 0, 50));     // поход начал кто-то другой (агент)
+
+        trip.MoveGoal(new Position(35, 0, 0));
+        Assert.Equal(50, driver.State.Goal.Y);
+        Assert.Equal(ActionStatus.Cancelled, Single(runner.Update(_world.Wait(0.3).Snapshot())).Status);
+    }
+
+    [Fact]
+    public void DriveTeleportArrives_AndWithoutDriverNotSent()
+    {
+        var (runner, driver) = WithDriver();
+        driver.Teleport = true;
+        runner.Submit(Bot, Trip(), _world.Snapshot());
+        Assert.Equal(ActionStatus.Confirmed, Single(runner.Update(_world.Wait(0.3).Snapshot())).Status);
+        Assert.Equal(30, _world.Position.X);
+
+        var refused = _runner.Submit(Bot, Trip(), _world.Snapshot());
+        Assert.Equal(SubmitStatus.Failed, refused.Status);
+        Assert.Equal("водителя нет", refused.Outcome!.Details);
     }
 }

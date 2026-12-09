@@ -157,8 +157,12 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
     {
         lock (_lock)
         {
-            if (_pending.RemoveAll(p => p.Action.Key == action.Key && p.Action.Owner == owner) > 0)
+            foreach (var old in _pending.Where(p => p.Action.Key == action.Key && p.Action.Owner == owner).ToList())
+            {
+                _pending.Remove(old);
+                old.Action.Dropped(Control, stop: false);
                 log.Debug($"↺ {action.Name}");
+            }
             return Submit(owner, action, now);
         }
     }
@@ -269,6 +273,8 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
             return holder.Name;
 
         _pending.RemoveAt(index);
+        // До отправки нового: водитель не пошлёт «бежать» поверх каста
+        holder.Dropped(Control, stop: false);
         reports.Add(new ActionOutcome(holder, ActionStatus.Cancelled, $"важнее: {action.Name}", now.Time - waiting.Start.Time));
         return null;
     }
@@ -307,6 +313,8 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
                     continue;
 
                 _pending.RemoveAt(i);
+                if (verdict.Kind == VerdictKind.Pending)
+                    action.Dropped(Control, stop: false);
                 done.Add(outcome);
             }
         }
@@ -345,7 +353,10 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
         lock (_lock)
         {
             if (_pending.RemoveAll(p => p.Action == action) > 0)
+            {
+                action.Dropped(Control, stop: true);
                 log.Debug($"✕ {action.Name}");
+            }
         }
     }
 
@@ -353,7 +364,11 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
     public void Clear()
     {
         lock (_lock)
+        {
+            foreach (var waiting in _pending)
+                waiting.Action.Dropped(Control, stop: false);
             _pending.Clear();
+        }
     }
 
     private void Report(ActionOutcome outcome)
