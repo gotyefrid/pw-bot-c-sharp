@@ -60,6 +60,9 @@ public sealed class BrainContext
     /// <summary>Наш умный путь (рельеф, тела, агр) для <see cref="SmartWalk"/>; null — рельефа нет, ходим как раньше.</summary>
     public Navigation.PathPlanner? Planner { get; init; }
 
+    /// <summary>Местность нового пути (глубина, суша, этаж — без хода); null — файлов игры нет.</summary>
+    public Travel.Land? Land { get; init; }
+
     /// <summary>Блокнот ресурсов: что пропало у нас на глазах и когда — обход ждёт у точки появления; null — не знаем (не ждём).</summary>
     public Resources.IGoneResources? GoneResources { get; init; }
 

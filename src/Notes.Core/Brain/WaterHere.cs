@@ -1,5 +1,7 @@
-﻿using System.Globalization;
+﻿using System;
+using System.Globalization;
 using Notes.Core.Navigation;
+using Notes.Core.Travel;
 using Notes.Core.World;
 
 namespace Notes.Core.Brain;
@@ -29,15 +31,23 @@ public readonly record struct WaterHere(bool Swimming, float? Depth, bool Shore 
     public bool Wading => !Swimming && Depth > 0;
 
     public static WaterHere Of(HostState host, PathPlanner? planner)
+        => Of(host, planner is null ? null : planner.WaterDepth, planner is null ? null : planner.WaterWithin);
+
+    /// <summary>То же по Местности нового пути (<see cref="Land.WaterDepth"/>, <see cref="Land.WaterWithin"/>).</summary>
+    public static WaterHere Of(HostState host, Land? land)
+        => Of(host, land is null ? null : land.WaterDepth, land is null ? null : land.WaterWithin);
+
+    private static WaterHere Of(HostState host, Func<float, float, float?, float?>? waterDepth,
+        Func<float, float, float, float?, bool?>? waterWithin)
     {
         if (host.Flying == true)
             return Dry;
         // Глубина — под ногами: на мосту над водой — суша
         var at = host.Position;
-        var depth = planner?.WaterDepth(at.X, at.Y, at.Height);
+        var depth = waterDepth?.Invoke(at.X, at.Y, at.Height);
         var water = new WaterHere(host.InWater == true, depth);
         return water.Wet || depth is null ? water
-            : water with { Shore = planner!.WaterWithin(at.X, at.Y, ShoreRadius, at.Height) == true };
+            : water with { Shore = waterWithin!(at.X, at.Y, ShoreRadius, at.Height) == true };
     }
 
     public override string ToString()

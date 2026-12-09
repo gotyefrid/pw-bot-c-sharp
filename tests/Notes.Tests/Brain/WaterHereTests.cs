@@ -1,6 +1,7 @@
-using Notes.Core.Brain;
+﻿using Notes.Core.Brain;
 using Notes.Core.GameFiles;
 using Notes.Core.Navigation;
+using Notes.Core.Travel;
 using Notes.Core.World;
 using Xunit;
 
@@ -53,6 +54,21 @@ public class WaterHereTests
         // С полёта над мостом садимся на него — под нами суша; над водой рядом — вода
         Assert.Equal(0f, planner.WaterDepth(5, 2, 240));
         Assert.Equal(12f, planner.WaterDepth(20, 2, 240));
+    }
+
+    [Fact]
+    public void OnLand_BridgeIsDryUnderItWetShoreNearWater()
+    {
+        // Тот же мост по Местности нового пути
+        var land = new Land((_, _) => 204, [Notes.Tests.Travel.Bricks.Box(0, 0, 218.04f, 10, 4, 218.54f)],
+            Notes.Tests.Travel.Bricks.Pool(-50, -50, 100, 216));
+
+        Assert.Equal(12f, WaterHere.Of(Host(-5, 214f, 2, swimming: true), land).Depth);  // плывёт — вода
+        var bridge = WaterHere.Of(Host(2, 218.54f, 2), land);
+        Assert.Equal(0f, bridge.Depth);                                                // на настиле — суша
+        Assert.True(bridge.Shore);                                                     // вода у края настила — берег
+        Assert.Equal(WaterHere.Dry, WaterHere.Of(Host(-5, 240f, 2) with { Flying = true }, land)); // в полёте — не в воде
+        Assert.Equal(new WaterHere(false, null), WaterHere.Of(Host(2, 218.54f, 2), (Land?)null)); // Местности нет — не знаем
     }
 
     private static HostState Host(float x, float h, float y, bool swimming = false)
