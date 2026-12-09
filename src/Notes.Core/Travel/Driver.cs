@@ -43,7 +43,7 @@ public sealed class Driver : IDriver, IDisposable
     private const float GoalMoved = 3;
     private static readonly TimeSpan GoalMoveEvery = TimeSpan.FromSeconds(1);
     // Шар агра при постройке пути — с запасом сверх настройки (путь вплотную к агру: каждый шаг моба — новый путь)
-    private const float AggroExtra = 2;
+    public const float AggroExtra = 2;
 
     private readonly IDriveMap _map;
     private readonly Land _land;

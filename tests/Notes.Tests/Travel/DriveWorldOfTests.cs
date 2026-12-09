@@ -1,0 +1,105 @@
+using System.Linq;
+using Notes.Core.Travel;
+using Notes.Core.World;
+using Notes.Tests.Fakes;
+using Xunit;
+
+namespace Notes.Tests.Travel;
+
+public class DriveWorldOfTests
+{
+    private readonly FakeWorld _world = new();
+    private readonly DriveWorldOf _of = new();
+
+    // Агрессивный моб в (x; y) с агром 10 м
+    private NpcInfo Wolf(uint wid, float x, float y = 0)
+    {
+        var wolf = new NpcInfo(wid, wid, NpcKind.Mob, NpcState.Standing, 0, new Position(x, 0, y), "Волк", 100)
+            { Aggressive = true, AggroRadius = 10 };
+        _world.Npcs.Add(wolf);
+        return wolf;
+    }
+
+    private DriveWorld Read(Position? goal = null, float margin = 0, Position? near = null) => _of.Read(_world.Snapshot(), goal, margin, near);
+
+    [Fact]
+    public void NpcsAreBoxesByBodyAndDeadAreSkipped()
+    {
+        _world.Npcs.Add(new NpcInfo(1, 1, NpcKind.Npc, NpcState.Standing, 0, new Position(5, 0, 5), "Банкир", 100)
+            { Body = new NpcBody(0.8f, 2.5f) });
+        _world.Npcs.Add(new NpcInfo(2, 2, NpcKind.Npc, NpcState.Dead, 0, new Position(7, 0, 7), "Стражник", 0));
+
+        var npc = Assert.Single(Read().Npcs);
+
+        Assert.Equal(new NavNpc(1, new Position(5, 0, 5), 0.8f, 2.5f), npc);
+    }
+
+    [Fact]
+    public void OnlyLivingAggressiveMobsNotInTargetAreObstacles()
+    {
+        Wolf(1, 50);
+        Wolf(2, 60);
+        _world.Npcs.Add(new NpcInfo(3, 3, NpcKind.Mob, NpcState.Standing, 0, new Position(70, 0, 0), "Заяц", 100) { Aggressive = false, AggroRadius = 10 });
+        _world.Npcs.Add(new NpcInfo(4, 4, NpcKind.Mob, NpcState.Dead, 0, new Position(80, 0, 0), "Волк", 0) { Aggressive = true, AggroRadius = 10 });
+        _world.TargetWid = 2;
+
+        var mob = Assert.Single(Read().Mobs);
+
+        Assert.Equal(new NavMob(1, new Position(50, 0, 0), 10), mob);
+    }
+
+    [Fact]
+    public void GuardOfGoalIsNotObstacle()
+    {
+        // Ресурс в 8 м от волка — в его агре: волк — сторож, его не обходим; второй волк в стороне — обходим
+        Wolf(1, 50);
+        Wolf(2, 50, 40);
+
+        var mobs = Read(goal: new Position(58, 0, 0)).Mobs;
+
+        Assert.Equal([2L], mobs.Select(m => m.Id));
+    }
+
+    [Fact]
+    public void GuardCountsMarginOfDriver()
+    {
+        // Цель в 11 м от волка: без запаса — не в агре, с запасом водителя (2 м) — в агре
+        Wolf(1, 50);
+
+        Assert.Single(Read(goal: new Position(61, 0, 0)).Mobs);
+        Assert.Empty(Read(goal: new Position(61, 0, 0), margin: Driver.AggroExtra).Mobs);
+    }
+
+    [Fact]
+    public void GuardOfWhatWeApproachIsNotObstacle()
+    {
+        // Встать на дальности от моба-цели боя: место вне агра волка, а сам моб (near) — у волка
+        Wolf(1, 50);
+
+        Assert.Empty(Read(goal: new Position(30, 0, 0), near: new Position(55, 0, 0)).Mobs);
+    }
+
+    [Fact]
+    public void WalkingMobHasBallsAheadWithOwnIds()
+    {
+        // Волк идёт по y со скоростью 2 м/с: шары вперёд по ходу (до 5 с × 2 м/с), номера разные, назад — нет
+        var wolf = Wolf(1, 50);
+        for (var i = 0; i <= 4; i++)
+        {
+            _world.Replace(wolf, w => w with { Position = new Position(50, 0, -2 + i * 0.5f) });
+            if (i < 4)
+            {
+                Read();
+                _world.Wait(0.25);
+            }
+        }
+
+        var mobs = Read().Mobs;
+
+        Assert.True(mobs.Count > 1);
+        Assert.Equal(mobs.Count, mobs.Select(m => m.Id).Distinct().Count());
+        Assert.All(mobs, m => Assert.Equal(1u, (uint)m.Id));
+        Assert.Contains(mobs, m => m.At.Y >= 9);
+        Assert.DoesNotContain(mobs, m => m.At.Y < 0);
+    }
+}

@@ -1,0 +1,78 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Notes.Core.World;
+
+namespace Notes.Core.Travel;
+
+/// <summary>
+/// Препятствия водителю (<see cref="DriveWorld"/>) из снимка мира: NPC — коробки по телу модели, живые мобы, нападающие сами, —
+/// шары агра; идущий моб — ещё шары вперёд по ходу (<see cref="MobMotion"/>, не дальше <see cref="MobMotion.MaxAhead"/> с: пока
+/// дойдём до края его агра, он пройдёт столько). Не препятствие:
+/// <list type="bullet">
+/// <item>моб в цели перса — к нему и идём;</item>
+/// <item>«сторожа» цели — моб, чей шар (с запасом водителя) накрывает цель похода или то, к чему идём, — все его шары. Его всё
+/// равно не обойти: идём к ресурсу у него, драться будем там. Иначе каждый путь к цели платит вход в его агр, поиск перебирает
+/// сотни метров и выходит крюк, новый при каждом пересчёте (05.12: прямо 11 м — путь 98 м).</item>
+/// </list>
+/// Один на водителя: помнит, куда шли мобы.
+/// </summary>
+public sealed class DriveWorldOf
+{
+    // По земле шар агра проверяется на высоте груди перса, как у сетки
+    private const float Chest = 1f;
+    // Скорость перса не прочитана — столько, м/с
+    private const float DefaultSpeed = 5f;
+
+    private readonly MobMotion _motion = new();
+
+    /// <param name="goal">Цель похода (<see cref="DriveState.Goal"/>); null — похода нет, сторожей нет.</param>
+    /// <param name="margin">Запас к радиусу агра, как его ставит водитель (настройка + <see cref="Driver.AggroExtra"/>), м: им
+    /// решается, накрывает ли шар цель, и шагают шары вперёд по ходу.</param>
+    /// <param name="near">К чему идём, если <paramref name="goal"/> — место рядом с ним (встать на дальности).</param>
+    public DriveWorld Read(WorldState world, Position? goal, float margin, Position? near = null)
+    {
+        _motion.Observe(world.Time, world.Npcs);
+        var host = world.Host;
+        var here = host.Position;
+        var air = host.Flying == true;
+        var speed = Math.Max(1f, (air ? host.FlySpeed : host.RunSpeed) ?? DefaultSpeed);
+        var lift = air ? 0 : Chest;
+
+        var npcs = world.Npcs.Where(n => n is { Kind: NpcKind.Npc, IsDead: false })
+            .Select(n => new NavNpc(n.Wid, n.Position, n.Body?.Radius ?? 0, n.Body?.Height ?? 0)).ToList();
+        var mobs = new List<NavMob>();
+        foreach (var m in world.Mobs.Where(m => m is { IsDead: false, Aggressive: true, AggroRadius: > 0 } && m.Wid != host.TargetWid))
+        {
+            var onGround = m.Habitat is null || m.Lives(Habitat.Ground) && !m.Lives(Habitat.Air);
+            var balls = Balls(m, margin, here, speed);
+            if (balls.Any(at => Covers(at, m.AggroRadius + margin, goal, lift) || Covers(at, m.AggroRadius + margin, near, lift)))
+                continue;
+            // Шары одного моба — свои номера: сетка держит препятствия по номеру (WID — младшие 32 бита)
+            mobs.AddRange(balls.Select((at, i) => new NavMob((long)i << 32 | m.Wid, at, m.AggroRadius, onGround)));
+        }
+        return new DriveWorld(npcs, mobs);
+    }
+
+    // Где моб сейчас и, если идёт, — где будет по ходу: шаги по полрадиуса, чтобы между шарами не было щелей
+    private List<Position> Balls(NpcInfo m, float margin, Position here, float speed)
+    {
+        var balls = new List<Position> { m.Position };
+        var v = _motion.Velocity(m.Wid);
+        if (v is { X: 0, Y: 0, Height: 0 })
+            return balls;
+        var radius = m.AggroRadius + margin;
+        var ahead = Math.Min(MobMotion.MaxAhead, Math.Max(0, here.DistanceTo(m.Position) - radius) / speed);
+        var travel = (float)Math.Sqrt(v.X * v.X + v.Y * v.Y + v.Height * v.Height) * ahead;
+        var steps = (int)Math.Ceiling(travel / (radius / 2));
+        for (var i = 1; i <= steps; i++)
+        {
+            var t = ahead * i / steps;
+            balls.Add(new Position(m.Position.X + v.X * t, m.Position.Height + v.Height * t, m.Position.Y + v.Y * t));
+        }
+        return balls;
+    }
+
+    private static bool Covers(Position ball, float radius, Position? point, float lift)
+        => point is { } p && ball.DistanceTo(new Position(p.X, p.Height + lift, p.Y)) <= radius;
+}
