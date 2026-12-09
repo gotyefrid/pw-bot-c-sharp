@@ -20,6 +20,12 @@ public interface IDriveMap
     void SetNpcs(IEnumerable<NavNpc> npcs);
 
     void SetMobs(IEnumerable<NavMob> mobs, float margin);
+
+    /// <summary>Квадрат у точки и построена ли там сетка — по складу, без загрузки в память; null — за краем карты.</summary>
+    (int Quad, bool Built)? Stored(float x, float y);
+
+    /// <summary>Подгрузить место у точки заранее (не ждать ответа).</summary>
+    void Want(Position at);
 }
 
 public enum DriveStatus
@@ -106,7 +112,8 @@ public sealed record DriveStep(DriveCommand? Command, IReadOnlyList<string> Log,
 /// бега и на 10 %. Бег — к ближайшему повороту дальше 0,45 м; за 1 м до поворота, если следующая точка видна напрямую, — сразу к
 /// ней. Этаж: ноги дальше 1 м от пола пути — путь заново. Застрял (стоит 1,5 с или 2,5 с не ближе к точке) — место впереди
 /// запрещается на минуту, путь в обход; больше 8 раз — «не дойти». Цель занята или недостижима — дошёл до ближайшего места, ближе
-/// нельзя: «дошёл» с причиной. Конец — «стоять».
+/// нельзя: «дошёл» с причиной. Цель дальше 200 м — участками: путь к точке на прямой к цели по построенному, у неё — следующий;
+/// квадраты впереди по прямой строятся заранее. Конец — «стоять».
 /// </para>
 /// </summary>
 public sealed class GroundDrive
@@ -141,11 +148,29 @@ public sealed class GroundDrive
     private const float BetterBy = NavCosts.RunSpeed, BetterShare = 0.1f;
     // «Рядовой» новый путь (все точки в стольких м от старого) — без строки в лог
     private const float SameRoute = 3f;
+    // Дальняя цель — участками: точка участка на прямой к цели не дальше LegLength (в памяти — квадраты у перса и у точки), по
+    // построенному (проверка через LegStep); ближе LegNear к ней — следующий участок
+    public const float LegLength = 200f;
+    private const float LegStep = 16f, LegNear = 50f;
+    // Участок не приблизил к цели хотя бы на LegProgress — «пустой»; больше MaxIdleLegs подряд — «не дойти»
+    private const float LegProgress = 25f;
+    private const int MaxIdleLegs = 3;
+    // Квадраты впереди по прямой к цели (до BuildReach м, через BuildStep) — непостроенный строить заранее, проверка раз в BuildEvery
+    private const float BuildReach = 2048f, BuildStep = 32f;
+    public static readonly TimeSpan BuildEvery = TimeSpan.FromSeconds(10);
 
     private readonly IDriveMap _map;
     private readonly Land _land;
     private readonly Position _goal;
     private readonly DriveOptions _options;
+    // Куда ищем путь сейчас: цель или точка участка
+    private Position _leg;
+    private bool _legDone;
+    private float? _legLeft;
+    private int _legsIdle;
+    private DateTime _buildCheckAt;
+    // «Автопуть не работает» сказано — при пути по сетке сказать, что снова работает
+    private bool _downLogged;
     private static readonly NavCosts Default = new();
     // Цены шага: из настроек и скоростей перса сейчас (бафы меняют их по ходу)
     private NavCosts _costs = Default;
@@ -185,7 +210,7 @@ public sealed class GroundDrive
     {
         _map = map;
         _land = land;
-        _goal = goal;
+        _goal = _leg = goal;
         _options = options ?? new DriveOptions();
     }
 
@@ -226,6 +251,10 @@ public sealed class GroundDrive
         Collect(now, at, swim);
         if (Done)
             return Emit();
+        Legs(at, swim);
+        if (Done)
+            return Emit();
+        BuildAhead(now, at);
         Plan(now, MapPoint(at, swim));
 
         if (_status == DriveStatus.Waiting)
@@ -238,10 +267,10 @@ public sealed class GroundDrive
                 return Emit();
             }
             GoDirect(now, at, $"сетка не загрузилась за {LoadingWait.TotalSeconds:0} с — иду напрямик");
-            Log($"Автопуть не работает: {_reason}");
+            Down($"Автопуть не работает: {_reason}");
         }
 
-        var target = _status == DriveStatus.Walking ? Follow(now, at, swim) : _goal;
+        var target = _status == DriveStatus.Walking ? Follow(now, at, swim) : _leg;
         if (Done)
             return Emit();
         CheckStuck(now, at, target, swim);
@@ -267,7 +296,7 @@ public sealed class GroundDrive
         if (_plan is not null || (now < _nextPlan && !_force))
             return;
         (_planForce, _force, _nextPlan) = (_force, false, now + Replan);
-        _plan = _map.FindPath(at, _goal, _costs);
+        _plan = _map.FindPath(at, _leg, _costs);
         _planOld = _status == DriveStatus.Walking && _route is not null && !_planForce
             ? _map.RouteCost(at, _route.Points.Skip(_next).Select(p => p.At).ToList(), _costs)
             : null;
@@ -293,8 +322,7 @@ public sealed class GroundDrive
                 if (_noMeshLog is null || now - _noMeshLog >= NoMeshLogEvery)
                 {
                     _noMeshLog = now;
-                    _build = route.Quad;
-                    Log($"Автопуть не работает: строится карта квадрата {route.Quad} (готово {(route.Built ?? 0) * 100:0} %) — иду напрямик");
+                    Down($"Автопуть не работает: строится карта квадрата {route.Quad} (готово {(route.Built ?? 0) * 100:0} %) — иду напрямик");
                 }
                 return;
             case NavRouteStatus.Loading:
@@ -310,17 +338,23 @@ public sealed class GroundDrive
                 if (_status != DriveStatus.Direct)
                 {
                     GoDirect(now, at, $"{route.Reason} — иду напрямик");
-                    Log($"Автопуть не работает: {_reason}");
+                    Down($"Автопуть не работает: {_reason}");
                 }
                 return;
             case NavRouteStatus.GoalOff:
-                Fail($"не дойти: {route.Reason}", at, swim);
+                // Точка участка вне сетки (в скале, в теле) — к ней напрямик, у неё — следующий участок
+                if (_leg != _goal)
+                    GoDirect(now, at, $"участок: {route.Reason} — напрямик");
+                else
+                    Fail($"не дойти: {route.Reason}", at, swim);
                 return;
         }
         if (!route.HasPath)
         {
-            // Путь из одной точки — уже на месте (дошёл ли — решает проверка цели); цель занята — ближе нельзя, дошёл
-            if (route.Status == NavRouteStatus.Nearest)
+            // Путь из одной точки — уже на месте (дошёл ли — решает проверка цели); цель занята — ближе нельзя, дошёл; точка участка — следующий
+            if (_leg != _goal)
+                _legDone = true;
+            else if (route.Status == NavRouteStatus.Nearest)
                 Finish(DriveStatus.Arrived, $"ближе нельзя: {route.Reason}", at, swim);
             else if (route.Status != NavRouteStatus.Found)
                 Fail($"не дойти: {route.Reason}", at, swim);
@@ -345,7 +379,8 @@ public sealed class GroundDrive
     private void Adopt(NavRoute route, DateTime now, Position at, string? why)
     {
         var quiet = why is null && _status == DriveStatus.Walking && _route is not null && Similar(_route, _next, route);
-        var wasDirect = _status == DriveStatus.Direct;
+        var wasDirect = _status == DriveStatus.Direct && _downLogged;
+        _downLogged = false;
         (_route, _next, _routeEnded, _peek, _peekedAt) = (route, 1, false, null, -1);
         // Шёл и идёт дальше — счёт «стою» не сбрасывать: рядовой новый путь раз в 0,5 с иначе прятал бы застревание
         if (_status == DriveStatus.Walking)
@@ -363,9 +398,75 @@ public sealed class GroundDrive
         if (_status != DriveStatus.Direct)
         {
             (_status, _route, _next, _peek, _waitSince) = (DriveStatus.Direct, null, 0, null, null);
-            Reset(now, at, _goal);
+            Reset(now, at, _leg);
         }
         _reason = reason;
+    }
+
+    // ── Дальняя цель — участками ──
+
+    // Цель дальше участка — путь к точке на прямой к ней: не дальше LegLength и по построенному (край готового — конец участка;
+    // готового впереди нет — точка дальше, поиск ответит «нет сетки»: напрямик и стройка). У точки участка или в конце пути к ней —
+    // следующий; следующее место подгружается заранее. Участки подряд не приближают к цели — «не дойти».
+    private void Legs(Position at, bool swim)
+    {
+        var left = Flat(at, _goal);
+        if (left <= LegLength)
+        {
+            if (_leg != _goal)
+                (_leg, _force) = (_goal, true);
+            return;
+        }
+        if (_leg != _goal && !_legDone && Flat(at, _leg) > LegNear)
+            return;
+        _legDone = false;
+        if (_legLeft is { } before && left > before - LegProgress)
+        {
+            if (++_legsIdle > MaxIdleLegs)
+            {
+                Fail($"не дойти: участки не приближают к цели ({MaxIdleLegs} подряд)", at, swim);
+                return;
+            }
+        }
+        else
+            _legsIdle = 0;
+        _legLeft = left;
+        float dx = (_goal.X - at.X) / left, dy = (_goal.Y - at.Y) / left;
+        var reach = 0f;
+        for (var d = LegStep; d <= LegLength + 1e-3f; d += LegStep)
+        {
+            if (_map.Stored(at.X + dx * d, at.Y + dy * d) is not { Built: true })
+                break;
+            reach = d;
+        }
+        var length = reach >= LegNear ? reach : LegLength;
+        _leg = LegPoint(at.X + dx * length, at.Y + dy * length, at.Height);
+        var next = Math.Min(left, length + LegLength);
+        _map.Want(LegPoint(at.X + dx * next, at.Y + dy * next, at.Height));
+        _force = true;
+        Log($"Участок: {length:0} м по прямой к цели{(reach >= LegNear ? "" : " (дальше карты нет)")}, до цели {left:0} м");
+    }
+
+    // Точка участка: пол — рельеф или вода над ним (сетка на воде — по поверхности)
+    private Position LegPoint(float x, float y, float fallback)
+        => new(x, Math.Max(_land.GroundAt(x, y) ?? fallback, _land.WaterSurface(x, y) ?? float.MinValue), y);
+
+    // Непостроенный квадрат впереди на прямой к цели — попросить строить, пока до него далеко
+    private void BuildAhead(DateTime now, Position at)
+    {
+        if (now < _buildCheckAt)
+            return;
+        _buildCheckAt = now + BuildEvery;
+        var left = Flat(at, _goal);
+        if (left < 1)
+            return;
+        float dx = (_goal.X - at.X) / left, dy = (_goal.Y - at.Y) / left;
+        for (var d = 0f; d <= Math.Min(left, BuildReach); d += BuildStep)
+            if (_map.Stored(at.X + dx * d, at.Y + dy * d) is { Built: false } place)
+            {
+                _build ??= place.Quad;
+                return;
+            }
     }
 
     // ── Ведение по точкам ──
@@ -377,7 +478,7 @@ public sealed class GroundDrive
             Advance(now, at);
         if (_next == points.Count - 1 && Passed(at, points[_next], swim))
         {
-            EndOfRoute(at, swim);
+            EndOfRoute(now, at, swim);
             return points[_next].At;
         }
 
@@ -414,12 +515,19 @@ public sealed class GroundDrive
     }
 
     // Дошёл до последней точки, а цель не «дошли»
-    private void EndOfRoute(Position at, bool swim)
+    private void EndOfRoute(DateTime now, Position at, bool swim)
     {
         if (_routeEnded)
             return;
         _routeEnded = true;
         var route = _route!;
+        // Конец участка — следующий; пока путь по нему не найден (квадрат грузится) — по прямой, а не стоять
+        if (_leg != _goal)
+        {
+            _legDone = true;
+            GoDirect(now, at, "участок пройден, ищу путь дальше");
+            return;
+        }
         // Цель занята (NPC, камень) или недостижима — дошёл до ближайшего места, ближе нельзя
         if (route.Status == NavRouteStatus.Nearest)
         {
@@ -567,6 +675,12 @@ public sealed class GroundDrive
     private string About() => _options.What.Length > 0 ? $" к {_options.What}" : "";
 
     private void Log(string line) => _log.Add(line);
+
+    private void Down(string line)
+    {
+        _downLogged = true;
+        Log(line);
+    }
 
     private DriveStep Emit()
     {

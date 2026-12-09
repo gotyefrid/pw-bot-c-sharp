@@ -106,12 +106,18 @@ public sealed class NavMap : IDriveMap, IDisposable
     // Снаружи: очередь владельцу и состояние частей для Place
     private readonly BlockingCollection<Action> _jobs = new();
     private readonly ConcurrentDictionary<(int Quad, int Part), NavPlace> _places = new();
+    // Готовность частей в складе для водителя (что строить заранее): готовая — навсегда, нет — проверить снова через RecheckMissing
+    private readonly Func<int, int, bool> _built;
+    private readonly ConcurrentDictionary<(int Quad, int Part), (bool Built, DateTime At)> _stored = new();
     private readonly Thread _owner;
 
-    public NavMap(NavGrid grid, Func<int, int, NavPart?> readPart, Land land, NavMapOptions? options = null, Action<string>? log = null)
+    /// <param name="built">Готова ли часть (квадрат, часть) в складе — без чтения слоёв; null — по <paramref name="readPart"/>.</param>
+    public NavMap(NavGrid grid, Func<int, int, NavPart?> readPart, Land land, NavMapOptions? options = null, Action<string>? log = null,
+        Func<int, int, bool>? built = null)
     {
         _grid = grid;
         _readPart = readPart;
+        _built = built ?? ((quad, part) => readPart(quad, part) is not null);
         _land = land;
         _options = options ?? new NavMapOptions();
         _log = log;
@@ -149,8 +155,9 @@ public sealed class NavMap : IDriveMap, IDisposable
     {
         var grid = new NavGrid(files.Width, files.Height, settings);
         var prints = new ConcurrentDictionary<int, string>();
-        return new NavMap(grid, (quad, part) => store.ReadPart(server, files.Map, quad, part, settings,
-            prints.GetOrAdd(quad, q => NavStore.Fingerprint(files.GameDirectory, files.Map, grid, q))), land, options, log);
+        string Print(int quad) => prints.GetOrAdd(quad, q => NavStore.Fingerprint(files.GameDirectory, files.Map, grid, q));
+        return new NavMap(grid, (quad, part) => store.ReadPart(server, files.Map, quad, part, settings, Print(quad)), land, options, log,
+            (quad, part) => store.IsBuilt(server, files.Map, quad, part, settings, Print(quad)));
     }
 
     public NavGrid Grid => _grid;
@@ -169,6 +176,21 @@ public sealed class NavMap : IDriveMap, IDisposable
         Post(() => Ensure([(x, y)]));
         return PlaceKnown(quad, x, y);
     }
+
+    /// <summary>Квадрат у точки и готова ли там часть в складе (без загрузки в память); null — за краем карты.</summary>
+    public (int Quad, bool Built)? Stored(float x, float y)
+    {
+        if (_grid.QuadAt(x, y) is not { } quad)
+            return null;
+        var key = (quad, _grid.PartAt(quad, x, y));
+        var now = DateTime.UtcNow;
+        if (!_stored.TryGetValue(key, out var known) || (!known.Built && now - known.At > _options.RecheckMissing))
+            _stored[key] = known = (_built(key.quad, key.Item2), now);
+        return (quad, known.Built);
+    }
+
+    /// <summary>Подгрузить место у точки заранее (квадрат и близкие соседи), не ждать.</summary>
+    public void Want(Position at) => Post(() => Ensure([(at.X, at.Y)]));
 
     /// <summary>Подгрузить место у точек (квадраты и близкие соседи); ответ — когда всё загружено или известно, что не построено.</summary>
     public Task Prepare(params Position[] points)

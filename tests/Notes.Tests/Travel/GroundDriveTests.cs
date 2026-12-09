@@ -229,8 +229,12 @@ public class GroundDriveTests
         Assert.Equal(DriveStatus.Arrived, state.Status);
         Assert.InRange(run.Time, 62, 65);
         Assert.Equal(3, run.Log.Count(l => l.StartsWith("Автопуть не работает: строится карта квадрата 2")));
-        Assert.Equal([2, 2, 2], run.Builds);
-        Assert.Single(run.Commands, c => c.Move == DriveMove.Run && c.To == At(100, 420));
+        // Просьба построить — при «нет сетки» и заранее (раз в 10 с); строитель занят — повтор отклоняет
+        Assert.All(run.Builds, q => Assert.Equal(2, q));
+        Assert.InRange(run.Builds.Count, 3, 8);
+        // Напрямик — по прямой к цели (точки участков на ней), последняя — сама цель
+        Assert.All(run.Commands.Where(c => c.Move == DriveMove.Run), c => Assert.Equal(100, c.To.X, 1));
+        Assert.Contains(run.Commands, c => c.Move == DriveMove.Run && c.To == At(100, 420));
         EndsStanding(run, body);
     }
 
@@ -261,6 +265,62 @@ public class GroundDriveTests
         Assert.Equal(DriveStatus.Walking, run.Go(1).Status);
         Assert.Equal(DriveStatus.Arrived, run.Go(10).Status);
         Assert.DoesNotContain("напрямик", run.Text);
+    }
+
+    [Fact]
+    public void FarGoalIsWalkedByLegsWithoutStoppingAtTheirEnds()
+    {
+        // Цель за 700 м: путь ищется к точкам участков не дальше 200 м, в конце участка — не «дошёл», а следующий
+        var map = new ScriptMap { PathTo = (from, to) => ScriptMap.Route(from, NavRouteStatus.Found, 1, (to.X, to.Y)) };
+        var drive = new GroundDrive(map, Bricks.Flat(0), At(700, 0));
+        var run = new DriveRun(drive, new FakeBody(Bricks.Flat(0), At(0, 0)));
+
+        var state = run.Go(200);
+        Assert.Equal(DriveStatus.Arrived, state.Status);
+        Assert.InRange(run.Time, 700 / 5.1f, 700 / 5.1f + 5);
+        Assert.Contains("Участок", run.Text);
+        Assert.DoesNotContain("ближе нельзя", run.Text);
+        Assert.All(map.Searched, p => Assert.True(p.X <= 700.01f));
+        Assert.Contains(map.Searched, p => Math.Abs(p.X - 192) < 1);
+        Assert.NotEmpty(map.Wanted);
+    }
+
+    [Fact]
+    public void LegEndsAtEdgeOfBuiltThenDirectAndQuadAheadIsBuilt()
+    {
+        // Построено до x 100 (квадрат 1), дальше — квадрат 2 без сетки: участок — до края готового, дальше напрямик и стройка заранее
+        var map = new ScriptMap
+        {
+            Place = (x, _) => x < 100 ? (1, true) : (2, false),
+            PathTo = (from, to) => to.X < 100
+                ? ScriptMap.Route(from, NavRouteStatus.Found, 1, (to.X, to.Y))
+                : NavRoute.Fail(NavRouteStatus.NoMesh, "нет сетки", 2),
+        };
+        var drive = new GroundDrive(map, Bricks.Flat(0), At(700, 0));
+        var run = new DriveRun(drive, new FakeBody(Bricks.Flat(0), At(0, 0)));
+
+        run.Go(1);
+        Assert.Equal(DriveStatus.Walking, drive.State.Status);
+        Assert.InRange(map.Searched[0].X, 95, 97);
+        Assert.Contains(2, run.Builds);
+
+        var state = run.Go(30);
+        Assert.Equal(DriveStatus.Direct, state.Status);
+        Assert.Contains("строится карта квадрата 2", run.Text);
+        Assert.True(run.Commands[run.Commands.Count - 1].To.X > 150);
+    }
+
+    [Fact]
+    public void LegsThatDoNotGetCloserFail()
+    {
+        // К точкам участков пути нет (перс уже на ближайшем месте) — участки не приближают: «не дойти», а не вечный перебор
+        var map = new ScriptMap { PathTo = (from, _) => new NavRoute(NavRouteStatus.Nearest, "недостижима", [new NavPoint(from, NavArea.Ground, 0)]) };
+        var drive = new GroundDrive(map, Bricks.Flat(0), At(700, 0));
+        var run = new DriveRun(drive, new FakeBody(Bricks.Flat(0), At(0, 0)));
+
+        var state = run.Go(10);
+        Assert.Equal(DriveStatus.Failed, state.Status);
+        Assert.Contains("участки не приближают", state.Reason);
     }
 
     [Fact]

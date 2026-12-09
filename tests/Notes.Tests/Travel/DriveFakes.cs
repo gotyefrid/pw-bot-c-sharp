@@ -89,6 +89,10 @@ internal sealed class SyncMap(NavMap nav) : IDriveMap
         return Task.CompletedTask;
     }
 
+    public (int Quad, bool Built)? Stored(float x, float y) => nav.Stored(x, y);
+
+    public void Want(Position at) => nav.Want(at);
+
     public void SetNpcs(IEnumerable<NavNpc> npcs)
     {
         nav.SetNpcs(npcs);
@@ -109,6 +113,16 @@ internal sealed class ScriptMap : IDriveMap
 {
     public Func<Position, NavRoute> Path { get; set; } = _ => NavRoute.Fail(NavRouteStatus.Loading, "грузится", 5);
 
+    /// <summary>Путь от места перса к точке поиска (цель или точка участка); задан — вместо <see cref="Path"/>.</summary>
+    public Func<Position, Position, NavRoute>? PathTo { get; set; }
+
+    /// <summary>Квадрат и готовность сетки у точки (по умолчанию — квадрат 0, готов).</summary>
+    public Func<float, float, (int Quad, bool Built)?> Place { get; set; } = (_, _) => (0, true);
+
+    /// <summary>Точки поиска (куда искали путь) и подгрузки заранее.</summary>
+    public List<Position> Searched { get; } = new();
+    public List<Position> Wanted { get; } = new();
+
     /// <summary>Цена остатка старого пути; по умолчанию — длина ломаной.</summary>
     public Func<Position, IReadOnlyList<Position>, float?> Cost { get; set; } = Length;
 
@@ -121,12 +135,17 @@ internal sealed class ScriptMap : IDriveMap
     {
         Searches++;
         Costs = costs;
-        return Task.FromResult(Path(from));
+        Searched.Add(to);
+        return Task.FromResult(PathTo?.Invoke(from, to) ?? Path(from));
     }
 
     public Task<float?> RouteCost(Position from, IReadOnlyList<Position> points, NavCosts? costs = null) => Task.FromResult(Cost(from, points));
 
     public Task AddStuck(Position at, float radius, TimeSpan life) => Task.CompletedTask;
+
+    public (int Quad, bool Built)? Stored(float x, float y) => Place(x, y);
+
+    public void Want(Position at) => Wanted.Add(at);
 
     public void SetNpcs(IEnumerable<NavNpc> npcs)
     {
