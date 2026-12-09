@@ -309,6 +309,9 @@ public sealed record HostState(
     /// <summary>Скорость бега, м/с (с вещами и бафами); null — поле не найдено для этого сервера.</summary>
     public float? RunSpeed { get; init; }
 
+    /// <summary>Скорость плавания, м/с (с бафами); null — поле не найдено для этого сервера.</summary>
+    public float? SwimSpeed { get; init; }
+
     /// <summary>Скорость полёта, м/с (с полётником); null — поле не найдено для этого сервера.</summary>
     public float? FlySpeed { get; init; }
 

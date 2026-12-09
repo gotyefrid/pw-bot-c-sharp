@@ -431,6 +431,8 @@ public sealed class HostOffsets
     public uint JumpSpeed { get; init; }
     /// <summary>Скорость бега (float, м/с), как «Скорость» в окне персонажа. 0 — не найдено.</summary>
     public uint RunSpeed { get; init; }
+    /// <summary>Скорость плавания (float, м/с), с бафами (сервер присылает вместе с бегом). 0 — не найдено.</summary>
+    public uint SwimSpeed { get; init; }
     /// <summary>Скорость полёта (float, м/с): базовые 5 + обычный полёт полётника (без ускорения). 0 — не найдено.</summary>
     public uint FlySpeed { get; init; }
     /// <summary>Координаты: X, высота, Y — три float подряд.</summary>

@@ -689,7 +689,7 @@ internal static class WorldCommands
         s.AppendLine($"Снимок {w.Time.ToLocalTime():HH:mm:ss.fff}, прочитан за {w.ReadDuration.TotalMilliseconds:0.0} мс");
         s.AppendLine($"Перс   {h.Name}, ур. {h.Level}, WID 0x{h.Wid:X8}");
         s.AppendLine($"       опыт {h.Exp?.ToString() ?? "?"}/{h.ExpToLevel?.ToString() ?? "?"}{(h.ExpPercent is { } exp ? $" ({exp:0.0} %)" : "")}"
-                     + $", деньги {h.Money?.ToString() ?? "?"}, бег {h.RunSpeed?.ToString("0.0#") ?? "?"} м/с, полёт {h.FlySpeed?.ToString("0.0#") ?? "?"} м/с");
+                     + $", деньги {h.Money?.ToString() ?? "?"}, бег {h.RunSpeed?.ToString("0.0#") ?? "?"} м/с, плавание {h.SwimSpeed?.ToString("0.0#") ?? "?"} м/с, полёт {h.FlySpeed?.ToString("0.0#") ?? "?"} м/с");
         s.AppendLine($"       HP {h.Hp}/{h.MaxHp} ({h.HpPercent} %)  MP {h.Mp}/{h.MaxMp?.ToString() ?? "?"}  ярость {h.Chi?.ToString() ?? "?"}  {h.Position}");
         s.AppendLine($"       каст: {(h.IsCasting ? "да" : "нет")}, корм пета: {(h.PetFoodCooldownMs == 0 ? "можно" : $"перезарядка {h.PetFoodCooldownMs / 1000.0:0} с")}, банки HP: {PotionCooldown(h.HpPotionCooldownMs, h.HpPotionCooldownFullMs)}, MP: {PotionCooldown(h.MpPotionCooldownMs, h.MpPotionCooldownFullMs)}{(h.Sitting switch { true => ", сидит (медитация)", false => "", _ => ", сидит: неизвестно" })}");
 
