@@ -277,9 +277,9 @@ public class LandFloorsTests
         Assert.Equal((221.2f, FloorKind.Model), Top(RealLand("comeback146", "NOTES_COMEBACK146_DIR"), 1698, 997));
     }
 
-    // Мост над водой 1.3.6: настил 218,04…218,54, вода 216,00 — на мосту суша, по рельефу «в воде» на 12 м
+    // Лодка у причала 1.3.6 (настил над водой, с берегом не связан): 218,04…218,54, вода 216,00 — на ней суша, по рельефу «в воде» на 12 м
     [Fact]
-    public void RealClient136BridgeOverWater()
+    public void RealClient136BoatOverWater()
     {
         var land = RealLand("comeback136", "NOTES_COMEBACK136_DIR");
 
