@@ -64,12 +64,13 @@ public sealed class NavMap : IDisposable
     private const float Chest = 1f;
     // Место застревания — от ног −1 до +3 м: мост над головой и дорога под ним не запрещаются
     private const float StuckBelow = 1f, StuckHeight = 4f;
-    // Начало вне сетки — ищем пол сетки не дальше, м (по горизонтали), и по высоте ±
+    // Привязка к сетке — по этажу Местности у многоугольника. Начало (ноги перса точны): этаж ±1 м, круги поиска 1, 4, 10 м (перс
+    // вне сетки — ближайшая её точка). Цель: этаж не выше её пола на 1 м, ниже — до 3 м; круги 1,5, 5, 15 м
+    private const float StartUp = 1f, StartDown = 1f, GoalUp = 1f, GoalDown = 3f;
     private static readonly float[] StartReach = [1, 4, 10];
-    private const float StartHeight = 2.5f;
-    // Цель: многоугольник выше её пола не больше чем на GoalUp (сетка на холмах врёт до метра), ниже — до GoalDown, м
-    private const float GoalUp = 1f, GoalDown = 3f;
-    private static readonly float[] GoalReach = [0, 5, 15];
+    private static readonly float[] GoalReach = [1.5f, 5, 15];
+    // Сетка без detail-mesh врёт по высоте (замер: до 1,25 м в городе, до ~3 м на склоне у деревни 1.4.6) — многоугольники ищем с запасом
+    private const float MeshError = 3f;
     private const int MaxPolys = 8192, MaxStraight = 2048, IterationsPerStep = 256;
 
     private readonly NavGrid _grid;
@@ -570,9 +571,9 @@ public sealed class NavMap : IDisposable
 
         var goalHeight = _land.GoalFloor(to.X, to.Y, to.Height)?.Height ?? to.Height;
         var goal = new Position(to.X, goalHeight, to.Y);
-        if (AnchorStart(from, filter) is not var (startRef, startPos))
+        if (Anchor(from, StartUp, StartDown, StartReach, filter) is not var (startRef, startPos))
             return NavRoute.Fail(NavRouteStatus.StartOff, $"начало вне сетки: пола сетки ближе {StartReach[StartReach.Length - 1]:0} м нет");
-        if (AnchorGoal(goal, filter) is not var (endRef, endPos))
+        if (Anchor(goal, GoalUp, GoalDown, GoalReach, filter) is not var (endRef, endPos))
             return NavRoute.Fail(NavRouteStatus.GoalOff, $"цель вне сетки: пола сетки ближе {GoalReach[GoalReach.Length - 1]:0} м нет");
         var snapped = Flat(goal, endPos) <= filter.Costs.GoalSnap;
 
@@ -647,38 +648,27 @@ public sealed class NavMap : IDisposable
         }
     }
 
-    private (long Ref, RcVec3f Pos)? AnchorStart(Position from, IDtQueryFilter filter)
+    // Многоугольник у точки: ближайший (по горизонтали и по этажу) из тех, чей этаж — пол Местности, ближайший к высоте сетки, —
+    // от высоты точки не ниже down и не выше up. Этаж решает Местность, а не сетка: без detail-mesh сетка на холмах врёт на метры.
+    // Ищется в квадратах reach м вокруг, первый же круг с кандидатом — ответ.
+    private (long Ref, RcVec3f Pos)? Anchor(Position p, float up, float down, float[] reaches, IDtQueryFilter filter)
     {
-        var center = new RcVec3f(from.X, from.Height, from.Y);
-        foreach (var r in StartReach)
-        {
-            _query.FindNearestPoly(center, new RcVec3f(r, StartHeight, r), filter, out var poly, out var at, out _);
-            if (poly != 0)
-                return (poly, at);
-        }
-        return null;
-    }
-
-    // Многоугольник у цели: по высоте — от пола цели −GoalDown до +GoalUp, ближайший в 3D (цель внутри столба NPC на помосте — край
-    // помоста, а не земля под ним)
-    private (long Ref, RcVec3f Pos)? AnchorGoal(Position goal, IDtQueryFilter filter)
-    {
-        var target = new RcVec3f(goal.X, goal.Height, goal.Y);
+        var target = new RcVec3f(p.X, p.Height, p.Y);
         var polys = new long[256];
-        foreach (var reach in GoalReach)
+        foreach (var reach in reaches)
         {
-            var r = Math.Max(reach, 0.1f);
             var collect = new DtCollectPolysQuery(polys, polys.Length);
-            _query.QueryPolygons(new RcVec3f(goal.X, goal.Height + (GoalUp - GoalDown) / 2, goal.Y), new RcVec3f(r + 1.5f, (GoalUp + GoalDown) / 2, r + 1.5f),
-                filter, ref collect);
+            _query.QueryPolygons(new RcVec3f(p.X, p.Height + (up - down) / 2, p.Y),
+                new RcVec3f(reach, (up + down) / 2 + MeshError, reach), filter, ref collect);
             (long Ref, RcVec3f Pos)? best = null;
             var bestScore = float.MaxValue;
             for (var i = 0; i < collect.NumCollected(); i++)
             {
                 _query.ClosestPointOnPoly(polys[i], target, out var at, out _);
-                if (at.Y > goal.Height + GoalUp || at.Y < goal.Height - GoalDown)
+                var floor = _land.FloorNear(at.X, at.Z, at.Y)?.Height ?? at.Y;
+                if (floor > p.Height + up || floor < p.Height - down)
                     continue;
-                float dx = at.X - goal.X, dy = at.Z - goal.Y, dh = at.Y - goal.Height;
+                float dx = at.X - p.X, dy = at.Z - p.Y, dh = floor - p.Height;
                 var score = dx * dx + dy * dy + dh * dh;
                 if (score < bestScore)
                     (best, bestScore) = ((polys[i], at), score);
