@@ -107,6 +107,7 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings)
         var hf = new RcHeightfield(cells + 2 * border, cells + 2 * border, bmin, bmax, cs, ch, border);
         var climb = settings.WalkableClimbCells;
         RcRasterizations.RasterizeTriangles(ctx, tris.Verts.ToArray(), tris.Areas.ToArray(), tris.Count, hf, climb);
+        bodies.RasterizeSolids(hf, climb);
         bodies.RasterizeWires(hf, climb);
         SolidDown(hf, ground);
 
@@ -350,22 +351,26 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings)
     }
 
     /// <summary>
-    /// Тела части: грани кирпичей моделей и деревьев треугольниками (вершины — пересечения троек плоскостей), тросы — как есть
-    /// (растеризуются столбцами раздутого тела). Модели идут раньше деревьев: Recast при слиянии столбцов берёт вид пола нового
-    /// тела, если верхи далеко, — дерево поверх земли остаётся непроходимым.
+    /// Тела части: грани кирпичей моделей и деревьев треугольниками (вершины — пересечения троек плоскостей) и сами тела сплошь,
+    /// тросы — как есть (растеризуются столбцами раздутого тела). Модели идут раньше деревьев: Recast при слиянии столбцов берёт
+    /// вид пола нового тела, если верхи далеко, — дерево поверх земли остаётся непроходимым.
     /// </summary>
     private sealed class Bodies
     {
         private readonly List<float> _verts = [];
         private readonly List<NavArea> _areas = [];
         private readonly List<ConvexBrush> _wires = [];
+        private readonly List<ConvexBrush> _solids = [];
 
         public static Bodies Collect(IReadOnlyList<ConvexBrush> brushes, NavSettings settings)
         {
             var result = new Bodies();
             var flat = (float)Math.Cos(settings.ModelSlope * Math.PI / 180);
             foreach (var brush in brushes.Where(b => !b.Wire).OrderBy(b => b.Kind == BrushKind.Tree ? 1 : 0))
+            {
                 result.AddFaces(brush, flat);
+                result._solids.Add(brush);
+            }
             result._wires.AddRange(brushes.Where(b => b.Wire));
             return result;
         }
@@ -414,6 +419,36 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings)
                     || Math.Max(y0, Math.Max(y1, y2)) < minY || Math.Min(y0, Math.Min(y1, y2)) > maxY)
                     continue;
                 tris.Add(x0, _verts[v + 1], y0, x1, _verts[v + 4], y1, x2, _verts[v + 7], y2, _areas[t]);
+            }
+        }
+
+        /// <summary>
+        /// Тела сплошь: столб от низа до верха тела в каждой клетке, где тело над её серединой. Грани дают только оболочку — внутри
+        /// сплошного помоста выше роста перса земля оставалась полом (карман у Старейшины, 1.4.6: старт пути с пандуса попадал туда).
+        /// Верх столба — не выше грани (вниз до целой клетки): при слиянии вид пола берётся у грани, верх помоста остаётся полом.
+        /// </summary>
+        public void RasterizeSolids(RcHeightfield hf, int climb)
+        {
+            var top = (int)Math.Floor((hf.bmax.Y - hf.bmin.Y) / hf.ch);
+            float maxX = hf.bmin.X + hf.width * hf.cs, maxZ = hf.bmin.Z + hf.height * hf.cs;
+            foreach (var body in _solids)
+            {
+                if (body.MaxX < hf.bmin.X || body.MinX > maxX || body.MaxY < hf.bmin.Z || body.MinY > maxZ)
+                    continue;
+                int x0 = Math.Max(0, (int)Math.Floor((body.MinX - hf.bmin.X) / hf.cs));
+                int x1 = Math.Min(hf.width - 1, (int)Math.Floor((body.MaxX - hf.bmin.X) / hf.cs));
+                int z0 = Math.Max(0, (int)Math.Floor((body.MinY - hf.bmin.Z) / hf.cs));
+                int z1 = Math.Min(hf.height - 1, (int)Math.Floor((body.MaxY - hf.bmin.Z) / hf.cs));
+                for (var z = z0; z <= z1; z++)
+                    for (var x = x0; x <= x1; x++)
+                    {
+                        if (GrownSpan(body, hf.bmin.X + (x + 0.5f) * hf.cs, hf.bmin.Z + (z + 0.5f) * hf.cs, 0) is not var (low, high))
+                            continue;
+                        var smin = Math.Max(0, (int)Math.Floor((low - hf.bmin.Y) / hf.ch));
+                        var smax = Math.Min(top, (int)Math.Floor((high - hf.bmin.Y) / hf.ch));
+                        if (smax > smin)
+                            RcRasterizations.AddSpan(hf, x, z, smin, smax, (int)NavArea.Null, climb);
+                    }
             }
         }
 

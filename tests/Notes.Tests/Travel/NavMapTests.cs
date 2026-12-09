@@ -113,6 +113,22 @@ public class NavMapTests
     }
 
     [Fact]
+    public void SolidPlateHasNoPocketInside()
+    {
+        // Сплошной помост 2,5 м на 20×20 с пандусом с востока (помост Старейшины, 1.4.6): тело — не только грани, внутри пола нет.
+        // Столб на помосте: перс вплотную к нему — над ним помоста в сетке нет (край — в 0,6 м от столба); будь внутри помоста
+        // пол земли (2,5 м над ним — проход), старт попал бы туда — «цель недостижима»
+        var plate = Bricks.Box(510, 510, -1, 530, 530, 2.5f);
+        var ramp = Bricks.Ramp(530, 516, -1, 545, 524, 2.5f, 0);
+        var pillar = Bricks.Box(519, 519, 2.5f, 521, 521, 6);
+        using var world = new NavWorld(Here, Flat, bodies: [plate, ramp, pillar]);
+
+        var route = world.Path(521.3f, 520, 2.5f, 560, 520, 0);
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        Assert.All(route.Points.Where(p => p.At.X < 529), p => Assert.InRange(p.At.Height, 2.45f, 2.55f));
+    }
+
+    [Fact]
     public void RampLeadsOntoPlateAndPointsAreOnPlate()
     {
         // Плита 1,4 м x 515…525; пандус — с её восточного края вниз до x = 532

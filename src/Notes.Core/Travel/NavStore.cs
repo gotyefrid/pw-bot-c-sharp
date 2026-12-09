@@ -32,7 +32,7 @@ namespace Notes.Core.Travel;
 public sealed class NavStore(string root)
 {
     /// <summary>Версия формата файла части: меняется формат или смысл слоёв (виды пола) — +1, старые части перестроятся.</summary>
-    public const int FormatVersion = 1;
+    public const int FormatVersion = 2;
 
     private const string Magic = "NNAV";
     private const string BodiesMagic = "NBOD";
