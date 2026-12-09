@@ -2729,8 +2729,12 @@ public class BrainScenarioTests
         var mob = _world.AddMob(0x80000001, "Заяц", 40, hp: 500);
         _world.TargetWid = mob.Wid;
 
+        // Путь считается в фоне: между ходами — реальная пауза, иначе под нагрузкой (тесты на файлах клиента рядом) он не успевает
         for (var i = 0; i < 20 && !_actions.Calls.Any(c => c.StartsWith("move")); i++)
+        {
+            System.Threading.Thread.Sleep(50);
             Tick();
+        }
         Assert.Contains(_actions.Calls, c => c.StartsWith("move"));
         Tick(1);
         Tick(1);
