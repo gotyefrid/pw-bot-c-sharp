@@ -365,6 +365,10 @@ public sealed class GameCaller : IGameActions
             ? CallResult.Refused($"вывести питомца: неверная ячейка {slot} или яйцо {eggTid}")
             : NpcService(_profile.Packets.HatchPetService, "вывести питомца (packets.hatchPetService)", (uint)slot, eggTid);
 
+    /// <summary>Пакет серверу как есть: [команда:2][данные] — только для опытов Probe (подбор и копание без подхода игры).</summary>
+    public CallResult SendRawPacket(byte[] packet)
+        => packet.Length < 2 ? CallResult.Refused("пакет короче номера команды") : Call(GameFunctions.SendPacket, packet, ("size", (uint)packet.Length));
+
     /// <summary>Медитация: сесть (<paramref name="sit"/>) или встать, как действием «Медитация» на панели. Пакет — только номер команды.</summary>
     public CallResult Meditate(bool sit)
     {

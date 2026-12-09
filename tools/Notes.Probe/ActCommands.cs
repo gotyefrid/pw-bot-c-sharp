@@ -34,6 +34,9 @@ internal static class ActCommands
           act select-player НИК взять в цель члена пати или самого персонажа (часть ника)
           act npc-hello [имя]   начать разговор с NPC в цели или ближайшим NPC, в имени которого есть «имя» (откроется его окно)
           act npc-bank          открыть банк у банкира, стоя рядом с ним (разговор не нужен)
+          act hello-test [имя] [--stop] [--run МС]  опыт: «привет» NPC отсюда — открылось ли окно и через сколько мс, дальность;
+                                --stop — сразу перед ним «стоять»; --run — сначала бежать к NPC столько мс
+          act packet HEX        опыт: пакет серверу как есть (команда 2 байта + данные, little-endian), без проверок
           act npc-back           закрыть окно разговора с NPC, как кнопкой «Назад» (разговор сервер помнит)
           act npc-choose НОМЕР   ответить вариантом окна NPC (с 1, как в ui) — и на задание-сообщение без NPC рядом
           act revive-town        встать в ближайшем городе после смерти, как кнопкой «Ближний город» окна смерти
@@ -89,6 +92,70 @@ internal static class ActCommands
           act fly-to <dx> <dy> <dh>  в воздухе (в воде — плыть): на dx, dy метров в сторону и dh вверх (минус — вниз, нырнуть), не дальше 100 м
           act swim-up           в воде: всплыть на шаг движением «плыть в точку» (без клавиш)
         """;
+
+    // Опыт: откроет ли «привет» окно NPC с этой дальности, стоя / сразу после «стоять» / на бегу, и через сколько мс
+    private static int HelloTest(WorldReader reader, GameCaller caller, string[] args)
+    {
+        var w = reader.Read();
+        if (FindNpc(args, w, out var problem) is not { } npc)
+        {
+            Console.WriteLine($"❌ {problem}");
+            return 2;
+        }
+        if (w.NpcDialogOpen == true)
+        {
+            Console.WriteLine("❌ окно NPC уже открыто — сначала act npc-back");
+            return 2;
+        }
+
+        var at = Array.IndexOf(args, "--run");
+        var run = at >= 0 && at + 1 < args.Length && int.TryParse(args[at + 1], out var ms) ? ms : 0;
+        if (run > 0)
+        {
+            Console.WriteLine($"Бегу к NPC {run} мс: {caller.MoveTo(npc.Position, MoveWay.Straight).Details}");
+            Thread.Sleep(run);
+            w = reader.Read();
+        }
+
+        string Where(WorldState s) => $"по прямой {s.Host.Position.DistanceTo(npc.Position):0.00} м, по карте "
+            + $"{s.Host.Position.HorizontalDistanceTo(npc.Position):0.00} м, выше NPC на {s.Host.Position.Height - npc.Position.Height:0.0} м";
+        Console.WriteLine($"{npc.Name}: {Where(w)}, тело r {(npc.Body is { } b ? $"{b.Radius:0.00} м" : "?")}");
+
+        var watch = Stopwatch.StartNew();
+        if (args.Contains("--stop"))
+            Console.WriteLine($"Стоять: {caller.MoveTo(w.Host.Position, MoveWay.Straight).Details}");
+        Console.WriteLine($"Привет: {caller.NpcHello(npc.Wid).Details} ({watch.ElapsedMilliseconds} мс)");
+        while (watch.Elapsed < TimeSpan.FromSeconds(3))
+        {
+            Thread.Sleep(50);
+            var now = reader.Read();
+            if (now.NpcDialogOpen == true)
+            {
+                Console.WriteLine($"✅ окно открылось через {watch.ElapsedMilliseconds} мс; {Where(now)}");
+                return 0;
+            }
+            w = now;
+        }
+
+        Console.WriteLine($"❌ окно не открылось за 3 с; {Where(w)}");
+        return 4;
+    }
+
+    // Опыт: пакет серверу байтами, одной строкой hex (act packet 0600…): подбор 06, копание 36, бросить деньги 14 — без подхода игры
+    private static int Packet(GameCaller caller, string[] args)
+    {
+        var hex = args.FirstOrDefault()?.Replace("-", "") ?? "";
+        if (hex.Length < 4 || hex.Length % 2 != 0 || !hex.All(Uri.IsHexDigit))
+        {
+            Console.WriteLine("❌ нужно: act packet HEX (команда 2 байта, дальше данные; little-endian)");
+            return 2;
+        }
+
+        var packet = Enumerable.Range(0, hex.Length / 2).Select(i => Convert.ToByte(hex.Substring(2 * i, 2), 16)).ToArray();
+        var result = caller.SendRawPacket(packet);
+        Console.WriteLine($"{(result.Ok ? "✅" : "❌")} {packet.Length} байт: {result.Details}");
+        return result.Ok ? 0 : 4;
+    }
 
     // «Доступные» как строит окно: кандидаты по уровню → проверка игры одним вызовом; печать — что можно взять и сколько с какой причиной нет
     private static int QuestCheck(WorldReader reader, WorldState world, GameCaller caller)
@@ -190,6 +257,10 @@ internal static class ActCommands
             return QuestCheck(reader, world, calls.Caller);
         if (name == "whisper")
             return Whisper(calls.Caller, rest);
+        if (name == "hello-test")
+            return HelloTest(reader, calls.Caller, rest);
+        if (name == "packet")
+            return Packet(calls.Caller, rest);
         if (name == "bag-merge")
             return BagMerge(reader, runner, world, rest.Contains("--check"));
         if (name.StartsWith("deal-", StringComparison.Ordinal))
