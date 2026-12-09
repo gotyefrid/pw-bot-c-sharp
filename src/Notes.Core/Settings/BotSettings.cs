@@ -413,7 +413,7 @@ public sealed class TargetSettings : SettingsPart
 
     private int _walkUpTo = 150;
     /// <summary>
-    /// «Старт» не в центре фарма: центр ближе этого — идём пешком нашим путём (<see cref="Brain.SmartWalk"/>), дальше — летим.
+    /// «Старт» не в центре фарма: центр ближе этого — идём пешком нашим путём (<see cref="Brain.Trip"/>), дальше — летим.
     /// Полётника нет — пешком всегда; центр в воздухе — летим всегда.
     /// </summary>
     public int WalkUpTo { get => _walkUpTo; set => Set(ref _walkUpTo, value); }
@@ -649,9 +649,9 @@ public enum FollowPath
 {
     /// <summary>По прямой, как клик по земле: препятствия главный обходит или перепрыгивает сам, помощник повторяет.</summary>
     Direct,
-    /// <summary>По прямой, а камни, дома и деревья обходит свой путь бота (<see cref="Brain.ApproachWalk"/>).</summary>
+    /// <summary>Нашим путём в обход камней, домов и деревьев (водитель, <see cref="Travel.Driver"/>).</summary>
     Obstacles,
-    /// <summary>Автопуть клиента, как клик по карте. Нет у сервера — по прямой.</summary>
+    /// <summary>Как <see cref="Obstacles"/>: нашим путём. Отдельное значение — для файлов настроек, где выбран «автопуть клиента».</summary>
     Client,
 }
 
@@ -727,14 +727,14 @@ public sealed class CombatSettings : SettingsPart
     private float _comeCloserDistance = 8;
     public float ComeCloserDistance { get => _comeCloserDistance; set => Set(ref _comeCloserDistance, value); }
 
-    // Как подходить к мобу, больше не выбирается: по прямой, а камни, дома и деревья обходит свой путь (ApproachWalk).
+    // Как подходить к мобу, больше не выбирается: камни, дома и деревья обходит наш путь (водитель).
     // Старый ключ «ApproachPath» в файлах настроек просто пропускается
 }
 
 /// <summary>Как бежать в центр фарма (<see cref="TargetSettings.ReturnPath"/>).</summary>
 public enum ApproachPath
 {
-    /// <summary>Наш умный путь (<see cref="Brain.SmartWalk"/>): отрезками в обход гор, камней, домов; где его нет — автопуть игры.</summary>
+    /// <summary>Наш путь (<see cref="Travel.Driver"/>): в обход гор, камней, домов; карты места нет — напрямик, пока строится.</summary>
     Smart,
     /// <summary>По прямой, как клик по земле.</summary>
     Direct,
