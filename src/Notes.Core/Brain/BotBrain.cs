@@ -82,17 +82,10 @@ public sealed class BotBrain : IBotRunner
             }
 
             _context.World = world;
-            // Пути — по скоростям перса сейчас (вещи, бафы, полётник)
-            _context.Planner?.UseSpeeds(world.Host.RunSpeed, world.Host.FlySpeed);
-            if (_context.StartPosition is null)
-            {
-                _context.StartPosition = world.Host.Position;
-                // Карта места вокруг перса — сразу, в фоне: пока проверяем банки и пета, наш путь будет готов
-                _context.Planner?.Preload(world.Host.Position);
-            }
+            _context.StartPosition ??= world.Host.Position;
 
             _context.Executor.Update(world);
-            NoteWater(WaterHere.Of(world.Host, _context.Planner));
+            NoteWater(WaterHere.Of(world.Host, _context.Land));
             Deliver();
             _context.InMiddle = _behaviors.OfType<IMultiStepBehavior>().Select(b => b.InMiddle).FirstOrDefault(s => s is not null);
 
@@ -154,9 +147,6 @@ public sealed class BotBrain : IBotRunner
 
     /// <summary>Действия, отправленные в игру и ещё не проверенные (отладка: куда бот идёт).</summary>
     public IReadOnlyList<GameAction> Pending => _context.Runner.Pending;
-
-    /// <summary>Куда идём нашим путём (последний ход ведения); null — не идём.</summary>
-    public WalkShown? Walk => _context.Walk;
 
     // Те же признаки «посреди дела», что ждёт слив опыта, и ещё: на нас напали, перс мёртв (встаёт)
     private string? BusyNow(WorldState world)

@@ -61,7 +61,6 @@ public static class BotModes
     /// <param name="random">Паузы и разброс; тесты задают свой, чтобы ход повторялся.</param>
     /// <param name="quests">Прокачка: где мобы и NPC; нет — без точек (идти можно только к тем, кого видно).</param>
     /// <param name="stats">Куда писать статистику (персонажа); нет — не ведём.</param>
-    /// <param name="planner">Наш умный путь; нет — ходим как раньше.</param>
     /// <param name="leaders">«Следовать»: где брать снимки главного; нет — общее табло окна (<see cref="LeaderBoard.Shared"/>).</param>
     /// <param name="gone">Блокнот ресурсов: что пропало у нас на глазах (обход ждёт появления у точки); нет — не ждём.</param>
     /// <param name="drainMark">Отметка «слив опыта идёт» (переживает перезапуск); нет — слив только по порогу.</param>
@@ -69,13 +68,13 @@ public static class BotModes
     /// <param name="land">Местность нового пути (суша, вода, этаж); нет — файлов игры нет.</param>
     public static IBotRunner Create(BotMode mode, ActionRunner runner, ClassSkills skills, BotSettings settings, ILogger log,
         IReadOnlyCollection<uint>? gatherTools = null, int routeStart = 0, Random? random = null, QuestGuide? quests = null,
-        IStatsSink? stats = null, LeaderBoard? leaders = null, Navigation.PathPlanner? planner = null, Resources.IGoneResources? gone = null,
+        IStatsSink? stats = null, LeaderBoard? leaders = null, Resources.IGoneResources? gone = null,
         IExpDrainMark? drainMark = null, Action<string>? alert = null, Travel.Land? land = null)
     {
         // Копия настроек: окно может менять свои дальше (новые мозг получит через UpdateSettings)
         var context = new BrainContext(runner, skills, log, random ?? new Random())
         {
-            Settings = settings.Clone(), Stats = stats, Planner = planner, GoneResources = gone, DrainMark = drainMark, Alert = alert,
+            Settings = settings.Clone(), Stats = stats, GoneResources = gone, DrainMark = drainMark, Alert = alert,
             Land = land,
         };
         var tools = gatherTools ?? [];

@@ -4,14 +4,12 @@ using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain;
 using Notes.Core.Logging;
-using Notes.Core.Navigation;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
 using Notes.Core.Travel;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
-using Bricks = Notes.Tests.Navigation.Bricks;
 
 namespace Notes.Tests.Brain;
 
@@ -2565,20 +2563,6 @@ public class BrainScenarioTests
         Assert.Equal(["drive (40,0; 0,0; h 0,0) дальность 24,5 — Волк"], _actions.Calls);
     }
 
-    [Theory]
-    [InlineData(40, 0, 24, 16)]    // ровно: в 24 м от цели
-    [InlineData(30, 8, 24, 7.37)]  // цель на 8 м выше: по карте 22,6 м — по прямой как раз 24
-    [InlineData(10, 0, 24, 0)]     // уже ближе — стоим
-    [InlineData(30, 30, 24, 30)]   // цель выше дальности — под неё
-    public void StandIsAtRangeOnLineToTarget(float x, float height, float distance, float standX)
-    {
-        var stand = ApproachWalk.Stand(new Position(0, 0, 0), new Position(x, height, 0), distance);
-
-        Assert.Equal(standX, stand.X, 1);
-        Assert.Equal(0, stand.Y, 1);
-        Assert.Equal(0, stand.Height, 1);
-    }
-
     [Fact]
     public void FlyingApproachGoesToTargetItself()
     {
@@ -2597,97 +2581,6 @@ public class BrainScenarioTests
         Tick();
 
         Assert.Equal(["drive (40,0; 0,0; h 0,0) воздух дальность 24,5 — Волк"], _actions.Calls);
-    }
-
-    [Fact]
-    public void StandSkipsPlaceWhereCannotStand()
-    {
-        // Место на прямой (16; 0) — в камне (или вода, дерево): берём ближайшее на той же дальности, 15° в сторону
-        var stand = ApproachWalk.Stand(new Position(0, 0, 0), new Position(40, 0, 0), 24,
-            (x, y) => (x - 16) * (x - 16) + y * y < 9 ? null : 0);
-
-        Assert.Equal(24, stand.HorizontalDistanceTo(new Position(40, 0, 0)), 1);
-        Assert.Equal(16.8, stand.X, 1);
-        Assert.Equal(6.2, Math.Abs(stand.Y), 1);
-    }
-
-    [Fact]
-    public void StandCountsGroundHeightOfThePlace()
-    {
-        // Перс на 0, цель на 8; земля у места — на 4: до цели по прямой 24 — по карте √(24² − 4²) = 23,7, а не 22,6
-        var stand = ApproachWalk.Stand(new Position(0, 0, 0), new Position(40, 8, 0), 24, (_, _) => 4);
-
-        Assert.Equal(40 - 23.66, stand.X, 1);
-        Assert.Equal(4, stand.Height, 1);
-    }
-
-    [Fact]
-    public void StandOnLineWhenNowhereToStand()
-    {
-        var stand = ApproachWalk.Stand(new Position(0, 0, 0), new Position(40, 0, 0), 24, (_, _) => null);
-
-        Assert.Equal(16, stand.X, 1);
-        Assert.Equal(0, stand.Y, 1);
-    }
-
-    // Плита 1,4 м 20 × 20 (x и y 0…20) на ровной земле
-    private static PathPlanner PlatePlanner()
-    {
-        var planner = new PathPlanner((_, _, _, _) => Bricks.Space(0, Bricks.Box(0, 0, -1, 20, 20, 1.4f)));
-        planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0));
-        return planner;
-    }
-
-    // Мост 5 м (настил 4,5…5) вдоль x 20…60, y −3…3 над ровной землёй: под ним свободно
-    private static PathPlanner BridgePlanner()
-    {
-        var planner = new PathPlanner((_, _, _, _) => Bricks.Space(0, Bricks.Box(20, -3, 4.5f, 60, 3, 5)));
-        planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0));
-        return planner;
-    }
-
-    [Fact]
-    public void StandOnPlateWhenTargetIsOnIt()
-    {
-        // Цель на плите — встаём на плите в 2,5 м от неё (круг — от плиты), а не на земле в 2,1 м: там внутри плиты
-        var planner = PlatePlanner();
-        Position me = new(30, 0, 10), target = new(10, 1.4f, 10);
-
-        var stand = ApproachWalk.Stand(me, target, 2.5f, (x, y) => planner.FootingNear(me, target, x, y, target.Height));
-
-        Assert.Equal(12.5, stand.X, 1);
-        Assert.Equal(10, stand.Y, 1);
-        Assert.Equal(1.4, stand.Height, 2);
-    }
-
-    [Fact]
-    public void StandUnderBridgeWhenMobIsUnderIt()
-    {
-        // Перс на мосту, моб под ним: встаём внизу рядом с мобом, а не на мосту над ним
-        var planner = BridgePlanner();
-        Position me = new(30, 5, 0), target = new(40, 0, 0);
-
-        var stand = ApproachWalk.Stand(me, target, 2.5f, (x, y) => planner.FootingNear(me, target, x, y, target.Height));
-
-        Assert.Equal(37.5, stand.X, 1);
-        Assert.Equal(0, stand.Height, 2);
-    }
-
-    [Fact]
-    public void NotInReachRightAboveMobOnOtherFloor()
-    {
-        // Перс на мосту прямо над мобом (5 м ниже): пешком «под ним» — это когда высоту не набрать; с моста вниз сойти можно
-        var planner = BridgePlanner();
-        _world.Position = new Position(40, 5, 0);
-        var mob = new Position(40.5f, 0, 0);
-
-        Assert.False(ApproachWalk.InReach(_world.Snapshot(), mob, 3, planner));
-        Assert.True(ApproachWalk.InReach(_world.Snapshot(), mob, 3)); // без полов — по горизонтали, как раньше
-        // Моб в воздухе над мостом — пола у него нет: под ним — подошли
-        Assert.True(ApproachWalk.InReach(_world.Snapshot(), new Position(40.5f, 15, 0), 3, planner));
-        // На земле под летящим мобом — тоже
-        _world.Position = new Position(10, 0, 0);
-        Assert.True(ApproachWalk.InReach(_world.Snapshot(), new Position(10.5f, 10, 0), 3, planner));
     }
 
     [Fact]

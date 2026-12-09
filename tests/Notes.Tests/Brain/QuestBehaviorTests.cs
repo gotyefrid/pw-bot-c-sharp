@@ -5,7 +5,6 @@ using Notes.Core.Actions;
 using Notes.Core.Brain;
 using Notes.Core.GameFiles;
 using Notes.Core.Logging;
-using Notes.Core.Navigation;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
 using Notes.Core.Travel;
@@ -50,7 +49,6 @@ public class QuestBehaviorTests
     /// <summary>Местность нового пути (<see cref="FakeLand"/>): своя — до первого хода мозга.</summary>
     private Land? _land = FakeLand.Flat();
 
-    private PathPlanner? _planner;
 
     public QuestBehaviorTests()
     {
@@ -68,7 +66,7 @@ public class QuestBehaviorTests
 
             _brain = BotModes.Create(BotMode.LevelUp, new ActionRunner(new GameControl(_actions, requests: _requests, driver: Driver), NullLogger.Instance),
                 new ClassSkills(), _settings, NullLogger.Instance, random: new Random(1),
-                quests: new QuestGuide(new GuidePoints(_points), _scripts), planner: _planner, land: _land);
+                quests: new QuestGuide(new GuidePoints(_points), _scripts), land: _land);
             _brain.StopRequested += reason => _stopped = reason;
             return _brain;
         }

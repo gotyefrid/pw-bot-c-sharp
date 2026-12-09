@@ -95,12 +95,6 @@ public sealed partial class ClientConnection : IDisposable
         _monitor = new WorldMonitor(() => tracker.Track(reader.Read()), SnapshotPeriod);
         _monitor.Updated += world =>
         {
-            // Первый снимок — в фоне читаем место вокруг перса для нашего пути (рельеф, камни, деревья — секунды): к «Старту» уже готово
-            if (_lastWorld is null)
-            {
-                var here = world.Host.Position;
-                System.Threading.Tasks.Task.Run(() => Planner()?.Preload(here));
-            }
             _lastWorld = world;
             WorldUpdated?.Invoke(world);
         };
@@ -215,7 +209,7 @@ public sealed partial class ClientConnection : IDisposable
             driver = OpenDriver(travel, calls.Caller, () => (made as BotBrain)?.AggroMargin ?? settings.Walk.AggroMargin);
             var runner = new ActionRunner(new GameControl(calls.Caller, new WindowKeys(_game.Pid), _requests, driver), _logger.For(LogSources.Actions));
             var brain = made = BotModes.Create(mode, runner, _profile.Skills, settings, _logger.For(LogSources.Brain), _profile.GatherTools, routeStart,
-                quests: quests, stats: stats, planner: Planner(), gone: gone,
+                quests: quests, stats: stats, gone: gone,
                 drainMark: drainMark, alert: alert, land: travel.Land);
             var memoryLog = _logger.For(LogSources.Memory);
             var inspector = new ProcessInspector(_game);
@@ -412,37 +406,6 @@ public sealed partial class ClientConnection : IDisposable
     // Пока только основной мир: на какой карте перс (подземелье), из памяти ещё не читаем
     private volatile WorldState? _lastWorld;
     private LiveNav? _liveScene;
-
-    // Наш умный путь — один на подключение (рельеф и тела места держатся между запусками бота); рельефа нет — null
-    private Navigation.PathPlanner? _planner;
-    private Navigation.AirMap? _airMap;
-    private bool _airMapTried;
-
-    private Navigation.AirMap? AirMap()
-    {
-        lock (_lock)
-        {
-            if (_airMapTried)
-                return _airMap;
-            _airMapTried = true;
-            var log = _logger.For(LogSources.Brain);
-            _airMap = Navigation.AirMap.OpenShared(Path.GetDirectoryName(_game.MainModulePath)!, GuidePoints.MainWorld, _profile.GameFiles.Pck,
-                out var problem, message => log.Info(message));
-            if (problem is not null)
-                log.Warning($"Наш умный путь недоступен: {problem}");
-            return _airMap;
-        }
-    }
-
-    // Прыжки в пути по земле — если профиль умеет прыгать и видеть прыжок в памяти (иначе только бег)
-    // Один на подключение: зовут и мозг при старте, и чтение места заранее (фон) — под замком
-    private Navigation.PathPlanner? Planner()
-    {
-        lock (_lock)
-            return _planner ??= AirMap() is { } map
-                ? new Navigation.PathPlanner(map) { Ground = new Navigation.GroundPathOptions { Jumps = _profile.CanJump }, Background = true }
-                : null;
-    }
 
     private QuestGuide LoadQuestGuide()
     {

@@ -57,17 +57,11 @@ public sealed class BrainContext
     public ILogger Log { get; }
     public Random Random { get; }
 
-    /// <summary>Наш умный путь (рельеф, тела, агр) для <see cref="SmartWalk"/>; null — рельефа нет, ходим как раньше.</summary>
-    public Navigation.PathPlanner? Planner { get; init; }
-
     /// <summary>Местность нового пути (глубина, суша, этаж — без хода); null — файлов игры нет.</summary>
     public Travel.Land? Land { get; init; }
 
     /// <summary>Блокнот ресурсов: что пропало у нас на глазах и когда — обход ждёт у точки появления; null — не знаем (не ждём).</summary>
     public Resources.IGoneResources? GoneResources { get; init; }
-
-    /// <summary>Куда бот идёт нашим путём сейчас (для 3D-картинки); null — не идёт. Ставит <see cref="SmartWalk"/>.</summary>
-    public WalkShown? Walk { get; set; }
 
     /// <summary>Куда мозг отдаёт события статистики (<see cref="StatsWatcher"/>); null — не ведём. Поведениям не нужна.</summary>
     internal IStatsSink? Stats { get; init; }
@@ -261,7 +255,3 @@ public interface IWatchingBehavior
     /// <param name="acted">Кто занял ход; null — никто.</param>
     void Observe(BrainContext context, IBehavior? acted);
 }
-
-/// <summary>Наш путь, по которому бот идёт: цель, что это, сам путь (весь этап), когда обновлён и номер точки, к которой идём
-/// (до неё — пройдено).</summary>
-public sealed record WalkShown(Position Goal, string What, Navigation.PlannedPath? Path, DateTime At, int Next = 1);

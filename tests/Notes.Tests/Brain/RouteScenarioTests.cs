@@ -33,7 +33,6 @@ public class RouteScenarioTests
     private Land? _land = FakeLand.Flat();
 
     private int _routeStart;
-    private Notes.Core.Navigation.PathPlanner? _planner;
     private string? _stopped;
 
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
@@ -56,7 +55,7 @@ public class RouteScenarioTests
             if (_brain is not null)
                 return _brain;
             _brain = BotModes.Create(BotMode.GatherResources, new ActionRunner(new GameControl(_actions, driver: Driver), NullLogger.Instance), Skills, _settings,
-                new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), [Pickaxe], _routeStart, new Random(1), planner: _planner, land: _land);
+                new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), [Pickaxe], _routeStart, new Random(1), land: _land);
             _brain.StopRequested += reason => _stopped = reason;
             return _brain;
         }
@@ -97,22 +96,8 @@ public class RouteScenarioTests
         Assert.Contains(_log, e => e.Message.StartsWith("Точка 2 — здесь всё; дальше 1/2"));
     }
 
-    private sealed class OpenSpace(Func<float, float, bool> wet) : Notes.Core.Navigation.IAirSpace, Notes.Core.Navigation.IWaterSpace
-    {
-        public float? Ground(float x, float y) => 0;
-        public bool Blocked(float x, float h, float y, float radius) => false;
-        public float? WaterSurface(float x, float y) => wet(x, y) ? 1 : null;
-    }
-
-    // Где вода (поверхность 1 над землёй 0); нет — суша везде
-    private Func<float, float, bool>? _wet;
-
-    // Наш путь по ровному месту, место уже прочитано
-    private void OurPath()
-    {
-        _planner = new Notes.Core.Navigation.PathPlanner((_, _, _, _) => new OpenSpace((x, y) => _wet?.Invoke(x, y) ?? false));
-        _planner.SpaceAround(new Position(0, 0, 0), new Position(100, 0, 0));
-    }
+    // Вода глубиной 1 м везде, где x меньше maxX
+    private static Land WaterBelow(float maxX) => FakeLand.Flat(0, Notes.Tests.Travel.Bricks.Pool(-2000, -1000, maxX + 2000, 1));
 
     [Fact]
     public void FliesToAirPointAtItsHeightAroundAggro()
@@ -227,7 +212,6 @@ public class RouteScenarioTests
     // в 4 м от руды: его зона (8 + 1 м) накрывает её
     private void ResourceWithAggressiveWolf(Habitat petLives, bool wolf = true)
     {
-        OurPath();
         _settings.Route.Points = [RoutePoint.At("Руда", new Position(0, 30, 0), flying: true)];
         _settings.Pet.Enabled = true;
         _settings.Pet.OnlyForFight = true;
@@ -407,7 +391,7 @@ public class RouteScenarioTests
         // Стоим по колено в воде у ресурса с волком: наземного не призвать — идём без пета, не долбим призыв
         ResourceWithAggressiveWolf(Habitat.Ground);
         _settings.Route.Points = [RoutePoint.At("Руда", new Position(0, 0, 0))];
-        _wet = (_, _) => true;
+        _land = WaterBelow(1000);
         _world.Flying = false;
         _world.Position = new Position(10, 0, 0);
 
@@ -423,21 +407,20 @@ public class RouteScenarioTests
     {
         // 03.12: по колено в пруду память пишет «земля», а сервер пета не даёт — бот звал его каждые 8 с. В воде — не зовём;
         // вышли на сушу — зовём
-        OurPath();
-        _settings.Route.Points = [RoutePoint.At("Руда", new Position(0, 0, 0))];
+        _settings.Route.Points = [RoutePoint.At("Руда", new Position(30, 0, 0))];
         _settings.Pet.Enabled = true;
         _world.Flying = false;
         _world.Position = new Position(10, 0, 0);
         _world.SetPets(null, new PetInCage(1, 1, 0) { Habitat = Habitat.Ground });
-        _wet = (_, _) => true;
+        _land = WaterBelow(15);
 
         for (var i = 0; i < 6; i++)
             Tick();
         Assert.DoesNotContain("summon 1", _actions.Calls);
         Assert.Contains(_log, e => e.Message.StartsWith("Вода: стоит в воде"));
 
-        _wet = (_, _) => false;
-        OurPath();
+        _world.Position = new Position(30, 0, 0);
+        Driver.Finish(DriveStatus.Arrived);
         for (var i = 0; i < 6; i++)
             Tick();
         Assert.Contains("summon 1", _actions.Calls);
@@ -447,7 +430,6 @@ public class RouteScenarioTests
     // Перс на суше у точки (10, 0), наземный пет не призван и нужен
     private void GroundPetOnLand(Position at)
     {
-        OurPath();
         _settings.Route.Points = [RoutePoint.At("Руда", at)];
         _settings.Pet.Enabled = true;
         _world.Flying = false;
@@ -460,8 +442,7 @@ public class RouteScenarioTests
     {
         // 03.12: перс на суше, вода в 1 м — пет появлялся в воде, сервер отказывал раз за разом. Сначала отойти от воды на 5 м
         GroundPetOnLand(new Position(10, 0, 0));
-        _wet = (x, _) => x < 9;
-        _land = FakeLand.Flat(0, Notes.Tests.Travel.Bricks.Pool(-1991, -1000, 2000, 1)); // вода там же: x < 9
+        _land = WaterBelow(9);
 
         for (var i = 0; i < 4; i++)
             Tick();
@@ -1795,7 +1776,6 @@ public class RouteScenarioTests
     {
         // 05.12: пет остался после боя, а у следующего ресурса волк-сторож — через 3 с без боя пета отозвали, тут же захотели снова
         // и к волку пошли без пета. Пет уже здесь — он нужен: не отзываем до конца ресурса
-        OurPath();
         _settings.Pet.Enabled = true;
         _settings.Pet.OnlyForFight = true;
         Route(0);

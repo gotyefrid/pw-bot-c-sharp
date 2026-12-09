@@ -1275,29 +1275,6 @@ public sealed class MoveAction(Position point, float tolerance = 2f, MoveWay way
 }
 
 /// <summary>
-/// Зависнуть в воздухе на месте перед посадкой (<see cref="Brain.LandingStop"/>): «лететь в точку», где стоим, заменяет в игре
-/// прежнюю команду хода. Сама не подтверждается: держит тело (чужой призыв пета или бег — «занято»), пока хозяин не убедится, что
-/// остановились, и не забудет её ради «Полёт» в том же ходе; не забыл за <see cref="Timeout"/> (ждут не дольше 2 с) — срок вышел,
-/// тело свободно (бой не ждёт дольше).
-/// </summary>
-public sealed class HoverAction(Position here) : GameAction
-{
-    public Position Point { get; } = here;
-
-    public override string Name => $"зависнуть в {Point}";
-    public override ActionSlot Slot => ActionSlot.Movement;
-    public override ActionResource Resource => ActionResource.Body;
-    public override TimeSpan Timeout => TimeSpan.FromSeconds(3);
-
-    public override string? Precondition(WorldState now) => now.Host.Flying != true ? "зависнуть можно только в воздухе" : null;
-
-    public override CallResult Send(GameControl control, WorldState now) => control.Calls.FlyTo(Point);
-
-    public override Verdict Check(WorldState start, WorldState now)
-        => now.Host.Flying == false ? Verdict.Rejected("оказались на земле") : Verdict.Pending;
-}
-
-/// <summary>
 /// Всплыть в воде на шаг вверх — игровым движением «плыть в точку» (та же функция, что ныряние у <see cref="MoveAction.Swim"/>),
 /// без клавиш. Отдельной функции «всплыть» искать не нужно: это уже найденная на всех клиентах `moveTypes.fly` — нового
 /// оффсета нет. Подтверждение — поднялись на <see cref="Rose"/> или вышли из воды; за <see cref="Patience"/> не поднялись —
