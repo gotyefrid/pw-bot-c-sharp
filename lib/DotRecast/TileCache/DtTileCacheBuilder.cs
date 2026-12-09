@@ -1523,8 +1523,10 @@ namespace DotRecast.Detour.TileCache
                     {
                         // The edge segment was added, remove it.
                         edges[i * 3] = edges[(nedges - 1) * 3];
-                        edges[i * 3 + 1] = edges[(nedges - 1) * 3] + 1;
-                        edges[i * 3 + 2] = edges[(nedges - 1) * 3] + 2;
+                        // Notes: в переводе было edges[(nedges - 1) * 3] + 1 (+ 2) — дыра собиралась из чужих рёбер, Triangulate
+                        // выходил за массив (кусок 183×163 у пруда 1.4.6 не загружался)
+                        edges[i * 3 + 1] = edges[(nedges - 1) * 3 + 1];
+                        edges[i * 3 + 2] = edges[(nedges - 1) * 3 + 2];
                         --nedges;
                         match = true;
                         --i;
