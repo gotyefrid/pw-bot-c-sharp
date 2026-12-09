@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using Notes.Core.GameFiles;
 using Notes.Core.World;
@@ -30,9 +32,10 @@ public sealed class TravelKit : IDisposable
     private readonly IDriveMap _map;
     private readonly NavBuildService? _builds;
 
-    private TravelKit(NavStore store, string? problem, MapFiles? files, Land land, NavMap? nav, AirNav? air, NavBuildService? builds)
+    private TravelKit(NavStore store, string? problem, MapFiles? files, Land land, NavMap? nav, AirNav? air, NavBuildService? builds,
+        NavPrepare? prepare = null)
     {
-        (Store, Problem, Files, Land, Nav, Air, _builds) = (store, problem, files, land, nav, air, builds);
+        (Store, Problem, Files, Land, Nav, Air, _builds, Prepare) = (store, problem, files, land, nav, air, builds, prepare);
         _map = nav ?? (IDriveMap)new NoMap();
     }
 
@@ -50,7 +53,21 @@ public sealed class TravelKit : IDisposable
             return new TravelKit(store, problem, null, new Land((_, _) => null, []), null, null, null);
         }
         var nav = NavMap.Open(store, job.Server, shared.Files, job.Settings, shared.Land, log: log);
-        return new TravelKit(store, null, shared.Files, shared.Land, nav, shared.Air, shared.Builds);
+        var prepare = shared.Builds is { } builds
+            ? new NavPrepare(nav.Grid, PartsBuilt(store, job, shared.Files, nav.Grid), builds.Request, () => builds.Busy, log)
+            : null;
+        return new TravelKit(store, null, shared.Files, shared.Land, nav, shared.Air, shared.Builds, prepare);
+    }
+
+    /// <summary>Сколько частей квадрата в складе (отпечаток файлов игры квадрата — один раз).</summary>
+    public static Func<int, int> PartsBuilt(NavStore store, NavBuildJob job, MapFiles files, NavGrid grid)
+    {
+        var prints = new ConcurrentDictionary<int, string>();
+        return quad =>
+        {
+            var print = prints.GetOrAdd(quad, q => NavStore.Fingerprint(files.GameDirectory, files.Map, grid, q));
+            return Enumerable.Range(0, grid.PartCount).Count(p => store.IsBuilt(job.Server, files.Map, quad, p, job.Settings, print));
+        };
     }
 
     private static Shared? SharedFor(NavBuildJob job, PckFormat pck, NavStore store, string? builder, Action<string> log, out string? problem)
@@ -96,6 +113,9 @@ public sealed class TravelKit : IDisposable
 
     /// <summary>Путь в воздухе; null — нет файлов карты.</summary>
     public AirNav? Air { get; }
+
+    /// <summary>Очередь квадратов заранее; null — нет файлов карты или строителя.</summary>
+    public NavPrepare? Prepare { get; }
 
     /// <summary>
     /// Водитель на транспорт того, кто открыл (бот, агент, Probe): команды — <paramref name="control"/>, перс — <paramref name="host"/>

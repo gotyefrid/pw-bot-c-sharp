@@ -16,6 +16,16 @@ public sealed class NavBuildService(string exe, NavBuildJob job, Action<string>?
     private readonly object _gate = new();
     private Process? _running;
 
+    /// <summary>Строитель этого процесса ещё работает.</summary>
+    public bool Busy
+    {
+        get
+        {
+            lock (_gate)
+                return _running is { HasExited: false };
+        }
+    }
+
     /// <summary>
     /// Построить квадрат, части у (x; y) — первыми. false — не запущен: строитель уже работает (этот или другой квадрат), квадрат
     /// заперт другим процессом или exe не запустился.
