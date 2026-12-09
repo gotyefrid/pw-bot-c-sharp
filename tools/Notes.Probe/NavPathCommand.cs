@@ -75,6 +75,9 @@ internal static class NavPathCommand
             mobs.AddRange(world.Mobs.Where(m => m is { IsDead: false, Aggressive: true, AggroRadius: > 0 })
                 .Select(m => new NavMob(m.Wid, m.Position, m.AggroRadius)));
             Console.WriteLine($"Перс: {Fmt(from)}{(world.Host.Flying == true ? ", в полёте" : "")}; NPC {npcs.Count}, агрессивных мобов {mobs.Count}");
+            // Где агрессивные — чтобы выбрать цель вне агра до похода
+            foreach (var m in world.Mobs.Where(m => m is { IsDead: false, Aggressive: true, AggroRadius: > 0 }))
+                Console.WriteLine($"  агр {m.AggroRadius} м: {m.Name}, ур. {m.Level}, {Fmt(m.Position)}");
         }
         else
             from = new Position(numbers[0]!.Value, numbers[2]!.Value, numbers[1]!.Value);

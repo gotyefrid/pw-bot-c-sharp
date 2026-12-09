@@ -191,11 +191,17 @@ internal static class NavGoCommand
                     Print(Teleport(driver, options, reader, calls.Caller, gameDir, data, goal, TimeSpan.FromSeconds(limit), Print, cancel.Token));
                 return driver.Run(goal, options, TimeSpan.FromSeconds(limit) - (clock.Elapsed - begun), cancel.Token);
             });
-            // Раз в секунду — где и сколько осталось
-            while (!run.Wait(1000))
+            // Раз в 0,1 с — где и сколько осталось (раз в секунду) и ближе всего к шару агра за поход: «в шар не заходил» — запас > 0
+            (float Gap, string Who)? closest = null;
+            for (var tick = 1; !run.Wait(100); tick++)
             {
-                var s = driver.State;
                 var at = world.Host.Position;
+                foreach (var m in Around()!.Mobs)
+                    if (at.HorizontalDistanceTo(m.At) - m.AggroRadius is var gap && gap < (closest?.Gap ?? float.MaxValue))
+                        closest = (gap, m.Id < 0 ? "ненастоящий" : $"0x{m.Id:X8}");
+                if (tick % 10 != 0)
+                    continue;
+                var s = driver.State;
                 Print($"{Fmt(at)} {Status(s.Status)}, точка {s.Next}/{s.Points.Count}, до цели {at.HorizontalDistanceTo(goal):0.0} м"
                       + (s.Stuck > 0 ? $", застреваний {s.Stuck}" : ""));
             }
@@ -203,7 +209,8 @@ internal static class NavGoCommand
             var end = world.Host.Position;
             Print($"{(state.Status == DriveStatus.Arrived ? "✅" : "❌")} {Status(state.Status)}{(state.Reason.Length > 0 ? ": " + state.Reason : "")}; "
                   + $"перс {Fmt(end)}, до цели {end.HorizontalDistanceTo(goal):0.0} м (по высоте {end.Height - goal.Height:+0.0;-0.0}), "
-                  + $"застреваний {state.Stuck}, {clock.Elapsed.TotalSeconds:0} с");
+                  + $"застреваний {state.Stuck}, {clock.Elapsed.TotalSeconds:0} с"
+                  + (closest is { } c ? $"; ближе всего к шару агра {c.Gap:+0.0;-0.0} м ({c.Who})" : ""));
 
             if (file is not null)
             {
