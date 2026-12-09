@@ -1,0 +1,172 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using Notes.Core.Profiles;
+using Notes.Core.Travel;
+
+namespace Notes.Probe;
+
+/// <summary>
+/// Склад сеток нового пути (<see cref="NavStore"/>): постройка квадрата по файлам игры (клиент не нужен) и что лежит в складе.
+/// </summary>
+internal static class NavCommand
+{
+    public const string Usage =
+        "  nav build КВАДРАТ | X Y [--near X Y] [--game папка element] [--process [Notes.exe]] [--store папка] [--threads N]\n"
+        + "            [--cell 0,25] [--radius 0,6] [--band 0,4]  построить квадрат навсетки в склад по частям (ближние к точке — первыми):\n"
+        + "            время, куски, слои (до скольки на кусок), размер, память; --process — отдельным процессом Notes.exe --navmesh;\n"
+        + "            без --game — папка из NOTES_<ПРОФИЛЬ>_DIR; --store — склад не в %AppData%\\Notes\\navmesh\n"
+        + "  nav store [--store папка]  что лежит в складе: квадраты, готовые части, размер, когда построены (--server — только он)";
+
+    public static int Run(ServerProfile profile, string[] args)
+    {
+        var job = new NavBuildJob { Server = profile.Id };
+        var words = new List<string>();
+        if (NavBuildJob.ParseOptions(args, ref job, words) is { } wrong)
+        {
+            Console.WriteLine($"❌ {wrong}");
+            return 1;
+        }
+
+        string? gameDir = null, exe = null;
+        var process = false;
+        var rest = new List<string>();
+        for (var i = 0; i < words.Count; i++)
+        {
+            switch (words[i])
+            {
+                case "--server" when i + 1 < words.Count:
+                    i++;
+                    break;
+                case "--game" when i + 1 < words.Count:
+                    gameDir = words[++i];
+                    break;
+                case "--process":
+                    process = true;
+                    if (i + 1 < words.Count && words[i + 1].EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                        exe = words[++i];
+                    break;
+                default:
+                    rest.Add(words[i]);
+                    break;
+            }
+        }
+
+        switch (rest.FirstOrDefault())
+        {
+            case "store":
+                return Store(job.StoreRoot ?? NavStore.DefaultRoot, args.Contains("--server") ? profile.Id : null);
+            case "build":
+                break;
+            default:
+                Console.WriteLine(Usage);
+                return 1;
+        }
+
+        var numbers = rest.Skip(1).Select(Number).ToList();
+        if (numbers.Count is not (1 or 2) || numbers.Any(n => n is null))
+        {
+            Console.WriteLine(Usage);
+            return 1;
+        }
+        if (numbers.Count == 1)
+            job = job with { Quad = (int)numbers[0]!.Value };
+        else if (job.NearX is not null)
+        {
+            // Квадрат точки ищется по --near: два места сразу не задать
+            Console.WriteLine("❌ X Y и --near вместе не задать: квадрат — числом, ближние части — --near");
+            return 1;
+        }
+        else
+            job = job with { NearX = numbers[0], NearY = numbers[1] };
+
+        gameDir ??= Environment.GetEnvironmentVariable("NOTES_" + profile.Name.Replace(".", "").Replace(" ", "").ToUpperInvariant() + "_DIR");
+        if (string.IsNullOrEmpty(gameDir))
+        {
+            Console.WriteLine("❌ не знаю папку игры: --game <папка element>");
+            return 2;
+        }
+        job = job with { GameDirectory = gameDir! };
+
+        var clock = Stopwatch.StartNew();
+        var code = process ? RunProcess(job, exe) : job.Run(Console.WriteLine);
+        using var self = Process.GetCurrentProcess();
+        Console.WriteLine($"Код выхода {code}, {clock.Elapsed.TotalSeconds:0} с" + (process ? "" : $"; пик памяти Probe {self.PeakWorkingSet64 >> 20} МБ"));
+        return code;
+    }
+
+    // Строитель отдельным процессом — как его запустит бот: Notes.exe --navmesh <профиль> <папка> <карта> <квадрат> [ключи]
+    private static int RunProcess(NavBuildJob job, string? exe)
+    {
+        exe ??= FindNotesExe();
+        if (exe is null || !File.Exists(exe))
+        {
+            Console.WriteLine("❌ Notes.exe не найден: --process <путь к Notes.exe>");
+            return 2;
+        }
+        var args = new List<string> { "--navmesh", job.Server, job.GameDirectory, job.Map, job.Quad?.ToString(CultureInfo.InvariantCulture) ?? "-" };
+        args.AddRange(job.OptionArguments());
+        var start = new ProcessStartInfo(exe, string.Join(" ", args.Select(a => a.Contains(' ') ? $"\"{a}\"" : a)))
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            CreateNoWindow = true,
+        };
+        Console.WriteLine($"Строитель: {exe} {start.Arguments}");
+        using var builder = Process.Start(start)!;
+        while (builder.StandardOutput.ReadLine() is { } line)
+            Console.WriteLine(line);
+        builder.WaitForExit();
+        return builder.ExitCode;
+    }
+
+    // Сборка из этой же копии репозитория: tools\Notes.Probe\bin\Release\net48 → src\Notes.App\bin\Release\net48
+    private static string? FindNotesExe()
+    {
+        for (var dir = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            var exe = Path.Combine(dir.FullName, "src", "Notes.App", "bin", "Release", "net48", "Notes.exe");
+            if (File.Exists(exe))
+                return exe;
+        }
+        return null;
+    }
+
+    private static int Store(string root, string? server)
+    {
+        Console.WriteLine($"Склад: {root}");
+        if (!Directory.Exists(root))
+        {
+            Console.WriteLine("  пусто");
+            return 0;
+        }
+        var store = new NavStore(root);
+        foreach (var serverDir in Directory.GetDirectories(root).Where(d => server is null || Path.GetFileName(d) == server))
+            foreach (var mapDir in Directory.GetDirectories(serverDir))
+            {
+                var (s, map) = (Path.GetFileName(serverDir), Path.GetFileName(mapDir));
+                var index = store.ReadIndex(s, map);
+                Console.WriteLine($"{s} / {map}: квадратов {index.Quads.Count}");
+                foreach (var pair in index.Quads.OrderBy(q => int.TryParse(q.Key, out var n) ? n : 0))
+                {
+                    var parts = pair.Value.Parts.Values.ToList();
+                    var stale = parts.Count(p => p.Version != NavStore.FormatVersion);
+                    Console.WriteLine($"  квадрат {pair.Key,3}: частей {parts.Count}, {parts.Sum(p => p.Bytes) / 1024.0 / 1024:0.0} МБ, "
+                                      + $"слоёв на кусок до {(parts.Count == 0 ? 0 : parts.Max(p => p.MaxLayers))}, "
+                                      + $"построен {(parts.Count == 0 ? "-" : parts.Max(p => p.Built).ToLocalTime().ToString("dd.MM HH:mm"))}, "
+                                      + $"отпечаток {pair.Value.Fingerprint}"
+                                      + (stale > 0 ? $"; старой версии {stale}" : "")
+                                      + (parts.Sum(p => p.Errors) is var errors and > 0 ? $"; кусков с ошибкой {errors}" : ""));
+                }
+            }
+        return 0;
+    }
+
+    private static float? Number(string s)
+        => float.TryParse(s.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var f) ? f : null;
+}

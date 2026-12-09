@@ -122,6 +122,8 @@ internal static class Program
                     return GoCommand.Run(LoadProfile(rest), rest);
                 case "air":
                     return AirCommand.Run(LoadProfile(rest), rest);
+                case "nav":
+                    return NavCommand.Run(LoadProfile(rest), rest);
             }
         }
         catch (Exception e)
@@ -175,6 +177,7 @@ internal static class Program
         Console.WriteLine(MoveMapCommand.Usage);
         Console.WriteLine(AirCommand.Usage);
         Console.WriteLine(GoCommand.Usage);
+        Console.WriteLine(NavCommand.Usage);
         Console.WriteLine(SpeedCommand.Usage);
         Console.WriteLine(SightCommand.Usage);
         Console.WriteLine(WaterCommand.Usage);
