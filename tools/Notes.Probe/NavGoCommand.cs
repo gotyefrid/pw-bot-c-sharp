@@ -191,13 +191,13 @@ internal static class NavGoCommand
                     Print(Teleport(driver, options, reader, calls.Caller, gameDir, data, goal, TimeSpan.FromSeconds(limit), Print, cancel.Token));
                 return driver.Run(goal, options, TimeSpan.FromSeconds(limit) - (clock.Elapsed - begun), cancel.Token);
             });
-            // Раз в 0,1 с — где и сколько осталось (раз в секунду) и ближе всего к шару агра за поход: «в шар не заходил» — запас > 0
+            // Раз в 0,1 с — где и сколько осталось (раз в секунду) и ближе всего к шару агра (3D) за поход: «в шар не заходил» — запас > 0
             (float Gap, string Who)? closest = null;
             for (var tick = 1; !run.Wait(100); tick++)
             {
                 var at = world.Host.Position;
                 foreach (var m in Around()!.Mobs)
-                    if (at.HorizontalDistanceTo(m.At) - m.AggroRadius is var gap && gap < (closest?.Gap ?? float.MaxValue))
+                    if (at.DistanceTo(m.At) - m.AggroRadius is var gap && gap < (closest?.Gap ?? float.MaxValue))
                         closest = (gap, m.Id < 0 ? "ненастоящий" : $"0x{m.Id:X8}");
                 if (tick % 10 != 0)
                     continue;
