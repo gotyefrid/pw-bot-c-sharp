@@ -181,8 +181,8 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings)
     }
 
     /// <summary>
-    /// Эрозия радиусом перса — как у Recast; клетки суши, которые сняла бы эрозия на радиус + полосу, — <see cref="NavArea.WallBand"/>
-    /// (проходимы). Вода полосой не метится: у неё своя цена.
+    /// Эрозия коробкой перса — квадратом (<see cref="NavSettings.AgentHalfWidth"/>); клетки суши, которые сняла бы эрозия на коробку +
+    /// полосу, — <see cref="NavArea.WallBand"/> (проходимы). Вода полосой не метится: у неё своя цена.
     /// </summary>
     private void ErodeWithBand(RcContext ctx, RcCompactHeightfield chf)
     {
@@ -191,12 +191,12 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings)
         if (settings.BandCells > settings.RadiusCells)
         {
             chf.areas = (int[])full.Clone();
-            RcAreas.ErodeWalkableArea(ctx, settings.BandCells, chf);
+            RcAreas.ErodeWalkableArea(ctx, settings.BandCells, chf, square: true);
             banded = chf.areas;
             chf.areas = full;
         }
         if (settings.RadiusCells > 0)
-            RcAreas.ErodeWalkableArea(ctx, settings.RadiusCells, chf);
+            RcAreas.ErodeWalkableArea(ctx, settings.RadiusCells, chf, square: true);
         if (banded is null)
             return;
         for (var i = 0; i < full.Length; i++)

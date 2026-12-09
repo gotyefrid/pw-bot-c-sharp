@@ -27,8 +27,12 @@ public sealed record NavSettings
     /// <summary>Ступенька, м: отвесный уступ 0,59 берёт, 0,68 — нет.</summary>
     public float AgentClimb { get; init; } = 0.6f;
 
-    /// <summary>Радиус перса, м (толщина в игре ~0,4) — опыт решит 0,6 или 0,5: эрозия срезает узкие мосты и пандусы.</summary>
-    public float AgentRadius { get; init; } = 0.6f;
+    /// <summary>
+    /// Полуширина коробки перса, м. Сервер принимает шаг, если коробка перса в точке шага (стороны — по осям мира, от ног вверх)
+    /// не задевает ни одного тела, иначе откидывает назад. Коробка — по классу и полу: у мужчины-оборотня самая большая, 0,5 × 1,24 м;
+    /// берём её для всех — пройдут все. Запас от стен — квадратом этой полуширины, NPC — коробками.
+    /// </summary>
+    public float AgentHalfWidth { get; init; } = 0.5f;
 
     /// <summary>Предел склона рельефа, градусы: 59° проходит, 64–67° — встаёт; 55 — запас.</summary>
     public float TerrainSlope { get; init; } = 55;
@@ -36,7 +40,7 @@ public sealed record NavSettings
     /// <summary>Предел склона верха модели, градусы: грань 47° забежал, 60° упёрся — между ними не мерили, опыт решит 47 или 55.</summary>
     public float ModelSlope { get; init; } = 55;
 
-    /// <summary>Полоса «запас от стен» за радиусом перса, м (<see cref="NavArea.WallBand"/>) — ширину решит опыт у деревьев.</summary>
+    /// <summary>Полоса «запас от стен» за коробкой перса, м (<see cref="NavArea.WallBand"/>) — ширину решит опыт у деревьев.</summary>
     public float WallBand { get; init; } = 0.4f;
 
     /// <summary>Вода мельче этого — суша, м: у кромки файлы рельефа и воды расходятся на сантиметры.</summary>
@@ -48,7 +52,11 @@ public sealed record NavSettings
     [JsonIgnore] public int TileCells => (int)Math.Round(TileSize / Cell);
     [JsonIgnore] public int WalkableHeightCells => (int)Math.Ceiling(AgentHeight / CellHeight - Eps);
     [JsonIgnore] public int WalkableClimbCells => (int)Math.Floor(AgentClimb / CellHeight + Eps);
-    [JsonIgnore] public int RadiusCells => (int)Math.Ceiling(AgentRadius / Cell - Eps);
+    /// <summary>
+    /// Запас от стен, клеток: полуширина коробки и ещё клетка — край сетки идёт по границам клеток, и без неё коробка встаёт к стене
+    /// вплотную (сервер откидывает и на самом краю; перс, скользящий по стене, застревает).
+    /// </summary>
+    [JsonIgnore] public int RadiusCells => (int)Math.Ceiling(AgentHalfWidth / Cell - Eps) + 1;
 
     /// <summary>
     /// Эрозия вместе с полосой у стен, клеток. Полоса — не уже двух клеток: в одну клетку на косых краях она рвётся на клетки,
@@ -56,7 +64,7 @@ public sealed record NavSettings
     /// не строится (замер 09.12: полоса в 1 клетку — до 226 областей и 4 слоя сверх предела, в 2 — до 45).
     /// </summary>
     [JsonIgnore]
-    public int BandCells => WallBand <= 0 ? RadiusCells : Math.Max(RadiusCells + 2, (int)Math.Ceiling((AgentRadius + WallBand) / Cell - Eps));
+    public int BandCells => WallBand <= 0 ? RadiusCells : Math.Max(RadiusCells + 2, (int)Math.Ceiling((AgentHalfWidth + WallBand) / Cell - Eps));
 
     /// <summary>
     /// Полоса геометрии вокруг куска, клеток: эрозия с полосой у края куска должна видеть тела соседнего — иначе на стыке
@@ -72,7 +80,7 @@ public sealed record NavSettings
             return $"кусок {TileSize} м не делится на клетку {Cell} м";
         if (!Divides(TileSize, PartSize) || !Divides(PartSize, NavGrid.QuadSize))
             return $"часть {PartSize} м должна делиться на кусок {TileSize} м и делить квадрат {NavGrid.QuadSize} м";
-        if (CellHeight <= 0 || AgentHeight <= 0 || AgentClimb < 0 || AgentRadius < 0 || WallBand < 0)
+        if (CellHeight <= 0 || AgentHeight <= 0 || AgentClimb < 0 || AgentHalfWidth < 0 || WallBand < 0)
             return "размеры перса и шаг по высоте должны быть положительными";
         return null;
     }

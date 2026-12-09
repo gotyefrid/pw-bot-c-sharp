@@ -209,12 +209,11 @@ public class NavMapTests
     [Fact]
     public void PathKeepsOffWallWhereThereIsRoom()
     {
-        // Камень на прямой: обход идёт по краю полосы у стен (0,6…1,0 м от камня), а не впритирку, как без её цены
+        // Камень на прямой: обход идёт за полосой у стен (коробка 0,5 + полоса 0,4 м от камня), а не впритирку
         using var world = new NavWorld(Here, Flat, bodies: [Bricks.Box(518, 518, -1, 522, 522, 3)]);
         var kept = world.Path(500, 520, 0, 540, 520, 0);
-        var tight = world.Path(500, 520, 0, 540, 520, 0, new NavCosts { WallBand = 1 });
         Assert.Equal(NavRouteStatus.Found, kept.Status);
-        Assert.True(Clearance(kept, 520, 520) > Clearance(tight, 520, 520) + 0.25f, $"{Clearance(kept, 520, 520)} / {Clearance(tight, 520, 520)}");
+        Assert.True(Clearance(kept, 520, 520) > 2 + 0.5f + 0.4f - 0.05f, $"{Clearance(kept, 520, 520)}");
         Assert.DoesNotContain(kept.Points.Take(kept.Points.Count - 1), p => p.Area == NavArea.WallBand);
     }
 
@@ -226,7 +225,7 @@ public class NavMapTests
         world.Settle();
         var around = world.Path(500, 520, 0, 540, 520, 0);
         Assert.Equal(NavRouteStatus.Found, around.Status);
-        // Столб NPC: 1 м + радиус перса 0,6
+        // Коробка NPC: 1 м + полуширина перса 0,5
         Assert.True(Clearance(around, 520, 520) > 1.45f, $"{Clearance(around, 520, 520)}");
 
         world.Nav.SetNpcs([]);

@@ -41,8 +41,8 @@ public sealed record NavMapStats(int Quads, int Layers, int Capacity, int Obstac
 /// <summary>Многоугольник сетки для картинки: вид пола и вершины (x, h, y подряд).</summary>
 public sealed record NavPolygon(NavArea Area, float[] Points);
 
-/// <summary>Препятствие для картинки: цилиндр от ног, вид пола (Null — запрет, Aggro — агр).</summary>
-public sealed record NavObstacleShape(float X, float H, float Y, float Radius, float Height, NavArea Area);
+/// <summary>Препятствие для картинки: цилиндр или коробка по осям (Radius — полуширина) от ног, вид пола (Null — запрет, Aggro — агр).</summary>
+public sealed record NavObstacleShape(float X, float H, float Y, float Radius, float Height, NavArea Area, bool Box = false);
 
 /// <summary>
 /// Сетка вокруг перса в памяти: DtTileCache + DtNavMesh на общей сетке кусков (<see cref="NavGrid"/>). Квадраты подгружаются из
@@ -128,7 +128,7 @@ public sealed class NavMap : IDriveMap, IDisposable
             width = s.TileCells,
             height = s.TileCells,
             walkableHeight = s.AgentHeight,
-            walkableRadius = s.AgentRadius,
+            walkableRadius = s.AgentHalfWidth,
             // DtTileCache считает ступеньку в клетках как (int)(climb / ch): 0,6 / 0,1 во float — 5,9999 → 5 вместо 6, как у строителя
             walkableClimb = (s.WalkableClimbCells + 0.5f) * s.CellHeight,
             maxSimplificationError = 1.3f,
@@ -185,14 +185,15 @@ public sealed class NavMap : IDriveMap, IDisposable
     }).Unwrap();
 
     /// <summary>
-    /// NPC из снимка — запрет: цилиндр радиуса max(1 м, модель) + радиус перса, рост max(2 м, модель), от ног с запасом вниз.
+    /// NPC из снимка — запрет: коробка по осям, полуширина max(1 м, радиус модели) + полуширина коробки перса, рост max(2 м, модель),
+    /// от ног с запасом вниз.
     /// Пропавшие убираются, сдвинувшиеся больше чем на 1 м — переставляются.
     /// </summary>
     public void SetNpcs(IEnumerable<NavNpc> npcs)
     {
         var list = npcs.ToList();
         Post(() => Sync(_npcs, list.Select(n => (n.Id, new Shape(n.Feet.X, n.Feet.Height - NpcBelow, n.Feet.Y,
-            Math.Max(NpcRadius, n.Radius) + _grid.Settings.AgentRadius, Math.Max(NpcHeight, n.Height) + NpcBelow, NavArea.Null)))));
+            Math.Max(NpcRadius, n.Radius) + _grid.Settings.AgentHalfWidth, Math.Max(NpcHeight, n.Height) + NpcBelow, NavArea.Null, Box: true)))));
     }
 
     /// <summary>
@@ -211,13 +212,13 @@ public sealed class NavMap : IDriveMap, IDisposable
 
     /// <summary>
     /// Место застревания — запрет на <paramref name="life"/> (сетка одна на процесс: столб от одного поведения не должен вечно мешать
-    /// другому): круг радиуса <paramref name="radius"/> + радиус перса, от ног −1 до +3 м.
+    /// другому): круг радиуса <paramref name="radius"/> + полуширина коробки перса, от ног −1 до +3 м.
     /// </summary>
     /// <remarks>Куски перестраиваются тут же (до 0,2 с): поиск пути, спрошенный после, обходит место.</remarks>
     public Task AddStuck(Position at, float radius, TimeSpan life)
         => Call(() =>
         {
-            var shape = new Shape(at.X, at.Height - StuckBelow, at.Y, radius + _grid.Settings.AgentRadius, StuckHeight, NavArea.Null);
+            var shape = new Shape(at.X, at.Height - StuckBelow, at.Y, radius + _grid.Settings.AgentHalfWidth, StuckHeight, NavArea.Null);
             _stuck.Add((Add(shape), DateTime.UtcNow + life));
             var clock = Stopwatch.StartNew();
             while (_rebuilding && clock.ElapsedMilliseconds < StuckRebuildMs)
@@ -269,7 +270,7 @@ public sealed class NavMap : IDriveMap, IDisposable
             var obstacles = _npcs.Values.Concat(_mobs.Values).Concat(_stuck.Select(s => s.Obstacle))
                 .Select(o => o.Shape)
                 .Where(s => s.X + s.Radius >= minX && s.X - s.Radius <= maxX && s.Y + s.Radius >= minY && s.Y - s.Radius <= maxY)
-                .Select(s => new NavObstacleShape(s.X, s.Low, s.Y, s.Radius, s.Height, s.Area))
+                .Select(s => new NavObstacleShape(s.X, s.Low, s.Y, s.Radius, s.Height, s.Area, s.Box))
                 .ToList();
             return (polygons, obstacles);
         });
@@ -531,14 +532,18 @@ public sealed class NavMap : IDriveMap, IDisposable
 
     // ── Препятствия ──
 
-    private readonly record struct Shape(float X, float Low, float Y, float Radius, float Height, NavArea Area);
+    // Radius — радиус цилиндра или полуширина коробки по осям (Box): у коробки вид пола всегда Null — так её размечает TileCache
+    private readonly record struct Shape(float X, float Low, float Y, float Radius, float Height, NavArea Area, bool Box = false);
 
     private sealed record Obstacle(long Ref, Shape Shape);
 
     private Obstacle Add(Shape s)
     {
         _rebuilding = true;
-        return new Obstacle(_cache.AddObstacle(new RcVec3f(s.X, s.Low, s.Y), s.Radius, s.Height, (byte)s.Area), s);
+        var id = s.Box
+            ? _cache.AddBoxObstacle(new RcVec3f(s.X - s.Radius, s.Low, s.Y - s.Radius), new RcVec3f(s.X + s.Radius, s.Low + s.Height, s.Y + s.Radius))
+            : _cache.AddObstacle(new RcVec3f(s.X, s.Low, s.Y), s.Radius, s.Height, (byte)s.Area);
+        return new Obstacle(id, s);
     }
 
     private void Remove(Obstacle o)

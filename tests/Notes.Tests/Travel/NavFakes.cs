@@ -47,7 +47,7 @@ internal sealed class NavProbe
             width = s.TileCells,
             height = s.TileCells,
             walkableHeight = s.AgentHeight,
-            walkableRadius = s.AgentRadius,
+            walkableRadius = s.AgentHalfWidth,
             walkableClimb = s.AgentClimb,
             maxSimplificationError = 1.3f,
             maxTiles = 1 << 14,

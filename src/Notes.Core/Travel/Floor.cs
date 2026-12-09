@@ -52,6 +52,9 @@ public static class HostBody
     /// </summary>
     public const float FootRadius = 0.5f;
 
-    /// <summary>Радиус тела по земле, м: столб перса от колен до роста — шары такого радиуса (толщина в игре ~0,4, с запасом).</summary>
-    public const float Radius = 0.6f;
+    /// <summary>
+    /// Радиус тела по земле, м: столб перса от колен до роста — шары такого радиуса. Равен полуширине коробки перса
+    /// (<see cref="NavSettings.AgentHalfWidth"/>): шар целиком в коробке — где сетка пускает коробку, тело не упрётся.
+    /// </summary>
+    public const float Radius = 0.5f;
 }

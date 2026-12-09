@@ -38,10 +38,10 @@ public sealed record NavCosts
     public TimeSpan MaxTime { get; init; } = TimeSpan.FromMilliseconds(300);
 
     /// <summary>
-    /// Цель ближе этого (по горизонтали) к сетке — путь до сетки и последний отрезок напрямик (ресурс у стены, NPC-великан); дальше —
-    /// «до ближайшего места», м.
+    /// Цель ближе этого (по горизонтали) к сетке — путь до сетки и последний отрезок напрямик (ресурс у стены); дальше — «до ближайшего
+    /// места», м. Меньше коробки NPC (1 м + полуширина перса): цель на самом NPC — до ближайшего места, а не напрямик в него.
     /// </summary>
-    public float GoalSnap { get; init; } = 1.5f;
+    public float GoalSnap { get; init; } = 1.2f;
 
     /// <summary>Бег, м/с — оценка секунд пути.</summary>
     public const float RunSpeed = 5.1f;

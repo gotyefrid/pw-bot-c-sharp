@@ -43,7 +43,7 @@ public sealed record NavBuildJob
 
     /// <summary>
     /// Ключи постройки (общие у <c>Notes.exe --navmesh</c> и Probe): --near X Y, --store папка, --threads N, --cell м,
-    /// --radius м, --band м. Остальные слова — в <paramref name="words"/>. Ошибка в ключах — текст, иначе null.
+    /// --half м, --band м. Остальные слова — в <paramref name="words"/>. Ошибка в ключах — текст, иначе null.
     /// </summary>
     public static string? ParseOptions(IReadOnlyList<string> args, ref NavBuildJob job, List<string> words)
     {
@@ -67,7 +67,7 @@ public sealed record NavBuildJob
                         return "--threads N — число потоков";
                     job = job with { Threads = threads };
                     break;
-                case "--cell" or "--radius" or "--band":
+                case "--cell" or "--half" or "--band":
                     var key = args[i];
                     if (Number(Next()) is not { } value)
                         return $"{key} — число, м";
@@ -76,7 +76,7 @@ public sealed record NavBuildJob
                         Settings = key switch
                         {
                             "--cell" => job.Settings with { Cell = value },
-                            "--radius" => job.Settings with { AgentRadius = value },
+                            "--half" => job.Settings with { AgentHalfWidth = value },
                             _ => job.Settings with { WallBand = value },
                         },
                     };
@@ -101,8 +101,8 @@ public sealed record NavBuildJob
         var defaults = new NavSettings();
         if (Settings.Cell != defaults.Cell)
             args.AddRange(["--cell", Format(Settings.Cell)]);
-        if (Settings.AgentRadius != defaults.AgentRadius)
-            args.AddRange(["--radius", Format(Settings.AgentRadius)]);
+        if (Settings.AgentHalfWidth != defaults.AgentHalfWidth)
+            args.AddRange(["--half", Format(Settings.AgentHalfWidth)]);
         if (Settings.WallBand != defaults.WallBand)
             args.AddRange(["--band", Format(Settings.WallBand)]);
         return args;

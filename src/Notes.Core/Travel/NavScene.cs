@@ -34,7 +34,7 @@ public static class NavScene
         json.Append("],\"polys\":[");
         json.Append(string.Join(",", polygons.Select(p => $"[{(int)p.Area},{string.Join(",", p.Points.Select(F))}]")));
         json.Append("],\"obstacles\":[");
-        json.Append(string.Join(",", obstacles.Select(o => $"[{F(o.X)},{F(o.H)},{F(o.Y)},{F(o.Radius)},{F(o.Height)},{(int)o.Area}]")));
+        json.Append(string.Join(",", obstacles.Select(o => $"[{F(o.X)},{F(o.H)},{F(o.Y)},{F(o.Radius)},{F(o.Height)},{(int)o.Area},{(o.Box ? 1 : 0)}]")));
         json.Append("],\"path\":[");
         json.Append(string.Join(",", (route?.Points ?? []).Select(p => $"[{F(p.At.X)},{F(p.At.Height)},{F(p.At.Y)},{(int)p.Area}]")));
         json.Append($"],\"from\":[{F(from.X)},{F(from.Height)},{F(from.Y)}],\"to\":[{F(to.X)},{F(to.Height)},{F(to.Y)}],");
@@ -126,9 +126,9 @@ for (const a in byArea) {
 }
 mesh.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(edges), new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35 })));
 
-// Препятствия — цилиндры от ног
-for (const [x, h, y, r, tall, area] of S.obstacles) {
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, tall, 24, 1, area !== 0),
+// Препятствия — цилиндры или коробки по осям (NPC) от ног
+for (const [x, h, y, r, tall, area, box] of S.obstacles) {
+  const m = new THREE.Mesh(box ? new THREE.BoxGeometry(2 * r, tall, 2 * r) : new THREE.CylinderGeometry(r, r, tall, 24, 1, area !== 0),
     new THREE.MeshLambertMaterial({ color: area === 4 ? 0xe53935 : 0xf06292, transparent: true, opacity: area === 4 ? 0.15 : 0.6, side: THREE.DoubleSide, depthWrite: false }));
   m.position.copy(V(x, h + tall / 2, y)); scene.add(m);
 }

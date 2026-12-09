@@ -18,7 +18,7 @@ internal static class NavCommand
 {
     public const string Usage =
         "  nav build КВАДРАТ | X Y [--near X Y] [--game папка element] [--process [Notes.exe]] [--store папка] [--threads N]\n"
-        + "            [--cell 0,25] [--radius 0,6] [--band 0,4]  построить квадрат навсетки в склад по частям (ближние к точке — первыми):\n"
+        + "            [--cell 0,25] [--half 0,5] [--band 0,4]  построить квадрат навсетки в склад по частям (ближние к точке — первыми):\n"
         + "            время, куски, слои (до скольки на кусок), размер, память; --process — отдельным процессом Notes.exe --navmesh;\n"
         + "            без --game — папка из NOTES_<ПРОФИЛЬ>_DIR; --store — склад не в %AppData%\\Notes\\navmesh\n"
         + "  nav store [--store папка]  что лежит в складе: квадраты, готовые части, размер, когда построены (--server — только он)\n"

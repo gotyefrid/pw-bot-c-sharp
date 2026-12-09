@@ -54,7 +54,7 @@ public sealed class NavStoreTests : IDisposable
         var path = store.PartPath("s", "world", 7, 3);
 
         Assert.Null(store.ReadPart("s", "world", 7, 3, _settings, "другой отпечаток"));
-        Assert.False(store.IsBuilt("s", "world", 7, 3, _settings with { AgentRadius = 0.5f }, "abc"));
+        Assert.False(store.IsBuilt("s", "world", 7, 3, _settings with { AgentHalfWidth = 0.6f }, "abc"));
         Assert.False(store.IsBuilt("s", "world", 8, 3, _settings, "abc"));
 
         // Другая версия формата (int сразу за «NNAV»)

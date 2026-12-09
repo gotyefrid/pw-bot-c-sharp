@@ -36,7 +36,7 @@ internal static class Program
 
     /// <summary>
     /// Строитель навсетки — тот же exe без окна: <c>Notes.exe --navmesh &lt;профиль&gt; &lt;папка element&gt; &lt;карта&gt;
-    /// &lt;квадрат | -&gt; [--near X Y] [--store папка] [--threads N] [--cell м] [--radius м] [--band м]</c> (квадрат «-» — квадрат
+    /// &lt;квадрат | -&gt; [--near X Y] [--store папка] [--threads N] [--cell м] [--half м] [--band м]</c> (квадрат «-» — квадрат
     /// точки --near). Строит квадрат в склад и выходит; ход — в стандартный вывод, итог — кодом выхода (<see cref="NavBuildJob"/>).
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
