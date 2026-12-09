@@ -1,10 +1,11 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
+using Notes.Core.Travel;
 using Notes.Core.World;
 
 namespace Notes.Core.Brain;
@@ -90,12 +91,16 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
             return false;
         }
 
-        return fight.Phase switch
+        var busy = fight.Phase switch
         {
             FightPhase.Fighting => Fight(c),
             FightPhase.Looting => AttackedWhileLooting(c),
             _ => Search(c),
         };
+        // Боя нет (убит, бросили) — подход к мобу не нужен: тело — луту и остальным уже на этом ходу
+        if (fight.Phase != FightPhase.Fighting)
+            _walk.Stop(c);
+        return busy;
     }
 
     // ── Поиск ────────────────────────────────────────────────────────────────
@@ -300,7 +305,7 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
 
     private bool Leaves(BrainContext c, NpcInfo mob) => leaveDangerous && DangerZones.Flee(mob, c.Settings.Route);
 
-    private readonly ApproachWalk _walk = new();
+    private readonly DriveWalk _walk = new();
 
     // Запас к выученной дальности скилла: моб чуть сдвинется — всё ещё в радиусе
     private const float RangeMargin = 1f;
@@ -331,8 +336,8 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
                 return true;
         }
 
-        // Сначала подходим нашим путём на дальность (скилл — его дальность с запасом 1 м, но не дальше «подходить на»; только
-        // удар — 3 м), потом бьём. Скилл бьёт сквозь препятствия: в дальности — с места
+        // Сначала подходим водителем на дальность (скилл — его дальность с запасом 1 м, но не дальше «подходить на»; только
+        // удар — 3 м), потом бьём; моб отходит — тот же поход за ним. Скилл бьёт сквозь препятствия: в дальности — с места
         var combo = combat.UseSkill && combat.UseCombo ? _combo.Pick(combat.Combo, w, mob, c.Now - _fightStarted, c.Now) : null;
         // Строки, на которые не хватило ярости или маны, — в лог (не чаще раза в 30 с на скилл)
         foreach (var lacking in combo?.Lacking ?? [])
@@ -343,10 +348,10 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
             : combat.UseSkill ? w.Skill(combat.AttackSkillId)?.Range : null;
         // Скиллу жать сейчас нечего (перезарядка, в связке ничего не подходит) — бьём ударом: подходим на 3 м
         var skillNow = combo is not null ? combo.Row is not null || combo.Waiting is not null : attackSkill;
-        var reach = range is { } r && (skillNow || !combat.UseSword) ? r - RangeMargin : combat.UseSword ? ApproachWalk.MeleeReach : 0;
+        var reach = range is { } r && (skillNow || !combat.UseSword) ? r - RangeMargin : combat.UseSword ? Reach.Melee : 0;
         if (reach > 0 && combat.ComeCloser)
             reach = Math.Min(reach, combat.ComeCloserDistance);
-        if (_walk.Step(c, mob.Position, mob.Name, reach))
+        if (_walk.Approach(c, mob.Position, mob.Name, reach) == DriveStatus.Walking)
         {
             Status = $"бой: {mob.Name} — подхожу, {mob.Offset}";
             return true;
@@ -438,15 +443,13 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
             return true;
         }
 
+        // По прямой: сюда доходим уже в дальности скилла (подход водителем — выше), осталось подойти ближе
         var point = PointNear(w.Host.Position, mob.Position, Math.Max(0.5f, distance - ApproachMargin));
-        // По прямой: сюда доходим, только когда прямую до моба ничего не загораживает (камни, дома и деревья обходит ObstacleWalk
-        // выше); автопуть клиента не нужен — на ровном месте он водит крюком
-        const bool smart = false;
         Status = $"бой: {c.Fight.MobName} — подхожу, {mob.Offset}";
         if (running is null)
         {
             // Тело занято (скилл ещё ждёт, каст) — бежать позже; в лог только когда бег правда начался
-            if (c.Send(Approach(c, point, smart)) == SubmitStatus.Sent)
+            if (c.Send(Approach(c, point)) == SubmitStatus.Sent)
             {
                 c.Log.Info($"Подхожу к {mob.Name}: {mob.Offset} > {distance:0} м");
                 _lastApproach = c.Now;
@@ -460,17 +463,17 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         {
             c.Log.Info($"{mob.Name} отошёл — бегу к новому месту, {mob.Offset}");
             _lastApproach = c.Now;
-            c.Replace(Approach(c, point, smart));
+            c.Replace(Approach(c, point));
         }
 
         return true;
     }
 
     // В воздухе и в воде обычный ход ведёт только по горизонтали — летим или плывём в точку вместе с высотой моба
-    private static MoveAction Approach(BrainContext c, Position point, bool smart)
+    private static MoveAction Approach(BrainContext c, Position point)
         => c.World.Host.Flying == true ? new MoveAction(point, ApproachTolerance, fly: true)
             : c.Swimming ? new MoveAction(point, ApproachTolerance, swim: true)
-            : new MoveAction(point, ApproachTolerance, smart ? MoveWay.GameRoute : MoveWay.Straight);
+            : new MoveAction(point, ApproachTolerance);
 
     // Точка на линии «моб → перс» на расстоянии distance от моба
     private static Position PointNear(Position from, Position mob, float distance)
@@ -483,9 +486,7 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         return new Position(mob.X + (from.X - mob.X) * k, mob.Height + (from.Height - mob.Height) * k, mob.Y + (from.Y - mob.Y) * k);
     }
 
-    public void OnOutcome(BrainContext c, ActionOutcome outcome)
-    {
-    }
+    public void OnOutcome(BrainContext c, ActionOutcome outcome) => _walk.OnOutcome(outcome);
 
     public void Observe(BrainContext c, IBehavior? acted)
     {

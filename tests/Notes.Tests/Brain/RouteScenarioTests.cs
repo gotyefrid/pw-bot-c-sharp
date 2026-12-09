@@ -990,7 +990,8 @@ public class RouteScenarioTests
             Tick(0.5);
 
         Assert.DoesNotContain(_log, e => e.Message.StartsWith("Точка 1 — здесь всё"));
-        Assert.Equal("gather C0000001", _actions.Calls.FirstOrDefault(c => !c.StartsWith("attack") && !c.StartsWith("select") && !c.StartsWith("unselect")));
+        Assert.Equal("gather C0000001", _actions.Calls.FirstOrDefault(c => !c.StartsWith("attack") && !c.StartsWith("select") && !c.StartsWith("unselect")
+                                                                         && !c.StartsWith("drive")));
     }
 
     [Fact]

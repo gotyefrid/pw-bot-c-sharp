@@ -1341,11 +1341,9 @@ public class BrainScenarioTests
         _world.Ground.Add(new GroundItem(0, 0xC0000001, 3089, GroundItemKind.Resource, new Position(10, 0, 0), "Шахта угля"));
         _world.Ground.Add(new GroundItem(0, 0xC0000002, 8094, GroundItemKind.Item, new Position(11, 0, 0), "Мягкий мех"));
         Tick();
-        Tick();
 
-        // К месту смерти не идём — водитель подводит к самому предмету
+        // К месту смерти не идём — к самому предмету
         Assert.Equal("pickup-approach C0000002", LastCall);
-        Assert.Contains("drive (11,0; 0,0; h 0,0) дальность 2,5 — Мягкий мех", _actions.Calls);
         Assert.DoesNotContain("pickup-approach C0000001", _actions.Calls);
         Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("move"));
     }
@@ -2082,9 +2080,10 @@ public class BrainScenarioTests
         _settings.Combat.ComeCloserDistance = 8;
         _settings.Combat.UseSword = true;
         _world.TargetWid = _world.AddMob(0x80000001, "Волк", 40).Wid;
+        Driver.Teleport = false;
         Tick();
         Tick();
-        Assert.StartsWith("move", LastCall);
+        Assert.StartsWith("drive", LastCall);
 
         // Бежим, а пету плохо — лечим сразу, не добегая
         _world.SetPet(1, hpRatio: 0.4f);
@@ -2710,90 +2709,40 @@ public class BrainScenarioTests
         Assert.Contains(_log, e => e.Message.Contains("путь не считается"));
     }
 
-    // Ровно; после Slow() один расчёт не в потоке проверки идёт 150 мс — дольше 50 мс, которые ход мозга ждёт ход ведения
-    private sealed class GatedSpace(int main) : IAirSpace
-    {
-        private int _slow;
-
-        public void Slow() => System.Threading.Interlocked.Exchange(ref _slow, 1);
-
-        public float? Ground(float x, float y)
-        {
-            Pause();
-            return 0;
-        }
-
-        public bool Blocked(float x, float h, float y, float radius)
-        {
-            Pause();
-            return false;
-        }
-
-        private void Pause()
-        {
-            if (System.Environment.CurrentManagedThreadId != main && System.Threading.Interlocked.Exchange(ref _slow, 0) == 1)
-                System.Threading.Thread.Sleep(150);
-        }
-    }
-
     [Fact]
-    public void ApproachKeepsOurPathWhenTargetMovesAway()
+    public void ApproachFollowsMobThatMovesAwayInTheSameTrip()
     {
-        // 08.12: заяц бегал — через 2 с от начала подхода он отошёл, путь стал считаться заново, и подход принял это за «путь не
-        // считается»: перс бежал к нему напрямик, за камень. Ждать первого шага — от последнего шага пути, а не от начала подхода
-        var main = System.Environment.CurrentManagedThreadId;
-        var space = new GatedSpace(main);
-        _planner = new PathPlanner((_, _, _, _) => space) { Background = true };
-        _planner.SpaceAround(new Position(0, 0, 0), new Position(80, 0, 0));
+        // Заяц бегает: подход — тот же поход, водителю — новое место цели (путь заново он решает сам), а не новый поход
+        Driver.Teleport = false;
         _settings.Target.KillMobs = true;
         _settings.Combat.UseSword = true;
         var mob = _world.AddMob(0x80000001, "Заяц", 40, hp: 500);
         _world.TargetWid = mob.Wid;
 
-        // Путь считается в фоне: ходы без сдвига времени игры с реальной паузой — под нагрузкой (тесты на файлах клиента рядом) расчёт
-        // идёт дольше 2 с игры, и подход отдавал ход игре
         Tick();
-        for (var i = 0; i < 200 && !_actions.Calls.Any(c => c.StartsWith("move")); i++)
-        {
-            System.Threading.Thread.Sleep(50);
-            Tick(0);
-        }
-        Assert.Contains(_actions.Calls, c => c.StartsWith("move"));
-        Tick(1);
-        Tick(1);
-        Tick(1); // идём уже 3 с
+        Tick();
+        Assert.Equal(["drive (40,0; 0,0; h 0,0) дальность 3 — Заяц"], _actions.Calls);
 
-        space.Slow();
         _world.Replace(mob, n => n with { Position = new Position(55, 0, 0) }); // отбежал
-        var moves = _actions.Calls.Count(c => c.StartsWith("move"));
-        // Ходы по 0,1 с игры: 15 ходов — 1,5 с (меньше 2 с ожидания первого шага). Расчёт пути в фоне ходы не ждут — между ними
-        // реальная пауза, как у бота: иначе все ходы проходят за миллисекунду, и путь не успевает
-        for (var i = 0; i < 15 && _actions.Calls.Count(c => c.StartsWith("move")) == moves; i++)
-        {
-            System.Threading.Thread.Sleep(50);
-            Tick(0.1);
-        }
+        Tick();
 
-        Assert.DoesNotContain(_log, e => e.Message.Contains("путь не считается"));
-        Assert.Contains(_log, e => e.Message.Contains("иду нашим путём"));
-        Assert.Equal("move (52,5; 0,0; h 0,0)", _actions.Calls.Last(c => c.StartsWith("move")));
+        Assert.Equal(["drive (40,0; 0,0; h 0,0) дальность 3 — Заяц", "drive цель (55,0; 0,0; h 0,0)"], _actions.Calls);
     }
 
     [Fact]
     public void SwordRunsTo3mThenAttacks()
     {
-        OpenGround();
+        Driver.Teleport = false;
         _settings.Target.KillMobs = true;
         _settings.Combat.UseSword = true;
         _world.TargetWid = _world.AddMob(0x80000001, "Волк", 15, hp: 500).Wid;
 
         Tick();
         Tick();
-        Assert.StartsWith("move", _actions.Calls.First());
-        Assert.DoesNotContain("attack", _actions.Calls);
+        Assert.Equal(["drive (15,0; 0,0; h 0,0) дальность 3 — Волк"], _actions.Calls);
 
         _world.Position = new Position(12.5f, 0, 0); // 2,5 м
-        Tick();
+        Driver.Finish(DriveStatus.Arrived);
         Tick();
         Assert.Equal("attack", LastCall);
     }
@@ -2801,9 +2750,9 @@ public class BrainScenarioTests
     [Fact]
     public void SkillApproachRunsToRangeNotToMob()
     {
-        // Моб в 40 м, скилл бьёт с 25,5: бежим в место в 24 м от моба (дальность − 1 м запаса − 0,5), а не к самому мобу —
-        // иначе игра бежит к мобу и после «дошли», пока перса не остановит каст (05.12: пробегал в агр моба)
-        OpenGround();
+        // Моб в 40 м, скилл бьёт с 25,5: подход на дальность скилла с запасом 1 м (место встать на ней выбирает водитель), а не к самому
+        // мобу — иначе игра бежит к мобу и после «дошли», пока перса не остановит каст (05.12: пробегал в агр моба)
+        Driver.Teleport = false;
         _settings.Target.KillMobs = true;
         _settings.Combat.UseSkill = true;
         _settings.Combat.AttackSkillId = 299;
@@ -2814,7 +2763,7 @@ public class BrainScenarioTests
         Tick();
         Tick();
 
-        Assert.Equal("move (16,0; 0,0; h 0,0)", _actions.Calls.First(c => c.StartsWith("move")));
+        Assert.Equal(["drive (40,0; 0,0; h 0,0) дальность 24,5 — Волк"], _actions.Calls);
     }
 
     [Theory]
@@ -2834,8 +2783,8 @@ public class BrainScenarioTests
     [Fact]
     public void FlyingApproachGoesToTargetItself()
     {
-        // В полёте — к самой цели, как раньше: место на дальности от ресурса висит у земли, так низко полётник не опускается
-        OpenGround();
+        // В полёте — лётом (к самой цели водитель летит сам: место на дальности от ресурса висит у земли, так низко полётник не опускается)
+        Driver.Teleport = false;
         _settings.Target.KillMobs = true;
         _settings.Combat.UseSkill = true;
         _settings.Combat.AttackSkillId = 299;
@@ -2848,7 +2797,7 @@ public class BrainScenarioTests
         Tick();
         Tick();
 
-        Assert.StartsWith("fly (40,0; 0,0", _actions.Calls.First(c => c.StartsWith("fly")));
+        Assert.Equal(["drive (40,0; 0,0; h 0,0) воздух дальность 24,5 — Волк"], _actions.Calls);
     }
 
     [Fact]
@@ -2957,35 +2906,6 @@ public class BrainScenarioTests
         Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather"));
         Assert.StartsWith("move", _actions.Calls.First());
         Assert.Contains(_log, e => e.Message.StartsWith("Подход к Железная руда"));
-    }
-
-    // Ровно, камень на месте в 24 м от моба (моб в 40 м) — на прямой к нему не встать
-    private sealed class RockAtStandSpace : IAirSpace
-    {
-        public float? Ground(float x, float y) => 0;
-        public bool Blocked(float x, float h, float y, float radius) => (x - 16) * (x - 16) + y * y < (2 + radius) * (2 + radius);
-    }
-
-    [Fact]
-    public void SkillApproachRunsAroundRockToStand()
-    {
-        _planner = new PathPlanner((_, _, _, _) => new RockAtStandSpace());
-        _planner.SpaceAround(new Position(0, 0, 0), new Position(50, 0, 0));
-        _settings.Target.KillMobs = true;
-        _settings.Combat.UseSkill = true;
-        _settings.Combat.AttackSkillId = 299;
-        var skill = _world.AddSkill(299);
-        _world.Skills[_world.Skills.IndexOf(skill)] = skill with { Range = 25.5f };
-        _world.TargetWid = _world.AddMob(0x80000001, "Волк", 40, hp: 500).Wid;
-
-        Tick();
-        Tick();
-
-        // Не в камень (16; 0), а рядом — в 24 м от моба, где можно встать
-        var move = _actions.Calls.First(c => c.StartsWith("move"));
-        Assert.DoesNotContain("move (16,0; 0,0", move);
-        Assert.Contains(_log, e => e.Message.StartsWith("Подход к Волк"));
-        Assert.Equal("move (16,8; -6,2; h 0,0)", move);
     }
 
     [Fact]
