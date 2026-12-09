@@ -74,7 +74,7 @@ public sealed class ConvexBrush
     }
 
     // Вершины тела: пересечения троек плоскостей, которые внутри всех плоскостей (с запасом 1 см)
-    private List<(double X, double H, double Y)> Corners()
+    internal List<(double X, double H, double Y)> Corners()
     {
         var corners = new List<(double X, double H, double Y)>();
         var n = _planes.Length;

@@ -1,0 +1,82 @@
+using System;
+using Newtonsoft.Json;
+
+namespace Notes.Core.Travel;
+
+/// <summary>
+/// Параметры постройки навсетки. Пишутся в каждую часть склада: часть, построенная с другими, считается непостроенной.
+/// Перс — замеры в игре (код-старого-пути.md, раздел 2); что ещё решит опыт — помечено.
+/// </summary>
+public sealed record NavSettings
+{
+    /// <summary>Клетка по земле, м. Кусок и квадрат делятся на неё нацело.</summary>
+    public float Cell { get; init; } = 0.25f;
+
+    /// <summary>Шаг по высоте, м: слой TileCache держит высоту байтом — 255 шагов (25,5 м при 0,1).</summary>
+    public float CellHeight { get; init; } = 0.1f;
+
+    /// <summary>Кусок (тайл), м: делит квадрат 1024 м нацело — куски соседних квадратов совпадают и сшиваются.</summary>
+    public float TileSize { get; init; } = 32;
+
+    /// <summary>Часть квадрата, м: квадрат строится частями, ближние к персу — первыми; готовность — по частям.</summary>
+    public float PartSize { get; init; } = 256;
+
+    /// <summary>Рост перса, м: под настилом 1,8 проходит, 1,7 — упирается (PWC).</summary>
+    public float AgentHeight { get; init; } = 1.8f;
+
+    /// <summary>Ступенька, м: отвесный уступ 0,59 берёт, 0,68 — нет.</summary>
+    public float AgentClimb { get; init; } = 0.6f;
+
+    /// <summary>Радиус перса, м (толщина в игре ~0,4) — опыт решит 0,6 или 0,5: эрозия срезает узкие мосты и пандусы.</summary>
+    public float AgentRadius { get; init; } = 0.6f;
+
+    /// <summary>Предел склона рельефа, градусы: 59° проходит, 64–67° — встаёт; 55 — запас.</summary>
+    public float TerrainSlope { get; init; } = 55;
+
+    /// <summary>Предел склона верха модели, градусы: грань 47° забежал, 60° упёрся — между ними не мерили, опыт решит 47 или 55.</summary>
+    public float ModelSlope { get; init; } = 55;
+
+    /// <summary>Полоса «запас от стен» за радиусом перса, м (<see cref="NavArea.WallBand"/>) — ширину решит опыт у деревьев.</summary>
+    public float WallBand { get; init; } = 0.4f;
+
+    /// <summary>Вода мельче этого — суша, м: у кромки файлы рельефа и воды расходятся на сантиметры.</summary>
+    public float ShallowWater { get; init; } = 0.1f;
+
+    // Перевод в клетки: 0,6 / 0,1 во float — 5,9999, без запаса ступенька стала бы 0,5
+    private const float Eps = 1e-3f;
+
+    [JsonIgnore] public int TileCells => (int)Math.Round(TileSize / Cell);
+    [JsonIgnore] public int WalkableHeightCells => (int)Math.Ceiling(AgentHeight / CellHeight - Eps);
+    [JsonIgnore] public int WalkableClimbCells => (int)Math.Floor(AgentClimb / CellHeight + Eps);
+    [JsonIgnore] public int RadiusCells => (int)Math.Ceiling(AgentRadius / Cell - Eps);
+
+    /// <summary>
+    /// Эрозия вместе с полосой у стен, клеток. Полоса — не уже двух клеток: в одну клетку на косых краях она рвётся на клетки,
+    /// касающиеся углами, и TileCache заводит по области на каждую строку — в городе 1.4.6 больше 255 областей на слой, кусок
+    /// не строится (замер 09.12: полоса в 1 клетку — до 226 областей и 4 слоя сверх предела, в 2 — до 45).
+    /// </summary>
+    [JsonIgnore]
+    public int BandCells => WallBand <= 0 ? RadiusCells : Math.Max(RadiusCells + 2, (int)Math.Ceiling((AgentRadius + WallBand) / Cell - Eps));
+
+    /// <summary>
+    /// Полоса геометрии вокруг куска, клеток: эрозия с полосой у края куска должна видеть тела соседнего — иначе на стыке
+    /// разметка разойдётся.
+    /// </summary>
+    [JsonIgnore] public int BorderCells => 3 + BandCells;
+
+    /// <summary>Проверка: кусок, часть и квадрат 1024 м делятся нацело. Ошибка — текст, иначе null.</summary>
+    public string? Problem()
+    {
+        static bool Divides(float part, float whole) => part > 0 && Math.Abs(whole / part - Math.Round(whole / part)) < 1e-4;
+        if (!Divides(Cell, TileSize))
+            return $"кусок {TileSize} м не делится на клетку {Cell} м";
+        if (!Divides(TileSize, PartSize) || !Divides(PartSize, NavGrid.QuadSize))
+            return $"часть {PartSize} м должна делиться на кусок {TileSize} м и делить квадрат {NavGrid.QuadSize} м";
+        if (CellHeight <= 0 || AgentHeight <= 0 || AgentClimb < 0 || AgentRadius < 0 || WallBand < 0)
+            return "размеры перса и шаг по высоте должны быть положительными";
+        return null;
+    }
+
+    /// <summary>Строка для файла части и сравнения: совпала — части годятся.</summary>
+    public string ToJson() => JsonConvert.SerializeObject(this);
+}

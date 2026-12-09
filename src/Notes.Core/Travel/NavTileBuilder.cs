@@ -1,0 +1,470 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using DotRecast.Core;
+using DotRecast.Core.Numerics;
+using DotRecast.Detour.TileCache;
+using DotRecast.Detour.TileCache.Io.Compress;
+using DotRecast.Recast;
+using Notes.Core.GameFiles;
+
+namespace Notes.Core.Travel;
+
+/// <summary>Откуда строитель берёт мир: рельеф, вода, тела (файлы игры — <see cref="MapFiles"/>, в тестах — свои).</summary>
+public interface IMapGeometry
+{
+    /// <summary>Ширина карты (с запада на восток), м; центр карты — (0; 0) мира.</summary>
+    float Width { get; }
+
+    /// <summary>Высота карты (с юга на север), м.</summary>
+    float Height { get; }
+
+    /// <summary>Шаг узлов рельефа, м (у файлов игры — 2 м); узлы — от угла карты.</summary>
+    float GroundStep { get; }
+
+    /// <summary>Высота земли в узле рельефа; null — квадрата нет.</summary>
+    float? GroundAt(float x, float y);
+
+    /// <summary>Высота поверхности воды над точкой; null — воды нет.</summary>
+    float? WaterSurfaceAt(float x, float y);
+
+    /// <summary>Тела моделей, деревьев и тросы, задевающие прямоугольник мира.</summary>
+    IReadOnlyList<ConvexBrush> BodiesIn(float minX, float minY, float maxX, float maxY);
+}
+
+/// <summary>
+/// Кусок навсетки: сжатые слои TileCache (x, y — номер куска от угла карты). Regions — больше всего областей в слое при сборке
+/// куска в TileCache (предел байта — 255, запас нужен под препятствия рантайма). Error — кусок не построился.
+/// </summary>
+public sealed record NavTile(int X, int Y, IReadOnlyList<byte[]> Layers, string? Error = null, int Regions = 0);
+
+/// <summary>Часть квадрата: куски и переходы.</summary>
+public sealed record NavPart(int Quad, int Part, IReadOnlyList<NavTile> Tiles, IReadOnlyList<NavLink> Links)
+{
+    public long Bytes => Tiles.Sum(t => t.Layers.Sum(l => (long)l.Length));
+    public int LayerCount => Tiles.Sum(t => t.Layers.Count);
+    public int MaxLayers => Tiles.Count == 0 ? 0 : Tiles.Max(t => t.Layers.Count);
+    public int Errors => Tiles.Count(t => t.Error is not null);
+    public int MaxRegions => Tiles.Count == 0 ? 0 : Tiles.Max(t => t.Regions);
+}
+
+/// <summary>
+/// Строитель кусков навсетки — свой конвейер по образцу RcBuilder / DtTileCacheLayerBuilder (оси Recast: x — восток, y —
+/// высота, z — север):
+/// треугольники с видом пола на каждый → растеризация → «сплошной вниз» и вода → фильтры Recast → компактный heightfield →
+/// эрозия радиусом перса и полоса у стен → слои → сжатые слои TileCache.
+/// </summary>
+public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings)
+{
+    // Диагональ клетки рельефа у клиента не выяснена (у бота высота — двулинейно): берём с юго-запада на северо-восток.
+    // shortcut: на седловинах высота до дм не та, что у игры; сверить в игре и поменять, если клиент режет иначе
+    private static readonly bool DiagonalSwToNe = true;
+
+    // Тело, верх которого ниже рельефа больше чем на столько, — под землёй, м (рельеф внутри клетки неровный; старое правило 0,05)
+    private const float UnderGround = 0.05f;
+
+    public NavGrid Grid { get; } = new(map.Width, map.Height, settings);
+
+    /// <summary>Построить часть квадрата: куски — параллельно в <paramref name="threads"/> потоков.</summary>
+    public NavPart BuildPart(int quad, int part, int threads)
+    {
+        var (minX, minY, maxX, maxY) = Grid.PartBounds(quad, part);
+        var pad = settings.BorderCells * settings.Cell + 1;
+        var bodies = Bodies.Collect(map.BodiesIn(minX - pad, minY - pad, maxX + pad, maxY + pad), settings);
+        var tiles = Grid.TilesIn(minX, minY, maxX, maxY).ToList();
+        var built = new NavTile[tiles.Count];
+        Parallel.For(0, tiles.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, threads) },
+            i => built[i] = BuildTile(tiles[i].X, tiles[i].Y, bodies));
+        return new NavPart(quad, part, built, []);
+    }
+
+    /// <summary>Один кусок (для тестов и проверок): тела — только вокруг него.</summary>
+    public NavTile BuildTile(int tx, int ty)
+    {
+        var (minX, minY, maxX, maxY) = Grid.TileBounds(tx, ty);
+        var pad = settings.BorderCells * settings.Cell + 1;
+        return BuildTile(tx, ty, Bodies.Collect(map.BodiesIn(minX - pad, minY - pad, maxX + pad, maxY + pad), settings));
+    }
+
+    private NavTile BuildTile(int tx, int ty, Bodies bodies)
+    {
+        float cs = settings.Cell, ch = settings.CellHeight;
+        var border = settings.BorderCells;
+        var cells = settings.TileCells;
+        var (minX, minY, _, _) = Grid.TileBounds(tx, ty);
+        float x0 = minX - border * cs, z0 = minY - border * cs, size = (cells + 2 * border) * cs;
+
+        var tris = new Triangles();
+        var ground = new GroundPatch(map, settings, x0, z0, x0 + size, z0 + size, tris);
+        bodies.AddTo(tris, x0, z0, x0 + size, z0 + size);
+        if (tris.Count == 0)
+            return new NavTile(tx, ty, []);
+
+        var ctx = new RcContext();
+        var bmin = new RcVec3f(x0, tris.MinHeight - 1, z0);
+        var bmax = new RcVec3f(x0 + size, tris.MaxHeight + 1, z0 + size);
+        var hf = new RcHeightfield(cells + 2 * border, cells + 2 * border, bmin, bmax, cs, ch, border);
+        var climb = settings.WalkableClimbCells;
+        RcRasterizations.RasterizeTriangles(ctx, tris.Verts.ToArray(), tris.Areas.ToArray(), tris.Count, hf, climb);
+        bodies.RasterizeWires(hf, climb);
+        SolidDown(hf, ground);
+
+        var height = settings.WalkableHeightCells;
+        RcFilters.FilterLowHangingWalkableObstacles(ctx, climb, hf);
+        RcFilters.FilterLedgeSpans(ctx, height, climb, hf);
+        RcFilters.FilterWalkableLowHeightSpans(ctx, height, hf);
+        var chf = RcCompacts.BuildCompactHeightfield(ctx, height, climb, hf);
+        ErodeWithBand(ctx, chf);
+
+        RcHeightfieldLayerSet? set;
+        try
+        {
+            RcLayers.BuildHeightfieldLayers(ctx, chf, border, height, out set);
+        }
+        catch (Exception e)
+        {
+            // Слоёв больше, чем влезает в байт номера (255 областей), — кусок без сетки, причина — в отчёт
+            return new NavTile(tx, ty, [], $"слои: {e.Message}");
+        }
+
+        var layers = new List<byte[]>();
+        var regions = 0;
+        for (var i = 0; i < (set?.layers?.Length ?? 0); i++)
+        {
+            var layer = Compress(set!.layers[i], tx, ty, i);
+            // Проверка, как соберёт рантайм: области слоя (монотонные, по видам пола) должны влезть в байт
+            var check = DtTileCacheBuilder.DecompressTileCacheLayer(DtTileCacheCompressorFactory.Shared.Create(0), layer, Storage.Order, Storage.Compatibility);
+            try
+            {
+                DtTileCacheBuilder.BuildTileCacheRegions(check, climb);
+            }
+            catch (Exception e)
+            {
+                return new NavTile(tx, ty, [], $"слой {i}: области TileCache — {e.Message}");
+            }
+            regions = Math.Max(regions, check.regCount);
+            layers.Add(layer);
+        }
+        return new NavTile(tx, ty, layers, Regions: regions);
+    }
+
+    /// <summary>
+    /// Рельеф сплошной вниз: всё, что ниже рельефа (тела под землёй, низ пандуса в земле), — не пол. Вода глубже
+    /// <see cref="NavSettings.ShallowWater"/>: пол — только её поверхность, ниже (дно, затопленное) — не пол; мельче — вода
+    /// считается сушей.
+    /// </summary>
+    private void SolidDown(RcHeightfield hf, GroundPatch ground)
+    {
+        float cs = hf.cs, ch = hf.ch;
+        for (var z = 0; z < hf.height; z++)
+            for (var x = 0; x < hf.width; x++)
+            {
+                var column = hf.spans[x + z * hf.width];
+                if (column is null)
+                    continue;
+                float wx = hf.bmin.X + x * cs, wz = hf.bmin.Z + z * cs;
+                if (ground.Lowest(wx, wz, cs) is not { } lowest || ground.At(wx + cs / 2, wz + cs / 2) is not { } middle)
+                    continue;
+                var surface = ground.WaterAt(wx + cs / 2, wz + cs / 2);
+                var deep = surface is { } s && s - middle >= settings.ShallowWater;
+                for (var span = column; span is not null; span = span.next)
+                {
+                    var top = hf.bmin.Y + span.smax * ch;
+                    if (top < lowest - UnderGround || (deep && top < surface!.Value - settings.ShallowWater))
+                        span.area = (int)NavArea.Null;
+                    else if (!deep && span.area == (int)NavArea.Water)
+                        span.area = (int)NavArea.Ground;
+                }
+            }
+    }
+
+    /// <summary>
+    /// Эрозия радиусом перса — как у Recast; клетки суши, которые сняла бы эрозия на радиус + полосу, — <see cref="NavArea.WallBand"/>
+    /// (проходимы). Вода полосой не метится: у неё своя цена.
+    /// </summary>
+    private void ErodeWithBand(RcContext ctx, RcCompactHeightfield chf)
+    {
+        var full = chf.areas;
+        int[]? banded = null;
+        if (settings.BandCells > settings.RadiusCells)
+        {
+            chf.areas = (int[])full.Clone();
+            RcAreas.ErodeWalkableArea(ctx, settings.BandCells, chf);
+            banded = chf.areas;
+            chf.areas = full;
+        }
+        if (settings.RadiusCells > 0)
+            RcAreas.ErodeWalkableArea(ctx, settings.RadiusCells, chf);
+        if (banded is null)
+            return;
+        for (var i = 0; i < full.Length; i++)
+            if (full[i] == (int)NavArea.Ground && banded[i] == (int)NavArea.Null)
+                full[i] = (int)NavArea.WallBand;
+    }
+
+    // Сжатый слой — как DtTileCacheLayerBuilder: заголовок с местом куска в сетке и номером слоя, FastLZ
+    private static byte[] Compress(RcHeightfieldLayer layer, int tx, int ty, int index)
+    {
+        var header = new DtTileCacheLayerHeader
+        {
+            magic = DtTileCacheLayerHeader.DT_TILECACHE_MAGIC,
+            version = DtTileCacheLayerHeader.DT_TILECACHE_VERSION,
+            tx = tx,
+            ty = ty,
+            tlayer = index,
+            bmin = layer.bmin,
+            bmax = layer.bmax,
+            width = layer.width,
+            height = layer.height,
+            minx = layer.minx,
+            maxx = layer.maxx,
+            miny = layer.miny,
+            maxy = layer.maxy,
+            hmin = layer.hmin,
+            hmax = layer.hmax,
+        };
+        return DtTileCacheBuilder.CompressTileCacheLayer(header, layer.heights, layer.areas, layer.cons, Storage.Order, Storage.Compatibility,
+            DtTileCacheCompressorFactory.Shared.Create(0));
+    }
+
+    /// <summary>Как хранятся слои: порядок байт и сжатие — те же нужны при загрузке в TileCache.</summary>
+    public static readonly DtTileCacheStorageParams Storage = new(RcByteOrder.LITTLE_ENDIAN, true);
+
+    /// <summary>Треугольники куска в осях Recast (по 9 float) с видом пола на каждый.</summary>
+    private sealed class Triangles
+    {
+        public readonly List<float> Verts = new(4096);
+        public readonly List<int> Areas = new(512);
+        public float MinHeight = float.MaxValue, MaxHeight = float.MinValue;
+
+        public int Count => Areas.Count;
+
+        public void Add(float ax, float ah, float ay, float bx, float bh, float by, float cx, float chh, float cy, NavArea area)
+        {
+            Verts.Add(ax);
+            Verts.Add(ah);
+            Verts.Add(ay);
+            Verts.Add(bx);
+            Verts.Add(bh);
+            Verts.Add(by);
+            Verts.Add(cx);
+            Verts.Add(chh);
+            Verts.Add(cy);
+            Areas.Add((int)area);
+            MinHeight = Math.Min(MinHeight, Math.Min(ah, Math.Min(bh, chh)));
+            MaxHeight = Math.Max(MaxHeight, Math.Max(ah, Math.Max(bh, chh)));
+        }
+    }
+
+    /// <summary>
+    /// Рельеф и вода вокруг куска: узлы рельефа (шаг файла), треугольники рельефа (две на клетку, склон круче предела — не пол)
+    /// и поверхность воды над клетками, где вода выше земли хоть в одном углу.
+    /// </summary>
+    private sealed class GroundPatch
+    {
+        private readonly float _step, _x0, _y0;
+        private readonly int _nx, _ny;
+        private readonly float?[] _nodes;
+        private readonly float?[] _water;
+
+        public GroundPatch(IMapGeometry map, NavSettings settings, float minX, float minY, float maxX, float maxY, Triangles tris)
+        {
+            _step = map.GroundStep;
+            float ox = -map.Width / 2, oy = -map.Height / 2;
+            int i0 = (int)Math.Floor((minX - ox) / _step), i1 = (int)Math.Ceiling((maxX - ox) / _step);
+            int j0 = (int)Math.Floor((minY - oy) / _step), j1 = (int)Math.Ceiling((maxY - oy) / _step);
+            (_x0, _y0, _nx, _ny) = (ox + i0 * _step, oy + j0 * _step, i1 - i0 + 1, j1 - j0 + 1);
+            _nodes = new float?[_nx * _ny];
+            _water = new float?[_nx * _ny];
+            for (var j = 0; j < _ny; j++)
+                for (var i = 0; i < _nx; i++)
+                    _nodes[i + j * _nx] = map.GroundAt(_x0 + i * _step, _y0 + j * _step);
+
+            var flat = (float)Math.Cos(settings.TerrainSlope * Math.PI / 180);
+            for (var j = 0; j + 1 < _ny; j++)
+                for (var i = 0; i + 1 < _nx; i++)
+                {
+                    if (Node(i, j) is not { } a || Node(i + 1, j) is not { } b || Node(i, j + 1) is not { } c || Node(i + 1, j + 1) is not { } d)
+                        continue;
+                    float x = _x0 + i * _step, y = _y0 + j * _step, x1 = x + _step, y1 = y + _step;
+                    // a — юго-запад, b — юго-восток, c — северо-запад, d — северо-восток
+                    if (DiagonalSwToNe)
+                    {
+                        AddGround(x, a, y, x1, b, y, x1, d, y1);
+                        AddGround(x, a, y, x1, d, y1, x, c, y1);
+                    }
+                    else
+                    {
+                        AddGround(x, a, y, x1, b, y, x, c, y1);
+                        AddGround(x1, b, y, x1, d, y1, x, c, y1);
+                    }
+
+                    if (map.WaterSurfaceAt(x + _step / 2, y + _step / 2) is { } surface && surface > Math.Min(Math.Min(a, b), Math.Min(c, d)))
+                    {
+                        _water[i + j * _nx] = surface;
+                        tris.Add(x, surface, y, x1, surface, y, x1, surface, y1, NavArea.Water);
+                        tris.Add(x, surface, y, x1, surface, y1, x, surface, y1, NavArea.Water);
+                    }
+                }
+
+            void AddGround(float ax, float ah, float ay, float bx, float bh, float by, float cx, float chh, float cy)
+            {
+                // Нормаль треугольника: доля вертикали — косинус склона
+                float ux = bx - ax, uh = bh - ah, uy = by - ay, vx = cx - ax, vh = chh - ah, vy = cy - ay;
+                float nx = uh * vy - uy * vh, nh = uy * vx - ux * vy, ny = ux * vh - uh * vx;
+                var length = (float)Math.Sqrt(nx * nx + nh * nh + ny * ny);
+                tris.Add(ax, ah, ay, bx, bh, by, cx, chh, cy, length > 0 && Math.Abs(nh) / length >= flat ? NavArea.Ground : NavArea.Null);
+            }
+        }
+
+        private float? Node(int i, int j) => i < 0 || j < 0 || i >= _nx || j >= _ny ? null : _nodes[i + j * _nx];
+
+        /// <summary>Высота рельефа в точке — по тем же треугольникам, что ушли в Recast.</summary>
+        public float? At(float x, float y)
+        {
+            float fx = (x - _x0) / _step, fy = (y - _y0) / _step;
+            int i = Math.Min((int)Math.Floor(fx), _nx - 2), j = Math.Min((int)Math.Floor(fy), _ny - 2);
+            if (Node(i, j) is not { } a || Node(i + 1, j) is not { } b || Node(i, j + 1) is not { } c || Node(i + 1, j + 1) is not { } d)
+                return null;
+            float u = fx - i, v = fy - j;
+            if (DiagonalSwToNe)
+                return u >= v ? a + u * (b - a) + v * (d - b) : a + v * (c - a) + u * (d - c);
+            return u + v <= 1 ? a + u * (b - a) + v * (c - a) : d + (1 - u) * (c - d) + (1 - v) * (b - d);
+        }
+
+        /// <summary>Самая низкая точка рельефа в клетке Recast (по углам).</summary>
+        public float? Lowest(float x, float y, float cell)
+        {
+            if (At(x, y) is not { } a || At(x + cell, y) is not { } b || At(x, y + cell) is not { } c || At(x + cell, y + cell) is not { } d)
+                return null;
+            return Math.Min(Math.Min(a, b), Math.Min(c, d));
+        }
+
+        /// <summary>Поверхность воды над клеткой рельефа, если там вода выше земли.</summary>
+        public float? WaterAt(float x, float y)
+        {
+            int i = (int)Math.Floor((x - _x0) / _step), j = (int)Math.Floor((y - _y0) / _step);
+            return i < 0 || j < 0 || i >= _nx || j >= _ny ? null : _water[i + j * _nx];
+        }
+    }
+
+    /// <summary>
+    /// Тела части: грани кирпичей моделей и деревьев треугольниками (вершины — пересечения троек плоскостей), тросы — как есть
+    /// (растеризуются столбцами раздутого тела). Модели идут раньше деревьев: Recast при слиянии столбцов берёт вид пола нового
+    /// тела, если верхи далеко, — дерево поверх земли остаётся непроходимым.
+    /// </summary>
+    private sealed class Bodies
+    {
+        private readonly List<float> _verts = [];
+        private readonly List<NavArea> _areas = [];
+        private readonly List<ConvexBrush> _wires = [];
+
+        public static Bodies Collect(IReadOnlyList<ConvexBrush> brushes, NavSettings settings)
+        {
+            var result = new Bodies();
+            var flat = (float)Math.Cos(settings.ModelSlope * Math.PI / 180);
+            foreach (var brush in brushes.Where(b => !b.Wire).OrderBy(b => b.Kind == BrushKind.Tree ? 1 : 0))
+                result.AddFaces(brush, flat);
+            result._wires.AddRange(brushes.Where(b => b.Wire));
+            return result;
+        }
+
+        // Грань — вершины тела на её плоскости, по кругу, веером. Верх модели не круче предела — пол; дерево — целиком не пол
+        private void AddFaces(ConvexBrush brush, float flat)
+        {
+            var corners = brush.Corners();
+            foreach (var p in brush.Planes)
+            {
+                var len = Math.Sqrt(p.NX * p.NX + p.NH * p.NH + p.NY * p.NY);
+                if (len < 1e-6)
+                    continue;
+                var on = corners.Where(c => Math.Abs((p.NX * c.X + p.NH * c.H + p.NY * c.Y - p.D) / len) < 0.02).ToList();
+                if (on.Count < 3)
+                    continue;
+                double cx = on.Average(c => c.X), chh = on.Average(c => c.H), cy = on.Average(c => c.Y);
+                // Базис на плоскости: u — к первой вершине, v = n × u
+                double ux = on[0].X - cx, uh = on[0].H - chh, uy = on[0].Y - cy;
+                double nx = p.NX / len, nh = p.NH / len, ny = p.NY / len;
+                double vx = nh * uy - ny * uh, vh = ny * ux - nx * uy, vy = nx * uh - nh * ux;
+                var ring = on.OrderBy(c => Math.Atan2((c.X - cx) * vx + (c.H - chh) * vh + (c.Y - cy) * vy,
+                    (c.X - cx) * ux + (c.H - chh) * uh + (c.Y - cy) * uy)).ToList();
+                var area = brush.Kind == BrushKind.Model && nh >= flat ? NavArea.Ground : NavArea.Null;
+                for (var k = 1; k + 1 < ring.Count; k++)
+                {
+                    foreach (var c in new[] { ring[0], ring[k], ring[k + 1] })
+                    {
+                        _verts.Add((float)c.X);
+                        _verts.Add((float)c.H);
+                        _verts.Add((float)c.Y);
+                    }
+                    _areas.Add(area);
+                }
+            }
+        }
+
+        /// <summary>Треугольники, задевающие прямоугольник (по x и y мира).</summary>
+        public void AddTo(Triangles tris, float minX, float minY, float maxX, float maxY)
+        {
+            for (var t = 0; t < _areas.Count; t++)
+            {
+                var v = t * 9;
+                float x0 = _verts[v], x1 = _verts[v + 3], x2 = _verts[v + 6], y0 = _verts[v + 2], y1 = _verts[v + 5], y2 = _verts[v + 8];
+                if (Math.Max(x0, Math.Max(x1, x2)) < minX || Math.Min(x0, Math.Min(x1, x2)) > maxX
+                    || Math.Max(y0, Math.Max(y1, y2)) < minY || Math.Min(y0, Math.Min(y1, y2)) > maxY)
+                    continue;
+                tris.Add(x0, _verts[v + 1], y0, x1, _verts[v + 4], y1, x2, _verts[v + 7], y2, _areas[t]);
+            }
+        }
+
+        /// <summary>
+        /// Тросы — столбцами тела, раздутого на <see cref="ConvexBrush.WirePad"/> (каждая плоскость отодвинута наружу, как у
+        /// <see cref="ConvexBrush.Contains"/>): перс упирается в 1,15 м от линии; полом трос не бывает.
+        /// </summary>
+        public void RasterizeWires(RcHeightfield hf, int climb)
+        {
+            const float pad = ConvexBrush.WirePad;
+            var top = (int)Math.Floor((hf.bmax.Y - hf.bmin.Y) / hf.ch);
+            foreach (var wire in _wires)
+            {
+                int x0 = Math.Max(0, (int)Math.Floor((wire.MinX - pad - hf.bmin.X) / hf.cs));
+                int x1 = Math.Min(hf.width - 1, (int)Math.Floor((wire.MaxX + pad - hf.bmin.X) / hf.cs));
+                int z0 = Math.Max(0, (int)Math.Floor((wire.MinY - pad - hf.bmin.Z) / hf.cs));
+                int z1 = Math.Min(hf.height - 1, (int)Math.Floor((wire.MaxY + pad - hf.bmin.Z) / hf.cs));
+                for (var z = z0; z <= z1; z++)
+                    for (var x = x0; x <= x1; x++)
+                    {
+                        if (GrownSpan(wire, hf.bmin.X + (x + 0.5f) * hf.cs, hf.bmin.Z + (z + 0.5f) * hf.cs, pad) is not var (low, high))
+                            continue;
+                        var smin = Math.Max(0, (int)Math.Floor((low - hf.bmin.Y) / hf.ch));
+                        var smax = Math.Min(top, (int)Math.Ceiling((high - hf.bmin.Y) / hf.ch));
+                        if (smax > smin)
+                            RcRasterizations.AddSpan(hf, x, z, smin, smax, (int)NavArea.Null, climb);
+                    }
+            }
+        }
+
+        // Где тело, раздутое на grow, на вертикали над точкой: каждая плоскость ограничивает высоту сверху или снизу
+        private static (float Low, float High)? GrownSpan(ConvexBrush brush, float x, float y, float grow)
+        {
+            if (x < brush.MinX - grow || x > brush.MaxX + grow || y < brush.MinY - grow || y > brush.MaxY + grow)
+                return null;
+            float low = brush.MinHeight - grow, high = brush.MaxHeight + grow;
+            foreach (var p in brush.Planes)
+            {
+                var rest = p.D + grow * (float)Math.Sqrt(p.NX * p.NX + p.NH * p.NH + p.NY * p.NY) - p.NX * x - p.NY * y;
+                if (Math.Abs(p.NH) < 1e-6f)
+                {
+                    if (rest < 0)
+                        return null;
+                    continue;
+                }
+                if (p.NH > 0)
+                    high = Math.Min(high, rest / p.NH);
+                else
+                    low = Math.Max(low, rest / p.NH);
+            }
+            return low <= high ? (low, high) : null;
+        }
+    }
+}

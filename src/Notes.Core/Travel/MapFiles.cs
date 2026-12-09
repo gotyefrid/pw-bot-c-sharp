@@ -10,7 +10,7 @@ namespace Notes.Core.Travel;
 /// 1024 м, вода (<see cref="SceneWater"/>). Одна на процесс для папки игры и карты (<see cref="OpenShared"/>): копии бота с одним
 /// клиентом читают квадрат один раз.
 /// </summary>
-public sealed class MapFiles
+public sealed class MapFiles : IMapGeometry
 {
     // Тела — недавние квадраты (четыре бота в разных местах с запасом): остальные забываем, понадобятся — прочитаем снова
     private readonly TileCache<IReadOnlyList<ConvexBrush>> _bodies = new(16);
@@ -38,6 +38,12 @@ public sealed class MapFiles
     public PckFormat Format { get; }
 
     public TerrainHeights Terrain { get; }
+
+    public float Width => Terrain.Width;
+    public float Height => Terrain.Height;
+    public float GroundStep => Terrain.Cell;
+    public float? GroundAt(float x, float y) => Terrain.GroundAt(x, y);
+    public float? WaterSurfaceAt(float x, float y) => Water.SurfaceAt(x, y);
 
     /// <summary>Вода карты: читается один раз, при первом обращении (весь мир — пара мегабайт).</summary>
     public SceneWater Water
