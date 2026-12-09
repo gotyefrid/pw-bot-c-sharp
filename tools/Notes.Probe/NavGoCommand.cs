@@ -254,7 +254,7 @@ internal static class NavGoCommand
             var s = driver.Run(to, options with { What = "мастеру телепортации" }, left, c);
             return new GoResult(s.Status == DriveStatus.Arrived, s.Reason.Length > 0 ? s.Reason : Status(s.Status), reader.Read().Host.Position, 0);
         }
-        var walk = new TeleportWalk(Walk, reader, reader.Read, caller, guide, a => GoCommand.Act(runner, reader.Read, a), print,
+        var walk = new TeleportWalk(Walk, reader, reader.Read, guide, a => GoCommand.Act(runner, reader.Read, a), print,
             text => print($"⚠ {text}"), new HashSet<int>());
         return walk.Run(goal, limit, cancel);
     }

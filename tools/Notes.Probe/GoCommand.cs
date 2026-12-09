@@ -238,7 +238,7 @@ internal static class GoCommand
             Console.WriteLine($"Места NPC: {problem}");
         var log = new Logger { MinLevel = LogLevel.Debug }.AddSink(new ActCommands.ConsoleSink()).For("телепорт");
         var runner = new ActionRunner(new GameControl(caller), log);
-        var walk = new TeleportWalk((to, left, c) => SmartGo.Run(planner, read, caller, to, left, c, Console.WriteLine, mobs), reader, read, caller, guide, action => Act(runner, read, action), Console.WriteLine,
+        var walk = new TeleportWalk((to, left, c) => SmartGo.Run(planner, read, caller, to, left, c, Console.WriteLine, mobs), reader, read, guide, action => Act(runner, read, action), Console.WriteLine,
             text => Console.WriteLine($"⚠ {text}"), new HashSet<int>());
         if (planOnly)
         {

@@ -15,15 +15,16 @@ namespace Notes.Core.Session;
 
 /// <summary>
 /// Телепорт по дороге к дальней цели (<see cref="TeleportPlan"/>): мастера рядом — видимые и по файлу клиента (мастер ли — по
-/// справочнику игры, <see cref="WorldReader.TeleportsOf"/>), выбрать, подойти (<paramref name="walk"/> — старым путём или водителем), встать (на бегу «привет» сервер не
-/// принимает — окно не открывается), «привет», дождаться окна мастера, через полсекунды — просьба, ждать перса у точки, закрыть окно. Не перенёс — точку в <paramref name="refused"/> (больше не просим) и пешком. Агент
+/// справочнику игры, <see cref="WorldReader.TeleportsOf"/>), выбрать, подойти (<paramref name="walk"/> — водителем: поход кончается
+/// «стоять», а «стоять» и «привет» игра принимает одним ходом — замер), «привет», дождаться окна мастера, через полсекунды — просьба,
+/// ждать перса у точки, закрыть окно. Не перенёс — точку в <paramref name="refused"/> (больше не просим) и пешком. Агент
 /// (<see cref="ClientConnection.Go"/>) и Probe go --teleport.
 /// </summary>
-/// <param name="walk">Дойти до точки за время: старый путь (<see cref="SmartGo"/>) или водитель нового.</param>
+/// <param name="walk">Дойти до точки за время (водитель: кончает поход «стоять»).</param>
 /// <param name="act">Действие в игру с проверкой результата.</param>
 /// <param name="info">Лог: почему телепорт или пешком, чем кончилось.</param>
 /// <param name="refused">Номера точек (<see cref="TeleportPoint.Id"/>), куда мастер не перенёс.</param>
-public sealed class TeleportWalk(Func<Position, TimeSpan, CancellationToken, GoResult> walk, WorldReader reader, Func<WorldState> read, GameCaller caller, GuidePoints guide,
+public sealed class TeleportWalk(Func<Position, TimeSpan, CancellationToken, GoResult> walk, WorldReader reader, Func<WorldState> read, GuidePoints guide,
     Func<GameAction, AgentResult> act, Action<string> info, Action<string> warning, ICollection<int> refused)
 {
     // Подойти к мастеру ближе этого, м (у ведомых так же: дальше «привет» не проходит)
@@ -34,10 +35,6 @@ public sealed class TeleportWalk(Func<Position, TimeSpan, CancellationToken, GoR
     // Телепорт вышел, если перс оказался ближе этого к точке, м (как у агента и ведомых)
     private const float AtPoint = 20f;
     private static readonly TimeSpan TeleportWait = TimeSpan.FromSeconds(10);
-    // Встать перед «привет»: сдвиг меньше этого за StandCheck — стоит, м; дольше StandWait не ждать
-    private const float StandMove = 0.05f;
-    private static readonly TimeSpan StandCheck = TimeSpan.FromSeconds(0.3);
-    private static readonly TimeSpan StandWait = TimeSpan.FromSeconds(2);
     // Окно мастера после «привет» — ждать столько; не открылось — «привет» ещё раз, всего HelloTries
     private static readonly TimeSpan WindowWait = TimeSpan.FromSeconds(2);
     private const int HelloTries = 2;
@@ -82,7 +79,6 @@ public sealed class TeleportWalk(Func<Position, TimeSpan, CancellationToken, GoR
             return $"мастера {master.Name} у места из файла клиента нет — пешком";
 
         var point = npc.Teleports?.FirstOrDefault(p => p.Id == choice.Point.Id) ?? choice.Point;
-        Stand();
         if (Hello(npc) is { } problem)
             return $"мастер {master.Name}: {problem} — пешком";
         act(new NpcTeleportAction(point.Index, point.Name));
@@ -107,22 +103,6 @@ public sealed class TeleportWalk(Func<Position, TimeSpan, CancellationToken, GoR
         }
         info($"Телепорт в «{point.Name}» ✓ {SmartGo.Fmt(read().Host.Position)}");
         return $"телепорт в «{point.Name}» (цена {point.Fee}) ✓";
-    }
-
-    // Встать: «дошёл» наш путь говорит за пару метров до точки, а перс ещё бежит к ней — команда «сюда» и ждать, пока не стоит
-    private void Stand()
-    {
-        var here = read().Host.Position;
-        caller.MoveTo(here, MoveWay.Straight);
-        var clock = Stopwatch.StartNew();
-        while (clock.Elapsed < StandWait)
-        {
-            Thread.Sleep(StandCheck);
-            var now = read().Host.Position;
-            if (now.DistanceTo(here) < StandMove)
-                return;
-            here = now;
-        }
     }
 
     // «Привет» и окно мастера (по снимку; окно на сервере не найдено — просто ждём ответа). null — открыто, можно просить

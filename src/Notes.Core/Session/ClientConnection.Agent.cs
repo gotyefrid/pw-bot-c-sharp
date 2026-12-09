@@ -187,7 +187,7 @@ public sealed partial class ClientConnection
                 return new GoResult(arrived, text, at, 0);
             }
             var before = teleport
-                ? new TeleportWalk((to, left, c) => Walk(to, left, c, "мастеру телепортации"), reader, read, calls.Caller, Guide, Act, log.Info,
+                ? new TeleportWalk((to, left, c) => Walk(to, left, c, "мастеру телепортации"), reader, read, Guide, Act, log.Info,
                         log.Warning, _teleportRefused)
                     .Run(goal, limit, cancel)
                 : null;
