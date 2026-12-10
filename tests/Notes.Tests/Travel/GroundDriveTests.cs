@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -895,6 +896,30 @@ public class DriverTests
         // Пути нет — null
         map.PathTo = (_, _) => NavRoute.Fail(NavRouteStatus.NoMesh, "нет сетки", 2);
         Assert.Null(driver.Estimate(new Position(0, 0, 0), new Position(51, 0, 0)).Result.Ground);
+    }
+
+    [Fact]
+    public void EstimateSeesMobsOfNowNotOfLastTrip()
+    {
+        // Шары агра ставит поход с обходом; моб ушёл после похода — оценка пешком идёт напрямую, а не в обход пустого места
+        using var world = new NavWorld((480, 480, 560, 560), (_, _) => 0);
+        world.Path(500, 520, 0, 540, 520, 0);
+        IReadOnlyList<NavMob> mobs = [new NavMob(3, new Position(520, 0, 520), 6)];
+        var control = new Teleport { Frozen = true, At = new Position(500, 0, 520) };
+        using var driver = new Driver(world.Nav, world.Land, control, () => new DriveHost(control.At), () => new DriveWorld([], mobs));
+        var (from, to) = (new Position(500, 0, 520), new Position(540, 0, 520));
+
+        // Похода с обходом ещё не было — агр не в счёт
+        var open = driver.Estimate(from, to).Result.Ground!.Value;
+        driver.Go(to, new DriveOptions { AvoidAggro = true, AggroMargin = 1 });
+        WaitFor(() => control.Last == DriveMove.Run);
+        driver.Stop();
+        var around = driver.Estimate(from, to).Result.Ground!.Value;
+        mobs = [];
+        var gone = driver.Estimate(from, to).Result.Ground!.Value;
+
+        Assert.True(around > open + 0.5f, $"в обход {around:0.00} с, напрямую {open:0.00} с");
+        Assert.Equal(open, gone, 0.1);
     }
 
     private static void WaitFor(Func<bool> condition)

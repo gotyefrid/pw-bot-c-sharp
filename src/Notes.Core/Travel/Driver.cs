@@ -72,6 +72,8 @@ public sealed class Driver : IDriver, IDisposable
     private int _trip;
     private DateTime _goalAt;
     private bool _mobsSet;
+    // Запас шаров агра последнего наземного похода (с AggroExtra) — для оценки Estimate
+    private float _mobsMargin;
 
     /// <param name="host">Перс сейчас; null — не прочитался (шаг пропускается).</param>
     /// <param name="world">Вокруг (NPC, мобы); null — препятствия не трогать.</param>
@@ -129,13 +131,24 @@ public sealed class Driver : IDriver, IDisposable
 
     /// <summary>
     /// Сколько секунд от <paramref name="from"/> до <paramref name="to"/> пешком и лётом — по сетке и воздушной карте, скорости перса
-    /// с последнего шага, цены земли (прыжки) — последнего похода; перса не двигает. null — пути нет или не узнать (сетка не готова, полёта у водителя нет).
+    /// с последнего шага, цены земли (прыжки) и обход агра — последнего похода; перса не двигает. null — пути нет или не узнать (сетка не готова, полёта у водителя нет).
     /// </summary>
     public Task<(float? Ground, float? Air)> Estimate(Position from, Position to)
     {
         var host = _lastHost;
+        var world = _world?.Invoke();
+        // Препятствия — по миру сейчас, как поставил бы поход: с прошлого похода мобы ушли и пришли
+        if (world is not null)
+        {
+            float? margin;
+            lock (_gate)
+                margin = _mobsSet ? _mobsMargin : null;
+            _map.SetNpcs(world.Npcs);
+            if (margin is { } m)
+                _map.SetMobs(world.Mobs, m);
+        }
         var ground = _map.FindPath(from, to, (_costs ?? new NavCosts()).WithSpeeds(host?.Run, host?.Swim));
-        var mobs = _world?.Invoke()?.Mobs ?? [];
+        var mobs = world?.Mobs ?? [];
         var air = _air is { } nav
             ? Task.Run(() => nav.FindPath(from, to, mobs, new AirCosts { FlySpeed = host?.Fly ?? new AirCosts().FlySpeed }))
             : Task.FromResult(NavRoute.Fail(NavRouteStatus.NoMesh, "полёта нет"));
@@ -242,7 +255,7 @@ public sealed class Driver : IDriver, IDisposable
                     // Обход агра выключен — убрать шары, поставленные прошлым походом (сетка одна на процесс)
                     if (drive.Options.AvoidAggro || _mobsSet)
                         _map.SetMobs(drive.Options.AvoidAggro ? world.Mobs : [], drive.Options.AggroMargin + AggroExtra);
-                    _mobsSet = drive.Options.AvoidAggro;
+                    (_mobsSet, _mobsMargin) = (drive.Options.AvoidAggro, drive.Options.AggroMargin + AggroExtra);
                 }
             }
             Apply(host, drive.Tick(now, host));
