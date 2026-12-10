@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using Notes.Core.Profiles;
 
 namespace Notes.Core.Travel;
@@ -162,12 +163,12 @@ public sealed record NavBuildJob
                 return Busy;
             }
 
-            var builder = new NavTileBuilder(map, Settings);
+            var builder = new NavTileBuilder(map, Settings, LandFor(map, quad));
             var parts = builder.Grid.PartsByDistance(quad, NearX, NearY);
             report($"Квадрат {quad}: частей {parts.Count} по {Settings.PartSize:0} м, кусок {Settings.TileSize:0} м, клетка {Settings.Cell} м, "
                    + $"потоков {Threads}; склад {store.MapFolder(Server, Map)}");
             var total = Stopwatch.StartNew();
-            var (built, ready, bytes) = (0, 0, 0L);
+            var (built, ready, bytes, links, linkSeconds) = (0, 0, 0L, 0, 0.0);
             foreach (var p in parts)
             {
                 if (store.IsBuilt(Server, Map, quad, p, Settings, fingerprint))
@@ -182,9 +183,11 @@ public sealed record NavBuildJob
                 guard.Touch();
                 built++;
                 bytes += size;
+                links += part.Links.Count;
+                linkSeconds += part.LinkSeconds;
                 using var self = Process.GetCurrentProcess();
                 report($"  часть {p,2} ({built + ready}/{parts.Count}): кусков {part.Tiles.Count}, слоёв {part.LayerCount} (на кусок до {part.MaxLayers}), "
-                       + $"областей на слой до {part.MaxRegions}, "
+                       + $"областей на слой до {part.MaxRegions}, {Links(part)}, "
                        + $"{size / 1024.0 / 1024:0.00} МБ, {clock.Elapsed.TotalSeconds:0.0} с; память {self.PrivateMemorySize64 >> 20} МБ, "
                        + $"пик {self.PeakWorkingSet64 >> 20} МБ"
                        + (part.Errors > 0 ? $"; ⚠ не построено кусков {part.Errors}: {FirstError(part)}" : ""));
@@ -199,7 +202,8 @@ public sealed record NavBuildJob
                 var size = store.WriteBodies(Server, Map, quad, list, fingerprint);
                 bodies = $"тел {list.Count}, {size / 1024.0 / 1024:0.0} МБ, {clock.Elapsed.TotalSeconds:0.0} с";
             }
-            report($"Квадрат {quad} готов: построено частей {built} за {total.Elapsed.TotalSeconds:0} с ({bytes / 1024.0 / 1024:0.0} МБ), "
+            report($"Квадрат {quad} готов: построено частей {built} за {total.Elapsed.TotalSeconds:0} с ({bytes / 1024.0 / 1024:0.0} МБ, "
+                   + $"переходов {links}, их поиск {linkSeconds:0} с по потокам), "
                    + $"уже были готовы {ready}; {bodies}");
             return Ok;
         }
@@ -208,6 +212,34 @@ public sealed record NavBuildJob
             report($"❌ склад: {e.Message}");
             return Failed;
         }
+    }
+
+    /// <summary>
+    /// Местность для переходов — по тем же файлам; геометрия тестов — без переходов. Переходы уходят за квадрат меньше чем на
+    /// 2 × <see cref="NavLinkFinder.Reach"/>: у соседних квадратов — тела только в этой полосе, иначе Местность читала бы целиком и
+    /// их соседей (лишние секунды чтения файлов).
+    /// </summary>
+    private Land? LandFor(IMapGeometry map, int quad)
+    {
+        if (map is not MapFiles files)
+            return null;
+        const float near = 2 * NavLinkFinder.Reach;
+        var (minX, minY, maxX, maxY) = new NavGrid(map.Width, map.Height, Settings).QuadBounds(quad);
+        return new Land(files, q =>
+        {
+            if (q == quad)
+                return null;
+            var (x0, y0, x1, y1) = files.QuadBounds(q);
+            return files.BodiesIn(Math.Max(x0, minX - near), Math.Max(y0, minY - near), Math.Min(x1, maxX + near), Math.Min(y1, maxY + near));
+        });
+    }
+
+    // Переходы части по видам и время их поиска (сумма по потокам)
+    private static string Links(NavPart part)
+    {
+        int Count(NavLinkKind kind) => part.Links.Count(l => l.Kind == kind);
+        return $"переходов {part.Links.Count} (спуск {Count(NavLinkKind.Descent)}, прыжок {Count(NavLinkKind.Jump)}, "
+               + $"двойной {Count(NavLinkKind.Jump2)}; поиск {part.LinkSeconds:0.0} с)";
     }
 
     private static string FirstError(NavPart part)
