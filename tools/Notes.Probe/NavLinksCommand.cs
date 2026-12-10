@@ -15,10 +15,11 @@ internal static class NavLinksCommand
 {
     public const string Usage =
         "  nav links X Y [R] [--game папка] [--store папка]  переходы склада вокруг точки (начало ближе R м, по умолчанию 32): вид,\n"
-        + "            откуда → куда, по высоте, длина, время с надбавками, «на модель»; ближние — первыми (до 100 строк), итог по видам";
+        + "            откуда → куда, по высоте, длина, время с надбавками, «на модель»; ближние — первыми (до 100 строк), итог по видам;\n"
+        + "            склад в сетке, как у бота: сколько переходов не связались (начало или конец без многоугольника)";
 
     private const float DefaultRadius = 32;
-    private const int MaxLines = 100;
+    private const int MaxLines = 100, LooseLines = 20;
 
     public static int Run(ServerProfile profile, NavBuildJob job, string? gameDir, IReadOnlyList<string> words)
     {
@@ -78,8 +79,25 @@ internal static class NavLinksCommand
                           + string.Join(", ", Enum.GetValues(typeof(NavLinkKind)).Cast<NavLinkKind>()
                               .Select(k => $"{NavPathCommand.Kind(k)} {links.Count(l => l.Kind == k)}"))
                           + $"; на модель {links.Count(l => (l.Flags & NavLinkFlags.OntoModel) != 0)}");
-        // TODO(шаг Б): не связавшиеся в загруженной сетке (начало или конец без многоугольника) — счётчик NavMap отдельной строкой
+        if (read > 0)
+            Loose(profile, job, files, store, x, y, r);
         return 0;
+    }
+
+    // Склад — в сетку, как у бота: не связавшиеся переходы (начало или конец не нашли многоугольник в допуске по высоте) поиску не видны
+    private static void Loose(ServerProfile profile, NavBuildJob job, MapFiles files, NavStore store, float x, float y, float r)
+    {
+        using var nav = NavMap.Open(store, profile.Id, files, job.Settings, new Land(files, store.BodiesFor(profile.Id, files)));
+        nav.Prepare(new Position(x, 0, y)).Wait();
+        var states = nav.Links(x - r, y - r, x + r, y + r).Result.Where(s => Distance(s.Link, x, y) <= r).ToList();
+        var loose = states.Where(s => !s.Start || !s.End).OrderBy(s => Distance(s.Link, x, y)).ToList();
+        // Начало не связалось — конец Detour и не ищет
+        Console.WriteLine($"В сетке: переходов {states.Count}, не связались {loose.Count} (начало {loose.Count(s => !s.Start)}, "
+                          + $"только конец {loose.Count(s => s.Start && !s.End)})");
+        foreach (var s in loose.Take(LooseLines))
+            Console.WriteLine($"  не связан{(s.Start ? "" : " с начала")}{(s.End ? "" : " с конца")}: "
+                              + $"{Fmt(new Position(s.Link.FromX, s.Link.FromH, s.Link.FromY))} → {Fmt(new Position(s.Link.ToX, s.Link.ToH, s.Link.ToY))} "
+                              + NavPathCommand.Kind(s.Link.Kind));
     }
 
     private static float Distance(NavLink l, float x, float y)
