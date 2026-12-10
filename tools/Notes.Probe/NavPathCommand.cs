@@ -21,11 +21,13 @@ namespace Notes.Probe;
 internal static class NavPathCommand
 {
     public const string Usage =
-        "  nav path X1 Y1 H1 X2 Y2 H2 | here X Y H [PID] [файл.html] [--store папка] [--game папка] [--build]  путь по навсетке\n"
+        "  nav path X1 Y1 H1 X2 Y2 H2 | here X Y H [PID] [файл.html] [--store папка] [--game папка] [--build] [--jumps] [--no-descents]\n"
+        + "            путь по навсетке\n"
         + "            (только расчёт): состояние места, загрузка квадратов, поиск, длина, секунды, точки с видом пола и «сетка − Местность»\n"
         + "            по высоте; высота 0 — пол по Местности; here — от перса (память только читается), NPC и агр мобов вокруг;\n"
         + "            --mob X Y R — ненастоящий агрессивный моб с агром R м (обход агра без похода к мобам; можно несколько);\n"
-        + "            --build — недостроенный квадрат построить в этом процессе перед поиском";
+        + "            --build — недостроенный квадрат построить в этом процессе перед поиском; --jumps — с прыжками (без него не прыгает),\n"
+        + "            --no-descents — без спусков с края; переход в пути — строкой (вид, по высоте, длина, время)";
 
     // Картинка — место вокруг пути с запасом, м
     private const float PictureMargin = 30;
@@ -47,10 +49,12 @@ internal static class NavPathCommand
         words = rest;
         var here = words.FirstOrDefault() == "here";
         var build = words.Contains("--build");
+        var costs = Costs(words);
         var file = words.FirstOrDefault(w => w.EndsWith(".html", StringComparison.OrdinalIgnoreCase)) ?? "navpath.html";
         // Число — PID запущенного клиента, а не координата
         var clients = here ? NativeWindows.FindClientProcesses() : [];
-        var numbers = words.Where(w => w is not ("here" or "--build") && !w.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
+        var numbers = words.Where(w => w is not ("here" or "--build" or "--jumps" or "--no-descents")
+                                       && !w.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
                                        && !(int.TryParse(w, out var pid) && clients.Contains(pid)))
             .Select(Number).ToList();
         if (numbers.Count != (here ? 3 : 6) || numbers.Any(n => n is null))
@@ -60,7 +64,6 @@ internal static class NavPathCommand
         }
 
         Position from;
-        var costs = new NavCosts();
         var npcs = new List<NavNpc>();
         var mobs = new List<NavMob>();
         if (here)
@@ -156,6 +159,8 @@ internal static class NavPathCommand
             var error = p.MeshHeight - p.At.Height;
             worst = Math.Max(worst, Math.Abs(error));
             Console.WriteLine($"  {i,3} {Fmt(p.At)} {Area(p.Area),-8} сетка − Местность {error:+0.00;-0.00}");
+            if (NavLink.KindOf(p.Area) is { } kind && i + 1 < route.Points.Count)
+                Console.WriteLine($"      переход: {Link(kind, NavLinkFlags.None, p.At, route.Points[i + 1].At, costs.Run)}");
         }
         if (route.Points.Count > 0)
             Console.WriteLine($"Ошибка высоты сетки: до {worst:0.00} м");
@@ -199,8 +204,29 @@ internal static class NavPathCommand
         NavArea.Water => "вода",
         NavArea.WallBand => "у стен",
         NavArea.Aggro => "агр",
-        _ => area.ToString(),
+        _ => NavLink.KindOf(area) is { } kind ? Kind(kind) : area.ToString(),
     };
+
+    /// <summary>Цены поиска по ключам Probe: прыжки — только с --jumps (опыты не прыгают неожиданно), спуски — без --no-descents.</summary>
+    internal static NavCosts Costs(IReadOnlyCollection<string> words)
+        => new() { Jumps = words.Contains("--jumps"), Descents = !words.Contains("--no-descents") };
+
+    internal static string Kind(NavLinkKind kind) => kind switch
+    {
+        NavLinkKind.Descent => "спуск",
+        NavLinkKind.Jump => "прыжок",
+        NavLinkKind.Jump2 => "двойной",
+        _ => "по склону",
+    };
+
+    /// <summary>Переход строкой: вид, по высоте, длина по горизонтали, время по дуге с надбавками (как его считает поиск).</summary>
+    internal static string Link(NavLinkKind kind, NavLinkFlags flags, Position from, Position to, float run)
+    {
+        var flat = from.HorizontalDistanceTo(to);
+        var dh = to.Height - from.Height;
+        var time = JumpArc.Time(kind, flat, dh, run) + JumpArc.Extra(kind, flags, dh);
+        return $"{Kind(kind)} {dh:+0.0;-0.0} м на {flat:0.0} м, ~{time:0.0} с{((flags & NavLinkFlags.OntoModel) != 0 ? ", на модель" : "")}";
+    }
 
     private static float? Number(string s)
         => float.TryParse(s.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var f) ? f : null;

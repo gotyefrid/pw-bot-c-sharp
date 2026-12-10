@@ -36,7 +36,8 @@ internal static class NavGoCommand
         + "            всегда): взлёт, путь в воздухе, у цели зависнуть, --land — сесть; --cruise H — высота перелёта; --mob X Y R\n"
         + "            [земля|воздух] — ненастоящий агрессивный моб (с --mobs: проверка обхода агра без настоящих мобов); --reach R — подойти на\n"
         + "            дальность R м по прямой с высотой (к NPC, ресурсу); --settle — у цели встать и ждать покоя; --dive — кончить в воде на\n"
-        + "            высоте цели; --gather — дошёл: сразу копать ресурс у цели (как бот после похода); Ctrl+C — стоп";
+        + "            высоте цели; --gather — дошёл: сразу копать ресурс у цели (как бот после похода); --jumps — с прыжками (без него\n"
+        + "            не прыгает), --no-descents — без спусков с края; Ctrl+C — стоп";
 
     // Картинка — место вокруг пути с запасом, м
     private const float PictureMargin = 30;
@@ -92,6 +93,8 @@ internal static class NavGoCommand
                 (cruise, i) = (height, i + 1);
             else if (word == "--teleport")
                 teleport = true;
+            else if (word is "--jumps" or "--no-descents")
+                continue; // цены пути — NavPathCommand.Costs
             else if (word == "--limit" && i + 1 < words.Count && Number(words[i + 1]) is { } seconds)
                 (limit, i) = (seconds, i + 1);
             else if (word.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
@@ -181,6 +184,7 @@ internal static class NavGoCommand
             {
                 What = "точке Probe", AvoidAggro = margin is not null, AggroMargin = margin ?? 0,
                 Air = fly ? new AirCosts { Cruise = cruise } : null, Land = landAtEnd, Reach = reach, Settle = settle, Dive = dive,
+                Costs = NavPathCommand.Costs(words),
             };
             // Предел — от начала похода: чтение тел квадрата из файлов игры бывает десятки секунд
             var begun = clock.Elapsed;
