@@ -11,8 +11,11 @@ public interface IDriveMap
 {
     Task<NavRoute> FindPath(Position from, Position to, NavCosts? costs = null);
 
-    /// <summary>Цена пути от точки через точки по сетке, как она сейчас; null — непроходим (<see cref="NavMap.RouteCost"/>).</summary>
-    Task<float?> RouteCost(Position from, IReadOnlyList<Position> points, NavCosts? costs = null);
+    /// <summary>
+    /// Цена пути от точки через точки пути по сетке, как она сейчас; null — непроходим (<see cref="NavMap.RouteCost(Position, IReadOnlyList{NavPoint}, NavCosts?)"/>).
+    /// Точки — с видом отрезка: отрезок-переход считается ценой перехода, а не лучом по сетке.
+    /// </summary>
+    Task<float?> RouteCost(Position from, IReadOnlyList<NavPoint> points, NavCosts? costs = null);
 
     /// <summary>Место застревания — запрет на срок; поиск, спрошенный после, его обходит.</summary>
     Task AddStuck(Position at, float radius, TimeSpan life);
@@ -393,7 +396,7 @@ public sealed class GroundDrive : IDrive
         (_planForce, _planMoved, _force, _moved, _nextPlan) = (_force, _moved, false, false, now + Replan);
         _plan = _map.FindPath(at, _leg, _costs);
         _planOld = _status == DriveStatus.Walking && _route is not null && !_planForce
-            ? _map.RouteCost(at, _route.Points.Skip(_next).Select(p => p.At).ToList(), _costs)
+            ? _map.RouteCost(at, _route.Points.Skip(_next).ToList(), _costs)
             : null;
     }
 
@@ -587,7 +590,7 @@ public sealed class GroundDrive : IDrive
         }
         if (_peek is null && _peekedAt != _next && _next < points.Count - 1 && Flat(at, points[_next].At) <= Lookahead)
         {
-            _peek = (_next, _map.RouteCost(MapPoint(at, swim), [points[_next + 1].At], _costs));
+            _peek = (_next, _map.RouteCost(MapPoint(at, swim), [points[_next + 1]], _costs));
             _peekedAt = _next;
         }
 

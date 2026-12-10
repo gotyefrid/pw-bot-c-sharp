@@ -136,7 +136,7 @@ public sealed class TravelKit : IDisposable
         public Task<NavRoute> FindPath(Position from, Position to, NavCosts? costs = null)
             => Task.FromResult(NavRoute.Fail(NavRouteStatus.StartOff, NoMapReason));
 
-        public Task<float?> RouteCost(Position from, IReadOnlyList<Position> points, NavCosts? costs = null) => Task.FromResult<float?>(null);
+        public Task<float?> RouteCost(Position from, IReadOnlyList<NavPoint> points, NavCosts? costs = null) => Task.FromResult<float?>(null);
 
         public Task AddStuck(Position at, float radius, TimeSpan life) => Task.CompletedTask;
 

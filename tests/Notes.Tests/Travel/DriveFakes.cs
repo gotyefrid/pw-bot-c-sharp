@@ -78,7 +78,7 @@ internal sealed class SyncMap(NavMap nav) : IDriveMap
 
     public Task<NavRoute> FindPath(Position from, Position to, NavCosts? costs = null) => Task.FromResult(nav.FindPath(from, to, costs).Result);
 
-    public Task<float?> RouteCost(Position from, IReadOnlyList<Position> points, NavCosts? costs = null)
+    public Task<float?> RouteCost(Position from, IReadOnlyList<NavPoint> points, NavCosts? costs = null)
         => Task.FromResult(nav.RouteCost(from, points, costs).Result);
 
     public Task AddStuck(Position at, float radius, TimeSpan life)
@@ -139,7 +139,8 @@ internal sealed class ScriptMap : IDriveMap
         return Task.FromResult(PathTo?.Invoke(from, to) ?? Path(from));
     }
 
-    public Task<float?> RouteCost(Position from, IReadOnlyList<Position> points, NavCosts? costs = null) => Task.FromResult(Cost(from, points));
+    public Task<float?> RouteCost(Position from, IReadOnlyList<NavPoint> points, NavCosts? costs = null)
+        => Task.FromResult(Cost(from, points.Select(p => p.At).ToList()));
 
     public Task AddStuck(Position at, float radius, TimeSpan life) => Task.CompletedTask;
 

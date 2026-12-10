@@ -270,6 +270,10 @@ public sealed class NavMap : IDriveMap, IDisposable
     public Task<float?> RouteCost(Position from, IReadOnlyList<Position> points, NavCosts? costs = null)
         => Call(() => Walk(from, points, new NavFilter(costs ?? new NavCosts())));
 
+    /// <summary>Цена остатка пути водителя (<see cref="IDriveMap.RouteCost"/>); переходы пока — как отрезки по сетке.</summary>
+    public Task<float?> RouteCost(Position from, IReadOnlyList<NavPoint> points, NavCosts? costs = null)
+        => RouteCost(from, points.Select(p => p.At).ToList(), costs);
+
     /// <summary>Многоугольники сетки и препятствия в прямоугольнике — для картинки.</summary>
     public Task<(List<NavPolygon> Polygons, List<NavObstacleShape> Obstacles)> Picture(float minX, float minY, float maxX, float maxY)
         => Call(() =>
