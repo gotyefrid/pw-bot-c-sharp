@@ -13,7 +13,7 @@ namespace Notes.Probe;
 
 /// <summary>
 /// Склад сеток нового пути (<see cref="NavStore"/>): постройка квадрата по файлам игры (клиент не нужен), что лежит в складе, путь
-/// (<see cref="NavPathCommand"/>), ход водителем (<see cref="NavGoCommand"/>).
+/// (<see cref="NavPathCommand"/>), переходы (<see cref="NavLinksCommand"/>), ход водителем (<see cref="NavGoCommand"/>).
 /// </summary>
 internal static class NavCommand
 {
@@ -27,6 +27,7 @@ internal static class NavCommand
         + "            ближе 200 м к их краю) — непостроенные построить по очереди, готовые пропустить\n"
         + NavAirCommand.Usage + "\n"
         + NavPathCommand.Usage + "\n"
+        + NavLinksCommand.Usage + "\n"
         + NavGoCommand.Usage;
 
     public static int Run(ServerProfile profile, string[] args)
@@ -75,6 +76,8 @@ internal static class NavCommand
                 return Prepare(profile, job, gameDir, process ? exe ?? FindNotesExe() ?? "" : null, rest.Skip(1).ToList());
             case "path":
                 return NavPathCommand.Run(profile, args, job, gameDir, rest.Skip(1).ToList());
+            case "links":
+                return NavLinksCommand.Run(profile, job, gameDir, rest.Skip(1).ToList());
             case "go":
                 return NavGoCommand.Run(profile, args, job, gameDir, rest.Skip(1).ToList());
             default:
