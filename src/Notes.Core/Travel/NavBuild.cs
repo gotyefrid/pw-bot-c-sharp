@@ -239,7 +239,7 @@ public sealed record NavBuildJob
     {
         int Count(NavLinkKind kind) => part.Links.Count(l => l.Kind == kind);
         return $"переходов {part.Links.Count} (спуск {Count(NavLinkKind.Descent)}, прыжок {Count(NavLinkKind.Jump)}, "
-               + $"двойной {Count(NavLinkKind.Jump2)}; поиск {part.LinkSeconds:0.0} с)";
+               + $"двойной {Count(NavLinkKind.Jump2)}, склон {Count(NavLinkKind.SlopeJump)}; поиск {part.LinkSeconds:0.0} с)";
     }
 
     private static string FirstError(NavPart part)
