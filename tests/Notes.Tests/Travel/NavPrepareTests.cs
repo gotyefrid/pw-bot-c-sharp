@@ -40,7 +40,7 @@ public class NavPrepareTests
         builder.Parts[2] = 16;
         var prepare = builder.Prepare();
 
-        Assert.Equal([1, 2, 3], prepare.Add(Quad1, Quad2, Quad3));
+        Assert.Equal([1, 3], prepare.Add(Quad1, Quad2, Quad3));
         prepare.Tick();
         prepare.Tick();
         Assert.Equal([1], builder.Requests);
@@ -106,5 +106,20 @@ public class NavPrepareTests
         prepare.Add(Quad1);
 
         Assert.Empty(prepare.Add(Quad1));
+    }
+
+    [Fact]
+    public void ReadyQuadIsNotQueuedAgain()
+    {
+        // Квадрат перса — каждые 30 с: построенный не ставится в очередь (и в лог «в очередь» не попадает)
+        var builder = new FakeBuilder();
+        var prepare = builder.Prepare();
+        prepare.Add(Quad1);
+        prepare.Tick();
+        builder.Finish(1);
+        prepare.Tick();
+
+        Assert.Empty(prepare.Add(Quad1));
+        Assert.Null(prepare.Percent);
     }
 }

@@ -26,14 +26,17 @@ public sealed class NavPrepare(NavGrid grid, Func<int, int> partsBuilt, Func<int
     private int _currentParts;
     private int _done;
 
-    /// <summary>Поставить места в очередь (квадрат — с первой точкой, которой он нужен: её части строятся первыми). Ответ — новые квадраты.</summary>
+    /// <summary>
+    /// Поставить места в очередь (квадрат — с первой точкой, которой он нужен: её части строятся первыми); готовые квадраты — нет. Ответ —
+    /// новые квадраты.
+    /// </summary>
     public IReadOnlyList<int> Add(IEnumerable<Position> points)
     {
         var added = new List<int>();
         lock (_gate)
             foreach (var p in points)
                 foreach (var quad in grid.QuadsAround(p.X, p.Y, reach))
-                    if (_wave.Add(quad))
+                    if (!_wave.Contains(quad) && partsBuilt(quad) < grid.PartCount && _wave.Add(quad))
                     {
                         _queue.Add((quad, p.X, p.Y));
                         added.Add(quad);
