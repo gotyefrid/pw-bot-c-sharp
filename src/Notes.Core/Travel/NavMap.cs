@@ -721,6 +721,10 @@ public sealed class NavMap : IDriveMap, IDisposable
         var near = default(RcVec3f);
         if (!status.Failed() && !_query.Reached)
         {
+            // Перебрал всё, а куски вокруг ещё грузятся: ближайшее место может быть в них — ответ потом
+            if (!unfinished && _quads.Values.FirstOrDefault(q => q.Parts.Any(x => x.State == NavPlace.Loading)) is { } loading)
+                return NavRoute.Fail(NavRouteStatus.Loading, $"цель не достигнута, а сетка грузится: квадрат {loading.Quad}", loading.Quad)
+                    with { SearchTime = clock.Elapsed, Iterations = iterations };
             if (Near(goal) is not var (best, at))
                 return NavRoute.Fail(NavRouteStatus.GoalOff, "цель недостижима: на её этаже рядом места нет")
                     with { SearchTime = clock.Elapsed, Iterations = iterations };
