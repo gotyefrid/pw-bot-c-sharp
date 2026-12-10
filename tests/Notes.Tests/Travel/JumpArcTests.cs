@@ -71,8 +71,18 @@ public class JumpArcTests
         var descent = JumpArc.Cost(NavLinkKind.Descent, NavLinkFlags.None, 1.5f, -30, 0, Run);
         Assert.InRange(descent, 30, 30.1f);
 
-        // Спуск с плиты 1,4 м на 2 м вперёд: бег 0,39 + падение 0,53 + 0,3
-        Assert.Equal((2 / Run + 0.529f + 0.3f) * Run, JumpArc.Cost(NavLinkKind.Descent, NavLinkFlags.None, 2, -1.4f, 0, Run), 2);
+        // Спуск с плиты 1,4 м на 2 м вперёд: бег 1 м до обрыва 0,2 + падение 0,53 + 0,3
+        Assert.Equal((1 / Run + 0.529f + 0.3f) * Run, JumpArc.Cost(NavLinkKind.Descent, NavLinkFlags.None, 2, -1.4f, 0, Run), 2);
+    }
+
+    [Theory]
+    [InlineData(7f, -1.4f, 1.5f)]
+    [InlineData(9.9f, -13.3f, 2.6f)]
+    public void DescentPriceNearGame(float flat, float dh, float game)
+    {
+        // Замер: плита 1,4 м — в игре 1,5 с, крыша PWC −13 м на 10 м — 2,6 с (сход с наклонной крыши до обрыва — 0,8 с из них)
+        var seconds = JumpArc.Time(NavLinkKind.Descent, flat, dh, Run) + JumpArc.Extra(NavLinkKind.Descent, NavLinkFlags.None, dh);
+        Assert.InRange(seconds, game - 0.4f, game + 0.2f);
     }
 
     [Fact]
