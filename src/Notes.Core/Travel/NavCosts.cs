@@ -40,6 +40,9 @@ public sealed record NavCosts
     /// <summary>Переходы-спуски с края (<see cref="NavArea.Descent"/>): клавиша не нужна — по умолчанию да.</summary>
     public bool Descents { get; init; } = true;
 
+    /// <summary>Дуга прыжка карты (ускорение падения) для цены переходов; ставит сетка по своей карте.</summary>
+    public JumpArc Arc { get; init; } = JumpArc.Normal;
+
     /// <summary>Предел поиска, шагов A* (многоугольник за шаг): недостижимая цель иначе обходит все квадраты в памяти.</summary>
     public int MaxIterations { get; init; } = 40000;
 
@@ -65,8 +68,8 @@ public sealed record NavCosts
     /// <summary>Пропускает ли поиск переход этого вида (по <see cref="Jumps"/> и <see cref="Descents"/>).</summary>
     public bool Allows(NavLinkKind kind) => kind == NavLinkKind.Descent ? Descents : Jumps;
 
-    /// <summary>Переход от a к b (dx, dh, dy): время по <see cref="JumpArc"/> с надбавками × бег, не меньше длины в 3D.</summary>
-    public float Link(NavLinkKind kind, NavLinkFlags flags, float dx, float dh, float dy) => JumpArc.Cost(kind, flags, dx, dh, dy, Run);
+    /// <summary>Переход от a к b (dx, dh, dy): время по <see cref="Arc"/> с надбавками × бег, не меньше длины в 3D.</summary>
+    public float Link(NavLinkKind kind, NavLinkFlags flags, float dx, float dh, float dy) => Arc.Cost(kind, flags, dx, dh, dy, Run);
 
     /// <summary>Множитель метра по виду пола.</summary>
     public float Factor(NavArea area) => area switch

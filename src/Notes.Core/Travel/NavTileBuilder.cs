@@ -199,7 +199,7 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
     private List<NavLink> OnMesh(List<NavLink> found, DtNavMeshQuery mesh, ICollection<(int X, int Y)> built)
     {
         bool Reached(float x, float y, float h) => built.Contains(TileAt(x, y)) ? Connects(mesh, TileAt(x, y), x, y, h) : Meshable(x, y, h);
-        return NavLinkFinder.Thin(found.FindAll(l => Reached(l.FromX, l.FromY, l.FromH) && Reached(l.ToX, l.ToY, l.ToH)));
+        return NavLinkFinder.Thin(found.FindAll(l => Reached(l.FromX, l.FromY, l.FromH) && Reached(l.ToX, l.ToY, l.ToH)), land?.Jumps);
     }
 
     private (int X, int Y) TileAt(float x, float y)

@@ -53,6 +53,9 @@ public sealed class Land
     private readonly BodyIndex? _bodies;
     private SceneWater? _water;
 
+    /// <summary>Дуга прыжка карты: на подземельях с ограничением прыжка — ниже (<see cref="MapFiles.Jumps"/>); простые данные — обычная.</summary>
+    public JumpArc Jumps { get; init; } = JumpArc.Normal;
+
     [ThreadStatic] private static List<Solid>? _solids;
     [ThreadStatic] private static Floor[]? _column;
     [ThreadStatic] private static ConvexBrush[]?[]? _around;
@@ -68,6 +71,7 @@ public sealed class Land
         _map = map;
         _stored = stored;
         _ground = map.Terrain.GroundAt;
+        Jumps = map.Jumps;
         // Индексы — стольких же последних квадратов, сколько тел держит MapFiles
         _quads = new TileCache<BodyIndex>(16);
     }

@@ -80,7 +80,7 @@ public sealed class NavSlopeLinks(Land land, NavLinkFinder finder)
         if (finder.Arc(x, y, h, dx, dy, kind, NavLinkFinder.Liftoff, out _) is not { Model: false } stand)
             return null;
         float ax = stand.X - x, ah = stand.H - h, ay = stand.Y - y;
-        if (RunCost(x, y, stand.X, stand.Y) is not { } run || JumpArc.Cost(kind, NavLinkFlags.None, ax, ah, ay, NavCosts.RunSpeed) >= run)
+        if (RunCost(x, y, stand.X, stand.Y) is not { } run || land.Jumps.Cost(kind, NavLinkFlags.None, ax, ah, ay, NavCosts.RunSpeed) >= run)
             return null;
         if (finder.Arc(x, y, h, dx, dy, kind, 0, out _) is not { } far || Math.Abs(far.H - stand.H) > Climb
             || off?.Invoke(stand.X, stand.Y, stand.H) == true)

@@ -144,7 +144,7 @@ public sealed class NavStore(string root)
     public Func<int, IReadOnlyList<ConvexBrush>?> BodiesFor(string server, MapFiles files)
     {
         var grid = new NavGrid(files.Width, files.Height, new NavSettings());
-        return quad => ReadBodies(server, files.Map, quad, Fingerprint(files.GameDirectory, files.Map, grid, quad));
+        return quad => ReadBodies(server, files.Map, quad, Fingerprint(files, grid, quad));
     }
 
     /// <summary>Замок постройки квадрата; строит другой живой процесс — null.</summary>
@@ -287,9 +287,11 @@ public sealed class NavStore(string root)
     /// Отпечаток файлов игры, из которых строится квадрат: размер и время изменения файлов (не содержимое — файлы гигабайты; без
     /// пути папки клиента — копия клиента в другой папке не перестраивает склад): рельеф квадрата и соседей (у края куски берут их узлы), litmodels и trees (.pck/.pkx),
     /// сцена .ecwld/.ecbsd, описание рельефа, вода (BSData). Общие на карту файлы обновились — перестроится всё, это нормально.
+    /// Карта с ограничением прыжка (<see cref="MapFiles.Jumps"/>) — ещё метка дуги: переходы там ниже, у обычных карт отпечаток прежний.
     /// </summary>
-    public static string Fingerprint(string gameDirectory, string map, NavGrid grid, int quad)
+    public static string Fingerprint(MapFiles mapFiles, NavGrid grid, int quad)
     {
+        var (gameDirectory, map, jumps) = (mapFiles.GameDirectory, mapFiles.Map, mapFiles.Jumps);
         var folder = Path.Combine(gameDirectory, "maps", map);
         var files = new List<string>
         {
@@ -308,7 +310,7 @@ public sealed class NavStore(string root)
         if (Directory.Exists(water))
             files.AddRange(Directory.GetFiles(water).OrderBy(f => f, StringComparer.OrdinalIgnoreCase));
 
-        var text = new StringBuilder();
+        var text = new StringBuilder(jumps.IsLimited ? $"jump:{jumps.Gravity}" : "");
         foreach (var file in files)
         {
             var info = new FileInfo(file);

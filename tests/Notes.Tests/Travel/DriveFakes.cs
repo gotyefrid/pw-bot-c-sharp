@@ -113,8 +113,8 @@ internal sealed class FakeBody(Land land, Position at)
             if (distance > 1e-3f && !land.Blocked(x + dx / distance * step, y + dy / distance * step, At.Height))
                 (x, y) = (x + dx / distance * step, y + dy / distance * step);
         }
-        var h = At.Height + rise * dt - JumpArc.Gravity * dt * dt / 2;
-        rise -= JumpArc.Gravity * dt;
+        var h = At.Height + rise * dt - land.Jumps.Gravity * dt * dt / 2;
+        rise -= land.Jumps.Gravity * dt;
         if (rise < 0 && land.Support(x, y, At.Height) is { } floor && h <= floor.Height)
             (h, _rise, Jumps) = (floor.Kind == FloorKind.Water && Deep(x, y) is { } surface ? surface - SwimBelow : floor.Height, null, 0);
         else

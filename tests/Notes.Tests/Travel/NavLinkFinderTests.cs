@@ -14,9 +14,13 @@ public class NavLinkFinderTests
     private static readonly NavSettings Settings = new();
 
     private static (NavTileBuilder Builder, List<NavLink> Links) Build(Func<float, float, float> ground, SceneWater? water, params ConvexBrush[] bodies)
+        => Build(JumpArc.Normal, ground, water, bodies);
+
+    private static (NavTileBuilder Builder, List<NavLink> Links) Build(JumpArc arc, Func<float, float, float> ground, SceneWater? water,
+        params ConvexBrush[] bodies)
     {
         var map = new FakeMap(ground, water is null ? null : water.SurfaceAt, bodies);
-        var builder = new NavTileBuilder(map, Settings, new Land((x, y) => ground(x, y), bodies, water));
+        var builder = new NavTileBuilder(map, Settings, new Land((x, y) => ground(x, y), bodies, water) { Jumps = arc });
         var links = new List<NavLink>();
         Assert.Null(builder.BuildTile(32, 32, links).Error);
         // Начало — всегда в своём куске
@@ -56,6 +60,38 @@ public class NavLinkFinderTests
             Assert.InRange(l.ToX, 9.2f, 16.8f);
             Assert.InRange(l.ToY, 9.2f, 16.8f);
         }
+    }
+
+    [Theory]
+    [InlineData(1.4f)]
+    [InlineData(3f)]
+    public void LimitedMapHasNoHighJumps(float height)
+    {
+        // Подземелье с ограничением прыжка: на плиту, куда на обычной карте прыгают, — нет (вершина двойного 2,3 м, в воздухе до 0,75 с:
+        // от старта за краем сетки до места в 1,25 м от края плиты не долететь); спуски с неё — как везде
+        Assert.Contains(Links((_, _) => 0, Bricks.Box(8, 8, -1, 18, 18, height)), l => Jump(l) && l.ToH > height - 0.1f);
+
+        var links = Build(JumpArc.Limited, (_, _) => 0, null, Bricks.Box(8, 8, -1, 18, 18, height)).Links;
+
+        Assert.All(links.Where(Jump), l => Assert.True(l.ToH - l.FromH <= 2.4f, $"{l}"));
+        Assert.DoesNotContain(links, l => Jump(l) && l.ToH > height - 0.1f);
+        Assert.Contains(links, l => l.Kind == NavLinkKind.Descent && l.FromH > height - 0.1f);
+    }
+
+    [Fact]
+    public void LimitedMapArcIsShort()
+    {
+        // Ровная земля, с разбега: на обычной карте одинарный садится в ~10 м (2 с), на ограниченной — в ~2,5 м (0,5 с); двойной — ~3,8 м
+        var normal = new NavLinkFinder(new Land((_, _) => 0, [])).Arc(0, 0, 0, 1, 0, NavLinkKind.Jump, 0, out _);
+        var finder = new NavLinkFinder(new Land((_, _) => 0, []) { Jumps = JumpArc.Limited });
+        var single = finder.Arc(0, 0, 0, 1, 0, NavLinkKind.Jump, 0, out var singleEnd);
+        var twice = finder.Arc(0, 0, 0, 1, 0, NavLinkKind.Jump2, 0, out var twiceEnd);
+
+        Assert.InRange(normal!.Value.X, 9.5f, 10.5f);
+        Assert.InRange(single!.Value.X, 2.3f, 2.8f);
+        Assert.InRange(singleEnd, 0.45f, 0.55f);
+        Assert.InRange(twice!.Value.X, 3.5f, 4.1f);
+        Assert.InRange(twiceEnd, 0.7f, 0.8f);
     }
 
     [Fact]
@@ -282,7 +318,7 @@ public class NavLinkFinderTests
         {
             var top = finder.Arc(13.9f, 16, 0, 1, 0, NavLinkKind.Jump2, delay, out _);
             Assert.NotNull(top);
-            Assert.InRange(top!.Value.H, 8.3f, JumpArc.Peak(NavLinkKind.Jump2));
+            Assert.InRange(top!.Value.H, 8.3f, JumpArc.Normal.Peak(NavLinkKind.Jump2));
             Assert.Null(finder.Arc(13.9f, 16, 0, 1, 0, NavLinkKind.Jump, delay, out _));
         }
     }

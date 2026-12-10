@@ -16,6 +16,9 @@ namespace Notes.Core.Travel;
 /// </summary>
 public sealed class NavLinkFinder(Land land)
 {
+    // Дуга прыжка карты (ускорение падения): на подземельях с ограничением прыжки ниже
+    private readonly JumpArc _arc = land.Jumps;
+
     /// <summary>Точка края — одна на столько метров (сетка от угла карты: на стыке кусков одинаково), м.</summary>
     public const float EdgeStep = 1f;
 
@@ -120,7 +123,7 @@ public sealed class NavLinkFinder(Land land)
         // За краем вода ниже ступеньки (с лодки на причал, через протоку) — прыжок через неё, если сядет на пол
         var water = land.Support(px, py, h0) is { Kind: FloorKind.Water } || land.Support(fx, fy, h0) is { Kind: FloorKind.Water };
         // Выше вершины двойного тело или рельеф — не перепрыгнуть и не сесть
-        var top = h0 + JumpArc.Peak(NavLinkKind.Jump2);
+        var top = h0 + _arc.Peak(NavLinkKind.Jump2);
         var jumps = (wall || water) && !(land.GroundAt(px, py) > top || land.GroundAt(fx, fy) > top || land.Blocked(px, py, top, Box));
         for (var side = -1; side <= 1; side++)
         {
@@ -201,7 +204,7 @@ public sealed class NavLinkFinder(Land land)
             if (aside)
                 return twice;
             // Одинарный решился до второго нажатия — у двойного та же дуга
-            if (twice is null && end > JumpArc.SecondTime)
+            if (twice is null && end > _arc.SecondTime)
                 twice = Pair(sx, sy, hs, dx, dy, NavLinkKind.Jump2, out _, out _, off);
         }
         return twice;
@@ -249,11 +252,11 @@ public sealed class NavLinkFinder(Land land)
         for (var t = Dt; t <= MaxTime + 1e-3f; t += Dt)
         {
             end = t;
-            var h = hs + JumpArc.Height(t, kind);
+            var h = hs + _arc.Height(t, kind);
             var ahead = Math.Min(reach, run + Run * Math.Max(0, Math.Min(Dt, t - delay)));
             // На подъёме рельеф впереди выше ног — вперёд не пускает, перс поднимается вдоль склона (уступ владельца: двойной от подножия
             // стены 62° высотой 8 м, пик +9,5, сел на верх)
-            if (ahead > run && JumpArc.RiseSpeed(t, kind) > 0 && land.GroundAt(sx + dx * ahead, sy + dy * ahead) >= h)
+            if (ahead > run && _arc.RiseSpeed(t, kind) > 0 && land.GroundAt(sx + dx * ahead, sy + dy * ahead) >= h)
                 ahead = run;
             run = ahead;
             float x = sx + dx * run, y = sy + dy * run;
@@ -275,7 +278,7 @@ public sealed class NavLinkFinder(Land land)
             }
             // Выше предела подъёма — у самой вершины дуги: в игре не долетит. Ноги встретили пол не выше, чем были за шаг (склон в гору
             // за шаг поднимается выше ног)
-            if (JumpArc.RiseSpeed(t, kind) > 0 || Math.Min(floor.Height, above) - hs > JumpArc.MaxRise(kind, floor.Kind == FloorKind.Ground)
+            if (_arc.RiseSpeed(t, kind) > 0 || Math.Min(floor.Height, above) - hs > _arc.MaxRise(kind, floor.Kind == FloorKind.Ground)
                 || floor.Kind == FloorKind.Water || !Lands(x, y, floor, water: false))
                 return null;
             return (x, y, floor.Height, floor.Kind == FloorKind.Model);
@@ -346,14 +349,14 @@ public sealed class NavLinkFinder(Land land)
     /// относительно прямой каждого вида в каждой клетке <see cref="Spread"/> м по началу. Порядок не зависит от потоков: по цене, при равной — по
     /// месту.
     /// </summary>
-    internal static List<NavLink> Thin(List<NavLink> found)
+    internal static List<NavLink> Thin(List<NavLink> found, JumpArc? arc = null)
     {
         var ranked = new List<(NavLink Link, float Rank)>(found.Count);
         foreach (var l in found)
         {
             float dx = l.ToX - l.FromX, dh = l.ToH - l.FromH, dy = l.ToY - l.FromY;
             var length = Math.Max(0.01f, (float)Math.Sqrt(dx * dx + dh * dh + dy * dy));
-            ranked.Add((l, JumpArc.Cost(l.Kind, l.Flags, dx, dh, dy, Run) / length));
+            ranked.Add((l, (arc ?? JumpArc.Normal).Cost(l.Kind, l.Flags, dx, dh, dy, Run) / length));
         }
         ranked.Sort((a, b) => a.Rank != b.Rank ? a.Rank.CompareTo(b.Rank)
             : a.Link.FromX != b.Link.FromX ? a.Link.FromX.CompareTo(b.Link.FromX)

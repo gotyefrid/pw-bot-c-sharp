@@ -49,7 +49,7 @@ public class NavCostsTests
 
         // Recast: y — высота. Прыжок +3 м на 2 м — по дуге, а не склоном; на модель — ещё +0,5 с
         var jump = Cost(Poly(NavArea.Jump, link: true), 3);
-        Assert.Equal(JumpArc.Cost(NavLinkKind.Jump, NavLinkFlags.None, 2, 3, 0, NavCosts.RunSpeed), jump, 3);
+        Assert.Equal(JumpArc.Normal.Cost(NavLinkKind.Jump, NavLinkFlags.None, 2, 3, 0, NavCosts.RunSpeed), jump, 3);
         Assert.Equal(jump + 0.5f * NavCosts.RunSpeed, Cost(Poly(NavArea.Jump, link: true, NavLinkFlags.OntoModel), 3), 3);
         // Спуск 30 м — не дешевле своей длины
         Assert.True(Cost(Poly(NavArea.Descent, link: true), -30) >= 30);

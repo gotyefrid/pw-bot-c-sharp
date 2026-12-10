@@ -146,7 +146,7 @@ public sealed class LiveNav : IDisposable
                 state.Goal = Point(drive.Goal);
                 state.GoalName = drive.What;
                 state.Path = drive.Points.Count > 1 ? drive.Points.Select(x => new[] { Round(x.At.X), Round(x.At.Height), Round(x.At.Y), (float)x.Area }).ToList() : null;
-                state.Arcs = state.Path is null ? null : NavScene.PathArcs(drive.Points).Select(a => a.Select(Round).ToArray()).ToList();
+                state.Arcs = state.Path is null ? null : NavScene.PathArcs(drive.Points, (map as MapFiles)?.Jumps).Select(a => a.Select(Round).ToArray()).ToList();
                 state.Next = drive.Next;
                 // На переходе следующая точка — его начало (водитель продвигает её, когда сел)
                 if (drive.Status == DriveStatus.Link && drive.Next < drive.Points.Count && NavLink.KindOf(drive.Points[drive.Next].Area) is { } kind)

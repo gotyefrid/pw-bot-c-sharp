@@ -16,6 +16,7 @@ public sealed class MapFiles : IMapGeometry
     private readonly TileCache<IReadOnlyList<ConvexBrush>> _bodies = new(16);
     private readonly Action<string>? _report;
     private readonly object _waterLock = new();
+    private readonly Lazy<JumpArc> _jumps;
     private SceneWater? _water;
 
     private static readonly Dictionary<string, MapFiles> Shared = new(StringComparer.OrdinalIgnoreCase);
@@ -27,6 +28,13 @@ public sealed class MapFiles : IMapGeometry
         Format = format;
         Terrain = terrain;
         _report = report;
+        _jumps = new Lazy<JumpArc>(() =>
+        {
+            var limited = JumpLimits.Limited(gameDirectory, map, format, out var problem);
+            if (limited || problem is not null)
+                _report?.Invoke(problem is null ? $"Карта {map}: прыжок ограничен — дуга ниже" : $"Прыжок на карте {map}: {problem} — как обычно");
+            return JumpArc.For(limited);
+        });
     }
 
     /// <summary>Папка element клиента.</summary>
@@ -44,6 +52,9 @@ public sealed class MapFiles : IMapGeometry
     public float GroundStep => Terrain.Cell;
     public float? GroundAt(float x, float y) => Terrain.GroundAt(x, y);
     public float? WaterSurfaceAt(float x, float y) => Water.SurfaceAt(x, y);
+
+    /// <summary>Дуга прыжка карты по флагу «ограничить прыжок» из instance.txt (<see cref="JumpLimits"/>): читается один раз.</summary>
+    public JumpArc Jumps => _jumps.Value;
 
     /// <summary>Вода карты: читается один раз, при первом обращении (весь мир — пара мегабайт).</summary>
     public SceneWater Water

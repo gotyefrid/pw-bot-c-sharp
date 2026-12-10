@@ -49,7 +49,7 @@ internal static class NavLinksCommand
         int read = 0, missing = 0;
         foreach (var quad in grid.QuadsAround(x, y, r))
         {
-            var print = NavStore.Fingerprint(gameDir!, job.Map, grid, quad);
+            var print = NavStore.Fingerprint(files, grid, quad);
             for (var part = 0; part < grid.PartCount; part++)
             {
                 var (minX, minY, maxX, maxY) = grid.PartBounds(quad, part);
@@ -71,7 +71,7 @@ internal static class NavLinksCommand
         {
             Position from = new(l.FromX, l.FromH, l.FromY), to = new(l.ToX, l.ToH, l.ToY);
             Console.WriteLine($"  {Distance(l, x, y),5:0.0} м  {Fmt(from)} → {Fmt(to)}  "
-                              + NavPathCommand.Link(l.Kind, l.Flags, from, to, NavCosts.RunSpeed));
+                              + NavPathCommand.Link(l.Kind, l.Flags, from, to, NavCosts.RunSpeed, files.Jumps));
         }
         if (links.Count > MaxLines)
             Console.WriteLine($"  … ещё {links.Count - MaxLines}");

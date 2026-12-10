@@ -742,7 +742,7 @@ public sealed class GroundDrive : IDrive
         float mx = at.X - _was.X, my = at.Y - _was.Y, lx = to.X - from.X, ly = to.Y - from.Y;
         var moving = (float)Math.Sqrt(mx * mx + my * my);
         var turn = moving >= Moving && mx * lx + my * ly < Turn * moving * (float)Math.Sqrt(lx * lx + ly * ly);
-        _jump = new JumpStep(kind, from, to, now, turn, _costs.Run);
+        _jump = new JumpStep(kind, from, to, now, turn, _costs.Run, _land.Jumps);
         (_status, _reason) = (DriveStatus.Link, kind == NavLinkKind.Descent ? "спуск" : "прыжок");
         var (dh, flat) = (to.Height - from.Height, Flat(from, to));
         Log(kind switch

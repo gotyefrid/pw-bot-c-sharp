@@ -37,11 +37,13 @@ public sealed class JumpStep
 
     /// <param name="turn">Подошёл под углом к переходу — «стоять» перед нажатием.</param>
     /// <param name="run">Бег перса, м/с: предел времени спуска.</param>
-    public JumpStep(NavLinkKind kind, Position from, Position to, DateTime now, bool turn = false, float run = NavCosts.RunSpeed)
+    /// <param name="arc">Дуга прыжка карты (падение спуска); null — обычная.</param>
+    public JumpStep(NavLinkKind kind, Position from, Position to, DateTime now, bool turn = false, float run = NavCosts.RunSpeed,
+        JumpArc? arc = null)
     {
         (Kind, From, To, Since, _turn) = (kind, from, to, now, turn && kind != NavLinkKind.Descent);
         _limit = kind == NavLinkKind.Descent
-            ? TimeSpan.FromSeconds(from.HorizontalDistanceTo(to) / run + JumpArc.FallTime(from.Height - to.Height) + FallSpare)
+            ? TimeSpan.FromSeconds(from.HorizontalDistanceTo(to) / run + (arc ?? JumpArc.Normal).FallTime(from.Height - to.Height) + FallSpare)
             : MaxAir;
     }
 

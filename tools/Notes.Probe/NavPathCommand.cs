@@ -117,7 +117,7 @@ internal static class NavPathCommand
 
         foreach (var quad in new[] { grid.QuadAt(from.X, from.Y), grid.QuadAt(to.X, to.Y) }.OfType<int>().Distinct())
         {
-            var print = NavStore.Fingerprint(gameDir!, job.Map, grid, quad);
+            var print = NavStore.Fingerprint(files, grid, quad);
             var built = Enumerable.Range(0, grid.PartCount).Count(p => store.IsBuilt(profile.Id, job.Map, quad, p, settings, print));
             Console.WriteLine($"Квадрат {quad}: в складе частей {built} из {grid.PartCount}");
             if (build && built < grid.PartCount)
@@ -162,7 +162,7 @@ internal static class NavPathCommand
             worst = Math.Max(worst, Math.Abs(error));
             Console.WriteLine($"  {i,3} {Fmt(p.At)} {Area(p.Area),-8} сетка − Местность {error:+0.00;-0.00}");
             if (NavLink.KindOf(p.Area) is { } kind && i + 1 < route.Points.Count)
-                Console.WriteLine($"      переход: {Link(kind, NavLinkFlags.None, p.At, route.Points[i + 1].At, costs.Run)}");
+                Console.WriteLine($"      переход: {Link(kind, NavLinkFlags.None, p.At, route.Points[i + 1].At, costs.Run, files.Jumps)}");
         }
         if (route.Points.Count > 0)
             Console.WriteLine($"Ошибка высоты сетки: до {worst:0.00} м");
@@ -223,11 +223,11 @@ internal static class NavPathCommand
     };
 
     /// <summary>Переход строкой: вид, по высоте, длина по горизонтали, время по дуге с надбавками (как его считает поиск).</summary>
-    internal static string Link(NavLinkKind kind, NavLinkFlags flags, Position from, Position to, float run)
+    internal static string Link(NavLinkKind kind, NavLinkFlags flags, Position from, Position to, float run, JumpArc arc)
     {
         var flat = from.HorizontalDistanceTo(to);
         var dh = to.Height - from.Height;
-        var time = JumpArc.Time(kind, flat, dh, run) + JumpArc.Extra(kind, flags, dh);
+        var time = arc.Time(kind, flat, dh, run) + JumpArc.Extra(kind, flags, dh);
         return $"{Kind(kind)} {dh:+0.0;-0.0} м на {flat:0.0} м, ~{time:0.0} с{((flags & NavLinkFlags.OntoModel) != 0 ? ", на модель" : "")}";
     }
 

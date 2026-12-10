@@ -65,7 +65,7 @@ public sealed class TravelKit : IDisposable
         var prints = new ConcurrentDictionary<int, string>();
         return quad =>
         {
-            var print = prints.GetOrAdd(quad, q => NavStore.Fingerprint(files.GameDirectory, files.Map, grid, q));
+            var print = prints.GetOrAdd(quad, q => NavStore.Fingerprint(files, grid, q));
             return Enumerable.Range(0, grid.PartCount).Count(p => store.IsBuilt(job.Server, files.Map, quad, p, job.Settings, print));
         };
     }

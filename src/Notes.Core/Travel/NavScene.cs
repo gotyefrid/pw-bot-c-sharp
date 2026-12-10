@@ -28,7 +28,7 @@ public static class NavScene
         json.Append(",\"path\":[");
         json.Append(string.Join(",", points.Select(p => $"[{F(p.At.X)},{F(p.At.Height)},{F(p.At.Y)},{(int)p.Area}]")));
         json.Append("],\"arcs\":[");
-        json.Append(string.Join(",", PathArcs(points).Select(a => $"[{string.Join(",", a.Select(F))}]")));
+        json.Append(string.Join(",", PathArcs(points, (map as MapFiles)?.Jumps).Select(a => $"[{string.Join(",", a.Select(F))}]")));
         json.Append($"],\"from\":[{F(from.X)},{F(from.Height)},{F(from.Y)}],\"to\":[{F(to.X)},{F(to.Height)},{F(to.Y)}],");
         json.Append($"\"info\":\"{info.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n")}\"}}");
         return Html.Replace("/*SCENE*/null", json.ToString());
@@ -88,23 +88,24 @@ public static class NavScene
     }
 
     /// <summary>Отрезки-переходы пути: номер точки начала перехода, затем линия до следующей точки (<see cref="Arc"/>).</summary>
-    internal static IEnumerable<float[]> PathArcs(IReadOnlyList<NavPoint> points)
+    internal static IEnumerable<float[]> PathArcs(IReadOnlyList<NavPoint> points, JumpArc? arc = null)
     {
         for (var i = 0; i + 1 < points.Count; i++)
             if (NavLink.KindOf(points[i].Area) is { } kind)
-                yield return [i, .. Arc(kind, points[i].At, points[i + 1].At)];
+                yield return [i, .. Arc(kind, points[i].At, points[i + 1].At, arc)];
     }
 
     /// <summary>
     /// Линия перехода для картинки, x, h, y подряд: прыжок — дуга <see cref="JumpArc"/> (вперёд бегом, над местом — отвесно), спуск —
-    /// бег с края на высоте старта и отвесное падение.
+    /// бег с края на высоте старта и отвесное падение. <paramref name="arc"/> — дуга карты (null — обычная).
     /// </summary>
-    internal static float[] Arc(NavLinkKind kind, Position from, Position to)
+    internal static float[] Arc(NavLinkKind kind, Position from, Position to, JumpArc? arc = null)
     {
+        arc ??= JumpArc.Normal;
         if (kind == NavLinkKind.Descent)
             return [from.X, from.Height, from.Y, to.X, from.Height, to.Y, to.X, to.Height, to.Y];
         // Место выше вершины дуги — такой переход не годен: прямой
-        if (JumpArc.LandTime(to.Height - from.Height, kind) is not { } end)
+        if (arc.LandTime(to.Height - from.Height, kind) is not { } end)
             return [from.X, from.Height, from.Y, to.X, to.Height, to.Y];
         float dx = to.X - from.X, dy = to.Y - from.Y;
         var flat = (float)Math.Sqrt(dx * dx + dy * dy);
@@ -116,7 +117,7 @@ public static class NavScene
         {
             var t = end * i / steps;
             var k = flat < 0.01f ? 1 : Math.Min(1, speed * t / flat);
-            (line[i * 3], line[i * 3 + 1], line[i * 3 + 2]) = (from.X + dx * k, from.Height + JumpArc.Height(t, kind), from.Y + dy * k);
+            (line[i * 3], line[i * 3 + 1], line[i * 3 + 2]) = (from.X + dx * k, from.Height + arc.Height(t, kind), from.Y + dy * k);
         }
         (line[steps * 3], line[steps * 3 + 1], line[steps * 3 + 2]) = (to.X, to.Height, to.Y);
         return line;

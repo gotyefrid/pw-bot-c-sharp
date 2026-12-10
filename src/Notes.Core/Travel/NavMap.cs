@@ -189,7 +189,7 @@ public sealed class NavMap : IDriveMap, IDisposable
     {
         var grid = new NavGrid(files.Width, files.Height, settings);
         var prints = new ConcurrentDictionary<int, string>();
-        string Print(int quad) => prints.GetOrAdd(quad, q => NavStore.Fingerprint(files.GameDirectory, files.Map, grid, q));
+        string Print(int quad) => prints.GetOrAdd(quad, q => NavStore.Fingerprint(files, grid, q));
         return new NavMap(grid, (quad, part) => store.ReadPart(server, files.Map, quad, part, settings, Print(quad)), land, options, log,
             (quad, part) => store.IsBuilt(server, files.Map, quad, part, settings, Print(quad)));
     }
@@ -295,7 +295,7 @@ public sealed class NavMap : IDriveMap, IDisposable
         => Call(() =>
         {
             Ensure([(from.X, from.Y), (to.X, to.Y)]);
-            return Search(from, to, new NavFilter(costs ?? new NavCosts()));
+            return Search(from, to, Filter(costs));
         });
 
     /// <summary>
@@ -314,7 +314,10 @@ public sealed class NavMap : IDriveMap, IDisposable
     /// точки — всегда по сетке: перс в воздухе посреди перехода не на сетке.
     /// </summary>
     public Task<float?> RouteCost(Position from, IReadOnlyList<NavPoint> points, NavCosts? costs = null)
-        => Call(() => Walk([new NavPoint(from, NavArea.Ground, from.Height), .. points], new NavFilter(costs ?? new NavCosts())));
+        => Call(() => Walk([new NavPoint(from, NavArea.Ground, from.Height), .. points], Filter(costs)));
+
+    // Цены — с дугой прыжка карты этой сетки
+    private NavFilter Filter(NavCosts? costs) => new((costs ?? new NavCosts()) with { Arc = _land.Jumps });
 
     /// <summary>
     /// Переходы загруженных частей с началом в прямоугольнике и связались ли они — для Probe (не связавшиеся: начало или конец без
@@ -1116,7 +1119,7 @@ public sealed class NavMap : IDriveMap, IDisposable
             float dx = b.X - a.X, dh = b.Height - a.Height, dy = b.Y - a.Y;
             length += (float)Math.Sqrt(dx * dx + dh * dh + dy * dy);
             seconds += NavLink.KindOf(points[i - 1].Area) is { } kind
-                ? JumpArc.Time(kind, (float)Math.Sqrt(dx * dx + dy * dy), dh, costs.Run)
+                ? costs.Arc.Time(kind, (float)Math.Sqrt(dx * dx + dy * dy), dh, costs.Run)
                 : costs.Slope(dx, dh, dy) / (points[i - 1].Area == NavArea.Water ? costs.Swim : costs.Run);
         }
         return (length, seconds);

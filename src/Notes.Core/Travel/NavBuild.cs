@@ -142,7 +142,7 @@ public sealed record NavBuildJob
             report("❌ нет такого квадрата на карте");
             return BadArguments;
         }
-        return Build(files, NavStore.Fingerprint(GameDirectory, Map, grid, q), q, report);
+        return Build(files, NavStore.Fingerprint(files, grid, q), q, report);
     }
 
     /// <summary>Построить квадрат из готовой геометрии (тесты — своя геометрия и отпечаток).</summary>

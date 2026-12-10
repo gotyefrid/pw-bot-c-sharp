@@ -145,7 +145,7 @@ internal static class NavCommand
         var prepare = new NavPrepare(grid, TravelKit.PartsBuilt(store, job, files, grid), (quad, x, y) =>
         {
             var task = job with { Quad = quad, NearX = x, NearY = y };
-            code = exe is null ? task.Build(files, NavStore.Fingerprint(gameDir!, job.Map, grid, quad), quad, Console.WriteLine) : RunProcess(task, exe);
+            code = exe is null ? task.Build(files, NavStore.Fingerprint(files, grid, quad), quad, Console.WriteLine) : RunProcess(task, exe);
             if (code == NavBuildJob.Ok)
                 built++;
             else
