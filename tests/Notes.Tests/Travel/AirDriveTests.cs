@@ -13,8 +13,9 @@ public class AirDriveTests
     private const float Dt = 0.1f;
 
     // Перс в воздухе: «Полёт» на земле — через секунду в воздухе на метр выше; летит к точке команды 5,5 м/с; «Полёт» в воздухе —
-    // слез, 0,5 с висит (как в игре — 0,3 с) и падает 10 м/с до земли. Вода (Surface над всей землёй): падает до глубины плавания
-    // (1,4 м под поверхностью), «плыть в точку» — 3 м/с не выше неё и не ниже дна; из-под воды (глубже 0,5 м) «Полёт» не взлетает
+    // слез, 0,5 с висит (как в игре — 0,3 с) и падает 10 м/с до земли. Вода (Surface над всей землёй): в полёте ниже поверхности не
+    // опуститься (как в игре), падает до глубины плавания (1,4 м под поверхностью), «плыть в точку» — 3 м/с не выше неё и не ниже
+    // дна; из-под воды (глубже 0,5 м) «Полёт» не взлетает
     private sealed class AirBody(Position at, float ground)
     {
         private const float SwimBelow = 1.4f;
@@ -60,7 +61,8 @@ public class AirDriveTests
                 var d = At.DistanceTo(to);
                 var k = d <= speed * dt ? 1 : speed * dt / d;
                 var h = At.Height + (to.Height - At.Height) * k;
-                At = new Position(At.X + (to.X - At.X) * k, Flying ? h : Math.Max(ground, Math.Min(Floating, h)), At.Y + (to.Y - At.Y) * k);
+                At = new Position(At.X + (to.X - At.X) * k, Flying ? Math.Max(h, Surface ?? h) : Math.Max(ground, Math.Min(Floating, h)),
+                    At.Y + (to.Y - At.Y) * k);
             }
             if (!Flying && (_hang -= dt) <= 0 && At.Height > Floating)
                 At = new Position(At.X, Math.Max(Floating, At.Height - 10 * dt), At.Y);
@@ -329,6 +331,32 @@ public class AirDriveTests
         Assert.Contains(commands, c => c.Move == DriveMove.Swim && Math.Abs(c.To.Height - 201) < 0.01f);
         Assert.True(body.At.DistanceTo(goal) <= GroundDrive.DiveTolerance);
         Assert.True(body.InWater);
+    }
+
+    [Fact]
+    public void ReachUnderWaterDeeperThanReachDives()
+    {
+        // Лут на дне в 10 м под поверхностью, дальность подбора 2,5: с поверхности не достать — слез над ним и доплыл
+        var land = new Land((_, _) => 195, [], Bricks.Pool(-100, -100, 200, 205));
+        var body = new AirBody(new Position(-30, 215, 0), 195) { Flying = true, Surface = 205 };
+        var goal = new Position(20, 195, 0);
+        var drive = new AirDrive(Nav(), land, goal, new DriveOptions { Air = new AirCosts(), Reach = 2.5f }, background: false);
+        var (state, _, _, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.True(body.At.DistanceTo(goal) <= 2.5f, $"{body.At}");
+    }
+
+    [Fact]
+    public void ReachUnderWaterWithinReachFromSurfaceStaysInAir()
+    {
+        // Моб в 4 м под поверхностью, бить с 16 м: достаём и сверху — в воду не лезть
+        var land = new Land((_, _) => 195, [], Bricks.Pool(-100, -100, 200, 205));
+        var body = new AirBody(new Position(-30, 215, 0), 195) { Flying = true, Surface = 205 };
+        var drive = new AirDrive(Nav(), land, new Position(20, 201, 0), new DriveOptions { Air = new AirCosts(), Reach = 16f }, background: false);
+        var (state, commands, _, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.True(body.Flying);
+        Assert.DoesNotContain(commands, c => c.Move == DriveMove.Land);
     }
 
     [Fact]

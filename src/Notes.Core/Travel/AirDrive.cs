@@ -134,9 +134,17 @@ public sealed class AirDrive : IDrive
         _map = map;
         _land = land;
         _aim = goal;
-        _options = options ?? new DriveOptions { Air = new AirCosts() };
+        _options = DiveIfDeep(land, goal, options ?? new DriveOptions { Air = new AirCosts() });
         _goal = FlyGoal(goal);
     }
+
+    // Цель под водой глубже, чем достать с поверхности (лут на дне озера): ниже поверхности в полёте не опуститься — висел бы над ней
+    // и «застревал»; долететь над ней, слезть в воду и доплыть, как «нырнуть»
+    private static DriveOptions DiveIfDeep(Land land, Position goal, DriveOptions options)
+        => !options.Dive && !options.Land && land.WaterSurface(goal.X, goal.Y) is { } surface
+           && surface - goal.Height > (options.Reach ?? GoalHeight)
+            ? options with { Dive = true }
+            : options;
 
     public DriveOptions Options => _options;
 
