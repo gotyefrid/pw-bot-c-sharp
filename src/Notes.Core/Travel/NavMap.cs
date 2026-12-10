@@ -121,7 +121,7 @@ public sealed class NavMap : IDriveMap, IDisposable
     // Только у владельца
     private readonly DtNavMesh _mesh = new();
     private readonly DtTileCache _cache;
-    private readonly DtNavMeshQuery _query;
+    private readonly NavQuery _query;
     private readonly Dictionary<int, QuadSlot> _quads = new();
     private readonly Dictionary<long, Obstacle> _npcs = new();
     private readonly Dictionary<long, Obstacle> _mobs = new();
@@ -175,7 +175,7 @@ public sealed class NavMap : IDriveMap, IDisposable
             maxObstacles = 1024,
         };
         _cache = new DtTileCache(cacheParams, NavTileBuilder.Storage, _mesh, DtTileCacheCompressorFactory.Shared.Create(0), new WalkFlags(_links));
-        _query = new DtNavMeshQuery(_mesh);
+        _query = new NavQuery(_mesh);
         _owner = new Thread(Loop) { IsBackground = true, Name = "Навсетка" };
         _owner.Start();
     }
@@ -717,14 +717,21 @@ public sealed class NavMap : IDriveMap, IDisposable
             iterations += done;
         }
         var unfinished = status.InProgress();
+        // Цель не достигнута: лучшее место — своё, не под целью и не над ней (Detour берёт ближайшее по прямой с высотой)
+        var near = default(RcVec3f);
+        if (!status.Failed() && !_query.Reached)
+        {
+            if (Near(goal) is not var (best, at))
+                return NavRoute.Fail(NavRouteStatus.GoalOff, "цель недостижима: на её этаже рядом места нет")
+                    with { SearchTime = clock.Elapsed, Iterations = iterations };
+            (_query.Best, near) = (best, at);
+        }
         var final = _query.FinalizeSlicedFindPath(corridor, out var count, corridor.Length);
         if (status.Failed() || final.Failed() || count == 0)
             return NavRoute.Fail(NavRouteStatus.StartOff, "поиск не начался: начало или цель пропали из сетки") with { SearchTime = clock.Elapsed };
 
         var reached = corridor[count - 1] == endRef;
-        var end = endPos;
-        if (!reached)
-            _query.ClosestPointOnPoly(corridor[count - 1], endPos, out end, out _);
+        var end = reached ? endPos : near;
         var straight = new DtStraightPath[MaxStraight];
         _query.FindStraightPath(startPos, end, corridor, count, straight, out var corners, straight.Length,
             DtStraightPathOptions.DT_STRAIGHTPATH_AREA_CROSSINGS);
@@ -774,6 +781,42 @@ public sealed class NavMap : IDriveMap, IDisposable
         else
             result = result with { Length = length, Seconds = seconds, Cost = cost };
         return result with { SearchTime = clock.Elapsed, Iterations = iterations };
+    }
+
+    // Место у недостижимой цели из перебранных поиском (не переходы): ближайшая к цели точка многоугольника, а под или над целью —
+    // вход в него. Под или над целью — дальше роста перса от её этажа по высоте и либо по горизонтали ближе, чем по высоте, либо
+    // в столбе места есть пол на этаже цели: не «рядом» (земля под закрытым павильоном на настиле — на 3 м ниже его пола).
+    // Подножие плиты, склон, дальнее место недосчитанного поиска — рядом. null — рядом места нет
+    private (DtNode Node, RcVec3f At)? Near(Position goal)
+    {
+        var target = new RcVec3f(goal.X, goal.Height, goal.Y);
+        bool Beside(RcVec3f at)
+        {
+            var dh = Math.Abs((_land.FloorNear(at.X, at.Z, at.Y)?.Height ?? at.Y) - goal.Height);
+            return dh <= HostBody.Height
+                || Flat(goal, at) >= dh && !(_land.FloorNear(at.X, at.Z, goal.Height) is { } f && Math.Abs(f.Height - goal.Height) <= HostBody.Height);
+        }
+        (DtNode, RcVec3f)? best = null;
+        var bestDistance = float.MaxValue;
+        // Многоугольник не шире куска: его точка ближе входа в него не больше чем на диагональ куска
+        var slack = _grid.Settings.TileSize * 1.5f;
+        foreach (var (node, distance) in _query.Visited().Select(n => (n, RcVec3f.Distance(n.pos, target))).OrderBy(p => p.Item2))
+        {
+            if (distance - slack >= bestDistance)
+                break;
+            // Посреди перехода не встать: место — где он садится
+            if (NavLink.KindOf(AreaOf(node.id)) is not null)
+                continue;
+            _query.ClosestPointOnPoly(node.id, target, out var closest, out _);
+            foreach (var at in new[] { closest, node.pos })
+                if (Beside(at))
+                {
+                    if (RcVec3f.Distance(at, target) < bestDistance)
+                        (best, bestDistance) = ((node, at), RcVec3f.Distance(at, target));
+                    break;
+                }
+        }
+        return best;
     }
 
     // Прыжок от перса прямо к цели («прыжок — отрезок напрямик к цели»): переходы склада — в 8 сторон от края, и путь к цели на
@@ -1114,5 +1157,16 @@ public sealed class NavMap : IDriveMap, IDisposable
                 option.offMeshConUserID[i] = i;
             }
         }
+    }
+
+    // Поиск Detour с доступом к перебранным узлам: лучшее место недостижимой цели выбирает NavMap
+    private sealed class NavQuery(DtNavMesh mesh) : DtNavMeshQuery(mesh)
+    {
+        public bool Reached => m_query.startRef == m_query.endRef || m_query.lastBestNode?.id == m_query.endRef;
+
+        public DtNode Best { set => m_query.lastBestNode = value; }
+
+        public IEnumerable<DtNode> Visited()
+            => m_nodePool.AsEnumerable().Where(n => (n.flags & (DtNodeFlags.DT_NODE_OPEN | DtNodeFlags.DT_NODE_CLOSED)) != 0);
     }
 }

@@ -388,6 +388,51 @@ public class NavMapTests
         Assert.InRange(Math.Max(Math.Abs(last.X - 520), Math.Abs(last.Y - 520)), 5, 7.5f);
     }
 
+    [Fact]
+    public void NearestPlaceIsOnGoalFloorNotUnderIt()
+    {
+        // Настил 3 м на сваях (под ним ходят) с пандусом с запада, на нём закрытый павильон 6 × 6 м: цель внутри. Ближайшее по прямой с
+        // высотой — земля под павильоном (3 м), но она под полом цели — место у стены павильона на настиле (≈ 4 м)
+        using var world = new NavWorld(Here, Flat, bodies:
+        [
+            Bricks.Box(505, 505, 2.7f, 535, 535, 3), Bricks.Ramp(493, 515, -1, 505, 525, 0, 3),
+            Bricks.Box(516, 516, 3, 524, 517, 6), Bricks.Box(516, 523, 3, 524, 524, 6),
+            Bricks.Box(516, 517, 3, 517, 523, 6), Bricks.Box(523, 517, 3, 524, 523, 6),
+        ]);
+        foreach (var (x, h) in new[] { (485f, 0f), (510f, 3f) })
+        {
+            var route = world.Path(x, 520, h, 520, 520, 3);
+            Assert.Equal(NavRouteStatus.Nearest, route.Status);
+            var last = route.Points[route.Points.Count - 1].At;
+            Assert.InRange(last.Height, 2.95f, 3.05f);
+            Assert.InRange(Math.Sqrt((last.X - 520) * (last.X - 520) + (last.Y - 520) * (last.Y - 520)), 3.5, 6);
+        }
+    }
+
+    [Fact]
+    public void HighGoalNearestIsAtFootNotUnderIt()
+    {
+        // Плита 3 м без пандуса и без переходов: на её этаж не попасть, земля у неё ниже этажа цели больше роста перса. Подножие
+        // плиты дальше от цели по горизонтали, чем по высоте, — рядом
+        using var world = new NavWorld(Here, Flat, bodies: [Bricks.Box(517, 517, -1, 523, 523, 3)]);
+        var route = world.Path(500, 520, 0, 520, 520, 3);
+        Assert.Equal(NavRouteStatus.Nearest, route.Status);
+        Assert.InRange(route.Points[route.Points.Count - 1].At.Height, -0.05f, 0.05f);
+
+        // Башня 8 м посреди двора 10 × 10 м за стенами: весь двор ближе к цели по горизонтали, чем по высоте, — «пути нет», а не
+        // стоять под башней
+        using var yard = new NavWorld(Here, Flat, bodies:
+        [
+            Bricks.Box(518, 518, -1, 522, 522, 8),
+            Bricks.Box(514, 514, -1, 526, 515, 10), Bricks.Box(514, 525, -1, 526, 526, 10),
+            Bricks.Box(514, 515, -1, 515, 525, 10), Bricks.Box(525, 515, -1, 526, 525, 10),
+        ]);
+        var none = yard.Path(516.5f, 520, 0, 520, 520, 8);
+        Assert.Equal(NavRouteStatus.GoalOff, none.Status);
+        Assert.Contains("на её этаже", none.Reason);
+        Assert.False(none.HasPath);
+    }
+
     // Переход руками: вид, откуда → куда (x, y, h), радиус 0,5
     private static NavLink Link(NavLinkKind kind, float x1, float y1, float h1, float x2, float y2, float h2)
         => new(kind, x1, h1, y1, x2, h2, y2, 0.5f);
