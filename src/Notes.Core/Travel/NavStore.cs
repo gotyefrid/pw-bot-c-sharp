@@ -20,7 +20,8 @@ namespace Notes.Core.Travel;
 /// <para>
 /// Файл части (little-endian): «NNAV», int версия формата, строка параметров постройки (JSON <see cref="NavSettings"/>), строка
 /// отпечатка файлов игры, int квадрат, int часть, int кусков, на кусок — int x, int y, int слоёв и слои (int длина, сжатый слой
-/// TileCache); int переходов, на переход — байт вида и 7 float (откуда x, h, y; куда x, h, y; радиус). Строки — как у BinaryWriter.
+/// TileCache); int переходов, на переход — байт вида, байт признаков (<see cref="NavLinkFlags"/>) и 7 float (откуда x, h, y; куда x,
+/// h, y; радиус). Строки — как у BinaryWriter.
 /// </para>
 /// <para>
 /// Тела квадрата для Местности — <c>&lt;квадрат&gt;\bodies.bin</c>: «NBOD», int версия, строка отпечатка, int квадрат, int тел, на
@@ -31,8 +32,11 @@ namespace Notes.Core.Travel;
 /// </summary>
 public sealed class NavStore(string root)
 {
-    /// <summary>Версия формата файла части: меняется формат или смысл слоёв (виды пола) — +1, старые части перестроятся.</summary>
-    public const int FormatVersion = 2;
+    /// <summary>
+    /// Версия формата файла части: меняется формат, смысл слоёв (виды пола) или поиск переходов (константы <c>NavLinkFinder</c>) — +1,
+    /// старые части перестроятся.
+    /// </summary>
+    public const int FormatVersion = 3;
 
     private const string Magic = "NNAV";
     private const string BodiesMagic = "NBOD";
@@ -177,6 +181,7 @@ public sealed class NavStore(string root)
             foreach (var link in part.Links)
             {
                 w.Write((byte)link.Kind);
+                w.Write((byte)link.Flags);
                 foreach (var f in new[] { link.FromX, link.FromH, link.FromY, link.ToX, link.ToH, link.ToY, link.Radius })
                     w.Write(f);
             }
@@ -224,8 +229,11 @@ public sealed class NavStore(string root)
             }
             var links = new NavLink[r.ReadInt32()];
             for (var i = 0; i < links.Length; i++)
-                links[i] = new NavLink((NavLinkKind)r.ReadByte(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(),
-                    r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+            {
+                var (kind, flags) = ((NavLinkKind)r.ReadByte(), (NavLinkFlags)r.ReadByte());
+                links[i] = new NavLink(kind, r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(),
+                    r.ReadSingle(), flags);
+            }
             return new NavPart(quad, part, tiles, links);
         }
         catch (Exception e) when (e is IOException or EndOfStreamException or UnauthorizedAccessException or ArgumentException)

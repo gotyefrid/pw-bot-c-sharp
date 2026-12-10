@@ -22,7 +22,7 @@ public sealed class NavStoreTests : IDisposable
 
     private static NavPart Part(byte fill)
         => new(7, 3, [new NavTile(10, 20, [[fill, 1, 2], [fill, 3]]), new NavTile(11, 20, [])],
-            [new NavLink(NavLinkKind.Descent, 1, 2, 3, 4, 5, 6, 0.5f)]);
+            [new NavLink(NavLinkKind.Descent, 1, 2, 3, 4, 5, 6, 0.5f), new NavLink(NavLinkKind.Jump2, 7, 8, 9, 10, 11, 12, 0.5f, NavLinkFlags.OntoModel)]);
 
     [Fact]
     public void PartIsWrittenAtomicallyAndReadBack()
@@ -62,6 +62,12 @@ public sealed class NavStoreTests : IDisposable
         bytes[4] = (byte)(NavStore.FormatVersion + 1);
         File.WriteAllBytes(path, bytes);
         Assert.False(store.IsBuilt("s", "world", 7, 3, _settings, "abc"));
+
+        // Часть версии 2 (до переходов) — не построена: перестроится
+        bytes[4] = 2;
+        File.WriteAllBytes(path, bytes);
+        Assert.False(store.IsBuilt("s", "world", 7, 3, _settings, "abc"));
+        Assert.Null(store.ReadPart("s", "world", 7, 3, _settings, "abc"));
 
         // Оборванный файл
         File.WriteAllBytes(path, bytes.Take(bytes.Length / 2).ToArray());
