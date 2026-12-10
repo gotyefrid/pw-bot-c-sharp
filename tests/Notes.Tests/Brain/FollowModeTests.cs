@@ -439,6 +439,17 @@ public class FollowModeTests
     }
 
     [Fact]
+    public void LeaderJumped_DriverOnLink_NoJump()
+    {
+        Driver.Finish(DriveStatus.Link);
+        _leader.Jumps = 1;
+
+        Tick();
+
+        Assert.DoesNotContain("jump", _actions.Calls);
+    }
+
+    [Fact]
     public void LeaderJumped_JumpOff_StaysDown()
     {
         _settings.Follow.Jump = false;
