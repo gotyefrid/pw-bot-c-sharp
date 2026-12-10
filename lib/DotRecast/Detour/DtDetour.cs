@@ -44,6 +44,10 @@ namespace DotRecast.Detour
         /// both directions. (Is bidirectional.)
         public const int DT_OFFMESH_CON_BIDIR = 1;
 
+        // Notes: допуск по высоте у концов переходов (в оригинале — ступенька walkableClimb): сетка без detail-mesh врёт по высоте
+        // до 1,25 м в городе — конец перехода (пол Местности) иначе молча не свяжется. Два пола в одном столбе дальше роста перса (1,8 м)
+        public const float DT_OFFMESH_CON_CLIMB = 1.5f;
+
         /// The maximum number of user defined area ids.
         public const int DT_MAX_AREAS = 64;
 

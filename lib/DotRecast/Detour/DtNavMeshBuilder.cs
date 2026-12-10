@@ -292,8 +292,10 @@ namespace DotRecast.Detour
                     }
                 }
 
-                hmin -= option.walkableClimb;
-                hmax += option.walkableClimb;
+                // Notes: начало перехода в куске — с тем же допуском по высоте, что при связи (DT_OFFMESH_CON_CLIMB)
+                var climb = Math.Max(option.walkableClimb, DtDetour.DT_OFFMESH_CON_CLIMB);
+                hmin -= climb;
+                hmax += climb;
                 RcVec3f bmin = new RcVec3f();
                 RcVec3f bmax = new RcVec3f();
                 bmin = option.bmin;

@@ -800,7 +800,7 @@ namespace DotRecast.Detour
                 var ext = new RcVec3f()
                 {
                     X = targetCon.rad,
-                    Y = target.data.header.walkableClimb,
+                    Y = MathF.Max(target.data.header.walkableClimb, DT_OFFMESH_CON_CLIMB), // Notes: допуск по высоте у конца перехода
                     Z = targetCon.rad
                 };
 
@@ -975,7 +975,7 @@ namespace DotRecast.Detour
                 var ext = new RcVec3f()
                 {
                     X = con.rad,
-                    Y = tile.data.header.walkableClimb,
+                    Y = MathF.Max(tile.data.header.walkableClimb, DT_OFFMESH_CON_CLIMB), // Notes: допуск по высоте у начала перехода
                     Z = con.rad,
                 };
 

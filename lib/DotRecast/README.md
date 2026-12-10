@@ -17,3 +17,6 @@ Core, Recast, Detour, TileCache — под .NET Framework 4.8. Навсетка 
   вместо `[(n − 1) · 3 + 1]`), `Triangulate` выходил за массив — кусок не загружался.
 - `TileCache/DtTileCacheBuilder.AddUniqueLast` — у области больше 16 соседей: лишние не записываются (в оригинале — выход за
   массив; на настоящих картах — у области земли среди колец полосы у стен).
+- `Detour/DtDetour.DT_OFFMESH_CON_CLIMB`, `DtNavMesh.BaseOffMeshLinks`, `ConnectExtOffMeshLinks`, `DtNavMeshBuilder.CreateNavMeshData` —
+  концы переходов (off-mesh) ищутся с допуском по высоте 1,5 м, а не ступенька: сетка без detail-mesh врёт по высоте до 1,25 м в
+  городе, переход молча не связывался.
