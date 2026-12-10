@@ -20,7 +20,8 @@ internal static class SpeedCommand
         "  speed [секунд]  замер скоростей: двигайте перса (бег, полёт прямо, вверх, вниз, с ускорением) — раз в секунду\n"
         + "            скорость по земле и по высоте, в конце — средние по участкам (60 с); только чтение памяти;\n"
         + "            --target — ещё каждые 0,1 с расстояние до цели перса (замер дальности удара и скиллов);\n"
-        + "            --resource — то же до ближайшего ресурса (замер дальности копания)";
+        + "            --resource — то же до ближайшего ресурса (замер дальности копания);\n"
+        + "            --jump — каждые 0,1 с строка, пока перс движется или меняются счётчик прыжков, HP, поза: высота, скорость вверх";
 
     private readonly record struct Sample(double T, Position P, bool? Flying);
 
@@ -32,7 +33,7 @@ internal static class SpeedCommand
         var target = args.Contains("--target");
         var resource = args.Contains("--resource");
         var jump = args.Contains("--jump");
-        (int? Jumps, int Hp, bool? Flying)? last = null;
+        (int? Jumps, int Hp, bool? Flying, Position At)? last = null;
         var roots = GameRoots.Find(game, game.MainModuleBase, profile.Data);
         var reader = new WorldReader(game, roots, profile.Data, _ => null);
         var samples = new List<Sample>();
@@ -51,13 +52,14 @@ internal static class SpeedCommand
             if (target && (world.Target is { } t))
                 Console.WriteLine($"{clock.Elapsed.TotalSeconds,6:0.0} с  до цели {t.Offset.Direct,5:0.00} м (по карте {t.Offset.Horizontal,5:0.00})"
                                   + $"  HP {t.Hp}{(host.IsCasting ? "  каст" : "")}{(host.Gather is { Active: true } ? "  копаю" : "")}");
-            // --jump: только перемены — иначе 10 строк в секунду стоя
-            if (jump && (host.Jumps, host.Hp, host.Flying) is var now && now != last)
+            // --jump: только перемены и ход — иначе 10 строк в секунду стоя
+            if (jump && (last is not { } was || (was.Jumps, was.Hp, was.Flying) != (host.Jumps, host.Hp, host.Flying)
+                         || was.At.DistanceTo(host.Position) > 0.05f))
             {
                 Console.WriteLine($"{clock.Elapsed.TotalSeconds,6:0.0} с  прыжков {host.Jumps?.ToString() ?? "?"}  HP {host.Hp}/{host.MaxHp}  "
                                   + $"h {host.Position.Height:0.00}  вверх {host.JumpSpeed:+0.0;-0.0;0.0} м/с  ({host.Position.X:0.0}; {host.Position.Y:0.0})"
                                   + (host.Flying == true ? "  полёт" : ""));
-                last = now;
+                last = (host.Jumps, host.Hp, host.Flying, host.Position);
             }
             if (clock.Elapsed.TotalSeconds >= nextPrint)
             {
