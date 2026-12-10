@@ -84,6 +84,8 @@ public sealed class NavMap : IDriveMap, IDisposable
     private const float CornerCut = 0.5f;
     // Концы перехода в пути — вершины многоугольника перехода: дальше этого по горизонтали — не он, м
     private const float LinkSnap = 0.25f;
+    // Прыжок прямо к цели — к цели не дальше этого по горизонтали, м (уступ владельца 1.3.6: цель в 16,0 м от старта)
+    private const float DirectReach = 17f;
 
     /// <summary>
     /// Край многоугольника отходит от границы клеток до 0,9 клетки (0,23 м; запас от тел — с этим учётом). Меньше — загрузка квадрата
@@ -775,16 +777,16 @@ public sealed class NavMap : IDriveMap, IDisposable
     }
 
     // Прыжок от перса прямо к цели («прыжок — отрезок напрямик к цели»): переходы склада — в 8 сторон от края, и путь к цели на
-    // уступе иначе идёт вдоль стены к месту прыжка. Цель ближе NavLinkFinder.Reach по горизонтали и не выше предела двойного — дуга к
-    // ней (вперёд — до неё, дальше отвесно; «с места» и «с разбега» — на один пол), одинарный, не вышел — двойной. Сел над целью на её
-    // этаж — путь [перс, цель]; сел раньше — ещё отрезок по сетке до цели. Дешевле limit — он, иначе null
+    // уступе иначе идёт вдоль стены к месту прыжка. Цель ближе DirectReach по горизонтали (по высоте — любая: дуга садится
+    // на склон раньше цели, дальше бегом) — дуга к ней (вперёд — до неё, дальше отвесно; «с места» и «с разбега» — на один пол),
+    // одинарный, не вышел — двойной. Сел над целью на её этаж — путь [перс, цель]; сел раньше — ещё отрезок по сетке до цели.
+    // Дешевле limit — он, иначе null
     private NavRoute? DirectJump(Position from, Position goal, long goalRef, float limit, NavFilter filter)
     {
         var costs = filter.Costs;
         var flat = Flat(from, goal);
         // Дешевле бега по прямой с надбавкой прыжок не бывает
-        if (!costs.Allows(NavLinkKind.Jump) || flat < LinkSnap || flat > NavLinkFinder.Reach || flat + JumpArc.LinkExtra * costs.Run >= limit
-            || goal.Height - from.Height > JumpArc.MaxRise(NavLinkKind.Jump2)
+        if (!costs.Allows(NavLinkKind.Jump) || flat < LinkSnap || flat > DirectReach || flat + JumpArc.LinkExtra * costs.Run >= limit
             || _land.Footing(from.X, from.Y, from.Height) is not { } hs || Math.Abs(hs - from.Height) > HostBody.StepHeight)
             return null;
         float dx = (goal.X - from.X) / flat, dy = (goal.Y - from.Y) / flat;
