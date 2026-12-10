@@ -633,6 +633,25 @@ public class RouteScenarioTests
     }
 
     [Fact]
+    public void InAirDigsOnlyAfterStoppingInReach()
+    {
+        // Долетел на дальность копания, а перс ещё летит по инерции — копание игра пропустила бы: ход ждём, копаем, когда встал
+        AirRoute(0);
+        _world.Flying = true;
+        AddResource(0xC0000001, 20, "Железная руда");
+        Tick();
+        Tick(); // на точке, к руде лётом
+        Assert.Contains(_actions.Calls, c => c.StartsWith("drive (20,0; 0,0; h 0,0) воздух дальность 3,5"));
+
+        _world.Position = new Position(17.5f, 0, 0);
+        Tick();
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather"));
+
+        Tick();
+        Assert.Contains("gather C0000001", _actions.Calls);
+    }
+
+    [Fact]
     public void TakeOffToResourceRecallsPetFirst()
     {
         // Сели (бой), пет «на время боя» остался: к руде лётом — сначала отозвать пета, потом взлёт (отзыв после взлёта отменил бы полёт)

@@ -151,7 +151,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         // Сначала подходим (подлетаем) водителем на дальность копания в обход агра, потом копаем. Поход фоновый, как сам бег к
         // ресурсу: нападут — бой его перебьёт. Решили лететь — водитель взлетит сам
         var fly = _flyTo == resource.Id;
-        switch (_walk.Approach(c, resource.Position, resource.Name, Reach.Gather, ActionPriority.Background, avoidAggro: true, air: fly))
+        switch (_walk.Approach(c, resource.Position, resource.Name, Reach.Gather, ActionPriority.Background, avoidAggro: true, air: fly, settle: true))
         {
             case DriveStatus.Walking:
                 Status = $"{(fly || w.Host.Flying == true ? "лечу" : "иду")} к {resource.Name}, {resource.Offset.Direct:0} м";
