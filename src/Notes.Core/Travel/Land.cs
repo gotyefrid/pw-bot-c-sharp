@@ -56,6 +56,7 @@ public sealed class Land
     [ThreadStatic] private static List<Solid>? _solids;
     [ThreadStatic] private static Floor[]? _column;
     [ThreadStatic] private static ConvexBrush[]?[]? _around;
+    [ThreadStatic] private static (Land? Owner, int Quad, BodyIndex? Index) _lastQuad;
 
     /// <summary>
     /// Местность по файлам карты: тела квадрата индексируются при первом вопросе о нём. Тела — из склада
@@ -459,7 +460,14 @@ public sealed class Land
     {
         if (_bodies is not null)
             return _bodies.At(x, y);
-        return _map!.Terrain.TileAt(x, y) is { } quad ? _quads!.GetOrAdd(quad, IndexQuad).At(x, y) : null;
+        if (_map!.Terrain.TileAt(x, y) is not { } quad)
+            return null;
+        // Прошлый квадрат потока: строитель переходов спрашивает столбы миллионами из 8 потоков, а счётчик свежести кеша квадратов
+        // общий — его толкотня была заметной долей времени
+        var last = _lastQuad;
+        if (!ReferenceEquals(last.Owner, this) || last.Quad != quad)
+            _lastQuad = last = (this, quad, _quads!.GetOrAdd(quad, IndexQuad));
+        return last.Index!.At(x, y);
     }
 
     // Тела квадрата и заходящие в него из соседних — в клетках только его прямоугольника
