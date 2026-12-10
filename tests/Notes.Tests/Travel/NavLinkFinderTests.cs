@@ -124,6 +124,24 @@ public class NavLinkFinderTests
     }
 
     [Fact]
+    public void DescentDoesNotRunThroughBlockBelow()
+    {
+        // Площадка 2,2 м (y до 18), под ней коридор 2 м меж стенок 1,5 м (сесть в нём негде) до y = 26, поперёк коридора — брус 1 м
+        // (бок пандуса у плиты Города Драконов): понизу перс в него упрётся — спуска через коридор нет
+        ConvexBrush[] Scene(bool block) =>
+        [
+            Bricks.Box(8, 8, -1, 18, 18, 2.2f),
+            Bricks.Box(9, 18, -1, 11.4f, 26, 1.5f),
+            Bricks.Box(13.4f, 18, -1, 16, 26, 1.5f),
+            .. block ? [Bricks.Box(11.4f, 21, -1, 13.4f, 22, 1f)] : Array.Empty<ConvexBrush>(),
+        ];
+        NavLink? Down(bool block) => new NavLinkFinder(new Land((_, _) => 0, Scene(block), null)).Descent(12.4f, 17, 2.2f, 0, 1);
+
+        Assert.True(Down(block: false) is { ToY: > 26 }, "без бруса — спуск за коридор");
+        Assert.Null(Down(block: true));
+    }
+
+    [Fact]
     public void SteepWallSeventyDegreesDownByDescentUpOnlyByJump()
     {
         // Стенка рельефа ~72°: 6 м на 2 м — шагом не пройти ни вверх, ни вниз

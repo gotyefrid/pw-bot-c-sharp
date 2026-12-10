@@ -140,7 +140,7 @@ public sealed class NavLinkFinder(Land land)
     /// </summary>
     public NavLink? Descent(float ex, float ey, float h0, float dx, float dy, Func<float, float, float, bool>? off = null)
     {
-        var drop = float.MaxValue;
+        float drop = float.MaxValue, low = h0;
         for (var r = Step; r <= Reach; r += Step)
         {
             float x = ex + dx * r, y = ey + dy * r;
@@ -159,7 +159,14 @@ public sealed class NavLinkFinder(Land land)
                 continue;
             }
             // По круче предела съезжаем дальше — сесть негде; ближе Margin за обрывом — край нижнего пола (Lands не пустит)
+            if (drop == float.MaxValue)
+                low = floor.Height;
             drop = Math.Min(drop, r);
+            // Понизу перс бежит по нижнему полу (вверх — на ступеньку): тело там ни во что не упирается (бок пандуса у плиты). У самого
+            // обрыва — ещё падает мимо его стены
+            low = land.Support(x, y, low)?.Height ?? low;
+            if (r >= drop + Margin - Step / 2 && land.Blocked(x, y, low, Box))
+                return null;
             if (floor is { Kind: FloorKind.Ground, Slope: > HostBody.MaxGroundSlope } || r < drop + Margin - Step / 2)
                 continue;
             if (Lands(x, y, floor, water: true) && FallClear(x, y, h0, floor.Height) && off?.Invoke(x, y, floor.Height) != true)
