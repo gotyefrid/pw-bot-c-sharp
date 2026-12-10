@@ -359,6 +359,18 @@ public class NavMapTests
     }
 
     [Fact]
+    public void SearchRightAfterSetMobsSeesNewAggro()
+    {
+        // Фоновая перестройка — по куску за порцию: поиск, спрошенный сразу после SetMobs, всё равно видит новый цилиндр
+        using var world = new NavWorld(Here, Flat, options: new NavMapOptions { SliceMs = 1 });
+        world.Path(500, 520, 0, 540, 520, 0);
+        world.Nav.SetMobs([new NavMob(3, new Position(512, 0, 512), 8)], 1);
+        var route = world.Nav.FindPath(new Position(495, 0, 512), new Position(530, 0, 512)).Result;
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        Assert.True(Clearance(route, 512, 512) > 8.5f, $"{Clearance(route, 512, 512)}");
+    }
+
+    [Fact]
     public void UnavoidableAggroIsCrossed()
     {
         // Проход 8 м между скалами (скалы шире всего места), моб посреди прохода

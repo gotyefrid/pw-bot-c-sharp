@@ -109,8 +109,8 @@ public sealed class NavMap : IDriveMap, IDisposable
     private const int MaxRayHops = 16;
     // Этаж конца отрезка: пол Местности под последним многоугольником луча не дальше этого от высоты точки, м
     private const float FloorGap = 1f;
-    // Место застревания перестраивает куски сразу, но не дольше этого: поиск после него должен его видеть, мс
-    private const int StuckRebuildMs = 200;
+    // Препятствия (NPC, агр, застревания) перестраивают куски сразу, но не дольше этого: поиск после них должен их видеть, мс
+    private const int RebuildMs = 200;
 
     private readonly NavGrid _grid;
     private readonly Func<int, int, NavPart?> _readPart;
@@ -244,28 +244,37 @@ public sealed class NavMap : IDriveMap, IDisposable
     /// <summary>
     /// NPC из снимка — запрет: коробка по осям, полуширина — радиус тела модели (без тела — 1 м) + полуширина коробки перса и запас, рост — модели (без тела — 2 м),
     /// от ног с запасом вниз.
-    /// Пропавшие убираются, сдвинувшиеся больше чем на 1 м — переставляются.
+    /// Пропавшие убираются, сдвинувшиеся больше чем на 1 м — переставляются. Куски перестраиваются тут же (как <see cref="AddStuck"/>).
     /// </summary>
     public void SetNpcs(IEnumerable<NavNpc> npcs)
     {
         var list = npcs.ToList();
-        Post(() => Sync(_npcs, list.Select(n => (n.Id, new Shape(n.Feet.X, n.Feet.Height - NpcBelow, n.Feet.Y,
-            (n.Radius > 0 ? n.Radius : NpcRadius) + _grid.Settings.AgentHalfWidth + _grid.Settings.Clearance, (n.Height > 0 ? n.Height : NpcHeight) + NpcBelow,
-            NavArea.Null, Box: true)))));
+        Post(() =>
+        {
+            Sync(_npcs, list.Select(n => (n.Id, new Shape(n.Feet.X, n.Feet.Height - NpcBelow, n.Feet.Y,
+                (n.Radius > 0 ? n.Radius : NpcRadius) + _grid.Settings.AgentHalfWidth + _grid.Settings.Clearance, (n.Height > 0 ? n.Height : NpcHeight) + NpcBelow,
+                NavArea.Null, Box: true))));
+            Rebuild();
+        });
     }
 
     /// <summary>
     /// Агр мобов, нападающих сами, — вид пола <see cref="NavArea.Aggro"/> (дорого, но проходимо): цилиндр радиуса агр + запас,
-    /// по высоте — пол, где грудь перса (1 м над полом) в шаре. Пропавшие убираются, сдвинувшиеся — переставляются.
+    /// по высоте — пол, где грудь перса (1 м над полом) в шаре. Пропавшие убираются, сдвинувшиеся — переставляются. Куски перестраиваются
+    /// тут же (как <see cref="AddStuck"/>): поиск, спрошенный после, видит новые полы.
     /// </summary>
     public void SetMobs(IEnumerable<NavMob> mobs, float margin)
     {
         var list = mobs.Where(m => m.AggroRadius > 0).ToList();
-        Post(() => Sync(_mobs, list.Select(m =>
+        Post(() =>
         {
-            var r = m.AggroRadius + margin;
-            return (m.Id, new Shape(m.At.X, m.At.Height - r - Chest, m.At.Y, r, 2 * r + Chest, NavArea.Aggro));
-        })));
+            Sync(_mobs, list.Select(m =>
+            {
+                var r = m.AggroRadius + margin;
+                return (m.Id, new Shape(m.At.X, m.At.Height - r - Chest, m.At.Y, r, 2 * r + Chest, NavArea.Aggro));
+            }));
+            Rebuild();
+        });
     }
 
     /// <summary>
@@ -278,9 +287,7 @@ public sealed class NavMap : IDriveMap, IDisposable
         {
             var shape = new Shape(at.X, at.Height - StuckBelow, at.Y, radius + _grid.Settings.AgentHalfWidth, StuckHeight, NavArea.Null);
             _stuck.Add((Add(shape), DateTime.UtcNow + life));
-            var clock = Stopwatch.StartNew();
-            while (_rebuilding && clock.ElapsedMilliseconds < StuckRebuildMs)
-                _rebuilding = !_cache.Update();
+            Rebuild();
         });
 
     /// <summary>Найти путь по земле (только расчёт). Высота цели — с запасом вниз: пол цели — <see cref="Land.GoalFloor"/>.</summary>
@@ -679,6 +686,14 @@ public sealed class NavMap : IDriveMap, IDisposable
             Remove(have[id]);
             have.Remove(id);
         }
+    }
+
+    // Перестроить куски после препятствий сейчас, не дольше RebuildMs (остаток — порциями в Slice)
+    private void Rebuild()
+    {
+        var clock = Stopwatch.StartNew();
+        while (_rebuilding && clock.ElapsedMilliseconds < RebuildMs)
+            _rebuilding = !_cache.Update();
     }
 
     private void Expire()
