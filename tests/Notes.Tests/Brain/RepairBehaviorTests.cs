@@ -311,6 +311,25 @@ public class RepairBehaviorTests
     }
 
     [Fact]
+    public void InTalkReachDropsTripAndTalks()
+    {
+        // Перелёт ещё идёт, а перс уже висит в 3,4 м над кузнецом (сесть не даёт его тело — оно не читается): говорим отсюда
+        Driver.Teleport = false;
+        Smith(new Position(20, 0, 0));
+        TickFor(0.5);
+        Assert.Equal("drive (20,0; 0,0; h 0,0) воздух сесть — Кузнец Чан Ху", _actions.Calls[0]);
+
+        _world.Flying = true;
+        _world.Position = new Position(20, 3.4f, 0);
+        Driver.Teleport = true;
+        TickFor(4);
+
+        Assert.Contains("drive (20,0; 0,0; h 3,4) стоять", _actions.Calls);
+        Assert.Equal(1, Count("npc-hello"));
+        Assert.Equal(1, Count("repair-all"));
+    }
+
+    [Fact]
     public void NpcFarBelowOnGroundIsNotTalkedTo()
     {
         // Стоим на крыше над кузнецом: водитель «дошёл» — ближе не встать; из такой дали не говорим и не чиним

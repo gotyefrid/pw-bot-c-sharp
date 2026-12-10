@@ -134,6 +134,14 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home) : IBehavior, 
     {
         var npc = c.Settings.Repair.Npc;
         Status = $"ремонт: {(_trip!.Walking ? "иду" : "лечу")} к {npc?.Name}, {c.World.Host.Position.HorizontalDistanceTo(_trip.To):0} м";
+        // Уже в дальности разговора — дальше не нужно: на PWC тело NPC не читается, перс висит у него на голове (h +3,4) и сесть
+        // не может — «сесть у него» застревало до отказа
+        if (npc is not null && c.World.Host.Position.DistanceTo(npc.Position) <= Travel.Reach.Npc)
+        {
+            _trip.Cancel(c);
+            _trip = null;
+            return Next(c, Stage.Approach, $"ремонт: иду к {npc.Name}");
+        }
         switch (_trip.Step(c))
         {
             case TripStep.Going:
