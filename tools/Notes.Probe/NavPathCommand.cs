@@ -171,7 +171,8 @@ internal static class NavPathCommand
         var (polygons, obstacles) = nav.Picture(minX, minY, maxX, maxY).Result;
         var info = $"{Status(route.Status)}{(route.Reason.Length > 0 ? ": " + route.Reason : "")} · {route.Length:0} м, ~{route.Seconds:0} с, "
                    + $"поиск {route.SearchTime.TotalMilliseconds:0.0} мс · многоугольников {polygons.Count}, препятствий {obstacles.Count}";
-        File.WriteAllText(file, NavScene.Page(files, minX, minY, maxX, maxY, polygons, obstacles, route, from, to, info), new UTF8Encoding(false));
+        File.WriteAllText(file, NavScene.Page(files, minX, minY, maxX, maxY, polygons, obstacles, route, from, to, info,
+            nav.Links(minX, minY, maxX, maxY).Result), new UTF8Encoding(false));
         Console.WriteLine($"Картинка: {Path.GetFullPath(file)}");
         return route.Status == NavRouteStatus.Found ? 0 : 3;
     }
