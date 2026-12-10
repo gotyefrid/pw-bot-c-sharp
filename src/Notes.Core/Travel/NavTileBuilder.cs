@@ -59,11 +59,12 @@ public sealed record NavPart(int Quad, int Part, IReadOnlyList<NavTile> Tiles, I
 /// высота, z — север):
 /// треугольники с видом пола на каждый → растеризация → «сплошной вниз» и вода → фильтры Recast → компактный heightfield →
 /// эрозия радиусом перса и полоса у стен → слои → сжатые слои TileCache. С местностью <paramref name="land"/> (те же файлы карты) —
-/// ещё переходы куска (<see cref="NavLinkFinder"/>), без неё — переходов нет.
+/// ещё переходы куска (<see cref="NavLinkFinder"/>, <see cref="NavSlopeLinks"/>), без неё — переходов нет.
 /// </summary>
 public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land? land = null)
 {
     private readonly NavLinkFinder? _links = land is null ? null : new NavLinkFinder(land);
+    private readonly NavSlopeLinks? _slopes = land is null ? null : new NavSlopeLinks(land, new NavLinkFinder(land));
 
     // Диагональ клетки рельефа у клиента не выяснена (у бота высота — двулинейно): берём с юго-запада на северо-восток.
     // shortcut: на седловинах высота до дм не та, что у игры; сверить в игре и поменять, если клиент режет иначе
@@ -164,7 +165,9 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
         if (links is not null && _links is not null && layers.Count > 0)
         {
             var clock = Stopwatch.StartNew();
-            links.AddRange(_links.Find(chf, Grid.TileBounds(tx, ty)));
+            var bounds = Grid.TileBounds(tx, ty);
+            // Предел на кусок — общий с прыжками по склону
+            links.AddRange(NavLinkFinder.Thin([.. _links.Find(chf, bounds), .. _slopes!.Find(bounds)]));
             Interlocked.Add(ref ticks, clock.ElapsedTicks);
         }
         return new NavTile(tx, ty, layers, Regions: regions);

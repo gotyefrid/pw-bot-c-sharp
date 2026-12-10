@@ -207,6 +207,68 @@ public class NavLinkFinderTests
         Assert.Equal(one.Links, Part(4).Links);
     }
 
+    // --- Прыжки по склону (NavSlopeLinks) ---
+
+    private static bool Slope(NavLink l) => l.Kind == NavLinkKind.SlopeJump;
+
+    // Склон в degrees градусов вверх на восток по всему куску и вокруг
+    private static Func<float, float, float> Incline(float degrees)
+    {
+        var tan = (float)Math.Tan(degrees * Math.PI / 180);
+        return (x, _) => x * tan;
+    }
+
+    [Fact]
+    public void SlopeThirtyFiveDegreesHasJumpsDown()
+    {
+        var links = Links(Incline(35));
+
+        var down = links.Where(l => Slope(l) && l.ToH < l.FromH - 1).ToList();
+        Assert.NotEmpty(down);
+        Assert.All(down, l => Assert.Equal(NavLinkFlags.None, l.Flags));
+        // Вниз — на запад, по уклону или под 45°; сел дальше, чем пробежал бы за то же время по склону
+        Assert.All(down, l => Assert.True(l.ToX < l.FromX - 5, $"{l}"));
+        // Вверх по ровному склону 35° бег быстрее: в воздухе ~1,4 с против ~1,8 с бегом, а надбавки прыжка вверх — 0,7 с
+        Assert.DoesNotContain(links, l => Slope(l) && l.ToH > l.FromH);
+    }
+
+    [Fact]
+    public void SlopeTwentyDegreesHasNoJumps()
+    {
+        Assert.DoesNotContain(Links(Incline(20)), Slope);
+    }
+
+    [Fact]
+    public void SteepBankUpByJumpWhenFasterThanRun()
+    {
+        // Откос 50° на 4,4 м (x 13,9…17,6), выше — ровное плато: с низа откоса прыжок на плато быстрее бега вверх
+        var links = Links((x, _) => Math.Max(0, Math.Min(4.4f, (x - 13.9f) * 1.19f)));
+
+        var up = links.Where(l => Slope(l) && l.ToH > l.FromH + 3).ToList();
+        Assert.NotEmpty(up);
+        Assert.All(up, l => Assert.True(l.ToX > 17.6f + NavLinkFinder.Margin - 0.01f, $"{l}"));
+        // Цена — с надбавкой за подъём, и всё равно дешевле бега
+        foreach (var l in up)
+            Assert.True(JumpArc.Extra(l.Kind, l.Flags, l.ToH - l.FromH) > JumpArc.LinkExtra);
+    }
+
+    [Fact]
+    public void SlopeTilesWithFullLinkLimitLoadIntoMesh()
+    {
+        // Склон 35° до x = 10, выше — плато: у куска (32; 32) почти все переходы — вниз в соседний кусок (в Detour на их концы
+        // места в связях куска не было — кусок не загружался)
+        Func<float, float, float> ground = (x, y) => Incline(35)(Math.Min(x, 10), y);
+        var map = new FakeMap(ground);
+        var builder = new NavTileBuilder(map, Settings, new Land((x, y) => ground(x, y), []));
+        var links = new List<NavLink>();
+        var tiles = Enumerable.Range(31, 3).Select(tx => builder.BuildTile(tx, 32, links)).ToList();
+        Assert.Contains(links, l => Slope(l) && l.ToX < 0 && l.FromX >= 0);
+
+        var mesh = new NavProbe(builder.Grid, tiles, links);
+
+        Assert.True(mesh.PathExists(28, 16, ground(28, 16), -28, 16, ground(-28, 16)));
+    }
+
     [Fact]
     public void ThinKeepsCheapestAndDropsSame()
     {

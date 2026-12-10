@@ -33,10 +33,10 @@ namespace Notes.Core.Travel;
 public sealed class NavStore(string root)
 {
     /// <summary>
-    /// Версия формата файла части: меняется формат, смысл слоёв (виды пола) или поиск переходов (константы <c>NavLinkFinder</c>) — +1,
+    /// Версия формата файла части: меняется формат, смысл слоёв (виды пола) или поиск переходов (константы <c>NavLinkFinder</c>, <c>NavSlopeLinks</c>) — +1,
     /// старые части перестроятся.
     /// </summary>
-    public const int FormatVersion = 4;
+    public const int FormatVersion = 5;
 
     private const string Magic = "NNAV";
     private const string BodiesMagic = "NBOD";
