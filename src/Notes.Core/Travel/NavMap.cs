@@ -84,6 +84,20 @@ public sealed class NavMap : IDriveMap, IDisposable
     private const float CornerCut = 0.5f;
     // Концы перехода в пути — вершины многоугольника перехода: дальше этого по горизонтали — не он, м
     private const float LinkSnap = 0.25f;
+
+    /// <summary>
+    /// Край многоугольника отходит от границы клеток до 0,9 клетки (0,23 м; запас от тел — с этим учётом). Меньше — загрузка квадрата
+    /// в разы дольше (замер 09.12, квадрат 35: 1,3 — 0,75 с, 0,9 — 1,15 с, 0,7 — 4,5 с, 0,5 — 17,5 с). Строитель проверяет переходы по
+    /// таким же многоугольникам.
+    /// </summary>
+    internal const float SimplificationError = 0.9f;
+
+    /// <summary>Вершин на многоугольник.</summary>
+    internal const int VertsPerPoly = 6;
+
+    /// <summary>Ступенька для DtTileCache: он считает её в клетках как (int)(climb / ch) — 0,6 / 0,1 во float — 5,9999 → 5 вместо 6, как у строителя.</summary>
+    internal static float Climb(NavSettings s) => (s.WalkableClimbCells + 0.5f) * s.CellHeight;
+
     // Слоёв в одном куске не больше (город — до 17)
     private const int MaxLayers = 32;
     // Шагов через задетые вершины на отрезок не больше
@@ -142,7 +156,7 @@ public sealed class NavMap : IDriveMap, IDisposable
         var tilesPerQuad = (int)Math.Round(NavGrid.QuadSize / s.TileSize);
         _capacity = DtUtils.NextPow2(_options.MaxQuads * tilesPerQuad * tilesPerQuad * _options.LayersPerTile);
         var orig = new RcVec3f(grid.OriginX, 0, grid.OriginY);
-        _mesh.Init(new DtNavMeshParams { orig = orig, tileWidth = s.TileSize, tileHeight = s.TileSize, maxTiles = _capacity, maxPolys = 1 << 12 }, 6);
+        _mesh.Init(new DtNavMeshParams { orig = orig, tileWidth = s.TileSize, tileHeight = s.TileSize, maxTiles = _capacity, maxPolys = 1 << 12 }, VertsPerPoly);
         var cacheParams = new DtTileCacheParams
         {
             orig = orig,
@@ -152,11 +166,8 @@ public sealed class NavMap : IDriveMap, IDisposable
             height = s.TileCells,
             walkableHeight = s.AgentHeight,
             walkableRadius = s.AgentHalfWidth,
-            // DtTileCache считает ступеньку в клетках как (int)(climb / ch): 0,6 / 0,1 во float — 5,9999 → 5 вместо 6, как у строителя
-            walkableClimb = (s.WalkableClimbCells + 0.5f) * s.CellHeight,
-            // Край многоугольника отходит от границы клеток до 0,9 клетки (0,23 м; запас от тел — с этим учётом). Меньше — загрузка квадрата
-            // в разы дольше (замер 09.12, квадрат 35: 1,3 — 0,75 с, 0,9 — 1,15 с, 0,7 — 4,5 с, 0,5 — 17,5 с)
-            maxSimplificationError = 0.9f,
+            walkableClimb = Climb(s),
+            maxSimplificationError = SimplificationError,
             maxTiles = _capacity,
             // Город: ~90 NPC, мобы, места застреваний — с запасом (DtTileCache хранит препятствия списком, номер — 16 бит)
             maxObstacles = 1024,
