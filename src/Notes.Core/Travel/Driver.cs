@@ -65,6 +65,8 @@ public sealed class Driver : IDriver, IDisposable
     // Читают без замка: шаг держит замок, пока идёт вызов игры
     private volatile DriveState _state = DriveState.Idle;
     private DriveHost? _lastHost;
+    // Цены земли последнего похода (прыжки по галочке поведения) — для оценки Estimate
+    private NavCosts? _costs;
     private DateTime _obstaclesAt;
     // Номер похода и когда последний раз взят новый путь к цели
     private int _trip;
@@ -97,6 +99,7 @@ public sealed class Driver : IDriver, IDisposable
         lock (_gate)
         {
             _drive = NewDrive(goal, options);
+            _costs = options?.Costs;
             (_trip, _goalAt) = (_trip + 1, DateTime.UtcNow);
             _state = _drive.State with { Trip = _trip, Near = _drive.Options.Near };
             _obstaclesAt = default;
@@ -126,12 +129,12 @@ public sealed class Driver : IDriver, IDisposable
 
     /// <summary>
     /// Сколько секунд от <paramref name="from"/> до <paramref name="to"/> пешком и лётом — по сетке и воздушной карте, скорости перса
-    /// с последнего шага; перса не двигает. null — пути нет или не узнать (сетка не готова, полёта у водителя нет).
+    /// с последнего шага, цены земли (прыжки) — последнего похода; перса не двигает. null — пути нет или не узнать (сетка не готова, полёта у водителя нет).
     /// </summary>
     public Task<(float? Ground, float? Air)> Estimate(Position from, Position to)
     {
         var host = _lastHost;
-        var ground = _map.FindPath(from, to, new NavCosts().WithSpeeds(host?.Run, host?.Swim));
+        var ground = _map.FindPath(from, to, (_costs ?? new NavCosts()).WithSpeeds(host?.Run, host?.Swim));
         var mobs = _world?.Invoke()?.Mobs ?? [];
         var air = _air is { } nav
             ? Task.Run(() => nav.FindPath(from, to, mobs, new AirCosts { FlySpeed = host?.Fly ?? new AirCosts().FlySpeed }))
