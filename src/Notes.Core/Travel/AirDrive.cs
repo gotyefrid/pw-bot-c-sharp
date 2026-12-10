@@ -37,6 +37,8 @@ public sealed class AirDrive : IDrive
     public const float PointReached = 1.5f;
     // За столько до поворота — к следующей точке, если до неё прямая свободна, м
     private const float Lookahead = 2f;
+    // К цели ниже перса больше чем на столько — отвесно, когда над ней ближе этого по горизонтали, м
+    private const float Descent = 0.5f;
     // Дошёл: по высоте не дальше этого (над ресурсом полётник висит выше земли), м
     private const float GoalHeight = 2f;
     // Застрял: не ближе к точке на Closer за NoCloser
@@ -420,7 +422,13 @@ public sealed class AirDrive : IDrive
         // Поворот близко, до следующей прямая свободна — сразу к ней (игра пропускает команду, данную сразу после прихода в точку)
         if (_next < points.Count - 1 && at.DistanceTo(points[_next].At) <= Lookahead && _map?.SegmentFree(at, points[_next + 1].At) == true)
             _next++;
-        return points[_next].At;
+        var target = points[_next].At;
+        // К цели внизу — сначала над неё, потом отвесно: в полёте ниже ~1,6 м над полом не опуститься, наискось перс упирается в пол
+        // в стороне от цели и висит (10.12 PW Classic, посадка на крышу: в 1,06 м от цели, застрял 6 раз)
+        if (_next == points.Count - 1 && _options.Reach is null && target.Height < at.Height - Descent && at.HorizontalDistanceTo(target) > Descent
+            && target with { Height = at.Height } is var over && _map?.SegmentFree(at, over) != false)
+            return over;
+        return target;
     }
 
     private AirCosts Costs()

@@ -15,9 +15,11 @@ public class AirDriveTests
     // Перс в воздухе: «Полёт» на земле — через секунду в воздухе на метр выше; летит к точке команды 5,5 м/с; «Полёт» в воздухе —
     // слез, 0,5 с висит (как в игре — 0,3 с) и падает 10 м/с до земли. Вода (Surface над всей землёй): в полёте ниже поверхности не
     // опуститься (как в игре), падает до глубины плавания (1,4 м под поверхностью), «плыть в точку» — 3 м/с не выше неё и не ниже
-    // дна; из-под воды (глубже 0,5 м) «Полёт» не взлетает
+    // дна; из-под воды (глубже 0,5 м) «Полёт» не взлетает. Hover — в полёте ниже стольких метров над землёй не опуститься: упёрся —
+    // стоит целиком, вбок не скользит (как в игре над крышей)
     private sealed class AirBody(Position at, float ground)
     {
+        public float Hover;
         private const float SwimBelow = 1.4f;
         public Position At = at;
         public bool Flying;
@@ -61,6 +63,12 @@ public class AirDriveTests
                 var d = At.DistanceTo(to);
                 var k = d <= speed * dt ? 1 : speed * dt / d;
                 var h = At.Height + (to.Height - At.Height) * k;
+                if (Flying && h < ground + Hover)
+                {
+                    // До упора и стоп
+                    k = At.Height > ground + Hover ? k * (At.Height - ground - Hover) / (At.Height - h) : 0;
+                    h = At.Height + (to.Height - At.Height) * k;
+                }
                 At = new Position(At.X + (to.X - At.X) * k, Flying ? Math.Max(h, Surface ?? h) : Math.Max(ground, Math.Min(Floating, h)),
                     At.Y + (to.Y - At.Y) * k);
             }
@@ -143,7 +151,8 @@ public class AirDriveTests
         Assert.Contains("рядом агр моба", log);
         Assert.Single(commands, c => c.Move == DriveMove.Land);
         Assert.False(body.Flying);
-        Assert.InRange(body.At.HorizontalDistanceTo(mob), 8 + 5 + 2 - 0.5f, 30);
+        // Место — с запасом 2 м сверх агра; долетел к нему — ближе метра
+        Assert.InRange(body.At.HorizontalDistanceTo(mob), 8 + 5 + 2 - 1, 30);
         // Сел, где висел: после «Полёт» по горизонтали не сдвинулся
         Assert.True(body.At.HorizontalDistanceTo(track[track.Count - 1]) < 0.01f);
         Assert.Equal(new Position(30, 210, 0), state.Goal);
@@ -380,6 +389,18 @@ public class AirDriveTests
         Assert.Equal(DriveStatus.Failed, drive.State.Status);
         Assert.Contains("не знаем, летит ли", drive.State.Reason);
         Assert.True(step.Command is null or { Move: DriveMove.Stand });
+    }
+
+    [Fact]
+    public void DescendsToGoalFromRightAboveIt()
+    {
+        // Цель на полу, в полёте ниже 1,6 м над ним не опуститься: к цели — сверху, а не наискось (упёрся бы в 1,2 м от неё и висел)
+        var body = new AirBody(new Position(-30, 210, 0), 200) { Flying = true, Hover = 1.6f };
+        var drive = new AirDrive(Nav(), Bricks.Flat(200), new Position(30, 200, 0), new DriveOptions { Air = new AirCosts() }, background: false);
+        var (state, _, _, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.DoesNotContain("Застрял", log);
+        Assert.True(body.At.HorizontalDistanceTo(new Position(30, 200, 0)) <= 1, $"{body.At}");
     }
 
     [Fact]
