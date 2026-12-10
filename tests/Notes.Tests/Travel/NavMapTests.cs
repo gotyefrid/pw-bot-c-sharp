@@ -410,27 +410,15 @@ public class NavMapTests
     }
 
     [Fact]
-    public void HighGoalNearestIsAtFootNotUnderIt()
+    public void GoalHighAboveWithNoPlaceOnItsFloorHasNoPath()
     {
-        // Плита 3 м без пандуса и без переходов: на её этаж не попасть, земля у неё ниже этажа цели больше роста перса. Подножие
-        // плиты дальше от цели по горизонтали, чем по высоте, — рядом
+        // Плита 3 м без пандуса и без переходов: на её этаж не попасть, земля вокруг ниже этажа цели больше роста перса — не «рядом»:
+        // «пути нет», а не стоять у подножия
         using var world = new NavWorld(Here, Flat, bodies: [Bricks.Box(517, 517, -1, 523, 523, 3)]);
         var route = world.Path(500, 520, 0, 520, 520, 3);
-        Assert.Equal(NavRouteStatus.Nearest, route.Status);
-        Assert.InRange(route.Points[route.Points.Count - 1].At.Height, -0.05f, 0.05f);
-
-        // Башня 8 м посреди двора 10 × 10 м за стенами: весь двор ближе к цели по горизонтали, чем по высоте, — «пути нет», а не
-        // стоять под башней
-        using var yard = new NavWorld(Here, Flat, bodies:
-        [
-            Bricks.Box(518, 518, -1, 522, 522, 8),
-            Bricks.Box(514, 514, -1, 526, 515, 10), Bricks.Box(514, 525, -1, 526, 526, 10),
-            Bricks.Box(514, 515, -1, 515, 525, 10), Bricks.Box(525, 515, -1, 526, 525, 10),
-        ]);
-        var none = yard.Path(516.5f, 520, 0, 520, 520, 8);
-        Assert.Equal(NavRouteStatus.GoalOff, none.Status);
-        Assert.Contains("на её этаже", none.Reason);
-        Assert.False(none.HasPath);
+        Assert.Equal(NavRouteStatus.GoalOff, route.Status);
+        Assert.Contains("на её этаже", route.Reason);
+        Assert.False(route.HasPath);
     }
 
     // Переход руками: вид, откуда → куда (x, y, h), радиус 0,5

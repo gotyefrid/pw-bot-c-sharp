@@ -86,6 +86,9 @@ public sealed class NavMap : IDriveMap, IDisposable
     private const float LinkSnap = 0.25f;
     // Прыжок прямо к цели — к цели не дальше этого по горизонтали, м (уступ владельца 1.3.6: цель в 16,0 м от старта)
     private const float DirectReach = 17f;
+    // Недостижимая цель: место на её этаже — не дальше FloorReach по прямой; недосчитанный поиск дошёл до окрестности цели — лучшее
+    // по прямой ближе NearFlat по горизонтали, м
+    private const float FloorReach = 30f, NearFlat = 5f;
 
     /// <summary>
     /// Край многоугольника отходит от границы клеток до 0,9 клетки (0,23 м; запас от тел — с этим учётом). Меньше — загрузка квадрата
@@ -725,7 +728,7 @@ public sealed class NavMap : IDriveMap, IDisposable
             if (!unfinished && _quads.Values.FirstOrDefault(q => q.Parts.Any(x => x.State == NavPlace.Loading)) is { } loading)
                 return NavRoute.Fail(NavRouteStatus.Loading, $"цель не достигнута, а сетка грузится: квадрат {loading.Quad}", loading.Quad)
                     with { SearchTime = clock.Elapsed, Iterations = iterations };
-            if (Near(goal) is not var (best, at))
+            if (Near(goal, unfinished) is not var (best, at))
                 return NavRoute.Fail(NavRouteStatus.GoalOff, "цель недостижима: на её этаже рядом места нет")
                     with { SearchTime = clock.Elapsed, Iterations = iterations };
             (_query.Best, near) = (best, at);
@@ -787,40 +790,38 @@ public sealed class NavMap : IDriveMap, IDisposable
         return result with { SearchTime = clock.Elapsed, Iterations = iterations };
     }
 
-    // Место у недостижимой цели из перебранных поиском (не переходы): ближайшая к цели точка многоугольника, а под или над целью —
-    // вход в него. Под или над целью — дальше роста перса от её этажа по высоте и либо по горизонтали ближе, чем по высоте, либо
-    // в столбе места есть пол на этаже цели: не «рядом» (земля под закрытым павильоном на настиле — на 3 м ниже его пола).
-    // Подножие плиты, склон, дальнее место недосчитанного поиска — рядом. null — рядом места нет
-    private (DtNode Node, RcVec3f At)? Near(Position goal)
+    // Место у недостижимой цели из перебранных поиском (не переходы) — ближайшая к цели точка многоугольника на этаже цели (по высоте
+    // от её пола не дальше роста перса; точка под целью — тогда вход в многоугольник), не дальше FloorReach. Ниже или выше — не
+    // «рядом»: земля под закрытым павильоном на настиле на 3 м ниже его пола. Недосчитанный поиск, ещё не дошедший до окрестности
+    // цели (лучшее по прямой с высотой дальше NearFlat по горизонтали), — лучшее по прямой: шаг вперёд, этаж там не важен.
+    // null — рядом места нет
+    private (DtNode Node, RcVec3f At)? Near(Position goal, bool unfinished)
     {
         var target = new RcVec3f(goal.X, goal.Height, goal.Y);
-        bool Beside(RcVec3f at)
-        {
-            var dh = Math.Abs((_land.FloorNear(at.X, at.Z, at.Y)?.Height ?? at.Y) - goal.Height);
-            return dh <= HostBody.Height
-                || Flat(goal, at) >= dh && !(_land.FloorNear(at.X, at.Z, goal.Height) is { } f && Math.Abs(f.Height - goal.Height) <= HostBody.Height);
-        }
-        (DtNode, RcVec3f)? best = null;
-        var bestDistance = float.MaxValue;
+        bool OnFloor(RcVec3f at) => Math.Abs((_land.FloorNear(at.X, at.Z, at.Y)?.Height ?? at.Y) - goal.Height) <= HostBody.Height;
+        (DtNode Node, RcVec3f At)? raw = null, best = null;
+        float rawDistance = float.MaxValue, bestDistance = FloorReach;
         // Многоугольник не шире куска: его точка ближе входа в него не больше чем на диагональ куска
         var slack = _grid.Settings.TileSize * 1.5f;
         foreach (var (node, distance) in _query.Visited().Select(n => (n, RcVec3f.Distance(n.pos, target))).OrderBy(p => p.Item2))
         {
-            if (distance - slack >= bestDistance)
+            if (distance - slack >= Math.Max(rawDistance, bestDistance))
                 break;
             // Посреди перехода не встать: место — где он садится
             if (NavLink.KindOf(AreaOf(node.id)) is not null)
                 continue;
             _query.ClosestPointOnPoly(node.id, target, out var closest, out _);
+            var d = RcVec3f.Distance(closest, target);
+            if (d < rawDistance)
+                (raw, rawDistance) = ((node, closest), d);
             foreach (var at in new[] { closest, node.pos })
-                if (Beside(at))
+                if (RcVec3f.Distance(at, target) is var dAt && dAt < bestDistance && OnFloor(at))
                 {
-                    if (RcVec3f.Distance(at, target) < bestDistance)
-                        (best, bestDistance) = ((node, at), RcVec3f.Distance(at, target));
+                    (best, bestDistance) = ((node, at), dAt);
                     break;
                 }
         }
-        return best;
+        return unfinished && raw is { } r && Flat(goal, r.At) > NearFlat ? raw : best;
     }
 
     // Прыжок от перса прямо к цели («прыжок — отрезок напрямик к цели»): переходы склада — в 8 сторон от края, и путь к цели на
