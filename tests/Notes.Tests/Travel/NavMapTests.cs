@@ -497,6 +497,19 @@ public class NavMapTests
     }
 
     [Fact]
+    public void ManyLinksIntoNeighbourTileAllLoadAndConnect()
+    {
+        // 60 переходов у края куска (стык x = 512) с концом в соседнем куске: ссылка на конец — из куска начала, Detour места под неё
+        // не держал — пул ссылок куска кончался, кусок не загружался (город 1.3.6)
+        var links = Enumerable.Range(0, 60).Select(i => Link(NavLinkKind.Descent, 511, 484.5f + i, 0, 513.5f, 484.5f + i, 0)).ToList();
+        using var world = new NavWorld(Here, Flat, links: links);
+        Assert.Equal(NavRouteStatus.Found, world.Path(500, 520, 0, 540, 520, 0).Status);
+        var states = world.Nav.Links(500, 480, 512, 560).Result;
+        Assert.Equal(60, states.Count);
+        Assert.All(states, s => Assert.True(s.Start && s.End, $"{s}"));
+    }
+
+    [Fact]
     public void LinkEndOnBridgeHoldsToBridgeNotRoad()
     {
         // Мост на 4 м вдоль x 510…540 над дорогой; прыжок с дороги южнее моста на мост. Высота конца — на 1,2 м ниже моста (сетка без
