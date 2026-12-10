@@ -46,6 +46,18 @@ internal static class Bricks
             new ConvexBrush.Plane(1, 0, 0, maxX), new ConvexBrush.Plane(-1, 0, 0, -minX),
         ]);
 
+    // Перила поперёк x = 520 (y minY…maxY, высота −1…high, толщина 0,1 м) со скосами, как в файлах клиента: две встречные пары
+    // без зазора с разным d — все плоскости вместе тела не дают (перила павильона PWC)
+    public static ConvexBrush Railing(float minY, float maxY, float high)
+        => new(519.95f, -1, minY, 520.05f, high, maxY,
+        [
+            new ConvexBrush.Plane(0, 1, 0, high), new ConvexBrush.Plane(0, -1, 0, 1),
+            new ConvexBrush.Plane(1, 0, 0, 520.05f), new ConvexBrush.Plane(-1, 0, 0, -519.95f),
+            new ConvexBrush.Plane(0, 0, 1, maxY), new ConvexBrush.Plane(0, 0, -1, -minY),
+            new ConvexBrush.Plane(1, 0, 0, 519.99f, true), new ConvexBrush.Plane(-1, 0, 0, -519.99f, true),
+            new ConvexBrush.Plane(1, 0, 0, 520.02f, true), new ConvexBrush.Plane(-1, 0, 0, -520.02f, true),
+        ]);
+
     // Вода одной клеткой: квадрат minX…minX+side, minY…minY+side, поверхность surface
     public static SceneWater Pool(float minX, float minY, float side, float surface)
         => SceneWater.Of([new SceneWater.Area(1, minX, minY, side, 1, 1, surface, [1])]);

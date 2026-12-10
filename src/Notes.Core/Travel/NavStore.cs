@@ -36,11 +36,11 @@ public sealed class NavStore(string root)
     /// Версия формата файла части: меняется формат, смысл слоёв (виды пола) или поиск переходов (константы <c>NavLinkFinder</c>, <c>NavSlopeLinks</c>) — +1,
     /// старые части перестроятся.
     /// </summary>
-    public const int FormatVersion = 6;
+    public const int FormatVersion = 7;
 
     private const string Magic = "NNAV";
     private const string BodiesMagic = "NBOD";
-    private const int BodiesVersion = 2;
+    private const int BodiesVersion = 3;
     private const string IndexFile = "index.json";
 
     /// <summary>Замок постройки, не обновлявшийся дольше, — брошен (строитель освежает его после каждой части).</summary>
@@ -95,6 +95,7 @@ public sealed class NavStore(string root)
                     w.Write(p.NH);
                     w.Write(p.NY);
                     w.Write(p.D);
+                    w.Write(p.Bevel);
                 }
             }
         }
@@ -127,7 +128,7 @@ public sealed class NavStore(string root)
                 var wire = r.ReadBoolean();
                 var planes = new ConvexBrush.Plane[r.ReadInt32()];
                 for (var j = 0; j < planes.Length; j++)
-                    planes[j] = new ConvexBrush.Plane(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+                    planes[j] = new ConvexBrush.Plane(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadBoolean());
                 bodies[i] = new ConvexBrush(minX, minH, minY, maxX, maxH, maxY, planes, wire) { Kind = kind };
             }
             return bodies;

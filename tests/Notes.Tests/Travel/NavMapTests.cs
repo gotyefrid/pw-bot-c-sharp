@@ -153,6 +153,16 @@ public class NavMapTests
     }
 
     [Fact]
+    public void RailingWithBevelsBlocksPath()
+    {
+        // Перила 1 м поперёк пути: скосы друг другу противоречат, но перс через перила не идёт — обход у конца (y 510 или 530)
+        using var world = new NavWorld(Here, Flat, bodies: [Bricks.Railing(510, 530, 1)]);
+        var route = world.Path(500, 520, 0, 540, 520, 0);
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        Assert.True(Clearance(route, 520, 520) > 9.5f, $"{Clearance(route, 520, 520)}");
+    }
+
+    [Fact]
     public void SolidPlateHasNoPocketInside()
     {
         // Сплошной помост 2,5 м на 20×20 с пандусом с востока (помост Старейшины, 1.4.6): тело — не только грани, внутри пола нет.

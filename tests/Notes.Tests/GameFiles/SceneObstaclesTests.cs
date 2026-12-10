@@ -104,6 +104,20 @@ public class SceneObstaclesTests
     }
 
     [Fact]
+    public void BevelsDoNotEraseThinBody()
+    {
+        // Перила 0,1 м со скосами-парами без зазора и с разным d: тело — по плоскостям без скосов, раздутое — со скосами
+        var railing = Notes.Tests.Travel.Bricks.Railing(510, 530, 1);
+
+        Assert.True(railing.Contains(520, 0.5f, 520));
+        Assert.False(railing.Contains(520.2f, 0.5f, 520));
+        Assert.True(railing.Contains(520.2f, 0.5f, 520, 0.3f));
+        Assert.Equal((-1f, 1f), railing.VerticalSpan(520, 520));
+        Assert.Equal(8, railing.Corners().Count);
+        Assert.False(railing.Wire);
+    }
+
+    [Fact]
     public void RejectsUnknownFormat()
     {
         var data = Model();

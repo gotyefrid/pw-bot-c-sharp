@@ -504,7 +504,7 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
         private void AddFaces(ConvexBrush brush, float flat)
         {
             var corners = brush.Corners();
-            foreach (var p in brush.Planes)
+            foreach (var p in brush.Hull)
             {
                 var len = Math.Sqrt(p.NX * p.NX + p.NH * p.NH + p.NY * p.NY);
                 if (len < 1e-6)
@@ -610,7 +610,7 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
             if (x < brush.MinX - grow || x > brush.MaxX + grow || y < brush.MinY - grow || y > brush.MaxY + grow)
                 return null;
             float low = brush.MinHeight - grow, high = brush.MaxHeight + grow;
-            foreach (var p in brush.Planes)
+            foreach (var p in grow > 0 ? brush.Planes : brush.Hull)
             {
                 var rest = p.D + grow * (float)Math.Sqrt(p.NX * p.NX + p.NH * p.NH + p.NY * p.NY) - p.NX * x - p.NY * y;
                 if (Math.Abs(p.NH) < 1e-6f)

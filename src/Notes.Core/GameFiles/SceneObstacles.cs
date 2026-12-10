@@ -20,6 +20,8 @@ public enum BrushKind
 public sealed class ConvexBrush
 {
     private readonly Plane[] _planes;
+    // Без скосов (Plane.Bevel): само тело — для точки и вершин
+    private readonly Plane[] _hull;
 
     /// <param name="wire">Трос ли (<see cref="Wire"/>) — уже известно (склад); null — посчитать по плоскостям (у тела с сотней плоскостей —
     /// долго: тройки плоскостей).</param>
@@ -33,6 +35,7 @@ public sealed class ConvexBrush
         MaxHeight = maxHeight;
         MaxY = maxY;
         _planes = planes.ToArray();
+        _hull = _planes.Where(p => !p.Bevel).ToArray();
         Wire = wire ?? IsWire();
     }
 
@@ -60,7 +63,8 @@ public sealed class ConvexBrush
         if (first is null)
             return false;
 
-        var corners = Corners();
+        // Со скосами — как подбирались пороги тросов
+        var corners = Corners(_planes);
         double length, width, up;
         if (corners.Count >= 2)
             (length, width, up) = Shape(corners);
@@ -76,23 +80,25 @@ public sealed class ConvexBrush
         return length >= WireLength && width < WireWidth && Math.Abs(up) < WireUp;
     }
 
-    // Вершины тела: пересечения троек плоскостей, которые внутри всех плоскостей (с запасом 1 см)
-    internal List<(double X, double H, double Y)> Corners()
+    // Вершины тела: пересечения троек плоскостей без скосов, которые внутри всех таких плоскостей (с запасом 1 см)
+    internal List<(double X, double H, double Y)> Corners() => Corners(_hull);
+
+    private static List<(double X, double H, double Y)> Corners(Plane[] planes)
     {
         var corners = new List<(double X, double H, double Y)>();
-        var n = _planes.Length;
+        var n = planes.Length;
         for (var i = 0; i < n; i++)
             for (var j = i + 1; j < n; j++)
                 for (var k = j + 1; k < n; k++)
                 {
-                    Plane p = _planes[i], q = _planes[j], r = _planes[k];
+                    Plane p = planes[i], q = planes[j], r = planes[k];
                     var det = Det(p.NX, p.NH, p.NY, q.NX, q.NH, q.NY, r.NX, r.NH, r.NY);
                     if (Math.Abs(det) < 1e-6)
                         continue;
                     var x = Det(p.D, p.NH, p.NY, q.D, q.NH, q.NY, r.D, r.NH, r.NY) / det;
                     var h = Det(p.NX, p.D, p.NY, q.NX, q.D, q.NY, r.NX, r.D, r.NY) / det;
                     var y = Det(p.NX, p.NH, p.D, q.NX, q.NH, q.D, r.NX, r.NH, r.D) / det;
-                    if (_planes.All(s => s.NX * x + s.NH * h + s.NY * y <= s.D + 0.01))
+                    if (planes.All(s => s.NX * x + s.NH * h + s.NY * y <= s.D + 0.01))
                         corners.Add((x, h, y));
                 }
         return corners;
@@ -140,6 +146,9 @@ public sealed class ConvexBrush
 
     public IReadOnlyList<Plane> Planes => _planes;
 
+    /// <summary>Плоскости без скосов (<see cref="Plane.Bevel"/>) — само тело, без раздувания.</summary>
+    public IReadOnlyList<Plane> Hull => _hull;
+
     /// <summary>
     /// Трос (растяжка шатра, верёвка): тело — линия без толщины. В файле у троса пять граней тонкой призмы (~7 см) и
     /// дополнительные плоскости (байт после плоскости не 0 — скосы для проверки коробкой), среди них пары встречных с одним d:
@@ -170,8 +179,13 @@ public sealed class ConvexBrush
         => new(MinX + dx, MinHeight + dh, MinY + dy, MaxX + dx, MaxHeight + dh, MaxY + dy,
             _planes.Select(p => p with { D = p.D + p.NX * dx + p.NH * dh + p.NY * dy }).ToList(), Wire) { Kind = Kind };
 
-    /// <summary>Плоскость: нормаль (по X, по высоте, по Y) и d — точка внутри, если NX·x + NH·h + NY·y ≤ D.</summary>
-    public readonly record struct Plane(float NX, float NH, float NY, float D);
+    /// <summary>
+    /// Плоскость: нормаль (по X, по высоте, по Y) и d — точка внутри, если NX·x + NH·h + NY·y ≤ D. Скос (<paramref name="Bevel"/>, байт
+    /// после плоскости в файле не 0) — для проверки раздутым телом: у тонкого тела скосы бывают встречными парами с разным d и вместе
+    /// не пускают никуда (перила павильона PWC 0,1 м: без раздувания тела нет вовсе, игра же перса не пускает) — точку и вершины
+    /// считаем без скосов.
+    /// </summary>
+    public readonly record struct Plane(float NX, float NH, float NY, float D, bool Bevel = false);
 
     /// <summary>
     /// Точка внутри тела, раздутого на <paramref name="grow"/> м во все стороны (каждая плоскость отодвинута наружу) — для
@@ -183,7 +197,7 @@ public sealed class ConvexBrush
             grow += WirePad;
         if (x < MinX - grow || x > MaxX + grow || y < MinY - grow || y > MaxY + grow || h < MinHeight - grow || h > MaxHeight + grow)
             return false;
-        foreach (var p in _planes)
+        foreach (var p in grow > 0 ? _planes : _hull)
         {
             var length = (float)Math.Sqrt(p.NX * p.NX + p.NH * p.NH + p.NY * p.NY);
             if (p.NX * x + p.NH * h + p.NY * y > p.D + grow * length)
@@ -235,9 +249,9 @@ public sealed class ConvexBrush
 
         float low = MinHeight, high = MaxHeight;
         var top = -1;
-        for (var i = 0; i < _planes.Length; i++)
+        for (var i = 0; i < _hull.Length; i++)
         {
-            var p = _planes[i];
+            var p = _hull[i];
             var rest = p.D - p.NX * x - p.NY * y;
             if (Math.Abs(p.NH) < 1e-6f)
             {
@@ -265,7 +279,7 @@ public sealed class ConvexBrush
             return null;
         if (top >= 0)
         {
-            var p = _planes[top];
+            var p = _hull[top];
             topSlope = (float)(Math.Atan2(Math.Sqrt(p.NX * p.NX + p.NY * p.NY), p.NH) * 180 / Math.PI);
         }
         return (low, high);
@@ -282,7 +296,7 @@ public sealed class ConvexBrush
 /// место), int мешей; меш 0x10000005: имя 64 байта, текстура 256, int вершин, int треугольников, вершины по 24 байта,
 /// индексы по 6, нормали по 12, два цвета по 4 байта на вершину, 0x30 байт, строка «MATERIAL: …» до 0 или перевода строки,
 /// 69 байт материала (у меша 0x10000004 — Comeback 1.3.6 — материала нет, остальное то же; у 0x10000006 после числа треугольников байт, не 0 — ещё два цвета по 4 байта на вершину). Затем int N, N списков (int число и столько int), N кирпичей: 12 float (центр, полуразмер, min, max —
-/// по x, высоте, y), int, int плоскостей, плоскость — нормаль 3 float, d, байт.
+/// по x, высоте, y), int, int плоскостей, плоскость — нормаль 3 float, d, байт (не 0 — скос, <see cref="ConvexBrush.Plane.Bevel"/>).
 /// </para>
 /// <para>
 /// Игра ставит не все файлы папки квадрата, а только модели из списка сцены (блок сцены 0x8A6940 → украшения 0x8A7840 →
@@ -511,9 +525,9 @@ public sealed class SceneObstacles
         for (var p = 0; p < planes.Length; p++)
         {
             var f = Floats(reader, 4);
-            reader.ReadByte();
+            var bevel = reader.ReadByte() != 0;
             // В файле — (x, высота, y)
-            planes[p] = new ConvexBrush.Plane(f[0], f[1], f[2], f[3]);
+            planes[p] = new ConvexBrush.Plane(f[0], f[1], f[2], f[3], bevel);
         }
 
         return new ConvexBrush(box[6], box[7], box[8], box[9], box[10], box[11], planes) { Kind = kind };

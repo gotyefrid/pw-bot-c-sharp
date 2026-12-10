@@ -87,6 +87,7 @@ public sealed class NavStoreTests : IDisposable
             Bricks.Ramp(10, 0, 0, 20, 4, 0, 3),
             Bricks.Wire(0, 30, 5, 2),
             Bricks.Box(40, 40, 0, 41, 41, 9, BrushKind.Tree),
+            Bricks.Railing(510, 530, 1),
         ];
         store.WriteBodies("s", "world", 7, bodies, "abc");
 
