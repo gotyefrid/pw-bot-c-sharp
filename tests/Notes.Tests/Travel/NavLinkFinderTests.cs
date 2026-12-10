@@ -270,6 +270,17 @@ public class NavLinkFinderTests
     }
 
     [Fact]
+    public void JumpsBetweenBoatAndPierOverWater()
+    {
+        // Вода на 0 над дном −3: причал 3,8 м до x = 14, через 4 м воды лодка 2,7 м (x 18…26) — с лодки на причал и обратно прыжком
+        var water = Bricks.Pool(-1024, -1024, 2048, 0);
+        var (_, links) = Build((_, _) => -3, water, Bricks.Box(-40, -40, -3, 14, 72, 3.8f), Bricks.Box(18, 8, -3, 26, 24, 2.7f));
+
+        Assert.Contains(links, l => Jump(l) && l.FromX > 18 && l.ToX < 14 && Math.Abs(l.ToH - 3.8f) < 0.1f);
+        Assert.Contains(links, l => Jump(l) && l.FromX < 14 && l.ToX > 18 && Math.Abs(l.ToH - 2.7f) < 0.1f);
+    }
+
+    [Fact]
     public void NoLinkEndsOnSteepSlopeWithoutMesh()
     {
         // Плато 5,3 м до x = 16, откос 53° до x = 20, ниже ровно. На откосе встать можно (не круче 55°), но сетки там нет: соседи

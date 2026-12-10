@@ -7,7 +7,7 @@ namespace Notes.Core.Travel;
 
 /// <summary>
 /// Переходы куска (off-mesh связи) при постройке: спуск с края выше ступеньки и прыжок (одинарный, двойной) на уступ, камень,
-/// через стенку. Откуда — край проходимого после эрозии (клетки суши, у которых по одной из 4 сторон не пол), по точке на
+/// через стенку, через воду (с лодки на причал). Откуда — край проходимого после эрозии (клетки суши, у которых по одной из 4 сторон не пол), по точке на
 /// <see cref="EdgeStep"/> м края; что за краем и куда сесть — по <see cref="Land"/> (те же файлы карты). Начало перехода — всегда
 /// в своём куске, конец — где угодно ближе <see cref="Reach"/> м (свой или соседний кусок). Где сетки точно нет (проверка <c>off</c>
 /// от строителя: Detour там конец не свяжет), начала и концы не берём. Пределы и шаги — константы: поменяли — +1 к версии склада
@@ -117,9 +117,11 @@ public sealed class NavLinkFinder(Land land)
         // Стена: тело, рельеф выше ступеньки (крутой склон поднимается не сразу за краем — смотрим и дальше) или встать некуда
         var wall = land.GroundAt(px, py) > h0 + Climb || land.GroundAt(fx, fy) > h0 + Climb || land.Blocked(px, py, h0)
                    || land.Support(px, py, h0) is null;
+        // За краем вода ниже ступеньки (с лодки на причал, через протоку) — прыжок через неё, если сядет на пол
+        var water = land.Support(px, py, h0) is { Kind: FloorKind.Water } || land.Support(fx, fy, h0) is { Kind: FloorKind.Water };
         // Выше вершины двойного тело или рельеф — не перепрыгнуть и не сесть
         var top = h0 + JumpArc.Peak(NavLinkKind.Jump2);
-        var jumps = wall && !(land.GroundAt(px, py) > top || land.GroundAt(fx, fy) > top || land.Blocked(px, py, top, Box));
+        var jumps = (wall || water) && !(land.GroundAt(px, py) > top || land.GroundAt(fx, fy) > top || land.Blocked(px, py, top, Box));
         for (var side = -1; side <= 1; side++)
         {
             float dx = side == 0 ? nx : (nx - side * ny) * Diagonal, dy = side == 0 ? ny : (ny + side * nx) * Diagonal;
