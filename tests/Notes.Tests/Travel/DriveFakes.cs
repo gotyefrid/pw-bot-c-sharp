@@ -116,7 +116,7 @@ internal sealed class FakeBody(Land land, Position at)
         var h = At.Height + rise * dt - JumpArc.Gravity * dt * dt / 2;
         rise -= JumpArc.Gravity * dt;
         if (rise < 0 && land.Support(x, y, At.Height) is { } floor && h <= floor.Height)
-            (h, _rise, Jumps) = (floor.Height, null, 0);
+            (h, _rise, Jumps) = (floor.Kind == FloorKind.Water && Deep(x, y) is { } surface ? surface - SwimBelow : floor.Height, null, 0);
         else
             _rise = rise;
         At = new Position(x, h, y);

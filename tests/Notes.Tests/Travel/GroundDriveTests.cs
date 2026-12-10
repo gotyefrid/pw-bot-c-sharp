@@ -699,6 +699,21 @@ public class GroundDriveTests
     }
 
     [Fact]
+    public void DescentIntoWaterLandsSwimmingWithoutMiss()
+    {
+        // С лодки (3 м) в глубокую воду: место спуска — на поверхности, перс плывёт на 1,4 м ниже — это не «сел ниже места»
+        var land = new Land((x, _) => x > 10 ? -5 : 3, [], Bricks.Pool(10, -20, 40, 0));
+        var (run, body, _) = Scripted(land, At(0, 0, 3), At(30, 0), (from, _) =>
+            from.Height > 2 ? ScriptMap.Route(from, P(9.5f, 0, 3, NavArea.Descent), P(13, 0), P(30, 0)) : ScriptMap.Route(from, P(30, 0)));
+        var state = run.Go(20);
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.True(body.Swimming, $"{body.At}");
+        Assert.Contains("Спуск 3 м", run.Text);
+        Assert.Contains("Сел в", run.Text);
+        Assert.DoesNotContain("Промах", run.Text);
+    }
+
+    [Fact]
     public void NearLinkStartNewRouteIsNotTaken()
     {
         // Ближе 2 м к месту прыжка поиск даёт втрое более дешёвый крюк — не берём: прыгаем

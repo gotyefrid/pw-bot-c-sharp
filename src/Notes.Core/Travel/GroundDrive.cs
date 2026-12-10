@@ -752,15 +752,17 @@ public sealed class GroundDrive : IDrive
         if (jump.Tick(now, host, _land) is { } command)
             _sent = _out = command;
         if (jump.Done)
-            Landed(now, host.At, jump);
+            Landed(now, host, jump);
         return Emit();
     }
 
     // Переход кончился: сел у места — дальше по старому пути с конца перехода, новый — сразу и без строки в лог; иначе промах
-    private void Landed(DateTime now, Position at, JumpStep jump)
+    private void Landed(DateTime now, DriveHost host, JumpStep jump)
     {
         _jump = null;
-        var (far, dh) = (Flat(at, jump.To), at.Height - jump.To.Height);
+        var at = host.At;
+        // Сел в воду — плывёт на 1,4 м ниже поверхности, а место перехода — на поверхности: высоту сверять с ней
+        var (far, dh) = (Flat(at, jump.To), MapPoint(at, Swimming(host)).Height - jump.To.Height);
         var miss = jump.NoTakeoff ? "не оторвался"
             : far > MissFar ? $"сел в {far:0.0} м от места"
             : Math.Abs(dh) > FloorGap ? $"сел на {Math.Abs(dh):0.0} м {(dh < 0 ? "ниже" : "выше")} места"
