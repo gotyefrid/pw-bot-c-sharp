@@ -41,6 +41,12 @@ public sealed record NavMapStats(int Quads, int Layers, int Capacity, int Obstac
 /// <summary>Многоугольник сетки для картинки: вид пола и вершины (x, h, y подряд).</summary>
 public sealed record NavPolygon(NavArea Area, float[] Points);
 
+/// <summary>
+/// Переход загруженной сетки и связался ли он: начало и конец нашли многоугольник сетки (допуск по высоте 1,5 м). Не связавшийся
+/// поиску не виден.
+/// </summary>
+public readonly record struct NavLinkState(NavLink Link, bool Start, bool End);
+
 /// <summary>Препятствие для картинки: цилиндр или коробка по осям (Radius — полуширина) от ног, вид пола (Null — запрет, Aggro — агр).</summary>
 public sealed record NavObstacleShape(float X, float H, float Y, float Radius, float Height, NavArea Area, bool Box = false);
 
@@ -283,6 +289,39 @@ public sealed class NavMap : IDriveMap, IDisposable
     /// </summary>
     public Task<float?> RouteCost(Position from, IReadOnlyList<NavPoint> points, NavCosts? costs = null)
         => Call(() => Walk([new NavPoint(from, NavArea.Ground, from.Height), .. points], new NavFilter(costs ?? new NavCosts())));
+
+    /// <summary>
+    /// Переходы загруженных частей с началом в прямоугольнике и связались ли они — для Probe (не связавшиеся: начало или конец без
+    /// многоугольника) и картинки.
+    /// </summary>
+    public Task<List<NavLinkState>> Links(float minX, float minY, float maxX, float maxY)
+        => Call(() =>
+        {
+            bool Inside(NavLink l) => l.FromX >= minX && l.FromX <= maxX && l.FromY >= minY && l.FromY <= maxY;
+            var result = new List<NavLinkState>();
+            var tiles = new DtMeshTile[MaxLayers];
+            foreach (var pair in _links)
+            {
+                var list = pair.Value;
+                if (!list.Any(Inside))
+                    continue;
+                // Переход подан во все слои куска: связан, если связался хоть в одном
+                var states = new (bool Start, bool End)[list.Count];
+                var n = _mesh.GetTilesAt(pair.Key.X, pair.Key.Y, tiles, tiles.Length);
+                for (var t = 0; t < n; t++)
+                    foreach (var con in tiles[t].data.offMeshCons)
+                    {
+                        var poly = tiles[t].data.polys[con.poly];
+                        var k = con.userId;
+                        if (k < list.Count)
+                            states[k] = (states[k].Start || poly.firstLink != DtDetour.DT_NULL_LINK, states[k].End || Landing(tiles[t], poly) != 0);
+                    }
+                for (var k = 0; k < list.Count; k++)
+                    if (Inside(list[k]))
+                        result.Add(new NavLinkState(list[k], states[k].Start, states[k].End));
+            }
+            return result;
+        });
 
     /// <summary>Многоугольники сетки и препятствия в прямоугольнике — для картинки.</summary>
     public Task<(List<NavPolygon> Polygons, List<NavObstacleShape> Obstacles)> Picture(float minX, float minY, float maxX, float maxY)

@@ -450,6 +450,47 @@ public class NavMapTests
     }
 
     [Fact]
+    public void LinkToPartLoadedLaterIsConnected()
+    {
+        // Прыжок с земли (часть x 448…512) на плиту (часть x 512…576): часть плиты появляется в складе позже
+        var options = new NavMapOptions { RecheckMissing = TimeSpan.Zero };
+        using var world = new NavWorld(Here, Flat, options: options, links: [Link(NavLinkKind.Jump, 511, 520, 0, 517, 520, 1.4f)],
+            bodies: [Bricks.Box(515, 515, -1, 525, 525, 1.4f)]);
+        world.Hide(520, 520);
+        Assert.Equal(NavRouteStatus.Found, world.Path(500, 520, 0, 505, 520, 0, WithJumps).Status);
+        var alone = Assert.Single(world.Nav.Links(500, 500, 540, 540).Result);
+        Assert.True(alone.Start);
+        Assert.False(alone.End);
+
+        world.Hide(520, 520, false);
+        var up = world.Path(500, 520, 0, 520, 520, 1.4f, WithJumps);
+        Assert.Equal(NavRouteStatus.Found, up.Status);
+        Assert.True(IndexOf(up, NavArea.Jump) >= 0, string.Join("; ", up.Points));
+        var linked = Assert.Single(world.Nav.Links(500, 500, 540, 540).Result);
+        Assert.True(linked.Start && linked.End);
+    }
+
+    [Fact]
+    public void LinkEndOnBridgeHoldsToBridgeNotRoad()
+    {
+        // Мост на 4 м вдоль x 510…540 над дорогой; прыжок с дороги южнее моста на мост. Высота конца — на 1,2 м ниже моста (сетка без
+        // detail-mesh врёт до 1,25 м): с допуском 1,5 м конец находит мост, а дорога под ним (2,8 м ниже) — вне допуска
+        var deck = Bricks.Box(510, 518, 3.7f, 540, 522, 4);
+        var west = Bricks.Ramp(498, 518, -1, 510, 522, 0, 4);
+        var east = Bricks.Ramp(540, 518, -1, 552, 522, 4, 0);
+        using var world = new NavWorld(Here, Flat, links: [Link(NavLinkKind.Jump, 525, 513, 0, 525, 520, 2.8f)], bodies: [deck, west, east]);
+
+        var up = world.Path(525, 505, 0, 525, 520, 4, WithJumps);
+        Assert.Equal(NavRouteStatus.Found, up.Status);
+        var j = IndexOf(up, NavArea.Jump);
+        Assert.True(j >= 0, string.Join("; ", up.Points));
+        Assert.InRange(up.Points[j + 1].At.Height, 3.95f, 4.05f);
+        Assert.NotNull(world.Nav.RouteCost(up.Points[0].At, up.Points.Skip(1).ToList(), WithJumps).Result);
+        var link = Assert.Single(world.Nav.Links(500, 500, 540, 540).Result);
+        Assert.True(link.Start && link.End);
+    }
+
+    [Fact]
     public void SearchLimitAnswersTooLong()
     {
         using var world = new NavWorld(Here, Flat, bodies: [Bricks.Box(518, 518, -1, 522, 522, 3)]);
