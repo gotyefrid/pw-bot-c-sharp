@@ -44,6 +44,9 @@ public class BrainScenarioTests
 
     private void Tick(double seconds = 0.25) => Brain.Tick(_world.Wait(seconds).Snapshot());
 
+    // Дошёл походом — «копать» только после покоя (DriveWalk.Quiet)
+    private const double Settle = 0.6;
+
     private string LastCall => _actions.Calls.Last();
 
     private int PetPresses => _actions.Calls.Count(c => c.StartsWith("pet-attack"));
@@ -1753,6 +1756,7 @@ public class BrainScenarioTests
 
         Tick();
         Tick();
+        Tick(Settle);
 
         // К ближней — водитель на дальность копания (здесь — сразу у неё), потом «копать»
         Assert.Equal(["drive (12,0; 0,0; h 0,0) дальность 3,5 — Железная руда", "gather C0000001"], _actions.Calls);
@@ -1794,6 +1798,7 @@ public class BrainScenarioTests
 
         Tick();
         Tick();
+        Tick(Settle);
 
         Assert.Equal(digs ? ["gather C0000002"] : [], _actions.Calls.Where(c => c.StartsWith("gather")));
         Assert.Contains(_log, e => e.Message.Contains(digs ? "ляжет в начатую стопку" : "сумка полна"));
@@ -1813,6 +1818,7 @@ public class BrainScenarioTests
 
         Tick();
         Tick();
+        Tick(Settle);
 
         Assert.Equal(digs ? ["gather C0000002"] : [], _actions.Calls.Where(c => c.StartsWith("gather")));
         Assert.Equal(!digs, _log.Any(e => e.Message.Contains("нужен 20 уровень, у персонажа 10")));
@@ -1835,6 +1841,7 @@ public class BrainScenarioTests
 
         Tick();
         Tick();
+        Tick(Settle);
 
         Assert.Equal(digs ? ["gather C0000003"] : [], _actions.Calls.Where(c => c.StartsWith("gather")));
     }
@@ -1849,6 +1856,7 @@ public class BrainScenarioTests
 
         Tick();
         Tick();
+        Tick(Settle);
 
         Assert.Equal(["gather C0000001"], _actions.Calls.Where(c => c.StartsWith("gather")));
     }
@@ -1864,6 +1872,7 @@ public class BrainScenarioTests
 
         Tick();
         Tick();
+        Tick(Settle);
 
         Assert.Equal(["gather C0000002"], _actions.Calls.Where(c => c.StartsWith("gather")));
     }
@@ -1880,6 +1889,7 @@ public class BrainScenarioTests
 
         Tick();
         Tick();
+        Tick(Settle);
 
         Assert.Equal(["gather C0000001"], _actions.Calls.Where(c => c.StartsWith("gather")));
     }
@@ -1904,6 +1914,7 @@ public class BrainScenarioTests
 
         Tick();
         Tick();
+        Tick(Settle);
 
         Assert.Equal(["gather C0000001"], _actions.Calls.Where(c => c.StartsWith("gather")));
     }
@@ -1948,6 +1959,7 @@ public class BrainScenarioTests
         _world.Position = new Position(10, 0, 0);
         Driver.Finish(DriveStatus.Arrived);
         Tick();
+        Tick(Settle);
         Tick(1);
         _world.Position = new Position(10, 0, 0);
         _world.Gather = new GatherProgress(true, 100, 7000);
@@ -1970,6 +1982,7 @@ public class BrainScenarioTests
         var ore = AddOre(0xC0000001, 5);
         Tick();
         Tick();
+        Tick(Settle);
         Assert.Equal("gather C0000001", LastCall);
 
         // Моб бьёт перса — копание бросаем, бьём его
@@ -2045,6 +2058,7 @@ public class BrainScenarioTests
         }
 
         Tick();
+        Tick(Settle);
 
         Assert.Equal("gather C0000002", LastCall);
         Assert.Contains(_log, e => e.Message.Contains("сбили 3 раза подряд"));
@@ -2067,6 +2081,7 @@ public class BrainScenarioTests
         Tick(1.5);
         Tick();
         Tick();
+        Tick(Settle);
 
         Assert.Equal("gather C0000001", LastCall);
         Assert.DoesNotContain("select 80000002", _actions.Calls);
@@ -2517,7 +2532,37 @@ public class BrainScenarioTests
         _world.Position = new Position(17, 0, 0); // дошли: 3 м
         Driver.Finish(DriveStatus.Arrived);
         Tick();
+        Tick(Settle);
         Assert.Equal("gather C0000001", LastCall);
+    }
+
+    [Fact]
+    public void DigsOnlyAfterQuietAfterDrive()
+    {
+        // Сразу после похода «копать» игра пропускает (её «стоп» серверу уходит позже копки): копаем, когда перс стоит 0,6 с
+        Driver.Teleport = false;
+        GatherWithPickaxe();
+        AddOre(0xC0000001, 20);
+        Tick();
+        _world.Position = new Position(17, 0, 0);
+        Driver.Finish(DriveStatus.Arrived);
+        Tick();
+        Tick();
+        Tick();
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather"));
+
+        Tick();
+        Assert.Equal("gather C0000001", LastCall);
+    }
+
+    [Fact]
+    public void StandingInReachDigsAtOnce()
+    {
+        // Без похода (ресурс в дальности, перс стоит) — копаем сразу, покоя не ждём
+        GatherWithPickaxe();
+        AddOre(0xC0000001, 3);
+        Tick();
+        Assert.Equal(["gather C0000001"], _actions.Calls);
     }
 
     [Fact]
@@ -2906,6 +2951,7 @@ public class BrainScenarioTests
         var ore = AddOre(0xC0000001, 12);
         Tick();
         Tick();
+        Tick(Settle);
         _world.Gather = new GatherProgress(true, 100, 7000);
         Tick(1);
         _world.Gather = new GatherProgress(false, 7000, 7000);

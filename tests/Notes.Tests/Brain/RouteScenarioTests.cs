@@ -63,6 +63,9 @@ public class RouteScenarioTests
 
     private void Tick(double seconds = 0.25) => Brain.Tick(_world.Wait(seconds).Snapshot());
 
+    // Дошёл походом — «копать» только после покоя (DriveWalk.Quiet)
+    private const double Settle = 0.6;
+
     // Вызовы без «drive отпущен»: поход обхода, вытесненный другим действием (бой, уход вверх), — не шаг поведения
     private List<string> Acts() => _actions.Calls.Where(c => c != "drive отпущен").ToList();
 
@@ -648,7 +651,7 @@ public class RouteScenarioTests
         Tick();
         Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather"));
 
-        Tick();
+        Tick(Settle);
         Assert.Contains("gather C0000001", _actions.Calls);
     }
 
@@ -831,6 +834,7 @@ public class RouteScenarioTests
         Tick();
         Tick();
         Tick();
+        Tick(Settle);
 
         Assert.Equal(["drive (30,0; 0,0; h 0,0) дальность 3,5 — Железная руда", "gather C0000003"], _actions.Calls);
         Assert.Contains(_log, e => e.Message.StartsWith("Бегу к Железная руда у точки 1/2"));
@@ -979,6 +983,7 @@ public class RouteScenarioTests
         Tick();
         Tick();
         Tick();
+        Tick(Settle);
 
         Assert.Equal(["gather C0000002"], _actions.Calls.Where(c => c.StartsWith("gather")));
         Assert.True(_settings.Route.Points[1].Wants("Шалфей"));
@@ -1007,6 +1012,7 @@ public class RouteScenarioTests
         Tick();
         Tick();
         Tick();
+        Tick(Settle);
 
         Assert.Equal(["gather C0000002"], _actions.Calls.Where(c => c.StartsWith("gather")));
         Assert.Contains(_log, e => e.Message == "Не копаю Шалфей: рядом опасный Тигр (ур. 30, агро 8 м) — 8 м от ресурса");
@@ -1028,9 +1034,11 @@ public class RouteScenarioTests
         Tick();
         Tick();
         Tick();
+        Tick(Settle);
         _world.Ground.RemoveAt(0);
         for (var i = 0; i < 4; i++)
             Tick();
+        Tick(Settle);
 
         Assert.Equal(["gather C0000001", "gather C0000002"], _actions.Calls.Where(a => a.StartsWith("gather")));
     }
@@ -1050,6 +1058,7 @@ public class RouteScenarioTests
         Tick();
         Tick();
         Tick();
+        Tick(Settle);
 
         Assert.Equal(["gather C0000002"], _actions.Calls.Where(c => c.StartsWith("gather")));
     }
@@ -1067,6 +1076,7 @@ public class RouteScenarioTests
         Tick();
         Tick();
         Tick();
+        Tick(Settle);
 
         Assert.Equal(["gather C0000001"], _actions.Calls.Where(c => c.StartsWith("gather")));
     }
@@ -1085,6 +1095,7 @@ public class RouteScenarioTests
         Tick();
         Tick();
         Tick();
+        Tick(Settle);
 
         Assert.Equal(["gather C0000001"], _actions.Calls.Where(c => c.StartsWith("gather")));
     }
@@ -1636,6 +1647,7 @@ public class RouteScenarioTests
         Tick();
         Tick();
         Tick();
+        Tick(Settle);
 
         Assert.Equal(["gather C0000001"], _actions.Calls.Where(c => c.StartsWith("gather")));
     }

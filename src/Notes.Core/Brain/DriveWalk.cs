@@ -28,9 +28,14 @@ public sealed class DriveWalk
     private DateTime _doneAt;
     private DateTime _offUntil;
     private MoveAction? _straight;
-    // Где был перс на прошлом подходе (ждать покоя в воздухе); сдвиг за ход больше StillStep — ещё летит, м
+    // Где был перс на прошлом подходе; сдвиг за ход больше StillStep — ещё движется, м
     private Position? _at;
     private const float StillStep = 0.1f;
+    // Когда перс последний раз двигался или шёл поход (его конец — «стоять» игре). Игра шлёт серверу «стоп» не чаще раза в 0,5 с,
+    // лишний — позже; пришёл он после «копать» — сервер копку отменяет (1.3.6: копать через 0,35 с после похода — 2 отказа из 2,
+    // через 0,7 с — копает). Копать — когда перс стоит дольше Quiet
+    private DateTime _movedAt;
+    private static readonly TimeSpan Quiet = TimeSpan.FromSeconds(0.6);
 
     /// <summary>Идёт ли поход.</summary>
     public bool Active => _drive is not null;
@@ -92,18 +97,19 @@ public sealed class DriveWalk
     /// <param name="priority">Важность похода: у копания фоновая — бой, если нападут, её перебьёт.</param>
     /// <param name="avoidAggro">Обходить агр мобов (к ресурсу); к мобу, которого бьём, — нет (если не включено в настройках).</param>
     /// <param name="air">Лететь, даже если стоим на земле (водитель взлетит сам).</param>
-    /// <param name="settle">В воздухе в дальности — ещё дождаться покоя: перс летит по инерции, и копание, нажатое на ходу, игра
-    /// пропускает (10.12 на 1.3.6: 3 из 4 подлётов — «копание не началось» и повтор через 4 с).</param>
+    /// <param name="settle">В дальности — ещё дождаться покоя: перс стоит и после похода прошло <see cref="Quiet"/> — копание сразу
+    /// после похода игра пропускает («копание не началось» и повтор через 4 с).</param>
     public DriveStatus Approach(BrainContext c, Position target, string what, float reach, ActionPriority priority = ActionPriority.Normal,
         bool avoidAggro = false, bool air = false, bool settle = false)
     {
         var host = c.World.Host;
-        var moving = _at is { } before && before.DistanceTo(host.Position) > StillStep;
+        if (_at is { } before && before.DistanceTo(host.Position) > StillStep || _drive is not null || _straight is not null)
+            _movedAt = c.Now;
         _at = host.Position;
         if (reach <= 0 || Reach.InReach(host.Position, target, reach, host.Flying == false && host.InWater != true, c.Land))
         {
             Stop(c);
-            return settle && moving && host.Flying == true ? DriveStatus.Walking : DriveStatus.Arrived;
+            return settle && c.Now - _movedAt < Quiet ? DriveStatus.Walking : DriveStatus.Arrived;
         }
         if (c.Now < _offUntil)
             return Straight(c, target, reach, priority);
