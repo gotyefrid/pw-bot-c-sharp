@@ -23,4 +23,16 @@ public enum NavArea : byte
 
     /// <summary>Агр мобов: ставит рантайм препятствием TileCache с видом пола, в складе его нет.</summary>
     Aggro = 4,
+
+    /// <summary>Переход-спуск (<see cref="NavLinkKind.Descent"/>): только у многоугольника перехода, в слоях склада нет.</summary>
+    Descent = 5,
+
+    /// <summary>Переход-прыжок (<see cref="NavLinkKind.Jump"/>).</summary>
+    Jump = 6,
+
+    /// <summary>Переход — двойной прыжок (<see cref="NavLinkKind.Jump2"/>).</summary>
+    Jump2 = 7,
+
+    /// <summary>Переход — прыжок по склону (<see cref="NavLinkKind.SlopeJump"/>).</summary>
+    SlopeJump = 8,
 }
