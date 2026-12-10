@@ -36,7 +36,7 @@ public sealed class NavStore(string root)
     /// Версия формата файла части: меняется формат, смысл слоёв (виды пола) или поиск переходов (константы <c>NavLinkFinder</c>, <c>NavSlopeLinks</c>) — +1,
     /// старые части перестроятся.
     /// </summary>
-    public const int FormatVersion = 7;
+    public const int FormatVersion = 8;
 
     private const string Magic = "NNAV";
     private const string BodiesMagic = "NBOD";

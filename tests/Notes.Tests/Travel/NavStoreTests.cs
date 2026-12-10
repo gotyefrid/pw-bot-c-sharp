@@ -63,8 +63,9 @@ public sealed class NavStoreTests : IDisposable
         File.WriteAllBytes(path, bytes);
         Assert.False(store.IsBuilt("s", "world", 7, 3, _settings, "abc"));
 
-        // Части версий 2 (до переходов), 3 (формат переходов без их поиска) и 4 (без прыжков по склону) — не построены: перестроятся
-        foreach (var old in new byte[] { 2, 3, 4 })
+        // Части версий 2 (до переходов), 3 (формат переходов без их поиска), 4 (без прыжков по склону) и 7 (без прыжков через воду и
+        // подъёма вдоль склона) — не построены: перестроятся
+        foreach (var old in new byte[] { 2, 3, 4, 7 })
         {
             bytes[4] = old;
             File.WriteAllBytes(path, bytes);
