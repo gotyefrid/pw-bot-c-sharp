@@ -729,7 +729,7 @@ public sealed class NavMap : IDriveMap, IDisposable
                 return NavRoute.Fail(NavRouteStatus.Loading, $"цель не достигнута, а сетка грузится: квадрат {loading.Quad}", loading.Quad)
                     with { SearchTime = clock.Elapsed, Iterations = iterations };
             if (Near(goal, unfinished) is not var (best, at))
-                return NavRoute.Fail(NavRouteStatus.GoalOff, "цель недостижима: на её этаже рядом места нет")
+                return NavRoute.Fail(NavRouteStatus.GoalOff, "цель недостижима: рядом места нет")
                     with { SearchTime = clock.Elapsed, Iterations = iterations };
             (_query.Best, near) = (best, at);
         }
@@ -793,8 +793,8 @@ public sealed class NavMap : IDriveMap, IDisposable
     // Место у недостижимой цели из перебранных поиском (не переходы) — ближайшая к цели точка многоугольника на этаже цели (по высоте
     // от её пола не дальше роста перса; точка под целью — тогда вход в многоугольник), не дальше FloorReach. Ниже или выше — не
     // «рядом»: земля под закрытым павильоном на настиле на 3 м ниже его пола. Недосчитанный поиск, ещё не дошедший до окрестности
-    // цели (лучшее по прямой с высотой дальше NearFlat по горизонтали), — лучшее по прямой: шаг вперёд, этаж там не важен.
-    // null — рядом места нет
+    // цели (лучшее по прямой с высотой дальше NearFlat по горизонтали), — лучшее по прямой: шаг вперёд, этаж там не важен. На этаже
+    // цели места нет — тоже лучшее по прямой (ресурс на камне: подножия хватает дальности). null — перебранных мест нет
     private (DtNode Node, RcVec3f At)? Near(Position goal, bool unfinished)
     {
         var target = new RcVec3f(goal.X, goal.Height, goal.Y);
@@ -821,7 +821,7 @@ public sealed class NavMap : IDriveMap, IDisposable
                     break;
                 }
         }
-        return unfinished && raw is { } r && Flat(goal, r.At) > NearFlat ? raw : best;
+        return unfinished && raw is { } r && Flat(goal, r.At) > NearFlat ? raw : best ?? raw;
     }
 
     // Прыжок от перса прямо к цели («прыжок — отрезок напрямик к цели»): переходы склада — в 8 сторон от края, и путь к цели на

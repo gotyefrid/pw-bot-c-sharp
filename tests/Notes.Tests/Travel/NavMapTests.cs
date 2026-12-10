@@ -410,15 +410,15 @@ public class NavMapTests
     }
 
     [Fact]
-    public void GoalHighAboveWithNoPlaceOnItsFloorHasNoPath()
+    public void GoalHighAboveWithNoPlaceOnItsFloorEndsAtFoot()
     {
-        // Плита 3 м без пандуса и без переходов: на её этаж не попасть, земля вокруг ниже этажа цели больше роста перса — не «рядом»:
-        // «пути нет», а не стоять у подножия
-        using var world = new NavWorld(Here, Flat, bodies: [Bricks.Box(517, 517, -1, 523, 523, 3)]);
-        var route = world.Path(500, 520, 0, 520, 520, 3);
-        Assert.Equal(NavRouteStatus.GoalOff, route.Status);
-        Assert.Contains("на её этаже", route.Reason);
-        Assert.False(route.HasPath);
+        // Камень 2,5 м без пандуса и без переходов: на его этаже места нет — запасное место, ближайшее по прямой с высотой: у подножия
+        using var world = new NavWorld(Here, Flat, bodies: [Bricks.Box(517, 517, -1, 523, 523, 2.5f)]);
+        var route = world.Path(500, 520, 0, 520, 520, 2.5f);
+        Assert.Equal(NavRouteStatus.Nearest, route.Status);
+        var last = route.Points[route.Points.Count - 1].At;
+        Assert.InRange(last.Height, -0.05f, 0.05f);
+        Assert.InRange(Math.Max(Math.Abs(last.X - 520), Math.Abs(last.Y - 520)), 3, 5);
     }
 
     // Переход руками: вид, откуда → куда (x, y, h), радиус 0,5
