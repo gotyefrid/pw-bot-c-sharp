@@ -18,7 +18,8 @@ namespace Notes.Core.Brain;
 /// не сели — жмём снова через паузу.
 /// В наборе — после банок и пета, перед боем.
 /// </summary>
-public sealed class MeditationBehavior : IBehavior
+/// <param name="back">Куда вернуться после медитации; null — никуда (обход сам летит к своей точке). По умолчанию — центр фарма.</param>
+public sealed class MeditationBehavior(Func<BrainContext, Spot?>? back = null) : IBehavior
 {
     /// <summary>Не сели — столько ждём перед новой попыткой.</summary>
     public static readonly TimeSpan RetryPause = TimeSpan.FromSeconds(3);
@@ -179,7 +180,7 @@ public sealed class MeditationBehavior : IBehavior
     // После медитации — обратно на фарм, как велит его точка; уже там или центра нет — ничего
     private bool GoBack(BrainContext c)
     {
-        if (c.FarmSpot is not { } spot || Trip.There(c, spot))
+        if ((back ?? (x => x.FarmSpot))(c) is not { } spot || Trip.There(c, spot))
         {
             _mustReturn = false;
             return false;

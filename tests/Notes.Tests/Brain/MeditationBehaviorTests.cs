@@ -21,6 +21,7 @@ public class MeditationBehaviorTests
     private readonly FakeActions _actions = new();
     private readonly BotSettings _settings = new();
     private IBotRunner? _brain;
+    private BotMode _mode = BotMode.FarmMobs;
     private FakeDriver? _driver;
 
     /// <summary>Водитель-подделка (<see cref="FakeDriver"/>): походы — «drive …» в журнале вызовов, итог задаёт тест.</summary>
@@ -29,7 +30,7 @@ public class MeditationBehaviorTests
     /// <summary>Местность нового пути (<see cref="FakeLand"/>): своя — до первого хода мозга.</summary>
     private Land? _land = FakeLand.Flat();
 
-    private IBotRunner Brain => _brain ??= BotModes.Create(BotMode.FarmMobs,
+    private IBotRunner Brain => _brain ??= BotModes.Create(_mode,
         new ActionRunner(new GameControl(_actions, driver: Driver), NullLogger.Instance), Skills, _settings, NullLogger.Instance, random: new Random(1), land: _land);
 
     public MeditationBehaviorTests()
@@ -221,6 +222,26 @@ public class MeditationBehaviorTests
         _world.Mp = 500;
 
         TickUntil(() => _world.Sitting == false && _world.Flying == true && _world.Position.DistanceTo(farm) <= Trip.Arrived);
+    }
+
+    [Fact]
+    public void InGatherModeDoesNotFlyToFarmCenterAfterward()
+    {
+        // Обход сам летит к своей точке: центр фарма «Бить мобов» после медитации не нужен (в игре улетал к нему на 112 м)
+        _mode = BotMode.GatherResources;
+        _settings.Target.FarmPoints = [FarmPoint.At("Поляна", new Position(0, 300, 0), flying: true)];
+        _settings.Target.FarmCenter = "Поляна";
+        _world.Flying = true;
+        _world.Position = new Position(10, 100, 10);
+        _world.Hp = 200;
+
+        TickUntil(() => _world.Sitting == true);
+        _world.Hp = 500;
+        TickUntil(() => _world.Sitting == false);
+        for (var i = 0; i < 10; i++)
+            Tick();
+
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive (0,0; 0,0; h 300,0)"));
     }
 
     [Fact]
