@@ -25,6 +25,8 @@ public sealed class CallerDriveControl(IGameActions caller, Action<string> warni
 
     public void ToggleFly() => Report(caller.ToggleFly());
 
+    public void Jump() => Report(caller.Jump());
+
     private void Report(CallResult result)
     {
         if (!result.Ok)

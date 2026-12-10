@@ -89,6 +89,7 @@ public sealed class TravelKitTests : IDisposable
         public void Stand(Position at) => Add($"стоять {at}");
         public void FlyTo(Position point) => Add($"лететь {point}");
         public void ToggleFly() => Add("полёт");
+        public void Jump() => Add("прыжок");
     }
 
     [Fact]

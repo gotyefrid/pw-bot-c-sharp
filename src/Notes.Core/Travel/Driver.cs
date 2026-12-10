@@ -26,6 +26,9 @@ public interface IDriveControl
 
     /// <summary>«Полёт»: взлететь с земли, в воздухе — слезть с полётника.</summary>
     void ToggleFly();
+
+    /// <summary>Прыжок; в воздухе — второй.</summary>
+    void Jump();
 }
 
 /// <summary>Что вокруг для препятствий пути: NPC и мобы, нападающие сами.</summary>
@@ -262,6 +265,9 @@ public sealed class Driver : IDriver, IDisposable
                 break;
             case { Move: DriveMove.TakeOff or DriveMove.Land }:
                 _control.ToggleFly();
+                break;
+            case { Move: DriveMove.Jump }:
+                _control.Jump();
                 break;
         }
         if (step.Build is { } quad)

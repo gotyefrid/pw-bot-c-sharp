@@ -247,6 +247,7 @@ internal static class NavGoCommand
         DriveMove.Fly => $"лететь {Fmt(c.To)}",
         DriveMove.TakeOff => "взлететь",
         DriveMove.Land => "сесть",
+        DriveMove.Jump => "прыжок",
         _ => "стоять",
     };
 

@@ -568,6 +568,7 @@ public class DriverTests
         public void Stand(Position at) => Last = DriveMove.Stand;
         public void FlyTo(Position point) => (At, Last) = (Frozen ? At : point, DriveMove.Fly);
         public void ToggleFly() => Last = DriveMove.TakeOff;
+        public void Jump() => Last = DriveMove.Jump;
     }
 
     [Fact]
