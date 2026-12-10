@@ -26,15 +26,16 @@ internal sealed class FakeMap(Func<float, float, float> ground, Func<float, floa
 
 /// <summary>
 /// Навсетка из построенных кусков — как её соберёт рантайм: сжатые слои в TileCache, куски — в DtNavMesh. Вопросы: какой пол
-/// в точке (x — восток, y — север, h — высота), есть ли путь.
+/// в точке (x — восток, y — север, h — высота), есть ли путь. Переходы подаются в куски, как у <see cref="NavMap"/>; путь идёт
+/// через любые (прыжки включены).
 /// </summary>
 internal sealed class NavProbe
 {
     private readonly DtNavMesh _mesh = new();
     private readonly DtNavMeshQuery _query;
-    private readonly DtQueryDefaultFilter _filter = new();
+    private readonly IDtQueryFilter _filter = new NavFilter(new NavCosts { Jumps = true });
 
-    public NavProbe(NavGrid grid, IEnumerable<NavTile> tiles)
+    public NavProbe(NavGrid grid, IEnumerable<NavTile> tiles, IEnumerable<NavLink>? links = null)
     {
         var s = grid.Settings;
         var orig = new RcVec3f(grid.OriginX, 0, grid.OriginY);
@@ -53,7 +54,8 @@ internal sealed class NavProbe
             maxTiles = 1 << 14,
             maxObstacles = 16,
         };
-        var cache = new DtTileCache(options, NavTileBuilder.Storage, _mesh, DtTileCacheCompressorFactory.Shared.Create(0), new WalkFlags());
+        var byTile = NavMap.ByTile(grid, links ?? []).ToDictionary(g => g.Key, g => g.ToList());
+        var cache = new DtTileCache(options, NavTileBuilder.Storage, _mesh, DtTileCacheCompressorFactory.Shared.Create(0), new NavMap.WalkFlags(byTile));
         foreach (var layer in tiles.SelectMany(t => t.Layers))
             cache.BuildNavMeshTile(cache.AddTile(layer, 0));
         _query = new DtNavMeshQuery(_mesh);
@@ -80,15 +82,5 @@ internal sealed class NavProbe
         var path = new long[4096];
         var status = _query.FindPath(start, end, a, b, _filter, path, out var count, path.Length);
         return status.Succeeded() && count > 0 && path[count - 1] == end;
-    }
-
-    // Все многоугольники — «ходить» (фильтр по умолчанию пропускает флаг 1)
-    private sealed class WalkFlags : IDtTileCacheMeshProcess
-    {
-        public void Process(DtNavMeshCreateParams option)
-        {
-            for (var i = 0; i < option.polyCount; i++)
-                option.polyFlags[i] = 1;
-        }
     }
 }

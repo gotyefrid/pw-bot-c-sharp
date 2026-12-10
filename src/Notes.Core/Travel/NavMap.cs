@@ -76,6 +76,10 @@ public sealed class NavMap : IDriveMap, IDisposable
     private const float EdgeSlack = 0.3f, RayNudge = 0.1f;
     // Срезанный угол у края сетки: луч упёрся посреди отрезка, а до точки поворота (она на сетке) ближе этого — не помеха, м
     private const float CornerCut = 0.5f;
+    // Концы перехода в пути — вершины многоугольника перехода: дальше этого по горизонтали — не он, м
+    private const float LinkSnap = 0.25f;
+    // Слоёв в одном куске не больше (город — до 17)
+    private const int MaxLayers = 32;
     // Шагов через задетые вершины на отрезок не больше
     private const int MaxRayHops = 16;
     // Этаж конца отрезка: пол Местности под последним многоугольником луча не дальше этого от высоты точки, м
@@ -99,6 +103,8 @@ public sealed class NavMap : IDriveMap, IDisposable
     private readonly Dictionary<long, Obstacle> _mobs = new();
     private readonly List<(Obstacle Obstacle, DateTime Until)> _stuck = new();
     private readonly List<TaskCompletionSource<bool>> _settleWaiters = new();
+    // Переходы загруженных частей по кускам их начала: подаются в кусок при каждой его (пере)стройке (WalkFlags)
+    private readonly Dictionary<(int X, int Y), List<NavLink>> _links = new();
     private readonly long[] _rayPath = new long[MaxPolys];
     private long _clock;
     private int _layers;
@@ -146,7 +152,7 @@ public sealed class NavMap : IDriveMap, IDisposable
             // Город: ~90 NPC, мобы, места застреваний — с запасом (DtTileCache хранит препятствия списком, номер — 16 бит)
             maxObstacles = 1024,
         };
-        _cache = new DtTileCache(cacheParams, NavTileBuilder.Storage, _mesh, DtTileCacheCompressorFactory.Shared.Create(0), new WalkFlags());
+        _cache = new DtTileCache(cacheParams, NavTileBuilder.Storage, _mesh, DtTileCacheCompressorFactory.Shared.Create(0), new WalkFlags(_links));
         _query = new DtNavMeshQuery(_mesh);
         _owner = new Thread(Loop) { IsBackground = true, Name = "Навсетка" };
         _owner.Start();
@@ -268,11 +274,15 @@ public sealed class NavMap : IDriveMap, IDisposable
     /// <see cref="NavCosts.GoalSnap"/> (цель у стены).
     /// </summary>
     public Task<float?> RouteCost(Position from, IReadOnlyList<Position> points, NavCosts? costs = null)
-        => Call(() => Walk(from, points, new NavFilter(costs ?? new NavCosts())));
+        => RouteCost(from, points.Select(p => new NavPoint(p, NavArea.Ground, p.Height)).ToList(), costs);
 
-    /// <summary>Цена остатка пути водителя (<see cref="IDriveMap.RouteCost"/>); переходы пока — как отрезки по сетке.</summary>
+    /// <summary>
+    /// Цена остатка пути водителя (<see cref="IDriveMap.RouteCost"/>): отрезок после точки с видом перехода (5…8) — ценой перехода
+    /// сетки с этими концами (такого нет, не связан или вид выключен в ценах — null). Отрезок от <paramref name="from"/> до первой
+    /// точки — всегда по сетке: перс в воздухе посреди перехода не на сетке.
+    /// </summary>
     public Task<float?> RouteCost(Position from, IReadOnlyList<NavPoint> points, NavCosts? costs = null)
-        => RouteCost(from, points.Select(p => p.At).ToList(), costs);
+        => Call(() => Walk([new NavPoint(from, NavArea.Ground, from.Height), .. points], new NavFilter(costs ?? new NavCosts())));
 
     /// <summary>Многоугольники сетки и препятствия в прямоугольнике — для картинки.</summary>
     public Task<(List<NavPolygon> Polygons, List<NavObstacleShape> Obstacles)> Picture(float minX, float minY, float maxX, float maxY)
@@ -433,6 +443,14 @@ public sealed class NavMap : IDriveMap, IDisposable
                 Finish(slot, part, NavPlace.NotBuilt);
                 return;
             }
+            // Переходы — до кусков части: каждый кусок получит свои при (пере)стройке
+            foreach (var tile in ByTile(_grid, part.Data.Links))
+            {
+                if (!_links.TryGetValue(tile.Key, out var list))
+                    _links[tile.Key] = list = new List<NavLink>();
+                list.AddRange(tile);
+                part.LinkTiles.Add(tile.Key);
+            }
         }
         var tiles = part.Data.Tiles;
         while (part.Tile < tiles.Count && clock.ElapsedMilliseconds < _options.SliceMs)
@@ -542,6 +560,8 @@ public sealed class NavMap : IDriveMap, IDisposable
                 _cache.RemoveTile(tileRef);
                 _layers--;
             }
+            foreach (var tile in part.LinkTiles)
+                _links.Remove(tile);
             _places.TryRemove((slot.Quad, part.Part), out _);
         }
         _quads.Remove(slot.Quad);
@@ -662,7 +682,12 @@ public sealed class NavMap : IDriveMap, IDisposable
         for (var i = 0; i < corners; i++)
         {
             var p = straight[i].pos;
-            var area = i + 1 < corners ? AreaBetween(p, straight[i + 1].pos, corridor, count, ref cursor) : AreaOf(corridor[count - 1]);
+            // Начало перехода — угол с флагом, следующий — его конец; вид — у многоугольника перехода, коридор дальше — после него
+            var link = (straight[i].flags & DtStraightPathFlags.DT_STRAIGHTPATH_OFFMESH_CONNECTION) != 0;
+            if (link)
+                cursor = Math.Max(cursor, Array.IndexOf(corridor, straight[i].refs, cursor, count - cursor) + 1);
+            var area = link ? AreaOf(straight[i].refs)
+                : i + 1 < corners ? AreaBetween(p, straight[i + 1].pos, corridor, count, ref cursor) : AreaOf(corridor[count - 1]);
             var floor = _land.FloorNear(p.X, p.Z, p.Y)?.Height ?? p.Y;
             var point = new NavPoint(new Position(p.X, floor, p.Z), area, p.Y);
             // Смена вида пола у самого поворота — одна точка, вид пола — отрезка после неё
@@ -677,7 +702,7 @@ public sealed class NavMap : IDriveMap, IDisposable
 
         var (length, seconds) = Measure(points, filter.Costs);
         // Цена — так же, как остаток старого пути у водителя (сравнимы); луч не прошёл (край сетки на углу) — по длине и видам пола
-        var cost = points.Count > 1 ? Walk(points[0].At, points.Skip(1).Select(p => p.At).ToList(), filter) ?? Price(points, filter.Costs) : 0;
+        var cost = points.Count > 1 ? Walk(points, filter) ?? Price(points, filter.Costs) : 0;
         var result = unfinished
             ? new NavRoute(NavRouteStatus.TooLong, $"не посчитался за {iterations} шагов, {clock.ElapsedMilliseconds} мс — точки до лучшего места", points)
             : !reached
@@ -688,16 +713,25 @@ public sealed class NavMap : IDriveMap, IDisposable
         return result with { Length = length, Seconds = seconds, Cost = cost, SearchTime = clock.Elapsed, Iterations = iterations };
     }
 
-    // Лучи по отрезкам: каждый — от многоугольника, где кончился предыдущий (этаж не теряется); цена — фильтра. null — непроходим
-    private float? Walk(Position from, IReadOnlyList<Position> points, NavFilter filter)
+    // Лучи по отрезкам от первой точки: каждый — от многоугольника, где кончился предыдущий (этаж не теряется); отрезок после точки
+    // с видом перехода — переход сетки с этими концами, дальше — от многоугольника, куда он садится. Цена — фильтра. null — непроходим
+    private float? Walk(IReadOnlyList<NavPoint> points, NavFilter filter)
     {
-        if (Anchor(from, StartUp, StartDown, StartReach, filter) is not var (startRef, start))
+        if (Anchor(points[0].At, StartUp, StartDown, StartReach, filter) is not var (startRef, start))
             return null;
         long prevRef = 0;
         float cost = 0;
-        for (var i = 0; i < points.Count; i++)
+        for (var i = 1; i < points.Count; i++)
         {
-            var end = points[i];
+            var end = points[i].At;
+            if (NavLink.KindOf(points[i - 1].Area) is { } kind)
+            {
+                if (LinkAt(points[i - 1].At, end, kind, filter) is not var (linkRef, landRef, a, b, flags))
+                    return null;
+                cost += filter.Costs.Link(kind, flags, b.X - a.X, b.Y - a.Y, b.Z - a.Z);
+                (prevRef, startRef, start) = (linkRef, landRef, b);
+                continue;
+            }
             var target = new RcVec3f(end.X, end.Height, end.Y);
             if (Flat(end, start) < 0.05f)
                 continue;
@@ -747,6 +781,43 @@ public sealed class NavMap : IDriveMap, IDisposable
         return cost;
     }
 
+    // Переход сетки этого вида от a к b (вершины многоугольника перехода у точек, пол концов — у их высот): ссылка, многоугольник,
+    // куда садится, концы в сетке, признаки; null — нет такого, не связан или фильтр не пускает этот вид
+    private (long Ref, long Land, RcVec3f From, RcVec3f To, NavLinkFlags Flags)? LinkAt(Position a, Position b, NavLinkKind kind, NavFilter filter)
+    {
+        _mesh.CalcTileLoc(new RcVec3f(a.X, a.Height, a.Y), out var tx, out var ty);
+        var tiles = new DtMeshTile[MaxLayers];
+        var n = _mesh.GetTilesAt(tx, ty, tiles, tiles.Length);
+        for (var t = 0; t < n; t++)
+        {
+            var data = tiles[t].data;
+            foreach (var con in data.offMeshCons)
+            {
+                var poly = data.polys[con.poly];
+                if (NavLink.KindOf((NavArea)poly.GetArea()) != kind || poly.firstLink == DtDetour.DT_NULL_LINK)
+                    continue;
+                var (from, to) = (Vertex(data, poly.verts[0]), Vertex(data, poly.verts[1]));
+                if (Flat(a, from) > LinkSnap || Flat(b, to) > LinkSnap || Math.Abs(con.pos[0].Y - a.Height) > DtDetour.DT_OFFMESH_CON_CLIMB
+                    || Math.Abs(con.pos[1].Y - b.Height) > DtDetour.DT_OFFMESH_CON_CLIMB || Landing(tiles[t], poly) is not (> 0 and var land))
+                    continue;
+                var linkRef = _mesh.GetPolyRefBase(tiles[t]) | (long)con.poly;
+                return filter.PassFilter(linkRef, tiles[t], poly) ? (linkRef, land, from, to, (NavLinkFlags)poly.flags) : null;
+            }
+        }
+        return null;
+    }
+
+    // Многоугольник, куда садится переход (связь с ребра 1 — конца); 0 — конец не связался
+    private static long Landing(DtMeshTile tile, DtPoly poly)
+    {
+        for (var k = poly.firstLink; k != DtDetour.DT_NULL_LINK; k = tile.links[k].next)
+            if (tile.links[k].edge == 1)
+                return tile.links[k].refs;
+        return 0;
+    }
+
+    private static RcVec3f Vertex(DtMeshData data, int v) => new(data.verts[v * 3], data.verts[v * 3 + 1], data.verts[v * 3 + 2]);
+
     // Начало луча: на RayNudge вперёд от точки к цели (не дальше середины), в многоугольнике под ним того же слоя (или на его
     // ребре); null — там сетки нет (стена, NPC)
     private (long Ref, RcVec3f At)? Step(RcVec3f from, RcVec3f to, NavFilter filter)
@@ -761,14 +832,17 @@ public sealed class NavMap : IDriveMap, IDisposable
         return poly != 0 && ex * ex + ez * ez <= RayNudge * RayNudge / 4 ? (poly, at) : null;
     }
 
-    // Цена по точкам без сетки: длина со склоном × вид пола отрезка
+    // Цена по точкам без сетки: длина со склоном × вид пола отрезка, переход — его цена (без признаков: их знает только сетка)
     private static float Price(List<NavPoint> points, NavCosts costs)
     {
         float cost = 0;
         for (var i = 1; i < points.Count; i++)
         {
             var (a, b) = (points[i - 1].At, points[i].At);
-            cost += costs.Slope(b.X - a.X, b.Height - a.Height, b.Y - a.Y) * costs.Factor(points[i - 1].Area);
+            float dx = b.X - a.X, dh = b.Height - a.Height, dy = b.Y - a.Y;
+            cost += NavLink.KindOf(points[i - 1].Area) is { } kind
+                ? costs.Link(kind, NavLinkFlags.None, dx, dh, dy)
+                : costs.Slope(dx, dh, dy) * costs.Factor(points[i - 1].Area);
         }
         return cost;
     }
@@ -856,7 +930,7 @@ public sealed class NavMap : IDriveMap, IDisposable
 
     private static float Flat(Position a, Position b) => a.HorizontalDistanceTo(b);
 
-    // Длина в 3D и секунды: бег или вплавь по виду пола отрезка, склон ×(1 + (dh/d)²)
+    // Длина в 3D и секунды: бег или вплавь по виду пола отрезка, склон ×(1 + (dh/d)²); переход — по дуге прыжка или бег и падение
     private static (float Length, float Seconds) Measure(List<NavPoint> points, NavCosts costs)
     {
         float length = 0, seconds = 0;
@@ -865,7 +939,9 @@ public sealed class NavMap : IDriveMap, IDisposable
             var (a, b) = (points[i - 1].At, points[i].At);
             float dx = b.X - a.X, dh = b.Height - a.Height, dy = b.Y - a.Y;
             length += (float)Math.Sqrt(dx * dx + dh * dh + dy * dy);
-            seconds += costs.Slope(dx, dh, dy) / (points[i - 1].Area == NavArea.Water ? costs.Swim : costs.Run);
+            seconds += NavLink.KindOf(points[i - 1].Area) is { } kind
+                ? JumpArc.Time(kind, (float)Math.Sqrt(dx * dx + dy * dy), dh, costs.Run)
+                : costs.Slope(dx, dh, dy) / (points[i - 1].Area == NavArea.Water ? costs.Swim : costs.Run);
         }
         return (length, seconds);
     }
@@ -893,15 +969,37 @@ public sealed class NavMap : IDriveMap, IDisposable
         public NavPart? Data;
         public int Tile, Layer;
         public readonly List<long> Refs = new();
+        // Куски, куда разложены переходы части
+        public readonly List<(int X, int Y)> LinkTiles = new();
     }
 
-    // Все многоугольники — «ходить»: что пропускать — решает фильтр по виду пола
-    private sealed class WalkFlags : IDtTileCacheMeshProcess
+    /// <summary>Переходы по кускам сетки, где их начало (там их хранит Detour).</summary>
+    internal static IEnumerable<IGrouping<(int X, int Y), NavLink>> ByTile(NavGrid grid, IEnumerable<NavLink> links)
+        => links.GroupBy(l => ((int)Math.Floor((l.FromX - grid.OriginX) / grid.Settings.TileSize),
+            (int)Math.Floor((l.FromY - grid.OriginY) / grid.Settings.TileSize)));
+
+    /// <summary>
+    /// Все многоугольники — «ходить»: что пропускать — решает фильтр по виду пола. Переходы куска — в каждый его слой (односторонние;
+    /// вид пола — вид перехода, флаги — признаки, номер — место в списке куска): Detour оставит их в слое, где нашлось начало.
+    /// </summary>
+    internal sealed class WalkFlags(Dictionary<(int X, int Y), List<NavLink>> links) : IDtTileCacheMeshProcess
     {
         public void Process(DtNavMeshCreateParams option)
         {
             for (var i = 0; i < option.polyCount; i++)
                 option.polyFlags[i] = 1;
+            if (!links.TryGetValue((option.tileX, option.tileZ), out var list) || list.Count == 0)
+                return;
+            var n = list.Count;
+            (option.offMeshConCount, option.offMeshConVerts, option.offMeshConRad) = (n, new float[n * 6], new float[n]);
+            (option.offMeshConFlags, option.offMeshConAreas, option.offMeshConDir, option.offMeshConUserID) = (new int[n], new int[n], new int[n], new int[n]);
+            for (var i = 0; i < n; i++)
+            {
+                var l = list[i];
+                Array.Copy(new[] { l.FromX, l.FromH, l.FromY, l.ToX, l.ToH, l.ToY }, 0, option.offMeshConVerts, i * 6, 6);
+                (option.offMeshConRad[i], option.offMeshConFlags[i], option.offMeshConAreas[i]) = (l.Radius, (int)l.Flags, (int)NavLink.AreaOf(l.Kind));
+                option.offMeshConUserID[i] = i;
+            }
         }
     }
 }

@@ -45,7 +45,8 @@ public enum NavRouteStatus
 
 /// <summary>
 /// Точка пути: место (высота — пол Местности, ближайший к высоте сетки), вид пола отрезка от неё к следующей (у последней — её
-/// пола), высота сетки в этой точке (сетка без уточнения высоты — на холмах врёт; разница — замер ошибки).
+/// пола), высота сетки в этой точке (сетка без уточнения высоты — на холмах врёт; разница — замер ошибки). Вид перехода
+/// (<see cref="NavArea.Descent"/>…<see cref="NavArea.SlopeJump"/>) — точка его начала, следующая — место приземления.
 /// </summary>
 public readonly record struct NavPoint(Position At, NavArea Area, float MeshHeight);
 
@@ -55,7 +56,7 @@ public sealed record NavRoute(NavRouteStatus Status, string Reason, IReadOnlyLis
     /// <summary>Длина пути в 3D, м.</summary>
     public float Length { get; init; }
 
-    /// <summary>Оценка времени: бег 5,1 м/с, вплавь 3 м/с, склон ×(1 + (dh/d)²), с.</summary>
+    /// <summary>Оценка времени: бег 5,1 м/с, вплавь 3 м/с, склон ×(1 + (dh/d)²), переход — по <see cref="JumpArc.Time"/>, с.</summary>
     public float Seconds { get; init; }
 
     /// <summary>

@@ -12,21 +12,26 @@ namespace Notes.Tests.Travel;
 
 /// <summary>
 /// Место из тел для сетки вокруг перса: рельеф, вода и тела — одни и те же у строителя (<see cref="FakeMap"/>) и Местности; куски
-/// строятся только в прямоугольнике, остальные части квадратов — «нет в складе». Оси точек: x — восток, y — север, h — высота.
+/// строятся только в прямоугольнике, остальные части квадратов — «нет в складе». Переходы — заданные руками, в части их начала.
+/// Оси точек: x — восток, y — север, h — высота.
 /// </summary>
 internal sealed class NavWorld : IDisposable
 {
     private static readonly NavSettings Settings = new() { PartSize = 64 };
 
+    // Части, которых «ещё нет в складе» (строитель не дошёл)
+    private readonly ConcurrentDictionary<(int Quad, int Part), bool> _hidden = new();
+
     public NavWorld((float MinX, float MinY, float MaxX, float MaxY) area, Func<float, float, float> ground, SceneWater? water = null,
-        NavMapOptions? options = null, params ConvexBrush[] bodies)
+        NavMapOptions? options = null, IReadOnlyList<NavLink>? links = null, params ConvexBrush[] bodies)
         : this(area, new FakeMap(ground, water is null ? null : new Func<float, float, float?>(water.SurfaceAt), bodies),
-            new Land((x, y) => ground(x, y), bodies, water), options)
+            new Land((x, y) => ground(x, y), bodies, water), options, links)
     {
     }
 
     /// <summary>Место из файлов клиента (или другой карты) и её Местность.</summary>
-    public NavWorld((float MinX, float MinY, float MaxX, float MaxY) area, IMapGeometry map, Land land, NavMapOptions? options = null)
+    public NavWorld((float MinX, float MinY, float MaxX, float MaxY) area, IMapGeometry map, Land land, NavMapOptions? options = null,
+        IReadOnlyList<NavLink>? links = null)
     {
         (Map, Land) = (map, land);
         var builder = new NavTileBuilder(Map, Settings);
@@ -38,8 +43,20 @@ internal sealed class NavWorld : IDisposable
         Assert.All(built, t => Assert.Null(t.Error));
         var parts = new ConcurrentDictionary<(int, int), NavPart>();
         foreach (var group in built.GroupBy(t => Where(grid, t)))
-            parts[group.Key] = new NavPart(group.Key.Quad, group.Key.Part, group.ToList(), []);
-        Nav = new NavMap(grid, (quad, part) => parts.TryGetValue((quad, part), out var p) ? p : null, Land, options);
+            parts[group.Key] = new NavPart(group.Key.Quad, group.Key.Part, group.ToList(),
+                (links ?? []).Where(l => Where(grid, l.FromX, l.FromY) == group.Key).ToList());
+        Nav = new NavMap(grid, (quad, part) => !_hidden.ContainsKey((quad, part)) && parts.TryGetValue((quad, part), out var p) ? p : null,
+            Land, options);
+    }
+
+    /// <summary>Часть у точки «ещё не в складе» (<paramref name="hidden"/>) или уже построена.</summary>
+    public void Hide(float x, float y, bool hidden = true)
+    {
+        var key = Where(Nav.Grid, x, y);
+        if (hidden)
+            _hidden[key] = true;
+        else
+            _hidden.TryRemove(key, out _);
     }
 
     public IMapGeometry Map { get; }
@@ -64,7 +81,11 @@ internal sealed class NavWorld : IDisposable
     private static (int Quad, int Part) Where(NavGrid grid, NavTile tile)
     {
         var (minX, minY, maxX, maxY) = grid.TileBounds(tile.X, tile.Y);
-        float x = (minX + maxX) / 2, y = (minY + maxY) / 2;
+        return Where(grid, (minX + maxX) / 2, (minY + maxY) / 2);
+    }
+
+    private static (int Quad, int Part) Where(NavGrid grid, float x, float y)
+    {
         var quad = grid.QuadAt(x, y)!.Value;
         return (quad, grid.PartAt(quad, x, y));
     }
@@ -355,6 +376,77 @@ public class NavMapTests
         var last = route.Points[route.Points.Count - 1].At;
         Assert.InRange(last.Height, -0.05f, 0.05f);
         Assert.InRange(Math.Max(Math.Abs(last.X - 520), Math.Abs(last.Y - 520)), 5, 7.5f);
+    }
+
+    // Переход руками: вид, откуда → куда (x, y, h), радиус 0,5
+    private static NavLink Link(NavLinkKind kind, float x1, float y1, float h1, float x2, float y2, float h2)
+        => new(kind, x1, h1, y1, x2, h2, y2, 0.5f);
+
+    private static readonly NavCosts WithJumps = new() { Jumps = true };
+
+    private static int IndexOf(NavRoute route, NavArea area) => route.Points.ToList().FindIndex(p => p.Area == area);
+
+    [Fact]
+    public void PlateWithoutRampIsJumpedOntoAndDescendedFrom()
+    {
+        // Плита 1,4 м без пандуса x 515…525: прыжок на неё с запада (начало — в соседнем куске), спуск с неё на восток
+        using var world = new NavWorld(Here, Flat,
+            links: [Link(NavLinkKind.Jump, 511, 520, 0, 517, 520, 1.4f), Link(NavLinkKind.Descent, 523.5f, 520, 1.4f, 528, 520, 0)],
+            bodies: [Bricks.Box(515, 515, -1, 525, 525, 1.4f)]);
+
+        // Прыжки выключены (по умолчанию): на плиту — только до ближайшего места
+        Assert.Equal(NavRouteStatus.Nearest, world.Path(500, 520, 0, 520, 520, 1.4f).Status);
+
+        // С плиты — спуском: начало на плите, следующая точка — место приземления
+        var down = world.Path(520, 520, 1.4f, 540, 520, 0);
+        Assert.Equal(NavRouteStatus.Found, down.Status);
+        var d = IndexOf(down, NavArea.Descent);
+        Assert.True(d >= 0, string.Join("; ", down.Points));
+        Assert.InRange(down.Points[d].At.Height, 1.35f, 1.45f);
+        Assert.InRange(down.Points[d + 1].At.X, 527.5f, 528.5f);
+        Assert.InRange(down.Points[d + 1].At.Height, -0.05f, 0.05f);
+        // Спуски выключены — как раньше: вниз пути нет
+        Assert.Equal(NavRouteStatus.Nearest, world.Path(520, 520, 1.4f, 540, 520, 0, new NavCosts { Descents = false }).Status);
+
+        // Прыжки включены: на плиту — прыжком; время — по дуге (дольше бега по той же длине)
+        var up = world.Path(500, 520, 0, 520, 520, 1.4f, WithJumps);
+        Assert.Equal(NavRouteStatus.Found, up.Status);
+        var j = IndexOf(up, NavArea.Jump);
+        Assert.True(j >= 0, string.Join("; ", up.Points));
+        Assert.InRange(up.Points[j].At.X, 510.5f, 511.5f);
+        Assert.InRange(up.Points[j + 1].At.X, 516.5f, 517.5f);
+        Assert.InRange(up.Points[j + 1].At.Height, 1.35f, 1.45f);
+        Assert.True(up.Seconds > up.Length / NavCosts.RunSpeed + 0.5f, $"{up.Seconds} с на {up.Length} м");
+
+        // Остаток пути через переход — проходим, цена — как у поиска; прыжки выключены — непроходим
+        var rest = up.Points.Skip(1).ToList();
+        Assert.InRange(world.Nav.RouteCost(up.Points[0].At, rest, WithJumps).Result ?? -1, up.Cost - 0.5f, up.Cost + 0.5f);
+        Assert.Null(world.Nav.RouteCost(up.Points[0].At, rest).Result);
+
+        // NPC в кусках начала и конца прыжка — куски перестроены, переход жив
+        world.Nav.SetNpcs([new NavNpc(1, new Position(500, 0, 530), 0.4f, 1.8f), new NavNpc(2, new Position(517, 1.4f, 524), 0.4f, 1.8f)]);
+        world.Settle();
+        Assert.True(IndexOf(world.Path(500, 520, 0, 520, 520, 1.4f, WithJumps), NavArea.Jump) >= 0);
+    }
+
+    [Fact]
+    public void RampNearbyIsTakenAndFarRampIsJumped()
+    {
+        // Длинная плита 1,4 м x 515…525, y 480…560; пандус — с её восточного края у северного конца; прыжок на неё — с запада у y = 500
+        using var world = new NavWorld((480, 470, 560, 580), Flat, links: [Link(NavLinkKind.Jump, 511, 500, 0, 517, 500, 1.4f)],
+            bodies: [Bricks.Box(515, 480, -1, 525, 560, 1.4f), Bricks.Ramp(525, 552, -1, 532, 558, 1.4f, 0)]);
+
+        // У северного конца пандус ближе прыжка
+        var near = world.Path(505, 552, 0, 520, 552, 1.4f, WithJumps);
+        Assert.Equal(NavRouteStatus.Found, near.Status);
+        Assert.True(IndexOf(near, NavArea.Jump) < 0, string.Join("; ", near.Points));
+        Assert.Contains(near.Points, p => p.At.X > 524);
+
+        // В 50 м от пандуса — прыжок
+        var far = world.Path(505, 500, 0, 520, 500, 1.4f, WithJumps);
+        Assert.Equal(NavRouteStatus.Found, far.Status);
+        Assert.True(IndexOf(far, NavArea.Jump) >= 0, string.Join("; ", far.Points));
+        Assert.InRange(far.Length, 15, 25);
     }
 
     [Fact]
