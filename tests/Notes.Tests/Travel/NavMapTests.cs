@@ -491,6 +491,22 @@ public class NavMapTests
     }
 
     [Fact]
+    public void ClosedPavilionAnswersNearestInTime()
+    {
+        // Павильон без входа (стены 4 м вокруг x, y 512…528), рядом плита с прыжком на неё: цель внутри — «до ближайшего места»
+        // в пределе времени, а не перебор до предела
+        using var world = new NavWorld(Here, Flat, links: [Link(NavLinkKind.Jump, 531, 540, 0, 537, 540, 1.4f)], bodies:
+        [
+            Bricks.Box(512, 512, -1, 528, 513, 4), Bricks.Box(512, 527, -1, 528, 528, 4),
+            Bricks.Box(512, 513, -1, 513, 527, 4), Bricks.Box(527, 513, -1, 528, 527, 4),
+            Bricks.Box(535, 535, -1, 545, 545, 1.4f),
+        ]);
+        var route = world.Path(500, 520, 0, 520, 520, 0, WithJumps);
+        Assert.Equal(NavRouteStatus.Nearest, route.Status);
+        Assert.True(route.SearchTime < WithJumps.MaxTime, $"{route.SearchTime.TotalMilliseconds} мс");
+    }
+
+    [Fact]
     public void SearchLimitAnswersTooLong()
     {
         using var world = new NavWorld(Here, Flat, bodies: [Bricks.Box(518, 518, -1, 522, 522, 3)]);
