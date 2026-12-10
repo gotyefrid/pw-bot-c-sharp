@@ -197,8 +197,10 @@ public sealed class GroundDrive : IDrive
     public static readonly TimeSpan NoMeshLogEvery = TimeSpan.FromSeconds(30), LoadingWait = TimeSpan.FromSeconds(10);
     // Сошёл с этажа — путь заново не чаще этого (падает с плиты — несколько шагов подряд)
     private static readonly TimeSpan FloorReplanEvery = TimeSpan.FromSeconds(1);
-    // Конец пути не у цели (поиск не уложился в предел, этаж) — путь заново оттуда, не больше раз
+    // Конец пути не у цели (поиск не уложился в предел, этаж) — путь заново оттуда, не больше раз; новый путь должен вести ближе к
+    // цели хотя бы на RestartProgress м
     public const int MaxRestarts = 3;
+    private const float RestartProgress = 1f;
     // Та же команда — ближе этого к посланной, м
     private const float SameCommand = 0.3f;
     // Новый путь заменяет годный старый, только если дешевле на секунду бега и на 10 % (иначе у цели перс петлял между почти равными)
@@ -497,6 +499,13 @@ public sealed class GroundDrive : IDrive
                 Arrive(now, at, swim, $"ближе нельзя: {route.Reason}");
             else if (route.Status != NavRouteStatus.Found)
                 Fail($"не дойти: {route.Reason}", at, swim);
+            return;
+        }
+        // Путь заново с конца прежнего (поиск не уложился в предел) не ближе к цели — лучшее место уже здесь: не дойти сразу
+        if (_routeEnded && _leg == _goal && route.Status == NavRouteStatus.TooLong
+            && Flat(route.Points[route.Points.Count - 1].At, _goal) > Flat(at, _goal) - RestartProgress)
+        {
+            Fail($"не дойти: {route.Reason}", at, swim);
             return;
         }
         if (_status != DriveStatus.Walking || _route is null || force)

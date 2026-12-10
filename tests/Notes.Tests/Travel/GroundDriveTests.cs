@@ -372,6 +372,22 @@ public class GroundDriveTests
     }
 
     [Fact]
+    public void TooLongSearchWithoutProgressFailsAtOnce()
+    {
+        // Цель недостижима, поиск не укладывается: лучшее место всегда одно — дошли до него, путь заново оттуда не ближе к цели —
+        // «не дойти» сразу, без трёх перезапусков
+        var map = new ScriptMap { Path = from => ScriptMap.Route(from, NavRouteStatus.TooLong, 1, (5, 0)) };
+        var drive = new GroundDrive(map, Bricks.Flat(0), At(100, 0));
+        var body = new FakeBody(Bricks.Flat(0), At(0, 0));
+        var run = new DriveRun(drive, body);
+        var state = run.Go(30);
+        Assert.Equal(DriveStatus.Failed, state.Status);
+        Assert.Contains("не посчитался", state.Reason);
+        Assert.InRange(body.At.X, 4, 6);
+        Assert.DoesNotContain(run.Log, l => l.Contains("путь заново отсюда (2/"));
+    }
+
+    [Fact]
     public void LimitStopsWithStand()
     {
         var map = new ScriptMap { Path = from => ScriptMap.Route(from, NavRouteStatus.Found, 1, (100, 0)) };
