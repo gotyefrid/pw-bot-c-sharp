@@ -9,8 +9,9 @@ namespace Notes.Core.Travel;
 /// Переходы куска (off-mesh связи) при постройке: спуск с края выше ступеньки и прыжок (одинарный, двойной) на уступ, камень,
 /// через стенку. Откуда — край проходимого после эрозии (клетки суши, у которых по одной из 4 сторон не пол), по точке на
 /// <see cref="EdgeStep"/> м края; что за краем и куда сесть — по <see cref="Land"/> (те же файлы карты). Начало перехода — всегда
-/// в своём куске, конец — где угодно ближе <see cref="Reach"/> м (свой или соседний кусок). Пределы и шаги — константы: поменяли —
-/// +1 к версии склада (<see cref="NavStore.FormatVersion"/>), иначе старые части не перестроятся.
+/// в своём куске, конец — где угодно ближе <see cref="Reach"/> м (свой или соседний кусок). Где сетки точно нет (проверка <c>off</c>
+/// от строителя: Detour там конец не свяжет), начала и концы не берём. Пределы и шаги — константы: поменяли — +1 к версии склада
+/// (<see cref="NavStore.FormatVersion"/>), иначе старые части не перестроятся.
 /// <para>Из любых потоков: своё состояние — только в вызове, <see cref="Land"/> безопасна.</para>
 /// </summary>
 public sealed class NavLinkFinder(Land land)
@@ -71,9 +72,10 @@ public sealed class NavLinkFinder(Land land)
 
     /// <summary>
     /// Переходы куска с началом в прямоугольнике <paramref name="tile"/>: край — по эродированному <paramref name="chf"/> куска (без
-    /// полосы геометрии вокруг). Порядок — от дешёвых относительно прямой, не больше <see cref="MaxPerTile"/>.
+    /// полосы геометрии вокруг). <paramref name="off"/> (x, y, h) — точно не на сетке: там начала и концы не берём. Без прорежения
+    /// (<see cref="Thin"/>).
     /// </summary>
-    public List<NavLink> Find(RcCompactHeightfield chf, (float MinX, float MinY, float MaxX, float MaxY) tile)
+    public List<NavLink> Find(RcCompactHeightfield chf, (float MinX, float MinY, float MaxX, float MaxY) tile, Func<float, float, float, bool>? off = null)
     {
         var found = new List<NavLink>();
         var every = Math.Max(1, (int)Math.Round(EdgeStep / chf.cs));
@@ -97,15 +99,16 @@ public sealed class NavLinkFinder(Land land)
                         if (con != RcRecast.RC_NOT_CONNECTED && chf.areas[chf.cells[x + ox + (z + oz) * chf.width].index + con] != (int)NavArea.Null)
                             continue;
                         float ex = chf.bmin.X + (x + 0.5f) * chf.cs, ey = chf.bmin.Z + (z + 0.5f) * chf.cs;
-                        FromEdge(ex, ey, chf.bmin.Y + span.y * chf.ch, ox, oz, tile, found);
+                        FromEdge(ex, ey, chf.bmin.Y + span.y * chf.ch, ox, oz, tile, found, off);
                     }
                 }
             }
-        return Thin(found);
+        return found;
     }
 
     // Переходы с точки края (ex; ey) с полом около h, наружу — (nx; ny)
-    private void FromEdge(float ex, float ey, float h, float nx, float ny, (float MinX, float MinY, float MaxX, float MaxY) tile, List<NavLink> found)
+    private void FromEdge(float ex, float ey, float h, float nx, float ny, (float MinX, float MinY, float MaxX, float MaxY) tile, List<NavLink> found,
+        Func<float, float, float, bool>? off)
     {
         if (land.Support(ex, ey, h) is not { Kind: not FloorKind.Water } foot)
             return;
@@ -120,9 +123,9 @@ public sealed class NavLinkFinder(Land land)
         for (var side = -1; side <= 1; side++)
         {
             float dx = side == 0 ? nx : (nx - side * ny) * Diagonal, dy = side == 0 ? ny : (ny + side * nx) * Diagonal;
-            if (Descent(ex, ey, h0, dx, dy) is { } descent)
+            if (Descent(ex, ey, h0, dx, dy, off) is { } descent)
                 found.Add(descent);
-            if (jumps && Jump(ex, ey, h0, dx, dy, tile) is { } jump)
+            if (jumps && Jump(ex, ey, h0, dx, dy, tile, off) is { } jump)
                 found.Add(jump);
         }
     }
@@ -133,7 +136,7 @@ public sealed class NavLinkFinder(Land land)
     /// пол не выше старта + ступенька и тело не задевает тел ни на бегу, ни при падении. Пол на уровне старта дальше 2 ×
     /// <see cref="Look"/> — здесь не край, спуска нет.
     /// </summary>
-    public NavLink? Descent(float ex, float ey, float h0, float dx, float dy)
+    public NavLink? Descent(float ex, float ey, float h0, float dx, float dy, Func<float, float, float, bool>? off = null)
     {
         var drop = float.MaxValue;
         for (var r = Step; r <= Reach; r += Step)
@@ -157,7 +160,7 @@ public sealed class NavLinkFinder(Land land)
             drop = Math.Min(drop, r);
             if (floor is { Kind: FloorKind.Ground, Slope: > HostBody.MaxGroundSlope } || r < drop + Margin - Step / 2)
                 continue;
-            if (Lands(x, y, floor, water: true) && FallClear(x, y, h0, floor.Height))
+            if (Lands(x, y, floor, water: true) && FallClear(x, y, h0, floor.Height) && off?.Invoke(x, y, floor.Height) != true)
                 return new NavLink(NavLinkKind.Descent, ex, h0, ey, x, floor.Height, y, Radius);
         }
         return null;
@@ -168,7 +171,8 @@ public sealed class NavLinkFinder(Land land)
     /// куске, на том же полу), обе дуги (<see cref="Arc"/> «с места» и «с разбега») садятся на один пол. Годен одинарный с какого-нибудь
     /// старта — он (ближний), иначе двойной с ближнего старта, где он годен.
     /// </summary>
-    public NavLink? Jump(float ex, float ey, float h0, float dx, float dy, (float MinX, float MinY, float MaxX, float MaxY) tile)
+    public NavLink? Jump(float ex, float ey, float h0, float dx, float dy, (float MinX, float MinY, float MaxX, float MaxY) tile,
+        Func<float, float, float, bool>? off = null)
     {
         NavLink? twice = null;
         for (var back = BackMin; back <= BackMax + 1e-3f; back += BackStep)
@@ -179,21 +183,25 @@ public sealed class NavLinkFinder(Land land)
             // Сзади стена, обрыв или вода — дальше назад не на этом полу
             if (land.Footing(sx, sy, h0) is not { } hs || Math.Abs(hs - h0) > Climb)
                 break;
-            if (Pair(sx, sy, hs, dx, dy, NavLinkKind.Jump, out var end, out var aside) is { } single)
+            // Старт по диагонали от края — бывает за сеткой (эрозия срезала угол): дальше назад
+            if (off?.Invoke(sx, sy, hs) == true)
+                continue;
+            if (Pair(sx, sy, hs, dx, dy, NavLinkKind.Jump, out var end, out var aside, off) is { } single)
                 return single;
             // Сел на тот же уровень, а пешком рядом пройти можно, — с других стартов так же: в эту сторону прыгать незачем
             if (aside)
                 return twice;
             // Одинарный решился до второго нажатия — у двойного та же дуга
             if (twice is null && end > JumpArc.SecondTime)
-                twice = Pair(sx, sy, hs, dx, dy, NavLinkKind.Jump2, out _, out _);
+                twice = Pair(sx, sy, hs, dx, dy, NavLinkKind.Jump2, out _, out _, off);
         }
         return twice;
     }
 
     // Обе дуги со старта — на один пол; переход — к месту «с места» (короче: водитель над ним встаёт и падает отвесно)
     // aside — сели на уровень старта, а пешком рядом пройти можно
-    private NavLink? Pair(float sx, float sy, float hs, float dx, float dy, NavLinkKind kind, out float end, out bool aside)
+    private NavLink? Pair(float sx, float sy, float hs, float dx, float dy, NavLinkKind kind, out float end, out bool aside,
+        Func<float, float, float, bool>? off)
     {
         aside = false;
         if (Arc(sx, sy, hs, dx, dy, kind, Liftoff, out end) is not { } stand
@@ -211,6 +219,8 @@ public sealed class NavLinkFinder(Land land)
                 return null;
             }
         }
+        if (off?.Invoke(stand.X, stand.Y, stand.H) == true)
+            return null;
         return new NavLink(kind, sx, hs, sy, stand.X, stand.H, stand.Y, Radius, stand.Model ? NavLinkFlags.OntoModel : NavLinkFlags.None);
     }
 

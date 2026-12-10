@@ -32,17 +32,20 @@ public sealed class NavSlopeLinks(Land land, NavLinkFinder finder)
     private static readonly float MaxTan = (float)Math.Tan(HostBody.MaxGroundSlope * Math.PI / 180);
     private static readonly float Diagonal = (float)Math.Sqrt(0.5);
 
-    /// <summary>Прыжки по склону с началом в прямоугольнике куска <paramref name="tile"/> (без прорежения — <see cref="NavLinkFinder.Thin"/>).</summary>
-    public List<NavLink> Find((float MinX, float MinY, float MaxX, float MaxY) tile)
+    /// <summary>
+    /// Прыжки по склону с началом в прямоугольнике куска <paramref name="tile"/> (без прорежения — <see cref="NavLinkFinder.Thin"/>);
+    /// <paramref name="off"/> (x, y, h) — точно не на сетке: там начала и концы не берём.
+    /// </summary>
+    public List<NavLink> Find((float MinX, float MinY, float MaxX, float MaxY) tile, Func<float, float, float, bool>? off = null)
     {
         var found = new List<NavLink>();
         for (var y = tile.MinY + Cell / 2; y < tile.MaxY; y += Cell)
             for (var x = tile.MinX + Cell / 2; x < tile.MaxX; x += Cell)
-                From(x, y, found);
+                From(x, y, found, off);
         return found;
     }
 
-    private void From(float x, float y, List<NavLink> found)
+    private void From(float x, float y, List<NavLink> found, Func<float, float, float, bool>? off)
     {
         // Рельеф под ногами (не вода, не верх модели), встать можно
         if (land.GroundAt(x, y) is not { } g || land.WaterSurface(x, y) >= g || land.Footing(x, y, g) is not { } h || Math.Abs(h - g) > 0.1f)
@@ -53,7 +56,7 @@ public sealed class NavSlopeLinks(Land land, NavLinkFinder finder)
             return;
         float gx = (e - w) / (2 * d), gy = (n - s) / (2 * d);
         var tan = (float)Math.Sqrt(gx * gx + gy * gy);
-        if (tan < MinTan || tan > MaxTan)
+        if (tan < MinTan || tan > MaxTan || off?.Invoke(x, y, h) == true)
             return;
         // Вверх по уклону — (ux; uy); вниз — обратно
         float ux = gx / tan, uy = gy / tan;
@@ -62,7 +65,7 @@ public sealed class NavSlopeLinks(Land land, NavLinkFinder finder)
             {
                 float fx = way * ux, fy = way * uy;
                 float dx = side == 0 ? fx : (fx - side * fy) * Diagonal, dy = side == 0 ? fy : (fy + side * fx) * Diagonal;
-                if (Jump(x, y, h, dx, dy) is { } link)
+                if (Jump(x, y, h, dx, dy, off) is { } link)
                     found.Add(link);
             }
     }
@@ -71,7 +74,7 @@ public sealed class NavSlopeLinks(Land land, NavLinkFinder finder)
     /// Прыжок по склону со старта (x; y) с полом h в сторону (dx; dy): «с места» сел на рельеф, переход дешевле бега туда же по
     /// рельефу, «с разбега» сел на тот же пол.
     /// </summary>
-    public NavLink? Jump(float x, float y, float h, float dx, float dy)
+    public NavLink? Jump(float x, float y, float h, float dx, float dy, Func<float, float, float, bool>? off = null)
     {
         const NavLinkKind kind = NavLinkKind.SlopeJump;
         if (finder.Arc(x, y, h, dx, dy, kind, NavLinkFinder.Liftoff, out _) is not { Model: false } stand)
@@ -79,7 +82,8 @@ public sealed class NavSlopeLinks(Land land, NavLinkFinder finder)
         float ax = stand.X - x, ah = stand.H - h, ay = stand.Y - y;
         if (RunCost(x, y, stand.X, stand.Y) is not { } run || JumpArc.Cost(kind, NavLinkFlags.None, ax, ah, ay, NavCosts.RunSpeed) >= run)
             return null;
-        if (finder.Arc(x, y, h, dx, dy, kind, 0, out _) is not { } far || Math.Abs(far.H - stand.H) > Climb)
+        if (finder.Arc(x, y, h, dx, dy, kind, 0, out _) is not { } far || Math.Abs(far.H - stand.H) > Climb
+            || off?.Invoke(stand.X, stand.Y, stand.H) == true)
             return null;
         return new NavLink(kind, x, h, y, stand.X, stand.H, stand.Y, NavLinkFinder.Radius);
     }
