@@ -227,10 +227,13 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
             return true;
         }
 
-        // К точке — водитель: в воздухе — полётом, по земле — по рельефу; агромобов обходим всегда (драка — только у точки)
-        if (!_walk.Active && distance > ArriveDistance)
+        // К точке — водитель: в воздухе — полётом, по земле — по рельефу; агромобов обходим всегда (драка — только у точки). В лог — когда
+        // поход начался: пока тело занято (зовём пета), поход не начинается, и строка шла бы каждый ход
+        var starting = !_walk.Active && distance > ArriveDistance;
+        var travel = Travel(c, point);
+        if (starting && _walk.Active)
             c.Log.Info((_inAir == true ? "Лечу к " : "Иду к ") + where);
-        switch (Travel(c, point))
+        switch (travel)
         {
             case DriveStatus.Walking:
                 Status = (_inAir == true ? "лечу к " : "иду к ") + where;
