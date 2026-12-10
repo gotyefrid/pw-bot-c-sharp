@@ -31,6 +31,8 @@ internal static class SpeedCommand
             seconds = 60;
         var target = args.Contains("--target");
         var resource = args.Contains("--resource");
+        var jump = args.Contains("--jump");
+        (int? Jumps, int Hp, bool? Flying)? last = null;
         var roots = GameRoots.Find(game, game.MainModuleBase, profile.Data);
         var reader = new WorldReader(game, roots, profile.Data, _ => null);
         var samples = new List<Sample>();
@@ -49,6 +51,14 @@ internal static class SpeedCommand
             if (target && (world.Target is { } t))
                 Console.WriteLine($"{clock.Elapsed.TotalSeconds,6:0.0} с  до цели {t.Offset.Direct,5:0.00} м (по карте {t.Offset.Horizontal,5:0.00})"
                                   + $"  HP {t.Hp}{(host.IsCasting ? "  каст" : "")}{(host.Gather is { Active: true } ? "  копаю" : "")}");
+            // --jump: только перемены — иначе 10 строк в секунду стоя
+            if (jump && (host.Jumps, host.Hp, host.Flying) is var now && now != last)
+            {
+                Console.WriteLine($"{clock.Elapsed.TotalSeconds,6:0.0} с  прыжков {host.Jumps?.ToString() ?? "?"}  HP {host.Hp}/{host.MaxHp}  "
+                                  + $"h {host.Position.Height:0.00}  вверх {host.JumpSpeed:+0.0;-0.0;0.0} м/с  ({host.Position.X:0.0}; {host.Position.Y:0.0})"
+                                  + (host.Flying == true ? "  полёт" : ""));
+                last = now;
+            }
             if (clock.Elapsed.TotalSeconds >= nextPrint)
             {
                 var from = samples.Where(s => s.T <= nextPrint - 1).DefaultIfEmpty(samples[0]).Last();
