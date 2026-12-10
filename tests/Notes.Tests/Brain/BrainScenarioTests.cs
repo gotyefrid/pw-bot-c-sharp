@@ -702,8 +702,46 @@ public class BrainScenarioTests
         var far = _world.AddMob(0x80000001, "Волк", 300);
 
         Tick();
+        Tick();
 
         Assert.Equal($"select {far.Wid:X}", LastCall);
+    }
+
+    [Fact]
+    public void FarMobIsApproachedBeforeTargeting()
+    {
+        // Дальнего моба клиент видит, но в цель не берёт: сначала подходим на «брать в цель не дальше» (с запасом 5 м)
+        Driver.Teleport = false;
+        _settings.Target.KillMobs = true;
+        _settings.Target.FarmRadius = 0;
+        _settings.Target.SelectDistance = 70;
+        _world.AddMob(0x80000001, "Волк", 100);
+
+        Tick();
+        Tick();
+
+        Assert.Equal(["drive (100,0; 0,0; h 0,0) дальность 65 — Волк"], _actions.Calls);
+        Assert.StartsWith("подхожу к Волк", Brain.Status);
+
+        // Дошли на 60 м — берём в цель
+        _world.Position = new Position(40, 0, 0);
+        Driver.Finish(DriveStatus.Arrived);
+        Tick();
+        Tick();
+
+        Assert.Equal("select 80000001", LastCall);
+    }
+
+    [Fact]
+    public void MobWithinSelectDistanceIsTargetedAtOnce()
+    {
+        _settings.Target.KillMobs = true;
+        _settings.Target.FarmRadius = 0;
+        var wolf = _world.AddMob(0x80000001, "Волк", 69);
+
+        Tick();
+
+        Assert.Equal([$"select {wolf.Wid:X}"], _actions.Calls);
     }
 
     [Fact]
@@ -2495,9 +2533,11 @@ public class BrainScenarioTests
         _world.AddMob(0x80000001, "Волк", 10);
         _world.AddMob(0x80000002, "Кабан", 95);
 
+        // Кабан дальше «брать в цель не дальше» (70 м): сначала подход, потом цель
+        Tick();
         Tick();
 
-        Assert.Equal(["select 80000002"], _actions.Calls);
+        Assert.Equal("select 80000002", LastCall);
     }
 
     [Fact]

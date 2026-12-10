@@ -686,6 +686,11 @@
                       ToolTip="Выключено — бот только пьёт банки и следит за петом" />
             <CheckBox Style="{StaticResource Switch}" Content="Сначала тех, кто бьёт меня или пета" IsChecked="{Binding Settings.Target.PreferAggressive}" />
             <DockPanel Style="{StaticResource SettingRow}">
+              <TextBlock Text="Брать в цель не дальше, м" VerticalAlignment="Center"
+                         ToolTip="Дальнего моба игра показывает, но в цель не берёт. Моб дальше — бот сначала подходит к нему на это расстояние" />
+              <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Text="{Binding Settings.Target.SelectDistance, UpdateSourceTrigger=PropertyChanged}" />
+            </DockPanel>
+            <DockPanel Style="{StaticResource SettingRow}">
               <TextBlock Text="Радиус фарма, м" VerticalAlignment="Center"
                          ToolTip="Новые цели (мобы, ресурсы) — только в этом радиусе от центра фарма. Кто бьёт вас или пета — всегда. 0 — без ограничения" />
               <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Text="{Binding Settings.Target.FarmRadius, UpdateSourceTrigger=PropertyChanged}" />

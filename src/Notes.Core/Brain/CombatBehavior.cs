@@ -76,6 +76,7 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
     public bool Tick(BrainContext c)
     {
         _tickedAt = c.Now;
+        _walkToSelect = false;
         // Удары пета этого снимка — до выбора цели (Observe приходит после хода)
         _petTags.Observe(c.World);
         var fight = c.Fight;
@@ -97,8 +98,8 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
             FightPhase.Looting => AttackedWhileLooting(c),
             _ => Search(c),
         };
-        // Боя нет (убит, бросили) — подход к мобу не нужен: тело — луту и остальным уже на этом ходу
-        if (fight.Phase != FightPhase.Fighting)
+        // Боя нет (убит, бросили) — подход к мобу не нужен: тело — луту и остальным уже на этом ходу (кроме подхода, чтобы взять в цель)
+        if (fight.Phase != FightPhase.Fighting && !_walkToSelect)
             _walk.Stop(c);
         return busy;
     }
@@ -126,8 +127,7 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
                 return Fight(c);
             }
 
-            Status = $"выбираю цель {enemy.Name}";
-            return c.Submit(new SelectTargetAction(enemy));
+            return Select(c, enemy);
         }
 
         var current = w.Target is { } t && TargetSelector.IsAllowed(t, target) && !_gaveUp.ContainsKey(t.Wid) && InArea(c, t.Position) ? t : null;
@@ -144,6 +144,29 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         {
             StartFight(c, mob, aggressor is not null ? "бьёт нас" : "");
             return Fight(c);
+        }
+
+        return Select(c, mob);
+    }
+
+    // Подходим к мобу, чтобы взять его в цель (на этом ходу поход не бросать)
+    private bool _walkToSelect;
+
+    // Ближе «брать в цель не дальше» на столько: моб шагнёт — всё ещё берётся
+    private const float SelectMargin = 5f;
+
+    // Дальнего моба клиент видит, но в цель не берёт — сначала подходим на «брать в цель не дальше»
+    private bool Select(BrainContext c, NpcInfo mob)
+    {
+        var distance = c.Settings.Target.SelectDistance;
+        if (mob.Offset.Direct > distance)
+        {
+            _walkToSelect = true;
+            if (_walk.Approach(c, mob.Position, mob.Name, distance - SelectMargin) != DriveStatus.Arrived)
+            {
+                Status = $"подхожу к {mob.Name}, чтобы взять в цель: {mob.Offset}";
+                return true;
+            }
         }
 
         Status = $"выбираю цель {mob.Name}";

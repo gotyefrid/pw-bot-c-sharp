@@ -186,6 +186,7 @@ public sealed class BotSettings
         Target.MobNames = MobNameFilter.Clean(Target.MobNames);
         Target.MobTimeoutSeconds = Clamp(Target.MobTimeoutSeconds, 10, 3600);
         Target.FarmRadius = Clamp(Target.FarmRadius, 0, 500);
+        Target.SelectDistance = Clamp(Target.SelectDistance, 10, 200);
         Target.WalkUpTo = Clamp(Target.WalkUpTo, 0, 3000);
         Target.TravelHeight = Clamp(Target.TravelHeight, 0, MaxFlightHeight);
         Target.FarmPoints = FarmPoint.Clean(Target.FarmPoints);
@@ -383,6 +384,13 @@ public sealed class TargetSettings : SettingsPart
     private int _mobTimeoutSeconds = 120;
     /// <summary>Сколько секунд биться с одним мобом, прежде чем бросить.</summary>
     public int MobTimeoutSeconds { get => _mobTimeoutSeconds; set => Set(ref _mobTimeoutSeconds, value); }
+
+    private int _selectDistance = 70;
+    /// <summary>
+    /// Брать в цель не дальше, м: дальнего моба клиент видит, но в цель не берёт — бот сначала подходит на это расстояние (по прямой,
+    /// с высотой).
+    /// </summary>
+    public int SelectDistance { get => _selectDistance; set => Set(ref _selectDistance, value); }
 
     private int _farmRadius = 60;
     /// <summary>
