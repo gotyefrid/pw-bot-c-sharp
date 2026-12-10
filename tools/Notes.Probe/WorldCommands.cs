@@ -23,6 +23,10 @@ internal static class WorldCommands
         var reader = CreateReader(profile, game, out var names, icons);
         Console.WriteLine(names.Count > 0 ? $"Названия скиллов: {names.Count} из {Path.GetFileName(names.Source)}" : "Названия скиллов не прочитаны");
         Console.Write(Describe(reader.Read(), full: true, icons));
+        // Перс водителя — свой короткий блок памяти: сверка, что прыжки в нём читаются
+        var d = reader.ReadDriveHost();
+        Console.WriteLine($"Водитель: {d.At}, в воде {d.InWater?.ToString() ?? "?"}, летит {d.Flying?.ToString() ?? "?"}, прыжков "
+                          + $"{d.Jumps?.ToString() ?? "?"}, скорость вверх {d.RiseSpeed?.ToString("0.0#") ?? "?"} м/с");
         return 0;
     }
 
