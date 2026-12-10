@@ -308,6 +308,31 @@ public class RouteScenarioTests
     }
 
     [Fact]
+    public void GroundPetIsSummonedOnlyAfterLandingFallEnds()
+    {
+        // Слез с полётника — «в полёте» уже нет, а перс ещё падает: посадку не бросаем («стоять» в воздухе) и пета не зовём (каст на
+        // лету игра сбивает — «не подтвердилось за 8 с»), пока водитель не сел
+        ResourceWithAggressiveWolf(Habitat.Ground);
+        _world.Position = new Position(10, 30, 0);
+        Tick();
+        Tick();
+        Assert.Equal("drive (10,0; 0,0; h 30,0) воздух сесть — посадки", _actions.Calls.Last());
+
+        _world.Flying = false;
+        _world.Position = new Position(10, 20, 0);
+        for (var i = 0; i < 4; i++)
+            Tick();
+        Assert.DoesNotContain("summon 1", _actions.Calls);
+        Assert.DoesNotContain(_actions.Calls, c => c.EndsWith("стоять"));
+
+        _world.Position = new Position(10, 0, 0);
+        Driver.Finish(DriveStatus.Arrived);
+        for (var i = 0; i < 4; i++)
+            Tick();
+        Assert.Contains("summon 1", _actions.Calls);
+    }
+
+    [Fact]
     public void ResourceDugWithGroundPetAhead_TakeOffDoesNotSwapPet()
     {
         // 04.12: выкопали ресурс с наземным петом, позванным заранее, взлетели к следующей точке — «здесь нужен из
