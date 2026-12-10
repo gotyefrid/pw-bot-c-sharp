@@ -722,10 +722,13 @@ public sealed class NavMap : IDriveMap, IDisposable
         {
             var p = straight[i].pos;
             // Начало перехода — угол с флагом, следующий — его конец; вид — у многоугольника перехода, коридор дальше — после него
-            var link = (straight[i].flags & DtStraightPathFlags.DT_STRAIGHTPATH_OFFMESH_CONNECTION) != 0;
+            var linkRef = (straight[i].flags & DtStraightPathFlags.DT_STRAIGHTPATH_OFFMESH_CONNECTION) != 0 ? straight[i].refs
+                // Перс у самого начала перехода: Detour пропускает портал у начала пути — угол без флага, переход — следом в коридоре
+                : i == 0 && count > 1 && LinkStart(corridor[1]) is { } s && RcVec3f.Distance(s, p) < 0.05f ? corridor[1] : 0;
+            var link = linkRef != 0;
             if (link)
-                cursor = Math.Max(cursor, Array.IndexOf(corridor, straight[i].refs, cursor, count - cursor) + 1);
-            var area = link ? AreaOf(straight[i].refs)
+                cursor = Math.Max(cursor, Array.IndexOf(corridor, linkRef, cursor, count - cursor) + 1);
+            var area = link ? AreaOf(linkRef)
                 : i + 1 < corners ? AreaBetween(p, straight[i + 1].pos, corridor, count, ref cursor) : AreaOf(corridor[count - 1]);
             var floor = _land.FloorNear(p.X, p.Z, p.Y)?.Height ?? p.Y;
             var point = new NavPoint(new Position(p.X, floor, p.Z), area, p.Y);
@@ -954,6 +957,13 @@ public sealed class NavMap : IDriveMap, IDisposable
             }
         }
         return AreaOf(corridor[Math.Min(cursor, count - 1)]);
+    }
+
+    // Начало перехода (вершина в сетке); не переход — null
+    private RcVec3f? LinkStart(long poly)
+    {
+        _mesh.GetTileAndPolyByRefUnsafe(poly, out var tile, out var p);
+        return p.GetPolyType() == DtPolyTypes.DT_POLYTYPE_OFFMESH_CONNECTION ? Vertex(tile.data, p.verts[0]) : null;
     }
 
     private NavArea AreaOf(long poly)

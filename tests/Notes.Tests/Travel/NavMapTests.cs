@@ -430,6 +430,32 @@ public class NavMapTests
     }
 
     [Fact]
+    public void RouteStartingAtLinkHasKindOnFirstPoint()
+    {
+        // Водитель читает переход так: вид перехода — у точки начала, следующая — место приземления. Перс стоит у самого начала
+        // прыжка — это первая точка пути; вид только у неё, у приземления — вид пола плиты
+        using var world = new NavWorld(Here, Flat, links: [Link(NavLinkKind.Jump, 511, 520, 0, 517, 520, 1.4f)],
+            bodies: [Bricks.Box(515, 515, -1, 525, 525, 1.4f)]);
+        var at = world.Path(511, 520, 0, 520, 520, 1.4f, WithJumps);
+        Assert.Equal(NavRouteStatus.Found, at.Status);
+        Assert.True(at.Points[0].Area == NavArea.Jump, string.Join("; ", at.Points));
+        Assert.InRange(at.Points[1].At.X, 516.5f, 517.5f);
+        Assert.InRange(at.Points[1].At.Height, 1.35f, 1.45f);
+        Assert.Single(at.Points, p => NavLink.KindOf(p.Area) is not null);
+        // Остаток пути водителя от этого места (все точки пути, первая — начало прыжка) — проходим
+        Assert.NotNull(world.Nav.RouteCost(new Position(511, 0, 520), at.Points, WithJumps).Result);
+
+        // В метре до начала: первая точка — перс, вторая — начало прыжка
+        var before = world.Path(510, 520, 0, 520, 520, 1.4f, WithJumps);
+        Assert.Equal(NavRouteStatus.Found, before.Status);
+        Assert.Null(NavLink.KindOf(before.Points[0].Area));
+        Assert.Equal(NavArea.Jump, before.Points[1].Area);
+        Assert.InRange(before.Points[1].At.X, 510.5f, 511.5f);
+        Assert.InRange(before.Points[2].At.X, 516.5f, 517.5f);
+        Assert.Single(before.Points, p => NavLink.KindOf(p.Area) is not null);
+    }
+
+    [Fact]
     public void RampNearbyIsTakenAndFarRampIsJumped()
     {
         // Длинная плита 1,4 м x 515…525, y 480…560; пандус — с её восточного края у северного конца; прыжок на неё — с запада у y = 500
