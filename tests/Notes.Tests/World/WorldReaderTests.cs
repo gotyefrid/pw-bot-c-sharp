@@ -1263,9 +1263,11 @@ public class WorldReaderTests
         Float(h.RunSpeed, 5.1f);
         Float(h.SwimSpeed, 3);
         Float(h.FlySpeed, 1000); // мусор — не скорость
+        _memory.WriteUInt32(host + h.JumpCount, 1);
+        Float(h.JumpSpeed, 4.5f);
 
         var drive = Reader(comeback).ReadDriveHost(hasFlyer: true);
 
-        Assert.Equal(new Notes.Core.Travel.DriveHost(new Position(100.5f, 20, -300), false, 5.1f, 3, true, true, null), drive);
+        Assert.Equal(new Notes.Core.Travel.DriveHost(new Position(100.5f, 20, -300), false, 5.1f, 3, true, true, null, 1, 4.5f), drive);
     }
 }

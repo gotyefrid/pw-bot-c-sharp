@@ -81,10 +81,11 @@ public readonly record struct DriveCommand(DriveMove Move, Position To);
 
 /// <summary>
 /// Перс для водителя: ноги и «плывёт» из памяти (null — флага на сервере нет: по файлам), скорости бега, плавания и полёта с бафами
-/// (null — не прочитаны: цены по умолчанию), летит ли (null — поле не найдено для сервера) и есть ли полётник.
+/// (null — не прочитаны: цены по умолчанию), летит ли (null — поле не найдено для сервера) и есть ли полётник. Прыжки: сколько раз
+/// прыгнул, пока в воздухе (0 — на земле, 1, 2 — двойной), и скорость вверх, м/с (минус — падает); null — поле не найдено.
 /// </summary>
 public readonly record struct DriveHost(Position At, bool? InWater = null, float? Run = null, float? Swim = null, bool? Flying = null,
-    bool? HasFlyer = null, float? Fly = null);
+    bool? HasFlyer = null, float? Fly = null, int? Jumps = null, float? RiseSpeed = null);
 
 /// <summary>Как идти.</summary>
 public sealed record DriveOptions

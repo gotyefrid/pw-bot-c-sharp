@@ -93,7 +93,7 @@ public sealed class WorldReader
         _hostSize = BlockSize(h.NamePointer, h.CastFlag, h.Wid, h.Level, h.Hp, h.Mp, h.MaxHp, h.MaxMp, h.TargetId, h.PetFoodCooldown,
             h.HpPotionCooldown, h.HpPotionCooldownFull, h.MpPotionCooldown, h.MpPotionCooldownFull,
             h.Location + 8, h.Inventory, h.Bank, h.Equipment, h.QuestItems, h.Skills, h.SkillsCount, h.PassiveSkills, h.PassiveSkillsCount, h.PetManager, h.GatherTarget, h.WorkMan, h.GatherElapsed, h.GatherTotal, h.CastingSkill, h.MoveEnv, h.Sitting, h.Exp, h.Chi, h.Money, h.StatPoints, h.Stats + 16, h.Class, h.JumpCount, h.JumpSpeed, h.RunSpeed, h.SwimSpeed, h.FlySpeed);
-        _driveHostSize = BlockSize(h.Location + 8, h.MoveEnv, h.RunSpeed, h.SwimSpeed, h.FlySpeed);
+        _driveHostSize = BlockSize(h.Location + 8, h.MoveEnv, h.RunSpeed, h.SwimSpeed, h.FlySpeed, h.JumpCount, h.JumpSpeed);
         var n = profile.Npc;
         // Расстояние из памяти не читаем — считаем из координат (WorldState); его смещение нужно только сверке в Probe selftest
         _npcSize = BlockSize(n.Wid, n.Tid, n.Type, n.State, n.Level, n.Hp, n.MaxHp, n.Target, n.CastTarget, n.AttackTarget, n.PetTarget, n.NamePointer, n.Location + 8, n.Essence,
@@ -162,7 +162,7 @@ public sealed class WorldReader
 
     /// <summary>
     /// Перс для водителя нового пути (раз в 0,1 с, свой экземпляр читателя): только часть блока перса — где, в воде ли, летит ли,
-    /// скорости. Полётник — из последнего снимка (<paramref name="hasFlyer"/>): снаряжение 10 раз в секунду не читаем.
+    /// скорости, прыжки. Полётник — из последнего снимка (<paramref name="hasFlyer"/>): снаряжение 10 раз в секунду не читаем.
     /// </summary>
     /// <exception cref="WorldNotReadyException">Перс не в мире.</exception>
     public Travel.DriveHost ReadDriveHost(bool? hasFlyer = null)
@@ -172,7 +172,8 @@ public sealed class WorldReader
         var env = h.MoveEnv == 0 ? (int?)null : block.Int32(h.MoveEnv);
         return new Travel.DriveHost(ReadPosition(block, h.Location), env is { } w ? w == MoveEnvWater : null,
             h.RunSpeed == 0 ? null : Speed(block.Float(h.RunSpeed)), h.SwimSpeed == 0 ? null : Speed(block.Float(h.SwimSpeed)),
-            env is { } a ? a == MoveEnvAir : null, hasFlyer, h.FlySpeed == 0 ? null : Speed(block.Float(h.FlySpeed)));
+            env is { } a ? a == MoveEnvAir : null, hasFlyer, h.FlySpeed == 0 ? null : Speed(block.Float(h.FlySpeed)),
+            h.JumpCount == 0 ? null : block.Int32(h.JumpCount), h.JumpSpeed == 0 ? null : block.Float(h.JumpSpeed));
     }
 
     /// <summary>Куда ведёт мастер телепортации вида <paramref name="tid"/>, даже вне видимости (см. <see cref="TeleportReader.DestinationsOf"/>).</summary>
