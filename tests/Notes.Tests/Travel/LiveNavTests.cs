@@ -117,6 +117,19 @@ public class LiveNavTests
     }
 
     [Fact]
+    public void DescentIsRunThenFallAndPageCarriesArcs()
+    {
+        var (top, down) = (new Position(10, 5, 0), new Position(14, 0, 0));
+        Assert.Equal([10f, 5, 0, 14, 5, 0, 14, 0, 0], NavScene.Arc(NavLinkKind.Descent, top, down));
+
+        var route = new NavRoute(NavRouteStatus.Found, "", [new NavPoint(top, NavArea.Descent, 5), new NavPoint(down, NavArea.Ground, 0)]);
+        var page = NavScene.Page(new FakeMap((_, _) => 0), 0, -10, 20, 10, [], [], route, top, down, "спуск",
+            [new NavLinkState(new NavLink(NavLinkKind.Descent, 10, 5, 0, 14, 0, 0, 0.5f), true, false)]);
+        Assert.Contains("\"arcs\":[[0,10,5,0,14,5,0,14,0,0]]", page);
+        Assert.Contains("\"links\":[[5,1,0,10,5,0,14,5,0,14,0,0]]", page);
+    }
+
+    [Fact]
     public void ServerAnswersPageStateSceneAndMesh()
     {
         var map = new FakeMap((_, _) => 0);
