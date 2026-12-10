@@ -40,7 +40,7 @@ public sealed class NavLinkFinder(Land land)
     public const float Margin = 1.25f;
 
     /// <summary>Старт прыжка — на столько назад от края, шагом <see cref="BackStep"/> (вплотную дуга задевает край), м.</summary>
-    public const float BackMin = 0.5f, BackMax = 6f, BackStep = 0.5f;
+    public const float BackMin = 0.5f, BackMax = 6f, BackStep = 1f;
 
     /// <summary>Шаг дуги и предел времени в воздухе, с (двойной с вершины +9 м на ровное — ~3,4 с).</summary>
     public const float Dt = 0.05f, MaxTime = 4f;
@@ -135,13 +135,17 @@ public sealed class NavLinkFinder(Land land)
     /// </summary>
     public NavLink? Descent(float ex, float ey, float h0, float dx, float dy)
     {
+        var drop = float.MaxValue;
         for (var r = Step; r <= Reach; r += Step)
         {
             float x = ex + dx * r, y = ey + dy * r;
-            if (land.GroundAt(x, y) is not { } g || g > h0 + Climb || land.Blocked(x, y, h0, Box) || land.Support(x, y, h0) is not { } floor)
+            if (land.GroundAt(x, y) is not { } g || g > h0 + Climb || land.Blocked(x, y, h0, Box))
                 return null;
+            // У края пол не нужен (опора по кругу ещё держит): только стены
             if (r < DescentMin)
                 continue;
+            if (land.Support(x, y, h0) is not { } floor)
+                return null;
             // Пол на уровне старта: у края — ещё опора по кругу (край плиты держит), дальше — здесь не обрыв
             if (floor.Height >= h0 - Climb)
             {
@@ -149,8 +153,9 @@ public sealed class NavLinkFinder(Land land)
                     return null;
                 continue;
             }
-            // По круче предела съезжаем дальше — сесть негде
-            if (floor is { Kind: FloorKind.Ground, Slope: > HostBody.MaxGroundSlope })
+            // По круче предела съезжаем дальше — сесть негде; ближе Margin за обрывом — край нижнего пола (Lands не пустит)
+            drop = Math.Min(drop, r);
+            if (floor is { Kind: FloorKind.Ground, Slope: > HostBody.MaxGroundSlope } || r < drop + Margin - Step / 2)
                 continue;
             if (Lands(x, y, floor, water: true) && FallClear(x, y, h0, floor.Height))
                 return new NavLink(NavLinkKind.Descent, ex, h0, ey, x, floor.Height, y, Radius);
@@ -174,18 +179,23 @@ public sealed class NavLinkFinder(Land land)
             // Сзади стена, обрыв или вода — дальше назад не на этом полу
             if (land.Footing(sx, sy, h0) is not { } hs || Math.Abs(hs - h0) > Climb)
                 break;
-            if (Pair(sx, sy, hs, dx, dy, NavLinkKind.Jump, out var end) is { } single)
+            if (Pair(sx, sy, hs, dx, dy, NavLinkKind.Jump, out var end, out var aside) is { } single)
                 return single;
+            // Сел на тот же уровень, а пешком рядом пройти можно, — с других стартов так же: в эту сторону прыгать незачем
+            if (aside)
+                return twice;
             // Одинарный решился до второго нажатия — у двойного та же дуга
             if (twice is null && end > JumpArc.SecondTime)
-                twice = Pair(sx, sy, hs, dx, dy, NavLinkKind.Jump2, out _);
+                twice = Pair(sx, sy, hs, dx, dy, NavLinkKind.Jump2, out _, out _);
         }
         return twice;
     }
 
     // Обе дуги со старта — на один пол; переход — к месту «с места» (короче: водитель над ним встаёт и падает отвесно)
-    private NavLink? Pair(float sx, float sy, float hs, float dx, float dy, NavLinkKind kind, out float end)
+    // aside — сели на уровень старта, а пешком рядом пройти можно
+    private NavLink? Pair(float sx, float sy, float hs, float dx, float dy, NavLinkKind kind, out float end, out bool aside)
     {
+        aside = false;
         if (Arc(sx, sy, hs, dx, dy, kind, Liftoff, out end) is not { } stand
             || Arc(sx, sy, hs, dx, dy, kind, 0, out _) is not { } run || Math.Abs(run.H - stand.H) > Climb)
             return null;
@@ -196,7 +206,10 @@ public sealed class NavLinkFinder(Land land)
             float px = -dy * Aside, py = dx * Aside;
             if (Walkable(sx, sy, stand.X, stand.Y, hs) || Walkable(sx + px, sy + py, stand.X + px, stand.Y + py, hs)
                 || Walkable(sx - px, sy - py, stand.X - px, stand.Y - py, hs))
+            {
+                aside = true;
                 return null;
+            }
         }
         return new NavLink(kind, sx, hs, sy, stand.X, stand.H, stand.Y, Radius, stand.Model ? NavLinkFlags.OntoModel : NavLinkFlags.None);
     }
@@ -221,7 +234,7 @@ public sealed class NavLinkFinder(Land land)
             var above = Math.Max(h, before);
             before = h;
             // Над рельефом и водой, тел рядом нет — ни пола, ни преграды
-            if (g < h && !(land.WaterSurface(x, y) >= h) && land.Bare(x, y, Box, h, h + 0.5f + 2 * Box))
+            if (g < h && land.Bare(x, y, Box, h, h + 0.5f + 2 * Box) && !(land.WaterSurface(x, y) >= h))
                 continue;
             Floor? reached = land.Support(x, y, above - Climb) is { } f && f.Height >= h ? f
                 : g >= h ? new Floor(g, FloorKind.Ground, 0, float.PositiveInfinity) : null;
