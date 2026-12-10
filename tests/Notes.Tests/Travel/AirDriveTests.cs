@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using Notes.Core.GameFiles;
 using Notes.Core.Travel;
 using Notes.Core.World;
@@ -122,6 +123,55 @@ public class AirDriveTests
         Assert.Equal(DriveMove.Fly, commands[commands.Count - 1].Move);
         Assert.DoesNotContain(track, p => wall.Contains(p.X, p.Height, p.Y, 0.5f));
         Assert.True(body.Flying);
+    }
+
+    [Fact]
+    public void FliesStraightWhileMapBuildsThenByMap()
+    {
+        // Карта квадрата строится, пока не открыт затвор: перс не висит — через секунду напрямик; карта готова — путь по ней (над стеной)
+        var gate = new ManualResetEventSlim();
+        var wall = Bricks.Box(-1, -30, 195, 1, 30, 230);
+        var grid = new NavGrid(2048, 2048, new NavSettings());
+        var nav = new AirNav(grid, q =>
+        {
+            gate.Wait(TimeSpan.FromSeconds(30));
+            var (minX, minY, _, _) = grid.QuadBounds(q);
+            return AirMap.Build(minX, minY, (_, _) => 200, [wall]);
+        }, (_, _) => 200);
+        var body = new AirBody(new Position(-30, 200, 0), 200);
+        var drive = new AirDrive(nav, Bricks.Flat(200), new Position(30, 210, 0), new DriveOptions { Air = new AirCosts() });
+        var clock = new DateTime(2026, 1, 1);
+        var log = new List<string>();
+        void Step(bool move)
+        {
+            var step = drive.Tick(clock, body.Host);
+            if (step.Command is { } c)
+                body.Command(c);
+            log.AddRange(step.Log);
+            if (!move)
+                return;
+            body.Advance(Dt);
+            clock = clock.AddSeconds(Dt);
+        }
+
+        // Взлёт ~1 с, висит не дольше MapWait, дальше — к цели
+        for (var i = 0; i < 50; i++)
+            Step(true);
+        Assert.True(drive.State.Status == DriveStatus.Direct, $"{drive.State.Status}: {drive.State.Reason}\n{string.Join("\n", log)}");
+        Assert.True(body.At.X > -20, $"висел: {body.At}");
+
+        gate.Set();
+        for (var i = 0; i < 500 && drive.State.Status != DriveStatus.Walking; i++)
+        {
+            Step(false);
+            Thread.Sleep(10);
+        }
+        Assert.True(drive.State.Status == DriveStatus.Walking, $"{drive.State.Status}: {drive.State.Reason}\n{string.Join("\n", log)}");
+        Assert.True(drive.State.Points.Max(p => p.At.Height) > 230, "путь по карте — над стеной");
+
+        for (var i = 0; i < 600 && !drive.Done; i++)
+            Step(true);
+        Assert.True(drive.State.Status == DriveStatus.Arrived, $"{drive.State.Status}: {drive.State.Reason}\n{string.Join("\n", log)}");
     }
 
     [Fact]
