@@ -252,6 +252,24 @@ public class RunningBotTests
     }
 
     [Fact]
+    public void OtherMapStopsWithoutMoves()
+    {
+        // Перс ушёл из подземелья в основной мир: места и путь бота — от прежней карты, ходов больше нет
+        var dungeon = new MapInfo(108, "a08", "Подземелье");
+        using var bot = new RunningBot(_feed, _brain, _calls, map: dungeon);
+        bot.Start();
+        var reasons = new List<string>();
+        bot.StopRequested += reasons.Add;
+
+        _feed.Push(_world with { Map = dungeon });
+        _feed.Push(_world with { Map = new MapInfo(1, "world", "Мир") });
+        _feed.Push(_world with { Map = dungeon });
+
+        Assert.Equal(["перс перешёл на карту Мир (world)"], reasons);
+        Assert.Equal(["вызов"], Events());
+    }
+
+    [Fact]
     public void CriticalMemoryAsksRestartAtOnceEvenWhenBusy()
     {
         _brain.Busy = "бой";

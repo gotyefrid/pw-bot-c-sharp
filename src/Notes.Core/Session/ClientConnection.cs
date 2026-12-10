@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
@@ -202,7 +203,10 @@ public sealed partial class ClientConnection : IDisposable
             foreach (var (name, why) in calls.Caller.Problems)
                 _log.Warning($"Функция {name} недоступна: {why}");
 
-            var travel = Travel();
+            var map = _lastWorld?.Map;
+            if (map is not null)
+                _logger.For(LogSources.Brain).Info($"Карта: {map}");
+            var travel = Travel(map?.Folder ?? MapInfo.MainWorld);
             var quests = mode == BotMode.LevelUp ? LoadQuestGuide() : null;
             // Запас агра — из настроек мозга (их меняют на ходу); мозга ещё нет — из настроек запуска
             IBotRunner? made = null;
@@ -217,7 +221,7 @@ public sealed partial class ClientConnection : IDisposable
             if (inspector.QueryFreeMemory() is FreeMemory free)
                 memoryLog.Info($"Свободно у игры {free.TotalMb} МБ, кусок подряд {free.Largest / 1024} КБ");
 
-            var bot = new RunningBot(_monitor, brain, calls, guard.Check, () => calls.Broken, _log, driver);
+            var bot = new RunningBot(_monitor, brain, calls, guard.Check, () => calls.Broken, _log, driver, map);
             bot.StatusChanged += status => BotStatusChanged?.Invoke(status);
             bot.StopRequested += reason => BotStopRequested?.Invoke(reason);
             bot.RestartRequested += reason => RestartRequested?.Invoke(reason);
@@ -225,7 +229,8 @@ public sealed partial class ClientConnection : IDisposable
                 _bot = bot;
             bot.Start();
             WatchLink();
-            PrepareMap(travel, mode, settings, quests);
+            // Места мобов и NPC заданий — только основного мира
+            PrepareMap(travel, mode, settings, travel.Files?.Map == MapInfo.MainWorld ? quests : null);
             return new StartResult(StartStatus.Started);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
@@ -236,19 +241,25 @@ public sealed partial class ClientConnection : IDisposable
         }
     }
 
-    // Новый путь — один на подключение: сетка своя, земля, тела и воздух — общие на процесс (TravelKit)
-    private TravelKit? _travel;
+    // Новый путь — один на карту подключения: сетка своя, земля, тела и воздух — общие на процесс (TravelKit)
+    private readonly Dictionary<string, TravelKit> _travels = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Новый путь этого клиента (открывается при первом вопросе): карта главного мира из его папки игры, сетка, водители. Файлов
-    /// карты нет — водитель только напрямик (строка в лог один раз).
+    /// Новый путь этого клиента на карте перса (по последнему снимку; не знаем карту — основной мир), открывается при первом вопросе:
+    /// файлы карты из папки игры, сетка, водители. Файлов карты нет — водитель только напрямик (строка в лог один раз).
     /// </summary>
-    public TravelKit Travel()
+    public TravelKit Travel() => Travel(_lastWorld?.MapFolder ?? MapInfo.MainWorld);
+
+    private TravelKit Travel(string map)
     {
         lock (_lock)
-            return _travel ??= TravelKit.Open(
-                new NavBuildJob { Server = _profile.Id, GameDirectory = Path.GetDirectoryName(_game.MainModulePath)!, Map = GuidePoints.MainWorld },
-                _profile.GameFiles.Pck, BuilderExe(), _logger.For(LogSources.Brain).Info);
+        {
+            if (!_travels.TryGetValue(map, out var kit))
+                _travels[map] = kit = TravelKit.Open(
+                    new NavBuildJob { Server = _profile.Id, GameDirectory = Path.GetDirectoryName(_game.MainModulePath)!, Map = map },
+                    _profile.GameFiles.Pck, BuilderExe(), _logger.For(LogSources.Brain).Info);
+            return kit;
+        }
     }
 
     // Строитель квадратов — этот же Notes.exe с --navmesh; другой процесс (тесты, Probe) строителем не запускаем
@@ -535,7 +546,8 @@ public sealed partial class ClientConnection : IDisposable
         {
             RemoveWindowHandler();
             // Сетку — только когда бот встал: его водитель мог бы ещё спрашивать путь
-            _travel?.Dispose();
+            foreach (var travel in _travels.Values)
+                travel.Dispose();
         }
         else
             _log.Warning($"Бот не остановился за {StopWait.TotalSeconds:0} с — отключаюсь, он закроет вызовы сам, когда закончит ход");

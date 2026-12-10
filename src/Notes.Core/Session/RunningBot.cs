@@ -31,6 +31,7 @@ public sealed class RunningBot : IDisposable
     private readonly Func<string?> _broken;
     private readonly ILogger _log;
     private readonly IDriver? _driver;
+    private readonly MapInfo? _map;
     private volatile bool _stopping;
     // Поток, который сейчас делает ход: Dispose из самого хода (подписчик StopRequested) не ждёт себя, а просит закрыть после хода
     private volatile Thread? _ticking;
@@ -44,9 +45,11 @@ public sealed class RunningBot : IDisposable
     /// <param name="memory">Память игры по времени снимка (<see cref="GameMemoryGuard"/>): мало или критично — перезапуск клиента.</param>
     /// <param name="broken">После хода: вызовы больше не доходят (<see cref="GameCalls.Broken"/>) — причина; null — всё в порядке.</param>
     /// <param name="driver">Водитель нового пути на эти вызовы (<see cref="Driver"/>); останавливается и закрывается до них.</param>
+    /// <param name="map">Карта, на которой запущен: перс ушёл на другую — остановка (места и путь у карт свои); null — не следить.</param>
     public RunningBot(IWorldFeed feed, IBotRunner brain, IDisposable calls, Func<DateTime, GameMemoryState>? memory = null,
-        Func<string?>? broken = null, ILogger? log = null, IDriver? driver = null)
+        Func<string?>? broken = null, ILogger? log = null, IDriver? driver = null, MapInfo? map = null)
     {
+        _map = map;
         _driver = driver;
         _feed = feed;
         _brain = brain;
@@ -106,6 +109,11 @@ public sealed class RunningBot : IDisposable
                 else if (memory == GameMemoryState.Critical)
                 {
                     Restart("у игры кончается память");
+                }
+                else if (_map is { } start && world.Map is { } now && now.Id != start.Id)
+                {
+                    _log.Warning($"Перс перешёл на другую карту: {start} → {now} — бот остановлен (места и путь у карт свои), нажмите «Старт»");
+                    Halt($"перс перешёл на карту {now}");
                 }
                 else
                 {

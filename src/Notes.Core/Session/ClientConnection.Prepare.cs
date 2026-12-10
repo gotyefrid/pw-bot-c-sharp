@@ -26,6 +26,7 @@ public sealed partial class ClientConnection
     private readonly object _prepareGate = new();
     private readonly HashSet<int> _questsSeen = [];
     private Timer? _prepareTimer;
+    private NavPrepare? _prepare;
     private int _prepareTicks;
     private QuestGuide? _prepareQuests;
     private string? _mapStatus;
@@ -36,24 +37,28 @@ public sealed partial class ClientConnection
     // «Старт»: места бота — в очередь, таймер очереди — один на подключение
     private void PrepareMap(TravelKit travel, BotMode mode, BotSettings settings, QuestGuide? quests)
     {
-        if (travel.Prepare is not { } prepare)
-            return;
+        var prepare = travel.Prepare;
         lock (_prepareGate)
         {
-            (_prepareQuests, _prepareTicks) = (quests, 0);
+            // Очередь — карты, на которой запущен бот: другая карта — свой набор пути
+            (_prepare, _prepareQuests, _prepareTicks) = (prepare, quests, 0);
             _questsSeen.Clear();
         }
+        if (prepare is null)
+            return;
         Queue(prepare, StartPlaces(mode, settings, _lastWorld?.Host.Position));
         lock (_lock)
-            _prepareTimer ??= new Timer(_ => PrepareTick(prepare), null, PrepareStep, PrepareStep);
+            _prepareTimer ??= new Timer(_ => PrepareTick(), null, PrepareStep, PrepareStep);
     }
 
-    private void PrepareTick(NavPrepare prepare)
+    private void PrepareTick()
     {
         if (!Monitor.TryEnter(_prepareGate))
             return;
         try
         {
+            if (_prepare is not { } prepare)
+                return;
             if (Bot is not null && _lastWorld is { } world)
             {
                 if (++_prepareTicks % HereEvery == 0)
