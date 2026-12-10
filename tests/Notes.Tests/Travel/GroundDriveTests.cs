@@ -551,6 +551,200 @@ public class GroundDriveTests
         Assert.Contains(run.Commands, c => c.Move == DriveMove.Swim && c.To == goal);
         Assert.True(body.At.DistanceTo(goal) <= GroundDrive.DiveTolerance);
     }
+    // ── Переходы: сетка по сценарию, точка-переход задана руками ──
+
+    private static NavPoint P(float x, float y, float h = 0, NavArea area = NavArea.Ground) => new(At(x, y, h), area, h);
+
+    // Уступ: x 10…30, y −10…10, верх high
+    private static Land Ledge(float high) => Bricks.Flat(0, Bricks.Box(10, -10, -1, 30, 10, high));
+
+    // Ведение с прыжками; путь — от места перса и цен поиска
+    private static (DriveRun Run, FakeBody Body, ScriptMap Map) Scripted(Land land, Position from, Position goal,
+        Func<Position, NavCosts, NavRoute> path)
+    {
+        var map = new ScriptMap();
+        map.Path = p => path(p, map.Costs!);
+        var drive = new GroundDrive(map, land, goal, new DriveOptions { Costs = new NavCosts { Jumps = true } });
+        var body = new FakeBody(land, from);
+        return (new DriveRun(drive, body), body, map);
+    }
+
+    // Пути без прыжков нет: ближе нельзя
+    private static NavRoute Nowhere(Position from) => new(NavRouteStatus.Nearest, "уступ", [new NavPoint(from, NavArea.Ground, from.Height)]);
+
+    private static int IndexOf(DriveRun run, DriveMove move, int from = 0)
+        => run.Commands.FindIndex(from, c => c.Move == move);
+
+    [Fact]
+    public void SingleJumpOntoLedgeThenRouteFromWhereLanded()
+    {
+        var froms = new System.Collections.Generic.List<Position>();
+        var statuses = new System.Collections.Generic.List<DriveStatus>();
+        var (run, body, _) = Scripted(Ledge(3), At(0, 0), At(20, 0, 3), (from, _) =>
+        {
+            froms.Add(from);
+            return from.Height > 2 ? ScriptMap.Route(from, P(20, 0, 3)) : ScriptMap.Route(from, P(7, 0, 0, NavArea.Jump), P(12, 0, 3), P(20, 0, 3));
+        });
+        var state = run.Go(15, r => statuses.Add(r.State.Status));
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.InRange(body.At.Height, 2.95f, 3.05f);
+        Assert.Equal(1, body.Presses);
+        // С места прыжка по прямой — без «стоять» перед нажатием; бег к месту — после отрыва; над местом — «стоять»
+        var jump = IndexOf(run, DriveMove.Jump);
+        Assert.Equal(DriveMove.Run, run.Commands[jump - 1].Move);
+        Assert.Equal(new DriveCommand(DriveMove.Run, At(12, 0, 3)), run.Commands[jump + 1]);
+        Assert.Equal(DriveMove.Stand, run.Commands[jump + 2].Move);
+        Assert.Contains(DriveStatus.Link, statuses);
+        Assert.Contains("Прыжок +3", run.Text);
+        Assert.Contains("Сел в", run.Text);
+        // Сел у места — путь заново оттуда (с уступа), без строки «заново»
+        Assert.Contains(froms, f => f.Height > 2.9f);
+        Assert.DoesNotContain("заново", run.Text);
+        Assert.DoesNotContain("Промах", run.Text);
+        Assert.Equal(DriveStatus.Walking, statuses.Last(s => s != DriveStatus.Arrived));
+    }
+
+    [Fact]
+    public void DoubleJumpSecondPressAtSecondSpeedStandOnlyAfterIt()
+    {
+        var (run, body, _) = Scripted(Ledge(7), At(0, 0), At(20, 0, 7), (from, _) =>
+            from.Height > 6 ? ScriptMap.Route(from, P(20, 0, 7)) : ScriptMap.Route(from, P(7, 0, 0, NavArea.Jump2), P(12, 0, 7), P(20, 0, 7)));
+        var state = run.Go(15);
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.InRange(body.At.Height, 6.95f, 7.05f);
+        Assert.Equal(2, body.Presses);
+        var first = IndexOf(run, DriveMove.Jump);
+        var second = IndexOf(run, DriveMove.Jump, first + 1);
+        Assert.Equal(DriveMove.Run, run.Commands[first + 1].Move);
+        Assert.DoesNotContain(run.Commands.Skip(first).Take(second - first), c => c.Move == DriveMove.Stand);
+        Assert.Equal(DriveMove.Stand, run.Commands[second + 1].Move);
+        Assert.Contains("Прыжок (двойной) +7", run.Text);
+    }
+
+    [Fact]
+    public void JumpOntoGoalEndsWithoutSecondStand()
+    {
+        // Цель — место прыжка: «стоять» над ним уже дано, второй стоп подряд не нужен
+        var (run, _, _) = Scripted(Ledge(3), At(0, 0), At(12, 0, 3), (from, _) =>
+            ScriptMap.Route(from, P(7, 0, 0, NavArea.Jump), P(12, 0, 3)));
+        var state = run.Go(10);
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        var jump = IndexOf(run, DriveMove.Jump);
+        Assert.Equal([DriveMove.Run, DriveMove.Stand], run.Commands.Skip(jump + 1).Select(c => c.Move));
+    }
+
+    [Fact]
+    public void TwoTakeoffFailuresAreMissesThenNoJumps()
+    {
+        var (run, body, map) = Scripted(Ledge(3), At(0, 0), At(20, 0, 3), (from, costs) =>
+            costs.Jumps ? ScriptMap.Route(from, P(7, 0, 0, NavArea.Jump), P(12, 0, 3), P(20, 0, 3)) : Nowhere(from));
+        body.NoTakeoff = true;
+        var state = run.Go(15);
+        Assert.Equal(DriveStatus.Arrived, state.Status);
+        Assert.Contains("ближе нельзя", state.Reason);
+        // По два нажатия на промах, после второго промаха — поиск без прыжков
+        Assert.Equal(4, body.Presses);
+        Assert.Contains("Промах: не оторвался — путь заново (1/2)", run.Text);
+        Assert.Contains("(2/2)", run.Text);
+        Assert.Contains("Дальше без прыжков", run.Text);
+        Assert.False(map.Costs!.Jumps);
+    }
+
+    [Fact]
+    public void LandedThreeMetersBelowPlaceIsMiss()
+    {
+        // Место прыжка — на 0, а там обрыв до −3 (лодка уплыла): сел ниже — промах, путь заново снизу
+        var land = new Land((x, _) => x > 11 ? -3 : 0, []);
+        var (run, body, _) = Scripted(land, At(0, 0), At(20, 0, -3), (from, _) =>
+            from.Height < -2 ? ScriptMap.Route(from, P(20, 0, -3)) : ScriptMap.Route(from, P(7, 0, 0, NavArea.Jump), P(12, 0), P(20, 0, -3)));
+        var state = run.Go(15);
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.Equal(1, body.Presses);
+        Assert.Contains("Промах: сел на 3", run.Text);
+        Assert.Contains("ниже места — путь заново (1/2)", run.Text);
+        Assert.DoesNotContain("Дальше без прыжков", run.Text);
+    }
+
+    [Fact]
+    public void LandedFarFromPlaceIsMiss()
+    {
+        // Место в 15 м по ровному: за полёт не долетает — сел дальше 3 м, путь заново оттуда
+        var (run, _, _) = Scripted(Bricks.Flat(0), At(0, 0), At(30, 0), (from, _) =>
+            from.X < 7.5f ? ScriptMap.Route(from, P(7, 0, 0, NavArea.Jump), P(22, 0), P(30, 0)) : ScriptMap.Route(from, P(30, 0)));
+        var state = run.Go(15);
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.Contains("Промах: сел в", run.Text);
+        Assert.Contains("от места — путь заново (1/2)", run.Text);
+    }
+
+    [Fact]
+    public void LongDescentRunsStandsLandsWithoutStuckOrOffFloor()
+    {
+        // Обрыв 40 м: падение 2,8 с — дольше «не ближе к точке» (2,5 с), ноги далеко от пола пути
+        var statuses = new System.Collections.Generic.List<DriveStatus>();
+        var (run, body, _) = Scripted(Ledge(40), At(15, 0, 40), At(40, 0), (from, _) =>
+            from.Height > 2 ? ScriptMap.Route(from, P(29.5f, 0, 40, NavArea.Descent), P(33, 0), P(40, 0)) : ScriptMap.Route(from, P(40, 0)));
+        var state = run.Go(20, r => statuses.Add(r.State.Status));
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.InRange(body.At.Height, -0.05f, 0.05f);
+        Assert.Equal(0, body.Presses);
+        Assert.Contains(DriveStatus.Link, statuses);
+        var descent = run.Commands.FindIndex(c => c.Move == DriveMove.Run && c.To.X == 33);
+        Assert.Equal(DriveMove.Stand, run.Commands[descent + 1].Move);
+        Assert.Contains("Спуск 40 м", run.Text);
+        Assert.Contains("Сел в", run.Text);
+        Assert.DoesNotContain("Застрял", run.Text);
+        Assert.DoesNotContain("Не на этаже", run.Text);
+        Assert.DoesNotContain("Промах", run.Text);
+    }
+
+    [Fact]
+    public void NearLinkStartNewRouteIsNotTaken()
+    {
+        // Ближе 2 м к месту прыжка поиск даёт втрое более дешёвый крюк — не берём: прыгаем
+        var (run, body, _) = Scripted(Ledge(3), At(0, 0), At(20, 0, 3), (from, _) =>
+            from.Height > 2 ? ScriptMap.Route(from, P(20, 0, 3))
+            : from.X < 5.2f ? ScriptMap.Route(from, P(7, 0, 0, NavArea.Jump), P(12, 0, 3), P(20, 0, 3))
+            : ScriptMap.Route(from, NavRouteStatus.Found, 0.1f, (5, 8), (20, 0)));
+        var state = run.Go(15);
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.Equal(1, body.Presses);
+        Assert.DoesNotContain("быстрее", run.Text);
+    }
+
+    [Fact]
+    public void ApproachAtRightAngleStandsBeforeJump()
+    {
+        var (run, body, _) = Scripted(Ledge(3), At(7, -5), At(20, 0, 3), (from, _) =>
+            from.Height > 2 ? ScriptMap.Route(from, P(20, 0, 3)) : ScriptMap.Route(from, P(7, 0, 0, NavArea.Jump), P(12, 0, 3), P(20, 0, 3)));
+        var state = run.Go(15);
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.Equal(1, body.Presses);
+        Assert.Equal(DriveMove.Stand, run.Commands[IndexOf(run, DriveMove.Jump) - 1].Move);
+    }
+
+    [Fact]
+    public void SwimmingAtLinkStartIsMissWithoutPress()
+    {
+        var land = new Land((_, _) => -3, [], Bricks.Pool(-10, -10, 40, 0));
+        var (run, body, _) = Scripted(land, At(0, 0, -1.4f), At(20, 0), (from, costs) =>
+            costs.Jumps ? ScriptMap.Route(from, P(7, 0, 0, NavArea.Jump), P(12, 0), P(20, 0)) : Nowhere(from));
+        var state = run.Go(15);
+        Assert.Equal(DriveStatus.Arrived, state.Status);
+        Assert.Equal(0, body.Presses);
+        Assert.Contains("Промах: плывёт у начала перехода", run.Text);
+        Assert.Contains("Дальше без прыжков", run.Text);
+    }
+
+    [Fact]
+    public void UnknownJumpCounterSearchesWithoutJumps()
+    {
+        var (run, body, map) = Scripted(Ledge(3), At(0, 0), At(20, 0, 3), (from, _) => Nowhere(from));
+        body.JumpsUnknown = true;
+        run.Go(1);
+        Assert.False(map.Costs!.Jumps);
+        Assert.Single(run.Log, l => l.Contains("Прыжки выключены"));
+    }
 }
 
 public class DriverTests

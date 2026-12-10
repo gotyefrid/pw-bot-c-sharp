@@ -220,6 +220,18 @@ internal sealed class ScriptMap : IDriveMap
         return length;
     }
 
+    /// <summary>Путь через точки с видом отрезка (начало перехода — точка с видом перехода, следующая — его конец), цена — длина.</summary>
+    public static NavRoute Route(Position from, params NavPoint[] points)
+    {
+        var length = Length(from, points.Select(p => p.At).ToList())!.Value;
+        return new NavRoute(NavRouteStatus.Found, "", new[] { new NavPoint(from, NavArea.Ground, from.Height) }.Concat(points).ToList())
+        {
+            Length = length,
+            Seconds = length / NavCosts.RunSpeed,
+            Cost = length,
+        };
+    }
+
     /// <summary>Путь по ровному через точки (x; y), цена — длина × <paramref name="factor"/>.</summary>
     public static NavRoute Route(Position from, NavRouteStatus status, float factor, params (float X, float Y)[] points)
     {
@@ -243,6 +255,9 @@ internal sealed class DriveRun(GroundDrive drive, FakeBody body)
     public List<DriveCommand> Commands { get; } = new();
     public List<string> Log { get; } = new();
     public List<int> Builds { get; } = new();
+
+    /// <summary>Снимок водителя.</summary>
+    public DriveState State => drive.State;
 
     /// <summary>Время с начала, с.</summary>
     public float Time { get; private set; }

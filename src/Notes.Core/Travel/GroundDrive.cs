@@ -42,7 +42,7 @@ public enum DriveStatus
     /// <summary>Ищет первый путь или ждёт загрузки сетки (стоит, не идёт напрямик — урок 05.12: холодный кеш, взлёт +116 м).</summary>
     Waiting,
 
-    /// <summary>Переход (спуск с края, прыжок — часть 8): место под шаг, в путях переходов пока нет.</summary>
+    /// <summary>Переход: прыжок или спуск с края (<see cref="JumpStep"/>).</summary>
     Link,
 
     Arrived,
@@ -165,6 +165,11 @@ public sealed record DriveStep(DriveCommand? Command, IReadOnlyList<string> Log,
 /// нельзя: «дошёл» с причиной. Цель дальше 200 м — участками: путь к точке на прямой к цели по построенному, у неё — следующий;
 /// квадраты впереди по прямой строятся заранее. Конец — «стоять» (последний бег уже к месту у цели — нет: игра встанет там сама).
 /// </para>
+/// <para>
+/// Переход (точка пути с видом перехода, следующая — его конец): у начала — шаг <see cref="JumpStep"/>; на время перехода нет
+/// застревания, «не на этаже» и нового пути (у начала ближе 2 м — только вынужденный). Сел у места — путь заново оттуда, где перс;
+/// промах (сел дальше 3 м или не на этаже места, не оторвался, плывёт у начала) — путь заново, второй промах — дальше без прыжков.
+/// </para>
 /// </summary>
 public sealed class GroundDrive : IDrive
 {
@@ -219,6 +224,11 @@ public sealed class GroundDrive : IDrive
     // Конец в воде: «дошёл» по прямой с высотой ближе этого; ближе DiveNear по горизонтали — плыть прямо к цели с её высотой, м
     public const float DiveTolerance = 2f;
     private const float DiveNear = 3f;
+    // Переход: у начала ближе LinkHold новый путь не принимается (иначе пересчёт гоняет между местами соседних переходов); подход
+    // под углом больше 45° (косинус Turn) на ходу (сдвиг за шаг от Moving) — «стоять» перед прыжком; сел дальше MissFar от места —
+    // промах, м; столько промахов — дальше без прыжков
+    private const float LinkHold = 2f, Turn = 0.7071f, Moving = 0.1f, MissFar = 3f;
+    public const int MaxMisses = 2;
 
     private readonly IDriveMap _map;
     private readonly Land _land;
@@ -275,6 +285,11 @@ public sealed class GroundDrive : IDrive
     private List<string> _log = new();
     private int? _build;
     private Floor? _goalFloor;
+    // Переход: шаг, промахи за поход, без прыжков (2 промаха), «счётчик прыжков не прочитан» сказано; где перс был шагом раньше
+    private JumpStep? _jump;
+    private int _misses;
+    private bool _noJumps, _jumpsUnknownLogged;
+    private Position _was;
 
     public GroundDrive(IDriveMap map, Land land, Position goal, DriveOptions? options = null)
     {
@@ -298,7 +313,8 @@ public sealed class GroundDrive : IDrive
     {
         if (Done)
             return DriveStep.None;
-        var at = _at = host.At;
+        (_was, _at) = (_at, host.At);
+        var at = _at;
         var swim = Swimming(host);
         if (_settleSince is not null)
             return Settling(now, at, swim);
@@ -313,12 +329,22 @@ public sealed class GroundDrive : IDrive
             Log($"Иду{About()}: {_aim}, по прямой {at.HorizontalDistanceTo(_aim):0} м"
                 + (_options.Reach is { } reach ? $", на дальность {reach:0.#} м" : ""));
         }
+        if (_costs.Jumps && (_noJumps || host.Jumps is null))
+        {
+            _costs = _costs with { Jumps = false };
+            if (host.Jumps is null && !_jumpsUnknownLogged)
+            {
+                _jumpsUnknownLogged = true;
+                Log("Прыжки выключены: счётчик прыжков перса не прочитан");
+            }
+        }
         if (_options.Limit is { } limit && now - _start >= limit)
         {
             Finish(DriveStatus.Failed, $"не дошёл за {limit.TotalSeconds:0} с", at, swim);
             return Emit();
         }
-        if (Reached(at, swim) is { } arrived)
+        // В переходе «дошёл» — только после посадки (не в воздухе над целью)
+        if (_status != DriveStatus.Link && Reached(at, swim) is { } arrived)
         {
             Arrive(now, at, swim, arrived);
             return Emit();
@@ -354,6 +380,11 @@ public sealed class GroundDrive : IDrive
 
         var target = _status == DriveStatus.Walking ? Follow(now, at, swim) : _leg;
         if (Done)
+            return Emit();
+        if (_status == DriveStatus.Link)
+            return Jumping(now, host);
+        // Промах у начала перехода — стоять и ждать путь отсюда
+        if (_status == DriveStatus.Waiting)
             return Emit();
         CheckStuck(now, at, target, swim);
         if (Done)
@@ -395,7 +426,7 @@ public sealed class GroundDrive : IDrive
 
     private void Plan(DateTime now, Position at)
     {
-        if (_plan is not null || (now < _nextPlan && !_force))
+        if (_plan is not null || (now < _nextPlan && !_force) || Hold(at, _force))
             return;
         (_planForce, _planMoved, _force, _moved, _nextPlan) = (_force, _moved, false, false, now + Replan);
         _plan = _map.FindPath(at, _leg, _costs);
@@ -416,6 +447,12 @@ public sealed class GroundDrive : IDrive
         float? oldCost = _planOld is { Status: TaskStatus.RanToCompletion } old ? old.Result : null;
         var (force, moved) = (_planForce, _planMoved);
         (_plan, _planOld) = (null, null);
+        // Спрошен до перехода — не брать; вынужденный — спросить снова после
+        if (Hold(at, force))
+        {
+            (_force, _moved) = (_force || force, _moved || moved);
+            return;
+        }
 
         switch (route.Status)
         {
@@ -484,12 +521,13 @@ public sealed class GroundDrive : IDrive
                     || why is null && _status == DriveStatus.Walking && _route is not null && Similar(_route, _next, route);
         var wasDirect = _status == DriveStatus.Direct && _downLogged;
         _downLogged = false;
-        (_route, _next, _routeEnded, _peek, _peekedAt) = (route, 1, false, null, -1);
+        // Путь начинается переходом (перс у его начала) — с него
+        (_route, _next, _routeEnded, _peek, _peekedAt) = (route, LinkAt(route.Points[0]) is null ? 1 : 0, false, null, -1);
         // Шёл и идёт дальше — счёт «стою» не сбрасывать: рядовой новый путь раз в 0,5 с иначе прятал бы застревание
         if (_status == DriveStatus.Walking)
-            Retarget(now, at, route.Points[1].At);
+            Retarget(now, at, route.Points[_next].At);
         else
-            Reset(now, at, route.Points[1].At);
+            Reset(now, at, route.Points[_next].At);
         (_status, _reason, _waitSince) = (DriveStatus.Walking, route.Reason, null);
         if (!quiet)
             Log($"{(wasDirect ? "Автопуть работает. " : "")}Путь{(why is null ? "" : $" ({why})")}: {route.Length:0} м, ~{route.Seconds:0} с, "
@@ -578,21 +616,29 @@ public sealed class GroundDrive : IDrive
     {
         var points = _route!.Points;
         while (_next < points.Count - 1 && Passed(at, points[_next], swim))
+        {
+            if (LinkAt(points[_next]) is { } kind)
+            {
+                StartLink(now, at, swim, kind);
+                return points[_next].At;
+            }
             Advance(now, at);
+        }
         if (_next == points.Count - 1 && Passed(at, points[_next], swim))
         {
             EndOfRoute(now, at, swim);
             return points[_next].At;
         }
 
-        // Поворот заранее: следующая точка видна напрямую — к ней
+        // Поворот заранее: следующая точка видна напрямую — к ней (начало перехода не срезать: прыгать — с него)
         if (_peek is { Task.IsCompleted: true } peek)
         {
             _peek = null;
             if (peek.Index == _next && peek.Task.Status == TaskStatus.RanToCompletion && peek.Task.Result is not null)
                 Advance(now, at);
         }
-        if (_peek is null && _peekedAt != _next && _next < points.Count - 1 && Flat(at, points[_next].At) <= Lookahead)
+        if (_peek is null && _peekedAt != _next && _next < points.Count - 1 && LinkAt(points[_next]) is null
+            && Flat(at, points[_next].At) <= Lookahead)
         {
             _peek = (_next, _map.RouteCost(MapPoint(at, swim), [points[_next + 1]], _costs));
             _peekedAt = _next;
@@ -662,6 +708,89 @@ public sealed class GroundDrive : IDrive
         if (_land.FloorNear(at.X, at.Y, h) is not { } floor || floor.Kind == FloorKind.Water)
             return null;
         return Math.Abs(at.Height - floor.Height) > FloorGap ? floor.Height : null;
+    }
+
+    // ── Переход ──
+
+    private static NavLinkKind? LinkAt(NavPoint point) => NavLink.KindOf(point.Area);
+
+    // Новый путь не принимается: в переходе — никакой, у начала перехода ближе LinkHold — только вынужденный (застрял, цель сдвинулась)
+    private bool Hold(Position at, bool force)
+        => _status == DriveStatus.Link
+           || !force && _status == DriveStatus.Walking && _route is { } route && LinkAt(route.Points[_next]) is not null
+           && Flat(at, route.Points[_next].At) < LinkHold;
+
+    // Перс у начала перехода (точка _next), конец — следующая точка
+    private void StartLink(DateTime now, Position at, bool swim, NavLinkKind kind)
+    {
+        _peek = null;
+        if (swim)
+        {
+            Missed("плывёт у начала перехода");
+            return;
+        }
+        var (from, to) = (_route!.Points[_next].At, _route.Points[_next + 1].At);
+        float mx = at.X - _was.X, my = at.Y - _was.Y, lx = to.X - from.X, ly = to.Y - from.Y;
+        var moving = (float)Math.Sqrt(mx * mx + my * my);
+        var turn = moving >= Moving && mx * lx + my * ly < Turn * moving * (float)Math.Sqrt(lx * lx + ly * ly);
+        _jump = new JumpStep(kind, from, to, now, turn, _costs.Run);
+        (_status, _reason) = (DriveStatus.Link, kind == NavLinkKind.Descent ? "спуск" : "прыжок");
+        var (dh, flat) = (to.Height - from.Height, Flat(from, to));
+        Log(kind switch
+        {
+            NavLinkKind.Descent => $"Спуск {-dh:0.#} м",
+            NavLinkKind.Jump2 => $"Прыжок (двойной) {dh:+0.0;-0.0} м на {flat:0} м",
+            NavLinkKind.SlopeJump => $"Прыжок по склону {dh:+0.0;-0.0} м на {flat:0} м",
+            _ => $"Прыжок {dh:+0.0;-0.0} м на {flat:0} м",
+        });
+    }
+
+    private DriveStep Jumping(DateTime now, DriveHost host)
+    {
+        var jump = _jump!;
+        // Команды шага — как есть: второе нажатие прыжка с того же места — тоже команда
+        if (jump.Tick(now, host, _land) is { } command)
+            _sent = _out = command;
+        if (jump.Done)
+            Landed(now, host.At, jump);
+        return Emit();
+    }
+
+    // Переход кончился: сел у места — дальше по старому пути с конца перехода, новый — сразу и без строки в лог; иначе промах
+    private void Landed(DateTime now, Position at, JumpStep jump)
+    {
+        _jump = null;
+        var (far, dh) = (Flat(at, jump.To), at.Height - jump.To.Height);
+        var miss = jump.NoTakeoff ? "не оторвался"
+            : far > MissFar ? $"сел в {far:0.0} м от места"
+            : Math.Abs(dh) > FloorGap ? $"сел на {Math.Abs(dh):0.0} м {(dh < 0 ? "ниже" : "выше")} места"
+            : null;
+        if (miss is not null)
+        {
+            Missed(miss);
+            return;
+        }
+        Log($"Сел в {far:0.0} м от места за {(now - jump.Since).TotalSeconds:0.0} с");
+        _next++;
+        (_status, _reason) = (DriveStatus.Walking, _route!.Reason);
+        Reset(now, at, _route.Points[_next].At);
+        // «Тихо» — как при сдвиге цели: новый путь без строки «заново»
+        (_force, _moved) = (true, true);
+    }
+
+    // Промах: стоять (последняя команда в силе) и ждать новый путь отсюда; MaxMisses — дальше без прыжков
+    private void Missed(string why)
+    {
+        _jump = null;
+        _misses++;
+        Log($"Промах: {why} — путь заново" + (_misses <= MaxMisses ? $" ({_misses}/{MaxMisses})" : ""));
+        if (_misses == MaxMisses)
+        {
+            _noJumps = true;
+            Log("Дальше без прыжков");
+        }
+        (_status, _reason, _route, _next, _peek, _waitSince) = (DriveStatus.Waiting, "ищу путь", null, 0, null, null);
+        _force = true;
     }
 
     // ── Застревание ──
@@ -745,7 +874,10 @@ public sealed class GroundDrive : IDrive
 
     // Последний бег — в место, где тоже «дошёл»: игра встанет там сама. «Стоять» поверх него — второй стоп подряд: следующую
     // команду (копание сразу после похода) игра тогда пропускала — на 1.3.6 «копание не началось» почти каждый раз
-    private bool StopsThere(bool swim) => !swim && _sent is { Move: DriveMove.Run } run && Reached(run.To, swim) is not null;
+    // (или последняя — «стоять» здесь же: над местом прыжка)
+    private bool StopsThere(bool swim)
+        => !swim && _sent is { } last && (last.Move == DriveMove.Run && Reached(last.To, swim) is not null
+                                          || last.Move == DriveMove.Stand && Flat(last.To, _at) < SameCommand);
 
     private DriveStep Settling(DateTime now, Position at, bool swim)
     {
