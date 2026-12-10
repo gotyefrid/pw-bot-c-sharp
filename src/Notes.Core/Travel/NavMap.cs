@@ -96,6 +96,8 @@ public sealed class NavMap : IDriveMap, IDisposable
     private readonly NavGrid _grid;
     private readonly Func<int, int, NavPart?> _readPart;
     private readonly Land _land;
+    // Дуга прыжка прямо к цели (DirectJump) — та же, что у переходов склада
+    private readonly NavLinkFinder _arcs;
     private readonly NavMapOptions _options;
     private readonly Action<string>? _log;
     private readonly int _capacity;
@@ -133,6 +135,7 @@ public sealed class NavMap : IDriveMap, IDisposable
         _readPart = readPart;
         _built = built ?? ((quad, part) => readPart(quad, part) is not null);
         _land = land;
+        _arcs = new NavLinkFinder(land);
         _options = options ?? new NavMapOptions();
         _log = log;
         var s = grid.Settings;
@@ -752,7 +755,55 @@ public sealed class NavMap : IDriveMap, IDisposable
                 : !snapped
                     ? new NavRoute(NavRouteStatus.Nearest, $"цель вне сетки — путь до ближайшего места, {Flat(goal, endPos):0.0} м от цели", points)
                     : new NavRoute(NavRouteStatus.Found, "", points);
-        return result with { Length = length, Seconds = seconds, Cost = cost, SearchTime = clock.Elapsed, Iterations = iterations };
+        // Прыжок прямо к цели дешевле пути сетки (или та цели не достигла) — он
+        if (DirectJump(from, goal, endRef, result.Status == NavRouteStatus.Found ? cost : float.MaxValue, filter) is { } leap)
+            result = leap;
+        else
+            result = result with { Length = length, Seconds = seconds, Cost = cost };
+        return result with { SearchTime = clock.Elapsed, Iterations = iterations };
+    }
+
+    // Прыжок от перса прямо к цели («прыжок — отрезок напрямик к цели»): переходы склада — в 8 сторон от края, и путь к цели на
+    // уступе иначе идёт вдоль стены к месту прыжка. Цель ближе NavLinkFinder.Reach по горизонтали и не выше предела двойного — дуга к
+    // ней (вперёд — до неё, дальше отвесно; «с места» и «с разбега» — на один пол), одинарный, не вышел — двойной. Сел над целью на её
+    // этаж — путь [перс, цель]; сел раньше — ещё отрезок по сетке до цели. Дешевле limit — он, иначе null
+    private NavRoute? DirectJump(Position from, Position goal, long goalRef, float limit, NavFilter filter)
+    {
+        var costs = filter.Costs;
+        var flat = Flat(from, goal);
+        // Дешевле бега по прямой с надбавкой прыжок не бывает
+        if (!costs.Allows(NavLinkKind.Jump) || flat < LinkSnap || flat > NavLinkFinder.Reach || flat + JumpArc.LinkExtra * costs.Run >= limit
+            || goal.Height - from.Height > JumpArc.MaxRise(NavLinkKind.Jump2)
+            || _land.Footing(from.X, from.Y, from.Height) is not { } hs || Math.Abs(hs - from.Height) > HostBody.StepHeight)
+            return null;
+        float dx = (goal.X - from.X) / flat, dy = (goal.Y - from.Y) / flat;
+        foreach (var kind in new[] { NavLinkKind.Jump, NavLinkKind.Jump2 })
+        {
+            if (_arcs.Arc(from.X, from.Y, hs, dx, dy, kind, NavLinkFinder.Liftoff, out _, flat) is not { } stand
+                || _arcs.Arc(from.X, from.Y, hs, dx, dy, kind, 0, out _, flat) is not { } run || Math.Abs(run.H - stand.H) > HostBody.StepHeight)
+                continue;
+            var (start, landing) = (new Position(from.X, hs, from.Y), new Position(stand.X, stand.H, stand.Y));
+            var cost = costs.Link(kind, stand.Model ? NavLinkFlags.OntoModel : NavLinkFlags.None, landing.X - start.X, landing.Height - start.Height,
+                landing.Y - start.Y);
+            var area = AreaOf(goalRef);
+            var points = new List<NavPoint> { new(start, NavLink.AreaOf(kind), hs) };
+            if (Flat(landing, goal) > LinkSnap)
+            {
+                var rest = new List<NavPoint> { new(landing, area, landing.Height), new(goal, area, goal.Height) };
+                if (Walk(rest, filter) is not { } walk)
+                    continue;
+                cost += walk;
+                points.Add(rest[0]);
+            }
+            else if (Math.Abs(landing.Height - goal.Height) > FloorGap)
+                continue;
+            if (cost >= limit)
+                continue;
+            points.Add(new NavPoint(goal, area, goal.Height));
+            var (length, seconds) = Measure(points, costs);
+            return new NavRoute(NavRouteStatus.Found, "", points) { Length = length, Seconds = seconds, Cost = cost };
+        }
+        return null;
     }
 
     // Лучи по отрезкам от первой точки: каждый — от многоугольника, где кончился предыдущий (этаж не теряется); отрезок после точки

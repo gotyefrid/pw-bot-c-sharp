@@ -80,6 +80,22 @@ public class JumpIntegrationTests
     }
 
     [Fact]
+    public void GoalNearOnPlateIsJumpedToDirectly()
+    {
+        // Цель на плите в 8 м: путь — прыжок прямо к ней (две точки); водитель прыгает с места и садится у цели
+        using var world = World(Plate);
+        var (run, body) = Drive(world, At(510, 520), At(518, 520, 1.4f), WithJumps);
+        Assert.True(run.Go(10).Status == DriveStatus.Arrived, run.Text);
+        Assert.Equal(2, run.State.Points.Count);
+        Assert.Equal(NavArea.Jump, run.State.Points[0].Area);
+        Assert.InRange(body.At.Height, 1.35f, 1.45f);
+        Assert.InRange(body.At.X, 517.5f, 518.5f);
+        Assert.Equal(1, body.Presses);
+        Assert.DoesNotContain("Промах", run.Text);
+        Assert.InRange(run.Time, 1.5f, 3);
+    }
+
+    [Fact]
     public void WithoutJumpsPlateIsNearestButDescentStays()
     {
         using var world = World(Plate);

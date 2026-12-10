@@ -433,10 +433,10 @@ public class NavMapTests
     public void RouteStartingAtLinkHasKindOnFirstPoint()
     {
         // Водитель читает переход так: вид перехода — у точки начала, следующая — место приземления. Перс стоит у самого начала
-        // прыжка — это первая точка пути; вид только у неё, у приземления — вид пола плиты
+        // прыжка — это первая точка пути; вид только у неё, у приземления — вид пола плиты. Цель дальше 16 м: без прыжка прямо к ней
         using var world = new NavWorld(Here, Flat, links: [Link(NavLinkKind.Jump, 511, 520, 0, 517, 520, 1.4f)],
-            bodies: [Bricks.Box(515, 515, -1, 525, 525, 1.4f)]);
-        var at = world.Path(511, 520, 0, 520, 520, 1.4f, WithJumps);
+            bodies: [Bricks.Box(515, 515, -1, 535, 525, 1.4f)]);
+        var at = world.Path(511, 520, 0, 530, 520, 1.4f, WithJumps);
         Assert.Equal(NavRouteStatus.Found, at.Status);
         Assert.True(at.Points[0].Area == NavArea.Jump, string.Join("; ", at.Points));
         Assert.InRange(at.Points[1].At.X, 516.5f, 517.5f);
@@ -446,7 +446,7 @@ public class NavMapTests
         Assert.NotNull(world.Nav.RouteCost(new Position(511, 0, 520), at.Points, WithJumps).Result);
 
         // В метре до начала: первая точка — перс, вторая — начало прыжка
-        var before = world.Path(510, 520, 0, 520, 520, 1.4f, WithJumps);
+        var before = world.Path(510, 520, 0, 530, 520, 1.4f, WithJumps);
         Assert.Equal(NavRouteStatus.Found, before.Status);
         Assert.Null(NavLink.KindOf(before.Points[0].Area));
         Assert.Equal(NavArea.Jump, before.Points[1].Area);
@@ -462,17 +462,17 @@ public class NavMapTests
         using var world = new NavWorld((480, 470, 560, 580), Flat, links: [Link(NavLinkKind.Jump, 511, 500, 0, 517, 500, 1.4f)],
             bodies: [Bricks.Box(515, 480, -1, 525, 560, 1.4f), Bricks.Ramp(525, 552, -1, 532, 558, 1.4f, 0)]);
 
-        // У северного конца пандус ближе прыжка
-        var near = world.Path(505, 552, 0, 520, 552, 1.4f, WithJumps);
+        // У северного конца пандус ближе прыжка (цель дальше 16 м: без прыжка прямо к ней)
+        var near = world.Path(500, 552, 0, 520, 552, 1.4f, WithJumps);
         Assert.Equal(NavRouteStatus.Found, near.Status);
         Assert.True(IndexOf(near, NavArea.Jump) < 0, string.Join("; ", near.Points));
         Assert.Contains(near.Points, p => p.At.X > 524);
 
         // В 50 м от пандуса — прыжок
-        var far = world.Path(505, 500, 0, 520, 500, 1.4f, WithJumps);
+        var far = world.Path(500, 500, 0, 520, 500, 1.4f, WithJumps);
         Assert.Equal(NavRouteStatus.Found, far.Status);
         Assert.True(IndexOf(far, NavArea.Jump) >= 0, string.Join("; ", far.Points));
-        Assert.InRange(far.Length, 15, 25);
+        Assert.InRange(far.Length, 20, 30);
     }
 
     [Fact]
@@ -514,6 +514,38 @@ public class NavMapTests
         Assert.NotNull(world.Nav.RouteCost(up.Points[0].At, up.Points.Skip(1).ToList(), WithJumps).Result);
         var link = Assert.Single(world.Nav.Links(500, 500, 540, 540).Result);
         Assert.True(link.Start && link.End);
+    }
+
+    [Fact]
+    public void GoalWithin16MetresIsJumpedToDirectly()
+    {
+        // Плита 1,4 м без пандуса и без переходов в складе: цель на ней в 8 м — прыжок прямо к ней, путь из двух точек
+        using var world = new NavWorld(Here, Flat, bodies: [Bricks.Box(515, 515, -1, 525, 525, 1.4f)]);
+        var near = world.Path(510, 520, 0, 518, 520, 1.4f, WithJumps);
+        Assert.Equal(NavRouteStatus.Found, near.Status);
+        Assert.Equal(2, near.Points.Count);
+        Assert.Equal(NavArea.Jump, near.Points[0].Area);
+        Assert.InRange(near.Points[1].At.X, 517.9f, 518.1f);
+        Assert.InRange(near.Points[1].At.Height, 1.35f, 1.45f);
+        Assert.True(near.Seconds > 1.5f, $"{near.Seconds} с");
+        // Прыжки выключены — до ближайшего места
+        Assert.Equal(NavRouteStatus.Nearest, world.Path(510, 520, 0, 518, 520, 1.4f).Status);
+        // Дальше 16 м — прыжка прямо к цели нет: без переходов склада — до ближайшего места
+        Assert.Equal(NavRouteStatus.Nearest, world.Path(500, 520, 0, 518, 520, 1.4f, WithJumps).Status);
+    }
+
+    [Fact]
+    public void GoalFartherThan16MetresUsesStoredLinksOnly()
+    {
+        // Цель в 18 м на плите: прыжок прямо к ней не пробуется — путь через переход склада (с места в 11 м от неё)
+        using var world = new NavWorld(Here, Flat, links: [Link(NavLinkKind.Jump, 511, 520, 0, 517, 520, 1.4f)],
+            bodies: [Bricks.Box(515, 515, -1, 525, 525, 1.4f)]);
+        var far = world.Path(500, 520, 0, 518, 520, 1.4f, WithJumps);
+        Assert.Equal(NavRouteStatus.Found, far.Status);
+        Assert.Null(NavLink.KindOf(far.Points[0].Area));
+        var j = IndexOf(far, NavArea.Jump);
+        Assert.True(j > 0, string.Join("; ", far.Points));
+        Assert.InRange(far.Points[j].At.X, 510.5f, 511.5f);
     }
 
     [Fact]

@@ -219,15 +219,16 @@ public sealed class NavLinkFinder(Land land)
     /// <see cref="Dt"/>. Сели — ноги дошли до пола на спуске дуги не выше <see cref="JumpArc.MaxRise"/>, туда можно сесть
     /// (<see cref="Lands"/>, не вода). Нельзя:
     /// ноги дошли до пола на подъёме («врезался»), коробка или голова в теле, дольше <see cref="MaxTime"/>. <paramref name="end"/> —
-    /// время, когда всё решилось.
+    /// время, когда всё решилось. Вперёд — не дальше <paramref name="reach"/> м, дальше отвесно (водитель над местом — «стоять»).
     /// </summary>
-    public (float X, float Y, float H, bool Model)? Arc(float sx, float sy, float hs, float dx, float dy, NavLinkKind kind, float delay, out float end)
+    public (float X, float Y, float H, bool Model)? Arc(float sx, float sy, float hs, float dx, float dy, NavLinkKind kind, float delay, out float end,
+        float reach = float.MaxValue)
     {
         var before = hs;
         for (var t = Dt; t <= MaxTime + 1e-3f; t += Dt)
         {
             end = t;
-            var run = Run * Math.Max(0, t - delay);
+            var run = Math.Min(reach, Run * Math.Max(0, t - delay));
             float x = sx + dx * run, y = sy + dy * run, h = hs + JumpArc.Height(t, kind);
             if (land.GroundAt(x, y) is not { } g)
                 return null;
