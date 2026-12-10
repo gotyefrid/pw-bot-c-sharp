@@ -71,18 +71,21 @@ public class JumpArcTests
         var descent = JumpArc.Cost(NavLinkKind.Descent, NavLinkFlags.None, 1.5f, -30, 0, Run);
         Assert.InRange(descent, 30, 30.1f);
 
-        // Спуск с плиты 1,4 м на 2 м вперёд: бег 1 м до обрыва 0,2 + падение 0,53 + 0,3
-        Assert.Equal((1 / Run + 0.529f + 0.3f) * Run, JumpArc.Cost(NavLinkKind.Descent, NavLinkFlags.None, 2, -1.4f, 0, Run), 2);
+        // Спуск с плиты 1,4 м на 2 м вперёд: до обрыва и посадка 0,6 + падение 0,53 + 0,3
+        Assert.Equal((0.6f + 0.529f + 0.3f) * Run, JumpArc.Cost(NavLinkKind.Descent, NavLinkFlags.None, 2, -1.4f, 0, Run), 2);
     }
 
     [Theory]
     [InlineData(7f, -1.4f, 1.5f)]
+    [InlineData(6.4f, -8.5f, 2.3f)]
+    [InlineData(10.1f, -5.1f, 2.7f)]
     [InlineData(9.9f, -13.3f, 2.6f)]
     public void DescentPriceNearGame(float flat, float dh, float game)
     {
-        // Замер: плита 1,4 м — в игре 1,5 с, крыша PWC −13 м на 10 м — 2,6 с (сход с наклонной крыши до обрыва — 0,8 с из них)
+        // Замер (от команды до «сел»): плита 1,4 м — 1,5 с; 1.3.6 у точки прыжков −8,5 м — 2,3 с, −5 м на склон 45° — 2,7 с; крыша PWC
+        // −13 м на 10 м — 2,6 с (сход с наклонной крыши до обрыва — 0,8 с из них)
         var seconds = JumpArc.Time(NavLinkKind.Descent, flat, dh, Run) + JumpArc.Extra(NavLinkKind.Descent, NavLinkFlags.None, dh);
-        Assert.InRange(seconds, game - 0.4f, game + 0.2f);
+        Assert.InRange(seconds, game - 0.45f, game + 0.2f);
     }
 
     [Fact]

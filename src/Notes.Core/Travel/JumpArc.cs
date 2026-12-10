@@ -71,20 +71,24 @@ public static class JumpArc
     /// <summary>Отвесное падение с высоты <paramref name="h"/>, с.</summary>
     public static float FallTime(float h) => h <= 0 ? 0 : (float)Math.Sqrt(2 * h / Gravity);
 
-    /// <summary>Спуск: от начала перехода до обрыва, м (сетка отступает от края на ~1 м).</summary>
-    public const float EdgeRun = 1f;
+    /// <summary>
+    /// Спуск: бег от начала перехода до обрыва (сетка отступает от края на ~1 м) и пока водитель узнает посадку (опора и высота два
+    /// шага), с.
+    /// </summary>
+    public const float EdgeTime = 0.6f;
 
     /// <summary>
     /// Время перехода без надбавок, с: прыжок — пока дуга не опустится на место (не меньше бега по горизонтали). Спуск — бег с края:
     /// сорвавшись, перс падает и летит вперёд с бегом (над местом водитель даёт «стоять» — дальше отвесно), время — бег до места, но
-    /// не меньше бега до обрыва и падения (замер: плита 1,4 м на 7 м — 1,5 с, крыша −13 м на 10 м — 2,6 с). Прыжок на склон в гору
+    /// не меньше <see cref="EdgeTime"/> и падения (замер 1.3.6 и PWC: плита −1,4 м на 7 м — 1,5 с, −8,5 м на 6 м — 2,3 с, крыша −13 м
+    /// на 10 м — 2,6 с). Прыжок на склон в гору
     /// выше вершины меньше чем на ступеньку (ноги встретили склон у вершины, место — на рельефе под ними) — как до вершины; выше —
     /// бесконечность.
     /// </summary>
     public static float Time(NavLinkKind kind, float flat, float dh, float run)
     {
         if (kind == NavLinkKind.Descent)
-            return Math.Max(flat / run, EdgeRun / run + FallTime(-dh));
+            return Math.Max(flat / run, EdgeTime + FallTime(-dh));
         var peak = Peak(kind);
         var rise = dh > peak && dh <= peak + HostBody.StepHeight ? peak : dh;
         return LandTime(rise, kind) is { } t ? Math.Max(t, flat / run) : float.PositiveInfinity;
