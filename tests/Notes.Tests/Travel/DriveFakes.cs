@@ -10,8 +10,9 @@ namespace Notes.Tests.Travel;
 
 /// <summary>
 /// Тело перса для водителя: бежит к последней команде 5,1 м/с по горизонтали, в глубокой воде — 3 м/с на 1,4 м ниже поверхности;
-/// высота — опора Местности (с плиты падает, на пандус поднимается); тела не пускают — упирается и стоит. Своя Местность: в ней
-/// бывают тела, которых нет в сетке (растяжка, Камень грёз).
+/// высота — опора Местности (на пандус поднимается, с плиты выше ступеньки падает с ускорением 10 м/с²); тела не пускают — упирается
+/// и стоит. Прыжок — 10 м/с вверх, в воздухе ещё один (двойной); в воздухе бежит к последней команде, «стоять» — падает отвесно;
+/// счётчик прыжков — до посадки. Своя Местность: в ней бывают тела, которых нет в сетке (растяжка, Камень грёз).
 /// </summary>
 internal sealed class FakeBody(Land land, Position at)
 {
@@ -20,24 +21,54 @@ internal sealed class FakeBody(Land land, Position at)
     private DriveCommand? _command;
     private (float X, float Y, float R)? _throwBack;
     private Position? _back;
+    // Скорость вверх в воздухе, м/с; null — на земле
+    private float? _rise;
 
     public Position At { get; set; } = at;
+
+    /// <summary>Прыжков с отрыва (0 — на земле или падает без прыжка).</summary>
+    public int Jumps { get; private set; }
+
+    /// <summary>Счётчик прыжков и скорость вверх не читаются (поле не найдено для сервера).</summary>
+    public bool JumpsUnknown { get; set; }
+
+    /// <summary>Прыжок не срабатывает (игра не берёт нажатие).</summary>
+    public bool NoTakeoff { get; set; }
+
+    /// <summary>Нажатий прыжка.</summary>
+    public int Presses { get; private set; }
 
     /// <summary>Флаг «плывёт» из памяти (как на 1.4.6): в глубокой воде ниже поверхности (на мосту над ней — нет).</summary>
     public bool Swimming => Deep(At.X, At.Y) is { } surface && At.Height < surface - 0.5f;
 
-    public DriveHost Host => new(At, Swimming);
+    public DriveHost Host => JumpsUnknown ? new(At, Swimming) : new(At, Swimming, Jumps: Jumps, RiseSpeed: _rise ?? 0);
 
     /// <summary>Сервер откидывает назад: вошёл в круг — следующим шагом обратно, где был (клиент пускает, сервер — нет).</summary>
     public void ThrowBack(float x, float y, float r) => _throwBack = (x, y, r);
 
-    public void Command(DriveCommand command) => _command = command;
+    public void Command(DriveCommand command)
+    {
+        if (command.Move != DriveMove.Jump)
+        {
+            _command = command;
+            return;
+        }
+        Presses++;
+        if (NoTakeoff || Jumps >= 2 || Swimming)
+            return;
+        (Jumps, _rise) = (Jumps + 1, JumpArc.Speed);
+    }
 
     public void Advance(float dt)
     {
         if (_back is { } back)
         {
             (At, _back) = (back, null);
+            return;
+        }
+        if (_rise is { } rise)
+        {
+            Fall(dt, rise);
             return;
         }
         if (_command is not { } command)
@@ -60,11 +91,35 @@ internal sealed class FakeBody(Land land, Position at)
             h = floor.Height;
             if (land.Blocked(x, y, h))
                 return;
+            // Пол ниже ступеньки — сошёл с края: падает
+            if (h < At.Height - HostBody.StepHeight)
+                (h, _rise) = (At.Height, 0);
         }
         var was = At;
         At = new Position(x, h, y);
         if (_throwBack is { } t && (x - t.X) * (x - t.X) + (y - t.Y) * (y - t.Y) < t.R * t.R)
             _back = was;
+    }
+
+    // В воздухе: по горизонтали — к команде (тело не пускает — не сдвигается), по высоте — дуга; сел на опору — на землю
+    private void Fall(float dt, float rise)
+    {
+        float x = At.X, y = At.Y;
+        if (_command is { } command)
+        {
+            float dx = command.To.X - x, dy = command.To.Y - y;
+            var distance = (float)Math.Sqrt(dx * dx + dy * dy);
+            var step = Math.Min(distance, Run * dt);
+            if (distance > 1e-3f && !land.Blocked(x + dx / distance * step, y + dy / distance * step, At.Height))
+                (x, y) = (x + dx / distance * step, y + dy / distance * step);
+        }
+        var h = At.Height + rise * dt - JumpArc.Gravity * dt * dt / 2;
+        rise -= JumpArc.Gravity * dt;
+        if (rise < 0 && land.Support(x, y, At.Height) is { } floor && h <= floor.Height)
+            (h, _rise, Jumps) = (floor.Height, null, 0);
+        else
+            _rise = rise;
+        At = new Position(x, h, y);
     }
 
     private float? Deep(float x, float y)
