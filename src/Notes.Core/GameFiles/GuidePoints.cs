@@ -24,7 +24,7 @@ namespace Notes.Core.GameFiles;
 public sealed class GuidePoints
 {
     /// <summary>Основная карта в файле; у подземелий свои названия (a01, a02…).</summary>
-    public const string MainWorld = "world";
+    public const string MainWorld = World.MapInfo.MainWorld;
 
     private const string BuiltInResource = "Notes.Core.GameFiles.coord_data.txt.gz";
 

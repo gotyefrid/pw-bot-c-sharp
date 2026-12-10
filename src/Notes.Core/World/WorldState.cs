@@ -177,6 +177,12 @@ public sealed record WorldState(
     /// <summary>Удары, которые игра сейчас показывает; пусто — нет или на этом сервере не найдены.</summary>
     public IReadOnlyList<AttackEvent> Attacks { get; init; } = [];
 
+    /// <summary>Карта перса (основной мир, подземелье); null — не знаем (не найдено для сервера): считаем основным миром.</summary>
+    public MapInfo? Map { get; init; }
+
+    /// <summary>Папка карты в maps клиента: «world», «a08».</summary>
+    public string MapFolder => Map?.Folder ?? MapInfo.MainWorld;
+
     /// <summary>Сколько ячеек в сумке (0 — неизвестно).</summary>
     public int InventorySlots { get; init; }
 
@@ -245,6 +251,15 @@ public sealed record WorldState(
 
     private int RoomInStacks(uint tid)
         => Inventory.Where(i => i.Tid == tid && i.MaxCount > 0).Sum(i => Math.Max(0, i.MaxCount - i.Count));
+}
+
+/// <summary>Карта: номер в игре, папка в maps клиента («world», «a08»), название («Зеленый курган»; null — не прочитано).</summary>
+public sealed record MapInfo(int Id, string Folder, string? Name)
+{
+    /// <summary>Папка основного мира.</summary>
+    public const string MainWorld = "world";
+
+    public override string ToString() => Name is { Length: > 0 } name ? $"{name} ({Folder})" : Folder;
 }
 
 public sealed record HostState(

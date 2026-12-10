@@ -45,6 +45,7 @@ public sealed class WorldReader
     private readonly TeleportReader _teleports;
     private readonly ShopReader _shops;
     private readonly NpcTalkReader _talk;
+    private readonly MapReader _maps;
     private readonly int _hostSize;
     // Перс для водителя: только где, среда и скорости
     private readonly int _driveHostSize;
@@ -88,6 +89,7 @@ public sealed class WorldReader
         _teleports = new TeleportReader(memory, roots, profile);
         _shops = new ShopReader(memory, roots, profile);
         _talk = new NpcTalkReader(memory, roots, profile);
+        _maps = new MapReader(memory, profile.World.Maps);
 
         var h = profile.Host;
         _hostSize = BlockSize(h.NamePointer, h.CastFlag, h.Wid, h.Level, h.Hp, h.Mp, h.MaxHp, h.MaxMp, h.TargetId, h.PetFoodCooldown,
@@ -139,6 +141,7 @@ public sealed class WorldReader
             GroundItemCountInGame = itemCount,
             Players = players,
             PlayerCountInGame = playerCount,
+            Map = _maps.Read(game, world),
             InventorySlots = slots,
             PassiveSkills = passive,
             Waypoints = _teleports.All(),

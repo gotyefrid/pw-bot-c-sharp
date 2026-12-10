@@ -533,6 +533,26 @@ public sealed class WorldOffsets
     public WorldListOffsets GroundItems { get; init; } = new();
     /// <summary>Другие игроки рядом (без нашего персонажа).</summary>
     public WorldListOffsets Players { get; init; } = new();
+    /// <summary>На какой карте перс (основной мир, подземелье).</summary>
+    public MapOffsets Maps { get; init; } = new();
+}
+
+/// <summary>
+/// Карта перса: номер в мире и таблица карт игры (хэш-таблица в game: узел +0x0 следующий, +0x4 запись карты, +0x8 номер).
+/// 0 — не найдено для сервера: карта всегда основной мир.
+/// </summary>
+public sealed class MapOffsets
+{
+    /// <summary>[мир + Id] — номер карты (int).</summary>
+    public uint Id { get; init; }
+    /// <summary>[game + Table] — массив ячеек таблицы карт.</summary>
+    public uint Table { get; init; }
+    /// <summary>[game + Slots] — сколько ячеек.</summary>
+    public uint Slots { get; init; }
+    /// <summary>[запись + Folder] — папка карты в maps (строка ASCII: «world», «a08»).</summary>
+    public uint Folder { get; init; }
+    /// <summary>[запись + Name] — название (UTF-16: «Зеленый курган»); 0 — не читать.</summary>
+    public uint Name { get; init; }
 }
 
 /// <summary>Один список мира — хэш-таблица в своём менеджере. У разных списков раскладка менеджера может отличаться.</summary>
