@@ -1,6 +1,9 @@
+using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Text;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Notes.Core.Travel;
 using Notes.Core.World;
@@ -117,6 +120,45 @@ public class LiveNavTests
     }
 
     [Fact]
+    public void PathWithJumpShowsKindArcAndLinksInJson()
+    {
+        // Плита 1,4 м без пандуса: прыжок на неё с запада; второй переход — конец в воздухе на 4 м, не связался
+        using var world = new NavWorld((480, 480, 560, 560), (_, _) => 0,
+            links: [new NavLink(NavLinkKind.Jump, 511, 0, 520, 517, 1.4f, 520, 0.5f), new NavLink(NavLinkKind.Jump, 505, 0, 530, 505, 4, 534, 0.5f)],
+            bodies: [Bricks.Box(515, 515, -1, 525, 525, 1.4f)]);
+        var route = world.Path(500, 520, 0, 520, 520, 1.4f, new NavCosts { Jumps = true });
+        var j = route.Points.ToList().FindIndex(p => p.Area == NavArea.Jump);
+        Assert.True(j >= 0, string.Join("; ", route.Points));
+        var drive = new DriveState(DriveStatus.Walking, "", route.Points[route.Points.Count - 1].At, "Плита", route.Points, j, 0) { Trip = 1 };
+
+        var state = JObject.Parse(JsonConvert.SerializeObject(LiveNav.StateOf(new LiveNav.Now(_world.Snapshot(), null, drive))));
+
+        Assert.Equal((int)NavArea.Jump, (int)state["path"]![j]![3]!);
+        Assert.Equal(JTokenType.Null, state["link"]!.Type);
+        // Дуга — от начала прыжка до места приземления, вершина выше плиты
+        var arc = Assert.Single(state["arcs"]!).Select(v => (float)v).ToArray();
+        Assert.Equal(j, (int)arc[0]);
+        var (from, to) = (route.Points[j].At, route.Points[j + 1].At);
+        Assert.Equal([from.X, from.Height, from.Y], arc.Skip(1).Take(3), new Close());
+        Assert.Equal([to.X, to.Height, to.Y], arc.Skip(arc.Length - 3), new Close());
+        Assert.True(arc.Where((_, k) => k % 3 == 2).Max() > 4, string.Join(", ", arc));
+
+        // На переходе — его вид
+        state = JObject.Parse(JsonConvert.SerializeObject(LiveNav.StateOf(new LiveNav.Now(_world.Snapshot(), null,
+            drive with { Status = DriveStatus.Link, Reason = "прыжок" }))));
+        Assert.Equal("прыжок", (string)state["link"]!);
+
+        // Сетка: оба перехода, связался ли каждый
+        var (polygons, obstacles) = world.Nav.Picture(480, 480, 560, 560).Result;
+        var mesh = JObject.Parse(LiveNav.MeshJson(world.Nav.Grid, world.Nav.Stored, 520, 520, polygons, obstacles,
+            world.Nav.Links(480, 480, 560, 560).Result));
+        var links = mesh["links"]!.Select(l => l.Select(v => (float)v).ToArray()).ToList();
+        Assert.Equal(2, links.Count);
+        Assert.Contains(links, l => l[0] == (int)NavArea.Jump && l[1] == 1 && l[2] == 1);
+        Assert.Contains(links, l => l[0] == (int)NavArea.Jump && l[1] == 1 && l[2] == 0);
+    }
+
+    [Fact]
     public void DescentIsRunThenFallAndPageCarriesArcs()
     {
         var (top, down) = (new Position(10, 5, 0), new Position(14, 0, 0));
@@ -127,6 +169,14 @@ public class LiveNavTests
             [new NavLinkState(new NavLink(NavLinkKind.Descent, 10, 5, 0, 14, 0, 0, 0.5f), true, false)]);
         Assert.Contains("\"arcs\":[[0,10,5,0,14,5,0,14,0,0]]", page);
         Assert.Contains("\"links\":[[5,1,0,10,5,0,14,5,0,14,0,0]]", page);
+    }
+
+    // Координаты JSON округлены до сотых
+    private sealed class Close : IEqualityComparer<float>
+    {
+        public bool Equals(float a, float b) => Math.Abs(a - b) <= 0.01f;
+
+        public int GetHashCode(float v) => 0;
     }
 
     [Fact]

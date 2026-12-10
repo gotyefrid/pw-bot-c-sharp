@@ -14,7 +14,8 @@ namespace Notes.Core.Travel;
 /// <summary>
 /// Отладка: живая 3D-картинка «как видит бот» в браузере — на данных нового пути. Маленький сервер только на этом компьютере
 /// (localhost). Страница раз в 250 мс спрашивает /state — перс, мобы, NPC, вещи, куда идёт водитель и его путь со следующей
-/// точкой; раз в секунду /mesh — сетка и препятствия (<see cref="NavMap.Picture"/>) вокруг перса и готовые части квадратов
+/// точкой (переход — дугой, на переходе ли водитель); раз в секунду /mesh — сетка и препятствия (<see cref="NavMap.Picture"/>),
+/// переходы и связались ли они (<see cref="NavMap.Links"/>) вокруг перса и готовые части квадратов
 /// склада; землю, воду и тела (файлы карты) — /scene, когда перс ушёл далеко. Только читает: на игру и бота не влияет.
 /// Оси сцены: x — восток, y — высота, z = −y мира (север — от зрителя).
 /// </summary>
@@ -68,8 +69,12 @@ public sealed class LiveNav : IDisposable
         [JsonProperty("goalName")] public string? GoalName { get; set; }
         /// <summary>Путь водителя: x, h, y и вид пола отрезка от точки; поход кончен — null.</summary>
         [JsonProperty("path")] public List<float[]>? Path { get; set; }
+        /// <summary>Отрезки-переходы пути: номер точки начала, затем x, h, y линии до места приземления (<see cref="NavScene.Arc"/>).</summary>
+        [JsonProperty("arcs")] public List<float[]>? Arcs { get; set; }
         /// <summary>Номер следующей точки пути (поворот, к которому бежит перс).</summary>
         [JsonProperty("next")] public int Next { get; set; }
+        /// <summary>Водитель на переходе от следующей точки: «прыжок», «двойной прыжок», «прыжок по склону», «спуск»; нет — null.</summary>
+        [JsonProperty("link")] public string? Link { get; set; }
         [JsonProperty("time")] public string? Time { get; set; }
     }
 
@@ -133,7 +138,17 @@ public sealed class LiveNav : IDisposable
                 state.Goal = Point(drive.Goal);
                 state.GoalName = drive.What;
                 state.Path = drive.Points.Count > 1 ? drive.Points.Select(x => new[] { Round(x.At.X), Round(x.At.Height), Round(x.At.Y), (float)x.Area }).ToList() : null;
+                state.Arcs = state.Path is null ? null : NavScene.PathArcs(drive.Points).Select(a => a.Select(Round).ToArray()).ToList();
                 state.Next = drive.Next;
+                // На переходе следующая точка — его начало (водитель продвигает её, когда сел)
+                if (drive.Status == DriveStatus.Link && drive.Next < drive.Points.Count && NavLink.KindOf(drive.Points[drive.Next].Area) is { } kind)
+                    state.Link = kind switch
+                    {
+                        NavLinkKind.Descent => "спуск",
+                        NavLinkKind.Jump2 => "двойной прыжок",
+                        NavLinkKind.SlopeJump => "прыжок по склону",
+                        _ => "прыжок",
+                    };
             }
         }
         return state;
@@ -174,15 +189,15 @@ public sealed class LiveNav : IDisposable
     }
 
     /// <summary>
-    /// Сетка вокруг точки (JSON-объект): многоугольники и препятствия, части квадратов в квадрате <see cref="SceneReach"/>
+    /// Сетка вокруг точки (JSON-объект): многоугольники, препятствия и переходы, части квадратов в квадрате <see cref="SceneReach"/>
     /// (x0, y0, x1, y1, 1 — готова в складе), подпись — сколько частей квадрата под точкой готово.
     /// </summary>
     /// <param name="stored">Квадрат у точки и готова ли там часть (<see cref="NavMap.Stored"/>); null — за краем карты.</param>
     public static string MeshJson(NavGrid grid, Func<float, float, (int Quad, bool Built)?> stored, float x, float y,
-        IEnumerable<NavPolygon> polygons, IEnumerable<NavObstacleShape> obstacles)
+        IEnumerable<NavPolygon> polygons, IEnumerable<NavObstacleShape> obstacles, IEnumerable<NavLinkState>? links = null)
     {
         var json = new StringBuilder("{");
-        NavScene.AppendMesh(json, polygons, obstacles);
+        NavScene.AppendMesh(json, polygons, obstacles, links);
         json.Append(",\"parts\":[");
         var size = grid.Settings.PartSize;
         var first = true;
@@ -287,8 +302,9 @@ public sealed class LiveNav : IDisposable
         // Бот стоит — сетку у перса никто не спрашивает: держать место в памяти, чтобы было что показать
         _nav.Want(new Position(x, 0, y));
         var picture = _nav.Picture(x - MeshReach, y - MeshReach, x + MeshReach, y + MeshReach);
+        var links = _nav.Links(x - MeshReach, y - MeshReach, x + MeshReach, y + MeshReach);
         var (polygons, obstacles) = picture.Wait(PictureWait) ? picture.Result : (new List<NavPolygon>(), new List<NavObstacleShape>());
-        return MeshJson(_nav.Grid, _nav.Stored, x, y, polygons, obstacles);
+        return MeshJson(_nav.Grid, _nav.Stored, x, y, polygons, obstacles, links.Wait(PictureWait) ? links.Result : []);
     }
 
     public void Dispose()
@@ -323,12 +339,15 @@ public sealed class LiveNav : IDisposable
 <span class="k" style="background:#c77dff"></span>тела <span class="k" style="background:#2e7d32"></span>деревья <span class="k" style="background:#2196f3"></span>вода<br>
 сетка: <span class="k" style="background:#4caf50"></span>земля <span class="k" style="background:#2196f3"></span>вода <span class="k" style="background:#ffb300"></span>у стен
 <span class="k" style="background:#e53935"></span>агр (как обходит водитель) <span class="k" style="background:#f06292"></span>запрет (NPC, застревание)<br>
+переходы: <span class="k" style="background:#18ffff"></span>спуск <span class="k" style="background:#e040fb"></span>прыжок <span class="k" style="background:#7c4dff"></span>двойной
+<span class="k" style="background:#eeff41"></span>по склону <span class="k" style="background:#9e9e9e"></span>не связался<br>
 <span class="k" style="background:#ff7043"></span>агрессивный (шар — его агр) <span class="k" style="background:#90caf9"></span>мирный
 <span class="k" style="background:#e53935"></span>бьёт нас <span class="k" style="background:#4dd0e1"></span>пет <span class="k" style="background:#a1887f"></span>ресурс
 <span class="k" style="background:#f06292"></span>NPC<br>
 части квадратов: <span class="k" style="background:#66bb6a"></span>сетка готова <span class="k" style="background:#ef5350"></span>не построена<br>
 <label><input type="checkbox" id="follow" checked> следить за персом</label> &nbsp;
 <label><input type="checkbox" id="mesh" checked> сетка</label> &nbsp;
+<label><input type="checkbox" id="links" checked> переходы</label> &nbsp;
 <label><input type="checkbox" id="bodies" checked> тела</label> &nbsp;
 <label><input type="checkbox" id="water" checked> вода</label> &nbsp;
 <label><input type="checkbox" id="parts" checked> части</label> &nbsp;
@@ -343,7 +362,9 @@ const PERIOD = 250, MESH_PERIOD = 1000;
 const V = (x, h, y) => new THREE.Vector3(x, h, -y);
 const VP = p => V(p[0], p[1], p[2]);
 const $ = id => document.getElementById(id);
-const AREA = { 1: 0x4caf50, 2: 0x2196f3, 3: 0xffb300, 4: 0xe53935 };
+const AREA = { 1: 0x4caf50, 2: 0x2196f3, 3: 0xffb300, 4: 0xe53935, 5: 0x18ffff, 6: 0xe040fb, 7: 0x7c4dff, 8: 0xeeff41 };
+const UNLINKED = 0x9e9e9e;
+const points = (a, from, lift) => { const v = []; for (let k = from; k + 2 < a.length; k += 3) v.push([a[k], a[k + 1] + lift, a[k + 2]]); return v; };
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x1b1f24);
@@ -427,6 +448,11 @@ function buildMesh(m) {
       new THREE.MeshLambertMaterial({ color: area === 4 ? 0xe53935 : 0xf06292, transparent: true, opacity: area === 4 ? 0.12 : 0.5, side: THREE.DoubleSide, depthWrite: false }));
     o.position.copy(V(x, h + tall / 2, y)); (area === 4 ? aggro : meshGroup).add(o);
   }
+  // Переходы — линией цветом вида; начало или конец не связался (поиску не виден) — серой
+  const links = new THREE.Group(); links.name = 'links'; links.visible = $('links').checked; meshGroup.add(links);
+  for (const l of m.links)
+    links.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(points(l, 3, 0.15).map(VP)),
+      new THREE.LineBasicMaterial({ color: l[1] && l[2] ? AREA[l[0]] : UNLINKED, transparent: true, opacity: 0.7 })));
   // Части квадратов — рамка по земле (если она загружена), иначе на высоте перса
   const parts = new THREE.Group(); parts.name = 'parts'; parts.visible = $('parts').checked; meshGroup.add(parts);
   const level = lastHost ? lastHost.y : 0;
@@ -440,7 +466,7 @@ function buildMesh(m) {
   }
   scene.add(meshGroup);
 }
-for (const id of ['mesh', 'margin', 'parts'])
+for (const id of ['mesh', 'margin', 'parts', 'links'])
   $(id).onchange = () => { const g = meshGroup && meshGroup.getObjectByName(id === 'margin' ? 'aggro' : id); if (g) g.visible = $(id).checked; };
 
 // ── Подвижное (/state): пересобирается на каждый ответ ──
@@ -487,12 +513,14 @@ function drawState(s) {
     tipItems.push([ball(dyn, s.goal, 1.2, 0xff5252), 'куда: ' + (s.goalName || '')]);
     if (s.host) line(dyn, [s.host, s.goal], 0x888888, true);
   }
-  // Путь водителя: пройденное — тусклое, впереди — цветом пола отрезка; следующая точка — жёлтый шар, к ней от перса — линия
+  // Путь водителя: пройденное — тусклое, впереди — цветом пола отрезка, переход — его дугой; следующая точка — жёлтый шар, к ней
+  // от перса — линия
   if (s.path) {
     const up = p => [p[0], p[1] + 0.3, p[2]];
+    const arcs = {}; for (const a of s.arcs || []) arcs[a[0]] = points(a, 1, 0.3);
     for (let i = 1; i < s.path.length; i++) {
       const a = s.path[i - 1], ahead = i >= s.next, c = a[3] === 1 ? 0xffffff : AREA[a[3]] ?? 0xffffff;
-      const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([VP(up(a)), VP(up(s.path[i]))]),
+      const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints((arcs[i - 1] ?? [up(a), up(s.path[i])]).map(VP)),
         new THREE.LineBasicMaterial({ color: c, transparent: !ahead, opacity: ahead ? 1 : 0.3 }));
       dyn.add(l);
     }
