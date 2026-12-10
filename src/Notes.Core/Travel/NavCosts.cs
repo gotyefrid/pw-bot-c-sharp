@@ -34,8 +34,11 @@ public sealed record NavCosts
     /// <summary>Склон дороже по времени: ×(1 + (dh/d)²); круче этого отношения (dh/d)² не считаем (дальше — длина отрезка).</summary>
     public float MaxSlopeSquare { get; init; } = 3;
 
-    /// <summary>Переходы (спуск, прыжок — off-mesh связи) пропускать; пока их нет — нет.</summary>
-    public bool Links { get; init; }
+    /// <summary>Переходы-прыжки (<see cref="NavArea.Jump"/>, <see cref="NavArea.Jump2"/>, <see cref="NavArea.SlopeJump"/>): галочка «Прыгать».</summary>
+    public bool Jumps { get; init; }
+
+    /// <summary>Переходы-спуски с края (<see cref="NavArea.Descent"/>): клавиша не нужна — по умолчанию да.</summary>
+    public bool Descents { get; init; } = true;
 
     /// <summary>Предел поиска, шагов A* (многоугольник за шаг): недостижимая цель иначе обходит все квадраты в памяти.</summary>
     public int MaxIterations { get; init; } = 40000;
@@ -55,11 +58,17 @@ public sealed record NavCosts
     /// <summary>Вплавь, м/с, когда скорость перса не известна.</summary>
     public const float SwimSpeed = 3f;
 
-    /// <summary>Множитель метра по виду пола.</summary>
     /// <summary>Цены со скоростями перса (null — не прочитана: остаётся как есть).</summary>
     public NavCosts WithSpeeds(float? run, float? swim)
         => run is null && swim is null ? this : this with { Run = run ?? Run, Swim = swim ?? Swim };
 
+    /// <summary>Пропускает ли поиск переход этого вида (по <see cref="Jumps"/> и <see cref="Descents"/>).</summary>
+    public bool Allows(NavLinkKind kind) => kind == NavLinkKind.Descent ? Descents : Jumps;
+
+    /// <summary>Переход от a к b (dx, dh, dy): время по <see cref="JumpArc"/> с надбавками × бег, не меньше длины в 3D.</summary>
+    public float Link(NavLinkKind kind, NavLinkFlags flags, float dx, float dh, float dy) => JumpArc.Cost(kind, flags, dx, dh, dy, Run);
+
+    /// <summary>Множитель метра по виду пола.</summary>
     public float Factor(NavArea area) => area switch
     {
         NavArea.Water => Water,
@@ -82,14 +91,19 @@ internal sealed class NavFilter(NavCosts costs) : IDtQueryFilter
 {
     public NavCosts Costs { get; } = costs;
 
+    // Переход — только с видом пола перехода (5…8) и если такой вид разрешён
     public bool PassFilter(long refs, DtMeshTile tile, DtPoly poly)
-        => poly.GetArea() != (int)NavArea.Null && (Costs.Links || poly.GetPolyType() != DtPolyTypes.DT_POLYTYPE_OFFMESH_CONNECTION);
+        => poly.GetPolyType() == DtPolyTypes.DT_POLYTYPE_OFFMESH_CONNECTION
+            ? NavLink.KindOf((NavArea)poly.GetArea()) is { } kind && Costs.Allows(kind)
+            : poly.GetArea() != (int)NavArea.Null;
 
-    // Отрезок pa → pb лежит в curPoly; вход в агр — когда предыдущий многоугольник не агр
+    // Отрезок pa → pb лежит в curPoly; вход в агр — когда предыдущий многоугольник не агр. У перехода pa — начало, pb — конец
     public float GetCost(RcVec3f pa, RcVec3f pb, long prevRef, DtMeshTile prevTile, DtPoly prevPoly, long curRef, DtMeshTile curTile,
         DtPoly curPoly, long nextRef, DtMeshTile nextTile, DtPoly nextPoly)
     {
         var area = (NavArea)curPoly.GetArea();
+        if (curPoly.GetPolyType() == DtPolyTypes.DT_POLYTYPE_OFFMESH_CONNECTION && NavLink.KindOf(area) is { } kind)
+            return Costs.Link(kind, (NavLinkFlags)curPoly.flags, pb.X - pa.X, pb.Y - pa.Y, pb.Z - pa.Z);
         var cost = Costs.Slope(pb.X - pa.X, pb.Y - pa.Y, pb.Z - pa.Z) * Costs.Factor(area);
         if (area == NavArea.Aggro && prevPoly is not null && prevPoly.GetArea() != (int)NavArea.Aggro)
             cost += Costs.AggroEntry;
