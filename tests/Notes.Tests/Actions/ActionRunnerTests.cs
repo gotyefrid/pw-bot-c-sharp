@@ -1205,8 +1205,9 @@ public class ActionRunnerTests
     }
 
     [Fact]
-    public void DriveReplacedOrCleared_Released()
+    public void DriveReplaced_ReleasedAndCleared_Stands()
     {
+        // Заменили — новый поход сам скажет, куда; бот остановлен — «стоять», а не лететь дальше к последней точке команды
         var (runner, driver) = WithDriver();
         runner.Submit(Bot, Trip(), _world.Snapshot());
         runner.Replace(Bot, Trip(40), _world.Snapshot());
@@ -1215,7 +1216,7 @@ public class ActionRunnerTests
         Assert.False(driver.State.Done);
 
         runner.Clear();
-        Assert.Equal("drive отпущен", _actions.Calls.Last());
+        Assert.Equal($"drive {_world.Position} стоять", _actions.Calls.Last());
         Assert.True(driver.State.Done);
     }
 

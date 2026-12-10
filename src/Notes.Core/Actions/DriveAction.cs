@@ -9,7 +9,7 @@ namespace Notes.Core.Actions;
 /// Поход водителем (<see cref="GameControl.Driver"/>) одним действием: у поведения одно действие на весь путь, итог — итог пути, а не
 /// поворота. Отправка — <see cref="IDriver.Go"/>, подтверждение — по <see cref="IDriver.State"/> своего похода: дошёл — да, не дойти —
 /// отказ с причиной, остановлен или поход уже чужой — отменено. Вытеснили или срок вышел — поход отпускается без «стоять» (тело уже
-/// у другого действия), забыл сам хозяин — «стоять» (<see cref="Dropped"/>).
+/// у другого действия), забыл сам хозяин или бот остановлен — «стоять» (<see cref="Dropped"/>).
 /// </summary>
 public sealed class DriveAction(Position goal, DriveOptions? options = null) : GameAction
 {

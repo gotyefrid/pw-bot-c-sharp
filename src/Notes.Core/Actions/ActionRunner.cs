@@ -360,13 +360,16 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
         }
     }
 
-    /// <summary>Забыть всё ожидающее (бот остановлен, сменился клиент).</summary>
+    /// <summary>
+    /// Забыть всё ожидающее (бот остановлен): поход водителя — «стоять», иначе игра довела бы перса до последней точки команды (10.12
+    /// после «Стоп» летел дальше к точке маршрута).
+    /// </summary>
     public void Clear()
     {
         lock (_lock)
         {
             foreach (var waiting in _pending)
-                waiting.Action.Dropped(Control, stop: false);
+                waiting.Action.Dropped(Control, stop: true);
             _pending.Clear();
         }
     }
