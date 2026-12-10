@@ -113,15 +113,17 @@ public sealed partial class ClientConnection
     /// <summary>
     /// Идти водителем нового пути в точку мира, не дольше <paramref name="limit"/> (в воздухе — лететь). <paramref name="teleport"/> —
     /// если до цели далеко и мастер телепортации рядом переносит заметно ближе к ней (<see cref="TeleportPlan"/>), сначала к нему и
-    /// телепорт. Сетки места нет — водитель идёт напрямик, ответ говорит об этом.
+    /// телепорт. <paramref name="jumps"/> — прыгать в пути (галочка «Прыгать» вкладки); спуски с края — всегда. Сетки места нет —
+    /// водитель идёт напрямик, ответ говорит об этом.
     /// </summary>
-    public AgentResult Go(Position goal, TimeSpan limit, float? mobMargin = null, CancellationToken cancel = default, bool teleport = false)
+    public AgentResult Go(Position goal, TimeSpan limit, float? mobMargin = null, CancellationToken cancel = default, bool teleport = false,
+        bool jumps = false)
     {
         using var move = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         _move = move;
         try
         {
-            return GoLocked(goal, limit, mobMargin, move.Token, teleport);
+            return GoLocked(goal, limit, mobMargin, move.Token, teleport, jumps);
         }
         finally
         {
@@ -147,7 +149,7 @@ public sealed partial class ClientConnection
 
     private CancellationTokenSource? _move;
 
-    private AgentResult GoLocked(Position goal, TimeSpan limit, float? mobMargin, CancellationToken cancel, bool teleport)
+    private AgentResult GoLocked(Position goal, TimeSpan limit, float? mobMargin, CancellationToken cancel, bool teleport, bool jumps)
     {
         lock (_agentGate)
         {
@@ -174,6 +176,7 @@ public sealed partial class ClientConnection
             var options = new DriveOptions
             {
                 AvoidAggro = mobMargin is not null, AggroMargin = mobMargin ?? 0, Air = flying ? new AirCosts() : null,
+                Costs = new NavCosts { Jumps = jumps },
             };
             GoResult Walk(Position to, TimeSpan left, CancellationToken c, string what)
             {

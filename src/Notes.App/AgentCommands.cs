@@ -132,8 +132,10 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         var margin = (bool?)request["avoidMobs"] == true ? AggroMargin : (float?)null;
         // Телепорт по дороге — по настройке «Телепорт в дальнем пути», запрос может её перебить
         var teleport = (bool?)request["teleport"] ?? ControlCommands.OnUi(() => (object)place.Tab.Settings.Walk.Teleport) is true;
+        // Прыжки — по галочке «Прыгать» вкладки
+        var jumps = ControlCommands.OnUi(() => (object)place.Tab.Settings.Walk.Jumps) is true;
         Log(place, $"идти в ({goal.X:0.0}; {goal.Y:0.0}; h {goal.Height:0.0})");
-        return Result(place, place.Connection.Go(goal, limit, margin, ControlRequest.Aborted.Value, teleport));
+        return Result(place, place.Connection.Go(goal, limit, margin, ControlRequest.Aborted.Value, teleport, jumps));
     }
 
     // К NPC или мобу: точка на линии от перса к нему, не доходя ApproachStop м; высота — его
