@@ -49,6 +49,12 @@ public sealed record AirCosts
     public float EndReach { get; init; } = 3f;
 
     /// <summary>
+    /// Цель под телом (под навесом лодки 1.3.6 — 2,2 м до навеса): в <see cref="EndReach"/> места нет — ближайшее свободное не дальше
+    /// стольких м, путь до него («ближе нельзя»), м.
+    /// </summary>
+    public float NearReach { get; init; } = 8f;
+
+    /// <summary>
     /// Вес оценки остатка: с 1 поиск перебирает всё внутри «эллипсоида» вокруг прямой, а у земли кубы — по метру (км-перелёт с высотой
     /// перелёта — больше 200 тыс. кубов); путь с весом дороже лучшего не больше чем во столько раз. Замер 10.12: 1,2 — км-перелёт 18 тыс.
     /// кубов, 60 мс; 1,5 — 6 тыс., 25 мс, но сбоку от наземного моба вместо «поверху».
@@ -75,11 +81,14 @@ public sealed class AirNav
     private const float CutSlack = 0.5f;
     // Точка входа в куб — на общей грани, вдоль грани — на столько внутри от её края (на ребре она принадлежала бы третьему кубу)
     private const float Inset = 0.01f;
+    // Отрезок к свободному месту у начала или цели — от точки выше на столько, м
+    private const float LiftClear = 0.3f;
 
     private readonly NavGrid _grid;
     private readonly Func<int, AirMap> _build;
     private readonly Func<float, float, float?> _ground;
     private readonly Func<float, float, float, bool>? _body;
+    private readonly Func<float, float, float, float?>? _footing;
     // Карты квадратов (3–6 МБ каждая) — недавние MaxMaps: давние вытесняются, понадобятся — построятся снова (0,2–1 с)
     private const int MaxMaps = 16;
     private readonly TileCache<AirMap> _maps = new(MaxMaps);
@@ -87,8 +96,11 @@ public sealed class AirNav
     /// <param name="build">Карта квадрата.</param>
     /// <param name="ground">Высота земли (для доплаты «низко»).</param>
     /// <param name="body">Тело перса в точке (x, высота, y) задевает тело — для отрезков к началу и цели; null — не проверять.</param>
-    public AirNav(NavGrid grid, Func<int, AirMap> build, Func<float, float, float?> ground, Func<float, float, float, bool>? body = null)
-        => (_grid, _build, _ground, _body) = (grid, build, ground, body);
+    /// <param name="footing">Где встать в (x, y) на полу у высоты h (<see cref="Land.FootingNear"/>) — место у цели под телом; null —
+    /// пол только рельеф.</param>
+    public AirNav(NavGrid grid, Func<int, AirMap> build, Func<float, float, float?> ground, Func<float, float, float, bool>? body = null,
+        Func<float, float, float, float?>? footing = null)
+        => (_grid, _build, _ground, _body, _footing) = (grid, build, ground, body, footing);
 
     private AirMap Map(int quad) => _maps.GetOrAdd(quad, _build);
 
@@ -103,8 +115,14 @@ public sealed class AirNav
         var search = new Search(this, from, to, mobs, costs);
         if (Snap(from, costs.EndReach) is not { } start)
             return Done(NavRoute.Fail(NavRouteStatus.StartOff, "начало в теле: свободного места рядом нет"));
+        var status = NavRouteStatus.Found;
+        var reason = "";
         if (Snap(to, costs.EndReach) is not { } goal)
-            return Done(NavRoute.Fail(NavRouteStatus.GoalOff, "цель в теле: свободного места рядом нет"));
+        {
+            if (Snap(to, costs.NearReach, over: true) is not { } near)
+                return Done(NavRoute.Fail(NavRouteStatus.GoalOff, $"цель в теле: свободного места ближе {costs.NearReach:0} м нет"));
+            (goal, status, reason) = (near, NavRouteStatus.Nearest, $"цель под телом — ближе {near.DistanceTo(to):0.0} м не подлететь");
+        }
 
         var points = new List<Position> { from };
         if (start != from)
@@ -121,8 +139,6 @@ public sealed class AirNav
         }
 
         int cells = 0;
-        var status = NavRouteStatus.Found;
-        var reason = "";
         List<Position> middle;
         if (SegmentFree(start, goal) && search.Cost(start, goal) <= start.DistanceTo(goal) + CutSlack)
             middle = [start, goal];
@@ -228,11 +244,14 @@ public sealed class AirNav
         return true;
     }
 
-    // Свободное место у точки: сама, иначе ближайшее в EndReach (вверх — дешевле в 4 раза), к которому отрезок не задевает тела
-    private Position? Snap(Position p, float reach)
+    // Свободное место у точки: сама, иначе ближайшее в reach (вверх — дешевле в 4 раза), к которому отрезок не задевает тела. Отрезок —
+    // от точки выше на LiftClear: ноги цели бывают на сантиметры в полу (цель на палубе — в её теле). over — только над полом высоты
+    // точки, к цели — по этому полу и отвесно вверх (сесть туда же, на палубу, а не в воду у борта, и дойти под навес)
+    private Position? Snap(Position p, float reach, bool over = false)
     {
         if (Free(p.X, p.Height, p.Y))
             return p;
+        var from = p with { Height = p.Height + LiftClear };
         var r = (int)Math.Ceiling(reach);
         var offsets = new List<(int X, int Z, int Y, float Score)>();
         for (var dz = 0; dz <= r; dz++)
@@ -244,11 +263,17 @@ public sealed class AirNav
         foreach (var o in offsets)
         {
             var c = new Position(p.X + o.X, p.Height + o.Z, p.Y + o.Y);
-            if (Free(c.X, c.Height, c.Y) && Clear(p, c))
+            if (!Free(c.X, c.Height, c.Y))
+                continue;
+            if (over ? Floor(c, p.Height) && Clear(from, c with { Height = from.Height }) && Clear(c with { Height = from.Height }, c) : Clear(from, c))
                 return c;
         }
         return null;
     }
+
+    // Под точкой встать на полу высоты h (не ниже и не выше LiftClear): палуба, а не вода у борта
+    private bool Floor(Position c, float h)
+        => (_footing is null ? _ground(c.X, c.Y) : _footing(c.X, c.Y, h)) is { } f && Math.Abs(f - h) <= LiftClear;
 
     // Отрезок к началу или цели не задевает тела без раздувания (по точкам через 0,25 м)
     private bool Clear(Position a, Position b)

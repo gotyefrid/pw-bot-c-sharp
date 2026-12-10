@@ -297,8 +297,10 @@ public sealed class AirDrive : IDrive
             (_toggledAt, _toggles) = (null, 0);
             return Emit();
         }
-        if (Arrived(at))
+        if (Arrived(at) || AtNearest(at))
         {
+            if (!Arrived(at))
+                Log($"Ближе нельзя: {_route!.Reason}");
             // Сесть, нырнуть или ждать покоя — сначала зависнуть и остановиться
             if (_options.Land || _options.Dive || _options.Settle)
             {
@@ -442,6 +444,11 @@ public sealed class AirDrive : IDrive
         => _options.Reach is { } reach && _goal == _aim
             ? at.DistanceTo(_goal) <= reach
             : at.HorizontalDistanceTo(_goal) <= Math.Max(1, _options.Tolerance) && Math.Abs(at.Height - _goal.Height) <= Math.Max(GoalHeight, _options.Tolerance);
+
+    // Цель под телом (навес на лодке): путь — до ближайшего места над её полом, долетел до его конца — ближе нельзя
+    private bool AtNearest(Position at)
+        => _route is { Status: NavRouteStatus.Nearest } route && _next >= route.Points.Count - 1
+           && at.DistanceTo(route.Points[route.Points.Count - 1].At) <= PointReached;
 
     // ── Вода и посадка ──
 

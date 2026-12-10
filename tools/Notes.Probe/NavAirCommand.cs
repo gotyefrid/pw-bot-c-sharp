@@ -126,7 +126,7 @@ internal static class NavAirCommand
             lock (builds)
                 builds.Add($"{quad} — {clock.ElapsedMilliseconds} мс");
             return map;
-        }, files.GroundAt, (x, h, y) => land.Blocked(x, y, h));
+        }, files.GroundAt, (x, h, y) => land.Blocked(x, y, h), land.FootingNear);
         Console.WriteLine($"Откуда {Fmt(from)}, куда {Fmt(to)}, по прямой {from.DistanceTo(to):0} м"
                           + (cruise is { } c ? $"; высота перелёта {c:0}" : "") + (mobs.Count > 0 ? $"; мобов {mobs.Count}" : ""));
         var costs = new AirCosts { Cruise = cruise };

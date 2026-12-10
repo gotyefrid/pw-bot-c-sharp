@@ -90,7 +90,7 @@ public sealed class TravelKit : IDisposable
                 var map = AirMap.Build(minX, minY, files.GroundAt, stored(quad) ?? files.BodiesIn(minX, minY, maxX, maxY));
                 log($"Воздушная карта квадрата {quad}: {built.ElapsedMilliseconds} мс");
                 return map;
-            }, files.GroundAt, (x, h, y) => land.Blocked(x, y, h));
+            }, files.GroundAt, (x, h, y) => land.Blocked(x, y, h), land.FootingNear);
             var builds = builder is null ? null : new NavBuildService(builder, job, log);
             return Lands[key] = new Shared(files, land, air, builds);
         }

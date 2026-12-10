@@ -39,6 +39,20 @@ public class AirNavTests
     }
 
     [Fact]
+    public void GoalUnderCanopyEndsAtNearestPlaceAboveItsFloor()
+    {
+        // Цель под навесом 6×6 в 1,9 м над землёй (навес на лодке): под ним шару не поместиться, в 3 м места нет — путь до ближайшего
+        // места над землёй у края навеса, откуда к цели — по земле; сквозь навес — нет
+        var canopy = Bricks.Box(-3, -3, 201.9f, 3, 3, 202.3f);
+        var route = Nav(canopy).FindPath(P(-100, 220, 0), P(0, 200, 0), [], new AirCosts());
+        Assert.Equal(NavRouteStatus.Nearest, route.Status);
+        var end = route.Points[route.Points.Count - 1].At;
+        Assert.InRange(end.HorizontalDistanceTo(P(0, 200, 0)), 3.01f, 8);
+        Assert.False(canopy.Contains(end.X, 202, end.Y, 0.01f), $"{end}");
+        Assert.Contains("ближе", route.Reason);
+    }
+
+    [Fact]
     public void KeepsOnlyRecentQuadMaps()
     {
         // 17 квадратов подряд: в памяти — 16 недавних, первый вытеснен и строится снова; недавний — нет
