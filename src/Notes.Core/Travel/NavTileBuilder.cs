@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using DotRecast.Core;
 using DotRecast.Core.Numerics;
@@ -42,6 +44,9 @@ public sealed record NavTile(int X, int Y, IReadOnlyList<byte[]> Layers, string?
 /// <summary>Часть квадрата: куски и переходы.</summary>
 public sealed record NavPart(int Quad, int Part, IReadOnlyList<NavTile> Tiles, IReadOnlyList<NavLink> Links)
 {
+    /// <summary>Время поиска переходов при постройке — сумма по потокам, с (в склад не пишется).</summary>
+    public double LinkSeconds { get; init; }
+
     public long Bytes => Tiles.Sum(t => t.Layers.Sum(l => (long)l.Length));
     public int LayerCount => Tiles.Sum(t => t.Layers.Count);
     public int MaxLayers => Tiles.Count == 0 ? 0 : Tiles.Max(t => t.Layers.Count);
@@ -53,10 +58,13 @@ public sealed record NavPart(int Quad, int Part, IReadOnlyList<NavTile> Tiles, I
 /// Строитель кусков навсетки — свой конвейер по образцу RcBuilder / DtTileCacheLayerBuilder (оси Recast: x — восток, y —
 /// высота, z — север):
 /// треугольники с видом пола на каждый → растеризация → «сплошной вниз» и вода → фильтры Recast → компактный heightfield →
-/// эрозия радиусом перса и полоса у стен → слои → сжатые слои TileCache.
+/// эрозия радиусом перса и полоса у стен → слои → сжатые слои TileCache. С местностью <paramref name="land"/> (те же файлы карты) —
+/// ещё переходы куска (<see cref="NavLinkFinder"/>), без неё — переходов нет.
 /// </summary>
-public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings)
+public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land? land = null)
 {
+    private readonly NavLinkFinder? _links = land is null ? null : new NavLinkFinder(land);
+
     // Диагональ клетки рельефа у клиента не выяснена (у бота высота — двулинейно): берём с юго-запада на северо-восток.
     // shortcut: на седловинах высота до дм не та, что у игры; сверить в игре и поменять, если клиент режет иначе
     private static readonly bool DiagonalSwToNe = true;
@@ -74,20 +82,26 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings)
         var bodies = Bodies.Collect(map.BodiesIn(minX - pad, minY - pad, maxX + pad, maxY + pad), settings);
         var tiles = Grid.TilesIn(minX, minY, maxX, maxY).ToList();
         var built = new NavTile[tiles.Count];
-        Parallel.For(0, tiles.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, threads) },
-            i => built[i] = BuildTile(tiles[i].X, tiles[i].Y, bodies));
-        return new NavPart(quad, part, built, []);
+        var links = new List<NavLink>[tiles.Count];
+        var ticks = 0L;
+        Parallel.For(0, tiles.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, threads) }, i =>
+        {
+            links[i] = [];
+            built[i] = BuildTile(tiles[i].X, tiles[i].Y, bodies, links[i], ref ticks);
+        });
+        return new NavPart(quad, part, built, links.SelectMany(l => l).ToList()) { LinkSeconds = (double)ticks / Stopwatch.Frequency };
     }
 
-    /// <summary>Один кусок (для тестов и проверок): тела — только вокруг него.</summary>
-    public NavTile BuildTile(int tx, int ty)
+    /// <summary>Один кусок (для тестов и проверок): тела — только вокруг него; переходы с началом в нём — в <paramref name="links"/>.</summary>
+    public NavTile BuildTile(int tx, int ty, List<NavLink>? links = null)
     {
         var (minX, minY, maxX, maxY) = Grid.TileBounds(tx, ty);
         var pad = settings.BorderCells * settings.Cell + 1;
-        return BuildTile(tx, ty, Bodies.Collect(map.BodiesIn(minX - pad, minY - pad, maxX + pad, maxY + pad), settings));
+        var ticks = 0L;
+        return BuildTile(tx, ty, Bodies.Collect(map.BodiesIn(minX - pad, minY - pad, maxX + pad, maxY + pad), settings), links, ref ticks);
     }
 
-    private NavTile BuildTile(int tx, int ty, Bodies bodies)
+    private NavTile BuildTile(int tx, int ty, Bodies bodies, List<NavLink>? links, ref long ticks)
     {
         float cs = settings.Cell, ch = settings.CellHeight;
         var border = settings.BorderCells;
@@ -146,6 +160,12 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings)
             }
             regions = Math.Max(regions, check.regCount);
             layers.Add(layer);
+        }
+        if (links is not null && _links is not null && layers.Count > 0)
+        {
+            var clock = Stopwatch.StartNew();
+            links.AddRange(_links.Find(chf, Grid.TileBounds(tx, ty)));
+            Interlocked.Add(ref ticks, clock.ElapsedTicks);
         }
         return new NavTile(tx, ty, layers, Regions: regions);
     }

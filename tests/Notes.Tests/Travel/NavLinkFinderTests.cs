@@ -1,0 +1,245 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Notes.Core.GameFiles;
+using Notes.Core.Travel;
+using Xunit;
+
+namespace Notes.Tests.Travel;
+
+// Кусок (32; 32) — x 0…32, y 0…32 мира; оси точек: x — восток, y — север, h — высота. Рельеф — ломаной по узлам 2 м: сетка и
+// Местность видят один и тот же склон
+public class NavLinkFinderTests
+{
+    private static readonly NavSettings Settings = new();
+
+    private static (NavTileBuilder Builder, List<NavLink> Links) Build(Func<float, float, float> ground, SceneWater? water, params ConvexBrush[] bodies)
+    {
+        var map = new FakeMap(ground, water is null ? null : water.SurfaceAt, bodies);
+        var builder = new NavTileBuilder(map, Settings, new Land((x, y) => ground(x, y), bodies, water));
+        var links = new List<NavLink>();
+        Assert.Null(builder.BuildTile(32, 32, links).Error);
+        // Начало — всегда в своём куске
+        Assert.All(links, l => Assert.True(l.FromX >= 0 && l.FromX < 32 && l.FromY >= 0 && l.FromY < 32, $"{l}"));
+        return (builder, links);
+    }
+
+    private static List<NavLink> Links(Func<float, float, float> ground, params ConvexBrush[] bodies) => Build(ground, null, bodies).Links;
+
+    private static bool Jump(NavLink l) => l.Kind is NavLinkKind.Jump or NavLinkKind.Jump2;
+
+    // Уступ рельефа высотой h вдоль x = 14…16 (выше — восточнее)
+    private static Func<float, float, float> Ledge(float h) => (x, _) => Math.Max(0, Math.Min(1, (x - 14) / 2)) * h;
+
+    [Fact]
+    public void PlateHasDescentsOnAllSidesAndSingleJumpOntoIt()
+    {
+        var links = Links((_, _) => 0, Bricks.Box(8, 8, -1, 18, 18, 1.4f));
+
+        var down = links.Where(l => l.Kind == NavLinkKind.Descent).ToList();
+        Assert.All(down, l => Assert.InRange(l.FromH, 1.3f, 1.5f));
+        Assert.All(down, l => Assert.InRange(l.ToH, -0.1f, 0.1f));
+        Assert.Contains(down, l => l.ToX < 8);
+        Assert.Contains(down, l => l.ToX > 18);
+        Assert.Contains(down, l => l.ToY < 8);
+        Assert.Contains(down, l => l.ToY > 18);
+
+        var up = links.Where(l => l.Kind == NavLinkKind.Jump && l.ToH > 1.3f).ToList();
+        Assert.NotEmpty(up);
+        Assert.DoesNotContain(links, l => l.Kind == NavLinkKind.Jump2 && l.ToH > 1.3f);
+        Assert.All(up, l => Assert.Equal(NavLinkFlags.OntoModel, l.Flags));
+        // Старт — на 0,5…6 м перед краем сетки (он в 1 м от плиты), сел — на плите не ближе 1,25 м от края
+        foreach (var l in up)
+        {
+            var gap = Math.Max(Math.Max(8 - l.FromX, l.FromX - 18), Math.Max(8 - l.FromY, l.FromY - 18));
+            Assert.InRange(gap, 1.2f, 7.6f);
+            Assert.InRange(l.ToX, 9.2f, 16.8f);
+            Assert.InRange(l.ToY, 9.2f, 16.8f);
+        }
+    }
+
+    [Fact]
+    public void CanopyOverPlateStopsJumpOntoIt()
+    {
+        var links = Links((_, _) => 0, Bricks.Box(8, 8, -1, 18, 18, 1.4f), Bricks.Box(7, 7, 3, 19, 19, 3.2f));
+
+        Assert.DoesNotContain(links, l => Jump(l) && l.ToH is > 1 and < 2);
+    }
+
+    [Theory]
+    [InlineData(3, NavLinkKind.Jump)]
+    [InlineData(8, NavLinkKind.Jump2)]
+    public void LedgeTakesSingleOrDoubleJump(float height, NavLinkKind kind)
+    {
+        var links = Links(Ledge(height));
+
+        var up = links.Where(l => Jump(l) && l.ToH > height - 0.5f).ToList();
+        Assert.NotEmpty(up);
+        Assert.All(up, l => Assert.Equal(kind, l.Kind));
+        Assert.All(up, l => Assert.Equal(NavLinkFlags.None, l.Flags));
+        Assert.All(up, l => Assert.True(l.ToX > 16.5f, $"{l}"));
+        // Сверху — спуск
+        Assert.Contains(links, l => l.Kind == NavLinkKind.Descent && l.FromH > height - 0.5f && l.ToH < 0.5f);
+    }
+
+    [Fact]
+    public void LedgeTwelveMetresHasNoJump()
+    {
+        var links = Links(Ledge(12));
+
+        Assert.DoesNotContain(links, Jump);
+        Assert.Contains(links, l => l.Kind == NavLinkKind.Descent && l.FromH > 11.5f);
+    }
+
+    [Fact]
+    public void JumpsOverRockAcrossTheWay()
+    {
+        // Камень 1,5 м шириной 1,5 м поперёк всего куска: обойти негде, встать на него — узко
+        var links = Links((_, _) => 0, Bricks.Box(15, -40, -1, 16.5f, 72, 1.5f));
+
+        Assert.Contains(links, l => Jump(l) && l.FromX < 15 && l.ToX > 16.5f && Math.Abs(l.ToH) < 0.1f);
+        Assert.Contains(links, l => Jump(l) && l.FromX > 16.5f && l.ToX < 15 && Math.Abs(l.ToH) < 0.1f);
+        Assert.DoesNotContain(links, l => l.ToH > 1);
+    }
+
+    [Fact]
+    public void NoJumpAcrossOpenGround()
+    {
+        // Прыжки — только у стен; на ровном без тел переходов нет вовсе
+        Assert.Empty(Links((_, _) => 0));
+    }
+
+    [Fact]
+    public void CliffThirtyMetresHasDescent()
+    {
+        // Обрыв 30 м: x 16…18
+        var links = Links((x, _) => 30 - Math.Max(0, Math.Min(1, (x - 16) / 2)) * 30);
+
+        var down = links.Where(l => l.Kind == NavLinkKind.Descent && l.FromH > 29.5f && l.ToH < 0.5f).ToList();
+        Assert.NotEmpty(down);
+        Assert.All(down, l => Assert.True(l.ToX >= 18 + NavLinkFinder.Margin - 0.01f, $"{l}"));
+        Assert.DoesNotContain(links, Jump);
+    }
+
+    [Fact]
+    public void SteepWallSeventyDegreesDownByDescentUpOnlyByJump()
+    {
+        // Стенка рельефа ~72°: 6 м на 2 м — шагом не пройти ни вверх, ни вниз
+        var links = Links(Ledge(6));
+
+        Assert.Contains(links, l => l.Kind == NavLinkKind.Descent && l.FromH > 5.5f && l.ToH < 0.5f);
+        Assert.Contains(links, l => l.Kind == NavLinkKind.Jump2 && l.FromH < 0.5f && l.ToH > 5.5f);
+        Assert.DoesNotContain(links, l => l.Kind == NavLinkKind.Descent && l.ToH > l.FromH);
+    }
+
+    [Fact]
+    public void FromIslandIntoWaterOnlyDescents()
+    {
+        // Вода на 0 над дном −3, плита-островок 1,4 м: с плиты в воду — спуск; из воды на плиту — нет
+        var water = Bricks.Pool(-1024, -1024, 2048, 0);
+        var (_, links) = Build((_, _) => -3, water, Bricks.Box(8, 8, -3, 18, 18, 1.4f));
+
+        Assert.Contains(links, l => l.Kind == NavLinkKind.Descent && Math.Abs(l.ToH) < 0.1f);
+        Assert.All(links, l => Assert.InRange(l.FromH, 1.3f, 1.5f));
+    }
+
+    [Fact]
+    public void NoJumpIntoWater()
+    {
+        // За камнем (x 15…16,5) с x = 17,5 — глубокая вода: сесть за камнем на сушу негде
+        var water = SceneWater.Of([new SceneWater.Area(1, 17.5f, -1024, 2048, 1, 1, 0, [1])]);
+        var (_, links) = Build((x, _) => x < 17.5f ? 0 : -3, water, Bricks.Box(15, -40, -1, 16.5f, 72, 1.5f));
+
+        Assert.DoesNotContain(links, l => Jump(l) && l.FromX < 15);
+    }
+
+    [Fact]
+    public void TreeTrunkOnArcStopsJump()
+    {
+        // Ствол на уступе 3 м прямо за краем: дуги через него нет, мимо — есть
+        bool Through(NavLink l)
+        {
+            // Расстояние от оси ствола (17,3; 16) до отрезка перехода по земле
+            float ax = l.FromX, ay = l.FromY, bx = l.ToX - ax, by = l.ToY - ay;
+            var k = Math.Max(0, Math.Min(1, ((17.3f - ax) * bx + (16 - ay) * by) / (bx * bx + by * by)));
+            float dx = ax + bx * k - 17.3f, dy = ay + by * k - 16;
+            return dx * dx + dy * dy < 0.8f * 0.8f;
+        }
+
+        Assert.Contains(Links(Ledge(3)), l => Jump(l) && Through(l));
+        var links = Links(Ledge(3), Bricks.Box(17, 15.7f, 2, 17.6f, 16.3f, 14, BrushKind.Tree));
+        Assert.Contains(links, l => Jump(l) && l.ToH > 2.5f);
+        Assert.DoesNotContain(links, l => Jump(l) && Through(l));
+    }
+
+    [Fact]
+    public void WireOverLandingStopsJump()
+    {
+        // Тросы над всей плитой на 1,5 м над ней: сесть на плиту нельзя
+        var wires = Enumerable.Range(0, 11).Select(i => Bricks.Wire(6, 20, 8 + i, 2.9f)).ToArray();
+        var links = Links((_, _) => 0, [Bricks.Box(8, 8, -1, 18, 18, 1.4f), .. wires]);
+
+        Assert.DoesNotContain(links, l => l.ToH > 1);
+    }
+
+    [Fact]
+    public void EndInNeighbourTileAndQuad()
+    {
+        // Плато 6 м на x 2…30 (склоны 72° — x 0…2 и 30…32): спуски на восток — в соседний кусок, на запад — в соседний квадрат
+        var links = Links((x, _) => Math.Max(0, Math.Min(1, Math.Min(x / 2, (32 - x) / 2))) * 6);
+
+        Assert.Contains(links, l => l.Kind == NavLinkKind.Descent && l.FromX < 32 && l.ToX > 32);
+        Assert.Contains(links, l => l.Kind == NavLinkKind.Descent && l.FromX >= 0 && l.ToX < 0);
+    }
+
+    [Fact]
+    public void SameLinksWithAnyThreads()
+    {
+        Func<float, float, float> ground = (x, y) => Math.Max(0, Math.Min(1, Math.Min(x / 2, (32 - x) / 2))) * 6;
+        var bodies = new[] { Bricks.Box(40, 8, -1, 50, 18, 1.4f), Bricks.Box(70, -40, -1, 71.5f, 72, 1.5f) };
+        var map = new FakeMap(ground, null, bodies);
+        NavPart Part(int threads) => new NavTileBuilder(map, Settings, new Land((x, y) => ground(x, y), bodies)).BuildPart(2, 12, threads);
+
+        var one = Part(1);
+        Assert.NotEmpty(one.Links);
+        Assert.Equal(one.Links, Part(4).Links);
+    }
+
+    [Fact]
+    public void ThinKeepsCheapestAndDropsSame()
+    {
+        // В одной клетке 4 м: 16 мест × спуски 1…10 м на 2 м вбок; дешевле относительно прямой — выше (падение быстрее бега на ту
+        // же длину); у каждого копия ближе 1 м
+        var found = new List<NavLink>();
+        for (var drop = 1; drop <= 10; drop++)
+            for (var i = 0; i < 16; i++)
+            {
+                float x = i % 4 * 1.1f, y = i / 4 * 1.1f;
+                found.Add(new NavLink(NavLinkKind.Descent, x, drop, y, x + 2, 0, y, NavLinkFinder.Radius));
+                found.Add(new NavLink(NavLinkKind.Descent, x + 0.05f, drop, y, x + 2.05f, 0, y, NavLinkFinder.Radius));
+            }
+
+        var kept = NavLinkFinder.Thin(found);
+
+        Assert.Equal(NavLinkFinder.MaxPerTile, kept.Count);
+        Assert.All(kept, k => Assert.Single(kept, o => Math.Abs(o.FromX - k.FromX) < 1 && o.FromY == k.FromY && o.FromH == k.FromH));
+        // Отброшены самые дорогие — спуски 1 и 2 м
+        Assert.All(kept, k => Assert.True(k.FromH >= 3, $"{k}"));
+        Assert.Equal(kept, NavLinkFinder.Thin(Enumerable.Reverse(found).ToList()));
+    }
+
+    [Fact]
+    public void ThinOverLimitKeepsEveryPlace()
+    {
+        // 300 одинаковых по цене спусков решёткой 30 × 10 через 1,05 м: сверх предела остаются по всему куску, а не первые по месту
+        var found = Enumerable.Range(0, 300)
+            .Select(i => new NavLink(NavLinkKind.Descent, i % 30 * 1.05f, 2, i / 30 * 1.05f, i % 30 * 1.05f, 0, i / 30 * 1.05f + 3, NavLinkFinder.Radius))
+            .ToList();
+
+        var kept = NavLinkFinder.Thin(found);
+
+        Assert.True(kept.Count <= NavLinkFinder.MaxPerTile);
+        Assert.Contains(kept, l => l.FromX < 4);
+        Assert.Contains(kept, l => l.FromX > 28);
+    }
+}
