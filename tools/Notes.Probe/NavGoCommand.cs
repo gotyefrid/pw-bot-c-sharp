@@ -36,7 +36,7 @@ internal static class NavGoCommand
         + "            всегда): взлёт, путь в воздухе, у цели зависнуть, --land — сесть; --cruise H — высота перелёта; --mob X Y R\n"
         + "            [земля|воздух] — ненастоящий агрессивный моб (с --mobs: проверка обхода агра без настоящих мобов); --reach R — подойти на\n"
         + "            дальность R м по прямой с высотой (к NPC, ресурсу); --settle — у цели встать и ждать покоя; --dive — кончить в воде на\n"
-        + "            высоте цели; Ctrl+C — стоп";
+        + "            высоте цели; --gather — дошёл: сразу копать ресурс у цели (как бот после похода); Ctrl+C — стоп";
 
     // Картинка — место вокруг пути с запасом, м
     private const float PictureMargin = 30;
@@ -51,6 +51,7 @@ internal static class NavGoCommand
         float? reach = null;
         var settle = false;
         var dive = false;
+        var gather = false;
         float? cruise = null;
         var fakeMobs = new List<(float X, float Y, float R, bool OnGround)>();
         var limit = 120f;
@@ -83,6 +84,8 @@ internal static class NavGoCommand
                 settle = true;
             else if (word == "--dive")
                 dive = true;
+            else if (word == "--gather")
+                gather = true;
             else if (word == "--land")
                 landAtEnd = true;
             else if (word == "--cruise" && i + 1 < words.Count && Number(words[i + 1]) is { } height)
@@ -202,6 +205,14 @@ internal static class NavGoCommand
                       + (s.Stuck > 0 ? $", застреваний {s.Stuck}" : ""));
             }
             var state = run.Result;
+            // Копать сразу, как бот после похода: ресурс у цели — ближайший к ней
+            if (gather && state.Status == DriveStatus.Arrived)
+            {
+                var near = reader.Read().GroundItems.Where(i => i.Kind == GroundItemKind.Resource).OrderBy(i => i.Position.DistanceTo(goal))
+                    .FirstOrDefault();
+                var runner = new ActionRunner(new GameControl(calls.Caller), new Logger().For("копание"));
+                Print(near is null ? "❌ у цели нет ресурса" : $"Копаю {near.Name}: {Act(runner, reader.Read, new GatherAction(near)).Text}");
+            }
             var end = world.Host.Position;
             Print($"{(state.Status == DriveStatus.Arrived ? "✅" : "❌")} {Status(state.Status)}{(state.Reason.Length > 0 ? ": " + state.Reason : "")}; "
                   + $"перс {Fmt(end)}, до цели {end.HorizontalDistanceTo(goal):0.0} м (по высоте {end.Height - goal.Height:+0.0;-0.0}), "
