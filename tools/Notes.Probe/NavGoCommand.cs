@@ -135,7 +135,8 @@ internal static class NavGoCommand
         var exe = NavCommand.FindNotesExe();
         if (exe is null)
             Print("⚠ Notes.exe не найден — квадраты без сетки строить некому");
-        using var travel = TravelKit.Open(job with { GameDirectory = gameDir }, data.GameFiles.Pck, exe, Print);
+        Print($"Карта: {start.Map?.ToString() ?? start.MapFolder}");
+        using var travel = TravelKit.Open(job with { GameDirectory = gameDir, Map = start.MapFolder }, data.GameFiles.Pck, exe, Print);
         if (travel is not { Files: { } files, Nav: { } nav })
         {
             Console.WriteLine($"❌ {travel.Problem}");

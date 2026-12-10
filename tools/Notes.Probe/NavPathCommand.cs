@@ -72,6 +72,8 @@ internal static class NavPathCommand
             gameDir ??= Path.GetDirectoryName(game.MainModulePath)!;
             var world = new WorldReader(game, GameRoots.Find(game, game.MainModuleBase, profile.Data), profile.Data, _ => null).Read();
             from = world.Host.Position;
+            job = job with { Map = world.MapFolder };
+            Console.WriteLine($"Карта: {world.Map?.ToString() ?? world.MapFolder}");
             costs = costs.WithSpeeds(world.Host.RunSpeed, world.Host.SwimSpeed);
             npcs.AddRange(world.Npcs.Where(n => n is { Kind: NpcKind.Npc, IsDead: false })
                 .Select(n => new NavNpc(n.Wid, n.Position, n.Body?.Radius ?? 0, n.Body?.Height ?? 0)));

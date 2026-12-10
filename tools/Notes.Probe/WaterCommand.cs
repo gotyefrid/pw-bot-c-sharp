@@ -27,14 +27,16 @@ internal static class WaterCommand
         var seconds = args.Select(a => int.TryParse(a, out var n) && n is > 0 and <= 1800 ? n : 0).FirstOrDefault(n => n > 0);
         if (seconds == 0)
             seconds = 300;
-        if (MapFiles.Open(Path.GetDirectoryName(game.MainModulePath)!, GuidePoints.MainWorld, profile.Data.GameFiles.Pck, out var problem) is not { } files)
+        var roots = GameRoots.Find(game, game.MainModuleBase, profile.Data);
+        var reader = new WorldReader(game, roots, profile.Data, _ => null);
+        var map = reader.Read();
+        Console.WriteLine($"Карта: {map.Map?.ToString() ?? $"не знаю — {map.MapFolder}"}");
+        if (MapFiles.Open(Path.GetDirectoryName(game.MainModulePath)!, map.MapFolder, profile.Data.GameFiles.Pck, out var problem) is not { } files)
         {
             Console.WriteLine($"❌ {problem}");
             return 2;
         }
         var land = new Land(files);
-        var roots = GameRoots.Find(game, game.MainModuleBase, profile.Data);
-        var reader = new WorldReader(game, roots, profile.Data, _ => null);
 
         var clock = Stopwatch.StartNew();
         string? last = null;

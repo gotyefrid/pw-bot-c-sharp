@@ -65,7 +65,7 @@ internal static class RepairCommand
 
         // Водитель, как у бота: перс — своим читателем раз в 0,1 с, препятствия — из последнего снимка хода
         using var travel = TravelKit.Open(
-            new NavBuildJob { Server = profile.Id, GameDirectory = Path.GetDirectoryName(game.MainModulePath)!, Map = GuidePoints.MainWorld },
+            new NavBuildJob { Server = profile.Id, GameDirectory = Path.GetDirectoryName(game.MainModulePath)!, Map = world.MapFolder },
             data.GameFiles.Pck, NavCommand.FindNotesExe(), log.For("путь").Info);
         var hostReader = new WorldReader(game, roots, data);
         var around = new DriveWorldOf();
