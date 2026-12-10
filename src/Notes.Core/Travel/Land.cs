@@ -280,9 +280,14 @@ public sealed class Land
     /// <see cref="HostBody.Radius"/> — нижний низом на 0,5 м над ногами (ниже — уступ, его берём шагом), верхний верхом на росте,
     /// средний посередине.
     /// </summary>
-    public bool Blocked(float x, float y, float feet)
+    public bool Blocked(float x, float y, float feet) => Blocked(x, y, feet, HostBody.Radius);
+
+    /// <summary>
+    /// <see cref="Blocked(float, float, float)"/> шарами радиуса <paramref name="r"/> (меньше 16 м): дуга прыжка — коробкой перса
+    /// с углами (сервер откидывает, если коробка задела тело), а не шаром тела.
+    /// </summary>
+    public bool Blocked(float x, float y, float feet, float r)
     {
-        const float r = HostBody.Radius;
         float knee = feet + 0.5f + r, head = Math.Max(knee, feet + HostBody.Height - r), waist = (knee + head) / 2;
         var cells = Around(x, y, r);
         foreach (var cell in cells)
@@ -294,6 +299,28 @@ public sealed class Land
                     return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// Ни одно тело (модель, дерево, трос — раздутый) не заходит коробкой в квадрат ±<paramref name="r"/> вокруг (x; y) между высотами
+    /// <paramref name="low"/> и <paramref name="high"/>: там ни пола модели, ни преграды — дуга прыжка и бег не спрашивают столб
+    /// (по коробкам тел — в разы дешевле <see cref="Support"/> и <see cref="Blocked(float, float, float, float)"/>).
+    /// </summary>
+    public bool Bare(float x, float y, float r, float low, float high)
+    {
+        foreach (var cell in Around(x, y, r))
+        {
+            if (cell is null)
+                break;
+            foreach (var body in cell)
+            {
+                var pad = Pad(body);
+                if (body.MaxX + pad >= x - r && body.MinX - pad <= x + r && body.MaxY + pad >= y - r && body.MinY - pad <= y + r
+                    && body.MaxHeight + pad >= low && body.MinHeight - pad <= high)
+                    return false;
+            }
+        }
+        return true;
     }
 
     private static void Consider(Floor floor, float h, ref Floor? best)
