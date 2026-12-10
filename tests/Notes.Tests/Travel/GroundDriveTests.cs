@@ -28,23 +28,25 @@ public class GroundDriveTests
         return (drive, new DriveRun(drive, body), body, map);
     }
 
+    // Конец — «стоять» у перса; дошёл, а последний бег — в место, где тоже «дошёл»: без «стоять», игра встанет там сама
     private static void EndsStanding(DriveRun run, FakeBody body)
     {
         var last = run.Commands.Last();
-        Assert.Equal(DriveMove.Stand, last.Move);
-        Assert.True(last.To.DistanceTo(body.At) < 0.6f, $"{last.To} / {body.At}");
+        Assert.True(last.Move is DriveMove.Stand or DriveMove.Run, $"{last.Move}");
+        Assert.True(last.To.DistanceTo(body.At) < (last.Move == DriveMove.Stand ? 0.6f : 1.1f), $"{last.To} / {body.At}");
     }
 
     [Fact]
-    public void StraightOnFlatArrivesAndStands()
+    public void StraightOnFlatArrivesWithoutExtraStand()
     {
         using var world = new NavWorld(Here, Flat);
         var (_, run, body, _) = Start(world, At(500, 520), At(540, 520));
         var state = run.Go(20);
         Assert.Equal(DriveStatus.Arrived, state.Status);
         Assert.InRange(run.Time, 7, 9);
-        // Одна команда «бежать» на весь прямой путь и «стоять» в конце
-        Assert.Single(run.Commands, c => c.Move == DriveMove.Run);
+        // Одна команда «бежать» на весь прямой путь — к самой цели: игра встанет там сама. «Стоять» сверх неё — второй стоп
+        // подряд, после него игра пропускала следующую команду (копание сразу после похода)
+        Assert.Equal([DriveMove.Run], run.Commands.Select(c => c.Move));
         EndsStanding(run, body);
         Assert.Equal(0, state.Stuck);
     }
@@ -468,8 +470,22 @@ public class GroundDriveTests
         Assert.Equal(At(50, 10), state.Goal);
         Assert.Single(run.Log, l => l.StartsWith("Иду"));
         Assert.DoesNotContain("Путь (заново)", run.Text);
-        Assert.Single(run.Commands, c => c.Move == DriveMove.Stand);
+        Assert.DoesNotContain(run.Commands, c => c.Move == DriveMove.Stand);
         Assert.True(body.At.HorizontalDistanceTo(At(50, 10)) <= 1);
+    }
+
+    [Fact]
+    public void ReachStandsWhenLastRunGoesFurther()
+    {
+        // Последний бег — дальше места на дальности (путь мимо цели): игра бежала бы дальше — в дальности «стоять»
+        var map = new ScriptMap { Path = from => ScriptMap.Route(from, NavRouteStatus.Found, 1, (80, 0)) };
+        var drive = new GroundDrive(map, Bricks.Flat(0), At(50, 0), new DriveOptions { Reach = 3 });
+        var body = new FakeBody(Bricks.Flat(0), At(0, 0));
+        var run = new DriveRun(drive, body);
+        var state = run.Go(20);
+        Assert.Equal(DriveStatus.Arrived, state.Status);
+        Assert.Equal(DriveMove.Stand, run.Commands.Last().Move);
+        Assert.True(body.At.DistanceTo(At(50, 0)) <= 3, $"{body.At}");
     }
 
     [Fact]
@@ -563,7 +579,7 @@ public class DriverTests
 
         var state = driver.Run(new Position(30, 0, 0), null, TimeSpan.FromSeconds(5), CancellationToken.None);
         Assert.Equal(DriveStatus.Arrived, state.Status);
-        Assert.Equal(DriveMove.Stand, control.Last);
+        Assert.Equal(DriveMove.Run, control.Last);
 
         // Перс не двигается — отмена: «стоять», поход окончен
         control.Frozen = true;

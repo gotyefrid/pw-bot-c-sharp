@@ -156,7 +156,7 @@ public sealed record DriveStep(DriveCommand? Command, IReadOnlyList<string> Log,
 /// ней. Этаж: ноги дальше 1 м от пола пути — путь заново. Застрял (стоит 1,5 с или 2,5 с не ближе к точке) — место впереди
 /// запрещается на минуту, путь в обход; больше 8 раз — «не дойти». Цель занята или недостижима — дошёл до ближайшего места, ближе
 /// нельзя: «дошёл» с причиной. Цель дальше 200 м — участками: путь к точке на прямой к цели по построенному, у неё — следующий;
-/// квадраты впереди по прямой строятся заранее. Конец — «стоять».
+/// квадраты впереди по прямой строятся заранее. Конец — «стоять» (последний бег уже к месту у цели — нет: игра встанет там сама).
 /// </para>
 /// </summary>
 public sealed class GroundDrive : IDrive
@@ -728,13 +728,17 @@ public sealed class GroundDrive : IDrive
     {
         if (!_options.Settle)
         {
-            Finish(DriveStatus.Arrived, reason, at, swim);
+            Finish(DriveStatus.Arrived, reason, at, swim, stand: !StopsThere(swim));
             return;
         }
         (_settleSince, _settleLast, _settleStill, _settleReason) = (now, at, 0, reason);
         _sent = null;
         Send(Stand(at, swim));
     }
+
+    // Последний бег — в место, где тоже «дошёл»: игра встанет там сама. «Стоять» поверх него — второй стоп подряд: следующую
+    // команду (копание сразу после похода) игра тогда пропускала — на 1.3.6 «копание не началось» почти каждый раз
+    private bool StopsThere(bool swim) => !swim && _sent is { Move: DriveMove.Run } run && Reached(run.To, swim) is not null;
 
     private DriveStep Settling(DateTime now, Position at, bool swim)
     {
