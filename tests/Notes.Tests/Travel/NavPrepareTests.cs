@@ -72,6 +72,23 @@ public class NavPrepareTests
     }
 
     [Fact]
+    public void PercentGrowsWhileDriverBuildsQueuedQuad()
+    {
+        // Квадрат очереди строит водитель (он попросил раньше): процент — по его частям, а не 0 до конца постройки
+        var builder = new FakeBuilder { Busy = true };
+        var prepare = builder.Prepare();
+        prepare.Add(Quad1, Quad3);
+
+        builder.Parts[1] = 8;
+        prepare.Tick();
+        Assert.Equal(25, prepare.Percent);
+
+        builder.Finish(1);
+        prepare.Tick();
+        Assert.Equal(50, prepare.Percent);
+    }
+
+    [Fact]
     public void QuadLockedByOtherProcessIsSkipped()
     {
         var builder = new FakeBuilder { Locked = true };

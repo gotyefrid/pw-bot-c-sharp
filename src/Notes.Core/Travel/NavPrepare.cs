@@ -86,12 +86,16 @@ public sealed class NavPrepare(NavGrid grid, Func<int, int> partsBuilt, Func<int
                         _queue.RemoveAt(0);
                         return;
                     }
-                    // Строитель занят (водитель попросил свой квадрат) — ждём; свободен, а не начал — квадрат строит другой процесс
+                    // Строитель занят (водитель попросил свой квадрат) — ждём, процент — по частям этого квадрата (часто его и строит
+                    // водитель); свободен, а не начал — квадрат строит другой процесс
                     if (busy())
+                    {
+                        _currentParts = ready;
                         return;
+                    }
                 }
                 _queue.RemoveAt(0);
-                _done++;
+                (_done, _currentParts) = (_done + 1, 0);
             }
 
             _wave.Clear();
