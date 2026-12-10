@@ -20,3 +20,6 @@ Core, Recast, Detour, TileCache — под .NET Framework 4.8. Навсетка 
 - `Detour/DtDetour.DT_OFFMESH_CON_CLIMB`, `DtNavMesh.BaseOffMeshLinks`, `ConnectExtOffMeshLinks`, `DtNavMeshBuilder.CreateNavMeshData` —
   концы переходов (off-mesh) ищутся с допуском по высоте 1,5 м, а не ступенька: сетка без detail-mesh врёт по высоте до 1,25 м в
   городе, переход молча не связывался.
+- `Detour/DtNavMeshBuilder.CreateNavMeshData`, `DtNavMesh.ConnectExtOffMeshLinks` — у куска +2 связи на каждый переход (конец в
+  соседнем куске в оригинале места не получал: на склоне с сотней переходов связи кончались, кусок не загружался); связей не
+  хватило — конец не связывается, а не выход за массив.

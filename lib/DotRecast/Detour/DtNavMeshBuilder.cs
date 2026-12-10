@@ -356,7 +356,9 @@ namespace DotRecast.Detour
                 }
             }
 
-            int maxLinkCount = edgeCount + portalCount * 2 + offMeshConLinkCount * 2;
+            // Notes: + 2 на каждый переход куска — связи его конца в соседнем куске (в оригинале на них места нет: на склоне, где кусок —
+            // несколько многоугольников, а переходов до сотни, связи кончались)
+            int maxLinkCount = edgeCount + portalCount * 2 + offMeshConLinkCount * 2 + storedOffMeshConCount * 2;
 
             // Find unique detail vertices.
             int uniqueDetailVertCount = 0;

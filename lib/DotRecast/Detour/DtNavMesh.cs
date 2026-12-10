@@ -827,6 +827,12 @@ namespace DotRecast.Detour
 
                 // Link off-mesh connection to target poly.
                 int idx = AllocLink(target);
+                // Notes: связей не хватило (в оригинале C++ — та же проверка) — переход без этого конца, а не выход за массив
+                if (idx == DT_NULL_LINK)
+                {
+                    continue;
+                }
+
                 DtLink link = target.links[idx];
                 link.refs = refs;
                 link.edge = 1;
@@ -840,6 +846,11 @@ namespace DotRecast.Detour
                 if ((targetCon.flags & DT_OFFMESH_CON_BIDIR) != 0)
                 {
                     int tidx = AllocLink(tile);
+                    if (tidx == DT_NULL_LINK)
+                    {
+                        continue;
+                    }
+
                     int landPolyIdx = DecodePolyIdPoly(refs);
                     DtPoly landPoly = tile.data.polys[landPolyIdx];
                     link = tile.links[tidx];
