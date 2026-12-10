@@ -82,13 +82,15 @@ public class NavLinkFinderTests
         Assert.Contains(links, l => l.Kind == NavLinkKind.Descent && l.FromH > height - 0.5f && l.ToH < 0.5f);
     }
 
-    [Fact]
-    public void LedgeTwelveMetresHasNoJump()
+    [Theory]
+    [InlineData(9)] // выше предела двойного 8,7, но ниже вершины 9,2
+    [InlineData(12)]
+    public void LedgeAboveDoubleHasNoJump(float height)
     {
-        var links = Links(Ledge(12));
+        var links = Links(Ledge(height));
 
         Assert.DoesNotContain(links, Jump);
-        Assert.Contains(links, l => l.Kind == NavLinkKind.Descent && l.FromH > 11.5f);
+        Assert.Contains(links, l => l.Kind == NavLinkKind.Descent && l.FromH > height - 0.5f);
     }
 
     [Fact]

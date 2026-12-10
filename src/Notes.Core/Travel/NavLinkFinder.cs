@@ -216,7 +216,8 @@ public sealed class NavLinkFinder(Land land)
 
     /// <summary>
     /// Дуга прыжка со старта (sx; sy) с полом hs в сторону (dx; dy), вперёд — бегом с <paramref name="delay"/> с после нажатия; шаг
-    /// <see cref="Dt"/>. Сели — ноги дошли до пола на спуске дуги, туда можно сесть (<see cref="Lands"/>, не вода). Нельзя:
+    /// <see cref="Dt"/>. Сели — ноги дошли до пола на спуске дуги не выше <see cref="JumpArc.MaxRise"/>, туда можно сесть
+    /// (<see cref="Lands"/>, не вода). Нельзя:
     /// ноги дошли до пола на подъёме («врезался»), коробка или голова в теле, дольше <see cref="MaxTime"/>. <paramref name="end"/> —
     /// время, когда всё решилось.
     /// </summary>
@@ -244,7 +245,9 @@ public sealed class NavLinkFinder(Land land)
                     return null;
                 continue;
             }
-            if (JumpArc.RiseSpeed(t, kind) > 0 || floor.Kind == FloorKind.Water || !Lands(x, y, floor, water: false))
+            // Выше предела подъёма — у самой вершины дуги: в игре не долетит
+            if (JumpArc.RiseSpeed(t, kind) > 0 || floor.Height - hs > JumpArc.MaxRise(kind) || floor.Kind == FloorKind.Water
+                || !Lands(x, y, floor, water: false))
                 return null;
             return (x, y, floor.Height, floor.Kind == FloorKind.Model);
         }
