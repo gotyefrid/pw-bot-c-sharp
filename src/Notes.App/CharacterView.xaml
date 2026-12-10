@@ -875,7 +875,7 @@
           <StackPanel>
             <TextBlock Text="АВТОПУТЬ" Style="{StaticResource CardTitle}" />
             <CheckBox Style="{StaticResource Switch}" Content="Прыгать" IsChecked="{Binding Settings.Walk.Jumps}"
-                      ToolTip="Запрыгивать на уступы, перепрыгивать камни, прыгать на склонах — где это быстрее обхода" />
+                      ToolTip="Запрыгивать на уступы, перепрыгивать камни, прыгать на склонах — где это быстрее обхода. Спрыгивать вниз с края бот будет и без этой галочки" />
             <CheckBox Style="{StaticResource Switch}" Content="Обходить агр мобов везде" IsChecked="{Binding Settings.Walk.AvoidAggro}"
                       ToolTip="И к мобу, которого бить, — в обход агра других мобов. Выключено — агр обходится только в полёте, к ресурсам и по точкам маршрута" />
             <CheckBox Style="{StaticResource Switch}" Content="Телепорт в дальнем пути" IsChecked="{Binding Settings.Walk.Teleport}"

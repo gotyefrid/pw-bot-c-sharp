@@ -569,7 +569,7 @@ public sealed class QuestSettings : SettingsPart
 public sealed class WalkSettings : SettingsPart
 {
     private bool _jumps = true;
-    /// <summary>Прыгать в пути: на уступы, через камни, на склонах — где быстрее обхода.</summary>
+    /// <summary>Прыгать в пути (походы мозга и агента): на уступы, через камни, на склонах — где быстрее обхода. Спуски с края — всегда.</summary>
     public bool Jumps { get => _jumps; set => Set(ref _jumps, value); }
 
     private bool _avoidAggro;
