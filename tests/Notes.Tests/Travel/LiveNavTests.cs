@@ -37,6 +37,15 @@ public class LiveNavTests
     }
 
     [Fact]
+    public void StateSaysWhichMapSoPageReloadsSceneOnChange()
+    {
+        var world = _world.Snapshot();
+
+        Assert.Equal("world", LiveNav.StateOf(new LiveNav.Now(world, null, null)).Map);
+        Assert.Equal("a06", LiveNav.StateOf(new LiveNav.Now(world with { Map = new MapInfo(106, "a06", null) }, null, null)).Map);
+    }
+
+    [Fact]
     public void FinishedTripShowsOnlyCaption()
     {
         var drive = Walking(2, new Position(0, 0, 0), new Position(10, 0, 0)) with { Status = DriveStatus.Arrived, Reason = "цель занята" };

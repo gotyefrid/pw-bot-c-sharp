@@ -500,12 +500,13 @@ public sealed partial class ClientConnection : IDisposable
                 return _liveScene.Url;
 
             var travel = Travel();
-            if (travel.Files is not { } files || travel.Nav is not { } nav)
+            if (travel.Files is null || travel.Nav is null)
             {
                 problem = travel.Problem ?? "нет карты места";
                 return null;
             }
-            _liveScene = new LiveNav(files, nav, () => Bot is { } bot
+            // Карта — где перс сейчас: ушёл в подземелье — картинка за ним
+            _liveScene = new LiveNav(() => Travel() is { Files: { } f, Nav: { } n } ? ((IMapGeometry, NavMap)?)(f, n) : null, () => Bot is { } bot
                 ? new LiveNav.Now(_lastWorld, bot.Brain.Status, bot.Driver?.State)
                 : new LiveNav.Now(_lastWorld, null, null));
             return _liveScene.Url;

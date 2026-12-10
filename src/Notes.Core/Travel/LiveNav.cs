@@ -31,17 +31,22 @@ public sealed class LiveNav : IDisposable
     // Сетка не ответила за столько (грузит квадрат) — в этот раз без неё
     private static readonly TimeSpan PictureWait = TimeSpan.FromSeconds(2);
 
-    private readonly IMapGeometry _map;
-    private readonly NavMap _nav;
+    private readonly Func<(IMapGeometry Map, NavMap Nav)?> _place;
     private readonly Func<Now> _now;
     private readonly HttpListener _listener = new();
     private volatile bool _disposed;
 
     /// <param name="map">Файлы карты: рельеф, вода, тела.</param>
     /// <param name="nav">Сетка подключения: многоугольники, препятствия, готовность частей в складе.</param>
-    public LiveNav(IMapGeometry map, NavMap nav, Func<Now> now)
+    public LiveNav(IMapGeometry map, NavMap nav, Func<Now> now) : this(() => (map, nav), now)
     {
-        (_map, _nav, _now) = (map, nav, now);
+    }
+
+    /// <param name="place">Файлы и сетка карты, где перс сейчас (спрашивается на каждый запрос: перс ушёл в подземелье — картинка за
+    /// ним); null — карты места нет.</param>
+    public LiveNav(Func<(IMapGeometry Map, NavMap Nav)?> place, Func<Now> now)
+    {
+        (_place, _now) = (place, now);
         Url = $"http://localhost:{FreePort()}/";
         _listener.Prefixes.Add(Url);
         _listener.Start();
@@ -54,6 +59,8 @@ public sealed class LiveNav : IDisposable
     public sealed class State
     {
         [JsonProperty("host")] public float[]? Host { get; set; }
+        /// <summary>Папка карты («world», «a08»): сменилась — страница перечитывает землю и тела.</summary>
+        [JsonProperty("map")] public string? Map { get; set; }
         [JsonProperty("name")] public string? Name { get; set; }
         [JsonProperty("flying")] public bool Flying { get; set; }
         /// <summary>Перс в воде по файлам карты («в воде на 0,4 м»); нет — null.</summary>
@@ -108,6 +115,7 @@ public sealed class LiveNav : IDisposable
         {
             Host = Point(host),
             Name = w.Host.Name,
+            Map = w.MapFolder,
             Flying = w.Host.Flying == true,
             Status = now.Status,
             Time = w.Time.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture),
@@ -268,12 +276,13 @@ public sealed class LiveNav : IDisposable
                      && float.TryParse(query["y"], NumberStyles.Float, CultureInfo.InvariantCulture, out var y)
                 ? (x, y)
                 : ((float X, float Y)?)null;
+            var place = _place();
             var (body, type) = context.Request.Url.AbsolutePath.Trim('/') switch
             {
                 "" => (Html, "text/html"),
-                "state" => (JsonConvert.SerializeObject(StateOf(_now(), _map)), "application/json"),
-                "scene" when at is { } p => (SceneJson(_map, p.X, p.Y), "application/json"),
-                "mesh" when at is { } p => (Mesh(p.X, p.Y), "application/json"),
+                "state" => (JsonConvert.SerializeObject(StateOf(_now(), place?.Map)), "application/json"),
+                "scene" when at is { } p && place is { } here => (SceneJson(here.Map, p.X, p.Y), "application/json"),
+                "mesh" when at is { } p && place is { } here => (Mesh(here.Nav, p.X, p.Y), "application/json"),
                 _ => ((string?)null, ""),
             };
             if (body is null)
@@ -297,14 +306,14 @@ public sealed class LiveNav : IDisposable
         }
     }
 
-    private string Mesh(float x, float y)
+    private static string Mesh(NavMap nav, float x, float y)
     {
         // Бот стоит — сетку у перса никто не спрашивает: держать место в памяти, чтобы было что показать
-        _nav.Want(new Position(x, 0, y));
-        var picture = _nav.Picture(x - MeshReach, y - MeshReach, x + MeshReach, y + MeshReach);
-        var links = _nav.Links(x - MeshReach, y - MeshReach, x + MeshReach, y + MeshReach);
+        nav.Want(new Position(x, 0, y));
+        var picture = nav.Picture(x - MeshReach, y - MeshReach, x + MeshReach, y + MeshReach);
+        var links = nav.Links(x - MeshReach, y - MeshReach, x + MeshReach, y + MeshReach);
         var (polygons, obstacles) = picture.Wait(PictureWait) ? picture.Result : (new List<NavPolygon>(), new List<NavObstacleShape>());
-        return MeshJson(_nav.Grid, _nav.Stored, x, y, polygons, obstacles, links.Wait(PictureWait) ? links.Result : []);
+        return MeshJson(nav.Grid, nav.Stored, x, y, polygons, obstacles, links.Wait(PictureWait) ? links.Result : []);
     }
 
     public void Dispose()
@@ -554,14 +563,15 @@ renderer.domElement.addEventListener('mousemove', e => {
   tip.style.left = e.clientX + 12 + 'px'; tip.style.top = e.clientY + 12 + 'px';
 });
 
+let sceneMap;
 async function poll() {
   try {
     const s = await (await fetch('state', { cache: 'no-store' })).json();
     if (s.host && !loading) {
-      const far = !world || Math.abs(s.host[0] - (world.minX + world.maxX) / 2) > (world.maxX - world.minX) / 3
+      const far = !world || s.map !== sceneMap || Math.abs(s.host[0] - (world.minX + world.maxX) / 2) > (world.maxX - world.minX) / 3
                          || Math.abs(s.host[2] - (world.minY + world.maxY) / 2) > (world.maxY - world.minY) / 3;
       if (far) {
-        loading = true; $('status').textContent = 'читаю землю и тела вокруг…';
+        loading = true; sceneMap = s.map; $('status').textContent = 'читаю землю и тела вокруг…';
         fetch(`scene?x=${s.host[0]}&y=${s.host[2]}`, { cache: 'no-store' }).then(r => r.json()).then(buildPlace)
           .catch(() => { }).finally(() => loading = false);
       }
