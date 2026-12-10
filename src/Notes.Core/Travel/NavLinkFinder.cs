@@ -228,18 +228,26 @@ public sealed class NavLinkFinder(Land land)
     /// Дуга прыжка со старта (sx; sy) с полом hs в сторону (dx; dy), вперёд — бегом с <paramref name="delay"/> с после нажатия; шаг
     /// <see cref="Dt"/>. Сели — ноги дошли до пола на спуске дуги не выше <see cref="JumpArc.MaxRise"/>, туда можно сесть
     /// (<see cref="Lands"/>, не вода). Нельзя:
-    /// ноги дошли до пола на подъёме («врезался»), коробка или голова в теле, дольше <see cref="MaxTime"/>. <paramref name="end"/> —
+    /// ноги дошли до пола модели на подъёме («врезался»; рельеф выше ног — не пускает вперёд, перс поднимается вдоль склона), коробка
+    /// или голова в теле, дольше <see cref="MaxTime"/>. <paramref name="end"/> —
     /// время, когда всё решилось. Вперёд — не дальше <paramref name="reach"/> м, дальше отвесно (водитель над местом — «стоять»).
     /// </summary>
     public (float X, float Y, float H, bool Model)? Arc(float sx, float sy, float hs, float dx, float dy, NavLinkKind kind, float delay, out float end,
         float reach = float.MaxValue)
     {
         var before = hs;
+        var run = 0f;
         for (var t = Dt; t <= MaxTime + 1e-3f; t += Dt)
         {
             end = t;
-            var run = Math.Min(reach, Run * Math.Max(0, t - delay));
-            float x = sx + dx * run, y = sy + dy * run, h = hs + JumpArc.Height(t, kind);
+            var h = hs + JumpArc.Height(t, kind);
+            var ahead = Math.Min(reach, run + Run * Math.Max(0, Math.Min(Dt, t - delay)));
+            // На подъёме рельеф впереди выше ног — вперёд не пускает, перс поднимается вдоль склона (уступ владельца: двойной от подножия
+            // стены 62° высотой 8 м, пик +9,5, сел на верх)
+            if (ahead > run && JumpArc.RiseSpeed(t, kind) > 0 && land.GroundAt(sx + dx * ahead, sy + dy * ahead) >= h)
+                ahead = run;
+            run = ahead;
+            float x = sx + dx * run, y = sy + dy * run;
             if (land.GroundAt(x, y) is not { } g)
                 return null;
             // Пол, до которого дошли ноги: самый высокий не выше их прошлого и нынешнего места (между шагами падают до полуметра)
@@ -256,9 +264,10 @@ public sealed class NavLinkFinder(Land land)
                     return null;
                 continue;
             }
-            // Выше предела подъёма — у самой вершины дуги: в игре не долетит
-            if (JumpArc.RiseSpeed(t, kind) > 0 || floor.Height - hs > JumpArc.MaxRise(kind) || floor.Kind == FloorKind.Water
-                || !Lands(x, y, floor, water: false))
+            // Выше предела подъёма — у самой вершины дуги: в игре не долетит. Ноги встретили пол не выше, чем были за шаг (склон в гору
+            // за шаг поднимается выше ног)
+            if (JumpArc.RiseSpeed(t, kind) > 0 || Math.Min(floor.Height, above) - hs > JumpArc.MaxRise(kind, floor.Kind == FloorKind.Ground)
+                || floor.Kind == FloorKind.Water || !Lands(x, y, floor, water: false))
                 return null;
             return (x, y, floor.Height, floor.Kind == FloorKind.Model);
         }

@@ -15,6 +15,10 @@ public class JumpArcTests
         Assert.Equal(0, JumpArc.Height(2, NavLinkKind.Jump), 3);
         Assert.Equal(5, JumpArc.Peak(NavLinkKind.Jump), 3);
         Assert.Equal(4.5f, JumpArc.MaxRise(NavLinkKind.Jump), 3);
+        // На рельеф (замер на склоне: вершина +5, сел на +4,6) — до вершины
+        Assert.Equal(5, JumpArc.MaxRise(NavLinkKind.Jump, ground: true), 3);
+        Assert.Equal(8.7f, JumpArc.MaxRise(NavLinkKind.Jump2), 3);
+        Assert.Equal(9.2f, JumpArc.MaxRise(NavLinkKind.Jump2, ground: true), 3);
         Assert.Equal(0, JumpArc.RiseSpeed(1, NavLinkKind.Jump), 3);
     }
 
@@ -49,6 +53,8 @@ public class JumpArcTests
         Assert.Equal(2.6f, JumpArc.LandTime(4.2f, NavLinkKind.Jump2)!.Value, 3);
         Assert.Null(JumpArc.LandTime(9.3f, NavLinkKind.Jump2));
         Assert.Equal(float.PositiveInfinity, JumpArc.Cost(NavLinkKind.Jump, NavLinkFlags.None, 3, 6, 0, Run));
+        // Место на склоне в гору чуть выше вершины (ноги встретили склон у вершины) — время вершины
+        Assert.Equal(1.6f, JumpArc.Time(NavLinkKind.Jump2, 8, 9.4f, Run), 3);
     }
 
     [Fact]
@@ -81,8 +87,8 @@ public class JumpArcTests
         // На модель +3 м — +0,5 с; на уступ рельефа — без надбавки; на модель до 2 м — без
         Assert.Equal(single + 0.5f, Seconds(NavLinkKind.Jump, NavLinkFlags.OntoModel, 3), 3);
         Assert.Equal(Seconds(NavLinkKind.Jump, NavLinkFlags.None, 1.5f), Seconds(NavLinkKind.Jump, NavLinkFlags.OntoModel, 1.5f), 3);
-        // По склону вверх +0,4 с, вниз — без
-        Assert.Equal(single + 0.4f, Seconds(NavLinkKind.SlopeJump, NavLinkFlags.None, 3), 3);
+        // По склону — как одинарный, вверх и вниз
+        Assert.Equal(single, Seconds(NavLinkKind.SlopeJump, NavLinkFlags.None, 3), 3);
         Assert.Equal(Seconds(NavLinkKind.Jump, NavLinkFlags.None, -3), Seconds(NavLinkKind.SlopeJump, NavLinkFlags.None, -3), 3);
     }
 

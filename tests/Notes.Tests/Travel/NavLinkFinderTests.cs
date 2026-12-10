@@ -83,7 +83,7 @@ public class NavLinkFinderTests
     }
 
     [Theory]
-    [InlineData(9)] // выше предела двойного 8,7, но ниже вершины 9,2
+    [InlineData(9.5f)] // выше вершины двойного 9,2 (на рельеф запаса до вершины нет)
     [InlineData(12)]
     public void LedgeAboveDoubleHasNoJump(float height)
     {
@@ -241,15 +241,32 @@ public class NavLinkFinderTests
     [Fact]
     public void SteepBankUpByJumpWhenFasterThanRun()
     {
-        // Откос 50° на 4,4 м (x 13,9…17,6), выше — ровное плато: с низа откоса прыжок на плато быстрее бега вверх
+        // Откос 50° на 4,4 м (x 13,9…17,6), выше — ровное плато: с низа откоса прыжок на плато быстрее бега вверх (надбавки за склон нет)
         var links = Links((x, _) => Math.Max(0, Math.Min(4.4f, (x - 13.9f) * 1.19f)));
 
         var up = links.Where(l => Slope(l) && l.ToH > l.FromH + 3).ToList();
         Assert.NotEmpty(up);
-        Assert.All(up, l => Assert.True(l.ToX > 17.6f + NavLinkFinder.Margin - 0.01f, $"{l}"));
-        // Цена — с надбавкой за подъём, и всё равно дешевле бега
-        foreach (var l in up)
-            Assert.True(JumpArc.Extra(l.Kind, l.Flags, l.ToH - l.FromH) > JumpArc.LinkExtra);
+        // На плато: с подножия дуга поднимается вдоль откоса и садится сразу за его верхом
+        Assert.All(up, l => Assert.True(l.ToX > 17.6f, $"{l}"));
+    }
+
+    [Fact]
+    public void ArcClimbsAlongSteepWallFromItsFoot()
+    {
+        // Стена рельефа 62° высотой 8 м от x = 14, выше — склон 18° (уступ владельца): от подножия дуга упирается в стену, перс
+        // поднимается вдоль неё и садится на склон над стеной — двойным, одинарный не достаёт
+        var tan = (float)Math.Tan(62 * Math.PI / 180);
+        var wall = 8 / tan;
+        var land = new Land((x, _) => x < 14 ? 0 : x < 14 + wall ? (x - 14) * tan : 8 + (x - 14 - wall) * 0.32f, []);
+        var finder = new NavLinkFinder(land);
+
+        foreach (var delay in new[] { NavLinkFinder.Liftoff, 0 })
+        {
+            var top = finder.Arc(13.9f, 16, 0, 1, 0, NavLinkKind.Jump2, delay, out _);
+            Assert.NotNull(top);
+            Assert.InRange(top!.Value.H, 8.3f, JumpArc.Peak(NavLinkKind.Jump2));
+            Assert.Null(finder.Arc(13.9f, 16, 0, 1, 0, NavLinkKind.Jump, delay, out _));
+        }
     }
 
     [Fact]
