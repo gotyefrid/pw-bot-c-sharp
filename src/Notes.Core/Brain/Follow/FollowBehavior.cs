@@ -95,7 +95,10 @@ public sealed class FollowBehavior(LeaderBoard board) : IBehavior
                 going.MoveGoal(at);
             return true;
         }
-        var options = new DriveOptions { Reach = stop, What = name, Air = c.World.Host.Flying == true ? new AirCosts() : null };
+        var options = new DriveOptions
+        {
+            Reach = stop, What = name, Air = c.World.Host.Flying == true ? new AirCosts() : null, Costs = DriveWalk.Costs(c),
+        };
         return c.Send(new DriveAction(at, options)) is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
     }
 

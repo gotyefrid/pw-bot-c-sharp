@@ -337,7 +337,10 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             StopForPet(c);
         _petAsked = true;
         Status = "сажусь, чтобы позвать наземного пета";
-        var options = new DriveOptions { What = "посадки", Air = new AirCosts(), Land = true, AvoidAggro = true, AggroMargin = margin };
+        var options = new DriveOptions
+        {
+            What = "посадки", Air = new AirCosts(), Land = true, AvoidAggro = true, AggroMargin = margin, Costs = DriveWalk.Costs(c),
+        };
         switch (_land.Step(c, _land.Goal ?? host, options))
         {
             case DriveStatus.Walking:

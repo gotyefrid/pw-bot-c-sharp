@@ -139,8 +139,12 @@ public sealed class DriveWalk
             What = what,
             AvoidAggro = avoidAggro || c.Settings.Walk.AvoidAggro,
             AggroMargin = c.Settings.Walk.AggroMargin,
+            Costs = Costs(c),
             Air = air || c.World.Host.Flying == true ? new AirCosts() : null,
         };
+
+    /// <summary>Цены пути по земле для всех походов мозга: прыжки — по галочке «Прыгать», спуски с края — всегда.</summary>
+    public static NavCosts Costs(BrainContext c) => new() { Jumps = c.Settings.Walk.Jumps };
 
     /// <summary>Итог своего действия (поведение отдаёт все свои итоги — чужие походы здесь не в счёт).</summary>
     public void OnOutcome(BrainContext c, ActionOutcome outcome)

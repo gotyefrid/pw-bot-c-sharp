@@ -80,6 +80,18 @@ public class StartTripBehaviorTests
     }
 
     [Fact]
+    public void WalkingTrip_JumpsOff_NoJumpsButDescents()
+    {
+        _settings.Walk.Jumps = false;
+        FarmAt(new Position(80, 0, 0));
+
+        TickFor(1);
+
+        Assert.False(Driver.Options!.Costs!.Jumps);
+        Assert.True(Driver.Options.Costs.Descents);
+    }
+
+    [Fact]
     public void FarStartFliesAtTravelHeightAndLands()
     {
         FarmAt(new Position(500, 0, 0));

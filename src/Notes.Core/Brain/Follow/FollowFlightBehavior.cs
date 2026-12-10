@@ -82,7 +82,7 @@ public sealed class FollowFlightBehavior(LeaderBoard board) : IBehavior
         var here = c.World.Host.Position;
         var surface = c.Land?.WaterSurface(here.X, here.Y) ?? here.Height;
         var up = here with { Height = Math.Max(here.Height, surface + AboveWater) };
-        c.Send(new DriveAction(up, new DriveOptions { Air = new AirCosts() }));
+        c.Send(new DriveAction(up, new DriveOptions { Air = new AirCosts(), Costs = DriveWalk.Costs(c) }));
         return true;
     }
 

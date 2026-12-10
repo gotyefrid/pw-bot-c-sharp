@@ -83,7 +83,7 @@ public sealed class FightStanceBehavior : IBehavior
     private bool Land(BrainContext c, NpcInfo mob)
     {
         var starting = !_land.Active;
-        var options = new DriveOptions { What = "посадки", Air = new AirCosts(), Land = true };
+        var options = new DriveOptions { What = "посадки", Air = new AirCosts(), Land = true, Costs = DriveWalk.Costs(c) };
         switch (_land.Step(c, _land.Goal ?? c.World.Host.Position, options))
         {
             case DriveStatus.Walking:

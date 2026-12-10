@@ -2486,6 +2486,21 @@ public class BrainScenarioTests
     }
 
     [Fact]
+    public void OreApproach_JumpsOff_NoJumpsInCosts()
+    {
+        Driver.Teleport = false;
+        _settings.Walk.Jumps = false;
+        GatherWithPickaxe();
+        AddOre(0xC0000001, 20);
+
+        Tick();
+        Tick();
+
+        Assert.False(Driver.Options!.Costs!.Jumps);
+        Assert.True(Driver.Options.Costs.Descents);
+    }
+
+    [Fact]
     public void OreIsApproachedTo3_5mThenDug()
     {
         // К руде — водитель на дальность копания в обход агра (агр у самой руды и по дороге решает он), дошёл — «копать»

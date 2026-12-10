@@ -181,7 +181,7 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home) : IBehavior, 
             _approach = new DriveAction(npc.Position, new DriveOptions
             {
                 Reach = Travel.Reach.Npc, Near = npc.Position, What = saved.Name,
-                Air = w.Host.Flying == true ? new AirCosts() : null,
+                Air = w.Host.Flying == true ? new AirCosts() : null, Costs = DriveWalk.Costs(c),
             });
             c.Submit(_approach);
             Status = $"ремонт: иду к {saved.Name}";

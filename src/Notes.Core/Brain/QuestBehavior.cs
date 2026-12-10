@@ -409,6 +409,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
     // путь водитель возьмёт сам (сдвиг > 3 м, не чаще 1 с); к другому — новый поход
     private static bool Walk(BrainContext c, Position goal, DriveOptions options)
     {
+        options = options with { Costs = DriveWalk.Costs(c) };
         if (c.World.Host.Flying == true)
             options = options with { Air = new AirCosts() };
         if (c.Mine.OfType<DriveAction>().FirstOrDefault() is { } going && going.Options == options)

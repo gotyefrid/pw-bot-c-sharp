@@ -127,6 +127,7 @@ public sealed class Trip
         What = _what,
         AvoidAggro = true,
         AggroMargin = c.Settings.Walk.AggroMargin,
+        Costs = DriveWalk.Costs(c),
         Air = air ? new AirCosts { Cruise = _cruise > 0 ? _cruise : null } : null,
         Land = air && _to.End == TripEnd.Ground,
         Dive = _to.End == TripEnd.Water,
