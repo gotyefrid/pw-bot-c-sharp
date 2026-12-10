@@ -111,7 +111,8 @@ public class RouteScenarioTests
 
         Assert.Equal(["drive (80,0; 0,0; h 30,0) воздух — точки 1"], _actions.Calls);
         Assert.True(Driver.Options!.AvoidAggro);
-        Assert.Equal(30, Driver.Options.Air!.Cruise);
+        // Без высоты перелёта: её набирают строго вверх, а к точке — напрямую
+        Assert.Null(Driver.Options.Air!.Cruise);
         Assert.Contains(_log, e => e.Message.StartsWith("Лечу к точке 1/1"));
     }
 

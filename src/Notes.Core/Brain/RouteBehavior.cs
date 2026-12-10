@@ -254,7 +254,7 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         }
     }
 
-    // Поход к точке. Точка в воздухе — лётом на её высоте (с земли и из воды взлетит водитель); на земле, а летим — долететь и сесть
+    // Поход к точке. Точка в воздухе — лётом прямо к ней (с земли и из воды взлетит водитель); на земле, а летим — долететь и сесть
     // (не в воду и не в агр); пешком — пешком. Фоновый: бой его перебьёт
     private DriveStatus Travel(BrainContext c, RoutePoint point)
     {
@@ -262,9 +262,8 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         {
             var air = Flies(c, point);
             _options = DriveWalk.Options(c, $"точки {_index + 1}", avoidAggro: true, air: air) with { Tolerance = MoveTolerance };
-            if (air)
-                _options = _options with { Air = new AirCosts { Cruise = point.Position.Height } };
-            else if (_options.Air is not null)
+            // Точка в воздухе — сама цель на своей высоте: высоту перелёта не задаём, иначе её набирают строго вверх
+            if (!air && _options.Air is not null)
                 _options = _options with { Land = true };
             _optionsFor = _index;
         }
