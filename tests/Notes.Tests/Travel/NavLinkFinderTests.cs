@@ -253,6 +253,20 @@ public class NavLinkFinderTests
     }
 
     [Fact]
+    public void NoLinkEndsOnSteepSlopeWithoutMesh()
+    {
+        // Плато 5,3 м до x = 16, откос 53° до x = 20, ниже ровно. На откосе встать можно (не круче 55°), но сетки там нет: соседи
+        // клетки через клетку расходятся по высоте больше ступеньки — Recast считает её уступом. Detour такой конец не свяжет
+        var tan = (float)Math.Tan(53 * Math.PI / 180);
+        var links = Links((x, _) => Math.Max(0, Math.Min(4, 20 - x)) * tan);
+
+        static bool OnBank(float x) => x > 16.2f && x < 19.8f;
+        Assert.DoesNotContain(links, l => OnBank(l.FromX) || OnBank(l.ToX));
+        // С низа — прыжок не на откос, а дальше, на плато
+        Assert.Contains(links, l => Jump(l) && l.FromX > 20 && l.ToX < 16 && l.ToH > 5);
+    }
+
+    [Fact]
     public void SlopeTilesWithFullLinkLimitLoadIntoMesh()
     {
         // Склон 35° до x = 10, выше — плато: у куска (32; 32) почти все переходы — вниз в соседний кусок (в Detour на их концы

@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using DotRecast.Core;
 using DotRecast.Core.Numerics;
+using DotRecast.Detour;
 using DotRecast.Detour.TileCache;
 using DotRecast.Detour.TileCache.Io.Compress;
 using DotRecast.Recast;
@@ -59,7 +60,8 @@ public sealed record NavPart(int Quad, int Part, IReadOnlyList<NavTile> Tiles, I
 /// высота, z — север):
 /// треугольники с видом пола на каждый → растеризация → «сплошной вниз» и вода → фильтры Recast → компактный heightfield →
 /// эрозия радиусом перса и полоса у стен → слои → сжатые слои TileCache. С местностью <paramref name="land"/> (те же файлы карты) —
-/// ещё переходы куска (<see cref="NavLinkFinder"/>, <see cref="NavSlopeLinks"/>), без неё — переходов нет.
+/// ещё переходы куска (<see cref="NavLinkFinder"/>, <see cref="NavSlopeLinks"/>), без неё — переходов нет. Переход берём, только если
+/// его начало и конец на этой сетке (своего куска или соседнего): иначе Detour его не свяжет, а место в куске он займёт.
 /// </summary>
 public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land? land = null)
 {
@@ -84,12 +86,20 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
         var tiles = Grid.TilesIn(minX, minY, maxX, maxY).ToList();
         var built = new NavTile[tiles.Count];
         var links = new List<NavLink>[tiles.Count];
+        var meshes = new List<DtMeshData>?[tiles.Count];
         var ticks = 0L;
-        Parallel.For(0, tiles.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, threads) }, i =>
+        var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, threads) };
+        Parallel.For(0, tiles.Count, options, i =>
         {
             links[i] = [];
-            built[i] = BuildTile(tiles[i].X, tiles[i].Y, bodies, links[i], ref ticks);
+            built[i] = BuildTile(tiles[i].X, tiles[i].Y, bodies, links[i], ref ticks, out meshes[i]);
         });
+        // Сетка всех кусков части готова: концы в соседних кусках — по ней
+        var clock = Stopwatch.StartNew();
+        var mesh = Mesh(meshes.SelectMany(m => m ?? []));
+        var inPart = new HashSet<(int X, int Y)>(tiles);
+        Parallel.For(0, tiles.Count, options, i => links[i] = OnMesh(links[i], new DtNavMeshQuery(mesh), inPart));
+        ticks += clock.ElapsedTicks;
         return new NavPart(quad, part, built, links.SelectMany(l => l).ToList()) { LinkSeconds = (double)ticks / Stopwatch.Frequency };
     }
 
@@ -99,11 +109,17 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
         var (minX, minY, maxX, maxY) = Grid.TileBounds(tx, ty);
         var pad = settings.BorderCells * settings.Cell + 1;
         var ticks = 0L;
-        return BuildTile(tx, ty, Bodies.Collect(map.BodiesIn(minX - pad, minY - pad, maxX + pad, maxY + pad), settings), links, ref ticks);
+        var found = links is null ? null : new List<NavLink>();
+        var tile = BuildTile(tx, ty, Bodies.Collect(map.BodiesIn(minX - pad, minY - pad, maxX + pad, maxY + pad), settings), found, ref ticks, out var mesh);
+        if (found is not null)
+            links!.AddRange(OnMesh(found, new DtNavMeshQuery(Mesh(mesh ?? [])), [(tx, ty)]));
+        return tile;
     }
 
-    private NavTile BuildTile(int tx, int ty, Bodies bodies, List<NavLink>? links, ref long ticks)
+    // mesh — многоугольники слоёв куска, как их соберёт бот (для проверки переходов; null — переходы не нужны); links — без прорежения
+    private NavTile BuildTile(int tx, int ty, Bodies bodies, List<NavLink>? links, ref long ticks, out List<DtMeshData>? mesh)
     {
+        mesh = links is not null && _links is not null ? [] : null;
         float cs = settings.Cell, ch = settings.CellHeight;
         var border = settings.BorderCells;
         var cells = settings.TileCells;
@@ -149,11 +165,14 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
         for (var i = 0; i < (set?.layers?.Length ?? 0); i++)
         {
             var layer = Compress(set!.layers[i], tx, ty, i);
-            // Проверка, как соберёт рантайм: области слоя (монотонные, по видам пола) должны влезть в байт
+            // Проверка, как соберёт рантайм: области слоя (монотонные, по видам пола) должны влезть в байт; там же — многоугольники для
+            // проверки переходов
             var check = DtTileCacheBuilder.DecompressTileCacheLayer(DtTileCacheCompressorFactory.Shared.Create(0), layer, Storage.Order, Storage.Compatibility);
             try
             {
                 DtTileCacheBuilder.BuildTileCacheRegions(check, climb);
+                if (mesh is not null && MeshData(check) is { } data)
+                    mesh.Add(data);
             }
             catch (Exception e)
             {
@@ -166,11 +185,94 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
         {
             var clock = Stopwatch.StartNew();
             var bounds = Grid.TileBounds(tx, ty);
-            // Предел на кусок — общий с прыжками по склону
-            links.AddRange(NavLinkFinder.Thin([.. _links.Find(chf, bounds), .. _slopes!.Find(bounds)]));
+            var own = new DtNavMeshQuery(Mesh(mesh!));
+            // Здесь известна только своя сетка: в своём куске Detour не свяжет — не берём; концы у соседей проверит OnMesh
+            bool Off(float x, float y, float h) => TileAt(x, y) == (tx, ty) && !Connects(own, (tx, ty), x, y, h);
+            links.AddRange([.. _links.Find(chf, bounds, Off), .. _slopes!.Find(bounds, Off)]);
             Interlocked.Add(ref ticks, clock.ElapsedTicks);
         }
         return new NavTile(tx, ty, layers, Regions: regions);
+    }
+
+    // Переходы, которые Detour свяжет с обеих сторон, прорежённые (предел на кусок — общий с прыжками по склону). Сетка mesh — куски
+    // built; конец за ними (сетки соседа ещё нет) — по правилам строителя на рельефе
+    private List<NavLink> OnMesh(List<NavLink> found, DtNavMeshQuery mesh, ICollection<(int X, int Y)> built)
+    {
+        bool Reached(float x, float y, float h) => built.Contains(TileAt(x, y)) ? Connects(mesh, TileAt(x, y), x, y, h) : Meshable(x, y, h);
+        return NavLinkFinder.Thin(found.FindAll(l => Reached(l.FromX, l.FromY, l.FromH) && Reached(l.ToX, l.ToY, l.ToH)));
+    }
+
+    private (int X, int Y) TileAt(float x, float y)
+        => ((int)Math.Floor((x - Grid.OriginX) / settings.TileSize), (int)Math.Floor((y - Grid.OriginY) / settings.TileSize));
+
+    /// <summary>
+    /// Свяжет ли Detour конец перехода в (x; y; h) — его же правилом: ближайший многоугольник куска точки в допуске по высоте
+    /// (<see cref="DtDetour.DT_OFFMESH_CON_CLIMB"/>), по горизонтали — не дальше радиуса перехода.
+    /// </summary>
+    private bool Connects(DtNavMeshQuery mesh, (int X, int Y) tile, float x, float y, float h)
+    {
+        var r = NavLinkFinder.Radius;
+        var extents = new RcVec3f(r, Math.Max(NavMap.Climb(settings), DtDetour.DT_OFFMESH_CON_CLIMB), r);
+        mesh.FindNearestPoly(new RcVec3f(x, h, y), extents, new InTile(tile), out var poly, out var at, out _);
+        return poly != 0 && (at.X - x) * (at.X - x) + (at.Z - y) * (at.Z - y) <= r * r;
+    }
+
+    // Многоугольники слоя — как их соберёт бот (DtTileCache.BuildNavMeshTile, без препятствий); области уже построены. null — пусто
+    private DtMeshData? MeshData(DtTileCacheLayer layer)
+    {
+        var contours = DtTileCacheBuilder.BuildTileCacheContours(new DtTileCacheAlloc(), layer, settings.WalkableClimbCells, NavMap.SimplificationError);
+        var polys = DtTileCacheBuilder.BuildTileCachePolyMesh(contours, NavMap.VertsPerPoly);
+        if (polys.npolys == 0)
+            return null;
+        return DtNavMeshBuilder.CreateNavMeshData(new DtNavMeshCreateParams
+        {
+            verts = polys.verts, vertCount = polys.nverts, polys = polys.polys, polyAreas = polys.areas, polyFlags = polys.flags,
+            polyCount = polys.npolys, nvp = NavMap.VertsPerPoly, walkableHeight = settings.AgentHeight, walkableRadius = settings.AgentHalfWidth,
+            walkableClimb = NavMap.Climb(settings), tileX = layer.header.tx, tileZ = layer.header.ty, tileLayer = layer.header.tlayer,
+            cs = settings.Cell, ch = settings.CellHeight, bmin = layer.header.bmin, bmax = layer.header.bmax,
+        });
+    }
+
+    // Сетка из слоёв кусков. Слой можно добавить и в следующую сетку: связи многоугольников перепишутся, а поиску ближайшего они не нужны
+    private DtNavMesh Mesh(IEnumerable<DtMeshData> layers)
+    {
+        var list = layers.ToList();
+        var mesh = new DtNavMesh();
+        mesh.Init(new DtNavMeshParams { orig = new RcVec3f(Grid.OriginX, 0, Grid.OriginY), tileWidth = settings.TileSize, tileHeight = settings.TileSize,
+            maxTiles = Math.Max(1, list.Count), maxPolys = 1 << 12 }, NavMap.VertsPerPoly);
+        foreach (var data in list)
+            mesh.AddTile(data, 0, 0, out _);
+        return mesh;
+    }
+
+    // Многоугольники только одного куска (все его слои) — как Detour ищет конец перехода
+    private sealed class InTile((int X, int Y) tile) : IDtQueryFilter
+    {
+        public bool PassFilter(long refs, DtMeshTile t, DtPoly poly) => t.data.header.x == tile.X && t.data.header.y == tile.Y;
+
+        public float GetCost(RcVec3f pa, RcVec3f pb, long prevRef, DtMeshTile prevTile, DtPoly prevPoly, long curRef, DtMeshTile curTile,
+            DtPoly curPoly, long nextRef, DtMeshTile nextTile, DtPoly nextPoly) => 0;
+    }
+
+    /// <summary>
+    /// Сетки куска под рукой нет — правило фильтра уступов Recast на рельефе: в квадрате эрозии вокруг точки у клетки соседи по оси
+    /// расходятся по высоте не больше чем на ступеньку (иначе клетка — уступ, не пол, и эрозия срежет точку). Точка не на рельефе
+    /// (верх модели, вода) — как решил <see cref="NavLinkFinder"/>.
+    /// </summary>
+    private bool Meshable(float x, float y, float h)
+    {
+        if (land!.GroundAt(x, y) is not { } g || Math.Abs(g - h) > settings.AgentClimb)
+            return true;
+        float cs = settings.Cell, reach = settings.RadiusCells * cs, climb = settings.WalkableClimbCells * settings.CellHeight;
+        for (var dy = -reach; dy <= reach + 1e-3f; dy += reach / 2)
+            for (var dx = -reach; dx <= reach + 1e-3f; dx += reach / 2)
+            {
+                float px = x + dx, py = y + dy;
+                if (land.GroundAt(px - cs, py) is not { } w || land.GroundAt(px + cs, py) is not { } e || land.GroundAt(px, py - cs) is not { } s
+                    || land.GroundAt(px, py + cs) is not { } n || Math.Abs(e - w) > climb || Math.Abs(n - s) > climb)
+                    return false;
+            }
+        return true;
     }
 
     /// <summary>
