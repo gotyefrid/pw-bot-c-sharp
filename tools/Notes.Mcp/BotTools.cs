@@ -202,7 +202,8 @@ public static class BotTools
                 ("agility", "integer", "Ловкость")));
         yield return Tool("hunt",
             "Бой — боту: режим «Бить мобов» только по списку mobs (названия, как в world), центр — где стоит перс, радиус radius м "
-            + "(по умолчанию 30), и «Старт». Бот бьёт своей связкой скиллов (настройки combat). Следить — wait, закончить — hunt_stop.",
+            + "(по умолчанию 30), и «Старт». Бот бьёт своей связкой скиллов (настройки combat); не выбрано ничего — включает обычную атаку. "
+            + "Следить — wait, закончить — hunt_stop.",
             Merge(Props(("radius", "integer", "Радиус, м")), new JObject
             {
                 ["mobs"] = new JObject { ["type"] = "array", ["items"] = new JObject { ["type"] = "string" }, ["description"] = "Названия мобов" },

@@ -381,9 +381,13 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
             SettingsPath.Write(s, "target.farmRadius", radius);
             SettingsPath.Write(s, "target.farmCenter", "");
             SettingsPath.Write(s, "target.returnToCenter", true);
+            // Не выбран ни скилл, ни меч, ни пет — бот стоял бы «нечем бить»: обычная атака есть у любого класса
+            var sword = !s.Combat.UseSkill && !s.Combat.UseSword && !s.Pet.Enabled;
+            if (sword)
+                SettingsPath.Write(s, "combat.useSword", true);
             tab.Mode = BotMode.FarmMobs;
             tab.SettingsChangedOutside();
-            tab.WindowLog.Info($"Агент: бить {string.Join(", ", mobs)} в радиусе {radius} м");
+            tab.WindowLog.Info($"Агент: бить {string.Join(", ", mobs)} в радиусе {radius} м" + (sword ? " (скилл не выбран — обычной атакой)" : ""));
             if (tab.StartQuietly() is { } problem)
                 throw new ControlException($"{tab.TabTitle}: не запустился — {problem}");
             return ControlCommands.TabStatus(tab, place.Number);
