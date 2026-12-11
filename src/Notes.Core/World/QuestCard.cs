@@ -1,0 +1,61 @@
+using System.Collections.Generic;
+
+namespace Notes.Core.World;
+
+/// <summary>
+/// Всё, что запись задания знает о нём, — у любого задания, не только принятого: цель и прогресс-независимые данные
+/// (<see cref="Quest"/>), текст, требования, правила, награда, подзадания. null у поля — на этом сервере не найдено.
+/// </summary>
+public sealed record QuestCard(QuestInfo Quest)
+{
+    /// <summary>Текст задания, как в окне «Задания» (без кодов цвета).</summary>
+    public string? Text { get; init; }
+
+    /// <summary>Сдавать NPC (<see cref="QuestInfo.AwardNpc"/>); false — засчитывается само.</summary>
+    public bool? ByNpc { get; init; }
+
+    /// <summary>Уровень персонажа от и до (0 — без границы), рекомендуемый уровень.</summary>
+    public int? MinLevel { get; init; }
+    public int? MaxLevel { get; init; }
+    public int? SuggestedLevel { get; init; }
+
+    public bool? CanGiveUp { get; init; }
+    public bool? CanRedo { get; init; }
+    /// <summary>Смерть персонажа — задание провалено.</summary>
+    public bool? FailOnDeath { get; init; }
+
+    /// <summary>Нужно для взятия: предметы (tid и сколько), деньги, репутация, сданные задания (номера), классы (номера 0–9; пусто — любой).</summary>
+    public IReadOnlyList<QuestTarget>? NeedItems { get; init; }
+    public int? NeedMoney { get; init; }
+    public int? NeedReputation { get; init; }
+    public IReadOnlyList<int>? PreviousQuests { get; init; }
+    public IReadOnlyList<int>? Classes { get; init; }
+
+    /// <summary>Что игра кладёт в сумку при взятии (письмо, посылка).</summary>
+    public IReadOnlyList<QuestTarget>? GivenItems { get; init; }
+
+    /// <summary>Цель «собрать»: сколько денег принести (0 — не нужно).</summary>
+    public int? MoneyWanted { get; init; }
+
+    /// <summary>Цель «дойти до места»: зоны (дойти до любой) и номер карты (1 — основной мир).</summary>
+    public IReadOnlyList<QuestZone>? Zones { get; init; }
+    public int? ZoneMap { get; init; }
+
+    /// <summary>Цель «подождать»: сколько секунд (0 — засчитывается сразу при взятии).</summary>
+    public int? WaitSeconds { get; init; }
+
+    /// <summary>Награда за выполнение (кроме предметов — они в <see cref="QuestInfo.RewardChoices"/>).</summary>
+    public QuestAward? Award { get; init; }
+
+    /// <summary>Подзадания по порядку дерева (их своих подзаданий здесь нет — у каждого своя карточка).</summary>
+    public IReadOnlyList<QuestInfo> Parts { get; init; } = [];
+}
+
+/// <summary>Зона задания: от угла <see cref="From"/> до угла <see cref="To"/> (координаты мира).</summary>
+public sealed record QuestZone(Position From, Position To)
+{
+    public Position Center => new((From.X + To.X) / 2, (From.Height + To.Height) / 2, (From.Y + To.Y) / 2);
+}
+
+/// <summary>Награда за задание: деньги, опыт, дух, репутация — как в окне задания.</summary>
+public sealed record QuestAward(int Money, int Exp, int Spirit, int Reputation);

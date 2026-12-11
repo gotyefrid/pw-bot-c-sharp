@@ -701,6 +701,49 @@ public sealed class QuestOffsets
     public uint AwardChoiceItems { get; init; }
     public uint AwardItemSize { get; init; }
     public uint AwardItemCount { get; init; }
+
+    // Карточка задания (World.QuestCard) — поля записи задания; 0 — не найдено для сервера
+    /// <summary>Указатель на текст задания (UTF-16, с кодами цвета «^RRGGBB»).</summary>
+    public uint Text { get; init; }
+    /// <summary>Байт «как сдаётся»: 1 — у NPC (кому сдать), 0 — само.</summary>
+    public uint FinishType { get; init; }
+    /// <summary>Рекомендуемый уровень (int).</summary>
+    public uint SuggestedLevel { get; init; }
+    /// <summary>Байты: можно отказаться, можно повторить, провал при смерти.</summary>
+    public uint CanGiveUp { get; init; }
+    public uint CanRedo { get; init; }
+    public uint FailOnDeath { get; init; }
+    /// <summary>Предметы, нужные для взятия: число (int) и указатель на записи как у предметов цели (<see cref="ItemSize"/>, <see cref="ItemNeed"/>).</summary>
+    public uint NeedItemCount { get; init; }
+    public uint NeedItems { get; init; }
+    /// <summary>Предметы, которые игра выдаёт при взятии: число (int) и указатель на такие же записи.</summary>
+    public uint GivenItemCount { get; init; }
+    public uint GivenItems { get; init; }
+    /// <summary>Деньги и репутация, нужные для взятия (int).</summary>
+    public uint NeedMoney { get; init; }
+    public uint NeedReputation { get; init; }
+    /// <summary>Сданные раньше задания, нужные для взятия: число (int) и номера подряд (int, до 5).</summary>
+    public uint PreviousCount { get; init; }
+    public uint Previous { get; init; }
+    /// <summary>Классы, которым можно взять: число (int, 0 — любой) и номера подряд (int, до 10).</summary>
+    public uint ClassCount { get; init; }
+    public uint Classes { get; init; }
+    /// <summary>Цель «собрать»: сколько денег принести (int).</summary>
+    public uint MoneyWanted { get; init; }
+    /// <summary>Цель «дойти до места»: указатель на зоны (по 6 float: от x, h, y, до x, h, y), их число (int), номер карты (int).</summary>
+    public uint Zones { get; init; }
+    public uint ZoneCount { get; init; }
+    public uint ZoneMap { get; init; }
+    /// <summary>Цель «подождать»: секунд (int).</summary>
+    public uint WaitTime { get; init; }
+    /// <summary>
+    /// В награде (<see cref="Award"/>): деньги, опыт, дух, репутация (int). Читаются, только если <see cref="AwardExp"/> не 0: деньги
+    /// лежат в самом начале награды (+0).
+    /// </summary>
+    public uint AwardMoney { get; init; }
+    public uint AwardExp { get; init; }
+    public uint AwardSpirit { get; init; }
+    public uint AwardReputation { get; init; }
 }
 
 /// <summary>

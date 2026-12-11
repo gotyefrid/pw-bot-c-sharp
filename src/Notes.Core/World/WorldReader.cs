@@ -780,6 +780,119 @@ public sealed class WorldReader
         return result;
     }
 
+    // Номер задания → адрес записи: строится при первой карточке (записи не меняются, пока клиент запущен)
+    private Dictionary<int, uint>? _questIndex;
+    // Больше предыдущих заданий и классов запись не держит
+    private const int MaxPreviousQuests = 5;
+    private const int MaxQuestClasses = 10;
+    private const int MaxQuestZones = 8;
+    private const int MaxQuestText = 2048;
+
+    /// <summary>
+    /// Карточка задания <paramref name="id"/> — принятого или нет (<see cref="QuestCard"/>). Первый вызов обходит все записи и
+    /// запоминает, где какая. null — записи нет или заданий нет в профиле.
+    /// </summary>
+    public QuestCard? ReadQuestCard(int id)
+    {
+        if (_questIndex is null)
+        {
+            var index = new Dictionary<int, uint>();
+            foreach (var (number, address, _) in QuestTemplates())
+                index[number] = address;
+            // Списков ещё нет (клиент на экране входа) — не запоминать пустое
+            if (index.Count == 0)
+                return null;
+            _questIndex = index;
+        }
+        return _questIndex.TryGetValue(id, out var at) ? ReadQuestCard(at) : null;
+    }
+
+    /// <summary>Карточка задания по адресу его записи; null — запись не читается.</summary>
+    public QuestCard? ReadQuestCard(uint address)
+    {
+        var q = _p.Quests;
+        if (ReadQuestTemplate(address, null, 0, null) is not { } quest)
+            return null;
+        var size = BlockSize(q.Text, q.FinishType, q.SuggestedLevel, q.CanGiveUp, q.CanRedo, q.FailOnDeath, q.NeedItemCount, q.NeedItems,
+            q.GivenItemCount, q.GivenItems, q.NeedMoney, q.NeedReputation, q.PreviousCount, q.Previous + MaxPreviousQuests * 4, q.ClassCount,
+            q.Classes + MaxQuestClasses * 4, q.MoneyWanted, q.Zones, q.ZoneCount, q.ZoneMap, q.WaitTime, q.MinLevel, q.MaxLevel, q.Award);
+        if (!MemoryBlock.TryRead(_memory, address, size, out var t))
+            return null;
+
+        int? Int(uint offset) => offset == 0 ? null : t.Int32(offset);
+        bool? Flag(uint offset) => offset == 0 ? null : t.Byte(offset) != 0;
+        List<int>? Numbers(uint count, uint first, int max)
+            => count == 0 || first == 0 ? null
+                : Enumerable.Range(0, Math.Min(Math.Max(t.Int32(count), 0), max)).Select(i => t.Int32(first + (uint)i * 4)).ToList();
+        List<QuestTarget>? Items(uint count, uint array)
+            => count == 0 || array == 0 ? null : ReadQuestTargets(t.Int32(count), t.UInt32(array), q.ItemSize, q.ItemNeed, _ => null);
+
+        string? text = null;
+        if (q.Text != 0 && t.UInt32(q.Text) is var pointer and not 0)
+            text = Color.Replace(ReadName(pointer, MaxQuestText), "").Trim();
+
+        return new QuestCard(WithOptions(quest, address))
+        {
+            Text = text,
+            ByNpc = Flag(q.FinishType),
+            MinLevel = Int(q.MinLevel),
+            MaxLevel = Int(q.MaxLevel),
+            SuggestedLevel = Int(q.SuggestedLevel),
+            CanGiveUp = Flag(q.CanGiveUp),
+            CanRedo = Flag(q.CanRedo),
+            FailOnDeath = Flag(q.FailOnDeath),
+            NeedItems = Items(q.NeedItemCount, q.NeedItems),
+            NeedMoney = Int(q.NeedMoney),
+            NeedReputation = Int(q.NeedReputation),
+            PreviousQuests = Numbers(q.PreviousCount, q.Previous, MaxPreviousQuests),
+            Classes = Numbers(q.ClassCount, q.Classes, MaxQuestClasses),
+            GivenItems = Items(q.GivenItemCount, q.GivenItems),
+            MoneyWanted = Int(q.MoneyWanted),
+            Zones = q.Zones == 0 || q.ZoneCount == 0 ? null : ReadZones(t.UInt32(q.Zones), t.Int32(q.ZoneCount)),
+            ZoneMap = Int(q.ZoneMap),
+            WaitSeconds = Int(q.WaitTime),
+            Award = q.AwardExp == 0 || q.Award == 0 ? null : ReadAward(t.UInt32(q.Award)),
+            Parts = Children(address).Select(c => ReadQuestTemplate(c, null, quest.Id, null)).Where(c => c is not null).ToList()!,
+        };
+    }
+
+    // Зоны задания: по 6 float — угол «от» (x, h, y) и угол «до»
+    private List<QuestZone> ReadZones(uint array, int count)
+    {
+        var zones = new List<QuestZone>();
+        count = Math.Min(Math.Max(count, 0), MaxQuestZones);
+        if (array == 0 || count == 0 || !MemoryBlock.TryRead(_memory, array, count * 24, out var b))
+            return zones;
+        for (var i = 0u; i < count; i++)
+            zones.Add(new QuestZone(ReadPosition(b, i * 24), ReadPosition(b, i * 24 + 12)));
+        return zones;
+    }
+
+    private QuestAward? ReadAward(uint award)
+    {
+        var q = _p.Quests;
+        if (award == 0 || !MemoryBlock.TryRead(_memory, award, BlockSize(q.AwardMoney, q.AwardExp, q.AwardSpirit, q.AwardReputation), out var a))
+            return null;
+        return new QuestAward(a.Int32(q.AwardMoney), a.Int32(q.AwardExp), q.AwardSpirit == 0 ? 0 : a.Int32(q.AwardSpirit),
+            q.AwardReputation == 0 ? 0 : a.Int32(q.AwardReputation));
+    }
+
+    // Подзадания записи по порядку (первое и дальше по соседям)
+    private List<uint> Children(uint address)
+    {
+        var q = _p.Quests;
+        var children = new List<uint>();
+        if (q.FirstChild == 0 || q.NextSibling == 0 || !_memory.TryReadUInt32(address + q.FirstChild, out var child))
+            return children;
+        for (var n = 0; child != 0 && n < 64; n++)
+        {
+            children.Add(child);
+            if (!_memory.TryReadUInt32(child + q.NextSibling, out child))
+                break;
+        }
+        return children;
+    }
+
     /// <summary>
     /// Адрес записи задания <paramref name="id"/>: обход всех заданий (<see cref="QuestTemplates"/>). null — нет такого или не читается.
     /// </summary>
