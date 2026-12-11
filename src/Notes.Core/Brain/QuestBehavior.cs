@@ -313,11 +313,23 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     {
         QuestStepKind.Take when s.Place is { Kind: QuestPlaceKind.Delivery } zone => zone.At is not null && !_refused.Contains(s.Quest.Id),
         QuestStepKind.Take => NpcKnown(c, (_options.TryGetValue(s.Quest.Id, out var option) ? option : s.Quest).GiverNpc),
-        QuestStepKind.TurnIn => Taken(c, s.Quest) && NpcKnown(c, s.Quest.AwardNpc),
-        QuestStepKind.Do => Taken(c, s.Quest) && Knows(s.Quest.Goal) && !_blocked.Contains(s.Quest.Id) && !Later(c, s.Quest.Id)
+        QuestStepKind.TurnIn => Taken(c, s.Quest) && !Skipped(c, s.Quest) && NpcKnown(c, s.Quest.AwardNpc),
+        QuestStepKind.Do => Taken(c, s.Quest) && !Skipped(c, s.Quest) && Knows(s.Quest.Goal) && !_blocked.Contains(s.Quest.Id) && !Later(c, s.Quest.Id)
                             && (s.Quest.Goal != QuestGoals.Reach || s.Place?.At is not null),
         _ => false,
     };
+
+    // Само задание или его родитель в списке «не брать» — уже взятое не делаем и не сдаём (игрок откажется сам или оставит)
+    private static bool Skipped(BrainContext c, QuestInfo quest)
+    {
+        for (var (q, depth) = (quest, 0); q is not null && depth < 8; depth++)
+        {
+            if (c.Settings.Quests.Skips(q.Name))
+                return true;
+            q = q.ParentId == 0 ? null : c.World.Quests?.FirstOrDefault(p => p.Id == q.ParentId);
+        }
+        return false;
+    }
 
     private bool Later(BrainContext c, int quest) => _later.TryGetValue(quest, out var until) && c.Now < until;
 

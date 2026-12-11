@@ -492,6 +492,21 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void TakenQuestUnderSkippedParent_IsNotDone()
+    {
+        var parent = new QuestInfo(1400, "Трудное задание", 0, QuestGoals.Parts, 0, [], []);
+        var hard = new QuestInfo(1401, "Убить вожаков", 1400, QuestGoals.Kill, Elder, [new QuestTarget(2000, 5, 0)], []);
+        var other = new QuestInfo(1300, "Другое", 0, QuestGoals.Kill, Elder, [new QuestTarget(2100, 5, 0)], []);
+        _world.Quests = [parent, hard, other];
+        _points[2000] = [new Position(50, 0, 0)];
+        _points[2100] = [new Position(500, 0, 0)];
+        _settings.Quests.SkipNames.Add("Трудное задание");
+        Tick();
+
+        Assert.Equal("drive (500,0; 0,0; h 0,0) — месту, где водятся моб 2100", _actions.Calls.Last(c => c.StartsWith("drive (")));
+    }
+
+    [Fact]
     public void AllSpotsOffMesh_NothingElse_StopsWithReason()
     {
         _world.Quests = [KillMoths(3)];
