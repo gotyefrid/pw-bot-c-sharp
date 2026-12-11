@@ -165,6 +165,7 @@ public sealed class WorldReader
             NpcTalk = dialogOpen == true ? _talk.Read() : null,
             SkillDialogOpen = ReadSkillDialogOpen(),
             Party = ReadParty(game, hostBlock) ?? PartyInfo.None,
+            MyBuffs = _p.Host.Buffs == 0 ? null : ReadBuffs(host.Address + _p.Host.Buffs),
             TargetBuffs = _p.Npc.Buffs == 0 || npcs.FirstOrDefault(n => n.Wid == host.TargetWid) is not { } target
                 ? null
                 : ReadBuffs(target.Address + _p.Npc.Buffs),

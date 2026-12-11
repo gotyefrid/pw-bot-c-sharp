@@ -1042,6 +1042,26 @@ public class WorldReaderTests
         Assert.Null(Reader(p).Read().TargetBuffs);
     }
 
+    [Fact]
+    public void MyBuffsAreReadFromHostVectorWithoutTarget()
+    {
+        // Бафы перса — тот же вектор, что у цели, только в блоке перса; цель не нужна
+        var p = new ProfileCatalog().Load("comeback146").Data;
+        ComebackWorldWithMob(p);
+        const uint host = 0x1002_0000, records = 0x3006_0000;
+        Assert.Equal([], Reader(p).Read().MyBuffs);
+
+        _memory.WriteUInt32(host + p.Host.Buffs, records);
+        _memory.WriteUInt32(host + p.Host.Buffs + 4, records + 2 * 18);
+        _memory.Map(records, 0x100);
+        _memory.WriteBytes(records, System.BitConverter.GetBytes((ushort)75));
+        _memory.WriteBytes(records + 18, System.BitConverter.GetBytes((ushort)3));
+
+        var world = Reader(p).Read();
+        Assert.Equal([75, 3], world.MyBuffs);
+        Assert.Null(world.TargetBuffs);
+    }
+
     [Theory]
     [InlineData("comeback146")] // модель не загрузилась — в ящике нули
     [InlineData("pwclassic136")] // поле не найдено для сервера

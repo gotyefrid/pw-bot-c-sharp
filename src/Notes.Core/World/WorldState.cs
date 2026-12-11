@@ -108,6 +108,9 @@ public sealed record WorldState(
     /// </summary>
     public IReadOnlyList<int>? TargetBuffs { get; init; }
 
+    /// <summary>Номера бафов и дебафов перса (как в configs\buff_str.txt); null — неизвестно: место бафов на этом сервере не найдено.</summary>
+    public IReadOnlyList<int>? MyBuffs { get; init; }
+
     public IEnumerable<NpcInfo> Mobs => Npcs.Where(n => n.Kind == NpcKind.Mob);
 
     /// <summary>
