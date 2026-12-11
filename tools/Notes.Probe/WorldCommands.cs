@@ -373,6 +373,9 @@ internal static class WorldCommands
             Console.WriteLine($"{q.Id} «{q.Name}» — цель: {QuestGoals.Text(q.Goal)}");
             Line("текст", c.Text);
             Line("даёт", q.GiverNpc == 0 ? null : $"NPC {q.GiverNpc}");
+            Line("выдаётся", c.AutoDeliver == true ? "само" : null);
+            Line("взять в зоне", List(c.DeliverZones, z => $"({z.From.X:0}..{z.To.X:0}; {z.From.Y:0}..{z.To.Y:0}), карта {c.DeliverMap}"));
+            Line("подсказка на экране", c.ShowPrompt switch { true => "да", false => "нет", _ => null });
             Line("сдать", c.ByNpc switch { true => $"NPC {q.AwardNpc}", false => "само", _ => null });
             Line("уровень", c.MinLevel is null ? null : $"{c.MinLevel}–{c.MaxLevel}, рекомендуемый {c.SuggestedLevel}");
             Line("сначала сдать", List(c.PreviousQuests, p => p.ToString()));
@@ -390,6 +393,7 @@ internal static class WorldCommands
             Line("дойти до", List(c.Zones, z => $"({z.From.X:0}..{z.To.X:0}; {z.From.Y:0}..{z.To.Y:0}), карта {c.ZoneMap}"));
             Line("подождать", q.Goal == 5 ? $"{c.WaitSeconds} с" : null);
             Line("награда", c.Award is { } a ? $"деньги {a.Money}, опыт {a.Exp}, дух {a.Spirit}, репутация {a.Reputation}" : null);
+            Line("потом сразу", c.Award is { NextQuest: not 0 } next ? $"задание {next.NextQuest}" : null);
             Line("на выбор", List(q.RewardChoices, choice => "[" + string.Join(" + ", choice.Select(r => $"{r.Tid} ×{r.Count}")) + "]"));
             Line("подзадания", List(c.Parts, p => $"{p.Id} «{p.Name}»"));
             Line("одно из", List(q.Options, o => $"{o.Id} «{o.Name}»"));
