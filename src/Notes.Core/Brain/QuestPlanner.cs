@@ -60,7 +60,7 @@ public static class QuestPlanner
         foreach (var q in journal)
         {
             var c = card(q.Id);
-            var work = q.Goal == QuestGoals.Parts ? [] : Work(w, q, c, done: Done(w, q, c, from, reached), taken: null, notes);
+            var work = q.Goal == QuestGoals.Parts ? [] : Work(w, q, c, done: Done(w, q, c, reached), taken: null, notes);
             nodes.AddRange(work);
             if (c?.Award?.NextQuest is int next and not 0)
             {
@@ -135,12 +135,12 @@ public static class QuestPlanner
         return steps;
     }
 
-    // Цель принятого задания выполнена: все мобы (или их предметы) и все предметы собраны; до места дошли (или стоим в зоне —
-    // у служебных зона бывает во весь мир); время ожидания прошло
-    private static bool Done(WorldState w, QuestInfo q, QuestCard? c, Position here, ICollection<int>? reached) => q.Goal switch
+    // Цель принятого задания выполнена: все мобы (или их предметы) и все предметы собраны; до места дошли (стоять в зоне мало —
+    // засчитывает игра; зона во весь мир, как у служебных, — идти некуда); время ожидания прошло
+    private static bool Done(WorldState w, QuestInfo q, QuestCard? c, ICollection<int>? reached) => q.Goal switch
     {
         QuestGoals.Kill or QuestGoals.Collect => q.Monsters.All(m => QuestBehavior.Enough(w, m)) && q.Items.All(i => w.QuestItemHave(i) >= i.Need),
-        QuestGoals.Reach => reached?.Contains(q.Id) == true || c?.Zones?.Any(z => z.Contains(here)) == true,
+        QuestGoals.Reach => reached?.Contains(q.Id) == true || c?.Zones?.Any(z => z.Everywhere) == true,
         QuestGoals.Instant => c?.WaitSeconds is > 0 and var seconds && q.TakenAt is { } at && w.Time >= at.UtcDateTime.AddSeconds(seconds),
         _ => false,
     };

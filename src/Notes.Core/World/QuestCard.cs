@@ -81,6 +81,12 @@ public sealed record QuestZone(Position From, Position To)
     /// <summary>Точка в зоне по плоскости: высоту не проверяем — ходим по земле.</summary>
     public bool Contains(Position p)
         => p.X >= Math.Min(From.X, To.X) && p.X <= Math.Max(From.X, To.X) && p.Y >= Math.Min(From.Y, To.Y) && p.Y <= Math.Max(From.Y, To.Y);
+
+    // Шире этого по обеим сторонам — зона во весь мир (у служебных заданий, как 2670), а не место, куда идти, м
+    private const float WorldWide = 2000f;
+
+    /// <summary>Зона во весь мир: идти некуда, засчитывает игра сама.</summary>
+    public bool Everywhere => Math.Abs(To.X - From.X) >= WorldWide && Math.Abs(To.Y - From.Y) >= WorldWide;
 }
 
 /// <summary>Награда за задание: деньги, опыт, дух, репутация — как в окне задания.</summary>

@@ -105,6 +105,16 @@ public class QuestPlannerTests
         Assert.Equal(["сдать «Дойти»"], Steps(Plan([q], [], reached: [1])));
     }
 
+    // Стоять в зоне мало: засчитывает игра (окно, перемена журнала) — пока не засчитано, шаг «дойти до места» остаётся
+    [Fact]
+    public void Standing_in_zone_is_not_reached()
+    {
+        var q = new QuestInfo(1, "Лагерь", 0, QuestGoals.Reach, 0, [], []);
+        _cards[1] = new QuestCard(q) { ByNpc = false, Zones = [new QuestZone(new Position(-5, 0, -5), new Position(5, 10, 5))] };
+
+        Assert.Equal(["«Лагерь»: дойти до места"], Steps(Plan([q], [])));
+    }
+
     [Fact]
     public void Wait_ends_by_time_since_taken()
     {
