@@ -227,6 +227,37 @@ public class WorldReaderTests
     }
 
     [Fact]
+    public void QuestCardAfterReloginIsReadFromNewRecord()
+    {
+        // Перезаход: игра кладёт записи заданий на новые адреса, на старом — мусор; карточка — из новой записи
+        var comeback = new ProfileCatalog().Load("comeback146").Data;
+        var host = BuildWorld(profile: comeback);
+        _memory.Map(host, 0x2000);
+        const uint book = 0x1005_0000, list = 0x1006_0000, before = 0x1007_0000, after = 0x1008_0000;
+        var q = comeback.Quests;
+        _memory.WriteUInt32(host + comeback.Host.Quests, book);
+        _memory.Map(book, 0x10);
+        _memory.WriteUInt32(book + q.Active, list);
+        _memory.Map(list, 0x100);
+        _memory.WriteBytes(list, [1]);
+        _memory.WriteBytes(list + q.Entries + q.EntryId, System.BitConverter.GetBytes((ushort)1102));
+        foreach (var (at, name) in new[] { (before, "Змей"), (after, "Змей после входа") })
+        {
+            _memory.Map(at, 0x600);
+            _memory.WriteUInt32(at + q.Id, 1102);
+            _memory.WriteBytes(at + q.Name, System.Text.Encoding.Unicode.GetBytes(name + "\0"));
+        }
+        _memory.WriteUInt32(list + q.Entries + q.EntryTemplate, before);
+        var reader = Reader(comeback);
+        Assert.Equal("Змей", reader.ReadQuestCard(1102)?.Quest.Name);
+
+        _memory.WriteUInt32(before + q.Id, 0x0BAD_0BAD);
+        _memory.WriteUInt32(list + q.Entries + q.EntryTemplate, after);
+
+        Assert.Equal("Змей после входа", reader.ReadQuestCard(1102)?.Quest.Name);
+    }
+
+    [Fact]
     public void QuestsWithStaleTemplateAreSkipped()
     {
         // Запись списка указывает на запись другого задания (место освободилось) — такое задание не показываем

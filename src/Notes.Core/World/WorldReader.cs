@@ -751,6 +751,7 @@ public sealed class WorldReader
             || !_memory.TryReadUInt32(lists + q.All, out var begin) || !_memory.TryReadUInt32(lists + q.All + 4, out var end)
             || end <= begin)
             return result;
+        Forget(begin);
 
         var count = (int)Math.Min((end - begin) / 4, MaxAllQuests);
         if (!MemoryBlock.TryRead(_memory, begin, count * 4, out var pointers))
@@ -780,8 +781,28 @@ public sealed class WorldReader
         return result;
     }
 
-    // Номер задания → адрес записи: строится при первой карточке (записи не меняются, пока клиент запущен)
+    // Номер задания → адрес записи: строится при первой карточке и заново, когда игра пересоздала записи (Forget)
     private Dictionary<int, uint>? _questIndex;
+    // Начало списка всех заданий, при котором запомнены адреса записей
+    private uint _questListBegin;
+
+    // Перезаход в игру пересоздаёт записи заданий на новых адресах, старые — мусор: список переехал — забыть всё по адресам
+    private void Forget(uint begin)
+    {
+        if (begin == _questListBegin)
+            return;
+        _questListBegin = begin;
+        _questIndex = null;
+        _questTemplates.Clear();
+        _questLevels.Clear();
+    }
+
+    private uint QuestListBegin()
+    {
+        var q = _p.Quests;
+        return q.All != 0 && _roots.QuestLists() is { } variable && _memory.TryReadUInt32(variable, out var lists) && lists != 0
+               && _memory.TryReadUInt32(lists + q.All, out var begin) ? begin : 0;
+    }
     // Больше предыдущих заданий и классов запись не держит
     private const int MaxPreviousQuests = 20;
     private const int MaxQuestClasses = 12;
@@ -794,6 +815,11 @@ public sealed class WorldReader
     /// </summary>
     public QuestCard? ReadQuestCard(int id)
     {
+        Forget(QuestListBegin());
+        // Запись по адресу — уже другое задание (игра пересоздала записи) — строить заново
+        if (_questIndex is not null && _questIndex.TryGetValue(id, out var known)
+            && !(_memory.TryReadUInt32(known + _p.Quests.Id, out var stored) && stored == id))
+            _questIndex = null;
         var index = _questIndex ?? new Dictionary<int, uint>();
         if (_questIndex is null)
         {

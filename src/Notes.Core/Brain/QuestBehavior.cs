@@ -89,7 +89,6 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
     private string? _progress;
     // Какой шаг делаем: держимся его, пока он в плане, — не метаться между равными
     private (QuestStepKind Kind, int Quest)? _current;
-    private readonly Dictionary<int, QuestCard> _cards = [];
     // «Дойти до места»: где уже побывали
     private readonly HashSet<int> _reached = [];
     // Ресурсы, которые не выкопались (не дошли, игра не дала)
@@ -212,15 +211,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
         return _plan;
     }
 
-    private QuestCard? Card(int id)
-    {
-        if (_cards.TryGetValue(id, out var card))
-            return card;
-        card = _guide.Card?.Invoke(id);
-        if (card is not null)
-            _cards[id] = card;
-        return card;
-    }
+    // Каждый раз из памяти игры: после перезахода записи заданий другие
+    private QuestCard? Card(int id) => _guide.Card?.Invoke(id);
 
     // Шаг, который делаем: первый в плане (ближайший), который можно делать сейчас, — у задания первый (дальше — после него),
     // не ожидание, цель умеем, NPC знаем где. Нечего — ждём (подождать, засчитается само) или null с причиной в Status
@@ -644,7 +636,6 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
         _steps.Clear();
         (_offers, _plan, _journal, _progress, _current) = (null, null, null, null, null);
         _options.Clear();
-        _cards.Clear();
         _reached.Clear();
         _badMines.Clear();
         _mineId = 0;
