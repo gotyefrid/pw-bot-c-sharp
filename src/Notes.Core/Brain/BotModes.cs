@@ -107,7 +107,7 @@ public static class BotModes
     }
 
     /// <summary>
-    /// Прокачать друида: выжить → (прервать каст без цели) → пет → медитация → открыть счастливые билеты → бой (напавших — первыми, потом моба задания, которого выбрали
+    /// Прокачать друида: выжить → (прервать каст без цели) → драться на высоте моба (летим, а он наземный — сесть) → пет → медитация → открыть счастливые билеты → бой (напавших — первыми, потом моба задания, которого выбрали
     /// задания; бьёт тем, что настроено в «Общем») → лут (как настроен; он же возвращает бой к поиску после убийства) → задания по
     /// плану: найти моба цели и подойти к нему, копать ресурс цели, дойти до места, ходить «умно», брать и сдавать у NPC. Окна, которые
     /// открыла игра (задание-сообщение), — перед заданиями: один вариант — ответить им, несколько — закрыть (<see cref="GameDialogBehavior"/>).
@@ -120,7 +120,7 @@ public static class BotModes
     {
         var quests = new QuestBehavior(guide);
         return new BotBrain(context,
-            [new SurvivalBehavior(), new UselessCastBehavior(), new PetSkillBehavior(), new PetBehavior(FarmCenter), new MeditationBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true, area: InFarmArea), new LootBehavior(),
+            [new SurvivalBehavior(), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(FarmCenter), new MeditationBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true, area: InFarmArea), new LootBehavior(),
              new GameDialogBehavior(), quests],
             main: quests);
     }

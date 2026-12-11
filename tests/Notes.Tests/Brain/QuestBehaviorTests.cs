@@ -1221,6 +1221,20 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void Flying_GroundMobAttacks_LandsBeforeFight()
+    {
+        // Долетели к мобу задания, а он наземный и уже бьёт нас — как у сбора: сначала сесть, драться на земле
+        _world.Quests = [KillMoths(3)];
+        _world.Flying = true;
+        _world.Npcs.Add(new NpcInfo(0x80103FA0, 0x80103FA0, NpcKind.Mob, NpcState.Attacking, FakeWorld.HostWid, new Position(3, 0, 0),
+            "Малахитовый мотыль", 0) { Tid = (int)Moth, Habitat = Habitat.Ground });
+
+        Tick();
+
+        Assert.Contains(_actions.Calls, c => c.Contains("сесть") && c.Contains("посадки"));
+    }
+
+    [Fact]
     public void FarStep_FlyingByEstimateFasterThanTeleport_Flies()
     {
         // По прямой 2000 м пешком ~550 с — телепорт; по оценке водителя лётом 50 с — телепорт (~37 с) не быстрее заметно: летим
