@@ -245,6 +245,8 @@ public sealed class TeleportOffsets
     public uint Destinations { get; init; }
     public uint DestinationSize { get; init; }
     public uint DestinationFee { get; init; }
+    /// <summary>В персе: указатель на открытые точки (номера по 2 байта), следом (+4) — их число. 0 — не найдено.</summary>
+    public uint OpenWaypoints { get; init; }
 }
 
 /// <summary>

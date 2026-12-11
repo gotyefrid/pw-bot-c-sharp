@@ -736,7 +736,11 @@
     "waypointName": "0x4",
     "waypointPosition": "0x48",
     "npcService": "0x30C",
-    "serviceKind": "0x33", "destinationCount": "0x44", "destinations": "0x48", "destinationSize": "0xC", "destinationFee": "0x4"
+    "serviceKind": "0x33", "destinationCount": "0x44", "destinations": "0x48", "destinationSize": "0xC", "destinationFee": "0x4",
+    // Открытые точки перса (см. comeback146): [перс + 0x1560] — номера по 2 байта, [перс + 0x1564] — сколько. Код как в Comeback
+    // (rva 0x3C9929): «mov edi, [ebx+0x1564]», «mov eax, [ebx+0x1560]; cmp [eax], dx». Проверено чтением: 54 номера — все 49 точек
+    // таблицы и 6 номеров, которых в таблице этого клиента нет (7101, 7102, 7801, 7802, 7901, 7902)
+    "openWaypoints": "0x1560"
   },
   // Справочник игры: в том же методе — «mov eax, [eax+0x224]; lea esi, [eax+0xD60]; call поиск», дальше «[eax+0xE60]» — размеры
   // записей по видам, «[eax+0xE50]» — массивы записей. Поиск в хэше (rva 0x77BF0) — байт в байт как в Comeback

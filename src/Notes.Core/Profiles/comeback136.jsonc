@@ -713,7 +713,11 @@
     "waypointPosition": "0x48",
     // Номер услуги в записи NPC (справочник): проверено на 136 — у tid 3581 в +0x30C лежит 0xE04
     "npcService": "0x30C",
-    "serviceKind": "0x33", "destinationCount": "0x44", "destinations": "0x48", "destinationSize": "0xC", "destinationFee": "0x4"
+    "serviceKind": "0x33", "destinationCount": "0x44", "destinations": "0x48", "destinationSize": "0xC", "destinationFee": "0x4",
+    // Открытые точки перса (см. comeback146): [перс + 0x19A0] — номера по 2 байта, [перс + 0x19A4] — сколько. Тот же код, что в 1.4.6
+    // (rva 0x301F38): «mov edx, [ebx+0x19A4]», «mov eax, [ebx+0x19A0]; cmp [eax], di». Проверено чтением: 69 точек из 81, все есть в
+    // таблице точек
+    "openWaypoints": "0x19A0"
   },
   // Справочник игры: в том же методе — «mov eax, [eax+0x224]; lea esi, [eax+0xC90]; call поиск» (хэш на 0x70 раньше, чем в
   // 1.4.6), дальше «[edx+0xDA8]» — массивы записей по видам, «[edx+0xDB8]» — размеры записей. Поиск в хэше (rva 0x71270) — байт
