@@ -34,22 +34,53 @@ public class SettingsServiceTests : IDisposable
         var config = Service();
         config.App.Target.FarmRadius = 77;
 
-        Assert.True(config.SwitchTo(Server, "Заметно"));
+        Assert.True(config.SwitchTo(Server, "Ромашка"));
 
-        Assert.Equal("Заметно", config.Character);
+        Assert.Equal("Ромашка", config.Character);
         Assert.NotSame(config.App, config.Current);
         Assert.Equal(77, config.Current.Target.FarmRadius);
-        Assert.Equal("Заметно", Service().App.Connection.LastCharacter);
+        Assert.Equal("Ромашка", Service().App.Connection.LastCharacter);
+    }
+
+    [Fact]
+    public void NewCharacterAttacksWithNormalAttack()
+    {
+        var config = Service();
+        config.App.Combat.UseSkill = false;
+        config.App.Combat.UseCombo = true;
+        config.App.Combat.AttackSkillId = 299;
+        config.App.Combat.UseSword = true;
+
+        config.SwitchTo(Server, "Ромашка");
+
+        Assert.True(config.Current.Combat.UseSkill);
+        Assert.False(config.Current.Combat.UseCombo);
+        Assert.Equal(CombatSettings.NormalAttack, config.Current.Combat.AttackSkillId);
+        Assert.False(config.Current.Combat.UseSword);
+    }
+
+    [Fact]
+    public void OldCharacterKeepsItsAttackSkill()
+    {
+        var config = Service();
+        config.SwitchTo(Server, "Ромашка");
+        config.Current.Combat.AttackSkillId = 299;
+        config.SaveCurrent();
+
+        var again = Service();
+        again.SwitchTo(Server, "Ромашка");
+
+        Assert.Equal(299, again.Current.Combat.AttackSkillId);
     }
 
     [Fact]
     public void SameCharacterAgainChangesNothing()
     {
         var config = Service();
-        config.SwitchTo(Server, "Заметно");
+        config.SwitchTo(Server, "Ромашка");
         var current = config.Current;
 
-        Assert.False(config.SwitchTo(Server, "Заметно"));
+        Assert.False(config.SwitchTo(Server, "Ромашка"));
         Assert.Same(current, config.Current);
     }
 
@@ -57,12 +88,12 @@ public class SettingsServiceTests : IDisposable
     public void CharacterSettingsGoToTheirOwnFile()
     {
         var config = Service();
-        config.SwitchTo(Server, "Заметно");
+        config.SwitchTo(Server, "Ромашка");
         config.Current.Target.FarmRadius = 33;
         config.SaveCurrent();
 
         var again = Service();
-        again.SwitchTo(Server, "Заметно");
+        again.SwitchTo(Server, "Ромашка");
 
         Assert.Equal(33, again.Current.Target.FarmRadius);
         Assert.NotEqual(33, again.App.Target.FarmRadius);
@@ -90,7 +121,7 @@ public class SettingsServiceTests : IDisposable
 
         first.App.ChatNotify.Token = "123:abc";
         first.SaveApp();
-        first.SwitchTo(Server, "Заметно");
+        first.SwitchTo(Server, "Ромашка");
         second.SwitchTo(Server, "Ёжик");
 
         Assert.Equal("123:abc", second.App.ChatNotify.Token);
@@ -103,11 +134,11 @@ public class SettingsServiceTests : IDisposable
     public void SameNickOnOtherServerSwitchesSettings()
     {
         var config = Service();
-        config.SwitchTo(Server, "Заметно");
+        config.SwitchTo(Server, "Ромашка");
         config.Current.Target.FarmRadius = 33;
         config.SaveCurrent();
 
-        Assert.True(config.SwitchTo("comeback146", "Заметно"));
+        Assert.True(config.SwitchTo("comeback146", "Ромашка"));
 
         Assert.Equal("comeback146", config.Server);
         Assert.NotEqual(33, config.Current.Target.FarmRadius);

@@ -72,9 +72,15 @@ public sealed class SettingsService
         if (problem is not null)
             _log.Warning($"{nick}: {problem}");
 
-        // Новый — сразу в свой файл: дальше он уже не копия общих
+        // Новый — сразу в свой файл: дальше он уже не копия общих. Скиллы у классов разные — бьёт обычной атакой, она есть у всех
         if (isNew)
+        {
+            Current.Combat.UseSkill = true;
+            Current.Combat.UseCombo = false;
+            Current.Combat.AttackSkillId = CombatSettings.NormalAttack;
+            Current.Combat.UseSword = false;
             SaveCurrent();
+        }
 
         _log.Info(isNew ? $"Персонаж {nick}: новые настройки (копия общих)" : $"Персонаж {nick}: его настройки загружены");
         return true;
