@@ -153,6 +153,11 @@ public sealed class ComboPanel : ObservableObject, IDisposable
     public void Load()
     {
         SyncWithStore();
+        if (_store.MoveSword(Combat) is { } moved)
+        {
+            _log.Info(moved);
+            _edited();
+        }
         LoadCombos();
         LoadRows();
     }

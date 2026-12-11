@@ -34,6 +34,9 @@ public sealed class ComboRow
     /// <summary>Для <see cref="ComboRepeat.Interval"/>: не чаще раза в столько секунд.</summary>
     public int IntervalSeconds { get; set; } = 10;
 
+    /// <summary>Строка «Обычная атака» без условий, «каждый раз».</summary>
+    public static ComboRow NormalAttackRow() => new() { SkillId = CombatSettings.NormalAttack, SkillName = CombatSettings.NormalAttackName };
+
     /// <summary>«Огненный шар» — по запомненному названию; названия нет — «скилл 123».</summary>
     [JsonIgnore]
     public string Title => SkillName.Length > 0 ? $"«{SkillName}»" : $"скилл {SkillId}";

@@ -1,8 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Notes.Core.Resources;
 using Notes.Core.Settings;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Converters;
+using Newtonsoft.Json.Linq;
 using Xunit;
 
 namespace Notes.Tests.Resources;
@@ -149,6 +153,103 @@ public class ComboStoreTests : IDisposable
     {
         var combat = new CombatSettings { Combo = Rows(5) };
         Assert.Equal(ComboSync.Unchanged, Store().Sync(combat));
+        Assert.Empty(Store().All());
+    }
+
+    // ── Обычная атака ───────────────────────────────────────────────────────
+
+    // Старая копия бота читает «Обычную атаку» без ошибки: это обычная строка, номер скилла — число; ни новых полей, ни новых слов.
+    // Скилла с таким номером у перса нет — старая копия эту строку пропускает
+    [Fact]
+    public void NormalAttackRowIsPlainRowForOldCopies()
+    {
+        var store = Store();
+        var combo = store.Create([.. Rows(1), ComboRow.NormalAttackRow()]);
+
+        var rows = (JArray)JObject.Parse(File.ReadAllText(store.Path))["combos"]![0]!["rows"]!;
+        Assert.Equal(Keys(rows[0]), Keys(rows[1]));
+        Assert.Equal(JTokenType.Integer, rows[1]["skillId"]!.Type);
+        JsonConvert.DeserializeObject<List<ComboRow>>(rows.ToString(),
+            new JsonSerializerSettings { MissingMemberHandling = MissingMemberHandling.Error, Converters = { new StringEnumConverter() } });
+        Assert.Equal(2, Store().Find(combo.Id)!.Rows.Count);
+    }
+
+    private static List<string> Keys(JToken row) => ((JObject)row).Properties().Select(p => p.Name).ToList();
+
+    private static CombatSettings Fighter(string comboId, List<ComboRow> rows, bool sword = true)
+        => new() { UseSkill = true, UseCombo = true, UseSword = sword, ComboId = comboId, Combo = rows };
+
+    // Связка общая, а старый переключатель был у персонажа свой: строку получает копия связки, сама она и другие персонажи — как были
+    [Fact]
+    public void SwordMovesIntoCopyOfSharedCombo()
+    {
+        var shared = Store().Create(Rows(1));
+        var sword = Fighter(shared.Id, Rows(1));
+        var noSword = Fighter(shared.Id, Rows(1), sword: false);
+
+        Assert.NotNull(Store().MoveSword(sword));
+        Assert.Null(Store().MoveSword(noSword));
+
+        Assert.False(sword.UseSword);
+        var copy = Store().Find(sword.ComboId)!;
+        Assert.NotEqual(shared.Id, copy.Id);
+        Assert.Equal("Связка 1 + обычная атака", copy.Name);
+        Assert.Equal([1, CombatSettings.NormalAttack], copy.Rows.ConvertAll(r => r.SkillId));
+        Assert.Empty(copy.Rows[1].Conditions);
+        Assert.Equal(ComboRepeat.Always, copy.Rows[1].Repeat);
+        Assert.True(ComboStore.Same(copy.Rows, sword.Combo));
+        Assert.Equal([1], Store().Find(shared.Id)!.Rows.ConvertAll(r => r.SkillId));
+        Assert.Equal(shared.Id, noSword.ComboId);
+    }
+
+    [Fact]
+    public void SecondCharacterWithSwordGetsSameCopy()
+    {
+        var shared = Store().Create(Rows(1));
+        var first = Fighter(shared.Id, Rows(1));
+        var second = Fighter(shared.Id, Rows(1));
+
+        Store().MoveSword(first);
+        Store().MoveSword(second);
+
+        Assert.Equal(first.ComboId, second.ComboId);
+        Assert.Equal(2, Store().All().Count);
+    }
+
+    [Fact]
+    public void SwordWithoutSavedComboGoesToCharacterRows()
+    {
+        var combat = Fighter("", Rows(2));
+
+        Assert.NotNull(Store().MoveSword(combat));
+
+        Assert.Equal([2, CombatSettings.NormalAttack], combat.Combo.ConvertAll(r => r.SkillId));
+        Assert.Empty(Store().All());
+    }
+
+    [Fact]
+    public void ComboEndingWithNormalAttackIsKept()
+    {
+        List<ComboRow> rows = [.. Rows(1), ComboRow.NormalAttackRow()];
+        var shared = Store().Create(rows);
+        var combat = Fighter(shared.Id, ComboStore.Copy(rows));
+
+        Assert.Null(Store().MoveSword(combat));
+
+        Assert.False(combat.UseSword);
+        Assert.Equal(shared.Id, combat.ComboId);
+        Assert.Single(Store().All());
+    }
+
+    // Один скилл атаки: обычная атака остаётся запасной, связки не трогаем
+    [Fact]
+    public void SwordWithSingleSkillIsNotMoved()
+    {
+        var combat = new CombatSettings { UseSkill = true, UseSword = true, AttackSkillId = 299 };
+
+        Assert.Null(Store().MoveSword(combat));
+
+        Assert.True(combat.UseSword);
         Assert.Empty(Store().All());
     }
 }

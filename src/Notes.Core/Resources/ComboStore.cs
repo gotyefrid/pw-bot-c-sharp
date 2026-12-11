@@ -125,6 +125,36 @@ public sealed class ComboStore(string path)
         return ComboSync.Restored;
     }
 
+    /// <summary>
+    /// Перенос старого переключателя «Обычная атака» (<see cref="CombatSettings.UseSword"/>) у персонажа со связкой: строка «Обычная
+    /// атака» без условий в конце — бьёт, когда остальным строкам жать нечего, как переключатель. Связка общая, а переключатель был
+    /// у каждого персонажа свой: строку получает не сама связка, а её копия «… + обычная атака» (такая уже есть — она), её персонаж
+    /// и выбирает. Связки нет в файле — строка прямо в строки персонажа. Что сделано — для лога; null — переносить нечего.
+    /// </summary>
+    public string? MoveSword(CombatSettings combat)
+    {
+        if (!combat.UseSword || !combat.UseSkill || !combat.UseCombo)
+            return null;
+
+        combat.UseSword = false;
+        var saved = Find(combat.ComboId);
+        var rows = Copy(saved?.Rows ?? combat.Combo);
+        if (rows.LastOrDefault() is { Enabled: true, SkillId: CombatSettings.NormalAttack, Conditions.Count: 0, Repeat: ComboRepeat.Always, WaitReady: false })
+            return null;
+
+        rows.Add(ComboRow.NormalAttackRow());
+        if (saved is null)
+        {
+            combat.Combo = rows;
+            return "Обычная атака — теперь строка в конце связки персонажа";
+        }
+
+        var copy = Change(file => file.Combos.FirstOrDefault(r => Same(r.Rows, rows)) ?? Add(file, $"{saved.Name} + обычная атака", rows, numbered: false));
+        combat.ComboId = copy.Id;
+        combat.Combo = Copy(copy.Rows);
+        return $"Обычная атака — теперь строка в конце связки: выбрана «{copy.Name}» (копия «{saved.Name}», у других персонажей та не меняется)";
+    }
+
     /// <summary>Те же строки в том же порядке с теми же настройками.</summary>
     public static bool Same(IEnumerable<ComboRow> a, IEnumerable<ComboRow> b)
         => JsonConvert.SerializeObject(a, Options) == JsonConvert.SerializeObject(b, Options);
@@ -133,15 +163,16 @@ public sealed class ComboStore(string path)
     public static List<ComboRow> Copy(IEnumerable<ComboRow> rows)
         => JsonConvert.DeserializeObject<List<ComboRow>>(JsonConvert.SerializeObject(rows, Options), Options) ?? [];
 
-    // Новая связка «Связка 1», «Связка 2»… (первый свободный номер)
-    private static SavedCombo Add(ComboFile file, string name, List<ComboRow> rows, string? id = null)
+    // Новая связка «Связка 1», «Связка 2»… (первый свободный номер); без номера — «Название», занято — «Название 2»
+    private static SavedCombo Add(ComboFile file, string name, List<ComboRow> rows, string? id = null, bool numbered = true)
     {
         bool Taken(string n) => file.Combos.Any(r => string.Equals(r.Name, n, StringComparison.OrdinalIgnoreCase));
         var number = 1;
-        while (Taken($"{name} {number}"))
-            number++;
+        var unique = numbered ? $"{name} {number}" : name;
+        while (Taken(unique))
+            unique = $"{name} {++number}";
 
-        var combo = new SavedCombo { Id = id ?? Guid.NewGuid().ToString("N"), Name = $"{name} {number}", Rows = rows };
+        var combo = new SavedCombo { Id = id ?? Guid.NewGuid().ToString("N"), Name = unique, Rows = rows };
         file.Combos.Add(combo);
         file.Deleted.Remove(combo.Id);
         return combo;
