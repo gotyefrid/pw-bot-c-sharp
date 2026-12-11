@@ -1,6 +1,7 @@
 using Notes.Core.Actions;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
+using Notes.Core.Settings;
 
 namespace Notes.Core.Brain;
 
@@ -27,7 +28,8 @@ public sealed class UselessCastBehavior : IBehavior
             return false;
         }
 
-        var attack = c.Settings.Combat.AttackSkillId;
+        // Скилл атаки «Обычная атака» — подманивают основным скиллом класса (MobPull): его и прерываем
+        var attack = c.Settings.Combat.AttackSkillId == CombatSettings.NormalAttack ? c.Skills.DefaultAttack : c.Settings.Combat.AttackSkillId;
         if (_cancelled || attack == 0 || host.CastingSkillId != attack || c.World.Target is { IsDead: false }
             || !c.Runner.Capabilities.Has(Capability.Cancel))
             return false;

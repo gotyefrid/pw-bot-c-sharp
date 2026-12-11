@@ -17,7 +17,7 @@ namespace Notes.Core.Brain;
 /// <item>Поиск: самый опасный моб (<see cref="Threat"/>: бьёт меня → бьёт меня или пета; белый список не важен) →
 /// текущая цель, если подходит → ближайший разрешённый.</item>
 /// <item>Бой: другой моб опаснее текущего — переходим на него. Приказ пету; «подойти ближе» — сначала подходим, потом бьём;
-/// скилл «как кнопкой» или связка; меч раз в ~5 с. Через N с (120) моба бросаем, а если его HP не падает 30 с — раньше. Убит — лут (ход переходит к <see cref="LootBehavior"/>
+/// скилл «как кнопкой», связка или обычная атака (раз в секунду). Через N с (120) моба бросаем, а если его HP не падает 30 с — раньше. Убит — лут (ход переходит к <see cref="LootBehavior"/>
 /// на том же снимке).</item>
 /// <item>Лут: бой важнее — напали во время лута, лут бросаем и бьём напавшего.</item>
 /// <item>Каждый снимок, даже когда ход занял кто-то до боя, — лог нападений (<see cref="AttackWatch"/>): кто напал, что решил
@@ -369,9 +369,13 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         var attackSkill = combo is null && combat.UseSkill && w.Skill(combat.AttackSkillId) is { IsReady: true } && c.Affords(combat.AttackSkillId);
         var range = combo is not null ? combo.Row is { } row ? w.Skill(row.SkillId)?.Range : ComboRange(w, combat.Combo)
             : combat.UseSkill ? w.Skill(combat.AttackSkillId)?.Range : null;
+        // Обычная атака: скилл атаки, строка в связке (как старый переключатель: и у скилла с неизвестной дальностью подходим на
+        // удар) или сам старый переключатель — скиллу жать нечего, бьём ударом
+        var sword = combat.UseSword || combo is null && combat.UseSkill && combat.AttackSkillId == CombatSettings.NormalAttack
+            || combo is not null && combat.Combo.Any(r => r.Enabled && r.SkillId == CombatSettings.NormalAttack);
         // Скиллу жать сейчас нечего (перезарядка, в связке ничего не подходит) — бьём ударом: подходим на 3 м
         var skillNow = combo is not null ? combo.Row is not null || combo.Waiting is not null : attackSkill;
-        var reach = range is { } r && (skillNow || !combat.UseSword) ? r - RangeMargin : combat.UseSword ? Reach.Melee : 0;
+        var reach = range is { } r && (skillNow || !sword) ? r - RangeMargin : sword ? Reach.Melee : 0;
         if (reach > 0 && combat.ComeCloser)
             reach = Math.Min(reach, combat.ComeCloserDistance);
         if (_walk.Approach(c, mob.Position, mob.Name, reach) != DriveStatus.Arrived)
@@ -396,16 +400,22 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
             return true;
         }
 
-        // Таймер сдвигаем, только когда удар действительно ушёл (а не «занято» или «прошлый ещё ждёт подтверждения»)
-        if (combat.UseSword && c.Now - _lastSword >= SwordPeriod && c.Send(new NormalAttackAction()) == SubmitStatus.Sent)
-        {
-            _lastSword = c.Now;
+        if (sword && Sword(c))
             return true;
-        }
 
         if (!combat.UseSkill && !combat.UseSword && !(c.Settings.Pet.Enabled && w.Pet is { IsSummoned: true }))
-            c.Say("nothing-to-attack", "Нечем бить: включите скилл или меч (или пета)", LogLevel.Warning, 60);
+            c.Say("nothing-to-attack", "Нечем бить: включите атакующий скилл (или пета)", LogLevel.Warning, 60);
 
+        return true;
+    }
+
+    // Обычная атака: перс бьёт сам, пока не собьют, — повтор не чаще SwordPeriod. Таймер сдвигаем, только когда удар действительно
+    // ушёл (а не «занято» или «прошлый ещё ждёт подтверждения»)
+    private bool Sword(BrainContext c)
+    {
+        if (c.Now - _lastSword < SwordPeriod || c.Send(new NormalAttackAction()) != SubmitStatus.Sent)
+            return false;
+        _lastSword = c.Now;
         return true;
     }
 
@@ -430,6 +440,14 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
             if (choice.Skipped.Count > 0)
                 c.Say("combo-none", "Связка: ничего не подходит — " + string.Join("; ", choice.Skipped), LogLevel.Debug, 10);
             return false;
+        }
+
+        // Строка «Обычная атака»: бьём, пока она выбрана (ниже не смотрим), повтор удара — как у старого переключателя
+        if (row.SkillId == CombatSettings.NormalAttack)
+        {
+            if (Sword(c))
+                _combo.Pressed(choice, c.Now);
+            return true;
         }
 
         // Строку считаем нажатой, только когда скилл действительно ушёл (не «занято» и не «прошлый ещё ждёт подтверждения»)

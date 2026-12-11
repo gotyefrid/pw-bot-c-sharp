@@ -15,6 +15,10 @@ namespace Notes.Core.Brain;
 /// останавливается, ждём её. Так «ждать» на всех строках — строго 1 → 2 → 3 → 1. Строки без «ждать» — как обычно, по месту.
 /// Помнит, что жали, — для «раз за бой», «не чаще N с», «последним был» и очереди.
 /// <para>
+/// Строка «Обычная атака» (<see cref="CombatSettings.NormalAttack"/>) у перса всегда изучена и готова, ярость и ману не тратит;
+/// в «последним был» не считается — она лишь заполняет паузы между скиллами.
+/// </para>
+/// <para>
 /// Тот же выбор — у скиллов пета (<see cref="ForPet"/>): скиллы строк и проверок «готов / на перезарядке» — призванного пета,
 /// ярость и ману не считаем. Моба может не быть (бафф, когда бьют пета): условия про моба тогда не выполнены.
 /// </para>
@@ -25,8 +29,10 @@ public sealed class SkillComboPicker
     private readonly bool _countCost;
     private readonly string _missing;
 
+    private static readonly SkillInfo NormalAttack = new(CombatSettings.NormalAttack, 1, 0, 0, 0, CombatSettings.NormalAttackName);
+
     /// <summary>Связка перса: его изученные скиллы, ярость и мана.</summary>
-    public SkillComboPicker() : this((w, id) => w.Skill(id), countCost: true, missing: "не изучен")
+    public SkillComboPicker() : this((w, id) => id == CombatSettings.NormalAttack ? NormalAttack : w.Skill(id), countCost: true, missing: "не изучен")
     {
     }
 
@@ -116,7 +122,8 @@ public sealed class SkillComboPicker
         var key = (choice.Index, row.SkillId);
         _pressed[key] = now;
         _thisFight.Add(key);
-        LastSkill = row.SkillId;
+        if (row.SkillId != CombatSettings.NormalAttack)
+            LastSkill = row.SkillId;
         if (row.WaitReady)
             _queueFrom = choice.Index + 1;
     }

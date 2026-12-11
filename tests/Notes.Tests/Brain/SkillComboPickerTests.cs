@@ -599,6 +599,47 @@ public class SkillComboPickerTests
         Assert.Equal(1, Picked(rows));
     }
 
+    private static ComboRow Sword() => new() { SkillId = CombatSettings.NormalAttack, SkillName = CombatSettings.NormalAttackName };
+
+    [Fact]
+    public void NormalAttackRowIsAlwaysReadyAndFillsCooldowns()
+    {
+        _world.AddSkill(1, cooldownLeftMs: 3000);
+        ComboRow[] rows = [Row(1), Sword()];
+
+        Assert.Equal(CombatSettings.NormalAttack, Picked(rows));
+
+        Cool(1, 0);
+        Assert.Equal(1, Picked(rows));
+    }
+
+    // Обычная атака между скиллами «последним был» не сбивает: старый переключатель тоже не сбивал
+    [Fact]
+    public void NormalAttackDoesNotCountAsLastSkill()
+    {
+        _world.AddSkill(1);
+        _world.AddSkill(2, cooldownLeftMs: 3000);
+        ComboRow[] rows = [Row(2, Skill(ComboCheck.LastSkill, 1)), Row(1), Sword()];
+
+        Press(rows);
+        Cool(1, 3000);
+        Press(rows);
+        Cool(2, 0);
+
+        Assert.Equal(1, _picker.LastSkill);
+        Assert.Equal(2, Picked(rows));
+    }
+
+    [Fact]
+    public void PetHasNoNormalAttackRow()
+    {
+        var w = _world.Snapshot();
+
+        var choice = SkillComboPicker.ForPet().Pick([Sword()], w, null, TimeSpan.Zero, w.Time);
+
+        Assert.Null(choice.Row);
+    }
+
     [Fact]
     public void CleanDropsEmptyAndClamps()
     {

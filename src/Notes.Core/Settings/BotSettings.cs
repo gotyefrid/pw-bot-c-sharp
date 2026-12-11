@@ -708,6 +708,15 @@ public sealed class FarmPoint
 
 public sealed class CombatSettings : SettingsPart
 {
+    /// <summary>
+    /// «Обычная атака» вместо номера скилла — в скилле атаки (<see cref="AttackSkillId"/>) и в строке связки
+    /// (<see cref="ComboRow.SkillId"/>). Есть у всех классов на всех серверах. Номер больше любого скилла игры (до 65535): копия бота
+    /// старой версии читает такую строку связки как скилл, которого у перса нет, и просто пропускает её.
+    /// </summary>
+    public const int NormalAttack = 1_000_000;
+
+    public const string NormalAttackName = "Обычная атака";
+
     private bool _useSkill;
     public bool UseSkill { get => _useSkill; set => Set(ref _useSkill, value); }
 

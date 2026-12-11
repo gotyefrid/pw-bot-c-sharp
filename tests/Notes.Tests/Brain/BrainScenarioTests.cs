@@ -1353,6 +1353,101 @@ public class BrainScenarioTests
         Assert.Contains(_log, e => e.Message.Contains("Связка скиллов пуста"));
     }
 
+    // ── Обычная атака ───────────────────────────────────────────────────────
+
+    [Fact]
+    public void NormalAttackSkillHitsEverySecond()
+    {
+        _settings.Target.KillMobs = true;
+        _settings.Combat.UseSkill = true;
+        _settings.Combat.AttackSkillId = CombatSettings.NormalAttack;
+        _world.TargetWid = _world.AddMob(0x80000001, "Волк", 3, hp: 500).Wid;
+
+        for (var i = 0; i < 40; i++)
+            Tick(0.25); // 10 с
+
+        Assert.Equal(10, _actions.Calls.Count(c => c == "attack"));
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("apply"));
+    }
+
+    [Fact]
+    public void ComboNormalAttackRowFillsCooldown()
+    {
+        _settings.Target.KillMobs = true;
+        _settings.Combat.UseSkill = true;
+        _settings.Combat.UseCombo = true;
+        _settings.Combat.Combo = [new ComboRow { SkillId = 1 }, SwordRow()];
+        _world.AddSkill(1, cooldownLeftMs: 3000);
+        _world.TargetWid = _world.AddMob(0x80000001, "Волк", 2, hp: 500).Wid;
+
+        Tick();
+        Tick();
+        Assert.Equal("attack", LastCall);
+
+        _world.Skills[0] = _world.Skills[0] with { CooldownLeftMs = 0 };
+        Tick();
+        Tick();
+        Assert.Equal("apply 1 0", LastCall);
+    }
+
+    // Перенос старого переключателя «Обычная атака» бой не меняет: те же действия в том же порядке
+    [Fact]
+    public void OldSwordWithoutSkillFightsLikeNormalAttackSkill()
+    {
+        var old = FightLog(s => s.Combat.UseSword = true);
+        var moved = FightLog(s =>
+        {
+            s.Combat.UseSkill = true;
+            s.Combat.AttackSkillId = CombatSettings.NormalAttack;
+        });
+
+        Assert.Contains("attack", old);
+        Assert.Equal(old, moved);
+    }
+
+    [Fact]
+    public void OldSwordWithComboFightsLikeNormalAttackRow()
+    {
+        var old = FightLog(s =>
+        {
+            s.Combat.UseSkill = true;
+            s.Combat.UseCombo = true;
+            s.Combat.UseSword = true;
+            s.Combat.Combo = [new ComboRow { SkillId = 1 }];
+        });
+        var moved = FightLog(s =>
+        {
+            s.Combat.UseSkill = true;
+            s.Combat.UseCombo = true;
+            s.Combat.Combo = [new ComboRow { SkillId = 1 }, SwordRow()];
+        });
+
+        Assert.Contains("attack", old);
+        Assert.Contains("apply 1 0", old);
+        Assert.Equal(old, moved);
+    }
+
+    private static ComboRow SwordRow() => new() { SkillId = CombatSettings.NormalAttack, SkillName = CombatSettings.NormalAttackName };
+
+    // Бой с мобом в 10 м: скилл 1 готов, через секунду на перезарядке, через 4 с снова готов
+    private static List<string> FightLog(Action<BotSettings> setup)
+    {
+        var t = new BrainScenarioTests();
+        t._settings.Target.KillMobs = true;
+        setup(t._settings);
+        t._world.AddSkill(1);
+        t._world.TargetWid = t._world.AddMob(0x80000001, "Волк", 10, hp: 500).Wid;
+        for (var i = 0; i < 24; i++)
+        {
+            if (i == 4)
+                t._world.Skills[0] = t._world.Skills[0] with { CooldownLeftMs = 3000 };
+            if (i == 16)
+                t._world.Skills[0] = t._world.Skills[0] with { CooldownLeftMs = 0 };
+            t.Tick(0.25);
+        }
+        return t._actions.Calls;
+    }
+
     // ── Лут ─────────────────────────────────────────────────────────────────
 
     [Fact]
