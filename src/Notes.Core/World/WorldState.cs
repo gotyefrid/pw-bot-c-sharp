@@ -223,6 +223,9 @@ public sealed record WorldState(
     /// <summary>Сколько предметов <paramref name="tid"/> в сумке заданий.</summary>
     public int QuestItemCount(uint tid) => QuestItems?.Where(i => i.Tid == tid).Sum(i => i.Count) ?? 0;
 
+    /// <summary>Сколько есть предмета цели задания: что знает игра (Done) или сумка заданий плюс обычная сумка.</summary>
+    public int QuestItemHave(QuestTarget item) => item.Done ?? QuestItemCount(item.Tid) + Inventory.Where(b => b.Tid == item.Tid).Sum(b => b.Count);
+
     /// <summary>Надетые вещи (ячейка — место: 0 — оружие…); пусто — ничего не надето или на этом сервере не найдены.</summary>
     public IReadOnlyList<InventoryItem> Equipment { get; init; } = [];
 

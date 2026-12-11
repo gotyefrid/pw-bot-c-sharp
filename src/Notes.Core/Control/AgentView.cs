@@ -189,8 +189,7 @@ public static class AgentView
     private static string Progress(QuestInfo q, WorldState w)
         => $"{string.Join(",", q.Monsters.Select(m => $"{m.Done}/{w.QuestItemCount(m.DropItem)}"))}|{string.Join(",", q.Items.Select(i => ItemHave(i, w)))}";
 
-    private static int ItemHave(QuestTarget i, WorldState w)
-        => i.Done ?? w.QuestItemCount(i.Tid) + w.Inventory.Where(b => b.Tid == i.Tid).Sum(b => b.Count);
+    private static int ItemHave(QuestTarget i, WorldState w) => w.QuestItemHave(i);
 
     // Перс: обычно — без признаков, которые сейчас ложны (летит, в воде, сидит, мёртв, кастует), и без характеристик, пока
     // нечего вкладывать
