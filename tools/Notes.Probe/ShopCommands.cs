@@ -38,8 +38,8 @@ internal static class ShopCommands
 
         var shops = new ShopReader(game, roots, profile.Data);
         var goods = shops.WithPrices(seller.Shop!, world.Host.Address);
-        var addons = ItemAddonTexts.LoadFromGameDirectory(System.IO.Path.GetDirectoryName(game.MainModulePath)!, profile.Data.GameFiles, out _);
-        var offers = GearCompare.Offers(goods, world, shops.Gear, i => i.Addons.Select(addons.Describe)).ToDictionary(o => o.Good.Index);
+        var catalog = GearCatalog.FromGame(shops, System.IO.Path.GetDirectoryName(game.MainModulePath)!, profile.Data.GameFiles);
+        var offers = GearCompare.Offers(goods, world, catalog).ToDictionary(o => o.Good.Index);
         Console.WriteLine($"{seller.Name} (tid {seller.Tid}), {seller.Offset.Horizontal:0.0} м; деньги {world.Host.Money}, ур. {world.Host.Level}, " +
                           $"класс {PlayerClasses.Name(world.Host.Class)}");
         foreach (var page in goods.GroupBy(g => g.Page))
@@ -49,7 +49,7 @@ internal static class ShopCommands
             {
                 var line = $"  {g.Slot,2} (в пакете {g.Index,3})  tid {g.Tid,6}  {g.Price?.ToString() ?? "?",7}  {g.Name}";
                 if (offers.TryGetValue(g.Index, out var o))
-                    line += $"  [{o.Score}; {(o.CannotWear is { } why ? "нельзя: " + why : o.Better ? "ЛУЧШЕ — " + o.Why : "не лучше — " + o.Why)}]";
+                    line += $"  [{o.Score}; {Verdict(o)}]";
                 Console.WriteLine(line);
             }
         }
@@ -58,6 +58,38 @@ internal static class ShopCommands
             : "Купить и надеть: " + string.Join("; ", best.Select(o => $"{o.Good.Name} (tid {o.Good.Tid}, {o.Good.Price}) → место {o.Gear.EquipSlot}")));
         return 0;
     }
+
+    /// <summary>
+    /// Что из сумки и наград принятых заданий лучше надетого у этого перса (как инструмент агента gear): что важно классу, надетое
+    /// (ценное — с причиной), оружие и броня в сумке и в наградах — можно ли надеть, лучше / хуже / спорно и почему. Только чтение.
+    /// </summary>
+    public static int Gear(ServerProfile profile, GameProcess game)
+    {
+        var roots = GameRoots.Find(game, game.MainModuleBase, profile.Data);
+        var reader = new WorldReader(game, roots, profile.Data);
+        reader.Requests.Quests = true;
+        var world = reader.Read();
+        var catalog = GearCatalog.FromGame(new ShopReader(game, roots, profile.Data), System.IO.Path.GetDirectoryName(game.MainModulePath)!,
+            profile.Data.GameFiles);
+        var important = GearCompare.Important(world.Host.Class);
+        Console.WriteLine($"Класс {PlayerClasses.Name(world.Host.Class) ?? "?"}, ур. {world.Host.Level}; важно: {(important is null ? "?" : string.Join(", ", important))}");
+        Console.WriteLine("Надето:");
+        foreach (var i in world.Equipment)
+            Console.WriteLine($"  место {i.Slot,2}: {i.Name} (tid {i.Tid}){(GearCompare.Valuable(i, catalog) is { } why ? " — ЦЕННАЯ: " + why : "")}");
+        Console.WriteLine("Сумка:");
+        foreach (var o in GearCompare.Bag(world, catalog))
+            Console.WriteLine($"  ячейка {o.Item!.Slot,2}: {o.Good.Name} (tid {o.Good.Tid}) [{o.Score}; {Verdict(o)}]"
+                              + (GearCompare.Valuable(o.Item, catalog) is { } why ? $" — ценная: {why}" : ""));
+        Console.WriteLine(world.Quests is null ? "Награды: задания не читаются" : "Награды заданий:");
+        foreach (var (quest, choice, o) in GearCompare.Rewards(world, catalog))
+            Console.WriteLine($"  {quest.Id} «{quest.Name}», вариант {choice}: {o.Good.Name} (tid {o.Good.Tid}) [{o.Score}; {Verdict(o)}]");
+        return 0;
+    }
+
+    // Итог против надетого: нельзя надеть — почему; иначе ЛУЧШЕ / хуже / спорно и разница
+    private static string Verdict(GearOffer o)
+        => o.CannotWear is { } why ? "нельзя: " + why
+            : $"{(o.Better ? "ЛУЧШЕ" : GearCompare.Word(o.Verdict))} — {o.Why}{(o.CurrentValuable is { } v ? $" (надетая ценная: {v})" : "")}";
 
     /// <summary>
     /// Запись справочника по номеру (tid вещи, NPC, номер услуги): вид, размер и числа — int, float и строка UTF-16 там, где она

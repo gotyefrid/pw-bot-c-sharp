@@ -39,7 +39,18 @@ public class ShopDealTests
         return new AgentResult(true, action.Name + ": ✓");
     }
 
-    private ShopDeal Deal() => new(Act, _world.Snapshot, _shop.Reader(), _ => []);
+    private GearCatalog? _catalog;
+
+    // Один справочник на все сделки, как у подключения: в нём и снятое ботом
+    private ShopDeal Deal()
+    {
+        var shops = _shop.Reader();
+        _catalog ??= new GearCatalog(shops.Gear, _ => [], tid => tid == ValuableTid ? 7 : 0);
+        return new(Act, _world.Snapshot, shops, _catalog);
+    }
+
+    // tid вещи с цветным названием (как зелёный меч)
+    private const uint ValuableTid = 14900;
 
     private NpcInfo Seller(float distance = 3)
     {

@@ -42,7 +42,7 @@ public sealed partial class ClientConnection
     }
 
     private ShopReader? _shops;
-    private ItemAddonTexts? _addons;
+    private GearCatalog? _catalog;
     // Карточки заданий: свой читатель — номер → запись он запоминает при первой карточке
     private WorldReader? _cards;
     private MineSources? _mines;
@@ -77,32 +77,38 @@ public sealed partial class ClientConnection
     public ShopDeal Shop()
     {
         var read = AgentReader();
-        var (shops, addons) = Catalog();
-        return new ShopDeal(Act, read, shops, item => item.Addons.Select(addons.Describe));
+        var (shops, catalog) = Catalog();
+        return new ShopDeal(Act, read, shops, catalog);
     }
 
-    /// <summary>Справочник игры для снимка агента: названия по tid, оружие и броня (награды заданий) против надетого.</summary>
+    /// <summary>
+    /// Справочник игры для снимка агента: названия по tid, оружие и броня (награды заданий, сумка) против надетого, ценные вещи.
+    /// </summary>
     public AgentLookup Lookup()
     {
-        var (shops, addons) = Catalog();
-        return new AgentLookup(shops.Name, (tid, world) => shops.Gear(tid) is { } gear
-            ? GearCompare.Offers([new ShopGood(0, null, 0, 0, tid, gear.Name) { Gear = gear }], world, shops.Gear,
-                item => item.Addons.Select(addons.Describe)).FirstOrDefault()
-            : null)
+        var (shops, catalog) = Catalog();
+        return new AgentLookup(shops.Name, (tid, world) => GearCompare.Of(tid, world, catalog))
         {
             Card = QuestCard,
             Places = QuestPlaces,
+            Catalog = catalog,
         };
     }
 
-    // Справочник вещей и тексты свойств — читаются при первом вопросе
-    private (ShopReader Shops, ItemAddonTexts Addons) Catalog()
+    /// <summary>
+    /// Справочник для сравнения вещей с надетым и защиты ценного (<see cref="GearCatalog"/>): один на подключение — в нём и
+    /// вещи, снятые ботом при замене.
+    /// </summary>
+    public GearCatalog GearCatalog() => Catalog().Catalog;
+
+    // Справочник вещей, тексты свойств и цвета названий — читаются при первом вопросе
+    private (ShopReader Shops, GearCatalog Catalog) Catalog()
     {
         lock (_guideGate)
         {
             _shops ??= new ShopReader(_game, _roots, _profile);
-            _addons ??= ItemAddonTexts.LoadFromGameDirectory(System.IO.Path.GetDirectoryName(_game.MainModulePath)!, _profile.GameFiles, out _);
-            return (_shops, _addons);
+            _catalog ??= World.GearCatalog.FromGame(_shops, System.IO.Path.GetDirectoryName(_game.MainModulePath)!, _profile.GameFiles);
+            return (_shops, _catalog);
         }
     }
 

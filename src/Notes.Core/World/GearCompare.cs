@@ -2,46 +2,132 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
+using Notes.Core.GameFiles;
 
 namespace Notes.Core.World;
 
 /// <summary>
-/// Что даёт вещь танку: средний физ. урон (оружие), физ. защита, сумма маг. защит и здоровье — с её свойствами (у надетой).
+/// Что даёт вещь: средняя физ. и маг. атака (оружие), физ. защита, сумма маг. защит пяти стихий, здоровье, мана и характеристики —
+/// с её свойствами (и свойствами камней в ячейках: игра пишет их в те же свойства).
 /// </summary>
-public sealed record GearScore(int Attack, int Defence, int MagicDefence, int Hp)
+public sealed record GearScore
 {
-    public static GearScore None { get; } = new(0, 0, 0, 0);
+    public static GearScore None { get; } = new();
+
+    public int Attack { get; init; }
+    public int MagicAttack { get; init; }
+    public int Defence { get; init; }
+    public int MagicDefence { get; init; }
+    public int Hp { get; init; }
+    public int Mp { get; init; }
+    public int Strength { get; init; }
+    public int Agility { get; init; }
+    public int Energy { get; init; }
+    public int Vitality { get; init; }
+
+    /// <summary>Свойства, которые бот не понимает (номер без текста, «нужна оценка», заточка): их вклад не посчитан.</summary>
+    public IReadOnlyList<string> Unknown { get; init; } = [];
 
     public override string ToString()
-        => string.Join(", ", new[]
-        {
-            Attack > 0 ? $"атака {Attack}" : null, Defence > 0 ? $"защита {Defence}" : null,
-            MagicDefence > 0 ? $"маг. защита {MagicDefence}" : null, Hp > 0 ? $"здоровье {Hp}" : null,
-        }.Where(t => t is not null)) is { Length: > 0 } text ? text : "ничего";
+        => string.Join(", ", GearCompare.Stats.Where(s => s.Get(this) != 0).Select(s => $"{s.Name} {s.Get(this)}")) is { Length: > 0 } text
+            ? text
+            : "ничего";
 }
 
-/// <summary>Товар лавки против надетого в том же месте: можно ли надеть, лучше ли и почему.</summary>
+/// <summary>Что вышло при сравнении с надетым.</summary>
+public enum GearVerdict
+{
+    /// <summary>Ничего важного для класса не хуже, что-то лучше.</summary>
+    Better,
+    /// <summary>Что-то хуже, ничего не лучше.</summary>
+    Worse,
+    /// <summary>Что-то лучше, что-то хуже — или вклад надетого не посчитать: бот сам не меняет.</summary>
+    Contested,
+    /// <summary>Всё важное то же.</summary>
+    Same,
+    /// <summary>Надето не оружие и не броня — не сравнить.</summary>
+    Unknown,
+}
+
+/// <summary>
+/// Справочник для сравнения: оружие и броня по tid (null — не они), тексты свойств вещи, номер цвета названия по tid (0 — белый).
+/// <see cref="TakenOff"/> — tid вещей, которые бот снял при замене, пока клиент подключён: их не продаём.
+/// </summary>
+public sealed record GearCatalog(Func<uint, GearInfo?> Gear, Func<InventoryItem, IEnumerable<string>> Addons, Func<uint, int> Color)
+{
+    public HashSet<uint> TakenOff { get; } = [];
+
+    /// <summary>Из справочника клиента и его файлов: тексты свойств (item_ext_prop.txt) и цвета названий (item_color.txt).</summary>
+    public static GearCatalog FromGame(ShopReader shops, string gameDirectory, Profiles.GameFilesData files)
+    {
+        var addons = ItemAddonTexts.LoadFromGameDirectory(gameDirectory, files, out _);
+        var colors = ItemColors.LoadFromGameDirectory(gameDirectory, files.Pck, out _);
+        return new GearCatalog(shops.Gear, item => item.Addons.Select(addons.Describe), tid => colors.TryGetValue(tid, out var color) ? color : 0);
+    }
+}
+
+/// <summary>Вещь (товар, награда или из сумки) против надетого в том же месте: можно ли надеть, лучше ли и почему.</summary>
 public sealed record GearOffer(ShopGood Good, GearInfo Gear, GearScore Score, InventoryItem? Current, GearScore? CurrentScore)
 {
     /// <summary>Почему надеть нельзя; null — можно.</summary>
     public string? CannotWear { get; init; }
 
-    /// <summary>Лучше надетого: можно надеть, ни один показатель не ниже, хотя бы один выше.</summary>
-    public bool Better { get; init; }
+    public GearVerdict Verdict { get; init; }
 
-    /// <summary>Коротко: что лучше или хуже.</summary>
+    /// <summary>Заменить можно: надеть можно и лучше надетого.</summary>
+    public bool Better => CannotWear is null && Verdict == GearVerdict.Better;
+
+    /// <summary>Коротко: против чего и что лучше или хуже («против «Меч»: атака +12, защита −30»).</summary>
     public string Why { get; init; } = "";
+
+    /// <summary>Вещь из сумки (у товара и награды — null).</summary>
+    public InventoryItem? Item { get; init; }
+
+    /// <summary>Почему надетая вещь ценная (<see cref="GearCompare.Valuable"/>); null — обычная или места пустое.</summary>
+    public string? CurrentValuable { get; init; }
+
+    /// <summary>Главный показатель для выбора лучшего на место: у оружия — атака класса, у брони — защита.</summary>
+    public int Main { get; init; }
 }
 
 /// <summary>
-/// «Лучше ли надетого» для танка (оборотень-танк: физ. урон, защиты и здоровье; мана и маг. урон не в счёт). Лучше — только если
-/// ни один из четырёх показателей не ниже, а хотя бы один выше: так покупка не меняет надетое на то, что в чём-то хуже. Надеть
-/// можно — класс в маске вещи, уровень и характеристики перса (с вещами) не ниже требований.
+/// «Лучше ли надетого» для этого перса: что важно, зависит от класса (<see cref="Important"/>). Лучше — только если ни один важный
+/// показатель не ниже, а хотя бы один выше: так замена не делает перса в чём-то слабее. Свойства обеих вещей в счёт (у надетой и
+/// из сумки — свои, у товара и награды их нет). Надетая с прочностью 0 ничего не даёт. Надеть можно — класс в маске вещи, уровень и
+/// характеристики перса (с вещами) не ниже требований.
 /// </summary>
 public static class GearCompare
 {
-    // Свойства вещи («Физическая атака +2», «Здоровье +30») — в счёт показателей; другие (сила, ловкость…) — не в счёт
-    private static readonly Regex AddonText = new(@"^(?<name>[^+\-\d]+?)\s*\+\s*(?<value>\d+)\s*$", RegexOptions.CultureInvariant);
+    /// <summary>Показатели по порядку — для текста и сравнения.</summary>
+    public static IReadOnlyList<(string Name, Func<GearScore, int> Get)> Stats { get; } =
+    [
+        ("атака", s => s.Attack), ("маг. атака", s => s.MagicAttack), ("защита", s => s.Defence), ("маг. защита", s => s.MagicDefence),
+        ("здоровье", s => s.Hp), ("мана", s => s.Mp), ("сила", s => s.Strength), ("ловкость", s => s.Agility),
+        ("интеллект", s => s.Energy), ("выносливость", s => s.Vitality),
+    ];
+
+    // Всем — защиты, здоровье, выносливость; бойцам — физ. атака и сила (лучнику и убийце — ловкость); магам и лекарям — маг. атака,
+    // мана и интеллект. Номера классов — PlayerClasses
+    private static readonly string[] Everyone = ["защита", "маг. защита", "здоровье", "выносливость"];
+    private static readonly string[] Melee = ["атака", "сила", .. Everyone];
+    private static readonly string[] Ranged = ["атака", "ловкость", .. Everyone];
+    private static readonly string[] Caster = ["маг. атака", "мана", "интеллект", .. Everyone];
+
+    /// <summary>Что важно классу (номер — как в игре); null — класс неизвестен.</summary>
+    public static IReadOnlyList<string>? Important(int? cls) => cls switch
+    {
+        // воин, оборотень, страж
+        0 or 4 or 8 => Melee,
+        // убийца, лучник
+        5 or 6 => Ranged,
+        // маг, шаман, друид, жрец, мистик
+        1 or 2 or 3 or 7 or 9 => Caster,
+        _ => null,
+    };
+
+    // Текст свойства — «Название +N» (в одном свойстве бывает два через запятую: «Защита +5, Физическая атака +3»)
+    private static readonly Regex AddonText = new(@"^(?<name>[^+\-\d]+?)\s*(?<sign>[+\-])\s*(?<value>\d+)$", RegexOptions.CultureInvariant);
+    private static readonly string[] Elements = ["Защита от металла", "Защита от дерева", "Защита от воды", "Защита от огня", "Защита от земли"];
 
     /// <summary>Почему перс не может надеть вещь; null — может.</summary>
     public static string? CannotWear(GearInfo gear, HostState host)
@@ -69,92 +155,184 @@ public static class GearCompare
     /// <summary>Показатели вещи; <paramref name="addons"/> — тексты её свойств (у вещи из лавки их нет).</summary>
     public static GearScore Score(GearInfo gear, IEnumerable<string>? addons = null)
     {
-        var attack = gear.Kind == GearKind.Weapon ? (gear.DamageLow + gear.DamageHigh) / 2 : 0;
-        int defence = gear.Defence, magic = gear.MagicDefence, hp = gear.Hp;
+        var weapon = gear.Kind == GearKind.Weapon;
+        int attack = weapon ? (gear.DamageLow + gear.DamageHigh) / 2 : 0, magicAttack = weapon ? (gear.MagicDamageLow + gear.MagicDamageHigh) / 2 : 0;
+        int defence = gear.Defence, magic = gear.MagicDefence, hp = gear.Hp, mp = gear.Mp;
+        int strength = 0, agility = 0, energy = 0, vitality = 0;
+        var unknown = new List<string>();
         foreach (var text in addons ?? [])
         {
-            if (AddonText.Match(text.Trim()) is not { Success: true } m)
-                continue;
-            var value = int.Parse(m.Groups["value"].Value);
-            switch (m.Groups["name"].Value.Trim())
+            // Номер без текста (заточка, редкое свойство) и «нужна оценка» — что дают, не знаем
+            if (text.StartsWith("свойство ", StringComparison.Ordinal) || text.IndexOf("неизвестн", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                case "Физическая атака":
-                    attack += value;
-                    break;
-                case "Физическая защита":
-                    defence += value;
-                    break;
-                case "Магическая защита":
-                    magic += value * 5;
-                    break;
-                case "Здоровье":
-                    hp += value;
-                    break;
+                unknown.Add(text);
+                continue;
+            }
+            foreach (var part in text.Split(','))
+            {
+                if (AddonText.Match(part.Trim()) is not { Success: true } m)
+                    continue;
+                var value = int.Parse(m.Groups["value"].Value) * (m.Groups["sign"].Value == "-" ? -1 : 1);
+                switch (m.Groups["name"].Value.Trim())
+                {
+                    case "Физическая атака": attack += value; break;
+                    case "Максимальная физическая атака": attack += value / 2; break;
+                    case "Магическая атака": magicAttack += value; break;
+                    case "Максимальная магическая атака": magicAttack += value / 2; break;
+                    case "Защита" or "Физическая защита": defence += value; break;
+                    case "Магическая защита" or "Сопротивляемость стихиям": magic += value * 5; break;
+                    case var name when Elements.Contains(name): magic += value; break;
+                    case "Здоровье": hp += value; break;
+                    case "Мана": mp += value; break;
+                    case "Сила": strength += value; break;
+                    case "Ловкость": agility += value; break;
+                    case "Интеллект": energy += value; break;
+                    case "Телосложение" or "Выносливость": vitality += value; break;
+                }
             }
         }
-        return new GearScore(attack, defence, magic, hp);
+        return new GearScore
+        {
+            Attack = attack, MagicAttack = magicAttack, Defence = defence, MagicDefence = magic, Hp = hp, Mp = mp,
+            Strength = strength, Agility = agility, Energy = energy, Vitality = vitality, Unknown = unknown,
+        };
     }
 
-    /// <summary>Лучше ли: ни один показатель не ниже, хотя бы один выше.</summary>
-    public static bool Better(GearScore candidate, GearScore current)
-        => candidate.Attack >= current.Attack && candidate.Defence >= current.Defence && candidate.MagicDefence >= current.MagicDefence
-           && candidate.Hp >= current.Hp && candidate != current;
+    /// <summary>Сравнить по важному классу: лучше, хуже, спорно или то же.</summary>
+    public static GearVerdict Compare(GearScore candidate, GearScore current, IReadOnlyList<string> important)
+    {
+        var stats = Stats.Where(s => important.Contains(s.Name)).ToList();
+        var better = stats.Any(s => s.Get(candidate) > s.Get(current));
+        var worse = stats.Any(s => s.Get(candidate) < s.Get(current));
+        return better && worse ? GearVerdict.Contested : better ? GearVerdict.Better : worse ? GearVerdict.Worse : GearVerdict.Same;
+    }
 
     /// <summary>
-    /// Оружие и броня из лавки против надетого. <paramref name="gearOf"/> — свойства надетой вещи по tid (null — не оружие и не
-    /// броня: тогда не сравнить, товар не лучше); <paramref name="addonsOf"/> — тексты свойств надетой вещи.
+    /// Почему вещь ценная — бот её не продаёт и не меняет на то, что в чём-то хуже; null — обычная. Ценная: цвет названия не белый
+    /// (<see cref="ItemColors"/>), есть свойства (с ними и заточка, и камни), ячейки, имя создателя.
     /// </summary>
-    public static IReadOnlyList<GearOffer> Offers(IEnumerable<ShopGood> goods, WorldState world, Func<uint, GearInfo?> gearOf,
-        Func<InventoryItem, IEnumerable<string>> addonsOf)
+    public static string? Valuable(InventoryItem item, GearCatalog catalog)
     {
-        var result = new List<GearOffer>();
-        foreach (var good in goods)
+        var why = new List<string>();
+        if (ItemColors.Colored(catalog.Color(item.Tid)))
+            why.Add("цвет названия");
+        if (item.Addons.Count > 0)
+            why.Add("свойства");
+        if (item.Sockets.Count > 0)
+            why.Add(item.Sockets.Any(s => s != 0) ? "камни" : "ячейки");
+        if (item.Maker is not null)
+            why.Add("создатель");
+        return why.Count == 0 ? null : string.Join(", ", why);
+    }
+
+    /// <summary>Почему вещь нельзя продать: ценная или бот снял её при замене; null — можно.</summary>
+    public static string? Keep(InventoryItem item, GearCatalog catalog)
+        => catalog.TakenOff.Contains(item.Tid) ? "снята ботом при замене" : Valuable(item, catalog) is { } why ? "ценная: " + why : null;
+
+    /// <summary>
+    /// Вещь против надетого в том же месте. <paramref name="item"/> — вещь из сумки (её свойства и прочность в счёт), у товара и
+    /// награды — null.
+    /// </summary>
+    public static GearOffer Judge(ShopGood good, GearInfo gear, InventoryItem? item, WorldState world, GearCatalog catalog)
+    {
+        var score = item is null ? Score(gear) : Score(gear, catalog.Addons(item));
+        var current = world.Equipment.FirstOrDefault(i => i.Slot == gear.EquipSlot);
+        // Надетое сломано — ничего не даёт
+        var broken = current is not null && Broken(current);
+        GearScore? currentScore = current is null || broken ? GearScore.None
+            : catalog.Gear(current.Tid) is { } worn && worn.Kind == gear.Kind ? Score(worn, catalog.Addons(current)) : null;
+        var important = Important(world.Host.Class);
+        var against = current is null ? "место пустое" : $"против{(broken ? " сломанной" : "")} «{current.Name}»";
+        GearVerdict verdict;
+        string why;
+        if (currentScore is null)
+            (verdict, why) = (GearVerdict.Unknown, $"надето «{current?.Name}» — не оружие и не броня, не сравнить");
+        else if (important is null)
+            (verdict, why) = (GearVerdict.Unknown, $"{against}: класс перса неизвестен, не сравнить");
+        else if (item is not null && Broken(item))
+            (verdict, why) = (GearVerdict.Worse, $"{against}: эта сломана");
+        else
         {
-            if (good.Gear is not { } gear)
-                continue;
-            var score = Score(gear);
-            var current = world.Equipment.FirstOrDefault(i => i.Slot == gear.EquipSlot);
-            GearScore? currentScore = current is null ? GearScore.None
-                : gearOf(current.Tid) is { } worn && worn.Kind == gear.Kind ? Score(worn, addonsOf(current)) : null;
-            var cannot = CannotWear(gear, world.Host);
-            var better = cannot is null && currentScore is not null && Better(score, currentScore);
-            result.Add(new GearOffer(good, gear, score, current, currentScore)
+            verdict = Compare(score, currentScore, important);
+            why = $"{against}: {Diff(score, currentScore, important)}";
+            if (currentScore.Unknown.Count > 0 && verdict is GearVerdict.Better or GearVerdict.Same)
+                (verdict, why) = (GearVerdict.Contested, $"{why}; у надетой не посчитано: {string.Join(", ", currentScore.Unknown)}");
+        }
+        var main = gear.Kind == GearKind.Armor ? score.Defence : important?.Contains("маг. атака") == true ? score.MagicAttack : score.Attack;
+        return new GearOffer(good, gear, score, current, currentScore)
+        {
+            CannotWear = CannotWear(gear, world.Host),
+            Verdict = verdict,
+            Why = why,
+            Item = item,
+            CurrentValuable = current is null ? null : Valuable(current, catalog),
+            Main = main,
+        };
+    }
+
+    /// <summary>Оружие и броня из лавки против надетого.</summary>
+    public static IReadOnlyList<GearOffer> Offers(IEnumerable<ShopGood> goods, WorldState world, GearCatalog catalog)
+        => goods.Where(g => g.Gear is not null).Select(g => Judge(g, g.Gear!, null, world, catalog)).ToList();
+
+    /// <summary>Вещь по tid (награда задания) против надетого; null — не оружие и не броня.</summary>
+    public static GearOffer? Of(uint tid, WorldState world, GearCatalog catalog)
+        => catalog.Gear(tid) is { } gear ? Judge(new ShopGood(0, null, 0, 0, tid, gear.Name) { Gear = gear }, gear, null, world, catalog) : null;
+
+    /// <summary>Оружие и броня из сумки против надетого (с их свойствами и прочностью).</summary>
+    public static IReadOnlyList<GearOffer> Bag(WorldState world, GearCatalog catalog)
+        => world.Inventory.Select(i => catalog.Gear(i.Tid) is { } gear
+                ? Judge(new ShopGood(0, null, i.Slot, i.Slot, i.Tid, i.Name ?? gear.Name) { Gear = gear }, gear, i, world, catalog)
+                : null)
+            .OfType<GearOffer>().ToList();
+
+    /// <summary>Оружие и броня в наградах принятых заданий (на выбор — номер варианта с 1) против надетого.</summary>
+    public static IReadOnlyList<(QuestInfo Quest, int Choice, GearOffer Offer)> Rewards(WorldState world, GearCatalog catalog)
+    {
+        var result = new List<(QuestInfo, int, GearOffer)>();
+        foreach (var quest in world.Quests ?? [])
+        {
+            for (var i = 0; i < (quest.RewardChoices?.Count ?? 0); i++)
             {
-                CannotWear = cannot,
-                Better = better,
-                Why = Why(score, currentScore, current),
-            });
+                foreach (var reward in quest.RewardChoices![i])
+                {
+                    if (Of(reward.Tid, world, catalog) is { } offer)
+                        result.Add((quest, i + 1, offer));
+                }
+            }
         }
         return result;
     }
 
     /// <summary>
-    /// Что купить на каждое место: из лучших надетого — с самым большим главным показателем (оружие — атака, броня — защита), потом
-    /// здоровье, потом дешевле. Цена должна быть известна и не больше <paramref name="money"/>.
+    /// Что купить на каждое место: из лучших надетого — с самым большим главным показателем (оружие — атака класса, броня — защита),
+    /// потом здоровье, потом дешевле. Цена должна быть известна и не больше <paramref name="money"/>.
     /// </summary>
     public static IReadOnlyList<GearOffer> Best(IEnumerable<GearOffer> offers, int money)
         => offers.Where(o => o.Better && o.Good.Price is { } price && price <= money)
             .GroupBy(o => o.Gear.EquipSlot)
-            .Select(g => g.OrderByDescending(o => o.Gear.Kind == GearKind.Weapon ? o.Score.Attack : o.Score.Defence)
-                .ThenByDescending(o => o.Score.Hp).ThenByDescending(o => o.Score.MagicDefence).ThenBy(o => o.Good.Price).First())
+            .Select(g => g.OrderByDescending(o => o.Main).ThenByDescending(o => o.Score.Hp).ThenByDescending(o => o.Score.MagicDefence)
+                .ThenBy(o => o.Good.Price).First())
             .OrderBy(o => o.Gear.EquipSlot)
             .ToList();
 
-    private static string Why(GearScore score, GearScore? current, InventoryItem? worn)
+    /// <summary>Итог словом: лучше, хуже, спорно, то же, не сравнить.</summary>
+    public static string Word(GearVerdict verdict) => verdict switch
     {
-        if (current is null)
-            return $"надето «{worn?.Name}» — не оружие и не броня, не сравнить";
-        var parts = new List<string>();
-        void Part(string name, int mine, int theirs)
-        {
-            if (mine != theirs)
-                parts.Add($"{name} {theirs} → {mine}");
-        }
-        Part("атака", score.Attack, current.Attack);
-        Part("защита", score.Defence, current.Defence);
-        Part("маг. защита", score.MagicDefence, current.MagicDefence);
-        Part("здоровье", score.Hp, current.Hp);
-        var against = worn is null ? "место пустое" : $"против «{worn.Name}»";
-        return parts.Count == 0 ? $"{against}: то же самое" : $"{against}: {string.Join(", ", parts)}";
+        GearVerdict.Better => "лучше",
+        GearVerdict.Worse => "хуже",
+        GearVerdict.Contested => "спорно",
+        GearVerdict.Same => "то же",
+        _ => "не сравнить",
+    };
+
+    /// <summary>Сломана: прочность известна и 0.</summary>
+    public static bool Broken(InventoryItem item) => item.MaxDurability > 0 && item.Durability <= 0;
+
+    // Разница по важному: «атака +12, защита −30»
+    private static string Diff(GearScore score, GearScore current, IReadOnlyList<string> important)
+    {
+        var parts = Stats.Where(s => important.Contains(s.Name) && s.Get(score) != s.Get(current))
+            .Select(s => $"{s.Name} {(s.Get(score) > s.Get(current) ? "+" : "−")}{Math.Abs(s.Get(score) - s.Get(current))}").ToList();
+        return parts.Count == 0 ? "то же самое" : string.Join(", ", parts);
     }
 }

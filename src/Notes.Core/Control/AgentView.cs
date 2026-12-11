@@ -70,6 +70,9 @@ public sealed record AgentLookup(Func<uint, string?> Name, Func<uint, WorldState
     /// <summary>Карточка задания по номеру (null — нет); места задания, ближайшие к точке.</summary>
     public Func<int, QuestCard?>? Card { get; init; }
     public Func<QuestCard, Position, IReadOnlyList<QuestPlace>>? Places { get; init; }
+
+    /// <summary>Справочник вещей: оружие и броня в сумке против надетого, ценные вещи (null — не показывать).</summary>
+    public GearCatalog? Catalog { get; init; }
 }
 
 /// <summary>
@@ -393,7 +396,9 @@ public static class AgentView
         ["gives"] = offer.Score.ToString(),
         ["cannotWear"] = offer.CannotWear,
         ["better"] = offer.Better,
+        ["verdict"] = GearCompare.Word(offer.Verdict),
         ["why"] = offer.Why,
+        ["wornValuable"] = offer.CurrentValuable,
     };
 
     /// <summary>Доступные задания: номер, название, кто даёт, лимит времени (у задания или подзадания).</summary>

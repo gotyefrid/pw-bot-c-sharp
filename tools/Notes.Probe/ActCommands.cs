@@ -349,8 +349,8 @@ internal static class ActCommands
             return 2;
         }
 
-        var addons = ItemAddonTexts.LoadFromGameDirectory(Path.GetDirectoryName(game.MainModulePath)!, data.GameFiles, out _);
-        var deal = new ShopDeal(Run, reader.Read, new ShopReader(game, roots, data), i => i.Addons.Select(addons.Describe));
+        var shops = new ShopReader(game, roots, data);
+        var deal = new ShopDeal(Run, reader.Read, shops, GearCatalog.FromGame(shops, Path.GetDirectoryName(game.MainModulePath)!, data.GameFiles));
         var numbers = args.Where(a => a.Length > 0 && char.IsDigit(a[0])).ToList();
         ShopDealResult result;
         switch (name)

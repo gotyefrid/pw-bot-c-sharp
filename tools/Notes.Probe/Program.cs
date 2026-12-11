@@ -100,6 +100,8 @@ internal static class Program
                     return WithClient(rest, (profile, game) => ShopCommands.Shop(profile, game, rest));
                 case "elem":
                     return WithClient(rest, (profile, game) => ShopCommands.Element(profile, game, rest));
+                case "gear":
+                    return WithClient(rest, ShopCommands.Gear);
                 case "memints":
                     return WithClient(rest, (_, game) => ScanCommands.MemInts(game, rest));
                 case "memhex":
@@ -166,6 +168,7 @@ internal static class Program
         Console.WriteLine("  scanint   ЧИСЛО... найти в структуре перса поля с этим значением (поиск «до/после»)");
         Console.WriteLine("  shop [имя]  лавка торговца: вкладки, товары с ценой; оружие и броня — лучше ли надетого; без имени — все торговцы рядом");
         Console.WriteLine("  elem НОМЕР [0xОТ 0xДО]  запись справочника игры по номеру (tid вещи, NPC, услуги): вид, размер, числа");
+        Console.WriteLine("  gear      что из сумки и наград заданий лучше надетого у этого перса (по классу): лучше / хуже / спорно, ценные вещи");
         Console.WriteLine("  memints 0xАДРЕС [0xОТ 0xДО]  числа по любому адресу, int и float (объект, таблица функций, описание)");
         Console.WriteLine("  memhex 0xАДРЕС [сколько]  байты по адресу (код функции, таблица)");
         Console.WriteLine("  memstr 0xАДРЕС  строка UTF-16 по адресу (названия, описания, статусы)");

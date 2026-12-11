@@ -18,10 +18,10 @@ public sealed record ShopDealResult(bool Ok, string Text, IReadOnlyList<string> 
 /// <summary>
 /// Купить и продать у NPC-торговца рядом, заменить надетое лучшим из его лавки — для агента и Probe. Разговор: «привет» (лавку
 /// открывать не нужно, сервер принимает покупку и продажу в разговоре), через <see cref="NpcDeal.DialogWait"/> — пакет, в конце окно
-/// NPC закрыть. <paramref name="act"/> — одно действие с проверкой по снимкам, <paramref name="now"/> — свежий снимок.
+/// NPC закрыть. <paramref name="act"/> — одно действие с проверкой по снимкам, <paramref name="now"/> — свежий снимок,
+/// <paramref name="catalog"/> — справочник для сравнения с надетым и защиты ценного от продажи.
 /// </summary>
-public sealed class ShopDeal(Func<GameAction, AgentResult> act, Func<WorldState> now, ShopReader shops,
-    Func<InventoryItem, IEnumerable<string>> addons)
+public sealed class ShopDeal(Func<GameAction, AgentResult> act, Func<WorldState> now, ShopReader shops, GearCatalog catalog)
 {
     /// <summary>Говорить с NPC — не дальше, м (сервер отвечает «Слишком далеко»).</summary>
     public const float TalkDistance = 5f;
@@ -35,7 +35,7 @@ public sealed class ShopDeal(Func<GameAction, AgentResult> act, Func<WorldState>
 
     /// <summary>Товары торговца с ценами и оценкой оружия и брони против надетого.</summary>
     public IReadOnlyList<GearOffer> Offers(NpcInfo npc, WorldState world)
-        => npc.Shop is { } goods ? GearCompare.Offers(shops.WithPrices(goods, world.Host.Address), world, shops.Gear, addons) : [];
+        => npc.Shop is { } goods ? GearCompare.Offers(shops.WithPrices(goods, world.Host.Address), world, catalog) : [];
 
     /// <summary>Купить <paramref name="count"/> штук товара <paramref name="tid"/> у торговца рядом.</summary>
     public ShopDealResult Buy(NpcInfo npc, uint tid, int count)

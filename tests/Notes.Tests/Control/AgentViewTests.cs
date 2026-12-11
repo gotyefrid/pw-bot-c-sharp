@@ -61,7 +61,7 @@ public class AgentViewTests
         Assert.Equal(2, (int)npc["shop"]!["goods"]!);
 
         var world = _world.Snapshot();
-        var shop = AgentView.Shop(world.Npcs[0], goods, GearCompare.Offers(goods, world, _ => null, _ => []));
+        var shop = AgentView.Shop(world.Npcs[0], goods, GearCompare.Offers(goods, world, new GearCatalog(_ => null, _ => [], _ => 0)));
         var first = shop["pages"]![0]!["goods"]![0]!;
         Assert.Equal(80, (int)first["price"]!);
         Assert.True((bool)first["gear"]!["better"]!);
@@ -255,8 +255,8 @@ public class AgentViewTests
         _world.Quests = [new QuestInfo(1178, "Испытание", 0, QuestGoals.Kill, 3518, [new QuestTarget(3303, 10, 9) { DropItem = 11531, DropNeed = 1 }], [])
             { RewardChoices = [[new RewardItem(36, 1)], [new RewardItem(8647, 5)]] }];
         var names = new System.Collections.Generic.Dictionary<uint, string> { [3303] = "Волк", [11531] = "Клык", [36] = "Меч", [8647] = "Микстура" };
-        var sword = new GearOffer(new ShopGood(0, null, 0, 0, 36, "Меч"), new GearInfo(36, "Меч", GearKind.Weapon, 0), new GearScore(12, 0, 0, 0),
-            null, GearScore.None) { Better = true, Why = "место пустое: атака 0 → 12" };
+        var sword = new GearOffer(new ShopGood(0, null, 0, 0, 36, "Меч"), new GearInfo(36, "Меч", GearKind.Weapon, 0), new GearScore { Attack = 12 },
+            null, GearScore.None) { Verdict = GearVerdict.Better, Why = "место пустое: атака +12" };
         var lookup = new AgentLookup(tid => names.TryGetValue(tid, out var n) ? n : null, (tid, _) => tid == 36 ? sword : null);
 
         var quest = AgentView.World(_world.Snapshot(), WorldQuery.From(new JObject { ["full"] = true }), lookup)["quests"]![0]!;
