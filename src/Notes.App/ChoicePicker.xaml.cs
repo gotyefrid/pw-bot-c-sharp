@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace Notes.App;
@@ -109,11 +111,23 @@ public partial class ChoicePicker : UserControl
     private void Open(string search)
     {
         _listed = CurrentOptions();
+        OptionList.Tag = WidestRow(_listed);
         Search.Text = search;
         Search.CaretIndex = search.Length;
         Filter();
         DropDown.IsOpen = true;
         Dispatcher.BeginInvoke(new Action(() => Search.Focus()), DispatcherPriority.Input);
+    }
+
+    // Ширина строки самого длинного варианта (текст и значок 16 + отступ 6) — тем же шрифтом, что в списке
+    private double WidestRow(IReadOnlyList<PickOption> options)
+    {
+        var typeface = new Typeface(OptionList.FontFamily, OptionList.FontStyle, OptionList.FontWeight, OptionList.FontStretch);
+        var mode = TextOptions.GetTextFormattingMode(OptionList);
+        var dip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        return options.Select(o => Math.Ceiling(new FormattedText(o.Text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, typeface,
+                OptionList.FontSize, Brushes.Black, null, mode, dip).WidthIncludingTrailingWhitespace) + (o.Icon is null ? 0 : 22))
+            .DefaultIfEmpty(0).Max();
     }
 
     // Пока список открыт, щелчок по полю только закрывает его, а не открывает снова
