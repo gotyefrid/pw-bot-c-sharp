@@ -246,7 +246,7 @@ public sealed partial class ClientConnection
             }
             var before = teleport
                 ? new TeleportWalk((to, left, c) => Walk(to, left, c, "мастеру телепортации"), reader, read, Guide, Act, log.Info,
-                        log.Warning, _teleportRefused)
+                        log.Warning, _teleportRefused, (from, to) => Estimate(driver, from, to, flying))
                     .Run(goal, limit, cancel)
                 : null;
             var rest = limit - clock.Elapsed;
@@ -258,6 +258,17 @@ public sealed partial class ClientConnection
             return new AgentResult(result.Arrived, direct ? $"{straight}; {text}" : text);
         }
     }
+
+    // Без телепорта — секунды по оценке водителя (как пойдём: в воздухе — лётом, иначе пешком); ждём её не дольше EstimateWait
+    private static float? Estimate(Driver driver, Position from, Position to, bool flying)
+    {
+        var task = driver.Estimate(from, to);
+        if (!task.Wait(EstimateWait) || task.Status != System.Threading.Tasks.TaskStatus.RanToCompletion)
+            return null;
+        return flying ? task.Result.Air : task.Result.Ground;
+    }
+
+    private static readonly TimeSpan EstimateWait = TimeSpan.FromSeconds(3);
 
     // Точки телепорта, куда мастер не перенёс (не открыта игроком, уровень): больше не просим, пока клиент подключён
     private readonly HashSet<int> _teleportRefused = [];

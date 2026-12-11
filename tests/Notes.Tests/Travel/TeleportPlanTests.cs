@@ -39,6 +39,17 @@ public class TeleportPlanTests
     }
 
     [Fact]
+    public void DriverEstimateReplacesStraightLine()
+    {
+        // По прямой 2000 м пешком ~560 с — телепорт; водитель знает путь (лётом) за 60 с — телепорт (~57 с) не быстрее на 30 с
+        var choice = TeleportPlan.Choose(Here, FarGoal, [Master()], 13000, 5, new HashSet<int>(), out var why, direct: 60);
+
+        Assert.Null(choice);
+        Assert.StartsWith("пешком: телепорт не быстрее заметно", why);
+        Assert.Contains("~60 с своим ходом по карте", why);
+    }
+
+    [Fact]
     public void RefusedPointIsNotOfferedAgain()
     {
         // Точка у цели не открыта (мастер не перенёс) — другая дальше от цели, чем перс: пешком

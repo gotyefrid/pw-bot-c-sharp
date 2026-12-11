@@ -1219,4 +1219,18 @@ public class QuestBehaviorTests
 
         Assert.Equal("drive (45,0; 0,0; h 5,0) воздух сесть — месту задания «Дойти до холма»", _actions.Calls.Single());
     }
+
+    [Fact]
+    public void FarStep_FlyingByEstimateFasterThanTeleport_Flies()
+    {
+        // По прямой 2000 м пешком ~550 с — телепорт; по оценке водителя лётом 50 с — телепорт (~37 с) не быстрее заметно: летим
+        FarTurnInWithMaster(7);
+        _settings.Walk.UseFlight = true;
+        Driver.Estimates = (_, _) => (null, 50f);
+
+        Tick();
+        Tick();
+
+        Assert.Equal([$"drive (2000,0; 0,0; h 0,0) воздух дальность 4,5 — NPC {Elder}"], _actions.Calls);
+    }
 }

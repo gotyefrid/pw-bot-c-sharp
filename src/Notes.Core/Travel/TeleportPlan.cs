@@ -14,7 +14,7 @@ public sealed record TeleportChoice(TeleportMaster Master, TeleportPoint Point, 
 
 /// <summary>
 /// Дальний путь — пешком или через мастера телепортации: дойти до мастера, телепорт, от точки — пешком до цели. Время — по прямой ×
-/// <see cref="Detour"/> на бег, у телепорта ещё <see cref="Overhead"/>. Телепорт — только если быстрее пешего хотя бы на
+/// <see cref="Detour"/> на бег, у телепорта ещё <see cref="Overhead"/>; без телепорта — по оценке водителя, если она есть (пешком или лётом). Телепорт — только если быстрее пешего хотя бы на
 /// <see cref="MinGain"/> с: иначе 200 монет и риск отказа не стоят того. Мастера дальше <see cref="MaxToMaster"/> не смотрим.
 /// <para>
 /// Какие точки игрок уже открыл, бот не знает (у сервера список свой): точка, куда мастер не перенёс, —
@@ -41,13 +41,14 @@ public static class TeleportPlan
     /// <summary>
     /// Лучший телепорт до цели или null — пешком; <paramref name="why"/> — почему (в лог). <paramref name="money"/> null — денег
     /// не знаем (сервер сам откажет); <paramref name="refused"/> — номера точек (<see cref="TeleportPoint.Id"/>), куда не перенесло;
-    /// <paramref name="open"/> — открытые у перса (null — не знаем: пробуем любую).
+    /// <paramref name="open"/> — открытые у перса (null — не знаем: пробуем любую); <paramref name="direct"/> — секунды до цели без
+    /// телепорта по оценке водителя (пешком или лётом; null — нет: по прямой × <see cref="Detour"/>).
     /// </summary>
     public static TeleportChoice? Choose(Position here, Position goal, IEnumerable<TeleportMaster> masters, int? money, float runSpeed,
-        ICollection<int> refused, out string why, IReadOnlyCollection<int>? open = null)
+        ICollection<int> refused, out string why, IReadOnlyCollection<int>? open = null, float? direct = null)
     {
         var speed = Math.Max(1f, runSpeed);
-        var walk = here.HorizontalDistanceTo(goal) * Detour / speed;
+        var walk = direct ?? here.HorizontalDistanceTo(goal) * Detour / speed;
         TeleportChoice? best = null;
         var poor = false;
         foreach (var master in masters)
@@ -77,9 +78,9 @@ public static class TeleportPlan
             return null;
         }
         var text = string.Format(CultureInfo.GetCultureInfo("ru-RU"),
-            "{0} в {1:0} м, точка «{2}» в {3:0} м от цели (цена {4}): ~{5:0} с против ~{6:0} с пешком ({7:0} м)",
+            "{0} в {1:0} м, точка «{2}» в {3:0} м от цели (цена {4}): ~{5:0} с против ~{6:0} с {8} ({7:0} м)",
             best.Master.Name, here.HorizontalDistanceTo(best.Master.At), best.Point.Name, best.Point.Position.HorizontalDistanceTo(goal),
-            best.Point.Fee, best.Seconds, walk, here.HorizontalDistanceTo(goal));
+            best.Point.Fee, best.Seconds, walk, here.HorizontalDistanceTo(goal), direct is null ? "пешком" : "своим ходом по карте");
         if (best.Seconds > walk - MinGain)
         {
             why = $"пешком: телепорт не быстрее заметно — {text}";

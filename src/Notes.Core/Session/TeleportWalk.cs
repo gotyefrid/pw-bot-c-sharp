@@ -27,8 +27,10 @@ public sealed record GoResult(bool Arrived, string Text, Position At);
 /// <param name="act">Действие в игру с проверкой результата.</param>
 /// <param name="info">Лог: почему телепорт или пешком, чем кончилось.</param>
 /// <param name="refused">Номера точек (<see cref="TeleportPoint.Id"/>), куда мастер не перенёс.</param>
+/// <param name="estimate">Секунды отсюда до цели без телепорта по оценке водителя; null (или вернула null) — по прямой.</param>
 public sealed class TeleportWalk(Func<Position, TimeSpan, CancellationToken, GoResult> walk, WorldReader reader, Func<WorldState> read, GuidePoints guide,
-    Func<GameAction, AgentResult> act, Action<string> info, Action<string> warning, ICollection<int> refused)
+    Func<GameAction, AgentResult> act, Action<string> info, Action<string> warning, ICollection<int> refused,
+    Func<Position, Position, float?>? estimate = null)
 {
     // Подойти к мастеру ближе этого, м (у ведомых так же: дальше «привет» не проходит)
     private const float TalkDistance = 4f;
@@ -50,8 +52,9 @@ public sealed class TeleportWalk(Func<Position, TimeSpan, CancellationToken, GoR
     {
         var world = read();
         var here = world.Host.Position;
-        return TeleportPlan.Choose(here, goal, Masters(world, here), world.Host.Money, world.Host.RunSpeed ?? Travel.NavCosts.RunSpeed, refused, out why,
-            world.OpenWaypoints);
+        var masters = Masters(world, here);
+        return TeleportPlan.Choose(here, goal, masters, world.Host.Money, world.Host.RunSpeed ?? Travel.NavCosts.RunSpeed, refused, out why,
+            world.OpenWaypoints, masters.Count > 0 ? estimate?.Invoke(here, goal) : null);
     }
 
     /// <summary>

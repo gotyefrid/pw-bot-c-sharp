@@ -805,11 +805,18 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             var npcTid = step.Kind switch { QuestStepKind.TurnIn => step.Quest.AwardNpc, QuestStepKind.Take => step.Quest.GiverNpc, _ => 0u };
             if ((step.Place?.At ?? (npcTid == 0 ? null : _guide.Points.Nearest((int)npcTid, c.World.Host.Position))) is not { } goal)
                 return false;
-            _tripFor = (step.Kind, step.Quest.Id);
             var w = c.World;
-            var masters = _guide.Masters(w).Where(m => !_noMaster.Contains(m.Tid));
+            var masters = _guide.Masters(w).Where(m => !_noMaster.Contains(m.Tid)).ToList();
+            // Без телепорта — время по оценке водителя (пешком, с «Использовать полёт» — или лётом); пока считает — ждём
+            float? direct = null;
+            if (masters.Count > 0 && !c.Flight.Seconds(c, goal, out direct))
+            {
+                Status = $"задания: {step.What} — считаю путь";
+                return true;
+            }
+            _tripFor = (step.Kind, step.Quest.Id);
             var choice = TeleportPlan.Choose(w.Host.Position, goal, masters, w.Host.Money, w.Host.RunSpeed ?? NavCosts.RunSpeed, _tripRefused,
-                out var why, w.OpenWaypoints);
+                out var why, w.OpenWaypoints, direct);
             c.Log.Info($"Задания: {step.What} — {why}");
             if (choice is null)
                 return false;
