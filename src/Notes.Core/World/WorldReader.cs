@@ -922,7 +922,8 @@ public sealed class WorldReader
             return null;
         var size = BlockSize(q.Text, q.FinishType, q.SuggestedLevel, q.CanGiveUp, q.CanRedo, q.FailOnDeath, q.NeedItemCount, q.NeedItems,
             q.GivenItemCount, q.GivenItems, q.NeedMoney, q.NeedReputation, q.PreviousCount, q.Previous + MaxPreviousQuests * 4, q.ClassCount,
-            q.Classes + MaxQuestClasses * 4, q.Frequency, q.NeedPeriod, q.MoneyWanted, q.Zones, q.ZoneCount, q.ZoneMap, q.WaitTime, q.MinLevel, q.MaxLevel, q.Award);
+            q.Classes + MaxQuestClasses * 4, q.Frequency, q.NeedPeriod, q.MoneyWanted, q.Zones, q.ZoneCount, q.ZoneMap, q.WaitTime, q.MinLevel, q.MaxLevel, q.Award, q.AutoDeliver, q.DeliverInZone, q.DeliverMap,
+            q.DeliverZoneCount, q.DeliverZones, q.ShowPrompt);
         if (!MemoryBlock.TryRead(_memory, address, size, out var t))
             return null;
 
@@ -961,6 +962,11 @@ public sealed class WorldReader
             Zones = q.Zones == 0 || q.ZoneCount == 0 ? null : ReadZones(t.UInt32(q.Zones), t.Int32(q.ZoneCount)),
             ZoneMap = Int(q.ZoneMap),
             WaitSeconds = Int(q.WaitTime),
+            AutoDeliver = Flag(q.AutoDeliver),
+            DeliverZones = q.DeliverInZone == 0 || q.DeliverZones == 0 || q.DeliverZoneCount == 0 || t.Byte(q.DeliverInZone) == 0 ? null
+                : ReadZones(t.UInt32(q.DeliverZones), t.Int32(q.DeliverZoneCount)),
+            DeliverMap = q.DeliverInZone == 0 || t.Byte(q.DeliverInZone) == 0 ? null : Int(q.DeliverMap),
+            ShowPrompt = Flag(q.ShowPrompt),
             Award = q.AwardExp == 0 || q.Award == 0 ? null : ReadAward(t.UInt32(q.Award)),
             Parts = Children(address).Select(c => ReadQuestTemplate(c, null, quest.Id, null)).Where(c => c is not null).ToList()!,
         };
@@ -981,10 +987,10 @@ public sealed class WorldReader
     private QuestAward? ReadAward(uint award)
     {
         var q = _p.Quests;
-        if (award == 0 || !MemoryBlock.TryRead(_memory, award, BlockSize(q.AwardMoney, q.AwardExp, q.AwardSpirit, q.AwardReputation), out var a))
+        if (award == 0 || !MemoryBlock.TryRead(_memory, award, BlockSize(q.AwardMoney, q.AwardExp, q.AwardSpirit, q.AwardReputation, q.AwardNextQuest), out var a))
             return null;
         return new QuestAward(a.Int32(q.AwardMoney), a.Int32(q.AwardExp), q.AwardSpirit == 0 ? 0 : a.Int32(q.AwardSpirit),
-            q.AwardReputation == 0 ? 0 : a.Int32(q.AwardReputation));
+            q.AwardReputation == 0 ? 0 : a.Int32(q.AwardReputation)) { NextQuest = q.AwardNextQuest == 0 ? 0 : a.Int32(q.AwardNextQuest) };
     }
 
     // Подзадания записи по порядку (первое и дальше по соседям)

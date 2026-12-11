@@ -88,6 +88,49 @@ public class QuestCardTests
     }
 
     [Fact]
+    public void Card_reads_how_quest_is_given_and_next_quest()
+    {
+        var q = Profile.Quests;
+        Record(Template, 2653, "Портовый город", QuestGoals.Parts);
+        _memory.WriteBytes(Template + q.AutoDeliver, [1]);
+        _memory.WriteBytes(Template + q.ShowPrompt, [1]);
+        // Выдаётся в зоне: флаг, карта, число зон, указатель
+        _memory.WriteBytes(Template + q.DeliverInZone, [1]);
+        Int(Template + q.DeliverMap, 1);
+        Int(Template + q.DeliverZoneCount, 1);
+        _memory.WriteUInt32(Template + q.DeliverZones, Zones);
+        _memory.Map(Zones, 0x20);
+        foreach (var (i, v) in new[] { 100f, 0f, 200f, 120f, 50f, 260f }.Select((v, i) => (i, v)))
+            Float(Zones + (uint)i * 4, v);
+        // После сдачи сервер сразу выдаёт 2671
+        _memory.WriteUInt32(Template + q.Award, Award);
+        _memory.Map(Award, 0x100);
+        Int(Award + q.AwardExp, 3500);
+        Int(Award + q.AwardNextQuest, 2671);
+
+        var card = Reader().ReadQuestCard(Template)!;
+
+        Assert.Equal((true, true, 1), (card.AutoDeliver, card.ShowPrompt, card.DeliverMap));
+        Assert.Equal(new Position(110, 25, 230), Assert.Single(card.DeliverZones!).Center);
+        Assert.Equal(2671, card.Award!.NextQuest);
+    }
+
+    [Fact]
+    public void Card_from_npc_has_flags_off()
+    {
+        var q = Profile.Quests;
+        Record(Template, 1177, "Первое приключение", QuestGoals.Parts);
+        // Карта и зоны без флага — не в счёт
+        Int(Template + q.DeliverMap, 1);
+        Int(Template + q.DeliverZoneCount, 1);
+
+        var card = Reader().ReadQuestCard(Template)!;
+
+        Assert.Equal((false, false), (card.AutoDeliver, card.ShowPrompt));
+        Assert.Equal((null, null), (card.DeliverZones, card.DeliverMap));
+    }
+
+    [Fact]
     public void Card_lists_parts_in_order()
     {
         var q = Profile.Quests;
@@ -112,5 +155,6 @@ public class QuestCardTests
         var card = new WorldReader(_memory, new GameRoots(_memory, 0x009B_3EEC, empty), empty).ReadQuestCard(Template)!;
 
         Assert.Equal((null, null, null, null), (card.ByNpc, card.WaitSeconds, card.Zones, card.Award));
+        Assert.Equal((null, null, null), (card.AutoDeliver, card.DeliverZones, card.ShowPrompt));
     }
 }

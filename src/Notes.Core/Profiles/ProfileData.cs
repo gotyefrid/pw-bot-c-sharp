@@ -746,6 +746,18 @@ public sealed class QuestOffsets
     public uint ZoneMap { get; init; }
     /// <summary>Цель «подождать»: секунд (int).</summary>
     public uint WaitTime { get; init; }
+    /// <summary>Байт «выдаётся само»: игра сама просит сервер выдать задание, как только его можно взять (без NPC).</summary>
+    public uint AutoDeliver { get; init; }
+    /// <summary>
+    /// Взять можно только в зоне: байт-флаг, номер карты (int), число зон (int) и указатель на зоны (как у <see cref="Zones"/>).
+    /// С <see cref="AutoDeliver"/> — задание выдаётся само при входе в зону.
+    /// </summary>
+    public uint DeliverInZone { get; init; }
+    public uint DeliverMap { get; init; }
+    public uint DeliverZoneCount { get; init; }
+    public uint DeliverZones { get; init; }
+    /// <summary>Байт «показывать подсказку»: игра пишет на экран, что задание взято или выполнено.</summary>
+    public uint ShowPrompt { get; init; }
     /// <summary>
     /// В награде (<see cref="Award"/>): деньги, опыт, дух, репутация (int). Читаются, только если <see cref="AwardExp"/> не 0: деньги
     /// лежат в самом начале награды (+0).
@@ -754,6 +766,8 @@ public sealed class QuestOffsets
     public uint AwardExp { get; init; }
     public uint AwardSpirit { get; init; }
     public uint AwardReputation { get; init; }
+    /// <summary>В награде: номер задания (int), которое сервер выдаёт сразу после этого (0 — нет).</summary>
+    public uint AwardNextQuest { get; init; }
 }
 
 /// <summary>

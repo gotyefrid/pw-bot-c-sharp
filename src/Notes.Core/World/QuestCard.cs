@@ -55,6 +55,16 @@ public sealed record QuestCard(QuestInfo Quest)
     /// <summary>Цель «подождать»: сколько секунд (0 — засчитывается сразу при взятии).</summary>
     public int? WaitSeconds { get; init; }
 
+    /// <summary>Выдаётся само: игра просит его у сервера, как только можно взять (к NPC идти не нужно).</summary>
+    public bool? AutoDeliver { get; init; }
+
+    /// <summary>Взять можно только в этих зонах (с <see cref="AutoDeliver"/> — выдаётся при входе в зону); null — где угодно или не знаем.</summary>
+    public IReadOnlyList<QuestZone>? DeliverZones { get; init; }
+    public int? DeliverMap { get; init; }
+
+    /// <summary>Игра пишет на экран, что задание взято или выполнено.</summary>
+    public bool? ShowPrompt { get; init; }
+
     /// <summary>Награда за выполнение (кроме предметов — они в <see cref="QuestInfo.RewardChoices"/>).</summary>
     public QuestAward? Award { get; init; }
 
@@ -69,4 +79,8 @@ public sealed record QuestZone(Position From, Position To)
 }
 
 /// <summary>Награда за задание: деньги, опыт, дух, репутация — как в окне задания.</summary>
-public sealed record QuestAward(int Money, int Exp, int Spirit, int Reputation);
+public sealed record QuestAward(int Money, int Exp, int Spirit, int Reputation)
+{
+    /// <summary>Задание, которое сервер выдаёт сразу после этого (0 — нет).</summary>
+    public int NextQuest { get; init; }
+}

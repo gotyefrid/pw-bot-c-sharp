@@ -504,10 +504,17 @@
     "zoneCount": "",
     "zoneMap": "",
     "waitTime": "",
+    "autoDeliver": "",
+    "deliverInZone": "",
+    "deliverMap": "",
+    "deliverZoneCount": "",
+    "deliverZones": "",
+    "showPrompt": "",
     "awardMoney": "",
     "awardExp": "",
     "awardSpirit": "",
-    "awardReputation": ""
+    "awardReputation": "",
+    "awardNextQuest": ""
   },
 
   // Другой игрок. У игры это тот же класс, что наш персонаж: ник, WID и координаты — на тех же смещениях, что в "host"
