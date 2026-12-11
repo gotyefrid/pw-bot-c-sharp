@@ -39,6 +39,8 @@ public class QuestBehaviorTests
     private readonly WorldRequests _requests = new();
     private readonly Dictionary<int, List<Position>> _points = [];
     private readonly Dictionary<int, QuestScript> _scripts = [];
+    private readonly Dictionary<int, QuestCard> _cards = [];
+    private MineSources _mines = MineSources.Empty;
     private string? _stopped;
     private IBotRunner? _brain;
     private FakeDriver? _driver;
@@ -66,7 +68,11 @@ public class QuestBehaviorTests
 
             _brain = BotModes.Create(BotMode.LevelUp, new ActionRunner(new GameControl(_actions, requests: _requests, driver: Driver), NullLogger.Instance),
                 new ClassSkills(), _settings, NullLogger.Instance, random: new Random(1),
-                quests: new QuestGuide(new GuidePoints(_points), _scripts), land: _land);
+                quests: new QuestGuide(new GuidePoints(_points), _scripts)
+                {
+                    Card = id => _cards.TryGetValue(id, out var card) ? card : null,
+                    Mines = () => _mines,
+                }, land: _land);
             _brain.StopRequested += reason => _stopped = reason;
             return _brain;
         }
@@ -612,5 +618,121 @@ public class QuestBehaviorTests
         Tick();
 
         Assert.Contains("Собрать травы", _stopped);
+    }
+
+    private const uint Herb = 3098, HerbBush = 3605;
+
+    private void HerbsGrowIn(uint bush) => _mines = new MineSources(new Dictionary<uint, List<uint>> { [Herb] = [bush] }, new Dictionary<int, List<uint>>());
+
+    private static QuestInfo Herbs() => new(500, "Собрать травы", 0, QuestGoals.Collect, Elder, [], [new QuestTarget(Herb, 5, null)]);
+
+    [Fact]
+    public void CollectGoal_DigsResourceThatGivesItem()
+    {
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        HerbsGrowIn(HerbBush);
+        _world.Ground.Add(new GroundItem(1, 0xC0100001, HerbBush, GroundItemKind.Resource, new Position(2, 0, 0), "Куст трав"));
+
+        Tick();
+
+        Assert.Equal(["gather C0100001"], _actions.Calls);
+    }
+
+    [Fact]
+    public void CollectGoal_FarResource_DriverIntoGatherReach()
+    {
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        HerbsGrowIn(HerbBush);
+        _world.Ground.Add(new GroundItem(1, 0xC0100001, HerbBush, GroundItemKind.Resource, new Position(40, 0, 0), "Куст трав"));
+
+        Tick();
+
+        Assert.Equal(["drive (40,0; 0,0; h 0,0) дальность 3,5 — Куст трав"], _actions.Calls);
+    }
+
+    [Fact]
+    public void CollectGoal_NoResourceAround_GoesWhereItGrows()
+    {
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        HerbsGrowIn(HerbBush);
+        _points[(int)HerbBush] = [new Position(150, 0, 0)];
+
+        Tick();
+
+        Assert.Equal(["drive (150,0; 0,0; h 0,0) — месту ресурса для «Собрать травы»"], _actions.Calls);
+        Assert.Null(_stopped);
+    }
+
+    [Fact]
+    public void ReachGoal_WalksIntoZoneThenReturnsQuest()
+    {
+        var walk = new QuestInfo(600, "Дойти до холма", 0, QuestGoals.Reach, Elder, [], []);
+        _world.Quests = [walk];
+        _cards[600] = new QuestCard(walk) { Zones = [new QuestZone(new Position(40, 0, -5), new Position(50, 10, 5))] };
+
+        Tick();
+        Assert.Equal("drive (45,0; 0,0; h 5,0) — месту задания «Дойти до холма»", _actions.Calls.Single());
+
+        _world.Position = new Position(44, 0, 0);
+        AddNpc(0x801000FD, Elder, "Старейшина Города Оборотней", 45);
+        Tick();
+        Tick();
+        Tick(1.1);
+
+        Assert.Equal(["npc-hello", "return-task 600"], _actions.Calls.Where(c => !c.StartsWith("drive", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void WaitGoal_WaitsForTimeThenReturnsQuest()
+    {
+        var wait = new QuestInfo(700, "Постоять на посту", 0, QuestGoals.Instant, Elder, [], []) { TakenAt = _world.Time };
+        _world.Quests = [wait];
+        _cards[700] = new QuestCard(wait) { WaitSeconds = 60 };
+        AddNpc(0x801000FD, Elder, "Старейшина Города Оборотней", 2);
+
+        Tick();
+        Tick(30);
+        Assert.Empty(_actions.Calls);
+        Assert.Null(_stopped);
+
+        Tick(31);
+        Tick(1.1);
+        Assert.Equal(["npc-hello", "return-task 700"], _actions.Calls);
+    }
+
+    [Fact]
+    public void NearGiverIsVisitedBeforeFarMobs()
+    {
+        var moths = KillMoths(3);
+        _world.Quests = [moths];
+        _cards[moths.Id] = new QuestCard(moths);
+        _cards[StartTask] = new QuestCard(_world.AvailableQuests![1]);
+        _points[(int)Moth] = [new Position(300, 0, 0)];
+        _points[(int)Mentor] = [new Position(3, 0, 0)];
+        AddNpc(0x80103F91, Mentor, "Наставница", 3);
+
+        Tick();
+        Tick(1.1);
+
+        Assert.Equal(["npc-hello", $"accept-task {StartTask}"], _actions.Calls);
+    }
+
+    [Fact]
+    public void UnknownGoal_DoesOtherQuestsFirstThenStops()
+    {
+        var escort = new QuestInfo(800, "Проводить купца", 0, 9, Elder, [], []);
+        _world.Quests = [escort, KillMoths(3)];
+        var moth = AddMob(0x80103F1C, Moth, "Мотылёк", 10);
+
+        Tick();
+        Assert.Equal([$"select {moth.Wid:X}"], _actions.Calls);
+        Assert.Null(_stopped);
+
+        _world.Quests = [escort];
+        Tick();
+        Assert.Contains("Проводить купца", _stopped);
     }
 }

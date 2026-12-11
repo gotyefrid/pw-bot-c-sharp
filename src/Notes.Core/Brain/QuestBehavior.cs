@@ -14,21 +14,31 @@ namespace Notes.Core.Brain;
 /// <summary>Что нужно заданиям, кроме снимка: где водятся мобы и стоят NPC, что сделать у NPC после сдачи.</summary>
 /// <param name="Points">Опорные точки по tid (configs\coord_data.txt).</param>
 /// <param name="Scripts">Номер задания → скрипт: шаги сверх обычного (профиль сервера); null — нет.</param>
-public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, QuestScript>? Scripts = null);
+public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, QuestScript>? Scripts = null)
+{
+    /// <summary>Карточка задания по номеру (<see cref="QuestCard"/>); null — не умеем читать: план без мест, зон и ожидания.</summary>
+    public Func<int, QuestCard?>? Card { get; init; }
+
+    /// <summary>Какие ресурсы дают предметы заданий (читается при первом вопросе); null — не знаем: «собрать» встанет с причиной.</summary>
+    public Func<MineSources>? Mines { get; init; }
+}
 
 /// <summary>
-/// «Прокачать друида»: делает принятые задания по журналу. Ходит водителем (<see cref="DriveAction"/>). Убить — сам не бьёт: видит
+/// «Прокачать друида»: делает задания по плану (<see cref="QuestPlanner"/>): из принятых и тех, что можно взять, — ближайший шаг
+/// (взять, выполнить, сдать), у одного NPC — пачкой, задание с лимитом — подряд. Ходит водителем (<see cref="DriveAction"/>). Убить — сам не бьёт: видит
 /// моба цели — далеко — подходит на дальность скилла (моб идёт — водитель берёт новое место сам), рядом — выбирает целью и просит бой
 /// (<see cref="FightState.Prey"/>), а бьёт бой из «Общего» (<see cref="CombatBehavior"/>: скилл, связка, меч, пет — что настроено;
 /// напавшие — раньше); нет рядом — идёт к местам, где они водятся. Цель выполнена или задание «поговорить» — идёт к NPC на дальность
 /// разговора (<see cref="Reach.Npc"/>), «стоять» и «привет» одним ходом, сдаёт и закрывает окно. Следующее задание игра выдаёт
-/// сама; принятых нет — берёт первое из «Доступных», которого нет в списке «не брать» (<see cref="Settings.QuestSettings"/>), у
-/// NPC, который его даёт; «Доступные» — как у окна игры: задания по уровню и проверка игры «можно взять». Брать нечего — встаёт:
-/// задания закончились. Задание «выполняется при взятии» (в журнал не попадает) — засчитывает, когда игра перестала его давать.
+/// сама; берёт задания из «Доступных», которых нет в списке «не брать» (<see cref="Settings.QuestSettings"/>), у NPC, который их
+/// даёт (не знаем, где он, — пропускаем, пока есть другое дело); «Доступные» — как у окна игры: задания по уровню и проверка игры
+/// «можно взять». Брать нечего — встаёт: задания закончились. Задание «выполняется при взятии» (в журнал не попадает) — засчитывает, когда игра перестала его давать.
 /// «Выполнить одно из подзаданий» — берёт подзадание, которое разрешает игра. Убить ради предмета — бьёт, пока предметов в сумке
 /// заданий не хватает. У задания со скриптом (<see cref="QuestScript"/>) после
 /// сдачи в том же разговоре выполняет шаги «after» (<see cref="QuestStep"/>: выучить скилл, вывести питомца…), потом закрывает окно.
-/// «Собрать» и прочие цели не умеет — встаёт с причиной.
+/// «Собрать»: предметы с мобов — бьёт, из ресурсов — копает ресурс, который их даёт (рядом нет — идёт к местам ресурса). «Дойти до
+/// места» — идёт в зону задания (вошли — засчитано). «Подождать» — ждёт, пока выйдет время, делая другие задания. Прочие цели не
+/// умеет — делает остальное, а когда больше нечего — встаёт с причиной.
 /// </summary>
 public sealed class QuestBehavior : IBehavior, IWatchingBehavior
 {
@@ -53,6 +63,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
     // Перед шагами после сдачи: награда (учебники, яйцо) доходит до сумки
     private static readonly TimeSpan RewardWait = TimeSpan.FromSeconds(1.5);
     private const int DealTries = 3;
+    // План пересчитывается не чаще (и сразу — когда меняется журнал или шаг сделан)
+    private static readonly TimeSpan Replan = TimeSpan.FromSeconds(1);
 
     private enum Stage { Idle, Hello, Deal, After }
 
@@ -67,8 +79,21 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
     private int _tries;
     // Не дал (уже брали, не подходим) — больше не просить в этот запуск
     private readonly HashSet<int> _refused = [];
-    // Какое задание идём брать: выбрано по проверке игры, пока не взяли или не отказались
-    private QuestInfo? _offer;
+    // Задания, которые можно взять (проверка игры): до сделки или смены журнала
+    private List<QuestInfo>? _offers;
+    // «Выполнить одно из подзаданий»: какое подзадание берём (проверка игры — один раз)
+    private readonly Dictionary<int, QuestInfo> _options = [];
+    private QuestPlan? _plan;
+    private DateTime _plannedAt;
+    private string? _journal;
+    private string? _progress;
+    // Какой шаг делаем: держимся его, пока он в плане, — не метаться между равными
+    private (QuestStepKind Kind, int Quest)? _current;
+    private readonly Dictionary<int, QuestCard> _cards = [];
+    // «Дойти до места»: где уже побывали
+    private readonly HashSet<int> _reached = [];
+    // Ресурсы, которые не выкопались (не дошли, игра не дала)
+    private readonly HashSet<uint> _badMines = [];
     // Шаги скрипта после сдачи — по порядку, первый — текущий
     private readonly Queue<QuestStep> _steps = new();
     // Какого моба цели бьём (бой — по просьбе FightState.Prey) и с какого времени: дольше MobLimit — бросаем
@@ -120,39 +145,141 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
         if (_stage != Stage.Idle)
             return Dialog(c, quests);
 
-        var quest = quests.FirstOrDefault(q => q.Goal != QuestGoals.Parts);
-        if (quest is null)
+        var plan = Plan(c, quests);
+        var step = Pick(c, plan, quests);
+        if (step is null)
         {
+            if (plan.Steps.Count > 0 || quests.Any(q => q.Goal != QuestGoals.Parts))
+                return false;
             if (quests.Count > 0)
                 return c.RequestStop($"Задание «{quests[0].Name}» без цели, которую я понимаю — останавливаюсь");
             if (c.World.QuestCandidates is null && c.World.AvailableQuests is null)
                 return c.RequestStop("Не вижу доступных заданий (на этом сервере не найдены) — возьмите задание в игре и нажмите «Старт»");
-            var next = _offer ??= NextOffer(c);
-            if (next is null)
-                return c.RequestStop("Задания закончились: в «Доступных» только те, что в списке «не брать»");
-            return Visit(c, next.GiverNpc, next.Id, accept: true, $"взять «{next.Name}»");
+            return c.RequestStop("Задания закончились: в «Доступных» только те, что в списке «не брать»");
         }
 
+        var quest = step.Quest;
+        switch (step.Kind)
+        {
+            case QuestStepKind.Take:
+                return Take(c, quest);
+            case QuestStepKind.TurnIn:
+                return Visit(c, quest.AwardNpc, quest.Id, accept: false, $"сдать «{quest.Name}»");
+        }
+
+        var w = c.World;
+        var left = quest.Monsters.Where(m => !Enough(w, m)).ToList();
         switch (quest.Goal)
         {
-            case QuestGoals.Kill:
-                var left = quest.Monsters.Where(m => !Enough(c.World, m)).ToList();
-                if (left.Count > 0)
-                    return Hunt(c, quest, left);
-                if (quest.AwardNpc == 0)
-                {
-                    // Сдавать некому — игра засчитает сама и выдаст следующее
-                    Status = $"задание «{quest.Name}»: выполнено, жду следующее";
-                    return false;
-                }
-                return Visit(c, quest.AwardNpc, quest.Id, accept: false, $"сдать «{quest.Name}»");
-
-            case QuestGoals.Talk when quest.AwardNpc != 0:
-                return Visit(c, quest.AwardNpc, quest.Id, accept: false, $"сдать «{quest.Name}»");
-
+            case QuestGoals.Kill when left.Count > 0:
+            case QuestGoals.Collect when left.Count > 0:
+                return Hunt(c, quest, left);
+            case QuestGoals.Collect when quest.Items.Where(i => w.QuestItemHave(i) < i.Need).ToList() is { Count: > 0 } items:
+                return Gather(c, quest, items);
+            case QuestGoals.Reach:
+                return GoTo(c, quest, step.Place);
+            case QuestGoals.Kill or QuestGoals.Collect:
+                // Цель набрана — план заново: дальше сдача
+                _plan = null;
+                return true;
             default:
                 return c.RequestStop($"Задание «{quest.Name}»: цель «{QuestGoals.Text(quest.Goal)}» пока не умею — останавливаюсь");
         }
+    }
+
+    // План: из журнала и «Доступных» (без «не брать» и отказанных); заново — раз в Replan, при смене журнала или того, какие
+    // цели набраны, после сделки
+    private QuestPlan Plan(BrainContext c, IReadOnlyList<QuestInfo> quests)
+    {
+        var w = c.World;
+        var journal = string.Join(",", quests.Select(q => q.Id));
+        var progress = string.Concat(quests.SelectMany(q => q.Monsters.Select(m => Enough(w, m)).Concat(q.Items.Select(i => w.QuestItemHave(i) >= i.Need)))
+            .Select(done => done ? '1' : '0'));
+        if (journal != _journal)
+            (_journal, _offers, _plan) = (journal, null, null);
+        if (progress != _progress)
+            (_progress, _plan) = (progress, null);
+        if (_plan is not null && c.Now - _plannedAt < Replan)
+            return _plan;
+
+        _offers ??= Offers(c);
+        var mines = _guide.Mines;
+        _plan = QuestPlanner.Plan(c.World, quests, _offers.Where(q => !_refused.Contains(q.Id)), Card,
+            (card, at) => QuestPlaces.Of(card, _guide.Points, mines?.Invoke() ?? MineSources.Empty, at), c.World.Host.Position, _reached);
+        _plannedAt = c.Now;
+        return _plan;
+    }
+
+    private QuestCard? Card(int id)
+    {
+        if (_cards.TryGetValue(id, out var card))
+            return card;
+        card = _guide.Card?.Invoke(id);
+        if (card is not null)
+            _cards[id] = card;
+        return card;
+    }
+
+    // Шаг, который делаем: первый в плане (ближайший), который можно делать сейчас, — у задания первый (дальше — после него),
+    // не ожидание, цель умеем, NPC знаем где. Нечего — ждём (подождать, засчитается само) или null с причиной в Status
+    private QuestPlanStep? Pick(BrainContext c, QuestPlan plan, IReadOnlyList<QuestInfo> quests)
+    {
+        var firsts = plan.Steps.GroupBy(s => s.Quest.Id).Select(g => g.First()).ToList();
+        var ready = firsts.Where(s => CanDo(c, s)).ToList();
+        foreach (var s in firsts.Where(s => s.Kind == QuestStepKind.Do && !Knows(s.Quest.Goal)))
+            c.Say($"quest-goal-{s.Quest.Id}", $"Задание «{s.Quest.Name}»: цель «{QuestGoals.Text(s.Quest.Goal)}» пока не умею — делаю другие", LogLevel.Warning, 600);
+
+        var step = ready.FirstOrDefault(s => (s.Kind, s.Quest.Id) == _current) ?? ready.FirstOrDefault();
+        if (step is null)
+        {
+            // Делать нечего: что-то засчитается само или ждём время — ждём; иначе первый шаг — он и скажет, почему встали
+            var waits = firsts.Where(s => s.Kind == QuestStepKind.Wait).Select(s => s.What)
+                .Concat(quests.Where(q => q.Goal != QuestGoals.Parts && plan.Steps.All(s => s.Quest.Id != q.Id)).Select(q => $"«{q.Name}» засчитается само"))
+                .ToList();
+            if (waits.Count > 0)
+            {
+                Status = $"задания: жду — {string.Join(", ", waits)}";
+                return null;
+            }
+            step = firsts.FirstOrDefault(s => s.Kind != QuestStepKind.Wait);
+        }
+
+        if (step is not null && (step.Kind, step.Quest.Id) != _current)
+        {
+            _current = (step.Kind, step.Quest.Id);
+            c.Log.Info($"Задания: {step.What}{(step.Place?.At is { } at ? $", {at.HorizontalDistanceTo(c.World.Host.Position):0} м" : "")}");
+        }
+        return step;
+    }
+
+    private bool CanDo(BrainContext c, QuestPlanStep s) => s.Kind switch
+    {
+        QuestStepKind.Take => NpcKnown(c, (_options.TryGetValue(s.Quest.Id, out var option) ? option : s.Quest).GiverNpc),
+        QuestStepKind.TurnIn => NpcKnown(c, s.Quest.AwardNpc),
+        QuestStepKind.Do => Knows(s.Quest.Goal) && (s.Quest.Goal != QuestGoals.Reach || s.Place?.At is not null),
+        _ => false,
+    };
+
+    private static bool Knows(int goal) => goal is QuestGoals.Kill or QuestGoals.Collect or QuestGoals.Reach;
+
+    private bool NpcKnown(BrainContext c, uint tid)
+        => tid != 0 && (c.World.Npcs.Any(n => n.Kind == NpcKind.Npc && n.Tid == tid) || _guide.Points.Of((int)tid).Count > 0);
+
+    // Взять задание у того, кто даёт; «выполнить одно из подзаданий» — подзадание, которое разрешает игра (нет такого — не брать)
+    private bool Take(BrainContext c, QuestInfo offer)
+    {
+        if (!_options.TryGetValue(offer.Id, out var take))
+        {
+            take = Option(c, offer);
+            if (take is null)
+            {
+                _refused.Add(offer.Id);
+                _plan = null;
+                return true;
+            }
+            _options[offer.Id] = take;
+        }
+        return Visit(c, take.GiverNpc, take.Id, accept: true, $"взять «{take.Name}»");
     }
 
     // Мобы цели: выбрать одного (тот же, пока жив; иначе ближайший), далеко — подойти на дальность скилла, рядом — выбрать целью и
@@ -191,11 +318,17 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
         _mobWid = 0;
         c.Fight.Prey = 0;
 
-        // Рядом нет — к ближайшему ещё не осмотренному месту, где водятся
-        var here = w.Host.Position;
+        var names = string.Join(", ", tids.Select(t => MobName(w, t)));
+        return Search(c, tids, $"Не знаю, где водятся {names} — останавливаюсь", $"месту, где водятся {names}");
+    }
+
+    // Рядом нет — к ближайшему ещё не осмотренному месту, где они (tid) есть; все осмотрены — по кругу
+    private bool Search(BrainContext c, IEnumerable<uint> tids, string unknown, string where)
+    {
+        var here = c.World.Host.Position;
         var spots = tids.SelectMany(t => _guide.Points.Of((int)t)).ToList();
         if (spots.Count == 0)
-            return c.RequestStop($"Не знаю, где водятся {string.Join(", ", tids.Select(t => MobName(w, t)))} — останавливаюсь");
+            return c.RequestStop(unknown);
 
         foreach (var spot in spots.Where(s => s.HorizontalDistanceTo(here) <= VisitedRadius && !_visited.Contains(s)))
             _visited.Add(spot);
@@ -207,9 +340,69 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
         }
 
         Status += " — ищу";
-        var where = $"месту, где водятся {string.Join(", ", tids.Select(t => MobName(w, t)))}";
         return Walk(c, fresh.OrderBy(s => s.HorizontalDistanceTo(here)).First(), new DriveOptions { Tolerance = SpotTolerance, What = where });
     }
+
+    // «Собрать» предметы, которые дают ресурсы: копаем ближайший такой ресурс (подойти водителем на дальность копания, потом
+    // «копать»); рядом нет — к местам, где он есть. Не выкопался — его больше не берём
+    private bool Gather(BrainContext c, QuestInfo quest, List<QuestTarget> items)
+    {
+        var w = c.World;
+        var sources = _guide.Mines?.Invoke() ?? MineSources.Empty;
+        var mines = items.SelectMany(i => sources.Giving(i.Tid)).Concat(sources.ForQuest(quest.Id)).ToHashSet();
+        var what = string.Join(", ", items.Select(i => $"предмет {i.Tid} {w.QuestItemHave(i)}/{i.Need}"));
+        Status = $"задание «{quest.Name}»: {what}";
+        if (mines.Count == 0)
+            return c.RequestStop($"Задание «{quest.Name}»: не знаю, где взять {what} (ресурса с ним нет в справочнике) — останавливаюсь");
+
+        if (c.Mine.OfType<GatherAction>().FirstOrDefault() is { } digging)
+        {
+            Status += $" — копаю {digging.Item.Name}";
+            return true;
+        }
+
+        var resource = w.GroundItems
+            .Where(i => i.Kind == GroundItemKind.Resource && mines.Contains(i.Tid) && !_badMines.Contains(i.Id) && i.Offset.Direct <= SeeRange)
+            .OrderBy(i => i.Offset.Direct).FirstOrDefault();
+        if (resource is null)
+            return Search(c, mines, $"Задание «{quest.Name}»: не знаю, где ресурс для {what} — останавливаюсь", $"месту ресурса для «{quest.Name}»");
+
+        Status += $" — {resource.Name}";
+        if (!resource.Offset.WithinOnFoot(Reach.Gather, NpcStop))
+            return Walk(c, resource.Position, new DriveOptions { Reach = Reach.Gather, What = resource.Name });
+
+        ForgetWalk(c);
+        if (c.Runner.BodyBusy(w) is not null)
+            return true;
+        var sent = c.Send(new GatherAction(resource));
+        if (sent == SubmitStatus.Sent)
+            c.Log.Info($"Задание «{quest.Name}»: копаю {resource.Name}");
+        return sent is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
+    }
+
+    // «Дойти до места»: в зоне задания — засчитано (план дальше — сдать); нет — идём к ближайшей зоне
+    private bool GoTo(BrainContext c, QuestInfo quest, QuestPlace? place)
+    {
+        var here = c.World.Host.Position;
+        if (Card(quest.Id)?.Zones is { } zones && zones.Any(z => Inside(z, here)))
+        {
+            ForgetWalk(c);
+            if (_reached.Add(quest.Id))
+                c.Log.Info($"Задание «{quest.Name}»: дошёл до места");
+            _plan = null;
+            return true;
+        }
+
+        Status = $"задание «{quest.Name}»: иду к месту";
+        if (place?.At is not { } at)
+            return c.RequestStop($"Задание «{quest.Name}»: не знаю, где место — останавливаюсь");
+        return Walk(c, at, new DriveOptions { Tolerance = SpotTolerance, What = $"месту задания «{quest.Name}»" });
+    }
+
+    // В зоне по плоскости: высоту зоны не проверяем — идём по земле
+    private static bool Inside(QuestZone z, Position p)
+        => p.X >= Math.Min(z.From.X, z.To.X) && p.X <= Math.Max(z.From.X, z.To.X)
+           && p.Y >= Math.Min(z.From.Y, z.To.Y) && p.Y <= Math.Max(z.From.Y, z.To.Y);
 
     // Текущего моба цели не убить за MobLimit (застрял за камнем, не достать) — бросить: больше его не выбирать и не просить бой
     private bool Overdue(BrainContext c)
@@ -233,35 +426,31 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
             Overdue(c);
     }
 
-    // Первое задание «Доступных», которое игра разрешает взять сейчас (её же проверка, что у окна), не из «не брать» и не отказанное.
-    // Проверка не вышла (нет в профиле) — по сохранённому списку игры (он бывает устаревшим: выполненное ещё там)
-    private QuestInfo? NextOffer(BrainContext c)
+    // Задания «Доступных», которые игра разрешает взять сейчас (её же проверка, что у окна), не из «не брать». Проверка не вышла
+    // (нет в профиле) — по сохранённому списку игры (он бывает устаревшим: выполненное ещё там)
+    private static List<QuestInfo> Offers(BrainContext c)
     {
         var takeable = QuestOffers.Takeable(c.World, c.Executor.Control.Calls.QuestChecks, c.Settings.Quests, out var problem) ?? [];
         if (problem is not null)
             c.Say("quest-check", $"Проверка «можно взять» не вышла ({problem}) — беру из списка игры", LogLevel.Warning, 60);
+        return takeable.Where(q => q.GiverNpc != 0).ToList();
+    }
 
-        foreach (var quest in takeable.Where(q => q.GiverNpc != 0 && !_refused.Contains(q.Id)))
-        {
-            if (quest.Options.Count == 0)
-                return quest;
+    // «Выполнить одно из подзаданий»: NPC выдаёт подзадание — первое, которое игра разрешает (как пункты его окна); обычное — само
+    private static QuestInfo? Option(BrainContext c, QuestInfo quest)
+    {
+        if (quest.Options.Count == 0)
+            return quest;
 
-            // «Выполнить одно из подзаданий»: NPC выдаёт подзадание — первое, которое игра разрешает (как пункты его окна)
-            var check = c.Executor.Control.Calls.QuestChecks(quest.Options.Select(o => o.Id).ToList());
-            var option = check is { Ok: true, Values: { } codes } && codes.Count == quest.Options.Count
-                ? quest.Options.Where((_, i) => codes[i] == 0).FirstOrDefault()
-                : quest.Options[0];
-            if (option is null)
-            {
-                _refused.Add(quest.Id);
-                continue;
-            }
+        var check = c.Executor.Control.Calls.QuestChecks(quest.Options.Select(o => o.Id).ToList());
+        var option = check is { Ok: true, Values: { } codes } && codes.Count == quest.Options.Count
+            ? quest.Options.Where((_, i) => codes[i] == 0).FirstOrDefault()
+            : quest.Options[0];
+        if (option is null)
+            return null;
 
-            c.Log.Info($"«{quest.Name}» выдаётся подзаданием — беру «{option.Name}»");
-            return option with { GiverNpc = option.GiverNpc != 0 ? option.GiverNpc : quest.GiverNpc };
-        }
-
-        return null;
+        c.Log.Info($"«{quest.Name}» выдаётся подзаданием — беру «{option.Name}»");
+        return option with { GiverNpc = option.GiverNpc != 0 ? option.GiverNpc : quest.GiverNpc };
     }
 
     // Взятое задание не попало в журнал, а игра больше не даёт его взять — выполнилось сразу при взятии (тип 5)
@@ -341,7 +530,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
             c.Log.Info(instant ? $"Задание {_dealTask} выполнено сразу при взятии"
                 : _dealAccept ? $"Взял задание {Title(quests, _dealTask)}" : $"Сдал задание {_dealTask}");
             _tries = 0;
-            _offer = null;
+            (_offers, _plan) = (null, null);
             if (!_dealAccept && _guide.Scripts?.TryGetValue(_dealTask, out var script) == true && script.After.Count > 0)
             {
                 // Окно не закрываем: шаги — у того же NPC
@@ -364,7 +553,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
             {
                 c.Log.Warning($"NPC не даёт задание {_dealTask} ({DealTries} раза) — пропускаю его");
                 _refused.Add(_dealTask);
-                _offer = null;
+                (_offers, _plan) = (null, null);
                 return true;
             }
             return c.RequestStop($"NPC не {(_dealAccept ? "даёт" : "принимает")} задание {_dealTask} ({DealTries} раза) — останавливаюсь");
@@ -436,6 +625,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
+        if (outcome.Action is GatherAction gather && outcome.Status != ActionStatus.Confirmed)
+            _badMines.Add(gather.Item.Id);
     }
 
     public void Reset()
@@ -443,7 +634,11 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
         _stage = Stage.Idle;
         _tries = 0;
         _steps.Clear();
-        _offer = null;
+        (_offers, _plan, _journal, _progress, _current) = (null, null, null, null, null);
+        _options.Clear();
+        _cards.Clear();
+        _reached.Clear();
+        _badMines.Clear();
         _refused.Clear();
         _mobWid = 0;
         _highSince = null;

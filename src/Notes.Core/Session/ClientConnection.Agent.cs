@@ -55,13 +55,14 @@ public sealed partial class ClientConnection
     }
 
     /// <summary>Места задания, ближайшие к <paramref name="from"/> (<see cref="QuestPlaces"/>). Ресурсы читаются при первом вопросе.</summary>
-    public IReadOnlyList<QuestPlace> QuestPlaces(QuestCard card, Position from)
+    public IReadOnlyList<QuestPlace> QuestPlaces(QuestCard card, Position from) => World.QuestPlaces.Of(card, Guide, Mines(), from);
+
+    /// <summary>Какие ресурсы дают предметы заданий (<see cref="MineSources"/>) — читается при первом вопросе.</summary>
+    public MineSources Mines()
     {
         var guide = Guide;
-        MineSources mines;
         lock (_guideGate)
-            mines = _mines ??= MineSources.Read(_game, _roots, _profile, guide.Tids);
-        return World.QuestPlaces.Of(card, guide, mines, from);
+            return _mines ??= MineSources.Read(_game, _roots, _profile, guide.Tids);
     }
 
     /// <summary>Сделки с торговцем рядом (купить, продать, заменить надетое лучшим) — действиями агента.</summary>
