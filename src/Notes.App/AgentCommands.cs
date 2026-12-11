@@ -67,7 +67,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
 
         return command switch
         {
-            "world" => World(place, WorldQuery.From(request)),
+            "world" => World(place, WorldQuery.From(request), enabled),
             "find" => Find(place, Int(request, "tid")),
             "shop" => Shop(place, request),
             "buy" => Buy(place, request),
@@ -101,10 +101,19 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
     private static WorldState Now(Place place)
         => place.Connection.LastWorld ?? throw new ControlException($"{place.Tab.TabTitle}: мир ещё не прочитан");
 
-    private static JToken World(Place place, WorldQuery query)
+    private static JToken World(Place place, WorldQuery query, bool agent)
     {
         var world = WithQuests(place);
         var view = AgentView.World(world, query);
+        // «Доступные» в окне агента — как строит окно игры (проверка игры), без «не брать»; в чужом окне игру не зовём
+        if (agent && query.Has("available") && world.QuestCandidates is not null)
+        {
+            var settings = ControlCommands.OnUi(() => place.Tab.Settings.Quests);
+            if (QuestOffers.Takeable(world, place.Connection.QuestChecks, settings, out var problem) is { } takeable)
+                view["available"] = AgentView.Available(takeable);
+            if (problem is not null)
+                view["availableProblem"] = $"проверка игры не вышла ({problem}) — список игры, бывает устаревшим";
+        }
         if (query.Has("bot"))
             view["bot"] = ControlCommands.OnUi(() => ControlCommands.TabStatus(place.Tab, place.Number));
         return view;

@@ -237,18 +237,11 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
     // Проверка не вышла (нет в профиле) — по сохранённому списку игры (он бывает устаревшим: выполненное ещё там)
     private QuestInfo? NextOffer(BrainContext c)
     {
-        var w = c.World;
-        IEnumerable<QuestInfo> takeable = w.AvailableQuests ?? [];
-        if (w.QuestCandidates is { } candidates)
-        {
-            var check = c.Executor.Control.Calls.QuestChecks(candidates.Select(q => q.Id).ToList());
-            if (check is { Ok: true, Values: { } codes } && codes.Count == candidates.Count)
-                takeable = candidates.Where((_, i) => codes[i] == 0);
-            else
-                c.Say("quest-check", $"Проверка «можно взять» не вышла ({check.Details}) — беру из списка игры", LogLevel.Warning, 60);
-        }
+        var takeable = QuestOffers.Takeable(c.World, c.Executor.Control.Calls.QuestChecks, c.Settings.Quests, out var problem) ?? [];
+        if (problem is not null)
+            c.Say("quest-check", $"Проверка «можно взять» не вышла ({problem}) — беру из списка игры", LogLevel.Warning, 60);
 
-        foreach (var quest in takeable.Where(q => q.GiverNpc != 0 && !_refused.Contains(q.Id) && !c.Settings.Quests.Skips(q.Name)))
+        foreach (var quest in takeable.Where(q => q.GiverNpc != 0 && !_refused.Contains(q.Id)))
         {
             if (quest.Options.Count == 0)
                 return quest;

@@ -90,15 +90,7 @@ public static class AgentView
         Part("host", () => Host(h, full));
         Part("target", () => w.Target is { } t ? Npc(t, h, full: true) : null);
         Part("quests", () => w.Quests is { } quests ? new JArray(quests.Select(q => Quest(q, w, full))) : null);
-        Part("available", () => w.AvailableQuests is { } available
-            ? new JArray(available.Select(q => new JObject
-            {
-                ["id"] = q.Id,
-                ["name"] = q.Name,
-                ["giverNpcTid"] = q.GiverNpc,
-                ["timeLimitSec"] = q.TimeLimitInside > 0 ? q.TimeLimitInside : null,
-            }))
-            : null);
+        Part("available", () => w.AvailableQuests is { } available ? Available(available) : null);
         Part("questItems", () => w.QuestItems is { } items ? new JArray(items.Select(Item)) : null);
         // NPC (и прочие не мобы); мобы — отдельно: сводкой по видам, подробно — каждый
         Part("npcs", () => new JArray(w.Npcs.Where(n => n.Kind != NpcKind.Mob && (full || n.Kind != NpcKind.Pet))
@@ -391,6 +383,15 @@ public static class AgentView
         }
         return good;
     }
+
+    /// <summary>Доступные задания: номер, название, кто даёт, лимит времени (у задания или подзадания).</summary>
+    public static JArray Available(IEnumerable<QuestInfo> quests) => new(quests.Select(q => WithoutNulls(new JObject
+    {
+        ["id"] = q.Id,
+        ["name"] = q.Name,
+        ["giverNpcTid"] = q.GiverNpc,
+        ["timeLimitSec"] = q.TimeLimitInside > 0 ? q.TimeLimitInside : null,
+    })));
 
     // Принятое задание с прогрессом; обычно награды на выбор — только сколько вариантов (сами — в подробном виде)
     private static JObject Quest(QuestInfo q, WorldState w, bool full) => new()

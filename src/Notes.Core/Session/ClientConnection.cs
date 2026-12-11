@@ -362,6 +362,25 @@ public sealed partial class ClientConnection : IDisposable
         }
     }
 
+    /// <summary>
+    /// Можно ли взять задания сейчас — проверка самой игры (<see cref="GameCaller.QuestChecks"/>): 0 — можно, иначе код причины.
+    /// Ничего не шлёт серверу. Звать не из потока окна.
+    /// </summary>
+    public CallResult QuestChecks(IReadOnlyList<int> taskIds)
+    {
+        if (_disposed)
+            return CallResult.Refused("отключено");
+        try
+        {
+            using var calls = GameCalls.Open(_game, _roots, _profile, CallTransport.Window, out var problem);
+            return calls is null ? CallResult.Refused(problem) : calls.Caller.QuestChecks(taskIds);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            return CallResult.Refused(e.Message);
+        }
+    }
+
     // «Вы говорите с Ник: текст» в чат отправителя — по шаблону из файла клиента
     private void ShowWhisperSent(GameCaller caller, string nick, string text)
     {
