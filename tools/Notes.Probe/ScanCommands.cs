@@ -185,7 +185,7 @@ internal static class ScanCommands
         var found = new List<(int Id, uint Address, byte[] Bytes)>();
         foreach (var id in ids)
         {
-            if (reader.FindQuestTemplate(id) is { } address)
+            if (reader.QuestTemplateOf(id) is { } address)
                 found.Add((id, address, game.ReadBytes(address + (uint)from, to - from + 4)));
             else
                 Console.WriteLine($"Задание {id}: записи нет");

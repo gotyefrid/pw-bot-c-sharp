@@ -853,7 +853,13 @@ public sealed class WorldReader
     /// Карточка задания <paramref name="id"/> — принятого или нет (<see cref="QuestCard"/>). Первый вызов обходит все записи и
     /// запоминает, где какая. null — записи нет или заданий нет в профиле.
     /// </summary>
-    public QuestCard? ReadQuestCard(int id)
+    public QuestCard? ReadQuestCard(int id) => QuestTemplateOf(id) is { } at ? ReadQuestCard(at) : null;
+
+    /// <summary>
+    /// Адрес записи задания <paramref name="id"/>: среди «всех» и в журнале персонажа с подзаданиями (такие выдаёт сервер сам).
+    /// Первый вызов обходит все записи и запоминает, где какая. null — нет такого или не читается.
+    /// </summary>
+    public uint? QuestTemplateOf(int id)
     {
         Forget(QuestListBegin());
         // Запись по адресу — уже другое задание (игра пересоздала записи) — строить заново
@@ -875,7 +881,7 @@ public sealed class WorldReader
             foreach (var (number, template) in JournalTemplates())
                 IndexTree(index, number, template);
         }
-        return index.TryGetValue(id, out var at) ? ReadQuestCard(at) : null;
+        return index.TryGetValue(id, out var at) ? at : null;
     }
 
     // Запомнить запись и все её подзадания вглубь
@@ -996,12 +1002,6 @@ public sealed class WorldReader
         }
         return children;
     }
-
-    /// <summary>
-    /// Адрес записи задания <paramref name="id"/>: обход всех заданий (<see cref="QuestTemplates"/>). null — нет такого или не читается.
-    /// </summary>
-    public uint? FindQuestTemplate(int id)
-        => QuestTemplates().Where(t => t.Id == id).Select(t => (uint?)t.Address).FirstOrDefault();
 
     /// <summary>
     /// Все записи заданий: верхнего уровня и подзадания вглубь, по порядку дерева (тысячи записей — для Probe, не для снимка).
