@@ -6,11 +6,12 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 
 namespace Notes.App;
 
-/// <summary>Вариант в выпадающем списке: что добавить и как показать.</summary>
-public sealed record PickOption(string Name, string Text);
+/// <summary>Вариант в выпадающем списке: что добавить и как показать (иконка — у бафов).</summary>
+public sealed record PickOption(string Name, string Text, ImageSource? Icon = null);
 
 /// <summary>
 /// Мультивыбор из списка (как select2): выбранное — «чипсы» с крестиком, «＋ Добавить» — список вариантов с поиском.
