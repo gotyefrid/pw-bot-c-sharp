@@ -54,6 +54,14 @@ public sealed partial class ClientConnection
             return (_cards ??= NewReader()).ReadQuestCard(id);
     }
 
+    /// <summary>Мастера телепортации не дальше <see cref="TeleportPlan.MaxToMaster"/> от перса — и по файлу клиента (<see cref="TeleportWalk.Masters"/>).</summary>
+    public IReadOnlyList<TeleportMaster> TeleportMasters(WorldState world)
+    {
+        var guide = Guide;
+        lock (_guideGate)
+            return TeleportWalk.Masters(world, world.Host.Position, guide, _cards ??= NewReader());
+    }
+
     /// <summary>Места задания, ближайшие к <paramref name="from"/> (<see cref="QuestPlaces"/>). Ресурсы читаются при первом вопросе.</summary>
     public IReadOnlyList<QuestPlace> QuestPlaces(QuestCard card, Position from) => World.QuestPlaces.Of(card, Guide, Mines(), from);
 

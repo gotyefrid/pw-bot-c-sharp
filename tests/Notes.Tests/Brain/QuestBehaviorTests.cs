@@ -41,6 +41,7 @@ public class QuestBehaviorTests
     private readonly Dictionary<int, QuestScript> _scripts = [];
     private readonly Dictionary<int, QuestCard> _cards = [];
     private MineSources _mines = MineSources.Empty;
+    private List<TeleportMaster>? _masters;
     private string? _stopped;
     private IBotRunner? _brain;
     private FakeDriver? _driver;
@@ -72,6 +73,7 @@ public class QuestBehaviorTests
                 {
                     Card = id => _cards.TryGetValue(id, out var card) ? card : null,
                     Mines = () => _mines,
+                    Masters = _masters is null ? null : _ => _masters,
                 }, land: _land);
             _brain.StopRequested += reason => _stopped = reason;
             return _brain;
@@ -566,6 +568,49 @@ public class QuestBehaviorTests
 
         Assert.Empty(_actions.Calls);
         Assert.Null(_stopped);
+    }
+
+    // Сдать далеко (2000 м); мастер — по файлу клиента в 60 м (снимок его не видит), его точка 7 — у NPC сдачи
+    private void FarTurnInWithMaster(params int[] open)
+    {
+        _world.Quests = [KillMoths(10)];
+        _points[(int)Elder] = [new Position(2000, 0, 0)];
+        _masters = [new TeleportMaster(4000, "Мастер", new Position(60, 0, 0), [new TeleportPoint(2, 7, "У старейшины", new Position(1980, 0, 0), 200)])];
+        _world.OpenWaypoints = [.. open];
+    }
+
+    [Fact]
+    public void FarStep_PointOpen_GoesToMasterFromFile()
+    {
+        FarTurnInWithMaster(7);
+
+        Tick();
+
+        Assert.Equal(["drive (60,0; 0,0; h 0,0) дальность 4,5 — Мастер"], _actions.Calls);
+    }
+
+    [Fact]
+    public void FarStep_MasterInSight_AsksForPoint()
+    {
+        // Подошли к мастеру: «привет», через секунду — просьба точки (номер строки в его списке)
+        FarTurnInWithMaster(7);
+        AddNpc(0x80104000, 4000, "Мастер", 60);
+        _world.Position = new Position(58, 0, 0);
+
+        Tick();
+        Tick(1.1);
+
+        Assert.Contains("teleport 2", _actions.Calls);
+    }
+
+    [Fact]
+    public void FarStep_PointClosed_Walks()
+    {
+        FarTurnInWithMaster(8);
+
+        Tick();
+
+        Assert.Equal([$"drive (2000,0; 0,0; h 0,0) дальность 4,5 — NPC {Elder}"], _actions.Calls);
     }
 
     [Fact]

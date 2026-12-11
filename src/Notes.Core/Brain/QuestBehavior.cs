@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
+using Notes.Core.Brain.Follow;
 using Notes.Core.Brain.Quests;
 using Notes.Core.GameFiles;
 using Notes.Core.Logging;
@@ -21,6 +22,11 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
 
     /// <summary>Какие ресурсы дают предметы заданий (читается при первом вопросе); null — не знаем: «собрать» встанет с причиной.</summary>
     public Func<MineSources>? Mines { get; init; }
+
+    /// <summary>
+    /// Мастера телепортации рядом с персом — видимые и по файлу клиента (снимок дальних не видит); null — без телепортов, пешком.
+    /// </summary>
+    public Func<WorldState, IReadOnlyList<TeleportMaster>>? Masters { get; init; }
 }
 
 /// <summary>
@@ -107,6 +113,23 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
     // Поход водителя к NPC: кончился, а до разговора не дошли (стоим под ним, на его пол не дойти) — ждать и встать с причиной
     private DriveAction? _npcDrive;
 
+    // Телепорт по дороге: для какого шага уже решали (телепорт или пешком), текущая поездка, точки и мастера, с которыми не вышло
+    private (QuestStepKind Kind, int Quest)? _tripFor;
+    private Trip? _trip;
+    private readonly HashSet<int> _tripRefused = [];
+    private readonly HashSet<int> _noMaster = [];
+    // После телепорта перс у точки ближе этого, м (как у агента)
+    private const float AtPoint = 20f;
+    // Мастер стоит не точно на месте из файла: ищем его в снимке не дальше, м; дошли ближе Arrived, а его нет — мастера там нет
+    private const float MasterSearch = 30f;
+    private const float Arrived = 8f;
+
+    private sealed class Trip(TeleportChoice choice)
+    {
+        public TeleportChoice Choice { get; } = choice;
+        public NpcDeal? Deal { get; set; }
+    }
+
     public QuestBehavior(QuestGuide guide) => _guide = guide;
 
     public string Name => "задания";
@@ -158,6 +181,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
                 return c.RequestStop("Не вижу доступных заданий (на этом сервере не найдены) — возьмите задание в игре и нажмите «Старт»");
             return c.RequestStop("Задания закончились: в «Доступных» только те, что в списке «не брать»");
         }
+
+        if (Teleport(c, step))
+            return true;
 
         var quest = step.Quest;
         switch (step.Kind)
@@ -589,6 +615,76 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
 
     // Идти водителем (в воздухе — лётом); уже идём так же (те же опции: моб того же вида, места мобов) — цель сдвинулась: новый
     // путь водитель возьмёт сам (сдвиг > 3 м, не чаще 1 с); к другому — новый поход
+    // Новый шаг с местом — раз решить, быстрее ли через мастера телепортации (TeleportPlan: открытые точки, мастера и за краем
+    // снимка); телепорт — дойти до мастера, попросить точку (NpcDeal), дальше шаг как обычно. Не вышло — пешком
+    private bool Teleport(BrainContext c, QuestPlanStep step)
+    {
+        if (_trip is null)
+        {
+            if ((step.Kind, step.Quest.Id) == _tripFor || _guide.Masters is null || !c.Settings.Walk.Teleport)
+                return false;
+            // Места нет (карточек нет на сервере) — NPC шага по файлу клиента, как у Visit
+            var npcTid = step.Kind switch { QuestStepKind.TurnIn => step.Quest.AwardNpc, QuestStepKind.Take => step.Quest.GiverNpc, _ => 0u };
+            if ((step.Place?.At ?? (npcTid == 0 ? null : _guide.Points.Nearest((int)npcTid, c.World.Host.Position))) is not { } goal)
+                return false;
+            _tripFor = (step.Kind, step.Quest.Id);
+            var w = c.World;
+            var masters = _guide.Masters(w).Where(m => !_noMaster.Contains(m.Tid));
+            var choice = TeleportPlan.Choose(w.Host.Position, goal, masters, w.Host.Money, w.Host.RunSpeed ?? NavCosts.RunSpeed, _tripRefused,
+                out var why, w.OpenWaypoints);
+            c.Log.Info($"Задания: {step.What} — {why}");
+            if (choice is null)
+                return false;
+            _trip = new Trip(choice);
+        }
+        return Travel(c, _trip);
+    }
+
+    private bool Travel(BrainContext c, Trip trip)
+    {
+        var (master, point) = (trip.Choice.Master, trip.Choice.Point);
+        Status = $"задания: телепорт в «{point.Name}» — {master.Name}";
+        if (trip.Deal is null)
+        {
+            var w = c.World;
+            var npc = w.Npcs.Where(n => n.Tid == master.Tid && !n.IsDead && n.Position.HorizontalDistanceTo(master.At) <= MasterSearch)
+                .OrderBy(n => n.Offset.Direct).FirstOrDefault();
+            if (npc is null)
+            {
+                if (w.Host.Position.HorizontalDistanceTo(master.At) > Arrived)
+                    return Walk(c, master.At, new DriveOptions { Reach = Reach.Npc, Near = master.At, What = master.Name });
+                c.Log.Warning($"Задания: {master.Name} у места из файла клиента нет — иду пешком");
+                _noMaster.Add(master.Tid);
+                return Abandon(c);
+            }
+            ForgetWalk(c);
+            // Номер строки — из списка видимого мастера (у мастера по файлу он тот же)
+            var p = npc.Teleports?.FirstOrDefault(t => t.Id == point.Id) ?? point;
+            trip.Deal = new NpcDeal(npc.Tid, p.Id, $"телепорт в «{p.Name}»", () => new NpcTeleportAction(p.Index, p.Name),
+                s => s.Host.Position.HorizontalDistanceTo(p.Position) <= AtPoint, $"Телепорт в «{p.Name}» ✓", $"телепортировал в «{p.Name}»");
+        }
+
+        switch (trip.Deal.Tick(c))
+        {
+            case DealStep.Going:
+                return true;
+            case DealStep.Failed:
+                c.Log.Warning($"Задания: телепорт в «{point.Name}» не вышел ({trip.Deal.Failed}) — больше её не прошу, иду пешком");
+                _tripRefused.Add(point.Id);
+                return Abandon(c);
+        }
+        // Перс у точки — план заново (ближайшее — уже отсюда)
+        (_trip, _plan) = (null, null);
+        return true;
+    }
+
+    private bool Abandon(BrainContext c)
+    {
+        _trip = null;
+        ForgetWalk(c);
+        return true;
+    }
+
     private static bool Walk(BrainContext c, Position goal, DriveOptions options)
     {
         options = options with { Costs = DriveWalk.Costs(c) };
@@ -643,6 +739,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
         _mobWid = 0;
         _highSince = null;
         _npcDrive = null;
+        (_trip, _tripFor) = (null, null);
+        _tripRefused.Clear();
+        _noMaster.Clear();
         _skip.Clear();
         _visited.Clear();
         Status = null;

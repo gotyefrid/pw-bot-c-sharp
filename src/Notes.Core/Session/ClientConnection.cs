@@ -207,7 +207,7 @@ public sealed partial class ClientConnection : IDisposable
             if (map is not null)
                 _logger.For(LogSources.Brain).Info($"Карта: {map}");
             var travel = Travel(map?.Folder ?? MapInfo.MainWorld);
-            var quests = mode == BotMode.LevelUp ? LoadQuestGuide() with { Card = QuestCard, Mines = Mines } : null;
+            var quests = mode == BotMode.LevelUp ? LoadQuestGuide() with { Card = QuestCard, Mines = Mines, Masters = TeleportMasters } : null;
             // Запас агра — из настроек мозга (их меняют на ходу); мозга ещё нет — из настроек запуска
             IBotRunner? made = null;
             driver = OpenDriver(travel, calls.Caller, () => (made as BotBrain)?.AggroMargin ?? settings.Walk.AggroMargin);
