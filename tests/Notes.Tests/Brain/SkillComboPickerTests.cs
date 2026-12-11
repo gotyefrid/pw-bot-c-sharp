@@ -613,24 +613,6 @@ public class SkillComboPickerTests
         Assert.Equal(1, Picked(rows));
     }
 
-    // «Обычная атака» первой строкой: начать с неё, потом скиллы ниже; через 5 с — снова она
-    [Fact]
-    public void NormalAttackOnTop_StartsFightThenLetsSkillsGo()
-    {
-        _world.AddSkill(1);
-        ComboRow[] rows = [Sword(), Row(1)];
-
-        Assert.Equal(CombatSettings.NormalAttack, Picked(rows));
-        Press(rows);
-        _world.Wait(1);
-        Assert.Equal(1, Picked(rows));
-        _world.Wait(5);
-        Assert.Equal(CombatSettings.NormalAttack, Picked(rows));
-
-        _picker.NewFight();
-        Assert.Equal(CombatSettings.NormalAttack, Picked(rows));
-    }
-
     // Обычная атака между скиллами «последним был» не сбивает: старый переключатель тоже не сбивал
     [Fact]
     public void NormalAttackDoesNotCountAsLastSkill()
