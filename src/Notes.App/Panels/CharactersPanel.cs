@@ -53,6 +53,7 @@ public sealed class CharactersPanel : ObservableObject
         _open = open;
         AddCommand = new RelayCommand(Add);
         EditCommand = new RelayCommand(Edit, () => Selected is not null);
+        DuplicateCommand = new RelayCommand(Duplicate, () => Selected is not null);
         RemoveCommand = new RelayCommand(Remove, () => Selected is not null);
         OpenCommand = new RelayCommand(Open, () => Selected is not null);
         var list = _book.Load(out var problem);
@@ -79,6 +80,7 @@ public sealed class CharactersPanel : ObservableObject
 
     public ICommand AddCommand { get; }
     public ICommand EditCommand { get; }
+    public ICommand DuplicateCommand { get; }
     public ICommand RemoveCommand { get; }
     public ICommand OpenCommand { get; }
 
@@ -101,6 +103,17 @@ public sealed class CharactersPanel : ObservableObject
             Save(new CharacterDraft(row.Account.Clone(), _servers, _gamePath, isNew: false));
     }
 
+    /// <summary>Ещё один персонаж того же аккаунта: копия записи (логин, пароль, клиент) с новым номером — останется поменять ник.</summary>
+    private void Duplicate()
+    {
+        if (Selected is not { } row)
+            return;
+
+        var copy = row.Account.Clone();
+        copy.Id = Guid.NewGuid().ToString("N");
+        Save(new CharacterDraft(copy, _servers, _gamePath, isNew: false, isCopy: true));
+    }
+
     private void Save(CharacterDraft draft)
     {
         if (EditRequested?.Invoke(draft) != true)
@@ -109,8 +122,9 @@ public sealed class CharactersPanel : ObservableObject
         try
         {
             var account = draft.Result();
+            var added = Rows.All(r => r.Account.Id != account.Id);
             Show(_book.Save(account), account.Id);
-            _log.Info($"Персонажи: {(draft.IsNew ? "добавлен" : "изменён")} {account.Nick} ({ServerName(account.Server)})");
+            _log.Info($"Персонажи: {(added ? "добавлен" : "изменён")} {account.Nick} ({ServerName(account.Server)})");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -164,8 +178,11 @@ public sealed class CharacterDraft : ObservableObject
     private readonly CharacterAccount _account;
     private readonly Func<string, string?> _gamePath;
 
-    public CharacterDraft(CharacterAccount account, IReadOnlyList<ServerProfile> servers, Func<string, string?> gamePath, bool isNew)
+    /// <param name="isNew">Пароль обязателен; иначе пустой — оставить прежний (у копии — пароль исходной записи).</param>
+    public CharacterDraft(CharacterAccount account, IReadOnlyList<ServerProfile> servers, Func<string, string?> gamePath, bool isNew,
+        bool isCopy = false)
     {
+        _isCopy = isCopy;
         _account = account;
         _gamePath = gamePath;
         IsNew = isNew;
@@ -178,9 +195,11 @@ public sealed class CharacterDraft : ObservableObject
         ClearExeCommand = new RelayCommand(() => ExePath = "", () => ExePath.Length > 0);
     }
 
+    private readonly bool _isCopy;
+
     public bool IsNew { get; }
 
-    public string Title => IsNew ? "Новый персонаж" : $"Персонаж {_account.Nick}";
+    public string Title => IsNew ? "Новый персонаж" : _isCopy ? $"Копия персонажа {_account.Nick}" : $"Персонаж {_account.Nick}";
 
     public IReadOnlyList<ServerProfile> Servers { get; }
 

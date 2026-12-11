@@ -44,6 +44,8 @@
         <StackPanel Orientation="Horizontal">
           <Button Style="{StaticResource ButtonBase}" Content="Добавить" Command="{Binding AddCommand}" />
           <Button Style="{StaticResource ButtonBase}" Content="Изменить" Margin="6,0,0,0" Command="{Binding EditCommand}" />
+          <Button Style="{StaticResource ButtonBase}" Content="Дублировать" Margin="6,0,0,0" Command="{Binding DuplicateCommand}"
+                  ToolTip="Ещё один персонаж того же аккаунта: та же запись (логин, пароль, клиент), останется поменять ник" />
           <Button Style="{StaticResource ButtonBase}" Content="Удалить" Margin="6,0,0,0" Command="{Binding RemoveCommand}" />
         </StackPanel>
       </DockPanel>
