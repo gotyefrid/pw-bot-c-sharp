@@ -306,6 +306,60 @@ internal static class WorldCommands
     }
 
     /// <summary>Принятые задания — сверить с окном «Задания» в игре: дерево, цель, прогресс, кому сдать.</summary>
+    /// <summary>Карточки заданий по номерам — всё, что знает запись задания (<see cref="QuestCard"/>). questcard ID...</summary>
+    public static int QuestCards(ServerProfile profile, GameProcess game, string[] args)
+    {
+        var clients = Notes.Core.Clients.NativeWindows.FindClientProcesses();
+        var ids = args.TakeWhile(a => a != "--server").Select(a => int.TryParse(a, out var n) ? n : 0)
+            .Where(n => n > 0 && !clients.Contains(n)).ToList();
+        if (ids.Count == 0)
+        {
+            Console.WriteLine("Нужно: questcard ID...");
+            return 1;
+        }
+
+        var reader = new WorldReader(game, GameRoots.Find(game, game.MainModuleBase, profile.Data), profile.Data);
+        foreach (var id in ids)
+        {
+            if (reader.ReadQuestCard(id) is not { } c)
+            {
+                Console.WriteLine($"{id}: записи нет");
+                continue;
+            }
+            var q = c.Quest;
+            string? List<T>(IReadOnlyList<T>? items, Func<T, string> text) => items is { Count: > 0 } ? string.Join(", ", items.Select(text)) : null;
+            void Line(string name, object? value)
+            {
+                if (value is not null and not "")
+                    Console.WriteLine($"  {name}: {value}");
+            }
+
+            Console.WriteLine($"{q.Id} «{q.Name}» — цель: {QuestGoals.Text(q.Goal)}");
+            Line("текст", c.Text);
+            Line("даёт", q.GiverNpc == 0 ? null : $"NPC {q.GiverNpc}");
+            Line("сдать", c.ByNpc switch { true => $"NPC {q.AwardNpc}", false => "само", _ => null });
+            Line("уровень", c.MinLevel is null ? null : $"{c.MinLevel}–{c.MaxLevel}, рекомендуемый {c.SuggestedLevel}");
+            Line("сначала сдать", List(c.PreviousQuests, p => p.ToString()));
+            Line("классы", List(c.Classes, k => PlayerClasses.Name(k) ?? k.ToString()));
+            Line("нужно предметов", List(c.NeedItems, i => $"{i.Tid} ×{i.Need}"));
+            Line("нужно денег", c.NeedMoney is > 0 ? c.NeedMoney : null);
+            Line("нужно репутации", c.NeedReputation is > 0 ? c.NeedReputation : null);
+            Line("выдают", List(c.GivenItems, i => $"{i.Tid} ×{i.Need}"));
+            Line("правила", string.Join(", ", new[] { c.CanGiveUp == true ? "можно отказаться" : null, c.CanRedo == true ? "можно повторить" : null,
+                c.FailOnDeath == true ? "провал при смерти" : null, q.TimeLimit > 0 ? $"лимит {q.TimeLimit} с" : null }.Where(s => s is not null)));
+            Line("мобы", List(q.Monsters, m => $"{m.Tid} ×{m.Need}" + (m.DropItem != 0 ? $" (предмет {m.DropItem} ×{m.DropNeed})" : "")));
+            Line("предметы", List(q.Items, i => $"{i.Tid} ×{i.Need}"));
+            Line("принести денег", c.MoneyWanted is > 0 ? c.MoneyWanted : null);
+            Line("дойти до", List(c.Zones, z => $"({z.From.X:0}..{z.To.X:0}; {z.From.Y:0}..{z.To.Y:0}), карта {c.ZoneMap}"));
+            Line("подождать", q.Goal == 5 ? $"{c.WaitSeconds} с" : null);
+            Line("награда", c.Award is { } a ? $"деньги {a.Money}, опыт {a.Exp}, дух {a.Spirit}, репутация {a.Reputation}" : null);
+            Line("на выбор", List(q.RewardChoices, choice => "[" + string.Join(" + ", choice.Select(r => $"{r.Tid} ×{r.Count}")) + "]"));
+            Line("подзадания", List(c.Parts, p => $"{p.Id} «{p.Name}»"));
+            Line("одно из", List(q.Options, o => $"{o.Id} «{o.Name}»"));
+        }
+        return 0;
+    }
+
     public static int Quests(ServerProfile profile, GameProcess game)
     {
         var reader = CreateReader(profile, game, out _);
