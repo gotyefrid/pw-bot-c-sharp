@@ -266,7 +266,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         _offers ??= Offers(c);
         var mines = _guide.Mines;
         _plan = QuestPlanner.Plan(c.World, quests, _offers.Where(q => !_refused.Contains(q.Id)), Card,
-            (card, at) => QuestPlaces.Of(card, _guide.Points, mines?.Invoke() ?? MineSources.Empty, at), c.World.Host.Position, _reached);
+            (card, at) => QuestPlaces.Of(card, _guide.Points, mines?.Invoke() ?? MineSources.Empty, at), c.World.Host.Position, _reached,
+            q => Skipped(c, q));
         _plannedAt = c.Now;
         return _plan;
     }
@@ -313,13 +314,14 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     {
         QuestStepKind.Take when s.Place is { Kind: QuestPlaceKind.Delivery } zone => zone.At is not null && !_refused.Contains(s.Quest.Id),
         QuestStepKind.Take => NpcKnown(c, (_options.TryGetValue(s.Quest.Id, out var option) ? option : s.Quest).GiverNpc),
-        QuestStepKind.TurnIn => Taken(c, s.Quest) && !Skipped(c, s.Quest) && NpcKnown(c, s.Quest.AwardNpc),
+        QuestStepKind.TurnIn => Taken(c, s.Quest) && (s.Along || !Skipped(c, s.Quest)) && NpcKnown(c, s.Quest.AwardNpc),
         QuestStepKind.Do => Taken(c, s.Quest) && !Skipped(c, s.Quest) && Knows(s.Quest.Goal) && !_blocked.Contains(s.Quest.Id) && !Later(c, s.Quest.Id)
                             && (s.Quest.Goal != QuestGoals.Reach || s.Place?.At is not null),
         _ => false,
     };
 
-    // Само задание или его родитель в списке «не брать» — уже взятое не делаем и не сдаём (игрок откажется сам или оставит)
+    // Само задание или его родитель в списке «не брать» — уже взятое не делаем и не сдаём (игрок откажется сам или оставит); выполнилось
+    // само — сдаём, если NPC по пути (QuestPlanStep.Along)
     private static bool Skipped(BrainContext c, QuestInfo quest)
     {
         for (var (q, depth) = (quest, 0); q is not null && depth < 8; depth++)

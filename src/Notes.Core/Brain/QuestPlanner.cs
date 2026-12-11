@@ -15,6 +15,9 @@ public enum QuestStepKind { Take, Do, Wait, TurnIn }
 public sealed record QuestPlanStep(QuestStepKind Kind, QuestInfo Quest, QuestPlace? Place, string What)
 {
     public float? Distance { get; init; }
+
+    /// <summary>Сдать попутно: задание из «не брать» выполнилось само, NPC рядом или по пути к следующему делу.</summary>
+    public bool Along { get; init; }
 }
 
 /// <summary>План: шаги по порядку и заметки (что сделается само, чего бот не умеет, чьих мест не знаем).</summary>
@@ -27,11 +30,13 @@ public sealed record QuestPlan(IReadOnlyList<QuestPlanStep> Steps, IReadOnlyList
 /// <see cref="AlongDetour"/>): убийства засчитаются сразу во все. Задание с лимитом времени: взял — дальше сразу его цель и сдача. Сдаётся само — шага
 /// «сдать» нет. Цепочки: после сдачи задания сервер сразу выдаёт следующее (<see cref="QuestAward.NextQuest"/>) — за ним к NPC не
 /// идём, его цель — в плане после сдачи прошлого; выдаётся само (<see cref="QuestCard.AutoDeliver"/>) — тоже не идём, а если только
-/// в зоне — идём в зону. Служебное задание без названия подписано номером.
+/// в зоне — идём в зону. Задание из «не брать» (<c>skipped</c>), которое выполнилось само, — сдать, если NPC по пути
+/// (<see cref="QuestPlanStep.Along"/>). Служебное задание без названия подписано номером.
 /// </summary>
 public static class QuestPlanner
 {
-    // Крюк к NPC по пути (взять задание на тех же мобов перед походом к ним) — не больше, м: ≈20 с бегом
+    // Крюк к NPC по пути (взять задание на тех же мобов перед походом к ним, сдать выполненное из «не брать») — не больше, м:
+    // ≈20 с бегом
     private const float AlongDetour = 100f;
 
     private sealed class Node(QuestStepKind kind, QuestInfo quest, QuestCard? card, string what, Func<QuestPlace, bool>? where)
@@ -49,10 +54,11 @@ public static class QuestPlanner
     /// План для персонажа в <paramref name="from"/>: <paramref name="taken"/> — принятые задания (с прогрессом из снимка
     /// <paramref name="w"/>), <paramref name="offers"/> — которые можно взять. <paramref name="card"/> — карточка по номеру,
     /// <paramref name="places"/> — места задания, ближайшие к точке. <paramref name="reached"/> — задания «дойти до места», где
-    /// персонаж уже побывал (игра это засчитала).
+    /// персонаж уже побывал (игра это засчитала). <paramref name="skipped"/> — задание в списке «не брать» (само или родитель).
     /// </summary>
     public static QuestPlan Plan(WorldState w, IEnumerable<QuestInfo> taken, IEnumerable<QuestInfo> offers, Func<int, QuestCard?> card,
-        Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, Position from, ICollection<int>? reached = null)
+        Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, Position from, ICollection<int>? reached = null,
+        Func<QuestInfo, bool>? skipped = null)
     {
         var notes = new List<string>();
         var nodes = new List<Node>();
@@ -60,11 +66,17 @@ public static class QuestPlanner
         var offered = offers.Where(o => journal.All(t => t.Id != o.Id)).ToList();
         // Сдали — сервер сразу выдаёт следующее: номер следующего → последний шаг прошлого (null — у прошлого шагов нет)
         var chained = new Dictionary<int, Node?>();
+        // Задания из «не брать» и те из них, что уже выполнены
+        var skips = new HashSet<int>();
+        var spare = new HashSet<int>();
         // Действует подзадание: у задания из подзаданий своей цели нет; следующее после сдачи бывает и у родителя
         foreach (var q in journal)
         {
             var c = card(q.Id);
-            var work = q.Goal == QuestGoals.Parts ? [] : Work(w, q, c, done: Done(w, q, c, reached), taken: null, notes);
+            var done = Done(w, q, c, reached);
+            if (skipped?.Invoke(q) == true && skips.Add(q.Id) && done)
+                spare.Add(q.Id);
+            var work = q.Goal == QuestGoals.Parts ? [] : Work(w, q, c, done, taken: null, notes);
             nodes.AddRange(work);
             if (c?.Award?.NextQuest is int next and not 0)
             {
@@ -99,7 +111,7 @@ public static class QuestPlanner
                 nodes.AddRange(Work(w, q, c, done: false, taken: take, notes));
         }
 
-        return new QuestPlan(Order(nodes, card, places, from, notes), notes);
+        return new QuestPlan(Order(nodes, card, places, from, notes, skips, spare), notes);
     }
 
     /// <summary>Название в кавычках; служебное задание без названия — «служебное» и номер.</summary>
@@ -151,7 +163,7 @@ public static class QuestPlanner
 
     // Ближайший следующий шаг из тех, что можно делать; взятое задание с лимитом — его шаги подряд
     private static List<QuestPlanStep> Order(List<Node> nodes, Func<int, QuestCard?> card,
-        Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, Position from, List<string> notes)
+        Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, Position from, List<string> notes, HashSet<int> skips, HashSet<int> spare)
     {
         var steps = new List<QuestPlanStep>();
         var done = new HashSet<Node>();
@@ -169,7 +181,7 @@ public static class QuestPlanner
             var best = ranked.First();
             // Перед походом к мобам — взять у NPC по пути задания на тех же мобов: одно убийство игра засчитает во все. С лимитом
             // времени — нет: его время пошло бы раньше
-            if (best.Node.Kind == QuestStepKind.Do && best.Place is { Kind: QuestPlaceKind.Monster, At: { } mobs } spot
+            if (best.Node.Kind == QuestStepKind.Do && !skips.Contains(best.Node.Quest.Id) && best.Place is { Kind: QuestPlaceKind.Monster, At: { } mobs } spot
                 && ranked.Where(x => x.Node.Kind == QuestStepKind.Take && x.Node.Quest is { TimeLimit: 0, TimeLimitInside: 0 }
                                      && x.Node.Quest.Monsters.Any(m => m.Tid == spot.Tid)
                                      && x.Place is { Kind: QuestPlaceKind.Giver, At: { } giver } && Detour(here, giver, mobs) <= AlongDetour)
@@ -179,7 +191,12 @@ public static class QuestPlanner
             done.Add(best.Node);
             if (best.Node.Where is not null && best.Place?.At is null && unknown.Add(best.Node.Quest.Id))
                 notes.Add($"{Title(best.Node.Quest)}: где {best.Node.What.Split(':').Last().Trim()} — места не знаем");
-            steps.Add(new QuestPlanStep(best.Node.Kind, best.Node.Quest, best.Place, best.Node.What) { Distance = best.Distance });
+            // Из «не брать», а выполнилось само (бьём тех же мобов для другого) — сдать, если NPC по пути к ближайшему делу или рядом
+            var along = best.Node.Kind == QuestStepKind.TurnIn && spare.Contains(best.Node.Quest.Id) && best.Place?.At is { } npc
+                        && (ranked.FirstOrDefault(x => !skips.Contains(x.Node.Quest.Id) && x.Place?.At is not null).Place?.At is { } goal
+                            ? Detour(here, npc, goal) : npc.HorizontalDistanceTo(here)) <= AlongDetour;
+            steps.Add(new QuestPlanStep(best.Node.Kind, best.Node.Quest, best.Place, best.Node.What + (along ? " попутно: в «не брать», выполнено" : ""))
+                { Distance = best.Distance, Along = along });
             if (best.Place?.At is { } next)
                 here = next;
             rush = best.Node.Kind == QuestStepKind.Take && (best.Node.Quest.TimeLimit > 0 || best.Node.Quest.TimeLimitInside > 0) ? best.Node

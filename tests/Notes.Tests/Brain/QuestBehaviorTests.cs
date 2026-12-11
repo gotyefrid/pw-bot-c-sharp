@@ -506,6 +506,61 @@ public class QuestBehaviorTests
         Assert.Equal("drive (500,0; 0,0; h 0,0) — месту, где водятся моб 2100", _actions.Calls.Last(c => c.StartsWith("drive (")));
     }
 
+    // «Путь героя» — подзадание «Отважного сердца» из «не брать» (родитель сдаётся сам): вожаков набили для другого задания —
+    // старейшина в 2 м по пути, сдаём; родителю — ничего
+    [Fact]
+    public void SkippedQuestDoneByTheWay_NpcNear_TurnedIn()
+    {
+        SkippedHero(done: 5, elderAt: 2);
+        AddNpc(0x801000FD, Elder, "Старейшина", 2);
+
+        Tick();
+        Tick(1.1);
+
+        Assert.Equal(["npc-hello", "return-task 1401"], _actions.Calls);
+    }
+
+    [Fact]
+    public void SkippedQuestNotDone_NpcNear_NotDoneNorTurnedIn()
+    {
+        SkippedHero(done: 3, elderAt: 2);
+        AddNpc(0x801000FD, Elder, "Старейшина", 2);
+
+        Tick();
+        Tick(1.1);
+
+        Assert.DoesNotContain("npc-hello", _actions.Calls);
+        Assert.Equal("drive (-500,0; 0,0; h 0,0) — месту, где водятся моб 2100", _actions.Calls.Last(c => c.StartsWith("drive (")));
+    }
+
+    // Старейшина в 300 м в другую сторону от дела (крюк 600 м) — не сдаём
+    [Fact]
+    public void SkippedQuestDone_NpcFar_NotTurnedIn()
+    {
+        SkippedHero(done: 5, elderAt: 300);
+
+        Tick();
+
+        Assert.Equal("drive (-500,0; 0,0; h 0,0) — месту, где водятся моб 2100", _actions.Calls.Last(c => c.StartsWith("drive (")));
+    }
+
+    // Родитель «Отважное сердце» (из подзаданий, сдаётся сам, в «не брать»), его «Путь героя» — убить 5 вожаков (2000),
+    // сдать старейшине; «Другое» — мобы 2100 в 500 м за спиной
+    private void SkippedHero(int done, float elderAt)
+    {
+        var parent = new QuestInfo(1400, "Отважное сердце", 0, QuestGoals.Parts, 0, [], []);
+        var hero = new QuestInfo(1401, "Путь героя", 1400, QuestGoals.Kill, Elder, [new QuestTarget(2000, 5, done)], []);
+        var other = new QuestInfo(1300, "Другое", 0, QuestGoals.Kill, Elder, [new QuestTarget(2100, 5, 0)], []);
+        _world.Quests = [parent, hero, other];
+        _cards[parent.Id] = new QuestCard(parent) { ByNpc = false };
+        _cards[hero.Id] = new QuestCard(hero);
+        _cards[other.Id] = new QuestCard(other);
+        _points[2000] = [new Position(50, 0, 0)];
+        _points[2100] = [new Position(-500, 0, 0)];
+        _points[(int)Elder] = [new Position(elderAt, 0, 0)];
+        _settings.Quests.SkipNames.Add("Отважное сердце");
+    }
+
     [Fact]
     public void AllSpotsOffMesh_NothingElse_StopsWithReason()
     {

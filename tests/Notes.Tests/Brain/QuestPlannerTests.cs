@@ -36,9 +36,10 @@ public class QuestPlannerTests
 
     private readonly FakeWorld _world = new();
 
-    private QuestPlan Plan(IEnumerable<QuestInfo> taken, IEnumerable<QuestInfo> offers, ICollection<int>? reached = null)
+    private QuestPlan Plan(IEnumerable<QuestInfo> taken, IEnumerable<QuestInfo> offers, ICollection<int>? reached = null,
+        System.Func<QuestInfo, bool>? skipped = null)
         => QuestPlanner.Plan(_world.Snapshot(), taken, offers, id => _cards.TryGetValue(id, out var c) ? c : null,
-            (card, at) => QuestPlaces.Of(card, _guide, MineSources.Empty, at), new Position(0, 0, 0), reached);
+            (card, at) => QuestPlaces.Of(card, _guide, MineSources.Empty, at), new Position(0, 0, 0), reached, skipped);
 
     private static string[] Steps(QuestPlan plan) => plan.Steps.Select(s => s.What).ToArray();
 
@@ -92,6 +93,22 @@ public class QuestPlannerTests
         Assert.Equal("«Волки»: убить", Steps(Plan([wolves], [Kill(2, "Далеко", Elder, Elder, Wolf)]))[0]);
         Assert.Equal("«Волки»: убить", Steps(Plan([wolves], [Kill(3, "Медведи", Hunter, Hunter, Bear)]))[0]);
         Assert.Equal("«Волки»: убить", Steps(Plan([wolves], [Kill(4, "На время", Hunter, Hunter, Wolf, limit: 300)]))[0]);
+    }
+
+    // Из «не брать», а выполнилось само: стражник по пути к волкам — сдать попутно; NPC в 500 м, а дел больше нет — нет
+    [Fact]
+    public void Skipped_done_quest_is_turned_in_only_along_the_way()
+    {
+        var wolves = Kill(1, "Волки", Elder, Elder, Wolf);
+        var hero = Kill(2, "Путь героя", Guard, Guard, Bear, done: 5);
+        var far = Kill(3, "Далёкий путь", Elder, Far, Bear, done: 5);
+        var undone = Kill(4, "Не сделано", Guard, Guard, Bear);
+        bool Skipped(QuestInfo q) => q.Id != 1;
+
+        var near = Plan([wolves, hero], [], skipped: Skipped).Steps.Single(s => s.Quest.Id == 2);
+        Assert.Equal(("сдать «Путь героя» попутно: в «не брать», выполнено", true), (near.What, near.Along));
+        Assert.False(Plan([far], [], skipped: Skipped).Steps.Single().Along);
+        Assert.DoesNotContain(Plan([undone], [], skipped: Skipped).Steps, s => s.Along);
     }
 
     [Fact]
