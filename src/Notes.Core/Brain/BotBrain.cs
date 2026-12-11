@@ -175,6 +175,7 @@ public sealed class BotBrain : IBotRunner
             _context.Fight.Abort();
             _context.Fight.Prey = 0;
             _context.Fight.LootSpots.Clear();
+            _context.Flight.Reset();
             _busy = null;
             foreach (var behavior in _behaviors)
                 behavior.Reset();
@@ -220,6 +221,7 @@ public sealed class BotBrain : IBotRunner
     {
         foreach (var outcome in _context.TakeOutcomes())
         {
+            _context.Flight.OnOutcome(_context, outcome);
             if (outcome.Action.Owner is not IBehavior owner)
                 continue;
 

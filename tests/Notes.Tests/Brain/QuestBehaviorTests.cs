@@ -1095,4 +1095,113 @@ public class QuestBehaviorTests
         Tick();
         Assert.Contains("Проводить купца", _stopped);
     }
+
+    // «Использовать полёт»: Наставница в 200 м; лётом 30 + 1,5 с взлёт против 60 с пешком
+    private void FarMentorFlyingFaster()
+    {
+        AddNpc(0x80103F91, Mentor, "Наставница", 200);
+        Driver.Estimates = (_, _) => (60f, 30f);
+    }
+
+    [Fact]
+    public void UseFlightOff_WalksEvenIfFlyingIsFaster()
+    {
+        FarMentorFlyingFaster();
+
+        Tick();
+
+        Assert.Equal(["drive (200,0; 0,0; h 0,0) дальность 4,5 — Наставница"], _actions.Calls);
+    }
+
+    [Fact]
+    public void UseFlightOn_FlyingFaster_Flies()
+    {
+        _settings.Walk.UseFlight = true;
+        FarMentorFlyingFaster();
+
+        Tick();
+
+        Assert.Equal(["drive (200,0; 0,0; h 0,0) воздух дальность 4,5 — Наставница"], _actions.Calls);
+    }
+
+    [Fact]
+    public void UseFlightOn_FlyingNotMuchFaster_Walks()
+    {
+        // Лётом 52 + 1,5 с против 56 с пешком — выигрыш меньше 5 с: пешком
+        _settings.Walk.UseFlight = true;
+        AddNpc(0x80103F91, Mentor, "Наставница", 200);
+        Driver.Estimates = (_, _) => (56f, 52f);
+
+        Tick();
+
+        Assert.Equal(["drive (200,0; 0,0; h 0,0) дальность 4,5 — Наставница"], _actions.Calls);
+    }
+
+    [Fact]
+    public void UseFlightOn_ShortTrip_DoesNotTakeOff()
+    {
+        // До Наставницы 20 м — ближе FlightChoice.MinDistance: не считаем, пешком
+        _settings.Walk.UseFlight = true;
+        AddNpc(0x80103F91, Mentor, "Наставница", 20);
+        Driver.Estimates = (_, _) => (60f, 1f);
+
+        Tick();
+
+        Assert.Equal(["drive (20,0; 0,0; h 0,0) дальность 4,5 — Наставница"], _actions.Calls);
+    }
+
+    [Fact]
+    public void UseFlightOn_NoFlyer_Walks()
+    {
+        _settings.Walk.UseFlight = true;
+        _world.HasFlyer = false;
+        FarMentorFlyingFaster();
+
+        Tick();
+
+        Assert.Equal(["drive (200,0; 0,0; h 0,0) дальность 4,5 — Наставница"], _actions.Calls);
+    }
+
+    [Fact]
+    public void UseFlightOn_FlyingUnknown_Walks()
+    {
+        // Сервер не знает, в воздухе ли перс, — полёт не читается: пешком
+        _settings.Walk.UseFlight = true;
+        _world.Flying = null;
+        FarMentorFlyingFaster();
+
+        Tick();
+
+        Assert.Equal(["drive (200,0; 0,0; h 0,0) дальность 4,5 — Наставница"], _actions.Calls);
+    }
+
+    [Fact]
+    public void UseFlightOn_TakeOffRefused_WalksInstead()
+    {
+        // Водитель не взлетел (облик, место не даёт) — дальше пешком, а не снова взлетать
+        _settings.Walk.UseFlight = true;
+        FarMentorFlyingFaster();
+        Tick();
+
+        Driver.Finish(DriveStatus.Failed, "не взлетел за 2 раза");
+        Tick();
+        Tick();
+
+        Assert.Equal(["drive (200,0; 0,0; h 0,0) воздух дальность 4,5 — Наставница",
+            "drive (200,0; 0,0; h 0,0) дальность 4,5 — Наставница"], _actions.Calls);
+    }
+
+    [Fact]
+    public void UseFlightOn_QuestMobFar_WalksToIt()
+    {
+        // К мобу на земле — пешком, хоть он и в 50 м
+        _settings.Walk.UseFlight = true;
+        _world.Quests = [KillMoths(3)];
+        AddMob(0x80103F1C, Moth, "Мотылёк", 50);
+        Driver.Estimates = (_, _) => (60f, 1f);
+
+        Tick();
+
+        Assert.Equal(["drive (50,0; 0,0; h 0,0) дальность 15 — Мотылёк"], _actions.Calls);
+    }
 }

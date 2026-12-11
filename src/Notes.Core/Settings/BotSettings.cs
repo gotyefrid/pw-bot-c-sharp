@@ -617,6 +617,14 @@ public sealed class WalkSettings : SettingsPart
     /// перенесло — больше туда не просит и идёт пешком. Включено по умолчанию.
     /// </summary>
     public bool Teleport { get => _teleport; set => Set(ref _teleport, value); }
+
+    private bool _useFlight;
+    /// <summary>
+    /// Походы мозга (задания, лут, пет…) сами выбирают: идти или лететь — что быстрее (<see cref="Brain.FlightChoice"/>). Выключено по
+    /// умолчанию: у старых персонажей ключа нет — ходят как раньше. Обход ресурсов, сбор, перелёты к фарму, ремонту и банку летают по
+    /// своим настройкам, этот переключатель их не трогает.
+    /// </summary>
+    public bool UseFlight { get => _useFlight; set => Set(ref _useFlight, value); }
 }
 
 public sealed class FollowSettings : SettingsPart

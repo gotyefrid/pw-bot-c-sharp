@@ -162,7 +162,7 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         if (mob.Offset.Direct > distance)
         {
             _walkToSelect = true;
-            if (_walk.Approach(c, mob.Position, mob.Name, distance - SelectMargin) != DriveStatus.Arrived)
+            if (_walk.Approach(c, mob.Position, mob.Name, distance - SelectMargin, air: false) != DriveStatus.Arrived)
             {
                 Status = $"подхожу к {mob.Name}, чтобы взять в цель: {mob.Offset}";
                 return true;
@@ -378,7 +378,7 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         var reach = range is { } r && (skillNow || !sword) ? r - RangeMargin : sword ? Reach.Melee : 0;
         if (reach > 0 && combat.ComeCloser)
             reach = Math.Min(reach, combat.ComeCloserDistance);
-        if (_walk.Approach(c, mob.Position, mob.Name, reach) != DriveStatus.Arrived)
+        if (_walk.Approach(c, mob.Position, mob.Name, reach, air: false) != DriveStatus.Arrived)
         {
             Status = $"бой: {mob.Name} — подхожу, {mob.Offset}";
             return true;

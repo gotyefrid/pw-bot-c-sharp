@@ -96,11 +96,12 @@ public sealed class DriveWalk
     /// </summary>
     /// <param name="priority">Важность похода: у копания фоновая — бой, если нападут, её перебьёт.</param>
     /// <param name="avoidAggro">Обходить агр мобов (к ресурсу); к мобу, которого бьём, — нет (если не включено в настройках).</param>
-    /// <param name="air">Лететь, даже если стоим на земле (водитель взлетит сам).</param>
+    /// <param name="air">true — лететь, даже если стоим на земле (водитель взлетит сам); false — не взлетать (к мобу на земле);
+    /// null — как решит «Использовать полёт» (<see cref="FlightChoice"/>).</param>
     /// <param name="settle">В дальности — ещё дождаться покоя: перс стоит и после похода прошло <see cref="Quiet"/> — копание сразу
     /// после похода игра пропускает («копание не началось» и повтор через 4 с).</param>
     public DriveStatus Approach(BrainContext c, Position target, string what, float reach, ActionPriority priority = ActionPriority.Normal,
-        bool avoidAggro = false, bool air = false, bool settle = false)
+        bool avoidAggro = false, bool? air = null, bool settle = false)
     {
         var host = c.World.Host;
         if (_at is { } before && before.DistanceTo(host.Position) > StillStep || _drive is not null || _straight is not null)
@@ -115,7 +116,7 @@ public sealed class DriveWalk
             return Straight(c, target, reach, priority);
         _straight = null;
 
-        var status = Step(c, target, Options(c, what, avoidAggro, air) with { Reach = reach }, priority);
+        var status = Step(c, target, Options(c, what, avoidAggro, air == true, air is null ? target : null) with { Reach = reach }, priority);
         if (status == DriveStatus.Failed)
         {
             _offUntil = c.Now + OffFor;
@@ -138,15 +139,18 @@ public sealed class DriveWalk
         return DriveStatus.Walking;
     }
 
-    /// <summary>Как идти: обход агра (по просьбе поведения или везде по настройке) с запасом из настроек; летим — лётом.</summary>
-    public static DriveOptions Options(BrainContext c, string what, bool avoidAggro = false, bool air = false)
+    /// <summary>
+    /// Как идти: обход агра (по просьбе поведения или везде по настройке) с запасом из настроек; летим — лётом; задана
+    /// <paramref name="choose"/> — лететь ли к ней, решает «Использовать полёт» (<see cref="FlightChoice"/>).
+    /// </summary>
+    public static DriveOptions Options(BrainContext c, string what, bool avoidAggro = false, bool air = false, Position? choose = null)
         => new()
         {
             What = what,
             AvoidAggro = avoidAggro || c.Settings.Walk.AvoidAggro,
             AggroMargin = c.Settings.Walk.AggroMargin,
             Costs = Costs(c),
-            Air = air || c.World.Host.Flying == true ? new AirCosts() : null,
+            Air = air || c.World.Host.Flying == true ? new AirCosts() : choose is { } goal ? c.Flight.Air(c, goal) : null,
         };
 
     /// <summary>

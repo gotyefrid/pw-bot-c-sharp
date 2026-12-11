@@ -57,6 +57,25 @@ public class SettingsTests
     }
 
     [Fact]
+    public void OldFileWithoutUseFlight_WalksAsBefore()
+    {
+        // Персонаж из прошлой версии: ключа walk.useFlight нет — походы пешком, как раньше; сбор по маршруту — по своей галочке
+        var s = SettingsJson.Parse("""{ "walk": { "jumps": false, "teleport": true }, "route": { "chooseTravel": false } }""");
+
+        Assert.False(s.Walk.UseFlight);
+        Assert.False(s.Route.ChooseTravel);
+    }
+
+    [Fact]
+    public void UseFlightSurvivesSaveAndLoad()
+    {
+        var s = new BotSettings();
+        s.Walk.UseFlight = true;
+
+        Assert.True(SettingsJson.Parse(SettingsJson.Serialize(s)).Walk.UseFlight);
+    }
+
+    [Fact]
     public void NullGroupBecomesDefault()
     {
         var s = SettingsJson.Parse("""{ "pet": null, "target": { "mobNames": null } }""");

@@ -380,11 +380,11 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             if (Overdue(c))
                 return mob.Wid == w.Host.TargetWid ? c.Submit(new UnselectAction()) : true;
 
-            // По прямой, с высотой; моб выше дистанции — встать под ним. Пока идём, бой его не трогает
+            // По прямой, с высотой; моб выше дистанции — встать под ним. Пока идём, бой его не трогает. К мобу — по земле, не взлетая
             if (!mob.Offset.WithinOnFoot(CastRange, NpcStop))
             {
                 c.Fight.Prey = 0;
-                return Walk(c, mob.Position, new DriveOptions { Reach = CastRange - 3, What = mob.Name });
+                return Walk(c, mob.Position, new DriveOptions { Reach = CastRange - 3, What = mob.Name }, choose: false);
             }
 
             ForgetWalk(c);
@@ -793,8 +793,6 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         return true;
     }
 
-    // Идти водителем (в воздухе — лётом); уже идём так же (те же опции: моб того же вида, места мобов) — цель сдвинулась: новый
-    // путь водитель возьмёт сам (сдвиг > 3 м, не чаще 1 с); к другому — новый поход
     // Новый шаг с местом — раз решить, быстрее ли через мастера телепортации (TeleportPlan: открытые точки, мастера и за краем
     // снимка); телепорт — дойти до мастера, попросить точку (NpcDeal), дальше шаг как обычно. Не вышло — пешком
     private bool Teleport(BrainContext c, QuestPlanStep step)
@@ -865,12 +863,20 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         return true;
     }
 
-    private static bool Walk(BrainContext c, Position goal, DriveOptions options)
+    // Идти водителем (в воздухе — лётом); уже идём так же (те же опции: моб того же вида, места мобов) — цель сдвинулась: новый
+    // путь водитель возьмёт сам (сдвиг > 3 м, не чаще 1 с); к другому — новый поход
+    // Лётом — в воздухе и (choose) когда так решит «Использовать полёт» (FlightChoice): пока решения нет — пешком, решило лететь —
+    // опции другие, поход заново лётом
+    private static bool Walk(BrainContext c, Position goal, DriveOptions options, bool choose = true)
     {
         // Обход агра и запас — по настройке «Автопуть», как у боя и сбора
         options = options with { Costs = DriveWalk.Costs(c), AvoidAggro = c.Settings.Walk.AvoidAggro, AggroMargin = c.Settings.Walk.AggroMargin };
         if (c.World.Host.Flying == true)
             options = options with { Air = new AirCosts() };
+        else if (choose)
+            options = options with { Air = c.Flight.Air(c, goal) };
+        // Сесть у цели — только лётом (пешком и так на земле)
+        options = options with { Land = options.Land && options.Air is not null };
         if (c.Mine.OfType<DriveAction>().FirstOrDefault() is { } going && going.Options == options)
         {
             if (going.Goal != goal)

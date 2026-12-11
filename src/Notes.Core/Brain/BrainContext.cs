@@ -78,6 +78,9 @@ public sealed class BrainContext
     /// <summary>Идёт ли бой или лут и с кем — пишут бой и лут, остальные читают (см. <see cref="FightState"/>).</summary>
     public FightState Fight { get; } = new();
 
+    /// <summary>Идти или лететь к цели по «Использовать полёт» — одно решение на всех (<see cref="FlightChoice"/>).</summary>
+    public FlightChoice Flight { get; } = new();
+
     /// <summary>
     /// Пет нужен заранее (у ресурса агрессивные мобы): до этого времени пет зовётся и без боя, не отзывается и не меняется на
     /// «здешнего». Продлевает сбор, пока работает с таким ресурсом.
