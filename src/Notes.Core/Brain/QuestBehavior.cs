@@ -183,14 +183,14 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             if (plan.Steps.Count > 0 || quests.Any(q => q.Goal != QuestGoals.Parts))
                 return false;
             if (quests.Count > 0)
-                return c.RequestStop($"Задание «{quests[0].Name}» без цели, которую я понимаю — останавливаюсь");
+                return c.RequestStop($"Задание {QuestPlanner.Title(quests[0])} без цели, которую я понимаю — останавливаюсь");
             if (c.World.QuestCandidates is null && c.World.AvailableQuests is null)
                 return c.RequestStop("Не вижу доступных заданий (на этом сервере не найдены) — возьмите задание в игре и нажмите «Старт»");
             return c.RequestStop("Задания закончились: в «Доступных» только те, что в списке «не брать»");
         }
 
         if (step.Kind == QuestStepKind.Do && _blocked.Contains(step.Quest.Id))
-            return c.RequestStop($"Задание «{step.Quest.Name}»: не дойти ни до одного места цели, других дел нет — останавливаюсь");
+            return c.RequestStop($"Задание {QuestPlanner.Title(step.Quest)}: не дойти ни до одного места цели, других дел нет — останавливаюсь");
 
         if (Teleport(c, step))
             return true;
@@ -201,7 +201,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             case QuestStepKind.Take:
                 return Take(c, quest);
             case QuestStepKind.TurnIn:
-                return Visit(c, quest.AwardNpc, quest.Id, accept: false, $"сдать «{quest.Name}»");
+                return Visit(c, quest.AwardNpc, quest.Id, accept: false, $"сдать {QuestPlanner.Title(quest)}");
         }
 
         var w = c.World;
@@ -220,7 +220,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
                 _plan = null;
                 return true;
             default:
-                return c.RequestStop($"Задание «{quest.Name}»: цель «{QuestGoals.Text(quest.Goal)}» пока не умею — останавливаюсь");
+                return c.RequestStop($"Задание {QuestPlanner.Title(quest)}: цель «{QuestGoals.Text(quest.Goal)}» пока не умею — останавливаюсь");
         }
     }
 
@@ -257,14 +257,14 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         var firsts = plan.Steps.GroupBy(s => s.Quest.Id).Select(g => g.First()).ToList();
         var ready = firsts.Where(s => CanDo(c, s)).ToList();
         foreach (var s in firsts.Where(s => s.Kind == QuestStepKind.Do && !Knows(s.Quest.Goal)))
-            c.Say($"quest-goal-{s.Quest.Id}", $"Задание «{s.Quest.Name}»: цель «{QuestGoals.Text(s.Quest.Goal)}» пока не умею — делаю другие", LogLevel.Warning, 600);
+            c.Say($"quest-goal-{s.Quest.Id}", $"Задание {QuestPlanner.Title(s.Quest)}: цель «{QuestGoals.Text(s.Quest.Goal)}» пока не умею — делаю другие", LogLevel.Warning, 600);
 
         var step = ready.FirstOrDefault(s => (s.Kind, s.Quest.Id) == _current) ?? ready.FirstOrDefault();
         if (step is null)
         {
             // Делать нечего: что-то засчитается само или ждём время — ждём; иначе первый шаг — он и скажет, почему встали
             var waits = firsts.Where(s => s.Kind == QuestStepKind.Wait).Select(s => s.What)
-                .Concat(quests.Where(q => q.Goal != QuestGoals.Parts && plan.Steps.All(s => s.Quest.Id != q.Id)).Select(q => $"«{q.Name}» засчитается само"))
+                .Concat(quests.Where(q => q.Goal != QuestGoals.Parts && plan.Steps.All(s => s.Quest.Id != q.Id)).Select(q => $"{QuestPlanner.Title(q)} засчитается само"))
                 .ToList();
             if (waits.Count > 0)
             {
@@ -309,7 +309,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             }
             _options[offer.Id] = take;
         }
-        return Visit(c, take.GiverNpc, take.Id, accept: true, $"взять «{take.Name}»");
+        return Visit(c, take.GiverNpc, take.Id, accept: true, $"взять {QuestPlanner.Title(take)}");
     }
 
     // Мобы цели: выбрать одного (тот же, пока жив; иначе ближайший), далеко — подойти на дальность скилла, рядом — выбрать целью и
@@ -319,7 +319,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         _hunting = true;
         var w = c.World;
         var tids = new HashSet<uint>(left.Select(t => t.Tid));
-        Status = $"задание «{quest.Name}»: {string.Join(", ", left.Select(t => $"{MobName(w, t.Tid)} {Progress(w, t)}"))}";
+        Status = $"задание {QuestPlanner.Title(quest)}: {string.Join(", ", left.Select(t => $"{MobName(w, t.Tid)} {Progress(w, t)}"))}";
 
         bool Wanted(NpcInfo m) => !m.IsDead && tids.Contains((uint)m.Tid) && !_skip.Contains(m.Wid);
         var mob = w.Mobs.FirstOrDefault(m => m.Wid == _mobWid && Wanted(m))
@@ -384,9 +384,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         var sources = _guide.Mines?.Invoke() ?? MineSources.Empty;
         var mines = items.SelectMany(i => sources.Giving(i.Tid)).Concat(sources.ForQuest(quest.Id)).ToHashSet();
         var what = string.Join(", ", items.Select(i => $"предмет {i.Tid} {w.QuestItemHave(i)}/{i.Need}"));
-        Status = $"задание «{quest.Name}»: {what}";
+        Status = $"задание {QuestPlanner.Title(quest)}: {what}";
         if (mines.Count == 0)
-            return c.RequestStop($"Задание «{quest.Name}»: не знаю, где взять {what} (ресурса с ним нет в справочнике) — останавливаюсь");
+            return c.RequestStop($"Задание {QuestPlanner.Title(quest)}: не знаю, где взять {what} (ресурса с ним нет в справочнике) — останавливаюсь");
 
         if (c.Mine.OfType<GatherAction>().FirstOrDefault() is { } digging)
         {
@@ -401,7 +401,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
                        ?? w.GroundItems.Where(i => Wanted(i) && i.Offset.Direct <= SeeRange).OrderBy(i => i.Offset.Direct).FirstOrDefault();
         _mineId = resource?.Id ?? 0;
         if (resource is null)
-            return Search(c, quest, mines, $"Задание «{quest.Name}»: не знаю, где ресурс для {what} — останавливаюсь", $"месту ресурса для «{quest.Name}»");
+            return Search(c, quest, mines, $"Задание {QuestPlanner.Title(quest)}: не знаю, где ресурс для {what} — останавливаюсь", $"месту ресурса для {QuestPlanner.Title(quest)}");
 
         Status += $" — {resource.Name}";
         if (!resource.Offset.WithinOnFoot(Reach.Gather, NpcStop))
@@ -412,7 +412,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             return true;
         var sent = c.Send(new GatherAction(resource));
         if (sent == SubmitStatus.Sent)
-            c.Log.Info($"Задание «{quest.Name}»: копаю {resource.Name}");
+            c.Log.Info($"Задание {QuestPlanner.Title(quest)}: копаю {resource.Name}");
         return sent is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
     }
 
@@ -424,17 +424,17 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         {
             ForgetWalk(c);
             if (_reached.Add(quest.Id))
-                c.Log.Info($"Задание «{quest.Name}»: дошёл до места");
+                c.Log.Info($"Задание {QuestPlanner.Title(quest)}: дошёл до места");
             _plan = null;
             return true;
         }
 
-        Status = $"задание «{quest.Name}»: иду к месту";
+        Status = $"задание {QuestPlanner.Title(quest)}: иду к месту";
         if (place?.At is not { } at)
-            return c.RequestStop($"Задание «{quest.Name}»: не знаю, где место — останавливаюсь");
+            return c.RequestStop($"Задание {QuestPlanner.Title(quest)}: не знаю, где место — останавливаюсь");
         if (_unreachable.Contains(at))
-            return Block(c, quest, $"месту задания «{quest.Name}»");
-        return Walk(c, at, new DriveOptions { Tolerance = SpotTolerance, What = $"месту задания «{quest.Name}»" });
+            return Block(c, quest, $"месту задания {QuestPlanner.Title(quest)}");
+        return Walk(c, at, new DriveOptions { Tolerance = SpotTolerance, What = $"месту задания {QuestPlanner.Title(quest)}" });
     }
 
     // Ни до одного места цели не дойти — задание в сторону (план заново: другие задания), сказать один раз
@@ -442,7 +442,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     {
         ForgetWalk(c);
         if (_blocked.Add(quest.Id))
-            c.Log.Warning($"Задание «{quest.Name}»: не дойти к {where} — делаю другие");
+            c.Log.Warning($"Задание {QuestPlanner.Title(quest)}: не дойти к {where} — делаю другие");
         _plan = null;
         return true;
     }
@@ -497,7 +497,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         if (option is null)
             return null;
 
-        c.Log.Info($"«{quest.Name}» выдаётся подзаданием — беру «{option.Name}»");
+        c.Log.Info($"{QuestPlanner.Title(quest)} выдаётся подзаданием — беру {QuestPlanner.Title(option)}");
         return option with { GiverNpc = option.GiverNpc != 0 ? option.GiverNpc : quest.GiverNpc };
     }
 
@@ -743,7 +743,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         w.Npcs.FirstOrDefault(n => n.Tid == tid)?.Name ?? $"моб {tid}";
 
     private static string Title(IReadOnlyList<QuestInfo> quests, int id) =>
-        quests.FirstOrDefault(q => q.Id == id) is { } q ? $"«{q.Name}»" : id.ToString();
+        quests.FirstOrDefault(q => q.Id == id) is { } q ? $"{QuestPlanner.Title(q)}" : id.ToString();
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
