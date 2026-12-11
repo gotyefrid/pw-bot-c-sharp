@@ -465,11 +465,11 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     }
 
     // «Дойти до места»: в зоне задания — ждём на месте (AtPlace); нет — идём к ближайшей зоне (ушли из неё, бой — вернёмся, ждём
-    // заново)
+    // заново). Засчитывает ли игра зону в воздухе (у зоны есть высота), не знаем — в зоне ждём на земле: летим — садимся у места
     private bool GoTo(BrainContext c, QuestInfo quest, QuestPlace? place)
     {
         var here = c.World.Host.Position;
-        if (Card(quest.Id)?.Zones is { } zones && zones.Any(z => z.Contains(here)))
+        if (c.World.Host.Flying != true && Card(quest.Id)?.Zones is { } zones && zones.Any(z => z.Contains(here)))
             return AtPlace(c, quest);
 
         _zoneWait = null;
@@ -478,7 +478,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             return c.RequestStop($"Задание {QuestPlanner.Title(quest)}: не знаю, где место — останавливаюсь");
         if (_unreachable.Contains(at))
             return Block(c, quest, $"месту задания {QuestPlanner.Title(quest)}");
-        return Walk(c, at, new DriveOptions { Tolerance = SpotTolerance, What = $"месту задания {QuestPlanner.Title(quest)}" });
+        return Walk(c, at, new DriveOptions { Tolerance = SpotTolerance, Land = true, What = $"месту задания {QuestPlanner.Title(quest)}" });
     }
 
     // На месте задания ждём, пока игра засчитает: открыла окно с одним вариантом — отвечаем им здесь (засчитывает ответ на месте,
@@ -563,11 +563,11 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     }
 
     // Задание выдаётся само при входе в зону: идём к ближайшей; в зоне — ждём, пока игра его выдаст (окно с ответом — у окон от
-    // игры). Не выдала за ZoneWait — больше не ждём (в этот запуск), делаем другие
+    // игры). Не выдала за ZoneWait — больше не ждём (в этот запуск), делаем другие. Как у «дойти до места» — ждём на земле
     private bool Deliver(BrainContext c, QuestInfo quest, QuestPlace zone)
     {
         var here = c.World.Host.Position;
-        if (Card(quest.Id)?.DeliverZones is { } zones && zones.Any(z => z.Contains(here)))
+        if (c.World.Host.Flying != true && Card(quest.Id)?.DeliverZones is { } zones && zones.Any(z => z.Contains(here)))
         {
             Status = $"задания: жду, когда игра выдаст {QuestPlanner.Title(quest)}";
             if (InZone(c, QuestStepKind.Take, quest) < ZoneWait)
@@ -587,7 +587,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             _plan = null;
             return true;
         }
-        return Walk(c, zone.At.Value, new DriveOptions { Tolerance = SpotTolerance, What = $"зоне, где выдают {QuestPlanner.Title(quest)}" });
+        return Walk(c, zone.At.Value, new DriveOptions { Tolerance = SpotTolerance, Land = true, What = $"зоне, где выдают {QuestPlanner.Title(quest)}" });
     }
 
     // Стоим в зоне шага: сколько уже ждём игру (пришли только что — ноль). Поход — забыть

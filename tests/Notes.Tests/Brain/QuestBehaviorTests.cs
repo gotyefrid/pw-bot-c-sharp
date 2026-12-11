@@ -1204,4 +1204,19 @@ public class QuestBehaviorTests
 
         Assert.Equal(["drive (50,0; 0,0; h 0,0) дальность 15 — Мотылёк"], _actions.Calls);
     }
+
+    [Fact]
+    public void ReachGoal_FlyingIntoZone_LandsBeforeWaiting()
+    {
+        // В зоне, но в воздухе: засчитает ли игра — не знаем, садимся у места и только потом ждём
+        var walk = new QuestInfo(600, "Дойти до холма", 0, QuestGoals.Reach, Elder, [], []);
+        _world.Quests = [walk];
+        _cards[600] = new QuestCard(walk) { Zones = [new QuestZone(new Position(40, 0, -5), new Position(50, 10, 5))] };
+        _world.Position = new Position(44, 20, 0);
+        _world.Flying = true;
+
+        Tick();
+
+        Assert.Equal("drive (45,0; 0,0; h 5,0) воздух сесть — месту задания «Дойти до холма»", _actions.Calls.Single());
+    }
 }
