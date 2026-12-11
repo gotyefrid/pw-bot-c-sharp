@@ -462,6 +462,7 @@
     // Карточка задания — не проверено на этом клиенте (как найти — comeback146.jsonc)
     "text": "",
     "finishType": "",
+    "frequency": "",
     "suggestedLevel": "",
     "canGiveUp": "",
     "canRedo": "",
@@ -474,6 +475,7 @@
     "needReputation": "",
     "previousCount": "",
     "previous": "",
+    "needPeriod": "",
     "classCount": "",
     "classes": "",
     "moneyWanted": "",

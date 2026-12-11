@@ -783,8 +783,8 @@ public sealed class WorldReader
     // Номер задания → адрес записи: строится при первой карточке (записи не меняются, пока клиент запущен)
     private Dictionary<int, uint>? _questIndex;
     // Больше предыдущих заданий и классов запись не держит
-    private const int MaxPreviousQuests = 5;
-    private const int MaxQuestClasses = 10;
+    private const int MaxPreviousQuests = 20;
+    private const int MaxQuestClasses = 12;
     private const int MaxQuestZones = 8;
     private const int MaxQuestText = 2048;
 
@@ -815,7 +815,7 @@ public sealed class WorldReader
             return null;
         var size = BlockSize(q.Text, q.FinishType, q.SuggestedLevel, q.CanGiveUp, q.CanRedo, q.FailOnDeath, q.NeedItemCount, q.NeedItems,
             q.GivenItemCount, q.GivenItems, q.NeedMoney, q.NeedReputation, q.PreviousCount, q.Previous + MaxPreviousQuests * 4, q.ClassCount,
-            q.Classes + MaxQuestClasses * 4, q.MoneyWanted, q.Zones, q.ZoneCount, q.ZoneMap, q.WaitTime, q.MinLevel, q.MaxLevel, q.Award);
+            q.Classes + MaxQuestClasses * 4, q.Frequency, q.NeedPeriod, q.MoneyWanted, q.Zones, q.ZoneCount, q.ZoneMap, q.WaitTime, q.MinLevel, q.MaxLevel, q.Award);
         if (!MemoryBlock.TryRead(_memory, address, size, out var t))
             return null;
 
@@ -834,7 +834,10 @@ public sealed class WorldReader
         return new QuestCard(WithOptions(quest, address))
         {
             Text = text,
-            ByNpc = Flag(q.FinishType),
+            // 2 — само, с подтверждением игрока
+            ByNpc = q.FinishType == 0 ? null : t.Byte(q.FinishType) == 1,
+            Frequency = Int(q.Frequency),
+            NeedPeriod = Int(q.NeedPeriod),
             MinLevel = Int(q.MinLevel),
             MaxLevel = Int(q.MaxLevel),
             SuggestedLevel = Int(q.SuggestedLevel),

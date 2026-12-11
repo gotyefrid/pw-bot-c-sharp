@@ -14,6 +14,15 @@ public sealed record QuestCard(QuestInfo Quest)
     /// <summary>Сдавать NPC (<see cref="QuestInfo.AwardNpc"/>); false — засчитывается само.</summary>
     public bool? ByNpc { get; init; }
 
+    /// <summary>Как часто можно брать: 0 — без ограничения, 1 — раз в день, 2 — в неделю, 3 — в месяц, 4 — в год.</summary>
+    public int? Frequency { get; init; }
+
+    /// <summary>Частота словами; null — без ограничения или не знаем.</summary>
+    public string? FrequencyText => Frequency switch
+    {
+        1 => "раз в день", 2 => "раз в неделю", 3 => "раз в месяц", 4 => "раз в год", _ => null,
+    };
+
     /// <summary>Уровень персонажа от и до (0 — без границы), рекомендуемый уровень.</summary>
     public int? MinLevel { get; init; }
     public int? MaxLevel { get; init; }
@@ -30,6 +39,8 @@ public sealed record QuestCard(QuestInfo Quest)
     public int? NeedReputation { get; init; }
     public IReadOnlyList<int>? PreviousQuests { get; init; }
     public IReadOnlyList<int>? Classes { get; init; }
+    /// <summary>Ступень культивации для взятия (0 — любая).</summary>
+    public int? NeedPeriod { get; init; }
 
     /// <summary>Что игра кладёт в сумку при взятии (письмо, посылка).</summary>
     public IReadOnlyList<QuestTarget>? GivenItems { get; init; }

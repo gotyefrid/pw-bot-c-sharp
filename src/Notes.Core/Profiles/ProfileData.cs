@@ -705,8 +705,12 @@ public sealed class QuestOffsets
     // Карточка задания (World.QuestCard) — поля записи задания; 0 — не найдено для сервера
     /// <summary>Указатель на текст задания (UTF-16, с кодами цвета «^RRGGBB»).</summary>
     public uint Text { get; init; }
-    /// <summary>Байт «как сдаётся»: 1 — у NPC (кому сдать), 0 — само.</summary>
+    /// <summary>Байт «как сдаётся»: 1 — у NPC (кому сдать), 0 — само, 2 — само с подтверждением.</summary>
     public uint FinishType { get; init; }
+    /// <summary>Как часто можно брать (int): 0 — без ограничения, 1 — раз в день, 2 — в неделю, 3 — в месяц, 4 — в год.</summary>
+    public uint Frequency { get; init; }
+    /// <summary>Ступень культивации, нужная для взятия (int, 0 — любая).</summary>
+    public uint NeedPeriod { get; init; }
     /// <summary>Рекомендуемый уровень (int).</summary>
     public uint SuggestedLevel { get; init; }
     /// <summary>Байты: можно отказаться, можно повторить, провал при смерти.</summary>
@@ -722,10 +726,10 @@ public sealed class QuestOffsets
     /// <summary>Деньги и репутация, нужные для взятия (int).</summary>
     public uint NeedMoney { get; init; }
     public uint NeedReputation { get; init; }
-    /// <summary>Сданные раньше задания, нужные для взятия: число (int) и номера подряд (int, до 5).</summary>
+    /// <summary>Сданные раньше задания, нужные для взятия: число (int) и номера подряд (int, до 20).</summary>
     public uint PreviousCount { get; init; }
     public uint Previous { get; init; }
-    /// <summary>Классы, которым можно взять: число (int, 0 — любой) и номера подряд (int, до 10).</summary>
+    /// <summary>Классы, которым можно взять: число (int, 0 — любой) и номера подряд (int, до 12).</summary>
     public uint ClassCount { get; init; }
     public uint Classes { get; init; }
     /// <summary>Цель «собрать»: сколько денег принести (int).</summary>
