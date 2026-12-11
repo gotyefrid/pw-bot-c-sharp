@@ -780,6 +780,50 @@ public sealed class WorldReader
         return result;
     }
 
+    /// <summary>
+    /// Адрес записи задания <paramref name="id"/>: обход всех заданий (<see cref="QuestTemplates"/>). null — нет такого или не читается.
+    /// </summary>
+    public uint? FindQuestTemplate(int id)
+        => QuestTemplates().Where(t => t.Id == id).Select(t => (uint?)t.Address).FirstOrDefault();
+
+    /// <summary>
+    /// Все записи заданий: верхнего уровня и подзадания вглубь, по порядку дерева (тысячи записей — для Probe, не для снимка).
+    /// Parent — адрес записи-родителя, 0 — верхний уровень.
+    /// </summary>
+    public IEnumerable<(int Id, uint Address, uint Parent)> QuestTemplates()
+    {
+        var q = _p.Quests;
+        if (q.All == 0 || q.FirstChild == 0 || q.NextSibling == 0 || _roots.QuestLists() is not { } variable
+            || !_memory.TryReadUInt32(variable, out var lists) || lists == 0
+            || !_memory.TryReadUInt32(lists + q.All, out var begin) || !_memory.TryReadUInt32(lists + q.All + 4, out var end) || end <= begin)
+            yield break;
+
+        var count = (int)Math.Min((end - begin) / 4, MaxAllQuests);
+        if (!MemoryBlock.TryRead(_memory, begin, count * 4, out var pointers))
+            yield break;
+        var stack = new Stack<(uint Address, uint Parent, int Depth)>();
+        for (var i = count - 1; i >= 0; i--)
+            stack.Push((pointers.UInt32((uint)i * 4), 0, 0));
+        while (stack.Count > 0)
+        {
+            var (address, parent, depth) = stack.Pop();
+            if (address == 0 || !_memory.TryReadUInt32(address + q.Id, out var number))
+                continue;
+            yield return ((int)number, address, parent);
+            // Детей — в стек задом наперёд: выходят по порядку
+            var children = new List<uint>();
+            if (depth < 8 && _memory.TryReadUInt32(address + q.FirstChild, out var child))
+                for (var n = 0; child != 0 && n < 64; n++)
+                {
+                    children.Add(child);
+                    if (!_memory.TryReadUInt32(child + q.NextSibling, out child))
+                        break;
+                }
+            for (var c = children.Count - 1; c >= 0; c--)
+                stack.Push((children[c], address, depth + 1));
+        }
+    }
+
     // Задание «выполнить одно из подзаданий» — с подзаданиями-вариантами (по порядку, как в окне NPC)
     private QuestInfo WithOptions(QuestInfo quest, uint address)
     {

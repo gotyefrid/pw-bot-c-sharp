@@ -86,6 +86,8 @@ internal static class Program
                     return WithClient(rest, (profile, game) => SkillCommands.Text(profile, game, rest));
                 case "mobessence":
                     return WithClient(rest, (profile, game) => ScanCommands.MobEssence(profile, game, rest));
+                case "questfields":
+                    return WithClient(rest, (profile, game) => ScanCommands.QuestFields(profile, game, rest));
                 case "mobfields":
                     return WithClient(rest, (profile, game) => ScanCommands.MobFields(profile, game, rest));
                 case "scanint":
@@ -149,6 +151,7 @@ internal static class Program
         Console.WriteLine("  party     пати: лидер, участники — ник, класс, уровень, HP и MP, где они");
         Console.WriteLine("  quests    принятые задания, как в окне «Задания»: цель, кого убить или что собрать, кому сдать");
         Console.WriteLine("  chat      [сколько] [watch]  последние сообщения окна чата (канал, номер, текст); watch — печатать новые и записывать мир вокруг смерти в logs\\deaths, Ctrl+C — выход");
+        Console.WriteLine("  questfields ID... [0xОТ 0xДО]  записи заданий рядом (принятые и нет): по каждому байту — байт и int с него, указатель на строку — «текст»; нули у всех пропущены");
         Console.WriteLine("  mobfields [мин макс]  поля мобов, одинаковые у одного вида и разные у разных (уровень?)");
         Console.WriteLine("  hostints [0xОТ 0xДО]  числа структуры перса подряд, int и float (соседние поля: опыт рядом с HP и MP)");
         Console.WriteLine(SkillCommands.Usage);

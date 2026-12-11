@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
+using Notes.Core.Clients;
 using Notes.Core.Memory;
 using Notes.Core.Profiles;
 using Notes.Core.World;
@@ -154,6 +156,95 @@ internal static class ScanCommands
                 $"{BitConverter.ToInt32(b.Bytes, at),6} {BitConverter.ToSingle(b.Bytes, at),8:0.##}")));
         }
         return 0;
+    }
+
+    /// <summary>
+    /// Записи заданий рядом — поиск полей (раскладка без выравнивания: поле может начинаться с любого байта). По каждому смещению,
+    /// где хоть у одного задания не ноль: байт и int с этого байта; int — указатель на строку UTF-16 — её начало.
+    /// questfields ID... [0xОТ 0xДО].
+    /// </summary>
+    public static int QuestFields(ServerProfile profile, GameProcess game, string[] args)
+    {
+        var clients = NativeWindows.FindClientProcesses();
+        var words = args.TakeWhile(a => a != "--server").ToList();
+        var ids = words.Where(a => !a.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            .Select(a => int.TryParse(a, out var n) ? n : 0).Where(n => n > 0 && !clients.Contains(n)).ToList();
+        var range = words.Where(a => a.StartsWith("0x", StringComparison.OrdinalIgnoreCase)).Select(a => Convert.ToInt32(a.Substring(2), 16)).ToList();
+        int from = range.Count > 0 ? range[0] : 0, to = range.Count > 1 ? range[1] : 0x600;
+        var reader = new WorldReader(game, GameRoots.Find(game, game.MainModuleBase, profile.Data), profile.Data);
+        // raw ФАЙЛ — все записи в файл для разбора скриптом: строка на задание — номер, родитель, адрес, байты (hex), тексты +0x430…
+        if (words.IndexOf("raw") is var raw and >= 0 && raw + 1 < words.Count)
+            return QuestDump(reader, game, words[raw + 1], from, to, profile.Data.Quests.Award);
+        if (ids.Count == 0)
+        {
+            Console.WriteLine("Нужно: questfields ID... [0xОТ 0xДО] | questfields raw ФАЙЛ [0xОТ 0xДО]");
+            return 1;
+        }
+
+        var found = new List<(int Id, uint Address, byte[] Bytes)>();
+        foreach (var id in ids)
+        {
+            if (reader.FindQuestTemplate(id) is { } address)
+                found.Add((id, address, game.ReadBytes(address + (uint)from, to - from + 4)));
+            else
+                Console.WriteLine($"Задание {id}: записи нет");
+        }
+        if (found.Count == 0)
+            return 1;
+
+        Console.WriteLine("Записи: " + string.Join(", ", found.Select(f => $"{f.Id} 0x{f.Address:X8}")));
+        for (var offset = from; offset <= to; offset++)
+        {
+            var at = offset - from;
+            if (found.All(f => f.Bytes[at] == 0))
+                continue;
+            Console.WriteLine($"+0x{offset:X3}: " + string.Join(" | ", found.Select(f =>
+            {
+                var value = BitConverter.ToInt32(f.Bytes, at);
+                return $"{f.Bytes[at],3} {value,11}{Pointed(game, (uint)value)}";
+            })));
+        }
+        return 0;
+    }
+
+    private static int QuestDump(WorldReader reader, GameProcess game, string path, int from, int to, uint awardOffset)
+    {
+        var count = 0;
+        using var file = new System.IO.StreamWriter(path, false, new System.Text.UTF8Encoding(false));
+        var ids = new Dictionary<uint, int>();
+        foreach (var (id, address, parent) in reader.QuestTemplates())
+        {
+            ids[address] = id;
+            var bytes = game.ReadBytes(address + (uint)from, to - from + 4);
+            // Указатели на тексты — каждое смещение, где лежит указатель на читаемую строку
+            var texts = new List<string>();
+            for (var at = 0; at + 4 <= bytes.Length; at++)
+            {
+                var value = BitConverter.ToUInt32(bytes, at);
+                if (value < 0x10000 || value >= 0x80000000 || !game.TryReadUInt32(value, out _))
+                    continue;
+                var text = game.ReadUnicodeString(value, 1024);
+                if (text.Length >= 4 && text.Count(char.IsLetter) * 2 >= text.Length && text.All(c => !char.IsControl(c) || c is '\r' or '\n'))
+                    texts.Add($"{from + at:X}={text.Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", " ")}");
+            }
+            // Награда за выполнение — своя структура по указателю (quests.award): её начало, A=байты
+            var award = awardOffset is var at0 and > 0 && game.TryReadUInt32(address + at0, out var awardAt) && awardAt != 0
+                && game.TryReadUInt32(awardAt, out _) ? "A=" + BitConverter.ToString(game.ReadBytes(awardAt, 0x100)).Replace("-", "") : "";
+            file.WriteLine($"{id}\t{(parent == 0 ? 0 : ids.TryGetValue(parent, out var p) ? p : -1)}\t{address:X8}\t"
+                           + BitConverter.ToString(bytes).Replace("-", "") + "\t" + string.Join("\t", texts.Append(award)));
+            count++;
+        }
+        Console.WriteLine($"Записей: {count} → {path}");
+        return 0;
+    }
+
+    // Указатель на строку UTF-16 — её начало в кавычках; нет — пусто
+    private static string Pointed(GameProcess game, uint value)
+    {
+        if (value < 0x10000 || value >= 0x80000000 || !game.TryReadUInt32(value, out _))
+            return "";
+        var text = game.ReadUnicodeString(value, 24);
+        return text.Length >= 2 && text.All(c => !char.IsControl(c)) ? $" «{text}»" : "";
     }
 
     /// <summary>
