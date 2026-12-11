@@ -51,7 +51,7 @@ public static class BotModes
     {
         BotMode.GatherResources => "Собирать ресурсы",
         BotMode.Clicker => "Кликер",
-        BotMode.LevelUp => "Прокачать друида",
+        BotMode.LevelUp => "Выполнение квестов",
         BotMode.Follow => "Следовать",
         _ => "Бить мобов",
     };
