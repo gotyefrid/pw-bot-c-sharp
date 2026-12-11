@@ -218,12 +218,29 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         return Act(place, new SkillAction(id, approach ? 0 : target, approach));
     }
 
+    // Ценное надетое меняем только на то, что лучше по всему важному для класса (не наугад); снятое больше не продаётся
     private static JToken Equip(Place place, JObject request)
     {
         var slot = Int(request, "slot");
-        var item = Now(place).Inventory.FirstOrDefault(i => i.Slot == slot)
+        var world = Now(place);
+        var item = world.Inventory.FirstOrDefault(i => i.Slot == slot)
             ?? throw new ControlException($"В ячейке сумки {slot} ничего нет");
-        return Act(place, new EquipItemAction(item, Opt(request, "equipSlot")));
+        var equipSlot = Opt(request, "equipSlot");
+        var catalog = place.Connection.GearCatalog();
+        var worn = world.Equipment.FirstOrDefault(i => i.Slot == equipSlot);
+        if (worn is not null && GearCompare.Valuable(worn, catalog) is { } valuable)
+        {
+            var offer = catalog.Gear(item.Tid) is { } gear && gear.EquipSlot == equipSlot
+                ? GearCompare.Judge(new ShopGood(0, null, item.Slot, item.Slot, item.Tid, item.Name) { Gear = gear }, gear, item, world, catalog)
+                : null;
+            if (offer is not { Better: true })
+                throw new ControlException($"Надета ценная «{worn.Name}» ({valuable}), а «{item.Name}» не лучше её"
+                    + (offer is null ? "" : $" ({GearCompare.Word(offer.Verdict)}: {offer.Why})") + " — не меняю");
+        }
+        var result = Act(place, new EquipItemAction(item, equipSlot));
+        if (worn is not null)
+            catalog.TakenOff.Add(worn.Tid);
+        return result;
     }
 
     // Лавка торговца рядом: товары с ценами, у оружия и брони — лучше ли надетого
