@@ -127,6 +127,20 @@ public class ComboEditingTests
     }
 
     [Fact]
+    public void TargetBuffStartsAsNoBuffAndCopiesWithName()
+    {
+        // Новое условие «баф у цели» — «нет», баф ещё не выбран; название бафа переходит в копию строки
+        var condition = new ComboCondition { Check = ComboCheck.MobHp, Below = false, Value = 30 };
+        ComboEditing.ChangeCheck(condition, ComboCheck.TargetBuff);
+        Assert.Equal((true, 0), (condition.Below, condition.Value));
+
+        condition.Value = 17;
+        condition.BuffName = "Кровотечение";
+        var copy = ComboEditing.Copy(new ComboRow { SkillId = 150, Conditions = [condition] });
+        Assert.Equal("у цели нет «Кровотечение»", ComboEditing.ConditionsText(copy));
+    }
+
+    [Fact]
     public void CopyIsIndependent()
     {
         var row = new ComboRow

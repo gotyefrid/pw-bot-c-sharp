@@ -16,7 +16,7 @@ public static class ComboEditing
     [
         ComboCheck.MobHp, ComboCheck.MyHp, ComboCheck.MyMp, ComboCheck.Distance, ComboCheck.MyAttackers, ComboCheck.PetDistance,
         ComboCheck.PetAttackers, ComboCheck.PetHp, ComboCheck.FightSeconds,
-        ComboCheck.SkillReady, ComboCheck.SkillCooling, ComboCheck.LastSkill, ComboCheck.MobEffect,
+        ComboCheck.SkillReady, ComboCheck.SkillCooling, ComboCheck.LastSkill, ComboCheck.MobEffect, ComboCheck.TargetBuff,
     ];
 
     /// <summary>Проверка в списке окна: «HP моба, %», «скилл готов».</summary>
@@ -35,6 +35,7 @@ public static class ComboEditing
         ComboCheck.SkillCooling => "скилл на перезарядке",
         ComboCheck.LastSkill => "последним был скилл",
         ComboCheck.MobEffect => "эффект моба",
+        ComboCheck.TargetBuff => "баф/дебаф у цели",
         _ => check.ToString(),
     };
 
@@ -65,6 +66,8 @@ public static class ComboEditing
         ComboCheck.PetHp => new ComboCondition { Check = check, Below = true, Value = 50 },
         ComboCheck.FightSeconds => new ComboCondition { Check = check, Below = false, Value = 10 },
         ComboCheck.MobEffect => new ComboCondition { Check = check, Below = false, Value = World.MobEffects.StrongAttack },
+        // Обычно — «бить, пока дебафа нет»; какой — выбирают в окне
+        ComboCheck.TargetBuff => new ComboCondition { Check = check, Below = true, Value = 0 },
         _ => new ComboCondition { Check = check, SkillId = skillId, SkillName = skillName },
     };
 
@@ -77,15 +80,16 @@ public static class ComboEditing
         if (condition.Check == check)
             return;
 
-        var was = (condition.AboutSkill, condition.AboutEffect);
+        var was = (condition.AboutSkill, condition.AboutEffect, condition.AboutBuff);
         condition.Check = check;
-        if (was == (condition.AboutSkill, condition.AboutEffect))
+        if (was == (condition.AboutSkill, condition.AboutEffect, condition.AboutBuff))
             return;
 
         var fresh = NewCondition(check, condition.SkillId, condition.SkillName);
         condition.Below = fresh.Below;
         condition.Equal = fresh.Equal;
         condition.Value = fresh.Value;
+        condition.BuffName = fresh.BuffName;
     }
 
     /// <summary>Копия строки для окна строки: правки в ней не трогают строку, пока не нажали «Сохранить».</summary>
@@ -107,6 +111,7 @@ public static class ComboEditing
         target.Conditions = edited.Conditions.Select(c => new ComboCondition
         {
             Check = c.Check, Below = c.Below, Equal = c.Equal, Value = c.Value, SkillId = c.SkillId, SkillName = c.SkillName,
+            BuffName = c.BuffName,
         }).ToList();
         target.WaitReady = edited.WaitReady;
         target.Repeat = edited.Repeat;

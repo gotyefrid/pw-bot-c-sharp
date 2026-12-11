@@ -409,6 +409,46 @@ public class SkillComboPickerTests
     }
 
     [Fact]
+    public void TargetBuffConditions()
+    {
+        // «Яростный укус, пока у цели нет кровотечения»: дебаф висит — не жмём, спал — жмём
+        _world.AddSkill(1);
+        var noBleeding = new ComboCondition { Check = ComboCheck.TargetBuff, Below = true, Value = 17, BuffName = "Кровотечение" };
+        _world.TargetBuffs = [18, 17];
+        Assert.Null(Picked([Row(1, noBleeding)]));
+        Assert.Equal(1, Picked([Row(1, new ComboCondition { Check = ComboCheck.TargetBuff, Below = false, Value = 17 })]));
+
+        _world.TargetBuffs = [18];
+        Assert.Equal(1, Picked([Row(1, noBleeding)]));
+    }
+
+    [Fact]
+    public void TargetBuffUnknownIsNotMet()
+    {
+        // Бафы не читаются или моб не в цели — ни «есть», ни «нет» не выполнено; баф не выбран — тоже
+        _world.AddSkill(1);
+        var noBleeding = new ComboCondition { Check = ComboCheck.TargetBuff, Below = true, Value = 17, BuffName = "Кровотечение" };
+        var choice = Pick([Row(1, noBleeding)]);
+        Assert.Null(choice.Row);
+        Assert.Contains("неизвестно для «у цели нет «Кровотечение»»", Assert.Single(choice.Skipped));
+
+        _world.TargetBuffs = [];
+        _world.TargetWid = 0;
+        Assert.Null(Picked([Row(1, noBleeding)]));
+        _world.TargetWid = _mob.Wid;
+        Assert.Null(Picked([Row(1, new ComboCondition { Check = ComboCheck.TargetBuff, Below = true, Value = 0 })]));
+    }
+
+    [Fact]
+    public void TargetBuffConditionText()
+    {
+        Assert.Equal("у цели нет «Кровотечение»",
+            new ComboCondition { Check = ComboCheck.TargetBuff, Below = true, Value = 17, BuffName = "Кровотечение" }.Text);
+        Assert.Equal("у цели есть баф 17", Num(ComboCheck.TargetBuff, below: false, 17).Text);
+        Assert.Equal("у цели нет (баф не выбран)", Num(ComboCheck.TargetBuff, below: true, 0).Text);
+    }
+
+    [Fact]
     public void SkillConditions()
     {
         _world.AddSkill(1);

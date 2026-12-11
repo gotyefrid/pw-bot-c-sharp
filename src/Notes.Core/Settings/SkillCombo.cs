@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
 using Newtonsoft.Json;
 
@@ -70,8 +71,8 @@ public sealed class ComboCondition
     public ComboCheck Check { get; set; }
 
     /// <summary>
-    /// Для числовых проверок: true — меньше <see cref="Value"/>, false — больше (если не <see cref="Equal"/>). Для эффекта моба:
-    /// true — эффекта нет.
+    /// Для числовых проверок: true — меньше <see cref="Value"/>, false — больше (если не <see cref="Equal"/>). Для эффекта моба и
+    /// бафа цели: true — его нет.
     /// </summary>
     public bool Below { get; set; }
 
@@ -94,7 +95,7 @@ public sealed class ComboCondition
         }
     }
 
-    /// <summary>Проценты (HP, MP, HP пета), метры (дистанция), секунды (время боя) или число мобов.</summary>
+    /// <summary>Проценты (HP, MP, HP пета), метры (дистанция), секунды (время боя), число мобов, номер эффекта или бафа.</summary>
     public int Value { get; set; }
 
     /// <summary>Для проверок про скилл (<see cref="ComboCheck.SkillReady"/> и др.): какой скилл.</summary>
@@ -103,6 +104,14 @@ public sealed class ComboCondition
     /// <summary>Название скилла <see cref="SkillId"/>, запомненное при выборе.</summary>
     public string SkillName { get; set; } = "";
 
+    /// <summary>
+    /// Для <see cref="ComboCheck.TargetBuff"/>: название бафа <see cref="Value"/>, запомненное при выборе, — для окна и лога без
+    /// подключения к игре. В файл пишется, только когда есть.
+    /// </summary>
+    [DefaultValue("")]
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public string BuffName { get; set; } = "";
+
     /// <summary>Проверка про скилл, а не число.</summary>
     [JsonIgnore]
     public bool AboutSkill => Check is ComboCheck.SkillReady or ComboCheck.SkillCooling or ComboCheck.LastSkill;
@@ -110,11 +119,19 @@ public sealed class ComboCondition
     /// <summary>Проверка про моба или бой с ним: без моба (скилл пета, когда бьют пета) не выполнена.</summary>
     [JsonIgnore]
     public bool AboutMob => Check is ComboCheck.MobHp or ComboCheck.Distance or ComboCheck.FightSeconds or ComboCheck.PetDistance
-        or ComboCheck.MobEffect;
+        or ComboCheck.MobEffect or ComboCheck.TargetBuff;
 
     /// <summary>Проверка про эффект моба: «есть / нет» и какой эффект.</summary>
     [JsonIgnore]
     public bool AboutEffect => Check == ComboCheck.MobEffect;
+
+    /// <summary>Проверка про баф или дебаф цели: «есть / нет» и какой.</summary>
+    [JsonIgnore]
+    public bool AboutBuff => Check == ComboCheck.TargetBuff;
+
+    /// <summary>Баф условия «баф цели»: «Кровотечение»; не выбран — так и пишем.</summary>
+    [JsonIgnore]
+    public string BuffText => Value <= 0 ? "(баф не выбран)" : BuffName.Length > 0 ? $"«{BuffName}»" : $"баф {Value}";
 
     /// <summary>Эффект условия «эффект моба»: «Берсерк»; 0 — «любой эффект».</summary>
     [JsonIgnore]
@@ -148,6 +165,7 @@ public sealed class ComboCondition
                 ComboCheck.SkillCooling => $"на перезарядке {skill}",
                 ComboCheck.LastSkill => $"последним был {skill}",
                 ComboCheck.MobEffect => $"у моба {(Below ? "нет" : "есть")} {EffectText}",
+                ComboCheck.TargetBuff => $"у цели {(Below ? "нет" : "есть")} {BuffText}",
                 _ => Check.ToString(),
             };
         }
@@ -157,6 +175,7 @@ public sealed class ComboCondition
     {
         Value = Math.Min(100000, Math.Max(0, Value));
         SkillName = SkillName?.Trim() ?? "";
+        BuffName = BuffName?.Trim() ?? "";
         return this;
     }
 
@@ -223,4 +242,10 @@ public enum ComboCheck
 
     /// <summary>Сколько мобов вокруг бьют перса (живые, не убегают домой, цель — перс), не только цель.</summary>
     MyAttackers,
+
+    /// <summary>
+    /// У моба в цели есть баф или дебаф <see cref="ComboCondition.Value"/> (номер из configs\buff_str.txt), с
+    /// <see cref="ComboCondition.Below"/> — нет его. Бафы цели не читаются (моб не выделен, сервер без них) — не выполнено.
+    /// </summary>
+    TargetBuff,
 }

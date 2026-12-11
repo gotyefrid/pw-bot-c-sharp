@@ -180,6 +180,9 @@ public sealed class SkillComboPicker
     private static float MyAttackers(WorldState world)
         => world.Mobs.Count(m => !m.IsDead && !m.Returning && m.TargetWid != 0 && m.TargetWid == world.Host.Wid);
 
+    // Бафы моба: клиент знает их только у выделенной цели; моб не в цели или бафы не читаются — null
+    private static IReadOnlyList<int>? BuffsOf(WorldState world, NpcInfo mob) => world.Host.TargetWid == mob.Wid ? world.TargetBuffs : null;
+
     // HP призванного пета, %; пета нет — null
     private static float? PetHp(WorldState world) => world.Pet?.Summoned is { } pet ? pet.HpRatio * 100f : null;
 
@@ -210,11 +213,16 @@ public sealed class SkillComboPicker
             ComboCheck.SkillCooling => _skillOf(world, condition.SkillId) is { IsReady: false },
             ComboCheck.LastSkill => LastSkill == condition.SkillId,
             ComboCheck.MobEffect => (condition.Value == 0 ? mob!.Effect != 0 : mob!.Effect == condition.Value) != condition.Below,
+            ComboCheck.TargetBuff => condition.Value > 0 && BuffsOf(world, mob!) is { } buffs && buffs.Contains(condition.Value) != condition.Below,
             _ => value is { } v && condition.Fits(v),
         };
         if (met)
             return null;
         if (condition.AboutSkill || condition.AboutEffect)
+            return $"не выполнено «{condition.Text}»";
+        if (condition.AboutBuff && condition.Value > 0 && BuffsOf(world, mob!) is null)
+            return $"неизвестно для «{condition.Text}» (бафы цели не читаются)";
+        if (condition.AboutBuff)
             return $"не выполнено «{condition.Text}»";
         if (condition.Check is ComboCheck.PetDistance or ComboCheck.PetAttackers or ComboCheck.PetHp && value is null)
             return $"не выполнено «{condition.Text}» (пета нет)";

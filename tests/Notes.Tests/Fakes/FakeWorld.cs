@@ -108,6 +108,9 @@ internal sealed class FakeWorld
     public NpcTalk? NpcTalk { get; set; }
     public bool? SkillDialogOpen { get; set; }
 
+    /// <summary>Бафы выделенной цели; null — неизвестно.</summary>
+    public List<int>? TargetBuffs { get; set; }
+
     public FakeWorld Wait(double seconds)
     {
         Time = Time.AddSeconds(seconds);
@@ -119,7 +122,7 @@ internal sealed class FakeWorld
         Time, TimeSpan.Zero,
         new HostState(0x1FA1F868, Wid, Name, Level, Hp, MaxHp, Mp, MaxMp, Position, TargetWid, Casting, PetFoodCooldownMs)
             { Gather = Gather, CastingSkillId = CastingSkillId, Flying = Flying, Jumps = Jumps, InWater = InWater, Sitting = Sitting, Exp = Exp, ExpToLevel = ExpToLevel, Chi = Chi, Money = Money, Class = Class, Stats = Stats, RunSpeed = RunSpeed, FlySpeed = FlySpeed, HpPotionCooldownMs = HpPotionCooldownMs, MpPotionCooldownMs = MpPotionCooldownMs },
-        Npcs.ToList(), Ground.ToList(), Bag.ToList(), Skills.ToList(), Pet) { InventorySlots = BagSlots, PassiveSkills = PassiveSkills.ToList(), Waypoints = Waypoints.ToList(), OpenWaypoints = OpenWaypoints, TeleportRunes = Bag.Where(i => Runes.Contains(i.Tid)).ToList(), Bank = Bank?.ToList(), BankSlots = BankSlots, Attacks = Attacks.ToList(), Players = Players.ToList(), Chat = Chat.ToList(), Quests = Quests?.ToList(), AvailableQuests = AvailableQuests?.ToList(), QuestCandidates = QuestCandidates?.ToList(), QuestItems = QuestItems?.ToList(), HasFlyer = HasFlyer, Equipment = Equipment.ToList(), Party = Party, NpcDialogOpen = NpcDialogOpen, NpcTalk = NpcTalk, SkillDialogOpen = SkillDialogOpen };
+        Npcs.ToList(), Ground.ToList(), Bag.ToList(), Skills.ToList(), Pet) { InventorySlots = BagSlots, PassiveSkills = PassiveSkills.ToList(), Waypoints = Waypoints.ToList(), OpenWaypoints = OpenWaypoints, TeleportRunes = Bag.Where(i => Runes.Contains(i.Tid)).ToList(), Bank = Bank?.ToList(), BankSlots = BankSlots, Attacks = Attacks.ToList(), Players = Players.ToList(), Chat = Chat.ToList(), Quests = Quests?.ToList(), AvailableQuests = AvailableQuests?.ToList(), QuestCandidates = QuestCandidates?.ToList(), QuestItems = QuestItems?.ToList(), HasFlyer = HasFlyer, Equipment = Equipment.ToList(), Party = Party, NpcDialogOpen = NpcDialogOpen, NpcTalk = NpcTalk, SkillDialogOpen = SkillDialogOpen, TargetBuffs = TargetBuffs?.ToList() };
 
     /// <param name="state">Не задано: с целью — бьёт, без — стоит.</param>
     public NpcInfo AddMob(uint wid, string name, float distance, uint targetWid = 0, NpcState? state = null, int hp = 0,
