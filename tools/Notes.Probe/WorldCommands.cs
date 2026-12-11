@@ -305,6 +305,39 @@ internal static class WorldCommands
         return 0;
     }
 
+    /// <summary>
+    /// Бафы и дебафы: справочник клиента (сколько названий и иконок), значки перса и выделенной цели с названиями — сверить с
+    /// окном игры. buffs ID... — названия и файлы иконок этих номеров. Только чтение.
+    /// </summary>
+    public static int Buffs(ServerProfile profile, GameProcess game, string[] args)
+    {
+        var catalog = BuffCatalog.Load(game, profile.Data, out var problem);
+        Console.WriteLine($"Справочник: {catalog.All.Count} названий, иконок {catalog.IconCount}" + (problem is null ? "" : $"  ⚠️ {problem}"));
+        string Show(int id) => $"{id} «{catalog.Name(id) ?? "?"}» {catalog.FileOf(id) ?? "без описания"}{(catalog.Icon(id) is null ? "" : " ✓")}";
+
+        var ids = args.Where(a => int.TryParse(a, out var n) && n != game.Pid).Select(int.Parse).ToList();
+        foreach (var id in ids)
+            Console.WriteLine("  " + Show(id));
+        if (ids.Count > 0)
+            return 0;
+
+        var world = CreateReader(profile, game, out _).Read();
+        var at = profile.Data.Host.Buffs;
+        MemoryBlock records = default;
+        if (at == 0)
+            Console.WriteLine("Перс: место бафов в профиле не найдено (host.buffs)");
+        else if (MemoryBlock.TryRead(game, world.Host.Address + at, 8, out var v) && v.UInt32(4) - v.UInt32(0) is var size && size % 18 == 0 && size <= 64 * 18
+                 && (size == 0 || MemoryBlock.TryRead(game, v.UInt32(0), (int)size, out records)))
+            Console.WriteLine("Перс: " + (size == 0 ? "нет" : string.Join(", ", Enumerable.Range(0, (int)(size / 18)).Select(i => Show(records.UInt16((uint)i * 18))))));
+        else
+            Console.WriteLine($"Перс: вектор бафов не прочитался ([перс + 0x{at:X}] = {(MemoryBlock.TryRead(game, world.Host.Address + at, 16, out var raw) ? $"0x{raw.UInt32(0):X} 0x{raw.UInt32(4):X} {raw.Int32(8)} {raw.Int32(12)}" : "не читается")})");
+
+        var target = world.Target;
+        Console.WriteLine(target is null ? "Цель: не моб и не пет (или нет)"
+            : $"Цель {target.Name}: " + (world.TargetBuffs is not { } buffs ? "не прочитались" : buffs.Count == 0 ? "нет" : string.Join(", ", buffs.Select(Show))));
+        return 0;
+    }
+
     /// <summary>Принятые задания — сверить с окном «Задания» в игре: дерево, цель, прогресс, кому сдать.</summary>
     /// <summary>Карточки заданий по номерам — всё, что знает запись задания (<see cref="QuestCard"/>). questcard ID...</summary>
     public static int QuestCards(ServerProfile profile, GameProcess game, string[] args)

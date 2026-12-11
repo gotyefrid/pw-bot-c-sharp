@@ -72,6 +72,8 @@ internal static class Program
                     return WithClient(rest, (profile, game) => WorldCommands.Aggro(profile, game, rest));
                 case "bank":
                     return WithClient(rest, (profile, game) => WorldCommands.Bank(profile, game));
+                case "buffs":
+                    return WithClient(rest, (profile, game) => WorldCommands.Buffs(profile, game, rest));
                 case "party":
                     return WithClient(rest, (profile, game) => WorldCommands.Party(profile, game));
                 case "quests":
@@ -150,6 +152,7 @@ internal static class Program
         Console.WriteLine("  attacks   [секунд] [файл.tsv] кто кого бьёт и на сколько: каждый удар раз в 100 мс, в конце итог по парам");
         Console.WriteLine("  aggro     [секунд] кто из мобов напал на перса или пета и почему — как решает бот, раз в 250 мс (только перемены)");
         Console.WriteLine("  bank      что лежит в основной вкладке банка (сначала открыть банк в игре: act bank)");
+        Console.WriteLine("  buffs     [ID...] бафы и дебафы перса и выделенной цели с названиями; с номерами — названия и иконки этих номеров");
         Console.WriteLine("  party     пати: лидер, участники — ник, класс, уровень, HP и MP, где они");
         Console.WriteLine("  quests    принятые задания, как в окне «Задания»: цель, кого убить или что собрать, кому сдать");
         Console.WriteLine("  questcard ID...  карточка задания (принятого или нет): текст, как сдаётся, требования, правила, цель, награда, подзадания");
