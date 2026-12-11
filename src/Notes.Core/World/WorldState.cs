@@ -695,7 +695,12 @@ public static class QuestGoals
     public const int Kill = 1;
     public const int Collect = 2;
     public const int Talk = 3;
-    /// <summary>Выполняется сразу при взятии: награда приходит, в журнал не попадает.</summary>
+    /// <summary>Дойти до места: зоны — в карточке задания (<see cref="QuestCard.Zones"/>).</summary>
+    public const int Reach = 4;
+    /// <summary>
+    /// Подождать (секунды — <see cref="QuestCard.WaitSeconds"/>); 0 секунд — выполняется сразу при взятии: награда приходит, в
+    /// журнал не попадает.
+    /// </summary>
     public const int Instant = 5;
 
     public static string Text(int goal) => goal switch
@@ -704,7 +709,8 @@ public static class QuestGoals
         Kill => "убить",
         Collect => "собрать",
         Talk => "поговорить с NPC",
-        Instant => "выполняется при взятии",
+        Reach => "дойти до места",
+        Instant => "подождать (0 с — сразу при взятии)",
         _ => $"тип {goal}",
     };
 }
