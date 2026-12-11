@@ -17,6 +17,7 @@ public static class ComboEditing
         ComboCheck.MobHp, ComboCheck.MyHp, ComboCheck.MyMp, ComboCheck.Distance, ComboCheck.MyAttackers, ComboCheck.PetDistance,
         ComboCheck.PetAttackers, ComboCheck.PetHp, ComboCheck.FightSeconds,
         ComboCheck.SkillReady, ComboCheck.SkillCooling, ComboCheck.LastSkill, ComboCheck.MobEffect, ComboCheck.TargetBuff,
+        ComboCheck.MyBuff,
     ];
 
     /// <summary>Проверка в списке окна: «HP моба, %», «скилл готов».</summary>
@@ -36,6 +37,7 @@ public static class ComboEditing
         ComboCheck.LastSkill => "последним был скилл",
         ComboCheck.MobEffect => "эффект моба",
         ComboCheck.TargetBuff => "баф/дебаф у цели",
+        ComboCheck.MyBuff => "баф/дебаф у меня",
         _ => check.ToString(),
     };
 
@@ -66,8 +68,8 @@ public static class ComboEditing
         ComboCheck.PetHp => new ComboCondition { Check = check, Below = true, Value = 50 },
         ComboCheck.FightSeconds => new ComboCondition { Check = check, Below = false, Value = 10 },
         ComboCheck.MobEffect => new ComboCondition { Check = check, Below = false, Value = World.MobEffects.StrongAttack },
-        // Обычно — «бить, пока дебафа нет»; какой — выбирают в окне
-        ComboCheck.TargetBuff => new ComboCondition { Check = check, Below = true, Value = 0 },
+        // Обычно — «бить, пока дебафа нет» или «бафнуться, пока бафа нет»; какой — выбирают в окне
+        ComboCheck.TargetBuff or ComboCheck.MyBuff => new ComboCondition { Check = check, Below = true, Value = 0 },
         _ => new ComboCondition { Check = check, SkillId = skillId, SkillName = skillName },
     };
 

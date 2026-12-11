@@ -52,11 +52,11 @@
               <ComboBox Width="60" Margin="6,0,0,0" ItemsSource="{Binding EffectOps}" DisplayMemberPath="Title"
                         SelectedValuePath="Below" SelectedValue="{Binding Below}"
                         Visibility="{Binding AboutBuff, Converter={StaticResource Visible}}"
-                        ToolTip="Есть у цели этот баф или дебаф или нет. «Нет» — например, дебаф скилла спал: бить снова" />
+                        ToolTip="Есть этот баф или дебаф или нет. «Нет» — например, дебаф скилла у цели спал: бить снова; у меня нет облика тигра — скиллы человека" />
               <app:ChoicePicker Width="232" Margin="6,0,0,0" Value="{Binding BuffId}" ValueText="{Binding BuffName}" Placeholder="Выберите баф"
                                 OptionsSource="{Binding DataContext.BuffOptions, RelativeSource={RelativeSource AncestorType=Window}}"
                                 Visibility="{Binding AboutBuff, Converter={StaticResource Visible}}"
-                                ToolTip="Значок над рамкой цели — бафы и дебафы этого клиента, ищутся по названию. Игра знает их только у выделенного моба: моб не в цели — строка не подойдёт" />
+                                ToolTip="Значок над рамкой цели или над своим портретом — бафы и дебафы этого клиента, ищутся по названию. У цели игра знает их только у выделенного моба: моб не в цели — строка не подойдёт" />
               <ComboBox Width="232" Margin="6,0,0,0" ItemsSource="{Binding Skills}" ItemTemplate="{StaticResource SkillItem}"
                         SelectedValuePath="Id" SelectedValue="{Binding SkillId}"
                         Visibility="{Binding AboutSkill, Converter={StaticResource Visible}}"

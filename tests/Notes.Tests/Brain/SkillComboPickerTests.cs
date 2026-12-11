@@ -440,6 +440,51 @@ public class SkillComboPickerTests
     }
 
     [Fact]
+    public void MyBuffConditions()
+    {
+        // Одна связка на оба облика: облик тигра — баф перса 75; человеческий скилл — без него, тигриный — с ним
+        _world.AddSkill(1);
+        _world.AddSkill(2);
+        ComboRow[] rows =
+        [
+            Row(1, new ComboCondition { Check = ComboCheck.MyBuff, Below = true, Value = 75, BuffName = "Превращение зооморфа" }),
+            Row(2, new ComboCondition { Check = ComboCheck.MyBuff, Below = false, Value = 75 }),
+        ];
+        _world.MyBuffs = [3];
+        Assert.Equal(1, Picked(rows));
+
+        _world.MyBuffs = [3, 75];
+        Assert.Equal(2, Picked(rows));
+
+        // Моба нет — условие не про моба, всё равно проверяется
+        var w = _world.Snapshot();
+        Assert.Equal(2, _picker.Pick(rows, w, null, TimeSpan.Zero, w.Time).Row?.SkillId);
+    }
+
+    [Fact]
+    public void MyBuffUnknownIsNotMet()
+    {
+        // Бафы перса не читаются — ни «есть», ни «нет»; баф не выбран — тоже
+        _world.AddSkill(1);
+        var human = new ComboCondition { Check = ComboCheck.MyBuff, Below = true, Value = 75, BuffName = "Превращение зооморфа" };
+        var choice = Pick([Row(1, human)]);
+        Assert.Null(choice.Row);
+        Assert.Contains("неизвестно для «у меня нет «Превращение зооморфа»» (мои бафы не читаются)", Assert.Single(choice.Skipped));
+
+        _world.MyBuffs = [];
+        Assert.Equal(1, Picked([Row(1, human)]));
+        Assert.Null(Picked([Row(1, new ComboCondition { Check = ComboCheck.MyBuff, Below = true, Value = 0 })]));
+    }
+
+    [Fact]
+    public void MyBuffConditionText()
+    {
+        Assert.Equal("у меня есть «Превращение зооморфа»",
+            new ComboCondition { Check = ComboCheck.MyBuff, Below = false, Value = 75, BuffName = "Превращение зооморфа" }.Text);
+        Assert.Equal("у меня нет баф 75", Num(ComboCheck.MyBuff, below: true, 75).Text);
+    }
+
+    [Fact]
     public void TargetBuffConditionText()
     {
         Assert.Equal("у цели нет «Кровотечение»",

@@ -141,6 +141,17 @@ public class ComboEditingTests
     }
 
     [Fact]
+    public void MyBuffKeepsBuffWhenSwitchedFromTargetBuff()
+    {
+        // «Баф у цели» ↔ «баф у меня» — та же проверка про баф: выбранный баф не теряется
+        var condition = new ComboCondition { Check = ComboCheck.TargetBuff, Below = false, Value = 75, BuffName = "Превращение зооморфа" };
+        ComboEditing.ChangeCheck(condition, ComboCheck.MyBuff);
+        Assert.Equal((false, 75, "Превращение зооморфа"), (condition.Below, condition.Value, condition.BuffName));
+        Assert.Contains(ComboCheck.MyBuff, ComboEditing.Checks);
+        Assert.Equal("баф/дебаф у меня", ComboEditing.CheckTitle(ComboCheck.MyBuff));
+    }
+
+    [Fact]
     public void CopyIsIndependent()
     {
         var row = new ComboRow

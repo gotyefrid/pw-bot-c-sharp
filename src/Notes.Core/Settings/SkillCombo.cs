@@ -72,7 +72,7 @@ public sealed class ComboCondition
 
     /// <summary>
     /// Для числовых проверок: true — меньше <see cref="Value"/>, false — больше (если не <see cref="Equal"/>). Для эффекта моба и
-    /// бафа цели: true — его нет.
+    /// бафа (цели или своего): true — его нет.
     /// </summary>
     public bool Below { get; set; }
 
@@ -105,7 +105,7 @@ public sealed class ComboCondition
     public string SkillName { get; set; } = "";
 
     /// <summary>
-    /// Для <see cref="ComboCheck.TargetBuff"/>: название бафа <see cref="Value"/>, запомненное при выборе, — для окна и лога без
+    /// Для <see cref="ComboCheck.TargetBuff"/> и <see cref="ComboCheck.MyBuff"/>: название бафа <see cref="Value"/>, запомненное при выборе, — для окна и лога без
     /// подключения к игре. В файл пишется, только когда есть.
     /// </summary>
     [DefaultValue("")]
@@ -125,11 +125,11 @@ public sealed class ComboCondition
     [JsonIgnore]
     public bool AboutEffect => Check == ComboCheck.MobEffect;
 
-    /// <summary>Проверка про баф или дебаф цели: «есть / нет» и какой.</summary>
+    /// <summary>Проверка про баф или дебаф цели или свой: «есть / нет» и какой.</summary>
     [JsonIgnore]
-    public bool AboutBuff => Check == ComboCheck.TargetBuff;
+    public bool AboutBuff => Check is ComboCheck.TargetBuff or ComboCheck.MyBuff;
 
-    /// <summary>Баф условия «баф цели»: «Кровотечение»; не выбран — так и пишем.</summary>
+    /// <summary>Баф условия «баф цели» или «мой баф»: «Кровотечение»; не выбран — так и пишем.</summary>
     [JsonIgnore]
     public string BuffText => Value <= 0 ? "(баф не выбран)" : BuffName.Length > 0 ? $"«{BuffName}»" : $"баф {Value}";
 
@@ -166,6 +166,7 @@ public sealed class ComboCondition
                 ComboCheck.LastSkill => $"последним был {skill}",
                 ComboCheck.MobEffect => $"у моба {(Below ? "нет" : "есть")} {EffectText}",
                 ComboCheck.TargetBuff => $"у цели {(Below ? "нет" : "есть")} {BuffText}",
+                ComboCheck.MyBuff => $"у меня {(Below ? "нет" : "есть")} {BuffText}",
                 _ => Check.ToString(),
             };
         }
@@ -248,4 +249,10 @@ public enum ComboCheck
     /// <see cref="ComboCondition.Below"/> — нет его. Бафы цели не читаются (моб не выделен, сервер без них) — не выполнено.
     /// </summary>
     TargetBuff,
+
+    /// <summary>
+    /// У перса есть баф или дебаф <see cref="ComboCondition.Value"/> (номер из configs\buff_str.txt; облик тигра — тоже баф), с
+    /// <see cref="ComboCondition.Below"/> — нет его. Моб не нужен. Бафы перса не читаются (сервер без них) — не выполнено.
+    /// </summary>
+    MyBuff,
 }
