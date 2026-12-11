@@ -171,6 +171,24 @@ public class QuestBehaviorTests
         Assert.Equal(["npc-hello", "accept-task 1177", "npc-back"], _actions.Calls);
     }
 
+    [Fact]
+    public void HelloAnswerLate_DealWaitsForNpcWindow()
+    {
+        _world.NpcDialogOpen = false;
+        AddNpc(0x80103F91, Mentor, "Наставница", 3);
+
+        Tick();
+        Assert.Equal(["npc-hello"], _actions.Calls);
+
+        // Ответа на «привет» ещё нет — через секунду не берём
+        Tick(1.5);
+        Assert.Equal(["npc-hello"], _actions.Calls);
+
+        _world.NpcDialogOpen = true;
+        Tick(0.1);
+        Assert.Equal(["npc-hello", "accept-task 1177"], _actions.Calls);
+    }
+
     // Как с кузнецом в игре: стоим над NPC (2 м по карте), а он на 10 м ниже — сервер не слышит («Служба недоступна»)
     [Fact]
     public void MentorNearOnMapButFarBelow_WaitsThenStops()

@@ -516,7 +516,10 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
         if (_stage == Stage.Hello)
         {
             Status = "задания: говорю с NPC";
-            if (c.Now - _stageAt < DialogWait)
+            // Сервер ставит «привет» в очередь за шагами перса (после бега ответ запаздывает), окно открывает его ответ; просьба
+            // до ответа уходит прошлому собеседнику. Окно открылось — сразу; не открылось за DealWait — как есть (повтор)
+            var open = c.World.NpcDialogOpen;
+            if (open != true && c.Now - _stageAt < (open is null ? DialogWait : DealWait))
                 return true;
             c.Send(_dealAccept ? new NpcAcceptTaskAction(_dealTask) : new NpcReturnTaskAction(_dealTask));
             (_stage, _stageAt) = (Stage.Deal, c.Now);
