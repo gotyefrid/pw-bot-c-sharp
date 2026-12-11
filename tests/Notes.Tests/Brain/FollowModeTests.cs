@@ -1141,6 +1141,53 @@ public class FollowModeTests
     }
 
     [Fact]
+    public void GameWindowWithOneOption_AnswersItOnce()
+    {
+        GameGivesMessageQuest();
+        _me.NpcDialogOpen = true;
+        _me.NpcTalk = new NpcTalk("Отправляйтесь к Портовому городу", ["Хорошо."]);
+        Tick(0.25);
+        Tick(0.5);
+        Assert.Empty(_actions.Calls);
+
+        Tick(0.6);
+        Assert.Equal(["npc-choose 0"], _actions.Calls);
+
+        // Ответ не сработал (окно то же) — второй раз не отвечаем, закрываем
+        for (var i = 0; i < 10; i++)
+            Tick(1);
+        Assert.Equal(["npc-choose 0", "npc-back"], _actions.Calls);
+    }
+
+    [Fact]
+    public void GameWindowNextPage_AnswersEachPage()
+    {
+        GameGivesMessageQuest();
+        _me.NpcDialogOpen = true;
+        _me.NpcTalk = new NpcTalk("Страница 1", ["Далее"]);
+        Tick(0.25);
+        Tick(1);
+        _me.NpcTalk = new NpcTalk("Страница 2", ["Хорошо."]);
+        // Страница 2 пришла через 3,5 с после перемены журнала — окно то же, всё ещё от игры
+        Tick(1);
+        Tick(1.25);
+
+        Assert.Equal(["npc-choose 0", "npc-choose 0"], _actions.Calls);
+    }
+
+    [Fact]
+    public void GameWindowWithSeveralOptions_ClosesWithoutChoosing()
+    {
+        GameGivesMessageQuest();
+        _me.NpcDialogOpen = true;
+        _me.NpcTalk = new NpcTalk("Выберите путь", ["Свет", "Тьма"]);
+        for (var i = 0; i < 10; i++)
+            Tick(1);
+
+        Assert.Equal(["npc-back"], _actions.Calls);
+    }
+
+    [Fact]
     public void NpcWindowOpenedByPlayer_JournalSame_LeavesIt()
     {
         _me.Quests = [];
