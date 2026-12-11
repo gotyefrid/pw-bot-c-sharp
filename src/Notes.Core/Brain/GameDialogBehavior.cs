@@ -99,7 +99,7 @@ public sealed class GameDialogBehavior : IBehavior
         return false;
     }
 
-    private static string Short(string text) => text.Length > 60 ? text.Substring(0, 60) + "…" : text;
+    internal static string Short(string text) => text.Length > 60 ? text.Substring(0, 60) + "…" : text;
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {

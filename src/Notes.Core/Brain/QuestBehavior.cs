@@ -43,8 +43,9 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
 /// заданий не хватает. У задания со скриптом (<see cref="QuestScript"/>) после
 /// сдачи в том же разговоре выполняет шаги «after» (<see cref="QuestStep"/>: выучить скилл, вывести питомца…), потом закрывает окно.
 /// «Собрать»: предметы с мобов — бьёт, из ресурсов — копает ресурс, который их даёт (рядом нет — идёт к местам ресурса). «Дойти до
-/// места» — идёт в зону задания (вошли — засчитано). «Подождать» — ждёт, пока выйдет время, делая другие задания. Прочие цели не
-/// умеет — делает остальное, а когда больше нечего — встаёт с причиной. Задание, которое придёт само (сервер выдаёт его после сдачи
+/// места» — идёт в зону задания и ждёт там, пока игра засчитает: окно с одним вариантом — отвечает на месте, журнал сменился —
+/// засчитано; ничего за 30 с — откладывает, делает другие (сдаётся NPC — сдаёт, не примет — вернётся). «Подождать» — ждёт, пока
+/// выйдет время, делая другие задания. Прочие цели не умеет — делает остальное, а когда больше нечего — встаёт с причиной. Задание, которое придёт само (сервер выдаёт его после сдачи
 /// прошлого, «выдаётся само»), у NPC не берёт и его цель не делает, пока его нет в журнале; выдаётся при входе в зону — идёт в зону
 /// и ждёт (окно, которое откроет игра, — у <see cref="GameDialogBehavior"/>).
 /// </summary>
@@ -101,7 +102,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     private string? _progress;
     // Какой шаг делаем: держимся его, пока он в плане, — не метаться между равными
     private (QuestStepKind Kind, int Quest)? _current;
-    // «Дойти до места»: где уже побывали
+    // «Дойти до места» со сдачей NPC: где уже побывали (журнал этого не покажет; не засчитано — NPC не примет, тогда забываем)
     private readonly HashSet<int> _reached = [];
     // Ресурсы, которые не выкопались (не дошли, игра не дала)
     private readonly HashSet<uint> _badMines = [];
@@ -118,11 +119,18 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     private DateTime? _highSince;
     // Поход водителя к NPC: кончился, а до разговора не дошли (стоим под ним, на его пол не дойти) — ждать и встать с причиной
     private DriveAction? _npcDrive;
-    // Стоим в зоне шага и ждём игру («выдаётся в зоне» — пока выдаст): шаг, журнал на момент прихода (сменился — игра ответила) и с
-    // какого времени. Сменился шаг или вышли из зоны — ожидание с нуля
+    // Стоим в зоне шага и ждём игру («дойти до места» — пока засчитает, «выдаётся в зоне» — пока выдаст): шаг, журнал на момент
+    // прихода (сменился — игра ответила) и с какого времени. Сменился шаг или вышли из зоны — ожидание с нуля
     private (QuestStepKind Kind, QuestInfo Quest, string? Journal, DateTime Since)? _zoneWait;
     // В зоне ждём игру не дольше: потом — другие задания
     private static readonly TimeSpan ZoneWait = TimeSpan.FromSeconds(30);
+    // «Дойти до места» со сдачей NPC: окно, которое игра откроет по приходу, ждём столько, потом — к NPC
+    private static readonly TimeSpan ByNpcWait = TimeSpan.FromSeconds(3);
+    // Не вышло (на месте не засчитали, NPC не принял) — к заданию вернёмся не раньше (раньше — только если других дел нет)
+    private static readonly TimeSpan RetryAfter = TimeSpan.FromMinutes(5);
+    private readonly Dictionary<int, DateTime> _later = [];
+    // Окно на месте задания, которое уже видели (текст и варианты): каждое — один раз
+    private string? _seenWindow;
 
     // Телепорт по дороге: для какого шага уже решали (телепорт или пешком), текущая поездка, точки и мастера, с которыми не вышло
     private (QuestStepKind Kind, int Quest)? _tripFor;
@@ -146,8 +154,11 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     public string Name => "задания";
     public string? Status { get; private set; }
 
-    /// <summary>Свой разговор с NPC (взять, сдать, шаги после сдачи, телепорт): окно NPC — наше, его не трогают.</summary>
-    public string? InMiddle => _stage != Stage.Idle || _trip?.Deal is not null ? "говорю с NPC" : null;
+    /// <summary>
+    /// Свой разговор с NPC (взять, сдать, шаги после сдачи, телепорт) или ждём на месте задания: окно NPC — наше, его не трогают.
+    /// </summary>
+    public string? InMiddle => _stage != Stage.Idle || _trip?.Deal is not null ? "говорю с NPC"
+        : _zoneWait is { Kind: QuestStepKind.Do } ? "жду на месте задания" : null;
 
     public bool Tick(BrainContext c)
     {
@@ -184,7 +195,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             return Dialog(c, quests);
 
         if (_zoneWait is { } waiting && waiting.Journal != Journal(quests))
-            _zoneWait = null;
+            Counted(c, quests, waiting.Kind, waiting.Quest);
         var plan = Plan(c, quests);
         var step = Pick(c, plan, quests);
         if (_zoneWait is { } was && (step?.Kind, step?.Quest.Id) != (was.Kind, was.Quest.Id))
@@ -303,10 +314,15 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         QuestStepKind.Take when s.Place is { Kind: QuestPlaceKind.Delivery } zone => zone.At is not null && !_refused.Contains(s.Quest.Id),
         QuestStepKind.Take => NpcKnown(c, (_options.TryGetValue(s.Quest.Id, out var option) ? option : s.Quest).GiverNpc),
         QuestStepKind.TurnIn => Taken(c, s.Quest) && NpcKnown(c, s.Quest.AwardNpc),
-        QuestStepKind.Do => Taken(c, s.Quest) && Knows(s.Quest.Goal) && !_blocked.Contains(s.Quest.Id)
+        QuestStepKind.Do => Taken(c, s.Quest) && Knows(s.Quest.Goal) && !_blocked.Contains(s.Quest.Id) && !Later(c, s.Quest.Id)
                             && (s.Quest.Goal != QuestGoals.Reach || s.Place?.At is not null),
         _ => false,
     };
+
+    private bool Later(BrainContext c, int quest) => _later.TryGetValue(quest, out var until) && c.Now < until;
+
+    // Сдаётся NPC (как шаг «сдать» в плане); нет — засчитывает игра
+    private bool TurnsIn(QuestInfo quest) => Card(quest.Id)?.ByNpc != false && quest.AwardNpc != 0;
 
     private static bool Taken(BrainContext c, QuestInfo quest) => c.World.Quests?.Any(q => q.Id == quest.Id) == true;
 
@@ -436,25 +452,92 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         return sent is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
     }
 
-    // «Дойти до места»: в зоне задания — засчитано (план дальше — сдать); нет — идём к ближайшей зоне
+    // «Дойти до места»: в зоне задания — ждём на месте (AtPlace); нет — идём к ближайшей зоне (ушли из неё, бой — вернёмся, ждём
+    // заново)
     private bool GoTo(BrainContext c, QuestInfo quest, QuestPlace? place)
     {
         var here = c.World.Host.Position;
         if (Card(quest.Id)?.Zones is { } zones && zones.Any(z => z.Contains(here)))
-        {
-            ForgetWalk(c);
-            if (_reached.Add(quest.Id))
-                c.Log.Info($"Задание {QuestPlanner.Title(quest)}: дошёл до места");
-            _plan = null;
-            return true;
-        }
+            return AtPlace(c, quest);
 
+        _zoneWait = null;
         Status = $"задание {QuestPlanner.Title(quest)}: иду к месту";
         if (place?.At is not { } at)
             return c.RequestStop($"Задание {QuestPlanner.Title(quest)}: не знаю, где место — останавливаюсь");
         if (_unreachable.Contains(at))
             return Block(c, quest, $"месту задания {QuestPlanner.Title(quest)}");
         return Walk(c, at, new DriveOptions { Tolerance = SpotTolerance, What = $"месту задания {QuestPlanner.Title(quest)}" });
+    }
+
+    // На месте задания ждём, пока игра засчитает: открыла окно с одним вариантом — отвечаем им здесь (засчитывает ответ на месте,
+    // не издалека), журнал сменился — засчитано (Counted). Сдаётся NPC — журнал не сменится: ждём окно ByNpcWait и идём сдавать
+    // (не засчитано — NPC не примет). За ZoneWait ничего — не засчитано: откладываем, делаем другие. Ушли (бой) — ждём заново
+    private bool AtPlace(BrainContext c, QuestInfo quest)
+    {
+        var title = QuestPlanner.Title(quest);
+        var waited = InZone(c, QuestStepKind.Do, quest);
+        if (waited == TimeSpan.Zero)
+        {
+            _seenWindow = null;
+            c.Log.Info($"Задание {title}: дошёл до места — жду, пока игра засчитает");
+        }
+        Status = $"задание {title}: на месте, жду игру";
+
+        var answered = Answer(c, title);
+        if (TurnsIn(quest) && (answered || waited >= ByNpcWait))
+        {
+            _reached.Add(quest.Id);
+            (_zoneWait, _plan) = (null, null);
+            return true;
+        }
+        if (waited < ZoneWait)
+            return true;
+
+        c.Log.Warning($"Задание {title}: на месте {ZoneWait.TotalSeconds:0} с, а игра не засчитала — делаю другие, вернусь позже");
+        if (c.World.NpcDialogOpen == true)
+            c.Send(new NpcDialogCloseAction());
+        _later[quest.Id] = c.Now + RetryAfter;
+        (_zoneWait, _plan) = (null, null);
+        return true;
+    }
+
+    // Окно, которое игра открыла на месте задания: один вариант — отвечаем им; несколько или не прочитались — наугад не отвечаем,
+    // в лог. Каждое окно — один раз
+    private bool Answer(BrainContext c, string title)
+    {
+        if (c.World.NpcDialogOpen != true || c.World.NpcTalk is not { } talk)
+            return false;
+        var window = talk.Text + "\n" + string.Join("\n", talk.Options);
+        if (window == _seenWindow)
+            return false;
+
+        if (talk.Options.Count != 1)
+        {
+            _seenWindow = window;
+            var options = talk.Options.Count == 0 ? "варианты не прочитались"
+                : $"вариантов {talk.Options.Count} ({string.Join(" / ", talk.Options.Select(o => $"«{o}»"))})";
+            c.Log.Warning($"Задание {title}: окно на месте, {options} — наугад не отвечаю ({GameDialogBehavior.Short(talk.Text)})");
+            return false;
+        }
+        if (c.Send(new NpcDialogChooseAction(0, talk.Options[0])) != SubmitStatus.Sent)
+            return false;
+        _seenWindow = window;
+        c.Log.Info($"Задание {title}: на месте — отвечаю «{talk.Options[0]}» ({GameDialogBehavior.Short(talk.Text)})");
+        return true;
+    }
+
+    // Журнал сменился, пока ждали в зоне. «Дойти до места»: задание ушло (сменилось следующим) — засчитано; осталось и сдаётся NPC —
+    // засчитано, идём сдавать; осталось и засчитывает игра — сменилось другое: план даст его снова, ждём заново. Выдача — задание
+    // пришло. Дальше — по плану
+    private void Counted(BrainContext c, IReadOnlyList<QuestInfo> quests, QuestStepKind kind, QuestInfo quest)
+    {
+        _zoneWait = null;
+        var still = quests.Any(q => q.Id == quest.Id);
+        if (kind != QuestStepKind.Do || still && !TurnsIn(quest))
+            return;
+        if (still)
+            _reached.Add(quest.Id);
+        c.Log.Info($"Задание {QuestPlanner.Title(quest)}: журнал изменился — на месте засчитано");
     }
 
     // Ни до одного места цели не дойти — задание в сторону (план заново: другие задания), сказать один раз
@@ -652,6 +735,14 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             c.Send(new NpcDialogCloseAction());
             _stage = Stage.Idle;
             _tries = 0;
+            if (!_dealAccept && _reached.Remove(_dealTask))
+            {
+                // «Дойти до места»: NPC не принял — на месте не засчитали; вернёмся туда, но не сразу
+                c.Log.Warning($"Задание {Title(quests, _dealTask)}: NPC не принимает — до места не засчитано, вернусь туда позже");
+                _later[_dealTask] = c.Now + RetryAfter;
+                _plan = null;
+                return true;
+            }
             if (_dealAccept)
             {
                 c.Log.Warning($"NPC не даёт задание {_dealTask} ({DealTries} раза) — пропускаю его");
@@ -825,6 +916,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         _highSince = null;
         _npcDrive = null;
         _zoneWait = null;
+        _later.Clear();
+        _seenWindow = null;
         (_trip, _tripFor) = (null, null);
         _tripRefused.Clear();
         _noMaster.Clear();

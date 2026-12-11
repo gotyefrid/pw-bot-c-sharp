@@ -860,10 +860,116 @@ public class QuestBehaviorTests
         _world.Position = new Position(44, 0, 0);
         AddNpc(0x801000FD, Elder, "Старейшина Города Оборотней", 45);
         Tick();
+        Tick(1);
+        Assert.DoesNotContain("npc-hello", _actions.Calls);
+
+        // Сдаётся NPC — журнал не сменится: окно по приходу ждём 3 с, потом сдаём
+        Tick(2);
         Tick();
         Tick(1.1);
 
         Assert.Equal(["npc-hello", "return-task 600"], _actions.Calls.Where(c => !c.StartsWith("drive", StringComparison.Ordinal)));
+    }
+
+    // Как 851 в игре: «дойти до места», засчитывает игра — ответом на её окно, стоя на месте (не сдаётся NPC)
+    private QuestInfo Camp()
+    {
+        var camp = new QuestInfo(851, "Найти лагерь", 739, QuestGoals.Reach, 0, [], []);
+        _cards[851] = new QuestCard(camp) { ByNpc = false, Zones = [new QuestZone(new Position(40, 0, -5), new Position(50, 10, 5))] };
+        return camp;
+    }
+
+    // На месте ждём игру; дальнее дело (мотыльки) — не раньше, чем засчитают
+    private void ArriveAtCamp()
+    {
+        _world.Quests = [Camp(), KillMoths(3)];
+        _points[(int)Moth] = [new Position(300, 0, 0)];
+        _world.Position = new Position(45, 0, 0);
+        Tick();
+        Tick(5);
+        Assert.Empty(_actions.Calls);
+    }
+
+    [Fact]
+    public void AtPlace_GameWindowAnsweredOnSpot_ThenJournalChanges_NextStep()
+    {
+        ArriveAtCamp();
+
+        _world.NpcDialogOpen = true;
+        _world.NpcTalk = new NpcTalk("Найди лагерь.", ["Пора сделать доклад."]);
+        Tick();
+        Tick(1.1);
+        Assert.Equal(["npc-choose 0"], _actions.Calls);
+
+        _world.NpcDialogOpen = false;
+        _world.Quests = [new QuestInfo(852, "Доложить стражу", 739, QuestGoals.Talk, 0, [], []), KillMoths(3)];
+        Tick();
+
+        Assert.Equal(["npc-choose 0", "drive (300,0; 0,0; h 0,0) — месту, где водятся моб 1000"], _actions.Calls);
+        Assert.Null(_stopped);
+    }
+
+    [Fact]
+    public void AtPlace_JournalChangesWithoutWindow_NextStepNothingPressed()
+    {
+        ArriveAtCamp();
+
+        _world.Quests = [KillMoths(3)];
+        Tick();
+
+        Assert.Equal(["drive (300,0; 0,0; h 0,0) — месту, где водятся моб 1000"], _actions.Calls);
+    }
+
+    // 30 с ни окна, ни журнала — не засчитано: откладываем, делаем другое; к месту потом возвращаемся
+    [Fact]
+    public void AtPlace_NothingFor30s_PostponedNotDone()
+    {
+        ArriveAtCamp();
+        Tick(24);
+        Assert.Empty(_actions.Calls);
+
+        Tick(1.1);
+        Tick();
+        Assert.Equal(["drive (300,0; 0,0; h 0,0) — месту, где водятся моб 1000"], _actions.Calls);
+        Assert.Null(_stopped);
+
+        // Мотыльки сданы, других дел нет — снова к месту: задание не считается выполненным
+        _world.Position = new Position(300, 0, 0);
+        _world.Quests = [Camp()];
+        Tick();
+        Assert.Equal("drive (45,0; 0,0; h 5,0) — месту задания «Найти лагерь»", _actions.Calls.Last());
+        Assert.Null(_stopped);
+    }
+
+    [Fact]
+    public void AtPlace_WindowWithSeveralOptions_NotPressed()
+    {
+        ArriveAtCamp();
+
+        _world.NpcDialogOpen = true;
+        _world.NpcTalk = new NpcTalk("Что дальше?", ["Доложить", "Подождать"]);
+        Tick();
+        Tick(1.1);
+        Tick(1.1);
+
+        Assert.Empty(_actions.Calls);
+    }
+
+    // Окно-подсказка (как 2653) по дороге к месту, вместе с переменой журнала, — отвечают окна от игры, где угодно
+    [Fact]
+    public void HintWindowAwayFromPlace_AnsweredByGameDialogs()
+    {
+        _world.Quests = [Camp()];
+        Tick();
+        Assert.Equal("drive (45,0; 0,0; h 5,0) — месту задания «Найти лагерь»", _actions.Calls.Single());
+
+        _world.Quests = [Camp(), new QuestInfo(2671, "В Портовый город", 2653, QuestGoals.Talk, 3377, [], [])];
+        _world.NpcDialogOpen = true;
+        _world.NpcTalk = new NpcTalk("Отправляйтесь к Портовому городу", ["Хорошо."]);
+        Tick();
+        Tick(1.1);
+
+        Assert.Single(_actions.Calls, "npc-choose 0");
     }
 
     [Fact]
