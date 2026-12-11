@@ -1295,6 +1295,38 @@ public class WorldReaderTests
     }
 
     [Fact]
+    public void MakerOfGearIsRead()
+    {
+        // Comeback 1.4.6: у сделанной вещи — указатель на имя создателя, у вещи из лавки — на пустую строку
+        var p = new ProfileCatalog().Load("comeback146").Data;
+        ComebackWorldWithMob(p);
+        const uint host = 0x1002_0000, equip = 0x6000_0000, cells = 0x6001_0000, sword = 0x6002_0000, helm = 0x6003_0000;
+        const uint maker = 0x6004_0000, empty = 0x6005_0000;
+        var inv = p.Inventory;
+        _memory.WriteUInt32(host + p.Host.Equipment, equip);
+        _memory.Map(equip, 0x40);
+        _memory.WriteUInt32(equip + inv.Items, cells);
+        _memory.WriteUInt32(equip + inv.Size, 2);
+        _memory.Map(cells, 8);
+        _memory.WriteUInt32(cells, sword);
+        _memory.WriteUInt32(cells + 4, helm);
+        _memory.WriteBytes(maker, System.Text.Encoding.Unicode.GetBytes("Мастер\0"));
+        _memory.WriteBytes(empty, [0, 0]);
+        foreach (var (item, name) in new[] { (sword, maker), (helm, empty) })
+        {
+            _memory.Map(item, 0x300);
+            _memory.WriteUInt32(item + inv.ItemTid, 100);
+            _memory.WriteUInt32(item + inv.ItemCount, 1);
+            _memory.WriteUInt32(item + inv.ItemEquipMask, 1);
+            _memory.WriteUInt32(item + inv.ItemMaker, name);
+        }
+
+        var w = Reader(p).Read();
+
+        Assert.Equal(["Мастер", null], w.Equipment.Select(i => i.Maker));
+    }
+
+    [Fact]
     public void NoEquipmentWhenContainerIsMissing()
     {
         // В мире нет контейнера надетого (персонаж ещё не в игре) — пусто, а не ошибка

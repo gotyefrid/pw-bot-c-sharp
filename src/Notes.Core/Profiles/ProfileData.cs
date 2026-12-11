@@ -959,6 +959,8 @@ public sealed class InventoryOffsets
     /// <summary>Дополнительные свойства: указатель на массив записей и их число; в записи — номер свойства (+0), сколько чисел, числа.</summary>
     public uint ItemAddons { get; init; }
     public uint ItemAddonCount { get; init; }
+    /// <summary>Имя создателя вещи: указатель на строку UTF-16 (пустая — создателя нет); 0 — поле не найдено.</summary>
+    public uint ItemMaker { get; init; }
     public uint AddonSize { get; init; }
     public uint AddonParamCount { get; init; }
     public uint AddonParams { get; init; }

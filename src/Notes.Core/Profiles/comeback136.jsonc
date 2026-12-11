@@ -604,6 +604,8 @@
     "itemSocketCount": "0xB0",
     "itemAddons": "0xC0",
     "itemAddonCount": "0xC4",
+    // Имя создателя вещи — см. comeback146.jsonc; здесь не проверено
+    "itemMaker": "",
     "addonSize": "0x1C",
     "addonParamCount": "0x4",
     "addonParams": "0xC",

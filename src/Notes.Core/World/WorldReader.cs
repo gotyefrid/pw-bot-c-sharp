@@ -1211,6 +1211,8 @@ public sealed class WorldReader
                 NoRepair = noRepair,
                 Sockets = gear ? ReadSockets(address) : [],
                 Addons = gear ? ReadAddons(address) : [],
+                Maker = gear && inv.ItemMaker != 0 && _memory.TryReadUInt32(address + inv.ItemMaker, out var maker)
+                    && ReadName(maker, 32).Trim() is { Length: > 0 } made ? made : null,
                 Name = food?.Name ?? info.Name,
                 Group = info.Group,
                 IsPetEgg = inv.CategoryPetEgg != 0 && category == inv.CategoryPetEgg,

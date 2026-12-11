@@ -898,6 +898,8 @@ internal static class WorldCommands
             parts.Add($"ячеек {i.Sockets.Count}" + (i.Sockets.Any(s => s != 0) ? $" (камни {string.Join(", ", i.Sockets.Where(s => s != 0))})" : ""));
         if (i.Addons.Count > 0)
             parts.Add(string.Join(", ", i.Addons.Select(a => Addons.Describe(a))));
+        if (i.Maker is { } maker)
+            parts.Add($"создатель «{maker}»");
         return parts.Count == 0 ? "" : "; " + string.Join("; ", parts);
     }
 
