@@ -111,7 +111,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
     private static JToken World(Place place, WorldQuery query, bool agent)
     {
         var world = WithQuests(place);
-        var view = AgentView.World(world, query);
+        var view = AgentView.World(world, query, place.Connection.Lookup());
         // «Доступные» в окне агента — как строит окно игры (проверка игры), без «не брать»; в чужом окне игру не зовём
         if (agent && query.Has("available") && world.QuestCandidates is not null)
         {
@@ -462,7 +462,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
             ["reason"] = reason,
             ["seconds"] = Math.Round(clock.Elapsed.TotalSeconds, 1),
             ["host"] = AgentView.HostBrief(end.Host),
-            ["quests"] = AgentView.QuestChanges(start, end),
+            ["quests"] = AgentView.QuestChanges(start, end, place.Connection.Lookup()),
             ["bot"] = ControlCommands.OnUi(() => ControlCommands.TabStatus(place.Tab, place.Number)),
         };
     }

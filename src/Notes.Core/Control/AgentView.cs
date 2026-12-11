@@ -61,6 +61,12 @@ public sealed class WorldQuery
 }
 
 /// <summary>
+/// Справочник игры для снимка агента: название моба, NPC или вещи по tid (null — нет); оружие или броня по tid против надетого
+/// в снимке (null — не оружие и не броня).
+/// </summary>
+public sealed record AgentLookup(Func<uint, string?> Name, Func<uint, WorldState, GearOffer?> Gear);
+
+/// <summary>
 /// Снимок мира для агента (команды извне): что видит бот, коротко и в JSON — перс, цель, кто рядом с координатами, задания с
 /// прогрессом, сумки, скиллы. Расстояния и координаты — в метрах мира, как у <see cref="Position"/> (x, y — по земле, h — высота).
 /// Пустых (null) полей внутри частей нет; часть, которую на этом сервере не прочитать, — null.
@@ -76,7 +82,7 @@ public static class AgentView
     /// <summary>Все части подробно — как раньше (для Probe и проверок).</summary>
     public static JObject World(WorldState w) => World(w, new WorldQuery(WorldQuery.All, full: true));
 
-    public static JObject World(WorldState w, WorldQuery query)
+    public static JObject World(WorldState w, WorldQuery query, AgentLookup? lookup = null)
     {
         var h = w.Host;
         var full = query.Full;
@@ -89,7 +95,7 @@ public static class AgentView
 
         Part("host", () => Host(h, full));
         Part("target", () => w.Target is { } t ? Npc(t, h, full: true) : null);
-        Part("quests", () => w.Quests is { } quests ? new JArray(quests.Select(q => Quest(q, w, full))) : null);
+        Part("quests", () => w.Quests is { } quests ? new JArray(quests.Select(q => Quest(q, w, full, lookup))) : null);
         Part("available", () => w.AvailableQuests is { } available ? Available(available) : null);
         Part("questItems", () => w.QuestItems is { } items ? new JArray(items.Select(Item)) : null);
         // NPC (и прочие не мобы); мобы — отдельно: сводкой по видам, подробно — каждый
@@ -146,7 +152,7 @@ public static class AgentView
     /// Что стало с заданиями от <paramref name="before"/> до <paramref name="after"/>: added — новые (с целями), removed — исчезли
     /// (сданы, провалены), changed — сдвинулись цели (только цели). Ничего — строка «без изменений»; списка нет — «не читаются».
     /// </summary>
-    public static JToken QuestChanges(WorldState before, WorldState after)
+    public static JToken QuestChanges(WorldState before, WorldState after, AgentLookup? lookup = null)
     {
         if (before.Quests is not { } was || after.Quests is not { } now)
             return "не читаются";
@@ -160,14 +166,14 @@ public static class AgentView
 
         var changes = new JObject();
         if (added.Count > 0)
-            changes["added"] = new JArray(added.Select(q => Quest(q, after, full: false)));
+            changes["added"] = new JArray(added.Select(q => Quest(q, after, full: false, lookup)));
         if (removed.Count > 0)
             changes["removed"] = new JArray(removed.Select(q => new JObject { ["id"] = q.Id, ["name"] = q.Name }));
         if (changed.Count > 0)
         {
             changes["changed"] = new JArray(changed.Select(q =>
             {
-                var view = Quest(q, after, full: false);
+                var view = Quest(q, after, full: false, lookup);
                 return new JObject { ["id"] = q.Id, ["name"] = q.Name, ["monsters"] = view["monsters"], ["items"] = view["items"] };
             }));
         }
@@ -369,20 +375,21 @@ public static class AgentView
     {
         var good = new JObject { ["tid"] = g.Tid, ["name"] = g.Name, ["price"] = g.Price };
         if (offer is not null)
-        {
-            good["gear"] = new JObject
-            {
-                ["kind"] = offer.Gear.Kind == GearKind.Weapon ? "оружие" : "броня",
-                ["equipSlot"] = offer.Gear.EquipSlot,
-                ["level"] = offer.Gear.Level,
-                ["gives"] = offer.Score.ToString(),
-                ["cannotWear"] = offer.CannotWear,
-                ["better"] = offer.Better,
-                ["why"] = offer.Why,
-            };
-        }
+            good["gear"] = Gear(offer);
         return good;
     }
+
+    // Что даёт вещь против надетого, можно ли надеть, лучше ли и почему
+    private static JObject Gear(GearOffer offer) => new()
+    {
+        ["kind"] = offer.Gear.Kind == GearKind.Weapon ? "оружие" : "броня",
+        ["equipSlot"] = offer.Gear.EquipSlot,
+        ["level"] = offer.Gear.Level,
+        ["gives"] = offer.Score.ToString(),
+        ["cannotWear"] = offer.CannotWear,
+        ["better"] = offer.Better,
+        ["why"] = offer.Why,
+    };
 
     /// <summary>Доступные задания: номер, название, кто даёт, лимит времени (у задания или подзадания).</summary>
     public static JArray Available(IEnumerable<QuestInfo> quests) => new(quests.Select(q => WithoutNulls(new JObject
@@ -394,7 +401,8 @@ public static class AgentView
     })));
 
     // Принятое задание с прогрессом; обычно награды на выбор — только сколько вариантов (сами — в подробном виде)
-    private static JObject Quest(QuestInfo q, WorldState w, bool full) => new()
+    // Названия целей, которых нет рядом, и награды (название, вещь против надетого) — из справочника игры (lookup)
+    private static JObject Quest(QuestInfo q, WorldState w, bool full, AgentLookup? lookup) => new()
     {
         ["id"] = q.Id,
         ["name"] = q.Name,
@@ -407,16 +415,18 @@ public static class AgentView
         ["monsters"] = q.Monsters.Count == 0 ? null : new JArray(q.Monsters.Select(m => new JObject
         {
             ["tid"] = m.Tid,
-            ["name"] = w.Npcs.FirstOrDefault(n => n.Tid == m.Tid)?.Name,
+            ["name"] = w.Npcs.FirstOrDefault(n => n.Tid == m.Tid)?.Name ?? lookup?.Name(m.Tid),
             ["need"] = m.Need,
             ["done"] = m.Done,
             ["dropItemTid"] = m.DropItem == 0 ? null : m.DropItem,
+            ["dropItemName"] = m.DropItem == 0 ? null : lookup?.Name(m.DropItem),
             ["dropNeed"] = m.DropItem == 0 ? null : m.DropNeed,
             ["dropHave"] = m.DropItem == 0 ? null : w.QuestItemCount(m.DropItem),
         })),
         ["items"] = q.Items.Count == 0 ? null : new JArray(q.Items.Select(i => new JObject
         {
             ["tid"] = i.Tid,
+            ["name"] = lookup?.Name(i.Tid),
             ["need"] = i.Need,
             ["have"] = ItemHave(i, w),
         })),
@@ -425,7 +435,13 @@ public static class AgentView
             : new JArray(choices.Select((c, i) => new JObject
             {
                 ["choice"] = i + 1,
-                ["items"] = new JArray(c.Select(r => new JObject { ["tid"] = r.Tid, ["count"] = r.Count })),
+                ["items"] = new JArray(c.Select(r => new JObject
+                {
+                    ["tid"] = r.Tid,
+                    ["name"] = lookup?.Name(r.Tid),
+                    ["count"] = r.Count,
+                    ["gear"] = lookup?.Gear(r.Tid, w) is { } offer ? Gear(offer) : null,
+                })),
             })),
     };
 

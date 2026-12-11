@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using Notes.Core.Actions;
 using Notes.Core.Calls;
+using Notes.Core.Control;
 using Notes.Core.GameFiles;
 using Notes.Core.Logging;
 using Notes.Core.Travel;
@@ -47,13 +48,29 @@ public sealed partial class ClientConnection
     public ShopDeal Shop()
     {
         var read = AgentReader();
+        var (shops, addons) = Catalog();
+        return new ShopDeal(Act, read, shops, item => item.Addons.Select(addons.Describe));
+    }
+
+    /// <summary>Справочник игры для снимка агента: названия по tid, оружие и броня (награды заданий) против надетого.</summary>
+    public AgentLookup Lookup()
+    {
+        var (shops, addons) = Catalog();
+        return new AgentLookup(shops.Name, (tid, world) => shops.Gear(tid) is { } gear
+            ? GearCompare.Offers([new ShopGood(0, null, 0, 0, tid, gear.Name) { Gear = gear }], world, shops.Gear,
+                item => item.Addons.Select(addons.Describe)).FirstOrDefault()
+            : null);
+    }
+
+    // Справочник вещей и тексты свойств — читаются при первом вопросе
+    private (ShopReader Shops, ItemAddonTexts Addons) Catalog()
+    {
         lock (_guideGate)
         {
             _shops ??= new ShopReader(_game, _roots, _profile);
             _addons ??= ItemAddonTexts.LoadFromGameDirectory(System.IO.Path.GetDirectoryName(_game.MainModulePath)!, _profile.GameFiles, out _);
+            return (_shops, _addons);
         }
-        var addons = _addons;
-        return new ShopDeal(Act, read, _shops, item => item.Addons.Select(addons.Describe));
     }
 
     /// <summary>

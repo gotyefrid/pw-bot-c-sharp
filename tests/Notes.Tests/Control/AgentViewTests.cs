@@ -248,6 +248,29 @@ public class AgentViewTests
         Assert.False((bool)full["host"]!["dead"]!);
     }
 
+    [Fact]
+    public void Lookup_names_targets_far_away_and_rewards_with_gear()
+    {
+        // Моба цели рядом нет — название из справочника; награда — с названием и сравнением с надетым
+        _world.Quests = [new QuestInfo(1178, "Испытание", 0, QuestGoals.Kill, 3518, [new QuestTarget(3303, 10, 9) { DropItem = 11531, DropNeed = 1 }], [])
+            { RewardChoices = [[new RewardItem(36, 1)], [new RewardItem(8647, 5)]] }];
+        var names = new System.Collections.Generic.Dictionary<uint, string> { [3303] = "Волк", [11531] = "Клык", [36] = "Меч", [8647] = "Микстура" };
+        var sword = new GearOffer(new ShopGood(0, null, 0, 0, 36, "Меч"), new GearInfo(36, "Меч", GearKind.Weapon, 0), new GearScore(12, 0, 0, 0),
+            null, GearScore.None) { Better = true, Why = "место пустое: атака 0 → 12" };
+        var lookup = new AgentLookup(tid => names.TryGetValue(tid, out var n) ? n : null, (tid, _) => tid == 36 ? sword : null);
+
+        var quest = AgentView.World(_world.Snapshot(), WorldQuery.From(new JObject { ["full"] = true }), lookup)["quests"]![0]!;
+
+        Assert.Equal("Волк", (string?)quest["monsters"]![0]!["name"]);
+        Assert.Equal("Клык", (string?)quest["monsters"]![0]!["dropItemName"]);
+        var first = quest["rewardChoices"]![0]!["items"]![0]!;
+        Assert.Equal("Меч", (string?)first["name"]);
+        Assert.True((bool)first["gear"]!["better"]!);
+        var second = quest["rewardChoices"]![1]!["items"]![0]!;
+        Assert.Equal("Микстура", (string?)second["name"]);
+        Assert.Null(second["gear"]);
+    }
+
     private static QuestInfo Kill(int id, string name, int done) => new(id, name, 0, QuestGoals.Kill, 3518, [new QuestTarget(3303, 10, done)], [])
         { RewardChoices = [[new RewardItem(36, 1)], [new RewardItem(37, 1)]] };
 
