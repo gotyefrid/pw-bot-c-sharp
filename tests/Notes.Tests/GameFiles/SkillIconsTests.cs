@@ -9,13 +9,13 @@ namespace Notes.Tests.GameFiles;
 
 public class SkillIconsTests
 {
-    private const uint Library = 0x1000_0000;
-    private const uint Constants = Library + 0x1000;
-    private const uint Data = Library + 0x2000;
+    internal const uint Library = 0x1000_0000;
+    internal const uint Constants = Library + 0x1000;
+    internal const uint Data = Library + 0x2000;
     private static readonly Encoding Gbk = Encoding.GetEncoding(936);
 
     // Библиотека в памяти: заголовки MZ/PE и две секции — постоянные данные (таблицы методов, строки) и данные с описаниями
-    private static MemoryImage LibraryImage()
+    internal static MemoryImage LibraryImage()
     {
         var memory = new MemoryImage();
         memory.Map(Library, 0x3000);
@@ -37,7 +37,7 @@ public class SkillIconsTests
         memory.WriteUInt32(header + 36, characteristics);
     }
 
-    private static uint Text(MemoryImage memory, uint address, string text)
+    internal static uint Text(MemoryImage memory, uint address, string text)
     {
         memory.WriteBytes(address, [.. Gbk.GetBytes(text), 0]);
         return address;

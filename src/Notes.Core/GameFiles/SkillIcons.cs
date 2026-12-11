@@ -104,6 +104,38 @@ public sealed class SkillIcons
     /// <summary>Номер скилла → иконка и тип по описаниям в данных библиотеки; не узнали, где номер, — пусто.</summary>
     internal static Dictionary<int, Stub> ReadStubs(IMemory memory, uint library)
     {
+        var (icons, isConstant) = IconPointers(memory, library);
+
+        // Номер на расстоянии shift от указателя на иконку; у одного скилла бывает несколько описаний — берём первое
+        Dictionary<int, Stub> FilesAt(int shift)
+        {
+            var files = new Dictionary<int, Stub>();
+            foreach (var (bytes, at, file) in icons)
+            {
+                var id = at + shift;
+                if (id < 4 || id + 4 > bytes.Length)
+                    continue;
+                var skill = BitConverter.ToInt32(bytes, id);
+                if (skill is > 0 and <= MaxSkillId && !files.ContainsKey(skill) && isConstant(BitConverter.ToUInt32(bytes, id - 4)))
+                    files[skill] = new Stub(file, id + KindFromId < bytes.Length ? (SkillKind)bytes[id + KindFromId] : SkillKind.Unknown);
+            }
+
+            return files;
+        }
+
+        var ranked = Enumerable.Range(-Reach / 4, Reach / 2 + 1).Select(k => k * 4).Where(shift => shift != 0)
+            .Select(FilesAt).OrderByDescending(f => f.Count).Take(2).ToList();
+        return ranked.Count > 0 && ranked[0].Count > 0 && (ranked.Count < 2 || ranked[1].Count * MinLead <= ranked[0].Count)
+            ? ranked[0]
+            : new Dictionary<int, Stub>();
+    }
+
+    /// <summary>
+    /// Указатели на имена файлов «….dds» в изменяемых данных библиотеки (где именно и какой файл) и проверка «адрес — в её
+    /// постоянных данных» (таблицы методов, строки). Так ищутся описания скиллов и состояний (<see cref="BuffCatalog"/>).
+    /// </summary>
+    internal static (List<(byte[] Bytes, int At, string File)> Icons, Func<uint, bool> IsConstant) IconPointers(IMemory memory, uint library)
+    {
         var sections = ModuleSections.Read(memory, library)
             .Where(s => !s.IsCode && s.Size > 0)
             .Select(s => (s.Address, s.IsWritable, Bytes: ModuleSections.ReadRegion(memory, s.Address, s.Size)))
@@ -144,27 +176,6 @@ public sealed class SkillIcons
             }
         }
 
-        // Номер на расстоянии shift от указателя на иконку; у одного скилла бывает несколько описаний — берём первое
-        Dictionary<int, Stub> FilesAt(int shift)
-        {
-            var files = new Dictionary<int, Stub>();
-            foreach (var (bytes, at, file) in icons)
-            {
-                var id = at + shift;
-                if (id < 4 || id + 4 > bytes.Length)
-                    continue;
-                var skill = BitConverter.ToInt32(bytes, id);
-                if (skill is > 0 and <= MaxSkillId && !files.ContainsKey(skill) && Constant(BitConverter.ToUInt32(bytes, id - 4), out _) is not null)
-                    files[skill] = new Stub(file, id + KindFromId < bytes.Length ? (SkillKind)bytes[id + KindFromId] : SkillKind.Unknown);
-            }
-
-            return files;
-        }
-
-        var ranked = Enumerable.Range(-Reach / 4, Reach / 2 + 1).Select(k => k * 4).Where(shift => shift != 0)
-            .Select(FilesAt).OrderByDescending(f => f.Count).Take(2).ToList();
-        return ranked.Count > 0 && ranked[0].Count > 0 && (ranked.Count < 2 || ranked[1].Count * MinLead <= ranked[0].Count)
-            ? ranked[0]
-            : new Dictionary<int, Stub>();
+        return (icons, address => Constant(address, out _) is not null);
     }
 }
