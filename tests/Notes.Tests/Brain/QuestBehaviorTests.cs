@@ -406,6 +406,54 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void SpotOffMesh_GoesToNextSpot()
+    {
+        _world.Quests = [KillMoths(3)];
+        _points[(int)Moth] = [new Position(300, 0, 0), new Position(120, 0, 0)];
+        Tick();
+
+        Driver.Finish(DriveStatus.Failed, "не дойти: цель вне сетки");
+        Tick();
+        Tick();
+
+        Assert.Equal([$"drive (120,0; 0,0; h 0,0) — месту, где водятся моб {Moth}", $"drive (300,0; 0,0; h 0,0) — месту, где водятся моб {Moth}"],
+            _actions.Calls.Where(c => c.StartsWith("drive (")));
+        Assert.Null(_stopped);
+    }
+
+    [Fact]
+    public void AllSpotsOffMesh_DoesOtherQuest()
+    {
+        var other = new QuestInfo(1300, "Другое", 0, QuestGoals.Kill, Elder, [new QuestTarget(2000, 5, 0)], []);
+        _world.Quests = [KillMoths(3), other];
+        _points[(int)Moth] = [new Position(120, 0, 0)];
+        _points[2000] = [new Position(500, 0, 0)];
+        Tick();
+
+        Driver.Finish(DriveStatus.Failed, "не дойти: цель вне сетки");
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.Equal("drive (500,0; 0,0; h 0,0) — месту, где водятся моб 2000", _actions.Calls.Last(c => c.StartsWith("drive (")));
+        Assert.Null(_stopped);
+    }
+
+    [Fact]
+    public void AllSpotsOffMesh_NothingElse_StopsWithReason()
+    {
+        _world.Quests = [KillMoths(3)];
+        _points[(int)Moth] = [new Position(120, 0, 0)];
+        Tick();
+
+        Driver.Finish(DriveStatus.Failed, "не дойти: цель вне сетки");
+        for (var i = 0; i < 4 && _stopped is null; i++)
+            Tick();
+
+        Assert.Contains("не дойти ни до одного места", _stopped);
+        Assert.Single(_actions.Calls, c => c.StartsWith("drive ("));
+    }
+
+    [Fact]
     public void KillsDone_ReturnsQuestToNpcAndClosesWindow()
     {
         _world.Quests = [KillMoths(10)];

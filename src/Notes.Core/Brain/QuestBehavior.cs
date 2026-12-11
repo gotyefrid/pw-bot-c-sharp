@@ -77,6 +77,10 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
     private readonly QuestGuide _guide;
     private readonly HashSet<uint> _skip = [];
     private readonly List<Position> _visited = [];
+    // Места, куда водитель не довёл (вне сетки, застрял): в этот запуск туда больше не идём
+    private readonly HashSet<Position> _unreachable = [];
+    // Задания, у которых все места цели недостижимы: делаем другие, нечего больше — встаём с причиной
+    private readonly HashSet<int> _blocked = [];
 
     private Stage _stage;
     private DateTime _stageAt;
@@ -182,6 +186,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
             return c.RequestStop("Задания закончились: в «Доступных» только те, что в списке «не брать»");
         }
 
+        if (step.Kind == QuestStepKind.Do && _blocked.Contains(step.Quest.Id))
+            return c.RequestStop($"Задание «{step.Quest.Name}»: не дойти ни до одного места цели, других дел нет — останавливаюсь");
+
         if (Teleport(c, step))
             return true;
 
@@ -276,7 +283,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
     {
         QuestStepKind.Take => NpcKnown(c, (_options.TryGetValue(s.Quest.Id, out var option) ? option : s.Quest).GiverNpc),
         QuestStepKind.TurnIn => NpcKnown(c, s.Quest.AwardNpc),
-        QuestStepKind.Do => Knows(s.Quest.Goal) && (s.Quest.Goal != QuestGoals.Reach || s.Place?.At is not null),
+        QuestStepKind.Do => Knows(s.Quest.Goal) && !_blocked.Contains(s.Quest.Id) && (s.Quest.Goal != QuestGoals.Reach || s.Place?.At is not null),
         _ => false,
     };
 
@@ -339,16 +346,19 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
         c.Fight.Prey = 0;
 
         var names = string.Join(", ", tids.Select(t => MobName(w, t)));
-        return Search(c, tids, $"Не знаю, где водятся {names} — останавливаюсь", $"месту, где водятся {names}");
+        return Search(c, quest, tids, $"Не знаю, где водятся {names} — останавливаюсь", $"месту, где водятся {names}");
     }
 
-    // Рядом нет — к ближайшему ещё не осмотренному месту, где они (tid) есть; все осмотрены — по кругу
-    private bool Search(BrainContext c, IEnumerable<uint> tids, string unknown, string where)
+    // Рядом нет — к ближайшему ещё не осмотренному месту, где они (tid) есть; все осмотрены — по кругу. Недостижимые — мимо
+    private bool Search(BrainContext c, QuestInfo quest, IEnumerable<uint> tids, string unknown, string where)
     {
         var here = c.World.Host.Position;
-        var spots = tids.SelectMany(t => _guide.Points.Of((int)t)).ToList();
-        if (spots.Count == 0)
+        var known = tids.SelectMany(t => _guide.Points.Of((int)t)).ToList();
+        if (known.Count == 0)
             return c.RequestStop(unknown);
+        var spots = known.Where(s => !_unreachable.Contains(s)).ToList();
+        if (spots.Count == 0)
+            return Block(c, quest, where);
 
         foreach (var spot in spots.Where(s => s.HorizontalDistanceTo(here) <= VisitedRadius && !_visited.Contains(s)))
             _visited.Add(spot);
@@ -388,7 +398,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
                        ?? w.GroundItems.Where(i => Wanted(i) && i.Offset.Direct <= SeeRange).OrderBy(i => i.Offset.Direct).FirstOrDefault();
         _mineId = resource?.Id ?? 0;
         if (resource is null)
-            return Search(c, mines, $"Задание «{quest.Name}»: не знаю, где ресурс для {what} — останавливаюсь", $"месту ресурса для «{quest.Name}»");
+            return Search(c, quest, mines, $"Задание «{quest.Name}»: не знаю, где ресурс для {what} — останавливаюсь", $"месту ресурса для «{quest.Name}»");
 
         Status += $" — {resource.Name}";
         if (!resource.Offset.WithinOnFoot(Reach.Gather, NpcStop))
@@ -419,7 +429,19 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
         Status = $"задание «{quest.Name}»: иду к месту";
         if (place?.At is not { } at)
             return c.RequestStop($"Задание «{quest.Name}»: не знаю, где место — останавливаюсь");
+        if (_unreachable.Contains(at))
+            return Block(c, quest, $"месту задания «{quest.Name}»");
         return Walk(c, at, new DriveOptions { Tolerance = SpotTolerance, What = $"месту задания «{quest.Name}»" });
+    }
+
+    // Ни до одного места цели не дойти — задание в сторону (план заново: другие задания), сказать один раз
+    private bool Block(BrainContext c, QuestInfo quest, string where)
+    {
+        ForgetWalk(c);
+        if (_blocked.Add(quest.Id))
+            c.Log.Warning($"Задание «{quest.Name}»: не дойти к {where} — делаю другие");
+        _plan = null;
+        return true;
     }
 
     // В зоне по плоскости: высоту зоны не проверяем — идём по земле
@@ -723,6 +745,13 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
     {
         if (outcome.Action is GatherAction gather && outcome.Status != ActionStatus.Confirmed)
             _badMines.Add(gather.Item.Id);
+        // Водитель не довёл: место — больше не идём; ресурс, к которому шли, — не берём
+        if (outcome is { Action: DriveAction drive, Status: ActionStatus.Rejected })
+        {
+            _unreachable.Add(drive.Goal);
+            if (c.World.GroundItems.FirstOrDefault(i => i.Id == _mineId) is { } mine && mine.Position == drive.Goal)
+                _badMines.Add(mine.Id);
+        }
     }
 
     public void Reset()
@@ -744,6 +773,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
         _noMaster.Clear();
         _skip.Clear();
         _visited.Clear();
+        _unreachable.Clear();
+        _blocked.Clear();
         Status = null;
     }
 }
