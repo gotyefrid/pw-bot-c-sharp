@@ -52,6 +52,7 @@ internal static class ActCommands
           act npc-hatch ЯЧЕЙКА    вывести питомца из яйца в ячейке сумки у NPC, с которым начат разговор (после npc-hello)
           act whisper НИК ТЕКСТ [wid=WID]  написать в личку, как «/Ник текст» в чате (WID получателя — если известен)
           act quest-check         «Доступные» как в окне: задания по уровню перса и проверка игры «можно взять» (0 — можно)
+          act quest-check all [файл]  проверка игры по всем заданиям: сколько с каким кодом; файл — «номер<TAB>код»
           act quest-take НОМЕР    взять задание у NPC, с которым начат разговор (после npc-hello)
           act bank              открыть банк, как кнопкой в сумке (смотреть в игре)
           act shop-open         открыть лавку (торговля и ремонт), как кнопкой в сумке (смотреть в игре)
@@ -154,6 +155,24 @@ internal static class ActCommands
         return result.Ok ? 0 : 4;
     }
 
+    // Проверка игры по всем записям заданий (и подзаданиям): сколько с каким кодом; файл — «номер<TAB>код» для разбора скриптом
+    private static int QuestCheckAll(WorldReader reader, GameCaller caller, string[] rest)
+    {
+        var ids = reader.QuestTemplates().Select(t => t.Id).Distinct().ToList();
+        var result = caller.QuestChecks(ids);
+        if (!result.Ok || result.Values is not { } codes)
+        {
+            Console.WriteLine($"❌ проверка: {result.Details}");
+            return 3;
+        }
+        Console.WriteLine($"Заданий: {ids.Count}");
+        foreach (var g in codes.GroupBy(c => c).OrderBy(g => g.Key))
+            Console.WriteLine($"  код {g.Key} — {QuestRefusals.Text(g.Key) ?? "можно взять"}: {g.Count()}");
+        if (rest.SkipWhile(a => a != "all").Skip(1).FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal)) is { } path)
+            System.IO.File.WriteAllLines(path, ids.Select((id, i) => $"{id}\t{codes[i]}"));
+        return 0;
+    }
+
     // «Доступные» как строит окно: кандидаты по уровню → проверка игры одним вызовом; печать — что можно взять и сколько с какой причиной нет
     private static int QuestCheck(WorldReader reader, WorldState world, GameCaller caller)
     {
@@ -179,7 +198,7 @@ internal static class ActCommands
                 Console.WriteLine($"  {candidates[i].Id} «{candidates[i].Name}» — цель: {QuestGoals.Text(candidates[i].Goal)}, даёт: NPC {candidates[i].GiverNpc}"
                                   + (candidates[i].Options.Count > 0 ? $", NPC выдаёт одно из: {string.Join(", ", candidates[i].Options.Select(o => $"{o.Id} «{o.Name}»"))}" : ""));
         Console.WriteLine("Нельзя — сколько с каким кодом: " + string.Join(", ",
-            codes.Where(c => c != 0).GroupBy(c => c).OrderBy(g => g.Key).Select(g => $"{g.Key}×{g.Count()}")));
+            codes.Where(c => c != 0).GroupBy(c => c).OrderBy(g => g.Key).Select(g => $"{g.Key} ({QuestRefusals.Text(g.Key)}) ×{g.Count()}")));
         return 0;
     }
 
@@ -251,7 +270,7 @@ internal static class ActCommands
 
         var world = reader.Read();
         if (name == "quest-check")
-            return QuestCheck(reader, world, calls.Caller);
+            return rest.Contains("all") ? QuestCheckAll(reader, calls.Caller, rest) : QuestCheck(reader, world, calls.Caller);
         if (name == "whisper")
             return Whisper(calls.Caller, rest);
         if (name == "hello-test")
