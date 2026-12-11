@@ -290,6 +290,50 @@ public sealed class TargetEffectCondition : ClickerCondition
     public override void Normalize() => Effect = Math.Max(0, Effect);
 }
 
+/// <summary>Баф или дебаф у цели: нет его или есть.</summary>
+public enum BuffOnTarget
+{
+    Missing,
+    Present,
+}
+
+/// <summary>
+/// У цели персонажа нет (или есть, <see cref="Is"/>) бафа или дебафа <see cref="Buff"/> — значка над рамкой цели. Клиент знает
+/// бафы только выделенного моба или пета: цели нет, в цели игрок, сервер без бафов в профиле или баф не выбран — не выполнено ни
+/// «есть», ни «нет».
+/// </summary>
+public sealed class TargetBuffCondition : ClickerCondition
+{
+    private int _buff;
+    private string _buffName = "";
+    private BuffOnTarget _is;
+
+    /// <summary>Номер бафа, как в configs\buff_str.txt клиента; 0 — не выбран.</summary>
+    public int Buff { get => _buff; set => Set(ref _buff, value); }
+
+    /// <summary>Название, как в игре, — запоминается при выборе: в таблице видно, какой баф, и без подключения к игре.</summary>
+    public string BuffName { get => _buffName; set => Set(ref _buffName, value ?? ""); }
+
+    public BuffOnTarget Is { get => _is; set => Set(ref _is, value); }
+
+    private string Title => BuffName.Length > 0 ? $"«{BuffName}»" : $"баф {Buff}";
+
+    protected override string What() => Buff <= 0 ? "баф не выбран" : $"у цели {(Is == BuffOnTarget.Present ? "есть" : "нет")} {Title}";
+
+    protected override string? Holds(BrainContext c)
+    {
+        if (Buff <= 0 || c.World.TargetBuffs is not { } buffs || buffs.Contains(Buff) != (Is == BuffOnTarget.Present))
+            return null;
+        return c.World.Target is { } target ? $"у цели {target.Name} {(Is == BuffOnTarget.Present ? "есть" : "нет")} {Title}" : What();
+    }
+
+    public override void Normalize()
+    {
+        Buff = Math.Max(0, Buff);
+        BuffName = BuffName.Trim();
+    }
+}
+
 /// <summary>
 /// Рядом с персонажем (не дальше <see cref="Radius"/>) лежит предмет из <see cref="Items"/> — название или группа, как у лута;
 /// список пуст — любой предмет или монеты (<see cref="GroundItemChoice"/>).
