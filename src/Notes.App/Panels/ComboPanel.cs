@@ -237,7 +237,7 @@ public sealed class ComboPanel : ObservableObject, IDisposable
         var world = _world();
         var rows = Combat.Combo;
         var notAttack = _profile().Data.Skills.NotAttack;
-        var attack = Choices(ComboEditing.Skills(world?.Skills, rows, id => !notAttack.Contains(id)), world is not null);
+        var attack = Choices(ComboEditing.Skills(world?.Skills, rows, id => !notAttack.Contains(id), normalAttack: true), world is not null);
         var all = Choices(ComboEditing.Skills(world?.Skills, rows), world is not null);
         var changed = Replace(SkillChoices, attack) | Replace(ConditionSkills, all);
         if (!changed && !force)

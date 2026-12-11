@@ -136,9 +136,19 @@ public static class ComboEditing
     /// <summary>
     /// Из каких скиллов выбирать. Персонаж в игре (<paramref name="learned"/> не null) — изученные (кроме не подходящих
     /// <paramref name="include"/>), а скиллы из строк, которых у него нет, — в конце с пометкой «не изучен». Не в игре — только
-    /// скиллы из строк по запомненным названиям: изучены ли, неизвестно.
+    /// скиллы из строк по запомненным названиям: изучены ли, неизвестно. <paramref name="normalAttack"/> — и «Обычная атака» (есть
+    /// у всех, после изученных); без него её нет совсем (в проверках про скилл и у пета она не имеет смысла).
     /// </summary>
-    public static List<ComboSkill> Skills(IEnumerable<SkillInfo>? learned, IEnumerable<ComboRow> rows, Func<int, bool>? include = null)
+    public static List<ComboSkill> Skills(IEnumerable<SkillInfo>? learned, IEnumerable<ComboRow> rows, Func<int, bool>? include = null,
+        bool normalAttack = false)
+    {
+        var skills = KnownSkills(learned, rows, include);
+        if (normalAttack)
+            skills.Insert(skills.Count(s => !s.Missing), new ComboSkill(CombatSettings.NormalAttack, CombatSettings.NormalAttackName, false));
+        return skills;
+    }
+
+    private static List<ComboSkill> KnownSkills(IEnumerable<SkillInfo>? learned, IEnumerable<ComboRow> rows, Func<int, bool>? include)
     {
         // Запомненные в строках и условиях названия: подставить, пока игра не дала своё
         var remembered = new Dictionary<int, string>();
@@ -163,7 +173,7 @@ public static class ComboEditing
 
     private static void Remember(Dictionary<int, string> names, int id, string name)
     {
-        if (id <= 0)
+        if (id <= 0 || id == CombatSettings.NormalAttack)
             return;
         if (!names.TryGetValue(id, out var before) || before.Length == 0)
             names[id] = name?.Trim() ?? "";

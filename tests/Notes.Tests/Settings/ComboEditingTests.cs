@@ -252,6 +252,19 @@ public class ComboEditingTests
         ], skills);
     }
 
+    // «Обычная атака» — в выборе скилла строки, после изученных; в проверках про скилл её нет
+    [Fact]
+    public void NormalAttackAfterLearnedOnlyWhenAsked()
+    {
+        var rows = new List<ComboRow> { ComboRow.NormalAttackRow(), new() { SkillId = 9, SkillName = "Забытый" } };
+        var sword = new ComboSkill(CombatSettings.NormalAttack, "Обычная атака", false);
+
+        Assert.Equal([new ComboSkill(1, "Удар", false), sword, new ComboSkill(9, "Забытый", true)],
+            ComboEditing.Skills([Skill(1, "Удар")], rows, normalAttack: true));
+        Assert.Equal([new ComboSkill(9, "Забытый", false), sword], ComboEditing.Skills(null, rows, normalAttack: true));
+        Assert.Equal([new ComboSkill(1, "Удар", false), new ComboSkill(9, "Забытый", true)], ComboEditing.Skills([Skill(1, "Удар")], rows));
+    }
+
     [Fact]
     public void NotInGameOnlySkillsFromRows()
     {
