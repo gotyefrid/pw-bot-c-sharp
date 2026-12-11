@@ -327,4 +327,41 @@ public class SettingsStoreTests : IDisposable
 
         Assert.Equal(BotMode.FarmMobs, s.Mode);
     }
+
+    // Старый переключатель «Обычная атака» без скилла атаки — теперь скилл атаки «Обычная атака» (и со связкой: без скилла она не била)
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OldSwordWithoutSkillBecomesNormalAttackSkill(bool useCombo)
+    {
+        var s = SettingsJson.Parse($$"""{ "combat": { "useSkill": false, "useCombo": {{(useCombo ? "true" : "false")}}, "attackSkillId": 299, "useSword": true } }""");
+
+        Assert.True(s.Combat.UseSkill);
+        Assert.False(s.Combat.UseCombo);
+        Assert.Equal(CombatSettings.NormalAttack, s.Combat.AttackSkillId);
+        Assert.False(s.Combat.UseSword);
+    }
+
+    // Свой скилл атаки или связка — остаются, обычная атака — запасной (у связки её переносит в строку ComboStore.MoveSword)
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OldSwordWithSkillStaysAsFallback(bool useCombo)
+    {
+        var s = SettingsJson.Parse($$"""{ "combat": { "useSkill": true, "useCombo": {{(useCombo ? "true" : "false")}}, "attackSkillId": 299, "useSword": true } }""");
+
+        Assert.True(s.Combat.UseSkill);
+        Assert.Equal(useCombo, s.Combat.UseCombo);
+        Assert.Equal(299, s.Combat.AttackSkillId);
+        Assert.True(s.Combat.UseSword);
+    }
+
+    [Fact]
+    public void NoSwordNoSkillStaysOff()
+    {
+        var s = SettingsJson.Parse("""{ "combat": { "useSkill": false, "attackSkillId": 299, "useSword": false } }""");
+
+        Assert.False(s.Combat.UseSkill);
+        Assert.Equal(299, s.Combat.AttackSkillId);
+    }
 }

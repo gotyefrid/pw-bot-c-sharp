@@ -195,6 +195,7 @@ public sealed class BotSettings
         Combat.ComeCloserDistance = Clamp(Combat.ComeCloserDistance, 1, 30);
         Combat.ComboId = Combat.ComboId?.Trim() ?? "";
         Combat.Combo = ComboRow.Clean(Combat.Combo);
+        MoveOldSword();
         Pet.Skills = ComboRow.Clean(Pet.Skills);
         Loot.ItemNames = MobNameFilter.Clean(Loot.ItemNames);
         Loot.ResourceNames = MobNameFilter.Clean(Loot.ResourceNames);
@@ -247,6 +248,18 @@ public sealed class BotSettings
         if (Repair.Npc is { Name.Length: 0 })
             Repair.Npc = null;
         return this;
+    }
+
+    // Старый переключатель «Обычная атака» без скилла атаки (или со скиллом «Обычная атака») — это и есть скилл атаки «Обычная
+    // атака». Со своим скиллом атаки он остаётся запасным, со связкой — до переноса в строку связки (ComboStore.MoveSword)
+    private void MoveOldSword()
+    {
+        if (!Combat.UseSword || Combat.UseSkill && (Combat.UseCombo || Combat.AttackSkillId != CombatSettings.NormalAttack))
+            return;
+        Combat.UseSkill = true;
+        Combat.UseCombo = false;
+        Combat.AttackSkillId = CombatSettings.NormalAttack;
+        Combat.UseSword = false;
     }
 
     // Раньше точка для смертей была одной из точек фарма: выбранную — в свой список. У фарма остаётся, только если она там центр
@@ -740,7 +753,12 @@ public sealed class CombatSettings : SettingsPart
     public List<ComboRow> Combo { get => _combo; set => Set(ref _combo, value); }
 
     private bool _useSword;
-    /// <summary>Обычная атака (раз в ~5 с).</summary>
+    /// <summary>
+    /// Перенесено из старого переключателя «Обычная атака», в окне его нет: скиллу атаки жать нечего (перезарядка, мало ярости или
+    /// маны) — бить обычной атакой. Без скилла атаки старый переключатель становится скиллом атаки «Обычная атака»
+    /// (<see cref="BotSettings.Normalize"/>), со связкой — её строкой (<see cref="Resources.ComboStore.MoveSword"/>). Игрок выбрал
+    /// атаку в окне — выключается.
+    /// </summary>
     public bool UseSword { get => _useSword; set => Set(ref _useSword, value); }
 
     private bool _comeCloser;
