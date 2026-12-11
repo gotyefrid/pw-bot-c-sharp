@@ -168,7 +168,7 @@ internal static class ActCommands
         Console.WriteLine($"Заданий: {ids.Count}");
         foreach (var g in codes.GroupBy(c => c).OrderBy(g => g.Key))
             Console.WriteLine($"  код {g.Key} — {QuestRefusals.Text(g.Key) ?? "можно взять"}: {g.Count()}");
-        if (rest.SkipWhile(a => a != "all").Skip(1).FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal)) is { } path)
+        if (rest.SkipWhile(a => a != "all").Skip(1).TakeWhile(a => !a.StartsWith("--", StringComparison.Ordinal)).FirstOrDefault() is { } path)
             System.IO.File.WriteAllLines(path, ids.Select((id, i) => $"{id}\t{codes[i]}"));
         return 0;
     }
