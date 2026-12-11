@@ -45,8 +45,9 @@ public static class ComboEditing
     public static string ConditionsText(ComboRow row)
         => row.Conditions.Count == 0 ? "всегда" : string.Join(" и ", row.Conditions.Select(c => c.Text));
 
-    /// <summary>Как часто строку можно жать: «каждый раз», «1 раз за бой», «не чаще 15 с».</summary>
-    public static string RepeatText(ComboRow row) => RepeatText(row.Repeat, row.IntervalSeconds);
+    /// <summary>Как часто строку можно жать: «каждый раз», «1 раз за бой», «не чаще 15 с»; без ожидания подтверждения — «…, без подтверждения».</summary>
+    public static string RepeatText(ComboRow row)
+        => RepeatText(row.Repeat, row.IntervalSeconds) + (row.WaitConfirm ? "" : ", без подтверждения");
 
     public static string RepeatText(ComboRepeat repeat, int seconds) => repeat switch
     {
@@ -116,6 +117,7 @@ public static class ComboEditing
             BuffName = c.BuffName,
         }).ToList();
         target.WaitReady = edited.WaitReady;
+        target.WaitConfirm = edited.WaitConfirm;
         target.Repeat = edited.Repeat;
         target.IntervalSeconds = edited.IntervalSeconds;
     }

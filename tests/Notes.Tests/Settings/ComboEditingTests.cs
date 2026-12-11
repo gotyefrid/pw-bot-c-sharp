@@ -39,6 +39,11 @@ public class ComboEditingTests
         => Assert.Equal(text, ComboEditing.RepeatText(new ComboRow { SkillId = 1, Repeat = repeat, IntervalSeconds = seconds }));
 
     [Fact]
+    public void RepeatTextTellsNoConfirm()
+        => Assert.Equal("1 раз за бой, без подтверждения",
+            ComboEditing.RepeatText(new ComboRow { SkillId = 1, Repeat = ComboRepeat.OncePerFight, WaitConfirm = false }));
+
+    [Fact]
     public void EveryCheckListedOnceWithTitle()
     {
         var all = System.Enum.GetValues(typeof(ComboCheck)).Cast<ComboCheck>().ToList();
@@ -176,10 +181,12 @@ public class ComboEditingTests
         var edited = new ComboRow
         {
             SkillId = 7, SkillName = "Молния", Enabled = true, WaitReady = true, Repeat = ComboRepeat.OncePerFight, IntervalSeconds = 20,
-            Conditions = [new ComboCondition { Check = ComboCheck.SkillReady, SkillId = 7, SkillName = "Молния" }],
+            WaitConfirm = false, Conditions = [new ComboCondition { Check = ComboCheck.SkillReady, SkillId = 7, SkillName = "Молния" }],
         };
 
         ComboEditing.Apply(row, edited);
+
+        Assert.False(row.WaitConfirm);
 
         Assert.Equal((7, "Молния", false, true, ComboRepeat.OncePerFight, 20), (row.SkillId, row.SkillName, row.Enabled, row.WaitReady, row.Repeat, row.IntervalSeconds));
         Assert.Equal("готов «Молния»", ComboEditing.ConditionsText(row));

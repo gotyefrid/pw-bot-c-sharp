@@ -152,6 +152,19 @@ public class PetSkillBehaviorTests
     }
 
     [Fact]
+    public void WithoutConfirmPressedAgainNextTurn()
+    {
+        // «Ждать подтверждения» выключено: приказ ушёл — не ждём перезарядки, на следующем ходу (после ограничителя игры) снова
+        var row = Row(ToughHide);
+        row.WaitConfirm = false;
+        _settings.Pet.Skills = [row];
+        Tick();
+        Tick(0.5);
+
+        Assert.Equal(2, PetSkillCalls().Length);
+    }
+
+    [Fact]
     public void OffWithoutSwitch()
     {
         _settings.Pet.UseSkills = false;

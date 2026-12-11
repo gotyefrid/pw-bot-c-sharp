@@ -34,6 +34,15 @@ public sealed class ComboRow
     /// <summary>Для <see cref="ComboRepeat.Interval"/>: не чаще раза в столько секунд.</summary>
     public int IntervalSeconds { get; set; } = 10;
 
+    /// <summary>
+    /// true — нажатый скилл ждёт подтверждения игры (перезарядка или каст), пока ждёт — другие строки не жмутся. false — строка
+    /// нажата, как только команда ушла, на следующем ходу бот смотрит другие строки; не приняла игра — бот не узнает. В файл
+    /// пишется, только когда выключено: копии бота без этой настройки читают файл связок как раньше.
+    /// </summary>
+    [DefaultValue(true)]
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public bool WaitConfirm { get; set; } = true;
+
     /// <summary>Строка «Обычная атака» без условий, «каждый раз».</summary>
     public static ComboRow NormalAttackRow() => new() { SkillId = CombatSettings.NormalAttack, SkillName = CombatSettings.NormalAttackName };
 

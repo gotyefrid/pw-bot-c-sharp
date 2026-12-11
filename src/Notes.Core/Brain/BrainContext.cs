@@ -166,6 +166,18 @@ public sealed class BrainContext
     /// <summary>Больше не ждать своего действия: стало не нужно (моб отстал, пока поднимались).</summary>
     public void Forget(GameAction action) => Executor.Forget(action);
 
+    /// <summary>
+    /// Отправить и не ждать подтверждения: ушло — сразу забыто, как прошлое такое же у кликера (<see cref="Clicker.ClickerRuns.SendOver"/>).
+    /// Тело и слот свободны уже на следующем ходу; итога не будет — не приняла игра, никто не узнает.
+    /// </summary>
+    public SubmitStatus SendUnconfirmed(GameAction action)
+    {
+        var sent = Send(action);
+        if (sent == SubmitStatus.Sent)
+            Forget(action);
+        return sent;
+    }
+
     private SubmitStatus Said(GameAction action, SubmitResult result)
     {
         if (result.Status == SubmitStatus.Busy)

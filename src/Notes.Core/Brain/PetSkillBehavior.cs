@@ -15,7 +15,8 @@ namespace Notes.Core.Brain;
 /// скиллы на пета (бафф) жать можно. Атаку и проклятие пет жмёт на моба, остальное — на себя, как кнопка панели пета; тип скилла
 /// неизвестен — на моба, если он есть.
 /// </para>
-/// Ход не занимает: приказ пету идёт вместе с боем и кастами перса. За раз ждёт подтверждения один скилл пета.
+/// Ход не занимает: приказ пету идёт вместе с боем и кастами перса. За раз ждёт подтверждения один скилл пета (строка без «Ждать
+/// подтверждения» не ждёт).
 /// </summary>
 public sealed class PetSkillBehavior : IBehavior
 {
@@ -58,8 +59,9 @@ public sealed class PetSkillBehavior : IBehavior
         var petNpc = w.Npcs.FirstOrDefault(n => n.Wid == pets.ActiveWid);
         var target = onEnemy ? mob!.Wid : pets.ActiveWid;
         var distance = onEnemy && petNpc is not null ? petNpc.Position.DistanceTo(mob!.Position) : (float?)null;
-        // Строку считаем нажатой, только когда приказ ушёл
-        if (c.Send(new PetSkillAction(row.SkillId, row.Title, target, distance)) != SubmitStatus.Sent)
+        // Строку считаем нажатой, только когда приказ ушёл; без «Ждать подтверждения» — и сразу не ждём его: следующий ход свободен
+        var order = new PetSkillAction(row.SkillId, row.Title, target, distance);
+        if ((row.WaitConfirm ? c.Send(order) : c.SendUnconfirmed(order)) != SubmitStatus.Sent)
             return false;
 
         _picker.Pressed(choice, c.Now);

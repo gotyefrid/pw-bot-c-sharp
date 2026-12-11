@@ -1270,6 +1270,60 @@ public class BrainScenarioTests
         Assert.Equal("apply 3 0", LastCall);
     }
 
+    // «Ждать подтверждения» выключено: скилл ушёл — строка нажата, на следующем ходу жмётся следующая. Включено — как раньше:
+    // пока скилл ждёт перезарядки (до 5 с), следующая не жмётся
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ComboRowWithoutConfirmLetsNextRowGo(bool waitConfirm)
+    {
+        _settings.Target.KillMobs = true;
+        _settings.Combat.UseSkill = true;
+        _settings.Combat.UseCombo = true;
+        _settings.Combat.Combo =
+            [new ComboRow { SkillId = 1, Repeat = ComboRepeat.OncePerFight, WaitConfirm = waitConfirm }, new ComboRow { SkillId = 2 }];
+        _world.AddSkill(1);
+        _world.AddSkill(2);
+        _world.TargetWid = _world.AddMob(0x80000001, "Волк", 2, hp: 100).Wid;
+
+        for (var i = 0; i < 10 && !_actions.Calls.Contains("apply 1 0"); i++)
+            Tick();
+        Assert.Equal("apply 1 0", LastCall);
+
+        Tick();
+        Tick();
+
+        if (waitConfirm)
+            Assert.Equal("apply 1 0", LastCall);
+        else
+            Assert.Equal("apply 2 0", LastCall);
+        Assert.Single(_actions.Calls, c => c == "apply 1 0");
+    }
+
+    [Fact]
+    public void ComboNormalAttackRowWithoutConfirm()
+    {
+        // «Обычная атака» раз за бой без подтверждения: ушла — нажата, дальше скилл
+        _settings.Target.KillMobs = true;
+        _settings.Combat.UseSkill = true;
+        _settings.Combat.UseCombo = true;
+        var sword = SwordRow();
+        sword.Repeat = ComboRepeat.OncePerFight;
+        sword.WaitConfirm = false;
+        _settings.Combat.Combo = [sword, new ComboRow { SkillId = 1 }];
+        _world.AddSkill(1);
+        _world.TargetWid = _world.AddMob(0x80000001, "Волк", 2, hp: 500).Wid;
+
+        for (var i = 0; i < 10 && !_actions.Calls.Contains("attack"); i++)
+            Tick();
+        Assert.Equal("attack", LastCall);
+
+        Tick();
+
+        Assert.Equal("apply 1 0", LastCall);
+        Assert.Single(_actions.Calls, c => c == "attack");
+    }
+
     [Fact]
     public void ComboWaitRowHoldsSword()
     {

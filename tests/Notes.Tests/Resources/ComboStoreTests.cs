@@ -174,6 +174,30 @@ public class ComboStoreTests : IDisposable
         Assert.Equal(2, Store().Find(combo.Id)!.Rows.Count);
     }
 
+    // «Ждать подтверждения» включено (как у всех до этой настройки) — в файл не пишется; выключено — пишется и читается
+    [Fact]
+    public void WaitConfirmIsSavedOnlyWhenOff()
+    {
+        var store = Store();
+        var rows = Rows(1, 2);
+        rows[1].WaitConfirm = false;
+        var combo = store.Create(rows);
+
+        var file = (JArray)JObject.Parse(File.ReadAllText(store.Path))["combos"]![0]!["rows"]!;
+        Assert.Null(file[0]["waitConfirm"]);
+        Assert.Equal(false, (bool?)file[1]["waitConfirm"]);
+        Assert.Equal([true, false], Store().Find(combo.Id)!.Rows.ConvertAll(r => r.WaitConfirm));
+    }
+
+    [Fact]
+    public void OldFileWithoutWaitConfirmWaits()
+    {
+        var store = Store();
+        File.WriteAllText(store.Path, """{ "version": 1, "combos": [ { "id": "a", "name": "Старая", "rows": [ { "skillId": 1 } ] } ] }""");
+
+        Assert.True(store.Find("a")!.Rows[0].WaitConfirm);
+    }
+
     private static List<string> Keys(JToken row) => ((JObject)row).Properties().Select(p => p.Name).ToList();
 
     private static CombatSettings Fighter(string comboId, List<ComboRow> rows, bool sword = true)

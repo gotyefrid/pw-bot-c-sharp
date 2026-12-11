@@ -410,10 +410,10 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
     }
 
     // Обычная атака: перс бьёт сам, пока не собьют, — повтор не чаще SwordPeriod. Таймер сдвигаем, только когда удар действительно
-    // ушёл (а не «занято» или «прошлый ещё ждёт подтверждения»)
-    private bool Sword(BrainContext c)
+    // ушёл (а не «занято» или «прошлый ещё ждёт подтверждения»); waitConfirm: false — строка связки без «Ждать подтверждения»
+    private bool Sword(BrainContext c, bool waitConfirm = true)
     {
-        if (c.Now - _lastSword < SwordPeriod || c.Send(new NormalAttackAction()) != SubmitStatus.Sent)
+        if (c.Now - _lastSword < SwordPeriod || Send(c, new NormalAttackAction(), waitConfirm) != SubmitStatus.Sent)
             return false;
         _lastSword = c.Now;
         return true;
@@ -445,13 +445,13 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         // Строка «Обычная атака»: бьём, пока она выбрана (ниже не смотрим), повтор удара — как у старого переключателя
         if (row.SkillId == CombatSettings.NormalAttack)
         {
-            if (Sword(c))
+            if (Sword(c, row.WaitConfirm))
                 _combo.Pressed(choice, c.Now);
             return true;
         }
 
         // Строку считаем нажатой, только когда скилл действительно ушёл (не «занято» и не «прошлый ещё ждёт подтверждения»)
-        var sent = c.Send(new SkillAction(row.SkillId, 0, approach: true, $"связка: {row.Title}"));
+        var sent = Send(c, new SkillAction(row.SkillId, 0, approach: true, $"связка: {row.Title}"), row.WaitConfirm);
         if (sent != SubmitStatus.Sent)
             return sent == SubmitStatus.AlreadyPending;
 
@@ -460,6 +460,10 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
             : $"Связка: строка {choice.Index + 1}, {row.Title}; пропущены: {string.Join("; ", choice.Skipped)}");
         return true;
     }
+
+    // Строка без «Ждать подтверждения» — ушло, и не ждём: следующая строка жмётся на следующем ходу
+    private static SubmitStatus Send(BrainContext c, GameAction action, bool waitConfirm)
+        => waitConfirm ? c.Send(action) : c.SendUnconfirmed(action);
 
     /// <summary>true — подходим (или ещё бежим), бить пока рано.</summary>
     private bool ComeCloser(BrainContext c, NpcInfo mob)
