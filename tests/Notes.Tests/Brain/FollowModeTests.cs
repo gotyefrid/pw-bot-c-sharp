@@ -519,6 +519,25 @@ public class FollowModeTests
     }
 
     [Fact]
+    public void LeaderTeleported_AsksMasterOnlyWhenHisWindowOpens()
+    {
+        // Ответ на «привет» опоздал (перс бежал): окна нет — через секунду не просим; открылось — сразу
+        AddTeleportMaster();
+        _me.NpcDialogOpen = false;
+        _leader.Position = new Position(1, 0, 0);
+        Tick();
+
+        _leader.Position = Bridge;
+        Tick();
+        Tick(1.5);
+        Assert.Equal(["npc-hello"], _actions.Calls);
+
+        _me.NpcDialogOpen = true;
+        Tick();
+        Assert.Equal(["npc-hello", "teleport 5"], _actions.Calls);
+    }
+
+    [Fact]
     public void LeaderJumpedElsewhere_NoTeleport()
     {
         AddTeleportMaster();

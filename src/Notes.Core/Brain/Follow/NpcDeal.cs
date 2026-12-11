@@ -16,7 +16,7 @@ public enum DealStep
 
 /// <summary>
 /// Одна услуга NPC: подойти водителем (<see cref="DriveAction"/>) на дальность разговора <see cref="Reach.Npc"/> (по прямой с
-/// высотой), «стоять» и «привет» одним ходом, через <see cref="DialogWait"/> — попросить (взять или сдать задание, выучить скилл),
+/// высотой), «стоять» и «привет» одним ходом, как откроется окно NPC (окна на сервере не знаем — через <see cref="DialogWait"/>) — попросить (взять или сдать задание, выучить скилл),
 /// дождаться итога в снимке (<see cref="DealWait"/>), закрыть окно. Не вышло — ещё раз, всего <see cref="Tries"/> раза. Тот же
 /// разговор, что у «Прокачать друида» (<see cref="QuestBehavior"/>), без его скриптов после сдачи.
 /// В полёте (ближе <see cref="TraceRange"/>) и пешком, когда ближе не подойти (NPC этажом выше или ниже), подход и «привет» отдаём
@@ -113,7 +113,11 @@ public sealed class NpcDeal
                 return Trace(c);
 
             case Stage.Hello:
-                if (c.Now - _at < DialogWait)
+                // Сервер ставит «привет» в очередь за шагами перса (после бега ответ запаздывает), окно открывает его ответ; просьба
+                // до ответа уходит прошлому собеседнику. Окно открылось — сразу; не открылось за DealWait — как есть (повтор).
+                // Окна на сервере не знаем — DialogWait
+                var open = w.NpcDialogOpen;
+                if (open != true && c.Now - _at < (open is null ? DialogWait : DealWait))
                     return DealStep.Going;
                 c.Send(_request());
                 (_stage, _at) = (Stage.Deal, c.Now);
