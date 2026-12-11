@@ -308,9 +308,10 @@ public sealed class OpenShopAction : GameAction
 
 /// <summary>
 /// Продать в открытой лавке одним пакетом: по строке на ячейку сумки — сколько штук. Подтверждение — в каждой ячейке стало
-/// на столько меньше (или она опустела); лавка закрыта — сервер откажет, и действие кончится по времени.
+/// на столько меньше (или она опустела); лавка закрыта — сервер откажет, и действие кончится по времени. <paramref name="keep"/> —
+/// почему вещь продавать нельзя (ценная, снята ботом; <see cref="GearCompare.Keep"/>): такую не шлём вовсе.
 /// </summary>
-public sealed class NpcSellAction(IReadOnlyList<(InventoryItem Item, int Count)> items) : GameAction
+public sealed class NpcSellAction(IReadOnlyList<(InventoryItem Item, int Count)> items, Func<InventoryItem, string?> keep) : GameAction
 {
     public IReadOnlyList<(InventoryItem Item, int Count)> Items { get; } = items;
     public override string Name => "продать " + string.Join(", ", Items.Select(i => $"{i.Count} из {i.Item.Tid}×{i.Item.Count}"));
@@ -319,7 +320,16 @@ public sealed class NpcSellAction(IReadOnlyList<(InventoryItem Item, int Count)>
     public override TimeSpan Timeout => TimeSpan.FromSeconds(3);
 
     public override string? Precondition(WorldState now)
-        => Items.All(s => now.Inventory.Any(i => i.Slot == s.Item.Slot && i.Tid == s.Item.Tid && i.Count >= s.Count)) ? null : "в ячейке сумки нет столько";
+    {
+        foreach (var (item, _) in Items)
+        {
+            // В ячейке сейчас (свойства и создатель — свежие), иначе — как передали
+            var inBag = now.Inventory.FirstOrDefault(i => i.Slot == item.Slot && i.Tid == item.Tid) ?? item;
+            if (keep(inBag) is { } why)
+                return $"не продаю «{item.Name ?? item.Tid.ToString()}»: {why}";
+        }
+        return Items.All(s => now.Inventory.Any(i => i.Slot == s.Item.Slot && i.Tid == s.Item.Tid && i.Count >= s.Count)) ? null : "в ячейке сумки нет столько";
+    }
 
     public override CallResult Send(GameControl control, WorldState now) => control.Calls.NpcSell(Items);
 

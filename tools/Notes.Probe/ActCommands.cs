@@ -282,7 +282,9 @@ internal static class ActCommands
         if (name.StartsWith("deal-", StringComparison.Ordinal))
             return Deal(name, rest, game, roots, data, reader, runner);
 
-        var action = Build(name, rest, world, data, reader, out var problem);
+        // Справочник вещей — для продажи: ценное не продаётся
+        var catalog = new Lazy<GearCatalog>(() => GearCatalog.FromGame(new ShopReader(game, roots, data), Path.GetDirectoryName(game.MainModulePath)!, data.GameFiles));
+        var action = Build(name, rest, world, data, reader, catalog, out var problem);
         if (action is null)
         {
             Console.WriteLine($"❌ {problem}");
@@ -359,7 +361,7 @@ internal static class ActCommands
                 result = deal.Buy(npc, tid, numbers.Count > 1 && int.TryParse(numbers[1], out var n) ? n : 1);
                 break;
             case "deal-sell":
-                if (BuildSell(numbers.ToArray(), world, out var problem) is not NpcSellAction sell)
+                if (BuildSell(numbers.ToArray(), world, _ => null, out var problem) is not NpcSellAction sell)
                 {
                     Console.WriteLine($"❌ {problem}");
                     return 2;
@@ -462,7 +464,8 @@ internal static class ActCommands
 
     // Номера ячеек: первые числа до 1000 (PID клиента, если указан, больше)
     // act sell 25 26 28x1: ячейка — вся стопка, ЯЧЕЙКАxЧИСЛО — часть; всё одним пакетом
-    private static GameAction? BuildSell(string[] args, WorldState w, out string problem)
+    // keep — почему вещь продавать нельзя (ценная): действие такую не пошлёт
+    private static GameAction? BuildSell(string[] args, WorldState w, Func<InventoryItem, string?> keep, out string problem)
     {
         problem = "нужно: act sell ЯЧЕЙКА[xЧИСЛО] ... (например act sell 25 26 28x1)";
         var items = new List<(InventoryItem Item, int Count)>();
@@ -491,7 +494,7 @@ internal static class ActCommands
         }
 
         problem = "нужно: act sell ЯЧЕЙКА[xЧИСЛО] ... (например act sell 25 26 28x1)";
-        return items.Count == 0 ? null : new NpcSellAction(items);
+        return items.Count == 0 ? null : new NpcSellAction(items, keep);
     }
 
     // act buy TID [ЧИСЛО]: товар ближайшего торговца с этим tid (место — из его лавки); разговор начат (npc-hello)
@@ -600,7 +603,8 @@ internal static class ActCommands
             .OrderBy(n => n.Offset.Horizontal).FirstOrDefault();
     }
 
-    private static GameAction? Build(string name, string[] args, WorldState w, ProfileData data, WorldReader reader, out string problem)
+    private static GameAction? Build(string name, string[] args, WorldState w, ProfileData data, WorldReader reader, Lazy<GearCatalog> catalog,
+        out string problem)
     {
         problem = "";
         var number = args.Select(a => int.TryParse(a, out var n) ? n : (int?)null).FirstOrDefault(n => n is not null);
@@ -717,7 +721,7 @@ internal static class ActCommands
                 return new ShopDialogCloseAction();
 
             case "sell":
-                return BuildSell(args, w, out problem);
+                return BuildSell(args, w, item => GearCompare.Keep(item, catalog.Value), out problem);
 
             case "buy":
                 return BuildBuy(args, w, out problem);

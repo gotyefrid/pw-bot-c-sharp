@@ -75,6 +75,66 @@ public class ShopDealTests
     }
 
     [Fact]
+    public void TakenOffByUpgradeIsNeverSold()
+    {
+        // Надет простой доспех хуже лавочного: замена, снятый остаётся в сумке — продать его бот не даёт
+        _world.Equipment.Add(new InventoryItem(0, ShopReaderTests.SwordTid, 0, 1, null, null) { Name = "такой же меч" });
+        _world.Equipment.Add(new InventoryItem(4, 999, 0, 1, null, null) { Name = "Старый доспех" });
+        _catalog = new GearCatalog(tid => tid == 999 ? new GearInfo(999, "Старый доспех", GearKind.Armor, 4) { Defence = 1 } : _shop.Reader().Gear(tid),
+            _ => [], _ => 0);
+
+        var seller = Seller();
+        var upgrade = Deal().Upgrade(seller, buy: true);
+        Assert.True(upgrade.Ok, upgrade.Text);
+        Assert.Contains(999u, _catalog.TakenOff);
+
+        var old = new InventoryItem(11, 999, 0, 1, null, null) { Name = "Старый доспех", Price = 10 };
+        _world.Bag.Add(old);
+        _acted.Clear();
+        var sell = Deal().Sell(seller, [(old, 1)]);
+
+        Assert.False(sell.Ok);
+        Assert.Contains("снята ботом", sell.Text);
+        Assert.Empty(_acted);
+    }
+
+    [Fact]
+    public void ValuableIsNeverSold()
+    {
+        // Цветное название, свойства, камни, создатель — каждое отдельно не даёт продать
+        var items = new[]
+        {
+            new InventoryItem(5, ValuableTid, 0, 1, null, null) { Name = "Зелёный меч", Price = 500 },
+            new InventoryItem(6, 777, 0, 1, null, null) { Name = "Шлем со свойством", Addons = [new(441, [3])] },
+            new InventoryItem(7, 778, 0, 1, null, null) { Name = "Шлем с камнем", Sockets = [2001] },
+            new InventoryItem(8, 779, 0, 1, null, null) { Name = "Сделанный шлем", Maker = "Мастер" },
+        };
+        _world.Bag.AddRange(items);
+        var seller = Seller();
+
+        foreach (var item in items)
+        {
+            var result = Deal().Sell(seller, [(item, 1)]);
+            Assert.False(result.Ok);
+            Assert.Contains("ценная", result.Text);
+        }
+        Assert.Empty(_acted);
+    }
+
+    [Fact]
+    public void SellActionRefusesWhatToKeep()
+    {
+        // Последний рубеж — само действие: что нельзя продавать, не шлёт
+        var item = new InventoryItem(5, ValuableTid, 0, 1, null, null) { Name = "Зелёный меч" };
+        _world.Bag.Add(item);
+
+        var action = new NpcSellAction([(item, 1)], i => i.Tid == ValuableTid ? "ценная" : null);
+
+        Assert.Contains("не продаю «Зелёный меч»: ценная", action.Precondition(_world.Snapshot()));
+        Assert.Null(new NpcSellAction([(item, 1)], _ => null).Precondition(_world.Snapshot()));
+    }
+
+    [Fact]
     public void UpgradeWithoutBuyOnlyTells()
     {
         var result = Deal().Upgrade(Seller(), buy: false);

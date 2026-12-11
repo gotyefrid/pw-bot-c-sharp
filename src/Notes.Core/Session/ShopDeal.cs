@@ -60,7 +60,7 @@ public sealed class ShopDeal(Func<GameAction, AgentResult> act, Func<WorldState>
         });
     }
 
-    /// <summary>Продать торговцу рядом из сумки: ячейка — сколько штук.</summary>
+    /// <summary>Продать торговцу рядом из сумки: ячейка — сколько штук. Ценное и снятое ботом не продаёт (<see cref="GearCompare.Keep"/>).</summary>
     public ShopDealResult Sell(NpcInfo npc, IReadOnlyList<(InventoryItem Item, int Count)> items)
     {
         var steps = new List<string>();
@@ -68,11 +68,14 @@ public sealed class ShopDeal(Func<GameAction, AgentResult> act, Func<WorldState>
             return new ShopDealResult(false, problem, steps);
         if (items.Count == 0)
             return new ShopDealResult(false, "нечего продавать", steps);
+        if (items.Select(i => GearCompare.Keep(i.Item, catalog) is { } why ? $"«{i.Item.Name ?? i.Item.Tid.ToString()}» — {why}" : null)
+                .FirstOrDefault(t => t is not null) is { } kept)
+            return new ShopDealResult(false, $"не продаю {kept}", steps);
 
         return Talk(npc, steps, () =>
         {
             var before = now().Host.Money;
-            var sold = act(new NpcSellAction(items));
+            var sold = act(new NpcSellAction(items, i => GearCompare.Keep(i, catalog)));
             steps.Add(sold.Text);
             var after = now().Host.Money;
             var what = string.Join(", ", items.Select(i => $"{i.Count} × «{i.Item.Name ?? i.Item.Tid.ToString()}»"));
@@ -83,7 +86,7 @@ public sealed class ShopDeal(Func<GameAction, AgentResult> act, Func<WorldState>
     /// <summary>
     /// Заменить надетое лучшим из лавки (<see cref="GearCompare"/>): на каждое место — лучшее из того, что лучше надетого, по
     /// карману и не дороже <paramref name="maxPrice"/>; <paramref name="buy"/> false — только показать, что купил бы.
-    /// Купленное сразу надевается; снятое остаётся в сумке.
+    /// Купленное сразу надевается; снятое остаётся в сумке и больше не продаётся (<see cref="GearCatalog.TakenOff"/>).
     /// </summary>
     public ShopDealResult Upgrade(NpcInfo npc, bool buy, int? maxPrice = null)
     {
@@ -135,6 +138,8 @@ public sealed class ShopDeal(Func<GameAction, AgentResult> act, Func<WorldState>
                 }
                 var worn = act(new EquipItemAction(item, offer.Gear.EquipSlot));
                 steps.Add(worn.Text);
+                if (worn.Ok && offer.Current is { } off)
+                    catalog.TakenOff.Add(off.Tid);
                 if (worn.Ok)
                     done.Add($"«{good.Name}» за {good.Price} надето ({offer.Why})");
                 else
