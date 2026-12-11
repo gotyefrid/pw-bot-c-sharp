@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Clients;
 using Notes.Core.GameFiles;
@@ -126,3 +127,39 @@ internal static class ShopCommands
         return 0;
     }
 }
+
+    /// <summary>
+    /// Все записи справочника одного вида (номер списка, как «вид» у elem): номер и название — обходом всех корзин таблицы поиска.
+    /// elems ВИД.
+    /// </summary>
+    public static int Elements(ServerProfile profile, GameProcess game, string[] args)
+    {
+        var clients = NativeWindows.FindClientProcesses();
+        var wanted = args.TakeWhile(a => a != "--server").Select(a => uint.TryParse(a, out var n) ? (uint?)n : null)
+            .FirstOrDefault(n => n is { } k && !clients.Contains((int)k));
+        var e = profile.Data.ElementData;
+        if (wanted is not { } kind || e.Manager == 0)
+        {
+            Console.WriteLine(e.Manager == 0 ? "Справочника нет в профиле" : "Нужно: elems ВИД");
+            return 1;
+        }
+        var roots = GameRoots.Find(game, game.MainModuleBase, profile.Data);
+        var shops = new ShopReader(game, roots, profile.Data);
+        var manager = game.ReadUInt32(roots.Base() + e.Manager);
+        var table = manager + e.Table;
+        var buckets = game.ReadUInt32(table + e.BucketCount);
+        var first = game.ReadUInt32(table + e.Buckets);
+        var keys = new SortedSet<uint>();
+        for (uint b = 0; b < buckets; b++)
+        {
+            for (var node = game.ReadUInt32(first + b * 4); node != 0; node = game.ReadUInt32(node))
+            {
+                if (game.ReadUInt32(node + e.NodeKind) == kind)
+                    keys.Add(game.ReadUInt32(node + e.NodeKey));
+            }
+        }
+        foreach (var key in keys)
+            Console.WriteLine($"{key,6}  {shops.Name(key)}");
+        Console.WriteLine($"Записей вида {kind}: {keys.Count}");
+        return 0;
+    }
