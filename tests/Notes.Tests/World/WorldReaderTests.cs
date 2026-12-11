@@ -1324,6 +1324,7 @@ public class WorldReaderTests
         var w = Reader(p).Read();
 
         Assert.Equal(["Мастер", null], w.Equipment.Select(i => i.Maker));
+        Assert.All(w.Equipment, i => Assert.True(i.Wearable));
     }
 
     [Fact]

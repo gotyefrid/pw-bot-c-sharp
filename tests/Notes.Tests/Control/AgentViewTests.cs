@@ -278,7 +278,7 @@ public class AgentViewTests
         // Оборотень: надет зелёный меч (ценный), в сумке секира сильнее и простой шлем; подробно — у секиры то же, что у наград
         _world.Class = 4;
         _world.Stats = new HostStats(10, 10, 10, 10);
-        _world.Equipment.Add(new InventoryItem(0, 14900, 0, 1, null, null) { Name = "Зелёный меч" });
+        _world.Equipment.Add(new InventoryItem(0, 14900, 0, 1, null, null) { Name = "Зелёный меч", Wearable = true });
         _world.Bag.Add(new InventoryItem(3, 2, 0, 1, null, null) { Name = "Секира" });
         _world.Bag.Add(new InventoryItem(4, 8647, 0, 5, null, null) { Name = "Микстура" });
         var gear = new Dictionary<uint, GearInfo>

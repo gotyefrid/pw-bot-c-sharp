@@ -148,10 +148,12 @@ public class GearCompareTests
     [Fact]
     public void ValuableIsColoredOrHasAddonsSocketsOrMaker()
     {
-        var catalog = Catalog([], colors: new() { [14900] = 7, [36] = 0, [37] = 6 });
-        InventoryItem Item(uint tid) => new(0, tid, 0, 1, null, null);
+        var catalog = Catalog([], colors: new() { [14900] = 7, [36] = 0, [37] = 6, [5300] = 7 });
+        InventoryItem Item(uint tid) => new(0, tid, 0, 1, null, null) { Wearable = true };
 
         Assert.Equal("цвет названия", GearCompare.Valuable(Item(14900), catalog));
+        // Цветная яшма — не вещь: цвет её ценной не делает
+        Assert.Null(GearCompare.Valuable(Item(5300) with { Wearable = false }, catalog));
         Assert.Null(GearCompare.Valuable(Item(36), catalog));
         // Серый — не ценный
         Assert.Null(GearCompare.Valuable(Item(37), catalog));
@@ -198,7 +200,7 @@ public class GearCompareTests
     public void KeepValuableAndTakenOff()
     {
         var catalog = Catalog([], colors: new() { [14900] = 7 });
-        var plain = new InventoryItem(3, 36, 0, 1, null, null);
+        var plain = new InventoryItem(3, 36, 0, 1, null, null) { Wearable = true };
 
         Assert.Null(GearCompare.Keep(plain, catalog));
         Assert.Contains("ценная", GearCompare.Keep(plain with { Tid = 14900 }, catalog));

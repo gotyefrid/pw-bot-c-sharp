@@ -104,7 +104,7 @@ public class ShopDealTests
         // Цветное название, свойства, камни, создатель — каждое отдельно не даёт продать
         var items = new[]
         {
-            new InventoryItem(5, ValuableTid, 0, 1, null, null) { Name = "Зелёный меч", Price = 500 },
+            new InventoryItem(5, ValuableTid, 0, 1, null, null) { Name = "Зелёный меч", Price = 500, Wearable = true },
             new InventoryItem(6, 777, 0, 1, null, null) { Name = "Шлем со свойством", Addons = [new(441, [3])] },
             new InventoryItem(7, 778, 0, 1, null, null) { Name = "Шлем с камнем", Sockets = [2001] },
             new InventoryItem(8, 779, 0, 1, null, null) { Name = "Сделанный шлем", Maker = "Мастер" },

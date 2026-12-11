@@ -635,6 +635,9 @@ public sealed record InventoryItem(int Slot, uint Tid, int Category, int Count, 
     /// <summary>Дополнительные свойства вещи (в подсказке: «Магическая атака +29»); пусто — нет или это не вещь.</summary>
     public IReadOnlyList<ItemAddon> Addons { get; init; } = [];
 
+    /// <summary>Надевается (оружие, броня, украшение, полётник): у предмета есть места экипировки.</summary>
+    public bool Wearable { get; init; }
+
     /// <summary>Имя создателя вещи (в подсказке: «Изготовлено: …»); null — создателя нет или не читается.</summary>
     public string? Maker { get; init; }
 

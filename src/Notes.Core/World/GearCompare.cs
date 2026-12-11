@@ -209,12 +209,13 @@ public static class GearCompare
 
     /// <summary>
     /// Почему вещь ценная — бот её не продаёт и не меняет на то, что в чём-то хуже; null — обычная. Ценная: цвет названия не белый
-    /// (<see cref="ItemColors"/>), есть свойства (с ними и заточка, и камни), ячейки, имя создателя.
+    /// (<see cref="ItemColors"/>; только у того, что надевается: цветных материалов и банок много), есть свойства (с ними и
+    /// заточка, и камни), ячейки, имя создателя.
     /// </summary>
     public static string? Valuable(InventoryItem item, GearCatalog catalog)
     {
         var why = new List<string>();
-        if (ItemColors.Colored(catalog.Color(item.Tid)))
+        if ((item.Wearable || catalog.Gear(item.Tid) is not null) && ItemColors.Colored(catalog.Color(item.Tid)))
             why.Add("цвет названия");
         if (item.Addons.Count > 0)
             why.Add("свойства");
