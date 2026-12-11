@@ -46,6 +46,10 @@ public sealed class SkillComboPicker
     /// <summary>Скиллы пета: скиллы призванного пета; ярость и ману перса не считаем.</summary>
     public static SkillComboPicker ForPet() => new((w, id) => w.Pet?.Summoned?.Skill(id), countCost: false, missing: "у пета нет");
 
+    // Сколько после нажатия «Обычной атаки» её строка не мешает скиллам ниже: перс бьёт сам; ничего не подошло — бой и так
+    // продолжает обычную атаку (CombatBehavior)
+    private static readonly TimeSpan NormalAttackHold = TimeSpan.FromSeconds(5);
+
     // Когда жали строку: ключ — номер строки и скилл, чтобы после перестановки строк не путать
     private readonly Dictionary<(int Row, int Skill), DateTime> _pressed = [];
     private readonly HashSet<(int Row, int Skill)> _thisFight = [];
@@ -77,6 +81,14 @@ public sealed class SkillComboPicker
             var row = rows[i];
             if (!row.Enabled)
                 continue;
+
+            // «Обычная атака» в этом бою уже включена — перс бьёт сам; строку не держим, ниже — скиллы
+            if (row.SkillId == CombatSettings.NormalAttack && _thisFight.Contains((i, row.SkillId))
+                && _pressed.TryGetValue((i, row.SkillId), out var swung) && now - swung < NormalAttackHold)
+            {
+                skipped.Add($"{row.Title} — уже бьёт");
+                continue;
+            }
 
             if (row.WaitReady && i != queue)
             {
