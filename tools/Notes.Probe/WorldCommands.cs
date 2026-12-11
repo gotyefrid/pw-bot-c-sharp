@@ -323,12 +323,10 @@ internal static class WorldCommands
 
         var world = CreateReader(profile, game, out _).Read();
         var at = profile.Data.Host.Buffs;
-        MemoryBlock records = default;
         if (at == 0)
             Console.WriteLine("Перс: место бафов в профиле не найдено (host.buffs)");
-        else if (MemoryBlock.TryRead(game, world.Host.Address + at, 8, out var v) && v.UInt32(4) - v.UInt32(0) is var size && size % 18 == 0 && size <= 64 * 18
-                 && (size == 0 || MemoryBlock.TryRead(game, v.UInt32(0), (int)size, out records)))
-            Console.WriteLine("Перс: " + (size == 0 ? "нет" : string.Join(", ", Enumerable.Range(0, (int)(size / 18)).Select(i => Show(records.UInt16((uint)i * 18))))));
+        else if (world.MyBuffs is { } mine)
+            Console.WriteLine("Перс: " + (mine.Count == 0 ? "нет" : string.Join(", ", mine.Select(Show))));
         else
             Console.WriteLine($"Перс: вектор бафов не прочитался ([перс + 0x{at:X}] = {(MemoryBlock.TryRead(game, world.Host.Address + at, 16, out var raw) ? $"0x{raw.UInt32(0):X} 0x{raw.UInt32(4):X} {raw.Int32(8)} {raw.Int32(12)}" : "не читается")})");
 
