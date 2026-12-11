@@ -406,6 +406,20 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void AvoidAggroSetting_QuestWalkGoesAroundAggro()
+    {
+        _settings.Walk.AvoidAggro = true;
+        _settings.Walk.AggroMargin = 7;
+        _world.Quests = [KillMoths(3)];
+        _points[(int)Moth] = [new Position(120, 0, 0)];
+
+        Tick();
+
+        Assert.True(Driver.Options!.AvoidAggro);
+        Assert.Equal(7, Driver.Options.AggroMargin);
+    }
+
+    [Fact]
     public void SpotOffMesh_GoesToNextSpot()
     {
         _world.Quests = [KillMoths(3)];

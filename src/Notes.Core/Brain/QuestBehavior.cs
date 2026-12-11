@@ -709,7 +709,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
 
     private static bool Walk(BrainContext c, Position goal, DriveOptions options)
     {
-        options = options with { Costs = DriveWalk.Costs(c) };
+        // Обход агра и запас — по настройке «Автопуть», как у боя и сбора
+        options = options with { Costs = DriveWalk.Costs(c), AvoidAggro = c.Settings.Walk.AvoidAggro, AggroMargin = c.Settings.Walk.AggroMargin };
         if (c.World.Host.Flying == true)
             options = options with { Air = new AirCosts() };
         if (c.Mine.OfType<DriveAction>().FirstOrDefault() is { } going && going.Options == options)

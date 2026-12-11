@@ -174,7 +174,7 @@ public sealed class NpcDeal
         var options = new DriveOptions
         {
             Reach = Reach.Npc, Near = npc.Position, What = npc.Name, Air = w.Host.Flying == true ? new AirCosts() : null,
-            Costs = DriveWalk.Costs(c),
+            Costs = DriveWalk.Costs(c), AvoidAggro = c.Settings.Walk.AvoidAggro, AggroMargin = c.Settings.Walk.AggroMargin,
         };
         var drive = new DriveAction(npc.Position, options);
         switch (c.Send(drive))
