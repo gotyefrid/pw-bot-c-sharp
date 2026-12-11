@@ -93,7 +93,7 @@ public sealed class FarmPanel : ObservableObject
 
     /// <summary>
     /// Чем бить: атакующие скиллы персонажа (изученные, кроме лечения/воскрешения/портала) с названиями из игры, в конце —
-    /// связка скиллов (есть и без игры).
+    /// «Обычная атака» и связка скиллов (есть и без игры).
     /// </summary>
     public ObservableCollection<AttackChoice> AttackSkills { get; } = new();
 
@@ -106,7 +106,10 @@ public sealed class FarmPanel : ObservableObject
         get => Settings.Combat.UseCombo ? ComboKey : Settings.Combat.AttackSkillId;
         set
         {
-            // 0 — пересборка списка сбросила выбор: это не выбор пользователя
+            // 0 — пересборка списка сбросила выбор: это не выбор пользователя. Выбрал другое — перенесённая из старой версии
+            // запасная обычная атака (UseSword) больше не нужна: бьёт то, что выбрано
+            if (value != SelectedAttack && (value == ComboKey || value > 0))
+                Settings.Combat.UseSword = false;
             if (value == ComboKey)
             {
                 Settings.Combat.UseCombo = true;
@@ -181,9 +184,12 @@ public sealed class FarmPanel : ObservableObject
         LoadNameLists();
         LoadPoints();
         AttackSkills.Clear();
+        AttackSkills.Add(NormalAttackChoice(null));
         AttackSkills.Add(ComboChoice);
         OnPropertyChanged(nameof(SelectedAttack));
     }
+
+    private static AttackChoice NormalAttackChoice(ImageSource? icon) => new(CombatSettings.NormalAttack, CombatSettings.NormalAttackName, icon);
 
     /// <summary>Новый снимок: кого и что встречали, изученные скиллы, сколько до точки фарма.</summary>
     public void Observe(WorldState w)
@@ -221,6 +227,7 @@ public sealed class FarmPanel : ObservableObject
         var choices = w.Skills
             .Where(s => !profile.Skills.NotAttack.Contains(s.Id))
             .Select(s => new AttackChoice(s.Id, s.Name is null ? $"скилл {s.Id}" : $"{s.Name} ({s.Id})", ToImage(_skillIcon(s.Id))))
+            .Append(NormalAttackChoice(ToImage(_skillIcon(CombatSettings.NormalAttack))))
             .Append(ComboChoice)
             .ToList();
         if (choices.SequenceEqual(AttackSkills))
@@ -230,9 +237,9 @@ public sealed class FarmPanel : ObservableObject
         foreach (var choice in choices)
             AttackSkills.Add(choice);
 
-        // Выбранного нет среди изученных — атакующий скилл класса по умолчанию, иначе первый
-        var ids = choices.Where(c => c.Key > 0).Select(c => c.Key).ToList();
-        if (ids.Count > 0 && !ids.Contains(Settings.Combat.AttackSkillId))
+        // Выбранного нет среди изученных — атакующий скилл класса по умолчанию, иначе первый. «Обычная атака» есть всегда
+        var ids = choices.Where(c => c.Key > 0 && c.Key != CombatSettings.NormalAttack).Select(c => c.Key).ToList();
+        if (ids.Count > 0 && !ids.Contains(Settings.Combat.AttackSkillId) && Settings.Combat.AttackSkillId != CombatSettings.NormalAttack)
         {
             Settings.Combat.AttackSkillId = ids.Contains(profile.Skills.DefaultAttack) ? profile.Skills.DefaultAttack : ids[0];
             _edited();
