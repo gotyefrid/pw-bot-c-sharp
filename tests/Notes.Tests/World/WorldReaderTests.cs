@@ -196,6 +196,37 @@ public class WorldReaderTests
     }
 
     [Fact]
+    public void QuestCardOfTakenQuestIsFoundThroughJournal()
+    {
+        // Задания, которое сервер выдал сам, нет среди «всех» — карточка берётся по записи из журнала, с подзаданиями
+        var comeback = new ProfileCatalog().Load("comeback146").Data;
+        var host = BuildWorld(profile: comeback);
+        _memory.Map(host, 0x2000);
+        const uint book = 0x1005_0000, list = 0x1006_0000, parent = 0x1007_0000, child = 0x1008_0000;
+        var q = comeback.Quests;
+        _memory.WriteUInt32(host + comeback.Host.Quests, book);
+        _memory.Map(book, 0x10);
+        _memory.WriteUInt32(book + q.Active, list);
+        _memory.Map(list, 0x100);
+        _memory.WriteBytes(list, [1]);
+        _memory.WriteBytes(list + q.Entries + q.EntryId, System.BitConverter.GetBytes((ushort)2650));
+        _memory.WriteUInt32(list + q.Entries + q.EntryTemplate, parent);
+        foreach (var (at, id, name) in new[] { (parent, 2650u, "Древнее ущелье"), (child, 2669u, "Путь к Древнему ущелью") })
+        {
+            _memory.Map(at, 0x600);
+            _memory.WriteUInt32(at + q.Id, id);
+            _memory.WriteBytes(at + q.Name, System.Text.Encoding.Unicode.GetBytes(name + "\0"));
+        }
+        _memory.WriteUInt32(parent + q.FirstChild, child);
+
+        var reader = Reader(comeback);
+
+        Assert.Equal("Путь к Древнему ущелью", reader.ReadQuestCard(2669)?.Quest.Name);
+        Assert.Equal([2669], reader.ReadQuestCard(2650)!.Parts.Select(p => p.Id));
+        Assert.Null(reader.ReadQuestCard(9999));
+    }
+
+    [Fact]
     public void QuestsWithStaleTemplateAreSkipped()
     {
         // Запись списка указывает на запись другого задания (место освободилось) — такое задание не показываем

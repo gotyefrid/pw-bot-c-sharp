@@ -794,17 +794,52 @@ public sealed class WorldReader
     /// </summary>
     public QuestCard? ReadQuestCard(int id)
     {
+        var index = _questIndex ?? new Dictionary<int, uint>();
         if (_questIndex is null)
         {
-            var index = new Dictionary<int, uint>();
             foreach (var (number, address, _) in QuestTemplates())
                 index[number] = address;
             // Списков ещё нет (клиент на экране входа) — не запоминать пустое
-            if (index.Count == 0)
-                return null;
-            _questIndex = index;
+            if (index.Count > 0)
+                _questIndex = index;
         }
-        return _questIndex.TryGetValue(id, out var at) ? ReadQuestCard(at) : null;
+        if (!index.ContainsKey(id))
+        {
+            // Нет среди «всех» (такие выдаёт сервер сам) — может быть в журнале: запись оттуда, с подзаданиями
+            foreach (var (number, template) in JournalTemplates())
+                IndexTree(index, number, template);
+        }
+        return index.TryGetValue(id, out var at) ? ReadQuestCard(at) : null;
+    }
+
+    // Запомнить запись и все её подзадания вглубь
+    private void IndexTree(Dictionary<int, uint> index, int id, uint template, int depth = 0)
+    {
+        index[id] = template;
+        if (depth >= 8)
+            return;
+        foreach (var child in Children(template))
+            if (_memory.TryReadUInt32(child + _p.Quests.Id, out var number) && number is > 0 and <= ushort.MaxValue)
+                IndexTree(index, (int)number, child, depth + 1);
+    }
+
+    // Принятые задания: номер и указатель на запись из списка игры (запись не проверяется)
+    private List<(int Id, uint Template)> JournalTemplates()
+    {
+        var q = _p.Quests;
+        var result = new List<(int, uint)>();
+        if (_p.Host.Quests == 0 || q.EntrySize == 0)
+            return result;
+        ReadHost(GameAddress(), out var hostBlock);
+        var book = Field(hostBlock, _p.Host.Quests);
+        if (book == 0 || !_memory.TryReadUInt32(book + q.Active, out var list) || !MemoryBlock.TryRead(_memory, list, 1, out var head))
+            return result;
+        var count = Math.Min((int)head.Byte(0), MaxQuests);
+        if (count == 0 || !MemoryBlock.TryRead(_memory, list + q.Entries, count * (int)q.EntrySize, out var entries))
+            return result;
+        for (var i = 0; i < count; i++)
+            result.Add((entries.UInt16((uint)i * q.EntrySize + q.EntryId), entries.UInt32((uint)i * q.EntrySize + q.EntryTemplate)));
+        return result;
     }
 
     /// <summary>Карточка задания по адресу его записи; null — запись не читается.</summary>
