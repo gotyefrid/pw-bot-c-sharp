@@ -69,10 +69,15 @@ public sealed class QuestDeal(Func<GameAction, AgentResult> act, Func<WorldState
         }
 
         bool Done(WorldState w) => Taken(w, id, quest, start) is not null;
+        var window = now().NpcTalk;
         var asked = act(new NpcAcceptTaskAction(id));
         steps.Add(asked.Text);
         if (asked.Ok && Until(Done, DealWait) is { } taken)
-            return new QuestDealResult(true, Taken(taken, id, quest, start)!, steps);
+        {
+            var text = Taken(taken, id, quest, start)!;
+            CloseUnchanged(window, steps);
+            return new QuestDealResult(true, text, steps);
+        }
         steps.Add($"прямая просьба: задания нет в списке за {DealWait.TotalSeconds:0} с — беру через окно NPC");
         return ThroughWindow(id, quest, npc, start, steps);
     }
@@ -173,6 +178,7 @@ public sealed class QuestDeal(Func<GameAction, AgentResult> act, Func<WorldState
                 return talk;
         }
 
+        var window = now().NpcTalk;
         var asked = act(new NpcReturnTaskAction(id, choice));
         steps.Add(asked.Text);
         if (!asked.Ok)
@@ -187,8 +193,23 @@ public sealed class QuestDeal(Func<GameAction, AgentResult> act, Func<WorldState
         var text = after.All(q => q.Id != id)
             ? $"задание {title} сдано: ✓ нет в списке принятых"
             : $"шаг задания {title} сдан: ✓ подзадания сменились";
+        CloseUnchanged(window, steps);
         return new QuestDealResult(true, next.Count == 0 ? text : $"{text}; новые: {string.Join(", ", next)}", steps);
     }
+
+    // Окно NPC то же, что до просьбы, — закрыть, как игрок после разговора (открытое окно мешает скиллам и другим NPC). Сменилось
+    // — это ответ сервера (сообщение, следующее задание на выбор): оставить, ответит агент
+    private void CloseUnchanged(NpcTalk? before, List<string> steps)
+    {
+        var w = now();
+        if (w.NpcDialogOpen != true || !Same(w.NpcTalk, before))
+            return;
+        steps.Add(act(new NpcDialogCloseAction()).Text);
+        Until(s => s.NpcDialogOpen != true, CloseWait);
+    }
+
+    private static bool Same(NpcTalk? a, NpcTalk? b)
+        => a is null || b is null ? a == b : a.Text == b.Text && a.Options.SequenceEqual(b.Options);
 
     // Взято ли задание: оно или его подзадание в списке принятых; «выполняется при взятии» — пропало из доступных. Текст итога или null
     private static string? Taken(WorldState w, int id, QuestInfo? quest, WorldState start)

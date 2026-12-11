@@ -121,13 +121,19 @@ public class QuestDealTests
     public void Take_confirmed_when_quest_appears()
     {
         Window("Задание", "※До встречи");
-        _game = a => _world.Quests = a is NpcAcceptTaskAction ? [Quest(730, "Испытание силы")] : _world.Quests;
+        _game = a =>
+        {
+            _world.Quests = a is NpcAcceptTaskAction ? [Quest(730, "Испытание силы")] : _world.Quests;
+            _world.NpcDialogOpen = a is NpcDialogCloseAction ? false : _world.NpcDialogOpen;
+        };
 
         var result = Deal().Take(730);
 
         Assert.True(result.Ok, result.Text);
         Assert.Contains("✓", result.Text);
-        Assert.Equal(["взять задание 730"], _acted);
+        // Окно NPC то же, что до просьбы, — закрыто, как игрок после разговора
+        Assert.Equal(["взять задание 730", "закрыть окно NPC"], _acted);
+        Assert.False(_world.NpcDialogOpen);
     }
 
     [Fact]
@@ -218,7 +224,7 @@ public class QuestDealTests
         var result = Deal().Take(730);
 
         Assert.True(result.Ok, result.Text);
-        Assert.Equal(["подойти и заговорить", "взять задание 730"], _acted);
+        Assert.Equal(["подойти и заговорить", "взять задание 730", "закрыть окно NPC"], _acted);
         Assert.Equal(ElderWid, elder.Wid);
     }
 
@@ -234,7 +240,28 @@ public class QuestDealTests
         Assert.True(result.Ok, result.Text);
         Assert.Contains("сдано: ✓", result.Text);
         Assert.Contains("740", result.Text);
-        Assert.Equal(["сдать задание 730, награда 2"], _acted);
+        Assert.Equal(["сдать задание 730, награда 2", "закрыть окно NPC"], _acted);
+    }
+
+    [Fact]
+    public void Return_leaves_window_when_server_answered_in_it()
+    {
+        // После сдачи в окне — уже не разговор с NPC, а сообщение сервера с вариантами: его не закрываем, отвечает агент
+        _world.Quests = [Quest(730, "Испытание силы")];
+        Window("Сдать задание");
+        _game = a =>
+        {
+            if (a is not NpcReturnTaskAction)
+                return;
+            _world.Quests = [];
+            Window("Принять", "Отказаться");
+        };
+
+        var result = Deal().Return(730);
+
+        Assert.True(result.Ok, result.Text);
+        Assert.Equal(["сдать задание 730"], _acted);
+        Assert.True(_world.NpcDialogOpen);
     }
 
     [Fact]
