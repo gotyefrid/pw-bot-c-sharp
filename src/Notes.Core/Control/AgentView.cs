@@ -424,7 +424,7 @@ public static class AgentView
         JArray? Items(IReadOnlyList<QuestTarget>? items) => items is { Count: > 0 }
             ? new JArray(items.Select(i => new JObject { ["tid"] = i.Tid, ["name"] = Name(i.Tid), ["count"] = i.Need }))
             : null;
-        var view = QuestBase(q, w, full: true, lookup);
+        var goal = QuestBase(q, w, full: true, lookup);
         var card = new JObject
         {
             ["id"] = q.Id,
@@ -463,18 +463,22 @@ public static class AgentView
                 c.FrequencyText, c.CanGiveUp == true ? "можно отказаться" : null, c.CanRedo == true ? "можно повторить" : null,
                 c.FailOnDeath == true ? "провал при смерти" : null, q.TimeLimit > 0 ? $"лимит {q.TimeLimit} с" : null,
             }.Where(r => r is not null)),
-            ["monsters"] = view["monsters"],
-            ["items"] = view["items"],
+            ["monsters"] = goal["monsters"],
+            ["items"] = goal["items"],
             ["moneyWanted"] = c.MoneyWanted > 0 ? c.MoneyWanted : null,
             ["waitSeconds"] = q.Goal == QuestGoals.Instant ? c.WaitSeconds : null,
             ["reward"] = c.Award is { } award ? Reward(award) : null,
-            ["rewardChoices"] = view["rewardChoices"],
+            ["rewardChoices"] = goal["rewardChoices"],
             ["parts"] = c.Parts.Count == 0 ? null : new JArray(c.Parts.Select(p => new JObject
                 { ["id"] = p.Id, ["name"] = p.Name, ["goal"] = QuestGoals.Text(p.Goal) })),
             ["oneOf"] = q.Options.Count == 0 ? null : new JArray(q.Options.Select(o => new JObject { ["id"] = o.Id, ["name"] = o.Name })),
             ["places"] = new JArray(places.Select(p => Place(p, w, lookup))),
         };
-        return (JObject)WithoutNulls(card);
+        var view = (JObject)WithoutNulls(card);
+        // Пустые блоки (нет требований, уровень без границ) — не отдавать
+        foreach (var empty in view.Properties().Where(p => p.Value is JContainer { Count: 0 }).ToList())
+            empty.Remove();
+        return view;
     }
 
     // Место задания: что там, кто, ближайшая точка и сколько до неё; мест не знаем — known 0

@@ -310,6 +310,19 @@ public class AgentViewTests
     }
 
     [Fact]
+    public void Quest_card_drops_empty_blocks()
+    {
+        var card = new QuestCard(new QuestInfo(2669, "Путь", 2650, QuestGoals.Talk, 3136, [], [])) { MinLevel = 0, MaxLevel = 0 };
+
+        var view = AgentView.Card(card, [], _world.Snapshot(), null, null, null);
+
+        Assert.Null(view["needs"]);
+        Assert.Null(view["level"]);
+        Assert.Null(view["rules"]);
+        Assert.Null(view["places"]);
+    }
+
+    [Fact]
     public void Taken_quest_says_reward_and_nearest_target_place()
     {
         var card = Riddle();
