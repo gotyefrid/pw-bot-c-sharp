@@ -41,6 +41,11 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         "shop_upgrade",
     ];
 
+    // Открытые окна NPC и «Умения» — разговор: сервер отвечает «Служба недоступна» на скиллы, задания и услуги. Бой — закрыть оба;
+    // разговор с NPC — окно «Умения» (своё окно NPC команда откроет сама)
+    private static readonly HashSet<string> Fighting = ["skill", "attack", "hunt", "equip"];
+    private static readonly HashSet<string> Talking = ["talk", "quest_take", "quest_return", "buy", "sell", "shop_upgrade", "teleport", "dialog_choose"];
+
     private sealed class Place(CharacterTab tab, int number, ClientConnection connection)
     {
         public CharacterTab Tab { get; } = tab;
@@ -64,6 +69,8 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         // Окну агента задания нужны всегда: читать их в каждый снимок
         if (enabled)
             place.Connection.Requests.Quests = true;
+        if (Fighting.Contains(command) || Talking.Contains(command))
+            CloseWindows(place, npc: Fighting.Contains(command));
 
         return command switch
         {
@@ -328,6 +335,15 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
             if (Now(place).SkillDialogOpen == true)
                 place.Connection.Act(new CloseSkillDialogAction());
         }
+    }
+
+    private static void CloseWindows(Place place, bool npc)
+    {
+        var w = Now(place);
+        if (npc && w.NpcDialogOpen == true)
+            Act(place, new NpcDialogCloseAction());
+        if (w.SkillDialogOpen == true)
+            Act(place, new CloseSkillDialogAction());
     }
 
     private static int Opt(JObject request, string name) => (int?)request[name] ?? 0;
