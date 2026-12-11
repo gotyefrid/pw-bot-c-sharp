@@ -64,7 +64,12 @@ public sealed class WorldQuery
 /// Справочник игры для снимка агента: название моба, NPC или вещи по tid (null — нет); оружие или броня по tid против надетого
 /// в снимке (null — не оружие и не броня).
 /// </summary>
-public sealed record AgentLookup(Func<uint, string?> Name, Func<uint, WorldState, GearOffer?> Gear);
+public sealed record AgentLookup(Func<uint, string?> Name, Func<uint, WorldState, GearOffer?> Gear)
+{
+    /// <summary>Карточка задания по номеру (null — нет); места задания, ближайшие к точке.</summary>
+    public Func<int, QuestCard?>? Card { get; init; }
+    public Func<QuestCard, Position, IReadOnlyList<QuestPlace>>? Places { get; init; }
+}
 
 /// <summary>
 /// Снимок мира для агента (команды извне): что видит бот, коротко и в JSON — перс, цель, кто рядом с координатами, задания с
@@ -96,7 +101,7 @@ public static class AgentView
         Part("host", () => Host(h, full));
         Part("target", () => w.Target is { } t ? Npc(t, h, full: true) : null);
         Part("quests", () => w.Quests is { } quests ? new JArray(quests.Select(q => Quest(q, w, full, lookup))) : null);
-        Part("available", () => w.AvailableQuests is { } available ? Available(available) : null);
+        Part("available", () => w.AvailableQuests is { } available ? Available(available, w, lookup) : null);
         Part("questItems", () => w.QuestItems is { } items ? new JArray(items.Select(Item)) : null);
         // NPC (и прочие не мобы); мобы — отдельно: сводкой по видам, подробно — каждый
         Part("npcs", () => new JArray(w.Npcs.Where(n => n.Kind != NpcKind.Mob && (full || n.Kind != NpcKind.Pet))
@@ -392,17 +397,139 @@ public static class AgentView
     };
 
     /// <summary>Доступные задания: номер, название, кто даёт, лимит времени (у задания или подзадания).</summary>
-    public static JArray Available(IEnumerable<QuestInfo> quests) => new(quests.Select(q => WithoutNulls(new JObject
+    public static JArray Available(IEnumerable<QuestInfo> quests, WorldState w, AgentLookup? lookup = null) => new(quests.Select(q =>
     {
-        ["id"] = q.Id,
-        ["name"] = q.Name,
-        ["giverNpcTid"] = q.GiverNpc,
-        ["timeLimitSec"] = q.TimeLimitInside > 0 ? q.TimeLimitInside : null,
-    })));
+        var card = lookup?.Card?.Invoke(q.Id);
+        var giver = card is null ? null : lookup!.Places?.Invoke(card, w.Host.Position).FirstOrDefault(p => p.Kind == QuestPlaceKind.Giver);
+        return WithoutNulls(new JObject
+        {
+            ["id"] = q.Id,
+            ["name"] = q.Name,
+            ["giverNpcTid"] = q.GiverNpc,
+            ["giverAt"] = giver?.At is { } at ? Place(giver, w, lookup) : null,
+            ["timeLimitSec"] = q.TimeLimitInside > 0 ? q.TimeLimitInside : null,
+            ["reward"] = card?.Award is { } award ? Reward(award) : null,
+        });
+    }));
+
+    /// <summary>
+    /// Карточка задания для агента: что сделать, текст, кто даёт и кому сдать, требования, правила, награда, подзадания и места
+    /// (ближайшая точка, расстояние). <paramref name="refusal"/> — почему взять нельзя (null — можно или не проверяли).
+    /// </summary>
+    public static JObject Card(QuestCard c, IReadOnlyList<QuestPlace> places, WorldState w, AgentLookup? lookup, string? refusal,
+        bool? canTake)
+    {
+        var q = c.Quest;
+        string? Name(uint tid) => tid == 0 ? null : lookup?.Name(tid);
+        JArray? Items(IReadOnlyList<QuestTarget>? items) => items is { Count: > 0 }
+            ? new JArray(items.Select(i => new JObject { ["tid"] = i.Tid, ["name"] = Name(i.Tid), ["count"] = i.Need }))
+            : null;
+        var view = QuestBase(q, w, full: true, lookup);
+        var card = new JObject
+        {
+            ["id"] = q.Id,
+            ["name"] = q.Name,
+            ["goal"] = QuestGoals.Text(q.Goal),
+            ["canTake"] = canTake,
+            ["whyNot"] = refusal,
+            ["text"] = c.Text,
+            ["giver"] = q.GiverNpc == 0 ? null : new JObject { ["tid"] = q.GiverNpc, ["name"] = Name(q.GiverNpc) },
+            ["turnIn"] = c.ByNpc switch
+            {
+                false => "само",
+                _ when q.AwardNpc != 0 => new JObject { ["tid"] = q.AwardNpc, ["name"] = Name(q.AwardNpc) },
+                _ => null,
+            },
+            ["level"] = c.MinLevel is null ? null : new JObject
+            {
+                ["min"] = c.MinLevel > 0 ? c.MinLevel : null,
+                ["max"] = c.MaxLevel > 0 ? c.MaxLevel : null,
+                ["suggested"] = c.SuggestedLevel > 0 ? c.SuggestedLevel : null,
+            },
+            ["needs"] = new JObject
+            {
+                ["quests"] = c.PreviousQuests is { Count: > 0 } previous
+                    ? new JArray(previous.Select(id => new JObject { ["id"] = id, ["name"] = lookup?.Card?.Invoke(id)?.Quest.Name }))
+                    : null,
+                ["items"] = Items(c.NeedItems),
+                ["money"] = c.NeedMoney > 0 ? c.NeedMoney : null,
+                ["reputation"] = c.NeedReputation > 0 ? c.NeedReputation : null,
+                ["classes"] = c.Classes is { Count: > 0 } classes ? new JArray(classes.Select(k => PlayerClasses.Name(k) ?? k.ToString())) : null,
+                ["cultivation"] = c.NeedPeriod > 0 ? c.NeedPeriod : null,
+            },
+            ["given"] = Items(c.GivenItems),
+            ["rules"] = new JArray(new[]
+            {
+                c.FrequencyText, c.CanGiveUp == true ? "можно отказаться" : null, c.CanRedo == true ? "можно повторить" : null,
+                c.FailOnDeath == true ? "провал при смерти" : null, q.TimeLimit > 0 ? $"лимит {q.TimeLimit} с" : null,
+            }.Where(r => r is not null)),
+            ["monsters"] = view["monsters"],
+            ["items"] = view["items"],
+            ["moneyWanted"] = c.MoneyWanted > 0 ? c.MoneyWanted : null,
+            ["waitSeconds"] = q.Goal == QuestGoals.Instant ? c.WaitSeconds : null,
+            ["reward"] = c.Award is { } award ? Reward(award) : null,
+            ["rewardChoices"] = view["rewardChoices"],
+            ["parts"] = c.Parts.Count == 0 ? null : new JArray(c.Parts.Select(p => new JObject
+                { ["id"] = p.Id, ["name"] = p.Name, ["goal"] = QuestGoals.Text(p.Goal) })),
+            ["oneOf"] = q.Options.Count == 0 ? null : new JArray(q.Options.Select(o => new JObject { ["id"] = o.Id, ["name"] = o.Name })),
+            ["places"] = new JArray(places.Select(p => Place(p, w, lookup))),
+        };
+        return (JObject)WithoutNulls(card);
+    }
+
+    // Место задания: что там, кто, ближайшая точка и сколько до неё; мест не знаем — known 0
+    private static JObject Place(QuestPlace p, WorldState w, AgentLookup? lookup) => new()
+    {
+        ["what"] = p.Kind switch
+        {
+            QuestPlaceKind.Giver => "даёт", QuestPlaceKind.Award => "сдать", QuestPlaceKind.Monster => "моб",
+            QuestPlaceKind.Resource => "ресурс", _ => "зона",
+        },
+        ["tid"] = p.Tid == 0 ? null : p.Tid,
+        ["name"] = p.Tid == 0 ? null : lookup?.Name(p.Tid),
+        ["forItem"] = p.ForItem == 0 ? null : p.ForItem,
+        ["at"] = p.At is { } at ? At(at) : null,
+        ["distance"] = p.At is { } point ? Round(point.HorizontalDistanceTo(w.Host.Position)) : null,
+        ["known"] = p.Known,
+        ["map"] = p.Map is { } map && map != 1 ? map : null,
+    };
+
+    // Награда одной строкой: что не ноль
+    private static string Reward(QuestAward a) => string.Join(", ", new[]
+    {
+        a.Exp > 0 ? $"опыт {a.Exp}" : null, a.Money > 0 ? $"деньги {a.Money}" : null, a.Spirit > 0 ? $"дух {a.Spirit}" : null,
+        a.Reputation > 0 ? $"репутация {a.Reputation}" : null,
+    }.Where(t => t is not null)) is { Length: > 0 } text ? text : "нет";
+
+    // Ближайшее место цели принятого задания: мобы, ресурсы, зона; нет их — кому сдать
+    private static JObject? Next(QuestCard card, WorldState w, AgentLookup lookup)
+    {
+        if (lookup.Places?.Invoke(card, w.Host.Position) is not { } places)
+            return null;
+        var target = places.Where(p => p.At is not null && p.Kind is QuestPlaceKind.Monster or QuestPlaceKind.Resource or QuestPlaceKind.Zone)
+            .OrderBy(p => p.At!.Value.HorizontalDistanceTo(w.Host.Position)).FirstOrDefault()
+            ?? places.FirstOrDefault(p => p.Kind == QuestPlaceKind.Award && p.At is not null);
+        return target is null ? null : Place(target, w, lookup);
+    }
 
     // Принятое задание с прогрессом; обычно награды на выбор — только сколько вариантов (сами — в подробном виде)
     // Названия целей, которых нет рядом, и награды (название, вещь против надетого) — из справочника игры (lookup)
-    private static JObject Quest(QuestInfo q, WorldState w, bool full, AgentLookup? lookup) => new()
+    private static JObject Quest(QuestInfo q, WorldState w, bool full, AgentLookup? lookup)
+    {
+        var card = lookup?.Card?.Invoke(q.Id);
+        var view = QuestBase(q, w, full, lookup);
+        if (card is null)
+            return view;
+        if (card.ByNpc == false)
+            view["turnIn"] = "само";
+        if (card.Award is { } award)
+            view["reward"] = Reward(award);
+        if (Next(card, w, lookup!) is { } next)
+            view["next"] = next;
+        return view;
+    }
+
+    private static JObject QuestBase(QuestInfo q, WorldState w, bool full, AgentLookup? lookup) => new()
     {
         ["id"] = q.Id,
         ["name"] = q.Name,

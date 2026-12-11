@@ -43,6 +43,26 @@ public sealed partial class ClientConnection
 
     private ShopReader? _shops;
     private ItemAddonTexts? _addons;
+    // Карточки заданий: свой читатель — номер → запись он запоминает при первой карточке
+    private WorldReader? _cards;
+    private MineSources? _mines;
+
+    /// <summary>Карточка задания по номеру (<see cref="QuestCard"/>); null — нет такого или заданий нет в профиле.</summary>
+    public QuestCard? QuestCard(int id)
+    {
+        lock (_guideGate)
+            return (_cards ??= NewReader()).ReadQuestCard(id);
+    }
+
+    /// <summary>Места задания, ближайшие к <paramref name="from"/> (<see cref="QuestPlaces"/>). Ресурсы читаются при первом вопросе.</summary>
+    public IReadOnlyList<QuestPlace> QuestPlaces(QuestCard card, Position from)
+    {
+        var guide = Guide;
+        MineSources mines;
+        lock (_guideGate)
+            mines = _mines ??= MineSources.Read(_game, _roots, _profile, guide.Tids);
+        return World.QuestPlaces.Of(card, guide, mines, from);
+    }
 
     /// <summary>Сделки с торговцем рядом (купить, продать, заменить надетое лучшим) — действиями агента.</summary>
     public ShopDeal Shop()
@@ -59,7 +79,11 @@ public sealed partial class ClientConnection
         return new AgentLookup(shops.Name, (tid, world) => shops.Gear(tid) is { } gear
             ? GearCompare.Offers([new ShopGood(0, null, 0, 0, tid, gear.Name) { Gear = gear }], world, shops.Gear,
                 item => item.Addons.Select(addons.Describe)).FirstOrDefault()
-            : null);
+            : null)
+        {
+            Card = QuestCard,
+            Places = QuestPlaces,
+        };
     }
 
     // Справочник вещей и тексты свойств — читаются при первом вопросе

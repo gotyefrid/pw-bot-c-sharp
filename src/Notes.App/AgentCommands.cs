@@ -32,7 +32,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
     // Обход агра при «идти» с avoidMobs: запас к радиусу агра, м
     private const float AggroMargin = 5f;
 
-    private static readonly HashSet<string> ReadOnly = ["world", "find", "shop"];
+    private static readonly HashSet<string> ReadOnly = ["world", "find", "shop", "quest"];
 
     private static readonly HashSet<string> Acting =
     [
@@ -76,6 +76,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         {
             "world" => World(place, WorldQuery.From(request), enabled),
             "find" => Find(place, Int(request, "tid")),
+            "quest" => Quest(place, Int(request, "id"), enabled),
             "shop" => Shop(place, request),
             "buy" => Buy(place, request),
             "sell" => Sell(place, request),
@@ -111,13 +112,14 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
     private static JToken World(Place place, WorldQuery query, bool agent)
     {
         var world = WithQuests(place);
-        var view = AgentView.World(world, query, place.Connection.Lookup());
+        var lookup = place.Connection.Lookup();
+        var view = AgentView.World(world, query, lookup);
         // «Доступные» в окне агента — как строит окно игры (проверка игры), без «не брать»; в чужом окне игру не зовём
         if (agent && query.Has("available") && world.QuestCandidates is not null)
         {
             var settings = ControlCommands.OnUi(() => place.Tab.Settings.Quests);
             if (QuestOffers.Takeable(world, place.Connection.QuestChecks, settings, out var problem) is { } takeable)
-                view["available"] = AgentView.Available(takeable);
+                view["available"] = AgentView.Available(takeable, world, lookup);
             if (problem is not null)
                 view["availableProblem"] = $"проверка игры не вышла ({problem}) — список игры, бывает устаревшим";
         }
@@ -137,6 +139,19 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
             world = Now(place);
         }
         return world;
+    }
+
+    // Карточка задания: всё из его записи, места; в окне агента — ещё и можно ли взять сейчас (проверка игры) и почему нет
+    private static JToken Quest(Place place, int id, bool agent)
+    {
+        var card = place.Connection.QuestCard(id)
+            ?? throw new ControlException($"Задания {id} нет (или записи заданий на этом сервере не читаются)");
+        var world = WithQuests(place);
+        bool? canTake = null;
+        string? why = null;
+        if (agent && place.Connection.QuestChecks([id]) is { Ok: true, Values: { Count: 1 } codes })
+            (canTake, why) = (codes[0] == QuestRefusals.Allowed, QuestRefusals.Text(codes[0], card));
+        return AgentView.Card(card, place.Connection.QuestPlaces(card, world.Host.Position), world, place.Connection.Lookup(), why, canTake);
     }
 
     private static JToken Find(Place place, int tid) => AgentView.Find(place.Connection.Guide, tid, Now(place).Host.Position);

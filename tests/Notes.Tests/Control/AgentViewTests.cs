@@ -271,6 +271,57 @@ public class AgentViewTests
         Assert.Null(second["gear"]);
     }
 
+    // Справочник: названия, карточка «Загадки» (сдать NPC, награда), места — дающий и моб цели
+    private static AgentLookup CardLookup(QuestCard card)
+    {
+        var names = new System.Collections.Generic.Dictionary<uint, string> { [3725] = "Фэн Потянь", [1517] = "Надгробие", [27350] = "?" };
+        return new AgentLookup(tid => names.TryGetValue(tid, out var n) ? n : null, (_, _) => null)
+        {
+            Card = id => id == card.Quest.Id ? card : null,
+            Places = (_, _) =>
+            [
+                new QuestPlace(QuestPlaceKind.Giver, 3725, new Position(2370, 0, 2810), 1),
+                new QuestPlace(QuestPlaceKind.Monster, 1517, new Position(30, 0, 40), 6),
+            ],
+        };
+    }
+
+    private static QuestCard Riddle() => new(new QuestInfo(1340, "Загадка Бездушных", 0, QuestGoals.Kill, 3725, [new QuestTarget(1517, 0, 0)], [])
+        { GiverNpc = 3725 })
+    {
+        Text = "Идите на запад", ByNpc = true, MinLevel = 39, MaxLevel = 105, Frequency = 1, CanGiveUp = true,
+        PreviousQuests = [1339], Award = new QuestAward(27200, 22700, 27000, 4),
+    };
+
+    [Fact]
+    public void Quest_card_for_agent_has_needs_rules_reward_places_and_why_not()
+    {
+        var card = Riddle();
+        var view = AgentView.Card(card, CardLookup(card).Places!(card, default), _world.Snapshot(), CardLookup(card), "мал уровень: нужен 39", false);
+
+        Assert.False((bool)view["canTake"]!);
+        Assert.Equal("мал уровень: нужен 39", (string?)view["whyNot"]);
+        Assert.Equal("Фэн Потянь", (string?)view["turnIn"]!["name"]);
+        Assert.Equal(1339, (int)view["needs"]!["quests"]![0]!["id"]!);
+        Assert.Equal(["раз в день", "можно отказаться"], view["rules"]!.Select(r => (string)r!));
+        Assert.Equal("опыт 22700, деньги 27200, дух 27000, репутация 4", (string?)view["reward"]);
+        Assert.Equal(("моб", "Надгробие", 6), ((string?)view["places"]![1]!["what"], (string?)view["places"]![1]!["name"], (int)view["places"]![1]!["known"]!));
+        Assert.Equal(50.0, (double)view["places"]![1]!["distance"]!);
+    }
+
+    [Fact]
+    public void Taken_quest_says_reward_and_nearest_target_place()
+    {
+        var card = Riddle();
+        _world.Quests = [card.Quest];
+
+        var quest = AgentView.World(_world.Snapshot(), WorldQuery.From(new JObject()), CardLookup(card))["quests"]![0]!;
+
+        Assert.Equal("опыт 22700, деньги 27200, дух 27000, репутация 4", (string?)quest["reward"]);
+        Assert.Equal((1517, 50.0), ((int)quest["next"]!["tid"]!, (double)quest["next"]!["distance"]!));
+        Assert.Null(quest["turnIn"]);
+    }
+
     private static QuestInfo Kill(int id, string name, int done) => new(id, name, 0, QuestGoals.Kill, 3518, [new QuestTarget(3303, 10, done)], [])
         { RewardChoices = [[new RewardItem(36, 1)], [new RewardItem(37, 1)]] };
 
