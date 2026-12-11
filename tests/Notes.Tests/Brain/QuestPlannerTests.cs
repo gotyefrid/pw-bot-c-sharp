@@ -115,4 +115,64 @@ public class QuestPlannerTests
         _world.Wait(61);
         Assert.Equal(["сдать «Ждать»"], Steps(Plan([q], [])));
     }
+
+    // «Челнок»: после сдачи «Волков» сервер сам выдаёт «Медведей» — к их NPC за ними не ходим, их цель — сразу после сдачи
+    [Fact]
+    public void Quest_given_after_turn_in_is_not_taken_and_follows_turn_in()
+    {
+        var wolves = Kill(1, "Волки", Elder, Elder, Wolf);
+        _cards[1] = _cards[1] with { Award = new QuestAward(0, 10, 0, 0) { NextQuest = 2 } };
+        var bears = Kill(2, "Медведи", Guard, Guard, Bear);
+
+        var plan = Plan([wolves], [bears]);
+
+        Assert.Equal(["«Волки»: убить", "сдать «Волки»", "«Медведи»: убить", "сдать «Медведи»"], Steps(plan));
+        Assert.Contains("после сдачи «Волки» сразу придёт «Медведи»", plan.Notes);
+    }
+
+    [Fact]
+    public void Next_quest_without_record_is_named_by_number()
+    {
+        var wolves = Kill(1, "Волки", Elder, Elder, Wolf);
+        _cards[1] = _cards[1] with { Award = new QuestAward(0, 10, 0, 0) { NextQuest = 1204 } };
+
+        Assert.Contains("после сдачи «Волки» сразу придёт задание 1204", Plan([wolves], []).Notes);
+    }
+
+    [Fact]
+    public void Auto_delivered_offer_is_not_taken_from_npc()
+    {
+        var bears = Kill(2, "Медведи", Guard, Guard, Bear);
+        _cards[2] = _cards[2] with { AutoDeliver = true };
+
+        var plan = Plan([], [bears]);
+
+        Assert.Empty(plan.Steps);
+        Assert.Contains("«Медведи»: выдаётся само, к NPC не иду", plan.Notes);
+    }
+
+    [Fact]
+    public void Offer_given_in_zone_is_taken_by_walking_into_zone()
+    {
+        var bears = Kill(2, "Медведи", Guard, Guard, Bear);
+        _cards[2] = _cards[2] with { AutoDeliver = true, DeliverZones = [new QuestZone(new Position(60, 0, -5), new Position(70, 0, 5))] };
+
+        var plan = Plan([], [bears]);
+
+        Assert.Equal(["взять «Медведи»: выдаётся в зоне", "«Медведи»: убить", "сдать «Медведи»"], Steps(plan));
+        Assert.Equal((QuestPlaceKind.Delivery, 65f), (plan.Steps[0].Place!.Kind, plan.Steps[0].Distance));
+    }
+
+    // Как 2670 в игре: без названия, «дойти до места» с зоной во весь мир, сдаётся само
+    [Fact]
+    public void Service_quest_with_world_zone_is_done_and_named_by_number()
+    {
+        var q = new QuestInfo(2670, "", 2653, QuestGoals.Reach, 0, [], []);
+        _cards[2670] = new QuestCard(q) { ByNpc = false, Zones = [new QuestZone(new Position(-9999, -9999, -9999), new Position(9999, 9999, 9999))] };
+
+        var plan = Plan([q], []);
+
+        Assert.Empty(plan.Steps);
+        Assert.Contains("служебное 2670: выполнено, засчитается само", plan.Notes);
+    }
 }

@@ -4,8 +4,11 @@ using Notes.Core.GameFiles;
 
 namespace Notes.Core.World;
 
-/// <summary>Что за место у задания: кто даёт, кому сдать, где мобы цели, где ресурсы для предметов цели, зона «дойти до места».</summary>
-public enum QuestPlaceKind { Giver, Award, Monster, Resource, Zone }
+/// <summary>
+/// Что за место у задания: кто даёт, кому сдать, где мобы цели, где ресурсы для предметов цели, зона «дойти до места», зона, где
+/// задание выдаётся само.
+/// </summary>
+public enum QuestPlaceKind { Giver, Award, Monster, Resource, Zone, Delivery }
 
 /// <summary>
 /// Место задания: вид и tid (у зоны 0), ближайшая к персонажу точка (null — мест не знаем), сколько точек известно. У ресурса —
@@ -22,7 +25,7 @@ public static class QuestPlaces
 {
     /// <summary>
     /// Места задания <paramref name="card"/>, ближайшие к <paramref name="from"/>: кто даёт, кому сдать (если сдаётся NPC), мобы
-    /// цели, ресурсы для предметов цели и для самого задания, зоны.
+    /// цели, ресурсы для предметов цели и для самого задания, зоны, зоны, где задание выдаётся само.
     /// </summary>
     public static IReadOnlyList<QuestPlace> Of(QuestCard card, GuidePoints guide, MineSources mines, Position from)
     {
@@ -47,6 +50,8 @@ public static class QuestPlaces
 
         if (card.Zones is { } zones)
             places.AddRange(zones.Select(z => new QuestPlace(QuestPlaceKind.Zone, 0, z.Center, zones.Count) { Map = card.ZoneMap }));
+        if (card.AutoDeliver == true && card.DeliverZones is { } delivery)
+            places.AddRange(delivery.Select(z => new QuestPlace(QuestPlaceKind.Delivery, 0, z.Center, delivery.Count) { Map = card.DeliverMap }));
         return places;
     }
 }

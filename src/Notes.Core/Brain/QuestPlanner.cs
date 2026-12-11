@@ -24,7 +24,9 @@ public sealed record QuestPlan(IReadOnlyList<QuestPlanStep> Steps, IReadOnlyList
 /// Что брать, делать и сдавать — по порядку, без LLM. Каждый следующий шаг — ближайший к месту предыдущего из тех, что уже можно
 /// делать (выполнить — после «взять», сдать — после «выполнить»): так задания с одним NPC берутся и сдаются пачкой, а цели в
 /// одной стороне делаются за один заход. Задание с лимитом времени: взял — дальше сразу его цель и сдача. Сдаётся само — шага
-/// «сдать» нет.
+/// «сдать» нет. Цепочки: после сдачи задания сервер сразу выдаёт следующее (<see cref="QuestAward.NextQuest"/>) — за ним к NPC не
+/// идём, его цель — в плане после сдачи прошлого; выдаётся само (<see cref="QuestCard.AutoDeliver"/>) — тоже не идём, а если только
+/// в зоне — идём в зону. Служебное задание без названия подписано номером.
 /// </summary>
 public static class QuestPlanner
 {
@@ -51,25 +53,53 @@ public static class QuestPlanner
         var notes = new List<string>();
         var nodes = new List<Node>();
         var journal = taken.ToList();
-        // Действует подзадание: у задания из подзаданий своей цели нет
-        foreach (var q in journal.Where(q => q.Goal != QuestGoals.Parts))
+        var offered = offers.Where(o => journal.All(t => t.Id != o.Id)).ToList();
+        // Сдали — сервер сразу выдаёт следующее: номер следующего → последний шаг прошлого (null — у прошлого шагов нет)
+        var chained = new Dictionary<int, Node?>();
+        // Действует подзадание: у задания из подзаданий своей цели нет; следующее после сдачи бывает и у родителя
+        foreach (var q in journal)
         {
             var c = card(q.Id);
-            nodes.AddRange(Work(w, q, c, done: Done(w, q, c, reached), taken: null, notes));
+            var work = q.Goal == QuestGoals.Parts ? [] : Work(w, q, c, done: Done(w, q, c, from, reached), taken: null, notes);
+            nodes.AddRange(work);
+            if (c?.Award?.NextQuest is int next and not 0)
+            {
+                var name = offered.FirstOrDefault(o => o.Id == next) ?? card(next)?.Quest;
+                notes.Add($"после сдачи {Title(q)} сразу придёт {(name is null ? $"задание {next}" : Title(name))}");
+                chained[next] = work.LastOrDefault();
+            }
         }
-        foreach (var q in offers.Where(o => journal.All(t => t.Id != o.Id)))
+        foreach (var q in offered)
         {
             var c = card(q.Id);
-            var take = new Node(QuestStepKind.Take, q, c, $"взять «{q.Name}»", p => p.Kind == QuestPlaceKind.Giver);
+            if (chained.TryGetValue(q.Id, out var previous))
+            {
+                // Взять не нужно — придёт само; его цель — после сдачи прошлого
+                if (previous is not null && q.Goal != QuestGoals.Parts && q.Options.Count == 0)
+                    nodes.AddRange(Work(w, q, c, done: false, taken: previous, notes));
+                continue;
+            }
+            if (c?.AutoDeliver == true && c.DeliverZones is not { Count: > 0 })
+            {
+                notes.Add($"{Title(q)}: выдаётся само, к NPC не иду");
+                continue;
+            }
+            // Выдаётся само при входе в зону — «взять» значит дойти туда
+            var take = c?.AutoDeliver == true
+                ? new Node(QuestStepKind.Take, q, c, $"взять {Title(q)}: выдаётся в зоне", p => p.Kind == QuestPlaceKind.Delivery)
+                : new Node(QuestStepKind.Take, q, c, $"взять {Title(q)}", p => p.Kind == QuestPlaceKind.Giver);
             nodes.Add(take);
             if (q.Goal == QuestGoals.Parts || q.Options.Count > 0)
-                notes.Add($"«{q.Name}»: что делать, станет видно после взятия (подзадания выдаст игра)");
+                notes.Add($"{Title(q)}: что делать, станет видно после взятия (подзадания выдаст игра)");
             else
                 nodes.AddRange(Work(w, q, c, done: false, taken: take, notes));
         }
 
         return new QuestPlan(Order(nodes, card, places, from, notes), notes);
     }
+
+    /// <summary>Название в кавычках; служебное задание без названия — «служебное» и номер.</summary>
+    public static string Title(QuestInfo q) => string.IsNullOrWhiteSpace(q.Name) ? $"служебное {q.Id}" : $"«{q.Name}»";
 
     // Шаги взятого (или берущегося — после take) задания: цель, если не выполнена, и сдача NPC, если сдаётся NPC
     private static List<Node> Work(WorldState w, QuestInfo q, QuestCard? c, bool done, Node? taken, List<string> notes)
@@ -83,33 +113,34 @@ public static class QuestPlanner
         {
             work = q.Goal switch
             {
-                QuestGoals.Kill => new Node(QuestStepKind.Do, q, c, $"«{q.Name}»: убить",
+                QuestGoals.Kill => new Node(QuestStepKind.Do, q, c, $"{Title(q)}: убить",
                     p => p.Kind == QuestPlaceKind.Monster && mobs.Contains(p.Tid)) { After = taken },
-                QuestGoals.Collect => new Node(QuestStepKind.Do, q, c, $"«{q.Name}»: собрать",
+                QuestGoals.Collect => new Node(QuestStepKind.Do, q, c, $"{Title(q)}: собрать",
                     p => (p.Kind == QuestPlaceKind.Resource && (p.ForItem == 0 || items.Contains(p.ForItem)))
                          || (p.Kind == QuestPlaceKind.Monster && mobs.Contains(p.Tid))) { After = taken },
-                QuestGoals.Reach => new Node(QuestStepKind.Do, q, c, $"«{q.Name}»: дойти до места", p => p.Kind == QuestPlaceKind.Zone) { After = taken },
+                QuestGoals.Reach => new Node(QuestStepKind.Do, q, c, $"{Title(q)}: дойти до места", p => p.Kind == QuestPlaceKind.Zone) { After = taken },
                 QuestGoals.Instant when c?.WaitSeconds is > 0 and var seconds =>
-                    new Node(QuestStepKind.Wait, q, c, $"«{q.Name}»: подождать {seconds} с", null) { After = taken },
+                    new Node(QuestStepKind.Wait, q, c, $"{Title(q)}: подождать {seconds} с", null) { After = taken },
                 QuestGoals.Talk or QuestGoals.Instant => null,
-                _ => new Node(QuestStepKind.Do, q, c, $"«{q.Name}»: цель «{QuestGoals.Text(q.Goal)}» — бот её пока не делает", null) { After = taken },
+                _ => new Node(QuestStepKind.Do, q, c, $"{Title(q)}: цель «{QuestGoals.Text(q.Goal)}» — бот её пока не делает", null) { After = taken },
             };
             if (work is not null)
                 steps.Add(work);
         }
 
         if (c?.ByNpc != false && q.AwardNpc != 0)
-            steps.Add(new Node(QuestStepKind.TurnIn, q, c, $"сдать «{q.Name}»", p => p.Kind == QuestPlaceKind.Award) { After = work ?? taken });
+            steps.Add(new Node(QuestStepKind.TurnIn, q, c, $"сдать {Title(q)}", p => p.Kind == QuestPlaceKind.Award) { After = work ?? taken });
         else if (done)
-            notes.Add($"«{q.Name}»: выполнено, засчитается само");
+            notes.Add($"{Title(q)}: выполнено, засчитается само");
         return steps;
     }
 
-    // Цель принятого задания выполнена: все мобы (или их предметы) и все предметы собраны; до места дошли; время ожидания прошло
-    private static bool Done(WorldState w, QuestInfo q, QuestCard? c, ICollection<int>? reached) => q.Goal switch
+    // Цель принятого задания выполнена: все мобы (или их предметы) и все предметы собраны; до места дошли (или стоим в зоне —
+    // у служебных зона бывает во весь мир); время ожидания прошло
+    private static bool Done(WorldState w, QuestInfo q, QuestCard? c, Position here, ICollection<int>? reached) => q.Goal switch
     {
         QuestGoals.Kill or QuestGoals.Collect => q.Monsters.All(m => QuestBehavior.Enough(w, m)) && q.Items.All(i => w.QuestItemHave(i) >= i.Need),
-        QuestGoals.Reach => reached?.Contains(q.Id) == true,
+        QuestGoals.Reach => reached?.Contains(q.Id) == true || c?.Zones?.Any(z => z.Contains(here)) == true,
         QuestGoals.Instant => c?.WaitSeconds is > 0 and var seconds && q.TakenAt is { } at && w.Time >= at.UtcDateTime.AddSeconds(seconds),
         _ => false,
     };
@@ -134,7 +165,7 @@ public static class QuestPlanner
 
             done.Add(best.Node);
             if (best.Node.Where is not null && best.Place?.At is null && unknown.Add(best.Node.Quest.Id))
-                notes.Add($"«{best.Node.Quest.Name}»: где {best.Node.What.Split(':').Last().Trim()} — места не знаем");
+                notes.Add($"{Title(best.Node.Quest)}: где {best.Node.What.Split(':').Last().Trim()} — места не знаем");
             steps.Add(new QuestPlanStep(best.Node.Kind, best.Node.Quest, best.Place, best.Node.What) { Distance = best.Distance });
             if (best.Place?.At is { } next)
                 here = next;

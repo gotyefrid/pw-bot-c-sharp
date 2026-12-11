@@ -508,7 +508,7 @@ public static class AgentView
         ["what"] = p.Kind switch
         {
             QuestPlaceKind.Giver => "даёт", QuestPlaceKind.Award => "сдать", QuestPlaceKind.Monster => "моб",
-            QuestPlaceKind.Resource => "ресурс", _ => "зона",
+            QuestPlaceKind.Resource => "ресурс", QuestPlaceKind.Delivery => "выдача", _ => "зона",
         },
         ["tid"] = p.Tid == 0 ? null : p.Tid,
         ["name"] = p.Tid == 0 ? null : lookup?.Name(p.Tid),

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace Notes.Core.World;
@@ -76,6 +77,10 @@ public sealed record QuestCard(QuestInfo Quest)
 public sealed record QuestZone(Position From, Position To)
 {
     public Position Center => new((From.X + To.X) / 2, (From.Height + To.Height) / 2, (From.Y + To.Y) / 2);
+
+    /// <summary>Точка в зоне по плоскости: высоту не проверяем — ходим по земле.</summary>
+    public bool Contains(Position p)
+        => p.X >= Math.Min(From.X, To.X) && p.X <= Math.Max(From.X, To.X) && p.Y >= Math.Min(From.Y, To.Y) && p.Y <= Math.Max(From.Y, To.Y);
 }
 
 /// <summary>Награда за задание: деньги, опыт, дух, репутация — как в окне задания.</summary>

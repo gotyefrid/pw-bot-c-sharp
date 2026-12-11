@@ -402,7 +402,7 @@ internal static class WorldCommands
                 var what = place.Kind switch
                 {
                     QuestPlaceKind.Giver => "даёт", QuestPlaceKind.Award => "сдать", QuestPlaceKind.Monster => "моб",
-                    QuestPlaceKind.Resource => place.ForItem == 0 ? "ресурс задания" : $"ресурс для {place.ForItem}", _ => "зона",
+                    QuestPlaceKind.Resource => place.ForItem == 0 ? "ресурс задания" : $"ресурс для {place.ForItem}", QuestPlaceKind.Delivery => "выдаётся в зоне", _ => "зона",
                 };
                 var name = place.Tid == 0 ? "" : $"{place.Tid} «{names.Name(place.Tid)}» ";
                 var at = place.At is { } p ? $"ближайшее на карте ({MapCoords.From(p).X:0}, {MapCoords.From(p).Y:0}), {p.HorizontalDistanceTo(here):0} м" : "мест не знаем";
