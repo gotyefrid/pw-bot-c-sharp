@@ -101,9 +101,10 @@ public static class BotTools
         yield return Tool("world",
             "Что видит бот на вкладке — по частям (parts). Без parts — host, target, quests, npcs, mobs, dialog, bot. Части: "
             + "host — перс (уровень, HP, MP/ярость/ци, опыт, деньги, координаты; признаки flying, inWater, sitting, dead, casting — только "
-            + "когда true; stats — когда есть свободные очки); target — цель (с HP); quests — принятые задания с прогрессом (rewardChoices — "
+            + "когда true; stats — когда есть свободные очки); target — цель (с HP); quests — принятые задания с прогрессом (turnIn: «само» — сдавать не нужно; reward — опыт, деньги, дух; next — "
+            + "ближайшее место цели: моб, ресурс, зона или кому сдать; rewardChoices — "
             + "сколько наград на выбор); available — задания, которые можно взять сейчас (проверка игры; без списка «не брать» — настройка quests.skipNames): "
-            + "id, name, giverNpcTid; questItems — сумка заданий; npcs — "
+            + "id, name, giverNpcTid, giverAt — где дающий, reward; questItems — сумка заданий; npcs — "
             + "ближайшие NPC (name, tid, wid, расстояние, координаты; у мастеров — teleports, у торговцев — shop); mobs — живые мобы "
             + "сводкой по видам (name, tid, level, count, ближайший: wid, distance, at; aggressive, aggroRadius; attacksHost — сколько "
             + "бьют перса); ground — предметы на земле; bag — сумка (slots, items); equipment — надетое; skills — скиллы с перезарядкой "
@@ -121,6 +122,14 @@ public static class BotTools
                     ["description"] = "Какие части вернуть; без — обычный набор",
                 },
             }, Props(("full", "boolean", "Подробно (каждый моб, награды заданий)"))));
+        yield return Tool("quest",
+            "Всё о задании id — взятом или нет, из записи задания: цель, текст, кто даёт и кому сдать (или «само»), уровень, что нужно "
+            + "для взятия (задания до него, предметы, деньги, репутация, классы), что выдают при взятии, правила (раз в день, можно "
+            + "отказаться, провал при смерти, лимит), цели (мобы, предметы, деньги, ожидание), награда (опыт, деньги, дух, репутация, "
+            + "на выбор), подзадания (parts) или «одно из» (oneOf) и places — где что: даёт, сдать, моб, ресурс (forItem — для какого "
+            + "предмета), зона; ближайшая точка (at), расстояние, сколько мест знаем (known; 0 — не знаем). В окне агента — canTake и "
+            + "whyNot (проверка игры). Только чтение.",
+            Props(("id", "integer", "Номер задания (из world: quests, available; parts, needs.quests)")), "id");
         yield return Tool("find",
             "Где в мире моб, NPC или ресурс по tid (места из файла клиента): сколько мест известно и ближайшие к персу. Только чтение.",
             Props(("tid", "integer", "tid моба, NPC или ресурса (из заданий в world)")), "tid");
