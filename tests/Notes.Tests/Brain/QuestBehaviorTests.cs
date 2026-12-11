@@ -653,6 +653,23 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void CollectGoal_ChosenResourceKeptPastSightRange()
+    {
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        HerbsGrowIn(HerbBush);
+        _points[(int)HerbBush] = [new Position(150, 0, 0)];
+        _world.Ground.Add(new GroundItem(1, 0xC0100001, HerbBush, GroundItemKind.Resource, new Position(59, 0, 0), "Куст трав"));
+
+        Tick();
+        // Путь к нему увёл дальше 60 м — не бросаем ради места из справочника
+        _world.Position = new Position(-5, 0, 0);
+        Tick();
+
+        Assert.DoesNotContain(_actions.Calls, c => c.Contains("месту ресурса"));
+    }
+
+    [Fact]
     public void CollectGoal_NoResourceAround_GoesWhereItGrows()
     {
         _world.Quests = [Herbs()];

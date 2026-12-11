@@ -94,6 +94,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
     private readonly HashSet<int> _reached = [];
     // Ресурсы, которые не выкопались (не дошли, игра не дала)
     private readonly HashSet<uint> _badMines = [];
+    // Какой ресурс цели копаем (идём к нему)
+    private uint _mineId;
     // Шаги скрипта после сдачи — по порядку, первый — текущий
     private readonly Queue<QuestStep> _steps = new();
     // Какого моба цели бьём (бой — по просьбе FightState.Prey) и с какого времени: дольше MobLimit — бросаем
@@ -361,9 +363,12 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
             return true;
         }
 
-        var resource = w.GroundItems
-            .Where(i => i.Kind == GroundItemKind.Resource && mines.Contains(i.Tid) && !_badMines.Contains(i.Id) && i.Offset.Direct <= SeeRange)
-            .OrderBy(i => i.Offset.Direct).FirstOrDefault();
+        // Выбранный ресурс держим, пока он на земле: на краю SeeRange (выше нас, путь в обход уводит дальше) иначе мечемся между
+        // ним и местом из справочника
+        bool Wanted(GroundItem i) => i.Kind == GroundItemKind.Resource && mines.Contains(i.Tid) && !_badMines.Contains(i.Id);
+        var resource = w.GroundItems.FirstOrDefault(i => i.Id == _mineId && Wanted(i))
+                       ?? w.GroundItems.Where(i => Wanted(i) && i.Offset.Direct <= SeeRange).OrderBy(i => i.Offset.Direct).FirstOrDefault();
+        _mineId = resource?.Id ?? 0;
         if (resource is null)
             return Search(c, mines, $"Задание «{quest.Name}»: не знаю, где ресурс для {what} — останавливаюсь", $"месту ресурса для «{quest.Name}»");
 
@@ -639,6 +644,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
         _cards.Clear();
         _reached.Clear();
         _badMines.Clear();
+        _mineId = 0;
         _refused.Clear();
         _mobWid = 0;
         _highSince = null;
