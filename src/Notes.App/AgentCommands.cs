@@ -33,7 +33,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
     // Обход агра при «идти» с avoidMobs: запас к радиусу агра, м
     private const float AggroMargin = 5f;
 
-    private static readonly HashSet<string> ReadOnly = ["world", "find", "shop", "quest", "quest_plan"];
+    private static readonly HashSet<string> ReadOnly = ["world", "find", "shop", "quest", "quest_plan", "gear"];
 
     private static readonly HashSet<string> Acting =
     [
@@ -80,6 +80,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
             "quest" => Quest(place, Int(request, "id"), enabled),
             "quest_plan" => QuestPlan(place, enabled),
             "shop" => Shop(place, request),
+            "gear" => AgentView.Upgrades(WithQuests(place), place.Connection.GearCatalog()),
             "buy" => Buy(place, request),
             "sell" => Sell(place, request),
             "shop_upgrade" => ShopUpgrade(place, request),

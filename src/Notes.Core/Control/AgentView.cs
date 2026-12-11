@@ -121,8 +121,16 @@ public static class AgentView
             ["distance"] = Round(i.Offset.Horizontal),
             ["at"] = At(i.Position),
         })));
-        Part("bag", () => new JObject { ["slots"] = w.InventorySlots, ["items"] = new JArray(w.Inventory.Select(Item)) });
-        Part("equipment", () => new JArray(w.Equipment.Select(Item)));
+        // Подробно — у оружия и брони в сумке то же, что у наград: можно ли надеть, лучше ли надетого
+        var bagGear = full && lookup?.Catalog is { } catalog && query.Has("bag")
+            ? GearCompare.Bag(w, catalog).ToDictionary(o => o.Item!.Slot)
+            : null;
+        Part("bag", () => new JObject
+        {
+            ["slots"] = w.InventorySlots,
+            ["items"] = new JArray(w.Inventory.Select(i => Item(i, lookup?.Catalog, bagGear?.TryGetValue(i.Slot, out var o) == true ? o : null))),
+        });
+        Part("equipment", () => new JArray(w.Equipment.Select(i => Item(i, lookup?.Catalog))));
         // Пассивные — в том же списке, с отметкой passive (нажать нельзя, перезарядки нет)
         Part("skills", () => new JArray(w.Skills.Concat(w.PassiveSkills).Select(s => new JObject
         {
@@ -367,7 +375,7 @@ public static class AgentView
     }
 
     /// <summary>Оружие или броня из лавки против надетого: что даёт, можно ли надеть, лучше ли и почему.</summary>
-    public static JObject Offer(GearOffer o) => new()
+    public static JObject Offer(GearOffer o) => (JObject)WithoutNulls(new JObject
     {
         ["tid"] = o.Good.Tid,
         ["name"] = o.Good.Name,
@@ -376,8 +384,48 @@ public static class AgentView
         ["gives"] = o.Score.ToString(),
         ["cannotWear"] = o.CannotWear,
         ["better"] = o.Better,
+        ["verdict"] = GearCompare.Word(o.Verdict),
         ["why"] = o.Why,
-    };
+        ["wornValuable"] = o.CurrentValuable,
+    });
+
+    /// <summary>
+    /// Что из сумки и наград принятых заданий лучше надетого у этого перса: надетое (ценное — с причиной), оружие и броня в сумке и
+    /// в наградах — можно ли надеть, лучше / хуже / спорно и почему; better — что можно надеть вместо надетого.
+    /// </summary>
+    public static JObject Upgrades(WorldState w, GearCatalog catalog)
+    {
+        var bag = GearCompare.Bag(w, catalog);
+        var rewards = GearCompare.Rewards(w, catalog);
+        JObject Bag(GearOffer o)
+        {
+            var view = Offer(o);
+            view.Remove("price");
+            view.AddFirst(new JProperty("slot", o.Item!.Slot));
+            if (GearCompare.Valuable(o.Item, catalog) is { } valuable)
+                view["valuable"] = valuable;
+            return view;
+        }
+        JObject Reward((QuestInfo Quest, int Choice, GearOffer Offer) r)
+        {
+            var view = Offer(r.Offer);
+            view.Remove("price");
+            view.AddFirst(new JProperty("choice", r.Choice));
+            view.AddFirst(new JProperty("quest", r.Quest.Name));
+            view.AddFirst(new JProperty("questId", r.Quest.Id));
+            return view;
+        }
+        return (JObject)WithoutNulls(new JObject
+        {
+            ["class"] = PlayerClasses.Name(w.Host.Class),
+            ["important"] = GearCompare.Important(w.Host.Class) is { } important ? string.Join(", ", important) : null,
+            ["equipment"] = new JArray(w.Equipment.Select(i => Item(i, catalog))),
+            ["bag"] = new JArray(bag.Select(Bag)),
+            ["rewards"] = w.Quests is null ? null : new JArray(rewards.Select(Reward)),
+            ["better"] = new JArray(bag.Where(o => o.Better).Select(o => $"сумка {o.Item!.Slot}: «{o.Good.Name}» — {o.Why}")
+                .Concat(rewards.Where(r => r.Offer.Better).Select(r => $"награда «{r.Quest.Name}» ({r.Choice}): «{r.Offer.Good.Name}» — {r.Offer.Why}"))),
+        });
+    }
 
     private static JObject Good(ShopGood g, GearOffer? offer)
     {
@@ -602,7 +650,10 @@ public static class AgentView
             })),
     };
 
-    private static JObject Item(InventoryItem i) => new()
+    private static JObject Item(InventoryItem i) => Item(i, null);
+
+    // Ценная вещь — с причиной (её бот не продаёт); у оружия и брони в сумке (подробно) — против надетого
+    private static JObject Item(InventoryItem i, GearCatalog? catalog, GearOffer? gear = null) => new()
     {
         ["slot"] = i.Slot,
         ["name"] = i.Name,
@@ -610,6 +661,8 @@ public static class AgentView
         ["count"] = i.Count,
         ["group"] = i.Group,
         ["durability"] = i.MaxDurability > 0 ? $"{i.Durability}/{i.MaxDurability}" : null,
+        ["valuable"] = catalog is null ? null : GearCompare.Valuable(i, catalog),
+        ["gear"] = gear is null ? null : Gear(gear),
     };
 
     private static JObject At(Position p) => new() { ["x"] = Round(p.X), ["y"] = Round(p.Y), ["h"] = Round(p.Height) };

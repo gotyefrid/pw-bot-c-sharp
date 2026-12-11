@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Control;
 using Notes.Core.GameFiles;
@@ -269,6 +270,37 @@ public class AgentViewTests
         var second = quest["rewardChoices"]![1]!["items"]![0]!;
         Assert.Equal("Микстура", (string?)second["name"]);
         Assert.Null(second["gear"]);
+    }
+
+    [Fact]
+    public void Bag_gear_and_valuable_items_in_full_view()
+    {
+        // Оборотень: надет зелёный меч (ценный), в сумке секира сильнее и простой шлем; подробно — у секиры то же, что у наград
+        _world.Class = 4;
+        _world.Stats = new HostStats(10, 10, 10, 10);
+        _world.Equipment.Add(new InventoryItem(0, 14900, 0, 1, null, null) { Name = "Зелёный меч" });
+        _world.Bag.Add(new InventoryItem(3, 2, 0, 1, null, null) { Name = "Секира" });
+        _world.Bag.Add(new InventoryItem(4, 8647, 0, 5, null, null) { Name = "Микстура" });
+        var gear = new Dictionary<uint, GearInfo>
+        {
+            [14900] = new(14900, "Зелёный меч", GearKind.Weapon, 0) { DamageLow = 20, DamageHigh = 20, Classes = 0xFFF },
+            [2] = new(2, "Секира", GearKind.Weapon, 0) { DamageLow = 60, DamageHigh = 60, Classes = 0xFFF },
+        };
+        var catalog = new GearCatalog(tid => gear.TryGetValue(tid, out var g) ? g : null, _ => [], tid => tid == 14900 ? 7 : 0);
+        var lookup = new AgentLookup(_ => null, (_, _) => null) { Catalog = catalog };
+
+        var view = AgentView.World(_world.Snapshot(), WorldQuery.From(new JObject { ["parts"] = "bag,equipment", ["full"] = true }), lookup);
+
+        Assert.Equal("цвет названия", (string?)view["equipment"]![0]!["valuable"]);
+        var axe = view["bag"]!["items"]![0]!;
+        Assert.Equal("лучше", (string?)axe["gear"]!["verdict"]);
+        Assert.Equal("цвет названия", (string?)axe["gear"]!["wornValuable"]);
+        Assert.Null(view["bag"]!["items"]![1]!["gear"]);
+
+        var upgrades = AgentView.Upgrades(_world.Snapshot(), catalog);
+        Assert.Equal("оборотень", (string?)upgrades["class"]);
+        Assert.Equal(3, (int)upgrades["bag"]![0]!["slot"]!);
+        Assert.Single((JArray)upgrades["better"]!);
     }
 
     // Справочник: названия, карточка «Загадки» (сдать NPC, награда), места — дающий и моб цели
