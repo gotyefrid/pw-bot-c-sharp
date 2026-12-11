@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using Notes.Core.Memory;
 using Notes.Core.Profiles;
+using Notes.Core.Settings;
 using Notes.Core.World;
 
 namespace Notes.Core.GameFiles;
@@ -24,6 +25,10 @@ namespace Notes.Core.GameFiles;
 /// Там же — тип скилла (атака, бафф, проклятие): байт +0x1C описания, то есть номер + 0x18. Так его читает функция библиотеки
 /// GNET::ElementSkill::GetType (экспорт по имени) — у всех трёх серверов «return *(char*)(описание + 0x1c)».
 /// </para>
+/// <para>
+/// У «Обычной атаки» (<see cref="CombatSettings.NormalAttack"/>) описания нет — она не скилл. Её меч игра рисует на панели
+/// действий: набор iconlist_action, файл «普通攻击.dds» («обычная атака»), одинаковый у всех трёх серверов.
+/// </para>
 /// </summary>
 public sealed class SkillIcons
 {
@@ -39,16 +44,19 @@ public sealed class SkillIcons
     private const int MinLead = 2;
     // Тип скилла — от номера в описании (номер +4, тип +0x1C)
     private const int KindFromId = 0x18;
+    private const string NormalAttackIcon = "普通攻击.dds";
 
     private readonly Dictionary<int, string> _files;
     private readonly Dictionary<int, SkillKind> _kinds;
     private readonly IconAtlas _atlas;
+    private readonly IconImage? _normalAttack;
 
-    private SkillIcons(Dictionary<int, string> files, Dictionary<int, SkillKind> kinds, IconAtlas atlas)
+    private SkillIcons(Dictionary<int, string> files, Dictionary<int, SkillKind> kinds, IconAtlas atlas, IconImage? normalAttack = null)
     {
         _files = files;
         _kinds = kinds;
         _atlas = atlas;
+        _normalAttack = normalAttack;
     }
 
     public static SkillIcons Empty { get; } = new(new Dictionary<int, string>(), new Dictionary<int, SkillKind>(), IconAtlas.Empty);
@@ -62,7 +70,12 @@ public sealed class SkillIcons
     /// <summary>Имя файла иконки скилла из его описания («治疗宠物.dds»); null — описания нет.</summary>
     public string? FileOf(int skillId) => _files.TryGetValue(skillId, out var file) ? file : null;
 
-    public IconImage? Get(int skillId) => FileOf(skillId) is { } file ? _atlas.Get(file) : null;
+    public IconImage? Get(int skillId) => skillId == CombatSettings.NormalAttack ? _normalAttack
+        : FileOf(skillId) is { } file ? _atlas.Get(file) : null;
+
+    /// <summary>Меч «Обычной атаки» с панели действий игры; null — набора действий нет.</summary>
+    public static IconImage? NormalAttackImage(string gameDirectory, PckFormat format)
+        => IconAtlas.LoadFromGameDirectory(gameDirectory, "action", format, out _).Get(NormalAttackIcon);
 
     /// <summary>
     /// Описания скиллов из памяти клиента и картинки из его папки. Не получилось — <see cref="Empty"/> и причина в
@@ -90,8 +103,9 @@ public sealed class SkillIcons
         }
 
         // Картинок нет — типы скиллов всё равно нужны (на кого жать скилл пета)
-        var atlas = IconAtlas.LoadFromGameDirectory(Path.GetDirectoryName(game.MainModulePath)!, "skill", profile.GameFiles.Pck, out problem);
-        return new SkillIcons(files, kinds, atlas.Count == 0 ? IconAtlas.Empty : atlas);
+        var directory = Path.GetDirectoryName(game.MainModulePath)!;
+        var atlas = IconAtlas.LoadFromGameDirectory(directory, "skill", profile.GameFiles.Pck, out problem);
+        return new SkillIcons(files, kinds, atlas.Count == 0 ? IconAtlas.Empty : atlas, NormalAttackImage(directory, profile.GameFiles.Pck));
     }
 
     /// <summary>Номер скилла → имя файла иконки по описаниям в данных библиотеки; не узнали, где номер, — пусто.</summary>

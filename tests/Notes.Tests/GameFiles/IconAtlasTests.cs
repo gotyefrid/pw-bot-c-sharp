@@ -100,4 +100,14 @@ public class IconAtlasTests
         Assert.True(atlas.Count > 1000);
         Assert.Equal(32, atlas.Get("治疗宠物.dds")?.Width);
     }
+
+    [Fact]
+    public void RealComebackNormalAttackSword()
+    {
+        Assert.SkipUnless(Directory.Exists(ComebackDirectory), $"Не задана {ComebackVariable} — папка element клиента Comeback 1.4.6");
+
+        var sword = SkillIcons.NormalAttackImage(ComebackDirectory, new ProfileCatalog().Load("comeback146").Data.GameFiles.Pck);
+
+        Assert.Equal(32, sword?.Width);
+    }
 }
