@@ -118,9 +118,11 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     private DateTime? _highSince;
     // Поход водителя к NPC: кончился, а до разговора не дошли (стоим под ним, на его пол не дойти) — ждать и встать с причиной
     private DriveAction? _npcDrive;
-    // С какого времени стоим в зоне, где задание выдаётся само, а его всё нет
-    private DateTime? _deliverSince;
-    private static readonly TimeSpan DeliverWait = TimeSpan.FromSeconds(30);
+    // Стоим в зоне шага и ждём игру («выдаётся в зоне» — пока выдаст): шаг, журнал на момент прихода (сменился — игра ответила) и с
+    // какого времени. Сменился шаг или вышли из зоны — ожидание с нуля
+    private (QuestStepKind Kind, QuestInfo Quest, string? Journal, DateTime Since)? _zoneWait;
+    // В зоне ждём игру не дольше: потом — другие задания
+    private static readonly TimeSpan ZoneWait = TimeSpan.FromSeconds(30);
 
     // Телепорт по дороге: для какого шага уже решали (телепорт или пешком), текущая поездка, точки и мастера, с которыми не вышло
     private (QuestStepKind Kind, int Quest)? _tripFor;
@@ -181,8 +183,12 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         if (_stage != Stage.Idle)
             return Dialog(c, quests);
 
+        if (_zoneWait is { } waiting && waiting.Journal != Journal(quests))
+            _zoneWait = null;
         var plan = Plan(c, quests);
         var step = Pick(c, plan, quests);
+        if (_zoneWait is { } was && (step?.Kind, step?.Quest.Id) != (was.Kind, was.Quest.Id))
+            _zoneWait = null;
         if (step is null)
         {
             if (plan.Steps.Count > 0 || quests.Any(q => q.Goal != QuestGoals.Parts))
@@ -236,7 +242,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     private QuestPlan Plan(BrainContext c, IReadOnlyList<QuestInfo> quests)
     {
         var w = c.World;
-        var journal = string.Join(",", quests.Select(q => q.Id));
+        var journal = Journal(quests);
         var progress = string.Concat(quests.SelectMany(q => q.Monsters.Select(m => Enough(w, m)).Concat(q.Items.Select(i => w.QuestItemHave(i) >= i.Need)))
             .Select(done => done ? '1' : '0'));
         if (journal != _journal)
@@ -253,6 +259,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         _plannedAt = c.Now;
         return _plan;
     }
+
+    private static string Journal(IReadOnlyList<QuestInfo> quests) => string.Join(",", quests.Select(q => q.Id));
 
     // Каждый раз из памяти игры: после перезахода записи заданий другие
     private QuestCard? Card(int id) => _guide.Card?.Invoke(id);
@@ -460,24 +468,22 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     }
 
     // Задание выдаётся само при входе в зону: идём к ближайшей; в зоне — ждём, пока игра его выдаст (окно с ответом — у окон от
-    // игры). Не выдала за DeliverWait — больше не ждём (в этот запуск), делаем другие
+    // игры). Не выдала за ZoneWait — больше не ждём (в этот запуск), делаем другие
     private bool Deliver(BrainContext c, QuestInfo quest, QuestPlace zone)
     {
         var here = c.World.Host.Position;
         if (Card(quest.Id)?.DeliverZones is { } zones && zones.Any(z => z.Contains(here)))
         {
-            ForgetWalk(c);
-            _deliverSince ??= c.Now;
             Status = $"задания: жду, когда игра выдаст {QuestPlanner.Title(quest)}";
-            if (c.Now - _deliverSince < DeliverWait)
+            if (InZone(c, QuestStepKind.Take, quest) < ZoneWait)
                 return false;
-            c.Log.Warning($"Задание {QuestPlanner.Title(quest)}: в зоне выдачи {DeliverWait.TotalSeconds:0} с, а игра его не выдала — делаю другие");
-            (_deliverSince, _plan) = (null, null);
+            c.Log.Warning($"Задание {QuestPlanner.Title(quest)}: в зоне выдачи {ZoneWait.TotalSeconds:0} с, а игра его не выдала — делаю другие");
+            (_zoneWait, _plan) = (null, null);
             _refused.Add(quest.Id);
             return true;
         }
 
-        _deliverSince = null;
+        _zoneWait = null;
         Status = $"задания: иду туда, где выдают {QuestPlanner.Title(quest)}";
         if (_unreachable.Contains(zone.At!.Value))
         {
@@ -487,6 +493,15 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             return true;
         }
         return Walk(c, zone.At.Value, new DriveOptions { Tolerance = SpotTolerance, What = $"зоне, где выдают {QuestPlanner.Title(quest)}" });
+    }
+
+    // Стоим в зоне шага: сколько уже ждём игру (пришли только что — ноль). Поход — забыть
+    private TimeSpan InZone(BrainContext c, QuestStepKind kind, QuestInfo quest)
+    {
+        ForgetWalk(c);
+        if (_zoneWait is not { } z || z.Kind != kind || z.Quest.Id != quest.Id)
+            _zoneWait = (kind, quest, _journal, c.Now);
+        return c.Now - _zoneWait.Value.Since;
     }
 
     // Текущего моба цели не убить за MobLimit (застрял за камнем, не достать) — бросить: больше его не выбирать и не просить бой
@@ -809,7 +824,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         _mobWid = 0;
         _highSince = null;
         _npcDrive = null;
-        _deliverSince = null;
+        _zoneWait = null;
         (_trip, _tripFor) = (null, null);
         _tripRefused.Clear();
         _noMaster.Clear();
