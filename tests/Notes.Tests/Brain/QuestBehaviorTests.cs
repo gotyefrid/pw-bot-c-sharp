@@ -901,6 +901,64 @@ public class QuestBehaviorTests
         Assert.Equal(["npc-hello", $"accept-task {StartTask}"], _actions.Calls);
     }
 
+    // Цепочка: после сдачи «мотыльков» сервер сам выдаст «Первое приключение» — к Наставнице за ним не идём, хоть она и рядом
+    [Fact]
+    public void QuestComingAfterTurnIn_NotTakenFromNearGiver()
+    {
+        var moths = KillMoths(3);
+        _world.Quests = [moths];
+        _cards[moths.Id] = new QuestCard(moths) { Award = new QuestAward(0, 80, 0, 0) { NextQuest = StartTask } };
+        _cards[StartTask] = new QuestCard(_world.AvailableQuests![1]);
+        _points[(int)Moth] = [new Position(300, 0, 0)];
+        _points[(int)Mentor] = [new Position(3, 0, 0)];
+        AddNpc(0x80103F91, Mentor, "Наставница", 3);
+
+        Tick();
+        Tick(1.1);
+
+        Assert.DoesNotContain("npc-hello", _actions.Calls);
+        Assert.StartsWith("drive (300,0", _actions.Calls.First());
+    }
+
+    // Как 2670 в игре: служебное без названия, «дойти до места» с зоной во весь мир — не мешает делать остальное
+    [Fact]
+    public void ServiceQuestWithWorldZone_OtherQuestsGoOn()
+    {
+        var parent = new QuestInfo(2653, "Портовый город", 0, QuestGoals.Parts, 0, [], []);
+        var service = new QuestInfo(2670, "", 2653, QuestGoals.Reach, 0, [], []);
+        _world.Quests = [parent, service, KillMoths(3)];
+        _cards[2670] = new QuestCard(service) { ByNpc = false, Zones = [new QuestZone(new Position(-9999, -9999, -9999), new Position(9999, 9999, 9999))] };
+        _world.Position = new Position(400, 0, 0);
+        var moth = AddMob(0x80103F1C, Moth, "Мотылёк", 410);
+
+        Tick();
+
+        Assert.Equal([$"select {moth.Wid:X}"], _actions.Calls);
+        Assert.Null(_stopped);
+    }
+
+    // Задание выдаётся само при входе в зону: идём туда, ждём; не выдали за 30 с — больше не ждём
+    [Fact]
+    public void QuestGivenInZone_WalksThereWaitsThenGivesUp()
+    {
+        _cards[StartTask] = new QuestCard(_world.AvailableQuests![1])
+            { AutoDeliver = true, DeliverZones = [new QuestZone(new Position(90, 0, -10), new Position(110, 10, 10))], DeliverMap = 1 };
+        AddNpc(0x80103F91, Mentor, "Наставница", 3);
+
+        Tick();
+        Assert.Equal("drive (100,0; 0,0; h 5,0) — зоне, где выдают «Первое приключение»", _actions.Calls.Single());
+
+        _world.Position = new Position(100, 0, 0);
+        Tick();
+        Tick(10);
+        Assert.DoesNotContain("npc-hello", _actions.Calls);
+        Assert.Null(_stopped);
+
+        Tick(21);
+        Tick();
+        Assert.Contains("закончились", _stopped);
+    }
+
     [Fact]
     public void UnknownGoal_DoesOtherQuestsFirstThenStops()
     {

@@ -44,7 +44,9 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
 /// сдачи в том же разговоре выполняет шаги «after» (<see cref="QuestStep"/>: выучить скилл, вывести питомца…), потом закрывает окно.
 /// «Собрать»: предметы с мобов — бьёт, из ресурсов — копает ресурс, который их даёт (рядом нет — идёт к местам ресурса). «Дойти до
 /// места» — идёт в зону задания (вошли — засчитано). «Подождать» — ждёт, пока выйдет время, делая другие задания. Прочие цели не
-/// умеет — делает остальное, а когда больше нечего — встаёт с причиной.
+/// умеет — делает остальное, а когда больше нечего — встаёт с причиной. Задание, которое придёт само (сервер выдаёт его после сдачи
+/// прошлого, «выдаётся само»), у NPC не берёт и его цель не делает, пока его нет в журнале; выдаётся при входе в зону — идёт в зону
+/// и ждёт (окно, которое откроет игра, — у <see cref="GameDialogBehavior"/>).
 /// </summary>
 public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBehavior
 {
@@ -116,6 +118,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     private DateTime? _highSince;
     // Поход водителя к NPC: кончился, а до разговора не дошли (стоим под ним, на его пол не дойти) — ждать и встать с причиной
     private DriveAction? _npcDrive;
+    // С какого времени стоим в зоне, где задание выдаётся само, а его всё нет
+    private DateTime? _deliverSince;
+    private static readonly TimeSpan DeliverWait = TimeSpan.FromSeconds(30);
 
     // Телепорт по дороге: для какого шага уже решали (телепорт или пешком), текущая поездка, точки и мастера, с которыми не вышло
     private (QuestStepKind Kind, int Quest)? _tripFor;
@@ -198,6 +203,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         var quest = step.Quest;
         switch (step.Kind)
         {
+            case QuestStepKind.Take when step.Place is { Kind: QuestPlaceKind.Delivery } zone:
+                return Deliver(c, quest, zone);
             case QuestStepKind.Take:
                 return Take(c, quest);
             case QuestStepKind.TurnIn:
@@ -271,7 +278,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
                 Status = $"задания: жду — {string.Join(", ", waits)}";
                 return null;
             }
-            step = firsts.FirstOrDefault(s => s.Kind != QuestStepKind.Wait);
+            step = firsts.FirstOrDefault(s => s.Kind != QuestStepKind.Wait && (s.Kind == QuestStepKind.Take || Taken(c, s.Quest)));
         }
 
         if (step is not null && (step.Kind, step.Quest.Id) != _current)
@@ -282,13 +289,18 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         return step;
     }
 
+    // Задание ещё не в журнале (придёт само после сдачи прошлого) — его цель и сдачу не делаем
     private bool CanDo(BrainContext c, QuestPlanStep s) => s.Kind switch
     {
+        QuestStepKind.Take when s.Place is { Kind: QuestPlaceKind.Delivery } zone => zone.At is not null && !_refused.Contains(s.Quest.Id),
         QuestStepKind.Take => NpcKnown(c, (_options.TryGetValue(s.Quest.Id, out var option) ? option : s.Quest).GiverNpc),
-        QuestStepKind.TurnIn => NpcKnown(c, s.Quest.AwardNpc),
-        QuestStepKind.Do => Knows(s.Quest.Goal) && !_blocked.Contains(s.Quest.Id) && (s.Quest.Goal != QuestGoals.Reach || s.Place?.At is not null),
+        QuestStepKind.TurnIn => Taken(c, s.Quest) && NpcKnown(c, s.Quest.AwardNpc),
+        QuestStepKind.Do => Taken(c, s.Quest) && Knows(s.Quest.Goal) && !_blocked.Contains(s.Quest.Id)
+                            && (s.Quest.Goal != QuestGoals.Reach || s.Place?.At is not null),
         _ => false,
     };
+
+    private static bool Taken(BrainContext c, QuestInfo quest) => c.World.Quests?.Any(q => q.Id == quest.Id) == true;
 
     private static bool Knows(int goal) => goal is QuestGoals.Kill or QuestGoals.Collect or QuestGoals.Reach;
 
@@ -420,7 +432,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     private bool GoTo(BrainContext c, QuestInfo quest, QuestPlace? place)
     {
         var here = c.World.Host.Position;
-        if (Card(quest.Id)?.Zones is { } zones && zones.Any(z => Inside(z, here)))
+        if (Card(quest.Id)?.Zones is { } zones && zones.Any(z => z.Contains(here)))
         {
             ForgetWalk(c);
             if (_reached.Add(quest.Id))
@@ -447,10 +459,35 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         return true;
     }
 
-    // В зоне по плоскости: высоту зоны не проверяем — идём по земле
-    private static bool Inside(QuestZone z, Position p)
-        => p.X >= Math.Min(z.From.X, z.To.X) && p.X <= Math.Max(z.From.X, z.To.X)
-           && p.Y >= Math.Min(z.From.Y, z.To.Y) && p.Y <= Math.Max(z.From.Y, z.To.Y);
+    // Задание выдаётся само при входе в зону: идём к ближайшей; в зоне — ждём, пока игра его выдаст (окно с ответом — у окон от
+    // игры). Не выдала за DeliverWait — больше не ждём (в этот запуск), делаем другие
+    private bool Deliver(BrainContext c, QuestInfo quest, QuestPlace zone)
+    {
+        var here = c.World.Host.Position;
+        if (Card(quest.Id)?.DeliverZones is { } zones && zones.Any(z => z.Contains(here)))
+        {
+            ForgetWalk(c);
+            _deliverSince ??= c.Now;
+            Status = $"задания: жду, когда игра выдаст {QuestPlanner.Title(quest)}";
+            if (c.Now - _deliverSince < DeliverWait)
+                return false;
+            c.Log.Warning($"Задание {QuestPlanner.Title(quest)}: в зоне выдачи {DeliverWait.TotalSeconds:0} с, а игра его не выдала — делаю другие");
+            (_deliverSince, _plan) = (null, null);
+            _refused.Add(quest.Id);
+            return true;
+        }
+
+        _deliverSince = null;
+        Status = $"задания: иду туда, где выдают {QuestPlanner.Title(quest)}";
+        if (_unreachable.Contains(zone.At!.Value))
+        {
+            if (_refused.Add(quest.Id))
+                c.Log.Warning($"Задание {QuestPlanner.Title(quest)}: не дойти до зоны, где его выдают, — делаю другие");
+            _plan = null;
+            return true;
+        }
+        return Walk(c, zone.At.Value, new DriveOptions { Tolerance = SpotTolerance, What = $"зоне, где выдают {QuestPlanner.Title(quest)}" });
+    }
 
     // Текущего моба цели не убить за MobLimit (застрял за камнем, не достать) — бросить: больше его не выбирать и не просить бой
     private bool Overdue(BrainContext c)
@@ -772,6 +809,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         _mobWid = 0;
         _highSince = null;
         _npcDrive = null;
+        _deliverSince = null;
         (_trip, _tripFor) = (null, null);
         _tripRefused.Clear();
         _noMaster.Clear();
