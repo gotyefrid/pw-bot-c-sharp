@@ -233,6 +233,20 @@
       <Grid />
     </DockPanel>
   </DataTemplate>
+  <DataTemplate DataType="{x:Type clicker:MyBuffCondition}">
+    <DockPanel Margin="0,0,0,6">
+      <TextBlock Text="Баф/дебаф" VerticalAlignment="Center" />
+      <app:ChoicePicker DockPanel.Dock="Right" Width="250" Value="{Binding Buff}" ValueText="{Binding BuffName}" Placeholder="Выберите баф"
+                        OptionsSource="{Binding DataContext.Choices.Buffs, RelativeSource={RelativeSource AncestorType=Window}}"
+                        ToolTip="Значок над своим портретом — бафы и дебафы этого клиента. Облик тигра оборотня — тоже баф («Превращение зооморфа»)" />
+      <ComboBox DockPanel.Dock="Right" Width="70" Margin="0,0,6,0" SelectedValuePath="Tag" SelectedValue="{Binding Is}"
+                ToolTip="Нет у меня этого бафа (например, баф спал — бафнуться снова) или есть">
+        <ComboBoxItem Content="нет" Tag="{x:Static clicker:BuffOnTarget.Missing}" />
+        <ComboBoxItem Content="есть" Tag="{x:Static clicker:BuffOnTarget.Present}" />
+      </ComboBox>
+      <Grid />
+    </DockPanel>
+  </DataTemplate>
   <DataTemplate DataType="{x:Type clicker:ItemNearbyCondition}">
     <StackPanel>
       <DockPanel Margin="0,0,0,6">

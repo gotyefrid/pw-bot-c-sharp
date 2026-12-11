@@ -65,6 +65,7 @@ public static class ClickerKinds
         .Add<TargetCondition>("Target", "Цель персонажа")
         .Add<TargetEffectCondition>("TargetEffect", "Эффект моба в цели")
         .Add<TargetBuffCondition>("TargetBuff", "Баф/дебаф у цели")
+        .Add<MyBuffCondition>("MyBuff", "Баф/дебаф у меня")
         .Add<ItemNearbyCondition>("ItemNearby", "Рядом лежит предмет")
         .Add<ResourceNearbyCondition>("ResourceNearby", "Рядом можно копать")
         .Add<TargetNearbyCondition>("TargetNearby", "Рядом можно взять цель")
