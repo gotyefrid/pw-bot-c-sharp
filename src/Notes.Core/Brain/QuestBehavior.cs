@@ -46,7 +46,7 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
 /// места» — идёт в зону задания (вошли — засчитано). «Подождать» — ждёт, пока выйдет время, делая другие задания. Прочие цели не
 /// умеет — делает остальное, а когда больше нечего — встаёт с причиной.
 /// </summary>
-public sealed class QuestBehavior : IBehavior, IWatchingBehavior
+public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBehavior
 {
     // Под NPC (над ним) ближе этого по земле — пешком высоту не набрать, м
     private const float NpcStop = 2.5f;
@@ -138,6 +138,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior
 
     public string Name => "задания";
     public string? Status { get; private set; }
+
+    /// <summary>Свой разговор с NPC (взять, сдать, шаги после сдачи, телепорт): окно NPC — наше, его не трогают.</summary>
+    public string? InMiddle => _stage != Stage.Idle || _trip?.Deal is not null ? "говорю с NPC" : null;
 
     public bool Tick(BrainContext c)
     {

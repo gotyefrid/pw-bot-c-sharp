@@ -191,6 +191,45 @@ public class QuestBehaviorTests
         Assert.Equal(["npc-hello", "accept-task 1177"], _actions.Calls);
     }
 
+    // Как в игре со служебным заданием: засчиталось само, и игра открыла окно с одним вариантом — отвечаем им, идём дальше
+    [Fact]
+    public void GameOpensWindowWithOneOption_AnswersWhileWalking()
+    {
+        _world.Quests = [KillMoths(3)];
+        _points[(int)Moth] = [new Position(200, 0, 0)];
+        Tick();
+        Assert.StartsWith("drive", _actions.Calls.Single());
+
+        _world.Quests = [KillMoths(3), new QuestInfo(2671, "В Портовый город", 2653, QuestGoals.Talk, 3377, [], [])];
+        _world.NpcDialogOpen = true;
+        _world.NpcTalk = new NpcTalk("Отправляйтесь к Портовому городу", ["Хорошо."]);
+        Tick();
+        Tick(1.1);
+
+        Assert.Equal("npc-choose 0", _actions.Calls.Last());
+        Assert.Single(_actions.Calls, "npc-choose 0");
+    }
+
+    // Окно NPC в своём разговоре (взяли задание — журнал сменился) — его закрывает разговор, а не ответ «единственным вариантом»
+    [Fact]
+    public void OwnDealWindowWithOneOption_NotAnswered()
+    {
+        AddNpc(0x80103F91, Mentor, "Наставница", 3);
+        _world.NpcDialogOpen = true;
+        _world.NpcTalk = new NpcTalk("Здравствуй, путник", ["Первое приключение"]);
+        Tick();
+        Tick(1.1);
+        Assert.Equal(["npc-hello", "accept-task 1177"], _actions.Calls);
+
+        _world.Quests = [new QuestInfo(StartTask, "Первое приключение", 0, QuestGoals.Parts, 0, [], [])];
+        Tick(1.1);
+        Tick(0.25);
+        _world.NpcDialogOpen = false;
+        Tick();
+
+        Assert.Equal(["npc-hello", "accept-task 1177", "npc-back"], _actions.Calls);
+    }
+
     // Как с кузнецом в игре: стоим над NPC (2 м по карте), а он на 10 м ниже — сервер не слышит («Служба недоступна»)
     [Fact]
     public void MentorNearOnMapButFarBelow_WaitsThenStops()
