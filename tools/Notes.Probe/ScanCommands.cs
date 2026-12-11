@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -21,7 +21,7 @@ internal static class ScanCommands
     /// </summary>
     public static int ScanStrings(ServerProfile profile, GameProcess game, string[] args)
     {
-        var what = args.FirstOrDefault(a => a.StartsWith("0x", StringComparison.OrdinalIgnoreCase) || a is "mob" or "npc" or "item") ?? "mob";
+        var what = args.FirstOrDefault(a => a.StartsWith("0x", StringComparison.OrdinalIgnoreCase) || a is "mob" or "npc" or "pet" or "item") ?? "mob";
         var size = 0x800u;
 
         uint[] objects;
@@ -35,6 +35,7 @@ internal static class ScanCommands
             objects = what switch
             {
                 "item" => world.GroundItems.OrderBy(i => i.Offset.Direct).Take(3).Select(i => i.Address).ToArray(),
+                "pet" => world.Npcs.Where(n => n.Kind == NpcKind.Pet).OrderBy(n => n.Offset.Horizontal).Take(3).Select(n => n.Address).ToArray(),
                 "npc" => world.Npcs.Where(n => n.Kind == NpcKind.Npc).OrderBy(n => n.Offset.Horizontal).Take(3).Select(n => n.Address).ToArray(),
                 _ => world.Mobs.OrderBy(n => n.Offset.Horizontal).Take(3).Select(n => n.Address).ToArray(),
             };
