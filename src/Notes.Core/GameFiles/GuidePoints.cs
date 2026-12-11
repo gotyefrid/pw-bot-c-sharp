@@ -45,6 +45,9 @@ public sealed class GuidePoints
     /// <summary>Сколько видов знаем.</summary>
     public int Count => _points.Count;
 
+    /// <summary>Все виды (tid), у которых знаем места.</summary>
+    public IEnumerable<int> Tids => _points.Keys;
+
     /// <summary>Все точки вида на основной карте; нет — пусто.</summary>
     public IReadOnlyList<Position> Of(int tid) => _points.TryGetValue(tid, out var list) ? list : [];
 

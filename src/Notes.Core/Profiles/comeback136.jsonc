@@ -817,7 +817,9 @@
     "materialSlots": 16,
     "amounts": "0x1A8",
     "quest": "0x1B8",
-    "levelRequired": "0x4C"
+    "levelRequired": "0x4C",
+    // Не проверено на этом клиенте (как найти — comeback146.jsonc)
+    "kind": ""
   },
 
   // Записи предметов в справочнике (elements.data в gamedata.pck), в которых есть тип: указатель на название у предмета на земле

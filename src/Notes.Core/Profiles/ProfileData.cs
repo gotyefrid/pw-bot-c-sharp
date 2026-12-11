@@ -884,6 +884,8 @@ public sealed class MineEssenceOffsets
     public uint Quest { get; init; }
     /// <summary>С какого уровня персонажа копается (int). 0 в профиле — поле не найдено, уровень не проверяем.</summary>
     public uint LevelRequired { get; init; }
+    /// <summary>Номер списка справочника с ресурсами (вид записи у <see cref="World.ElementRecords.Find"/>); 0 — не найдено.</summary>
+    public uint Kind { get; init; }
 }
 
 /// <summary>
