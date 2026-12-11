@@ -18,7 +18,8 @@ public sealed class IconImage(int width, int height, byte[] pixels)
 /// <para>
 /// В .txt (GBK, по строке) — ширина и высота иконки, число строк и столбцов сетки, дальше имена файлов иконок: n-е имя —
 /// n-я клетка сетки слева направо, сверху вниз. .dds — вся сетка одной картинкой, сжатой DXT1 (блоки 4×4 по 8 байт: два цвета
-/// 565 и по 2 бита на пиксель). Иконку распаковываем, только когда её просят, и запоминаем.
+/// 565 и по 2 бита на пиксель) или несжатой 32-битной BGRA (набор state — значки бафов). Иконку распаковываем, только когда её
+/// просят, и запоминаем.
 /// </para>
 /// </summary>
 public sealed class IconAtlas
@@ -28,6 +29,8 @@ public sealed class IconAtlas
     private const int DdsHeaderSize = 128;
     private const uint DdsMagic = 0x20534444; // «DDS »
     private const uint Dxt1 = 0x31545844; // «DXT1»
+    // Несжатая: флаг «есть RGB» в формате пикселя, 32 бита, маски A8R8G8B8 — в памяти байты B, G, R, A
+    private const uint RgbFlag = 0x40;
 
     private readonly Dictionary<string, int> _cells;
     private readonly int _listed;
@@ -35,9 +38,11 @@ public sealed class IconAtlas
     private readonly byte[] _dds;
     private readonly int _width;
     private readonly int _columns;
+    private readonly bool _bgra;
 
-    private IconAtlas(Dictionary<string, int> cells, int listed, byte[] dds, int width, int iconWidth, int iconHeight, int columns)
+    private IconAtlas(Dictionary<string, int> cells, int listed, byte[] dds, int width, int iconWidth, int iconHeight, int columns, bool bgra = false)
     {
+        _bgra = bgra;
         _cells = cells;
         _listed = listed;
         _dds = dds;
@@ -116,14 +121,18 @@ public sealed class IconAtlas
             || iconWidth <= 0 || iconHeight <= 0 || iconWidth % 4 != 0 || iconHeight % 4 != 0)
             throw new InvalidDataException("Список иконок: в начале нет размера иконки");
 
-        if (dds.Length < DdsHeaderSize || BitConverter.ToUInt32(dds, 0) != DdsMagic || BitConverter.ToUInt32(dds, 84) != Dxt1)
-            throw new InvalidDataException("Картинка иконок не DXT1");
+        if (dds.Length < DdsHeaderSize || BitConverter.ToUInt32(dds, 0) != DdsMagic)
+            throw new InvalidDataException("Картинка иконок не DDS");
+        var bgra = BitConverter.ToUInt32(dds, 84) != Dxt1;
+        if (bgra && ((BitConverter.ToUInt32(dds, 80) & RgbFlag) == 0 || BitConverter.ToUInt32(dds, 88) != 32
+                     || BitConverter.ToUInt32(dds, 92) != 0xFF0000 || BitConverter.ToUInt32(dds, 100) != 0xFF))
+            throw new InvalidDataException("Картинка иконок не DXT1 и не 32-битная BGRA");
 
         var height = BitConverter.ToInt32(dds, 12);
         var width = BitConverter.ToInt32(dds, 16);
         var columns = width / iconWidth;
         var capacity = columns * (height / iconHeight);
-        if (columns == 0 || dds.Length < DdsHeaderSize + width * height / 2)
+        if (columns == 0 || dds.Length < DdsHeaderSize + (long)width * height * (bgra ? 4 : 1) / (bgra ? 1 : 2))
             throw new InvalidDataException("Картинка иконок обрывается");
 
         // Строки и столбцы в файле не берём: сетку задаёт сама картинка
@@ -135,7 +144,7 @@ public sealed class IconAtlas
                 cells[name] = i - 4;
         }
 
-        return new IconAtlas(cells, Math.Min(lines.Length - 4, capacity), dds, width, iconWidth, iconHeight, columns);
+        return new IconAtlas(cells, Math.Min(lines.Length - 4, capacity), dds, width, iconWidth, iconHeight, columns, bgra);
     }
 
     private IconImage Decode(int cell)
@@ -143,6 +152,13 @@ public sealed class IconAtlas
         var left = cell % _columns * IconWidth;
         var top = cell / _columns * IconHeight;
         var pixels = new byte[IconWidth * IconHeight * 4];
+        if (_bgra)
+        {
+            for (var y = 0; y < IconHeight; y++)
+                Buffer.BlockCopy(_dds, DdsHeaderSize + ((top + y) * _width + left) * 4, pixels, y * IconWidth * 4, IconWidth * 4);
+            return new IconImage(IconWidth, IconHeight, pixels);
+        }
+
         var colors = new byte[16];
         for (var y = 0; y < IconHeight; y += 4)
         {

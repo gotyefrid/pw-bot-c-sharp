@@ -60,6 +60,26 @@ public class IconAtlasTests
     }
 
     [Fact]
+    public void UncompressedBgraIsCopiedAsIs()
+    {
+        // Набор state (значки бафов): несжатый A8R8G8B8, сетка 2×1 по 4×4 — у второй иконки первый пиксель зелёный
+        var dds = new byte[128 + 8 * 4 * 4];
+        BitConverter.GetBytes(0x20534444u).CopyTo(dds, 0);
+        BitConverter.GetBytes(4).CopyTo(dds, 12);
+        BitConverter.GetBytes(8).CopyTo(dds, 16);
+        BitConverter.GetBytes(0x41u).CopyTo(dds, 80);
+        BitConverter.GetBytes(32u).CopyTo(dds, 88);
+        BitConverter.GetBytes(0xFF0000u).CopyTo(dds, 92);
+        BitConverter.GetBytes(0xFFu).CopyTo(dds, 100);
+        new byte[] { 0, 255, 0, 255 }.CopyTo(dds, 128 + 4 * 4);
+
+        var atlas = IconAtlas.Parse(Names("a.dds", "b.dds"), dds);
+
+        Assert.Equal(new byte[] { 0, 255, 0, 255 }, Pixel(atlas.Get("b.dds")!, 0));
+        Assert.Equal(new byte[] { 0, 0, 0, 0 }, Pixel(atlas.Get("a.dds")!, 0));
+    }
+
+    [Fact]
     public void NotDxt1IsReported()
     {
         var dds = Dds((0, 0, 0));
