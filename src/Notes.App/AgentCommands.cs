@@ -32,7 +32,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
     // Обход агра при «идти» с avoidMobs: запас к радиусу агра, м
     private const float AggroMargin = 5f;
 
-    private static readonly HashSet<string> ReadOnly = ["world", "find", "shop", "quest"];
+    private static readonly HashSet<string> ReadOnly = ["world", "find", "shop", "quest", "quest_plan"];
 
     private static readonly HashSet<string> Acting =
     [
@@ -77,6 +77,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
             "world" => World(place, WorldQuery.From(request), enabled),
             "find" => Find(place, Int(request, "tid")),
             "quest" => Quest(place, Int(request, "id"), enabled),
+            "quest_plan" => QuestPlan(place, enabled),
             "shop" => Shop(place, request),
             "buy" => Buy(place, request),
             "sell" => Sell(place, request),
@@ -157,6 +158,20 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         if (taken)
             view.AddFirst(new JProperty("taken", true));
         return view;
+    }
+
+    // План заданий: принятые и те, что можно взять (в окне агента — по проверке игры, иначе — список игры), без «не брать»
+    private static JToken QuestPlan(Place place, bool agent)
+    {
+        var world = WithQuests(place);
+        if (world.Quests is not { } taken)
+            throw new ControlException("Задания не читаются");
+        var settings = ControlCommands.OnUi(() => place.Tab.Settings.Quests);
+        var offers = (agent ? QuestOffers.Takeable(world, place.Connection.QuestChecks, settings, out _) : world.AvailableQuests) ?? [];
+        var connection = place.Connection;
+        var plan = QuestPlanner.Plan(world, taken, offers.Where(o => !settings.Skips(o.Name)), connection.QuestCard, connection.QuestPlaces,
+            world.Host.Position);
+        return AgentView.Plan(plan, world, connection.Lookup());
     }
 
     private static JToken Find(Place place, int tid) => AgentView.Find(place.Connection.Guide, tid, Now(place).Host.Position);

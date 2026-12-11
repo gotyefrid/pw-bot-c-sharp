@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Notes.Core.Brain;
 using Notes.Core.GameFiles;
 using Notes.Core.World;
 using Newtonsoft.Json.Linq;
@@ -479,6 +480,24 @@ public static class AgentView
             empty.Remove();
         return view;
     }
+
+    /// <summary>План заданий для агента: шаги по порядку (что, задание, где, сколько идти от прошлого шага) и заметки.</summary>
+    public static JObject Plan(QuestPlan plan, WorldState w, AgentLookup? lookup) => (JObject)WithoutNulls(new JObject
+    {
+        ["steps"] = new JArray(plan.Steps.Select((s, i) => new JObject
+        {
+            ["n"] = i + 1,
+            ["step"] = s.Kind switch
+            {
+                QuestStepKind.Take => "взять", QuestStepKind.TurnIn => "сдать", QuestStepKind.Wait => "подождать", _ => "выполнить",
+            },
+            ["what"] = s.What,
+            ["questId"] = s.Quest.Id,
+            ["place"] = s.Place is { } p ? Place(p, w, lookup) : null,
+            ["walk"] = s.Distance is { } d ? Math.Round(d) : null,
+        })),
+        ["notes"] = plan.Notes.Count == 0 ? null : new JArray(plan.Notes),
+    });
 
     // Место задания: что там, кто, ближайшая точка и сколько до неё; мест не знаем — known 0
     private static JObject Place(QuestPlace p, WorldState w, AgentLookup? lookup) => new()

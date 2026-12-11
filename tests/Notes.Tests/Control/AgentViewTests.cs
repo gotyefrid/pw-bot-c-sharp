@@ -310,6 +310,22 @@ public class AgentViewTests
     }
 
     [Fact]
+    public void Quest_plan_lists_steps_with_place_and_walk()
+    {
+        var quest = new QuestInfo(1340, "Загадка", 0, QuestGoals.Kill, 3725, [], []);
+        var plan = new Notes.Core.Brain.QuestPlan(
+            [new Notes.Core.Brain.QuestPlanStep(Notes.Core.Brain.QuestStepKind.TurnIn, quest, new QuestPlace(QuestPlaceKind.Award, 3725, new Position(30, 0, 40), 1), "сдать «Загадка»") { Distance = 50.4f }],
+            ["«Само»: выполнено, засчитается само"]);
+
+        var view = AgentView.Plan(plan, _world.Snapshot(), null);
+
+        var step = view["steps"]![0]!;
+        Assert.Equal((1, "сдать", 1340, 50.0), ((int)step["n"]!, (string?)step["step"], (int)step["questId"]!, (double)step["walk"]!));
+        Assert.Equal("сдать", (string?)step["place"]!["what"]);
+        Assert.Single((JArray)view["notes"]!);
+    }
+
+    [Fact]
     public void Quest_card_drops_empty_blocks()
     {
         var card = new QuestCard(new QuestInfo(2669, "Путь", 2650, QuestGoals.Talk, 3136, [], [])) { MinLevel = 0, MaxLevel = 0 };
