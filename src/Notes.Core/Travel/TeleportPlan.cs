@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using Notes.Core.World;
 
 namespace Notes.Core.Travel;
@@ -39,10 +40,11 @@ public static class TeleportPlan
 
     /// <summary>
     /// Лучший телепорт до цели или null — пешком; <paramref name="why"/> — почему (в лог). <paramref name="money"/> null — денег
-    /// не знаем (сервер сам откажет); <paramref name="refused"/> — номера точек (<see cref="TeleportPoint.Id"/>), куда не перенесло.
+    /// не знаем (сервер сам откажет); <paramref name="refused"/> — номера точек (<see cref="TeleportPoint.Id"/>), куда не перенесло;
+    /// <paramref name="open"/> — открытые у перса (null — не знаем: пробуем любую).
     /// </summary>
     public static TeleportChoice? Choose(Position here, Position goal, IEnumerable<TeleportMaster> masters, int? money, float runSpeed,
-        ICollection<int> refused, out string why)
+        ICollection<int> refused, out string why, IReadOnlyCollection<int>? open = null)
     {
         var speed = Math.Max(1f, runSpeed);
         var walk = here.HorizontalDistanceTo(goal) * Detour / speed;
@@ -55,7 +57,8 @@ public static class TeleportPlan
                 continue;
             foreach (var point in master.Points)
             {
-                if (refused.Contains(point.Id) || point.Position.HorizontalDistanceTo(master.At) < SamePlace)
+                if (refused.Contains(point.Id) || open is not null && !open.Contains(point.Id)
+                    || point.Position.HorizontalDistanceTo(master.At) < SamePlace)
                     continue;
                 if (money is { } have && point.Fee > have)
                 {

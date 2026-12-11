@@ -48,6 +48,15 @@ public class TeleportPlanTests
     }
 
     [Fact]
+    public void ClosedPointIsNotOffered()
+    {
+        // У перса открыта только точка в стороне — к цели пешком
+        var choice = TeleportPlan.Choose(Here, FarGoal, [Master()], 13000, 5, new HashSet<int>(), out _, open: new HashSet<int> { 11 });
+
+        Assert.Null(choice);
+    }
+
+    [Fact]
     public void NotEnoughMoneyWalks()
     {
         var choice = TeleportPlan.Choose(Here, FarGoal, [Master(fee: 500)], 300, 5, new HashSet<int>(), out var why);

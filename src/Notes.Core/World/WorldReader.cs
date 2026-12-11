@@ -145,6 +145,7 @@ public sealed class WorldReader
             InventorySlots = slots,
             PassiveSkills = passive,
             Waypoints = _teleports.All(),
+            OpenWaypoints = ReadOpenWaypoints(host.Address),
             TeleportRunes = _p.Packets.TeleportRunes.SelectMany(t => inventory.Where(i => i.Tid == t)).ToList(),
             Bank = bank,
             BankSlots = bankSlots,
@@ -780,6 +781,23 @@ public sealed class WorldReader
 
         return result;
     }
+
+    // Открытые точки перса: указатель на номера (по 2 байта), следом — их число
+    private HashSet<int>? ReadOpenWaypoints(uint host)
+    {
+        var at = _p.Teleports.OpenWaypoints;
+        if (at == 0 || !MemoryBlock.TryRead(_memory, host + at, 8, out var head))
+            return null;
+        var count = (int)Math.Min(head.UInt32(4), MaxOpenWaypoints);
+        var open = new HashSet<int>();
+        if (count > 0 && MemoryBlock.TryRead(_memory, head.UInt32(0), count * 2, out var ids))
+            for (var i = 0; i < count; i++)
+                open.Add(ids.UInt16((uint)i * 2));
+        return open;
+    }
+
+    // Точек в игре — 123, с запасом
+    private const uint MaxOpenWaypoints = 1024;
 
     // Номер задания → адрес записи: строится при первой карточке и заново, когда игра пересоздала записи (Forget)
     private Dictionary<int, uint>? _questIndex;

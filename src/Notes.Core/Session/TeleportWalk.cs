@@ -50,7 +50,8 @@ public sealed class TeleportWalk(Func<Position, TimeSpan, CancellationToken, GoR
     {
         var world = read();
         var here = world.Host.Position;
-        return TeleportPlan.Choose(here, goal, Masters(world, here), world.Host.Money, world.Host.RunSpeed ?? Travel.NavCosts.RunSpeed, refused, out why);
+        return TeleportPlan.Choose(here, goal, Masters(world, here), world.Host.Money, world.Host.RunSpeed ?? Travel.NavCosts.RunSpeed, refused, out why,
+            world.OpenWaypoints);
     }
 
     /// <summary>
@@ -144,8 +145,15 @@ public sealed class TeleportWalk(Func<Position, TimeSpan, CancellationToken, GoR
         return Masters(world, world.Host.Position, radius);
     }
 
-    // Мастера рядом: видимые (точки — из снимка) и по файлу клиента (мастер ли — по справочнику игры)
     private List<TeleportMaster> Masters(WorldState world, Position here, float radius = TeleportPlan.MaxToMaster)
+        => Masters(world, here, guide, reader, radius);
+
+    /// <summary>
+    /// Мастера не дальше <paramref name="radius"/>: видимые (точки — из снимка) и по файлу клиента (мастер ли — по справочнику
+    /// игры) — и те, кого снимок ещё не видит.
+    /// </summary>
+    public static List<TeleportMaster> Masters(WorldState world, Position here, GuidePoints guide, WorldReader reader,
+        float radius = TeleportPlan.MaxToMaster)
     {
         var masters = new List<TeleportMaster>();
         foreach (var n in world.Npcs)

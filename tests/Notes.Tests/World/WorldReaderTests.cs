@@ -227,6 +227,22 @@ public class WorldReaderTests
     }
 
     [Fact]
+    public void OpenWaypointsAreReadFromHost()
+    {
+        // Перс: указатель на номера точек (по 2 байта), следом — сколько
+        var comeback = new ProfileCatalog().Load("comeback146").Data;
+        var host = BuildWorld(profile: comeback);
+        _memory.Map(host, 0x2000);
+        const uint ids = 0x1009_0000;
+        _memory.WriteUInt32(host + comeback.Teleports.OpenWaypoints, ids);
+        _memory.WriteUInt32(host + comeback.Teleports.OpenWaypoints + 4, 2);
+        _memory.Map(ids, 0x10);
+        _memory.WriteBytes(ids, [0xCD, 0x10, 0xAD, 0x0D]);
+
+        Assert.Equal([3501, 4301], Reader(comeback).Read().OpenWaypoints!.OrderBy(i => i));
+    }
+
+    [Fact]
     public void QuestCardAfterReloginIsReadFromNewRecord()
     {
         // Перезаход: игра кладёт записи заданий на новые адреса, на старом — мусор; карточка — из новой записи

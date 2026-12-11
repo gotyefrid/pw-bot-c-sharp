@@ -189,6 +189,9 @@ public sealed record WorldState(
     /// <summary>Все точки телепорта игры (номер, название, где); пусто — таблица не найдена для сервера.</summary>
     public IReadOnlyList<TeleportPoint> Waypoints { get; init; } = [];
 
+    /// <summary>Номера точек телепорта (<see cref="TeleportPoint.Id"/>), открытых у перса; null — не знаем (не найдено для сервера).</summary>
+    public IReadOnlyCollection<int>? OpenWaypoints { get; init; }
+
     /// <summary>Руны переноса в сумке — в порядке профиля (обычная раньше идеальной); пусто — нет или не найдены для сервера.</summary>
     public IReadOnlyList<InventoryItem> TeleportRunes { get; init; } = [];
 
