@@ -23,13 +23,17 @@ public sealed record QuestPlan(IReadOnlyList<QuestPlanStep> Steps, IReadOnlyList
 /// <summary>
 /// Что брать, делать и сдавать — по порядку, без LLM. Каждый следующий шаг — ближайший к месту предыдущего из тех, что уже можно
 /// делать (выполнить — после «взять», сдать — после «выполнить»): так задания с одним NPC берутся и сдаются пачкой, а цели в
-/// одной стороне делаются за один заход. Задание с лимитом времени: взял — дальше сразу его цель и сдача. Сдаётся само — шага
+/// одной стороне делаются за один заход. Перед походом к мобам — взять у NPC по пути задания на тех же мобов (крюк не больше
+/// <see cref="AlongDetour"/>): убийства засчитаются сразу во все. Задание с лимитом времени: взял — дальше сразу его цель и сдача. Сдаётся само — шага
 /// «сдать» нет. Цепочки: после сдачи задания сервер сразу выдаёт следующее (<see cref="QuestAward.NextQuest"/>) — за ним к NPC не
 /// идём, его цель — в плане после сдачи прошлого; выдаётся само (<see cref="QuestCard.AutoDeliver"/>) — тоже не идём, а если только
 /// в зоне — идём в зону. Служебное задание без названия подписано номером.
 /// </summary>
 public static class QuestPlanner
 {
+    // Крюк к NPC по пути (взять задание на тех же мобов перед походом к ним) — не больше, м: ≈20 с бегом
+    private const float AlongDetour = 100f;
+
     private sealed class Node(QuestStepKind kind, QuestInfo quest, QuestCard? card, string what, Func<QuestPlace, bool>? where)
     {
         public QuestStepKind Kind { get; } = kind;
@@ -159,9 +163,18 @@ public static class QuestPlanner
             var ready = nodes.Where(n => !done.Contains(n) && (n.After is null || done.Contains(n.After))).ToList();
             if (rush is not null && ready.Where(n => n.Quest.Id == rush.Quest.Id).ToList() is { Count: > 0 } chain)
                 ready = chain;
-            var best = ready.Select(n => (Node: n, Place: Where(n, card, places, here)))
+            var ranked = ready.Select(n => (Node: n, Place: Where(n, card, places, here)))
                 .Select(x => (x.Node, x.Place, Distance: x.Node.Where is null ? 0f : x.Place?.At is { } at ? at.HorizontalDistanceTo(here) : (float?)null))
-                .OrderBy(x => x.Distance ?? float.MaxValue).First();
+                .OrderBy(x => x.Distance ?? float.MaxValue).ToList();
+            var best = ranked.First();
+            // Перед походом к мобам — взять у NPC по пути задания на тех же мобов: одно убийство игра засчитает во все. С лимитом
+            // времени — нет: его время пошло бы раньше
+            if (best.Node.Kind == QuestStepKind.Do && best.Place is { Kind: QuestPlaceKind.Monster, At: { } mobs } spot
+                && ranked.Where(x => x.Node.Kind == QuestStepKind.Take && x.Node.Quest is { TimeLimit: 0, TimeLimitInside: 0 }
+                                     && x.Node.Quest.Monsters.Any(m => m.Tid == spot.Tid)
+                                     && x.Place is { Kind: QuestPlaceKind.Giver, At: { } giver } && Detour(here, giver, mobs) <= AlongDetour)
+                    .FirstOrDefault() is { Node: not null } take)
+                best = take;
 
             done.Add(best.Node);
             if (best.Node.Where is not null && best.Place?.At is null && unknown.Add(best.Node.Quest.Id))
@@ -174,6 +187,10 @@ public static class QuestPlanner
         }
         return steps;
     }
+
+    // Насколько путь здесь → точка → цель длиннее пути здесь → цель (по земле), м
+    private static float Detour(Position here, Position via, Position goal)
+        => here.HorizontalDistanceTo(via) + via.HorizontalDistanceTo(goal) - here.HorizontalDistanceTo(goal);
 
     // Ближайшее подходящее место шага (null — шаг где угодно или мест не знаем)
     private static QuestPlace? Where(Node n, Func<int, QuestCard?> card, Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, Position here)

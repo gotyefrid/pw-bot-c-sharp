@@ -11,13 +11,15 @@ namespace Notes.Tests.Brain;
 /// <summary>План заданий: ближайший шаг первым, пачкой у одного NPC, задание с лимитом подряд, «само» без сдачи.</summary>
 public class QuestPlannerTests
 {
-    private const uint Elder = 100, Guard = 200, Wolf = 300, Bear = 400, Far = 500;
+    private const uint Elder = 100, Guard = 200, Wolf = 300, Bear = 400, Far = 500, Hunter = 600;
 
-    // NPC и мобы на линии x: старейшина в 100 м, стражник в 6 м, волки в 10 м, медведи в 110 м, дальний моб в 500 м
+    // NPC и мобы на линии x: старейшина в 100 м, стражник в 6 м, охотник в 20 м (за волками), волки в 10 м, медведи в 110 м,
+    // дальний моб в 500 м
     private readonly GuidePoints _guide = new(new Dictionary<int, List<Position>>
     {
         [(int)Elder] = [new Position(100, 0, 0)],
         [(int)Guard] = [new Position(6, 0, 0)],
+        [(int)Hunter] = [new Position(20, 0, 0)],
         [(int)Wolf] = [new Position(10, 0, 0)],
         [(int)Bear] = [new Position(110, 0, 0)],
         [(int)Far] = [new Position(500, 0, 0)],
@@ -54,6 +56,42 @@ public class QuestPlannerTests
             "«Ещё волки»: убить", "сдать «Ещё волки»"], Steps(plan));
         Assert.Equal(10f, plan.Steps[0].Distance);
         Assert.Equal(0f, plan.Steps[3].Distance);
+    }
+
+    // Охотник за волками (крюк 20 м) — сначала взять у него задание на тех же волков, потом бить: убийства засчитаются в оба
+    [Fact]
+    public void Offer_on_same_mobs_near_the_way_is_taken_before_hunting()
+    {
+        var wolves = Kill(1, "Волки", Elder, Elder, Wolf);
+        var more = Kill(2, "Ещё волки", Hunter, Hunter, Wolf);
+
+        var plan = Plan([wolves], [more]);
+
+        Assert.Equal(["взять «Ещё волки»", "«Волки»: убить", "«Ещё волки»: убить"], Steps(plan).Take(3));
+    }
+
+    [Fact]
+    public void Offer_to_collect_drop_of_same_mobs_is_taken_before_hunting()
+    {
+        var wolves = Kill(1, "Волки", Elder, Elder, Wolf);
+        var skins = new QuestInfo(2, "Шкуры", 0, QuestGoals.Collect, Hunter, [new QuestTarget(Wolf, 0, null) { DropItem = 77, DropNeed = 5 }], [])
+            { GiverNpc = Hunter };
+        _cards[2] = new QuestCard(skins);
+
+        var plan = Plan([wolves], [skins]);
+
+        Assert.Equal(["взять «Шкуры»", "«Волки»: убить", "«Шкуры»: собрать"], Steps(plan).Take(3));
+    }
+
+    // Выдающий далеко (крюк 180 м), моб другой или задание на время — как раньше: ближайшее первым
+    [Fact]
+    public void Offer_far_other_mobs_or_timed_is_not_taken_before_hunting()
+    {
+        var wolves = Kill(1, "Волки", Elder, Elder, Wolf);
+
+        Assert.Equal("«Волки»: убить", Steps(Plan([wolves], [Kill(2, "Далеко", Elder, Elder, Wolf)]))[0]);
+        Assert.Equal("«Волки»: убить", Steps(Plan([wolves], [Kill(3, "Медведи", Hunter, Hunter, Bear)]))[0]);
+        Assert.Equal("«Волки»: убить", Steps(Plan([wolves], [Kill(4, "На время", Hunter, Hunter, Wolf, limit: 300)]))[0]);
     }
 
     [Fact]

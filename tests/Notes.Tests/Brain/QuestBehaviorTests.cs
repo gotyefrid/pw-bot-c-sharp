@@ -1041,6 +1041,25 @@ public class QuestBehaviorTests
         Assert.StartsWith("drive (300,0", _actions.Calls.First());
     }
 
+    // Охотник в 10 м за мотыльками даёт задание на тех же мотыльков — сначала к нему, потом бить: убийства засчитаются в оба
+    [Fact]
+    public void OfferOnSameMobsNearTheWay_TakenBeforeHunting()
+    {
+        const uint hunter = 4000;
+        var moths = KillMoths(3);
+        var more = new QuestInfo(1500, "Ещё мотыльки", 0, QuestGoals.Kill, hunter, [new QuestTarget(Moth, 5, null)], []) { GiverNpc = hunter };
+        _world.Quests = [moths];
+        _world.AvailableQuests = [more];
+        _cards[moths.Id] = new QuestCard(moths);
+        _cards[more.Id] = new QuestCard(more);
+        _points[(int)Moth] = [new Position(50, 0, 0)];
+        _points[(int)hunter] = [new Position(60, 0, 0)];
+
+        Tick();
+
+        Assert.Equal([$"drive (60,0; 0,0; h 0,0) дальность 4,5 — NPC {hunter}"], _actions.Calls);
+    }
+
     // Как 2670 в игре: служебное без названия, «дойти до места» с зоной во весь мир — не мешает делать остальное
     [Fact]
     public void ServiceQuestWithWorldZone_OtherQuestsGoOn()
