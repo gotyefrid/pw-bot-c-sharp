@@ -434,6 +434,7 @@ public static class AgentView
             ["whyNot"] = refusal,
             ["text"] = c.Text,
             ["giver"] = q.GiverNpc == 0 ? null : new JObject { ["tid"] = q.GiverNpc, ["name"] = Name(q.GiverNpc) },
+            ["delivery"] = c.AutoDeliver == true ? c.DeliverZones is { Count: > 0 } ? "само, в зоне" : "само" : null,
             ["turnIn"] = c.ByNpc switch
             {
                 false => "само",
@@ -468,6 +469,8 @@ public static class AgentView
             ["moneyWanted"] = c.MoneyWanted > 0 ? c.MoneyWanted : null,
             ["waitSeconds"] = q.Goal == QuestGoals.Instant ? c.WaitSeconds : null,
             ["reward"] = c.Award is { } award ? Reward(award) : null,
+            ["thenQuest"] = c.Award is { NextQuest: not 0 and var then }
+                ? new JObject { ["id"] = then, ["name"] = lookup?.Card?.Invoke(then)?.Quest.Name } : null,
             ["rewardChoices"] = goal["rewardChoices"],
             ["parts"] = c.Parts.Count == 0 ? null : new JArray(c.Parts.Select(p => new JObject
                 { ["id"] = p.Id, ["name"] = p.Name, ["goal"] = QuestGoals.Text(p.Goal) })),

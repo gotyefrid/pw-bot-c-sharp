@@ -310,6 +310,17 @@ public class AgentViewTests
     }
 
     [Fact]
+    public void Quest_card_says_given_by_itself_and_next_quest()
+    {
+        var card = Riddle() with { AutoDeliver = true, Award = new QuestAward(27200, 22700, 27000, 4) { NextQuest = 1340 } };
+        var view = AgentView.Card(card, [], _world.Snapshot(), CardLookup(card), null, null);
+
+        Assert.Equal("само", (string?)view["delivery"]);
+        Assert.Equal((1340, "Загадка Бездушных"), ((int)view["thenQuest"]!["id"]!, (string?)view["thenQuest"]!["name"]));
+        Assert.Null(AgentView.Card(Riddle(), [], _world.Snapshot(), null, null, null)["delivery"]);
+    }
+
+    [Fact]
     public void Quest_plan_lists_steps_with_place_and_walk()
     {
         var quest = new QuestInfo(1340, "Загадка", 0, QuestGoals.Kill, 3725, [], []);
