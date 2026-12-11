@@ -17,10 +17,13 @@ public class AirDriveTests
     // слез, 0,5 с висит (как в игре — 0,3 с) и падает 10 м/с до земли. Вода (Surface над всей землёй): в полёте ниже поверхности не
     // опуститься (как в игре), падает до глубины плавания (1,4 м под поверхностью), «плыть в точку» — 3 м/с не выше неё и не ниже
     // дна; из-под воды (глубже 0,5 м) «Полёт» не взлетает. Hover — в полёте ниже стольких метров над землёй не опуститься: упёрся —
-    // стоит целиком, вбок не скользит (как в игре над крышей)
+    // стоит целиком, вбок не скользит (как в игре над крышей). Hangs — столько раз слез и завис (не падает); «бежать в точку» (шаг в
+    // сторону) — 5 м/с по горизонтали, после него зависаний на одно меньше
     private sealed class AirBody(Position at, float ground)
     {
         public float Hover;
+        public int Hangs;
+        public float FallSpeed = 10;
         private const float SwimBelow = 1.4f;
         public Position At = at;
         public bool Flying;
@@ -47,6 +50,9 @@ public class AirDriveTests
                 case DriveMove.Land when Flying:
                     (Flying, _target, _hang) = (false, null, 0.5f);
                     break;
+                case DriveMove.Run when !Flying && !InWater:
+                    (_target, Hangs) = (c.To with { Height = At.Height }, Hangs - 1);
+                    break;
                 case DriveMove.Fly when Flying:
                 case DriveMove.Swim when InWater:
                     _target = c.To;
@@ -58,7 +64,13 @@ public class AirDriveTests
         {
             if (_takeOff is { } t && (_takeOff = t - dt) <= 0)
                 (_takeOff, Flying, At, _target) = (null, true, new Position(At.X, At.Height + 1, At.Y), null);
-            if (_target is { } to && !Frozen && (Flying || InWater))
+            if (_target is { } run && !Flying && !InWater)
+            {
+                var d = At.HorizontalDistanceTo(run);
+                var k = d <= 5 * dt ? 1 : 5 * dt / d;
+                At = new Position(At.X + (run.X - At.X) * k, At.Height, At.Y + (run.Y - At.Y) * k);
+            }
+            else if (_target is { } to && !Frozen && (Flying || InWater))
             {
                 var speed = Flying ? 5.5f : 3f;
                 var d = At.DistanceTo(to);
@@ -73,8 +85,8 @@ public class AirDriveTests
                 At = new Position(At.X + (to.X - At.X) * k, Flying ? Math.Max(h, Surface ?? h) : Math.Max(ground, Math.Min(Floating, h)),
                     At.Y + (to.Y - At.Y) * k);
             }
-            if (!Flying && (_hang -= dt) <= 0 && At.Height > Floating)
-                At = new Position(At.X, Math.Max(Floating, At.Height - 10 * dt), At.Y);
+            if (!Flying && (_hang -= dt) <= 0 && Hangs <= 0 && At.Height > Floating)
+                At = new Position(At.X, Math.Max(Floating, At.Height - FallSpeed * dt), At.Y);
         }
     }
 
@@ -478,5 +490,72 @@ public class AirDriveTests
         Assert.Equal(DriveStatus.Failed, state.Status);
         Assert.Contains("застрял", state.Reason);
         Assert.Equal(AirDrive.MaxStuck, log.Split('\n').Count(l => l.StartsWith("Застрял")));
+    }
+
+    [Fact]
+    public void LongFallWaitsWithoutStep()
+    {
+        // Слез на 130 м над землёй, падает 2 м/с — 65 с, дольше прежнего предела: ждать до земли, без шага в сторону
+        var body = new AirBody(new Position(0, 330, 0), 200) { Flying = true, FallSpeed = 2 };
+        var drive = new AirDrive(Nav(), Bricks.Flat(200), body.At, new DriveOptions { Air = new AirCosts(), Land = true }, background: false);
+        var (state, commands, _, log) = Go(drive, body, 120);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.Contains("Сел", log);
+        Assert.DoesNotContain("Завис", log);
+        Assert.DoesNotContain(commands, c => c.Move == DriveMove.Run);
+        Assert.Equal(200, body.At.Height, 0.01f);
+    }
+
+    [Fact]
+    public void HungInAirStepsAsideAndLands()
+    {
+        // Слез на 10 м и висит: шаг в сторону (не в пруд справа), после шага падает — сел
+        var land = new Land((_, _) => 200, [], Bricks.Pool(0.5f, -10, 20, 201));
+        var body = new AirBody(new Position(0, 210, 0), 200) { Flying = true, Hangs = 1 };
+        var drive = new AirDrive(Nav(), land, body.At, new DriveOptions { Air = new AirCosts(), Land = true }, background: false);
+        var (state, commands, _, log) = Go(drive, body, 30);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.Contains("Завис в воздухе на 10", log);
+        Assert.Contains("шаг в сторону", log);
+        var step = Assert.Single(commands, c => c.Move == DriveMove.Run);
+        Assert.InRange(step.To.HorizontalDistanceTo(new Position(0, 0, 0)), 1, 2);
+        Assert.Equal(0f, land.WaterDepth(step.To.X, step.To.Y));
+        Assert.Equal(200, body.At.Height, 0.01f);
+    }
+
+    [Fact]
+    public void HungTwiceFails()
+    {
+        // Висит и после двух шагов — «завис в воздухе»
+        var body = new AirBody(new Position(0, 210, 0), 200) { Flying = true, Hangs = 5 };
+        var drive = new AirDrive(Nav(), Bricks.Flat(200), body.At, new DriveOptions { Air = new AirCosts(), Land = true }, background: false);
+        var (state, commands, _, log) = Go(drive, body, 30);
+        Assert.Equal(DriveStatus.Failed, state.Status);
+        Assert.Equal("завис в воздухе", state.Reason);
+        Assert.Equal(2, commands.Count(c => c.Move == DriveMove.Run));
+        Assert.DoesNotContain("Сел", log);
+    }
+
+    [Fact]
+    public void LandedAtFloorNoStep()
+    {
+        // Обычная посадка: упал до пола — сел, без шага
+        var body = new AirBody(new Position(0, 202, 0), 200) { Flying = true };
+        var drive = new AirDrive(Nav(), Bricks.Flat(200), body.At, new DriveOptions { Air = new AirCosts(), Land = true }, background: false);
+        var (state, commands, _, log) = Go(drive, body, 30);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.DoesNotContain("Завис", log);
+        Assert.DoesNotContain(commands, c => c.Move == DriveMove.Run);
+    }
+
+    [Fact]
+    public void UnknownFloorHungLandsWithoutStep()
+    {
+        // Пола не знаем (рельефа нет): висит — как раньше, постоял — сел; шагать наугад нельзя
+        var body = new AirBody(new Position(0, 210, 0), 200) { Flying = true, Hangs = 1 };
+        var drive = new AirDrive(Nav(), new Land((_, _) => null, []), body.At, new DriveOptions { Air = new AirCosts(), Land = true }, background: false);
+        var (state, commands, _, log) = Go(drive, body, 30);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.DoesNotContain(commands, c => c.Move == DriveMove.Run);
     }
 }

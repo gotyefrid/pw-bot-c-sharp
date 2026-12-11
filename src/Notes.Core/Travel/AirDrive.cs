@@ -29,7 +29,8 @@ public interface IDrive
 /// повороту (путь ищется дольше <see cref="MapWait"/> — карта квадрата строится — напрямик, пока не найдётся); путь заново раз в
 /// секунду — новый берётся, если остаток старого задевает тело или новый дешевле на 10 % (мобы ходят).
 /// Не ближе к точке 2,5 с — застрял: путь заново, больше 5 раз — «не дойти». У цели — зависнуть; посадка
-/// (<see cref="DriveOptions.Land"/>) — после полной остановки, не в воду и не в агр (с запасом), потом ждать, пока не упадёт до земли.
+/// (<see cref="DriveOptions.Land"/>) — после полной остановки, не в воду и не в агр (с запасом), потом ждать, пока не упадёт до земли;
+/// слез, а висит над полом — шаг в сторону, два шага не помогли — «завис в воздухе».
 /// </summary>
 public sealed class AirDrive : IDrive
 {
@@ -62,12 +63,17 @@ public sealed class AirDrive : IDrive
     private const float Still = 0.05f;
     private const int StillTicks = 3;
     public static readonly TimeSpan HoverMax = TimeSpan.FromSeconds(3);
-    // Посадка: слезть — до DismountMax (не слез — ещё раз), упасть до земли — до FallMax (не ждать вечно). Сел: ноги у пола Местности
-    // (ближе OnFloor) и стоит StillTicks шагов; пола рядом нет (тело не знаем) — стоит LandStillTicks шагов (10.12: слез — и ещё
-    // 0,3 с висит на месте, потом падает)
+    // Посадка: слезть — до DismountMax (не слез — ещё раз). Сел: ноги у пола Местности (ближе OnFloor) и стоит StillTicks шагов; пола
+    // не знаем (нет карты) — стоит LandStillTicks шагов; у пола или без пола — не дольше FallMax (10.12: слез — и ещё 0,3 с висит на
+    // месте, потом падает)
     public static readonly TimeSpan DismountMax = TimeSpan.FromSeconds(10), FallMax = TimeSpan.FromSeconds(60);
     private const float OnFloor = 0.3f;
     private const int LandStillTicks = 10;
+    // Выше пола: падает — ждать, сколько бы ни падал (судим по высоте, не по времени); за HangWait ниже меньше чем на HangDrop — завис
+    // (в игре лечится шагом в свободную сторону): шаг HangStep м, больше MaxHangSteps шагов — «завис в воздухе»
+    public static readonly TimeSpan HangWait = TimeSpan.FromSeconds(1);
+    private const float HangDrop = 0.1f, HangStep = 1.5f;
+    private const int MaxHangSteps = 2;
     // Новый путь лучше старого, если дешевле на столько (доля) и метров
     private const float BetterShare = 0.1f, BetterBy = 5f;
     // Та же команда — ближе этого к посланной, м
@@ -122,6 +128,10 @@ public sealed class AirDrive : IDrive
     private DateTime _phaseSince;
     private Position _last;
     private int _stillTicks;
+    // Посадка: с какой высоты и когда перс последний раз опустился на HangDrop; сколько шагов в сторону сделано
+    private float _fallFrom;
+    private DateTime _fallSince;
+    private int _hangSteps;
 
     // Где висеть, пока ищется первый путь (после взлёта перс ещё поднимается — команда «висеть» на каждом шаге)
     private Position? _hold;
@@ -256,13 +266,14 @@ public sealed class AirDrive : IDrive
                     return Emit();
                 }
                 Enter(Phase.Landing, now);
-                (_toggledAt, _toggles) = (now, 1);
+                (_toggledAt, _toggles, _fallFrom, _fallSince) = (now, 1, at.Height, now);
                 Send(new DriveCommand(DriveMove.Land, at));
                 return Emit();
 
             case Phase.Landing:
                 if (flying)
                 {
+                    (_fallFrom, _fallSince) = (at.Height, now);
                     if (now - _toggledAt!.Value >= DismountMax)
                     {
                         if (_toggles >= MaxToggles)
@@ -287,14 +298,34 @@ public sealed class AirDrive : IDrive
                     return Emit();
                 }
                 _stillTicks = moved < Still ? _stillTicks + 1 : 0;
-                var floor = _land.FloorNear(at.X, at.Y, at.Height)?.Height ?? _land.GroundAt(at.X, at.Y);
-                var onFloor = floor is { } f && at.Height - f < OnFloor;
-                if (onFloor && _stillTicks >= StillTicks || _stillTicks >= LandStillTicks || now - _phaseSince >= FallMax)
+                // Пол — опора (на краю камня перс стоит на его верхе, а под центром — земля ниже на 0,4 м), нет её — этаж или рельеф
+                var floor = _land.Support(at.X, at.Y, at.Height)?.Height ?? _land.FloorNear(at.X, at.Y, at.Height)?.Height ?? _land.GroundAt(at.X, at.Y);
+                var above = at.Height - floor;
+                if (above is not >= OnFloor)
                 {
-                    _status = DriveStatus.Arrived;
-                    _reason = "";
-                    Log($"Сел{About()}");
+                    if (_stillTicks >= (above is null ? LandStillTicks : StillTicks) || now - _phaseSince >= FallMax)
+                    {
+                        _status = DriveStatus.Arrived;
+                        _reason = "";
+                        Log($"Сел{About()}");
+                    }
+                    return Emit();
                 }
+                if (at.Height <= _fallFrom - HangDrop)
+                    (_fallFrom, _fallSince) = (at.Height, now);
+                if (now - _fallSince < HangWait)
+                    return Emit();
+                if (_hangSteps >= MaxHangSteps)
+                    return Finish(DriveStatus.Failed, "завис в воздухе", host);
+                if (Sidestep(at, floor!.Value) is not { } side)
+                {
+                    Log($"Завис в воздухе на {above:0.0} м над полом — шагнуть некуда");
+                    return Finish(DriveStatus.Failed, "завис в воздухе", host);
+                }
+                _hangSteps++;
+                Log($"Завис в воздухе на {above:0.0} м над полом — шаг в сторону");
+                (_fallFrom, _fallSince) = (at.Height, now);
+                Send(new DriveCommand(DriveMove.Run, side));
                 return Emit();
         }
 
@@ -520,6 +551,24 @@ public sealed class AirDrive : IDrive
         return _land.NearestDry(at, Land.DrySearch, Clearance, LandSpare) is { } spot
             ? spot with { Height = Math.Max(at.Height, _land.Floors(spot.X, spot.Y).Where(f => f.Standable).Select(f => f.Height + GoalHeight).DefaultIfEmpty(0).Max()) }
             : null;
+    }
+
+    // Куда шагнуть зависшему: HangStep м в одну из 8 сторон — по пути тело на своей высоте ни во что не упирается, внизу можно встать
+    // (Land.Footing: не вода, не круча, не в тело) не ниже своего пола больше чем на этаж (не к обрыву); из таких — пол ближе к своему
+    private Position? Sidestep(Position at, float floor)
+    {
+        Position? best = null;
+        for (var i = 0; i < 8; i++)
+        {
+            var angle = 2 * Math.PI * i / 8;
+            float dx = HangStep * (float)Math.Cos(angle), dy = HangStep * (float)Math.Sin(angle);
+            if (_land.Blocked(at.X + dx / 2, at.Y + dy / 2, at.Height) || _land.Blocked(at.X + dx, at.Y + dy, at.Height)
+                || _land.Footing(at.X + dx, at.Y + dy, at.Height) is not { } foot || foot < floor - GroundDrive.FloorGap)
+                continue;
+            if (best is not { } b || Math.Abs(foot - floor) < Math.Abs(b.Height - floor))
+                best = new Position(at.X + dx, foot, at.Y + dy);
+        }
+        return best;
     }
 
     // ── Застревание ──
