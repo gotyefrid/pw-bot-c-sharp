@@ -768,9 +768,14 @@
   // Лавка NPC и свойства оружия/брони (что это и как найти — в comeback146.jsonc): здесь не проверено
   "shop": { "npcService": "", "serviceKind": "", "pages": "", "pageCount": "", "pageSize": "", "pageTitle": "", "goods": "",
             "goodsCount": "", "goodSize": "", "hostPacks": "", "itemBuyPrice": "" },
-  "gear": { "weaponKind": "", "armorKind": "", "subType": "", "subTypeEquipMask": "", "weaponRequirements": "", "weaponClasses": "",
+  "gear": { "weaponKind": "", "armorKind": "", "majorType": "", "subType": "", "subTypeEquipMask": "", "weaponRequirements": "", "weaponClasses": "",
             "weaponLevel": "", "weaponDamage": "", "weaponMagicDamage": "", "weaponShopPrice": "", "armorRequirements": "", "armorClasses": "", "armorLevel": "",
-            "armorDefence": "", "armorMagicDefences": "", "armorHp": "", "armorMp": "", "armorShopPrice": "" },
+            "armorDefence": "", "armorMagicDefences": "", "armorHp": "", "armorMp": "", "armorShopPrice": "",
+            "decorationKind": "", "decorationRequirements": "", "decorationClasses": "", "decorationLevel": "", "decorationDamage": "",
+            "decorationMagicDamage": "", "decorationDefence": "", "decorationMagicDefences": "", "decorationDodge": "", "decorationShopPrice": "" },
+  // Награда задания на выбор по классу (что это и как найти — в comeback146.jsonc): здесь не проверено
+  "rewardGear": { "heavyArmor": [], "lightArmor": [], "magicArmor": [], "heavyClasses": [], "lightClasses": [], "magicClasses": [],
+                  "classWeapons": {}, "ring": "" },
 
   // Окна игры: [game + 0x14] — менеджеры окон; [+0x8] — окна в мире (CECGameUIMan), если [+0xC] = 1; в них [+0x69C] — окно
   // разговора с NPC (CDlgNPC, имя «Win_NPC» в поле окна +0x4C). Как найти на другом клиенте: код, который зовёт окно по имени

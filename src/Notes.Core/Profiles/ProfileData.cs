@@ -48,6 +48,7 @@ public sealed class ProfileData
     public ElementDataOffsets ElementData { get; init; } = new();
     public ShopOffsets Shop { get; init; } = new();
     public GearOffsets Gear { get; init; } = new();
+    public RewardGearData RewardGear { get; init; } = new();
     /// <summary>Что сделать у NPC сразу после сдачи задания: номер задания → шаги.</summary>
     public Dictionary<int, QuestScript> QuestScripts { get; init; } = new();
     public UiOffsets Ui { get; init; } = new();
@@ -282,6 +283,8 @@ public sealed class GearOffsets
 {
     public uint WeaponKind { get; init; }
     public uint ArmorKind { get; init; }
+    /// <summary>Тип вещи в записи (у оружия — группа: мечи, луки…; у украшения — ожерелье, пояс, кольцо).</summary>
+    public uint MajorType { get; init; }
     public uint SubType { get; init; }
     public uint SubTypeEquipMask { get; init; }
     public uint WeaponRequirements { get; init; }
@@ -301,6 +304,37 @@ public sealed class GearOffsets
     public uint ArmorHp { get; init; }
     public uint ArmorMp { get; init; }
     public uint ArmorShopPrice { get; init; }
+    public uint DecorationKind { get; init; }
+    public uint DecorationRequirements { get; init; }
+    public uint DecorationClasses { get; init; }
+    public uint DecorationLevel { get; init; }
+    /// <summary>Физ. урон украшения — пара «от–до».</summary>
+    public uint DecorationDamage { get; init; }
+    public uint DecorationMagicDamage { get; init; }
+    public uint DecorationDefence { get; init; }
+    /// <summary>Маг. защиты — 5 пар «от–до», как у брони.</summary>
+    public uint DecorationMagicDefences { get; init; }
+    public uint DecorationDodge { get; init; }
+    public uint DecorationShopPrice { get; init; }
+}
+
+/// <summary>
+/// Какую награду задания брать по классу (номера классов — как в игре): виды брони (подтипы записи брони; подтипа нет ни в одном
+/// списке — броня для всех), кто какую броню носит, группы оружия класса, тип «кольцо» у украшений. Пусто — выбора нет: первая награда.
+/// </summary>
+public sealed class RewardGearData
+{
+    public List<uint> HeavyArmor { get; init; } = new();
+    public List<uint> LightArmor { get; init; } = new();
+    public List<uint> MagicArmor { get; init; } = new();
+    public List<int> HeavyClasses { get; init; } = new();
+    public List<int> LightClasses { get; init; } = new();
+    /// <summary>Носят магическую броню; им же — маг. оружие и кольца на маг. урон.</summary>
+    public List<int> MagicClasses { get; init; } = new();
+    /// <summary>Класс → группы оружия (тип записи оружия).</summary>
+    public Dictionary<int, List<uint>> ClassWeapons { get; init; } = new();
+    /// <summary>Тип украшения «кольцо»: у него важен урон, у остальных — защита.</summary>
+    public uint Ring { get; init; }
 }
 
 /// <summary>

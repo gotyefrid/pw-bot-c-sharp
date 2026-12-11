@@ -62,16 +62,35 @@ internal static class ShopCommands
 
     /// <summary>
     /// Что из сумки и наград принятых заданий лучше надетого у этого перса (как инструмент агента gear): что важно классу, надетое
-    /// (ценное — с причиной), оружие и броня в сумке и в наградах — можно ли надеть, лучше / хуже / спорно и почему. Только чтение.
+    /// (ценное — с причиной), оружие и броня в сумке и в наградах — можно ли надеть, лучше / хуже / спорно и почему; какую награду на
+    /// выбор бот возьмёт по классу. gear TID TID… — какую из этих вещей бот взял бы, будь они вариантами награды. Только чтение.
     /// </summary>
-    public static int Gear(ServerProfile profile, GameProcess game)
+    public static int Gear(ServerProfile profile, GameProcess game, string[] args)
     {
         var roots = GameRoots.Find(game, game.MainModuleBase, profile.Data);
         var reader = new WorldReader(game, roots, profile.Data);
         reader.Requests.Quests = true;
         var world = reader.Read();
-        var catalog = GearCatalog.FromGame(new ShopReader(game, roots, profile.Data), System.IO.Path.GetDirectoryName(game.MainModulePath)!,
-            profile.Data.GameFiles);
+        var shops = new ShopReader(game, roots, profile.Data);
+        var clients = NativeWindows.FindClientProcesses();
+        var tids = args.TakeWhile(a => a != "--server").Select(a => uint.TryParse(a, out var n) ? n : 0)
+            .Where(n => n > 0 && n != game.Pid && !clients.Contains((int)n)).ToList();
+        if (tids.Count > 0)
+        {
+            Console.WriteLine($"Класс {PlayerClasses.Name(world.Host.Class) ?? "?"}");
+            foreach (var tid in tids)
+            {
+                var g = shops.Wearable(tid);
+                Console.WriteLine(g is null ? $"  {tid}: не оружие, не броня, не украшение"
+                    : $"  {tid} «{g.Name}»: {g.Kind}, вид {g.Group}, ур. {g.Level}, классы 0x{g.Classes:X}, урон {g.DamageLow}–{g.DamageHigh}, " +
+                      $"маг. {g.MagicDamageLow}–{g.MagicDamageHigh}, защита {g.Defence}, маг. {g.MagicDefence}, уклонение {g.Dodge}");
+            }
+            var (pick, why) = QuestRewards.Pick(tids.Select(t => (IReadOnlyList<RewardItem>)[new RewardItem(t, 1)]).ToList(), world.Host.Class,
+                shops.Wearable, profile.Data.RewardGear);
+            Console.WriteLine($"Взял бы {pick + 1}: {why}");
+            return 0;
+        }
+        var catalog = GearCatalog.FromGame(shops, System.IO.Path.GetDirectoryName(game.MainModulePath)!, profile.Data.GameFiles);
         var important = GearCompare.Important(world.Host.Class);
         Console.WriteLine($"Класс {PlayerClasses.Name(world.Host.Class) ?? "?"}, ур. {world.Host.Level}; важно: {(important is null ? "?" : string.Join(", ", important))}");
         Console.WriteLine("Надето:");
@@ -84,6 +103,14 @@ internal static class ShopCommands
         Console.WriteLine(world.Quests is null ? "Награды: задания не читаются" : "Награды заданий:");
         foreach (var (quest, choice, o) in GearCompare.Rewards(world, catalog))
             Console.WriteLine($"  {quest.Id} «{quest.Name}», вариант {choice}: {o.Good.Name} (tid {o.Good.Tid}) [{o.Score}; {Verdict(o)}]");
+        foreach (var quest in world.Quests ?? [])
+        {
+            if (quest.RewardChoices is { Count: > 1 } choices)
+            {
+                var (pick, why) = QuestRewards.Pick(choices, world.Host.Class, shops.Wearable, profile.Data.RewardGear);
+                Console.WriteLine($"  {quest.Id} «{quest.Name}»: взял бы награду {pick + 1} из {choices.Count} — {why}");
+            }
+        }
         return 0;
     }
 
@@ -126,7 +153,6 @@ internal static class ShopCommands
         }
         return 0;
     }
-}
 
     /// <summary>
     /// Все записи справочника одного вида (номер списка, как «вид» у elem): номер и название — обходом всех корзин таблицы поиска.
@@ -163,3 +189,4 @@ internal static class ShopCommands
         Console.WriteLine($"Записей вида {kind}: {keys.Count}");
         return 0;
     }
+}

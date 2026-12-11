@@ -27,6 +27,12 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
     /// Мастера телепортации рядом с персом — видимые и по файлу клиента (снимок дальних не видит); null — без телепортов, пешком.
     /// </summary>
     public Func<WorldState, IReadOnlyList<TeleportMaster>>? Masters { get; init; }
+
+    /// <summary>Оружие, броня или украшение по tid — для выбора награды по классу; null — не читаем: первая награда.</summary>
+    public Func<uint, GearInfo?>? Gear { get; init; }
+
+    /// <summary>Что какому классу брать в награду (профиль сервера).</summary>
+    public RewardGearData RewardGear { get; init; } = new();
 }
 
 /// <summary>
@@ -42,6 +48,7 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
 /// «Выполнить одно из подзаданий» — берёт подзадание, которое разрешает игра. Убить ради предмета — бьёт, пока предметов в сумке
 /// заданий не хватает. У задания со скриптом (<see cref="QuestScript"/>) после
 /// сдачи в том же разговоре выполняет шаги «after» (<see cref="QuestStep"/>: выучить скилл, вывести питомца…), потом закрывает окно.
+/// Награду на выбор берёт по классу перса (<see cref="QuestRewards"/>).
 /// «Собрать»: предметы с мобов — бьёт, из ресурсов — копает ресурс, который их даёт (рядом нет — идёт к местам ресурса). «Дойти до
 /// места» — идёт в зону задания и ждёт там, пока игра засчитает: окно с одним вариантом — отвечает на месте, журнал сменился —
 /// засчитано; ничего за 30 с — откладывает, делает другие (сдаётся NPC — сдаёт, не примет — вернётся). «Подождать» — ждёт, пока
@@ -699,6 +706,17 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         return walking;
     }
 
+    // Награда на выбор (с 0) по классу перса — с причиной в лог; выбора нет или вещи не читаем — первая
+    private int RewardChoice(BrainContext c, IReadOnlyList<QuestInfo> quests)
+    {
+        if (quests.FirstOrDefault(q => q.Id == _dealTask) is not { } quest || quest.RewardChoices is not { Count: > 1 } choices
+            || _guide.Gear is not { } gear)
+            return 0;
+        var (choice, why) = QuestRewards.Pick(choices, c.World.Host.Class, gear, _guide.RewardGear);
+        c.Log.Info($"Задания: «{quest.Name}» — награда {choice + 1} из {choices.Count}: {why}");
+        return choice;
+    }
+
     // Разговор начат: подождать окно → взять или сдать → дождаться списка → закрыть окно
     private bool Dialog(BrainContext c, IReadOnlyList<QuestInfo> quests)
     {
@@ -713,7 +731,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             var open = c.World.NpcDialogOpen;
             if (open != true && c.Now - _stageAt < (open is null ? DialogWait : DealWait))
                 return true;
-            c.Send(_dealAccept ? new NpcAcceptTaskAction(_dealTask) : new NpcReturnTaskAction(_dealTask));
+            c.Send(_dealAccept ? new NpcAcceptTaskAction(_dealTask) : new NpcReturnTaskAction(_dealTask, RewardChoice(c, quests)));
             (_stage, _stageAt) = (Stage.Deal, c.Now);
             return true;
         }

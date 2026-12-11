@@ -18,15 +18,19 @@ public sealed record ShopGood(int Page, string? PageTitle, int Slot, int Index, 
     public GearInfo? Gear { get; init; }
 }
 
-/// <summary>Оружие или броня.</summary>
-public enum GearKind { Weapon, Armor }
+/// <summary>Оружие, броня или украшение (ожерелье, пояс, кольцо).</summary>
+public enum GearKind { Weapon, Armor, Decoration }
 
 /// <summary>
-/// Оружие или броня из справочника: куда надевается (<see cref="EquipSlot"/>, место экипировки), кому (маска классов, требования)
-/// и что даёт. Урон и защита — средние «от–до»; маг. защита — сумма средних пяти стихий.
+/// Оружие, броня или украшение из справочника: куда надевается (<see cref="EquipSlot"/>, место экипировки; у украшения не читаем),
+/// кому (маска классов, требования) и что даёт. Урон и защита — средние «от–до»; маг. защита — сумма средних пяти стихий.
 /// </summary>
 public sealed record GearInfo(uint Tid, string? Name, GearKind Kind, int EquipSlot)
 {
+    /// <summary>Вид: у оружия — группа (мечи, луки…), у брони — подтип (тяжёлый нагрудник, мантия…), у украшения — тип (кольцо…).</summary>
+    public uint Group { get; init; }
+    /// <summary>Уклонение (у украшений).</summary>
+    public int Dodge { get; init; }
     public int Level { get; init; }
     public uint Classes { get; init; }
     public int Strength { get; init; }
@@ -100,7 +104,10 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
     }
 
     /// <summary>Оружие или броня по tid; null — не оружие и не броня (или не читается).</summary>
-    public GearInfo? Gear(uint tid)
+    public GearInfo? Gear(uint tid) => Wearable(tid) is { Kind: not GearKind.Decoration } gear ? gear : null;
+
+    /// <summary>Оружие, броня или украшение по tid; null — другое (или не читается).</summary>
+    public GearInfo? Wearable(uint tid)
     {
         if (_gear.TryGetValue(tid, out var known))
             return known;
@@ -184,7 +191,7 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
     private GearInfo? ReadGear(uint tid)
     {
         var g = profile.Gear;
-        if (g.WeaponKind == 0 && g.ArmorKind == 0 || _records.Find(tid, out var kind) is not { } record)
+        if (g.WeaponKind == 0 && g.ArmorKind == 0 && g.DecorationKind == 0 || _records.Find(tid, out var kind) is not { } record)
             return null;
         if (kind == g.WeaponKind && g.WeaponDamage != 0)
         {
@@ -193,6 +200,7 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
             var req = g.WeaponRequirements;
             return new GearInfo(tid, RecordName(record), GearKind.Weapon, 0)
             {
+                Group = g.MajorType == 0 ? 0 : b.UInt32(g.MajorType),
                 Level = b.Int32(g.WeaponLevel),
                 Classes = b.UInt32(g.WeaponClasses),
                 Strength = b.Int32(req), Agility = b.Int32(req + 4), Energy = b.Int32(req + 8), Vitality = b.Int32(req + 12),
@@ -215,6 +223,7 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
                 magic += Average(b, g.ArmorMagicDefences + i * 8);
             return new GearInfo(tid, RecordName(record), GearKind.Armor, slot)
             {
+                Group = b.UInt32(g.SubType),
                 Level = b.Int32(g.ArmorLevel),
                 Classes = b.UInt32(g.ArmorClasses),
                 Strength = b.Int32(req), Agility = b.Int32(req + 4), Energy = b.Int32(req + 8), Vitality = b.Int32(req + 12),
@@ -223,6 +232,29 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
                 Hp = g.ArmorHp == 0 ? 0 : Average(b, g.ArmorHp),
                 Mp = g.ArmorMp == 0 ? 0 : Average(b, g.ArmorMp),
                 ShopPrice = g.ArmorShopPrice == 0 ? 0 : b.Int32(g.ArmorShopPrice),
+            };
+        }
+        if (kind == g.DecorationKind && g.DecorationDefence != 0)
+        {
+            var size = _records.SizeOf(kind);
+            var b = MemoryBlock.Read(memory, record, (int)size);
+            var req = g.DecorationRequirements;
+            var magic = 0;
+            for (uint i = 0; i < 5; i++)
+                magic += Average(b, g.DecorationMagicDefences + i * 8);
+            return new GearInfo(tid, RecordName(record), GearKind.Decoration, -1)
+            {
+                Group = g.MajorType == 0 ? 0 : b.UInt32(g.MajorType),
+                Level = b.Int32(g.DecorationLevel),
+                Classes = b.UInt32(g.DecorationClasses),
+                Strength = b.Int32(req), Agility = b.Int32(req + 4), Energy = b.Int32(req + 8), Vitality = b.Int32(req + 12),
+                // Урон у украшения — пара «от–до» (не три поля, как у оружия)
+                DamageLow = b.Int32(g.DecorationDamage), DamageHigh = b.Int32(g.DecorationDamage + 4),
+                MagicDamageLow = b.Int32(g.DecorationMagicDamage), MagicDamageHigh = b.Int32(g.DecorationMagicDamage + 4),
+                Defence = Average(b, g.DecorationDefence),
+                MagicDefence = magic,
+                Dodge = g.DecorationDodge == 0 ? 0 : Average(b, g.DecorationDodge),
+                ShopPrice = g.DecorationShopPrice == 0 ? 0 : b.Int32(g.DecorationShopPrice),
             };
         }
         return null;
