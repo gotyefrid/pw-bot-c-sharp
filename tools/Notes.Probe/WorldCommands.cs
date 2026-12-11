@@ -318,7 +318,12 @@ internal static class WorldCommands
             return 1;
         }
 
-        var reader = new WorldReader(game, GameRoots.Find(game, game.MainModuleBase, profile.Data), profile.Data);
+        var roots = GameRoots.Find(game, game.MainModuleBase, profile.Data);
+        var reader = new WorldReader(game, roots, profile.Data);
+        var guide = GuidePoints.LoadFromGameDirectory(Path.GetDirectoryName(game.MainModulePath)!, profile.Data.GameFiles, out _, out _);
+        var mines = MineSources.Read(game, roots, profile.Data, guide.Tids);
+        var names = new ShopReader(game, roots, profile.Data);
+        var here = reader.Read().Host.Position;
         foreach (var id in ids)
         {
             if (reader.ReadQuestCard(id) is not { } c)
@@ -356,6 +361,17 @@ internal static class WorldCommands
             Line("на выбор", List(q.RewardChoices, choice => "[" + string.Join(" + ", choice.Select(r => $"{r.Tid} ×{r.Count}")) + "]"));
             Line("подзадания", List(c.Parts, p => $"{p.Id} «{p.Name}»"));
             Line("одно из", List(q.Options, o => $"{o.Id} «{o.Name}»"));
+            foreach (var place in QuestPlaces.Of(c, guide, mines, here))
+            {
+                var what = place.Kind switch
+                {
+                    QuestPlaceKind.Giver => "даёт", QuestPlaceKind.Award => "сдать", QuestPlaceKind.Monster => "моб",
+                    QuestPlaceKind.Resource => place.ForItem == 0 ? "ресурс задания" : $"ресурс для {place.ForItem}", _ => "зона",
+                };
+                var name = place.Tid == 0 ? "" : $"{place.Tid} «{names.Name(place.Tid)}» ";
+                var at = place.At is { } p ? $"ближайшее на карте ({MapCoords.From(p).X:0}, {MapCoords.From(p).Y:0}), {p.HorizontalDistanceTo(here):0} м" : "мест не знаем";
+                Console.WriteLine($"  место — {what}: {name}{at}, всего мест {place.Known}" + (place.Map is { } m ? $", карта {m}" : ""));
+            }
         }
         return 0;
     }
