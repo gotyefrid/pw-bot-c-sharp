@@ -1010,6 +1010,38 @@ public class WorldReaderTests
         Assert.Equal(new NpcBody(5f, 5f), Assert.Single(Reader(p).Read().Npcs).Body);
     }
 
+    [Fact]
+    public void TargetBuffsAreReadFromItsVector()
+    {
+        // Вектор {начало, конец}: записи по 18 байт, номер — первые 2 байта
+        var p = new ProfileCatalog().Load("comeback146").Data;
+        var mob = ComebackWorldWithMob(p);
+        const uint records = 0x3005_0000;
+        _memory.WriteUInt32(0x1002_0000 + p.Host.TargetId, 0x80100018);
+        _memory.WriteUInt32(mob + p.Npc.Buffs, records);
+        _memory.WriteUInt32(mob + p.Npc.Buffs + 4, records + 2 * 18);
+        _memory.Map(records, 0x100);
+        _memory.WriteBytes(records, System.BitConverter.GetBytes((ushort)17));
+        _memory.WriteBytes(records + 18, System.BitConverter.GetBytes((ushort)18));
+
+        Assert.Equal([17, 18], Reader(p).Read().TargetBuffs);
+    }
+
+    [Fact]
+    public void TargetBuffsUnknownWithoutTargetOrOnGarbage()
+    {
+        var p = new ProfileCatalog().Load("comeback146").Data;
+        var mob = ComebackWorldWithMob(p);
+        Assert.Null(Reader(p).Read().TargetBuffs);
+
+        // Цель есть, вектор пуст — бафов нет; конец не кратен записи — читали посреди перезаписи
+        _memory.WriteUInt32(0x1002_0000 + p.Host.TargetId, 0x80100018);
+        Assert.Equal([], Reader(p).Read().TargetBuffs);
+        _memory.WriteUInt32(mob + p.Npc.Buffs, 0x3005_0000);
+        _memory.WriteUInt32(mob + p.Npc.Buffs + 4, 0x3005_0000 + 7);
+        Assert.Null(Reader(p).Read().TargetBuffs);
+    }
+
     [Theory]
     [InlineData("comeback146")] // модель не загрузилась — в ящике нули
     [InlineData("pwclassic136")] // поле не найдено для сервера

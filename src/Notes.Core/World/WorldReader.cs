@@ -34,6 +34,10 @@ public sealed class WorldReader
     // Окно чата держит до 200 сообщений; больше не читаем, даже если список прочитался криво
     private const int MaxChat = 256;
     private const int MaxChatText = 512;
+    // Запись бафа в векторе бафов: первые 2 байта — номер эффекта
+    private const uint BuffSize = 18;
+    // Значков над портретом столько не бывает: больше — вектор прочитался посреди перезаписи
+    private const uint MaxBuffs = 64;
 
     private readonly IMemory _memory;
     private readonly GameRoots _roots;
@@ -161,7 +165,24 @@ public sealed class WorldReader
             NpcTalk = dialogOpen == true ? _talk.Read() : null,
             SkillDialogOpen = ReadSkillDialogOpen(),
             Party = ReadParty(game, hostBlock) ?? PartyInfo.None,
+            TargetBuffs = _p.Npc.Buffs == 0 || npcs.FirstOrDefault(n => n.Wid == host.TargetWid) is not { } target
+                ? null
+                : ReadBuffs(target.Address + _p.Npc.Buffs),
         };
+    }
+
+    // Вектор бафов {начало, конец, …}: номера записей по порядку; не прочитался или похож на мусор — null
+    private IReadOnlyList<int>? ReadBuffs(uint vector)
+    {
+        if (!MemoryBlock.TryRead(_memory, vector, 8, out var v))
+            return null;
+        var begin = v.UInt32(0);
+        var size = v.UInt32(4) - begin;
+        if (size == 0)
+            return [];
+        if (size % BuffSize != 0 || size > MaxBuffs * BuffSize || !MemoryBlock.TryRead(_memory, begin, (int)size, out var records))
+            return null;
+        return Enumerable.Range(0, (int)(size / BuffSize)).Select(i => (int)records.UInt16((uint)i * BuffSize)).ToList();
     }
 
     /// <summary>

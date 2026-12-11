@@ -102,6 +102,12 @@ public sealed record WorldState(
 
     public NpcInfo? Target => Host.TargetWid == 0 ? null : Npcs.FirstOrDefault(n => n.Wid == Host.TargetWid);
 
+    /// <summary>
+    /// Номера бафов и дебафов цели (как в configs\buff_str.txt). Клиент знает их только у выделенной цели, моба или пета;
+    /// null — неизвестно: цели нет, в цели игрок или место бафов на этом сервере не найдено.
+    /// </summary>
+    public IReadOnlyList<int>? TargetBuffs { get; init; }
+
     public IEnumerable<NpcInfo> Mobs => Npcs.Where(n => n.Kind == NpcKind.Mob);
 
     /// <summary>
