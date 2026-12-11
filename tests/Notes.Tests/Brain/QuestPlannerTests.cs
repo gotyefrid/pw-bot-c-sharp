@@ -32,9 +32,11 @@ public class QuestPlannerTests
         return q;
     }
 
-    private QuestPlan Plan(IEnumerable<QuestInfo> taken, IEnumerable<QuestInfo> offers)
-        => QuestPlanner.Plan(new FakeWorld().Snapshot(), taken, offers, id => _cards.TryGetValue(id, out var c) ? c : null,
-            (card, at) => QuestPlaces.Of(card, _guide, MineSources.Empty, at), new Position(0, 0, 0));
+    private readonly FakeWorld _world = new();
+
+    private QuestPlan Plan(IEnumerable<QuestInfo> taken, IEnumerable<QuestInfo> offers, ICollection<int>? reached = null)
+        => QuestPlanner.Plan(_world.Snapshot(), taken, offers, id => _cards.TryGetValue(id, out var c) ? c : null,
+            (card, at) => QuestPlaces.Of(card, _guide, MineSources.Empty, at), new Position(0, 0, 0), reached);
 
     private static string[] Steps(QuestPlan plan) => plan.Steps.Select(s => s.What).ToArray();
 
@@ -90,5 +92,27 @@ public class QuestPlannerTests
         Assert.Equal("«Потерянное»: убить", plan.Steps.Last(s => s.Kind == QuestStepKind.Do).What);
         Assert.Null(plan.Steps.Single(s => s.What == "«Потерянное»: убить").Distance);
         Assert.Contains(plan.Notes, n => n.StartsWith("«Потерянное»: где убить", System.StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Reached_place_goes_to_turn_in()
+    {
+        var q = new QuestInfo(1, "Дойти", 0, QuestGoals.Reach, Elder, [], []);
+        _cards[1] = new QuestCard(q) { Zones = [new QuestZone(new Position(40, 0, -5), new Position(50, 10, 5))] };
+
+        Assert.Equal(["«Дойти»: дойти до места", "сдать «Дойти»"], Steps(Plan([q], [])));
+        Assert.Equal(45f, Plan([q], []).Steps[0].Distance);
+        Assert.Equal(["сдать «Дойти»"], Steps(Plan([q], [], reached: [1])));
+    }
+
+    [Fact]
+    public void Wait_ends_by_time_since_taken()
+    {
+        var q = new QuestInfo(1, "Ждать", 0, QuestGoals.Instant, Elder, [], []) { TakenAt = _world.Time };
+        _cards[1] = new QuestCard(q) { WaitSeconds = 60 };
+
+        Assert.Equal(["«Ждать»: подождать 60 с", "сдать «Ждать»"], Steps(Plan([q], [])));
+        _world.Wait(61);
+        Assert.Equal(["сдать «Ждать»"], Steps(Plan([q], [])));
     }
 }

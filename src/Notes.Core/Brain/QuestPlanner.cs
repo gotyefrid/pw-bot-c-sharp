@@ -42,17 +42,21 @@ public static class QuestPlanner
     /// <summary>
     /// План для персонажа в <paramref name="from"/>: <paramref name="taken"/> — принятые задания (с прогрессом из снимка
     /// <paramref name="w"/>), <paramref name="offers"/> — которые можно взять. <paramref name="card"/> — карточка по номеру,
-    /// <paramref name="places"/> — места задания, ближайшие к точке.
+    /// <paramref name="places"/> — места задания, ближайшие к точке. <paramref name="reached"/> — задания «дойти до места», где
+    /// персонаж уже побывал (игра это засчитала).
     /// </summary>
     public static QuestPlan Plan(WorldState w, IEnumerable<QuestInfo> taken, IEnumerable<QuestInfo> offers, Func<int, QuestCard?> card,
-        Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, Position from)
+        Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, Position from, ICollection<int>? reached = null)
     {
         var notes = new List<string>();
         var nodes = new List<Node>();
         var journal = taken.ToList();
         // Действует подзадание: у задания из подзаданий своей цели нет
         foreach (var q in journal.Where(q => q.Goal != QuestGoals.Parts))
-            nodes.AddRange(Work(w, q, card(q.Id), done: Done(w, q), taken: null, notes));
+        {
+            var c = card(q.Id);
+            nodes.AddRange(Work(w, q, c, done: Done(w, q, c, reached), taken: null, notes));
+        }
         foreach (var q in offers.Where(o => journal.All(t => t.Id != o.Id)))
         {
             var c = card(q.Id);
@@ -101,10 +105,12 @@ public static class QuestPlanner
         return steps;
     }
 
-    // Цель принятого задания выполнена: все мобы (или их предметы) и все предметы собраны
-    private static bool Done(WorldState w, QuestInfo q) => q.Goal switch
+    // Цель принятого задания выполнена: все мобы (или их предметы) и все предметы собраны; до места дошли; время ожидания прошло
+    private static bool Done(WorldState w, QuestInfo q, QuestCard? c, ICollection<int>? reached) => q.Goal switch
     {
         QuestGoals.Kill or QuestGoals.Collect => q.Monsters.All(m => QuestBehavior.Enough(w, m)) && q.Items.All(i => w.QuestItemHave(i) >= i.Need),
+        QuestGoals.Reach => reached?.Contains(q.Id) == true,
+        QuestGoals.Instant => c?.WaitSeconds is > 0 and var seconds && q.TakenAt is { } at && w.Time >= at.UtcDateTime.AddSeconds(seconds),
         _ => false,
     };
 
