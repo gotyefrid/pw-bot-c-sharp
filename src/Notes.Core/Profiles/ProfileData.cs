@@ -391,6 +391,8 @@ public sealed class HostOffsets
     public uint Mp { get; init; }
     public uint MaxHp { get; init; }
     public uint MaxMp { get; init; }
+    /// <summary>Бафы и дебафы перса: вектор записей по 18 байт, номер эффекта — первые 2 байта; 0 — не найдено.</summary>
+    public uint Buffs { get; init; }
     /// <summary>Опыт на текущем уровне (int). 0 — не найдено.</summary>
     public uint Exp { get; init; }
     /// <summary>Ярость (ци) — int 0…399, 100 — одна капля. 0 — не найдено.</summary>
@@ -622,6 +624,8 @@ public sealed class NpcOffsets
     /// радиус и рост тела NPC (<see cref="World.NpcInfo.Body"/>); 0 — не найдено.
     /// </summary>
     public uint Extents { get; init; }
+    /// <summary>Бафы и дебафы моба или пета — как <see cref="HostOffsets.Buffs"/>, только у выделенной цели; 0 — не найдено.</summary>
+    public uint Buffs { get; init; }
 }
 
 /// <summary>
