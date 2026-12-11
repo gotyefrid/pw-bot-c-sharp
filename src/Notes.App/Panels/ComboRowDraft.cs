@@ -94,6 +94,18 @@ public sealed class ComboRowDraft : ObservableObject
         }
     }
 
+    public bool WaitConfirm
+    {
+        get => _row.WaitConfirm;
+        set
+        {
+            if (_row.WaitConfirm == value)
+                return;
+            _row.WaitConfirm = value;
+            OnPropertyChanged();
+        }
+    }
+
     public sealed record RepeatChoice(ComboRepeat Repeat, string Title);
 
     public IReadOnlyList<RepeatChoice> Repeats { get; } =

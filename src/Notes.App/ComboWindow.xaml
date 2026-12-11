@@ -83,7 +83,14 @@
                 </DataTemplate>
               </GridViewColumn.CellTemplate>
             </GridViewColumn>
-            <GridViewColumn Header="Как часто" Width="100" DisplayMemberBinding="{Binding RepeatText}" />
+            <GridViewColumn Header="Как часто" Width="100">
+              <GridViewColumn.CellTemplate>
+                <DataTemplate>
+                  <!-- «…, без подтверждения» не влезает в ширину — переносится, как условия -->
+                  <TextBlock Text="{Binding RepeatText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                </DataTemplate>
+              </GridViewColumn.CellTemplate>
+            </GridViewColumn>
             <GridViewColumn Header="Ждать" Width="55">
               <GridViewColumn.CellTemplate>
                 <DataTemplate>
