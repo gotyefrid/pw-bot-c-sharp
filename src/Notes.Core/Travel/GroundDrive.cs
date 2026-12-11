@@ -490,9 +490,21 @@ public sealed class GroundDrive : IDrive
                 }
                 return;
             case NavRouteStatus.GoalOff:
-                // Точка участка вне сетки (в скале, в теле) — к ней напрямик, у неё — следующий участок
+                // Точка участка вне сетки (в скале, в теле) — на LegStep ближе к персу по той же прямой, но не ближе LegNear (иначе
+                // участок сразу кончится); вся прямая в скале — к точке напрямик, у неё — следующий участок
                 if (_leg != _goal)
+                {
+                    var length = Flat(at, _leg);
+                    if (length - LegStep >= LegNear)
+                    {
+                        var k = (length - LegStep) / length;
+                        (_leg, _force) = (LegPoint(at.X + (_leg.X - at.X) * k, at.Y + (_leg.Y - at.Y) * k, at.Height), true);
+                        Log($"Участок: точка вне сетки — ближе, {length - LegStep:0} м по прямой к цели");
+                        return;
+                    }
                     GoDirect(now, at, $"участок: {route.Reason} — напрямик");
+                    Log($"Участок: вся прямая вне сетки — иду напрямик ({route.Reason})");
+                }
                 else
                     Fail($"не дойти: {route.Reason}", at, swim);
                 return;

@@ -321,6 +321,26 @@ public class GroundDriveTests
     }
 
     [Fact]
+    public void LegPointInRock_MovesCloserInsteadOfDirect()
+    {
+        // Цель за 400 м; на прямой от 150 до 250 м — скала (вне сетки): точка участка (200 м) отходит к персу до 144 м
+        var map = new ScriptMap
+        {
+            PathTo = (from, to) => to.X is > 150 and < 250
+                ? NavRoute.Fail(NavRouteStatus.GoalOff, "цель вне сетки", 1)
+                : ScriptMap.Route(from, NavRouteStatus.Found, 1, (to.X, to.Y)),
+        };
+        var drive = new GroundDrive(map, Bricks.Flat(0), At(400, 0));
+        var run = new DriveRun(drive, new FakeBody(Bricks.Flat(0), At(0, 0)));
+
+        run.Go(2);
+
+        Assert.Equal(DriveStatus.Walking, drive.State.Status);
+        Assert.Contains("ближе, 144 м", run.Text);
+        Assert.DoesNotContain("напрямик", run.Text);
+    }
+
+    [Fact]
     public void LegEndsAtEdgeOfBuiltThenDirectAndQuadAheadIsBuilt()
     {
         // Построено до x 100 (квадрат 1), дальше — квадрат 2 без сетки: участок — до края готового, дальше напрямик и стройка заранее
