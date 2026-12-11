@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Linq;
 using System.Windows.Media;
 using Notes.App.Mvvm;
@@ -139,11 +140,41 @@ public sealed class ComboConditionLine(ComboCondition condition, ObservableColle
 
     public bool AboutSkill => Condition.AboutSkill;
 
-    public bool AboutNumber => !Condition.AboutSkill && !Condition.AboutEffect;
+    public bool AboutNumber => !Condition.AboutSkill && !Condition.AboutEffect && !Condition.AboutBuff;
 
     public bool AboutEffect => Condition.AboutEffect;
 
-    /// <summary>Эффект моба: true — «нет».</summary>
+    public bool AboutBuff => Condition.AboutBuff;
+
+    /// <summary>
+    /// Баф цели для выбора в окне: номер строкой, как имя варианта списка; проверка не про баф — null, чтобы список бафов не
+    /// собирался зря при каждой правке числа.
+    /// </summary>
+    public string? BuffId
+    {
+        get => AboutBuff ? Value.ToString(CultureInfo.InvariantCulture) : null;
+        set
+        {
+            if (AboutBuff && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var id))
+                Value = id;
+        }
+    }
+
+    /// <summary>Баф цели: название выбранного — пишется при выборе (номер — в <see cref="BuffId"/>).</summary>
+    public string BuffName
+    {
+        get => Condition.BuffName;
+        set
+        {
+            if (Condition.BuffName == (value ?? ""))
+                return;
+            Condition.BuffName = value ?? "";
+            OnPropertyChanged();
+            edited();
+        }
+    }
+
+    /// <summary>Эффект моба и баф цели: true — «нет».</summary>
     public bool Below
     {
         get => Condition.Below;
@@ -184,6 +215,7 @@ public sealed class ComboConditionLine(ComboCondition condition, ObservableColle
                 return;
             Condition.Value = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(BuffId));
             edited();
         }
     }
@@ -210,6 +242,9 @@ public sealed class ComboConditionLine(ComboCondition condition, ObservableColle
         OnPropertyChanged(nameof(AboutSkill));
         OnPropertyChanged(nameof(AboutNumber));
         OnPropertyChanged(nameof(AboutEffect));
+        OnPropertyChanged(nameof(AboutBuff));
+        OnPropertyChanged(nameof(BuffId));
+        OnPropertyChanged(nameof(BuffName));
         OnPropertyChanged(nameof(Below));
         OnPropertyChanged(nameof(Compare));
         OnPropertyChanged(nameof(Value));

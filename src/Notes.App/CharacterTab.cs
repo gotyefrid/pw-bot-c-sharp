@@ -161,13 +161,15 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Route = new RoutePanel(() => Settings, () => _lastWorld,
             () => IsRunning ? _connection?.Bot?.Brain.Part<IRouteProgress>()?.Index : null, _spots, _log, SettingsEdited,
             _routes, () => _config.Character, dialogs);
-        Combos = new ComboPanel(() => Settings, () => _lastWorld, () => _profile, Farm.SkillImage, _log, SettingsEdited, _combos, dialogs);
-        PetSkills = new PetSkillsPanel(() => Settings, () => _lastWorld, Farm.SkillImage, _log, SettingsEdited);
+        // Бафы клиента — для выбора в условиях связки и кликера; справочник читается при первом открытии списка
+        Func<IReadOnlyList<PickOption>> buffs = () => PickLists.Buffs(_connection?.Buffs, Farm.ToImage);
+        Combos = new ComboPanel(() => Settings, () => _lastWorld, () => _profile, Farm.SkillImage, _log, SettingsEdited, _combos, dialogs, buffs);
+        PetSkills = new PetSkillsPanel(() => Settings, () => _lastWorld, Farm.SkillImage, _log, SettingsEdited, buffs);
         Clicker = new ClickerPanel(() => Settings,
             () => IsRunning ? _connection?.Bot?.Brain.Part<IClickerProgress>()?.Current : null,
             new ClickerChoices(() => Farm.LootOptions(), () => Route.RouteOptions(), () => Farm.TargetOptions(),
                 () => PickLists.Foods(_lastWorld?.Inventory ?? []), () => PickLists.Skills(_lastWorld?.Skills ?? []),
-                () => PickLists.PartyMembers(_lastWorld), () => PickLists.PartyTargets(_lastWorld)), SettingsEdited, dialogs);
+                () => PickLists.PartyMembers(_lastWorld), () => PickLists.PartyTargets(_lastWorld), buffs), SettingsEdited, dialogs);
         Quests = new QuestsPanel(() => Settings, () => _lastWorld, SettingsEdited);
         Chat = new ChatPanel(() => _config.App.ChatNotify, () => _profile, SaveSettings, _chatLog);
         Farm.Load();

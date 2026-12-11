@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Windows.Media;
 using Notes.Core.Clicker;
+using Notes.Core.GameFiles;
 using Notes.Core.World;
 
 namespace Notes.App.Panels;
@@ -50,6 +53,11 @@ public static class PickLists
     /// <summary>Изученные скиллы персонажа по названиям из игры (ещё не загрузились — «скилл 123»); имя варианта — ID.</summary>
     public static List<PickOption> Skills(IEnumerable<SkillInfo> skills)
         => skills.Select(s => new PickOption(s.Id.ToString(), s.Name ?? $"скилл {s.Id}")).ToList();
+
+    /// <summary>Бафы и дебафы клиента по номеру, с иконками: имя варианта — номер, в тексте — название и номер (их бывает по два одинаковых).</summary>
+    public static List<PickOption> Buffs(BuffCatalog? buffs, Func<IconImage?, ImageSource?> image)
+        => buffs is null ? []
+            : buffs.All.Select(b => new PickOption(b.Id.ToString(CultureInfo.InvariantCulture), $"{b.Name} ({b.Id})", image(buffs.Icon(b.Id)))).ToList();
 
     /// <summary>Члены пати, кроме самого персонажа: имя варианта — ник, рядом класс и уровень.</summary>
     public static List<PickOption> PartyMembers(WorldState? world)

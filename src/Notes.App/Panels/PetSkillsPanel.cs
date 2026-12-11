@@ -24,6 +24,7 @@ public sealed class PetSkillsPanel : ObservableObject
     private readonly Func<BotSettings> _settings;
     private readonly Func<WorldState?> _world;
     private readonly Func<int, ImageSource?> _icon;
+    private readonly Func<IReadOnlyList<PickOption>> _buffs;
     private readonly ILogger _log;
     private readonly Action _edited;
     private ComboLine? _selectedRow;
@@ -33,8 +34,11 @@ public sealed class PetSkillsPanel : ObservableObject
     /// <param name="world">Последний снимок; null — мир не читается (скиллы — только из строк, без иконок).</param>
     /// <param name="icon">Картинка иконки скилла; null — нет.</param>
     /// <param name="edited">Правка настроек из этого окна.</param>
-    public PetSkillsPanel(Func<BotSettings> settings, Func<WorldState?> world, Func<int, ImageSource?> icon, ILogger log, Action edited)
+    /// <param name="buffs">Бафы клиента — для условия «баф/дебаф у цели».</param>
+    public PetSkillsPanel(Func<BotSettings> settings, Func<WorldState?> world, Func<int, ImageSource?> icon, ILogger log, Action edited,
+        Func<IReadOnlyList<PickOption>> buffs)
     {
+        _buffs = buffs;
         _settings = settings;
         _world = world;
         _icon = icon;
@@ -125,7 +129,7 @@ public sealed class PetSkillsPanel : ObservableObject
             LoadSkills();
             line.Show(SkillChoices.FirstOrDefault(s => s.Id == row.SkillId));
             return null;
-        }, pet: true);
+        }, pet: true, buffs: _buffs);
         _editing = draft;
         try
         {

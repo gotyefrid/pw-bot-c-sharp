@@ -31,6 +31,7 @@ public sealed class ComboPanel : ObservableObject, IDisposable
     private readonly Func<WorldState?> _world;
     private readonly Func<ServerProfile> _profile;
     private readonly Func<int, ImageSource?> _icon;
+    private readonly Func<IReadOnlyList<PickOption>> _buffs;
     private readonly ILogger _log;
     private readonly Action _edited;
     private readonly ComboStore _store;
@@ -46,9 +47,11 @@ public sealed class ComboPanel : ObservableObject, IDisposable
     /// <param name="icon">Картинка иконки скилла; null — нет.</param>
     /// <param name="edited">Правка настроек из этого окна.</param>
     /// <param name="store">Общий файл связок.</param>
+    /// <param name="buffs">Бафы клиента — для условия «баф/дебаф у цели».</param>
     public ComboPanel(Func<BotSettings> settings, Func<WorldState?> world, Func<ServerProfile> profile, Func<int, ImageSource?> icon,
-        ILogger log, Action edited, ComboStore store, IDialogs dialogs)
+        ILogger log, Action edited, ComboStore store, IDialogs dialogs, Func<IReadOnlyList<PickOption>> buffs)
     {
+        _buffs = buffs;
         _settings = settings;
         _world = world;
         _profile = profile;
@@ -350,7 +353,7 @@ public sealed class ComboPanel : ObservableObject, IDisposable
             // Строки могли пересобраться (файл перечитан), а строка та же: правим её строку в таблице
             RowEdited(Rows.FirstOrDefault(l => l.Row == row) ?? line);
             return null;
-        });
+        }, buffs: _buffs);
         _editing = draft;
         try
         {

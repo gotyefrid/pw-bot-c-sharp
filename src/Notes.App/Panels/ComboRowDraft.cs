@@ -24,9 +24,12 @@ public sealed class ComboRowDraft : ObservableObject
     /// <param name="conditionSkills">Скиллы для проверок про скилл (общий список панели).</param>
     /// <param name="save">Записать правку в строку; вернуть, почему не вышло (null — записано).</param>
     /// <param name="pet">Строка скиллов пета: свой заголовок и подсказка, без «ждать» (у пета нет очереди).</param>
+    /// <param name="buffs">Бафы клиента для условия «баф/дебаф у цели»; нет — список пуст.</param>
     public ComboRowDraft(int number, ComboRow row, ObservableCollection<ComboSkillChoice> skills,
-        ObservableCollection<ComboSkillChoice> conditionSkills, Func<ComboRow, string?> save, bool pet = false)
+        ObservableCollection<ComboSkillChoice> conditionSkills, Func<ComboRow, string?> save, bool pet = false,
+        Func<IReadOnlyList<PickOption>>? buffs = null)
     {
+        BuffOptions = buffs ?? (() => []);
         _row = ComboEditing.Copy(row);
         _save = save;
         Title = pet ? $"Строка {number} скиллов пета" : $"Строка {number} связки";
@@ -69,6 +72,9 @@ public sealed class ComboRowDraft : ObservableObject
             OnPropertyChanged();
         }
     }
+
+    /// <summary>Бафы клиента для условия «баф/дебаф у цели» — берутся при открытии списка.</summary>
+    public Func<IReadOnlyList<PickOption>> BuffOptions { get; }
 
     /// <summary>Условия строки: все сразу; пусто — всегда.</summary>
     public ObservableCollection<ComboConditionLine> Conditions { get; } = new();

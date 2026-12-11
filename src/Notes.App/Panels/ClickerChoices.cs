@@ -15,6 +15,7 @@ namespace Notes.App.Panels;
 /// <param name="Skills">Изученные скиллы персонажа.</param>
 /// <param name="PartyMembers">Члены пати, кроме самого персонажа.</param>
 /// <param name="PartyTargets">«Пати: взять в цель»: «любого первого по условию» и члены пати.</param>
+/// <param name="Buffs">Бафы и дебафы клиента с иконками.</param>
 public sealed record ClickerChoices(
     Func<IReadOnlyList<PickOption>> Loot,
     Func<IReadOnlyList<PickOption>> Resources,
@@ -22,4 +23,5 @@ public sealed record ClickerChoices(
     Func<IReadOnlyList<PickOption>> Foods,
     Func<IReadOnlyList<PickOption>> Skills,
     Func<IReadOnlyList<PickOption>> PartyMembers,
-    Func<IReadOnlyList<PickOption>> PartyTargets);
+    Func<IReadOnlyList<PickOption>> PartyTargets,
+    Func<IReadOnlyList<PickOption>> Buffs);

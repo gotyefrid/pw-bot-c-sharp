@@ -245,7 +245,8 @@ public sealed class FarmPanel : ObservableObject
     /// <summary>Картинка иконки скилла для окна (одна на иконку); null — иконки нет.</summary>
     public ImageSource? SkillImage(int id) => ToImage(_skillIcon(id));
 
-    private ImageSource? ToImage(IconImage? icon)
+    /// <summary>Иконка игры — картинкой для окна (одна на иконку); null — иконки нет.</summary>
+    public ImageSource? ToImage(IconImage? icon)
     {
         if (icon is null)
             return null;

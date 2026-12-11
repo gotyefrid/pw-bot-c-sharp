@@ -57,6 +57,8 @@ public sealed partial class ClientConnection : IDisposable
     private readonly WorldMonitor _monitor;
     private volatile SkillNames _skillNames = SkillNames.Empty;
     private volatile SkillIcons _skillIcons = SkillIcons.Empty;
+    // Справочник бафов нужен только окну (выбор бафа в условии) — читается при первом вопросе
+    private readonly Lazy<BuffCatalog> _buffs;
     // Строки окон игры (шаблон «Вы говорите с …») — читаются при первом шёпоте
     private volatile UiStrings? _uiStrings;
     private RunningBot? _bot;
@@ -100,6 +102,7 @@ public sealed partial class ClientConnection : IDisposable
             WorldUpdated?.Invoke(world);
         };
         _monitor.Failed += message => WorldFailed?.Invoke(message);
+        _buffs = new Lazy<BuffCatalog>(LoadBuffs);
     }
 
     /// <summary>Открыть клиент для чтения. Снимки пойдут после <see cref="Start"/> — сначала подписаться на события.</summary>
@@ -147,6 +150,19 @@ public sealed partial class ClientConnection : IDisposable
 
     /// <summary>Иконки скиллов клиента; пока не загрузились (или их нет) — пусто.</summary>
     public SkillIcons SkillIcons => _skillIcons;
+
+    /// <summary>Бафы и дебафы клиента (названия, иконки): читаются при первом вопросе; не прочитались — пусто.</summary>
+    public BuffCatalog Buffs => _buffs.Value;
+
+    private BuffCatalog LoadBuffs()
+    {
+        var buffs = BuffCatalog.Load(_game, _profile, out var problem);
+        if (problem is not null)
+            _log.Warning($"Бафы: {problem} (названий {buffs.All.Count}, иконок {buffs.IconCount})");
+        else
+            _log.Debug($"Бафы: названий {buffs.All.Count}, иконок {buffs.IconCount}");
+        return buffs;
+    }
 
     /// <summary>Текущий бот; null — не запущен.</summary>
     public RunningBot? Bot
