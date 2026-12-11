@@ -371,7 +371,8 @@ public sealed class GroundDrive : IDrive
         {
             if (_waitSince is not { } since)
                 return Emit();
-            if (now - since < LoadingWait)
+            // Сетка грузится — ждём LoadingWait, потом напрямик; напрямик нельзя (настройка) — ждём, сколько нужно
+            if (now - since < LoadingWait || !_costs.DirectWhileBuilding)
             {
                 Send(Stand(at, swim));
                 return Emit();
@@ -459,11 +460,17 @@ public sealed class GroundDrive : IDrive
         switch (route.Status)
         {
             case NavRouteStatus.NoMesh:
+                var building = $"строится карта квадрата {route.Quad} (готово {(route.Built ?? 0) * 100:0} %)";
+                if (!_costs.DirectWhileBuilding)
+                {
+                    WaitMesh(now, building);
+                    return;
+                }
                 GoDirect(now, at, $"нет сетки: квадрат {route.Quad} строится");
                 if (_noMeshLog is null || now - _noMeshLog >= NoMeshLogEvery)
                 {
                     _noMeshLog = now;
-                    Down($"Автопуть не работает: строится карта квадрата {route.Quad} (готово {(route.Built ?? 0) * 100:0} %) — иду напрямик");
+                    Down($"Автопуть не работает: {building} — иду напрямик");
                 }
                 return;
             case NavRouteStatus.Loading:
@@ -541,6 +548,20 @@ public sealed class GroundDrive : IDrive
         if (!quiet)
             Log($"{(wasDirect ? "Автопуть работает. " : "")}Путь{(why is null ? "" : $" ({why})")}: {route.Length:0} м, ~{route.Seconds:0} с, "
                 + $"точек {route.Points.Count}{(route.Status == NavRouteStatus.Found ? "" : " — " + route.Reason)}");
+    }
+
+    // Напрямик нельзя (настройка): стоять и ждать карту — поиск повторяется сам, карта готова — путь по ней
+    private void WaitMesh(DateTime now, string building)
+    {
+        if (_status != DriveStatus.Waiting)
+            (_status, _route, _next, _peek) = (DriveStatus.Waiting, null, 0, null);
+        _waitSince ??= now;
+        _reason = $"жду: {building}";
+        if (_noMeshLog is null || now - _noMeshLog >= NoMeshLogEvery)
+        {
+            _noMeshLog = now;
+            Log($"Жду: {building} — напрямик не иду (выключено в «Автопуть»)");
+        }
     }
 
     private void GoDirect(DateTime now, Position at, string reason)

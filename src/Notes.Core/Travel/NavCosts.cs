@@ -37,6 +37,12 @@ public sealed record NavCosts
     /// <summary>Переходы-прыжки (<see cref="NavArea.Jump"/>, <see cref="NavArea.Jump2"/>, <see cref="NavArea.SlopeJump"/>): галочка «Прыгать».</summary>
     public bool Jumps { get; init; }
 
+    /// <summary>
+    /// Карта места ещё строится (или сетка не загрузилась) — идти напрямик; false — стоять и ждать карту: напрямик перс может
+    /// забрести туда, откуда потом и по сетке не выйти. Настройка «Идти напрямик, пока строится карта».
+    /// </summary>
+    public bool DirectWhileBuilding { get; init; } = true;
+
     /// <summary>Переходы-спуски с края (<see cref="NavArea.Descent"/>): клавиша не нужна — по умолчанию да.</summary>
     public bool Descents { get; init; } = true;
 

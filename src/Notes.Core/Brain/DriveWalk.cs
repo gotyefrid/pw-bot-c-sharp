@@ -149,8 +149,14 @@ public sealed class DriveWalk
             Air = air || c.World.Host.Flying == true ? new AirCosts() : null,
         };
 
-    /// <summary>Цены пути по земле для всех походов мозга: прыжки — по галочке «Прыгать», спуски с края — всегда.</summary>
-    public static NavCosts Costs(BrainContext c) => new() { Jumps = c.Settings.Walk.Jumps };
+    /// <summary>
+    /// Цены пути по земле для всех походов мозга: прыжки — по галочке «Прыгать», спуски с края — всегда; напрямик, пока строится
+    /// карта, — по галочке «Идти напрямик, пока строится карта».
+    /// </summary>
+    public static NavCosts Costs(BrainContext c) => Costs(c.Settings.Walk);
+
+    /// <summary>Цены пути по настройкам «Автопуть» (мозг и агент).</summary>
+    public static NavCosts Costs(Settings.WalkSettings walk) => new() { Jumps = walk.Jumps, DirectWhileBuilding = walk.DirectWhileBuilding };
 
     /// <summary>Итог своего действия (поведение отдаёт все свои итоги — чужие походы здесь не в счёт).</summary>
     public void OnOutcome(BrainContext c, ActionOutcome outcome)

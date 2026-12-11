@@ -587,6 +587,12 @@ public sealed class WalkSettings : SettingsPart
     /// </summary>
     public bool AvoidAggro { get => _avoidAggro; set => Set(ref _avoidAggro, value); }
 
+    private bool _directWhileBuilding = true;
+    /// <summary>
+    /// Пока карта места строится (или сетка грузится) — идти напрямик; выключено — стоять и ждать карту (<see cref="Travel.NavCosts.DirectWhileBuilding"/>).
+    /// </summary>
+    public bool DirectWhileBuilding { get => _directWhileBuilding; set => Set(ref _directWhileBuilding, value); }
+
     private int _aggroMargin = 5;
     /// <summary>Запас к радиусу агра моба, м: при обходе и зона моба у ресурсов (<see cref="Brain.DangerZones"/>) — один на всё.</summary>
     public int AggroMargin { get => _aggroMargin; set => Set(ref _aggroMargin, value); }

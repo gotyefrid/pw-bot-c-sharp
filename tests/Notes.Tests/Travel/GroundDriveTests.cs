@@ -260,6 +260,36 @@ public class GroundDriveTests
     }
 
     [Fact]
+    public void DirectOff_NoMeshStandsAndWaitsThenWalksByMesh()
+    {
+        var map = new ScriptMap { Path = _ => NavRoute.Fail(NavRouteStatus.NoMesh, "нет сетки", 2) };
+        var drive = new GroundDrive(map, Bricks.Flat(0), At(20, 0), new DriveOptions { Costs = new NavCosts { DirectWhileBuilding = false } });
+        var run = new DriveRun(drive, new FakeBody(Bricks.Flat(0), At(0, 0)));
+
+        Assert.Equal(DriveStatus.Waiting, run.Go(40).Status);
+        Assert.All(run.Commands, c => Assert.Equal(DriveMove.Stand, c.Move));
+        Assert.Equal(2, run.Log.Count(l => l.StartsWith("Жду: строится карта квадрата 2", StringComparison.Ordinal)));
+        Assert.StartsWith("жду: строится карта", drive.State.Reason);
+
+        map.Path = from => ScriptMap.Route(from, NavRouteStatus.Found, 1, (20, 0));
+        Assert.Equal(DriveStatus.Arrived, run.Go(10).Status);
+        Assert.DoesNotContain("напрямик:", run.Text);
+        Assert.DoesNotContain("иду напрямик", run.Text);
+    }
+
+    [Fact]
+    public void DirectOff_LoadingWaitsPastLoadingWait()
+    {
+        var map = new ScriptMap();
+        var drive = new GroundDrive(map, Bricks.Flat(0), At(20, 0), new DriveOptions { Costs = new NavCosts { DirectWhileBuilding = false } });
+        var run = new DriveRun(drive, new FakeBody(Bricks.Flat(0), At(0, 0)));
+
+        Assert.Equal(DriveStatus.Waiting, run.Go(30).Status);
+        Assert.All(run.Commands, c => Assert.Equal(DriveMove.Stand, c.Move));
+        Assert.DoesNotContain("напрямик", run.Text);
+    }
+
+    [Fact]
     public void LoadingThenReadyWalks()
     {
         var map = new ScriptMap();
