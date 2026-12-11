@@ -149,9 +149,14 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         var world = WithQuests(place);
         bool? canTake = null;
         string? why = null;
-        if (agent && place.Connection.QuestChecks([id]) is { Ok: true, Values: { Count: 1 } codes })
+        // Уже в журнале — «можно ли взять» не спрашивать (игра ответила бы «уже взято» или «подзадание»)
+        var taken = world.Quests?.Any(q => q.Id == id) == true;
+        if (agent && !taken && place.Connection.QuestChecks([id]) is { Ok: true, Values: { Count: 1 } codes })
             (canTake, why) = (codes[0] == QuestRefusals.Allowed, QuestRefusals.Text(codes[0], card));
-        return AgentView.Card(card, place.Connection.QuestPlaces(card, world.Host.Position), world, place.Connection.Lookup(), why, canTake);
+        var view = AgentView.Card(card, place.Connection.QuestPlaces(card, world.Host.Position), world, place.Connection.Lookup(), why, canTake);
+        if (taken)
+            view.AddFirst(new JProperty("taken", true));
+        return view;
     }
 
     private static JToken Find(Place place, int tid) => AgentView.Find(place.Connection.Guide, tid, Now(place).Host.Position);
