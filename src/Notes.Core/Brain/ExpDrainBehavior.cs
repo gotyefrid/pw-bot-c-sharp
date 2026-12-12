@@ -178,8 +178,6 @@ public sealed class ExpDrainBehavior(IExpDrainMethod method, Func<BrainContext, 
     {
         var host = c.World.Host;
         var settings = c.Settings.ExpDrain;
-        if (_off is not null || c.Now < _retryAt)
-            return false;
         if (host.Level > 0 && host.Level != settings.MaxLevel)
             Unmark(c, $"перс {host.Level} ур., а сливаем на {settings.MaxLevel}");
         if (host.Level < settings.MaxLevel)
@@ -187,6 +185,9 @@ public sealed class ExpDrainBehavior(IExpDrainMethod method, Func<BrainContext, 
         // Уровень смертью не снять, а фармить дальше — качаться ещё выше: останавливаемся, пусть игрок решит
         if (host.Level > settings.MaxLevel)
             return c.RequestStop($"перс {host.Level} ур. — выше уровня слива опыта ({settings.MaxLevel}), уровень смертью не снять");
+        // Слив выключен или брошен, а до уровня чуть-чуть — стоп: фармить дальше — апнуть уровень
+        if (_off is not null || c.Now < _retryAt)
+            return NearLevelUp(c) && c.RequestStop($"слив опыта {(_off is { } off ? $"выключен ({off})" : "брошен")}, а опыта уже {host.ExpPercent:0.0} % — фармить дальше нельзя, апну уровень");
         if (host.ExpPercent is not { } percent)
             return false;
         if (percent <= settings.TargetPercent)

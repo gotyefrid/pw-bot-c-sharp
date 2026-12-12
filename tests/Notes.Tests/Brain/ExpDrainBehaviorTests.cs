@@ -451,6 +451,28 @@ public class ExpDrainBehaviorTests
     }
 
     [Fact]
+    public void DrainOffStopsBotNearLevelUp()
+    {
+        DeathsWithoutExpLossTurnDrainOff();
+        _world.Exp = 995;
+
+        TickFor(1);
+
+        Assert.Contains("слив опыта выключен (2 смерти подряд не сняли опыт)", _stop);
+    }
+
+    [Fact]
+    public void DrainOffStillStopsAboveMaxLevel()
+    {
+        DeathsWithoutExpLossTurnDrainOff();
+        _world.Level = 11;
+
+        TickFor(1);
+
+        Assert.Contains("выше уровня слива опыта (10)", _stop);
+    }
+
+    [Fact]
     public void LevelAboveMaxStopsBot()
     {
         _world.Level = 11;
