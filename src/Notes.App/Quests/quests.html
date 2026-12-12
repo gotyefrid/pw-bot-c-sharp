@@ -1,0 +1,847 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Задания — бот</title>
+<style>
+  /* Цвета и размеры — из src/Notes.App/Theme.xaml */
+  *{box-sizing:border-box}
+  :root{
+    --accent:#4F6BED; --accent-hover:#3F59D6;
+    --bg:#F3F5F9; --card:#FFFFFF; --border:#E4E8EF;
+    --ink:#1C2333; --muted:#6B7385; --track:#EDF0F5;
+    --good:#2FA36B; --bad:#E5484D; --warn:#D98B0B;
+    --hp:#E5484D; --mp:#3E7BFA;
+    --soft:#E9ECF2; --segbox:#E6E9F0;
+  }
+  html,body{margin:0}
+  body{background:var(--bg);color:var(--ink);font:13px/1.45 "Segoe UI",system-ui,-apple-system,sans-serif}
+  .app{max-width:1160px;margin:0 auto;padding:12px 16px 34px}
+  svg.i{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;
+        stroke-linecap:round;stroke-linejoin:round}
+
+  .top{display:flex;align-items:center;gap:10px;padding:2px 0 12px;flex-wrap:wrap}
+  h1{font-size:20px;font-weight:700;margin:0;line-height:1.2}
+  .sub{font-size:12px;color:var(--muted)}
+  .top-right{margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .state{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;
+         color:var(--good);background:#E9F6EF;border-radius:11px;padding:4px 10px;white-space:nowrap}
+  .state.bad{color:var(--bad);background:#FDECEC}
+  .dot{width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
+
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;
+       border-radius:7px;background:var(--soft);color:var(--ink);padding:7px 13px;
+       font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+  .btn.flat{background:transparent;color:var(--accent);font-size:11.5px;padding:5px 7px;border-radius:5px}
+  .btn.flat:hover{background:var(--track)}
+
+  .charbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;
+           position:sticky;top:6px;z-index:20}
+  .cname{font-size:13.5px;font-weight:600}
+
+  .segbox{display:inline-flex;gap:2px;background:var(--segbox);border-radius:9px;padding:3px;flex-wrap:wrap}
+  .segbox button{border:0;background:transparent;border-radius:7px;padding:6px 13px;
+                 font:inherit;font-size:12.5px;font-weight:600;color:var(--muted);cursor:pointer;white-space:nowrap}
+  .segbox button:hover{color:var(--ink)}
+  .segbox button.on{background:#fff;color:var(--ink)}
+  .segbox .n{font-weight:600;color:#9099AA;margin-left:5px;font-size:11.5px}
+
+  .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:12px 14px}
+  .stack{display:flex;flex-direction:column;gap:10px}
+  .title{font-size:11px;font-weight:600;color:var(--muted)}
+  .muted{color:var(--muted)}
+  .small{font-size:12px}
+  .row{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .spacer{margin-left:auto}
+  .now-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:10px;align-items:start}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:start}
+  .panel{display:none}
+  .panel.on{display:block}
+
+  .pill{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;padding:3px 8px;border-radius:6px}
+  .pill.run{background:#E9F6EF;color:var(--good)}
+  .pill.stop{background:#EFF2F7;color:#5A6377}
+  .tag{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:600;
+       padding:2px 8px;border-radius:6px;background:#EFF2F7;color:#5A6377;white-space:nowrap}
+  .tag svg.i{width:12px;height:12px}
+  .tag.ok{background:#E9F6EF;color:var(--good)}
+  .tag.warn{background:#FCF3E4;color:var(--warn)}
+  .tag.blue{background:#EEF1FE;color:var(--accent)}
+  .tag.red{background:#FDECEC;color:var(--bad)}
+
+  .qtitle{font-size:17px;font-weight:600;line-height:1.25;margin:2px 0}
+  .bar{position:relative;height:20px;border-radius:6px;background:var(--track);overflow:hidden}
+  .bar i{position:absolute;top:0;bottom:0;left:0;border-radius:6px;background:var(--accent)}
+  .bar span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+            font-size:11.5px;font-weight:600}
+  .why{margin-top:12px;background:#F7F8FB;border-left:3px solid var(--accent);border-radius:0 8px 8px 0;padding:10px 12px}
+  .why .title{margin-bottom:6px}
+  .why ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}
+  .why li{display:flex;gap:8px;align-items:flex-start;font-size:12.5px}
+  .why li::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--accent);flex:none;margin-top:7px}
+  .why li svg.i{color:var(--accent);margin-top:2px;width:14px;height:14px}
+  .rewards{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;margin-top:12px;
+           padding:9px 11px;border:1px solid var(--border);border-radius:8px;font-size:12.5px}
+  .rew{display:flex;align-items:center;gap:5px}
+  .rew svg.i{width:14px;height:14px}
+
+  .q{display:grid;grid-template-columns:20px 30px minmax(0,1fr) auto;gap:9px;align-items:center;
+     padding:8px 0;border-top:1px solid #F0F2F6}
+  .q:first-child{border-top:0}
+  .q .num{font-size:11.5px;font-weight:600;color:#9AA3B4;text-align:center}
+  .qi{width:30px;height:30px;border-radius:7px;display:flex;align-items:center;justify-content:center;
+      background:var(--track);color:#5A6377}
+  .qi.take{background:#EEF1FE;color:var(--accent)}
+  .qi.do{background:#FCF3E4;color:var(--warn)}
+  .qi.turn{background:#E9F6EF;color:var(--good)}
+  .qi.go{background:#EAF3FE;color:#2F7FD0}
+  .qmain{min-width:0}
+  .qmain .t{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .qmain .m{font-size:12px;color:var(--muted);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .qmeta{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+  .notes{margin-top:10px;padding-top:9px;border-top:1px solid #F0F2F6}
+  .notes ul{margin:5px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px}
+  .notes li{display:flex;gap:7px;font-size:12px;color:#404A5E}
+  .notes li svg.i{width:13px;height:13px;color:var(--warn);margin-top:2px;flex:none}
+
+  .kv{display:flex;flex-direction:column;gap:1px;margin:10px 0;font-size:12.5px}
+  .kv .k{font-size:11px;font-weight:600;color:var(--muted)}
+  .check{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px;font-size:12.5px}
+  .check li{display:flex;gap:8px;align-items:flex-start}
+  .ck{width:16px;height:16px;border-radius:50%;border:1.5px solid #CDD4E0;flex:none;margin-top:1px;
+      display:flex;align-items:center;justify-content:center;color:#fff}
+  .ck.done{background:var(--good);border-color:var(--good)}
+  .ck svg.i{width:10px;height:10px;stroke-width:3}
+
+  .sect{margin-bottom:14px}
+  .sect-head{display:flex;align-items:center;gap:7px;margin:0 2px 6px}
+  .sect-head h3{margin:0;font-size:11px;font-weight:600;color:var(--muted)}
+  .sect-head .cnt{font-size:11px;font-weight:600;background:var(--soft);color:#5A6377;padding:1px 6px;border-radius:6px}
+  .sect-head .hint{font-size:11.5px;color:#9AA3B4}
+  .list{border:1px solid var(--border);border-radius:10px;padding:0 14px}
+  .li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;
+      padding:9px 0;border-top:1px solid #F0F2F6}
+  .li:first-child{border-top:0}
+  .li .name{font-size:13px;font-weight:600;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .li .meta{font-size:12px;color:var(--muted);margin-top:2px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  .li .end{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+  .sep{color:#C9CFDA}
+  .chip{display:inline-flex;align-items:center;gap:5px;background:var(--soft);border-radius:6px;
+        padding:4px 9px;font-size:12px;color:#4C586D}
+
+  .prow{display:grid;grid-template-columns:22px minmax(150px,1fr) minmax(200px,1.2fr) 60px;
+        gap:10px;align-items:center;padding:8px 0;border-top:1px solid #F0F2F6}
+  .prow:first-child{border-top:0}
+  .prow .nm{font-size:13px;font-weight:600;display:flex;align-items:center;gap:6px}
+  .prow .psub{font-size:11.5px;color:var(--muted);margin-top:1px}
+  .pbars{display:flex;flex-direction:column;gap:4px}
+  .pbar{position:relative;height:16px;border-radius:5px;background:var(--track);overflow:hidden}
+  .pbar i{position:absolute;top:0;bottom:0;left:0;border-radius:5px}
+  .pbar.hp i{background:var(--hp)}
+  .pbar.mp i{background:var(--mp)}
+  .pbar span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+             font-size:10.5px;font-weight:600}
+  .prow .dist{font-size:11.5px;color:var(--muted);text-align:right}
+  .note{background:#F7F8FB;border-radius:8px;padding:9px 11px;font-size:12px;color:#404A5E;margin-top:10px}
+
+  .f{display:grid;grid-template-columns:42px 26px minmax(0,1fr);gap:9px;padding:8px 0;
+     border-top:1px solid #F0F2F6;font-size:12.5px;align-items:start}
+  .f:first-child{border-top:0}
+  .f .tm{font-size:11.5px;color:#9AA3B4;padding-top:3px;text-align:right}
+  .f .mk{font-size:10px;font-weight:700;text-align:center;border-radius:5px;padding:2px 0;margin-top:3px;
+         background:var(--track);color:#5A6377}
+  .f .mk.warn{background:#FCF3E4;color:var(--warn)}
+  .f .mk.err{background:#FDECEC;color:var(--bad)}
+  .f .txt{padding-top:2px;color:#2A3444;word-break:break-word}
+
+  .set{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:8px 0;border-top:1px solid #F0F2F6}
+  .set:first-of-type{border-top:0}
+  .set .tt{font-size:12.5px;font-weight:600}
+  .set .d{font-size:11.5px;color:var(--muted);margin-top:1px;max-width:52ch}
+  .plain{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:12px}
+  .plain li{padding-left:12px;position:relative;color:#404A5E}
+  .plain li::before{content:"";position:absolute;left:2px;top:7px;width:4px;height:4px;border-radius:50%;background:#C2C9D6}
+  .empty{font-size:12px;color:var(--muted);padding:9px 0}
+  .problem{border-color:#F3C9C9;background:#FFF8F8}
+  .problem .qtitle{color:var(--bad)}
+  [hidden]{display:none!important}
+
+  @media(max-width:980px){
+    .now-grid,.grid2{grid-template-columns:1fr}
+    .prow{grid-template-columns:22px minmax(120px,1fr) minmax(160px,1.2fr)}
+    .prow .dist{display:none}
+  }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4.2l2.6 1.6"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 15a3 3 0 0 1-3 3H9l-5 3V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3z"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><path d="M16 5.7a3 3 0 0 1 0 4.6"/><path d="M17.5 14.6A5.5 5.5 0 0 1 21 19"/></symbol>
+  <symbol id="i-gift" viewBox="0 0 24 24"><path d="M20 12v8H4v-8"/><path d="M2.5 7.5h19V12h-19z"/><path d="M12 7.5V20"/><path d="M12 7.5S9.4 3.2 7.4 4.7C5.6 6.1 9 7.5 12 7.5zM12 7.5s2.6-4.3 4.6-2.8C18.4 6.1 15 7.5 12 7.5z"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2.7 20h18.6z"/><path d="M12 9.5v4.5"/><path d="M12 17.3h.01"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h13"/><path d="m13 6 6 6-6 6"/></symbol>
+</svg>
+
+<div class="app">
+
+  <header class="top">
+    <div>
+      <h1>Задания</h1>
+      <div class="sub" id="sub">Выполнение квестов · только то, что бот читает сейчас</div>
+    </div>
+    <div class="top-right">
+      <span class="state" id="state"><span class="dot"></span><span id="stateText">Подключение…</span></span>
+      <span class="muted small" id="updated"></span>
+    </div>
+  </header>
+
+  <div class="card charbar">
+    <span class="title">Персонаж</span>
+    <span class="cname" id="cname">—</span>
+    <span class="tag" id="cmode" hidden></span>
+    <span class="spacer"></span>
+    <span class="muted small" id="cclass"></span>
+  </div>
+
+  <nav class="segbox" id="tabs" style="margin-bottom:10px">
+    <button type="button" class="on" data-tab="now">Сейчас</button>
+    <button type="button" data-tab="all">Все задания</button>
+    <button type="button" data-tab="party">Пати</button>
+    <button type="button" data-tab="log">Журнал</button>
+    <button type="button" data-tab="settings">Настройки</button>
+  </nav>
+
+  <!-- ==================== СЕЙЧАС ==================== -->
+  <section class="panel on" id="p-now">
+    <div class="card problem" id="problemCard" hidden style="margin-bottom:10px">
+      <span class="title">Пока нечего показать</span>
+      <div class="qtitle" style="font-size:15px" id="problemText"></div>
+      <div class="muted small">Страница читает то же, что и бот: журнал, доступные, план и пати. Если задания не читаются — включите режим «Выполнение квестов».</div>
+    </div>
+
+    <div class="card" id="emptyNow" hidden style="margin-bottom:10px">
+      <span class="title">Сейчас</span>
+      <div class="qtitle" style="font-size:15px">Нечего делать</div>
+      <div class="muted small">В журнале нет заданий или план пуст — бот ждёт новых.</div>
+    </div>
+
+    <div class="now-grid">
+
+      <div class="stack">
+
+        <div class="card" id="nowCard">
+          <div class="row" style="margin-bottom:6px">
+            <span class="pill run" id="nowPill"><span class="dot"></span><span id="nowPillText">Выполняется</span></span>
+            <span class="tag blue" id="nowStep" hidden></span>
+            <span class="spacer"></span>
+            <span class="tag warn" id="nowLimit" hidden></span>
+            <span class="tag" id="nowLevel" hidden></span>
+          </div>
+          <div class="qtitle" id="nowTitle">—</div>
+          <div class="muted small" id="nowSub"></div>
+
+          <div class="row small" style="justify-content:space-between;margin-top:12px">
+            <span id="nowGoalLabel"></span>
+            <span class="muted" id="nowGoalExtra"></span>
+          </div>
+          <div class="bar" id="nowBarWrap" style="margin-top:5px" hidden>
+            <i id="nowBar"></i><span id="nowBarText"></span>
+          </div>
+
+          <div class="row small" style="margin-top:10px" id="nowPlaceRow" hidden>
+            <svg class="i muted"><use href="#i-pin"/></svg>
+            <span id="nowPlace"></span>
+          </div>
+
+          <div class="why" id="nowWhy" hidden>
+            <div class="title">Почему этот шаг</div>
+            <ul id="nowWhyList"></ul>
+          </div>
+
+          <div class="rewards" id="nowRewards" hidden>
+            <span class="title" style="width:100%">Награда</span>
+            <div class="row small" id="nowRewardRow" style="gap:6px 14px"></div>
+            <div class="row small" id="nowChoiceRow" hidden></div>
+          </div>
+        </div>
+
+        <div class="card" id="planCard" hidden>
+          <div class="row" style="margin-bottom:2px">
+            <span class="title">План</span>
+            <span class="muted" style="font-size:11.5px">пересчитывается при смене журнала или места</span>
+          </div>
+          <div id="planList"></div>
+          <div class="notes" id="planNotes" hidden>
+            <div class="title">Заметки плана</div>
+            <ul id="planNotesList"></ul>
+          </div>
+          <div class="muted" style="font-size:11.5px;margin-top:8px">
+            Порядок: ближайшее из готовых шагов; задания с лимитом — сразу; попутные на тех же мобов —
+            если NPC по пути, крюк до 100 м.
+          </div>
+        </div>
+
+      </div>
+
+      <div class="card" id="questCard" hidden>
+        <div class="row"><span class="title">Задание</span></div>
+        <div class="qtitle" id="qTitle">—</div>
+        <div class="row" id="qTags" style="gap:4px;margin:5px 0 8px"></div>
+        <div class="muted" style="font-size:12.5px" id="qText"></div>
+
+        <div class="kv" id="qGiver" hidden><span class="k">Кто выдаёт</span><span id="qGiverText"></span></div>
+        <div class="kv" id="qTurnIn" hidden><span class="k">Кто принимает</span><span id="qTurnInText"></span></div>
+
+        <div class="kv" id="qDo" hidden><span class="k">Что сделать</span></div>
+        <ul class="check" id="qSteps"></ul>
+
+        <div class="kv" id="qReward" hidden><span class="k">Награда</span></div>
+        <div class="row small" id="qRewardRow" style="gap:6px 14px"></div>
+        <div class="row small" id="qChoiceRow" style="margin-top:8px" hidden></div>
+        <div class="kv" id="qAfter" hidden><span class="k">После сдачи</span></div>
+        <div class="small" id="qAfterText"></div>
+
+        <div class="muted" style="font-size:11.5px;margin-top:10px">
+          Награду бот выбирает по классу: своё оружие → свой тип брони → кольцо на урон → защита → уклонение.
+          Настройки нет — так работает всегда.
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ==================== ВСЕ ЗАДАНИЯ ==================== -->
+  <section class="panel" id="p-all">
+    <div class="card">
+      <div class="muted" style="font-size:11.5px;margin:0 2px 12px">
+        Бот показывает только прочитанное: журнал, доступные задания и список «не брать».
+      </div>
+
+      <div class="sect">
+        <div class="sect-head"><h3>Взятые</h3><span class="cnt" id="takenCnt">0</span><span class="hint">из журнала</span></div>
+        <div class="list" id="takenList"></div>
+      </div>
+
+      <div class="sect">
+        <div class="sect-head"><h3>Доступные</h3><span class="cnt" id="availCnt">0</span><span class="hint">из окна «Доступные»</span></div>
+        <div class="list" id="availList"></div>
+      </div>
+
+      <div class="sect" style="margin-bottom:0">
+        <div class="sect-head"><h3>Не брать никогда</h3><span class="cnt" id="skipCnt">0</span><span class="hint">список персонажа</span></div>
+        <div class="list" id="skipList"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== ПАТИ ==================== -->
+  <section class="panel" id="p-party">
+    <div class="card">
+      <div class="row" style="margin-bottom:2px">
+        <span class="title">Пати</span>
+        <span class="tag ok" id="partyCnt">0</span>
+        <span class="spacer"></span>
+        <span class="muted" style="font-size:11.5px">из снимка мира</span>
+      </div>
+      <div id="partyList"></div>
+      <div class="note">
+        <b>Это всё, что бот знает о пати:</b> имя, уровень, класс, HP/MP и расстояние. Задания каждого
+        персонажа — в его вкладке. Общего плана и синхронизации квестов пока нет.
+      </div>
+      <div class="note" style="margin-top:6px">
+        Расы в снимке нет — поэтому иконок рас нет, только класс.
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== ЖУРНАЛ ==================== -->
+  <section class="panel" id="p-log">
+    <div class="card">
+      <div class="row" style="margin-bottom:4px">
+        <span class="title">Журнал</span>
+        <span class="spacer"></span>
+        <span class="muted" style="font-size:11.5px" id="logCount"></span>
+      </div>
+      <div id="logList"></div>
+      <div class="muted" style="font-size:11.5px;margin-top:8px">
+        Это журнал бота. Причины видны здесь: почему отложил, почему не взял, какую награду и почему.
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== НАСТРОЙКИ ==================== -->
+  <section class="panel" id="p-settings">
+    <div class="grid2">
+
+      <div class="card">
+        <span class="title">Не брать никогда</span>
+        <div class="row" id="skipChips" style="gap:5px;margin-top:9px"></div>
+        <div class="muted" style="font-size:12px;margin-top:8px">
+          Меняется в окне бота (вкладка «Задания», список «Не брать»). Страница только показывает.
+        </div>
+      </div>
+
+      <div class="card">
+        <span class="title">Награда на выбор</span>
+        <div class="set">
+          <div><div class="tt">Выбирает по классу</div>
+            <div class="d">Своё оружие → свой тип брони → кольцо на урон → защита → уклонение.
+              Чужое — только если своего нет.</div></div>
+          <span class="tag ok">так всегда</span>
+        </div>
+        <div class="set">
+          <div><div class="tt">Причина выбора</div>
+            <div class="d">Пишется в журнал: «награда 1 из 3: оружие класса, атака 245».</div></div>
+          <span class="tag">в журнале</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <span class="title">Чего бот пока не делает</span>
+        <ul class="plain">
+          <li>ответить на вопрос</li>
+          <li>мини-игра</li>
+          <li>охранять NPC</li>
+          <li>проводить NPC до места</li>
+          <li>событие (общий счётчик)</li>
+          <li>уйти из места</li>
+          <li>найти клад</li>
+          <li>убить игроков</li>
+          <li>превратиться</li>
+          <li>достичь уровня</li>
+          <li>выполнить действие</li>
+        </ul>
+        <div class="muted" style="font-size:12px;margin-top:8px">
+          Такую цель бот видит, но шага для неё нет — пишет в заметках плана.
+        </div>
+      </div>
+
+      <div class="card">
+        <span class="title">Группа</span>
+        <div class="set">
+          <div><div class="tt">Синхронизации квестов нет</div>
+            <div class="d">Каждый персонаж идёт своим планом. Режим «Следовать» — отдельный и в эту
+              вкладку не входит.</div></div>
+          <span class="tag">пока нет</span>
+        </div>
+        <div class="set">
+          <div><div class="tt">Пати видно целиком</div>
+            <div class="d">Имя, уровень, класс, HP/MP, расстояние. Задания участников — в их вкладках.</div></div>
+          <span class="tag ok">есть</span>
+        </div>
+        <div class="set">
+          <div><div class="tt">Расы нет</div>
+            <div class="d">В снимке мира нет расы — иконок рас пока не будет.</div></div>
+          <span class="tag red">нет поля</span>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <div class="muted" style="font-size:11.5px;margin-top:16px">
+    Только просмотр. Страница живёт на этом компьютере (localhost) и читает снимок бота; в игру и настройки не пишет.
+  </div>
+
+</div>
+
+<script>
+  (function () {
+    const $ = id => document.getElementById(id);
+    const state = { data: null };
+
+    function el(tag, cls, text) {
+      const e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text !== undefined && text !== null) e.textContent = text;
+      return e;
+    }
+    function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+    function setText(id, text) { $(id).textContent = text == null ? "" : text; }
+    function show(id, on) { $(id).hidden = !on; }
+    function tag(text, cls) { return el("span", "tag " + (cls || ""), text); }
+    function fmtNum(n) { return n == null ? "" : Number(n).toLocaleString("ru-RU"); }
+    function fmtLeft(sec) {
+      if (sec == null) return "";
+      sec = Math.max(0, sec | 0);
+      return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
+    }
+    function rewardText(r) {
+      if (!r) return "";
+      const parts = [];
+      if (r.exp) parts.push("опыт " + fmtNum(r.exp));
+      if (r.money) parts.push("деньги " + fmtNum(r.money));
+      if (r.spirit) parts.push("дух " + fmtNum(r.spirit));
+      if (r.reputation) parts.push("репутация " + fmtNum(r.reputation));
+      return parts.join(", ");
+    }
+    function percent(v, max) { return max > 0 ? Math.max(0, Math.min(100, Math.round(v * 100 / max))) : 0; }
+
+    // ── Сейчас ────────────────────────────────────────────────────────────
+    function renderNow(s) {
+      const n = s.now;
+      show("nowCard", !!n);
+      show("questCard", !!(n && n.quest));
+      show("planCard", !!(s.plan && s.plan.steps && s.plan.steps.length));
+      show("emptyNow", !n && s.ok !== false);
+      if (!n) return;
+
+      const q = n.quest || {};
+      const step = n.step || {};
+      const running = s.running === true;
+      $("nowPill").className = "pill " + (running ? "run" : "stop");
+      $("nowPill").querySelector(".dot").hidden = !running;
+      setText("nowPillText", running ? "Выполняется" : "Бот стоит");
+      show("nowStep", !!step.kind);
+      const kindText = { "взять": "беру", "сдать": "сдаю", "подождать": "жду", "выполнить": "выполняю" }[step.kind] || step.kind || "";
+      setText("nowStep", kindText);
+
+      setText("nowTitle", q.name || step.questName || "Задание");
+      const sub = [];
+      const giver = q.giver && q.giver.name;
+      const turnIn = q.turnIn && q.turnIn.name;
+      if (giver && turnIn && giver === turnIn) sub.push("NPC: " + giver);
+      else {
+        if (giver) sub.push("даёт: " + giver);
+        if (turnIn) sub.push("сдать: " + turnIn);
+      }
+      if (q.turnIn === "само") sub.push("засчитается само");
+      if (q.thenQuest) sub.push("задание цепочки");
+      setText("nowSub", sub.join(" · "));
+
+      show("nowLimit", step.limit === true);
+      if (step.limit) setText("nowLimit", "лимит " + fmtLeft(step.secondsLeft));
+
+      const lv = q.level || null;
+      const lvText = lv && (lv.min || lv.max) ? "уровень " + (lv.min || "") + (lv.max ? "–" + lv.max : "") : "";
+      show("nowLevel", !!lvText);
+      setText("nowLevel", lvText);
+
+      // Цель: мобы, предметы или просто тип цели
+      const mon = (q.monsters || [])[0] || null;
+      const item = (q.items || [])[0] || null;
+      const drop = mon && mon.dropItemName ? mon : null;
+      if (mon) {
+        setText("nowGoalLabel", "Убить: " + (mon.name || "мобов"));
+        setText("nowBarText", (mon.done || 0) + " / " + mon.need);
+        $("nowBar").style.width = percent(mon.done || 0, mon.need) + "%";
+        setText("nowGoalExtra", drop ? drop.dropItemName + " " + (drop.dropHave || 0) + " / " + drop.dropNeed : "");
+        show("nowBarWrap", true);
+      } else if (item) {
+        setText("nowGoalLabel", "Собрать: " + (item.name || "предметы"));
+        setText("nowBarText", (item.have || 0) + " / " + item.need);
+        $("nowBar").style.width = percent(item.have || 0, item.need) + "%";
+        setText("nowGoalExtra", "");
+        show("nowBarWrap", true);
+      } else {
+        setText("nowGoalLabel", q.goal || step.kind || "");
+        setText("nowGoalExtra", "");
+        show("nowBarWrap", false);
+      }
+
+      const place = step.place;
+      show("nowPlaceRow", !!(place || step.walk != null));
+      if (place || step.walk != null) {
+        const bits = [];
+        if (place) bits.push(place.name || place.kind || "место");
+        if (step.walk != null) bits.push("· " + fmtNum(Math.round(step.walk)) + " м");
+        setText("nowPlace", bits.join(" ") || "место не знаем");
+      }
+
+      clear($("nowWhyList"));
+      const why = n.why || [];
+      show("nowWhy", why.length > 0);
+      why.forEach(t => {
+        $("nowWhyList").appendChild(el("li", "", t));
+      });
+
+      const reward = q.reward || "";
+      show("nowRewards", !!reward || !!n.reward);
+      clear($("nowRewardRow"));
+      if (reward) $("nowRewardRow").appendChild(el("span", "rew", reward));
+      clear($("nowChoiceRow"));
+      show("nowChoiceRow", !!n.reward);
+      if (n.reward) {
+        const items = (n.reward.items || []).map(i => i.name + (i.count > 1 ? " ×" + i.count : "")).join(", ");
+        $("nowChoiceRow").appendChild(el("span", "rew", "выбор: " + (items || "—")));
+        $("nowChoiceRow").appendChild(el("span", "muted", "— " + (n.reward.why || "")));
+      }
+
+      renderQuest(q, n);
+      renderPlan(s.plan);
+    }
+
+    function renderQuest(q, n) {
+      setText("qTitle", q.name || "—");
+      setText("qText", q.text || "");
+      clear($("qTags"));
+      const lv = q.level || null;
+      if (lv && (lv.min || lv.max)) $("qTags").appendChild(tag("уровень " + (lv.min || "") + (lv.max ? "–" + lv.max : "")));
+      (q.rules || []).forEach(r => {
+        const lm = /^лимит (\d+) с$/.exec(String(r));
+        if (lm) $("qTags").appendChild(tag("лимит " + Math.round(Number(lm[1]) / 60) + " мин", "warn"));
+      });
+      if (q.turnIn === "само") $("qTags").appendChild(tag("засчитается само", "ok"));
+      else if (q.turnIn && q.turnIn.name) $("qTags").appendChild(tag("сдавать NPC"));
+      (q.rules || []).filter(r => !String(r).startsWith("лимит ")).forEach(r => $("qTags").appendChild(tag(r)));
+
+      show("qGiver", !!(q.giver && q.giver.name));
+      if (q.giver && q.giver.name) setText("qGiverText", q.giver.name);
+      show("qTurnIn", !!(q.turnIn && q.turnIn.name));
+      if (q.turnIn && q.turnIn.name) setText("qTurnInText", q.turnIn.name);
+
+      clear($("qSteps"));
+      const steps = [];
+      if (q.giver && q.giver.name) steps.push(["Поговорить: " + q.giver.name, true]);
+      (q.monsters || []).forEach(m => steps.push(["Убить: " + (m.name || "мобов") + " — " + (m.done || 0) + " / " + m.need, (m.done || 0) >= m.need]));
+      (q.items || []).forEach(i => steps.push(["Собрать: " + (i.name || "предметы") + " — " + (i.have || 0) + " / " + i.need, (i.have || 0) >= i.need]));
+      if (q.turnIn && q.turnIn.name) steps.push(["Вернуться: " + q.turnIn.name, false]);
+      show("qDo", steps.length > 0);
+      steps.forEach(([text, done]) => {
+        const li = el("li");
+        const ck = el("span", "ck" + (done ? " done" : ""));
+        if (done) { const svg = el("svg", "i"); svg.innerHTML = '<use href="#i-check"/>'; ck.appendChild(svg); }
+        li.appendChild(ck);
+        li.appendChild(el("span", "", text));
+        $("qSteps").appendChild(li);
+      });
+
+      const reward = q.reward || "";
+      show("qReward", !!reward);
+      clear($("qRewardRow"));
+      if (reward) $("qRewardRow").appendChild(el("span", "rew", reward));
+
+      clear($("qChoiceRow"));
+      show("qChoiceRow", !!n.reward);
+      if (n.reward) {
+        const items = (n.reward.items || []).map(i => i.name + (i.count > 1 ? " ×" + i.count : "")).join(", ");
+        $("qChoiceRow").appendChild(el("span", "rew", "выбор: " + (items || "—")));
+        $("qChoiceRow").appendChild(el("span", "muted", "— " + (n.reward.why || "")));
+      }
+
+      const after = q.thenQuest && q.thenQuest.name;
+      show("qAfter", !!after);
+      if (after) setText("qAfterText", "«" + after + "» придёт сразу, к NPC идти не нужно");
+      else if (q.delivery) setText("qAfterText", q.delivery === "само" ? "выдаётся само" : "выдаётся в зоне");
+    }
+
+    function renderPlan(plan) {
+      clear($("planList"));
+      if (!plan) return;
+      (plan.steps || []).forEach(st => {
+        const row = el("div", "q");
+        row.appendChild(el("span", "num", st.n));
+        const kind = st.kind === "взять" ? "take" : st.kind === "сдать" ? "turn" : st.kind === "подождать" ? "wait" : "do";
+        row.appendChild(el("span", "qi " + kind, st.kind === "взять" ? "→" : st.kind === "сдать" ? "✓" : st.kind === "подождать" ? "…" : "•"));
+        const main = el("div", "qmain");
+        main.appendChild(el("div", "t", st.what));
+        const meta = [];
+        if (st.place && st.place.name) meta.push(st.place.name);
+        else if (st.place && st.place.kind) meta.push(st.place.kind);
+        if (st.walk != null) meta.push(Math.round(st.walk) + " м");
+        main.appendChild(el("div", "m", meta.join(" · ") || "где — не знаем"));
+        row.appendChild(main);
+        const tags = el("div", "qmeta");
+        if (st.limit) tags.appendChild(tag("лимит " + fmtLeft(st.secondsLeft), "warn"));
+        if (st.along) tags.appendChild(tag("попутно"));
+        if (st.kind === "сдать") tags.appendChild(tag("NPC"));
+        row.appendChild(tags);
+        $("planList").appendChild(row);
+      });
+      clear($("planNotesList"));
+      const notes = plan.notes || [];
+      show("planNotes", notes.length > 0);
+      notes.forEach(t => {
+        const li = el("li");
+        const svg = el("svg", "i");
+        svg.innerHTML = '<use href="#i-alert"/>';
+        li.appendChild(svg);
+        li.appendChild(el("span", "", t));
+        $("planNotesList").appendChild(li);
+      });
+    }
+
+    // ── Все задания ───────────────────────────────────────────────────────
+    function renderAll(s) {
+      const taken = s.taken || [];
+      const avail = s.available || [];
+      const skips = s.skips || [];
+      setText("takenCnt", taken.length);
+      setText("availCnt", avail.length);
+      setText("skipCnt", skips.length);
+
+      clear($("takenList"));
+      if (!taken.length) $("takenList").appendChild(el("div", "empty", "Взятых заданий нет."));
+      taken.forEach(q => {
+        const li = el("div", "li");
+        const left = el("div");
+        const name = el("div", "name", q.name || "служебное задание");
+        if (q.limit) name.appendChild(tag("лимит " + fmtLeft(q.secondsLeft), "warn"));
+        left.appendChild(name);
+        const meta = [q.goal || ""];
+        (q.monsters || []).forEach(m => meta.push((m.name || "мобы") + " " + (m.done || 0) + "/" + m.need));
+        (q.monsters || []).forEach(m => { if (m.dropName) meta.push(m.dropName + " " + (m.dropHave || 0) + "/" + m.dropNeed); });
+        (q.items || []).forEach(i => meta.push(i.name + " " + (i.have || 0) + "/" + i.need));
+        if (q.awardNpc) meta.push("сдать: " + q.awardNpc);
+        left.appendChild(el("div", "meta", meta.filter(Boolean).join(" · ")));
+        li.appendChild(left);
+        const end = el("div", "end");
+        const hasTargets = (q.monsters && q.monsters.length) || (q.items && q.items.length);
+        const done = hasTargets
+          && (!q.monsters || q.monsters.every(m => (m.done || 0) >= m.need))
+          && (!q.items || q.items.every(i => (i.have || 0) >= i.need));
+        if (done) end.appendChild(tag("выполнено", "ok"));
+        if (q.turnInSelf) end.appendChild(tag("засчитается само"));
+        if (q.reward) end.appendChild(el("span", "muted", rewardText(q.reward)));
+        li.appendChild(end);
+        $("takenList").appendChild(li);
+      });
+
+      clear($("availList"));
+      if (!avail.length) $("availList").appendChild(el("div", "empty", "Доступных заданий нет."));
+      avail.forEach(q => {
+        const li = el("div", "li");
+        const left = el("div");
+        const name = el("div", "name", q.name || "служебное задание");
+        if (q.hasChoice) name.appendChild(tag("выбор", "blue"));
+        left.appendChild(name);
+        const meta = [];
+        if (q.giver) meta.push(q.giver);
+        if (q.levelMin || q.levelMax) meta.push("уровень " + (q.levelMin || "") + (q.levelMax ? "–" + q.levelMax : ""));
+        if (q.frequency) meta.push(q.frequency);
+        if (q.goal) meta.push(q.goal);
+        left.appendChild(el("div", "meta", meta.filter(Boolean).join(" · ")));
+        li.appendChild(left);
+        const end = el("div", "end");
+        if (q.limit) end.appendChild(tag("лимит " + fmtLeft(q.limit), "warn"));
+        if (q.reward) end.appendChild(el("span", "muted", rewardText(q.reward)));
+        li.appendChild(end);
+        $("availList").appendChild(li);
+      });
+
+      clear($("skipList"));
+      if (!skips.length) $("skipList").appendChild(el("div", "empty", "Список пуст."));
+      skips.forEach(name => {
+        const li = el("div", "li");
+        li.appendChild(el("div", "name", name));
+        li.appendChild(el("div", "end"));
+        $("skipList").appendChild(li);
+      });
+    }
+
+    // ── Пати ─────────────────────────────────────────────────────────────
+    function renderParty(s) {
+      const members = (s.party && s.party.members) || [];
+      setText("partyCnt", members.length === 0 ? "нет"
+        : members.length + " персонаж" + (members.length === 1 ? "" : members.length < 5 ? "а" : "ей"));
+      clear($("partyList"));
+      if (!members.length) {
+        $("partyList").appendChild(el("div", "empty", "Не в пати."));
+        return;
+      }
+      members.forEach(m => {
+        const row = el("div", "prow");
+        row.appendChild(el("span", "", m.leader ? "♛" : ""));
+        const who = el("div");
+        const nm = el("div", "nm", m.name);
+        if (m.leader) nm.appendChild(tag("лидер", "blue"));
+        who.appendChild(nm);
+        who.appendChild(el("div", "psub", (m.level || 0) + " уровень · " + (m.class || "класс неизвестен")));
+        row.appendChild(who);
+
+        const bars = el("div", "pbars");
+        const hp = percent(m.hp || 0, m.maxHp || 0);
+        const mp = percent(m.mp || 0, m.maxMp || 0);
+        const hpBar = el("div", "pbar hp");
+        const hpFill = el("i"); hpFill.style.width = hp + "%";
+        hpBar.appendChild(hpFill); hpBar.appendChild(el("span", "", "HP " + hp + "%"));
+        const mpBar = el("div", "pbar mp");
+        const mpFill = el("i"); mpFill.style.width = mp + "%";
+        mpBar.appendChild(mpFill); mpBar.appendChild(el("span", "", "MP " + mp + "%"));
+        bars.appendChild(hpBar); bars.appendChild(mpBar);
+        row.appendChild(bars);
+
+        row.appendChild(el("div", "dist", m.self ? "вы" : m.distance != null ? m.distance + " м" : ""));
+        $("partyList").appendChild(row);
+      });
+    }
+
+    // ── Журнал ───────────────────────────────────────────────────────────
+    function renderLog(s) {
+      const lines = s.log || [];
+      setText("logCount", lines.length ? lines.length + " строк" : "");
+      clear($("logList"));
+      if (!lines.length) {
+        $("logList").appendChild(el("div", "empty", "Пока пусто — бот ещё не писал о заданиях."));
+        return;
+      }
+      lines.slice().reverse().forEach(e => {
+        const row = el("div", "f");
+        row.appendChild(el("span", "tm", e.time || ""));
+        const level = String(e.level || "");
+        const mk = el("span", "mk" + (level === "Warning" ? " warn" : level === "Error" ? " err" : ""),
+          level === "Warning" ? "!" : level === "Error" ? "!!" : "·");
+        row.appendChild(mk);
+        row.appendChild(el("div", "txt", e.text || ""));
+        $("logList").appendChild(row);
+      });
+    }
+
+    function renderSettings(s) {
+      clear($("skipChips"));
+      (s.skips || []).forEach(name => $("skipChips").appendChild(el("span", "chip", name)));
+      if (!(s.skips || []).length) $("skipChips").appendChild(el("span", "muted small", "Список пуст."));
+    }
+
+    // ── Общее обновление ─────────────────────────────────────────────────
+    function render(s) {
+      state.data = s;
+      const ch = s.character || {};
+      setText("cname", ch.name || s.tab || "—");
+      const cls = ch.level ? ch.level + " уровень" + (ch.class ? " · " + ch.class : "") : (ch.class || "");
+      setText("cclass", cls);
+      show("cmode", !!s.mode);
+      setText("cmode", s.mode || "");
+      setText("sub", (s.mode ? s.mode + " · " : "") + "только то, что бот читает сейчас");
+      const ok = s.ok !== false;
+      $("state").classList.toggle("bad", !ok);
+      setText("stateText", !ok ? "Нет данных" : s.running ? "Работает" : "Бот стоит");
+      show("problemCard", !ok);
+      setText("problemText", !ok ? (s.problem || "—") : "");
+      setText("updated", s.updated ? "обновлено " + s.updated : "");
+      renderNow(s);
+      renderAll(s);
+      renderParty(s);
+      renderLog(s);
+      renderSettings(s);
+    }
+
+    async function tick() {
+      try {
+        const r = await fetch("/state", { cache: "no-store" });
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        render(await r.json());
+      } catch (e) {
+        $("state").classList.add("bad");
+        setText("stateText", "Нет связи с ботом");
+        setText("updated", "обновите страницу, когда бот снова запустится");
+      }
+    }
+
+    document.querySelectorAll("#tabs button").forEach(b => b.addEventListener("click", () => {
+      document.querySelectorAll(".panel").forEach(p => p.classList.toggle("on", p.id === "p-" + b.dataset.tab));
+      document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x === b));
+    }));
+
+    tick();
+    setInterval(tick, 1000);
+  })();
+</script>
+</body>
+</html>

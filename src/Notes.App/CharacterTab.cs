@@ -81,6 +81,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     private readonly string _logsDirectory;
     // Файл лога: общий, пока персонаж неизвестен, потом — logs\<сервер>\<дата> Ник.log
     private readonly DailyFileSink _fileLog;
+    // Последние записи лога в памяти — для окна и для страницы заданий
+    private readonly RingBufferSink _ring;
 
     // Папка бота: в ней stats\<сервер>\Ник — статистика персонажа
     private readonly string _appDirectory;
@@ -97,6 +99,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         _appDirectory = appDirectory;
         _logsDirectory = Path.Combine(appDirectory, "logs");
         var ring = new RingBufferSink(LogPanel.MaxLines);
+        _ring = ring;
         var logger = new Logger().AddSink(ring).AddSink(_fileLog = new DailyFileSink(_logsDirectory)).AddSink(_incidents);
         _incidents.Closed += SaveIncident;
         ring.Added += entry => UiThread.Run(() => Log.Add(entry));
@@ -1006,7 +1009,18 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         OnPropertyChanged(nameof(RenameWindows));
     }
 
-    public void Dispose() => CloseAsync().Wait(ClientConnection.StopWait + TimeSpan.FromSeconds(1));
+    public void Dispose()
+    {
+        _questPage?.Dispose();
+        CloseAsync().Wait(ClientConnection.StopWait + TimeSpan.FromSeconds(1));
+    }
+
+    /// <summary>Последние записи лога (все источники) — для страницы заданий; окно фильтрует их само.</summary>
+    internal IReadOnlyList<LogEntry> RecentLog(int count = 300)
+    {
+        var all = _ring.Snapshot();
+        return all.Skip(Math.Max(0, all.Count - count)).ToList();
+    }
 
     // Сообщение из чата — в Telegram (в фоне, разметка HTML: ники копируются нажатием) и в лог
     private void Notify(string html)
@@ -1439,6 +1453,44 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
         _log.Info($"Картинка «как видит бот»: {url}");
         OnPropertyChanged(nameof(LiveSceneOn));
+        try
+        {
+            System.Diagnostics.Process.Start(url);
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            _log.Warning($"Браузер не открылся ({e.Message}) — откройте адрес сами: {url}");
+        }
+    }
+
+    // ── Страница заданий в браузере ─────────────────────────────────────────
+
+    private Notes.App.Quests.QuestPageServer? _questPage;
+    private ICommand? _questPageCommand;
+
+    /// <summary>Кнопка «Задания» вверху окна: открыть в браузере страницу этой вкладки (только чтение).</summary>
+    public ICommand QuestPageCommand => _questPageCommand ??= new RelayCommand(OpenQuestPage, () => IsConnected);
+
+    public void OpenQuestPage()
+    {
+        if (_connection is null)
+        {
+            _log.Info("Задания в браузере: сначала подключитесь к клиенту");
+            return;
+        }
+
+        try
+        {
+            _questPage ??= new Notes.App.Quests.QuestPageServer(() => Notes.App.Quests.QuestPageState.Build(this), _log);
+        }
+        catch (Exception e)
+        {
+            _log.Warning($"Задания в браузере не открылись: {e.Message}");
+            return;
+        }
+
+        var url = _questPage.Url;
+        _log.Info($"Задания в браузере: {url}");
         try
         {
             System.Diagnostics.Process.Start(url);

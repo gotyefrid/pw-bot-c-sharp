@@ -1,0 +1,276 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Notes.Core.Brain;
+using Notes.Core.Control;
+using Notes.Core.Logging;
+using Notes.Core.Session;
+using Notes.Core.World;
+using Newtonsoft.Json.Linq;
+
+namespace Notes.App.Quests;
+
+/// <summary>
+/// Снимок для страницы заданий: только то, что бот уже читает, — журнал, доступные, план, карточка текущего задания,
+/// награда по классу, пати и хвост лога. Ничего не меняет и не ищет новых полей в клиенте.
+/// </summary>
+internal static class QuestPageState
+{
+    private sealed record UiState(List<string> Skips, string Status, bool Running, string Mode, string Tab);
+
+    public static JObject Build(CharacterTab tab)
+    {
+        try
+        {
+            return BuildCore(tab);
+        }
+        catch (Exception e)
+        {
+            return Problem($"Не удалось собрать состояние: {e.Message}");
+        }
+    }
+
+    private static JObject Problem(string text) => new() { ["ok"] = false, ["problem"] = text };
+
+    private static JObject BuildCore(CharacterTab tab)
+    {
+        if (tab.Connection is not { } conn)
+            return Problem("Клиент не подключён");
+        if (conn.LastWorld is not { } world)
+        {
+            var empty = Problem("Мир ещё не прочитан — подключитесь и запустите бота");
+            empty["updated"] = DateTime.Now.ToString("HH:mm:ss");
+            return empty;
+        }
+
+        var ui = ControlCommands.OnUi(() => new UiState(
+            tab.Settings.Quests.SkipNames.ToList(), tab.BotState, tab.IsRunning, BotModes.Title(tab.Mode), tab.TabTitle));
+
+        var view = new JObject
+        {
+            ["ok"] = true,
+            ["mode"] = ui.Mode,
+            ["status"] = ui.Status,
+            ["running"] = ui.Running,
+            ["tab"] = ui.Tab,
+            ["skips"] = new JArray(ui.Skips),
+            ["updated"] = DateTime.Now.ToString("HH:mm:ss"),
+            ["character"] = Character(world, ui.Tab),
+            ["party"] = Party(world),
+            ["log"] = Log(tab),
+        };
+
+        if (world.Quests is not { } taken)
+        {
+            view["ok"] = false;
+            view["problem"] = "Задания не читаются: включите режим «Выполнение квестов»";
+            return view;
+        }
+
+        var lookup = conn.Lookup();
+        var skip = new HashSet<string>(ui.Skips, StringComparer.OrdinalIgnoreCase);
+        var offers = (world.AvailableQuests ?? []).Where(q => !skip.Contains(q.Name)).ToList();
+        var plan = QuestPlanner.Plan(world, taken, offers, conn.QuestCard, conn.QuestPlaces, world.Host.Position,
+            skipped: q => skip.Contains(q.Name));
+
+        view["plan"] = new JObject
+        {
+            ["steps"] = new JArray(plan.Steps.Select((s, i) => Step(s, i + 1, lookup))),
+            ["notes"] = new JArray(plan.Notes),
+        };
+        view["taken"] = new JArray(taken.Select(q => Brief(q, conn, world, lookup)));
+        view["available"] = new JArray(offers.Select(q => Offer(q, conn, lookup)));
+
+        if (plan.Steps.FirstOrDefault() is { } first)
+        {
+            var card = conn.QuestCard(first.Quest.Id);
+            view["now"] = new JObject
+            {
+                ["step"] = Step(first, 1, lookup),
+                ["quest"] = card is null ? null : AgentView.Card(card, conn.QuestPlaces(card, world.Host.Position), world, lookup, null, null),
+                ["reward"] = Reward(first.Quest, world, conn, lookup),
+                ["why"] = new JArray(Why(first, card, lookup)),
+            };
+        }
+
+        return view;
+    }
+
+    private static JObject Character(WorldState world, string tab) => new()
+    {
+        ["name"] = string.IsNullOrWhiteSpace(world.Host.Name) ? tab : world.Host.Name,
+        ["level"] = world.Host.Level,
+        ["class"] = PlayerClasses.Name(world.Host.Class),
+        ["tab"] = tab,
+    };
+
+    private static JObject Step(QuestPlanStep s, int n, AgentLookup lookup) => new()
+    {
+        ["n"] = n,
+        ["kind"] = s.Kind switch
+        {
+            QuestStepKind.Take => "взять",
+            QuestStepKind.TurnIn => "сдать",
+            QuestStepKind.Wait => "подождать",
+            _ => "выполнить",
+        },
+        ["what"] = s.What,
+        ["questId"] = s.Quest.Id,
+        ["questName"] = s.Quest.Name,
+        ["walk"] = s.Distance is { } d ? Math.Round(d) : null,
+        ["place"] = s.Place is { } p
+            ? new JObject
+            {
+                ["kind"] = p.Kind switch
+                {
+                    QuestPlaceKind.Giver => "даёт",
+                    QuestPlaceKind.Award => "сдать",
+                    QuestPlaceKind.Monster => "моб",
+                    QuestPlaceKind.Resource => "ресурс",
+                    QuestPlaceKind.Delivery => "выдача",
+                    _ => "место",
+                },
+                ["name"] = p.Tid == 0 ? null : lookup.Name(p.Tid),
+            }
+            : null,
+        ["along"] = s.Along,
+        ["limit"] = s.Quest.TimeLimit > 0 || s.Quest.TimeLimitInside > 0,
+        ["secondsLeft"] = s.Quest.SecondsLeft(DateTimeOffset.UtcNow),
+    };
+
+    // Почему план поставил этот шаг первым — только то, что действительно известно: лимит, цепочка, попутность
+    private static IEnumerable<string> Why(QuestPlanStep s, QuestCard? card, AgentLookup lookup)
+    {
+        yield return "Первый в плане: бот ставит вперёд срочные и ближайшие дела.";
+        if (s.Quest.TimeLimit > 0 || s.Quest.TimeLimitInside > 0)
+            yield return "У задания лимит времени — такие бот делает первыми.";
+        if (card?.Award?.NextQuest is int next and not 0)
+        {
+            var name = lookup.Card?.Invoke(next)?.Quest.Name;
+            yield return name is { Length: > 0 }
+                ? $"После сдачи сразу придёт «{name}» — цепочка."
+                : $"После сдачи сразу придёт следующее задание ({next}).";
+        }
+        if (s.Along)
+            yield return "Сдать попутно: NPC рядом или по пути.";
+    }
+
+    private static JObject? Reward(QuestInfo q, WorldState world, ClientConnection conn, AgentLookup lookup)
+    {
+        if (q.RewardChoices is not { Count: > 1 } choices)
+            return null;
+        var catalog = conn.GearCatalog();
+        var (choice, why) = QuestRewards.Pick(choices, world.Host.Class, catalog.Gear, conn.RewardGear);
+        return new JObject
+        {
+            ["choice"] = choice,
+            ["why"] = why,
+            ["items"] = new JArray(choices[choice].Select(r => new JObject
+            {
+                ["name"] = lookup.Name(r.Tid) ?? $"#{r.Tid}",
+                ["count"] = r.Count,
+            })),
+        };
+    }
+
+    private static JObject Brief(QuestInfo q, ClientConnection conn, WorldState world, AgentLookup lookup)
+    {
+        var card = conn.QuestCard(q.Id);
+        return new JObject
+        {
+            ["id"] = q.Id,
+            ["name"] = q.Name,
+            ["goal"] = QuestGoals.Text(q.Goal),
+            ["limit"] = q.TimeLimit > 0 || q.TimeLimitInside > 0,
+            ["secondsLeft"] = q.SecondsLeft(DateTimeOffset.UtcNow),
+            ["monsters"] = new JArray(q.Monsters.Select(m => new JObject
+            {
+                ["name"] = lookup.Name(m.Tid),
+                ["need"] = m.Need,
+                ["done"] = m.Done ?? 0,
+                ["dropName"] = m.DropItem == 0 ? null : lookup.Name(m.DropItem),
+                ["dropNeed"] = m.DropItem == 0 ? null : m.DropNeed,
+                ["dropHave"] = m.DropItem == 0 ? null : world.QuestItemCount(m.DropItem),
+            })),
+            ["items"] = new JArray(q.Items.Select(i => new JObject
+            {
+                ["name"] = lookup.Name(i.Tid),
+                ["need"] = i.Need,
+                ["have"] = world.QuestItemHave(i),
+            })),
+            ["awardNpc"] = q.AwardNpc == 0 ? null : lookup.Name(q.AwardNpc),
+            ["turnInSelf"] = card is { ByNpc: false },
+            ["reward"] = card?.Award is { } award ? Award(award) : null,
+            ["thenQuest"] = card?.Award?.NextQuest is int next and not 0
+                ? new JObject { ["id"] = next, ["name"] = lookup.Card?.Invoke(next)?.Quest.Name }
+                : null,
+        };
+    }
+
+    private static JObject Offer(QuestInfo q, ClientConnection conn, AgentLookup lookup)
+    {
+        var card = conn.QuestCard(q.Id);
+        return new JObject
+        {
+            ["id"] = q.Id,
+            ["name"] = q.Name,
+            ["goal"] = QuestGoals.Text(q.Goal),
+            ["giver"] = q.GiverNpc == 0 ? null : lookup.Name(q.GiverNpc),
+            ["levelMin"] = card is { MinLevel: > 0 } ? card.MinLevel : null,
+            ["levelMax"] = card is { MaxLevel: > 0 } ? card.MaxLevel : null,
+            ["frequency"] = card?.FrequencyText,
+            ["limit"] = q.TimeLimitInside > 0 ? q.TimeLimitInside : null,
+            ["hasChoice"] = q.RewardChoices is { Count: > 1 },
+            ["reward"] = card?.Award is { } award ? Award(award) : null,
+        };
+    }
+
+    private static JObject Award(QuestAward a) => new()
+    {
+        ["exp"] = a.Exp,
+        ["money"] = a.Money,
+        ["spirit"] = a.Spirit,
+        ["reputation"] = a.Reputation,
+    };
+
+    private static JObject Party(WorldState world)
+    {
+        var party = world.Party;
+        return new JObject
+        {
+            ["members"] = new JArray(party.Members.Select(m => new JObject
+            {
+                ["name"] = m.Name,
+                ["level"] = m.Level,
+                ["class"] = PlayerClasses.Name(m.Class),
+                ["hp"] = m.Hp,
+                ["maxHp"] = m.MaxHp,
+                ["mp"] = m.Mp,
+                ["maxMp"] = m.MaxMp,
+                ["leader"] = m.Wid == party.LeaderWid,
+                ["self"] = m.Wid == world.Host.Wid,
+                ["distance"] = m.Position is { } p ? Math.Round(p.HorizontalDistanceTo(world.Host.Position)) : null,
+            })),
+        };
+    }
+
+    // Журнал: строки заданий из общего лога — тем же текстом, что бот пишет в окно и файл
+    private static JArray Log(CharacterTab tab)
+    {
+        static bool QuestLine(LogEntry e) =>
+            e.Message.StartsWith("Задание", StringComparison.Ordinal)
+            || e.Message.StartsWith("Задания:", StringComparison.Ordinal)
+            || e.Message.StartsWith("NPC ", StringComparison.Ordinal)
+            || e.Message.StartsWith("Скрипт задания", StringComparison.Ordinal)
+            || e.Message.IndexOf("не убить за", StringComparison.Ordinal) >= 0;
+
+        var lines = tab.RecentLog(300).Where(QuestLine).ToList();
+        return new JArray(lines.Skip(Math.Max(0, lines.Count - 100)).Select(e => new JObject
+        {
+            ["time"] = e.Time.ToString("HH:mm"),
+            ["level"] = e.Level.ToString(),
+            ["source"] = e.Source,
+            ["text"] = e.Message,
+        }));
+    }
+}

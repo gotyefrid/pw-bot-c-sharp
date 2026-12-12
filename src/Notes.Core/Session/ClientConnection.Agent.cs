@@ -8,6 +8,7 @@ using Notes.Core.Calls;
 using Notes.Core.Control;
 using Notes.Core.GameFiles;
 using Notes.Core.Logging;
+using Notes.Core.Profiles;
 using Notes.Core.Travel;
 using Notes.Core.World;
 
@@ -30,6 +31,9 @@ public sealed partial class ClientConnection
 
     /// <summary>Последний снимок мира (раз в 250 мс); null — ещё не читали.</summary>
     public WorldState? LastWorld => _lastWorld;
+
+    /// <summary>Таблицы профиля «оружие и броня какого класса» — для выбора награды задания по классу.</summary>
+    public RewardGearData RewardGear => _profile.RewardGear;
 
     /// <summary>Места мобов, NPC и ресурсов по tid (файл клиента поверх справочника бота) — читаются при первом вопросе.</summary>
     public GuidePoints Guide
