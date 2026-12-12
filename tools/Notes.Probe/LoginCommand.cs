@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using Notes.Core.Clients;
 using Notes.Core.Profiles;
+using Notes.Core.Resources;
 
 namespace Notes.Probe;
 
@@ -133,7 +134,8 @@ internal static class LoginCommand
     // Вход по этапам персонажем из «Персонажей»: логин и пароль бот вводит сам, пароль в консоль не печатается
     private static int Steps(Options options)
     {
-        var path = options.Accounts ?? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "characters", CharacterBook.FileName);
+        var path = options.Accounts ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            SharedFolder.Name, CharacterBook.FileName);
         var accounts = new CharacterBook(path).Load(out var problem);
         if (problem is not null)
             Console.Error.WriteLine($"⚠️ {problem}");

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using Notes.Core.Clients;
 using Xunit;
 
@@ -117,6 +118,39 @@ public class CharacterBookTests : IDisposable
         Assert.Empty(_book.Load(out var problem));
         Assert.NotNull(problem);
         Assert.True(File.Exists(_book.Path + ".bad"));
+    }
+
+    [Fact]
+    public void ImportOldMergesByLatestSeenAndRenamesFile()
+    {
+        var day = new DateTime(2026, 12, 1);
+        var stale = Druid("Первый");
+        stale.SeenAt = day;
+        stale.Level = 10;
+        _book.Save(stale);
+        var fresh = Druid("Второй");
+        fresh.SeenAt = day.AddDays(1);
+        _book.Save(fresh);
+
+        var old = new CharacterBook(Path.Combine(_directory, "old", CharacterBook.FileName));
+        var newer = stale.Clone();
+        newer.Level = 20;
+        newer.SeenAt = day.AddDays(2);
+        old.Save(newer);
+        // Тот же ник под другим номером, видели раньше — не заменяет
+        var older = Druid("Второй");
+        older.SeenAt = day;
+        old.Save(older);
+        old.Save(Druid("Третий"));
+
+        Assert.Equal(2, _book.ImportOld(old.Path, out var problem));
+        Assert.Null(problem);
+        var list = _book.Load(out _);
+        Assert.Equal(3, list.Count);
+        Assert.Equal(20, list.Single(a => a.Nick == "Первый").Level);
+        Assert.Equal(fresh.Id, list.Single(a => a.Nick == "Второй").Id);
+        Assert.False(File.Exists(old.Path));
+        Assert.True(File.Exists(old.Path + ".imported"));
     }
 
     [Fact]

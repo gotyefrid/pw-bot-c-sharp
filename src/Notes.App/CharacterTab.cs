@@ -85,7 +85,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     // Папка бота: в ней stats\<сервер>\Ник — статистика персонажа
     private readonly string _appDirectory;
 
-    // «Персонажи»: логин, пароль и клиент каждого — characters\accounts.json, общий у копий бота из этой папки
+    // «Персонажи»: логин, пароль и клиент каждого — %AppData%\Notes\accounts.json, общий у всех копий бота
     private readonly CharacterBook _book;
 
     /// <param name="services">Общее у вкладок окна: настройки settings.json и отправка в Telegram.</param>
@@ -109,7 +109,6 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         _appSettings = services.Settings;
         _config = new SettingsService(_appSettings, _log, owner: this);
         _appSettings.Saved += AppSettingsSaved;
-        _book = new CharacterBook(Path.Combine(appDirectory, "characters", CharacterBook.FileName));
         // Что показывать в логе — своё у окна, как подключение: в settings.json
         Log.Load(_config.App.LogView);
         Log.FilterChanged += () =>
@@ -126,6 +125,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         _routes = new RouteStore(Path.Combine(shared, RouteStore.FileName));
         _combos = new ComboStore(Path.Combine(shared, ComboStore.FileName));
         _spots.ImportOld(Path.Combine(appDirectory, "resources.json"));
+        _book = new CharacterBook(Path.Combine(shared, CharacterBook.FileName));
+        ImportOldCharacters(Path.Combine(appDirectory, "characters", CharacterBook.FileName));
 
         Servers = _catalog.Ids.Select(id => _catalog.Load(id)).ToList();
         // Вкладка из прошлого запуска — её сервер и персонаж; новая — сервер из общих настроек
@@ -1263,6 +1264,27 @@ public sealed class CharacterTab : ObservableObject, IDisposable
                 _connectionLog.Error($"Отключение: {e.Message}");
             }
         });
+    }
+
+    // «Персонажи» из папки бота (до общего файла) — в общий
+    private void ImportOldCharacters(string file)
+    {
+        if (!File.Exists(file))
+            return;
+
+        try
+        {
+            var changed = _book.ImportOld(file, out var problem);
+            if (problem is not null)
+                _log.Warning($"{problem} Он остался в {file}, в общий список не перенесён");
+            else
+                _log.Info($"«Персонажи» из папки бота перенесены в общий список {_book.Path}: новых и обновлённых {changed}");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Другая копия, запущенная одновременно, уже перенесла
+            _log.Warning($"«Персонажи» из {file} не перенесены: {e.Message}");
+        }
     }
 
     // Файл — не в потоке снимков: текст случая собирается из сотен снимков

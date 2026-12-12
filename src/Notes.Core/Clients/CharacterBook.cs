@@ -79,8 +79,8 @@ public sealed class CharacterAccount
 }
 
 /// <summary>
-/// Список персонажей: <c>characters\accounts.json</c> в папке бота (не в репозитории). Файл общий у всех копий бота из одной
-/// папки, поэтому каждая правка — «прочитать с диска, поменять, записать» под общим замком: правки другой копии не теряются.
+/// Список персонажей: <c>%AppData%\Notes\accounts.json</c>. Файл общий у всех копий бота из любых папок, поэтому каждая
+/// правка — «прочитать с диска, поменять, записать» под общим замком: правки другой копии не теряются.
 /// </summary>
 public sealed class CharacterBook(string path)
 {
@@ -140,6 +140,45 @@ public sealed class CharacterBook(string path)
 
             return changed;
         });
+        return changed;
+    }
+
+    /// <summary>
+    /// Список из папки бота (<c>characters\accounts.json</c>, до общего файла) — в общий; старый файл переименовывается в
+    /// <c>.imported</c>. Тот же персонаж (номер или сервер + ник) есть в обоих — остаётся запись, которую бот видел позже.
+    /// Возвращает, сколько записей добавлено или заменено; файла нет — 0. Файл испорчен — не трогаем, причина в <paramref name="problem"/>.
+    /// </summary>
+    public int ImportOld(string file, out string? problem)
+    {
+        problem = null;
+        if (!File.Exists(file))
+            return 0;
+
+        var old = new CharacterBook(file).Load(out problem);
+        if (problem is not null)
+            return 0;
+
+        var changed = 0;
+        Change(list =>
+        {
+            foreach (var account in old)
+            {
+                var index = list.FindIndex(a => a.Id == account.Id || a.Is(account.Server, account.Nick));
+                if (index < 0)
+                    list.Add(account);
+                else if ((account.SeenAt ?? DateTime.MinValue) > (list[index].SeenAt ?? DateTime.MinValue))
+                    list[index] = account;
+                else
+                    continue;
+                changed++;
+            }
+
+            return changed > 0;
+        });
+
+        // Копия поверх прежней .imported: иначе файл остался бы и сливался на каждом запуске, возвращая удалённых
+        File.Copy(file, file + ".imported", overwrite: true);
+        File.Delete(file);
         return changed;
     }
 
