@@ -483,6 +483,23 @@
     }
     function percent(v, max) { return max > 0 ? Math.max(0, Math.min(100, Math.round(v * 100 / max))) : 0; }
 
+    // Цель по мобу: с него падает предмет задания — считаем предметы (как бот), иначе — убийства
+    function targetOf(mon) {
+      if (!mon) return null;
+      const dropName = mon.dropItemName || mon.dropName;
+      if (dropName) return { name: dropName, have: mon.dropHave || 0, need: mon.dropNeed || 0, drop: true, mob: mon.name };
+      if ((mon.need || 0) > 0) return { name: mon.name || "мобы", have: mon.done || 0, need: mon.need, drop: false, mob: null };
+      return null;
+    }
+    function mainTarget(q) {
+      for (const m of (q.monsters || [])) { const t = targetOf(m); if (t) return t; }
+      for (const i of (q.items || [])) {
+        if ((i.need || 0) > 0) return { name: i.name || "предметы", have: i.have || 0, need: i.need, drop: true, mob: null };
+      }
+      return null;
+    }
+    function targetText(t) { return (t.drop ? "Собрать: " : "Убить: ") + (t.name || "—"); }
+
     // ── Сейчас ────────────────────────────────────────────────────────────
     function renderNow(s) {
       const n = s.now;
@@ -523,21 +540,13 @@
       show("nowLevel", !!lvText);
       setText("nowLevel", lvText);
 
-      // Цель: мобы, предметы или просто тип цели
-      const mon = (q.monsters || [])[0] || null;
-      const item = (q.items || [])[0] || null;
-      const drop = mon && mon.dropItemName ? mon : null;
-      if (mon) {
-        setText("nowGoalLabel", "Убить: " + (mon.name || "мобов"));
-        setText("nowBarText", (mon.done || 0) + " / " + mon.need);
-        $("nowBar").style.width = percent(mon.done || 0, mon.need) + "%";
-        setText("nowGoalExtra", drop ? drop.dropItemName + " " + (drop.dropHave || 0) + " / " + drop.dropNeed : "");
-        show("nowBarWrap", true);
-      } else if (item) {
-        setText("nowGoalLabel", "Собрать: " + (item.name || "предметы"));
-        setText("nowBarText", (item.have || 0) + " / " + item.need);
-        $("nowBar").style.width = percent(item.have || 0, item.need) + "%";
-        setText("nowGoalExtra", "");
+      // Цель: предмет с моба, убийства или просто тип цели
+      const t = mainTarget(q);
+      if (t) {
+        setText("nowGoalLabel", targetText(t));
+        setText("nowBarText", t.have + " / " + t.need);
+        $("nowBar").style.width = percent(t.have, t.need) + "%";
+        setText("nowGoalExtra", t.drop && t.mob ? "моб: " + t.mob : "");
         show("nowBarWrap", true);
       } else {
         setText("nowGoalLabel", q.goal || step.kind || "");
@@ -561,7 +570,7 @@
         $("nowWhyList").appendChild(el("li", "", t));
       });
 
-      const reward = q.reward || "";
+      const reward = q.reward && q.reward !== "нет" ? q.reward : "";
       show("nowRewards", !!reward || !!n.reward);
       clear($("nowRewardRow"));
       if (reward) $("nowRewardRow").appendChild(el("span", "rew", reward));
@@ -599,8 +608,14 @@
       clear($("qSteps"));
       const steps = [];
       if (q.giver && q.giver.name) steps.push(["Поговорить: " + q.giver.name, true]);
-      (q.monsters || []).forEach(m => steps.push(["Убить: " + (m.name || "мобов") + " — " + (m.done || 0) + " / " + m.need, (m.done || 0) >= m.need]));
-      (q.items || []).forEach(i => steps.push(["Собрать: " + (i.name || "предметы") + " — " + (i.have || 0) + " / " + i.need, (i.have || 0) >= i.need]));
+      (q.monsters || []).forEach(m => {
+        const t = targetOf(m);
+        if (t) steps.push([targetText(t) + " — " + t.have + " / " + t.need, t.have >= t.need]);
+      });
+      (q.items || []).forEach(i => {
+        if ((i.need || 0) > 0)
+          steps.push(["Собрать: " + (i.name || "предметы") + " — " + (i.have || 0) + " / " + i.need, (i.have || 0) >= i.need]);
+      });
       if (q.turnIn && q.turnIn.name) steps.push(["Вернуться: " + q.turnIn.name, false]);
       show("qDo", steps.length > 0);
       steps.forEach(([text, done]) => {
@@ -612,7 +627,7 @@
         $("qSteps").appendChild(li);
       });
 
-      const reward = q.reward || "";
+      const reward = q.reward && q.reward !== "нет" ? q.reward : "";
       show("qReward", !!reward);
       clear($("qRewardRow"));
       if (reward) $("qRewardRow").appendChild(el("span", "rew", reward));
@@ -685,17 +700,20 @@
         if (q.limit) name.appendChild(tag("лимит " + fmtLeft(q.secondsLeft), "warn"));
         left.appendChild(name);
         const meta = [q.goal || ""];
-        (q.monsters || []).forEach(m => meta.push((m.name || "мобы") + " " + (m.done || 0) + "/" + m.need));
-        (q.monsters || []).forEach(m => { if (m.dropName) meta.push(m.dropName + " " + (m.dropHave || 0) + "/" + m.dropNeed); });
-        (q.items || []).forEach(i => meta.push(i.name + " " + (i.have || 0) + "/" + i.need));
+        (q.monsters || []).forEach(m => {
+          const drop = m.dropItemName || m.dropName;
+          if (drop) meta.push(drop + " " + (m.dropHave || 0) + "/" + m.dropNeed);
+          else if ((m.need || 0) > 0) meta.push((m.name || "мобы") + " " + (m.done || 0) + "/" + m.need);
+        });
+        (q.items || []).forEach(i => { if ((i.need || 0) > 0) meta.push((i.name || "предметы") + " " + (i.have || 0) + "/" + i.need); });
         if (q.awardNpc) meta.push("сдать: " + q.awardNpc);
         left.appendChild(el("div", "meta", meta.filter(Boolean).join(" · ")));
         li.appendChild(left);
         const end = el("div", "end");
-        const hasTargets = (q.monsters && q.monsters.length) || (q.items && q.items.length);
-        const done = hasTargets
-          && (!q.monsters || q.monsters.every(m => (m.done || 0) >= m.need))
-          && (!q.items || q.items.every(i => (i.have || 0) >= i.need));
+        const targets = [];
+        (q.monsters || []).forEach(m => { const t = targetOf(m); if (t) targets.push(t); });
+        (q.items || []).forEach(i => { if ((i.need || 0) > 0) targets.push({ have: i.have || 0, need: i.need }); });
+        const done = targets.length > 0 && targets.every(t => t.have >= t.need);
         if (done) end.appendChild(tag("выполнено", "ok"));
         if (q.turnInSelf) end.appendChild(tag("засчитается само"));
         if (q.reward) end.appendChild(el("span", "muted", rewardText(q.reward)));
