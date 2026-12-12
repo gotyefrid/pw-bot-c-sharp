@@ -15,7 +15,7 @@ public enum DealStep
 }
 
 /// <summary>
-/// Одна услуга NPC: подойти водителем (<see cref="DriveAction"/>) на дальность разговора <see cref="Reach.Npc"/> (по прямой с
+/// Одна услуга NPC: подойти водителем (<see cref="DriveAction"/>) почти вплотную <see cref="Reach.NpcApproach"/> (по прямой с
 /// высотой), «стоять» и «привет» одним ходом, как откроется окно NPC (окна на сервере не знаем — через <see cref="DialogWait"/>) — попросить (взять или сдать задание, выучить скилл),
 /// дождаться итога в снимке (<see cref="DealWait"/>), закрыть окно. Не вышло — ещё раз, всего <see cref="Tries"/> раза. Тот же
 /// разговор, что у режима «Выполнение квестов» (<see cref="QuestBehavior"/>), без его скриптов после сдачи.
@@ -173,7 +173,7 @@ public sealed class NpcDeal
             return DealStep.Going;
         var options = new DriveOptions
         {
-            Reach = Reach.Npc, Near = npc.Position, What = npc.Name, Air = w.Host.Flying == true ? new AirCosts() : null,
+            Reach = Reach.NpcApproach, Near = npc.Position, What = npc.Name, Air = w.Host.Flying == true ? new AirCosts() : null,
             Costs = DriveWalk.Costs(c), AvoidAggro = c.Settings.Walk.AvoidAggro, AggroMargin = c.Settings.Walk.AggroMargin,
         };
         var drive = new DriveAction(npc.Position, options);

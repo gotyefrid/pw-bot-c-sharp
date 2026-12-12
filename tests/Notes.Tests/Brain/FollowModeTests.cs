@@ -1071,12 +1071,12 @@ public class FollowModeTests
 
         _leader.Quests = [];
         Tick();
-        Assert.Equal(["drive (30,0; 0,0; h 0,0) дальность 4,5 — Старейшина"], _actions.Calls);
+        Assert.Equal(["drive (30,0; 0,0; h 0,0) дальность 3 — Старейшина"], _actions.Calls);
 
         // Подошли на 4,5 м, водитель ещё не сказал «дошёл»: «стоять» и «привет» одним ходом
         _me.Position = new Position(26, 0, 0);
         Tick();
-        Assert.Equal(["drive (30,0; 0,0; h 0,0) дальность 4,5 — Старейшина", "drive (26,0; 0,0; h 0,0) стоять", "npc-hello"], _actions.Calls);
+        Assert.Equal(["drive (30,0; 0,0; h 0,0) дальность 3 — Старейшина", "drive (26,0; 0,0; h 0,0) стоять", "npc-hello"], _actions.Calls);
     }
 
     [Fact]
@@ -1095,7 +1095,7 @@ public class FollowModeTests
         Tick();
 
         Assert.DoesNotContain("talk 80103F91", _actions.Calls);
-        Assert.Equal(["drive (11,0; 8,0; h 4,0) дальность 4,5 — Фан Шэн"], _actions.Calls);
+        Assert.Equal(["drive (11,0; 8,0; h 4,0) дальность 3 — Фан Шэн"], _actions.Calls);
         Assert.Null(_stopped);
     }
 

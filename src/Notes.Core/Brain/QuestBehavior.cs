@@ -40,8 +40,8 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
 /// (взять, выполнить, сдать), у одного NPC — пачкой, задание с лимитом — подряд. Ходит водителем (<see cref="DriveAction"/>). Убить — сам не бьёт: видит
 /// моба цели — далеко — подходит на дальность скилла (моб идёт — водитель берёт новое место сам), рядом — выбирает целью и просит бой
 /// (<see cref="FightState.Prey"/>), а бьёт бой из «Общего» (<see cref="CombatBehavior"/>: скилл, связка, меч, пет — что настроено;
-/// напавшие — раньше); нет рядом — идёт к местам, где они водятся. Цель выполнена или задание «поговорить» — идёт к NPC на дальность
-/// разговора (<see cref="Reach.Npc"/>), «стоять» и «привет» одним ходом, сдаёт и закрывает окно. Следующее задание игра выдаёт
+/// напавшие — раньше); нет рядом — идёт к местам, где они водятся. Цель выполнена или задание «поговорить» — идёт к NPC почти
+/// вплотную (<see cref="Reach.NpcApproach"/>), «стоять» и «привет» одним ходом, сдаёт и закрывает окно. Следующее задание игра выдаёт
 /// сама; берёт задания из «Доступных», которых нет в списке «не брать» (<see cref="Settings.QuestSettings"/>), у NPC, который их
 /// даёт (не знаем, где он, — пропускаем, пока есть другое дело); «Доступные» — как у окна игры: задания по уровню и проверка игры
 /// «можно взять». Брать нечего — встаёт: задания закончились. Задание «выполняется при взятии» (в журнал не попадает) — засчитывает, когда игра перестала его давать.
@@ -701,7 +701,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         var point = npc?.Position ?? _guide.Points.Nearest((int)npcTid, w.Host.Position);
         if (point is null)
             return c.RequestStop($"Не знаю, где {name} ({what}) — останавливаюсь");
-        var walking = Walk(c, point.Value, new DriveOptions { Reach = Reach.Npc, Near = point, What = name });
+        var walking = Walk(c, point.Value, new DriveOptions { Reach = Reach.NpcApproach, Near = point, What = name });
         _npcDrive = c.Mine.OfType<DriveAction>().FirstOrDefault();
         return walking;
     }
@@ -857,7 +857,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             if (npc is null)
             {
                 if (w.Host.Position.HorizontalDistanceTo(master.At) > Arrived)
-                    return Walk(c, master.At, new DriveOptions { Reach = Reach.Npc, Near = master.At, What = master.Name });
+                    return Walk(c, master.At, new DriveOptions { Reach = Reach.NpcApproach, Near = master.At, What = master.Name });
                 c.Log.Warning($"Задания: {master.Name} у места из файла клиента нет — иду пешком");
                 _noMaster.Add(master.Tid);
                 return Abandon(c);

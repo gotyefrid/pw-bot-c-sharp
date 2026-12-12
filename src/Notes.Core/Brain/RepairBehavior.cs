@@ -16,7 +16,7 @@ namespace Notes.Core.Brain;
 /// лавку кнопкой сумки, «Починить всё», закрыть лавку, как крестиком. Без открытой лавки сервер не чинит: «Служба недоступна».
 /// Не починилось — бьём дальше и пробуем снова: через <see cref="Retry"/>, потом вдвое реже, но не реже <see cref="RetryMax"/>.</item>
 /// <item>У NPC: долететь до места, где он стоял, когда его выбрали (<see cref="Trip"/> на высоте ремонта, даже рядом, и сесть; без
-/// полётника — пешком), подойти на дальность разговора (<see cref="Reach.Npc"/> по прямой с высотой — водитель встаёт там и
+/// полётника — пешком), подойти почти вплотную (<see cref="Reach.NpcApproach"/> по прямой с высотой — водитель встаёт там и
 /// останавливается), сразу заговорить, «Починить всё», закрыть окно и лететь обратно в центр фарма (<c>home</c>).</item>
 /// </list>
 /// Начинает, когда боя нет и никто не занят многоходовым делом (слив опыта, возвращение после смерти); пора сливать опыт — слив
@@ -180,7 +180,7 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home) : IBehavior, 
         {
             _approach = new DriveAction(npc.Position, new DriveOptions
             {
-                Reach = Travel.Reach.Npc, Near = npc.Position, What = saved.Name,
+                Reach = Travel.Reach.NpcApproach, Near = npc.Position, What = saved.Name,
                 Air = w.Host.Flying == true ? new AirCosts() : null, Costs = DriveWalk.Costs(c),
             });
             c.Submit(_approach);

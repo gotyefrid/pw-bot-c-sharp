@@ -115,7 +115,7 @@ public class QuestBehaviorTests
         Tick();
         Tick();
 
-        Assert.Equal(["drive (30,0; 0,0; h 0,0) дальность 4,5 — Наставница"], _actions.Calls);
+        Assert.Equal(["drive (30,0; 0,0; h 0,0) дальность 3 — Наставница"], _actions.Calls);
     }
 
     [Fact]
@@ -125,7 +125,7 @@ public class QuestBehaviorTests
 
         Tick();
 
-        Assert.Equal([$"drive (100,0; 40,0; h 5,0) дальность 4,5 — NPC {Mentor}"], _actions.Calls);
+        Assert.Equal([$"drive (100,0; 40,0; h 5,0) дальность 3 — NPC {Mentor}"], _actions.Calls);
     }
 
     [Fact]
@@ -137,8 +137,8 @@ public class QuestBehaviorTests
         AddNpc(0x80103F91, Mentor, "Наставница", 95);
         Tick();
 
-        Assert.Equal([$"drive (100,0; 0,0; h 0,0) дальность 4,5 — NPC {Mentor}", "drive отпущен",
-            "drive (95,0; 0,0; h 0,0) дальность 4,5 — Наставница"], _actions.Calls);
+        Assert.Equal([$"drive (100,0; 0,0; h 0,0) дальность 3 — NPC {Mentor}", "drive отпущен",
+            "drive (95,0; 0,0; h 0,0) дальность 3 — Наставница"], _actions.Calls);
     }
 
     [Fact]
@@ -151,7 +151,7 @@ public class QuestBehaviorTests
         _world.Position = new Position(26, 0, 0);
         Tick();
 
-        Assert.Equal(["drive (30,0; 0,0; h 0,0) дальность 4,5 — Наставница", "drive (26,0; 0,0; h 0,0) стоять", "npc-hello"], _actions.Calls);
+        Assert.Equal(["drive (30,0; 0,0; h 0,0) дальность 3 — Наставница", "drive (26,0; 0,0; h 0,0) стоять", "npc-hello"], _actions.Calls);
     }
 
     [Fact]
@@ -264,7 +264,7 @@ public class QuestBehaviorTests
         Tick();
         Tick();
 
-        Assert.Equal(["drive (11,0; 8,0; h 4,0) дальность 4,5 — Наставница"], _actions.Calls);
+        Assert.Equal(["drive (11,0; 8,0; h 4,0) дальность 3 — Наставница"], _actions.Calls);
         Assert.Null(_stopped);
     }
 
@@ -757,7 +757,7 @@ public class QuestBehaviorTests
 
         Tick();
 
-        Assert.Equal(["drive (60,0; 0,0; h 0,0) дальность 4,5 — Мастер"], _actions.Calls);
+        Assert.Equal(["drive (60,0; 0,0; h 0,0) дальность 3 — Мастер"], _actions.Calls);
     }
 
     [Fact]
@@ -781,7 +781,7 @@ public class QuestBehaviorTests
 
         Tick();
 
-        Assert.Equal([$"drive (2000,0; 0,0; h 0,0) дальность 4,5 — NPC {Elder}"], _actions.Calls);
+        Assert.Equal([$"drive (2000,0; 0,0; h 0,0) дальность 3 — NPC {Elder}"], _actions.Calls);
     }
 
     [Fact]
@@ -1112,7 +1112,7 @@ public class QuestBehaviorTests
 
         Tick();
 
-        Assert.Equal([$"drive (60,0; 0,0; h 0,0) дальность 4,5 — NPC {hunter}"], _actions.Calls);
+        Assert.Equal([$"drive (60,0; 0,0; h 0,0) дальность 3 — NPC {hunter}"], _actions.Calls);
     }
 
     // Как 2670 в игре: служебное без названия, «дойти до места» с зоной во весь мир — не мешает делать остальное
@@ -1184,7 +1184,7 @@ public class QuestBehaviorTests
 
         Tick();
 
-        Assert.Equal(["drive (200,0; 0,0; h 0,0) дальность 4,5 — Наставница"], _actions.Calls);
+        Assert.Equal(["drive (200,0; 0,0; h 0,0) дальность 3 — Наставница"], _actions.Calls);
     }
 
     [Fact]
@@ -1195,7 +1195,7 @@ public class QuestBehaviorTests
 
         Tick();
 
-        Assert.Equal(["drive (200,0; 0,0; h 0,0) воздух дальность 4,5 — Наставница"], _actions.Calls);
+        Assert.Equal(["drive (200,0; 0,0; h 0,0) воздух дальность 3 — Наставница"], _actions.Calls);
     }
 
     [Fact]
@@ -1208,7 +1208,7 @@ public class QuestBehaviorTests
 
         Tick();
 
-        Assert.Equal(["drive (200,0; 0,0; h 0,0) дальность 4,5 — Наставница"], _actions.Calls);
+        Assert.Equal(["drive (200,0; 0,0; h 0,0) дальность 3 — Наставница"], _actions.Calls);
     }
 
     [Fact]
@@ -1221,7 +1221,7 @@ public class QuestBehaviorTests
 
         Tick();
 
-        Assert.Equal(["drive (20,0; 0,0; h 0,0) дальность 4,5 — Наставница"], _actions.Calls);
+        Assert.Equal(["drive (20,0; 0,0; h 0,0) дальность 3 — Наставница"], _actions.Calls);
     }
 
     [Fact]
@@ -1233,7 +1233,7 @@ public class QuestBehaviorTests
 
         Tick();
 
-        Assert.Equal(["drive (200,0; 0,0; h 0,0) дальность 4,5 — Наставница"], _actions.Calls);
+        Assert.Equal(["drive (200,0; 0,0; h 0,0) дальность 3 — Наставница"], _actions.Calls);
     }
 
     [Fact]
@@ -1246,7 +1246,7 @@ public class QuestBehaviorTests
 
         Tick();
 
-        Assert.Equal(["drive (200,0; 0,0; h 0,0) дальность 4,5 — Наставница"], _actions.Calls);
+        Assert.Equal(["drive (200,0; 0,0; h 0,0) дальность 3 — Наставница"], _actions.Calls);
     }
 
     [Fact]
@@ -1261,8 +1261,8 @@ public class QuestBehaviorTests
         Tick();
         Tick();
 
-        Assert.Equal(["drive (200,0; 0,0; h 0,0) воздух дальность 4,5 — Наставница",
-            "drive (200,0; 0,0; h 0,0) дальность 4,5 — Наставница"], _actions.Calls);
+        Assert.Equal(["drive (200,0; 0,0; h 0,0) воздух дальность 3 — Наставница",
+            "drive (200,0; 0,0; h 0,0) дальность 3 — Наставница"], _actions.Calls);
     }
 
     [Fact]
@@ -1319,6 +1319,6 @@ public class QuestBehaviorTests
         Tick();
         Tick();
 
-        Assert.Equal([$"drive (2000,0; 0,0; h 0,0) воздух дальность 4,5 — NPC {Elder}"], _actions.Calls);
+        Assert.Equal([$"drive (2000,0; 0,0; h 0,0) воздух дальность 3 — NPC {Elder}"], _actions.Calls);
     }
 }

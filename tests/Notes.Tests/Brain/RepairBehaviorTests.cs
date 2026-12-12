@@ -305,7 +305,7 @@ public class RepairBehaviorTests
         TickFor(8);
 
         // Перелётом: у него сел, подошёл на дальность разговора, потом заговорил
-        Assert.Equal(["drive (20,0; 0,0; h 0,0) воздух сесть — Кузнец Чан Ху", "drive (20,0; 0,0; h 0,0) дальность 4,5 — Кузнец Чан Ху", "npc-hello"],
+        Assert.Equal(["drive (20,0; 0,0; h 0,0) воздух сесть — Кузнец Чан Ху", "drive (20,0; 0,0; h 0,0) дальность 3 — Кузнец Чан Ху", "npc-hello"],
             _actions.Calls.Take(3));
         Assert.Equal(1, Count("repair-all"));
     }
@@ -337,7 +337,7 @@ public class RepairBehaviorTests
         Smith(new Position(2, 0, 0));
         _world.Position = new Position(0, 10, 0);
         TickFor(1);
-        Assert.Equal("drive (2,0; 0,0; h 0,0) дальность 4,5 — Кузнец Чан Ху", _actions.Calls.Single());
+        Assert.Equal("drive (2,0; 0,0; h 0,0) дальность 3 — Кузнец Чан Ху", _actions.Calls.Single());
 
         Driver.Finish(DriveStatus.Arrived, "ближе не встать: до цели 10,2 м");
         TickFor(2);
@@ -354,7 +354,7 @@ public class RepairBehaviorTests
 
         TickFor(1);
 
-        Assert.Equal(["drive (3,0; 0,0; h 0,0) дальность 4,5 — Кузнец Чан Ху", "npc-hello"], _actions.Calls.Take(2));
+        Assert.Equal(["drive (3,0; 0,0; h 0,0) дальность 3 — Кузнец Чан Ху", "npc-hello"], _actions.Calls.Take(2));
         Assert.Equal(new Position(3, 0, 0), Driver.Options!.Near);
     }
 
