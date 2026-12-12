@@ -802,7 +802,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         var stats = new DeathNotifier(Stats.Book, () => _config.App.ChatNotify, () => Nick, () => DeathNotifier.Revives(Settings), Notify,
             time => _killer?.KillerAt(time));
         var result = _connection.StartBot(Settings.Mode, Settings, routeStart ?? Route.StartIndex, transport, stats, _spots,
-            _config.DrainMark(), Alarm);
+            _config.DrainMark(), Alarm, time => _killer?.PlayerKilledAt(time) == true);
         switch (result.Status)
         {
             case StartStatus.Started:

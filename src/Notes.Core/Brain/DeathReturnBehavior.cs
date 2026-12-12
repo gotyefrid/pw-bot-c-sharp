@@ -6,8 +6,8 @@ using Notes.Core.World;
 
 namespace Notes.Core.Brain;
 
-/// <summary>Одна смерть: опыт до неё и после воскрешения (null — не знаем).</summary>
-public sealed record DeathRecord(int? ExpBefore, int? ExpAfter, double? PercentBefore, double? PercentAfter)
+/// <summary>Одна смерть: опыт до неё и после воскрешения (null — не знаем); убил ли игрок (по чату).</summary>
+public sealed record DeathRecord(int? ExpBefore, int? ExpAfter, double? PercentBefore, double? PercentAfter, bool ByPlayer = false)
 {
     /// <summary>Сколько опыта сняла смерть; null — не знаем.</summary>
     public int? Lost => ExpBefore is { } before && ExpAfter is { } after ? before - after : null;
@@ -73,6 +73,7 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null) 
     private double? _percentBefore;
     private int _tries;
     private DateTime _reviveAt;
+    private DateTime _diedAt;
     private DateTime _since;
 
     public string Name => "после смерти";
@@ -131,6 +132,7 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null) 
                 return false;
 
             _phase = Phase.Dead;
+            _diedAt = c.Now;
             _trip = null;
             _prep = null;
             // Поход, начатый до смерти (свой или чужой), — бросить: иначе после «Ближнего города» он повёл бы перса к старой цели, а
@@ -188,7 +190,7 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null) 
     private bool Revived(BrainContext c)
     {
         var host = c.World.Host;
-        LastDeath = new DeathRecord(_expBefore, host.Exp, _percentBefore, host.ExpPercent);
+        LastDeath = new DeathRecord(_expBefore, host.Exp, _percentBefore, host.ExpPercent, c.KilledByPlayer?.Invoke(_diedAt) == true);
         Deaths++;
         c.Log.Info(LastDeath.Lost is { } lost
             ? $"Встал в городе: смерть сняла {lost} опыта ({_percentBefore:0.0} % → {host.ExpPercent:0.0} %)"

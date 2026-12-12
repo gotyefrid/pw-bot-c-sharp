@@ -72,6 +72,9 @@ public sealed class BrainContext
     /// <summary>Куда отдать сообщение игроку «бот стоит, нужна ваша помощь» (Telegram); null — только в лог.</summary>
     internal Action<string>? Alert { get; init; }
 
+    /// <summary>Убил ли игрок персонажа, умершего в это время (по чату); null — не знаем.</summary>
+    internal Func<DateTime, bool>? KilledByPlayer { get; init; }
+
     /// <summary>Копия настроек для мозга (окно правит свою, сюда попадает новая копия между шагами).</summary>
     public BotSettings Settings { get; internal set; } = new();
 

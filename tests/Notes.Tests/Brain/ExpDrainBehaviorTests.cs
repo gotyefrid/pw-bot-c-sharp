@@ -69,6 +69,8 @@ public class ExpDrainBehaviorTests
     }
 
     private readonly Mark _mark = new();
+    // Убийца по чату — игрок
+    private bool _byPlayer;
     private readonly List<string> _alerts = [];
 
     public ExpDrainBehaviorTests()
@@ -99,7 +101,7 @@ public class ExpDrainBehaviorTests
             if (_brain is not null)
                 return _brain;
             return UseBrain(BotModes.Create(BotMode.FarmMobs, Runner(), Skills, _settings, BrainLog(), random: new Random(1),
-                drainMark: _mark, alert: _alerts.Add, land: _land));
+                drainMark: _mark, alert: _alerts.Add, land: _land, killedByPlayer: _ => _byPlayer));
         }
     }
 
@@ -448,6 +450,26 @@ public class ExpDrainBehaviorTests
         var calls = _actions.Calls.Count;
         TickFor(5);
         Assert.Equal(calls, _actions.Calls.Count);
+    }
+
+    // Было: игроки убили 2 раза подряд у места слива — слив выключился, перс фармил дальше и прокачался на 2 уровня
+    [Fact]
+    public void DeathsByPlayerDoNotTurnDrainOff()
+    {
+        _byPlayer = true;
+        for (var death = 0; death < 2; death++)
+        {
+            if (death == 0)
+                PullTwo();
+            else
+                TickFor(3);
+            _world.Hp = 0;
+            TickFor(12);
+        }
+
+        Assert.True(Logged("убил игрок — смерть не в счёт"));
+        Assert.False(Logged("не сняли опыт"));
+        Assert.False(Logged("Слив опыта закончен"));
     }
 
     [Fact]

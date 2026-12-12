@@ -66,16 +66,17 @@ public static class BotModes
     /// <param name="drainMark">Отметка «слив опыта идёт» (переживает перезапуск); нет — слив только по порогу.</param>
     /// <param name="alert">Куда писать «бот стоит, нужна помощь» (Telegram); нет — только в лог.</param>
     /// <param name="land">Местность нового пути (суша, вода, этаж); нет — файлов игры нет.</param>
+    /// <param name="killedByPlayer">Убил ли игрок перса, умершего в это время (по чату); нет — не знаем.</param>
     public static IBotRunner Create(BotMode mode, ActionRunner runner, ClassSkills skills, BotSettings settings, ILogger log,
         IReadOnlyCollection<uint>? gatherTools = null, int routeStart = 0, Random? random = null, QuestGuide? quests = null,
         IStatsSink? stats = null, LeaderBoard? leaders = null, Resources.IGoneResources? gone = null,
-        IExpDrainMark? drainMark = null, Action<string>? alert = null, Travel.Land? land = null)
+        IExpDrainMark? drainMark = null, Action<string>? alert = null, Travel.Land? land = null, Func<DateTime, bool>? killedByPlayer = null)
     {
         // Копия настроек: окно может менять свои дальше (новые мозг получит через UpdateSettings)
         var context = new BrainContext(runner, skills, log, random ?? new Random())
         {
             Settings = settings.Clone(), Stats = stats, GoneResources = gone, DrainMark = drainMark, Alert = alert,
-            Land = land,
+            Land = land, KilledByPlayer = killedByPlayer,
         };
         var tools = gatherTools ?? [];
         return mode switch

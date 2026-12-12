@@ -68,6 +68,23 @@ public class KillerLogTests
     }
 
     [Fact]
+    public void PlayerKillerIsTheOneNotSeenAsMob()
+    {
+        var now = _world.Snapshot().Time;
+        _world.AddMob(Widow, "Паучья вдова", 5);
+        Lines();
+        Say("^BED293Паучья вдова. Запомните это имя. Так зовут вашего убийцу.");
+        Lines();
+        Assert.False(_killer.PlayerKilledAt(now));
+
+        // Невидимого игрока нет ни среди игроков, ни среди мобов
+        Say("^BED293Itori. Запомните это имя. Так зовут вашего убийцу.");
+        Lines();
+        Assert.True(_killer.PlayerKilledAt(now));
+        Assert.False(_killer.PlayerKilledAt(now.AddMinutes(5)));
+    }
+
+    [Fact]
     public void OldMessagesAreNotRepeated()
     {
         // Смерть была до подключения — уже в чате; то же сообщение во втором снимке — не новое

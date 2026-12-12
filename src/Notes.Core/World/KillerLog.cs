@@ -22,7 +22,7 @@ public sealed class KillerLog
     private readonly AttackTracker _tracker = new();
     private readonly List<(DateTime Time, string Line)> _petHits = [];
     private int? _last;
-    private (DateTime Time, string Who)? _killer;
+    private (DateTime Time, string Who, bool Player)? _killer;
 
     // Убийца из чата относится к смерти, если записан не раньше, чем за столько до неё (фраза приходит за 0–1 с до смерти)
     private static readonly TimeSpan KillerWindow = TimeSpan.FromSeconds(30);
@@ -62,8 +62,10 @@ public sealed class KillerLog
             var text = message.Plain;
             if (_killedBy?.Match(text) is { Success: true } match)
             {
-                var who = Who(world, match.Groups[1].Value.Trim());
-                _killer = (world.Time, who);
+                var name = match.Groups[1].Value.Trim();
+                var who = Who(world, name);
+                // Моба, который убил, видно рядом; нет такого — игрок (и невидимый)
+                _killer = (world.Time, who, world.Players.Any(p => p.Name == name) || world.Npcs.All(n => n.Name != name));
                 Note(world, $"Вас убил {who}");
             }
             else if (_petDied.Length > 0 && text == _petDied)
@@ -76,6 +78,10 @@ public sealed class KillerLog
     /// <summary>Кто убил персонажа, умершего в <paramref name="time"/> («Злой бык», «игрок Itori (жрец, ур. 80)»); не знаем — null.</summary>
     public string? KillerAt(DateTime time)
         => _killer is { } k && (time - k.Time).Duration() <= KillerWindow ? k.Who : null;
+
+    /// <summary>Персонажа, умершего в <paramref name="time"/>, убил игрок (по чату); не знаем — false.</summary>
+    public bool PlayerKilledAt(DateTime time)
+        => _killer is { Player: true } k && (time - k.Time).Duration() <= KillerWindow;
 
     private void Note(WorldState world, string line)
     {

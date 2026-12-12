@@ -35,7 +35,7 @@ public sealed class DeathDrain(DeathReturnBehavior afterDeath) : IExpDrainMethod
     /// <summary>Рядом нет мобов столько — бросаем слив.</summary>
     public static readonly TimeSpan NoMobsLimit = TimeSpan.FromSeconds(60);
 
-    /// <summary>Столько смертей подряд не сняли опыт — слив выключаем до перезапуска бота.</summary>
+    /// <summary>Столько смертей подряд не сняли опыт — слив выключаем до перезапуска бота. Смерть от игрока не в счёт: она опыт не снимает.</summary>
     public const int NoLossDeaths = 2;
 
 
@@ -86,7 +86,9 @@ public sealed class DeathDrain(DeathReturnBehavior afterDeath) : IExpDrainMethod
     // Встали в городе: смерть уже известна — решаем, сливать ли дальше, и отсюда — куда лететь
     private Spot WhereTo(BrainContext c)
     {
-        if (afterDeath.LastDeath?.Lost is <= 0)
+        if (afterDeath.LastDeath is { ByPlayer: true })
+            c.Log.Info("Слив опыта: убил игрок — смерть не в счёт");
+        else if (afterDeath.LastDeath?.Lost is <= 0)
         {
             if (++_noLoss >= NoLossDeaths)
                 _off = $"{NoLossDeaths} смерти подряд не сняли опыт";
