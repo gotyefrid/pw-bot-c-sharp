@@ -159,9 +159,6 @@ public sealed class BotSettings
     /// <summary>Приводит значения к допустимым (после ручной правки файла или старой версии).</summary>
     public BotSettings Normalize()
     {
-        // «Прокачать друида» не доделан и скрыт в окне (CharacterTab.Modes): сохранённый — как «Бить мобов»
-        if (Mode == BotMode.LevelUp)
-            Mode = BotMode.FarmMobs;
         Connection ??= new();
         Connection.ClientPaths ??= new Dictionary<string, string>();
         LogView ??= new();
@@ -288,7 +285,7 @@ public enum BotMode
     GatherResources,
     /// <summary>Кликер: шаги сценария по кругу (<see cref="ClickerSettings"/>).</summary>
     Clicker,
-    /// <summary>Прокачать друида: стартовые задания «убить» и «поговорить» (<see cref="Brain.QuestBehavior"/>).</summary>
+    /// <summary>Выполнение квестов: стартовые задания «убить» и «поговорить» (<see cref="Brain.QuestBehavior"/>).</summary>
     LevelUp,
     /// <summary>Следовать за главным персонажем другой вкладки: идти следом, бить его цель, брать и сдавать его задания (<see cref="FollowSettings"/>).</summary>
     Follow,

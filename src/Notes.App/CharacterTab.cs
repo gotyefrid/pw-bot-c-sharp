@@ -892,7 +892,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     /// <summary>Вкладка «Кликер»: сценарий — шаги по кругу, у каждого действие и условие.</summary>
     public ClickerPanel Clicker { get; }
 
-    /// <summary>Вкладка «Задания» режима «Прокачать друида».</summary>
+    /// <summary>Вкладка «Задания» режима «Выполнение квестов».</summary>
     public QuestsPanel Quests { get; }
 
     /// <summary>Вкладка «Чат»: уведомления в Telegram.</summary>
@@ -1571,11 +1571,12 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     public sealed record ModeChoice(BotMode Mode, string Title);
 
     /// <summary>
-    /// Режимы в окне. «Прокачать друида» (<see cref="BotMode.LevelUp"/>) не доделан — скрыт, чтобы не попал в релиз; сохранённый у
-    /// персонажа заменяется на «Бить мобов» (<see cref="BotSettings.Normalize"/>). Вернуть — добавить сюда и убрать замену там.
+    /// Режимы в окне. «Выполнение квестов» (<see cref="BotMode.LevelUp"/>) — квестовый режим: берёт и сдаёт задания по плану
+    /// (<see cref="Notes.Core.Brain.QuestBehavior"/>). Сохранённый у персонажа режим не подменяется.
     /// </summary>
     public IReadOnlyList<ModeChoice> Modes { get; } =
-        [.. new[] { BotMode.FarmMobs, BotMode.GatherResources, BotMode.Follow, BotMode.Clicker }.Select(m => new ModeChoice(m, BotModes.Title(m)))];
+        [.. new[] { BotMode.LevelUp, BotMode.FarmMobs, BotMode.GatherResources, BotMode.Follow, BotMode.Clicker }
+            .Select(m => new ModeChoice(m, BotModes.Title(m)))];
 
     /// <summary>Режим бота у этого персонажа. Смена во время работы останавливает бота.</summary>
     public BotMode Mode

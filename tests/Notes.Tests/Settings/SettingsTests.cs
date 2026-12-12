@@ -339,12 +339,11 @@ public class SettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public void HiddenLevelUpModeBecomesFarmMobs()
+    public void LevelUpModeStaysAfterNormalize()
     {
-        // «Прокачать друида» не доделан и скрыт в окне — сохранённый у персонажа не должен запускаться
         var s = new BotSettings { Mode = BotMode.LevelUp }.Normalize();
 
-        Assert.Equal(BotMode.FarmMobs, s.Mode);
+        Assert.Equal(BotMode.LevelUp, s.Mode);
     }
 
     // Старый переключатель «Обычная атака» без скилла атаки — теперь скилл атаки «Обычная атака» (и со связкой: без скилла она не била)

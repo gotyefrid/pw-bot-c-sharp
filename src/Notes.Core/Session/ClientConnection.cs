@@ -67,7 +67,7 @@ public sealed partial class ClientConnection : IDisposable
     private Task _stopping = Task.CompletedTask;
     private readonly WorldRequests _requests;
 
-    /// <summary>Что читать в снимок сверх обычного (окно просит задания в режиме «Прокачать друида»).</summary>
+    /// <summary>Что читать в снимок сверх обычного (окно просит задания в режиме «Выполнение квестов»).</summary>
     public WorldRequests Requests => _requests;
     private bool _disposed;
 
