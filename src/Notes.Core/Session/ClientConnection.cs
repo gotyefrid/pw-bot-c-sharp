@@ -8,6 +8,7 @@ using Notes.Core.Actions;
 using Notes.Core.Brain;
 using Notes.Core.Calls;
 using Notes.Core.Clients;
+using Notes.Core.Custom.Jade;
 using Notes.Core.GameFiles;
 using Notes.Core.Logging;
 using Notes.Core.Memory;
@@ -193,6 +194,13 @@ public sealed partial class ClientConnection : IDisposable
                 return new StartResult(StartStatus.Failed, "бот уже работает или ещё останавливается");
         }
 
+        // Автояшма проверена только на pwclassic136: адреса/правила квеста — в JadeOffsets.
+        if (mode == BotMode.Jade &&
+            !string.Equals(_profile.Id, "pwclassic136", StringComparison.Ordinal))
+        {
+            return new StartResult(StartStatus.Failed, "Автояшма только для pwclassic136");
+        }
+
         var calls = GameCalls.Open(_game, _roots, _profile, transport, out var problem);
         if (calls is null)
             return new StartResult(transport == CallTransport.Window ? StartStatus.WindowFailed : StartStatus.Failed, problem);
@@ -202,6 +210,16 @@ public sealed partial class ClientConnection : IDisposable
         {
             foreach (var (name, why) in calls.Caller.Problems)
                 _log.Warning($"Функция {name} недоступна: {why}");
+
+            JadeRuntime? jade = null;
+            if (mode == BotMode.Jade)
+            {
+                jade = new JadeRuntime(_game, _roots, _profile, calls.Caller,
+                    _game.MainModuleBase, (uint)_game.MainModuleSize,
+                    keys: new WindowKeys(_game.Pid));
+                // Фаза квеста определяется по журналу заданий; как и «Прокачать друида», просим его читать.
+                _requests.Quests = true;
+            }
 
             var map = _lastWorld?.Map;
             if (map is not null)
@@ -214,7 +232,7 @@ public sealed partial class ClientConnection : IDisposable
             var runner = new ActionRunner(new GameControl(calls.Caller, new WindowKeys(_game.Pid), _requests, driver), _logger.For(LogSources.Actions));
             var brain = made = BotModes.Create(mode, runner, _profile.Skills, settings, _logger.For(LogSources.Brain), _profile.GatherTools, routeStart,
                 quests: quests, stats: stats, gone: gone,
-                drainMark: drainMark, alert: alert, land: travel.Land);
+                drainMark: drainMark, alert: alert, land: travel.Land, jade: jade);
             var memoryLog = _logger.For(LogSources.Memory);
             var inspector = new ProcessInspector(_game);
             var guard = new GameMemoryGuard(inspector.QueryFreeMemory, memoryLog);

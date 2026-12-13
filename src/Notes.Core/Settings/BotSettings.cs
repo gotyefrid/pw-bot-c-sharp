@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Linq;
 using Notes.Core.Clients;
 using Notes.Core.Clicker;
+using Notes.Core.Custom.Jade;
 using Notes.Core.World;
 using Newtonsoft.Json;
 
@@ -30,10 +31,11 @@ public sealed class BotSettings
     private RepairSettings _repair = new();
     private FollowSettings _follow = new();
     private WalkSettings _walk = new();
+    private JadeSettings _jade = new();
 
     public BotSettings()
     {
-        foreach (var part in new SettingsPart[] { _target, _combat, _loot, _potions, _meditation, _pet, _route, _clicker, _quests, _expDrain, _repair, _follow, _walk })
+        foreach (var part in new SettingsPart[] { _target, _combat, _loot, _potions, _meditation, _pet, _route, _clicker, _quests, _expDrain, _repair, _follow, _walk, _jade })
             part.PropertyChanged += PartChanged;
     }
 
@@ -75,6 +77,9 @@ public sealed class BotSettings
 
     /// <summary>Наш путь: прыжки, обход агра, телепорт в дальнем пути.</summary>
     public WalkSettings Walk { get => _walk; set => Part(ref _walk, value); }
+
+    /// <summary>Автояшма: какую яшму покупать и сколько за неё платить.</summary>
+    public JadeSettings Jade { get => _jade; set => Part(ref _jade, value); }
 
     // Часть заменили целиком (чтение файла, Normalize): слушаем новую
     private void Part<T>(ref T field, T value) where T : SettingsPart
@@ -159,8 +164,9 @@ public sealed class BotSettings
     /// <summary>Приводит значения к допустимым (после ручной правки файла или старой версии).</summary>
     public BotSettings Normalize()
     {
-        // «Прокачать друида» не доделан и скрыт в окне (CharacterTab.Modes): сохранённый — как «Бить мобов»
-        if (Mode == BotMode.LevelUp)
+        // «Прокачать друида» не доделан и скрыт в окне (CharacterTab.Modes), «Автояшма» запускается только с вкладки
+        // «Квесты» и в списке режимов её нет: сохранённые — как «Бить мобов»
+        if (Mode is BotMode.LevelUp or BotMode.Jade)
             Mode = BotMode.FarmMobs;
         Connection ??= new();
         Connection.ClientPaths ??= new Dictionary<string, string>();
@@ -182,6 +188,7 @@ public sealed class BotSettings
         Repair ??= new();
         Follow ??= new();
         Walk ??= new();
+        Jade ??= new();
 
         Target.MobNames = MobNameFilter.Clean(Target.MobNames);
         Target.MobTimeoutSeconds = Clamp(Target.MobTimeoutSeconds, 10, 3600);
@@ -279,6 +286,8 @@ public enum BotMode
     LevelUp,
     /// <summary>Следовать за главным персонажем другой вкладки: идти следом, бить его цель, брать и сдавать его задания (<see cref="FollowSettings"/>).</summary>
     Follow,
+    /// <summary>Автояшма: ежедневный квест с покупкой яшмы у котов (<see cref="Custom.Jade.JadeSettings"/>).</summary>
+    Jade,
 }
 
 public sealed class ConnectionSettings

@@ -196,6 +196,7 @@
                        Visibility="{Binding ShowFollowTab, Converter={StaticResource Visible}}" />
           <RadioButton Style="{StaticResource Segment}" Content="Общее" GroupName="View" IsChecked="{Binding Tab, Converter={StaticResource TabChecked}, ConverterParameter=5}"
                        Visibility="{Binding ShowCommonTab, Converter={StaticResource Visible}}" />
+          <RadioButton Style="{StaticResource Segment}" Content="Квесты" GroupName="View" IsChecked="{Binding Tab, Converter={StaticResource TabChecked}, ConverterParameter=9}" />
           <RadioButton Style="{StaticResource Segment}" Content="Чат" GroupName="View" IsChecked="{Binding Tab, Converter={StaticResource TabChecked}, ConverterParameter=7}" />
           <RadioButton Style="{StaticResource Segment}" Content="Лог" GroupName="View" IsChecked="{Binding Tab, Converter={StaticResource TabChecked}, ConverterParameter=2}" />
         </StackPanel>
@@ -587,6 +588,12 @@
           </StackPanel>
         </Border>
       </StackPanel>
+    </ScrollViewer>
+
+    <!-- Квесты — режим «Автояшма»: статус, план закупки и запуск -->
+    <ScrollViewer Grid.Row="3" Grid.RowSpan="3" VerticalScrollBarVisibility="Auto"
+                  Visibility="{Binding Tab, Converter={StaticResource TabVisible}, ConverterParameter=9}">
+      <ContentControl Content="{Binding Jade}" />
     </ScrollViewer>
 
     <!-- Задания — режим «Прокачать друида»: какие задания из «Доступных» не брать -->

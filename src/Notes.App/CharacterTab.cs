@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using System.Windows.Threading;
+using Notes.App.Custom;
 using Notes.App.Mvvm;
 using Notes.App.Panels;
 using Notes.Core.Actions;
@@ -15,6 +16,7 @@ using Notes.Core.Brain.Follow;
 using Notes.Core.Clicker;
 using Notes.Core.Calls;
 using Notes.Core.Clients;
+using Notes.Core.Custom.Jade;
 using Notes.Core.GameFiles;
 using Notes.Core.Incidents;
 using Notes.Core.Logging;
@@ -169,6 +171,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
                 () => PickLists.Foods(_lastWorld?.Inventory ?? []), () => PickLists.Skills(_lastWorld?.Skills ?? []),
                 () => PickLists.PartyMembers(_lastWorld), () => PickLists.PartyTargets(_lastWorld)), SettingsEdited, dialogs);
         Quests = new QuestsPanel(() => Settings, () => _lastWorld, SettingsEdited);
+        StartJadeCommand = new RelayCommand(StartJade, () => IsConnected && !IsRunning && !IsStopping);
+        Jade = new JadePanel(JadeStatus, StartJadeCommand);
         Chat = new ChatPanel(() => _config.App.ChatNotify, () => _profile, SaveSettings, _chatLog);
         Farm.Load();
         Route.Load();
@@ -661,7 +665,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         if (resume is not null && IsConnected)
         {
             _log.Info($"{nick} снова в игре — продолжаю");
-            Start(CallTransport.Window, resume.RouteIndex);
+            Start(CallTransport.Window, resume.RouteIndex, mode: _runMode);
         }
     }
 
@@ -750,11 +754,17 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     public ICommand StartCommand { get; }
     public ICommand StopCommand { get; }
 
+    /// <summary>«Запустить автояшму» на вкладке «Квесты»: режим «Автояшма» и старт.</summary>
+    public ICommand StartJadeCommand { get; }
+
     /// <summary>Остановить вход из «Персонажей» (клиент, который бот запустил, остаётся открытым).</summary>
     public ICommand CancelLaunchCommand { get; }
     public ICommand LaunchOwnCommand { get; }
 
     private bool _isRunning;
+
+    // С каким режимом запущен бот сейчас: «Автояшма» запускается с вкладки «Квесты» и в настройках не сохраняется
+    private BotMode _runMode = BotMode.FarmMobs;
 
     public bool IsRunning
     {
@@ -762,6 +772,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         private set
         {
             SetProperty(ref _isRunning, value);
+            CommandManager.InvalidateRequerySuggested();
             // Уведомления — только пока бот запущен
             if (_notifier is not null)
                 _notifier.Active = value;
@@ -774,10 +785,26 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     public bool IsStopping
     {
         get => _isStopping;
-        private set => SetProperty(ref _isStopping, value);
+        private set
+        {
+            SetProperty(ref _isStopping, value);
+            CommandManager.InvalidateRequerySuggested();
+        }
     }
 
     public void Start() => Start(CallTransport.Window);
+
+    /// <summary>
+    /// «Запустить автояшму» на вкладке «Квесты»: запустить, не меняя выбранный в списке режим — после «Стопа» он же
+    /// готов к обычному «Старту». Пока бот работает или останавливается, кнопка недоступна — чужой фарм случайно не прерываем.
+    /// </summary>
+    private void StartJade()
+    {
+        if (!IsConnected || IsRunning || IsStopping)
+            return;
+
+        Start(CallTransport.Window, mode: BotMode.Jade);
+    }
 
     /// <summary>
     /// Старт по команде извне (канал управления): без вопросов в окне — запасной способ вызовов не предлагается, причину
@@ -790,23 +817,27 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
     /// <param name="routeStart">Обход: с какой точки (переподключение — где был); null — выбранная в списке (не выбрана — ближайшая к персонажу).</param>
     /// <param name="quiet">Без окон с вопросами и сообщениями (команда извне): только лог.</param>
+    /// <param name="mode">С каким режимом запускать; null — выбранный в списке. «Автояшма» приходит так: список режимов её не показывает.</param>
     /// <returns>Почему не запущен; null — запущен (или уже работает).</returns>
-    private string? Start(CallTransport transport, int? routeStart = null, bool quiet = false)
+    private string? Start(CallTransport transport, int? routeStart = null, bool quiet = false, BotMode? mode = null)
     {
         if (IsRunning || IsStopping || _connection is null)
             return _connection is null ? "клиент не подключён" : null;
 
-        // Смерть на фарме — в Telegram: её замечает статистика мозга, поэтому уведомление стоит перед книгой статистики
-        var stats = new DeathNotifier(Stats.Book, () => _config.App.ChatNotify, () => Nick, () => DeathNotifier.Revives(Settings), Notify,
+        var runMode = _runMode = mode ?? Settings.Mode;
+        // Смерть на фарме — в Telegram: её замечает статистика мозга, поэтому уведомление стоит перед книгой статистики.
+        // Встаёт бот только в тех режимах, что умеют; «Автояшма» не сохраняется в настройках — сверяем с запущенным.
+        var stats = new DeathNotifier(Stats.Book, () => _config.App.ChatNotify, () => Nick,
+            () => Settings.Mode == runMode && DeathNotifier.Revives(Settings), Notify,
             time => _killer?.KillerAt(time));
-        var result = _connection.StartBot(Settings.Mode, Settings, routeStart ?? Route.StartIndex, transport, stats, _spots,
+        var result = _connection.StartBot(runMode, Settings, routeStart ?? Route.StartIndex, transport, stats, _spots,
             _config.DrainMark(), Alarm);
         switch (result.Status)
         {
             case StartStatus.Started:
                 IsRunning = true;
                 BotState = "Запуск…";
-                _log.Info($"Старт: {BotModes.Title(Settings.Mode)}{(transport == CallTransport.Thread ? " (вызовы отдельным потоком)" : "")}");
+                _log.Info($"Старт: {BotModes.Title(runMode)}{(transport == CallTransport.Thread ? " (вызовы отдельным потоком)" : "")}");
                 return null;
 
             // Основной способ не вышел — сам на поток не переходим (на нём падал 1.4.6): спрашиваем. Выбор не запоминаем
@@ -816,7 +847,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
                     return $"вызовы через окно игры не подключились ({result.Problem}); запасной способ — только кнопкой «Старт» в окне";
                 if (_dialogs.AskYesNo($"Не удалось подключиться к окну игры ({result.Problem}).\n\nМожно попробовать запасной способ — он работает, " +
                              "но на некоторых клиентах игра от него падает. Попробовать?"))
-                    return Start(CallTransport.Thread);
+                    return Start(CallTransport.Thread, mode: mode);
                 _log.Info("Запасной способ не выбран — бот не запущен");
                 return "запасной способ не выбран";
 
@@ -888,6 +919,30 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
     /// <summary>Вкладка «Задания» режима «Прокачать друида».</summary>
     public QuestsPanel Quests { get; }
+
+    /// <summary>Вкладка «Квесты» режима «Автояшма».</summary>
+    public JadePanel Jade { get; }
+
+    /// <summary>Состояние автояшмы для панели: этап, подсказка, предупреждение и план.</summary>
+    private JadePanelStatus JadeStatus()
+    {
+        JadeBehavior? behavior = IsRunning ? _connection?.Bot?.Brain.Part<JadeBehavior>() : null;
+        string mode = IsStopping ? BotState
+            : behavior?.Status
+              ?? (IsRunning ? "Бот занят другим режимом" : "Ожидание");
+        string hint = !IsConnected ? "Подключитесь к клиенту — тогда кнопка запуска станет доступна."
+            : IsStopping ? "Бот останавливается…"
+            : IsRunning && behavior is null ? "Сначала нажмите «Стоп» — бот занят другим режимом."
+            : behavior is null ? "Нажмите «Запустить автояшму»."
+            : "";
+        return new JadePanelStatus
+        {
+            Mode = mode,
+            Hint = hint,
+            Warning = behavior?.MarketWarning ?? "",
+            Plan = behavior?.Plan,
+        };
+    }
 
     /// <summary>Вкладка «Чат»: уведомления в Telegram.</summary>
     public ChatPanel Chat { get; }
@@ -1496,7 +1551,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
     /// <summary>
     /// Режимы в окне. «Прокачать друида» (<see cref="BotMode.LevelUp"/>) не доделан — скрыт, чтобы не попал в релиз; сохранённый у
-    /// персонажа заменяется на «Бить мобов» (<see cref="BotSettings.Normalize"/>). Вернуть — добавить сюда и убрать замену там.
+    /// персонажа заменяется на «Бить мобов» (<see cref="BotSettings.Normalize"/>). «Автояшмы» (<see cref="BotMode.Jade"/>) здесь
+    /// нет: она запускается только с вкладки «Квесты» и в настройках не сохраняется.
     /// </summary>
     public IReadOnlyList<ModeChoice> Modes { get; } =
         [.. new[] { BotMode.FarmMobs, BotMode.GatherResources, BotMode.Follow, BotMode.Clicker }.Select(m => new ModeChoice(m, BotModes.Title(m)))];
@@ -1539,9 +1595,10 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowQuestsTab));
         OnPropertyChanged(nameof(ShowFollowTab));
         OnPropertyChanged(nameof(ShowCommonTab));
-        // Вкладка исчезла — на «Бот»
+        // Вкладка исчезла — на «Бот». «Квесты» видна всегда — с неё не сбрасываем.
         if ((Tab == TabResources && !ShowResourcesTab) || (Tab == TabClicker && !ShowClickerTab) || (Tab == TabMobs && !ShowMobsTab)
-            || (Tab == TabQuests && !ShowQuestsTab) || (Tab == TabFollow && !ShowFollowTab) || (Tab == TabCommon && !ShowCommonTab))
+            || (Tab == TabQuests && !ShowQuestsTab) || (Tab == TabFollow && !ShowFollowTab)
+            || (Tab == TabCommon && !ShowCommonTab))
             Tab = 0;
     }
 
@@ -1551,6 +1608,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     public const int TabCommon = 5;
     public const int TabQuests = 6;
     public const int TabFollow = 8;
+    public const int TabJade = 9;
 
     /// <summary>Чьи настройки сейчас на вкладках «Мобы» и «Общее».</summary>
     public string SettingsOwner => _config.Character is null ? "Общие настройки (персонаж не выбран)" : $"Настройки персонажа {_config.Character}";
