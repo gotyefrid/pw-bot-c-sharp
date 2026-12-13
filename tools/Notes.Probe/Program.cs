@@ -92,6 +92,22 @@ internal static class Program
                     return WithClient(rest, (profile, game) => ScanCommands.ScanInt(profile, game, rest));
                 case "shop":
                     return WithClient(rest, (profile, game) => ShopCommands.Shop(profile, game, rest));
+                case "jade-market":
+                    return JadeMarketCommand.Run(rest);
+                case "jade-shops":
+                    return JadeCommands.Run(LoadProfile(rest), rest, "jade-shops");
+                case "jade-open":
+                    return JadeCommands.Run(LoadProfile(rest), rest, "jade-open");
+                case "jade-read":
+                    return JadeCommands.Run(LoadProfile(rest), rest, "jade-read");
+                case "jade-buy":
+                    return JadeCommands.Run(LoadProfile(rest), rest, "jade-buy");
+                case "jade-close":
+                    return JadeCommands.Run(LoadProfile(rest), rest, "jade-close");
+                case "jade-dialog":
+                    return JadeCommands.Run(LoadProfile(rest), rest, "jade-dialog");
+                case "jade-bot":
+                    return JadeBotCommand.Run(LoadProfile(rest), rest);
                 case "elem":
                     return WithClient(rest, (profile, game) => ShopCommands.Element(profile, game, rest));
                 case "memints":
@@ -156,11 +172,13 @@ internal static class Program
         Console.WriteLine("  mobessence [0xОТ 0xДО]  поля записи моба в справочнике (MONSTER_ESSENCE) по видам: int и float (поиск полей справочника)");
         Console.WriteLine("  scanint   ЧИСЛО... найти в структуре перса поля с этим значением (поиск «до/после»)");
         Console.WriteLine("  shop [имя]  лавка торговца: вкладки, товары с ценой; оружие и броня — лучше ли надетого; без имени — все торговцы рядом");
+        Console.WriteLine(JadeMarketCommand.Usage);
         Console.WriteLine("  elem НОМЕР [0xОТ 0xДО]  запись справочника игры по номеру (tid вещи, NPC, услуги): вид, размер, числа");
         Console.WriteLine("  memints 0xАДРЕС [0xОТ 0xДО]  числа по любому адресу, int и float (объект, таблица функций, описание)");
         Console.WriteLine("  memhex 0xАДРЕС [сколько]  байты по адресу (код функции, таблица)");
         Console.WriteLine("  memstr 0xАДРЕС  строка UTF-16 по адресу (названия, описания, статусы)");
         Console.WriteLine("  scanstr   [mob|npc|item|0xАДРЕС] найти в структуре указатели на строки (поиск поля «название»)");
+        Console.WriteLine(JadeCommands.Usage);
         Console.WriteLine("  protector [exe игры] сторож клиента (pwprotector) рядом с exe: путь, размер, дата, sha256 и сверка с профилем");
         Console.WriteLine(CodeCommands.Usage);
         Console.WriteLine("  ui        [all]  окна клиента: этап входа, пинг, поле логина, персонажи на выборе, сообщение; тексты открытых окон (all — и закрытых)");

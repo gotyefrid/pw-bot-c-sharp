@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Notes.Core.Actions;
 using Notes.Core.Brain.Follow;
 using Notes.Core.Clicker;
+using Notes.Core.Custom.Jade;
 using Notes.Core.GameFiles;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
@@ -53,6 +54,7 @@ public static class BotModes
         BotMode.Clicker => "Кликер",
         BotMode.LevelUp => "Прокачать друида",
         BotMode.Follow => "Следовать",
+        BotMode.Jade => "Автояшма",
         _ => "Бить мобов",
     };
 
@@ -66,10 +68,12 @@ public static class BotModes
     /// <param name="drainMark">Отметка «слив опыта идёт» (переживает перезапуск); нет — слив только по порогу.</param>
     /// <param name="alert">Куда писать «бот стоит, нужна помощь» (Telegram); нет — только в лог.</param>
     /// <param name="land">Местность нового пути (суша, вода, этаж); нет — файлов игры нет.</param>
+    /// <param name="jade">Автояшма: рантайм живого клиента; нет — режим остановится с понятным сообщением.</param>
     public static IBotRunner Create(BotMode mode, ActionRunner runner, ClassSkills skills, BotSettings settings, ILogger log,
         IReadOnlyCollection<uint>? gatherTools = null, int routeStart = 0, Random? random = null, QuestGuide? quests = null,
         IStatsSink? stats = null, LeaderBoard? leaders = null, Resources.IGoneResources? gone = null,
-        IExpDrainMark? drainMark = null, Action<string>? alert = null, Travel.Land? land = null)
+        IExpDrainMark? drainMark = null, Action<string>? alert = null, Travel.Land? land = null,
+        JadeRuntime? jade = null)
     {
         // Копия настроек: окно может менять свои дальше (новые мозг получит через UpdateSettings)
         var context = new BrainContext(runner, skills, log, random ?? new Random())
@@ -84,6 +88,7 @@ public static class BotModes
             BotMode.Clicker => Clicker(context),
             BotMode.LevelUp => LevelUp(context, quests ?? new QuestGuide(GuidePoints.Empty)),
             BotMode.Follow => Follow(context, leaders ?? LeaderBoard.Shared),
+            BotMode.Jade => Jade(context, settings.Jade, jade),
             _ => FarmMobs(context, tools),
         };
     }
@@ -97,6 +102,13 @@ public static class BotModes
         var context = new BrainContext(runner, skills, log, new Random()) { Settings = settings.Clone(), Land = land };
         var repair = new RepairBehavior(c => back ? c.FarmSpot : null);
         return new BotBrain(context, [repair], main: repair);
+    }
+
+    /// <summary>Автояшма: оркестратор поверх живого рантайма клиента; без рантайма режим сразу остановится.</summary>
+    private static BotBrain Jade(BrainContext context, JadeSettings settings, JadeRuntime? runtime)
+    {
+        var jade = new JadeBehavior(settings, runtime);
+        return new BotBrain(context, [jade], main: jade);
     }
 
     /// <summary>Кликер: только сценарий из списка — без банок, пета и боя (банка — шагом с условием «HP меньше %»).</summary>
