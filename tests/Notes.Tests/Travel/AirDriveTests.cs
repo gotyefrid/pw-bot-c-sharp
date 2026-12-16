@@ -401,15 +401,32 @@ public class AirDriveTests
     [Fact]
     public void FarGoalBelowIsFlownStraightNotOverThenDown()
     {
-        // С высоты 100 м над целью и 100 м по горизонтали — по прямой (~141 м), а не над цель и отвесно (200 м)
+        // С высоты 100 м над целью и 100 м по горизонтали — наискось в точку на 5 м над целью (~138 м), потом отвесно: ~143 м, а не
+        // над цель и отвесно (200 м); к самой цели наискось — нет (у земли ниже ~1,6 м над полом не опуститься)
         var body = new AirBody(new Position(-100, 300, 0), 200) { Flying = true };
         var drive = new AirDrive(Nav(), Bricks.Flat(200), new Position(0, 200, 0), new DriveOptions { Air = new AirCosts() }, background: false);
-        var (state, _, track, log) = Go(drive, body, 60);
+        var (state, commands, track, log) = Go(drive, body, 60);
         Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
         var length = 0f;
         for (var i = 1; i < track.Count; i++)
             length += track[i].DistanceTo(track[i - 1]);
-        Assert.InRange(length, 130, 165);
+        Assert.InRange(length, 130, 155);
+        Assert.Contains(commands, c => c.Move == DriveMove.Fly && c.To == new Position(0, 205, 0));
+    }
+
+    [Fact]
+    public void GentleApproachFliesOverGoalAtOwnHeightNotIntoIt()
+    {
+        // Пологий подлёт: 100 м по горизонтали, перс выше цели на 3 м — прямая к цели ушла бы ниже 1,6 м над полом за десятки метров
+        // до неё. Команды — на высоте перса над цель, потом отвесно; в саму цель — только над ней
+        var body = new AirBody(new Position(-100, 203, 0), 200) { Flying = true };
+        var drive = new AirDrive(Nav(), Bricks.Flat(200), new Position(0, 200, 0), new DriveOptions { Air = new AirCosts() }, background: false);
+        var (state, commands, track, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        var over = commands.FindIndex(c => c.Move == DriveMove.Fly && c.To == new Position(0, 203, 0));
+        var into = commands.FindIndex(c => c.Move == DriveMove.Fly && c.To == new Position(0, 200, 0));
+        Assert.True(over >= 0 && (into < 0 || over < into), $"над цель: {over}, в цель: {into}");
+        Assert.InRange(track.Take(track.Count / 2).Min(p => p.Height), 202.9f, 203.1f);
     }
 
     [Fact]

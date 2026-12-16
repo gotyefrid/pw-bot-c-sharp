@@ -41,8 +41,9 @@ public sealed class AirDrive : IDrive
     private const float Lookahead = 2f;
     // К цели ниже перса больше чем на столько — отвесно, когда над ней ближе этого по горизонтали, м
     private const float Descent = 0.5f;
-    // «Над цель, потом отвесно» — только ближе этого по горизонтали (последние метры, где наискось упрёшься в пол); дальше — прямая к
-    // цели, если свободна: с высоты 100 м и 100 м по горизонтали — 141 м вместо 200, м
+    // «Над цель, потом отвесно» — только ближе этого по горизонтали (последние метры, где наискось упрёшься в пол). Дальше — наискось
+    // не в саму цель, а в точку над ней на этой высоте, если перс выше неё и отрезок свободен: с высоты 100 м и 100 м по горизонтали —
+    // ~138 м наискось и 5 м отвесно вместо 200; к земле — только отвесно над целью, м
     private const float DescentNear = 5f;
     // Дошёл: по высоте не дальше этого (над ресурсом полётник висит выше земли), м
     private const float GoalHeight = 2f;
@@ -497,12 +498,13 @@ public sealed class AirDrive : IDrive
             _next++;
         var target = points[_next].At;
         // К цели внизу вблизи — сначала над неё, потом отвесно: в полёте ниже ~1,6 м над полом не опуститься, наискось перс упирается в пол
-        // в стороне от цели и висит (10.12 PW Classic, посадка на крышу: в 1,06 м от цели, застрял 6 раз). Дальше — прямо к цели, если
-        // отрезок свободен (те же тела, что у остальных отрезков пути)
+        // в стороне от цели и висит (10.12 PW Classic, посадка на крышу: в 1,06 м от цели, застрял 6 раз). Дальше — наискось в точку над
+        // целью (на DescentNear выше), если перс выше неё и отрезок свободен (те же тела, что у остальных отрезков пути)
         if (_next == points.Count - 1 && _options.Reach is null && target.Height < at.Height - Descent && at.HorizontalDistanceTo(target) > Descent)
         {
-            if (at.HorizontalDistanceTo(target) >= DescentNear && map?.SegmentFree(at, target) != false)
-                return target;
+            if (at.HorizontalDistanceTo(target) >= DescentNear && target with { Height = target.Height + DescentNear } is var aim
+                && at.Height > aim.Height && map?.SegmentFree(at, aim) != false)
+                return aim;
             if (target with { Height = at.Height } is var over && map?.SegmentFree(at, over) != false)
                 return over;
         }
