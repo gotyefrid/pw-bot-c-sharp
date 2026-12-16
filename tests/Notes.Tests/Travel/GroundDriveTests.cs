@@ -560,6 +560,28 @@ public class GroundDriveTests
         Assert.True(Reach.InReach(At(525, 500.5f), At(525, 500, 6), 2.5f, onFoot: true, land));
     }
 
+    // ── «Дошёл» на этаже цели ──
+
+    [Fact]
+    public void UnderSlabWithGoalOnItIsNotArrivedEvenWithToleranceThree()
+    {
+        // Плита на 3 м над полом, цель на ней; перс под плитой в 1 м по горизонтали, допуск похода 3: другой этаж — не «дошёл»
+        var land = Bricks.Flat(0, Bricks.Box(-10, -10, 2.5f, 10, 10, 3));
+        var drive = new GroundDrive(new ScriptMap(), land, At(0, 0, 3), new DriveOptions { Tolerance = 3 });
+        drive.Tick(new DateTime(2026, 1, 1), new DriveHost(At(1, 0, 0)));
+        Assert.False(drive.Done, drive.State.Reason);
+    }
+
+    [Fact]
+    public void SameSlopeWithinToleranceIsArrived()
+    {
+        // Склон 45°: перс в 2,5 м по горизонтали и на 2,5 м ниже цели, тот же склон — «дошёл» (допуск 3)
+        var slope = new Land((x, _) => x, []);
+        var drive = new GroundDrive(new ScriptMap(), slope, At(10, 0, 10), new DriveOptions { Tolerance = 3 });
+        drive.Tick(new DateTime(2026, 1, 1), new DriveHost(At(7.5f, 0, 7.5f)));
+        Assert.Equal(DriveStatus.Arrived, drive.State.Status);
+    }
+
     // ── Цель движется ──
 
     [Fact]

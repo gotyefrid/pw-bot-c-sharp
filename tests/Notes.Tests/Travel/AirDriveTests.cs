@@ -453,6 +453,17 @@ public class AirDriveTests
     }
 
     [Fact]
+    public void UnderLowBridgeWithToleranceThreeIsNotAlreadyThere()
+    {
+        // Настил в 3 м над землёй, цель на нём, допуск похода 3: перс под ним — другой этаж, взлёт (а не «уже на земле»)
+        var body = new AirBody(new Position(0, 200, 0), 200);
+        var options = new DriveOptions { Air = new AirCosts(), Land = true, Tolerance = 3 };
+        var land = Bricks.Flat(200, Bricks.Box(-10, -10, 202.5f, 10, 10, 203));
+        var (_, commands, _, _) = Go(new AirDrive(Nav(), land, new Position(0, 203, 0), options, background: false), body, 5);
+        Assert.Equal(DriveMove.TakeOff, commands[0].Move);
+    }
+
+    [Fact]
     public void GoalHeightOffTheFloorDoesNotMakeStandingPersonTakeOff()
     {
         // Один пол, а высота цели (место задания из данных игры) записана на 3 м выше него: перс стоит у цели — «уже на земле»

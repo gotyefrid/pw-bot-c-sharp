@@ -527,7 +527,7 @@ public sealed class AirDrive : IDrive
     // заданий она неточна), в воде или без пола Местности — по плоскости
     private bool OnGoalFloor(Position at)
         => _land.GoalFloor(_goal.X, _goal.Y, _goal.Height) is not { Kind: not FloorKind.Water } floor
-           || Math.Abs(at.Height - floor.Height) <= Math.Max(GroundDrive.FloorGap, _options.Tolerance);
+           || GroundDrive.SameFloor(_land, at, floor.Height, _options.Tolerance);
 
     // Цель под телом (навес на лодке): путь — до ближайшего места над её полом, долетел до его конца — ближе нельзя
     private bool AtNearest(Position at)

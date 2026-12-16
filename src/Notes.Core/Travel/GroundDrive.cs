@@ -970,7 +970,20 @@ public sealed class GroundDrive : IDrive
         _goalFloor ??= _land.GoalFloor(_goal.X, _goal.Y, _goal.Height);
         if (_goalFloor is { Kind: FloorKind.Water })
             return true;
-        return Math.Abs(at.Height - (_goalFloor?.Height ?? _goal.Height)) <= Math.Max(FloorGap, tolerance);
+        return SameFloor(_land, at, _goalFloor?.Height ?? _goal.Height, tolerance);
+    }
+
+    /// <summary>
+    /// Ноги на этаже пола цели (<paramref name="floorHeight"/>): перепад до <see cref="FloorGap"/> — да; больше допуска — нет; между
+    /// ними (цель на крутом склоне, перс в трёх метрах по горизонтали) — да, только если у перса нет другого пола ближе к полу цели,
+    /// чем тот, на котором он стоит (иначе он под плитой или мостом). Местность пола не знает — по допуску. Нужна и <see cref="AirDrive"/>.
+    /// </summary>
+    public static bool SameFloor(Land land, Position at, float floorHeight, float tolerance)
+    {
+        var gap = Math.Abs(at.Height - floorHeight);
+        if (gap <= FloorGap)
+            return true;
+        return gap <= tolerance && (land.FloorNear(at.X, at.Y, floorHeight) is not { } near || Math.Abs(at.Height - near.Height) <= FloorGap);
     }
 
     // Где перс для сетки: плывёт — на поверхности (пол воды в сетке — поверхность, а перс на 1,4 м ниже: «начало вне сетки»)
