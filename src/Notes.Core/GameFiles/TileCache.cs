@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 
@@ -45,7 +46,19 @@ public sealed class TileCache<T>(int capacity)
                 Interlocked.Increment(ref _size);
         }
         entry.Used = Interlocked.Increment(ref _clock);
-        var value = entry.Value.Value;
+        T value;
+        try
+        {
+            value = entry.Value.Value;
+        }
+        catch
+        {
+            // Lazy запоминает исключение: файл на миг занят или не хватило памяти — квадрат был бы «с ошибкой» до перезапуска бота.
+            // Запись убрать (ту же, не новую чужого потока): следующий вопрос читает заново
+            if (((ICollection<KeyValuePair<int, Entry>>)_entries).Remove(new KeyValuePair<int, Entry>(tile, entry)))
+                Interlocked.Decrement(ref _size);
+            throw;
+        }
         if (Volatile.Read(ref _size) > Capacity)
             Trim(tile);
         return value;

@@ -74,6 +74,8 @@ public sealed class AirDrive : IDrive
     public static readonly TimeSpan HangWait = TimeSpan.FromSeconds(1);
     private const float HangDrop = 0.1f, HangStep = 1.5f;
     private const int MaxHangSteps = 2;
+    // Поиск пути падал с ошибкой столько раз подряд — «не долететь» (иначе строка в лог раз в секунду, а перс висит до срока)
+    private const int MaxPlanErrors = 3;
     // Новый путь лучше старого, если дешевле на столько (доля) и метров
     private const float BetterShare = 0.1f, BetterBy = 5f;
     // Та же команда — ближе этого к посланной, м
@@ -122,6 +124,8 @@ public sealed class AirDrive : IDrive
     private bool _force;
     // Цель сдвинулась (MoveGoal, место посадки) — путь к новой берётся без сравнения цен со старым
     private bool _retarget, _planRetarget;
+    // Ошибок поиска пути подряд
+    private int _planErrors;
 
     private DateTime? _toggledAt;
     private int _toggles;
@@ -353,9 +357,8 @@ public sealed class AirDrive : IDrive
             return Finish(DriveStatus.Arrived, "", host);
         }
 
-        Collect(now, at);
-        if (Done)
-            return Emit();
+        if (Collect(now, at) is { } failed)
+            return failed;
         Plan(now, at);
         if (_route is null)
         {
@@ -422,36 +425,37 @@ public sealed class AirDrive : IDrive
         ResetStuck(now, at);
     }
 
-    private void Collect(DateTime now, Position at)
+    // Поход кончился (поиск не нашёл путь, ошибки поиска) — его шаг; иначе null
+    private DriveStep? Collect(DateTime now, Position at)
     {
         if (_plan is not { IsCompleted: true } done)
-            return;
+            return null;
         _plan = null;
         if (_planStale)
         {
             (_planStale, _force) = (false, true);
-            return;
+            return null;
         }
         if (done.IsFaulted)
         {
-            Log($"Путь в воздухе: ошибка — {done.Exception?.GetBaseException().Message}");
-            return;
+            var error = done.Exception?.GetBaseException().Message;
+            Log($"Путь в воздухе: ошибка — {error}");
+            return ++_planErrors >= MaxPlanErrors
+                ? Finish(DriveStatus.Failed, $"не долететь: поиск пути упал {MaxPlanErrors} раза подряд — {error}", null)
+                : null;
         }
+        _planErrors = 0;
         var (route, old) = done.Result;
         // Цель сменилась, пока искали: путь к новой — со следующего шага, старый пока в силе
         if (_planGoal != _goal)
-            return;
+            return null;
         // Летим напрямик, пока строилась карта: путь по ней — первый
         var straight = _status == DriveStatus.Direct && _map is not null;
         if (!route.HasPath)
-        {
-            if (_route is null || _planRetarget || straight)
-                Finish(DriveStatus.Failed, $"не долететь: {route.Reason}", null);
-            return;
-        }
+            return _route is null || _planRetarget || straight ? Finish(DriveStatus.Failed, $"не долететь: {route.Reason}", null) : null;
         // Путь к той же цели — новый, только если заметно дешевле; к сдвинутой — всегда
         if (_route is not null && !_planRetarget && !straight && old is { } cost && route.Cost > cost * (1 - BetterShare) - BetterBy)
-            return;
+            return null;
         var quiet = _route is not null && _planRetarget && !straight;
         var first = _route is null || straight;
         _hold = null;
@@ -460,12 +464,13 @@ public sealed class AirDrive : IDrive
             : (route, 1, DriveStatus.Walking, route.Status == NavRouteStatus.Found ? "" : route.Reason);
         ResetStuck(now, at);
         if (quiet)
-            return;
+            return null;
         if (_map is null)
             Log($"Лечу напрямик ({NoMap}): {route.Length:0} м, ~{route.Seconds:0} с");
         else
             Log($"{(first ? "Путь" : "Путь (заново)")} в воздухе: {route.Length:0} м, ~{route.Seconds:0} с, точек {route.Points.Count}"
                 + (route.Status == NavRouteStatus.Found ? "" : $" — {route.Reason}"));
+        return null;
     }
 
     // Остаток пути от перса: перс и точки с той, к которой летим

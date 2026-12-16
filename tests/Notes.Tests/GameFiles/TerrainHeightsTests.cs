@@ -46,6 +46,20 @@ public class TerrainHeightsTests
     private static TerrainHeights Terrain(byte[] tile) => new(8, 8, 4, Grid, t => t == 1 ? tile : null);
 
     [Fact]
+    public void BusyFileIsNotRememberedAsNoTerrain()
+    {
+        // Файл квадрата на миг занят клиентом: этот вопрос — «земли нет», но «квадрата нет» не запоминается — следующий читает заново
+        float[] h = [10, 11, 12, 20, 21, 22, 30, 31, 32];
+        var tile = Tile(0, 1, h);
+        var reads = 0;
+        var terrain = new TerrainHeights(8, 8, 4, Grid, t => ++reads == 1 ? throw new IOException("занят") : t == 1 ? tile : null);
+
+        Assert.Null(terrain.GroundAt(2, 2));
+        Assert.Equal(21, terrain.GroundAt(2, 2)!.Value, 3);
+        Assert.Equal(2, reads);
+    }
+
+    [Fact]
     public void ReadsHeightsOfBlockNorthRowFirst()
     {
         // Блок в строке 0 (север), столбце 1 (восток): x от 0 до 4, y от 4 до 0

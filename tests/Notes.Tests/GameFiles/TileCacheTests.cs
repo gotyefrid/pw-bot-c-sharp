@@ -28,6 +28,24 @@ public class TileCacheTests
     }
 
     [Fact]
+    public void FailedReadIsNotRememberedNextAskReadsAgain()
+    {
+        // Файл на миг занят: первый вопрос бросил — следующий читает заново и получает значение; запись в счёт не попала
+        var reads = 0;
+        var cache = new TileCache<int>(4);
+        int Read(int t) => ++reads == 1 ? throw new System.IO.IOException("занят") : t * 10;
+
+        Assert.Throws<System.IO.IOException>(() => cache.GetOrAdd(5, Read));
+        Assert.Equal(0, cache.Count);
+        Assert.False(cache.Contains(5));
+        Assert.Equal(50, cache.GetOrAdd(5, Read));
+        Assert.Equal(2, reads);
+        Assert.Equal(1, cache.Count);
+        Assert.Equal(50, cache.GetOrAdd(5, Read));
+        Assert.Equal(2, reads);
+    }
+
+    [Fact]
     public void ReadsTileOnceFromManyThreads()
     {
         var reads = 0;

@@ -187,6 +187,57 @@ public class AirDriveTests
     }
 
     [Fact]
+    public void SearchErrorsThreeInARowAreFailureNotEndlessLog()
+    {
+        // Карта квадрата не читается (исключение в фоне): три ошибки подряд — «не долететь», а не строка в лог раз в секунду до срока
+        var grid = new NavGrid(2048, 2048, new NavSettings());
+        var nav = new AirNav(grid, _ => throw new System.IO.IOException("файл занят"), (_, _) => 200);
+        var body = new AirBody(new Position(-30, 200, 0) , 200) { Flying = true };
+        var drive = new AirDrive(nav, Bricks.Flat(200), new Position(30, 210, 0), new DriveOptions { Air = new AirCosts() });
+        var clock = new DateTime(2026, 1, 1);
+        var log = new List<string>();
+        for (var i = 0; i < 600 && !drive.Done; i++)
+        {
+            var step = drive.Tick(clock, body.Host);
+            log.AddRange(step.Log);
+            clock = clock.AddSeconds(Dt);
+            Thread.Sleep(5);
+        }
+        Assert.Equal(DriveStatus.Failed, drive.State.Status);
+        Assert.Contains("не долететь", drive.State.Reason);
+        Assert.Equal(3, log.Count(l => l.StartsWith("Путь в воздухе: ошибка")));
+    }
+
+    [Fact]
+    public void SuccessfulSearchResetsErrorCount()
+    {
+        // Две ошибки, удача, потом ещё три: провал — на пятой ошибке (третьей после удачи), а не на третьей (счётчик «подряд»)
+        var grid = new NavGrid(2048, 2048, new NavSettings());
+        var fail = true;
+        var nav = new AirNav(grid, q =>
+        {
+            var (minX, minY, _, _) = grid.QuadBounds(q);
+            return AirMap.Build(minX, minY, (_, _) => 200, []);
+        }, (_, _) => Volatile.Read(ref fail) ? throw new System.IO.IOException("файл занят") : 200);
+        var body = new AirBody(new Position(-30, 200, 0), 200) { Flying = true, Frozen = true };
+        var drive = new AirDrive(nav, Bricks.Flat(200), new Position(30, 210, 0), new DriveOptions { Air = new AirCosts() });
+        var clock = new DateTime(2026, 1, 1);
+        var errors = 0;
+        for (var i = 0; i < 1500 && !drive.Done; i++)
+        {
+            errors += drive.Tick(clock, body.Host).Log.Count(l => l.StartsWith("Путь в воздухе: ошибка"));
+            if (errors == 2 && drive.State.Status != DriveStatus.Walking)
+                Volatile.Write(ref fail, false);
+            else if (drive.State.Status == DriveStatus.Walking)
+                Volatile.Write(ref fail, true);
+            clock = clock.AddSeconds(Dt);
+            Thread.Sleep(5);
+        }
+        Assert.Equal(DriveStatus.Failed, drive.State.Status);
+        Assert.Equal(5, errors);
+    }
+
+    [Fact]
     public void LandsAfterStopAtGoal()
     {
         var body = new AirBody(new Position(-30, 200, 0), 200);

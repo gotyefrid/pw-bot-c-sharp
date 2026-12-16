@@ -181,10 +181,21 @@ public sealed class TerrainHeights
                 yield return row * TileColumns + column + 1;
     }
 
-    /// <summary>Прочитать квадрат сейчас (в этом потоке); не прочитался — квадрат без рельефа.</summary>
+    /// <summary>
+    /// Прочитать квадрат сейчас (в этом потоке); не прочитался — квадрат без рельефа. Сбой доступа к файлу (занят клиентом) не
+    /// запоминается: следующий вопрос читает снова; плохой формат — запоминается (файл не изменится).
+    /// </summary>
     public IReadOnlyDictionary<(int Row, int Column), float[]>? Tile(int tile)
     {
-        var blocks = _tiles.GetOrAdd(tile, _read);
+        IReadOnlyDictionary<(int Row, int Column), float[]> blocks;
+        try
+        {
+            blocks = _tiles.GetOrAdd(tile, _read);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
         return blocks.Count == 0 ? null : blocks;
     }
 
@@ -194,7 +205,7 @@ public sealed class TerrainHeights
         {
             return _readTile(tile) is { } data ? ReadBlocks(data, BlockGrid) : new Dictionary<(int, int), float[]>();
         }
-        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+        catch (InvalidDataException)
         {
             return new Dictionary<(int, int), float[]>();
         }
