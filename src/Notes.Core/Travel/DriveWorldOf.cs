@@ -11,9 +11,10 @@ namespace Notes.Core.Travel;
 /// дойдём до края его агра, он пройдёт столько). Не препятствие:
 /// <list type="bullet">
 /// <item>моб в цели перса — к нему и идём;</item>
-/// <item>«сторожа» цели — моб, чей шар (с запасом водителя) накрывает цель похода или то, к чему идём, — все его шары. Его всё
-/// равно не обойти: идём к ресурсу у него, драться будем там. Иначе каждый путь к цели платит вход в его агр, поиск перебирает
-/// сотни метров и выходит крюк, новый при каждом пересчёте (05.12: прямо 11 м — путь 98 м).</item>
+/// <item>«сторожа» цели — моб, чей настоящий шар (с запасом водителя, там, где моб сейчас) накрывает цель похода или то, к чему
+/// идём, — все его шары. Его всё равно не обойти: идём к ресурсу у него, драться будем там. Иначе каждый путь к цели платит вход
+/// в его агр, поиск перебирает сотни метров и выходит крюк, новый при каждом пересчёте (05.12: прямо 11 м — путь 98 м). Шар-прогноз,
+/// накрывший цель, убирается один: моб идёт к цели — остальные его шары остаются препятствием.</item>
 /// </list>
 /// Один на водителя: помнит, куда шли мобы.
 /// </summary>
@@ -46,8 +47,10 @@ public sealed class DriveWorldOf
         {
             var onGround = m.Habitat is null || m.Lives(Habitat.Ground) && !m.Lives(Habitat.Air);
             var balls = Balls(m, margin, here, speed);
-            if (balls.Any(at => Covers(at, m.AggroRadius + margin, goal, lift) || Covers(at, m.AggroRadius + margin, near, lift)))
+            // Сторож — только по настоящему шару (первый): шар-прогноз, накрывший цель, убирается один, остальные остаются
+            if (Covers(balls[0], m.AggroRadius + margin, goal, lift) || Covers(balls[0], m.AggroRadius + margin, near, lift))
                 continue;
+            balls.RemoveAll(at => Covers(at, m.AggroRadius + margin, goal, lift) || Covers(at, m.AggroRadius + margin, near, lift));
             // Шары одного моба — свои номера: сетка держит препятствия по номеру (WID — младшие 32 бита)
             mobs.AddRange(balls.Select((at, i) => new NavMob((long)i << 32 | m.Wid, at, m.AggroRadius, onGround)));
         }

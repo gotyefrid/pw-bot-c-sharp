@@ -20,6 +20,20 @@ public class DriveWorldOfTests
         return wolf;
     }
 
+    // Волк за секунду прошёл от (x; y) со скоростью (vx; vy) м/с: четыре чтения мира уже были, пятое — за тестом
+    private void Walk(NpcInfo wolf, float x, float y, float vx, float vy)
+    {
+        for (var i = 0; i <= 4; i++)
+        {
+            _world.Replace(wolf, w => w with { Position = new Position(x + vx * i * 0.25f, 0, y + vy * i * 0.25f) });
+            if (i < 4)
+            {
+                Read();
+                _world.Wait(0.25);
+            }
+        }
+    }
+
     private DriveWorld Read(Position? goal = null, float margin = 0, Position? near = null) => _of.Read(_world.Snapshot(), goal, margin, near);
 
     [Fact]
@@ -101,5 +115,30 @@ public class DriveWorldOfTests
         Assert.All(mobs, m => Assert.Equal(1u, (uint)m.Id));
         Assert.Contains(mobs, m => m.At.Y >= 9);
         Assert.DoesNotContain(mobs, m => m.At.Y < 0);
+    }
+
+    [Fact]
+    public void ForecastBallOverGoalIsDroppedButRealBallStays()
+    {
+        // Волк идёт к цели с 30 м (4 м/с): шар-прогноз накрывает цель, но настоящий шар волка — нет, он остаётся препятствием
+        var wolf = Wolf(1, 34);
+        _world.Position = new Position(100, 0, 0);
+        Walk(wolf, 34, 0, -4, 0);
+
+        var mobs = Read(goal: new Position(2, 0, 0)).Mobs;
+
+        Assert.Contains(mobs, m => m.Id == 1 && m.At.X == 30);
+        Assert.DoesNotContain(mobs, m => m.At.DistanceTo(new Position(2, 1, 0)) <= 10);
+    }
+
+    [Fact]
+    public void MobWithRealBallOverGoalIsGuardEvenWhenWalking()
+    {
+        // Настоящий шар накрывает цель — сторож: убираются все шары моба, и тот, что идёт мимо цели
+        var wolf = Wolf(1, 4);
+        _world.Position = new Position(100, 0, 0);
+        Walk(wolf, 8, 0, -4, 0);
+
+        Assert.Empty(Read(goal: new Position(2, 0, 0)).Mobs);
     }
 }
