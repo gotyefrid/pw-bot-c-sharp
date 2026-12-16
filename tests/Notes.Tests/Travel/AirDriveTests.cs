@@ -399,6 +399,42 @@ public class AirDriveTests
     }
 
     [Fact]
+    public void FarGoalBelowIsFlownStraightNotOverThenDown()
+    {
+        // С высоты 100 м над целью и 100 м по горизонтали — по прямой (~141 м), а не над цель и отвесно (200 м)
+        var body = new AirBody(new Position(-100, 300, 0), 200) { Flying = true };
+        var drive = new AirDrive(Nav(), Bricks.Flat(200), new Position(0, 200, 0), new DriveOptions { Air = new AirCosts() }, background: false);
+        var (state, _, track, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        var length = 0f;
+        for (var i = 1; i < track.Count; i++)
+            length += track[i].DistanceTo(track[i - 1]);
+        Assert.InRange(length, 130, 165);
+    }
+
+    [Fact]
+    public void FarGoalBelowWithBodyOnStraightLineStillGoesOverThenDown()
+    {
+        // Прямой отрезок к цели задевает тело (стена между перелётом и землёй у цели) — как раньше: над цель на своей высоте, потом вниз
+        var wall = Bricks.Box(-60, -30, 195, -40, 30, 260);
+        var body = new AirBody(new Position(-100, 300, 0), 200) { Flying = true };
+        var drive = new AirDrive(Nav(wall), Bricks.Flat(200), new Position(0, 200, 0), new DriveOptions { Air = new AirCosts() }, background: false);
+        var (state, _, track, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.DoesNotContain(track, p => wall.Contains(p.X, p.Height, p.Y, 0.5f));
+    }
+
+    [Fact]
+    public void UnderBridgeGoalOnBridgeIsNotAlreadyThere()
+    {
+        // Перс на земле под мостом, цель — над ним на мосту (тот же x, y): не «уже на земле», а взлёт
+        var body = new AirBody(new Position(0, 200, 0), 200);
+        var options = new DriveOptions { Air = new AirCosts(), Land = true };
+        var (_, commands, _, _) = Go(new AirDrive(Nav(), Bricks.Flat(200), new Position(0, 210, 0), options, background: false), body, 5);
+        Assert.Equal(DriveMove.TakeOff, commands[0].Move);
+    }
+
+    [Fact]
     public void LandHereFromAirAndOnGround()
     {
         // Сесть здесь: в воздухе — зависнуть, остановиться, «Полёт»; на земле — сразу «дошёл», «Полёт» не жать

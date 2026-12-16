@@ -41,6 +41,9 @@ public sealed class AirDrive : IDrive
     private const float Lookahead = 2f;
     // К цели ниже перса больше чем на столько — отвесно, когда над ней ближе этого по горизонтали, м
     private const float Descent = 0.5f;
+    // «Над цель, потом отвесно» — только ближе этого по горизонтали (последние метры, где наискось упрёшься в пол); дальше — прямая к
+    // цели, если свободна: с высоты 100 м и 100 м по горизонтали — 141 м вместо 200, м
+    private const float DescentNear = 5f;
     // Дошёл: по высоте не дальше этого (над ресурсом полётник висит выше земли), м
     private const float GoalHeight = 2f;
     // Застрял: не ближе к точке на Closer за NoCloser
@@ -217,8 +220,9 @@ public sealed class AirDrive : IDrive
                     Log("Взлетел");
                     break;
                 }
-                // Сесть здесь, а уже на земле — взлетать незачем
-                if (_options.Land && at.HorizontalDistanceTo(_goal) <= Math.Max(1, _options.Tolerance))
+                // Сесть здесь, а уже на земле — взлетать незачем (на этаже цели: под мостом, когда цель на мосту, — нет)
+                if (_options.Land && at.HorizontalDistanceTo(_goal) <= Math.Max(1, _options.Tolerance)
+                    && Math.Abs(at.Height - _goal.Height) <= Math.Max(GroundDrive.FloorGap, _options.Tolerance))
                 {
                     Log($"Уже на земле{About()}");
                     return Finish(DriveStatus.Arrived, "уже на земле", host);
@@ -492,11 +496,16 @@ public sealed class AirDrive : IDrive
         if (_next < points.Count - 1 && at.DistanceTo(points[_next].At) <= Lookahead && map?.SegmentFree(at, points[_next + 1].At) == true)
             _next++;
         var target = points[_next].At;
-        // К цели внизу — сначала над неё, потом отвесно: в полёте ниже ~1,6 м над полом не опуститься, наискось перс упирается в пол
-        // в стороне от цели и висит (10.12 PW Classic, посадка на крышу: в 1,06 м от цели, застрял 6 раз)
-        if (_next == points.Count - 1 && _options.Reach is null && target.Height < at.Height - Descent && at.HorizontalDistanceTo(target) > Descent
-            && target with { Height = at.Height } is var over && map?.SegmentFree(at, over) != false)
-            return over;
+        // К цели внизу вблизи — сначала над неё, потом отвесно: в полёте ниже ~1,6 м над полом не опуститься, наискось перс упирается в пол
+        // в стороне от цели и висит (10.12 PW Classic, посадка на крышу: в 1,06 м от цели, застрял 6 раз). Дальше — прямо к цели, если
+        // отрезок свободен (те же тела, что у остальных отрезков пути)
+        if (_next == points.Count - 1 && _options.Reach is null && target.Height < at.Height - Descent && at.HorizontalDistanceTo(target) > Descent)
+        {
+            if (at.HorizontalDistanceTo(target) >= DescentNear && map?.SegmentFree(at, target) != false)
+                return target;
+            if (target with { Height = at.Height } is var over && map?.SegmentFree(at, over) != false)
+                return over;
+        }
         return target;
     }
 
