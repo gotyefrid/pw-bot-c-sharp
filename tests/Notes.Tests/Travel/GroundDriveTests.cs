@@ -670,6 +670,54 @@ public class GroundDriveTests
         Assert.True(body.At.HorizontalDistanceTo(At(50, 10)) <= 1);
     }
 
+    // Сетка с отложенными ответами поиска: ответ — когда тест скажет
+    private sealed class DeferredMap : IDriveMap
+    {
+        private readonly ScriptMap _inner = new();
+
+        public List<(Position To, TaskCompletionSource<NavRoute> Answer)> Asked { get; } = new();
+
+        public Task<NavRoute> FindPath(Position from, Position to, NavCosts? costs = null)
+        {
+            var answer = new TaskCompletionSource<NavRoute>();
+            Asked.Add((to, answer));
+            return answer.Task;
+        }
+
+        public Task<float?> RouteCost(Position from, IReadOnlyList<NavPoint> points, NavCosts? costs = null) => _inner.RouteCost(from, points, costs);
+
+        public Task AddStuck(Position at, float radius, TimeSpan life) => _inner.AddStuck(at, radius, life);
+
+        public Task BanLink(Position from, Position to, TimeSpan life) => _inner.BanLink(from, to, life);
+
+        public void SetNpcs(IEnumerable<NavNpc> npcs) => _inner.SetNpcs(npcs);
+
+        public void SetMobs(IEnumerable<NavMob> mobs, float margin) => _inner.SetMobs(mobs, margin);
+
+        public (int Quad, bool Built)? Stored(float x, float y) => _inner.Stored(x, y);
+
+        public void Want(Position at) => _inner.Want(at);
+    }
+
+    [Fact]
+    public void StaleAnswerForOldGoalIsDroppedAndNewGoalAsked()
+    {
+        // Поиск к старой цели ещё идёт, цель сдвинулась; приходит «цель вне сетки» по старой — поход не провален, поиск — к новой цели
+        var map = new DeferredMap();
+        var drive = new GroundDrive(map, Bricks.Flat(0), At(50, 0));
+        var host = new DriveHost(At(0, 0));
+        var now = new DateTime(2026, 1, 1);
+        drive.Tick(now, host);
+        Assert.Single(map.Asked);
+        drive.MoveGoal(At(50, 10));
+        drive.Tick(now.AddSeconds(0.1), host);
+        map.Asked[0].Answer.SetResult(NavRoute.Fail(NavRouteStatus.GoalOff, "цель вне сетки", 1));
+        drive.Tick(now.AddSeconds(0.2), host);
+        Assert.False(drive.Done, drive.State.Reason);
+        Assert.Equal(2, map.Asked.Count);
+        Assert.Equal(At(50, 10), map.Asked[1].To);
+    }
+
     [Fact]
     public void ReachStandsWhenLastRunGoesFurther()
     {

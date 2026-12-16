@@ -273,6 +273,8 @@ public sealed class GroundDrive : IDrive
 
     private Task<NavRoute>? _plan;
     private Task<float?>? _planOld;
+    // Цель и точка, к которым спрошен путь: сдвинулись, пока искали, — ответ не нужен (спросить заново)
+    private (Position Goal, Position Leg) _planAsk;
     private bool _planForce, _force;
     // Цель сдвинулась (MoveGoal): новый путь — без строки в лог, старый держим до него
     private bool _planMoved, _moved;
@@ -450,6 +452,7 @@ public sealed class GroundDrive : IDrive
             return;
         (_planForce, _planMoved, _force, _moved, _nextPlan) = (_force, _moved, false, false, now + Replan);
         _plan = _map.FindPath(at, _leg, _costs);
+        _planAsk = (_goal, _leg);
         _planOld = _status == DriveStatus.Walking && _route is not null && !_planForce
             ? _map.RouteCost(at, _route.Points.Skip(_next).ToList(), _costs)
             : null;
@@ -467,6 +470,12 @@ public sealed class GroundDrive : IDrive
         float? oldCost = _planOld is { Status: TaskStatus.RanToCompletion } old ? old.Result : null;
         var (force, moved) = (_planForce, _planMoved);
         (_plan, _planOld) = (null, null);
+        // Цель или точка участка сменились, пока искали (ответ «вне сетки» по старой не должен ронять поход) — спросить заново
+        if (_planAsk != (_goal, _leg))
+        {
+            (_force, _moved) = (true, _moved || moved);
+            return;
+        }
         // Спрошен до перехода — не брать; вынужденный — спросить снова после
         if (Hold(at, force))
         {
