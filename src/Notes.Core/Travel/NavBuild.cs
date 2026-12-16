@@ -190,7 +190,7 @@ public sealed record NavBuildJob
                        + $"областей на слой до {part.MaxRegions}, {Links(part)}, "
                        + $"{size / 1024.0 / 1024:0.00} МБ, {clock.Elapsed.TotalSeconds:0.0} с; память {self.PrivateMemorySize64 >> 20} МБ, "
                        + $"пик {self.PeakWorkingSet64 >> 20} МБ"
-                       + (part.Errors > 0 ? $"; ⚠ не построено кусков {part.Errors}: {FirstError(part)}" : ""));
+                       + (part.Errors > 0 ? $"; ⚠ кусков с ошибкой {part.Errors}: {FirstError(part)}" : ""));
             }
             // Тела для Местности: без них первое чтение квадрата в боте — десятки секунд (модели свои и восьми соседей)
             var bodies = "тела уже были";

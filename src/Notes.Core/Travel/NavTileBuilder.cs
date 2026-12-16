@@ -38,7 +38,7 @@ public interface IMapGeometry
 
 /// <summary>
 /// Кусок навсетки: сжатые слои TileCache (x, y — номер куска от угла карты). Regions — больше всего областей в слое при сборке
-/// куска в TileCache (предел байта — 255, запас нужен под препятствия рантайма). Error — кусок не построился.
+/// куска в TileCache (предел байта — 255, запас нужен под препятствия рантайма). Error — кусок или часть его слоёв не построились (годные слои остаются).
 /// </summary>
 public sealed record NavTile(int X, int Y, IReadOnlyList<byte[]> Layers, string? Error = null, int Regions = 0);
 
@@ -67,6 +67,9 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
 {
     private readonly NavLinkFinder? _links = land is null ? null : new NavLinkFinder(land);
     private readonly NavSlopeLinks? _slopes = land is null ? null : new NavSlopeLinks(land, new NavLinkFinder(land));
+
+    // Перепад высот слоя, шагов, с которого он не влезает в байт высоты слоя TileCache
+    private const int MaxLayerDrop = 255;
 
     // Тело, верх которого ниже рельефа больше чем на столько, — под землёй, м (рельеф внутри клетки неровный; старое правило 0,05)
     private const float UnderGround = 0.05f;
@@ -157,10 +160,18 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
         }
 
         var layers = new List<byte[]>();
+        var errors = new List<string>();
         var regions = 0;
         for (var i = 0; i < (set?.layers?.Length ?? 0); i++)
         {
-            var layer = Compress(set!.layers[i], tx, ty, i);
+            // Высота в слое — байт: перепад в 255 шагов и больше завернулся бы, сетка вышла бы кривой
+            var drop = set!.layers[i].hmax - set.layers[i].hmin;
+            if (drop >= MaxLayerDrop)
+            {
+                errors.Add($"слой {i}: перепад {drop * ch:0.#} м больше 25,5 м");
+                continue;
+            }
+            var layer = Compress(set.layers[i], tx, ty, layers.Count);
             // Проверка, как соберёт рантайм: области слоя (монотонные, по видам пола) должны влезть в байт; там же — многоугольники для
             // проверки переходов
             var check = DtTileCacheBuilder.DecompressTileCacheLayer(DtTileCacheCompressorFactory.Shared.Create(0), layer, Storage.Order, Storage.Compatibility);
@@ -172,7 +183,9 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
             }
             catch (Exception e)
             {
-                return new NavTile(tx, ty, [], $"слой {i}: области TileCache — {e.Message}");
+                // Плохой слой пропускаем, годные остаются
+                errors.Add($"слой {i}: области TileCache — {e.Message}");
+                continue;
             }
             regions = Math.Max(regions, check.regCount);
             layers.Add(layer);
@@ -187,7 +200,7 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
             links.AddRange([.. _links.Find(chf, bounds, Off), .. _slopes!.Find(bounds, Off)]);
             Interlocked.Add(ref ticks, clock.ElapsedTicks);
         }
-        return new NavTile(tx, ty, layers, Regions: regions);
+        return new NavTile(tx, ty, layers, errors.Count > 0 ? string.Join("; ", errors) : null, regions);
     }
 
     // Переходы, которые Detour свяжет с обеих сторон, прорежённые (предел на кусок — общий с прыжками по склону). Сетка mesh — куски

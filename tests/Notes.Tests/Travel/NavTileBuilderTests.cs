@@ -127,6 +127,38 @@ public class NavTileBuilderTests
         Assert.InRange(floor, expected - Settings.CellHeight, expected + Settings.CellHeight);
     }
 
+    private static DtTileCacheLayer Decompress(byte[] layer)
+        => DtTileCacheBuilder.DecompressTileCacheLayer(DtTileCacheCompressorFactory.Shared.Create(0), layer, NavTileBuilder.Storage.Order,
+            NavTileBuilder.Storage.Compatibility);
+
+    [Fact]
+    public void LayerDropOver255StepsIsErrorNotWrappedHeights()
+    {
+        // Плоскость 45° вдоль x: на куске 32 м перепад 32 м — слой не влезает в байт высоты (25,5 м)
+        var steep = new NavTileBuilder(new FakeMap((x, _) => x - 16, null), Settings).BuildTile(32, 32);
+        Assert.Contains("перепад", steep.Error);
+        Assert.Empty(steep.Layers);
+
+        // 30° вдоль оси: перепад 18,5 м — слой есть, ошибки нет
+        var gentle = new NavTileBuilder(new FakeMap((x, _) => 0.577f * (x - 16), null), Settings).BuildTile(32, 32);
+        Assert.Null(gentle.Error);
+        Assert.NotEmpty(gentle.Layers);
+        Assert.All(gentle.Layers, l => Assert.True(Decompress(l).header.hmax - Decompress(l).header.hmin < 255));
+    }
+
+    [Fact]
+    public void GoodLayerStaysWhenAnotherLayerOfTileIsBad()
+    {
+        // Склон 45° (плохой слой) и высоко над ним — плита с верхом на 30 м: её слой годный
+        var slab = Bricks.Box(8, 8, 29, 20, 20, 30);
+        var tile = new NavTileBuilder(new FakeMap((x, _) => x - 16, null, slab), Settings).BuildTile(32, 32);
+
+        Assert.Contains("перепад", tile.Error);
+        var layer = Decompress(Assert.Single(tile.Layers));
+        Assert.InRange(layer.header.bmax.Y, 29, 31);
+        Assert.True(layer.header.hmax - layer.header.hmin < 255);
+    }
+
     [Fact]
     public void NeighbourTilesAreSameGridAndStitch()
     {
