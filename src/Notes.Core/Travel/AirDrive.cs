@@ -223,7 +223,7 @@ public sealed class AirDrive : IDrive
                 }
                 // Сесть здесь, а уже на земле — взлетать незачем (на этаже цели: под мостом, когда цель на мосту, — нет)
                 if (_options.Land && at.HorizontalDistanceTo(_goal) <= Math.Max(1, _options.Tolerance)
-                    && Math.Abs(at.Height - _goal.Height) <= Math.Max(GroundDrive.FloorGap, _options.Tolerance))
+                    && OnGoalFloor(at))
                 {
                     Log($"Уже на земле{About()}");
                     return Finish(DriveStatus.Arrived, "уже на земле", host);
@@ -522,6 +522,12 @@ public sealed class AirDrive : IDrive
         => _options.Reach is { } reach && _goal == _aim
             ? at.DistanceTo(_goal) <= reach
             : at.HorizontalDistanceTo(_goal) <= Math.Max(1, _options.Tolerance) && Math.Abs(at.Height - _goal.Height) <= Math.Max(GoalHeight, _options.Tolerance);
+
+    // Перс на этаже цели — как у «дошёл» по земле (GroundDrive.ArrivedAt): пол цели по Местности (не высота цели как есть: у мест
+    // заданий она неточна), в воде или без пола Местности — по плоскости
+    private bool OnGoalFloor(Position at)
+        => _land.GoalFloor(_goal.X, _goal.Y, _goal.Height) is not { Kind: not FloorKind.Water } floor
+           || Math.Abs(at.Height - floor.Height) <= Math.Max(GroundDrive.FloorGap, _options.Tolerance);
 
     // Цель под телом (навес на лодке): путь — до ближайшего места над её полом, долетел до его конца — ближе нельзя
     private bool AtNearest(Position at)

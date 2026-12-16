@@ -444,11 +444,24 @@ public class AirDriveTests
     [Fact]
     public void UnderBridgeGoalOnBridgeIsNotAlreadyThere()
     {
-        // Перс на земле под мостом, цель — над ним на мосту (тот же x, y): не «уже на земле», а взлёт
+        // Перс на земле под мостом (настил на 210), цель — на мосту (тот же x, y): не «уже на земле», а взлёт
         var body = new AirBody(new Position(0, 200, 0), 200);
         var options = new DriveOptions { Air = new AirCosts(), Land = true };
-        var (_, commands, _, _) = Go(new AirDrive(Nav(), Bricks.Flat(200), new Position(0, 210, 0), options, background: false), body, 5);
+        var land = Bricks.Flat(200, Bricks.Box(-10, -10, 208, 10, 10, 210));
+        var (_, commands, _, _) = Go(new AirDrive(Nav(), land, new Position(0, 210, 0), options, background: false), body, 5);
         Assert.Equal(DriveMove.TakeOff, commands[0].Move);
+    }
+
+    [Fact]
+    public void GoalHeightOffTheFloorDoesNotMakeStandingPersonTakeOff()
+    {
+        // Один пол, а высота цели (место задания из данных игры) записана на 3 м выше него: перс стоит у цели — «уже на земле»
+        var body = new AirBody(new Position(0, 200, 0), 200);
+        var options = new DriveOptions { Air = new AirCosts(), Land = true };
+        var (state, commands, _, _) = Go(new AirDrive(Nav(), Bricks.Flat(200), new Position(0, 203, 0), options, background: false), body, 5);
+        Assert.Equal(DriveStatus.Arrived, state.Status);
+        Assert.Equal("уже на земле", state.Reason);
+        Assert.DoesNotContain(commands, c => c.Move == DriveMove.TakeOff);
     }
 
     [Fact]
