@@ -123,10 +123,10 @@ public sealed class MapFiles : IMapGeometry, IMapReadProblems
             _report?.Invoke($"Карта: квадрат {q} — {modelFiles}, тел моделей {models.Brushes.Count}, деревьев {trees.TreeCount}"
                             + (modelsProblem is null ? "" : $"; модели: {modelsProblem}")
                             + (treesProblem is null ? "" : $"; деревья: {treesProblem}"));
-            if (models.ReadFailed || trees.ReadFailed)
+            if (trees.ReadFailed)
             {
                 failed = true;
-                _problems.Enqueue($"тела квадрата {q}: " + string.Join("; ", new[] { modelsProblem, treesProblem }.Where(p => p is not null)));
+                _problems.Enqueue($"тела квадрата {q}: " + treesProblem);
             }
             return models.Brushes.Concat(trees.Brushes).ToList();
         });
@@ -137,8 +137,8 @@ public sealed class MapFiles : IMapGeometry, IMapReadProblems
     }
 
     /// <summary>
-    /// Чем читалось с ошибкой за жизнь процесса (файл был, но не прочитался: тела квадрата, вода, рельеф); пусто — всё прочиталось. Нет
-    /// файла (у квадрата нет деревьев, на карте нет воды) — не ошибка.
+    /// Сбои доступа к файлам за жизнь процесса (занят, нет доступа: деревья квадрата, вода, рельеф) — при повторе прочитается; пусто —
+    /// сбоев не было. Нет файла (у квадрата нет деревьев, на карте нет воды) и неразборчивый формат — не сбой.
     /// </summary>
     public IReadOnlyList<string> ReadProblems
     {

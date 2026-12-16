@@ -244,10 +244,17 @@ public static class SceneTrees
             problem = null;
             return new SceneObstacles(brushes) { TreeCount = trees.Count, TreeKindsWithoutShape = missing };
         }
-        catch (Exception e) when (e is InvalidDataException or EndOfStreamException or IOException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            // Файл занят или нет доступа: при повторе прочитается
             problem = e.Message;
             return new SceneObstacles([]) { ReadFailed = true };
+        }
+        catch (Exception e) when (e is InvalidDataException or EndOfStreamException)
+        {
+            // Формат не разобран: файл не изменится — не сбой
+            problem = e.Message;
+            return SceneObstacles.Empty;
         }
     }
 }

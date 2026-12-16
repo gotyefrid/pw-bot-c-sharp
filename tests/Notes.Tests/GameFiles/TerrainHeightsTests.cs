@@ -61,6 +61,16 @@ public class TerrainHeightsTests
     }
 
     [Fact]
+    public void UnparsableTileIsNotAFailure()
+    {
+        // Плохой формат квадрата — файл не изменится: не сбой чтения (сбой — только занят или нет доступа)
+        var terrain = new TerrainHeights(8, 8, 4, Grid, t => t == 1 ? [1, 2, 3] : null);
+
+        Assert.Null(terrain.GroundAt(2, 2));
+        Assert.Equal(0, terrain.ReadFailures);
+    }
+
+    [Fact]
     public void ReadsHeightsOfBlockNorthRowFirst()
     {
         // Блок в строке 0 (север), столбце 1 (восток): x от 0 до 4, y от 4 до 0

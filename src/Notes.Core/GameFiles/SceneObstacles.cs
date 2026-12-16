@@ -338,8 +338,8 @@ public sealed class SceneObstacles
     public int TreeKindsWithoutShape { get; init; }
 
     /// <summary>
-    /// Файл был, но не прочитался (занят, битый, часть моделей не разобрана): тел не хватает. Нет файла или в квадрате нет моделей —
-    /// не ошибка.
+    /// Сбой доступа к файлу (занят, нет доступа): при повторе прочитается, тел пока не хватает. Нет файла, неразборчивый формат
+    /// (модель, которую не умеем разбирать) — не сбой: файл не изменится, причина — в <c>problem</c> загрузки.
     /// </summary>
     public bool ReadFailed { get; init; }
 
@@ -425,7 +425,7 @@ public sealed class SceneObstacles
         problem = problems.Count == 0 ? null : string.Join("; ", problems);
         return new SceneObstacles(brushes)
         {
-            ModelCount = files.Length, FromGameList = list is not null, SkippedModels = inTiles.Length - files.Length, ReadFailed = failed > 0,
+            ModelCount = files.Length, FromGameList = list is not null, SkippedModels = inTiles.Length - files.Length,
         };
     }
 

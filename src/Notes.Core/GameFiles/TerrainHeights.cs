@@ -60,7 +60,10 @@ public sealed class TerrainHeights
 
     private int _readFailures;
 
-    /// <summary>Сколько раз квадрат не прочитался при том, что файл есть (занят, битый): рельефа там нет по ошибке. Нет файла квадрата — не сбой.</summary>
+    /// <summary>
+    /// Сколько раз квадрат не прочитался из-за сбоя доступа (файл занят, нет доступа): при повторе прочитается. Нет файла квадрата и
+    /// плохой формат (файл не изменится) — не сбой.
+    /// </summary>
     public int ReadFailures => Volatile.Read(ref _readFailures);
 
     /// <summary>Рельеф карты из папки игры (element); null и причина — нет файлов или формат не тот.</summary>
@@ -214,7 +217,6 @@ public sealed class TerrainHeights
         }
         catch (InvalidDataException)
         {
-            Interlocked.Increment(ref _readFailures);
             return new Dictionary<(int, int), float[]>();
         }
     }

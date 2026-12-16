@@ -15,7 +15,7 @@ public class SceneObstaclesTests
     private static readonly string ComebackDirectory = Environment.GetEnvironmentVariable(ComebackVariable) ?? "";
 
     // Модель .bmd: один меш-треугольник и один кирпич — куб от (10, 0, 20) до (12, 3, 24) (x, высота, y)
-    private static byte[] Model(bool withPrefix = true)
+    internal static byte[] Model(bool withPrefix = true)
     {
         using var stream = new MemoryStream();
         using var w = new BinaryWriter(stream);

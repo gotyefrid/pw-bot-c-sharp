@@ -78,7 +78,10 @@ public sealed class SceneWater
 
     public IReadOnlyList<Area> Areas => _areas;
 
-    /// <summary>Файлы воды были, но не прочитались: воды не знаем по ошибке. Нет файлов (<see cref="None"/>) — не ошибка.</summary>
+    /// <summary>
+    /// Сбой доступа к файлам воды (заняты, нет доступа): при повторе прочитаются, воды пока не знаем. Нет файлов и неразборчивый
+    /// формат (<see cref="None"/>) — не сбой.
+    /// </summary>
     public bool ReadFailed { get; private init; }
 
     /// <summary>Пусто: воды не знаем (нет файлов) — везде суша, как раньше.</summary>
@@ -143,10 +146,15 @@ public sealed class SceneWater
             problem = null;
             return new SceneWater(areas);
         }
-        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             problem = $"Вода {map} не прочитана — {e.Message}";
             return new SceneWater([]) { ReadFailed = true };
+        }
+        catch (Exception e) when (e is InvalidDataException or ArgumentException)
+        {
+            problem = $"Вода {map} не прочитана — {e.Message}";
+            return None;
         }
     }
 
