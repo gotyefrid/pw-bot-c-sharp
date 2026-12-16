@@ -41,6 +41,19 @@ public class NavTileBuilderTests
     }
 
     [Fact]
+    public void FloorUnderDeckNeedsClearanceOfTallestHost()
+    {
+        // Рост — у самого высокого перса (2,1 м): под настилом с просветом 2,0 сетки нет, с 2,2 — есть
+        Assert.Equal(21, Settings.WalkableHeightCells);
+        var tight = Mesh(new FakeMap((_, _) => 0, null, Bricks.Box(4, 4, 2.0f, 28, 28, 2.3f)));
+        Assert.Null(tight.AreaAt(16, 16, 0));
+        Assert.Equal(NavArea.Ground, tight.AreaAt(16, 16, 2.3f));
+
+        var roomy = Mesh(new FakeMap((_, _) => 0, null, Bricks.Box(4, 4, 2.2f, 28, 28, 2.5f)));
+        Assert.Equal(NavArea.Ground, roomy.AreaAt(16, 16, 0));
+    }
+
+    [Fact]
     public void BodyBelowGroundIsNotFloor()
     {
         // Плоский верх в 3 м под землёй: просвет до рельефа — рост с запасом, без «сплошного вниз» был бы подземный пол

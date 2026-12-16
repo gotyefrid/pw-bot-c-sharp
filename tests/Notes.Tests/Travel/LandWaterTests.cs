@@ -10,8 +10,8 @@ namespace Notes.Tests.Travel;
 // Вода и суша: глубина от пола под ногами, вода рядом, ближайшая суша
 public class LandWaterTests
 {
-    // Настил над водой, как лодка у (1794,5; 1090) на 1.3.6: дно 204, вода 216, настил 218,04…218,54 (x 0…10, y 0…4)
-    private static Land BridgeOverWater(float low = 218.04f, float high = 218.54f)
+    // Настил над водой, как лодка у (1794,5; 1090) на 1.3.6: дно 204, вода 216, настил 218,24…218,74 (x 0…10, y 0…4); в игре просвет лодки 2,04 м, под рост 2,1 поднят до 2,24
+    private static Land BridgeOverWater(float low = 218.24f, float high = 218.74f)
         => new((_, _) => 204, [Box(0, 0, low, 10, 4, high)], Pool(-50, -50, 100, 216));
 
     [Fact]
@@ -21,11 +21,11 @@ public class LandWaterTests
 
         Assert.Equal(new Floor(216, FloorKind.Water, 0, float.PositiveInfinity), Assert.Single(land.Floors(20, 2)));
         var under = land.Floors(5, 2);
-        Assert.Equal(new[] { (216f, FloorKind.Water), (218.54f, FloorKind.Model) }, under.Select(f => (f.Height, f.Kind)));
-        Assert.Equal(2.04f, under[0].Clearance, 3);
+        Assert.Equal(new[] { (216f, FloorKind.Water), (218.74f, FloorKind.Model) }, under.Select(f => (f.Height, f.Kind)));
+        Assert.Equal(2.24f, under[0].Clearance, 3);
 
-        // С моста — мост; из-под воды рядом с мостом и под ним (просвет 2,04 м — выше роста) — поверхность: всплывает
-        Assert.Equal(218.54f, land.Support(5, 2, 218.54f)?.Height);
+        // С моста — мост; из-под воды рядом с мостом и под ним (просвет 2,24 м — выше роста) — поверхность: всплывает
+        Assert.Equal(218.74f, land.Support(5, 2, 218.74f)?.Height);
         Assert.Equal(FloorKind.Water, land.Support(20, 2, 210)?.Kind);
         Assert.Equal(FloorKind.Water, land.Support(5, 2, 210)?.Kind);
 
@@ -41,11 +41,11 @@ public class LandWaterTests
         var land = BridgeOverWater();
 
         Assert.Equal(216f, land.WaterSurface(5, 2));
-        Assert.Equal(0f, land.WaterDepth(5, 2, 218.54f));  // на мосту — суша
+        Assert.Equal(0f, land.WaterDepth(5, 2, 218.74f));  // на мосту — суша
         Assert.Equal(12f, land.WaterDepth(5, 2, 210));     // под мостом — вода
         Assert.Equal(12f, land.WaterDepth(5, 2));          // без высоты — от рельефа
-        Assert.Equal(12f, land.WaterDepth(20, 2, 218.54f)); // мимо моста с его высоты — сядем в воду
-        Assert.False(land.InWater(5, 2, 218.54f));
+        Assert.Equal(12f, land.WaterDepth(20, 2, 218.74f)); // мимо моста с его высоты — сядем в воду
+        Assert.False(land.InWater(5, 2, 218.74f));
         Assert.True(land.InWater(5, 2, 210));
         Assert.True(land.InWater(20, 2, 216));
     }
@@ -72,8 +72,8 @@ public class LandWaterTests
         var land = BridgeOverWater();
 
         // Посреди моста: в 1,5 м — настил, в 3 м — вода с боков
-        Assert.False(land.WaterWithin(5, 2, 1.5f, 218.54f));
-        Assert.True(land.WaterWithin(5, 2, 3, 218.54f));
+        Assert.False(land.WaterWithin(5, 2, 1.5f, 218.74f));
+        Assert.True(land.WaterWithin(5, 2, 3, 218.74f));
         // Без высоты — вода под самой точкой
         Assert.True(land.WaterWithin(5, 2, 1.5f));
 

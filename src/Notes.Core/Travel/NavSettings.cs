@@ -21,8 +21,11 @@ public sealed record NavSettings
     /// <summary>Часть квадрата, м: квадрат строится частями, ближние к персу — первыми; готовность — по частям.</summary>
     public float PartSize { get; init; } = 256;
 
-    /// <summary>Рост перса, м: под настилом 1,8 проходит, 1,7 — упирается (PWC).</summary>
-    public float AgentHeight { get; init; } = 1.8f;
+    /// <summary>
+    /// Рост перса, м: рост самого высокого (оборотень-мужчина) — берём для всех, как полуширину (<see cref="HostBody.Height"/>).
+    /// Замер «под настилом 1,8 проходит, 1,7 упирается» — обычный перс.
+    /// </summary>
+    public float AgentHeight { get; init; } = HostBody.Height;
 
     /// <summary>Ступенька, м: отвесный уступ 0,59 берёт, 0,68 — нет.</summary>
     public float AgentClimb { get; init; } = 0.6f;
