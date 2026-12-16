@@ -359,6 +359,57 @@ public class NavMapTests
         Assert.True(Clearance(route, 520, 520) > 6.5f, $"{Clearance(route, 520, 520)}");
     }
 
+    // Расстояние по горизонтали от точки до центра шара (520; 520)
+    private static float FromMob(NavPoint p) => (float)Math.Sqrt((p.At.X - 520) * (p.At.X - 520) + (p.At.Y - 520) * (p.At.Y - 520));
+
+    // Путь стягивается по вершинам многоугольника агра и идёт по его ребру: цена пути не должна скакать на сотни (вход в агр), а
+    // остаток по тем же точкам и от места рядом с линией — стоить столько же
+    [Fact]
+    public void RouteAlongAggroEdgeCostsAboutItsLength()
+    {
+        using var world = new NavWorld(Here, Flat);
+        // Шар: агр 6 + запас 1 = 7 м; путь прямо через него — обходим по краю
+        world.Nav.SetMobs([new NavMob(3, new Position(520, 0, 520), 6)], 1);
+        world.Settle();
+        var route = world.Path(520, 490, 0, 520, 550, 0);
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        Assert.InRange(route.Length, 60, 65);
+        Assert.True(route.Cost < route.Length * 1.5f, $"цена {route.Cost} при длине {route.Length}");
+        Assert.DoesNotContain(route.Points, p => p.Area == NavArea.Aggro);
+        Assert.True(Clearance(route, 520, 520) >= 7, $"{Clearance(route, 520, 520)}");
+        // Точка пути у шара — на 0,3 м наружу от радиуса, а не на самом ребре
+        Assert.Contains(route.Points, p => Math.Abs(FromMob(p) - 7.3f) < 0.01f);
+
+        var points = route.Points.ToList();
+        var rest = world.Nav.RouteCost(points[0].At, points).Result;
+        Assert.NotNull(rest);
+        Assert.InRange(rest.Value, route.Cost * 0.99f, route.Cost * 1.01f);
+        // Перс сошёл с линии на 0,2 м — цена остатка не прыгает
+        var aside = new Position(points[0].At.X + 0.2f, points[0].At.Height, points[0].At.Y);
+        var shifted = world.Nav.RouteCost(aside, points).Result;
+        Assert.NotNull(shifted);
+        Assert.True(Math.Abs(shifted.Value - route.Cost) < 5, $"цена {route.Cost}, со сдвигом на 0,2 м {shifted}");
+    }
+
+    // Между скалой и шаром щель уже запаса: сдвиг вывел бы точку из сетки — точка остаётся, путь проходим
+    [Fact]
+    public void AggroEdgePointIsNotPaddedOutOfMesh()
+    {
+        using var world = new NavWorld(Here, Flat, bodies:
+            [Bricks.Box(528, 470, -1, 600, 570, 10), Bricks.Box(300, 470, -1, 513, 570, 10)]);
+        world.Nav.SetMobs([new NavMob(3, new Position(520, 0, 520), 6)], 1);
+        world.Settle();
+        var route = world.Path(520, 490, 0, 520, 550, 0);
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        // Проход один — сквозь агр; его точки внутри шара остаются там
+        Assert.Contains(route.Points, p => p.Area == NavArea.Aggro);
+        Assert.Contains(route.Points, p => FromMob(p) < 7);
+        var points = route.Points.ToList();
+        var cost = world.Nav.RouteCost(points[0].At, points).Result;
+        Assert.NotNull(cost);
+        Assert.InRange(cost.Value, route.Cost * 0.99f, route.Cost * 1.01f);
+    }
+
     [Fact]
     public void SearchRightAfterSetMobsSeesNewAggro()
     {

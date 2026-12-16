@@ -91,6 +91,11 @@ public sealed class NavMap : IDriveMap, IDisposable
     // Недостижимая цель: место на её этаже — не дальше FloorReach по прямой; недосчитанный поиск дошёл до окрестности цели — лучшее
     // по прямой ближе NearFlat по горизонтали, м
     private const float FloorReach = 30f, NearFlat = 5f;
+    // Точка пути у края шара агра ближе AggroEdge к нему — отодвигается так, чтобы до центра стало радиус + AggroPad, м. Край
+    // многоугольника агра ложится по клеткам (до 2 клеток от шара); отрезок между двумя точками на ребре луч Walk считает агром.
+    // Запас — больше допуска луча (EdgeSlack) и погрешности клетки, меньше ширины прохода
+    private const float AggroPad = 0.3f;
+    private float AggroEdge => _grid.Settings.Cell * 2;
 
     /// <summary>
     /// Край многоугольника отходит от границы клеток до 0,9 клетки (0,23 м; запас от тел — с этим учётом). Меньше — загрузка квадрата
@@ -828,9 +833,12 @@ public sealed class NavMap : IDriveMap, IDisposable
         if (reached && snapped && !unfinished && Flat(goal, endPos) > 0.05f)
             points.Add(new NavPoint(goal, points.Count > 0 ? points[points.Count - 1].Area : NavArea.Ground, goal.Height));
 
-        var (length, seconds) = Measure(points, filter.Costs);
         // Цена — так же, как остаток старого пути у водителя (сравнимы); луч не прошёл (край сетки на углу) — по длине и видам пола
         var cost = points.Count > 1 ? Walk(points, filter) ?? Price(points, filter.Costs) : 0;
+        // Точки у края агра — чуть наружу: путь по самому ребру луч считает агром (цена скачет на сотни), а рядом с ним — нет
+        if (PadAggro(points, filter) is { } padded && Walk(padded, filter) is { } paddedCost && paddedCost < cost)
+            (points, cost) = (padded, paddedCost);
+        var (length, seconds) = Measure(points, filter.Costs);
         var result = unfinished
             ? new NavRoute(NavRouteStatus.TooLong, $"не посчитался за {iterations} шагов, {clock.ElapsedMilliseconds} мс — точки до лучшего места", points)
             : !reached
@@ -844,6 +852,44 @@ public sealed class NavMap : IDriveMap, IDisposable
         else
             result = result with { Length = length, Seconds = seconds, Cost = cost };
         return result with { SearchTime = clock.Elapsed, Iterations = iterations };
+    }
+
+    // Точки пути, отодвинутые от агра: поворот (не первая, не последняя, не конец перехода) в пределах AggroEdge от края шара, на
+    // высоте шара — по горизонтали от его центра до радиус + AggroPad, если там сетка не агра. null — мобов нет или ничего не сдвинулось
+    private List<NavPoint>? PadAggro(List<NavPoint> points, NavFilter filter)
+    {
+        if (_mobs.Count == 0)
+            return null;
+        List<NavPoint>? padded = null;
+        for (var i = 1; i < points.Count - 1; i++)
+        {
+            var point = points[i];
+            if (NavLink.KindOf(point.Area) is not null || NavLink.KindOf(points[i - 1].Area) is not null)
+                continue;
+            Shape? edge = null;
+            var gap = AggroEdge;
+            foreach (var o in _mobs.Values)
+            {
+                var s = o.Shape;
+                var d = Math.Abs(Flat(point.At, new Position(s.X, 0, s.Y)) - s.Radius);
+                if (d < gap && point.At.Height >= s.Low && point.At.Height <= s.Low + s.Height)
+                    (edge, gap) = (s, d);
+            }
+            if (edge is not { } shape)
+                continue;
+            float dx = point.At.X - shape.X, dy = point.At.Y - shape.Y;
+            var k = (shape.Radius + AggroPad) / Math.Max(1e-6f, (float)Math.Sqrt(dx * dx + dy * dy));
+            float x = shape.X + dx * k, y = shape.Y + dy * k;
+            var nudged = new RcVec3f(x, point.MeshHeight, y);
+            _query.FindNearestPoly(nudged, new RcVec3f(2 * RayNudge, FloorGap, 2 * RayNudge), filter, out var poly, out var at, out _);
+            float ex = at.X - x, ez = at.Z - y;
+            if (poly == 0 || ex * ex + ez * ez > RayNudge * RayNudge / 4 || AreaOf(poly) is NavArea.Aggro or NavArea.Null)
+                continue;
+            padded ??= new List<NavPoint>(points);
+            var floor = _land.FloorNear(x, y, point.MeshHeight)?.Height ?? point.MeshHeight;
+            padded[i] = point with { At = new Position(x, floor, y) };
+        }
+        return padded;
     }
 
     // Место у недостижимой цели из перебранных поиском (не переходы) — ближайшая к цели точка многоугольника на этаже цели (по высоте
