@@ -109,7 +109,7 @@ public sealed class TerrainHeights
         return row / BlocksPerTile * TileColumns + column / BlocksPerTile + 1;
     }
 
-    /// <summary>Высота земли в точке (между узлами сетки — по треугольнику плоскости); null — за краем карты или квадрата нет.</summary>
+    /// <summary>Высота земли в точке (между узлами сетки — по треугольнику плоскости, диагональ северо-запад → юго-восток); null — за краем карты или квадрата нет.</summary>
     public float? GroundAt(float x, float y)
     {
         var (row, column) = BlockAt(x, y);
@@ -146,8 +146,8 @@ public sealed class TerrainHeights
         var h01 = h[i * n + j + 1];
         var h10 = h[(i + 1) * n + j];
         var h11 = h[(i + 1) * n + j + 1];
-        // Двулинейно: разница с треугольниками клиента — сантиметры, путь в полёте строится с запасом в метры
-        return h00 * (1 - u) * (1 - v) + h01 * u * (1 - v) + h10 * (1 - u) * v + h11 * u * v;
+        // Клетка — два треугольника по диагонали северо-запад (h00) → юго-восток (h11), как режет игра; на седловине двулинейно — не то
+        return u >= v ? h00 + u * (h01 - h00) + v * (h11 - h01) : h00 + v * (h10 - h00) + u * (h11 - h10);
     }
 
     [ThreadStatic] private static LastBlock? _last;

@@ -11,7 +11,7 @@ public class TerrainHeightsTests
     private const int Grid = 2; // клеток в стороне блока: узлов 3×3
 
     // .t2bk из одного блока (строка, столбец) с высотами узлов
-    private static byte[] Tile(short row, short column, float[] heights)
+    internal static byte[] Tile(short row, short column, float[] heights)
     {
         var raw = new byte[heights.Length * 4];
         Buffer.BlockCopy(heights, 0, raw, 0, raw.Length);
@@ -70,7 +70,30 @@ public class TerrainHeightsTests
         Assert.Equal(12, terrain.GroundAt(3.999f, 4)!.Value, 1);
         Assert.Equal(30, terrain.GroundAt(0, 0.001f)!.Value, 1); // юго-запад
         Assert.Equal(21, terrain.GroundAt(2, 2)!.Value, 3); // середина
-        Assert.Equal(15.5f, terrain.GroundAt(1, 3)!.Value, 3); // между узлами — двулинейно
+        Assert.Equal(15.5f, terrain.GroundAt(1, 3)!.Value, 3); // между узлами — по плоскости треугольника
+    }
+
+    [Fact]
+    public void SaddleCellIsCutAlongNorthWestToSouthEastDiagonal()
+    {
+        // Клетка x 0…2, y 2…4: северо-запад и юго-восток высокие (4), северо-восток и юго-запад низкие (0)
+        float[] h = [4, 0, 0, 0, 4, 0, 0, 0, 0];
+        var terrain = Terrain(Tile(0, 1, h));
+
+        // Узлы — точно значения узлов
+        Assert.Equal(4, terrain.GroundAt(0, 4)!.Value, 3);
+        Assert.Equal(0, terrain.GroundAt(1.999f, 3.999f)!.Value, 1);
+        Assert.Equal(0, terrain.GroundAt(0, 2.001f)!.Value, 1);
+        Assert.Equal(4, terrain.GroundAt(1.999f, 2.001f)!.Value, 1);
+        // Центр — на диагонали сз–юв: среднее высоких, а не среднее четырёх (2)
+        Assert.Equal(4, terrain.GroundAt(1, 3)!.Value, 3);
+        Assert.Equal(4, terrain.GroundAt(0.5f, 3.5f)!.Value, 3);
+        // Вне диагонали — по плоскости треугольника (северо-восточный: 4 − 2 + 1)
+        Assert.Equal(3, terrain.GroundAt(1, 3.5f)!.Value, 3);
+        // Рёбра — линейно
+        Assert.Equal(2, terrain.GroundAt(1, 4)!.Value, 3);
+        Assert.Equal(2, terrain.GroundAt(0, 3)!.Value, 3);
+        Assert.Equal(2, terrain.GroundAt(1, 2.001f)!.Value, 2);
     }
 
     [Fact]

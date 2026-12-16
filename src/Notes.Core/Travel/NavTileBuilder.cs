@@ -68,10 +68,6 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
     private readonly NavLinkFinder? _links = land is null ? null : new NavLinkFinder(land);
     private readonly NavSlopeLinks? _slopes = land is null ? null : new NavSlopeLinks(land, new NavLinkFinder(land));
 
-    // Диагональ клетки рельефа у клиента не выяснена (у бота высота — двулинейно): берём с юго-запада на северо-восток.
-    // shortcut: на седловинах высота до дм не та, что у игры; сверить в игре и поменять, если клиент режет иначе
-    private static readonly bool DiagonalSwToNe = true;
-
     // Тело, верх которого ниже рельефа больше чем на столько, — под землёй, м (рельеф внутри клетки неровный; старое правило 0,05)
     private const float UnderGround = 0.05f;
 
@@ -414,17 +410,9 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
                     if (Node(i, j) is not { } a || Node(i + 1, j) is not { } b || Node(i, j + 1) is not { } c || Node(i + 1, j + 1) is not { } d)
                         continue;
                     float x = _x0 + i * _step, y = _y0 + j * _step, x1 = x + _step, y1 = y + _step;
-                    // a — юго-запад, b — юго-восток, c — северо-запад, d — северо-восток
-                    if (DiagonalSwToNe)
-                    {
-                        AddGround(x, a, y, x1, b, y, x1, d, y1);
-                        AddGround(x, a, y, x1, d, y1, x, c, y1);
-                    }
-                    else
-                    {
-                        AddGround(x, a, y, x1, b, y, x, c, y1);
-                        AddGround(x1, b, y, x1, d, y1, x, c, y1);
-                    }
+                    // a — юго-запад, b — юго-восток, c — северо-запад, d — северо-восток; диагональ сз → юв; в игре замером не сверено
+                    AddGround(x, a, y, x1, b, y, x, c, y1);
+                    AddGround(x1, b, y, x1, d, y1, x, c, y1);
 
                     if (map.WaterSurfaceAt(x + _step / 2, y + _step / 2) is { } surface && surface > Math.Min(Math.Min(a, b), Math.Min(c, d)))
                     {
@@ -454,8 +442,6 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
             if (Node(i, j) is not { } a || Node(i + 1, j) is not { } b || Node(i, j + 1) is not { } c || Node(i + 1, j + 1) is not { } d)
                 return null;
             float u = fx - i, v = fy - j;
-            if (DiagonalSwToNe)
-                return u >= v ? a + u * (b - a) + v * (d - b) : a + v * (c - a) + u * (d - c);
             return u + v <= 1 ? a + u * (b - a) + v * (c - a) : d + (1 - u) * (c - d) + (1 - v) * (b - d);
         }
 

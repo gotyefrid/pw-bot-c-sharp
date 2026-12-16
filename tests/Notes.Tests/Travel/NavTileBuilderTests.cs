@@ -1,5 +1,9 @@
+using System.Collections.Generic;
 using System.Linq;
+using DotRecast.Detour.TileCache;
+using DotRecast.Detour.TileCache.Io.Compress;
 using Notes.Core.GameFiles;
+using Notes.Tests.GameFiles;
 using Notes.Core.Travel;
 using Xunit;
 
@@ -88,6 +92,39 @@ public class NavTileBuilderTests
         Assert.Contains(NavArea.WallBand, Enumerable.Range(0, 8).Select(i => mesh.AreaAt(13.3f + i * 0.05f, 16, 0)));
         Assert.Equal(NavArea.Ground, mesh.AreaAt(14.5f, 16, 0));
         Assert.Equal(NavArea.Ground, mesh.AreaAt(20, 16, 0));
+    }
+
+    // Карта из настоящего TerrainHeights (блок 64 м, шаг 2 м): только блок x 0…64, y 0…64; воды и тел нет
+    private sealed class TerrainMap(TerrainHeights terrain) : IMapGeometry
+    {
+        public float Width => 2048;
+        public float Height => 2048;
+        public float GroundStep => terrain.Cell;
+        public float? GroundAt(float x, float y) => terrain.GroundAt(x, y);
+        public float? WaterSurfaceAt(float x, float y) => null;
+        public IReadOnlyList<ConvexBrush> BodiesIn(float minX, float minY, float maxX, float maxY) => [];
+    }
+
+    [Fact]
+    public void SaddleFloorFollowsTerrainDiagonal()
+    {
+        // Клетка x 10…12, y 10…12: северо-запад (10; 12) и юго-восток (12; 10) выше на 0,5 м, остальное — ровно 0
+        const int grid = 32, n = grid + 1;
+        var heights = new float[n * n];
+        heights[26 * n + 5] = 0.5f; // строка с севера: y = 64 − 2·i
+        heights[27 * n + 6] = 0.5f;
+        var terrain = new TerrainHeights(2048, 2048, 64, grid, quad => quad == 2 ? TerrainHeightsTests.Tile(15, 16, heights) : null);
+        var builder = new NavTileBuilder(new TerrainMap(terrain), Settings);
+        var tile = builder.BuildTile(32, 32);
+        Assert.Null(tile.Error);
+
+        var expected = terrain.GroundAt(11, 11)!.Value;
+        Assert.Equal(0.5f, expected, 3);
+        var layer = DtTileCacheBuilder.DecompressTileCacheLayer(DtTileCacheCompressorFactory.Shared.Create(0), tile.Layers.Single(), NavTileBuilder.Storage.Order,
+            NavTileBuilder.Storage.Compatibility);
+        var at = (int)((11 - layer.header.bmin.X) / Settings.Cell) + (int)((11 - layer.header.bmin.Z) / Settings.Cell) * layer.header.width;
+        var floor = layer.header.bmin.Y + layer.heights[at] * Settings.CellHeight;
+        Assert.InRange(floor, expected - Settings.CellHeight, expected + Settings.CellHeight);
     }
 
     [Fact]

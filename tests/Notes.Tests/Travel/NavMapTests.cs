@@ -255,8 +255,9 @@ public class NavMapTests
         // Вплавь медленнее: около 12 м по 3 м/с
         Assert.True(across.Seconds > 28 / 5.1f + 12 / 3f - 0.5f, $"{across.Seconds}");
 
-        // Плавает так же быстро, как бегает (баф): тот же пруд — прямо, секунды — по его скоростям
-        var fast = small.Path(500, 520, 0, 540, 520, 0, new NavCosts().WithSpeeds(6, 6));
+        // Плавает так же быстро, как бегает (баф): пруд на 40 м поперёк пути (обход заметно длиннее) — прямо, секунды — по его скоростям
+        using var long_ = new NavWorld(Here, Pit(515, 500, 525, 540), Lake(510, 500, 530, 540));
+        var fast = long_.Path(500, 520, 0, 540, 520, 0, new NavCosts().WithSpeeds(6, 6));
         Assert.True(fast.Status == NavRouteStatus.Found, fast.Reason);
         Assert.Contains(fast.Points, p => p.Area == NavArea.Water);
         Assert.InRange(fast.Seconds, fast.Length / 6 - 0.3f, fast.Length / 6 + 0.3f);
