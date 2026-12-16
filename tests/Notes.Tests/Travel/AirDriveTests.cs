@@ -238,6 +238,34 @@ public class AirDriveTests
     }
 
     [Fact]
+    public void SearchFailureInFlightHoversInsteadOfFlyingOnToOldGoal()
+    {
+        // Летим к дальней цели; цель сдвинули в сплошное тело — пути нет: «не долететь» и команда «зависнуть» здесь, а не полёт дальше
+        // по последней команде (к старой цели)
+        var block = Bricks.Box(450, -50, 100, 550, 50, 400);
+        var body = new AirBody(new Position(-30, 200, 0), 200) { Flying = true };
+        var drive = new AirDrive(Nav(block), Bricks.Flat(200), new Position(300, 200, 0), new DriveOptions { Air = new AirCosts() }, background: false);
+        var start = new DateTime(2026, 1, 1);
+        DriveCommand? last = null;
+        for (var t = 0f; t < 30 && !drive.Done; t += Dt)
+        {
+            if (Math.Abs(t - 3) < 1e-3f)
+                drive.MoveGoal(new Position(500, 210, 0));
+            var step = drive.Tick(start.AddSeconds(t), body.Host);
+            if (step.Command is { } c)
+            {
+                last = c;
+                body.Command(c);
+            }
+            body.Advance(Dt);
+        }
+        Assert.Equal(DriveStatus.Failed, drive.State.Status);
+        Assert.True(body.At.X > -20, $"перс не летел: {body.At}");
+        Assert.Equal(DriveMove.Fly, last!.Value.Move);
+        Assert.True(last.Value.To.DistanceTo(body.At) < 1, $"{last} / {body.At}");
+    }
+
+    [Fact]
     public void LandsAfterStopAtGoal()
     {
         var body = new AirBody(new Position(-30, 200, 0), 200);

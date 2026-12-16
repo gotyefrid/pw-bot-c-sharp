@@ -357,7 +357,7 @@ public sealed class AirDrive : IDrive
             return Finish(DriveStatus.Arrived, "", host);
         }
 
-        if (Collect(now, at) is { } failed)
+        if (Collect(now, at, host) is { } failed)
             return failed;
         Plan(now, at);
         if (_route is null)
@@ -425,8 +425,8 @@ public sealed class AirDrive : IDrive
         ResetStuck(now, at);
     }
 
-    // Поход кончился (поиск не нашёл путь, ошибки поиска) — его шаг; иначе null
-    private DriveStep? Collect(DateTime now, Position at)
+    // Поход кончился (поиск не нашёл путь, ошибки поиска) — его шаг, с «зависнуть»: без команды перс летел бы дальше по последней; иначе null
+    private DriveStep? Collect(DateTime now, Position at, DriveHost host)
     {
         if (_plan is not { IsCompleted: true } done)
             return null;
@@ -441,7 +441,7 @@ public sealed class AirDrive : IDrive
             var error = done.Exception?.GetBaseException().Message;
             Log($"Путь в воздухе: ошибка — {error}");
             return ++_planErrors >= MaxPlanErrors
-                ? Finish(DriveStatus.Failed, $"не долететь: поиск пути упал {MaxPlanErrors} раза подряд — {error}", null)
+                ? Finish(DriveStatus.Failed, $"не долететь: поиск пути упал {MaxPlanErrors} раза подряд — {error}", host)
                 : null;
         }
         _planErrors = 0;
@@ -452,7 +452,7 @@ public sealed class AirDrive : IDrive
         // Летим напрямик, пока строилась карта: путь по ней — первый
         var straight = _status == DriveStatus.Direct && _map is not null;
         if (!route.HasPath)
-            return _route is null || _planRetarget || straight ? Finish(DriveStatus.Failed, $"не долететь: {route.Reason}", null) : null;
+            return _route is null || _planRetarget || straight ? Finish(DriveStatus.Failed, $"не долететь: {route.Reason}", host) : null;
         // Путь к той же цели — новый, только если заметно дешевле; к сдвинутой — всегда
         if (_route is not null && !_planRetarget && !straight && old is { } cost && route.Cost > cost * (1 - BetterShare) - BetterBy)
             return null;

@@ -43,6 +43,8 @@ public sealed class Driver : IDriver, IDisposable
 {
     public static readonly TimeSpan Tick = TimeSpan.FromSeconds(0.1);
     private static readonly TimeSpan ObstaclesEvery = TimeSpan.FromSeconds(0.5);
+    // Run ждёт итог похода дольше его срока на столько (шаг, где срок проверяется, не идёт, пока перса не прочитать)
+    public static readonly TimeSpan RunGrace = TimeSpan.FromSeconds(5);
     // Цель движется: новый путь, если сдвинулась дальше этого и с прошлого пути прошло столько
     private const float GoalMoved = 3;
     private static readonly TimeSpan GoalMoveEvery = TimeSpan.FromSeconds(1);
@@ -193,13 +195,22 @@ public sealed class Driver : IDriver, IDisposable
         }
     }
 
-    /// <summary>Идти и ждать итога (Probe, агент): дошёл, не дойти, предел <paramref name="limit"/> или отмена — «стоять».</summary>
-    public DriveState Run(Position goal, DriveOptions? options, TimeSpan limit, CancellationToken cancel)
+    /// <summary>
+    /// Идти и ждать итога (Probe, агент): дошёл, не дойти, предел <paramref name="limit"/> или отмена — «стоять». Срок похода водитель
+    /// проверяет в шаге, а шаг не идёт, пока перс не читается (клиент закрыт, экран загрузки): итога нет и после срока — ждём ещё
+    /// <paramref name="grace"/> (по умолчанию <see cref="RunGrace"/>), потом «стоять» и провал.
+    /// </summary>
+    public DriveState Run(Position goal, DriveOptions? options, TimeSpan limit, CancellationToken cancel, TimeSpan? grace = null)
     {
         Go(goal, (options ?? new DriveOptions()) with { Limit = limit });
+        var wait = limit + (grace ?? RunGrace);
         try
         {
-            _done.Wait(cancel);
+            if (_done.Wait(wait, cancel))
+                return State;
+            Stop();
+            var state = State;
+            return state.Status == DriveStatus.Stopped ? state with { Status = DriveStatus.Failed, Reason = $"поход не кончился за {wait.TotalSeconds:0} с" } : state;
         }
         catch (OperationCanceledException)
         {

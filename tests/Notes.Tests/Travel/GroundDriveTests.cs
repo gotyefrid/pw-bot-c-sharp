@@ -950,6 +950,22 @@ public class DriverTests
     }
 
     [Fact]
+    public void RunWithUnreadableHostReturnsFailureAfterLimitAndGrace()
+    {
+        // Перс не читается (клиент закрыт, экран загрузки): шаг не идёт, срок похода не проверяется — Run вернётся сам по сроку и «стоять»
+        var control = new Teleport();
+        using var driver = new Driver(new ScriptMap(), Bricks.Flat(0), control, () => null);
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var state = driver.Run(new Position(30, 0, 0), null, TimeSpan.FromMilliseconds(100), guard.Token, TimeSpan.FromMilliseconds(200));
+        Assert.False(guard.IsCancellationRequested);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2), $"{clock.Elapsed}");
+        Assert.Equal(DriveStatus.Failed, state.Status);
+        Assert.True(state.Done);
+        Assert.True(driver.State.Done);
+    }
+
+    [Fact]
     public void ReleaseEndsOnlyCurrentTripAndSendsNothing()
     {
         var map = new ScriptMap { Path = from => ScriptMap.Route(from, NavRouteStatus.Found, 1, (30, 0)) };
