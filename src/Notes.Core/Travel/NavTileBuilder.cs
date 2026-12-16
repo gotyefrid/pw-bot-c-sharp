@@ -91,7 +91,17 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
         Parallel.For(0, tiles.Count, options, i =>
         {
             links[i] = [];
-            built[i] = BuildTile(tiles[i].X, tiles[i].Y, bodies, links[i], ref ticks, out meshes[i]);
+            try
+            {
+                built[i] = BuildTile(tiles[i].X, tiles[i].Y, bodies, links[i], ref ticks, out meshes[i]);
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                // Один плохой кусок не роняет строителя: остальные строятся (память 32-битного процесса кончилась — пусть падает и освобождает её)
+                links[i] = [];
+                meshes[i] = null;
+                built[i] = new NavTile(tiles[i].X, tiles[i].Y, [], $"кусок: {e.Message}");
+            }
         });
         // Сетка всех кусков части готова: концы в соседних кусках — по ней
         var clock = Stopwatch.StartNew();

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using DotRecast.Detour.TileCache;
@@ -157,6 +158,35 @@ public class NavTileBuilderTests
         var layer = Decompress(Assert.Single(tile.Layers));
         Assert.InRange(layer.header.bmax.Y, 29, 31);
         Assert.True(layer.header.hmax - layer.header.hmin < 255);
+    }
+
+    // Рельеф, который бросает исключение в одном месте (середина куска (32; 32): x 12…20, y 12…20)
+    private sealed class BrokenMap(FakeMap inner) : IMapGeometry
+    {
+        public float Width => inner.Width;
+        public float Height => inner.Height;
+        public float GroundStep => inner.GroundStep;
+
+        public float? GroundAt(float x, float y)
+            => x is >= 12 and <= 20 && y is >= 12 and <= 20 ? throw new InvalidOperationException("плохая точка") : inner.GroundAt(x, y);
+
+        public float? WaterSurfaceAt(float x, float y) => inner.WaterSurfaceAt(x, y);
+        public IReadOnlyList<ConvexBrush> BodiesIn(float minX, float minY, float maxX, float maxY) => inner.BodiesIn(minX, minY, maxX, maxY);
+    }
+
+    [Fact]
+    public void ExceptionInOneTileDoesNotFailPart()
+    {
+        // Квадрат 2, часть 12 — x 0…256, y 0…256, кусков 64; в одном из них рельеф бросает исключение
+        var builder = new NavTileBuilder(new BrokenMap(new FakeMap((_, _) => 0)), Settings);
+        var part = builder.BuildPart(2, 12, 2);
+
+        var bad = Assert.Single(part.Tiles, t => t.Error is not null);
+        Assert.Equal((32, 32), (bad.X, bad.Y));
+        Assert.StartsWith("кусок:", bad.Error);
+        Assert.Empty(bad.Layers);
+        Assert.Equal(1, part.Errors);
+        Assert.Equal(63, part.Tiles.Count(t => t.Layers.Count > 0));
     }
 
     [Fact]

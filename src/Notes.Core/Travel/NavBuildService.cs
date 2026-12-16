@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
 
@@ -7,14 +8,38 @@ namespace Notes.Core.Travel;
 /// <summary>
 /// Постройка квадратов на процесс: водитель без сетки просит квадрат — запускается строитель <c>Notes.exe --navmesh</c> (отдельный
 /// процесс: своя память, мозг без пауз сборки мусора). Один строитель за раз; квадрат, запертый другим строителем (другая копия
-/// бота), не трогается. Строитель доводит квадрат до конца и сам, если этот процесс закрыли.
+/// бота), не трогается. Строитель доводит квадрат до конца и сам, если этот процесс закрыли. Квадрат, на котором строитель
+/// провалился, заново не строится <see cref="RetryPause"/>: водитель просит его каждые 10 с, и строитель падал бы по кругу.
 /// </summary>
 /// <param name="exe">Notes.exe, который запустить строителем (бот — свой exe, Probe — из сборки рядом).</param>
 /// <param name="job">Сервер, папка игры, карта, склад, параметры; квадрат и ближняя точка — из просьбы.</param>
-public sealed class NavBuildService(string exe, NavBuildJob job, Action<string>? log = null)
+/// <param name="now">Часы (тесты — свои); null — настоящие.</param>
+public sealed class NavBuildService(string exe, NavBuildJob job, Action<string>? log = null, Func<DateTime>? now = null)
 {
+    /// <summary>Сколько не строить заново квадрат, на котором строитель провалился: хватает, чтобы не грузить процессор по кругу.</summary>
+    public static readonly TimeSpan RetryPause = TimeSpan.FromMinutes(5);
+
     private readonly object _gate = new();
+    private readonly Dictionary<int, DateTime> _pausedUntil = [];
+    private readonly Func<DateTime> _now = now ?? (() => DateTime.UtcNow);
     private Process? _running;
+
+    /// <summary>Не на паузе ли после провала квадрат (<see cref="RetryPause"/>) — можно запускать строитель.</summary>
+    internal bool CanStart(int quad)
+    {
+        lock (_gate)
+            return !_pausedUntil.TryGetValue(quad, out var until) || _now() >= until;
+    }
+
+    /// <summary>Строитель кончил квадрат с кодом выхода: «готово» и «занят другим процессом» — не провал, остальное — пауза.</summary>
+    internal void Finished(int quad, int code)
+    {
+        if (code is NavBuildJob.Ok or NavBuildJob.Busy)
+            return;
+        lock (_gate)
+            _pausedUntil[quad] = _now() + RetryPause;
+        log?.Invoke($"Строитель карты: квадрат {quad} не построился (код {code}) — повтор через {RetryPause.TotalMinutes:0} мин");
+    }
 
     /// <summary>Строитель этого процесса ещё работает.</summary>
     public bool Busy
@@ -34,7 +59,7 @@ public sealed class NavBuildService(string exe, NavBuildJob job, Action<string>?
     {
         lock (_gate)
         {
-            if (_running is { HasExited: false })
+            if (_running is { HasExited: false } || !CanStart(quad))
                 return false;
             var store = new NavStore(job.StoreRoot ?? NavStore.DefaultRoot);
             // Замок берёт сам строитель; здесь — только проверка, не строит ли квадрат другой процесс
@@ -56,6 +81,16 @@ public sealed class NavBuildService(string exe, NavBuildJob job, Action<string>?
                 {
                     if (e.Data is { Length: > 0 } line)
                         log?.Invoke($"Строитель карты: {line}");
+                };
+                process.Exited += (_, _) =>
+                {
+                    try
+                    {
+                        Finished(quad, process.ExitCode);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                    }
                 };
                 process.Start();
                 process.BeginOutputReadLine();
