@@ -141,4 +141,45 @@ public class DriveWorldOfTests
 
         Assert.Empty(Read(goal: new Position(2, 0, 0)).Mobs);
     }
+
+    [Fact]
+    public void BallsAheadStayWhenWeAreAtEdgeOfAggro()
+    {
+        // Перс у самого края агра идущего волка (10 м от волка): полоса вперёд не пропадает
+        var wolf = Wolf(1, 10);
+        _world.Position = new Position(0, 0, 0);
+        Walk(wolf, 10, 0, 0, 2);
+
+        var mobs = Read().Mobs;
+
+        Assert.True(mobs.Count > 1);
+        Assert.Contains(mobs, m => m.At.Y >= 7);
+    }
+
+    [Fact]
+    public void StripIsNotLongerThanLimitAndTimeNotMoreThanCeiling()
+    {
+        // Перс далеко, волк идёт 4 м/с: полоса не длиннее 25 м
+        var wolf = Wolf(1, 200);
+        _world.Position = new Position(0, 0, 0);
+        Walk(wolf, 200, 0, 0, 4);
+
+        var mobs = Read().Mobs;
+
+        Assert.Equal(25f, mobs.Max(m => m.At.DistanceTo(new Position(200, 0, 4))), 1);
+        Assert.True(mobs.Count > 1);
+    }
+
+    [Fact]
+    public void StandingMobHasOneBall()
+    {
+        var wolf = Wolf(1, 20);
+        for (var i = 0; i < 5; i++)
+        {
+            Read();
+            _world.Wait(0.25);
+        }
+
+        Assert.Single(Read().Mobs);
+    }
 }

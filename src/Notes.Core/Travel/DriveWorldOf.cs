@@ -7,8 +7,8 @@ namespace Notes.Core.Travel;
 
 /// <summary>
 /// Препятствия водителю (<see cref="DriveWorld"/>) из снимка мира: NPC — коробки по телу модели, живые мобы, нападающие сами, —
-/// шары агра; идущий моб — ещё шары вперёд по ходу (<see cref="MobMotion"/>, не дальше <see cref="MobMotion.MaxAhead"/> с: пока
-/// дойдём до края его агра, он пройдёт столько). Не препятствие:
+/// шары агра; идущий моб — ещё шары вперёд по ходу (<see cref="MobMotion"/>, не дальше <see cref="MobMotion.MaxAhead"/> с и
+/// <see cref="MobMotion.MaxStrip"/> м: пока минуем его, он пройдёт столько). Не препятствие:
 /// <list type="bullet">
 /// <item>моб в цели перса — к нему и идём;</item>
 /// <item>«сторожа» цели — моб, чей настоящий шар (с запасом водителя, там, где моб сейчас) накрывает цель похода или то, к чему
@@ -65,8 +65,10 @@ public sealed class DriveWorldOf
         if (v is { X: 0, Y: 0, Height: 0 })
             return balls;
         var radius = m.AggroRadius + margin;
-        var ahead = Math.Min(MobMotion.MaxAhead, Math.Max(0, here.DistanceTo(m.Position) - radius) / speed);
-        var travel = (float)Math.Sqrt(v.X * v.X + v.Y * v.Y + v.Height * v.Height) * ahead;
+        // Полоса — пока мы минуем моба: дойти до него и пройти его шар; у самого края агра она не пропадает
+        var moving = (float)Math.Sqrt(v.X * v.X + v.Y * v.Y + v.Height * v.Height);
+        var ahead = Math.Min(Math.Min(MobMotion.MaxAhead, MobMotion.MaxStrip / moving), (here.DistanceTo(m.Position) + radius) / speed);
+        var travel = moving * ahead;
         var steps = (int)Math.Ceiling(travel / (radius / 2));
         for (var i = 1; i <= steps; i++)
         {

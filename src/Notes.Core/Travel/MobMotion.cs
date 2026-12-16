@@ -8,7 +8,7 @@ namespace Notes.Core.Travel;
 /// <summary>
 /// Куда идут мобы: по снимкам за последние <see cref="Window"/> — скорость каждого (м/с). Нужна обходу агра: моб идёт вправо —
 /// обходить слева, а не догонять его каждым пересчётом пути. Стоит или топчется (медленнее <see cref="MinSpeed"/>) — скорость 0.
-/// Мобы в PW ходят перебежками и разворачиваются — дальше <see cref="MaxAhead"/> вперёд не загадываем.
+/// Мобы в PW ходят перебежками и разворачиваются — дальше <see cref="MaxAhead"/> с и <see cref="MaxStrip"/> м вперёд не загадываем.
 /// </summary>
 public sealed class MobMotion
 {
@@ -21,8 +21,11 @@ public sealed class MobMotion
     /// <summary>Медленнее — стоит, м/с.</summary>
     public const float MinSpeed = 0.5f;
 
-    /// <summary>Дальше этого вперёд не загадываем, с.</summary>
-    public const float MaxAhead = 5f;
+    /// <summary>Дальше этого вперёд не загадываем, с: обход шара 15–20 м занимает дольше 5 с, а мобы разворачиваются.</summary>
+    public const float MaxAhead = 8f;
+
+    /// <summary>Длина полосы шаров вперёд по ходу, м: длиннее — лишние перестройки кусков сетки каждые 0,5 с.</summary>
+    public const float MaxStrip = 25f;
 
     private readonly object _lock = new();
     private readonly Dictionary<uint, List<(DateTime Time, Position At)>> _seen = [];
