@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Threading;
 
 namespace Notes.Core.GameFiles;
 
@@ -56,6 +57,11 @@ public sealed class TerrainHeights
     public int TileColumns => BlockColumns / BlocksPerTile;
     public int TileRows => BlockRows / BlocksPerTile;
     public float Cell => BlockSize / BlockGrid;
+
+    private int _readFailures;
+
+    /// <summary>Сколько раз квадрат не прочитался при том, что файл есть (занят, битый): рельефа там нет по ошибке. Нет файла квадрата — не сбой.</summary>
+    public int ReadFailures => Volatile.Read(ref _readFailures);
 
     /// <summary>Рельеф карты из папки игры (element); null и причина — нет файлов или формат не тот.</summary>
     public static TerrainHeights? Load(string gameDirectory, string map, out string? problem)
@@ -194,6 +200,7 @@ public sealed class TerrainHeights
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            Interlocked.Increment(ref _readFailures);
             return null;
         }
         return blocks.Count == 0 ? null : blocks;
@@ -207,6 +214,7 @@ public sealed class TerrainHeights
         }
         catch (InvalidDataException)
         {
+            Interlocked.Increment(ref _readFailures);
             return new Dictionary<(int, int), float[]>();
         }
     }

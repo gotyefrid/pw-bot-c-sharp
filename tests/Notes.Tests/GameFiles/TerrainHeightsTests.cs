@@ -57,6 +57,7 @@ public class TerrainHeightsTests
         Assert.Null(terrain.GroundAt(2, 2));
         Assert.Equal(21, terrain.GroundAt(2, 2)!.Value, 3);
         Assert.Equal(2, reads);
+        Assert.Equal(1, terrain.ReadFailures);
     }
 
     [Fact]
@@ -102,6 +103,7 @@ public class TerrainHeightsTests
         var terrain = Terrain(Tile(0, 1, new float[9]));
         Assert.Null(terrain.GroundAt(-2, 2)); // блок (0, 0) в файле нет
         Assert.Null(terrain.GroundAt(100, 100)); // за краем карты
+        Assert.Equal(0, terrain.ReadFailures); // нет файла квадрата или блока — не сбой чтения
     }
 
     [Fact]

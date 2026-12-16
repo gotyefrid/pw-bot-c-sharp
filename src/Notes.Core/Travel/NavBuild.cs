@@ -178,6 +178,13 @@ public sealed record NavBuildJob
                 }
                 var clock = Stopwatch.StartNew();
                 var part = builder.BuildPart(quad, p, Threads);
+                // Деревья, вода или рельеф не прочитались — часть построена без них: не пишем её (файл части и есть «готово») и
+                // строитель кончает с провалом (сервис подождёт, а не запустит заново сразу)
+                if (ReadProblems(map) is { Count: > 0 } bad)
+                {
+                    report($"❌ часть {p}: данные карты прочитаны с ошибкой ({string.Join("; ", bad)}) — не записана и не помечена готовой");
+                    return Failed;
+                }
                 var size = store.WritePart(Server, Map, part, Settings, fingerprint);
                 store.MarkBuilt(Server, Map, part, Settings, fingerprint, size);
                 guard.Touch();
@@ -199,6 +206,11 @@ public sealed record NavBuildJob
                 var clock = Stopwatch.StartNew();
                 var (minX, minY, maxX, maxY) = builder.Grid.QuadBounds(quad);
                 var list = AirMap.BodiesAround(map, minX, minY, maxX, maxY);
+                if (ReadProblems(map) is { Count: > 0 } bad)
+                {
+                    report($"❌ тела квадрата {quad}: данные карты прочитаны с ошибкой ({string.Join("; ", bad)}) — не записаны");
+                    return Failed;
+                }
                 var size = store.WriteBodies(Server, Map, quad, list, fingerprint);
                 bodies = $"тел {list.Count}, {size / 1024.0 / 1024:0.0} МБ, {clock.Elapsed.TotalSeconds:0.0} с";
             }
@@ -233,6 +245,9 @@ public sealed record NavBuildJob
             return files.BodiesIn(Math.Max(x0, minX - near), Math.Max(y0, minY - near), Math.Min(x1, maxX + near), Math.Min(y1, maxY + near));
         });
     }
+
+    // Чем карта читалась с ошибкой (пусто — ничем или карта не следит: подделки тестов)
+    private static IReadOnlyList<string> ReadProblems(IMapGeometry map) => map is IMapReadProblems p ? p.ReadProblems : [];
 
     // Переходы части по видам и время их поиска (сумма по потокам)
     private static string Links(NavPart part)

@@ -188,4 +188,44 @@ public sealed class NavStoreTests : IDisposable
         using (store.LockQuad("s", "world", 2))
             Assert.Equal(NavBuildJob.Busy, job.Build(map, "other", 2, log.Add));
     }
+
+    // Карта, которая «читает деревья с ошибкой» при первом вопросе о телах — как MapFiles, у которой не прочиталось дерево или вода
+    private sealed class ReadingMap(FakeMap inner, bool fail) : IMapGeometry, IMapReadProblems
+    {
+        private readonly List<string> _problems = [];
+
+        public IReadOnlyList<string> ReadProblems => _problems;
+        public float Width => inner.Width;
+        public float Height => inner.Height;
+        public float GroundStep => inner.GroundStep;
+        public float? GroundAt(float x, float y) => inner.GroundAt(x, y);
+        public float? WaterSurfaceAt(float x, float y) => inner.WaterSurfaceAt(x, y);
+
+        public IReadOnlyList<ConvexBrush> BodiesIn(float minX, float minY, float maxX, float maxY)
+        {
+            if (fail && _problems.Count == 0)
+                _problems.Add("деревья: занят");
+            return inner.BodiesIn(minX, minY, maxX, maxY);
+        }
+    }
+
+    [Fact]
+    public void PartReadWithErrorIsNotWrittenAndBuildFails()
+    {
+        var job = new NavBuildJob { Server = "s", StoreRoot = _root, Threads = 4, NearX = 900, NearY = 900, Settings = new NavSettings { Cell = 1, PartSize = 512 } };
+        var log = new List<string>();
+        var store = new NavStore(_root);
+
+        var bad = new ReadingMap(new FakeMap((_, _) => 0, null, Bricks.Box(950, 950, -1, 960, 960, 2)), fail: true);
+        Assert.Equal(NavBuildJob.Failed, job.Build(bad, "abc", 2, log.Add));
+        Assert.Contains(log, l => l.Contains("прочитаны с ошибкой (деревья: занят)") && l.Contains("не помечена готовой"));
+        Assert.False(store.IsBuilt("s", "world", 2, 1, job.Settings, "abc"));
+        Assert.Null(store.ReadBodies("s", "world", 2, "abc"));
+
+        // Прочиталось без ошибок (нет деревьев в квадрате — не ошибка): части помечены готовыми
+        var good = new ReadingMap(new FakeMap((_, _) => 0, null, Bricks.Box(950, 950, -1, 960, 960, 2)), fail: false);
+        Assert.Equal(NavBuildJob.Ok, job.Build(good, "abc", 2, log.Add));
+        Assert.True(store.IsBuilt("s", "world", 2, 1, job.Settings, "abc"));
+        Assert.Equal(4, store.ReadIndex("s", "world").Quads["2"].Parts.Count);
+    }
 }

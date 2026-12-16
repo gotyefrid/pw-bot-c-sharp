@@ -247,7 +247,7 @@ public static class SceneTrees
         catch (Exception e) when (e is InvalidDataException or EndOfStreamException or IOException)
         {
             problem = e.Message;
-            return SceneObstacles.Empty;
+            return new SceneObstacles([]) { ReadFailed = true };
         }
     }
 }

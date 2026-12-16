@@ -35,6 +35,13 @@ public sealed class TileCache<T>(int capacity)
     /// <summary>Квадрат уже прочитан до конца (не читается сейчас).</summary>
     public bool IsReady(int tile) => _entries.TryGetValue(tile, out var entry) && entry.Value.IsValueCreated;
 
+    /// <summary>Забыть квадрат: следующий вопрос читает его заново (прочитан с ошибкой — не держать до перезапуска).</summary>
+    public void Forget(int tile)
+    {
+        if (_entries.TryRemove(tile, out _))
+            Interlocked.Decrement(ref _size);
+    }
+
     public T GetOrAdd(int tile, Func<int, T> read)
     {
         // Быстрый путь — уже прочитан (высоты земли спрашивают миллионы раз за путь: без лишних выделений памяти)

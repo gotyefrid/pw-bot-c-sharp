@@ -337,6 +337,12 @@ public sealed class SceneObstacles
 
     public int TreeKindsWithoutShape { get; init; }
 
+    /// <summary>
+    /// Файл был, но не прочитался (занят, битый, часть моделей не разобрана): тел не хватает. Нет файла или в квадрате нет моделей —
+    /// не ошибка.
+    /// </summary>
+    public bool ReadFailed { get; init; }
+
     /// <summary>Для моделей: сколько файлов .bmd прочитано и взяты ли они по списку игры (иначе — все файлы папок квадратов).</summary>
     public int ModelCount { get; init; }
 
@@ -419,7 +425,7 @@ public sealed class SceneObstacles
         problem = problems.Count == 0 ? null : string.Join("; ", problems);
         return new SceneObstacles(brushes)
         {
-            ModelCount = files.Length, FromGameList = list is not null, SkippedModels = inTiles.Length - files.Length,
+            ModelCount = files.Length, FromGameList = list is not null, SkippedModels = inTiles.Length - files.Length, ReadFailed = failed > 0,
         };
     }
 
