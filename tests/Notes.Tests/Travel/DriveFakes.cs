@@ -144,6 +144,15 @@ internal sealed class SyncMap(NavMap nav) : IDriveMap
         return Task.CompletedTask;
     }
 
+    public Task BanLink(Position from, Position to, TimeSpan life)
+    {
+        Banned.Add((from, to));
+        return nav.BanLink(from, to, life);
+    }
+
+    /// <summary>Переходы, запрещённые водителем.</summary>
+    public List<(Position From, Position To)> Banned { get; } = new();
+
     public (int Quad, bool Built)? Stored(float x, float y) => nav.Stored(x, y);
 
     public void Want(Position at) => nav.Want(at);
@@ -198,6 +207,15 @@ internal sealed class ScriptMap : IDriveMap
         => Task.FromResult(Cost(from, points.Select(p => p.At).ToList()));
 
     public Task AddStuck(Position at, float radius, TimeSpan life) => Task.CompletedTask;
+
+    /// <summary>Переходы, запрещённые водителем, и на сколько.</summary>
+    public List<(Position From, Position To, TimeSpan Life)> Banned { get; } = new();
+
+    public Task BanLink(Position from, Position to, TimeSpan life)
+    {
+        Banned.Add((from, to, life));
+        return Task.CompletedTask;
+    }
 
     public (int Quad, bool Built)? Stored(float x, float y) => Place(x, y);
 

@@ -95,15 +95,18 @@ public sealed record NavCosts
     }
 }
 
-/// <summary>Фильтр поиска: цены <see cref="NavCosts"/> (оси Recast: y — высота).</summary>
-internal sealed class NavFilter(NavCosts costs) : IDtQueryFilter
+/// <summary>
+/// Фильтр поиска: цены <see cref="NavCosts"/> (оси Recast: y — высота). <paramref name="banned"/> — запрещён ли этот переход
+/// (<see cref="NavMap.BanLink"/>); null — нет запретов.
+/// </summary>
+internal sealed class NavFilter(NavCosts costs, Func<DtMeshTile, DtPoly, bool>? banned = null) : IDtQueryFilter
 {
     public NavCosts Costs { get; } = costs;
 
-    // Переход — только с видом пола перехода (5…8) и если такой вид разрешён
+    // Переход — только с видом пола перехода (5…8), если такой вид разрешён и сам переход не запрещён
     public bool PassFilter(long refs, DtMeshTile tile, DtPoly poly)
         => poly.GetPolyType() == DtPolyTypes.DT_POLYTYPE_OFFMESH_CONNECTION
-            ? NavLink.KindOf((NavArea)poly.GetArea()) is { } kind && Costs.Allows(kind)
+            ? NavLink.KindOf((NavArea)poly.GetArea()) is { } kind && Costs.Allows(kind) && banned?.Invoke(tile, poly) != true
             : poly.GetArea() != (int)NavArea.Null;
 
     // Отрезок pa → pb лежит в curPoly; вход в агр — когда предыдущий многоугольник не агр. У перехода pa — начало, pb — конец

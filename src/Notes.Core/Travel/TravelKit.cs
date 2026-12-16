@@ -140,6 +140,8 @@ public sealed class TravelKit : IDisposable
 
         public Task AddStuck(Position at, float radius, TimeSpan life) => Task.CompletedTask;
 
+        public Task BanLink(Position from, Position to, TimeSpan life) => Task.CompletedTask;
+
         public void SetNpcs(IEnumerable<NavNpc> npcs)
         {
         }

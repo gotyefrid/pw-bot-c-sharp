@@ -84,6 +84,8 @@ public sealed class NavMap : IDriveMap, IDisposable
     private const float CornerCut = 0.5f;
     // Концы перехода в пути — вершины многоугольника перехода: дальше этого по горизонтали — не он, м
     private const float LinkSnap = 0.25f;
+    // Запрет перехода: конец точки пути дальше этого от записи склада — другой переход (Detour прижимает начало к многоугольнику), м
+    private const float BanSnap = 1f;
     // Прыжок прямо к цели — к цели не дальше этого по горизонтали, м (уступ владельца 1.3.6: цель в 16,0 м от старта)
     private const float DirectReach = 17f;
     // Недостижимая цель: место на её этаже — не дальше FloorReach по прямой; недосчитанный поиск дошёл до окрестности цели — лучшее
@@ -129,6 +131,9 @@ public sealed class NavMap : IDriveMap, IDisposable
     private readonly Dictionary<long, Obstacle> _npcs = new();
     private readonly Dictionary<long, Obstacle> _mobs = new();
     private readonly List<(Obstacle Obstacle, DateTime Until)> _stuck = new();
+    // Запрещённые переходы (BanLink): записи склада (не вершины сетки — Detour прижимает начало перехода к многоугольнику, и после
+    // каждой перестройки куска оно уходит) и до какого времени; читает фильтр поиска — в том же потоке-владельце
+    private readonly List<(NavLink Link, DateTime Until)> _banned = new();
     private readonly List<TaskCompletionSource<bool>> _settleWaiters = new();
     // Переходы загруженных частей по кускам их начала: подаются в кусок при каждой его (пере)стройке (WalkFlags)
     private readonly Dictionary<(int X, int Y), List<NavLink>> _links = new();
@@ -316,8 +321,41 @@ public sealed class NavMap : IDriveMap, IDisposable
     public Task<float?> RouteCost(Position from, IReadOnlyList<NavPoint> points, NavCosts? costs = null)
         => Call(() => Walk([new NavPoint(from, NavArea.Ground, from.Height), .. points], Filter(costs)));
 
+    /// <summary>
+    /// Переход с этими концами (как в точках пути) — запрет на <paramref name="life"/>: водитель промахнулся на нём (сел не там, упёрся).
+    /// Поиск и цена остатка пути его не пускают; сетка одна на процесс — новый поход к той же цели не получает те же попытки.
+    /// </summary>
+    public Task BanLink(Position from, Position to, TimeSpan life)
+        => Call(() =>
+        {
+            var now = DateTime.UtcNow;
+            _banned.RemoveAll(b => b.Until <= now);
+            // Концы точек пути — вершины сетки, они сдвинуты от записи склада не больше радиуса перехода и привязки: ближайший по обоим
+            var link = _links.Values.SelectMany(l => l)
+                .Select(l => (Link: l, Gap: Flat(from, new Position(l.FromX, l.FromH, l.FromY)) + Flat(to, new Position(l.ToX, l.ToH, l.ToY))))
+                .Where(x => x.Gap <= 2 * BanSnap).OrderBy(x => x.Gap).Select(x => (NavLink?)x.Link).FirstOrDefault();
+            if (link is { } found)
+                _banned.Add((found, now + life));
+        });
+
+    // Переход многоугольника — запись склада в списке куска по номеру (userId), как её подавал WalkFlags
+    private bool IsBanned(DtMeshTile tile, DtPoly poly)
+    {
+        if (_banned.Count == 0)
+            return false;
+        var data = tile.data;
+        foreach (var con in data.offMeshCons)
+            if (data.polys[con.poly] == poly)
+            {
+                var now = DateTime.UtcNow;
+                return _links.TryGetValue((data.header.x, data.header.y), out var list) && con.userId < list.Count
+                       && _banned.Any(b => b.Until > now && b.Link == list[con.userId]);
+            }
+        return false;
+    }
+
     // Цены — с дугой прыжка карты этой сетки
-    private NavFilter Filter(NavCosts? costs) => new((costs ?? new NavCosts()) with { Arc = _land.Jumps });
+    private NavFilter Filter(NavCosts? costs) => new((costs ?? new NavCosts()) with { Arc = _land.Jumps }, IsBanned);
 
     /// <summary>
     /// Переходы загруженных частей с началом в прямоугольнике и связались ли они — для Probe (не связавшиеся: начало или конец без

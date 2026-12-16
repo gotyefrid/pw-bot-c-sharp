@@ -13,7 +13,10 @@ namespace Notes.Core.Travel;
 /// счётчик 0 и опора под ногами; больше 6 с — конец. Подход под углом больше 45° — перед нажатием «стоять» (иначе первые 0,1–0,2 с
 /// перс летит по старому направлению).
 /// </para>
-/// <para>Спуск: бег к месту, над ним — «стоять», сел — опора под ногами и высота не меняется 2 шага; предел — бег, падение и 3 с.</para>
+/// <para>
+/// Спуск: бег к месту, над ним — «стоять», сел — опора под ногами и высота не меняется 2 шага; предел — бег, падение и 3 с. Бежит к
+/// краю и не сдвинулся с места за <see cref="BlockedWait"/> — упёрся (забор, откат сервера): конец сразу, не ждать предел.
+/// </para>
 /// </summary>
 public sealed class JumpStep
 {
@@ -25,6 +28,9 @@ public sealed class JumpStep
 
     // Спуск: сверх бега и падения ждать столько, с
     private const float FallSpare = 3f;
+    // Бежит к краю и стоит (сдвиг меньше BlockedMove за BlockedWait): упёрся. Бег — 5 м/с, за секунду метры, а не дециметры
+    private const float BlockedMove = 0.3f;
+    public static readonly TimeSpan BlockedWait = TimeSpan.FromSeconds(1);
     // Сел: ноги выше опоры не больше OnSupport; спуск — высота за шаг меняется меньше Still StillTicks шагов подряд, м
     private const float OnSupport = 0.2f, Still = 0.05f;
     private const int StillTicks = 2;
@@ -33,7 +39,8 @@ public sealed class JumpStep
     private bool _turn, _air, _second, _stopped, _ran;
     private int _presses, _still;
     private DateTime _pressedAt;
-    private Position _last;
+    private Position _last, _anchor;
+    private DateTime _anchorAt;
 
     /// <param name="turn">Подошёл под углом к переходу — «стоять» перед нажатием.</param>
     /// <param name="run">Бег перса, м/с: предел времени спуска.</param>
@@ -58,6 +65,9 @@ public sealed class JumpStep
     /// <summary>Прыжок не оторвался после <see cref="Presses"/> нажатий.</summary>
     public bool NoTakeoff { get; private set; }
 
+    /// <summary>Спуск: перс бежал к краю и упёрся — не сдвинулся за <see cref="BlockedWait"/>.</summary>
+    public bool Blocked { get; private set; }
+
     /// <summary>Шаг: перс сейчас в <paramref name="host"/>; команда игре (null — старая в силе).</summary>
     public DriveCommand? Tick(DateTime now, DriveHost host, Land land)
     {
@@ -69,7 +79,7 @@ public sealed class JumpStep
             Done = true;
             return null;
         }
-        return Kind == NavLinkKind.Descent ? Descend(at, land) : Jump(now, host, land);
+        return Kind == NavLinkKind.Descent ? Descend(now, at, land) : Jump(now, host, land);
     }
 
     private DriveCommand? Jump(DateTime now, DriveHost host, Land land)
@@ -116,7 +126,7 @@ public sealed class JumpStep
         return null;
     }
 
-    private DriveCommand? Descend(Position at, Land land)
+    private DriveCommand? Descend(DateTime now, Position at, Land land)
     {
         if (!_stopped)
         {
@@ -126,8 +136,14 @@ public sealed class JumpStep
                 return Stand(at);
             }
             if (_ran)
+            {
+                if (at.DistanceTo(_anchor) >= BlockedMove)
+                    (_anchor, _anchorAt) = (at, now);
+                else if (now - _anchorAt >= BlockedWait)
+                    (Done, Blocked) = (true, true);
                 return null;
-            _ran = true;
+            }
+            (_ran, _anchor, _anchorAt) = (true, at, now);
             return new DriveCommand(DriveMove.Run, To);
         }
         _still = Math.Abs(at.Height - _last.Height) < Still ? _still + 1 : 0;

@@ -116,15 +116,29 @@ public class JumpStepTests
     }
 
     [Fact]
-    public void DescentStuckAtEdgeEndsAfterRunFallAndSpare()
+    public void DescentStuckAtEdgeEndsAfterOneSecondNotAfterWholeLimit()
     {
-        // Бег 2,5 м (0,5 с) + падение 1,4 м (0,53 с) + 3 с
+        // Предел — бег 2,5 м (0,5 с) + падение 1,4 м (0,53 с) + 3 с; перс упёрся на бегу и стоит — конец через секунду, «упёрся»
         var step = new JumpStep(NavLinkKind.Descent, At(19.5f, 0, 1.4f), At(22, 0), T0);
         var host = Host(At(19.8f, 0, 1.4f));
         step.Tick(T(0), host, Ground);
-        step.Tick(T(3.9f), host, Ground);
+        step.Tick(T(0.9f), host, Ground);
         Assert.False(step.Done);
-        step.Tick(T(4.1f), host, Ground);
+        step.Tick(T(1.1f), host, Ground);
         Assert.True(step.Done);
+        Assert.True(step.Blocked);
+        Assert.False(step.NoTakeoff);
+    }
+
+    [Fact]
+    public void DescentSlowRunIsNotBlocked()
+    {
+        // Сдвиг на 0,3 м и больше раз в секунду — не «упёрся» (качка, подъём на склон)
+        var step = new JumpStep(NavLinkKind.Descent, At(10, 0, 1.4f), At(22, 0), T0);
+        step.Tick(T(0), Host(At(10, 0, 1.4f)), Ground);
+        for (var i = 1; i <= 30; i++)
+            step.Tick(T(i * 0.1f), Host(At(10 + i * 0.1f, 0, 1.4f)), Ground);
+        Assert.False(step.Done);
+        Assert.False(step.Blocked);
     }
 }

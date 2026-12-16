@@ -766,6 +766,48 @@ public class GroundDriveTests
     }
 
     [Fact]
+    public void DescentBlockedAtEdgeIsQuickMissBannedInMapAndNotCountedAsJumpMiss()
+    {
+        // На краю забор, которого нет в сетке (есть только у тела): перс упёрся — конец через секунду, а не через предел (~5 с);
+        // переход запрещён в сетке на срок застревания; это не промах прыжка: «Дальше без прыжков» нет, прыжки остаются
+        var land = Ledge(3);
+        var map = new ScriptMap { Path = from => from.Height > 2 ? ScriptMap.Route(from, P(29.5f, 0, 3, NavArea.Descent), P(33, 0), P(40, 0)) : ScriptMap.Route(from, P(40, 0)) };
+        var drive = new GroundDrive(map, land, At(40, 0), new DriveOptions { Costs = new NavCosts { Jumps = true } });
+        var body = new FakeBody(Bricks.Flat(0, Bricks.Box(10, -10, -1, 30, 10, 3), Bricks.Box(29.9f, -10, 3, 30.3f, 10, 6)), At(20, 0, 3));
+        var run = new DriveRun(drive, body);
+        run.Go(4);
+        Assert.True(run.Text.Contains("Промах: упёрся до края"), run.Text);
+        Assert.Contains("этот спуск запрещён на 60 с", run.Text);
+        // Место спуска находится по логу: начало и конец перехода
+        Assert.Contains($"Спуск 3 м: {At(29.5f, 0, 3)} → {At(33, 0)}", run.Text);
+        Assert.Equal((At(29.5f, 0, 3), At(33, 0), GroundDrive.StuckLife), map.Banned.Single());
+        Assert.DoesNotContain("Дальше без прыжков", run.Text);
+        Assert.DoesNotContain("/2)", run.Text);
+        Assert.True(map.Costs!.Jumps);
+    }
+
+    [Fact]
+    public void DescentMissBansItSoNewTripDoesNotRepeatIt()
+    {
+        // Плита 1,4 м с обрывом на восток; у края забор, которого нет в сетке: спуск не удался — путь заново уже без него, а новый
+        // поход (другой водитель на той же сетке) его тоже не берёт — не 16 одинаковых спусков подряд
+        var plate = Bricks.Box(515, 515, -1, 525, 525, 1.4f);
+        using var world = new NavWorld(Here, Flat, links: [new NavLink(NavLinkKind.Descent, 523.5f, 1.4f, 520, 528, 0, 520, 0.5f)], bodies: [plate]);
+        var bodyLand = Bricks.Flat(0, plate, Bricks.Box(524, 515, 1.4f, 524.5f, 525, 4));
+        var (_, run, body, map) = Start(world, At(520, 520, 1.4f), At(540, 520), bodyLand);
+        run.Go(20);
+        Assert.True(map.Banned.Count == 1, run.Text);
+        Assert.Single(run.Log, l => l.StartsWith("Спуск"));
+        Assert.Contains("упёрся до края", run.Text);
+
+        var again = new GroundDrive(map, world.Land, At(540, 520));
+        var next = new DriveRun(again, body);
+        next.Go(10);
+        Assert.DoesNotContain("Спуск", next.Text);
+        Assert.Single(map.Banned);
+    }
+
+    [Fact]
     public void DescentIntoWaterLandsSwimmingWithoutMiss()
     {
         // С лодки (3 м) в глубокую воду: место спуска — на поверхности, перс плывёт на 1,4 м ниже — это не «сел ниже места»

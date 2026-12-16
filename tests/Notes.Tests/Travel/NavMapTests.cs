@@ -485,6 +485,26 @@ public class NavMapTests
     }
 
     [Fact]
+    public void BannedLinkIsNotUsedUntilBanExpires()
+    {
+        // Спуск с плиты: после запрета этого перехода (промах водителя) путь вниз не идёт через него, цена остатка — «непроходим»;
+        // срок вышел — переход снова годен. Запрет в сетке, а не в походе: тот же вопрос от нового похода получает тот же ответ
+        using var world = new NavWorld(Here, Flat, links: [Link(NavLinkKind.Descent, 523.5f, 520, 1.4f, 528, 520, 0)],
+            bodies: [Bricks.Box(515, 515, -1, 525, 525, 1.4f)]);
+        var down = world.Path(520, 520, 1.4f, 540, 520, 0);
+        Assert.Equal(NavRouteStatus.Found, down.Status);
+        var d = IndexOf(down, NavArea.Descent);
+        Assert.True(d >= 0, string.Join("; ", down.Points));
+
+        world.Nav.BanLink(down.Points[d].At, down.Points[d + 1].At, TimeSpan.FromSeconds(1.5)).Wait();
+        Assert.Equal(NavRouteStatus.Nearest, world.Path(520, 520, 1.4f, 540, 520, 0).Status);
+        Assert.Null(world.Nav.RouteCost(down.Points[0].At, down.Points.Skip(1).ToList()).Result);
+
+        System.Threading.Thread.Sleep(1700);
+        Assert.Equal(NavRouteStatus.Found, world.Path(520, 520, 1.4f, 540, 520, 0).Status);
+    }
+
+    [Fact]
     public void RouteStartingAtLinkHasKindOnFirstPoint()
     {
         // Водитель читает переход так: вид перехода — у точки начала, следующая — место приземления. Перс стоит у самого начала

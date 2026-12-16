@@ -20,6 +20,9 @@ public interface IDriveMap
     /// <summary>Место застревания — запрет на срок; поиск, спрошенный после, его обходит.</summary>
     Task AddStuck(Position at, float radius, TimeSpan life);
 
+    /// <summary>Переход, на котором промахнулись (с этими концами), — запрет на срок: поиск и цена остатка пути его не пускают.</summary>
+    Task BanLink(Position from, Position to, TimeSpan life);
+
     void SetNpcs(IEnumerable<NavNpc> npcs);
 
     void SetMobs(IEnumerable<NavMob> mobs, float margin);
@@ -168,7 +171,8 @@ public sealed record DriveStep(DriveCommand? Command, IReadOnlyList<string> Log,
 /// <para>
 /// Переход (точка пути с видом перехода, следующая — его конец): у начала — шаг <see cref="JumpStep"/>; на время перехода нет
 /// застревания, «не на этаже» и нового пути (у начала ближе 2 м — только вынужденный). Сел у места — путь заново оттуда, где перс;
-/// промах (сел дальше 3 м или не на этаже места, не оторвался, плывёт у начала) — путь заново, второй промах — дальше без прыжков.
+/// промах (сел дальше 3 м или не на этаже места, не оторвался, упёрся до края, плывёт у начала) — этот переход запрещён в сетке на
+/// минуту, путь заново; второй промах прыжка — дальше без прыжков.
 /// </para>
 /// </summary>
 public sealed class GroundDrive : IDrive
@@ -780,7 +784,7 @@ public sealed class GroundDrive : IDrive
         var (dh, flat) = (to.Height - from.Height, Flat(from, to));
         Log(kind switch
         {
-            NavLinkKind.Descent => $"Спуск {-dh:0.#} м",
+            NavLinkKind.Descent => $"Спуск {-dh:0.#} м: {from} → {to}",
             NavLinkKind.Jump2 => $"Прыжок (двойной) {dh:+0.0;-0.0} м на {flat:0} м",
             NavLinkKind.SlopeJump => $"Прыжок по склону {dh:+0.0;-0.0} м на {flat:0} м",
             _ => $"Прыжок {dh:+0.0;-0.0} м на {flat:0} м",
@@ -806,6 +810,7 @@ public sealed class GroundDrive : IDrive
         // Сел в воду — плывёт на 1,4 м ниже поверхности, а место перехода — на поверхности: высоту сверять с ней
         var (far, dh) = (Flat(at, jump.To), MapPoint(at, Swimming(host)).Height - jump.To.Height);
         var miss = jump.NoTakeoff ? "не оторвался"
+            : jump.Blocked ? "упёрся до края"
             : far > MissFar ? $"сел в {far:0.0} м от места"
             : Math.Abs(dh) > FloorGap ? $"сел на {Math.Abs(dh):0.0} м {(dh < 0 ? "ниже" : "выше")} места"
             : null;
@@ -822,16 +827,24 @@ public sealed class GroundDrive : IDrive
         (_force, _moved) = (true, true);
     }
 
-    // Промах: стоять (последняя команда в силе) и ждать новый путь отсюда; MaxMisses — дальше без прыжков
+    // Промах: переход запрещается в сетке на срок (она общая для походов: новый поход его тоже обходит), стоять (последняя команда в
+    // силе) и ждать новый путь отсюда. Прыжки — MaxMisses промахов, дальше без прыжков; спуск — только запрет этого спуска
     private void Missed(string why)
     {
         _jump = null;
-        _misses++;
-        Log($"Промах: {why} — путь заново" + (_misses <= MaxMisses ? $" ({_misses}/{MaxMisses})" : ""));
-        if (_misses == MaxMisses)
+        var (from, to) = (_route!.Points[_next], _route.Points[_next + 1]);
+        _ = _map.BanLink(from.At, to.At, StuckLife);
+        if (LinkAt(from) == NavLinkKind.Descent)
+            Log($"Промах: {why} — этот спуск запрещён на {StuckLife.TotalSeconds:0} с, путь заново");
+        else
         {
-            _noJumps = true;
-            Log("Дальше без прыжков");
+            _misses++;
+            Log($"Промах: {why} — путь заново" + (_misses <= MaxMisses ? $" ({_misses}/{MaxMisses})" : ""));
+            if (_misses == MaxMisses)
+            {
+                _noJumps = true;
+                Log("Дальше без прыжков");
+            }
         }
         (_status, _reason, _route, _next, _peek, _waitSince) = (DriveStatus.Waiting, "ищу путь", null, 0, null, null);
         _force = true;
