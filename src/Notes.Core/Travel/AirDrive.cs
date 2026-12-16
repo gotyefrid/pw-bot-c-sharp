@@ -26,7 +26,8 @@ public interface IDrive
 /// <summary>
 /// Ведение в воздухе — чистая логика без потоков и без игры, <see cref="Tick"/> раз в 0,1 с (как <see cref="GroundDrive"/>). На земле —
 /// взлёт (без полётника «Полёт» не жать), путь по воздушной карте (<see cref="AirNav"/>) в фоне, «лететь в точку» к ближайшему
-/// повороту (путь ищется дольше <see cref="MapWait"/> — карта квадрата строится — напрямик, пока не найдётся); путь заново раз в
+/// повороту (путь ищется дольше <see cref="MapWait"/> — карта квадрата строится — напрямик, пока не найдётся: сначала до высоты
+/// перелёта; упёрся — висит и ждёт карту, застревание не считается); путь заново раз в
 /// секунду — новый берётся, если остаток старого задевает тело или новый дешевле на 10 % (мобы ходят).
 /// Не ближе к точке 2,5 с — застрял: путь заново, больше 5 раз подряд (30 м пути от места — счёт заново) — «не дойти». У цели — зависнуть; посадка
 /// (<see cref="DriveOptions.Land"/>) — после полной остановки, не в воду и не в агр (с запасом), потом ждать, пока не упадёт до земли;
@@ -125,6 +126,8 @@ public sealed class AirDrive : IDrive
     private DateTime _nextPlan, _planAt;
     // Ответ ищется от места, где висели до «напрямик», — не брать, искать заново отсюда
     private bool _planStale;
+    // Напрямик (карта строится) упёрся: висим и ждём ответ поиска, «напрямик» заново не берём, застревание не считаем
+    private bool _waitMap;
     private bool _force;
     // Цель сдвинулась (MoveGoal, место посадки) — путь к новой берётся без сравнения цен со старым
     private bool _retarget, _planRetarget;
@@ -187,7 +190,7 @@ public sealed class AirDrive : IDrive
         (_aim, _goal, _force, _retarget, _landMoves) = (goal, FlyGoal(goal), true, true, 0);
         // Напрямик, пока строится карта, — сразу напрямик к новой цели
         if (_status == DriveStatus.Direct && _map is not null)
-            _route = null;
+            (_route, _waitMap) = (null, false);
         if (_phase == Phase.Hover)
             _phase = Phase.Fly;
     }
@@ -371,7 +374,7 @@ public sealed class AirDrive : IDrive
         if (_route is null)
         {
             // Первый путь ищется — висеть на месте; дольше MapWait (строится карта квадрата) — напрямик, пока не найдётся
-            if (_plan is not null && now - _planAt >= MapWait)
+            if (_plan is not null && !_waitMap && now - _planAt >= MapWait)
                 GoStraight(now, at);
             else
             {
@@ -413,11 +416,14 @@ public sealed class AirDrive : IDrive
         _plan = _background ? Task.Run(Work) : Task.FromResult(Work());
     }
 
-    // Без карты места — напрямик: путь из двух точек
-    private static NavRoute Straight(Position at, Position goal, AirCosts costs)
+    // Без карты места — напрямик: путь из двух точек; cruise — вверх до этой высоты, над цель на ней и к цели
+    private static NavRoute Straight(Position at, Position goal, AirCosts costs, float? cruise = null)
     {
-        var length = at.DistanceTo(goal);
-        return new NavRoute(NavRouteStatus.Found, "", [new NavPoint(at, NavArea.Ground, at.Height), new NavPoint(goal, NavArea.Ground, goal.Height)])
+        var line = cruise is { } up ? new[] { at, at with { Height = up }, goal with { Height = up }, goal } : [at, goal];
+        var length = 0f;
+        for (var i = 1; i < line.Length; i++)
+            length += line[i - 1].DistanceTo(line[i]);
+        return new NavRoute(NavRouteStatus.Found, "", line.Select(p => new NavPoint(p, NavArea.Ground, p.Height)).ToList())
         {
             Length = length,
             Seconds = length / costs.FlySpeed,
@@ -429,7 +435,10 @@ public sealed class AirDrive : IDrive
     {
         if (_status != DriveStatus.Direct)
             Log($"Путь в воздухе не найден за {MapWait.TotalSeconds:0} с ({MapBuilding}) — лечу напрямик");
-        (_route, _next, _status, _reason, _hold, _planStale) = (Straight(at, _goal, Costs()), 1, DriveStatus.Direct, MapBuilding, null, true);
+        // Карта строится, высота перелёта задана, перс ниже неё — сначала набрать её (как путь по карте): прямая на своей высоте упирается в холм
+        var costs = Costs();
+        float? cruise = _map is not null && AirNav.Effective(at, _goal, costs).Cruise is { } up && at.Height < up - costs.CruiseSlack ? up : null;
+        (_route, _next, _status, _reason, _hold, _planStale) = (Straight(at, _goal, costs, cruise), 1, DriveStatus.Direct, MapBuilding, null, true);
         ResetStuck(now, at);
     }
 
@@ -467,6 +476,7 @@ public sealed class AirDrive : IDrive
         var quiet = _route is not null && _planRetarget && !straight;
         var first = _route is null || straight;
         _hold = null;
+        _waitMap = false;
         (_route, _next, _status, _reason) = _map is null
             ? (route, 1, DriveStatus.Direct, NoMap)
             : (route, 1, DriveStatus.Walking, route.Status == NavRouteStatus.Found ? "" : route.Reason);
@@ -619,6 +629,15 @@ public sealed class AirDrive : IDrive
         }
         if (now - _bestSince < NoCloser)
             return false;
+        if (_status == DriveStatus.Direct && _map is not null)
+        {
+            // Напрямик, пока строится карта, упёрся — не застревание: висеть и ждать путь по карте (напрямик в тот же холм — снова)
+            Log("Напрямик упёрся — жду карту места");
+            (_route, _waitMap, _hold) = (null, true, at);
+            ResetStuck(now, at);
+            Send(new DriveCommand(DriveMove.Fly, at));
+            return true;
+        }
         (_stuck, _stuckAt) = (_stuck + 1, at);
         if (_stuck > MaxStuck)
         {

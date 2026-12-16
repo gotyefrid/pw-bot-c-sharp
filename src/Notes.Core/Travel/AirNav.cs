@@ -161,7 +161,7 @@ public sealed class AirNav
     }
 
     // Перелёт короче подъёма до высоты перелёта и спуска с неё к цели — без неё; выше потолка — на потолке
-    private static AirCosts Effective(Position from, Position to, AirCosts costs)
+    internal static AirCosts Effective(Position from, Position to, AirCosts costs)
     {
         if (costs.Cruise is not { } cruise)
             return costs;

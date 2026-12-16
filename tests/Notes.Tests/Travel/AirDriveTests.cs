@@ -186,6 +186,103 @@ public class AirDriveTests
         Assert.True(drive.State.Status == DriveStatus.Arrived, $"{drive.State.Status}: {drive.State.Reason}\n{string.Join("\n", log)}");
     }
 
+    // Воздушная карта, которая «строится», пока не открыт затвор (поиск пути ждёт её)
+    private static AirNav GatedNav(ManualResetEventSlim gate)
+    {
+        var grid = new NavGrid(2048, 2048, new NavSettings());
+        return new AirNav(grid, q =>
+        {
+            gate.Wait(TimeSpan.FromSeconds(30));
+            var (minX, minY, _, _) = grid.QuadBounds(q);
+            return AirMap.Build(minX, minY, (_, _) => 200, []);
+        }, (_, _) => 200);
+    }
+
+    [Fact]
+    public void StraightWhileMapBuildsClimbsToCruiseFirst()
+    {
+        // Карта строится, высота перелёта 260 задана, перс на 205: «напрямик» — не в цель на своей высоте (там холм), а вверх, над цель, к цели
+        var gate = new ManualResetEventSlim();
+        try
+        {
+            var body = new AirBody(new Position(-30, 205, 0), 200) { Flying = true };
+            var drive = new AirDrive(GatedNav(gate), Bricks.Flat(200), new Position(300, 210, 0),
+                new DriveOptions { Air = new AirCosts { Cruise = 260 } });
+            var commands = new List<DriveCommand>();
+            var start = new DateTime(2026, 1, 1);
+            for (var t = 0f; t < 6; t += Dt)
+            {
+                if (drive.Tick(start.AddSeconds(t), body.Host).Command is { } c)
+                {
+                    commands.Add(c);
+                    body.Command(c);
+                }
+                body.Advance(Dt);
+                Thread.Sleep(2);
+            }
+            Assert.Equal(DriveStatus.Direct, drive.State.Status);
+            Assert.Contains(commands, c => c.Move == DriveMove.Fly && c.To == new Position(-30, 260, 0));
+            Assert.DoesNotContain(commands, c => c.Move == DriveMove.Fly && c.To.X > -20 && c.To.Height < 250);
+        }
+        finally
+        {
+            gate.Set();
+        }
+    }
+
+    [Fact]
+    public void StraightThatHitsHillWaitsForMapInsteadOfCountingStuck()
+    {
+        // Карта строится, напрямик упёрся (перс не двигается) — не «застрял 6 раз»: висит, в лог одна строка, счёт 0; карта готова — летит по пути
+        var gate = new ManualResetEventSlim();
+        try
+        {
+            var body = new AirBody(new Position(-30, 210, 0), 200) { Flying = true, Frozen = true };
+            var drive = new AirDrive(GatedNav(gate), Bricks.Flat(200), new Position(30, 210, 0), new DriveOptions { Air = new AirCosts() });
+            var clock = new DateTime(2026, 1, 1);
+            var log = new List<string>();
+            DriveCommand? last = null;
+            void Step(bool move = true)
+            {
+                var step = drive.Tick(clock, body.Host);
+                if (step.Command is { } c)
+                {
+                    last = c;
+                    body.Command(c);
+                }
+                log.AddRange(step.Log);
+                if (!move)
+                    return;
+                body.Advance(Dt);
+                clock = clock.AddSeconds(Dt);
+            }
+
+            for (var i = 0; i < 200; i++)
+                Step();
+            Assert.True(drive.State.Status == DriveStatus.Direct, $"{drive.State.Status}: {drive.State.Reason}\n{string.Join("\n", log)}");
+            Assert.Equal(0, drive.State.Stuck);
+            Assert.Single(log, l => l == "Напрямик упёрся — жду карту места");
+            Assert.Equal(DriveMove.Fly, last!.Value.Move);
+            Assert.True(last.Value.To.DistanceTo(body.At) < 0.5f, $"{last} / {body.At}");
+
+            gate.Set();
+            for (var i = 0; i < 500 && drive.State.Status != DriveStatus.Walking; i++)
+            {
+                Step(false);
+                Thread.Sleep(10);
+            }
+            Assert.True(drive.State.Status == DriveStatus.Walking, $"{drive.State.Status}: {drive.State.Reason}\n{string.Join("\n", log)}");
+            body.Frozen = false;
+            for (var i = 0; i < 600 && !drive.Done; i++)
+                Step();
+            Assert.True(drive.State.Status == DriveStatus.Arrived, $"{drive.State.Status}: {drive.State.Reason}\n{string.Join("\n", log)}");
+        }
+        finally
+        {
+            gate.Set();
+        }
+    }
+
     [Fact]
     public void SearchErrorsThreeInARowAreFailureNotEndlessLog()
     {
