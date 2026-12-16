@@ -165,8 +165,8 @@ public sealed record DriveStep(DriveCommand? Command, IReadOnlyList<string> Log,
 /// бега и на 10 %. Бег — к ближайшему повороту дальше 0,45 м; за 1 м до поворота, если следующая точка видна напрямую, — сразу к
 /// ней. Этаж: ноги дальше 1 м от пола пути — путь заново. Застрял (стоит 1,5 с или 2,5 с не ближе к точке) — место впереди
 /// запрещается на минуту, путь в обход; больше 8 раз — «не дойти». Цель занята или недостижима — дошёл до ближайшего места, ближе
-/// нельзя: «дошёл» с причиной. Цель дальше 200 м — участками: путь к точке на прямой к цели по построенному, у неё — следующий;
-/// квадраты впереди по прямой строятся заранее. Конец — «стоять» (последний бег уже к месту у цели — нет: игра встанет там сама).
+/// нельзя: «дошёл» с причиной, если до цели от него не дальше 5 м (иначе «не дойти»). Цель дальше 200 м — участками: путь к точке на
+/// прямой к цели по построенному, у неё — следующий; квадраты впереди по прямой строятся заранее. Конец — «стоять» (последний бег уже к месту у цели — нет: игра встанет там сама).
 /// </para>
 /// <para>
 /// Переход (точка пути с видом перехода, следующая — его конец): у начала — шаг <see cref="JumpStep"/>; на время перехода нет
@@ -211,6 +211,9 @@ public sealed class GroundDrive : IDrive
     private const float BetterBy = NavCosts.RunSpeed, BetterShare = 0.1f;
     // «Рядовой» новый путь (все точки в стольких м от старого) — без строки в лог
     private const float SameRoute = 3f;
+    // Цель недостижима, путь — до ближайшего места: «дошёл», только если оно не дальше этого от цели (3D), м; допуск похода и дальность
+    // подхода больше — они. Дальше — «не дойти»: иначе поход к двери за закрытым проходом (свой запретный столб) кончался «дошёл» в сотне метров
+    private const float NearestArrive = 5f;
     // Дальняя цель — участками: точка участка на прямой к цели не дальше LegLength (в памяти — квадраты у перса и у точки), по
     // построенному (проверка через LegStep); ближе LegNear к ней — следующий участок
     public const float LegLength = 200f;
@@ -519,7 +522,7 @@ public sealed class GroundDrive : IDrive
             if (_leg != _goal)
                 _legDone = true;
             else if (route.Status == NavRouteStatus.Nearest)
-                Arrive(now, at, swim, $"ближе нельзя: {route.Reason}");
+                ArriveAtNearest(now, at, at, swim, route);
             else if (route.Status != NavRouteStatus.Found)
                 Fail($"не дойти: {route.Reason}", at, swim);
             return;
@@ -726,7 +729,7 @@ public sealed class GroundDrive : IDrive
         // Цель занята (NPC, камень) или недостижима — дошёл до ближайшего места, ближе нельзя
         if (route.Status == NavRouteStatus.Nearest)
         {
-            Arrive(now, at, swim, $"ближе нельзя: {route.Reason}");
+            ArriveAtNearest(now, at, route.Points[route.Points.Count - 1].At, swim, route);
             return;
         }
         var why = route.Status == NavRouteStatus.TooLong ? route.Reason : "конец пути не у цели";
@@ -914,6 +917,16 @@ public sealed class GroundDrive : IDrive
         if (Reach.InReach(at, _aim, reach, !swim, _land))
             return "";
         return ArrivedAt(at, swim, StandTolerance) ? $"ближе не встать: до цели {at.DistanceTo(_aim):0.0} м" : null;
+    }
+
+    // Ближайшее место недостижимой цели (end — конец пути): рядом с целью — дошёл, ближе нельзя; далеко — не дойти
+    private void ArriveAtNearest(DateTime now, Position at, Position end, bool swim, NavRoute route)
+    {
+        var (target, spare) = _options.Reach is { } reach ? (_aim, reach) : (_goal, 0f);
+        if (end.DistanceTo(target) <= Math.Max(NearestArrive, Math.Max(_options.Tolerance, spare)))
+            Arrive(now, at, swim, $"ближе нельзя: {route.Reason}");
+        else
+            Fail($"не дойти: {route.Reason}", at, swim);
     }
 
     // Дошёл: с ожиданием покоя (Settle) — сначала «стоять», «дошёл» — когда встал

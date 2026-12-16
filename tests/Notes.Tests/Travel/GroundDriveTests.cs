@@ -395,17 +395,57 @@ public class GroundDriveTests
     [Fact]
     public void UnreachableGoalArrivesAtNearestPlaceWithReason()
     {
-        // Плита 1,4 м без пандуса: путь до ближайшего места внизу, там — «дошёл, ближе нельзя» с причиной
-        using var world = new NavWorld(Here, Flat, bodies: [Bricks.Box(515, 515, -1, 525, 525, 1.4f)]);
+        // Плита 1,4 м без пандуса: путь до ближайшего места внизу (не дальше 5 м от цели), там — «дошёл, ближе нельзя» с причиной
+        using var world = new NavWorld(Here, Flat, bodies: [Bricks.Box(517, 517, -1, 523, 523, 1.4f)]);
         var (_, run, body, _) = Start(world, At(500, 520), At(520, 520, 1.4f));
         var state = run.Go(20);
         Assert.Equal(DriveStatus.Arrived, state.Status);
         Assert.Contains("ближе нельзя", state.Reason);
         Assert.Contains("недостижима", state.Reason);
         // Конец — внизу у края плиты
-        Assert.InRange(Math.Max(Math.Abs(body.At.X - 520), Math.Abs(body.At.Y - 520)), 5, 7.5f);
+        Assert.InRange(Math.Max(Math.Abs(body.At.X - 520), Math.Abs(body.At.Y - 520)), 3, 5);
         Assert.InRange(body.At.Height, -0.05f, 0.05f);
         EndsStanding(run, body);
+    }
+
+    [Theory]
+    [InlineData(40, DriveStatus.Arrived)]
+    [InlineData(42.5f, DriveStatus.Arrived)]
+    [InlineData(90, DriveStatus.Failed)]
+    public void NearestPlaceIsArrivalOnlyNearTheGoal(float goalX, DriveStatus expected)
+    {
+        // Цель недостижима, путь — до места в (38; 0): до цели 2 м — «дошёл, ближе нельзя»; 50 м — «не дойти»
+        var map = new ScriptMap { Path = from => ScriptMap.Route(from, NavRouteStatus.Nearest, 1, (38, 0)) };
+        var drive = new GroundDrive(map, Bricks.Flat(0), At(goalX, 0));
+        var run = new DriveRun(drive, new FakeBody(Bricks.Flat(0), At(0, 0)));
+        var state = run.Go(30);
+        Assert.Equal(expected, state.Status);
+        Assert.Contains(expected == DriveStatus.Arrived ? "ближе нельзя" : "не дойти", state.Reason);
+    }
+
+    [Fact]
+    public void NearestPlaceFarFromGoalWithoutPathIsFailure()
+    {
+        // Перс уже на «ближайшем месте» (путь из одной точки), цель в 50 м — «не дойти», а не «дошёл»
+        var map = new ScriptMap { Path = from => new NavRoute(NavRouteStatus.Nearest, "недостижима", [new NavPoint(from, NavArea.Ground, 0)]) };
+        var drive = new GroundDrive(map, Bricks.Flat(0), At(50, 0));
+        var run = new DriveRun(drive, new FakeBody(Bricks.Flat(0), At(0, 0)));
+        Assert.Equal(DriveStatus.Failed, run.Go(5).Status);
+    }
+
+    [Fact]
+    public void StuckPostClosingNarrowPassIsFailureNotArrival()
+    {
+        // Стена поперёк с проходом 3 м; свой запретный столб закрыл проход — цель за стеной недостижима, «ближе нельзя» — в 20 м от
+        // неё: «не дойти», а не «дошёл» (раньше — «дошёл» у стены)
+        using var world = new NavWorld(Here, Flat, bodies: [Bricks.Box(519, -1000, -1, 521, 518.5f, 3), Bricks.Box(519, 521.5f, -1, 521, 1000, 3)]);
+        Assert.Equal(NavRouteStatus.Found, world.Path(500, 520, 0, 540, 520, 0).Status);
+        world.Nav.AddStuck(At(520, 520), 1.5f, TimeSpan.FromMinutes(1)).Wait();
+        world.Settle();
+        var (_, run, _, _) = Start(world, At(500, 520), At(540, 520));
+        var state = run.Go(20);
+        Assert.True(state.Status == DriveStatus.Failed, $"{state.Status}: {state.Reason}\n{run.Text}");
+        Assert.Contains("не дойти", state.Reason);
     }
 
     [Fact]
@@ -707,8 +747,9 @@ public class GroundDriveTests
             costs.Jumps ? ScriptMap.Route(from, P(7, 0, 0, NavArea.Jump), P(12, 0, 3), P(20, 0, 3)) : Nowhere(from));
         body.NoTakeoff = true;
         var state = run.Go(15);
-        Assert.Equal(DriveStatus.Arrived, state.Status);
-        Assert.Contains("ближе нельзя", state.Reason);
+        // Ближайшее место — внизу у уступа, в 20 м от цели: «не дойти»
+        Assert.Equal(DriveStatus.Failed, state.Status);
+        Assert.Contains("не дойти", state.Reason);
         // По два нажатия на промах, после второго промаха — поиск без прыжков
         Assert.Equal(4, body.Presses);
         Assert.Contains("Промах: не оторвался — путь заново (1/2)", run.Text);
@@ -854,7 +895,7 @@ public class GroundDriveTests
         var (run, body, _) = Scripted(land, At(0, 0, -1.4f), At(20, 0), (from, costs) =>
             costs.Jumps ? ScriptMap.Route(from, P(7, 0, 0, NavArea.Jump), P(12, 0), P(20, 0)) : Nowhere(from));
         var state = run.Go(15);
-        Assert.Equal(DriveStatus.Arrived, state.Status);
+        Assert.Equal(DriveStatus.Failed, state.Status);
         Assert.Equal(0, body.Presses);
         Assert.Contains("Промах: плывёт у начала перехода", run.Text);
         Assert.Contains("Дальше без прыжков", run.Text);

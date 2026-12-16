@@ -100,12 +100,12 @@ public class JumpIntegrationTests
     {
         using var world = World(Plate);
 
-        // Прыжки выключены: на плиту пути нет — до ближайшего места у неё, без нажатий
+        // Прыжки выключены: на плиту пути нет — до ближайшего места у неё (в 6 м от цели — дальше 5 м, «не дойти»), без нажатий
         Assert.Equal(NavRouteStatus.Nearest, world.Path(500, 520, 0, 520, 520, 1.4f).Status);
         var (up, body) = Drive(world, At(500, 520), At(520, 520, 1.4f));
         var state = up.Go(20);
-        Assert.True(state.Status == DriveStatus.Arrived, up.Text);
-        Assert.Contains("ближе нельзя", state.Reason);
+        Assert.True(state.Status == DriveStatus.Failed, up.Text);
+        Assert.Contains("не дойти", state.Reason);
         Assert.InRange(body.At.Height, -0.05f, 0.05f);
         Assert.Equal(0, body.Presses);
 
