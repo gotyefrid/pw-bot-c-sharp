@@ -145,7 +145,7 @@ public class DriveWorldOfTests
     [Fact]
     public void BallsAheadStayWhenWeAreAtEdgeOfAggro()
     {
-        // Перс у самого края агра идущего волка (10 м от волка): полоса вперёд не пропадает
+        // Перс у самого края агра идущего волка (10 м от волка, 2 м/с): полоса вперёд полная — 8 с × 2 м/с
         var wolf = Wolf(1, 10);
         _world.Position = new Position(0, 0, 0);
         Walk(wolf, 10, 0, 0, 2);
@@ -153,21 +153,36 @@ public class DriveWorldOfTests
         var mobs = Read().Mobs;
 
         Assert.True(mobs.Count > 1);
-        Assert.Contains(mobs, m => m.At.Y >= 7);
+        Assert.Equal(16f, mobs.Max(m => m.At.DistanceTo(new Position(10, 0, 2))), 1);
     }
 
     [Fact]
-    public void StripIsNotLongerThanLimitAndTimeNotMoreThanCeiling()
+    public void StripIsNotLongerThan25MetresAndNotLongerThanCeilingInTime()
     {
-        // Перс далеко, волк идёт 4 м/с: полоса не длиннее 25 м
-        var wolf = Wolf(1, 200);
-        _world.Position = new Position(0, 0, 0);
-        Walk(wolf, 200, 0, 0, 4);
+        // Быстрый волк (4 м/с): полоса не длиннее 25 м; медленный (1 м/с): не дальше потолка 8 с — 8 м
+        var fast = Wolf(1, 200);
+        Walk(fast, 200, 0, 0, 4);
+        Assert.Equal(25f, Read().Mobs.Where(m => (uint)m.Id == 1).Max(m => m.At.DistanceTo(new Position(200, 0, 4))), 1);
 
-        var mobs = Read().Mobs;
+        var slow = Wolf(2, 100);
+        Walk(slow, 100, 0, 0, 1);
+        Assert.Equal(8f, Read().Mobs.Where(m => (uint)m.Id == 2).Max(m => m.At.DistanceTo(new Position(100, 0, 1))), 1);
+    }
 
-        Assert.Equal(25f, mobs.Max(m => m.At.DistanceTo(new Position(200, 0, 4))), 1);
-        Assert.True(mobs.Count > 1);
+    [Fact]
+    public void StripDoesNotDependOnDistanceToHost()
+    {
+        // Перс в 60 м от идущего волка и в 10 м — шары те же: полоса не сокращается на подходе
+        var wolf = Wolf(1, 0);
+        _world.Position = new Position(60, 0, 0);
+        Walk(wolf, 0, 0, 0, 2);
+        var far = Read().Mobs.ToList();
+
+        _world.Position = new Position(10, 0, 0);
+        var near = Read().Mobs.ToList();
+
+        Assert.True(far.Count > 1);
+        Assert.Equal(far, near);
     }
 
     [Fact]

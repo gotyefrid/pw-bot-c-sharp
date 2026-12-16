@@ -8,7 +8,7 @@ namespace Notes.Core.Travel;
 /// <summary>
 /// Препятствия водителю (<see cref="DriveWorld"/>) из снимка мира: NPC — коробки по телу модели, живые мобы, нападающие сами, —
 /// шары агра; идущий моб — ещё шары вперёд по ходу (<see cref="MobMotion"/>, не дальше <see cref="MobMotion.MaxAhead"/> с и
-/// <see cref="MobMotion.MaxStrip"/> м: пока минуем его, он пройдёт столько). Не препятствие:
+/// <see cref="MobMotion.MaxStrip"/> м, от расстояния до перса не зависит). Не препятствие:
 /// <list type="bullet">
 /// <item>моб в цели перса — к нему и идём;</item>
 /// <item>«сторожа» цели — моб, чей настоящий шар (с запасом водителя, там, где моб сейчас) накрывает цель похода или то, к чему
@@ -22,8 +22,6 @@ public sealed class DriveWorldOf
 {
     // По земле шар агра проверяется на высоте груди перса, как у сетки
     private const float Chest = 1f;
-    // Скорость перса не прочитана — столько, м/с
-    private const float DefaultSpeed = 5f;
 
     private readonly MobMotion _motion = new();
 
@@ -35,10 +33,7 @@ public sealed class DriveWorldOf
     {
         _motion.Observe(world.Time, world.Npcs);
         var host = world.Host;
-        var here = host.Position;
-        var air = host.Flying == true;
-        var speed = Math.Max(1f, (air ? host.FlySpeed : host.RunSpeed) ?? DefaultSpeed);
-        var lift = air ? 0 : Chest;
+        var lift = host.Flying == true ? 0 : Chest;
 
         var npcs = world.Npcs.Where(n => n is { Kind: NpcKind.Npc, IsDead: false })
             .Select(n => new NavNpc(n.Wid, n.Position, n.Body?.Radius ?? 0, n.Body?.Height ?? 0)).ToList();
@@ -46,7 +41,7 @@ public sealed class DriveWorldOf
         foreach (var m in world.Mobs.Where(m => m is { IsDead: false, Aggressive: true, AggroRadius: > 0 } && m.Wid != host.TargetWid))
         {
             var onGround = m.Habitat is null || m.Lives(Habitat.Ground) && !m.Lives(Habitat.Air);
-            var balls = Balls(m, margin, here, speed);
+            var balls = Balls(m, margin);
             // Сторож — только по настоящему шару (первый): шар-прогноз, накрывший цель, убирается один, остальные остаются
             if (Covers(balls[0], m.AggroRadius + margin, goal, lift) || Covers(balls[0], m.AggroRadius + margin, near, lift))
                 continue;
@@ -58,16 +53,17 @@ public sealed class DriveWorldOf
     }
 
     // Где моб сейчас и, если идёт, — где будет по ходу: шаги по полрадиуса, чтобы между шарами не было щелей
-    private List<Position> Balls(NpcInfo m, float margin, Position here, float speed)
+    private List<Position> Balls(NpcInfo m, float margin)
     {
         var balls = new List<Position> { m.Position };
         var v = _motion.Velocity(m.Wid);
         if (v is { X: 0, Y: 0, Height: 0 })
             return balls;
         var radius = m.AggroRadius + margin;
-        // Полоса — пока мы минуем моба: дойти до него и пройти его шар; у самого края агра она не пропадает
+        // Полоса постоянной длины, от расстояния до перса не зависит: иначе она сокращается на подходе и обход перекидывается
+        // на другую сторону
         var moving = (float)Math.Sqrt(v.X * v.X + v.Y * v.Y + v.Height * v.Height);
-        var ahead = Math.Min(Math.Min(MobMotion.MaxAhead, MobMotion.MaxStrip / moving), (here.DistanceTo(m.Position) + radius) / speed);
+        var ahead = Math.Min(MobMotion.MaxAhead, MobMotion.MaxStrip / moving);
         var travel = moving * ahead;
         var steps = (int)Math.Ceiling(travel / (radius / 2));
         for (var i = 1; i <= steps; i++)
