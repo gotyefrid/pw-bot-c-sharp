@@ -165,7 +165,7 @@ public sealed record DriveStep(DriveCommand? Command, IReadOnlyList<string> Log,
 /// бега и на 10 %. Бег — к ближайшему повороту дальше 0,45 м; за 1 м до поворота, если следующая точка видна напрямую, — сразу к
 /// ней. Этаж: ноги дальше 1 м от пола пути — путь заново. Застрял (стоит 1,5 с или 2,5 с не ближе к точке) — место впереди
 /// запрещается на минуту, путь в обход; больше 8 раз подряд (30 м пути от места — счёт заново) — «не дойти». Цель занята или недостижима — дошёл до ближайшего места, ближе
-/// нельзя: «дошёл» с причиной, если до цели от него не дальше 5 м (иначе «не дойти»). Цель дальше 200 м — участками: путь к точке на
+/// нельзя: «дошёл» с причиной, если до цели от него не дальше 5 м (иначе «не дойти»). Цель дальше 200 м — участками (шли к самой цели — назад к участкам с 230 м): путь к точке на
 /// прямой к цели по построенному, у неё — следующий; квадраты впереди по прямой строятся заранее. Конец — «стоять» (последний бег
 /// уже к месту у цели — нет: игра встанет там сама).
 /// </para>
@@ -222,6 +222,9 @@ public sealed class GroundDrive : IDrive
     // построенному (проверка через LegStep); ближе LegNear к ней — следующий участок
     public const float LegLength = 200f;
     private const float LegStep = 16f, LegNear = 50f;
+    // Идём к самой цели — назад к участкам только дальше LegLength + LegBack (обход по дуге около 200 м от цели иначе переключал бы
+    // «участок ↔ цель» туда-сюда: новый путь на каждое, а пустые участки доводили до «не приближают»), м
+    private const float LegBack = 30f;
     // Участок не приблизил к цели хотя бы на LegProgress — «пустой»; больше MaxIdleLegs подряд — «не дойти»
     private const float LegProgress = 25f;
     private const int MaxIdleLegs = 3;
@@ -250,7 +253,7 @@ public sealed class GroundDrive : IDrive
     private readonly DriveOptions _options;
     // Куда ищем путь сейчас: цель или точка участка
     private Position _leg;
-    private bool _legDone;
+    private bool _legDone, _toGoal;
     private float? _legLeft;
     private int _legsIdle;
     private DateTime _buildCheckAt;
@@ -608,12 +611,14 @@ public sealed class GroundDrive : IDrive
     private void Legs(Position at, bool swim)
     {
         var left = Flat(at, _goal);
-        if (left <= LegLength)
+        if (left <= LegLength || _toGoal && left <= LegLength + LegBack)
         {
+            _toGoal = true;
             if (_leg != _goal)
                 (_leg, _force) = (_goal, true);
             return;
         }
+        _toGoal = false;
         if (_leg != _goal && !_legDone && Flat(at, _leg) > LegNear)
             return;
         _legDone = false;

@@ -358,6 +358,36 @@ public class GroundDriveTests
     }
 
     [Fact]
+    public void GoalBorderHasReserveToGoBackToLegs()
+    {
+        // Шёл к самой цели со 190 м, отошёл на 215 (обход по дуге): участка нет, путь к той же цели; на 240 м — снова участками
+        var map = new ScriptMap { PathTo = (from, to) => ScriptMap.Route(from, NavRouteStatus.Found, 1, (to.X, to.Y)) };
+        var goal = At(0, 0);
+        var drive = new GroundDrive(map, Bricks.Flat(0), goal);
+        var body = new FakeBody(Bricks.Flat(0), At(-190, 0));
+        var run = new DriveRun(drive, body);
+        run.Go(1);
+        Assert.Equal(goal, map.Searched[map.Searched.Count - 1]);
+
+        body.At = At(-215, 0);
+        run.Go(0.2f);
+        Assert.All(map.Searched, p => Assert.Equal(goal, p));
+
+        body.At = At(-240, 0);
+        run.Go(0.2f);
+        Assert.NotEqual(goal, map.Searched[map.Searched.Count - 1]);
+    }
+
+    [Fact]
+    public void TripToFarGoalStartsWithLeg()
+    {
+        var map = new ScriptMap { PathTo = (from, to) => ScriptMap.Route(from, NavRouteStatus.Found, 1, (to.X, to.Y)) };
+        var run = new DriveRun(new GroundDrive(map, Bricks.Flat(0), At(0, 0)), new FakeBody(Bricks.Flat(0), At(-500, 0)));
+        run.Go(0.2f);
+        Assert.NotEqual(At(0, 0), map.Searched[0]);
+    }
+
+    [Fact]
     public void LegPointInRock_MovesCloserInsteadOfDirect()
     {
         // Цель за 400 м; на прямой от 150 до 250 м — скала (вне сетки): точка участка (200 м) отходит к персу до 144 м
