@@ -950,6 +950,18 @@ public class DriverTests
     }
 
     [Fact]
+    public void RunWithNegativeLimitDoesNotThrowAndReturnsResult()
+    {
+        // Остаток срока после телепорта может стать отрицательным: поход кончается сразу по сроку, Run не бросает
+        var control = new Teleport { Frozen = true };
+        using var driver = new Driver(new ScriptMap(), Bricks.Flat(0), control, () => new DriveHost(control.At));
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var state = driver.Run(new Position(30, 0, 0), null, TimeSpan.FromSeconds(-10), guard.Token);
+        Assert.True(state.Done);
+        Assert.Equal(DriveStatus.Failed, state.Status);
+    }
+
+    [Fact]
     public void RunWithUnreadableHostReturnsFailureAfterLimitAndGrace()
     {
         // Перс не читается (клиент закрыт, экран загрузки): шаг не идёт, срок похода не проверяется — Run вернётся сам по сроку и «стоять»

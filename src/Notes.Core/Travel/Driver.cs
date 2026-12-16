@@ -203,7 +203,8 @@ public sealed class Driver : IDriver, IDisposable
     public DriveState Run(Position goal, DriveOptions? options, TimeSpan limit, CancellationToken cancel, TimeSpan? grace = null)
     {
         Go(goal, (options ?? new DriveOptions()) with { Limit = limit });
-        var wait = limit + (grace ?? RunGrace);
+        // Срок может прийти отрицательным (остаток после телепорта) — ожидание не меньше нуля, иначе Wait бросает исключение
+        var wait = TimeSpan.FromTicks(Math.Max(0, (limit + (grace ?? RunGrace)).Ticks));
         try
         {
             if (_done.Wait(wait, cancel))
