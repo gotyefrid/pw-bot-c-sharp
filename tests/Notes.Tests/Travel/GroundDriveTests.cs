@@ -108,6 +108,43 @@ public class GroundDriveTests
     }
 
     [Fact]
+    public void StuckCountIsInARowNotForWholeTrip()
+    {
+        // Девять мест застревания по пути, между ними перс проходит по 40 м: счёт — подряд, а не за поход — дошёл
+        var map = new ScriptMap { PathTo = (from, to) => ScriptMap.Route(from, NavRouteStatus.Found, 1, (to.X, to.Y)) };
+        var drive = new GroundDrive(map, Bricks.Flat(0), At(380, 0));
+        var body = new FakeBody(Bricks.Flat(0), At(0, 0));
+        var run = new DriveRun(drive, body);
+        var seen = 0;
+        body.ThrowBack(30, 0, 0.4f);
+        var state = run.Go(300, r =>
+        {
+            var stuck = r.Log.Count(l => l.StartsWith("Застрял"));
+            if (stuck == seen)
+                return;
+            // Прошёл это место — следующее через 40 м
+            seen = stuck;
+            body.ThrowBack(30 + 40 * seen, 0, 0.4f);
+        });
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.True(seen >= 9, $"застреваний {seen}");
+    }
+
+    [Fact]
+    public void StuckInOnePlaceNineTimesFails()
+    {
+        // Сервер откидывает на одном месте и не пускает: счёт не обнуляется (перс не уходит от места), девятое — «не дойти»
+        var map = new ScriptMap { PathTo = (from, to) => ScriptMap.Route(from, NavRouteStatus.Found, 1, (to.X, to.Y)) };
+        var drive = new GroundDrive(map, Bricks.Flat(0), At(100, 0));
+        var body = new FakeBody(Bricks.Flat(0), At(0, 0));
+        body.ThrowBack(30, 0, 0.4f);
+        var state = new DriveRun(drive, body).Go(300);
+        Assert.Equal(DriveStatus.Failed, state.Status);
+        Assert.Contains("застреваю", state.Reason);
+        Assert.Equal(GroundDrive.MaxStuck + 1, state.Stuck);
+    }
+
+    [Fact]
     public void SlightlyFasterRouteIsIgnoredBlockedOldIsReplaced()
     {
         var map = new ScriptMap();

@@ -164,7 +164,7 @@ public sealed record DriveStep(DriveCommand? Command, IReadOnlyList<string> Log,
 /// Путь от перса заново раз в 0,5 с; новый заменяет старый, только если остаток старого непроходим или новый дешевле на секунду
 /// бега и на 10 %. Бег — к ближайшему повороту дальше 0,45 м; за 1 м до поворота, если следующая точка видна напрямую, — сразу к
 /// ней. Этаж: ноги дальше 1 м от пола пути — путь заново. Застрял (стоит 1,5 с или 2,5 с не ближе к точке) — место впереди
-/// запрещается на минуту, путь в обход; больше 8 раз — «не дойти». Цель занята или недостижима — дошёл до ближайшего места, ближе
+/// запрещается на минуту, путь в обход; больше 8 раз подряд (30 м пути от места — счёт заново) — «не дойти». Цель занята или недостижима — дошёл до ближайшего места, ближе
 /// нельзя: «дошёл» с причиной, если до цели от него не дальше 5 м (иначе «не дойти»). Цель дальше 200 м — участками: путь к точке на
 /// прямой к цели по построенному, у неё — следующий; квадраты впереди по прямой строятся заранее. Конец — «стоять» (последний бег
 /// уже к месту у цели — нет: игра встанет там сама).
@@ -199,6 +199,9 @@ public sealed class GroundDrive : IDrive
     private const float StuckAhead = 1.2f, StuckRadius = 0.7f;
     public static readonly TimeSpan StuckLife = TimeSpan.FromSeconds(60);
     public const int MaxStuck = 8;
+    // Счёт застреваний — подряд, а не за поход: прошёл от места последнего застревания столько по прямой — счёт с нуля (место
+    // обойдено удачно). Больше круга запрета (StuckRadius) и обхода у стены, но меньше десяти секунд бега; общий для земли и воздуха, м
+    public const float StuckForget = 30f;
     public static readonly TimeSpan NoMeshLogEvery = TimeSpan.FromSeconds(30), LoadingWait = TimeSpan.FromSeconds(10);
     // Сошёл с этажа — путь заново не чаще этого (падает с плиты — несколько шагов подряд)
     private static readonly TimeSpan FloorReplanEvery = TimeSpan.FromSeconds(1);
@@ -289,6 +292,7 @@ public sealed class GroundDrive : IDrive
     private float _best;
     private DateTime _bestSince;
     private int _stuck;
+    private Position _stuckAt;
 
     private DriveCommand? _sent;
     private DriveCommand? _out;
@@ -326,6 +330,8 @@ public sealed class GroundDrive : IDrive
         (_was, _at) = (_at, host.At);
         var at = _at;
         var swim = Swimming(host);
+        if (_stuck > 0 && Flat(at, _stuckAt) >= StuckForget)
+            _stuck = 0;
         if (_settleSince is not null)
             return Settling(now, at, swim);
         _costs = (_options.Costs ?? Default).WithSpeeds(host.Run, host.Swim);
@@ -866,6 +872,7 @@ public sealed class GroundDrive : IDrive
         var why = now - _stillSince >= StandStill ? "стою" : now - _bestSince >= NoCloser ? "не ближе к точке" : null;
         if (why is null)
             return;
+        _stuckAt = at;
         if (++_stuck > MaxStuck)
         {
             Fail($"не дойти: застреваю ({MaxStuck} мест)", at, swim);

@@ -649,6 +649,31 @@ public class AirDriveTests
     }
 
     [Fact]
+    public void StuckInAirCountsInARowNotForWholeFlight()
+    {
+        // Шесть мест застревания по перелёту (предел 5), между ними перс пролетает по 40 м: счёт — подряд, а не за поход — долетел
+        var body = new AirBody(new Position(-30, 210, 0), 200) { Flying = true };
+        var drive = new AirDrive(Nav(), Bricks.Flat(200), new Position(300, 210, 0), new DriveOptions { Air = new AirCosts() }, background: false);
+        var start = new DateTime(2026, 1, 1);
+        var (stuck, last, log) = (0, body.At, new List<string>());
+        for (var t = 0f; t < 200 && !drive.Done; t += Dt)
+        {
+            var step = drive.Tick(start.AddSeconds(t), body.Host);
+            if (step.Command is { } c)
+                body.Command(c);
+            log.AddRange(step.Log);
+            var now = log.Count(l => l.StartsWith("Застрял"));
+            if (now > stuck)
+                (stuck, last, body.Frozen) = (now, body.At, false);
+            else if (stuck < 6 && body.At.DistanceTo(last) >= 40)
+                body.Frozen = true;
+            body.Advance(Dt);
+        }
+        Assert.True(drive.State.Status == DriveStatus.Arrived, $"{drive.State.Status}: {drive.State.Reason}\n{string.Join("\n", log)}");
+        Assert.Equal(6, stuck);
+    }
+
+    [Fact]
     public void LongFallWaitsWithoutStep()
     {
         // Слез на 130 м над землёй, падает 2 м/с — 65 с, дольше прежнего предела: ждать до земли, без шага в сторону

@@ -28,7 +28,7 @@ public interface IDrive
 /// взлёт (без полётника «Полёт» не жать), путь по воздушной карте (<see cref="AirNav"/>) в фоне, «лететь в точку» к ближайшему
 /// повороту (путь ищется дольше <see cref="MapWait"/> — карта квадрата строится — напрямик, пока не найдётся); путь заново раз в
 /// секунду — новый берётся, если остаток старого задевает тело или новый дешевле на 10 % (мобы ходят).
-/// Не ближе к точке 2,5 с — застрял: путь заново, больше 5 раз — «не дойти». У цели — зависнуть; посадка
+/// Не ближе к точке 2,5 с — застрял: путь заново, больше 5 раз подряд (30 м пути от места — счёт заново) — «не дойти». У цели — зависнуть; посадка
 /// (<see cref="DriveOptions.Land"/>) — после полной остановки, не в воду и не в агр (с запасом), потом ждать, пока не упадёт до земли;
 /// слез, а висит над полом — шаг в сторону, два шага не помогли — «завис в воздухе».
 /// </summary>
@@ -47,7 +47,7 @@ public sealed class AirDrive : IDrive
     private const float DescentNear = 5f;
     // Дошёл: по высоте не дальше этого (над ресурсом полётник висит выше земли), м
     private const float GoalHeight = 2f;
-    // Застрял: не ближе к точке на Closer за NoCloser
+    // Застрял: не ближе к точке на Closer за NoCloser; счёт подряд — после GroundDrive.StuckForget м пути от места застревания с нуля
     public static readonly TimeSpan NoCloser = TimeSpan.FromSeconds(2.5);
     private const float Closer = 0.3f;
     public const int MaxStuck = 5;
@@ -147,6 +147,7 @@ public sealed class AirDrive : IDrive
     private float _best;
     private DateTime _bestSince;
     private int _stuck;
+    private Position _stuckAt;
 
     private DriveCommand? _sent;
     private DriveCommand? _out;
@@ -200,6 +201,8 @@ public sealed class AirDrive : IDrive
             return DriveStep.None;
         var at = host.At;
         _fly = host.Fly ?? _fly;
+        if (_stuck > 0 && at.DistanceTo(_stuckAt) >= GroundDrive.StuckForget)
+            _stuck = 0;
         if (_start is null)
         {
             (_start, _nextPlan, _phaseSince, _last) = (now, now, now, at);
@@ -616,7 +619,7 @@ public sealed class AirDrive : IDrive
         }
         if (now - _bestSince < NoCloser)
             return false;
-        _stuck++;
+        (_stuck, _stuckAt) = (_stuck + 1, at);
         if (_stuck > MaxStuck)
         {
             Finish(DriveStatus.Failed, $"застрял {_stuck} раз", host);
