@@ -30,6 +30,23 @@ public class AirMapTests
     }
 
     [Fact]
+    public void BodyOfNeighbourQuadNearBorderIsInList()
+    {
+        // Стена в соседнем квадрате в 1 м за границей (x −3…−1): сам квадрат (x 0…1024) она не задевает, но центр перса держится от неё на 1,5 м
+        var wall = Bricks.Box(-3, 480, 200, -1, 520, 230);
+        var map = new FakeMap((_, _) => 200, null, wall);
+        Assert.Empty(map.BodiesIn(0, 0, 1024, 1024));
+
+        var bodies = AirMap.BodiesAround(map, 0, 0, 1024, 1024);
+        Assert.Same(wall, Assert.Single(bodies));
+        var air = AirMap.Build(0, 0, (_, _) => 200, bodies);
+        Assert.False(air.Free(0.2f, 215, 500));
+        Assert.True(air.Free(1.8f, 215, 500));
+        // Дальше запаса — в список не попадает
+        Assert.Empty(AirMap.BodiesAround(new FakeMap((_, _) => 200, null, Bricks.Box(-6, 480, 200, -4, 520, 230)), 0, 0, 1024, 1024));
+    }
+
+    [Fact]
     public void EmptySkyIsFewBigCubes()
     {
         // Ровная земля — слой кирпичей по ней (65 тыс.) и их родители; дом — сотни узлов, а не весь квадрат метрами

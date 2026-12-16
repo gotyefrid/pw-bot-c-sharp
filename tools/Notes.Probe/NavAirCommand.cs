@@ -37,7 +37,7 @@ internal static class NavAirCommand
         IReadOnlyList<ConvexBrush> Bodies(int quad)
         {
             var (minX, minY, maxX, maxY) = files.QuadBounds(quad);
-            return stored(quad) ?? files.BodiesIn(minX, minY, maxX, maxY);
+            return stored(quad) ?? AirMap.BodiesAround(files, minX, minY, maxX, maxY);
         }
         return words.FirstOrDefault() switch
         {

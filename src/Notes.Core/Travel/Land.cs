@@ -478,7 +478,7 @@ public sealed class Land
     private BodyIndex IndexQuad(int quad)
     {
         var (minX, minY, maxX, maxY) = _map!.QuadBounds(quad);
-        return new BodyIndex(_stored?.Invoke(quad) ?? _map.BodiesIn(minX, minY, maxX, maxY), minX, minY, maxX, maxY);
+        return new BodyIndex(_stored?.Invoke(quad) ?? AirMap.BodiesAround(_map, minX, minY, maxX, maxY), minX, minY, maxX, maxY);
     }
 
     // Трос раздут (ConvexBrush.WirePad) — лежит во всех клетках, которые задевает раздутый

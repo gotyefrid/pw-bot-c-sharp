@@ -87,7 +87,7 @@ public sealed class TravelKit : IDisposable
             {
                 var (minX, minY, maxX, maxY) = files.QuadBounds(quad);
                 var built = Stopwatch.StartNew();
-                var map = AirMap.Build(minX, minY, files.GroundAt, stored(quad) ?? files.BodiesIn(minX, minY, maxX, maxY));
+                var map = AirMap.Build(minX, minY, files.GroundAt, stored(quad) ?? AirMap.BodiesAround(files, minX, minY, maxX, maxY));
                 log($"Воздушная карта квадрата {quad}: {built.ElapsedMilliseconds} мс");
                 return map;
             }, files.GroundAt, (x, h, y) => land.Blocked(x, y, h), land.FootingNear);

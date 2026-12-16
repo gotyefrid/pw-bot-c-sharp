@@ -15,6 +15,16 @@ public sealed class AirMap
     /// <summary>Шар летящего перса: столько от тел, м (как у старого поиска в воздухе).</summary>
     public const float Radius = 1.5f;
 
+    /// <summary>
+    /// Тела квадрата берём с запасом за его границу, м: центр перса держится от тел на <see cref="Radius"/> (трос Местности раздут
+    /// меньше), и тело соседнего квадрата ближе этого к границе, не заходя за неё, иначе в список квадрата не попало бы.
+    /// </summary>
+    public const float BodyMargin = Radius;
+
+    /// <summary>Тела квадрата для воздушной карты, склада и Местности: задевающие его прямоугольник, расширенный на <see cref="BodyMargin"/>.</summary>
+    public static IReadOnlyList<ConvexBrush> BodiesAround(IMapGeometry map, float minX, float minY, float maxX, float maxY)
+        => map.BodiesIn(minX - BodyMargin, minY - BodyMargin, maxX + BodyMargin, maxY + BodyMargin);
+
     /// <summary>Центр перса не ниже земли + столько, м: ниже — уже земля.</summary>
     public const float GroundGap = 0.5f;
 

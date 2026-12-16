@@ -198,7 +198,7 @@ public sealed record NavBuildJob
             {
                 var clock = Stopwatch.StartNew();
                 var (minX, minY, maxX, maxY) = builder.Grid.QuadBounds(quad);
-                var list = map.BodiesIn(minX, minY, maxX, maxY);
+                var list = AirMap.BodiesAround(map, minX, minY, maxX, maxY);
                 var size = store.WriteBodies(Server, Map, quad, list, fingerprint);
                 bodies = $"тел {list.Count}, {size / 1024.0 / 1024:0.0} МБ, {clock.Elapsed.TotalSeconds:0.0} с";
             }

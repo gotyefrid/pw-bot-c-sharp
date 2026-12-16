@@ -40,7 +40,7 @@ public sealed class NavStore(string root)
 
     private const string Magic = "NNAV";
     private const string BodiesMagic = "NBOD";
-    private const int BodiesVersion = 3;
+    private const int BodiesVersion = 4;
     private const string IndexFile = "index.json";
 
     /// <summary>Замок постройки, не обновлявшийся дольше, — брошен (строитель освежает его после каждой части).</summary>
