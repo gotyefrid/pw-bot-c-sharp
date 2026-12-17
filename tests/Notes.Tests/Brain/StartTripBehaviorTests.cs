@@ -347,7 +347,7 @@ public class StartTripBehaviorTests
         _world.Position = new Position(0, 0, 0);
         TickFor(3);
 
-        Assert.Single(Drives);
+        Assert.Single(Drives, d => d.EndsWith("— места"));
     }
 
     // Слив опыта стоит раньше, но в воздухе на полпути не начинается

@@ -21,8 +21,6 @@ namespace Notes.Core.Brain;
 /// </summary>
 public sealed class ReturnBehavior : IBehavior
 {
-    // Дальше — центр, видимо, в другом месте (сохранён в другой локации): не бежим через полкарты
-    private const float MaxDistance = 300f;
     private static readonly TimeSpan RetryAfter = TimeSpan.FromSeconds(30);
 
     /// <summary>
@@ -84,11 +82,6 @@ public sealed class ReturnBehavior : IBehavior
         _lastIdle = c.Now;
         if (c.Now - _idleSince < (inside && !_afterDig ? IdleInside : IdleBefore))
             return false;
-        if (distance > MaxDistance)
-        {
-            c.Say("return-too-far", $"Центр фарма в {distance:0} м — слишком далеко, не возвращаюсь", LogLevel.Warning, 300);
-            return false;
-        }
 
         // Под центром в воздухе на земле — взлететь (водитель) и к нему; пет «на время боя» призван — сначала отозвать: отзыв после
         // взлёта отменил бы полёт
