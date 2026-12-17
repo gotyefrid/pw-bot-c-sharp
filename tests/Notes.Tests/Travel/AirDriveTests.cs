@@ -170,6 +170,19 @@ public class AirDriveTests
     }
 
     [Fact]
+    public void TooLongSearchIsNotRepeatedEverySecond()
+    {
+        // Цель за стеной, которую не обойти в предел кубов: путь до лучшего места ищется раз, а не каждую секунду — было 20 поисков за 20 с
+        var nav = Nav(Bricks.Box(-1, -1500, 100, 1, 1500, 700));
+        var body = new AirBody(new Position(-150, 200, 0), 200) { Flying = true };
+        var drive = new AirDrive(nav, Bricks.Flat(200), new Position(150, 210, 0), new DriveOptions { Air = new AirCosts { MaxCells = 300 } }, background: false);
+        Fly(drive, body, 20);
+        Assert.Equal(DriveStatus.Walking, drive.State.Status);
+        Assert.Contains("не уложился", drive.State.Reason);
+        Assert.InRange(nav.Searches, 1, 3);
+    }
+
+    [Fact]
     public void MovingMobMakesPlanBeSearchedAgain()
     {
         // Моб идёт — каждый новый снимок другой: путь заново раз в секунду, как раньше (шар агра у пути сдвигается)
@@ -179,12 +192,21 @@ public class AirDriveTests
     }
 
     [Fact]
+    public void StandingMobDoesNotMakePlanBeSearchedAgain()
+    {
+        // Моб стоит (снимки одинаковые) — как без мобов: поиск раз, а не каждую секунду
+        var (nav, body, drive) = Around();
+        Fly(drive, body, 8, _ => drive.SetMobs([new NavMob(7, new Position(-100, 200, 80), 8)]));
+        Assert.InRange(nav.Searches, 1, 2);
+    }
+
+    [Fact]
     public void NewMobAppearingMidFlightIsSeenAtNextSecond()
     {
         var (nav, body, drive) = Around();
         Fly(drive, body, 4);
         var before = nav.Searches;
-        Fly(drive, body, 5.2f, _ => drive.SetMobs([new NavMob(7, new Position(-100, 200, 80), 8)]), from: 4);
+        Fly(drive, body, 8, _ => drive.SetMobs([new NavMob(7, new Position(-100, 200, 80), 8)]), from: 4);
         Assert.Equal(before + 1, nav.Searches);
     }
 

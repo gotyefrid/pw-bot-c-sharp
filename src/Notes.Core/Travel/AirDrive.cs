@@ -415,11 +415,10 @@ public sealed class AirDrive : IDrive
             (_force, _nextPlan) = (false, now + Replan);
             return;
         }
-        // Мобов нет (и в прошлом поиске не было), цель, цены и карты те же, путь по карте идёт — тот же ответ: не искать (с высоты
-        // перелёта цены считаются по месту перса, потому сравниваются они же)
-        if (!_force && !_retarget && _map is { } same && _route is { Status: NavRouteStatus.Found } && _status == DriveStatus.Walking && _asked is { } k
-            && now - k.At < SameKeep && k.Goal == _goal && k.Built == same.Built && k.Costs == AirNav.Effective(at, _goal, Costs()) && k.Mobs.Length == 0
-            && _mobs.Count == 0)
+        // Цель, цены, мобы и карты те же, что в прошлом поиске, путь по карте идёт — тот же ответ: не искать (с высоты перелёта цены
+        // считаются по месту перса, потому сравниваются они же)
+        if (!_force && !_retarget && _map is { } same && _route is not null && _status == DriveStatus.Walking && _asked is { } k
+            && now - k.At < SameKeep && k.Goal == _goal && k.Built == same.Built && k.Costs == AirNav.Effective(at, _goal, Costs()) && k.Mobs.SequenceEqual(_mobs))
         {
             _nextPlan = now + Replan;
             return;
