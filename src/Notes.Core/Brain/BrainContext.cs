@@ -63,6 +63,12 @@ public sealed class BrainContext
     /// <summary>Блокнот ресурсов: что пропало у нас на глазах и когда — обход ждёт у точки появления; null — не знаем (не ждём).</summary>
     public Resources.IGoneResources? GoneResources { get; init; }
 
+    /// <summary>
+    /// Мастера телепортации рядом с персом — видимые и по файлу клиента (снимок дальних не видит); null — без телепортов, пешком
+    /// (<see cref="TeleportRide"/>).
+    /// </summary>
+    public Func<WorldState, IReadOnlyList<Travel.TeleportMaster>>? Masters { get; init; }
+
     /// <summary>Куда мозг отдаёт события статистики (<see cref="StatsWatcher"/>); null — не ведём. Поведениям не нужна.</summary>
     internal IStatsSink? Stats { get; init; }
 

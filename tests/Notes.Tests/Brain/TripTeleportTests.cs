@@ -1,0 +1,176 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Notes.Core.Actions;
+using Notes.Core.Brain;
+using Notes.Core.Logging;
+using Notes.Core.Profiles;
+using Notes.Core.Settings;
+using Notes.Core.Travel;
+using Notes.Core.World;
+using Notes.Tests.Fakes;
+using Xunit;
+
+namespace Notes.Tests.Brain;
+
+/// <summary>Дальний поход режима (после смерти, «Старт») идёт через мастера телепортации, если так заметно быстрее (<see cref="TeleportRide"/>).</summary>
+public class TripTeleportTests
+{
+    private static readonly ClassSkills Skills = new() { HealPet = 330, RevivePet = 329, DefaultAttack = 299, NotAttack = [167, 329, 330] };
+    private static readonly Position Town = new(300, 0, 0);
+    private const int MasterTid = 4000;
+
+    private readonly FakeWorld _world = new() { OpenWaypoints = [7] };
+    private readonly FakeActions _actions = new();
+    private readonly List<LogEntry> _log = [];
+    private readonly BotSettings _settings = new();
+    private readonly List<TeleportMaster> _masters = [];
+    private IBotRunner? _brain;
+    private FakeDriver? _driver;
+    private int _seen;
+    // Мастер переносит (false — берёт просьбу и ничего не делает)
+    private bool _masterWorks = true;
+    private Position _pointAt;
+
+    private FakeDriver Driver => _driver ??= new(_actions, _world) { Teleport = true };
+
+    private sealed class ListSink(List<LogEntry> entries) : ILogSink
+    {
+        public void Write(LogEntry entry) => entries.Add(entry);
+    }
+
+    public TripTeleportTests()
+    {
+        _settings.Target.KillMobs = false;
+        _settings.Pet.Enabled = false;
+        _settings.Potions.MpPercent = 0;
+        _settings.Potions.UseHp = false;
+        _settings.Target.ReviveAndReturn = true;
+        _settings.Target.TravelHeight = 30;
+        _settings.Target.NoStartTrip = true;
+    }
+
+    // Центр фарма в farmX м по оси X; мастер стоит у города в 40 м от перса, его точка — в 100 м от центра
+    private void Setup(float farmX)
+    {
+        var farm = new Position(farmX, 0, 0);
+        _settings.Target.FarmPoints = [FarmPoint.At("Поляна", farm)];
+        _settings.Target.FarmCenter = "Поляна";
+        _pointAt = new Position(farmX - 100, 0, 0);
+        var master = new Position(Town.X + 40, 0, 0);
+        _masters.Add(new TeleportMaster(MasterTid, "Мастер", master, [new TeleportPoint(2, 7, "У поляны", _pointAt, 200)]));
+        _world.Npcs.Add(new NpcInfo(0x80104000, 0x80104000, NpcKind.Npc, NpcState.Standing, 0, master, "Мастер", 0) { Tid = MasterTid });
+    }
+
+    private IBotRunner Brain => _brain ??= BotModes.Create(BotMode.FarmMobs, new ActionRunner(new GameControl(_actions, driver: Driver), NullLogger.Instance),
+        Skills, _settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1), land: FakeLand.Flat(),
+        masters: _ => _masters);
+
+    private void Tick()
+    {
+        Brain.Tick(_world.Wait(0.25).Snapshot());
+        foreach (var call in _actions.Calls.Skip(_seen).ToList())
+        {
+            if (call == "revive-town")
+            {
+                _world.Hp = _world.MaxHp;
+                _world.Position = Town;
+            }
+            else if (call == "teleport 2" && _masterWorks)
+                _world.Position = _pointAt;
+        }
+        _seen = _actions.Calls.Count;
+    }
+
+    private void TickFor(double seconds)
+    {
+        for (var t = 0.0; t < seconds; t += 0.25)
+            Tick();
+    }
+
+    private void Die()
+    {
+        _world.Hp = 0;
+        TickFor(1);
+        TickFor(25);
+    }
+
+    private bool Logged(string text) => _log.Any(e => e.Message.Contains(text));
+
+    private IEnumerable<string> Drives => _actions.Calls.Where(c => c.StartsWith("drive") && !c.Contains("отпущен") && !c.Contains("стоять") && !c.Contains("цель"));
+
+    [Fact]
+    public void AfterDeathMasterNearby_AsksForPointThenFliesFromIt()
+    {
+        // Фарм в 2 км от города: пешком ~550 с, через мастера в 40 м и точку в 100 м от места ~55 с
+        Setup(2300);
+
+        Die();
+
+        var calls = _actions.Calls;
+        var ask = calls.IndexOf("teleport 2");
+        Assert.True(ask > 0, string.Join("; ", calls));
+        Assert.StartsWith("drive (340,0; 0,0; h 0,0) дальность", calls.Skip(calls.IndexOf("revive-town")).First(c => c.StartsWith("drive")));
+        // К месту — только после переноса, и уже от точки
+        Assert.DoesNotContain(calls.Take(ask), c => c.StartsWith("drive (2300"));
+        Assert.Equal("drive (2300,0; 0,0; h 0,0) воздух сесть — места", Drives.Last());
+        Assert.True(Logged("Дальний поход (места) — телепорт:"));
+        Assert.True(Logged("Вернулся на место"));
+    }
+
+    [Fact]
+    public void SwitchOff_WalksAsBefore()
+    {
+        Setup(2300);
+        _settings.Walk.Teleport = false;
+
+        Die();
+
+        Assert.DoesNotContain("teleport 2", _actions.Calls);
+        Assert.Equal(["drive (2300,0; 0,0; h 0,0) воздух сесть — места"], Drives.Where(d => d.Contains("2300")));
+        Assert.True(Logged("Вернулся на место"));
+    }
+
+    [Fact]
+    public void MasterRefuses_AsksFewTimesThenWalksWithoutLoop()
+    {
+        Setup(2300);
+        _masterWorks = false;
+
+        Die();
+        TickFor(30);
+
+        Assert.Equal(NpcDealTries, _actions.Calls.Count(c => c == "teleport 2"));
+        Assert.True(Logged("не вышел"));
+        Assert.Equal("drive (2300,0; 0,0; h 0,0) воздух сесть — места", Drives.Last());
+        Assert.True(Logged("Вернулся на место"));
+    }
+
+    private const int NpcDealTries = 3;
+
+    [Fact]
+    public void GoalNear_NoTeleport()
+    {
+        // Центр в 100 м от города: ближе порога, мастера не ищем
+        Setup(400);
+
+        Die();
+
+        Assert.DoesNotContain("teleport 2", _actions.Calls);
+        Assert.DoesNotContain(_log, e => e.Message.Contains("Дальний поход"));
+        Assert.Equal("drive (400,0; 0,0; h 0,0) воздух сесть — места", Drives.Last());
+    }
+
+    [Fact]
+    public void Attacked_NoTeleport()
+    {
+        Setup(2300);
+        _world.Npcs.Add(new NpcInfo(0x80105000, 0x80105000, NpcKind.Mob, NpcState.Standing, FakeWorld.HostWid, new Position(310, 0, 0), "Волк", 0) { Tid = 1 });
+
+        Die();
+
+        Assert.DoesNotContain("teleport 2", _actions.Calls);
+        Assert.True(Logged("на нас напали — телепорт не ищу"));
+        Assert.Equal("drive (2300,0; 0,0; h 0,0) воздух сесть — места", Drives.Last());
+    }
+}

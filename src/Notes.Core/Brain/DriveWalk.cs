@@ -162,6 +162,39 @@ public sealed class DriveWalk
     /// <summary>Цены пути по настройкам «Автопуть» (мозг и агент).</summary>
     public static NavCosts Costs(Settings.WalkSettings walk) => new() { Jumps = walk.Jumps, DirectWhileBuilding = walk.DirectWhileBuilding };
 
+    /// <summary>
+    /// Идти водителем (в воздухе — лётом); уже идём так же (те же опции: моб того же вида, места мобов) — цель сдвинулась: новый
+    /// путь водитель возьмёт сам (сдвиг &gt; 3 м, не чаще 1 с); к другому — новый поход. Лётом — в воздухе и (<paramref name="choose"/>)
+    /// когда так решит «Использовать полёт» (<see cref="FlightChoice"/>): пока решения нет — пешком, решило лететь — опции другие,
+    /// поход заново лётом.
+    /// </summary>
+    public static bool To(BrainContext c, Position goal, DriveOptions options, bool choose = true)
+    {
+        // Обход агра и запас — по настройке «Автопуть», как у боя и сбора
+        options = options with { Costs = Costs(c), AvoidAggro = c.Settings.Walk.AvoidAggro, AggroMargin = c.Settings.Walk.AggroMargin };
+        if (c.World.Host.Flying == true)
+            options = options with { Air = new AirCosts() };
+        else if (choose)
+            options = options with { Air = c.Flight.Air(c, goal) };
+        // Сесть у цели — только лётом (пешком и так на земле)
+        options = options with { Land = options.Land && options.Air is not null };
+        if (c.Mine.OfType<DriveAction>().FirstOrDefault() is { } going && going.Options == options)
+        {
+            if (going.Goal != goal)
+                going.MoveGoal(goal);
+            return true;
+        }
+
+        return c.Replace(new DriveAction(goal, options)) is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
+    }
+
+    /// <summary>Забыть свои ходы и походы: перс встаёт, ход свободен (перед «привет» NPC игра принимает «стоять» одним ходом).</summary>
+    public static void Forget(BrainContext c)
+    {
+        foreach (var walking in c.Mine.Where(a => a is MoveAction or DriveAction).ToList())
+            c.Forget(walking);
+    }
+
     /// <summary>Итог своего действия (поведение отдаёт все свои итоги — чужие походы здесь не в счёт).</summary>
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {

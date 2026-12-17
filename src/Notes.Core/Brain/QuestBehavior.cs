@@ -139,22 +139,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     // Окно на месте задания, которое уже видели (текст и варианты): каждое — один раз
     private string? _seenWindow;
 
-    // Телепорт по дороге: для какого шага уже решали (телепорт или пешком), текущая поездка, точки и мастера, с которыми не вышло
+    // Телепорт по дороге: для какого шага уже решали (телепорт или пешком) и сама поездка (точки и мастера, с которыми не вышло)
     private (QuestStepKind Kind, int Quest)? _tripFor;
-    private Trip? _trip;
-    private readonly HashSet<int> _tripRefused = [];
-    private readonly HashSet<int> _noMaster = [];
-    // После телепорта перс у точки ближе этого, м (как у агента)
-    private const float AtPoint = 20f;
-    // Мастер стоит не точно на месте из файла: ищем его в снимке не дальше, м; дошли ближе Arrived, а его нет — мастера там нет
-    private const float MasterSearch = 30f;
-    private const float Arrived = 8f;
-
-    private sealed class Trip(TeleportChoice choice)
-    {
-        public TeleportChoice Choice { get; } = choice;
-        public NpcDeal? Deal { get; set; }
-    }
+    private readonly TeleportRide _ride = new();
 
     public QuestBehavior(QuestGuide guide) => _guide = guide;
 
@@ -164,7 +151,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     /// <summary>
     /// Свой разговор с NPC (взять, сдать, шаги после сдачи, телепорт) или ждём на месте задания: окно NPC — наше, его не трогают.
     /// </summary>
-    public string? InMiddle => _stage != Stage.Idle || _trip?.Deal is not null ? "говорю с NPC"
+    public string? InMiddle => _stage != Stage.Idle || _ride.Talking ? "говорю с NPC"
         : _zoneWait is { Kind: QuestStepKind.Do } ? "жду на месте задания" : null;
 
     public bool Tick(BrainContext c)
@@ -393,10 +380,10 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             if (!mob.Offset.WithinOnFoot(CastRange, NpcStop))
             {
                 c.Fight.Prey = 0;
-                return Walk(c, mob.Position, new DriveOptions { Reach = CastRange - 3, What = mob.Name }, choose: false);
+                return DriveWalk.To(c, mob.Position, new DriveOptions { Reach = CastRange - 3, What = mob.Name }, choose: false);
             }
 
-            ForgetWalk(c);
+            DriveWalk.Forget(c);
             c.Fight.Prey = mob.Wid;
             Status += $" — бой: {mob.Name}";
             return w.Host.TargetWid == mob.Wid || c.Submit(new SelectTargetAction(mob));
@@ -430,7 +417,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         }
 
         Status += " — ищу";
-        return Walk(c, fresh.OrderBy(s => s.HorizontalDistanceTo(here)).First(), new DriveOptions { Tolerance = SpotTolerance, What = where });
+        return DriveWalk.To(c, fresh.OrderBy(s => s.HorizontalDistanceTo(here)).First(), new DriveOptions { Tolerance = SpotTolerance, What = where });
     }
 
     // «Собрать» предметы, которые дают ресурсы: копаем ближайший такой ресурс (подойти водителем на дальность копания, потом
@@ -462,9 +449,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
 
         Status += $" — {resource.Name}";
         if (!resource.Offset.WithinOnFoot(Reach.Gather, NpcStop))
-            return Walk(c, resource.Position, new DriveOptions { Reach = Reach.Gather, What = resource.Name });
+            return DriveWalk.To(c, resource.Position, new DriveOptions { Reach = Reach.Gather, What = resource.Name });
 
-        ForgetWalk(c);
+        DriveWalk.Forget(c);
         if (c.Runner.BodyBusy(w) is not null)
             return true;
         var sent = c.Send(new GatherAction(resource));
@@ -487,7 +474,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             return c.RequestStop($"Задание {QuestPlanner.Title(quest)}: не знаю, где место — останавливаюсь");
         if (_unreachable.Contains(at))
             return Block(c, quest, $"месту задания {QuestPlanner.Title(quest)}");
-        return Walk(c, at, new DriveOptions { Tolerance = SpotTolerance, Land = true, What = $"месту задания {QuestPlanner.Title(quest)}" });
+        return DriveWalk.To(c, at, new DriveOptions { Tolerance = SpotTolerance, Land = true, What = $"месту задания {QuestPlanner.Title(quest)}" });
     }
 
     // На месте задания ждём, пока игра засчитает: открыла окно с одним вариантом — отвечаем им здесь (засчитывает ответ на месте,
@@ -564,7 +551,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     // Ни до одного места цели не дойти — задание в сторону (план заново: другие задания), сказать один раз
     private bool Block(BrainContext c, QuestInfo quest, string where)
     {
-        ForgetWalk(c);
+        DriveWalk.Forget(c);
         if (_blocked.Add(quest.Id))
             c.Log.Warning($"Задание {QuestPlanner.Title(quest)}: не дойти к {where} — делаю другие");
         _plan = null;
@@ -596,13 +583,13 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             _plan = null;
             return true;
         }
-        return Walk(c, zone.At.Value, new DriveOptions { Tolerance = SpotTolerance, Land = true, What = $"зоне, где выдают {QuestPlanner.Title(quest)}" });
+        return DriveWalk.To(c, zone.At.Value, new DriveOptions { Tolerance = SpotTolerance, Land = true, What = $"зоне, где выдают {QuestPlanner.Title(quest)}" });
     }
 
     // Стоим в зоне шага: сколько уже ждём игру (пришли только что — ноль). Поход — забыть
     private TimeSpan InZone(BrainContext c, QuestStepKind kind, QuestInfo quest)
     {
-        ForgetWalk(c);
+        DriveWalk.Forget(c);
         if (_zoneWait is not { } z || z.Kind != kind || z.Quest.Id != quest.Id)
             _zoneWait = (kind, quest, _journal, c.Now);
         return c.Now - _zoneWait.Value.Since;
@@ -674,7 +661,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         if (npc is { Offset.Direct: <= Reach.Npc })
         {
             (_highSince, _npcDrive) = (null, null);
-            ForgetWalk(c);
+            DriveWalk.Forget(c);
             if (c.Runner.BodyBusy(w) is not null)
                 return true;
             if (c.Send(new NpcHelloAction(npc.Wid)) != SubmitStatus.Sent)
@@ -701,7 +688,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         var point = npc?.Position ?? _guide.Points.Nearest((int)npcTid, w.Host.Position);
         if (point is null)
             return c.RequestStop($"Не знаю, где {name} ({what}) — останавливаюсь");
-        var walking = Walk(c, point.Value, new DriveOptions { Reach = Reach.NpcApproach, Near = point, What = name });
+        var walking = DriveWalk.To(c, point.Value, new DriveOptions { Reach = Reach.NpcApproach, Near = point, What = name });
         _npcDrive = c.Mine.OfType<DriveAction>().FirstOrDefault();
         return walking;
     }
@@ -813,111 +800,33 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         return true;
     }
 
-    // Новый шаг с местом — раз решить, быстрее ли через мастера телепортации (TeleportPlan: открытые точки, мастера и за краем
-    // снимка); телепорт — дойти до мастера, попросить точку (NpcDeal), дальше шаг как обычно. Не вышло — пешком
+    // Новый шаг с местом — раз решить, быстрее ли через мастера телепортации (TeleportRide); телепорт — дойти до мастера, попросить
+    // точку, дальше шаг как обычно. Не вышло — пешком
     private bool Teleport(BrainContext c, QuestPlanStep step)
     {
-        if (_trip is null)
+        if (!_ride.Active)
         {
-            if ((step.Kind, step.Quest.Id) == _tripFor || _guide.Masters is null || !c.Settings.Walk.Teleport)
+            if ((step.Kind, step.Quest.Id) == _tripFor || !TeleportRide.Allowed(c))
                 return false;
             // Места нет (карточек нет на сервере) — NPC шага по файлу клиента, как у Visit
             var npcTid = step.Kind switch { QuestStepKind.TurnIn => step.Quest.AwardNpc, QuestStepKind.Take => step.Quest.GiverNpc, _ => 0u };
             if ((step.Place?.At ?? (npcTid == 0 ? null : _guide.Points.Nearest((int)npcTid, c.World.Host.Position))) is not { } goal)
                 return false;
-            var w = c.World;
-            var masters = _guide.Masters(w).Where(m => !_noMaster.Contains(m.Tid)).ToList();
-            // Без телепорта — время по оценке водителя (пешком, с «Использовать полёт» — или лётом); пока считает — ждём
-            float? direct = null;
-            if (masters.Count > 0 && !c.Flight.Seconds(c, goal, out direct))
+            if (_ride.Begin(c, goal, $"Задания: {step.What}") is not { } go)
             {
                 Status = $"задания: {step.What} — считаю путь";
                 return true;
             }
             _tripFor = (step.Kind, step.Quest.Id);
-            var choice = TeleportPlan.Choose(w.Host.Position, goal, masters, w.Host.Money, w.Host.RunSpeed ?? NavCosts.RunSpeed, _tripRefused,
-                out var why, w.OpenWaypoints, direct);
-            c.Log.Info($"Задания: {step.What} — {why}");
-            if (choice is null)
+            if (!go)
                 return false;
-            _trip = new Trip(choice);
-        }
-        return Travel(c, _trip);
-    }
-
-    private bool Travel(BrainContext c, Trip trip)
-    {
-        var (master, point) = (trip.Choice.Master, trip.Choice.Point);
-        Status = $"задания: телепорт в «{point.Name}» — {master.Name}";
-        if (trip.Deal is null)
-        {
-            var w = c.World;
-            var npc = w.Npcs.Where(n => n.Tid == master.Tid && !n.IsDead && n.Position.HorizontalDistanceTo(master.At) <= MasterSearch)
-                .OrderBy(n => n.Offset.Direct).FirstOrDefault();
-            if (npc is null)
-            {
-                if (w.Host.Position.HorizontalDistanceTo(master.At) > Arrived)
-                    return Walk(c, master.At, new DriveOptions { Reach = Reach.NpcApproach, Near = master.At, What = master.Name });
-                c.Log.Warning($"Задания: {master.Name} у места из файла клиента нет — иду пешком");
-                _noMaster.Add(master.Tid);
-                return Abandon(c);
-            }
-            ForgetWalk(c);
-            // Номер строки — из списка видимого мастера (у мастера по файлу он тот же)
-            var p = npc.Teleports?.FirstOrDefault(t => t.Id == point.Id) ?? point;
-            trip.Deal = new NpcDeal(npc.Tid, p.Id, $"телепорт в «{p.Name}»", () => new NpcTeleportAction(p.Index, p.Name),
-                s => s.Host.Position.HorizontalDistanceTo(p.Position) <= AtPoint, $"Телепорт в «{p.Name}» ✓", $"телепортировал в «{p.Name}»");
         }
 
-        switch (trip.Deal.Tick(c))
-        {
-            case DealStep.Going:
-                return true;
-            case DealStep.Failed:
-                c.Log.Warning($"Задания: телепорт в «{point.Name}» не вышел ({trip.Deal.Failed}) — больше её не прошу, иду пешком");
-                _tripRefused.Add(point.Id);
-                return Abandon(c);
-        }
-        // Перс у точки — план заново (ближайшее — уже отсюда)
-        (_trip, _plan) = (null, null);
+        if (_ride.Step(c) == RideStep.Done)
+            // Перс у точки — план заново (ближайшее — уже отсюда)
+            _plan = null;
+        Status = $"задания: {_ride.Status}";
         return true;
-    }
-
-    private bool Abandon(BrainContext c)
-    {
-        _trip = null;
-        ForgetWalk(c);
-        return true;
-    }
-
-    // Идти водителем (в воздухе — лётом); уже идём так же (те же опции: моб того же вида, места мобов) — цель сдвинулась: новый
-    // путь водитель возьмёт сам (сдвиг > 3 м, не чаще 1 с); к другому — новый поход
-    // Лётом — в воздухе и (choose) когда так решит «Использовать полёт» (FlightChoice): пока решения нет — пешком, решило лететь —
-    // опции другие, поход заново лётом
-    private static bool Walk(BrainContext c, Position goal, DriveOptions options, bool choose = true)
-    {
-        // Обход агра и запас — по настройке «Автопуть», как у боя и сбора
-        options = options with { Costs = DriveWalk.Costs(c), AvoidAggro = c.Settings.Walk.AvoidAggro, AggroMargin = c.Settings.Walk.AggroMargin };
-        if (c.World.Host.Flying == true)
-            options = options with { Air = new AirCosts() };
-        else if (choose)
-            options = options with { Air = c.Flight.Air(c, goal) };
-        // Сесть у цели — только лётом (пешком и так на земле)
-        options = options with { Land = options.Land && options.Air is not null };
-        if (c.Mine.OfType<DriveAction>().FirstOrDefault() is { } going && going.Options == options)
-        {
-            if (going.Goal != goal)
-                going.MoveGoal(goal);
-            return true;
-        }
-
-        return c.Replace(new DriveAction(goal, options)) is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
-    }
-
-    private static void ForgetWalk(BrainContext c)
-    {
-        foreach (var walking in c.Mine.Where(a => a is MoveAction or DriveAction).ToList())
-            c.Forget(walking);
     }
 
     // Цель по мобу выполнена: с него падает предмет — хватает ли их в сумке заданий; иначе — убито ли сколько нужно
@@ -935,6 +844,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
+        _ride.OnOutcome(outcome);
         if (outcome.Action is GatherAction gather && outcome.Status != ActionStatus.Confirmed)
             _badMines.Add(gather.Item.Id);
         // Водитель не довёл: место — больше не идём; ресурс, к которому шли, — не берём
@@ -963,9 +873,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         _zoneWait = null;
         _later.Clear();
         _seenWindow = null;
-        (_trip, _tripFor) = (null, null);
-        _tripRefused.Clear();
-        _noMaster.Clear();
+        _tripFor = null;
+        _ride.Reset();
         _skip.Clear();
         _visited.Clear();
         _unreachable.Clear();

@@ -226,7 +226,7 @@ public sealed partial class ClientConnection : IDisposable
             var travel = Travel(map?.Folder ?? MapInfo.MainWorld);
             var quests = mode == BotMode.LevelUp ? LoadQuestGuide() with
                 {
-                    Card = QuestCard, Mines = Mines, Masters = TeleportMasters, Gear = tid => Catalog().Shops.Wearable(tid),
+                    Card = QuestCard, Mines = Mines, Gear = tid => Catalog().Shops.Wearable(tid),
                     RewardGear = _profile.RewardGear,
                 }
                 : null;
@@ -236,7 +236,7 @@ public sealed partial class ClientConnection : IDisposable
             var runner = new ActionRunner(new GameControl(calls.Caller, new WindowKeys(_game.Pid), _requests, driver), _logger.For(LogSources.Actions));
             var brain = made = BotModes.Create(mode, runner, _profile.Skills, settings, _logger.For(LogSources.Brain), _profile.GatherTools, routeStart,
                 quests: quests, stats: stats, gone: gone,
-                drainMark: drainMark, alert: alert, land: travel.Land, killedByPlayer: killedByPlayer);
+                drainMark: drainMark, alert: alert, land: travel.Land, killedByPlayer: killedByPlayer, masters: TeleportMasters);
             var memoryLog = _logger.For(LogSources.Memory);
             var inspector = new ProcessInspector(_game);
             var guard = new GameMemoryGuard(inspector.QueryFreeMemory, memoryLog);

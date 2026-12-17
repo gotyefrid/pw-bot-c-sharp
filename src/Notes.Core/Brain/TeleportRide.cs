@@ -1,0 +1,156 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Notes.Core.Actions;
+using Notes.Core.Brain.Follow;
+using Notes.Core.Logging;
+using Notes.Core.Travel;
+using Notes.Core.World;
+
+namespace Notes.Core.Brain;
+
+public enum RideStep
+{
+    /// <summary>Идём к мастеру или говорим с ним: ход занят.</summary>
+    Going,
+    /// <summary>Перенесло: перс у точки.</summary>
+    Done,
+    /// <summary>Не вышло (мастера нет, отказал, напали): дальше пешком; причина — в логе.</summary>
+    Abandoned,
+}
+
+/// <summary>
+/// Телепорт по дороге к дальней цели у поведения мозга (задания, дальние походы <see cref="Trip"/>): раз решить, быстрее ли через
+/// мастера (<see cref="TeleportPlan.Choose"/>: открытые точки, мастера из <see cref="BrainContext.Masters"/> — и за краем снимка),
+/// дойти до мастера водителем, попросить точку (<see cref="NpcDeal"/>). Не вышло — мастера нет на месте или отказал: он (точка) в
+/// списке «больше не просим», дальше пешком. Мастера в списке «нет на месте» и отказавшие точки живут, пока жив этот объект.
+/// </summary>
+public sealed class TeleportRide
+{
+    // После телепорта перс у точки ближе этого, м (как у агента)
+    private const float AtPoint = 20f;
+    // Мастер стоит не точно на месте из файла: ищем его в снимке не дальше, м; дошли ближе Arrived, а его нет — мастера там нет
+    private const float MasterSearch = 30f;
+    private const float Arrived = 8f;
+    // К мастеру водитель не довёл столько раз — его нет для нас
+    private const int WalkFails = 3;
+
+    private readonly HashSet<int> _refused = [];
+    private readonly HashSet<int> _noMaster = [];
+    private TeleportChoice? _choice;
+    private NpcDeal? _deal;
+    private int _walkFails;
+
+    /// <summary>Телепорт выбран и ещё не кончился (идём к мастеру, говорим с ним).</summary>
+    public bool Active => _choice is not null;
+
+    /// <summary>Говорим с мастером: окно NPC — наше, его не трогают.</summary>
+    public bool Talking => _deal is not null;
+
+    /// <summary>Что делали на последнем шаге («телепорт в «Точка» — Мастер»); null — телепорт ещё не шёл.</summary>
+    public string? Status { get; private set; }
+
+    /// <summary>Телепорт вообще можно: мастера известны мозгу и включено «Телепорт в дальнем пути».</summary>
+    public static bool Allowed(BrainContext c) => c.Masters is not null && c.Settings.Walk.Teleport;
+
+    /// <summary>
+    /// Решить: телепорт или пешком (строка в лог с <paramref name="what"/>). null — водитель ещё считает путь «своим ходом»:
+    /// спросить на следующем ходу; true — телепорт выбран (дальше <see cref="Step"/>); false — пешком.
+    /// </summary>
+    /// <param name="useFlight">Как пойдёт перс своим ходом: см. <see cref="FlightChoice.Seconds"/>.</param>
+    public bool? Begin(BrainContext c, Position goal, string what, bool? useFlight = null)
+    {
+        var w = c.World;
+        var masters = c.Masters!(w).Where(m => !_noMaster.Contains(m.Tid)).ToList();
+        // Без телепорта — время по оценке водителя (пешком или лётом); пока считает — ждём
+        float? direct = null;
+        if (masters.Count > 0 && !c.Flight.Seconds(c, goal, out direct, useFlight))
+            return null;
+        var choice = TeleportPlan.Choose(w.Host.Position, goal, masters, w.Host.Money, w.Host.RunSpeed ?? NavCosts.RunSpeed, _refused,
+            out var why, w.OpenWaypoints, direct);
+        c.Log.Info($"{what} — {why}");
+        _choice = choice;
+        return choice is not null;
+    }
+
+    /// <summary>Шаг телепорта: к мастеру, просьба точки, ждать перса у точки.</summary>
+    public RideStep Step(BrainContext c)
+    {
+        var (master, point) = (_choice!.Master, _choice.Point);
+        Status = $"телепорт в «{point.Name}» — {master.Name}";
+        if (_deal is null)
+        {
+            var w = c.World;
+            var npc = w.Npcs.Where(n => n.Tid == master.Tid && !n.IsDead && n.Position.HorizontalDistanceTo(master.At) <= MasterSearch)
+                .OrderBy(n => n.Offset.Direct).FirstOrDefault();
+            if (npc is null)
+            {
+                if (_walkFails >= WalkFails)
+                    return Abandon(c, $"к {master.Name} не дойти — иду пешком", master);
+                if (w.Host.Position.HorizontalDistanceTo(master.At) > Arrived)
+                {
+                    DriveWalk.To(c, master.At, new DriveOptions { Reach = Reach.NpcApproach, Near = master.At, What = master.Name });
+                    return RideStep.Going;
+                }
+                return Abandon(c, $"{master.Name} у места из файла клиента нет — иду пешком", master);
+            }
+            DriveWalk.Forget(c);
+            // Номер строки — из списка видимого мастера (у мастера по файлу он тот же)
+            var p = npc.Teleports?.FirstOrDefault(t => t.Id == point.Id) ?? point;
+            _deal = new NpcDeal(npc.Tid, p.Id, $"телепорт в «{p.Name}»", () => new NpcTeleportAction(p.Index, p.Name),
+                s => s.Host.Position.HorizontalDistanceTo(p.Position) <= AtPoint, $"Телепорт в «{p.Name}» ✓", $"телепортировал в «{p.Name}»");
+        }
+
+        switch (_deal.Tick(c))
+        {
+            case DealStep.Going:
+                return RideStep.Going;
+            case DealStep.Failed:
+                c.Log.Warning($"Телепорт в «{point.Name}» не вышел ({_deal.Failed}) — больше её не прошу, иду пешком");
+                _refused.Add(point.Id);
+                // NpcDeal сам закрыл окно мастера
+                return Stop(c, closeWindow: false);
+        }
+        // Перс у точки
+        (_choice, _deal, _walkFails) = (null, null, 0);
+        return RideStep.Done;
+    }
+
+    /// <summary>Итог своего хода: водитель не довёл к мастеру — считаем (после <see cref="WalkFails"/> раз мастера для нас нет).</summary>
+    public void OnOutcome(ActionOutcome outcome)
+    {
+        if (_choice is not null && _deal is null && outcome.Action is DriveAction
+            && outcome.Status is not (ActionStatus.Confirmed or ActionStatus.Cancelled))
+            _walkFails++;
+    }
+
+    /// <summary>Бросить телепорт (напали, поход отменён): водитель встаёт, окно мастера закрыто; дальше пешком.</summary>
+    public RideStep Abort(BrainContext c, string why)
+    {
+        c.Log.Info($"Телепорт: {why} — иду пешком");
+        return Stop(c, closeWindow: true);
+    }
+
+    public void Reset()
+    {
+        (_choice, _deal, _walkFails, Status) = (null, null, 0, null);
+        _refused.Clear();
+        _noMaster.Clear();
+    }
+
+    private RideStep Abandon(BrainContext c, string why, TeleportMaster master)
+    {
+        c.Log.Warning($"Телепорт: {why}");
+        _noMaster.Add(master.Tid);
+        return Stop(c, closeWindow: false);
+    }
+
+    private RideStep Stop(BrainContext c, bool closeWindow)
+    {
+        DriveWalk.Forget(c);
+        if (closeWindow && _deal is not null)
+            c.Send(new NpcDialogCloseAction());
+        (_choice, _deal, _walkFails) = (null, null, 0);
+        return RideStep.Abandoned;
+    }
+}

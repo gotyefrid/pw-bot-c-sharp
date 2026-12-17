@@ -73,17 +73,25 @@ public sealed class FlightChoice
     /// Время до <paramref name="goal"/> по оценке водителя: пешком, а с «Использовать полёт» — быстрейшее из пешком и лётом (со
     /// взлётом). false — водитель ещё считает (спросить на следующем ходу); <paramref name="seconds"/> null — оценки нет.
     /// </summary>
-    public bool Seconds(BrainContext c, Position goal, out float? seconds)
+    /// <param name="useFlight">Как идёт тот, кто спрашивает: true — лётом, если можно (дальний поход режима летит всегда), false — только
+    /// пешком; null — как велит «Использовать полёт».</param>
+    public bool Seconds(BrainContext c, Position goal, out float? seconds, bool? useFlight = null)
     {
         seconds = null;
         if (!Track(c, goal, out var ground, out var air))
             return c.Now - _since >= EstimateWait;
-        var flying = c.World.Host.Flying == true
-                     || c.Settings.Walk.UseFlight && c.Now >= _noFlyUntil && Trip.CanFly(c) && c.World.Host.InWater != true;
-        var byAir = flying && air is { } a ? a + (c.World.Host.Flying == true ? 0 : TakeOffSeconds) : (float?)null;
+        var byAir = Flies(c, useFlight) && air is { } a ? a + (c.World.Host.Flying == true ? 0 : TakeOffSeconds) : (float?)null;
         seconds = ground is { } g && (byAir is null || g < byAir) ? g : byAir;
         return true;
     }
+
+    /// <summary>
+    /// Пойдёт ли перс лётом: уже в воздухе или лететь можно (полётник, сервер умеет, не в воде, не «не взлетел» недавно) и
+    /// <paramref name="useFlight"/> (null — «Использовать полёт») разрешает.
+    /// </summary>
+    public bool Flies(BrainContext c, bool? useFlight = null)
+        => c.World.Host.Flying == true
+           || (useFlight ?? c.Settings.Walk.UseFlight) && c.Now >= _noFlyUntil && Trip.CanFly(c) && c.World.Host.InWater != true;
 
     /// <summary>Лётом (со взлётом) быстрее пешего хотя бы на <see cref="Gain"/>; пешком пути нет, а лётом есть — лететь.</summary>
     public static bool Faster(float? ground, float? air)
