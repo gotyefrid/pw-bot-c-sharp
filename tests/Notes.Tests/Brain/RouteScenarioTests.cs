@@ -2033,6 +2033,74 @@ public class RouteScenarioTests
         Assert.Contains("drive (20,0; 0,0; h 0,0) воздух дальность 3,5 — Железная руда", _actions.Calls);
     }
 
+    // 17.12: пет живёт и на земле, и в воздухе (справочник), у руды наземный волк. Сели у края агра ради волка, позвали пета; пешком до
+    // руды дольше, чем лётом (estimates), — сбор не должен взлетать
+    private void LandedForGroundGuardWithPet(float? ground, float? air)
+    {
+        ResourceWithAggressiveWolf(Habitat.Ground | Habitat.Air);
+        _world.Replace(_world.Npcs.Single(n => n.Name == "Волк"), m => m with { Habitat = Habitat.Ground });
+        Driver.Estimates = (_, _) => (ground, air);
+        _world.Position = new Position(10, 30, 0);
+        Tick();
+        Tick();
+        Assert.Equal("drive (10,0; 0,0; h 30,0) воздух сесть — посадки", _actions.Calls.Last());
+
+        _world.Flying = false;
+        _world.Position = new Position(10, 0, 0);
+        Driver.Finish(DriveStatus.Arrived);
+        for (var i = 0; i < 6 && !_actions.Calls.Contains("summon 1"); i++)
+            Tick();
+        Assert.Contains("summon 1", _actions.Calls);
+
+        _world.SetPets(1, new PetInCage(1, 1, 0) { Habitat = Habitat.Ground | Habitat.Air });
+        _actions.Calls.Clear();
+        for (var i = 0; i < 4; i++)
+            Tick();
+    }
+
+    [Fact]
+    public void LandedForGroundGuard_WalksToResourceEvenIfFlyingIsFaster()
+    {
+        LandedForGroundGuardWithPet(20f, 5f);
+
+        Assert.DoesNotContain(_actions.Calls, c => c.Contains("воздух"));
+        Assert.Contains("drive (20,0; 0,0; h 0,0) дальность 3,5 — Железная руда", _actions.Calls);
+        Assert.Contains(_log, e => e.Message == "К Железная руда: пешком 20 с, лётом 7 с — иду пешком (сели ради сторожа)");
+    }
+
+    [Fact]
+    public void LandedForGroundGuard_NoWalkingPathMeansFlight()
+    {
+        LandedForGroundGuardWithPet(null, 5f);
+
+        Assert.Contains(_log, e => e.Message == "К Железная руда: пешком пути нет, лётом 7 с — взлетаю");
+        Assert.Contains("drive (20,0; 0,0; h 0,0) воздух дальность 3,5 — Железная руда", _actions.Calls);
+    }
+
+    [Fact]
+    public void LandedForGroundGuard_GuardGoneBeforeTakeOffMeansChoiceByTime()
+    {
+        // Сторож ушёл, пока садились и звали пета, — выбор «пешком или лётом» по времени, как без сторожа
+        ResourceWithAggressiveWolf(Habitat.Ground | Habitat.Air);
+        _world.Replace(_world.Npcs.Single(n => n.Name == "Волк"), m => m with { Habitat = Habitat.Ground });
+        Driver.Estimates = (_, _) => (20f, 5f);
+        _world.Position = new Position(10, 30, 0);
+        Tick();
+        Tick();
+        _world.Flying = false;
+        _world.Position = new Position(10, 0, 0);
+        Driver.Finish(DriveStatus.Arrived);
+        for (var i = 0; i < 6 && !_actions.Calls.Contains("summon 1"); i++)
+            Tick();
+        _world.SetPets(1, new PetInCage(1, 1, 0) { Habitat = Habitat.Ground | Habitat.Air });
+        _world.Npcs.RemoveAll(n => n.Name == "Волк");
+        _actions.Calls.Clear();
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.Contains(_log, e => e.Message == "К Железная руда: пешком 20 с, лётом 7 с — взлетаю");
+    }
+
     [Fact]
     public void PetWaitCountsOnlyOwnWaiting()
     {

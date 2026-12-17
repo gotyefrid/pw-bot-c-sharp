@@ -246,7 +246,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
 
         if (_petFor != resource.Id)
         {
-            (_petFor, _petSince, _petAsked, _petGaveUp) = (resource.Id, null, false, false);
+            (_petFor, _petSince, _petAsked, _petGaveUp, _landFor) = (resource.Id, null, false, false, null);
             _land.Stop(c);
         }
         // Сели — посадка кончилась, когда её кончил водитель: слез с полётника — ещё падает, а «стоять» и призыв на лету игра
@@ -336,6 +336,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             return false;
 
         _petAsked = true;
+        _landFor = resource.Id;
         Status = "сажусь, чтобы позвать наземного пета";
         switch (Land(c, host, margin, out var started))
         {
@@ -366,6 +367,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             return false;
 
         Status = "сажусь у края агра — пет уже призван";
+        _landFor = resource.Id;
         switch (Land(c, host, margin, out var started))
         {
             case DriveStatus.Walking:
@@ -456,8 +458,12 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             c.Log.Info($"К {resource.Name} — пешком: с наземным петом");
             return false;
         }
+        // Сели ради сторожа этого ресурса, а он ещё здесь — к ресурсу пешком с петом, какой бы ни была среда пета: правило выше
+        // берёт только пета, который по справочнику живёт на земле и не в воздухе (у «и там, и там» среды нет — взлетали в агр без пета).
+        // Пути пешком нет — решает оценка ниже
+        var landed = _landFor == resource.Id && !_petGaveUp && Guards(c, resource, c.Settings.Walk.AggroMargin).Count > 0;
         // Всё лётом — взлетаем, если до ресурса не пара шагов
-        if (_scope.AlwaysFly(c))
+        if (!landed && _scope.AlwaysFly(c))
         {
             _takeOffFor = resource.Id;
             if (host.HorizontalDistanceTo(resource.Position) <= Reach.Gather + 1)
@@ -482,9 +488,9 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             return false;
         var flying = airSeconds + TakeOffSeconds;
         var walkText = ground is { } g ? $"пешком {g:0} с" : "пешком пути нет";
-        if (ground is { } walk && walk - flying < TakeOffGain)
+        if (ground is { } walk && (landed || walk - flying < TakeOffGain))
         {
-            c.Log.Info($"К {resource.Name}: {walkText}, лётом {flying:0} с — иду пешком");
+            c.Log.Info($"К {resource.Name}: {walkText}, лётом {flying:0} с — иду пешком{(landed ? " (сели ради сторожа)" : "")}");
             return false;
         }
 
@@ -513,6 +519,8 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     private const float TakeOffSeconds = 1.5f;
     private const float TakeOffGain = 2f;
     private uint? _takeOffFor;
+    // Ради какого ресурса сели (посадка водителем у края агра сторожа); к нему не взлетаем, пока сторож здесь
+    private uint? _landFor;
 
     private bool GiveUpPet(BrainContext c, GroundItem resource, string why)
     {
@@ -705,7 +713,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         _petFor = null;
         _petGaveUp = false;
         _land.Reset();
-        (_takeOffFor, _flyTo, _estimateFor, _estimate, _pathFor) = (null, null, null, null, null);
+        (_takeOffFor, _flyTo, _estimateFor, _estimate, _pathFor, _landFor) = (null, null, null, null, null, null);
         _progressFor = null;
         Status = null;
     }
