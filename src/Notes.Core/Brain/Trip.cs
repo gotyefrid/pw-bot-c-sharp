@@ -40,6 +40,7 @@ public sealed class Trip
     private readonly Spot _to;
     private readonly float _cruise;
     private readonly string _what;
+    private readonly bool _landAside;
     private DriveAction? _drive;
     private bool _arrived;
     private int _fails;
@@ -47,11 +48,14 @@ public sealed class Trip
     /// <param name="cruise">Высота перелёта, как в памяти (0 — без неё).</param>
     /// <param name="walkUpTo">Оба на земле и ближе этого — пешком, м (0 — всегда перелётом, если можно).</param>
     /// <param name="what">К чему идём — для лога водителя и окна.</param>
-    public Trip(BrainContext c, Spot to, float cruise, float walkUpTo = 0, string what = "")
+    /// <param name="landAside">Точка у моба, чей агр её накрывает, — сесть в стороне вне агра, поход кончится там (<see cref="DriveOptions.LandAwayFromGuard"/>).
+    /// false — у того, кто после такого «дошёл» шлёт поход к той же точке заново: взлёт и посадка по кругу.</param>
+    public Trip(BrainContext c, Spot to, float cruise, float walkUpTo = 0, string what = "", bool landAside = true)
     {
         _to = to;
         _cruise = cruise;
         _what = what;
+        _landAside = landAside;
         var host = c.World.Host;
         if (host.Flying == true)
             return;
@@ -130,6 +134,7 @@ public sealed class Trip
         Costs = DriveWalk.Costs(c),
         Air = air ? new AirCosts { Cruise = _cruise > 0 ? _cruise : null } : null,
         Land = air && _to.End == TripEnd.Ground,
+        LandAwayFromGuard = _landAside,
         Dive = _to.End == TripEnd.Water,
     };
 

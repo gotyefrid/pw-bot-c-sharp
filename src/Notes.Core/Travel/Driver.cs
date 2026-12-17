@@ -31,8 +31,11 @@ public interface IDriveControl
     void Jump();
 }
 
-/// <summary>Что вокруг для препятствий пути: NPC и мобы, нападающие сами.</summary>
-public sealed record DriveWorld(IReadOnlyList<NavNpc> Npcs, IReadOnlyList<NavMob> Mobs);
+/// <summary>
+/// Что вокруг для препятствий пути: NPC и мобы, нападающие сами. <paramref name="Guards"/> — сторожа цели (<see cref="DriveWorldOf"/>):
+/// путь их не обходит, но сесть рядом с ними нельзя; null — нет.
+/// </summary>
+public sealed record DriveWorld(IReadOnlyList<NavNpc> Npcs, IReadOnlyList<NavMob> Mobs, IReadOnlyList<NavMob>? Guards = null);
 
 /// <summary>
 /// Водитель: свой поток, шаг ведения (<see cref="GroundDrive"/>) раз в 0,1 с — ход мозга 0,25 с: на 5,1 м/с это 1,3 м, перс
@@ -260,7 +263,7 @@ public sealed class Driver : IDriver, IDisposable
             {
                 _obstaclesAt = now;
                 if (drive is AirDrive air)
-                    air.SetMobs(drive.Options.AvoidAggro ? world.Mobs : []);
+                    air.SetMobs(drive.Options.AvoidAggro ? world.Mobs : [], drive.Options.LandAwayFromGuard ? world.Guards ?? [] : []);
                 else
                 {
                     _map.SetNpcs(world.Npcs);

@@ -137,7 +137,7 @@ public sealed class MeditationBehavior(Func<BrainContext, Spot?>? back = null) :
 
     private bool StartTrip(BrainContext c, Spot to, float cruise, bool toSeat)
     {
-        _trip = new Trip(c, to, cruise, what: toSeat ? "места медитации" : "места");
+        _trip = new Trip(c, to, cruise, what: toSeat ? "места медитации" : "места", landAside: !toSeat);
         _toSeat = toSeat;
         if (toSeat)
             _mustReturn = true;

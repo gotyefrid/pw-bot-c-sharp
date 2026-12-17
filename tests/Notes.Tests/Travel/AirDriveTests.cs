@@ -397,6 +397,48 @@ public class AirDriveTests
     }
 
     [Fact]
+    public void LandsOutOfGuardAggroOfGoal()
+    {
+        // Цель в агре сторожа (его в препятствиях пути нет — к нему и летим): долетел, висит над целью — садится не там, а вне агра
+        // с запасом 2 м; путь к цели — тот же, что без сторожа
+        var goal = new Position(30, 210, 0);
+        var guard = new NavMob(7, new Position(40, 200, 0), 8);
+        var options = new DriveOptions { Air = new AirCosts(), Land = true, AggroMargin = 5 };
+        var plain = new AirDrive(Nav(), Bricks.Flat(200), goal, options, background: false);
+        var plainRun = Go(plain, new AirBody(new Position(-30, 210, 0), 200), 30);
+
+        var body = new AirBody(new Position(-30, 210, 0), 200);
+        var drive = new AirDrive(Nav(), Bricks.Flat(200), goal, options, background: false);
+        drive.SetMobs([], [guard]);
+        var (state, commands, track, log) = Go(drive, body, 60);
+
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.Contains("рядом агр моба", log);
+        Assert.Single(commands, c => c.Move == DriveMove.Land);
+        Assert.False(body.Flying);
+        Assert.InRange(body.At.HorizontalDistanceTo(guard.At), 8 + 5 + 2 - 1, 30);
+        // К цели летел так же, как без сторожа: до первой остановки над ней дорога та же
+        Assert.Equal(plainRun.Track.TakeWhile(p => p.X < 29).Count(), track.TakeWhile(p => p.X < 29).Count());
+        Assert.All(track.TakeWhile(p => p.X < 29), p => Assert.True(Math.Abs(p.Y) < 0.01f, $"{p}"));
+    }
+
+    [Fact]
+    public void LandsOutOfFlyingGuardAggroOfGoal()
+    {
+        // Летающий сторож (OnGround = false) — то же правило: шар не зависит от среды моба
+        var body = new AirBody(new Position(-30, 210, 0), 200);
+        var drive = new AirDrive(Nav(), Bricks.Flat(200), new Position(30, 210, 0),
+            new DriveOptions { Air = new AirCosts(), Land = true, AggroMargin = 5 }, background: false);
+        var guard = new NavMob(7, new Position(40, 215, 0), 8, OnGround: false);
+        drive.SetMobs([], [guard]);
+        var (state, _, _, log) = Go(drive, body, 60);
+
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.Contains("рядом агр моба", log);
+        Assert.InRange(body.At.HorizontalDistanceTo(guard.At), 8 + 5 + 2 - 1, 30);
+    }
+
+    [Fact]
     public void LandsOnDryGroundNotIntoWater()
     {
         // Под целью пруд 20×20 (вода на 1 м): сесть — на ближайшей суше, где воды ближе 5 м нет

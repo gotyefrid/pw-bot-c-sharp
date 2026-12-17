@@ -114,6 +114,8 @@ public sealed class AirDrive : IDrive
     private float _swimFrom;
     private int _swims;
     private IReadOnlyList<NavMob> _mobs = [];
+    // Сторожа цели: пути не помеха (к ним и летим), но сесть рядом нельзя
+    private IReadOnlyList<NavMob> _guards = [];
     // Скорость полёта перса с бафами (null — не прочитана: из цен)
     private float? _fly;
 
@@ -196,8 +198,8 @@ public sealed class AirDrive : IDrive
             _phase = Phase.Fly;
     }
 
-    /// <summary>Шары агра для пути (водитель — раз в 0,5 с из снимка; пустой — не обходить).</summary>
-    public void SetMobs(IReadOnlyList<NavMob> mobs) => _mobs = mobs;
+    /// <summary>Шары агра для пути (водитель — раз в 0,5 с из снимка; пустой — не обходить) и сторожа цели — только для посадки.</summary>
+    public void SetMobs(IReadOnlyList<NavMob> mobs, IReadOnlyList<NavMob>? guards = null) => (_mobs, _guards) = (mobs, guards ?? []);
 
     public DriveStep Tick(DateTime now, DriveHost host)
     {
@@ -570,7 +572,7 @@ public sealed class AirDrive : IDrive
     {
         if (_land.WaterDepth(at.X, at.Y, at.Height) is > 0)
             return "под персом вода";
-        foreach (var m in _mobs)
+        foreach (var m in _mobs.Concat(_guards))
             if (at.HorizontalDistanceTo(m.At) <= m.AggroRadius + _options.AggroMargin)
                 return $"рядом агр моба ({at.HorizontalDistanceTo(m.At):0} м, агр {m.AggroRadius:0} м)";
         return null;
@@ -579,7 +581,7 @@ public sealed class AirDrive : IDrive
     // Где сесть: ближайшая суша (воды ближе 5 м нет) не дальше 40 м, на кольце — дальше всех от края зон агра (с запасом LandSpare)
     private Position? LandingSpot(Position at)
     {
-        var mobs = _mobs;
+        var mobs = _mobs.Concat(_guards).ToList();
         var margin = _options.AggroMargin;
         float Clearance(float x, float y)
             => mobs.Count == 0 ? float.MaxValue : mobs.Min(m => m.At.HorizontalDistanceTo(new Position(x, at.Height, y)) - m.AggroRadius - margin);

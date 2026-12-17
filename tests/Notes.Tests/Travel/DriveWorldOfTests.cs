@@ -75,6 +75,33 @@ public class DriveWorldOfTests
     }
 
     [Fact]
+    public void GuardOfGoalStaysInGuardsWithRealBallForLanding()
+    {
+        // Сторож убран из препятствий пути, но не пропал: водитель в воздухе не сядет в его агр. Шар — настоящий, где моб сейчас
+        Wolf(1, 50);
+        Wolf(2, 50, 40);
+
+        var world = Read(goal: new Position(58, 0, 0));
+
+        Assert.Equal(new NavMob(1, new Position(50, 0, 0), 10), Assert.Single(world.Guards!));
+        Assert.DoesNotContain(world.Mobs, m => m.Id == 1);
+    }
+
+    [Fact]
+    public void WalkingGuardIsOneRealBallInGuards()
+    {
+        // Сторож идёт: в препятствиях ни одного его шара, в сторожах — один, где он сейчас, без шаров вперёд по ходу
+        var wolf = Wolf(1, 4);
+        _world.Position = new Position(100, 0, 0);
+        Walk(wolf, 8, 0, -4, 0);
+
+        var world = Read(goal: new Position(2, 0, 0));
+
+        Assert.Empty(world.Mobs);
+        Assert.Equal(new Position(4, 0, 0), Assert.Single(world.Guards!).At);
+    }
+
+    [Fact]
     public void GuardCountsMarginOfDriver()
     {
         // Цель в 11 м от волка: без запаса — не в агре, с запасом водителя (2 м) — в агре
