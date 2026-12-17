@@ -77,6 +77,18 @@ public class NavTileBuilderTests
     }
 
     [Fact]
+    public void PillarFromBottomAboveWaterIsAvoided()
+    {
+        // Столб 2×2 от дна (−3) до +2 над поверхностью: сетка его видит — на нём пола воды нет, путь по воде идёт в обход
+        var pillar = Bricks.Box(15, 15, -3, 17, 17, 2);
+        var mesh = Mesh(new FakeMap((_, _) => -3, (_, _) => 0, pillar));
+
+        Assert.Equal(NavArea.Water, mesh.AreaAt(8, 16, 0));
+        Assert.Null(mesh.AreaAt(16, 16, 0));
+        Assert.True(mesh.PathExists(8, 16, 0, 24, 16, 0));
+    }
+
+    [Fact]
     public void TreeAndWireAreNotPassable()
     {
         var trunk = Bricks.Box(14, 14, 0, 15, 15, 3, BrushKind.Tree);
