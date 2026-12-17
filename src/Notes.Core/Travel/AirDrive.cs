@@ -613,11 +613,17 @@ public sealed class AirDrive : IDrive
     private bool Swimming(DriveHost host)
         => host.Flying != true && (host.InWater ?? _land.WaterSurface(host.At.X, host.At.Y) is { } s && s - host.At.Height >= 1);
 
-    // Всплыл: поверхность по файлам — ноги на глубине плавания (ниже не держится); не знаем — за SwimPatience поднялся меньше Rose
+    // Всплыл: поверхность по файлам — ноги на глубине плавания перса (SwimBelow), ИЛИ за SwimPatience поднялся меньше Rose и ноги не
+    // глубже самой большой глубины плавания (рослый перс держится ниже SwimBelow; упёршийся под водой в тело — глубже, не всплыл);
+    // поверхности не знаем — только «перестал подниматься»
     private bool Surfaced(DateTime now, Position at)
-        => _land.WaterSurface(at.X, at.Y) is { } surface
-            ? at.Height >= surface - GroundDrive.SwimBelow - SurfaceSlack
-            : _swimAt is { } swum && now - swum >= SwimPatience && at.Height - _swimFrom < Rose;
+    {
+        var surface = _land.WaterSurface(at.X, at.Y);
+        if (surface is { } s && at.Height >= s - GroundDrive.SwimBelow - SurfaceSlack)
+            return true;
+        var stalled = _swimAt is { } swum && now - swum >= SwimPatience && at.Height - _swimFrom < Rose;
+        return stalled && (surface is not { } deep || at.Height >= deep - GroundDrive.SwimBelowMax - SurfaceSlack);
+    }
 
     // Почему здесь не сесть: вода внизу, внизу не встать (круча, тело) или агр моба рядом (наземный подойдёт к севшему: 10.12 сел в 10 м от скорпиона с агром 8 —
     // убит); null — можно

@@ -24,7 +24,7 @@ public class AirDriveTests
         public float Hover;
         public int Hangs;
         public float FallSpeed = 10;
-        private const float SwimBelow = 1.4f;
+        public float SwimBelow = 1.4f;
         public Position At = at;
         public bool Flying;
         public bool HasFlyer = true;
@@ -608,6 +608,33 @@ public class AirDriveTests
         Assert.True(takeOff > 0, log);
         Assert.All(commands.Take(takeOff), c => Assert.Equal(DriveMove.Swim, c.Move));
         Assert.Single(commands, c => c.Move == DriveMove.TakeOff);
+    }
+
+    [Theory]
+    [InlineData(1.4f)]
+    [InlineData(1.75f)]
+    public void TakesOffFromWaterAtOwnSwimDepth(float swimBelow)
+    {
+        // Перс держится на плаву на своей глубине (1,4 — обычный, 1,75 — самый рослый) и выше не поднимается: взлетает
+        var land = new Land((_, _) => 195, [], Bricks.Pool(-100, -100, 200, 205));
+        var body = new AirBody(new Position(0, 205 - swimBelow, 0), 195) { Surface = 205, SwimBelow = swimBelow };
+        var drive = new AirDrive(Nav(), land, new Position(20, 215, 0), new DriveOptions { Air = new AirCosts() }, background: false);
+        var (state, commands, _, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.Single(commands, c => c.Move == DriveMove.TakeOff);
+    }
+
+    [Fact]
+    public void StuckUnderWaterIsNotSurfaced()
+    {
+        // 3 м под водой и выше не поднимается (упёрся в тело): не «всплыл» — «Полёт» не жмём, в итоге «не всплыл»
+        var land = new Land((_, _) => 195, [], Bricks.Pool(-100, -100, 200, 205));
+        var body = new AirBody(new Position(0, 202, 0), 195) { Surface = 205, Frozen = true };
+        var drive = new AirDrive(Nav(), land, new Position(20, 215, 0), new DriveOptions { Air = new AirCosts() }, background: false);
+        var (state, commands, _, _) = Go(drive, body, 60);
+        Assert.Equal(DriveStatus.Failed, state.Status);
+        Assert.Contains("не всплыл", state.Reason);
+        Assert.DoesNotContain(commands, c => c.Move == DriveMove.TakeOff);
     }
 
     [Fact]

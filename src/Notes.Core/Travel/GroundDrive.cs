@@ -197,6 +197,8 @@ public sealed class GroundDrive : IDrive
     public const float FloorGap = 1f;
     // Плывёт на столько ниже поверхности (замер 03.12, 1.4.6), м
     public const float SwimBelow = 1.4f;
+    // Самая большая глубина плавания: у самого рослого перса (у остальных — от SwimBelow до неё), м
+    public const float SwimBelowMax = 1.75f;
     // Без флага памяти: вода над ногами глубже этого — плывёт, м
     private const float SwimDepth = 1f;
     // Плывёт к берегу на своей глубине, пока точка на суше или мели дальше этого, м
