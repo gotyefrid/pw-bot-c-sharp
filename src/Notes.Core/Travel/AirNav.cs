@@ -83,6 +83,10 @@ public sealed class AirNav
     private const float Inset = 0.01f;
     // Отрезок к свободному месту у начала или цели — от точки выше на столько, м
     private const float LiftClear = 0.3f;
+    // Обход шара агра: точка обхода — от центра шара на радиус × эти доли + 1 м. Путь по кубам идёт по граням, а шар внутри большого
+    // пустого куба (на высоте кубы до 512 м) этими гранями не обойти: крюк на сотни метров или путь прямо сквозь шар. Две ступени
+    // «шире»: заходя к точке круто, отрезок задел бы шар, и тогда берём дальше от него
+    private static readonly float[] BypassWidths = [1.15f, 1.4f, 1.8f];
 
     private readonly NavGrid _grid;
     private readonly Func<int, AirMap> _build;
@@ -209,10 +213,12 @@ public sealed class AirNav
         return new NavRoute(status, reason, result) { Length = length, Seconds = length / costs.FlySpeed, Cost = cost };
     }
 
-    // Срез углов: от точки — к самой дальней следующей, до которой прямая свободна и не дороже пути по углам
+    // Срез углов: от точки — к самой дальней следующей, до которой прямая свободна и не дороже пути по углам. Дальше — прямая задевает
+    // шар агра: к самой дальней точке через точку обхода шара (Bypass), если так дешевле пути по углам. Здесь, а не в переборе кубов:
+    // перебор ходит по граням, обход шара внутри куба в нём не выразить, а готовый путь уже знает, где лежат углы и сколько они стоят
     private List<Position> Smooth(List<Position> path, Search search)
     {
-        if (path.Count < 3)
+        if (path.Count < 2)
             return path;
         var along = new float[path.Count];
         for (var i = 1; i < path.Count; i++)
@@ -225,10 +231,49 @@ public sealed class AirNav
             while (to + 1 < path.Count && SegmentFree(path[from], path[to + 1])
                    && search.Cost(path[from], path[to + 1]) <= along[to + 1] - along[from] + CutSlack)
                 to++;
+            for (var far = path.Count - 1; far >= to; far--)
+                if (Bypass(path[from], path[far], along[far] - along[from], search) is { } around)
+                {
+                    result.Add(around);
+                    to = far;
+                    break;
+                }
             result.Add(path[to]);
             from = to;
         }
         return result;
+    }
+
+    // Точка обхода шара агра, который задевает прямая a→b: над шаром (центр + радиус с запасом по высоте; не выше потолка полёта и
+    // свободная по карте) или сбоку на высоте центра — самая дешёвая, у которой оба отрезка свободны и вместе дешевле, чем путь по
+    // углам <paramref name="old"/> (на CutSlack). null — прямая шар не задевает или обойти дешевле нечем
+    private Position? Bypass(Position a, Position b, float old, Search search)
+    {
+        if (search.Hit(a, b) is not var (mob, radius))
+            return null;
+        float dx = b.X - a.X, dy = b.Y - a.Y;
+        var flat = (float)Math.Sqrt(dx * dx + dy * dy);
+        float px = flat < 1e-3f ? 0 : -dy / flat, py = flat < 1e-3f ? 1 : dx / flat;
+        Position? best = null;
+        var bestCost = old - CutSlack;
+        foreach (var width in BypassWidths)
+        {
+            var d = radius * width + 1;
+            foreach (var p in new[]
+            {
+                new Position(mob.X, mob.Height + d, mob.Y),
+                new Position(mob.X + px * d, mob.Height, mob.Y + py * d),
+                new Position(mob.X - px * d, mob.Height, mob.Y - py * d),
+            })
+            {
+                if (p.Height >= AirMap.Ceiling - 1 || !Free(p.X, p.Height, p.Y))
+                    continue;
+                var cost = search.Cost(a, p) + search.Cost(p, b);
+                if (cost < bestCost && SegmentFree(a, p) && SegmentFree(p, b))
+                    (best, bestCost) = (p, cost);
+            }
+        }
+        return best;
     }
 
     /// <summary>Прямая a→b свободна для центра перса (по точкам через 0,5 м).</summary>
@@ -389,6 +434,20 @@ public sealed class AirNav
                     cost += costs.EnterCost;
             }
             return cost;
+        }
+
+        /// <summary>Шар (центр и радиус с запасом), который отрезок a→b задевает, оба конца снаружи; ближайший к a. null — не задевает.</summary>
+        public (Position Mob, float Radius)? Hit(Position a, Position b)
+        {
+            (Position, float)? hit = null;
+            var near = float.MaxValue;
+            foreach (var m in mobs)
+            {
+                var r = m.AggroRadius + costs.AggroMargin;
+                if (Distance(a, m.At) > r && Distance(b, m.At) > r && SegmentDistance(a, b, m.At) <= r && Distance(a, m.At) < near)
+                    (hit, near) = ((m.At, r), Distance(a, m.At));
+            }
+            return hit;
         }
 
         public bool InAggro(Position p)

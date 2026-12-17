@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.GameFiles;
@@ -137,6 +138,65 @@ public class AirNavTests
         Assert.Equal(NavRouteStatus.Found, route.Status);
         Assert.DoesNotContain(route.Points, p => p.Area == NavArea.Aggro);
         Assert.True(route.Points.Max(p => p.At.Height) >= 215, $"выше {route.Points.Max(p => p.At.Height):0.0}");
+    }
+
+    // Ближе всего путь к центру шара, м (по отрезкам)
+    private static float Closest(NavRoute route, NavMob mob)
+    {
+        var best = float.MaxValue;
+        for (var i = 1; i < route.Points.Count; i++)
+        {
+            var (a, b) = (route.Points[i - 1].At, route.Points[i].At);
+            for (var t = 0f; t <= 1f; t += 0.01f)
+                best = Math.Min(best, mob.At.DistanceTo(new Position(a.X + (b.X - a.X) * t, a.Height + (b.Height - a.Height) * t, a.Y + (b.Y - a.Y) * t)));
+        }
+        return best;
+    }
+
+    // Шар на прямой a→b: путь не входит в него и длиннее прямой не больше чем на обход шара (два радиуса и запас)
+    private static void AssertBypass(Position a, Position b, NavMob mob, float margin)
+    {
+        var route = Nav().FindPath(a, b, [mob], new AirCosts { AggroMargin = margin });
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        var radius = mob.AggroRadius + margin;
+        var pts = string.Join(" ", route.Points.Select(p => $"({p.At.X:0} {p.At.Height:0} {p.At.Y:0})"));
+        Assert.True(Closest(route, mob) >= radius - 0.01f, $"путь входит в шар: {Closest(route, mob):0.0} < {radius:0.0}: {pts}");
+        Assert.True(route.Length <= a.DistanceTo(b) + 2 * radius + 10, $"длина {route.Length:0.0} при прямой {a.DistanceTo(b):0.0}: {pts}");
+        Assert.DoesNotContain(route.Points, p => p.Area == NavArea.Aggro);
+    }
+
+    [Fact]
+    public void FlyingMobInBigEmptyCubeIsPassedShortly()
+    {
+        // Высоко над землёй кубы карты по сотне метров; шар посреди такого куба: путь по граням давал крюк на 70–100 м вместо обхода шара
+        AssertBypass(P(-200, 450, 0), P(200, 450, 0), new NavMob(1, P(0, 450, 0), 17, OnGround: false), 0);
+    }
+
+    [Fact]
+    public void FlyingMobWithMarginIsPassedShortly()
+    {
+        AssertBypass(P(-200, 650, 0), P(200, 650, 6), new NavMob(1, P(30, 650, 3), 15, OnGround: false), 3);
+    }
+
+    [Fact]
+    public void FlyingMobInSameCubeAsStartAndGoalIsNotCrossed()
+    {
+        // Начало и цель в одном пустом кубе — путь был из двух точек прямо сквозь шар (платил агр) — теперь обход
+        AssertBypass(P(-60, 450, 0), P(60, 450, 0), new NavMob(1, P(0, 450, 0), 17, OnGround: false), 0);
+    }
+
+    [Fact]
+    public void MobNearCeilingIsPassedAtSide()
+    {
+        // Над шаром потолок полёта (710): точка обхода — сбоку на высоте шара
+        AssertBypass(P(-60, 700, 0), P(60, 700, 0), new NavMob(1, P(0, 700, 0), 17, OnGround: false), 0);
+    }
+
+    [Fact]
+    public void GroundMobUnderLowFlightIsPassedOver()
+    {
+        // Наземный моб под низким перелётом (верх шара 217, перелёт 215): над шаром, не сквозь и не крюком
+        AssertBypass(P(-200, 215, 0), P(200, 215, 0), new NavMob(1, P(0, 200, 0), 17), 0);
     }
 
     [Fact]
