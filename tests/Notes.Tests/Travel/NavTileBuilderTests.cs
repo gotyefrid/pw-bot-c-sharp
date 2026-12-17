@@ -128,6 +128,26 @@ public class NavTileBuilderTests
     }
 
     [Fact]
+    public void BodyUnderDeepWaterBlocksSwimmerOnlyIfHigherThanHisLegs()
+    {
+        // Глубина 3 м. Перс плывёт ногами на 1,4…1,75 м ниже поверхности: кирпич 2×2 высотой 2 м (верх на 1 м под водой) ему мешает —
+        // пола над ним нет, путь в обход; низкий кирпич (0,5 м, верх на 2,5 м под водой) — нет, пол над ним есть и путь прямо
+        var tall = Mesh(new FakeMap((_, _) => -3, (_, _) => 0, Bricks.Box(15, 15, -3, 17, 17, -1)));
+        Assert.Equal(NavArea.Water, tall.AreaAt(8, 16, 0));
+        Assert.Null(tall.AreaAt(16, 16, 0));
+        Assert.True(tall.PathExists(8, 16, 0, 24, 16, 0));
+
+        var low = Mesh(new FakeMap((_, _) => -3, (_, _) => 0, Bricks.Box(15, 15, -3, 17, 17, -2.5f)));
+        Assert.Equal(NavArea.Water, low.AreaAt(16, 16, 0));
+
+        // Дно на 1,5 м: перс ещё идёт по нему, камень в ступеньку (0,5 м) не мешает, в метр — мешает
+        var step = Mesh(new FakeMap((_, _) => -1.5f, (_, _) => 0, Bricks.Box(15, 15, -1.5f, 17, 17, -1)));
+        Assert.Equal(NavArea.Water, step.AreaAt(16, 16, 0));
+        var high = Mesh(new FakeMap((_, _) => -1.5f, (_, _) => 0, Bricks.Box(15, 15, -1.5f, 17, 17, -0.5f)));
+        Assert.Null(high.AreaAt(16, 16, 0));
+    }
+
+    [Fact]
     public void TreeAndWireAreNotPassable()
     {
         var trunk = Bricks.Box(14, 14, 0, 15, 15, 3, BrushKind.Tree);

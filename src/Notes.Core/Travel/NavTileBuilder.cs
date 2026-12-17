@@ -77,6 +77,9 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
     // Брод: поверхность воды выше рельефа на столько и больше — над дном (не слита с ним), м
     private const float FordFloat = 0.3f;
 
+    // Тело в глубокой воде — выше рельефа клетки больше чем на столько, м (рельеф внутри клетки неровный), иначе это сам рельеф
+    private const float BodyAbove = 0.3f;
+
     // Край брода у глубокой воды: пол на столько шагов высоты ниже на каждую клетку от неё (Recast бракует клетку, у которой соседи
     // по оси расходятся по высоте больше ступеньки 0,6, — 2 шага = 0,2 м с запасом), и сколько клеток: 6 × 0,2 = 1,2 — глубина брода
     private const int FordEntry = 2, FordEntryCells = 6;
@@ -311,6 +314,10 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
     /// войти: у края брода пол приподнят «лесенкой» — на 0,2 м ниже поверхности на ближней к глубокой клетке и на столько же
     /// ниже с каждой следующей (не ниже дна).
     /// </para>
+    /// <para>
+    /// Тело целиком под глубокой водой мешает плывущему, только если его верх выше ног (<see cref="GroundDrive.SwimBelowMax"/> ниже
+    /// поверхности; у самого дна, мельче этого, — выше ступеньки): клетка поверхности над ним — не пол, путь в обход, как у столба.
+    /// </para>
     /// </summary>
     private void SolidDown(RcHeightfield hf, GroundPatch ground)
     {
@@ -342,11 +349,19 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
                 var deep = wet && surface!.Value - middle >= settings.FordDepth;
                 var ford = wet && !deep;
                 RcSpan? before = null;
+                // Тело в глубокой воде выше ног плывущего (ниже ног — не мешает) — над ним плыть нельзя
+                var legs = deep ? surface!.Value - GroundDrive.SwimBelowMax : 0;
+                var legsTop = deep ? (middle >= legs ? middle + settings.AgentClimb : Math.Max(legs, middle + BodyAbove)) : 0;
+                var swimBlocked = false;
                 for (var span = column; span is not null; span = span.next)
                 {
                     var top = hf.bmin.Y + span.smax * ch;
-                    if (top < lowest - UnderGround || (deep && top < surface!.Value - settings.ShallowWater))
+                    var below = deep && top < surface!.Value - settings.ShallowWater;
+                    if (top < lowest - UnderGround || below)
+                    {
                         span.area = (int)NavArea.Null;
+                        swimBlocked |= below && top > legsTop;
+                    }
                     else if (span.area == (int)NavArea.Water && !deep)
                     {
                         // Над дном брода поверхность воды — не пол (иначе она накроет дно и пол станет на ней); слитая с дном — пол
@@ -362,6 +377,10 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
                     }
                     before = span;
                 }
+                if (swimBlocked)
+                    for (var span = column; span is not null; span = span.next)
+                        if (span.area == (int)NavArea.Water)
+                            span.area = (int)NavArea.Null;
                 if (ford && near![x + z * w] <= FordEntryCells && hf.spans[x + z * w] is { area: (int)NavArea.Ground } floor)
                 {
                     // Верх клетки воды в Recast — не ниже шага над поверхностью
