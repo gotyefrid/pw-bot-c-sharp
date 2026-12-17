@@ -66,8 +66,10 @@ public sealed class TeleportRide
         float? direct = null;
         if (masters.Count > 0 && !c.Flight.Seconds(c, goal, out direct, useFlight))
             return null;
+        // Плечи — как пойдёт перс: летит (или полетит) — по воздуху
+        float? fly = c.Flight.Flies(c, useFlight) ? w.Host.FlySpeed ?? new AirCosts().FlySpeed : null;
         var choice = TeleportPlan.Choose(w.Host.Position, goal, masters, w.Host.Money, w.Host.RunSpeed ?? NavCosts.RunSpeed, _refused,
-            out var why, w.OpenWaypoints, direct);
+            out var why, w.OpenWaypoints, direct, fly);
         c.Log.Info($"{what} — {why}");
         _choice = choice;
         return choice is not null;

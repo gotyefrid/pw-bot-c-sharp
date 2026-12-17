@@ -84,4 +84,30 @@ public class TeleportPlanTests
         Assert.Null(TeleportPlan.Choose(Here, FarGoal, [far], 13000, 5, new HashSet<int>(), out var why));
         Assert.Contains("мастеров телепортации рядом нет", why);
     }
+
+    [Fact]
+    public void FlyingShouldersMakeTeleportWorthIt()
+    {
+        // Своим ходом по оценке водителя 80 с. Плечи бегом (50 и 100 м): ~57 с — не быстрее на 30 с; лётом (5,5 м/с и взлёт): ~45 с — телепорт
+        var run = TeleportPlan.Choose(Here, FarGoal, [Master()], 13000, 5, new HashSet<int>(), out var runWhy, direct: 80);
+        var fly = TeleportPlan.Choose(Here, FarGoal, [Master()], 13000, 5, new HashSet<int>(), out var flyWhy, direct: 80, flySpeed: 5.5f);
+
+        Assert.Null(run);
+        Assert.StartsWith("пешком: телепорт не быстрее заметно", runWhy);
+        Assert.NotNull(fly);
+        Assert.StartsWith("телепорт:", flyWhy);
+        Assert.InRange(fly!.Seconds, 44f, 46f);
+    }
+
+    [Fact]
+    public void ShortShouldersStayOnFootEvenWhenFlying()
+    {
+        // Мастер в 20 м и точка в 20 м от цели — короче порога взлёта: время бегом, как без полёта
+        var master = new TeleportMaster(1, "Мастер", new Position(20, 0, 0), [new TeleportPoint(0, 10, "У цели", new Position(1980, 0, 0), 200)]);
+
+        var onFoot = TeleportPlan.Choose(Here, FarGoal, [master], 13000, 5, new HashSet<int>(), out _);
+        var flying = TeleportPlan.Choose(Here, FarGoal, [master], 13000, 5, new HashSet<int>(), out _, flySpeed: 5.5f);
+
+        Assert.Equal(onFoot!.Seconds, flying!.Seconds);
+    }
 }

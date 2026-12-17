@@ -53,8 +53,10 @@ public sealed class TeleportWalk(Func<Position, TimeSpan, CancellationToken, GoR
         var world = read();
         var here = world.Host.Position;
         var masters = Masters(world, here);
+        // Агент летит, только если уже в воздухе (как и оценка пути без телепорта)
+        float? fly = world.Host.Flying == true ? world.Host.FlySpeed ?? new AirCosts().FlySpeed : null;
         return TeleportPlan.Choose(here, goal, masters, world.Host.Money, world.Host.RunSpeed ?? Travel.NavCosts.RunSpeed, refused, out why,
-            world.OpenWaypoints, masters.Count > 0 ? estimate?.Invoke(here, goal) : null);
+            world.OpenWaypoints, masters.Count > 0 ? estimate?.Invoke(here, goal) : null, fly);
     }
 
     /// <summary>

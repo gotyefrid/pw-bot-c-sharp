@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using Notes.Core.Brain;
 using Notes.Core.World;
 
 namespace Notes.Core.Travel;
@@ -14,7 +15,7 @@ public sealed record TeleportChoice(TeleportMaster Master, TeleportPoint Point, 
 
 /// <summary>
 /// Дальний путь — пешком или через мастера телепортации: дойти до мастера, телепорт, от точки — пешком до цели. Время — по прямой ×
-/// <see cref="Detour"/> на бег, у телепорта ещё <see cref="Overhead"/>; без телепорта — по оценке водителя, если она есть (пешком или лётом). Телепорт — только если быстрее пешего хотя бы на
+/// <see cref="Detour"/> на бег (перс полетит — длинное плечо по прямой на скорости полёта и со взлётом), у телепорта ещё <see cref="Overhead"/>; без телепорта — по оценке водителя, если она есть (пешком или лётом). Телепорт — только если быстрее пешего хотя бы на
 /// <see cref="MinGain"/> с: иначе 200 монет и риск отказа не стоят того. Мастера дальше <see cref="MaxToMaster"/> не смотрим.
 /// <para>
 /// Какие точки игрок уже открыл, бот не знает (у сервера список свой): точка, куда мастер не перенёс, —
@@ -42,10 +43,12 @@ public static class TeleportPlan
     /// Лучший телепорт до цели или null — пешком; <paramref name="why"/> — почему (в лог). <paramref name="money"/> null — денег
     /// не знаем (сервер сам откажет); <paramref name="refused"/> — номера точек (<see cref="TeleportPoint.Id"/>), куда не перенесло;
     /// <paramref name="open"/> — открытые у перса (null — не знаем: пробуем любую); <paramref name="direct"/> — секунды до цели без
-    /// телепорта по оценке водителя (пешком или лётом; null — нет: по прямой × <see cref="Detour"/>).
+    /// телепорта по оценке водителя (пешком или лётом; null — нет: по прямой × <see cref="Detour"/>); <paramref name="flySpeed"/> — скорость
+    /// полёта, если перс полетит (плечи длиннее <see cref="FlightChoice.MinDistance"/> — лётом, со взлётом <see cref="FlightChoice.TakeOffSeconds"/>);
+    /// null — плечи бегом.
     /// </summary>
     public static TeleportChoice? Choose(Position here, Position goal, IEnumerable<TeleportMaster> masters, int? money, float runSpeed,
-        ICollection<int> refused, out string why, IReadOnlyCollection<int>? open = null, float? direct = null)
+        ICollection<int> refused, out string why, IReadOnlyCollection<int>? open = null, float? direct = null, float? flySpeed = null)
     {
         var speed = Math.Max(1f, runSpeed);
         var walk = direct ?? here.HorizontalDistanceTo(goal) * Detour / speed;
@@ -66,7 +69,7 @@ public static class TeleportPlan
                     poor = true;
                     continue;
                 }
-                var seconds = (toMaster + point.Position.HorizontalDistanceTo(goal)) * Detour / speed + Overhead;
+                var seconds = Leg(toMaster, speed, flySpeed) + Leg(point.Position.HorizontalDistanceTo(goal), speed, flySpeed) + Overhead;
                 if (best is null || seconds < best.Seconds)
                     best = new TeleportChoice(master, point, seconds, walk, "");
             }
@@ -89,4 +92,10 @@ public static class TeleportPlan
         why = $"телепорт: {text}";
         return best with { Why = why };
     }
+
+    // Плечо как его пройдёт бот: длинное лётом (по прямой, со взлётом и посадкой), короткое — бегом с обходами
+    private static float Leg(float meters, float runSpeed, float? flySpeed)
+        => flySpeed is { } fly && meters > FlightChoice.MinDistance
+            ? meters / Math.Max(1f, fly) + FlightChoice.TakeOffSeconds
+            : meters * Detour / runSpeed;
 }

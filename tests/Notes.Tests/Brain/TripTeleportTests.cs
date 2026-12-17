@@ -173,4 +173,17 @@ public class TripTeleportTests
         Assert.True(Logged("на нас напали — телепорт не ищу"));
         Assert.Equal("drive (2300,0; 0,0; h 0,0) воздух сесть — места", Drives.Last());
     }
+
+    [Fact]
+    public void FlyingShoulders_TeleportWhereRunningOnesWouldWalk()
+    {
+        // Водитель: своим ходом лётом 80 с (со взлётом 81,5). Плечи бегом (40 и 100 м) — ~53 с, не быстрее на 30 с; лётом — ~43 с
+        Setup(2300);
+        Driver.Estimates = (_, _) => (null, 80f);
+
+        Die();
+
+        Assert.Contains("teleport 2", _actions.Calls);
+        Assert.True(Logged("Дальний поход (места) — телепорт:"));
+    }
 }
