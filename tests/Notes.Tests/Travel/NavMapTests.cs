@@ -566,6 +566,37 @@ public class NavMapTests
     }
 
     [Fact]
+    public void DescentJumpIsChosenForGoalAheadAndVerticalForGoalAtFoot()
+    {
+        // Плита 3 м, x 500…525 (цель дальше 17 м — «прыжок прямо к цели» не берётся): с её края — и отвесный спуск (на 3,5 м от края), и
+        // спуск прыжком (на 12 м, как дуга с высоты 3 м)
+        using var world = new NavWorld(Here, Flat,
+            links: [Link(NavLinkKind.Descent, 523.5f, 520, 3, 527, 520, 0), Link(NavLinkKind.DescentJump, 521, 520, 3, 533, 520, 0)],
+            bodies: [Bricks.Box(500, 515, -1, 525, 525, 3)]);
+
+        // Цель в 20 м за краем: быстрее прыжком (ход вперёд не гасится)
+        var ahead = world.Path(505, 520, 3, 545, 520, 0, WithJumps);
+        Assert.Equal(NavRouteStatus.Found, ahead.Status);
+        var j = IndexOf(ahead, NavArea.DescentJump);
+        Assert.True(j >= 0, string.Join("; ", ahead.Points));
+        Assert.InRange(ahead.Points[j + 1].At.X, 532.5f, 533.5f);
+        Assert.InRange(ahead.Points[j + 1].At.Height, -0.05f, 0.05f);
+        Assert.DoesNotContain(ahead.Points, p => p.Area == NavArea.Descent);
+
+        // «Прыгать» выключено — спуск прыжком недоступен, идёт отвесным
+        var noJumps = world.Path(505, 520, 3, 545, 520, 0);
+        Assert.Equal(NavRouteStatus.Found, noJumps.Status);
+        Assert.True(IndexOf(noJumps, NavArea.Descent) >= 0, string.Join("; ", noJumps.Points));
+        Assert.DoesNotContain(noJumps.Points, p => p.Area == NavArea.DescentJump);
+
+        // Цель у подножия: отвесный и с «Прыгать» (прыжок пролетел бы дальше цели)
+        var foot = world.Path(505, 520, 3, 528.5f, 520, 0, WithJumps);
+        Assert.Equal(NavRouteStatus.Found, foot.Status);
+        Assert.True(IndexOf(foot, NavArea.Descent) >= 0, string.Join("; ", foot.Points));
+        Assert.DoesNotContain(foot.Points, p => p.Area == NavArea.DescentJump);
+    }
+
+    [Fact]
     public void BannedLinkIsNotUsedUntilBanExpires()
     {
         // Спуск с плиты: после запрета этого перехода (промах водителя) путь вниз не идёт через него, цена остатка — «непроходим»;

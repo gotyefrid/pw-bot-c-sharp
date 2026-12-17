@@ -4,7 +4,7 @@ namespace Notes.Core.Travel;
 
 /// <summary>
 /// Вид перехода (off-mesh связи): где перс попадает с одного места сетки на другое не шагом. Числа — в файлах склада, не менять;
-/// у многоугольника перехода вид пола — <see cref="NavLink.AreaOf"/> (5…8).
+/// у многоугольника перехода вид пола — <see cref="NavLink.AreaOf"/> (5…9).
 /// </summary>
 public enum NavLinkKind : byte
 {
@@ -19,6 +19,12 @@ public enum NavLinkKind : byte
 
     /// <summary>Одинарный прыжок по крутому склону (вверх или вниз) — быстрее бега по нему.</summary>
     SlopeJump = 4,
+
+    /// <summary>
+    /// Спуск прыжком: с края вниз с разбега, в воздухе бег к месту посадки, «стоять» над ним нет (ход вперёд не теряется). Кладётся
+    /// рядом с отвесным спуском (<see cref="Descent"/>) там, где прыжок садится дальше.
+    /// </summary>
+    DescentJump = 5,
 }
 
 /// <summary>
@@ -41,10 +47,10 @@ public enum NavLinkFlags : byte
 public readonly record struct NavLink(NavLinkKind Kind, float FromX, float FromH, float FromY, float ToX, float ToH, float ToY, float Radius,
     NavLinkFlags Flags = NavLinkFlags.None)
 {
-    /// <summary>Вид пола многоугольника перехода этого вида: <see cref="NavArea.Descent"/>…<see cref="NavArea.SlopeJump"/>.</summary>
+    /// <summary>Вид пола многоугольника перехода этого вида: <see cref="NavArea.Descent"/>…<see cref="NavArea.DescentJump"/>.</summary>
     public static NavArea AreaOf(NavLinkKind kind) => (NavArea)((int)kind + 4);
 
     /// <summary>Вид перехода по виду пола; не переход — null.</summary>
     public static NavLinkKind? KindOf(NavArea area)
-        => area is >= NavArea.Descent and <= NavArea.SlopeJump ? (NavLinkKind)((int)area - 4) : null;
+        => area is >= NavArea.Descent and <= NavArea.DescentJump ? (NavLinkKind)((int)area - 4) : null;
 }

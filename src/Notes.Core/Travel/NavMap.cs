@@ -84,6 +84,10 @@ public sealed class NavMap : IDriveMap, IDisposable
     private const float CornerCut = 0.5f;
     // Концы перехода в пути — вершины многоугольника перехода: дальше этого по горизонтали — не он, м
     private const float LinkSnap = 0.25f;
+
+    // Путь без отвесных спусков берём вместо пути с ними, если дешевле больше чем на столько
+    private const float DescentGain = 0.5f;
+
     // Запрет перехода: конец точки пути дальше этого от записи склада — другой переход (Detour прижимает начало к многоугольнику), м
     private const float BanSnap = 1f;
     // Прыжок прямо к цели — к цели не дальше этого по горизонтали, м (уступ владельца 1.3.6: цель в 16,0 м от старта)
@@ -315,7 +319,15 @@ public sealed class NavMap : IDriveMap, IDisposable
         => Call(() =>
         {
             Ensure([(from.X, from.Y), (to.X, to.Y)]);
-            return Search(from, to, Filter(costs));
+            var filter = Filter(costs);
+            var route = Search(from, to, filter);
+            // Поиск Detour хранит у многоугольника одно место входа: два перехода в один многоугольник (отвесный спуск у подножия и
+            // спуск прыжком дальше) он сравнивает только по цене самого перехода — прыжок вперёд ему не виден. Путь с отвесным спуском
+            // при разрешённых прыжках сверяем с путём без отвесных (цены обоих — по лучам, как есть)
+            if (route.Status == NavRouteStatus.Found && filter.Costs.Jumps && filter.Costs.Descents && route.Points.Any(p => p.Area == NavArea.Descent)
+                && Search(from, to, Filter(filter.Costs with { Descents = false })) is { Status: NavRouteStatus.Found } other && other.Cost < route.Cost - DescentGain)
+                return other;
+            return route;
         });
 
     /// <summary>
@@ -329,7 +341,7 @@ public sealed class NavMap : IDriveMap, IDisposable
         => RouteCost(from, points.Select(p => new NavPoint(p, NavArea.Ground, p.Height)).ToList(), costs);
 
     /// <summary>
-    /// Цена остатка пути водителя (<see cref="IDriveMap.RouteCost"/>): отрезок после точки с видом перехода (5…8) — ценой перехода
+    /// Цена остатка пути водителя (<see cref="IDriveMap.RouteCost"/>): отрезок после точки с видом перехода (5…9) — ценой перехода
     /// сетки с этими концами (такого нет, не связан или вид выключен в ценах — null). Отрезок от <paramref name="from"/> до первой
     /// точки — всегда по сетке: перс в воздухе посреди перехода не на сетке.
     /// </summary>

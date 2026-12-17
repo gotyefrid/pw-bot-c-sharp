@@ -68,7 +68,7 @@ public static class NavScene
 
     /// <summary>
     /// Сетка, препятствия и переходы (поля JSON без скобок): многоугольники — вид пола и вершины; препятствия — x, h, y, радиус, рост,
-    /// вид, коробка; переходы — вид пола перехода (5…8), связались ли начало и конец (1/0), линия (<see cref="Arc"/>).
+    /// вид, коробка; переходы — вид пола перехода (5…9), связались ли начало и конец (1/0), линия (<see cref="Arc"/>).
     /// </summary>
     internal static void AppendMesh(StringBuilder json, IEnumerable<NavPolygon> polygons, IEnumerable<NavObstacleShape> obstacles,
         IEnumerable<NavLinkState>? links = null)
@@ -150,7 +150,7 @@ import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 const S = /*SCENE*/null;
 const V = (x, h, y) => new THREE.Vector3(x, h, -y);
 const $ = id => document.getElementById(id);
-const AREA = { 1: 0x4caf50, 2: 0x2196f3, 3: 0xffb300, 4: 0xe53935, 5: 0x18ffff, 6: 0xe040fb, 7: 0x7c4dff, 8: 0xeeff41 };
+const AREA = { 1: 0x4caf50, 2: 0x2196f3, 3: 0xffb300, 4: 0xe53935, 5: 0x18ffff, 6: 0xe040fb, 7: 0x7c4dff, 8: 0xeeff41, 9: 0xff9100 };
 const UNLINKED = 0x9e9e9e;
 const points = (a, from, lift) => { const v = []; for (let k = from; k + 2 < a.length; k += 3) v.push(V(a[k], a[k + 1] + lift, a[k + 2])); return v; };
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x1b1f24);

@@ -188,6 +188,78 @@ public class NavLinkFinderTests
         Assert.DoesNotContain(links, l => l.Kind == NavLinkKind.Descent && l.ToH > l.FromH);
     }
 
+    [Theory]
+    [InlineData(3f)]
+    [InlineData(8f)]
+    [InlineData(15f)]
+    public void LedgeHasDescentJumpBesideVerticalDescentAndItLandsFarther(float height)
+    {
+        var links = Links(Ledge(height));
+
+        // Вниз по уступу — на запад (и по диагоналям); часть переходов на кусок отсеивается пределом (MaxPerTile)
+        var vertical = links.Where(l => l.Kind == NavLinkKind.Descent && l.FromH > height - 0.1f && l.ToX < l.FromX).ToList();
+        var leaps = links.Where(l => l.Kind == NavLinkKind.DescentJump && l.ToX < l.FromX).ToList();
+        Assert.NotEmpty(vertical);
+        Assert.NotEmpty(leaps);
+        Assert.All(leaps, l =>
+        {
+            Assert.InRange(l.FromH, height - 0.1f, height + 0.1f);
+            Assert.InRange(l.ToH, -0.1f, 0.1f);
+            // Бег (от первого шага дуги) за время падения с высоты по дуге; дуга считается шагом Dt
+            var time = JumpArc.Normal.LandTime(l.ToH - l.FromH, NavLinkKind.Jump)!.Value;
+            var flat = (float)Math.Sqrt((l.ToX - l.FromX) * (l.ToX - l.FromX) + (l.ToY - l.FromY) * (l.ToY - l.FromY));
+            Assert.InRange(flat, NavCosts.RunSpeed * time - 0.1f, NavCosts.RunSpeed * (time + NavLinkFinder.Dt) + 0.1f);
+            // Дальше отвесного: тот садится сразу за подножием
+            Assert.True(l.ToX < vertical.Min(v => v.ToX) - 3, $"{l} / {vertical.Min(v => v.ToX)}");
+        });
+    }
+
+    [Fact]
+    public void DescentJumpOnLimitedMapUsesItsOwnArc()
+    {
+        // Подземелье с ограниченным прыжком (падение ×4): дуга почти отвесная — садится у подножия, где и отвесный спуск (ближе Same), так
+        // что перехода нет; на обычной карте тот же уступ его даёт
+        Assert.Contains(Build(JumpArc.Normal, Ledge(8), null).Links, l => l.Kind == NavLinkKind.DescentJump);
+
+        var (_, limited) = Build(JumpArc.Limited, Ledge(8), null);
+        Assert.Contains(limited, l => l.Kind == NavLinkKind.Descent);
+        Assert.DoesNotContain(limited, l => l.Kind == NavLinkKind.DescentJump);
+    }
+
+    [Fact]
+    public void DescentJumpIsNotBuiltWhereArcHitsBodyButVerticalDescentRemains()
+    {
+        // Уступ 3 м; поперёк дуги (x 7…11) тело выше самой дуги: прыжка нет, отвесный — есть (садится у подножия, до тела 1,5 м)
+        var wall = Bricks.Box(7, -40, -1, 11, 72, 12);
+        var links = Links(Ledge(3), wall);
+
+        // (у самого тела — свои края: с уступа считаем переходы с высотой старта 3 м)
+        Assert.Contains(links, l => l.Kind == NavLinkKind.Descent && l.FromH < 4 && l.ToX < l.FromX);
+        Assert.DoesNotContain(links, l => l.Kind == NavLinkKind.DescentJump && l.FromH < 4);
+        Assert.Contains(Links(Ledge(3)), l => l.Kind == NavLinkKind.DescentJump);
+    }
+
+    [Fact]
+    public void DescentJumpIsNotBuiltFromHighCliffWhereArcFliesPastReach()
+    {
+        // Обрыв 40 м: дуга падает 4 с и улетает за 16 м — переход не строим (предел дальности и времени не поднимаем), остаётся отвесный
+        var links = Links(Ledge(40));
+
+        Assert.Contains(links, l => l.Kind == NavLinkKind.Descent);
+        Assert.DoesNotContain(links, l => l.Kind == NavLinkKind.DescentJump);
+    }
+
+    [Fact]
+    public void DescentJumpIntoWaterLandsOnSurface()
+    {
+        // Плита-островок 3 м в воде глубиной 3 м: с неё в воду — и спуск, и спуск прыжком (вода — можно сесть)
+        var water = Bricks.Pool(-1024, -1024, 2048, 0);
+        var (_, links) = Build((_, _) => -3, water, Bricks.Box(8, 8, -3, 20, 20, 3));
+
+        Assert.Contains(links, l => l.Kind == NavLinkKind.Descent && Math.Abs(l.ToH) < 0.1f);
+        Assert.Contains(links, l => l.Kind == NavLinkKind.DescentJump && Math.Abs(l.ToH) < 0.1f);
+    }
+
     [Fact]
     public void FromIslandIntoWaterOnlyDescents()
     {

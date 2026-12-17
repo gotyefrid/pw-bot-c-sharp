@@ -155,6 +155,7 @@ public sealed class LiveNav : IDisposable
                         NavLinkKind.Descent => "спуск",
                         NavLinkKind.Jump2 => "двойной прыжок",
                         NavLinkKind.SlopeJump => "прыжок по склону",
+                        NavLinkKind.DescentJump => "спуск прыжком",
                         _ => "прыжок",
                     };
             }
@@ -371,7 +372,7 @@ const PERIOD = 250, MESH_PERIOD = 1000;
 const V = (x, h, y) => new THREE.Vector3(x, h, -y);
 const VP = p => V(p[0], p[1], p[2]);
 const $ = id => document.getElementById(id);
-const AREA = { 1: 0x4caf50, 2: 0x2196f3, 3: 0xffb300, 4: 0xe53935, 5: 0x18ffff, 6: 0xe040fb, 7: 0x7c4dff, 8: 0xeeff41 };
+const AREA = { 1: 0x4caf50, 2: 0x2196f3, 3: 0xffb300, 4: 0xe53935, 5: 0x18ffff, 6: 0xe040fb, 7: 0x7c4dff, 8: 0xeeff41, 9: 0xff9100 };
 const UNLINKED = 0x9e9e9e;
 const points = (a, from, lift) => { const v = []; for (let k = from; k + 2 < a.length; k += 3) v.push([a[k], a[k + 1] + lift, a[k + 2]]); return v; };
 

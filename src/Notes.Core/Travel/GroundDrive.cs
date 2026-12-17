@@ -853,6 +853,7 @@ public sealed class GroundDrive : IDrive
             NavLinkKind.Descent => $"Спуск {-dh:0.#} м: {from} → {to}",
             NavLinkKind.Jump2 => $"Прыжок (двойной) {dh:+0.0;-0.0} м на {flat:0} м",
             NavLinkKind.SlopeJump => $"Прыжок по склону {dh:+0.0;-0.0} м на {flat:0} м",
+            NavLinkKind.DescentJump => $"Спуск прыжком {-dh:0.#} м на {flat:0} м: {from} → {to}",
             _ => $"Прыжок {dh:+0.0;-0.0} м на {flat:0} м",
         });
     }

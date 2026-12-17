@@ -38,6 +38,32 @@ public class JumpStepTests
     }
 
     [Fact]
+    public void DescentJumpNeverStandsOverPlaceAndEndsOnLanding()
+    {
+        // Плита 1,4 м x 10…20: с её края вниз прыжком на 0 в 12 м (x = 20 → 32), «стоять» над местом не даётся — ход вперёд не гасится
+        var step = new JumpStep(NavLinkKind.DescentJump, At(19, 0, 1.4f), At(31, 0), T0);
+        Assert.Equal(DriveMove.Jump, step.Tick(T(0), Host(At(19, 0, 1.4f)), Ground)?.Move);
+        Assert.Equal(new DriveCommand(DriveMove.Run, At(31, 0)), step.Tick(T(0.2f), Host(At(19.5f, 0, 2.6f), 1, 8), Ground));
+        Assert.Null(step.Tick(T(1), Host(At(24, 0, 5), 1, 0), Ground));
+        // Над местом и ближе его «стоять» нет
+        Assert.Null(step.Tick(T(2), Host(At(30.5f, 0, 1.2f), 1, -10), Ground));
+        Assert.Null(step.Tick(T(2.1f), Host(At(31, 0, 0.5f), 1, -10), Ground));
+        Assert.False(step.Done);
+        // Сел: счётчик прыжков 0 и опора под ногами — шаг кончен, следующая точка пути сразу
+        Assert.Null(step.Tick(T(2.2f), Host(At(31, 0, 0)), Ground));
+        Assert.True(step.Done);
+        Assert.False(step.NoTakeoff);
+    }
+
+    [Fact]
+    public void DescentJumpTurnsBeforePressLikeJump()
+    {
+        var step = new JumpStep(NavLinkKind.DescentJump, At(19, 0, 1.4f), At(31, 0), T0, turn: true);
+        Assert.Equal(DriveMove.Stand, step.Tick(T(0), Host(At(19, 0.3f, 1.4f)), Ground)?.Move);
+        Assert.Equal(DriveMove.Jump, step.Tick(T(0.1f), Host(At(19, 0.3f, 1.4f)), Ground)?.Move);
+    }
+
+    [Fact]
     public void DoubleJumpPressesSecondAtSecondSpeedAndStandsOnlyAfterIt()
     {
         var step = new JumpStep(NavLinkKind.Jump2, At(0, 0), At(1, 0, 8), T0);

@@ -6,8 +6,8 @@ using DotRecast.Recast;
 namespace Notes.Core.Travel;
 
 /// <summary>
-/// Переходы куска (off-mesh связи) при постройке: спуск с края выше ступеньки и прыжок (одинарный, двойной) на уступ, камень,
-/// через стенку, через воду (с лодки на причал). Откуда — край проходимого после эрозии (клетки суши, у которых по одной из 4 сторон не пол), по точке на
+/// Переходы куска (off-mesh связи) при постройке: спуск с края выше ступеньки (отвесный и прыжком вперёд) и прыжок (одинарный,
+/// двойной) на уступ, камень, через стенку, через воду (с лодки на причал). Откуда — край проходимого после эрозии (клетки суши, у которых по одной из 4 сторон не пол), по точке на
 /// <see cref="EdgeStep"/> м края; что за краем и куда сесть — по <see cref="Land"/> (те же файлы карты). Начало перехода — всегда
 /// в своём куске, конец — где угодно ближе <see cref="Reach"/> м (свой или соседний кусок). Где сетки точно нет (проверка <c>off</c>
 /// от строителя: Detour там конец не свяжет), начала и концы не берём. Пределы и шаги — константы: поменяли — +1 к версии склада
@@ -128,8 +128,13 @@ public sealed class NavLinkFinder(Land land, float ford = NavSettings.Ford)
         for (var side = -1; side <= 1; side++)
         {
             float dx = side == 0 ? nx : (nx - side * ny) * Diagonal, dy = side == 0 ? ny : (ny + side * nx) * Diagonal;
-            if (Descent(ex, ey, h0, dx, dy, off) is { } descent)
-                found.Add(descent);
+            var descent = Descent(ex, ey, h0, dx, dy, off);
+            if (descent is { } down)
+            {
+                found.Add(down);
+                if (DescentJump(ex, ey, h0, dx, dy, tile, down, off) is { } leap)
+                    found.Add(leap);
+            }
             if (jumps && Jump(ex, ey, h0, dx, dy, tile, off) is { } jump)
                 found.Add(jump);
         }
@@ -175,6 +180,35 @@ public sealed class NavLinkFinder(Land land, float ford = NavSettings.Ford)
             var end = Bottom(x, y, floor);
             if (Lands(x, y, floor, water: true) && FallClear(x, y, h0, end) && off?.Invoke(x, y, end) != true)
                 return new NavLink(NavLinkKind.Descent, ex, h0, ey, x, end, y, Radius);
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Спуск прыжком с края (ex; ey) с полом h0 в сторону (dx; dy), рядом с отвесным <paramref name="vertical"/>: старт на
+    /// <see cref="BackMin"/>…<see cref="BackMax"/> м назад (в своём куске, на том же полу), дуга «с разбега» (<see cref="Arc"/>,
+    /// <c>delay</c> 0) вниз. Место — где дуга сядет (<see cref="Lands"/>; вода — можно): ниже старта больше ступеньки, не дальше
+    /// <see cref="Reach"/> м от старта (с высокого обрыва дуга улетает дальше — остаётся отвесный), не ближе <see cref="Same"/> к месту
+    /// отвесного (выгоды нет). Ближайший годный старт.
+    /// </summary>
+    public NavLink? DescentJump(float ex, float ey, float h0, float dx, float dy, (float MinX, float MinY, float MaxX, float MaxY) tile,
+        NavLink vertical, Func<float, float, float, bool>? off = null)
+    {
+        for (var back = BackMin; back <= BackMax + 1e-3f; back += BackStep)
+        {
+            float sx = ex - dx * back, sy = ey - dy * back;
+            if (sx < tile.MinX || sx >= tile.MaxX || sy < tile.MinY || sy >= tile.MaxY)
+                break;
+            // Сзади стена, обрыв или вода — дальше назад не на этом полу
+            if (land.Footing(sx, sy, h0) is not { } hs || Math.Abs(hs - h0) > Climb)
+                break;
+            if (off?.Invoke(sx, sy, hs) == true)
+                continue;
+            if (Arc(sx, sy, hs, dx, dy, NavLinkKind.Jump, 0, out _, water: true) is not { } end || end.H > hs - Climb
+                || (end.X - sx) * (end.X - sx) + (end.Y - sy) * (end.Y - sy) > Reach * Reach
+                || Near(vertical.ToX, vertical.ToH, vertical.ToY, end.X, end.H, end.Y) || off?.Invoke(end.X, end.Y, end.H) == true)
+                continue;
+            return new NavLink(NavLinkKind.DescentJump, sx, hs, sy, end.X, end.H, end.Y, Radius);
         }
         return null;
     }
@@ -240,13 +274,13 @@ public sealed class NavLinkFinder(Land land, float ford = NavSettings.Ford)
     /// <summary>
     /// Дуга прыжка со старта (sx; sy) с полом hs в сторону (dx; dy), вперёд — бегом с <paramref name="delay"/> с после нажатия; шаг
     /// <see cref="Dt"/>. Сели — ноги дошли до пола на спуске дуги не выше <see cref="JumpArc.MaxRise"/>, туда можно сесть
-    /// (<see cref="Lands"/>, не вода). Нельзя:
+    /// (<see cref="Lands"/>; вода — только если <paramref name="water"/>). Нельзя:
     /// ноги дошли до пола модели на подъёме («врезался»; рельеф выше ног — не пускает вперёд, перс поднимается вдоль склона), коробка
     /// или голова в теле, дольше <see cref="MaxTime"/>. <paramref name="end"/> —
     /// время, когда всё решилось. Вперёд — не дальше <paramref name="reach"/> м, дальше отвесно (водитель над местом — «стоять»).
     /// </summary>
     public (float X, float Y, float H, bool Model)? Arc(float sx, float sy, float hs, float dx, float dy, NavLinkKind kind, float delay, out float end,
-        float reach = float.MaxValue)
+        float reach = float.MaxValue, bool water = false)
     {
         var before = hs;
         var run = 0f;
@@ -280,9 +314,9 @@ public sealed class NavLinkFinder(Land land, float ford = NavSettings.Ford)
             // Выше предела подъёма — у самой вершины дуги: в игре не долетит. Ноги встретили пол не выше, чем были за шаг (склон в гору
             // за шаг поднимается выше ног)
             if (_arc.RiseSpeed(t, kind) > 0 || Math.Min(floor.Height, above) - hs > _arc.MaxRise(kind, floor.Kind == FloorKind.Ground)
-                || floor.Kind == FloorKind.Water || !Lands(x, y, floor, water: false))
+                || !Lands(x, y, floor, water))
                 return null;
-            return (x, y, floor.Height, floor.Kind == FloorKind.Model);
+            return (x, y, Bottom(x, y, floor), floor.Kind == FloorKind.Model);
         }
         end = float.MaxValue;
         return null;

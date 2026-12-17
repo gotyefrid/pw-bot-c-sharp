@@ -35,4 +35,7 @@ public enum NavArea : byte
 
     /// <summary>Переход — прыжок по склону (<see cref="NavLinkKind.SlopeJump"/>).</summary>
     SlopeJump = 8,
+
+    /// <summary>Переход — спуск прыжком (<see cref="NavLinkKind.DescentJump"/>).</summary>
+    DescentJump = 9,
 }

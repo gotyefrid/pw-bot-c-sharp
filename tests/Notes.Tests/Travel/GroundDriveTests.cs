@@ -952,6 +952,48 @@ public class GroundDriveTests
     }
 
     [Fact]
+    public void DescentJumpFlyingAheadWithoutStandThenRouteFromWhereLanded()
+    {
+        // Плита 3 м (x 10…30): с края вниз прыжком; место (x = 33) ближе, чем дуга долетает сама (11,7 м), — в воздухе бег к нему, над
+        // ним «стоять» у прыжка было бы, у спуска прыжком — нет
+        var froms = new System.Collections.Generic.List<Position>();
+        var (run, body, _) = Scripted(Ledge(3), At(15, 0, 3), At(45, 0), (from, _) =>
+        {
+            froms.Add(from);
+            return from.Height > 2 ? ScriptMap.Route(from, P(24, 0, 3, NavArea.DescentJump), P(33, 0), P(45, 0)) : ScriptMap.Route(from, P(45, 0));
+        });
+        var state = run.Go(20);
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.InRange(body.At.Height, -0.05f, 0.05f);
+        Assert.Equal(1, body.Presses);
+        var jump = IndexOf(run, DriveMove.Jump);
+        Assert.Equal(new DriveCommand(DriveMove.Run, At(33, 0)), run.Commands[jump + 1]);
+        // От нажатия до пути с места посадки «стоять» не посылалось
+        var onward = run.Commands.FindIndex(jump + 1, c => c.Move == DriveMove.Run && c.To.X > 40);
+        Assert.True(onward > jump + 1, run.Text);
+        Assert.DoesNotContain(run.Commands.Skip(jump).Take(onward - jump), c => c.Move == DriveMove.Stand);
+        Assert.Contains("Спуск прыжком 3 м на 9 м", run.Text);
+        Assert.Contains("Сел в", run.Text);
+        Assert.DoesNotContain("Промах", run.Text);
+        // Сел у места — путь заново оттуда (внизу), без строки «заново»
+        Assert.Contains(froms, f => f.Height < 0.1f && f.X > 30);
+        Assert.DoesNotContain("заново", run.Text);
+    }
+
+    [Fact]
+    public void DescentJumpLandedFarFromPlaceIsMissBannedAndCountedAsJumpMiss()
+    {
+        // Место в 25 м (упёрся в «пол» дальше дуги): сел в ~12 м от начала — дальше 3 м от места, промах: переход запрещён в сетке, как прыжок
+        var (run, _, map) = Scripted(Ledge(3), At(15, 0, 3), At(60, 0), (from, _) =>
+            from.Height > 2 ? ScriptMap.Route(from, P(24, 0, 3, NavArea.DescentJump), P(49, 0), P(60, 0)) : ScriptMap.Route(from, P(60, 0)));
+        var state = run.Go(20);
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.Contains("Промах: сел в", run.Text);
+        Assert.Contains("от места — путь заново (1/2)", run.Text);
+        Assert.Equal((At(24, 0, 3), At(49, 0), GroundDrive.StuckLife), map.Banned.Single());
+    }
+
+    [Fact]
     public void DoubleJumpSecondPressAtSecondSpeedStandOnlyAfterIt()
     {
         var (run, body, _) = Scripted(Ledge(7), At(0, 0), At(20, 0, 7), (from, _) =>

@@ -14,6 +14,10 @@ namespace Notes.Core.Travel;
 /// перс летит по старому направлению).
 /// </para>
 /// <para>
+/// Спуск прыжком (<see cref="NavLinkKind.DescentJump"/>): как прыжок, но над местом «стоять» не даётся — перс летит и бежит к месту, сел —
+/// конец (ход вперёд не теряется).
+/// </para>
+/// <para>
 /// Спуск: бег к месту, над ним — «стоять», сел — опора под ногами и высота не меняется 2 шага; предел — бег, падение и 3 с. Бежит к
 /// краю и не сдвинулся с места за <see cref="BlockedWait"/> — упёрся (забор, откат сервера): конец сразу, не ждать предел.
 /// </para>
@@ -118,7 +122,7 @@ public sealed class JumpStep
             return new DriveCommand(DriveMove.Jump, at);
         }
         // Второе нажатие (если нужно) уже дано: его высота нужна до самого места
-        if (!_stopped && (!JumpArc.Twice(Kind) || _second) && at.HorizontalDistanceTo(To) <= StopWithin)
+        if (!_stopped && Kind != NavLinkKind.DescentJump && (!JumpArc.Twice(Kind) || _second) && at.HorizontalDistanceTo(To) <= StopWithin)
         {
             _stopped = true;
             return Stand(at);

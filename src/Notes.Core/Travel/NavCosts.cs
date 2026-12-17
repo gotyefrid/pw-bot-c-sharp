@@ -34,7 +34,10 @@ public sealed record NavCosts
     /// <summary>Склон дороже по времени: ×(1 + (dh/d)²); круче этого отношения (dh/d)² не считаем (дальше — длина отрезка).</summary>
     public float MaxSlopeSquare { get; init; } = 3;
 
-    /// <summary>Переходы-прыжки (<see cref="NavArea.Jump"/>, <see cref="NavArea.Jump2"/>, <see cref="NavArea.SlopeJump"/>): галочка «Прыгать».</summary>
+    /// <summary>
+    /// Переходы-прыжки (<see cref="NavArea.Jump"/>, <see cref="NavArea.Jump2"/>, <see cref="NavArea.SlopeJump"/>,
+    /// <see cref="NavArea.DescentJump"/>): галочка «Прыгать».
+    /// </summary>
     public bool Jumps { get; init; }
 
     /// <summary>
@@ -103,19 +106,27 @@ internal sealed class NavFilter(NavCosts costs, Func<DtMeshTile, DtPoly, bool>? 
 {
     public NavCosts Costs { get; } = costs;
 
-    // Переход — только с видом пола перехода (5…8), если такой вид разрешён и сам переход не запрещён
+    // Переход — только с видом пола перехода (5…9), если такой вид разрешён и сам переход не запрещён
     public bool PassFilter(long refs, DtMeshTile tile, DtPoly poly)
         => poly.GetPolyType() == DtPolyTypes.DT_POLYTYPE_OFFMESH_CONNECTION
             ? NavLink.KindOf((NavArea)poly.GetArea()) is { } kind && Costs.Allows(kind) && banned?.Invoke(tile, poly) != true
             : poly.GetArea() != (int)NavArea.Null;
 
-    // Отрезок pa → pb лежит в curPoly; вход в агр — когда предыдущий многоугольник не агр. У перехода pa — начало, pb — конец
+    // Отрезок pa → pb лежит в curPoly; вход в агр — когда предыдущий многоугольник не агр. У перехода — его вершины
     public float GetCost(RcVec3f pa, RcVec3f pb, long prevRef, DtMeshTile prevTile, DtPoly prevPoly, long curRef, DtMeshTile curTile,
         DtPoly curPoly, long nextRef, DtMeshTile nextTile, DtPoly nextPoly)
     {
         var area = (NavArea)curPoly.GetArea();
         if (curPoly.GetPolyType() == DtPolyTypes.DT_POLYTYPE_OFFMESH_CONNECTION && NavLink.KindOf(area) is { } kind)
-            return Costs.Link(kind, (NavLinkFlags)curPoly.flags, pb.X - pa.X, pb.Y - pa.Y, pb.Z - pa.Z);
+        {
+            // Концы — вершины многоугольника перехода, а не места узлов поиска: узел многоугольника, куда садятся два перехода, хранит
+            // место, где его застал первый (цена второго считалась бы от чужого конца)
+            if (curTile is null)
+                return Costs.Link(kind, (NavLinkFlags)curPoly.flags, pb.X - pa.X, pb.Y - pa.Y, pb.Z - pa.Z);
+            var v = curTile.data.verts;
+            int a = curPoly.verts[0] * 3, b = curPoly.verts[1] * 3;
+            return Costs.Link(kind, (NavLinkFlags)curPoly.flags, v[b] - v[a], v[b + 1] - v[a + 1], v[b + 2] - v[a + 2]);
+        }
         var cost = Costs.Slope(pb.X - pa.X, pb.Y - pa.Y, pb.Z - pa.Z) * Costs.Factor(area);
         if (area == NavArea.Aggro && prevPoly is not null && prevPoly.GetArea() != (int)NavArea.Aggro)
             cost += Costs.AggroEntry;
