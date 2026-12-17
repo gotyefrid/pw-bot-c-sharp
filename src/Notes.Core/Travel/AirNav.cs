@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using Notes.Core.GameFiles;
 using Notes.Core.World;
 
@@ -104,16 +105,35 @@ public sealed class AirNav
     /// пол только рельеф.</param>
     public AirNav(NavGrid grid, Func<int, AirMap> build, Func<float, float, float?> ground, Func<float, float, float, bool>? body = null,
         Func<float, float, float, float?>? footing = null)
-        => (_grid, _build, _ground, _body, _footing) = (grid, build, ground, body, footing);
+    {
+        (_grid, _ground, _body, _footing) = (grid, ground, body, footing);
+        // Построенные карты считаются: пересобранная (вытеснена и нужна снова, тела склада изменились) — путь мог измениться
+        _build = quad =>
+        {
+            Interlocked.Increment(ref _built);
+            return build(quad);
+        };
+    }
+
+    private int _built;
+
+    /// <summary>Сколько карт квадратов построено за всё время: выросло — карта места изменилась.</summary>
+    internal int Built => Volatile.Read(ref _built);
 
     private AirMap Map(int quad) => _maps.GetOrAdd(quad, _build);
 
     /// <summary>Центр перса может быть здесь; за краем карты — нет.</summary>
     public bool Free(float x, float h, float y) => _grid.QuadAt(x, y) is { } q && Map(q).Free(x, h, y);
 
+    private int _searches;
+
+    /// <summary>Сколько раз искали путь (<see cref="FindPath"/>): для проверки, что водитель не ищет без нужды.</summary>
+    internal int Searches => Volatile.Read(ref _searches);
+
     /// <summary>Путь от <paramref name="from"/> к <paramref name="to"/>; мобы — шары агра.</summary>
     public NavRoute FindPath(Position from, Position to, IReadOnlyList<NavMob> mobs, AirCosts costs)
     {
+        Interlocked.Increment(ref _searches);
         var clock = Stopwatch.StartNew();
         costs = Effective(from, to, costs);
         var search = new Search(this, from, to, mobs, costs);

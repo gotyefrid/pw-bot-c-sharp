@@ -137,6 +137,57 @@ public class AirDriveTests
         Assert.True(body.Flying);
     }
 
+    // Шаги по 0,1 с от времени from до seconds; each — перед шагом (время с начала, с): опыт меняет мобов
+    private static void Fly(AirDrive drive, AirBody body, float seconds, Action<float>? each = null, float from = 0)
+    {
+        var start = new DateTime(2026, 1, 1);
+        for (var t = from; t < seconds && !drive.Done; t += Dt)
+        {
+            each?.Invoke(t);
+            if (drive.Tick(start.AddSeconds(t), body.Host).Command is { } c)
+                body.Command(c);
+            body.Advance(Dt);
+        }
+    }
+
+    // Полёт в 300 м вокруг стенки, цель за ней
+    private static (AirNav Nav, AirBody Body, AirDrive Drive) Around(AirCosts? costs = null)
+    {
+        var nav = Nav(Bricks.Box(-1, -30, 195, 1, 30, 400));
+        var body = new AirBody(new Position(-150, 200, 0), 200) { Flying = true };
+        return (nav, body, new AirDrive(nav, Bricks.Flat(200), new Position(150, 210, 0), new DriveOptions { Air = costs ?? new AirCosts() }, background: false));
+    }
+
+    [Fact]
+    public void SamePlanIsNotRepeatedEverySecond()
+    {
+        // Мобов нет, карта и цель те же: путь ищется раз (и ещё раз по сроку SameKeep), а не каждую секунду — было 20 поисков за 20 с
+        var (nav, body, drive) = Around();
+        Fly(drive, body, 20);
+        Assert.False(drive.Done);
+        Assert.Equal(DriveStatus.Walking, drive.State.Status);
+        Assert.InRange(nav.Searches, 1, 3);
+    }
+
+    [Fact]
+    public void MovingMobMakesPlanBeSearchedAgain()
+    {
+        // Моб идёт — каждый новый снимок другой: путь заново раз в секунду, как раньше (шар агра у пути сдвигается)
+        var (nav, body, drive) = Around();
+        Fly(drive, body, 8, t => drive.SetMobs([new NavMob(7, new Position(-100 + t, 200, 80), 8)]));
+        Assert.InRange(nav.Searches, 7, 9);
+    }
+
+    [Fact]
+    public void NewMobAppearingMidFlightIsSeenAtNextSecond()
+    {
+        var (nav, body, drive) = Around();
+        Fly(drive, body, 4);
+        var before = nav.Searches;
+        Fly(drive, body, 5.2f, _ => drive.SetMobs([new NavMob(7, new Position(-100, 200, 80), 8)]), from: 4);
+        Assert.Equal(before + 1, nav.Searches);
+    }
+
     [Fact]
     public void FliesStraightWhileMapBuildsThenByMap()
     {

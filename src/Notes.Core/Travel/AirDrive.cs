@@ -91,6 +91,8 @@ public sealed class AirDrive : IDrive
     private const string MapBuilding = "карта места строится";
     // Напрямик над шарами агра: выше верха самого высокого задетого шара на столько, м
     private const float OverSpare = 2f;
+    // Путь заново, если ничего не менялось (цель, цены, мобы, карты), — всё равно не реже этого: на случай перемен, которых ключ не видит
+    public static readonly TimeSpan SameKeep = TimeSpan.FromSeconds(10);
 
     private enum Phase
     {
@@ -140,6 +142,8 @@ public sealed class AirDrive : IDrive
     private int _planErrors;
     // Строка «над шарами не обойти» уже в логе этого похода
     private bool _overLogged;
+    // Чем спрошен последний поиск (цель, цены с высотой перелёта как для этого места, мобы, карты) и когда: то же — ответ тот же
+    private (Position Goal, AirCosts Costs, NavMob[] Mobs, int Built, DateTime At)? _asked;
 
     private DateTime? _toggledAt;
     private int _toggles;
@@ -411,9 +415,20 @@ public sealed class AirDrive : IDrive
             (_force, _nextPlan) = (false, now + Replan);
             return;
         }
+        // Мобов нет (и в прошлом поиске не было), цель, цены и карты те же, путь по карте идёт — тот же ответ: не искать (с высоты
+        // перелёта цены считаются по месту перса, потому сравниваются они же)
+        if (!_force && !_retarget && _map is { } same && _route is { Status: NavRouteStatus.Found } && _status == DriveStatus.Walking && _asked is { } k
+            && now - k.At < SameKeep && k.Goal == _goal && k.Built == same.Built && k.Costs == AirNav.Effective(at, _goal, Costs()) && k.Mobs.Length == 0
+            && _mobs.Count == 0)
+        {
+            _nextPlan = now + Replan;
+            return;
+        }
         (_force, _planRetarget, _retarget, _nextPlan, _planAt) = (false, _retarget, false, now + Replan, now);
         var (mobs, costs, old, goal) = (_mobs, Costs(), _route is null ? null : Remaining(at), _goal);
         _planGoal = goal;
+        if (_map is { } asked)
+            _asked = (goal, AirNav.Effective(at, goal, costs), mobs.ToArray(), -1, now);
         if (_map is not { } map)
         {
             _plan = Task.FromResult<(NavRoute, float?)>((Straight(at, goal, costs, mobs), null));
@@ -501,6 +516,9 @@ public sealed class AirDrive : IDrive
                 : null;
         }
         _planErrors = 0;
+        // Карты, которые поиск сам и построил, — не перемена: считаются после него
+        if (_asked is { } asked && _map is { } built)
+            _asked = asked with { Built = built.Built };
         var (route, old) = done.Result;
         // Цель сменилась, пока искали: путь к новой — со следующего шага, старый пока в силе
         if (_planGoal != _goal)
