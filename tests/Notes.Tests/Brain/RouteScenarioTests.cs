@@ -1994,10 +1994,18 @@ public class RouteScenarioTests
         Assert.Contains(_log, e => e.Message == "Железная руда: Волк в 4 м от ресурса (агр 8 м) — сажусь у края агра, пойду с петом");
         Assert.DoesNotContain("recall", _actions.Calls);
 
-        // Сели — к руде пешком, пета не зовём заново и не отзываем
+        // Сели — сторожа берёт бой по просьбе сбора (к руде пока не идём), пета не зовём заново и не отзываем
         _world.Flying = false;
         _world.Position = new Position(10, 0, 0);
         Driver.Finish(DriveStatus.Arrived);
+        _actions.Calls.Clear();
+        for (var i = 0; i < 4; i++)
+            Tick();
+        Assert.Contains("select 80000001", _actions.Calls);
+        Assert.DoesNotContain(_actions.Calls, c => c.Contains("Железная руда") || c.StartsWith("summon") || c == "recall");
+
+        // Сторож убит — к руде пешком
+        _world.Npcs.RemoveAll(n => n.Name == "Волк");
         _actions.Calls.Clear();
         for (var i = 0; i < 4; i++)
             Tick();
@@ -2033,9 +2041,9 @@ public class RouteScenarioTests
         Assert.Contains("drive (20,0; 0,0; h 0,0) воздух дальность 3,5 — Железная руда", _actions.Calls);
     }
 
-    // 17.12: пет живёт и на земле, и в воздухе (справочник), у руды наземный волк. Сели у края агра ради волка, позвали пета; пешком до
-    // руды дольше, чем лётом (estimates), — сбор не должен взлетать
-    private void LandedForGroundGuardWithPet(float? ground, float? air)
+    // 17.12: у руды наземный волк, пет живёт и на земле, и в воздухе (справочник). Сели у края агра ради волка, позвали пета; пешком до
+    // руды дольше, чем лётом (estimates)
+    private void LandAndSummonPetForGroundGuard(float? ground = 20f, float? air = 5f)
     {
         ResourceWithAggressiveWolf(Habitat.Ground | Habitat.Air);
         _world.Replace(_world.Npcs.Single(n => n.Name == "Волк"), m => m with { Habitat = Habitat.Ground });
@@ -2051,11 +2059,15 @@ public class RouteScenarioTests
         for (var i = 0; i < 6 && !_actions.Calls.Contains("summon 1"); i++)
             Tick();
         Assert.Contains("summon 1", _actions.Calls);
-
         _world.SetPets(1, new PetInCage(1, 1, 0) { Habitat = Habitat.Ground | Habitat.Air });
-        _actions.Calls.Clear();
-        for (var i = 0; i < 4; i++)
-            Tick();
+    }
+
+    // То же, и бой не берётся за волка (в тесте цель не выбирается) — через минуту просьба снята, волк по-прежнему сторожит руду
+    private void LandedForGroundGuardWithPet(float? ground, float? air)
+    {
+        LandAndSummonPetForGroundGuard(ground, air);
+        for (var i = 0; i < 65; i++)
+            Tick(1);
     }
 
     [Fact]
@@ -2063,7 +2075,7 @@ public class RouteScenarioTests
     {
         LandedForGroundGuardWithPet(20f, 5f);
 
-        Assert.DoesNotContain(_actions.Calls, c => c.Contains("воздух"));
+        Assert.DoesNotContain(_actions.Calls, c => c.Contains("воздух") && c.Contains("Железная руда"));
         Assert.Contains("drive (20,0; 0,0; h 0,0) дальность 3,5 — Железная руда", _actions.Calls);
         Assert.Contains(_log, e => e.Message == "К Железная руда: пешком 20 с, лётом 7 с — иду пешком (сели ради сторожа)");
     }
@@ -2099,6 +2111,73 @@ public class RouteScenarioTests
             Tick();
 
         Assert.Contains(_log, e => e.Message == "К Железная руда: пешком 20 с, лётом 7 с — взлетаю");
+    }
+
+    [Fact]
+    public void LandedForGroundGuard_AsksFightToKillGuardBeforeGoingToResource()
+    {
+        // Сели ради волка, пет призван: бой просят убить волка (выбирает цель), к руде не идём; волк убит — к руде пешком
+        LandAndSummonPetForGroundGuard();
+        _actions.Calls.Clear();
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.Contains("select 80000001", _actions.Calls);
+        Assert.DoesNotContain(_actions.Calls, c => c.Contains("Железная руда"));
+        Assert.Contains(_log, e => e.Message.StartsWith("Железная руда: сторож Волк в 4 м от ресурса — прошу бой убить его с петом"));
+
+        _world.Npcs.RemoveAll(n => n.Name == "Волк");
+        _actions.Calls.Clear();
+        for (var i = 0; i < 4; i++)
+            Tick();
+        Assert.Contains(_actions.Calls, c => c.StartsWith("drive (20,0; 0,0; h 0,0)") && c.Contains("Железная руда"));
+        Assert.DoesNotContain("select 80000001", _actions.Calls);
+    }
+
+    [Fact]
+    public void LandedForGroundGuard_RequestIsReleasedWhenResourceIsGone()
+    {
+        LandAndSummonPetForGroundGuard();
+        for (var i = 0; i < 3; i++)
+            Tick();
+        Assert.Contains("select 80000001", _actions.Calls);
+
+        // Руду выкопали другие — бой больше не просят: волка не выбираем
+        _world.Ground.Clear();
+        Tick();
+        _actions.Calls.Clear();
+        for (var i = 0; i < 4; i++)
+            Tick();
+        Assert.DoesNotContain("select 80000001", _actions.Calls);
+    }
+
+    [Fact]
+    public void LandedForFleeGuard_NoRequest()
+    {
+        // «Не драться»: с волком не дерёмся — бой его не просят, к руде идём сами
+        _settings.Route.AvoidFights = true;
+        LandAndSummonPetForGroundGuard();
+        _actions.Calls.Clear();
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.DoesNotContain("select 80000001", _actions.Calls);
+        Assert.DoesNotContain(_log, e => e.Message.Contains("прошу бой убить"));
+        Assert.Contains(_actions.Calls, c => c.StartsWith("drive (20,0; 0,0; h 0,0)") && c.Contains("Железная руда"));
+    }
+
+    [Fact]
+    public void NoGuardAtResource_NoRequest()
+    {
+        // Пет призван и руда чистая — как всегда: к ней, просьбы бою нет
+        ResourceWithAggressiveWolf(Habitat.Ground, wolf: false);
+        _world.SetPets(1, new PetInCage(1, 1, 0) { Habitat = Habitat.Ground });
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.Contains(_actions.Calls, c => c.Contains("Железная руда"));
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("select"));
+        Assert.DoesNotContain(_log, e => e.Message.Contains("прошу бой убить"));
     }
 
     [Fact]

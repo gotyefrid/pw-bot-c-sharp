@@ -32,7 +32,9 @@ namespace Notes.Core.Brain;
 /// зон агра и не над водой) и идём к ресурсу уже с петом. Уже в зоне, сесть негде или пет не появился за <see cref="PetWait"/>
 /// (считаем только время, пока ждём его сами) — к ресурсу без пета, как раньше.
 /// Пет уже призван (остался после боя), а у ресурса такие мобы — он нужен так же: не отзываем до конца ресурса. Мы в полёте, а пет и
-/// сторожа наземные — у края агра садимся той же посадкой (не в агр, не в воду) и идём к ресурсу пешком.
+/// сторожа наземные — у края агра садимся той же посадкой (не в агр, не в воду) и идём к ресурсу пешком (не взлетаем, пока сторож
+/// здесь). Сели, пет призван — наземного сторожа сначала убивает бой по просьбе сбора (<see cref="FightState.Prey"/>), а не мы
+/// первыми в агре: к ресурсу идём, когда сторожа убиты.
 /// </para>
 /// <para>
 /// Обход (<paramref name="petAhead"/>): больше <see cref="MaxCrowd"/> агрессивных мобов, чей агр достаёт до ресурса или до места, где
@@ -83,7 +85,10 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     {
         Status = null;
         if (!_scope.Enabled(c))
+        {
+            ReleasePrey(c);
             return false;
+        }
 
         var w = c.World;
         var pending = c.Mine.OfType<GatherAction>().FirstOrDefault();
@@ -113,9 +118,12 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             return true;
         }
 
-        // Идёт бой или лут — не перебиваем
+        // Идёт бой или лут — не перебиваем (время просьбы бою — только пока бой стоит без дела)
         if (c.Fight.Busy)
+        {
+            _preyAt = c.Now;
             return false;
+        }
 
         foreach (var expired in _skipped.Where(s => s.Value <= c.Now).Select(s => s.Key).ToList())
             _skipped.Remove(expired);
@@ -134,6 +142,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             if (_walk.Active)
                 c.Log.Info("Ресурс, к которому шёл, пропал — дальше");
             _walk.Stop(c);
+            ReleasePrey(c);
             return false;
         }
 
@@ -145,6 +154,10 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
 
         if (PetFirst(c, resource))
             return true;
+
+        // Просим бой убить сторожа, пока он не ударил нас первым: ход — бою (стоит ниже нас)
+        if (AskGuardFight(c, resource))
+            return false;
 
         if (TakeOff(c, resource))
             return true;
@@ -436,6 +449,71 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     private uint? _pathFor;
     private List<Position> _path = [];
 
+    // Сели ради наземного сторожа, пет призван — до подхода к ресурсу просим бой убить сторожа (FightState.Prey, как ассист и задания):
+    // бьёт бой из «Общего» (подойти, скилл, приказ пету), а не мы, входя в агр первыми. Сторожей по одному, ближайший к ресурсу первым;
+    // опасных (уход) и толпу (> MaxCrowd — ресурс пропускает Safe) не просим. Просьба снимается: сторож убит или пропал, ресурс сменился
+    // или пропал, бой не взялся за него PreyLimit (бросил — «не нужен»). true — просьба стоит, ход боя
+    private bool AskGuardFight(BrainContext c, GroundItem resource)
+    {
+        var w = c.World;
+        if (_prey != 0)
+        {
+            if (_preyFor != resource.Id || !w.Mobs.Any(m => m.Wid == _prey))
+            {
+                c.Log.Info($"{resource.Name}: сторожа больше нет — к ресурсу");
+                ReleasePrey(c);
+            }
+            else if (c.Now - _preyAt > PreyLimit)
+            {
+                c.Log.Info($"{resource.Name}: бой не взялся за сторожа за {PreyLimit.TotalSeconds:0} с — к ресурсу как есть");
+                _preyDropped.Add(_prey);
+                ReleasePrey(c);
+            }
+            else
+            {
+                Status = "сторож у ресурса — его бьёт бой с петом";
+                return true;
+            }
+        }
+
+        var margin = c.Settings.Walk.AggroMargin;
+        if (_landFor != resource.Id || _petGaveUp || w.Host.Flying != false || w.Host.InWater == true || c.Fight.Prey != 0
+            || !c.Settings.Pet.Enabled || w.Pet is not { IsSummoned: true }
+            || w.Mobs.Any(m => DangerZones.Aggressive(m) && DangerZones.Inside(m, w.Host.Position, margin)))
+            return false;
+
+        var guards = Guards(c, resource, margin);
+        if (guards.Count > MaxCrowd)
+            return false;
+        var guard = guards.Select(g => g.Mob)
+            .Where(m => m.Lives(Habitat.Ground) && !m.Lives(Habitat.Air) && !DangerZones.Flee(m, c.Settings.Route) && !_preyDropped.Contains(m.Wid))
+            .OrderBy(m => m.Position.HorizontalDistanceTo(resource.Position))
+            .FirstOrDefault();
+        if (guard is null)
+            return false;
+
+        _walk.Stop(c);
+        (_prey, _preyFor, _preyAt) = (guard.Wid, resource.Id, c.Now);
+        c.Fight.Prey = guard.Wid;
+        c.Log.Info($"{resource.Name}: сторож {guard.Name} в {guard.Position.HorizontalDistanceTo(resource.Position):0} м от ресурса — прошу бой убить его с петом, пока я вне агра");
+        Status = "сторож у ресурса — его бьёт бой с петом";
+        return true;
+    }
+
+    private void ReleasePrey(BrainContext c)
+    {
+        if (_prey != 0 && c.Fight.Prey == _prey)
+            c.Fight.Prey = 0;
+        _prey = 0;
+    }
+
+    // Кого просили убить у ресурса _preyFor, с каких пор бой стоит без дела; кого бой бросил (не просим второй раз)
+    private uint _prey;
+    private uint? _preyFor;
+    private DateTime _preyAt;
+    private static readonly TimeSpan PreyLimit = TimeSpan.FromSeconds(60);
+    private readonly HashSet<uint> _preyDropped = [];
+
     // Взлёт на земле у точки «в воздухе» (сели для боя или ради пета): к ресурсу лётом, если так быстрее, чем пешком — время обоих
     // путей у водителя (по скоростям перса) плюс взлёт; разница меньше TakeOffGain — пешком. Пока водитель считает — идём пешком;
     // решаем один раз на ресурс. Наземный пет, позванный заранее, — пешком: он должен идти рядом. Решили лететь — подход лётом (взлетит
@@ -713,6 +791,8 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         _petFor = null;
         _petGaveUp = false;
         _land.Reset();
+        (_prey, _preyFor) = (0, null);
+        _preyDropped.Clear();
         (_takeOffFor, _flyTo, _estimateFor, _estimate, _pathFor, _landFor) = (null, null, null, null, null, null);
         _progressFor = null;
         Status = null;
