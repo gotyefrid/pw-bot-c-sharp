@@ -43,8 +43,6 @@ public sealed class EscapeBehavior(RouteBehavior route) : IBehavior
     private MoveAction? _climb;
     // Свой взлёт: по его итогу (не по чужому взлёту маршрута) решаем, уходить или драться
     private FlyAction? _fly;
-    // Отстали, а цель застряла на нас: не трогаем, пока снова не ударит
-    private readonly HashSet<uint> _shaken = [];
 
     public string Name => "уход";
     public string? Status { get; private set; }
@@ -97,7 +95,7 @@ public sealed class EscapeBehavior(RouteBehavior route) : IBehavior
         {
             // Цель застряла на нас (клиент не узнал об отагре), а моб давно не бьёт — отстал (толпа — все разом)
             foreach (var mob in _crowd ? Attackers(c) : [threat])
-                _shaken.Add(mob.Wid);
+                c.Fight.Shaken.Add(mob.Wid);
             Shaken(c, threat, $"не бьёт {StaleAfter.TotalSeconds:0} с");
             return false;
         }
@@ -158,8 +156,8 @@ public sealed class EscapeBehavior(RouteBehavior route) : IBehavior
     {
         var w = c.World;
         var petWid = w.Pet?.ActiveWid ?? 0;
-        foreach (var back in w.Mobs.Where(m => _shaken.Contains(m.Wid) && (Hits(w, m) || m.TargetWid != w.Host.Wid && m.TargetWid != petWid)).ToList())
-            _shaken.Remove(back.Wid);
+        foreach (var back in w.Mobs.Where(m => c.Fight.Shaken.Contains(m.Wid) && (Hits(w, m) || m.TargetWid != w.Host.Wid && m.TargetWid != petWid)).ToList())
+            c.Fight.Shaken.Remove(back.Wid);
         return Attackers(c)
             .Where(m => _crowd || DangerZones.Flee(m, c.Settings.Route))
             .OrderBy(m => m.Offset.Horizontal)
@@ -168,11 +166,18 @@ public sealed class EscapeBehavior(RouteBehavior route) : IBehavior
 
     // Кто сейчас нападает на перса или пета (кроме отставших с застрявшей целью)
     private List<NpcInfo> Attackers(BrainContext c)
-        => c.World.Mobs.Where(m => c.World.AttacksUs(m) && !_shaken.Contains(m.Wid)).ToList();
+        => c.World.Mobs.Where(m => c.World.AttacksUs(m) && !c.Fight.Shaken.Contains(m.Wid)).ToList();
 
     // Отстал — недолетевший подъём забываем (держал бы тело) и снова к последней посещённой точке
     private void Shaken(BrainContext c, NpcInfo mob, string how)
     {
+        // Отставшего бой больше не берёт — а мог взять раньше: бой с ним обрываем, цель с него снимаем
+        var fight = c.Fight;
+        if (fight.Phase == FightPhase.Fighting && fight.Shaken.Contains(fight.Mob))
+            fight.Abort();
+        if (fight.Shaken.Contains(c.World.Host.TargetWid))
+            c.Submit(new UnselectAction());
+
         // Точку у него уже бросили — назад к ней не возвращаемся, обход идёт дальше
         if (_gaveUp)
         {
@@ -224,7 +229,6 @@ public sealed class EscapeBehavior(RouteBehavior route) : IBehavior
     public void Reset()
     {
         Forget();
-        _shaken.Clear();
         Status = null;
     }
 }

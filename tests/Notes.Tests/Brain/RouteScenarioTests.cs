@@ -1407,6 +1407,67 @@ public class RouteScenarioTests
         Assert.DoesNotContain(_actions.Calls, a => a.StartsWith("select") || a.StartsWith("attack") || a.StartsWith("skill"));
     }
 
+    // Толпа обычных наземных мобов напала у точки 1 в воздухе, мы ушли вверх, и 30 с они не бьют — но цель у них всё ещё «мы»
+    private List<NpcInfo> CrowdShakenOffAbove()
+    {
+        var mobs = Attacked(onHost: 3, onPet: 0);
+        _settings.Combat.UseSword = true;
+        foreach (var mob in mobs)
+            _world.Replace(mob, m => m with { Habitat = Habitat.Ground });
+        _world.SetPets(null, new PetInCage(1, 1, 0));
+        Tick();
+        _world.Position = new Position(0, 70, 0);
+        foreach (var mob in mobs)
+            _world.Replace(mob, m => m with { State = NpcState.Standing });
+        // Перс держит одного из них в цели
+        _world.TargetWid = mobs[0].Wid;
+        _actions.Calls.Clear();
+        for (var i = 0; i < 8; i++)
+            Tick(5);
+        Assert.Contains(_log, e => e.Message.StartsWith("Мобы отстали (не бьёт 30 с)"));
+        return mobs;
+    }
+
+    [Fact]
+    public void ShakenCrowdWithStuckTargetsIsNotFoughtNoStanceAndTargetIsDropped()
+    {
+        // Отстали, а цель у мобов всё ещё на нас: бой не принимает их за напавших, поза не сажает перса к ним, цель с них снята
+        CrowdShakenOffAbove();
+        Assert.Contains("unselect", _actions.Calls);
+        _world.TargetWid = 0;
+        _actions.Calls.Clear();
+
+        for (var i = 0; i < 20; i++)
+            Tick();
+
+        Assert.DoesNotContain(_actions.Calls, a => a.StartsWith("select") || a.StartsWith("attack") || a.StartsWith("skill"));
+        Assert.DoesNotContain(_log, e => e.Message.StartsWith("Бой:") || e.Message.Contains("сажусь, чтобы драться на земле"));
+        Assert.DoesNotContain(_actions.Calls, a => a.Contains("сесть"));
+    }
+
+    [Fact]
+    public void ShakenMobThatHitsAgainIsFoughtAgain()
+    {
+        // Отставший снова ударил — это уже не застрявшая цель: бой его берёт (остальные отставшие — по-прежнему нет)
+        var mobs = CrowdShakenOffAbove();
+        _world.TargetWid = 0;
+        _world.Position = new Position(0, 30, 0);
+        _world.Attacks.Add(new AttackEvent(1, 0, mobs[0].Wid, 0, [new AttackHit(FakeWorld.HostWid, 200, 0)]));
+        _actions.Calls.Clear();
+
+        // Наземный напавший, а мы в воздухе: сначала сесть (поза), потом бой
+        Tick();
+        Assert.EndsWith("воздух сесть — посадки", _actions.Calls.Last(c => c.StartsWith("drive (")));
+        _world.Flying = false;
+        Driver.Finish(DriveStatus.Arrived);
+        for (var i = 0; i < 6; i++)
+            Tick();
+
+        Assert.Contains($"select {mobs[0].Wid:X}", _actions.Calls);
+        Assert.DoesNotContain($"select {mobs[1].Wid:X}", _actions.Calls);
+        Assert.DoesNotContain($"select {mobs[2].Wid:X}", _actions.Calls);
+    }
+
     [Fact]
     public void DangerousMobWithStuckTargetDoesNotScareBot()
     {

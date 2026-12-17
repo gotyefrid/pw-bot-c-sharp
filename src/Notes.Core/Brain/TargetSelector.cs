@@ -107,11 +107,11 @@ public static class TargetSelector
 
     /// <summary>
     /// Живой моб, который напал на перса или пета (<see cref="WorldState.AttacksUs"/>). Ближайший из таких (по прямой, с высотой).
-    /// Белый список для него не важен.
+    /// Белый список для него не важен. <paramref name="skip"/> — кого не считать напавшим (отставшие с застрявшей целью).
     /// </summary>
-    public static NpcInfo? Aggressor(WorldState w)
+    public static NpcInfo? Aggressor(WorldState w, ICollection<uint>? skip = null)
         => w.Mobs
-            .Where(w.AttacksUs)
+            .Where(m => w.AttacksUs(m) && skip?.Contains(m.Wid) != true)
             .OrderBy(m => m.Offset.Direct)
             .FirstOrDefault();
 

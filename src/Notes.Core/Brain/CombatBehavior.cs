@@ -317,7 +317,7 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
     }
 
     private Threat ThreatOf(BrainContext c, NpcInfo mob)
-        => Leaves(c, mob) ? Threat.None
+        => Leaves(c, mob) || c.Fight.Shaken.Contains(mob.Wid) ? Threat.None
             : TargetSelector.ThreatOf(mob, c.World, HitsUsFirst(c), PetTakesAggro(c), PetInFight(c) ? _petTags.Hit : null);
 
     // Эффект моба из «бить первыми» (настройки цели)
@@ -555,6 +555,8 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         if (Leaves(c, mob))
             return c.Settings.Route.AvoidFights ? "«Не драться» — не отвечаю" : "опасный — не дерусь";
 
+        if (c.Fight.Shaken.Contains(mob.Wid))
+            return "отстал, цель застряла на нас — не отвечаю";
         var threat = ThreatOf(c, mob);
         if (threat == Threat.None)
             return "«сначала тех, кто бьёт» выключено — не отвлекаюсь";
