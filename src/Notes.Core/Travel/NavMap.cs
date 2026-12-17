@@ -143,6 +143,9 @@ public sealed class NavMap : IDriveMap, IDisposable
     // Переходы загруженных частей по кускам их начала: подаются в кусок при каждой его (пере)стройке (WalkFlags)
     private readonly Dictionary<(int X, int Y), List<NavLink>> _links = new();
     private readonly long[] _rayPath = new long[MaxPolys];
+    // Коридор и прямой путь поиска: поиск идёт только в потоке-владельце и один за раз — массивы (до 114 КБ) переиспользуются
+    private readonly long[] _corridor = new long[MaxPolys];
+    private readonly DtStraightPath[] _straight = new DtStraightPath[MaxStraight];
     private long _clock;
     private int _version;
     private int _layers;
@@ -788,7 +791,7 @@ public sealed class NavMap : IDriveMap, IDisposable
         // Цель на самом NPC (к нему говорить) — не напрямик в него, а до ближайшего места у его коробки
         var snapped = Flat(goal, endPos) <= filter.Costs.GoalSnap && !InNpc(goal);
 
-        var corridor = new long[MaxPolys];
+        var corridor = _corridor;
         var status = _query.InitSlicedFindPath(startRef, endRef, startPos, endPos, filter, 0);
         var iterations = 0;
         while (status.InProgress() && iterations < filter.Costs.MaxIterations && clock.Elapsed < filter.Costs.MaxTime)
@@ -816,7 +819,7 @@ public sealed class NavMap : IDriveMap, IDisposable
 
         var reached = corridor[count - 1] == endRef;
         var end = reached ? endPos : near;
-        var straight = new DtStraightPath[MaxStraight];
+        var straight = _straight;
         _query.FindStraightPath(startPos, end, corridor, count, straight, out var corners, straight.Length,
             DtStraightPathOptions.DT_STRAIGHTPATH_AREA_CROSSINGS);
 

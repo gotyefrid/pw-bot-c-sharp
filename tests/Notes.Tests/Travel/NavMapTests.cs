@@ -439,6 +439,20 @@ public class NavMapTests
     }
 
     [Fact]
+    public void RepeatedSearchesWithDifferentLengthsDoNotLeakIntoEachOther()
+    {
+        // Коридор и прямой путь — одни массивы на все поиски: короткий путь после длинного не тянет его хвост, длинный снова — тот же
+        using var world = new NavWorld(Here, Flat, bodies: [Bricks.Box(518, 500, -1, 522, 540, 3), Bricks.Box(530, 495, -1, 534, 525, 3)]);
+        var long1 = world.Path(500, 520, 0, 545, 520, 0);
+        var shortRoute = world.Path(500, 520, 0, 510, 520, 0);
+        var long2 = world.Path(500, 520, 0, 545, 520, 0);
+        Assert.True(long1.Points.Count > 3, $"{long1.Points.Count}");
+        Assert.Equal(2, shortRoute.Points.Count);
+        Assert.Equal(long1.Points.Select(p => p.At), long2.Points.Select(p => p.At));
+        Assert.Equal(long1.Length, long2.Length);
+    }
+
+    [Fact]
     public void UnreachableGoalGivesNearestPlace()
     {
         // Плита 1,4 м без пандуса: на неё шагом не попасть — путь до ближайшего места внизу
