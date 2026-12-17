@@ -408,14 +408,14 @@ public class RepairBehaviorTests
     }
 
     [Fact]
-    public void TooFarNpcIsNotVisited()
+    public void FarNpcIsVisitedToo()
     {
-        Smith(new Position(DeathReturnBehavior.MaxTrip + 100, 0, 0));
+        Smith(new Position(3100, 0, 0));
 
         TickFor(4);
 
-        Assert.True(Logged("слишком далеко"));
-        Assert.Empty(_actions.Calls);
+        Assert.False(Logged("слишком далеко"));
+        Assert.NotEmpty(_actions.Calls);
     }
 
     [Fact]

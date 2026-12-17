@@ -48,9 +48,6 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null) 
     private static readonly TimeSpan ReviveRetry = TimeSpan.FromSeconds(5);
     public const int ReviveAttempts = 3;
 
-    /// <summary>Дальше места — видимо, город другой или точка с другой локации: не летим.</summary>
-    public const float MaxTrip = 3000f;
-
     private enum Phase { Idle, Dead, Revived, Return }
 
     private Phase _phase;
@@ -222,15 +219,8 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null) 
         }
 
         _spot = _whereTo!(c);
-        var distance = c.World.Host.Position.HorizontalDistanceTo(_spot.Position);
-        if (distance > MaxTrip)
-        {
-            _phase = Phase.Idle;
-            return c.RequestStop($"место в {distance:0} м от города — не лечу");
-        }
-
         _trip = new Trip(c, _spot, _cruise!(c), what: "места");
-        c.Log.Info($"{(_trip.Walking ? "Иду" : "Лечу")} на место, {distance:0} м");
+        c.Log.Info($"{(_trip.Walking ? "Иду" : "Лечу")} на место, {c.World.Host.Position.HorizontalDistanceTo(_spot.Position):0} м");
         _phase = Phase.Return;
         return Return(c);
     }

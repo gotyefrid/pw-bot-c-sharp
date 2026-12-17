@@ -115,8 +115,6 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home) : IBehavior, 
         if (s.Npc is not { } npc)
             return GiveUp(c, "не выбран NPC для ремонта");
         var distance = w.Host.Position.HorizontalDistanceTo(npc.Position);
-        if (distance > DeathReturnBehavior.MaxTrip)
-            return GiveUp(c, $"{npc.Name} в {distance:0} м — слишком далеко");
 
         _chatSeen = LastChat(w);
         (_approach, _approached, _approachFailed) = (null, null, null);

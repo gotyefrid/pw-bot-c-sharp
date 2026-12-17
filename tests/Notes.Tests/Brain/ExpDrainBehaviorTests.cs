@@ -593,7 +593,7 @@ public class ExpDrainBehaviorTests
     }
 
     [Fact]
-    public void FarPlaceStopsBot()
+    public void FarPlaceReturnsToo()
     {
         _town = new Position(5000, 0, 0);
         PullTwo();
@@ -601,8 +601,8 @@ public class ExpDrainBehaviorTests
 
         TickFor(8);
 
-        Assert.Contains("не лечу", _stop);
-        Assert.Empty(Drives);
+        Assert.Null(_stop);
+        Assert.NotEmpty(Drives);
     }
 
     [Fact]

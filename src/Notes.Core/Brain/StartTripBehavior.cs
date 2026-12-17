@@ -23,9 +23,6 @@ namespace Notes.Core.Brain;
 /// </summary>
 public sealed class StartTripBehavior : IBehavior, IMultiStepBehavior
 {
-    /// <summary>Дальше — видимо, точка из другой локации: не летим.</summary>
-    public const float MaxTrip = DeathReturnBehavior.MaxTrip;
-
     private bool _checked;
     private Trip? _trip;
 
@@ -88,11 +85,6 @@ public sealed class StartTripBehavior : IBehavior, IMultiStepBehavior
         // Уже на месте (над центром на земле в воздухе — сесть, под центром в воздухе на земле — взлететь: это не «на месте»)
         if (Trip.There(c, spot))
             return null;
-        if (distance > MaxTrip)
-        {
-            c.Log.Warning($"{where} в {distance:0} м — слишком далеко, не лечу");
-            return null;
-        }
 
         var trip = new Trip(c, spot, target.TravelHeight * 10, target.WalkUpTo, "места");
         c.Log.Info(trip.Walking ? $"{where} в {distance:0} м — иду туда пешком" : $"{where} в {distance:0} м — лечу туда на высоте {target.TravelHeight:0}");

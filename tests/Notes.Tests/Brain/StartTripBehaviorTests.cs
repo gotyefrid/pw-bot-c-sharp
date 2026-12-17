@@ -328,14 +328,14 @@ public class StartTripBehaviorTests
     }
 
     [Fact]
-    public void TooFarWarnsAndStays()
+    public void FarCenterIsVisitedToo()
     {
         FarmAt(new Position(5000, 0, 0));
 
         TickFor(3);
 
-        Assert.Empty(_actions.Calls);
-        Assert.True(Logged("слишком далеко"));
+        Assert.NotEmpty(Drives);
+        Assert.False(Logged("слишком далеко"));
     }
 
     [Fact]
