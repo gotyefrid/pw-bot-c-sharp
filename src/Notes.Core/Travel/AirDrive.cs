@@ -566,30 +566,41 @@ public sealed class AirDrive : IDrive
             ? at.Height >= surface - GroundDrive.SwimBelow - SurfaceSlack
             : _swimAt is { } swum && now - swum >= SwimPatience && at.Height - _swimFrom < Rose;
 
-    // Почему здесь не сесть: вода внизу или агр моба рядом (наземный подойдёт к севшему: 10.12 сел в 10 м от скорпиона с агром 8 —
+    // Почему здесь не сесть: вода внизу, внизу не встать (круча, тело) или агр моба рядом (наземный подойдёт к севшему: 10.12 сел в 10 м от скорпиона с агром 8 —
     // убит); null — можно
     private string? NoLanding(Position at)
     {
         if (_land.WaterDepth(at.X, at.Y, at.Height) is > 0)
             return "под персом вода";
+        if (!Stands(at.X, at.Y, at.Height))
+            return "внизу не встать";
         foreach (var m in _mobs.Concat(_guards))
             if (at.HorizontalDistanceTo(m.At) <= m.AggroRadius + _options.AggroMargin)
                 return $"рядом агр моба ({at.HorizontalDistanceTo(m.At):0} м, агр {m.AggroRadius:0} м)";
         return null;
     }
 
-    // Где сесть: ближайшая суша (воды ближе 5 м нет) не дальше 40 м, на кольце — дальше всех от края зон агра (с запасом LandSpare)
+    // Внизу можно встать (Land.Footing: не вода, не круча, не в тело); рельефа не знаем — не судим: пол неизвестен и при посадке
+    private bool Stands(float x, float y, float h) => _land.GroundAt(x, y) is null || _land.Footing(x, y, h) is not null;
+
+    // Где сесть: ближайшая суша (воды ближе 5 м нет) не дальше 40 м, где можно встать, на кольце — дальше всех от края зон агра (с запасом
+    // LandSpare)
     private Position? LandingSpot(Position at)
     {
         var mobs = _mobs.Concat(_guards).ToList();
         var margin = _options.AggroMargin;
+        // Нельзя встать — оценка ниже любого минимума: место не берётся. Встаём на верхний пол столба: берег бывает выше перса
         float Clearance(float x, float y)
-            => mobs.Count == 0 ? float.MaxValue : mobs.Min(m => m.At.HorizontalDistanceTo(new Position(x, at.Height, y)) - m.AggroRadius - margin);
+            => !Stands(x, y, Math.Max(at.Height, TopFloor(x, y))) ? float.MinValue
+                : mobs.Count == 0 ? float.MaxValue : mobs.Min(m => m.At.HorizontalDistanceTo(new Position(x, at.Height, y)) - m.AggroRadius - margin);
         // Высота — над верхним полом места: берег бывает выше перса над водой (10.12: висел у склона на 3 м ниже его верха)
         return _land.NearestDry(at, Land.DrySearch, Clearance, LandSpare) is { } spot
-            ? spot with { Height = Math.Max(at.Height, _land.Floors(spot.X, spot.Y).Where(f => f.Standable).Select(f => f.Height + GoalHeight).DefaultIfEmpty(0).Max()) }
+            ? spot with { Height = Math.Max(at.Height, TopFloor(spot.X, spot.Y) + GoalHeight) }
             : null;
     }
+
+    // Верхний пол для стояния в столбе над (x; y); пола нет — 0
+    private float TopFloor(float x, float y) => _land.Floors(x, y).Where(f => f.Standable).Select(f => f.Height).DefaultIfEmpty(0).Max();
 
     // Куда шагнуть зависшему: HangStep м в одну из 8 сторон — по пути тело на своей высоте ни во что не упирается, внизу можно встать
     // (Land.Footing: не вода, не круча, не в тело) не ниже своего пола больше чем на этаж (не к обрыву); из таких — пол ближе к своему

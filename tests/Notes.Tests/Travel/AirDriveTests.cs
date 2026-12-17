@@ -439,6 +439,49 @@ public class AirDriveTests
     }
 
     [Fact]
+    public void LandsAwayFromSteepSlopeBelow()
+    {
+        // Под целью полоса кручи (60°) шириной 8 м, вокруг ровно: сесть на неё нельзя — к ближнему годному месту, там сесть
+        var land = new Land((x, _) => x < 26 ? 200 : x > 34 ? 200 + 8 * Bricks.Slope(60) : 200 + (x - 26) * Bricks.Slope(60), []);
+        var body = new AirBody(new Position(-30, 230, 0), 200);
+        var drive = new AirDrive(Nav(), land, new Position(30, 230, 0), new DriveOptions { Air = new AirCosts(), Land = true }, background: false);
+        var (state, commands, _, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.Contains("внизу не встать — сяду в", log);
+        Assert.Single(commands, c => c.Move == DriveMove.Land);
+        Assert.False(body.Flying);
+        Assert.True(body.At.X is < 26 or > 34, $"{body.At}");
+        Assert.NotNull(land.Footing(body.At.X, body.At.Y, 230));
+    }
+
+    [Fact]
+    public void NoFootingAnywhereNearFailsWithoutMovingToBadSpot()
+    {
+        // Рельеф ступеньками по 2 м через метр — круча везде: место посадки не берётся (не летим на другое такое же), «садиться негде»
+        var land = new Land((x, _) => 200 + 2 * (float)(Math.Floor(x) % 2), []);
+        var body = new AirBody(new Position(-30, 210, 0), 200);
+        var drive = new AirDrive(Nav(), land, new Position(30, 210, 0), new DriveOptions { Air = new AirCosts(), Land = true }, background: false);
+        var (state, commands, _, log) = Go(drive, body, 60);
+        Assert.Equal(DriveStatus.Failed, state.Status);
+        Assert.Contains("внизу не встать — садиться негде", state.Reason);
+        Assert.DoesNotContain("сяду в", log);
+        Assert.DoesNotContain(commands, c => c.Move == DriveMove.Land);
+    }
+
+    [Fact]
+    public void UnknownGroundDoesNotBlockLanding()
+    {
+        // Рельефа не знаем (за краем карты): как раньше — садимся, пол неизвестен
+        var land = new Land((_, _) => null, []);
+        var body = new AirBody(new Position(-30, 210, 0), 200);
+        var drive = new AirDrive(Nav(), land, new Position(30, 210, 0), new DriveOptions { Air = new AirCosts(), Land = true }, background: false);
+        var (state, commands, _, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.DoesNotContain("внизу не встать", log);
+        Assert.Single(commands, c => c.Move == DriveMove.Land);
+    }
+
+    [Fact]
     public void LandsOnDryGroundNotIntoWater()
     {
         // Под целью пруд 20×20 (вода на 1 м): сесть — на ближайшей суше, где воды ближе 5 м нет
