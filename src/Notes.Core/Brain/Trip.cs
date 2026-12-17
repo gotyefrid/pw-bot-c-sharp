@@ -191,6 +191,8 @@ public sealed class Trip
         Land = air && _to.End == TripEnd.Ground,
         LandAwayFromGuard = _landAside,
         Dive = _to.End == TripEnd.Water,
+        // Срок похода — по расстоянию (3 м/с с запасом на обходы), не меньше обычных 15 мин: дальний поход не обрывать
+        Limit = TimeSpan.FromSeconds(Math.Max(900, c.World.Host.Position.HorizontalDistanceTo(_to.Position) / 3)),
     };
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
