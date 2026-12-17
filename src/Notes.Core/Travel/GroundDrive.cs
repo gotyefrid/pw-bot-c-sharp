@@ -409,7 +409,7 @@ public sealed class GroundDrive : IDrive
         // Промах у начала перехода — стоять и ждать путь отсюда
         if (_status == DriveStatus.Waiting)
             return Emit();
-        CheckStuck(now, at, target, swim);
+        CheckStuck(now, at, target, swim, host.Flying);
         if (Done)
             return Emit();
         Send(swim ? new DriveCommand(DriveMove.Swim, SwimPoint(target, at)) : new DriveCommand(DriveMove.Run, target));
@@ -877,7 +877,7 @@ public sealed class GroundDrive : IDrive
 
     // ── Застревание ──
 
-    private void CheckStuck(DateTime now, Position at, Position target, bool swim)
+    private void CheckStuck(DateTime now, Position at, Position target, bool swim, bool? flying)
     {
         if (at.DistanceTo(_stillAt) >= StillMove)
             (_stillAt, _stillSince) = (at, now);
@@ -898,13 +898,18 @@ public sealed class GroundDrive : IDrive
             var ahead = Ahead(at, target);
             _map.AddStuck(ahead, StuckRadius, StuckLife);
             _force = true;
-            Log($"Застрял ({why}) у {at} — место {ahead} запрещено на {StuckLife.TotalSeconds:0} с, путь в обход ({_stuck}/{MaxStuck})");
+            Log($"Застрял ({why}) у {at}, {Beneath(at, flying)} — место {ahead} запрещено на {StuckLife.TotalSeconds:0} с, путь в обход ({_stuck}/{MaxStuck})");
         }
         else
-            Log($"Застрял ({why}) у {at} — команда заново ({_stuck}/{MaxStuck})");
+            Log($"Застрял ({why}) у {at}, {Beneath(at, flying)} — команда заново ({_stuck}/{MaxStuck})");
         _sent = null;
         Reset(now, at, target);
     }
+
+    // Для строки «Застрял»: летит ли перс и какой пол под ногами по местности (только лог)
+    private string Beneath(Position at, bool? flying)
+        => $"полёт: {(flying is { } f ? f ? "да" : "нет" : "неизвестно")}, "
+           + (_land.Support(at.X, at.Y, at.Height) is { } floor ? $"пол {floor.Height:0.0}" : "пола нет");
 
     // Место впереди по ходу: к точке, а у самой точки — по отрезку к ней
     private Position Ahead(Position at, Position target)

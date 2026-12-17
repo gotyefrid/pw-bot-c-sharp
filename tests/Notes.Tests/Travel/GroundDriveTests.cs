@@ -93,6 +93,20 @@ public class GroundDriveTests
     }
 
     [Fact]
+    public void StuckLineTellsFlightAndFloorUnderFeet()
+    {
+        // 16.12: перс 25 с «стоял» в 50 м над мобом — из лога не понять, летит ли он и что под ногами. Строка «Застрял» пишет оба
+        var map = new ScriptMap { PathTo = (from, to) => ScriptMap.Route(from, NavRouteStatus.Found, 1, (to.X, to.Y)) };
+        var drive = new GroundDrive(map, Bricks.Flat(0), At(100, 0));
+        var now = new DateTime(2026, 1, 1);
+        var lines = new List<string>();
+        for (var i = 0; i < 40; i++)
+            lines.AddRange(drive.Tick(now.AddSeconds(i * 0.1), new DriveHost(At(0, 0), Flying: true)).Log);
+
+        Assert.Contains(lines, l => l.StartsWith("Застрял (стою) у") && l.Contains(", полёт: да, пол 0,0 — "));
+    }
+
+    [Fact]
     public void FailsAfterEightStuckPlaces()
     {
         // Перс в коробке, которой сетка не знает: застревает везде
