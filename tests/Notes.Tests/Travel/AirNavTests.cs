@@ -31,6 +31,24 @@ public class AirNavTests
     }
 
     [Fact]
+    public void OnlyMobsNearTheSegmentChangeItsCost()
+    {
+        // Цена отрезка считает только мобов рядом с ним (шар агра и полоса у него): далёкие её не меняют, ближний — меняет
+        var nav = Nav();
+        var line = new[] { P(-100, 220, 0), P(100, 220, 0) };
+        var costs = new AirCosts();
+        var plain = nav.PathCost(line, [], costs)!.Value;
+        var far = Enumerable.Range(0, 30).Select(i => new NavMob(i, P(-90 + i * 6, 220, 40 + i), 8)).ToList();
+        Assert.Equal(plain, nav.PathCost(line, far, costs)!.Value);
+        // Шар в 8 м от прямой: по прямой — вход в шар (EnterCost) и метры внутри шара дороже
+        var near = far.Append(new NavMob(99, P(0, 220, 5), 8)).ToList();
+        Assert.True(nav.PathCost(line, near, costs)!.Value > plain + costs.EnterCost, $"{plain} / {nav.PathCost(line, near, costs)}");
+        // Наземный моб в стороне от прямой на полосе: метры у шара дороже, входа нет
+        var band = new[] { new NavMob(1, P(0, 218, 11), 3) };
+        Assert.InRange(nav.PathCost(line, band, costs)!.Value, plain + 1, plain + costs.EnterCost);
+    }
+
+    [Fact]
     public void OpenSkyIsStraight()
     {
         var route = Nav().FindPath(P(-100, 220, -100), P(100, 230, 100), [], new AirCosts());

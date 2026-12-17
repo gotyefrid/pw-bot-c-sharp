@@ -441,16 +441,17 @@ public sealed class AirNav
             var length = a.DistanceTo(b);
             if (length < 1e-4f)
                 return 0;
+            var near = Near(a, b);
             var steps = Math.Max(1, (int)Math.Ceiling(length / CostStep));
             var piece = length / steps;
             var cost = 0f;
             for (var i = 0; i < steps; i++)
             {
                 var t = (i + 0.5f) / steps;
-                cost += piece * Factor(a.X + (b.X - a.X) * t, a.Height + (b.Height - a.Height) * t, a.Y + (b.Y - a.Y) * t);
+                cost += piece * Factor(a.X + (b.X - a.X) * t, a.Height + (b.Height - a.Height) * t, a.Y + (b.Y - a.Y) * t, near);
             }
             // Вход в шар моба, снаружи которого был в начале отрезка
-            foreach (var m in mobs)
+            foreach (var m in near)
             {
                 var r = m.AggroRadius + costs.AggroMargin;
                 if (Distance(a, m.At) > r && SegmentDistance(a, b, m.At) <= r)
@@ -481,7 +482,20 @@ public sealed class AirNav
             return false;
         }
 
-        private float Factor(float x, float h, float y)
+        // Мобы, до которых от отрезка по горизонтали не дальше шара и полосы у него: остальные цену отрезка не меняют (а их сотни —
+        // каждый метр каждого отрезка перебирал бы всех). Список один на поиск: поиск идёт в одном потоке
+        private readonly List<NavMob> _near = [];
+
+        private List<NavMob> Near(Position a, Position b)
+        {
+            _near.Clear();
+            foreach (var m in mobs)
+                if (FlatSegmentDistance(a, b, m.At) <= m.AggroRadius + costs.AggroMargin + costs.NearBand)
+                    _near.Add(m);
+            return _near;
+        }
+
+        private float Factor(float x, float h, float y, List<NavMob> near)
         {
             var f = 1f;
             var nearEnds = Flat(x, y, from) < costs.EndZone || Flat(x, y, to) < costs.EndZone;
@@ -492,7 +506,7 @@ public sealed class AirNav
             if (costs.Cruise is { } cruise && h < cruise - costs.CruiseSlack && !nearEnds
                 && Flat(x, y, from) >= cruise - from.Height && Flat(x, y, to) >= cruise - to.Height)
                 f *= costs.CruiseCost;
-            foreach (var m in mobs)
+            foreach (var m in near)
             {
                 var r = m.AggroRadius + costs.AggroMargin;
                 float dx = x - m.At.X, dh = h - m.At.Height, dy = y - m.At.Y;
@@ -574,6 +588,16 @@ public sealed class AirNav
     }
 
     private static float Distance(Position a, Position b) => a.DistanceTo(b);
+
+    // Расстояние от точки до отрезка по горизонтали
+    private static float FlatSegmentDistance(Position a, Position b, Position p)
+    {
+        float vx = b.X - a.X, vy = b.Y - a.Y, wx = p.X - a.X, wy = p.Y - a.Y;
+        var len2 = vx * vx + vy * vy;
+        var t = len2 < 1e-6f ? 0 : Math.Max(0, Math.Min(1, (wx * vx + wy * vy) / len2));
+        float dx = wx - vx * t, dy = wy - vy * t;
+        return (float)Math.Sqrt(dx * dx + dy * dy);
+    }
 
     // Расстояние от точки до отрезка в 3D
     internal static float SegmentDistance(Position a, Position b, Position p)
