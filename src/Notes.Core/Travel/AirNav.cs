@@ -426,6 +426,9 @@ public sealed class AirNav
         static float Clamp(float v, float min, float size) => Math.Max(min + Inset, Math.Min(min + size - Inset, v));
     }
 
+    // Запись куба в переборе: цена пути до него, точка входа, откуда пришли (ключ), куб
+    private readonly record struct Rec(float G, Position At, long Parent, Node Node);
+
     private sealed class Search(AirNav nav, Position from, Position to, IReadOnlyList<NavMob> all, AirCosts costs)
     {
         // Шар, в котором цель, не дороже: войти в него всё равно придётся (решает поведение), а с доплатой поиск перебирал бы всё вокруг
@@ -511,14 +514,11 @@ public sealed class AirNav
             // Начало и цель в одном пустом кубе — прямо (иначе путь из одной точки: «не долететь» в 5 м от цели)
             if (Key(first) == goalKey)
                 return ([start, goal], 0, true);
-            var g = new Dictionary<long, float>();
-            var at = new Dictionary<long, Position>();
-            var parent = new Dictionary<long, long>();
-            var nodes = new Dictionary<long, Node>();
+            var recs = new Dictionary<long, Rec>();
             var closed = new HashSet<long>();
             var open = new MinHeap();
             var startKey = Key(first);
-            (g[startKey], at[startKey], nodes[startKey]) = (0, start, first);
+            recs[startKey] = new Rec(0, start, 0, first);
             open.Push(costs.HeuristicWeight * Distance(start, goal), startKey);
             var bestKey = startKey;
             var bestLeft = Distance(start, goal);
@@ -539,29 +539,30 @@ public sealed class AirNav
                 }
                 if (++cells > costs.MaxCells)
                     break;
-                var here = at[key];
+                var rec = recs[key];
+                var here = rec.At;
                 var left = Distance(here, goal);
                 if (left < bestLeft)
                     (bestLeft, bestKey) = (left, key);
                 near.Clear();
-                nav.Neighbors(nodes[key], near, boxes);
+                nav.Neighbors(rec.Node, near, boxes);
                 foreach (var (n, axis, plane) in near)
                 {
                     var k = Key(n);
                     if (closed.Contains(k))
                         continue;
                     var p = k == goalKey ? goal : nav.Enter(here, n, axis, plane);
-                    var cost = g[key] + Cost(here, p);
-                    if (g.TryGetValue(k, out var old) && old <= cost)
+                    var cost = rec.G + Cost(here, p);
+                    if (recs.TryGetValue(k, out var old) && old.G <= cost)
                         continue;
-                    (g[k], at[k], parent[k], nodes[k]) = (cost, p, key, n);
+                    recs[k] = new Rec(cost, p, key, n);
                     open.Push(cost + costs.HeuristicWeight * Distance(p, goal), k);
                 }
             }
             var path = new List<Position>();
-            for (var k = bestKey; ; k = parent[k])
+            for (var k = bestKey; ; k = recs[k].Parent)
             {
-                path.Add(at[k]);
+                path.Add(recs[k].At);
                 if (k == startKey)
                     break;
             }
