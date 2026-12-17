@@ -48,6 +48,47 @@ public class AirNavTests
         Assert.InRange(nav.PathCost(line, band, costs)!.Value, plain + 1, plain + costs.EnterCost);
     }
 
+    // Озеро 200×200 с поверхностью на 205, земля на 200
+    private static AirNav LakeNav()
+    {
+        var land = new Land((_, _) => 200, [], Bricks.Pool(-100, -100, 200, 205));
+        var grid = new NavGrid(2048, 2048, new NavSettings());
+        return new AirNav(grid, q =>
+        {
+            var (minX, minY, _, _) = grid.QuadBounds(q);
+            return AirMap.Build(minX, minY, land.AirGroundAt, []);
+        }, land.AirGroundAt);
+    }
+
+    [Fact]
+    public void PathFromJustUnderWaterSurfaceStartsAtIt()
+    {
+        // Перс сразу после взлёта из воды — на 0,4 м ниже поверхности: путь начинается с подъёма к ней (не «начало в теле»)
+        var route = LakeNav().FindPath(P(0, 204.6f, 0), P(130, 210, 0), [], new AirCosts { LowCost = 1 });
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        Assert.True(route.Points[1].At.Height >= 205, $"{route.Points[1].At}");
+    }
+
+    [Fact]
+    public void PathOverLakeStaysAboveWaterSurface()
+    {
+        // Озеро 200×200 с поверхностью на 205 (земля на 200), начало и цель на берегу в метре над землёй: путь над озером — не ниже
+        // поверхности (в воду в полёте не влететь), а не прямо по высоте берега (доплата «низко» выключена: иначе путь поднимается сам)
+        var nav = LakeNav();
+        var route = nav.FindPath(P(-130, 201, 0), P(130, 201, 0), [], new AirCosts { LowCost = 1 });
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        for (var i = 1; i < route.Points.Count; i++)
+        {
+            var (a, b) = (route.Points[i - 1].At, route.Points[i].At);
+            for (var t = 0f; t <= 1; t += 0.02f)
+            {
+                var (x, h) = (a.X + (b.X - a.X) * t, a.Height + (b.Height - a.Height) * t);
+                if (Math.Abs(x) < 100)
+                    Assert.True(h >= 205, $"над озером ниже поверхности: x {x:0.0} высота {h:0.00}");
+            }
+        }
+    }
+
     [Fact]
     public void OpenSkyIsStraight()
     {

@@ -120,6 +120,9 @@ public sealed class Land
     /// <summary>Высота рельефа; null — за краем карты или рельефа не знаем.</summary>
     public float? GroundAt(float x, float y) => _ground(x, y);
 
+    /// <summary>Земля для полёта: рельеф или поверхность воды над ним (в воду в полёте не влететь); null — рельефа не знаем.</summary>
+    public float? AirGroundAt(float x, float y) => _ground(x, y) is { } g ? Math.Max(g, Water.SurfaceAt(x, y) ?? g) : null;
+
     /// <summary>Высота поверхности воды; null — воды здесь нет.</summary>
     public float? WaterSurface(float x, float y) => Water.SurfaceAt(x, y);
 
