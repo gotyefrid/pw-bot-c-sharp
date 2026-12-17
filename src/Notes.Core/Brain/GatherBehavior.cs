@@ -31,7 +31,8 @@ namespace Notes.Core.Brain;
 /// летающего прямо в воздухе; есть только наземный — садимся водителем (остановиться; под нами агр или вода — к ближайшему месту вне
 /// зон агра и не над водой) и идём к ресурсу уже с петом. Уже в зоне, сесть негде или пет не появился за <see cref="PetWait"/>
 /// (считаем только время, пока ждём его сами) — к ресурсу без пета, как раньше.
-/// Пет уже призван (остался после боя), а у ресурса такие мобы — он нужен так же: не отзываем до конца ресурса.
+/// Пет уже призван (остался после боя), а у ресурса такие мобы — он нужен так же: не отзываем до конца ресурса. Мы в полёте, а пет и
+/// сторожа наземные — у края агра садимся той же посадкой (не в агр, не в воду) и идём к ресурсу пешком.
 /// </para>
 /// <para>
 /// Обход (<paramref name="petAhead"/>): больше <see cref="MaxCrowd"/> агрессивных мобов, чей агр достаёт до ресурса или до места, где
@@ -261,13 +262,14 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             _petSince = null;
             // Пет уже здесь (остался после боя), а у ресурса агрессивные мобы — он нужен: не отзываем до конца ресурса (05.12: отозвали
             // за 3 с без боя, тут же захотели снова — и к волку пошли без пета)
-            if (!_petAsked && Guards(c, resource, margin) is { Count: > 0 } held)
+            var held = Guards(c, resource, margin);
+            if (!_petAsked && held.Count > 0)
             {
                 _petAsked = true;
                 c.PetAheadUntil = c.Now + PetHold;
                 c.Log.Info($"{resource.Name}: {string.Join("; ", held.Select(g => g.Why))} — пет уже призван, не отзываю");
             }
-            return false;
+            return LandAtAggroEdge(c, resource, pet, held, margin);
         }
         if (_petGaveUp)
             return false;
@@ -333,19 +335,12 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         if (w.Host.Flying != true && !_land.Active || PetPicker.Pick(pet, settings, Habitat.Ground, out _) is null)
             return false;
 
-        var starting = !_land.Active;
-        if (starting)
-            StopForPet(c);
         _petAsked = true;
         Status = "сажусь, чтобы позвать наземного пета";
-        var options = new DriveOptions
-        {
-            What = "посадки", Air = new AirCosts(), Land = true, AvoidAggro = true, AggroMargin = margin, Costs = DriveWalk.Costs(c),
-        };
-        switch (_land.Step(c, _land.Goal ?? host, options))
+        switch (Land(c, host, margin, out var started))
         {
             case DriveStatus.Walking:
-                if (starting && _land.Active)
+                if (started)
                     c.Log.Info($"{resource.Name}: {why} — сажусь (не в агр и не в воду), позову наземного пета и пойду с ним");
                 return true;
             case DriveStatus.Failed:
@@ -354,6 +349,54 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
                 // Сел — со следующего хода зовём наземного здесь
                 return true;
         }
+    }
+
+    // Пет уже призван, мы в полёте, а сторожа ресурса и пет наземные: у края их агра (как при призыве пета, SummonNear) садимся
+    // той же посадкой и идём к ресурсу пешком с петом. Уже в зоне агра, сторож летающий, пет летающий или сесть не вышло — как раньше:
+    // false, сбор летит к ресурсу
+    private bool LandAtAggroEdge(BrainContext c, GroundItem resource, PetState pet, List<(NpcInfo Mob, string Why)> guards, int margin)
+    {
+        var w = c.World;
+        var host = w.Host.Position;
+        if (_petGaveUp || !_land.Active && (w.Host.Flying != true || guards.Count == 0
+                || !guards.All(g => g.Mob.Lives(Habitat.Ground) && !g.Mob.Lives(Habitat.Air))
+                || pet.Summoned is not { Habitat: not null } summoned || summoned.Lives(Habitat.Air)
+                || w.Mobs.Any(m => DangerZones.Aggressive(m) && DangerZones.Inside(m, host, margin))
+                || !guards.Any(g => host.HorizontalDistanceTo(g.Mob.Position) <= g.Mob.AggroRadius + margin + SummonNear)))
+            return false;
+
+        Status = "сажусь у края агра — пет уже призван";
+        switch (Land(c, host, margin, out var started))
+        {
+            case DriveStatus.Walking:
+                if (started)
+                    c.Log.Info($"{resource.Name}: {string.Join("; ", guards.Select(g => g.Why))} — сажусь у края агра, пойду с петом");
+                return true;
+            case DriveStatus.Failed:
+                // Пета не трогаем (он нужен и пешком), только не пробуем сесть второй раз на этот ресурс
+                _petGaveUp = true;
+                _land.Stop(c);
+                c.Log.Info($"Сесть у края агра не вышло ({_land.Failure}) — к {resource.Name} лётом");
+                return false;
+            default:
+                return true;
+        }
+    }
+
+    // Посадка водителем: остановиться; под нами агр или вода — к ближайшему месту вне зон агра и не над водой (в агре нападут раньше
+    // пета, в воде его не призвать). started — посадка началась на этом ходу
+    private DriveStatus Land(BrainContext c, Position host, int margin, out bool started)
+    {
+        started = !_land.Active;
+        if (started)
+            StopForPet(c);
+        var options = new DriveOptions
+        {
+            What = "посадки", Air = new AirCosts(), Land = true, AvoidAggro = true, AggroMargin = margin, Costs = DriveWalk.Costs(c),
+        };
+        var status = _land.Step(c, _land.Goal ?? host, options);
+        started &= _land.Active;
+        return status;
     }
 
     // Из-за кого нужен пет: моб, в зоне которого ресурс, и моб, в зону которого заходит остаток пути водителя к ресурсу (путь уже

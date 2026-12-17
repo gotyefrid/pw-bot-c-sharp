@@ -1927,6 +1927,74 @@ public class RouteScenarioTests
         Assert.Contains(_log, e => e.Message == "Железная руда: Волк в 4 м от ресурса (агр 8 м) — пет уже призван, не отзываю");
     }
 
+    // Пет уже призван (остался после боя), мы висим на 30 м, у руды в 20 м — волк-сторож (его агр 8 м + запас) с такой средой обитания
+    private void SummonedPetAndGuardedResource(Habitat petLives, Habitat wolfLives)
+    {
+        ResourceWithAggressiveWolf(petLives);
+        _world.SetPets(1, new PetInCage(1, 1, 0) { Habitat = petLives });
+        _world.Replace(_world.Npcs.Single(n => n.Name == "Волк"), m => m with { Habitat = wolfLives });
+    }
+
+    [Fact]
+    public void SummonedGroundPetAndGroundGuardMakeFlyingBotLandAtAggroEdge()
+    {
+        // 16.12: пет призван, у руды наземный сторож, мы в полёте — сбор летел прямо к руде, в агр. Далеко от края — летим как обычно,
+        // у края агра — садимся той же посадкой (не в агр и не в воду) и идём пешком с петом
+        SummonedPetAndGuardedResource(Habitat.Ground, Habitat.Ground);
+        for (var i = 0; i < 3; i++)
+            Tick();
+        Assert.Contains("drive (20,0; 0,0; h 0,0) воздух дальность 3,5 — Железная руда", _actions.Calls);
+        Assert.DoesNotContain(_actions.Calls, c => c.EndsWith("воздух сесть — посадки"));
+
+        _world.Position = new Position(10, 30, 0);
+        _actions.Calls.Clear();
+        Tick();
+        Tick();
+
+        Assert.Equal("drive (10,0; 0,0; h 30,0) воздух сесть — посадки", _actions.Calls.Last());
+        Assert.DoesNotContain(_actions.Calls, c => c.Contains("Железная руда"));
+        Assert.Contains(_log, e => e.Message == "Железная руда: Волк в 4 м от ресурса (агр 8 м) — сажусь у края агра, пойду с петом");
+        Assert.DoesNotContain("recall", _actions.Calls);
+
+        // Сели — к руде пешком, пета не зовём заново и не отзываем
+        _world.Flying = false;
+        _world.Position = new Position(10, 0, 0);
+        Driver.Finish(DriveStatus.Arrived);
+        _actions.Calls.Clear();
+        for (var i = 0; i < 4; i++)
+            Tick();
+        Assert.Contains("drive (20,0; 0,0; h 0,0) дальность 3,5 — Железная руда", _actions.Calls);
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("summon") || c == "recall");
+    }
+
+    [Fact]
+    public void SummonedPetWithFlyingGuardKeepsFlyingToResource()
+    {
+        // Сторож летающий — сажаться незачем: драться с ним в воздухе
+        SummonedPetAndGuardedResource(Habitat.Ground, Habitat.Air);
+        _world.Position = new Position(10, 30, 0);
+
+        for (var i = 0; i < 3; i++)
+            Tick();
+
+        Assert.DoesNotContain(_actions.Calls, c => c.EndsWith("воздух сесть — посадки"));
+        Assert.Contains("drive (20,0; 0,0; h 0,0) воздух дальность 3,5 — Железная руда", _actions.Calls);
+    }
+
+    [Fact]
+    public void SummonedFlyingPetWithGroundGuardKeepsFlyingToResource()
+    {
+        // Пет летающий — наземному сторожу он и в воздухе подойдёт: как раньше, без посадки
+        SummonedPetAndGuardedResource(Habitat.Air, Habitat.Ground);
+        _world.Position = new Position(10, 30, 0);
+
+        for (var i = 0; i < 3; i++)
+            Tick();
+
+        Assert.DoesNotContain(_actions.Calls, c => c.EndsWith("воздух сесть — посадки"));
+        Assert.Contains("drive (20,0; 0,0; h 0,0) воздух дальность 3,5 — Железная руда", _actions.Calls);
+    }
+
     [Fact]
     public void PetWaitCountsOnlyOwnWaiting()
     {
