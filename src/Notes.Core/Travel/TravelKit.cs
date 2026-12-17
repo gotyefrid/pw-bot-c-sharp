@@ -155,5 +155,7 @@ public sealed class TravelKit : IDisposable
         public void Want(Position at)
         {
         }
+
+        public int Version => 0;
     }
 }

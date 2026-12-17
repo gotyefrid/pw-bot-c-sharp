@@ -32,6 +32,9 @@ public interface IDriveMap
 
     /// <summary>Подгрузить место у точки заранее (не ждать ответа).</summary>
     void Want(Position at);
+
+    /// <summary>Версия сетки: растёт при любой её перемене (кусок загрузился или перестроился, препятствие, запрет перехода).</summary>
+    int Version { get; }
 }
 
 public enum DriveStatus
@@ -222,6 +225,11 @@ public sealed class GroundDrive : IDrive
     private const float BetterBy = NavCosts.RunSpeed, BetterShare = 0.1f;
     // «Рядовой» новый путь (все точки в стольких м от старого) — без строки в лог
     private const float SameRoute = 3f;
+    // Ответ «цель недостижима, ближайшее место N» не спрашивается заново, пока версия сетки та же, перс идёт по пути (не дальше OffRoute
+    // от него) и прошло меньше NearestKeep: сам по себе ответ не меняется, а полный перебор сетки — до 300 мс на каждые 0,5 с. Срок —
+    // для перемен, которых версия не видит (запрет перехода истёк)
+    private static readonly TimeSpan NearestKeep = TimeSpan.FromSeconds(5);
+    private const float OffRoute = 3f;
     // Цель недостижима, путь — до ближайшего места: «дошёл», только если оно не дальше этого от цели (3D), м; допуск похода и дальность
     // подхода больше — они. Дальше — «не дойти»: иначе поход к двери за закрытым проходом (свой запретный столб) кончался «дошёл» в сотне метров
     private const float NearestArrive = 5f;
@@ -282,6 +290,9 @@ public sealed class GroundDrive : IDrive
     private Task<float?>? _planOld;
     // Цель и точка, к которым спрошен путь: сдвинулись, пока искали, — ответ не нужен (спросить заново)
     private (Position Goal, Position Leg) _planAsk;
+    // Последний ответ «ближайшее место» (Nearest): к чему спрошен, версия сетки при вопросе и когда принят; null — ответ был другой
+    private ((Position Goal, Position Leg) Ask, int Version, DateTime At)? _nearest;
+    private int _planVersion;
     private bool _planForce, _force;
     // Цель сдвинулась (MoveGoal): новый путь — без строки в лог, старый держим до него
     private bool _planMoved, _moved;
@@ -457,12 +468,33 @@ public sealed class GroundDrive : IDrive
     {
         if (_plan is not null || (now < _nextPlan && !_force) || Hold(at, _force))
             return;
+        if (!_force && NearestStands(now, at))
+        {
+            // Поиск не нужен, но место у перса подгружать, как делал бы поиск
+            _nextPlan = now + Replan;
+            _map.Want(at);
+            return;
+        }
         (_planForce, _planMoved, _force, _moved, _nextPlan) = (_force, _moved, false, false, now + Replan);
+        _planVersion = _map.Version;
         _plan = _map.FindPath(at, _leg, _costs);
         _planAsk = (_goal, _leg);
         _planOld = _status == DriveStatus.Walking && _route is not null && !_planForce
             ? _map.RouteCost(at, _route.Points.Skip(_next).ToList(), _costs)
             : null;
+    }
+
+    // Ответ «ближайшее место» ещё годится: идём по пути к нему, сетка та же (поиск дал бы тот же путь с конца, что уже пройден)
+    private bool NearestStands(DateTime now, Position at)
+    {
+        if (_nearest is not { } n || n.Ask != (_goal, _leg) || n.Version != _map.Version || now - n.At >= NearestKeep
+            || _status != DriveStatus.Walking || _route is null)
+            return false;
+        var points = _route.Points;
+        for (var i = Math.Max(1, _next); i < points.Count; i++)
+            if (AirNav.SegmentDistance(points[i - 1].At, points[i].At, at) <= OffRoute)
+                return true;
+        return false;
     }
 
     // Ответ поиска пришёл (и цена остатка старого пути) — решить, что с ним делать
@@ -490,6 +522,7 @@ public sealed class GroundDrive : IDrive
             return;
         }
 
+        _nearest = route.Status == NavRouteStatus.Nearest && route.HasPath ? (_planAsk, _planVersion, now) : null;
         switch (route.Status)
         {
             case NavRouteStatus.NoMesh:

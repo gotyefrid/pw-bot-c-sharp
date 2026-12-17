@@ -144,6 +144,7 @@ public sealed class NavMap : IDriveMap, IDisposable
     private readonly Dictionary<(int X, int Y), List<NavLink>> _links = new();
     private readonly long[] _rayPath = new long[MaxPolys];
     private long _clock;
+    private int _version;
     private int _layers;
     private bool _rebuilding;
     private bool _overflowReported;
@@ -205,6 +206,12 @@ public sealed class NavMap : IDriveMap, IDisposable
     }
 
     public NavGrid Grid => _grid;
+
+    /// <summary>
+    /// Версия сетки (<see cref="IDriveMap.Version"/>): растёт, когда загрузился или выгрузился кусок, перестроился после препятствия,
+    /// поставилось или убралось препятствие, запрещён переход. Пишет поток-владелец, читает кто угодно.
+    /// </summary>
+    public int Version => Volatile.Read(ref _version);
 
     /// <summary>Мест под слои кусков в памяти.</summary>
     public int Capacity => _capacity;
@@ -340,7 +347,10 @@ public sealed class NavMap : IDriveMap, IDisposable
                 .Select(l => (Link: l, Gap: Flat(from, new Position(l.FromX, l.FromH, l.FromY)) + Flat(to, new Position(l.ToX, l.ToH, l.ToY))))
                 .Where(x => x.Gap <= 2 * BanSnap).OrderBy(x => x.Gap).Select(x => (NavLink?)x.Link).FirstOrDefault();
             if (link is { } found)
+            {
                 _banned.Add((found, now + life));
+                _version++;
+            }
         });
 
     // Переход многоугольника — запись склада в списке куска по номеру (userId), как её подавал WalkFlags
@@ -527,6 +537,7 @@ public sealed class NavMap : IDriveMap, IDisposable
             try
             {
                 _rebuilding = !_cache.Update();
+                _version++;
             }
             catch (Exception e)
             {
@@ -587,6 +598,7 @@ public sealed class NavMap : IDriveMap, IDisposable
                     continue;
                 part.Refs.Add(tileRef);
                 _layers++;
+                _version++;
                 _cache.BuildNavMeshTile(tileRef);
             }
             catch (Exception e)
@@ -662,6 +674,7 @@ public sealed class NavMap : IDriveMap, IDisposable
 
     private void Unload(QuadSlot slot)
     {
+        _version++;
         foreach (var part in slot.Parts)
         {
             foreach (var tileRef in part.Refs)
@@ -697,7 +710,7 @@ public sealed class NavMap : IDriveMap, IDisposable
 
     private Obstacle Add(Shape s)
     {
-        _rebuilding = true;
+        (_rebuilding, _version) = (true, _version + 1);
         var id = s.Box
             ? _cache.AddBoxObstacle(new RcVec3f(s.X - s.Radius, s.Low, s.Y - s.Radius), new RcVec3f(s.X + s.Radius, s.Low + s.Height, s.Y + s.Radius))
             : _cache.AddObstacle(new RcVec3f(s.X, s.Low, s.Y), s.Radius, s.Height, (byte)s.Area);
@@ -706,7 +719,7 @@ public sealed class NavMap : IDriveMap, IDisposable
 
     private void Remove(Obstacle o)
     {
-        _rebuilding = true;
+        (_rebuilding, _version) = (true, _version + 1);
         _cache.RemoveObstacle(o.Ref);
     }
 
@@ -739,7 +752,10 @@ public sealed class NavMap : IDriveMap, IDisposable
     {
         var clock = Stopwatch.StartNew();
         while (_rebuilding && clock.ElapsedMilliseconds < RebuildMs)
+        {
             _rebuilding = !_cache.Update();
+            _version++;
+        }
     }
 
     private void Expire()

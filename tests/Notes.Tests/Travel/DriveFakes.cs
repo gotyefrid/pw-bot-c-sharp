@@ -131,7 +131,17 @@ internal sealed class SyncMap(NavMap nav) : IDriveMap
 {
     public int StuckPlaces { get; private set; }
 
-    public Task<NavRoute> FindPath(Position from, Position to, NavCosts? costs = null) => Task.FromResult(nav.FindPath(from, to, costs).Result);
+    /// <summary>Поисков пути и перебранных ими узлов.</summary>
+    public int Searches { get; private set; }
+    public int Iterations { get; private set; }
+    public TimeSpan SearchTime { get; private set; }
+
+    public Task<NavRoute> FindPath(Position from, Position to, NavCosts? costs = null)
+    {
+        var route = nav.FindPath(from, to, costs).Result;
+        (Searches, Iterations, SearchTime) = (Searches + 1, Iterations + route.Iterations, SearchTime + route.SearchTime);
+        return Task.FromResult(route);
+    }
 
     public Task<float?> RouteCost(Position from, IReadOnlyList<NavPoint> points, NavCosts? costs = null)
         => Task.FromResult(nav.RouteCost(from, points, costs).Result);
@@ -156,6 +166,8 @@ internal sealed class SyncMap(NavMap nav) : IDriveMap
     public (int Quad, bool Built)? Stored(float x, float y) => nav.Stored(x, y);
 
     public void Want(Position at) => nav.Want(at);
+
+    public int Version => nav.Version;
 
     public void SetNpcs(IEnumerable<NavNpc> npcs)
     {
@@ -220,6 +232,9 @@ internal sealed class ScriptMap : IDriveMap
     public (int Quad, bool Built)? Stored(float x, float y) => Place(x, y);
 
     public void Want(Position at) => Wanted.Add(at);
+
+    /// <summary>Версия сетки: тест меняет, когда «сетка изменилась».</summary>
+    public int Version { get; set; }
 
     public void SetNpcs(IEnumerable<NavNpc> npcs)
     {

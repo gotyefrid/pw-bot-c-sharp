@@ -489,6 +489,53 @@ public class GroundDriveTests
         EndsStanding(run, body);
     }
 
+    [Fact]
+    public void UnreachableGoalIsNotSearchedAgainWhileWalkingToNearestPlace()
+    {
+        // Плита 1,4 м без пандуса в 65 м от перса: путь до ближайшего места внизу — ~13 с бега; полный поиск (перебор всей сетки) нужен
+        // один раз, а не каждые 0,5 с
+        using var world = new NavWorld(Here, Flat, bodies: [Bricks.Box(551, 517, -1, 557, 523, 1.4f)]);
+        var (_, run, _, map) = Start(world, At(482, 520), At(554, 520, 1.4f));
+        var state = run.Go(20);
+        Assert.True(state.Status == DriveStatus.Arrived, state.Reason + "\n" + run.Text);
+        // Было 29 поисков (по одному на 0,5 с); теперь первый и по одному на срок NearestKeep
+        Assert.InRange(map.Searches, 1, 4);
+    }
+
+    [Fact]
+    public void NearestAnswerIsAskedAgainWhenMeshChangesOrGoalMoves()
+    {
+        // Идём к «ближайшему месту» недостижимой цели: сетка та же — поиска нет; версия сетки сменилась или цель сдвинулась — сразу
+        var map = new ScriptMap { Path = from => ScriptMap.Route(from, NavRouteStatus.Nearest, 1, (38, 0)) };
+        var drive = new GroundDrive(map, Bricks.Flat(0), At(40, 0));
+        var run = new DriveRun(drive, new FakeBody(Bricks.Flat(0), At(0, 0)));
+        run.Go(3);
+        Assert.Equal(1, map.Searches);
+        map.Version++;
+        run.Go(1);
+        Assert.Equal(2, map.Searches);
+        run.Go(3);
+        Assert.Equal(2, map.Searches);
+        drive.MoveGoal(At(40, 1));
+        run.Go(1);
+        Assert.Equal(3, map.Searches);
+    }
+
+    [Fact]
+    public void NearestAnswerIsAskedAgainWhenPushedOffTheRoute()
+    {
+        // Перса отнесло с пути (сервер откинул) — путь заново без ожидания срока
+        var map = new ScriptMap { Path = from => ScriptMap.Route(from, NavRouteStatus.Nearest, 1, (38, 0)) };
+        var drive = new GroundDrive(map, Bricks.Flat(0), At(40, 0));
+        var body = new FakeBody(Bricks.Flat(0), At(0, 0));
+        var run = new DriveRun(drive, body);
+        run.Go(2);
+        Assert.Equal(1, map.Searches);
+        body.At = At(body.At.X, 10);
+        run.Go(1);
+        Assert.True(map.Searches >= 2, $"{map.Searches}");
+    }
+
     [Theory]
     [InlineData(40, DriveStatus.Arrived)]
     [InlineData(42.5f, DriveStatus.Arrived)]
@@ -711,6 +758,8 @@ public class GroundDriveTests
         public (int Quad, bool Built)? Stored(float x, float y) => _inner.Stored(x, y);
 
         public void Want(Position at) => _inner.Want(at);
+
+        public int Version => 0;
     }
 
     [Fact]
