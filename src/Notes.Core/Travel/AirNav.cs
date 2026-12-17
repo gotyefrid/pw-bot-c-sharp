@@ -555,7 +555,7 @@ public sealed class AirNav
     private static float Distance(Position a, Position b) => a.DistanceTo(b);
 
     // Расстояние от точки до отрезка в 3D
-    private static float SegmentDistance(Position a, Position b, Position p)
+    internal static float SegmentDistance(Position a, Position b, Position p)
     {
         float vx = b.X - a.X, vh = b.Height - a.Height, vy = b.Y - a.Y;
         float wx = p.X - a.X, wh = p.Height - a.Height, wy = p.Y - a.Y;

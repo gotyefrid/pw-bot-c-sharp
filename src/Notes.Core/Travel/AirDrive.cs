@@ -89,6 +89,8 @@ public sealed class AirDrive : IDrive
     // Путь ищется дольше этого — висеть хватит, напрямик (карта квадрата без склада строится до минут: 10.12 — 100 с); нашёлся — по нему
     public static readonly TimeSpan MapWait = TimeSpan.FromSeconds(1);
     private const string MapBuilding = "карта места строится";
+    // Напрямик над шарами агра: выше верха самого высокого задетого шара на столько, м
+    private const float OverSpare = 2f;
 
     private enum Phase
     {
@@ -136,6 +138,8 @@ public sealed class AirDrive : IDrive
     private bool _retarget, _planRetarget;
     // Ошибок поиска пути подряд
     private int _planErrors;
+    // Строка «над шарами не обойти» уже в логе этого похода
+    private bool _overLogged;
 
     private DateTime? _toggledAt;
     private int _toggles;
@@ -412,16 +416,18 @@ public sealed class AirDrive : IDrive
         _planGoal = goal;
         if (_map is not { } map)
         {
-            _plan = Task.FromResult<(NavRoute, float?)>((Straight(at, goal, costs), null));
+            _plan = Task.FromResult<(NavRoute, float?)>((Straight(at, goal, costs, mobs), null));
             return;
         }
         (NavRoute, float?) Work() => (map.FindPath(at, goal, mobs, costs), old is null ? null : map.PathCost(old, mobs, costs));
         _plan = _background ? Task.Run(Work) : Task.FromResult(Work());
     }
 
-    // Без карты места — напрямик: путь из двух точек; cruise — вверх до этой высоты, над цель на ней и к цели
-    private static NavRoute Straight(Position at, Position goal, AirCosts costs, float? cruise = null)
+    // Без карты места — напрямик: путь из двух точек; cruise — вверх до этой высоты, над цель на ней и к цели. Прямая (или участок на
+    // высоте перелёта) задевает шар агра из mobs — вверх, над шарами и к цели (Over)
+    private NavRoute Straight(Position at, Position goal, AirCosts costs, IReadOnlyList<NavMob> mobs, float? cruise = null)
     {
+        cruise = Over(at, goal, cruise, costs, mobs) ?? cruise;
         var line = cruise is { } up ? new[] { at, at with { Height = up }, goal with { Height = up }, goal } : [at, goal];
         var length = 0f;
         for (var i = 1; i < line.Length; i++)
@@ -434,6 +440,36 @@ public sealed class AirDrive : IDrive
         };
     }
 
+    // Высота, на которой лететь напрямик над шарами агра, если прямая (по профилю высоты перелёта cruise) задевает шар: не ниже
+    // перелёта (его нет — не ниже перса) и выше верха самого высокого задетого шара на OverSpare, не выше потолка полёта. null —
+    // прямая шаров не задевает, либо и на потолке задевает (моб высоко: лететь как есть, строка в лог один раз за поход). Шары, в
+    // которых начало или цель, не считаются: из них выходим и к ним летим
+    private float? Over(Position at, Position goal, float? cruise, AirCosts costs, IReadOnlyList<NavMob> mobs)
+    {
+        var balls = mobs.Select(m => (m.At, Radius: m.AggroRadius + costs.AggroMargin))
+            .Where(b => at.DistanceTo(b.At) > b.Radius && goal.DistanceTo(b.At) > b.Radius).ToList();
+        List<(Position At, float Radius)> Hit(float? up)
+        {
+            var line = up is { } h ? new[] { at, at with { Height = h }, goal with { Height = h }, goal } : [at, goal];
+            return balls.Where(b => Enumerable.Range(1, line.Length - 1).Any(i => AirNav.SegmentDistance(line[i - 1], line[i], b.At) <= b.Radius)).ToList();
+        }
+        // Подъём задевает другой шар (выше первого) — ещё выше; выше потолка нельзя — лететь как есть
+        var up = cruise;
+        for (var hit = Hit(up); hit.Count > 0; hit = Hit(up))
+        {
+            var higher = Math.Min(Math.Max(up ?? at.Height, hit.Max(b => b.At.Height + b.Radius) + OverSpare), AirMap.Ceiling - 1);
+            if (higher <= (up ?? at.Height))
+            {
+                if (!_overLogged)
+                    Log($"Напрямик: агр моба не обойти сверху (потолок полёта {AirMap.Ceiling:0} м) — лечу как есть");
+                _overLogged = true;
+                return null;
+            }
+            up = higher;
+        }
+        return up == cruise ? null : up;
+    }
+
     private void GoStraight(DateTime now, Position at)
     {
         if (_status != DriveStatus.Direct)
@@ -441,7 +477,7 @@ public sealed class AirDrive : IDrive
         // Карта строится, высота перелёта задана, перс ниже неё — сначала набрать её (как путь по карте): прямая на своей высоте упирается в холм
         var costs = Costs();
         float? cruise = _map is not null && AirNav.Effective(at, _goal, costs).Cruise is { } up && at.Height < up - costs.CruiseSlack ? up : null;
-        (_route, _next, _status, _reason, _hold, _planStale) = (Straight(at, _goal, costs, cruise), 1, DriveStatus.Direct, MapBuilding, null, true);
+        (_route, _next, _status, _reason, _hold, _planStale) = (Straight(at, _goal, costs, _mobs, cruise), 1, DriveStatus.Direct, MapBuilding, null, true);
         ResetStuck(now, at);
     }
 

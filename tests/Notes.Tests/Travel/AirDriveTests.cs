@@ -568,6 +568,91 @@ public class AirDriveTests
         Assert.Single(commands, c => c.Move == DriveMove.Fly && c.To == new Position(30, 210, 0));
     }
 
+    // Ни один отрезок пути не входит в шар (радиус агра + запас)
+    private static void AssertOutside(IReadOnlyList<NavPoint> points, NavMob mob, float margin)
+    {
+        for (var i = 1; i < points.Count; i++)
+            Assert.True(AirNav.SegmentDistance(points[i - 1].At, points[i].At, mob.At) > mob.AggroRadius + margin,
+                $"отрезок {i} входит в шар: {string.Join(" ", points.Select(p => p.At))}");
+    }
+
+    [Fact]
+    public void WithoutAirMapFliesOverAggroBallOnStraight()
+    {
+        // Карты нет, на прямой шар наземного моба (агр 8 + запас 2, верх 210): вверх, над шаром (не ниже 212), к цели; шар не задет
+        var body = new AirBody(new Position(-40, 205, 0), 200) { Flying = true };
+        var mob = new NavMob(7, new Position(0, 200, 0), 8);
+        var drive = new AirDrive(null, Bricks.Flat(200), new Position(40, 205, 0),
+            new DriveOptions { Air = new AirCosts(), AggroMargin = 2 }, background: false);
+        drive.SetMobs([mob]);
+        var (state, _, track, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.Equal(4, state.Points.Count);
+        Assert.True(state.Points[1].At.Height >= 212 - 0.01f, $"{state.Points[1].At}");
+        AssertOutside(state.Points, mob, 2);
+        Assert.All(track, p => Assert.True(p.DistanceTo(mob.At) > 8 + 2 - 0.5f, $"перс в шаре: {p}"));
+    }
+
+    [Fact]
+    public void WithoutAirMapStraightIsKeptWhenMobIsOffTheLine()
+    {
+        // Шар в стороне от прямой — маршрут прежний: две точки, высота не меняется
+        var body = new AirBody(new Position(-40, 205, 0), 200) { Flying = true };
+        var drive = new AirDrive(null, Bricks.Flat(200), new Position(40, 205, 0),
+            new DriveOptions { Air = new AirCosts(), AggroMargin = 2 }, background: false);
+        drive.SetMobs([new NavMob(7, new Position(0, 200, 30), 8)]);
+        var (state, commands, _, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.Equal(2, state.Points.Count);
+        Assert.DoesNotContain(commands, c => c.Move == DriveMove.Fly && c.To.Height > 206);
+    }
+
+    [Fact]
+    public void StraightWhileMapBuildsFliesOverAggroBall()
+    {
+        // Карта строится (затвор закрыт), на прямой шар: напрямик — над шаром, а не сквозь него
+        var gate = new ManualResetEventSlim();
+        try
+        {
+            var body = new AirBody(new Position(-40, 205, 0), 200) { Flying = true };
+            var mob = new NavMob(7, new Position(0, 200, 0), 8);
+            var drive = new AirDrive(GatedNav(gate), Bricks.Flat(200), new Position(40, 205, 0),
+                new DriveOptions { Air = new AirCosts(), AggroMargin = 2 });
+            drive.SetMobs([mob]);
+            var start = new DateTime(2026, 1, 1);
+            var track = new List<Position>();
+            for (var t = 0f; t < 12; t += Dt)
+            {
+                if (drive.Tick(start.AddSeconds(t), body.Host).Command is { } c)
+                    body.Command(c);
+                body.Advance(Dt);
+                track.Add(body.At);
+                Thread.Sleep(2);
+            }
+            Assert.Equal(DriveStatus.Direct, drive.State.Status);
+            AssertOutside(drive.State.Points, mob, 2);
+            Assert.True(drive.State.Points.Max(p => p.At.Height) >= 212 - 0.01f);
+            Assert.All(track, p => Assert.True(p.DistanceTo(mob.At) > 8 + 2 - 0.5f, $"перс в шаре: {p}"));
+        }
+        finally
+        {
+            gate.Set();
+        }
+    }
+
+    [Fact]
+    public void StraightKeepsLineAndLogsOnceWhenBallReachesCeiling()
+    {
+        // Шар до самого потолка полёта: над ним не пролететь — прямая как есть, строка в лог одна
+        var body = new AirBody(new Position(-40, 700, 0), 200) { Flying = true };
+        var drive = new AirDrive(null, Bricks.Flat(200), new Position(40, 700, 0),
+            new DriveOptions { Air = new AirCosts(), AggroMargin = 2 }, background: false);
+        drive.SetMobs([new NavMob(7, new Position(0, 700, 0), 8, OnGround: false)]);
+        var (state, _, _, log) = Go(drive, body, 60);
+        Assert.Equal(2, state.Points.Count);
+        Assert.Single(log.Split('\n'), l => l.Contains("агр моба не обойти сверху"));
+    }
+
     [Fact]
     public void TakeOffHereHovers()
     {
