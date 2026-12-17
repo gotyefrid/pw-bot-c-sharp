@@ -146,31 +146,82 @@ public class NavTileBuilderTests
             NavTileBuilder.Storage.Compatibility);
 
     [Fact]
-    public void LayerDropOver255StepsIsErrorNotWrappedHeights()
+    public void LongSteepSlopeIsCutIntoLayersThatStitch()
     {
-        // Плоскость 45° вдоль x: на куске 32 м перепад 32 м — слой не влезает в байт высоты (25,5 м)
+        // Плоскость 45° вдоль x: на куске 32 м перепад 32 м — выше байта высоты слоя (25,5 м), слой режется по высоте на несколько
         var steep = new NavTileBuilder(new FakeMap((x, _) => x - 16, null), Settings).BuildTile(32, 32);
-        Assert.Contains("перепад", steep.Error);
-        Assert.Empty(steep.Layers);
+        Assert.Null(steep.Error);
+        Assert.True(steep.Layers.Count > 1, $"слоёв {steep.Layers.Count}");
+        Assert.All(steep.Layers, l => Assert.True(Decompress(l).header.hmax - Decompress(l).header.hmin < 255));
 
-        // 30° вдоль оси: перепад 18,5 м — слой есть, ошибки нет
+        // Швы между слоями проходимы: от низа склона до верха путь по сетке есть
+        var builder = new NavTileBuilder(new FakeMap((x, _) => x - 16, null), Settings);
+        var mesh = new NavProbe(builder.Grid, [steep]);
+        Assert.True(mesh.PathExists(2, 16, -14, 30, 16, 14));
+        Assert.True(mesh.PathExists(30, 16, 14, 2, 16, -14));
+
+        // 30° вдоль оси: перепад 18,5 м — слой один, ничего не режется
         var gentle = new NavTileBuilder(new FakeMap((x, _) => 0.577f * (x - 16), null), Settings).BuildTile(32, 32);
         Assert.Null(gentle.Error);
-        Assert.NotEmpty(gentle.Layers);
-        Assert.All(gentle.Layers, l => Assert.True(Decompress(l).header.hmax - Decompress(l).header.hmin < 255));
+        Assert.Single(gentle.Layers);
     }
 
     [Fact]
-    public void GoodLayerStaysWhenAnotherLayerOfTileIsBad()
+    public void PathFindsWayUpSlopeLongerThanLayerDrop()
     {
-        // Склон 45° (плохой слой) и высоко над ним — плита с верхом на 30 м: её слой годный
+        // Склон 45° на несколько кусков: 60 м по x — 60 м подъёма, кусок режется на слои, путь — почти по прямой вдоль склона
+        using var world = new NavWorld((490, 500, 550, 540), (x, _) => x - 520);
+        var up = world.Path(494, 520, -26, 546, 520, 26);
+        Assert.Equal(NavRouteStatus.Found, up.Status);
+        Assert.InRange(up.Length, 52 * 1.414f - 1, 52 * 1.414f * 1.1f);
+        var down = world.Path(546, 520, 26, 494, 520, -26);
+        Assert.Equal(NavRouteStatus.Found, down.Status);
+    }
+
+    [Fact]
+    public void SlabHighAboveSteepSlopeKeepsItsLayer()
+    {
+        // Склон 45° и высоко над ним — плита с верхом на 30 м: ошибок нет, у плиты свой слой
         var slab = Bricks.Box(8, 8, 29, 20, 20, 30);
         var tile = new NavTileBuilder(new FakeMap((x, _) => x - 16, null, slab), Settings).BuildTile(32, 32);
 
-        Assert.Contains("перепад", tile.Error);
-        var layer = Decompress(Assert.Single(tile.Layers));
-        Assert.InRange(layer.header.bmax.Y, 29, 31);
-        Assert.True(layer.header.hmax - layer.header.hmin < 255);
+        Assert.Null(tile.Error);
+        Assert.Contains(tile.Layers, l => Decompress(l).header.bmax.Y is > 29 and < 31);
+        Assert.All(tile.Layers, l => Assert.True(Decompress(l).header.hmax - Decompress(l).header.hmin < 255));
+    }
+
+    // Хеш слоёв куска: нарезка по высоте не должна менять куски, где перепад слоя не дошёл до предела
+    private static string LayersHash(NavTile tile)
+    {
+        using var sha = System.Security.Cryptography.SHA256.Create();
+        foreach (var layer in tile.Layers)
+            sha.TransformBlock(layer, 0, layer.Length, null, 0);
+        sha.TransformFinalBlock([], 0, 0);
+        return string.Concat(sha.Hash!.Take(8).Select(b => b.ToString("x2")));
+    }
+
+    [Fact]
+    public void OrdinaryTilesAreBuiltAsBeforeLayerCutting()
+    {
+        var plate = Bricks.Box(8, 8, -1, 18, 18, 1.4f);
+        var ramp = Bricks.Ramp(18, 10, -1, 24, 16, 1.4f, 0);
+        var deck = Bricks.Box(4, 4, 2.2f, 28, 28, 2.5f);
+        var cases = new (string Name, FakeMap Map, string Hash)[]
+        {
+            ("плоская", new FakeMap((_, _) => 0), "7d2e65a845f0b207"),
+            ("холм", new FakeMap((x, y) => 4 * (float)(Math.Sin(x / 5) * Math.Cos(y / 7))), "bf259c9327f5e186"),
+            ("склон 30°", new FakeMap((x, _) => 0.577f * (x - 16)), "1476fea721630b02"),
+            ("плита с пандусом", new FakeMap((_, _) => 0, null, plate, ramp), "0a3ff7cd8a1697b2"),
+            ("настил над землёй", new FakeMap((x, _) => 0.05f * x, null, deck), "cab7a1abe4b43cda"),
+        };
+        var wrong = new List<string>();
+        foreach (var (name, map, hash) in cases)
+        {
+            var tile = new NavTileBuilder(map, Settings).BuildTile(32, 32);
+            if (tile.Error is not null || LayersHash(tile) != hash)
+                wrong.Add($"{name}: {LayersHash(tile)} {tile.Error}");
+        }
+        Assert.True(wrong.Count == 0, string.Join("; ", wrong));
     }
 
     // Рельеф, который бросает исключение в одном месте (середина куска (32; 32): x 12…20, y 12…20)

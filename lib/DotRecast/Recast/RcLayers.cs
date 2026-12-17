@@ -42,6 +42,62 @@ namespace DotRecast.Recast
             return a.Contains(v);
         }
 
+        // наша правка: предел перепада области, шагов высоты. Высота в слое TileCache — байт (255 шагов), а на портале высота клетки
+        // подтягивается к соседу из другого слоя (до подъёма walkableClimb) — запас от 255 нужен на это, а у вызывающего — ещё под
+        // препятствия рантайма
+        private const int MaxRegionDrop = 240;
+
+        // наша правка: на длинном ровном склоне проход по строкам тянет одну область на весь кусок, и перепад слоя выходил выше байта.
+        // Область с перепадом не меньше MaxRegionDrop режем по абсолютной высоте на полосы по MaxRegionDrop шагов: нижняя полоса
+        // остаётся под прежним номером, остальные получают новые. Границы полос — обычные границы слоёв: на них будут порталы, а
+        // области до этого (проход по строкам) уже построены, поэтому остальные области и куски без таких областей не меняются.
+        // Не хватило номеров (область одна из 255) — область не режется, как раньше.
+        private static void CutTallRegions(RcCompactHeightfield chf, Span<byte> srcReg, ref byte regId)
+        {
+            Span<int> ymin = stackalloc int[256];
+            Span<int> ymax = stackalloc int[256];
+            ymin.Fill(int.MaxValue);
+            ymax.Fill(int.MinValue);
+            for (int i = 0; i < chf.spanCount; ++i)
+            {
+                int r = srcReg[i];
+                if (r == 0xff)
+                    continue;
+                ymin[r] = Math.Min(ymin[r], chf.spans[i].y);
+                ymax[r] = Math.Max(ymax[r], chf.spans[i].y);
+            }
+
+            // Номер первой новой полосы области (полоса k >= 1 — first + k - 1); 0xff — область не режется
+            Span<byte> first = stackalloc byte[256];
+            first.Fill(0xff);
+            int next = regId;
+            for (int r = 0; r < regId; ++r)
+            {
+                if (ymax[r] - ymin[r] < MaxRegionDrop)
+                    continue;
+                int extra = (ymax[r] - ymin[r]) / MaxRegionDrop;
+                if (next + extra > 255)
+                    continue;
+                first[r] = (byte)next;
+                next += extra;
+            }
+
+            if (next == regId)
+                return;
+
+            for (int i = 0; i < chf.spanCount; ++i)
+            {
+                int r = srcReg[i];
+                if (r == 0xff || first[r] == 0xff)
+                    continue;
+                int band = (chf.spans[i].y - ymin[r]) / MaxRegionDrop;
+                if (band > 0)
+                    srcReg[i] = (byte)(first[r] + band - 1);
+            }
+
+            regId = (byte)next;
+        }
+
         private static bool OverlapRange(int amin, int amax, int bmin, int bmax)
         {
             return (amin > bmax || amax < bmin) ? false : true;
@@ -188,6 +244,9 @@ namespace DotRecast.Recast
                     }
                 }
             }
+
+            // наша правка: области выше MaxRegionDrop режутся по высоте (см. CutTallRegions)
+            CutTallRegions(chf, srcReg, ref regId);
 
             // Allocate and init layer regions.
             int nregs = regId;
