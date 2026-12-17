@@ -176,6 +176,20 @@ public sealed class TeleportWalk(Func<Position, TimeSpan, CancellationToken, GoR
         return masters;
     }
 
+    /// <summary>
+    /// Мастера всей карты по файлу клиента (каждое место вида; мастер ли — по справочнику игры) — для пересадки: к ним от перса
+    /// не идём, только от точки телепорта. <paramref name="sample"/> — tid любого NPC (<see cref="WorldReader.TeleportsOf"/>).
+    /// </summary>
+    public static List<TeleportMaster> AllMasters(GuidePoints guide, WorldReader reader, int sample)
+    {
+        var masters = new List<TeleportMaster>();
+        foreach (var tid in guide.Tids)
+            if (reader.TeleportsOf(tid, sample) is { Count: > 0 } points)
+                foreach (var at in guide.Of(tid))
+                    masters.Add(new TeleportMaster(tid, $"мастер телепортации (tid {tid})", at, points));
+        return masters;
+    }
+
     // Мастер в снимке: тот же вид, не дальше MasterSearch от места, где ждём
     private static NpcInfo? Visible(WorldState world, TeleportMaster master)
         => world.Npcs.Where(n => n.Tid == master.Tid && !n.IsDead && n.Position.HorizontalDistanceTo(master.At) <= MasterSearch)

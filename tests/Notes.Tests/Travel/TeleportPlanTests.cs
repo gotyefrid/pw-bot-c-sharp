@@ -99,6 +99,37 @@ public class TeleportPlanTests
         Assert.InRange(fly!.Seconds, 44f, 46f);
     }
 
+    // Мастер рядом ведёт только в город на полпути; у города свой мастер — он ведёт к цели
+    private static TeleportMaster[] Chain(int fee = 200) =>
+    [
+        new(1, "Мастер", new Position(50, 0, 0), [new TeleportPoint(0, 20, "Город", new Position(5000, 0, 0), fee)]),
+        new(2, "Мастер города", new Position(5060, 0, 0), [new TeleportPoint(0, 21, "У цели", new Position(9900, 0, 0), fee)]),
+    ];
+
+    [Fact]
+    public void ChainThroughSecondMaster()
+    {
+        var choice = TeleportPlan.Choose(Here, new Position(10000, 0, 0), Chain(), 13000, 5, new HashSet<int>(), out var why);
+
+        Assert.Equal(20, choice!.Point.Id);
+        Assert.Equal(21, choice.Then!.Id);
+        Assert.Contains("с пересадкой «У цели»", why);
+        Assert.Contains("цена 400", why);
+        // 50 м + 60 м + 100 м бегом с обходами и два разговора
+        Assert.InRange(choice.Seconds, 88f, 90f);
+    }
+
+    [Fact]
+    public void ChainNeedsMoneyForBothAndSecondPointOpen()
+    {
+        var goal = new Position(10000, 0, 0);
+
+        // Денег на один телепорт: только до города (оттуда всё равно ближе)
+        Assert.Null(TeleportPlan.Choose(Here, goal, Chain(), 300, 5, new HashSet<int>(), out _)!.Then);
+        // Вторая точка не открыта
+        Assert.Null(TeleportPlan.Choose(Here, goal, Chain(), 13000, 5, new HashSet<int>(), out _, open: new HashSet<int> { 20 })!.Then);
+    }
+
     [Fact]
     public void ShortShouldersStayOnFootEvenWhenFlying()
     {

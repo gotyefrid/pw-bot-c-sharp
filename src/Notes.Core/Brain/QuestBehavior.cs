@@ -823,8 +823,12 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         }
 
         if (_ride.Step(c) == RideStep.Done)
-            // Перс у точки — план заново (ближайшее — уже отсюда)
+        {
+            // Перс у точки — план заново (ближайшее — уже отсюда); пересадка — и телепорт решаем заново
             _plan = null;
+            if (_ride.More)
+                _tripFor = null;
+        }
         Status = $"задания: {_ride.Status}";
         return true;
     }

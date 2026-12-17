@@ -163,7 +163,8 @@ public sealed class Trip
         var step = c.Aggressor is not null ? _ride.Abort(c, "напали") : _ride.Step(c);
         if (step == RideStep.Going)
             return true;
-        _rideDone = true;
+        // Пересадка — у точки решаем ещё раз
+        _rideDone = !_ride.More;
         if (step == RideStep.Done && c.World.Host.Flying != true && Near(c))
             Walking = true;
         return step == RideStep.Done;

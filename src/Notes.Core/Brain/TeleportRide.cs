@@ -44,6 +44,9 @@ public sealed class TeleportRide
     /// <summary>Телепорт выбран и ещё не кончился (идём к мастеру, говорим с ним).</summary>
     public bool Active => _choice is not null;
 
+    /// <summary>Последний телепорт был до пересадки: у точки решить ещё раз (<see cref="Begin"/>) — к тамошнему мастеру.</summary>
+    public bool More { get; private set; }
+
     /// <summary>Говорим с мастером: окно NPC — наше, его не трогают.</summary>
     public bool Talking => _deal is not null;
 
@@ -72,6 +75,7 @@ public sealed class TeleportRide
             out var why, w.OpenWaypoints, direct, fly);
         c.Log.Info($"{what} — {why}");
         _choice = choice;
+        More = false;
         return choice is not null;
     }
 
@@ -114,6 +118,7 @@ public sealed class TeleportRide
                 return Stop(c, closeWindow: false);
         }
         // Перс у точки
+        More = _choice!.Then is not null;
         (_choice, _deal, _walkFails) = (null, null, 0);
         return RideStep.Done;
     }
@@ -135,7 +140,7 @@ public sealed class TeleportRide
 
     public void Reset()
     {
-        (_choice, _deal, _walkFails, Status) = (null, null, 0, null);
+        (_choice, _deal, _walkFails, Status, More) = (null, null, 0, null, false);
         _refused.Clear();
         _noMaster.Clear();
     }

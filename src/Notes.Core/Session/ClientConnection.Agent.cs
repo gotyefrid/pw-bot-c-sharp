@@ -58,12 +58,27 @@ public sealed partial class ClientConnection
             return (_cards ??= NewReader()).ReadQuestCard(id);
     }
 
-    /// <summary>Мастера телепортации не дальше <see cref="TeleportPlan.MaxToMaster"/> от перса — и по файлу клиента (<see cref="TeleportWalk.Masters"/>).</summary>
+    // Мастера всей карты (для пересадки): справочник не меняется — читаем раз; пусто (игра грузится) — в другой раз
+    private List<TeleportMaster>? _allMasters;
+
+    /// <summary>
+    /// Мастера телепортации не дальше <see cref="TeleportPlan.MaxToMaster"/> от перса — и по файлу клиента
+    /// (<see cref="TeleportWalk.Masters"/>), за ними — остальные мастера карты (<see cref="TeleportWalk.AllMasters"/>) для пересадки.
+    /// </summary>
     public IReadOnlyList<TeleportMaster> TeleportMasters(WorldState world)
     {
         var guide = Guide;
         lock (_guideGate)
-            return TeleportWalk.Masters(world, world.Host.Position, guide, _cards ??= NewReader());
+        {
+            var reader = _cards ??= NewReader();
+            var masters = TeleportWalk.Masters(world, world.Host.Position, guide, reader);
+            if (_allMasters is null && world.Npcs.FirstOrDefault(n => n.Kind == NpcKind.Npc && n.Tid > 0)?.Tid is { } sample
+                && TeleportWalk.AllMasters(guide, reader, sample) is { Count: > 0 } all)
+                _allMasters = all;
+            // Ближние уже в списке (у них место точнее и точки из снимка)
+            masters.AddRange((_allMasters ?? []).Where(far => !masters.Any(m => m.Tid == far.Tid && m.At.HorizontalDistanceTo(far.At) < 50f)));
+            return masters;
+        }
     }
 
     /// <summary>Места задания, ближайшие к <paramref name="from"/> (<see cref="QuestPlaces"/>). Ресурсы читаются при первом вопросе.</summary>

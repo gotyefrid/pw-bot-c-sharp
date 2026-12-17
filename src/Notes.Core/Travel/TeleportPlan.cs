@@ -10,13 +10,17 @@ namespace Notes.Core.Travel;
 /// <summary>Мастер телепортации, к которому можно подойти: его вид (tid), название, где стоит и куда ведёт.</summary>
 public sealed record TeleportMaster(int Tid, string Name, Position At, IReadOnlyList<TeleportPoint> Points);
 
-/// <summary>Телепорт по дороге: к какому мастеру идти, куда просить, во сколько секунд обойдётся весь путь и почему.</summary>
-public sealed record TeleportChoice(TeleportMaster Master, TeleportPoint Point, float Seconds, float Walk, string Why);
+/// <summary>
+/// Телепорт по дороге: к какому мастеру идти, куда просить, во сколько секунд обойдётся весь путь и почему. <paramref name="Then"/> —
+/// пересадка: от точки дойти до тамошнего мастера и просить у него эту (решается заново уже на месте); null — от точки своим ходом.
+/// </summary>
+public sealed record TeleportChoice(TeleportMaster Master, TeleportPoint Point, float Seconds, float Walk, string Why, TeleportPoint? Then = null);
 
 /// <summary>
 /// Дальний путь — пешком или через мастера телепортации: дойти до мастера, телепорт, от точки — пешком до цели. Время — по прямой ×
 /// <see cref="Detour"/> на бег (перс полетит — длинное плечо по прямой на скорости полёта и со взлётом), у телепорта ещё <see cref="Overhead"/>; без телепорта — по оценке водителя, если она есть (пешком или лётом). Телепорт — только если быстрее пешего хотя бы на
 /// <see cref="MinGain"/> с: иначе 200 монет и риск отказа не стоят того. Мастера дальше <see cref="MaxToMaster"/> не смотрим.
+/// Одна пересадка: от точки первого мастера — к мастеру не дальше <see cref="MaxToMaster"/> от неё и его точкой к цели.
 /// <para>
 /// Какие точки игрок уже открыл, бот не знает (у сервера список свой): точка, куда мастер не перенёс, —
 /// <paramref name="refused"/> у <see cref="Choose"/>, её больше не предлагаем, идём пешком.
@@ -33,7 +37,7 @@ public static class TeleportPlan
     /// <summary>Телепорт быстрее пешего хотя бы на столько, с.</summary>
     public const float MinGain = 30f;
 
-    /// <summary>Мастер дальше этого от перса — не смотрим, м.</summary>
+    /// <summary>Мастер дальше этого от перса (при пересадке — от точки) — не смотрим, м.</summary>
     public const float MaxToMaster = 600f;
 
     /// <summary>Точка ближе этого к мастеру — это его же место, не телепорт, м.</summary>
@@ -61,29 +65,59 @@ public static class TeleportPlan
                 continue;
             foreach (var point in master.Points)
             {
-                if (refused.Contains(point.Id) || open is not null && !open.Contains(point.Id)
-                    || point.Position.HorizontalDistanceTo(master.At) < SamePlace)
+                if (!Usable(point, master))
                     continue;
                 if (money is { } have && point.Fee > have)
                 {
                     poor = true;
                     continue;
                 }
-                var seconds = Leg(toMaster, speed, flySpeed) + Leg(point.Position.HorizontalDistanceTo(goal), speed, flySpeed) + Overhead;
-                if (best is null || seconds < best.Seconds)
-                    best = new TeleportChoice(master, point, seconds, walk, "");
+                var start = Leg(toMaster, speed, flySpeed) + Overhead;
+                Offer(point, null, start + Leg(point.Position.HorizontalDistanceTo(goal), speed, flySpeed));
+                // Пересадка: мастер у точки и его точка ближе к цели
+                foreach (var next in masters)
+                {
+                    var toNext = point.Position.HorizontalDistanceTo(next.At);
+                    if (toNext > MaxToMaster || next.At.HorizontalDistanceTo(master.At) < SamePlace)
+                        continue;
+                    foreach (var then in next.Points)
+                    {
+                        if (then.Id == point.Id || !Usable(then, next))
+                            continue;
+                        if (money is { } coins && point.Fee + then.Fee > coins)
+                        {
+                            poor = true;
+                            continue;
+                        }
+                        Offer(point, then, start + Leg(toNext, speed, flySpeed) + Overhead
+                            + Leg(then.Position.HorizontalDistanceTo(goal), speed, flySpeed));
+                    }
+                }
+
+                void Offer(TeleportPoint first, TeleportPoint? then, float seconds)
+                {
+                    if (best is null || seconds < best.Seconds)
+                        best = new TeleportChoice(master, first, seconds, walk, "", then);
+                }
             }
         }
+
+        bool Usable(TeleportPoint point, TeleportMaster of)
+            => !refused.Contains(point.Id) && (open is null || open.Contains(point.Id))
+                && point.Position.HorizontalDistanceTo(of.At) >= SamePlace;
 
         if (best is null)
         {
             why = poor ? "пешком: на телепорт рядом не хватает денег" : "пешком: мастеров телепортации рядом нет";
             return null;
         }
+        var last = best.Then ?? best.Point;
         var text = string.Format(CultureInfo.GetCultureInfo("ru-RU"),
             "{0} в {1:0} м, точка «{2}» в {3:0} м от цели (цена {4}): ~{5:0} с против ~{6:0} с {8} ({7:0} м)",
-            best.Master.Name, here.HorizontalDistanceTo(best.Master.At), best.Point.Name, best.Point.Position.HorizontalDistanceTo(goal),
-            best.Point.Fee, best.Seconds, walk, here.HorizontalDistanceTo(goal), direct is null ? "пешком" : "своим ходом по карте");
+            best.Master.Name, here.HorizontalDistanceTo(best.Master.At),
+            best.Then is null ? best.Point.Name : $"{best.Point.Name}», оттуда с пересадкой «{best.Then.Name}",
+            last.Position.HorizontalDistanceTo(goal), best.Point.Fee + (best.Then?.Fee ?? 0), best.Seconds, walk,
+            here.HorizontalDistanceTo(goal), direct is null ? "пешком" : "своим ходом по карте");
         if (best.Seconds > walk - MinGain)
         {
             why = $"пешком: телепорт не быстрее заметно — {text}";

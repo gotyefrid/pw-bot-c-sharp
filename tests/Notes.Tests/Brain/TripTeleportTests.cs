@@ -149,6 +149,36 @@ public class TripTeleportTests
     private const int NpcDealTries = 3;
 
     [Fact]
+    public void TwoMasters_RidesWithChange()
+    {
+        // Мастер у города ведёт только в другой город (на полпути), тамошний мастер — к поляне
+        var farm = new Position(3200, 0, 0);
+        _settings.Target.FarmPoints = [FarmPoint.At("Поляна", farm)];
+        _settings.Target.FarmCenter = "Поляна";
+        _world.OpenWaypoints = [7, 8];
+        var (first, city, second) = (new Position(Town.X + 40, 0, 0), new Position(1500, 0, 0), new Position(1540, 0, 0));
+        _pointAt = city;
+        _masters.Add(new TeleportMaster(MasterTid, "Мастер", first, [new TeleportPoint(2, 7, "Город", city, 200)]));
+        _masters.Add(new TeleportMaster(MasterTid + 1, "Мастер города", second, [new TeleportPoint(3, 8, "У поляны", new Position(3100, 0, 0), 200)]));
+        _world.Npcs.Add(new NpcInfo(0x80104000, 0x80104000, NpcKind.Npc, NpcState.Standing, 0, first, "Мастер", 0) { Tid = MasterTid });
+        _world.Npcs.Add(new NpcInfo(0x80106000, 0x80106000, NpcKind.Npc, NpcState.Standing, 0, second, "Мастер города", 0) { Tid = MasterTid + 1 });
+
+        _world.Hp = 0;
+        TickFor(1);
+        for (var t = 0.0; t < 60; t += 0.25)
+        {
+            Tick();
+            if (_actions.Calls.Contains("teleport 3") && _world.Position.X < 3000)
+                _world.Position = new Position(3100, 0, 0);
+        }
+
+        var calls = _actions.Calls;
+        Assert.True(calls.IndexOf("teleport 2") > 0 && calls.IndexOf("teleport 3") > calls.IndexOf("teleport 2"), string.Join("; ", calls));
+        Assert.True(Logged("с пересадкой «У поляны»"));
+        Assert.True(Logged("Вернулся на место"));
+    }
+
+    [Fact]
     public void GoalNear_NoTeleport()
     {
         // Центр в 100 м от города: ближе порога, мастера не ищем
