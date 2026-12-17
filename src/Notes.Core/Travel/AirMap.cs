@@ -49,7 +49,8 @@ public sealed class AirMap
 
     private readonly List<int> _child = [];
     private readonly List<Cell> _state = [];
-    private readonly List<ulong> _bits = [];
+    // Клетки кирпичей (64 бита) — только у узлов Bits: их номер в этом списке лежит в _child узла (у листа детей нет)
+    private readonly List<ulong> _bricks = [];
 
     private AirMap(float minX, float minY) => (MinX, MinY) = (minX, minY);
 
@@ -61,7 +62,7 @@ public sealed class AirMap
 
     public int Nodes => _state.Count;
 
-    public long Bytes => _state.Count * (4L + 1 + 8);
+    public long Bytes => _state.Count * (4L + 1) + _bricks.Count * 8L;
 
     /// <summary>Сколько узлов каждого вида (для замеров).</summary>
     public (int Free, int Solid, int Mixed, int Bits) Count()
@@ -88,7 +89,7 @@ public sealed class AirMap
         // Списки росли удвоением и урезались хвостами: карта потом только читается — запас ёмкости (до двух раз) не держать
         map._child.TrimExcess();
         map._state.TrimExcess();
-        map._bits.TrimExcess();
+        map._bricks.TrimExcess();
         return map;
     }
 
@@ -110,7 +111,7 @@ public sealed class AirMap
                 case Cell.Solid:
                     return false;
                 case Cell.Bits:
-                    return (_bits[node] & (1UL << Voxel(ix % Brick, iz % Brick, iy % Brick))) == 0;
+                    return (_bricks[_child[node]] & (1UL << Voxel(ix % Brick, iz % Brick, iy % Brick))) == 0;
             }
             size /= 2;
             node = _child[node] + ((ix & size) != 0 ? 1 : 0) + ((iz & size) != 0 ? 2 : 0) + ((iy & size) != 0 ? 4 : 0);
@@ -137,7 +138,7 @@ public sealed class AirMap
                 return (state, node, new Box(x0, z0, y0, s));
             if (state == Cell.Bits)
             {
-                var solid = (_bits[node] & (1UL << Voxel(ix - x0, iz - z0, iy - y0))) != 0;
+                var solid = (_bricks[_child[node]] & (1UL << Voxel(ix - x0, iz - z0, iy - y0))) != 0;
                 return (solid ? Cell.Solid : Cell.Free, node, new Box(ix, iz, iy, 1));
             }
             s /= 2;
@@ -160,7 +161,7 @@ public sealed class AirMap
             case Cell.Solid:
                 return;
             case Cell.Bits:
-                var bits = _bits[node];
+                var bits = _bricks[_child[node]];
                 var at = high ? Brick - 1 : 0;
                 for (var a = 0; a < Brick; a++)
                     for (var b = 0; b < Brick; b++)
@@ -185,7 +186,6 @@ public sealed class AirMap
     {
         _child.Add(-1);
         _state.Add(state);
-        _bits.Add(0);
         return _state.Count - 1;
     }
 
@@ -237,7 +237,11 @@ public sealed class AirMap
                     }
                 }
             _state[node] = bits == 0 ? Cell.Free : bits == ulong.MaxValue ? Cell.Solid : Cell.Bits;
-            _bits[node] = bits;
+            if (_state[node] == Cell.Bits)
+            {
+                _child[node] = _bricks.Count;
+                _bricks.Add(bits);
+            }
             return;
         }
 
@@ -262,7 +266,6 @@ public sealed class AirMap
             var tail = _state.Count - first;
             _child.RemoveRange(first, tail);
             _state.RemoveRange(first, tail);
-            _bits.RemoveRange(first, tail);
         }
     }
 

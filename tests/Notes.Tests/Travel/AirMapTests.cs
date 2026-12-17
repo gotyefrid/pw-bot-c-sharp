@@ -27,11 +27,11 @@ public class AirMapTests
             return Bricks.Box(x, y, 195, x + 2, y + 2, 200 + (float)rnd.NextDouble() * 10);
         }).ToArray();
         var map = AirMap.Build(0, 0, (_, _) => 200, bodies);
-        foreach (var name in new[] { "_child", "_state", "_bits" })
+        foreach (var name in new[] { "_child", "_state", "_bricks" })
         {
             var list = (IList)typeof(AirMap).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(map)!;
             var capacity = (int)list.GetType().GetProperty("Capacity")!.GetValue(list)!;
-            Assert.InRange(capacity, map.Nodes, map.Nodes * 1.12);
+            Assert.InRange(capacity, list.Count, list.Count * 1.12);
         }
     }
 
