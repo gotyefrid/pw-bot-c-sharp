@@ -495,6 +495,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         _walk.Stop(c);
         (_prey, _preyFor, _preyAt) = (guard.Wid, resource.Id, c.Now);
         c.Fight.Prey = guard.Wid;
+        c.Fight.PetLeads = true;
         c.Log.Info($"{resource.Name}: сторож {guard.Name} в {guard.Position.HorizontalDistanceTo(resource.Position):0} м от ресурса — прошу бой убить его с петом, пока я вне агра");
         Status = "сторож у ресурса — его бьёт бой с петом";
         return true;
@@ -502,8 +503,11 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
 
     private void ReleasePrey(BrainContext c)
     {
-        if (_prey != 0 && c.Fight.Prey == _prey)
+        if (_prey == 0)
+            return;
+        if (c.Fight.Prey == _prey)
             c.Fight.Prey = 0;
+        c.Fight.PetLeads = false;
         _prey = 0;
     }
 

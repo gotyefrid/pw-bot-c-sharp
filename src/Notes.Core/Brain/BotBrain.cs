@@ -174,6 +174,7 @@ public sealed class BotBrain : IBotRunner
             _context.StopReason = null;
             _context.Fight.Abort();
             _context.Fight.Prey = 0;
+            _context.Fight.PetLeads = false;
             _context.Fight.Shaken.Clear();
             _context.Fight.LootSpots.Clear();
             _context.Flight.Reset();

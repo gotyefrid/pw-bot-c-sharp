@@ -340,13 +340,22 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         return ranges.Count == 0 ? null : ranges.Min();
     }
 
+    // Пет берёт моба первым (просит сбор: сторож у ресурса, FightState.PetLeads): пока моб не взял в цель нас или пета, перс не подходит
+    // и не бьёт — остаётся вне агра. Пет не дошёл и не взял агр за этот срок (бежать до 70 м, ~5 м/с) — обычный бой
+    private static readonly TimeSpan PetLeadLimit = TimeSpan.FromSeconds(20);
+
+    private bool PetLeads(BrainContext c, NpcInfo mob)
+        => _forPrey && c.Fight is { PetLeads: true } fight && fight.Prey == mob.Wid && PetInFight(c) && c.World.Pet?.Summoned is { IsAlive: true }
+           && !c.World.AttacksUs(mob) && c.Now - _fightStarted < PetLeadLimit;
+
     private bool Attack(BrainContext c, NpcInfo mob)
     {
         var w = c.World;
         var combat = c.Settings.Combat;
+        var petLeads = PetLeads(c, mob);
 
-        // Приказ пету — через секунду после выбора цели, пока он не бьёт эту цель, не чаще раза в 5 с
-        if (c.Settings.Pet.Enabled && w.Pet is { IsSummoned: true } && c.Now - _fightStarted >= PetOrderDelay
+        // Приказ пету — через секунду после выбора цели (пет идёт первым — сразу), пока он не бьёт эту цель, не чаще раза в 5 с
+        if (c.Settings.Pet.Enabled && w.Pet is { IsSummoned: true } && (petLeads || c.Now - _fightStarted >= PetOrderDelay)
             && c.Now - _lastPetOrder >= PetOrderPeriod && !w.PetFights(mob.Wid))
         {
             _lastPetOrder = c.Now;
@@ -357,6 +366,12 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
             var stale = c.Mine.OfType<PetAttackAction>().Any(p => p.TargetWid != mob.Wid);
             if (stale ? c.Replace(order) is SubmitStatus.Sent : c.Submit(order))
                 return true;
+        }
+
+        if (petLeads)
+        {
+            Status = $"бой: {mob.Name} — первым идёт пет, жду";
+            return true;
         }
 
         // Сначала подходим водителем на дальность (скилл — его дальность с запасом 1 м, но не дальше «подходить на»; только

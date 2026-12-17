@@ -2155,6 +2155,27 @@ public class RouteScenarioTests
     }
 
     [Fact]
+    public void LandedForGroundGuard_PetLeadsAndPersonStaysOutsideAggro()
+    {
+        // Бой по просьбе сбора: приказ пету сразу, перс к волку не идёт и не бьёт, пока тот не взял пета
+        _settings.Combat.UseSword = true;
+        LandAndSummonPetForGroundGuard();
+        _world.Npcs.Add(new NpcInfo(1, FakeWorld.PetWid, NpcKind.Pet, NpcState.Standing, 0, new Position(11, 0, 0), "Пет", 0));
+        for (var i = 0; i < 3; i++)
+            Tick();
+        Assert.Contains("select 80000001", _actions.Calls);
+
+        _world.TargetWid = 0x80000001;
+        _actions.Calls.Clear();
+        for (var i = 0; i < 3; i++)
+            Tick();
+
+        Assert.Contains("pet-attack 80000001", _actions.Calls);
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("attack") || c.StartsWith("cast") || c.Contains("Волк"));
+        Assert.Equal(10, _world.Position.X);
+    }
+
+    [Fact]
     public void LandedForGroundGuard_RequestIsReleasedWhenResourceIsGone()
     {
         LandAndSummonPetForGroundGuard();
