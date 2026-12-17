@@ -1,3 +1,7 @@
+using System;
+using System.Collections;
+using System.Linq;
+using System.Reflection;
 using Notes.Core.Travel;
 using Xunit;
 
@@ -7,6 +11,29 @@ public class AirMapTests
 {
     // Квадрат от (0; 0), земля ровная на 200, дом 10×10×20 в (100…110; 100…110)
     private static readonly AirMap Map = AirMap.Build(0, 0, (_, _) => 200, [Bricks.Box(100, 100, 200, 110, 110, 220)]);
+
+    [Theory]
+    [InlineData(300)]
+    [InlineData(700)]
+    [InlineData(1500)]
+    [InlineData(3000)]
+    public void BuiltMapHoldsNoSpareCapacity(int trees)
+    {
+        // Списки узлов росли удвоением: запас ёмкости (до двух раз) после постройки не держится (было до 2× узлов, стало < 1,12×)
+        var rnd = new Random(trees);
+        var bodies = Enumerable.Range(0, trees).Select(_ =>
+        {
+            float x = (float)rnd.NextDouble() * 1000, y = (float)rnd.NextDouble() * 1000;
+            return Bricks.Box(x, y, 195, x + 2, y + 2, 200 + (float)rnd.NextDouble() * 10);
+        }).ToArray();
+        var map = AirMap.Build(0, 0, (_, _) => 200, bodies);
+        foreach (var name in new[] { "_child", "_state", "_bits" })
+        {
+            var list = (IList)typeof(AirMap).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(map)!;
+            var capacity = (int)list.GetType().GetProperty("Capacity")!.GetValue(list)!;
+            Assert.InRange(capacity, map.Nodes, map.Nodes * 1.12);
+        }
+    }
 
     [Fact]
     public void SkyIsFreeAndGroundIsNot()

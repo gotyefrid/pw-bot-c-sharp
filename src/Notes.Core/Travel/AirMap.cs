@@ -85,6 +85,10 @@ public sealed class AirMap
             if (b.Overlap(minX + Side / 2f, Low + Side / 2f, minY + Side / 2f, Side / 2f, Radius) >= 0)
                 around.Add(b);
         map.Fill(0, 0, 0, 0, Side, around.ToArray(), heights);
+        // Списки росли удвоением и урезались хвостами: карта потом только читается — запас ёмкости (до двух раз) не держать
+        map._child.TrimExcess();
+        map._state.TrimExcess();
+        map._bits.TrimExcess();
         return map;
     }
 
