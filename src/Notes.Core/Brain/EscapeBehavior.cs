@@ -160,7 +160,7 @@ public sealed class EscapeBehavior(RouteBehavior route) : IBehavior
             c.Fight.Shaken.Remove(back.Wid);
         return Attackers(c)
             .Where(m => _crowd || DangerZones.Flee(m, c.Settings.Route))
-            .OrderBy(m => m.Offset.Horizontal)
+            .OrderBy(m => m.Offset.Direct)
             .FirstOrDefault();
     }
 

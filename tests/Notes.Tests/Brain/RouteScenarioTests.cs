@@ -1385,6 +1385,25 @@ public class RouteScenarioTests
     }
 
     [Fact]
+    public void EscapeNamesTheNearerAttackerByDirectDistanceNotByMap()
+    {
+        // Двое опасных бьют нас: Тигр в 5 м по карте, но на 60 м выше, Лев в 20 м по карте на нашей высоте — ближе Лев (по прямой)
+        AirRoute(0, 300);
+        _settings.Route.DangerLevel = 25;
+        _world.Flying = true;
+        Tick();
+        Tick();
+        var tiger = AddAggressive(0x80000001, "Тигр", 5, level: 30, height: 60);
+        var lion = AddAggressive(0x80000002, "Лев", 20, level: 30);
+        foreach (var mob in new[] { tiger, lion })
+            _world.Replace(mob, m => m with { TargetWid = FakeWorld.HostWid, State = NpcState.Attacking });
+
+        Tick();
+
+        Assert.Contains(_log, e => e.Message == "Напал опасный Лев (ур. 30) — улетаю вверх");
+    }
+
+    [Fact]
     public void ShakenDangerousMobWithStuckTargetIsNotFought()
     {
         // Отстал (30 с не бьёт), а цель у него всё ещё на нас: бой не принимает его за напавшего — не берём в цель и не бьём
