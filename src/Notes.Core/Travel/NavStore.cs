@@ -36,7 +36,11 @@ public sealed class NavStore(string root)
     /// Версия формата файла части: меняется формат, смысл слоёв (виды пола) или поиск переходов (константы <c>NavLinkFinder</c>, <c>NavSlopeLinks</c>) — +1,
     /// старые части перестроятся.
     /// </summary>
-    public const int FormatVersion = 10;
+    public const int FormatVersion = 11;
+
+    // Части версии 10 построены без нарезки слоёв по высоте: в них, где слой не влез в байт высоты, дыра (ошибка куска). Такие
+    // части перестроятся, а части без ошибок — те же, что дала бы версия 11, их принимаем (перестраивать весь склад долго)
+    private const int CleanFromVersion = 10;
 
     private const string Magic = "NNAV";
     private const string BodiesMagic = "NBOD";
@@ -198,13 +202,18 @@ public sealed class NavStore(string root)
 
     /// <summary>Часть из склада; нет файла, битый, другая версия, параметры или отпечаток — null (часть не построена).</summary>
     public NavPart? ReadPart(string server, string map, int quad, int part, NavSettings settings, string fingerprint)
-        => Read(PartPath(server, map, quad, part), settings, fingerprint, headerOnly: false);
+        => Read(PartPath(server, map, quad, part), settings, fingerprint, headerOnly: false, () => IsClean(server, map, quad, part));
 
     /// <summary>Готова ли часть — по заголовку файла (быстро, слои не читаются).</summary>
     public bool IsBuilt(string server, string map, int quad, int part, NavSettings settings, string fingerprint)
-        => Read(PartPath(server, map, quad, part), settings, fingerprint, headerOnly: true) is not null;
+        => Read(PartPath(server, map, quad, part), settings, fingerprint, headerOnly: true, () => IsClean(server, map, quad, part)) is not null;
 
-    private static NavPart? Read(string path, NavSettings settings, string fingerprint, bool headerOnly)
+    // По index.json: часть построена версией CleanFromVersion и без ошибок кусков (нет записи — не знаем, считаем с ошибкой)
+    private bool IsClean(string server, string map, int quad, int part)
+        => ReadIndex(server, map).Quads.TryGetValue(quad.ToString(CultureInfo.InvariantCulture), out var q)
+           && q.Parts.TryGetValue(part.ToString(CultureInfo.InvariantCulture), out var p) && p.Version == CleanFromVersion && p.Errors == 0;
+
+    private static NavPart? Read(string path, NavSettings settings, string fingerprint, bool headerOnly, Func<bool> oldIsClean)
     {
         if (!File.Exists(path))
             return null;
@@ -213,8 +222,11 @@ public sealed class NavStore(string root)
             // Строитель подменяет файл, пока его читают, — не мешаем ему
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var r = new BinaryReader(stream, Encoding.UTF8);
-            if (Encoding.ASCII.GetString(r.ReadBytes(4)) != Magic || r.ReadInt32() != FormatVersion
-                                                               || r.ReadString() != settings.ToJson() || r.ReadString() != fingerprint)
+            if (Encoding.ASCII.GetString(r.ReadBytes(4)) != Magic)
+                return null;
+            var version = r.ReadInt32();
+            if ((version != FormatVersion && !(version == CleanFromVersion && oldIsClean())) || r.ReadString() != settings.ToJson()
+                || r.ReadString() != fingerprint)
                 return null;
             int quad = r.ReadInt32(), part = r.ReadInt32();
             if (headerOnly)

@@ -79,6 +79,38 @@ public sealed class NavStoreTests : IDisposable
     }
 
     [Fact]
+    public void PartOfVersion10IsKeptOnlyWithoutErrors()
+    {
+        var store = new NavStore(_root);
+        var clean = Part(1);
+        var broken = Part(2) with { Part = 4, Tiles = [new NavTile(10, 20, [], "слой 0: перепад 31,7 м больше 25,5 м")] };
+        foreach (var part in new[] { clean, broken })
+        {
+            store.WritePart("s", "world", part, _settings, "abc");
+            store.MarkBuilt("s", "world", part, _settings, "abc", 1);
+        }
+        // Файлы и записи index.json — как у склада версии 10
+        foreach (var part in new[] { 3, 4 })
+        {
+            var path = store.PartPath("s", "world", 7, part);
+            var bytes = File.ReadAllBytes(path);
+            bytes[4] = 10;
+            File.WriteAllBytes(path, bytes);
+        }
+        var indexPath = Path.Combine(store.MapFolder("s", "world"), "index.json");
+        File.WriteAllText(indexPath, File.ReadAllText(indexPath).Replace($"\"version\": {NavStore.FormatVersion}", "\"version\": 10"));
+
+        Assert.True(store.IsBuilt("s", "world", 7, 3, _settings, "abc"));
+        Assert.NotNull(store.ReadPart("s", "world", 7, 3, _settings, "abc"));
+        Assert.False(store.IsBuilt("s", "world", 7, 4, _settings, "abc"));
+        Assert.Null(store.ReadPart("s", "world", 7, 4, _settings, "abc"));
+
+        // Записи в index.json нет — не знаем, ошибок не было, перестроить
+        File.Delete(indexPath);
+        Assert.False(store.IsBuilt("s", "world", 7, 3, _settings, "abc"));
+    }
+
+    [Fact]
     public void BodiesAreWrittenAndReadBackExactly()
     {
         var store = new NavStore(_root);
