@@ -66,7 +66,7 @@ public sealed class StashBehavior : IBehavior, IMultiStepBehavior
             _due = true;
         }
 
-        var attacked = TargetSelector.Aggressor(w) is not null;
+        var attacked = c.Aggressor is not null;
         if (_stage is Stage.Opening or Stage.Moving && (!on || attacked))
         {
             if (attacked)

@@ -33,7 +33,7 @@ public sealed class TicketBehavior : IBehavior
     {
         Status = null;
         var w = c.World;
-        if (!c.Settings.Loot.OpenTickets || c.Now < _next || c.Fight.Busy || TargetSelector.Aggressor(w) is not null)
+        if (!c.Settings.Loot.OpenTickets || c.Now < _next || c.Fight.Busy || c.Aggressor is not null)
             return false;
 
         var ticket = w.Inventory.Where(IsTicket).OrderBy(i => i.Slot).FirstOrDefault();

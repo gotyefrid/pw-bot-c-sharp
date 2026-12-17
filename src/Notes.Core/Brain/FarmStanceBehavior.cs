@@ -35,7 +35,7 @@ public sealed class FarmStanceBehavior : IBehavior
     {
         Status = null;
         // Напали — отбиваемся как есть (бой ход заберёт), позу меняем после боя; ждущее «сесть»/«взлететь» бросаем
-        if (TargetSelector.Aggressor(c.World) is not null)
+        if (c.Aggressor is not null)
         {
             foreach (var fly in c.Mine.OfType<FlyAction>().ToList())
                 c.Forget(fly);

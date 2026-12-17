@@ -64,7 +64,7 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
         if (settings.OnlyForFight && c.Runner.Capabilities.Has(Capability.RecallPet))
         {
             // Бой — кто-то бьёт перса или пета, бой/лут уже идёт или сбор позвал пета заранее (у ресурса агрессивные мобы)
-            if (TargetSelector.Aggressor(c.World) is not null || c.Fight.Busy || c.PetAhead)
+            if (c.Aggressor is not null || c.Fight.Busy || c.PetAhead)
                 _calmSince = null;
             else
             {
@@ -155,7 +155,7 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
         {
             // Призван не тот (здесь ему не место: наземный в воздухе) — меняем между мобами, пока не взяли новую цель; в бою не трогаем
             if (inCage.IsAlive && c.Runner.Capabilities.Has(Capability.RecallPet) && !c.Fight.Busy
-                && TargetSelector.Aggressor(c.World) is null && FreeForRecall(c))
+                && c.Aggressor is null && FreeForRecall(c))
             {
                 Status = "меняю пета";
                 if (c.Send(new RecallPetAction()) == SubmitStatus.Sent)
@@ -228,7 +228,7 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
     {
         var settings = c.Settings.Pet;
         if (!settings.Enabled || !settings.OnlyForFight || c.World.Pet is not { IsSummoned: true } || !c.Runner.Capabilities.Has(Capability.RecallPet)
-            || TargetSelector.Aggressor(c.World) is not null || c.Fight.Busy || c.PetAhead)
+            || c.Aggressor is not null || c.Fight.Busy || c.PetAhead)
             return false;
         var sent = c.Send(new RecallPetAction());
         if (sent == SubmitStatus.Sent)

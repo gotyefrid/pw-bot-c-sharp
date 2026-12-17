@@ -81,7 +81,7 @@ public sealed class PetSkillBehavior : IBehavior
         if (c.Fight.Phase == FightPhase.Fighting && w.Npcs.FirstOrDefault(n => n.Wid == c.Fight.Mob && !n.IsDead) is { } fight)
             return fight;
         return w.Mobs.Where(m => !m.IsDead && !m.Returning && m.TargetWid == petWid).OrderBy(m => m.Offset.Direct).FirstOrDefault()
-               ?? TargetSelector.Aggressor(w);
+               ?? c.Aggressor;
     }
 
     // Итог приказа пишет в лог исполнитель; не подтвердился — строка снова подойдёт на следующем ходу

@@ -90,7 +90,7 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home) : IBehavior, 
     {
         var s = c.Settings.Repair;
         var w = c.World;
-        if (!s.Enabled || _gaveUp || _retryAt > c.Now || c.InMiddle is not null || c.Fight.Busy || TargetSelector.Aggressor(w) is not null
+        if (!s.Enabled || _gaveUp || _retryAt > c.Now || c.InMiddle is not null || c.Fight.Busy || c.Aggressor is not null
             || ExpDrainBehavior.Due(c) || WornPercent(w) is not { } worn || worn >= s.BelowPercent)
         {
             _calmSince = null;

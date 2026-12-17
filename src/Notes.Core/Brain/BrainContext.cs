@@ -101,6 +101,13 @@ public sealed class BrainContext
 
     public WorldState World { get; internal set; } = null!;
 
+    /// <summary>
+    /// Кто сейчас напал на перса или пета — ближайший (<see cref="TargetSelector.Aggressor"/>), кроме отставших с застрявшей целью
+    /// (<see cref="FightState.Shaken"/>). Одно «напали» на все поведения: отставший не должен ни держать ход у боя, ни стопорить копание,
+    /// пета и медитацию.
+    /// </summary>
+    public NpcInfo? Aggressor => TargetSelector.Aggressor(World, Fight.Shaken);
+
     /// <summary>Где стоял персонаж, когда бот запустили.</summary>
     public Position? StartPosition { get; internal set; }
 

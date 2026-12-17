@@ -110,7 +110,7 @@ public sealed class FightStanceBehavior : IBehavior
 
     // С кем деремся: напавший (не отставший с застрявшей целью), иначе цель боя
     private static NpcInfo? Mob(BrainContext c)
-        => TargetSelector.Aggressor(c.World, c.Fight.Shaken)
+        => c.Aggressor
            ?? (c.Fight.Phase == FightPhase.Fighting ? c.World.Mobs.FirstOrDefault(m => m.Wid == c.Fight.Mob && !m.IsDead) : null);
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome)

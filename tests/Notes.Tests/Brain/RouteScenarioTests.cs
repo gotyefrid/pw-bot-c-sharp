@@ -1465,6 +1465,44 @@ public class RouteScenarioTests
     }
 
     [Fact]
+    public void ShakenCrowdDoesNotStopGatheringAtPoint()
+    {
+        // Отстали, цель у мобов всё ещё «мы» (клиент не узнал об отагре), вернулись на точку: бой их пропускает, а сбор не должен
+        // уступать ход «бою», которого нет, — идёт к ресурсу
+        CrowdShakenOffAbove();
+        AddResource(0xC0000001, 20, "Железная руда");
+        _world.TargetWid = 0;
+        _world.Position = new Position(0, 30, 0);
+        Driver.Finish(DriveStatus.Arrived);
+        _actions.Calls.Clear();
+
+        for (var i = 0; i < 6; i++)
+            Tick();
+
+        Assert.Contains(_actions.Calls, c => c.Contains("Железная руда"));
+    }
+
+    [Fact]
+    public void ShakenMobThatHitsAgainStopsGathering()
+    {
+        // Отставший снова ударил — он напавший, сбор уступает ход бою, как раньше
+        var mobs = CrowdShakenOffAbove();
+        AddResource(0xC0000001, 20, "Железная руда");
+        _world.TargetWid = 0;
+        _world.Position = new Position(0, 30, 0);
+        _world.Attacks.Add(new AttackEvent(1, 0, mobs[0].Wid, 0, [new AttackHit(FakeWorld.HostWid, 200, 0)]));
+        Driver.Finish(DriveStatus.Arrived);
+        _actions.Calls.Clear();
+
+        for (var i = 0; i < 3; i++)
+            Tick();
+
+        Assert.DoesNotContain(_actions.Calls, c => c.Contains("Железная руда"));
+        // Ход у боя: наземный напавший, а мы в воздухе — сначала сесть
+        Assert.Contains(_actions.Calls, c => c.EndsWith("воздух сесть — посадки"));
+    }
+
+    [Fact]
     public void ShakenMobThatHitsAgainIsFoughtAgain()
     {
         // Отставший снова ударил — это уже не застрявшая цель: бой его берёт (остальные отставшие — по-прежнему нет)

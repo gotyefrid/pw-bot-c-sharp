@@ -93,7 +93,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             c.PetAheadUntil = c.Now + PetHold;
 
         // Напали — ход бою; копание фоновое, его прервёт первое же действие боя (решает исполнитель); посадку ради пета бросаем
-        if (TargetSelector.Aggressor(w) is { } aggressor)
+        if (c.Aggressor is { } aggressor)
         {
             _land.Stop(c);
             if (pending is not null)

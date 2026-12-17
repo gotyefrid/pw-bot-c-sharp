@@ -155,7 +155,7 @@ public sealed class BotBrain : IBotRunner
             return "персонаж мёртв";
         if (_context.Fight.Busy)
             return "бой";
-        if (TargetSelector.Aggressor(world) is not null)
+        if (TargetSelector.Aggressor(world, _context.Fight.Shaken) is not null)
             return "на нас напали";
         return _context.InMiddle ?? _context.Runner.BodyBusy(world);
     }

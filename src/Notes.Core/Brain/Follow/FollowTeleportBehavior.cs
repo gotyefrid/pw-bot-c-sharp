@@ -125,7 +125,7 @@ public sealed class FollowTeleportBehavior(LeaderBoard board) : IBehavior
             return false;
         }
         // Руна в бою не работает: бой — раньше по порядку, ждём его конца
-        if (TargetSelector.Aggressor(w) is not null || c.Fight.Busy)
+        if (c.Aggressor is not null || c.Fight.Busy)
         {
             Status = "телепорт: жду конца боя, потом руна";
             return false;
