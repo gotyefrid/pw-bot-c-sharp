@@ -242,8 +242,9 @@ public class NavMapTests
         using var small = new NavWorld(Here, Pit(515, 515, 525, 525), Lake(510, 510, 530, 530));
         var around = small.Path(500, 520, 0, 540, 520, 0);
         Assert.True(around.Status == NavRouteStatus.Found, around.Reason);
-        // Обход — к краю пруда (y 515) и дальше; край он задевает: цены — по серединам рёбер многоугольников, неточно
-        Assert.Contains(around.Points, p => Math.Abs(p.At.Y - 520) >= 5);
+        // Обход — к краю пруда (y 515) и дальше, по броду у берега (вода мельче 1,2 м — идём по дну, как по суше); край он задевает: цены —
+        // по серединам рёбер многоугольников, неточно
+        Assert.Contains(around.Points, p => Math.Abs(p.At.Y - 520) >= 4.5f);
         Assert.InRange(around.Length, 40, 45);
 
         // Река поперёк всего места: обхода нет — вплавь, и отрезок в воде помечен
@@ -261,6 +262,20 @@ public class NavMapTests
         Assert.True(fast.Status == NavRouteStatus.Found, fast.Reason);
         Assert.Contains(fast.Points, p => p.Area == NavArea.Water);
         Assert.InRange(fast.Seconds, fast.Length / 6 - 0.3f, fast.Length / 6 + 0.3f);
+    }
+
+    [Fact]
+    public void FordIsCrossedOnFootAtLandPrice()
+    {
+        // Река поперёк всего места, но в 10 м полосой (y 516…526) дно — 1 м под водой (брод), в остальном — 3 м: обхода нет, а через брод
+        // прямая — по дну пешком (не вплавь ×1,7), 40 м бегом
+        using var world = new NavWorld(Here, (x, y) => x > 514 && x < 526 ? (y > 516 && y < 526 ? -1 : -3) : 0, Lake(510, 300, 530, 700));
+        var route = world.Path(500, 520, 0, 540, 520, 0);
+
+        Assert.True(route.Status == NavRouteStatus.Found, route.Reason);
+        Assert.DoesNotContain(route.Points, p => p.Area == NavArea.Water);
+        Assert.InRange(route.Length, 39.9f, 41);
+        Assert.InRange(route.Seconds, route.Length / 5.1f - 0.5f, route.Length / 5.1f + 0.5f);
     }
 
     [Fact]

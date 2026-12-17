@@ -41,7 +41,10 @@ internal sealed class FakeBody(Land land, Position at)
     /// <summary>Флаг «плывёт» из памяти (как на 1.4.6): в глубокой воде ниже поверхности (на мосту над ней — нет).</summary>
     public bool Swimming => Deep(At.X, At.Y) is { } surface && At.Height < surface - 0.5f;
 
-    public DriveHost Host => JumpsUnknown ? new(At, Swimming) : new(At, Swimming, Jumps: Jumps, RiseSpeed: _rise ?? 0);
+    /// <summary>Флаг «плывёт» не читается (как на серверах, где память воды не найдена): водитель судит по файлам.</summary>
+    public bool WaterUnknown { get; set; }
+
+    public DriveHost Host => JumpsUnknown ? new(At, Swimming) : new(At, WaterUnknown ? null : Swimming, Jumps: Jumps, RiseSpeed: _rise ?? 0);
 
     /// <summary>Сервер откидывает назад: вошёл в круг — следующим шагом обратно, где был (клиент пускает, сервер — нет).</summary>
     public void ThrowBack(float x, float y, float r) => _throwBack = (x, y, r);

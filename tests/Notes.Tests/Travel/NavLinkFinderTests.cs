@@ -200,6 +200,29 @@ public class NavLinkFinderTests
     }
 
     [Fact]
+    public void FromIslandIntoFordDescentLandsOnBottom()
+    {
+        // Вода на 0 над дном −1 (брод), плита-островок 1,4 м: спуск в брод садится на дно — пол сетки там, а не на поверхности воды
+        var water = Bricks.Pool(-1024, -1024, 2048, 0);
+        var (_, links) = Build((_, _) => -1, water, Bricks.Box(8, 8, -1, 18, 18, 1.4f));
+
+        Assert.Contains(links, l => l.Kind == NavLinkKind.Descent);
+        Assert.All(links.Where(l => l.Kind == NavLinkKind.Descent), l => Assert.InRange(l.ToH, -1.05f, -0.95f));
+    }
+
+    [Fact]
+    public void NoJumpAcrossFordButAcrossDeepWater()
+    {
+        // Причал 3,8 м до x = 14 и лодка 2,7 м (x 18…26) через 4 м воды: над бродом (дно −1) воду не перепрыгивают — по нему идут, над
+        // глубокой (дно −3) — прыгают
+        var water = Bricks.Pool(-1024, -1024, 2048, 0);
+        ConvexBrush[] scene = [Bricks.Box(-40, -40, -3, 14, 72, 3.8f), Bricks.Box(18, 8, -3, 26, 24, 2.7f)];
+
+        Assert.Contains(Build((_, _) => -3, water, scene).Links, l => Jump(l) && l.FromX > 18 && l.ToX < 14);
+        Assert.DoesNotContain(Build((_, _) => -1, water, scene).Links, l => Jump(l) && l.FromX > 18 && l.ToX < 14);
+    }
+
+    [Fact]
     public void NoJumpIntoWater()
     {
         // За камнем (x 15…16,5) с x = 17,5 — глубокая вода: сесть за камнем на сушу негде

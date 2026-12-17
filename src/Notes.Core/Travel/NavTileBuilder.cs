@@ -65,14 +65,21 @@ public sealed record NavPart(int Quad, int Part, IReadOnlyList<NavTile> Tiles, I
 /// </summary>
 public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land? land = null)
 {
-    private readonly NavLinkFinder? _links = land is null ? null : new NavLinkFinder(land);
-    private readonly NavSlopeLinks? _slopes = land is null ? null : new NavSlopeLinks(land, new NavLinkFinder(land));
+    private readonly NavLinkFinder? _links = land is null ? null : new NavLinkFinder(land, settings.FordDepth);
+    private readonly NavSlopeLinks? _slopes = land is null ? null : new NavSlopeLinks(land, new NavLinkFinder(land, settings.FordDepth));
 
     // Перепад высот слоя, шагов, с которого он не влезает в байт высоты слоя TileCache
     private const int MaxLayerDrop = 255;
 
     // Тело, верх которого ниже рельефа больше чем на столько, — под землёй, м (рельеф внутри клетки неровный; старое правило 0,05)
     private const float UnderGround = 0.05f;
+
+    // Брод: поверхность воды выше рельефа на столько и больше — над дном (не слита с ним), м
+    private const float FordFloat = 0.3f;
+
+    // Край брода у глубокой воды: пол на столько шагов высоты ниже на каждую клетку от неё (Recast бракует клетку, у которой соседи
+    // по оси расходятся по высоте больше ступеньки 0,6, — 2 шага = 0,2 м с запасом), и сколько клеток: 6 × 0,2 = 1,2 — глубина брода
+    private const int FordEntry = 2, FordEntryCells = 6;
 
     public NavGrid Grid { get; } = new(map.Width, map.Height, settings);
 
@@ -295,33 +302,102 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
     }
 
     /// <summary>
-    /// Рельеф сплошной вниз: всё, что ниже рельефа (тела под землёй, низ пандуса в земле), — не пол. Вода глубже
-    /// <see cref="NavSettings.ShallowWater"/>: пол — только её поверхность, ниже (дно, затопленное) — не пол; мельче — вода
-    /// считается сушей.
+    /// Рельеф сплошной вниз: всё, что ниже рельефа (тела под землёй, низ пандуса в земле), — не пол. Вода мельче
+    /// <see cref="NavSettings.ShallowWater"/> считается сушей. Глубже, но мельче брода (<see cref="NavSettings.FordDepth"/>): пол —
+    /// дно и верх тел на нём (поверхность воды клетку не накрывает), как на суше. Глубже брода: пол — только поверхность воды,
+    /// ниже (дно, затопленное) — не пол.
+    /// <para>
+    /// У глубокой воды дно брода и поверхность не связать — они дальше ступеньки друг от друга, и с пологого берега в воду не
+    /// войти: у края брода пол приподнят «лесенкой» — на 0,2 м ниже поверхности на ближней к глубокой клетке и на столько же
+    /// ниже с каждой следующей (не ниже дна).
+    /// </para>
     /// </summary>
     private void SolidDown(RcHeightfield hf, GroundPatch ground)
     {
         float cs = hf.cs, ch = hf.ch;
-        for (var z = 0; z < hf.height; z++)
-            for (var x = 0; x < hf.width; x++)
+        int w = hf.width, h = hf.height;
+        // Глубина воды по клеткам (NaN — воды нет): краю брода нужны соседи. Сухой кусок считать не надо
+        var depths = ground.Wet ? new float[w * h] : null;
+        if (depths is not null)
+            for (var z = 0; z < h; z++)
+                for (var x = 0; x < w; x++)
+                {
+                    float cx = hf.bmin.X + x * cs + cs / 2, cz = hf.bmin.Z + z * cs + cs / 2;
+                    depths[x + z * w] = ground.WaterAt(cx, cz) is { } water && ground.At(cx, cz) is { } bottom ? water - bottom : float.NaN;
+                }
+        // Расстояние до глубокой воды по сторонам света, клеток (0 — сама глубокая; предел — FordEntryCells)
+        var near = depths is null ? null : NearDeep(depths, w, h);
+
+        for (var z = 0; z < h; z++)
+            for (var x = 0; x < w; x++)
             {
-                var column = hf.spans[x + z * hf.width];
+                var column = hf.spans[x + z * w];
                 if (column is null)
                     continue;
                 float wx = hf.bmin.X + x * cs, wz = hf.bmin.Z + z * cs;
                 if (ground.Lowest(wx, wz, cs) is not { } lowest || ground.At(wx + cs / 2, wz + cs / 2) is not { } middle)
                     continue;
                 var surface = ground.WaterAt(wx + cs / 2, wz + cs / 2);
-                var deep = surface is { } s && s - middle >= settings.ShallowWater;
+                var wet = surface is { } s && s - middle >= settings.ShallowWater;
+                var deep = wet && surface!.Value - middle >= settings.FordDepth;
+                var ford = wet && !deep;
+                RcSpan? before = null;
                 for (var span = column; span is not null; span = span.next)
                 {
                     var top = hf.bmin.Y + span.smax * ch;
                     if (top < lowest - UnderGround || (deep && top < surface!.Value - settings.ShallowWater))
                         span.area = (int)NavArea.Null;
-                    else if (!deep && span.area == (int)NavArea.Water)
+                    else if (span.area == (int)NavArea.Water && !deep)
+                    {
+                        // Над дном брода поверхность воды — не пол (иначе она накроет дно и пол станет на ней); слитая с дном — пол
+                        if (ford && hf.bmin.Y + span.smin * ch > middle + FordFloat)
+                        {
+                            if (before is null)
+                                hf.spans[x + z * w] = span.next;
+                            else
+                                before.next = span.next;
+                            continue;
+                        }
                         span.area = (int)NavArea.Ground;
+                    }
+                    before = span;
+                }
+                if (ford && near![x + z * w] <= FordEntryCells && hf.spans[x + z * w] is { area: (int)NavArea.Ground } floor)
+                {
+                    // Верх клетки воды в Recast — не ниже шага над поверхностью
+                    var level = (surface!.Value - hf.bmin.Y) / ch;
+                    var raised = Math.Max((int)Math.Ceiling(level), (int)Math.Floor(level) + 1) - FordEntry * near[x + z * w];
+                    if (raised > floor.smax && (floor.next is null || floor.next.smin > raised))
+                        floor.smax = raised;
                 }
             }
+    }
+
+    // Манхэттенское расстояние от каждой клетки до глубокой воды (глубина ≥ FordDepth), клеток; без глубокой — большое число
+    private int[] NearDeep(float[] depths, int w, int h)
+    {
+        var near = new int[w * h];
+        for (var i = 0; i < near.Length; i++)
+            near[i] = depths[i] >= settings.FordDepth ? 0 : int.MaxValue / 2;
+        for (var z = 0; z < h; z++)
+            for (var x = 0; x < w; x++)
+            {
+                var i = x + z * w;
+                if (x > 0)
+                    near[i] = Math.Min(near[i], near[i - 1] + 1);
+                if (z > 0)
+                    near[i] = Math.Min(near[i], near[i - w] + 1);
+            }
+        for (var z = h - 1; z >= 0; z--)
+            for (var x = w - 1; x >= 0; x--)
+            {
+                var i = x + z * w;
+                if (x < w - 1)
+                    near[i] = Math.Min(near[i], near[i + 1] + 1);
+                if (z < h - 1)
+                    near[i] = Math.Min(near[i], near[i + w] + 1);
+            }
+        return near;
     }
 
     /// <summary>
@@ -413,6 +489,9 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
         private readonly float?[] _nodes;
         private readonly float?[] _water;
 
+        /// <summary>В куске есть вода над рельефом.</summary>
+        public bool Wet { get; private set; }
+
         public GroundPatch(IMapGeometry map, NavSettings settings, float minX, float minY, float maxX, float maxY, Triangles tris)
         {
             _step = map.GroundStep;
@@ -440,6 +519,7 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
                     if (map.WaterSurfaceAt(x + _step / 2, y + _step / 2) is { } surface && surface > Math.Min(Math.Min(a, b), Math.Min(c, d)))
                     {
                         _water[i + j * _nx] = surface;
+                        Wet = true;
                         tris.Add(x, surface, y, x1, surface, y, x1, surface, y1, NavArea.Water);
                         tris.Add(x, surface, y, x1, surface, y1, x, surface, y1, NavArea.Water);
                     }

@@ -14,7 +14,7 @@ namespace Notes.Core.Travel;
 /// (<see cref="NavStore.FormatVersion"/>), иначе старые части не перестроятся.
 /// <para>Из любых потоков: своё состояние — только в вызове, <see cref="Land"/> безопасна.</para>
 /// </summary>
-public sealed class NavLinkFinder(Land land)
+public sealed class NavLinkFinder(Land land, float ford = NavSettings.Ford)
 {
     // Дуга прыжка карты (ускорение падения): на подземельях с ограничением прыжки ниже
     private readonly JumpArc _arc = land.Jumps;
@@ -121,7 +121,7 @@ public sealed class NavLinkFinder(Land land)
         var wall = land.GroundAt(px, py) > h0 + Climb || land.GroundAt(fx, fy) > h0 + Climb || land.Blocked(px, py, h0)
                    || land.Support(px, py, h0) is null;
         // За краем вода ниже ступеньки (с лодки на причал, через протоку) — прыжок через неё, если сядет на пол
-        var water = land.Support(px, py, h0) is { Kind: FloorKind.Water } || land.Support(fx, fy, h0) is { Kind: FloorKind.Water };
+        var water = Swim(px, py, h0) || Swim(fx, fy, h0);
         // Выше вершины двойного тело или рельеф — не перепрыгнуть и не сесть
         var top = h0 + _arc.Peak(NavLinkKind.Jump2);
         var jumps = (wall || water) && !(land.GroundAt(px, py) > top || land.GroundAt(fx, fy) > top || land.Blocked(px, py, top, Box));
@@ -172,8 +172,9 @@ public sealed class NavLinkFinder(Land land)
                 return null;
             if (floor is { Kind: FloorKind.Ground, Slope: > HostBody.MaxGroundSlope } || r < drop + Margin - Step / 2)
                 continue;
-            if (Lands(x, y, floor, water: true) && FallClear(x, y, h0, floor.Height) && off?.Invoke(x, y, floor.Height) != true)
-                return new NavLink(NavLinkKind.Descent, ex, h0, ey, x, floor.Height, y, Radius);
+            var end = Bottom(x, y, floor);
+            if (Lands(x, y, floor, water: true) && FallClear(x, y, h0, end) && off?.Invoke(x, y, end) != true)
+                return new NavLink(NavLinkKind.Descent, ex, h0, ey, x, end, y, Radius);
         }
         return null;
     }
@@ -315,6 +316,14 @@ public sealed class NavLinkFinder(Land land)
         }
         return true;
     }
+
+    // Вода глубже брода (в броде идут по дну — там пол, не вода), по которой плывут
+    private bool Swim(float x, float y, float h)
+        => land.Support(x, y, h) is { Kind: FloorKind.Water } floor && (land.GroundAt(x, y) is not { } ground || floor.Height - ground >= ford);
+
+    // Высота пола сетки у места посадки: в броде — дно, иначе пол как есть (вода глубже брода — поверхность)
+    private float Bottom(float x, float y, Floor floor)
+        => floor.Kind == FloorKind.Water && land.GroundAt(x, y) is { } ground && floor.Height - ground < ford ? ground : floor.Height;
 
     // Отвесное падение над (x; y) с from до пола to: тело не задевает тел
     private bool FallClear(float x, float y, float from, float to)

@@ -9,10 +9,10 @@ public enum NavArea : byte
     /// <summary>Не пол: стена, крона, трос, под землёй, под водой, круче предела.</summary>
     Null = 0,
 
-    /// <summary>Земля и верх моделей (плиты, мосты, пандусы).</summary>
+    /// <summary>Земля, верх моделей (плиты, мосты, пандусы) и дно брода (<see cref="NavSettings.FordDepth"/>).</summary>
     Ground = 1,
 
-    /// <summary>Поверхность воды (глубина от 0,1 м): плывём по ней, как идём по земле.</summary>
+    /// <summary>Поверхность воды глубже брода (<see cref="NavSettings.FordDepth"/>): плывём по ней, как идём по земле.</summary>
     Water = 2,
 
     /// <summary>

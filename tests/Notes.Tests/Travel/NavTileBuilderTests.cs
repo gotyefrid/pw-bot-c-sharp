@@ -89,6 +89,45 @@ public class NavTileBuilderTests
     }
 
     [Fact]
+    public void FordIsWalkedOnItsBottomAndDeepWaterOnSurface()
+    {
+        // Вода на 0; к югу от y = 16 дно −1 (брод), к северу — −3 (глубоко)
+        var mesh = Mesh(new FakeMap((_, y) => y < 16 ? -1 : -3, (_, _) => 0));
+
+        // Брод: пол — дно, вид — суша; поверхность воды над ним не пол
+        Assert.Equal(NavArea.Ground, mesh.AreaAt(16, 2, -1, 0.15f));
+        Assert.NotEqual(NavArea.Water, mesh.AreaAt(16, 2, 0, 0.15f));
+        // Глубоко — как раньше: пол на поверхности, вид «вода», дна нет
+        Assert.Equal(NavArea.Water, mesh.AreaAt(16, 26, 0));
+        Assert.Null(mesh.AreaAt(16, 26, -3));
+    }
+
+    [Fact]
+    public void BodyOnFordBottomIsAvoided()
+    {
+        // Камень 2×2 на дне брода глубиной 1 м, верх на 0,2 м под водой: на суше такой же камень (выше ступеньки) — преграда
+        var rock = Bricks.Box(15, 15, -1, 17, 17, -0.2f);
+        var mesh = Mesh(new FakeMap((_, _) => -1, (_, _) => 0, rock));
+
+        Assert.Equal(NavArea.Ground, mesh.AreaAt(8, 16, -1, 0.15f));
+        Assert.Null(mesh.AreaAt(16, 16, -1, 0.15f));
+        Assert.Null(mesh.AreaAt(16, 16, 0));
+        Assert.True(mesh.PathExists(8, 16, -1, 24, 16, -1));
+    }
+
+    [Fact]
+    public void GentleBankIntoDeepWaterStaysConnected()
+    {
+        // Берег отлогий (дно уходит на 0,1 м на метр): брод у берега и глубокая вода дальше связаны — в озеро можно войти шагом
+        var mesh = Mesh(new FakeMap((x, _) => x < 8 ? 0 : -0.1f * (x - 8), (x, _) => x < 8 ? null : 0));
+
+        Assert.Equal(NavArea.Ground, mesh.AreaAt(4, 16, 0));
+        Assert.Equal(NavArea.Water, mesh.AreaAt(28, 16, 0));
+        Assert.True(mesh.PathExists(4, 16, 0, 28, 16, 0));
+        Assert.True(mesh.PathExists(28, 16, 0, 4, 16, 0));
+    }
+
+    [Fact]
     public void TreeAndWireAreNotPassable()
     {
         var trunk = Bricks.Box(14, 14, 0, 15, 15, 3, BrushKind.Tree);

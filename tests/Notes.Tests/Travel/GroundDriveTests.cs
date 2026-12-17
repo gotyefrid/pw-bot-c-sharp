@@ -248,6 +248,46 @@ public class GroundDriveTests
         Assert.InRange(body.At.Height, -0.05f, 0.05f);
     }
 
+    // Река, как River, но шире (width), с пологими берегами (2 м на спуск) и бродом: на полосе y 516…526 дно на depth под водой, в остальном — 3 м
+    private static NavWorld FordRiver(float depth, float width = 12)
+        => new(Here, (x, y) => (x <= 514 || x >= 514 + width ? 0 : x < 516 ? (x - 514) / 2 : x > 512 + width ? (514 + width - x) / 2 : 1)
+                * -(y > 516 && y < 526 ? depth : 3),
+            Notes.Core.GameFiles.SceneWater.Of([new Notes.Core.GameFiles.SceneWater.Area(1, 510, 300, 2, 30, 200, 0, Enumerable.Repeat((byte)1, 6000).ToArray())]));
+
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(1.15f)]
+    public void WadesFordOnFootWithoutSwimming(float depth)
+    {
+        // Брод 1 и 1,15 м (флаг «плывёт» есть и не стоит): идёт по дну бегом, «плыть» не посылает; конец — на берегу на земле
+        using var world = FordRiver(depth);
+        var (_, run, body, map) = Start(world, At(500, 520), At(540, 520));
+        var state = run.Go(30);
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.DoesNotContain(run.Commands, c => c.Move == DriveMove.Swim);
+        Assert.Contains(run.Commands, c => c.Move == DriveMove.Run && c.To.X > 520);
+        Assert.DoesNotContain("Не на этаже", run.Text);
+        Assert.Equal(0, map.StuckPlaces);
+        Assert.InRange(body.At.Height, -0.05f, 0.05f);
+    }
+
+    [Fact]
+    public void WadesDeepFordWhenWaterFlagIsUnknown()
+    {
+        // Брод 1,1 м, флага «плывёт» нет: по файлам глубина от метра — «плывёт», но пол сетки в броде — дно, перс не поднимается на поверхность
+        // (иначе начало «вне сетки»), путь есть
+        using var world = FordRiver(1.1f, 36);
+        var (_, run, body, map) = Start(world, At(500, 520), At(555, 520));
+        body.WaterUnknown = true;
+        var state = run.Go(40);
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        // Идёт прямо по броду: начало пути — у перса, а не у ближнего места сетки сбоку
+        Assert.All(run.Commands, c => Assert.InRange(c.To.Y, 519.5f, 520.5f));
+        Assert.False(run.Text.Contains("вне сетки"), run.Text);
+        Assert.Equal(0, map.StuckPlaces);
+        Assert.InRange(body.At.Height, -0.05f, 0.05f);
+    }
+
     [Fact]
     public void GoalInWaterIsSwumToAtSwimDepth()
     {

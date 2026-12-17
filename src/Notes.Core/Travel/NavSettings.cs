@@ -56,6 +56,17 @@ public sealed record NavSettings
     /// <summary>Вода мельче этого — суша, м: у кромки файлы рельефа и воды расходятся на сантиметры.</summary>
     public float ShallowWater { get; init; } = 0.1f;
 
+    /// <summary>
+    /// Брод: вода мельче этого, но не мельче <see cref="ShallowWater"/>, м. Перс идёт по дну до глубины плавания
+    /// (<see cref="GroundDrive.SwimBelow"/> 1,4 м) — порог ниже неё с запасом: у кромки файлы рельефа и воды расходятся, а у самой
+    /// глубины плавания перс то идёт, то всплывает. Пол брода — дно (и верх тел на нём), вид пола — суша; глубже — пол на
+    /// поверхности воды (<see cref="NavArea.Water"/>).
+    /// </summary>
+    public float FordDepth { get; init; } = Ford;
+
+    /// <summary>Значение <see cref="FordDepth"/> по умолчанию (оно нужно и водителю, и поиску переходов), м.</summary>
+    public const float Ford = 1.2f;
+
     // Перевод в клетки: 0,6 / 0,1 во float — 5,9999, без запаса ступенька стала бы 0,5
     private const float Eps = 1e-3f;
 

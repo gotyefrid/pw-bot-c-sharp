@@ -840,7 +840,7 @@ public sealed class NavMap : IDriveMap, IDisposable
                 cursor = Math.Max(cursor, Array.IndexOf(corridor, linkRef, cursor, count - cursor) + 1);
             var area = link ? AreaOf(linkRef)
                 : i + 1 < corners ? AreaBetween(p, straight[i + 1].pos, corridor, count, ref cursor) : AreaOf(corridor[count - 1]);
-            var floor = _land.FloorNear(p.X, p.Z, p.Y)?.Height ?? p.Y;
+            var floor = FloorAt(p.X, p.Z, p.Y) ?? p.Y;
             var point = new NavPoint(new Position(p.X, floor, p.Z), area, p.Y);
             // Смена вида пола у самого поворота — одна точка, вид пола — отрезка после неё
             if (points.Count > 0 && Flat(points[points.Count - 1].At, point.At) < 0.05f && Math.Abs(points[points.Count - 1].At.Height - floor) < 0.05f)
@@ -905,7 +905,7 @@ public sealed class NavMap : IDriveMap, IDisposable
             if (poly == 0 || ex * ex + ez * ez > RayNudge * RayNudge / 4 || AreaOf(poly) is NavArea.Aggro or NavArea.Null)
                 continue;
             padded ??= new List<NavPoint>(points);
-            var floor = _land.FloorNear(x, y, point.MeshHeight)?.Height ?? point.MeshHeight;
+            var floor = FloorAt(x, y, point.MeshHeight) ?? point.MeshHeight;
             padded[i] = point with { At = new Position(x, floor, y) };
         }
         return padded;
@@ -919,7 +919,7 @@ public sealed class NavMap : IDriveMap, IDisposable
     private (DtNode Node, RcVec3f At)? Near(Position goal, bool unfinished)
     {
         var target = new RcVec3f(goal.X, goal.Height, goal.Y);
-        bool OnFloor(RcVec3f at) => Math.Abs((_land.FloorNear(at.X, at.Z, at.Y)?.Height ?? at.Y) - goal.Height) <= HostBody.Height;
+        bool OnFloor(RcVec3f at) => Math.Abs((FloorAt(at.X, at.Z, at.Y) ?? at.Y) - goal.Height) <= HostBody.Height;
         (DtNode Node, RcVec3f At)? raw = null, best = null;
         float rawDistance = float.MaxValue, bestDistance = FloorReach;
         // Многоугольник не шире куска: его точка ближе входа в него не больше чем на диагональ куска
@@ -1048,7 +1048,7 @@ public sealed class NavMap : IDriveMap, IDisposable
                 from0 = RcVec3f.Lerp(start, target, hit.t);
             }
             _query.ClosestPointOnPoly(startRef, target, out var at, out _);
-            var floor = _land.FloorNear(at.X, at.Z, at.Y)?.Height ?? at.Y;
+            var floor = FloorAt(at.X, at.Z, at.Y) ?? at.Y;
             if (Math.Abs(floor - end.Height) > FloorGap)
                 return null;
             start = at;
@@ -1141,6 +1141,13 @@ public sealed class NavMap : IDriveMap, IDisposable
         }
     }
 
+    // Этаж Местности под точкой сетки (высоту сетки на холмах доверять нельзя). В броде (вода мельче NavSettings.FordDepth) пол сетки —
+    // дно, а не поверхность воды, на которой Местность держит пол воды
+    private float? FloorAt(float x, float y, float h)
+        => _land.FloorNear(x, y, h) is not { } floor ? null
+            : floor.Kind == FloorKind.Water && _land.GroundAt(x, y) is { } ground && floor.Height - ground < _grid.Settings.FordDepth ? ground
+            : floor.Height;
+
     // Многоугольник у точки: ближайший (по горизонтали и по этажу) из тех, чей этаж — пол Местности, ближайший к высоте сетки, —
     // от высоты точки не ниже down и не выше up. Этаж решает Местность, а не сетка: без detail-mesh сетка на холмах врёт на метры.
     // Ищется в квадратах reach м вокруг, первый же круг с кандидатом — ответ.
@@ -1158,7 +1165,7 @@ public sealed class NavMap : IDriveMap, IDisposable
             for (var i = 0; i < collect.NumCollected(); i++)
             {
                 _query.ClosestPointOnPoly(polys[i], target, out var at, out _);
-                var floor = _land.FloorNear(at.X, at.Z, at.Y)?.Height ?? at.Y;
+                var floor = FloorAt(at.X, at.Z, at.Y) ?? at.Y;
                 if (floor > p.Height + up || floor < p.Height - down)
                     continue;
                 float dx = at.X - p.X, dy = at.Z - p.Y, dh = floor - p.Height;

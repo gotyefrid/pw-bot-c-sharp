@@ -1054,9 +1054,12 @@ public sealed class GroundDrive : IDrive
         return gap <= tolerance && (land.FloorNear(at.X, at.Y, floorHeight) is not { } near || Math.Abs(at.Height - near.Height) <= FloorGap);
     }
 
-    // Где перс для сетки: плывёт — на поверхности (пол воды в сетке — поверхность, а перс на 1,4 м ниже: «начало вне сетки»)
+    // Где перс для сетки: плывёт — на поверхности (пол воды в сетке — поверхность, а перс на 1,4 м ниже: «начало вне сетки»). В броде
+    // (вода мельче NavSettings.Ford) пол сетки — дно, там перс на своей высоте
     private Position MapPoint(Position at, bool swim)
-        => swim && _land.WaterSurface(at.X, at.Y) is { } surface && surface > at.Height ? at with { Height = surface } : at;
+        => swim && _land.WaterSurface(at.X, at.Y) is { } surface && surface > at.Height
+           && (_land.GroundAt(at.X, at.Y) is not { } ground || surface - ground >= NavSettings.Ford)
+            ? at with { Height = surface } : at;
 
     private bool Swimming(DriveHost host)
         => host.InWater ?? _land.WaterSurface(host.At.X, host.At.Y) is { } surface && surface - host.At.Height >= SwimDepth;
