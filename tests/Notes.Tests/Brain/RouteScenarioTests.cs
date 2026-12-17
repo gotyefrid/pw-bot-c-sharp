@@ -2135,6 +2135,26 @@ public class RouteScenarioTests
     }
 
     [Fact]
+    public void LandedForGroundGuard_DeadGuardCorpseReleasesRequestAtOnce()
+    {
+        // Волка убили, труп лежит в мире: бой его уже не бьёт, но в списке мобов он ещё есть — это не «бой не взялся»
+        LandAndSummonPetForGroundGuard(4f, 5f);
+        for (var i = 0; i < 3; i++)
+            Tick();
+        Assert.Contains("select 80000001", _actions.Calls);
+
+        _world.Replace(_world.Npcs.Single(n => n.Name == "Волк"), m => m with { State = NpcState.Dead });
+        _actions.Calls.Clear();
+        for (var i = 0; i < 4; i++)
+            Tick();
+        Assert.Contains(_actions.Calls, c => c.StartsWith("drive (20,0; 0,0; h 0,0)") && c.Contains("Железная руда"));
+
+        for (var i = 0; i < 65; i++)
+            Tick(1);
+        Assert.DoesNotContain(_log, e => e.Message.Contains("бой не взялся"));
+    }
+
+    [Fact]
     public void LandedForGroundGuard_RequestIsReleasedWhenResourceIsGone()
     {
         LandAndSummonPetForGroundGuard();

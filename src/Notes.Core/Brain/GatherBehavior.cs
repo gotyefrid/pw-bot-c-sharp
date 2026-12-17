@@ -458,7 +458,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         var w = c.World;
         if (_prey != 0)
         {
-            if (_preyFor != resource.Id || !w.Mobs.Any(m => m.Wid == _prey))
+            if (_preyFor != resource.Id || !w.Mobs.Any(m => m.Wid == _prey && !m.IsDead))
             {
                 c.Log.Info($"{resource.Name}: сторожа больше нет — к ресурсу");
                 ReleasePrey(c);
