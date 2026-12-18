@@ -21,6 +21,8 @@ public partial class CharacterView : UserControl
     private static readonly Brush Bad = new SolidColorBrush(Color.FromRgb(0xE5, 0x48, 0x4D));
 
     private readonly CharacterTab _model;
+    // Строк добавлено, пока лог прокручен выше конца
+    private int _unseenLines;
 
     public CharacterView(CharacterTab model)
     {
@@ -57,30 +59,71 @@ public partial class CharacterView : UserControl
         var blocks = LogBox.Document.Blocks;
         if (e.Action == NotifyCollectionChangedAction.Add && e.NewItems is not null)
         {
-            // Прокручиваем вниз, только если пользователь и так внизу (не мешаем выделять старое)
-            var atEnd = LogBox.VerticalOffset + LogBox.ViewportHeight >= LogBox.ExtentHeight - 4;
+            // Прокручиваем вниз, только если пользователь и так внизу (не мешаем читать и выделять старое)
+            var atEnd = LogAtEnd();
             foreach (LogEntry entry in e.NewItems)
             {
-                if (Shown(entry))
-                    blocks.Add(Line(entry));
+                if (!Shown(entry))
+                    continue;
+                blocks.Add(Line(entry));
+                if (!atEnd)
+                    _unseenLines++;
             }
             if (atEnd)
                 LogBox.ScrollToEnd();
+            else
+                ShowNewLines();
         }
         else if (e.Action == NotifyCollectionChangedAction.Remove && e.OldItems is not null)
         {
             // Строки в окне — не все записи (фильтр), а урон и остальное вытесняются каждый своим: ищем строку удалённой записи
-            foreach (LogEntry entry in e.OldItems)
-            {
-                if (blocks.FirstOrDefault(b => ReferenceEquals(b.Tag, entry)) is { } line)
-                    blocks.Remove(line);
-            }
+            var lines = e.OldItems.Cast<LogEntry>()
+                .Select(entry => blocks.FirstOrDefault(b => ReferenceEquals(b.Tag, entry)))
+                .Where(line => line is not null)
+                .ToList();
+            // Высоты — до удаления, пока разметка верна
+            var removed = lines.Sum(line => LineHeight(line!));
+            foreach (var line in lines)
+                blocks.Remove(line!);
+            // Старые строки уходят сверху, а отступ прокрутки прежний — текст уехал бы вверх. Сдвигаем на их высоту, видимые
+            // строки стоят на месте. Внизу не трогаем: там отступ сам прижмётся к концу, а сдвиг перебил бы ScrollToEnd
+            if (removed > 0 && !LogAtEnd())
+                LogBox.ScrollToVerticalOffset(LogBox.VerticalOffset - removed);
         }
         else if (e.Action == NotifyCollectionChangedAction.Reset)
         {
             blocks.Clear();
         }
     }
+
+    private bool LogAtEnd() => LogBox.VerticalOffset + LogBox.ViewportHeight >= LogBox.ExtentHeight - 4;
+
+    // Высота строки с отступом — от её верха до верха следующей. Вкладка не показана (разметки нет) — 0
+    private static double LineHeight(Block line)
+    {
+        if (line.NextBlock is not { } next)
+            return 0;
+        var top = line.ContentStart.GetCharacterRect(LogicalDirection.Forward);
+        var nextTop = next.ContentStart.GetCharacterRect(LogicalDirection.Forward);
+        return top.IsEmpty || nextTop.IsEmpty ? 0 : Math.Max(0, nextTop.Top - top.Top);
+    }
+
+    private void ShowNewLines()
+    {
+        NewLinesButton.Content = $"↓ Новые строки: {_unseenLines}";
+        NewLinesButton.Visibility = _unseenLines > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // Пользователь сам дошёл до конца (или лог очистили, перестроили) — новые строки увидены
+    private void LogScrolled(object sender, ScrollChangedEventArgs e)
+    {
+        if (_unseenLines == 0 || !LogAtEnd())
+            return;
+        _unseenLines = 0;
+        ShowNewLines();
+    }
+
+    private void ScrollLogToEnd(object sender, RoutedEventArgs e) => LogBox.ScrollToEnd();
 
     private static Paragraph Line(LogEntry entry)
     {

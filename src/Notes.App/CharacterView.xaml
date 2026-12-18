@@ -666,10 +666,16 @@
           </StackPanel>
           <TextBlock Text="ЛОГ" Style="{StaticResource CardTitle}" Margin="0" VerticalAlignment="Center" />
         </DockPanel>
-        <RichTextBox x:Name="LogBox" IsReadOnly="True" IsReadOnlyCaretVisible="True" BorderThickness="0" Background="Transparent"
-                     Margin="6,0,6,8" FontFamily="Consolas" FontSize="11.5" VerticalScrollBarVisibility="Auto">
-          <FlowDocument PagePadding="4" />
-        </RichTextBox>
+        <Grid>
+          <RichTextBox x:Name="LogBox" IsReadOnly="True" IsReadOnlyCaretVisible="True" BorderThickness="0" Background="Transparent"
+                       Margin="6,0,6,8" FontFamily="Consolas" FontSize="11.5" VerticalScrollBarVisibility="Auto"
+                       ScrollViewer.ScrollChanged="LogScrolled">
+            <FlowDocument PagePadding="4" />
+          </RichTextBox>
+          <!-- Лог прокручен выше конца: новые строки копятся внизу, кнопка — вернуться к ним -->
+          <Button x:Name="NewLinesButton" Style="{StaticResource PrimaryButton}" Visibility="Collapsed" Click="ScrollLogToEnd"
+                  HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,28,16" />
+        </Grid>
       </DockPanel>
     </Border>
 
