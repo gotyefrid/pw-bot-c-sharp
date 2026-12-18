@@ -11,9 +11,6 @@ using Notes.Core.Logging;
 
 namespace Notes.Core.Control;
 
-/// <summary>Ответ на команду страницы: код (200 — сделано) и текст — что сделано или что не так.</summary>
-public sealed record QuestPageReply(int Status, string Text);
-
 /// <summary>
 /// Страница в браузере: маленький сервер только на этом компьютере (localhost), как 3D-картинка
 /// (<see cref="Notes.Core.Travel.LiveNav"/>). Отдаёт страницу, <c>/state</c> — снимок того, что бот знает сейчас, и принимает
@@ -35,7 +32,7 @@ public sealed class PageServer : IDisposable
 
     private readonly HttpListener _listener = new();
     private readonly Func<JObject> _state;
-    private readonly Func<JObject, QuestPageReply> _command;
+    private readonly Func<JObject, JToken?> _command;
     private readonly ILogger _log;
     private readonly string _token = NewToken();
     private readonly string _page;
@@ -45,8 +42,9 @@ public sealed class PageServer : IDisposable
     private volatile bool _disposed;
 
     /// <param name="page">Текст страницы; <see cref="TokenPlaceholder"/> в нём заменяется ключом.</param>
-    /// <param name="command">Выполнить команду страницы (в потоке окна): ответ или <see cref="ControlException"/> — окно не ответило.</param>
-    public PageServer(string page, Func<JObject> state, Func<JObject, QuestPageReply> command, ILogger log)
+    /// <param name="command">Выполнить команду страницы — обработчик того же вида, что у <see cref="ControlServer"/>: результат или
+    /// <see cref="ControlException"/> с текстом для страницы.</param>
+    public PageServer(string page, Func<JObject> state, Func<JObject, JToken?> command, ILogger log)
     {
         _state = state;
         _command = command;
@@ -155,20 +153,38 @@ public sealed class PageServer : IDisposable
         }
     }
 
-    // POST /command: проверки входа (Refusal) до разбора тела; ошибка — {"ok":false,"problem":"…"} с кодом
+    // POST /command: проверки входа (Refusal) до разбора тела; дальше — запрос канала: обёртка ответа та же, что у канала управления
+    // ({"ok":true,"result":…} или {"ok":false,"error":"…"}); выполнена — 200, не выполнена по любой причине — 400
     private void Command(HttpListenerContext context)
     {
         var request = context.Request;
-        QuestPageReply reply;
         if (Refusal(request.HttpMethod, request.IsLocal, request.Headers[TokenHeader], _token, Math.Max(0, request.ContentLength64)) is { } refusal)
-            reply = new QuestPageReply(refusal, refusal switch { 405 => "Команды принимаются только методом POST", 413 => "Команда слишком большая", _ => "Нет доступа" });
-        else
-            reply = Run(request);
+        {
+            Send(context, refusal, Failed(refusal switch { 405 => "Команды принимаются только методом POST", 413 => "Команда слишком большая", _ => "Нет доступа" }));
+            return;
+        }
 
-        var json = new JObject { ["ok"] = reply.Status == 200 };
-        json[reply.Status == 200 ? "done" : "problem"] = reply.Text;
-        Send(context, reply.Status, JsonConvert.SerializeObject(json));
+        // Тело читаем не больше предела: длину сказали (или нет, если «кусками») — верить нельзя
+        var buffer = new byte[MaxBody + 1];
+        var length = 0;
+        int read;
+        while (length < buffer.Length && (read = request.InputStream.Read(buffer, length, buffer.Length - length)) > 0)
+            length += read;
+        if (length > MaxBody)
+        {
+            Send(context, 413, Failed("Команда слишком большая"));
+            return;
+        }
+
+        var reply = ControlServer.Reply(Encoding.UTF8.GetString(buffer, 0, length), _command, _log);
+        var done = reply.Value<bool>("ok");
+        if (done)
+            lock (_stateLock)
+                _lastState = null;
+        Send(context, done ? 200 : 400, reply);
     }
+
+    private static JObject Failed(string error) => new() { ["ok"] = false, ["error"] = error };
 
     // Проверки входа до разбора тела: код отказа или null — можно. Не POST — 405; нет ключа или не тот — 403; тело больше MaxBody — 413
     // (запрос не с этого компьютера отклоняется раньше, на всех маршрутах)
@@ -179,49 +195,9 @@ public sealed class PageServer : IDisposable
             : bodyLength > MaxBody ? 413
             : null;
 
-    private QuestPageReply Run(HttpListenerRequest request)
+    private static void Send(HttpListenerContext context, int status, JObject reply)
     {
-        try
-        {
-            // Тело читаем не больше предела: длину сказали (или нет, если «кусками») — верить нельзя
-            var buffer = new byte[MaxBody + 1];
-            var length = 0;
-            int read;
-            while (length < buffer.Length && (read = request.InputStream.Read(buffer, length, buffer.Length - length)) > 0)
-                length += read;
-            if (length > MaxBody)
-                return new QuestPageReply(413, "Команда слишком большая");
-
-            JObject command;
-            try
-            {
-                command = JObject.Parse(Encoding.UTF8.GetString(buffer, 0, length));
-            }
-            catch (JsonException)
-            {
-                return new QuestPageReply(400, "Не понял команду");
-            }
-
-            var reply = _command(command);
-            if (reply.Status == 200)
-                lock (_stateLock)
-                    _lastState = null;
-            return reply;
-        }
-        catch (ControlException e)
-        {
-            return new QuestPageReply(503, e.Message);
-        }
-        catch (Exception e)
-        {
-            _log.Debug($"Страница: команда — {e}");
-            return new QuestPageReply(500, "Не получилось выполнить команду");
-        }
-    }
-
-    private static void Send(HttpListenerContext context, int status, string body)
-    {
-        var bytes = Encoding.UTF8.GetBytes(body);
+        var bytes = Encoding.UTF8.GetBytes(reply.ToString(Formatting.None));
         context.Response.StatusCode = status;
         context.Response.ContentType = "application/json; charset=utf-8";
         context.Response.Headers["Cache-Control"] = "no-store";

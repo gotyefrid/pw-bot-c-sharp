@@ -37,27 +37,14 @@ internal static class QuestCommands
         => world is null ? null
             : (world.Quests ?? []).Concat(world.AvailableQuests ?? []).Concat(world.QuestCandidates ?? []).FirstOrDefault(q => q.Id == id);
 
-    /// <summary>Вход страницы заданий (пока в старом формате ответа): та же <see cref="Rule"/> в потоке окна.</summary>
-    public static QuestPageReply Page(CharacterTab tab, JObject command)
+    /// <summary>
+    /// Вход страницы заданий: обработчик запроса канала для <see cref="PageServer"/>. Страница шлёт только <c>quest_rule</c> — старт, стоп,
+    /// <c>set</c> и игровые команды агента через неё не проходят, даже с ключом. Вкладку выбирает сервер вкладки, а не запрос.
+    /// </summary>
+    public static JToken? Page(CharacterTab tab, JObject request)
     {
-        try
-        {
-            return ControlCommands.OnUi(() =>
-            {
-                try
-                {
-                    var reply = Rule(tab, command, "Страница заданий");
-                    return new QuestPageReply(200, (string?)reply["done"] ?? "");
-                }
-                catch (ControlException e)
-                {
-                    return new QuestPageReply(400, e.Message);
-                }
-            });
-        }
-        catch (ControlException e)
-        {
-            return new QuestPageReply(503, e.Message);
-        }
+        if ((string?)request["command"] != "quest_rule")
+            throw new ControlException("Страница может слать только команды заданий");
+        return ControlCommands.OnUi(() => Rule(tab, request, "Страница заданий"));
     }
 }

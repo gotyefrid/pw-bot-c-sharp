@@ -25,13 +25,13 @@ public class PageServerTests : IDisposable
 
     private int _states;
     private readonly List<JObject> _commands = [];
-    private Func<JObject, QuestPageReply> _handler;
+    private Func<JObject, JToken?> _handler;
     private readonly PageServer _server;
     private readonly string _token;
 
     public PageServerTests()
     {
-        _handler = c => new QuestPageReply(200, "сделано " + (string?)c["do"]);
+        _handler = c => new JObject { ["done"] = "сделано " + (string?)c["do"] };
         _server = new PageServer("<html>key=__NOTES_TOKEN__</html>", () => new JObject { ["n"] = ++_states }, c =>
         {
             _commands.Add(c);
@@ -151,13 +151,16 @@ public class PageServerTests : IDisposable
     {
         var bad = Command("не json");
         Assert.Equal(400, bad.Status);
-        Assert.Contains("Не понял команду", bad.Body);
+        Assert.False((bool)JObject.Parse(bad.Body)["ok"]!);
+        Assert.Contains("Запрос не JSON", (string?)JObject.Parse(bad.Body)["error"]);
         Assert.Empty(_commands);
 
         var good = Command("""{ "do": "pin", "id": 1204, "on": true }""");
 
         Assert.Equal(200, good.Status);
-        Assert.Equal("сделано pin", (string?)JObject.Parse(good.Body)["done"]);
+        // Обёртка ответа — как у канала управления
+        Assert.True((bool)JObject.Parse(good.Body)["ok"]!);
+        Assert.Equal("сделано pin", (string?)JObject.Parse(good.Body)["result"]!["done"]);
         Assert.Equal(1204, (int?)_commands[0]["id"]);
         Assert.True((bool?)_commands[0]["on"]);
     }
@@ -169,12 +172,13 @@ public class PageServerTests : IDisposable
         _handler = _ => throw new ControlException("Окно бота занято и не ответило");
 
         var failed = Command("""{ "do": "pin", "id": 1 }""");
-        Assert.Equal(503, failed.Status);
-        Assert.Equal("Окно бота занято и не ответило", (string?)JObject.Parse(failed.Body)["problem"]);
+        Assert.Equal(400, failed.Status);
+        Assert.False((bool)JObject.Parse(failed.Body)["ok"]!);
+        Assert.Equal("Окно бота занято и не ответило", (string?)JObject.Parse(failed.Body)["error"]);
         Get("state");
         Assert.Equal(1, _states);
 
-        _handler = c => new QuestPageReply(200, "ok");
+        _handler = _ => new JObject();
         Command("""{ "do": "pin", "id": 1 }""");
         Get("state");
         Assert.Equal(2, _states);

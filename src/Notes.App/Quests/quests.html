@@ -565,10 +565,10 @@
         const r = await fetch("/command", {
           method: "POST", cache: "no-store",
           headers: { "Content-Type": "application/json", "X-Notes-Token": TOKEN },
-          body: JSON.stringify(body),
+          body: JSON.stringify(Object.assign({ command: "quest_rule" }, body)),
         });
-        const j = await r.json().catch(() => ({ ok: false, problem: "HTTP " + r.status }));
-        showMsg(j.ok ? j.done : (j.problem || "HTTP " + r.status), !j.ok);
+        const j = await r.json().catch(() => ({ ok: false, error: "HTTP " + r.status }));
+        showMsg(j.ok ? (j.result && j.result.done) || "Готово" : (j.error || "HTTP " + r.status), !j.ok);
         if (j.ok) await tick();
       } catch (e) {
         showMsg("Нет связи с ботом", true);

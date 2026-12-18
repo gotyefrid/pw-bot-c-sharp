@@ -105,6 +105,52 @@ public class QuestCommandTests
         Assert.Null(_orders.State.Now);
     }
 
+    // Один обработчик, два входа: тот же запрос через канал и через HTTP страницы даёт один результат (кроме того, что делает сам запрос)
+    [Fact]
+    public void Same_request_through_channel_and_through_page_gives_same_result()
+    {
+        var pid = Process.GetCurrentProcess().Id;
+        JToken? Handle(JObject r) => QuestCommand.Run(r, _settings, _orders, id => _quests.TryGetValue(id, out var q) ? q : null).Reply;
+        using var channel = new ControlServer(pid, Handle, new NoLog());
+        using var page = new PageServer("<html>__NOTES_TOKEN__</html>", () => new JObject(), Handle, new NoLog());
+        var token = Http(page, "GET", "", null, null).Replace("<html>", "").Replace("</html>", "");
+
+        var viaChannel = ControlPipe.Send(pid, JObject.Parse("""{ "command": "quest_rule", "do": "pin", "id": 1 }"""), TimeSpan.FromSeconds(5));
+        var viaPage = JObject.Parse(Http(page, "POST", "command", token, """{ "command": "quest_rule", "do": "pin", "id": 1 }"""));
+        var badChannel = ControlPipe.Send(pid, JObject.Parse("""{ "command": "quest_rule", "do": "now", "id": 999 }"""), TimeSpan.FromSeconds(5));
+        var badPage = JObject.Parse(Http(page, "POST", "command", token, """{ "command": "quest_rule", "do": "now", "id": 999 }"""));
+
+        Assert.Equal(viaChannel["ok"], viaPage["ok"]);
+        Assert.Equal(viaChannel["result"]!["done"], viaPage["result"]!["done"]);
+        Assert.Equal(badChannel["error"], badPage["error"]);
+        Assert.False((bool)badPage["ok"]!);
+    }
+
+    private static string Http(PageServer server, string method, string path, string? token, string? body)
+    {
+        var request = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(server.Url + path);
+        request.Method = method;
+        if (token is not null)
+            request.Headers["X-Notes-Token"] = token;
+        if (body is not null)
+            using (var stream = request.GetRequestStream())
+            {
+                var bytes = System.Text.Encoding.UTF8.GetBytes(body);
+                stream.Write(bytes, 0, bytes.Length);
+            }
+        try
+        {
+            using var response = request.GetResponse();
+            using var reader = new System.IO.StreamReader(response.GetResponseStream()!);
+            return reader.ReadToEnd();
+        }
+        catch (System.Net.WebException e) when (e.Response is { } failed)
+        {
+            using var reader = new System.IO.StreamReader(failed.GetResponseStream()!);
+            return reader.ReadToEnd();
+        }
+    }
+
     [Fact]
     public void Without_do_only_rules_are_shown_and_nothing_changes()
     {
