@@ -341,4 +341,19 @@ public class QuestPlannerTests
         Assert.Equal("«Медведи»: убить", Steps(plan)[0]);
         Assert.DoesNotContain(plan.Steps, s => s.Quest.Id == 3);
     }
+
+    // Уже взятое задание с лимитом не перебивает ни закреплённое, ни «сейчас»: его шаги идут первыми
+    [Fact]
+    public void Taken_timed_quest_goes_before_pinned_and_now()
+    {
+        var wolves = Kill(1, "Волки", Elder, Elder, Wolf);
+        var bears = Kill(2, "Медведи", Elder, Elder, Bear);
+        var timed = Kill(3, "На время", Guard, Guard, Far, limit: 300);
+
+        var steps = Steps(Plan([wolves, bears, timed], [], urgent: Urgent(2)));
+
+        Assert.Equal(["«На время»: убить", "сдать «На время»", "«Медведи»: убить"], steps.Take(3));
+        // Без важных план прежний: ближайшее первым
+        Assert.Equal("«Волки»: убить", Steps(Plan([wolves, bears, timed], []))[0]);
+    }
 }

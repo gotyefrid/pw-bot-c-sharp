@@ -176,6 +176,14 @@ public static class QuestPlanner
                     for (var p = n; p is not null; p = p.After)
                         if (!rank.TryGetValue(p, out var old) || r < old)
                             rank[p] = r;
+        // Задание с лимитом времени, уже взятое (шага «взять» нет), важнее любого важного: его время идёт
+        if (rank.Count > 0)
+        {
+            var offered = nodes.Where(n => n.Kind == QuestStepKind.Take).Select(n => n.Quest.Id).ToHashSet();
+            foreach (var n in nodes.Where(n => n.Quest is { TimeLimit: > 0 } or { TimeLimitInside: > 0 } && !offered.Contains(n.Quest.Id) && !skips.Contains(n.Quest.Id)))
+                for (var p = n; p is not null; p = p.After)
+                    rank[p] = -1;
+        }
 
         var steps = new List<QuestPlanStep>();
         var done = new HashSet<Node>();
