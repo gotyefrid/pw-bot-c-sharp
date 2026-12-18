@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
@@ -178,15 +178,11 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
     private (FightOrder? Order, NpcInfo? Mob) Asked(BrainContext c)
     {
         var current = c.Fight.Phase == FightPhase.Fighting ? c.Fight.Mob : 0;
-        foreach (var order in c.Fight.Orders.ByImportance(current).Concat(LegacyOrder(c)))
+        foreach (var order in c.Fight.Orders.ByImportance(current))
             if (c.World.Mobs.FirstOrDefault(m => m.Wid == order.Wid && !m.IsDead && !_gaveUp.ContainsKey(m.Wid) && !Leaves(c, m)) is { } mob)
                 return (order, mob);
         return (null, null);
     }
-
-    // Старая ячейка просьбы — как заявка без хозяина (пока просители не переехали на доску)
-    private IEnumerable<FightOrder> LegacyOrder(BrainContext c)
-        => c.Fight.Prey is var wid and not 0 ? [new FightOrder(this, wid, FightRank.Own, c.Fight.PetLeads)] : [];
 
     private void StartFight(BrainContext c, NpcInfo mob, string why, FightOrder? order)
     {

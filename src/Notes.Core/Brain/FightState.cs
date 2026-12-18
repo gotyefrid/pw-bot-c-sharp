@@ -38,21 +38,8 @@ public sealed class FightState
 
     public string MobName { get; private set; } = "";
 
-    /// <summary>
-    /// Моба просит убить другое поведение (задания, <see cref="QuestBehavior"/>): бой «только защиты» бьёт и его, когда никто
-    /// не нападает (напавшие — раньше). Перестали просить, а он нас не бьёт, — бой его бросает. 0 — никого. Бой и лут не сбрасывают.
-    /// </summary>
-    public uint Prey { get; set; }
-
     /// <summary>Заявки на бой: кого просят убить поведения-просители (<see cref="FightOrders"/>). Пусто — бьём только напавших.</summary>
     public FightOrders Orders { get; } = new();
-
-    /// <summary>
-    /// Моба из <see cref="Prey"/> первым берёт пет (просит сбор ресурсов: сторож у ресурса): бой сразу шлёт пету приказ, а перс не
-    /// подходит и не бьёт, пока моб не взял в цель нас или пета (не дольше <see cref="CombatBehavior"/>.PetLeadLimit). Ставит и снимает
-    /// тот же, кто просит. Без просьбы (<see cref="Prey"/> = 0) не действует.
-    /// </summary>
-    public bool PetLeads { get; set; }
 
     /// <summary>
     /// Мобы, которые отстали, а цель у них застряла на нас (клиент не узнал об отагре): уход (<see cref="EscapeBehavior"/>) кладёт их

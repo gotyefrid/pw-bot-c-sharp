@@ -1,9 +1,11 @@
+using System;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
+using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
 
@@ -39,6 +41,56 @@ public class BotModesTests
         Assert.NotNull(Create(BotMode.FarmMobs).Part<FarmHome>());
         foreach (var mode in new[] { BotMode.LevelUp, BotMode.GatherResources, BotMode.Follow, BotMode.Clicker })
             Assert.Null(Create(mode).Part<FarmHome>());
+    }
+
+    private sealed class Owner : IBehavior
+    {
+        public string Name => "тест";
+        public string? Status => null;
+        public bool Tick(BrainContext c) => false;
+        public void OnOutcome(BrainContext c, ActionOutcome outcome) { }
+        public void Reset() { }
+    }
+
+    // «Стоп»: доска заявок пустеет в любом режиме — чужая заявка в новый запуск не переходит
+    [Fact]
+    public void StopClearsFightOrdersInEveryMode()
+    {
+        foreach (var mode in new[] { BotMode.FarmMobs, BotMode.LevelUp, BotMode.GatherResources, BotMode.Follow, BotMode.Clicker })
+        {
+            var brain = (BotBrain)Create(mode);
+            brain.Fight.Orders.Ask(new FightOrder(new Owner(), 0x80000001, FightRank.Own));
+
+            brain.Reset();
+
+            Assert.False(brain.Fight.Orders.Any, mode.ToString());
+        }
+    }
+
+    // «Бить мобов» и «Кликер» просителей не имеют: доска пуста весь прогон (фарм ищет мобов сам, по радиусу)
+    [Theory]
+    [InlineData(BotMode.FarmMobs)]
+    [InlineData(BotMode.Clicker)]
+    public void ModesWithoutAskersKeepFightOrdersEmpty(BotMode mode)
+    {
+        var world = new FakeWorld();
+        world.AddMob(0x80000001, "Волк", 6);
+        world.AddMob(0x80000002, "Кабан", 9, targetWid: FakeWorld.HostWid);
+        var settings = new BotSettings { Mode = mode };
+        settings.Pet.Enabled = false;
+        var brain = (BotBrain)BotModes.Create(mode, new ActionRunner(new GameControl(_actions, driver: new FakeDriver(_actions, world)), NullLogger.Instance),
+            new ClassSkills(), settings, NullLogger.Instance, random: new Random(1), land: FakeLand.Flat());
+
+        for (var i = 0; i < 80; i++)
+        {
+            if (i == 20)
+                world.Npcs.RemoveAll(n => n.Wid == 0x80000002);
+            brain.Tick(world.Wait(0.25).Snapshot());
+            Assert.False(brain.Fight.Orders.Any);
+        }
+
+        if (mode == BotMode.FarmMobs)
+            Assert.Contains(_actions.Calls, c => c.StartsWith("select"));
     }
 
     [Fact]

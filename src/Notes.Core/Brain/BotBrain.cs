@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
@@ -162,6 +162,9 @@ public sealed class BotBrain : IBotRunner
     /// <summary>Поведение с этой возможностью (например, обход — <see cref="IRouteProgress"/>).</summary>
     public T? Part<T>() where T : class => _behaviors.OfType<T>().FirstOrDefault();
 
+    // Общее состояние боя — для тестов (сторож: у режимов без просителей доска заявок пуста)
+    internal FightState Fight => _context.Fight;
+
     public void Reset()
     {
         lock (_lock)
@@ -171,9 +174,7 @@ public sealed class BotBrain : IBotRunner
             _context.TakeOutcomes();
             _context.StopReason = null;
             _context.Fight.Abort();
-            _context.Fight.Prey = 0;
             _context.Fight.Orders.Clear();
-            _context.Fight.PetLeads = false;
             _context.Fight.Shaken.Clear();
             _context.Fight.LootSpots.Clear();
             _context.Flight.Reset();
