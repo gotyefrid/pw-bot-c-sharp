@@ -324,6 +324,21 @@ public class AccidentalDeathTests
         Assert.True(FliesWithin(0.5));
     }
 
+    // «Старт» над трупом, сохранённой точки нет: центром фарма станет место трупа — после «Ближнего города» возврат к нему
+    [Fact]
+    public void StartOverCorpseWithoutSavedPoint_ReturnsToCorpsePlace()
+    {
+        _settings.Target.FarmCenter = "";
+        _world.Position = new Position(500, 0, 0);
+        _world.Hp = 0;
+
+        TickFor(15);
+
+        Assert.Contains("revive-town", _actions.Calls);
+        Assert.Equal("drive (500,0; 0,0; h 0,0) воздух сесть — места", _actions.Calls.Last(c => c.StartsWith("drive")));
+        Assert.Equal(new Position(500, 0, 0), _world.Position);
+    }
+
     [Fact]
     public void NoFlyerWalksBack()
     {

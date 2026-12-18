@@ -82,7 +82,6 @@ public sealed class BotBrain : IBotRunner
             }
 
             _context.World = world;
-            _context.StartPosition ??= world.Host.Position;
 
             _context.Executor.Update(world);
             NoteWater(WaterHere.Of(world.Host, _context.Land));
@@ -170,7 +169,6 @@ public sealed class BotBrain : IBotRunner
             Record(_stats.End());
             _context.Executor.Clear();
             _context.TakeOutcomes();
-            _context.StartPosition = null;
             _context.StopReason = null;
             _context.Fight.Abort();
             _context.Fight.Prey = 0;

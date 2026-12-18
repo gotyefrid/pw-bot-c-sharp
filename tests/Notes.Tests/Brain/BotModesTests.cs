@@ -32,6 +32,15 @@ public class BotModesTests
         Assert.Null(Create(BotMode.Clicker).Part<IRouteProgress>());
     }
 
+    // Точка старта и центр фарма — только у «Бить мобов»: в остальных режимах спросить её не у кого
+    [Fact]
+    public void OnlyFarmMobsHasFarmHome()
+    {
+        Assert.NotNull(Create(BotMode.FarmMobs).Part<FarmHome>());
+        foreach (var mode in new[] { BotMode.LevelUp, BotMode.GatherResources, BotMode.Follow, BotMode.Clicker })
+            Assert.Null(Create(mode).Part<FarmHome>());
+    }
+
     [Fact]
     public void ClickerIsTheBrainToo() => Assert.IsType<BotBrain>(Create(BotMode.Clicker));
 
