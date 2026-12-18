@@ -188,7 +188,7 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
     // Кто из уходящих сейчас в пати вместе с кем-то из группы: только их выводим из пати (посторонних пати не трогаем)
     private IReadOnlyList<string> Leaving(GroupInfo group, IEnumerable<string> nicks)
     {
-        var result = new List<string>();
+        var result = new List<(string Nick, WorldState World)>();
         foreach (var nick in nicks)
         {
             if (Snapshot(nick) is not { Party.InParty: true } s)
@@ -197,10 +197,14 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
             var mates = group.Members.Where(m => !string.Equals(m, nick, StringComparison.OrdinalIgnoreCase));
             if (mates.Any(m => s.Party.Members.Any(x => string.Equals(x.Name, m, StringComparison.OrdinalIgnoreCase)
                     || x.Wid != 0 && x.Wid == (Snapshot(m)?.Host.Wid ?? board.WidOf(m) ?? 0))))
-                result.Add(nick);
+                result.Add((nick, s));
         }
 
-        return result;
+        // Лидер пати, из которой выходят все остальные, сам не выходит: игра распускает пати, когда в ней остаётся один. Выйди он
+        // вместе с ними — при трёх и больше игра отдаёт лидерство второму, его выход разминётся с передачей, и он ~15 с лидер пати-призрака
+        var wids = result.Select(x => x.World.Host.Wid).ToHashSet();
+        return result.Where(x => x.World.Party.LeaderWid != x.World.Host.Wid || !x.World.Party.Members.All(m => wids.Contains(m.Wid)))
+            .Select(x => x.Nick).ToList();
     }
 
     // Выйти из пати: бот запущен — приказ сторожу (он вышлет в свой ход); стоит, клиент подключён — вкладка шлёт сама, как окно агента
