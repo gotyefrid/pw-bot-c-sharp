@@ -269,6 +269,19 @@ public class GroupServiceTests
     }
 
     [Fact]
+    public void Gather_sets_the_radius_of_the_group()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета"]), "т");
+        Assert.Equal(GroupBook.DefaultGather, (int)_service.Reply(null)["groups"]![0]!["gatherRadius"]!);
+
+        var reply = _service.Run(new GroupRequest(GroupDo.Gather, 1, "", [], 0, Meters: 20), "т");
+
+        Assert.Equal(20, (int)reply["groups"]![0]!["gatherRadius"]!);
+        Assert.Contains("сбор перед боем 20 м", (string?)reply["done"]);
+        Assert.Equal(20, _board.GatherRadiusOf("1"));
+    }
+
+    [Fact]
     public void State_without_do_changes_nothing_and_lists_groups_and_free_characters()
     {
         _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета"]), "т");

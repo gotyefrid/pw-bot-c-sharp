@@ -24,6 +24,8 @@ public sealed class GroupBook
     public const int MinSize = 2;
     public const int MaxSize = PartyKeeper.Capacity;
     public const int DefaultWait = 10;
+    /// <summary>Сбор перед боем в заданиях, м: по умолчанию и пределы.</summary>
+    public const int DefaultGather = 15, MinGather = 5, MaxGather = 60;
 
     private readonly object _lock = new();
     private readonly GroupFile? _file;
@@ -172,6 +174,21 @@ public sealed class GroupBook
                 return new GroupChange(true, "Без перемен", [], id);
             group.WaitMinutes = minutes;
             return Done($"Группа {id}: ждать вылетевшего {minutes} мин", [], id);
+        }
+    }
+
+    /// <summary>Радиус сбора перед боем (м) у группы.</summary>
+    public GroupChange SetGather(int id, int meters)
+    {
+        lock (_lock)
+        {
+            if (_groups.FirstOrDefault(g => g.Id == id) is not { } group)
+                return GroupChange.Fail($"Нет группы {id}");
+            meters = Math.Max(MinGather, Math.Min(meters, MaxGather));
+            if (group.GatherRadius == meters)
+                return new GroupChange(true, "Без перемен", [], id);
+            group.GatherRadius = meters;
+            return Done($"Группа {id}: сбор перед боем {meters} м", [], id);
         }
     }
 

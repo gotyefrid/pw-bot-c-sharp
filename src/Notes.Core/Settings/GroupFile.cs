@@ -6,7 +6,7 @@ using Newtonsoft.Json;
 
 namespace Notes.Core.Settings;
 
-/// <summary>Группа персонажей: номер, сервер (id профиля), ники (первый — лидер) и «ждать вылетевшего» в минутах.</summary>
+/// <summary>Группа персонажей: номер, сервер (id профиля), ники (первый — лидер), «ждать вылетевшего» в минутах, радиус сбора в метрах.</summary>
 public sealed class GroupInfo
 {
     public int Id { get; set; }
@@ -17,7 +17,10 @@ public sealed class GroupInfo
     /// <summary>Сам возвращать лидерство выбранному лидеру (после вылета игра отдаёт его другому). Выключено — только по «лидером».</summary>
     public bool KeepLeader { get; set; } = true;
 
-    public GroupInfo Copy() => new() { Id = Id, Server = Server, Members = [.. Members], WaitMinutes = WaitMinutes, KeepLeader = KeepLeader };
+    /// <summary>Сбор перед боем в «Выполнении квестов»: участники встают не дальше стольких метров от места шага, потом бьют.</summary>
+    public int GatherRadius { get; set; } = Brain.Group.GroupBook.DefaultGather;
+
+    public GroupInfo Copy() => new() { Id = Id, Server = Server, Members = [.. Members], WaitMinutes = WaitMinutes, KeepLeader = KeepLeader, GatherRadius = GatherRadius };
 }
 
 /// <summary>

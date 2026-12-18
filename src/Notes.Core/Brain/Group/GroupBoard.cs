@@ -85,6 +85,13 @@ public sealed class GroupBoard
             return _groups.FirstOrDefault(g => g.Id.ToString() == group)?.WaitMinutes ?? GroupBook.DefaultWait;
     }
 
+    /// <summary>Радиус сбора перед боем (м) группы <paramref name="group"/> (ключ); группы нет — по умолчанию.</summary>
+    public int GatherRadiusOf(string group)
+    {
+        lock (_lock)
+            return _groups.FirstOrDefault(g => g.Id.ToString() == group)?.GatherRadius ?? GroupBook.DefaultGather;
+    }
+
     /// <summary>Вкладка сообщает, запущен ли на ней бот. Состав группы это не меняет.</summary>
     public void Report(string nick, bool started)
     {

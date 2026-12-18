@@ -42,6 +42,7 @@ public class GroupCommandTests
         Assert.Equal(GroupDo.Stop, Parse("""{ "do": "stop", "group": 1 }""").Do);
         var wait = Parse("""{ "do": "wait", "group": 1, "minutes": 15 }""");
         Assert.Equal((15, true), (wait.Minutes, wait.Changes));
+        Assert.Equal((GroupDo.Gather, 20), (Parse("""{ "do": "gather", "group": 1, "meters": 20 }""").Do, Parse("""{ "do": "gather", "group": 1, "meters": 20 }""").Meters));
     }
 
     [Theory]
@@ -56,6 +57,7 @@ public class GroupCommandTests
     [InlineData("""{ "do": "disband" }""", "номер группы")]
     [InlineData("""{ "do": "start" }""", "номер группы")]
     [InlineData("""{ "do": "wait", "group": 1 }""", "минут")]
+    [InlineData("""{ "do": "gather", "group": 1 }""", "метров")]
     [InlineData("""{ "do": "remove", "nick": "А", "group": "один" }""", "group — число")]
     public void Bad_requests_say_what_is_wrong(string json, string part)
         => Assert.Contains(part, Fail(json));

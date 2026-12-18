@@ -109,7 +109,7 @@ public static class BotTools
             + "исчезнет; leader — сделать лидером (nick): пати собрана — бот передаст лидерство в игре; disband — распустить (group): все "
             + "выйдут из пати; start / stop (group) — запустить / остановить ботов группы; keepleader (group, on) — возвращать лидерство "
             + "выбранному лидеру само после вылета (по умолчанию да; выключено — только по leader); wait — сколько минут ждать вылетевшего до "
-            + "сообщения в Telegram (group, minutes). Без do — только состояние: groups (id, итог summary, участники с состоянием text и "
+            + "сообщения в Telegram (group, minutes); gather — радиус сбора перед боем в «Выполнении квестов» (group, meters). Без do — только состояние: groups (id, итог summary, участники с состоянием text и "
             + "цветом tone, hint — что будет при «Старт», warning от сторожа, attention) и free — свободные персонажи. Вопросов нет: "
             + "агент отвечает за действие сам. Ответ: done и то же состояние. Группы общие на окно: tab не нужен (если окон несколько — pid).",
             Schema(TargetProperties(new JObject
@@ -117,13 +117,14 @@ public static class BotTools
                 ["do"] = new JObject
                 {
                     ["type"] = "string", ["description"] = "Что сделать; без — только состояние",
-                    ["enum"] = new JArray("create", "add", "remove", "leader", "disband", "start", "stop", "wait", "keepleader"),
+                    ["enum"] = new JArray("create", "add", "remove", "leader", "disband", "start", "stop", "wait", "keepleader", "gather"),
                 },
                 ["group"] = new JObject { ["type"] = "integer", ["description"] = "Номер группы (add, disband, start, stop, wait)" },
                 ["nick"] = new JObject { ["type"] = "string", ["description"] = "Ник персонажа (add, remove, leader)" },
                 ["nicks"] = new JObject { ["type"] = "array", ["items"] = new JObject { ["type"] = "string" }, ["description"] = "Ники новой группы, первый — лидер (create)" },
                 ["minutes"] = new JObject { ["type"] = "integer", ["description"] = "Минут ждать вылетевшего (wait)" },
                 ["on"] = new JObject { ["type"] = "boolean", ["description"] = "true (по умолчанию) — возвращать лидерство само, false — нет (keepleader)" },
+                ["meters"] = new JObject { ["type"] = "integer", ["description"] = "Радиус сбора перед боем, м (gather)" },
             })),
             a => Pass(windows, a, "group")),
         .. AgentTools(windows),

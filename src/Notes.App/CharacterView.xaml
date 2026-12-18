@@ -783,6 +783,9 @@
                     <DockPanel Margin="0,9,0,0">
                       <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="Распустить" Foreground="{StaticResource Bad}" Command="{Binding DisbandCommand}"
                               ToolTip="Распустить группу: все участники выйдут из пати" />
+                      <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Width="44" Text="{Binding GatherRadius, UpdateSourceTrigger=LostFocus}" />
+                      <TextBlock DockPanel.Dock="Right" Text="Сбор перед боем, м" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,0,0,0"
+                                 ToolTip="«Выполнение квестов» группой: перед «убить» и «собрать» все встают не дальше стольких метров от места и только потом бьют (не дольше 2 минут)" />
                       <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Width="44" Text="{Binding WaitMinutes, UpdateSourceTrigger=LostFocus}" />
                       <TextBlock DockPanel.Dock="Right" Text="Ждать вылетевшего, мин" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,0,0,0"
                                  ToolTip="Участник пропал со связи (клиент закрылся, идёт перезаход): через столько минут придёт одно сообщение в Telegram («Бот стоит, нужна помощь» в «Чате»). Из пати его никто не исключает — вернётся, его позовут снова" />

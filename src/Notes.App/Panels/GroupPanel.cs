@@ -93,7 +93,7 @@ public sealed class GroupCardVm : ObservableObject
     private string _title = "", _summary = "", _hint = "", _warning = "", _step = "", _startText = "Старт группы";
     private Brush _tone = GroupColors.OfTone(GroupTone.Gray);
     private bool _mine, _started, _keepLeader = true;
-    private int _wait;
+    private int _wait, _gather;
 
     public GroupCardVm(GroupPanel panel, int id)
     {
@@ -142,6 +142,20 @@ public sealed class GroupCardVm : ObservableObject
         }
     }
 
+    /// <summary>«Сбор перед боем, м»: правка в поле — сразу в книгу.</summary>
+    public int GatherRadius
+    {
+        get => _gather;
+        set
+        {
+            if (value == _gather || value <= 0)
+                return;
+            _gather = value;
+            OnPropertyChanged();
+            _panel.Run(new GroupRequest(GroupDo.Gather, Id, "", [], 0, Meters: value));
+        }
+    }
+
     /// <summary>«Ждать вылетевшего, мин»: правка в поле — сразу в книгу.</summary>
     public int WaitMinutes
     {
@@ -174,6 +188,11 @@ public sealed class GroupCardVm : ObservableObject
         }
 
         Mine = currentNick is not null && info.Members.Any(m => string.Equals(m, currentNick, StringComparison.OrdinalIgnoreCase));
+        if (_gather != info.GatherRadius)
+        {
+            _gather = info.GatherRadius;
+            OnPropertyChanged(nameof(GatherRadius));
+        }
         if (_wait != view.WaitMinutes)
         {
             _wait = view.WaitMinutes;
