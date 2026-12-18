@@ -195,6 +195,11 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         CancelLaunchCommand = new RelayCommand(CancelLaunch, () => IsLaunching);
         LaunchOwnCommand = new RelayCommand(LaunchOwn, () => CanOpenCharacters && _wanted is not null);
 
+        // Вкладка ещё не подключена (клиент подключается дольше, чем «осматриваюсь» у сторожей): её персонаж уже свой в группе,
+        // иначе остальные сочли бы его пати чужой и вышли из неё
+        if (_wanted is { } wanted)
+            GroupBoard.Shared.Report(wanted, _config.GroupOf(_profile.Id, wanted), false);
+
         _log.Info("Запущено");
     }
 
@@ -1021,6 +1026,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     public Task CloseAsync()
     {
         FlushSettings();
+        if ((Nick ?? _wanted) is { } closingNick)
+            GroupBoard.Shared.Remove(closingNick);
         _launchCancel?.Cancel();
         var closing = Disconnect();
         _spots.Save();
@@ -1376,6 +1383,9 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         // «Задания»: варианты списка «не брать» — из «Доступных», их читаем, пока выбран этот режим. Ушли из режима — не читаем,
         // кроме запущенного бота: он сам просит задания каждый тик, пока работает
         // «Следовать»: журнал нужен и помощнику, и главному, у которого его просит помощник другой вкладки
+        // Приглашения в пати — только группе вкладок в режиме квестов (и если сервер умеет собирать пати)
+        _connection.Requests.PartyInvites = Settings.Mode == BotMode.LevelUp && Settings.Group.Name.Trim().Length > 0
+                                            && _profile.Capabilities.Has(Capability.Party);
         if (Settings.Mode is BotMode.LevelUp or BotMode.Follow || LeaderBoard.Shared.QuestsWanted(w.Host.Name, w.Time))
             _connection.Requests.Quests = true;
         else if (_connection.Bot is null)
@@ -1570,6 +1580,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
         _connection?.Bot?.UpdateSettings(Settings);
         ShowSettings();
+        ReportGroup();
         OnPropertyChanged(nameof(SettingsOwner));
     }
 

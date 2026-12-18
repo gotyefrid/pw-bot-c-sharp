@@ -41,6 +41,10 @@ public sealed class SettingsService
     /// <summary>Настройки текущего персонажа; пока персонаж неизвестен — <see cref="App"/>.</summary>
     public BotSettings Current { get; private set; }
 
+    /// <summary>Имя группы, записанное в файле настроек персонажа (пока он не подключён); нет файла — пусто. Файл не меняется.</summary>
+    public string GroupOf(string server, string nick)
+        => _characters.Exists(server, nick) ? _characters.Load(server, nick, App, out _).Group.Name : "";
+
     /// <summary>Ник текущего персонажа; null — ещё неизвестен.</summary>
     public string? Character { get; private set; }
 
