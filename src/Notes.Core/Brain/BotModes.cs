@@ -63,7 +63,8 @@ public static class BotModes
     /// <summary>Собрать режим: мозг (<see cref="BotBrain"/>) один, режимы отличаются набором поведений и их порядком.</summary>
     /// <param name="routeStart">Обход: с какой точки начинать (с 0) — выбранная в окне.</param>
     /// <param name="random">Паузы и разброс; тесты задают свой, чтобы ход повторялся.</param>
-    /// <param name="quests">Прокачка: где мобы и NPC; нет — без точек (идти можно только к тем, кого видно).</param>
+    /// <param name="quests">Прокачка: где мобы и NPC; нет — без точек (идти можно только к тем, кого видно). «Следовать» берёт отсюда
+    /// только вещи для выбора награды.</param>
     /// <param name="stats">Куда писать статистику (персонажа); нет — не ведём.</param>
     /// <param name="leaders">Где брать снимки других вкладок («Следовать» — главного, сторож пати — своих); нет — общее табло окна (<see cref="LeaderBoard.Shared"/>).</param>
     /// <param name="groups">Табло групп (<see cref="GroupBoard.Shared"/> по умолчанию) — сторож пати, он первый в каждом режиме.</param>
@@ -92,7 +93,7 @@ public static class BotModes
             BotMode.GatherResources => GatherResources(context, tools, routeStart, Keeper(leaders, groups)),
             BotMode.Clicker => Clicker(context, Keeper(leaders, groups)),
             BotMode.LevelUp => LevelUp(context, quests ?? new QuestGuide(GuidePoints.Empty), leaders ?? LeaderBoard.Shared, groups ?? GroupBoard.Shared),
-            BotMode.Follow => Follow(context, leaders ?? LeaderBoard.Shared, Keeper(leaders, groups)),
+            BotMode.Follow => Follow(context, leaders ?? LeaderBoard.Shared, Keeper(leaders, groups), quests),
             _ => FarmMobs(context, tools, Keeper(leaders, groups)),
         };
     }
@@ -149,12 +150,12 @@ public static class BotModes
     /// → задания за главным (взять и сдать у NPC рядом) → скиллы за главным (у того же учителя) → окна, которые открыла игра (один
     /// вариант — ответить им, несколько — закрыть) → идти за главным.
     /// </summary>
-    private static BotBrain Follow(BrainContext context, LeaderBoard leaders, PartyKeeperBehavior keeper)
+    private static BotBrain Follow(BrainContext context, LeaderBoard leaders, PartyKeeperBehavior keeper, QuestGuide? quests)
     {
         var follow = new FollowBehavior(leaders);
         return new BotBrain(context,
             [keeper, new FollowJumpBehavior(leaders), new FollowFlightBehavior(leaders), new SurvivalBehavior(), new FollowPortalBehavior(leaders), new UselessCastBehavior(), new PetSkillBehavior(), new PetBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true),
-             new LootBehavior(), new FollowTeleportBehavior(leaders), new AssistBehavior(leaders), new FollowQuestBehavior(leaders), new FollowSkillsBehavior(leaders), new GameDialogBehavior(), follow],
+             new LootBehavior(), new FollowTeleportBehavior(leaders), new AssistBehavior(leaders), new FollowQuestBehavior(leaders, quests), new FollowSkillsBehavior(leaders), new GameDialogBehavior(), follow],
             main: follow);
     }
 

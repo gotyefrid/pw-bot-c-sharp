@@ -17,15 +17,15 @@ namespace Notes.Core.Brain.Follow;
 /// принимает, виден рядом. Не выполнено — добиваем мобов цели, которых видно
 /// рядом (заявка бою, <see cref="FightState.Orders"/>), сами за ними далеко не ходим. Награда на выбор — та же, что взял главный
 /// (табло узнаёт её по его сумке, <see cref="LeaderBoard.RewardChoice"/>); не узнали за <see cref="LeaderBoard.RewardWait"/> —
-/// не гадаем: задание не сдаём, пишем в лог, сдать — руками. «Награда как у главного» выключена — такие задания не сдаём вовсе,
-/// а пишем главному «Выберите мне награду» (сдаёт игрок). NPC не дал или не принял <see cref="NpcDeal.Tries"/>
+/// не гадаем: задание не сдаём, пишем в лог, сдать — руками. «Награда как у главного» выключена — награду выбираем по своему классу
+/// тем же выбором, что одиночка (<see cref="QuestRewards"/>, вещи — из <paramref name="guide"/>; нет его — первая). NPC не дал или не принял <see cref="NpcDeal.Tries"/>
 /// раза — задание пропускаем на <see cref="DealRetry"/>, бота не останавливаем. Пропуски взятия и сдачи — отдельные: «пока не
 /// беру» (игра выдаст сама) не держит сдачу того же задания.
 /// Не вышло взять или сдать то, что главный только что взял или сдал, — сразу пишем главному в личку («Не могу сдать «Х»: не
 /// выполнено»), по разу на задание: главный улетает от NPC и должен знать, что кто-то не успел. О заданиях, которые были у
 /// главного (или прошли) ещё до первого чтения журналов, не пишем — это не его свежие действия.
 /// </summary>
-public sealed class FollowQuestBehavior(LeaderBoard board) : IBehavior, IWatchingBehavior
+public sealed class FollowQuestBehavior(LeaderBoard board, QuestGuide? guide = null) : IBehavior, IWatchingBehavior
 {
     /// <summary>NPC дальше этого не идём: главный брал или сдавал рядом с нами.</summary>
     public const float NpcRange = 60f;
@@ -282,8 +282,8 @@ public sealed class FollowQuestBehavior(LeaderBoard board) : IBehavior, IWatchin
         return true;
     }
 
-    // Какую награду брать: выбора нет — 0; есть — ту же, что главный. null — пока не знаем (ждём), не узнали или выбирает игрок
-    // (пропускаем)
+    // Какую награду брать: выбора нет — 0; есть — ту же, что главный, или (галка выключена) по своему классу. null — пока не знаем
+    // (ждём) или не узнали (пропускаем)
     private int? Choice(BrainContext c, string leader, QuestInfo quest)
     {
         _waitingReward = false;
@@ -291,10 +291,11 @@ public sealed class FollowQuestBehavior(LeaderBoard board) : IBehavior, IWatchin
             return 0;
         if (!c.Settings.Follow.SameReward)
         {
-            Status = $"задания: «{quest.Name}» — награду выбираете вы, сдайте руками";
-            Tell(c, leader, $"hand {quest.Id}", $"Выберите мне награду за «{quest.Name}»");
-            Skip(c, _skipHand, quest.Id, TimeSpan.FromDays(1));
-            return null;
+            var (own, why) = guide?.Gear is { } gear
+                ? QuestRewards.Pick(quest.RewardChoices, c.World.Host.Class, gear, guide.RewardGear, c.Settings.Quests.StoneNames)
+                : (0, "вещи не читаю — первая");
+            c.Say($"follow-reward-{quest.Id}", $"Задания: «{quest.Name}» — награда {own + 1} из {quest.RewardChoices.Count}: {why}", seconds: 300);
+            return own;
         }
         if (board.RewardChoice(leader, quest.Id) is { } choice)
             return choice < quest.RewardChoices.Count ? choice : null;

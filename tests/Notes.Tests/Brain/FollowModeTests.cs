@@ -3,6 +3,7 @@ using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain;
 using Notes.Core.Brain.Follow;
+using Notes.Core.GameFiles;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
@@ -37,6 +38,9 @@ public class FollowModeTests
     /// <summary>Местность нового пути (<see cref="FakeLand"/>): своя — до первого хода мозга.</summary>
     private Land? _land = FakeLand.Flat();
 
+    /// <summary>Вещи для выбора награды по классу (как у бота — из каталога клиента); нет — первая награда.</summary>
+    private QuestGuide? _guide;
+
 
     public FollowModeTests()
     {
@@ -54,7 +58,7 @@ public class FollowModeTests
             if (_brain is not null)
                 return _brain;
             _brain = BotModes.Create(BotMode.Follow, new ActionRunner(new GameControl(_actions, driver: Driver), NullLogger.Instance), new ClassSkills { TownPortal = Portal },
-                _settings, NullLogger.Instance, random: new Random(1), leaders: _board, land: _land);
+                _settings, NullLogger.Instance, random: new Random(1), leaders: _board, land: _land, quests: _guide);
             _brain.StopRequested += reason => _stopped = reason;
             return _brain;
         }
@@ -1416,23 +1420,55 @@ public class FollowModeTests
         Assert.Null(_stopped);
     }
 
-    [Fact]
-    public void LeaderHandedInWithChoice_SameRewardOff_AsksLeaderOnce()
+    // Награды «Триумфа» по профилю Comeback 1.4.6: 12498 — тяжёлый нагрудник (подтип 127), 12501 — мантия (153)
+    private void RewardGear()
+    {
+        GearInfo Armor(uint tid, uint subType) => new(tid, $"броня {tid}", GearKind.Armor, 4) { Group = subType, Defence = 10, Classes = 0xFFF };
+        var gear = new[] { Armor(12498, 127), Armor(12501, 153) }.ToDictionary(g => g.Tid);
+        _guide = new QuestGuide(GuidePoints.Empty)
+        {
+            Gear = tid => gear.TryGetValue(tid, out var g) ? g : null,
+            RewardGear = new ProfileCatalog().Load("comeback146").Data.RewardGear,
+        };
+    }
+
+    [Theory]
+    [InlineData(1, "return-task 1179 награда 1")]  // маг — мантия, хотя главный взял тяжёлую броню
+    [InlineData(0, "return-task 1179")]            // воин — тяжёлая броня
+    public void LeaderHandedInWithChoice_SameRewardOff_HandsInByOwnClass(int cls, string handIn)
     {
         _settings.Follow.SameReward = false;
+        RewardGear();
+        _me.Class = cls;
         AddNpc(_me, Giver, 3);
         _me.Quests = [Triumph()];
         _leader.Quests = [Triumph()];
         Tick();
 
         _leader.Quests = [];
-        _leader.Bag.Add(new InventoryItem(1, 12501, 0, 1, null, null));
-        _leader.Bag.Add(new InventoryItem(2, 8647, 9, 5, null, null));
-        for (var i = 0; i < 10; i++)
-            Tick(1);
+        _leader.Bag.Add(new InventoryItem(1, cls == 1 ? 12498u : 12501u, 0, 1, null, null));
+        Tick();
+        Tick(1.1);
 
-        Assert.Equal(["whisper Главный: Выберите мне награду за «Триумф»"], _actions.Calls);
+        Assert.Equal(["npc-hello", handIn], _actions.Calls);
         Assert.Null(_stopped);
+    }
+
+    [Fact]
+    public void LeaderHandedInWithChoice_SameRewardOff_NoGear_HandsInFirst()
+    {
+        _settings.Follow.SameReward = false;
+        _me.Class = 1;
+        AddNpc(_me, Giver, 3);
+        _me.Quests = [Triumph()];
+        _leader.Quests = [Triumph()];
+        Tick();
+
+        _leader.Quests = [];
+        Tick();
+        Tick(1.1);
+
+        Assert.Equal(["npc-hello", "return-task 1179"], _actions.Calls);
     }
 
     [Fact]

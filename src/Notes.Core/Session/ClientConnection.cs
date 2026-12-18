@@ -225,12 +225,17 @@ public sealed partial class ClientConnection : IDisposable
             if (map is not null)
                 _logger.For(LogSources.Brain).Info($"Карта: {map}");
             var travel = Travel(map?.Folder ?? MapInfo.MainWorld);
-            var quests = mode == BotMode.LevelUp ? LoadQuestGuide() with
+            Func<uint, GearInfo?> gear = tid => Catalog().Shops.Wearable(tid);
+            var quests = mode switch
+            {
+                BotMode.LevelUp => LoadQuestGuide() with
                 {
-                    Card = QuestCard, Mines = Mines, Gear = tid => Catalog().Shops.Wearable(tid),
-                    RewardGear = _profile.RewardGear, Orders = orders ?? new Brain.QuestOrders(),
-                }
-                : null;
+                    Card = QuestCard, Mines = Mines, Gear = gear, RewardGear = _profile.RewardGear, Orders = orders ?? new Brain.QuestOrders(),
+                },
+                // «Следовать»: только выбор награды по классу
+                BotMode.Follow => new QuestGuide(GuidePoints.Empty) { Gear = gear, RewardGear = _profile.RewardGear },
+                _ => null,
+            };
             // Запас агра — из настроек мозга (их меняют на ходу); мозга ещё нет — из настроек запуска
             IBotRunner? made = null;
             driver = OpenDriver(travel, calls.Caller, () => (made as BotBrain)?.AggroMargin ?? settings.Walk.AggroMargin);
@@ -253,7 +258,7 @@ public sealed partial class ClientConnection : IDisposable
             bot.Start();
             WatchLink();
             // Места мобов и NPC заданий — только основного мира
-            PrepareMap(travel, mode, settings, travel.Files?.Map == MapInfo.MainWorld ? quests : null);
+            PrepareMap(travel, mode, settings, mode == BotMode.LevelUp && travel.Files?.Map == MapInfo.MainWorld ? quests : null);
             return new StartResult(StartStatus.Started);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
