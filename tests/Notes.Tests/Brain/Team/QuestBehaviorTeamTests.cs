@@ -16,82 +16,199 @@ using Xunit;
 namespace Notes.Tests.Brain.Team;
 
 /// <summary>
-/// Бот заданий в группе (часть 3а): кладёт свои факты на табло каждый ход, а общий шаг только прикидывает — в лог; ходит, как одиночка.
+/// Бот заданий в группе: кладёт свои факты на табло, в заданиях двое и больше — делает общий шаг с табло: «нужен» — сам, остальные идут к
+/// месту и ждут; «убить» — сбор у места, потом каждый своего моба (не того, кого бьёт свой) не дальше предела от места, помощник бьёт
+/// мобов шага (у «зачёт лично» — нет), моба, который бьёт участника, — вместе. Один в заданиях — как одиночка.
 /// </summary>
 public class QuestBehaviorTeamTests
 {
-    private const uint Elder = 2206, Moth = 1000;
+    private const uint Elder = 2206, Moth = 1000, MothA = 0x80200001, MothB = 0x80200002;
+    private static readonly Position Spot = new(50, 0, 0);
 
-    private readonly FakeWorld _world = new() { Name = "Альфа", Quests = [KillMoths()], AvailableQuests = [] };
-    private readonly FakeActions _actions = new();
-    private readonly BotSettings _settings = new();
-    private readonly List<LogEntry> _log = [];
     private readonly TeamBoard _team = new();
     private readonly GroupBoard _groups = new();
-    private IBotRunner? _brain;
+    private readonly List<Member> _members = [];
+    private bool _personal;
 
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
     {
         public void Write(LogEntry entry) => entries.Add(entry);
     }
 
+    private sealed record Member(FakeWorld World, FakeActions Actions, IBotRunner Brain, List<LogEntry> Log)
+    {
+        public bool Selected(uint wid) => Actions.Calls.Contains($"select {wid:X}");
+    }
+
     public QuestBehaviorTeamTests()
+        => _groups.SetGroups([new GroupInfo { Id = 1, Server = "comeback146", Members = ["Альфа", "Бета", "Гамма"] }]);
+
+    private static QuestInfo KillMoths(int done = 3) => new(1204, "Мотыльки", 0, QuestGoals.Kill, Elder, [new QuestTarget(Moth, 10, done)], []);
+
+    private static NpcInfo Mob(uint wid, Position at, uint target = 0)
+        => new(wid, wid, NpcKind.Mob, target != 0 ? NpcState.Attacking : NpcState.Standing, target, at, "Мотылёк", 0) { Tid = (int)Moth };
+
+    private Member Add(string nick, uint wid, Position at, bool quest = true)
     {
-        _settings.Pet.Enabled = false;
-        _settings.Potions.MpPercent = 0;
-        _world.AddSkill(_settings.Combat.AttackSkillId);
-        _world.Npcs.Add(new NpcInfo(0x80103F91, 0x80103F91, NpcKind.Npc, NpcState.Standing, 0, new Position(30, 0, 0), "Старейшина", 0) { Tid = (int)Elder });
-        _world.Npcs.Add(new NpcInfo(0x80200001, 0x80200001, NpcKind.Mob, NpcState.Standing, 0, new Position(10, 0, 0), "Мотылёк", 0) { Tid = (int)Moth });
-        _groups.SetGroups([new GroupInfo { Id = 1, Server = "comeback146", Members = ["Альфа", "Бета"] }]);
+        var world = new FakeWorld { Name = nick, Wid = wid, Position = at, Quests = quest ? [KillMoths()] : [], AvailableQuests = [] };
+        var actions = new FakeActions();
+        var settings = new BotSettings();
+        settings.Pet.Enabled = false;
+        settings.Potions.MpPercent = 0;
+        world.AddSkill(settings.Combat.AttackSkillId);
+        world.Npcs.Add(new NpcInfo(0x80103F91, 0x80103F91, NpcKind.Npc, NpcState.Standing, 0, new Position(-30, 0, 0), "Старейшина", 0) { Tid = (int)Elder });
+        var log = new List<LogEntry>();
+        var guide = new QuestGuide(new GuidePoints(new Dictionary<int, List<Position>> { [(int)Moth] = [Spot] }))
+        {
+            Card = id => id == 1204 ? new QuestCard(KillMoths()) { Teamwork = _personal ? false : true } : null,
+        };
+        var member = new Member(world, actions,
+            BotModes.Create(BotMode.LevelUp,
+                new ActionRunner(new GameControl(actions, driver: new FakeDriver(actions, world) { Teleport = true }), NullLogger.Instance), new ClassSkills(),
+                settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(log)).For("мозг"), random: new Random(1),
+                quests: guide, groups: _groups, team: _team, land: FakeLand.Flat()), log);
+        _members.Add(member);
+        return member;
     }
 
-    private static QuestInfo KillMoths() => new(1204, "Мотыльки", 0, QuestGoals.Kill, Elder, [new QuestTarget(Moth, 10, 3)], []);
-
-    private IBotRunner Brain => _brain ??= BotModes.Create(BotMode.LevelUp,
-        new ActionRunner(new GameControl(_actions, driver: new FakeDriver(_actions, _world)), NullLogger.Instance), new ClassSkills(), _settings,
-        new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1),
-        quests: new QuestGuide(GuidePoints.Empty), groups: _groups, team: _team, land: FakeLand.Flat());
-
-    private void Tick(double seconds = 0.25) => Brain.Tick(_world.Wait(seconds).Snapshot());
-
-    // Бета: задание у неё не взято, игра его даёт — шаг «взять»
-    private void Beta() => _team.Publish(new QuestFacts("Бета", _world.Time, 10, null, new Position(0, 0, 0), true,
-        [new TeamStep(QuestStepKind.Take, 1204, "«Мотыльки»", 1204, null, false, null)], [], new Dictionary<int, uint>(), [], null));
-
-    [Fact]
-    public void PublishesFacts_LogsGuess_WalksAlone()
+    // Ход всех по очереди: время у всех одно. Выбрали цель — игра её ставит
+    private void Round(double seconds = 0.25)
     {
-        Tick();
-        Tick();
-        var mine = Assert.Single(_team.Of(["Альфа"], _world.Time));
-        Assert.Equal([(QuestStepKind.Do, 1204)], mine.Steps.Select(s => (s.Kind, s.Quest)));
-        Assert.DoesNotContain(_log, e => e.Message.Contains("общий шаг"));
-
-        Beta();
-        Tick();
-
-        Assert.Contains(_log, e => e.Message == "Группа 1: общий шаг был бы — взять «Мотыльки» (нужно: Бета) — Альфа сделал, Бета нужен");
-        // Ходит сам: бьёт своих мотыльков, к NPC за Бетой не идёт
-        Assert.Contains(_actions.Calls, c => c.StartsWith("select"));
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("npc-hello"));
+        foreach (var m in _members)
+        {
+            m.Brain.Tick(m.World.Wait(seconds).Snapshot());
+            if (m.Actions.Calls.LastOrDefault(c => c.StartsWith("select ")) is { } select)
+                m.World.TargetWid = Convert.ToUInt32(select.Substring("select ".Length), 16);
+        }
     }
 
     [Fact]
-    public void SameGuess_LoggedEvery30Seconds()
+    public void Alone_InQuests_WalksLikeSolo()
     {
-        Tick();
-        for (var i = 0; i < 20; i++)
+        var alpha = Add("Альфа", 0x100, new Position(0, 0, 0));
+        alpha.World.Npcs.Add(Mob(MothA, new Position(10, 0, 0)));
+        Round();
+        Round();
+
+        Assert.Equal([(QuestStepKind.Do, 1204)], _team.Of(["Альфа"], alpha.World.Time).Single().Steps.Select(s => (s.Kind, s.Quest)));
+        Assert.True(alpha.Selected(MothA));
+        Assert.DoesNotContain(alpha.Log, e => e.Message.StartsWith("Группа 1: шаг"));
+        Assert.Null(_team.Current("1"));
+    }
+
+    [Fact]
+    public void KillStep_GatherFirst_ThenEachOwnMob()
+    {
+        var alpha = Add("Альфа", 0x100, new Position(45, 0, 0));
+        var beta = Add("Бета", 0x200, new Position(250, 0, 0));
+        foreach (var m in _members)
+            m.World.Npcs.AddRange([Mob(MothA, new Position(60, 0, 0)), Mob(MothB, new Position(64, 0, 0))]);
+        // Бета уже на табло (её бот запущен раньше)
+        _team.Publish(new QuestFacts("Бета", alpha.World.Time, 10, null, beta.World.Position, true,
+            [new TeamStep(QuestStepKind.Do, 1204, "«Мотыльки»", 1204, Spot, false, null)], [1204], new Dictionary<int, uint>(), [], null));
+
+        Round();
+        var task = _team.Current("1")!;
+        Assert.Equal(Spot, task.At);
+        // Бета идёт к месту, Альфа у места ждёт и не бьёт
+        Assert.Contains(beta.Actions.Calls, c => c.StartsWith($"drive {Spot}") && c.Contains("месту шага группы"));
+        Assert.False(alpha.Selected(MothA) || alpha.Selected(MothB));
+        Assert.Contains(alpha.Log, e => e.Message == "Группа 1: шаг — выполнить «Мотыльки» (общее), сбор; я — нужен");
+
+        // Все у места — работа. Альфа уже смотрит на ближнего — Бета берёт другого
+        alpha.World.TargetWid = MothA;
+        Round();
+        Assert.Equal(TeamPhase.Work, _team.Current("1")!.Phase);
+        Round();
+        Round();
+        Assert.Contains(alpha.Log, e => e.Message.StartsWith($"Бой: Мотылёк 0x{MothA:X8}"));
+        Assert.True(beta.Selected(MothB));
+        Assert.False(beta.Selected(MothA));
+    }
+
+    [Fact]
+    public void MobFarFromSpot_NotChased()
+    {
+        var alpha = Add("Альфа", 0x100, Spot);
+        var beta = Add("Бета", 0x200, new Position(55, 0, 0));
+        beta.World.Npcs.Add(Mob(MothB, new Position(100, 0, 0)));
+
+        for (var i = 0; i < 4; i++)
+            Round();
+
+        Assert.Equal(TeamPhase.Work, _team.Current("1")!.Phase);
+        Assert.False(beta.Selected(MothB));
+    }
+
+    [Fact]
+    public void Helper_HitsStepMobs_PersonalQuestNot()
+    {
+        Add("Альфа", 0x100, Spot);
+        var gamma = Add("Гамма", 0x300, new Position(52, 0, 0), quest: false);
+        gamma.World.Npcs.Add(Mob(MothA, new Position(60, 0, 0)));
+
+        for (var i = 0; i < 3; i++)
+            Round();
+
+        Assert.Equal("помогает", _team.Current("1")!.RoleOf("Гамма")!.Text);
+        Assert.True(gamma.Selected(MothA));
+    }
+
+    [Fact]
+    public void Helper_PersonalQuest_OnlyWaits_ButHitsMobOnTeammate()
+    {
+        _personal = true;
+        Add("Альфа", 0x100, Spot);
+        var gamma = Add("Гамма", 0x300, new Position(52, 0, 0), quest: false);
+        gamma.World.Npcs.Add(Mob(MothA, new Position(60, 0, 0)));
+
+        for (var i = 0; i < 3; i++)
+            Round();
+        Assert.False(gamma.Selected(MothA));
+
+        // Моб бьёт Альфу у места — Гамма бьёт его вместе
+        gamma.World.Npcs.Add(Mob(MothB, new Position(56, 0, 0), target: 0x100));
+        Round();
+        Round();
+        Assert.True(gamma.Selected(MothB));
+    }
+
+    [Fact]
+    public void LaggingTeammate_FirstHisTake_OthersWaitAtNpc()
+    {
+        var alpha = Add("Альфа", 0x100, new Position(0, 0, 0));
+        alpha.World.Npcs.Add(Mob(MothA, new Position(10, 0, 0)));
+        var elder = new Position(-30, 0, 0);
+        // Бета задание не взяла: её шаг — взять у Старейшины
+        void Beta() => _team.Publish(new QuestFacts("Бета", alpha.World.Time, 10, null, new Position(200, 0, 0), true,
+            [new TeamStep(QuestStepKind.Take, 1204, "«Мотыльки»", 1204, elder, false, null)], [], new Dictionary<int, uint>(), [], null));
+
+        for (var i = 0; i < 3; i++)
         {
             Beta();
-            Tick(1);
+            Round();
         }
 
-        Assert.Single(_log, e => e.Message.StartsWith("Группа 1: общий шаг"));
-        for (var i = 0; i < 12; i++)
-        {
-            Beta();
-            Tick(1);
-        }
-        Assert.Equal(2, _log.Count(e => e.Message.StartsWith("Группа 1: общий шаг")));
+        Assert.Equal("взять «Мотыльки»", _team.Current("1")!.Step.What);
+        Assert.Contains(alpha.Log, e => e.Message == "Группа 1: шаг — взять «Мотыльки» (нужно: Бета), работа; я — сделал");
+        Assert.Contains(alpha.Actions.Calls, c => c.StartsWith($"drive {elder}"));
+        Assert.False(alpha.Selected(MothA));
+        Assert.DoesNotContain(alpha.Actions.Calls, c => c.StartsWith("npc-hello"));
+    }
+
+    [Fact]
+    public void PartyCredit_Logged()
+    {
+        var alpha = Add("Альфа", 0x100, Spot);
+        alpha.World.Npcs.Add(Mob(MothA, new Position(100, 0, 0)));
+        Add("Бета", 0x200, Spot);
+        Round();
+        Round();
+
+        // Счётчик вырос, а Альфа никого не бил — зачёт за убийство другого
+        alpha.World.Quests = [KillMoths(done: 4)];
+        Round();
+
+        Assert.Contains(alpha.Log, e => e.Message == "Группа 1: «Мотыльки» — Мотылёк 4/10: засчитано без моего удара (зачёт пати)");
     }
 }

@@ -160,10 +160,20 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     // Группа: табло заданий (сюда — свои факты), состав групп; null — без группы (тесты одиночки)
     private readonly TeamBoard? _team;
     private readonly GroupBoard? _groups;
-    // Прикидка общего шага группы — что и когда писали в лог
+    // Общий шаг группы с табло (двое и больше в заданиях); null — ходим сами, как одиночка. Факты остальных участников и свои
+    private TeamTask? _task;
+    private IReadOnlyList<QuestFacts> _mates = [];
+    // Кто из них раньше нас по группе: двое выбрали одного моба — он остаётся у старшего
+    private HashSet<string> _seniors = new(StringComparer.OrdinalIgnoreCase);
+    private QuestFacts? _facts;
+    // Шаг группы, фаза и своя роль — что писали в лог (пишем при смене)
     private string? _teamLine;
-    private DateTime _teamSaid;
-    private static readonly TimeSpan TeamSay = TimeSpan.FromSeconds(30);
+    // Карточки заданий для табло (номер подзадания, «зачёт пати»): читаются из памяти — один раз
+    private readonly Dictionary<int, QuestCard?> _cards = [];
+    // Зачёт пати в группе: счётчики целей на прошлом ходу и мобы, которых мы били (когда), — чьё убийство засчитано
+    private readonly Dictionary<(int Quest, uint Tid), string> _credit = [];
+    private readonly Dictionary<uint, DateTime> _struck = [];
+    private static readonly TimeSpan StruckMemory = TimeSpan.FromSeconds(10);
     // Окно на месте задания, которое уже видели (текст и варианты): каждое — один раз
     private string? _seenWindow;
 
@@ -224,8 +234,23 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         if (_zoneWait is { } waiting && waiting.Journal != Journal(quests))
             Counted(c, quests, waiting.Kind, waiting.Quest);
         var plan = Plan(c, quests);
-        var step = Pick(c, plan, quests);
-        _report = BuildReport(c, plan, step);
+        var task = Team(c, plan);
+        QuestPlanStep? step;
+        if (task is not null)
+        {
+            Credit(c, quests, task.Group);
+            step = Mine(c, plan, task);
+            _report = BuildReport(c, plan, step);
+            // Не мой шаг (сделал, помогаю, не могу) или сбор перед боем — к месту шага, там ждём и помогаем
+            if (step is null || (step.Kind == QuestStepKind.Do && task.Phase == TeamPhase.Gather))
+                return Accompany(c, task);
+        }
+        else
+        {
+            _credit.Clear();
+            step = Pick(c, plan, quests);
+            _report = BuildReport(c, plan, step);
+        }
         if (_zoneWait is { } was && (step?.Kind, step?.Quest.Id) != (was.Kind, was.Quest.Id))
             _zoneWait = null;
         if (step is null)
@@ -472,7 +497,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     }
 
     // Мобы цели: выбрать одного (тот же, пока жив; иначе ближайший), далеко — подойти на дальность скилла, рядом — выбрать целью и
-    // попросить бой (заявка на доске FightState.Orders): бьёт бой из «Общего», тем, что там настроено. Рядом нет — к местам, где водятся
+    // попросить бой (заявка на доске FightState.Orders): бьёт бой из «Общего», тем, что там настроено. Рядом нет — к местам, где водятся.
+    // С группой: сначала моб, который бьёт участника; свои — только у места шага и не те, кого бьёт свой; рядом нет — ищет тот, чей шаг,
+    // остальные ждут у места
     private bool Hunt(BrainContext c, QuestInfo quest, List<QuestTarget> left)
     {
         _hunting = true;
@@ -480,39 +507,23 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         var tids = new HashSet<uint>(left.Select(t => t.Tid));
         Status = $"задание {QuestPlanner.Title(quest)}: {string.Join(", ", left.Select(t => $"{MobName(w, t.Tid)} {Progress(w, t)}"))}";
 
-        bool Wanted(NpcInfo m) => !m.IsDead && tids.Contains((uint)m.Tid) && !_skip.Contains(m.Wid);
-        var mob = w.Mobs.FirstOrDefault(m => m.Wid == _mobWid && Wanted(m))
-                  ?? (w.Target is { Kind: NpcKind.Mob } target && Wanted(target) ? target : null)
-                  ?? w.Mobs.Where(m => Wanted(m) && m.Offset.Direct <= SeeRange).OrderBy(m => m.Offset.Direct).FirstOrDefault();
-        if (mob is not null)
+        if (_task is { } task)
         {
-            if (_mobWid != mob.Wid)
-                (_mobWid, _mobSince, _mobAnchor) = (mob.Wid, c.Now, mob.Position);
-            // Предел погони — до подхода: ушедшего (его увели, он бежит домой) не догоняем, берём другого. Бьёт нас или пета — гонимся
-            var leash = Leash(c, mob);
-            if (!leash.Covers(mob.Position, chasing: c.Fight.Phase == FightPhase.Fighting && c.Fight.Mob == mob.Wid) && !w.AttacksUs(mob))
-            {
-                c.Log.Info($"{mob.Name}: ушёл за предел ({_mobAnchor.DistanceTo(mob.Position):0} м от места, можно {leash.Radius:0}) — не гонюсь");
-                _skip.Add(mob.Wid);
-                _mobWid = 0;
-                c.Fight.Orders.Withdraw(this);
-                return mob.Wid == w.Host.TargetWid ? c.Submit(new UnselectAction()) : true;
-            }
-
-            if (Overdue(c))
-                return mob.Wid == w.Host.TargetWid ? c.Submit(new UnselectAction()) : true;
-
-            // По прямой, с высотой; моб выше дистанции — встать под ним. Пока идём, бой его не трогает. К мобу — по земле, не взлетая
-            if (!mob.Offset.WithinOnFoot(CastRange, NpcStop))
-            {
-                c.Fight.Orders.Withdraw(this);
-                return DriveWalk.To(c, mob.Position, new DriveOptions { Reach = CastRange - 3, What = mob.Name }, choose: false);
-            }
-
-            DriveWalk.Forget(c);
-            c.Fight.Orders.Ask(leash);
-            Status += $" — бой: {mob.Name}";
-            return w.Host.TargetWid == mob.Wid || c.Submit(new SelectTargetAction(mob));
+            if (Hitting(c, task) is { } hit)
+                return Strike(c, hit, FightRank.Together);
+            if (TeamMob(c, task, tids) is { } own)
+                return Strike(c, own, FightRank.Own);
+            if (!string.Equals(task.Candidate.Owner, w.Host.Name, StringComparison.OrdinalIgnoreCase))
+                return Accompany(c, task);
+        }
+        else
+        {
+            bool Wanted(NpcInfo m) => !m.IsDead && tids.Contains((uint)m.Tid) && !_skip.Contains(m.Wid);
+            var mob = w.Mobs.FirstOrDefault(m => m.Wid == _mobWid && Wanted(m))
+                      ?? (w.Target is { Kind: NpcKind.Mob } target && Wanted(target) ? target : null)
+                      ?? w.Mobs.Where(m => Wanted(m) && m.Offset.Direct <= SeeRange).OrderBy(m => m.Offset.Direct).FirstOrDefault();
+            if (mob is not null)
+                return Strike(c, mob, FightRank.Own);
         }
 
         _mobWid = 0;
@@ -520,6 +531,42 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
 
         var names = string.Join(", ", tids.Select(t => MobName(w, t)));
         return Search(c, quest, tids, $"Не знаю, где водятся {names} — останавливаюсь", $"месту, где водятся {names}");
+    }
+
+    // Бить моба: далеко — подойти на дальность скилла, рядом — выбрать целью и попросить бой с рангом rank
+    private bool Strike(BrainContext c, NpcInfo mob, FightRank rank)
+    {
+        _hunting = true;
+        var w = c.World;
+        if (_mobWid != mob.Wid)
+            (_mobWid, _mobSince, _mobAnchor) = (mob.Wid, c.Now, mob.Position);
+        // Предел погони — до подхода: ушедшего (его увели, он бежит домой) не догоняем, берём другого. Бьёт нас или пета — гонимся
+        var leash = Leash(c, mob, rank);
+        if (!leash.Covers(mob.Position, chasing: c.Fight.Phase == FightPhase.Fighting && c.Fight.Mob == mob.Wid) && !w.AttacksUs(mob))
+        {
+            c.Log.Info($"{mob.Name}: ушёл за предел ({(leash.Anchor ?? _mobAnchor).DistanceTo(mob.Position):0} м от места, можно {leash.Radius:0}) — не гонюсь");
+            _skip.Add(mob.Wid);
+            _mobWid = 0;
+            c.Fight.Orders.Withdraw(this);
+            return mob.Wid == w.Host.TargetWid ? c.Submit(new UnselectAction()) : true;
+        }
+
+        if (Overdue(c))
+            return mob.Wid == w.Host.TargetWid ? c.Submit(new UnselectAction()) : true;
+
+        // По прямой, с высотой; моб выше дистанции — встать под ним. Пока идём, бой его не трогает. К мобу — по земле, не взлетая
+        if (!mob.Offset.WithinOnFoot(CastRange, NpcStop))
+        {
+            c.Fight.Orders.Withdraw(this);
+            return DriveWalk.To(c, mob.Position, new DriveOptions { Reach = CastRange - 3, What = mob.Name }, choose: false);
+        }
+
+        DriveWalk.Forget(c);
+        c.Fight.Orders.Ask(leash);
+        if (_task is not null)
+            _struck[mob.Wid] = c.Now;
+        Status += $" — бой: {mob.Name}";
+        return w.Host.TargetWid == mob.Wid || c.Submit(new SelectTargetAction(mob));
     }
 
     // Рядом нет — к ближайшему ещё не осмотренному месту, где они (tid) есть; все осмотрены — по кругу. Недостижимые — мимо
@@ -566,7 +613,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
 
         // Выбранный ресурс держим, пока он на земле: на краю SeeRange (выше нас, путь в обход уводит дальше) иначе мечемся между
         // ним и местом из справочника
-        bool Wanted(GroundItem i) => i.Kind == GroundItemKind.Resource && mines.Contains(i.Tid) && !_badMines.Contains(i.Id);
+        bool Wanted(GroundItem i) => i.Kind == GroundItemKind.Resource && mines.Contains(i.Tid) && !_badMines.Contains(i.Id) && _mates.All(m => m.Digging != i.Id);
         var resource = w.GroundItems.FirstOrDefault(i => i.Id == _mineId && Wanted(i))
                        ?? w.GroundItems.Where(i => Wanted(i) && i.Offset.Direct <= SeeRange).OrderBy(i => i.Offset.Direct).FirstOrDefault();
         _mineId = resource?.Id ?? 0;
@@ -723,11 +770,14 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         return c.Now - _zoneWait.Value.Since;
     }
 
-    // Заявка на моба цели: предел погони — от места, где он стоял при выборе, не дальше QuestSettings.FightRadius (0 — без предела)
-    private FightOrder Leash(BrainContext c, NpcInfo mob)
+    // Заявка на моба цели: предел погони — от места, где он стоял при выборе, не дальше QuestSettings.FightRadius (0 — без предела);
+    // с группой — от места шага группы, не дальше TeamBoard.FightRadius
+    private FightOrder Leash(BrainContext c, NpcInfo mob, FightRank rank = FightRank.Own)
     {
+        if (_task is { } task)
+            return new FightOrder(this, mob.Wid, rank, Anchor: task.At, Radius: TeamBoard.FightRadius);
         var radius = c.Settings.Quests.FightRadius;
-        return new FightOrder(this, mob.Wid, FightRank.Own, Anchor: radius > 0 ? _mobAnchor : null, Radius: radius);
+        return new FightOrder(this, mob.Wid, rank, Anchor: radius > 0 ? _mobAnchor : null, Radius: radius);
     }
 
     // Текущего моба цели не убить за MobLimit (застрял за камнем, не достать) — бросить: больше его не выбирать и не просить бой
@@ -749,31 +799,136 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     {
         if (acted != this && _mobWid != 0 && c.Fight.Orders.Of(this)?.Wid == _mobWid)
             Overdue(c);
-        Team(c);
+        if (acted != this)
+            Team(c, _plan ?? _report?.Plan);
+        // Для строки «зачёт пати»: кого бьёт бой (пока ход у него, Strike не зовут)
+        if (_task is not null && c.Fight.Phase == FightPhase.Fighting && c.Fight.Mob != 0)
+            _struck[c.Fight.Mob] = c.Now;
     }
 
     // Свои факты — на табло заданий каждый ход (и пока ход у боя: Tick заданий тогда не зовут). Группа из двух и больше в заданиях —
-    // в лог, какой общий шаг она выбрала бы: при смене и раз в TeamSay. Сами ходим, как одиночка
-    private void Team(BrainContext c)
+    // общий шаг с табло (TeamBoard.Step: один на группу, держится до конца), смена шага, фазы и своей роли — в лог. Меньше двух — null
+    private TeamTask? Team(BrainContext c, QuestPlan? plan)
     {
-        if (_team is null || _report is not { } report || c.World.Quests is null || c.World.Host.Name.Length == 0)
-            return;
+        var me = c.World.Host.Name;
+        if (_team is null || plan is null || c.World.Quests is null || me.Length == 0)
+            return _task = null;
         var settings = c.Settings.Quests;
-        _team.Publish(QuestFacts.Of(c.World, Firsts(report.Plan), s => CanDo(c, s), _refusedCodes, report.Deferred.Concat(report.NotTaken).ToList(),
-            q => QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)), Card, Status));
+        var held = _report is { } report ? report.Deferred.Concat(report.NotTaken).ToList() : [];
+        _facts = QuestFacts.Of(c.World, Firsts(plan), s => CanDo(c, s), _refusedCodes, held,
+            q => QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)), TeamCard, Status) with { Digging = _mineId };
+        _team.Publish(_facts);
 
-        var group = _groups?.GroupOf(c.World.Host.Name) ?? "";
-        IReadOnlyList<QuestFacts> members = group.Length == 0 ? [] : _team.Of(_groups!.Members(group).Select(m => m.Nick), c.Now);
-        if (members.Count < 2)
+        var group = _groups?.GroupOf(me) ?? "";
+        if (group.Length == 0)
         {
-            _teamLine = null;
-            return;
+            (_mates, _teamLine) = ([], null);
+            return _task = null;
         }
-        var line = TeamPlanner.Choose(members).Step?.Text ?? "общих дел нет";
-        if (line == _teamLine && c.Now - _teamSaid < TeamSay)
-            return;
-        (_teamLine, _teamSaid) = (line, c.Now);
-        c.Log.Info($"Группа {group}: общий шаг был бы — {line}");
+        var members = _team.Of(_groups!.Members(group).Select(m => m.Nick), c.Now);
+        _mates = members.Where(m => !string.Equals(m.Nick, me, StringComparison.OrdinalIgnoreCase)).ToList();
+        _seniors = new HashSet<string>(members.TakeWhile(m => !string.Equals(m.Nick, me, StringComparison.OrdinalIgnoreCase)).Select(m => m.Nick),
+            StringComparer.OrdinalIgnoreCase);
+        var task = _team.Step(group, members, _groups.GatherRadiusOf(group), c.Now);
+
+        var line = task is null ? null
+            : $"шаг — {task.Step.What} ({task.Candidate.Why}), {(task.Phase == TeamPhase.Gather ? "сбор" : "работа")}; я — {task.RoleOf(me)?.Text ?? "рядом"}";
+        if (line != _teamLine)
+        {
+            if (line is not null)
+                c.Log.Info($"Группа {group}: {line}");
+            else if (_teamLine is not null)
+                c.Log.Info($"Группа {group}: общих дел нет — дальше сам");
+            _teamLine = line;
+        }
+        return _task = task;
+    }
+
+    private QuestCard? TeamCard(int id) => _cards.TryGetValue(id, out var card) ? card : _cards[id] = Card(id);
+
+    // Мой шаг в общем шаге группы: я «нужен» — мой готовый шаг той же стадии этого задания; иначе null (иду к месту и жду)
+    private QuestPlanStep? Mine(BrainContext c, QuestPlan plan, TeamTask task)
+    {
+        if (task.RoleOf(c.World.Host.Name)?.Kind != TeamRoleKind.Need
+            || _facts?.Steps.FirstOrDefault(s => s.Ready && s.Root == task.Step.Root && TeamStep.Compare(s, task.Step) == 0) is not { } mine)
+            return null;
+        var step = Firsts(plan).FirstOrDefault(s => s.Kind == mine.Kind && s.Quest.Id == mine.Quest);
+        if (step is not null && (step.Kind, step.Quest.Id) != _current)
+        {
+            _current = (step.Kind, step.Quest.Id);
+            c.Log.Info($"Задания: {step.What} (с группой){(step.Place?.At is { } at ? $", {at.HorizontalDistanceTo(c.World.Host.Position):0} м" : "")}");
+        }
+        return step;
+    }
+
+    // Шаг группы не мой или сбор: моб бьёт участника у места — бьём его; работа над «убить» — бьём мобов шага (кроме «зачёт лично» и
+    // «не могу»); иначе — к месту шага (не дальше радиуса сбора) и ждём
+    private bool Accompany(BrainContext c, TeamTask task)
+    {
+        // Моба просим только из Strike; иначе Tick снимет заявку
+        _hunting = false;
+        var w = c.World;
+        var role = task.RoleOf(w.Host.Name);
+        Status = $"группа: {task.Step.What} — {task.PhaseText}, я {role?.Text ?? "рядом"}";
+        if (Hitting(c, task) is { } hit)
+            return Strike(c, hit, FightRank.Together);
+        if (task is { Phase: TeamPhase.Work, Step: { Kind: QuestStepKind.Do, Targets.Count: > 0 } } && role?.Kind != TeamRoleKind.Cannot
+            && TeamCard(task.Step.Quest)?.Teamwork != false && TeamMob(c, task, task.Step.Targets.Select(t => (uint)t)) is { } mob)
+            return Strike(c, mob, FightRank.Own);
+
+        var gather = _groups?.GatherRadiusOf(task.Group) ?? GroupBook.DefaultGather;
+        if (w.Host.Position.HorizontalDistanceTo(task.At) > gather)
+            return DriveWalk.To(c, task.At, new DriveOptions { Tolerance = gather / 2f, What = $"месту шага группы ({task.Step.What})" });
+        DriveWalk.Forget(c);
+        return true;
+    }
+
+    // Моб, который бьёт участника группы у места шага (не дальше предела боя группы)
+    private NpcInfo? Hitting(BrainContext c, TeamTask task)
+    {
+        var mates = _mates.Select(m => m.Wid).Where(wid => wid != 0).ToHashSet();
+        return c.World.Mobs.Where(m => !m.IsDead && !m.Returning && mates.Contains(m.TargetWid) && m.Position.DistanceTo(task.At) <= TeamBoard.FightRadius)
+            .OrderBy(m => m.Offset.Direct).FirstOrDefault();
+    }
+
+    // Моб цели у места шага группы: ближайший, которого не бьёт свой (свободных нет — и того, кого бьёт свой). Своего держим; выбрали
+    // одного со старшим по группе (решали в один миг) — отдаём ему, если есть свободный
+    private NpcInfo? TeamMob(BrainContext c, TeamTask task, IEnumerable<uint> tids)
+    {
+        var w = c.World;
+        var wanted = new HashSet<uint>(tids);
+        var taken = _mates.Select(m => m.Target).Where(wid => wid != 0).ToHashSet();
+        var senior = _mates.Where(m => _seniors.Contains(m.Nick)).Select(m => m.Target).ToHashSet();
+        bool Wanted(NpcInfo m) => !m.IsDead && wanted.Contains((uint)m.Tid) && !_skip.Contains(m.Wid) && m.Position.DistanceTo(task.At) <= TeamBoard.FightRadius;
+        var near = w.Mobs.Where(m => Wanted(m) && m.Offset.Direct <= SeeRange).OrderBy(m => m.Offset.Direct).ToList();
+        var free = near.FirstOrDefault(m => !taken.Contains(m.Wid));
+        var current = w.Mobs.FirstOrDefault(m => m.Wid == _mobWid && Wanted(m));
+        if (current is not null && (!senior.Contains(current.Wid) || free is null || w.AttacksUs(current)))
+            return current;
+        return free ?? near.FirstOrDefault();
+    }
+
+    // Зачёт пати (в игре не проверен): в группе счётчик цели вырос — в лог, чьё убийство. Моё — умер (пропал) моб, которого мы били
+    // последние StruckMemory; нет — засчитано за убийство другого участника
+    private void Credit(BrainContext c, IReadOnlyList<QuestInfo> quests, string group)
+    {
+        var w = c.World;
+        foreach (var old in _struck.Where(s => c.Now - s.Value > StruckMemory).Select(s => s.Key).ToList())
+            _struck.Remove(old);
+        foreach (var quest in quests)
+            foreach (var mob in quest.Monsters)
+            {
+                var now = Progress(w, mob);
+                if (_credit.TryGetValue((quest.Id, mob.Tid), out var was) && was != now)
+                {
+                    var killed = _struck.Keys.Where(wid => w.Npcs.FirstOrDefault(n => n.Wid == wid) is not { IsDead: false }).ToList();
+                    foreach (var wid in killed)
+                        _struck.Remove(wid);
+                    c.Log.Info($"Группа {group}: {QuestPlanner.Title(quest)} — {MobName(w, mob.Tid)} {now}: "
+                               + (killed.Count > 0 ? "моё убийство" : "засчитано без моего удара (зачёт пати)"));
+                }
+                _credit[(quest.Id, mob.Tid)] = now;
+            }
     }
 
     // Задания «Доступных», которые игра разрешает взять сейчас (её же проверка, что у окна), не из «не брать». Проверка не вышла
@@ -1097,7 +1252,10 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         _zoneWait = null;
         _later.Clear();
         (_rules, _orderSerial, _report, _gameRefused, _nowGoneAt) = (null, -1, null, [], null);
-        (_refusedCodes, _teamLine) = (new Dictionary<int, uint>(), null);
+        (_refusedCodes, _teamLine, _task, _mates, _facts) = (new Dictionary<int, uint>(), null, null, [], null);
+        _cards.Clear();
+        _credit.Clear();
+        _struck.Clear();
         _seenWindow = null;
         _tripFor = null;
         _ride.Reset();
