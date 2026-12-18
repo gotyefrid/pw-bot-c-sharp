@@ -20,7 +20,9 @@ namespace Notes.Core.Brain;
 /// </summary>
 /// <param name="back">Куда вернуться после медитации; null (по умолчанию) — никуда: дальше ведёт главный в режиме (задание, точка маршрута).
 /// Фарм мобов передаёт центр фарма.</param>
-public sealed class MeditationBehavior(Func<BrainContext, Spot?>? back = null) : IBehavior
+/// <param name="usePoint">Лететь к точке медитации из настроек; false — садиться только на месте (задания: ход держат они, к точке за сотни
+/// метров перс не уводится).</param>
+public sealed class MeditationBehavior(Func<BrainContext, Spot?>? back = null, bool usePoint = true) : IBehavior
 {
     /// <summary>Не сели — столько ждём перед новой попыткой.</summary>
     public static readonly TimeSpan RetryPause = TimeSpan.FromSeconds(3);
@@ -113,7 +115,7 @@ public sealed class MeditationBehavior(Func<BrainContext, Spot?>? back = null) :
         }
 
         // Где сесть: точка медитации (если не долетели в этот раз — здесь); в воздухе над местом — сесть на землю
-        var point = _here ? null : s.FindPoint();
+        var point = _here || !usePoint ? null : s.FindPoint();
         var seat = point is not null ? new Spot(point.Position, TripEnd.Ground) : new Spot(host.Position, TripEnd.Ground);
         if (point is not null && !Trip.There(c, seat))
         {

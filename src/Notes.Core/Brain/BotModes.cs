@@ -126,7 +126,7 @@ public static class BotModes
     {
         var quests = new QuestBehavior(guide);
         return new BotBrain(context,
-            [new SurvivalBehavior(), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true), new LootBehavior(),
+            [new SurvivalBehavior(), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(usePoint: false), new TicketBehavior(), new CombatBehavior(defendOnly: true), new LootBehavior(),
              new GameDialogBehavior(), quests],
             main: quests);
     }

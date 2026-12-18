@@ -265,6 +265,21 @@ public class MeditationBehaviorTests
         Assert.DoesNotContain(_actions.Calls.Skip(_actions.Calls.LastIndexOf("stand") + 1), c => c.StartsWith("drive"));
     }
 
+    // Квесты: точка медитации из настроек за 500 м — к ней не летим (ход держали бы медитация, а не задания): садимся на месте
+    [Fact]
+    public void InQuestModeSitsWhereStandsNotAtFarMeditationPoint()
+    {
+        _mode = BotMode.LevelUp;
+        _settings.Meditation.Points = [FarmPoint.At("Медитация 1", new Position(500, 0, 0))];
+        _settings.Meditation.Point = "Медитация 1";
+        _world.Hp = 200;
+
+        TickUntil(() => _actions.Calls.Contains("sit"));
+
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive"));
+        Assert.Contains("sit", _actions.Calls);
+    }
+
     [Fact]
     public void AttackedOnTheWayDropsTrip()
     {
