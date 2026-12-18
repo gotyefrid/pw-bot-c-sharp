@@ -78,6 +78,8 @@ internal static class Program
                     return WithClient(rest, (profile, game) => WorldCommands.Party(profile, game));
                 case "partykeep":
                     return PartyKeepCommands.Run(LoadProfile(rest), rest);
+                case "teamplan":
+                    return TeamPlanCommands.Run(LoadProfile(rest), rest);
                 case "quests":
                     return WithClient(rest, (profile, game) => WorldCommands.Quests(profile, game));
                 case "questcard":
@@ -161,6 +163,7 @@ internal static class Program
         Console.WriteLine("  buffs     [ID...] бафы и дебафы перса и выделенной цели с названиями; с номерами — названия и иконки этих номеров");
         Console.WriteLine("  party     пати: лидер, участники — ник, класс, уровень, HP и MP, где они");
         Console.WriteLine("  partykeep PID PID [PID] [--seconds N] [--group ИМЯ]  опыт: сторож пати на нескольких клиентах сразу (шлёт команды пати!)");
+        Console.WriteLine("  teamplan PID PID [PID]  прикидка общего шага группы заданий без бота: факты участников, очередь, роли (только читает)");
         Console.WriteLine("  quests    принятые задания, как в окне «Задания»: цель, кого убить или что собрать, кому сдать");
         Console.WriteLine("  questcard ID...  карточка задания (принятого или нет): текст, как сдаётся, требования, правила, цель, награда, подзадания");
         Console.WriteLine("  chat      [сколько] [watch]  последние сообщения окна чата (канал, номер, текст); watch — печатать новые и записывать мир вокруг смерти в logs\\deaths, Ctrl+C — выход");

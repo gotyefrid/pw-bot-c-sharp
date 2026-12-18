@@ -84,8 +84,9 @@ public static class TeamPlanner
             var needers = members.Where((_, i) => mine[i]?.Kind == earliest).Select(m => m.Nick).ToList();
             var urgent = members.SelectMany(m => m.Steps).Where(s => s.Root == root).Min(s => s.Urgent);
 
-            string Who(params uint[] codes)
-                => string.Join(", ", members.Where(m => m.Refused.TryGetValue(root, out var code) && codes.Contains(code)).Select(m => m.Nick));
+            List<string> Who(params uint[] codes)
+                => members.Where(m => m.Refused.TryGetValue(root, out var code) && codes.Contains(code)).Select(m => m.Nick).ToList();
+            static string Names(List<string> nicks, string one, string many) => $"{string.Join(", ", nicks)} {(nicks.Count == 1 ? one : many)}";
 
             TeamRow row;
             string why;
@@ -93,15 +94,15 @@ public static class TeamPlanner
                 (row, why) = (TeamRow.Timed, "идёт время задания");
             else if (urgent is { } u)
                 (row, why) = (TeamRow.Urgent, u == 0 ? "пройти сейчас" : "закреплено");
-            else if (earliest == QuestStepKind.Take && Who(YoungLevel) is { Length: > 0 } young)
+            else if (earliest == QuestStepKind.Take && Who(YoungLevel) is { Count: > 0 } young)
             {
-                notTaken.Add($"{step.Title}: не по уровню для {young}");
+                notTaken.Add($"{step.Title}: не по уровню для {string.Join(", ", young)}");
                 continue;
             }
-            else if (Who(Handed, OldLevel) is { Length: > 0 } past)
-                (row, why) = (TeamRow.CatchUp, $"догоняем: {past} уже прошёл");
-            else if (Who(NotYet) is { Length: > 0 } behind)
-                (row, why) = (TeamRow.Ahead, $"впереди: {behind} ещё не дошёл");
+            else if (Who(Handed, OldLevel) is { Count: > 0 } past)
+                (row, why) = (TeamRow.CatchUp, $"догоняем: {Names(past, "уже прошёл", "уже прошли")}");
+            else if (Who(NotYet) is { Count: > 0 } behind)
+                (row, why) = (TeamRow.Ahead, $"впереди: {Names(behind, "ещё не дошёл", "ещё не дошли")}");
             else
                 (row, why) = (TeamRow.Common, needers.Count == members.Count ? "общее" : $"нужно: {string.Join(", ", needers)}");
 
