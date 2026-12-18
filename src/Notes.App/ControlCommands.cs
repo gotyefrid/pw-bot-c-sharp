@@ -73,8 +73,12 @@ internal sealed class ControlCommands
         "settings" => ReadSettings(TabOf(request), (string?)request["path"]),
         "set" => Set(TabOf(request), (string?)request["path"], request["value"]),
         QuestCommand.Name => Quests.QuestCommands.Rule(TabOf(request).Tab, request, "Команда извне: задания"),
+        GroupCommand.Name => Groups(request),
         _ => throw new ControlException($"Нет такой команды: {command}"),
     };
+
+    // Группы окна: всё, что бот делает с группами (команда одна для окна, страницы и агента); вкладку не берёт — группы общие на окно
+    private JToken Groups(JObject request) => window.Groups.Run(GroupCommand.Parse(request), "Команда извне");
 
     // Вкладка из запроса: "tab" — номер с 1 (в потоке окна)
     internal (CharacterTab Tab, int Number) TabOf(JObject request)

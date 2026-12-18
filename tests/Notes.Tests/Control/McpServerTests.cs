@@ -194,6 +194,23 @@ public class McpServerTests
         Assert.Equal(("pin", 1204, "Волки", false), ((string?)request["do"], (int?)request["id"], (string?)request["name"], (bool?)request["on"]));
     }
 
+    [Fact]
+    public void Group_tool_passes_do_group_nick_nicks_and_minutes_to_the_window_and_is_listed()
+    {
+        Window(10, "Первый");
+        var tools = (JArray)Call("tools/list")["result"]!["tools"]!;
+        Assert.Contains(tools, t => (string?)t["name"] == "group");
+
+        CallTool("group", new JObject { ["command"] = "stop", ["do"] = "create", ["nicks"] = new JArray("Альфа", "Бета"), ["group"] = 2, ["nick"] = "Гамма", ["minutes"] = 7 });
+
+        var request = LastCommand().Request;
+        Assert.Equal("group", (string?)request["command"]);
+        Assert.Equal(("create", 2, "Гамма", 7), ((string?)request["do"], (int?)request["group"], (string?)request["nick"], (int?)request["minutes"]));
+        Assert.Equal(["Альфа", "Бета"], request["nicks"]!.Select(n => (string)n!));
+        // Группы общие на окно: вкладку из аргументов окну не передаём
+        Assert.Null(request["character"]);
+    }
+
     // Аргумент «command» от агента не подменяет команду окну
     [Fact]
     public void Quest_rule_argument_command_does_not_replace_the_command()

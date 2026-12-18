@@ -101,6 +101,29 @@ public static class BotTools
                 ["on"] = new JObject { ["type"] = "boolean", ["description"] = "true (по умолчанию) — поставить правило, false — снять" },
             })),
             a => Pass(windows, a, "quest_rule")),
+        new("group",
+            "Группы персонажей окна: сборка и удержание пати (группа ничего не знает о режимах бота — пати держит запущенный бот в любом). "
+            + "Те же действия, что на вкладке «Группа»; группа помнит персонажей (ники), а не вкладки, и переживает перезапуск окна. "
+            + "do: create — собрать группу (nicks — от двух до десяти, первый лидер; персонажи открытых вкладок одного сервера, не в других "
+            + "группах); add — добавить персонажа (group, nick); remove — убрать (nick): он выйдет из пати, осталось меньше двух — группа "
+            + "исчезнет; leader — сделать лидером (nick): пати собрана — бот передаст лидерство в игре; disband — распустить (group): все "
+            + "выйдут из пати; start / stop (group) — запустить / остановить ботов группы; wait — сколько минут ждать вылетевшего до "
+            + "сообщения в Telegram (group, minutes). Без do — только состояние: groups (id, итог summary, участники с состоянием text и "
+            + "цветом tone, hint — что будет при «Старт», warning от сторожа, attention) и free — свободные персонажи. Вопросов нет: "
+            + "агент отвечает за действие сам. Ответ: done и то же состояние. Группы общие на окно: tab не нужен (если окон несколько — pid).",
+            Schema(TargetProperties(new JObject
+            {
+                ["do"] = new JObject
+                {
+                    ["type"] = "string", ["description"] = "Что сделать; без — только состояние",
+                    ["enum"] = new JArray("create", "add", "remove", "leader", "disband", "start", "stop", "wait"),
+                },
+                ["group"] = new JObject { ["type"] = "integer", ["description"] = "Номер группы (add, disband, start, stop, wait)" },
+                ["nick"] = new JObject { ["type"] = "string", ["description"] = "Ник персонажа (add, remove, leader)" },
+                ["nicks"] = new JObject { ["type"] = "array", ["items"] = new JObject { ["type"] = "string" }, ["description"] = "Ники новой группы, первый — лидер (create)" },
+                ["minutes"] = new JObject { ["type"] = "integer", ["description"] = "Минут ждать вылетевшего (wait)" },
+            })),
+            a => Pass(windows, a, "group")),
         .. AgentTools(windows),
     ];
 
