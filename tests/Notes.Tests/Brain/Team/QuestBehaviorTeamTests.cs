@@ -197,6 +197,34 @@ public class QuestBehaviorTeamTests
     }
 
     [Fact]
+    public void GroupWaitsForTeammate_NotTurnedInAlone()
+    {
+        var beta = Add("Бета", 0x200, new Position(0, 0, 0));
+        beta.World.Quests = [KillMoths(done: 10)];
+        // Альфа то же задание не добил: отложено на 5 минут
+        var held = new QuestHold(1204, "«Мотыльки»", "на месте не засчитали", beta.World.Time.AddMinutes(5));
+        void Alpha() => _team.Publish(new QuestFacts("Альфа", beta.World.Time, 10, null, new Position(0, 0, 0), true,
+            [new TeamStep(QuestStepKind.Do, 1204, "«Мотыльки»", 1204, Spot, false, null) { Ready = false }], [1204], new Dictionary<int, uint>(), [held], null)
+            { Wid = 0x100 });
+
+        for (var i = 0; i < 6; i++)
+        {
+            Alpha();
+            Round();
+        }
+
+        Assert.Null(_team.Current("1"));
+        Assert.DoesNotContain(beta.Actions.Calls, c => c.StartsWith("npc-hello") || c.StartsWith("drive"));
+        Assert.Contains(beta.Log, e => e.Message == "Группа 1: общего шага нет — задание ждёт, пока его смогут все; его в одиночку не делаю");
+        Assert.DoesNotContain(beta.Log, e => e.Message.Contains("останавливаюсь"));
+
+        // Альфа не в заданиях (факты протухли) — Бета одна и сдаёт сама
+        for (var i = 0; i < 30; i++)
+            Round();
+        Assert.Contains(beta.Actions.Calls, c => c.StartsWith("drive") || c.StartsWith("npc-hello"));
+    }
+
+    [Fact]
     public void PartyCredit_Logged()
     {
         var alpha = Add("Альфа", 0x100, Spot);

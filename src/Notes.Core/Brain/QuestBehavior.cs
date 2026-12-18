@@ -166,6 +166,12 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     // Кто из них раньше нас по группе: двое выбрали одного моба — он остаётся у старшего
     private HashSet<string> _seniors = new(StringComparer.OrdinalIgnoreCase);
     private QuestFacts? _facts;
+    // Общего шага нет, а группа ждёт (кто-то ещё не может, кому-то мал уровень): эти задания (номера) в одиночку не делаем
+    private HashSet<int> _groupWaits = [];
+    // Группа что-то ждёт (у меня этого задания может и не быть: мне оно не по уровню) — делать нечего, а не останавливаемся
+    private bool _groupHolds;
+    // На этом ходу факты на табло уже клали (Tick дошёл до Team): нет — кладёт Observe (разговор с NPC, ждём ответа)
+    private bool _teamTicked;
     // Шаг группы, фаза и своя роль — что писали в лог (пишем при смене)
     private string? _teamLine;
     // Карточки заданий для табло (номер подзадания, «зачёт пати»): читаются из памяти — один раз
@@ -199,7 +205,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
 
     public bool Tick(BrainContext c)
     {
-        _hunting = false;
+        (_hunting, _teamTicked) = (false, false);
         var busy = Step(c);
         // Не охотимся (сдаём, берём, читаем журнал) — моба задания бой больше не бьёт, срок на него — с нуля
         if (!_hunting)
@@ -241,9 +247,13 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             Credit(c, quests, task.Group);
             step = Mine(c, plan, task);
             _report = BuildReport(c, plan, step);
-            // Не мой шаг (сделал, помогаю, не могу) или сбор перед боем — к месту шага, там ждём и помогаем
+            // Не мой шаг (сделал, помогаю, не могу) или сбор перед боем — к месту шага, там ждём и помогаем. Мой шаг и место далеко —
+            // туда, как одиночка (телепорт, если выгоднее)
             if (step is null || (step.Kind == QuestStepKind.Do && task.Phase == TeamPhase.Gather))
-                return Accompany(c, task);
+            {
+                var far = c.World.Host.Position.HorizontalDistanceTo(task.At) > (_groups?.GatherRadiusOf(task.Group) ?? GroupBook.DefaultGather);
+                return (step is not null && far && Teleport(c, step)) || Accompany(c, task);
+            }
         }
         else
         {
@@ -255,6 +265,12 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             _zoneWait = null;
         if (step is null)
         {
+            // Группа ждёт, пока все смогут общее задание, — не останавливаемся
+            if (_groupHolds)
+            {
+                Status ??= "группа: жду — общее задание отложено, пока его не смогут все";
+                return false;
+            }
             if (plan.Steps.Count > 0 || quests.Any(q => q.Goal != QuestGoals.Parts))
             {
                 // Статус — только если дело именно в этом: все оставшиеся пропущены
@@ -418,8 +434,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     // не ожидание, цель умеем, NPC знаем где. Нечего — ждём (подождать, засчитается само) или null с причиной в Status
     private QuestPlanStep? Pick(BrainContext c, QuestPlan plan, IReadOnlyList<QuestInfo> quests)
     {
-        var firsts = Firsts(plan);
-        var ready = Ready(c, plan);
+        // Отложенное группой (TeamBoard.Waiting) — не наше дело в одиночку
+        var firsts = Firsts(plan).Where(s => !_groupWaits.Contains(s.Quest.Id)).ToList();
+        var ready = Ready(c, plan).Where(s => !_groupWaits.Contains(s.Quest.Id)).ToList();
         foreach (var s in firsts.Where(s => s.Kind == QuestStepKind.Do && !Knows(s.Quest.Goal)))
             c.Say($"quest-goal-{s.Quest.Id}", $"Задание {QuestPlanner.Title(s.Quest)}: цель «{QuestGoals.Text(s.Quest.Goal)}» пока не умею — делаю другие", LogLevel.Warning, 600);
 
@@ -428,7 +445,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         {
             // Делать нечего: что-то засчитается само или ждём время — ждём; иначе первый шаг — он и скажет, почему встали
             var waits = firsts.Where(s => s.Kind == QuestStepKind.Wait).Select(s => s.What)
-                .Concat(quests.Where(q => q.Goal != QuestGoals.Parts && plan.Steps.All(s => s.Quest.Id != q.Id)).Select(q => $"{QuestPlanner.Title(q)} засчитается само"))
+                .Concat(quests.Where(q => q.Goal != QuestGoals.Parts && !_groupWaits.Contains(q.Id) && plan.Steps.All(s => s.Quest.Id != q.Id))
+                    .Select(q => $"{QuestPlanner.Title(q)} засчитается само"))
                 .ToList();
             if (waits.Count > 0)
             {
@@ -799,7 +817,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     {
         if (acted != this && _mobWid != 0 && c.Fight.Orders.Of(this)?.Wid == _mobWid)
             Overdue(c);
-        if (acted != this)
+        if (acted != this || !_teamTicked)
             Team(c, _plan ?? _report?.Plan);
         // Для строки «зачёт пати»: кого бьёт бой (пока ход у него, Strike не зовут)
         if (_task is not null && c.Fight.Phase == FightPhase.Fighting && c.Fight.Mob != 0)
@@ -811,6 +829,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     private TeamTask? Team(BrainContext c, QuestPlan? plan)
     {
         var me = c.World.Host.Name;
+        _teamTicked = true;
+        (_groupWaits, _groupHolds) = ([], false);
         if (_team is null || plan is null || c.World.Quests is null || me.Length == 0)
             return _task = null;
         var settings = c.Settings.Quests;
@@ -830,8 +850,10 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         _seniors = new HashSet<string>(members.TakeWhile(m => !string.Equals(m.Nick, me, StringComparison.OrdinalIgnoreCase)).Select(m => m.Nick),
             StringComparer.OrdinalIgnoreCase);
         var task = _team.Step(group, members, _groups.GatherRadiusOf(group), c.Now);
+        if (task is null && members.Count >= 2 && _team.Waiting(group) is { Count: > 0 } waits)
+            (_groupWaits, _groupHolds) = (_facts.Steps.Where(s => waits.Contains(s.Root)).Select(s => s.Quest).ToHashSet(), true);
 
-        var line = task is null ? null
+        var line = task is null ? _groupHolds ? "общего шага нет — задание ждёт, пока его смогут все; его в одиночку не делаю" : null
             : $"шаг — {task.Step.What} ({task.Candidate.Why}), {(task.Phase == TeamPhase.Gather ? "сбор" : "работа")}; я — {task.RoleOf(me)?.Text ?? "рядом"}";
         if (line != _teamLine)
         {
@@ -844,7 +866,16 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         return _task = task;
     }
 
-    private QuestCard? TeamCard(int id) => _cards.TryGetValue(id, out var card) ? card : _cards[id] = Card(id);
+    // Не прочиталась — не запоминаем: прочтём в следующий раз
+    private QuestCard? TeamCard(int id)
+    {
+        if (_cards.TryGetValue(id, out var card))
+            return card;
+        card = Card(id);
+        if (card is not null)
+            _cards[id] = card;
+        return card;
+    }
 
     // Мой шаг в общем шаге группы: я «нужен» — мой готовый шаг той же стадии этого задания; иначе null (иду к месту и жду)
     private QuestPlanStep? Mine(BrainContext c, QuestPlan plan, TeamTask task)
@@ -1252,7 +1283,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         _zoneWait = null;
         _later.Clear();
         (_rules, _orderSerial, _report, _gameRefused, _nowGoneAt) = (null, -1, null, [], null);
-        (_refusedCodes, _teamLine, _task, _mates, _facts) = (new Dictionary<int, uint>(), null, null, [], null);
+        (_refusedCodes, _teamLine, _task, _mates, _facts, _groupWaits, _groupHolds) = (new Dictionary<int, uint>(), null, null, [], null, [], false);
         _cards.Clear();
         _credit.Clear();
         _struck.Clear();
