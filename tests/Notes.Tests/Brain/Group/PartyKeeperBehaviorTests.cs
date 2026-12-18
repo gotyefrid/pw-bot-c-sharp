@@ -17,7 +17,7 @@ namespace Notes.Tests.Brain.Group;
 /// <summary>Табло группы и сторож пати в мозге: молчит без группы, хода не занимает, «нет на связи» — статус и один Telegram.</summary>
 public class PartyKeeperBehaviorTests
 {
-    private const string Group = "Тест";
+    private const string Group = "1";
     private readonly FakeWorld _me = new() { Name = "Альфа", Wid = 0x100, Quests = [], QuestCandidates = [] };
     private readonly FakeWorld _mate = new() { Name = "Бета", Wid = 0x200 };
     private readonly LeaderBoard _leaders = new();
@@ -30,8 +30,9 @@ public class PartyKeeperBehaviorTests
     public PartyKeeperBehaviorTests()
     {
         _settings.Pet.Enabled = false;
-        _groups.Report("Альфа", Group, true);
-        _groups.Report("Бета", Group, true);
+        _groups.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = ["Альфа", "Бета"], WaitMinutes = 10 }]);
+        _groups.Report("Альфа", true);
+        _groups.Report("Бета", true);
     }
 
     private IBotRunner Brain => _brain ??= BotModes.Create(BotMode.LevelUp,
@@ -47,9 +48,9 @@ public class PartyKeeperBehaviorTests
     }
 
     [Fact]
-    public void Silent_without_group_name()
+    public void Silent_when_the_nick_is_not_in_any_group()
     {
-        _settings.Group.Name = "";
+        _groups.SetGroups([]);
 
         for (var i = 0; i < 8; i++)
             Tick();
@@ -61,7 +62,6 @@ public class PartyKeeperBehaviorTests
     [Fact]
     public void Gathers_without_taking_the_turn()
     {
-        _settings.Group.Name = Group;
 
         Tick();
         Tick();
@@ -76,7 +76,6 @@ public class PartyKeeperBehaviorTests
     [Fact]
     public void Server_without_party_commands_is_told_once_and_stays_silent()
     {
-        _settings.Group.Name = Group;
         _actions.Capabilities = Capabilities.All.Without(Capability.Party, "команда «пригласить» не найдена");
 
         for (var i = 0; i < 6; i++)
@@ -91,8 +90,7 @@ public class PartyKeeperBehaviorTests
     [Fact]
     public void Missing_mate_gets_timer_status_and_one_telegram_then_reset_on_return()
     {
-        _settings.Group.Name = Group;
-        _settings.Group.WaitMinutes = 2;
+        _groups.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = ["Альфа", "Бета"], WaitMinutes = 2 }]);
         Tick();
 
         // Бета пропал (снимок устарел): статус с минутами, через 2 минуты — одно сообщение, не повторяется
@@ -119,39 +117,8 @@ public class PartyKeeperBehaviorTests
     }
 
     [Fact]
-    public void Board_keeps_tab_order_group_and_started_flag()
-    {
-        var board = new GroupBoard();
-        board.Report("Б", "Один", false);
-        board.Report("А", "один", true);
-        board.Report("В", "Два", true);
-        board.Report("Б", "Один", true);
-
-        Assert.Equal(["Б", "А"], board.Members(" ОДИН ").Select(t => t.Nick));
-        Assert.All(board.Members("один"), t => Assert.True(t.Started));
-        Assert.Empty(board.Members(""));
-        Assert.Equal(["В"], board.Members("два").Select(t => t.Nick));
-    }
-
-    [Fact]
-    public void Stopped_tab_loses_status_and_closed_tab_leaves_the_board()
-    {
-        var board = new GroupBoard();
-        board.Report("Альфа", Group, true);
-        board.Report("Бета", Group, true);
-        board.SetStatus("Альфа", new GroupStatus(Group, "пати собрана", null, []));
-
-        board.Report("Альфа", Group, false);
-        Assert.Null(board.StatusOf("Альфа"));
-
-        board.Remove("бета");
-        Assert.Equal(["Альфа"], board.Members(Group).Select(t => t.Nick));
-    }
-
-    [Fact]
     public void Stop_of_the_keeper_clears_its_status()
     {
-        _settings.Group.Name = Group;
         Tick();
         Tick();
         Assert.NotNull(_groups.StatusOf("Альфа"));
@@ -174,15 +141,132 @@ public class PartyKeeperBehaviorTests
         Assert.Equal(0x200u, board.WidOf("бета"));
         Assert.Null(board.WidOf("Гамма"));
     }
+    [Fact]
+    public void Old_group_key_in_settings_file_is_ignored()
+    {
+        // Раньше группа была настройкой персонажа; теперь её состав — в groups.json, ключ «group» в файле персонажа просто пропускается
+        var settings = SettingsJson.Parse("""{ "group": { "name": "Звезда", "waitMinutes": 3 } }""").Normalize();
+
+        Assert.DoesNotContain("Звезда", SettingsJson.Serialize(settings));
+    }
 
     [Fact]
-    public void Settings_group_is_saved_and_normalized()
+    public void Board_gives_members_in_book_order_with_started_flag_and_group_by_nick()
     {
-        var settings = SettingsJson.Parse("""{ "group": { "name": "  Звезда ", "waitMinutes": 0 } }""").Normalize();
+        var board = new GroupBoard();
+        board.SetGroups([
+            new GroupInfo { Id = 1, Server = "s", Members = ["Б", "А"], WaitMinutes = 7 },
+            new GroupInfo { Id = 2, Server = "s", Members = ["В", "Г"] },
+        ]);
+        board.Report("А", true);
 
-        Assert.Equal("Звезда", settings.Group.Name);
-        Assert.Equal(1, settings.Group.WaitMinutes);
-        Assert.Contains("\"waitMinutes\": 1", SettingsJson.Serialize(settings));
-        Assert.Equal((string.Empty, 10), (new BotSettings().Group.Name, new BotSettings().Group.WaitMinutes));
+        Assert.Equal(["Б", "А"], board.Members(" 1 ").Select(t => t.Nick));
+        Assert.Equal([false, true], board.Members("1").Select(t => t.Started));
+        Assert.Equal(["В", "Г"], board.Members("2").Select(t => t.Nick));
+        Assert.Equal("1", board.GroupOf("а"));
+        Assert.Equal("", board.GroupOf("Д"));
+        Assert.Empty(board.Members(""));
+        Assert.Empty(board.Members("5"));
+        Assert.Equal(7, board.WaitMinutesOf("1"));
+        Assert.Equal(GroupBook.DefaultWait, board.WaitMinutesOf("2"));
+    }
+
+    [Fact]
+    public void Closed_tab_stays_in_the_group_but_loses_started_flag_and_timers()
+    {
+        var board = new GroupBoard();
+        board.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = ["Альфа", "Бета"] }]);
+        board.Report("Альфа", true);
+        board.Report("Бета", true);
+        board.SetStatus("Альфа", new GroupStatus("1", "пати собрана", null, []));
+
+        board.Report("Альфа", false);
+        Assert.Null(board.StatusOf("Альфа"));
+
+        board.Remove("бета");
+        Assert.Equal(["Альфа", "Бета"], board.Members("1").Select(t => t.Nick));
+        Assert.All(board.Members("1"), t => Assert.False(t.Started));
+    }
+
+    [Fact]
+    public void Changing_the_book_keeps_invites_and_timers_of_those_who_stay()
+    {
+        var board = new GroupBoard();
+        var at = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
+        board.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = ["Альфа", "Бета", "Гамма"] }]);
+        board.Report("Альфа", true);
+        board.Report("Бета", true);
+        board.Invited("Альфа", "Бета", at);
+        board.Observe("1", at, _ => false);
+
+        board.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = ["Бета", "Альфа"] }]);
+
+        Assert.Equal(at, board.InvitedAt("Альфа", "Бета"));
+        Assert.Equal(2, board.Missing("1", at + TimeSpan.FromMinutes(1)).Count);
+        Assert.Equal("", board.GroupOf("Гамма"));
+    }
+
+    [Fact]
+    public void Leave_order_is_taken_once_and_expires()
+    {
+        var board = new GroupBoard();
+        var at = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
+        board.OrderLeave("Бета", at);
+
+        Assert.True(board.HasLeaveOrder("бета", at + TimeSpan.FromSeconds(5)));
+        board.ClearLeaveOrder("Бета");
+        Assert.False(board.HasLeaveOrder("Бета", at + TimeSpan.FromSeconds(5)));
+
+        board.OrderLeave("Бета", at);
+        Assert.False(board.HasLeaveOrder("Бета", at + GroupBoard.LeaveOrderLife + TimeSpan.FromSeconds(1)));
+        Assert.False(board.HasLeaveOrder("Бета", at));
+    }
+
+    [Fact]
+    public void Leave_order_is_executed_without_a_group_and_only_while_in_party()
+    {
+        _groups.SetGroups([]);
+        _me.Party = new PartyInfo(_me.Wid, [new PartyMember(_me.Wid, "Альфа", 1, 1, 1, 1, 1, null), new PartyMember(0x200, "Бета", 1, 1, 1, 1, 1, null)]);
+        _groups.OrderLeave("Альфа", DateTime.UtcNow);
+
+        Tick();
+        Tick();
+
+        // Группы у Альфы уже нет, но приказ «выйти» исполнен один раз; другого сторож не делает
+        Assert.Equal(["party-leave"], _actions.Calls.Where(c => c.StartsWith("party")).ToList());
+        Assert.False(_groups.HasLeaveOrder("Альфа", DateTime.UtcNow));
+    }
+
+    [Fact]
+    public void Leave_order_of_a_character_outside_the_party_is_just_dropped()
+    {
+        _groups.SetGroups([]);
+        _groups.OrderLeave("Альфа", DateTime.UtcNow);
+
+        Tick();
+
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("party"));
+        Assert.False(_groups.HasLeaveOrder("Альфа", DateTime.UtcNow));
+    }
+
+    [Theory]
+    [InlineData(BotMode.FarmMobs)]
+    [InlineData(BotMode.GatherResources)]
+    [InlineData(BotMode.Follow)]
+    [InlineData(BotMode.Clicker)]
+    public void Party_is_kept_in_any_mode_of_the_started_bot(BotMode mode)
+    {
+        var brain = BotModes.Create(mode, new ActionRunner(new GameControl(_actions, driver: new FakeDriver(_actions, _me)), NullLogger.Instance),
+            new ClassSkills(), new BotSettings { Mode = mode }, NullLogger.Instance, random: new Random(1), leaders: _leaders, groups: _groups,
+            alert: _alerts.Add, land: FakeLand.Flat());
+
+        for (var i = 0; i < 4; i++)
+        {
+            _mate.Wait(0.25);
+            _leaders.Publish(_mate.Snapshot());
+            brain.Tick(_me.Wait(0.25).Snapshot());
+        }
+
+        Assert.Equal(["party-loot free", $"party-invite {_mate.Wid:X}"], _actions.Calls.Where(c => c.StartsWith("party")).ToList());
     }
 }

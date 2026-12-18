@@ -1,21 +1,23 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Notes.Core.Settings;
 
 namespace Notes.Core.Brain.Group;
 
-/// <summary>Вкладка окна в группе: ник, имя группы, запущен ли на ней бот в режиме квестов.</summary>
+/// <summary>Участник группы: ник, ключ группы (её номер) и запущен ли на его вкладке бот.</summary>
 public sealed record GroupTab(string Nick, string Group, bool Started);
 
 /// <summary>Что сторож пати сейчас думает — для страницы заданий: строка про группу, предупреждение, кого нет на связи.</summary>
 public sealed record GroupStatus(string Group, string Line, string? Warning, IReadOnlyList<string> Missing);
 
 /// <summary>
-/// Табло группы: вкладки одного окна бота с одним именем группы (<see cref="Settings.GroupSettings"/>) — одна группа. Одно на процесс
-/// (<see cref="Shared"/>), рядом с <see cref="Follow.LeaderBoard"/>: вкладки других окон бота — посторонние. Здесь только то, что
-/// должно пережить мозг (при перезаходе вкладки он новый): состав группы по порядку появления вкладок, «кто кого когда пригласил»,
-/// «с какого времени нет на связи» и «сообщили ли об этом», WID знакомых персонажей. Решает сторож (<see cref="PartyKeeper"/>), табло
-/// только помнит. Потокобезопасно: пишут потоки разных вкладок.
+/// Табло групп: состав групп окна приходит из книги (<see cref="GroupBook"/>, <see cref="SetGroups"/>), ключ группы — её номер. Одно
+/// на процесс (<see cref="Shared"/>), рядом с <see cref="Follow.LeaderBoard"/>: вкладки других окон бота — посторонние. Здесь только
+/// то, что должно пережить мозг (при перезаходе вкладки он новый): состав по порядку книги (первый — лидер), у кого запущен бот,
+/// «кто кого когда пригласил», «с какого времени нет на связи» и «сообщили ли об этом», WID знакомых персонажей, приказы «выйти из
+/// пати», когда в последний раз передавали лидерство. Решает сторож (<see cref="PartyKeeper"/>), табло только помнит.
+/// Потокобезопасно: пишут потоки разных вкладок.
 /// </summary>
 public sealed class GroupBoard
 {
@@ -27,10 +29,16 @@ public sealed class GroupBoard
 
     public const int MaxRebuilds = 2;
 
+    /// <summary>Приказ «выйти из пати» исполняется не позже, чем через столько: потом он уже не про то, что видит игрок.</summary>
+    public static readonly TimeSpan LeaveOrderLife = TimeSpan.FromSeconds(10);
+
     public static GroupBoard Shared { get; } = new();
 
     private readonly object _lock = new();
-    private readonly List<GroupTab> _tabs = [];
+    private List<GroupInfo> _groups = [];
+    private readonly HashSet<string> _started = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTime> _leaveOrders = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTime> _leaderGiven = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, uint> _wids = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string From, string To), DateTime> _invited = [];
     private readonly Dictionary<string, DateTime> _missingSince = new(StringComparer.OrdinalIgnoreCase);
@@ -45,49 +53,114 @@ public sealed class GroupBoard
 
     private readonly Dictionary<string, Episode> _episodes = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// Вкладка сообщает: ник, имя группы (пусто — вкладка сама по себе) и запущена ли. Порядок вкладок — как они впервые сообщили;
-    /// повторное сообщение меняет имя и «запущена», место не меняет.
-    /// </summary>
-    public void Report(string nick, string group, bool started)
+    /// <summary>Состав групп из книги (при каждой её правке). Приглашения, таймеры и «запущена» оставшихся не сбрасываются.</summary>
+    public void SetGroups(IReadOnlyList<GroupInfo> groups)
     {
-        if (nick.Length == 0)
-            return;
-        group = group.Trim();
         lock (_lock)
         {
-            var at = _tabs.FindIndex(t => Same(t.Nick, nick));
-            var tab = new GroupTab(nick, group, started);
-            if (at < 0)
-                _tabs.Add(tab);
-            else
-                _tabs[at] = tab;
-            // Не запущена — на странице не должно висеть последнее «пати собрана»
-            if (!started)
-                _status.Remove(nick);
+            _groups = groups.Select(g => g.Copy()).ToList();
+            foreach (var gone in _status.Keys.Where(n => GroupOfLocked(n).Length == 0).ToList())
+                _status.Remove(gone);
         }
     }
 
-    /// <summary>Вкладку закрыли — в группе её больше нет (ни состава, ни таймера «нет на связи»).</summary>
+    /// <summary>Ключ группы (её номер) персонажа; пусто — не в группе.</summary>
+    public string GroupOf(string nick)
+    {
+        lock (_lock)
+            return GroupOfLocked(nick);
+    }
+
+    private string GroupOfLocked(string nick)
+        => _groups.FirstOrDefault(g => g.Members.Any(m => Same(m, nick)))?.Id.ToString() ?? "";
+
+    /// <summary>Сколько минут ждать вылетевшего в группе <paramref name="group"/> (ключ); группы нет — по умолчанию.</summary>
+    public int WaitMinutesOf(string group)
+    {
+        lock (_lock)
+            return _groups.FirstOrDefault(g => g.Id.ToString() == group)?.WaitMinutes ?? GroupBook.DefaultWait;
+    }
+
+    /// <summary>Вкладка сообщает, запущен ли на ней бот. Состав группы это не меняет.</summary>
+    public void Report(string nick, bool started)
+    {
+        if (nick.Length == 0)
+            return;
+        lock (_lock)
+        {
+            if (started)
+                _started.Add(nick);
+            else
+            {
+                _started.Remove(nick);
+                // Не запущена — на странице не должно висеть последнее «пати собрана»
+                _status.Remove(nick);
+            }
+        }
+    }
+
+    /// <summary>Вкладку закрыли — «запущена» и таймер «нет на связи» снимаются; из группы он не выбывает (его пати остальным не чужая).</summary>
     public void Remove(string nick)
     {
         lock (_lock)
         {
-            _tabs.RemoveAll(t => Same(t.Nick, nick));
+            _started.Remove(nick);
             _status.Remove(nick);
             _missingSince.Remove(nick);
             _told.Remove(nick);
         }
     }
 
-    /// <summary>Вкладки группы <paramref name="group"/> (без учёта регистра) по порядку появления; пустое имя — никого.</summary>
+    /// <summary>Участники группы <paramref name="group"/> (ключ) в порядке книги — первый лидер; пустой ключ — никого.</summary>
     public IReadOnlyList<GroupTab> Members(string group)
     {
         group = group.Trim();
         if (group.Length == 0)
             return [];
         lock (_lock)
-            return _tabs.Where(t => string.Equals(t.Group, group, StringComparison.OrdinalIgnoreCase)).ToList();
+            return _groups.FirstOrDefault(g => g.Id.ToString() == group)?.Members.Select(m => new GroupTab(m, group, _started.Contains(m))).ToList() ?? [];
+    }
+
+    /// <summary>Приказ «выйти из пати» для <paramref name="nick"/> (убран из группы): живёт <see cref="LeaveOrderLife"/>.</summary>
+    public void OrderLeave(string nick, DateTime now)
+    {
+        lock (_lock)
+            _leaveOrders[nick] = now;
+    }
+
+    /// <summary>Есть ли для <paramref name="nick"/> свежий приказ «выйти из пати»; протухший снимается.</summary>
+    public bool HasLeaveOrder(string nick, DateTime now)
+    {
+        lock (_lock)
+        {
+            if (!_leaveOrders.TryGetValue(nick, out var at))
+                return false;
+            if (now - at <= LeaveOrderLife)
+                return true;
+            _leaveOrders.Remove(nick);
+            return false;
+        }
+    }
+
+    /// <summary>Приказ исполнен (или выполнять нечего) — снять.</summary>
+    public void ClearLeaveOrder(string nick)
+    {
+        lock (_lock)
+            _leaveOrders.Remove(nick);
+    }
+
+    /// <summary>Лидерство группы передавали в <paramref name="at"/> (время снимка).</summary>
+    public void LeaderGiven(string group, DateTime at)
+    {
+        lock (_lock)
+            _leaderGiven[group] = at;
+    }
+
+    /// <summary>Когда в последний раз передавали лидерство группы; null — не передавали.</summary>
+    public DateTime? LeaderGivenAt(string group)
+    {
+        lock (_lock)
+            return _leaderGiven.TryGetValue(group, out var at) ? at : null;
     }
 
     /// <summary>Запомнить WID персонажа, увиденного в снимке: ник и WID не меняются, а снимок вкладки бывает устаревшим.</summary>

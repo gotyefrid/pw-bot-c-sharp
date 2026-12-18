@@ -9,7 +9,7 @@ namespace Notes.Core.Brain.Group;
 /// <summary>Вкладка группы глазами сторожа: ник, запущена ли, свежий снимок (null — не на связи).</summary>
 public sealed record KeeperMate(string Nick, bool Started, WorldState? World);
 
-public enum KeeperKind { None, Leave, Loot, Invite, Accept }
+public enum KeeperKind { None, Leave, Loot, Invite, Accept, Leader }
 
 /// <summary>
 /// Решение сторожа: что отправить (<see cref="Action"/>), что написать (<see cref="Status"/> — для страницы и строки окна,
@@ -21,6 +21,7 @@ public sealed record KeeperDecision(KeeperKind Kind, string Status)
     public string? Log { get; init; }
     /// <summary>Кого зовём (ник).</summary>
     public string? Mate { get; init; }
+    /// <summary>Кому передаём лидерство (ник).</summary>
     /// <summary>Какое приглашение принимаем: лидер и номер.</summary>
     public (uint Leader, uint Id, DateTime Sent)? Invite { get; init; }
     /// <summary>Что игроку стоит знать, не мешая работе (на страницу и в лог).</summary>
@@ -38,6 +39,9 @@ public sealed class KeeperMemory
 
     /// <summary>С какого времени держится «моя пати меньше другой пати своих» (null — не держится).</summary>
     public DateTime? SmallerSince { get; set; }
+
+    /// <summary>С какого времени держится «я лидер пати, а выбранный лидер группы — другой, он в ней» (null — не держится).</summary>
+    public DateTime? GiveSeen { get; set; }
 
     /// <summary>С какого времени у моей пати виден случайный раздел лута (null — не виден).</summary>
     public DateTime? RandomLootSince { get; set; }
@@ -78,14 +82,18 @@ public static class PartyKeeper
     /// </summary>
     public static readonly TimeSpan Hold = TimeSpan.FromSeconds(2);
 
+    /// <summary>Лидерство одной группы передаём не чаще: сервер не терпит передач подряд.</summary>
+    public static readonly TimeSpan LeaderGap = TimeSpan.FromSeconds(30);
+
     public const int Capacity = 10;
     public const int AcceptTries = 3;
 
     /// <param name="me">Свежий снимок своего персонажа.</param>
     /// <param name="tabs">Вкладки группы по порядку, среди них и своя.</param>
     /// <param name="busy">Команда пати уже ждёт итога — ничего не отправляем.</param>
+    /// <param name="canGiveLeader">Профиль умеет передавать лидерство (<see cref="Profiles.Capability.PartyLeader"/>).</param>
     public static KeeperDecision Decide(WorldState me, string group, IReadOnlyList<KeeperMate> tabs, GroupBoard board, KeeperMemory memory,
-        DateTime now, bool busy)
+        DateTime now, bool busy, bool canGiveLeader = true)
     {
         var myNick = me.Host.Name;
         var nicks = tabs.Select(t => t.Nick).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -118,6 +126,8 @@ public static class PartyKeeper
             return Result(KeeperKind.None, "осматриваюсь: вкладки группы подключаются");
         if (!party.InParty || chosen is not { } other || other == party.LeaderWid)
             memory.SmallerSince = null;
+        if (!party.InParty)
+            memory.GiveSeen = null;
         if (!party.InParty || party.FreeLoot != false)
             memory.RandomLootSince = null;
         if (party.InParty)
@@ -150,6 +160,28 @@ public static class PartyKeeper
                         return Leave("раздел лута у пати случайный, готовой его не сменить — выхожу, соберёмся заново со свободным", "пересобираю пати: лут не свободный");
                     warning = "раздел лута у пати случайный, а пересборка не помогла (или была недавно) — оставляю как есть";
                 }
+            }
+
+            // Выбранный лидер группы (первый в составе) — не лидер пати, а мы лидер: передать ему лидерство (после вылета игра отдала его
+            // другому — он вернулся; или выбрали другого в окне). Пати и раздел лута те же
+            var wantTab = party.LeaderWid == me.Host.Wid && tabs.Count > 0 && !Same(tabs[0].Nick, myNick) ? tabs[0] : null;
+            var wantWid = wantTab is null ? 0 : WidOf(wantTab);
+            if (wantTab is not { Started: true, World: not null } || wantWid == 0 || party.Members.All(m => m.Wid != wantWid))
+                memory.GiveSeen = null;
+            else if (!canGiveLeader)
+                warning = "на этом сервере передавать лидерство не умею: лидер сменится, когда пати соберётся заново";
+            else
+            {
+                memory.GiveSeen ??= now;
+                if (now - memory.GiveSeen.Value < Hold)
+                    return Result(KeeperKind.None, $"сверяю лидера пати: передам лидерство {wantTab.Nick}");
+                if (board.LeaderGivenAt(group) is { } given && now - given < LeaderGap)
+                    return Result(KeeperKind.None, $"лидерство уже передавали: жду {LeaderGap.TotalSeconds:0} с между передачами");
+                return new KeeperDecision(KeeperKind.Leader, $"передаю лидерство {wantTab.Nick}")
+                {
+                    Action = new PartyLeaderAction(wantWid, wantTab.Nick), Mate = wantTab.Nick, Warning = warning,
+                    Log = $"передаю лидерство в пати: {wantTab.Nick} — лидер группы",
+                };
             }
         }
 
@@ -276,6 +308,9 @@ public static class PartyKeeper
             case KeeperKind.Loot:
                 memory.LootSent = true;
                 break;
+            case KeeperKind.Leader:
+                board.LeaderGiven(board.GroupOf(myNick), now);
+                break;
             case KeeperKind.Invite:
                 board.Invited(myNick, decision.Mate!, now);
                 break;
@@ -288,6 +323,8 @@ public static class PartyKeeper
         }
     }
 
+    private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
     // Приглашаемый должен быть на той же карте, что и зовущий (сервер иначе отказывает)
-    private static bool SameMap(WorldState a, WorldState b) => a.MapFolder == b.MapFolder && a.Map?.Id == b.Map?.Id;
+    internal static bool SameMap(WorldState a, WorldState b) => a.MapFolder == b.MapFolder && a.Map?.Id == b.Map?.Id;
 }

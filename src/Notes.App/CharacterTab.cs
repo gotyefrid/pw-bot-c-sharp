@@ -195,11 +195,6 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         CancelLaunchCommand = new RelayCommand(CancelLaunch, () => IsLaunching);
         LaunchOwnCommand = new RelayCommand(LaunchOwn, () => CanOpenCharacters && _wanted is not null);
 
-        // Вкладка ещё не подключена (клиент подключается дольше, чем «осматриваюсь» у сторожей): её персонаж уже свой в группе,
-        // иначе остальные сочли бы его пати чужой и вышли из неё
-        if (_wanted is { } wanted)
-            GroupBoard.Shared.Report(wanted, _config.GroupOf(_profile.Id, wanted), false);
-
         _log.Info("Запущено");
     }
 
@@ -554,7 +549,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         }
 
         var resume = new Resume(connection.Pid, connection.Bot?.Brain.Part<IRouteProgress>()?.Index);
-        _holdStarted = Settings.Mode == BotMode.LevelUp;
+        _holdStarted = true;
         Disconnect();
 
         _log.Info($"Переподключаю {account.Nick}");
@@ -939,7 +934,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     /// последней — сохранить файл и отдать копию работающему боту. Поле не переписывается на ходу (иначе «1» по дороге к «100»
     /// сразу стало бы 5) — границы применяет копия для бота.
     /// </summary>
-    // Табло группы (сторож пати): ник, имя группы и запущена ли вкладка в режиме квестов. При перезаходе вкладка из группы не
+    // Табло группы (сторож пати): ник и запущена ли вкладка (в любом режиме). При перезаходе вкладка из группы не
     // выпадает — остаётся «запущенной», пока не вернётся (_holdStarted); «Стоп» и неудачный перезаход снимают отметку
     private bool _holdStarted;
 
@@ -947,7 +942,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     {
         if ((Nick ?? _wanted) is not { Length: > 0 } nick || Nick is null && started is null)
             return;
-        GroupBoard.Shared.Report(nick, Settings.Group.Name, started ?? (_holdStarted || IsRunning && Settings.Mode == BotMode.LevelUp));
+        GroupBoard.Shared.Report(nick, started ?? (_holdStarted || IsRunning));
     }
 
     private void SettingsEdited()
@@ -1383,8 +1378,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         // «Задания»: варианты списка «не брать» — из «Доступных», их читаем, пока выбран этот режим. Ушли из режима — не читаем,
         // кроме запущенного бота: он сам просит задания каждый тик, пока работает
         // «Следовать»: журнал нужен и помощнику, и главному, у которого его просит помощник другой вкладки
-        // Приглашения в пати — только группе вкладок в режиме квестов (и если сервер умеет собирать пати)
-        _connection.Requests.PartyInvites = Settings.Mode == BotMode.LevelUp && Settings.Group.Name.Trim().Length > 0
+        // Приглашения в пати — только персонажу из группы (и если сервер умеет собирать пати); режим не важен
+        _connection.Requests.PartyInvites = GroupBoard.Shared.GroupOf(w.Host.Name).Length > 0
                                             && _profile.Capabilities.Has(Capability.Party);
         if (Settings.Mode is BotMode.LevelUp or BotMode.Follow || LeaderBoard.Shared.QuestsWanted(w.Host.Name, w.Time))
             _connection.Requests.Quests = true;

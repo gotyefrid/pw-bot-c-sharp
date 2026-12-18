@@ -17,7 +17,7 @@ namespace Notes.Probe;
 /// <summary>
 /// Опыт: сторож пати (<see cref="PartyKeeper"/>) без бота и заданий — на двух-трёх клиентах сразу, один процесс. Каждые 250 мс читает
 /// мир каждого клиента, решает за него и шлёт команду пати. ШЛЁТ КОМАНДЫ В ИГРУ — запускает тот, кто отвечает за этих персонажей.
-/// partykeep PID PID [PID] [--seconds N] [--group ИМЯ]
+/// partykeep PID PID [PID] [--seconds N]
 /// </summary>
 internal static class PartyKeepCommands
 {
@@ -38,10 +38,10 @@ internal static class PartyKeepCommands
         var clients = NativeWindows.FindClientProcesses();
         var pids = args.Select(a => int.TryParse(a, out var n) ? n : -1).Where(clients.Contains).Distinct().ToList();
         var seconds = Arg(args, "--seconds", 60);
-        var group = args.SkipWhile(a => a != "--group").Skip(1).FirstOrDefault() ?? "проба";
+        var group = "1"; // группа пробы — одна, её номер
         if (pids.Count < 2)
         {
-            Console.WriteLine("❌ нужно: partykeep PID PID [PID] [--seconds N] [--group ИМЯ] — PID запущенных клиентов");
+            Console.WriteLine("❌ нужно: partykeep PID PID [PID] [--seconds N] — PID запущенных клиентов");
             return 2;
         }
 
@@ -68,9 +68,10 @@ internal static class PartyKeepCommands
             var board = new GroupBoard();
             foreach (var tab in tabs)
                 tab.World = tab.Reader.Read();
+            board.SetGroups([new Notes.Core.Settings.GroupInfo { Id = 1, Server = profile.Data.Id, Members = tabs.Select(t => t.World!.Host.Name).ToList() }]);
             foreach (var tab in tabs)
-                board.Report(tab.World!.Host.Name, group, true);
-            Console.WriteLine($"Группа «{group}»: {string.Join(", ", tabs.Select(t => $"{t.World!.Host.Name} (PID {t.Game.Pid})"))}; {seconds} с");
+                board.Report(tab.World!.Host.Name, true);
+            Console.WriteLine($"Группа {group}: {string.Join(", ", tabs.Select(t => $"{t.World!.Host.Name} (PID {t.Game.Pid})"))}; {seconds} с");
 
             var watch = System.Diagnostics.Stopwatch.StartNew();
             while (watch.Elapsed.TotalSeconds < seconds)

@@ -30,11 +30,10 @@ public sealed class BotSettings
     private RepairSettings _repair = new();
     private FollowSettings _follow = new();
     private WalkSettings _walk = new();
-    private GroupSettings _group = new();
 
     public BotSettings()
     {
-        foreach (var part in new SettingsPart[] { _target, _combat, _loot, _potions, _meditation, _pet, _route, _clicker, _quests, _expDrain, _repair, _follow, _walk, _group })
+        foreach (var part in new SettingsPart[] { _target, _combat, _loot, _potions, _meditation, _pet, _route, _clicker, _quests, _expDrain, _repair, _follow, _walk })
             part.PropertyChanged += PartChanged;
     }
 
@@ -78,7 +77,6 @@ public sealed class BotSettings
     public WalkSettings Walk { get => _walk; set => Part(ref _walk, value); }
 
     /// <summary>Группа вкладок: собираются в пати и держат её (режим «Выполнение квестов»).</summary>
-    public GroupSettings Group { get => _group; set => Part(ref _group, value); }
 
     // Часть заменили целиком (чтение файла, Normalize): слушаем новую
     private void Part<T>(ref T field, T value) where T : SettingsPart
@@ -183,7 +181,6 @@ public sealed class BotSettings
         Repair ??= new();
         Follow ??= new();
         Walk ??= new();
-        Group ??= new();
 
         Target.MobNames = MobNameFilter.Clean(Target.MobNames);
         Target.MobTimeoutSeconds = Clamp(Target.MobTimeoutSeconds, 10, 3600);
@@ -235,8 +232,6 @@ public sealed class BotSettings
         Follow.Leader = Follow.Leader?.Trim() ?? "";
         Follow.Distance = Clamp(Follow.Distance, FollowSettings.MinDistance, FollowSettings.MaxDistance);
         Walk.AggroMargin = Clamp(Walk.AggroMargin, 0, 30);
-        Group.Name = Group.Name?.Trim() ?? "";
-        Group.WaitMinutes = Clamp(Group.WaitMinutes, 1, 240);
         ExpDrain.MaxLevel = Clamp(ExpDrain.MaxLevel, 1, 150);
         ExpDrain.StartPercent = Clamp(ExpDrain.StartPercent, 1, 100);
         // «До» не меньше «от» — не правим молча (окно поменяло бы второе поле само), слив пишет об этом в лог
@@ -632,24 +627,6 @@ public sealed class QuestSettings : SettingsPart
     private static bool Same(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
 }
 
-/// <summary>
-/// «Следовать»: за кем идти (главный — персонаж другой вкладки этого окна бота) и что за ним повторять. Бой у помощника — из
-/// «Общего».
-/// </summary>
-/// <summary>
-/// Группа: вкладки одного окна бота с одним именем собираются в пати и держат её, пока на них нажат «Старт» в режиме
-/// «Выполнение квестов» (<see cref="Brain.Group.PartyKeeper"/>). Пустое имя — вкладка сама по себе, пати не собирает.
-/// </summary>
-public sealed class GroupSettings : SettingsPart
-{
-    private string _name = "";
-    /// <summary>Имя группы: вкладки с одним именем (без учёта регистра) — одна группа.</summary>
-    public string Name { get => _name; set => Set(ref _name, value ?? ""); }
-
-    private int _waitMinutes = 10;
-    /// <summary>Сколько минут ждать вылетевшего, прежде чем сообщить в Telegram, что он не вернулся.</summary>
-    public int WaitMinutes { get => _waitMinutes; set => Set(ref _waitMinutes, value); }
-}
 
 /// <summary>Наш путь (вкладка «Общее», карточка «Автопуть»). Старый ключ «smart» в файлах настроек просто пропускается.</summary>
 public sealed class WalkSettings : SettingsPart
@@ -692,6 +669,10 @@ public sealed class WalkSettings : SettingsPart
     public bool UseFlight { get => _useFlight; set => Set(ref _useFlight, value); }
 }
 
+/// <summary>
+/// «Следовать»: за кем идти (главный — персонаж другой вкладки этого окна бота) и что за ним повторять. Бой у помощника — из
+/// «Общего».
+/// </summary>
 public sealed class FollowSettings : SettingsPart
 {
     public const float MinDistance = 0.1f;

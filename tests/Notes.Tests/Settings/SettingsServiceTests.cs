@@ -111,21 +111,6 @@ public class SettingsServiceTests : IDisposable
     }
 
     [Fact]
-    public void GroupOfReadsGroupFromCharacterFileWithoutSwitching()
-    {
-        var first = new SettingsService(new AppSettings(_folder), NullLogger.Instance);
-        first.SwitchTo(Server, "Ромашка");
-        first.Current.Group.Name = "Звезда";
-        first.SaveCurrent();
-
-        var other = new SettingsService(new AppSettings(_folder), NullLogger.Instance);
-
-        Assert.Equal("Звезда", other.GroupOf(Server, "Ромашка"));
-        Assert.Equal("", other.GroupOf(Server, "Нет такого"));
-        Assert.Null(other.Character);
-    }
-
-    [Fact]
     public void TabsShareAppSettingsButNotCharacters()
     {
         var app = new AppSettings(_folder);

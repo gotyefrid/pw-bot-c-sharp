@@ -49,7 +49,7 @@ internal static class QuestPageState
 
         var ui = ControlCommands.OnUi(() => new UiState(
             Copy(tab.Settings.Quests), tab.QuestOrders.State, tab.IsRunning ? conn.Bot?.Brain.Part<IQuestReport>()?.Report : null,
-            tab.BotState, tab.IsRunning, BotModes.Title(tab.Mode), tab.TabTitle, tab.Settings.Group.Name.Trim()));
+            tab.BotState, tab.IsRunning, BotModes.Title(tab.Mode), tab.TabTitle, GroupBoard.Shared.GroupOf(tab.Nick ?? "")));
 
         var view = new JObject
         {

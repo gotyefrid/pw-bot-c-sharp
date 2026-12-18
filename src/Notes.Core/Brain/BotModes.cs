@@ -57,13 +57,16 @@ public static class BotModes
         _ => "Бить мобов",
     };
 
+    // Сторож пати стоит первым в каждом режиме: группа окна держит пати у запущенного бота, чем бы он ни занимался (хода не занимает)
+    private static PartyKeeperBehavior Keeper(LeaderBoard? leaders, GroupBoard? groups) => new(leaders ?? LeaderBoard.Shared, groups ?? GroupBoard.Shared);
+
     /// <summary>Собрать режим: мозг (<see cref="BotBrain"/>) один, режимы отличаются набором поведений и их порядком.</summary>
     /// <param name="routeStart">Обход: с какой точки начинать (с 0) — выбранная в окне.</param>
     /// <param name="random">Паузы и разброс; тесты задают свой, чтобы ход повторялся.</param>
     /// <param name="quests">Прокачка: где мобы и NPC; нет — без точек (идти можно только к тем, кого видно).</param>
     /// <param name="stats">Куда писать статистику (персонажа); нет — не ведём.</param>
-    /// <param name="leaders">«Следовать»: где брать снимки главного; нет — общее табло окна (<see cref="LeaderBoard.Shared"/>).</param>
-    /// <param name="groups">«Выполнение квестов»: табло группы (<see cref="GroupBoard.Shared"/> по умолчанию) — сторож пати.</param>
+    /// <param name="leaders">Где брать снимки других вкладок («Следовать» — главного, сторож пати — своих); нет — общее табло окна (<see cref="LeaderBoard.Shared"/>).</param>
+    /// <param name="groups">Табло групп (<see cref="GroupBoard.Shared"/> по умолчанию) — сторож пати, он первый в каждом режиме.</param>
     /// <param name="gone">Блокнот ресурсов: что пропало у нас на глазах (обход ждёт появления у точки); нет — не ждём.</param>
     /// <param name="drainMark">Отметка «слив опыта идёт» (переживает перезапуск); нет — слив только по порогу.</param>
     /// <param name="alert">Куда писать «бот стоит, нужна помощь» (Telegram); нет — только в лог.</param>
@@ -86,11 +89,11 @@ public static class BotModes
         var tools = gatherTools ?? [];
         return mode switch
         {
-            BotMode.GatherResources => GatherResources(context, tools, routeStart),
-            BotMode.Clicker => Clicker(context),
+            BotMode.GatherResources => GatherResources(context, tools, routeStart, Keeper(leaders, groups)),
+            BotMode.Clicker => Clicker(context, Keeper(leaders, groups)),
             BotMode.LevelUp => LevelUp(context, quests ?? new QuestGuide(GuidePoints.Empty), leaders ?? LeaderBoard.Shared, groups ?? GroupBoard.Shared),
-            BotMode.Follow => Follow(context, leaders ?? LeaderBoard.Shared),
-            _ => FarmMobs(context, tools),
+            BotMode.Follow => Follow(context, leaders ?? LeaderBoard.Shared, Keeper(leaders, groups)),
+            _ => FarmMobs(context, tools, Keeper(leaders, groups)),
         };
     }
 
@@ -108,10 +111,10 @@ public static class BotModes
     }
 
     /// <summary>Кликер: только сценарий из списка — без банок, пета и боя (банка — шагом с условием «HP меньше %»).</summary>
-    private static BotBrain Clicker(BrainContext context)
+    private static BotBrain Clicker(BrainContext context, PartyKeeperBehavior keeper)
     {
         var clicker = new ClickerBehavior();
-        return new BotBrain(context, [clicker], main: clicker);
+        return new BotBrain(context, [keeper, clicker], main: clicker);
     }
 
     /// <summary>
@@ -146,11 +149,11 @@ public static class BotModes
     /// → задания за главным (взять и сдать у NPC рядом) → скиллы за главным (у того же учителя) → окна, которые открыла игра (один
     /// вариант — ответить им, несколько — закрыть) → идти за главным.
     /// </summary>
-    private static BotBrain Follow(BrainContext context, LeaderBoard leaders)
+    private static BotBrain Follow(BrainContext context, LeaderBoard leaders, PartyKeeperBehavior keeper)
     {
         var follow = new FollowBehavior(leaders);
         return new BotBrain(context,
-            [new FollowJumpBehavior(leaders), new FollowFlightBehavior(leaders), new SurvivalBehavior(), new FollowPortalBehavior(leaders), new UselessCastBehavior(), new PetSkillBehavior(), new PetBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true),
+            [keeper, new FollowJumpBehavior(leaders), new FollowFlightBehavior(leaders), new SurvivalBehavior(), new FollowPortalBehavior(leaders), new UselessCastBehavior(), new PetSkillBehavior(), new PetBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true),
              new LootBehavior(), new FollowTeleportBehavior(leaders), new AssistBehavior(leaders), new FollowQuestBehavior(leaders), new FollowSkillsBehavior(leaders), new GameDialogBehavior(), follow],
             main: follow);
     }
@@ -162,14 +165,14 @@ public static class BotModes
     /// «встать и вернуться»; пока встаёт и летит, ход у него.
     /// Слив опыта — за ним: пока он идёт, ход всегда у него, остальные не ходят (и пета не зовут, и банки не пьют).
     /// </summary>
-    private static BotBrain FarmMobs(BrainContext context, IReadOnlyCollection<uint> tools)
+    private static BotBrain FarmMobs(BrainContext context, IReadOnlyCollection<uint> tools, PartyKeeperBehavior keeper)
     {
         // Центр фарма и радиус — только у этого режима: пет не призвался — отойти в центр, бить — в радиусе, после смерти и ремонта — назад
         var home = new FarmHome();
         var combat = new CombatBehavior(area: home.InArea);
         var afterDeath = new DeathReturnBehavior(home.FarmSpot);
         return new BotBrain(context,
-            [home, afterDeath, new RepairBehavior(home.FarmSpot, SavedRepairNpc), new StartTripBehavior(home), new ExpDrainBehavior(new DeathDrain(afterDeath), home.FarmSpot), new SurvivalBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(home), new PetSkillBehavior(), new PetBehavior(home.Center), new MeditationBehavior(home.FarmSpot, MeditationPoint), new TicketBehavior(), new StashBehavior(), new GatherBehavior(tools, new FarmAreaScope(home)),
+            [keeper, home, afterDeath, new RepairBehavior(home.FarmSpot, SavedRepairNpc), new StartTripBehavior(home), new ExpDrainBehavior(new DeathDrain(afterDeath), home.FarmSpot), new SurvivalBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(home), new PetSkillBehavior(), new PetBehavior(home.Center), new MeditationBehavior(home.FarmSpot, MeditationPoint), new TicketBehavior(), new StashBehavior(), new GatherBehavior(tools, new FarmAreaScope(home)),
              combat, new LootBehavior(), new ReturnBehavior(home)],
             main: combat);
     }
@@ -181,12 +184,12 @@ public static class BotModes
     /// (бьём только напавших, опасных — никогда) → лут → к следующей точке. «После смерти» — включено «встать и вернуться»: встать в городе и долететь
     /// до точки, у которой погибли (дальше обход как обычно); выключено — стоп; пока встаёт и летит, ход у него.
     /// </summary>
-    private static BotBrain GatherResources(BrainContext context, IReadOnlyCollection<uint> tools, int routeStart)
+    private static BotBrain GatherResources(BrainContext context, IReadOnlyCollection<uint> tools, int routeStart, PartyKeeperBehavior keeper)
     {
         var combat = new CombatBehavior(defendOnly: true, leaveDangerous: true);
         var route = new RouteBehavior(tools, routeStart);
         return new BotBrain(context,
-            [new DeathReturnBehavior(route.AfterDeath), new RepairBehavior(_ => null, SavedRepairNpc), new SurvivalBehavior(), new UselessCastBehavior(), new EscapeBehavior(route), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(stepAside: true),
+            [keeper, new DeathReturnBehavior(route.AfterDeath), new RepairBehavior(_ => null, SavedRepairNpc), new SurvivalBehavior(), new UselessCastBehavior(), new EscapeBehavior(route), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(stepAside: true),
              new MeditationBehavior(seat: MeditationPoint), new TicketBehavior(), new StashBehavior(), new GatherBehavior(tools, route, petAhead: true), combat, new LootBehavior(), route],
             main: combat);
     }

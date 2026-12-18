@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain.Group;
+using Notes.Core.Settings;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
@@ -16,7 +17,8 @@ namespace Notes.Tests.Brain.Group;
 /// </summary>
 public class PartyKeeperTests
 {
-    private const string Group = "Тест";
+    // Ключ группы на табло — её номер
+    private const string Group = "1";
 
     /// <summary>Подделка мира: вкладки группы, пати на «сервере», приглашения у каждой вкладки.</summary>
     private sealed class Sim
@@ -29,6 +31,7 @@ public class PartyKeeperTests
             public bool Online { get; set; } = true;
             public MapInfo? Map { get; set; }
             public bool InGroup { get; set; } = true;
+            public string Key { get; set; } = Group;
             public KeeperMemory Memory { get; } = new();
             public bool FreeLootNext { get; set; }
             public List<(uint Leader, uint Id, DateTime At)> Invites { get; } = [];
@@ -49,6 +52,17 @@ public class PartyKeeperTests
         }
 
         public readonly GroupBoard Board = new();
+        private readonly List<string> _book = [];
+
+        /// <summary>Персонаж — в группе 1 (по порядку записи; первый — выбранный лидер), его бот запущен.</summary>
+        public void Book(string nick)
+        {
+            if (!_book.Contains(nick))
+                _book.Add(nick);
+            Board.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = [.. _book] }]);
+            Board.Report(nick, true);
+        }
+
         public DateTime Now = new(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
         public readonly List<Tab> Tabs = [];
         public readonly List<string> Sent = [];
@@ -63,6 +77,13 @@ public class PartyKeeperTests
             tab.Memory.Since = Now - TimeSpan.FromMinutes(1); // обжились: на «осматриваюсь» после запуска тесты не ждут
             Tabs.Add(tab);
             return tab;
+        }
+
+        /// <summary>Персонаж из группы с ключом <paramref name="key"/> (состав задан <c>Board.SetGroups</c>), бот запущен.</summary>
+        public void Assign(string nick, string key)
+        {
+            By(nick).Key = key;
+            Board.Report(nick, true);
         }
 
         public Tab By(string nick) => Tabs.First(t => t.Nick == nick);
@@ -141,8 +162,8 @@ public class PartyKeeperTests
             return world.Snapshot() with { Time = Now, Map = tab.Map };
         }
 
-        private IReadOnlyList<KeeperMate> Mates(Tab me)
-            => Tabs.Where(t => t.InGroup).Select(t => new KeeperMate(t.Nick, t.Started, SeenBy(me, t))).ToList();
+        public IReadOnlyList<KeeperMate> Mates(Tab me)
+            => Board.Members(me.Key).Select(m => By(m.Nick)).Where(t => t.InGroup).Select(t => new KeeperMate(t.Nick, t.Started, SeenBy(me, t))).ToList();
 
         private WorldState? SeenBy(Tab me, Tab t)
         {
@@ -160,7 +181,7 @@ public class PartyKeeperTests
             foreach (var tab in Tabs.Where(t => t.InGroup && t.Started && t.Online).ToList())
             {
                 PartyKeeper.Settle(Snapshot(tab), Mates(tab), Board);
-                var decision = PartyKeeper.Decide(Snapshot(tab), Group, Mates(tab), Board, tab.Memory, Now, busy: false);
+                var decision = PartyKeeper.Decide(Snapshot(tab), tab.Key, Mates(tab), Board, tab.Memory, Now, busy: false);
                 Decisions.Add(decision);
                 if (decision.Action is null)
                     continue;
@@ -189,6 +210,16 @@ public class PartyKeeperTests
             {
                 case PartyLootAction loot:
                     tab.FreeLootNext = loot.Name.Contains("свободный");
+                    break;
+                case PartyLeaderAction:
+                    var heir = By(decision.Mate!);
+                    if (PartyOf(tab.Wid) is { } led && led.Leader == tab.Wid && led.Members.Contains(heir.Wid))
+                    {
+                        _parties.Remove(led.Leader);
+                        led.Leader = heir.Wid;
+                        _parties[heir.Wid] = led;
+                    }
+
                     break;
                 case PartyLeaveAction:
                     Leave(tab.Wid);
@@ -224,7 +255,7 @@ public class PartyKeeperTests
         b = sim.Add("Бета", 0x200);
         c = sim.Add("Гамма", 0x300);
         foreach (var t in sim.Tabs)
-            sim.Board.Report(t.Nick, Group, true);
+            sim.Book(t.Nick);
         return sim;
     }
 
@@ -265,7 +296,7 @@ public class PartyKeeperTests
     }
 
     [Fact]
-    public void Leader_lost_new_leader_calls_the_returned_one_and_there_is_no_fixed_chief()
+    public void Leader_lost_new_leader_calls_the_returned_one_and_gives_the_leadership_back()
     {
         var sim = Three(out _, out _, out _);
         sim.Run(15);
@@ -279,11 +310,111 @@ public class PartyKeeperTests
         sim.By("Альфа").Online = true;
         sim.Run(40);
 
+        // Выбранный лидер (Альфа) снова в пати — Бета отдаёт ему лидерство, пати та же
         Assert.True(sim.InSameParty("Альфа", "Бета", "Гамма"));
-        Assert.Equal(0x200u, sim.PartyOf(0x100)!.Leader);
+        Assert.Equal(0x100u, sim.PartyOf(0x100)!.Leader);
         Assert.Contains("Бета: пригласить в пати Альфа", sim.Sent);
+        Assert.Single(sim.Sent, s => s.StartsWith("Бета: передать лидерство"));
         Assert.DoesNotContain(sim.Sent, s => s.StartsWith("Бета: выйти") || s.StartsWith("Гамма: выйти"));
     }
+
+    [Fact]
+    public void Chosen_leader_is_not_the_party_leader_leadership_is_given_once_after_two_seconds_and_the_party_stays()
+    {
+        var sim = Three(out _, out _, out _);
+        sim.Join(0x200, 0x200);
+        sim.Join(0x200, 0x100);
+        sim.Join(0x200, 0x300);
+
+        sim.Step();
+        Assert.DoesNotContain(sim.Sent, s => s.Contains("лидерство"));
+        Assert.Contains(sim.Decisions, d => d.Status.Contains("сверяю лидера пати"));
+        sim.Run(6);
+
+        Assert.Equal(["Бета: передать лидерство в пати: Альфа"], sim.Sent);
+        Assert.Equal(0x100u, sim.PartyOf(0x300)!.Leader);
+        Assert.True(sim.InSameParty("Альфа", "Бета", "Гамма"));
+        Assert.True(sim.PartyOf(0x100)!.Free);
+    }
+
+    [Fact]
+    public void Leadership_is_not_given_to_a_member_who_is_not_in_the_party_or_whose_bot_is_stopped_or_gone()
+    {
+        var sim = Three(out var a, out _, out _);
+        // Альфа (выбранный) не в пати, лидер — Бета
+        sim.Join(0x200, 0x200);
+        sim.Join(0x200, 0x300);
+        sim.Run(1);
+        a.Started = false;
+        sim.Join(0x200, 0x100);
+        sim.Run(6);
+        Assert.DoesNotContain(sim.Sent, s => s.Contains("лидерство"));
+
+        a.Started = true;
+        a.Online = false;
+        sim.Run(6);
+        Assert.DoesNotContain(sim.Sent, s => s.Contains("лидерство"));
+    }
+
+    [Fact]
+    public void Leadership_is_given_to_the_chosen_leader_not_more_often_than_every_30_seconds()
+    {
+        var sim = Three(out _, out _, out _);
+        sim.Join(0x200, 0x200);
+        sim.Join(0x200, 0x100);
+        sim.Join(0x200, 0x300);
+        sim.Board.LeaderGiven(Group, sim.Now - TimeSpan.FromSeconds(10));
+
+        sim.Run(15);
+        Assert.DoesNotContain(sim.Sent, s => s.Contains("лидерство"));
+        Assert.Contains(sim.Decisions, d => d.Status.Contains("жду 30 с между передачами"));
+
+        sim.Run(15);
+        Assert.Single(sim.Sent, s => s.Contains("лидерство"));
+    }
+
+    [Fact]
+    public void Server_without_the_leader_command_warns_and_does_not_give_leadership()
+    {
+        var sim = Three(out _, out var b, out _);
+        sim.Join(0x200, 0x200);
+        sim.Join(0x200, 0x100);
+        sim.Join(0x200, 0x300);
+
+        var decision = PartyKeeper.Decide(sim.Snapshot(b), Group, sim.Mates(b), sim.Board, b.Memory, sim.Now, busy: false, canGiveLeader: false);
+
+        Assert.Null(decision.Action);
+        Assert.Contains("передавать лидерство не умею", decision.Warning);
+    }
+
+    [Fact]
+    public void Two_groups_of_two_build_two_separate_parties_and_do_not_invite_strangers()
+    {
+        var sim = new Sim();
+        sim.Add("Альфа", 0x100);
+        sim.Add("Бета", 0x200);
+        sim.Add("Гамма", 0x300);
+        sim.Add("Дельта", 0x400);
+        // Две группы по два: у каждой свой лидер и свой ключ
+        sim.Board.SetGroups([
+            new GroupInfo { Id = 1, Server = "s", Members = ["Альфа", "Бета"] },
+            new GroupInfo { Id = 2, Server = "s", Members = ["Дельта", "Гамма"] },
+        ]);
+        sim.Assign("Альфа", "1");
+        sim.Assign("Бета", "1");
+        sim.Assign("Гамма", "2");
+        sim.Assign("Дельта", "2");
+
+        sim.Run(20);
+
+        Assert.True(sim.InSameParty("Альфа", "Бета"));
+        Assert.True(sim.InSameParty("Дельта", "Гамма"));
+        Assert.False(sim.InSameParty("Альфа", "Гамма"));
+        Assert.Equal(0x100u, sim.PartyOf(0x200)!.Leader);
+        Assert.Equal(0x400u, sim.PartyOf(0x300)!.Leader);
+        Assert.DoesNotContain(sim.Sent, s => s.StartsWith("Альфа: пригласить в пати Гамма") || s.StartsWith("Дельта: пригласить в пати Бета"));
+    }
+
 
     [Fact]
     public void Member_who_left_soon_after_joining_is_invited_again_without_waiting_31_seconds()
@@ -306,8 +437,8 @@ public class PartyKeeperTests
         var sim = new Sim();
         sim.Add("Альфа", 0x100);
         sim.Add("Бета", 0x200);
-        sim.Board.Report("Альфа", Group, true);
-        sim.Board.Report("Бета", Group, true);
+        sim.Book("Альфа");
+        sim.Book("Бета");
         sim.Run(10);
         Assert.True(sim.InSameParty("Альфа", "Бета"));
 
@@ -342,7 +473,7 @@ public class PartyKeeperTests
         sim.Join(0x300, 0x300);
         sim.Join(0x300, 0x400, true);
         sim.Add("Дельта", 0x400);
-        sim.Board.Report("Дельта", Group, true);
+        sim.Book("Дельта");
         // Гамма с Дельтой — две пати по два, ничья: остаётся та, чей лидер раньше по списку (Альфа)
         sim.Run(40);
 
@@ -352,7 +483,7 @@ public class PartyKeeperTests
     }
 
     [Fact]
-    public void Smaller_party_loses_to_bigger_one()
+    public void Smaller_party_loses_to_bigger_one_and_the_chosen_leader_gets_the_leadership()
     {
         var sim = Three(out _, out _, out _);
         sim.Join(0x200, 0x200);
@@ -364,7 +495,9 @@ public class PartyKeeperTests
         sim.Run(40);
 
         Assert.True(sim.InSameParty("Альфа", "Бета", "Гамма"));
-        Assert.Equal(0x200u, sim.PartyOf(0x100)!.Leader);
+
+        // Пати Беты приняла Альфу, и лидерство вернулось выбранному лидеру группы (первому в составе)
+        Assert.Equal(0x100u, sim.PartyOf(0x100)!.Leader);
         Assert.Contains("Бета: пригласить в пати Альфа", sim.Sent);
     }
 
@@ -374,8 +507,8 @@ public class PartyKeeperTests
         var sim = new Sim();
         var a = sim.Add("Альфа", 0x100);
         var b = sim.Add("Бета", 0x200);
-        sim.Board.Report("Альфа", Group, true);
-        sim.Board.Report("Бета", Group, true);
+        sim.Book("Альфа");
+        sim.Book("Бета");
         // У Беты висит приглашение от Альфы, но Альфа сейчас ещё не звал (отметки нет)
         b.Invites.Add((a.Wid, 1797596000, sim.Now - TimeSpan.FromSeconds(3)));
         a.Started = false;
@@ -404,8 +537,8 @@ public class PartyKeeperTests
         var sim = new Sim();
         var a = sim.Add("Альфа", 0x100);
         var b = sim.Add("Бета", 0x200);
-        sim.Board.Report("Альфа", Group, true);
-        sim.Board.Report("Бета", Group, true);
+        sim.Book("Альфа");
+        sim.Book("Бета");
         sim.Board.Invited("Альфа", "Бета", sim.Now - TimeSpan.FromSeconds(30));
         var invite = new PartyInvite(a.Wid, 1, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(20));
         Assert.True(invite.Expired);
@@ -425,8 +558,8 @@ public class PartyKeeperTests
         var sim = new Sim();
         sim.Add("Альфа", 0x100);
         var b = sim.Add("Бета", 0x200);
-        sim.Board.Report("Альфа", Group, true);
-        sim.Board.Report("Бета", Group, true);
+        sim.Book("Альфа");
+        sim.Book("Бета");
         b.IgnoresAccepts = true; // не принимает — зовущий пробует снова, но не чаще
 
         sim.Run(100);
@@ -445,8 +578,8 @@ public class PartyKeeperTests
         var sim = new Sim();
         sim.Add("Альфа", 0x100);
         var b = sim.Add("Бета", 0x200);
-        sim.Board.Report("Альфа", Group, true);
-        sim.Board.Report("Бета", Group, true);
+        sim.Book("Альфа");
+        sim.Book("Бета");
         switch (why)
         {
             case "stopped": b.Started = false; break;
@@ -469,8 +602,8 @@ public class PartyKeeperTests
         var sim = new Sim();
         sim.Add("Альфа", 0x100);
         var b = sim.Add("Бета", 0x200);
-        sim.Board.Report("Альфа", Group, true);
-        sim.Board.Report("Бета", Group, true);
+        sim.Book("Альфа");
+        sim.Book("Бета");
         b.IgnoresAccepts = true;
 
         sim.Run(19);
@@ -504,8 +637,8 @@ public class PartyKeeperTests
         sim.Add("Бета", 0x200);
         for (uint i = 0; i < 9; i++)
             sim.Join(0x100, 0x1000 + i);
-        sim.Board.Report("Альфа", Group, true);
-        sim.Board.Report("Бета", Group, true);
+        sim.Book("Альфа");
+        sim.Book("Бета");
 
         var decision = PartyKeeper.Decide(sim.Snapshot(sim.By("Альфа")), Group,
             sim.Tabs.Select(t => new KeeperMate(t.Nick, true, sim.Snapshot(t))).ToList(), sim.Board,
@@ -622,7 +755,7 @@ public class PartyKeeperTests
         sim.Join(0x300, 0x300);
         sim.Join(0x300, 0x400, true);
         sim.Add("Дельта", 0x400);
-        sim.Board.Report("Дельта", Group, true);
+        sim.Book("Дельта");
 
         sim.Step();
         Assert.DoesNotContain(sim.Sent, s => s.Contains("выйти"));
@@ -637,8 +770,8 @@ public class PartyKeeperTests
         var sim = new Sim();
         sim.Add("Альфа", 0x100);
         var b = sim.Add("Бета", 0x200);
-        sim.Board.Report("Альфа", Group, true);
-        sim.Board.Report("Бета", Group, true);
+        sim.Book("Альфа");
+        sim.Book("Бета");
         b.IgnoresAccepts = true;
 
         sim.Run(15);
