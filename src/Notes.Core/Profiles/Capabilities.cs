@@ -39,6 +39,11 @@ public enum Capability
 
     /// <summary>Медитация: сесть и встать (команды) и признак «сидит» — без него не узнать, сел ли.</summary>
     Meditate,
+
+    /// <summary>
+    /// Собирать пати: пригласить, принять, выйти, раздел лута (команды), прочитать пати и приглашения (список уведомлений клиента).
+    /// </summary>
+    Party,
 }
 
 /// <summary>
@@ -96,6 +101,14 @@ public sealed class Capabilities
         Set(Capability.Meditate, profile.Packets.SitDownCommand == 0 || profile.Packets.StandUpCommand == 0
             ? "медитация не найдена для этого сервера"
             : profile.Host.Sitting == 0 ? "признак «сидит» не найден для этого сервера" : First(GameFunctions.SendPacket));
+        var p = profile.Packets;
+        Set(Capability.Party, p.TeamInviteCommand == 0 ? "команда «пригласить» не найдена для этого сервера"
+            : p.TeamAcceptCommand == 0 ? "команда «принять приглашение» не найдена для этого сервера"
+            : p.TeamLeaveCommand == 0 ? "команда «выйти из пати» не найдена для этого сервера"
+            : p.TeamLootCommand == 0 ? "команда «раздел лута» не найдена для этого сервера"
+            : profile.Party.Team == 0 ? "пати не читается на этом сервере"
+            : profile.Party.InvitesFind is null || profile.Party.InviteEntrySize == 0 ? "приглашения в пати не читаются на этом сервере"
+            : First(GameFunctions.SendPacket));
         return new Capabilities(missing);
     }
 }

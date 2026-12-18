@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using Notes.Core.Actions;
 using Notes.Core.Brain.Follow;
+using Notes.Core.Brain.Group;
 using Notes.Core.Clicker;
 using Notes.Core.GameFiles;
 using Notes.Core.Logging;
@@ -62,6 +63,7 @@ public static class BotModes
     /// <param name="quests">Прокачка: где мобы и NPC; нет — без точек (идти можно только к тем, кого видно).</param>
     /// <param name="stats">Куда писать статистику (персонажа); нет — не ведём.</param>
     /// <param name="leaders">«Следовать»: где брать снимки главного; нет — общее табло окна (<see cref="LeaderBoard.Shared"/>).</param>
+    /// <param name="groups">«Выполнение квестов»: табло группы (<see cref="GroupBoard.Shared"/> по умолчанию) — сторож пати.</param>
     /// <param name="gone">Блокнот ресурсов: что пропало у нас на глазах (обход ждёт появления у точки); нет — не ждём.</param>
     /// <param name="drainMark">Отметка «слив опыта идёт» (переживает перезапуск); нет — слив только по порогу.</param>
     /// <param name="alert">Куда писать «бот стоит, нужна помощь» (Telegram); нет — только в лог.</param>
@@ -71,7 +73,7 @@ public static class BotModes
     /// <paramref name="quests"/>, у остальных — пешком.</param>
     public static IBotRunner Create(BotMode mode, ActionRunner runner, ClassSkills skills, BotSettings settings, ILogger log,
         IReadOnlyCollection<uint>? gatherTools = null, int routeStart = 0, Random? random = null, QuestGuide? quests = null,
-        IStatsSink? stats = null, LeaderBoard? leaders = null, Resources.IGoneResources? gone = null,
+        IStatsSink? stats = null, LeaderBoard? leaders = null, GroupBoard? groups = null, Resources.IGoneResources? gone = null,
         IExpDrainMark? drainMark = null, Action<string>? alert = null, Travel.Land? land = null, Func<DateTime, bool>? killedByPlayer = null,
         Func<WorldState, IReadOnlyList<Travel.TeleportMaster>>? masters = null)
     {
@@ -86,7 +88,7 @@ public static class BotModes
         {
             BotMode.GatherResources => GatherResources(context, tools, routeStart),
             BotMode.Clicker => Clicker(context),
-            BotMode.LevelUp => LevelUp(context, quests ?? new QuestGuide(GuidePoints.Empty)),
+            BotMode.LevelUp => LevelUp(context, quests ?? new QuestGuide(GuidePoints.Empty), leaders ?? LeaderBoard.Shared, groups ?? GroupBoard.Shared),
             BotMode.Follow => Follow(context, leaders ?? LeaderBoard.Shared),
             _ => FarmMobs(context, tools),
         };
@@ -113,7 +115,7 @@ public static class BotModes
     }
 
     /// <summary>
-    /// Выполнение квестов: выжить → (прервать каст без цели) → драться на высоте моба (летим, а он наземный — сесть) → пет → медитация → открыть счастливые билеты → бой (напавших — первыми, потом моба задания, которого выбрали
+    /// Выполнение квестов: сторож пати (хода не занимает: вкладки группы собираются в пати) → выжить → (прервать каст без цели) → драться на высоте моба (летим, а он наземный — сесть) → пет → медитация → открыть счастливые билеты → бой (напавших — первыми, потом моба задания, которого выбрали
     /// задания; бьёт тем, что настроено в «Общем») → лут (как настроен; он же возвращает бой к поиску после убийства) → задания по
     /// плану: найти моба цели и подойти к нему, копать ресурс цели, дойти до места, ходить «умно», брать и сдавать у NPC. Окна, которые
     /// открыла игра (задание-сообщение), — перед заданиями: один вариант — ответить им, несколько — закрыть (<see cref="GameDialogBehavior"/>).
@@ -129,11 +131,11 @@ public static class BotModes
     private static FarmPoint? MeditationPoint(BrainContext c) => c.Settings.Meditation.FindPoint();
 
     // Квесты: «центра фарма» нет — ни пет, ни медитация никуда не ведут перса (место запуска бота — не его дом); ход остаётся у заданий
-    private static BotBrain LevelUp(BrainContext context, QuestGuide guide)
+    private static BotBrain LevelUp(BrainContext context, QuestGuide guide, LeaderBoard leaders, GroupBoard groups)
     {
         var quests = new QuestBehavior(guide);
         return new BotBrain(context,
-            [new SurvivalBehavior(), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true), new LootBehavior(),
+            [new PartyKeeperBehavior(leaders, groups), new SurvivalBehavior(), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true), new LootBehavior(),
              new GameDialogBehavior(), quests],
             main: quests);
     }

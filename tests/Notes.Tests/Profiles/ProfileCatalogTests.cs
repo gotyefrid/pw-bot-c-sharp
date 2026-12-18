@@ -92,9 +92,13 @@ public class ProfileCatalogTests
                 .OrderBy(k => k),
             profile.Data.Functions.Keys.Where(Everywhere).OrderBy(k => k));
         // Лавка из сумки (ремонт без NPC) — та же кнопка сумки, что и банк
+        // Пати собирается пока только на comeback146 (команды и список приглашений проверены там; на остальных — пустые ключи профиля)
+        var hasParty = id == "comeback146";
         Assert.All(Enum.GetValues(typeof(Capability)).Cast<Capability>()
-                .Where(c => hasRemoteBank || c is not (Capability.RemoteBank or Capability.RemoteRepair)),
+                .Where(c => hasRemoteBank || c is not (Capability.RemoteBank or Capability.RemoteRepair))
+                .Where(c => hasParty || c != Capability.Party),
             c => Assert.Null(profile.Capabilities.WhyNot(c)));
+        Assert.Equal(hasParty, profile.Capabilities.Has(Capability.Party));
         Assert.Equal(hasRemoteBank, profile.Capabilities.Has(Capability.RemoteBank));
         Assert.Equal(hasRemoteBank, profile.Capabilities.Has(Capability.RemoteRepair));
         // Группы лута — данные игры, одни на всех; их названия хранятся в настройках персонажа
