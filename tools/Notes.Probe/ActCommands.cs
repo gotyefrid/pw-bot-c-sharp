@@ -772,7 +772,7 @@ internal static class ActCommands
             case "party-accept":
                 var inviter = Word(args);
                 problem = "нет живого приглашения в пати (Probe party)";
-                foreach (var invite in w.Party.Invites.Where(i => !i.Expired))
+                foreach (var invite in w.Party.Invites.Where(i => !i.Expired).OrderBy(i => i.Age))
                 {
                     var inviterName = w.Players.FirstOrDefault(p => p.Wid == invite.LeaderWid)?.Name ?? $"0x{invite.LeaderWid:X8}";
                     if (inviter is null || inviterName.IndexOf(inviter, StringComparison.OrdinalIgnoreCase) >= 0)
