@@ -5,18 +5,21 @@ using Notes.Core.Brain;
 using Notes.Core.Control;
 using Notes.Core.Logging;
 using Notes.Core.Session;
+using Notes.Core.Settings;
 using Notes.Core.World;
 using Newtonsoft.Json.Linq;
 
 namespace Notes.App.Quests;
 
 /// <summary>
-/// Снимок для страницы заданий: только то, что бот уже читает, — журнал, доступные, план, карточка текущего задания,
-/// награда по классу, пати и хвост лога. Ничего не меняет и не ищет новых полей в клиенте.
+/// Снимок для страницы заданий: то, что бот уже читает, — журнал, доступные, карточка текущего задания, награда по классу, пати и
+/// хвост лога, — и правила игрока. План, отложенное и «не берутся» — настоящие, от работающего бота (<see cref="IQuestReport"/>);
+/// бот стоит — прикидка по тем же правилам. Ничего не меняет и не ищет новых полей в клиенте.
 /// </summary>
 internal static class QuestPageState
 {
-    private sealed record UiState(List<string> Skips, string Status, bool Running, string Mode, string Tab);
+    // Что берём из окна одним заходом в его поток: правила (копии — окно их правит), команды запуска и отчёт бота
+    private sealed record UiState(QuestSettings Rules, QuestOrderState Orders, QuestReport? Report, string Status, bool Running, string Mode, string Tab);
 
     public static JObject Build(CharacterTab tab)
     {
@@ -44,7 +47,8 @@ internal static class QuestPageState
         }
 
         var ui = ControlCommands.OnUi(() => new UiState(
-            tab.Settings.Quests.SkipNames.ToList(), tab.BotState, tab.IsRunning, BotModes.Title(tab.Mode), tab.TabTitle));
+            Copy(tab.Settings.Quests), tab.QuestOrders.State, tab.IsRunning ? conn.Bot?.Brain.Part<IQuestReport>()?.Report : null,
+            tab.BotState, tab.IsRunning, BotModes.Title(tab.Mode), tab.TabTitle));
 
         var view = new JObject
         {
@@ -53,7 +57,15 @@ internal static class QuestPageState
             ["status"] = ui.Status,
             ["running"] = ui.Running,
             ["tab"] = ui.Tab,
-            ["skips"] = new JArray(ui.Skips),
+            ["skips"] = new JArray(ui.Rules.SkipNames),
+            ["fromBot"] = ui.Report is not null,
+            ["rules"] = new JObject
+            {
+                ["now"] = ui.Orders.Now,
+                ["skipNow"] = new JArray(ui.Orders.SkipNow),
+                ["pinned"] = new JArray(ui.Rules.PinnedNames),
+                ["force"] = new JArray(ui.Rules.ForceNames),
+            },
             ["updated"] = DateTime.Now.ToString("HH:mm:ss"),
             ["character"] = Character(world, ui.Tab),
             ["party"] = Party(world),
@@ -68,31 +80,75 @@ internal static class QuestPageState
         }
 
         var lookup = conn.Lookup();
-        var skip = new HashSet<string>(ui.Skips, StringComparer.OrdinalIgnoreCase);
-        var offers = (world.AvailableQuests ?? []).Where(q => !skip.Contains(q.Name)).ToList();
-        var plan = QuestPlanner.Plan(world, taken, offers, conn.QuestCard, conn.QuestPlaces, world.Host.Position,
-            skipped: q => skip.Contains(q.Name));
+        var orders = new QuestOrders { State = ui.Orders };
+        var marks = new Marks(ui.Rules, orders, id => taken.FirstOrDefault(q => q.Id == id));
+        var offers = (world.AvailableQuests ?? []).Where(q => !ui.Rules.Skips(q.Name)).ToList();
+        var report = ui.Report;
+        var plan = report?.Plan ?? QuestRules.Plan(world, taken, offers, conn.QuestCard, conn.QuestPlaces, ui.Rules, orders);
 
         view["plan"] = new JObject
         {
-            ["steps"] = new JArray(plan.Steps.Select((s, i) => Step(s, i + 1, lookup))),
+            ["steps"] = new JArray(plan.Steps.Select((s, i) => Step(s, i + 1, lookup, marks))),
             ["notes"] = new JArray(plan.Notes),
         };
-        view["taken"] = new JArray(taken.Select(q => Brief(q, conn, world, lookup)));
-        view["available"] = new JArray(offers.Select(q => Offer(q, conn, lookup)));
+        view["taken"] = new JArray(taken.Select(q => Brief(q, conn, world, lookup, marks)));
+        view["available"] = new JArray(offers.Select(q => Offer(q, conn, lookup, marks)));
+        view["deferred"] = new JArray((report?.Deferred ?? []).Select(h => Hold(h, marks)));
+        // Бот стоит — сами показываем то, что он не станет брать из-за цели
+        view["notTaken"] = new JArray((report?.NotTaken ?? offers.Select(q => (Quest: q, Why: QuestRules.CannotDo(q, ui.Rules)))
+            .Where(x => x.Why is not null).Select(x => new QuestHold(x.Quest.Id, x.Quest.Name, x.Why!, null)).ToList()).Select(h => Hold(h, marks)));
+        view["gameRefused"] = new JArray((report?.GameRefused ?? []).Select(g => new JObject
+        {
+            ["why"] = g.Why,
+            ["count"] = g.Quests.Count,
+            ["quests"] = new JArray(g.Quests.Select(q => new JObject { ["id"] = q.Id, ["name"] = q.Name })),
+        }));
 
-        if (plan.Steps.FirstOrDefault() is { } first)
+        if ((report?.Current ?? plan.Steps.FirstOrDefault()) is { } first)
         {
             var card = conn.QuestCard(first.Quest.Id);
             view["now"] = new JObject
             {
-                ["step"] = Step(first, 1, lookup),
+                ["step"] = Step(first, 1, lookup, marks),
                 ["quest"] = card is null ? null : AgentView.Card(card, conn.QuestPlaces(card, world.Host.Position), world, lookup, null, null),
                 ["reward"] = Reward(first.Quest, world, conn, lookup),
-                ["why"] = new JArray(Why(first, card, lookup)),
+                ["why"] = new JArray(Why(first, card, lookup, marks)),
             };
         }
 
+        return view;
+    }
+
+    // Копия правил из окна: страница читает их не в потоке окна, а окно может править их в это время
+    private static QuestSettings Copy(QuestSettings q)
+        => new() { SkipNames = q.SkipNames.ToList(), PinnedNames = q.PinnedNames.ToList(), ForceNames = q.ForceNames.ToList() };
+
+    // Правила у задания — для кнопок и пометок на странице: сейчас, закреплено (место), пропустить сейчас, не брать, всё равно брать
+    private sealed class Marks(QuestSettings rules, QuestOrders orders, Func<int, QuestInfo?> parent)
+    {
+        public void Add(JObject view, QuestInfo q)
+        {
+            var urgent = QuestRules.Urgent(q, rules, orders, parent);
+            view["now"] = urgent == 0;
+            view["pin"] = urgent > 0 ? urgent : null;
+            view["skipNow"] = orders.State.SkipNow.Contains(q.Id);
+            view["never"] = rules.Skips(q.Name);
+            view["force"] = rules.Forces(q.Name);
+        }
+
+        public int? Rank(QuestInfo q) => QuestRules.Urgent(q, rules, orders, parent);
+    }
+
+    private static JObject Hold(QuestHold h, Marks marks)
+    {
+        var view = new JObject
+        {
+            ["id"] = h.Id,
+            ["name"] = h.Name,
+            ["why"] = h.Why,
+            ["until"] = h.Until?.ToLocalTime().ToString("HH:mm"),
+        };
+        marks.Add(view, new QuestInfo(h.Id, h.Name, 0, QuestGoals.Parts, 0, [], []));
         return view;
     }
 
@@ -104,7 +160,14 @@ internal static class QuestPageState
         ["tab"] = tab,
     };
 
-    private static JObject Step(QuestPlanStep s, int n, AgentLookup lookup) => new()
+    private static JObject Step(QuestPlanStep s, int n, AgentLookup lookup, Marks marks)
+    {
+        var view = StepCore(s, n, lookup);
+        marks.Add(view, s.Quest);
+        return view;
+    }
+
+    private static JObject StepCore(QuestPlanStep s, int n, AgentLookup lookup) => new()
     {
         ["n"] = n,
         ["kind"] = s.Kind switch
@@ -139,9 +202,14 @@ internal static class QuestPageState
     };
 
     // Почему план поставил этот шаг первым — только то, что действительно известно: лимит, цепочка, попутность
-    private static IEnumerable<string> Why(QuestPlanStep s, QuestCard? card, AgentLookup lookup)
+    private static IEnumerable<string> Why(QuestPlanStep s, QuestCard? card, AgentLookup lookup, Marks marks)
     {
-        yield return "Первый в плане: бот ставит вперёд срочные и ближайшие дела.";
+        yield return marks.Rank(s.Quest) switch
+        {
+            0 => "Вы нажали «пройти сейчас» — бот делает это задание первым.",
+            { } pin => $"Закреплено первым (место {pin}) — бот делает такие задания раньше остальных.",
+            _ => "Первый в плане: бот ставит вперёд срочные и ближайшие дела.",
+        };
         if (s.Quest.TimeLimit > 0 || s.Quest.TimeLimitInside > 0)
             yield return "У задания лимит времени — такие бот делает первыми.";
         if (card?.Award?.NextQuest is int next and not 0)
@@ -173,10 +241,10 @@ internal static class QuestPageState
         };
     }
 
-    private static JObject Brief(QuestInfo q, ClientConnection conn, WorldState world, AgentLookup lookup)
+    private static JObject Brief(QuestInfo q, ClientConnection conn, WorldState world, AgentLookup lookup, Marks marks)
     {
         var card = conn.QuestCard(q.Id);
-        return new JObject
+        var view = new JObject
         {
             ["id"] = q.Id,
             ["name"] = q.Name,
@@ -205,12 +273,14 @@ internal static class QuestPageState
                 ? new JObject { ["id"] = next, ["name"] = lookup.Card?.Invoke(next)?.Quest.Name }
                 : null,
         };
+        marks.Add(view, q);
+        return view;
     }
 
-    private static JObject Offer(QuestInfo q, ClientConnection conn, AgentLookup lookup)
+    private static JObject Offer(QuestInfo q, ClientConnection conn, AgentLookup lookup, Marks marks)
     {
         var card = conn.QuestCard(q.Id);
-        return new JObject
+        var view = new JObject
         {
             ["id"] = q.Id,
             ["name"] = q.Name,
@@ -223,6 +293,8 @@ internal static class QuestPageState
             ["hasChoice"] = q.RewardChoices is { Count: > 1 },
             ["reward"] = card?.Award is { } award ? Award(award) : null,
         };
+        marks.Add(view, q);
+        return view;
     }
 
     private static JObject Award(QuestAward a) => new()

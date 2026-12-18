@@ -210,6 +210,18 @@ public static class QuestRules
     }
 
     /// <summary>
+    /// План по правилам игрока без памяти бота (отказы, отложенное, «уже дошёл» ему неизвестны): для страницы, когда бот стоит, и для
+    /// агента. Доступные — без «не брать», «пропустить сейчас» и целей, которые бот не умеет.
+    /// </summary>
+    public static QuestPlan Plan(WorldState w, IReadOnlyList<QuestInfo> taken, IEnumerable<QuestInfo> offers, Func<int, QuestCard?> card,
+        Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, QuestSettings settings, QuestOrders? orders)
+    {
+        QuestInfo? Parent(int id) => taken.FirstOrDefault(q => q.Id == id);
+        return QuestPlanner.Plan(w, taken, offers.Where(q => !Skipped(q, settings, orders, Parent) && CannotDo(q, settings) is null), card, places,
+            w.Host.Position, skipped: q => Skipped(q, settings, orders, Parent), urgent: q => Urgent(q, settings, orders, Parent));
+    }
+
+    /// <summary>
     /// Почему бот не берёт это задание, а не его вина, — цель, которую бот не умеет (вопрос, мини-игра, охрана NPC…); null — берёт.
     /// «Всё равно брать» это перебивает.
     /// </summary>

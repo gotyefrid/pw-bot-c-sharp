@@ -171,8 +171,8 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         var settings = ControlCommands.OnUi(() => place.Tab.Settings.Quests);
         var offers = (agent ? QuestOffers.Takeable(world, place.Connection.QuestChecks, settings, out _) : world.AvailableQuests) ?? [];
         var connection = place.Connection;
-        var plan = QuestPlanner.Plan(world, taken, offers.Where(o => !settings.Skips(o.Name)), connection.QuestCard, connection.QuestPlaces,
-            world.Host.Position);
+        var plan = QuestRules.Plan(world, taken, offers.Where(o => !settings.Skips(o.Name)), connection.QuestCard, connection.QuestPlaces,
+            settings, place.Tab.QuestOrders);
         return AgentView.Plan(plan, world, connection.Lookup());
     }
 
