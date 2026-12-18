@@ -137,12 +137,19 @@ public sealed class ControlServer : IDisposable
         pipe.WaitForPipeDrain();
     }
 
-    private JObject Reply(string line)
+    private JObject Reply(string line) => Reply(line, _handle, _log);
+
+    /// <summary>
+    /// Обёртка ответа: разобрать строку запроса, выполнить <paramref name="handle"/>, ответить <c>{"ok":true,"result":…}</c>;
+    /// <see cref="ControlException"/> — <c>{"ok":false,"error":"…"}</c> с её текстом, не JSON и сбой — тоже ошибкой (сбой — ещё и в лог).
+    /// Одна на канал и на страницу заданий.
+    /// </summary>
+    public static JObject Reply(string line, Func<JObject, JToken?> handle, ILogger log)
     {
         try
         {
             var request = JObject.Parse(line);
-            return new JObject { ["ok"] = true, ["result"] = _handle(request) ?? JValue.CreateNull() };
+            return new JObject { ["ok"] = true, ["result"] = handle(request) ?? JValue.CreateNull() };
         }
         catch (ControlException e)
         {
@@ -154,7 +161,7 @@ public sealed class ControlServer : IDisposable
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
-            _log.Error($"Команда извне не выполнена: {e.Message}");
+            log.Error($"Команда извне не выполнена: {e.Message}");
             return Failed($"Сбой в окне бота: {e.Message}");
         }
     }
