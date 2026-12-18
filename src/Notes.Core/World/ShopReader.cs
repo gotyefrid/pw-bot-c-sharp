@@ -18,8 +18,8 @@ public sealed record ShopGood(int Page, string? PageTitle, int Slot, int Index, 
     public GearInfo? Gear { get; init; }
 }
 
-/// <summary>Оружие, броня или украшение (ожерелье, пояс, кольцо).</summary>
-public enum GearKind { Weapon, Armor, Decoration }
+/// <summary>Оружие, броня, украшение (ожерелье, пояс, кольцо), знак атаки или камень души (два последних не надеваются на место).</summary>
+public enum GearKind { Weapon, Armor, Decoration, Rune, Stone }
 
 /// <summary>
 /// Оружие, броня или украшение из справочника: куда надевается (<see cref="EquipSlot"/>, место экипировки; у украшения не читаем),
@@ -27,7 +27,7 @@ public enum GearKind { Weapon, Armor, Decoration }
 /// </summary>
 public sealed record GearInfo(uint Tid, string? Name, GearKind Kind, int EquipSlot)
 {
-    /// <summary>Вид: у оружия — группа (мечи, луки…), у брони — подтип (тяжёлый нагрудник, мантия…), у украшения — тип (кольцо…).</summary>
+    /// <summary>Вид: у оружия — группа (мечи, луки…), у брони — подтип (тяжёлый нагрудник, мантия…), у украшения — тип (кольцо…), у камня — подтип (рубиновый, янтарный…).</summary>
     public uint Group { get; init; }
     /// <summary>Уклонение (у украшений).</summary>
     public int Dodge { get; init; }
@@ -104,9 +104,9 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
     }
 
     /// <summary>Оружие или броня по tid; null — не оружие и не броня (или не читается).</summary>
-    public GearInfo? Gear(uint tid) => Wearable(tid) is { Kind: not GearKind.Decoration } gear ? gear : null;
+    public GearInfo? Gear(uint tid) => Wearable(tid) is { Kind: GearKind.Weapon or GearKind.Armor } gear ? gear : null;
 
-    /// <summary>Оружие, броня или украшение по tid; null — другое (или не читается).</summary>
+    /// <summary>Оружие, броня, украшение, знак атаки или камень души по tid; null — другое (или не читается).</summary>
     public GearInfo? Wearable(uint tid)
     {
         if (_gear.TryGetValue(tid, out var known))
@@ -191,8 +191,27 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
     private GearInfo? ReadGear(uint tid)
     {
         var g = profile.Gear;
-        if (g.WeaponKind == 0 && g.ArmorKind == 0 && g.DecorationKind == 0 || _records.Find(tid, out var kind) is not { } record)
+        if (g.WeaponKind == 0 && g.ArmorKind == 0 && g.DecorationKind == 0 && g.RuneKind == 0 && g.StoneKind == 0
+            || _records.Find(tid, out var kind) is not { } record)
             return null;
+        if (g.RuneKind != 0 && kind == g.RuneKind && g.RuneDamageType != 0)
+        {
+            var b = MemoryBlock.Read(memory, record, (int)_records.SizeOf(kind));
+            var bonus = b.Int32(g.RuneDamage);
+            var magic = b.Int32(g.RuneDamageType) == 1;
+            // Знак надевает любой класс; своё или чужое решает тип урона
+            return new GearInfo(tid, RecordName(record), GearKind.Rune, -1)
+            {
+                Classes = uint.MaxValue,
+                DamageLow = magic ? 0 : bonus, DamageHigh = magic ? 0 : bonus,
+                MagicDamageLow = magic ? bonus : 0, MagicDamageHigh = magic ? bonus : 0,
+            };
+        }
+        if (g.StoneKind != 0 && kind == g.StoneKind && g.MajorType != 0)
+            return new GearInfo(tid, RecordName(record), GearKind.Stone, -1)
+            {
+                Group = MemoryBlock.Read(memory, record, (int)_records.SizeOf(kind)).UInt32(g.MajorType), Classes = uint.MaxValue,
+            };
         if (kind == g.WeaponKind && g.WeaponDamage != 0)
         {
             var size = _records.SizeOf(kind);

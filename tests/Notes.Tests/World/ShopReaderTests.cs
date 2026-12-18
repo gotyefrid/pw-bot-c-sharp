@@ -143,6 +143,49 @@ public class ShopReaderTests
     }
 
     [Fact]
+    public void MagicRuneIsReadAndIsNotWearableGear()
+    {
+        var g = Profile.Gear;
+        var rune = Record(1231, g.RuneKind, 0x170);
+        Text(rune + 0xC, "Знак проклятого духа");
+        _memory.WriteUInt32(rune + g.RuneDamageType, 1);
+        _memory.WriteUInt32(rune + g.RuneDamage, 12);
+        var reader = Reader();
+
+        var magic = reader.Wearable(1231);
+        Assert.NotNull(magic);
+        Assert.Equal((GearKind.Rune, 0, 12, uint.MaxValue), (magic.Kind, magic.DamageLow, magic.MagicDamageLow, magic.Classes));
+        // «Лучше ли надетого» и покупки видят только оружие и броню
+        Assert.Null(reader.Gear(1231));
+    }
+
+    [Fact]
+    public void PhysicalRuneGivesPhysicalDamage()
+    {
+        var g = Profile.Gear;
+        var rune = Record(1221, g.RuneKind, 0x170);
+        _memory.WriteUInt32(rune + g.RuneDamage, 10);
+
+        var read = Reader().Wearable(1221)!;
+
+        Assert.Equal((10, 10, 0, 0), (read.DamageLow, read.DamageHigh, read.MagicDamageLow, read.MagicDamageHigh));
+    }
+
+    [Fact]
+    public void StoneIsReadWithItsSubType()
+    {
+        var g = Profile.Gear;
+        var stone = Record(3649, g.StoneKind, 0x1B4);
+        _memory.WriteUInt32(stone + g.MajorType, 1959);
+
+        var read = Reader().Wearable(3649);
+
+        Assert.NotNull(read);
+        Assert.Equal((GearKind.Stone, 1959u), (read.Kind, read.Group));
+        Assert.Null(Reader().Gear(3649));
+    }
+
+    [Fact]
     public void PricesFromReferenceWhenOpenShopIsAnotherOne()
     {
         var reader = Reader();

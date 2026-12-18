@@ -328,11 +328,19 @@ public sealed class GearOffsets
     public uint DecorationMagicDefences { get; init; }
     public uint DecorationDodge { get; init; }
     public uint DecorationShopPrice { get; init; }
+    /// <summary>Вид записи знака атаки (даёт прибавку к атаке оружия): тип урона и прибавка — смещениями ниже.</summary>
+    public uint RuneKind { get; init; }
+    /// <summary>Тип урона знака: 0 — физ. атака, 1 — маг. атака.</summary>
+    public uint RuneDamageType { get; init; }
+    /// <summary>Прибавка знака к атаке.</summary>
+    public uint RuneDamage { get; init; }
+    /// <summary>Вид записи камня души; его подтип (кого усиливает) лежит там же, где тип вещи (<see cref="MajorType"/>).</summary>
+    public uint StoneKind { get; init; }
 }
 
 /// <summary>
 /// Какую награду задания брать по классу (номера классов — как в игре): виды брони (подтипы записи брони; подтипа нет ни в одном
-/// списке — броня для всех), кто какую броню носит, группы оружия класса, тип «кольцо» у украшений. Пусто — выбора нет: первая награда.
+/// списке — броня для всех), кто какую броню носит, группы оружия класса, тип «кольцо» у украшений, подтипы камней души. Пусто — выбора нет: первая награда.
 /// </summary>
 public sealed class RewardGearData
 {
@@ -347,6 +355,8 @@ public sealed class RewardGearData
     public Dictionary<int, List<uint>> ClassWeapons { get; init; } = new();
     /// <summary>Тип украшения «кольцо»: у него важен урон, у остальных — защита.</summary>
     public uint Ring { get; init; }
+    /// <summary>Камни души: название камня (без уровня), как в настройках заданий → подтип камня в справочнике.</summary>
+    public Dictionary<string, uint> Stones { get; init; } = new();
 }
 
 /// <summary>
