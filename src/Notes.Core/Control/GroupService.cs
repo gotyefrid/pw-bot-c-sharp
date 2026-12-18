@@ -48,7 +48,7 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
     private GroupTabInfo? TabOf(string nick)
         => host.Tabs.FirstOrDefault(t => t.Nick is not null && string.Equals(t.Nick, nick, StringComparison.OrdinalIgnoreCase));
 
-    public TabState StateOf(string nick) => TabOf(nick) is { } t ? new TabState(true, t.Connected) : new TabState(false, false);
+    public TabState StateOf(string nick) => TabOf(nick) is { } t ? new TabState(true, t.Connected, t.Running) : new TabState(false, false);
 
     private WorldState? Snapshot(string nick) => host.Snapshot(nick);
 

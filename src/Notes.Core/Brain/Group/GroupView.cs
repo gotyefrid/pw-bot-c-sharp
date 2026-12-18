@@ -9,8 +9,8 @@ namespace Notes.Core.Brain.Group;
 /// <summary>Цвет строки: серый — нейтрально, зелёный — хорошо, синий — идёт работа, жёлтый — внимание, красный — беда.</summary>
 public enum GroupTone { Gray, Ok, Blue, Warn, Red }
 
-/// <summary>Что окно знает о вкладке персонажа: открыта ли она и подключён ли её клиент.</summary>
-public sealed record TabState(bool Open, bool Connected);
+/// <summary>Что окно знает о вкладке персонажа: открыта ли она и подключён ли её клиент и работает ли на ней бот.</summary>
+public sealed record TabState(bool Open, bool Connected, bool Running = false);
 
 /// <summary>Участник группы для показа: ник, выбранный лидер (корона), цвет и текст состояния.</summary>
 public sealed record GroupMemberView(string Nick, bool Chosen, GroupTone Tone, string Text, bool Open, bool Connected, bool Started);
@@ -61,12 +61,14 @@ public static class GroupView
         {
             var tab = tabs(m.Nick);
             var (tone, text) = State(m.Nick);
-            views.Add(new GroupMemberView(m.Nick, Same(m.Nick, chosen), tone, text, tab.Open, tab.Connected, m.Started));
+            views.Add(new GroupMemberView(m.Nick, Same(m.Nick, chosen), tone, text, tab.Open, tab.Connected, tab.Running));
         }
 
         var warning = members.Select(m => board.StatusOf(m.Nick)?.Warning).FirstOrDefault(w => w is not null);
         var inParty = members.Count(m => worlds[m.Nick] is { Party.InParty: true } w && partyLeader == w.Party.LeaderWid);
-        var anyStarted = started.Count > 0;
+        // Сторож работает у каждой вкладки с подключённым клиентом, бот запущен или нет; «запущена» в карточке — работает хотя бы один бот
+        var anyActive = started.Count > 0;
+        var anyRunning = members.Any(m => tabs(m.Nick).Running);
         var onLinkStarted = members.Where(m => m.Started && worlds[m.Nick] is not null).ToList();
         var assembled = partyLeader is not null && onLinkStarted.Count > 0
             && onLinkStarted.All(m => worlds[m.Nick]!.Party is { InParty: true } p && p.LeaderWid == partyLeader);
@@ -83,30 +85,24 @@ public static class GroupView
             var worst = missing.OrderByDescending(m => m.Value).First();
             (tone2, summary) = (GroupTone.Red, $"ждём {worst.Key}: {(int)worst.Value.TotalMinutes} из {wait} мин");
         }
-        else if (!anyStarted)
-            (tone2, summary) = (GroupTone.Gray, partyLeader is not null && inParty == members.Count ? "пати собрана · бот не запущен" : "не запущена");
+        else if (!anyActive)
+            (tone2, summary) = (GroupTone.Gray, "клиенты не подключены");
         else if (assembled && inParty == members.Count)
             (tone2, summary) = (GroupTone.Ok, "пати собрана" + LootText());
         else
             (tone2, summary) = (GroupTone.Blue, $"собираю пати: {inParty} из {members.Count}");
 
         string? hint = null;
-        if (canParty && !anyStarted)
-        {
-            hint = partyLeaderNick is { } existing
-                ? Same(existing, chosen)
-                    ? $"Пати уже собрана (лидер {existing}): бот её не разбирает, дозовёт недостающих."
-                    : $"Пати уже собрана (лидер {existing}): бот её не разбирает, дозовёт недостающих и передаст лидерство персонажу {chosen}."
-                : $"{chosen} создаст пати со свободным лутом и позовёт остальных — они примут сами. Вылетевшего позовёт снова.";
-        }
-        else if (missing.Count > 0)
+        if (missing.Count > 0)
         {
             var nick = missing.OrderByDescending(m => m.Value).First().Key;
             hint = $"{nick} вылетел: его вкладка перезаходит в игру." + (caller is not null && !Same(caller, nick) ? $" Вернётся — {caller} позовёт его снова." : "")
                    + $" Через {wait} мин придёт сообщение в Telegram.";
         }
+        else if (canParty && started.Count < GroupBook.MinSize)
+            hint = $"Пати соберётся сама, как только подключены клиенты двух персонажей группы (бот запускать не нужно): {chosen} создаст пати со свободным лутом и позовёт остальных — они примут сами. Вылетевшего позовёт снова.";
 
-        return new GroupViewModel(group.Id, group.Server, wait, anyStarted, tone2, summary, views, hint, warning, Attention: missing.Count > 0 || warning is not null);
+        return new GroupViewModel(group.Id, group.Server, wait, anyRunning, tone2, summary, views, hint, warning, Attention: missing.Count > 0 || warning is not null);
 
         string LootText() => worlds[onLinkStarted[0].Nick]!.Party.FreeLoot switch { true => " · лут свободный", false => " · лут случайный", null => "" };
 
@@ -114,7 +110,6 @@ public static class GroupView
         {
             var tab = tabs(nick);
             var s = worlds[nick];
-            var isStarted = started.Contains(nick);
             if (!tab.Open)
                 return (GroupTone.Gray, "вкладка закрыта");
             if (!tab.Connected)
@@ -135,15 +130,14 @@ public static class GroupView
                 if (!Ours(party.LeaderWid, party))
                 {
                     var whose = string.IsNullOrEmpty(leaderName) ? "чужого игрока" : leaderName;
-                    return isStarted ? (GroupTone.Warn, $"в чужой пати ({whose}) — выходит")
-                        : (GroupTone.Warn, $"в чужой пати ({whose}) — сам не выйдет: бот не запущен");
+                    return (GroupTone.Warn, $"в чужой пати ({whose}) — выходит");
                 }
 
                 var iAmLeader = party.LeaderWid == s.Host.Wid;
                 if (iAmLeader && !Same(nick, chosen) && partyLeader == party.LeaderWid)
                     return Transfer();
                 var role = iAmLeader ? "в пати · лидер" : "в пати";
-                return isStarted ? (GroupTone.Ok, role) : (GroupTone.Gray, role + " · бот не запущен");
+                return (GroupTone.Ok, role);
 
                 (GroupTone, string) Transfer()
                 {
@@ -155,16 +149,12 @@ public static class GroupView
                         return (GroupTone.Gray, "в пати · лидер пати сейчас — лидерство само не возвращается (выключено): нажмите «лидером»");
                     if (!canLeader)
                         return (GroupTone.Warn, "в пати · лидер пати сейчас — на этом сервере передавать лидерство не умею");
-                    if (!isStarted)
-                        return (GroupTone.Warn, "в пати · лидер пати сейчас — бот не запущен: передать лидерство некому");
                     if (!started.Contains(chosen) || w is null)
-                        return (GroupTone.Gray, $"в пати · лидер пати сейчас — передам лидерство персонажу {chosen}, когда его бот будет на связи");
+                        return (GroupTone.Gray, $"в пати · лидер пати сейчас — передам лидерство персонажу {chosen}, когда он будет на связи");
                     return (GroupTone.Blue, $"в пати · лидер пати сейчас — передаёт лидерство персонажу {chosen}…");
                 }
             }
 
-            if (!isStarted)
-                return (GroupTone.Gray, "бот не запущен — в пати не зову");
             if (caller is null)
                 return (GroupTone.Gray, "жду остальных");
             if (Same(caller, nick))

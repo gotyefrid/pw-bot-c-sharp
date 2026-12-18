@@ -972,15 +972,15 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     /// последней — сохранить файл и отдать копию работающему боту. Поле не переписывается на ходу (иначе «1» по дороге к «100»
     /// сразу стало бы 5) — границы применяет копия для бота.
     /// </summary>
-    // Табло группы (сторож пати): ник и запущена ли вкладка (в любом режиме). При перезаходе вкладка из группы не
-    // выпадает — остаётся «запущенной», пока не вернётся (_holdStarted); «Стоп» и неудачный перезаход снимают отметку
+    // Табло группы (сторож пати): ник и работает ли у вкладки сторож — клиент подключён, бот запущен или нет. При перезаходе вкладка из группы не
+    // выпадает — остаётся «на связи», пока не вернётся (_holdStarted); отключение и неудачный перезаход снимают отметку
     private bool _holdStarted;
 
     private void ReportGroup(bool? started = null)
     {
         if ((Nick ?? _wanted) is not { Length: > 0 } nick || Nick is null && started is null)
             return;
-        GroupBoard.Shared.Report(nick, started ?? (_holdStarted || IsRunning));
+        GroupBoard.Shared.Report(nick, started ?? (_holdStarted || IsConnected));
     }
 
     private void SettingsEdited()
@@ -1326,6 +1326,10 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Nick = null;
         ConnectionExpanded = true;
         ClearWorld();
+        _idleKeeper?.Reset();
+        _idleKeeper = null;
+        // Клиент отключён — сторожа у вкладки нет (перезаход работающего бота держит _holdStarted)
+        ReportGroup(started: _holdStarted);
         return closing;
     }
 
@@ -1443,6 +1447,32 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Route.ShowDistances(w);
         Clicker.ShowCurrent();
         ShowLeaderChoices(w);
+        ReportGroup();
+        KeepParty(w);
+    }
+
+    // Пати группы держится и при стоящем боте (запущенный бот держит её сам, из своего мозга): вкладка зовёт сторожа с каждым снимком
+    private PartyIdleKeeper? _idleKeeper;
+    private ClientConnection? _idleFor;
+
+    private void KeepParty(WorldState w)
+    {
+        if (_connection is not { } connection)
+            return;
+        if (connection.Bot is not null || IsRunning || IsStopping)
+        {
+            _idleKeeper = null;
+            return;
+        }
+
+        if (_idleKeeper is null || _idleFor != connection)
+        {
+            _idleKeeper?.Reset();
+            _idleKeeper = new PartyIdleKeeper(LeaderBoard.Shared, GroupBoard.Shared, _log, _profile.Capabilities, connection.Act, Alarm);
+            _idleFor = connection;
+        }
+
+        _idleKeeper.Tick(w);
     }
 
     /// <summary>«Следовать»: кого можно выбрать главным — персонажи других вкладок этого окна (по свежим снимкам).</summary>

@@ -61,17 +61,19 @@ public class GroupViewTests
     }
 
     [Fact]
-    public void Not_started_group_says_what_start_will_do()
+    public void Group_without_connected_clients_says_the_party_gathers_itself_when_they_connect()
     {
         Stop("Альфа");
         Stop("Бета");
+        _tabs["Альфа"] = new TabState(true, false);
+        _tabs["Бета"] = new TabState(true, false);
 
         var view = View();
 
         Assert.False(view.Started);
-        Assert.Equal((GroupTone.Gray, "не запущена"), (view.Tone, view.Summary));
-        Assert.Equal("Альфа создаст пати со свободным лутом и позовёт остальных — они примут сами. Вылетевшего позовёт снова.", view.Hint);
-        Assert.Equal((GroupTone.Gray, "бот не запущен — в пати не зову"), State("Бета"));
+        Assert.Equal((GroupTone.Gray, "клиенты не подключены"), (view.Tone, view.Summary));
+        Assert.Equal("Пати соберётся сама, как только подключены клиенты двух персонажей группы (бот запускать не нужно): Альфа создаст пати со свободным лутом и позовёт остальных — они примут сами. Вылетевшего позовёт снова.", view.Hint);
+        Assert.Equal((GroupTone.Gray, "клиент не подключён"), State("Бета"));
         Assert.True(view.Members[0].Chosen);
         Assert.False(view.Members[1].Chosen);
     }
@@ -87,18 +89,31 @@ public class GroupViewTests
     }
 
     [Fact]
+    public void The_party_gathers_without_a_started_bot_and_the_card_is_not_started_until_a_bot_runs()
+    {
+        var view = View();
+
+        Assert.False(view.Started);
+        Assert.Equal((GroupTone.Blue, "собираю пати: 0 из 2"), (view.Tone, view.Summary));
+        Assert.Null(view.Hint);
+        Assert.Equal((GroupTone.Blue, "собирает пати"), State("Альфа"));
+
+        _tabs["Бета"] = new TabState(true, true, Running: true);
+        Assert.True(View().Started);
+        Assert.Equal([false, true], View().Members.Select(m => m.Started));
+    }
+
+    [Fact]
     public void Existing_party_with_another_leader_is_not_broken_and_leadership_goes_to_the_chosen_one()
     {
-        Stop("Альфа");
-        Stop("Бета");
         Put("Бета", 0x200, "Бета", "Альфа");
         Put("Альфа", 0x200, "Бета", "Альфа");
 
         var view = View();
 
-        Assert.Equal("Пати уже собрана (лидер Бета): бот её не разбирает, дозовёт недостающих и передаст лидерство персонажу Альфа.", view.Hint);
-        Assert.Equal((GroupTone.Gray, "в пати · бот не запущен"), State("Альфа"));
-        Assert.Equal((GroupTone.Warn, "в пати · лидер пати сейчас — бот не запущен: передать лидерство некому"), State("Бета"));
+        Assert.Equal((GroupTone.Ok, "в пати"), State("Альфа"));
+        Assert.Equal((GroupTone.Blue, "в пати · лидер пати сейчас — передаёт лидерство персонажу Альфа…"), State("Бета"));
+        Assert.Null(view.Hint);
     }
 
     [Fact]
@@ -151,12 +166,8 @@ public class GroupViewTests
         Assert.Equal((GroupTone.Warn, "в пати · лидер пати сейчас — на этом сервере передавать лидерство не умею"), State("Бета"));
         _canLeader = true;
 
-        Stop("Бета");
-        Assert.Equal((GroupTone.Warn, "в пати · лидер пати сейчас — бот не запущен: передать лидерство некому"), State("Бета"));
-        _board.Report("Бета", true);
-
         Stop("Альфа");
-        Assert.Equal((GroupTone.Gray, "в пати · лидер пати сейчас — передам лидерство персонажу Альфа, когда его бот будет на связи"), State("Бета"));
+        Assert.Equal((GroupTone.Gray, "в пати · лидер пати сейчас — передам лидерство персонажу Альфа, когда он будет на связи"), State("Бета"));
         _board.Report("Альфа", true);
 
         _worlds.Remove("Альфа");
@@ -166,16 +177,13 @@ public class GroupViewTests
     }
 
     [Fact]
-    public void Member_in_a_foreign_party_leaves_when_the_bot_runs_and_cannot_when_it_does_not()
+    public void Member_in_a_foreign_party_leaves_it_by_himself_whether_the_bot_runs_or_not()
     {
         var foreign = new FakeWorld { Name = "Бета", Wid = 0x200 };
         foreign.Party = new PartyInfo(0x999, [new PartyMember(0x999, "Чужой", 1, 1, 1, 1, 1, null), new PartyMember(0x200, "Бета", 1, 1, 1, 1, 1, null)]);
         _worlds["Бета"] = foreign.Snapshot() with { Time = _now };
 
         Assert.Equal((GroupTone.Warn, "в чужой пати (Чужой) — выходит"), State("Бета"));
-
-        Stop("Бета");
-        Assert.Equal((GroupTone.Warn, "в чужой пати (Чужой) — сам не выйдет: бот не запущен"), State("Бета"));
     }
 
     [Fact]
@@ -238,13 +246,13 @@ public class GroupViewTests
     {
         _group.Members = ["Бета", "Альфа"];
         _board.SetGroups([_group]);
-        Stop("Альфа");
+        _tabs["Альфа"] = new TabState(true, true, Running: true);
 
         var view = View();
 
         Assert.Equal(["Бета", "Альфа"], view.Members.Select(m => m.Nick));
         Assert.Equal([true, false], view.Members.Select(m => m.Chosen));
-        Assert.Equal([true, false], view.Members.Select(m => m.Started));
+        Assert.Equal([false, true], view.Members.Select(m => m.Started));
         Assert.True(view.Started);
     }
 }
