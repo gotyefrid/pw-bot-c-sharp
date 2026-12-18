@@ -92,8 +92,9 @@ public sealed partial class ClientConnection
             _logger.For(LogSources.Brain).Info($"Карта места: в очередь квадраты {string.Join(", ", quads)}");
     }
 
-    // Где бот будет ходить: перс, центр фарма, точки маршрута, медитация, NPC ремонта, точка смертей слива
-    private static IEnumerable<Position> StartPlaces(BotMode mode, BotSettings s, Position? here)
+    // Где бот будет ходить: перс, центр фарма (только «Бить мобов»: в заданиях и обходе центра нет), точки маршрута, медитация, NPC ремонта,
+    // точка смертей слива
+    internal static IEnumerable<Position> StartPlaces(BotMode mode, BotSettings s, Position? here)
     {
         if (here is { } h)
             yield return h;
@@ -102,7 +103,7 @@ public sealed partial class ClientConnection
         if (mode == BotMode.GatherResources)
             foreach (var point in s.Route.Points)
                 yield return point.Position;
-        if (s.Target.SelectedFarmPoint is { } farm)
+        if (mode == BotMode.FarmMobs && s.Target.SelectedFarmPoint is { } farm)
             yield return farm.Position;
         if (s.Meditation.Enabled && s.Meditation.FindPoint() is { } sit)
             yield return sit.Position;
