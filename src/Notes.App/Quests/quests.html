@@ -514,7 +514,12 @@
     const $ = id => document.getElementById(id);
     // Ключ вписывает сервер при выдаче страницы: без него команды отклоняются (чужой сайт его не видит)
     const TOKEN = "__NOTES_TOKEN__";
-    const state = { data: null, key: null, open: {} };
+    const state = { data: null, key: null, open: {}, downAt: 0 };
+    // Пока кнопка мыши нажата, страницу не перерисовываем: иначе нажатие на кнопке, которую пересоздали, теряется
+    document.addEventListener("pointerdown", () => { state.downAt = Date.now(); });
+    document.addEventListener("pointerup", () => { state.downAt = 0; });
+    document.addEventListener("pointercancel", () => { state.downAt = 0; });
+    window.addEventListener("blur", () => { state.downAt = 0; });
 
     function el(tag, cls, text) {
       const e = document.createElement(tag);
@@ -1049,6 +1054,8 @@
         const data = await r.json();
         // Не перерисовываем, если состояние то же (без времени обновления): иначе кнопки каждую секунду пересоздаются под курсором
         const key = JSON.stringify(Object.assign({}, data, { updated: null }));
+        // (отпустили вне окна — через 3 с считаем, что отпущена)
+        if (state.downAt && Date.now() - state.downAt < 3000) return;
         if (key === state.key) {
           setText("updated", data.updated ? "обновлено " + data.updated : "");
           return;

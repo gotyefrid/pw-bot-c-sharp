@@ -110,6 +110,13 @@ internal sealed class QuestPageServer : IDisposable
     {
         try
         {
+            // http.sys слушает порт на всех адресах: страница (с ключом) и состояние — только запросам с этого компьютера
+            if (!context.Request.IsLocal)
+            {
+                context.Response.StatusCode = 403;
+                context.Response.Close();
+                return;
+            }
             var path = context.Request.Url?.AbsolutePath.Trim('/') ?? "";
             if (path == "command")
             {
@@ -132,6 +139,9 @@ internal sealed class QuestPageServer : IDisposable
             var bytes = Encoding.UTF8.GetBytes(body);
             context.Response.ContentType = type + "; charset=utf-8";
             context.Response.Headers["Cache-Control"] = "no-store";
+            // Чужой сайт не может вставить страницу во фрейм и подсунуть нажатие на кнопку
+            context.Response.Headers["X-Frame-Options"] = "DENY";
+            context.Response.Headers["Content-Security-Policy"] = "frame-ancestors 'none'";
             context.Response.ContentLength64 = bytes.Length;
             context.Response.OutputStream.Write(bytes, 0, bytes.Length);
             context.Response.Close();
