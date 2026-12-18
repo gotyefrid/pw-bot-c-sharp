@@ -1132,6 +1132,10 @@ public class ActionRunnerTests
         public CallResult NpcTeleport(int index) => Slow();
         public CallResult TeleportRune(InventoryItem rune, int waypoint) => Slow();
         public CallResult TeamAssist(uint wid) => Slow();
+        public CallResult PartyInvite(uint wid) => Slow();
+        public CallResult PartyAccept(uint leaderWid, uint inviteId) => Slow();
+        public CallResult PartyLeave() => Slow();
+        public CallResult PartyLoot(bool free) => Slow();
         public CallResult Meditate(bool sit) => Slow();
         public CallResult EquipItem(int bagSlot, int equipSlot) => Slow();
         public CallResult AddStats(int vitality, int energy, int strength, int agility) => Slow();

@@ -695,6 +695,7 @@
     // «Ассист» члена пати: пакет [0x32:2][WID:4] через sendPacket — обработчик «Assist» окна быстрых действий (rva 0x211340)
     // такой же, как в 1.4.6 (как найти — см. comeback146.jsonc). Проверено 04.11: член пати взял ту же цель, что у лидера, за 0,5 с
     "teamAssistCommand": "0x32",
+    "teamInviteCommand": "", "teamAcceptCommand": "", "teamLeaveCommand": "", "teamLootCommand": "",
     // Медитация: пакет [команда:2], сесть 0x2E / встать 0x2F — как в pwclassic136. Проверено 19.11 Probe act sit / act stand:
     // перс сел и встал
     "sitDownCommand": "0x2E", "standUpCommand": "0x2F",

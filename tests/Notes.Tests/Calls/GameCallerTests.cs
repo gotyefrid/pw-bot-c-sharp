@@ -258,6 +258,56 @@ public class GameCallerTests
         Assert.Contains("sellEntrySize", result.Details);
     }
 
+    private GameCaller PartyCaller(PacketFormats packets)
+    {
+        PutHost();
+        var (profile, send) = SendPacketProfile();
+        _memory.WriteBytes(ModuleBase + send.Rva, CodeFor(send.Signature!));
+        return Caller(new ProfileData { Base = profile.Base, Host = profile.Host, Packets = packets, Functions = profile.Functions });
+    }
+
+    private static readonly PacketFormats PartyPackets = new() { TeamInviteCommand = 0x1B, TeamAcceptCommand = 0x1C, TeamLeaveCommand = 0x1E, TeamLootCommand = 0x22 };
+
+    [Fact]
+    public void PartyCommandsAreSentAsPackets()
+    {
+        // Размеры как у клиента: пригласить 6 байт, принять 10, выйти 2, раздел лута 4
+        var caller = PartyCaller(PartyPackets);
+
+        Assert.True(caller.PartyInvite(0x11223344).Ok);
+        Assert.True(caller.PartyAccept(0x11223344, 7).Ok);
+        Assert.True(caller.PartyLeave().Ok);
+        Assert.True(caller.PartyLoot(true).Ok);
+        Assert.True(caller.PartyLoot(false).Ok);
+
+        Assert.Equal(
+        [
+            new byte[] { 0x1B, 0, 0x44, 0x33, 0x22, 0x11 },
+            [0x1C, 0, 0x44, 0x33, 0x22, 0x11, 7, 0, 0, 0],
+            [0x1E, 0],
+            [0x22, 0, 1, 0],
+            [0x22, 0, 0, 0],
+        ], _runner.Runs.Select(r => r.Data).ToArray());
+    }
+
+    [Fact]
+    public void PartyCommandsAreRefusedWithoutNumberOrTarget()
+    {
+        var caller = PartyCaller(new PacketFormats());
+
+        foreach (var (result, key) in new[] { (caller.PartyInvite(5), "teamInviteCommand"), (caller.PartyAccept(5, 1), "teamAcceptCommand"),
+                     (caller.PartyLeave(), "teamLeaveCommand"), (caller.PartyLoot(true), "teamLootCommand") })
+        {
+            Assert.False(result.Ok);
+            Assert.Contains(key, result.Details);
+        }
+
+        var withNumbers = PartyCaller(PartyPackets);
+        Assert.False(withNumbers.PartyInvite(0).Ok);
+        Assert.False(withNumbers.PartyAccept(0, 1).Ok);
+        Assert.Empty(_runner.Runs);
+    }
+
     [Fact]
     public void RepairAllAsksForItemMinusOne()
     {

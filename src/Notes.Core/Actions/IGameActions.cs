@@ -99,6 +99,18 @@ public interface IGameActions
     /// <summary>«Ассист»: взять в цель то же, что у члена пати.</summary>
     CallResult TeamAssist(uint wid);
 
+    /// <summary>Пригласить игрока в пати.</summary>
+    CallResult PartyInvite(uint wid);
+
+    /// <summary>Принять приглашение лидера: его WID и номер приглашения.</summary>
+    CallResult PartyAccept(uint leaderWid, uint inviteId);
+
+    /// <summary>Выйти из пати.</summary>
+    CallResult PartyLeave();
+
+    /// <summary>Раздел лута будущей пати: свободный или случайный.</summary>
+    CallResult PartyLoot(bool free);
+
     /// <summary>Медитация: сесть (<paramref name="sit"/>) или встать.</summary>
     CallResult Meditate(bool sit);
 

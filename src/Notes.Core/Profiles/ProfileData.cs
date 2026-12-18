@@ -193,6 +193,18 @@ public sealed class PacketFormats
     /// <summary>Команда «ассист»: взять в цель то же, что в цели у члена пати (данные — его WID). 0 — не найдено.</summary>
     public uint TeamAssistCommand { get; init; }
 
+    /// <summary>Команда «пригласить в пати» (данные — WID приглашаемого, 4 байта). 0 — не найдено.</summary>
+    public uint TeamInviteCommand { get; init; }
+
+    /// <summary>Команда «принять приглашение в пати» (данные — WID лидера и номер приглашения, по 4 байта). 0 — не найдено.</summary>
+    public uint TeamAcceptCommand { get; init; }
+
+    /// <summary>Команда «выйти из пати» (без данных). 0 — не найдено.</summary>
+    public uint TeamLeaveCommand { get; init; }
+
+    /// <summary>Команда «раздел лута будущей пати» (данные — режим, 2 байта: 0 случайный, 1 свободный). 0 — не найдено.</summary>
+    public uint TeamLootCommand { get; init; }
+
     /// <summary>Команда «медитация: сесть» (без данных). 0 — не найдено.</summary>
     public uint SitDownCommand { get; init; }
 

@@ -861,6 +861,7 @@
     // быстрых действий (рядом «Follow»), за ней указатель на обработчик; он берёт WID из окна и пишет «mov eax, 0x32;
     // mov word [esi], ax; mov [esi+2], edi»
     "teamAssistCommand": "0x32",
+    "teamInviteCommand": "", "teamAcceptCommand": "", "teamLeaveCommand": "", "teamLootCommand": "",
     // Медитация: пакет [команда:2], сесть 0x2E / встать 0x2F — как в pwclassic136. Проверено 19.11 Probe act sit / act stand
     // на земле (в полёте игра не сажает): перс сел и встал
     "sitDownCommand": "0x2E", "standUpCommand": "0x2F",

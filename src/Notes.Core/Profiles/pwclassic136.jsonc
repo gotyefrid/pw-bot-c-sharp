@@ -720,6 +720,7 @@
     // «mov eax, 0x32; mov word [esi], ax; mov [esi+2], edi»; как найти — см. comeback146.jsonc). Проверено 04.11: член пати взял
     // ту же цель, что у лидера
     "teamAssistCommand": "0x32",
+    "teamInviteCommand": "", "teamAcceptCommand": "", "teamLeaveCommand": "", "teamLootCommand": "",
     // Медитация: пакет [команда:2] через sendPacket, сесть 0x2E / встать 0x2F (как «Медитация» в окне «Действия», рядом с полётом и обычной атакой). Проверено 19.11 Probe act sit / act stand: перс сел и встал
     "sitDownCommand": "0x2E", "standUpCommand": "0x2F",
     "equipItemCommand": "",

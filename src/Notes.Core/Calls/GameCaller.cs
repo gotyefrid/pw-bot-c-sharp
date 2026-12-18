@@ -427,6 +427,48 @@ public sealed class GameCaller : IGameActions
         return Call(GameFunctions.SendPacket, packet, ("size", (uint)packet.Length));
     }
 
+    /// <summary>Пакет команды пати: [команда:2] и данные подряд.</summary>
+    public static byte[] TeamPacket(uint command, params byte[][] data)
+    {
+        var packet = new byte[2 + data.Sum(d => d.Length)];
+        Buffer.BlockCopy(BitConverter.GetBytes((ushort)command), 0, packet, 0, 2);
+        var at = 2;
+        foreach (var part in data)
+        {
+            Buffer.BlockCopy(part, 0, packet, at, part.Length);
+            at += part.Length;
+        }
+
+        return packet;
+    }
+
+    private CallResult SendTeam(uint command, string what, string key, params byte[][] data)
+    {
+        if (command == 0)
+            return CallResult.Refused($"{what}: команда не найдена (packets.{key})");
+
+        var packet = TeamPacket(command, data);
+        return Call(GameFunctions.SendPacket, packet, ("size", (uint)packet.Length));
+    }
+
+    /// <summary>Пригласить игрока <paramref name="wid"/> в пати (создаёт её, если пати ещё нет). Итог виден только у приглашённого.</summary>
+    public CallResult PartyInvite(uint wid)
+        => wid == 0 ? CallResult.Refused("пригласить: нет игрока")
+            : SendTeam(_profile.Packets.TeamInviteCommand, "пригласить в пати", "teamInviteCommand", BitConverter.GetBytes(wid));
+
+    /// <summary>Принять приглашение лидера <paramref name="leaderWid"/> с номером <paramref name="inviteId"/> (оба — из самого приглашения).</summary>
+    public CallResult PartyAccept(uint leaderWid, uint inviteId)
+        => leaderWid == 0 ? CallResult.Refused("принять приглашение: нет лидера")
+            : SendTeam(_profile.Packets.TeamAcceptCommand, "принять приглашение", "teamAcceptCommand",
+                BitConverter.GetBytes(leaderWid), BitConverter.GetBytes(inviteId));
+
+    public CallResult PartyLeave()
+        => SendTeam(_profile.Packets.TeamLeaveCommand, "выйти из пати", "teamLeaveCommand");
+
+    /// <summary>Раздел лута пати, которую создаст персонаж: свободный или случайный. Готовую пати не меняет (проверка — Probe).</summary>
+    public CallResult PartyLoot(bool free)
+        => SendTeam(_profile.Packets.TeamLootCommand, "раздел лута", "teamLootCommand", BitConverter.GetBytes((ushort)(free ? 1 : 0)));
+
     /// <summary>
     /// «Следовать» за игроком <paramref name="wid"/>, как пунктом меню члена пати: сообщение игре в очередь — дальше ведёт сам
     /// клиент (серверу команды нет). Сообщение: [номер:4][0:4][0:4][WID:4], остальное нули (последнее поле — объект, обязан быть 0).

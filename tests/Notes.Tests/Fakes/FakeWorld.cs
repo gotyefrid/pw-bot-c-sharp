@@ -245,6 +245,10 @@ internal sealed class FakeActions : IGameActions, IGameKeys
     public CallResult NpcTeleport(int index) => Record($"teleport {index}");
     public CallResult TeleportRune(InventoryItem rune, int waypoint) => Record($"rune {rune.Tid} {waypoint}");
     public CallResult TeamAssist(uint wid) => Record($"assist {wid:X}");
+    public CallResult PartyInvite(uint wid) => Record($"party-invite {wid:X}");
+    public CallResult PartyAccept(uint leaderWid, uint inviteId) => Record($"party-accept {leaderWid:X} {inviteId}");
+    public CallResult PartyLeave() => Record("party-leave");
+    public CallResult PartyLoot(bool free) => Record(free ? "party-loot free" : "party-loot random");
     public CallResult Meditate(bool sit) => Record(sit ? "sit" : "stand");
     public CallResult EquipItem(int bagSlot, int equipSlot) => Record($"equip {bagSlot} {equipSlot}");
     public CallResult AddStats(int vitality, int energy, int strength, int agility) => Record($"stats {vitality} {energy} {strength} {agility}");
