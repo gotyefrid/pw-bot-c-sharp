@@ -10,8 +10,8 @@ using Notes.Core.World;
 namespace Notes.App.Panels;
 
 /// <summary>
-/// Вкладка «Задания» режима «Выполнение квестов»: какие задания из «Доступных» не брать никогда. Список — в настройках персонажа;
-/// варианты для добавления — задания вкладки «Доступные» в игре.
+/// Вкладка «Задания» режима «Выполнение квестов»: какие задания из «Доступных» не брать никогда и какие камни души брать в награду
+/// на выбор. Списки — в настройках персонажа; варианты для добавления — задания вкладки «Доступные» в игре и названия камней.
 /// </summary>
 public sealed class QuestsPanel : ObservableObject
 {
@@ -29,10 +29,21 @@ public sealed class QuestsPanel : ObservableObject
         _world = world;
         _edited = edited;
         SkipNames.CollectionChanged += (_, _) => Edited();
+        StoneNames.CollectionChanged += (_, _) => Edited();
     }
 
     /// <summary>Задания, которые не брать.</summary>
     public ObservableCollection<string> SkipNames { get; } = new();
+
+    /// <summary>Камни души, которые брать в награду на выбор; выше в списке — важнее.</summary>
+    public ObservableCollection<string> StoneNames { get; } = new();
+
+    /// <summary>Что можно добавить: камни, которых ещё нет в списке.</summary>
+    public Func<IReadOnlyList<PickOption>> StoneOptions
+        => () => QuestSettings.StoneChoices
+            .Where(name => !StoneNames.Contains(name, StringComparer.OrdinalIgnoreCase))
+            .Select(name => new PickOption(name, name))
+            .ToList();
 
     /// <summary>Что можно добавить: доступные сейчас задания, кроме уже выбранных.</summary>
     public Func<IReadOnlyList<PickOption>> SkipOptions
@@ -52,6 +63,9 @@ public sealed class QuestsPanel : ObservableObject
             SkipNames.Clear();
             foreach (var name in _settings().Quests.SkipNames)
                 SkipNames.Add(name);
+            StoneNames.Clear();
+            foreach (var name in _settings().Quests.StoneNames)
+                StoneNames.Add(name);
         }
         finally
         {
@@ -65,6 +79,7 @@ public sealed class QuestsPanel : ObservableObject
             return;
 
         _settings().Quests.SkipNames = MobNameFilter.Clean(SkipNames);
+        _settings().Quests.StoneNames = MobNameFilter.Clean(StoneNames);
         _edited();
     }
 }

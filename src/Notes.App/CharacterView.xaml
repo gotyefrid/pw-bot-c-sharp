@@ -605,6 +605,16 @@
                            ToolTip="Названия — как во вкладке «Доступные» окна «Задания»" />
           </StackPanel>
         </Border>
+        <Border Style="{StaticResource Card}">
+          <StackPanel>
+            <TextBlock Text="КАМНИ ДУШИ В НАГРАДЕ" Style="{StaticResource CardTitle}" />
+            <TextBlock Text="Если награду задания можно выбрать из камней разных видов, бот берёт камень из этого списка. Подходят два — тот, что выше в списке. Ни одного нет среди вариантов — первая награда"
+                       Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,4" />
+            <app:TagPicker Selected="{Binding Quests.StoneNames}" Options="{Binding Quests.StoneOptions}"
+                           Placeholder="Список пуст — камни не выбираются, берётся первая награда" EmptyOptionsText="Все камни уже выбраны"
+                           ToolTip="Рубиновый — физ. атака и защита, сапфировый — маг., янтарный — здоровье (ЖС), изумрудный — мана (МЭ)" />
+          </StackPanel>
+        </Border>
       </StackPanel>
     </ScrollViewer>
 
