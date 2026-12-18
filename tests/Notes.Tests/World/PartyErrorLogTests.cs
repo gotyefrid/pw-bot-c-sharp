@@ -85,6 +85,22 @@ public class PartyErrorLogTests
     }
 
     [Fact]
+    public void UnreadableClientFilesDoNotBreakConnecting()
+    {
+        var profile = new ProfileCatalog().Load("comeback146").Data;
+        var log = new Logger().AddSink(new ListSink(_log)).For(LogSources.Brain);
+
+        // Недопустимые символы пути — ArgumentException, а не ошибка ввода-вывода
+        var errors = PartyErrorLog.ForClient(log, "C:\\игра<|>\\elementclient.exe", profile);
+        errors.Observe(_world.Snapshot() with { Chat = _chat.ToList() });
+        Say("Объединение не удалось");
+        errors.Observe(_world.Snapshot() with { Chat = _chat.ToList() });
+
+        Assert.Equal(LogLevel.Warning, Assert.Single(_log).Level);
+        Assert.StartsWith("Ошибки пати из чата не пишу: ArgumentException", _log[0].Message);
+    }
+
+    [Fact]
     public void ServerErrorLinesAreParsedByNumber()
     {
         var errors = UiStrings.Parse("""

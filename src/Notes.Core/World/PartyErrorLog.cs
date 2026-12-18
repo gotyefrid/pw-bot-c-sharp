@@ -27,17 +27,25 @@ public sealed class PartyErrorLog(ILogger log, IReadOnlyCollection<string> phras
     public static PartyErrorLog ForClient(ILogger log, string? exePath, ProfileData profile)
     {
         var numbers = profile.Chat.PartyErrors;
-        if (numbers.Count == 0 || Path.GetDirectoryName(exePath ?? "") is not { Length: > 0 } directory)
+        if (numbers.Count == 0)
             return new PartyErrorLog(log, []);
 
-        var errors = UiStrings.LoadServerErrors(directory, profile.GameFiles.Pck, out var problem);
-        if (errors is null)
+        // Сломанный архив или путь не должны сорвать подключение вкладки: без журнала ошибок пати бот работает как прежде
+        try
         {
-            log.Debug("Ошибки пати из чата не пишу: " + problem);
-            return new PartyErrorLog(log, []);
+            if (Path.GetDirectoryName(exePath ?? "") is not { Length: > 0 } directory)
+                return new PartyErrorLog(log, []);
+            var errors = UiStrings.LoadServerErrors(directory, profile.GameFiles.Pck, out var problem);
+            if (errors is not null)
+                return new PartyErrorLog(log, numbers.Select(n => errors.Get(n)).OfType<string>().ToList());
+            log.Warning("Ошибки пати из чата не пишу: " + problem);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            log.Warning($"Ошибки пати из чата не пишу: {e.GetType().Name}: {e.Message}");
         }
 
-        return new PartyErrorLog(log, numbers.Select(n => errors.Get(n)).OfType<string>().ToList());
+        return new PartyErrorLog(log, []);
     }
 
     public void Observe(WorldState world)
