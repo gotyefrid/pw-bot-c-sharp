@@ -77,4 +77,12 @@ public class GroupLayoutTests
         Assert.Empty(GroupLayout.NotInQuestMode([("А", BotMode.LevelUp), ("Б", BotMode.LevelUp)]));
         Assert.Equal(["Б", "В"], GroupLayout.NotInQuestMode([("А", BotMode.LevelUp), ("Б", BotMode.FarmMobs), ("В", BotMode.Clicker)]));
     }
+
+    [Fact]
+    public void Quests_page_of_a_group_is_the_leader_or_the_next_connected_member()
+    {
+        Assert.Equal("Альфа", GroupLayout.QuestsPageOf([("Альфа", true), ("Бета", true)]));
+        Assert.Equal("Бета", GroupLayout.QuestsPageOf([("Альфа", false), ("Бета", true), ("Гамма", true)]));
+        Assert.Null(GroupLayout.QuestsPageOf([("Альфа", false), ("Бета", false)]));
+    }
 }

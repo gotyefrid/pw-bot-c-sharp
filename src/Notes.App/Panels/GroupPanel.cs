@@ -103,7 +103,6 @@ public sealed class GroupCardVm : ObservableObject
         Color = GroupColors.OfGroup(id);
         StartStopCommand = new RelayCommand(() => _panel.Run(new GroupRequest(_started ? GroupDo.Stop : GroupDo.Start, Id, "", [], 0)));
         DisbandCommand = new RelayCommand(() => _panel.Disband(Id));
-        QuestsCommand = new RelayCommand(() => _panel.OpenLeaderQuests(Id));
     }
 
     public int Id { get; }
@@ -114,7 +113,6 @@ public sealed class GroupCardVm : ObservableObject
     public bool HasAddable => Addable.Count > 0;
     public ICommand StartStopCommand { get; }
     public ICommand DisbandCommand { get; }
-    public ICommand QuestsCommand { get; }
 
     public string Title { get => _title; private set => SetProperty(ref _title, value); }
     public string Summary { get => _summary; private set => SetProperty(ref _summary, value); }
@@ -272,19 +270,17 @@ public sealed class GroupPanel : ObservableObject
     private readonly IDialogs _dialogs;
     private readonly Func<string?> _current;
     private readonly Action<string> _open;
-    private readonly Action<string> _openQuests;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool _attention, _hasGroups, _canCreate;
     private string _createText = "", _freeText = "";
     private bool _showPicks;
 
-    public GroupPanel(GroupService controller, IDialogs dialogs, Func<string?> currentNick, Action<string> openTab, Action<string> openLeaderQuests)
+    public GroupPanel(GroupService controller, IDialogs dialogs, Func<string?> currentNick, Action<string> openTab)
     {
         _controller = controller;
         _dialogs = dialogs;
         _current = currentNick;
         _open = openTab;
-        _openQuests = openLeaderQuests;
         CreateCommand = new RelayCommand(Create, () => _canCreate);
         _timer.Tick += (_, _) =>
         {
@@ -317,12 +313,6 @@ public sealed class GroupPanel : ObservableObject
     private int NextId() => Enumerable.Range(1, int.MaxValue).First(i => Cards.All(c => c.Id != i));
 
     internal void OpenTab(string nick) => _open(nick);
-
-    internal void OpenLeaderQuests(int id)
-    {
-        if (_controller.Book.ById(id) is { } group)
-            _openQuests(group.Members[0]);
-    }
 
     internal void MakeLeader(string nick) => Run(new GroupRequest(GroupDo.Leader, 0, nick, [], 0));
 

@@ -34,6 +34,13 @@ public static class GroupLayout
         return new NewGroupPlan(true, $"{leader.Nick} ♛ и {string.Join(", ", nicks.Skip(1))}", nicks, why, leader.Nick);
     }
 
+    /// <summary>
+    /// Чья страница заданий открывается кнопкой «Задания» у вкладки из группы: лидер, а не подключён — следующий подключённый участник
+    /// (участники в порядке группы, первый — лидер); null — клиенты группы не подключены.
+    /// </summary>
+    public static string? QuestsPageOf(IReadOnlyList<(string Nick, bool Connected)> members)
+        => members.Where(m => m.Connected).Select(m => m.Nick).FirstOrDefault();
+
     /// <summary>Вместо списка «Новой группы», когда свободных меньше двух: почему и что делать; пусто — список нужен.</summary>
     public static string FreeText(IReadOnlyList<string> free, bool anyGroups)
         => free.Count >= GroupBook.MinSize ? ""

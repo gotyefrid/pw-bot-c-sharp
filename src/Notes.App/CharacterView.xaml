@@ -693,8 +693,6 @@
                               Visibility="{Binding IsStarted, Converter={StaticResource NotVisible}}" ToolTip="Запустить ботов всех подключённых вкладок группы. Пати собирается и держится и без запуска ботов" />
                       <Button DockPanel.Dock="Right" Style="{StaticResource ButtonBase}" Content="Стоп группы" Padding="11,0" Height="28" Command="{Binding StartStopCommand}"
                               Visibility="{Binding IsStarted, Converter={StaticResource Visible}}" ToolTip="Остановить ботов группы. Пати при этом держится: её держит сторож вкладки" />
-                      <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="Задания группы" Command="{Binding QuestsCommand}" Margin="0,0,6,0"
-                              ToolTip="Страница заданий лидера группы" />
                       <WrapPanel VerticalAlignment="Center">
                         <Border Background="{Binding Color}" CornerRadius="4" MinWidth="15" Height="15" Margin="0,0,6,0" VerticalAlignment="Center">
                           <TextBlock Text="{Binding Badge}" Foreground="White" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="3,0" />
