@@ -99,8 +99,10 @@ public static class BotModes
     public static IBotRunner RepairOnly(ActionRunner runner, ClassSkills skills, BotSettings settings, ILogger log, bool back, Travel.Land? land = null)
     {
         var context = new BrainContext(runner, skills, log, new Random()) { Settings = settings.Clone(), Land = land };
-        var repair = new RepairBehavior(c => back ? c.FarmSpot : null);
-        return new BotBrain(context, [repair], main: repair);
+        // «Дом» — место запуска команды: запоминается на первом ходу, до того как ремонт уведёт перса к NPC
+        var home = new FarmHome();
+        var repair = new RepairBehavior(c => back ? home.FarmSpot(c) : null);
+        return new BotBrain(context, [home, repair], main: repair);
     }
 
     /// <summary>Кликер: только сценарий из списка — без банок, пета и боя (банка — шагом с условием «HP меньше %»).</summary>
@@ -116,10 +118,6 @@ public static class BotModes
     /// плану: найти моба цели и подойти к нему, копать ресурс цели, дойти до места, ходить «умно», брать и сдавать у NPC. Окна, которые
     /// открыла игра (задание-сообщение), — перед заданиями: один вариант — ответить им, несколько — закрыть (<see cref="GameDialogBehavior"/>).
     /// </summary>
-    // Для фарма: пет не призвался — отойти в центр фарма; бить — в радиусе фарма от него
-    private static Position? FarmCenter(BrainContext c) => c.FarmCenter;
-    private static bool InFarmArea(BrainContext c, Position point) => c.InFarmArea(point);
-
     // Пет не призвался (после телепорта в город так бывает) — не звать снова 30 с
     private static readonly TimeSpan PetPause = TimeSpan.FromSeconds(30);
 
@@ -149,7 +147,7 @@ public static class BotModes
     }
 
     /// <summary>
-    /// Фарм мобов: после смерти → долететь до центра фарма («Старт» издалека) → слив опыта → выжить → (прервать каст без цели) → пет → медитация → открыть счастливые билеты → убрать в банк (после лута) → копать ресурсы в радиусе фарма →
+    /// Фарм мобов (единственный режим с центром фарма — <see cref="FarmHome"/>): после смерти → долететь до центра фарма («Старт» издалека) → слив опыта → выжить → (прервать каст без цели) → пет → медитация → открыть счастливые билеты → убрать в банк (после лута) → копать ресурсы в радиусе фарма →
     /// бой → лут → вернуться в центр фарма. Первой — запись центра фарма в лог; ни она, ни прерывание каста хода не занимают.
     /// «После смерти» — встать в городе и вернуться: смерть ждали (слив опыта) — куда скажет слив, нет — в центр фарма, если включено
     /// «встать и вернуться»; пока встаёт и летит, ход у него.
@@ -157,10 +155,12 @@ public static class BotModes
     /// </summary>
     private static BotBrain FarmMobs(BrainContext context, IReadOnlyCollection<uint> tools)
     {
-        var combat = new CombatBehavior(area: InFarmArea);
-        var afterDeath = new DeathReturnBehavior(c => c.FarmSpot);
+        // Центр фарма и радиус — только у этого режима: пет не призвался — отойти в центр, бить — в радиусе, после смерти и ремонта — назад
+        var home = new FarmHome();
+        var combat = new CombatBehavior(area: home.InArea);
+        var afterDeath = new DeathReturnBehavior(home.FarmSpot);
         return new BotBrain(context,
-            [new FarmCenterLog(), afterDeath, new RepairBehavior(c => c.FarmSpot), new StartTripBehavior(), new ExpDrainBehavior(new DeathDrain(afterDeath), c => c.FarmSpot), new SurvivalBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(), new PetSkillBehavior(), new PetBehavior(FarmCenter), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new GatherBehavior(tools),
+            [home, afterDeath, new RepairBehavior(home.FarmSpot), new StartTripBehavior(), new ExpDrainBehavior(new DeathDrain(afterDeath), home.FarmSpot), new SurvivalBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(), new PetSkillBehavior(), new PetBehavior(home.Center), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new GatherBehavior(tools),
              combat, new LootBehavior(), new ReturnBehavior()],
             main: combat);
     }
@@ -174,7 +174,7 @@ public static class BotModes
     /// </summary>
     private static BotBrain GatherResources(BrainContext context, IReadOnlyCollection<uint> tools, int routeStart)
     {
-        var combat = new CombatBehavior(defendOnly: true, leaveDangerous: true, area: InFarmArea);
+        var combat = new CombatBehavior(defendOnly: true, leaveDangerous: true);
         var route = new RouteBehavior(tools, routeStart);
         return new BotBrain(context,
             [new DeathReturnBehavior(route.AfterDeath), new RepairBehavior(_ => null), new SurvivalBehavior(), new UselessCastBehavior(), new EscapeBehavior(route), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(stepAside: true),

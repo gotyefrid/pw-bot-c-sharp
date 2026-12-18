@@ -119,9 +119,10 @@ public class ExpDrainBehaviorTests
     private void UseBrainWith(Holder holder)
     {
         var context = new BrainContext(Runner(), Skills, BrainLog(), new Random(1)) { Settings = _settings.Clone(), Land = _land };
+        var home = new FarmHome();
         var afterDeath = new DeathReturnBehavior();
         var combat = new CombatBehavior();
-        UseBrain(new BotBrain(context, [holder, afterDeath, new ExpDrainBehavior(new DeathDrain(afterDeath), c => c.FarmSpot), combat], combat));
+        UseBrain(new BotBrain(context, [home, holder, afterDeath, new ExpDrainBehavior(new DeathDrain(afterDeath), home.FarmSpot), combat], combat));
     }
 
     private IEnumerable<string> NewCalls => _actions.Calls.Skip(_seen);
