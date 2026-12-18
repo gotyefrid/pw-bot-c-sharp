@@ -1,5 +1,6 @@
 using Notes.Core.Actions;
 using Notes.Core.Logging;
+using Notes.Core.Settings;
 using Notes.Core.World;
 
 namespace Notes.Core.Brain;
@@ -20,14 +21,17 @@ public sealed class FarmHome : IBehavior, IDeathBehavior
     public string Name => "центр фарма";
     public string? Status => null;
 
+    /// <summary>Сохранённая точка, выбранная центром фарма; null — центр там, где стояли при «Старт». Поведения режима берут точку только отсюда.</summary>
+    public FarmPoint? SavedPoint(BrainContext c) => c.Settings.Target.SelectedFarmPoint;
+
     /// <summary>Центр фарма: выбранная сохранённая точка, иначе место старта.</summary>
-    public Position? Center(BrainContext c) => c.Settings.Target.SelectedFarmPoint?.Position ?? Start(c);
+    public Position? Center(BrainContext c) => SavedPoint(c)?.Position ?? Start(c);
 
     /// <summary>
     /// Куда лететь на фарм издалека (после смерти, при «Старт»): центр фарма и как там стоять — как стоял перс, когда точку запоминали
     /// (в воздухе — зависнуть, в воде — нырнуть); место старта — на земле.
     /// </summary>
-    public Spot? FarmSpot(BrainContext c) => c.Settings.Target.SelectedFarmPoint is { } p ? new Spot(p.Position, BrainContext.SpotEnd(p)) : new Spot(Start(c), TripEnd.Ground);
+    public Spot? FarmSpot(BrainContext c) => SavedPoint(c) is { } p ? new Spot(p.Position, BrainContext.SpotEnd(p)) : new Spot(Start(c), TripEnd.Ground);
 
     /// <summary>
     /// Моб или ресурс в радиусе фарма от центра (или радиус не задан). По прямой, с высотой, как предел погони заявок на бой:
@@ -81,7 +85,7 @@ public sealed class FarmHome : IBehavior, IDeathBehavior
     private string Text(BrainContext c)
     {
         var target = c.Settings.Target;
-        var point = target.SelectedFarmPoint;
+        var point = SavedPoint(c);
         var where = point is null ? $"точка старта {Start(c)}" : $"«{point.Name}» {point.Position}";
         return target.FarmRadius > 0 ? $"Центр фарма: {where}, радиус {target.FarmRadius} м" : $"Центр фарма: {where}, радиус не ограничен";
     }

@@ -167,7 +167,7 @@ public static class BotModes
         var combat = new CombatBehavior(area: home.InArea);
         var afterDeath = new DeathReturnBehavior(home.FarmSpot);
         return new BotBrain(context,
-            [home, afterDeath, new RepairBehavior(home.FarmSpot, SavedRepairNpc), new StartTripBehavior(), new ExpDrainBehavior(new DeathDrain(afterDeath), home.FarmSpot), new SurvivalBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(home), new PetSkillBehavior(), new PetBehavior(home.Center), new MeditationBehavior(home.FarmSpot, MeditationPoint), new TicketBehavior(), new StashBehavior(), new GatherBehavior(tools, new FarmAreaScope(home)),
+            [home, afterDeath, new RepairBehavior(home.FarmSpot, SavedRepairNpc), new StartTripBehavior(home), new ExpDrainBehavior(new DeathDrain(afterDeath), home.FarmSpot), new SurvivalBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(home), new PetSkillBehavior(), new PetBehavior(home.Center), new MeditationBehavior(home.FarmSpot, MeditationPoint), new TicketBehavior(), new StashBehavior(), new GatherBehavior(tools, new FarmAreaScope(home)),
              combat, new LootBehavior(), new ReturnBehavior(home)],
             main: combat);
     }

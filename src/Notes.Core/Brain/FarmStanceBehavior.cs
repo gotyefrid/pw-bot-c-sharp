@@ -49,7 +49,7 @@ public sealed class FarmStanceBehavior(FarmHome home) : IBehavior
         }
 
         var w = c.World;
-        if (c.Settings.Target.SelectedFarmPoint is null || home.FarmSpot(c) is not { } spot || spot.End == TripEnd.Water
+        if (home.SavedPoint(c) is null || home.FarmSpot(c) is not { } spot || spot.End == TripEnd.Water
             || w.Host.InWater == true || !home.HostInArea(c, w.Host.Position))
             return false;
         if (c.Now < _nextTry)

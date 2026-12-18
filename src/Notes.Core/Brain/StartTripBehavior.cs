@@ -21,7 +21,7 @@ namespace Notes.Core.Brain;
 /// <item>Центр — точка старта: уже на месте, никуда не идём.</item>
 /// </list>
 /// </summary>
-public sealed class StartTripBehavior : IBehavior, IMultiStepBehavior
+public sealed class StartTripBehavior(FarmHome home) : IBehavior, IMultiStepBehavior
 {
     private bool _checked;
     private Trip? _trip;
@@ -71,7 +71,7 @@ public sealed class StartTripBehavior : IBehavior, IMultiStepBehavior
         var farm = false;
         if (ExpDrainBehavior.Due(c) && ExpDrainBehavior.DeathSpot(c) is { } death)
             (spot, where) = (death, $"Пора сливать опыт — точка для смертей «{c.Settings.ExpDrain.DeathPoint}»");
-        else if (target.SelectedFarmPoint is { } point)
+        else if (home.SavedPoint(c) is { } point)
             (spot, where, farm) = (new Spot(point.Position, BrainContext.SpotEnd(point)), $"Центр фарма «{point.Name}»", true);
         else
             return null;
