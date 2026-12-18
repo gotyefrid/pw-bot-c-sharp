@@ -198,19 +198,33 @@ public class GroupServiceTests
     }
 
     [Fact]
-    public void Disband_makes_everybody_in_the_party_leave_and_removes_the_group()
+    public void Disband_makes_everybody_but_the_party_leader_leave_and_removes_the_group()
     {
-        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета"]), "т");
-        InParty("Альфа", "Альфа", "Альфа", "Бета");
-        InParty("Бета", "Альфа", "Альфа", "Бета");
-        _host.TabList[0] = _host.TabList[0] with { Running = true };
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета", "Гамма"]), "т");
+        foreach (var n in new[] { "Альфа", "Бета", "Гамма" })
+            InParty(n, "Альфа", "Альфа", "Бета", "Гамма");
+        _host.TabList[1] = _host.TabList[1] with { Running = true };
 
         var reply = _service.Run(R(GroupDo.Disband, 1), "т");
 
+        // Лидер не выходит: выйди он вместе со всеми, игра отдала бы лидерство Бете, и тот остался бы лидером пати-призрака
         Assert.Empty((JArray)reply["groups"]!);
-        Assert.True(_board.HasLeaveOrder("Альфа", Now));
-        Assert.Equal(["Бета"], _host.Idle);
+        Assert.True(_board.HasLeaveOrder("Бета", Now));
+        Assert.Equal(["Гамма"], _host.Idle);
+        Assert.False(_board.HasLeaveOrder("Альфа", Now));
         Assert.Equal(["Альфа", "Бета", "Гамма", "Дельта"], reply["free"]!.Select(f => (string)f["nick"]!));
+    }
+
+    [Fact]
+    public void Disband_makes_the_party_leader_leave_too_when_a_stranger_stays_in_the_party()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета"]), "т");
+        InParty("Альфа", "Альфа", "Альфа", "Бета", "Йота");
+        InParty("Бета", "Альфа", "Альфа", "Бета", "Йота");
+
+        _service.Run(R(GroupDo.Disband, 1), "т");
+
+        Assert.Equal(["Альфа", "Бета"], _host.Idle);
     }
 
     [Fact]

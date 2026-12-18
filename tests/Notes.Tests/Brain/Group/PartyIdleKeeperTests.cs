@@ -46,6 +46,17 @@ public class PartyIdleKeeperTests
         _keeper.Tick(_me.Wait(0.25).Snapshot());
     }
 
+    private void WaitSent(int count)
+    {
+        for (var i = 0; i < 300; i++)
+        {
+            lock (_sent)
+                if (_sent.Count >= count)
+                    return;
+            Thread.Sleep(10);
+        }
+    }
+
     private void WaitFree()
     {
         for (var i = 0; i < 200 && _keeper.Busy; i++)
@@ -56,8 +67,10 @@ public class PartyIdleKeeperTests
     public void Gathers_the_party_without_a_running_bot_loot_first_then_the_invitation()
     {
         Tick();
+        WaitSent(1);
         WaitFree();
         Tick();
+        WaitSent(2);
         WaitFree();
 
         lock (_sent)
@@ -73,6 +86,9 @@ public class PartyIdleKeeperTests
 
         for (var i = 0; i < 6; i++)
             Tick();
+        // Команда уходит в фоне: дождаться, что она дошла до «игры», и убедиться, что вторая не пошла
+        WaitSent(1);
+        Thread.Sleep(100);
 
         lock (_sent)
             Assert.Single(_sent);
@@ -80,6 +96,7 @@ public class PartyIdleKeeperTests
         _release.Set();
         WaitFree();
         Tick();
+        WaitSent(2);
         WaitFree();
         lock (_sent)
             Assert.Equal(2, _sent.Count);
@@ -98,6 +115,7 @@ public class PartyIdleKeeperTests
         _me.Party = new Notes.Core.World.PartyInfo(0x200, [new Notes.Core.World.PartyMember(0x200, "Бета", 1, 1, 1, 1, 1, null), new Notes.Core.World.PartyMember(0x100, "Альфа", 1, 1, 1, 1, 1, null)]);
         _groups.OrderLeave("Альфа", DateTime.UtcNow);
         _keeper.Tick(_me.Wait(0.25).Snapshot() with { Time = DateTime.UtcNow });
+        WaitSent(1);
         WaitFree();
 
         lock (_sent)
