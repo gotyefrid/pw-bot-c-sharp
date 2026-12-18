@@ -216,6 +216,7 @@
     <span class="title">Персонаж</span>
     <span class="cname" id="cname">—</span>
     <span class="tag" id="cmode" hidden></span>
+    <span class="tag blue" id="cdoing" hidden></span>
     <span class="spacer"></span>
     <span class="muted small" id="cclass"></span>
   </div>
@@ -627,6 +628,8 @@
     function targetText(t) { return (t.drop ? "Собрать: " : "Убить: ") + (t.name || "—"); }
 
     // ── Сейчас ────────────────────────────────────────────────────────────
+    function ok0(s) { return s.ok !== false; }
+
     function renderNow(s) {
       const n = s.now;
       show("nowCard", !!n);
@@ -1033,6 +1036,11 @@
       show("cmode", !!s.mode);
       setText("cmode", s.mode || "");
       setText("sub", s.mode || "Выполнение квестов");
+      // «Что делает сейчас» — всегда на виду: шаг бота; стоит или ждёт — его статус
+      const step = s.running && s.fromBot && s.now && s.now.step;
+      const doing = step ? step.what : s.running ? (s.status || "") : "бот стоит";
+      show("cdoing", ok0(s) && !!doing);
+      setText("cdoing", doing ? "Сейчас: " + doing : "");
       const ok = s.ok !== false;
       $("state").classList.toggle("bad", !ok);
       setText("stateText", !ok ? "Нет данных" : s.running ? "Работает" : "Бот стоит");
