@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json.Linq;
 using Notes.Core.Brain.Group;
+using Notes.Core.Brain.Team;
 using Notes.Core.Settings;
 using Notes.Core.World;
 
@@ -37,9 +38,9 @@ public interface IGroupHost
 /// <summary>
 /// Всё, что окно, страница заданий и агент (MCP) делают с группами, — одно место: состав и лидер в книге (<see cref="GroupBook"/>),
 /// выход из пати убранных, старт и стоп ботов группы, состояние для показа (<see cref="GroupView"/>). Про режимы бота не знает:
-/// группа — только сборка и удержание пати.
+/// группа — только сборка и удержание пати. Прикидку общего шага заданий добавляет табло заданий (<paramref name="team"/>, null — без неё).
 /// </summary>
-public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard board, Func<DateTime>? clock = null)
+public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard board, Func<DateTime>? clock = null, TeamBoard? team = null)
 {
     public GroupBook Book { get; } = book;
 
@@ -58,7 +59,8 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
         {
             // Что умеет сервер группы — по вкладке этого сервера; вкладок нет — считаем, что умеет (решит сторож по клиенту)
             var tab = host.Tabs.FirstOrDefault(t => t.Server == g.Server);
-            return (g, GroupView.Build(g, board, Snapshot, StateOf, Now, tab?.CanParty ?? true, tab?.CanLeader ?? true));
+            var view = GroupView.Build(g, board, Snapshot, StateOf, Now, tab?.CanParty ?? true, tab?.CanLeader ?? true);
+            return (g, team is null ? view : TeamView.Add(view, team, Now));
         }).ToList();
 
     /// <summary>Персонажи открытых вкладок, не состоящие ни в одной группе (по порядку вкладок).</summary>

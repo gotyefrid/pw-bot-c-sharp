@@ -77,7 +77,7 @@ public sealed class GroupMemberVm : ObservableObject
     {
         Chosen = view.Chosen;
         ThisTab = thisTab;
-        Text = view.Text;
+        Text = view.Role is null ? view.Text : $"{view.Text} · {view.Role}";
         Tone = GroupColors.OfTone(view.Tone);
         Dot = GroupColors.Dot(view.Connected, view.Started);
     }
@@ -90,7 +90,7 @@ public sealed record AddChip(string Nick, ICommand Command);
 public sealed class GroupCardVm : ObservableObject
 {
     private readonly GroupPanel _panel;
-    private string _title = "", _summary = "", _hint = "", _warning = "", _startText = "Старт группы";
+    private string _title = "", _summary = "", _hint = "", _warning = "", _step = "", _startText = "Старт группы";
     private Brush _tone = GroupColors.OfTone(GroupTone.Gray);
     private bool _mine, _started, _keepLeader = true;
     private int _wait;
@@ -118,6 +118,9 @@ public sealed class GroupCardVm : ObservableObject
     public string Summary { get => _summary; private set => SetProperty(ref _summary, value); }
     public Brush Tone { get => _tone; private set => SetProperty(ref _tone, value); }
     public string Hint { get => _hint; private set { if (SetProperty(ref _hint, value)) OnPropertyChanged(nameof(HasHint)); } }
+    /// <summary>Прикидка общего шага заданий; пусто — в заданиях меньше двух.</summary>
+    public string Step { get => _step; private set { if (SetProperty(ref _step, value)) OnPropertyChanged(nameof(HasStep)); } }
+    public bool HasStep => _step.Length > 0;
     public bool HasHint => _hint.Length > 0;
     public string Warning { get => _warning; private set { if (SetProperty(ref _warning, value)) OnPropertyChanged(nameof(HasWarning)); } }
     public bool HasWarning => _warning.Length > 0;
@@ -160,6 +163,7 @@ public sealed class GroupCardVm : ObservableObject
         Tone = GroupColors.OfTone(view.Tone);
         Hint = view.Hint ?? "";
         Warning = view.Warning ?? "";
+        Step = view.Step ?? "";
         _started = view.Started;
         StartText = view.Started ? "Стоп группы" : "Старт группы";
         OnPropertyChanged(nameof(IsStarted));

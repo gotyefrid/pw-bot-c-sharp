@@ -7,6 +7,7 @@ using System.Windows.Input;
 using Notes.App.Mvvm;
 using Notes.Core.Control;
 using Notes.Core.Brain.Group;
+using Notes.Core.Brain.Team;
 using Notes.Core.Logging;
 using Notes.Core.Notify;
 using Notes.Core.Session;
@@ -39,7 +40,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _services = new WindowServices(appDirectory);
         _dialogs = dialogs;
         _remembered = new OpenTabsFile(appDirectory);
-        Groups = new GroupService(_services.Groups, new GroupHost(() => Tabs), GroupBoard.Shared);
+        Groups = new GroupService(_services.Groups, new GroupHost(() => Tabs), GroupBoard.Shared, team: TeamBoard.Shared);
         _groupPanel = new Panels.GroupPanel(Groups, dialogs, () => _selected?.CharacterNick, SelectCharacter);
         _services.Groups.SaveFailed += text => UiThread.Run(() => Selected.WindowLog.Warning(text));
         var (tabs, selected) = _remembered.Load(out var problem);

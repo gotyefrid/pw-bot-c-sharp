@@ -86,6 +86,7 @@ public static class GroupCommand
         ["hint"] = view.Hint,
         ["warning"] = view.Warning,
         ["attention"] = view.Attention,
+        ["step"] = view.Step,
         ["members"] = new JArray(view.Members.Select(m => new JObject
         {
             ["nick"] = m.Nick,
@@ -95,6 +96,7 @@ public static class GroupCommand
             ["tab"] = m.Open,
             ["connected"] = m.Connected,
             ["started"] = m.Started,
+            ["role"] = m.Role,
             ["askRemove"] = GroupQuestions.Remove(group, m.Nick, connected(m.Nick)),
         })),
     };

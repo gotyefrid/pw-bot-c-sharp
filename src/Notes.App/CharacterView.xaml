@@ -747,6 +747,9 @@
                       </ItemsControl.ItemTemplate>
                     </ItemsControl>
 
+                    <!-- Прикидка общего шага заданий (боты пока ходят каждый сам) -->
+                    <TextBlock Text="{Binding Step}" Style="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0"
+                               Visibility="{Binding HasStep, Converter={StaticResource Visible}}" />
                     <!-- Что будет при «Старт» / что с вылетевшим -->
                     <Border Background="#F7F8FB" BorderBrush="{StaticResource Accent}" BorderThickness="3,0,0,0" CornerRadius="0,8,8,0" Padding="10,7" Margin="0,8,0,0"
                             Visibility="{Binding HasHint, Converter={StaticResource Visible}}">
