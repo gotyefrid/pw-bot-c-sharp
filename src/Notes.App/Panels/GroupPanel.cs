@@ -245,8 +245,12 @@ public sealed class PickVm : ObservableObject
         get => _leader;
         set
         {
-            if (SetProperty(ref _leader, value) && value)
-                _panel.SetLeader(this);
+            if (!SetProperty(ref _leader, value) || !value)
+                return;
+            // «лидер» у неотмеченного — он и отмечается
+            if (!_checked)
+                IsChecked = true;
+            _panel.SetLeader(this);
         }
     }
 

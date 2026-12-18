@@ -106,6 +106,62 @@
     </Setter>
   </Style>
 
+  <!-- Галочка в списках (как в макете): квадратик со скруглением, отмеченный — цвет акцента с белой «птичкой» -->
+  <Style x:Key="PickBox" TargetType="CheckBox">
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="CheckBox">
+          <Border x:Name="Box" Width="16" Height="16" CornerRadius="4" BorderThickness="1.5" BorderBrush="#C2C9D6" Background="White"
+                  SnapsToDevicePixels="True">
+            <Path x:Name="Tick" Data="M3,7.5 L6,10.5 L11.5,4" Stroke="White" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                  Visibility="Collapsed" Stretch="None" HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Accent}" />
+            </Trigger>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="Box" Property="Background" Value="{StaticResource Accent}" />
+              <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Accent}" />
+              <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter Property="Opacity" Value="0.45" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- Переключатель «лидер» (как в макете): кружок, выбранный — янтарное кольцо и янтарная подпись -->
+  <Style x:Key="PickRadio" TargetType="RadioButton">
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="Foreground" Value="{StaticResource MutedText}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="RadioButton">
+          <StackPanel Orientation="Horizontal" Background="Transparent">
+            <Ellipse x:Name="Ring" Width="13" Height="13" Fill="White" Stroke="#C2C9D6" StrokeThickness="1.5" Margin="0,0,5,0" VerticalAlignment="Center" />
+            <ContentPresenter VerticalAlignment="Center" />
+          </StackPanel>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="Ring" Property="Stroke" Value="{StaticResource Warn}" />
+              <Setter TargetName="Ring" Property="StrokeThickness" Value="4" />
+              <Setter Property="Foreground" Value="{StaticResource Warn}" />
+              <Setter Property="FontWeight" Value="SemiBold" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
   <!-- Кнопки -->
   <Style x:Key="ButtonBase" TargetType="Button">
     <Setter Property="Cursor" Value="Hand" />

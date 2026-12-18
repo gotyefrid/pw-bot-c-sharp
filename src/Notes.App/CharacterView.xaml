@@ -708,7 +708,8 @@
                     <ItemsControl ItemsSource="{Binding Members}" Margin="0,6,0,0" Focusable="False">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                          <Grid x:Name="Row" Background="Transparent" Margin="0,1">
+                          <Border x:Name="Row" Background="Transparent" BorderBrush="#F0F2F6" BorderThickness="0,1,0,0" CornerRadius="5" Padding="4,5">
+                           <Grid>
                             <Grid.ColumnDefinitions>
                               <ColumnDefinition Width="10" />
                               <ColumnDefinition Width="20" />
@@ -734,9 +735,11 @@
                               <Button Style="{StaticResource FlatButton}" Content="убрать" Foreground="{StaticResource Bad}" Command="{Binding RemoveCommand}"
                                       ToolTip="Убрать из группы: персонаж выйдет из пати" />
                             </StackPanel>
-                          </Grid>
+                           </Grid>
+                          </Border>
                           <DataTemplate.Triggers>
                             <Trigger SourceName="Row" Property="IsMouseOver" Value="True">
+                              <Setter TargetName="Row" Property="Background" Value="#F7F8FB" />
                               <Setter TargetName="Actions" Property="Visibility" Value="Visible" />
                             </Trigger>
                           </DataTemplate.Triggers>
@@ -756,13 +759,8 @@
 
                     <CheckBox Style="{StaticResource Switch}" Content="Возвращать лидерство само" IsChecked="{Binding KeepLeader}" Margin="0,8,0,0"
                               ToolTip="Выбранный лидер вылетел, игра отдала лидерство другому, он вернулся — бот сам вернёт ему лидерство. Командные задания при передаче лидерства могут провалиться (на 1.4.6 не проверено): выключите, если так. «лидером» передаёт лидерство и при выключенном" />
-                    <!-- Низ: добавить свободных, ждать вылетевшего, распустить -->
-                    <DockPanel Margin="0,9,0,0">
-                      <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="Распустить" Foreground="{StaticResource Bad}" Command="{Binding DisbandCommand}"
-                              ToolTip="Распустить группу: все участники выйдут из пати" />
-                      <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Width="44" Text="{Binding WaitMinutes, UpdateSourceTrigger=LostFocus}" />
-                      <TextBlock DockPanel.Dock="Right" Text="Ждать вылетевшего, мин" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,0,0,0"
-                                 ToolTip="Участник пропал со связи (клиент закрылся, идёт перезаход): через столько минут придёт одно сообщение в Telegram («Бот стоит, нужна помощь» в «Чате»). Из пати его никто не исключает — вернётся, его позовут снова" />
+                    <DockPanel Margin="0,8,0,0" Visibility="{Binding HasAddable, Converter={StaticResource Visible}}">
+                      <TextBlock DockPanel.Dock="Left" Text="Добавить:" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0" />
                       <ItemsControl ItemsSource="{Binding Addable}" Focusable="False" VerticalAlignment="Center">
                         <ItemsControl.ItemsPanel>
                           <ItemsPanelTemplate>
@@ -777,6 +775,14 @@
                           </DataTemplate>
                         </ItemsControl.ItemTemplate>
                       </ItemsControl>
+                    </DockPanel>
+                    <!-- Низ: добавить свободных, ждать вылетевшего, распустить -->
+                    <DockPanel Margin="0,9,0,0">
+                      <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="Распустить" Foreground="{StaticResource Bad}" Command="{Binding DisbandCommand}"
+                              ToolTip="Распустить группу: все участники выйдут из пати" />
+                      <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Width="44" Text="{Binding WaitMinutes, UpdateSourceTrigger=LostFocus}" />
+                      <TextBlock DockPanel.Dock="Right" Text="Ждать вылетевшего, мин" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,0,0,0"
+                                 ToolTip="Участник пропал со связи (клиент закрылся, идёт перезаход): через столько минут придёт одно сообщение в Telegram («Бот стоит, нужна помощь» в «Чате»). Из пати его никто не исключает — вернётся, его позовут снова" />
                     </DockPanel>
                   </StackPanel>
                 </Grid>
@@ -798,23 +804,34 @@
             <ItemsControl ItemsSource="{Binding GroupPanel.Picks}" Focusable="False" Visibility="{Binding GroupPanel.ShowPicks, Converter={StaticResource Visible}}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                  <Grid Margin="0,3">
+                  <Border BorderBrush="#F0F2F6" BorderThickness="0,1,0,0" Padding="0,6">
+                   <Border.Style>
+                     <Style TargetType="Border">
+                       <Style.Triggers>
+                         <DataTrigger Binding="{Binding Enabled}" Value="False">
+                           <Setter Property="Opacity" Value="0.6" />
+                         </DataTrigger>
+                       </Style.Triggers>
+                     </Style>
+                   </Border.Style>
+                   <Grid>
                     <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="24" />
-                      <ColumnDefinition Width="14" />
+                      <ColumnDefinition Width="26" />
+                      <ColumnDefinition Width="18" />
                       <ColumnDefinition Width="*" />
                       <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <CheckBox IsChecked="{Binding IsChecked}" IsEnabled="{Binding Enabled}" VerticalAlignment="Center" />
+                    <CheckBox Style="{StaticResource PickBox}" IsChecked="{Binding IsChecked}" IsEnabled="{Binding Enabled}" />
                     <Ellipse Grid.Column="1" Width="8" Height="8" Fill="{Binding Dot}" VerticalAlignment="Center" />
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                       <TextBlock Text="{Binding Nick}" FontWeight="SemiBold" />
                       <TextBlock Text="{Binding Why}" Style="{StaticResource Muted}" FontSize="11" Margin="6,1,0,0" VerticalAlignment="Center"
                                  Visibility="{Binding HasWhy, Converter={StaticResource Visible}}" />
                     </StackPanel>
-                    <RadioButton Grid.Column="3" Content="лидер" IsChecked="{Binding IsLeader}" VerticalAlignment="Center" Foreground="{StaticResource MutedText}" FontSize="11.5"
-                                 Visibility="{Binding IsChecked, Converter={StaticResource Visible}}" ToolTip="Лидер группы: создаёт пати и зовёт остальных" />
-                  </Grid>
+                    <RadioButton Grid.Column="3" Style="{StaticResource PickRadio}" Content="лидер" IsChecked="{Binding IsLeader}" IsEnabled="{Binding Enabled}"
+                                 Visibility="{Binding Enabled, Converter={StaticResource Visible}}" ToolTip="Лидер группы: создаёт пати и зовёт остальных" />
+                   </Grid>
+                  </Border>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
