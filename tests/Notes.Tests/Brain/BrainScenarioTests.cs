@@ -667,6 +667,26 @@ public class BrainScenarioTests
         Assert.Equal($"select {inside.Wid:X}", LastCall);
     }
 
+    // Решение владельца: и при центре фарма в воздухе радиус с высотой. Наземный моб в 10 м по плоскости, но на 100 м ниже центра, — вне
+    // радиуса 30 м (по прямой ~100 м); моб на высоте центра — в радиусе
+    [Fact]
+    public void AirCenter_GroundMobFarBelowByHeightIsOutsideRadius()
+    {
+        _settings.Target.KillMobs = true;
+        _settings.Target.FarmRadius = 30;
+        _settings.Target.FarmPoints = [FarmPoint.At("Поляна", new Position(0, 100, 0), flying: true)];
+        _settings.Target.FarmCenter = "Поляна";
+        _world.Position = new Position(0, 100, 0);
+        _world.Flying = true;
+        _world.Npcs.Add(new NpcInfo(0, 0x80000001, NpcKind.Mob, NpcState.Standing, 0, new Position(10, 0, 0), "Волк", 0));
+        _world.Npcs.Add(new NpcInfo(0, 0x80000002, NpcKind.Mob, NpcState.Standing, 0, new Position(12, 100, 0), "Кабан", 0));
+
+        Tick();
+
+        Assert.Equal("select 80000002", LastCall);
+        Assert.DoesNotContain("select 80000001", _actions.Calls);
+    }
+
     // Перс, висящий высоко над центром, из радиуса не «выпадает»: поза у фарма и возврат считают его по плоскости, как раньше
     // (по высоте перс, вися в воздухе над землёй-центром, оказался бы «вне радиуса» и поза его бы не поправила)
     [Fact]
