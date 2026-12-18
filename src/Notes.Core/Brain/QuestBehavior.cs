@@ -276,6 +276,14 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         var journal = Journal(quests);
         var progress = string.Concat(quests.SelectMany(q => q.Monsters.Select(m => Enough(w, m)).Concat(q.Items.Select(i => w.QuestItemHave(i) >= i.Need)))
             .Select(done => done ? '1' : '0'));
+        // «Пройти сейчас» кончилось: задание, которое было в журнале, пропало (сдали, засчитала игра, провал, бросили)
+        if (_guide.Orders.State.Now is { } nowQuest)
+        {
+            if (quests.Any(q => q.Id == nowQuest))
+                _guide.Orders.NowSeen = nowQuest;
+            else if (_guide.Orders.NowSeen == nowQuest)
+                _guide.Orders.ClearNow(nowQuest);
+        }
         var rules = Rules(c);
         if (rules != _rules)
             RulesChanged(c, rules);
@@ -868,8 +876,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         {
             c.Log.Info(instant ? $"Задание {_dealTask} выполнено сразу при взятии"
                 : _dealAccept ? $"Взял задание {Title(quests, _dealTask)}" : $"Сдал задание {_dealTask}");
-            // Сдали — «пройти сейчас» с этим заданием кончилось (повторяемое придёт снова обычным)
-            if (!_dealAccept)
+            // Сдали (или выполнилось при взятии и в журнал не попало) — «пройти сейчас» с этим заданием кончилось
+            if (!_dealAccept || instant)
                 _guide.Orders.ClearNow(_dealTask);
             _tries = 0;
             (_offers, _plan) = (null, null);

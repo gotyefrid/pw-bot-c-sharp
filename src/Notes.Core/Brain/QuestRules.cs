@@ -10,7 +10,8 @@ using Notes.Core.World;
 namespace Notes.Core.Brain;
 
 /// <summary>Команды игрока на этот запуск окна бота: «пройти сейчас» (одно задание) и «пропустить сейчас» (по номерам). Неизменяемый снимок.</summary>
-/// <param name="Serial">Сколько команд было: повторное «сейчас» с тем же номером тоже меняет отпечаток и снимает отсрочки задания.</param>
+/// <param name="Serial">Сколько раз нажали «пройти сейчас»: повторное «сейчас» с тем же номером тоже меняет отпечаток и снимает отсрочки
+/// задания; другие команды (закрепить, не брать…) отсрочек не снимают.</param>
 public sealed record QuestOrderState(int? Now, IReadOnlyList<int> SkipNow, int Serial = 0)
 {
     public static readonly QuestOrderState Empty = new(null, []);
@@ -37,7 +38,22 @@ public sealed class QuestOrders
     {
         while (State is { } state && state.Now == quest)
             if (TryReplace(state, state with { Now = null }))
+            {
+                NowSeen = null;
                 return;
+            }
+    }
+
+    private int _nowSeen = int.MinValue;
+
+    /// <summary>
+    /// Задание «сейчас», которое бот видел в журнале (пишет мозг): пропало из журнала после этого — задание кончилось (сдали, засчитала
+    /// игра, провал, бросили) и «сейчас» снимается. Живёт с вкладкой, поэтому работает и когда бот стоял, пока задание пропало.
+    /// </summary>
+    public int? NowSeen
+    {
+        get => Volatile.Read(ref _nowSeen) is var seen && seen != int.MinValue ? seen : null;
+        set => Volatile.Write(ref _nowSeen, value ?? int.MinValue);
     }
 
     public void Clear() => State = QuestOrderState.Empty;
@@ -167,8 +183,11 @@ public static class QuestRules
         {
             var changed = !skip.SequenceEqual(settings.SkipNames) || !pinned.SequenceEqual(settings.PinnedNames) || !force.SequenceEqual(settings.ForceNames);
             // Бот мог снять «сейчас» (сдал задание) между чтением и записью — ничего не меняем, пусть нажмут ещё раз
-            if (!orders.TryReplace(state, new QuestOrderState(now, skipNow, state.Serial + 1)))
+            if (!orders.TryReplace(state, new QuestOrderState(now, skipNow, state.Serial + (what == "now" ? 1 : 0))))
                 throw new ControlException("Бот только что изменил команды — нажмите ещё раз");
+            // Новое «сейчас» — заново ждём, когда задание появится в журнале (старая отметка от прошлого раза не годится)
+            if (what == "now")
+                orders.NowSeen = null;
             if (changed)
                 (settings.SkipNames, settings.PinnedNames, settings.ForceNames) = (skip, pinned, force);
             return new QuestRuleResult(text, changed);

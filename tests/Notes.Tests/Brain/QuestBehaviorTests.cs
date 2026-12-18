@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain;
+using Notes.Core.Control;
 using Notes.Core.GameFiles;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
@@ -1514,6 +1515,84 @@ public class QuestBehaviorTests
         Tick();
         Tick();
         Assert.Equal("drive (45,0; 0,0; h 5,0) — месту задания «Найти лагерь»", LastDrive);
+    }
+
+    // «Сейчас» кончается, когда задание пропало из журнала после того, как было в нём (засчитала игра, сдали руками, провал)
+    [Fact]
+    public void NowIsClearedWhenQuestVanishesFromJournal()
+    {
+        _world.AvailableQuests = [];
+        _orders.State = new QuestOrderState(1204, [], 1);
+        _world.Quests = [KillMoths(3)];
+        AddMob(0x80103FA0, Moth, "Малахитовый мотыль", 12);
+        Tick();
+        Assert.Equal(1204, _orders.State.Now);
+
+        _world.Quests = [];
+        Tick();
+
+        Assert.Null(_orders.State.Now);
+        Assert.Null(_orders.NowSeen);
+    }
+
+    // Задание пропало, пока бот стоял: новый запуск бота «сейчас» тоже снимает
+    [Fact]
+    public void NowIsClearedAfterRestartIfQuestVanishedWhileBotWasStopped()
+    {
+        _world.AvailableQuests = [];
+        _orders.State = new QuestOrderState(1204, [], 1);
+        _world.Quests = [KillMoths(3)];
+        Tick();
+
+        _brain = null;
+        _world.Quests = [];
+        Tick();
+
+        Assert.Null(_orders.State.Now);
+    }
+
+    // «Сейчас» на ещё не взятом задании (доступном) остаётся: в журнале его не было
+    [Fact]
+    public void NowOnAvailableQuestStaysUntilItWasTakenAndGone()
+    {
+        _orders.State = new QuestOrderState(StartTask, [], 1);
+        AddNpc(0x80103F91, Mentor, "Наставница", 30);
+
+        Tick();
+        Tick(2);
+
+        Assert.Equal(StartTask, _orders.State.Now);
+    }
+
+    // Закрепили другое задание — отсрочка «сейчас»-задания не снимается, бот не бросается снова к нему
+    [Fact]
+    public void PinOfOtherQuest_DoesNotLiftDeferralOfNowQuest()
+    {
+        _world.AvailableQuests = [];
+        ArriveAtCamp();
+        _world.Position = new Position(300, 0, 0);
+        QuestInfo? Find(int id) => _world.Quests!.FirstOrDefault(q => q.Id == id);
+        QuestCommand.Run(JObject.Parse("""{ "do": "now", "id": 851 }"""), _settings.Quests, _orders, Find);
+        Tick();
+        Tick();
+        Assert.Equal("drive (45,0; 0,0; h 5,0) — месту задания «Найти лагерь»", LastDrive);
+
+        // На месте не засчитали — отложено на 5 минут, бот делает мотыльков
+        _world.Position = new Position(45, 0, 0);
+        Tick();
+        Tick(31);
+        Tick();
+        Tick();
+        Assert.Equal("drive (300,0; 0,0; h 0,0) — месту, где водятся моб 1000", LastDrive);
+        Assert.Contains(Report.Deferred, h => h.Id == 851);
+
+        _world.Position = new Position(300, 0, 0);
+        QuestCommand.Run(JObject.Parse("""{ "do": "pin", "id": 1204 }"""), _settings.Quests, _orders, Find);
+        Tick();
+        Tick();
+
+        Assert.Contains(Report.Deferred, h => h.Id == 851);
+        Assert.Equal("drive (300,0; 0,0; h 0,0) — месту, где водятся моб 1000", LastDrive);
     }
 
     [Fact]

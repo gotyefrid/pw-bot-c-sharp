@@ -429,6 +429,14 @@
       </div>
 
       <div class="card">
+        <span class="title">Пройти сейчас</span>
+        <div class="row" id="nowChips" style="gap:5px;margin-top:9px"></div>
+        <div class="muted" style="font-size:12px;margin-top:8px">
+          Одно задание, которое бот делает первым. Снимается само, когда задание сдано или пропало из журнала; здесь можно отменить.
+        </div>
+      </div>
+
+      <div class="card">
         <span class="title">Закреплённые</span>
         <div class="row" id="pinChips" style="gap:5px;margin-top:9px"></div>
         <div class="muted" style="font-size:12px;margin-top:8px">
@@ -1021,6 +1029,21 @@
     }
     function renderSettings(s) {
       const rules = s.rules || {};
+      // «Пройти сейчас»: номер и название (из того, что на странице), с кнопкой «отменить»
+      clear($("nowChips"));
+      if (rules.now != null) {
+        const all = [].concat((s.plan && s.plan.steps) || [], s.taken || [], s.available || [], s.deferred || [], s.notTaken || []);
+        const found = all.find(x => (x.questId || x.id) === rules.now);
+        const c = el("span", "chip", "№" + rules.now + (found && (found.questName || found.name) ? " — " + (found.questName || found.name) : ""));
+        const x = el("button", "", "×");
+        x.type = "button";
+        x.title = "Отменить";
+        x.addEventListener("click", () => send({ do: "now", id: rules.now, on: false }, x));
+        c.appendChild(x);
+        $("nowChips").appendChild(c);
+      } else {
+        $("nowChips").appendChild(el("span", "muted small", "Нет."));
+      }
       chips("skipChips", s.skips || [], "never");
       chips("pinChips", rules.pinned || [], "pin");
       chips("forceChips", rules.force || [], "force");

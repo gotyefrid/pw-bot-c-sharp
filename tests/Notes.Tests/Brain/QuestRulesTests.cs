@@ -190,6 +190,31 @@ public class QuestRulesTests
         Assert.Null(_orders.State.Now);
     }
 
+    // Закрепить, не брать, всё равно брать, пропустить по другому заданию не меняют Serial: отсрочки «сейчас»-задания не снимаются
+    [Fact]
+    public void Only_now_bumps_serial()
+    {
+        Run("""{ "do": "now", "id": 1 }""");
+        var serial = _orders.State.Serial;
+
+        Run("""{ "do": "pin", "id": 2 }""");
+        Run("""{ "do": "never", "name": "Медведи" }""");
+        Run("""{ "do": "force", "name": "Старый маяк" }""");
+        Run("""{ "do": "skip", "id": 2 }""");
+        Assert.Equal(serial, _orders.State.Serial);
+
+        Run("""{ "do": "now", "id": 1 }""");
+        Assert.Equal(serial + 1, _orders.State.Serial);
+    }
+
+    [Fact]
+    public void New_now_forgets_old_seen_mark()
+    {
+        _orders.NowSeen = 1;
+        Run("""{ "do": "now", "id": 1 }""");
+        Assert.Null(_orders.NowSeen);
+    }
+
     [Fact]
     public void Now_overrides_goal_the_bot_cannot_do()
     {
