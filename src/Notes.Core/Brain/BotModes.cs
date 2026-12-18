@@ -120,11 +120,15 @@ public static class BotModes
     private static Position? FarmCenter(BrainContext c) => c.FarmCenter;
     private static bool InFarmArea(BrainContext c, Position point) => c.InFarmArea(point);
 
+    // Пет не призвался (после телепорта в город так бывает) — не звать снова 30 с
+    private static readonly TimeSpan PetPause = TimeSpan.FromSeconds(30);
+
+    // Квесты: «центра фарма» нет — ни пет, ни медитация никуда не ведут перса (место запуска бота — не его дом); ход остаётся у заданий
     private static BotBrain LevelUp(BrainContext context, QuestGuide guide)
     {
         var quests = new QuestBehavior(guide);
         return new BotBrain(context,
-            [new SurvivalBehavior(), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(FarmCenter), new MeditationBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true, area: InFarmArea), new LootBehavior(),
+            [new SurvivalBehavior(), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(_ => null), new TicketBehavior(), new CombatBehavior(defendOnly: true), new LootBehavior(),
              new GameDialogBehavior(), quests],
             main: quests);
     }

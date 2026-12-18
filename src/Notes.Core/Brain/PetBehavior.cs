@@ -19,9 +19,11 @@ namespace Notes.Core.Brain;
 /// </summary>
 /// <param name="retreat">Куда отойти, если пет отсюда не призывается (обычно — центр фарма); null — некуда (или режим не даёт):
 /// зовём снова там, где стоим.</param>
+/// <param name="pauseAfterFailedSummon">Пет не призвался (нет подтверждения) — не звать снова столько и никуда не идти (задания: ход остаётся
+/// у главного дела, пета зовём позже); null — по <paramref name="retreat"/> и <paramref name="stepAside"/>.</param>
 /// <param name="stepAside">Центра нет, а пет не призвался — отойти на 5–20 м (подальше от воды) и звать там (сбор ресурсов); false —
 /// звать снова там, где стоим («Следовать»: держимся за главным).</param>
-public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, bool stepAside = false) : IBehavior
+public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, bool stepAside = false, TimeSpan? pauseAfterFailedSummon = null) : IBehavior
 {
     // Боя нет столько — отзываем (не сразу: моб мог отойти на шаг, лут ещё собирается)
     private static readonly TimeSpan CalmBeforeRecall = TimeSpan.FromSeconds(3);
@@ -44,6 +46,8 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
     // месте звать бесполезно (бот так звал часами) — идём туда, куда велит режим (retreat: центр фарма), и зовём оттуда
     private bool _toCenter;
     private const float AtCenter = 2f;
+    // Режим не велит ходить к пету (pauseAfterFailedSummon): после неудачи звать снова не раньше этого времени
+    private DateTime? _pausedUntil;
 
     public string Name => "пет";
     public string? Status { get; private set; }
@@ -126,6 +130,8 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
         {
             if (inCage.IsAlive)
             {
+                if (_pausedUntil is { } until && c.Now < until)
+                    return false;
                 if (_toCenter && GoToCenter(c))
                 {
                     Status = "иду в центр фарма — отсюда пет не призывается";
@@ -333,7 +339,12 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
     {
         // Не призвался — в центр фарма; дошли или не дошли до центра — зовём снова оттуда, где стоим
         if (outcome.Action is SummonPetAction && outcome.Status is ActionStatus.Rejected or ActionStatus.Timeout)
-            _toCenter = true;
+        {
+            if (pauseAfterFailedSummon is { } pause)
+                _pausedUntil = c.Now + pause;
+            else
+                _toCenter = true;
+        }
         _center.OnOutcome(c, outcome);
         _walk.OnOutcome(c, outcome);
         if (outcome.Action is UseItemAction { Use: ItemUse.PetFood } feed && outcome.Status != ActionStatus.Failed)
@@ -346,6 +357,7 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
     {
         _walk.Reset();
         _center.Reset();
+        _pausedUntil = null;
         Status = null;
         _calmSince = null;
         _lastPlace = null;

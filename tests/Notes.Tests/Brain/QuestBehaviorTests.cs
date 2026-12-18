@@ -1622,6 +1622,63 @@ public class QuestBehaviorTests
         Assert.Equal("drive (300,0; 0,0; h 0,0) — месту, где водятся моб 1000", LastDrive);
     }
 
+    // Из игры (18.12): после телепорта в город пет не призвался (8 с без подтверждения) — бот ушёл на 905 м «в центр фарма», то есть к
+    // месту «Старт», и задания (и кнопки страницы) хода не получали. Теперь: призыв не держит ход, никуда не идём, пета зовём позже
+    [Fact]
+    public void PetNotSummonedAfterTeleport_QuestsKeepTheTurnAndPageCommandsWork()
+    {
+        _world.AvailableQuests = [];
+        _settings.Pet.Enabled = true;
+        _world.SetPets(null, new PetInCage(1, 1, 0) { Name = "Молодой свирепый волк", Habitat = Habitat.Ground });
+        var wolves = new QuestInfo(1300, "Волки", 0, QuestGoals.Kill, Elder, [new QuestTarget(2000, 5, 0)], []);
+        var bears = new QuestInfo(1301, "Медведи", 0, QuestGoals.Kill, Elder, [new QuestTarget(2100, 5, 0)], []);
+        _world.Quests = [wolves, bears];
+        _cards[wolves.Id] = new QuestCard(wolves);
+        _cards[bears.Id] = new QuestCard(bears);
+        _points[2000] = [new Position(1000, 0, 0)];
+        _points[2100] = [new Position(-1000, 0, 0)];
+        Tick(); // «Старт» в (0; 0): пет зовётся
+        Assert.Contains("summon 1", _actions.Calls);
+
+        // Телепорт далеко от места старта; призыв не подтвердился за 8 с
+        _world.Position = new Position(900, 0, 0);
+        Tick(9);
+        Tick();
+        Tick();
+
+        Assert.DoesNotContain(_actions.Calls, c => c.Contains("центра фарма"));
+        Assert.Single(_actions.Calls, c => c == "summon 1");
+        Assert.Equal("drive (1000,0; 0,0; h 0,0) — месту, где водятся моб 2000", LastDrive);
+
+        // Кнопка страницы «пройти сейчас» на другое задание меняет цель похода
+        QuestCommand.Run(JObject.Parse("""{ "do": "now", "id": 1301 }"""), _settings.Quests, _orders, id => _world.Quests!.FirstOrDefault(q => q.Id == id));
+        Tick();
+        Tick();
+        Assert.Equal("drive (-1000,0; 0,0; h 0,0) — месту, где водятся моб 2100", LastDrive);
+    }
+
+    // Не призвался — пауза 30 с без повторов и без похода куда-либо, потом зовём снова (тело свободно)
+    [Fact]
+    public void PetNotSummoned_QuestModeCallsAgainOnlyAfterPause()
+    {
+        _world.AvailableQuests = [];
+        _settings.Pet.Enabled = true;
+        _world.SetPets(null, new PetInCage(1, 1, 0) { Name = "Молодой свирепый волк", Habitat = Habitat.Ground });
+        _world.Quests = [];
+        Tick();
+        Assert.Equal(["summon 1"], _actions.Calls);
+
+        _world.Position = new Position(900, 0, 0);
+        Tick(9); // 8 с без подтверждения
+        for (var i = 0; i < 5; i++)
+            Tick(5);
+        Assert.Equal(["summon 1"], _actions.Calls);
+
+        Tick(10);
+        Tick();
+        Assert.Equal(["summon 1", "summon 1"], _actions.Calls);
+    }
+
     [Fact]
     public void Report_GivesPlanAndCurrentStep()
     {

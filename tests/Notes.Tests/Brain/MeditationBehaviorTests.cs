@@ -245,6 +245,27 @@ public class MeditationBehaviorTests
     }
 
     [Fact]
+    public void InQuestModeDoesNotFlyToStartPlaceAfterward()
+    {
+        // Квесты: «дома» нет — после медитации ход возвращается заданиям, а не уводит перса к месту, где нажали «Старт»
+        _mode = BotMode.LevelUp;
+        _world.Flying = true;
+        _world.Position = new Position(10, 100, 10);
+        _world.Hp = 200;
+        Tick();
+
+        TickUntil(() => _world.Sitting == true);
+        _world.Hp = 500;
+        TickUntil(() => _world.Sitting == false);
+        _world.Position = new Position(900, 100, 900);
+        for (var i = 0; i < 10; i++)
+            Tick();
+
+        // После того как встал, никакого похода «обратно на фарм» (к месту старта)
+        Assert.DoesNotContain(_actions.Calls.Skip(_actions.Calls.LastIndexOf("stand") + 1), c => c.StartsWith("drive"));
+    }
+
+    [Fact]
     public void AttackedOnTheWayDropsTrip()
     {
         _settings.Meditation.Points = [FarmPoint.At("Медитация 1", new Position(3000, 0, 0))];
