@@ -110,4 +110,43 @@ public class FollowQuestOrderTests
 
         Assert.Null(_context.Fight.Orders.Of(_quests));
     }
+
+    [Fact]
+    public void QuestDone_OrderWithdrawn()
+    {
+        Tick();
+        Assert.NotNull(_context.Fight.Orders.Of(_quests));
+
+        _me.Quests = [Quest(10)];
+        Tick();
+
+        Assert.Null(_context.Fight.Orders.Of(_quests));
+    }
+
+    [Fact]
+    public void FollowQuestsTurnedOff_OrderWithdrawn()
+    {
+        Tick();
+        Assert.NotNull(_context.Fight.Orders.Of(_quests));
+
+        var settings = _context.Settings.Clone();
+        settings.Follow.Quests = false;
+        _brain.UpdateSettings(settings);
+        Tick();
+
+        Assert.Null(_context.Fight.Orders.Of(_quests));
+    }
+
+    [Fact]
+    public void LeaderGone_OrderWithdrawn()
+    {
+        Tick();
+        Assert.NotNull(_context.Fight.Orders.Of(_quests));
+
+        // Снимок главного пропал с табло (устарел): главного нет
+        _leader.Wait(60);
+        _brain.Tick(_me.Wait(60).Snapshot());
+
+        Assert.Null(_context.Fight.Orders.Of(_quests));
+    }
 }

@@ -1280,6 +1280,66 @@ public class FollowModeTests
         Assert.Contains($"select {mine.Wid:X}", _actions.Calls);
     }
 
+    // Заявка заданий за главным снимается, как только просить нечего: задание выполнено — бой моба цели бросает и больше к нему не идёт
+    [Fact]
+    public void MyQuestBecameDone_OrderWithdrawn_FightDroppedAndMobNotTakenAgain()
+    {
+        AddNpc(_me, Giver, 3);
+        _me.Quests = [Quest(done: 3)];
+        _leader.Quests = [Quest(done: 10)];
+        Tick();
+        _leader.Quests = [];
+        var mob = new NpcInfo(0x80200002, 0x80200002, NpcKind.Mob, NpcState.Standing, 0, new Position(10, 0, 0), "Мотылёк", 0) { Tid = 1000 };
+        _me.Npcs.Add(mob);
+        Tick();
+        Tick();
+        Assert.Contains($"select {mob.Wid:X}", _actions.Calls);
+        _me.TargetWid = mob.Wid;
+        _actions.Calls.Clear();
+
+        // Задание выполнено (кто-то другой добил цели), моб жив и нас не бьёт
+        _me.Quests = [Quest(done: 10)];
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.Contains("unselect", _actions.Calls);
+        _me.TargetWid = 0;
+        _actions.Calls.Clear();
+        for (var i = 0; i < 4; i++)
+            Tick();
+        Assert.DoesNotContain($"select {mob.Wid:X}", _actions.Calls);
+    }
+
+    // Ассист убил последнего моба задания: заявка заданий на другого моба того же вида снята, бой к нему не идёт
+    [Fact]
+    public void AssistKilledLastQuestMob_NoFightWithOtherQuestMob()
+    {
+        AddNpc(_me, Giver, 3);
+        _me.Quests = [Quest(done: 9)];
+        _leader.Quests = [Quest(done: 10)];
+        Tick();
+        _leader.Quests = [];
+        var other = new NpcInfo(0x80200002, 0x80200002, NpcKind.Mob, NpcState.Standing, 0, new Position(10, 0, 0), "Мотылёк", 0) { Tid = 1000 };
+        _me.Npcs.Add(other);
+        var leaders = _leader.AddMob(0x80200001, "Мотылёк", 6);
+        _me.Npcs.Add(new NpcInfo(leaders.Wid, leaders.Wid, NpcKind.Mob, NpcState.Standing, 0, new Position(6, 0, 0), "Мотылёк", 0) { Tid = 1000 });
+        Strike(leaders.Wid);
+        Tick();
+        Tick();
+        Assert.Contains($"select {leaders.Wid:X}", _actions.Calls);
+
+        // Моб главного убит — это была последняя цель
+        _me.Npcs.RemoveAll(n => n.Wid == leaders.Wid);
+        _leader.Attacks.Clear();
+        _me.Quests = [Quest(done: 10)];
+        _me.TargetWid = 0;
+        _actions.Calls.Clear();
+        for (var i = 0; i < 6; i++)
+            Tick();
+
+        Assert.DoesNotContain($"select {other.Wid:X}", _actions.Calls);
+    }
+
     // «Триумф»: 2 награды на выбор, как в игре
     private static QuestInfo Triumph() => new QuestInfo(1179, "Триумф", 0, QuestGoals.Talk, Giver, [], [])
     {

@@ -25,7 +25,7 @@ namespace Notes.Core.Brain.Follow;
 /// выполнено»), по разу на задание: главный улетает от NPC и должен знать, что кто-то не успел. О заданиях, которые были у
 /// главного (или прошли) ещё до первого чтения журналов, не пишем — это не его свежие действия.
 /// </summary>
-public sealed class FollowQuestBehavior(LeaderBoard board) : IBehavior
+public sealed class FollowQuestBehavior(LeaderBoard board) : IBehavior, IWatchingBehavior
 {
     /// <summary>NPC дальше этого не идём: главный брал или сдавал рядом с нами.</summary>
     public const float NpcRange = 60f;
@@ -53,6 +53,8 @@ public sealed class FollowQuestBehavior(LeaderBoard board) : IBehavior
     private bool _dealTakes;
     // Кого просили убить ради своего задания
     private uint _hunted;
+    // На этом ходу попросили бой (поставили заявку): нет — заявку снимаем (задание выполнено или сдано, главного нет, режим выключен)
+    private bool _asked;
 
     public string Name => "задания за главным";
     public string? Status { get; private set; }
@@ -60,11 +62,30 @@ public sealed class FollowQuestBehavior(LeaderBoard board) : IBehavior
     public bool Tick(BrainContext c)
     {
         Status = null;
+        _asked = false;
         var busy = Step(c);
+        if (!_asked)
+            c.Fight.Orders.Withdraw(this);
         if (_hunted != 0 && c.Fight.Orders.Of(this)?.Wid != _hunted)
             _hunted = 0;
         return busy;
     }
+
+    // Пока бой держит ход, Tick не зовут — а просьба должна кончиться сразу, как просить стало нечего (задание выполнено, моб цели убит
+    // другим, главный пропал, режим выключили): иначе бой добьёт моба, которого уже не нужно бить. Так же смотрит ассист
+    public void Observe(BrainContext c, IBehavior? acted)
+    {
+        if (c.Fight.Orders.Of(this) is not { } order || Wanted(c, order))
+            return;
+        c.Fight.Orders.Withdraw(this);
+        _hunted = 0;
+    }
+
+    // Заявка ещё нужна: «Следовать» с заданиями, главный есть, моб жив и всё ещё цель неоконченного «убить»
+    private bool Wanted(BrainContext c, FightOrder order)
+        => c.Settings.Follow.Quests && Leader.Of(c, board) is not null && c.World.Quests is { } mine
+           && c.World.Mobs.FirstOrDefault(m => m.Wid == order.Wid && !m.IsDead) is { } mob
+           && mine.Any(q => q.Goal == QuestGoals.Kill && q.Monsters.Any(t => t.Tid == mob.Tid && !QuestBehavior.Enough(c.World, t)));
 
     private bool Step(BrainContext c)
     {
@@ -239,7 +260,6 @@ public sealed class FollowQuestBehavior(LeaderBoard board) : IBehavior
         var mob = c.World.Mobs.Where(m => !m.IsDead && tids.Contains(m.Tid) && m.Offset.Direct <= HuntRange).OrderBy(m => m.Offset.Direct).FirstOrDefault();
         if (mob is null)
         {
-            c.Fight.Orders.Withdraw(this);
             if (beaten)
                 return false;
             Status = $"задания: «{quest.Name}» у главного сдано, у меня не выполнено — мобов цели рядом нет";
@@ -248,6 +268,7 @@ public sealed class FollowQuestBehavior(LeaderBoard board) : IBehavior
         }
 
         c.Fight.Orders.Ask(new FightOrder(this, mob.Wid, FightRank.Own));
+        _asked = true;
         if (beaten)
         {
             _hunted = 0;
