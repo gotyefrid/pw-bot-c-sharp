@@ -1,0 +1,290 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+using Notes.Core.Brain.Group;
+using Notes.Core.Control;
+using Notes.Core.World;
+using Notes.Tests.Fakes;
+using Xunit;
+
+namespace Notes.Tests.Control;
+
+/// <summary>
+/// Всё, что бот делает с группами (окно, страница, агент): создать, добавить, убрать, лидером, распустить, старт и стоп, ждать
+/// вылетевшего, состояние; страница — только «лидером» и «убрать» в группе своего персонажа. На подделке окна.
+/// </summary>
+public class GroupServiceTests
+{
+    private static readonly DateTime Now = new(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
+    private static readonly Dictionary<string, uint> Wids = new() { ["Альфа"] = 0x100, ["Бета"] = 0x200, ["Гамма"] = 0x300, ["Дельта"] = 0x400, ["Йота"] = 0x500 };
+
+    private sealed class Host : IGroupHost
+    {
+        public List<GroupTabInfo> TabList { get; } = [];
+        public Dictionary<string, WorldState> Worlds { get; } = [];
+        public List<string> Started { get; } = [];
+        public List<string> Stopped { get; } = [];
+        public List<string> Idle { get; } = [];
+        public List<string> Logs { get; } = [];
+        public string? StartProblem { get; set; }
+        public IReadOnlyList<GroupTabInfo> Tabs => TabList;
+        public WorldState? Snapshot(string nick) => Worlds.TryGetValue(nick, out var w) ? w : null;
+        public string? Start(string nick) { Started.Add(nick); return StartProblem; }
+        public void Stop(string nick) => Stopped.Add(nick);
+        public void LeaveIdle(string nick) => Idle.Add(nick);
+        public void Log(string? nick, string text) => Logs.Add($"{nick}: {text}");
+    }
+
+    private readonly Host _host = new();
+    private readonly GroupBoard _board = new();
+    private readonly GroupBook _book = new();
+    private readonly GroupService _service;
+
+    public GroupServiceTests()
+    {
+        _service = new GroupService(_book, _host, _board, () => Now);
+        _book.Changed += () => _board.SetGroups(_book.Groups);
+        foreach (var nick in Wids.Keys.Take(4))
+            Tab(nick);
+        Tab(null);
+    }
+
+    private void Tab(string? nick, string server = "s", bool connected = true, bool running = false)
+        => _host.TabList.Add(new GroupTabInfo(nick, server, server == "s" ? "Сервер" : "Другой", connected, running, false));
+
+    private static GroupRequest R(GroupDo what, int group = 0, string nick = "", int minutes = 0, params string[] nicks) => new(what, group, nick, nicks, minutes);
+
+    // Снимок: персонаж в пати с лидером и участниками (или вне пати)
+    private void InParty(string nick, string leader, params string[] members)
+    {
+        var world = new FakeWorld { Name = nick, Wid = Wids[nick] };
+        world.Party = new PartyInfo(Wids[leader], members.Select(n => new PartyMember(Wids[n], n, 1, 1, 1, 1, 1, null)).ToList());
+        _host.Worlds[nick] = world.Snapshot() with { Time = Now };
+        _board.Seen(nick, Wids[nick]);
+    }
+
+    private void Alone(string nick)
+    {
+        _host.Worlds[nick] = new FakeWorld { Name = nick, Wid = Wids[nick] }.Snapshot() with { Time = Now };
+        _board.Seen(nick, Wids[nick]);
+    }
+
+    private static string[] Nicks(JObject reply, int group)
+        => ((JArray)reply["groups"]!).Single(g => (int)g["id"]! == group)["members"]!.Select(m => (string)m["nick"]!).ToArray();
+
+    [Fact]
+    public void Create_makes_a_group_of_open_tabs_with_the_first_as_leader_and_logs_it()
+    {
+        var reply = _service.Run(R(GroupDo.Create, nicks: ["Бета", "Альфа"]), "Команда извне");
+
+        Assert.Equal(["Бета", "Альфа"], Nicks(reply, 1));
+        Assert.Equal("Группа 1: Бета, Альфа, лидер Бета", (string?)reply["done"]);
+        Assert.Contains("Команда извне: группа — Группа 1", _host.Logs.Single());
+        Assert.Equal(["Гамма", "Дельта"], reply["free"]!.Select(f => (string)f["nick"]!));
+    }
+
+    [Fact]
+    public void Create_refuses_unknown_tab_another_server_and_a_busy_character_with_a_clear_text()
+    {
+        Tab("Йота", "x");
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета"]), "т");
+
+        Assert.Contains("вкладки с этим персонажем нет", Assert.Throws<ControlException>(() => _service.Run(R(GroupDo.Create, nicks: ["Гамма", "Нет"]), "т")).Message);
+        Assert.Contains("другой сервер", Assert.Throws<ControlException>(() => _service.Run(R(GroupDo.Create, nicks: ["Гамма", "Йота"]), "т")).Message);
+        Assert.Contains("уже в группе 1", Assert.Throws<ControlException>(() => _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Гамма"]), "т")).Message);
+        Assert.Single(_book.Groups);
+    }
+
+    [Fact]
+    public void Add_puts_an_open_tab_into_the_group_and_refuses_others()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета"]), "т");
+        Tab("Йота", "x");
+
+        var reply = _service.Run(R(GroupDo.Add, 1, "Гамма"), "т");
+
+        Assert.Equal(["Альфа", "Бета", "Гамма"], Nicks(reply, 1));
+        Assert.Contains("с другого сервера", Assert.Throws<ControlException>(() => _service.Run(R(GroupDo.Add, 1, "Йота"), "т")).Message);
+        Assert.Contains("Нет группы 9", Assert.Throws<ControlException>(() => _service.Run(R(GroupDo.Add, 9, "Дельта"), "т")).Message);
+    }
+
+    [Fact]
+    public void Leader_puts_the_character_first_and_the_state_shows_it()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета", "Гамма"]), "т");
+
+        var reply = _service.Run(R(GroupDo.Leader, nick: "Гамма"), "т");
+
+        Assert.Equal(["Гамма", "Альфа", "Бета"], Nicks(reply, 1));
+        Assert.True((bool)((JArray)reply["groups"]!)[0]["members"]![0]!["leader"]!);
+        Assert.Contains("Гамма — лидер группы 1", (string?)reply["done"]);
+    }
+
+    [Fact]
+    public void Remove_of_a_member_of_a_running_bot_orders_the_keeper_to_leave_the_party_and_keeps_the_others()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета", "Гамма"]), "т");
+        foreach (var n in new[] { "Альфа", "Бета", "Гамма" })
+            InParty(n, "Альфа", "Альфа", "Бета", "Гамма");
+        _host.TabList[1] = _host.TabList[1] with { Running = true };
+
+        var reply = _service.Run(R(GroupDo.Remove, nick: "Бета"), "Страница заданий");
+
+        Assert.Equal(["Альфа", "Гамма"], Nicks(reply, 1));
+        Assert.True(_board.HasLeaveOrder("Бета", Now));
+        Assert.Empty(_host.Idle);
+        Assert.Contains("Бета выходит из пати", (string?)reply["done"]);
+    }
+
+    [Fact]
+    public void Remove_when_the_bot_is_stopped_but_the_client_is_connected_makes_the_tab_leave_itself()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета", "Гамма"]), "т");
+        foreach (var n in new[] { "Альфа", "Бета", "Гамма" })
+            InParty(n, "Альфа", "Альфа", "Бета", "Гамма");
+
+        _service.Run(R(GroupDo.Remove, nick: "Гамма"), "т");
+
+        Assert.Equal(["Гамма"], _host.Idle);
+        Assert.False(_board.HasLeaveOrder("Гамма", Now));
+    }
+
+    [Fact]
+    public void Remove_from_a_group_of_two_removes_the_group_and_only_the_removed_one_leaves()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета"]), "т");
+        InParty("Альфа", "Альфа", "Альфа", "Бета");
+        InParty("Бета", "Альфа", "Альфа", "Бета");
+
+        var reply = _service.Run(R(GroupDo.Remove, nick: "Бета"), "т");
+
+        Assert.Empty((JArray)reply["groups"]!);
+        Assert.Equal(["Бета"], _host.Idle);
+        Assert.Contains("группа 1 исчезла", (string?)reply["done"]);
+    }
+
+    [Fact]
+    public void Remove_does_not_touch_a_party_with_strangers_or_a_character_outside_of_any_party()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета", "Гамма"]), "т");
+        // Бета в чужой пати (с Йотой, он не из группы), Гамма вне пати
+        InParty("Бета", "Йота", "Йота", "Бета");
+        Alone("Гамма");
+
+        _service.Run(R(GroupDo.Remove, nick: "Бета"), "т");
+        _service.Run(R(GroupDo.Remove, nick: "Гамма"), "т");
+
+        Assert.Empty(_host.Idle);
+        Assert.False(_board.HasLeaveOrder("Бета", Now));
+        Assert.False(_board.HasLeaveOrder("Гамма", Now));
+    }
+
+    [Fact]
+    public void Remove_says_when_the_client_is_not_connected_or_the_tab_is_closed()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета", "Гамма"]), "т");
+        InParty("Бета", "Альфа", "Альфа", "Бета", "Гамма");
+        InParty("Гамма", "Альфа", "Альфа", "Бета", "Гамма");
+        _host.TabList[1] = _host.TabList[1] with { Connected = false };
+        _host.TabList.RemoveAt(2);
+
+        var gone = _service.Run(R(GroupDo.Remove, nick: "Бета"), "т");
+        var closed = _service.Run(R(GroupDo.Remove, nick: "Гамма"), "т");
+
+        Assert.Contains("клиент не подключён — из пати бот его не выведет", (string?)gone["done"]);
+        Assert.Contains("вкладка закрыта — из пати бот его не выведет", (string?)closed["done"]);
+        Assert.Empty(_host.Idle);
+    }
+
+    [Fact]
+    public void Disband_makes_everybody_in_the_party_leave_and_removes_the_group()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета"]), "т");
+        InParty("Альфа", "Альфа", "Альфа", "Бета");
+        InParty("Бета", "Альфа", "Альфа", "Бета");
+        _host.TabList[0] = _host.TabList[0] with { Running = true };
+
+        var reply = _service.Run(R(GroupDo.Disband, 1), "т");
+
+        Assert.Empty((JArray)reply["groups"]!);
+        Assert.True(_board.HasLeaveOrder("Альфа", Now));
+        Assert.Equal(["Бета"], _host.Idle);
+        Assert.Equal(["Альфа", "Бета", "Гамма", "Дельта"], reply["free"]!.Select(f => (string)f["nick"]!));
+    }
+
+    [Fact]
+    public void Start_and_stop_go_through_the_tabs_of_the_group_and_report_who_was_skipped()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета", "Гамма", "Дельта"]), "т");
+        _host.TabList[1] = _host.TabList[1] with { Connected = false };
+        _host.TabList[2] = _host.TabList[2] with { Running = true };
+        _host.TabList.RemoveAt(3);
+
+        var started = _service.Run(R(GroupDo.Start, 1), "т");
+
+        Assert.Equal(["Альфа"], _host.Started);
+        Assert.Equal("запущены: Альфа; не запущены: Бета (клиент не подключён), Дельта (вкладка закрыта)", (string?)started["done"]);
+
+        _host.TabList[0] = _host.TabList[0] with { Running = true };
+        _service.Run(R(GroupDo.Stop, 1), "т");
+        Assert.Equal(["Альфа", "Гамма"], _host.Stopped);
+    }
+
+    [Fact]
+    public void Start_reports_why_a_bot_did_not_start()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета"]), "т");
+        _host.StartProblem = "не выбран клиент";
+
+        var reply = _service.Run(R(GroupDo.Start, 1), "т");
+
+        Assert.Equal("запущены: никто; не запущены: Альфа (не выбран клиент), Бета (не выбран клиент)", (string?)reply["done"]);
+    }
+
+    [Fact]
+    public void Wait_sets_the_minutes_of_the_group()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета"]), "т");
+
+        var reply = _service.Run(R(GroupDo.Wait, 1, minutes: 25), "т");
+
+        Assert.Equal(25, (int)reply["groups"]![0]!["waitMinutes"]!);
+        Assert.Contains("ждать вылетевшего 25 мин", (string?)reply["done"]);
+        Assert.Contains("Нет группы 5", Assert.Throws<ControlException>(() => _service.Run(R(GroupDo.Wait, 5, minutes: 3), "т")).Message);
+    }
+
+    [Fact]
+    public void State_without_do_changes_nothing_and_lists_groups_and_free_characters()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета"]), "т");
+        _host.Logs.Clear();
+
+        var reply = _service.Run(R(GroupDo.State), "т");
+
+        Assert.Null(reply["done"]);
+        Assert.Empty(_host.Logs);
+        Assert.Equal(["Альфа", "Бета"], Nicks(reply, 1));
+        Assert.Equal(["Гамма", "Дельта"], reply["free"]!.Select(f => (string)f["nick"]!));
+    }
+
+    [Fact]
+    public void Page_may_only_make_leader_and_remove_inside_the_group_of_its_own_character()
+    {
+        Tab("Йота");
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета", "Гамма"]), "т");
+        _service.Run(R(GroupDo.Create, nicks: ["Дельта", "Йота"]), "т");
+
+        var ok = _service.Run(R(GroupDo.Leader, nick: "Бета"), "Страница заданий", pageNick: "Гамма");
+        Assert.Single((JArray)ok["groups"]!);
+        Assert.Equal(["Бета", "Альфа", "Гамма"], Nicks(ok, 1));
+
+        foreach (var request in new[] { R(GroupDo.Create, nicks: ["Гамма"]), R(GroupDo.Add, 1, "Дельта"), R(GroupDo.Disband, 1), R(GroupDo.Start, 1), R(GroupDo.Wait, 1, minutes: 5) })
+            Assert.Contains("только делать лидером и убирать", Assert.Throws<ControlException>(() => _service.Run(request, "Страница заданий", pageNick: "Гамма")).Message);
+        // Чужая группа и персонаж не из группы
+        Assert.Contains("меняет только группу своего персонажа", Assert.Throws<ControlException>(() => _service.Run(R(GroupDo.Leader, nick: "Дельта"), "Страница заданий", pageNick: "Гамма")).Message);
+        Assert.Contains("меняет только группу своего персонажа", Assert.Throws<ControlException>(() => _service.Run(R(GroupDo.Remove, nick: "Альфа"), "Страница заданий", pageNick: "Йота")).Message);
+        Assert.Contains("меняет только группу своего персонажа", Assert.Throws<ControlException>(() => _service.Run(R(GroupDo.Leader, nick: "Бета"), "Страница заданий", pageNick: "Нет такого")).Message);
+        Assert.Equal(["Бета", "Альфа", "Гамма"], _book.ById(1)!.Members);
+    }
+}

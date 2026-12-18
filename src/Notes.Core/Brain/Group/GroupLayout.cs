@@ -1,0 +1,50 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Notes.Core.Settings;
+
+namespace Notes.Core.Brain.Group;
+
+/// <summary>Свободный персонаж в списке «Новая группа»: отмечен ли и выбран ли лидером.</summary>
+public sealed record NewGroupPick(string Nick, string Server, bool Checked, bool Leader);
+
+/// <summary>Что показать под списком «Новая группа»: можно ли собрать, подпись, кто войдёт (лидер первым), у кого какой отказ.</summary>
+public sealed record NewGroupPlan(bool CanCreate, string Text, IReadOnlyList<string> Nicks, IReadOnlyDictionary<string, string?> Why, string? Leader);
+
+/// <summary>Чистые решения вкладки «Группа» и кнопки «Задания»: порядок карточек, сборка новой группы, вопрос про режим.</summary>
+public static class GroupLayout
+{
+    /// <summary>Группа этого персонажа — первой, дальше по номерам.</summary>
+    public static IReadOnlyList<GroupInfo> Order(IEnumerable<GroupInfo> groups, string? current)
+        => groups.OrderByDescending(g => current is not null && g.Members.Contains(current, StringComparer.OrdinalIgnoreCase)).ThenBy(g => g.Id).ToList();
+
+    /// <summary>
+    /// Новая группа из отмеченных: собрать можно от двух; сервер группы — первого отмеченного, с другого сервера отметить нельзя
+    /// («другой сервер»); лидер — выбранный среди отмеченных, иначе первый отмеченный.
+    /// </summary>
+    public static NewGroupPlan PlanNew(IReadOnlyList<NewGroupPick> picks)
+    {
+        var chosen = picks.Where(p => p.Checked).ToList();
+        var server = chosen.FirstOrDefault()?.Server;
+        var why = picks.ToDictionary(p => p.Nick, p => server is not null && p.Server != server && !p.Checked ? "другой сервер" : null, StringComparer.OrdinalIgnoreCase);
+        if (chosen.Count < GroupBook.MinSize)
+            return new NewGroupPlan(false, "отметьте от двух персонажей", [], why, chosen.FirstOrDefault(p => p.Leader)?.Nick ?? chosen.FirstOrDefault()?.Nick);
+        var leader = chosen.FirstOrDefault(p => p.Leader) ?? chosen[0];
+        var nicks = new[] { leader.Nick }.Concat(chosen.Where(p => p != leader).Select(p => p.Nick)).ToList();
+        return new NewGroupPlan(true, $"{leader.Nick} ♛ и {string.Join(", ", nicks.Skip(1))}", nicks, why, leader.Nick);
+    }
+
+    /// <summary>Вместо списка «Новой группы», когда свободных меньше двух: почему и что делать; пусто — список нужен.</summary>
+    public static string FreeText(IReadOnlyList<string> free, bool anyGroups)
+        => free.Count >= GroupBook.MinSize ? ""
+            : free.Count == 1 ? $"Для новой группы нужны двое свободных персонажей. Сейчас свободен один — {free[0]}: добавьте его в группу кнопкой «+ {free[0]}» или откройте вкладку ещё одного персонажа."
+            : anyGroups ? "Свободных персонажей нет: все открытые вкладки уже в группах."
+            : "Для новой группы нужны двое свободных персонажей: откройте их вкладки и подключитесь.";
+
+    /// <summary>Вопрос кнопки «Задания», когда у кого-то из группы режим не «Выполнение квестов».</summary>
+    public const string SwitchToQuestsAsk = "Переключить режим у всех участников группы на «Выполнение квестов»?";
+
+    /// <summary>Ники участников группы, чей режим не «Выполнение квестов» (открытые вкладки).</summary>
+    public static IReadOnlyList<string> NotInQuestMode(IEnumerable<(string Nick, BotMode Mode)> members)
+        => members.Where(m => m.Mode != BotMode.LevelUp).Select(m => m.Nick).ToList();
+}

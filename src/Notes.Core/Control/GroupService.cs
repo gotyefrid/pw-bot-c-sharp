@@ -1,67 +1,77 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
-using Notes.App.Mvvm;
-using Notes.Core.Actions;
-using Notes.Core.Brain.Follow;
 using Notes.Core.Brain.Group;
-using Notes.Core.Control;
-using Notes.Core.Logging;
-using Notes.Core.Profiles;
 using Notes.Core.Settings;
 using Notes.Core.World;
 
-namespace Notes.App;
+namespace Notes.Core.Control;
+
+/// <summary>Вкладка окна глазами групп: персонаж (null — ещё не выбран), сервер, подключён ли клиент, работает ли бот, что умеет сервер.</summary>
+public sealed record GroupTabInfo(string? Nick, string Server, string ServerName, bool Connected, bool Running, bool Stopping, bool CanParty = true, bool CanLeader = true);
 
 /// <summary>Свободный персонаж открытой вкладки (не состоит ни в одной группе).</summary>
 public sealed record FreeCharacter(string Nick, string Server, string ServerName, bool Connected);
 
+/// <summary>Что группам нужно от окна: вкладки, снимки их клиентов, запуск и остановка ботов, выход из пати при стоящем боте, лог.</summary>
+public interface IGroupHost
+{
+    IReadOnlyList<GroupTabInfo> Tabs { get; }
+
+    /// <summary>Свежий снимок персонажа; null — нет на связи.</summary>
+    WorldState? Snapshot(string nick);
+
+    /// <summary>Запустить бота на вкладке персонажа; null — запущен, иначе почему нет.</summary>
+    string? Start(string nick);
+
+    void Stop(string nick);
+
+    /// <summary>Выйти из пати на вкладке, где бот стоит, а клиент подключён: вкладка шлёт команду сама (как окно агента), результат — в лог.</summary>
+    void LeaveIdle(string nick);
+
+    /// <summary>Строка в лог вкладки персонажа (нет такой вкладки — в лог любой).</summary>
+    void Log(string? nick, string text);
+}
+
 /// <summary>
-/// Всё, что окно, страница заданий и агент (MCP) делают с группами, — одно место (в потоке окна): состав и лидер в книге
-/// (<see cref="GroupBook"/>), выход из пати убранных, старт и стоп ботов группы, состояние для показа (<see cref="GroupView"/>).
-/// Про режимы бота не знает: группа — только сборка и удержание пати.
+/// Всё, что окно, страница заданий и агент (MCP) делают с группами, — одно место: состав и лидер в книге (<see cref="GroupBook"/>),
+/// выход из пати убранных, старт и стоп ботов группы, состояние для показа (<see cref="GroupView"/>). Про режимы бота не знает:
+/// группа — только сборка и удержание пати.
 /// </summary>
-public sealed class GroupController(Func<IReadOnlyList<CharacterTab>> tabs, GroupBook book)
+public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard board, Func<DateTime>? clock = null)
 {
     public GroupBook Book { get; } = book;
 
-    private static DateTime Now => DateTime.UtcNow;
+    private DateTime Now => clock?.Invoke() ?? DateTime.UtcNow;
 
-    internal CharacterTab? TabOf(string nick)
-        => tabs().FirstOrDefault(t => string.Equals(t.CharacterNick, nick, StringComparison.OrdinalIgnoreCase));
+    private GroupTabInfo? TabOf(string nick)
+        => host.Tabs.FirstOrDefault(t => t.Nick is not null && string.Equals(t.Nick, nick, StringComparison.OrdinalIgnoreCase));
 
-    public TabState StateOf(string nick) => TabOf(nick) is { } t ? new TabState(true, t.IsConnected) : new TabState(false, false);
+    public TabState StateOf(string nick) => TabOf(nick) is { } t ? new TabState(true, t.Connected) : new TabState(false, false);
 
-    private static WorldState? Snapshot(string nick) => LeaderBoard.Shared.Find(nick, Now);
-
-    // Что заявлено в профиле сервера группы; вкладок этого сервера нет — считаем, что умеет (решит сторож по клиенту)
-    private (bool Party, bool Leader) Can(string server)
-    {
-        var caps = tabs().FirstOrDefault(t => t.SelectedServer.Id == server)?.SelectedServer.Capabilities;
-        return caps is null ? (true, true) : (caps.Has(Capability.Party), caps.Has(Capability.PartyLeader));
-    }
+    private WorldState? Snapshot(string nick) => host.Snapshot(nick);
 
     /// <summary>Группы окна для показа, по номерам.</summary>
     public IReadOnlyList<(GroupInfo Info, GroupViewModel View)> Views()
         => Book.Groups.Select(g =>
         {
-            var (party, leader) = Can(g.Server);
-            return (g, GroupView.Build(g, GroupBoard.Shared, Snapshot, StateOf, Now, party, leader));
+            // Что умеет сервер группы — по вкладке этого сервера; вкладок нет — считаем, что умеет (решит сторож по клиенту)
+            var tab = host.Tabs.FirstOrDefault(t => t.Server == g.Server);
+            return (g, GroupView.Build(g, board, Snapshot, StateOf, Now, tab?.CanParty ?? true, tab?.CanLeader ?? true));
         }).ToList();
 
     /// <summary>Персонажи открытых вкладок, не состоящие ни в одной группе (по порядку вкладок).</summary>
     public IReadOnlyList<FreeCharacter> Free()
     {
-        var open = tabs().Where(t => t.CharacterNick is { Length: > 0 }).ToList();
-        var free = Book.Free(open.Select(t => t.CharacterNick!)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return open.Where(t => free.Contains(t.CharacterNick!)).GroupBy(t => t.CharacterNick!, StringComparer.OrdinalIgnoreCase).Select(g => g.First())
-            .Select(t => new FreeCharacter(t.CharacterNick!, t.SelectedServer.Id, t.SelectedServer.Name, t.IsConnected)).ToList();
+        var open = host.Tabs.Where(t => !string.IsNullOrEmpty(t.Nick)).ToList();
+        var free = Book.Free(open.Select(t => t.Nick!)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return open.Where(t => free.Contains(t.Nick!)).GroupBy(t => t.Nick!, StringComparer.OrdinalIgnoreCase).Select(g => g.First())
+            .Select(t => new FreeCharacter(t.Nick!, t.Server, t.ServerName, t.Connected)).ToList();
     }
 
     /// <summary>Сколько открыто вкладок, где персонаж ещё не выбран (в новую группу их не взять).</summary>
-    public int Unnamed() => tabs().Count(t => string.IsNullOrEmpty(t.CharacterNick));
+    public int Unnamed() => host.Tabs.Count(t => string.IsNullOrEmpty(t.Nick));
 
     /// <summary>Состояние для ответа канала и страницы: группы, свободные персонажи, что сделано.</summary>
     public JObject Reply(string? done, string? pageNick = null)
@@ -106,7 +116,7 @@ public sealed class GroupController(Func<IReadOnlyList<CharacterTab>> tabs, Grou
             GroupDo.Create => Create(r),
             GroupDo.Add => Add(r),
             GroupDo.Remove => Remove(r),
-            GroupDo.Leader => Leader(r),
+            GroupDo.Leader => Check(Book.MakeLeader(r.Nick)),
             GroupDo.Disband => Disband(r),
             GroupDo.Start => StartStop(r.Group, start: true),
             GroupDo.Stop => StartStop(r.Group, start: false),
@@ -114,42 +124,28 @@ public sealed class GroupController(Func<IReadOnlyList<CharacterTab>> tabs, Grou
             _ => null,
         };
         if (done is not null)
-            Log(who, r, done);
+            host.Log(r.Nick.Length > 0 ? r.Nick : r.Nicks.FirstOrDefault(), $"{who}: группа — {done}");
         return Reply(done, pageNick);
-    }
-
-    private void Log(string who, GroupRequest r, string text)
-    {
-        var tab = (r.Nick.Length > 0 ? TabOf(r.Nick) : null) ?? (r.Group > 0 ? Book.ById(r.Group)?.Members.Select(TabOf).FirstOrDefault(t => t is not null) : null)
-            ?? tabs().FirstOrDefault();
-        tab?.WindowLog.Info($"{who}: группа — {text}");
     }
 
     private static string Check(GroupChange change) => change.Ok ? change.Text : throw new ControlException(change.Text);
 
     // Вкладка персонажа: он должен быть открыт на вкладке — оттуда берётся сервер
-    private CharacterTab Tab(string nick)
+    private GroupTabInfo Tab(string nick)
         => TabOf(nick) ?? throw new ControlException($"{nick}: вкладки с этим персонажем нет — откройте её и подключитесь");
 
     private string Create(GroupRequest r)
     {
         var members = r.Nicks.Select(Tab).ToList();
-        var server = members[0].SelectedServer;
-        if (members.FirstOrDefault(t => t.SelectedServer.Id != server.Id) is { } other)
-            throw new ControlException($"{other.CharacterNick}: другой сервер ({other.SelectedServer.Name}), а группа — на {server.Name}");
-        return Check(Book.Create(server.Id, members.Select(t => t.CharacterNick!).ToList()));
+        if (members.FirstOrDefault(t => t.Server != members[0].Server) is { } other)
+            throw new ControlException($"{other.Nick}: другой сервер ({other.ServerName}), а группа — на {members[0].ServerName}");
+        return Check(Book.Create(members[0].Server, members.Select(t => t.Nick!).ToList()));
     }
 
     private string Add(GroupRequest r)
     {
         var tab = Tab(r.Nick);
-        return Check(Book.Add(r.Group, tab.SelectedServer.Id, tab.CharacterNick!));
-    }
-
-    private string Leader(GroupRequest r)
-    {
-        var text = Check(Book.MakeLeader(r.Nick));
-        return text;
+        return Check(Book.Add(r.Group, tab.Server, tab.Nick!));
     }
 
     private string Remove(GroupRequest r)
@@ -179,15 +175,11 @@ public sealed class GroupController(Func<IReadOnlyList<CharacterTab>> tabs, Grou
         foreach (var nick in nicks)
         {
             if (Snapshot(nick) is not { Party.InParty: true } s)
-            {
-                if (StateOf(nick).Connected)
-                    result.Add(nick); // снимка нет, но клиент подключён: пусть сторож или вкладка сами решат по свежему
-                continue;
-            }
+                continue; // не в пати (или нет свежего снимка) — выходить нечем и незачем
 
             var mates = group.Members.Where(m => !string.Equals(m, nick, StringComparison.OrdinalIgnoreCase));
             if (mates.Any(m => s.Party.Members.Any(x => string.Equals(x.Name, m, StringComparison.OrdinalIgnoreCase)
-                    || x.Wid != 0 && x.Wid == (Snapshot(m)?.Host.Wid ?? GroupBoard.Shared.WidOf(m) ?? 0))))
+                    || x.Wid != 0 && x.Wid == (Snapshot(m)?.Host.Wid ?? board.WidOf(m) ?? 0))))
                 result.Add(nick);
         }
 
@@ -200,20 +192,12 @@ public sealed class GroupController(Func<IReadOnlyList<CharacterTab>> tabs, Grou
         var tab = TabOf(nick);
         if (tab is null)
             return $"{nick}: вкладка закрыта — из пати бот его не выведет";
-        if (!tab.IsConnected || tab.Connection is not { } connection)
+        if (!tab.Connected)
             return $"{nick}: клиент не подключён — из пати бот его не выведет";
-        if (tab.IsRunning)
-        {
-            GroupBoard.Shared.OrderLeave(nick, Now);
-            return $"{nick} выходит из пати";
-        }
-
-        _ = Task.Run(() =>
-        {
-            var result = connection.Act(new PartyLeaveAction());
-            // «Не в пати» — уже вышел или пати не было: не ошибка
-            UiThread.Run(() => tab.WindowLog.Info(result.Ok ? $"{nick}: вышел из пати" : $"{nick}: из пати не вышел — {result.Text}"));
-        });
+        if (tab.Running)
+            board.OrderLeave(nick, Now);
+        else
+            host.LeaveIdle(nick);
         return $"{nick} выходит из пати";
     }
 
@@ -227,20 +211,20 @@ public sealed class GroupController(Func<IReadOnlyList<CharacterTab>> tabs, Grou
             var tab = TabOf(nick);
             if (tab is null)
                 skipped.Add($"{nick} (вкладка закрыта)");
-            else if (start && !tab.IsConnected)
+            else if (start && !tab.Connected)
                 skipped.Add($"{nick} (клиент не подключён)");
-            else if (start && (tab.IsRunning || tab.IsStopping))
+            else if (start && (tab.Running || tab.Stopping))
                 continue;
             else if (start)
             {
-                if (tab.StartQuietly() is { } problem)
+                if (host.Start(nick) is { } problem)
                     skipped.Add($"{nick} ({problem})");
                 else
                     done.Add(nick);
             }
-            else if (tab.IsRunning)
+            else if (tab.Running)
             {
-                tab.Stop();
+                host.Stop(nick);
                 done.Add(nick);
             }
         }

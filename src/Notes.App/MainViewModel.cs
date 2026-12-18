@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using System.Windows.Input;
 using Notes.App.Mvvm;
 using Notes.Core.Control;
+using Notes.Core.Brain.Group;
 using Notes.Core.Logging;
 using Notes.Core.Notify;
 using Notes.Core.Session;
@@ -27,7 +28,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private ControlServer? _control;
 
     /// <summary>Группы окна: все действия с ними (окно, страница заданий, агент) — через неё.</summary>
-    internal GroupController Groups { get; }
+    internal GroupService Groups { get; }
 
     private readonly Panels.GroupPanel _groupPanel;
     private CharacterTab _selected;
@@ -38,7 +39,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _services = new WindowServices(appDirectory);
         _dialogs = dialogs;
         _remembered = new OpenTabsFile(appDirectory);
-        Groups = new GroupController(() => Tabs, _services.Groups);
+        Groups = new GroupService(_services.Groups, new GroupHost(() => Tabs), GroupBoard.Shared);
         _groupPanel = new Panels.GroupPanel(Groups, dialogs, () => _selected?.CharacterNick, SelectCharacter);
         _services.Groups.SaveFailed += text => UiThread.Run(() => Selected.WindowLog.Warning(text));
         var (tabs, selected) = _remembered.Load(out var problem);

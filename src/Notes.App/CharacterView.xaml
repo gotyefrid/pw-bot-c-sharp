@@ -198,7 +198,7 @@
           <RadioButton Style="{StaticResource Segment}" Content="Общее" GroupName="View" IsChecked="{Binding Tab, Converter={StaticResource TabChecked}, ConverterParameter=5}"
                        Visibility="{Binding ShowCommonTab, Converter={StaticResource Visible}}" />
           <RadioButton Style="{StaticResource Segment}" Content="Чат" GroupName="View" IsChecked="{Binding Tab, Converter={StaticResource TabChecked}, ConverterParameter=7}" />
-          <RadioButton Style="{StaticResource Segment}" GroupName="View" IsChecked="{Binding Tab, Converter={StaticResource TabChecked}, ConverterParameter=9}">
+          <RadioButton Style="{StaticResource Segment}" GroupName="View" AutomationProperties.Name="Группа" IsChecked="{Binding Tab, Converter={StaticResource TabChecked}, ConverterParameter=9}">
             <StackPanel Orientation="Horizontal">
               <TextBlock Text="Группа" />
               <!-- Красная точка: кто-то вылетел или у сторожа предупреждение — видно с любой вкладки -->

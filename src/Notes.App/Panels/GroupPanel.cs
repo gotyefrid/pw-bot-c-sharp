@@ -240,12 +240,12 @@ public sealed class PickVm : ObservableObject
 
 /// <summary>
 /// Вкладка «Группа»: все группы окна (одни и те же на любой вкладке персонажа; группа этого персонажа первая) и карточка «Новая
-/// группа». Одна модель на окно. Состояние обновляется раз в секунду (<see cref="GroupController.Views"/>); все действия идут через
-/// <see cref="GroupController.Run"/> — ту же команду, что получает агент.
+/// группа». Одна модель на окно. Состояние обновляется раз в секунду (<see cref="GroupService.Views"/>); все действия идут через
+/// <see cref="GroupService.Run"/> — ту же команду, что получает агент.
 /// </summary>
 public sealed class GroupPanel : ObservableObject
 {
-    private readonly GroupController _controller;
+    private readonly GroupService _controller;
     private readonly IDialogs _dialogs;
     private readonly Func<string?> _current;
     private readonly Action<string> _open;
@@ -254,7 +254,7 @@ public sealed class GroupPanel : ObservableObject
     private string _createText = "", _freeText = "";
     private bool _showPicks;
 
-    public GroupPanel(GroupController controller, IDialogs dialogs, Func<string?> currentNick, Action<string> openTab)
+    public GroupPanel(GroupService controller, IDialogs dialogs, Func<string?> currentNick, Action<string> openTab)
     {
         _controller = controller;
         _dialogs = dialogs;
@@ -340,19 +340,14 @@ public sealed class GroupPanel : ObservableObject
 
     internal void PicksChanged()
     {
-        var chosen = Picks.Where(p => p.IsChecked).ToList();
-        // Сервер группы — первого отмеченного; остальных серверов отметить нельзя
-        var server = chosen.FirstOrDefault()?.Server;
-        foreach (var pick in Picks.Where(p => p.Why is null or "другой сервер"))
-            pick.Why = server is not null && pick.Server != server && !pick.IsChecked ? "другой сервер" : null;
-        var leader = chosen.FirstOrDefault(p => p.IsLeader) ?? chosen.FirstOrDefault();
-        foreach (var pick in Picks.Where(p => p.IsLeader && p != leader))
-            pick.SetLeaderQuiet(false);
-        if (leader is not null && !leader.IsLeader)
-            leader.SetLeaderQuiet(true);
-        _canCreate = chosen.Count >= GroupBook.MinSize;
-        CreateText = chosen.Count < GroupBook.MinSize ? "отметьте от двух персонажей"
-            : $"{leader!.Nick} ♛ и {string.Join(", ", chosen.Where(p => p != leader).Select(p => p.Nick))}";
+        var plan = GroupLayout.PlanNew(Picks.Where(p => p.Server.Length > 0).Select(p => new NewGroupPick(p.Nick, p.Server, p.IsChecked, p.IsLeader)).ToList());
+        foreach (var pick in Picks.Where(p => p.Server.Length > 0))
+            pick.Why = plan.Why.TryGetValue(pick.Nick, out var why) ? why : null;
+        // Лидер — один: выбранный среди отмеченных, иначе первый отмеченный
+        foreach (var pick in Picks.Where(p => p.Server.Length > 0))
+            pick.SetLeaderQuiet(plan.Leader is not null && string.Equals(pick.Nick, plan.Leader, StringComparison.OrdinalIgnoreCase) && pick.IsChecked);
+        _canCreate = plan.CanCreate;
+        CreateText = plan.Text;
         CommandManager.InvalidateRequerySuggested();
     }
 
@@ -364,8 +359,8 @@ public sealed class GroupPanel : ObservableObject
         var free = _controller.Free();
 
         // Карточки: группа этого персонажа первая, дальше по номерам
-        var order = views.OrderByDescending(v => current is not null && v.Info.Members.Contains(current, StringComparer.OrdinalIgnoreCase))
-            .ThenBy(v => v.Info.Id).ToList();
+        var ordered = GroupLayout.Order(views.Select(v => v.Info), current);
+        var order = ordered.Select(g => views.First(v => v.Info.Id == g.Id)).ToList();
         for (var i = Cards.Count - 1; i >= 0; i--)
             if (order.All(v => v.Info.Id != Cards[i].Id))
                 Cards.RemoveAt(i);
@@ -416,12 +411,8 @@ public sealed class GroupPanel : ObservableObject
         for (var i = 0; i < _controller.Unnamed(); i++)
             Picks.Add(new PickVm(this, "Новый персонаж", "", "персонаж не выбран"));
 
-        var count = free.Count;
-        ShowPicks = count >= GroupBook.MinSize;
-        FreeText = count >= GroupBook.MinSize ? ""
-            : count == 1 ? $"Для новой группы нужны двое свободных персонажей. Сейчас свободен один — {free[0].Nick}: добавьте его в группу кнопкой «+ {free[0].Nick}» или откройте вкладку ещё одного персонажа."
-            : Cards.Count > 0 ? "Свободных персонажей нет: все открытые вкладки уже в группах."
-            : "Для новой группы нужны двое свободных персонажей: откройте их вкладки и подключитесь.";
+        ShowPicks = free.Count >= GroupBook.MinSize;
+        FreeText = GroupLayout.FreeText(free.Select(f => f.Nick).ToList(), Cards.Count > 0);
         PicksChanged();
     }
 }
