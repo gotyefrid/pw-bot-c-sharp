@@ -18,6 +18,15 @@ public class TeamBoardTests
     private const int Gather = 15;
     private static readonly Position Spot = new(100, 0, 100);
 
+    // Боты спрашивают шаг каждый ход: от from до to раз в секунду; последний ответ
+    private static TeamTask Run(TeamBoard board, Func<QuestFacts[]> members, DateTime from, DateTime to)
+    {
+        TeamTask? task = null;
+        for (var at = from; at <= to; at = at.AddSeconds(1))
+            task = board.Step("1", members(), Gather, at);
+        return task!;
+    }
+
     private static TeamStep Kill(int quest, bool timed = false) => S(Do, quest, timed: timed) with { At = Spot, Targets = [7] };
 
     [Fact]
@@ -98,9 +107,44 @@ public class TeamBoardTests
         var far = new Position(300, 0, 300);
         QuestFacts[] Members() => [M("Альфа", [Kill(1)], journal: [1], pos: Spot), M("Бета", journal: [1], pos: far)];
 
-        board.Step("1", Members(), Gather, T0);
-        Assert.Equal(TeamPhase.Gather, board.Step("1", Members(), Gather, T0 + TeamBoard.GatherWait - TimeSpan.FromSeconds(1))!.Phase);
+        Assert.Equal(TeamPhase.Gather, Run(board, Members, T0, T0 + TeamBoard.GatherWait - TimeSpan.FromSeconds(1)).Phase);
         Assert.Equal(TeamPhase.Work, board.Step("1", Members(), Gather, T0 + TeamBoard.GatherWait)!.Phase);
+    }
+
+    [Fact]
+    public void Gather_NobodyReachesSpot_WorkAfterTwiceTheWait()
+    {
+        var board = new TeamBoard();
+        var far = new Position(300, 0, 300);
+        QuestFacts[] Members() => [M("Альфа", [Kill(1)], journal: [1], pos: far), M("Бета", journal: [1], pos: far)];
+
+        Assert.Equal(TeamPhase.Gather, Run(board, Members, T0, T0 + TeamBoard.GatherWait).Phase);
+        Assert.Equal(TeamPhase.Work, Run(board, Members, T0 + TeamBoard.GatherWait, T0 + TeamBoard.GatherWait + TeamBoard.GatherWait).Phase);
+    }
+
+    [Fact]
+    public void OldStep_FromPreviousRun_StartsOver()
+    {
+        var board = new TeamBoard();
+        QuestFacts[] Members(DateTime at) => [M("Альфа", [Kill(1)], journal: [1], pos: Spot, at: at), M("Бета", journal: [1], pos: new Position(300, 0, 300), at: at)];
+        Assert.Equal(TeamPhase.Work, Run(board, () => Members(T0), T0, T0 + TeamBoard.GatherWait).Phase);
+
+        var later = T0.AddHours(1);
+        var task = board.Step("1", Members(later), Gather, later)!;
+
+        Assert.Equal(later, task.Since);
+        Assert.Equal(TeamPhase.Gather, task.Phase);
+    }
+
+    [Fact]
+    public void NoStep_GroupWaits_KeysKnown()
+    {
+        var board = new TeamBoard();
+        var later = new QuestHold(1, "«1»", "на месте не засчитали", T0.AddMinutes(5));
+
+        Assert.Null(board.Step("1", [M("Альфа", [S(Do, 1) with { Ready = false }], journal: [1], held: [later]), M("Бета", [S(TurnIn, 1)], journal: [1])], Gather, T0));
+        Assert.Equal([1], board.Waiting("1"));
+        Assert.Empty(board.Waiting("2"));
     }
 
     [Fact]
@@ -119,8 +163,7 @@ public class TeamBoardTests
         // Моб цели у места — работаем
         Assert.Null(board.Step("1", [Alpha(Spot, mob), M("Бета", journal: [1], pos: Spot)], Gather, T0.AddSeconds(1))!.EmptySince);
         // Мобов нет; Альфа (его шаг) ушёл искать
-        board.Step("1", [Alpha(away), M("Бета", journal: [1], pos: Spot)], Gather, T0.AddSeconds(2));
-        var early = board.Step("1", [Alpha(away), M("Бета", journal: [1], pos: Spot)], Gather, T0.AddSeconds(11))!;
+        var early = Run(board, () => [Alpha(away), M("Бета", journal: [1], pos: Spot)], T0.AddSeconds(2), T0.AddSeconds(11));
         Assert.Equal(Spot, early.At);
 
         var moved = board.Step("1", [Alpha(away), M("Бета", journal: [1], pos: Spot)], Gather, T0.AddSeconds(12))!;

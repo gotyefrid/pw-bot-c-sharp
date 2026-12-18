@@ -89,7 +89,8 @@ public sealed class GroupBoard
     public int GatherRadiusOf(string group)
     {
         lock (_lock)
-            return _groups.FirstOrDefault(g => g.Id.ToString() == group)?.GatherRadius ?? GroupBook.DefaultGather;
+            // Границы — и для числа, вписанного в groups.json руками
+            return Math.Max(GroupBook.MinGather, Math.Min(GroupBook.MaxGather, _groups.FirstOrDefault(g => g.Id.ToString() == group)?.GatherRadius ?? GroupBook.DefaultGather));
     }
 
     /// <summary>Вкладка сообщает, запущен ли на ней бот. Состав группы это не меняет.</summary>

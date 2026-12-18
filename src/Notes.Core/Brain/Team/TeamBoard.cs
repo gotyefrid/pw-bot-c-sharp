@@ -18,6 +18,10 @@ public enum TeamPhase
 /// </summary>
 public sealed record TeamTask(string Group, TeamCandidate Candidate, Position At, TeamPhase Phase, DateTime Since)
 {
+    /// <summary>С какого времени сбор у этого места (начало шага или перенос места).</summary>
+    public DateTime GatherSince { get; init; } = Since;
+    /// <summary>Когда шаг последний раз спрашивали: давно — это шаг прошлого запуска.</summary>
+    public DateTime Asked { get; init; } = Since;
     public DateTime? ArrivedSince { get; init; }
     public DateTime? EmptySince { get; init; }
 
@@ -59,6 +63,7 @@ public sealed class TeamBoard
     private readonly object _lock = new();
     private readonly Dictionary<string, QuestFacts> _facts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, TeamTask> _tasks = [];
+    private readonly Dictionary<string, IReadOnlyCollection<int>> _waiting = [];
 
     public void Publish(QuestFacts facts)
     {
@@ -91,13 +96,17 @@ public sealed class TeamBoard
     {
         lock (_lock)
         {
-            if (members.Count < 2 || TeamPlanner.Choose(members) is not { Step: { } top } choice)
+            var choice = members.Count < 2 ? null : TeamPlanner.Choose(members);
+            _waiting[group] = choice?.Waiting ?? [];
+            if (choice?.Step is not { } top)
             {
                 _tasks.Remove(group);
                 return null;
             }
 
-            _tasks.TryGetValue(group, out var task);
+            // Шаг, который давно никто не спрашивал, — от прошлого запуска: начинаем заново (со сбором)
+            if (_tasks.TryGetValue(group, out var task) && now - task.Asked > Fresh)
+                task = null;
             // Тот же шаг (задание и стадия) ещё в очереди — не закончен
             var same = task is null ? null
                 : choice.Queue.FirstOrDefault(q => q.Step.Root == task.Step.Root && TeamStep.Compare(q.Step, task.Step) == 0);
@@ -106,10 +115,17 @@ public sealed class TeamBoard
             else
                 task = task with { Candidate = same };
 
-            task = Advance(task, members, gather, now);
+            task = Advance(task with { Asked = now }, members, gather, now);
             _tasks[group] = task;
             return task;
         }
+    }
+
+    /// <summary>Задания (ключи), которые группа ждёт или не берёт (<see cref="TeamChoice.Waiting"/>) — по последнему <see cref="Step"/>.</summary>
+    public IReadOnlyCollection<int> Waiting(string group)
+    {
+        lock (_lock)
+            return _waiting.TryGetValue(group, out var waiting) ? waiting : [];
     }
 
     private static TeamTask Start(string group, TeamCandidate candidate, IReadOnlyList<QuestFacts> members, DateTime now)
@@ -122,7 +138,8 @@ public sealed class TeamBoard
     private static QuestFacts? Owner(TeamCandidate candidate, IReadOnlyList<QuestFacts> members)
         => members.FirstOrDefault(m => string.Equals(m.Nick, candidate.Owner, StringComparison.OrdinalIgnoreCase));
 
-    // Фаза: сбор — пока все (кроме «не может») не встали у места или GatherWait с прихода первого; работа — место пустое EmptyWait,
+    // Фаза: сбор — пока все (кроме «не может») не встали у места или GatherWait с прихода первого (никто не дошёл — 2 × GatherWait
+    // с начала сбора); работа — место пустое EmptyWait,
     // место переносится к тому, чей шаг, и снова сбор
     private static TeamTask Advance(TeamTask task, IReadOnlyList<QuestFacts> members, int gather, DateTime now)
     {
@@ -134,7 +151,7 @@ public sealed class TeamBoard
         {
             if (arrived > 0)
                 task = task with { ArrivedSince = task.ArrivedSince ?? now };
-            return arrived >= expected.Count || (task.ArrivedSince is { } first && now - first >= GatherWait)
+            return arrived >= expected.Count || (task.ArrivedSince is { } first && now - first >= GatherWait) || now - task.GatherSince >= TimeSpan.FromTicks(2 * GatherWait.Ticks)
                 ? task with { Phase = TeamPhase.Work, EmptySince = null }
                 : task;
         }
@@ -151,6 +168,6 @@ public sealed class TeamBoard
             return task;
         // shortcut: место переезжает к тому, чей шаг (он ищет мобов кодом одиночки), а не к следующей точке «где водятся» — точек табло
         // не знает; если переезды частые — класть точки поиска в факты
-        return task with { At = owner.Position, Phase = TeamPhase.Gather, ArrivedSince = null, EmptySince = null };
+        return task with { At = owner.Position, Phase = TeamPhase.Gather, GatherSince = now, ArrivedSince = null, EmptySince = null };
     }
 }

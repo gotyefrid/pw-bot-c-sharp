@@ -101,6 +101,7 @@ public class TeamPlannerTests
 
         Assert.Equal([1], choice.Queue.Select(c => c.Step.Quest));
         Assert.Equal(["«2»: не по уровню для Бета"], choice.NotTaken);
+        Assert.Equal([2], choice.Waiting);
     }
 
     [Fact]
@@ -179,6 +180,7 @@ public class TeamPlannerTests
 
         Assert.Null(choice.Step);
         Assert.Equal(["«1»: ждём, пока Альфа сможет"], choice.NotTaken);
+        Assert.Equal([1], choice.Waiting);
     }
 
     [Fact]

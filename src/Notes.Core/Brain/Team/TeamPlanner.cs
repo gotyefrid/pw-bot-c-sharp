@@ -63,6 +63,9 @@ public sealed record TeamCandidate(TeamRow Row, TeamStep Step, string Owner, str
 /// <summary>Очередь шагов группы (первый — шаг, который группа делала бы сейчас) и задания, которые группа не берёт, с причиной.</summary>
 public sealed record TeamChoice(IReadOnlyList<TeamCandidate> Queue, IReadOnlyList<string> NotTaken)
 {
+    /// <summary>Ключи заданий (<see cref="TeamStep.Root"/>) из <see cref="NotTaken"/>: группа их ждёт — в одиночку их не делают.</summary>
+    public IReadOnlyCollection<int> Waiting { get; init; } = [];
+
     public TeamCandidate? Step => Queue.Count > 0 ? Queue[0] : null;
 }
 
@@ -83,6 +86,7 @@ public static class TeamPlanner
     {
         var queue = new List<(TeamCandidate Candidate, int Rank, int Owner, int Index)>();
         var notTaken = new List<string>();
+        var waiting = new HashSet<int>();
         foreach (var root in members.SelectMany(m => m.Steps).Select(s => s.Root).Distinct())
         {
             var all = members.Select(m => m.StepOf(root)).ToList();
@@ -94,8 +98,9 @@ public static class TeamPlanner
             var owner = mine.FindIndex(s => AtEarliest(s) && s!.Ready);
             if (owner < 0)
             {
-                var waiting = members.Where((_, i) => AtEarliest(mine[i])).Select(m => m.Nick).ToList();
-                notTaken.Add($"{earliest.Title}: ждём, пока {string.Join(", ", waiting)} {(waiting.Count == 1 ? "сможет" : "смогут")}");
+                var whom = members.Where((_, i) => AtEarliest(mine[i])).Select(m => m.Nick).ToList();
+                notTaken.Add($"{earliest.Title}: ждём, пока {string.Join(", ", whom)} {(whom.Count == 1 ? "сможет" : "смогут")}");
+                waiting.Add(root);
                 continue;
             }
             var step = mine[owner]!;
@@ -116,6 +121,7 @@ public static class TeamPlanner
             else if (earliest.Kind == QuestStepKind.Take && Who(YoungLevel) is { Count: > 0 } young)
             {
                 notTaken.Add($"{step.Title}: не по уровню для {string.Join(", ", young)}");
+                waiting.Add(root);
                 continue;
             }
             else if (Who(Handed, OldLevel) is { Count: > 0 } past)
@@ -131,7 +137,7 @@ public static class TeamPlanner
         }
 
         return new TeamChoice(queue.OrderBy(q => q.Candidate.Row).ThenBy(q => q.Rank).ThenBy(q => q.Owner).ThenBy(q => q.Index)
-            .Select(q => q.Candidate).ToList(), notTaken);
+            .Select(q => q.Candidate).ToList(), notTaken) { Waiting = waiting };
     }
 
     // Шаг держит стадию: готов или отложен на время (бот к нему вернётся сам)
