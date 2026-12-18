@@ -144,7 +144,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     private readonly Dictionary<int, Hold> _later = [];
     // Правила игрока на прошлом ходу (списки настроек и команды запуска) и какое задание было «сейчас»: сменились — план заново
     private string? _rules;
-    private int? _orderNow;
+    private int _orderSerial = -1;
     // Отчёт для окна (подменяется целиком) и задания, которые не даёт сама игра (читаются вместе с «Доступными»)
     private volatile QuestReport? _report;
     private IReadOnlyList<QuestGameRefusal> _gameRefused = [];
@@ -213,7 +213,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         {
             if (plan.Steps.Count > 0 || quests.Any(q => q.Goal != QuestGoals.Parts))
             {
-                if (Status is null && (plan.Steps.Any(s => Skipped(c, s.Quest)) || quests.Any(q => q.Goal != QuestGoals.Parts && Skipped(c, q))))
+                // Статус — только если дело именно в этом: все оставшиеся пропущены
+                if (Status is null && plan.Steps.All(s => Skipped(c, s.Quest)) && quests.Where(q => q.Goal != QuestGoals.Parts).All(q => Skipped(c, q)))
                     Status = "задания: всё оставшееся пропущено или в «не брать»";
                 return false;
             }
@@ -221,7 +222,13 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
                 return c.RequestStop($"Задание {QuestPlanner.Title(quests[0])} без цели, которую я понимаю — останавливаюсь");
             if (c.World.QuestCandidates is null && c.World.AvailableQuests is null)
                 return c.RequestStop("Не вижу доступных заданий (на этом сервере не найдены) — возьмите задание в игре и нажмите «Старт»");
-            return c.RequestStop("Задания закончились: в «Доступных» только те, что в списке «не брать»");
+            // «Пропустить сейчас» отменяется кнопкой — ждём, а не останавливаемся
+            if ((_offers ?? []).Any(q => Skipped(c, q)))
+            {
+                Status = "задания: всё оставшееся пропущено — жду команды";
+                return false;
+            }
+            return c.RequestStop(NothingLeft(c));
         }
 
         if (step.Kind == QuestStepKind.Do && _blocked.ContainsKey(step.Quest.Id))
@@ -289,11 +296,24 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         var mines = _guide.Mines;
         var settings = c.Settings.Quests;
         _plan = QuestPlanner.Plan(c.World, quests,
-            _offers.Where(q => !_refused.ContainsKey(q.Id) && !Skipped(c, q) && QuestRules.CannotDo(q, settings) is null), Card,
+            _offers.Where(q => !_refused.ContainsKey(q.Id) && !Skipped(c, q) && QuestRules.CannotDo(q, settings, _guide.Orders) is null), Card,
             (card, at) => QuestPlaces.Of(card, _guide.Points, mines?.Invoke() ?? MineSources.Empty, at), c.World.Host.Position, _reached,
             q => Skipped(c, q), q => QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)));
         _plannedAt = c.Now;
         return _plan;
+    }
+
+    // Почему брать нечего: из того, что есть, — не умею цель, не дали; иначе — только «не брать»
+    private string NothingLeft(BrainContext c)
+    {
+        var reasons = new List<string>();
+        var cannot = (_offers ?? []).Count(q => !_refused.ContainsKey(q.Id) && QuestRules.CannotDo(q, c.Settings.Quests, _guide.Orders) is not null);
+        if (cannot > 0)
+            reasons.Add($"{cannot} с целью, которую бот не умеет");
+        if (_refused.Count > 0)
+            reasons.Add($"{_refused.Count} не дали (NPC, зона выдачи)");
+        reasons.Add("остальные — в списке «не брать»");
+        return $"Задания закончились: {string.Join("; ", reasons)}";
     }
 
     // Правила игрока одной строкой: списки из настроек и команды запуска
@@ -314,14 +334,15 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             || timed.TimeLimit == 0 && timed.TimeLimitInside == 0)
             _current = null;
 
-        var now = _guide.Orders.State.Now;
-        if (now != _orderNow && now is { } id)
+        // Каждая команда «сейчас» (и повторная тоже) снимает с задания отсрочки: пробуем заново
+        var orders = _guide.Orders.State;
+        if (orders.Serial != _orderSerial && orders.Now is { } id)
         {
             _later.Remove(id);
             _blocked.Remove(id);
             _refused.Remove(id);
         }
-        _orderNow = now;
+        _orderSerial = orders.Serial;
         foreach (var forced in _refused.Where(r => r.Value.Until is null && c.Settings.Quests.Forces(r.Value.Name)).Select(r => r.Key).ToList())
             _refused.Remove(forced);
     }
@@ -724,7 +745,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
                 deferred[first.Quest.Id] = new QuestHold(first.Quest.Id, first.Quest.Name, why, null);
         // Доступные, которых не берём: цель, которую бот не умеет
         foreach (var offer in _offers ?? [])
-            if (!_refused.ContainsKey(offer.Id) && !Skipped(c, offer) && QuestRules.CannotDo(offer, c.Settings.Quests) is { } cannot)
+            if (!_refused.ContainsKey(offer.Id) && !Skipped(c, offer) && QuestRules.CannotDo(offer, c.Settings.Quests, _guide.Orders) is { } cannot)
                 notTaken.Add(new QuestHold(offer.Id, offer.Name, cannot, null));
         return new QuestReport(plan, step, deferred.Values.ToList(), notTaken, _gameRefused);
     }
@@ -847,6 +868,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         {
             c.Log.Info(instant ? $"Задание {_dealTask} выполнено сразу при взятии"
                 : _dealAccept ? $"Взял задание {Title(quests, _dealTask)}" : $"Сдал задание {_dealTask}");
+            // Сдали — «пройти сейчас» с этим заданием кончилось (повторяемое придёт снова обычным)
+            if (!_dealAccept)
+                _guide.Orders.ClearNow(_dealTask);
             _tries = 0;
             (_offers, _plan) = (null, null);
             if (!_dealAccept && _guide.Scripts?.TryGetValue(_dealTask, out var script) == true && script.After.Count > 0)
@@ -989,7 +1013,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         _npcDrive = null;
         _zoneWait = null;
         _later.Clear();
-        (_rules, _orderNow, _report, _gameRefused) = (null, null, null, []);
+        (_rules, _orderSerial, _report, _gameRefused) = (null, -1, null, []);
         _seenWindow = null;
         _tripFor = null;
         _ride.Reset();

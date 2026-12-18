@@ -1382,15 +1382,16 @@ public class QuestBehaviorTests
     }
 
     [Fact]
-    public void SkipNow_OnAvailableQuest_NotTaken()
+    public void SkipNow_OnAvailableQuest_NotTakenBotWaits()
     {
         _orders.State = new QuestOrderState(null, [StartTask]);
         AddNpc(0x80103F91, Mentor, "Наставница", 3);
 
         Tick();
 
-        Assert.Contains("закончились", _stopped);
+        Assert.Null(_stopped);
         Assert.Empty(_actions.Calls);
+        Assert.Contains("пропущено", Brain.Status);
     }
 
     [Fact]
@@ -1423,6 +1424,96 @@ public class QuestBehaviorTests
 
         Assert.Contains("закончились", _stopped);
         Assert.Single(_actions.Calls);
+    }
+
+    // Уже взятое задание с лимитом не перебивается закреплённым дальним: сначала к его мобам
+    [Fact]
+    public void TakenTimedQuest_GoesBeforePinnedFarOne()
+    {
+        _world.AvailableQuests = [];
+        var timed = new QuestInfo(1500, "На время", 0, QuestGoals.Kill, Elder, [new QuestTarget(2200, 5, 0)], []) { TimeLimit = 300 };
+        var far = new QuestInfo(1301, "Дальнее", 0, QuestGoals.Kill, Elder, [new QuestTarget(2100, 5, 0)], []);
+        _world.Quests = [far, timed];
+        _cards[timed.Id] = new QuestCard(timed);
+        _cards[far.Id] = new QuestCard(far);
+        _points[2200] = [new Position(300, 0, 0)];
+        _points[2100] = [new Position(-500, 0, 0)];
+        _settings.Quests.PinnedNames.Add("Дальнее");
+
+        Tick();
+
+        Assert.Equal("drive (300,0; 0,0; h 0,0) — месту, где водятся моб 2200", LastDrive);
+    }
+
+    // Сдали «сейчас»-задание — «сейчас» снимается (повторяемое придёт обычным)
+    [Fact]
+    public void NowIsClearedWhenItsQuestIsTurnedIn()
+    {
+        _orders.State = new QuestOrderState(1204, []);
+        _world.Quests = [KillMoths(10)];
+        AddNpc(0x801000FD, Elder, "Старейшина Города Оборотней", 2);
+        Tick();
+        Tick(1.1);
+        Assert.Equal(1204, _orders.State.Now);
+
+        _world.Quests = [];
+        Tick();
+
+        Assert.Null(_orders.State.Now);
+    }
+
+    // В журнале пусто, а все доступные «пропущены сейчас» — ждём команды, не останавливаемся
+    [Fact]
+    public void OnlySkipNowAvailable_WaitsWithStatusNotStops()
+    {
+        _orders.State = new QuestOrderState(null, [StartTask]);
+        _world.AvailableQuests = [_world.AvailableQuests![1]];
+
+        Tick();
+        Tick(2);
+
+        Assert.Null(_stopped);
+        Assert.Contains("пропущено", Brain.Status);
+    }
+
+    [Fact]
+    public void OnlyGoalsTheBotCannotDoAvailable_StopsNamingTheRealReason()
+    {
+        _world.AvailableQuests = [new QuestInfo(800, "Проводить купца", 0, 9, 0, [], []) { GiverNpc = Mentor }];
+
+        Tick();
+
+        Assert.Contains("1 с целью, которую бот не умеет", _stopped);
+    }
+
+    // Повторное «сейчас» на том же задании снова снимает отсрочку (бот его уже откладывал)
+    [Fact]
+    public void RepeatedNow_LiftsNewDeferralToo()
+    {
+        _world.AvailableQuests = [];
+        ArriveAtCamp();
+        Tick(24);
+        Tick(1.1);
+        Tick();
+        _world.Position = new Position(300, 0, 0);
+        _orders.State = new QuestOrderState(851, [], 1);
+        Tick();
+        Tick();
+        Assert.Equal("drive (45,0; 0,0; h 5,0) — месту задания «Найти лагерь»", LastDrive);
+
+        // На месте снова не засчитали — отложено
+        _world.Position = new Position(45, 0, 0);
+        Tick();
+        Tick(31);
+        Tick();
+        Tick();
+        Assert.Equal("drive (300,0; 0,0; h 0,0) — месту, где водятся моб 1000", LastDrive);
+
+        _world.Position = new Position(300, 0, 0);
+        _orders.State = new QuestOrderState(851, [], 2);
+        Tick();
+        Tick();
+        Assert.Equal("drive (45,0; 0,0; h 5,0) — месту задания «Найти лагерь»", LastDrive);
     }
 
     [Fact]
@@ -1582,7 +1673,7 @@ public class QuestBehaviorTests
         Assert.Equal("drive (300,0; 0,0; h 0,0) — месту, где водятся моб 1000", LastDrive);
 
         _world.Position = new Position(300, 0, 0);
-        _orders.State = new QuestOrderState(851, []);
+        _orders.State = new QuestOrderState(851, [], 1);
         Tick();
         Tick();
 

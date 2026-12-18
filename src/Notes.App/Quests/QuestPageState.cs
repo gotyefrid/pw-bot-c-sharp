@@ -95,7 +95,7 @@ internal static class QuestPageState
         view["available"] = new JArray(offers.Select(q => Offer(q, conn, lookup, marks)));
         view["deferred"] = new JArray((report?.Deferred ?? []).Select(h => Hold(h, marks)));
         // Бот стоит — сами показываем то, что он не станет брать из-за цели
-        view["notTaken"] = new JArray((report?.NotTaken ?? offers.Select(q => (Quest: q, Why: QuestRules.CannotDo(q, ui.Rules)))
+        view["notTaken"] = new JArray((report?.NotTaken ?? offers.Select(q => (Quest: q, Why: QuestRules.CannotDo(q, ui.Rules, orders)))
             .Where(x => x.Why is not null).Select(x => new QuestHold(x.Quest.Id, x.Quest.Name, x.Why!, null)).ToList()).Select(h => Hold(h, marks)));
         view["gameRefused"] = new JArray((report?.GameRefused ?? []).Select(g => new JObject
         {

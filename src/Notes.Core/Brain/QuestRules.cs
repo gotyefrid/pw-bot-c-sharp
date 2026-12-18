@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using Newtonsoft.Json.Linq;
 using Notes.Core.Control;
 using Notes.Core.Settings;
@@ -9,25 +10,37 @@ using Notes.Core.World;
 namespace Notes.Core.Brain;
 
 /// <summary>Команды игрока на этот запуск окна бота: «пройти сейчас» (одно задание) и «пропустить сейчас» (по номерам). Неизменяемый снимок.</summary>
-public sealed record QuestOrderState(int? Now, IReadOnlyList<int> SkipNow)
+/// <param name="Serial">Сколько команд было: повторное «сейчас» с тем же номером тоже меняет отпечаток и снимает отсрочки задания.</param>
+public sealed record QuestOrderState(int? Now, IReadOnlyList<int> SkipNow, int Serial = 0)
 {
     public static readonly QuestOrderState Empty = new(null, []);
 
     /// <summary>Отпечаток для мозга: сменился — правила изменились.</summary>
-    public string Fingerprint => $"{Now}|{string.Join(",", SkipNow)}";
+    public string Fingerprint => $"{Now}|{string.Join(",", SkipNow)}|{Serial}";
 }
 
 /// <summary>
-/// Держатель <see cref="QuestOrderState"/>: пишет поток окна, читает поток мозга — снимок подменяется целиком, блокировок не нужно.
-/// Живёт столько же, сколько вкладка (переживает «Стоп → Старт»); при смене персонажа вкладка делает <see cref="Clear"/>.
+/// Держатель <see cref="QuestOrderState"/>: пишут поток окна (команды) и поток мозга (после сдачи «сейчас» снимается), читает мозг —
+/// снимок подменяется целиком (<see cref="TryReplace"/> — только если за это время его никто не сменил). Живёт столько же, сколько вкладка (переживает «Стоп → Старт»); при смене персонажа вкладка делает <see cref="Clear"/>.
 /// </summary>
 public sealed class QuestOrders
 {
-    private volatile QuestOrderState _state = QuestOrderState.Empty;
+    private QuestOrderState _state = QuestOrderState.Empty;
 
-    public QuestOrderState State { get => _state; set => _state = value; }
+    public QuestOrderState State { get => Volatile.Read(ref _state); set => Volatile.Write(ref _state, value); }
 
-    public void Clear() => _state = QuestOrderState.Empty;
+    /// <summary>Подменить снимок, если он всё ещё <paramref name="expected"/>; false — его успели сменить.</summary>
+    public bool TryReplace(QuestOrderState expected, QuestOrderState next) => Interlocked.CompareExchange(ref _state, next, expected) == expected;
+
+    /// <summary>Задание сдано — «пройти сейчас» с ним кончилось.</summary>
+    public void ClearNow(int quest)
+    {
+        while (State is { } state && state.Now == quest)
+            if (TryReplace(state, state with { Now = null }))
+                return;
+    }
+
+    public void Clear() => State = QuestOrderState.Empty;
 }
 
 /// <summary>Что сделала команда: текст для лога и ответа, менялись ли настройки персонажа (тогда их надо сохранить и отдать боту).</summary>
@@ -63,7 +76,7 @@ public static class QuestRules
 
         int? id = null;
         if (command["id"] is { Type: not JTokenType.Null } idToken)
-            id = idToken.Type == JTokenType.Integer ? (int)idToken : throw new ControlException("Номер задания — число");
+            id = idToken.Type == JTokenType.Integer && int.TryParse(idToken.ToString(), out var number) ? number : throw new ControlException("Номер задания — число");
         var name = command["name"]?.Type == JTokenType.String ? ((string)command["name"]!).Trim() : "";
         if (id is null && name.Length == 0)
             throw new ControlException("Нужен номер задания (id) или название (name)");
@@ -162,9 +175,11 @@ public static class QuestRules
         QuestRuleResult Done(string text)
         {
             var changed = !skip.SequenceEqual(settings.SkipNames) || !pinned.SequenceEqual(settings.PinnedNames) || !force.SequenceEqual(settings.ForceNames);
+            // Бот мог снять «сейчас» (сдал задание) между чтением и записью — ничего не меняем, пусть нажмут ещё раз
+            if (!orders.TryReplace(state, new QuestOrderState(now, skipNow, state.Serial + 1)))
+                throw new ControlException("Бот только что изменил команды — нажмите ещё раз");
             if (changed)
                 (settings.SkipNames, settings.PinnedNames, settings.ForceNames) = (skip, pinned, force);
-            orders.State = new QuestOrderState(now, skipNow);
             return new QuestRuleResult(text, changed);
         }
     }
@@ -217,17 +232,17 @@ public static class QuestRules
         Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, QuestSettings settings, QuestOrders? orders)
     {
         QuestInfo? Parent(int id) => taken.FirstOrDefault(q => q.Id == id);
-        return QuestPlanner.Plan(w, taken, offers.Where(q => !Skipped(q, settings, orders, Parent) && CannotDo(q, settings) is null), card, places,
+        return QuestPlanner.Plan(w, taken, offers.Where(q => !Skipped(q, settings, orders, Parent) && CannotDo(q, settings, orders) is null), card, places,
             w.Host.Position, skipped: q => Skipped(q, settings, orders, Parent), urgent: q => Urgent(q, settings, orders, Parent));
     }
 
     /// <summary>
     /// Почему бот не берёт это задание, а не его вина, — цель, которую бот не умеет (вопрос, мини-игра, охрана NPC…); null — берёт.
-    /// «Всё равно брать» это перебивает.
+    /// «Всё равно брать» и «пройти сейчас» это перебивают.
     /// </summary>
-    public static string? CannotDo(QuestInfo quest, QuestSettings settings)
+    public static string? CannotDo(QuestInfo quest, QuestSettings settings, QuestOrders? orders = null)
         => quest.Goal is QuestGoals.Parts or QuestGoals.Kill or QuestGoals.Collect or QuestGoals.Talk or QuestGoals.Reach or QuestGoals.Instant
-           || settings.Forces(quest.Name)
+           || settings.Forces(quest.Name) || orders?.State.Now == quest.Id
             ? null
             : $"цель «{QuestGoals.Text(quest.Goal)}» — бот её пока не делает";
 

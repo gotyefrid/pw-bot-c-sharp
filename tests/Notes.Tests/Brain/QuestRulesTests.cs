@@ -148,6 +148,7 @@ public class QuestRulesTests
     [InlineData("""{ "do": 5, "id": 1 }""", "Не понял команду")]
     [InlineData("""{ "do": "pin" }""", "Нужен номер")]
     [InlineData("""{ "do": "pin", "id": "один" }""", "число")]
+    [InlineData("""{ "do": "pin", "id": 99999999999 }""", "число")]
     [InlineData("""{ "do": "pin", "id": 1, "on": "да" }""", "on")]
     [InlineData("""{ "do": "now", "name": "Волки" }""", "Нужен номер")]
     [InlineData("""{ "do": "now", "id": 999 }""", "ни в журнале, ни в доступных")]
@@ -170,6 +171,32 @@ public class QuestRulesTests
         Assert.Equal(["Старый маяк"], _settings.ForceNames);
         Assert.Equal(2, _orders.State.Now);
         Assert.Equal([3], _orders.State.SkipNow);
+    }
+
+    [Fact]
+    public void ClearNow_drops_now_only_for_that_quest_and_each_command_bumps_serial()
+    {
+        Run("""{ "do": "now", "id": 1 }""");
+        var first = _orders.State.Serial;
+        Run("""{ "do": "now", "id": 1 }""");
+        Assert.True(_orders.State.Serial > first);
+        Assert.NotEqual(_orders.State.Fingerprint, new QuestOrderState(1, [], first).Fingerprint);
+
+        _orders.ClearNow(2);
+        Assert.Equal(1, _orders.State.Now);
+        _orders.ClearNow(1);
+        Assert.Null(_orders.State.Now);
+    }
+
+    [Fact]
+    public void Now_overrides_goal_the_bot_cannot_do()
+    {
+        var escort = new QuestInfo(800, "Проводить купца", 0, 9, 0, [], []);
+        _quests[800] = escort;
+
+        Run("""{ "do": "now", "id": 800 }""");
+
+        Assert.Null(QuestRules.CannotDo(escort, _settings, _orders));
     }
 
     [Fact]
