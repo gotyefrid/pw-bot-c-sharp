@@ -91,11 +91,15 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     // «Персонажи»: логин, пароль и клиент каждого — %AppData%\Notes\accounts.json, общий у всех копий бота
     private readonly CharacterBook _book;
 
+    // Группы окна (одни на все вкладки): метка группы на вкладке в полосе
+    private readonly GroupBook _groupBook;
+
     /// <param name="services">Общее у вкладок окна: настройки settings.json и отправка в Telegram.</param>
     /// <param name="remembered">Вкладка из прошлого запуска (tabs.json); null — новая.</param>
     public CharacterTab(WindowServices services, IDialogs dialogs, OpenTab? remembered = null)
     {
         var appDirectory = services.AppDirectory;
+        _groupBook = services.Groups;
         _dialogs = dialogs;
         _appDirectory = appDirectory;
         _logsDirectory = Path.Combine(appDirectory, "logs");
@@ -195,6 +199,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         CancelLaunchCommand = new RelayCommand(CancelLaunch, () => IsLaunching);
         LaunchOwnCommand = new RelayCommand(LaunchOwn, () => CanOpenCharacters && _wanted is not null);
 
+        _groupBook.Changed += RefreshGroupBadge;
         _log.Info("Запущено");
     }
 
@@ -320,6 +325,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
                 _wanted = value;
             ReportGroup();
             OnPropertyChanged(nameof(TabTitle));
+            RefreshGroupBadge();
             OnPropertyChanged(nameof(Remembered));
         }
     }
@@ -329,6 +335,35 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
     /// <summary>Надпись на вкладке окна: ник подключённого, иначе — чья это вкладка, иначе «Новый персонаж».</summary>
     public string TabTitle => Nick ?? _wanted ?? "Новый персонаж";
+
+    /// <summary>Персонаж этой вкладки (подключённый или тот, что был здесь последним); null — вкладка новая.</summary>
+    internal string? CharacterNick => Nick ?? _wanted;
+
+    // ── Группа: метка на вкладке в полосе (цветной квадратик с номером и корона у лидера) ──
+
+    /// <summary>Номер группы персонажа этой вкладки; 0 — не в группе.</summary>
+    public int GroupId => CharacterNick is { } nick ? _groupBook.Of(nick)?.Id ?? 0 : 0;
+
+    public bool InGroup => GroupId > 0;
+
+    public string GroupNumber => GroupId > 0 ? GroupId.ToString() : "";
+
+    public System.Windows.Media.Brush GroupBrush => Panels.GroupColors.OfGroup(GroupId);
+
+    /// <summary>Персонаж — выбранный лидер своей группы (корона на вкладке).</summary>
+    public bool IsGroupLeader => CharacterNick is { } nick && _groupBook.Of(nick) is { } g && string.Equals(g.Members[0], nick, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Вкладка «Группа» — общая у всех вкладок окна (одна модель на окно).</summary>
+    public Panels.GroupPanel GroupPanel { get; internal set; } = null!;
+
+    private void RefreshGroupBadge() => UiThread.Run(() =>
+    {
+        OnPropertyChanged(nameof(GroupId));
+        OnPropertyChanged(nameof(InGroup));
+        OnPropertyChanged(nameof(GroupNumber));
+        OnPropertyChanged(nameof(GroupBrush));
+        OnPropertyChanged(nameof(IsGroupLeader));
+    });
 
     /// <summary>Что запомнить о вкладке до следующего запуска (tabs.json): сервер и персонаж.</summary>
     public OpenTab Remembered => new(_profile.Id, Nick ?? _wanted);
@@ -1029,6 +1064,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Route.Dispose();
         Combos.Dispose();
         _appSettings.Saved -= AppSettingsSaved;
+        _groupBook.Changed -= RefreshGroupBadge;
         return closing;
     }
 
@@ -1675,6 +1711,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     public const int TabCommon = 5;
     public const int TabQuests = 6;
     public const int TabFollow = 8;
+    public const int TabGroup = 9;
 
     /// <summary>Чьи настройки сейчас на вкладках «Мобы» и «Общее».</summary>
     public string SettingsOwner => _config.Character is null ? "Общие настройки (персонаж не выбран)" : $"Настройки персонажа {_config.Character}";

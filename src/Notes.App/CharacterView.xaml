@@ -9,6 +9,7 @@
     <app:InverseVisibilityConverter x:Key="Hidden" />
     <app:TabVisibilityConverter x:Key="TabVisible" />
     <app:TabCheckedConverter x:Key="TabChecked" />
+    <app:InverseVisibilityConverter x:Key="NotVisible" />
     <app:LootModeConverter x:Key="LootMode" />
   </UserControl.Resources>
 
@@ -197,6 +198,14 @@
           <RadioButton Style="{StaticResource Segment}" Content="Общее" GroupName="View" IsChecked="{Binding Tab, Converter={StaticResource TabChecked}, ConverterParameter=5}"
                        Visibility="{Binding ShowCommonTab, Converter={StaticResource Visible}}" />
           <RadioButton Style="{StaticResource Segment}" Content="Чат" GroupName="View" IsChecked="{Binding Tab, Converter={StaticResource TabChecked}, ConverterParameter=7}" />
+          <RadioButton Style="{StaticResource Segment}" GroupName="View" IsChecked="{Binding Tab, Converter={StaticResource TabChecked}, ConverterParameter=9}">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="Группа" />
+              <!-- Красная точка: кто-то вылетел или у сторожа предупреждение — видно с любой вкладки -->
+              <Ellipse Width="7" Height="7" Margin="4,-6,-6,0" Fill="{StaticResource Bad}" VerticalAlignment="Top"
+                       Visibility="{Binding GroupPanel.Attention, Converter={StaticResource Visible}}" ToolTip="В группе что-то требует внимания — откройте «Группа»" />
+            </StackPanel>
+          </RadioButton>
           <RadioButton Style="{StaticResource Segment}" Content="Лог" GroupName="View" IsChecked="{Binding Tab, Converter={StaticResource TabChecked}, ConverterParameter=2}" />
         </StackPanel>
       </Border>
@@ -656,6 +665,161 @@
                       ToolTip="Персонаж погиб, пока работал бот. Смерти при сливе опыта не в счёт" />
             <CheckBox Style="{StaticResource Switch}" Content="Бот стоит, нужна помощь" IsChecked="{Binding Chat.Stuck}"
                       ToolTip="Бот сам дальше не пойдёт: например, слив опыта брошен на точке для смертей — нет мобов из списка. Пишет, почему и что поправить" />
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+
+    <!-- Группа: все группы окна (одни и те же на любой вкладке персонажа) и сборка новой. Состояние — раз в секунду -->
+    <ScrollViewer Grid.Row="3" Grid.RowSpan="3" VerticalScrollBarVisibility="Auto"
+                  Visibility="{Binding Tab, Converter={StaticResource TabVisible}, ConverterParameter=9}">
+      <StackPanel>
+        <TextBlock Text="Группы — общие для всех вкладок этого окна" Style="{StaticResource Muted}" Margin="4,0,0,8" />
+
+        <ItemsControl ItemsSource="{Binding GroupPanel.Cards}" Focusable="False">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <Border Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="4" />
+                    <ColumnDefinition Width="*" />
+                  </Grid.ColumnDefinitions>
+                  <Border Background="{Binding Color}" />
+                  <StackPanel Grid.Column="1" Margin="12,10,12,10">
+                    <!-- Шапка: значок и номер, итог, старт/стоп -->
+                    <DockPanel>
+                      <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Content="Старт группы" Padding="11,3" Command="{Binding StartStopCommand}"
+                              Visibility="{Binding IsStarted, Converter={StaticResource NotVisible}}" ToolTip="Запустить ботов всех подключённых вкладок группы" />
+                      <Button DockPanel.Dock="Right" Style="{StaticResource ButtonBase}" Content="Стоп группы" Padding="11,3" Command="{Binding StartStopCommand}"
+                              Visibility="{Binding IsStarted, Converter={StaticResource Visible}}" ToolTip="Остановить ботов группы" />
+                      <WrapPanel VerticalAlignment="Center">
+                        <Border Background="{Binding Color}" CornerRadius="4" MinWidth="15" Height="15" Margin="0,0,6,0" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding Badge}" Foreground="White" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="3,0" />
+                        </Border>
+                        <TextBlock Text="{Binding Title}" Style="{StaticResource CardTitle}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding Summary}" Foreground="{Binding Tone}" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <TextBlock Text="группа этого персонажа" Style="{StaticResource Muted}" FontSize="11" VerticalAlignment="Center"
+                                   Visibility="{Binding Mine, Converter={StaticResource Visible}}" />
+                      </WrapPanel>
+                    </DockPanel>
+
+                    <!-- Участники: кружок связи, корона у выбранного лидера, ник (щелчок — его вкладка), состояние; при наведении — «лидером», «убрать» -->
+                    <ItemsControl ItemsSource="{Binding Members}" Margin="0,6,0,0" Focusable="False">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <Grid x:Name="Row" Background="Transparent" Margin="0,1">
+                            <Grid.ColumnDefinitions>
+                              <ColumnDefinition Width="10" />
+                              <ColumnDefinition Width="20" />
+                              <ColumnDefinition Width="Auto" />
+                              <ColumnDefinition Width="*" />
+                              <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Ellipse Width="8" Height="8" Fill="{Binding Dot}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="♛" Foreground="{StaticResource Warn}" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Visibility="{Binding Chosen, Converter={StaticResource Visible}}" ToolTip="Лидер группы" />
+                            <Button Grid.Column="2" Style="{StaticResource FlatButton}" Command="{Binding OpenCommand}" Padding="2,3" ToolTip="Открыть вкладку этого персонажа">
+                              <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding Nick}" Foreground="{StaticResource Text}" FontWeight="SemiBold" FontSize="13" />
+                                <TextBlock Text="эта вкладка" Style="{StaticResource Muted}" FontSize="11" Margin="5,1,0,0" VerticalAlignment="Center"
+                                           Visibility="{Binding ThisTab, Converter={StaticResource Visible}}" />
+                              </StackPanel>
+                            </Button>
+                            <TextBlock Grid.Column="3" Text="{Binding Text}" Foreground="{Binding Tone}" FontSize="12" Margin="8,0,6,0" VerticalAlignment="Center"
+                                       TextWrapping="Wrap" />
+                            <StackPanel x:Name="Actions" Grid.Column="4" Orientation="Horizontal" Visibility="Hidden">
+                              <Button Style="{StaticResource FlatButton}" Content="лидером" Command="{Binding LeaderCommand}"
+                                      Visibility="{Binding CanBeLeader, Converter={StaticResource Visible}}" ToolTip="Сделать лидером группы (пати уже собрана — лидерство передаст бот)" />
+                              <Button Style="{StaticResource FlatButton}" Content="убрать" Foreground="{StaticResource Bad}" Command="{Binding RemoveCommand}"
+                                      ToolTip="Убрать из группы: персонаж выйдет из пати" />
+                            </StackPanel>
+                          </Grid>
+                          <DataTemplate.Triggers>
+                            <Trigger SourceName="Row" Property="IsMouseOver" Value="True">
+                              <Setter TargetName="Actions" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                          </DataTemplate.Triggers>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- Что будет при «Старт» / что с вылетевшим -->
+                    <Border Background="#F7F8FB" BorderBrush="{StaticResource Accent}" BorderThickness="3,0,0,0" CornerRadius="0,8,8,0" Padding="10,7" Margin="0,8,0,0"
+                            Visibility="{Binding HasHint, Converter={StaticResource Visible}}">
+                      <TextBlock Text="{Binding Hint}" TextWrapping="Wrap" FontSize="12" Foreground="#404A5E" />
+                    </Border>
+                    <Border Background="#FCF8EF" BorderBrush="{StaticResource Warn}" BorderThickness="3,0,0,0" CornerRadius="0,8,8,0" Padding="10,7" Margin="0,8,0,0"
+                            Visibility="{Binding HasWarning, Converter={StaticResource Visible}}">
+                      <TextBlock Text="{Binding Warning}" TextWrapping="Wrap" FontSize="12" Foreground="#404A5E" />
+                    </Border>
+
+                    <!-- Низ: добавить свободных, ждать вылетевшего, распустить -->
+                    <DockPanel Margin="0,9,0,0">
+                      <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="Распустить" Foreground="{StaticResource Bad}" Command="{Binding DisbandCommand}"
+                              ToolTip="Распустить группу: все участники выйдут из пати" />
+                      <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Width="44" Text="{Binding WaitMinutes, UpdateSourceTrigger=LostFocus}" />
+                      <TextBlock DockPanel.Dock="Right" Text="Ждать вылетевшего, мин" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,0,0,0"
+                                 ToolTip="Участник пропал со связи (клиент закрылся, идёт перезаход): через столько минут придёт одно сообщение в Telegram («Бот стоит, нужна помощь» в «Чате»). Из пати его никто не исключает — вернётся, его позовут снова" />
+                      <ItemsControl ItemsSource="{Binding Addable}" Focusable="False" VerticalAlignment="Center">
+                        <ItemsControl.ItemsPanel>
+                          <ItemsPanelTemplate>
+                            <WrapPanel />
+                          </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <Button Style="{StaticResource FlatButton}" Command="{Binding Command}" Margin="0,0,4,0" ToolTip="Добавить в группу: его позовут в пати">
+                              <TextBlock Text="{Binding Nick, StringFormat=+ {0}}" />
+                            </Button>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </DockPanel>
+                  </StackPanel>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <!-- Новая группа: свободные персонажи открытых вкладок, галочки, лидер -->
+        <Border Style="{StaticResource Card}">
+          <StackPanel>
+            <TextBlock Text="НОВАЯ ГРУППА" Style="{StaticResource CardTitle}" Margin="0,0,0,4" />
+            <TextBlock Text="{Binding GroupPanel.FreeText}" Style="{StaticResource Muted}" TextWrapping="Wrap"
+                       Visibility="{Binding GroupPanel.HasFreeText, Converter={StaticResource Visible}}" />
+            <StackPanel Visibility="{Binding GroupPanel.ShowPicks, Converter={StaticResource Visible}}">
+              <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,6"
+                         Text="Отметьте персонажей — это будет группа. Бот на их вкладках сам соберёт их в пати и будет держать её: лидер создаёт пати со свободным лутом и зовёт остальных, вылетевшего зовёт снова." />
+            </StackPanel>
+            <ItemsControl ItemsSource="{Binding GroupPanel.Picks}" Focusable="False" Visibility="{Binding GroupPanel.ShowPicks, Converter={StaticResource Visible}}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Grid Margin="0,3">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="24" />
+                      <ColumnDefinition Width="14" />
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <CheckBox IsChecked="{Binding IsChecked}" IsEnabled="{Binding Enabled}" VerticalAlignment="Center" />
+                    <Ellipse Grid.Column="1" Width="8" Height="8" Fill="{Binding Dot}" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding Nick}" FontWeight="SemiBold" />
+                      <TextBlock Text="{Binding Why}" Style="{StaticResource Muted}" FontSize="11" Margin="6,1,0,0" VerticalAlignment="Center"
+                                 Visibility="{Binding HasWhy, Converter={StaticResource Visible}}" />
+                    </StackPanel>
+                    <RadioButton Grid.Column="3" Content="лидер" IsChecked="{Binding IsLeader}" VerticalAlignment="Center" Foreground="{StaticResource MutedText}" FontSize="11.5"
+                                 Visibility="{Binding IsChecked, Converter={StaticResource Visible}}" ToolTip="Лидер группы: создаёт пати и зовёт остальных" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <DockPanel Margin="0,8,0,0" Visibility="{Binding GroupPanel.ShowPicks, Converter={StaticResource Visible}}">
+              <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Content="{Binding GroupPanel.NextNumber}" Command="{Binding GroupPanel.CreateCommand}" Padding="12,4" />
+              <TextBlock Text="{Binding GroupPanel.CreateText}" Style="{StaticResource Muted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
           </StackPanel>
         </Border>
       </StackPanel>

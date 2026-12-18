@@ -25,6 +25,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private readonly OpenTabsFile _remembered;
     private readonly TelegramPoller _commands;
     private ControlServer? _control;
+
+    /// <summary>Группы окна: все действия с ними (окно, страница заданий, агент) — через неё.</summary>
+    internal GroupController Groups { get; }
+
+    private readonly Panels.GroupPanel _groupPanel;
     private CharacterTab _selected;
     private bool _loading = true;
 
@@ -33,10 +38,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _services = new WindowServices(appDirectory);
         _dialogs = dialogs;
         _remembered = new OpenTabsFile(appDirectory);
+        Groups = new GroupController(() => Tabs, _services.Groups);
+        _groupPanel = new Panels.GroupPanel(Groups, dialogs, () => _selected?.CharacterNick, SelectCharacter);
+        _services.Groups.SaveFailed += text => UiThread.Run(() => Selected.WindowLog.Warning(text));
         var (tabs, selected) = _remembered.Load(out var problem);
         foreach (var tab in tabs)
             New(tab);
         _selected = Tabs.Count > 0 ? Tabs[selected] : New(null);
+        if (_services.Groups.Problem is { } groupsProblem)
+            _selected.WindowLog.Warning(groupsProblem);
         if (_services.Settings.Problem is { } settingsProblem)
             _selected.WindowLog.Warning(settingsProblem);
         if (problem is not null)
@@ -75,8 +85,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         set
         {
             if (value is not null && SetProperty(ref _selected, value))
+            {
                 Remember();
+                _groupPanel.Refresh();
+            }
         }
+    }
+
+    /// <summary>Открыть вкладку персонажа (щелчок по нику в карточке группы).</summary>
+    private void SelectCharacter(string nick)
+    {
+        if (Tabs.FirstOrDefault(t => string.Equals(t.CharacterNick, nick, StringComparison.OrdinalIgnoreCase)) is { } tab)
+            Selected = tab;
     }
 
     /// <summary>«+»: новая вкладка — пустая, как только что открытое окно бота.</summary>
@@ -152,6 +172,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private CharacterTab New(OpenTab? remembered)
     {
         var tab = new CharacterTab(_services, _dialogs, remembered);
+        tab.GroupPanel = _groupPanel;
         tab.PropertyChanged += TabChanged;
         Tabs.Add(tab);
         TabAdded?.Invoke(tab);
@@ -162,7 +183,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private void TabChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(CharacterTab.Remembered))
+        {
             Remember();
+            _groupPanel.Refresh();
+        }
     }
 
     // Список вкладок — в tabs.json (при каждой перемене: окно может и упасть)

@@ -6,6 +6,7 @@
         WindowStartupLocation="CenterScreen" Icon="app.ico"
         Style="{StaticResource AppWindow}">
   <Window.Resources>
+    <BooleanToVisibilityConverter x:Key="Visible" />
     <!-- Вкладка персонажа в полосе: кружок «нет связи / стоит / работает», ник, крестик; двойной щелчок — окно игры вперёд,
          ПКМ — меню вкладки -->
     <ContextMenu x:Key="CharacterTabMenu" x:Shared="False">
@@ -138,6 +139,13 @@
                   </Style>
                 </Ellipse.Style>
               </Ellipse>
+              <!-- Метка группы: цветной квадратик с номером, у лидера — корона. Действия с группой — на вкладке «Группа» -->
+              <Border Background="{Binding GroupBrush}" CornerRadius="4" MinWidth="15" Height="15" Margin="0,0,5,0" VerticalAlignment="Center"
+                      Visibility="{Binding InGroup, Converter={StaticResource Visible}}" ToolTip="Состоит в группе — подробности на вкладке «Группа»">
+                <TextBlock Text="{Binding GroupNumber}" Foreground="White" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="3,0" />
+              </Border>
+              <TextBlock Text="♛" Foreground="{StaticResource Warn}" FontSize="13" Margin="0,0,4,0" VerticalAlignment="Center"
+                         Visibility="{Binding IsGroupLeader, Converter={StaticResource Visible}}" ToolTip="Лидер группы" />
               <TextBlock Text="{Binding TabTitle}" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource Text}"
                          MaxWidth="140" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
               <Button Style="{StaticResource FlatButton}" Margin="6,0,0,0" Padding="4,0" VerticalAlignment="Center"
