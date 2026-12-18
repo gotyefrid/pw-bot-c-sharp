@@ -37,9 +37,9 @@ public class QuestPlannerTests
     private readonly FakeWorld _world = new();
 
     private QuestPlan Plan(IEnumerable<QuestInfo> taken, IEnumerable<QuestInfo> offers, ICollection<int>? reached = null,
-        System.Func<QuestInfo, bool>? skipped = null)
+        System.Func<QuestInfo, bool>? skipped = null, System.Func<QuestInfo, int?>? urgent = null)
         => QuestPlanner.Plan(_world.Snapshot(), taken, offers, id => _cards.TryGetValue(id, out var c) ? c : null,
-            (card, at) => QuestPlaces.Of(card, _guide, MineSources.Empty, at), new Position(0, 0, 0), reached, skipped);
+            (card, at) => QuestPlaces.Of(card, _guide, MineSources.Empty, at), new Position(0, 0, 0), reached, skipped, urgent);
 
     private static string[] Steps(QuestPlan plan) => plan.Steps.Select(s => s.What).ToArray();
 
@@ -239,5 +239,89 @@ public class QuestPlannerTests
 
         Assert.Empty(plan.Steps);
         Assert.Contains("служебное 2670: выполнено, засчитается само", plan.Notes);
+    }
+
+    // Важные задания: «сейчас» — место 0, закреплённые — 1…; по номеру задания
+    private static System.Func<QuestInfo, int?> Urgent(params int[] ids)
+        => q => System.Array.IndexOf(ids, q.Id) is var i and >= 0 ? i : null;
+
+    [Fact]
+    public void Pinned_far_quest_goes_before_near_one()
+    {
+        var wolves = Kill(1, "Волки", Elder, Elder, Wolf);
+        var bears = Kill(2, "Медведи", Elder, Elder, Bear);
+
+        Assert.Equal("«Волки»: убить", Steps(Plan([wolves, bears], []))[0]);
+        Assert.Equal(["«Медведи»: убить", "сдать «Медведи»", "«Волки»: убить", "сдать «Волки»"], Steps(Plan([wolves, bears], [], urgent: Urgent(2))));
+    }
+
+    [Fact]
+    public void Two_pinned_go_by_list_order_not_distance()
+    {
+        var wolves = Kill(1, "Волки", Elder, Elder, Wolf);
+        var bears = Kill(2, "Медведи", Elder, Elder, Bear);
+        var far = Kill(3, "Дальние", Elder, Elder, Far);
+
+        var steps = Steps(Plan([wolves, bears, far], [], urgent: Urgent(3, 2)));
+
+        Assert.Equal(["«Дальние»: убить", "сдать «Дальние»", "«Медведи»: убить", "сдать «Медведи»", "«Волки»: убить", "сдать «Волки»"], steps);
+    }
+
+    [Fact]
+    public void Now_goes_before_pinned()
+    {
+        var wolves = Kill(1, "Волки", Elder, Elder, Wolf);
+        var bears = Kill(2, "Медведи", Elder, Elder, Bear);
+        var far = Kill(3, "Дальние", Elder, Elder, Far);
+
+        // «Сейчас» — дальние (место 0), закреплены медведи (1)
+        Assert.Equal(["«Дальние»: убить", "сдать «Дальние»", "«Медведи»: убить"], Steps(Plan([wolves, bears, far], [], urgent: Urgent(3, 2))).Take(3));
+    }
+
+    // Взятое задание с лимитом — подряд, даже если у другого важного место в очереди то же: ближайшее («Медведи» в 110 м) не вклинивается
+    [Fact]
+    public void Timed_quest_after_taking_goes_in_a_row_despite_pinned()
+    {
+        var bears = Kill(2, "Медведи", Elder, Elder, Bear);
+        var timed = Kill(1, "На время", Guard, Guard, Far, limit: 300);
+
+        var steps = Steps(Plan([bears], [timed], urgent: q => 0));
+
+        Assert.Equal(["взять «На время»", "«На время»: убить", "сдать «На время»", "«Медведи»: убить", "сдать «Медведи»"], steps);
+    }
+
+    [Fact]
+    public void Pinned_offer_is_taken_done_and_turned_in_in_a_row()
+    {
+        var wolves = Kill(1, "Волки", Elder, Elder, Wolf);
+        var bears = Kill(2, "Медведи", Guard, Guard, Bear);
+
+        var steps = Steps(Plan([wolves], [bears], urgent: Urgent(2)));
+
+        Assert.Equal(["взять «Медведи»", "«Медведи»: убить", "сдать «Медведи»", "«Волки»: убить", "сдать «Волки»"], steps);
+    }
+
+    // «Медведи» придут сами после сдачи «Волков»: сначала шаги «Волков», потом «Медведи», и только после — ближнее
+    [Fact]
+    public void Pinned_quest_coming_after_another_goes_after_that_ones_steps()
+    {
+        var wolves = Kill(1, "Волки", Elder, Elder, Bear);
+        _cards[1] = _cards[1] with { Award = new QuestAward(0, 10, 0, 0) { NextQuest = 2 } };
+        var bears = Kill(2, "Медведи", Guard, Guard, Far);
+        var near = Kill(3, "Ближнее", Guard, Guard, Wolf);
+
+        Assert.Equal("«Ближнее»: убить", Steps(Plan([wolves, near], [bears]))[0]);
+        Assert.Equal(["«Волки»: убить", "сдать «Волки»", "«Медведи»: убить", "сдать «Медведи»", "«Ближнее»: убить"],
+            Steps(Plan([wolves, near], [bears], urgent: Urgent(2))).Take(5));
+    }
+
+    [Fact]
+    public void Without_rules_plan_is_the_same()
+    {
+        var wolves = Kill(1, "Волки", Elder, Elder, Wolf);
+        var bears = Kill(2, "Медведи", Elder, Elder, Bear);
+        var more = Kill(3, "Ещё волки", Elder, Elder, Wolf);
+
+        Assert.Equal(Steps(Plan([wolves], [bears, more])), Steps(Plan([wolves], [bears, more], urgent: _ => null)));
     }
 }

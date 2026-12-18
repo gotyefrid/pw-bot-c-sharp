@@ -55,10 +55,12 @@ public static class QuestPlanner
     /// <paramref name="w"/>), <paramref name="offers"/> — которые можно взять. <paramref name="card"/> — карточка по номеру,
     /// <paramref name="places"/> — места задания, ближайшие к точке. <paramref name="reached"/> — задания «дойти до места», где
     /// персонаж уже побывал (игра это засчитала). <paramref name="skipped"/> — задание в списке «не брать» (само или родитель).
+    /// <paramref name="urgent"/> — место задания среди важных (0 — «пройти сейчас», 1… — закреплённые), null — обычное: шаги важного
+    /// и всё, без чего к нему не подойти, идут раньше остальных (кроме задания с лимитом, которое только что взяли).
     /// </summary>
     public static QuestPlan Plan(WorldState w, IEnumerable<QuestInfo> taken, IEnumerable<QuestInfo> offers, Func<int, QuestCard?> card,
         Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, Position from, ICollection<int>? reached = null,
-        Func<QuestInfo, bool>? skipped = null)
+        Func<QuestInfo, bool>? skipped = null, Func<QuestInfo, int?>? urgent = null)
     {
         var notes = new List<string>();
         var nodes = new List<Node>();
@@ -111,7 +113,7 @@ public static class QuestPlanner
                 nodes.AddRange(Work(w, q, c, done: false, taken: take, notes));
         }
 
-        return new QuestPlan(Order(nodes, card, places, from, notes, skips, spare), notes);
+        return new QuestPlan(Order(nodes, card, places, from, notes, skips, spare, urgent), notes);
     }
 
     /// <summary>Название в кавычках; служебное задание без названия — «служебное» и номер.</summary>
@@ -161,10 +163,20 @@ public static class QuestPlanner
         _ => false,
     };
 
-    // Ближайший следующий шаг из тех, что можно делать; взятое задание с лимитом — его шаги подряд
+    // Ближайший следующий шаг из тех, что можно делать; взятое задание с лимитом — его шаги подряд; важные задания — раньше остальных
     private static List<QuestPlanStep> Order(List<Node> nodes, Func<int, QuestCard?> card,
-        Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, Position from, List<string> notes, HashSet<int> skips, HashSet<int> spare)
+        Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, Position from, List<string> notes, HashSet<int> skips, HashSet<int> spare,
+        Func<QuestInfo, int?>? urgent)
     {
+        // Место в очереди важных у шага важного задания и у шагов, без которых к нему не подойти (After — цепочка назад)
+        var rank = new Dictionary<Node, int>();
+        if (urgent is not null)
+            foreach (var n in nodes)
+                if (urgent(n.Quest) is { } r)
+                    for (var p = n; p is not null; p = p.After)
+                        if (!rank.TryGetValue(p, out var old) || r < old)
+                            rank[p] = r;
+
         var steps = new List<QuestPlanStep>();
         var done = new HashSet<Node>();
         var here = from;
@@ -175,6 +187,11 @@ public static class QuestPlanner
             var ready = nodes.Where(n => !done.Contains(n) && (n.After is null || done.Contains(n.After))).ToList();
             if (rush is not null && ready.Where(n => n.Quest.Id == rush.Quest.Id).ToList() is { Count: > 0 } chain)
                 ready = chain;
+            else if (ready.Where(rank.ContainsKey).ToList() is { Count: > 0 } important)
+            {
+                var top = important.Min(n => rank[n]);
+                ready = important.Where(n => rank[n] == top).ToList();
+            }
             var ranked = ready.Select(n => (Node: n, Place: Where(n, card, places, here)))
                 .Select(x => (x.Node, x.Place, Distance: x.Node.Where is null ? 0f : x.Place?.At is { } at ? at.HorizontalDistanceTo(here) : (float?)null))
                 .OrderBy(x => x.Distance ?? float.MaxValue).ToList();
