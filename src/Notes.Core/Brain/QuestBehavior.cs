@@ -42,7 +42,7 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
 /// «Выполнение квестов»: делает задания по плану (<see cref="QuestPlanner"/>): из принятых и тех, что можно взять, — ближайший шаг
 /// (взять, выполнить, сдать), у одного NPC — пачкой, задание с лимитом — подряд. Ходит водителем (<see cref="DriveAction"/>). Убить — сам не бьёт: видит
 /// моба цели — далеко — подходит на дальность скилла (моб идёт — водитель берёт новое место сам), рядом — выбирает целью и просит бой
-/// (<see cref="FightState.Prey"/>), а бьёт бой из «Общего» (<see cref="CombatBehavior"/>: скилл, связка, меч, пет — что настроено;
+/// (<see cref="FightState.Orders"/>), а бьёт бой из «Общего» (<see cref="CombatBehavior"/>: скилл, связка, меч, пет — что настроено;
 /// напавшие — раньше); нет рядом — идёт к местам, где они водятся. Цель выполнена или задание «поговорить» — идёт к NPC почти
 /// вплотную (<see cref="Reach.NpcApproach"/>), «стоять» и «привет» одним ходом, сдаёт и закрывает окно. Следующее задание игра выдаёт
 /// сама; берёт задания из «Доступных», которых нет в списке «не брать» (<see cref="Settings.QuestSettings"/>), у NPC, который их
@@ -123,7 +123,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     private uint _mineId;
     // Шаги скрипта после сдачи — по порядку, первый — текущий
     private readonly Queue<QuestStep> _steps = new();
-    // Какого моба цели бьём (бой — по просьбе FightState.Prey) и с какого времени: дольше MobLimit — бросаем
+    // Какого моба цели бьём (бой — по заявке на доске FightState.Orders) и с какого времени: дольше MobLimit — бросаем
     private uint _mobWid;
     private DateTime _mobSince;
     // На этом ходу задания охотились: нет — моба больше не просим
@@ -179,7 +179,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         if (!_hunting)
         {
             _mobWid = 0;
-            c.Fight.Prey = 0;
+            c.Fight.Orders.Withdraw(this);
         }
 
         return busy;
@@ -450,7 +450,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     }
 
     // Мобы цели: выбрать одного (тот же, пока жив; иначе ближайший), далеко — подойти на дальность скилла, рядом — выбрать целью и
-    // попросить бой (FightState.Prey): бьёт бой из «Общего», тем, что там настроено. Рядом нет — к местам, где водятся
+    // попросить бой (заявка на доске FightState.Orders): бьёт бой из «Общего», тем, что там настроено. Рядом нет — к местам, где водятся
     private bool Hunt(BrainContext c, QuestInfo quest, List<QuestTarget> left)
     {
         _hunting = true;
@@ -472,18 +472,18 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             // По прямой, с высотой; моб выше дистанции — встать под ним. Пока идём, бой его не трогает. К мобу — по земле, не взлетая
             if (!mob.Offset.WithinOnFoot(CastRange, NpcStop))
             {
-                c.Fight.Prey = 0;
+                c.Fight.Orders.Withdraw(this);
                 return DriveWalk.To(c, mob.Position, new DriveOptions { Reach = CastRange - 3, What = mob.Name }, choose: false);
             }
 
             DriveWalk.Forget(c);
-            c.Fight.Prey = mob.Wid;
+            c.Fight.Orders.Ask(new FightOrder(this, mob.Wid, FightRank.Own));
             Status += $" — бой: {mob.Name}";
             return w.Host.TargetWid == mob.Wid || c.Submit(new SelectTargetAction(mob));
         }
 
         _mobWid = 0;
-        c.Fight.Prey = 0;
+        c.Fight.Orders.Withdraw(this);
 
         var names = string.Join(", ", tids.Select(t => MobName(w, t)));
         return Search(c, quest, tids, $"Не знаю, где водятся {names} — останавливаюсь", $"месту, где водятся {names}");
@@ -699,8 +699,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         var name = c.World.Npcs.FirstOrDefault(n => n.Wid == _mobWid)?.Name ?? $"0x{_mobWid:X8}";
         c.Log.Info($"{name}: не убить за {MobLimit.TotalSeconds:0} с — бросаю");
         _skip.Add(_mobWid);
-        if (c.Fight.Prey == _mobWid)
-            c.Fight.Prey = 0;
+        c.Fight.Orders.Withdraw(this);
         _mobWid = 0;
         return true;
     }
@@ -708,7 +707,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     // Пока моба бьёт бой, ход у него, а не у заданий: срок на моба смотрим и здесь. Цель снимет бой — его больше не просят
     public void Observe(BrainContext c, IBehavior? acted)
     {
-        if (acted != this && c.Fight.Prey != 0 && c.Fight.Prey == _mobWid)
+        if (acted != this && _mobWid != 0 && c.Fight.Orders.Of(this)?.Wid == _mobWid)
             Overdue(c);
     }
 
