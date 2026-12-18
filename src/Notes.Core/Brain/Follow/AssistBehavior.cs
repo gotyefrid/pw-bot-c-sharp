@@ -10,7 +10,7 @@ namespace Notes.Core.Brain.Follow;
 
 /// <summary>
 /// «Следовать», ассист: главный (или его пет) ударил моба или главный начал каст, а моб у него в цели, — просит бой
-/// (<see cref="FightState.Prey"/>) убить того же (WID у мобов общий на всех клиентах). Бьёт бой из «Общего» тем, что там
+/// (заявка <see cref="FightRank.Together"/> на доске <see cref="FightState.Orders"/>) убить того же (WID у мобов общий на всех клиентах). Бьёт бой из «Общего» тем, что там
 /// настроено. «Ударил» — в снимке главного есть удар (список ударов игры) от главного или его пета по этому мобу; «каст» — главный
 /// кастует атаку или проклятие (тип скилла не знаем — любой каст), а в цели у него живой моб: так помощники начинают вместе с
 /// кастом, а не после удара. HP моба и кого он бьёт — не в счёт: напавшего на главного, которого главный не бил, не трогаем.
@@ -40,7 +40,7 @@ public sealed class AssistBehavior(LeaderBoard board) : IBehavior, IWatchingBeha
     private uint _prey;
     // По нему уже был удар главного или пета: отмена каста его не снимает
     private bool _struck;
-    // Кого просили убить мы (чужую просьбу — заданий — не снимаем)
+    // Кого просили убить мы (заявка «вместе в одного»; своя строка на доске, чужие — заданий — не трогаем)
     private uint _asked;
     // Моб в цели главного, пока тот кастует по нему; 0 — не кастует по мобу
     private uint _castMob;
@@ -64,8 +64,8 @@ public sealed class AssistBehavior(LeaderBoard board) : IBehavior, IWatchingBeha
         {
             _prey = 0;
             _struck = false;
-            if (_asked != 0 && c.Fight.Prey == _asked)
-                c.Fight.Prey = 0;
+            if (_asked != 0)
+                c.Fight.Orders.Withdraw(this);
             _asked = 0;
             return;
         }
@@ -73,7 +73,7 @@ public sealed class AssistBehavior(LeaderBoard board) : IBehavior, IWatchingBeha
         if (_asked != mine.Wid)
             c.Log.Info($"Ассист: {mine.Name} — {(_struck ? "главный ударил" : "главный кастует")}, бью вместе с ним");
         _prey = _asked = mine.Wid;
-        c.Fight.Prey = mine.Wid;
+        c.Fight.Orders.Ask(new FightOrder(this, mine.Wid, FightRank.Together));
         Status = $"ассист: {mine.Name}";
     }
 

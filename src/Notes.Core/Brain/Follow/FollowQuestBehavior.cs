@@ -15,7 +15,7 @@ namespace Notes.Core.Brain.Follow;
 /// подзадание. Игра пока не даёт (не сдано предыдущее) — проверяем снова через <see cref="Recheck"/>. Сдать — у главного в журнале
 /// нет ни этого задания, ни его цепочки (прошёл её; номера подзаданий у нас бывают разные), у нас оно выполнено, и NPC, который
 /// принимает, виден рядом. Не выполнено — добиваем мобов цели, которых видно
-/// рядом (просьба бою, <see cref="FightState.Prey"/>), сами за ними далеко не ходим. Награда на выбор — та же, что взял главный
+/// рядом (заявка бою, <see cref="FightState.Orders"/>), сами за ними далеко не ходим. Награда на выбор — та же, что взял главный
 /// (табло узнаёт её по его сумке, <see cref="LeaderBoard.RewardChoice"/>); не узнали за <see cref="LeaderBoard.RewardWait"/> —
 /// не гадаем: задание не сдаём, пишем в лог, сдать — руками. «Награда как у главного» выключена — такие задания не сдаём вовсе,
 /// а пишем главному «Выберите мне награду» (сдаёт игрок). NPC не дал или не принял <see cref="NpcDeal.Tries"/>
@@ -61,7 +61,7 @@ public sealed class FollowQuestBehavior(LeaderBoard board) : IBehavior
     {
         Status = null;
         var busy = Step(c);
-        if (_hunted != 0 && c.Fight.Prey != _hunted)
+        if (_hunted != 0 && c.Fight.Orders.Of(this)?.Wid != _hunted)
             _hunted = 0;
         return busy;
     }
@@ -228,22 +228,35 @@ public sealed class FollowQuestBehavior(LeaderBoard board) : IBehavior
     // Своё задание «убить» не выполнено, а главный уже сдал: моб цели рядом — просим бой. true — попросили
     private bool Hunt(BrainContext c, QuestInfo quest)
     {
-        if (quest.Goal != QuestGoals.Kill || c.Fight.Prey != 0 && c.Fight.Prey != _hunted)
+        if (quest.Goal != QuestGoals.Kill)
             return false;
+
+        // Главного ассист (его моб) важнее своего задания: заявка на нашего моба всё равно стоит — ассист кончится, бой возьмёт её
+        // сразу, — но «попросили» не отвечаем: идём брать задания главного дальше
+        var beaten = !c.Fight.Orders.Leads(this, FightRank.Own);
 
         var tids = new HashSet<int>(quest.Monsters.Where(m => !QuestBehavior.Enough(c.World, m)).Select(m => (int)m.Tid));
         var mob = c.World.Mobs.Where(m => !m.IsDead && tids.Contains(m.Tid) && m.Offset.Direct <= HuntRange).OrderBy(m => m.Offset.Direct).FirstOrDefault();
         if (mob is null)
         {
+            c.Fight.Orders.Withdraw(this);
+            if (beaten)
+                return false;
             Status = $"задания: «{quest.Name}» у главного сдано, у меня не выполнено — мобов цели рядом нет";
             c.Say($"follow-quest-{quest.Id}", $"Задания: «{quest.Name}» главный сдал, а у меня не выполнено — бью мобов цели, когда они рядом", seconds: 120);
+            return false;
+        }
+
+        c.Fight.Orders.Ask(new FightOrder(this, mob.Wid, FightRank.Own));
+        if (beaten)
+        {
+            _hunted = 0;
             return false;
         }
 
         if (_hunted != mob.Wid)
             c.Log.Info($"Задания: «{quest.Name}» — добиваю {mob.Name}");
         _hunted = mob.Wid;
-        c.Fight.Prey = mob.Wid;
         Status = $"задания: «{quest.Name}» — {mob.Name}";
         return true;
     }

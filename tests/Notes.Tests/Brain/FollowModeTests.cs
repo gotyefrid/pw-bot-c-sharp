@@ -1248,6 +1248,38 @@ public class FollowModeTests
         Assert.Contains($"select {mob.Wid:X}", _actions.Calls);
     }
 
+    [Fact]
+    public void LeaderStruckMob_AndMyQuestMobNearby_BeatsLeadersMobFirst_ThenMine()
+    {
+        AddNpc(_me, Giver, 3);
+        _me.Quests = [Quest(done: 3)];
+        _leader.Quests = [Quest(done: 10)];
+        Tick();
+
+        // Главный сдал; рядом моб моего задания (10 м) и моб, которого бьёт главный (6 м, чужой вид)
+        _leader.Quests = [];
+        var mine = new NpcInfo(0x80200002, 0x80200002, NpcKind.Mob, NpcState.Standing, 0, new Position(10, 0, 0), "Мотылёк", 0) { Tid = 1000 };
+        _me.Npcs.Add(mine);
+        var leaders = _leader.AddMob(0x80200001, "Кабан", 6);
+        _me.AddMob(leaders.Wid, "Кабан", 6);
+        Strike(leaders.Wid);
+        Tick();
+        Tick();
+
+        Assert.Contains($"select {leaders.Wid:X}", _actions.Calls);
+        Assert.DoesNotContain($"select {mine.Wid:X}", _actions.Calls);
+
+        // Главный закончил (моб убит) — бой берёт моба своего задания
+        _me.TargetWid = leaders.Wid;
+        _me.Npcs.RemoveAll(n => n.Wid == leaders.Wid);
+        _leader.Attacks.Clear();
+        _actions.Calls.Clear();
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.Contains($"select {mine.Wid:X}", _actions.Calls);
+    }
+
     // «Триумф»: 2 награды на выбор, как в игре
     private static QuestInfo Triumph() => new QuestInfo(1179, "Триумф", 0, QuestGoals.Talk, Giver, [], [])
     {
