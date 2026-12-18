@@ -223,6 +223,8 @@ public sealed class BotSettings
         Route.DangerMobs = MobNameFilter.Clean(Route.DangerMobs);
         Clicker.Steps = ClickerStep.Clean(Clicker.Steps);
         Quests.SkipNames = MobNameFilter.Clean(Quests.SkipNames);
+        Quests.PinnedNames = MobNameFilter.Clean(Quests.PinnedNames);
+        Quests.ForceNames = MobNameFilter.Clean(Quests.ForceNames);
         Follow.Leader = Follow.Leader?.Trim() ?? "";
         Follow.Distance = Clamp(Follow.Distance, FollowSettings.MinDistance, FollowSettings.MaxDistance);
         Walk.AggroMargin = Clamp(Walk.AggroMargin, 0, 30);
@@ -562,7 +564,10 @@ public sealed class RoutePoint
             .ToList();
 }
 
-/// <summary>Прокачка (<see cref="Brain.QuestBehavior"/>): какие задания из «Доступных» не брать никогда.</summary>
+/// <summary>
+/// Прокачка (<see cref="Brain.QuestBehavior"/>): какие задания не брать никогда, какие делать первыми и каким не сдаваться после
+/// отказа. Список правит окно (только «не брать») и страница заданий.
+/// </summary>
 public sealed class QuestSettings : SettingsPart
 {
     // Сбор тысяч ресурсов, задания других городов и «Функции» (расширения банка, сумки, гардероба)
@@ -576,7 +581,27 @@ public sealed class QuestSettings : SettingsPart
     public List<string> SkipNames { get => _skipNames; set => Set(ref _skipNames, value); }
 
     /// <summary>Задание с таким названием не брать.</summary>
-    public bool Skips(string name) => SkipNames.Any(s => string.Equals(s.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase));
+    public bool Skips(string name) => Has(SkipNames, name);
+
+    private List<string> _pinnedNames = [];
+
+    /// <summary>Закреплённые первыми: шаги этих заданий — раньше остальных, по порядку списка (без учёта регистра).</summary>
+    public List<string> PinnedNames { get => _pinnedNames; set => Set(ref _pinnedNames, value); }
+
+    private List<string> _forceNames = [];
+
+    /// <summary>«Всё равно брать»: после отказа (NPC не дал, в зоне не выдали, не дойти до зоны) пробовать снова.</summary>
+    public List<string> ForceNames { get => _forceNames; set => Set(ref _forceNames, value); }
+
+    /// <summary>Место названия в списке закреплённых (с 0); -1 — не закреплено.</summary>
+    public int PinIndex(string name) => PinnedNames.FindIndex(s => Same(s, name));
+
+    /// <summary>Задание с таким названием «всё равно брать».</summary>
+    public bool Forces(string name) => Has(ForceNames, name);
+
+    internal static bool Has(IEnumerable<string> names, string name) => names.Any(s => Same(s, name));
+
+    private static bool Same(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>

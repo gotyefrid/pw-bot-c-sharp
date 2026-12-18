@@ -382,4 +382,46 @@ public class SettingsStoreTests : IDisposable
         Assert.False(s.Combat.UseSkill);
         Assert.Equal(299, s.Combat.AttackSkillId);
     }
+
+    [Fact]
+    public void QuestPinnedAndForceLists_SurviveSaveAndLoad()
+    {
+        var s = new BotSettings();
+        s.Quests.PinnedNames = ["Волки", "Медведи"];
+        s.Quests.ForceNames = ["Старый маяк"];
+
+        var json = SettingsJson.Serialize(s);
+        var again = SettingsJson.Parse(json).Quests;
+
+        Assert.Contains("\"pinnedNames\"", json);
+        Assert.Contains("\"forceNames\"", json);
+        Assert.Equal(["Волки", "Медведи"], again.PinnedNames);
+        Assert.Equal(["Старый маяк"], again.ForceNames);
+        Assert.Equal(1, again.PinIndex("медведи"));
+        Assert.True(again.Forces(" старый МАЯК "));
+    }
+
+    [Fact]
+    public void OldFileWithoutQuestLists_OpensWithEmptyOnes()
+    {
+        var q = SettingsJson.Parse("""{ "quests": { "skipNames": ["Рудокоп"] } }""").Quests;
+
+        Assert.Equal(["Рудокоп"], q.SkipNames);
+        Assert.Empty(q.PinnedNames);
+        Assert.Empty(q.ForceNames);
+        Assert.Equal(-1, q.PinIndex("Волки"));
+    }
+
+    [Fact]
+    public void QuestLists_NormalizeTrimsAndDropsDuplicates()
+    {
+        var s = new BotSettings();
+        s.Quests.PinnedNames = [" Волки ", "волки", "", "Медведи"];
+        s.Quests.ForceNames = ["Маяк ", "  ", "МАЯК"];
+
+        s.Normalize();
+
+        Assert.Equal(["Волки", "Медведи"], s.Quests.PinnedNames);
+        Assert.Equal(["Маяк"], s.Quests.ForceNames);
+    }
 }
