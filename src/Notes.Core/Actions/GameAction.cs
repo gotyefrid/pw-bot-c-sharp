@@ -1539,6 +1539,20 @@ public sealed class PartyAcceptAction(uint leaderWid, uint inviteId, string name
         => now.Party.InParty && now.Party.LeaderWid == leaderWid ? Verdict.Confirmed() : Verdict.Pending;
 }
 
+/// <summary>
+/// Передать лидерство в пати игроку <paramref name="wid"/> (шлёт лидер; пати и раздел лута не меняются). Подтверждение — лидер в своей
+/// пати сменился на него (виден через 1–2 с).
+/// </summary>
+public sealed class PartyLeaderAction(uint wid, string name) : GameAction
+{
+    public override string Name => $"передать лидерство в пати: {name}";
+    public override ActionSlot Slot => ActionSlot.Party;
+    public override TimeSpan Timeout => TimeSpan.FromSeconds(3);
+    public override string? Precondition(WorldState now) => now.Party.InParty && now.Party.LeaderWid == now.Host.Wid ? null : "не лидер пати";
+    public override CallResult Send(GameControl control, WorldState now) => control.Calls.PartyLeader(wid);
+    public override Verdict Check(WorldState start, WorldState now) => now.Party.InParty && now.Party.LeaderWid == wid ? Verdict.Confirmed() : Verdict.Pending;
+}
+
 /// <summary>Выйти из пати. Подтверждение — пати нет.</summary>
 public sealed class PartyLeaveAction : GameAction
 {

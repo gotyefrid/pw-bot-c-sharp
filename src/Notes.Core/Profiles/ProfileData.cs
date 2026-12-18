@@ -205,6 +205,9 @@ public sealed class PacketFormats
     /// <summary>Команда «раздел лута будущей пати» (данные — режим, 2 байта: 0 случайный, 1 свободный). 0 — не найдено.</summary>
     public uint TeamLootCommand { get; init; }
 
+    /// <summary>Команда «передать лидерство» (данные — WID нового лидера, 4 байта; шлёт лидер пати). 0 — не найдено.</summary>
+    public uint TeamLeaderCommand { get; init; }
+
     /// <summary>Команда «медитация: сесть» (без данных). 0 — не найдено.</summary>
     public uint SitDownCommand { get; init; }
 

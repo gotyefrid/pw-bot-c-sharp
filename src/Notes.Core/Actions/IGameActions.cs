@@ -108,6 +108,9 @@ public interface IGameActions
     /// <summary>Выйти из пати.</summary>
     CallResult PartyLeave();
 
+    /// <summary>Передать лидерство в пати игроку <paramref name="wid"/> (шлёт лидер).</summary>
+    CallResult PartyLeader(uint wid);
+
     /// <summary>Раздел лута будущей пати: свободный или случайный.</summary>
     CallResult PartyLoot(bool free);
 

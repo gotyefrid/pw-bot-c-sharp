@@ -1135,6 +1135,7 @@ public class ActionRunnerTests
         public CallResult PartyInvite(uint wid) => Slow();
         public CallResult PartyAccept(uint leaderWid, uint inviteId) => Slow();
         public CallResult PartyLeave() => Slow();
+        public CallResult PartyLeader(uint wid) => Slow();
         public CallResult PartyLoot(bool free) => Slow();
         public CallResult Meditate(bool sit) => Slow();
         public CallResult EquipItem(int bagSlot, int equipSlot) => Slow();

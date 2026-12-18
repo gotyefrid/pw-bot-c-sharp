@@ -893,6 +893,11 @@
     // (размер 0xA), рядом отказ 0x1D (размер 6); «пригласить» — функция с «malloc(6)» и «mov word [..], 0x1B» (меню игрока);
     // «выйти» — «malloc(2)», 0x1E; раздел лута — обработчик слова «random» (malloc(4), 0x22)
     "teamInviteCommand": "0x1B", "teamAcceptCommand": "0x1C", "teamLeaveCommand": "0x1E", "teamLootCommand": "0x22",
+    // Передать лидерство 0x48 — [WID нового лидера:4], шлёт лидер пати, через sendPacket. Проверено в игре Probe act packet на двух персонажах:
+    // лидер сменился за 1–2 с, пати и раздел лута те же; не лидер шлёт — ничего не меняется. Как найти на другом клиенте: пункт меню
+    // участника пати «MakeLeader» в таблице «строка → обработчик» → обработчик с «mov eax, 0x48; mov word [esi], ax; mov [esi+2], edi»
+    // (malloc(6)); следующий пункт «Kick» — то же с 0x1F
+    "teamLeaderCommand": "0x48",
     // Медитация: пакет [команда:2], сесть 0x2E / встать 0x2F — как в pwclassic136. Проверено 19.11 Probe act sit / act stand
     // на земле (в полёте игра не сажает): перс сел и встал
     "sitDownCommand": "0x2E", "standUpCommand": "0x2F",

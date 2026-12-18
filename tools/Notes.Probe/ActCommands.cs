@@ -35,6 +35,7 @@ internal static class ActCommands
           act party-invite НИК  пригласить в пати игрока рядом (часть ника); пати нет — создаст её
           act party-accept [НИК]  принять приглашение в пати (Probe party показывает приглашения); НИК — от кого, по умолчанию первое живое
           act party-leave       выйти из пати
+          act party-leader НИК  передать лидерство члену пати (шлёт лидер)
           act party-loot free|random  раздел лута для следующей пати (вне пати)
           act npc-hello [имя]   начать разговор с NPC в цели или ближайшим NPC, в имени которого есть «имя» (откроется его окно)
           act npc-bank          открыть банк у банкира, стоя рядом с ним (разговор не нужен)
@@ -781,6 +782,12 @@ internal static class ActCommands
                 }
 
                 return null;
+
+            case "party-leader":
+                var heir = Word(args);
+                problem = heir is null ? "нужно: act party-leader НИК (член вашей пати)" : $"в пати нет «{heir}»";
+                var next = heir is null ? default : PartyHp.Of(w, "").FirstOrDefault(m => m.Mate.Name.IndexOf(heir, StringComparison.OrdinalIgnoreCase) >= 0);
+                return next.Mate is null ? null : new PartyLeaderAction(next.Mate.Wid, next.Mate.Name);
 
             case "party-leave":
                 return new PartyLeaveAction();

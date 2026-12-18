@@ -248,6 +248,7 @@ internal sealed class FakeActions : IGameActions, IGameKeys
     public CallResult PartyInvite(uint wid) => Record($"party-invite {wid:X}");
     public CallResult PartyAccept(uint leaderWid, uint inviteId) => Record($"party-accept {leaderWid:X} {inviteId}");
     public CallResult PartyLeave() => Record("party-leave");
+    public CallResult PartyLeader(uint wid) => Record($"party-leader {wid:X}");
     public CallResult PartyLoot(bool free) => Record(free ? "party-loot free" : "party-loot random");
     public CallResult Meditate(bool sit) => Record(sit ? "sit" : "stand");
     public CallResult EquipItem(int bagSlot, int equipSlot) => Record($"equip {bagSlot} {equipSlot}");

@@ -88,7 +88,28 @@ public class PartyActionsTests
     }
 
     [Fact]
+    public void LeaderNeedsToBeThePartyLeaderAndIsDoneWhenTheHeirLeads()
+    {
+        var give = new PartyLeaderAction(Mate, "Б");
+        Assert.NotNull(give.Precondition(_world.Snapshot()));
+
+        // Лидер — сам персонаж (его WID — Host.Wid снимка)
+        var me = _world.Snapshot().Host.Wid;
+        _world.Party = new PartyInfo(me, [new PartyMember(me, "А", 1, 1, 1, 1, 1, null), new PartyMember(Mate, "Б", 1, 1, 1, 1, 1, null)]);
+        var start = _world.Snapshot();
+        Assert.Null(give.Precondition(start));
+        Assert.True(give.Send(new GameControl(_calls), start).Ok);
+        Assert.Equal(["party-leader BB"], _calls.Calls);
+        Assert.Equal(Verdict.Pending, give.Check(start, start));
+
+        _world.Party = Party(Mate);
+        Assert.Equal(Verdict.Confirmed(), give.Check(start, _world.Snapshot()));
+        // Не лидер — лидерство не передать
+        Assert.NotNull(give.Precondition(_world.Snapshot()));
+    }
+
+    [Fact]
     public void AllPartyCommandsShareOneSlot()
-        => Assert.Single(new GameAction[] { new PartyInviteAction(1, "а"), new PartyAcceptAction(1, 1, "а"), new PartyLeaveAction(), new PartyLootAction(true) }
+        => Assert.Single(new GameAction[] { new PartyInviteAction(1, "а"), new PartyAcceptAction(1, 1, "а"), new PartyLeaveAction(), new PartyLootAction(true), new PartyLeaderAction(2, "б") }
             .Select(a => a.Key).Distinct());
 }

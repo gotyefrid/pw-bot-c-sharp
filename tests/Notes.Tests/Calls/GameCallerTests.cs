@@ -266,12 +266,12 @@ public class GameCallerTests
         return Caller(new ProfileData { Base = profile.Base, Host = profile.Host, Packets = packets, Functions = profile.Functions });
     }
 
-    private static readonly PacketFormats PartyPackets = new() { TeamInviteCommand = 0x1B, TeamAcceptCommand = 0x1C, TeamLeaveCommand = 0x1E, TeamLootCommand = 0x22 };
+    private static readonly PacketFormats PartyPackets = new() { TeamInviteCommand = 0x1B, TeamAcceptCommand = 0x1C, TeamLeaveCommand = 0x1E, TeamLootCommand = 0x22, TeamLeaderCommand = 0x48 };
 
     [Fact]
     public void PartyCommandsAreSentAsPackets()
     {
-        // Размеры как у клиента: пригласить 6 байт, принять 10, выйти 2, раздел лута 4
+        // Размеры как у клиента: пригласить 6 байт, принять 10, выйти 2, раздел лута 4, передать лидерство 6
         var caller = PartyCaller(PartyPackets);
 
         Assert.True(caller.PartyInvite(0x11223344).Ok);
@@ -279,6 +279,7 @@ public class GameCallerTests
         Assert.True(caller.PartyLeave().Ok);
         Assert.True(caller.PartyLoot(true).Ok);
         Assert.True(caller.PartyLoot(false).Ok);
+        Assert.True(caller.PartyLeader(0x11223344).Ok);
 
         Assert.Equal(
         [
@@ -287,6 +288,7 @@ public class GameCallerTests
             [0x1E, 0],
             [0x22, 0, 1, 0],
             [0x22, 0, 0, 0],
+            [0x48, 0, 0x44, 0x33, 0x22, 0x11],
         ], _runner.Runs.Select(r => r.Data).ToArray());
     }
 
@@ -296,7 +298,7 @@ public class GameCallerTests
         var caller = PartyCaller(new PacketFormats());
 
         foreach (var (result, key) in new[] { (caller.PartyInvite(5), "teamInviteCommand"), (caller.PartyAccept(5, 1), "teamAcceptCommand"),
-                     (caller.PartyLeave(), "teamLeaveCommand"), (caller.PartyLoot(true), "teamLootCommand") })
+                     (caller.PartyLeave(), "teamLeaveCommand"), (caller.PartyLoot(true), "teamLootCommand"), (caller.PartyLeader(5), "teamLeaderCommand") })
         {
             Assert.False(result.Ok);
             Assert.Contains(key, result.Details);
@@ -305,6 +307,7 @@ public class GameCallerTests
         var withNumbers = PartyCaller(PartyPackets);
         Assert.False(withNumbers.PartyInvite(0).Ok);
         Assert.False(withNumbers.PartyAccept(0, 1).Ok);
+        Assert.False(withNumbers.PartyLeader(0).Ok);
         Assert.Empty(_runner.Runs);
     }
 

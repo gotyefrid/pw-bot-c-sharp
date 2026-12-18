@@ -96,7 +96,7 @@ public class ProfileCatalogTests
         var hasParty = id == "comeback146";
         Assert.All(Enum.GetValues(typeof(Capability)).Cast<Capability>()
                 .Where(c => hasRemoteBank || c is not (Capability.RemoteBank or Capability.RemoteRepair))
-                .Where(c => hasParty || c != Capability.Party),
+                .Where(c => hasParty || c is not (Capability.Party or Capability.PartyLeader)),
             c => Assert.Null(profile.Capabilities.WhyNot(c)));
         Assert.Equal(hasParty, profile.Capabilities.Has(Capability.Party));
         Assert.Equal(hasRemoteBank, profile.Capabilities.Has(Capability.RemoteBank));

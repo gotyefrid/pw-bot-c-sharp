@@ -465,6 +465,11 @@ public sealed class GameCaller : IGameActions
     public CallResult PartyLeave()
         => SendTeam(_profile.Packets.TeamLeaveCommand, "выйти из пати", "teamLeaveCommand");
 
+    /// <summary>Передать лидерство в пати игроку <paramref name="wid"/>: пакет [команда:2][WID:4], шлёт лидер (проверено в игре, Comeback 1.4.6).</summary>
+    public CallResult PartyLeader(uint wid)
+        => wid == 0 ? CallResult.Refused("передать лидерство: нет игрока")
+            : SendTeam(_profile.Packets.TeamLeaderCommand, "передать лидерство", "teamLeaderCommand", BitConverter.GetBytes(wid));
+
     /// <summary>Раздел лута пати, которую создаст персонаж: свободный или случайный. Готовую пати не меняет (проверка — Probe).</summary>
     public CallResult PartyLoot(bool free)
         => SendTeam(_profile.Packets.TeamLootCommand, "раздел лута", "teamLootCommand", BitConverter.GetBytes((ushort)(free ? 1 : 0)));
