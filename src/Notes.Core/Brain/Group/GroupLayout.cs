@@ -41,8 +41,17 @@ public static class GroupLayout
             : anyGroups ? "Свободных персонажей нет: все открытые вкладки уже в группах."
             : "Для новой группы нужны двое свободных персонажей: откройте их вкладки и подключитесь.";
 
-    /// <summary>Вопрос кнопки «Задания», когда у кого-то из группы режим не «Выполнение квестов».</summary>
-    public const string SwitchToQuestsAsk = "Переключить режим у всех участников группы на «Выполнение квестов»?";
+    /// <summary>
+    /// Вопрос кнопки «Задания», когда у кого-то из группы режим не «Выполнение квестов»; у кого бот работает — он остановится при смене
+    /// режима, это сказано в вопросе.
+    /// </summary>
+    public static string SwitchToQuestsAsk(IEnumerable<(string Nick, BotMode Mode, bool Running)> members)
+    {
+        var stops = members.Where(m => m.Mode != BotMode.LevelUp && m.Running).Select(m => $"{m.Nick} ({BotModes.Title(m.Mode)})").ToList();
+        return SwitchToQuestsQuestion + (stops.Count > 0 ? $" Бот остановится у: {string.Join(", ", stops)}." : "");
+    }
+
+    public const string SwitchToQuestsQuestion = "Переключить режим у всех участников группы на «Выполнение квестов»?";
 
     /// <summary>Ники участников группы, чей режим не «Выполнение квестов» (открытые вкладки).</summary>
     public static IReadOnlyList<string> NotInQuestMode(IEnumerable<(string Nick, BotMode Mode)> members)

@@ -108,7 +108,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 .Where(t => t is not null).Select(t => t!).ToList();
             if (GroupLayout.NotInQuestMode(tabs.Select(t => (t.TabTitle, t.Mode))).Count > 0)
             {
-                if (!_dialogs.AskYesNo(GroupLayout.SwitchToQuestsAsk))
+                if (!_dialogs.AskYesNo(GroupLayout.SwitchToQuestsAsk(tabs.Select(t => (t.TabTitle, t.Mode, t.IsRunning)))))
                     return;
                 foreach (var other in tabs.Where(t => t.Mode != BotMode.LevelUp))
                     other.Mode = BotMode.LevelUp;
