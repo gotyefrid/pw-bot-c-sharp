@@ -63,6 +63,15 @@ public class TeamPlannerTests
     }
 
     [Fact]
+    public void Timed_WhenOtherHasNotTakenYet()
+    {
+        var choice = TeamPlanner.Choose([M("Альфа", [S(Take, 1), S(Do, 5, timed: true)], journal: [5]), M("Бета", [S(Take, 1), S(Take, 5)])]);
+
+        Assert.Equal(TeamRow.Timed, choice.Step!.Row);
+        Assert.Equal((Take, 5), (choice.Step.Step.Kind, choice.Step.Step.Quest));
+    }
+
+    [Fact]
     public void OutgrownLevel_IsCatchUp()
     {
         var choice = TeamPlanner.Choose([M("Альфа", [S(Take, 1), S(Take, 2)]), M("Бета", [S(Take, 1)], refused: [(2, 8)])]);

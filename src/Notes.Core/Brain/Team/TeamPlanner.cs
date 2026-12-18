@@ -90,7 +90,8 @@ public static class TeamPlanner
 
             TeamRow row;
             string why;
-            if (mine.Any(s => s?.Kind == earliest && s.Timed))
+            // Лимит идёт у того, кто уже взял, даже если другой ещё не взял (его стадия раньше)
+            if (mine.Any(s => s?.Timed == true))
                 (row, why) = (TeamRow.Timed, "идёт время задания");
             else if (urgent is { } u)
                 (row, why) = (TeamRow.Urgent, u == 0 ? "пройти сейчас" : "закреплено");
