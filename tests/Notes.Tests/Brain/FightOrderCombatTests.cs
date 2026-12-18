@@ -169,6 +169,24 @@ public class FightOrderCombatTests
         Assert.False(_context.Fight.Busy);
     }
 
+    // Тот же хозяин заменил заявку на другого моба посреди боя — бой бросает старого (он не бьёт нас) и берёт нового
+    [Fact]
+    public void SameOwnerReplacesOrderMidFight_SwitchesToNewMob()
+    {
+        Ask(_own, WolfWid, FightRank.Own);
+        Select(WolfWid);
+        Tick();
+        _actions.Calls.Clear();
+
+        Ask(_own, BoarWid, FightRank.Own);
+        Tick();
+
+        Assert.Contains("unselect", _actions.Calls);
+        _world.TargetWid = 0;
+        _actions.Calls.Clear();
+        Select(BoarWid);
+    }
+
     [Fact]
     public void SameRank_FightInProgressIsNotInterrupted()
     {

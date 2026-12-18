@@ -360,7 +360,7 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
     private static readonly TimeSpan PetLeadLimit = TimeSpan.FromSeconds(20);
 
     private bool PetLeads(BrainContext c, NpcInfo mob)
-        => _order is { PetFirst: true } order && order.Wid == mob.Wid && PetInFight(c) && c.World.Pet?.Summoned is { IsAlive: true }
+        => _order is { } started && c.Fight.Orders.Of(started.Owner) is { PetFirst: true } order && order.Wid == mob.Wid && PetInFight(c) && c.World.Pet?.Summoned is { IsAlive: true }
            && !c.World.AttacksUs(mob) && c.Now - _fightStarted < PetLeadLimit;
 
     private bool Attack(BrainContext c, NpcInfo mob)

@@ -71,8 +71,8 @@ public sealed class StartTripBehavior(FarmHome home) : IBehavior, IMultiStepBeha
         var farm = false;
         if (ExpDrainBehavior.Due(c) && ExpDrainBehavior.DeathSpot(c) is { } death)
             (spot, where) = (death, $"Пора сливать опыт — точка для смертей «{c.Settings.ExpDrain.DeathPoint}»");
-        else if (home.SavedPoint(c) is { } point)
-            (spot, where, farm) = (new Spot(point.Position, BrainContext.SpotEnd(point)), $"Центр фарма «{point.Name}»", true);
+        else if (home.SavedPoint(c) is { } point && home.FarmSpot(c) is { } farmSpot)
+            (spot, where, farm) = (farmSpot, $"Центр фарма «{point.Name}»", true);
         else
             return null;
 
