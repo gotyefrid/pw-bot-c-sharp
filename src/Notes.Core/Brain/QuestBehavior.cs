@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain.Follow;
+using Notes.Core.Brain.Group;
+using Notes.Core.Brain.Team;
 using Notes.Core.Brain.Quests;
 using Notes.Core.GameFiles;
 using Notes.Core.Logging;
@@ -153,6 +155,15 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     // Отчёт для окна (подменяется целиком) и задания, которые не даёт сама игра (читаются вместе с «Доступными»)
     private volatile QuestReport? _report;
     private IReadOnlyList<QuestGameRefusal> _gameRefused = [];
+    // Коды проверки игры по заданиям, которые она не даёт (номер → код, QuestRefusals): для табло группы
+    private IReadOnlyDictionary<int, uint> _refusedCodes = new Dictionary<int, uint>();
+    // Группа: табло заданий (сюда — свои факты), состав групп; null — без группы (тесты одиночки)
+    private readonly TeamBoard? _team;
+    private readonly GroupBoard? _groups;
+    // Прикидка общего шага группы — что и когда писали в лог
+    private string? _teamLine;
+    private DateTime _teamSaid;
+    private static readonly TimeSpan TeamSay = TimeSpan.FromSeconds(30);
     // Окно на месте задания, которое уже видели (текст и варианты): каждое — один раз
     private string? _seenWindow;
 
@@ -160,7 +171,10 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     private (QuestStepKind Kind, int Quest)? _tripFor;
     private readonly TeleportRide _ride = new();
 
-    public QuestBehavior(QuestGuide guide) => _guide = guide;
+    /// <param name="team">Табло заданий: бот кладёт туда свои факты каждый ход (<see cref="QuestFacts"/>); null — не кладёт.</param>
+    /// <param name="groups">Составы групп: с ними — в лог прикидка общего шага своей группы (<see cref="TeamPlanner"/>); ходит бот, как одиночка.</param>
+    public QuestBehavior(QuestGuide guide, TeamBoard? team = null, GroupBoard? groups = null)
+        => (_guide, _team, _groups) = (guide, team, groups);
 
     public string Name => "задания";
     public string? Status { get; private set; }
@@ -379,8 +393,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     // не ожидание, цель умеем, NPC знаем где. Нечего — ждём (подождать, засчитается само) или null с причиной в Status
     private QuestPlanStep? Pick(BrainContext c, QuestPlan plan, IReadOnlyList<QuestInfo> quests)
     {
-        var firsts = plan.Steps.GroupBy(s => s.Quest.Id).Select(g => g.First()).ToList();
-        var ready = firsts.Where(s => CanDo(c, s)).ToList();
+        var firsts = Firsts(plan);
+        var ready = Ready(c, plan);
         foreach (var s in firsts.Where(s => s.Kind == QuestStepKind.Do && !Knows(s.Quest.Goal)))
             c.Say($"quest-goal-{s.Quest.Id}", $"Задание {QuestPlanner.Title(s.Quest)}: цель «{QuestGoals.Text(s.Quest.Goal)}» пока не умею — делаю другие", LogLevel.Warning, 600);
 
@@ -406,6 +420,12 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         }
         return step;
     }
+
+    // У задания первый шаг плана (дальше — после него)
+    private static List<QuestPlanStep> Firsts(QuestPlan plan) => plan.Steps.GroupBy(s => s.Quest.Id).Select(g => g.First()).ToList();
+
+    // Шаги, которые можно делать сейчас, по порядку плана
+    private List<QuestPlanStep> Ready(BrainContext c, QuestPlan plan) => Firsts(plan).Where(s => CanDo(c, s)).ToList();
 
     // Задание ещё не в журнале (придёт само после сдачи прошлого) — его цель и сдачу не делаем
     private bool CanDo(BrainContext c, QuestPlanStep s) => s.Kind switch
@@ -729,6 +749,31 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     {
         if (acted != this && _mobWid != 0 && c.Fight.Orders.Of(this)?.Wid == _mobWid)
             Overdue(c);
+        Team(c);
+    }
+
+    // Свои факты — на табло заданий каждый ход (и пока ход у боя: Tick заданий тогда не зовут). Группа из двух и больше в заданиях —
+    // в лог, какой общий шаг она выбрала бы: при смене и раз в TeamSay. Сами ходим, как одиночка
+    private void Team(BrainContext c)
+    {
+        if (_team is null || _report is not { } report || c.World.Quests is null || c.World.Host.Name.Length == 0)
+            return;
+        var settings = c.Settings.Quests;
+        _team.Publish(QuestFacts.Of(c.World, Ready(c, report.Plan), _refusedCodes, report.Deferred.Concat(report.NotTaken).ToList(),
+            q => QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)), Status));
+
+        var group = _groups?.GroupOf(c.World.Host.Name) ?? "";
+        IReadOnlyList<QuestFacts> members = group.Length == 0 ? [] : _team.Of(_groups!.Members(group).Select(m => m.Nick), c.Now);
+        if (members.Count < 2)
+        {
+            _teamLine = null;
+            return;
+        }
+        var line = TeamPlanner.Choose(members).Step?.Text ?? "общих дел нет";
+        if (line == _teamLine && c.Now - _teamSaid < TeamSay)
+            return;
+        (_teamLine, _teamSaid) = (line, c.Now);
+        c.Log.Info($"Группа {group}: общий шаг был бы — {line}");
     }
 
     // Задания «Доступных», которые игра разрешает взять сейчас (её же проверка, что у окна), не из «не брать». Проверка не вышла
@@ -744,6 +789,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             .GroupBy(r => QuestRefusals.Text(r.Code) ?? "")
             .OrderByDescending(g => g.Count())
             .Select(g => new QuestGameRefusal(g.Key, g.Select(r => r.Quest).ToList())).ToList();
+        _refusedCodes = refused.GroupBy(r => r.Quest.Id).ToDictionary(g => g.Key, g => g.First().Code);
         return takeable.Where(q => q.GiverNpc != 0).ToList();
     }
 
@@ -1051,6 +1097,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         _zoneWait = null;
         _later.Clear();
         (_rules, _orderSerial, _report, _gameRefused, _nowGoneAt) = (null, -1, null, [], null);
+        (_refusedCodes, _teamLine) = (new Dictionary<int, uint>(), null);
         _seenWindow = null;
         _tripFor = null;
         _ride.Reset();

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Notes.Core.Actions;
 using Notes.Core.Brain.Follow;
 using Notes.Core.Brain.Group;
+using Notes.Core.Brain.Team;
 using Notes.Core.Clicker;
 using Notes.Core.GameFiles;
 using Notes.Core.Logging;
@@ -68,6 +69,7 @@ public static class BotModes
     /// <param name="stats">Куда писать статистику (персонажа); нет — не ведём.</param>
     /// <param name="leaders">Где брать снимки других вкладок («Следовать» — главного, сторож пати — своих); нет — общее табло окна (<see cref="LeaderBoard.Shared"/>).</param>
     /// <param name="groups">Табло групп (<see cref="GroupBoard.Shared"/> по умолчанию) — сторож пати, он первый в каждом режиме.</param>
+    /// <param name="team">Табло заданий групп (<see cref="TeamBoard.Shared"/> по умолчанию) — факты бота заданий.</param>
     /// <param name="gone">Блокнот ресурсов: что пропало у нас на глазах (обход ждёт появления у точки); нет — не ждём.</param>
     /// <param name="drainMark">Отметка «слив опыта идёт» (переживает перезапуск); нет — слив только по порогу.</param>
     /// <param name="alert">Куда писать «бот стоит, нужна помощь» (Telegram); нет — только в лог.</param>
@@ -79,7 +81,7 @@ public static class BotModes
         IReadOnlyCollection<uint>? gatherTools = null, int routeStart = 0, Random? random = null, QuestGuide? quests = null,
         IStatsSink? stats = null, LeaderBoard? leaders = null, GroupBoard? groups = null, Resources.IGoneResources? gone = null,
         IExpDrainMark? drainMark = null, Action<string>? alert = null, Travel.Land? land = null, Func<DateTime, bool>? killedByPlayer = null,
-        Func<WorldState, IReadOnlyList<Travel.TeleportMaster>>? masters = null)
+        Func<WorldState, IReadOnlyList<Travel.TeleportMaster>>? masters = null, TeamBoard? team = null)
     {
         // Копия настроек: окно может менять свои дальше (новые мозг получит через UpdateSettings)
         var context = new BrainContext(runner, skills, log, random ?? new Random())
@@ -92,7 +94,7 @@ public static class BotModes
         {
             BotMode.GatherResources => GatherResources(context, tools, routeStart, Keeper(leaders, groups)),
             BotMode.Clicker => Clicker(context, Keeper(leaders, groups)),
-            BotMode.LevelUp => LevelUp(context, quests ?? new QuestGuide(GuidePoints.Empty), leaders ?? LeaderBoard.Shared, groups ?? GroupBoard.Shared),
+            BotMode.LevelUp => LevelUp(context, quests ?? new QuestGuide(GuidePoints.Empty), leaders ?? LeaderBoard.Shared, groups ?? GroupBoard.Shared, team ?? TeamBoard.Shared),
             BotMode.Follow => Follow(context, leaders ?? LeaderBoard.Shared, Keeper(leaders, groups), quests),
             _ => FarmMobs(context, tools, Keeper(leaders, groups)),
         };
@@ -135,9 +137,9 @@ public static class BotModes
     private static FarmPoint? MeditationPoint(BrainContext c) => c.Settings.Meditation.FindPoint();
 
     // Квесты: «центра фарма» нет — ни пет, ни медитация никуда не ведут перса (место запуска бота — не его дом); ход остаётся у заданий
-    private static BotBrain LevelUp(BrainContext context, QuestGuide guide, LeaderBoard leaders, GroupBoard groups)
+    private static BotBrain LevelUp(BrainContext context, QuestGuide guide, LeaderBoard leaders, GroupBoard groups, TeamBoard team)
     {
-        var quests = new QuestBehavior(guide);
+        var quests = new QuestBehavior(guide, team, groups);
         return new BotBrain(context,
             [new PartyKeeperBehavior(leaders, groups), new SurvivalBehavior(), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true), new LootBehavior(),
              new GameDialogBehavior(), quests],
