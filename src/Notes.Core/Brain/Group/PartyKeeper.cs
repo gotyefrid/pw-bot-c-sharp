@@ -27,9 +27,12 @@ public sealed record KeeperDecision(KeeperKind Kind, string Status)
     public string? Warning { get; init; }
 }
 
-/// <summary>Что сторож помнит сам, пока бот работает (между решениями).</summary>
+    /// <summary>Что сторож помнит сам, пока бот работает (между решениями).</summary>
 public sealed class KeeperMemory
 {
+    /// <summary>Когда сторож впервые решал в этом запуске (null — ещё не решал).</summary>
+    public DateTime? Since { get; set; }
+
     /// <summary>Раздел лута «свободный» уже отправлен, пока персонаж вне пати.</summary>
     public bool LootSent { get; set; }
 
@@ -54,6 +57,11 @@ public static class PartyKeeper
 
     /// <summary>Приглашение «после своей отправки»: запас на то, что часы снимка и клиента расходятся на доли секунды.</summary>
     public static readonly TimeSpan InviteSlack = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>
+    /// Сразу после запуска не выходим из пати: вкладки группы могут ещё подключаться, и пати «из своих» выглядела бы чужой.
+    /// </summary>
+    public static readonly TimeSpan Grace = TimeSpan.FromSeconds(8);
 
     public const int Capacity = 10;
     public const int AcceptTries = 3;
@@ -85,6 +93,9 @@ public static class PartyKeeper
             return Result(KeeperKind.None, "жду ответа игры на команду пати");
 
         var party = me.Party;
+        memory.Since ??= now;
+        if (party.InParty && now - memory.Since.Value < Grace)
+            return Result(KeeperKind.None, "осматриваюсь: вкладки группы подключаются");
         if (party.InParty)
         {
             var leaderName = party.Members.FirstOrDefault(m => m.Wid == party.LeaderWid)?.Name;

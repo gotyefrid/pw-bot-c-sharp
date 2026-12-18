@@ -54,6 +54,7 @@ public class PartyKeeperTests
         public Tab Add(string nick, uint wid, bool inGroup = true)
         {
             var tab = new Tab(nick, wid) { InGroup = inGroup };
+            tab.Memory.Since = Now - TimeSpan.FromMinutes(1); // обжились: на «осматриваюсь» после запуска тесты не ждут
             Tabs.Add(tab);
             return tab;
         }
@@ -482,10 +483,28 @@ public class PartyKeeperTests
         sim.Board.Report("Бета", Group, true);
 
         var decision = PartyKeeper.Decide(sim.Snapshot(sim.By("Альфа")), Group,
-            sim.Tabs.Select(t => new KeeperMate(t.Nick, true, sim.Snapshot(t))).ToList(), sim.Board, new KeeperMemory(), sim.Now, false);
+            sim.Tabs.Select(t => new KeeperMate(t.Nick, true, sim.Snapshot(t))).ToList(), sim.Board,
+            new KeeperMemory { Since = sim.Now - TimeSpan.FromMinutes(1) }, sim.Now, false);
 
         Assert.Equal(KeeperKind.None, decision.Kind);
         Assert.Contains("пати полная", decision.Status);
+    }
+
+    [Fact]
+    public void Right_after_start_party_is_not_left_until_tabs_have_connected()
+    {
+        var sim = Three(out var a, out _, out _);
+        sim.ForeignParty(0x999, "Бета");
+        var b = sim.By("Бета");
+        b.Memory.Since = null;
+
+        sim.Step();
+        Assert.DoesNotContain(sim.Sent, s => s.Contains("выйти"));
+        Assert.Contains("осматриваюсь", sim.Decisions[1].Status); // решение Беты — второе за шаг
+
+        sim.Run(9);
+        Assert.Contains("Бета: выйти из пати", sim.Sent);
+        _ = a;
     }
 
     [Fact]
