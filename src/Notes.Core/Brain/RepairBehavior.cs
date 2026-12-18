@@ -24,7 +24,10 @@ namespace Notes.Core.Brain;
 /// «Старт» не пробует.
 /// Стоит раньше перелёта при «Старт»: поношено — сначала к NPC, а оттуда уже на фарм.
 /// </summary>
-public sealed class RepairBehavior(Func<BrainContext, Spot?> home) : IBehavior, IMultiStepBehavior
+/// <param name="home">Куда лететь обратно после ремонта у NPC; null в ответе — остаться у NPC.</param>
+/// <param name="repairNpc">Какой NPC чинит: его выбирает режим (фарм и обход — из настроек, <see cref="Settings.RepairSettings.Npc"/>);
+/// null в ответе — «не выбран NPC для ремонта».</param>
+public sealed class RepairBehavior(Func<BrainContext, Spot?> home, Func<BrainContext, Settings.RepairNpc?> repairNpc) : IBehavior, IMultiStepBehavior
 {
     // NPC ищем у места, где он стоял, когда выбрали
     private const float NpcSearch = 30f;
@@ -130,7 +133,7 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home) : IBehavior, 
 
     private bool Fly(BrainContext c)
     {
-        var npc = c.Settings.Repair.Npc;
+        var npc = repairNpc(c);
         Status = $"ремонт: {(_trip!.Walking ? "иду" : "лечу")} к {npc?.Name}, {c.World.Host.Position.HorizontalDistanceTo(_trip.To):0} м";
         // Уже в дальности разговора — дальше не нужно: на PWC тело NPC не читается, перс висит у него на голове (h +3,4) и сесть
         // не может — «сесть у него» застревало до отказа
@@ -164,7 +167,7 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home) : IBehavior, 
             Status = "ремонт: иду к NPC";
             return true;
         }
-        if (c.Settings.Repair.Npc is not { } saved)
+        if (repairNpc(c) is not { } saved)
             return GiveUp(c, "не выбран NPC для ремонта");
 
         var npc = w.Npcs.Where(n => n.Kind == NpcKind.Npc && saved.Is(n) && n.Position.HorizontalDistanceTo(saved.Position) <= NpcSearch)
