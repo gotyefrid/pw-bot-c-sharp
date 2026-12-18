@@ -182,6 +182,34 @@ public class McpServerTests
     }
 
     [Fact]
+    public void Quest_rule_passes_do_id_name_and_on_to_the_window()
+    {
+        Window(10, "Первый");
+
+        CallTool("quest_rule", new JObject { ["do"] = "pin", ["id"] = 1204, ["name"] = "Волки", ["on"] = false });
+
+        var request = LastCommand().Request;
+        Assert.Equal("quest_rule", (string?)request["command"]);
+        Assert.Equal(1, (int?)request["tab"]);
+        Assert.Equal(("pin", 1204, "Волки", false), ((string?)request["do"], (int?)request["id"], (string?)request["name"], (bool?)request["on"]));
+    }
+
+    [Fact]
+    public void Quest_rule_without_do_sends_no_do_and_window_refusal_is_tool_error()
+    {
+        Window(10, "Первый");
+        CallTool("quest_rule");
+        Assert.Null(LastCommand().Request["do"]);
+
+        var normal = _windows.Windows[10];
+        _windows.Windows[10] = r => (string?)r["command"] == "quest_rule" ? Failed("Задания нет ни в журнале, ни в доступных") : normal(r);
+        var result = CallTool("quest_rule", new JObject { ["do"] = "now", ["id"] = 999 });
+
+        Assert.True((bool)result["isError"]!);
+        Assert.Contains("Задания нет ни в журнале, ни в доступных", Text(result));
+    }
+
+    [Fact]
     public void Set_mode_and_get_settings_go_as_window_commands()
     {
         Window(10, "Первый");
