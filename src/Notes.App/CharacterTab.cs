@@ -806,7 +806,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         var stats = new DeathNotifier(Stats.Book, () => _config.App.ChatNotify, () => Nick, () => DeathNotifier.Revives(Settings), Notify,
             time => _killer?.KillerAt(time));
         var result = _connection.StartBot(Settings.Mode, Settings, routeStart ?? Route.StartIndex, transport, stats, _spots,
-            _config.DrainMark(), Alarm, time => _killer?.PlayerKilledAt(time) == true);
+            _config.DrainMark(), Alarm, time => _killer?.PlayerKilledAt(time) == true, QuestOrders);
         switch (result.Status)
         {
             case StartStatus.Started:
@@ -1468,7 +1468,13 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     private Notes.App.Quests.QuestPageServer? _questPage;
     private ICommand? _questPageCommand;
 
-    /// <summary>Кнопка «Задания» вверху окна: открыть в браузере страницу этой вкладки (только чтение).</summary>
+    /// <summary>
+    /// Команды заданиям на этот запуск окна («пройти сейчас», «пропустить сейчас» со страницы): переживают «Стоп → Старт» и переподключение,
+    /// сбрасываются при смене персонажа (окно закрыли — вкладки нет, и команд тоже).
+    /// </summary>
+    internal Notes.Core.Brain.QuestOrders QuestOrders { get; } = new();
+
+    /// <summary>Кнопка «Задания» вверху окна: открыть в браузере страницу этой вкладки (кнопки у заданий — правила для бота).</summary>
     public ICommand QuestPageCommand => _questPageCommand ??= new RelayCommand(OpenQuestPage, () => IsConnected);
 
     public void OpenQuestPage()
@@ -1481,7 +1487,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
         try
         {
-            _questPage ??= new Notes.App.Quests.QuestPageServer(() => Notes.App.Quests.QuestPageState.Build(this), _log);
+            _questPage ??= new Notes.App.Quests.QuestPageServer(
+                () => Notes.App.Quests.QuestPageState.Build(this), command => Notes.App.Quests.QuestPageCommands.Run(this, command), _log);
         }
         catch (Exception e)
         {
@@ -1519,6 +1526,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         if (nick == _config.Character && _profile.Id == _config.Server)
             return;
 
+        // Команды заданиям — прошлого персонажа
+        QuestOrders.Clear();
         // Правки прошлого персонажа — в его файл, пока он ещё текущий
         FlushSettings();
         Settings.Edited -= SettingsEdited;
