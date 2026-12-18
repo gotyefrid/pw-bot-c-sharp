@@ -43,6 +43,10 @@ public sealed class PartyKeeperBehavior(LeaderBoard leaders, GroupBoard groups) 
             return false;
         }
 
+        // Запущенная вкладка всегда в составе (окно сообщает сам; здесь — на случай, если не успело). Отметку «запущена» не трогаем:
+        // «Стоп» снимает её в окне, а ход мозга может дойти сюда ещё раз
+        if (!groups.Members(group).Any(t => Same(t.Nick, nick)))
+            groups.Report(nick, group, true);
         groups.Seen(nick, me.Host.Wid);
         var tabs = groups.Members(group).Select(t => new KeeperMate(t.Nick, t.Started || Same(t.Nick, nick), Same(t.Nick, nick) ? me : leaders.Find(t.Nick, c.Now))).ToList();
         if (!tabs.Any(t => Same(t.Nick, nick)))

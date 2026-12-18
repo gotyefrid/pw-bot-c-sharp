@@ -390,6 +390,7 @@
         <span class="spacer"></span>
         <span class="muted" style="font-size:11.5px">из снимка мира</span>
       </div>
+      <div id="partyGroup"></div>
       <div id="partyList"></div>
       <div class="note">
         <b>Это всё, что бот знает о пати:</b> имя, уровень, класс, HP/MP и расстояние. Задания каждого
@@ -958,6 +959,19 @@
     // ── Пати ─────────────────────────────────────────────────────────────
     function renderParty(s) {
       const members = (s.party && s.party.members) || [];
+      // Группа вкладок: имя, что делает сторож, раздел лута, предупреждение
+      clear($("partyGroup"));
+      const g = s.party && s.party.group;
+      if (g) {
+        const head = el("div", "row", "");
+        head.appendChild(el("span", "nm", "Группа «" + g.name + "»"));
+        if (s.party.loot) head.appendChild(tag("лут: " + s.party.loot, s.party.loot === "свободный" ? "ok" : "warn"));
+        if (g.missing && g.missing.length) head.appendChild(tag("нет на связи: " + g.missing.join(", "), "red"));
+        $("partyGroup").appendChild(head);
+        $("partyGroup").appendChild(el("div", "psub", g.line || "сторож пати пока ничего не решил"));
+        if (g.warning) $("partyGroup").appendChild(el("div", "psub", "⚠ " + g.warning));
+      }
+
       setText("partyCnt", members.length === 0 ? "нет"
         : members.length + " персонаж" + (members.length === 1 ? "" : members.length < 5 ? "а" : "ей"));
       clear($("partyList"));
@@ -971,6 +985,7 @@
         const who = el("div");
         const nm = el("div", "nm", m.name);
         if (m.leader) nm.appendChild(tag("лидер", "blue"));
+        if (m.foreign) nm.appendChild(tag("не из группы", "warn"));
         who.appendChild(nm);
         who.appendChild(el("div", "psub", (m.level || 0) + " уровень · " + (m.class || "класс неизвестен")));
         row.appendChild(who);

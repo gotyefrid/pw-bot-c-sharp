@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Brain;
+using Notes.Core.Brain.Group;
 using Notes.Core.Control;
 using Notes.Core.Logging;
 using Notes.Core.Session;
@@ -19,7 +20,7 @@ namespace Notes.App.Quests;
 internal static class QuestPageState
 {
     // Что берём из окна одним заходом в его поток: правила (копии — окно их правит), команды запуска и отчёт бота
-    private sealed record UiState(QuestSettings Rules, QuestOrderState Orders, QuestReport? Report, string Status, bool Running, string Mode, string Tab);
+    private sealed record UiState(QuestSettings Rules, QuestOrderState Orders, QuestReport? Report, string Status, bool Running, string Mode, string Tab, string Group);
 
     public static JObject Build(CharacterTab tab)
     {
@@ -48,7 +49,7 @@ internal static class QuestPageState
 
         var ui = ControlCommands.OnUi(() => new UiState(
             Copy(tab.Settings.Quests), tab.QuestOrders.State, tab.IsRunning ? conn.Bot?.Brain.Part<IQuestReport>()?.Report : null,
-            tab.BotState, tab.IsRunning, BotModes.Title(tab.Mode), tab.TabTitle));
+            tab.BotState, tab.IsRunning, BotModes.Title(tab.Mode), tab.TabTitle, tab.Settings.Group.Name.Trim()));
 
         var view = new JObject
         {
@@ -62,7 +63,7 @@ internal static class QuestPageState
             ["rules"] = QuestCommand.Rules(ui.Rules, ui.Orders),
             ["updated"] = DateTime.Now.ToString("HH:mm:ss"),
             ["character"] = Character(world, ui.Tab),
-            ["party"] = Party(world),
+            ["party"] = Party(world, ui.Group),
             ["log"] = Log(tab),
         };
 
@@ -299,13 +300,26 @@ internal static class QuestPageState
         ["reputation"] = a.Reputation,
     };
 
-    private static JObject Party(WorldState world)
+    private static JObject Party(WorldState world, string group)
     {
         var party = world.Party;
+        var ours = GroupBoard.Shared.Members(group).Select(t => t.Nick).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var status = GroupBoard.Shared.StatusOf(world.Host.Name);
         return new JObject
         {
+            // Группа вкладок (сторож пати): имя, что делает, предупреждение, кого нет на связи; раздел лута — у собранной пати
+            ["group"] = group.Length == 0 ? null : new JObject
+            {
+                ["name"] = group,
+                ["line"] = status?.Line,
+                ["warning"] = status?.Warning,
+                ["missing"] = new JArray(status?.Missing ?? []),
+            },
+            ["loot"] = party.FreeLoot switch { true => "свободный", false => "случайный", null => null },
             ["members"] = new JArray(party.Members.Select(m => new JObject
             {
+                // Посторонний — не вкладка группы (только если у этой вкладки есть группа)
+                ["foreign"] = group.Length > 0 && m.Name.Length > 0 && !ours.Contains(m.Name),
                 ["name"] = m.Name,
                 ["level"] = m.Level,
                 ["class"] = PlayerClasses.Name(m.Class),

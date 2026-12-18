@@ -12,6 +12,7 @@ using Notes.App.Panels;
 using Notes.Core.Actions;
 using Notes.Core.Brain;
 using Notes.Core.Brain.Follow;
+using Notes.Core.Brain.Group;
 using Notes.Core.Clicker;
 using Notes.Core.Calls;
 using Notes.Core.Clients;
@@ -317,6 +318,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
                 return;
             if (value is not null)
                 _wanted = value;
+            ReportGroup();
             OnPropertyChanged(nameof(TabTitle));
             OnPropertyChanged(nameof(Remembered));
         }
@@ -547,7 +549,9 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         }
 
         var resume = new Resume(connection.Pid, connection.Bot?.Brain.Part<IRouteProgress>()?.Index);
+        _holdStarted = Settings.Mode == BotMode.LevelUp;
         Disconnect();
+
         _log.Info($"Переподключаю {account.Nick}");
         BotState = "Переподключение…";
         Launch(account, profile, resume);
@@ -651,6 +655,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         if (IsConnected)
         {
             _connectionLog.Info($"Окно уже подключено — {nick} можно подключить в другом окне бота");
+            _holdStarted = false;
             return;
         }
 
@@ -669,12 +674,23 @@ public sealed class CharacterTab : ObservableObject, IDisposable
             _log.Info($"{nick} снова в игре — продолжаю");
             Start(CallTransport.Window, resume.RouteIndex);
         }
+
+        if (!IsRunning)
+        {
+            _holdStarted = false;
+            ReportGroup();
+        }
     }
 
     private void LaunchFailed(string text)
     {
+        _holdStarted = false;
         if (_resume is not null)
+        {
             BotState = "Ожидание";
+            ReportGroup(started: false);
+        }
+
         _resume = null;
         IsLaunching = false;
         LaunchText = "";
@@ -768,6 +784,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         private set
         {
             SetProperty(ref _isRunning, value);
+            ReportGroup();
             // Уведомления — только пока бот запущен
             if (_notifier is not null)
                 _notifier.Active = value;
@@ -810,6 +827,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         switch (result.Status)
         {
             case StartStatus.Started:
+                _holdStarted = false;
                 IsRunning = true;
                 BotState = "Запуск…";
                 _log.Info($"Старт: {BotModes.Title(Settings.Mode)}{(transport == CallTransport.Thread ? " (вызовы отдельным потоком)" : "")}");
@@ -840,6 +858,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         if (!IsRunning || _connection is not { } connection)
             return;
 
+        _holdStarted = false;
         IsRunning = false;
         IsStopping = true;
         BotState = "Останавливаю…";
@@ -915,8 +934,20 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     /// последней — сохранить файл и отдать копию работающему боту. Поле не переписывается на ходу (иначе «1» по дороге к «100»
     /// сразу стало бы 5) — границы применяет копия для бота.
     /// </summary>
+    // Табло группы (сторож пати): ник, имя группы и запущена ли вкладка в режиме квестов. При перезаходе вкладка из группы не
+    // выпадает — остаётся «запущенной», пока не вернётся (_holdStarted); «Стоп» и неудачный перезаход снимают отметку
+    private bool _holdStarted;
+
+    private void ReportGroup(bool? started = null)
+    {
+        if ((Nick ?? _wanted) is not { Length: > 0 } nick || Nick is null && started is null)
+            return;
+        GroupBoard.Shared.Report(nick, Settings.Group.Name, started ?? (_holdStarted || IsRunning && Settings.Mode == BotMode.LevelUp));
+    }
+
     private void SettingsEdited()
     {
+        ReportGroup();
         _saveTimer.Stop();
         _saveTimer.Start();
     }

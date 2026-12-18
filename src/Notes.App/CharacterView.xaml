@@ -904,6 +904,22 @@
 
         <Border Style="{StaticResource Card}">
           <StackPanel>
+            <TextBlock Text="ГРУППА" Style="{StaticResource CardTitle}" />
+            <DockPanel Style="{StaticResource SettingRow}">
+              <TextBlock Text="Имя группы" VerticalAlignment="Center" Width="90"
+                         ToolTip="Вкладки этого окна бота с одним именем собираются в пати и держат её, пока на них нажат «Старт» в режиме «Выполнение квестов»: первая по списку вкладок создаёт пати со свободным разделом лута и зовёт остальных, остальные принимают приглашение. Пусто — вкладка сама по себе. Группа из вкладок разных окон бота не собирается" />
+              <TextBox Text="{Binding Settings.Group.Name, UpdateSourceTrigger=LostFocus}" ToolTip="Одинаковое имя на всех вкладках группы (регистр не важен)" />
+            </DockPanel>
+            <DockPanel Style="{StaticResource SettingRow}">
+              <TextBlock Text="Ждать вылетевшего, мин" VerticalAlignment="Center"
+                         ToolTip="Участник группы пропал со связи (клиент закрылся, идёт перезаход): через столько минут придёт одно сообщение в Telegram. Из пати его никто не исключает — вернётся, его позовут снова" />
+              <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Text="{Binding Settings.Group.WaitMinutes, UpdateSourceTrigger=PropertyChanged}" />
+            </DockPanel>
+          </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource Card}">
+          <StackPanel>
             <TextBlock Text="ЛУТ" Style="{StaticResource CardTitle}" />
             <DockPanel Style="{StaticResource SettingRow}">
               <CheckBox Style="{StaticResource Switch}" Content="Собирать лут, попыток" IsChecked="{Binding Settings.Loot.Enabled}" VerticalAlignment="Center" />
