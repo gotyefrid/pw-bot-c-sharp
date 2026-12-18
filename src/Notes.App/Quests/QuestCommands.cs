@@ -15,10 +15,38 @@ internal static class QuestCommands
 {
     /// <summary>
     /// Выполнить запрос <c>quest_rule</c> на вкладке (в потоке окна): ответ — <c>done</c> и <c>rules</c>. Правка настроек — как правка
-    /// в окне (сохранить и отдать работающему боту). Ошибка — <see cref="ControlException"/> с понятным текстом.
+    /// в окне (сохранить и отдать работающему боту). Ошибка — <see cref="ControlException"/> с понятным текстом. Персонаж в группе —
+    /// правило ставится и остальным её участникам с вкладками в этом окне (у кого задания нет — молча мимо), их ники — в <c>group</c>;
+    /// <c>"scope": "me"</c> — только этому.
     /// </summary>
     /// <param name="who">Кто просит, для лога: «Страница заданий» или «Команда извне: задания».</param>
     public static JObject Rule(CharacterTab tab, JObject request, string who)
+    {
+        var scope = request["scope"] is { Type: not JTokenType.Null } scopeToken ? scopeToken.Type == JTokenType.String ? (string)scopeToken! : "" : "group";
+        if (scope is not ("me" or "group"))
+            throw new ControlException("Не понял команду: scope — me или group");
+        var reply = Apply(tab, request, who);
+        if (scope == "me" || request["do"] is null or { Type: JTokenType.Null } || tab.GroupId == 0)
+            return reply;
+
+        var group = new JArray();
+        foreach (var other in tab.AllTabs().Where(t => t != tab && t.GroupId == tab.GroupId))
+        {
+            try
+            {
+                Apply(other, request, $"{who} (для группы)");
+                group.Add(other.CharacterNick);
+            }
+            catch (ControlException)
+            {
+                // Задания у него нет или задания не читаются — правило не для него
+            }
+        }
+        reply["group"] = group;
+        return reply;
+    }
+
+    private static JObject Apply(CharacterTab tab, JObject request, string who)
     {
         var world = tab.Connection?.LastWorld;
         if (request["do"] is { Type: not JTokenType.Null } && request["id"] is { Type: not JTokenType.Null } && world?.Quests is null && world?.AvailableQuests is null)

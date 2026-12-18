@@ -92,13 +92,15 @@ public static class BotTools
             + "зоны пробовать снова каждые 5 минут, брать и задания с целью, которую бот не умеет). on: false — снять правило. Задание — "
             + "id (из world: quests, available) или name (для pin, never, force). Побеждает последняя команда: never убирает из "
             + "закреплённых, force и now; pin, now и force — из never и skip. Без do ничего не меняет, показывает правила. Ответ: done и "
-            + "rules (now, skipNow, pinned, never, force). Действует сразу, в том числе на работающего бота; в логе окна — «Команда извне».",
+            + "rules (now, skipNow, pinned, never, force). Действует сразу, в том числе на работающего бота; в логе окна — «Команда извне». "
+            + "Персонаж в группе — правило ставится всей группе (у кого задания нет — мимо; кому поставили — в group); scope: me — только ему.",
             Schema(TargetProperties(new JObject
             {
                 ["do"] = new JObject { ["type"] = "string", ["enum"] = new JArray("now", "skip", "pin", "never", "force"), ["description"] = "Что сделать; без — только показать правила" },
                 ["id"] = new JObject { ["type"] = "integer", ["description"] = "Номер задания (now и skip — только номер)" },
                 ["name"] = new JObject { ["type"] = "string", ["description"] = "Название задания, как в журнале (pin, never, force)" },
                 ["on"] = new JObject { ["type"] = "boolean", ["description"] = "true (по умолчанию) — поставить правило, false — снять" },
+                ["scope"] = new JObject { ["type"] = "string", ["enum"] = new JArray("group", "me"), ["description"] = "group (по умолчанию) — всей группе персонажа, me — только ему" },
             })),
             a => Pass(windows, a, "quest_rule")),
         new("group",

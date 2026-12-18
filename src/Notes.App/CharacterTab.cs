@@ -359,6 +359,9 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     /// <summary>Действия с группами окна (общие на все вкладки): страница заданий берёт отсюда группу своего персонажа.</summary>
     internal Notes.Core.Control.GroupService GroupService { get; set; } = null!;
 
+    /// <summary>Все вкладки окна (с этой): правило заданий уходит всей группе персонажа.</summary>
+    internal Func<IReadOnlyList<CharacterTab>> AllTabs { get; set; } = () => [];
+
     private void RefreshGroupBadge() => UiThread.Run(() =>
     {
         OnPropertyChanged(nameof(GroupId));

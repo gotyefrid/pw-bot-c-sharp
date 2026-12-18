@@ -217,6 +217,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         var tab = new CharacterTab(_services, _dialogs, remembered);
         tab.GroupPanel = _groupPanel;
         tab.GroupService = Groups;
+        tab.AllTabs = () => Tabs;
         tab.PropertyChanged += TabChanged;
         Tabs.Add(tab);
         TabAdded?.Invoke(tab);
