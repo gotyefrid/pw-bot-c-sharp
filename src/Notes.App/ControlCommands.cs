@@ -72,6 +72,7 @@ internal sealed class ControlCommands
         "mode" => SetMode(TabOf(request), (string?)request["mode"]),
         "settings" => ReadSettings(TabOf(request), (string?)request["path"]),
         "set" => Set(TabOf(request), (string?)request["path"], request["value"]),
+        "quest_rule" => Quests.QuestCommands.Rule(TabOf(request).Tab, request, "Команда извне: задания"),
         _ => throw new ControlException($"Нет такой команды: {command}"),
     };
 

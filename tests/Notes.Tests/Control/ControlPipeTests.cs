@@ -9,6 +9,7 @@ using Xunit;
 namespace Notes.Tests.Control;
 
 /// <summary>Канал управления окном: настоящий именованный канал внутри процесса тестов (PID — свой).</summary>
+[Collection("control-pipe")]
 public class ControlPipeTests
 {
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(5);

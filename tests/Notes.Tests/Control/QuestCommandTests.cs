@@ -1,8 +1,11 @@
 using System.Collections.Generic;
 using System.Linq;
+using System;
+using System.Diagnostics;
 using Newtonsoft.Json.Linq;
 using Notes.Core.Brain;
 using Notes.Core.Control;
+using Notes.Core.Logging;
 using Notes.Core.Settings;
 using Notes.Core.World;
 using Xunit;
@@ -10,6 +13,7 @@ using Xunit;
 namespace Notes.Tests.Control;
 
 /// <summary>Протокол команды заданий (<c>quest_rule</c>): разбор запроса и ответ с действующими правилами.</summary>
+[Collection("control-pipe")]
 public class QuestCommandTests
 {
     private readonly QuestSettings _settings = new() { SkipNames = [] };
@@ -74,6 +78,31 @@ public class QuestCommandTests
         Assert.Equal(["Старый маяк"], rules["force"]!.Select(t => (string?)t));
         Assert.Equal(_settings.SkipNames, rules["never"]!.Select(t => (string?)t));
         Assert.True(Run("""{ "do": "never", "id": 1 }""").SettingsChanged);
+    }
+
+    private sealed class NoLog : ILogger
+    {
+        public void Log(LogLevel level, string message)
+        {
+        }
+    }
+
+    // Через настоящий канал управления: правило применилось, ошибка пришла текстом
+    [Fact]
+    public void Through_real_channel_rule_applies_and_error_comes_as_text()
+    {
+        var pid = Process.GetCurrentProcess().Id;
+        using var server = new ControlServer(pid, r => QuestCommand.Run(r, _settings, _orders, id => _quests.TryGetValue(id, out var q) ? q : null).Reply, new NoLog());
+
+        var ok = ControlPipe.Send(pid, JObject.Parse("""{ "command": "quest_rule", "do": "pin", "id": 1 }"""), TimeSpan.FromSeconds(5));
+        var bad = ControlPipe.Send(pid, JObject.Parse("""{ "command": "quest_rule", "do": "now", "id": 999 }"""), TimeSpan.FromSeconds(5));
+
+        Assert.True(ok.Value<bool>("ok"));
+        Assert.Equal("Закреплено первым: «Волки»", (string?)ok["result"]!["done"]);
+        Assert.Equal(["Волки"], _settings.PinnedNames);
+        Assert.False(bad.Value<bool>("ok"));
+        Assert.Equal("Задания нет ни в журнале, ни в доступных", (string?)bad["error"]);
+        Assert.Null(_orders.State.Now);
     }
 
     [Fact]

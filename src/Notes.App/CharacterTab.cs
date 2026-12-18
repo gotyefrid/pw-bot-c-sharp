@@ -1488,7 +1488,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         try
         {
             _questPage ??= new Notes.App.Quests.QuestPageServer(
-                () => Notes.App.Quests.QuestPageState.Build(this), command => Notes.App.Quests.QuestPageCommands.Run(this, command), _log);
+                () => Notes.App.Quests.QuestPageState.Build(this), command => Notes.App.Quests.QuestCommands.Page(this, command), _log);
         }
         catch (Exception e)
         {
