@@ -90,6 +90,13 @@ public sealed class GroupBoard
             _invited[(from.ToLowerInvariant(), to.ToLowerInvariant())] = at;
     }
 
+    /// <summary>Приглашение исполнено (позванный в пати) — отметку «звал» снять: сервер тоже забывает его, звать снова можно сразу.</summary>
+    public void ForgetInvite(string from, string to)
+    {
+        lock (_lock)
+            _invited.Remove((from.ToLowerInvariant(), to.ToLowerInvariant()));
+    }
+
     /// <summary>Когда <paramref name="from"/> в последний раз звал <paramref name="to"/>; null — не звал.</summary>
     public DateTime? InvitedAt(string from, string to)
     {

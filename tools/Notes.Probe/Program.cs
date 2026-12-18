@@ -76,6 +76,8 @@ internal static class Program
                     return WithClient(rest, (profile, game) => WorldCommands.Buffs(profile, game, rest));
                 case "party":
                     return WithClient(rest, (profile, game) => WorldCommands.Party(profile, game));
+                case "partykeep":
+                    return PartyKeepCommands.Run(LoadProfile(rest), rest);
                 case "quests":
                     return WithClient(rest, (profile, game) => WorldCommands.Quests(profile, game));
                 case "questcard":
@@ -158,6 +160,7 @@ internal static class Program
         Console.WriteLine("  bank      что лежит в основной вкладке банка (сначала открыть банк в игре: act bank)");
         Console.WriteLine("  buffs     [ID...] бафы и дебафы перса и выделенной цели с названиями; с номерами — названия и иконки этих номеров");
         Console.WriteLine("  party     пати: лидер, участники — ник, класс, уровень, HP и MP, где они");
+        Console.WriteLine("  partykeep PID PID [PID] [--seconds N] [--group ИМЯ]  опыт: сторож пати на нескольких клиентах сразу (шлёт команды пати!)");
         Console.WriteLine("  quests    принятые задания, как в окне «Задания»: цель, кого убить или что собрать, кому сдать");
         Console.WriteLine("  questcard ID...  карточка задания (принятого или нет): текст, как сдаётся, требования, правила, цель, награда, подзадания");
         Console.WriteLine("  chat      [сколько] [watch]  последние сообщения окна чата (канал, номер, текст); watch — печатать новые и записывать мир вокруг смерти в logs\\deaths, Ctrl+C — выход");

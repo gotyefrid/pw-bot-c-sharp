@@ -205,6 +205,18 @@ public static class PartyKeeper
             && tabs.Where(t => t.Started && t.World is not null).All(t => t.World!.Party.InParty && t.World.Party.LeaderWid == party.LeaderWid);
     }
 
+    /// <summary>
+    /// Звавший видит, что позванный уже в его пати, — отметка «звал» больше не нужна (проверено в игре: после принятия лидер зовёт
+    /// того же снова без 30-секундного ожидания). Зовётся перед <see cref="Decide"/>.
+    /// </summary>
+    public static void Settle(WorldState me, IReadOnlyList<KeeperMate> tabs, GroupBoard board)
+    {
+        if (!me.Party.InParty || me.Party.LeaderWid != me.Host.Wid)
+            return;
+        foreach (var tab in tabs.Where(t => t.World is { Party.InParty: true } w && w.Party.LeaderWid == me.Host.Wid && !string.Equals(t.Nick, me.Host.Name, StringComparison.OrdinalIgnoreCase)))
+            board.ForgetInvite(me.Host.Name, tab.Nick);
+    }
+
     /// <summary>Что запомнить, когда решение ушло в игру (<see cref="KeeperDecision.Action"/> отправлено).</summary>
     public static void Sent(KeeperDecision decision, string myNick, GroupBoard board, KeeperMemory memory, DateTime now)
     {

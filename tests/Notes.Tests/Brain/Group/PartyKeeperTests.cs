@@ -135,6 +135,7 @@ public class PartyKeeperTests
         {
             foreach (var tab in Tabs.Where(t => t.InGroup && t.Started && t.Online).ToList())
             {
+                PartyKeeper.Settle(Snapshot(tab), Mates(tab), Board);
                 var decision = PartyKeeper.Decide(Snapshot(tab), Group, Mates(tab), Board, tab.Memory, Now, busy: false);
                 Decisions.Add(decision);
                 if (decision.Action is null)
@@ -184,6 +185,7 @@ public class PartyKeeperTests
                         break; // ответ со старым номером молча теряется
                     Join(leader, leader, ByWid(leader).FreeLootNext);
                     Join(leader, tab.Wid);
+                    _lastInvite.Remove((leader, tab.Wid)); // сервер забывает приглашение, когда его приняли
                     break;
             }
         }
@@ -255,6 +257,21 @@ public class PartyKeeperTests
         Assert.Equal(0x200u, sim.PartyOf(0x100)!.Leader);
         Assert.Contains("Бета: пригласить в пати Альфа", sim.Sent);
         Assert.DoesNotContain(sim.Sent, s => s.StartsWith("Бета: выйти") || s.StartsWith("Гамма: выйти"));
+    }
+
+    [Fact]
+    public void Member_who_left_soon_after_joining_is_invited_again_without_waiting_31_seconds()
+    {
+        var sim = Three(out _, out _, out _);
+        sim.Run(8);
+        Assert.True(sim.InSameParty("Альфа", "Бета", "Гамма"));
+
+        sim.Leave(0x300);
+        var before = sim.Sent.Count;
+        sim.Run(3);
+
+        Assert.Contains("Альфа: пригласить в пати Гамма", sim.Sent.Skip(before));
+        Assert.True(sim.InSameParty("Альфа", "Бета", "Гамма"));
     }
 
     [Fact]

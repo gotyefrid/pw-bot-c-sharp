@@ -69,6 +69,7 @@ public sealed class PartyKeeperBehavior(LeaderBoard leaders, GroupBoard groups) 
         if (me.Party.InParty)
             _memory.LootSent = false;
 
+        PartyKeeper.Settle(me, tabs, groups);
         var decision = PartyKeeper.Decide(me, group, tabs, groups, _memory, c.Now, c.Runner.IsPending(ActionSlot.Party));
         var line = decision.Status;
         if (missing.Count > 0)
