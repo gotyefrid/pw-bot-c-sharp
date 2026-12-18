@@ -1,0 +1,180 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Notes.Core.Brain;
+using Notes.Core.Brain.Group;
+using Notes.Core.Brain.Team;
+using Notes.Core.World;
+using Xunit;
+
+namespace Notes.Tests.Brain.Team;
+
+/// <summary>
+/// Общий шаг группы (прикидка, часть 3а): самая ранняя стадия среди участников, порядок строк (лимит, «сейчас», закреплённое,
+/// догоняющее, общее, «впереди»), «мал уровень» — не берём, роли, табло заданий и строка шага для вкладки «Группа».
+/// </summary>
+public class TeamPlannerTests
+{
+    private static readonly DateTime T0 = new(2026, 12, 18, 12, 0, 0, DateTimeKind.Utc);
+    private const QuestStepKind Take = QuestStepKind.Take, Do = QuestStepKind.Do, TurnIn = QuestStepKind.TurnIn;
+
+    private static TeamStep S(QuestStepKind kind, int quest, int? root = null, bool timed = false, int? urgent = null)
+        => new(kind, quest, $"«{quest}»", root ?? quest, null, timed, urgent);
+
+    private static QuestFacts M(string nick, TeamStep[]? steps = null, int[]? journal = null, (int Quest, uint Code)[]? refused = null,
+        QuestHold[]? held = null, DateTime? at = null)
+        => new(nick, at ?? T0, 10, null, new Position(0, 0, 0), true, steps ?? [], journal ?? [],
+            (refused ?? []).ToDictionary(r => r.Quest, r => r.Code), held ?? [], null);
+
+    private static string Roles(TeamCandidate c) => string.Join(", ", c.Roles.Select(r => $"{r.Nick} {r.Text}"));
+
+    [Fact]
+    public void EarliestStageAmongMembers_OthersWait()
+    {
+        var choice = TeamPlanner.Choose([M("Альфа", [S(Do, 100)], journal: [100]), M("Бета", [S(Take, 100)])]);
+
+        Assert.Equal(Take, choice.Step!.Step.Kind);
+        Assert.Equal("Бета", choice.Step.Owner);
+        Assert.Equal("Альфа сделал, Бета нужен", Roles(choice.Step));
+    }
+
+    [Fact]
+    public void HandInTogether_WhenOneStillHunts()
+    {
+        var choice = TeamPlanner.Choose([M("Альфа", [S(TurnIn, 100)], journal: [100]), M("Бета", [S(Do, 100)], journal: [100])]);
+
+        Assert.Equal(Do, choice.Step!.Step.Kind);
+        Assert.Equal("Альфа сделал, Бета нужен", Roles(choice.Step));
+    }
+
+    [Fact]
+    public void Order_TimedUrgentCatchUpCommonAhead()
+    {
+        var alpha = M("Альфа", [S(Take, 1), S(Take, 2), S(Take, 3), S(Take, 4, urgent: 1), S(Do, 5, timed: true)], journal: [5]);
+        var beta = M("Бета", [S(Take, 1)], refused: [(2, 15), (3, 6)]);
+
+        var choice = TeamPlanner.Choose([alpha, beta]);
+
+        Assert.Equal([5, 4, 3, 1, 2], choice.Queue.Select(c => c.Step.Quest));
+        Assert.Equal([TeamRow.Timed, TeamRow.Urgent, TeamRow.CatchUp, TeamRow.Common, TeamRow.Ahead], choice.Queue.Select(c => c.Row));
+        Assert.Equal("догоняем: Бета уже прошёл", choice.Queue[2].Why);
+        Assert.Equal("впереди: Бета ещё не дошёл", choice.Queue[4].Why);
+        Assert.Equal("общее", choice.Queue[3].Why);
+    }
+
+    [Fact]
+    public void OutgrownLevel_IsCatchUp()
+    {
+        var choice = TeamPlanner.Choose([M("Альфа", [S(Take, 1), S(Take, 2)]), M("Бета", [S(Take, 1)], refused: [(2, 8)])]);
+
+        Assert.Equal(2, choice.Step!.Step.Quest);
+        Assert.Equal("Альфа нужен, Бета помогает (уровень выше нужного)", Roles(choice.Step));
+    }
+
+    [Fact]
+    public void NowBeforePinned_RuleOfOneRaisesStepForAll()
+    {
+        var alpha = M("Альфа", [S(Take, 1), S(Take, 2, urgent: 2), S(Take, 3)]);
+        var beta = M("Бета", [S(Take, 1), S(Take, 3, urgent: 0)]);
+
+        var choice = TeamPlanner.Choose([alpha, beta]);
+
+        Assert.Equal([3, 2, 1], choice.Queue.Select(c => c.Step.Quest));
+        Assert.Equal("пройти сейчас", choice.Step!.Why);
+        Assert.Equal("закреплено", choice.Queue[1].Why);
+    }
+
+    [Fact]
+    public void TooYoungForOne_NotTaken()
+    {
+        var choice = TeamPlanner.Choose([M("Альфа", [S(Take, 1), S(Take, 2)]), M("Бета", [S(Take, 1)], refused: [(2, 7)])]);
+
+        Assert.Equal([1], choice.Queue.Select(c => c.Step.Quest));
+        Assert.Equal(["«2»: не по уровню для Бета"], choice.NotTaken);
+    }
+
+    [Fact]
+    public void TooYoungForOne_TakenAlready_StillDone()
+    {
+        var choice = TeamPlanner.Choose([M("Альфа", [S(Do, 2)], journal: [2]), M("Бета", refused: [(2, 7)])]);
+
+        Assert.Equal(2, choice.Step!.Step.Quest);
+    }
+
+    [Fact]
+    public void SkippedByOne_HeHelps()
+    {
+        var choice = TeamPlanner.Choose([M("Альфа"), M("Бета", [S(Take, 9)]), M("Гамма", [S(Take, 9)])]);
+
+        Assert.Equal("Альфа помогает, Бета нужен, Гамма нужен", Roles(choice.Step!));
+        Assert.Equal("нужно: Бета, Гамма", choice.Step!.Why);
+    }
+
+    [Fact]
+    public void WithinRow_FirstMembersPlanOrder()
+    {
+        var both = TeamPlanner.Choose([M("Альфа", [S(Take, 10), S(Take, 11)]), M("Бета", [S(Take, 11), S(Take, 10)])]);
+        var second = TeamPlanner.Choose([M("Альфа", [S(Take, 11)]), M("Бета", [S(Take, 10), S(Take, 11)])]);
+
+        Assert.Equal([10, 11], both.Queue.Select(c => c.Step.Quest));
+        Assert.Equal([11, 10], second.Queue.Select(c => c.Step.Quest));
+    }
+
+    [Fact]
+    public void Roles_CannotHelpDone()
+    {
+        var held = new QuestHold(1, "Волки", "не дойти ни до одного места цели", null);
+        var choice = TeamPlanner.Choose(
+        [
+            M("Альфа", [S(Take, 1)]),
+            M("Бета", held: [held]),
+            M("Гамма", refused: [(1, 4)]),
+            M("Дельта", refused: [(1, 13)]),
+            M("Эпсилон", journal: [1]),
+        ]);
+
+        Assert.Equal("Альфа нужен, Бета не может (не дойти ни до одного места цели), Гамма не может (журнал заданий полон), "
+                     + "Дельта помогает (не тот класс), Эпсилон сделал", Roles(choice.Step!));
+    }
+
+    [Fact]
+    public void SubQuests_ComparedByTopQuest()
+    {
+        var choice = TeamPlanner.Choose([M("Альфа", [S(Do, 201, root: 200)], journal: [200, 201]), M("Бета", [S(Do, 202, root: 200)], journal: [200, 202])]);
+
+        Assert.Single(choice.Queue);
+        Assert.Equal(201, choice.Step!.Step.Quest);
+        Assert.Equal("Альфа нужен, Бета нужен", Roles(choice.Step));
+    }
+
+    [Fact]
+    public void NothingReady_NoStep()
+        => Assert.Null(TeamPlanner.Choose([M("Альфа"), M("Бета")]).Step);
+
+    [Fact]
+    public void Board_FreshFactsInGroupOrder()
+    {
+        var board = new TeamBoard();
+        board.Publish(M("Альфа", at: T0));
+        board.Publish(M("Бета", at: T0 - TeamBoard.Fresh - TimeSpan.FromSeconds(1)));
+        board.Publish(M("Гамма", at: T0));
+
+        Assert.Equal(["Гамма", "Альфа"], board.Of(["гамма", "Бета", "Альфа"], T0).Select(f => f.Nick));
+    }
+
+    [Fact]
+    public void View_StepAndRoles_MemberWithoutQuestBot()
+    {
+        var board = new TeamBoard();
+        board.Publish(M("Альфа", [S(Take, 1)]));
+        board.Publish(M("Бета"));
+        GroupMemberView Member(string nick) => new(nick, nick == "Альфа", GroupTone.Ok, "в пати", true, true, true);
+        var view = new GroupViewModel(1, "comeback146", 10, true, GroupTone.Ok, "пати собрана", [Member("Альфа"), Member("Бета"), Member("Гамма")], null, null, false);
+
+        var team = TeamView.Add(view, board, T0);
+
+        Assert.Equal("шаг (прикидка): взять «1» (нужно: Альфа)", team.Step);
+        Assert.Equal(["нужен", "помогает", "бот не в заданиях"], team.Members.Select(m => m.Role));
+        Assert.Same(view, TeamView.Add(view, new TeamBoard(), T0));
+    }
+}

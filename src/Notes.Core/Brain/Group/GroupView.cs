@@ -13,11 +13,19 @@ public enum GroupTone { Gray, Ok, Blue, Warn, Red }
 public sealed record TabState(bool Open, bool Connected, bool Running = false);
 
 /// <summary>Участник группы для показа: ник, выбранный лидер (корона), цвет и текст состояния.</summary>
-public sealed record GroupMemberView(string Nick, bool Chosen, GroupTone Tone, string Text, bool Open, bool Connected, bool Started);
+public sealed record GroupMemberView(string Nick, bool Chosen, GroupTone Tone, string Text, bool Open, bool Connected, bool Started)
+{
+    /// <summary>Роль в общем шаге заданий (<see cref="Team.TeamView"/>); null — шага нет.</summary>
+    public string? Role { get; init; }
+}
 
 /// <summary>Группа для показа: итог в шапке, участники, «что будет при Старт», предупреждение сторожа.</summary>
 public sealed record GroupViewModel(int Id, string Server, int WaitMinutes, bool Started, GroupTone Tone, string Summary,
-    IReadOnlyList<GroupMemberView> Members, string? Hint, string? Warning, bool Attention);
+    IReadOnlyList<GroupMemberView> Members, string? Hint, string? Warning, bool Attention)
+{
+    /// <summary>Общий шаг заданий группы (<see cref="Team.TeamView"/>); null — в заданиях меньше двух.</summary>
+    public string? Step { get; init; }
+}
 
 /// <summary>
 /// Чистая функция «что показать»: группа (<see cref="GroupInfo"/>) + свежие снимки вкладок (<see cref="Follow.LeaderBoard"/>) + табло
