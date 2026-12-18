@@ -26,7 +26,7 @@ namespace Notes.Core.Brain;
 /// </summary>
 /// <param name="defendOnly">Только защита (обход ресурсов): сами мобов не ищем, бьём того, кто напал на перса или пета, —
 /// всегда, что бы ни стояло в «сначала тех, кто бьёт меня» (это настройка фарма). Никто не нападает — бьём моба, которого просит
-/// другое поведение (<see cref="FightState.Prey"/>: моб задания), тем же, что настроено для боя.</param>
+/// другое поведение (<see cref="FightState.Orders"/>: моб задания), тем же, что настроено для боя.</param>
 /// <param name="leaveDangerous">Опасных мобов обхода (<see cref="DangerZones.Flee"/>; с «Не драться» — всех) не бить никогда, даже
 /// напавших: от них уходит <see cref="EscapeBehavior"/>. Цель у моба после отагра может застрять на нас — без этого бой принимал его за напавшего.</param>
 /// <param name="area">Где искать и бить мобов (кроме напавших): обычно радиус фарма от центра; null — везде.</param>
@@ -66,8 +66,8 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
     private DateTime _lastSword = DateTime.MinValue;
     private DateTime _lastPetOrder = DateTime.MinValue;
     private DateTime _lastApproach;
-    // Бой начат по просьбе другого поведения (<see cref="FightState.Prey"/>), а не потому, что моб напал
-    private bool _forPrey;
+    // Заявка, по которой начат бой (<see cref="FightState.Orders"/>); null — моб напал сам
+    private FightOrder? _order;
     private readonly SkillComboPicker _combo = new();
 
     public string Name => "бой";
@@ -117,13 +117,13 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         var aggressor = MostDangerous(c, out _);
         if (defendOnly)
         {
-            var enemy = aggressor ?? Prey(c);
+            var (order, asked) = aggressor is null ? Asked(c) : (null, null);
+            var enemy = aggressor ?? asked;
             if (enemy is null)
                 return false;
             if (w.Host.TargetWid == enemy.Wid)
             {
-                StartFight(c, enemy, aggressor is not null ? "напал" : "просят убить");
-                _forPrey = aggressor is null;
+                StartFight(c, enemy, aggressor is not null ? "напал" : $"просят: {order!.Owner.Name}", order);
                 return Fight(c);
             }
 
@@ -142,7 +142,7 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
 
         if (w.Host.TargetWid == mob.Wid)
         {
-            StartFight(c, mob, aggressor is not null ? "бьёт нас" : "");
+            StartFight(c, mob, aggressor is not null ? "бьёт нас" : "", null);
             return Fight(c);
         }
 
@@ -173,16 +173,25 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         return c.Submit(new SelectTargetAction(mob));
     }
 
-    // Моб, которого просит убить другое поведение (задания): виден, жив, не брошен боем и не из тех, с кем не дерёмся
-    private NpcInfo? Prey(BrainContext c)
-        => c.Fight.Prey is var wid and not 0
-            ? c.World.Mobs.FirstOrDefault(m => m.Wid == wid && !m.IsDead && !_gaveUp.ContainsKey(m.Wid) && !Leaves(c, m))
-            : null;
+    // Верхняя заявка, которую сейчас можно исполнить: моб виден, жив, не брошен боем и не из тех, с кем не дерёмся. Не исполнить —
+    // пропускаем, берём следующую (сама заявка остаётся: снимает её только хозяин)
+    private (FightOrder? Order, NpcInfo? Mob) Asked(BrainContext c)
+    {
+        var current = c.Fight.Phase == FightPhase.Fighting ? c.Fight.Mob : 0;
+        foreach (var order in c.Fight.Orders.ByImportance(current).Concat(LegacyOrder(c)))
+            if (c.World.Mobs.FirstOrDefault(m => m.Wid == order.Wid && !m.IsDead && !_gaveUp.ContainsKey(m.Wid) && !Leaves(c, m)) is { } mob)
+                return (order, mob);
+        return (null, null);
+    }
 
-    private void StartFight(BrainContext c, NpcInfo mob, string why)
+    // Старая ячейка просьбы — как заявка без хозяина (пока просители не переехали на доску)
+    private IEnumerable<FightOrder> LegacyOrder(BrainContext c)
+        => c.Fight.Prey is var wid and not 0 ? [new FightOrder(this, wid, FightRank.Own, c.Fight.PetLeads)] : [];
+
+    private void StartFight(BrainContext c, NpcInfo mob, string why, FightOrder? order)
     {
         c.Fight.Start(mob);
-        _forPrey = false;
+        _order = order;
         _fightStarted = c.Now;
         _lowestHp = 0;
         _targetLostAt = null;
@@ -223,8 +232,9 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
             return false;
         }
 
-        // Моба больше не просят убить (задания бросили его: не убить за свой срок), а он нас не бьёт — бросаем и снимаем цель
-        if (_forPrey && mob.Wid != fight.Prey && ThreatOf(c, mob) == Threat.None)
+        // Моба больше не просят убить (задания бросили его: не убить за свой срок; снята заявка; появилась важнее), а он нас не бьёт —
+        // бросаем и снимаем цель; на следующем ходу берём верхнюю заявку
+        if (_order is not null && ThreatOf(c, mob) == Threat.None && Asked(c).Mob?.Wid != mob.Wid)
         {
             c.Log.Info($"{name}: больше не нужен — бросаю бой");
             fight.Abort();
@@ -340,12 +350,12 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         return ranges.Count == 0 ? null : ranges.Min();
     }
 
-    // Пет берёт моба первым (просит сбор: сторож у ресурса, FightState.PetLeads): пока моб не взял в цель нас или пета, перс не подходит
+    // Пет берёт моба первым (просит сбор: сторож у ресурса, FightOrder.PetFirst): пока моб не взял в цель нас или пета, перс не подходит
     // и не бьёт — остаётся вне агра. Пет не дошёл и не взял агр за этот срок (бежать до 70 м, ~5 м/с) — обычный бой
     private static readonly TimeSpan PetLeadLimit = TimeSpan.FromSeconds(20);
 
     private bool PetLeads(BrainContext c, NpcInfo mob)
-        => _forPrey && c.Fight is { PetLeads: true } fight && fight.Prey == mob.Wid && PetInFight(c) && c.World.Pet?.Summoned is { IsAlive: true }
+        => _order is { PetFirst: true } order && order.Wid == mob.Wid && PetInFight(c) && c.World.Pet?.Summoned is { IsAlive: true }
            && !c.World.AttacksUs(mob) && c.Now - _fightStarted < PetLeadLimit;
 
     private bool Attack(BrainContext c, NpcInfo mob)

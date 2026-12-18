@@ -44,6 +44,9 @@ public sealed class FightState
     /// </summary>
     public uint Prey { get; set; }
 
+    /// <summary>Заявки на бой: кого просят убить поведения-просители (<see cref="FightOrders"/>). Пусто — бьём только напавших.</summary>
+    public FightOrders Orders { get; } = new();
+
     /// <summary>
     /// Моба из <see cref="Prey"/> первым берёт пет (просит сбор ресурсов: сторож у ресурса): бой сразу шлёт пету приказ, а перс не
     /// подходит и не бьёт, пока моб не взял в цель нас или пета (не дольше <see cref="CombatBehavior"/>.PetLeadLimit). Ставит и снимает
