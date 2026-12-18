@@ -413,6 +413,18 @@ public class SettingsStoreTests : IDisposable
     }
 
     [Fact]
+    public void QuestFightRadius_DefaultsTo60_ZeroKept_NormalizeClamps()
+    {
+        Assert.Equal(60, SettingsJson.Parse("""{ "quests": { "skipNames": [] } }""").Quests.FightRadius);
+        Assert.Equal(0, SettingsJson.Parse("""{ "quests": { "fightRadius": 0 } }""").Quests.FightRadius);
+
+        var s = new BotSettings();
+        s.Quests.FightRadius = 9000;
+        s.Normalize();
+        Assert.Equal(500, s.Quests.FightRadius);
+    }
+
+    [Fact]
     public void QuestLists_NormalizeTrimsAndDropsDuplicates()
     {
         var s = new BotSettings();

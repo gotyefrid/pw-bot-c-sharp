@@ -38,6 +38,13 @@ public class QuestBehaviorTests
     private readonly FakeActions _actions = new();
     private readonly BotSettings _settings = new();
     private readonly WorldRequests _requests = new();
+    private readonly List<LogEntry> _log = [];
+
+    private sealed class ListSink(List<LogEntry> entries) : ILogSink
+    {
+        public void Write(LogEntry entry) => entries.Add(entry);
+    }
+
     private readonly QuestOrders _orders = new();
     private readonly Dictionary<int, List<Position>> _points = [];
     private readonly Dictionary<int, QuestScript> _scripts = [];
@@ -70,7 +77,7 @@ public class QuestBehaviorTests
                 return _brain;
 
             _brain = BotModes.Create(BotMode.LevelUp, new ActionRunner(new GameControl(_actions, requests: _requests, driver: Driver), NullLogger.Instance),
-                new ClassSkills(), _settings, NullLogger.Instance, random: new Random(1),
+                new ClassSkills(), _settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1),
                 quests: new QuestGuide(new GuidePoints(_points), _scripts)
                 {
                     Card = id => _cards.TryGetValue(id, out var card) ? card : null,
@@ -393,6 +400,74 @@ public class QuestBehaviorTests
         Tick();
         Tick();
         Assert.Equal($"select {other.Wid:X}", _actions.Calls.Last());
+    }
+
+    // Предел погони (QuestSettings.FightRadius, 60 м от места, где моб стоял при выборе)
+    private NpcInfo ChaseSetup(out NpcInfo moth)
+    {
+        _world.Quests = [KillMoths(3)];
+        moth = AddMob(0x80103FA0, Moth, "Малахитовый мотыль", 40);
+        _world.TargetWid = moth.Wid;
+        Tick();
+        Assert.StartsWith("drive (40,0", _actions.Calls.Single());
+        _actions.Calls.Clear();
+        return moth;
+    }
+
+    [Fact]
+    public void FightRadius_MobRunsFarFromWhereChosen_NotChasedTakesAnother()
+    {
+        var moth = ChaseSetup(out _);
+        var other = AddMob(0x80103FA1, Moth, "Малахитовый мотыль", 16);
+
+        // Моб ушёл на 70 м от места выбора и нас не бьёт
+        _world.Replace(moth, m => m with { Position = new Position(110, 0, 0) });
+        Tick();
+        _world.TargetWid = 0;
+        Tick();
+        Tick();
+
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive цель (110"));
+        Assert.Equal($"select {other.Wid:X}", _actions.Calls.Last());
+        Assert.Contains(_log, e => e.Message.Contains("ушёл за предел") && e.Message.Contains("не гонюсь"));
+
+        // Вернулся — того же заново не берём (он в списке пропуска)
+        _world.Replace(moth, m => m with { Position = new Position(50, 0, 0) });
+        _world.Npcs.Remove(other);
+        _actions.Calls.Clear();
+        Tick();
+        Assert.DoesNotContain(_actions.Calls, c => c.Contains("80103FA0"));
+    }
+
+    [Fact]
+    public void FightRadius_MobHitsUs_ChasedAnywhere()
+    {
+        var moth = ChaseSetup(out _);
+
+        _world.Replace(moth, m => m with { Position = new Position(110, 0, 0), TargetWid = FakeWorld.HostWid, State = NpcState.Attacking });
+        Tick();
+
+        Assert.DoesNotContain(_log, e => e.Message.Contains("ушёл за предел"));
+
+        // В список пропуска не попал: пришёл обратно — берётся как обычный моб цели
+        _world.Replace(moth, m => m with { Position = new Position(10, 0, 0), TargetWid = 0, State = NpcState.Standing });
+        _world.TargetWid = 0;
+        _actions.Calls.Clear();
+        for (var i = 0; i < 10; i++)
+            Tick();
+        Assert.Contains($"select {moth.Wid:X}", _actions.Calls);
+    }
+
+    [Fact]
+    public void FightRadius_Zero_ChasedAsBefore()
+    {
+        _settings.Quests.FightRadius = 0;
+        var moth = ChaseSetup(out _);
+
+        _world.Replace(moth, m => m with { Position = new Position(400, 0, 0) });
+        Tick();
+
+        Assert.StartsWith("drive цель (400,0", _actions.Calls.Last());
     }
 
     [Fact]

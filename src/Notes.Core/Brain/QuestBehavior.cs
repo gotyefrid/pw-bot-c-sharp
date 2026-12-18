@@ -126,6 +126,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     // Какого моба цели бьём (бой — по заявке на доске FightState.Orders) и с какого времени: дольше MobLimit — бросаем
     private uint _mobWid;
     private DateTime _mobSince;
+    // Где стоял этот моб, когда его выбрали: от этого места считается предел погони (QuestSettings.FightRadius)
+    private Position _mobAnchor;
     // На этом ходу задания охотились: нет — моба больше не просим
     private bool _hunting;
     // С какого времени стоим под (над) NPC, а по высоте до него не достать
@@ -465,7 +467,18 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         if (mob is not null)
         {
             if (_mobWid != mob.Wid)
-                (_mobWid, _mobSince) = (mob.Wid, c.Now);
+                (_mobWid, _mobSince, _mobAnchor) = (mob.Wid, c.Now, mob.Position);
+            // Предел погони — до подхода: ушедшего (его увели, он бежит домой) не догоняем, берём другого. Бьёт нас или пета — гонимся
+            var leash = Leash(c, mob);
+            if (!leash.Covers(mob.Position, chasing: c.Fight.Phase == FightPhase.Fighting && c.Fight.Mob == mob.Wid) && !w.AttacksUs(mob))
+            {
+                c.Log.Info($"{mob.Name}: ушёл за предел ({_mobAnchor.DistanceTo(mob.Position):0} м от места, можно {leash.Radius:0}) — не гонюсь");
+                _skip.Add(mob.Wid);
+                _mobWid = 0;
+                c.Fight.Orders.Withdraw(this);
+                return mob.Wid == w.Host.TargetWid ? c.Submit(new UnselectAction()) : true;
+            }
+
             if (Overdue(c))
                 return mob.Wid == w.Host.TargetWid ? c.Submit(new UnselectAction()) : true;
 
@@ -477,7 +490,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             }
 
             DriveWalk.Forget(c);
-            c.Fight.Orders.Ask(new FightOrder(this, mob.Wid, FightRank.Own));
+            c.Fight.Orders.Ask(leash);
             Status += $" — бой: {mob.Name}";
             return w.Host.TargetWid == mob.Wid || c.Submit(new SelectTargetAction(mob));
         }
@@ -688,6 +701,13 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         if (_zoneWait is not { } z || z.Kind != kind || z.Quest.Id != quest.Id)
             _zoneWait = (kind, quest, _journal, c.Now);
         return c.Now - _zoneWait.Value.Since;
+    }
+
+    // Заявка на моба цели: предел погони — от места, где он стоял при выборе, не дальше QuestSettings.FightRadius (0 — без предела)
+    private FightOrder Leash(BrainContext c, NpcInfo mob)
+    {
+        var radius = c.Settings.Quests.FightRadius;
+        return new FightOrder(this, mob.Wid, FightRank.Own, Anchor: radius > 0 ? _mobAnchor : null, Radius: radius);
     }
 
     // Текущего моба цели не убить за MobLimit (застрял за камнем, не достать) — бросить: больше его не выбирать и не просить бой

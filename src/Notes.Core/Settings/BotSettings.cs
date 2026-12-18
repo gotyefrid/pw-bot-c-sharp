@@ -222,6 +222,7 @@ public sealed class BotSettings
         Route.DangerLevel = Clamp(Route.DangerLevel, 0, 150);
         Route.DangerMobs = MobNameFilter.Clean(Route.DangerMobs);
         Clicker.Steps = ClickerStep.Clean(Clicker.Steps);
+        Quests.FightRadius = Clamp(Quests.FightRadius, 0, 500);
         Quests.SkipNames = MobNameFilter.Clean(Quests.SkipNames);
         Quests.PinnedNames = MobNameFilter.Clean(Quests.PinnedNames);
         Quests.ForceNames = MobNameFilter.Clean(Quests.ForceNames);
@@ -576,6 +577,14 @@ public sealed class QuestSettings : SettingsPart
         "Рудокоп", "Небо иллюзий", "Небо наваждений", "Странствующий дух", "Пять стихий", "Сила зооморфов", "[24]Дилемма банкира",
         "Расширение гардероба", "Склад", "[40]Увелич. сумки (отвяз.)", "[40]Увелич. сумки (привяз.)",
     ];
+
+    private int _fightRadius = 60;
+
+    /// <summary>
+    /// Предел погони за мобом задания, м: бот не гонится за мобом, который ушёл дальше этого от места, где он стоял при выборе (его увели,
+    /// он бежит домой), и берёт другого. Моб, который бьёт перса или пета, — всегда. 0 — без предела. Пока только в файле настроек.
+    /// </summary>
+    public int FightRadius { get => _fightRadius; set => Set(ref _fightRadius, value); }
 
     /// <summary>Названия заданий, как в окне «Задания» (без учёта регистра).</summary>
     public List<string> SkipNames { get => _skipNames; set => Set(ref _skipNames, value); }
