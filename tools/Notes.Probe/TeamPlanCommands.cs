@@ -61,15 +61,16 @@ internal static class TeamPlanCommands
                 Console.WriteLine($"⚠ {world.Host.Name}: проверка «можно взять» не вышла ({check}) — по списку игры");
             var plan = QuestRules.Plan(world, taken, offers.Where(q => q.GiverNpc != 0), reader.ReadQuestCard,
                 (card, at) => QuestPlaces.Of(card, points, MineSources.Empty, at), settings, null);
-            var ready = plan.Steps.GroupBy(s => s.Quest.Id).Select(g => g.First()).Where(s => s.Kind != QuestStepKind.Wait);
+            var firsts = plan.Steps.GroupBy(s => s.Quest.Id).Select(g => g.First());
             QuestInfo? Parent(int id) => taken.FirstOrDefault(q => q.Id == id);
-            var mine = QuestFacts.Of(world, ready, refused.GroupBy(r => r.Quest.Id).ToDictionary(g => g.Key, g => g.First().Code), [],
-                q => QuestRules.Urgent(q, settings, null, Parent), null);
+            // shortcut: готовность шага без бота не проверяем (NPC, цель) — все шаги «готовы»
+            var mine = QuestFacts.Of(world, firsts, _ => true, refused.GroupBy(r => r.Quest.Id).ToDictionary(g => g.Key, g => g.First().Code), [],
+                q => QuestRules.Urgent(q, settings, null, Parent), reader.ReadQuestCard, null);
             facts.Add(mine);
 
             Console.WriteLine($"{mine.Nick} (PID {pid}), ур. {mine.Level}: в журнале {taken.Count}, шагов {mine.Steps.Count}");
             foreach (var s in mine.Steps.Take(8))
-                Console.WriteLine($"    {s.What}{(s.Root != s.Quest ? $" (верхнее {s.Root})" : "")}{(s.Timed ? ", идёт время" : "")}");
+                Console.WriteLine($"    {s.What}{(s.Root != s.Quest ? $" (верхнее {s.Root}, подзадание {s.Part})" : "")}{(s.Timed ? ", идёт время" : "")}");
             foreach (var code in mine.Refused.GroupBy(r => r.Value).Where(g => g.Key is 6 or 7 or 8 or 15).OrderBy(g => g.Key))
                 Console.WriteLine($"    код {code.Key} ({QuestRefusals.Text(code.Key)}): {code.Count()} зад.");
         }

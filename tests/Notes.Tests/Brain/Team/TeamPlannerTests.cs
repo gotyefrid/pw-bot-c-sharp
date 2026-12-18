@@ -10,20 +10,21 @@ using Xunit;
 namespace Notes.Tests.Brain.Team;
 
 /// <summary>
-/// Общий шаг группы (прикидка, часть 3а): самая ранняя стадия среди участников, порядок строк (лимит, «сейчас», закреплённое,
-/// догоняющее, общее, «впереди»), «мал уровень» — не берём, роли, табло заданий и строка шага для вкладки «Группа».
+/// Общий шаг группы: самая ранняя стадия среди участников (подзадания — по порядку карточки, отложенное на время держит стадию),
+/// порядок строк (лимит, «сейчас», закреплённое, догоняющее, общее, «впереди»), «мал уровень» — не берём, роли, табло заданий и строка
+/// шага для вкладки «Группа».
 /// </summary>
 public class TeamPlannerTests
 {
-    private static readonly DateTime T0 = new(2026, 12, 18, 12, 0, 0, DateTimeKind.Utc);
+    internal static readonly DateTime T0 = new(2026, 12, 18, 12, 0, 0, DateTimeKind.Utc);
     private const QuestStepKind Take = QuestStepKind.Take, Do = QuestStepKind.Do, TurnIn = QuestStepKind.TurnIn;
 
-    private static TeamStep S(QuestStepKind kind, int quest, int? root = null, bool timed = false, int? urgent = null)
+    internal static TeamStep S(QuestStepKind kind, int quest, int? root = null, bool timed = false, int? urgent = null)
         => new(kind, quest, $"«{quest}»", root ?? quest, null, timed, urgent);
 
-    private static QuestFacts M(string nick, TeamStep[]? steps = null, int[]? journal = null, (int Quest, uint Code)[]? refused = null,
-        QuestHold[]? held = null, DateTime? at = null)
-        => new(nick, at ?? T0, 10, null, new Position(0, 0, 0), true, steps ?? [], journal ?? [],
+    internal static QuestFacts M(string nick, TeamStep[]? steps = null, int[]? journal = null, (int Quest, uint Code)[]? refused = null,
+        QuestHold[]? held = null, DateTime? at = null, Position? pos = null)
+        => new(nick, at ?? T0, 10, null, pos ?? new Position(0, 0, 0), true, steps ?? [], journal ?? [],
             (refused ?? []).ToDictionary(r => r.Quest, r => r.Code), held ?? [], null);
 
     private static string Roles(TeamCandidate c) => string.Join(", ", c.Roles.Select(r => $"{r.Nick} {r.Text}"));
@@ -154,6 +155,50 @@ public class TeamPlannerTests
         Assert.Single(choice.Queue);
         Assert.Equal(201, choice.Step!.Step.Quest);
         Assert.Equal("Альфа нужен, Бета нужен", Roles(choice.Step));
+    }
+
+    [Fact]
+    public void SubQuests_ByCardOrder()
+    {
+        var choice = TeamPlanner.Choose(
+        [
+            M("Альфа", [S(Take, 202, root: 200) with { Part = 2 }], journal: [200]),
+            M("Бета", [S(TurnIn, 201, root: 200) with { Part = 1 }], journal: [200, 201]),
+        ]);
+
+        Assert.Single(choice.Queue);
+        Assert.Equal(201, choice.Step!.Step.Quest);
+        Assert.Equal("Альфа сделал, Бета нужен", Roles(choice.Step));
+    }
+
+    [Fact]
+    public void PostponedForAWhile_HoldsStage_NobodyReady_Waits()
+    {
+        var later = new QuestHold(1, "«1»", "на месте не засчитали", T0.AddMinutes(5));
+        var choice = TeamPlanner.Choose([M("Альфа", [S(Do, 1) with { Ready = false }], journal: [1], held: [later]), M("Бета", [S(TurnIn, 1)], journal: [1])]);
+
+        Assert.Null(choice.Step);
+        Assert.Equal(["«1»: ждём, пока Альфа сможет"], choice.NotTaken);
+    }
+
+    [Fact]
+    public void NotReadyForGood_DoesNotHoldStage()
+    {
+        var choice = TeamPlanner.Choose([M("Альфа", [S(Do, 1) with { Ready = false }], journal: [1]), M("Бета", [S(TurnIn, 1)], journal: [1])]);
+
+        Assert.Equal(TurnIn, choice.Step!.Step.Kind);
+        Assert.Equal("Альфа не может (шаг пока не сделать), Бета нужен", Roles(choice.Step));
+    }
+
+    [Fact]
+    public void Candidate_RankAndHold()
+    {
+        var choice = TeamPlanner.Choose([M("Альфа", [S(Do, 1, timed: true), S(Take, 2, urgent: 1)], journal: [1]), M("Бета")]);
+
+        Assert.True(choice.Queue[0].Hold);
+        Assert.False(choice.Queue[1].Hold);
+        Assert.Equal(1, choice.Queue[1].Rank);
+        Assert.Equal(["Альфа"], choice.Queue[1].Needers);
     }
 
     [Fact]

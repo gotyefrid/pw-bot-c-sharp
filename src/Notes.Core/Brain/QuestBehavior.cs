@@ -759,8 +759,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         if (_team is null || _report is not { } report || c.World.Quests is null || c.World.Host.Name.Length == 0)
             return;
         var settings = c.Settings.Quests;
-        _team.Publish(QuestFacts.Of(c.World, Ready(c, report.Plan), _refusedCodes, report.Deferred.Concat(report.NotTaken).ToList(),
-            q => QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)), Status));
+        _team.Publish(QuestFacts.Of(c.World, Firsts(report.Plan), s => CanDo(c, s), _refusedCodes, report.Deferred.Concat(report.NotTaken).ToList(),
+            q => QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)), Card, Status));
 
         var group = _groups?.GroupOf(c.World.Host.Name) ?? "";
         IReadOnlyList<QuestFacts> members = group.Length == 0 ? [] : _team.Of(_groups!.Members(group).Select(m => m.Nick), c.Now);

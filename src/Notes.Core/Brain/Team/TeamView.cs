@@ -5,8 +5,9 @@ using Notes.Core.Brain.Group;
 namespace Notes.Core.Brain.Team;
 
 /// <summary>
-/// Прикидка общего шага группы для показа (вкладка «Группа» окна, страница, канал <c>group</c>): к виду группы
-/// (<see cref="GroupView"/>, он о заданиях не знает) — строка шага и роль каждого участника. В заданиях меньше двух — без изменений.
+/// Общий шаг группы для показа (вкладка «Группа» окна, страница, канал <c>group</c>): к виду группы
+/// (<see cref="GroupView"/>, он о заданиях не знает) — строка шага и роль каждого участника. Шаг, который группа делает (с табло),
+/// с фазой; его нет — прикидка. В заданиях меньше двух — без изменений.
 /// </summary>
 public static class TeamView
 {
@@ -15,10 +16,12 @@ public static class TeamView
         var facts = team.Of(view.Members.Select(m => m.Nick), now);
         if (facts.Count < 2)
             return view;
-        var step = TeamPlanner.Choose(facts).Step;
+        var task = team.Current(view.Id.ToString());
+        var step = task?.Candidate ?? TeamPlanner.Choose(facts).Step;
         return view with
         {
-            Step = $"шаг (прикидка): {(step is null ? "общих дел нет" : $"{step.Step.What} ({step.Why})")}",
+            Step = task is not null ? $"шаг: {step!.Step.What} ({step.Why}) — {task.PhaseText}"
+                : $"шаг (прикидка): {(step is null ? "общих дел нет" : $"{step.Step.What} ({step.Why})")}",
             Members = view.Members.Select(m => m with
             {
                 Role = step?.Roles.FirstOrDefault(r => string.Equals(r.Nick, m.Nick, StringComparison.OrdinalIgnoreCase))?.Text

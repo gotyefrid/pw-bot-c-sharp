@@ -47,6 +47,15 @@ public sealed record TeamRole(string Nick, TeamRoleKind Kind, string? Why)
 /// <summary>Шаг группы: строка очереди, шаг из плана <see cref="Owner"/> (первого по группе из тех, кому он нужен), почему здесь, роли.</summary>
 public sealed record TeamCandidate(TeamRow Row, TeamStep Step, string Owner, string Why, IReadOnlyList<TeamRole> Roles)
 {
+    /// <summary>Место среди важных (строка <see cref="TeamRow.Urgent"/>): 0 — «пройти сейчас», 1… — закреплённые.</summary>
+    public int Rank { get; init; }
+
+    /// <summary>Держать до сдачи: не менять на другой шаг ни из-за правил, ни из-за «пройти сейчас» (идёт лимит времени).</summary>
+    public bool Hold { get; init; }
+
+    /// <summary>Кому шаг нужен (делают сами).</summary>
+    public IEnumerable<string> Needers => Roles.Where(r => r.Kind == TeamRoleKind.Need).Select(r => r.Nick);
+
     /// <summary>«взять «Волки» (догоняем: Бета уже прошла) — Альфа нужен, Бета помогает (уже сдано…)».</summary>
     public string Text => $"{Step.What} ({Why}) — {string.Join(", ", Roles.Select(r => $"{r.Nick} {r.Text}"))}";
 }
@@ -59,10 +68,11 @@ public sealed record TeamChoice(IReadOnlyList<TeamCandidate> Queue, IReadOnlyLis
 
 /// <summary>
 /// Общий шаг группы — чистая функция фактов участников (<see cref="QuestFacts"/>, в порядке группы). Планировщик не переписан:
-/// каждый участник строит свой план одиночки, группа выбирает между их готовыми шагами. По каждому заданию (подзадания — по
-/// верхнему) берётся самая ранняя стадия среди участников (взять → выполнить → сдать): пока одному надо добить волков, остальные не
-/// сдают. Порядок — <see cref="TeamRow"/>; кому мал уровень (код 7) — задание не берём. Внутри строки — шаг первого по группе
-/// участника, которому он нужен, по порядку его плана.
+/// каждый участник строит свой план одиночки, группа выбирает между их первыми шагами. По каждому заданию (подзадания — по
+/// верхнему, по порядку карточки) берётся самая ранняя стадия среди участников (взять → выполнить → сдать): пока одному надо добить
+/// волков, остальные не сдают. Стадию держат и шаги, отложенные на время (бот к ним вернётся); не готовый совсем (цель не умеем, NPC
+/// не знаем) группу не держит. Делать шаг может только тот, у кого он готов; ни у кого не готов — ждём. Порядок — <see cref="TeamRow"/>;
+/// кому мал уровень (код 7) — задание не берём. Внутри строки — шаг первого по группе участника, которому он нужен, по порядку его плана.
 /// </summary>
 public static class TeamPlanner
 {
@@ -75,13 +85,21 @@ public static class TeamPlanner
         var notTaken = new List<string>();
         foreach (var root in members.SelectMany(m => m.Steps).Select(s => s.Root).Distinct())
         {
-            // shortcut: подзадания одного верхнего сравниваются только по виду шага, не по порядку в карточке — делать, когда пойдут
-            // цепочки с подзаданиями «по очереди» у разных персонажей (часть 3б)
-            var mine = members.Select(m => m.Steps.FirstOrDefault(s => s.Root == root)).ToList();
-            var earliest = mine.OfType<TeamStep>().Min(s => s.Kind);
-            var owner = mine.FindIndex(s => s?.Kind == earliest);
+            var all = members.Select(m => m.StepOf(root)).ToList();
+            var mine = members.Select((m, i) => all[i] is { } s && Counts(m, s) ? s : null).ToList();
+            if (mine.All(s => s is null))
+                continue;
+            var earliest = mine.OfType<TeamStep>().Aggregate((a, b) => TeamStep.Compare(a, b) <= 0 ? a : b);
+            bool AtEarliest(TeamStep? s) => s is not null && TeamStep.Compare(s, earliest) == 0;
+            var owner = mine.FindIndex(s => AtEarliest(s) && s!.Ready);
+            if (owner < 0)
+            {
+                var waiting = members.Where((_, i) => AtEarliest(mine[i])).Select(m => m.Nick).ToList();
+                notTaken.Add($"{earliest.Title}: ждём, пока {string.Join(", ", waiting)} {(waiting.Count == 1 ? "сможет" : "смогут")}");
+                continue;
+            }
             var step = mine[owner]!;
-            var needers = members.Where((_, i) => mine[i]?.Kind == earliest).Select(m => m.Nick).ToList();
+            var needers = members.Where((_, i) => AtEarliest(mine[i]) && mine[i]!.Ready).Select(m => m.Nick).ToList();
             var urgent = members.SelectMany(m => m.Steps).Where(s => s.Root == root).Min(s => s.Urgent);
 
             List<string> Who(params uint[] codes)
@@ -91,11 +109,11 @@ public static class TeamPlanner
             TeamRow row;
             string why;
             // Лимит идёт у того, кто уже взял, даже если другой ещё не взял (его стадия раньше)
-            if (mine.Any(s => s?.Timed == true))
+            if (all.Any(s => s?.Timed == true))
                 (row, why) = (TeamRow.Timed, "идёт время задания");
             else if (urgent is { } u)
                 (row, why) = (TeamRow.Urgent, u == 0 ? "пройти сейчас" : "закреплено");
-            else if (earliest == QuestStepKind.Take && Who(YoungLevel) is { Count: > 0 } young)
+            else if (earliest.Kind == QuestStepKind.Take && Who(YoungLevel) is { Count: > 0 } young)
             {
                 notTaken.Add($"{step.Title}: не по уровню для {string.Join(", ", young)}");
                 continue;
@@ -107,24 +125,40 @@ public static class TeamPlanner
             else
                 (row, why) = (TeamRow.Common, needers.Count == members.Count ? "общее" : $"нужно: {string.Join(", ", needers)}");
 
-            var candidate = new TeamCandidate(row, step, members[owner].Nick, why, Roles(members, step.Root, earliest));
-            queue.Add((candidate, row == TeamRow.Urgent ? urgent ?? 0 : 0, owner, members[owner].Steps.ToList().IndexOf(step)));
+            var rank = row == TeamRow.Urgent ? urgent ?? 0 : 0;
+            var candidate = new TeamCandidate(row, step, members[owner].Nick, why, Roles(members, step)) { Rank = rank, Hold = row == TeamRow.Timed };
+            queue.Add((candidate, rank, owner, IndexOf(members[owner].Steps, step)));
         }
 
         return new TeamChoice(queue.OrderBy(q => q.Candidate.Row).ThenBy(q => q.Rank).ThenBy(q => q.Owner).ThenBy(q => q.Index)
             .Select(q => q.Candidate).ToList(), notTaken);
     }
 
-    /// <summary>Роли участников в шаге: задание (верхнее) <paramref name="root"/>, стадия <paramref name="kind"/>.</summary>
-    public static IReadOnlyList<TeamRole> Roles(IReadOnlyList<QuestFacts> members, int root, QuestStepKind kind)
+    // Шаг держит стадию: готов или отложен на время (бот к нему вернётся сам)
+    private static bool Counts(QuestFacts m, TeamStep s) => s.Ready || m.Held.Any(h => (h.Id == s.Quest || h.Id == s.Root) && h.Until is not null);
+
+    private static int IndexOf(IReadOnlyList<TeamStep> steps, TeamStep step)
+    {
+        for (var i = 0; i < steps.Count; i++)
+            if (ReferenceEquals(steps[i], step))
+                return i;
+        return -1;
+    }
+
+    /// <summary>Роли участников в шаге <paramref name="chosen"/> (ключ задания и стадия).</summary>
+    public static IReadOnlyList<TeamRole> Roles(IReadOnlyList<QuestFacts> members, TeamStep chosen)
         => members.Select(m =>
         {
-            var step = m.Steps.FirstOrDefault(s => s.Root == root);
+            var root = chosen.Root;
+            var step = m.StepOf(root);
             uint? code = m.Refused.TryGetValue(root, out var c) ? c : null;
-            if (step?.Kind == kind)
+            var same = step is not null && TeamStep.Compare(step, chosen) == 0;
+            if (same && step!.Ready)
                 return new TeamRole(m.Nick, TeamRoleKind.Need, null);
             if (m.Held.FirstOrDefault(h => h.Id == root || h.Id == step?.Quest) is { } held)
                 return new TeamRole(m.Nick, TeamRoleKind.Cannot, held.Why);
+            if (step is { Ready: false } && TeamStep.Compare(step, chosen) <= 0)
+                return new TeamRole(m.Nick, TeamRoleKind.Cannot, "шаг пока не сделать");
             if (code is JournalFull or JournalFull2)
                 return new TeamRole(m.Nick, TeamRoleKind.Cannot, QuestRefusals.Text(code.Value));
             if (step is not null || m.Journal.Contains(root))
