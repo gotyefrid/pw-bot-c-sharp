@@ -200,9 +200,10 @@ public sealed partial class ClientConnection : IDisposable
     /// <param name="gone">Блокнот ресурсов: что пропало у нас на глазах (обход ждёт появления у точки); нет — не ждём.</param>
     /// <param name="drainMark">Отметка «слив опыта идёт» персонажа (переживает перезапуск); нет — слив только по порогу.</param>
     /// <param name="alert">Куда писать «бот стоит, нужна помощь» (Telegram); нет — только в лог.</param>
+    /// <param name="orders">Команды игрока заданиям на этот запуск окна («пройти сейчас», «пропустить сейчас»); нет — без команд.</param>
     public StartResult StartBot(BotMode mode, BotSettings settings, int routeStart, CallTransport transport, IStatsSink? stats = null,
         Resources.IGoneResources? gone = null, Brain.IExpDrainMark? drainMark = null, Action<string>? alert = null,
-        Func<DateTime, bool>? killedByPlayer = null)
+        Func<DateTime, bool>? killedByPlayer = null, Brain.QuestOrders? orders = null)
     {
         lock (_lock)
         {
@@ -227,7 +228,7 @@ public sealed partial class ClientConnection : IDisposable
             var quests = mode == BotMode.LevelUp ? LoadQuestGuide() with
                 {
                     Card = QuestCard, Mines = Mines, Gear = tid => Catalog().Shops.Wearable(tid),
-                    RewardGear = _profile.RewardGear,
+                    RewardGear = _profile.RewardGear, Orders = orders ?? new Brain.QuestOrders(),
                 }
                 : null;
             // Запас агра — из настроек мозга (их меняют на ходу); мозга ещё нет — из настроек запуска

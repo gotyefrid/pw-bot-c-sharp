@@ -37,6 +37,7 @@ public class QuestBehaviorTests
     private readonly FakeActions _actions = new();
     private readonly BotSettings _settings = new();
     private readonly WorldRequests _requests = new();
+    private readonly QuestOrders _orders = new();
     private readonly Dictionary<int, List<Position>> _points = [];
     private readonly Dictionary<int, QuestScript> _scripts = [];
     private readonly Dictionary<int, QuestCard> _cards = [];
@@ -74,6 +75,7 @@ public class QuestBehaviorTests
                     Card = id => _cards.TryGetValue(id, out var card) ? card : null,
                     Mines = () => _mines,
                     Masters = _masters is null ? null : _ => _masters,
+                    Orders = _orders,
                 }, land: _land);
             _brain.StopRequested += reason => _stopped = reason;
             return _brain;
@@ -1320,5 +1322,287 @@ public class QuestBehaviorTests
         Tick();
 
         Assert.Equal([$"drive (2000,0; 0,0; h 0,0) воздух дальность 3 — NPC {Elder}"], _actions.Calls);
+    }
+
+    // ── Правила игрока: закреплённые, «пропустить сейчас», «не брать» на ходу, «всё равно брать», отчёт ──────────────────────────────
+
+    private QuestReport Report => Brain.Part<IQuestReport>()!.Report!;
+
+    // Ближнее — мобы 2000 в 50 м, дальнее — мобы 2100 в 500 м за спиной; карточки нужны планировщику (места)
+    private void NearAndFar()
+    {
+        var near = new QuestInfo(1300, "Ближнее", 0, QuestGoals.Kill, Elder, [new QuestTarget(2000, 5, 0)], []);
+        var far = new QuestInfo(1301, "Дальнее", 0, QuestGoals.Kill, Elder, [new QuestTarget(2100, 5, 0)], []);
+        _world.Quests = [near, far];
+        _cards[near.Id] = new QuestCard(near);
+        _cards[far.Id] = new QuestCard(far);
+        _points[2000] = [new Position(50, 0, 0)];
+        _points[2100] = [new Position(-500, 0, 0)];
+    }
+
+    private string LastDrive => _actions.Calls.Last(c => c.StartsWith("drive ("));
+
+    [Fact]
+    public void NoPin_FirstTripIsToNearQuest()
+    {
+        NearAndFar();
+        Tick();
+        Assert.Equal("drive (50,0; 0,0; h 0,0) — месту, где водятся моб 2000", LastDrive);
+    }
+
+    [Fact]
+    public void PinnedFarQuest_FirstTripIsToItNotToNearOne()
+    {
+        NearAndFar();
+        _settings.Quests.PinnedNames.Add("Дальнее");
+
+        Tick();
+
+        Assert.Equal("drive (-500,0; 0,0; h 0,0) — месту, где водятся моб 2100", LastDrive);
+    }
+
+    // Бьём мотыльков, нажали «пропустить сейчас»: бой больше не просят, бот берётся за другое; пропущенное доступное не берёт
+    [Fact]
+    public void SkipNow_OnQuestWeFight_LeavesItForOther()
+    {
+        var other = new QuestInfo(1300, "Другое", 0, QuestGoals.Kill, Elder, [new QuestTarget(2000, 5, 0)], []);
+        _world.Quests = [KillMoths(3), other];
+        _points[2000] = [new Position(500, 0, 0)];
+        var moth = AddMob(0x80103FA0, Moth, "Малахитовый мотыль", 12);
+        Tick();
+        Assert.Equal([$"select {moth.Wid:X}"], _actions.Calls);
+
+        _orders.State = new QuestOrderState(null, [1204]);
+        _actions.Calls.Clear();
+        Tick();
+        Tick();
+
+        Assert.Equal("drive (500,0; 0,0; h 0,0) — месту, где водятся моб 2000", LastDrive);
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("select") || c.StartsWith("apply"));
+    }
+
+    [Fact]
+    public void SkipNow_OnAvailableQuest_NotTaken()
+    {
+        _orders.State = new QuestOrderState(null, [StartTask]);
+        AddNpc(0x80103F91, Mentor, "Наставница", 3);
+
+        Tick();
+
+        Assert.Contains("закончились", _stopped);
+        Assert.Empty(_actions.Calls);
+    }
+
+    [Fact]
+    public void AllRemainingSkipped_StatusSaysSo_NothingDone()
+    {
+        _world.AvailableQuests = [];
+        _world.Quests = [KillMoths(3)];
+        AddMob(0x80103FA0, Moth, "Малахитовый мотыль", 12);
+        _orders.State = new QuestOrderState(null, [1204]);
+
+        Tick();
+
+        Assert.Empty(_actions.Calls);
+        Assert.Null(_stopped);
+        Assert.Equal("задания: всё оставшееся пропущено или в «не брать»", Brain.Status);
+    }
+
+    // «Не брать» добавили на ходу: доступные закешированы вместе с фильтром — но правила сменились, и план строится заново
+    [Fact]
+    public void SkipNamesAddedOnTheFly_AvailableQuestNotTakenWithoutJournalChange()
+    {
+        AddNpc(0x80103F91, Mentor, "Наставница", 30);
+        Tick();
+        Assert.Equal("drive (30,0; 0,0; h 0,0) дальность 3 — Наставница", _actions.Calls.Single());
+
+        _settings.Quests.SkipNames.Add("Первое приключение");
+        Brain.UpdateSettings(_settings);
+        Tick();
+        Tick();
+
+        Assert.Contains("закончились", _stopped);
+        Assert.Single(_actions.Calls);
+    }
+
+    [Fact]
+    public void Report_GivesPlanAndCurrentStep()
+    {
+        _world.AvailableQuests = [];
+        _world.Quests = [KillMoths(3)];
+        AddMob(0x80103FA0, Moth, "Малахитовый мотыль", 12);
+        Tick();
+
+        Assert.Equal(1204, Report.Current!.Quest.Id);
+        Assert.Contains(Report.Plan.Steps, s => s.Quest.Id == 1204);
+        Assert.Empty(Report.Deferred);
+        Assert.Empty(Report.NotTaken);
+    }
+
+    [Fact]
+    public void Report_GameDidNotCountOnSpot_DeferredWithReasonAndTime()
+    {
+        _world.AvailableQuests = [];
+        ArriveAtCamp();
+        Tick(24);
+        Tick(1.1);
+        Tick();
+
+        var hold = Assert.Single(Report.Deferred);
+        Assert.Equal((851, "Найти лагерь"), (hold.Id, hold.Name));
+        Assert.Contains("игра не засчитала", hold.Why);
+        Assert.InRange(hold.Until!.Value - _world.Snapshot().Time, TimeSpan.FromMinutes(4.5), TimeSpan.FromMinutes(5));
+    }
+
+    [Fact]
+    public void Report_NpcDidNotGiveThreeTimes_NotTakenWithReason()
+    {
+        AddNpc(0x80103F91, Mentor, "Наставница", 3);
+        for (var i = 0; i < 3; i++)
+        {
+            Tick();
+            Tick(1.1);
+            Tick(4.1);
+        }
+        Tick();
+
+        var hold = Assert.Single(Report.NotTaken);
+        Assert.Equal(StartTask, hold.Id);
+        Assert.Contains("NPC не дал 3 раза", hold.Why);
+        Assert.Null(hold.Until);
+        Assert.Empty(Report.Deferred);
+    }
+
+    [Fact]
+    public void Report_NoWayToQuestSpots_DeferredWithoutTime()
+    {
+        _world.AvailableQuests = [];
+        var other = new QuestInfo(1300, "Другое", 0, QuestGoals.Kill, Elder, [new QuestTarget(2000, 5, 0)], []);
+        _world.Quests = [KillMoths(3), other];
+        _points[(int)Moth] = [new Position(120, 0, 0)];
+        _points[2000] = [new Position(500, 0, 0)];
+        Tick();
+        Driver.Finish(DriveStatus.Failed, "не дойти: цель вне сетки");
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        var hold = Assert.Single(Report.Deferred);
+        Assert.Equal(1204, hold.Id);
+        Assert.Contains("не дойти", hold.Why);
+        Assert.Null(hold.Until);
+    }
+
+    [Fact]
+    public void Report_GoalTheBotCannotDo_AvailableQuestNotTaken()
+    {
+        var escort = new QuestInfo(800, "Проводить купца", 0, 9, 0, [], []) { GiverNpc = Mentor };
+        _world.AvailableQuests = [escort];
+        AddNpc(0x80103F91, Mentor, "Наставница", 3);
+
+        Tick();
+
+        Assert.Empty(_actions.Calls);
+        var hold = Assert.Single(Report.NotTaken);
+        Assert.Equal(800, hold.Id);
+        Assert.Contains("проводить NPC до места", hold.Why);
+    }
+
+    [Fact]
+    public void Force_TakesQuestWithGoalTheBotCannotDo()
+    {
+        var escort = new QuestInfo(800, "Проводить купца", 0, 9, 0, [], []) { GiverNpc = Mentor };
+        _world.AvailableQuests = [escort];
+        _settings.Quests.ForceNames.Add("Проводить купца");
+        AddNpc(0x80103F91, Mentor, "Наставница", 3);
+
+        Tick();
+        Tick(1.1);
+
+        Assert.Equal(["npc-hello", "accept-task 800"], _actions.Calls);
+    }
+
+    // «Всё равно брать»: после отказа — снова через 5 минут, а не «до перезапуска»; пока ждём — в «Отложенных» с временем
+    [Fact]
+    public void Force_AfterRefusalTriesAgainInFiveMinutes()
+    {
+        _settings.Quests.ForceNames.Add("Первое приключение");
+        AddNpc(0x80103F91, Mentor, "Наставница", 3);
+        for (var i = 0; i < 3; i++)
+        {
+            Tick();
+            Tick(1.1);
+            Tick(4.1);
+        }
+        Tick();
+
+        var hold = Assert.Single(Report.Deferred);
+        Assert.Equal(StartTask, hold.Id);
+        Assert.NotNull(hold.Until);
+        Assert.Empty(Report.NotTaken);
+        Assert.Equal(3, _actions.Calls.Count(c => c == "accept-task 1177"));
+
+        Tick(301);
+        Tick();
+        Tick(1.1);
+
+        Assert.Equal(4, _actions.Calls.Count(c => c == "accept-task 1177"));
+    }
+
+    // Нажали «всё равно брать» у уже отказанного — пробуем сразу, не ждём 5 минут
+    [Fact]
+    public void Force_PressedAfterRefusal_TriesAtOnce()
+    {
+        AddNpc(0x80103F91, Mentor, "Наставница", 3);
+        for (var i = 0; i < 3; i++)
+        {
+            Tick();
+            Tick(1.1);
+            Tick(4.1);
+        }
+        Tick();
+        Assert.Single(Report.NotTaken);
+
+        _settings.Quests.ForceNames.Add("Первое приключение");
+        Brain.UpdateSettings(_settings);
+        Tick();
+        Tick();
+        Tick(1.1);
+
+        Assert.Equal(4, _actions.Calls.Count(c => c == "accept-task 1177"));
+    }
+
+    [Fact]
+    public void NowOnDeferredQuest_DeferralLiftedAndGoesToIt()
+    {
+        _world.AvailableQuests = [];
+        ArriveAtCamp();
+        Tick(24);
+        Tick(1.1);
+        Tick();
+        Assert.Equal("drive (300,0; 0,0; h 0,0) — месту, где водятся моб 1000", LastDrive);
+
+        _world.Position = new Position(300, 0, 0);
+        _orders.State = new QuestOrderState(851, []);
+        Tick();
+        Tick();
+
+        Assert.Equal("drive (45,0; 0,0; h 5,0) — месту задания «Найти лагерь»", LastDrive);
+        Assert.Empty(Report.Deferred);
+    }
+
+    [Fact]
+    public void Report_GameRefusals_GroupedByReason()
+    {
+        _world.QuestCandidates = [Feeding(), new QuestInfo(468, "Тлеющие огоньки", 0, QuestGoals.Parts, 0, [], []) { GiverNpc = 2290 },
+            new QuestInfo(469, "Огоньки-2", 0, QuestGoals.Parts, 0, [], []) { GiverNpc = 2290 }];
+        _actions.QuestCheckAnswers[5937] = 7;
+        _actions.QuestCheckAnswers[469] = 7;
+        AddNpc(0x80104200, 2290, "Староста", 3);
+
+        Tick();
+
+        var group = Assert.Single(Report.GameRefused);
+        Assert.Equal("мал уровень", group.Why);
+        Assert.Equal([5937, 469], group.Quests.Select(q => q.Id));
     }
 }

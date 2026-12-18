@@ -33,6 +33,9 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
 
     /// <summary>Что какому классу брать в награду (профиль сервера).</summary>
     public RewardGearData RewardGear { get; init; } = new();
+
+    /// <summary>Команды игрока на этот запуск окна («пройти сейчас», «пропустить сейчас»): их пишет окно, бот читает.</summary>
+    public QuestOrders Orders { get; init; } = new();
 }
 
 /// <summary>
@@ -56,7 +59,7 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
 /// прошлого, «выдаётся само»), у NPC не берёт и его цель не делает, пока его нет в журнале; выдаётся при входе в зону — идёт в зону
 /// и ждёт (окно, которое откроет игра, — у <see cref="GameDialogBehavior"/>).
 /// </summary>
-public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBehavior
+public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBehavior, IQuestReport
 {
     // Под NPC (над ним) ближе этого по земле — пешком высоту не набрать, м
     private const float NpcStop = 2.5f;
@@ -90,15 +93,18 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     // Места, куда водитель не довёл (вне сетки, застрял): в этот запуск туда больше не идём
     private readonly HashSet<Position> _unreachable = [];
     // Задания, у которых все места цели недостижимы: делаем другие, нечего больше — встаём с причиной
-    private readonly HashSet<int> _blocked = [];
+    private readonly Dictionary<int, Hold> _blocked = [];
+
+    // Почему задание отложено или не берётся: название, причина (как в логе) и когда вернёмся (null — не вернёмся)
+    private sealed record Hold(string Name, string Why, DateTime? Until);
 
     private Stage _stage;
     private DateTime _stageAt;
     private int _dealTask;
     private bool _dealAccept;
     private int _tries;
-    // Не дал (уже брали, не подходим) — больше не просить в этот запуск
-    private readonly HashSet<int> _refused = [];
+    // Не дали (NPC не дал, в зоне не выдали, не дойти до зоны) — больше не просить в этот запуск; «всё равно брать» — повторить через RetryAfter
+    private readonly Dictionary<int, Hold> _refused = [];
     // Задания, которые можно взять (проверка игры): до сделки или смены журнала
     private List<QuestInfo>? _offers;
     // «Выполнить одно из подзаданий»: какое подзадание берём (проверка игры — один раз)
@@ -135,7 +141,13 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     private static readonly TimeSpan ByNpcWait = TimeSpan.FromSeconds(3);
     // Не вышло (на месте не засчитали, NPC не принял) — к заданию вернёмся не раньше (раньше — только если других дел нет)
     private static readonly TimeSpan RetryAfter = TimeSpan.FromMinutes(5);
-    private readonly Dictionary<int, DateTime> _later = [];
+    private readonly Dictionary<int, Hold> _later = [];
+    // Правила игрока на прошлом ходу (списки настроек и команды запуска) и какое задание было «сейчас»: сменились — план заново
+    private string? _rules;
+    private int? _orderNow;
+    // Отчёт для окна (подменяется целиком) и задания, которые не даёт сама игра (читаются вместе с «Доступными»)
+    private volatile QuestReport? _report;
+    private IReadOnlyList<QuestGameRefusal> _gameRefused = [];
     // Окно на месте задания, которое уже видели (текст и варианты): каждое — один раз
     private string? _seenWindow;
 
@@ -147,6 +159,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
 
     public string Name => "задания";
     public string? Status { get; private set; }
+
+    public QuestReport? Report => _report;
 
     /// <summary>
     /// Свой разговор с NPC (взять, сдать, шаги после сдачи, телепорт) или ждём на месте задания: окно NPC — наше, его не трогают.
@@ -192,12 +206,17 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             Counted(c, quests, waiting.Kind, waiting.Quest);
         var plan = Plan(c, quests);
         var step = Pick(c, plan, quests);
+        _report = BuildReport(c, plan, step);
         if (_zoneWait is { } was && (step?.Kind, step?.Quest.Id) != (was.Kind, was.Quest.Id))
             _zoneWait = null;
         if (step is null)
         {
             if (plan.Steps.Count > 0 || quests.Any(q => q.Goal != QuestGoals.Parts))
+            {
+                if (Status is null && (plan.Steps.Any(s => Skipped(c, s.Quest)) || quests.Any(q => q.Goal != QuestGoals.Parts && Skipped(c, q))))
+                    Status = "задания: всё оставшееся пропущено или в «не брать»";
                 return false;
+            }
             if (quests.Count > 0)
                 return c.RequestStop($"Задание {QuestPlanner.Title(quests[0])} без цели, которую я понимаю — останавливаюсь");
             if (c.World.QuestCandidates is null && c.World.AvailableQuests is null)
@@ -205,7 +224,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             return c.RequestStop("Задания закончились: в «Доступных» только те, что в списке «не брать»");
         }
 
-        if (step.Kind == QuestStepKind.Do && _blocked.Contains(step.Quest.Id))
+        if (step.Kind == QuestStepKind.Do && _blocked.ContainsKey(step.Quest.Id))
             return c.RequestStop($"Задание {QuestPlanner.Title(step.Quest)}: не дойти ни до одного места цели, других дел нет — останавливаюсь");
 
         if (Teleport(c, step))
@@ -250,21 +269,65 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         var journal = Journal(quests);
         var progress = string.Concat(quests.SelectMany(q => q.Monsters.Select(m => Enough(w, m)).Concat(q.Items.Select(i => w.QuestItemHave(i) >= i.Need)))
             .Select(done => done ? '1' : '0'));
+        var rules = Rules(c);
+        if (rules != _rules)
+            RulesChanged(c, rules);
         if (journal != _journal)
             (_journal, _offers, _plan) = (journal, null, null);
         if (progress != _progress)
             (_progress, _plan) = (progress, null);
+        // «Всё равно брать»: время повторить отказанное пришло
+        foreach (var due in _refused.Where(r => r.Value.Until is { } until && c.Now >= until).Select(r => r.Key).ToList())
+        {
+            _refused.Remove(due);
+            _plan = null;
+        }
         if (_plan is not null && c.Now - _plannedAt < Replan)
             return _plan;
 
         _offers ??= Offers(c);
         var mines = _guide.Mines;
-        _plan = QuestPlanner.Plan(c.World, quests, _offers.Where(q => !_refused.Contains(q.Id)), Card,
+        var settings = c.Settings.Quests;
+        _plan = QuestPlanner.Plan(c.World, quests,
+            _offers.Where(q => !_refused.ContainsKey(q.Id) && !Skipped(c, q) && QuestRules.CannotDo(q, settings) is null), Card,
             (card, at) => QuestPlaces.Of(card, _guide.Points, mines?.Invoke() ?? MineSources.Empty, at), c.World.Host.Position, _reached,
-            q => Skipped(c, q));
+            q => Skipped(c, q), q => QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)));
         _plannedAt = c.Now;
         return _plan;
     }
+
+    // Правила игрока одной строкой: списки из настроек и команды запуска
+    private string Rules(BrainContext c)
+    {
+        var q = c.Settings.Quests;
+        return string.Join("|", string.Join(";", q.SkipNames), string.Join(";", q.PinnedNames), string.Join(";", q.ForceNames), _guide.Orders.State.Fingerprint);
+    }
+
+    // Правила изменились (кнопка на странице, правка в окне): доступные и план — заново (фильтр «не брать» закеширован вместе с ними).
+    // Бот сам делает лишь начатый шаг задания с лимитом времени; «пройти сейчас» снимает с задания отсрочки; «всё равно брать» у
+    // отказанного — пробуем сразу
+    private void RulesChanged(BrainContext c, string rules)
+    {
+        _rules = rules;
+        (_offers, _plan) = (null, null);
+        if (_current is not { } current || c.World.Quests?.FirstOrDefault(q => q.Id == current.Quest) is not { } timed
+            || timed.TimeLimit == 0 && timed.TimeLimitInside == 0)
+            _current = null;
+
+        var now = _guide.Orders.State.Now;
+        if (now != _orderNow && now is { } id)
+        {
+            _later.Remove(id);
+            _blocked.Remove(id);
+            _refused.Remove(id);
+        }
+        _orderNow = now;
+        foreach (var forced in _refused.Where(r => r.Value.Until is null && c.Settings.Quests.Forces(r.Value.Name)).Select(r => r.Key).ToList())
+            _refused.Remove(forced);
+    }
+
+    private QuestInfo? ParentOf(BrainContext c, int id) => c.World.Quests?.FirstOrDefault(p => p.Id == id);
+
 
     private static string Journal(IReadOnlyList<QuestInfo> quests) => string.Join(",", quests.Select(q => q.Id));
 
@@ -292,7 +355,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
                 Status = $"задания: жду — {string.Join(", ", waits)}";
                 return null;
             }
-            step = firsts.FirstOrDefault(s => s.Kind != QuestStepKind.Wait && (s.Kind == QuestStepKind.Take || Taken(c, s.Quest)));
+            step = firsts.FirstOrDefault(s => s.Kind != QuestStepKind.Wait && (s.Kind == QuestStepKind.Take || Taken(c, s.Quest)) && !Skipped(c, s.Quest));
         }
 
         if (step is not null && (step.Kind, step.Quest.Id) != _current)
@@ -306,28 +369,20 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     // Задание ещё не в журнале (придёт само после сдачи прошлого) — его цель и сдачу не делаем
     private bool CanDo(BrainContext c, QuestPlanStep s) => s.Kind switch
     {
-        QuestStepKind.Take when s.Place is { Kind: QuestPlaceKind.Delivery } zone => zone.At is not null && !_refused.Contains(s.Quest.Id),
+        QuestStepKind.Take when s.Place is { Kind: QuestPlaceKind.Delivery } zone => zone.At is not null && !_refused.ContainsKey(s.Quest.Id),
         QuestStepKind.Take => NpcKnown(c, (_options.TryGetValue(s.Quest.Id, out var option) ? option : s.Quest).GiverNpc),
         QuestStepKind.TurnIn => Taken(c, s.Quest) && (s.Along || !Skipped(c, s.Quest)) && NpcKnown(c, s.Quest.AwardNpc),
-        QuestStepKind.Do => Taken(c, s.Quest) && !Skipped(c, s.Quest) && Knows(s.Quest.Goal) && !_blocked.Contains(s.Quest.Id) && !Later(c, s.Quest.Id)
+        QuestStepKind.Do => Taken(c, s.Quest) && !Skipped(c, s.Quest) && Knows(s.Quest.Goal) && !_blocked.ContainsKey(s.Quest.Id) && !Later(c, s.Quest.Id)
                             && (s.Quest.Goal != QuestGoals.Reach || s.Place?.At is not null),
         _ => false,
     };
 
-    // Само задание или его родитель в списке «не брать» — уже взятое не делаем и не сдаём (игрок откажется сам или оставит); выполнилось
-    // само — сдаём, если NPC по пути (QuestPlanStep.Along)
-    private static bool Skipped(BrainContext c, QuestInfo quest)
-    {
-        for (var (q, depth) = (quest, 0); q is not null && depth < 8; depth++)
-        {
-            if (c.Settings.Quests.Skips(q.Name))
-                return true;
-            q = q.ParentId == 0 ? null : c.World.Quests?.FirstOrDefault(p => p.Id == q.ParentId);
-        }
-        return false;
-    }
+    // Само задание или его родитель в списке «не брать» или «пропустить сейчас» — уже взятое не делаем и не сдаём (игрок откажется сам
+    // или оставит); выполнилось само — сдаём, если NPC по пути (QuestPlanStep.Along)
+    private bool Skipped(BrainContext c, QuestInfo quest)
+        => QuestRules.Skipped(quest, c.Settings.Quests, _guide.Orders, id => ParentOf(c, id));
 
-    private bool Later(BrainContext c, int quest) => _later.TryGetValue(quest, out var until) && c.Now < until;
+    private bool Later(BrainContext c, int quest) => _later.TryGetValue(quest, out var hold) && c.Now < hold.Until;
 
     // Сдаётся NPC (как шаг «сдать» в плане); нет — засчитывает игра
     private bool TurnsIn(QuestInfo quest) => Card(quest.Id)?.ByNpc != false && quest.AwardNpc != 0;
@@ -347,8 +402,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             take = Option(c, offer);
             if (take is null)
             {
-                _refused.Add(offer.Id);
-                _plan = null;
+                Refuse(c, offer.Id, "игра не разрешает ни одно из подзаданий");
                 return true;
             }
             _options[offer.Id] = take;
@@ -504,7 +558,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         c.Log.Warning($"Задание {title}: на месте {ZoneWait.TotalSeconds:0} с, а игра не засчитала — делаю другие, вернусь позже");
         if (c.World.NpcDialogOpen == true)
             c.Send(new NpcDialogCloseAction());
-        _later[quest.Id] = c.Now + RetryAfter;
+        _later[quest.Id] = new Hold(quest.Name, $"на месте {ZoneWait.TotalSeconds:0} с, игра не засчитала", c.Now + RetryAfter);
         (_zoneWait, _plan) = (null, null);
         return true;
     }
@@ -552,8 +606,11 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     private bool Block(BrainContext c, QuestInfo quest, string where)
     {
         DriveWalk.Forget(c);
-        if (_blocked.Add(quest.Id))
+        if (!_blocked.ContainsKey(quest.Id))
+        {
             c.Log.Warning($"Задание {QuestPlanner.Title(quest)}: не дойти к {where} — делаю другие");
+            _blocked[quest.Id] = new Hold(quest.Name, $"не дойти ни до одного места цели ({where})", null);
+        }
         _plan = null;
         return true;
     }
@@ -569,8 +626,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             if (InZone(c, QuestStepKind.Take, quest) < ZoneWait)
                 return false;
             c.Log.Warning($"Задание {QuestPlanner.Title(quest)}: в зоне выдачи {ZoneWait.TotalSeconds:0} с, а игра его не выдала — делаю другие");
-            (_zoneWait, _plan) = (null, null);
-            _refused.Add(quest.Id);
+            _zoneWait = null;
+            Refuse(c, quest.Id, $"в зоне выдачи {ZoneWait.TotalSeconds:0} с, игра не выдала");
             return true;
         }
 
@@ -578,9 +635,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         Status = $"задания: иду туда, где выдают {QuestPlanner.Title(quest)}";
         if (_unreachable.Contains(zone.At!.Value))
         {
-            if (_refused.Add(quest.Id))
-                c.Log.Warning($"Задание {QuestPlanner.Title(quest)}: не дойти до зоны, где его выдают, — делаю другие");
-            _plan = null;
+            c.Log.Warning($"Задание {QuestPlanner.Title(quest)}: не дойти до зоны, где его выдают, — делаю другие");
+            Refuse(c, quest.Id, "не дойти до зоны, где его выдают");
             return true;
         }
         return DriveWalk.To(c, zone.At.Value, new DriveOptions { Tolerance = SpotTolerance, Land = true, What = $"зоне, где выдают {QuestPlanner.Title(quest)}" });
@@ -619,13 +675,70 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
 
     // Задания «Доступных», которые игра разрешает взять сейчас (её же проверка, что у окна), не из «не брать». Проверка не вышла
     // (нет в профиле) — по сохранённому списку игры (он бывает устаревшим: выполненное ещё там)
-    private static List<QuestInfo> Offers(BrainContext c)
+    private List<QuestInfo> Offers(BrainContext c)
     {
-        var takeable = QuestOffers.Takeable(c.World, c.Executor.Control.Calls.QuestChecks, c.Settings.Quests, out var problem) ?? [];
+        var refused = new List<(QuestInfo Quest, uint Code)>();
+        var takeable = QuestOffers.Takeable(c.World, c.Executor.Control.Calls.QuestChecks, c.Settings.Quests, out var problem, refused) ?? [];
         if (problem is not null)
             c.Say("quest-check", $"Проверка «можно взять» не вышла ({problem}) — беру из списка игры", LogLevel.Warning, 60);
+        // Что не даёт сама игра — по причинам; служебные без названия и уже взятые не показываем
+        _gameRefused = refused.Where(r => r.Quest.Name.Trim().Length > 0 && c.World.Quests?.Any(t => t.Id == r.Quest.Id) != true)
+            .GroupBy(r => QuestRefusals.Text(r.Code) ?? "")
+            .OrderByDescending(g => g.Count())
+            .Select(g => new QuestGameRefusal(g.Key, g.Select(r => r.Quest).ToList())).ToList();
         return takeable.Where(q => q.GiverNpc != 0).ToList();
     }
+
+    // Не дали: больше не просим в этот запуск, а «всё равно брать» — повторим через RetryAfter. Причина — для страницы
+    private void Refuse(BrainContext c, int id, string why)
+    {
+        var name = NameOf(c, id);
+        _refused[id] = new Hold(name, why, name.Length > 0 && c.Settings.Quests.Forces(name) ? c.Now + RetryAfter : null);
+        _plan = null;
+    }
+
+    private string NameOf(BrainContext c, int id)
+        => (c.World.Quests?.FirstOrDefault(q => q.Id == id) ?? _offers?.FirstOrDefault(q => q.Id == id)
+            ?? c.World.AvailableQuests?.FirstOrDefault(q => q.Id == id) ?? _options.Values.FirstOrDefault(q => q.Id == id))?.Name ?? "";
+
+    // Отчёт для окна: план, текущий шаг, отложенное (с временем или без), то, что не берём, и отказы игры. Причины — те же, что в логе
+    private QuestReport BuildReport(BrainContext c, QuestPlan plan, QuestPlanStep? step)
+    {
+        var deferred = new Dictionary<int, QuestHold>();
+        var notTaken = new List<QuestHold>();
+        foreach (var blocked in _blocked)
+            deferred[blocked.Key] = new QuestHold(blocked.Key, blocked.Value.Name, blocked.Value.Why, null);
+        foreach (var later in _later.Where(l => c.Now < l.Value.Until))
+            deferred[later.Key] = new QuestHold(later.Key, later.Value.Name, later.Value.Why, later.Value.Until);
+        foreach (var refused in _refused)
+        {
+            var hold = new QuestHold(refused.Key, refused.Value.Name, refused.Value.Why, refused.Value.Until);
+            if (hold.Until is null)
+                notTaken.Add(hold);
+            else
+                deferred[refused.Key] = hold;
+        }
+        // Что ещё не можем сделать (взятое) и почему: цель не умеем, не знаем NPC или место
+        foreach (var first in plan.Steps.GroupBy(s => s.Quest.Id).Select(g => g.First()))
+            if (!deferred.ContainsKey(first.Quest.Id) && !Skipped(c, first.Quest) && Unable(c, first) is { } why)
+                deferred[first.Quest.Id] = new QuestHold(first.Quest.Id, first.Quest.Name, why, null);
+        // Доступные, которых не берём: цель, которую бот не умеет
+        foreach (var offer in _offers ?? [])
+            if (!_refused.ContainsKey(offer.Id) && !Skipped(c, offer) && QuestRules.CannotDo(offer, c.Settings.Quests) is { } cannot)
+                notTaken.Add(new QuestHold(offer.Id, offer.Name, cannot, null));
+        return new QuestReport(plan, step, deferred.Values.ToList(), notTaken, _gameRefused);
+    }
+
+    // Почему первый шаг задания сейчас не сделать, хотя дело не во времени и не в отказе (null — можно или это ожидание)
+    private string? Unable(BrainContext c, QuestPlanStep s) => s.Kind switch
+    {
+        QuestStepKind.Take when s.Place is { Kind: QuestPlaceKind.Delivery } zone => zone.At is null ? "не знаю, где зона выдачи" : null,
+        QuestStepKind.Take => NpcKnown(c, (_options.TryGetValue(s.Quest.Id, out var option) ? option : s.Quest).GiverNpc) ? null : "не знаю, где NPC, который его даёт",
+        QuestStepKind.TurnIn when Taken(c, s.Quest) => NpcKnown(c, s.Quest.AwardNpc) ? null : "не знаю, где NPC, которому сдавать",
+        QuestStepKind.Do when Taken(c, s.Quest) && !Knows(s.Quest.Goal) => $"цель «{QuestGoals.Text(s.Quest.Goal)}» бот пока не делает",
+        QuestStepKind.Do when Taken(c, s.Quest) && s.Quest.Goal == QuestGoals.Reach && s.Place?.At is null => "не знаю, где место",
+        _ => null,
+    };
 
     // «Выполнить одно из подзаданий»: NPC выдаёт подзадание — первое, которое игра разрешает (как пункты его окна); обычное — само
     private static QuestInfo? Option(BrainContext c, QuestInfo quest)
@@ -758,15 +871,15 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             {
                 // «Дойти до места»: NPC не принял — на месте не засчитали; вернёмся туда, но не сразу
                 c.Log.Warning($"Задание {Title(quests, _dealTask)}: NPC не принимает — до места не засчитано, вернусь туда позже");
-                _later[_dealTask] = c.Now + RetryAfter;
+                _later[_dealTask] = new Hold(NameOf(c, _dealTask), "NPC не принял «дошёл до места»", c.Now + RetryAfter);
                 _plan = null;
                 return true;
             }
             if (_dealAccept)
             {
                 c.Log.Warning($"NPC не даёт задание {_dealTask} ({DealTries} раза) — пропускаю его");
-                _refused.Add(_dealTask);
-                (_offers, _plan) = (null, null);
+                Refuse(c, _dealTask, $"NPC не дал {DealTries} раза");
+                _offers = null;
                 return true;
             }
             return c.RequestStop($"NPC не {(_dealAccept ? "даёт" : "принимает")} задание {_dealTask} ({DealTries} раза) — останавливаюсь");
@@ -876,6 +989,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         _npcDrive = null;
         _zoneWait = null;
         _later.Clear();
+        (_rules, _orderNow, _report, _gameRefused) = (null, null, null, []);
         _seenWindow = null;
         _tripFor = null;
         _ride.Reset();
