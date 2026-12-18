@@ -37,6 +37,13 @@ public sealed class GroupBoard
     private readonly HashSet<string> _told = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, GroupStatus?> _status = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<DateTime>> _rebuilds = new(StringComparer.OrdinalIgnoreCase);
+    private sealed class Episode
+    {
+        public HashSet<string> Left { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public bool Failed { get; set; }
+    }
+
+    private readonly Dictionary<string, Episode> _episodes = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Вкладка сообщает: ник, имя группы (пусто — вкладка сама по себе) и запущена ли. Порядок вкладок — как они впервые сообщили;
@@ -55,6 +62,21 @@ public sealed class GroupBoard
                 _tabs.Add(tab);
             else
                 _tabs[at] = tab;
+            // Не запущена — на странице не должно висеть последнее «пати собрана»
+            if (!started)
+                _status.Remove(nick);
+        }
+    }
+
+    /// <summary>Вкладку закрыли — в группе её больше нет (ни состава, ни таймера «нет на связи»).</summary>
+    public void Remove(string nick)
+    {
+        lock (_lock)
+        {
+            _tabs.RemoveAll(t => Same(t.Nick, nick));
+            _status.Remove(nick);
+            _missingSince.Remove(nick);
+            _told.Remove(nick);
         }
     }
 
@@ -144,22 +166,34 @@ public sealed class GroupBoard
     }
 
     /// <summary>
-    /// Можно ли пересобрать пати группы из-за раздела лута. Первое обращение за <see cref="RebuildEpisode"/> — одна пересборка, её
-    /// делают все вкладки сразу; больше <see cref="MaxRebuilds"/> за <see cref="RebuildWindow"/> — нет (команда лута не помогла,
-    /// пересборка зациклилась бы).
+    /// Можно ли <paramref name="nick"/> выйти из пати группы, чтобы собрать её заново из-за раздела лута. Пересборку делают все вкладки
+    /// сразу: пока идёт «эпизод» (<see cref="RebuildEpisode"/> от начала), каждая выходит один раз. Тот же ник просит снова, а лут опять
+    /// случайный, — команда не помогла: отказ (иначе вкладки выходили бы по кругу всю минуту эпизода). Новая пересборка — не раньше конца
+    /// эпизода и не больше <see cref="MaxRebuilds"/> за <see cref="RebuildWindow"/>.
     /// </summary>
-    public bool TryRebuild(string group, DateTime now)
+    public bool TryRebuild(string group, string nick, DateTime now)
     {
         lock (_lock)
         {
             if (!_rebuilds.TryGetValue(group, out var times))
                 _rebuilds[group] = times = [];
+            if (!_episodes.TryGetValue(group, out var episode))
+                _episodes[group] = episode = new();
             times.RemoveAll(t => now - t > RebuildWindow);
             if (times.Count > 0 && now - times[times.Count - 1] <= RebuildEpisode)
-                return true;
+            {
+                // Вышел уже, а лут снова случайный — команда не помогла: до конца эпизода не выходит никто
+                if (episode.Failed || !episode.Left.Add(nick))
+                    episode.Failed = true;
+                return !episode.Failed;
+            }
+
             if (times.Count >= MaxRebuilds)
                 return false;
             times.Add(now);
+            episode.Left.Clear();
+            episode.Failed = false;
+            episode.Left.Add(nick);
             return true;
         }
     }

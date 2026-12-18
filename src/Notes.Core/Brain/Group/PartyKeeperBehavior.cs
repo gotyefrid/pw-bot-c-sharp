@@ -21,6 +21,7 @@ public sealed class PartyKeeperBehavior(LeaderBoard leaders, GroupBoard groups) 
 
     public string Name => "сторож пати";
     private string? _doing;
+    private string? _nick;
 
     public string? Status => _doing;
 
@@ -28,7 +29,7 @@ public sealed class PartyKeeperBehavior(LeaderBoard leaders, GroupBoard groups) 
     {
         _doing = null;
         var me = c.World;
-        var nick = me.Host.Name;
+        var nick = _nick = me.Host.Name;
         var group = c.Settings.Group.Name.Trim();
         if (group.Length == 0 || nick.Length == 0)
         {
@@ -92,7 +93,13 @@ public sealed class PartyKeeperBehavior(LeaderBoard leaders, GroupBoard groups) 
     {
     }
 
-    public void Reset() => _doing = null;
+    // Стоп или новый запуск: на странице не должно висеть последнее решение прошлого запуска
+    public void Reset()
+    {
+        _doing = null;
+        if (_nick is { } nick)
+            groups.SetStatus(nick, null);
+    }
 
     private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 }

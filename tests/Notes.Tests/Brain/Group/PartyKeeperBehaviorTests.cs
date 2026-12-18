@@ -134,6 +134,34 @@ public class PartyKeeperBehaviorTests
     }
 
     [Fact]
+    public void Stopped_tab_loses_status_and_closed_tab_leaves_the_board()
+    {
+        var board = new GroupBoard();
+        board.Report("Альфа", Group, true);
+        board.Report("Бета", Group, true);
+        board.SetStatus("Альфа", new GroupStatus(Group, "пати собрана", null, []));
+
+        board.Report("Альфа", Group, false);
+        Assert.Null(board.StatusOf("Альфа"));
+
+        board.Remove("бета");
+        Assert.Equal(["Альфа"], board.Members(Group).Select(t => t.Nick));
+    }
+
+    [Fact]
+    public void Stop_of_the_keeper_clears_its_status()
+    {
+        _settings.Group.Name = Group;
+        Tick();
+        Tick();
+        Assert.NotNull(_groups.StatusOf("Альфа"));
+
+        Brain.Reset();
+
+        Assert.Null(_groups.StatusOf("Альфа"));
+    }
+
+    [Fact]
     public void Board_remembers_invites_and_wids_per_nick_ignoring_case()
     {
         var board = new GroupBoard();

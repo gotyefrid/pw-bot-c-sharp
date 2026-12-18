@@ -22,7 +22,7 @@ public sealed record KeeperDecision(KeeperKind Kind, string Status)
     /// <summary>Кого зовём (ник).</summary>
     public string? Mate { get; init; }
     /// <summary>Какое приглашение принимаем: лидер и номер.</summary>
-    public (uint Leader, uint Id)? Invite { get; init; }
+    public (uint Leader, uint Id, DateTime Sent)? Invite { get; init; }
     /// <summary>Что игроку стоит знать, не мешая работе (на страницу и в лог).</summary>
     public string? Warning { get; init; }
 }
@@ -36,8 +36,17 @@ public sealed class KeeperMemory
     /// <summary>Раздел лута «свободный» уже отправлен, пока персонаж вне пати.</summary>
     public bool LootSent { get; set; }
 
-    /// <summary>Сколько раз принимали это приглашение (лидер, номер) и когда последний раз.</summary>
-    public Dictionary<(uint Leader, uint Id), (int Tries, DateTime At)> Accepts { get; } = [];
+    /// <summary>С какого времени держится «моя пати меньше другой пати своих» (null — не держится).</summary>
+    public DateTime? SmallerSince { get; set; }
+
+    /// <summary>С какого времени у моей пати виден случайный раздел лута (null — не виден).</summary>
+    public DateTime? RandomLootSince { get; set; }
+
+    /// <summary>
+    /// Сколько раз принимали это приглашение и когда последний раз. Ключ — лидер, номер и когда лидер его отправил: номер меняется
+    /// только после распада пати, а повторное приглашение (через 31 с) приходит с тем же номером — это новое приглашение.
+    /// </summary>
+    public Dictionary<(uint Leader, uint Id, DateTime Sent), (int Tries, DateTime At)> Accepts { get; } = [];
 }
 
 /// <summary>
@@ -63,6 +72,12 @@ public static class PartyKeeper
     /// </summary>
     public static readonly TimeSpan Grace = TimeSpan.FromSeconds(8);
 
+    /// <summary>
+    /// Решение «выйти» (из меньшей пати своих, ради нового раздела лута) — только если причина видна столько подряд: снимки вкладок
+    /// запаздывают, а у только что созданной пати поле лута бывает ещё нулевым.
+    /// </summary>
+    public static readonly TimeSpan Hold = TimeSpan.FromSeconds(2);
+
     public const int Capacity = 10;
     public const int AcceptTries = 3;
 
@@ -79,9 +94,12 @@ public static class PartyKeeper
         bool Ours(uint wid, PartyInfo party)
             => wids.Contains(wid) || party.Members.FirstOrDefault(m => m.Wid == wid) is { Name.Length: > 0 } m && nicks.Contains(m.Name);
 
-        // Наша пати: лидер из своих; таких несколько — где своих больше, при равенстве — чей лидер раньше по списку
-        var parties = tabs.Where(t => t.World is { Party.InParty: true } w && Ours(w.Party.LeaderWid, w.Party))
-            .GroupBy(t => t.World!.Party.LeaderWid)
+        // Наша пати: лидер из своих; таких несколько — где своих больше, при равенстве — чей лидер раньше по списку. Вкладка из моего
+        // списка участников — в моей пати, что бы ни показывал её снимок: он бывает старше моего (вылетевший лидер ещё 3 с «в пати»)
+        var mine = me.Party.InParty ? me.Party.Members.Select(m => m.Wid).ToHashSet() : [];
+        var parties = tabs.Select(t => (Tab: t, Info: mine.Contains(WidOf(t)) ? me.Party : t.World?.Party))
+            .Where(x => x.Info is { InParty: true } p && Ours(p.LeaderWid, p))
+            .GroupBy(x => x.Info!.LeaderWid)
             .Select(g => (Leader: g.Key, Count: g.Count(), Order: tabs.ToList().FindIndex(t => WidOf(t) == g.Key) is var i and >= 0 ? i : int.MaxValue))
             .OrderByDescending(p => p.Count).ThenBy(p => p.Order).ToList();
         uint? chosen = parties.Count > 0 ? parties[0].Leader : null;
@@ -94,8 +112,14 @@ public static class PartyKeeper
 
         var party = me.Party;
         memory.Since ??= now;
+        foreach (var old in memory.Accepts.Where(a => now - a.Value.At > TimeSpan.FromMinutes(2)).Select(a => a.Key).ToList())
+            memory.Accepts.Remove(old);
         if (party.InParty && now - memory.Since.Value < Grace)
             return Result(KeeperKind.None, "осматриваюсь: вкладки группы подключаются");
+        if (!party.InParty || chosen is not { } other || other == party.LeaderWid)
+            memory.SmallerSince = null;
+        if (!party.InParty || party.FreeLoot != false)
+            memory.RandomLootSince = null;
         if (party.InParty)
         {
             var leaderName = party.Members.FirstOrDefault(m => m.Wid == party.LeaderWid)?.Name;
@@ -103,14 +127,29 @@ public static class PartyKeeper
             if (!Ours(party.LeaderWid, party))
                 return Leave($"выхожу из чужой пати ({whose})", "из чужой пати");
             if (chosen is { } big && big != party.LeaderWid)
+            {
+                memory.SmallerSince ??= now;
+                if (now - memory.SmallerSince.Value < Hold)
+                    return Result(KeeperKind.None, "сверяю составы пати");
                 return Leave($"выхожу из меньшей пати своих (лидер {whose}) — собираемся в большей", "из меньшей пати своих");
+            }
+
             if (party.FreeLoot == false)
             {
-                if (party.Members.All(m => Ours(m.Wid, party)) && board.TryRebuild(group, now))
-                    return Leave("раздел лута у пати случайный, готовой его не сменить — выхожу, соберёмся заново со свободным", "пересобираю пати: лут не свободный");
-                warning = party.Members.All(m => Ours(m.Wid, party))
-                    ? "раздел лута у пати случайный и пересобрать её не вышло — оставляю как есть"
-                    : "раздел лута у пати случайный, в ней посторонние — оставляю как есть";
+                var leaderTab = tabs.FirstOrDefault(t => WidOf(t) == party.LeaderWid);
+                if (!party.Members.All(m => Ours(m.Wid, party)))
+                    warning = "раздел лута у пати случайный, в ней посторонние — оставляю как есть";
+                else if (leaderTab is not { Started: true, World: not null })
+                    warning = "раздел лута у пати случайный, но её лидер — вкладка без запущенного бота или не на связи — не пересобираю";
+                else
+                {
+                    memory.RandomLootSince ??= now;
+                    if (now - memory.RandomLootSince.Value < Hold)
+                        return Result(KeeperKind.None, "сверяю раздел лута пати");
+                    if (board.TryRebuild(group, myNick, now))
+                        return Leave("раздел лута у пати случайный, готовой его не сменить — выхожу, соберёмся заново со свободным", "пересобираю пати: лут не свободный");
+                    warning = "раздел лута у пати случайный, а пересборка не помогла (или была недавно) — оставляю как есть";
+                }
             }
         }
 
@@ -144,7 +183,7 @@ public static class PartyKeeper
             {
                 var w = tab.World;
                 if (!tab.Started)
-                    waiting.Add($"{tab.Nick}: бот не запущен");
+                    continue; // вкладка без запущенного бота не откликнется — ждать нечего
                 else if (w is null)
                     gone = true; // сколько его нет, пишет «нет на связи» (табло группы)
                 else if (inParty && w.Party.InParty && w.Party.LeaderWid == party.LeaderWid)
@@ -192,7 +231,8 @@ public static class PartyKeeper
                 // Старое приглашение (от прежней пати, висит до конца срока) принимать нельзя: ответ со старым номером теряется
                 if (sentAt is null || now - invite.Age < sentAt.Value - InviteSlack)
                     continue;
-                memory.Accepts.TryGetValue((invite.LeaderWid, invite.Id), out var tried);
+                var key = (invite.LeaderWid, invite.Id, sentAt.Value);
+                memory.Accepts.TryGetValue(key, out var tried);
                 if (tried.Tries >= AcceptTries)
                     continue;
                 if (tried.Tries > 0 && now - tried.At < AcceptRetry)
@@ -203,7 +243,7 @@ public static class PartyKeeper
 
                 return new KeeperDecision(KeeperKind.Accept, $"принимаю приглашение от {callerTab.Nick}")
                 {
-                    Action = new PartyAcceptAction(invite.LeaderWid, invite.Id, callerTab.Nick), Invite = (invite.LeaderWid, invite.Id), Warning = warning,
+                    Action = new PartyAcceptAction(invite.LeaderWid, invite.Id, callerTab.Nick), Invite = key, Warning = warning,
                     Log = $"принимаю приглашение в пати от {callerTab.Nick}" + (tried.Tries > 0 ? $" (попытка {tried.Tries + 1})" : ""),
                 };
             }

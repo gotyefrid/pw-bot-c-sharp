@@ -33,6 +33,12 @@ public class PartyKeeperTests
             public bool FreeLootNext { get; set; }
             public List<(uint Leader, uint Id, DateTime At)> Invites { get; } = [];
             public bool IgnoresAccepts { get; set; }
+            /// <summary>Снимок, который остальные видят после выхода из игры, пока он не устарел (на табло он живёт 3 с).</summary>
+            public WorldState? Frozen { get; set; }
+            public DateTime FrozenUntil { get; set; }
+            /// <summary>Остальные видят снимок этой вкладки на тик старше.</summary>
+            public bool Lag { get; set; }
+            public WorldState? Prev { get; set; }
         }
 
         public sealed class Party(uint leader)
@@ -106,9 +112,16 @@ public class PartyKeeperTests
             }
         }
 
-        public void LogOut(string nick)
+        /// <param name="staleSeconds">Сколько секунд остальные ещё видят последний снимок вышедшего (в игре — до 3 с).</param>
+        public void LogOut(string nick, double staleSeconds = 0)
         {
             var tab = By(nick);
+            if (staleSeconds > 0)
+            {
+                tab.Frozen = Snapshot(tab);
+                tab.FrozenUntil = Now + TimeSpan.FromSeconds(staleSeconds);
+            }
+
             tab.Online = false;
             Leave(tab.Wid);
         }
@@ -129,11 +142,21 @@ public class PartyKeeperTests
         }
 
         private IReadOnlyList<KeeperMate> Mates(Tab me)
-            => Tabs.Where(t => t.InGroup).Select(t => new KeeperMate(t.Nick, t.Started, t == me || t.Online ? Snapshot(t) : null)).ToList();
+            => Tabs.Where(t => t.InGroup).Select(t => new KeeperMate(t.Nick, t.Started, SeenBy(me, t))).ToList();
+
+        private WorldState? SeenBy(Tab me, Tab t)
+        {
+            if (t == me)
+                return Snapshot(t);
+            if (!t.Online)
+                return t.Frozen is { } frozen && Now < t.FrozenUntil ? frozen : null;
+            return t.Lag && t.Prev is { } prev ? prev : Snapshot(t);
+        }
 
         /// <summary>Один шаг: каждая запущенная вкладка на связи решает по своему снимку и отправляет команду; потом проходит 250 мс.</summary>
         public void Step()
         {
+            var starts = Tabs.Where(t => t.Online).ToDictionary(t => t, Snapshot);
             foreach (var tab in Tabs.Where(t => t.InGroup && t.Started && t.Online).ToList())
             {
                 PartyKeeper.Settle(Snapshot(tab), Mates(tab), Board);
@@ -149,6 +172,8 @@ public class PartyKeeperTests
                     m.LootSent = false;
             }
 
+            foreach (var start in starts)
+                start.Key.Prev = start.Value;
             Now += TimeSpan.FromMilliseconds(250);
         }
 
@@ -179,7 +204,7 @@ public class PartyKeeperTests
                     target.Invites.Add((tab.Wid, Seq(tab.Wid), Now));
                     break;
                 case PartyAcceptAction:
-                    var (leader, id) = decision.Invite!.Value;
+                    var (leader, id, _) = decision.Invite!.Value;
                     if (tab.IgnoresAccepts || PartyOf(tab.Wid) is not null || !tab.Invites.Any(i => i.Leader == leader && i.Id == id && Now - i.At < TimeSpan.FromSeconds(20)))
                         break;
                     if (Seq(leader) != id)
@@ -411,7 +436,7 @@ public class PartyKeeperTests
     }
 
     [Theory]
-    [InlineData("stopped", "бот не запущен")]
+    [InlineData("stopped", "в группе больше никого нет")]
     [InlineData("offline", "жду вернувшихся")]
     [InlineData("map", "на другой карте")]
     [InlineData("party", "ещё в другой пати")]
@@ -562,12 +587,143 @@ public class PartyKeeperTests
             sim.Join(0x100, 0x200, free: false);
             sim.Join(0x100, 0x300, free: false);
             sim.Sent.Clear();
-            sim.Run(2);
+            sim.Run(4);
             rebuilt.Add(sim.Sent.Any(s => s.Contains("выйти")));
             sim.Now += TimeSpan.FromMinutes(1);
         }
 
         Assert.Equal([true, true, false, false], rebuilt);
+    }
+
+    [Fact]
+    public void Leader_logged_out_old_snapshot_and_lagging_tab_do_not_break_the_party()
+    {
+        var sim = Three(out _, out _, out var c);
+        sim.Run(10);
+        Assert.True(sim.InSameParty("Альфа", "Бета", "Гамма"));
+        c.Lag = true; // снимок Гаммы у остальных запаздывает на тик
+
+        // Альфа закрыл клиент: сервер передал лидерство Бете, а снимок Альфы у остальных ещё 3 с «в пати, лидер Альфа»
+        sim.LogOut("Альфа", staleSeconds: 3);
+        var before = sim.Sent.Count;
+        sim.Run(8);
+
+        Assert.DoesNotContain(sim.Sent.Skip(before), s => s.Contains("выйти"));
+        Assert.True(sim.InSameParty("Бета", "Гамма"));
+        Assert.Equal(0x200u, sim.PartyOf(0x300)!.Leader);
+    }
+
+    [Fact]
+    public void Smaller_party_is_left_only_when_it_stays_smaller_for_two_seconds()
+    {
+        var sim = Three(out _, out _, out _);
+        sim.Join(0x100, 0x100);
+        sim.Join(0x100, 0x200);
+        sim.Join(0x300, 0x300);
+        sim.Join(0x300, 0x400, true);
+        sim.Add("Дельта", 0x400);
+        sim.Board.Report("Дельта", Group, true);
+
+        sim.Step();
+        Assert.DoesNotContain(sim.Sent, s => s.Contains("выйти"));
+        Assert.Contains(sim.Decisions, d => d.Status.Contains("сверяю составы"));
+        sim.Run(3);
+        Assert.Contains("Гамма: выйти из пати", sim.Sent);
+    }
+
+    [Fact]
+    public void Invite_resent_with_same_number_after_three_failures_is_accepted_when_the_guest_recovers()
+    {
+        var sim = new Sim();
+        sim.Add("Альфа", 0x100);
+        var b = sim.Add("Бета", 0x200);
+        sim.Board.Report("Альфа", Group, true);
+        sim.Board.Report("Бета", Group, true);
+        b.IgnoresAccepts = true;
+
+        sim.Run(15);
+        Assert.Equal(3, sim.Sent.Count(s => s.StartsWith("Бета: принять")));
+        b.IgnoresAccepts = false;
+        sim.Run(40);
+
+        // Номер приглашения тот же (пати у лидера не распадалась), но это уже другое приглашение: три попытки — заново
+        Assert.True(sim.InSameParty("Альфа", "Бета"));
+        Assert.Equal(4, sim.Sent.Count(s => s.StartsWith("Бета: принять")));
+    }
+
+    [Fact]
+    public void Random_loot_rebuild_that_did_not_help_is_not_repeated_in_the_same_episode()
+    {
+        var sim = Three(out _, out _, out _);
+        for (var circle = 0; circle < 3; circle++)
+        {
+            foreach (var t in sim.Tabs)
+                sim.Leave(t.Wid);
+            sim.Join(0x100, 0x100, free: false);
+            sim.Join(0x100, 0x200, free: false);
+            sim.Join(0x100, 0x300, free: false);
+            sim.Sent.Clear();
+            sim.Run(4);
+
+            // Первый круг — пересборка; следующие без паузы — команда лута «не помогла», выходить больше нельзя
+            Assert.Equal(circle == 0, sim.Sent.Any(s => s.Contains("выйти")));
+        }
+    }
+
+    [Fact]
+    public void Random_loot_is_not_rebuilt_when_it_is_seen_for_less_than_two_seconds()
+    {
+        var sim = Three(out _, out _, out _);
+        sim.Join(0x100, 0x100, free: false);
+        sim.Join(0x100, 0x200, free: false);
+        sim.Join(0x100, 0x300, free: false);
+
+        sim.Run(1);
+        sim.PartyOf(0x100)!.Free = true; // у только что созданной пати поле лута на миг было нулевым
+        sim.Run(6);
+
+        Assert.DoesNotContain(sim.Sent, s => s.Contains("выйти"));
+    }
+
+    [Fact]
+    public void Random_loot_party_led_by_a_stopped_tab_is_not_rebuilt_only_warned()
+    {
+        var sim = Three(out var a, out _, out _);
+        sim.Join(0x100, 0x100, free: false);
+        sim.Join(0x100, 0x200, free: false);
+        sim.Join(0x100, 0x300, free: false);
+        a.Started = false;
+
+        sim.Run(10);
+
+        Assert.DoesNotContain(sim.Sent, s => s.Contains("выйти"));
+        Assert.True(sim.InSameParty("Альфа", "Бета", "Гамма"));
+        Assert.Contains(sim.Decisions, d => d.Warning is { } w && w.Contains("не запущен"));
+    }
+
+    [Fact]
+    public void Stopped_tabs_are_not_a_reason_to_wait_and_party_counts_as_assembled()
+    {
+        var sim = Three(out _, out _, out var c);
+        sim.Run(10);
+        c.Started = false;
+
+        sim.Run(1);
+
+        // Решают двое запущенных: решение Альфы — предпоследнее
+        Assert.Equal("пати собрана", sim.Decisions[sim.Decisions.Count - 2].Status);
+    }
+
+    [Fact]
+    public void Old_accept_records_are_dropped()
+    {
+        var sim = Three(out var a, out _, out _);
+        a.Memory.Accepts[(0x1, 1, sim.Now)] = (1, sim.Now - TimeSpan.FromMinutes(3));
+        a.Memory.Accepts[(0x1, 2, sim.Now)] = (1, sim.Now);
+
+        sim.Step();
+
+        Assert.Single(a.Memory.Accepts);
     }
 
     [Fact]
