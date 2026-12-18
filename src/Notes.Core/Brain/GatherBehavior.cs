@@ -33,7 +33,7 @@ namespace Notes.Core.Brain;
 /// (считаем только время, пока ждём его сами) — к ресурсу без пета, как раньше.
 /// Пет уже призван (остался после боя), а у ресурса такие мобы — он нужен так же: не отзываем до конца ресурса. Мы в полёте, а пет и
 /// сторожа наземные — у края агра садимся той же посадкой (не в агр, не в воду) и идём к ресурсу пешком (не взлетаем, пока сторож
-/// здесь). Сели, пет призван — наземного сторожа сначала убивает бой по просьбе сбора (<see cref="FightState.Prey"/>), а не мы
+/// здесь). Сели, пет призван — наземного сторожа сначала убивает бой по просьбе сбора (<see cref="FightState.Orders"/>), а не мы
 /// первыми в агре: к ресурсу идём, когда сторожа убиты.
 /// </para>
 /// <para>
@@ -449,7 +449,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     private uint? _pathFor;
     private List<Position> _path = [];
 
-    // Сели ради наземного сторожа, пет призван — до подхода к ресурсу просим бой убить сторожа (FightState.Prey, как ассист и задания):
+    // Сели ради наземного сторожа, пет призван — до подхода к ресурсу просим бой убить сторожа (заявка на доске FightState.Orders, с «пет первым»):
     // бьёт бой из «Общего» (подойти, скилл, приказ пету), а не мы, входя в агр первыми. Сторожей по одному, ближайший к ресурсу первым;
     // опасных (уход) и толпу (> MaxCrowd — ресурс пропускает Safe) не просим. Просьба снимается: сторож убит или пропал, ресурс сменился
     // или пропал, бой не взялся за него PreyLimit (бросил — «не нужен»). true — просьба стоит, ход боя
@@ -477,7 +477,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         }
 
         var margin = c.Settings.Walk.AggroMargin;
-        if (_landFor != resource.Id || _petGaveUp || w.Host.Flying != false || w.Host.InWater == true || c.Fight.Prey != 0
+        if (_landFor != resource.Id || _petGaveUp || w.Host.Flying != false || w.Host.InWater == true
             || !c.Settings.Pet.Enabled || w.Pet is not { IsSummoned: true }
             || w.Mobs.Any(m => DangerZones.Aggressive(m) && DangerZones.Inside(m, w.Host.Position, margin)))
             return false;
@@ -494,8 +494,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
 
         _walk.Stop(c);
         (_prey, _preyFor, _preyAt) = (guard.Wid, resource.Id, c.Now);
-        c.Fight.Prey = guard.Wid;
-        c.Fight.PetLeads = true;
+        c.Fight.Orders.Ask(new FightOrder(this, guard.Wid, FightRank.Own, PetFirst: true));
         c.Log.Info($"{resource.Name}: сторож {guard.Name} в {guard.Position.HorizontalDistanceTo(resource.Position):0} м от ресурса — прошу бой убить его с петом, пока я вне агра");
         Status = "сторож у ресурса — его бьёт бой с петом";
         return true;
@@ -505,9 +504,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     {
         if (_prey == 0)
             return;
-        if (c.Fight.Prey == _prey)
-            c.Fight.Prey = 0;
-        c.Fight.PetLeads = false;
+        c.Fight.Orders.Withdraw(this);
         _prey = 0;
     }
 

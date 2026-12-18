@@ -12,7 +12,7 @@ using Xunit;
 
 namespace Notes.Tests.Brain;
 
-/// <summary>Бой по просьбе (<see cref="FightState.Prey"/>) с признаком «первым идёт пет» (<see cref="FightState.PetLeads"/>) и без него.</summary>
+/// <summary>Бой по заявке (<see cref="FightState.Orders"/>) с признаком «первым идёт пет» (<see cref="FightOrder.PetFirst"/>) и без него.</summary>
 public class PetLeadsFightTests
 {
     private const uint WolfWid = 0x80000001;
@@ -39,7 +39,7 @@ public class PetLeadsFightTests
 
         public bool Tick(BrainContext c)
         {
-            (c.Fight.Prey, c.Fight.PetLeads) = (WolfWid, PetLeads);
+            c.Fight.Orders.Ask(new FightOrder(this, WolfWid, FightRank.Own, PetLeads));
             return false;
         }
 
