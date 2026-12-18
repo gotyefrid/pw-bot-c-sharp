@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using Newtonsoft.Json.Linq;
 using Notes.Core.Control;
@@ -40,6 +41,11 @@ internal static class QuestCommands
             catch (ControlException)
             {
                 // Задания у него нет или задания не читаются — правило не для него
+            }
+            catch (Exception e)
+            {
+                // Своё правило уже стоит: сбой у другого участника ответ не роняет
+                other.WindowLog.Warning($"{who} (для группы): не вышло — {e.Message}");
             }
         }
         reply["group"] = group;
