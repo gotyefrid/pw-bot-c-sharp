@@ -1260,6 +1260,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
             var killer = _killer = new KillerLog(_logger.For(LogSources.Brain), _profile.Data.Chat.KilledBy, _profile.Data.Chat.PetDied);
             killer.Noted += _incidents.Mark;
             connection.WorldUpdated += killer.Observe;
+            connection.WorldUpdated += PartyErrorLog.ForClient(_logger.For(LogSources.Brain), client.ExePath, _profile.Data).Observe;
             _notifier = new ChatNotifier(_profile.Data.Chat.Channels, () => _config.App.ChatNotify, Notify) { Active = IsRunning };
             connection.WorldUpdated += _notifier.Observe;
             // «Следовать»: помощники других вкладок смотрят снимки главного

@@ -854,6 +854,11 @@ public sealed class ChatOffsets
     public string KilledBy { get; init; } = "";
     /// <summary>Фраза игры после гибели пета (кто убил, не пишет). Пусто — не знаем.</summary>
     public string PetDied { get; init; } = "";
+    /// <summary>
+    /// Номера ошибок сервера про пати — строк configs\server_error.txt клиента: их текст игра пишет в чат, бот — в лог вкладки
+    /// (<see cref="World.PartyErrorLog"/>). Пусто — не проверено.
+    /// </summary>
+    public List<uint> PartyErrors { get; init; } = new();
     /// <summary>Номера каналов, о сообщениях в которых бот может сообщить в Telegram.</summary>
     public ChatChannels Channels { get; init; } = new();
 }

@@ -34,6 +34,27 @@ public sealed class UiStrings
         return new UiStrings(strings);
     }
 
+    /// <summary>
+    /// Тексты ошибок сервера: element\configs.pck → configs\server_error.txt, те же строки «номер "текст"» (номер — код ошибки).
+    /// Не прочитались — null и причина в <paramref name="problem"/>.
+    /// </summary>
+    public static UiStrings? LoadServerErrors(string gameDirectory, PckFormat format, out string? problem)
+    {
+        var pck = Path.Combine(gameDirectory, "configs.pck");
+        try
+        {
+            problem = null;
+            if (File.Exists(pck) && PckArchive.ReadFile(pck, @"\server_error.txt", format) is { } data)
+                return Parse(Encoding.Unicode.GetString(data));
+            problem = $"нет server_error.txt в {pck}";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            problem = $"не прочитать ошибки сервера: {e.Message}";
+        }
+        return null;
+    }
+
     /// <summary>Архивы окон, где лежит ingame.stf, если отдельного файла в папке нет (у PW Classic — только там).</summary>
     private static readonly string[] Archives = ["interfaces.pck", "interfaces2.pck"];
 
