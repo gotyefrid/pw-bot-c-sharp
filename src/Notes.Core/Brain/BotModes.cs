@@ -121,12 +121,16 @@ public static class BotModes
     // Пет не призвался (после телепорта в город так бывает) — не звать снова 30 с
     private static readonly TimeSpan PetPause = TimeSpan.FromSeconds(30);
 
+    // Точка медитации из настроек («Общее → Медитация»): её передают режимы, где перс может уйти к ней (фарм, обход); квесты не передают —
+    // ход держат задания, к точке за сотни метров перс не уводится
+    private static FarmPoint? MeditationPoint(BrainContext c) => c.Settings.Meditation.FindPoint();
+
     // Квесты: «центра фарма» нет — ни пет, ни медитация никуда не ведут перса (место запуска бота — не его дом); ход остаётся у заданий
     private static BotBrain LevelUp(BrainContext context, QuestGuide guide)
     {
         var quests = new QuestBehavior(guide);
         return new BotBrain(context,
-            [new SurvivalBehavior(), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(usePoint: false), new TicketBehavior(), new CombatBehavior(defendOnly: true), new LootBehavior(),
+            [new SurvivalBehavior(), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true), new LootBehavior(),
              new GameDialogBehavior(), quests],
             main: quests);
     }
@@ -160,7 +164,7 @@ public static class BotModes
         var combat = new CombatBehavior(area: home.InArea);
         var afterDeath = new DeathReturnBehavior(home.FarmSpot);
         return new BotBrain(context,
-            [home, afterDeath, new RepairBehavior(home.FarmSpot), new StartTripBehavior(), new ExpDrainBehavior(new DeathDrain(afterDeath), home.FarmSpot), new SurvivalBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(home), new PetSkillBehavior(), new PetBehavior(home.Center), new MeditationBehavior(home.FarmSpot), new TicketBehavior(), new StashBehavior(), new GatherBehavior(tools, new FarmAreaScope(home)),
+            [home, afterDeath, new RepairBehavior(home.FarmSpot), new StartTripBehavior(), new ExpDrainBehavior(new DeathDrain(afterDeath), home.FarmSpot), new SurvivalBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(home), new PetSkillBehavior(), new PetBehavior(home.Center), new MeditationBehavior(home.FarmSpot, MeditationPoint), new TicketBehavior(), new StashBehavior(), new GatherBehavior(tools, new FarmAreaScope(home)),
              combat, new LootBehavior(), new ReturnBehavior(home)],
             main: combat);
     }
@@ -178,7 +182,7 @@ public static class BotModes
         var route = new RouteBehavior(tools, routeStart);
         return new BotBrain(context,
             [new DeathReturnBehavior(route.AfterDeath), new RepairBehavior(_ => null), new SurvivalBehavior(), new UselessCastBehavior(), new EscapeBehavior(route), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(stepAside: true),
-             new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new GatherBehavior(tools, route, petAhead: true), combat, new LootBehavior(), route],
+             new MeditationBehavior(seat: MeditationPoint), new TicketBehavior(), new StashBehavior(), new GatherBehavior(tools, route, petAhead: true), combat, new LootBehavior(), route],
             main: combat);
     }
 }

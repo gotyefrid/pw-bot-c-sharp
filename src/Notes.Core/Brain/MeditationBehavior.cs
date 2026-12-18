@@ -20,9 +20,9 @@ namespace Notes.Core.Brain;
 /// </summary>
 /// <param name="back">Куда вернуться после медитации; null (по умолчанию) — никуда: дальше ведёт главный в режиме (задание, точка маршрута).
 /// Фарм мобов передаёт центр фарма.</param>
-/// <param name="usePoint">Лететь к точке медитации из настроек; false — садиться только на месте (задания: ход держат они, к точке за сотни
-/// метров перс не уводится).</param>
-public sealed class MeditationBehavior(Func<BrainContext, Spot?>? back = null, bool usePoint = true) : IBehavior
+/// <param name="seat">Точка медитации, к которой лететь; null (по умолчанию) — садиться только на месте (задания: ход держат они, к точке за
+/// сотни метров перс не уводится). Какую точку брать, решает режим: фарм и обход передают точку из настроек («Общее → Медитация»).</param>
+public sealed class MeditationBehavior(Func<BrainContext, Spot?>? back = null, Func<BrainContext, FarmPoint?>? seat = null) : IBehavior
 {
     /// <summary>Не сели — столько ждём перед новой попыткой.</summary>
     public static readonly TimeSpan RetryPause = TimeSpan.FromSeconds(3);
@@ -115,19 +115,19 @@ public sealed class MeditationBehavior(Func<BrainContext, Spot?>? back = null, b
         }
 
         // Где сесть: точка медитации (если не долетели в этот раз — здесь); в воздухе над местом — сесть на землю
-        var point = _here || !usePoint ? null : s.FindPoint();
-        var seat = point is not null ? new Spot(point.Position, TripEnd.Ground) : new Spot(host.Position, TripEnd.Ground);
-        if (point is not null && !Trip.There(c, seat))
+        var point = _here ? null : seat?.Invoke(c);
+        var spot = point is not null ? new Spot(point.Position, TripEnd.Ground) : new Spot(host.Position, TripEnd.Ground);
+        if (point is not null && !Trip.There(c, spot))
         {
             c.Log.Info($"Медитация: {why} — к точке «{point.Name}» ({host.Position.HorizontalDistanceTo(point.Position):0} м)");
-            return StartTrip(c, seat, c.Settings.Meditation.FlightHeight * 10, toSeat: true);
+            return StartTrip(c, spot, c.Settings.Meditation.FlightHeight * 10, toSeat: true);
         }
 
         // Сесть здесь: поход водителя «в воздухе, сесть» к себе
         if (host.Flying == true)
         {
             c.Log.Info($"Медитация: {why} — сажусь на землю");
-            return StartTrip(c, seat, 0, toSeat: true);
+            return StartTrip(c, spot, 0, toSeat: true);
         }
 
         c.Log.Info($"Медитация: {why} — сажусь");

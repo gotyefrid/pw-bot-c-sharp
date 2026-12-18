@@ -205,6 +205,20 @@ public class MeditationBehaviorTests
         Assert.False(_world.Flying);
     }
 
+    // Обход передаёт точку медитации из настроек, как фарм: сесть у неё, а не на месте
+    [Fact]
+    public void InGatherModeFliesToMeditationPointFromSettings()
+    {
+        _mode = BotMode.GatherResources;
+        _settings.Meditation.Points = [FarmPoint.At("Медитация 1", new Position(300, 0, 0))];
+        _settings.Meditation.Point = "Медитация 1";
+        _world.Hp = 200;
+
+        TickUntil(() => _world.Sitting == true);
+
+        Assert.Equal("drive (300,0; 0,0; h 0,0) воздух сесть — места медитации", _actions.Calls[0]);
+    }
+
     [Fact]
     public void AfterMeditationReturnsToAirFarm()
     {
