@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
@@ -651,6 +651,37 @@ public class BrainScenarioTests
         Tick();
 
         Assert.Equal($"select {inside.Wid:X}", LastCall);
+    }
+
+    // Радиус фарма — по прямой, с высотой: моб на скале (рядом по карте, но высоко) — вне радиуса
+    [Fact]
+    public void MobOnCliffOutsideFarmRadiusByHeightIsIgnored()
+    {
+        _settings.Target.KillMobs = true;
+        _settings.Target.FarmRadius = 30;
+        _world.Npcs.Add(new NpcInfo(0, 0x80000001, NpcKind.Mob, NpcState.Standing, 0, new Position(10, 40, 0), "Волк", 0));
+        var inside = _world.AddMob(0x80000002, "Волк", 25);
+
+        Tick();
+
+        Assert.Equal($"select {inside.Wid:X}", LastCall);
+    }
+
+    // Перс, висящий высоко над центром, из радиуса не «выпадает»: поза у фарма и возврат считают его по плоскости, как раньше
+    // (по высоте перс, вися в воздухе над землёй-центром, оказался бы «вне радиуса» и поза его бы не поправила)
+    [Fact]
+    public void HostFlyingHighAboveGroundCenterIsStillInsideRadius()
+    {
+        FarmAt(0, radius: 30);
+        _world.Position = new Position(5, 60, 0);
+        _world.Flying = true;
+
+        for (var i = 0; i < 20; i++)
+            Tick();
+
+        // Центр на земле, а перс в воздухе — садится (поза у фарма), а не стоит «вне радиуса»
+        Assert.Contains("fly-toggle", _actions.Calls);
+        Assert.DoesNotContain(_log, e => e.Message.Contains("Вне радиуса фарма"));
     }
 
     [Fact]

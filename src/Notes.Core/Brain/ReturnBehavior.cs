@@ -69,7 +69,7 @@ public sealed class ReturnBehavior(FarmHome home) : IBehavior
         }
 
         var distance = w.Host.Position.HorizontalDistanceTo(center);
-        var inside = home.InArea(c, w.Host.Position);
+        var inside = home.HostInArea(c, w.Host.Position);
         var below = BelowAirCenter(c, center);
         if (c.Settings.Target.FarmRadius <= 0 || (inside && distance <= NearCenter && !below) || c.Now < _nextTry || c.Runner.BodyBusy(w) is not null)
             return false;

@@ -7,7 +7,7 @@ namespace Notes.Core.Brain;
 /// <summary>
 /// «Дом» фарма мобов: центр фарма — выбранная сохранённая точка, иначе место, где перс стоял при «Старт» (запоминается на первом
 /// ходу, в том числе мёртвым, и при первом вопросе; <see cref="Reset"/> забывает) — и радиус фарма от него. Есть только в режиме
-/// «Бить мобов»: его ответы (<see cref="Center"/>, <see cref="FarmSpot"/>, <see cref="InArea"/>) режим отдаёт тем поведениям, которым
+/// «Бить мобов»: его ответы (<see cref="Center"/>, <see cref="FarmSpot"/>, <see cref="InArea"/>, <see cref="HostInArea"/>) режим отдаёт тем поведениям, которым
 /// «домой» значит «на фарм». В остальных режимах точки старта нет вовсе — спросить её не у кого, куда идти после дела, говорит сам
 /// режим (задание, точка маршрута, главный персонаж). Ещё пишет «Центр фарма: …» в лог при старте и когда сменили точку или радиус;
 /// стоит в наборе первым, чтобы смотреть на каждом снимке; ход не занимает и в игре ничего не делает.
@@ -29,8 +29,21 @@ public sealed class FarmHome : IBehavior, IDeathBehavior
     /// </summary>
     public Spot? FarmSpot(BrainContext c) => c.Settings.Target.SelectedFarmPoint is { } p ? new Spot(p.Position, BrainContext.SpotEnd(p)) : new Spot(Start(c), TripEnd.Ground);
 
-    /// <summary>Точка в радиусе фарма от центра (или радиус не задан).</summary>
+    /// <summary>
+    /// Моб или ресурс в радиусе фарма от центра (или радиус не задан). По прямой, с высотой, как предел погони заявок на бой:
+    /// моб на скале или в ущелье дальше радиуса не берётся, даже если по карте рядом.
+    /// </summary>
     public bool InArea(BrainContext c, Position point)
+    {
+        var radius = c.Settings.Target.FarmRadius;
+        return radius <= 0 || Center(c) is not { } center || point.DistanceTo(center) <= radius;
+    }
+
+    /// <summary>
+    /// Сам перс стоит в радиусе фарма (или радиус не задан) — по плоскости: перс может висеть над землёй, а центр лежать ниже,
+    /// и по высоте «вне радиуса» тут не бывает (возврат в центр иначе гонял бы по кругу).
+    /// </summary>
+    public bool HostInArea(BrainContext c, Position point)
     {
         var radius = c.Settings.Target.FarmRadius;
         return radius <= 0 || Center(c) is not { } center || point.HorizontalDistanceTo(center) <= radius;
