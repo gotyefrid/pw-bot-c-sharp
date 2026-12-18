@@ -1,5 +1,6 @@
 using System.Linq;
 using Notes.Core.Brain;
+using Notes.Core.World;
 using Xunit;
 
 namespace Notes.Tests.Brain;
@@ -105,5 +106,24 @@ public class FightOrdersTests
         _orders.Clear();
 
         Assert.False(_orders.Any);
+    }
+
+    [Fact]
+    public void Covers_DistanceFromAnchorWithHeight_AndMargin()
+    {
+        var order = new FightOrder(_a, 1, FightRank.Own, Anchor: new Position(0, 0, 0), Radius: 10);
+
+        Assert.True(order.Covers(new Position(6, 0, 8)));
+        Assert.False(order.Covers(new Position(6, 0, 9)));
+        // По плоскости 6, а с высотой 20 — вне круга
+        Assert.False(order.Covers(new Position(6, 19, 0)));
+        Assert.True(order.Covers(new Position(6, 19, 0), margin: 10));
+    }
+
+    [Fact]
+    public void Covers_NoAnchorOrNoRadius_AlwaysYes()
+    {
+        Assert.True(new FightOrder(_a, 1, FightRank.Own).Covers(new Position(1000, 0, 0)));
+        Assert.True(new FightOrder(_a, 1, FightRank.Own, Anchor: new Position(0, 0, 0)).Covers(new Position(1000, 0, 0)));
     }
 }

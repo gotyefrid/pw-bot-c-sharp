@@ -173,13 +173,18 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         return c.Submit(new SelectTargetAction(mob));
     }
 
-    // Верхняя заявка, которую сейчас можно исполнить: моб виден, жив, не брошен боем и не из тех, с кем не дерёмся. Не исполнить —
-    // пропускаем, берём следующую (сама заявка остаётся: снимает её только хозяин)
+    // Моб, с которым бой уже идёт, из заявки уходит за предел погони на столько дальше радиуса — только тогда бой его отпускает
+    // (не дёргаемся на границе); новый моб берётся строго в радиусе
+    private const float LeashMargin = 5f;
+
+    // Верхняя заявка, которую сейчас можно исполнить: моб виден, жив, не брошен боем, не из тех, с кем не дерёмся, и в пределе погони
+    // заявки. Не исполнить — пропускаем, берём следующую (сама заявка остаётся: снимает её только хозяин; вернулся в круг — снова годна)
     private (FightOrder? Order, NpcInfo? Mob) Asked(BrainContext c)
     {
         var current = c.Fight.Phase == FightPhase.Fighting ? c.Fight.Mob : 0;
         foreach (var order in c.Fight.Orders.ByImportance(current))
-            if (c.World.Mobs.FirstOrDefault(m => m.Wid == order.Wid && !m.IsDead && !_gaveUp.ContainsKey(m.Wid) && !Leaves(c, m)) is { } mob)
+            if (c.World.Mobs.FirstOrDefault(m => m.Wid == order.Wid && !m.IsDead && !_gaveUp.ContainsKey(m.Wid) && !Leaves(c, m)
+                                                 && order.Covers(m.Position, m.Wid == current ? LeashMargin : 0)) is { } mob)
                 return (order, mob);
         return (null, null);
     }
@@ -232,7 +237,11 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         // бросаем и снимаем цель; на следующем ходу берём верхнюю заявку
         if (_order is not null && ThreatOf(c, mob) == Threat.None && Asked(c).Mob?.Wid != mob.Wid)
         {
-            c.Log.Info($"{name}: больше не нужен — бросаю бой");
+            // Заявка стоит, но моб ушёл за предел погони (его увели, он бежит домой) — не гонимся; вернётся в круг — заявка снова годна
+            if (c.Fight.Orders.Of(_order.Owner) is { Anchor: { } anchor } live && live.Wid == mob.Wid && !live.Covers(mob.Position, LeashMargin))
+                c.Log.Info($"{name}: ушёл за предел ({anchor.DistanceTo(mob.Position):0} м от места, можно {live.Radius:0}) — не гонюсь");
+            else
+                c.Log.Info($"{name}: больше не нужен — бросаю бой");
             fight.Abort();
             return c.Submit(new UnselectAction());
         }

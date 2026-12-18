@@ -205,4 +205,109 @@ public class FightOrderCombatTests
 
         Select(WolfWid);
     }
+
+    // ── Предел погони ────────────────────────────────────────────────────────
+
+    // Заявка с пределом: от точки (0, 0, 0) не дальше radius метров — как скажет проситель
+    private void AskLeashed(Asker who, uint wid, float radius, FightRank rank = FightRank.Own)
+        => Orders.Ask(new FightOrder(who, wid, rank, Anchor: new Position(0, 0, 0), Radius: radius));
+
+    private void MoveMob(uint wid, Position to) => _world.Replace(_world.Npcs.Single(n => n.Wid == wid), m => m with { Position = to });
+
+    [Fact]
+    public void Leash_MobOutsideIsNotTaken_ThenTakenWhenBack()
+    {
+        // Кабан в 8 м, предел 6 м
+        AskLeashed(_own, BoarWid, 6);
+        for (var i = 0; i < 4; i++)
+            Tick();
+        Assert.Empty(_actions.Calls);
+
+        MoveMob(BoarWid, new Position(5, 0, 0));
+        Select(BoarWid);
+    }
+
+    [Fact]
+    public void Leash_MobOutsideSkippedForNextOrder()
+    {
+        AskLeashed(_together, BoarWid, 6, FightRank.Together);
+        AskLeashed(_own, WolfWid, 6);
+
+        Select(WolfWid);
+    }
+
+    [Fact]
+    public void Leash_MobRunsOffNotHittingUs_ReleasedAndTargetCleared_TakenAgainWhenBack()
+    {
+        AskLeashed(_own, WolfWid, 6);
+        Select(WolfWid);
+        Tick();
+        _actions.Calls.Clear();
+
+        // Запас 5 м: в 10 м (6 + 5 = 11) ещё бьём
+        MoveMob(WolfWid, new Position(10, 0, 0));
+        Tick();
+        Assert.DoesNotContain("unselect", _actions.Calls);
+        Assert.True(_context.Fight.Busy);
+
+        MoveMob(WolfWid, new Position(12, 0, 0));
+        Tick();
+        Assert.Contains("unselect", _actions.Calls);
+        Assert.False(_context.Fight.Busy);
+        Assert.Contains(_log, e => e.Message.Contains("ушёл за предел") && e.Message.Contains("не гонюсь"));
+        // Заявка остаётся: снимает её только хозяин
+        Assert.NotNull(Orders.Of(_own));
+
+        // В зоне запаса (6–11 м) заново не берём, вернулся в радиус — берём
+        _world.TargetWid = 0;
+        _actions.Calls.Clear();
+        MoveMob(WolfWid, new Position(9, 0, 0));
+        for (var i = 0; i < 3; i++)
+            Tick();
+        Assert.Empty(_actions.Calls);
+
+        MoveMob(WolfWid, new Position(5, 0, 0));
+        Select(WolfWid);
+    }
+
+    [Fact]
+    public void Leash_MobHitsUs_ChasedAnywhere()
+    {
+        AskLeashed(_own, WolfWid, 6);
+        Select(WolfWid);
+        _world.Replace(_world.Npcs.Single(n => n.Wid == WolfWid), m => m with { TargetWid = FakeWorld.HostWid, State = NpcState.Attacking });
+
+        MoveMob(WolfWid, new Position(40, 0, 0));
+        Tick();
+        Tick();
+
+        Assert.DoesNotContain("unselect", _actions.Calls);
+        Assert.Equal(WolfWid, _context.Fight.Mob);
+    }
+
+    [Fact]
+    public void Leash_NoAnchor_ChasedAnyDistanceAsBefore()
+    {
+        Ask(_own, WolfWid, FightRank.Own);
+        Select(WolfWid);
+
+        MoveMob(WolfWid, new Position(60, 0, 0));
+        Tick();
+        Tick();
+
+        Assert.DoesNotContain("unselect", _actions.Calls);
+        Assert.Equal(WolfWid, _context.Fight.Mob);
+    }
+
+    [Fact]
+    public void Leash_CountsHeight_MobOnCliffAbovePlaneCircleIsOutside()
+    {
+        // По плоскости волк в 5 м, но он этажом выше (40 м): с высотой это 40 м — вне предела 20 м
+        MoveMob(WolfWid, new Position(5, 40, 0));
+        AskLeashed(_own, WolfWid, 20);
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.Empty(_actions.Calls);
+    }
 }

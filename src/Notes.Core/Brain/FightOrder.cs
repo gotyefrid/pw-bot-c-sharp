@@ -1,3 +1,5 @@
+using Notes.Core.World;
+
 namespace Notes.Core.Brain;
 
 /// <summary>Насколько важна заявка на бой: выше — бой берёт раньше (напавшие выше любых заявок, это правило самого боя).</summary>
@@ -19,4 +21,13 @@ public enum FightRank
 /// <param name="Rank">Важность.</param>
 /// <param name="PetFirst">Пет идёт первым, перс ждёт вне агра (сторож у ресурса): бой шлёт пету приказ и не подходит, пока моб
 /// не взял в цель нас или пета.</param>
-public sealed record FightOrder(IBehavior Owner, uint Wid, FightRank Rank, bool PetFirst = false);
+/// <param name="Anchor">Предел погони: от какого места гнаться за мобом не дальше <paramref name="Radius"/>. null — предела нет.</param>
+/// <param name="Radius">Предел погони, м (по прямой, с высотой); 0 — предела нет. Радиус берёт проситель из настроек своего режима.</param>
+public sealed record FightOrder(IBehavior Owner, uint Wid, FightRank Rank, bool PetFirst = false, Position? Anchor = null, float Radius = 0)
+{
+    /// <summary>
+    /// Моб в точке <paramref name="mob"/> в пределе погони (<paramref name="margin"/> — запас, чтобы бой с мобом на границе не дёргался).
+    /// Меряем моба, а не перса: перс подходит к нему на дальность удара, значит остаётся в том же круге. Нет предела — всегда да.
+    /// </summary>
+    public bool Covers(Position mob, float margin = 0) => Anchor is not { } anchor || Radius <= 0 || anchor.DistanceTo(mob) <= Radius + margin;
+}
