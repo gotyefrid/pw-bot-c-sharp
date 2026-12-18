@@ -231,6 +231,7 @@ public sealed class BotSettings
         Quests.SkipNames = MobNameFilter.Clean(Quests.SkipNames);
         Quests.PinnedNames = MobNameFilter.Clean(Quests.PinnedNames);
         Quests.ForceNames = MobNameFilter.Clean(Quests.ForceNames);
+        Quests.StoneNames = MobNameFilter.Clean(Quests.StoneNames);
         Follow.Leader = Follow.Leader?.Trim() ?? "";
         Follow.Distance = Clamp(Follow.Distance, FollowSettings.MinDistance, FollowSettings.MaxDistance);
         Walk.AggroMargin = Clamp(Walk.AggroMargin, 0, 30);
@@ -584,6 +585,17 @@ public sealed class QuestSettings : SettingsPart
         "Рудокоп", "Небо иллюзий", "Небо наваждений", "Странствующий дух", "Пять стихий", "Сила зооморфов", "[24]Дилемма банкира",
         "Расширение гардероба", "Склад", "[40]Увелич. сумки (отвяз.)", "[40]Увелич. сумки (привяз.)",
     ];
+
+    /// <summary>Камни души, которые бывают наградой на выбор: названия без уровня — как в профиле (<c>rewardGear.stones</c>).</summary>
+    public static readonly string[] StoneChoices = ["Рубиновый камень", "Сапфировый камень", "Янтарный камень", "Изумрудный камень"];
+
+    private List<string> _stoneNames = ["Янтарный камень"];
+
+    /// <summary>
+    /// Какие камни души брать в награду на выбор — по убыванию важности (два подходящих — берётся тот, что выше в списке). Нет ни
+    /// одного из них среди вариантов — первая награда. Пусто — камни не оцениваются, тоже первая.
+    /// </summary>
+    public List<string> StoneNames { get => _stoneNames; set => Set(ref _stoneNames, value); }
 
     private int _fightRadius = 60;
 

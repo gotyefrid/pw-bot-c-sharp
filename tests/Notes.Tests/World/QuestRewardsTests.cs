@@ -33,12 +33,26 @@ public class QuestRewardsTests
             Defence = defence, MagicDefence = magic, Dodge = dodge, Classes = 0xFFF,
         };
 
-    // Варианты по одной вещи; 0 — не вещь (камни, банки)
-    private static int Pick(int? cls, params GearInfo?[] variants)
+    // Знак атаки: прибавка — в атаку своего типа
+    private static GearInfo Rune(uint tid, bool magic, int bonus)
+        => new(tid, $"знак {tid}", GearKind.Rune, -1)
+        {
+            Classes = uint.MaxValue, DamageLow = magic ? 0 : bonus, DamageHigh = magic ? 0 : bonus,
+            MagicDamageLow = magic ? bonus : 0, MagicDamageHigh = magic ? bonus : 0,
+        };
+
+    // Камень души: подтип — как в профиле (1956 рубиновый, 1957 сапфировый, 1959 янтарный, 1960 изумрудный)
+    private const uint Ruby = 1956, Sapphire = 1957, Amber = 1959, Emerald = 1960;
+    private static GearInfo Stone(uint tid, uint subType) => new(tid, $"камень {tid}", GearKind.Stone, -1) { Group = subType, Classes = uint.MaxValue };
+
+    // Варианты по одной вещи; 0 — не вещь (банки, амулеты)
+    private static int Pick(int? cls, params GearInfo?[] variants) => PickWhy(cls, null, variants).Choice;
+
+    private static (int Choice, string Why) PickWhy(int? cls, string[]? stones, params GearInfo?[] variants)
     {
         var byTid = variants.OfType<GearInfo>().ToDictionary(g => g.Tid);
         var choices = variants.Select((g, i) => (IReadOnlyList<RewardItem>)[new RewardItem(g?.Tid ?? (uint)(9000 + i), 1)]).ToList();
-        return QuestRewards.Pick(choices, cls, tid => byTid.TryGetValue(tid, out var g) ? g : null, Data).Choice;
+        return QuestRewards.Pick(choices, cls, tid => byTid.TryGetValue(tid, out var g) ? g : null, Data, stones);
     }
 
     [Fact]
@@ -128,5 +142,103 @@ public class QuestRewardsTests
 
         Assert.Equal(1, choice);
         Assert.Contains("броня 2", why);
+    }
+
+    [Fact]
+    public void RuneOfOwnDamageTypeByClass()
+    {
+        var physical = Rune(1, magic: false, 10);
+        var magical = Rune(2, magic: true, 12);
+
+        // Набор задания 400: два знака и два не-вещи
+        Assert.Equal(1, Pick(Druid, physical, magical, null, null));
+        Assert.Equal(1, Pick(Mage, physical, magical, null, null));
+        Assert.Equal(0, Pick(Warrior, physical, magical, null, null));
+        Assert.Equal(0, Pick(Archer, physical, magical, null, null));
+    }
+
+    [Fact]
+    public void ForeignRuneIsWorseEvenIfFirst()
+    {
+        Assert.Equal(1, Pick(Warrior, Rune(1, magic: true, 12), Rune(2, magic: false, 10)));
+        // Чужой знак хуже даже не-вещи
+        Assert.Equal(1, Pick(Warrior, Rune(1, magic: true, 12), null));
+    }
+
+    [Fact]
+    public void StrongerRuneOfOwnTypeWins()
+    {
+        Assert.Equal(1, Pick(Mage, Rune(1, magic: true, 12), Rune(2, magic: true, 30)));
+    }
+
+    [Fact]
+    public void RuneWhyNamesItAndDamageType()
+    {
+        var (choice, why) = PickWhy(Mage, null, Rune(1, magic: false, 10), Rune(2, magic: true, 12));
+
+        Assert.Equal(1, choice);
+        Assert.Contains("знак 2", why);
+        Assert.Contains("маг. атаку +12", why);
+    }
+
+    [Fact]
+    public void UnratedVariantsTakeFirstAndSayThat()
+    {
+        var (choice, why) = PickWhy(Mage, null, null, null, null);
+
+        Assert.Equal(0, choice);
+        Assert.Contains("оценить нечем", why);
+        Assert.Contains("первая", why);
+        Assert.DoesNotContain("своего нет", why);
+    }
+
+    [Fact]
+    public void StoneFromSettingsWins()
+    {
+        var stones = new[] { "Янтарный камень" };
+
+        var (choice, why) = PickWhy(Mage, stones, Stone(1, Ruby), Stone(2, Sapphire), Stone(3, Amber), Stone(4, Emerald));
+
+        Assert.Equal(2, choice);
+        Assert.Contains("камень 3", why);
+        Assert.Contains("Янтарный камень", why);
+        // Класс не важен: настройка у каждого перса своя
+        Assert.Equal(2, PickWhy(Warrior, stones, Stone(1, Ruby), Stone(2, Sapphire), Stone(3, Amber), Stone(4, Emerald)).Choice);
+    }
+
+    [Fact]
+    public void NoChosenStoneTakesFirstAndSaysWhy()
+    {
+        var (choice, why) = PickWhy(Mage, ["Янтарный камень"], Stone(1, Ruby), Stone(2, Sapphire), Stone(4, Emerald));
+
+        Assert.Equal(0, choice);
+        Assert.Contains("нет среди выбранных", why);
+        Assert.Contains("первая", why);
+    }
+
+    [Fact]
+    public void EmptyStoneListTakesFirst()
+    {
+        Assert.Equal(0, PickWhy(Mage, [], Stone(1, Ruby), Stone(3, Amber)).Choice);
+        Assert.Equal(0, PickWhy(Mage, null, Stone(1, Ruby), Stone(3, Amber)).Choice);
+    }
+
+    [Fact]
+    public void TwoChosenStonesTakeTheOneHigherInSettings()
+    {
+        var variants = new[] { Stone(1, Ruby), Stone(2, Amber), Stone(3, Emerald), Stone(4, Sapphire) };
+
+        Assert.Equal(1, PickWhy(Mage, ["Янтарный камень", "Изумрудный камень"], variants).Choice);
+        Assert.Equal(2, PickWhy(Mage, ["Изумрудный камень", "Янтарный камень"], variants).Choice);
+        // Регистр и пробелы по краям в файле настроек не важны
+        Assert.Equal(2, PickWhy(Mage, [" изумрудный камень "], variants).Choice);
+    }
+
+    [Fact]
+    public void StonesInSettingsAreKnownToProfile()
+    {
+        foreach (var name in Notes.Core.Settings.QuestSettings.StoneChoices)
+            Assert.True(Data.Stones.ContainsKey(name), name);
+        Assert.Equal(["Янтарный камень"], new Notes.Core.Settings.QuestSettings().StoneNames);
     }
 }
