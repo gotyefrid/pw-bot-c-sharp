@@ -219,6 +219,7 @@ public class PartyKeeperBehaviorTests
 
         board.OrderLeave("Бета", at);
         Assert.False(board.HasLeaveOrder("Бета", at + GroupBoard.LeaveOrderLife + TimeSpan.FromSeconds(1)));
+        board.TakeExpiredLeaves(at + GroupBoard.LeaveOrderLife + TimeSpan.FromSeconds(1));
         Assert.False(board.HasLeaveOrder("Бета", at));
     }
 
@@ -268,5 +269,34 @@ public class PartyKeeperBehaviorTests
         }
 
         Assert.Equal(["party-loot free", $"party-invite {_mate.Wid:X}"], _actions.Calls.Where(c => c.StartsWith("party")).ToList());
+    }
+
+    [Fact]
+    public void Expired_leave_orders_are_reported_once_and_dropped()
+    {
+        var board = new GroupBoard();
+        var at = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
+        board.OrderLeave("Бета", at);
+
+        Assert.Empty(board.TakeExpiredLeaves(at + TimeSpan.FromSeconds(5)));
+        Assert.Equal(["Бета"], board.TakeExpiredLeaves(at + GroupBoard.LeaveOrderLife + TimeSpan.FromSeconds(1)));
+        Assert.Empty(board.TakeExpiredLeaves(at + TimeSpan.FromMinutes(1)));
+    }
+
+    [Fact]
+    public void Leader_request_lives_two_minutes_and_is_cleared()
+    {
+        var board = new GroupBoard();
+        var at = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
+        board.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = ["А", "Б"], KeepLeader = false }]);
+
+        Assert.False(board.KeepLeaderOf("1"));
+        board.RequestLeader("1", at);
+        Assert.True(board.LeaderRequested("1", at + TimeSpan.FromMinutes(1)));
+        Assert.False(board.LeaderRequested("1", at + TimeSpan.FromMinutes(3)));
+        board.RequestLeader("1", at);
+        board.ClearLeaderRequest("1");
+        Assert.False(board.LeaderRequested("1", at));
+        Assert.True(board.KeepLeaderOf("5"));
     }
 }

@@ -238,4 +238,18 @@ public class GroupBookTests : IDisposable
         Assert.NotNull(said);
         Assert.Single(book.Groups);
     }
+
+    [Fact]
+    public void KeepLeader_is_on_by_default_can_be_switched_and_survives_reopening()
+    {
+        var file = new GroupFile(_folder);
+        var book = new GroupBook(file);
+        book.Create(Server, ["Альфа", "Бета"]);
+        Assert.True(book.ById(1)!.KeepLeader);
+
+        Assert.True(book.SetKeepLeader(1, false).Ok);
+
+        Assert.False(new GroupBook(new GroupFile(_folder)).ById(1)!.KeepLeader);
+        Assert.False(book.SetKeepLeader(9, true).Ok);
+    }
 }

@@ -19,9 +19,8 @@ public sealed record KeeperDecision(KeeperKind Kind, string Status)
 {
     public GameAction? Action { get; init; }
     public string? Log { get; init; }
-    /// <summary>Кого зовём (ник).</summary>
+    /// <summary>Кого зовём или кому передаём лидерство (ник).</summary>
     public string? Mate { get; init; }
-    /// <summary>Кому передаём лидерство (ник).</summary>
     /// <summary>Какое приглашение принимаем: лидер и номер.</summary>
     public (uint Leader, uint Id, DateTime Sent)? Invite { get; init; }
     /// <summary>Что игроку стоит знать, не мешая работе (на страницу и в лог).</summary>
@@ -42,6 +41,9 @@ public sealed class KeeperMemory
 
     /// <summary>С какого времени держится «я лидер пати, а выбранный лидер группы — другой, он в ней» (null — не держится).</summary>
     public DateTime? GiveSeen { get; set; }
+
+    /// <summary>С какого времени лидер моей пати — не из группы, хотя в ней есть свои (null — не держится).</summary>
+    public DateTime? ForeignSince { get; set; }
 
     /// <summary>С какого времени у моей пати виден случайный раздел лута (null — не виден).</summary>
     public DateTime? RandomLootSince { get; set; }
@@ -127,15 +129,32 @@ public static class PartyKeeper
         if (!party.InParty || chosen is not { } other || other == party.LeaderWid)
             memory.SmallerSince = null;
         if (!party.InParty)
+        {
+            memory.ForeignSince = null;
             memory.GiveSeen = null;
+        }
         if (!party.InParty || party.FreeLoot != false)
             memory.RandomLootSince = null;
         if (party.InParty)
         {
             var leaderName = party.Members.FirstOrDefault(m => m.Wid == party.LeaderWid)?.Name;
             var whose = string.IsNullOrEmpty(leaderName) ? "чужого игрока" : leaderName;
+            // Лидер пати — не из группы. Если в ней есть и свои (убрали лидера: игра отдаёт лидерство следующему, а пати цела) —
+            // выходим, только когда так держится Hold: за это время лидерство перейдёт своему, и выходить незачем
+            var ownHere = party.Members.Any(m => m.Wid != me.Host.Wid && Ours(m.Wid, party));
             if (!Ours(party.LeaderWid, party))
+            {
+                if (ownHere)
+                {
+                    memory.ForeignSince ??= now;
+                    if (now - memory.ForeignSince.Value < Hold)
+                        return Result(KeeperKind.None, "сверяю лидера пати");
+                }
+
                 return Leave($"выхожу из чужой пати ({whose})", "из чужой пати");
+            }
+
+            memory.ForeignSince = null;
             if (chosen is { } big && big != party.LeaderWid)
             {
                 memory.SmallerSince ??= now;
@@ -166,7 +185,8 @@ public static class PartyKeeper
             // другому — он вернулся; или выбрали другого в окне). Пати и раздел лута те же
             var wantTab = party.LeaderWid == me.Host.Wid && tabs.Count > 0 && !Same(tabs[0].Nick, myNick) ? tabs[0] : null;
             var wantWid = wantTab is null ? 0 : WidOf(wantTab);
-            if (wantTab is not { Started: true, World: not null } || wantWid == 0 || party.Members.All(m => m.Wid != wantWid))
+            if (wantTab is not { Started: true, World: not null } || wantWid == 0 || party.Members.All(m => m.Wid != wantWid)
+                || !board.KeepLeaderOf(group) && !board.LeaderRequested(group, now))
                 memory.GiveSeen = null;
             else if (!canGiveLeader)
                 warning = "на этом сервере передавать лидерство не умею: лидер сменится, когда пати соберётся заново";
@@ -310,6 +330,7 @@ public static class PartyKeeper
                 break;
             case KeeperKind.Leader:
                 board.LeaderGiven(board.GroupOf(myNick), now);
+                board.ClearLeaderRequest(board.GroupOf(myNick));
                 break;
             case KeeperKind.Invite:
                 board.Invited(myNick, decision.Mate!, now);

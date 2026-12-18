@@ -862,4 +862,58 @@ public class PartyKeeperTests
     [Fact]
     public void Without_group_name_there_are_no_members()
         => Assert.Empty(new GroupBoard().Members("  "));
+
+    [Fact]
+    public void Removing_the_party_leader_from_the_group_does_not_break_the_party_of_the_others()
+    {
+        var sim = Three(out _, out _, out _);
+        sim.Run(15);
+        Assert.True(sim.InSameParty("Альфа", "Бета", "Гамма"));
+
+        // Убрали лидера пати: книга уже без него, а в игре он выйдет через миг — игра отдаст лидерство следующему
+        sim.Board.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = ["Бета", "Гамма"] }]);
+        sim.By("Альфа").InGroup = false;
+        sim.Step();
+        sim.Leave(0x100);
+        sim.Run(8);
+
+        Assert.DoesNotContain(sim.Sent, s => s.StartsWith("Бета: выйти") || s.StartsWith("Гамма: выйти"));
+        Assert.True(sim.InSameParty("Бета", "Гамма"));
+        Assert.Equal(0x200u, sim.PartyOf(0x300)!.Leader);
+    }
+
+    [Fact]
+    public void A_foreign_party_with_own_members_is_still_left_when_the_leader_does_not_change()
+    {
+        var sim = Three(out _, out _, out _);
+        sim.Run(15);
+        sim.Board.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = ["Бета", "Гамма"] }]);
+        sim.By("Альфа").InGroup = false;
+        sim.By("Альфа").Started = false;
+
+        sim.Run(8);
+
+        // Альфа остался лидером чужой для них пати, и она не распалась: спустя 2 с оба выходят
+        Assert.Contains("Бета: выйти из пати", sim.Sent);
+    }
+
+    [Fact]
+    public void Leadership_is_not_returned_when_the_switch_is_off_but_an_explicit_request_still_passes()
+    {
+        var sim = Three(out _, out _, out _);
+        sim.Board.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = ["Альфа", "Бета", "Гамма"], KeepLeader = false }]);
+        sim.Join(0x200, 0x200);
+        sim.Join(0x200, 0x100);
+        sim.Join(0x200, 0x300);
+
+        sim.Run(8);
+        Assert.DoesNotContain(sim.Sent, s => s.Contains("лидерство"));
+
+        sim.Board.RequestLeader(Group, sim.Now);
+        sim.Run(5);
+
+        Assert.Single(sim.Sent, s => s.Contains("лидерство"));
+        Assert.Equal(0x100u, sim.PartyOf(0x300)!.Leader);
+        Assert.False(sim.Board.LeaderRequested(Group, sim.Now));
+    }
 }

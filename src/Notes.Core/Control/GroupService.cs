@@ -116,7 +116,8 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
             GroupDo.Create => Create(r),
             GroupDo.Add => Add(r),
             GroupDo.Remove => Remove(r),
-            GroupDo.Leader => Check(Book.MakeLeader(r.Nick)),
+            GroupDo.Leader => Leader(r.Nick),
+            GroupDo.KeepLeader => Check(Book.SetKeepLeader(r.Group, r.On)),
             GroupDo.Disband => Disband(r),
             GroupDo.Start => StartStop(r.Group, start: true),
             GroupDo.Stop => StartStop(r.Group, start: false),
@@ -129,6 +130,22 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
     }
 
     private static string Check(GroupChange change) => change.Ok ? change.Text : throw new ControlException(change.Text);
+
+
+    // «Лидером»: порядок в книге и явная просьба сторожу — передать лидерство в игре, даже если автовозврат выключен
+    private string Leader(string nick)
+    {
+        var text = Check(Book.MakeLeader(nick));
+        board.RequestLeader(board.GroupOf(nick), Now);
+        return text;
+    }
+
+    /// <summary>Приказы «выйти из пати», что не исполнились за срок (персонаж мёртв, слот занят), — в лог; зовёт окно раз в секунду.</summary>
+    public void ReportExpiredLeaves()
+    {
+        foreach (var nick in board.TakeExpiredLeaves(Now))
+            host.Log(nick, $"{nick}: из пати не вышел — приказ не исполнен за {GroupBoard.LeaveOrderLife.TotalSeconds:0} с (бот не ходил); выйдите из пати сами");
+    }
 
     // Вкладка персонажа: он должен быть открыт на вкладке — оттуда берётся сервер
     private GroupTabInfo Tab(string nick)

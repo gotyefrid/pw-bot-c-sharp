@@ -32,6 +32,9 @@ public sealed class GroupBoard
     /// <summary>Приказ «выйти из пати» исполняется не позже, чем через столько: потом он уже не про то, что видит игрок.</summary>
     public static readonly TimeSpan LeaveOrderLife = TimeSpan.FromSeconds(10);
 
+    /// <summary>Явная просьба «лидером» действует столько: сторож успевает передать лидерство.</summary>
+    public static readonly TimeSpan LeaderRequestLife = TimeSpan.FromMinutes(2);
+
     public static GroupBoard Shared { get; } = new();
 
     private readonly object _lock = new();
@@ -39,6 +42,7 @@ public sealed class GroupBoard
     private readonly HashSet<string> _started = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTime> _leaveOrders = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTime> _leaderGiven = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTime> _leaderRequested = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, uint> _wids = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string From, string To), DateTime> _invited = [];
     private readonly Dictionary<string, DateTime> _missingSince = new(StringComparer.OrdinalIgnoreCase);
@@ -128,17 +132,49 @@ public sealed class GroupBoard
             _leaveOrders[nick] = now;
     }
 
-    /// <summary>Есть ли для <paramref name="nick"/> свежий приказ «выйти из пати»; протухший снимается.</summary>
+    /// <summary>Есть ли для <paramref name="nick"/> свежий приказ «выйти из пати»; протухший не считается (его снимает <see cref="TakeExpiredLeaves"/>).</summary>
     public bool HasLeaveOrder(string nick, DateTime now)
     {
         lock (_lock)
+            return _leaveOrders.TryGetValue(nick, out var at) && now - at <= LeaveOrderLife;
+    }
+
+    /// <summary>Сам ли возвращать лидерство группы <paramref name="group"/> (ключ); группы нет — да.</summary>
+    public bool KeepLeaderOf(string group)
+    {
+        lock (_lock)
+            return _groups.FirstOrDefault(g => g.Id.ToString() == group)?.KeepLeader ?? true;
+    }
+
+    /// <summary>Лидерство просили передать явно («лидером»): сторож передаст его и при выключенном автовозврате, пока просьба свежа.</summary>
+    public void RequestLeader(string group, DateTime now)
+    {
+        lock (_lock)
+            _leaderRequested[group] = now;
+    }
+
+    public bool LeaderRequested(string group, DateTime now)
+    {
+        lock (_lock)
+            return _leaderRequested.TryGetValue(group, out var at) && now - at <= LeaderRequestLife;
+    }
+
+    /// <summary>Просьба исполнена (лидерство передано) — снять.</summary>
+    public void ClearLeaderRequest(string group)
+    {
+        lock (_lock)
+            _leaderRequested.Remove(group);
+    }
+
+    /// <summary>Ники, чей приказ «выйти из пати» протух неисполненным (бот не ходил: персонаж мёртв, слот занят), — по разу; приказ снимается.</summary>
+    public IReadOnlyList<string> TakeExpiredLeaves(DateTime now)
+    {
+        lock (_lock)
         {
-            if (!_leaveOrders.TryGetValue(nick, out var at))
-                return false;
-            if (now - at <= LeaveOrderLife)
-                return true;
-            _leaveOrders.Remove(nick);
-            return false;
+            var expired = _leaveOrders.Where(o => now - o.Value > LeaveOrderLife).Select(o => o.Key).ToList();
+            foreach (var nick in expired)
+                _leaveOrders.Remove(nick);
+            return expired;
         }
     }
 

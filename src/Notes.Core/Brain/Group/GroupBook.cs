@@ -175,6 +175,20 @@ public sealed class GroupBook
         }
     }
 
+    /// <summary>Включить или выключить «возвращать лидерство само» у группы.</summary>
+    public GroupChange SetKeepLeader(int id, bool on)
+    {
+        lock (_lock)
+        {
+            if (_groups.FirstOrDefault(g => g.Id == id) is not { } group)
+                return GroupChange.Fail($"Нет группы {id}");
+            if (group.KeepLeader == on)
+                return new GroupChange(true, "Без перемен", [], id);
+            group.KeepLeader = on;
+            return Done($"Группа {id}: лидерство {(on ? "возвращается само" : "само не возвращается — только по «лидером»")}", [], id);
+        }
+    }
+
     /// <summary>Персонажи открытых вкладок, не состоящие ни в одной группе (в порядке <paramref name="open"/>).</summary>
     public IReadOnlyList<string> Free(IEnumerable<string> open)
     {

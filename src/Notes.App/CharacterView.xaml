@@ -756,6 +756,8 @@
                       <TextBlock Text="{Binding Warning}" TextWrapping="Wrap" FontSize="12" Foreground="#404A5E" />
                     </Border>
 
+                    <CheckBox Style="{StaticResource Switch}" Content="Возвращать лидерство само" IsChecked="{Binding KeepLeader}" Margin="0,8,0,0"
+                              ToolTip="Выбранный лидер вылетел, игра отдала лидерство другому, он вернулся — бот сам вернёт ему лидерство. Командные задания при передаче лидерства могут провалиться (на 1.4.6 не проверено): выключите, если так. «лидером» передаёт лидерство и при выключенном" />
                     <!-- Низ: добавить свободных, ждать вылетевшего, распустить -->
                     <DockPanel Margin="0,9,0,0">
                       <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="Распустить" Foreground="{StaticResource Bad}" Command="{Binding DisbandCommand}"

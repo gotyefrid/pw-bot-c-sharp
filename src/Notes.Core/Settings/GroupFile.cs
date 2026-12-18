@@ -14,7 +14,10 @@ public sealed class GroupInfo
     public List<string> Members { get; set; } = [];
     public int WaitMinutes { get; set; } = 10;
 
-    public GroupInfo Copy() => new() { Id = Id, Server = Server, Members = [.. Members], WaitMinutes = WaitMinutes };
+    /// <summary>Сам возвращать лидерство выбранному лидеру (после вылета игра отдаёт его другому). Выключено — только по «лидером».</summary>
+    public bool KeepLeader { get; set; } = true;
+
+    public GroupInfo Copy() => new() { Id = Id, Server = Server, Members = [.. Members], WaitMinutes = WaitMinutes, KeepLeader = KeepLeader };
 }
 
 /// <summary>

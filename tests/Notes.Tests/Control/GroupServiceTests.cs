@@ -287,4 +287,30 @@ public class GroupServiceTests
         Assert.Contains("меняет только группу своего персонажа", Assert.Throws<ControlException>(() => _service.Run(R(GroupDo.Leader, nick: "Бета"), "Страница заданий", pageNick: "Нет такого")).Message);
         Assert.Equal(["Бета", "Альфа", "Гамма"], _book.ById(1)!.Members);
     }
+
+    [Fact]
+    public void Leader_asks_the_keeper_to_hand_over_the_leadership_even_when_the_auto_return_is_off()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета"]), "т");
+        _service.Run(new GroupRequest(GroupDo.KeepLeader, 1, "", [], 0, false), "т");
+        Assert.False(_board.KeepLeaderOf("1"));
+        Assert.False(_board.LeaderRequested("1", Now));
+
+        var reply = _service.Run(R(GroupDo.Leader, nick: "Бета"), "т");
+
+        Assert.True(_board.LeaderRequested("1", Now));
+        Assert.False((bool)reply["groups"]![0]!["keepLeader"]!);
+    }
+
+    [Fact]
+    public void Leave_orders_that_were_not_carried_out_are_reported_to_the_log_once()
+    {
+        _board.OrderLeave("Бета", Now - TimeSpan.FromSeconds(30));
+
+        _service.ReportExpiredLeaves();
+        _service.ReportExpiredLeaves();
+
+        Assert.Single(_host.Logs);
+        Assert.Contains("Бета: из пати не вышел", _host.Logs[0]);
+    }
 }

@@ -28,6 +28,10 @@ public class GroupCommandTests
     [Fact]
     public void Every_action_is_parsed_with_its_fields()
     {
+        var keep = Parse("""{ "do": "keepleader", "group": 1, "on": false }""");
+        Assert.Equal((GroupDo.KeepLeader, false, true), (keep.Do, keep.On, keep.Changes));
+        Assert.True(Parse("""{ "do": "keepleader", "group": 1 }""").On);
+        Assert.Contains("on — true или false", Fail("""{ "do": "keepleader", "group": 1, "on": 5 }"""));
         Assert.Equal(new[] { "Альфа", "Бета" }, Parse("""{ "do": "create", "nicks": [" Альфа ", "Бета", ""] }""").Nicks);
         var add = Parse("""{ "do": "add", "group": 2, "nick": "Гамма" }""");
         Assert.Equal((GroupDo.Add, 2, "Гамма"), (add.Do, add.Group, add.Nick));
@@ -65,6 +69,7 @@ public class GroupCommandTests
         Assert.Equal("Бета выйдет из пати, группа 1 исчезнет: в группе должно быть от двух. Убрать?", GroupQuestions.Remove(Group("Альфа", "Бета"), "Бета", true));
         Assert.Equal("Альфа выйдет из пати и из группы 1, лидером станет Бета. Командные задания Альфа могут провалиться. Убрать?", GroupQuestions.Remove(Group("Альфа", "Бета", "Гамма"), "Альфа", true));
         Assert.Equal("Каппа уйдёт из группы 1. Из пати бот его не выведет: клиент не подключён. Убрать?", GroupQuestions.Remove(Group("Альфа", "Каппа", "Гамма"), "Каппа", false));
+        Assert.Equal("Бета уйдёт из группы 1, группа исчезнет: в группе должно быть от двух. Из пати бот его не выведет: клиент не подключён. Убрать?", GroupQuestions.Remove(Group("Альфа", "Бета"), "Бета", false));
         Assert.Equal("Оба выйдут из пати, группа 1 исчезнет. Командные задания могут провалиться. Распустить?", GroupQuestions.Disband(Group("Альфа", "Бета")));
         Assert.StartsWith("Все выйдут", GroupQuestions.Disband(Group("Альфа", "Бета", "Гамма")));
     }

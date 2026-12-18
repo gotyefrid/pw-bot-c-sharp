@@ -92,7 +92,7 @@ public sealed class GroupCardVm : ObservableObject
     private readonly GroupPanel _panel;
     private string _title = "", _summary = "", _hint = "", _warning = "", _startText = "Старт группы";
     private Brush _tone = GroupColors.OfTone(GroupTone.Gray);
-    private bool _mine, _started;
+    private bool _mine, _started, _keepLeader = true;
     private int _wait;
 
     public GroupCardVm(GroupPanel panel, int id)
@@ -127,6 +127,20 @@ public sealed class GroupCardVm : ObservableObject
     public bool IsStarted => _started;
     public bool Mine { get => _mine; private set => SetProperty(ref _mine, value); }
 
+    /// <summary>«Возвращать лидерство само»: выбранному лидеру — после вылета; выключено — только по «лидером».</summary>
+    public bool KeepLeader
+    {
+        get => _keepLeader;
+        set
+        {
+            if (value == _keepLeader)
+                return;
+            _keepLeader = value;
+            OnPropertyChanged();
+            _panel.Run(new GroupRequest(GroupDo.KeepLeader, Id, "", [], 0, value));
+        }
+    }
+
     /// <summary>«Ждать вылетевшего, мин»: правка в поле — сразу в книгу.</summary>
     public int WaitMinutes
     {
@@ -151,6 +165,12 @@ public sealed class GroupCardVm : ObservableObject
         _started = view.Started;
         StartText = view.Started ? "Стоп группы" : "Старт группы";
         OnPropertyChanged(nameof(IsStarted));
+        if (_keepLeader != info.KeepLeader)
+        {
+            _keepLeader = info.KeepLeader;
+            OnPropertyChanged(nameof(KeepLeader));
+        }
+
         Mine = currentNick is not null && info.Members.Any(m => string.Equals(m, currentNick, StringComparison.OrdinalIgnoreCase));
         if (_wait != view.WaitMinutes)
         {
@@ -266,7 +286,11 @@ public sealed class GroupPanel : ObservableObject
         _open = openTab;
         _openQuests = openLeaderQuests;
         CreateCommand = new RelayCommand(Create, () => _canCreate);
-        _timer.Tick += (_, _) => Refresh();
+        _timer.Tick += (_, _) =>
+        {
+            _controller.ReportExpiredLeaves();
+            Refresh();
+        };
         _timer.Start();
         Refresh();
     }

@@ -151,6 +151,8 @@ public static class GroupView
                     var wantWid = WidOf(chosen);
                     if (wantWid == 0 || party.Members.All(m => m.Wid != wantWid))
                         return (GroupTone.Gray, $"в пати · лидер пати сейчас — передам лидерство, когда {chosen} войдёт");
+                    if (!group.KeepLeader && !board.LeaderRequested(key, now))
+                        return (GroupTone.Gray, "в пати · лидер пати сейчас — лидерство само не возвращается (выключено): нажмите «лидером»");
                     if (!canLeader)
                         return (GroupTone.Warn, "в пати · лидер пати сейчас — на этом сервере передавать лидерство не умею");
                     if (!isStarted)
