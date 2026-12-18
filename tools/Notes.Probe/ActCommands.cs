@@ -32,6 +32,10 @@ internal static class ActCommands
           act jump              прыжок, как «Пробелом» (в воздухе — второй, двойной)
           act follow НИК        «Следовать» за игроком рядом (часть ника) — ведёт сам клиент
           act select-player НИК взять в цель члена пати или самого персонажа (часть ника)
+          act party-invite НИК  пригласить в пати игрока рядом (часть ника); пати нет — создаст её
+          act party-accept [НИК]  принять приглашение в пати (Probe party показывает приглашения); НИК — от кого, по умолчанию первое живое
+          act party-leave       выйти из пати
+          act party-loot free|random  раздел лута для следующей пати (вне пати)
           act npc-hello [имя]   начать разговор с NPC в цели или ближайшим NPC, в имени которого есть «имя» (откроется его окно)
           act npc-bank          открыть банк у банкира, стоя рядом с ним (разговор не нужен)
           act hello-test [имя] [--stop] [--run МС]  опыт: «привет» NPC отсюда — открылось ли окно и через сколько мс, дальность;
@@ -445,9 +449,19 @@ internal static class ActCommands
     }
 
     // Что видно по ходу действия — печатается при каждой перемене: каст; у воскрешения ещё скилл и пет в клетке
+    private static string PartyText(WorldState w)
+    {
+        var p = w.Party;
+        var loot = p.FreeLoot switch { true => "свободный", false => "случайный", null => "?" };
+        return (p.InParty ? $"в пати {p.Members.Count} чел., лидер 0x{p.LeaderWid:X8}, лут {loot}" : "не в пати")
+            + (p.Invites.Count > 0 ? "; приглашения: " + string.Join(", ", p.Invites.Select(i => $"от 0x{i.LeaderWid:X8} №{i.Id} {i.Age.TotalSeconds:0.0} с")) : "");
+    }
+
     private static string Seen(GameAction action, WorldState w)
     {
         var host = w.Host;
+        if (action.Slot == ActionSlot.Party)
+            return PartyText(w);
         var cast = $"каст {(host.IsCasting ? "да" : "нет")}{(host.CastingSkillId is int id and not 0 ? $" ({id})" : "")}";
         if (action is not RevivePetAction revive)
             return cast;
@@ -747,6 +761,33 @@ internal static class ActCommands
                 if (mate is null)
                     return null;
                 return name == "assist" ? new TeamAssistAction(mate.Wid, mate.Name) : new FollowAction(mate.Wid, mate.Name);
+
+            case "party-invite":
+                var guest = Word(args);
+                problem = guest is null ? "нужно: act party-invite НИК (игрок рядом)" : $"рядом нет игрока «{guest}»";
+                var invited = guest is null ? null
+                    : w.Players.Where(p => p.Name.IndexOf(guest, StringComparison.OrdinalIgnoreCase) >= 0).OrderBy(p => p.Offset.Horizontal).FirstOrDefault();
+                return invited is null ? null : new PartyInviteAction(invited.Wid, invited.Name);
+
+            case "party-accept":
+                var inviter = Word(args);
+                problem = "нет живого приглашения в пати (Probe party)";
+                foreach (var invite in w.Party.Invites.Where(i => !i.Expired))
+                {
+                    var inviterName = w.Players.FirstOrDefault(p => p.Wid == invite.LeaderWid)?.Name ?? $"0x{invite.LeaderWid:X8}";
+                    if (inviter is null || inviterName.IndexOf(inviter, StringComparison.OrdinalIgnoreCase) >= 0)
+                        return new PartyAcceptAction(invite.LeaderWid, invite.Id, inviterName);
+                }
+
+                return null;
+
+            case "party-leave":
+                return new PartyLeaveAction();
+
+            case "party-loot":
+                var mode = Word(args)?.ToLowerInvariant();
+                problem = "нужно: act party-loot free|random";
+                return mode is "free" or "random" ? new PartyLootAction(mode == "free") : null;
 
             case "select-player":
                 // Член пати или сам персонаж в цель (кликер: «Пати: взять в цель») — по нику из пати

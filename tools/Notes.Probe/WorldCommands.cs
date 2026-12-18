@@ -285,14 +285,16 @@ internal static class WorldCommands
             return 1;
         }
 
+        var invites = party.Invites.Count == 0 ? "" : "\n" + string.Join("\n", party.Invites.Select(i =>
+            $"Приглашение: от 0x{i.LeaderWid:X8}, номер {i.Id}, висит {i.Age.TotalSeconds:0.0} из {i.Life.TotalSeconds:0.#} с{(i.Expired ? " (вышел срок)" : "")}"));
         if (!party.InParty)
         {
-            Console.WriteLine("Не в пати");
+            Console.WriteLine("Не в пати" + invites);
             return 0;
         }
 
         var host = reader.Read().Host;
-        Console.WriteLine($"Пати: {party.Members.Count} чел.");
+        Console.WriteLine($"Пати: {party.Members.Count} чел., раздел лута: {party.FreeLoot switch { true => "свободный", false => "случайный", null => "не найден" }}");
         foreach (var m in party.Members)
         {
             var who = m.Wid == host.Wid ? "  (это перс)" : "";

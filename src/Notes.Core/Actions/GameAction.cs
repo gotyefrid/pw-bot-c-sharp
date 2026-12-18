@@ -73,6 +73,8 @@ public enum ActionSlot
     Jump,
     /// <summary>Сообщение в чат игры.</summary>
     Chat,
+    /// <summary>Команда пати (пригласить, принять, выйти, раздел лута): одна в полёте.</summary>
+    Party,
 }
 
 /// <summary>«То же самое действие»: слот и, где нужно, что в нём (ID скилла, ячейка, предмет); у остальных 0.</summary>
@@ -1508,4 +1510,56 @@ public sealed class PetAttackAction(uint targetWid, float? distance = null, int?
 
     // Цель у пета могла остаться от прошлого боя — пока он стоит, приказ не принят
     public override Verdict Check(WorldState start, WorldState now) => now.PetFights(TargetWid) ? Verdict.Confirmed() : Verdict.Pending;
+}
+
+/// <summary>
+/// Пригласить игрока в пати (если пати нет — создаёт её, раздел лута берётся тот, что поставлен командой «раздел лута»). Итог виден
+/// только у приглашённого (приглашение у него в списке), поэтому подтверждение — сразу после отправки: его судит тот, кто зовёт, по
+/// снимку приглашённого.
+/// </summary>
+public sealed class PartyInviteAction(uint wid, string name) : GameAction
+{
+    public override string Name => $"пригласить в пати {name}";
+    public override ActionSlot Slot => ActionSlot.Party;
+    public override TimeSpan Timeout => TimeSpan.FromSeconds(2);
+    public override CallResult Send(GameControl control, WorldState now) => control.Calls.PartyInvite(wid);
+    public override Verdict Check(WorldState start, WorldState now) => Verdict.Confirmed();
+}
+
+/// <summary>Принять приглашение лидера (его WID и номер — из самого приглашения, <see cref="PartyInvite"/>). Подтверждение — персонаж в пати этого лидера.</summary>
+public sealed class PartyAcceptAction(uint leaderWid, uint inviteId, string name) : GameAction
+{
+    public override string Name => $"принять приглашение в пати от {name}";
+    public override ActionSlot Slot => ActionSlot.Party;
+    public override TimeSpan Timeout => TimeSpan.FromSeconds(3);
+    public override string? Precondition(WorldState now) => now.Party.InParty ? "уже в пати" : null;
+    public override CallResult Send(GameControl control, WorldState now) => control.Calls.PartyAccept(leaderWid, inviteId);
+
+    public override Verdict Check(WorldState start, WorldState now)
+        => now.Party.InParty && now.Party.LeaderWid == leaderWid ? Verdict.Confirmed() : Verdict.Pending;
+}
+
+/// <summary>Выйти из пати. Подтверждение — пати нет.</summary>
+public sealed class PartyLeaveAction : GameAction
+{
+    public override string Name => "выйти из пати";
+    public override ActionSlot Slot => ActionSlot.Party;
+    public override TimeSpan Timeout => TimeSpan.FromSeconds(3);
+    public override string? Precondition(WorldState now) => now.Party.InParty ? null : "не в пати";
+    public override CallResult Send(GameControl control, WorldState now) => control.Calls.PartyLeave();
+    public override Verdict Check(WorldState start, WorldState now) => now.Party.InParty ? Verdict.Pending : Verdict.Confirmed();
+}
+
+/// <summary>
+/// Раздел лута для пати, которую персонаж создаст следующей (свободный — любой подбирает дроп, случайный — шанс общий). Готовую пати
+/// клиент не даёт менять. Подтверждение — сразу: до создания пати увидеть нечем.
+/// </summary>
+public sealed class PartyLootAction(bool free) : GameAction
+{
+    public override string Name => free ? "раздел лута пати: свободный" : "раздел лута пати: случайный";
+    public override ActionSlot Slot => ActionSlot.Party;
+    public override TimeSpan Timeout => TimeSpan.FromSeconds(2);
+    public override string? Precondition(WorldState now) => now.Party.InParty ? "в готовой пати раздел лута не меняется" : null;
+    public override CallResult Send(GameControl control, WorldState now) => control.Calls.PartyLoot(free);
+    public override Verdict Check(WorldState start, WorldState now) => Verdict.Confirmed();
 }
