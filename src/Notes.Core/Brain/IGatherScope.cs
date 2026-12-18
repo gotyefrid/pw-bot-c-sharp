@@ -38,16 +38,10 @@ public interface IGatherScope
 }
 
 /// <summary>Фарм мобов: ресурсы из списка лута в радиусе фарма; опасных мобов не проверяем.</summary>
-public sealed class FarmAreaScope : IGatherScope
+public sealed class FarmAreaScope(FarmHome home) : IGatherScope
 {
-    public static readonly FarmAreaScope Instance = new();
-
-    private FarmAreaScope()
-    {
-    }
-
     public bool Enabled(BrainContext c) => c.Settings.Loot.PickResources;
-    public bool InArea(BrainContext c, Position p) => c.InFarmArea(p);
+    public bool InArea(BrainContext c, Position p) => home.InArea(c, p);
     public bool Wanted(BrainContext c, string name) => LootFilter.AllowsGather(c.Settings.Loot, name);
     public bool Listed(BrainContext c, string name) => LootFilter.ListsForGather(c.Settings.Loot, name);
     public string Where(BrainContext c) => "";
@@ -55,5 +49,5 @@ public sealed class FarmAreaScope : IGatherScope
     public bool AirPoint(BrainContext c) => false;
     public bool AlwaysFly(BrainContext c) => false;
     // Центр фарма на земле — застрявший у ресурса не взлетает: поза у фарма тут же посадит, и так по кругу
-    public bool FlyWhenStuck(BrainContext c) => c.FarmSpot?.End == TripEnd.Air;
+    public bool FlyWhenStuck(BrainContext c) => home.FarmSpot(c)?.End == TripEnd.Air;
 }

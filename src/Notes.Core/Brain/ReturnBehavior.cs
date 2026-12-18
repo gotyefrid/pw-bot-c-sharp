@@ -19,7 +19,7 @@ namespace Notes.Core.Brain;
 /// мобов рядом и так не было. Радиус 0 — не возвращаемся. «Умно» — походом водителя (в воздухе — лётом на своей высоте, снизу к
 /// центру в воздухе — взлёт и к нему), «напрямик» — одной командой. Ход фоновый: любое действие боя его перебивает.
 /// </summary>
-public sealed class ReturnBehavior : IBehavior
+public sealed class ReturnBehavior(FarmHome home) : IBehavior
 {
     private static readonly TimeSpan RetryAfter = TimeSpan.FromSeconds(30);
 
@@ -49,7 +49,7 @@ public sealed class ReturnBehavior : IBehavior
     public bool Tick(BrainContext c)
     {
         Status = null;
-        if (!c.Settings.Target.ReturnToCenter || c.FarmCenter is not { } center || !c.Runner.Capabilities.Has(Capability.Move))
+        if (!c.Settings.Target.ReturnToCenter || home.Center(c) is not { } center || !c.Runner.Capabilities.Has(Capability.Move))
             return false;
         if (c.Fight.Busy)
         {
@@ -69,7 +69,7 @@ public sealed class ReturnBehavior : IBehavior
         }
 
         var distance = w.Host.Position.HorizontalDistanceTo(center);
-        var inside = c.InFarmArea(w.Host.Position);
+        var inside = home.InArea(c, w.Host.Position);
         var below = BelowAirCenter(c, center);
         if (c.Settings.Target.FarmRadius <= 0 || (inside && distance <= NearCenter && !below) || c.Now < _nextTry || c.Runner.BodyBusy(w) is not null)
             return false;
@@ -156,10 +156,10 @@ public sealed class ReturnBehavior : IBehavior
     /// Центр фарма в воздухе (точку запоминали в полёте), а перс ниже его больше чем на <see cref="NearCenter"/> и может туда
     /// подняться: летит или стоит на земле, а полётник не «точно нет». Выше центра — не в счёт: мобы в воздухе видны и так.
     /// </summary>
-    private static bool BelowAirCenter(BrainContext c, Position center)
+    private bool BelowAirCenter(BrainContext c, Position center)
     {
         var w = c.World;
-        if (c.FarmSpot is not { End: TripEnd.Air } || w.Host.Position.Height >= center.Height - NearCenter)
+        if (home.FarmSpot(c) is not { End: TripEnd.Air } || w.Host.Position.Height >= center.Height - NearCenter)
             return false;
         return w.Host.Flying == true
             || w.Host.Flying == false && w.HasFlyer != false && c.Runner.Capabilities.Has(Capability.FlyTo);

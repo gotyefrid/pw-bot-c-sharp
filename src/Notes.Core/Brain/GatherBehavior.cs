@@ -42,9 +42,9 @@ namespace Notes.Core.Brain;
 /// с толпой не справиться и с петом. Мобы рядом, но с агром не до ресурса, — не толпа.
 /// </para>
 /// </summary>
-public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope? scope = null, bool petAhead = false) : IBehavior
+public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope scope, bool petAhead = false) : IBehavior
 {
-    private readonly IGatherScope _scope = scope ?? FarmAreaScope.Instance;
+    private readonly IGatherScope _scope = scope;
 
     // Не вышло (не дошли, копание не началось, сбили N раз подряд) — ресурс бросаем на время
     private static readonly TimeSpan SkipFor = TimeSpan.FromMinutes(1);

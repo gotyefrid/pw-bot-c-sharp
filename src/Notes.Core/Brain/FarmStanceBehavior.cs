@@ -7,14 +7,14 @@ using Notes.Core.Profiles;
 namespace Notes.Core.Brain;
 
 /// <summary>
-/// Поза у фарма — как стоял перс, когда точку фарма запоминали (<see cref="BrainContext.FarmSpot"/>). Проверяем только перед новой
+/// Поза у фарма — как стоял перс, когда точку фарма запоминали (<see cref="FarmHome.FarmSpot"/>). Проверяем только перед новой
 /// целью, когда боя нет: точка на земле, а перс в радиусе фарма летит — садимся; точка в воздухе, а перс на земле — взлетаем (не сразу
 /// после копки, <see cref="AfterDig"/>) и поднимаемся к центру. Пока поза не та — ход держим: пет и новая цель ждут. В бою позу не трогаем.
 /// Только для сохранённой точки фарма: у точки старта позы нет. Вне радиуса, в воде, без полётника — не трогаем.
 /// Напали, пока меняем позу, — бросаем, отбиваемся как есть, после боя пробуем снова.
 /// В наборе — после лечения, перед петом (пет зовётся по позе) и боем.
 /// </summary>
-public sealed class FarmStanceBehavior : IBehavior
+public sealed class FarmStanceBehavior(FarmHome home) : IBehavior
 {
     /// <summary>Выкопали ресурс — столько не взлетаем: рядом может быть следующий.</summary>
     public static readonly TimeSpan AfterDig = TimeSpan.FromSeconds(10);
@@ -49,8 +49,8 @@ public sealed class FarmStanceBehavior : IBehavior
         }
 
         var w = c.World;
-        if (c.Settings.Target.SelectedFarmPoint is null || c.FarmSpot is not { } spot || spot.End == TripEnd.Water
-            || w.Host.InWater == true || !c.InFarmArea(w.Host.Position))
+        if (c.Settings.Target.SelectedFarmPoint is null || home.FarmSpot(c) is not { } spot || spot.End == TripEnd.Water
+            || w.Host.InWater == true || !home.InArea(c, w.Host.Position))
             return false;
         if (c.Now < _nextTry)
         {
