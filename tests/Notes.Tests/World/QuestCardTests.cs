@@ -41,6 +41,8 @@ public class QuestCardTests
         _memory.WriteBytes(Template + q.FinishType, [0]);
         _memory.WriteBytes(Template + q.CanGiveUp, [1]);
         _memory.WriteBytes(Template + q.FailOnDeath, [1]);
+        _memory.WriteBytes(Template + q.Teamwork, [1]);
+        _memory.WriteBytes(Template + q.LeaveFails, [1]);
         Int(Template + q.MinLevel, 30);
         Int(Template + q.SuggestedLevel, 35);
         Int(Template + q.NeedMoney, 100000);
@@ -76,6 +78,7 @@ public class QuestCardTests
         Assert.Equal((58217, "Зона спокойствия", 4), (card.Quest.Id, card.Quest.Name, card.Quest.Goal));
         Assert.Equal("Дойди до зоны по координатам: 453 554", card.Text);
         Assert.Equal((false, true, false, true), (card.ByNpc, card.CanGiveUp, card.CanRedo, card.FailOnDeath));
+        Assert.Equal(["зачёт: пати", "выход из пати — провал"], card.PartyRules);
         Assert.Equal((30, 35, 100000), (card.MinLevel, card.SuggestedLevel, card.NeedMoney));
         Assert.Equal([63863, 63858], card.PreviousQuests!);
         Assert.Equal([3, 4], card.Classes!);

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Notes.Core.World;
 
@@ -33,6 +34,20 @@ public sealed record QuestCard(QuestInfo Quest)
     public bool? CanRedo { get; init; }
     /// <summary>Смерть персонажа — задание провалено.</summary>
     public bool? FailOnDeath { get; init; }
+
+    /// <summary>«Командное»: убийство засчитывается всей пати рядом; нет — тому, кто убил.</summary>
+    public bool? Teamwork { get; init; }
+    /// <summary>Берётся пати: взять может только лидер, участникам игра выдаёт его сама.</summary>
+    public bool? TakenByParty { get; init; }
+    /// <summary>Вышел из пати (и вылетел) — задание провалено.</summary>
+    public bool? LeaveFails { get; init; }
+
+    /// <summary>Признаки пати словами — для правил задания на странице, у агента и в Probe; не прочитаны — пусто.</summary>
+    public IEnumerable<string> PartyRules => new[]
+    {
+        Teamwork switch { true => "зачёт: пати", false => "зачёт: лично", null => null },
+        TakenByParty == true ? "берёт лидер пати" : null, LeaveFails == true ? "выход из пати — провал" : null,
+    }.OfType<string>();
 
     /// <summary>Нужно для взятия: предметы (tid и сколько), деньги, репутация, сданные задания (номера), классы (номера 0–9; пусто — любой).</summary>
     public IReadOnlyList<QuestTarget>? NeedItems { get; init; }

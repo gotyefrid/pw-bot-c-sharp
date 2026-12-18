@@ -389,7 +389,7 @@ internal static class WorldCommands
             Line("выдают", List(c.GivenItems, i => $"{i.Tid} ×{i.Need}"));
             Line("ступень культивации", c.NeedPeriod is > 0 ? c.NeedPeriod : null);
             Line("правила", string.Join(", ", new[] { c.FrequencyText, c.CanGiveUp == true ? "можно отказаться" : null, c.CanRedo == true ? "можно повторить" : null,
-                c.FailOnDeath == true ? "провал при смерти" : null, q.TimeLimit > 0 ? $"лимит {q.TimeLimit} с" : null }.Where(s => s is not null)));
+                c.FailOnDeath == true ? "провал при смерти" : null, q.TimeLimit > 0 ? $"лимит {q.TimeLimit} с" : null }.Where(s => s is not null).Concat(c.PartyRules)));
             Line("мобы", List(q.Monsters, m => $"{m.Tid} ×{m.Need}" + (m.DropItem != 0 ? $" (предмет {m.DropItem} ×{m.DropNeed})" : "")));
             Line("предметы", List(q.Items, i => $"{i.Tid} ×{i.Need}"));
             Line("принести денег", c.MoneyWanted is > 0 ? c.MoneyWanted : null);

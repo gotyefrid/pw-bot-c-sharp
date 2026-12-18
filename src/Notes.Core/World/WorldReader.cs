@@ -968,7 +968,7 @@ public sealed class WorldReader
         var size = BlockSize(q.Text, q.FinishType, q.SuggestedLevel, q.CanGiveUp, q.CanRedo, q.FailOnDeath, q.NeedItemCount, q.NeedItems,
             q.GivenItemCount, q.GivenItems, q.NeedMoney, q.NeedReputation, q.PreviousCount, q.Previous + MaxPreviousQuests * 4, q.ClassCount,
             q.Classes + MaxQuestClasses * 4, q.Frequency, q.NeedPeriod, q.MoneyWanted, q.Zones, q.ZoneCount, q.ZoneMap, q.WaitTime, q.MinLevel, q.MaxLevel, q.Award, q.AutoDeliver, q.DeliverInZone, q.DeliverMap,
-            q.DeliverZoneCount, q.DeliverZones, q.ShowPrompt);
+            q.DeliverZoneCount, q.DeliverZones, q.ShowPrompt, q.Teamwork, q.TakenByParty, q.LeaveFails);
         if (!MemoryBlock.TryRead(_memory, address, size, out var t))
             return null;
 
@@ -997,6 +997,9 @@ public sealed class WorldReader
             CanGiveUp = Flag(q.CanGiveUp),
             CanRedo = Flag(q.CanRedo),
             FailOnDeath = Flag(q.FailOnDeath),
+            Teamwork = Flag(q.Teamwork),
+            TakenByParty = Flag(q.TakenByParty),
+            LeaveFails = Flag(q.LeaveFails),
             NeedItems = Items(q.NeedItemCount, q.NeedItems),
             NeedMoney = Int(q.NeedMoney),
             NeedReputation = Int(q.NeedReputation),

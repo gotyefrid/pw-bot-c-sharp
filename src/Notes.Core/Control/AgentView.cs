@@ -516,7 +516,7 @@ public static class AgentView
             {
                 c.FrequencyText, c.CanGiveUp == true ? "можно отказаться" : null, c.CanRedo == true ? "можно повторить" : null,
                 c.FailOnDeath == true ? "провал при смерти" : null, q.TimeLimit > 0 ? $"лимит {q.TimeLimit} с" : null,
-            }.Where(r => r is not null)),
+            }.Where(r => r is not null).Concat(c.PartyRules)),
             ["monsters"] = goal["monsters"],
             ["items"] = goal["items"],
             ["moneyWanted"] = c.MoneyWanted > 0 ? c.MoneyWanted : null,

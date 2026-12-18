@@ -782,6 +782,10 @@ public sealed class QuestOffsets
     public uint CanGiveUp { get; init; }
     public uint CanRedo { get; init; }
     public uint FailOnDeath { get; init; }
+    /// <summary>Байты признаков пати: «командное» (зачёт убийств всей пати), «берётся пати» (берёт лидер), «выход из пати — провал».</summary>
+    public uint Teamwork { get; init; }
+    public uint TakenByParty { get; init; }
+    public uint LeaveFails { get; init; }
     /// <summary>Предметы, нужные для взятия: число (int) и указатель на записи как у предметов цели (<see cref="ItemSize"/>, <see cref="ItemNeed"/>).</summary>
     public uint NeedItemCount { get; init; }
     public uint NeedItems { get; init; }
