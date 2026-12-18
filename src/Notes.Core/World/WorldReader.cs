@@ -633,7 +633,7 @@ public sealed class WorldReader
             || !_memory.TryReadUInt32(team + t.Members, out var array)
             || !_memory.TryReadUInt32(team + t.MemberCount, out var count) || count == 0 || count > MaxPartyMembers
             || !MemoryBlock.TryRead(_memory, array, (int)count * 4, out var pointers))
-            return PartyInfo.None;
+            return PartyInfo.None with { Invites = ReadPartyInvites() };
 
         var size = BlockSize(t.MemberWid, t.MemberLevel, t.MemberHp, t.MemberMp, t.MemberMaxHp, t.MemberMaxMp, t.MemberHasLocation,
             t.MemberLocation + 8, t.MemberClass);
@@ -662,7 +662,52 @@ public sealed class WorldReader
                 Class = t.MemberClass != 0 ? m.Int32(t.MemberClass) : null,
             };
         }).ToList();
-        return new PartyInfo(leader, members);
+        return new PartyInfo(leader, members) { FreeLoot = ReadFreeLoot(team) };
+    }
+
+    private bool? ReadFreeLoot(uint team)
+    {
+        var mode = _p.Party.Loot;
+        if (mode == 0 || !_memory.TryReadUInt32(team + mode, out var value))
+            return null;
+        return (value & 0xFFFF) switch { 1 => true, 0 => false, _ => null };
+    }
+
+    // Список уведомлений клиента (мигающий значок), в нём — приглашения в пати и другие виды; берём только по имени вида
+    private const int MaxInvites = 32;
+    private const int MaxInviteTypeName = 32;
+
+    /// <summary>Часы клиента для возраста приглашения (GetTickCount); в тестах подменяются.</summary>
+    public Func<uint> TickCount { get; init; } = () => unchecked((uint)Environment.TickCount);
+
+    private IReadOnlyList<PartyInvite> ReadPartyInvites()
+    {
+        var t = _p.Party;
+        if (t.InviteEntrySize == 0 || t.InviteTypeName.Length == 0 || _roots.PartyInvites() is not { } root
+            || !_memory.TryReadUInt32(root + t.InvitesList, out var begin) || !_memory.TryReadUInt32(root + t.InvitesList + 4, out var end)
+            || end <= begin)
+            return [];
+
+        var count = (int)Math.Min((end - begin) / t.InviteEntrySize, MaxInvites);
+        if (!MemoryBlock.TryRead(_memory, begin, count * (int)t.InviteEntrySize, out var block))
+            return [];
+
+        var now = TickCount();
+        var wanted = System.Text.Encoding.ASCII.GetBytes(t.InviteTypeName);
+        var invites = new List<PartyInvite>();
+        for (var i = 0; i < count; i++)
+        {
+            var at = (uint)i * t.InviteEntrySize;
+            if (!MemoryBlock.TryRead(_memory, block.UInt32(at + t.InviteType), Math.Min(wanted.Length + 1, MaxInviteTypeName), out var type)
+                || !wanted.Select((b, k) => type.Byte((uint)k) == b).All(same => same) || type.Byte((uint)wanted.Length) != 0)
+                continue;
+
+            invites.Add(new PartyInvite(block.UInt32(at + t.InviteLeader), block.UInt32(at + t.InviteId),
+                TimeSpan.FromMilliseconds(unchecked(now - block.UInt32(at + t.InviteBegan))),
+                TimeSpan.FromMilliseconds(block.UInt32(at + t.InviteLife))));
+        }
+
+        return invites;
     }
 
     // Ники по WID из таблицы ников игры: корзины подряд, в каждой — цепочка узлов

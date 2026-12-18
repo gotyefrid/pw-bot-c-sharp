@@ -15,6 +15,7 @@ public sealed class GameRoots
     private readonly Lazy<uint?> _chatList;
     private readonly Lazy<uint?> _questLists;
     private readonly Lazy<uint?> _expTable;
+    private Lazy<uint?> _partyInvites = new(() => null);
     private Lazy<(uint Table, uint Count)?> _waypoints = new(() => null);
     private readonly ProfileData _profile;
 
@@ -22,10 +23,13 @@ public sealed class GameRoots
     /// <param name="chatList">Где список сообщений чата (null — не искать).</param>
     /// <param name="questLists">Где переменная с объектом списков заданий (null — не искать).</param>
     /// <param name="expTable">Таблица «опыт до следующего уровня», как <see cref="ExpTable"/> (null — не искать).</param>
-    public GameRoots(IMemory memory, uint pointer, ProfileData profile, uint? chatList = null, uint? questLists = null, uint? expTable = null)
+    /// <param name="partyInvites">Списки уведомлений клиента, как <see cref="PartyInvites"/> (null — не искать).</param>
+    public GameRoots(IMemory memory, uint pointer, ProfileData profile, uint? chatList = null, uint? questLists = null, uint? expTable = null,
+        uint? partyInvites = null)
         : this(memory, new Lazy<uint>(() => pointer), new Lazy<uint?>(() => chatList), new Lazy<uint?>(() => questLists),
             new Lazy<uint?>(() => expTable), profile)
     {
+        _partyInvites = new Lazy<uint?>(() => partyInvites);
     }
 
     private GameRoots(IMemory memory, Lazy<uint> pointer, Lazy<uint?> chatList, Lazy<uint?> questLists, Lazy<uint?> expTable,
@@ -58,6 +62,7 @@ public sealed class GameRoots
             new Lazy<uint?>(() => FindData(memory, moduleBase, profile.Quests.AvailableFind, profile.Quests.AvailableAt)),
             new Lazy<uint?>(() => FindData(memory, moduleBase, profile.Host.ExpTableFind, profile.Host.ExpTableAt)), profile)
         {
+            _partyInvites = new(() => FindData(memory, moduleBase, profile.Party.InvitesFind, profile.Party.InvitesAt)),
             _waypoints = new(() =>
                 FindData(memory, moduleBase, profile.Teleports.WaypointsFind, profile.Teleports.WaypointsAt) is { } table
                 && FindData(memory, moduleBase, profile.Teleports.WaypointsFind, profile.Teleports.WaypointCountAt) is { } count
@@ -84,6 +89,9 @@ public sealed class GameRoots
 
     /// <summary>Где список сообщений чата; null — на этом сервере не найден.</summary>
     public uint? ChatList() => _chatList.Value;
+
+    /// <summary>Где списки уведомлений клиента (приглашения в пати среди них); null — на этом сервере не найдены.</summary>
+    public uint? PartyInvites() => _partyInvites.Value;
 
     /// <summary>Где переменная с объектом списков заданий (доступные); null — на этом сервере не найдена.</summary>
     public uint? QuestLists() => _questLists.Value;

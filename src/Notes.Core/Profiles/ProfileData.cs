@@ -900,6 +900,34 @@ public sealed class PartyOffsets
     /// <summary>Класс (int, номер как у <see cref="PlayerOffsets.Class"/>). 0 — не найдено.</summary>
     public uint MemberClass { get; init; }
 
+    /// <summary>От объекта пати: раздел лута (2 байта, 1 — свободный, 0 — случайный). 0 — не найдено.</summary>
+    public uint Loot { get; init; }
+
+    /// <summary>
+    /// Код клиента, который кладёт уведомление в список (<see cref="InvitesAt"/>); в нём на этом месте — адрес списков
+    /// уведомлений. null — приглашения не читаем.
+    /// </summary>
+    public Signature? InvitesFind { get; init; }
+    public uint InvitesAt { get; init; }
+    /// <summary>
+    /// От найденного адреса до списка уведомлений нужного вида (системные): список — [начало, конец, …], запись — по
+    /// <see cref="InviteEntrySize"/> байт.
+    /// </summary>
+    public uint InvitesList { get; init; }
+    public uint InviteEntrySize { get; init; }
+    /// <summary>Указатель на имя вида уведомления (ANSI).</summary>
+    public uint InviteType { get; init; }
+    /// <summary>Имя вида, которое у приглашения в пати.</summary>
+    public string InviteTypeName { get; init; } = "";
+    /// <summary>Сколько живёт уведомление, мс.</summary>
+    public uint InviteLife { get; init; }
+    /// <summary>Когда появилось: GetTickCount клиента.</summary>
+    public uint InviteBegan { get; init; }
+    /// <summary>WID того, кто зовёт.</summary>
+    public uint InviteLeader { get; init; }
+    /// <summary>Номер приглашения.</summary>
+    public uint InviteId { get; init; }
+
     /// <summary>От game: таблица ников — начало массива корзин, за ним (+4) его конец. Узел: +0 следующий, WID, указатель на ник.</summary>
     public uint NameTable { get; init; }
     public uint NameNodeWid { get; init; }
