@@ -130,6 +130,17 @@
   .chip{display:inline-flex;align-items:center;gap:5px;background:var(--soft);border-radius:6px;
         padding:4px 9px;font-size:12px;color:#4C586D}
 
+  .qact{grid-column:3/-1;display:flex;gap:2px;flex-wrap:wrap;margin-top:-3px}
+  .btn.flat:disabled{opacity:.5;cursor:default}
+  .msg{border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:12.5px;font-weight:600;
+       background:#E9F6EF;color:var(--good)}
+  .msg.bad{background:#FDECEC;color:var(--bad)}
+  .chip button{border:0;background:transparent;color:#8A93A5;font:inherit;cursor:pointer;padding:0 0 0 2px}
+  .chip button:hover{color:var(--bad)}
+  details.grp{border-top:1px solid #F0F2F6;padding:7px 0}
+  details.grp:first-child{border-top:0}
+  details.grp summary{cursor:pointer;font-size:12.5px;font-weight:600}
+  details.grp ul{margin:6px 0 0;padding-left:18px;font-size:12px;color:#404A5E}
   .prow{display:grid;grid-template-columns:22px minmax(150px,1fr) minmax(200px,1.2fr) 60px;
         gap:10px;align-items:center;padding:8px 0;border-top:1px solid #F0F2F6}
   .prow:first-child{border-top:0}
@@ -193,7 +204,7 @@
   <header class="top">
     <div>
       <h1>Задания</h1>
-      <div class="sub" id="sub">Выполнение квестов · только то, что бот читает сейчас</div>
+      <div class="sub" id="sub">Выполнение квестов</div>
     </div>
     <div class="top-right">
       <span class="state" id="state"><span class="dot"></span><span id="stateText">Подключение…</span></span>
@@ -211,11 +222,14 @@
 
   <nav class="segbox" id="tabs" style="margin-bottom:10px">
     <button type="button" class="on" data-tab="now">Сейчас</button>
+    <button type="button" data-tab="queue">Очередь</button>
     <button type="button" data-tab="all">Все задания</button>
     <button type="button" data-tab="party">Пати</button>
     <button type="button" data-tab="log">Журнал</button>
     <button type="button" data-tab="settings">Настройки</button>
   </nav>
+
+  <div class="msg" id="msg" hidden></div>
 
   <!-- ==================== СЕЙЧАС ==================== -->
   <section class="panel on" id="p-now">
@@ -269,24 +283,9 @@
             <div class="row small" id="nowRewardRow" style="gap:6px 14px"></div>
             <div class="row small" id="nowChoiceRow" hidden></div>
           </div>
-        </div>
 
-        <div class="card" id="planCard" hidden>
-          <div class="row" style="margin-bottom:2px">
-            <span class="title">План</span>
-            <span class="muted" style="font-size:11.5px">пересчитывается при смене журнала или места</span>
-          </div>
-          <div id="planList"></div>
-          <div class="notes" id="planNotes" hidden>
-            <div class="title">Заметки плана</div>
-            <ul id="planNotesList"></ul>
-          </div>
-          <div class="muted" style="font-size:11.5px;margin-top:8px">
-            Порядок: ближайшее из готовых шагов; задания с лимитом — сразу; попутные на тех же мобов —
-            если NPC по пути, крюк до 100 м.
-          </div>
+          <div class="row" id="nowActions" style="margin-top:12px;gap:6px"></div>
         </div>
-
       </div>
 
       <div class="card" id="questCard" hidden>
@@ -316,11 +315,37 @@
     </div>
   </section>
 
+  <!-- ==================== ОЧЕРЕДЬ ==================== -->
+  <section class="panel" id="p-queue">
+    <div class="card" id="emptyQueue" hidden>
+      <span class="title">Очередь</span>
+      <div class="qtitle" style="font-size:15px">Очередь пуста</div>
+      <div class="muted small">В журнале нет заданий, которые бот может делать, и нечего брать.</div>
+    </div>
+
+    <div class="card" id="planCard" hidden>
+      <div class="row" style="margin-bottom:2px">
+        <span class="title">Очередь</span>
+        <span class="tag warn" id="estimate" hidden>прикидка: бот стоит</span>
+        <span class="muted" style="font-size:11.5px">настоящий план работающего бота; обновляется сам</span>
+      </div>
+      <div id="planList"></div>
+      <div class="notes" id="planNotes" hidden>
+        <div class="title">Заметки плана</div>
+        <ul id="planNotesList"></ul>
+      </div>
+      <div class="muted" style="font-size:11.5px;margin-top:8px">
+        Порядок: задание с лимитом, которое только что взяли; «пройти сейчас»; закреплённые по порядку; дальше — ближайшее из
+        готовых шагов. Попутные на тех же мобов — если NPC по пути, крюк до 100 м (пока есть «сейчас» или закреплённое — не берутся).
+      </div>
+    </div>
+  </section>
+
   <!-- ==================== ВСЕ ЗАДАНИЯ ==================== -->
   <section class="panel" id="p-all">
     <div class="card">
       <div class="muted" style="font-size:11.5px;margin:0 2px 12px">
-        Бот показывает только прочитанное: журнал, доступные задания и список «не брать».
+        Журнал, доступные задания, то, что бот отложил или не берёт (с причиной), и список «не брать». Кнопки у заданий меняют порядок дел бота.
       </div>
 
       <div class="sect">
@@ -331,6 +356,21 @@
       <div class="sect">
         <div class="sect-head"><h3>Доступные</h3><span class="cnt" id="availCnt">0</span><span class="hint">из окна «Доступные»</span></div>
         <div class="list" id="availList"></div>
+      </div>
+
+      <div class="sect">
+        <div class="sect-head"><h3>Отложенные</h3><span class="cnt" id="deferCnt">0</span><span class="hint">бот вернётся сам, когда сказано</span></div>
+        <div class="list" id="deferList"></div>
+      </div>
+
+      <div class="sect">
+        <div class="sect-head"><h3>Не берутся</h3><span class="cnt" id="notTakenCnt">0</span><span class="hint">решения бота: почему</span></div>
+        <div class="list" id="notTakenList"></div>
+      </div>
+
+      <div class="sect">
+        <div class="sect-head"><h3>Игра не даёт</h3><span class="cnt" id="gameCnt">0</span><span class="hint">по причинам; нажмите, чтобы раскрыть</span></div>
+        <div class="list" id="gameList"></div>
       </div>
 
       <div class="sect" style="margin-bottom:0">
@@ -383,7 +423,24 @@
         <span class="title">Не брать никогда</span>
         <div class="row" id="skipChips" style="gap:5px;margin-top:9px"></div>
         <div class="muted" style="font-size:12px;margin-top:8px">
-          Меняется в окне бота (вкладка «Задания», список «Не брать»). Страница только показывает.
+          Бот не берёт эти задания. Список общий с окном бота (вкладка «Задания»).
+        </div>
+      </div>
+
+      <div class="card">
+        <span class="title">Закреплённые</span>
+        <div class="row" id="pinChips" style="gap:5px;margin-top:9px"></div>
+        <div class="muted" style="font-size:12px;margin-top:8px">
+          Делаются раньше остальных, по порядку списка: последнее закреплённое — первое. Только на этой странице.
+        </div>
+      </div>
+
+      <div class="card">
+        <span class="title">Всё равно брать</span>
+        <div class="row" id="forceChips" style="gap:5px;margin-top:9px"></div>
+        <div class="muted" style="font-size:12px;margin-top:8px">
+          Если NPC не дал, в зоне не выдали или не дойти до зоны — бот пробует снова каждые 5 минут и не бросает задание с целью,
+          которую не умеет. Только на этой странице.
         </div>
       </div>
 
@@ -418,7 +475,7 @@
           <li>выполнить действие</li>
         </ul>
         <div class="muted" style="font-size:12px;margin-top:8px">
-          Такую цель бот видит, но шага для неё нет — пишет в заметках плана.
+          Такие задания бот не берёт — они в «Не берутся». «Всё равно брать» берёт их, но цели бот не сделает.
         </div>
       </div>
 
@@ -446,7 +503,8 @@
   </section>
 
   <div class="muted" style="font-size:11.5px;margin-top:16px">
-    Только просмотр. Страница живёт на этом компьютере (localhost) и читает снимок бота; в игру и настройки не пишет.
+    Страница живёт на этом компьютере (localhost). Кнопки меняют порядок дел бота и его настройки («не брать», закреплённые,
+    «всё равно брать»); «пройти сейчас» и «пропустить сейчас» действуют до закрытия окна бота или смены персонажа.
   </div>
 
 </div>
@@ -454,7 +512,9 @@
 <script>
   (function () {
     const $ = id => document.getElementById(id);
-    const state = { data: null };
+    // Ключ вписывает сервер при выдаче страницы: без него команды отклоняются (чужой сайт его не видит)
+    const TOKEN = "__NOTES_TOKEN__";
+    const state = { data: null, key: null, open: {} };
 
     function el(tag, cls, text) {
       const e = document.createElement(tag);
@@ -481,6 +541,67 @@
       if (r.reputation) parts.push("репутация " + fmtNum(r.reputation));
       return parts.join(", ");
     }
+    // Сообщение под вкладками: сделано (зелёное) или что не так (красное); само гаснет
+    let msgTimer = null;
+    function showMsg(text, bad) {
+      const m = $("msg");
+      m.textContent = text;
+      m.className = "msg" + (bad ? " bad" : "");
+      m.hidden = false;
+      clearTimeout(msgTimer);
+      msgTimer = setTimeout(() => { m.hidden = true; }, bad ? 10000 : 5000);
+    }
+
+    // Команда боту: ответ с ошибкой — строкой под вкладками; после успеха сразу перечитываем состояние
+    async function send(body, button) {
+      if (button) button.disabled = true;
+      try {
+        const r = await fetch("/command", {
+          method: "POST", cache: "no-store",
+          headers: { "Content-Type": "application/json", "X-Notes-Token": TOKEN },
+          body: JSON.stringify(body),
+        });
+        const j = await r.json().catch(() => ({ ok: false, problem: "HTTP " + r.status }));
+        showMsg(j.ok ? j.done : (j.problem || "HTTP " + r.status), !j.ok);
+        if (j.ok) await tick();
+      } catch (e) {
+        showMsg("Нет связи с ботом", true);
+      } finally {
+        if (button) button.disabled = false;
+      }
+    }
+
+    // Кнопки правил у задания q ({id, name, now, pin, skipNow, never, force}); закрепить/не брать/всё равно брать — только у задания
+    // с названием (служебному постоянное правило не поставить)
+    const ACT = {
+      now: q => q.now ? ["отменить «сейчас»", { do: "now", id: q.id, on: false }] : ["пройти сейчас", { do: "now", id: q.id, on: true }],
+      pin: q => q.pin ? ["открепить", { do: "pin", id: q.id, name: q.name, on: false }] : ["закрепить первым", { do: "pin", id: q.id, name: q.name, on: true }],
+      skip: q => q.skipNow ? ["вернуть в очередь", { do: "skip", id: q.id, on: false }] : ["пропустить сейчас", { do: "skip", id: q.id, on: true }],
+      never: q => q.never ? ["вернуть", { do: "never", id: q.id, name: q.name, on: false }] : ["не брать никогда", { do: "never", id: q.id, name: q.name, on: true }],
+      force: q => q.force ? ["снять «всё равно брать»", { do: "force", id: q.id, name: q.name, on: false }] : ["всё равно брать", { do: "force", id: q.id, name: q.name, on: true }],
+    };
+    function acts(q, kinds, cls) {
+      const box = el("div", cls || "qact");
+      kinds.forEach(k => {
+        if (!q.name && k !== "now" && k !== "skip") return;
+        const [label, body] = ACT[k](q);
+        const b = el("button", "btn flat", label);
+        b.type = "button";
+        b.addEventListener("click", () => send(body, b));
+        box.appendChild(b);
+      });
+      return box;
+    }
+    function marks(q) {
+      const t = el("span", "qmeta");
+      if (q.now) t.appendChild(tag("сейчас", "blue"));
+      if (q.pin) t.appendChild(tag("закреплено " + q.pin, "blue"));
+      if (q.skipNow) t.appendChild(tag("пропущено сейчас", "warn"));
+      if (q.never) t.appendChild(tag("не брать", "red"));
+      if (q.force) t.appendChild(tag("всё равно брать", "ok"));
+      return t;
+    }
+
     function percent(v, max) { return max > 0 ? Math.max(0, Math.min(100, Math.round(v * 100 / max))) : 0; }
 
     // Цель по мобу: с него падает предмет задания — считаем предметы (как бот), иначе — убийства
@@ -505,7 +626,6 @@
       const n = s.now;
       show("nowCard", !!n);
       show("questCard", !!(n && n.quest));
-      show("planCard", !!(s.plan && s.plan.steps && s.plan.steps.length));
       show("emptyNow", !n && s.ok !== false);
       if (!n) return;
 
@@ -582,8 +702,14 @@
         $("nowChoiceRow").appendChild(el("span", "muted", "— " + (n.reward.why || "")));
       }
 
+      // «Пропустить сейчас» и «не брать никогда» — у текущего задания (служебному постоянное правило не поставить)
+      clear($("nowActions"));
+      if (step.questId) {
+        const cur = Object.assign({ id: step.questId, name: step.questName }, step);
+        $("nowActions").appendChild(acts(cur, ["skip", "never"], "row"));
+      }
+
       renderQuest(q, n);
-      renderPlan(s.plan);
     }
 
     function renderQuest(q, n) {
@@ -646,10 +772,16 @@
       else if (q.delivery) setText("qAfterText", q.delivery === "само" ? "выдаётся само" : "выдаётся в зоне");
     }
 
-    function renderPlan(plan) {
+    // ── Очередь ───────────────────────────────────────────────────────────
+    function renderQueue(s) {
+      const plan = s.plan || { steps: [], notes: [] };
+      const steps = plan.steps || [];
+      show("planCard", steps.length > 0);
+      show("emptyQueue", steps.length === 0 && s.ok !== false);
+      show("estimate", s.fromBot === false && steps.length > 0);
+      const cur = s.fromBot && s.now && s.now.step ? s.now.step : null;
       clear($("planList"));
-      if (!plan) return;
-      (plan.steps || []).forEach(st => {
+      steps.forEach(st => {
         const row = el("div", "q");
         row.appendChild(el("span", "num", st.n));
         const kind = st.kind === "взять" ? "take" : st.kind === "сдать" ? "turn" : st.kind === "подождать" ? "wait" : "do";
@@ -663,10 +795,15 @@
         main.appendChild(el("div", "m", meta.join(" · ") || "где — не знаем"));
         row.appendChild(main);
         const tags = el("div", "qmeta");
+        if (cur && cur.questId === st.questId && cur.kind === st.kind) tags.appendChild(tag("делает", "ok"));
+        if (st.now) tags.appendChild(tag("сейчас", "blue"));
+        if (st.pin) tags.appendChild(tag("закреплено " + st.pin, "blue"));
+        if (st.skipNow) tags.appendChild(tag("пропущено сейчас", "warn"));
         if (st.limit) tags.appendChild(tag("лимит " + fmtLeft(st.secondsLeft), "warn"));
         if (st.along) tags.appendChild(tag("попутно"));
         if (st.kind === "сдать") tags.appendChild(tag("NPC"));
         row.appendChild(tags);
+        if (st.questId) row.appendChild(acts({ id: st.questId, name: st.questName, now: st.now, pin: st.pin, skipNow: st.skipNow }, ["now", "pin", "skip"]));
         $("planList").appendChild(row);
       });
       clear($("planNotesList"));
@@ -717,6 +854,8 @@
         if (done) end.appendChild(tag("выполнено", "ok"));
         if (q.turnInSelf) end.appendChild(tag("засчитается само"));
         if (q.reward) end.appendChild(el("span", "muted", rewardText(q.reward)));
+        end.appendChild(marks(q));
+        end.appendChild(acts(q, ["now", "pin", "skip", "never"], "end"));
         li.appendChild(end);
         $("takenList").appendChild(li);
       });
@@ -739,17 +878,64 @@
         const end = el("div", "end");
         if (q.limit) end.appendChild(tag("лимит " + fmtLeft(q.limit), "warn"));
         if (q.reward) end.appendChild(el("span", "muted", rewardText(q.reward)));
+        end.appendChild(marks(q));
+        end.appendChild(acts(q, ["now", "pin", "skip", "never"], "end"));
         li.appendChild(end);
         $("availList").appendChild(li);
       });
+
+      renderHolds(s);
 
       clear($("skipList"));
       if (!skips.length) $("skipList").appendChild(el("div", "empty", "Список пуст."));
       skips.forEach(name => {
         const li = el("div", "li");
         li.appendChild(el("div", "name", name));
-        li.appendChild(el("div", "end"));
+        const end = el("div", "end");
+        end.appendChild(acts({ name: name, never: true }, ["never"], "end"));
+        li.appendChild(end);
         $("skipList").appendChild(li);
+      });
+    }
+
+    // Отложенные (причина, когда вернётся), не берутся (причина) и то, что не даёт игра: по причинам, свёрнуто
+    function holdRow(h, kinds) {
+      const li = el("div", "li");
+      const left = el("div");
+      left.appendChild(el("div", "name", h.name || "служебное " + h.id));
+      const when = h.until ? "вернётся в " + h.until : "сам не вернётся (до перезапуска или команды)";
+      left.appendChild(el("div", "meta", h.why + (kinds === "deferred" ? " · " + when : "")));
+      li.appendChild(left);
+      const end = el("div", "end");
+      end.appendChild(marks(h));
+      end.appendChild(acts(h, kinds === "deferred" ? ["now"] : ["now", "force"], "end"));
+      li.appendChild(end);
+      return li;
+    }
+    function renderHolds(s) {
+      const deferred = s.deferred || [];
+      const notTaken = s.notTaken || [];
+      const game = s.gameRefused || [];
+      setText("deferCnt", deferred.length);
+      setText("notTakenCnt", notTaken.length);
+      setText("gameCnt", game.reduce((n, g) => n + g.count, 0));
+      clear($("deferList"));
+      if (!deferred.length) $("deferList").appendChild(el("div", "empty", "Ничего не отложено."));
+      deferred.forEach(h => $("deferList").appendChild(holdRow(h, "deferred")));
+      clear($("notTakenList"));
+      if (!notTaken.length) $("notTakenList").appendChild(el("div", "empty", "Таких заданий нет."));
+      notTaken.forEach(h => $("notTakenList").appendChild(holdRow(h, "notTaken")));
+      clear($("gameList"));
+      if (!game.length) $("gameList").appendChild(el("div", "empty", s.fromBot ? "Игра даёт всё, что бот видит." : "Покажет работающий бот."));
+      game.forEach(g => {
+        const d = el("details", "grp");
+        d.open = !!state.open[g.why];
+        d.addEventListener("toggle", () => { state.open[g.why] = d.open; });
+        d.appendChild(el("summary", "", g.why + " — " + g.count));
+        const ul = el("ul");
+        g.quests.forEach(q => ul.appendChild(el("li", "", q.name)));
+        d.appendChild(ul);
+        $("gameList").appendChild(d);
       });
     }
 
@@ -811,10 +997,25 @@
       });
     }
 
+    // Список названий с кнопкой «×»: снять правило
+    function chips(id, names, kind) {
+      clear($(id));
+      names.forEach(name => {
+        const c = el("span", "chip", name);
+        const x = el("button", "", "×");
+        x.type = "button";
+        x.title = "Снять";
+        x.addEventListener("click", () => send({ do: kind, name: name, on: false }, x));
+        c.appendChild(x);
+        $(id).appendChild(c);
+      });
+      if (!names.length) $(id).appendChild(el("span", "muted small", "Список пуст."));
+    }
     function renderSettings(s) {
-      clear($("skipChips"));
-      (s.skips || []).forEach(name => $("skipChips").appendChild(el("span", "chip", name)));
-      if (!(s.skips || []).length) $("skipChips").appendChild(el("span", "muted small", "Список пуст."));
+      const rules = s.rules || {};
+      chips("skipChips", s.skips || [], "never");
+      chips("pinChips", rules.pinned || [], "pin");
+      chips("forceChips", rules.force || [], "force");
     }
 
     // ── Общее обновление ─────────────────────────────────────────────────
@@ -826,7 +1027,7 @@
       setText("cclass", cls);
       show("cmode", !!s.mode);
       setText("cmode", s.mode || "");
-      setText("sub", (s.mode ? s.mode + " · " : "") + "только то, что бот читает сейчас");
+      setText("sub", s.mode || "Выполнение квестов");
       const ok = s.ok !== false;
       $("state").classList.toggle("bad", !ok);
       setText("stateText", !ok ? "Нет данных" : s.running ? "Работает" : "Бот стоит");
@@ -834,6 +1035,7 @@
       setText("problemText", !ok ? (s.problem || "—") : "");
       setText("updated", s.updated ? "обновлено " + s.updated : "");
       renderNow(s);
+      renderQueue(s);
       renderAll(s);
       renderParty(s);
       renderLog(s);
@@ -844,8 +1046,17 @@
       try {
         const r = await fetch("/state", { cache: "no-store" });
         if (!r.ok) throw new Error("HTTP " + r.status);
-        render(await r.json());
+        const data = await r.json();
+        // Не перерисовываем, если состояние то же (без времени обновления): иначе кнопки каждую секунду пересоздаются под курсором
+        const key = JSON.stringify(Object.assign({}, data, { updated: null }));
+        if (key === state.key) {
+          setText("updated", data.updated ? "обновлено " + data.updated : "");
+          return;
+        }
+        state.key = key;
+        render(data);
       } catch (e) {
+        state.key = null;
         $("state").classList.add("bad");
         setText("stateText", "Нет связи с ботом");
         setText("updated", "обновите страницу, когда бот снова запустится");
