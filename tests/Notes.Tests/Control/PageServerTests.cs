@@ -1,0 +1,186 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Text;
+using System.Threading;
+using Newtonsoft.Json.Linq;
+using Notes.Core.Control;
+using Notes.Core.Logging;
+using Xunit;
+
+namespace Notes.Tests.Control;
+
+/// <summary>Сервер страницы: настоящие HTTP-запросы на localhost (проверки входа, ключ, обёртка ответа). Запрос с другого устройства так не проверить.</summary>
+public class PageServerTests : IDisposable
+{
+    private sealed class NoLog : ILogger
+    {
+        public void Log(LogLevel level, string message)
+        {
+        }
+    }
+
+    private sealed record Answer(int Status, string Body, WebHeaderCollection Headers);
+
+    private int _states;
+    private readonly List<JObject> _commands = [];
+    private Func<JObject, QuestPageReply> _handler;
+    private readonly PageServer _server;
+    private readonly string _token;
+
+    public PageServerTests()
+    {
+        _handler = c => new QuestPageReply(200, "сделано " + (string?)c["do"]);
+        _server = new PageServer("<html>key=__NOTES_TOKEN__</html>", () => new JObject { ["n"] = ++_states }, c =>
+        {
+            _commands.Add(c);
+            return _handler(c);
+        }, new NoLog());
+        _token = Get("").Body.Replace("<html>key=", "").Replace("</html>", "");
+    }
+
+    public void Dispose() => _server.Dispose();
+
+    private Answer Get(string path) => Send("GET", path);
+
+    private Answer Send(string method, string path, string? token = null, string? body = null, bool chunked = false, byte[]? raw = null)
+    {
+        var request = (HttpWebRequest)WebRequest.Create(_server.Url + path);
+        request.Method = method;
+        request.Timeout = 5000;
+        if (token is not null)
+            request.Headers["X-Notes-Token"] = token;
+        var bytes = raw ?? (body is null ? null : Encoding.UTF8.GetBytes(body));
+        if (bytes is not null)
+        {
+            request.ContentType = "application/json";
+            if (chunked)
+                request.SendChunked = true;
+            else
+                request.ContentLength = bytes.Length;
+            using var stream = request.GetRequestStream();
+            stream.Write(bytes, 0, bytes.Length);
+        }
+        try
+        {
+            using var response = (HttpWebResponse)request.GetResponse();
+            return Read(response);
+        }
+        catch (WebException e) when (e.Response is HttpWebResponse failed)
+        {
+            using (failed)
+                return Read(failed);
+        }
+    }
+
+    private static Answer Read(HttpWebResponse response)
+    {
+        using var reader = new StreamReader(response.GetResponseStream()!, Encoding.UTF8);
+        return new Answer((int)response.StatusCode, reader.ReadToEnd(), response.Headers);
+    }
+
+    private Answer Command(string json, string? token = null) => Send("POST", "command", token ?? _token, json);
+
+    [Fact]
+    public void Page_has_key_instead_of_placeholder_and_cannot_be_framed()
+    {
+        var page = Get("");
+
+        Assert.Equal(200, page.Status);
+        Assert.Equal(32, _token.Length);
+        Assert.DoesNotContain("__NOTES_TOKEN__", page.Body);
+        Assert.Equal("DENY", page.Headers["X-Frame-Options"]);
+        Assert.Equal("frame-ancestors 'none'", page.Headers["Content-Security-Policy"]);
+    }
+
+    [Fact]
+    public void State_comes_from_function_and_is_kept_for_a_moment()
+    {
+        var first = JObject.Parse(Get("state").Body);
+        var second = JObject.Parse(Get("state").Body);
+
+        Assert.Equal(first["n"], second["n"]);
+        Assert.Equal(1, _states);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("wrong")]
+    [InlineData("")]
+    public void Command_without_right_key_is_403_and_handler_not_called(string? token)
+    {
+        var answer = token is null ? Send("POST", "command", null, "{}") : Command("{}", token);
+
+        Assert.Equal(403, answer.Status);
+        Assert.Empty(_commands);
+    }
+
+    [Fact]
+    public void Key_in_other_case_is_403()
+    {
+        Assert.Equal(403, Command("""{ "do": "pin" }""", _token.ToLowerInvariant()).Status);
+        Assert.Empty(_commands);
+    }
+
+    [Fact]
+    public void Only_post_and_options_gets_no_permissive_headers()
+    {
+        Assert.Equal(405, Get("command").Status);
+        var options = Send("OPTIONS", "command", _token);
+
+        Assert.Equal(405, options.Status);
+        Assert.Null(options.Headers["Access-Control-Allow-Origin"]);
+        Assert.Null(options.Headers["Access-Control-Allow-Headers"]);
+        Assert.Empty(_commands);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Big_body_is_413_with_length_and_chunked(bool chunked)
+    {
+        var answer = Send("POST", "command", _token, chunked: chunked, raw: Encoding.UTF8.GetBytes(new string('a', 5000)));
+
+        Assert.Equal(413, answer.Status);
+        Assert.Empty(_commands);
+    }
+
+    [Fact]
+    public void Not_json_is_refused_with_text_and_right_request_reaches_handler_whole()
+    {
+        var bad = Command("не json");
+        Assert.Equal(400, bad.Status);
+        Assert.Contains("Не понял команду", bad.Body);
+        Assert.Empty(_commands);
+
+        var good = Command("""{ "do": "pin", "id": 1204, "on": true }""");
+
+        Assert.Equal(200, good.Status);
+        Assert.Equal("сделано pin", (string?)JObject.Parse(good.Body)["done"]);
+        Assert.Equal(1204, (int?)_commands[0]["id"]);
+        Assert.True((bool?)_commands[0]["on"]);
+    }
+
+    [Fact]
+    public void Handler_error_text_goes_to_page_and_success_resets_state_copy()
+    {
+        Get("state");
+        _handler = _ => throw new ControlException("Окно бота занято и не ответило");
+
+        var failed = Command("""{ "do": "pin", "id": 1 }""");
+        Assert.Equal(503, failed.Status);
+        Assert.Equal("Окно бота занято и не ответило", (string?)JObject.Parse(failed.Body)["problem"]);
+        Get("state");
+        Assert.Equal(1, _states);
+
+        _handler = c => new QuestPageReply(200, "ok");
+        Command("""{ "do": "pin", "id": 1 }""");
+        Get("state");
+        Assert.Equal(2, _states);
+    }
+
+    [Fact]
+    public void Unknown_path_is_404()
+        => Assert.Equal(404, Get("nothing").Status);
+}

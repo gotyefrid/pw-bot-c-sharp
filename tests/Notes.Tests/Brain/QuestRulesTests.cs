@@ -261,17 +261,4 @@ public class QuestRulesTests
         _settings.ForceNames = ["проводить купца"];
         Assert.Null(QuestRules.CannotDo(escort, _settings));
     }
-
-    [Theory]
-    [InlineData("POST", true, "key", "key", 10, null)]
-    [InlineData("post", true, "key", "key", QuestRules.MaxBody, null)]
-    [InlineData("POST", false, "key", "key", 10, 403)]
-    [InlineData("POST", true, null, "key", 10, 403)]
-    [InlineData("POST", true, "other", "key", 10, 403)]
-    [InlineData("POST", true, "", "key", 10, 403)]
-    [InlineData("GET", true, "key", "key", 0, 405)]
-    [InlineData("OPTIONS", true, null, "key", 0, 405)]
-    [InlineData("POST", true, "key", "key", QuestRules.MaxBody + 1, 413)]
-    public void Channel_checks(string method, bool local, string? token, string expected, long size, int? refusal)
-        => Assert.Equal(refusal, QuestRules.Refusal(method, local, token, expected, size));
 }

@@ -1465,7 +1465,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
     // ── Страница заданий в браузере ─────────────────────────────────────────
 
-    private Notes.App.Quests.QuestPageServer? _questPage;
+    private Notes.Core.Control.PageServer? _questPage;
     private ICommand? _questPageCommand;
 
     /// <summary>
@@ -1487,7 +1487,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
         try
         {
-            _questPage ??= new Notes.App.Quests.QuestPageServer(
+            _questPage ??= new Notes.Core.Control.PageServer(Notes.App.Quests.QuestPage.Text(),
                 () => Notes.App.Quests.QuestPageState.Build(this), command => Notes.App.Quests.QuestCommands.Page(this, command), _log);
         }
         catch (Exception e)

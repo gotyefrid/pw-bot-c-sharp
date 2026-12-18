@@ -7,28 +7,30 @@ using System.Text;
 using System.Threading;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using Notes.Core.Brain;
-using Notes.Core.Control;
 using Notes.Core.Logging;
 
-namespace Notes.App.Quests;
+namespace Notes.Core.Control;
 
 /// <summary>Ответ на команду страницы: код (200 — сделано) и текст — что сделано или что не так.</summary>
-internal sealed record QuestPageReply(int Status, string Text);
+public sealed record QuestPageReply(int Status, string Text);
 
 /// <summary>
-/// Страница заданий в браузере: маленький сервер только на этом компьютере (localhost), как 3D-картинка
-/// (<see cref="Notes.Core.Travel.LiveNav"/>). Отдаёт вшитую страницу, <c>/state</c> — снимок того, что бот знает сейчас, и принимает
-/// <c>POST /command</c> — кнопки у заданий (<see cref="QuestRules"/>). Команда идёт только с ключом, вписанным в страницу при выдаче:
-/// чужой сайт в браузере ключа не видит, а свой заголовок заставляет браузер сперва спросить сервер, и сервер не разрешает.
+/// Страница в браузере: маленький сервер только на этом компьютере (localhost), как 3D-картинка
+/// (<see cref="Notes.Core.Travel.LiveNav"/>). Отдаёт страницу, <c>/state</c> — снимок того, что бот знает сейчас, и принимает
+/// <c>POST /command</c> — кнопки. О заданиях не знает: что делать с командой, решает переданная функция. Команда идёт только с ключом,
+/// вписанным в страницу при выдаче: чужой сайт в браузере ключа не видит, а свой заголовок заставляет браузер сперва спросить сервер,
+/// и сервер не разрешает. Все маршруты — только запросам с этого компьютера.
 /// </summary>
-internal sealed class QuestPageServer : IDisposable
+public sealed class PageServer : IDisposable
 {
     // Как часто пересобирать состояние: страница спрашивает раз в секунду, чаще незачем (чтение карточек — память игры)
     private static readonly TimeSpan StateAge = TimeSpan.FromMilliseconds(700);
 
-    private const string PageResource = "Notes.App.Quests.quests.html";
-    private const string TokenPlaceholder = "__NOTES_TOKEN__";
+    /// <summary>Что в тексте страницы заменяется ключом.</summary>
+    public const string TokenPlaceholder = "__NOTES_TOKEN__";
+
+    // Тело команды больше этого, байт, не разбираем
+    private const int MaxBody = 4096;
     private const string TokenHeader = "X-Notes-Token";
 
     private readonly HttpListener _listener = new();
@@ -42,17 +44,18 @@ internal sealed class QuestPageServer : IDisposable
     private DateTime _lastStateAt;
     private volatile bool _disposed;
 
+    /// <param name="page">Текст страницы; <see cref="TokenPlaceholder"/> в нём заменяется ключом.</param>
     /// <param name="command">Выполнить команду страницы (в потоке окна): ответ или <see cref="ControlException"/> — окно не ответило.</param>
-    public QuestPageServer(Func<JObject> state, Func<JObject, QuestPageReply> command, ILogger log)
+    public PageServer(string page, Func<JObject> state, Func<JObject, QuestPageReply> command, ILogger log)
     {
         _state = state;
         _command = command;
         _log = log;
-        _page = LoadPage().Replace(TokenPlaceholder, _token);
+        _page = page.Replace(TokenPlaceholder, _token);
         Url = $"http://localhost:{FreePort()}/";
         _listener.Prefixes.Add(Url);
         _listener.Start();
-        new Thread(Serve) { IsBackground = true, Name = "Задания: страница" }.Start();
+        new Thread(Serve) { IsBackground = true, Name = "Страница: сервер" }.Start();
     }
 
     /// <summary>Адрес страницы; порт — свободный, при каждом запуске свой.</summary>
@@ -64,15 +67,6 @@ internal sealed class QuestPageServer : IDisposable
         using var random = RandomNumberGenerator.Create();
         random.GetBytes(bytes);
         return BitConverter.ToString(bytes).Replace("-", "");
-    }
-
-    private static string LoadPage()
-    {
-        using var stream = typeof(QuestPageServer).Assembly.GetManifestResourceStream(PageResource);
-        if (stream is null)
-            return "<!doctype html><meta charset=\"utf-8\"><p>Страница заданий не вшита в сборку.</p>";
-        using var reader = new StreamReader(stream, Encoding.UTF8);
-        return reader.ReadToEnd();
     }
 
     private static int FreePort()
@@ -148,7 +142,7 @@ internal sealed class QuestPageServer : IDisposable
         }
         catch (Exception e)
         {
-            _log.Debug($"Задания в браузере: {e.Message}");
+            _log.Debug($"Страница: {e.Message}");
             try
             {
                 context.Response.StatusCode = 500;
@@ -161,12 +155,12 @@ internal sealed class QuestPageServer : IDisposable
         }
     }
 
-    // POST /command: проверки канала (QuestRules.Refusal) до разбора тела; ошибка — {"ok":false,"problem":"…"} с кодом
+    // POST /command: проверки входа (Refusal) до разбора тела; ошибка — {"ok":false,"problem":"…"} с кодом
     private void Command(HttpListenerContext context)
     {
         var request = context.Request;
         QuestPageReply reply;
-        if (QuestRules.Refusal(request.HttpMethod, request.IsLocal, request.Headers[TokenHeader], _token, Math.Max(0, request.ContentLength64)) is { } refusal)
+        if (Refusal(request.HttpMethod, request.IsLocal, request.Headers[TokenHeader], _token, Math.Max(0, request.ContentLength64)) is { } refusal)
             reply = new QuestPageReply(refusal, refusal switch { 405 => "Команды принимаются только методом POST", 413 => "Команда слишком большая", _ => "Нет доступа" });
         else
             reply = Run(request);
@@ -176,17 +170,26 @@ internal sealed class QuestPageServer : IDisposable
         Send(context, reply.Status, JsonConvert.SerializeObject(json));
     }
 
+    // Проверки входа до разбора тела: код отказа или null — можно. Не POST — 405; нет ключа или не тот — 403; тело больше MaxBody — 413
+    // (запрос не с этого компьютера отклоняется раньше, на всех маршрутах)
+    private static int? Refusal(string method, bool isLocal, string? token, string expected, long bodyLength)
+        => !isLocal ? 403
+            : !string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase) ? 405
+            : token is null || expected.Length == 0 || token != expected ? 403
+            : bodyLength > MaxBody ? 413
+            : null;
+
     private QuestPageReply Run(HttpListenerRequest request)
     {
         try
         {
             // Тело читаем не больше предела: длину сказали (или нет, если «кусками») — верить нельзя
-            var buffer = new byte[QuestRules.MaxBody + 1];
+            var buffer = new byte[MaxBody + 1];
             var length = 0;
             int read;
             while (length < buffer.Length && (read = request.InputStream.Read(buffer, length, buffer.Length - length)) > 0)
                 length += read;
-            if (length > QuestRules.MaxBody)
+            if (length > MaxBody)
                 return new QuestPageReply(413, "Команда слишком большая");
 
             JObject command;
@@ -211,7 +214,7 @@ internal sealed class QuestPageServer : IDisposable
         }
         catch (Exception e)
         {
-            _log.Debug($"Задания в браузере: команда — {e}");
+            _log.Debug($"Страница: команда — {e}");
             return new QuestPageReply(500, "Не получилось выполнить команду");
         }
     }

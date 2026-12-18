@@ -60,9 +60,6 @@ public sealed record QuestRuleResult(string Text, bool SettingsChanged);
 /// </summary>
 public static class QuestRules
 {
-    /// <summary>Тело команды больше этого, байт, не разбираем.</summary>
-    public const int MaxBody = 4096;
-
     private const int ParentDepth = 8;
 
     /// <summary>
@@ -239,15 +236,4 @@ public static class QuestRules
            || settings.Forces(quest.Name) || orders?.State.Now == quest.Id
             ? null
             : $"цель «{QuestGoals.Text(quest.Goal)}» — бот её пока не делает";
-
-    /// <summary>
-    /// Проверки канала команд страницы до разбора тела: код отказа или null — можно. Не с этого компьютера — 403; не POST — 405;
-    /// нет ключа или не тот — 403; тело больше <see cref="MaxBody"/> — 413.
-    /// </summary>
-    public static int? Refusal(string method, bool isLocal, string? token, string expected, long bodyLength)
-        => !isLocal ? 403
-            : !string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase) ? 405
-            : token is null || expected.Length == 0 || token != expected ? 403
-            : bodyLength > MaxBody ? 413
-            : null;
 }
