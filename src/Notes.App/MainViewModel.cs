@@ -40,7 +40,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _dialogs = dialogs;
         _remembered = new OpenTabsFile(appDirectory);
         Groups = new GroupService(_services.Groups, new GroupHost(() => Tabs), GroupBoard.Shared);
-        _groupPanel = new Panels.GroupPanel(Groups, dialogs, () => _selected?.CharacterNick, SelectCharacter);
+        _groupPanel = new Panels.GroupPanel(Groups, dialogs, () => _selected?.CharacterNick, SelectCharacter, OpenLeaderQuests);
         _services.Groups.SaveFailed += text => UiThread.Run(() => Selected.WindowLog.Warning(text));
         var (tabs, selected) = _remembered.Load(out var problem);
         foreach (var tab in tabs)
@@ -58,12 +58,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             text => UiThread.Run(() => Selected.ChatLog.Info(text)), text => UiThread.Run(() => Selected.ChatLog.Warning(text)));
         AddTabCommand = new RelayCommand(AddTab);
         CloseTabCommand = new RelayCommand<CharacterTab>(CloseTab);
+        OpenQuestsCommand = new RelayCommand(OpenQuests, () => Selected?.IsConnected == true);
         StartAllCommand = new RelayCommand(() => RunAll(t => t.StartCommand), () => Tabs.Any(t => t.StartCommand.CanExecute(null)));
         StopAllCommand = new RelayCommand(() => RunAll(t => t.StopCommand), () => Tabs.Any(t => t.StopCommand.CanExecute(null)));
     }
 
     /// <summary>«Старт все»: запустить ботов на всех вкладках, где клиент подключён, а бот стоит.</summary>
     public ICommand StartAllCommand { get; }
+
+    /// <summary>Кнопка «Задания» в шапке: страница заданий выбранной вкладки; вкладка в группе, а у кого-то режим не «Выполнение квестов» — сперва вопрос.</summary>
+    public ICommand OpenQuestsCommand { get; }
 
     /// <summary>«Стоп все»: остановить всех работающих ботов.</summary>
     public ICommand StopAllCommand { get; }
@@ -91,6 +95,36 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 _groupPanel.Refresh();
             }
         }
+    }
+
+    // «Задания»: выбранная вкладка в группе, а у кого-то из участников режим не «Выполнение квестов» — спросить, переключить ли всех.
+    // Нет — ничего не делаем (страницу не открываем); да — режим у всех и страница. Свободная вкладка — сразу страница
+    private void OpenQuests()
+    {
+        var tab = Selected;
+        if (tab.CharacterNick is { } nick && _services.Groups.Of(nick) is { } group)
+        {
+            var tabs = group.Members.Select(n => Tabs.FirstOrDefault(t => string.Equals(t.CharacterNick, n, StringComparison.OrdinalIgnoreCase)))
+                .Where(t => t is not null).Select(t => t!).ToList();
+            if (GroupLayout.NotInQuestMode(tabs.Select(t => (t.TabTitle, t.Mode))).Count > 0)
+            {
+                if (!_dialogs.AskYesNo(GroupLayout.SwitchToQuestsAsk))
+                    return;
+                foreach (var other in tabs.Where(t => t.Mode != BotMode.LevelUp))
+                    other.Mode = BotMode.LevelUp;
+            }
+        }
+
+        tab.OpenQuestPage();
+    }
+
+    // «Задания группы» в карточке: страница заданий лидера группы
+    private void OpenLeaderQuests(string leader)
+    {
+        if (Tabs.FirstOrDefault(t => string.Equals(t.CharacterNick, leader, StringComparison.OrdinalIgnoreCase)) is { } tab)
+            tab.OpenQuestPage();
+        else
+            _dialogs.Tell($"{leader}: вкладки нет — откройте её и подключитесь");
     }
 
     /// <summary>Открыть вкладку персонажа (щелчок по нику в карточке группы).</summary>
@@ -174,6 +208,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         var tab = new CharacterTab(_services, _dialogs, remembered);
         tab.GroupPanel = _groupPanel;
+        tab.GroupService = Groups;
         tab.PropertyChanged += TabChanged;
         Tabs.Add(tab);
         TabAdded?.Invoke(tab);

@@ -42,5 +42,7 @@ internal static class QuestCommands
     /// сервер). Вкладку выбирает сервер вкладки, а не запрос.
     /// </summary>
     public static JToken? Page(CharacterTab tab, JObject request)
-        => ControlCommands.OnUi(() => Rule(tab, request, "Страница заданий"));
+        => ControlCommands.OnUi(() => (string?)request["command"] == GroupCommand.Name
+            ? tab.GroupService.Run(GroupCommand.Parse(request), "Страница заданий", tab.CharacterNick ?? "")
+            : Rule(tab, request, "Страница заданий"));
 }

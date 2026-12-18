@@ -20,7 +20,7 @@ namespace Notes.App.Quests;
 internal static class QuestPageState
 {
     // Что берём из окна одним заходом в его поток: правила (копии — окно их правит), команды запуска и отчёт бота
-    private sealed record UiState(QuestSettings Rules, QuestOrderState Orders, QuestReport? Report, string Status, bool Running, string Mode, string Tab, string Group);
+    private sealed record UiState(QuestSettings Rules, QuestOrderState Orders, QuestReport? Report, string Status, bool Running, string Mode, string Tab, JObject? Group);
 
     public static JObject Build(CharacterTab tab)
     {
@@ -49,7 +49,7 @@ internal static class QuestPageState
 
         var ui = ControlCommands.OnUi(() => new UiState(
             Copy(tab.Settings.Quests), tab.QuestOrders.State, tab.IsRunning ? conn.Bot?.Brain.Part<IQuestReport>()?.Report : null,
-            tab.BotState, tab.IsRunning, BotModes.Title(tab.Mode), tab.TabTitle, GroupBoard.Shared.GroupOf(tab.Nick ?? "")));
+            tab.BotState, tab.IsRunning, BotModes.Title(tab.Mode), tab.TabTitle, GroupOf(tab)));
 
         var view = new JObject
         {
@@ -301,26 +301,22 @@ internal static class QuestPageState
         ["reputation"] = a.Reputation,
     };
 
-    private static JObject Party(WorldState world, string group)
+    // Группа этого персонажа для страницы: итог, участники с состояниями, вопрос перед «убрать» (те же слова, что в окне)
+    private static JObject? GroupOf(CharacterTab tab)
+        => tab.CharacterNick is { Length: > 0 } nick ? tab.GroupService.Reply(null, nick)["groups"]!.FirstOrDefault() as JObject : null;
+
+    private static JObject Party(WorldState world, JObject? group)
     {
         var party = world.Party;
-        var ours = GroupBoard.Shared.Members(group).Select(t => t.Nick).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var status = GroupBoard.Shared.StatusOf(world.Host.Name);
+        var ours = group is null ? [] : group["members"]!.Select(m => (string)m["nick"]!).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return new JObject
         {
-            // Группа вкладок (сторож пати): имя, что делает, предупреждение, кого нет на связи; раздел лута — у собранной пати
-            ["group"] = group.Length == 0 ? null : new JObject
-            {
-                ["name"] = group,
-                ["line"] = status?.Line,
-                ["warning"] = status?.Warning,
-                ["missing"] = new JArray(status?.Missing ?? []),
-            },
+            ["group"] = group,
             ["loot"] = party.FreeLoot switch { true => "свободный", false => "случайный", null => null },
             ["members"] = new JArray(party.Members.Select(m => new JObject
             {
                 // Посторонний — не вкладка группы (только если у этой вкладки есть группа)
-                ["foreign"] = group.Length > 0 && m.Name.Length > 0 && !ours.Contains(m.Name),
+                ["foreign"] = group is not null && m.Name.Length > 0 && !ours.Contains(m.Name),
                 ["name"] = m.Name,
                 ["level"] = m.Level,
                 ["class"] = PlayerClasses.Name(m.Class),

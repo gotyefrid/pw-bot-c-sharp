@@ -225,7 +225,7 @@
     <button type="button" class="on" data-tab="now">Сейчас</button>
     <button type="button" data-tab="queue">Очередь</button>
     <button type="button" data-tab="all">Все задания</button>
-    <button type="button" data-tab="party">Пати</button>
+    <button type="button" data-tab="party">Группа</button>
     <button type="button" data-tab="log">Журнал</button>
     <button type="button" data-tab="settings">Настройки</button>
   </nav>
@@ -385,7 +385,7 @@
   <section class="panel" id="p-party">
     <div class="card">
       <div class="row" style="margin-bottom:2px">
-        <span class="title">Пати</span>
+        <span class="title">Группа и пати</span>
         <span class="tag ok" id="partyCnt">0</span>
         <span class="spacer"></span>
         <span class="muted" style="font-size:11.5px">из снимка мира</span>
@@ -524,7 +524,7 @@
     const $ = id => document.getElementById(id);
     // Ключ вписывает сервер при выдаче страницы: без него команды отклоняются (чужой сайт его не видит)
     const TOKEN = "__NOTES_TOKEN__";
-    const state = { data: null, key: null, open: {}, downAt: 0 };
+    const state = { data: null, key: null, open: {}, downAt: 0, askRemove: null };
     // Пока кнопка мыши нажата, страницу не перерисовываем: иначе нажатие на кнопке, которую пересоздали, теряется
     document.addEventListener("pointerdown", () => { state.downAt = Date.now(); });
     document.addEventListener("pointerup", () => { state.downAt = 0; });
@@ -568,13 +568,13 @@
     }
 
     // Команда боту: ответ с ошибкой — строкой под вкладками; после успеха сразу перечитываем состояние
-    async function send(body, button) {
+    async function send(body, button, command) {
       if (button) button.disabled = true;
       try {
         const r = await fetch("/command", {
           method: "POST", cache: "no-store",
           headers: { "Content-Type": "application/json", "X-Notes-Token": TOKEN },
-          body: JSON.stringify(Object.assign({ command: "quest_rule" }, body)),
+          body: JSON.stringify(Object.assign({ command: command || "quest_rule" }, body)),
         });
         const j = await r.json().catch(() => ({ ok: false, error: "HTTP " + r.status }));
         showMsg(j.ok ? (j.result && j.result.done) || "Готово" : (j.error || "HTTP " + r.status), !j.ok);
@@ -959,18 +959,51 @@
     // ── Пати ─────────────────────────────────────────────────────────────
     function renderParty(s) {
       const members = (s.party && s.party.members) || [];
-      // Группа вкладок: имя, что делает сторож, раздел лута, предупреждение
+      // Группа этого персонажа (общая с вкладкой «Группа» окна): итог, участники с состоянием, «лидером» и «убрать» (с вопросом да/нет)
       clear($("partyGroup"));
       const g = s.party && s.party.group;
       if (g) {
+        const TONE = { ok: "ok", blue: "blue", warn: "warn", red: "red", gray: "" };
+        const COLOR = { ok: "var(--good)", blue: "var(--accent)", warn: "var(--warn)", red: "var(--bad)", gray: "var(--muted)" };
         const head = el("div", "row", "");
-        head.appendChild(el("span", "nm", "Группа «" + g.name + "»"));
+        head.appendChild(el("span", "nm", "Группа " + g.id));
+        head.appendChild(tag(g.summary, TONE[g.tone] || ""));
         if (s.party.loot) head.appendChild(tag("лут: " + s.party.loot, s.party.loot === "свободный" ? "ok" : "warn"));
-        if (g.missing && g.missing.length) head.appendChild(tag("нет на связи: " + g.missing.join(", "), "red"));
         $("partyGroup").appendChild(head);
-        $("partyGroup").appendChild(el("div", "psub", g.line || "сторож пати пока ничего не решил"));
+        g.members.forEach(m => {
+          const row = el("div", "row", "");
+          row.style.padding = "4px 0";
+          row.appendChild(el("span", "", m.leader ? "♛" : ""));
+          row.appendChild(el("span", "nm", m.nick));
+          const st = el("span", "psub", m.text);
+          st.style.color = COLOR[m.tone] || "";
+          row.appendChild(st);
+          const box = el("span", "spacer row", "");
+          if (state.askRemove === m.nick) {
+            box.appendChild(el("span", "psub", m.askRemove));
+            const yes = el("button", "btn flat", "да"); yes.type = "button";
+            yes.addEventListener("click", () => { state.askRemove = null; send({ do: "remove", nick: m.nick }, yes, "group"); });
+            const no = el("button", "btn flat", "нет"); no.type = "button";
+            no.addEventListener("click", () => { state.askRemove = null; renderParty(state.data); });
+            box.appendChild(yes); box.appendChild(no);
+          } else {
+            if (!m.leader) {
+              const b = el("button", "btn flat", "лидером"); b.type = "button";
+              b.addEventListener("click", () => send({ do: "leader", nick: m.nick }, b, "group"));
+              box.appendChild(b);
+            }
+            const x = el("button", "btn flat", "убрать"); x.type = "button";
+            x.style.color = "var(--bad)";
+            x.addEventListener("click", () => { state.askRemove = m.nick; renderParty(state.data); });
+            box.appendChild(x);
+          }
+          row.appendChild(box);
+          $("partyGroup").appendChild(row);
+        });
+        if (g.hint) $("partyGroup").appendChild(el("div", "psub", g.hint));
         if (g.warning) $("partyGroup").appendChild(el("div", "psub", "⚠ " + g.warning));
       }
+
 
       setText("partyCnt", members.length === 0 ? "нет"
         : members.length + " персонаж" + (members.length === 1 ? "" : members.length < 5 ? "а" : "ей"));

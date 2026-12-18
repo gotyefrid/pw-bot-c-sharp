@@ -356,6 +356,9 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     /// <summary>Вкладка «Группа» — общая у всех вкладок окна (одна модель на окно).</summary>
     public Panels.GroupPanel GroupPanel { get; internal set; } = null!;
 
+    /// <summary>Действия с группами окна (общие на все вкладки): страница заданий берёт отсюда группу своего персонажа.</summary>
+    internal Notes.Core.Control.GroupService GroupService { get; set; } = null!;
+
     private void RefreshGroupBadge() => UiThread.Run(() =>
     {
         OnPropertyChanged(nameof(GroupId));
@@ -1561,7 +1564,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         {
             _questPage ??= new Notes.Core.Control.PageServer(Notes.App.Quests.QuestPage.Text(),
                 () => Notes.App.Quests.QuestPageState.Build(this), command => Notes.App.Quests.QuestCommands.Page(this, command),
-                [Notes.Core.Control.QuestCommand.Name], _log);
+                [Notes.Core.Control.QuestCommand.Name, Notes.Core.Control.GroupCommand.Name], _log);
         }
         catch (Exception e)
         {

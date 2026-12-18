@@ -689,6 +689,8 @@
                   <StackPanel Grid.Column="1" Margin="12,10,12,10">
                     <!-- Шапка: значок и номер, итог, старт/стоп -->
                     <DockPanel>
+                      <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="Задания группы" Command="{Binding QuestsCommand}" Margin="0,0,6,0"
+                              ToolTip="Страница заданий лидера группы" />
                       <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Content="Старт группы" Padding="11,3" Command="{Binding StartStopCommand}"
                               Visibility="{Binding IsStarted, Converter={StaticResource NotVisible}}" ToolTip="Запустить ботов всех подключённых вкладок группы" />
                       <Button DockPanel.Dock="Right" Style="{StaticResource ButtonBase}" Content="Стоп группы" Padding="11,3" Command="{Binding StartStopCommand}"
