@@ -194,6 +194,17 @@ public class McpServerTests
         Assert.Equal(("pin", 1204, "Волки", false), ((string?)request["do"], (int?)request["id"], (string?)request["name"], (bool?)request["on"]));
     }
 
+    // Аргумент «command» от агента не подменяет команду окну
+    [Fact]
+    public void Quest_rule_argument_command_does_not_replace_the_command()
+    {
+        Window(10, "Первый");
+
+        CallTool("quest_rule", new JObject { ["command"] = "stop", ["do"] = "now", ["id"] = 1 });
+
+        Assert.Equal("quest_rule", (string?)LastCommand().Request["command"]);
+    }
+
     [Fact]
     public void Quest_rule_without_do_sends_no_do_and_window_refusal_is_tool_error()
     {

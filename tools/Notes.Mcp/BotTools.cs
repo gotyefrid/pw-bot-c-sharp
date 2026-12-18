@@ -273,6 +273,7 @@ public static class BotTools
     private static string Pass(IBotWindows windows, JObject arguments, string command)
     {
         var extra = (JObject)arguments.DeepClone();
+        extra.Remove("command");
         extra.Remove("character");
         extra.Remove("pid");
         extra.Remove("tab");
