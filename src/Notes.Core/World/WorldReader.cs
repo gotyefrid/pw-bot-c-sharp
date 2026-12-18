@@ -633,7 +633,7 @@ public sealed class WorldReader
             || !_memory.TryReadUInt32(team + t.Members, out var array)
             || !_memory.TryReadUInt32(team + t.MemberCount, out var count) || count == 0 || count > MaxPartyMembers
             || !MemoryBlock.TryRead(_memory, array, (int)count * 4, out var pointers))
-            return PartyInfo.None with { Invites = ReadPartyInvites() };
+            return Requests.PartyInvites ? PartyInfo.None with { Invites = ReadPartyInvites() } : PartyInfo.None;
 
         var size = BlockSize(t.MemberWid, t.MemberLevel, t.MemberHp, t.MemberMp, t.MemberMaxHp, t.MemberMaxMp, t.MemberHasLocation,
             t.MemberLocation + 8, t.MemberClass);

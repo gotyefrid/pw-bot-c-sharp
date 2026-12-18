@@ -28,10 +28,12 @@ public class PartyInvitesTests
 
     private static readonly PartyOffsets P = Profile.Party;
 
-    private WorldReader Reader() => new(_memory, new GameRoots(_memory, BasePointer, Profile, partyInvites: Notices), Profile)
+    private WorldReader Reader()
     {
-        TickCount = () => Now,
-    };
+        var reader = new WorldReader(_memory, new GameRoots(_memory, BasePointer, Profile, partyInvites: Notices), Profile) { TickCount = () => Now };
+        reader.Requests.PartyInvites = true;
+        return reader;
+    }
 
     public PartyInvitesTests()
     {
@@ -104,6 +106,7 @@ public class PartyInvitesTests
         // GetTickCount переполняется раз в 49 дней: приглашение появилось до сброса, читаем после
         Notice(0, Types, 20000, uint.MaxValue - 999, 0x1, 1);
         var reader = new WorldReader(_memory, new GameRoots(_memory, BasePointer, Profile, partyInvites: Notices), Profile) { TickCount = () => 1000 };
+        reader.Requests.PartyInvites = true;
 
         Assert.Equal(TimeSpan.FromMilliseconds(2000), Assert.Single(reader.ReadParty()!.Invites).Age);
     }
@@ -133,7 +136,19 @@ public class PartyInvitesTests
     {
         Notice(0, Types, 20000, Now, 0x1, 1);
 
-        Assert.Empty(new WorldReader(_memory, new GameRoots(_memory, BasePointer, Profile), Profile).ReadParty()!.Invites);
+        var reader = new WorldReader(_memory, new GameRoots(_memory, BasePointer, Profile), Profile);
+        reader.Requests.PartyInvites = true;
+
+        Assert.Empty(reader.ReadParty()!.Invites);
+    }
+
+    [Fact]
+    public void Invites_are_not_read_unless_requested()
+    {
+        Notice(0, Types, 20000, Now - 100, 0x1234, 77);
+
+        Assert.Empty(new WorldReader(_memory, new GameRoots(_memory, BasePointer, Profile, partyInvites: Notices), Profile) { TickCount = () => Now }
+            .ReadParty()!.Invites);
     }
 
     [Theory]

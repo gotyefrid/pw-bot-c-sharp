@@ -60,7 +60,9 @@ internal static class PartyKeepCommands
                 }
 
                 var log = new Logger { MinLevel = LogLevel.Info }.AddSink(new ActCommands.ConsoleSink()).For("keep");
-                tabs.Add(new Tab(game, new WorldReader(game, roots, profile.Data), calls, new ActionRunner(new GameControl(calls.Caller), log)));
+                var reader = new WorldReader(game, roots, profile.Data);
+                reader.Requests.PartyInvites = true;
+                tabs.Add(new Tab(game, reader, calls, new ActionRunner(new GameControl(calls.Caller), log)));
             }
 
             var board = new GroupBoard();

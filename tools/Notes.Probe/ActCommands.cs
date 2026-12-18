@@ -258,6 +258,7 @@ internal static class ActCommands
         // Тип скилла (на кого жать скилл пета) — из описаний скиллов в памяти клиента; читаем, только когда нужен
         var icons = name == "pet-skill" ? SkillIcons.Load(game, data, out _) : SkillIcons.Empty;
         var reader = new WorldReader(game, roots, data, skillKind: icons.KindOf);
+        reader.Requests.PartyInvites = true; // act party-accept смотрит приглашения
 
         // Вызовы — в главном потоке игры через её окно; --thread — по-старому, отдельным потоком
         var transport = rest.Contains("--thread") ? CallTransport.Thread : CallTransport.Window;

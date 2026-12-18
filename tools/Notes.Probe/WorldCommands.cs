@@ -278,6 +278,7 @@ internal static class WorldCommands
     public static int Party(ServerProfile profile, GameProcess game)
     {
         var reader = CreateReader(profile, game, out _);
+        reader.Requests.PartyInvites = true;
         var party = reader.ReadParty();
         if (party is null)
         {
