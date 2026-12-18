@@ -1530,9 +1530,35 @@ public class QuestBehaviorTests
 
         _world.Quests = [];
         Tick();
+        Tick(5.1);
 
         Assert.Null(_orders.State.Now);
         Assert.Null(_orders.NowSeen);
+    }
+
+    // Журнал пуст один тик (сбой чтения, телепорт, загрузка) — «сейчас» остаётся; задание вернулось — отсчёт с нуля
+    [Fact]
+    public void NowStaysWhenJournalIsEmptyForOneTickOnly()
+    {
+        _world.AvailableQuests = [];
+        _orders.State = new QuestOrderState(1204, [], 1);
+        _world.Quests = [KillMoths(3)];
+        Tick();
+
+        _world.Quests = [];
+        Tick();
+        Tick(2);
+        Assert.Equal(1204, _orders.State.Now);
+
+        _world.Quests = [KillMoths(3)];
+        Tick();
+        _world.Quests = [];
+        Tick();
+        Tick(4);
+        Assert.Equal(1204, _orders.State.Now);
+
+        Tick(1.5);
+        Assert.Null(_orders.State.Now);
     }
 
     // Задание пропало, пока бот стоял: новый запуск бота «сейчас» тоже снимает
@@ -1547,6 +1573,7 @@ public class QuestBehaviorTests
         _brain = null;
         _world.Quests = [];
         Tick();
+        Tick(5.1);
 
         Assert.Null(_orders.State.Now);
     }

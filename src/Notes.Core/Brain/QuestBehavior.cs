@@ -145,6 +145,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     // Правила игрока на прошлом ходу (списки настроек и команды запуска) и какое задание было «сейчас»: сменились — план заново
     private string? _rules;
     private int _orderSerial = -1;
+    // «Сейчас»-задание, которое видели в журнале, не нашлось в журнале: с какого времени подряд; дольше NowGone — «сейчас» снимается
+    private DateTime? _nowGoneAt;
+    private static readonly TimeSpan NowGone = TimeSpan.FromSeconds(5);
     // Отчёт для окна (подменяется целиком) и задания, которые не даёт сама игра (читаются вместе с «Доступными»)
     private volatile QuestReport? _report;
     private IReadOnlyList<QuestGameRefusal> _gameRefused = [];
@@ -276,14 +279,21 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         var journal = Journal(quests);
         var progress = string.Concat(quests.SelectMany(q => q.Monsters.Select(m => Enough(w, m)).Concat(q.Items.Select(i => w.QuestItemHave(i) >= i.Need)))
             .Select(done => done ? '1' : '0'));
-        // «Пройти сейчас» кончилось: задание, которое было в журнале, пропало (сдали, засчитала игра, провал, бросили)
-        if (_guide.Orders.State.Now is { } nowQuest)
+        // «Пройти сейчас» кончилось: задание, которое было в журнале, пропало (сдали, засчитала игра, провал, бросили). Одно пустое
+        // чтение журнала (сбой чтения, телепорт, загрузка, перезаход) не в счёт: снимаем, только если его нет непрерывно NowGone
+        if (_guide.Orders.State.Now is { } nowQuest && quests.Any(q => q.Id == nowQuest))
+            (_guide.Orders.NowSeen, _nowGoneAt) = (nowQuest, null);
+        else if (_guide.Orders.State.Now is { } goneQuest && _guide.Orders.NowSeen == goneQuest)
         {
-            if (quests.Any(q => q.Id == nowQuest))
-                _guide.Orders.NowSeen = nowQuest;
-            else if (_guide.Orders.NowSeen == nowQuest)
-                _guide.Orders.ClearNow(nowQuest);
+            _nowGoneAt ??= c.Now;
+            if (c.Now - _nowGoneAt >= NowGone)
+            {
+                _guide.Orders.ClearNow(goneQuest);
+                _nowGoneAt = null;
+            }
         }
+        else
+            _nowGoneAt = null;
         var rules = Rules(c);
         if (rules != _rules)
             RulesChanged(c, rules);
@@ -1021,7 +1031,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         _npcDrive = null;
         _zoneWait = null;
         _later.Clear();
-        (_rules, _orderSerial, _report, _gameRefused) = (null, -1, null, []);
+        (_rules, _orderSerial, _report, _gameRefused, _nowGoneAt) = (null, -1, null, [], null);
         _seenWindow = null;
         _tripFor = null;
         _ride.Reset();
