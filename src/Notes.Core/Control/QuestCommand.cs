@@ -17,6 +17,9 @@ public sealed record QuestCommandResult(JObject Reply, bool SettingsChanged, str
 /// </summary>
 public static class QuestCommand
 {
+    /// <summary>Имя команды канала: <c>{"command":"quest_rule", …}</c>. Страница заданий шлёт только её (<see cref="PageServer"/>).</summary>
+    public const string Name = "quest_rule";
+
     /// <summary>Запрос → команда; null — <c>do</c> нет (ничего не менять). Ошибка в полях — <see cref="ControlException"/>.</summary>
     public static QuestRuleCommand? Parse(JObject request)
     {

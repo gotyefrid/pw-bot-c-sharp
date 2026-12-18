@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -33,6 +34,7 @@ public sealed class PageServer : IDisposable
     private readonly HttpListener _listener = new();
     private readonly Func<JObject> _state;
     private readonly Func<JObject, JToken?> _command;
+    private readonly HashSet<string> _allowed;
     private readonly ILogger _log;
     private readonly string _token = NewToken();
     private readonly string _page;
@@ -44,8 +46,11 @@ public sealed class PageServer : IDisposable
     /// <param name="page">Текст страницы; <see cref="TokenPlaceholder"/> в нём заменяется ключом.</param>
     /// <param name="command">Выполнить команду страницы — обработчик того же вида, что у <see cref="ControlServer"/>: результат или
     /// <see cref="ControlException"/> с текстом для страницы.</param>
-    public PageServer(string page, Func<JObject> state, Func<JObject, JToken?> command, ILogger log)
+    /// <param name="allowed">Какие команды (поле <c>command</c>) страница может слать; остальные — отказ, обработчик не зовётся (даже с ключом:
+    /// «старт», «стоп» и игровые команды агента через страницу не пройдут).</param>
+    public PageServer(string page, Func<JObject> state, Func<JObject, JToken?> command, IEnumerable<string> allowed, ILogger log)
     {
+        _allowed = new HashSet<string>(allowed);
         _state = state;
         _command = command;
         _log = log;
@@ -176,13 +181,18 @@ public sealed class PageServer : IDisposable
             return;
         }
 
-        var reply = ControlServer.Reply(Encoding.UTF8.GetString(buffer, 0, length), _command, _log);
+        var reply = ControlServer.Reply(Encoding.UTF8.GetString(buffer, 0, length), Allowed, _log);
         var done = reply.Value<bool>("ok");
         if (done)
             lock (_stateLock)
                 _lastState = null;
         Send(context, done ? 200 : 400, reply);
     }
+
+    private JToken? Allowed(JObject request)
+        => request["command"]?.Type == JTokenType.String && _allowed.Contains((string)request["command"]!)
+            ? _command(request)
+            : throw new ControlException("Страница может слать только команды заданий");
 
     private static JObject Failed(string error) => new() { ["ok"] = false, ["error"] = error };
 

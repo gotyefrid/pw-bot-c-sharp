@@ -112,7 +112,7 @@ public class QuestCommandTests
         var pid = Process.GetCurrentProcess().Id;
         JToken? Handle(JObject r) => QuestCommand.Run(r, _settings, _orders, id => _quests.TryGetValue(id, out var q) ? q : null).Reply;
         using var channel = new ControlServer(pid, Handle, new NoLog());
-        using var page = new PageServer("<html>__NOTES_TOKEN__</html>", () => new JObject(), Handle, new NoLog());
+        using var page = new PageServer("<html>__NOTES_TOKEN__</html>", () => new JObject(), Handle, [QuestCommand.Name], new NoLog());
         var token = Http(page, "GET", "", null, null).Replace("<html>", "").Replace("</html>", "");
 
         var viaChannel = ControlPipe.Send(pid, JObject.Parse("""{ "command": "quest_rule", "do": "pin", "id": 1 }"""), TimeSpan.FromSeconds(5));

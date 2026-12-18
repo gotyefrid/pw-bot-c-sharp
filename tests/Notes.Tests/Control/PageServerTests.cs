@@ -36,7 +36,7 @@ public class PageServerTests : IDisposable
         {
             _commands.Add(c);
             return _handler(c);
-        }, new NoLog());
+        }, ["quest_rule"], new NoLog());
         _token = Get("").Body.Replace("<html>key=", "").Replace("</html>", "");
     }
 
@@ -155,7 +155,7 @@ public class PageServerTests : IDisposable
         Assert.Contains("Запрос не JSON", (string?)JObject.Parse(bad.Body)["error"]);
         Assert.Empty(_commands);
 
-        var good = Command("""{ "do": "pin", "id": 1204, "on": true }""");
+        var good = Command("""{ "command": "quest_rule", "do": "pin", "id": 1204, "on": true }""");
 
         Assert.Equal(200, good.Status);
         // Обёртка ответа — как у канала управления
@@ -171,7 +171,7 @@ public class PageServerTests : IDisposable
         Get("state");
         _handler = _ => throw new ControlException("Окно бота занято и не ответило");
 
-        var failed = Command("""{ "do": "pin", "id": 1 }""");
+        var failed = Command("""{ "command": "quest_rule", "do": "pin", "id": 1 }""");
         Assert.Equal(400, failed.Status);
         Assert.False((bool)JObject.Parse(failed.Body)["ok"]!);
         Assert.Equal("Окно бота занято и не ответило", (string?)JObject.Parse(failed.Body)["error"]);
@@ -179,9 +179,32 @@ public class PageServerTests : IDisposable
         Assert.Equal(1, _states);
 
         _handler = _ => new JObject();
-        Command("""{ "do": "pin", "id": 1 }""");
+        Command("""{ "command": "quest_rule", "do": "pin", "id": 1 }""");
         Get("state");
         Assert.Equal(2, _states);
+    }
+
+    // Даже с верным ключом страница шлёт только разрешённые команды: старт, стоп и set не доходят до обработчика
+    [Theory]
+    [InlineData("""{ "command": "start", "tab": 1 }""")]
+    [InlineData("""{ "command": "set", "path": "walk.jumps", "value": false }""")]
+    [InlineData("""{ "do": "pin", "id": 1 }""")]
+    [InlineData("""{ "command": 5 }""")]
+    public void Not_allowed_command_is_refused_and_handler_not_called(string json)
+    {
+        var answer = Command(json);
+
+        Assert.Equal(400, answer.Status);
+        Assert.False((bool)JObject.Parse(answer.Body)["ok"]!);
+        Assert.Equal("Страница может слать только команды заданий", (string?)JObject.Parse(answer.Body)["error"]);
+        Assert.Empty(_commands);
+    }
+
+    [Fact]
+    public void Allowed_command_reaches_handler()
+    {
+        Assert.Equal(200, Command("""{ "command": "quest_rule", "do": "pin", "id": 1 }""").Status);
+        Assert.Single(_commands);
     }
 
     [Fact]

@@ -21,7 +21,7 @@ internal static class QuestCommands
     public static JObject Rule(CharacterTab tab, JObject request, string who)
     {
         var world = tab.Connection?.LastWorld;
-        if (request["do"] is { Type: not JTokenType.Null } && request["id"] is not null && world?.Quests is null && world?.AvailableQuests is null)
+        if (request["do"] is { Type: not JTokenType.Null } && request["id"] is { Type: not JTokenType.Null } && world?.Quests is null && world?.AvailableQuests is null)
             throw new ControlException("Задания не читаются: включите режим «Выполнение квестов» и запустите бота");
 
         var result = QuestCommand.Run(request, tab.Settings.Quests, tab.QuestOrders, id => Find(world, id));
@@ -38,13 +38,9 @@ internal static class QuestCommands
             : (world.Quests ?? []).Concat(world.AvailableQuests ?? []).Concat(world.QuestCandidates ?? []).FirstOrDefault(q => q.Id == id);
 
     /// <summary>
-    /// Вход страницы заданий: обработчик запроса канала для <see cref="PageServer"/>. Страница шлёт только <c>quest_rule</c> — старт, стоп,
-    /// <c>set</c> и игровые команды агента через неё не проходят, даже с ключом. Вкладку выбирает сервер вкладки, а не запрос.
+    /// Вход страницы заданий: обработчик запроса канала для <see cref="PageServer"/> (какие команды страница может слать, проверяет
+    /// сервер). Вкладку выбирает сервер вкладки, а не запрос.
     /// </summary>
     public static JToken? Page(CharacterTab tab, JObject request)
-    {
-        if ((string?)request["command"] != "quest_rule")
-            throw new ControlException("Страница может слать только команды заданий");
-        return ControlCommands.OnUi(() => Rule(tab, request, "Страница заданий"));
-    }
+        => ControlCommands.OnUi(() => Rule(tab, request, "Страница заданий"));
 }
