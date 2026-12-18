@@ -115,9 +115,10 @@ public class FightOrdersTests
 
         Assert.True(order.Covers(new Position(6, 0, 8)));
         Assert.False(order.Covers(new Position(6, 0, 9)));
-        // По плоскости 6, а с высотой 20 — вне круга
-        Assert.False(order.Covers(new Position(6, 19, 0)));
-        Assert.True(order.Covers(new Position(6, 19, 0), margin: 10));
+        // По плоскости 6, а с высотой 13,4 — вне круга; с запасом боя (радиус + 5 м) — ещё внутри; 19,9 — вне и с запасом
+        Assert.False(order.Covers(new Position(6, 12, 0)));
+        Assert.True(order.Covers(new Position(6, 12, 0), chasing: true));
+        Assert.False(order.Covers(new Position(6, 19, 0), chasing: true));
     }
 
     [Fact]

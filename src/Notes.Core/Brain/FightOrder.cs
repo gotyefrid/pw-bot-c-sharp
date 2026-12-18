@@ -28,9 +28,13 @@ public enum FightRank
 /// <param name="Radius">Предел погони, м (по прямой, с высотой); 0 — предела нет. Радиус берёт проситель из настроек своего режима.</param>
 public sealed record FightOrder(IBehavior Owner, uint Wid, FightRank Rank, bool PetFirst = false, Position? Anchor = null, float Radius = 0)
 {
+    /// <summary>Моб, с которым бой уже идёт, уходит за предел погони на столько дальше радиуса — только тогда его отпускают (не дёргаемся на границе).</summary>
+    public const float LeashMargin = 5f;
+
     /// <summary>
-    /// Моб в точке <paramref name="mob"/> в пределе погони (<paramref name="margin"/> — запас, чтобы бой с мобом на границе не дёргался).
-    /// Меряем моба, а не перса: перс подходит к нему на дальность удара, значит остаётся в том же круге. Нет предела — всегда да.
+    /// Моб в точке <paramref name="mob"/> в пределе погони. <paramref name="chasing"/> — бой с этим мобом уже идёт: к радиусу прибавляется
+    /// <see cref="LeashMargin"/>; нового моба берут строго в радиусе. Бой и проситель считают одним этим методом. Меряем моба, а не перса:
+    /// перс подходит к нему на дальность удара, значит остаётся в том же круге. Нет предела — всегда да.
     /// </summary>
-    public bool Covers(Position mob, float margin = 0) => Anchor is not { } anchor || Radius <= 0 || anchor.DistanceTo(mob) <= Radius + margin;
+    public bool Covers(Position mob, bool chasing = false) => Anchor is not { } anchor || Radius <= 0 || anchor.DistanceTo(mob) <= Radius + (chasing ? LeashMargin : 0);
 }
