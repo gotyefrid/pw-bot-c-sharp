@@ -1,0 +1,92 @@
+using System.Collections.Generic;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+using Notes.Core.Brain;
+using Notes.Core.Control;
+using Notes.Core.Settings;
+using Notes.Core.World;
+using Xunit;
+
+namespace Notes.Tests.Control;
+
+/// <summary>Протокол команды заданий (<c>quest_rule</c>): разбор запроса и ответ с действующими правилами.</summary>
+public class QuestCommandTests
+{
+    private readonly QuestSettings _settings = new() { SkipNames = [] };
+    private readonly QuestOrders _orders = new();
+    private readonly Dictionary<int, QuestInfo> _quests = new()
+    {
+        [1] = new QuestInfo(1, "Волки", 0, QuestGoals.Kill, 0, [], []),
+        [2] = new QuestInfo(2, "Медведи", 0, QuestGoals.Kill, 0, [], []),
+    };
+
+    private QuestCommandResult Run(string json)
+        => QuestCommand.Run(JObject.Parse(json), _settings, _orders, id => _quests.TryGetValue(id, out var q) ? q : null);
+
+    [Theory]
+    [InlineData("now")]
+    [InlineData("skip")]
+    [InlineData("pin")]
+    [InlineData("never")]
+    [InlineData("force")]
+    public void Each_do_parses_to_its_command_and_on_defaults_to_true(string what)
+    {
+        var command = QuestCommand.Parse(JObject.Parse($$"""{ "do": "{{what}}", "id": 7, "name": " Волки " }"""));
+
+        Assert.Equal(new QuestRuleCommand(what, true, 7, "Волки"), command);
+        Assert.False(QuestCommand.Parse(JObject.Parse($$"""{ "do": "{{what}}", "name": "Волки", "on": false }"""))!.On);
+    }
+
+    [Theory]
+    [InlineData("""{ "do": "dance", "id": 1 }""", "Не понял команду")]
+    [InlineData("""{ "do": 5, "id": 1 }""", "Не понял команду")]
+    [InlineData("""{ "do": "pin", "id": 1, "on": "да" }""", "on")]
+    [InlineData("""{ "do": "pin", "id": "один" }""", "число")]
+    [InlineData("""{ "do": "pin", "id": 99999999999 }""", "число")]
+    [InlineData("""{ "do": "pin" }""", "Нужен номер")]
+    [InlineData("""{ "do": "pin", "name": "  " }""", "Нужен номер")]
+    [InlineData("""{ "do": "now", "id": 999 }""", "ни в журнале, ни в доступных")]
+    public void Bad_request_fails_with_text_and_changes_nothing(string json, string problem)
+    {
+        _settings.PinnedNames = ["Медведи"];
+        _orders.State = new QuestOrderState(2, [], 5);
+
+        var e = Assert.Throws<ControlException>(() => Run(json));
+
+        Assert.Contains(problem, e.Message);
+        Assert.Equal(["Медведи"], _settings.PinnedNames);
+        Assert.Equal("2||5", _orders.State.Fingerprint);
+    }
+
+    [Fact]
+    public void Reply_has_done_and_rules_matching_settings_and_orders()
+    {
+        Run("""{ "do": "pin", "id": 2 }""");
+        Run("""{ "do": "force", "name": "Старый маяк" }""");
+        Run("""{ "do": "skip", "id": 2 }""");
+        var result = Run("""{ "do": "now", "id": 1 }""");
+
+        Assert.Equal("Пройти сейчас: «Волки»", (string?)result.Reply["done"]);
+        var rules = (JObject)result.Reply["rules"]!;
+        Assert.Equal(1, (int?)rules["now"]);
+        Assert.Equal([2], rules["skipNow"]!.Select(t => (int)t));
+        Assert.Equal(_settings.PinnedNames, rules["pinned"]!.Select(t => (string?)t));
+        Assert.Equal(["Старый маяк"], rules["force"]!.Select(t => (string?)t));
+        Assert.Equal(_settings.SkipNames, rules["never"]!.Select(t => (string?)t));
+        Assert.True(Run("""{ "do": "never", "id": 1 }""").SettingsChanged);
+    }
+
+    [Fact]
+    public void Without_do_only_rules_are_shown_and_nothing_changes()
+    {
+        _settings.PinnedNames = ["Волки"];
+        _orders.State = new QuestOrderState(1, [2], 3);
+
+        var result = Run("""{ "id": 1, "on": true }""");
+
+        Assert.Null(result.Reply["done"]);
+        Assert.False(result.SettingsChanged);
+        Assert.Equal(["Волки"], result.Reply["rules"]!["pinned"]!.Select(t => (string?)t));
+        Assert.Equal("1|2|3", _orders.State.Fingerprint);
+    }
+}

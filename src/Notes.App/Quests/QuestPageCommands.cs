@@ -23,11 +23,11 @@ internal static class QuestPageCommands
                 try
                 {
                     var world = tab.Connection?.LastWorld;
-                    var result = QuestRules.Apply(command, tab.Settings.Quests, tab.QuestOrders, id => Find(world, id));
+                    var result = QuestCommand.Run(command, tab.Settings.Quests, tab.QuestOrders, id => Find(world, id));
                     if (result.SettingsChanged)
                         tab.SettingsChangedOutside();
-                    tab.WindowLog.Info($"Страница заданий: {result.Text}");
-                    return new QuestPageReply(200, result.Text);
+                    tab.WindowLog.Info($"Страница заданий: {result.Done}");
+                    return new QuestPageReply(200, result.Done ?? "");
                 }
                 catch (ControlException e)
                 {

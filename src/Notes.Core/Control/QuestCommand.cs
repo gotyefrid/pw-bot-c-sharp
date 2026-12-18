@@ -1,0 +1,63 @@
+using System;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+using Notes.Core.Brain;
+using Notes.Core.Settings;
+using Notes.Core.World;
+
+namespace Notes.Core.Control;
+
+/// <summary>Что сделал запрос <see cref="QuestCommand.Run"/>: ответ (<c>done</c> и <c>rules</c>), менялись ли настройки, строка для лога.</summary>
+public sealed record QuestCommandResult(JObject Reply, bool SettingsChanged, string? Done);
+
+/// <summary>
+/// Протокол команды заданий (<c>quest_rule</c>): JSON запроса → <see cref="QuestRuleCommand"/>, JSON ответа. Правила сами — в
+/// <see cref="QuestRules"/>. Запрос: <c>do</c> (now | skip | pin | never | force; нет — только показать правила), <c>id</c> или
+/// <c>name</c>, <c>on</c> (по умолчанию true). Ответ: <c>done</c> (что сделано) и <c>rules</c> — действующие правила.
+/// </summary>
+public static class QuestCommand
+{
+    /// <summary>Запрос → команда; null — <c>do</c> нет (ничего не менять). Ошибка в полях — <see cref="ControlException"/>.</summary>
+    public static QuestRuleCommand? Parse(JObject request)
+    {
+        if (request["do"] is null || request["do"]!.Type == JTokenType.Null)
+            return null;
+        var what = request["do"]!.Type == JTokenType.String ? (string)request["do"]! : null;
+        if (what is not ("now" or "skip" or "pin" or "never" or "force"))
+            throw new ControlException("Не понял команду");
+        var on = true;
+        if (request["on"] is { Type: not JTokenType.Null } onToken)
+            on = onToken.Type == JTokenType.Boolean ? (bool)onToken : throw new ControlException("Не понял команду: on — true или false");
+
+        int? id = null;
+        if (request["id"] is { Type: not JTokenType.Null } idToken)
+            id = idToken.Type == JTokenType.Integer && int.TryParse(idToken.ToString(), out var number) ? number : throw new ControlException("Номер задания — число");
+        var name = request["name"]?.Type == JTokenType.String ? ((string)request["name"]!).Trim() : "";
+        if (id is null && name.Length == 0)
+            throw new ControlException("Нужен номер задания (id) или название (name)");
+        return new QuestRuleCommand(what, on, id, name);
+    }
+
+    /// <summary>Действующие правила: now, skipNow, pinned, never, force.</summary>
+    public static JObject Rules(QuestSettings settings, QuestOrderState orders) => new()
+    {
+        ["now"] = orders.Now,
+        ["skipNow"] = new JArray(orders.SkipNow),
+        ["pinned"] = new JArray(settings.PinnedNames),
+        ["never"] = new JArray(settings.SkipNames),
+        ["force"] = new JArray(settings.ForceNames),
+    };
+
+    /// <summary>
+    /// Разобрать запрос, применить и ответить. Без <c>do</c> — только <c>rules</c>, ничего не меняется. Ошибка — <see cref="ControlException"/>
+    /// с понятным текстом (ничего не изменилось).
+    /// </summary>
+    /// <param name="find">Задание по номеру (журнал, «Доступные»); нет — null.</param>
+    public static QuestCommandResult Run(JObject request, QuestSettings settings, QuestOrders orders, Func<int, QuestInfo?> find)
+    {
+        if (Parse(request) is not { } command)
+            return new QuestCommandResult(new JObject { ["rules"] = Rules(settings, orders.State) }, false, null);
+        var result = QuestRules.Apply(command, settings, orders, find);
+        return new QuestCommandResult(new JObject { ["done"] = result.Text, ["rules"] = Rules(settings, orders.State) }, result.SettingsChanged, result.Text);
+    }
+}

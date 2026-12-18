@@ -31,7 +31,10 @@ public class QuestRulesTests
         => _quests[id] = new QuestInfo(id, name, parent, goal, 0, [], []);
 
     private QuestRuleResult Run(string json)
-        => QuestRules.Apply(JObject.Parse(json), _settings, _orders, id => _quests.TryGetValue(id, out var q) ? q : null);
+    {
+        var result = QuestCommand.Run(JObject.Parse(json), _settings, _orders, id => _quests.TryGetValue(id, out var q) ? q : null);
+        return new QuestRuleResult(result.Done ?? "", result.SettingsChanged);
+    }
 
     private QuestInfo Q(int id) => _quests[id];
 
@@ -144,7 +147,6 @@ public class QuestRulesTests
 
     [Theory]
     [InlineData("""{ "do": "dance", "id": 1 }""", "Не понял команду")]
-    [InlineData("""{ "id": 1 }""", "Не понял команду")]
     [InlineData("""{ "do": 5, "id": 1 }""", "Не понял команду")]
     [InlineData("""{ "do": "pin" }""", "Нужен номер")]
     [InlineData("""{ "do": "pin", "id": "один" }""", "число")]

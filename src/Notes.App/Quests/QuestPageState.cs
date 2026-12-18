@@ -59,13 +59,7 @@ internal static class QuestPageState
             ["tab"] = ui.Tab,
             ["skips"] = new JArray(ui.Rules.SkipNames),
             ["fromBot"] = ui.Report is not null,
-            ["rules"] = new JObject
-            {
-                ["now"] = ui.Orders.Now,
-                ["skipNow"] = new JArray(ui.Orders.SkipNow),
-                ["pinned"] = new JArray(ui.Rules.PinnedNames),
-                ["force"] = new JArray(ui.Rules.ForceNames),
-            },
+            ["rules"] = QuestCommand.Rules(ui.Rules, ui.Orders),
             ["updated"] = DateTime.Now.ToString("HH:mm:ss"),
             ["character"] = Character(world, ui.Tab),
             ["party"] = Party(world),

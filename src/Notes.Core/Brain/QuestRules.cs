@@ -43,6 +43,12 @@ public sealed class QuestOrders
     public void Clear() => State = QuestOrderState.Empty;
 }
 
+/// <summary>
+/// Команда игрока заданию: <see cref="Do"/> — now | skip | pin | never | force; <see cref="Id"/> — номер задания, <see cref="Name"/> —
+/// название (пусто — нет). Разбор запроса — <c>Control.QuestCommand</c>.
+/// </summary>
+public sealed record QuestRuleCommand(string Do, bool On, int? Id, string Name);
+
 /// <summary>Что сделала команда: текст для лога и ответа, менялись ли настройки персонажа (тогда их надо сохранить и отдать боту).</summary>
 public sealed record QuestRuleResult(string Text, bool SettingsChanged);
 
@@ -60,26 +66,14 @@ public static class QuestRules
     private const int ParentDepth = 8;
 
     /// <summary>
-    /// Разобрать команду страницы, проверить и применить: правка настроек и/или команд запуска. Ошибка (<see cref="ControlException"/>) —
-    /// ничего не изменилось. Правило «побеждает последняя»: «не брать» убирает задание из закреплённых, «всё равно брать» и «сейчас»;
+    /// Проверить и применить команду: правка настроек и/или команд запуска. Ошибка (<see cref="ControlException"/>) — ничего не
+    /// изменилось. Правило «побеждает последняя»: «не брать» убирает задание из закреплённых, «всё равно брать» и «сейчас»;
     /// «закрепить», «сейчас», «всё равно брать» — из «не брать» и «пропустить»; «пропустить» снимает «сейчас».
     /// </summary>
     /// <param name="find">Задание по номеру: из журнала или «Доступных»; нет — null.</param>
-    public static QuestRuleResult Apply(JObject command, QuestSettings settings, QuestOrders orders, Func<int, QuestInfo?> find)
+    public static QuestRuleResult Apply(QuestRuleCommand command, QuestSettings settings, QuestOrders orders, Func<int, QuestInfo?> find)
     {
-        var what = command["do"]?.Type == JTokenType.String ? (string)command["do"]! : null;
-        if (what is not ("now" or "skip" or "pin" or "never" or "force"))
-            throw new ControlException("Не понял команду");
-        var on = true;
-        if (command["on"] is { Type: not JTokenType.Null } onToken)
-            on = onToken.Type == JTokenType.Boolean ? (bool)onToken : throw new ControlException("Не понял команду: on — true или false");
-
-        int? id = null;
-        if (command["id"] is { Type: not JTokenType.Null } idToken)
-            id = idToken.Type == JTokenType.Integer && int.TryParse(idToken.ToString(), out var number) ? number : throw new ControlException("Номер задания — число");
-        var name = command["name"]?.Type == JTokenType.String ? ((string)command["name"]!).Trim() : "";
-        if (id is null && name.Length == 0)
-            throw new ControlException("Нужен номер задания (id) или название (name)");
+        var (what, on, id, name) = (command.Do, command.On, command.Id, command.Name);
 
         var quest = id is { } known ? find(known) : null;
         // «Сейчас» и «пропустить» — по номеру; остальные — по названию (номер даёт только название)
