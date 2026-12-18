@@ -51,9 +51,11 @@ public enum GearVerdict
 
 /// <summary>
 /// Справочник для сравнения: оружие и броня по tid (null — не они), тексты свойств вещи, номер цвета названия по tid (0 — белый).
+/// <see cref="Wearable"/> — то же, что <see cref="Gear"/>, плюс украшения, знаки атаки и камни души (для выбора награды); null — как Gear.
 /// <see cref="TakenOff"/> — tid вещей, которые бот снял при замене, пока клиент подключён: их не продаём.
 /// </summary>
-public sealed record GearCatalog(Func<uint, GearInfo?> Gear, Func<InventoryItem, IEnumerable<string>> Addons, Func<uint, int> Color)
+public sealed record GearCatalog(Func<uint, GearInfo?> Gear, Func<InventoryItem, IEnumerable<string>> Addons, Func<uint, int> Color,
+    Func<uint, GearInfo?>? Wearable = null)
 {
     public HashSet<uint> TakenOff { get; } = [];
 
@@ -62,7 +64,7 @@ public sealed record GearCatalog(Func<uint, GearInfo?> Gear, Func<InventoryItem,
     {
         var addons = ItemAddonTexts.LoadFromGameDirectory(gameDirectory, files, out _);
         var colors = ItemColors.LoadFromGameDirectory(gameDirectory, files.Pck, out _);
-        return new GearCatalog(shops.Gear, item => item.Addons.Select(addons.Describe), tid => colors.TryGetValue(tid, out var color) ? color : 0);
+        return new GearCatalog(shops.Gear, item => item.Addons.Select(addons.Describe), tid => colors.TryGetValue(tid, out var color) ? color : 0, shops.Wearable);
     }
 }
 

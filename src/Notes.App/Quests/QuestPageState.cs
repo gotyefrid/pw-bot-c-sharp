@@ -106,7 +106,7 @@ internal static class QuestPageState
             {
                 ["step"] = Step(first, 1, lookup, marks),
                 ["quest"] = card is null ? null : AgentView.Card(card, conn.QuestPlaces(card, world.Host.Position), world, lookup, null, null),
-                ["reward"] = Reward(first.Quest, world, conn, lookup),
+                ["reward"] = Reward(first.Quest, world, conn, lookup, ui.Rules.StoneNames),
                 ["why"] = new JArray(Why(first, card, lookup, marks)),
             };
         }
@@ -116,7 +116,7 @@ internal static class QuestPageState
 
     // Копия правил из окна: страница читает их не в потоке окна, а окно может править их в это время
     private static QuestSettings Copy(QuestSettings q)
-        => new() { SkipNames = q.SkipNames.ToList(), PinnedNames = q.PinnedNames.ToList(), ForceNames = q.ForceNames.ToList() };
+        => new() { SkipNames = q.SkipNames.ToList(), PinnedNames = q.PinnedNames.ToList(), ForceNames = q.ForceNames.ToList(), StoneNames = q.StoneNames.ToList() };
 
     // Правила у задания — для кнопок и пометок на странице: сейчас, закреплено (место), пропустить сейчас, не брать, всё равно брать
     private sealed class Marks(QuestSettings rules, QuestOrders orders, Func<int, QuestInfo?> parent)
@@ -218,12 +218,13 @@ internal static class QuestPageState
             yield return "Сдать попутно: NPC рядом или по пути.";
     }
 
-    private static JObject? Reward(QuestInfo q, WorldState world, ClientConnection conn, AgentLookup lookup)
+    private static JObject? Reward(QuestInfo q, WorldState world, ClientConnection conn, AgentLookup lookup, IReadOnlyList<string> stones)
     {
         if (q.RewardChoices is not { Count: > 1 } choices)
             return null;
+        // Тот же поиск вещи, что у бота (с украшениями, знаками и камнями): страница показывает ту награду, что он возьмёт
         var catalog = conn.GearCatalog();
-        var (choice, why) = QuestRewards.Pick(choices, world.Host.Class, catalog.Gear, conn.RewardGear);
+        var (choice, why) = QuestRewards.Pick(choices, world.Host.Class, catalog.Wearable ?? catalog.Gear, conn.RewardGear, stones);
         return new JObject
         {
             ["choice"] = choice,

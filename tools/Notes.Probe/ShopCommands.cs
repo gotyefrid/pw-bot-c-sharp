@@ -73,6 +73,8 @@ internal static class ShopCommands
         var world = reader.Read();
         var shops = new ShopReader(game, roots, profile.Data);
         var clients = NativeWindows.FindClientProcesses();
+        // Камни — по умолчанию настроек заданий: у бота список свой у каждого персонажа
+        var stones = new Notes.Core.Settings.QuestSettings().StoneNames;
         var tids = args.TakeWhile(a => a != "--server").Select(a => uint.TryParse(a, out var n) ? n : 0)
             .Where(n => n > 0 && n != game.Pid && !clients.Contains((int)n)).ToList();
         if (tids.Count > 0)
@@ -81,12 +83,12 @@ internal static class ShopCommands
             foreach (var tid in tids)
             {
                 var g = shops.Wearable(tid);
-                Console.WriteLine(g is null ? $"  {tid}: не оружие, не броня, не украшение"
+                Console.WriteLine(g is null ? $"  {tid}: не оружие, не броня, не украшение, не знак атаки, не камень души"
                     : $"  {tid} «{g.Name}»: {g.Kind}, вид {g.Group}, ур. {g.Level}, классы 0x{g.Classes:X}, урон {g.DamageLow}–{g.DamageHigh}, " +
                       $"маг. {g.MagicDamageLow}–{g.MagicDamageHigh}, защита {g.Defence}, маг. {g.MagicDefence}, уклонение {g.Dodge}");
             }
             var (pick, why) = QuestRewards.Pick(tids.Select(t => (IReadOnlyList<RewardItem>)[new RewardItem(t, 1)]).ToList(), world.Host.Class,
-                shops.Wearable, profile.Data.RewardGear);
+                shops.Wearable, profile.Data.RewardGear, stones);
             Console.WriteLine($"Взял бы {pick + 1}: {why}");
             return 0;
         }
@@ -107,7 +109,7 @@ internal static class ShopCommands
         {
             if (quest.RewardChoices is { Count: > 1 } choices)
             {
-                var (pick, why) = QuestRewards.Pick(choices, world.Host.Class, shops.Wearable, profile.Data.RewardGear);
+                var (pick, why) = QuestRewards.Pick(choices, world.Host.Class, shops.Wearable, profile.Data.RewardGear, stones);
                 Console.WriteLine($"  {quest.Id} «{quest.Name}»: взял бы награду {pick + 1} из {choices.Count} — {why}");
             }
         }

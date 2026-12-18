@@ -28,7 +28,7 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
     /// </summary>
     public Func<WorldState, IReadOnlyList<TeleportMaster>>? Masters { get; init; }
 
-    /// <summary>Оружие, броня или украшение по tid — для выбора награды по классу; null — не читаем: первая награда.</summary>
+    /// <summary>Оружие, броня, украшение, знак или камень по tid — для выбора награды; null — не читаем: первая награда.</summary>
     public Func<uint, GearInfo?>? Gear { get; init; }
 
     /// <summary>Что какому классу брать в награду (профиль сервера).</summary>
@@ -870,7 +870,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         if (quests.FirstOrDefault(q => q.Id == _dealTask) is not { } quest || quest.RewardChoices is not { Count: > 1 } choices
             || _guide.Gear is not { } gear)
             return 0;
-        var (choice, why) = QuestRewards.Pick(choices, c.World.Host.Class, gear, _guide.RewardGear);
+        var (choice, why) = QuestRewards.Pick(choices, c.World.Host.Class, gear, _guide.RewardGear, c.Settings.Quests.StoneNames);
         c.Log.Info($"Задания: «{quest.Name}» — награда {choice + 1} из {choices.Count}: {why}");
         return choice;
     }
