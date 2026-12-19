@@ -27,6 +27,9 @@ public sealed class ViaDrive : IDrive
     /// <summary>Прежний поход шёл не раньше этого — его пройденные точки годятся новому.</summary>
     public static readonly TimeSpan Memory = TimeSpan.FromMinutes(2);
 
+    /// <summary>Перс не дальше этого от места, где прежний поход шёл последний раз, — его пройденные годятся (иначе перенесли, упал), м.</summary>
+    public const float ResumeNear = 25f;
+
     /// <param name="make">Ведение к точке (земля или воздух — по опциям).</param>
     /// <param name="passed">Сколько точек уже пройдено (<see cref="Resume"/>).</param>
     public ViaDrive(Position goal, DriveOptions options, Func<Position, DriveOptions, IDrive> make, int passed = 0)
@@ -38,11 +41,16 @@ public sealed class ViaDrive : IDrive
     }
 
     /// <summary>
-    /// Сколько точек считать пройденными новому походу: прежний (<paramref name="last"/>, шёл в <paramref name="lastAt"/>) — к той же
-    /// цели через те же точки и недавно (прерван боем) — его пройденные; иначе 0.
+    /// Сколько точек считать пройденными новому походу: прежний (<paramref name="last"/>, шёл последний раз в <paramref name="lastAt"/>
+    /// у <paramref name="lastHost"/>) — к той же цели через те же точки, недавно и перс (<paramref name="host"/>) рядом с тем местом
+    /// (прерван боем) — его пройденные; иначе 0: поход сам начнёт с точки, у которой перс стоит.
     /// </summary>
-    public static int Resume(ViaDrive? last, DateTime lastAt, Position goal, IReadOnlyList<Position> via, DateTime now)
-        => last is not null && now - lastAt <= Memory && last._goal.DistanceTo(goal) <= Reach && last._via.SequenceEqual(via) ? last._index : 0;
+    public static int Resume(ViaDrive? last, DateTime lastAt, Position lastHost, Position? host, Position goal, IReadOnlyList<Position> via,
+        DateTime now)
+        => last is not null && now - lastAt <= Memory && host is { } at && at.DistanceTo(lastHost) <= ResumeNear
+           && last._goal.DistanceTo(goal) <= Reach && last._via.SequenceEqual(via)
+            ? last._index
+            : 0;
 
     public DriveOptions Options => _options;
 

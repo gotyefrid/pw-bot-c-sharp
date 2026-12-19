@@ -123,7 +123,8 @@ public sealed class ViaDriveTests
         first.Stop(At(new Position(80, 36, 60)));
         Assert.True(first.Done);
 
-        var passed = ViaDrive.Resume(first, Now, Goal, [A, B], Now.AddSeconds(30));
+        var stop = new Position(80, 36, 60);
+        var passed = ViaDrive.Resume(first, Now, stop, new Position(84, 36, 60), Goal, [A, B], Now.AddSeconds(30));
         var again = new ViaDrive(Goal, new DriveOptions { What = "ящику", Via = [A, B] }, (goal, options) =>
         {
             var leg = new Leg(goal, options);
@@ -134,9 +135,35 @@ public sealed class ViaDriveTests
 
         Assert.Equal(1, passed);
         Assert.Equal(B, _legs.Last().Goal);
-        Assert.Equal(0, ViaDrive.Resume(first, Now, Goal, [A, B], Now + ViaDrive.Memory + TimeSpan.FromSeconds(1)));
-        Assert.Equal(0, ViaDrive.Resume(first, Now, Goal, [B], Now));
-        Assert.Equal(0, ViaDrive.Resume(first, Now, new Position(0, 0, 0), [A, B], Now));
+        Assert.Equal(0, ViaDrive.Resume(first, Now, stop, stop, Goal, [A, B], Now + ViaDrive.Memory + TimeSpan.FromSeconds(1)));
+        Assert.Equal(0, ViaDrive.Resume(first, Now, stop, stop, Goal, [B], Now));
+        Assert.Equal(0, ViaDrive.Resume(first, Now, stop, stop, new Position(0, 0, 0), [A, B], Now));
+        Assert.Equal(0, ViaDrive.Resume(first, Now, stop, null, Goal, [A, B], Now));
+    }
+
+    [Fact]
+    public void RestartedFarFromStop_PassedCountedAgain()
+    {
+        // Прошли A, поход остановлен между A и B, а перс оказался у начала (перенесли, упал) — пройденные прежним не годятся: снова к A
+        var first = Drive(A, B);
+        first.Tick(Now, At(new Position(0, 0, 0)));
+        _legs.Last().Status = DriveStatus.Arrived;
+        first.Tick(Now, At(A));
+        var stop = new Position(80, 36, 60);
+        first.Stop(At(stop));
+
+        var start = new Position(0, 0, 0);
+        var passed = ViaDrive.Resume(first, Now, stop, start, Goal, [A, B], Now.AddSeconds(30));
+        var again = new ViaDrive(Goal, new DriveOptions { What = "ящику", Via = [A, B] }, (goal, options) =>
+        {
+            var leg = new Leg(goal, options);
+            _legs.Add(leg);
+            return leg;
+        }, passed);
+        again.Tick(Now, At(start));
+
+        Assert.Equal(0, passed);
+        Assert.Equal(A, _legs.Last().Goal);
     }
 
     [Fact]
