@@ -386,7 +386,7 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         }
 
         // Сначала подходим водителем на дальность (скилл — его дальность с запасом 1 м, но не дальше «подходить на»; только
-        // удар — 3 м), потом бьём; моб отходит — тот же поход за ним. Скилл бьёт сквозь препятствия: в дальности — с места
+        // удар — дальность оружия, SwordReach), потом бьём; моб отходит — тот же поход за ним. Скилл бьёт сквозь препятствия: в дальности — с места
         var combo = combat.UseSkill && combat.UseCombo ? _combo.Pick(combat.Combo, w, mob, c.Now - _fightStarted, c.Now) : null;
         // Строки, на которые не хватило ярости или маны, — в лог (не чаще раза в 30 с на скилл)
         foreach (var lacking in combo?.Lacking ?? [])
@@ -399,9 +399,9 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         // удар) или сам старый переключатель — скиллу жать нечего, бьём ударом
         var sword = combat.UseSword || combo is null && combat.UseSkill && combat.AttackSkillId == CombatSettings.NormalAttack
             || combo is not null && combat.Combo.Any(r => r.Enabled && r.SkillId == CombatSettings.NormalAttack);
-        // Скиллу жать сейчас нечего (перезарядка, в связке ничего не подходит) — бьём ударом: подходим на 3 м
+        // Скиллу жать сейчас нечего (перезарядка, в связке ничего не подходит) — бьём ударом: подходим на дальность оружия
         var skillNow = combo is not null ? combo.Row is not null || combo.Waiting is not null : attackSkill;
-        var reach = range is { } r && (skillNow || !sword) ? r - RangeMargin : sword ? Reach.Melee : 0;
+        var reach = range is { } r && (skillNow || !sword) ? r - RangeMargin : sword ? SwordReach(w) : 0;
         if (reach > 0 && combat.ComeCloser)
             reach = Math.Min(reach, combat.ComeCloserDistance);
         if (_walk.Approach(c, mob.Position, mob.Name, reach, air: false) != DriveStatus.Arrived)
@@ -492,6 +492,13 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
         => waitConfirm ? c.Send(action) : c.SendUnconfirmed(action);
 
     /// <summary>true — подходим (или ещё бежим), бить пока рано.</summary>
+    /// <summary>
+    /// Обычная атака бьёт с дальности оружия (лук — 20 м, меч — 3 м): дальнее — с запасом 1 м, как скилл; оружия не знаем или оно
+    /// ближнее — подходим на удар (<see cref="Reach.Melee"/>, замер в игре).
+    /// </summary>
+    internal static float SwordReach(WorldState w)
+        => w.WeaponRange is { } weapon ? Math.Max(Reach.Melee, weapon - RangeMargin) : Reach.Melee;
+
     private bool ComeCloser(BrainContext c, NpcInfo mob)
     {
         var w = c.World;

@@ -866,6 +866,28 @@ public class BrainScenarioTests
         Assert.Equal(10, _actions.Calls.Count(c => c == "attack"));
     }
 
+    // Обычная атака бьёт с дальности оружия: лук (20 м) — с места в 15 м, без него (или меч) — подходим на удар, 3 м
+    [Theory]
+    [InlineData(20f, false)]
+    [InlineData(3f, true)]
+    [InlineData(null, true)]
+    public void SwordApproachesToWeaponRange(float? weapon, bool walks)
+    {
+        _settings.Target.KillMobs = true;
+        _settings.Combat.UseSkill = false;
+        _settings.Combat.UseSword = true;
+        _settings.Combat.ComeCloser = false;
+        _world.WeaponRange = weapon;
+        _world.TargetWid = _world.AddMob(0x80000001, "Волк", 15, hp: 500).Wid;
+
+        Tick();
+
+        if (walks)
+            Assert.Contains(_actions.Calls, c => c.StartsWith("drive") && c.Contains("дальность 3 "));
+        else
+            Assert.Equal(["attack"], _actions.Calls);
+    }
+
     [Fact]
     public void ComeCloserWhenSwordOff()
     {
