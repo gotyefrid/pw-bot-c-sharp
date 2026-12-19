@@ -122,6 +122,9 @@ public sealed class AirNav
 
     private AirMap Map(int quad) => _maps.GetOrAdd(quad, _build);
 
+    // Цель ниже рельефа на столько — её высота неверна (рельеф пещер не имеет: под ним только толща), м
+    private const float UnderGround = 2f;
+
     // Места застревания (тело, которого нет в карте): шар на срок. Общие на процесс, как запреты сетки на земле: поход, начатый
     // поведением заново, тоже обходит место
     private readonly List<(Position At, float Radius, DateTime Until)> _stuck = [];
@@ -164,9 +167,14 @@ public sealed class AirNav
         var reason = "";
         if (Snap(to, costs.EndReach) is not { } goal)
         {
-            if (Snap(to, costs.NearReach, over: true) is not { } near)
+            if (Snap(to, costs.NearReach, over: true) is { } near)
+                (goal, status, reason) = (near, NavRouteStatus.Nearest, $"цель под телом — ближе {near.DistanceTo(to):0.0} м не подлететь");
+            // Цель ниже рельефа — высота неверна (NPC из справочника на 18 м под землёй у деревни на горе: полёт отказывал раз в 10 с
+            // без конца) — к земле над ней, «ближе нельзя»: там цель видно, и поведение дальше ведёт к ней самой
+            else if (_ground(to.X, to.Y) is { } ground && to.Height < ground - UnderGround && Snap(to with { Height = ground }, costs.EndReach) is { } above)
+                (goal, status, reason) = (above, NavRouteStatus.Nearest, $"цель под землёй на {ground - to.Height:0} м — к земле над ней");
+            else
                 return Done(NavRoute.Fail(NavRouteStatus.GoalOff, $"цель в теле: свободного места ближе {costs.NearReach:0} м нет"));
-            (goal, status, reason) = (near, NavRouteStatus.Nearest, $"цель под телом — ближе {near.DistanceTo(to):0.0} м не подлететь");
         }
 
         var points = new List<Position> { from };

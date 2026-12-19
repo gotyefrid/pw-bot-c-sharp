@@ -48,6 +48,18 @@ public class AirNavTests
         Assert.InRange(nav.PathCost(line, band, costs)!.Value, plain + 1, plain + costs.EnterCost);
     }
 
+    [Fact]
+    public void GoalUnderGround_EndsAtNearestPlaceOnGroundAbove()
+    {
+        // NPC из справочника на 18 м ниже земли (высота неверна): не «цель в теле» раз за разом, а к земле над ним — «ближе нельзя»
+        var route = Nav().FindPath(P(0, 220, 0), P(100, 182, 0), [], new AirCosts());
+        Assert.Equal(NavRouteStatus.Nearest, route.Status);
+        Assert.Contains("под землёй на 18 м", route.Reason);
+        var end = route.Points[route.Points.Count - 1].At;
+        Assert.InRange(end.HorizontalDistanceTo(P(100, 0, 0)), 0, 3);
+        Assert.InRange(end.Height, 200, 203.5f);
+    }
+
     // Озеро 200×200 с поверхностью на 205, земля на 200
     private static AirNav LakeNav()
     {
