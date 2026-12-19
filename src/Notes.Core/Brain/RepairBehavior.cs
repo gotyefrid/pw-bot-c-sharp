@@ -20,8 +20,10 @@ namespace Notes.Core.Brain;
 /// останавливается), сразу заговорить, «Починить всё», закрыть окно и лететь обратно в центр фарма (<c>home</c>).</item>
 /// </list>
 /// Начинает, когда боя нет и никто не занят многоходовым делом (слив опыта, возвращение после смерти); пора сливать опыт — слив
-/// первым. У NPC не вышло (NPC не выбран, далеко, не нашёлся, после ремонта всё ещё поношено) — пишет в лог и до следующего
-/// «Старт» не пробует.
+/// первым. К NPC не попасть (NPC не выбран, далеко, не нашёлся) — пишет в лог и до следующего «Старт» не пробует. У NPC окно не
+/// открылось или после «Починить всё» всё ещё поношено (сервер: «Служба недоступна» — разговор не начался) — закрыть окно и заговорить
+/// снова через <see cref="NpcRetryPause"/>, всего <see cref="NpcTries"/> раза; не вышло — бот стоп и Telegram: фармить с ломающимися
+/// вещами нельзя.
 /// Стоит раньше перелёта при «Старт»: поношено — сначала к NPC, а оттуда уже на фарм.
 /// </summary>
 /// <param name="home">Куда лететь обратно после ремонта у NPC; null в ответе — остаться у NPC.</param>
@@ -46,6 +48,11 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home, Func<BrainCon
     public static readonly TimeSpan RetryMax = TimeSpan.FromMinutes(1);
     // Канал чата, в который сервер пишет отказы («Служба недоступна», «Выполняется другая операция»)
     private const int ServerChannel = 10;
+    // У NPC: окно разговора ждём столько (ответ сервера на «привет»); не открылось или не починилось — заговорить снова через паузу,
+    // всего попыток
+    public static readonly TimeSpan HelloWait = TimeSpan.FromSeconds(3);
+    public static readonly TimeSpan NpcRetryPause = TimeSpan.FromSeconds(5);
+    public const int NpcTries = 3;
 
     private enum Stage { Idle, ToNpc, Approach, Hello, Repair, Close, Back }
 
@@ -62,6 +69,10 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home, Func<BrainCon
     // Из сумки: когда пробовать снова и сколько раз подряд не вышло
     private DateTime? _retryAt;
     private int _failures;
+    // У NPC: попытка (с 0) и «заговорить снова» не раньше _againAt
+    private int _tries;
+    private bool _again;
+    private DateTime? _againAt;
     // Последнее сообщение чата до ремонта: ответ сервера — после него
     private int _chatSeen;
 
@@ -129,6 +140,7 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home, Func<BrainCon
 
         _chatSeen = LastChat(w);
         (_approach, _approached, _approachFailed) = (null, null, null);
+        (_tries, _again, _againAt) = (0, false, null);
         _stage = Stage.ToNpc;
         // Уже у NPC на его этаже — перелёт ни к чему, сразу подойти
         if (Trip.There(c, new Spot(npc.Position, TripEnd.Ground)))
@@ -175,6 +187,11 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home, Func<BrainCon
             Status = "ремонт: иду к NPC";
             return true;
         }
+        if (_againAt > c.Now)
+        {
+            Status = "ремонт: заговорю снова";
+            return true;
+        }
         if (repairNpc(c) is not { } saved)
             return GiveUp(c, "не выбран NPC для ремонта");
 
@@ -210,8 +227,18 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home, Func<BrainCon
     private bool Hello(BrainContext c)
     {
         Status = "ремонт: жду окно";
-        if (c.Now - _stageAt < OpenWait)
+        // У NPC «Починить всё» — только при открытом окне разговора: без него сервер отвечает «Служба недоступна». Окно не читается —
+        // по времени
+        if (!_fromBag && c.World.NpcDialogOpen is { } open)
+        {
+            if (!open)
+                return c.Now - _stageAt < HelloWait || NpcFailed(c, "окно NPC не открылось");
+        }
+        else if (c.Now - _stageAt < OpenWait)
             return true;
+        // Ответ сервера в чате — после этой попытки
+        if (!_fromBag)
+            _chatSeen = LastChat(c.World);
         if (c.Send(new RepairAllAction()) is not SubmitStatus.Sent and var status && _fromBag)
             return BagFailed(c, $"«Починить всё» не ушло ({status})", close: true);
         return Next(c, Stage.Repair, "ремонт: чиню");
@@ -228,12 +255,12 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home, Func<BrainCon
         if (repaired)
         {
             c.Log.Info("Починил");
-            (_failures, _retryAt) = (0, null);
+            (_failures, _retryAt, _tries) = (0, null, 0);
         }
         else if (_fromBag)
             return BagFailed(c, $"после «Починить всё» прочность не выросла{ServerSaid(c)}", close: true);
         else
-            Remember(c, $"после «Починить всё» прочность не выросла{ServerSaid(c)} — хватает ли денег, чинит ли этот NPC?");
+            return NpcFailed(c, $"после «Починить всё» прочность не выросла{ServerSaid(c)}");
         return Next(c, Stage.Close, "ремонт: закрываю окно");
     }
 
@@ -250,7 +277,29 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home, Func<BrainCon
         }
         if (c.Send(new NpcDialogCloseAction()) != SubmitStatus.Sent)
             return true;
-        return GoBack(c);
+        if (!_again)
+            return GoBack(c);
+        _again = false;
+        (_approach, _approached, _approachFailed) = (null, null, null);
+        return Next(c, Stage.Approach, "ремонт: заговорю снова");
+    }
+
+    // У NPC не вышло: «Служба недоступна» бывает временной (разговор не начался) — закрыть окно и заговорить снова через NpcRetryPause;
+    // NpcTries раз не вышло — прочность ниже порога, фармить нельзя: стоп и Telegram
+    private bool NpcFailed(BrainContext c, string why)
+    {
+        if (++_tries < NpcTries)
+        {
+            c.Log.Warning($"Ремонт: {why} — заговорю снова через {NpcRetryPause.TotalSeconds:0} с (попытка {_tries + 1} из {NpcTries})");
+            (_again, _againAt) = (true, c.Now + NpcRetryPause);
+            return Next(c, Stage.Close, "ремонт: закрываю окно");
+        }
+        c.Send(new NpcDialogCloseAction());
+        var text = $"Ремонт: {why} — {NpcTries} попытки у {repairNpc(c)?.Name} не вышли, прочность {WornPercent(c.World):0} % — "
+                   + "с ломающимися вещами не фармлю; хватает ли денег, чинит ли этот NPC?";
+        (_stage, _tries) = (Stage.Idle, 0);
+        c.Alarm("repair", text);
+        return c.RequestStop(text);
     }
 
     // Из сумки не вышло: бьём дальше и пробуем снова, всё реже; лавку (если открывали) закрыть
@@ -368,6 +417,7 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home, Func<BrainCon
         _stage = Stage.Idle;
         _gaveUp = false;
         (_failures, _retryAt) = (0, null);
+        (_tries, _again, _againAt) = (0, false, null);
         _trip = null;
         (_approach, _approached, _approachFailed) = (null, null, null);
         _calmSince = null;

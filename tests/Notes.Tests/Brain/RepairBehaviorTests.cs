@@ -44,6 +44,11 @@ public class RepairBehaviorTests
     private bool _shopOpens = true;
     private bool _fromBag;
     private int _chatNumber;
+    // Окно NPC читается (как на 1.4.6): «привет» открывает его, кроме первых _helloLost раз (сервер не ответил, как после перезахода);
+    // «Починить всё» без окна — «Служба недоступна» в чат
+    private bool _dialogs;
+    private int _helloLost;
+    private string? _stopped;
 
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
     {
@@ -81,8 +86,14 @@ public class RepairBehaviorTests
         }
     }
 
-    private IBotRunner Brain => _brain ??= BotModes.Create(_mode, new ActionRunner(new GameControl(_actions, driver: Driver), NullLogger.Instance),
-        Skills, _settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1), land: _land);
+    private IBotRunner Brain => _brain ??= Created(BotModes.Create(_mode, new ActionRunner(new GameControl(_actions, driver: Driver), NullLogger.Instance),
+        Skills, _settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1), land: _land));
+
+    private IBotRunner Created(IBotRunner brain)
+    {
+        brain.StopRequested += reason => _stopped = reason;
+        return brain;
+    }
 
     // Шаг мозга, потом ответ «игры»: взлёт, полёт и ход (у обхода ресурсов — свои), ремонт; походы водителя — у подделки
     private void Tick()
@@ -108,6 +119,15 @@ public class RepairBehaviorTests
                     break;
                 case "shop-close":
                     _shopOpen = false;
+                    break;
+                case "npc-hello" when _dialogs:
+                    _world.NpcDialogOpen = _helloLost-- <= 0;
+                    break;
+                case "npc-back" when _dialogs:
+                    _world.NpcDialogOpen = false;
+                    break;
+                case "repair-all" when _dialogs && _world.NpcDialogOpen != true:
+                    _world.Chat.Add(new ChatMessage(++_chatNumber, 10, "Служба недоступна", 0));
                     break;
                 case "repair-all" when _fromBag && !_shopOpen:
                     _world.Chat.Add(new ChatMessage(++_chatNumber, 10, "Служба недоступна", 0));
@@ -562,16 +582,55 @@ public class RepairBehaviorTests
         Assert.Equal(new[] { "shop", "repair-all", "shop-close" }, _actions.Calls);
     }
 
+    // Не чинит (денег нет, NPC не тот) — 3 попытки разговора, потом стоп и Telegram: с ломающимися вещами не фармим
     [Fact]
-    public void StillWornAtNpcGivesUpUntilStart()
+    public void StillWornAtNpcThreeTriesThenStops()
     {
         Smith(new Position(20, 0, 0));
         _repairs = false;
 
-        TickFor(60);
+        for (var i = 0; i < 240 && _stopped is null; i++)
+            Tick();
 
-        Assert.True(Logged("прочность не выросла"));
+        Assert.True(Logged("прочность не выросла — заговорю снова через 5 с (попытка 2 из 3)"));
+        Assert.Equal(3, Count("repair-all"));
+        Assert.Equal(3, Count("npc-hello"));
+        Assert.Contains("3 попытки у Кузнец Чан Ху не вышли, прочность 4 % — с ломающимися вещами не фармлю", _stopped);
+    }
+
+    // Как у игрока после перезахода: «привет» остался без ответа — «Починить всё» не шлём вслепую, заговариваем снова и чиним
+    [Fact]
+    public void NpcWindowNotOpened_TalksAgainAndRepairs()
+    {
+        Smith(new Position(20, 0, 0));
+        _dialogs = true;
+        _helloLost = 1;
+
+        TickFor(40);
+
+        Assert.True(Logged("Ремонт: окно NPC не открылось — заговорю снова через 5 с (попытка 2 из 3)"));
+        Assert.Equal(2, Count("npc-hello"));
         Assert.Equal(1, Count("repair-all"));
+        Assert.True(Logged("Починил"));
+        Assert.True(Logged("Вернулся на фарм"));
+        Assert.Null(_stopped);
+    }
+
+    // «Служба недоступна» после «Починить всё» — временный отказ: снова заговорить, а не бросать ремонт до «Старт»
+    [Fact]
+    public void ServiceUnavailableAtNpc_RetriedNotGivenUp()
+    {
+        Smith(new Position(20, 0, 0));
+        _dialogs = true;
+        _repairs = false;
+
+        TickFor(12);
+        Assert.True(Logged("прочность не выросла — заговорю снова"));
+        _repairs = true;
+        TickFor(30);
+
+        Assert.True(Logged("Починил"));
+        Assert.Null(_stopped);
     }
 
     [Fact]
