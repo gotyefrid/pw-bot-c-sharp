@@ -1649,6 +1649,26 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void KillGoal_TwoUnreachableMobs_NotAlternatingEveryTick()
+    {
+        // Два моба цели дальше 10 м друг от друга, к обоим водитель отказывает («цель в теле»): по походу к каждому, потом ждать
+        // паузу отказа — не чередовать их новым походом каждый ход; мест в справочнике нет — не останавливаться
+        _world.Quests = [KillMoths(3)];
+        AddMob(0x80103F1C, Moth, "Мотылёк", 40);
+        AddMob(0x80103F1D, Moth, "Мотылёк", 55);
+
+        for (var i = 0; i < 40; i++)
+        {
+            Tick();
+            if (Driver.State is { Done: false, Trip: > 0 })
+                Driver.Finish(DriveStatus.Failed, "не дойти: цель в теле");
+        }
+
+        Assert.Equal(2, _actions.Calls.Count(c => c.StartsWith("drive (") && c.EndsWith("Мотылёк")));
+        Assert.Null(_stopped);
+    }
+
+    [Fact]
     public void UseFlightOn_QuestMobFar_WalksToIt()
     {
         // К мобу на земле — пешком, хоть он и в 50 м
@@ -1687,26 +1707,6 @@ public class QuestBehaviorTests
         _world.Flying = true;
         _world.Npcs.Add(new NpcInfo(0x80103FA0, 0x80103FA0, NpcKind.Mob, NpcState.Standing, 0, new Position(10, 0, 0),
             "Малахитовый мотыль", 0) { Tid = (int)Moth, Habitat = Habitat.Ground });
-    [Fact]
-    public void KillGoal_TwoUnreachableMobs_NotAlternatingEveryTick()
-    {
-        // Два моба цели дальше 10 м друг от друга, к обоим водитель отказывает («цель в теле»): по походу к каждому, потом ждать
-        // паузу отказа — не чередовать их новым походом каждый ход; мест в справочнике нет — не останавливаться
-        _world.Quests = [KillMoths(3)];
-        AddMob(0x80103F1C, Moth, "Мотылёк", 40);
-        AddMob(0x80103F1D, Moth, "Мотылёк", 55);
-
-        for (var i = 0; i < 40; i++)
-        {
-            Tick();
-            if (Driver.State is { Done: false, Trip: > 0 })
-                Driver.Finish(DriveStatus.Failed, "не дойти: цель в теле");
-        }
-
-        Assert.Equal(2, _actions.Calls.Count(c => c.StartsWith("drive (") && c.EndsWith("Мотылёк")));
-        Assert.Null(_stopped);
-    }
-
 
         Tick();
         _world.TargetWid = 0x80103FA0;
