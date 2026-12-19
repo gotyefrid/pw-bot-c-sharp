@@ -187,6 +187,54 @@ public class TeamBoardTests
         Assert.Null(board.Stopped("1"));
     }
 
+    // Выпавший: начатый шаг доделывают без него, новый не начинают — ждут у последнего NPC; не вернулся за «ждать» — дальше без него
+    [Fact]
+    public void Lost_StepFinished_ThenWaitAtLastNpc_ThenGoOn()
+    {
+        var board = new TeamBoard();
+        var wait = TimeSpan.FromMinutes(2);
+        var npc = new Position(10, 0, 10);
+        TeamStep TakeAt() => S(Take, 1) with { At = npc };
+        TeamStep TurnInAt() => S(TurnIn, 1) with { At = npc };
+        TeamTask? Step(DateTime at, TeamAbsent[] absent, params QuestFacts[] members) => board.Step("1", members, Gather, at, absent, wait);
+
+        Assert.Equal(Take, Step(T0, [], M("Альфа", [TakeAt()]), M("Бета", [TakeAt()]), M("Гамма", [TakeAt()]))!.Step.Kind);
+        Assert.Equal(Do, Step(T0.AddSeconds(1), [], M("Альфа", [Kill(1)], journal: [1]), M("Бета", [Kill(1)], journal: [1]), M("Гамма", [Kill(1)], journal: [1]))!.Step.Kind);
+
+        // Гамма вылетела посреди «убить» — шаг тот же
+        var gone = new TeamAbsent("Гамма", "нет на связи");
+        var task = Step(T0.AddSeconds(2), [gone], M("Альфа", [Kill(1)], journal: [1]), M("Бета", [Kill(1)], journal: [1]))!;
+        Assert.Equal(Do, task.Step.Kind);
+        Assert.Null(board.Hold("1"));
+
+        // Двое добили — сдавать не идут: ждут Гамму у последнего NPC
+        Assert.Null(Step(T0.AddSeconds(3), [gone], M("Альфа", [TurnInAt()], journal: [1]), M("Бета", [TurnInAt()], journal: [1])));
+        var hold = board.Hold("1")!;
+        Assert.Equal(npc, hold.At);
+        Assert.Equal("Гамма (нет на связи)", hold.Names);
+        Assert.Equal(T0.AddSeconds(2) + wait, hold.Until);
+
+        // Не вернулась за «ждать» — дальше без неё
+        Assert.Equal(TurnIn, Step(T0.AddSeconds(2) + wait, [gone], M("Альфа", [TurnInAt()], journal: [1]), M("Бета", [TurnInAt()], journal: [1]))!.Step.Kind);
+        Assert.False(board.Lost("1").Single().Waited(T0.AddSeconds(2) + wait));
+
+        // Вернулась — снова участник, не выпавшая
+        Step(T0.AddSeconds(3) + wait, [], M("Альфа", [TurnInAt()], journal: [1]), M("Бета", [TurnInAt()], journal: [1]), M("Гамма", [Kill(1)], journal: [1]));
+        Assert.Empty(board.Lost("1"));
+    }
+
+    // Погиб (факты свежие, но мёртв) — выпал «погиб»; двое — ждут его, а не работают вдвоём
+    [Fact]
+    public void Dead_IsLost_GroupWaits()
+    {
+        var board = new TeamBoard();
+        var task = board.Step("1", [M("Альфа", [S(Take, 1)]), M("Бета", [S(Take, 1)]), M("Гамма", [S(Take, 1)]) with { Alive = false }], Gather, T0, [],
+            TimeSpan.FromMinutes(1));
+
+        Assert.Null(task);
+        Assert.Equal("Гамма (погиб)", board.Hold("1")!.Names);
+    }
+
     [Fact]
     public void View_ShowsStepInWork()
     {

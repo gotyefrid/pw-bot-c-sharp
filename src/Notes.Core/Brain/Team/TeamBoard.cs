@@ -37,14 +37,34 @@ public sealed record TeamTask(string Group, TeamCandidate Candidate, Position At
     public string PhaseText => Phase == TeamPhase.Gather ? $"сбор {Arrived} из {Expected}" : "работа";
 }
 
+/// <summary>Участник группы, которого нет в заданиях (нет свежих живых фактов), и почему: нет на связи, погиб, бот остановлен…</summary>
+public sealed record TeamAbsent(string Nick, string Why);
+
+/// <summary>Выпавший участник: с какого времени нет и до какого его ждём («ждать вылетевшего» группы).</summary>
+public sealed record TeamLost(string Nick, string Why, DateTime Since, DateTime Until)
+{
+    public bool Waited(DateTime now) => now < Until;
+}
+
+/// <summary>
+/// Группа ждёт выпавших (<see cref="Lost"/>): начатый шаг доделан, новый не начинаем; стоим у последнего NPC группы
+/// (<see cref="At"/>; null — не было) или на месте.
+/// </summary>
+public sealed record TeamHold(IReadOnlyList<TeamLost> Lost, Position? At)
+{
+    public DateTime Until => Lost.Max(l => l.Until);
+    public string Names => string.Join(", ", Lost.Select(l => $"{l.Nick} ({l.Why})"));
+}
+
 /// <summary>
 /// Табло заданий: факты участников (<see cref="QuestFacts"/>, ключ — ник; состав и порядок группы — из <see cref="Group.GroupBoard"/>)
 /// и общий шаг каждой группы. Одно на процесс (<see cref="Shared"/>), переживает перезаход вкладки.
 /// Шаг «липкий»: его выбирает первый бот, который спросил (под замком), остальные получают тот же, пока он не закончен (у «нужных»
 /// стадия ушла дальше или их не осталось). Сменить на другой можно только ради «пройти сейчас» или закреплённого лучше текущего и только
 /// если у текущего не идёт лимит времени.
-/// Делать нечего, кроме роста уровня младших (<see cref="TeamChoice.OnlyTooYoung"/>), дольше <see cref="StuckWait"/> — группа
-/// останавливается (<see cref="Stopping"/>).
+/// Выпавший (нет свежих фактов, погиб): начатый шаг доделывают без него, новый не начинают — ждут у последнего NPC до «ждать
+/// вылетевшего», потом дальше без него; вернулся — снова участник. Делать нечего, кроме роста уровня младших
+/// (<see cref="TeamChoice.OnlyTooYoung"/>), дольше <see cref="StuckWait"/> — группа останавливается (<see cref="Stopping"/>).
 /// </summary>
 public sealed class TeamBoard
 {
@@ -63,6 +83,11 @@ public sealed class TeamBoard
     private readonly Dictionary<string, QuestFacts> _facts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, TeamTask> _tasks = [];
     private readonly Dictionary<string, IReadOnlyCollection<int>> _waiting = [];
+    // Выпавшие по группам: ник → с какого времени; последние «кто выпал»; ожидание выпавших; где был последний NPC группы
+    private readonly Dictionary<string, Dictionary<string, DateTime>> _lostSince = [];
+    private readonly Dictionary<string, IReadOnlyList<TeamLost>> _lost = [];
+    private readonly Dictionary<string, TeamHold> _holds = [];
+    private readonly Dictionary<string, Position> _lastNpc = [];
     // «Делать нечего, кроме роста младших»: с какого времени, когда спрашивали, почему; сработало — группа останавливается
     private sealed class Stuck(DateTime since)
     {
@@ -100,21 +125,24 @@ public sealed class TeamBoard
 
     /// <summary>
     /// Общий шаг группы <paramref name="group"/> по свежим фактам участников <paramref name="members"/> (порядок группы): прежний, пока
-    /// не закончен, иначе — первый из очереди <see cref="TeamPlanner.Choose"/>. Меньше двух участников — null (каждый сам, как одиночка).
-    /// <paramref name="gather"/> — радиус сбора группы, м.
+    /// не закончен, иначе — первый из очереди <see cref="TeamPlanner.Choose"/>. Меньше двух участников (с выпавшими, которых ждём) —
+    /// null (каждый сам, как одиночка). <paramref name="gather"/> — радиус сбора группы, м.
+    /// Выпавшие — <paramref name="absent"/> (у кого свежих фактов нет) и погибшие (факты свежие, но мёртв): их ждём
+    /// <paramref name="wait"/> с того, как выпали, — начатый шаг доделываем, новый не начинаем (<see cref="Hold"/>).
     /// </summary>
-    public TeamTask? Step(string group, IReadOnlyList<QuestFacts> members, int gather, DateTime now)
+    public TeamTask? Step(string group, IReadOnlyList<QuestFacts> members, int gather, DateTime now,
+        IReadOnlyList<TeamAbsent>? absent = null, TimeSpan wait = default)
     {
         lock (_lock)
         {
-            var choice = members.Count < 2 ? null : TeamPlanner.Choose(members);
+            var dead = members.Where(m => !m.Alive).Select(m => new TeamAbsent(m.Nick, "погиб"));
+            members = members.Where(m => m.Alive).ToList();
+            var lost = Lose(group, (absent ?? []).Concat(dead), wait, now);
+            var waited = lost.Where(l => l.Waited(now)).ToList();
+            _holds.Remove(group);
+            var choice = members.Count == 0 || members.Count + waited.Count < 2 ? null : TeamPlanner.Choose(members);
             _waiting[group] = choice?.Waiting ?? [];
-            if (Stops(group, choice, now))
-            {
-                _tasks.Remove(group);
-                return null;
-            }
-            if (choice?.Step is not { } top)
+            if (Stops(group, waited.Count == 0 ? choice : null, now))
             {
                 _tasks.Remove(group);
                 return null;
@@ -124,18 +152,44 @@ public sealed class TeamBoard
             if (_tasks.TryGetValue(group, out var task) && now - task.Asked > Fresh)
                 task = null;
             // Тот же шаг (задание и стадия) ещё в очереди — не закончен
-            var same = task is null ? null
+            var top = choice?.Step;
+            var same = task is null || choice is null ? null
                 : choice.Queue.FirstOrDefault(q => q.Step.Root == task.Step.Root && TeamStep.Compare(q.Step, task.Step) == 0);
-            if (same is null || (!task!.Candidate.Hold && top != same && top.Row <= TeamRow.Urgent && (top.Row, top.Rank).CompareTo((same.Row, same.Rank)) < 0))
-                task = Start(group, top, members, now);
+            // Выпавших ждём — начатый шаг доделываем, на другой не меняем и новый не начинаем
+            if (same is not null && (waited.Count > 0 || task!.Candidate.Hold || top == same || top!.Row > TeamRow.Urgent
+                                     || (top.Row, top.Rank).CompareTo((same.Row, same.Rank)) >= 0))
+                task = task! with { Candidate = same };
+            else if (top is null || waited.Count > 0 || members.Count < 2)
+            {
+                _tasks.Remove(group);
+                if (waited.Count > 0 && choice is not null)
+                    _holds[group] = new TeamHold(waited, _lastNpc.TryGetValue(group, out var npc) ? npc : null);
+                return null;
+            }
             else
-                task = task with { Candidate = same };
+                task = Start(group, top, members, now);
 
             task = Advance(task with { Asked = now }, members, gather, now);
             _tasks[group] = task;
             _stopped.Remove(group);
+            if (task.Step.Kind != QuestStepKind.Do)
+                _lastNpc[group] = task.At;
             return task;
         }
+    }
+
+    /// <summary>Группа ждёт выпавших (новый шаг не начинает) — по последнему <see cref="Step"/>; null — не ждёт.</summary>
+    public TeamHold? Hold(string group)
+    {
+        lock (_lock)
+            return _holds.TryGetValue(group, out var hold) ? hold : null;
+    }
+
+    /// <summary>Кто из группы выпал (и ждём ли его ещё) — по последнему <see cref="Step"/>.</summary>
+    public IReadOnlyList<TeamLost> Lost(string group)
+    {
+        lock (_lock)
+            return _lost.TryGetValue(group, out var lost) ? lost : [];
     }
 
     /// <summary>
@@ -162,8 +216,26 @@ public sealed class TeamBoard
             return _stopped.TryGetValue(group, out var why) ? why : null;
     }
 
-    // Делать нечего, кроме роста уровня младших (choice null — не считаем: участник один): дольше StuckWait — группа останавливается;
-    // сработало — держится, пока участники спрашивают. true — группа останавливается
+    // Выпавшие: с какого времени (вернулся — забыт; выпал снова — с нуля) и до какого ждём
+    private IReadOnlyList<TeamLost> Lose(string group, IEnumerable<TeamAbsent> absent, TimeSpan wait, DateTime now)
+    {
+        if (!_lostSince.TryGetValue(group, out var since))
+            _lostSince[group] = since = new(StringComparer.OrdinalIgnoreCase);
+        var gone = absent.GroupBy(a => a.Nick, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
+        foreach (var back in since.Keys.Where(n => gone.All(a => !string.Equals(a.Nick, n, StringComparison.OrdinalIgnoreCase))).ToList())
+            since.Remove(back);
+        var lost = gone.Select(a =>
+        {
+            if (!since.TryGetValue(a.Nick, out var from))
+                since[a.Nick] = from = now;
+            return new TeamLost(a.Nick, a.Why, from, from + wait);
+        }).ToList();
+        _lost[group] = lost;
+        return lost;
+    }
+
+    // Делать нечего, кроме роста уровня младших (choice null — не считаем: ждём выпавших или участник один): дольше StuckWait — группа
+    // останавливается; сработало — держится, пока участники спрашивают. true — группа останавливается
     private bool Stops(string group, TeamChoice? choice, DateTime now)
     {
         if (_stuck.TryGetValue(group, out var stuck) && now - stuck.Asked > Fresh)

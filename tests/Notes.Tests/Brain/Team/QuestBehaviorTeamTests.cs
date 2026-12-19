@@ -42,8 +42,16 @@ public class QuestBehaviorTeamTests
         public bool Selected(uint wid) => Actions.Calls.Contains($"select {wid:X}");
     }
 
-    public QuestBehaviorTeamTests()
-        => _groups.SetGroups([new GroupInfo { Id = 1, Server = "comeback146", Members = ["Альфа", "Бета", "Гамма"] }]);
+    private static readonly string[] Roster = ["Альфа", "Бета", "Гамма"];
+    // true — в группе все трое, даже кого нет (выпавший); false — только те, кто в заданиях (запущенные мозги и поддельные факты на табло):
+    // незапущенного участника группа ждёт, как вылетевшего
+    private bool _wholeGroup;
+    private int _waitMinutes = 10;
+
+    public QuestBehaviorTeamTests() => Group(Roster);
+
+    private void Group(IEnumerable<string> nicks)
+        => _groups.SetGroups([new GroupInfo { Id = 1, Server = "comeback146", Members = nicks.ToList(), WaitMinutes = _waitMinutes }]);
 
     private static QuestInfo KillMoths(int done = 3) => new(1204, "Мотыльки", 0, QuestGoals.Kill, Elder, [new QuestTarget(Moth, 10, done)], []);
 
@@ -76,6 +84,12 @@ public class QuestBehaviorTeamTests
     // Ход всех по очереди: время у всех одно. Выбрали цель — игра её ставит
     private void Round(double seconds = 0.25)
     {
+        if (!_wholeGroup && _members.Count > 0)
+        {
+            var time = _members[0].World.Time + TimeSpan.FromSeconds(seconds);
+            var running = _members.Select(m => m.World.Name).Concat(_team.Of(Roster, time).Select(f => f.Nick)).ToList();
+            Group(Roster.Where(n => running.Contains(n)));
+        }
         foreach (var m in _members)
         {
             m.Brain.Tick(m.World.Wait(seconds).Snapshot());
@@ -254,6 +268,63 @@ public class QuestBehaviorTeamTests
         Assert.Contains(alpha.Log, e => e.Message.Contains("«Мотыльки»: не по уровню для Гамма") && e.Message.Contains("бот остановлен"));
         Assert.Contains("младшим нужно подрасти", _team.Stopped("1"));
         Assert.DoesNotContain(alpha.Actions.Calls, c => c.StartsWith("npc-hello"));
+    }
+
+    // Решение владельца 4: участника с остановленным ботом группа ждёт, как вылетевшего: новый шаг не начинает, «ждать вылетевшего» прошло —
+    // дальше без него
+    [Fact]
+    public void StoppedTeammate_WaitedLikeLost_ThenGoOn()
+    {
+        (_wholeGroup, _waitMinutes) = (true, 1);
+        Group(Roster);
+        var alpha = Add("Альфа", 0x100, Spot);
+        var beta = Add("Бета", 0x200, Spot);
+        foreach (var m in _members)
+            m.World.Npcs.AddRange([Mob(MothA, new Position(60, 0, 0)), Mob(MothB, new Position(64, 0, 0))]);
+
+        for (var i = 0; i < 10; i++)
+            Round(1);
+        Assert.Null(_team.Current("1"));
+        Assert.Contains(alpha.Log, e => e.Message.StartsWith("Группа 1: жду выпавших: Гамма (бот остановлен) — новый шаг не начинаю"));
+        Assert.False(alpha.Selected(MothA) || alpha.Selected(MothB) || beta.Selected(MothA) || beta.Selected(MothB));
+
+        for (var i = 0; i < 60; i++)
+            Round(1);
+        Assert.NotNull(_team.Current("1"));
+        Assert.True(alpha.Selected(MothA) || alpha.Selected(MothB));
+    }
+
+    // Выпала (вылет, перезаход): нового шага нет — двое идут к последнему NPC группы (не дальше 300 м) и ждут
+    [Fact]
+    public void Lost_OthersGoToLastNpcAndWait()
+    {
+        (_wholeGroup, _waitMinutes) = (true, 1);
+        Group(Roster);
+        var alpha = Add("Альфа", 0x100, Spot);
+        Add("Бета", 0x200, Spot);
+        var elder = new Position(-30, 0, 0);
+        // Гамма задание не взяла: шаг группы — взять у Старейшины
+        void Gamma() => _team.Publish(new QuestFacts("Гамма", alpha.World.Time, 10, null, elder, true,
+            [new TeamStep(QuestStepKind.Take, 1204, "«Мотыльки»", 1204, elder, false, null)], [], new Dictionary<int, uint>(), [], null));
+        for (var i = 0; i < 3; i++)
+        {
+            Gamma();
+            Round();
+        }
+        Assert.Equal("взять «Мотыльки»", _team.Current("1")!.Step.What);
+
+        // Гамма пропала: нового шага нет
+        for (var i = 0; i < 8; i++)
+            Round(1);
+        Assert.Null(_team.Current("1"));
+        Assert.Contains(alpha.Log, e => e.Message.StartsWith("Группа 1: жду выпавших: Гамма (бот остановлен)"));
+
+        // Альфа отошёл (бой, толчок) — возвращается к NPC и ждёт там
+        alpha.World.Position = Spot;
+        Round();
+        Round();
+        Assert.Equal(elder, alpha.World.Position);
+        Assert.Contains(alpha.Actions.Calls, c => c.Contains("последнему NPC группы"));
     }
 
     [Fact]

@@ -170,6 +170,10 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     private HashSet<int> _groupWaits = [];
     // Группа что-то ждёт (у меня этого задания может и не быть: мне оно не по уровню) — делать нечего, а не останавливаемся
     private bool _groupHolds;
+    // Группа ждёт выпавших: начатый шаг доделан, новый не начинаем — стоим у последнего NPC группы
+    private TeamHold? _hold;
+    // К последнему NPC группы — не дальше этого, м; дальше — ждём на месте
+    private const float LastNpcRange = 300f;
     // На этом ходу факты на табло уже клали (Tick дошёл до Team): нет — кладёт Observe (разговор с NPC, ждём ответа)
     private bool _teamTicked;
     // Шаг группы, фаза и своя роль — что писали в лог (пишем при смене)
@@ -257,6 +261,11 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             // ждём и помогаем
             if (step is null || (step.Kind == QuestStepKind.Do && task.Phase == TeamPhase.Gather))
                 return Accompany(c, task);
+        }
+        else if (_hold is { } hold)
+        {
+            _report = BuildReport(c, plan, null);
+            return WaitLost(c, hold);
         }
         else
         {
@@ -825,7 +834,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     {
         var me = c.World.Host.Name;
         _teamTicked = true;
-        (_groupWaits, _groupHolds) = ([], false);
+        (_groupWaits, _groupHolds, _hold) = ([], false, null);
         if (_team is null || plan is null || c.World.Quests is null || me.Length == 0)
             return _task = null;
         var settings = c.Settings.Quests;
@@ -840,11 +849,16 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             (_mates, _teamLine) = ([], null);
             return _task = null;
         }
-        var members = _team.Of(_groups!.Members(group).Select(m => m.Nick), c.Now);
-        _mates = members.Where(m => !string.Equals(m.Nick, me, StringComparison.OrdinalIgnoreCase)).ToList();
+        var tabs = _groups!.Members(group);
+        var members = _team.Of(tabs.Select(m => m.Nick), c.Now);
+        _mates = members.Where(m => m.Alive && !string.Equals(m.Nick, me, StringComparison.OrdinalIgnoreCase)).ToList();
+        // Кого нет в заданиях и почему (погибших табло узнаёт по их фактам); их группа ждёт, как вылетевших
+        var missing = new HashSet<string>(_groups.Missing(group, c.Now).Select(m => m.Nick), StringComparer.OrdinalIgnoreCase);
+        var absent = tabs.Where(t => members.All(m => !string.Equals(m.Nick, t.Nick, StringComparison.OrdinalIgnoreCase)))
+            .Select(t => new TeamAbsent(t.Nick, missing.Contains(t.Nick) ? "нет на связи" : t.Started ? "бот не в заданиях" : "бот остановлен")).ToList();
         _seniors = new HashSet<string>(members.TakeWhile(m => !string.Equals(m.Nick, me, StringComparison.OrdinalIgnoreCase)).Select(m => m.Nick),
             StringComparer.OrdinalIgnoreCase);
-        var task = _team.Step(group, members, _groups.GatherRadiusOf(group), c.Now);
+        var task = _team.Step(group, members, _groups.GatherRadiusOf(group), c.Now, absent, TimeSpan.FromMinutes(_groups.WaitMinutesOf(group)));
         // Делать группе нечего, кроме как ждать роста уровня младших: стоп всей группы, в Telegram — один раз (не каждый участник)
         if (task is null && _team.Stopping(group, c.Now) is { } stop)
         {
@@ -854,10 +868,12 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             _teamLine = null;
             return _task = null;
         }
+        _hold = task is null ? _team.Hold(group) : null;
         if (task is null && members.Count >= 2 && _team.Waiting(group) is { Count: > 0 } waits)
             (_groupWaits, _groupHolds) = (_facts.Steps.Where(s => waits.Contains(s.Root)).Select(s => s.Quest).ToHashSet(), true);
 
-        var line = task is null ? _groupHolds ? "общего шага нет — задание ждёт, пока его смогут все; его в одиночку не делаю" : null
+        var line = task is null ? _hold is { } hold ? $"жду выпавших: {hold.Names} — новый шаг не начинаю, жду до {hold.Until:HH:mm}"
+            : _groupHolds ? "общего шага нет — задание ждёт, пока его смогут все; его в одиночку не делаю" : null
             : $"шаг — {task.Step.What} ({task.Candidate.Why}), {(task.Phase == TeamPhase.Gather ? "сбор" : "работа")}; я — {task.RoleOf(me)?.Text ?? "рядом"}";
         if (line != _teamLine)
         {
@@ -868,6 +884,19 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             _teamLine = line;
         }
         return _task = task;
+    }
+
+    // Группа ждёт выпавших: к последнему NPC группы (не дальше LastNpcRange; нет такого — на месте) и стоим; напавших бьёт бой
+    private bool WaitLost(BrainContext c, TeamHold hold)
+    {
+        _hunting = false;
+        Status = $"группа: жду {hold.Names} — ещё {Math.Max(1, Math.Ceiling((hold.Until - c.Now).TotalMinutes)):0} мин, новый шаг не начинаю";
+        var here = c.World.Host.Position;
+        var gather = _groups?.GatherRadiusOf(_task?.Group ?? _groups.GroupOf(c.World.Host.Name)) ?? GroupBook.DefaultGather;
+        if (hold.At is { } at && at.HorizontalDistanceTo(here) is var far && far > gather && far <= LastNpcRange)
+            return DriveWalk.To(c, at, new DriveOptions { Tolerance = gather / 2f, What = "последнему NPC группы" });
+        DriveWalk.Forget(c);
+        return true;
     }
 
     // Не прочиталась — не запоминаем: прочтём в следующий раз
@@ -1257,7 +1286,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         _zoneWait = null;
         _later.Clear();
         (_rules, _orderSerial, _report, _gameRefused, _nowGoneAt) = (null, -1, null, [], null);
-        (_refusedCodes, _teamLine, _task, _mates, _facts, _groupWaits, _groupHolds) = (new Dictionary<int, uint>(), null, null, [], null, [], false);
+        (_refusedCodes, _teamLine, _task, _mates, _facts, _groupWaits, _groupHolds, _hold) = (new Dictionary<int, uint>(), null, null, [], null, [], false, null);
         _cards.Clear();
         _credit.Clear();
         _struck.Clear();
