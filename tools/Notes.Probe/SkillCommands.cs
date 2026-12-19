@@ -142,6 +142,48 @@ internal static class SkillCommands
         return 0;
     }
 
+    public const string NeedUsage = "  skillneed ID [УРОВЕНЬ]  что нужно, чтобы выучить скилл (и невыученный): уровень перса, дух, деньги, книга — по уровням 1…10 или одному; у перса — уровень, дух, деньги";
+
+    /// <summary>Требования изучения скилла из его описания в памяти (как бот, <see cref="SkillNeedReader"/>). Только чтение.</summary>
+    public static int Need(ServerProfile profile, GameProcess game, string[] args)
+    {
+        var numbers = args.Where(a => int.TryParse(a, out var n) && n != game.Pid).Select(int.Parse).ToList();
+        if (numbers.Count == 0)
+        {
+            Console.Error.WriteLine("Номер скилла: skillneed 113 [уровень]");
+            return 1;
+        }
+        var (id, levels) = (numbers[0], numbers.Count > 1 ? [numbers[1]] : Enumerable.Range(1, 10).ToList());
+        var reader = new SkillNeedReader(game, profile.Data.Skill.Learn);
+        if (!reader.Known)
+        {
+            Console.Error.WriteLine("❌ В профиле нет skill.learn");
+            return 1;
+        }
+        var icons = SkillIcons.Load(game, profile.Data, out var problem);
+        var stub = icons.StubOf(id);
+        if (stub == 0)
+        {
+            Console.Error.WriteLine($"❌ Описания скилла {id} нет{(problem is null ? "" : $" ({problem})")}");
+            return 1;
+        }
+        var names = SkillNames.LoadFromGameDirectory(Path.GetDirectoryName(game.MainModulePath)!, profile.Data.GameFiles.Pck, out _);
+        var roots = GameRoots.Find(game, game.MainModuleBase, profile.Data);
+        var world = new WorldReader(game, roots, profile.Data, names.Get).Read();
+        var items = new ShopReader(game, roots, profile.Data);
+        var h = world.Host;
+        Console.WriteLine($"Скилл {id} «{names.Get(id) ?? "?"}», описание 0x{stub:X8}; у перса ур. {world.LearnedSkill(id)?.Level ?? 0}");
+        Console.WriteLine($"Перс: ур. {h.Level}, дух {h.Spirit?.ToString() ?? "?"}, деньги {h.Money?.ToString() ?? "?"}");
+        Console.WriteLine("ур. скилла | ур. перса |       дух |    деньги | книга");
+        foreach (var level in levels)
+        {
+            var need = reader.Read(stub, level);
+            static string N(int? n) => n?.ToString() ?? "?";
+            Console.WriteLine($"{level,10} | {N(need?.Level),9} | {N(need?.Spirit),9} | {N(need?.Money),9} | {(need?.Book is > 0 and var book ? $"{book} «{items.Name((uint)book) ?? "?"}»" : N(need?.Book))}");
+        }
+        return 0;
+    }
+
     private static byte[]? Block(GameProcess game, uint address, int size)
     {
         var data = new byte[size];

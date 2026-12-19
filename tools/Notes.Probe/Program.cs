@@ -90,6 +90,8 @@ internal static class Program
                     return WithClient(rest, (profile, game) => ScanCommands.HostInts(profile, game, rest));
                 case "skillints":
                     return WithClient(rest, (profile, game) => SkillCommands.Ints(profile, game, rest));
+                case "skillneed":
+                    return WithClient(rest, (profile, game) => SkillCommands.Need(profile, game, rest));
                 case "skilltext":
                     return WithClient(rest, (profile, game) => SkillCommands.Text(profile, game, rest));
                 case "mobessence":
@@ -171,6 +173,7 @@ internal static class Program
         Console.WriteLine("  mobfields [мин макс]  поля мобов, одинаковые у одного вида и разные у разных (уровень?)");
         Console.WriteLine("  hostints [0xОТ 0xДО]  числа структуры перса подряд, int и float (соседние поля: опыт рядом с HP и MP)");
         Console.WriteLine(SkillCommands.Usage);
+        Console.WriteLine(SkillCommands.NeedUsage);
         Console.WriteLine("  skilltext ID...  текст скилла из skillstr.txt как есть (название и описание)");
         Console.WriteLine("  mobessence [0xОТ 0xДО]  поля записи моба в справочнике (MONSTER_ESSENCE) по видам: int и float (поиск полей справочника)");
         Console.WriteLine("  scanint   ЧИСЛО... найти в структуре перса поля с этим значением (поиск «до/после»)");
