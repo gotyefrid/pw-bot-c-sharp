@@ -157,6 +157,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
         Pets = new PetsPanel(() => Settings, SettingsEdited);
         Potions = new PotionsPanel(() => Settings, SettingsEdited);
+        Develop = new DevelopPanel(() => Settings, SettingsEdited);
         Repair = new RepairPanel(() => Settings, _log, SettingsEdited);
         Farm = new FarmPanel(() => Settings, () => _lastWorld, () => _profile, id => _connection?.SkillIcons.Get(id),
             _log, SettingsEdited, () =>
@@ -938,6 +939,9 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     public PetsPanel Pets { get; }
     public PotionsPanel Potions { get; }
 
+    /// <summary>Карточка «Развитие»: сценарий очков.</summary>
+    public DevelopPanel Develop { get; }
+
     /// <summary>Карточка «Ремонт»: у какого NPC чинить.</summary>
     public RepairPanel Repair { get; }
 
@@ -1440,6 +1444,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
             _connection.Requests.Quests = false;
         Pets.Observe(w);
         Potions.Observe(w, _connection.Bot?.Brain.Part<IPotionFallback>());
+        Develop.Observe(w);
         Repair.Observe(w);
         Farm.Observe(w);
         var h = w.Host;
@@ -1684,6 +1689,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         OnPropertyChanged(nameof(Settings));
         Pets.Rebind();
         Potions.Rebind();
+        Develop.Rebind();
         Repair.Rebind();
         Farm.Load();
         Route.Load();
