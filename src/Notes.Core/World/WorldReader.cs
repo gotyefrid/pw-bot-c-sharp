@@ -571,8 +571,10 @@ public sealed class WorldReader
             return known;
         try
         {
-            var record = _records.Find(weapon.Tid, out var kind);
-            var range = record is { } at && kind == gear.WeaponKind ? _memory.ReadFloat(at + gear.WeaponAttackRange) : (float?)null;
+            // Записи нет (справочник ещё не готов) — не запоминаем: в следующем снимке ещё раз
+            if (_records.Find(weapon.Tid, out var kind) is not { } at)
+                return null;
+            var range = kind == gear.WeaponKind ? _memory.ReadFloat(at + gear.WeaponAttackRange) : (float?)null;
             return _weaponRanges[weapon.Tid] = range is > 0 and < 100 ? range : null;
         }
         catch (MemoryAccessException)
