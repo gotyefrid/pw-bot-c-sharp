@@ -187,7 +187,7 @@ public sealed class PotionStockTests
         Assert.Single(_alerts);
     }
 
-    // Отказал за 20 — купил 10: дальше просит по 10, пока не наберёт «держать»
+    // Отказал за 20 — купил 10 (и подобрал ещё); выпил всё — снова просит сколько нужно (20), а не урезанные 10
     [Fact]
     public void VendorRefusesMany_BuysWhatHeSells()
     {
@@ -195,14 +195,16 @@ public sealed class PotionStockTests
         for (var i = 0; i < 60 && _actions.Calls.Count(c => c.StartsWith("buy")) < 2; i++)
             Tick();
         Assert.Equal($"buy {BigHp}@1x10", _actions.Calls.Last(c => c.StartsWith("buy")));
-        Potions(BigHp, 10, 5);
+        // Пришло 10 и ещё 10 подобрал — банок хватает
+        Potions(BigHp, 20, 5);
         _world.Money = 500;
         for (var i = 0; i < 6; i++)
             Tick();
         Assert.Contains(_log, e => e.Message.StartsWith("Купил у торговца Торговец: «Целебное зелье» ×10"));
+        _world.Bag.Clear();
         for (var i = 0; i < 12; i++)
             Tick();
-        Assert.Equal($"buy {BigHp}@1x10", _actions.Calls.Where(c => c.StartsWith("buy")).ElementAt(2));
+        Assert.Equal($"buy {BigHp}@1x20", _actions.Calls.Where(c => c.StartsWith("buy")).ElementAt(2));
     }
 
     // Напали посреди разговора — бросает, окно закрывает

@@ -183,7 +183,8 @@ public sealed class PotionStockBehavior : IBehavior, IMultiStepBehavior
         switch (_deal!.Tick(c))
         {
             case DealStep.Done:
-                (_deal, _told) = (null, false);
+                // Купили — дальше снова просим сколько нужно (отказ опять урежет)
+                (_deal, _told, _cap) = (null, false, int.MaxValue);
                 Done(c);
                 return true;
             case DealStep.Failed:
