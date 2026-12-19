@@ -31,10 +31,11 @@ public sealed class BotSettings
     private FollowSettings _follow = new();
     private WalkSettings _walk = new();
     private PartyHealSettings _partyHeal = new();
+    private DevelopSettings _develop = new();
 
     public BotSettings()
     {
-        foreach (var part in new SettingsPart[] { _target, _combat, _loot, _potions, _meditation, _pet, _route, _clicker, _quests, _expDrain, _repair, _follow, _walk, _partyHeal })
+        foreach (var part in new SettingsPart[] { _target, _combat, _loot, _potions, _meditation, _pet, _route, _clicker, _quests, _expDrain, _repair, _follow, _walk, _partyHeal, _develop })
             part.PropertyChanged += PartChanged;
     }
 
@@ -79,6 +80,9 @@ public sealed class BotSettings
 
     /// <summary>Лечение и воскрешение участников пати (лекарь: жрец, мистик).</summary>
     public PartyHealSettings PartyHeal { get => _partyHeal; set => Part(ref _partyHeal, value); }
+
+    /// <summary>Развитие персонажа: сценарий очков характеристик.</summary>
+    public DevelopSettings Develop { get => _develop; set => Part(ref _develop, value); }
 
     /// <summary>Группа вкладок: собираются в пати и держат её (режим «Выполнение квестов»).</summary>
 
@@ -186,6 +190,8 @@ public sealed class BotSettings
         Follow ??= new();
         Walk ??= new();
         PartyHeal ??= new();
+        Develop ??= new();
+        Develop.StatBuild = Develop.StatBuild?.Trim() ?? "";
         PartyHeal.Rows = HealRow.Clean(PartyHeal.Rows);
 
         Target.MobNames = MobNameFilter.Clean(Target.MobNames);
@@ -935,6 +941,14 @@ public enum LootListMode
 /// лечить (HP ниже порога) и скилл готов (<see cref="Brain.PartyHeal"/>). Строк нет — строки по умолчанию для сервера (профиль,
 /// <see cref="Profiles.ClassSkills.Heal"/>). Воскрешать — скиллом воскрешения из профиля (<see cref="Profiles.ClassSkills.Revive"/>).
 /// </summary>
+/// <summary>Развитие персонажа.</summary>
+public sealed class DevelopSettings : SettingsPart
+{
+    private string _statBuild = "";
+    /// <summary>Сценарий очков характеристик (id из stat-builds.jsonc); пусто — бот очки не вкладывает (вложенное не вынуть).</summary>
+    public string StatBuild { get => _statBuild; set => Set(ref _statBuild, value); }
+}
+
 public sealed class PartyHealSettings : SettingsPart
 {
     private bool _enabled = true;
