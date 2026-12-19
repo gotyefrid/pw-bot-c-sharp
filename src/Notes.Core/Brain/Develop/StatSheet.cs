@@ -80,7 +80,7 @@ public sealed class StatSheet
             if (build is null)
                 problem = builds.Problem ?? $"сценария «{id}» нет в файле";
             else if (host?.Class is { } cls && cls != build.Class)
-                problem = $"сценарий «{build.Name}» для другого класса";
+                problem = $"сценарий «{build.Name}» для другого класса — не вкладываю";
         }
         else if (host?.Class is { } cls)
         {
@@ -106,7 +106,9 @@ public sealed class StatSheet
         var game = level is not null ? host!.Stats : null;
         var own = game is null ? null : StatBuild.Own(game, world!.Equipment, addons);
         var free = level is not null ? host!.StatPoints : null;
-        var add = own is not null && free is > 0 && level is { } at ? build.Plan(at, own, free.Value) : null;
+        // Сценарий другого класса бот не вкладывает — и «вложу» не показываем
+        var invests = problem is null && own is not null && free is not null;
+        var add = invests && free > 0 && level is { } at ? build.Plan(at, own!, free!.Value) : null;
 
         var levels = TableLevels.Concat(level is { } me && !TableLevels.Contains(me) ? [me] : []).OrderBy(n => n)
             .Select(n =>
@@ -125,7 +127,7 @@ public sealed class StatSheet
             Free = free,
             OwnUnknown = game is not null && own is null,
             Lines = Names.Select(n => new StatLine(n.Stat, n.Name, Of(game, n.Stat), Of(own, n.Stat), Of(target, n.Stat),
-                own is null || free is null ? null : Of(add, n.Stat) ?? 0, StatBuild.Of(final, n.Stat))).ToList(),
+                invests ? Of(add, n.Stat) ?? 0 : null, StatBuild.Of(final, n.Stat))).ToList(),
             Next = add is null ? null : StatBuild.Text(add) is { Length: > 0 } text ? text : null,
             PerLevel = StatBuild.Text(Minus(Expected(build, nextLevel + 1), Expected(build, nextLevel))) is { Length: > 0 } step ? step : null,
             Levels = levels,

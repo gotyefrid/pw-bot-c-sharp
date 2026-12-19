@@ -104,7 +104,9 @@ public sealed class StatSheetTests
         _settings.StatBuild = "barbarian-tank";
         var sheet = Sheet();
 
-        Assert.Equal("сценарий «Оборотень: танк, тяжёлая броня» для другого класса", sheet.Problem);
+        Assert.Equal("сценарий «Оборотень: танк, тяжёлая броня» для другого класса — не вкладываю", sheet.Problem);
+        Assert.All(sheet.Lines, l => Assert.Null(l.Add));
+        Assert.Null(sheet.Next);
     }
 
     // Строка «почему»: галочка выключена → бот стоит → в режиме нет развития → строка поведения

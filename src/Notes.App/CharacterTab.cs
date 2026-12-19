@@ -1644,12 +1644,15 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     // читает файлы клиента); пока не готов — null, окно пишет «свойства ещё не прочитаны»
     private ClientConnection? _gearFor;
     private GearCatalog? _gear;
+    // Не прочиталось — снова не раньше этого времени (файлы клиента могли быть заняты)
+    private DateTime _gearRetryAt;
+    private static readonly TimeSpan GearRetry = TimeSpan.FromSeconds(30);
 
     private Func<InventoryItem, IEnumerable<string>>? GearAddons()
     {
         if (_connection is not { } connection)
             return null;
-        if (_gearFor != connection)
+        if (_gearFor != connection && DateTime.UtcNow >= _gearRetryAt)
         {
             (_gearFor, _gear) = (connection, null);
             Task.Run(() =>
@@ -1667,7 +1670,12 @@ public sealed class CharacterTab : ObservableObject, IDisposable
                 }
                 catch (Exception e)
                 {
-                    _connectionLog.Warning($"Свойства вещей для «Развития» не прочитать: {e.Message}");
+                    _connectionLog.Warning($"Свойства вещей для «Развития» не прочитать: {e.Message} — снова через {GearRetry.TotalSeconds:0} с");
+                    UiThread.Run(() =>
+                    {
+                        if (_gearFor == connection)
+                            (_gearFor, _gearRetryAt) = (null, DateTime.UtcNow + GearRetry);
+                    });
                 }
             });
         }
