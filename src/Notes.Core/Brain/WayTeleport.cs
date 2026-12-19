@@ -34,7 +34,11 @@ public sealed class WayTeleport
         var same = _decided is { } decided && decided.HorizontalDistanceTo(goal) < Trip.TeleportFrom && c.Now - _askedAt <= Forget;
         _askedAt = c.Now;
         if (_ride.Active && (!same || c.Aggressor is not null))
+        {
             _ride.Abort(c, c.Aggressor is not null ? "напали" : "цель сменилась");
+            // Брошенная поездка — не решение «пешком»: к той же цели после драки решить заново, от нового места
+            (_decided, same) = (null, false);
+        }
         if (!_ride.Active)
         {
             if (same || !TeleportRide.Allowed(c) || c.Aggressor is not null
