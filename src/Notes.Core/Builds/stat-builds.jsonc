@@ -79,5 +79,23 @@
     "steps": [
       { "fromLevel": 1, "everyLevels": 104, "energy": 295, "strength": 52, "rest": "vitality" }
     ]
+  },
+  {
+    "id": "archer-standard",
+    "name": "Лучник стандарт",
+    "class": 6,
+    // лучник: на 105-м ловкость 300, сила 109, выносливость 126, интеллект 5 (520 очков: +295, +104, +121), ровно по уровням
+    "steps": [
+      { "fromLevel": 1, "everyLevels": 104, "agility": 295, "strength": 104, "rest": "vitality" }
+    ]
+  },
+  {
+    "id": "assassin-standard",
+    "name": "Убийца стандарт",
+    "class": 5,
+    // убийца: на 105-м ловкость 300, сила 109, выносливость 126, интеллект 5 (520 очков: +295, +104, +121), ровно по уровням
+    "steps": [
+      { "fromLevel": 1, "everyLevels": 104, "agility": 295, "strength": 104, "rest": "vitality" }
+    ]
   }
 ]

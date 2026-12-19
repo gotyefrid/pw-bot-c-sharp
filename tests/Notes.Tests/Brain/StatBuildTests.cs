@@ -82,6 +82,21 @@ public sealed class StatBuildTests
         }
     }
 
+    // Лучник и убийца: на 105-м ловкость 300, сила 109, интеллект 5 (выносливость — остаток 126)
+    [Theory]
+    [InlineData("archer-standard", 6)]
+    [InlineData("assassin-standard", 5)]
+    public void AgilityStandard_Targets(string id, int cls)
+    {
+        var build = StatBuilds.Load(null).Find(id)!;
+        Assert.Equal(cls, build.Class);
+        foreach (var (level, agility, strength) in new[] { (1, 5, 5), (10, 30, 14), (50, 143, 54), (100, 285, 104), (105, 300, 109) })
+        {
+            var t = build.Targets(level);
+            Assert.Equal((agility, strength, 5), (t[Stat.Agility], t[Stat.Strength], t[Stat.Energy]));
+        }
+    }
+
     [Fact]
     public void Embedded_ReadsWithoutProblems()
     {
