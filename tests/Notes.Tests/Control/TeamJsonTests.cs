@@ -46,6 +46,23 @@ public class TeamJsonTests
         Assert.Equal([true, true, false], block["members"]!.Select(m => (bool)m["inQuests"]!));
     }
 
+    // Агенту — первые BriefQueue шагов очереди и сколько всего
+    [Fact]
+    public void Brief_QueueCutAndCounted()
+    {
+        var board = new TeamBoard();
+        var steps = Enumerable.Range(1, TeamJson.BriefQueue + 2).Select(q => S(Take, q)).ToArray();
+        board.Publish(M("Альфа", steps));
+        board.Publish(M("Бета", steps));
+
+        var brief = TeamJson.Build(View("Альфа", "Бета"), board, T0, full: false);
+        var full = TeamJson.Build(View("Альфа", "Бета"), board, T0);
+
+        Assert.Equal(TeamJson.BriefQueue + 2, (int)brief["queueCount"]!);
+        Assert.Equal(TeamJson.BriefQueue, ((JArray)brief["queue"]!).Count);
+        Assert.Equal(TeamJson.BriefQueue + 2, ((JArray)full["queue"]!).Count);
+    }
+
     [Fact]
     public void Hold_ShowsLostAndWhen()
     {
@@ -92,6 +109,7 @@ public class TeamJsonTests
         Assert.Equal(["можно взять", "сдал", "не дошёл", "нет данных"], Row(1));
         Assert.Equal(["готово к сдаче", "выполняет", $"отложено до {T0.AddMinutes(5).ToLocalTime():HH:mm}", "нет данных"], Row(2));
         Assert.False((bool)((JArray)block["quests"]!).Single(q => (int)q["quest"]! == 1)["taken"]!);
+        Assert.Null(TeamJson.Build(View("Альфа", "Бета", "Гамма", "Дельта"), board, T0, full: false)["quests"]);
         Assert.True((bool)((JArray)block["quests"]!).Single(q => (int)q["quest"]! == 2)["taken"]!);
     }
 }

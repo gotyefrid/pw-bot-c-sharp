@@ -348,6 +348,9 @@ public class GroupServiceTests
 
         Assert.Equal("idle", (string)block["state"]!);
         Assert.Equal([true, false], block["members"]!.Select(m => (bool)m["inQuests"]!));
+        // Агенту — без таблицы заданий (она огромная), странице — с ней
+        Assert.Null(block["quests"]);
+        Assert.NotNull(((JArray)service.Reply(null, "Альфа")["groups"]!)[0]["team"]!["quests"]);
         Assert.Null(((JArray)_service.Reply(null)["groups"]!)[0]["team"]);
     }
 

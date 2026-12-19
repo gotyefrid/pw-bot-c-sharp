@@ -19,11 +19,16 @@ public static class TeamJson
     // Коды проверки игры «можно взять» (QuestRefusals) — как в TeamPlanner
     private const uint JournalFull = 4, JournalFull2 = 5, Handed = 6, YoungLevel = 7, OldLevel = 8, NotYet = 15;
 
+    /// <summary>Сколько шагов очереди в кратком блоке (ответ агенту).</summary>
+    public const int BriefQueue = 10;
+
     /// <summary>
     /// <c>state</c>: work | gather — группа делает шаг; hold — ждёт выпавших; stopped — остановлена (почему — в <c>phase</c>);
     /// estimate — прикидка (боты стоят или шаг ещё не выбран); idle — в заданиях меньше двух, каждый сам.
+    /// <paramref name="full"/> — для страницы: вся очередь и таблица заданий; иначе (ответ агенту) — очередь до <see cref="BriefQueue"/>
+    /// шагов (<c>queueCount</c> — сколько всего) и без таблицы: у персонажей с сотней заданий она на сотни тысяч знаков.
     /// </summary>
-    public static JObject Build(GroupViewModel view, TeamBoard team, DateTime now)
+    public static JObject Build(GroupViewModel view, TeamBoard team, DateTime now, bool full = true)
     {
         var group = view.Id.ToString();
         var nicks = view.Members.Select(m => m.Nick).ToList();
@@ -94,7 +99,9 @@ public static class TeamJson
             };
         }
 
-        block["queue"] = new JArray((choice?.Queue ?? []).Select((c, i) => new JObject
+        var queue = choice?.Queue ?? [];
+        block["queueCount"] = queue.Count;
+        block["queue"] = new JArray(queue.Take(full ? queue.Count : BriefQueue).Select((c, i) => new JObject
         {
             ["n"] = i + 1,
             ["what"] = c.Step.What,
@@ -108,7 +115,8 @@ public static class TeamJson
             ["help"] = new JArray(c.Roles.Where(r => r.Kind is TeamRoleKind.Help or TeamRoleKind.Done).Select(r => r.Nick)),
             ["cannot"] = new JArray(c.Roles.Where(r => r.Kind == TeamRoleKind.Cannot).Select(r => $"{r.Nick}: {r.Why}")),
         }));
-        block["quests"] = Matrix(facts, nicks);
+        if (full)
+            block["quests"] = Matrix(facts, nicks);
         return block;
     }
 
