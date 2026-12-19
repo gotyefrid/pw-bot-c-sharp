@@ -1289,6 +1289,65 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void CollectGoal_VisibleResourceOnLedgeNearestOnly_NoPlaces_DefersNotLoops()
+    {
+        // Ящик на уступе виден, водитель довёл лишь «ближе нельзя» в 50 м, полётника и мест нет — не поход туда раз в 10 с, а отложить
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        _world.HasFlyer = false;
+        HerbsGrowIn(HerbBush);
+        _world.Ground.Add(new GroundItem(1, 0xC0100001, HerbBush, GroundItemKind.Resource, new Position(50, 36, 0), "Ящик"));
+        Tick();
+        Driver.Finish(DriveStatus.Arrived, "ближе нельзя: цель вне сетки");
+
+        for (var i = 0; i < 480; i++)
+            Tick();
+
+        Assert.Single(_actions.Calls, c => c.StartsWith("drive"));
+        Assert.Single(_log, e => e.Message.Contains("к Ящик ближе не подойти, других мест нет — откладываю"));
+        Assert.Null(_stopped);
+    }
+
+    [Fact]
+    public void CollectGoal_VisibleResourceOnLedgeNearestOnly_ToGuideSpot()
+    {
+        // То же, место в справочнике есть — к нему
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        _world.HasFlyer = false;
+        HerbsGrowIn(HerbBush);
+        _points[(int)HerbBush] = [new Position(150, 0, 0)];
+        _world.Ground.Add(new GroundItem(1, 0xC0100001, HerbBush, GroundItemKind.Resource, new Position(50, 36, 0), "Ящик"));
+        Tick();
+        Driver.Finish(DriveStatus.Arrived, "ближе нельзя: цель вне сетки");
+        Tick();
+        Tick();
+
+        Assert.Equal("drive (150,0; 0,0; h 0,0) — месту ресурса для «Собрать травы»", _actions.Calls.Last());
+    }
+
+    [Fact]
+    public void CollectGoal_VisibleResourceOnLedgeNearestOnlyWithFlyer_TakesOff()
+    {
+        // С полётником — взлететь к ящику; и лётом «ближе нельзя» — больше не идти, к месту из справочника
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        HerbsGrowIn(HerbBush);
+        _points[(int)HerbBush] = [new Position(150, 0, 0)];
+        _world.Ground.Add(new GroundItem(1, 0xC0100001, HerbBush, GroundItemKind.Resource, new Position(50, 36, 0), "Ящик"));
+        Tick();
+        Driver.Finish(DriveStatus.Arrived, "ближе нельзя: цель вне сетки");
+        Tick();
+        Tick();
+        Assert.Equal("drive (50,0; 0,0; h 36,0) воздух дальность 3,5 — Ящик", _actions.Calls.Last());
+
+        Driver.Finish(DriveStatus.Arrived, "ближе нельзя: цель в теле");
+        Tick();
+        Tick();
+        Assert.Equal("drive (150,0; 0,0; h 0,0) — месту ресурса для «Собрать травы»", _actions.Calls.Last());
+    }
+
+    [Fact]
     public void CollectGoal_SeenResourceGoneAtItsPlace_Forgotten()
     {
         // Пришли к месту, где видели ящик, а его нет (выкопали) — забыть, дальше по справочнику

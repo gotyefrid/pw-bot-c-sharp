@@ -147,6 +147,10 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     // Ресурс, к которому водитель довёл как мог («дошёл»: ближе нельзя — модель, куда пешком не залезть): другой этаж под ним уже не
     // повод идти снова — взлететь или копать
     private uint _mineReached;
+    // Видимый ресурс, до которого водитель довёл лишь «ближе нельзя» дальше дальности копания (уступ): полётник — взлететь к нему
+    private uint _mineLift;
+    // Такие же ресурсы у пешего (или и лётом не достать) — не берём до срока: другой ресурс цели, место из справочника или откладываем
+    private readonly Dictionary<uint, DateTime> _farMines = [];
     // Ресурс цели, который видели (задание, id, где с высотой, название): ушёл из вида — идём к нему, а не к месту из справочника
     private (int Quest, uint Id, Position At, string Name)? _mineSeen;
     // Ближе этого по горизонтали к месту, где видели ресурс, а его не видно — его там нет (видимость вещей ~75 м), м
@@ -782,12 +786,16 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         // Выбранный ресурс держим, пока он на земле: на краю SeeRange (выше нас, путь в обход уводит дальше) иначе мечемся между
         // ним и местом из справочника. SeeRange — по горизонтали: ресурс в небе (ящики «Полет» на 87 м над местом из справочника,
         // у которого высота — земля) иначе не виден и бот висит под ним, летая к месту
-        bool Wanted(GroundItem i) => i.Kind == GroundItemKind.Resource && mines.Contains(i.Tid) && !_badMines.Contains(i.Id) && _mates.All(m => m.Digging != i.Id);
+        bool Far(GroundItem i) => _farMines.TryGetValue(i.Id, out var until) && c.Now < until;
+        bool Wanted(GroundItem i) => i.Kind == GroundItemKind.Resource && mines.Contains(i.Tid) && !_badMines.Contains(i.Id) && !Far(i)
+                                     && _mates.All(m => m.Digging != i.Id);
         var resource = w.GroundItems.FirstOrDefault(i => i.Id == _mineId && Wanted(i))
                        ?? w.GroundItems.Where(i => Wanted(i) && i.Offset.Horizontal <= SeeRange).OrderBy(i => i.Offset.Direct).FirstOrDefault();
         _mineId = resource?.Id ?? 0;
         if (_mineReached != _mineId)
             _mineReached = 0;
+        if (_mineLift != _mineId)
+            _mineLift = 0;
         if (resource is not null)
             _mineSeen = (quest.Id, resource.Id, resource.Position, resource.Name);
         // Ушёл из вида (путь к нему в обход уводит дальше видимости) — к месту, где видели, тем же походом; у места его нет — забыть
@@ -796,6 +804,23 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             return DriveWalk.To(c, seen.At, new DriveOptions { Reach = Reach.Gather, What = seen.Name });
         else
             _mineSeen = null;
+        // Виден лишь ресурс, к которому ближе не подойти, а мест в справочнике нет — откладываем (не стоп: «не знаю, где ресурс»)
+        if (resource is null && w.GroundItems.FirstOrDefault(i => mines.Contains(i.Tid) && Far(i)) is { } far
+            && Hint(quest.Id, mines)?.At is null && mines.All(t => _guide.Points.Of((int)t).Count == 0))
+        {
+            var why = $"к {far.Name} ближе не подойти, других мест нет";
+            Status += $" — отложено: {why}";
+            if (Later(c, quest.Id))
+                return true;
+            var line = $"Задание {QuestPlanner.Title(quest)}: {why} — откладываю на {RetryAfter.TotalMinutes:0} мин";
+            if (_refusedTold.Add(quest.Id))
+                c.Log.Warning(line);
+            else
+                c.Log.Info(line);
+            _later[quest.Id] = new Hold(quest.Name, why, c.Now + RetryAfter);
+            _plan = null;
+            return true;
+        }
         if (resource is null)
             return Search(c, quest, mines, $"Задание {QuestPlanner.Title(quest)}: не знаю, где ресурс для {what} — останавливаюсь", $"месту ресурса для {QuestPlanner.Title(quest)}");
 
@@ -808,7 +833,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             ? resource.Offset.Direct <= Reach.Gather
             : resource.Offset.WithinOnFoot(Reach.Gather, NpcStop)
               && (resource.Offset.Direct <= Reach.Gather || _mineReached == resource.Id || !Reach.OtherFloor(c.Land, w.Host.Position, resource.Position));
-        var lift = !flying && reached && resource.Offset.Vertical > Reach.Gather && w.HasFlyer != false && c.Runner.Capabilities.Has(Capability.FlyTo);
+        var lift = !flying && (reached && resource.Offset.Vertical > Reach.Gather || !reached && _mineLift == resource.Id) && CanFly(c);
         if (!reached || lift)
             return DriveWalk.To(c, resource.Position, new DriveOptions { Reach = Reach.Gather, What = resource.Name, Air = lift ? new AirCosts() : null }, choose: !lift);
 
@@ -1624,6 +1649,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private static string Title(IReadOnlyList<QuestInfo> quests, int id) =>
         quests.FirstOrDefault(q => q.Id == id) is { } q ? $"{QuestPlanner.Title(q)}" : id.ToString();
 
+    private static bool CanFly(BrainContext c) => c.World.HasFlyer != false && c.Runner.Capabilities.Has(Capability.FlyTo);
+
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
         if (outcome.Action is GatherAction gather && outcome.Status != ActionStatus.Confirmed)
@@ -1639,7 +1666,18 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         }
         if (outcome is { Action: DriveAction done, Status: ActionStatus.Confirmed }
             && c.World.GroundItems.FirstOrDefault(i => i.Id == _mineId) is { } reached && reached.Position == done.Goal)
+        {
             _mineReached = reached.Id;
+            // «Ближе нельзя», а ресурс и отсюда дальше дальности копания: пешком — новым походом туда же не дойти (раз в 10 с без конца)
+            var within = c.World.Host.Flying == true ? reached.Offset.Direct <= Reach.Gather : reached.Offset.WithinOnFoot(Reach.Gather, NpcStop);
+            if (outcome.Details.StartsWith(DriveRefusals.Nearest) && !within)
+            {
+                if (done.Options.Air is null && CanFly(c))
+                    _mineLift = reached.Id;
+                else
+                    _farMines[reached.Id] = c.Now + RetryAfter;
+            }
+        }
         // К месту, где видели ресурс, не дойти или «ближе нельзя», а ресурса там не видно — его больше не берём: дальше места из
         // справочника (виденный рядом на модели — копаем как есть, это выше)
         if (outcome.Action is DriveAction toSeen && _mineSeen is { } seen && seen.At == toSeen.Goal
@@ -1662,6 +1700,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         _badMines.Clear();
         _mineId = 0;
         _mineReached = 0;
+        _mineLift = 0;
+        _farMines.Clear();
         _mineSeen = null;
         _refusedWait = null;
         _refusedTold.Clear();
