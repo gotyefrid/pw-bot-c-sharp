@@ -1243,6 +1243,29 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void CollectGoal_SeenResourceUnreachable_ToGuideSpot()
+    {
+        // К месту, где видели ящик, водитель не довёл — ящик больше не берём, дальше место из справочника (а не туда же раз в 10 с)
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        _world.HasFlyer = false;
+        HerbsGrowIn(HerbBush);
+        _points[(int)HerbBush] = [new Position(150, 0, 0)];
+        var box = new GroundItem(1, 0xC0100001, HerbBush, GroundItemKind.Resource, new Position(50, 36, 0), "Ящик");
+        _world.Ground.Add(box);
+        Tick();
+        _world.Ground.Remove(box);
+        _world.Position = new Position(-60, 0, 0);
+        Tick();
+
+        Driver.Finish(DriveStatus.Failed, "не дойти: цель вне сетки");
+        Tick();
+        Tick();
+
+        Assert.Equal("drive (150,0; 0,0; h 0,0) — месту ресурса для «Собрать травы»", _actions.Calls.Last());
+    }
+
+    [Fact]
     public void CollectGoal_SeenResourceGoneAtItsPlace_Forgotten()
     {
         // Пришли к месту, где видели ящик, а его нет (выкопали) — забыть, дальше по справочнику
@@ -1707,6 +1730,24 @@ public class QuestBehaviorTests
         }
 
         Assert.Equal(2, _actions.Calls.Count(c => c.StartsWith("drive (") && c.EndsWith("Мотылёк")));
+        Assert.Null(_stopped);
+    }
+
+    [Fact]
+    public void KillGoal_RefusedMobNoPlaces_DefersQuestAfterWait()
+    {
+        // Единственный моб цели недостижим, мест в справочнике нет: ждать паузы отказов не без конца — через минуту отложить задание
+        _world.Quests = [KillMoths(3)];
+        AddMob(0x80103F1C, Moth, "Мотылёк", 40);
+
+        for (var i = 0; i < 400; i++)
+        {
+            Tick();
+            if (Driver.State is { Done: false, Trip: > 0 })
+                Driver.Finish(DriveStatus.Failed, "не дойти: цель в теле");
+        }
+
+        Assert.Single(_log, e => e.Message.Contains("не пройти 60 с, других мест нет — откладываю"));
         Assert.Null(_stopped);
     }
 
