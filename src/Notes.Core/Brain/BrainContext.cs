@@ -93,6 +93,9 @@ public sealed class BrainContext
     /// <summary>Телепорт по дороге к дальней цели — решает автопуть (<see cref="DriveWalk.To"/>), одно решение на всех (<see cref="WayTeleport"/>).</summary>
     public WayTeleport Teleport { get; } = new();
 
+    /// <summary>Отказ водителя: тот же поход сразу не повторять (<see cref="DriveRefusals"/>).</summary>
+    public DriveRefusals Refusals { get; } = new();
+
     /// <summary>
     /// Пет нужен заранее (у ресурса агрессивные мобы): до этого времени пет зовётся и без боя, не отзывается и не меняется на
     /// «здешнего». Продлевает сбор, пока работает с таким ресурсом.

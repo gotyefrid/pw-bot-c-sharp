@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Linq;
 using Notes.Core.Actions;
+using Notes.Core.Logging;
 using Notes.Core.Travel;
 using Notes.Core.World;
 
@@ -186,6 +187,14 @@ public sealed class DriveWalk
         {
             if (going.Goal != goal)
                 going.MoveGoal(goal);
+            return true;
+        }
+
+        // Водитель только что отказал в том же походе, а перс не сдвинулся — новый не начинать: ждать паузу (ход держим)
+        if (c.Refusals.Refused(c, goal, options.What, options.Air is not null) is { } why)
+        {
+            if (c.Refusals.Tell())
+                c.Log.Info($"К {options.What}: {why} — снова через {DriveRefusals.Pause.TotalSeconds:0} с");
             return true;
         }
 

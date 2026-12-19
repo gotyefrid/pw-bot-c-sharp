@@ -198,6 +198,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private bool _teamTicked;
     // Шаг группы, фаза и своя роль — что писали в лог (пишем при смене)
     private string? _teamLine;
+    // Ход шага «выполнить» группы (задание, моя роль, ведущий) — что писали в лог; шаг группы на прошлом ходу — для «выполнено у всех»
+    private string? _progressLine;
+    private (int Root, QuestStepKind Kind)? _teamStepWas;
     // Карточки заданий для табло (номер подзадания, «зачёт пати»): читаются из памяти — один раз
     private readonly Dictionary<int, QuestCard?> _cards = [];
     // Зачёт пати в группе: счётчики целей на прошлом ходу и мобы, которых мы били (когда), — чьё убийство засчитано
@@ -568,7 +571,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         }
         else
         {
-            bool Wanted(NpcInfo m) => !m.IsDead && tids.Contains((uint)m.Tid) && !_skip.Contains(m.Wid);
+            bool Wanted(NpcInfo m) => !m.IsDead && tids.Contains((uint)m.Tid) && !_skip.Contains(m.Wid) && c.Refusals.Refused(c, m.Position, m.Name) is null;
             var mob = w.Mobs.FirstOrDefault(m => m.Wid == _mobWid && Wanted(m))
                       ?? (w.Target is { Kind: NpcKind.Mob } target && Wanted(target) ? target : null)
                       ?? w.Mobs.Where(m => Wanted(m) && m.Offset.Direct <= SeeRange).OrderBy(m => m.Offset.Direct).FirstOrDefault();
@@ -972,7 +975,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         var line = task is null ? _hold is { } hold ? hold.Joining ? $"жду, пока все войдут в задания: {string.Join(", ", hold.Lost.Select(l => l.Nick))}"
                 : $"жду выпавших: {hold.Names} — новый шаг не начинаю, жду до {hold.Until.ToLocalTime():HH:mm}"
             : _groupHolds ? "общего шага нет — задание ждёт, пока его смогут все; его в одиночку не делаю" : null
-            : $"шаг — {task.Step.What} ({task.Candidate.Why}), {(task.Phase == TeamPhase.Gather ? "сбор" : "работа")}; я — {task.RoleOf(me)?.Text ?? "рядом"}";
+            : $"шаг — {task.Step.What} ({task.Candidate.Why}), {(task.Phase == TeamPhase.Gather ? "сбор" : "работа")}; я — {(task.RoleOf(me) is { } mine ? mine.Kind == TeamRoleKind.Need ? mine.Name : mine.Text : "рядом")}";
         if (line != _teamLine)
         {
             if (line is not null)
@@ -981,6 +984,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
                 c.Log.Info($"Группа {group}: общих дел нет — дальше сам");
             _teamLine = line;
         }
+        TeamProgress(c, group, task);
         c.InTeamStep = task is not null;
         return _task = task;
     }
@@ -1002,6 +1006,38 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         if (_team!.TakeStopNotice(group))
             c.Alarm("group-stop", $"Группа {group}: {stop} — группа остановлена");
         c.RequestStop($"Группа {group}: {stop}");
+    }
+
+    // Ход шага «выполнить» группы — в лог при смене роли или ведущего (не на каждое убийство): кто выполнил, кого ждём, кто ведёт.
+    // Шаг сменился на «сдать» того же задания — «выполнено у всех»
+    private void TeamProgress(BrainContext c, string group, TeamTask? task)
+    {
+        var me = c.World.Host.Name;
+        if (task is not null && _teamStepWas is { Kind: QuestStepKind.Do } was && was.Root == task.Step.Root && task.Step.Kind == QuestStepKind.TurnIn)
+            c.Log.Info($"Группа {group}: {task.Step.Title} выполнено у всех — идём сдавать");
+        _teamStepWas = task is null ? null : (task.Step.Root, task.Step.Kind);
+
+        if (task is not { Phase: TeamPhase.Work, Step.Kind: QuestStepKind.Do } || task.RoleOf(me) is not { } role)
+        {
+            _progressLine = null;
+            return;
+        }
+        var lead = task.Candidate.Owner;
+        var leading = string.Equals(lead, me, StringComparison.OrdinalIgnoreCase);
+        var waiting = task.Candidate.Roles.Where(r => r.Kind == TeamRoleKind.Need).Select(r => r.Progress is null ? r.Nick : $"{r.Nick} — {r.Progress}").ToList();
+        var key = $"{task.Step.Root}|{role.Kind}|{lead}";
+        if (key == _progressLine)
+            return;
+        _progressLine = key;
+        var text = role.Kind switch
+        {
+            TeamRoleKind.Need => $"мне осталось {role.Progress ?? "?"}; " + (leading ? "ведущий — я, ищу место" : $"ведёт {lead}, я рядом"),
+            TeamRoleKind.Done => $"я выполнил; ждём: {string.Join(", ", waiting)}. Помогаю рядом с ведущим: {lead}",
+            TeamRoleKind.Help => $"задания у меня нет; ждём: {string.Join(", ", waiting)}. Помогаю рядом с ведущим: {lead}",
+            _ => null,
+        };
+        if (text is not null)
+            c.Log.Info($"Группа {group}: {task.Step.Title} — {text}");
     }
 
     // Группа ждёт выпавших: к последнему NPC группы (не дальше LastNpcRange; нет такого — на месте) и стоим; напавших бьёт бой
@@ -1086,7 +1122,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         var wanted = new HashSet<uint>(tids);
         var taken = _mates.Select(m => m.Target).Where(wid => wid != 0).ToHashSet();
         var senior = _mates.Where(m => _seniors.Contains(m.Nick)).Select(m => m.Target).ToHashSet();
-        bool Wanted(NpcInfo m) => !m.IsDead && wanted.Contains((uint)m.Tid) && !_skip.Contains(m.Wid);
+        bool Wanted(NpcInfo m) => !m.IsDead && wanted.Contains((uint)m.Tid) && !_skip.Contains(m.Wid) && c.Refusals.Refused(c, m.Position, m.Name) is null;
         var near = w.Mobs.Where(m => Wanted(m) && m.Offset.Direct <= SeeRange).OrderBy(m => m.Offset.Direct).ToList();
         var free = near.FirstOrDefault(m => !taken.Contains(m.Wid));
         var current = w.Mobs.FirstOrDefault(m => m.Wid == _mobWid && Wanted(m));
@@ -1490,6 +1526,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         _cards.Clear();
         _credit.Clear();
         _struck.Clear();
+        (_progressLine, _teamStepWas) = (null, null);
         _seenWindow = null;
         _skip.Clear();
         _visited.Clear();
