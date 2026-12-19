@@ -277,6 +277,79 @@ public class TripTeleportTests
         Assert.True(Logged("пешком: телепорт не быстрее заметно"));
     }
 
+    private static readonly Position NearMaster = new(Town.X + 40, 0, 0);
+
+    [Fact]
+    public void MasterFarByRealPath_TakesAnotherMaster()
+    {
+        // К ближнему мастеру пешком 600 с (на плато), второй в 60 м по ту сторону — через него
+        Setup(2300);
+        var second = new Position(Town.X - 60, 0, 0);
+        _masters.Add(new TeleportMaster(MasterTid + 1, "Второй мастер", second, [new TeleportPoint(2, 7, "У поляны", _pointAt, 200)]));
+        _world.Npcs.Add(new NpcInfo(0x80104001, 0x80104001, NpcKind.Npc, NpcState.Standing, 0, second, "Второй мастер", 0) { Tid = MasterTid + 1 });
+        Driver.Estimates = (_, to) => to.HorizontalDistanceTo(NearMaster) < 1 ? (600f, null) : (null, null);
+
+        Die();
+
+        Assert.Contains("teleport 2", _actions.Calls);
+        Assert.Contains(Drives, d => d.Contains("Второй мастер"));
+        Assert.DoesNotContain(Drives, d => d.Contains("— Мастер"));
+    }
+
+    [Fact]
+    public void MasterEstimatePending_DecidesWhenItComes()
+    {
+        // Оценка до мастера считается — ни к мастеру, ни пешком; пришла (600 с) — своим ходом
+        Setup(2300);
+        var pending = new System.Threading.Tasks.TaskCompletionSource<(float? Ground, float? Air)>();
+        Driver.EstimateTasks = (_, to) => to.HorizontalDistanceTo(NearMaster) < 1 ? pending.Task : null;
+        _world.Hp = 0;
+        TickFor(4);
+
+        Assert.Empty(Drives);
+        Assert.False(Logged("Дальний поход (места) —"));
+
+        pending.SetResult((600f, null));
+        TickFor(2);
+
+        Assert.True(Logged("пешком: телепорт не быстрее заметно"));
+        Assert.DoesNotContain("teleport 2", _actions.Calls);
+    }
+
+    [Fact]
+    public void MasterEstimateTooLong_StraightLineAsBefore()
+    {
+        // Оценка до мастера не приходит дольше 5 с — плечо по прямой (40 м): телепорт
+        Setup(2300);
+        Driver.EstimateTasks = (_, to) => to.HorizontalDistanceTo(NearMaster) < 1 ? new System.Threading.Tasks.TaskCompletionSource<(float?, float?)>().Task : null;
+
+        Die();
+
+        Assert.Contains("teleport 2", _actions.Calls);
+    }
+
+    [Fact]
+    public void MovedWhileDeciding_MasterEstimateAskedAgain()
+    {
+        // Решали, оценка до мастера не пришла, перс сдвинулся — старую не ждём: спрашиваем заново от нового места
+        Setup(2300);
+        var asked = 0;
+        Driver.EstimateTasks = (_, to) => to.HorizontalDistanceTo(NearMaster) >= 1 ? null
+            : ++asked == 1 ? new System.Threading.Tasks.TaskCompletionSource<(float?, float?)>().Task
+            : System.Threading.Tasks.Task.FromResult<(float?, float?)>((10f, null));
+        _world.Hp = 0;
+        for (var t = 0.0; t < 30 && asked == 0; t += 0.25)
+            Tick();
+        Assert.Equal(1, asked);
+
+        _world.Position = new Position(Town.X + 10, 0, 0);
+        TickFor(1);
+        Assert.Equal(2, asked);
+
+        TickFor(25);
+        Assert.Contains("teleport 2", _actions.Calls);
+    }
+
     [Fact]
     public void FlyingShoulders_TeleportWhereRunningOnesWouldWalk()
     {

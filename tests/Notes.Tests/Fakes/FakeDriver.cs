@@ -64,7 +64,11 @@ internal sealed class FakeDriver(FakeActions actions, FakeWorld world) : IDriver
     /// <summary>Секунды пешком и лётом для <see cref="Estimate"/> (задаёт тест); по умолчанию — не узнать.</summary>
     public Func<Position, Position, (float? Ground, float? Air)> Estimates { get; set; } = (_, _) => (null, null);
 
-    public Task<(float? Ground, float? Air)> Estimate(Position from, Position to) => Task.FromResult(Estimates(from, to));
+    /// <summary>Оценка задачей (ещё считается — незавершённая); null — сразу по <see cref="Estimates"/>.</summary>
+    public Func<Position, Position, Task<(float? Ground, float? Air)>?>? EstimateTasks { get; set; }
+
+    public Task<(float? Ground, float? Air)> Estimate(Position from, Position to)
+        => EstimateTasks?.Invoke(from, to) ?? Task.FromResult(Estimates(from, to));
 
     /// <summary>Итог текущего похода (дошёл, не дойти и почему).</summary>
     public void Finish(DriveStatus status, string reason = "") => State = State with { Status = status, Reason = reason };

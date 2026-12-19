@@ -49,6 +49,11 @@ public sealed class TeleportRide
     // Решаем (Begin): секунды до мастеров (tid) по оценке водителя; оценка, которая считается, — к кому и с каких пор
     private readonly Dictionary<int, float> _toMasters = [];
     private (int Tid, Task<(float? Ground, float? Air)> Estimate, DateTime Since)? _masterEstimate;
+    // Откуда решаем и когда спрашивали в последний раз: решение брошено (напали, цель сменилась, бот стоял) или перс сдвинулся —
+    // оценки до мастеров от старого места не годятся, считаем заново
+    private (Position At, DateTime Last)? _asking;
+    private const float AskMoved = 5f;
+    private static readonly TimeSpan AskGap = TimeSpan.FromSeconds(2);
     // Оценка до мастера дольше этого (сетка там грузится) — верим прямой
     private static readonly TimeSpan MasterEstimateWait = TimeSpan.FromSeconds(5);
     private NpcDeal? _deal;
@@ -80,6 +85,12 @@ public sealed class TeleportRide
     public bool? Begin(BrainContext c, Position goal, string what, bool? useFlight = null)
     {
         var w = c.World;
+        if (_asking is not { } asking || asking.At.HorizontalDistanceTo(w.Host.Position) > AskMoved || c.Now - asking.Last > AskGap)
+        {
+            Forget();
+            asking = (w.Host.Position, c.Now);
+        }
+        _asking = asking with { Last = c.Now };
         var masters = c.Masters!(w).Where(m => !_noMaster.Contains(m.Tid)).ToList();
         // Без телепорта — время по оценке водителя (пешком или лётом); пока считает — ждём
         float? direct = null;
@@ -100,8 +111,7 @@ public sealed class TeleportRide
                 return null;
             _toMasters[picked.Master.Tid] = seconds;
         }
-        _toMasters.Clear();
-        _masterEstimate = null;
+        Forget();
         c.Log.Info($"{what} — {why}");
         _choice = choice;
         More = false;
@@ -204,6 +214,14 @@ public sealed class TeleportRide
         (_choice, _deal, _walkFails, Status, More) = (null, null, 0, null, false);
         _refused.Clear();
         _noMaster.Clear();
+        Forget();
+    }
+
+    // Оценки решения — забыть (решили, бросили, сброс)
+    private void Forget()
+    {
+        _toMasters.Clear();
+        (_masterEstimate, _asking) = (null, null);
     }
 
     private RideStep Abandon(BrainContext c, string why, TeleportMaster master)
