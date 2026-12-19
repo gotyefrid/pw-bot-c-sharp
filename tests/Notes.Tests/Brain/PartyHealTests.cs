@@ -42,8 +42,66 @@ public class PartyHealTests
         _world.Party = new PartyInfo(_world.Wid, [new PartyMember(_world.Wid, "", 10, 0, 0, 0, 0, null), .. _mates]);
     }
 
+    private readonly HashSet<(int, uint)> _failed = [];
+    private readonly HashSet<string> _away = [];
+
     private HealPlan Decide(bool attacked = false)
-        => PartyHeal.Decide(_world.Snapshot(), _settings, Skills, attacked, nick => _promises.TryGetValue(nick, out var by) ? by : null);
+        => PartyHeal.Decide(_world.Snapshot(), _settings, Skills, attacked, nick => _promises.TryGetValue(nick, out var by) ? by : null,
+            (skill, wid) => _failed.Contains((skill, wid)), _away.Contains);
+
+    // Скилл по участнику недавно не прошёл — по нему другой строкой; по другому участнику — тем же; воскрешение так же
+    [Fact]
+    public void FailedSkillOnMate_IsSkipped()
+    {
+        Mate("Бета", 0x200, 300, 10);
+        Mate("Гамма", 0x300, 400, 10);
+        _failed.Add((Fast, 0x200));
+
+        var act = Decide().Act!;
+        Assert.Equal(("Гамма", Fast), (act.Nick, act.Skill));
+
+        _failed.Add((Fast, 0x300));
+        act = Decide().Act!;
+        Assert.Equal(("Бета", Slow), (act.Nick, act.Skill));
+
+        _failed.Add((Slow, 0x200));
+        _failed.Add((Slow, 0x300));
+        Assert.Null(Decide().Act);
+    }
+
+    [Fact]
+    public void FailedRevive_IsSkipped()
+    {
+        Learn(Prayer, 25);
+        Mate("Гамма", 0x300, 0, 10);
+        _failed.Add((Prayer, 0x300));
+
+        Assert.Equal(HealPlan.None, Decide());
+    }
+
+    // Участник на другой карте (подземелье): его координаты не наши — ни лечения, ни воскрешения
+    [Fact]
+    public void MateOnOtherMap_IsNotHealedNorRevived()
+    {
+        Learn(Prayer, 25);
+        Mate("Бета", 0x200, 300, 10);
+        Mate("Гамма", 0x300, 0, 10);
+        _away.UnionWith(["Бета", "Гамма"]);
+
+        Assert.Equal(HealPlan.None, Decide());
+    }
+
+    // Атаку поставили в строку лечения — по своему её не жмём
+    [Fact]
+    public void AttackSkillInRow_IsNotCast()
+    {
+        Mate("Бета", 0x200, 300, 10);
+        _world.Skills.Clear();
+        var bolt = _world.AddSkill(Fast, kind: SkillKind.Attack);
+        _world.Skills[0] = bolt with { Range = 20 };
+
+        Assert.Null(Decide().Act);
+    }
 
     [Fact]
     public void BelowThreshold_HealsTheMostWounded_ByFirstMatchingRow()

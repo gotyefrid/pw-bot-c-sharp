@@ -1,4 +1,5 @@
-using System;
+﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain.Follow;
@@ -20,9 +21,18 @@ public sealed class PartyHealBehavior(LeaderBoard leaders, Func<BrainContext, bo
     /// <summary>Воскрешение — подготовка 6 с: столько ждём подтверждения каста.</summary>
     public static readonly TimeSpan ReviveCastWait = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    /// Скилл по участнику не прошёл (нет перезарядки за срок, отказ) — этот скилл по нему столько не пробуем: иначе лекарь, у
+    /// которого каст по чужому не проходит, держал бы ход вечно и задания стояли. 20 с — два-три цикла лечения: задания и бой
+    /// успевают сдвинуться, а случайная помеха (цель за стеной, бежит) проходит быстро — пробуем снова. Мёртвый ждёт 60 с: две попытки.
+    /// </summary>
+    public static readonly TimeSpan FailPause = TimeSpan.FromSeconds(20);
+
     // Кому обещали воскрешение (снимаем, когда передумали); последнее записанное в лог — без повторов каждый ход
     private string? _promised;
     private string? _said;
+    // Скилл + WID участника, которые не прошли, — до какого времени их не пробуем
+    private readonly Dictionary<(int Skill, uint Wid), DateTime> _failed = [];
 
     public string Name => "лечение пати";
     public string? Status { get; private set; }
@@ -37,7 +47,10 @@ public sealed class PartyHealBehavior(LeaderBoard leaders, Func<BrainContext, bo
             return false;
         }
 
-        var plan = PartyHeal.Decide(c.World, c.Settings.PartyHeal, c.Skills, c.Aggressor is not null, dead => leaders.Reviver(dead, c.Now));
+        foreach (var gone in _failed.Where(f => f.Value <= c.Now).Select(f => f.Key).ToList())
+            _failed.Remove(gone);
+        var plan = PartyHeal.Decide(c.World, c.Settings.PartyHeal, c.Skills, c.Aggressor is not null, dead => leaders.Reviver(dead, c.Now),
+            (skill, wid) => _failed.ContainsKey((skill, wid)), nick => Elsewhere(c, nick));
         if (plan.Corpse is { } corpse && leaders.PromiseRevive(me, corpse, c.Now))
         {
             if (_promised is not null && !string.Equals(_promised, corpse, StringComparison.OrdinalIgnoreCase))
@@ -103,13 +116,22 @@ public sealed class PartyHealBehavior(LeaderBoard leaders, Func<BrainContext, bo
         _promised = null;
     }
 
+    // Участник на другой карте (подземелье) — по снимку его окна; чужой (не из этого окна) или карта не читается — не знаем
+    private bool Elsewhere(BrainContext c, string nick)
+        => c.World.Map is { } mine && leaders.Find(nick, c.Now)?.Map is { } theirs && theirs.Id != mine.Id;
+
     public void OnOutcome(BrainContext context, ActionOutcome outcome)
     {
-        // Итог каста пишет исполнитель; не прошёл — на следующем ходу решим заново (тот же или другой скилл)
+        // Не прошёл — этот скилл по этому участнику на паузу: решим заново другим скиллом или по другому участнику
+        if (outcome.Action is not SkillAction { TargetWid: not 0 } cast || outcome.Status is not (ActionStatus.Timeout or ActionStatus.Rejected))
+            return;
+        _failed[(cast.Skill, cast.TargetWid)] = context.Now + FailPause;
+        context.Log.Info($"{cast.Name}: не прошло{(outcome.Details.Length > 0 ? $" ({outcome.Details})" : "")} — {FailPause.TotalSeconds:0} с этот скилл по нему не пробую");
     }
 
     public void Reset()
     {
         (_promised, _said, Status) = (null, null, null);
+        _failed.Clear();
     }
 }

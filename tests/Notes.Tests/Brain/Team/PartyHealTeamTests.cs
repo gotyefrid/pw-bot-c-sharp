@@ -32,6 +32,8 @@ public class PartyHealTeamTests
     private readonly GroupBoard _groups = new();
     private readonly LeaderBoard _leaders = new();
     private readonly List<Member> _members = [];
+    // false — скилл лекаря не проходит (сервер молча отклонил каст по чужому): ни перезарядки, ни лечения
+    private bool _lands = true;
 
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
     {
@@ -91,7 +93,7 @@ public class PartyHealTeamTests
             {
                 var parts = call.Split(' ');
                 var (skill, wid) = (int.Parse(parts[1]), Convert.ToUInt32(parts[2], 16));
-                if (skill != Heal && skill != Prayer)
+                if (skill != Heal && skill != Prayer || !_lands)
                     continue;
                 m.World.SetCooldown(skill, 3000);
                 var target = _members.Single(o => o.World.Wid == wid).World;
@@ -101,6 +103,35 @@ public class PartyHealTeamTests
                     target.ReviveOffered = true;
             }
         }
+    }
+
+    // Каст по участнику не проходит — лекарь не держит ход вечно: 20 с этот скилл по нему не пробует, потом снова
+    [Fact]
+    public void HealThatDoesNotLand_IsPaused()
+    {
+        _lands = false;
+        var alpha = Add("Альфа", 0x100, new Position(50, 0, 0), healer: true);
+        var beta = Add("Бета", 0x200, new Position(55, 0, 0));
+        Add("Гамма", 0x300, new Position(52, 0, 0));
+        Round();
+        beta.World.Hp = 300;
+
+        // 8 с ждём подтверждения каста, дальше пауза
+        for (var i = 0; i < 20; i++)
+            Round();
+        Assert.True(alpha.Logged("не прошло"));
+        Assert.True(alpha.Logged("20 с этот скилл по нему не пробую"));
+        var casts = alpha.Actions.Calls.Count(c => c == $"cast {Heal} 200");
+        Assert.Equal(1, casts);
+        Assert.DoesNotContain("лечу", alpha.Brain.Status);
+
+        // Пауза кончилась (каст ~0,5 с + 8 с ожидания + 20 с) — пробует снова
+        for (var i = 0; i < 20; i++)
+            Round();
+        Assert.Equal(1, alpha.Actions.Calls.Count(c => c == $"cast {Heal} 200"));
+        for (var i = 0; i < 20; i++)
+            Round();
+        Assert.Equal(2, alpha.Actions.Calls.Count(c => c == $"cast {Heal} 200"));
     }
 
     [Fact]
