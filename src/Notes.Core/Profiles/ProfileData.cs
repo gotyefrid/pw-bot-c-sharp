@@ -291,6 +291,8 @@ public sealed class ShopOffsets
     public uint ItemBuyPrice { get; init; }
     /// <summary>1 — сервер покупает из сумки (лавка кнопкой сумки, вдали от NPC): проверено в игре; 0 — продаём у торговца.</summary>
     public uint SellFromBag { get; init; }
+    /// <summary>1 — сервер продаёт из сумки (банки, лавка кнопкой сумки): проверено в игре; 0 — покупаем у торговца.</summary>
+    public uint BuyFromBag { get; init; }
 }
 
 /// <summary>
@@ -1095,6 +1097,8 @@ public sealed class InventoryOffsets
 /// <summary>Описание банки.</summary>
 public sealed class PotionOffsets
 {
+    /// <summary>Вид записи банки в справочнике игры (товар лавки — банка); 0 — не знаем, банки в лавках не видны.</summary>
+    public uint Kind { get; init; }
     public uint RequiredLevel { get; init; }
     public uint Hp { get; init; }
     public uint HpSeconds { get; init; }

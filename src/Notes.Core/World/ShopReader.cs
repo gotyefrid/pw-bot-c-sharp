@@ -16,7 +16,12 @@ public sealed record ShopGood(int Page, string? PageTitle, int Slot, int Index, 
 {
     public int? Price { get; init; }
     public GearInfo? Gear { get; init; }
+    /// <summary>Что лечит, если это банка (<see cref="PotionOffsets.Kind"/>).</summary>
+    public PotionInfo? Potion { get; init; }
 }
+
+/// <summary>Торговец карты по файлу клиента: tid, место (одно из мест NPC) и его товары.</summary>
+public sealed record Vendor(int Tid, string? Name, Position At, IReadOnlyList<ShopGood> Goods);
 
 /// <summary>Оружие, броня, украшение (ожерелье, пояс, кольцо), знак атаки или камень души (два последних не надеваются на место).</summary>
 public enum GearKind { Weapon, Armor, Decoration, Rune, Stone }
@@ -69,6 +74,7 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
     private readonly Dictionary<uint, IReadOnlyList<ShopGood>?> _byNpc = [];
     private readonly Dictionary<uint, GearInfo?> _gear = [];
     private readonly Dictionary<uint, string?> _names = [];
+    private readonly Dictionary<uint, PotionInfo?> _potions = [];
 
     /// <summary>Читает ли сервер лавки (всё нужное есть в профиле).</summary>
     public bool Known => profile.Shop.NpcService != 0 && profile.Shop.ServiceKind != 0 && _records.Known;
@@ -86,6 +92,47 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
             if (!memory.TryReadUInt32(npcRecord + s.NpcService, out var service))
                 return null;
             return _byNpc[npcRecord] = service == 0 ? null : ReadGoods(service);
+        }
+        catch (MemoryAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Товары NPC по его tid (как <see cref="Goods"/>); <paramref name="sameKindAs"/> — tid любого NPC: запись другого вида (моб,
+    /// вещь) — не торговец.
+    /// </summary>
+    public IReadOnlyList<ShopGood>? GoodsOf(int tid, int sameKindAs)
+    {
+        try
+        {
+            uint npcKind = 0;
+            if (tid <= 0 || sameKindAs > 0 && _records.Find((uint)sameKindAs, out npcKind) is null
+                || _records.Find((uint)tid, out var kind) is not { } record || sameKindAs > 0 && kind != npcKind)
+                return null;
+            return Goods(record);
+        }
+        catch (MemoryAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Банка по tid: запись вида <see cref="PotionOffsets.Kind"/> — те же поля, что у описания банки в сумке; null — не банка.</summary>
+    public PotionInfo? Potion(uint tid)
+    {
+        var p = profile.Potion;
+        if (p.Kind == 0)
+            return null;
+        if (_potions.TryGetValue(tid, out var known))
+            return known;
+        try
+        {
+            return _potions[tid] = _records.Find(tid, out var kind) is { } record && kind == p.Kind
+                ? new PotionInfo(memory.ReadInt32(record + p.RequiredLevel), memory.ReadInt32(record + p.Hp), memory.ReadInt32(record + p.HpSeconds),
+                    memory.ReadInt32(record + p.Mp), memory.ReadInt32(record + p.MpSeconds))
+                : null;
         }
         catch (MemoryAccessException)
         {
@@ -161,7 +208,7 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
                 var tid = block.UInt32(s.Goods + slot * s.GoodSize);
                 if (tid == 0)
                     continue;
-                goods.Add(new ShopGood((int)page, title, (int)slot, (int)(page * count + slot), tid, Name(tid)) { Gear = Gear(tid) });
+                goods.Add(new ShopGood((int)page, title, (int)slot, (int)(page * count + slot), tid, Name(tid)) { Gear = Gear(tid), Potion = Potion(tid) });
             }
         }
         return goods;

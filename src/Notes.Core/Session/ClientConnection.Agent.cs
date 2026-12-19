@@ -81,6 +81,29 @@ public sealed partial class ClientConnection
         }
     }
 
+    // Торговцы всей карты (поход за банками): справочник не меняется — читаем раз; пусто (игра грузится) — в другой раз
+    private List<Vendor>? _vendors;
+
+    /// <summary>Торговцы карты по файлу клиента (торговец ли — по справочнику игры): куда идти за банками, когда рядом нет.</summary>
+    public IReadOnlyList<Vendor> Vendors(WorldState world)
+    {
+        var guide = Guide;
+        var shops = Catalog().Shops;
+        lock (_guideGate)
+        {
+            if (_vendors is null && world.Npcs.FirstOrDefault(n => n.Kind == NpcKind.Npc && n.Tid > 0)?.Tid is { } sample)
+            {
+                var all = new List<Vendor>();
+                foreach (var tid in guide.Tids)
+                    if (shops.GoodsOf(tid, sample) is { Count: > 0 } goods)
+                        all.AddRange(guide.Of(tid).Select(at => new Vendor(tid, shops.Name((uint)tid), at, goods)));
+                if (all.Count > 0)
+                    _vendors = all;
+            }
+            return _vendors ?? [];
+        }
+    }
+
     /// <summary>Места задания, ближайшие к <paramref name="from"/> (<see cref="QuestPlaces"/>). Ресурсы читаются при первом вопросе.</summary>
     public IReadOnlyList<QuestPlace> QuestPlaces(QuestCard card, Position from) => World.QuestPlaces.Of(card, Guide, Mines(), from);
 
