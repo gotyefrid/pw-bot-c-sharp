@@ -37,6 +37,10 @@ public sealed class SkillNeedReader(IMemory memory, SkillLearnOffsets offsets)
             Number(methods, offsets.Money, level), Number(methods, offsets.Book, level), max);
     }
 
+    /// <summary>Класс скилла (как у перса) — поле описания; не в профиле или не прочитать — null.</summary>
+    public int? ClassOf(uint stub)
+        => offsets.Class != 0 && stub != 0 && memory.TryReadUInt32(stub + offsets.Class, out var cls) ? (int)cls : null;
+
     // Наибольший уровень — поле описания (int); не в профиле или не похоже на уровень — не знаем
     private int? Max(uint stub)
         => offsets.MaxLevel != 0 && memory.TryReadUInt32(stub + offsets.MaxLevel, out var max) && max is >= 1 and <= MaxLevel ? (int)max : null;

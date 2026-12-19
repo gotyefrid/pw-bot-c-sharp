@@ -70,6 +70,9 @@ public sealed class SkillIcons
     /// <summary>Адрес описания скилла в памяти клиента (+0 — таблица методов, +4 — номер), и невыученного; 0 — не нашли.</summary>
     public uint StubOf(int skillId) => _stubs.TryGetValue(skillId, out var stub) ? stub : 0;
 
+    /// <summary>Номера всех скиллов, у которых нашлось описание.</summary>
+    public IEnumerable<int> Ids => _stubs.Keys;
+
     /// <summary>У скольких скиллов нашлась картинка.</summary>
     public int Count => _files.Count(f => _atlas.Contains(f.Value));
 

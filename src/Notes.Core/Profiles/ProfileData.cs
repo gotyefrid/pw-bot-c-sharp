@@ -1151,6 +1151,9 @@ public sealed class SkillLearnOffsets
 
     /// <summary>Наибольший уровень скилла — поле самого описания (от его начала, не метод).</summary>
     public uint MaxLevel { get; init; }
+
+    /// <summary>Класс скилла (как у перса: 0 воин … ) — поле самого описания; по нему бот знает все скиллы класса.</summary>
+    public uint Class { get; init; }
 }
 
 public sealed class SkillRangeOffsets

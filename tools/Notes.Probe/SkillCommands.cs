@@ -185,6 +185,34 @@ internal static class SkillCommands
         return 0;
     }
 
+    public const string ClassUsage = "  skillclass [СМЕЩЕНИЕ]  скиллы класса перса: число описания по смещению (0x8 — класс) по всем скиллам и список скиллов класса перса с требованиями 1-го уровня";
+
+    /// <summary>Какие скиллы — класса перса: число описания по смещению (по умолчанию +0x8) у всех описаний и список совпавших. Только чтение.</summary>
+    public static int Class(ServerProfile profile, GameProcess game, string[] args)
+    {
+        var offset = args.Select(a => a.StartsWith("0x") ? Convert.ToUInt32(a, 16) : (uint?)null).FirstOrDefault(a => a is not null) ?? 8;
+        var reader = new SkillNeedReader(game, profile.Data.Skill.Learn);
+        var icons = SkillIcons.Load(game, profile.Data, out var problem);
+        var names = SkillNames.LoadFromGameDirectory(Path.GetDirectoryName(game.MainModulePath)!, profile.Data.GameFiles.Pck, out _);
+        var roots = GameRoots.Find(game, game.MainModuleBase, profile.Data);
+        var world = new WorldReader(game, roots, profile.Data, names.Get).Read();
+        var values = icons.Ids.Select(id => (Id: id, Value: game.TryReadUInt32(icons.StubOf(id) + offset, out var v) ? (int)v : int.MinValue)).ToList();
+        Console.WriteLine($"Описаний: {values.Count}{(problem is null ? "" : $" ({problem})")}; перс: класс {world.Host.Class?.ToString() ?? "?"}, ур. {world.Host.Level}, дух {world.Host.Spirit?.ToString() ?? "?"}");
+        Console.WriteLine($"Число +0x{offset:X} → сколько описаний:");
+        foreach (var group in values.GroupBy(v => v.Value).OrderByDescending(g => g.Count()).Take(20))
+            Console.WriteLine($"  {group.Key,12}: {group.Count()}");
+        if (world.Host.Class is not { } cls)
+            return 0;
+        Console.WriteLine($"Скиллы с числом {cls} (класс перса): ид | у перса | ур. перса | дух | деньги | книга | макс | название");
+        foreach (var (id, _) in values.Where(v => v.Value == cls).OrderBy(v => reader.Read(icons.StubOf(v.Id), 1)?.Level ?? 999).ThenBy(v => v.Id))
+        {
+            var need = reader.Read(icons.StubOf(id), 1);
+            static string N(int? n) => n?.ToString() ?? "?";
+            Console.WriteLine($"{id,5} | {world.LearnedSkill(id)?.Level ?? 0,2} | {N(need?.Level),4} | {N(need?.Spirit),6} | {N(need?.Money),7} | {N(need?.Book),6} | {N(need?.MaxLevel),3} | {names.Get(id) ?? "?"}");
+        }
+        return 0;
+    }
+
     private static byte[]? Block(GameProcess game, uint address, int size)
     {
         var data = new byte[size];
