@@ -1266,7 +1266,7 @@
       show("personalNow", !on);
       if (!on) return;
       const t = teamOf(s), g = groupOf(s), st = t.step;
-      const pill = { work: "run", gather: "wait", hold: "red", stopped: "red" }[t.state] || "stop";
+      const pill = t.hold && t.hold.joining ? "wait" : { work: "run", gather: "wait", hold: "red", stopped: "red" }[t.state] || "stop";
       $("tPhase").className = "pill " + pill;
       setText("tPhaseText", t.state === "gather" ? "Сбор у места · " + t.phase.replace(/^сбор /, "")
         : t.state === "work" ? "Работа"
