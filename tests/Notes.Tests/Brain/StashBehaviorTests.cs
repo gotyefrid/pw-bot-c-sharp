@@ -21,6 +21,7 @@ public class StashBehaviorTests
     private readonly BotSettings _settings = new();
     private readonly WorldRequests _requests = new();
     private IBotRunner? _brain;
+    private BotMode _mode = BotMode.FarmMobs;
 
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
     {
@@ -36,7 +37,7 @@ public class StashBehaviorTests
         _settings.Loot.StashNames = ["Предметы ДК", "Карта жизни"];
     }
 
-    private IBotRunner Brain => _brain ??= BotModes.Create(BotMode.FarmMobs,
+    private IBotRunner Brain => _brain ??= BotModes.Create(_mode,
         new ActionRunner(new GameControl(_actions, requests: _requests), NullLogger.Instance), new ClassSkills(), _settings,
         new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1));
 
@@ -52,6 +53,44 @@ public class StashBehaviorTests
     {
         _world.Bank = items.ToList();
         Tick(2);
+    }
+
+    // Сумка почти полна (свободных меньше 4) — убирает, не дожидаясь лута с моба (в заданиях моба может и не быть); места много — ждёт лута
+    [Theory]
+    [InlineData(BotMode.LevelUp, 28, true)]
+    [InlineData(BotMode.LevelUp, 20, false)]
+    [InlineData(BotMode.FarmMobs, 29, true)]
+    public void AlmostFullBag_StashesWithoutLoot(BotMode mode, int filled, bool opens)
+    {
+        _mode = mode;
+        for (var slot = 0; slot < filled; slot++)
+            Put(Item(slot, 805, 1, "Гравий", max: 1));
+        Tick();
+        Tick(1);
+        Assert.Empty(_actions.Calls);
+
+        Put(Item(filled, 36309, 1, "Карта жизни"));
+        Tick();
+        Tick(1);
+
+        Assert.Equal(opens, _actions.Calls.Contains("bank"));
+    }
+
+    // В заданиях банк ждёт, пока открыт разговор с NPC
+    [Fact]
+    public void Quests_BankWaitsWhileTalkingToNpc()
+    {
+        _mode = BotMode.LevelUp;
+        Put(Item(3, 36309, 1, "Карта жизни"));
+        _world.NpcDialogOpen = true;
+        Tick();
+        Tick(1);
+        Assert.DoesNotContain("bank", _actions.Calls);
+
+        _world.NpcDialogOpen = false;
+        Tick();
+        Tick(1);
+        Assert.Contains("bank", _actions.Calls);
     }
 
     [Fact]

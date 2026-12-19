@@ -10,7 +10,8 @@ using Notes.Core.World;
 namespace Notes.Core.Brain;
 
 /// <summary>
-/// «Убирать в банк» (<see cref="LootSettings.StashToBank"/>): раз за цикл — при запуске и после сбора лута с каждого моба — если в
+/// «Убирать в банк» (<see cref="LootSettings.StashToBank"/>): раз за цикл — при запуске, после сбора лута с каждого моба и когда в
+/// сумке осталось меньше <see cref="FreeSlotsLow"/> свободных ячеек (лут заданий, награды: моба может и не быть) — если в
 /// сумке лежит выбранное (название или группа), открыть банк из сумки, доложить на неполные стопки того же предмета в банке,
 /// остальное — в пустые ячейки, закрыть банк «отменой» (как Esc). Только основная вкладка банка без пароля; сумка — без надетого
 /// и квестового.
@@ -31,6 +32,9 @@ public sealed class StashBehavior : IBehavior, IMultiStepBehavior
 
     // Ответы сервера в чате: банк не открылся или уже закрыт
     private static readonly string[] BankRefused = ["Выполняется другая операция", "Склад закрыт"];
+
+    /// <summary>Свободных ячеек сумки меньше стольких — убрать в банк, не дожидаясь лута с моба.</summary>
+    public const int FreeSlotsLow = 4;
 
     private enum Stage { Idle, Opening, Moving, Closing }
 
@@ -112,11 +116,15 @@ public sealed class StashBehavior : IBehavior, IMultiStepBehavior
         }
     }
 
+    // Сумка почти полна (свободных ячеек меньше FreeSlotsLow); размер сумки не знаем — нет
+    private static bool Crowded(WorldState w) => w.InventorySlots > 0 && w.InventorySlots - w.Inventory.Count < FreeSlotsLow;
+
     // Пора (цикл, есть что убрать, не напали, бой и лут кончились) — дождаться, пока персонаж постоит без дела, и открыть банк
     private bool Start(BrainContext c, bool on, bool attacked)
     {
         var w = c.World;
-        if (!on || !_due || attacked || c.Fight.Busy)
+        // Открыт разговор с NPC (задания) — банк подождёт: окно разговора перебьётся
+        if (!on || !_due && !Crowded(w) || attacked || c.Fight.Busy || w.NpcDialogOpen == true)
         {
             _calmSince = null;
             return false;
