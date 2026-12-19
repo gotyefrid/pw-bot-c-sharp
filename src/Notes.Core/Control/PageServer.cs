@@ -15,7 +15,7 @@ namespace Notes.Core.Control;
 /// <summary>
 /// Страница в браузере: маленький сервер только на этом компьютере (localhost), как 3D-картинка
 /// (<see cref="Notes.Core.Travel.LiveNav"/>). Отдаёт страницу, <c>/state</c> — снимок того, что бот знает сейчас, и принимает
-/// <c>POST /command</c> — кнопки. О заданиях не знает: что делать с командой, решает переданная функция. Команда идёт только с ключом,
+/// <c>POST /command</c> — кнопки. <c>/state?who=НИК</c> — состояние участника группы: кого можно показать, решает функция состояния. О заданиях не знает: что делать с командой, решает переданная функция. Команда идёт только с ключом,
 /// вписанным в страницу при выдаче: чужой сайт в браузере ключа не видит, а свой заголовок заставляет браузер сперва спросить сервер,
 /// и сервер не разрешает. Все маршруты — только запросам с этого компьютера.
 /// </summary>
@@ -32,7 +32,7 @@ public sealed class PageServer : IDisposable
     private const string TokenHeader = "X-Notes-Token";
 
     private readonly HttpListener _listener = new();
-    private readonly Func<JObject> _state;
+    private readonly Func<string?, JObject> _state;
     private readonly Func<JObject, JToken?> _command;
     private readonly HashSet<string> _allowed;
     private readonly ILogger _log;
@@ -40,6 +40,7 @@ public sealed class PageServer : IDisposable
     private readonly string _page;
     private readonly object _stateLock = new();
     private string? _lastState;
+    private string? _lastWho;
     private DateTime _lastStateAt;
     private volatile bool _disposed;
 
@@ -49,6 +50,12 @@ public sealed class PageServer : IDisposable
     /// <param name="allowed">Какие команды (поле <c>command</c>) страница может слать; остальные — отказ, обработчик не зовётся (даже с ключом:
     /// «старт», «стоп» и игровые команды агента через страницу не пройдут).</param>
     public PageServer(string page, Func<JObject> state, Func<JObject, JToken?> command, IEnumerable<string> allowed, ILogger log)
+        : this(page, _ => state(), command, allowed, log)
+    {
+    }
+
+    /// <param name="state">Состояние для <c>who</c> из адреса (null — не задан).</param>
+    public PageServer(string page, Func<string?, JObject> state, Func<JObject, JToken?> command, IEnumerable<string> allowed, ILogger log)
     {
         _allowed = new HashSet<string>(allowed);
         _state = state;
@@ -123,7 +130,7 @@ public sealed class PageServer : IDisposable
             var (body, type) = path switch
             {
                 "" => (_page, "text/html"),
-                "state" => (State(), "application/json"),
+                "state" => (State(Who(context.Request.RawUrl)), "application/json"),
                 _ => ((string?)null, ""),
             };
             if (body is null)
@@ -216,14 +223,26 @@ public sealed class PageServer : IDisposable
         context.Response.Close();
     }
 
-    // Одно состояние на всех: сеть и страница не должны собирать его наперегонки
-    private string State()
+    // who из адреса: сами, в UTF-8 (QueryString http.sys разбирает в кодировке системы — кириллица ломается); нет — null
+    private static string? Who(string? rawUrl)
+    {
+        var at = rawUrl?.IndexOf('?') ?? -1;
+        var query = at >= 0 ? rawUrl!.Substring(at + 1) : "";
+        foreach (var part in query.Split('&'))
+            if (part.StartsWith("who=", StringComparison.Ordinal))
+                return Uri.UnescapeDataString(part.Substring(4).Replace('+', ' ')) is { Length: > 0 } who ? who : null;
+        return null;
+    }
+
+    // Одно состояние на всех (для одного who): сеть и страница не должны собирать его наперегонки
+    private string State(string? who)
     {
         lock (_stateLock)
         {
-            if (_lastState is null || DateTime.UtcNow - _lastStateAt > StateAge)
+            if (_lastState is null || _lastWho != who || DateTime.UtcNow - _lastStateAt > StateAge)
             {
-                _lastState = JsonConvert.SerializeObject(_state());
+                _lastState = JsonConvert.SerializeObject(_state(who));
+                _lastWho = who;
                 _lastStateAt = DateTime.UtcNow;
             }
             return _lastState;

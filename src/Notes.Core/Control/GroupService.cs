@@ -102,6 +102,20 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
     }
 
     /// <summary>
+    /// Чьи задания показывает страница группы персонажа <paramref name="pageNick"/> (<c>who</c> в запросе): null или пусто — всей
+    /// группы (null), иначе — ник из его группы (как в книге) или он сам. Чужой — <see cref="ControlException"/>: страница видит и
+    /// меняет только свою группу.
+    /// </summary>
+    public string? PageMember(string pageNick, string? who)
+    {
+        if (string.IsNullOrWhiteSpace(who))
+            return null;
+        var members = Book.Of(pageNick)?.Members ?? [pageNick];
+        return members.FirstOrDefault(m => string.Equals(m, who!.Trim(), StringComparison.OrdinalIgnoreCase))
+               ?? throw new ControlException("Страница показывает только свою группу");
+    }
+
+    /// <summary>
     /// Выполнить запрос группы (в потоке окна): ответ — <c>done</c>, <c>groups</c>, <c>free</c>. Ошибка — <see cref="ControlException"/> с
     /// понятным текстом (ничего не изменилось). <paramref name="pageNick"/> — просит страница заданий этого персонажа: ей можно только
     /// «лидером» и «убрать» в группе своего персонажа.

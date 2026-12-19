@@ -104,6 +104,28 @@ public class PageServerTests : IDisposable
         Assert.Equal(1, _states);
     }
 
+    // who из адреса — функции состояния (кириллица в UTF-8); другой who — состояние собирается заново, не берётся чужое
+    [Fact]
+    public void State_for_who_from_address_is_built_for_him()
+    {
+        var whos = new List<string?>();
+        using var server = new PageServer("<html></html>", (string? who) =>
+        {
+            whos.Add(who);
+            return new JObject { ["who"] = who };
+        }, _ => null, ["quest_rule"], new NoLog());
+        string? State(string path)
+        {
+            using var client = new WebClient { Encoding = Encoding.UTF8 };
+            return (string?)JObject.Parse(client.DownloadString(server.Url + path))["who"];
+        }
+
+        Assert.Equal("Бета", State("state?who=" + Uri.EscapeDataString("Бета")));
+        Assert.Null(State("state"));
+        Assert.Equal("Гамма Два", State("state?x=1&who=" + Uri.EscapeDataString("Гамма Два")));
+        Assert.Equal(["Бета", null, "Гамма Два"], whos);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("wrong")]

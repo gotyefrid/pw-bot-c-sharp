@@ -316,6 +316,25 @@ public class GroupServiceTests
         Assert.Equal(["Бета", "Альфа", "Гамма"], _book.ById(1)!.Members);
     }
 
+    // Страница группы показывает любого участника своей группы (ник — как в книге), чужого — нет
+    [Fact]
+    public void Page_shows_only_members_of_its_own_group()
+    {
+        Tab("Йота");
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета", "Гамма"]), "т");
+        _service.Run(R(GroupDo.Create, nicks: ["Дельта", "Йота"]), "т");
+
+        Assert.Null(_service.PageMember("Альфа", null));
+        Assert.Null(_service.PageMember("Альфа", " "));
+        Assert.Equal("Бета", _service.PageMember("Альфа", "бета"));
+        Assert.Equal("Альфа", _service.PageMember("Альфа", "Альфа"));
+        Assert.Contains("только свою группу", Assert.Throws<ControlException>(() => _service.PageMember("Альфа", "Дельта")).Message);
+        // Вне группы — только сам
+        _service.Run(R(GroupDo.Remove, nick: "Дельта"), "т");
+        Assert.Equal("Йота", _service.PageMember("Йота", "Йота"));
+        Assert.Throws<ControlException>(() => _service.PageMember("Йота", "Альфа"));
+    }
+
     // Блок заданий группы (team) — в ответе канала, если есть табло заданий
     [Fact]
     public void Reply_has_team_block_with_members_when_team_board_is_given()
