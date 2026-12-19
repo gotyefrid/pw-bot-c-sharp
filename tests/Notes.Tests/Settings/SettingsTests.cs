@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using Notes.Core.Logging;
 using Notes.Core.Settings;
 using Notes.Core.World;
@@ -82,6 +83,22 @@ public class SettingsTests
         s.Develop.AutoStats = true;
         Assert.Contains("\"autoStats\": true", SettingsJson.Serialize(s));
         Assert.True(SettingsJson.Parse(SettingsJson.Serialize(s)).Develop.AutoStats);
+    }
+
+    // Скиллы: по умолчанию не учим; ограничения — без пустых и повторов (последняя), уровень 0…99; старый ключ сценария — без ошибки
+    [Fact]
+    public void SkillLimits_CleanedAndSaved()
+    {
+        Assert.False(new BotSettings().Develop.AutoSkills);
+        var s = SettingsJson.Parse("""
+            { "develop": { "skillBuild": "priest-heal", "autoSkills": true, "skillLimits": [
+              { "skill": 113, "name": " Молитва ", "maxLevel": 3 }, { "skill": 0, "maxLevel": 1 }, null,
+              { "skill": 18, "maxLevel": 200 }, { "skill": 113, "name": "Молитва", "maxLevel": 0 } ] } }
+            """);
+        Assert.True(s.Develop.AutoSkills);
+        Assert.Equal([(18, "", 99), (113, "Молитва", 0)], s.Develop.SkillLimits.Select(l => (l.Skill, l.Name, l.MaxLevel)));
+        var again = SettingsJson.Parse(SettingsJson.Serialize(s));
+        Assert.Equal([(18, "", 99), (113, "Молитва", 0)], again.Develop.SkillLimits.Select(l => (l.Skill, l.Name, l.MaxLevel)));
     }
 
     [Fact]

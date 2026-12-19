@@ -151,6 +151,25 @@ public sealed partial class ClientConnection : IDisposable
     /// <summary>Иконки скиллов клиента; пока не загрузились (или их нет) — пусто.</summary>
     public SkillIcons SkillIcons => _skillIcons;
 
+    private sealed record ClassSkillList(SkillIcons Icons, SkillNames Names, int Class, IReadOnlyList<Brain.Develop.TeachSkill> Skills);
+    private volatile ClassSkillList? _classSkills;
+
+    /// <summary>
+    /// Все скиллы класса <paramref name="cls"/> — описания скиллов с этим классом (<see cref="SkillLearnOffsets.Class"/>), по номеру.
+    /// Описания ещё не загружены или класс скилла на сервере не найден — пусто. Только чтение памяти.
+    /// </summary>
+    public IReadOnlyList<Brain.Develop.TeachSkill> SkillsOfClass(int cls)
+    {
+        var (icons, names) = (_skillIcons, _skillNames);
+        if (_classSkills is { } cached && cached.Icons == icons && cached.Names == names && cached.Class == cls)
+            return cached.Skills;
+        var reader = new SkillNeedReader(_game, _profile.Skill.Learn);
+        var skills = icons.Ids.Where(id => reader.ClassOf(icons.StubOf(id)) == cls).OrderBy(id => id)
+            .Select(id => new Brain.Develop.TeachSkill(id, names.Get(id) ?? $"скилл {id}")).ToList();
+        _classSkills = new ClassSkillList(icons, names, cls, skills);
+        return skills;
+    }
+
     /// <summary>Бафы и дебафы клиента (названия, иконки): читаются при первом вопросе; не прочитались — пусто.</summary>
     public BuffCatalog Buffs => _buffs.Value;
 
@@ -245,7 +264,7 @@ public sealed partial class ClientConnection : IDisposable
                 quests: quests, stats: stats, gone: gone,
                 drainMark: drainMark, alert: alert, land: travel.Land, killedByPlayer: killedByPlayer, masters: TeleportMasters,
                 catalog: () => Catalog().Catalog, rewardGear: _profile.RewardGear, vendors: Vendors,
-                skillNeed: (skill, level) => skillNeeds.Read(_skillIcons.StubOf(skill), level));
+                skillNeed: (skill, level) => skillNeeds.Read(_skillIcons.StubOf(skill), level), skillsOfClass: SkillsOfClass);
             var memoryLog = _logger.For(LogSources.Memory);
             var inspector = new ProcessInspector(_game);
             var guard = new GameMemoryGuard(inspector.QueryFreeMemory, memoryLog);

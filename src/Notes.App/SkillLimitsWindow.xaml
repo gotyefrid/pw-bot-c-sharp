@@ -1,0 +1,117 @@
+<Window x:Class="Notes.App.SkillLimitsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Ограничения скиллов" Width="620" Height="480" MinWidth="480" MinHeight="320"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Style="{StaticResource AppWindow}">
+  <!-- Ограничения скиллов: DataContext — Panels.SkillLimitsPanel. Правки сразу уходят в настройки персонажа — «Готово» только закрывает -->
+  <Window.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="ComboTemplates.xaml" />
+      </ResourceDictionary.MergedDictionaries>
+      <BooleanToVisibilityConverter x:Key="Visible" />
+    </ResourceDictionary>
+  </Window.Resources>
+
+  <Border Style="{StaticResource Card}" Margin="12">
+    <Grid>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+
+      <TextBlock TextWrapping="Wrap" Style="{StaticResource Muted}" Margin="0,0,0,8"
+                 Text="Бот учит все скиллы класса, которые можно выучить сейчас (уровень, дух, деньги, книга). Здесь — исключения: «0» — не учить вовсе, число — не учить выше этого уровня. Строки — у этого персонажа." />
+
+      <Grid Grid.Row="1">
+        <ListView ItemsSource="{Binding Rows}" BorderThickness="0" Background="Transparent"
+                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+          <ListView.ItemContainerStyle>
+            <Style TargetType="ListViewItem">
+              <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            </Style>
+          </ListView.ItemContainerStyle>
+          <ListView.View>
+            <GridView>
+              <GridViewColumn Header="Скилл" Width="230">
+                <GridViewColumn.CellTemplate>
+                  <DataTemplate>
+                    <StackPanel Orientation="Horizontal">
+                      <Image Source="{Binding Icon}" Style="{StaticResource SkillIcon}" />
+                      <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </GridViewColumn.CellTemplate>
+              </GridViewColumn>
+              <GridViewColumn Header="Сейчас" Width="90">
+                <GridViewColumn.CellTemplate>
+                  <DataTemplate>
+                    <TextBlock Text="{Binding Learned}" Style="{StaticResource Muted}" VerticalAlignment="Center" />
+                  </DataTemplate>
+                </GridViewColumn.CellTemplate>
+              </GridViewColumn>
+              <GridViewColumn Header="Макс. уровень" Width="100">
+                <GridViewColumn.CellTemplate>
+                  <DataTemplate>
+                    <TextBox Style="{StaticResource Number}" Width="50" HorizontalAlignment="Left"
+                             Text="{Binding MaxLevel, UpdateSourceTrigger=PropertyChanged}"
+                             ToolTip="0 — не учить вовсе; число — не учить выше этого уровня" />
+                  </DataTemplate>
+                </GridViewColumn.CellTemplate>
+              </GridViewColumn>
+              <GridViewColumn Header="Бот" Width="90">
+                <GridViewColumn.CellTemplate>
+                  <DataTemplate>
+                    <TextBlock Text="{Binding Meaning}" VerticalAlignment="Center" />
+                  </DataTemplate>
+                </GridViewColumn.CellTemplate>
+              </GridViewColumn>
+              <GridViewColumn Width="40">
+                <GridViewColumn.CellTemplate>
+                  <DataTemplate>
+                    <Button Style="{StaticResource IconButton}" Width="26" Height="26" Content="&#xE74D;"
+                            Command="{Binding DataContext.Remove, RelativeSource={RelativeSource AncestorType=ListView}}"
+                            CommandParameter="{Binding}" ToolTip="Убрать строку: скилл снова учится как все" />
+                  </DataTemplate>
+                </GridViewColumn.CellTemplate>
+              </GridViewColumn>
+            </GridView>
+          </ListView.View>
+        </ListView>
+        <TextBlock Style="{StaticResource Muted}" Margin="4,34,0,0" VerticalAlignment="Top"
+                   Text="Ограничений нет — бот учит все скиллы класса"
+                   Visibility="{Binding Empty, Converter={StaticResource Visible}}" />
+      </Grid>
+
+      <DockPanel Grid.Row="2" Margin="0,8,0,0">
+        <Button DockPanel.Dock="Right" Style="{StaticResource ButtonBase}" Content="Добавить" Margin="6,0,0,0"
+                Command="{Binding Add}" ToolTip="Добавить выбранный скилл с этим наибольшим уровнем" />
+        <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Width="50" Margin="6,0,0,0"
+                 Text="{Binding NewMax, UpdateSourceTrigger=PropertyChanged}"
+                 ToolTip="Наибольший уровень: 0 — не учить вовсе" />
+        <TextBlock DockPanel.Dock="Right" Text="макс. уровень" VerticalAlignment="Center" Margin="10,0,0,0" />
+        <ComboBox ItemsSource="{Binding Choices}" SelectedItem="{Binding Picked}"
+                  ToolTip="Скиллы класса персонажа — из игры; кто уже в таблице, здесь нет">
+          <ComboBox.ItemTemplate>
+            <DataTemplate>
+              <StackPanel Orientation="Horizontal">
+                <Image Source="{Binding Icon}" Style="{StaticResource SkillIcon}" />
+                <TextBlock Text="{Binding Title}" VerticalAlignment="Center" />
+              </StackPanel>
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+      </DockPanel>
+
+      <TextBlock Grid.Row="3" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,0" Text="{Binding Missing}"
+                 Visibility="{Binding HasMissing, Converter={StaticResource Visible}}" />
+
+      <Button Grid.Row="4" Style="{StaticResource PrimaryButton}" Content="Готово" HorizontalAlignment="Right" Margin="0,12,0,0"
+              IsCancel="True" Click="Done" ToolTip="Правки уже сохранены — просто закрыть" />
+    </Grid>
+  </Border>
+</Window>

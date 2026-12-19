@@ -13,25 +13,19 @@ using Xunit;
 
 namespace Notes.Tests.Brain;
 
-// Скиллы по сценарию: какой учить (NextSkill) и как (окно «Умения» → выучить → закрыть)
+// Скиллы класса: какой учить (NextSkill — всё доступное, кроме ограничений) и как (окно «Умения» → выучить → закрыть)
 public sealed class DevelopSkillsTests
 {
-    private const int Clarity = 113, Life = 18, Pet = 330, BookTid = 11525;
+    private const int Clarity = 113, Life = 18, Pet = 330, Innate = 226, BookTid = 11525;
 
-    // Сверху вниз: 113 до 3, 330 до 1 (нужна книга), 18 до 2 с 10-го уровня
-    private static readonly SkillBuilds Builds = SkillBuilds.Parse("""
-        [ { "id": "t", "name": "Жрец", "class": 7, "skills": [
-            { "skill": 113, "name": "Молитва о ясности", "upTo": 3 },
-            { "skill": 330, "name": "Исцеление питомца", "upTo": 1 },
-            { "skill": 18, "name": "Молитва о жизни", "upTo": 2, "fromLevel": 10 } ] } ]
-        """);
-    private static readonly SkillBuild Build = Builds.Find("t")!;
+    private static readonly TeachSkill[] Skills =
+        [new(Life, "Молитва о жизни"), new(Clarity, "Молитва о ясности"), new(Pet, "Исцеление питомца"), new(Innate, "Вспышка ци")];
 
-    // Требования как в клиенте 1.4.6 (уровень перса, дух, деньги, книга)
+    // Требования как в клиенте 1.4.6 (уровень перса, дух, деньги, книга); 226 — без требований (не у учителя)
     private static readonly Dictionary<(int, int), SkillNeed> Needs = new()
     {
         [(Clarity, 1)] = new(0, 0, 0, 0), [(Clarity, 2)] = new(5, 240, 30, 0), [(Clarity, 3)] = new(10, 960, 130, 0),
-        [(Pet, 1)] = new(3, 40, 10, BookTid), [(Life, 1)] = new(19, 2300, 440, 0),
+        [(Pet, 1)] = new(3, 40, 10, BookTid), [(Life, 1)] = new(19, 2300, 440, 0), [(Innate, 1)] = new(0, 0, 0, 0, 1),
     };
 
     private readonly FakeWorld _world = new() { Class = 7, Level = 6, Spirit = 1655, Money = 1560, SkillDialogOpen = false };
@@ -39,6 +33,7 @@ public sealed class DevelopSkillsTests
     private readonly List<LogEntry> _log = [];
     private readonly BotSettings _settings = new();
     private Func<int, int, SkillNeed?>? _needs = (skill, level) => Needs.TryGetValue((skill, level), out var n) ? n : null;
+    private readonly List<SkillLimit> _limits = [];
     private bool _serverRefuses, _windowStuck;
     private int _applied;
     private BotBrain? _brain;
@@ -51,7 +46,7 @@ public sealed class DevelopSkillsTests
 
     public DevelopSkillsTests()
     {
-        _settings.Develop.SkillBuild = "t";
+        _settings.Develop.AutoSkills = true;
         _world.Skills.Add(new SkillInfo(Clarity, 1, 0, 0, 0, "Молитва о ясности"));
     }
 
@@ -63,8 +58,8 @@ public sealed class DevelopSkillsTests
                 return _brain;
             var context = new BrainContext(new ActionRunner(new GameControl(_actions), NullLogger.Instance), new ClassSkills(),
                 new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), new Random(1))
-            { Settings = _settings, SkillNeed = (skill, level) => _needs?.Invoke(skill, level) };
-            Develop = new DevelopBehavior(skillBuilds: () => Builds);
+            { Settings = _settings, SkillNeed = (skill, level) => _needs?.Invoke(skill, level), SkillsOfClass = cls => cls == 7 ? Skills : [] };
+            Develop = new DevelopBehavior();
             return _brain = new BotBrain(context, [Develop], Develop);
         }
     }
@@ -99,61 +94,70 @@ public sealed class DevelopSkillsTests
 
     private IEnumerable<string> Calls => _actions.Calls.Where(c => c.StartsWith("skills-open") || c.StartsWith("learn-skill"));
 
-    [Fact]
-    public void Next_TopFirst_UpTo_FromLevel()
-    {
-        Assert.Equal((Clarity, 2, null), Pick(_world.Snapshot()));
-        _world.Skills[0] = _world.Skills[0] with { Level = 3 };
-        // 113 на upTo; 330 — нет книги; 18 — с 10-го уровня
-        Assert.Null(DevelopBehavior.NextSkill(Build, _world.Snapshot(), _needs, Never));
-    }
+    private (int, int, string?)? Pick(Func<int, bool>? refused = null)
+        => DevelopBehavior.NextSkill(Skills, _limits, _world.Snapshot(), _needs, refused ?? Never) is { } s ? (s.Goal.Id, s.Level, s.Saving) : null;
 
+    // Доступно сейчас: 113 до 2 (с 5-го); 330 — нет книги, 18 — с 19-го, 226 — не у учителя
     [Fact]
-    public void Next_LevelOrBookMissing_LooksLower()
+    public void Next_OnlyAvailable()
     {
+        Assert.Equal((Clarity, 2, null), Pick());
         _world.Skills[0] = _world.Skills[0] with { Level = 2 };
-        _world.Bag.Add(new InventoryItem(0, BookTid, 0, 1, null, null));
-        // 113 до 3 — нужен 10-й уровень: ниже — 330, книга в сумке
-        Assert.Equal((Pet, 1, null), Pick(_world.Snapshot()));
+        Assert.Null(Pick());
     }
 
+    // Книга в сумке: 330 (с 3-го) раньше 113 до 2 (с 5-го)
     [Fact]
-    public void Next_NotEnoughSpiritOrMoney_SavesAndStops()
+    public void Next_EarlierByLevelFirst()
     {
-        (_world.Spirit, _world.Money) = (200, 20);
         _world.Bag.Add(new InventoryItem(0, BookTid, 0, 1, null, null));
-        var step = DevelopBehavior.NextSkill(Build, _world.Snapshot(), _needs, Never)!;
-        Assert.Equal((Clarity, 2), (step.Goal.Skill, step.Level));
-        Assert.Equal("коплю на «Молитва о ясности» до 2: дух 200 из 240, деньги 20 из 30", step.Saving);
+        Assert.Equal((Pet, 1, null), Pick());
     }
 
+    // Ограничения: 0 — не учить; уровень — не выше
     [Fact]
-    public void Next_UnknownNeeds_Attempt_RefusedSkipped()
+    public void Next_Limits()
+    {
+        _limits.Add(new SkillLimit { Skill = Clarity, MaxLevel = 1 });
+        Assert.Null(Pick());
+        _limits[0].MaxLevel = 2;
+        Assert.Equal((Clarity, 2, null), Pick());
+        _world.Bag.Add(new InventoryItem(0, BookTid, 0, 1, null, null));
+        _limits.Add(new SkillLimit { Skill = Pet, MaxLevel = 0 });
+        Assert.Equal((Clarity, 2, null), Pick());
+    }
+
+    // На ранний не хватает духа — учим тот, на который хватает
+    [Fact]
+    public void Next_NotEnoughForFirst_LearnsAffordable()
+    {
+        _world.Bag.Add(new InventoryItem(0, BookTid, 0, 1, null, null));
+        _world.Spirit = 250;
+        _needs = (skill, level) => skill == Pet && level == 1 ? new SkillNeed(3, 300, 10, BookTid)
+            : Needs.TryGetValue((skill, level), out var n) ? n : null;
+        Assert.Equal((Clarity, 2, null), Pick());
+    }
+
+    // Ни на что не хватает — копим на самый дешёвый
+    [Fact]
+    public void Next_NothingAffordable_SavesCheapest()
+    {
+        (_world.Spirit, _world.Money) = (30, 5);
+        _world.Bag.Add(new InventoryItem(0, BookTid, 0, 1, null, null));
+        Assert.Equal((Pet, 1, "коплю на «Исцеление питомца» ур. 1: дух 30 из 40, деньги 5 из 10"), Pick());
+    }
+
+    // Требований не знаем — не учим; отказ сервера и выше наибольшего уровня — пропуск
+    [Fact]
+    public void Next_UnknownRefusedAboveMax_Skipped()
     {
         _needs = null;
-        Assert.Equal((Clarity, 2, null), Pick(_world.Snapshot()));
-        // Отказал сервер — 113 пропускаем; 330 без чтения требований — попыткой (книгу не проверить)
-        Assert.Equal((Pet, 1, null), Pick(_world.Snapshot(), refused: s => s == Clarity));
+        Assert.Null(Pick());
+        _needs = (skill, level) => Needs.TryGetValue((skill, level), out var n) ? n : null;
+        Assert.Null(Pick(refused: s => s == Clarity));
+        _needs = (skill, level) => skill == Clarity ? new SkillNeed(null, null, null, null, 1) : null;
+        Assert.Null(Pick());
     }
-
-    // upTo 12 у скилла с наибольшим уровнем 10: на 10-м — дальше по списку, за таблицей не читаем
-    [Fact]
-    public void Next_AboveMaxLevel_LooksLower()
-    {
-        var build = SkillBuilds.Parse("""
-            [ { "id": "m", "class": 7, "skills": [ { "skill": 113, "upTo": 12 }, { "skill": 330, "upTo": 1 } ] } ]
-            """).Find("m")!;
-        _world.Skills[0] = _world.Skills[0] with { Level = 10 };
-        _world.Bag.Add(new InventoryItem(0, BookTid, 0, 1, null, null));
-        Func<int, int, SkillNeed?> needs = (skill, level) => skill == Clarity
-            ? level > 10 ? new SkillNeed(null, null, null, null, 10) : new SkillNeed(45, 29200, 2580, 0, 10)
-            : Needs.TryGetValue((skill, level), out var n) ? n : null;
-        var step = DevelopBehavior.NextSkill(build, _world.Snapshot(), needs, Never)!;
-        Assert.Equal((Pet, 1, null), (step.Goal.Skill, step.Level, step.Saving));
-    }
-
-    private (int, int, string?)? Pick(WorldState w, Func<int, bool>? refused = null)
-        => DevelopBehavior.NextSkill(Build, w, _needs, refused ?? Never) is { } s ? (s.Goal.Skill, s.Level, s.Saving) : null;
 
     [Fact]
     public void Learns_WithSkillWindow_ClosedAfter()
@@ -198,7 +202,8 @@ public sealed class DevelopSkillsTests
         _world.Spirit = 100;
         Tick(3);
         Assert.Empty(Calls);
-        Assert.Equal("коплю на «Молитва о ясности» до 2: дух 100 из 240", Brain.Status);
+        Assert.Equal("коплю на «Молитва о ясности» ур. 2: дух 100 из 240", Brain.Status);
+        Assert.Equal(new DevelopNote("Скиллы: коплю на «Молитва о ясности» ур. 2: дух 100 из 240", DevelopNoteKind.Waiting), Develop.SkillNote);
     }
 
     [Fact]
@@ -253,43 +258,30 @@ public sealed class DevelopSkillsTests
     }
 
     [Fact]
-    public void NoBuild_Nothing()
+    public void AutoOff_Nothing()
     {
-        _settings.Develop.SkillBuild = "";
+        _settings.Develop.AutoSkills = false;
         Tick(30);
         Assert.Empty(Calls);
-    }
-}
-
-public sealed class SkillBuildsTests
-{
-    [Fact]
-    public void Embedded_Reads()
-    {
-        var builds = SkillBuilds.Load(null);
-        Assert.Null(builds.Problem);
+        Assert.Equal(DevelopNoteKind.Idle, Develop.SkillNote!.Kind);
     }
 
     [Fact]
-    public void Parsed_DefaultsFilled()
+    public void Learning_NoteShown_ThenAllDone()
     {
-        var b = SkillBuilds.Parse("""[ { "id": "x", "class": 3, "skills": [ { "skill": 5, "upTo": 2 } ] } ]""").Find("x")!;
-        Assert.Equal(new SkillGoal(5, "скилл 5", 2, 1), b.Skills[0]);
-        Assert.Equal("x", b.Name);
+        Tick(2);
+        Assert.Equal(new DevelopNote("Скиллы: учу «Молитва о ясности» ур. 2", DevelopNoteKind.Doing), Develop.SkillNote);
+        Tick(30);
+        Assert.Equal("Скиллы: всё, что можно сейчас, выучено — жду уровня, духа или книги", Develop.SkillNote!.Text);
     }
 
-    [Theory]
-    [InlineData("""[ { "id": "x", "class": 3, "skills": [ { "skill": 0, "upTo": 2 } ] } ]""")]
-    [InlineData("""[ { "id": "x", "class": 3, "skills": [ { "skill": 5 } ] } ]""")]
-    [InlineData("""[ { "id": "x", "class": 3 } ]""")]
-    [InlineData("""[ { "id": "x", "class": {}, "skills": [] } ]""")]
-    [InlineData("""[ { "id": "x", "class": 3, "skills": [ { "skill": [5], "upTo": 2 } ] } ]""")]
-    [InlineData("""[ { "id": "x", "class": 3, "skills": [] }, { "id": "x", "class": 3, "skills": [] } ]""")]
-    [InlineData("не json")]
-    public void Broken_NoBuilds_WithProblem(string json)
+    // Список скиллов класса не прочитан (другой класс в подделке) — не учим, причина в окне
+    [Fact]
+    public void NoClassSkills_NothingWithReason()
     {
-        var builds = SkillBuilds.Parse(json);
-        Assert.Empty(builds.All);
-        Assert.NotNull(builds.Problem);
+        _world.Class = 3;
+        Tick(30);
+        Assert.Empty(Calls);
+        Assert.Equal(DevelopNoteKind.Problem, Develop.SkillNote!.Kind);
     }
 }

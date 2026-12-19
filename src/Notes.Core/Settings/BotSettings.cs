@@ -193,7 +193,7 @@ public sealed class BotSettings
         Develop ??= new();
         Develop.StatBuild = Develop.StatBuild?.Trim() ?? "";
         Develop.Migrate();
-        Develop.SkillBuild = Develop.SkillBuild?.Trim() ?? "";
+        Develop.SkillLimits = SkillLimit.Clean(Develop.SkillLimits);
         PartyHeal.Rows = HealRow.Clean(PartyHeal.Rows);
 
         Target.MobNames = MobNameFilter.Clean(Target.MobNames);
@@ -958,9 +958,28 @@ public sealed class DevelopSettings : SettingsPart
     /// <summary>Настройки до галочки: сценарий был выбран — бот вкладывал сам, галочка включена.</summary>
     internal void Migrate() => _autoStats ??= _statBuild.Length > 0;
 
-    private string _skillBuild = "";
-    /// <summary>Сценарий скиллов (id из skill-builds.jsonc); пусто — бот скиллы сам не учит.</summary>
-    public string SkillBuild { get => _skillBuild; set => Set(ref _skillBuild, value); }
+    private bool _autoSkills;
+    /// <summary>Учить скиллы класса самому: всё, что можно выучить сейчас, кроме ограничений <see cref="SkillLimits"/>.</summary>
+    public bool AutoSkills { get => _autoSkills; set => Set(ref _autoSkills, value); }
+
+    private List<SkillLimit> _skillLimits = [];
+    /// <summary>Исключения из «учить всё»: скилл не выше уровня (0 — не учить вовсе).</summary>
+    public List<SkillLimit> SkillLimits { get => _skillLimits; set => Set(ref _skillLimits, value); }
+}
+
+/// <summary>Ограничение скилла <see cref="Skill"/>: учить не выше <see cref="MaxLevel"/> (0 — не учить вовсе).</summary>
+public sealed class SkillLimit
+{
+    public int Skill { get; set; }
+    /// <summary>Название — для окна и лога (бот сверяет по номеру).</summary>
+    public string Name { get; set; } = "";
+    public int MaxLevel { get; set; }
+
+    /// <summary>Без пустых и повторов (по номеру — последняя), уровень в 0…99.</summary>
+    public static List<SkillLimit> Clean(IEnumerable<SkillLimit?>? limits)
+        => (limits ?? []).Where(l => l is not null && l.Skill > 0).Reverse().GroupBy(l => l!.Skill).Select(g => g.First()!).Reverse()
+            .Select(l => new SkillLimit { Skill = l.Skill, Name = l.Name?.Trim() ?? "", MaxLevel = Math.Max(0, Math.Min(99, l.MaxLevel)) })
+            .ToList();
 }
 
 /// <summary>

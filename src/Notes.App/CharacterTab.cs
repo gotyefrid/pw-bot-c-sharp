@@ -158,7 +158,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Pets = new PetsPanel(() => Settings, SettingsEdited);
         Potions = new PotionsPanel(() => Settings, SettingsEdited);
         Develop = new DevelopPanel(() => Settings, SettingsEdited, () => _lastWorld, GearAddons, () => IsRunning,
-            () => IsRunning ? _connection?.Bot?.Brain.Part<DevelopBehavior>()?.Note : null);
+            () => IsRunning ? _connection?.Bot?.Brain.Part<DevelopBehavior>()?.Note : null,
+            () => IsRunning ? _connection?.Bot?.Brain.Part<DevelopBehavior>()?.SkillNote : null);
         Repair = new RepairPanel(() => Settings, _log, SettingsEdited);
         Farm = new FarmPanel(() => Settings, () => _lastWorld, () => _profile, id => _connection?.SkillIcons.Get(id),
             _log, SettingsEdited, () =>
@@ -174,6 +175,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
             _routes, () => _config.Character, dialogs);
         // Бафы клиента — для выбора в условиях связки и кликера; справочник читается при первом открытии списка
         Func<IReadOnlyList<PickOption>> buffs = () => PickLists.Buffs(_connection?.Buffs, Farm.ToImage);
+        SkillLimits = new SkillLimitsPanel(() => Settings, SettingsEdited, () => _lastWorld,
+            cls => _connection?.SkillsOfClass(cls) ?? [], Farm.SkillImage);
         Combos = new ComboPanel(() => Settings, () => _lastWorld, () => _profile, Farm.SkillImage, _log, SettingsEdited, _combos, dialogs, buffs);
         PetSkills = new PetSkillsPanel(() => Settings, () => _lastWorld, Farm.SkillImage, _log, SettingsEdited, buffs);
         Clicker = new ClickerPanel(() => Settings,
@@ -942,6 +945,9 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
     /// <summary>Карточка «Развитие»: сценарий очков.</summary>
     public DevelopPanel Develop { get; }
+
+    /// <summary>Окно «Ограничения скиллов» и подпись его кнопки в карточке «Развитие».</summary>
+    public SkillLimitsPanel SkillLimits { get; }
 
     /// <summary>Карточка «Ремонт»: у какого NPC чинить.</summary>
     public RepairPanel Repair { get; }
@@ -1734,6 +1740,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Pets.Rebind();
         Potions.Rebind();
         Develop.Rebind();
+        SkillLimits.Observe();
         Repair.Rebind();
         Farm.Load();
         Route.Load();

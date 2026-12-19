@@ -12,9 +12,9 @@ using Notes.Core.World;
 namespace Notes.App.Panels;
 
 /// <summary>
-/// «Развитие»: какие сценарии очков и скиллов у персонажа — «не выбран» и сценарии его класса (класса ещё не знаем — все). Выбранный,
-/// которого нет в файле или он другого класса, остаётся в списке с пометкой. Под выбором — как бот распределит очки
-/// (<see cref="StatSheet"/>): коротко в карточке, подробно — в окне «Подробнее» (только смотреть).
+/// «Развитие»: какие сценарии очков у персонажа — «не выбран» и сценарии его класса (класса ещё не знаем — все). Выбранный,
+/// которого нет в файле или он другого класса, остаётся в списке с пометкой. Как бот распределит очки (<see cref="StatSheet"/>) — в окне
+/// «Подробнее» (только смотреть). Скиллы: галочка «Учить скиллы сам» и строка, что бот делает со скиллами (<see cref="SkillState"/>).
 /// </summary>
 public sealed class DevelopPanel : ObservableObject
 {
@@ -28,12 +28,14 @@ public sealed class DevelopPanel : ObservableObject
     private readonly Func<Func<InventoryItem, IEnumerable<string>>?> _addons;
     private readonly Func<bool> _running;
     private readonly Func<DevelopNote?> _note;
+    private readonly Func<DevelopNote?> _skillNote;
     private bool _syncing;
     private int? _class;
     private string? _shown;
 
     public DevelopPanel(Func<BotSettings> settings, Action edited, Func<WorldState?>? world = null,
-        Func<Func<InventoryItem, IEnumerable<string>>?>? addons = null, Func<bool>? running = null, Func<DevelopNote?>? note = null)
+        Func<Func<InventoryItem, IEnumerable<string>>?>? addons = null, Func<bool>? running = null, Func<DevelopNote?>? note = null,
+        Func<DevelopNote?>? skillNote = null)
     {
         _settings = settings;
         _edited = edited;
@@ -41,6 +43,7 @@ public sealed class DevelopPanel : ObservableObject
         _addons = addons ?? (() => null);
         _running = running ?? (() => false);
         _note = note ?? (() => null);
+        _skillNote = skillNote ?? (() => null);
         Fill();
         Refresh();
     }
@@ -56,7 +59,6 @@ public sealed class DevelopPanel : ObservableObject
     public sealed record ChartLine(PointCollection Points, Brush Color, string Name, double LabelY);
 
     public ObservableCollection<BuildChoice> StatBuilds { get; } = new();
-    public ObservableCollection<BuildChoice> SkillBuilds { get; } = new();
 
     public bool AutoStats
     {
@@ -86,17 +88,23 @@ public sealed class DevelopPanel : ObservableObject
         }
     }
 
-    public string? SkillBuild
+    public bool AutoSkills
     {
-        get => _syncing ? null : _settings().Develop.SkillBuild;
+        get => _settings().Develop.AutoSkills;
         set
         {
-            if (_syncing || value is null || value == _settings().Develop.SkillBuild)
+            if (value == _settings().Develop.AutoSkills)
                 return;
-            _settings().Develop.SkillBuild = value;
+            _settings().Develop.AutoSkills = value;
             _edited();
+            OnPropertyChanged();
+            Refresh();
         }
     }
+
+    /// <summary>Строка под галочкой скиллов: что бот учит, на что копит или почему не учит.</summary>
+    public string SkillState { get; private set; } = "";
+    public DevelopNoteKind SkillKind { get; private set; }
 
     // ---- как бот распределит очки ----
 
@@ -130,7 +138,7 @@ public sealed class DevelopPanel : ObservableObject
         Fill();
         OnPropertyChanged(nameof(AutoStats));
         OnPropertyChanged(nameof(StatBuild));
-        OnPropertyChanged(nameof(SkillBuild));
+        OnPropertyChanged(nameof(AutoSkills));
         Refresh();
     }
 
@@ -149,12 +157,16 @@ public sealed class DevelopPanel : ObservableObject
     public void Refresh()
     {
         var sheet = StatSheet.Make(Core.Brain.Develop.StatBuilds.Default, _settings().Develop, _world(), _addons(), _running(), _note());
-        var key = string.Join("|", sheet.Title, sheet.Problem, sheet.Level, sheet.Free, sheet.OwnUnknown, sheet.Next, sheet.Note,
+        var skill = !_settings().Develop.AutoSkills ? new DevelopNote("Выключено — скиллы учите сами", DevelopNoteKind.Idle)
+            : !_running() ? new DevelopNote("Бот стоит — скиллы учу только в работе", DevelopNoteKind.Idle)
+            : _skillNote() ?? new DevelopNote("Скиллы: жду своей очереди (вне боя и разговора с NPC)", DevelopNoteKind.Waiting);
+        var key = string.Join("|", skill.Text, skill.Kind, sheet.Title, sheet.Problem, sheet.Level, sheet.Free, sheet.OwnUnknown, sheet.Next, sheet.Note,
             string.Join(";", sheet.Lines));
         if (key == _shown)
             return;
         _shown = key;
 
+        (SkillState, SkillKind) = (skill.Text, skill.Kind);
         HasBuild = sheet.Build is not null;
         HasNow = sheet.Level is not null;
         Title = sheet.Build is null ? "" : sheet.Title;
@@ -219,8 +231,6 @@ public sealed class DevelopPanel : ObservableObject
     {
         Fill(StatBuilds, nameof(StatBuild), "Не выбран — стандарт класса", _settings().Develop.StatBuild,
             Core.Brain.Develop.StatBuilds.Default.All.Select(b => (b.Id, b.Name, b.Class)));
-        Fill(SkillBuilds, nameof(SkillBuild), "Не выбран — скиллы не учить", _settings().Develop.SkillBuild,
-            Core.Brain.Develop.SkillBuilds.Default.All.Select(b => (b.Id, b.Name, b.Class)));
     }
 
     private void Fill(ObservableCollection<BuildChoice> target, string property, string none, string chosen, IEnumerable<(string Id, string Name, int Class)> builds)

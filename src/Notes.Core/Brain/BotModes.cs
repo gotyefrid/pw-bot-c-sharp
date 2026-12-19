@@ -83,13 +83,14 @@ public static class BotModes
         IStatsSink? stats = null, LeaderBoard? leaders = null, GroupBoard? groups = null, Resources.IGoneResources? gone = null,
         IExpDrainMark? drainMark = null, Action<string>? alert = null, Travel.Land? land = null, Func<DateTime, bool>? killedByPlayer = null,
         Func<WorldState, IReadOnlyList<Travel.TeleportMaster>>? masters = null, TeamBoard? team = null, Func<GearCatalog?>? catalog = null,
-        RewardGearData? rewardGear = null, Func<WorldState, IReadOnlyList<Vendor>>? vendors = null, Func<int, int, SkillNeed?>? skillNeed = null)
+        RewardGearData? rewardGear = null, Func<WorldState, IReadOnlyList<Vendor>>? vendors = null, Func<int, int, SkillNeed?>? skillNeed = null,
+        Func<int, IReadOnlyList<Develop.TeachSkill>>? skillsOfClass = null)
     {
         // Копия настроек: окно может менять свои дальше (новые мозг получит через UpdateSettings)
         var context = new BrainContext(runner, skills, log, random ?? new Random())
         {
             Settings = settings.Clone(), Stats = stats, GoneResources = gone, DrainMark = drainMark, Alert = alert,
-            Land = land, KilledByPlayer = killedByPlayer, Masters = masters ?? quests?.Masters, Catalog = catalog, Vendors = vendors, SkillNeed = skillNeed,
+            Land = land, KilledByPlayer = killedByPlayer, Masters = masters ?? quests?.Masters, Catalog = catalog, Vendors = vendors, SkillNeed = skillNeed, SkillsOfClass = skillsOfClass,
             RewardGear = rewardGear ?? quests?.RewardGear ?? new RewardGearData(),
         };
         var tools = gatherTools ?? [];

@@ -210,6 +210,13 @@ public partial class CharacterView : UserControl
         _develop.Show();
     }
 
+    // «Развитие → Ограничения…»: таблица исключений скиллов; правки сразу в настройки
+    private void OpenSkillLimits(object sender, RoutedEventArgs e)
+    {
+        _model.SkillLimits.Observe();
+        new SkillLimitsWindow { Owner = Owner, DataContext = _model.SkillLimits }.ShowDialog();
+    }
+
     private void OpenLogFilters(object sender, RoutedEventArgs e) => new LogFilterWindow { Owner = Owner, DataContext = _model.Log }.ShowDialog();
 
     // «Персонажи»: список и правка. «Открыть» закрывает окно — запуск и вход идут во вкладке
