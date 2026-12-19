@@ -200,6 +200,41 @@ public class TeamBoardTests
         Assert.Null(board.Stopped("1"));
     }
 
+    // Участник погиб DeathLimit раз за DeathWindow — группа останавливается сразу, письмо одно; реже — не считается
+    [Fact]
+    public void RepeatedDeaths_GroupStops_OneNotice()
+    {
+        var board = new TeamBoard();
+        var wait = TimeSpan.FromMinutes(10);
+        QuestFacts[] Members(bool betaAlive) => [M("Альфа", [S(Take, 1)]), M("Бета", [S(Take, 1)]) with { Alive = betaAlive }];
+        void Die(DateTime at)
+        {
+            board.Step("1", Members(false), Gather, at, [], wait);
+            board.Step("1", Members(false), Gather, at.AddSeconds(1), [], wait);
+            board.Step("1", Members(true), Gather, at.AddSeconds(30), [], wait);
+        }
+
+        // Первая смерть — давно: за окно ушла
+        Die(T0);
+        var late = T0 + TeamBoard.DeathWindow + TimeSpan.FromMinutes(1);
+        Die(late);
+        Die(late.AddMinutes(5));
+        Assert.Null(board.Stopping("1", late.AddMinutes(5).AddSeconds(30)));
+
+        var third = late.AddMinutes(10);
+        Assert.Null(board.Step("1", Members(false), Gather, third, [], wait));
+        Assert.Contains("Бета погиб 3 раза за 15 мин", board.Stopping("1", third));
+        Assert.Contains("Бета погиб", board.Stopped("1"));
+        Assert.True(board.TakeStopNotice("1"));
+        Assert.False(board.TakeStopNotice("1"));
+
+        // Все встали, потом «Старт» владельца — счёт с нуля: новая смерть группу не останавливает
+        var restart = third.AddMinutes(1);
+        Assert.NotNull(board.Step("1", Members(true), Gather, restart, [], wait));
+        board.Step("1", Members(false), Gather, restart.AddSeconds(1), [], wait);
+        Assert.Null(board.Stopping("1", restart.AddSeconds(1)));
+    }
+
     // Выпавший: начатый шаг доделывают без него, новый не начинают — ждут у последнего NPC; не вернулся за «ждать» — дальше без него
     [Fact]
     public void Lost_StepFinished_ThenWaitAtLastNpc_ThenGoOn()

@@ -859,12 +859,10 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         _seniors = new HashSet<string>(members.TakeWhile(m => !string.Equals(m.Nick, me, StringComparison.OrdinalIgnoreCase)).Select(m => m.Nick),
             StringComparer.OrdinalIgnoreCase);
         var task = _team.Step(group, members, _groups.GatherRadiusOf(group), c.Now, absent, TimeSpan.FromMinutes(_groups.WaitMinutesOf(group)));
-        // Делать группе нечего, кроме как ждать роста уровня младших: стоп всей группы, в Telegram — один раз (не каждый участник)
+        // Делать группе нечего, кроме как ждать роста уровня младших, или участника убивают раз за разом: стоп всей группы
         if (task is null && _team.Stopping(group, c.Now) is { } stop)
         {
-            if (_team.TakeStopNotice(group))
-                c.Alarm("group-stop", $"Группа {group}: {stop} — группа остановлена");
-            c.RequestStop($"Группа {group}: {stop}");
+            StopGroup(c, group, stop);
             _teamLine = null;
             return _task = null;
         }
@@ -889,8 +887,20 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     /// <summary>Перс мёртв (Tick не зовут): на табло — «погиб», группа ждёт его, как вылетевшего.</summary>
     public void ObserveDead(BrainContext c)
     {
-        if (_team is not null && _facts is { } facts)
-            _team.Publish(facts with { Time = c.Now, Alive = false, Position = c.World.Host.Position });
+        if (_team is null || _facts is not { } facts)
+            return;
+        _team.Publish(facts with { Time = c.Now, Alive = false, Position = c.World.Host.Position });
+        // Группа остановилась, пока лежим (повторные смерти — наши): стоим и мы, иначе встали бы и пошли туда же одни
+        if (_groups?.GroupOf(c.World.Host.Name) is { Length: > 0 } group && _team.Stopping(group, c.Now) is { } stop)
+            StopGroup(c, group, stop);
+    }
+
+    // Стоп всей группы: в Telegram — один раз (не каждый участник)
+    private void StopGroup(BrainContext c, string group, string stop)
+    {
+        if (_team!.TakeStopNotice(group))
+            c.Alarm("group-stop", $"Группа {group}: {stop} — группа остановлена");
+        c.RequestStop($"Группа {group}: {stop}");
     }
 
     // Группа ждёт выпавших: к последнему NPC группы (не дальше LastNpcRange; нет такого — на месте) и стоим; напавших бьёт бой

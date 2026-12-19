@@ -357,6 +357,33 @@ public class QuestBehaviorTeamTests
         Assert.Empty(_team.Lost("1"));
     }
 
+    // Убивают раз за разом (DeathLimit смертей за DeathWindow): стоит вся группа — и погибшая, пока лежит, а не встаёт и идёт туда же одна
+    [Fact]
+    public void RepeatedDeaths_WholeGroupStops()
+    {
+        var alpha = Add("Альфа", 0x100, Spot);
+        var beta = Add("Бета", 0x200, Spot);
+        var gamma = Add("Гамма", 0x300, Spot);
+        Round();
+        Round();
+
+        for (var death = 1; death <= TeamBoard.DeathLimit; death++)
+        {
+            gamma.World.Hp = 0;
+            for (var i = 0; i < 4; i++)
+                Round();
+            if (death == TeamBoard.DeathLimit)
+                break;
+            gamma.World.Hp = gamma.World.MaxHp;
+            for (var i = 0; i < 4; i++)
+                Round();
+        }
+
+        foreach (var m in new[] { alpha, beta, gamma })
+            Assert.Contains(m.Log, e => e.Message.Contains("Гамма погиб 3 раза за 15 мин") && e.Message.Contains("бот остановлен"));
+        Assert.Contains("Гамма погиб", _team.Stopped("1"));
+    }
+
     [Fact]
     public void GroupWaitsForTeammate_NotTurnedInAlone()
     {

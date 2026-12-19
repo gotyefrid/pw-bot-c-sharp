@@ -64,7 +64,8 @@ public sealed record TeamHold(IReadOnlyList<TeamLost> Lost, Position? At)
 /// если у текущего не идёт лимит времени.
 /// Выпавший (нет свежих фактов, погиб): начатый шаг доделывают без него, новый не начинают — ждут у последнего NPC до «ждать
 /// вылетевшего», потом дальше без него; вернулся — снова участник. Делать нечего, кроме роста уровня младших
-/// (<see cref="TeamChoice.OnlyTooYoung"/>), дольше <see cref="StuckWait"/> — группа останавливается (<see cref="Stopping"/>).
+/// (<see cref="TeamChoice.OnlyTooYoung"/>), дольше <see cref="StuckWait"/>, или участник погиб <see cref="DeathLimit"/> раз за
+/// <see cref="DeathWindow"/> — группа останавливается (<see cref="Stopping"/>).
 /// </summary>
 public sealed class TeamBoard
 {
@@ -76,6 +77,14 @@ public sealed class TeamBoard
 
     /// <summary>Делать нечего, кроме роста уровня младших, — столько подряд, и группа останавливается (снимки вкладок расходятся на миг).</summary>
     public static readonly TimeSpan StuckWait = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Столько смертей одного участника за <see cref="DeathWindow"/> — группа останавливается: встал в городе, задания ведут назад, а там
+    /// убивают снова, и каждая смерть снимает опыт. Одна смерть — случайность, две подряд — неудачный бой, три за 15 мин — у места шага
+    /// убивают раз за разом (дорога из города и обратно — минуты), сам бот это не исправит.
+    /// </summary>
+    public const int DeathLimit = 3;
+    public static readonly TimeSpan DeathWindow = TimeSpan.FromMinutes(15);
 
     public static TeamBoard Shared { get; } = new();
 
@@ -99,6 +108,9 @@ public sealed class TeamBoard
     }
 
     private readonly Dictionary<string, Stuck> _stuck = [];
+    // Смерти по группам: кто мёртв на прошлом шаге (новая смерть — переход «жив → мёртв») и когда умирал
+    private readonly Dictionary<string, HashSet<string>> _deadNow = [];
+    private readonly Dictionary<string, Dictionary<string, List<DateTime>>> _deaths = [];
     private readonly Dictionary<string, string> _stopped = [];
 
     public void Publish(QuestFacts facts)
@@ -135,14 +147,15 @@ public sealed class TeamBoard
     {
         lock (_lock)
         {
-            var dead = members.Where(m => !m.Alive).Select(m => new TeamAbsent(m.Nick, "погиб"));
+            var dead = members.Where(m => !m.Alive).Select(m => new TeamAbsent(m.Nick, "погиб")).ToList();
+            var killed = Deaths(group, dead.Select(d => d.Nick), now);
             members = members.Where(m => m.Alive).ToList();
             var lost = Lose(group, (absent ?? []).Concat(dead), wait, now);
             var waited = lost.Where(l => l.Waited(now)).ToList();
             _holds.Remove(group);
             var choice = members.Count == 0 || members.Count + waited.Count < 2 ? null : TeamPlanner.Choose(members);
             _waiting[group] = choice?.Waiting ?? [];
-            if (Stops(group, waited.Count == 0 ? choice : null, now))
+            if (Stops(group, waited.Count == 0 ? choice : null, now, killed))
             {
                 _tasks.Remove(group);
                 return null;
@@ -234,15 +247,49 @@ public sealed class TeamBoard
         return lost;
     }
 
+    // Новые смерти (участник мёртв, на прошлом шаге — нет): одного участника DeathLimit раз за DeathWindow — причина остановки группы
+    private string? Deaths(string group, IEnumerable<string> dead, DateTime now)
+    {
+        if (!_deadNow.TryGetValue(group, out var was))
+            _deadNow[group] = was = new(StringComparer.OrdinalIgnoreCase);
+        if (!_deaths.TryGetValue(group, out var deaths))
+            _deaths[group] = deaths = new(StringComparer.OrdinalIgnoreCase);
+        var fresh = new HashSet<string>(dead, StringComparer.OrdinalIgnoreCase);
+        string? why = null;
+        foreach (var nick in fresh.Where(n => !was.Contains(n)))
+        {
+            if (!deaths.TryGetValue(nick, out var times))
+                deaths[nick] = times = [];
+            times.RemoveAll(t => now - t > DeathWindow);
+            times.Add(now);
+            if (times.Count >= DeathLimit)
+            {
+                // Счёт с нуля: после «Старт» владельца — снова DeathLimit смертей, а не стоп с первой
+                why = $"{nick} погиб {times.Count} раза за {DeathWindow.TotalMinutes:0} мин — у места шага его убивают раз за разом";
+                times.Clear();
+            }
+        }
+        was.Clear();
+        was.UnionWith(fresh);
+        return why;
+    }
+
     // Делать нечего, кроме роста уровня младших (choice null — не считаем: ждём выпавших или участник один): дольше StuckWait — группа
-    // останавливается; сработало — держится, пока участники спрашивают. true — группа останавливается
-    private bool Stops(string group, TeamChoice? choice, DateTime now)
+    // останавливается; <paramref name="fire"/> — остановиться сразу с этой причиной (повторные смерти). Сработало — держится, пока
+    // участники спрашивают. true — группа останавливается
+    private bool Stops(string group, TeamChoice? choice, DateTime now, string? fire = null)
     {
         if (_stuck.TryGetValue(group, out var stuck) && now - stuck.Asked > Fresh)
             _stuck.Remove(group);
         else if (stuck is { Fired: true })
         {
             stuck.Asked = now;
+            return true;
+        }
+        if (fire is not null)
+        {
+            _stuck[group] = new Stuck(now) { Asked = now, Why = fire, Fired = true };
+            _stopped[group] = fire;
             return true;
         }
 
