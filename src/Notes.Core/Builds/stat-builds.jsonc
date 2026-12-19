@@ -97,5 +97,14 @@
     "steps": [
       { "fromLevel": 1, "everyLevels": 104, "agility": 295, "strength": 104, "rest": "vitality" }
     ]
+  },
+  {
+    "id": "guardian-standard",
+    "name": "Страж стандарт",
+    "class": 8,
+    // страж: на 105-м сила 265, ловкость 150, выносливость 120, интеллект 5 (520 очков: +260, +145, +115), ровно по уровням
+    "steps": [
+      { "fromLevel": 1, "everyLevels": 104, "strength": 260, "agility": 145, "rest": "vitality" }
+    ]
   }
 ]

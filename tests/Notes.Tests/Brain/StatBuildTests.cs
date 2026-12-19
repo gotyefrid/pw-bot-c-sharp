@@ -97,6 +97,29 @@ public sealed class StatBuildTests
         }
     }
 
+    // «Страж стандарт»: на 105-м сила 265, ловкость 150, интеллект 5 (выносливость — остаток 120)
+    [Theory]
+    [InlineData(1, 5, 5)]
+    [InlineData(10, 27, 17)]
+    [InlineData(50, 127, 73)]
+    [InlineData(100, 252, 143)]
+    [InlineData(105, 265, 150)]
+    public void GuardianStandard_Targets(int level, int strength, int agility)
+    {
+        var guard = StatBuilds.Load(null).Find("guardian-standard")!;
+        Assert.Equal(8, guard.Class);
+        var t = guard.Targets(level);
+        Assert.Equal((strength, agility, 5), (t[Stat.Strength], t[Stat.Agility], t[Stat.Energy]));
+    }
+
+    // У каждого класса 0…9 есть хотя бы один вшитый сценарий
+    [Fact]
+    public void EveryClass_HasEmbeddedBuild()
+    {
+        var builds = StatBuilds.Load(null);
+        Assert.Equal(Enumerable.Range(0, 10), builds.All.Select(b => b.Class).Distinct().OrderBy(c => c));
+    }
+
     [Fact]
     public void Embedded_ReadsWithoutProblems()
     {
