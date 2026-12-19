@@ -641,17 +641,23 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         }
 
         // Выбранный ресурс держим, пока он на земле: на краю SeeRange (выше нас, путь в обход уводит дальше) иначе мечемся между
-        // ним и местом из справочника
+        // ним и местом из справочника. SeeRange — по горизонтали: ресурс в небе (ящики «Полет» на 87 м над местом из справочника,
+        // у которого высота — земля) иначе не виден и бот висит под ним, летая к месту
         bool Wanted(GroundItem i) => i.Kind == GroundItemKind.Resource && mines.Contains(i.Tid) && !_badMines.Contains(i.Id) && _mates.All(m => m.Digging != i.Id);
         var resource = w.GroundItems.FirstOrDefault(i => i.Id == _mineId && Wanted(i))
-                       ?? w.GroundItems.Where(i => Wanted(i) && i.Offset.Direct <= SeeRange).OrderBy(i => i.Offset.Direct).FirstOrDefault();
+                       ?? w.GroundItems.Where(i => Wanted(i) && i.Offset.Horizontal <= SeeRange).OrderBy(i => i.Offset.Direct).FirstOrDefault();
         _mineId = resource?.Id ?? 0;
         if (resource is null)
             return Search(c, quest, mines, $"Задание {QuestPlanner.Title(quest)}: не знаю, где ресурс для {what} — останавливаюсь", $"месту ресурса для {QuestPlanner.Title(quest)}");
 
         Status += $" — {resource.Name}";
-        if (!resource.Offset.WithinOnFoot(Reach.Gather, NpcStop))
-            return DriveWalk.To(c, resource.Position, new DriveOptions { Reach = Reach.Gather, What = resource.Name });
+        // В полёте дальность копания — по прямой с высотой. Пешком подошли под ресурс, а он выше дальности (в небе, на уступе) —
+        // лётом: водитель взлетит сам
+        var flying = w.Host.Flying == true;
+        var reached = flying ? resource.Offset.Direct <= Reach.Gather : resource.Offset.WithinOnFoot(Reach.Gather, NpcStop);
+        var lift = !flying && reached && resource.Offset.Vertical > Reach.Gather && w.HasFlyer != false && c.Runner.Capabilities.Has(Capability.FlyTo);
+        if (!reached || lift)
+            return DriveWalk.To(c, resource.Position, new DriveOptions { Reach = Reach.Gather, What = resource.Name, Air = lift ? new AirCosts() : null }, choose: !lift);
 
         DriveWalk.Forget(c);
         if (c.Runner.BodyBusy(w) is not null)

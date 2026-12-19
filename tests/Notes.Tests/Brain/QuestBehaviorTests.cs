@@ -996,6 +996,36 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void CollectGoal_ResourceHighInSky_FliesUpToIt()
+    {
+        // Ящик в небе прямо над местом из справочника (у места высота — земля): не кружим у места, а летим к ящику
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        HerbsGrowIn(HerbBush);
+        _points[(int)HerbBush] = [new Position(0, 0, 0)];
+        _world.Flying = true;
+        _world.Position = new Position(0, 2, 0);
+        _world.Ground.Add(new GroundItem(1, 0xC0100001, HerbBush, GroundItemKind.Resource, new Position(1, 89, 0), "Ящик"));
+
+        Tick();
+
+        Assert.Equal(["drive (1,0; 0,0; h 89,0) воздух дальность 3,5 — Ящик"], _actions.Calls);
+    }
+
+    [Fact]
+    public void CollectGoal_UnderResourceOnFoot_TakesOff()
+    {
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        HerbsGrowIn(HerbBush);
+        _world.Ground.Add(new GroundItem(1, 0xC0100001, HerbBush, GroundItemKind.Resource, new Position(1, 10, 0), "Ящик"));
+
+        Tick();
+
+        Assert.Equal(["drive (1,0; 0,0; h 10,0) воздух дальность 3,5 — Ящик"], _actions.Calls);
+    }
+
+    [Fact]
     public void ReachGoal_WalksIntoZoneThenReturnsQuest()
     {
         var walk = new QuestInfo(600, "Дойти до холма", 0, QuestGoals.Reach, Elder, [], []);
