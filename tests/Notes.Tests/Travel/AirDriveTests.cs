@@ -1070,6 +1070,20 @@ public class AirDriveTests
     }
 
     [Fact]
+    public void PathOutOfBodyIsNotCutAtCorner()
+    {
+        // Перс в метре от тела (в раздутом теле карты): путь отводит от него и огибает угол; точки ближе 1,5 м не срезать — иначе
+        // прямая к следующей задевает тело (19.12: упирался в него раз за разом)
+        // (у перса в игре тоже тело — упирается в 0,5 м от тела)
+        var box = Bricks.Box(0.1f, 0.8f, 195, 10, 10, 230);
+        var body = new AirBody(new Position(0, 210, 0), 200) { Flying = true, Unseen = p => box.Contains(p.X, p.Height, p.Y, 0.5f) };
+        var drive = new AirDrive(Nav(box), Bricks.Flat(200), new Position(-3, 210, 10), new DriveOptions { Air = new AirCosts() }, background: false);
+        var (state, _, _, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.DoesNotContain("Застрял", log);
+    }
+
+    [Fact]
     public void LongFallWaitsWithoutStep()
     {
         // Слез на 130 м над землёй, падает 2 м/с — 65 с, дольше прежнего предела: ждать до земли, без шага в сторону
