@@ -157,7 +157,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
         Pets = new PetsPanel(() => Settings, SettingsEdited);
         Potions = new PotionsPanel(() => Settings, SettingsEdited);
-        Develop = new DevelopPanel(() => Settings, SettingsEdited);
+        Develop = new DevelopPanel(() => Settings, SettingsEdited, () => _lastWorld, GearAddons, () => IsRunning,
+            () => IsRunning ? _connection?.Bot?.Brain.Part<DevelopBehavior>()?.Note : null);
         Repair = new RepairPanel(() => Settings, _log, SettingsEdited);
         Farm = new FarmPanel(() => Settings, () => _lastWorld, () => _profile, id => _connection?.SkillIcons.Get(id),
             _log, SettingsEdited, () =>
@@ -1639,10 +1640,45 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         }
     }
 
+    // Свойства надетых вещей текстом — для «своих» характеристик в «Развитии». Каталог игры грузится не в потоке окна (первый раз
+    // читает файлы клиента); пока не готов — null, окно пишет «свойства ещё не прочитаны»
+    private ClientConnection? _gearFor;
+    private GearCatalog? _gear;
+
+    private Func<InventoryItem, IEnumerable<string>>? GearAddons()
+    {
+        if (_connection is not { } connection)
+            return null;
+        if (_gearFor != connection)
+        {
+            (_gearFor, _gear) = (connection, null);
+            Task.Run(() =>
+            {
+                try
+                {
+                    var gear = connection.GearCatalog();
+                    UiThread.Run(() =>
+                    {
+                        if (_gearFor != connection)
+                            return;
+                        _gear = gear;
+                        Develop.Refresh();
+                    });
+                }
+                catch (Exception e)
+                {
+                    _connectionLog.Warning($"Свойства вещей для «Развития» не прочитать: {e.Message}");
+                }
+            });
+        }
+        return _gear?.Addons;
+    }
+
     // Мир не читается (другой сервер, загрузка, отключились) — старое состояние не показываем, как будто оно верное
     private void ClearWorld()
     {
         _lastWorld = null;
+        Develop.Refresh();
         _spots.Forget();
         Status.Clear();
     }

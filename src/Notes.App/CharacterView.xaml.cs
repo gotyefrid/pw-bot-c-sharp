@@ -195,6 +195,21 @@ public partial class CharacterView : UserControl
         }
     }
 
+    // «Развитие → Подробнее»: окно только смотреть, живое (та же модель); уже открыто — вперёд
+    private DevelopWindow? _develop;
+
+    private void OpenDevelop(object sender, RoutedEventArgs e)
+    {
+        if (_develop is { } open)
+        {
+            open.Activate();
+            return;
+        }
+        _develop = new DevelopWindow { Owner = Owner, DataContext = _model.Develop };
+        _develop.Closed += (_, _) => _develop = null;
+        _develop.Show();
+    }
+
     private void OpenLogFilters(object sender, RoutedEventArgs e) => new LogFilterWindow { Owner = Owner, DataContext = _model.Log }.ShowDialog();
 
     // «Персонажи»: список и правка. «Открыть» закрывает окно — запуск и вход идут во вкладке

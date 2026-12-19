@@ -5,12 +5,17 @@
              xmlns:settings="clr-namespace:Notes.Core.Settings;assembly=Notes.Core">
   <!-- Вкладка персонажа: всё, что раньше было окном бота (DataContext — CharacterTab) -->
   <UserControl.Resources>
-    <BooleanToVisibilityConverter x:Key="Visible" />
-    <app:InverseVisibilityConverter x:Key="Hidden" />
-    <app:TabVisibilityConverter x:Key="TabVisible" />
-    <app:TabCheckedConverter x:Key="TabChecked" />
-    <app:InverseVisibilityConverter x:Key="NotVisible" />
-    <app:LootModeConverter x:Key="LootMode" />
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="DevelopTemplates.xaml" />
+      </ResourceDictionary.MergedDictionaries>
+      <BooleanToVisibilityConverter x:Key="Visible" />
+      <app:InverseVisibilityConverter x:Key="Hidden" />
+      <app:TabVisibilityConverter x:Key="TabVisible" />
+      <app:TabCheckedConverter x:Key="TabChecked" />
+      <app:InverseVisibilityConverter x:Key="NotVisible" />
+      <app:LootModeConverter x:Key="LootMode" />
+    </ResourceDictionary>
   </UserControl.Resources>
 
   <Grid Margin="14,0,14,14">
@@ -1203,13 +1208,84 @@
         <Border Style="{StaticResource Card}">
           <StackPanel>
             <TextBlock Text="РАЗВИТИЕ" Style="{StaticResource CardTitle}" />
-            <CheckBox Style="{StaticResource Switch}" Content="Вкладывать очки сам" IsChecked="{Binding Settings.Develop.AutoStats}"
+            <CheckBox Style="{StaticResource Switch}" Content="Вкладывать очки сам" IsChecked="{Binding Develop.AutoStats}"
                       ToolTip="Свободные очки характеристик бот вкладывает сам — в «Выполнении квестов» и «Бить мобов», вне боя. Вложенное не вынуть: выключено — очки не трогает" />
-            <DockPanel Style="{StaticResource SettingRow}" Visibility="{Binding Settings.Develop.AutoStats, Converter={StaticResource Visible}}">
+            <DockPanel Style="{StaticResource SettingRow}">
               <TextBlock Text="Очки характеристик" VerticalAlignment="Center" />
               <ComboBox DockPanel.Dock="Right" Width="250" ItemsSource="{Binding Develop.StatBuilds}" DisplayMemberPath="Title"
                         SelectedValuePath="Value" SelectedValue="{Binding Develop.StatBuild}"
                         ToolTip="По какому сценарию вкладывать. Не выбран — стандартный сценарий класса. В списке — сценарии класса персонажа" />
+            </DockPanel>
+            <!-- Как бот распределит очки: итог на 105-м, «свои / по сценарию / вложу», почему сейчас не вкладывает -->
+            <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="#404A5E" Margin="0,4,0,0"
+                       Visibility="{Binding Develop.HasBuild, Converter={StaticResource Visible}}">
+              <Run Text="{Binding Develop.Title, Mode=OneWay}" /><Run Text=" · на 105-м: " /><Run Text="{Binding Develop.Goal, Mode=OneWay}" FontWeight="SemiBold" />
+            </TextBlock>
+            <TextBlock Text="{Binding Develop.Problem}" TextWrapping="Wrap" FontSize="12" Foreground="#9A6206" Margin="0,4,0,0"
+                       Visibility="{Binding Develop.HasProblem, Converter={StaticResource Visible}}" />
+            <StackPanel Margin="0,8,0,0" Visibility="{Binding Develop.HasNow, Converter={StaticResource Visible}}">
+              <DockPanel Margin="0,0,0,4">
+                <TextBlock DockPanel.Dock="Right" Text="свои — без вещей" Style="{StaticResource Muted}" FontSize="11" />
+                <TextBlock Text="{Binding Develop.Now}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource MutedText}" />
+              </DockPanel>
+              <Border Background="#F7F8FB" Padding="6,3">
+                <Grid TextElement.FontSize="11" TextElement.FontWeight="SemiBold" TextElement.Foreground="{StaticResource MutedText}">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="70" />
+                    <ColumnDefinition Width="90" />
+                    <ColumnDefinition Width="60" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="1" Text="свои" HorizontalAlignment="Right" />
+                  <TextBlock Grid.Column="2" Text="по сценарию" HorizontalAlignment="Right" />
+                  <TextBlock Grid.Column="3" Text="вложу" HorizontalAlignment="Right" />
+                </Grid>
+              </Border>
+              <ItemsControl ItemsSource="{Binding Develop.Rows}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border BorderBrush="#F0F2F6" BorderThickness="0,1,0,0" Padding="6,3">
+                      <Grid TextElement.FontSize="12.5">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*" />
+                          <ColumnDefinition Width="70" />
+                          <ColumnDefinition Width="90" />
+                          <ColumnDefinition Width="60" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                        <TextBlock Grid.Column="1" Text="{Binding Own}" HorizontalAlignment="Right" />
+                        <TextBlock Grid.Column="2" Text="{Binding Target}" HorizontalAlignment="Right" />
+                        <TextBlock Grid.Column="3" Text="{Binding Add}" HorizontalAlignment="Right">
+                          <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                              <Setter Property="Foreground" Value="#C2C9D6" />
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding Adds}" Value="True">
+                                  <Setter Property="Foreground" Value="{StaticResource Good}" />
+                                  <Setter Property="FontWeight" Value="Bold" />
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </TextBlock.Style>
+                        </TextBlock>
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock Text="{Binding Develop.OwnNote}" TextWrapping="Wrap" Style="{StaticResource Muted}" Margin="0,4,0,0"
+                         Visibility="{Binding Develop.HasOwnNote, Converter={StaticResource Visible}}" />
+            </StackPanel>
+            <ContentControl Content="{Binding Develop}" ContentTemplate="{StaticResource DevelopNoteBox}" />
+            <Expander Header="По уровням" Margin="0,8,0,0" Foreground="{StaticResource Accent}" FontSize="12"
+                      Visibility="{Binding Develop.HasBuild, Converter={StaticResource Visible}}">
+              <ContentControl Content="{Binding Develop}" ContentTemplate="{StaticResource DevelopLevels}" Foreground="{StaticResource Text}" />
+            </Expander>
+            <DockPanel Margin="0,8,0,2">
+              <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="Подробнее" Click="OpenDevelop" VerticalAlignment="Top"
+                      ToolTip="Окно с подробностями: итог на 105-м, «в игре» и свои, полоски, график по уровням. Только смотреть — ничего не меняет" />
+              <TextBlock TextWrapping="Wrap" Style="{StaticResource Muted}" FontSize="11.5"
+                         Text="Вложенное не вернуть: очки в игре не вынимаются. Включайте, когда сценарий устраивает." />
             </DockPanel>
             <DockPanel Style="{StaticResource SettingRow}">
               <TextBlock Text="Скиллы" VerticalAlignment="Center" />

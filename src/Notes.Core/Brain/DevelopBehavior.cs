@@ -16,7 +16,7 @@ namespace Notes.Core.Brain;
 /// Игра показывает характеристики с вещами: считаем от своих (<see cref="StatBuild.Own"/>) и вкладываем, только если свои и свободные
 /// сходятся с уровнем (<see cref="StatBuild.Total"/>) — иначе бонус не тот (комплект, баф, свойство без текста) или уровень и очки
 /// пришли разными пакетами и снимок между ними. И только когда уровень, очки, характеристики и надетое не менялись <see cref="Steady"/>:
-/// сменённая вещь видна сразу, а характеристики с её бонусом приходят следом.
+/// сменённая вещь видна сразу, а характеристики с её бонусом приходят следом. Почему сейчас не вкладывает — <see cref="Note"/> (для окна).
 /// <para>
 /// Скиллы — по сценарию <see cref="Settings.DevelopSettings.SkillBuild"/> раз в <see cref="SkillsEvery"/>: какой учить —
 /// <see cref="NextSkill"/> (требования — из клиента, <see cref="BrainContext.SkillNeed"/>); открыть окно «Умения» (на 1.4.6 без
@@ -27,7 +27,7 @@ namespace Notes.Core.Brain;
 /// учёбы — окно закрывается.
 /// </para>
 /// </summary>
-public sealed class DevelopBehavior(Func<StatBuilds>? builds = null, Func<SkillBuilds>? skillBuilds = null) : IBehavior, IMultiStepBehavior
+public sealed class DevelopBehavior(Func<StatBuilds>? builds = null, Func<SkillBuilds>? skillBuilds = null) : IBehavior, IMultiStepBehavior, IWatchingBehavior
 {
     /// <summary>Что учить: уровень <see cref="Level"/> скилла строки <see cref="Goal"/>; <see cref="Saving"/> — не хватает духа или денег (копим).</summary>
     public sealed record SkillStep(SkillGoal Goal, int Level, SkillNeed? Need, string? Saving);
@@ -61,12 +61,18 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null, Func<SkillB
     private DateTime _seenAt;
 
     public string Name => "развитие";
+
+    /// <summary>Что с очками сейчас — для окна: вкладываю или почему нет. null — мозг ещё не ходил.</summary>
+    public DevelopNote? Note { get; private set; }
+    // Ход дошёл до нас в этом шаге мозга; нет — причину решает Observe (ход занял кто-то выше)
+    private bool _ticked;
     public string? Status { get; private set; }
     public string? InMiddle => _learn is not null ? "учу скилл" : null;
 
     public bool Tick(BrainContext c)
     {
         _c = c;
+        _ticked = true;
         Status = null;
         var w = c.World;
         if (_sent is not null)
@@ -76,11 +82,16 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null, Func<SkillB
             else
             {
                 Status = _learn is { } learning ? $"учу «{learning.Goal.Name}» до {learning.Level}" : "вкладываю очки";
+                if (_learn is not null)
+                    Note = Wait("учу скилл — очки после");
                 return true;
             }
         }
         if (_learn is { } step)
+        {
+            Note = Wait("учу скилл — очки после");
             return Learning(c, step);
+        }
         // Уровень, очки, характеристики и надетое: сменилось что-то — ждём Steady (в любом состоянии, чтобы смена во время боя тоже считалась)
         var seen = $"{w.Host.Level}|{w.Host.StatPoints}|{w.Host.Stats}|"
             + string.Join(";", w.Equipment.Select(i => $"{i.Slot}:{i.Tid}:{i.Addons.Count}:{GearCompare.Broken(i)}"));
@@ -95,54 +106,86 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null, Func<SkillB
     private bool Points(BrainContext c)
     {
         var w = c.World;
-        if (!c.Settings.Develop.AutoStats || c.Now < _retryAt || c.Now - _seenAt < Steady || w.Host.StatPoints is not { } free || free <= 0 || w.Host.Stats is not { } stats
-            || c.Aggressor is not null || c.Fight.Busy || w.NpcDialogOpen == true || c.InMiddle is not null)
-            return false;
+        if (!c.Settings.Develop.AutoStats)
+            return Not(new DevelopNote("Очки не трогаю — распределяете сами", DevelopNoteKind.Idle));
+        if (w.Host.StatPoints is not { } free || free <= 0)
+            return Not(NoPoints);
+        if (w.Host.Stats is not { } stats)
+            return Not(Wait("характеристики персонажа ещё не прочитаны"));
+        if (c.Aggressor is not null || c.Fight.Busy)
+            return Not(Wait("бой — вложу, когда закончится"));
+        if (w.NpcDialogOpen == true)
+            return Not(Wait("открыт разговор с NPC"));
+        if (c.InMiddle is { } busy)
+            return Not(Wait($"бот занят: {busy}"));
+        if (c.Now < _retryAt)
+            return Not(Wait($"игра не приняла очки — повторю через {Math.Max(1, (_retryAt - c.Now).TotalSeconds):0} с"));
+        if (c.Now - _seenAt < Steady)
+            return Not(Wait($"жду, пока характеристики устоятся ({Steady.TotalSeconds:0} с после смены вещей, уровня или очков)"));
 
         var all = _builds();
         var id = c.Settings.Develop.StatBuild;
         var chosen = id.Length > 0 ? all.Find(id) : null;
         if (id.Length > 0 && chosen is null)
-        {
-            c.Say("develop-no-build", all.Problem is { } problem ? $"Очки не вкладываю: {problem}" : $"Очки не вкладываю: сценария «{id}» нет",
-                LogLevel.Warning, 3600);
-            return false;
-        }
+            return Refuse(c, "develop-no-build", all.Problem ?? $"сценария «{id}» нет");
         if (w.Host.Class is not { } cls)
-        {
-            c.Say("develop-class", "Очки не вкладываю: класс персонажа неизвестен", LogLevel.Warning, 3600);
-            return false;
-        }
+            return Refuse(c, "develop-class", "класс персонажа неизвестен");
         if ((chosen ?? all.Standard(cls)) is not { } build)
-        {
-            c.Say("develop-no-build", all.Problem is { } problem ? $"Очки не вкладываю: {problem}" : "Очки не вкладываю: стандартного сценария класса нет",
-                LogLevel.Warning, 3600);
-            return false;
-        }
+            return Refuse(c, "develop-no-build", all.Problem ?? "стандартного сценария класса нет");
         if (w.Host.Class != build.Class)
-        {
-            c.Say("develop-class", $"Очки не вкладываю: сценарий «{build.Name}» для другого класса", LogLevel.Warning, 3600);
-            return false;
-        }
+            return Refuse(c, "develop-class", $"сценарий «{build.Name}» для другого класса");
         var own = StatBuild.Own(stats, w.Equipment, c.Catalog?.Invoke()?.Addons);
         if (own is null || own.Vitality + own.Energy + own.Strength + own.Agility + free != StatBuild.Total(w.Host.Level))
         {
-            c.Say("develop-sum", own is null
-                ? "Очки не вкладываю: свойства надетых вещей не прочитать"
-                : $"Очки не вкладываю: характеристики без вещей ({own.Strength}/{own.Agility}/{own.Vitality}/{own.Energy}) и {free} свободных"
-                  + $" не сходятся с уровнем {w.Host.Level} (должно быть {StatBuild.Total(w.Host.Level)})", LogLevel.Warning, 3600);
-            return false;
+            return Refuse(c, "develop-sum", own is null
+                ? "свойства надетых вещей не прочитать"
+                : $"характеристики без вещей ({own.Strength}/{own.Agility}/{own.Vitality}/{own.Energy}) и {free} свободных"
+                  + $" не сходятся с уровнем {w.Host.Level} (должно быть {StatBuild.Total(w.Host.Level)})");
         }
         var add = build.Plan(w.Host.Level, own, free);
         if (add.Vitality + add.Energy + add.Strength + add.Agility == 0)
-            return false;
+            return Not(new DevelopNote($"По сценарию «{build.Name}» сейчас вкладывать нечего", DevelopNoteKind.Idle));
         var action = new AddStatsAction(add.Vitality, add.Energy, add.Strength, add.Agility);
         if (c.Send(action) != SubmitStatus.Sent)
-            return false;
+            return Not(Wait("игра занята — пробую снова"));
         _sent = action;
+        Note = new DevelopNote($"Вкладываю: {StatBuild.Text(add)}", DevelopNoteKind.Doing);
         c.Log.Info($"Вкладываю очки по сценарию «{build.Name}»: {StatBuild.Text(add)}");
         Status = $"вкладываю очки: {StatBuild.Text(add)}";
         return true;
+    }
+
+    private static readonly DevelopNote NoPoints = new("Свободных очков нет", DevelopNoteKind.Idle);
+
+    private static DevelopNote Wait(string why) => new($"Не вкладываю: {why}", DevelopNoteKind.Waiting);
+
+    private bool Not(DevelopNote note)
+    {
+        Note = note;
+        return false;
+    }
+
+    // Мешает то, что само не пройдёт: в лог раз в час и в окно
+    private bool Refuse(BrainContext c, string key, string why)
+    {
+        c.Say(key, $"Очки не вкладываю: {why}", LogLevel.Warning, 3600);
+        return Not(new DevelopNote($"Не вкладываю: {why}", DevelopNoteKind.Problem));
+    }
+
+    // Ход занял кто-то выше (бой, ремонт, задание…) — до Points не дошло: причина отсюда
+    public void Observe(BrainContext c, IBehavior? acted)
+    {
+        if (_ticked)
+        {
+            _ticked = false;
+            return;
+        }
+        var w = c.World;
+        Note = !c.Settings.Develop.AutoStats ? new DevelopNote("Очки не трогаю — распределяете сами", DevelopNoteKind.Idle)
+            : w.Host.StatPoints is not > 0 ? NoPoints
+            : c.Aggressor is not null || c.Fight.Busy ? Wait("бой — вложу, когда закончится")
+            : w.NpcDialogOpen == true ? Wait("открыт разговор с NPC")
+            : Wait($"бот занят: {acted?.Status ?? acted?.Name ?? "другим делом"}");
     }
 
     private bool Skills(BrainContext c)
@@ -318,6 +361,7 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null, Func<SkillB
                 c.Executor.Forget(close);
         }
         (_sent, _retryAt, _seen, _learn, _saving, _skillsAt, _offLevel, Status) = (null, DateTime.MinValue, null, null, null, DateTime.MinValue, null, null);
+        (Note, _ticked) = (null, false);
         _refused.Clear();
     }
 }

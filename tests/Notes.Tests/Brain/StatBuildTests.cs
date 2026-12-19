@@ -372,4 +372,64 @@ public sealed class DevelopBehaviorTests
         Settle();
         Assert.Single(Stats);
     }
+
+    private DevelopNote? Note => Brain.Part<DevelopBehavior>()!.Note;
+
+    // Строка для окна: сначала ждёт, пока снимок устоится, потом — что вкладывает; вложил — очков нет
+    [Fact]
+    public void Note_WaitsSteady_ThenInvests()
+    {
+        Tick();
+        Assert.Equal(new DevelopNote("Не вкладываю: жду, пока характеристики устоятся (3 с после смены вещей, уровня или очков)",
+            DevelopNoteKind.Waiting), Note);
+        Settle();
+        Assert.Equal(new DevelopNote("Вкладываю: сила +1, ловкость +4", DevelopNoteKind.Doing), Note);
+        (_world.StatPoints, _world.Stats) = (0, new HostStats(44, 5, 20, 11));
+        Tick(2);
+        Assert.Equal(new DevelopNote("Свободных очков нет", DevelopNoteKind.Idle), Note);
+    }
+
+    [Fact]
+    public void Note_AutoOff()
+    {
+        _settings.Develop.AutoStats = false;
+        Tick();
+        Assert.Equal(DevelopNoteKind.Idle, Note!.Kind);
+        Assert.Equal("Очки не трогаю — распределяете сами", Note.Text);
+    }
+
+    [Fact]
+    public void Note_NpcDialog()
+    {
+        _world.NpcDialogOpen = true;
+        Settle();
+        Assert.Equal("Не вкладываю: открыт разговор с NPC", Note!.Text);
+    }
+
+    // Бой: ход занимает бой (до развития не доходит) — причину ставит наблюдатель
+    [Fact]
+    public void Note_Fight()
+    {
+        _world.AddMob(0x80000001, "Волк", 3, FakeWorld.HostWid, NpcState.Attacking);
+        Settle();
+        Assert.Empty(Stats);
+        Assert.Equal("Не вкладываю: бой — вложу, когда закончится", Note!.Text);
+    }
+
+    [Fact]
+    public void Note_SumMismatch_IsProblem()
+    {
+        (_world.Level, _world.Stats) = (20, new HostStats(44, 5, 52, 14));
+        Settle();
+        Assert.Equal(DevelopNoteKind.Problem, Note!.Kind);
+        Assert.Contains("не сходятся с уровнем 20", Note.Text);
+    }
+
+    [Fact]
+    public void Note_OtherClass_IsProblem()
+    {
+        _world.Class = 3;
+        Settle();
+        Assert.Equal(new DevelopNote("Не вкладываю: сценарий «Оборотень: танк, тяжёлая броня» для другого класса", DevelopNoteKind.Problem), Note);
+    }
 }
