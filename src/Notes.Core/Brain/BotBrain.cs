@@ -91,7 +91,10 @@ public sealed class BotBrain : IBotRunner
 
             if (world.Host.IsDead)
             {
-                if (TickDead() is { } handler)
+                var handler = TickDead();
+                foreach (var watcher in _behaviors.OfType<IDeadWatchingBehavior>())
+                    watcher.ObserveDead(_context);
+                if (handler is not null)
                     SetStatus(handler.Status ?? "персонаж мёртв");
                 else
                 {

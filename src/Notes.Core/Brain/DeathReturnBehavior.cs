@@ -31,7 +31,9 @@ public sealed record DeathRecord(int? ExpBefore, int? ExpAfter, double? PercentB
 /// <item>Ожидание сняли (<see cref="Release"/>), пока встаём или летим, — всё равно долетаем: в городе бот не фармит.</item>
 /// </list>
 /// </summary>
-public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null) : IDeathBehavior
+/// <param name="reviveOnly">Случайная смерть — только встать в ближнем городе, назад ведёт сам режим (задания в группе: шаг группы с
+/// табло); да — так и делаем, без паузы и полёта на место.</param>
+public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null, Func<BrainContext, bool>? reviveOnly = null) : IDeathBehavior
 {
     /// <summary>Столько отфармили после возвращения без смерти — пауза перед вылетом сбрасывается.</summary>
     public static readonly TimeSpan QuietFarm = TimeSpan.FromMinutes(10);
@@ -62,6 +64,8 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null) 
     private TimeSpan _pause;
     // Летим на фарм после случайной смерти; когда долетели — от этого считаем QuietFarm
     private bool _accidentTrip;
+    // Встать и всё: назад ведёт режим (reviveOnly)
+    private bool _stay;
     private DateTime? _backAt;
 
     private int? _expAlive;
@@ -124,7 +128,7 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null) 
             // Смерть никто не ждал: встать и вернуться на фарм, если так настроено. Нет — бот остановится; но если ещё в пути после
             // прошлой смерти — встаём и долетаем, как раньше
             _pause = TimeSpan.Zero;
-            _accidentTrip = false;
+            (_accidentTrip, _stay) = (false, false);
             if (!_expected && !Accident(c) && _phase == Phase.Idle)
                 return false;
 
@@ -163,6 +167,8 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null) 
     // Случайная смерть: встаём, если включено и есть куда лететь. Убили снова вскоре после возвращения (или по пути) — пауза в городе
     private bool Accident(BrainContext c)
     {
+        if (reviveOnly?.Invoke(c) == true)
+            return _stay = true;
         if (!c.Settings.Target.ReviveAndReturn || home?.Invoke(c) is null)
             return false;
 
@@ -205,6 +211,12 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null) 
         Status = "встал в городе";
         if (c.Now - _since < AfterRevive)
             return true;
+        if (_stay)
+        {
+            c.Log.Info("Встал — дальше ведут задания: догоняю группу");
+            (_phase, _stay, Status) = (Phase.Idle, false, null);
+            return false;
+        }
 
         // После случайной смерти — на фарм: пета готовим здесь, пока ждём паузу
         if (_accidentTrip && _prep is null)
@@ -269,7 +281,7 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null) 
         _prep = null;
         _streak = 0;
         _pause = TimeSpan.Zero;
-        _accidentTrip = false;
+        (_accidentTrip, _stay) = (false, false);
         _backAt = null;
         _expAlive = _expBefore = null;
         _percentAlive = _percentBefore = null;

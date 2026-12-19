@@ -136,12 +136,14 @@ public static class BotModes
     // ход держат задания, к точке за сотни метров перс не уводится
     private static FarmPoint? MeditationPoint(BrainContext c) => c.Settings.Meditation.FindPoint();
 
-    // Квесты: «центра фарма» нет — ни пет, ни медитация никуда не ведут перса (место запуска бота — не его дом); ход остаётся у заданий
+    // Квесты: «центра фарма» нет — ни пет, ни медитация никуда не ведут перса (место запуска бота — не его дом); ход остаётся у заданий.
+    // Погиб в группе — встать в ближнем городе, назад ведут задания (шаг группы с табло); одиночка — стоп, как было
     private static BotBrain LevelUp(BrainContext context, QuestGuide guide, LeaderBoard leaders, GroupBoard groups, TeamBoard team)
     {
         var quests = new QuestBehavior(guide, team, groups);
         return new BotBrain(context,
-            [new PartyKeeperBehavior(leaders, groups), new SurvivalBehavior(), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true), new LootBehavior(),
+            [new PartyKeeperBehavior(leaders, groups), new DeathReturnBehavior(reviveOnly: c => groups.GroupOf(c.World.Host.Name).Length > 0),
+             new SurvivalBehavior(), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true), new LootBehavior(),
              new GameDialogBehavior(), quests],
             main: quests);
     }

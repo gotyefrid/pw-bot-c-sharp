@@ -327,6 +327,36 @@ public class QuestBehaviorTeamTests
         Assert.Contains(alpha.Actions.Calls, c => c.Contains("последнему NPC группы"));
     }
 
+    // Решение владельца 3: погиб в группе — встаёт в ближнем городе (бот не останавливается), группа ждёт его, как вылетевшего
+    [Fact]
+    public void Dead_RevivesInTown_GroupWaits_ThenCatchesUp()
+    {
+        Add("Альфа", 0x100, Spot);
+        var beta = Add("Бета", 0x200, Spot);
+        var gamma = Add("Гамма", 0x300, Spot);
+        Round();
+        Round();
+
+        // Погибла посреди «убить»: начатый шаг двое доделывают без неё, она — выпавшая «погиб»
+        gamma.World.Hp = 0;
+        for (var i = 0; i < 16; i++)
+            Round();
+        Assert.Contains("revive-town", gamma.Actions.Calls);
+        Assert.Equal(("Гамма", "погиб"), _team.Lost("1").Select(l => (l.Nick, l.Why)).Single());
+        Assert.Equal(QuestStepKind.Do, _team.Current("1")!.Step.Kind);
+        Assert.Contains(beta.Log, e => e.Message == "Группа 1: шаг — выполнить «Мотыльки» (общее), работа; я — нужен");
+
+        // Встала в городе — дальше её ведут задания: снова участник
+        gamma.World.Hp = gamma.World.MaxHp;
+        gamma.World.Position = new Position(-500, 0, 0);
+        for (var i = 0; i < 20; i++)
+            Round();
+        Assert.Contains(gamma.Log, e => e.Message == "Встал — дальше ведут задания: догоняю группу");
+        Assert.DoesNotContain(gamma.Log, e => e.Message.Contains("бот остановлен"));
+        Assert.Null(_team.Hold("1"));
+        Assert.Empty(_team.Lost("1"));
+    }
+
     [Fact]
     public void GroupWaitsForTeammate_NotTurnedInAlone()
     {

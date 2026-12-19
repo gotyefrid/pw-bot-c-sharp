@@ -61,7 +61,7 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
 /// прошлого, «выдаётся само»), у NPC не берёт и его цель не делает, пока его нет в журнале; выдаётся при входе в зону — идёт в зону
 /// и ждёт (окно, которое откроет игра, — у <see cref="GameDialogBehavior"/>).
 /// </summary>
-public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBehavior, IQuestReport
+public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingBehavior, IMultiStepBehavior, IQuestReport
 {
     // Под NPC (над ним) ближе этого по земле — пешком высоту не набрать, м
     private const float NpcStop = 2.5f;
@@ -884,6 +884,13 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             _teamLine = line;
         }
         return _task = task;
+    }
+
+    /// <summary>Перс мёртв (Tick не зовут): на табло — «погиб», группа ждёт его, как вылетевшего.</summary>
+    public void ObserveDead(BrainContext c)
+    {
+        if (_team is not null && _facts is { } facts)
+            _team.Publish(facts with { Time = c.Now, Alive = false, Position = c.World.Host.Position });
     }
 
     // Группа ждёт выпавших: к последнему NPC группы (не дальше LastNpcRange; нет такого — на месте) и стоим; напавших бьёт бой

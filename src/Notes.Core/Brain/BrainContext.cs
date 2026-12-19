@@ -260,6 +260,12 @@ public interface IMultiStepBehavior
     string? InMiddle { get; }
 }
 
+/// <summary>Поведение, которому надо знать и мёртвый снимок (пока перс мёртв, его Tick не зовут): табло заданий — «погиб».</summary>
+public interface IDeadWatchingBehavior
+{
+    void ObserveDead(BrainContext context);
+}
+
 /// <summary>Поведение, которое смотрит каждый снимок после хода — и когда ход занял кто-то до него (лог нападений у боя).</summary>
 public interface IWatchingBehavior
 {
