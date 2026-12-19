@@ -102,6 +102,25 @@ public sealed class DevelopPanel : ObservableObject
         }
     }
 
+    /// <summary>Запас денег на ремонт и банки: пусто — по уровню персонажа.</summary>
+    public string KeepMoney
+    {
+        get => _settings().Develop.KeepMoney?.ToString() ?? "";
+        set
+        {
+            int? keep = int.TryParse(value?.Trim().Replace(" ", ""), out var n) ? Math.Max(0, n) : null;
+            if (keep == _settings().Develop.KeepMoney)
+                return;
+            _settings().Develop.KeepMoney = keep;
+            _edited();
+            OnPropertyChanged(nameof(KeepMoneyHint));
+        }
+    }
+
+    /// <summary>«пусто — по уровню: 2 000» (уровень ещё не знаем — без числа).</summary>
+    public string KeepMoneyHint => _settings().Develop.KeepMoney is not null ? "своё число"
+        : _world()?.Host.Level is { } level ? $"пусто — по уровню: {Core.Brain.DevelopBehavior.AutoKeepMoney(level):N0}" : "пусто — по уровню персонажа";
+
     /// <summary>Строка под галочкой скиллов: что бот учит, на что копит или почему не учит.</summary>
     public string SkillState { get; private set; } = "";
     public DevelopNoteKind SkillKind { get; private set; }
@@ -139,6 +158,7 @@ public sealed class DevelopPanel : ObservableObject
         OnPropertyChanged(nameof(AutoStats));
         OnPropertyChanged(nameof(StatBuild));
         OnPropertyChanged(nameof(AutoSkills));
+        OnPropertyChanged(nameof(KeepMoney));
         Refresh();
     }
 
@@ -160,7 +180,7 @@ public sealed class DevelopPanel : ObservableObject
         var skill = !_settings().Develop.AutoSkills ? new DevelopNote("Выключено — скиллы учите сами", DevelopNoteKind.Idle)
             : !_running() ? new DevelopNote("Бот стоит — скиллы учу только в работе", DevelopNoteKind.Idle)
             : _skillNote() ?? new DevelopNote("Скиллы: жду своей очереди (вне боя и разговора с NPC)", DevelopNoteKind.Waiting);
-        var key = string.Join("|", skill.Text, skill.Kind, sheet.Title, sheet.Problem, sheet.Level, sheet.Free, sheet.OwnUnknown, sheet.Next, sheet.Note,
+        var key = string.Join("|", KeepMoneyHint, skill.Text, skill.Kind, sheet.Title, sheet.Problem, sheet.Level, sheet.Free, sheet.OwnUnknown, sheet.Next, sheet.Note,
             string.Join(";", sheet.Lines));
         if (key == _shown)
             return;

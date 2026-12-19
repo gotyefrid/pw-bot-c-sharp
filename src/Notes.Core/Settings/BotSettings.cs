@@ -965,6 +965,11 @@ public sealed class DevelopSettings : SettingsPart
     private List<SkillLimit> _skillLimits = [];
     /// <summary>Исключения из «учить всё»: скилл не выше уровня (0 — не учить вовсе).</summary>
     public List<SkillLimit> SkillLimits { get => _skillLimits; set => Set(ref _skillLimits, value); }
+
+    private int? _keepMoney;
+    /// <summary>Сколько денег оставлять на ремонт и банки (скилл учится, только если после покупки останется не меньше); null — по уровню
+    /// (<see cref="Brain.DevelopBehavior.AutoKeepMoney"/>).</summary>
+    public int? KeepMoney { get => _keepMoney; set => Set(ref _keepMoney, value is { } v ? Math.Max(0, v) : null); }
 }
 
 /// <summary>Ограничение скилла <see cref="Skill"/>: учить не выше <see cref="MaxLevel"/> (0 — не учить вовсе).</summary>

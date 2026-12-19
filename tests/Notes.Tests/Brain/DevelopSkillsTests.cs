@@ -47,6 +47,8 @@ public sealed class DevelopSkillsTests
     public DevelopSkillsTests()
     {
         _settings.Develop.AutoSkills = true;
+        // Запас денег — в своих тестах; здесь не мешает
+        _settings.Develop.KeepMoney = 0;
         _world.Skills.Add(new SkillInfo(Clarity, 1, 0, 0, 0, "Молитва о ясности"));
     }
 
@@ -94,8 +96,31 @@ public sealed class DevelopSkillsTests
 
     private IEnumerable<string> Calls => _actions.Calls.Where(c => c.StartsWith("skills-open") || c.StartsWith("learn-skill"));
 
-    private (int, int, string?)? Pick(Func<int, bool>? refused = null)
-        => DevelopBehavior.NextSkill(Skills, _limits, _world.Snapshot(), _needs, refused ?? Never) is { } s ? (s.Goal.Id, s.Level, s.Saving) : null;
+    private (int, int, string?)? Pick(Func<int, bool>? refused = null, int keep = 0)
+        => DevelopBehavior.NextSkill(Skills, _limits, _world.Snapshot(), _needs, refused ?? Never, keep) is { } s ? (s.Goal.Id, s.Level, s.Saving) : null;
+
+    // Запас на ремонт и банки: после покупки должно остаться не меньше
+    [Fact]
+    public void Next_KeepMoney()
+    {
+        Assert.Equal((Clarity, 2, null), Pick(keep: 1530));
+        Assert.Equal((Clarity, 2, "коплю на «Молитва о ясности» ур. 2: деньги 1560 из 1570 (запас 1540)"), Pick(keep: 1540));
+    }
+
+    // Запас не задан — по уровню: 20·L²
+    [Fact]
+    public void KeepMoneyByLevel_Saves()
+    {
+        Assert.Equal(720, DevelopBehavior.AutoKeepMoney(6));
+        _settings.Develop.KeepMoney = null;
+        _world.Money = 740;
+        Tick(3);
+        Assert.Empty(Calls);
+        Assert.Equal("коплю на «Молитва о ясности» ур. 2: деньги 740 из 750 (запас 720)", Brain.Status);
+        _world.Money = 750;
+        Tick(30);
+        Assert.Equal(3, Calls.Count());
+    }
 
     // Доступно сейчас: 113 до 2 (с 5-го); 330 — нет книги, 18 — с 19-го, 226 — не у учителя
     [Fact]

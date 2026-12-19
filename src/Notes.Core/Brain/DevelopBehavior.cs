@@ -228,7 +228,8 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null) : IBehavior
             SkillNote = SkillWait("после банок — их меньше, чем «держать»");
             return false;
         }
-        var step = NextSkill(skills, settings.SkillLimits, w, c.SkillNeed, skill => _refused.TryGetValue(skill, out var level) && level == w.Host.Level);
+        var step = NextSkill(skills, settings.SkillLimits, w, c.SkillNeed, skill => _refused.TryGetValue(skill, out var level) && level == w.Host.Level,
+            settings.KeepMoney ?? AutoKeepMoney(w.Host.Level));
         _saving = step?.Saving;
         if (step is null)
         {
@@ -253,10 +254,11 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null) : IBehavior
     /// книги в сумке. Требований не знаем — не учим (вслепую по всему классу — одни отказы); невыученный, у которого 1-й уровень без
     /// требования уровня перса, — не у учителя (врождённый, за задание): не учим. Из оставшихся — самый ранний по уровню перса, потом
     /// по духу и деньгам; на него не хватает — следующий, на который хватает; ни на что не хватает — копим на самый дешёвый. null —
-    /// учить нечего.
+    /// учить нечего. Деньги: после покупки должно остаться не меньше <paramref name="keepMoney"/> (на ремонт и банки: ремонт без денег
+    /// останавливает бота).
     /// </summary>
     public static SkillStep? NextSkill(IReadOnlyList<TeachSkill> skills, IReadOnlyList<Settings.SkillLimit> limits, WorldState w,
-        Func<int, int, SkillNeed?>? need, Func<int, bool> refused)
+        Func<int, int, SkillNeed?>? need, Func<int, bool> refused, int keepMoney = 0)
     {
         var ready = new List<(TeachSkill Skill, int Level, SkillNeed Need)>();
         foreach (var skill in skills)
@@ -272,23 +274,29 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null) : IBehavior
             ready.Add((skill, level, n));
         }
         var order = ready.OrderBy(r => r.Need.Level ?? 0).ThenBy(r => r.Need.Spirit ?? 0).ThenBy(r => r.Need.Money ?? 0).ThenBy(r => r.Skill.Id).ToList();
-        if (order.FirstOrDefault(r => Lack(w, r.Need).Count == 0) is { Skill: not null } go)
+        if (order.FirstOrDefault(r => Lack(w, r.Need, keepMoney).Count == 0) is { Skill: not null } go)
             return new SkillStep(go.Skill, go.Level, go.Need, null);
         if (order.OrderBy(r => r.Need.Spirit ?? 0).ThenBy(r => r.Need.Money ?? 0).FirstOrDefault() is { Skill: not null } cheapest)
             return new SkillStep(cheapest.Skill, cheapest.Level, cheapest.Need,
-                $"коплю на «{cheapest.Skill.Name}» ур. {cheapest.Level}: {string.Join(", ", Lack(w, cheapest.Need))}");
+                $"коплю на «{cheapest.Skill.Name}» ур. {cheapest.Level}: {string.Join(", ", Lack(w, cheapest.Need, keepMoney))}");
         return null;
     }
 
-    private static List<string> Lack(WorldState w, SkillNeed n)
+    private static List<string> Lack(WorldState w, SkillNeed n, int keepMoney)
     {
         var lack = new List<string>();
         if (n.Spirit is > 0 and var spirit && w.Host.Spirit is { } has && has < spirit)
             lack.Add($"дух {has} из {spirit}");
-        if (n.Money is > 0 and var money && w.Host.Money is { } purse && purse < money)
-            lack.Add($"деньги {purse} из {money}");
+        if (n.Money is > 0 and var money && w.Host.Money is { } purse && purse - money < keepMoney)
+            lack.Add(keepMoney > 0 ? $"деньги {purse} из {money + keepMoney} (запас {keepMoney})" : $"деньги {purse} из {money}");
         return lack;
     }
+
+    /// <summary>
+    /// Запас денег на ремонт и банки, если не задан в настройках: 20·L². Цену ремонта (repairfee вещи) и банок (только в открытой лавке)
+    /// бот не читает, а и то и другое растёт с уровнем вещей примерно как квадрат уровня: 10-й — 2 000, 30-й — 18 000, 60-й — 72 000.
+    /// </summary>
+    public static int AutoKeepMoney(int level) => 20 * Math.Max(1, level) * Math.Max(1, level);
 
     // Окно «Умения» открыть (нет на сервере или уже открыто — сразу учить), выучить, закрыть; напали до учёбы — сразу закрыть
     private bool Learning(BrainContext c, SkillStep step)

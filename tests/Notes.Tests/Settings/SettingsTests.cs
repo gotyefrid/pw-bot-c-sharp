@@ -99,6 +99,12 @@ public class SettingsTests
         Assert.Equal([(18, "", 99), (113, "Молитва", 0)], s.Develop.SkillLimits.Select(l => (l.Skill, l.Name, l.MaxLevel)));
         var again = SettingsJson.Parse(SettingsJson.Serialize(s));
         Assert.Equal([(18, "", 99), (113, "Молитва", 0)], again.Develop.SkillLimits.Select(l => (l.Skill, l.Name, l.MaxLevel)));
+
+        // Запас денег: не задан — по уровню (null); своё число сохраняется, меньше нуля — 0
+        Assert.Null(again.Develop.KeepMoney);
+        again.Develop.KeepMoney = 5000;
+        Assert.Equal(5000, SettingsJson.Parse(SettingsJson.Serialize(again)).Develop.KeepMoney);
+        Assert.Equal(0, SettingsJson.Parse("""{ "develop": { "keepMoney": -3 } }""").Develop.KeepMoney);
     }
 
     [Fact]
