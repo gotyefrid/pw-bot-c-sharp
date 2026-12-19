@@ -245,6 +245,11 @@ public sealed class GroundDrive : IDrive
     // Участок не приблизил к цели хотя бы на LegProgress — «пустой»; больше MaxIdleLegs подряд — «не дойти»
     private const float LegProgress = 25f;
     private const int MaxIdleLegs = 3;
+    // Путь к точке участка длиннее прямой до неё в DetourRatio раз и на DetourMin м (точка на плато, за ущельем: 2,5 км ради цели в
+    // 700 м) — раз на участок пробуем другие: саму цель (не дальше DetourGoal) и точки участка левее и правее прямой (DetourAngles),
+    // обычным поиском. Мерило — длина пути + прямая от его конца до цели; другой — только если короче DetourGain от нынешнего
+    private const float DetourRatio = 2.5f, DetourMin = 150f, DetourGoal = 1000f, DetourGain = 0.75f;
+    private static readonly float[] DetourAngles = [45, -45, 90, -90];
     // Квадраты впереди по прямой к цели (до BuildReach м, через BuildStep) — непостроенный строить заранее, проверка раз в BuildEvery
     private const float BuildReach = 2048f, BuildStep = 32f;
     public static readonly TimeSpan BuildEvery = TimeSpan.FromSeconds(10);
@@ -271,6 +276,10 @@ public sealed class GroundDrive : IDrive
     // Куда ищем путь сейчас: цель или точка участка
     private Position _leg;
     private bool _legDone, _toGoal;
+    // Обход для этого участка уже проверен; к самой цели дальше участка — обход выбрал её
+    private bool _legChecked, _goalDirect;
+    // Поиски обхода: для какой точки участка, мерило её пути, кандидаты (точка, сама ли цель, поиск)
+    private (Position Leg, float Score, List<(Position At, bool Goal, Task<NavRoute> Route)> Tries)? _detour;
     private float? _legLeft;
     private int _legsIdle;
     private DateTime _buildCheckAt;
@@ -408,6 +417,7 @@ public sealed class GroundDrive : IDrive
         Collect(now, at, swim);
         if (Done)
             return Emit();
+        CollectDetour();
         Legs(at, swim);
         if (Done)
             return Emit();
@@ -465,7 +475,7 @@ public sealed class GroundDrive : IDrive
         if (_start is null)
             _leg = _goal;
         (_goalFloor, _restarts, _settleSince, _routeEnded) = (null, 0, null, false);
-        (_force, _moved) = (true, true);
+        (_force, _moved, _detour, _goalDirect) = (true, true, null, false);
     }
 
     // ── Путь ──
@@ -626,6 +636,61 @@ public sealed class GroundDrive : IDrive
             Adopt(route, now, at, "старый перекрыт");
         else if (oldCost is { } cost && Better(route, cost))
             Adopt(route, now, at, $"быстрее: цена {cost:0} → {route.Cost:0}");
+        Detour(at, route);
+    }
+
+    // Путь к точке участка намного длиннее прямой (или и глубокий не уложился) — спросить обходы (раз на участок, пока идём по нему)
+    private void Detour(Position at, NavRoute route)
+    {
+        if (_leg == _goal || _legChecked || _detour is not null)
+            return;
+        var straight = Flat(at, _leg);
+        var unknown = route.Status == NavRouteStatus.TooLong;
+        if (straight < LegNear || !unknown && (route.Length <= DetourRatio * straight || route.Length - straight <= DetourMin))
+            return;
+        _legChecked = true;
+        float dx = (_leg.X - at.X) / straight, dy = (_leg.Y - at.Y) / straight;
+        var tries = new List<(Position, bool, Task<NavRoute>)>();
+        if (Flat(at, _goal) <= DetourGoal)
+            tries.Add((_goal, true, _map.FindPath(at, _goal, _costs)));
+        foreach (var angle in DetourAngles)
+        {
+            double a = angle * Math.PI / 180, cos = Math.Cos(a), sin = Math.Sin(a);
+            var point = LegPoint(at.X + (float)(dx * cos - dy * sin) * straight, at.Y + (float)(dx * sin + dy * cos) * straight, at.Height);
+            tries.Add((point, false, _map.FindPath(at, point, _costs)));
+        }
+        _detour = (_leg, unknown ? float.MaxValue : Score(route), tries);
+    }
+
+    // Мерило пути участка: его длина + прямая от конца до цели
+    private float Score(NavRoute route) => route.Length + Flat(route.Points[route.Points.Count - 1].At, _goal);
+
+    // Обходы посчитаны — короче заметно: точка участка — конец лучшего (или сама цель)
+    private void CollectDetour()
+    {
+        if (_detour is not { } detour || detour.Tries.Any(t => !t.Route.IsCompleted))
+            return;
+        _detour = null;
+        // Участок сменился, пока считали (дошли, точка в скале — ближе) — ответ не про него
+        if (detour.Leg != _leg)
+            return;
+        var best = detour.Tries
+            .Where(t => t.Route.Status == TaskStatus.RanToCompletion && t.Route.Result is { HasPath: true, Status: NavRouteStatus.Found or NavRouteStatus.Nearest })
+            .Select(t => (t.At, t.Goal, Route: t.Route.Result, Score: Score(t.Route.Result)))
+            .OrderBy(t => t.Score).FirstOrDefault();
+        var was = detour.Score == float.MaxValue ? "не посчитался" : $"{detour.Score:0} м";
+        if (best.Route is null || best.Score >= detour.Score * DetourGain)
+        {
+            Log($"Участок: путь к точке на прямой длинный ({was}), обхода короче нет");
+            return;
+        }
+        if (best.Goal && best.Route.Status == NavRouteStatus.Found)
+            (_leg, _toGoal, _goalDirect) = (_goal, true, true);
+        else
+            _leg = best.Route.Points[best.Route.Points.Count - 1].At;
+        (_force, _deep, _legDone) = (true, false, false);
+        Log($"Участок: путь к точке на прямой {was} — {(best.Goal ? "к самой цели" : "в обход")}: {best.Route.Length:0} м пути + "
+            + $"{best.Score - best.Route.Length:0} м до цели по прямой");
     }
 
     private bool Better(NavRoute route, float oldCost)
@@ -687,7 +752,7 @@ public sealed class GroundDrive : IDrive
     private void Legs(Position at, bool swim)
     {
         var left = Flat(at, _goal);
-        if (left <= LegLength || _toGoal && left <= LegLength + LegBack)
+        if (left <= LegLength || _toGoal && (_goalDirect || left <= LegLength + LegBack))
         {
             // От участков — к самой цели: поиск заново с обычного (цель сдвинулась — нет)
             if (!_toGoal)
@@ -721,7 +786,7 @@ public sealed class GroundDrive : IDrive
             reach = d;
         }
         var length = reach >= LegNear ? reach : LegLength;
-        (_leg, _deep) = (LegPoint(at.X + dx * length, at.Y + dy * length, at.Height), false);
+        (_leg, _deep, _legChecked) = (LegPoint(at.X + dx * length, at.Y + dy * length, at.Height), false, false);
         var next = Math.Min(left, length + LegLength);
         _map.Want(LegPoint(at.X + dx * next, at.Y + dy * next, at.Height));
         _force = true;

@@ -708,6 +708,58 @@ public class GroundDriveTests
         Assert.True(map.Asked.Take(second).Any(a => a.Deep));
     }
 
+    // Случай с живого клиента: цель в 466 м, точка участка на прямой (192 м) — на плато: обычный поиск не укладывается, глубокий — 2471 м
+    // в обход ущелья; правее прямой на 45° — 219 м, и от неё к цели напрямик. Сама цель вне сетки, пока до неё дальше 200 м
+    private static readonly Position BridgeStart = At(-1146.9f, 356.1f), BridgeGoal = At(-1364.6f, -56.4f), Plateau = At(-1236.5f, 186.3f);
+
+    private static ScriptMap BridgeMap(Func<Position, bool>? onPlateau = null)
+    {
+        ScriptMap map = null!;
+        onPlateau ??= to => to.HorizontalDistanceTo(Plateau) <= 60;
+        map = new ScriptMap
+        {
+            PathTo = (from, to) => onPlateau(to)
+                ? map.Asked[map.Asked.Count - 1].Deep
+                    ? ScriptMap.Route(from, NavRouteStatus.Found, 1, (-700, 450), (-900, 150), (to.X, to.Y))
+                    : ScriptMap.Route(from, NavRouteStatus.TooLong, 1, (from.X + 1, from.Y))
+                : to.HorizontalDistanceTo(BridgeGoal) < 1 && from.HorizontalDistanceTo(to) > 210
+                    ? NavRoute.Fail(NavRouteStatus.GoalOff, "цель вне сетки: пола сетки ближе 15 м нет")
+                    : ScriptMap.Route(from, NavRouteStatus.Found, 1, (to.X, to.Y)),
+        };
+        return map;
+    }
+
+    [Fact]
+    public void LegOnPlateau_DetourBesideLineInsteadOfLongWayRound()
+    {
+        var map = BridgeMap();
+        var body = new FakeBody(Bricks.Flat(0), BridgeStart);
+        var run = new DriveRun(new GroundDrive(map, Bricks.Flat(0), BridgeGoal), body);
+        var farthest = float.MinValue;
+
+        var state = run.Go(200, _ => farthest = Math.Max(farthest, body.At.X));
+
+        Assert.Equal(DriveStatus.Arrived, state.Status);
+        // Не ушёл в обход ущелья (там x до −700) и дошёл за время пути ~600 м, а не 2,5 км
+        Assert.True(farthest < -1100, $"x до {farthest}\n{run.Text}");
+        Assert.True(run.Time < 160, $"{run.Time} с\n{run.Text}");
+        Assert.Single(run.Log, l => l.StartsWith("Участок: путь к точке на прямой") && l.Contains("в обход"));
+    }
+
+    [Fact]
+    public void LegLongEverywhere_KeepsLegAndAsksDetoursOncePerLeg()
+    {
+        // Длинно и к точкам в стороне — остаётся точка на прямой, обходы спрошены один раз (не каждый пересчёт)
+        var map = BridgeMap(to => to.HorizontalDistanceTo(BridgeStart) > 150 && to.HorizontalDistanceTo(BridgeGoal) > 1);
+        var body = new FakeBody(Bricks.Flat(0), BridgeStart);
+        var run = new DriveRun(new GroundDrive(map, Bricks.Flat(0), BridgeGoal), body);
+
+        run.Go(10);
+
+        Assert.Single(run.Log, l => l.Contains("обхода короче нет"));
+        Assert.Equal(4, map.Asked.Count(a => !a.Deep && a.To.HorizontalDistanceTo(BridgeStart) is > 150 and < 250 && a.To.HorizontalDistanceTo(Plateau) > 5));
+    }
+
     [Fact]
     public void TooLongSearchWithoutProgressFailsAtOnce()
     {
