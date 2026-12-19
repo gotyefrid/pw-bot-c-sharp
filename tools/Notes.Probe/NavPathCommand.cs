@@ -21,13 +21,15 @@ namespace Notes.Probe;
 internal static class NavPathCommand
 {
     public const string Usage =
-        "  nav path X1 Y1 H1 X2 Y2 H2 | here X Y H [PID] [файл.html] [--store папка] [--game папка] [--build] [--jumps] [--no-descents]\n"
+        "  nav path X1 Y1 H1 X2 Y2 H2 | here X Y H [PID] [файл.html] [--store папка] [--game папка] [--build] [--jumps] [--no-descents] [--iter N]\n"
         + "            путь по навсетке\n"
         + "            (только расчёт): состояние места, загрузка квадратов, поиск, длина, секунды, точки с видом пола и «сетка − Местность»\n"
         + "            по высоте; высота 0 — пол по Местности; here — от перса (память только читается), NPC и агр мобов вокруг;\n"
         + "            --mob X Y R — ненастоящий агрессивный моб с агром R м (обход агра без похода к мобам; можно несколько);\n"
         + "            --build — недостроенный квадрат построить в этом процессе перед поиском; --jumps — с прыжками (без него не прыгает),\n"
-        + "            --no-descents — без спусков с края; переход в пути — строкой (вид, по высоте, длина, время)";
+        + "            --no-descents — без спусков с края; --iter N — предел шагов A* (у бота 40000; время — 30 с вместо 300 мс):\n"
+        + "            режется ли путь пределом;\n"
+        + "            переход в пути — строкой (вид, по высоте, длина, время)";
 
     // Картинка — место вокруг пути с запасом, м
     private const float PictureMargin = 30;
@@ -37,8 +39,11 @@ internal static class NavPathCommand
         // --mob X Y R — ненастоящий агрессивный моб; высота — пол по Местности
         var fakeMobs = new List<(float X, float Y, float R)>();
         var rest = new List<string>();
+        int? limit = null;
         for (var i = 0; i < words.Count; i++)
-            if (words[i] == "--mob" && i + 3 < words.Count && Number(words[i + 1]) is { } mx && Number(words[i + 2]) is { } my
+            if (words[i] == "--iter" && i + 1 < words.Count && int.TryParse(words[i + 1], out var n))
+                (limit, i) = (n, i + 1);
+            else if (words[i] == "--mob" && i + 3 < words.Count && Number(words[i + 1]) is { } mx && Number(words[i + 2]) is { } my
                 && Number(words[i + 3]) is { } mr)
             {
                 fakeMobs.Add((mx, my, mr));
@@ -50,6 +55,8 @@ internal static class NavPathCommand
         var here = words.FirstOrDefault() == "here";
         var build = words.Contains("--build");
         var costs = Costs(words);
+        if (limit is { } most)
+            costs = costs with { MaxIterations = most, MaxTime = TimeSpan.FromSeconds(30) };
         var file = words.FirstOrDefault(w => w.EndsWith(".html", StringComparison.OrdinalIgnoreCase)) ?? "navpath.html";
         // Число — PID запущенного клиента, а не координата
         var clients = here ? NativeWindows.FindClientProcesses() : [];
