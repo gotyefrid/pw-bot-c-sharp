@@ -1583,8 +1583,21 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     /// </summary>
     internal Notes.Core.Brain.QuestOrders QuestOrders { get; } = new();
 
-    /// <summary>Кнопка «Задания» вверху окна: открыть в браузере страницу этой вкладки (кнопки у заданий — правила для бота).</summary>
+    /// <summary>
+    /// Кнопка «Задания» вверху окна: открыть в браузере страницу заданий (кнопки у заданий — правила для бота). Персонаж в группе —
+    /// страница группы, одна и та же с любого участника: её держит вкладка лидера (не подключена — первая подключённая по порядку группы).
+    /// </summary>
     public ICommand QuestPageCommand => _questPageCommand ??= new RelayCommand(OpenQuestPage, () => IsConnected);
+
+    // Чья вкладка держит страницу: вне группы — своя; в группе — лидера или первого подключённого по порядку группы
+    private CharacterTab PageHost()
+    {
+        if (CharacterNick is not { } nick || _groupBook.Of(nick) is not { } group)
+            return this;
+        var tabs = AllTabs();
+        return group.Members.Select(n => tabs.FirstOrDefault(t => t.IsConnected && string.Equals(t.CharacterNick, n, StringComparison.OrdinalIgnoreCase)))
+            .FirstOrDefault(t => t is not null) ?? this;
+    }
 
     public void OpenQuestPage()
     {
@@ -1594,20 +1607,10 @@ public sealed class CharacterTab : ObservableObject, IDisposable
             return;
         }
 
-        try
-        {
-            _questPage ??= new Notes.Core.Control.PageServer(Notes.App.Quests.QuestPage.Text(),
-                () => Notes.App.Quests.QuestPageState.Build(this), command => Notes.App.Quests.QuestCommands.Page(this, command),
-                [Notes.Core.Control.QuestCommand.Name, Notes.Core.Control.GroupCommand.Name], _log);
-        }
-        catch (Exception e)
-        {
-            _log.Warning($"Задания в браузере не открылись: {e.Message}");
+        var host = PageHost();
+        if (host.ServeQuestPage() is not { } url)
             return;
-        }
-
-        var url = _questPage.Url;
-        _log.Info($"Задания в браузере: {url}");
+        _log.Info(host == this ? $"Задания в браузере: {url}" : $"Задания группы в браузере (страница у вкладки {host.CharacterNick}): {url}");
         try
         {
             System.Diagnostics.Process.Start(url);
@@ -1615,6 +1618,23 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
             _log.Warning($"Браузер не открылся ({e.Message}) — откройте адрес сами: {url}");
+        }
+    }
+
+    // Сервер страницы этой вкладки (запускается при первом открытии); не вышло — null, причина в логе
+    private string? ServeQuestPage()
+    {
+        try
+        {
+            _questPage ??= new Notes.Core.Control.PageServer(Notes.App.Quests.QuestPage.Text(),
+                (string? who) => Notes.App.Quests.QuestPageState.Build(this, who), command => Notes.App.Quests.QuestCommands.Page(this, command),
+                [Notes.Core.Control.QuestCommand.Name, Notes.Core.Control.GroupCommand.Name], _log);
+            return _questPage.Url;
+        }
+        catch (Exception e)
+        {
+            _log.Warning($"Задания в браузере не открылись: {e.Message}");
+            return null;
         }
     }
 

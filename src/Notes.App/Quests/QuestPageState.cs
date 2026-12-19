@@ -15,18 +15,37 @@ namespace Notes.App.Quests;
 /// <summary>
 /// Снимок для страницы заданий: то, что бот уже читает, — журнал, доступные, карточка текущего задания, награда по классу, пати и
 /// хвост лога, — и правила игрока. План, отложенное и «не берутся» — настоящие, от работающего бота (<see cref="IQuestReport"/>);
-/// бот стоит — прикидка по тем же правилам. Ничего не меняет и не ищет новых полей в клиенте.
+/// бот стоит — прикидка по тем же правилам. Ничего не меняет и не ищет новых полей в клиенте. Персонаж в группе — страница группы:
+/// блок <c>team</c> (<see cref="TeamJson"/>) в <c>party.group</c>, общий журнал группы; <c>who</c> — задания участника своей группы.
 /// </summary>
 internal static class QuestPageState
 {
     // Что берём из окна одним заходом в его поток: правила (копии — окно их правит), команды запуска и отчёт бота
-    private sealed record UiState(QuestSettings Rules, QuestOrderState Orders, QuestReport? Report, string Status, bool Running, string Mode, string Tab, JObject? Group);
+    private sealed record UiState(QuestSettings Rules, QuestOrderState Orders, QuestReport? Report, string Status, bool Running, string Mode, string Tab, JObject? Group,
+        IReadOnlyList<(string Nick, CharacterTab Tab)> Mates);
 
-    public static JObject Build(CharacterTab tab)
+    /// <param name="who">Участник группы, чьи задания показать (null — эта вкладка, в группе — вся группа); не из группы — отказ.</param>
+    public static JObject Build(CharacterTab tab, string? who = null)
     {
         try
         {
-            return BuildCore(tab);
+            if (who is null)
+                return BuildCore(tab, mine: true);
+            var found = ControlCommands.OnUi(() =>
+            {
+                var nick = tab.GroupService.PageMember(tab.CharacterNick ?? "", who);
+                return Tuple.Create(nick, tab.AllTabs().FirstOrDefault(t => string.Equals(t.CharacterNick, nick, StringComparison.OrdinalIgnoreCase)));
+            });
+            var (member, target) = (found.Item1, found.Item2);
+            if (target is null)
+                return Problem($"{member}: вкладки персонажа в окне нет");
+            var view = BuildCore(target, mine: false);
+            view["who"] = member;
+            return view;
+        }
+        catch (ControlException e)
+        {
+            return Problem(e.Message);
         }
         catch (Exception e)
         {
@@ -36,7 +55,8 @@ internal static class QuestPageState
 
     private static JObject Problem(string text) => new() { ["ok"] = false, ["problem"] = text };
 
-    private static JObject BuildCore(CharacterTab tab)
+    // mine — страница этой вкладки (в группе — «вся группа»: с общим журналом); иначе — участник, выбранный в полоске
+    private static JObject BuildCore(CharacterTab tab, bool mine)
     {
         if (tab.Connection is not { } conn)
             return Problem("Клиент не подключён");
@@ -49,7 +69,8 @@ internal static class QuestPageState
 
         var ui = ControlCommands.OnUi(() => new UiState(
             Copy(tab.Settings.Quests), tab.QuestOrders.State, tab.IsRunning ? conn.Bot?.Brain.Part<IQuestReport>()?.Report : null,
-            tab.BotState, tab.IsRunning, BotModes.Title(tab.Mode), tab.TabTitle, GroupOf(tab)));
+            tab.BotState, tab.IsRunning, BotModes.Title(tab.Mode), tab.TabTitle, GroupOf(tab),
+            mine && tab.GroupId > 0 ? tab.AllTabs().Where(t => t.GroupId == tab.GroupId && t.CharacterNick is not null).Select(t => (t.CharacterNick!, t)).ToList() : []));
 
         var view = new JObject
         {
@@ -66,6 +87,8 @@ internal static class QuestPageState
             ["party"] = Party(world, ui.Group),
             ["log"] = Log(tab),
         };
+        if (ui.Mates.Count > 0)
+            view["groupLog"] = GroupLog(ui.Mates);
 
         if (world.Quests is not { } taken)
         {
@@ -331,16 +354,31 @@ internal static class QuestPageState
         };
     }
 
-    // Журнал: строки заданий из общего лога — тем же текстом, что бот пишет в окно и файл
-    private static JArray Log(CharacterTab tab)
+    // Журнал группы: строки заданий и общего шага («Группа N: …») всех участников, с ником, по времени
+    private static JArray GroupLog(IReadOnlyList<(string Nick, CharacterTab Tab)> mates)
     {
-        static bool QuestLine(LogEntry e) =>
+        var lines = mates.SelectMany(m => m.Tab.RecentLog(300).Where(e => QuestLine(e) || e.Message.StartsWith("Группа ", StringComparison.Ordinal))
+                .Select(e => (m.Nick, Entry: e)))
+            .OrderBy(x => x.Entry.Time).ToList();
+        return new JArray(lines.Skip(Math.Max(0, lines.Count - 150)).Select(x => new JObject
+        {
+            ["time"] = x.Entry.Time.ToString("HH:mm"),
+            ["level"] = x.Entry.Level.ToString(),
+            ["who"] = x.Nick,
+            ["text"] = x.Entry.Message,
+        }));
+    }
+
+    private static bool QuestLine(LogEntry e) =>
             e.Message.StartsWith("Задание", StringComparison.Ordinal)
             || e.Message.StartsWith("Задания:", StringComparison.Ordinal)
             || e.Message.StartsWith("NPC ", StringComparison.Ordinal)
             || e.Message.StartsWith("Скрипт задания", StringComparison.Ordinal)
             || e.Message.IndexOf("не убить за", StringComparison.Ordinal) >= 0;
 
+    // Журнал: строки заданий из общего лога — тем же текстом, что бот пишет в окно и файл
+    private static JArray Log(CharacterTab tab)
+    {
         var lines = tab.RecentLog(300).Where(QuestLine).ToList();
         return new JArray(lines.Skip(Math.Max(0, lines.Count - 100)).Select(e => new JObject
         {

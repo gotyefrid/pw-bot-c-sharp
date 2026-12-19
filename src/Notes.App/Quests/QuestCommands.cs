@@ -26,16 +26,27 @@ internal static class QuestCommands
         var scope = request["scope"] is { Type: not JTokenType.Null } scopeToken ? scopeToken.Type == JTokenType.String ? (string)scopeToken! : "" : "group";
         if (scope is not ("me" or "group"))
             throw new ControlException("Не понял команду: scope — me или group");
-        var reply = Apply(tab, request, who);
         if (scope == "me" || request["do"] is null or { Type: JTokenType.Null } || tab.GroupId == 0)
-            return reply;
+            return Apply(tab, request, who);
 
+        // Всей группе: у кого задания нет — мимо (и у этой вкладки тоже: страница группы показывает задания всех); ни у кого — ошибка
+        JObject? reply = null;
+        ControlException? refused = null;
+        try
+        {
+            reply = Apply(tab, request, who);
+        }
+        catch (ControlException e)
+        {
+            refused = e;
+        }
         var group = new JArray();
         foreach (var other in tab.AllTabs().Where(t => t != tab && t.GroupId == tab.GroupId))
         {
             try
             {
-                Apply(other, request, $"{who} (для группы)");
+                var done = Apply(other, request, $"{who} (для группы)");
+                reply ??= done;
                 group.Add(other.CharacterNick);
             }
             catch (ControlException)
@@ -48,6 +59,8 @@ internal static class QuestCommands
                 other.WindowLog.Warning($"{who} (для группы): не вышло — {e.Message}");
             }
         }
+        if (reply is null)
+            throw refused!;
         reply["group"] = group;
         return reply;
     }
@@ -73,10 +86,19 @@ internal static class QuestCommands
 
     /// <summary>
     /// Вход страницы заданий: обработчик запроса канала для <see cref="PageServer"/> (какие команды страница может слать, проверяет
-    /// сервер). Вкладку выбирает сервер вкладки, а не запрос.
+    /// сервер). Вкладку выбирает сервер вкладки, а не запрос; <c>who</c> — участник своей группы, выбранный в полоске: правило — ему одному.
     /// </summary>
     public static JToken? Page(CharacterTab tab, JObject request)
-        => ControlCommands.OnUi(() => (string?)request["command"] == GroupCommand.Name
-            ? tab.GroupService.Run(GroupCommand.Parse(request), "Страница заданий", tab.CharacterNick ?? "")
-            : Rule(tab, request, "Страница заданий"));
+        => ControlCommands.OnUi(() =>
+        {
+            if ((string?)request["command"] == GroupCommand.Name)
+                return tab.GroupService.Run(GroupCommand.Parse(request), "Страница заданий", tab.CharacterNick ?? "");
+            var who = request["who"]?.Type == JTokenType.String ? (string?)request["who"] : null;
+            if (tab.GroupService.PageMember(tab.CharacterNick ?? "", who) is not { } member)
+                return Rule(tab, request, "Страница заданий");
+            var target = tab.AllTabs().FirstOrDefault(t => string.Equals(t.CharacterNick, member, StringComparison.OrdinalIgnoreCase))
+                         ?? throw new ControlException($"{member}: вкладки персонажа в окне нет");
+            request["scope"] = "me";
+            return Rule(target, request, "Страница заданий");
+        });
 }
