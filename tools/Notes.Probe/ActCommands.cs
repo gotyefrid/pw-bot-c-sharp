@@ -45,6 +45,7 @@ internal static class ActCommands
           act npc-back           закрыть окно разговора с NPC, как кнопкой «Назад» (разговор сервер помнит)
           act npc-choose НОМЕР   ответить вариантом окна NPC (с 1, как в ui) — и на задание-сообщение без NPC рядом
           act revive-town        встать в ближайшем городе после смерти, как кнопкой «Ближний город» окна смерти
+          act revive-accept      принять воскрешение, как кнопкой «Принять» окна смерти (воскрешают — в snapshot «воскрешают: да»)
           act quest-return НОМЕР [НАГРАДА]  сдать задание NPC, с которым начат разговор (после npc-hello); номер — из quests,
                                 награда на выбор — с 1, как в окне (по умолчанию первая)
           act npc-learn НОМЕР     выучить скилл у NPC, с которым начат разговор (после npc-hello); учебник сервер берёт из сумки
@@ -75,6 +76,7 @@ internal static class ActCommands
           act bank-take ЯЧ_БАНКА ЯЧ_СУМКИ  взять стопку из банка в пустую ячейку сумки (банк открыт)
           act attack            обычная атака текущей цели
           act skill [id]        скилл пакетом по текущей цели (по умолчанию атакующий)
+          act skill ID --on НИК скилл пакетом по участнику пати или себе (часть ника): лечение, воскрешение трупа
           act skill-approach [id]  скилл «как кнопкой»: подойти и скастовать
           act skill-self [id]   скилл пакетом без цели (по умолчанию воскрешение пета, без проверки «пет мёртв»)
           act potion-hp / potion-mp   выпить самую слабую подходящую банку
@@ -668,6 +670,9 @@ internal static class ActCommands
             case "revive-town":
                 return new ReviveInTownAction();
 
+            case "revive-accept":
+                return new ReviveAcceptAction();
+
             case "npc-bank":
                 return new NpcOpenBankAction();
 
@@ -806,6 +811,14 @@ internal static class ActCommands
 
             case "attack":
                 return new NormalAttackAction();
+
+            case "skill" when Array.IndexOf(args, "--on") is var at && at >= 0:
+                // По участнику пати (и мёртвому — воскрешение): WID из записи пати, в цель не берём
+                var onNick = at + 1 < args.Length ? args[at + 1] : null;
+                problem = number is null || onNick is null ? "нужно: act skill НОМЕР --on НИК (участник пати или сам персонаж)" : $"в пати нет «{onNick}»";
+                var onMate = number is null || onNick is null ? default
+                    : PartyHp.Of(w, "").FirstOrDefault(m => m.Mate.Name.IndexOf(onNick, StringComparison.OrdinalIgnoreCase) >= 0);
+                return onMate.Mate is null ? null : new SkillAction(number!.Value, onMate.Mate.Wid, approach: false, $"скилл {number} → {onMate.Mate.Name}");
 
             case "skill":
                 if (w.Host.TargetWid == 0)
