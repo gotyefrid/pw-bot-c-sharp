@@ -178,7 +178,41 @@
   .problem .qtitle{color:var(--bad)}
   [hidden]{display:none!important}
 
+  /* Страница группы: полоска участников, роли в шаге, таблица «задание × участник» */
+  .strip{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px;position:sticky;top:6px;z-index:20}
+  .gmark{width:20px;height:20px;border-radius:5px;background:var(--accent);color:#fff;font-size:11.5px;font-weight:700;
+         display:inline-flex;align-items:center;justify-content:center}
+  .mem{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border);background:#fff;border-radius:8px;
+       padding:5px 10px;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;color:var(--ink)}
+  .mem.on{border-color:var(--accent);box-shadow:0 0 0 2px #DDE3FC}
+  .mem .lvl{font-weight:600;color:#9099AA;font-size:11.5px}
+  .mem .dot{color:var(--good)} .mem .dot.off{color:var(--bad)} .mem .dot.idle{color:#C2C9D6}
+  .crown{color:var(--warn)}
+  .pill.wait{background:#EEF1FE;color:var(--accent)}
+  .pill.red{background:#FDECEC;color:var(--bad)}
+  .banner{border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:12.5px;font-weight:600;background:#EEF1FE;color:var(--accent)}
+  .roles{margin-top:12px;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+  .rrow{display:grid;grid-template-columns:120px 150px minmax(0,1fr) 80px;gap:10px;align-items:center;padding:8px 11px;
+        border-top:1px solid #F0F2F6;font-size:12.5px}
+  .rrow:first-child{border-top:0}
+  .rrow.head{background:#F7F8FB;font-size:11px;font-weight:600;color:var(--muted);padding:6px 11px}
+  .rrow .nm{font-weight:600;display:flex;align-items:center;gap:5px}
+  .rrow .dist{text-align:right;color:var(--muted);font-size:11.5px}
+  .tq{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:10px;align-items:start;padding:9px 0;border-top:1px solid #F0F2F6}
+  .tq:first-child{border-top:0}
+  .tq .num{font-size:11.5px;font-weight:600;color:#9AA3B4;text-align:center;padding-top:2px}
+  .tq .t{font-size:13px;font-weight:600}
+  .tq .m{font-size:12px;color:var(--muted);margin-top:2px}
+  .tq .qact{margin-top:3px}
+  .mxwrap{border:1px solid var(--border);border-radius:10px;overflow:auto;background:#fff}
+  table.mx{width:100%;border-collapse:collapse;font-size:12.5px}
+  table.mx th{font-size:11px;font-weight:600;color:var(--muted);text-align:left;padding:6px 8px;background:#F7F8FB;white-space:nowrap}
+  table.mx td{padding:8px;border-top:1px solid #F0F2F6;vertical-align:top}
+  table.mx td.qn{font-weight:600}
+  table.mx .cw{display:block;font-size:11.5px;color:var(--muted);margin-top:2px;font-weight:400}
+
   @media(max-width:980px){
+    .rrow{grid-template-columns:100px 120px minmax(0,1fr)} .rrow .dist{display:none}
     .now-grid,.grid2{grid-template-columns:1fr}
     .prow{grid-template-columns:22px minmax(120px,1fr) minmax(160px,1.2fr)}
     .prow .dist{display:none}
@@ -203,7 +237,7 @@
 
   <header class="top">
     <div>
-      <h1>Задания</h1>
+      <h1 id="h1">Задания</h1>
       <div class="sub" id="sub">Выполнение квестов</div>
     </div>
     <div class="top-right">
@@ -212,7 +246,11 @@
     </div>
   </header>
 
-  <div class="card charbar">
+  <!-- Полоска участников группы: «Вся группа» — общий шаг и задания всех; участник — его личные задания -->
+  <div class="strip" id="strip" hidden></div>
+  <div class="banner" id="whoBanner" hidden></div>
+
+  <div class="card charbar" id="charbar">
     <span class="title">Персонаж</span>
     <span class="cname" id="cname">—</span>
     <span class="tag" id="cmode" hidden></span>
@@ -240,6 +278,40 @@
       <div class="muted small">Страница читает то же, что и бот: журнал, доступные, план и пати. Если задания не читаются — включите режим «Выполнение квестов».</div>
     </div>
 
+    <!-- Общий шаг группы -->
+    <div class="now-grid" id="teamNow" hidden>
+      <div class="card">
+        <div class="title">ОБЩИЙ ШАГ</div>
+        <div class="row" style="margin:6px 0">
+          <span class="pill" id="tPhase"><span class="dot"></span><span id="tPhaseText"></span></span>
+          <span class="tag" id="tRow" hidden></span>
+        </div>
+        <div class="qtitle" id="tTitle">—</div>
+        <div class="muted small" id="tSub"></div>
+        <div class="row small" style="margin-top:8px" id="tHintRow" hidden><span class="muted" id="tHint"></span></div>
+        <div class="roles" id="tRoles" hidden></div>
+        <div class="why" id="tWhy" hidden>
+          <div class="title">Почему этот шаг</div>
+          <ul id="tWhyList"></ul>
+        </div>
+        <div class="note" id="tLost" hidden></div>
+        <div class="note" id="tNotTaken" hidden></div>
+        <div class="row" id="tActions" style="margin-top:12px;gap:2px"></div>
+      </div>
+      <div class="stack">
+        <div class="card">
+          <div class="title">ДАЛЬШЕ</div>
+          <div id="tNext"></div>
+          <button class="btn flat" type="button" data-go="queue">вся очередь</button>
+        </div>
+        <div class="card">
+          <div class="title">КАК ИДЁТ ШАГ</div>
+          <div class="note" style="margin-top:6px" id="tHow"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="personalNow">
     <div class="card" id="emptyNow" hidden style="margin-bottom:10px">
       <span class="title">Сейчас</span>
       <div class="qtitle" style="font-size:15px">Нечего делать</div>
@@ -314,10 +386,22 @@
       </div>
 
     </div>
+    </div>
   </section>
 
   <!-- ==================== ОЧЕРЕДЬ ==================== -->
   <section class="panel" id="p-queue">
+    <div class="card" id="teamQueue" hidden>
+      <div class="row" style="margin-bottom:4px">
+        <span class="title">ОЧЕРЕДЬ ГРУППЫ</span>
+        <span class="muted small">идёт время → «сейчас» и закреплённые → догоняющие → общие → то, до чего кто-то ещё не дошёл</span>
+      </div>
+      <div id="tQueue"></div>
+      <div class="muted" style="font-size:11.5px;margin-top:8px">
+        Кнопки ставят правило всем участникам; только одному — выберите его в полоске сверху.
+      </div>
+    </div>
+
     <div class="card" id="emptyQueue" hidden>
       <span class="title">Очередь</span>
       <div class="qtitle" style="font-size:15px">Очередь пуста</div>
@@ -344,7 +428,25 @@
 
   <!-- ==================== ВСЕ ЗАДАНИЯ ==================== -->
   <section class="panel" id="p-all">
-    <div class="card">
+    <div id="teamAll" hidden>
+      <div class="sect">
+        <div class="sect-head"><h3>Взятые</h3><span class="cnt" id="tTakenCnt">0</span><span class="hint">у кого в журнале и что у каждого</span></div>
+        <div class="mxwrap" id="tTaken"></div>
+      </div>
+      <div class="sect">
+        <div class="sect-head"><h3>Ещё не взятые</h3><span class="cnt" id="tOtherCnt">0</span><span class="hint">кто может взять, а кому игра не даёт и почему</span></div>
+        <div class="mxwrap" id="tOther"></div>
+      </div>
+      <div class="sect">
+        <div class="sect-head"><h3>Группа не берёт</h3><span class="cnt" id="tSkipCnt">0</span><span class="hint">ждём, пока смогут, или не по уровню младшему</span></div>
+        <div class="list" id="tSkip"></div>
+      </div>
+      <div class="muted" style="font-size:11.5px;margin:0 2px">
+        Строка — задание из планов участников, колонка — участник. Его журнал, награда и отложенные — щёлкните его в полоске сверху.
+      </div>
+    </div>
+
+    <div class="card" id="personalAll">
       <div class="muted" style="font-size:11.5px;margin:0 2px 12px">
         Журнал, доступные задания, то, что бот отложил или не берёт (с причиной), и список «не брать». Кнопки у заданий меняют порядок дел бота.
       </div>
@@ -393,8 +495,8 @@
       <div id="partyGroup"></div>
       <div id="partyList"></div>
       <div class="note">
-        <b>Это всё, что бот знает о пати:</b> имя, уровень, класс, HP/MP и расстояние. Задания каждого
-        персонажа — в его вкладке. Общего плана и синхронизации квестов пока нет.
+        <b>Это всё, что бот знает о пати:</b> имя, уровень, класс, HP/MP и расстояние. Общий шаг группы — во вкладке «Сейчас»,
+        задания одного участника — щёлкните его в полоске сверху.
       </div>
       <div class="note" style="margin-top:6px">
         Расы в снимке нет — поэтому иконок рас нет, только класс.
@@ -420,6 +522,11 @@
   <!-- ==================== НАСТРОЙКИ ==================== -->
   <section class="panel" id="p-settings">
     <div class="grid2">
+
+      <div class="card">
+        <span class="title">Группа</span>
+        <div id="groupSettings"></div>
+      </div>
 
       <div class="card">
         <span class="title">Не брать никогда</span>
@@ -489,25 +596,6 @@
         </div>
       </div>
 
-      <div class="card">
-        <span class="title">Группа</span>
-        <div class="set">
-          <div><div class="tt">Синхронизации квестов нет</div>
-            <div class="d">Каждый персонаж идёт своим планом. Режим «Следовать» — отдельный и в эту
-              вкладку не входит.</div></div>
-          <span class="tag">пока нет</span>
-        </div>
-        <div class="set">
-          <div><div class="tt">Пати видно целиком</div>
-            <div class="d">Имя, уровень, класс, HP/MP, расстояние. Задания участников — в их вкладках.</div></div>
-          <span class="tag ok">есть</span>
-        </div>
-        <div class="set">
-          <div><div class="tt">Расы нет</div>
-            <div class="d">В снимке мира нет расы — иконок рас пока не будет.</div></div>
-          <span class="tag red">нет поля</span>
-        </div>
-      </div>
 
     </div>
   </section>
@@ -524,7 +612,9 @@
     const $ = id => document.getElementById(id);
     // Ключ вписывает сервер при выдаче страницы: без него команды отклоняются (чужой сайт его не видит)
     const TOKEN = "__NOTES_TOKEN__";
-    const state = { data: null, key: null, open: {}, downAt: 0, askRemove: null };
+    // who — участник группы, выбранный в полоске (null — «вся группа» или страница одиночки)
+    // (адрес страницы ?who=НИК#вкладка — сразу участник и вкладка: ссылку можно сохранить)
+    const state = { data: null, key: null, open: {}, downAt: 0, askRemove: null, who: new URLSearchParams(location.search).get("who") || null, lastGroup: null };
     // Пока кнопка мыши нажата, страницу не перерисовываем: иначе нажатие на кнопке, которую пересоздали, теряется
     document.addEventListener("pointerdown", () => { state.downAt = Date.now(); });
     document.addEventListener("pointerup", () => { state.downAt = 0; });
@@ -574,7 +664,8 @@
         const r = await fetch("/command", {
           method: "POST", cache: "no-store",
           headers: { "Content-Type": "application/json", "X-Notes-Token": TOKEN },
-          body: JSON.stringify(Object.assign({ command: command || "quest_rule" }, body)),
+          // Выбран участник — правило ему одному; иначе — всей группе (одиночке — ему)
+          body: JSON.stringify(Object.assign({ command: command || "quest_rule" }, !command && state.who ? { who: state.who } : {}, body)),
         });
         const j = await r.json().catch(() => ({ ok: false, error: "HTTP " + r.status }));
         showMsg(j.ok ? (j.result && j.result.done) || "Готово" : (j.error || "HTTP " + r.status), !j.ok);
@@ -640,6 +731,7 @@
     function ok0(s) { return s.ok !== false; }
 
     function renderNow(s) {
+      renderTeamNow(s);
       const n = s.now;
       show("nowCard", !!n);
       show("questCard", !!(n && n.quest));
@@ -793,8 +885,10 @@
     function renderQueue(s) {
       const plan = s.plan || { steps: [], notes: [] };
       const steps = plan.steps || [];
-      show("planCard", steps.length > 0);
-      show("emptyQueue", steps.length === 0 && s.ok !== false);
+      const team = groupMode(s);
+      renderTeamQueue(s);
+      show("planCard", !team && steps.length > 0);
+      show("emptyQueue", !team && steps.length === 0 && s.ok !== false);
       show("estimate", s.fromBot === false && steps.length > 0);
       const cur = s.fromBot && s.now && s.now.step ? s.now.step : null;
       clear($("planList"));
@@ -838,6 +932,8 @@
 
     // ── Все задания ───────────────────────────────────────────────────────
     function renderAll(s) {
+      renderTeamAll(s);
+      show("personalAll", !groupMode(s));
       const taken = s.taken || [];
       const avail = s.available || [];
       const skips = s.skips || [];
@@ -1043,7 +1139,8 @@
 
     // ── Журнал ───────────────────────────────────────────────────────────
     function renderLog(s) {
-      const lines = s.log || [];
+      const team = groupMode(s) && s.groupLog;
+      const lines = (team ? s.groupLog : s.log) || [];
       setText("logCount", lines.length ? lines.length + " строк" : "");
       clear($("logList"));
       if (!lines.length) {
@@ -1057,7 +1154,10 @@
         const mk = el("span", "mk" + (level === "Warning" ? " warn" : level === "Error" ? " err" : ""),
           level === "Warning" ? "!" : level === "Error" ? "!!" : "·");
         row.appendChild(mk);
-        row.appendChild(el("div", "txt", e.text || ""));
+        const txt = el("div", "txt");
+        if (e.who) txt.appendChild(el("b", "", e.who + " "));
+        txt.appendChild(document.createTextNode(e.text || ""));
+        row.appendChild(txt);
         $("logList").appendChild(row);
       });
     }
@@ -1093,21 +1193,263 @@
       } else {
         $("nowChips").appendChild(el("span", "muted small", "Нет."));
       }
+      renderGroupSettings(s);
       chips("skipChips", s.skips || [], "never");
       chips("pinChips", rules.pinned || [], "pin");
       chips("forceChips", rules.force || [], "force");
     }
 
+    // ── Группа: полоска, общий шаг, очередь, задания всех ───────────────
+    const ROLE_TONE = { need: "warn", done: "blue", help: "blue", cannot: "red", lost: "red", off: "" };
+    const ROLE_SHORT = { need: "нужен", done: "сделал", help: "помогает", cannot: "не может", lost: "выпал", off: "не в заданиях" };
+    const ROW_WHY = {
+      "идёт время": "У задания идёт время — группа держит его до сдачи.",
+      "сейчас": "У одного из участников нажато «пройти сейчас» — шаг общий, переключились все.",
+      "закреплено": "Закреплено первым у одного из участников — группа делает его раньше остальных.",
+      "догоняем": "Догоняем: кто-то это задание уже прошёл, другому оно ещё нужно — такие шаги идут раньше общих.",
+      "вместе": "Общее: задание нужно нескольким — делаем вместе.",
+      "позже": "Кому-то игра его ещё не даёт — он догонит; остальные делают сейчас.",
+    };
+    function cap(t) { return t ? t[0].toUpperCase() + t.slice(1) : ""; }
+    function groupOf(s) { return (s.party && s.party.group) || null; }
+    function teamOf(s) { const g = groupOf(s); return (g && g.team) || null; }
+    // Страница группы целиком: выбрана «Вся группа» и в заданиях хотя бы двое (иначе — страница персонажа, как у одиночки)
+    function groupMode(s) { const t = teamOf(s); return !state.who && !!t && t.state !== "idle"; }
+    function roleOf(t, nick) { return t && t.step ? (t.step.roles || []).find(r => r.nick === nick) : null; }
+    function pick(who) { state.who = who; state.key = null; state.askRemove = null; tick(); }
+
+    function renderStrip(s) {
+      if (groupOf(s)) state.lastGroup = groupOf(s);
+      else if (!state.who) state.lastGroup = null;
+      const g = groupOf(s) || state.lastGroup;
+      const box = $("strip");
+      clear(box);
+      show("strip", !!g);
+      show("whoBanner", !!g && !!state.who);
+      if (!g) return;
+      if (state.who) setText("whoBanner", "Показаны задания: " + state.who + " — его журнал, его награда по классу, его отложенные. Кнопки правил действуют только на него.");
+      const t = g.team;
+      box.appendChild(el("span", "gmark", String(g.id)));
+      const all = el("button", "mem" + (state.who ? "" : " on"), "Вся группа");
+      all.type = "button";
+      all.addEventListener("click", () => pick(null));
+      box.appendChild(all);
+      g.members.forEach(m => {
+        const b = el("button", "mem" + (state.who === m.nick ? " on" : ""));
+        b.type = "button";
+        b.title = m.text || "";
+        b.appendChild(el("span", "dot" + (m.started ? "" : m.connected ? " off" : " idle")));
+        if (m.leader) b.appendChild(el("span", "crown", "♛"));
+        b.appendChild(document.createTextNode(m.nick));
+        const tm = t && (t.members || []).find(x => x.nick === m.nick);
+        if (tm && tm.level) b.appendChild(el("span", "lvl", String(tm.level)));
+        const r = roleOf(t, m.nick);
+        if (r) b.appendChild(tag(ROLE_SHORT[r.kind] || r.text, ROLE_TONE[r.kind]));
+        b.addEventListener("click", () => pick(m.nick));
+        box.appendChild(b);
+      });
+      box.appendChild(el("span", "spacer"));
+      if (!t) return;
+      const catchUp = (t.queue || []).filter(q => q.row === "догоняем").length;
+      if (catchUp) box.appendChild(tag("догоняем: " + catchUp, "warn"));
+      (t.lost || []).forEach(l => box.appendChild(tag(l.nick + ": " + l.why, "red")));
+      if (t.state === "stopped") box.appendChild(tag("группа остановлена", "red"));
+    }
+
+    function renderTeamNow(s) {
+      const on = groupMode(s);
+      show("teamNow", on);
+      show("personalNow", !on);
+      if (!on) return;
+      const t = teamOf(s), g = groupOf(s), st = t.step;
+      const pill = { work: "run", gather: "wait", hold: "red", stopped: "red" }[t.state] || "stop";
+      $("tPhase").className = "pill " + pill;
+      setText("tPhaseText", t.state === "gather" ? "Сбор у места · " + t.phase.replace(/^сбор /, "")
+        : t.state === "work" ? "Работа"
+        : t.state === "hold" ? "Ждём выпавших · до " + (t.hold ? t.hold.until : "")
+        : t.state === "stopped" ? "Группа остановлена"
+        : "Прикидка");
+      show("tRow", !!st);
+      if (st) {
+        $("tRow").className = "tag " + ({ "догоняем": "warn", "идёт время": "warn", "вместе": "ok", "сейчас": "blue", "закреплено": "blue" }[st.row] || "");
+        setText("tRow", st.row);
+      }
+      setText("tTitle", st ? cap(st.what) : t.state === "stopped" ? "Группа остановлена" : t.state === "hold" ? "Новый шаг не начинаем" : "Общих дел нет");
+      setText("tSub", st ? st.why : "");
+      const hint = t.state === "stopped" ? "Причина: " + (t.phase.replace(/^группа остановлена: /, "")) + ". Боты группы остановлены, в Telegram ушло сообщение — запустите группу снова, когда будет что делать."
+        : t.state === "hold" ? "Ждём: " + t.hold.names + " — до " + t.hold.until + "; начатый шаг доделан, стоим у последнего NPC группы"
+        : t.state === "estimate" ? "Шаг ещё не начат (боты группы стоят или только что запущены) — так группа сделала бы"
+        : "";
+      show("tHintRow", !!hint);
+      setText("tHint", hint);
+
+      const roles = $("tRoles");
+      clear(roles);
+      show("tRoles", !!st);
+      if (st) {
+        const head = el("div", "rrow head");
+        ["Участник", "Роль", "Что делает", "До места"].forEach((h, i) => { const c = el("span", i === 3 ? "dist" : "", h); head.appendChild(c); });
+        roles.appendChild(head);
+        st.roles.forEach(r => {
+          const row = el("div", "rrow");
+          const nm = el("span", "nm");
+          if ((g.members.find(m => m.nick === r.nick) || {}).leader) nm.appendChild(el("span", "crown", "♛"));
+          nm.appendChild(document.createTextNode(r.nick));
+          row.appendChild(nm);
+          const role = el("span");
+          role.appendChild(tag(r.text, ROLE_TONE[r.kind]));
+          row.appendChild(role);
+          row.appendChild(el("span", "", r.doing || (r.kind === "off" ? "бот не в «Выполнении квестов» или остановлен" : "")));
+          row.appendChild(el("span", "dist", r.distance != null ? fmtNum(r.distance) + " м" : "—"));
+          roles.appendChild(row);
+        });
+      }
+
+      clear($("tWhyList"));
+      const why = [];
+      if (st && ROW_WHY[st.row]) why.push(ROW_WHY[st.row]);
+      if (st && /^выполнить/.test(st.what) && st.roles.some(r => r.kind === "help" || r.kind === "done"))
+        why.push("Помощники держатся рядом с тем, чей шаг, и бьют его мобов: убийства засчитываются всей пати в 100 м от моба.");
+      show("tWhy", why.length > 0);
+      why.forEach(x => $("tWhyList").appendChild(el("li", "", x)));
+
+      const lost = t.lost || [];
+      show("tLost", lost.length > 0);
+      setText("tLost", lost.length ? "Выпали: " + lost.map(l => l.nick + " (" + l.why + ") — " + (l.waited ? "ждём до " + l.until : "дальше без него")).join("; ")
+        + ". Вернётся — снова участник и догонит; не вернётся — группа идёт дальше, сообщение в Telegram." : "");
+      const nt = t.notTaken || [];
+      show("tNotTaken", !st && nt.length > 0);
+      setText("tNotTaken", nt.length ? "Группа не берёт: " + nt.join("; ") : "");
+
+      clear($("tActions"));
+      if (st && st.quest) {
+        $("tActions").appendChild(acts({ id: st.quest, name: st.name }, ["skip", "never"], "row"));
+        $("tActions").appendChild(el("span", "muted small", "— для всей группы; одному — выберите его в полоске"));
+      }
+
+      clear($("tNext"));
+      const next = (t.queue || []).filter(q => !q.current && !(st && q.n === 1 && t.state === "estimate")).slice(0, 3);
+      if (!next.length) $("tNext").appendChild(el("div", "empty", "Больше общих шагов нет."));
+      next.forEach(q => $("tNext").appendChild(teamRow(q, false)));
+      setText("tHow", "Каждый идёт к месту сам. Бой и сбор начинаются, когда все в " + g.gatherRadius + " м от места (или через 2 минуты после первого). "
+        + "Помощник держится рядом с тем, чей шаг. Выпал участник — начатый шаг доделываем, новый не начинаем: ждём у последнего NPC до "
+        + g.waitMinutes + " мин, потом дальше без него.");
+    }
+
+    function teamRow(q, withActs) {
+      const row = el("div", "tq");
+      row.appendChild(el("span", "num", String(q.n)));
+      const main = el("div");
+      const t = el("div", "t", cap(q.what) + " ");
+      if (q.current) t.appendChild(tag("делаем", "ok"));
+      main.appendChild(t);
+      const m = [];
+      if (q.need.length) m.push((q.need.length === 1 ? "нужен: " : "нужны: ") + q.need.join(", "));
+      if (q.help.length) m.push("помогают: " + q.help.join(", "));
+      if (q.cannot.length) m.push("не может: " + q.cannot.join(", "));
+      m.push(q.why);
+      main.appendChild(el("div", "m", m.join(" · ")));
+      if (withActs && q.quest) main.appendChild(acts({ id: q.quest, name: q.name }, ["now", "pin", "skip"]));
+      row.appendChild(main);
+      row.appendChild(tag(q.row, q.tone));
+      return row;
+    }
+
+    function renderTeamQueue(s) {
+      const on = groupMode(s);
+      show("teamQueue", on);
+      if (!on) return;
+      const q = teamOf(s).queue || [];
+      clear($("tQueue"));
+      if (!q.length) $("tQueue").appendChild(el("div", "empty", "Общих шагов нет: у участников нет заданий, которые группа может делать."));
+      q.forEach(x => $("tQueue").appendChild(teamRow(x, true)));
+    }
+
+    function matrix(box, rows, g) {
+      clear(box);
+      if (!rows.length) { const e = el("div", "empty", "Нет."); e.style.padding = "9px 14px"; box.appendChild(e); return; }
+      const table = el("table", "mx");
+      const head = el("tr");
+      head.appendChild(el("th", "", "Задание"));
+      g.members.forEach(m => head.appendChild(el("th", "", (m.leader ? "♛ " : "") + m.nick)));
+      head.appendChild(el("th", "", ""));
+      table.appendChild(head);
+      rows.forEach(q => {
+        const tr = el("tr");
+        tr.appendChild(el("td", "qn", q.title));
+        q.cells.forEach(c => {
+          const td = el("td");
+          td.appendChild(tag(c.text, c.tone));
+          if (c.why) td.appendChild(el("span", "cw", c.why));
+          tr.appendChild(td);
+        });
+        const end = el("td");
+        end.appendChild(acts({ id: q.quest, name: q.name }, ["now", "never"], "row"));
+        tr.appendChild(end);
+        table.appendChild(tr);
+      });
+      box.appendChild(table);
+    }
+
+    function renderTeamAll(s) {
+      const on = groupMode(s);
+      show("teamAll", on);
+      if (!on) return;
+      const t = teamOf(s), g = groupOf(s);
+      const rows = t.quests || [];
+      const taken = rows.filter(q => q.taken), other = rows.filter(q => !q.taken);
+      setText("tTakenCnt", taken.length);
+      setText("tOtherCnt", other.length);
+      matrix($("tTaken"), taken, g);
+      matrix($("tOther"), other, g);
+      const nt = t.notTaken || [];
+      setText("tSkipCnt", nt.length);
+      clear($("tSkip"));
+      if (!nt.length) $("tSkip").appendChild(el("div", "empty", "Таких заданий нет."));
+      nt.forEach(x => { const li = el("div", "li"); li.appendChild(el("div", "name", x)); $("tSkip").appendChild(li); });
+    }
+
+    function setRow(title, text, end) {
+      const row = el("div", "set");
+      const left = el("div");
+      left.appendChild(el("div", "tt", title));
+      left.appendChild(el("div", "d", text));
+      row.appendChild(left);
+      row.appendChild(end);
+      return row;
+    }
+    function renderGroupSettings(s) {
+      const g = groupOf(s), box = $("groupSettings");
+      clear(box);
+      if (!g) {
+        box.appendChild(setRow("Персонаж не в группе", "Группы собираются на вкладке «Группа» окна бота. В группе эта страница показывает общий шаг и задания всех участников.", tag("одиночка")));
+        return;
+      }
+      box.appendChild(setRow("Правила — всей группе", "Кнопки у заданий ставят правило каждому участнику; только одному — выберите его в полоске сверху. Списки на этой вкладке — "
+        + (state.who || ((s.character || {}).name) || "персонажа") + ".", tag(state.who ? "только " + state.who : "всем", "blue")));
+      box.appendChild(setRow("Сбор перед боем, м", "Бой и сбор ресурсов начинаются, когда все участники шага не дальше этого от места.", el("span", "chip", String(g.gatherRadius))));
+      box.appendChild(setRow("Ждать вылетевшего, мин", "Группа доделывает шаг и ждёт у последнего NPC; потом идёт без него и пишет в Telegram.", el("span", "chip", String(g.waitMinutes))));
+      box.appendChild(setRow("Возвращать лидерство само", "После вылета игра отдаёт лидерство другому — бот возвращает его выбранному лидеру.", tag(g.keepLeader ? "включено" : "выключено", g.keepLeader ? "ok" : "")));
+      box.appendChild(el("div", "muted small", "Меняются на вкладке «Группа» окна бота."));
+    }
+
     // ── Общее обновление ─────────────────────────────────────────────────
     function render(s) {
       state.data = s;
+      renderStrip(s);
+      const team = groupMode(s);
+      const g = groupOf(s);
+      show("charbar", !team);
+      // Полоска группы уже держится сверху — карточка персонажа под ней не залипает
+      $("charbar").style.position = g ? "static" : "";
+      setText("h1", team ? "Задания группы" : "Задания");
       const ch = s.character || {};
       setText("cname", ch.name || s.tab || "—");
       const cls = ch.level ? ch.level + " уровень" + (ch.class ? " · " + ch.class : "") : (ch.class || "");
       setText("cclass", cls);
       show("cmode", !!s.mode);
       setText("cmode", s.mode || "");
-      setText("sub", s.mode || "Выполнение квестов");
+      setText("sub", team ? (s.mode || "Выполнение квестов") + " · Группа " + g.id + " · один шаг на всех" : s.mode || "Выполнение квестов");
       // «Что делает сейчас» — всегда на виду: шаг бота; стоит или ждёт — его статус
       const step = s.running && s.fromBot && s.now && s.now.step;
       const doing = step ? step.what : s.running ? (s.status || "") : "бот стоит";
@@ -1115,7 +1457,8 @@
       setText("cdoing", doing ? "Сейчас: " + doing : "");
       const ok = s.ok !== false;
       $("state").classList.toggle("bad", !ok);
-      setText("stateText", !ok ? "Нет данных" : s.running ? "Работает" : "Бот стоит");
+      const working = team ? g.members.filter(m => m.started).length : 0;
+      setText("stateText", !ok ? "Нет данных" : team ? "Работают " + working + " из " + g.members.length : s.running ? "Работает" : "Бот стоит");
       show("problemCard", !ok);
       setText("problemText", !ok ? (s.problem || "—") : "");
       setText("updated", s.updated ? "обновлено " + s.updated : "");
@@ -1129,9 +1472,11 @@
 
     async function tick() {
       try {
-        const r = await fetch("/state", { cache: "no-store" });
+        const who = state.who;
+        const r = await fetch("/state" + (who ? "?who=" + encodeURIComponent(who) : ""), { cache: "no-store" });
         if (!r.ok) throw new Error("HTTP " + r.status);
         const data = await r.json();
+        if (who !== state.who) return;
         // Не перерисовываем, если состояние то же (без времени обновления): иначе кнопки каждую секунду пересоздаются под курсором
         const key = JSON.stringify(Object.assign({}, data, { updated: null }));
         // (отпустили вне окна — через 3 с считаем, что отпущена)
@@ -1150,10 +1495,13 @@
       }
     }
 
-    document.querySelectorAll("#tabs button").forEach(b => b.addEventListener("click", () => {
-      document.querySelectorAll(".panel").forEach(p => p.classList.toggle("on", p.id === "p-" + b.dataset.tab));
-      document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x === b));
-    }));
+    function go(tab) {
+      document.querySelectorAll(".panel").forEach(p => p.classList.toggle("on", p.id === "p-" + tab));
+      document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x.dataset.tab === tab));
+    }
+    document.querySelectorAll("#tabs button").forEach(b => b.addEventListener("click", () => go(b.dataset.tab)));
+    document.querySelectorAll("[data-go]").forEach(b => b.addEventListener("click", () => go(b.dataset.go)));
+    if (location.hash.length > 1 && $("p-" + location.hash.slice(1))) go(location.hash.slice(1));
 
     tick();
     setInterval(tick, 1000);
