@@ -1327,6 +1327,26 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void CollectGoal_VisibleResourceOnLedgeTakeOffRefused_NoPlaces_Defers()
+    {
+        // Взлететь к ящику на уступе не вышло («не взлетел»), мест нет — отложить задание, а не стоп «не знаю, где ресурс»
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        HerbsGrowIn(HerbBush);
+        _world.Ground.Add(new GroundItem(1, 0xC0100001, HerbBush, GroundItemKind.Resource, new Position(50, 36, 0), "Ящик"));
+        Tick();
+        Driver.Finish(DriveStatus.Arrived, "ближе нельзя: цель вне сетки");
+        Tick();
+        Tick();
+        Driver.Finish(DriveStatus.Failed, "не взлетел");
+        Tick();
+        Tick();
+
+        Assert.Single(_log, e => e.Message.Contains("к Ящик ближе не подойти, других мест нет — откладываю"));
+        Assert.Null(_stopped);
+    }
+
+    [Fact]
     public void CollectGoal_VisibleResourceOnLedgeNearestOnlyWithFlyer_TakesOff()
     {
         // С полётником — взлететь к ящику; и лётом «ближе нельзя» — больше не идти, к месту из справочника

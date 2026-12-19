@@ -1661,8 +1661,12 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             _unreachable.Add(drive.Goal);
             if (ReferenceEquals(drive, _npcDrive) && drive.Options.Air is null)
                 _npcFailed = drive.Goal;
+            // Не взлетел к ресурсу на уступе — как «ближе нельзя»: не берём до срока (без мест задание откладывается, а не стоп)
             if (c.World.GroundItems.FirstOrDefault(i => i.Id == _mineId) is { } mine && mine.Position == drive.Goal)
-                _badMines.Add(mine.Id);
+                if (drive.Options.Air is not null && _mineLift == mine.Id)
+                    _farMines[mine.Id] = c.Now + RetryAfter;
+                else
+                    _badMines.Add(mine.Id);
         }
         if (outcome is { Action: DriveAction done, Status: ActionStatus.Confirmed }
             && c.World.GroundItems.FirstOrDefault(i => i.Id == _mineId) is { } reached && reached.Position == done.Goal)
