@@ -78,6 +78,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private const float CastRange = 18f;
     // Моба цели ищем в этом радиусе; дальше — идём к местам, где они водятся
     private const float SeeRange = 60f;
+    // Дальность выбора в таргет: моба цели берём в цель отсюда, ещё до подхода на удар (CastRange) — это разные вещи
+    private const float TargetRange = 60f;
     // Дошли до места, где водятся, — точка «осмотрена», дальше к следующей
     private const float VisitedRadius = 8f;
     // После «привет» окно NPC открывает ответ сервера
@@ -579,6 +581,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
                 return Strike(c, mob, FightRank.Own);
         }
 
+        // Выбранного заранее (TargetRange) больше не бьём — снять из цели, если бой не с ним
+        if (_mobWid != 0 && w.Host.TargetWid == _mobWid && c.Fight.Mob != _mobWid)
+            c.Submit(new UnselectAction());
         _mobWid = 0;
         c.Fight.Orders.Withdraw(this);
 
@@ -607,10 +612,13 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         if (Overdue(c))
             return mob.Wid == w.Host.TargetWid ? c.Submit(new UnselectAction()) : true;
 
-        // По прямой, с высотой; моб выше дистанции — встать под ним. Пока идём, бой его не трогает. К мобу — по земле, не взлетая
+        // По прямой, с высотой; моб выше дистанции — встать под ним. Пока идём, бой его не трогает. К мобу — по земле, не взлетая.
+        // В цель берём уже с TargetRange: бой в заданиях только защищается (defendOnly) и без заявки по цели не бьёт и не бежит
         if (!mob.Offset.WithinOnFoot(CastRange, NpcStop))
         {
             c.Fight.Orders.Withdraw(this);
+            if (mob.Offset.Direct <= TargetRange && w.Host.TargetWid != mob.Wid)
+                c.Submit(new SelectTargetAction(mob));
             return DriveWalk.To(c, mob.Position, new DriveOptions { Reach = CastRange - 3, What = mob.Name }, choose: false);
         }
 

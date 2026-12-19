@@ -485,6 +485,37 @@ public class QuestBehaviorTests
         Assert.Equal(["drive (40,0; 0,0; h 0,0) дальность 15 — Малахитовый мотыль"], _actions.Calls);
     }
 
+    // Владелец: выбор в цель и подход на удар — разное. В цель — сразу с 60 м, подходим автопутём, бой до подхода не бьёт
+    [Fact]
+    public void QuestMobFar_SelectedAtOnce_WalkingWithoutFight()
+    {
+        _settings.Combat.UseSkill = true;
+        _world.Quests = [KillMoths(3)];
+        var moth = AddMob(0x80103FA0, Moth, "Малахитовый мотыль", 40);
+
+        Tick();
+        Assert.Equal([$"select {moth.Wid:X}", "drive (40,0; 0,0; h 0,0) дальность 15 — Малахитовый мотыль"], _actions.Calls);
+
+        _world.TargetWid = moth.Wid;
+        Tick();
+        Tick();
+        Assert.Equal(2, _actions.Calls.Count);
+    }
+
+    [Fact]
+    public void QuestMobSelectedFromFar_GoneFromSight_Unselected()
+    {
+        _world.Quests = [KillMoths(3)];
+        var moth = AddMob(0x80103FA0, Moth, "Малахитовый мотыль", 40);
+        Tick();
+        _world.TargetWid = moth.Wid;
+
+        _world.Npcs.Remove(moth);
+        Tick();
+
+        Assert.Contains("unselect", _actions.Calls);
+    }
+
     [Fact]
     public void QuestMobMoves_DriverGetsNewGoalOfSameTrip()
     {
@@ -1593,7 +1624,7 @@ public class QuestBehaviorTests
 
         Tick();
 
-        Assert.Equal(["drive (50,0; 0,0; h 0,0) дальность 15 — Мотылёк"], _actions.Calls);
+        Assert.Equal(["select 80103F1C", "drive (50,0; 0,0; h 0,0) дальность 15 — Мотылёк"], _actions.Calls);
     }
 
     [Fact]
