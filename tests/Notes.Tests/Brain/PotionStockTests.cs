@@ -1,0 +1,188 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Notes.Core.Actions;
+using Notes.Core.Brain;
+using Notes.Core.Logging;
+using Notes.Core.Profiles;
+using Notes.Core.Settings;
+using Notes.Core.Travel;
+using Notes.Core.World;
+using Notes.Tests.Fakes;
+using Xunit;
+
+namespace Notes.Tests.Brain;
+
+public sealed class PotionStockTests
+{
+    private const uint SmallHp = 1796, BigHp = 1797, HighHp = 1798, SmallMp = 8647;
+
+    private readonly FakeWorld _world = new() { BagSlots = 30, Class = 0, Money = 1000, Level = 10 };
+    private readonly FakeActions _actions = new() { Capabilities = Capabilities.All.Without(Capability.RemoteBuy, "тест") };
+    private readonly List<LogEntry> _log = [];
+    private readonly List<string> _alerts = [];
+    private readonly BotSettings _settings = new();
+    private readonly List<Vendor> _vendors = [];
+    private IBotRunner? _brain;
+
+    private sealed class ListSink(List<LogEntry> entries) : ILogSink
+    {
+        public void Write(LogEntry entry) => entries.Add(entry);
+    }
+
+    public PotionStockTests()
+    {
+        _settings.Target.KillMobs = false;
+        _settings.Pet.Enabled = false;
+        _settings.Potions.MpPercent = 0;
+        _settings.Potions.HpPercent = 0;
+        _settings.Potions.UseMp = false;
+        _settings.Potions.KeepHp = 20;
+    }
+
+    private IBotRunner Brain => _brain ??= BotModes.Create(BotMode.FarmMobs,
+        new ActionRunner(new GameControl(_actions, driver: new FakeDriver(_actions, _world) { Teleport = true }), NullLogger.Instance), new ClassSkills(), _settings,
+        new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1), alert: _alerts.Add,
+        land: FakeLand.Flat(), vendors: _ => _vendors);
+
+    private void Tick(double seconds = 0.5) => Brain.Tick(_world.Wait(seconds).Snapshot());
+
+    private static readonly IReadOnlyList<ShopGood> Goods =
+    [
+        new(0, null, 0, 0, SmallHp, "Малое целебное зелье") { Potion = new PotionInfo(1, 25, 10, 0, 0) },
+        new(0, null, 1, 1, BigHp, "Целебное зелье") { Potion = new PotionInfo(5, 100, 10, 0, 0) },
+        new(0, null, 2, 2, HighHp, "Большое целебное зелье") { Potion = new PotionInfo(30, 400, 10, 0, 0) },
+        new(0, null, 3, 3, SmallMp, "Малая микстура бодрости") { Potion = new PotionInfo(1, 0, 0, 40, 10) },
+        new(0, null, 4, 4, 805, "Гравий"),
+    ];
+
+    private void Vendor(float distance)
+        => _world.Npcs.Add(new NpcInfo(0x5000, 0x5000, NpcKind.Npc, NpcState.Standing, 0, new Position(distance, 0, 0), "Торговец", 0)
+            { Tid = 2192, Shop = Goods });
+
+    private void Potions(uint tid, int count, int level = 1)
+        => _world.Bag.Add(new InventoryItem(_world.Bag.Count, tid, 8, count, new PotionInfo(level, 25, 10, 0, 0), null) { Name = "Банка" });
+
+    private string? Buy => _actions.Calls.FirstOrDefault(a => a.StartsWith("buy"));
+
+    // «Авто» — самая сильная, которую перс может пить; выбранная — если её продают
+    [Fact]
+    public void Pick_ChosenIfSold_ElseStrongestByLevel()
+    {
+        Assert.Equal(BigHp, PotionStockBehavior.Pick(Goods, PotionKind.Hp, "", 10)!.Tid);
+        Assert.Equal(HighHp, PotionStockBehavior.Pick(Goods, PotionKind.Hp, "", 30)!.Tid);
+        Assert.Equal(SmallHp, PotionStockBehavior.Pick(Goods, PotionKind.Hp, "Малое целебное зелье", 10)!.Tid);
+        Assert.Equal(BigHp, PotionStockBehavior.Pick(Goods, PotionKind.Hp, "Нет такой", 10)!.Tid);
+        Assert.Equal(SmallMp, PotionStockBehavior.Pick(Goods, PotionKind.Mp, "", 10)!.Tid);
+    }
+
+    [Fact]
+    public void BelowKeep_VendorNearby_BuysUpToKeep()
+    {
+        Potions(SmallHp, 15);
+        Vendor(30);
+
+        for (var i = 0; i < 6; i++)
+            Tick();
+
+        Assert.Equal($"buy {BigHp}@1x5", Buy);
+        _world.Bag.Add(new InventoryItem(1, BigHp, 8, 5, new PotionInfo(5, 100, 10, 0, 0), null) { Name = "Целебное зелье" });
+        _world.Money = 900;
+        Tick();
+        Tick();
+        Assert.Contains(_log, e => e.Message.StartsWith("Купил у торговца Торговец: «Целебное зелье» ×5"));
+        Assert.Equal("npc-back", _actions.Calls.Last());
+    }
+
+    [Fact]
+    public void EnoughOrKeepZero_BuysNothing()
+    {
+        Potions(SmallHp, 20);
+        Vendor(5);
+        for (var i = 0; i < 6; i++)
+            Tick();
+        Assert.Null(Buy);
+
+        _world.Bag.Clear();
+        _settings.Potions.KeepHp = 0;
+        _brain = null;
+        for (var i = 0; i < 6; i++)
+            Tick();
+        Assert.Null(Buy);
+    }
+
+    // Торговец дальше 60 м, банок не меньше десятой части — не идём (купим попутно)
+    [Fact]
+    public void VendorFar_NotUrgent_DoesNotGo()
+    {
+        Potions(SmallHp, 5);
+        Vendor(100);
+        _vendors.Add(new Vendor(2192, "Торговец", new Position(100, 0, 0), Goods));
+        for (var i = 0; i < 6; i++)
+            Tick();
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive") || c.StartsWith("buy"));
+    }
+
+    // Меньше десятой части — автопутём к ближайшему торговцу карты, там купить
+    [Fact]
+    public void Urgent_GoesToNearestVendorOfMap()
+    {
+        Potions(SmallHp, 1);
+        _vendors.Add(new Vendor(2192, "Дальний торговец", new Position(900, 0, 0), Goods));
+        _vendors.Add(new Vendor(2193, "Торговец", new Position(400, 0, 0), Goods));
+
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.Contains(_actions.Calls, c => c.StartsWith("drive (400"));
+        Assert.Contains(_log, e => e.Message.StartsWith("Банок мало (Hp: 1) — иду к торговцу Торговец (400 м)"));
+    }
+
+    [Fact]
+    public void Urgent_NoVendorKnown_AlarmOnce()
+    {
+        Potions(SmallHp, 1);
+        for (var i = 0; i < 10; i++)
+            Tick();
+        Assert.Single(_alerts);
+        Assert.Contains("не знаю торговца с подходящими банками", _alerts[0]);
+    }
+
+    [Fact]
+    public void Urgent_NoMoney_AlarmNoTrip()
+    {
+        _world.Money = 0;
+        _vendors.Add(new Vendor(2193, "Торговец", new Position(400, 0, 0), Goods));
+        for (var i = 0; i < 6; i++)
+            Tick();
+        Assert.Single(_alerts);
+        Assert.Contains("нет денег", _alerts[0]);
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive"));
+    }
+
+    // Торговец не продал (денег мало) — три раза, потом в Telegram, и не пробует снова сразу
+    [Fact]
+    public void VendorRefuses_AlarmAndPause()
+    {
+        Vendor(3);
+        for (var i = 0; i < 60; i++)
+            Tick();
+        Assert.Equal(3, _actions.Calls.Count(c => c.StartsWith("buy")));
+        Assert.Single(_alerts);
+        Assert.Contains("NPC не продал банки", _alerts[0]);
+    }
+
+    // Напали посреди разговора — бросает, окно закрывает
+    [Fact]
+    public void Attacked_DropsDeal()
+    {
+        Potions(SmallHp, 15);
+        Vendor(30);
+        Tick();
+        Tick();
+        _world.Npcs.Add(new NpcInfo(0x7000, 0x7000, NpcKind.Mob, NpcState.Attacking, _world.Wid, new Position(2, 0, 0), "Волк", 0) { Tid = 77 });
+        Tick();
+        Assert.Contains(_log, e => e.Message == "Напали — покупку банок бросаю");
+        Assert.Null(Buy);
+    }
+}

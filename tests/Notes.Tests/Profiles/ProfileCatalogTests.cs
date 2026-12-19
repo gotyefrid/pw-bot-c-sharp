@@ -97,8 +97,8 @@ public class ProfileCatalogTests
         Assert.All(Enum.GetValues(typeof(Capability)).Cast<Capability>()
                 .Where(c => hasRemoteBank || c is not (Capability.RemoteBank or Capability.RemoteRepair))
                 .Where(c => hasParty || c is not (Capability.Party or Capability.PartyLeader or Capability.ReviveAccept))
-                // Продажа из сумки — нигде пока не проверена в игре: продаём у торговца
-                .Where(c => c != Capability.RemoteSell),
+                // Продажа и покупка из сумки — нигде пока не проверены в игре: продаём и покупаем у торговца
+                .Where(c => c is not (Capability.RemoteSell or Capability.RemoteBuy)),
             c => Assert.Null(profile.Capabilities.WhyNot(c)));
         Assert.Equal(hasParty, profile.Capabilities.Has(Capability.Party));
         // Принять воскрешение, лечение и воскрешение пати — пока только comeback146 (найдено там; на остальных — пустые ключи)
@@ -110,6 +110,7 @@ public class ProfileCatalogTests
         Assert.Equal(hasRemoteBank, profile.Capabilities.Has(Capability.RemoteBank));
         Assert.Equal(hasRemoteBank, profile.Capabilities.Has(Capability.RemoteRepair));
         Assert.False(profile.Capabilities.Has(Capability.RemoteSell));
+        Assert.False(profile.Capabilities.Has(Capability.RemoteBuy));
         // Группы лута — данные игры, одни на всех; их названия хранятся в настройках персонажа
         Assert.NotEmpty(profile.Data.LootGroups);
         static IEnumerable<string> Groups(ServerProfile p) =>

@@ -210,6 +210,8 @@ public sealed class BotSettings
         Loot.Radius = Clamp(Loot.Radius, 1, 30);
         Potions.HpPercent = Clamp(Potions.HpPercent, 0, 100);
         Potions.MpPercent = Clamp(Potions.MpPercent, 0, 100);
+        Potions.KeepHp = Clamp(Potions.KeepHp, 0, 9999);
+        Potions.KeepMp = Clamp(Potions.KeepMp, 0, 9999);
         Potions.HpPotion = Potions.HpPotion?.Trim() ?? "";
         Potions.MpPotion = Potions.MpPotion?.Trim() ?? "";
         Meditation.HpPercent = Clamp(Meditation.HpPercent, 0, 100);
@@ -998,6 +1000,14 @@ public sealed class PotionSettings : SettingsPart
     private string _mpPotion = "";
     /// <summary>Какую банку MP пить — название; пусто — «Авто», как у <see cref="HpPotion"/>.</summary>
     public string MpPotion { get => _mpPotion; set => Set(ref _mpPotion, value); }
+
+    private int _keepHp;
+    /// <summary>Сколько банок HP держать в сумке: меньше — докупить у торговца; 0 — не покупать.</summary>
+    public int KeepHp { get => _keepHp; set => Set(ref _keepHp, value); }
+
+    private int _keepMp;
+    /// <summary>Сколько банок MP держать в сумке, как <see cref="KeepHp"/>.</summary>
+    public int KeepMp { get => _keepMp; set => Set(ref _keepMp, value); }
 }
 
 /// <summary>Как сравнивать HP или MP с порогом медитации.</summary>

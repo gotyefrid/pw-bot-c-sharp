@@ -83,13 +83,13 @@ public static class BotModes
         IStatsSink? stats = null, LeaderBoard? leaders = null, GroupBoard? groups = null, Resources.IGoneResources? gone = null,
         IExpDrainMark? drainMark = null, Action<string>? alert = null, Travel.Land? land = null, Func<DateTime, bool>? killedByPlayer = null,
         Func<WorldState, IReadOnlyList<Travel.TeleportMaster>>? masters = null, TeamBoard? team = null, Func<GearCatalog?>? catalog = null,
-        RewardGearData? rewardGear = null)
+        RewardGearData? rewardGear = null, Func<WorldState, IReadOnlyList<Vendor>>? vendors = null)
     {
         // Копия настроек: окно может менять свои дальше (новые мозг получит через UpdateSettings)
         var context = new BrainContext(runner, skills, log, random ?? new Random())
         {
             Settings = settings.Clone(), Stats = stats, GoneResources = gone, DrainMark = drainMark, Alert = alert,
-            Land = land, KilledByPlayer = killedByPlayer, Masters = masters ?? quests?.Masters, Catalog = catalog,
+            Land = land, KilledByPlayer = killedByPlayer, Masters = masters ?? quests?.Masters, Catalog = catalog, Vendors = vendors,
             RewardGear = rewardGear ?? quests?.RewardGear ?? new RewardGearData(),
         };
         var tools = gatherTools ?? [];
@@ -151,7 +151,7 @@ public static class BotModes
                                                        && team.Of(groups.Members(group).Select(m => m.Nick), c.Now).Count >= 2);
         return new BotBrain(context,
             [new PartyKeeperBehavior(leaders, groups), new DeathReturnBehavior(reviveOnly: c => groups.GroupOf(c.World.Host.Name).Length > 0, revival: revival),
-             new SurvivalBehavior(), heal, new RepairBehavior(_ => null, _ => null, bagOnly: true), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new WearBestBehavior(),
+             new SurvivalBehavior(), heal, new RepairBehavior(_ => null, _ => null, bagOnly: true), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(),
              new CombatBehavior(defendOnly: true), new LootBehavior(),
              new GameDialogBehavior(), quests],
             main: quests);
@@ -186,7 +186,7 @@ public static class BotModes
         var combat = new CombatBehavior(area: home.InArea);
         var afterDeath = new DeathReturnBehavior(home.FarmSpot);
         return new BotBrain(context,
-            [keeper, home, afterDeath, new RepairBehavior(home.FarmSpot, SavedRepairNpc), new StartTripBehavior(home), new ExpDrainBehavior(new DeathDrain(afterDeath), home.FarmSpot), new SurvivalBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(home), new PetSkillBehavior(), new PetBehavior(home.Center), new MeditationBehavior(home.FarmSpot, MeditationPoint), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new WearBestBehavior(), new GatherBehavior(tools, new FarmAreaScope(home)),
+            [keeper, home, afterDeath, new RepairBehavior(home.FarmSpot, SavedRepairNpc), new StartTripBehavior(home), new ExpDrainBehavior(new DeathDrain(afterDeath), home.FarmSpot), new SurvivalBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(home), new PetSkillBehavior(), new PetBehavior(home.Center), new MeditationBehavior(home.FarmSpot, MeditationPoint), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new GatherBehavior(tools, new FarmAreaScope(home)),
              combat, new LootBehavior(), new ReturnBehavior(home)],
             main: combat);
     }

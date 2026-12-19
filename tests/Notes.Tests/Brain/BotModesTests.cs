@@ -36,7 +36,7 @@ public class BotModesTests
 
     // Точка старта и центр фарма — только у «Бить мобов»: в остальных режимах спросить её не у кого
     // Ремонт и банк — в фарме и в заданиях (там ремонт только из сумки); в «Следовать» и кликере нет. Продажа и «надеть лучшее» — только
-    // в фарме мобов и заданиях
+    // в фарме мобов и заданиях; там же покупка банок
     [Fact]
     public void QuestsRepairAndStash()
     {
@@ -46,11 +46,13 @@ public class BotModesTests
             Assert.NotNull(Create(mode).Part<StashBehavior>());
             Assert.NotNull(Create(mode).Part<SellBehavior>());
             Assert.NotNull(Create(mode).Part<WearBestBehavior>());
+            Assert.NotNull(Create(mode).Part<PotionStockBehavior>());
         }
         foreach (var mode in new[] { BotMode.Follow, BotMode.Clicker, BotMode.GatherResources })
         {
             Assert.Null(Create(mode).Part<SellBehavior>());
             Assert.Null(Create(mode).Part<WearBestBehavior>());
+            Assert.Null(Create(mode).Part<PotionStockBehavior>());
         }
         foreach (var mode in new[] { BotMode.Follow, BotMode.Clicker })
             Assert.Null(Create(mode).Part<StashBehavior>());

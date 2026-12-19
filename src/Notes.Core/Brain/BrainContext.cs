@@ -120,6 +120,18 @@ public sealed class BrainContext
     /// </summary>
     public int RoomWanted { get; internal set; }
 
+    /// <summary>Торговцы карты по файлу клиента (поход за банками, когда рядом нет); null — не знаем: ходим только к видимым.</summary>
+    public Func<WorldState, IReadOnlyList<Vendor>>? Vendors { get; init; }
+
+    /// <summary>
+    /// Своё дело вне заданий, ради которого перс уходит от группы («занят: иду за банками»); null — нет. Пишет поведение дела, задания
+    /// кладут его в свои факты: группа ждёт перса, как выпавшего (новый шаг не начинает).
+    /// </summary>
+    public string? Errand { get; internal set; }
+
+    /// <summary>Идёт общий шаг группы (задания): своё дело (<see cref="Errand"/>) — только когда его нет, между шагами.</summary>
+    public bool InTeamStep { get; internal set; }
+
     public WorldState World { get; internal set; } = null!;
 
     /// <summary>
