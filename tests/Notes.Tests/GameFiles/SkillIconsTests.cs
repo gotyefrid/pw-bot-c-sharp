@@ -98,6 +98,8 @@ public class SkillIconsTests
         Assert.Equal(SkillKind.PetBless, stubs[759].Kind);
         Assert.True(stubs[753].Kind.HitsEnemy());
         Assert.False(stubs[759].Kind.HitsEnemy());
+        // Описание начинается с таблицы методов — за 4 байта до номера (по ней бот читает цену изучения)
+        Assert.Equal(Data + 0xA0, stubs[753].Address);
     }
 
     [Fact]

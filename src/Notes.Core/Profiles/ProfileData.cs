@@ -479,6 +479,8 @@ public sealed class HostOffsets
     public uint Money { get; init; }
     /// <summary>Свободные очки характеристик (int, «Доступно» в окне характеристик). 0 — не найдено.</summary>
     public uint StatPoints { get; init; }
+    /// <summary>Дух (int, «Текущий дух» в окне «Умения»). 0 — не найдено.</summary>
+    public uint Spirit { get; init; }
     /// <summary>Характеристики — четыре int подряд: выносливость, интеллект, сила, ловкость (с вещами). 0 — не найдено.</summary>
     public uint Stats { get; init; }
     /// <summary>
@@ -1127,12 +1129,27 @@ public sealed class SkillOffsets
 
     /// <summary>Где искать дальность и стоимость скилла (описание); <see cref="SkillRangeOffsets.Element"/> 0 — не найдено.</summary>
     public SkillRangeOffsets Range { get; init; } = new();
+
+    /// <summary>Что нужно для изучения уровня скилла — методы таблицы описания; <see cref="SkillLearnOffsets.Level"/> 0 — не найдено.</summary>
+    public SkillLearnOffsets Learn { get; init; } = new();
 }
 
 /// <summary>
 /// Описание скилла (stub): объект скилла + <see cref="Element"/> → ElementSkill, его + <see cref="Stub"/> → описание.
 /// В описании — дальность (<see cref="World.SkillRangeReader"/>), стоимость в ярости и мане.
 /// </summary>
+/// <summary>
+/// Места методов в таблице описания скилла: что нужно для изучения уровня N (дух, уровень перса, книга — tid, деньги). Метод — «вернуть
+/// 0» или «число из таблицы по уровню» (<see cref="World.SkillNeedReader"/>). 0 — не найдено.
+/// </summary>
+public sealed class SkillLearnOffsets
+{
+    public uint Spirit { get; init; }
+    public uint Level { get; init; }
+    public uint Book { get; init; }
+    public uint Money { get; init; }
+}
+
 public sealed class SkillRangeOffsets
 {
     /// <summary>Описание: стоимость в ярости (int); 0 — не требует.</summary>

@@ -48,13 +48,16 @@ public sealed class SkillIcons
 
     private readonly Dictionary<int, string> _files;
     private readonly Dictionary<int, SkillKind> _kinds;
+    private readonly Dictionary<int, uint> _stubs;
     private readonly IconAtlas _atlas;
     private readonly IconImage? _normalAttack;
 
-    private SkillIcons(Dictionary<int, string> files, Dictionary<int, SkillKind> kinds, IconAtlas atlas, IconImage? normalAttack = null)
+    private SkillIcons(Dictionary<int, string> files, Dictionary<int, SkillKind> kinds, IconAtlas atlas, IconImage? normalAttack = null,
+        Dictionary<int, uint>? stubs = null)
     {
         _files = files;
         _kinds = kinds;
+        _stubs = stubs ?? [];
         _atlas = atlas;
         _normalAttack = normalAttack;
     }
@@ -63,6 +66,9 @@ public sealed class SkillIcons
 
     /// <summary>Тип скилла из его описания; <see cref="SkillKind.Unknown"/> — описания нет.</summary>
     public SkillKind KindOf(int skillId) => _kinds.TryGetValue(skillId, out var kind) ? kind : SkillKind.Unknown;
+
+    /// <summary>Адрес описания скилла в памяти клиента (+0 — таблица методов, +4 — номер), и невыученного; 0 — не нашли.</summary>
+    public uint StubOf(int skillId) => _stubs.TryGetValue(skillId, out var stub) ? stub : 0;
 
     /// <summary>У скольких скиллов нашлась картинка.</summary>
     public int Count => _files.Count(f => _atlas.Contains(f.Value));
@@ -85,6 +91,7 @@ public sealed class SkillIcons
     {
         var files = new Dictionary<int, string>();
         var kinds = new Dictionary<int, SkillKind>();
+        var stubs = new Dictionary<int, uint>();
         foreach (var library in game.ModuleBasesStartingWith(Library))
         {
             foreach (var stub in ReadStubs(game, library))
@@ -93,6 +100,7 @@ public sealed class SkillIcons
                     continue;
                 files[stub.Key] = stub.Value.File;
                 kinds[stub.Key] = stub.Value.Kind;
+                stubs[stub.Key] = stub.Value.Address;
             }
         }
 
@@ -105,15 +113,15 @@ public sealed class SkillIcons
         // Картинок нет — типы скиллов всё равно нужны (на кого жать скилл пета)
         var directory = Path.GetDirectoryName(game.MainModulePath)!;
         var atlas = IconAtlas.LoadFromGameDirectory(directory, "skill", profile.GameFiles.Pck, out problem);
-        return new SkillIcons(files, kinds, atlas.Count == 0 ? IconAtlas.Empty : atlas, NormalAttackImage(directory, profile.GameFiles.Pck));
+        return new SkillIcons(files, kinds, atlas.Count == 0 ? IconAtlas.Empty : atlas, NormalAttackImage(directory, profile.GameFiles.Pck), stubs);
     }
 
     /// <summary>Номер скилла → имя файла иконки по описаниям в данных библиотеки; не узнали, где номер, — пусто.</summary>
     internal static Dictionary<int, string> ReadFiles(IMemory memory, uint library)
         => ReadStubs(memory, library).ToDictionary(s => s.Key, s => s.Value.File);
 
-    /// <summary>Описание скилла: файл иконки и тип.</summary>
-    internal readonly record struct Stub(string File, SkillKind Kind);
+    /// <summary>Описание скилла: файл иконки, тип и где оно в памяти (таблица методов — перед номером).</summary>
+    internal readonly record struct Stub(string File, SkillKind Kind, uint Address);
 
     /// <summary>Номер скилла → иконка и тип по описаниям в данных библиотеки; не узнали, где номер, — пусто.</summary>
     internal static Dictionary<int, Stub> ReadStubs(IMemory memory, uint library)
@@ -124,14 +132,14 @@ public sealed class SkillIcons
         Dictionary<int, Stub> FilesAt(int shift)
         {
             var files = new Dictionary<int, Stub>();
-            foreach (var (bytes, at, file) in icons)
+            foreach (var (bytes, start, at, file) in icons)
             {
                 var id = at + shift;
                 if (id < 4 || id + 4 > bytes.Length)
                     continue;
                 var skill = BitConverter.ToInt32(bytes, id);
                 if (skill is > 0 and <= MaxSkillId && !files.ContainsKey(skill) && isConstant(BitConverter.ToUInt32(bytes, id - 4)))
-                    files[skill] = new Stub(file, id + KindFromId < bytes.Length ? (SkillKind)bytes[id + KindFromId] : SkillKind.Unknown);
+                    files[skill] = new Stub(file, id + KindFromId < bytes.Length ? (SkillKind)bytes[id + KindFromId] : SkillKind.Unknown, start + (uint)id - 4);
             }
 
             return files;
@@ -148,7 +156,7 @@ public sealed class SkillIcons
     /// Указатели на имена файлов «….dds» в изменяемых данных библиотеки (где именно и какой файл) и проверка «адрес — в её
     /// постоянных данных» (таблицы методов, строки). Так ищутся описания скиллов и состояний (<see cref="BuffCatalog"/>).
     /// </summary>
-    internal static (List<(byte[] Bytes, int At, string File)> Icons, Func<uint, bool> IsConstant) IconPointers(IMemory memory, uint library)
+    internal static (List<(byte[] Bytes, uint Start, int At, string File)> Icons, Func<uint, bool> IsConstant) IconPointers(IMemory memory, uint library)
     {
         var sections = ModuleSections.Read(memory, library)
             .Where(s => !s.IsCode && s.Size > 0)
@@ -180,13 +188,13 @@ public sealed class SkillIcons
             return file.EndsWith(".dds", StringComparison.OrdinalIgnoreCase) ? file : null;
         }
 
-        var icons = new List<(byte[] Bytes, int At, string File)>();
-        foreach (var (_, _, bytes) in sections.Where(s => s.IsWritable))
+        var icons = new List<(byte[] Bytes, uint Start, int At, string File)>();
+        foreach (var (start, _, bytes) in sections.Where(s => s.IsWritable))
         {
             for (var i = 0; i + 4 <= bytes.Length; i += 4)
             {
                 if (IconFile(BitConverter.ToUInt32(bytes, i)) is { } file)
-                    icons.Add((bytes, i, file));
+                    icons.Add((bytes, start, i, file));
             }
         }
 

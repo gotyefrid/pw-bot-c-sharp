@@ -154,7 +154,7 @@ public sealed class BuffCatalog
     {
         var (icons, isConstant) = SkillIcons.IconPointers(memory, library);
         var byTable = new Dictionary<uint, Dictionary<int, string>>();
-        foreach (var (bytes, at, file) in icons)
+        foreach (var (bytes, _, at, file) in icons)
         {
             if (at < TableFromIcon)
                 continue;

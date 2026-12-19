@@ -1,0 +1,53 @@
+using Notes.Core.Memory;
+using Notes.Core.Profiles;
+
+namespace Notes.Core.World;
+
+/// <summary>Что нужно, чтобы выучить уровень скилла: уровень перса, дух, деньги, книга (tid в сумке, 0 — не нужна); null — не знаем.</summary>
+public sealed record SkillNeed(int? Level, int? Spirit, int? Money, int? Book);
+
+/// <summary>
+/// Требования изучения из описания скилла в памяти клиента (<see cref="SkillLearnOffsets"/>): метод таблицы описания — «xor eax, eax;
+/// ret 4» (0) или «push ebp; mov ebp, esp; mov eax, [ebp+8]; mov eax, [eax+N]; mov eax, [eax*4 + таблица]» — число для уровня L —
+/// [таблица + 4·L]. Код другого вида — «не знаем» (null у этого числа). Только чтение.
+/// </summary>
+public sealed class SkillNeedReader(IMemory memory, SkillLearnOffsets offsets)
+{
+    // Таблицы — по уровням скилла 1…10 (у некоторых больше); дальше — не таблица
+    private const int MaxLevel = 64;
+    private static readonly byte[] Zero = [0x33, 0xC0, 0xC2, 0x04, 0x00];
+    private static readonly byte[] Table = [0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x8B, 0x40];
+    private static readonly byte[] TableTail = [0x8B, 0x04, 0x85];
+
+    /// <summary>Знает ли профиль, где методы.</summary>
+    public bool Known => offsets.Level != 0;
+
+    /// <summary>Требования уровня <paramref name="level"/> (с 1) скилла с описанием <paramref name="stub"/>; не знаем — null.</summary>
+    public SkillNeed? Read(uint stub, int level)
+    {
+        if (!Known || stub == 0 || level is < 1 or > MaxLevel || !memory.TryReadUInt32(stub, out var methods) || methods == 0)
+            return null;
+        return new SkillNeed(Number(methods, offsets.Level, level), Number(methods, offsets.Spirit, level),
+            Number(methods, offsets.Money, level), Number(methods, offsets.Book, level));
+    }
+
+    private int? Number(uint methods, uint slot, int level)
+    {
+        if (slot == 0 || !memory.TryReadUInt32(methods + slot, out var function) || !MemoryBlock.TryRead(memory, function, 16, out var code))
+            return null;
+        if (Starts(code, Zero, 0))
+            return 0;
+        if (!Starts(code, Table, 0) || !Starts(code, TableTail, 9))
+            return null;
+        var table = code.UInt32(12);
+        return memory.TryReadUInt32(table + (uint)level * 4, out var value) ? (int)value : null;
+    }
+
+    private static bool Starts(MemoryBlock code, byte[] bytes, uint at)
+    {
+        for (var i = 0; i < bytes.Length; i++)
+            if (code.Byte(at + (uint)i) != bytes[i])
+                return false;
+        return true;
+    }
+}
