@@ -76,6 +76,10 @@ public sealed class StatBuildTests
     [InlineData("""[ { "id": "x", "class": 4, "steps": [ ] } ]""")]
     [InlineData("""[ { "id": "x", "class": 4, "steps": [ { "strength": 1 } ] }, { "id": "x", "class": 4, "steps": [ { "strength": 1 } ] } ]""")]
     [InlineData("не json")]
+    [InlineData("""[ { "id": "x", "class": {}, "steps": [ { "strength": 1 } ] } ]""")]
+    [InlineData("""[ { "id": "x", "class": 4, "steps": [ { "strength": [5] } ] } ]""")]
+    [InlineData("""[ { "id": "x", "class": 4, "steps": [ { "strength": 99999999999 } ] } ]""")]
+    [InlineData("""[ { "id": [], "class": 4, "steps": [ { "strength": 1, "rest": {} } ] } ]""")]
     public void Broken_NoBuilds_WithProblem(string json)
     {
         var builds = StatBuilds.Parse(json);
@@ -103,7 +107,10 @@ public sealed class StatBuildTests
 
 public sealed class DevelopBehaviorTests
 {
-    private readonly FakeWorld _world = new() { Class = 4, Level = 13, StatPoints = 5, Stats = new HostStats(45, 5, 19, 7) };
+    // Свои и свободные сходятся с уровнем: 44 + 5 + 19 + 7 + 5 = 80 = 4·5 + 5·12
+    private readonly FakeWorld _world = new() { Class = 4, Level = 13, StatPoints = 5, Stats = new HostStats(44, 5, 19, 7) };
+    private GearCatalog? _catalog = new(_ => null, item => item.Tid == RingTid ? ["Сила +5", "Ловкость +2"] : [], _ => 0);
+    private const uint RingTid = 700;
     private readonly FakeActions _actions = new();
     private readonly List<LogEntry> _log = [];
     private readonly BotSettings _settings = new();
@@ -125,7 +132,7 @@ public sealed class DevelopBehaviorTests
     private IBotRunner Brain => _brain ??= BotModes.Create(BotMode.LevelUp,
         new ActionRunner(new GameControl(_actions), NullLogger.Instance), new ClassSkills(), _settings,
         new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1),
-        quests: new QuestGuide(new GuidePoints(new Dictionary<int, List<Position>>())));
+        quests: new QuestGuide(new GuidePoints(new Dictionary<int, List<Position>>())), catalog: () => _catalog);
 
     private void Tick() => Brain.Tick(_world.Wait(0.5).Snapshot());
 
@@ -137,7 +144,7 @@ public sealed class DevelopBehaviorTests
         Tick();
         Assert.Equal(["stats 0 0 1 4"], Stats);
         Assert.Contains(_log, e => e.Message == "Вкладываю очки по сценарию «Оборотень: танк, тяжёлая броня»: сила +1, ловкость +4");
-        (_world.StatPoints, _world.Stats) = (0, new HostStats(45, 5, 20, 11));
+        (_world.StatPoints, _world.Stats) = (0, new HostStats(44, 5, 20, 11));
         for (var i = 0; i < 4; i++)
             Tick();
         Assert.Single(Stats);
@@ -161,6 +168,66 @@ public sealed class DevelopBehaviorTests
         Assert.Empty(Stats);
         Assert.Contains(_log, e => e.Message.Contains("для другого класса"));
     }
+
+    // 21-й уровень, свои 52/14 (сетка 20-го); кольцо «Сила +5, Ловкость +2» — игра показывает 57/16. По сетке 21-го — сила +3,
+    // ловкость +1, выносливость +1, а не всё в выносливость
+    [Fact]
+    public void GearBonus_NotCountedAsOwn()
+    {
+        WearRing();
+        (_world.Level, _world.Stats) = (21, new HostStats(44, 5, 57, 16));
+        Tick();
+        Assert.Equal(["stats 1 0 3 1"], Stats);
+    }
+
+    [Fact]
+    public void BrokenGear_GivesNothing()
+    {
+        WearRing(broken: true);
+        (_world.Level, _world.Stats) = (21, new HostStats(44, 5, 52, 14));
+        Tick();
+        Assert.Equal(["stats 1 0 3 1"], Stats);
+    }
+
+    // Очки нового уровня пришли, уровень ещё старый: сумма не сходится — ждём; уровень пришёл — вкладываем по нему
+    [Fact]
+    public void PointsBeforeLevel_Waits()
+    {
+        (_world.Level, _world.Stats) = (20, new HostStats(44, 5, 52, 14));
+        for (var i = 0; i < 3; i++)
+            Tick();
+        Assert.Empty(Stats);
+        Assert.Contains(_log, e => e.Message.Contains("не сходятся с уровнем 20"));
+        _world.Level = 21;
+        Tick();
+        Assert.Equal(["stats 1 0 3 1"], Stats);
+    }
+
+    [Fact]
+    public void GearAddonsUnknown_NothingInvested()
+    {
+        WearRing();
+        _catalog = null;
+        (_world.Level, _world.Stats) = (21, new HostStats(44, 5, 57, 16));
+        for (var i = 0; i < 3; i++)
+            Tick();
+        Assert.Empty(Stats);
+        Assert.Contains(_log, e => e.Message.Contains("свойства надетых вещей не прочитать"));
+    }
+
+    [Fact]
+    public void ClassUnknown_NothingInvested_Logged()
+    {
+        _world.Class = null;
+        for (var i = 0; i < 3; i++)
+            Tick();
+        Assert.Empty(Stats);
+        Assert.Contains(_log, e => e.Message == "Очки не вкладываю: класс персонажа неизвестен");
+    }
+
+    private void WearRing(bool broken = false)
+        => _world.Equipment.Add(new InventoryItem(20, RingTid, 0, 1, null, null)
+            { Addons = [new ItemAddon(441, [5])], MaxDurability = 100, Durability = broken ? 0 : 100 });
 
     [Fact]
     public void NpcDialogOpen_Waits()

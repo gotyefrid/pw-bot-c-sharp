@@ -10,6 +10,9 @@ namespace Notes.Core.Brain;
 /// Развитие персонажа: свободные очки характеристик — по выбранному сценарию (<see cref="Settings.DevelopSettings.StatBuild"/>,
 /// <see cref="StatBuild.Plan"/>) одним действием <see cref="AddStatsAction"/>. Сценарий не выбран, не найден или другого класса —
 /// ничего (вложенное не вынуть). Вне боя, не посреди другого дела и разговора с NPC. Не вышло — снова через <see cref="FailPause"/>.
+/// Игра показывает характеристики с вещами: считаем от своих (<see cref="StatBuild.Own"/>) и вкладываем, только если свои и свободные
+/// сходятся с уровнем (<see cref="StatBuild.Total"/>) — иначе бонус не тот (комплект, баф, свойство без текста) или уровень и очки
+/// пришли разными пакетами и снимок между ними.
 /// </summary>
 public sealed class DevelopBehavior(Func<StatBuilds>? builds = null) : IBehavior
 {
@@ -48,12 +51,26 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null) : IBehavior
                 LogLevel.Warning, 3600);
             return false;
         }
+        if (w.Host.Class is null)
+        {
+            c.Say("develop-class", "Очки не вкладываю: класс персонажа неизвестен", LogLevel.Warning, 3600);
+            return false;
+        }
         if (w.Host.Class != build.Class)
         {
             c.Say("develop-class", $"Очки не вкладываю: сценарий «{build.Name}» для другого класса", LogLevel.Warning, 3600);
             return false;
         }
-        var add = build.Plan(w.Host.Level, stats, free);
+        var own = StatBuild.Own(stats, w.Equipment, c.Catalog?.Invoke()?.Addons);
+        if (own is null || own.Vitality + own.Energy + own.Strength + own.Agility + free != StatBuild.Total(w.Host.Level))
+        {
+            c.Say("develop-sum", own is null
+                ? "Очки не вкладываю: свойства надетых вещей не прочитать"
+                : $"Очки не вкладываю: характеристики без вещей ({own.Strength}/{own.Agility}/{own.Vitality}/{own.Energy}) и {free} свободных"
+                  + $" не сходятся с уровнем {w.Host.Level} (должно быть {StatBuild.Total(w.Host.Level)})", LogLevel.Warning, 3600);
+            return false;
+        }
+        var add = build.Plan(w.Host.Level, own, free);
         if (add.Vitality + add.Energy + add.Strength + add.Agility == 0)
             return false;
         var action = new AddStatsAction(add.Vitality, add.Energy, add.Strength, add.Agility);

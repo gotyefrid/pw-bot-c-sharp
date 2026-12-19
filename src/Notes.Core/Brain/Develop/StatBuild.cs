@@ -26,6 +26,32 @@ public sealed record StatBuild(string Id, string Name, int Class, IReadOnlyList<
     /// <summary>С чего начинает новый перс — по 5 в каждой.</summary>
     public const int Start = 5;
 
+    /// <summary>Очков за уровень.</summary>
+    public const int PerLevel = 5;
+
+    /// <summary>Своих очков (без вещей) вместе со свободными у перса уровня <paramref name="level"/>: 4 × 5 + 5 × (L − 1).</summary>
+    public static int Total(int level) => 4 * Start + PerLevel * (level - 1);
+
+    /// <summary>
+    /// Свои характеристики: <paramref name="stats"/> (в игре — с вещами) минус свойства надетого «Сила +N»… (сломанное не даёт ничего).
+    /// Свойства не прочитать (<paramref name="addons"/> null при свойствах у вещи) — null.
+    /// </summary>
+    public static HostStats? Own(HostStats stats, IEnumerable<InventoryItem> equipment, Func<InventoryItem, IEnumerable<string>>? addons)
+    {
+        int vitality = stats.Vitality, energy = stats.Energy, strength = stats.Strength, agility = stats.Agility;
+        foreach (var item in equipment.Where(i => i.Addons.Count > 0 && !GearCompare.Broken(i)))
+        {
+            if (addons is null)
+                return null;
+            var bonus = GearCompare.Score(NoGear, addons(item));
+            (vitality, energy, strength, agility) = (vitality - bonus.Vitality, energy - bonus.Energy, strength - bonus.Strength, agility - bonus.Agility);
+        }
+        return new HostStats(vitality, energy, strength, agility);
+    }
+
+    // Пустая вещь: от GearCompare.Score нужны только свойства
+    private static readonly GearInfo NoGear = new(0, null, GearKind.Armor, -1);
+
     /// <summary>Цели на уровне <paramref name="level"/> по характеристикам, у которых они есть (остальные — 5).</summary>
     public Dictionary<Stat, int> Targets(int level)
     {
@@ -120,7 +146,7 @@ public sealed class StatBuilds
                 json = new StreamReader(stream).ReadToEnd();
             }
         }
-        catch (IOException e)
+        catch (Exception e) when (e is not OutOfMemoryException)
         {
             return new StatBuilds([], $"{FileName}: {e.Message}");
         }
@@ -138,7 +164,8 @@ public sealed class StatBuilds
                 throw new FormatException($"сценарий «{twice.Key}» дважды");
             return new StatBuilds(builds, null);
         }
-        catch (Exception e) when (e is FormatException or Newtonsoft.Json.JsonException or InvalidCastException)
+        // Любое: поле не того типа — ArgumentException, слишком большое число — OverflowException; падать нельзя (Lazy запомнит)
+        catch (Exception e) when (e is not OutOfMemoryException)
         {
             return new StatBuilds([], $"{FileName}: {e.Message}");
         }
