@@ -655,7 +655,11 @@ public class QuestBehaviorTeamTests
             alpha.World.Replace(mob, m => m with { State = NpcState.Dead });
             Round();
         }
+        // Зачёт приходит позже смерти — стоп только через 5 с без роста
         Round();
+        Assert.Null(_team.Stopped("1"));
+        for (var i = 0; i < 6; i++)
+            Round(1);
 
         Assert.Contains(alpha.Log, e => e.Message == "Группа 1: «Мотыльки»: 5 моих убийств «Мотылёк» подряд не засчитаны (3/10) — задание мне не засчитывается, без меня группа не сдаёт");
         foreach (var m in new[] { alpha, beta })
@@ -686,24 +690,87 @@ public class QuestBehaviorTeamTests
         Assert.Null(_team.Stopped("1"));
     }
 
-    // Счётчики стоят 10 мин — задание откладывается на 5 мин; второй раз на нём — стоп всей группы
+    // Счётчики стоят 10 мин — решает табло: задание откладывает вся группа на 5 мин (ни у кого его нет в шаге); второй раз — стоп
     [Fact]
-    public void NoProgress10Min_Deferred_ThenGroupStops()
+    public void NoProgress10Min_WholeGroupDefers_ThenGroupStops()
     {
         var alpha = Add("Альфа", 0x100, Spot);
-        Add("Бета", 0x200, Spot);
+        var beta = Add("Бета", 0x200, Spot);
         for (var i = 0; i < 3; i++)
             Round();
         Assert.Equal(TeamPhase.Work, _team.Current("1")!.Phase);
 
-        for (var i = 0; i < 125 && !alpha.Log.Any(e => e.Message.Contains("откладываю")); i++)
+        const string Deferred = "Группа 1: «Мотыльки» — у группы счётчик не растёт 10 мин, группа откладывает его на 5 мин";
+        for (var i = 0; i < 125 && !alpha.Log.Any(e => e.Message == Deferred); i++)
             Round(5);
-        Assert.Contains(alpha.Log, e => e.Message == "Группа 1: «Мотыльки» — счётчик не растёт 10 мин — откладываю на 5 мин");
+        Round();
+        foreach (var m in new[] { alpha, beta })
+            Assert.Single(m.Log, e => e.Message == Deferred);
         Assert.Null(_team.Stopped("1"));
+        var deferredAt = alpha.World.Time;
+
+        // Пока отложено — шага с ним у группы нет, одиночкой его тоже не делают
+        for (var i = 0; i < 50 && alpha.World.Time - deferredAt < TimeSpan.FromMinutes(4.5); i++)
+        {
+            Round(5);
+            Assert.NotEqual(1204, _team.Current("1")?.Step.Quest);
+        }
 
         for (var i = 0; i < 200 && _team.Stopped("1") is null; i++)
             Round(5);
         Assert.Contains("«Мотыльки»: счётчик снова не растёт 10 мин", _team.Stopped("1"));
+        Assert.True(alpha.World.Time - deferredAt < TimeSpan.FromMinutes(17));
+    }
+
+    // Пачка под ударом по площади: 5 моих мобов умерли раньше, чем пришёл зачёт, — стопа нет
+    [Fact]
+    public void FiveDeathsBeforeCredit_NoStop()
+    {
+        var alpha = Add("Альфа", 0x100, Spot, setup: s => s.Loot.Enabled = false);
+        Add("Бета", 0x200, Spot);
+        for (var i = 0; i < 3; i++)
+            Round();
+
+        for (uint k = 0; k < 5; k++)
+        {
+            var mob = Mob(0x80200100 + k, new Position(55, 0, 0));
+            alpha.World.Npcs.Add(mob);
+            Round();
+            Round();
+            alpha.World.Replace(mob, m => m with { State = NpcState.Dead });
+            Round();
+        }
+        alpha.World.Quests = [KillMoths(done: 8)];
+        for (var i = 0; i < 8; i++)
+            Round(1);
+
+        Assert.Null(_team.Stopped("1"));
+    }
+
+    // Задание «лично»: моба держал в цели свой — убийство засчитано ему, в мой счёт не идёт
+    [Fact]
+    public void PersonalQuest_MobHeldByMate_NotCounted()
+    {
+        _personal = true;
+        var alpha = Add("Альфа", 0x100, Spot, setup: s => s.Loot.Enabled = false);
+        var beta = Add("Бета", 0x200, Spot);
+        for (var i = 0; i < 3; i++)
+            Round();
+
+        for (uint k = 0; k < 5; k++)
+        {
+            var mob = Mob(0x80200100 + k, new Position(55, 0, 0));
+            alpha.World.Npcs.Add(mob);
+            beta.World.TargetWid = mob.Wid;
+            Round();
+            Round();
+            alpha.World.Replace(mob, m => m with { State = NpcState.Dead });
+            Round();
+        }
+        for (var i = 0; i < 8; i++)
+            Round(1);
+
+        Assert.Null(_team.Stopped("1"));
     }
 
     [Fact]

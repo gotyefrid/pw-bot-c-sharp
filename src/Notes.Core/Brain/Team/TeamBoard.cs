@@ -17,6 +17,9 @@ public enum TeamPhase
 /// собираются перед началом), фаза, с какого времени шаг, с какого времени кто-то пришёл к месту. Цели шага в работе бьют где видят —
 /// предела от места нет.
 /// </summary>
+/// <summary>Задание (ключ <paramref name="Root"/>), которое группа отложила до <paramref name="Until"/>.</summary>
+public sealed record TeamDeferral(int Root, string Title, DateTime Until);
+
 public sealed record TeamTask(string Group, TeamCandidate Candidate, Position At, TeamPhase Phase, DateTime Since)
 {
     /// <summary>С какого времени сбор у этого места.</summary>
@@ -140,6 +143,18 @@ public sealed class TeamBoard
 
     private readonly Dictionary<string, Run> _runs = [];
 
+    /// <summary>Счётчики шага «выполнить» у «нужных» не меняются столько — группа откладывает задание на <see cref="DeferFor"/>;
+    /// второй раз на нём за запуск группы — стоп группы.</summary>
+    public static readonly TimeSpan StallLimit = TimeSpan.FromMinutes(10);
+
+    public static readonly TimeSpan DeferFor = TimeSpan.FromMinutes(5);
+
+    // Шаг «выполнить» группы (ключ задания) и строка прогресса «нужных» не менялись с Since
+    private readonly Dictionary<string, (int Root, string Key, DateTime Since)> _flat = [];
+    // Отложенные группой задания по ключу; сколько раз откладывали в этом запуске группы
+    private readonly Dictionary<string, Dictionary<int, TeamDeferral>> _deferred = [];
+    private readonly Dictionary<(string Group, int Root), int> _stalls = [];
+
     public void Publish(QuestFacts facts)
     {
         if (facts.Nick.Length == 0)
@@ -177,11 +192,25 @@ public sealed class TeamBoard
             var dead = members.Where(m => !m.Alive).Select(m => new TeamAbsent(m.Nick, "погиб")).ToList();
             var killed = Deaths(group, dead.Select(d => d.Nick), now);
             if (!_runs.TryGetValue(group, out var run) || now - run.Last > Fresh)
+            {
                 _runs[group] = run = new Run(now);
+                _deferred.Remove(group);
+                foreach (var key in _stalls.Keys.Where(k => k.Group == group).ToList())
+                    _stalls.Remove(key);
+            }
             run.Last = now;
             run.Seen.UnionWith(members.Select(m => m.Nick));
             var joining = now - run.Start < StartGrace ? (absent ?? []).Where(a => !run.Seen.Contains(a.Nick)).Select(a => a.Nick).ToList() : [];
             members = members.Where(m => m.Alive).ToList();
+            var stalled = Stall(group, now);
+            // Отложенные группой задания — как будто их нет ни у кого: ни делать, ни сдавать, пока не кончится срок
+            if (_deferred.TryGetValue(group, out var deferred))
+            {
+                foreach (var gone in deferred.Where(d => now >= d.Value.Until).Select(d => d.Key).ToList())
+                    deferred.Remove(gone);
+                if (deferred.Count > 0)
+                    members = members.Select(m => m with { Steps = m.Steps.Where(s => !deferred.ContainsKey(s.Root)).ToList() }).ToList();
+            }
             var lost = Lose(group, (absent ?? []).Concat(dead), wait, now);
             if (joining.Count > 0)
                 _lost[group] = lost = lost.Select(l => joining.Contains(l.Nick, StringComparer.OrdinalIgnoreCase)
@@ -190,7 +219,7 @@ public sealed class TeamBoard
             _holds.Remove(group);
             var choice = members.Count == 0 || members.Count + waited.Count < 2 ? null : TeamPlanner.Choose(members);
             _waiting[group] = choice?.Waiting ?? [];
-            if (Stops(group, waited.Count == 0 ? choice : null, now, killed))
+            if (Stops(group, waited.Count == 0 ? choice : null, now, killed ?? stalled))
             {
                 _tasks.Remove(group);
                 return null;
@@ -224,6 +253,43 @@ public sealed class TeamBoard
                 _lastNpc[group] = task.At;
             return task;
         }
+    }
+
+    /// <summary>Задания, которые группа отложила (счётчики стояли <see cref="StallLimit"/>), — до своего срока.</summary>
+    public IReadOnlyList<TeamDeferral> Deferred(string group, DateTime now)
+    {
+        lock (_lock)
+            return _deferred.TryGetValue(group, out var deferred) ? deferred.Values.Where(d => now < d.Until).ToList() : [];
+    }
+
+    // Прошлый шаг группы — «выполнить» в работе, а счётчики «нужных» стоят StallLimit: первый раз — отложить задание у всей группы
+    // на DeferFor (шаг снят), второй раз за запуск — причина стопа группы; иначе null
+    private string? Stall(string group, DateTime now)
+    {
+        if (!_tasks.TryGetValue(group, out var task) || task is not { Phase: TeamPhase.Work, Step.Kind: QuestStepKind.Do } || now - task.Asked > Fresh)
+        {
+            _flat.Remove(group);
+            return null;
+        }
+        var progress = task.Candidate.Roles.Where(r => r.Kind == TeamRoleKind.Need && r.Progress is not null).Select(r => $"{r.Nick} {r.Progress}").ToList();
+        var key = string.Join("; ", progress);
+        if (progress.Count == 0 || !_flat.TryGetValue(group, out var flat) || flat.Root != task.Step.Root || flat.Key != key)
+        {
+            _flat[group] = (task.Step.Root, key, now);
+            return null;
+        }
+        if (now - flat.Since < StallLimit)
+            return null;
+
+        _flat.Remove(group);
+        _tasks.Remove(group);
+        var times = _stalls[(group, task.Step.Root)] = (_stalls.TryGetValue((group, task.Step.Root), out var was) ? was : 0) + 1;
+        if (times >= 2)
+            return $"{task.Step.Title}: счётчик снова не растёт {StallLimit.TotalMinutes:0} мин — задание не выходит, без него группа не сдаёт";
+        if (!_deferred.TryGetValue(group, out var deferred))
+            _deferred[group] = deferred = [];
+        deferred[task.Step.Root] = new TeamDeferral(task.Step.Root, task.Step.Title, now + DeferFor);
+        return null;
     }
 
     /// <summary>Группа ждёт выпавших (новый шаг не начинает) — по последнему <see cref="Step"/>; null — не ждёт.</summary>
