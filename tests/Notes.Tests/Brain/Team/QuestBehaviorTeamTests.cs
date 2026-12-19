@@ -300,6 +300,58 @@ public class QuestBehaviorTeamTests
         Assert.True(alpha.Selected(MothA) || alpha.Selected(MothB));
     }
 
+    // Ушла за банками (своё дело): новый шаг без неё не начинают — ждут, как выпавшую; вернулась — дальше вместе
+    [Fact]
+    public void Errand_GroupWaitsLikeLost_ThenGoesOn()
+    {
+        (_wholeGroup, _waitMinutes) = (true, 1);
+        Group(Roster);
+        var alpha = Add("Альфа", 0x100, Spot);
+        Add("Бета", 0x200, Spot);
+        string? errand = PotionStockBehavior.Errand;
+        void Gamma() => _team.Publish(new QuestFacts("Гамма", alpha.World.Time, 10, null, Spot, true,
+            [new TeamStep(QuestStepKind.Do, 1204, "«Мотыльки»", 1204, Spot, false, null)], [1204], new Dictionary<int, uint>(), [], null) { Errand = errand });
+
+        for (var i = 0; i < 12; i++)
+        {
+            Gamma();
+            Round(1);
+        }
+        Assert.Null(_team.Current("1"));
+        Assert.Contains(alpha.Log, e => e.Message.StartsWith("Группа 1: жду выпавших: Гамма (занят: иду за банками) — новый шаг не начинаю"));
+
+        errand = null;
+        Gamma();
+        Round();
+        Assert.Equal("выполнить «Мотыльки»", _team.Current("1")!.Step.What);
+    }
+
+    // Ушла за банками посреди шага: начатый шаг двое доделывают (он не сбрасывается)
+    [Fact]
+    public void Errand_MidStep_StepGoesOn()
+    {
+        var alpha = Add("Альфа", 0x100, Spot);
+        Add("Бета", 0x200, Spot);
+        string? errand = null;
+        void Gamma() => _team.Publish(new QuestFacts("Гамма", alpha.World.Time, 10, null, Spot, true,
+            [new TeamStep(QuestStepKind.Do, 1204, "«Мотыльки»", 1204, Spot, false, null)], [1204], new Dictionary<int, uint>(), [], null) { Errand = errand });
+        for (var i = 0; i < 3; i++)
+        {
+            Gamma();
+            Round();
+        }
+        var step = _team.Current("1")!;
+
+        errand = PotionStockBehavior.Errand;
+        for (var i = 0; i < 3; i++)
+        {
+            Gamma();
+            Round();
+        }
+        Assert.Equal((step.Step.What, step.Since), (_team.Current("1")!.Step.What, _team.Current("1")!.Since));
+        Assert.Equal(("Гамма", PotionStockBehavior.Errand), _team.Lost("1").Select(l => (l.Nick, l.Why)).Single());
+    }
+
     // Выпала (вылет, перезаход): нового шага нет — двое идут к последнему NPC группы (не дальше 300 м) и ждут
     [Fact]
     public void Lost_OthersGoToLastNpcAndWait()

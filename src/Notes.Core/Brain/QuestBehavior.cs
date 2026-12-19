@@ -893,12 +893,13 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         var me = c.World.Host.Name;
         _teamTicked = true;
         (_groupWaits, _groupHolds, _hold) = ([], false, null);
+        c.InTeamStep = false;
         if (_team is null || plan is null || c.World.Quests is null || me.Length == 0)
             return _task = null;
         var settings = c.Settings.Quests;
         var held = _report is { } report ? report.Deferred.Concat(report.NotTaken).ToList() : [];
         _facts = QuestFacts.Of(c.World, Firsts(plan), s => CanDo(c, s), _refusedCodes, held,
-            q => QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)), TeamCard, Status ?? _doing) with { Digging = _mineId };
+            q => QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)), TeamCard, Status ?? _doing) with { Digging = _mineId, Errand = c.Errand };
         _team.Publish(_facts);
 
         var group = _groups?.GroupOf(me) ?? "";
@@ -909,11 +910,15 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         }
         var tabs = _groups!.Members(group);
         var members = _team.Of(tabs.Select(m => m.Nick), c.Now);
+        // Ушедшие по своему делу (за банками) — как выпавшие: начатый шаг доделываем, новый без них не начинаем
+        var away = members.Where(m => m.Errand is not null).ToList();
+        members = members.Except(away).ToList();
         _mates = members.Where(m => m.Alive && !string.Equals(m.Nick, me, StringComparison.OrdinalIgnoreCase)).ToList();
         // Кого нет в заданиях и почему (погибших табло узнаёт по их фактам); их группа ждёт, как вылетевших
         var missing = new HashSet<string>(_groups.Missing(group, c.Now).Select(m => m.Nick), StringComparer.OrdinalIgnoreCase);
         var absent = tabs.Where(t => members.All(m => !string.Equals(m.Nick, t.Nick, StringComparison.OrdinalIgnoreCase)))
-            .Select(t => new TeamAbsent(t.Nick, missing.Contains(t.Nick) ? "нет на связи" : t.Started ? "бот не в заданиях" : "бот остановлен")).ToList();
+            .Select(t => new TeamAbsent(t.Nick, away.FirstOrDefault(m => string.Equals(m.Nick, t.Nick, StringComparison.OrdinalIgnoreCase))?.Errand
+                ?? (missing.Contains(t.Nick) ? "нет на связи" : t.Started ? "бот не в заданиях" : "бот остановлен"))).ToList();
         _seniors = new HashSet<string>(members.TakeWhile(m => !string.Equals(m.Nick, me, StringComparison.OrdinalIgnoreCase)).Select(m => m.Nick),
             StringComparer.OrdinalIgnoreCase);
         var task = _team.Step(group, members, _groups.GatherRadiusOf(group), c.Now, absent, TimeSpan.FromMinutes(_groups.WaitMinutesOf(group)));
@@ -940,6 +945,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
                 c.Log.Info($"Группа {group}: общих дел нет — дальше сам");
             _teamLine = line;
         }
+        c.InTeamStep = task is not null;
         return _task = task;
     }
 

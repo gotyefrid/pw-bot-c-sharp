@@ -60,6 +60,9 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// <summary>У него идёт «подождать» (задание засчитается само — по времени или на месте): скоро будет что делать.</summary>
     public bool Waits { get; init; }
 
+    /// <summary>Ушёл по своему делу («занят: иду за банками»; <see cref="BrainContext.Errand"/>): группа ждёт его, как выпавшего.</summary>
+    public string? Errand { get; init; }
+
     /// <summary>Живые мобы в <see cref="MobsRange"/> м от него.</summary>
     public IReadOnlyList<TeamMob> Mobs { get; init; } = [];
 
