@@ -191,6 +191,11 @@ public sealed record DriveStep(DriveCommand? Command, IReadOnlyList<string> Log,
 /// промах (сел дальше 3 м или не на этаже места, не оторвался, упёрся до края, плывёт у начала) — этот переход запрещён в сетке на
 /// минуту, путь заново; второй промах прыжка — дальше без прыжков.
 /// </para>
+/// <para>
+/// Срыв (выпрямленный путь жмётся к краю проходимого, а за краем обрыв): шёл по пути — и за несколько секунд оказался на 4 м ниже
+/// вне перехода — место, откуда сорвался, запрещается в сетке на 10 мин (круг шире застревания), путь в обход; больше 3 срывов за
+/// поход — «не дойти» (иначе круг «сорвался — путь тот же — снова сорвался» до предела похода).
+/// </para>
 /// </summary>
 public sealed class GroundDrive : IDrive
 {
@@ -275,6 +280,13 @@ public sealed class GroundDrive : IDrive
     // промах, м; столько промахов — дальше без прыжков
     private const float LinkHold = 2f, Turn = 0.7071f, Moving = 0.1f, MissFar = 3f;
     public const int MaxMisses = 2;
+    // Срыв: ниже последнего места на пути на SlipDrop не позже SlipWindow после него и не дальше SlipReach по горизонтали (м). Место
+    // срыва — самое высокое место на пути за SlipWindow не дальше SlipEdge от последнего (путь в гору: край; сползал по новому
+    // пути от места на склоне — оно ниже края); запрет — круг SlipRadius на SlipLife: обход уводит от края, срок — на повторы
+    // похода к той же цели. Больше MaxSlips срывов за поход — «не дойти»
+    private const float SlipDrop = 4f, SlipReach = 30f, SlipEdge = 8f, SlipRadius = 3f;
+    public static readonly TimeSpan SlipWindow = TimeSpan.FromSeconds(10), SlipLife = TimeSpan.FromMinutes(10);
+    public const int MaxSlips = 3;
 
     private readonly IDriveMap _map;
     private readonly Land _land;
@@ -354,6 +366,9 @@ public sealed class GroundDrive : IDrive
     private int _misses;
     private bool _noJumps, _jumpsUnknownLogged;
     private Position _was;
+    // Где шёл по пути (не дальше OffRoute от отрезка) за последние SlipWindow; срывов за поход
+    private readonly List<(DateTime At, Position Pos)> _trail = new();
+    private int _slips;
 
     public GroundDrive(IDriveMap map, Land land, Position goal, DriveOptions? options = null)
     {
@@ -422,6 +437,9 @@ public sealed class GroundDrive : IDrive
             return Emit();
         }
 
+        WatchSlip(now, at, swim);
+        if (Done)
+            return Emit();
         Collect(now, at, swim);
         if (Done)
             return Emit();
@@ -938,6 +956,49 @@ public sealed class GroundDrive : IDrive
         return Math.Abs(at.Height - floor.Height) > FloorGap ? floor.Height : null;
     }
 
+    // ── Срыв ──
+
+    // Идёт по пути — запомнить место; вне пути (или напрямик) оказался на SlipDrop ниже последнего места на пути — срыв
+    private void WatchSlip(DateTime now, Position at, bool swim)
+    {
+        var here = MapPoint(at, swim);
+        if (_status == DriveStatus.Walking && OnRoute(here))
+        {
+            _trail.RemoveAll(t => now - t.At > SlipWindow);
+            _trail.Add((now, here));
+            return;
+        }
+        if (_trail.Count == 0 || _status is not (DriveStatus.Walking or DriveStatus.Direct))
+            return;
+        var last = _trail[_trail.Count - 1].Pos;
+        if (now - _trail[_trail.Count - 1].At > SlipWindow || Flat(here, last) > SlipReach)
+        {
+            _trail.Clear();
+            return;
+        }
+        var drop = last.Height - here.Height;
+        if (drop < SlipDrop)
+            return;
+        var edge = _trail.Where(t => Flat(t.Pos, last) <= SlipEdge).OrderByDescending(t => t.Pos.Height).First().Pos;
+        _trail.Clear();
+        if (++_slips > MaxSlips)
+        {
+            Fail($"не дойти: срываюсь с пути ({MaxSlips} раза), последний — у {edge}", at, swim);
+            return;
+        }
+        _map.AddStuck(edge, SlipRadius, SlipLife);
+        _force = true;
+        Log($"Сорвался с пути у {edge}: ноги {at.Height:0.0}, ниже на {edge.Height - here.Height:0.0} м — место запрещено на "
+            + $"{SlipLife.TotalMinutes:0} мин, путь в обход ({_slips}/{MaxSlips})");
+    }
+
+    // Не дальше OffRoute (с высотой) от отрезка пути, по которому идёт
+    private bool OnRoute(Position p)
+    {
+        var points = _route!.Points;
+        return _next == 0 ? p.DistanceTo(points[0].At) <= OffRoute : AirNav.SegmentDistance(points[_next - 1].At, points[_next].At, p) <= OffRoute;
+    }
+
     // ── Переход ──
 
     private static NavLinkKind? LinkAt(NavPoint point) => NavLink.KindOf(point.Area);
@@ -962,6 +1023,8 @@ public sealed class GroundDrive : IDrive
         var moving = (float)Math.Sqrt(mx * mx + my * my);
         var turn = moving >= Moving && mx * lx + my * ly < Turn * moving * (float)Math.Sqrt(lx * lx + ly * ly);
         _jump = new JumpStep(kind, from, to, now, turn, _costs.Run, _land.Jumps);
+        // Спуск и прыжок вниз — не срыв: место на пути — заново с конца перехода
+        _trail.Clear();
         (_status, _reason) = (DriveStatus.Link, kind == NavLinkKind.Descent ? "спуск" : "прыжок");
         var (dh, flat) = (to.Height - from.Height, Flat(from, to));
         Log(kind switch

@@ -225,7 +225,14 @@ internal sealed class ScriptMap : IDriveMap
     public Task<float?> RouteCost(Position from, IReadOnlyList<NavPoint> points, NavCosts? costs = null)
         => Task.FromResult(Cost(from, points.Select(p => p.At).ToList()));
 
-    public Task AddStuck(Position at, float radius, TimeSpan life) => Task.CompletedTask;
+    /// <summary>Места, запрещённые водителем (застрял, сорвался): где, радиус, на сколько.</summary>
+    public List<(Position At, float Radius, TimeSpan Life)> Stuck { get; } = new();
+
+    public Task AddStuck(Position at, float radius, TimeSpan life)
+    {
+        Stuck.Add((at, radius, life));
+        return Task.CompletedTask;
+    }
 
     /// <summary>Переходы, запрещённые водителем, и на сколько.</summary>
     public List<(Position From, Position To, TimeSpan Life)> Banned { get; } = new();
