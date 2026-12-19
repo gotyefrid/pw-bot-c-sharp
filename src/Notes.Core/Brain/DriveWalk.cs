@@ -193,7 +193,7 @@ public sealed class DriveWalk
         // Водитель только что отказал в том же походе, а перс не сдвинулся — новый не начинать: ждать паузу (ход держим)
         if (c.Refusals.Refused(c, goal, options.What, options.Air is not null) is { } why)
         {
-            if (c.Refusals.Tell())
+            if (c.Refusals.Tell(c, goal, options.What, options.Air is not null))
                 c.Log.Info($"К {options.What}: {why} — снова через {DriveRefusals.Pause.TotalSeconds:0} с");
             return true;
         }

@@ -65,6 +65,17 @@ public sealed class DriveRefusalsTests
     }
 
     [Fact]
+    public void ArrivedNearest_SameGoalNotResentEveryTick()
+    {
+        // «Дошёл, ближе нельзя» (цель на модели, куда не залезть) — новый такой же поход тоже сразу «дошёл»: не слать каждый ход
+        Tick();
+        _driver.Finish(DriveStatus.Arrived, "ближе нельзя: цель в теле");
+        for (var i = 0; i < 20; i++)
+            Tick();
+        Assert.Equal(1, Drives);
+    }
+
+    [Fact]
     public void Refused_OtherGoal_GoesAtOnce()
     {
         Tick();

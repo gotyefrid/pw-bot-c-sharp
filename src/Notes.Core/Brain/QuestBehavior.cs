@@ -603,6 +603,13 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         if (!_mates.Any(m => m.Fighting))
             _leadWait = null;
 
+        // Моб цели виден, но к нему водитель отказал, а мест в справочнике нет — ждём паузу отказа, а не «не знаю, где водятся»
+        if (w.Mobs.FirstOrDefault(m => !m.IsDead && tids.Contains((uint)m.Tid) && m.Offset.Direct <= SeeRange && c.Refusals.Refused(c, m.Position, m.Name) is not null) is { } blocked
+            && Hint(quest.Id, tids)?.At is null && !tids.Any(t => _guide.Points.Of((int)t).Any()))
+        {
+            Status += $" — жду: к {blocked.Name} не пройти";
+            return true;
+        }
         var names = string.Join(", ", tids.Select(t => MobName(w, t)));
         return Search(c, quest, tids, $"Не знаю, где водятся {names} — останавливаюсь", $"месту, где водятся {names}");
     }
