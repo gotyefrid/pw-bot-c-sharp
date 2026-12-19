@@ -936,11 +936,6 @@ public enum LootListMode
     ExceptListed,
 }
 
-/// <summary>
-/// Лечение пати: строки сверху вниз, как связка скиллов, — скилл и порог HP участника; бот берёт первую строку, у которой есть кого
-/// лечить (HP ниже порога) и скилл готов (<see cref="Brain.PartyHeal"/>). Строк нет — строки по умолчанию для сервера (профиль,
-/// <see cref="Profiles.ClassSkills.Heal"/>). Воскрешать — скиллом воскрешения из профиля (<see cref="Profiles.ClassSkills.Revive"/>).
-/// </summary>
 /// <summary>Развитие персонажа.</summary>
 public sealed class DevelopSettings : SettingsPart
 {
@@ -949,6 +944,11 @@ public sealed class DevelopSettings : SettingsPart
     public string StatBuild { get => _statBuild; set => Set(ref _statBuild, value); }
 }
 
+/// <summary>
+/// Лечение пати: строки сверху вниз, как связка скиллов, — скилл и порог HP участника; бот берёт первую строку, у которой есть кого
+/// лечить (HP ниже порога) и скилл готов (<see cref="Brain.PartyHeal"/>). Строк нет — строки по умолчанию для сервера (профиль,
+/// <see cref="Profiles.ClassSkills.Heal"/>). Воскрешать — скиллом воскрешения из профиля (<see cref="Profiles.ClassSkills.Revive"/>).
+/// </summary>
 public sealed class PartyHealSettings : SettingsPart
 {
     private bool _enabled = true;
