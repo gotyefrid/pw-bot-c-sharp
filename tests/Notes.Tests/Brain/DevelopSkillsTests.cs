@@ -39,9 +39,10 @@ public sealed class DevelopSkillsTests
     private readonly List<LogEntry> _log = [];
     private readonly BotSettings _settings = new();
     private Func<int, int, SkillNeed?>? _needs = (skill, level) => Needs.TryGetValue((skill, level), out var n) ? n : null;
-    private bool _serverRefuses;
+    private bool _serverRefuses, _windowStuck;
     private int _applied;
     private BotBrain? _brain;
+    private DevelopBehavior Develop { get; set; } = null!;
 
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
     {
@@ -63,8 +64,8 @@ public sealed class DevelopSkillsTests
             var context = new BrainContext(new ActionRunner(new GameControl(_actions), NullLogger.Instance), new ClassSkills(),
                 new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), new Random(1))
             { Settings = _settings, SkillNeed = (skill, level) => _needs?.Invoke(skill, level) };
-            var develop = new DevelopBehavior(skillBuilds: () => Builds);
-            return _brain = new BotBrain(context, [develop], develop);
+            Develop = new DevelopBehavior(skillBuilds: () => Builds);
+            return _brain = new BotBrain(context, [Develop], Develop);
         }
     }
 
@@ -77,7 +78,7 @@ public sealed class DevelopSkillsTests
             for (; _applied < _actions.Calls.Count; _applied++)
             {
                 var call = _actions.Calls[_applied];
-                if (call == "skills-open")
+                if (call == "skills-open" && !(_windowStuck && _world.SkillDialogOpen == true))
                     _world.SkillDialogOpen = !_world.SkillDialogOpen;
                 else if (call.StartsWith("learn-skill ") && !_serverRefuses)
                     Learn(int.Parse(call.Substring("learn-skill ".Length)));
@@ -133,6 +134,22 @@ public sealed class DevelopSkillsTests
         Assert.Equal((Clarity, 2, null), Pick(_world.Snapshot()));
         // Отказал сервер — 113 пропускаем; 330 без чтения требований — попыткой (книгу не проверить)
         Assert.Equal((Pet, 1, null), Pick(_world.Snapshot(), refused: s => s == Clarity));
+    }
+
+    // upTo 12 у скилла с наибольшим уровнем 10: на 10-м — дальше по списку, за таблицей не читаем
+    [Fact]
+    public void Next_AboveMaxLevel_LooksLower()
+    {
+        var build = SkillBuilds.Parse("""
+            [ { "id": "m", "class": 7, "skills": [ { "skill": 113, "upTo": 12 }, { "skill": 330, "upTo": 1 } ] } ]
+            """).Find("m")!;
+        _world.Skills[0] = _world.Skills[0] with { Level = 10 };
+        _world.Bag.Add(new InventoryItem(0, BookTid, 0, 1, null, null));
+        Func<int, int, SkillNeed?> needs = (skill, level) => skill == Clarity
+            ? level > 10 ? new SkillNeed(null, null, null, null, 10) : new SkillNeed(45, 29200, 2580, 0, 10)
+            : Needs.TryGetValue((skill, level), out var n) ? n : null;
+        var step = DevelopBehavior.NextSkill(build, _world.Snapshot(), needs, Never)!;
+        Assert.Equal((Pet, 1, null), (step.Goal.Skill, step.Level, step.Saving));
     }
 
     private (int, int, string?)? Pick(WorldState w, Func<int, bool>? refused = null)
@@ -193,6 +210,46 @@ public sealed class DevelopSkillsTests
         _world.NpcDialogOpen = false;
         Tick(25);
         Assert.Equal(3, Calls.Count());
+    }
+
+    // Банки важнее: пока их меньше «держать», скиллы не учим (деньги — сначала на банки)
+    [Fact]
+    public void PotionsBelowKeep_SkillsWait()
+    {
+        _settings.Potions.KeepHp = 10;
+        Tick(30);
+        Assert.Empty(Calls);
+        Assert.Equal("скиллы — после банок: их меньше, чем «держать»", Brain.Status);
+        _settings.Potions.KeepHp = 0;
+        Tick(25);
+        Assert.Equal(3, Calls.Count());
+    }
+
+    // Признак окна не меняется (неверно читается): три попытки закрыть — и бросаем, задания не стоят; до нового уровня не учим
+    [Fact]
+    public void WindowNotClosing_GivesUp_UntilNewLevel()
+    {
+        _windowStuck = true;
+        Tick(40);
+        Assert.Equal(["skills-open", $"learn-skill {Clarity}", "skills-open", "skills-open", "skills-open"], Calls);
+        Assert.Contains(_log, e => e.Message.StartsWith("Окно «Умения» не закрылось за 3 попытки"));
+        Assert.Null(((IMultiStepBehavior)Develop).InMiddle);
+        Tick(30);
+        Assert.Equal(5, Calls.Count());
+        // Новый уровень: 113 до 3 (нужен 10-й)
+        (_world.Level, _windowStuck, _world.SkillDialogOpen) = (10, false, false);
+        Tick(30);
+        Assert.Equal(3, _world.Skills[0].Level);
+    }
+
+    // «Стоп» посреди учёбы: окно открыто — бот его закрывает
+    [Fact]
+    public void StopMidLearning_ClosesWindow()
+    {
+        Tick(2);
+        Assert.True(_world.SkillDialogOpen);
+        Brain.Reset();
+        Assert.Equal(["skills-open", "skills-open"], Calls);
     }
 
     [Fact]

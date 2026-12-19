@@ -20,7 +20,10 @@ namespace Notes.Core.Brain;
 /// Скиллы — по сценарию <see cref="Settings.DevelopSettings.SkillBuild"/> раз в <see cref="SkillsEvery"/>: какой учить —
 /// <see cref="NextSkill"/> (требования — из клиента, <see cref="BrainContext.SkillNeed"/>); открыть окно «Умения» (на 1.4.6 без
 /// него «Служба недоступна»), выучить, закрыть (открытое окно мешает разговорам с NPC). Сервер отказал — этот скилл до нового уровня
-/// перса не пробуем. Запаса денег на банки нет: цену банки бот не читает (5г) — если начнёт, оставлять её до «держать».
+/// перса не пробуем. Банки важнее: пока банок меньше «держать» (<see cref="PotionStockBehavior.Needs"/>), скиллы не учим — цену банки
+/// бот не читает (5г), так деньги сначала уходят на банки. Выше наибольшего уровня скилла не учим. Окно не закрылось за
+/// <see cref="CloseTries"/> попытки — скиллы не учим до нового уровня (иначе вечное «учу скилл» и задания стоят). «Стоп» посреди
+/// учёбы — окно закрывается.
 /// </para>
 /// </summary>
 public sealed class DevelopBehavior(Func<StatBuilds>? builds = null, Func<SkillBuilds>? skillBuilds = null) : IBehavior, IMultiStepBehavior
@@ -33,6 +36,7 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null, Func<SkillB
     private static readonly TimeSpan SkillsEvery = TimeSpan.FromSeconds(10);
     // Окно «Умения» показывается сразу, а ответ сервера на разговор с «учителем умений» — следом
     private static readonly TimeSpan OpenPause = TimeSpan.FromMilliseconds(300);
+    private const int CloseTries = 3;
     private static readonly TimeSpan FailPause = TimeSpan.FromMinutes(1);
     // Сколько снимок должен держаться: вещь сменили — надетое в снимке сразу новое, а характеристики сервер присылает следом
     private static readonly TimeSpan Steady = TimeSpan.FromSeconds(3);
@@ -44,6 +48,11 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null, Func<SkillB
     private Stage _stage;
     private DateTime _learnAt, _skillsAt;
     private string? _saving;
+    private int _closeTries;
+    // Окно «Умения» не закрылось: уровень перса тогда — до нового скиллы не учим
+    private int? _offLevel;
+    // Для «Стоп»: Reset без хода — закрыть окно через последний ход
+    private BrainContext? _c;
     // Сервер не дал выучить: скилл → уровень перса тогда
     private readonly Dictionary<int, int> _refused = [];
     private DateTime _retryAt;
@@ -56,6 +65,7 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null, Func<SkillB
 
     public bool Tick(BrainContext c)
     {
+        _c = c;
         Status = null;
         var w = c.World;
         if (_sent is not null)
@@ -149,6 +159,17 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null, Func<SkillB
                 : $"Скиллы не учу: сценарий «{build.Name}» для другого класса", LogLevel.Warning, 3600);
             return false;
         }
+        if (_offLevel == w.Host.Level)
+            return false;
+        if (PotionStockBehavior.Needs(w, c.Settings.Potions).Count > 0)
+        {
+            _saving = "скиллы — после банок: их меньше, чем «держать»";
+            return false;
+        }
+        foreach (var goal in build.Skills)
+            if (c.SkillNeed?.Invoke(goal.Skill, 1)?.MaxLevel is { } max && goal.UpTo > max)
+                c.Say($"develop-max-{goal.Skill}", $"Скиллы: «{goal.Name}» в сценарии до {goal.UpTo}, а у скилла наибольший уровень {max} — учу до {max}",
+                    LogLevel.Info, 3600);
         var step = NextSkill(build, w, c.SkillNeed, skill => _refused.TryGetValue(skill, out var level) && level == w.Host.Level);
         _saving = step?.Saving;
         if (step is null)
@@ -159,7 +180,7 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null, Func<SkillB
             return false;
         }
         c.Log.Info($"Учу «{step.Goal.Name}» до {step.Level}");
-        (_learn, _stage) = (step, Stage.Open);
+        (_learn, _stage, _closeTries) = (step, Stage.Open, 0);
         return Learning(c, step);
     }
 
@@ -176,6 +197,8 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null, Func<SkillB
             if (level > goal.UpTo || w.Host.Level < goal.FromLevel || refused(goal.Skill))
                 continue;
             var n = need?.Invoke(goal.Skill, level);
+            if (n?.MaxLevel is { } max && level > max)
+                continue;
             if (n?.Level > w.Host.Level || n?.Book is > 0 and var book && w.Inventory.All(i => i.Tid != (uint)book))
                 continue;
             var lack = new List<string>();
@@ -208,8 +231,19 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null, Func<SkillB
             case Stage.Learn:
                 return c.Now < _learnAt || Send(c, new LearnSkillAction(step.Goal.Skill));
             default:
+                if (w.SkillDialogOpen == true && _closeTries >= CloseTries)
+                {
+                    c.Log.Warning($"Окно «Умения» не закрылось за {CloseTries} попытки — скиллы не учу до нового уровня персонажа");
+                    (_offLevel, _learn, Status) = (w.Host.Level, null, null);
+                    return false;
+                }
                 if (w.SkillDialogOpen == true)
-                    return Send(c, new CloseSkillDialogAction());
+                {
+                    if (!Send(c, new CloseSkillDialogAction()))
+                        return false;
+                    _closeTries++;
+                    return true;
+                }
                 _learn = null;
                 Status = null;
                 return false;
@@ -267,7 +301,15 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null, Func<SkillB
 
     public void Reset()
     {
-        (_sent, _retryAt, _seen, _learn, _saving, _skillsAt, Status) = (null, DateTime.MinValue, null, null, null, DateTime.MinValue, null);
+        // «Стоп» посреди учёбы: открытое окно держит разговор с «учителем умений» — со следующего «Старт» NPC не говорили бы
+        // Хода нет — отправить от себя напрямую исполнителю и не ждать итога (мозг больше не ходит)
+        if (_learn is not null && _c is { World.SkillDialogOpen: true } c)
+        {
+            var close = new CloseSkillDialogAction();
+            if (c.Executor.Submit(this, close, c.World).Sent)
+                c.Executor.Forget(close);
+        }
+        (_sent, _retryAt, _seen, _learn, _saving, _skillsAt, _offLevel, Status) = (null, DateTime.MinValue, null, null, null, DateTime.MinValue, null, null);
         _refused.Clear();
     }
 }
