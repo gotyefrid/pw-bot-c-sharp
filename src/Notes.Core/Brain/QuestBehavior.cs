@@ -119,6 +119,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     private (QuestStepKind Kind, int Quest)? _current;
     // «Дойти до места» со сдачей NPC: где уже побывали (журнал этого не покажет; не засчитано — NPC не примет, тогда забываем)
     private readonly HashSet<int> _reached = [];
+    // Куда идём искать цель (место, где водятся): для группы — туда переезжает место шага; нашли моба или ждём — null
+    private Position? _seeking;
     // Ресурсы, которые не выкопались (не дошли, игра не дала)
     private readonly HashSet<uint> _badMines = [];
     // Какой ресурс цели копаем (идём к нему)
@@ -210,7 +212,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         // Не охотимся (сдаём, берём, читаем журнал) — моба задания бой больше не бьёт, срок на него — с нуля
         if (!_hunting)
         {
-            _mobWid = 0;
+            (_mobWid, _seeking) = (0, null);
             c.Fight.Orders.Withdraw(this);
         }
 
@@ -554,7 +556,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     // Бить моба: далеко — подойти на дальность скилла, рядом — выбрать целью и попросить бой с рангом rank
     private bool Strike(BrainContext c, NpcInfo mob, FightRank rank)
     {
-        _hunting = true;
+        (_hunting, _seeking) = (true, null);
         var w = c.World;
         if (_mobWid != mob.Wid)
             (_mobWid, _mobSince, _mobAnchor) = (mob.Wid, c.Now, mob.Position);
@@ -608,7 +610,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         }
 
         Status += " — ищу";
-        return DriveWalk.To(c, fresh.OrderBy(s => s.HorizontalDistanceTo(here)).First(), new DriveOptions { Tolerance = SpotTolerance, What = where });
+        _seeking = fresh.OrderBy(s => s.HorizontalDistanceTo(here)).First();
+        return DriveWalk.To(c, _seeking.Value, new DriveOptions { Tolerance = SpotTolerance, What = where });
     }
 
     // «Собрать» предметы, которые дают ресурсы: копаем ближайший такой ресурс (подойти водителем на дальность копания, потом
@@ -836,7 +839,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         var settings = c.Settings.Quests;
         var held = _report is { } report ? report.Deferred.Concat(report.NotTaken).ToList() : [];
         _facts = QuestFacts.Of(c.World, Firsts(plan), s => CanDo(c, s), _refusedCodes, held,
-            q => QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)), TeamCard, Status) with { Digging = _mineId };
+            q => QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)), TeamCard, Status) with { Digging = _mineId, Seeking = _seeking };
         _team.Publish(_facts);
 
         var group = _groups?.GroupOf(me) ?? "";
@@ -896,8 +899,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     // «не могу»); иначе — к месту шага (не дальше радиуса сбора) и ждём
     private bool Accompany(BrainContext c, TeamTask task)
     {
-        // Моба просим только из Strike; иначе Tick снимет заявку
-        _hunting = false;
+        // Моба просим только из Strike; иначе Tick снимет заявку. Не ищем — ждём у места
+        (_hunting, _seeking) = (false, null);
         var w = c.World;
         var role = task.RoleOf(w.Host.Name);
         Status = $"группа: {task.Step.What} — {task.PhaseText}, я {role?.Text ?? "рядом"}";
@@ -1275,7 +1278,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         _options.Clear();
         _reached.Clear();
         _badMines.Clear();
-        _mineId = 0;
+        (_mineId, _seeking) = (0, null);
         _refused.Clear();
         _mobWid = 0;
         _highSince = null;

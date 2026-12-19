@@ -55,7 +55,7 @@ public sealed class TeamBoard
     /// <summary>Сбор ждём не дольше — с прихода первого; опоздавший подойдёт и включится.</summary>
     public static readonly TimeSpan GatherWait = TimeSpan.FromMinutes(2);
 
-    /// <summary>Столько никто не видит мобов цели у места — место переносится к тому, чей это шаг (он ищет их сам).</summary>
+    /// <summary>Столько никто не видит мобов цели у места — место переносится туда, где их ищет тот, чей это шаг.</summary>
     public static readonly TimeSpan EmptyWait = TimeSpan.FromSeconds(10);
 
     public static TeamBoard Shared { get; } = new();
@@ -164,10 +164,13 @@ public sealed class TeamBoard
             return task.EmptySince is null ? task : task with { EmptySince = null };
         if (task.EmptySince is not { } empty)
             return task with { EmptySince = now };
-        if (now - empty < EmptyWait || Owner(task.Candidate, members) is not { } owner || owner.Position.HorizontalDistanceTo(task.At) <= gather)
+        // Место переезжает туда, куда пошёл искать тот, чей шаг (точка «где водятся», QuestFacts.Seeking), — сразу целиком, а не за ним
+        // по пути: иначе каждые EmptyWait снова сбор и группа ползёт рывками. Куда идёт, не знаем — к нему самому
+        if (now - empty < EmptyWait || Owner(task.Candidate, members) is not { } owner)
             return task;
-        // shortcut: место переезжает к тому, чей шаг (он ищет мобов кодом одиночки), а не к следующей точке «где водятся» — точек табло
-        // не знает; если переезды частые — класть точки поиска в факты
-        return task with { At = owner.Position, Phase = TeamPhase.Gather, GatherSince = now, ArrivedSince = null, EmptySince = null };
+        var next = owner.Seeking ?? owner.Position;
+        if (next.HorizontalDistanceTo(task.At) <= gather)
+            return task;
+        return task with { At = next, Phase = TeamPhase.Gather, GatherSince = now, ArrivedSince = null, EmptySince = null };
     }
 }

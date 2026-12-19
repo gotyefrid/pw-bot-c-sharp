@@ -172,6 +172,24 @@ public class TeamBoardTests
     }
 
     [Fact]
+    public void EmptySpot_MovesWhereOwnerSeeks_OnceNotBehindHim()
+    {
+        var board = new TeamBoard();
+        var nextSpot = new Position(300, 0, 100);
+        board.Step("1", [M("Альфа", [Kill(1)], journal: [1], pos: Spot), M("Бета", journal: [1], pos: Spot)], Gather, T0);
+        // Мобов у места нет; Альфа (его шаг) идёт к следующему месту, где водятся, и уже отошёл на 30 м
+        QuestFacts Alpha(Position at) => M("Альфа", [Kill(1)], journal: [1], pos: at) with { Seeking = nextSpot };
+
+        var moved = Run(board, () => [Alpha(new Position(130, 0, 100)), M("Бета", journal: [1], pos: Spot)], T0.AddSeconds(1), T0.AddSeconds(12));
+        Assert.Equal(nextSpot, moved.At);
+        Assert.Equal(TeamPhase.Gather, moved.Phase);
+
+        // Идут туда все: пока Альфа в пути, место за ним не ползёт
+        var later = Run(board, () => [Alpha(new Position(200, 0, 100)), M("Бета", journal: [1], pos: new Position(190, 0, 100))], T0.AddSeconds(13), T0.AddSeconds(60));
+        Assert.Equal(nextSpot, later.At);
+    }
+
+    [Fact]
     public void FewerThanTwo_NoStep()
     {
         var board = new TeamBoard();
