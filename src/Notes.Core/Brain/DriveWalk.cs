@@ -166,10 +166,14 @@ public sealed class DriveWalk
     /// Идти водителем (в воздухе — лётом); уже идём так же (те же опции: моб того же вида, места мобов) — цель сдвинулась: новый
     /// путь водитель возьмёт сам (сдвиг &gt; 3 м, не чаще 1 с); к другому — новый поход. Лётом — в воздухе и (<paramref name="choose"/>)
     /// когда так решит «Использовать полёт» (<see cref="FlightChoice"/>): пока решения нет — пешком, решило лететь — опции другие,
-    /// поход заново лётом.
+    /// поход заново лётом. Цель далеко и через мастера телепортации быстрее — сначала телепорт (<see cref="WayTeleport"/>): это решает
+    /// автопуть, а не поведение.
     /// </summary>
-    public static bool To(BrainContext c, Position goal, DriveOptions options, bool choose = true)
+    /// <param name="teleport">false — без телепорта (путь к самому мастеру).</param>
+    public static bool To(BrainContext c, Position goal, DriveOptions options, bool choose = true, bool teleport = true)
     {
+        if (teleport && c.Teleport.Step(c, goal, options.What))
+            return true;
         // Обход агра и запас — по настройке «Автопуть», как у боя и сбора
         options = options with { Costs = Costs(c), AvoidAggro = c.Settings.Walk.AvoidAggro, AggroMargin = c.Settings.Walk.AggroMargin };
         if (c.World.Host.Flying == true)

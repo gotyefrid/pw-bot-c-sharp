@@ -183,9 +183,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     // Окно на месте задания, которое уже видели (текст и варианты): каждое — один раз
     private string? _seenWindow;
 
-    // Телепорт по дороге: для какого шага уже решали (телепорт или пешком) и сама поездка (точки и мастера, с которыми не вышло)
-    private (QuestStepKind Kind, int Quest)? _tripFor;
-    private readonly TeleportRide _ride = new();
+    // Сколько раз перенёс телепорт автопути (BrainContext.Teleport): новый — план заново, ближайшее — уже от точки
+    private int _arrivals;
 
     /// <param name="team">Табло заданий: бот кладёт туда свои факты каждый ход (<see cref="QuestFacts"/>); null — не кладёт.</param>
     /// <param name="groups">Составы групп: с ними — в лог прикидка общего шага своей группы (<see cref="TeamPlanner"/>); ходит бот, как одиночка.</param>
@@ -198,15 +197,20 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     public QuestReport? Report => _report;
 
     /// <summary>
-    /// Свой разговор с NPC (взять, сдать, шаги после сдачи, телепорт) или ждём на месте задания: окно NPC — наше, его не трогают.
+    /// Свой разговор с NPC (взять, сдать, шаги после сдачи) или ждём на месте задания: окно NPC — наше, его не трогают.
     /// </summary>
-    public string? InMiddle => _stage != Stage.Idle || _ride.Talking ? "говорю с NPC"
+    public string? InMiddle => _stage != Stage.Idle ? "говорю с NPC"
         : _zoneWait is { Kind: QuestStepKind.Do } ? "жду на месте задания" : null;
 
     public bool Tick(BrainContext c)
     {
         (_hunting, _teamTicked) = (false, false);
+        if (c.Teleport.Arrivals != _arrivals)
+            (_arrivals, _plan) = (c.Teleport.Arrivals, null);
         var busy = Step(c);
+        // Идём через мастера телепортации (так решил автопуть) — это и показываем
+        if (busy && c.Teleport.Status is { } ride)
+            Status = $"задания: {ride}";
         // Не охотимся (сдаём, берём, читаем журнал) — моба задания бой больше не бьёт, срок на него — с нуля
         if (!_hunting)
         {
@@ -247,13 +251,10 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             Credit(c, quests, task.Group);
             step = Mine(c, plan, task);
             _report = BuildReport(c, plan, step);
-            // Не мой шаг (сделал, помогаю, не могу) или сбор перед боем — к месту шага, там ждём и помогаем. Мой шаг и место далеко —
-            // туда, как одиночка (телепорт, если выгоднее)
+            // Не мой шаг (сделал, помогаю, не могу) или сбор перед боем — к месту шага (телепорт, если выгоднее, решает автопуть), там
+            // ждём и помогаем
             if (step is null || (step.Kind == QuestStepKind.Do && task.Phase == TeamPhase.Gather))
-            {
-                var far = c.World.Host.Position.HorizontalDistanceTo(task.At) > (_groups?.GatherRadiusOf(task.Group) ?? GroupBook.DefaultGather);
-                return (step is not null && far && Teleport(c, step)) || Accompany(c, task);
-            }
+                return Accompany(c, task);
         }
         else
         {
@@ -293,9 +294,6 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
 
         if (step.Kind == QuestStepKind.Do && _blocked.ContainsKey(step.Quest.Id))
             return c.RequestStop($"Задание {QuestPlanner.Title(step.Quest)}: не дойти ни до одного места цели, других дел нет — останавливаюсь");
-
-        if (Teleport(c, step))
-            return true;
 
         var quest = step.Quest;
         switch (step.Kind)
@@ -1205,39 +1203,6 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         return true;
     }
 
-    // Новый шаг с местом — раз решить, быстрее ли через мастера телепортации (TeleportRide); телепорт — дойти до мастера, попросить
-    // точку, дальше шаг как обычно. Не вышло — пешком
-    private bool Teleport(BrainContext c, QuestPlanStep step)
-    {
-        if (!_ride.Active)
-        {
-            if ((step.Kind, step.Quest.Id) == _tripFor || !TeleportRide.Allowed(c))
-                return false;
-            // Места нет (карточек нет на сервере) — NPC шага по файлу клиента, как у Visit
-            var npcTid = step.Kind switch { QuestStepKind.TurnIn => step.Quest.AwardNpc, QuestStepKind.Take => step.Quest.GiverNpc, _ => 0u };
-            if ((step.Place?.At ?? (npcTid == 0 ? null : _guide.Points.Nearest((int)npcTid, c.World.Host.Position))) is not { } goal)
-                return false;
-            if (_ride.Begin(c, goal, $"Задания: {step.What}") is not { } go)
-            {
-                Status = $"задания: {step.What} — считаю путь";
-                return true;
-            }
-            _tripFor = (step.Kind, step.Quest.Id);
-            if (!go)
-                return false;
-        }
-
-        if (_ride.Step(c) == RideStep.Done)
-        {
-            // Перс у точки — план заново (ближайшее — уже отсюда); пересадка — и телепорт решаем заново
-            _plan = null;
-            if (_ride.More)
-                _tripFor = null;
-        }
-        Status = $"задания: {_ride.Status}";
-        return true;
-    }
-
     // Цель по мобу выполнена: с него падает предмет — хватает ли их в сумке заданий; иначе — убито ли сколько нужно
     internal static bool Enough(WorldState w, QuestTarget mob)
         => mob.DropItem != 0 ? w.QuestItemCount(mob.DropItem) >= mob.DropNeed : (mob.Done ?? 0) >= mob.Need;
@@ -1253,7 +1218,6 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
-        _ride.OnOutcome(outcome);
         if (outcome.Action is GatherAction gather && outcome.Status != ActionStatus.Confirmed)
             _badMines.Add(gather.Item.Id);
         // Водитель не довёл: место — больше не идём; ресурс, к которому шли, — не берём
@@ -1287,8 +1251,6 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         _credit.Clear();
         _struck.Clear();
         _seenWindow = null;
-        _tripFor = null;
-        _ride.Reset();
         _skip.Clear();
         _visited.Clear();
         _unreachable.Clear();

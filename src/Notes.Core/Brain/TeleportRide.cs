@@ -20,7 +20,7 @@ public enum RideStep
 }
 
 /// <summary>
-/// Телепорт по дороге к дальней цели у поведения мозга (задания, дальние походы <see cref="Trip"/>): раз решить, быстрее ли через
+/// Телепорт по дороге к дальней цели (автопуть <see cref="WayTeleport"/>, дальние походы <see cref="Trip"/>): раз решить, быстрее ли через
 /// мастера (<see cref="TeleportPlan.Choose"/>: открытые точки, мастера из <see cref="BrainContext.Masters"/> — и за краем снимка),
 /// дойти до мастера водителем, попросить точку (<see cref="NpcDeal"/>). Не вышло — мастера нет на месте или отказал: он (точка) в
 /// списке «больше не просим», дальше пешком. Мастера в списке «нет на месте» и отказавшие точки живут, пока жив этот объект.
@@ -95,7 +95,7 @@ public sealed class TeleportRide
                     return Abandon(c, $"к {master.Name} не дойти — иду пешком", master);
                 if (w.Host.Position.HorizontalDistanceTo(master.At) > Arrived)
                 {
-                    DriveWalk.To(c, master.At, new DriveOptions { Reach = Reach.NpcApproach, Near = master.At, What = master.Name });
+                    DriveWalk.To(c, master.At, new DriveOptions { Reach = Reach.NpcApproach, Near = master.At, What = master.Name }, teleport: false);
                     return RideStep.Going;
                 }
                 return Abandon(c, $"{master.Name} у места из файла клиента нет — иду пешком", master);

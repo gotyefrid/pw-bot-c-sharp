@@ -9,6 +9,7 @@ using Notes.Core.GameFiles;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
+using Notes.Core.Travel;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
@@ -29,6 +30,7 @@ public class QuestBehaviorTeamTests
     private readonly GroupBoard _groups = new();
     private readonly List<Member> _members = [];
     private bool _personal;
+    private List<TeleportMaster>? _masters;
 
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
     {
@@ -66,7 +68,7 @@ public class QuestBehaviorTeamTests
             BotModes.Create(BotMode.LevelUp,
                 new ActionRunner(new GameControl(actions, driver: new FakeDriver(actions, world) { Teleport = true }), NullLogger.Instance), new ClassSkills(),
                 settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(log)).For("мозг"), random: new Random(1),
-                quests: guide, groups: _groups, team: _team, land: FakeLand.Flat()), log);
+                quests: guide, groups: _groups, team: _team, land: FakeLand.Flat(), masters: _masters is null ? null : _ => _masters), log);
         _members.Add(member);
         return member;
     }
@@ -156,6 +158,22 @@ public class QuestBehaviorTeamTests
         Round();
 
         Assert.Contains(gamma.Actions.Calls, c => c.StartsWith("drive (150,0") && c.Contains("Альфа (выполнить «Мотыльки»)"));
+    }
+
+    // Телепорт решает автопуть, а не режим: помощник идёт к далёкому месту шага через мастера, как одиночка к своему
+    [Fact]
+    public void Helper_FarFromStepPlace_TeleportsLikeSolo()
+    {
+        _masters = [new TeleportMaster(4000, "Мастер", new Position(2010, 0, 0), [new TeleportPoint(2, 7, "У места", new Position(60, 0, 0), 200)])];
+        Add("Альфа", 0x100, Spot);
+        var gamma = Add("Гамма", 0x300, new Position(2000, 0, 0), quest: false);
+        gamma.World.OpenWaypoints = [7];
+
+        for (var i = 0; i < 3; i++)
+            Round();
+
+        // Первый поход — к мастеру, не к месту (дальше мастера в снимке нет — пешком, это уже не о выборе)
+        Assert.Equal("drive (2010,0; 0,0; h 0,0) дальность 3 — Мастер", gamma.Actions.Calls.First(c => c.StartsWith("drive (")));
     }
 
     [Fact]

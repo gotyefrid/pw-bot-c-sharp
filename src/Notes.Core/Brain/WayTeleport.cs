@@ -1,0 +1,73 @@
+using System;
+using Notes.Core.Actions;
+using Notes.Core.World;
+
+namespace Notes.Core.Brain;
+
+/// <summary>
+/// Телепорт в автопути (<see cref="DriveWalk.To"/>): поведение говорит, куда идти, а идти ли пешком, лететь или через мастера
+/// телепортации — решает автопуть, одинаково для всех. Цель дальше <see cref="Trip.TeleportFrom"/> — раз на цель решить, быстрее ли
+/// через мастера (<see cref="TeleportRide"/>), и если да — сначала к нему. Цель «та же», пока она в <see cref="Trip.TeleportFrom"/> от
+/// той, о которой решали (идём за движущимся), и спрашивали недавно. Одно на мозг (<see cref="BrainContext.Teleport"/>).
+/// </summary>
+public sealed class WayTeleport
+{
+    // Не спрашивали дольше этого (бой, другое дело) — решение забыто: следующий поход к той же цели решает заново, от нового места
+    private static readonly TimeSpan Forget = TimeSpan.FromSeconds(60);
+
+    private readonly TeleportRide _ride = new();
+    private Position? _decided;
+    private DateTime _askedAt;
+
+    /// <summary>Говорим с мастером: окно NPC — наше.</summary>
+    public bool Talking => _ride.Talking;
+
+    /// <summary>Что делает телепорт («телепорт в «Точка» — Мастер»); null — не идёт.</summary>
+    public string? Status => _ride.Active ? _ride.Status : null;
+
+    /// <summary>Сколько раз перенесло: поведение, которое планирует от места перса, считает заново.</summary>
+    public int Arrivals { get; private set; }
+
+    /// <summary>Ход к <paramref name="goal"/>: true — ход занят телепортом (считаем, идём к мастеру, говорим); false — идти своим ходом.</summary>
+    public bool Step(BrainContext c, Position goal, string what)
+    {
+        var same = _decided is { } decided && decided.HorizontalDistanceTo(goal) < Trip.TeleportFrom && c.Now - _askedAt <= Forget;
+        _askedAt = c.Now;
+        if (_ride.Active && (!same || c.Aggressor is not null))
+            _ride.Abort(c, c.Aggressor is not null ? "напали" : "цель сменилась");
+        if (!_ride.Active)
+        {
+            if (same || !TeleportRide.Allowed(c) || c.Aggressor is not null
+                || c.World.Host.Position.HorizontalDistanceTo(goal) < Trip.TeleportFrom)
+                return false;
+            var go = _ride.Begin(c, goal, $"Путь к {what}");
+            if (go is null)
+                return true;
+            _decided = goal;
+            if (go == false)
+                return false;
+        }
+
+        switch (_ride.Step(c))
+        {
+            case RideStep.Going:
+                return true;
+            case RideStep.Done:
+                Arrivals++;
+                // Пересадка — у точки решить ещё раз
+                if (_ride.More)
+                    _decided = null;
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    public void OnOutcome(ActionOutcome outcome) => _ride.OnOutcome(outcome);
+
+    public void Reset()
+    {
+        _ride.Reset();
+        _decided = null;
+    }
+}

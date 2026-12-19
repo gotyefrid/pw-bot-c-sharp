@@ -86,7 +86,8 @@ public sealed class BotBrain : IBotRunner
             _context.Executor.Update(world);
             NoteWater(WaterHere.Of(world.Host, _context.Land));
             Deliver();
-            _context.InMiddle = _behaviors.OfType<IMultiStepBehavior>().Select(b => b.InMiddle).FirstOrDefault(s => s is not null);
+            _context.InMiddle = _behaviors.OfType<IMultiStepBehavior>().Select(b => b.InMiddle).FirstOrDefault(s => s is not null)
+                                ?? (_context.Teleport.Talking ? "говорю с мастером телепортации" : null);
 
             if (world.Host.IsDead)
             {
@@ -178,6 +179,7 @@ public sealed class BotBrain : IBotRunner
             _context.Fight.Shaken.Clear();
             _context.Fight.LootSpots.Clear();
             _context.Flight.Reset();
+            _context.Teleport.Reset();
             _busy = null;
             foreach (var behavior in _behaviors)
                 behavior.Reset();
@@ -224,6 +226,7 @@ public sealed class BotBrain : IBotRunner
         foreach (var outcome in _context.TakeOutcomes())
         {
             _context.Flight.OnOutcome(_context, outcome);
+            _context.Teleport.OnOutcome(outcome);
             if (outcome.Action.Owner is not IBehavior owner)
                 continue;
 
