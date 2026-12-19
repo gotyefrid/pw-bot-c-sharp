@@ -1209,6 +1209,12 @@
                         SelectedValuePath="Value" SelectedValue="{Binding Develop.StatBuild}"
                         ToolTip="Свободные очки бот вкладывает сам по выбранному сценарию — в «Выполнении квестов» и «Бить мобов», вне боя. Вложенное не вынуть: без сценария бот очки не трогает. В списке — сценарии класса персонажа" />
             </DockPanel>
+            <DockPanel Style="{StaticResource SettingRow}">
+              <TextBlock Text="Скиллы" VerticalAlignment="Center" />
+              <ComboBox DockPanel.Dock="Right" Width="250" ItemsSource="{Binding Develop.SkillBuilds}" DisplayMemberPath="Title"
+                        SelectedValuePath="Value" SelectedValue="{Binding Develop.SkillBuild}"
+                        ToolTip="Скиллы из сценария бот учит сам, сверху вниз, когда хватает уровня, духа и денег, — в «Выполнении квестов» и «Бить мобов», вне боя. На что не хватает духа или денег — копит, младшие не учит. В списке — сценарии класса персонажа" />
+            </DockPanel>
           </StackPanel>
         </Border>
 
