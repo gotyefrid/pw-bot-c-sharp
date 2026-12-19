@@ -148,6 +148,25 @@ public class TripTeleportTests
 
     private const int NpcDealTries = 3;
 
+    // Решает автопуть (WayTeleport, одно на мозг): точку, которую мастер не дал в одном походе, в следующем не просим — но решаем заново
+    [Fact]
+    public void MasterRefused_NextTripDecidesAgainWithoutThatPoint()
+    {
+        Setup(2300);
+        _masterWorks = false;
+        Die();
+        TickFor(30);
+        var decided = _log.Count(e => e.Message.StartsWith("Дальний поход (места) — "));
+
+        // Вторая смерть подряд — пауза в городе перед вылетом
+        Die();
+        TickFor(DeathReturnBehavior.PauseStep.TotalSeconds + 30);
+
+        Assert.Equal(NpcDealTries, _actions.Calls.Count(c => c == "teleport 2"));
+        Assert.Equal(decided + 1, _log.Count(e => e.Message.StartsWith("Дальний поход (места) — ")));
+        Assert.Equal(2, _log.Count(e => e.Message.Contains("Вернулся на место")));
+    }
+
     [Fact]
     public void TwoMasters_RidesWithChange()
     {
