@@ -34,6 +34,21 @@ public sealed class StatBuildTests
         Assert.Equal((strength, agility, 5), (t[Stat.Strength], t[Stat.Agility], t[Stat.Energy]));
     }
 
+    // «Вар стандарт»: на 105-м сила 300, ловкость 150, интеллект 5 (выносливость — остаток 85), по пути ровно
+    [Theory]
+    [InlineData(1, 5, 5)]
+    [InlineData(10, 30, 17)]
+    [InlineData(50, 143, 73)]
+    [InlineData(100, 285, 143)]
+    [InlineData(105, 300, 150)]
+    public void WarriorStandard_Targets(int level, int strength, int agility)
+    {
+        var war = StatBuilds.Load(null).Find("warrior-standard")!;
+        Assert.Equal(0, war.Class);
+        var t = war.Targets(level);
+        Assert.Equal((strength, agility, 5), (t[Stat.Strength], t[Stat.Agility], t[Stat.Energy]));
+    }
+
     [Fact]
     public void Embedded_ReadsWithoutProblems()
     {

@@ -14,5 +14,15 @@
     "steps": [
       { "fromLevel": 1, "everyLevels": 2, "agility": 1, "strength": 5, "rest": "vitality" }
     ]
+  },
+  {
+    "id": "warrior-standard",
+    "name": "Вар стандарт",
+    "class": 0,
+    // На 105-м: сила 300, ловкость 150, выносливость 85, интеллект 5 (520 очков: +295, +145, +80). Ровно по уровням: за 104 уровня
+    // 295 силы и 145 ловкости (≈ 2,84 и 1,39 за уровень), остальное — выносливость
+    "steps": [
+      { "fromLevel": 1, "everyLevels": 104, "strength": 295, "agility": 145, "rest": "vitality" }
+    ]
   }
 ]
