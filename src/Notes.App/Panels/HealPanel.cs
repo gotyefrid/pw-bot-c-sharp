@@ -39,7 +39,10 @@ public sealed class HealPanel : ObservableObject
 
     public ObservableCollection<HealLine> Rows { get; } = new();
 
-    /// <summary>Скиллы на выбор: выученные (лечащие сервера — первыми); скилл строки, которого у перса нет, — с пометкой.</summary>
+    /// <summary>
+    /// Скиллы на выбор: выученные, кроме атак и проклятий (лечащие сервера — первыми); скилл строки, которого у перса нет или
+    /// который бьёт врага, — с пометкой.
+    /// </summary>
     public ObservableCollection<PickOption> SkillChoices { get; } = new();
 
     public ICommand AddRowCommand { get; }
@@ -79,9 +82,10 @@ public sealed class HealPanel : ObservableObject
     {
         var learned = _world()?.Skills ?? [];
         var heal = new HashSet<int>(Skills.Heal.Select(h => h.Skill));
-        var choices = learned.OrderBy(s => heal.Contains(s.Id) ? 0 : 1).Select(s => new PickOption(s.Id.ToString(), SkillName(s.Id))).ToList();
-        foreach (var row in Heal.Rows.Where(r => !learned.Any(s => s.Id == r.SkillId)).GroupBy(r => r.SkillId).Select(g => g.First()))
-            choices.Add(new PickOption(row.SkillId.ToString(), $"{row.Title} — не выучен"));
+        var usable = learned.Where(s => !s.Kind.HitsEnemy()).ToList();
+        var choices = usable.OrderBy(s => heal.Contains(s.Id) ? 0 : 1).Select(s => new PickOption(s.Id.ToString(), SkillName(s.Id))).ToList();
+        foreach (var row in Heal.Rows.Where(r => !usable.Any(s => s.Id == r.SkillId)).GroupBy(r => r.SkillId).Select(g => g.First()))
+            choices.Add(new PickOption(row.SkillId.ToString(), learned.Any(s => s.Id == row.SkillId) ? $"{row.Title} — бьёт врага, не лечит" : $"{row.Title} — не выучен"));
         if (choices.SequenceEqual(SkillChoices))
             return false;
         SkillChoices.Clear();
@@ -105,7 +109,7 @@ public sealed class HealPanel : ObservableObject
     // Новая строка: первый выученный лечащий скилл сервера, нет — первый выученный
     private void AddRow()
     {
-        if (SkillChoices.FirstOrDefault(c => !c.Text.EndsWith("не выучен", StringComparison.Ordinal)) is not { } skill)
+        if (SkillChoices.FirstOrDefault(c => !c.Text.EndsWith("не выучен", StringComparison.Ordinal) && !c.Text.EndsWith("не лечит", StringComparison.Ordinal)) is not { } skill)
             return;
         Heal.Rows.Add(new HealRow { SkillId = int.Parse(skill.Name), SkillName = skill.Text.Trim('«', '»') });
         _edited();
