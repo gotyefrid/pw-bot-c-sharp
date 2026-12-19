@@ -146,6 +146,12 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     // Не вышло (на месте не засчитали, NPC не принял) — к заданию вернёмся не раньше (раньше — только если других дел нет)
     private static readonly TimeSpan RetryAfter = TimeSpan.FromMinutes(5);
     private readonly Dictionary<int, Hold> _later = [];
+    // Место под награду: какое задание ждёт, пока банк и продажа освободят сумку, и с какого времени
+    private (int Quest, DateTime Since)? _roomWait;
+    // Ждём уборку столько; пока банк или продажа заняты (идут к торговцу) — до RoomLimit
+    private static readonly TimeSpan RoomWait = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan RoomLimit = TimeSpan.FromSeconds(90);
+    private const string NoRoom = "нет места в сумке под награду";
     // Правила игрока на прошлом ходу (списки настроек и команды запуска) и какое задание было «сейчас»: сменились — план заново
     private string? _rules;
     private int _orderSerial = -1;
@@ -233,6 +239,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     {
         _doing = Status;
         Status = null;
+        c.RoomWanted = 0;
         c.Executor.Control.Requests.Quests = true;
         var quests = c.World.Quests;
         if (quests is null)
@@ -319,7 +326,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             case QuestStepKind.Take:
                 return Take(c, quest);
             case QuestStepKind.TurnIn:
-                return Visit(c, quest.AwardNpc, quest.Id, accept: false, $"сдать {QuestPlanner.Title(quest)}");
+                return Room(c, quest) ?? Visit(c, quest.AwardNpc, quest.Id, accept: false, $"сдать {QuestPlanner.Title(quest)}");
         }
 
         var w = c.World;
@@ -489,7 +496,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     {
         QuestStepKind.Take when s.Place is { Kind: QuestPlaceKind.Delivery } zone => zone.At is not null && !_refused.ContainsKey(s.Quest.Id),
         QuestStepKind.Take => NpcKnown(c, (_options.TryGetValue(s.Quest.Id, out var option) ? option : s.Quest).GiverNpc),
-        QuestStepKind.TurnIn => Taken(c, s.Quest) && (s.Along || !Skipped(c, s.Quest)) && NpcKnown(c, s.Quest.AwardNpc),
+        QuestStepKind.TurnIn => Taken(c, s.Quest) && (s.Along || !Skipped(c, s.Quest)) && NpcKnown(c, s.Quest.AwardNpc) && !Later(c, s.Quest.Id),
         QuestStepKind.Do => Taken(c, s.Quest) && !Skipped(c, s.Quest) && Knows(s.Quest.Goal) && !_blocked.ContainsKey(s.Quest.Id) && !Later(c, s.Quest.Id)
                             && (s.Quest.Goal != QuestGoals.Reach || s.Place?.At is not null),
         _ => false,
@@ -1163,6 +1170,58 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         return walking;
     }
 
+    // Перед сдачей — место под награду: хватает — null (сдаём). Нет — просим банк и продажу освободить (RoomWanted) и ждём их;
+    // всё равно нет — откладываем на RetryAfter (в группе это роль «не может»: остальные сдают), в Telegram
+    private bool? Room(BrainContext c, QuestInfo quest)
+    {
+        var w = c.World;
+        var need = RewardSlots(c, quest);
+        var free = w.InventorySlots - w.Inventory.Count;
+        if (w.InventorySlots <= 0 || free >= need)
+        {
+            _roomWait = null;
+            return null;
+        }
+        // Отложено, а других дел нет (шаг взят «последним») — не ждём заново
+        if (Later(c, quest.Id))
+        {
+            Status = $"задания: {QuestPlanner.Title(quest)} — {NoRoom}";
+            return false;
+        }
+        if (_roomWait is not { } wait || wait.Quest != quest.Id)
+        {
+            _roomWait = wait = (quest.Id, c.Now);
+            c.Log.Info($"Задания: {QuestPlanner.Title(quest)} — под награду нужно свободных ячеек {need}, есть {free}: освобождаю (банк, продажа)");
+        }
+        c.RoomWanted = need;
+        var waited = c.Now - wait.Since;
+        if (waited < RoomWait || c.InMiddle is not null && waited < RoomLimit)
+        {
+            Status = $"задания: освобождаю место в сумке под награду ({free} из {need})";
+            return true;
+        }
+
+        _roomWait = null;
+        c.RoomWanted = 0;
+        _later[quest.Id] = new Hold(quest.Name, NoRoom, c.Now + RetryAfter);
+        c.Alarm("bag-room", $"Задание {QuestPlanner.Title(quest)}: {NoRoom} (нужно {need}, свободно {free}) — отложил на {RetryAfter.TotalMinutes:0} мин");
+        return false;
+    }
+
+    // Сколько ячеек займёт награда: вещи варианта, который возьмём (как RewardChoice), кроме тех, что лягут в неполную стопку
+    // в сумке; награды не знаем — одна
+    private int RewardSlots(BrainContext c, QuestInfo quest)
+    {
+        if (quest.RewardChoices is not { } choices)
+            return 1;
+        if (choices.Count == 0)
+            return 0;
+        var choice = choices.Count > 1 && _guide.Gear is { } gear
+            ? QuestRewards.Pick(choices, c.World.Host.Class, gear, _guide.RewardGear, c.Settings.Quests.StoneNames).Choice
+            : 0;
+        return choices[choice].Count(r => !c.World.Inventory.Any(i => i.Tid == r.Tid && i.MaxCount - i.Count >= r.Count));
+    }
+
     // Награда на выбор (с 0) по классу перса — с причиной в лог; выбора нет или вещи не читаем — первая
     private int RewardChoice(BrainContext c, IReadOnlyList<QuestInfo> quests)
     {
@@ -1314,6 +1373,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         _highSince = null;
         _npcDrive = null;
         _zoneWait = null;
+        _roomWait = null;
         _later.Clear();
         (_rules, _orderSerial, _report, _gameRefused, _nowGoneAt) = (null, -1, null, [], null);
         (_refusedCodes, _teamLine, _task, _mates, _facts, _groupWaits, _groupHolds, _hold) = (new Dictionary<int, uint>(), null, null, [], null, [], false, null);
