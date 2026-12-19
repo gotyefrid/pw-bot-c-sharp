@@ -226,6 +226,7 @@ public sealed partial class ClientConnection : IDisposable
                 _logger.For(LogSources.Brain).Info($"Карта: {map}");
             var travel = Travel(map?.Folder ?? MapInfo.MainWorld);
             Func<uint, GearInfo?> gear = tid => Catalog().Shops.Wearable(tid);
+            var skillNeeds = new SkillNeedReader(_game, _profile.Skill.Learn);
             var quests = mode switch
             {
                 BotMode.LevelUp => LoadQuestGuide() with
@@ -243,7 +244,8 @@ public sealed partial class ClientConnection : IDisposable
             var brain = made = BotModes.Create(mode, runner, _profile.Skills, settings, _logger.For(LogSources.Brain), _profile.GatherTools, routeStart,
                 quests: quests, stats: stats, gone: gone,
                 drainMark: drainMark, alert: alert, land: travel.Land, killedByPlayer: killedByPlayer, masters: TeleportMasters,
-                catalog: () => Catalog().Catalog, rewardGear: _profile.RewardGear, vendors: Vendors);
+                catalog: () => Catalog().Catalog, rewardGear: _profile.RewardGear, vendors: Vendors,
+                skillNeed: (skill, level) => skillNeeds.Read(_skillIcons.StubOf(skill), level));
             var memoryLog = _logger.For(LogSources.Memory);
             var inspector = new ProcessInspector(_game);
             var guard = new GameMemoryGuard(inspector.QueryFreeMemory, memoryLog);

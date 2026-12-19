@@ -120,6 +120,9 @@ public sealed class BrainContext
     /// </summary>
     public int RoomWanted { get; internal set; }
 
+    /// <summary>Что нужно для уровня скилла (номер, уровень с 1) — из клиента (<see cref="SkillNeedReader"/>); null — не знаем: учим попыткой.</summary>
+    public Func<int, int, SkillNeed?>? SkillNeed { get; init; }
+
     /// <summary>Торговцы карты по файлу клиента (поход за банками, когда рядом нет); null — не знаем: ходим только к видимым.</summary>
     public Func<WorldState, IReadOnlyList<Vendor>>? Vendors { get; init; }
 
