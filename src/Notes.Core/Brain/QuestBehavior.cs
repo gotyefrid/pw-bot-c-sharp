@@ -119,8 +119,6 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     private (QuestStepKind Kind, int Quest)? _current;
     // «Дойти до места» со сдачей NPC: где уже побывали (журнал этого не покажет; не засчитано — NPC не примет, тогда забываем)
     private readonly HashSet<int> _reached = [];
-    // Куда идём искать цель (место, где водятся): для группы — туда переезжает место шага; нашли моба или ждём — null
-    private Position? _seeking;
     // Ресурсы, которые не выкопались (не дошли, игра не дала)
     private readonly HashSet<uint> _badMines = [];
     // Какой ресурс цели копаем (идём к нему)
@@ -212,7 +210,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         // Не охотимся (сдаём, берём, читаем журнал) — моба задания бой больше не бьёт, срок на него — с нуля
         if (!_hunting)
         {
-            (_mobWid, _seeking) = (0, null);
+            _mobWid = 0;
             c.Fight.Orders.Withdraw(this);
         }
 
@@ -518,8 +516,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
 
     // Мобы цели: выбрать одного (тот же, пока жив; иначе ближайший), далеко — подойти на дальность скилла, рядом — выбрать целью и
     // попросить бой (заявка на доске FightState.Orders): бьёт бой из «Общего», тем, что там настроено. Рядом нет — к местам, где водятся.
-    // С группой: сначала моб, который бьёт участника; свои — только у места шага и не те, кого бьёт свой; рядом нет — ищет тот, чей шаг,
-    // остальные ждут у места
+    // С группой — так же, только сначала моб, который бьёт участника, и свой — не тот, кого бьёт свой (свободных нет — и его)
     private bool Hunt(BrainContext c, QuestInfo quest, List<QuestTarget> left)
     {
         _hunting = true;
@@ -527,14 +524,12 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         var tids = new HashSet<uint>(left.Select(t => t.Tid));
         Status = $"задание {QuestPlanner.Title(quest)}: {string.Join(", ", left.Select(t => $"{MobName(w, t.Tid)} {Progress(w, t)}"))}";
 
-        if (_task is { } task)
+        if (_task is not null)
         {
-            if (Hitting(c, task) is { } hit)
+            if (Hitting(c) is { } hit)
                 return Strike(c, hit, FightRank.Together);
-            if (TeamMob(c, task, tids) is { } own)
+            if (TeamMob(c, tids) is { } own)
                 return Strike(c, own, FightRank.Own);
-            if (!string.Equals(task.Candidate.Owner, w.Host.Name, StringComparison.OrdinalIgnoreCase))
-                return Accompany(c, task);
         }
         else
         {
@@ -556,7 +551,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     // Бить моба: далеко — подойти на дальность скилла, рядом — выбрать целью и попросить бой с рангом rank
     private bool Strike(BrainContext c, NpcInfo mob, FightRank rank)
     {
-        (_hunting, _seeking) = (true, null);
+        _hunting = true;
         var w = c.World;
         if (_mobWid != mob.Wid)
             (_mobWid, _mobSince, _mobAnchor) = (mob.Wid, c.Now, mob.Position);
@@ -564,7 +559,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         var leash = Leash(c, mob, rank);
         if (!leash.Covers(mob.Position, chasing: c.Fight.Phase == FightPhase.Fighting && c.Fight.Mob == mob.Wid) && !w.AttacksUs(mob))
         {
-            c.Log.Info($"{mob.Name}: ушёл за предел ({(leash.Anchor ?? _mobAnchor).DistanceTo(mob.Position):0} м от места, можно {leash.Radius:0}) — не гонюсь");
+            c.Log.Info($"{mob.Name}: ушёл за предел ({_mobAnchor.DistanceTo(mob.Position):0} м от места, можно {leash.Radius:0}) — не гонюсь");
             _skip.Add(mob.Wid);
             _mobWid = 0;
             c.Fight.Orders.Withdraw(this);
@@ -610,8 +605,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         }
 
         Status += " — ищу";
-        _seeking = fresh.OrderBy(s => s.HorizontalDistanceTo(here)).First();
-        return DriveWalk.To(c, _seeking.Value, new DriveOptions { Tolerance = SpotTolerance, What = where });
+        return DriveWalk.To(c, fresh.OrderBy(s => s.HorizontalDistanceTo(here)).First(), new DriveOptions { Tolerance = SpotTolerance, What = where });
     }
 
     // «Собрать» предметы, которые дают ресурсы: копаем ближайший такой ресурс (подойти водителем на дальность копания, потом
@@ -792,11 +786,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
     }
 
     // Заявка на моба цели: предел погони — от места, где он стоял при выборе, не дальше QuestSettings.FightRadius (0 — без предела);
-    // с группой — от места шага группы, не дальше TeamBoard.FightRadius
+    // и с группой так же
     private FightOrder Leash(BrainContext c, NpcInfo mob, FightRank rank = FightRank.Own)
     {
-        if (_task is { } task)
-            return new FightOrder(this, mob.Wid, rank, Anchor: task.At, Radius: TeamBoard.FightRadius);
         var radius = c.Settings.Quests.FightRadius;
         return new FightOrder(this, mob.Wid, rank, Anchor: radius > 0 ? _mobAnchor : null, Radius: radius);
     }
@@ -839,7 +831,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         var settings = c.Settings.Quests;
         var held = _report is { } report ? report.Deferred.Concat(report.NotTaken).ToList() : [];
         _facts = QuestFacts.Of(c.World, Firsts(plan), s => CanDo(c, s), _refusedCodes, held,
-            q => QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)), TeamCard, Status) with { Digging = _mineId, Seeking = _seeking };
+            q => QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)), TeamCard, Status) with { Digging = _mineId };
         _team.Publish(_facts);
 
         var group = _groups?.GroupOf(me) ?? "";
@@ -895,45 +887,49 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         return step;
     }
 
-    // Шаг группы не мой или сбор: моб бьёт участника у места — бьём его; работа над «убить» — бьём мобов шага (кроме «зачёт лично» и
-    // «не могу»); иначе — к месту шага (не дальше радиуса сбора) и ждём
+    // Шаг группы не мой или сбор: моб бьёт участника — бьём его; работа над «убить» — бьём мобов шага, которых видим (кроме «зачёт лично»
+    // и «не могу»); иначе — к месту шага (не дальше радиуса сбора) и ждём, а в работе над «убить» — держимся рядом с тем, чей шаг (он
+    // ищет цель, как одиночка; зачёт пати — рядом с ним)
     private bool Accompany(BrainContext c, TeamTask task)
     {
-        // Моба просим только из Strike; иначе Tick снимет заявку. Не ищем — ждём у места
-        (_hunting, _seeking) = (false, null);
+        // Моба просим только из Strike; иначе Tick снимет заявку
+        _hunting = false;
         var w = c.World;
         var role = task.RoleOf(w.Host.Name);
         Status = $"группа: {task.Step.What} — {task.PhaseText}, я {role?.Text ?? "рядом"}";
-        if (Hitting(c, task) is { } hit)
+        if (Hitting(c) is { } hit)
             return Strike(c, hit, FightRank.Together);
-        if (task is { Phase: TeamPhase.Work, Step: { Kind: QuestStepKind.Do, Targets.Count: > 0 } } && role?.Kind != TeamRoleKind.Cannot
-            && TeamCard(task.Step.Quest)?.Teamwork != false && TeamMob(c, task, task.Step.Targets.Select(t => (uint)t)) is { } mob)
+        var work = task is { Phase: TeamPhase.Work, Step.Kind: QuestStepKind.Do };
+        if (work && task.Step.Targets.Count > 0 && role?.Kind != TeamRoleKind.Cannot
+            && TeamCard(task.Step.Quest)?.Teamwork != false && TeamMob(c, task.Step.Targets.Select(t => (uint)t)) is { } mob)
             return Strike(c, mob, FightRank.Own);
 
         var gather = _groups?.GatherRadiusOf(task.Group) ?? GroupBook.DefaultGather;
-        if (w.Host.Position.HorizontalDistanceTo(task.At) > gather)
-            return DriveWalk.To(c, task.At, new DriveOptions { Tolerance = gather / 2f, What = $"месту шага группы ({task.Step.What})" });
+        var owner = work ? _mates.FirstOrDefault(m => string.Equals(m.Nick, task.Candidate.Owner, StringComparison.OrdinalIgnoreCase)) : null;
+        var (goal, what) = owner is not null ? (owner.Position, $"{owner.Nick} ({task.Step.What})") : (task.At, $"месту шага группы ({task.Step.What})");
+        if (w.Host.Position.HorizontalDistanceTo(goal) > gather)
+            return DriveWalk.To(c, goal, new DriveOptions { Tolerance = gather / 2f, What = what });
         DriveWalk.Forget(c);
         return true;
     }
 
-    // Моб, который бьёт участника группы у места шага (не дальше предела боя группы)
-    private NpcInfo? Hitting(BrainContext c, TeamTask task)
+    // Моб, который бьёт участника группы, — из тех, кого видим (SeeRange)
+    private NpcInfo? Hitting(BrainContext c)
     {
         var mates = _mates.Select(m => m.Wid).Where(wid => wid != 0).ToHashSet();
-        return c.World.Mobs.Where(m => !m.IsDead && !m.Returning && mates.Contains(m.TargetWid) && m.Position.DistanceTo(task.At) <= TeamBoard.FightRadius)
+        return c.World.Mobs.Where(m => !m.IsDead && !m.Returning && mates.Contains(m.TargetWid) && m.Offset.Direct <= SeeRange)
             .OrderBy(m => m.Offset.Direct).FirstOrDefault();
     }
 
-    // Моб цели у места шага группы: ближайший, которого не бьёт свой (свободных нет — и того, кого бьёт свой). Своего держим; выбрали
-    // одного со старшим по группе (решали в один миг) — отдаём ему, если есть свободный
-    private NpcInfo? TeamMob(BrainContext c, TeamTask task, IEnumerable<uint> tids)
+    // Моб цели, которого видим (как у одиночки, предела от места шага нет): ближайший, которого не бьёт свой (свободных нет — и того,
+    // кого бьёт свой). Своего держим; выбрали одного со старшим по группе (решали в один миг) — отдаём ему, если есть свободный
+    private NpcInfo? TeamMob(BrainContext c, IEnumerable<uint> tids)
     {
         var w = c.World;
         var wanted = new HashSet<uint>(tids);
         var taken = _mates.Select(m => m.Target).Where(wid => wid != 0).ToHashSet();
         var senior = _mates.Where(m => _seniors.Contains(m.Nick)).Select(m => m.Target).ToHashSet();
-        bool Wanted(NpcInfo m) => !m.IsDead && wanted.Contains((uint)m.Tid) && !_skip.Contains(m.Wid) && m.Position.DistanceTo(task.At) <= TeamBoard.FightRadius;
+        bool Wanted(NpcInfo m) => !m.IsDead && wanted.Contains((uint)m.Tid) && !_skip.Contains(m.Wid);
         var near = w.Mobs.Where(m => Wanted(m) && m.Offset.Direct <= SeeRange).OrderBy(m => m.Offset.Direct).ToList();
         var free = near.FirstOrDefault(m => !taken.Contains(m.Wid));
         var current = w.Mobs.FirstOrDefault(m => m.Wid == _mobWid && Wanted(m));
@@ -1278,7 +1274,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         _options.Clear();
         _reached.Clear();
         _badMines.Clear();
-        (_mineId, _seeking) = (0, null);
+        _mineId = 0;
         _refused.Clear();
         _mobWid = 0;
         _highSince = null;

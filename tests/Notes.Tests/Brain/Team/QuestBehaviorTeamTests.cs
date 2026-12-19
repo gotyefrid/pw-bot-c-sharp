@@ -127,9 +127,10 @@ public class QuestBehaviorTeamTests
     }
 
     [Fact]
-    public void MobFarFromSpot_NotChased()
+    public void MobFarFromSpot_HuntedLikeSolo()
     {
-        var alpha = Add("Альфа", 0x100, Spot);
+        // Решение владельца: у места охоты предела нет — видит цель, идёт к ней
+        Add("Альфа", 0x100, Spot);
         var beta = Add("Бета", 0x200, new Position(55, 0, 0));
         beta.World.Npcs.Add(Mob(MothB, new Position(100, 0, 0)));
 
@@ -137,7 +138,24 @@ public class QuestBehaviorTeamTests
             Round();
 
         Assert.Equal(TeamPhase.Work, _team.Current("1")!.Phase);
-        Assert.False(beta.Selected(MothB));
+        Assert.True(beta.Selected(MothB));
+    }
+
+    [Fact]
+    public void Helper_InWork_KeepsNearStepOwner()
+    {
+        var alpha = Add("Альфа", 0x100, Spot);
+        var gamma = Add("Гамма", 0x300, new Position(52, 0, 0), quest: false);
+        for (var i = 0; i < 3; i++)
+            Round();
+        Assert.Equal(TeamPhase.Work, _team.Current("1")!.Phase);
+
+        // Альфа (его шаг) ушёл искать мотыльков — Гамма за ним, а не стоит у места
+        alpha.World.Position = new Position(150, 0, 0);
+        Round();
+        Round();
+
+        Assert.Contains(gamma.Actions.Calls, c => c.StartsWith("drive (150,0") && c.Contains("Альфа (выполнить «Мотыльки»)"));
     }
 
     [Fact]
@@ -228,7 +246,8 @@ public class QuestBehaviorTeamTests
     public void PartyCredit_Logged()
     {
         var alpha = Add("Альфа", 0x100, Spot);
-        alpha.World.Npcs.Add(Mob(MothA, new Position(100, 0, 0)));
+        // Моб — только для имени: дальше, чем видно
+        alpha.World.Npcs.Add(Mob(MothA, new Position(200, 0, 0)));
         Add("Бета", 0x200, Spot);
         Round();
         Round();

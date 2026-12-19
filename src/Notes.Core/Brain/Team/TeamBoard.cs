@@ -13,17 +13,17 @@ public enum TeamPhase
 }
 
 /// <summary>
-/// Общий шаг группы, который она делает (<see cref="TeamBoard.Step"/>): шаг с ролями, место (<see cref="At"/> — одно на всех, от него
-/// меряют сбор и предел боя), фаза, с какого времени шаг, с какого времени кто-то пришёл к месту, с какого времени у места нет мобов цели.
+/// Общий шаг группы, который она делает (<see cref="TeamBoard.Step"/>): шаг с ролями, место (<see cref="At"/> — одно на всех: здесь
+/// собираются перед началом), фаза, с какого времени шаг, с какого времени кто-то пришёл к месту. Цели шага в работе бьют где видят —
+/// предела от места нет.
 /// </summary>
 public sealed record TeamTask(string Group, TeamCandidate Candidate, Position At, TeamPhase Phase, DateTime Since)
 {
-    /// <summary>С какого времени сбор у этого места (начало шага или перенос места).</summary>
+    /// <summary>С какого времени сбор у этого места.</summary>
     public DateTime GatherSince { get; init; } = Since;
     /// <summary>Когда шаг последний раз спрашивали: давно — это шаг прошлого запуска.</summary>
     public DateTime Asked { get; init; } = Since;
     public DateTime? ArrivedSince { get; init; }
-    public DateTime? EmptySince { get; init; }
 
     /// <summary>Сколько участников у места и сколько ждём (все, кроме «не может»).</summary>
     public int Arrived { get; init; }
@@ -49,14 +49,8 @@ public sealed class TeamBoard
     /// <summary>Факты старше этого — бот не в заданиях (остановлен, другой режим) или клиент не на связи.</summary>
     public static readonly TimeSpan Fresh = TimeSpan.FromSeconds(5);
 
-    /// <summary>Предел боя группы от места шага, м (при 100 м зачёта пати и двух участниках по разные стороны места).</summary>
-    public const float FightRadius = 40f;
-
     /// <summary>Сбор ждём не дольше — с прихода первого; опоздавший подойдёт и включится.</summary>
     public static readonly TimeSpan GatherWait = TimeSpan.FromMinutes(2);
-
-    /// <summary>Столько никто не видит мобов цели у места — место переносится туда, где их ищет тот, чей это шаг.</summary>
-    public static readonly TimeSpan EmptyWait = TimeSpan.FromSeconds(10);
 
     public static TeamBoard Shared { get; } = new();
 
@@ -139,38 +133,19 @@ public sealed class TeamBoard
         => members.FirstOrDefault(m => string.Equals(m.Nick, candidate.Owner, StringComparison.OrdinalIgnoreCase));
 
     // Фаза: сбор — пока все (кроме «не может») не встали у места или GatherWait с прихода первого (никто не дошёл — 2 × GatherWait
-    // с начала сбора); работа — место пустое EmptyWait,
-    // место переносится к тому, чей шаг, и снова сбор
+    // с начала сбора); дальше работа до конца шага — место больше не переезжает: «нужные» ищут цель сами, как одиночка
     private static TeamTask Advance(TeamTask task, IReadOnlyList<QuestFacts> members, int gather, DateTime now)
     {
         var expected = members.Where(m => task.RoleOf(m.Nick)?.Kind != TeamRoleKind.Cannot).ToList();
         var arrived = expected.Count(m => m.Position.HorizontalDistanceTo(task.At) <= gather);
         task = task with { Arrived = arrived, Expected = expected.Count };
+        if (task.Phase != TeamPhase.Gather)
+            return task;
 
-        if (task.Phase == TeamPhase.Gather)
-        {
-            if (arrived > 0)
-                task = task with { ArrivedSince = task.ArrivedSince ?? now };
-            return arrived >= expected.Count || (task.ArrivedSince is { } first && now - first >= GatherWait) || now - task.GatherSince >= TimeSpan.FromTicks(2 * GatherWait.Ticks)
-                ? task with { Phase = TeamPhase.Work, EmptySince = null }
-                : task;
-        }
-
-        var targets = task.Step.Targets;
-        if (task.Step.Kind != QuestStepKind.Do || targets.Count == 0)
-            return task;
-        var seen = members.Any(m => m.Mobs.Any(b => targets.Contains(b.Tid) && b.Position.DistanceTo(task.At) <= FightRadius));
-        if (seen)
-            return task.EmptySince is null ? task : task with { EmptySince = null };
-        if (task.EmptySince is not { } empty)
-            return task with { EmptySince = now };
-        // Место переезжает туда, куда пошёл искать тот, чей шаг (точка «где водятся», QuestFacts.Seeking), — сразу целиком, а не за ним
-        // по пути: иначе каждые EmptyWait снова сбор и группа ползёт рывками. Куда идёт, не знаем — к нему самому
-        if (now - empty < EmptyWait || Owner(task.Candidate, members) is not { } owner)
-            return task;
-        var next = owner.Seeking ?? owner.Position;
-        if (next.HorizontalDistanceTo(task.At) <= gather)
-            return task;
-        return task with { At = next, Phase = TeamPhase.Gather, GatherSince = now, ArrivedSince = null, EmptySince = null };
+        if (arrived > 0)
+            task = task with { ArrivedSince = task.ArrivedSince ?? now };
+        return arrived >= expected.Count || (task.ArrivedSince is { } first && now - first >= GatherWait) || now - task.GatherSince >= TimeSpan.FromTicks(2 * GatherWait.Ticks)
+            ? task with { Phase = TeamPhase.Work }
+            : task;
     }
 }

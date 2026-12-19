@@ -57,9 +57,6 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// <summary>Какой ресурс задания он копает или к какому идёт (0 — никакой).</summary>
     public uint Digging { get; init; }
 
-    /// <summary>Куда идёт искать цель шага (место, где водятся); null — не ищет.</summary>
-    public Position? Seeking { get; init; }
-
     /// <summary>Живые мобы в <see cref="MobsRange"/> м от него.</summary>
     public IReadOnlyList<TeamMob> Mobs { get; init; } = [];
 

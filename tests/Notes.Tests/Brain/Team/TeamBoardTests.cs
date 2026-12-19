@@ -10,7 +10,7 @@ namespace Notes.Tests.Brain.Team;
 
 /// <summary>
 /// Общий шаг группы на табло: один на группу и держится, пока не закончен; конец — по стадиям участников; «пройти сейчас» перебивает,
-/// лимит — нет; сбор у места (все пришли или 2 минуты с первого), перенос места, когда мобов цели нет; меньше двух — шага нет.
+/// лимит — нет; сбор у места (все пришли или 2 минуты с первого), меньше двух — шага нет.
 /// </summary>
 public class TeamBoardTests
 {
@@ -150,44 +150,6 @@ public class TeamBoardTests
     [Fact]
     public void TakeStep_NoGathering()
         => Assert.Equal(TeamPhase.Work, new TeamBoard().Step("1", [M("Альфа", [S(Take, 1)]), M("Бета", pos: new Position(500, 0, 0))], Gather, T0)!.Phase);
-
-    [Fact]
-    public void EmptySpot_MovesToOwner_GatherAgain()
-    {
-        var board = new TeamBoard();
-        var away = new Position(160, 0, 100);
-        board.Step("1", [M("Альфа", [Kill(1)], journal: [1], pos: Spot), M("Бета", journal: [1], pos: Spot)], Gather, T0);
-        var mob = new TeamMob(0x80200001, 7, new Position(120, 0, 100), 0);
-        QuestFacts Alpha(Position at, params TeamMob[] mobs) => M("Альфа", [Kill(1)], journal: [1], pos: at) with { Mobs = mobs };
-
-        // Моб цели у места — работаем
-        Assert.Null(board.Step("1", [Alpha(Spot, mob), M("Бета", journal: [1], pos: Spot)], Gather, T0.AddSeconds(1))!.EmptySince);
-        // Мобов нет; Альфа (его шаг) ушёл искать
-        var early = Run(board, () => [Alpha(away), M("Бета", journal: [1], pos: Spot)], T0.AddSeconds(2), T0.AddSeconds(11));
-        Assert.Equal(Spot, early.At);
-
-        var moved = board.Step("1", [Alpha(away), M("Бета", journal: [1], pos: Spot)], Gather, T0.AddSeconds(12))!;
-        Assert.Equal(away, moved.At);
-        Assert.Equal(TeamPhase.Gather, moved.Phase);
-    }
-
-    [Fact]
-    public void EmptySpot_MovesWhereOwnerSeeks_OnceNotBehindHim()
-    {
-        var board = new TeamBoard();
-        var nextSpot = new Position(300, 0, 100);
-        board.Step("1", [M("Альфа", [Kill(1)], journal: [1], pos: Spot), M("Бета", journal: [1], pos: Spot)], Gather, T0);
-        // Мобов у места нет; Альфа (его шаг) идёт к следующему месту, где водятся, и уже отошёл на 30 м
-        QuestFacts Alpha(Position at) => M("Альфа", [Kill(1)], journal: [1], pos: at) with { Seeking = nextSpot };
-
-        var moved = Run(board, () => [Alpha(new Position(130, 0, 100)), M("Бета", journal: [1], pos: Spot)], T0.AddSeconds(1), T0.AddSeconds(12));
-        Assert.Equal(nextSpot, moved.At);
-        Assert.Equal(TeamPhase.Gather, moved.Phase);
-
-        // Идут туда все: пока Альфа в пути, место за ним не ползёт
-        var later = Run(board, () => [Alpha(new Position(200, 0, 100)), M("Бета", journal: [1], pos: new Position(190, 0, 100))], T0.AddSeconds(13), T0.AddSeconds(60));
-        Assert.Equal(nextSpot, later.At);
-    }
 
     [Fact]
     public void FewerThanTwo_NoStep()
