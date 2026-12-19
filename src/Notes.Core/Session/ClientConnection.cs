@@ -476,7 +476,10 @@ public sealed partial class ClientConnection : IDisposable
             _log.Warning($"Места мобов и NPC: {problem}, взяты из справочника бота ({points.Count})");
         else
             _log.Debug($"Места мобов и NPC: {points.Count}, из клиента {fromClient}");
-        return new QuestGuide(points, _profile.QuestScripts);
+        var hints = Brain.Quests.QuestHints.Default;
+        if (hints.Problem is not null)
+            _log.Warning($"Подсказки к заданиям: {hints.Problem} — иду по справочнику");
+        return new QuestGuide(points, _profile.QuestScripts) { Hints = hints.For(_profile.Id) };
     }
 
     private void LoadSkillsInBackground()

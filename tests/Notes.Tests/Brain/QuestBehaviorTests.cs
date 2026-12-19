@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain;
+using Notes.Core.Brain.Quests;
 using Notes.Core.Control;
 using Notes.Core.GameFiles;
 using Notes.Core.Logging;
@@ -48,6 +49,7 @@ public class QuestBehaviorTests
     private readonly QuestOrders _orders = new();
     private readonly Dictionary<int, List<Position>> _points = [];
     private readonly Dictionary<int, QuestScript> _scripts = [];
+    private readonly List<QuestHint> _hints = [];
     private readonly Dictionary<int, QuestCard> _cards = [];
     private MineSources _mines = MineSources.Empty;
     private List<TeleportMaster>? _masters;
@@ -84,6 +86,7 @@ public class QuestBehaviorTests
                     Mines = () => _mines,
                     Masters = _masters is null ? null : _ => _masters,
                     Orders = _orders,
+                    Hints = _hints,
                 }, land: _land);
             _brain.StopRequested += reason => _stopped = reason;
             return _brain;
@@ -1145,6 +1148,68 @@ public class QuestBehaviorTests
 
         Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather"));
         Assert.Contains(_actions.Calls, c => c.StartsWith("drive (1,0; 0,0; h 36,0)"));
+    }
+
+    [Fact]
+    public void CollectGoal_HintPoint_GoesToExactSpotWithHeightNotGroundFromGuide()
+    {
+        // Справочник: место ящика — земля под мостом; подсказка: сам ящик на мосту (h 36) — путь сразу туда
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        HerbsGrowIn(HerbBush);
+        _points[(int)HerbBush] = [new Position(150, 0, 0)];
+        _hints.Add(new QuestHint("comeback146", 500, HerbBush, new Position(151, 36, 2), [], false));
+
+        Tick();
+
+        Assert.Equal(["drive (151,0; 2,0; h 36,0) — месту ресурса для «Собрать травы»"], _actions.Calls);
+    }
+
+    [Fact]
+    public void CollectGoal_HintForOtherTarget_GuideAsBefore()
+    {
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        HerbsGrowIn(HerbBush);
+        _points[(int)HerbBush] = [new Position(150, 0, 0)];
+        _hints.Add(new QuestHint("comeback146", 500, HerbBush + 1, new Position(151, 36, 2), [], false));
+
+        Tick();
+
+        Assert.Equal(["drive (150,0; 0,0; h 0,0) — месту ресурса для «Собрать травы»"], _actions.Calls);
+    }
+
+    [Fact]
+    public void CollectGoal_HintVia_ThroughApproachPointThenToTarget()
+    {
+        // Точка подхода (вход на мост) — сначала к ней; дошли — к цели; уже ближе к цели, чем она, — не возвращаемся
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        HerbsGrowIn(HerbBush);
+        _hints.Add(new QuestHint("comeback146", 500, null, new Position(150, 36, 0), [new Position(60, 36, 40)], false));
+
+        Tick();
+        Assert.Equal("drive (60,0; 40,0; h 36,0) — точке подхода к месту ресурса для «Собрать травы»", _actions.Calls.Last());
+
+        Driver.Finish(DriveStatus.Arrived);
+        _world.Position = new Position(61, 36, 40);
+        Tick();
+        Tick();
+        Assert.Equal("drive (150,0; 0,0; h 36,0) — месту ресурса для «Собрать травы»", _actions.Calls.Last());
+    }
+
+    [Fact]
+    public void HintFlightOnly_NoFlyer_QuestNotTaken()
+    {
+        // «Только с полётом», а полётника нет — к тому, кто даёт, не идём
+        _world.HasFlyer = false;
+        _hints.Add(new QuestHint("comeback146", StartTask, null, null, [], true));
+        AddNpc(0x80103F91, Mentor, "Наставница", 30);
+
+        Tick();
+        Tick();
+
+        Assert.DoesNotContain(_actions.Calls, c => c.Contains("Наставница"));
     }
 
     [Fact]

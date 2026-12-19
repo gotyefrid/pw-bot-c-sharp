@@ -38,6 +38,9 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
 
     /// <summary>Команды игрока на этот запуск окна («пройти сейчас», «пропустить сейчас»): их пишет окно, бот читает.</summary>
     public QuestOrders Orders { get; init; } = new();
+
+    /// <summary>Подсказки к особым заданиям этого сервера (quest-hints.jsonc): точная точка цели, точки подхода, «только с полётом».</summary>
+    public IReadOnlyList<QuestHint> Hints { get; init; } = [];
 }
 
 /// <summary>
@@ -67,6 +70,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private const float NpcStop = 2.5f;
     // До мест, где водятся мобы цели, — с таким допуском, м
     private const float SpotTolerance = 2f;
+    // Точка подхода из подсказки пройдена, если перс ближе этого к ней (по прямой с высотой), м
+    private const float ViaReach = 5f;
     // Стоим под NPC (над ним), а он дальше дальности разговора по высоте — столько ждём (лестница, падение), потом встаём с причиной
     private static readonly TimeSpan HighNpcWait = TimeSpan.FromSeconds(10);
     // С какого расстояния бьём скиллом; дальше — подходим до CastRange - 3
@@ -619,7 +624,11 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private bool Search(BrainContext c, QuestInfo quest, IEnumerable<uint> tids, string unknown, string where)
     {
         var here = c.World.Host.Position;
-        var known = tids.SelectMany(t => _guide.Points.Of((int)t)).ToList();
+        // Подсказка: точная точка цели (с высотой) вместо мест из справочника, к ней — через точки подхода
+        var hint = Hint(quest.Id, tids);
+        if (hint?.At is { } exact && Via(c, hint, exact, where))
+            return true;
+        var known = hint?.At is { } at ? new List<Position> { at } : tids.SelectMany(t => _guide.Points.Of((int)t)).ToList();
         if (known.Count == 0)
             return c.RequestStop(unknown);
         var spots = known.Where(s => !_unreachable.Contains(s)).ToList();
@@ -645,6 +654,24 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         _empty = null;
         Status += " — ищу";
         return DriveWalk.To(c, fresh.OrderBy(s => s.HorizontalDistanceTo(here)).First(), new DriveOptions { Tolerance = SpotTolerance, What = where });
+    }
+
+    // Подсказка к заданию для этой цели (у подсказки без target — любая цель)
+    private QuestHint? Hint(int quest, IEnumerable<uint>? tids = null)
+        => _guide.Hints.FirstOrDefault(h => h.Quest == quest && (h.Target is not { } t || tids?.Contains(t) == true));
+
+    // Точки подхода подсказки по порядку: идём к первой ещё не пройденной (перс у неё или ближе к цели, чем она, — пройдена). true —
+    // идём к точке подхода
+    private static bool Via(BrainContext c, QuestHint hint, Position goal, string where)
+    {
+        var here = c.World.Host.Position;
+        foreach (var via in hint.Via)
+        {
+            if (here.DistanceTo(via) <= ViaReach || here.DistanceTo(goal) <= via.DistanceTo(goal))
+                continue;
+            return DriveWalk.To(c, via, new DriveOptions { Tolerance = SpotTolerance, What = $"точке подхода к {where}" });
+        }
+        return false;
     }
 
     // Стоим у единственного места цели, а её нет: не ходим к нему заново (водитель «долетал» каждые 0,3 с со строкой в лог), ждём
@@ -731,8 +758,11 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
 
         _zoneWait = null;
         Status = $"задание {QuestPlanner.Title(quest)}: иду к месту";
-        if (place?.At is not { } at)
+        var hint = Hint(quest.Id);
+        if ((hint?.At ?? place?.At) is not { } at)
             return c.RequestStop($"Задание {QuestPlanner.Title(quest)}: не знаю, где место — останавливаюсь");
+        if (hint is not null && Via(c, hint, at, $"месту задания {QuestPlanner.Title(quest)}"))
+            return true;
         if (_unreachable.Contains(at))
             return Block(c, quest, $"месту задания {QuestPlanner.Title(quest)}");
         return DriveWalk.To(c, at, new DriveOptions { Tolerance = SpotTolerance, Land = true, What = $"месту задания {QuestPlanner.Title(quest)}" });
@@ -1102,7 +1132,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             .OrderByDescending(g => g.Count())
             .Select(g => new QuestGameRefusal(g.Key, g.Select(r => r.Quest).ToList())).ToList();
         _refusedCodes = refused.GroupBy(r => r.Quest.Id).ToDictionary(g => g.Key, g => g.First().Code);
-        return takeable.Where(q => q.GiverNpc != 0).ToList();
+        // Подсказка «только с полётом», а лететь нечем — не берём
+        var flies = Trip.CanFly(c);
+        return takeable.Where(q => q.GiverNpc != 0 && (flies || !_guide.Hints.Any(h => h.Quest == q.Id && h.FlightOnly))).ToList();
     }
 
     // Не дали: больше не просим в этот запуск, а «всё равно брать» — повторим через RetryAfter. Причина — для страницы
