@@ -603,7 +603,8 @@ public class RepairBehaviorTests
         Assert.Contains("3 попытки у Кузнец Чан Ху не вышли, прочность 4 % — с ломающимися вещами не фармлю", _stopped);
     }
 
-    // Порог поднят (50 %), прочность 40 % — 3 попытки не вышли: не стоп, а фарм и снова через 5 мин
+    // Порог поднят (50 %), прочность 40 % — 3 попытки не вышли: не стоп, а фарм и снова через 5 мин, потом через 10;
+    // в Telegram — один раз, после первой серии
     [Fact]
     public void HighThreshold_ThreeFailures_FarmsAndRetriesLater()
     {
@@ -619,7 +620,25 @@ public class RepairBehaviorTests
         Assert.Equal(3, Count("repair-all"));
 
         TickFor(5 * 60);
-        Assert.True(Count("repair-all") > 3);
+        Assert.Equal(6, Count("repair-all"));
+        Assert.True(Logged("прочность 40 % — фармлю дальше, снова через 10 мин"));
+        Assert.Single(_log, e => e.Message == "Ремонт у Кузнец Чан Ху не выходит, прочность 40 % — продолжаю фарм, повторю позже");
+    }
+
+    // Денег ноль (сервер в чат ничего не сказал) — тоже «нет денег»: стоп и Telegram и при высокой прочности
+    [Fact]
+    public void HighThreshold_ZeroMoney_Stops()
+    {
+        _settings.Repair.BelowPercent = 50;
+        Wear(4000, 10000);
+        Smith(new Position(20, 0, 0));
+        _repairs = false;
+        _world.Money = 0;
+
+        for (var i = 0; i < 240 && _stopped is null; i++)
+            Tick();
+
+        Assert.NotNull(_stopped);
     }
 
     // Нет денег — стоп и Telegram и при высокой прочности: чинить нечем

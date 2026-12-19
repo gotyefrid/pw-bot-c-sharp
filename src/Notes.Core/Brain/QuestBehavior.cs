@@ -1425,6 +1425,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
                 return true;
             if (c.Send(new NpcHelloAction(npc.Wid)) != SubmitStatus.Sent)
                 return true;
+            if (task != _dealTask || accept != _dealAccept)
+                _hellos = 0;
             (_stage, _stageAt, _dealTask, _dealAccept) = (Stage.Hello, c.Now, task, accept);
             c.Log.Info($"Задания: {what} — говорю с {name}");
             return true;

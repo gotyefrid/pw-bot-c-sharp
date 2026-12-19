@@ -224,6 +224,31 @@ public class QuestBehaviorTests
         Assert.Equal("accept-task 1177", _actions.Calls.Last());
     }
 
+    // Счёт «привет» без ответа — свой у каждого задания: две неудачи у прошлого не урезают попытки у следующего
+    [Fact]
+    public void HelloCount_ResetsForNextTask()
+    {
+        _world.NpcDialogOpen = false;
+        _world.AvailableQuests!.Add(new QuestInfo(5910, "Умение управления", 0, QuestGoals.Parts, 0, [], []) { GiverNpc = 11534 });
+        AddNpc(0x80103F91, Mentor, "Наставница", 3);
+        AddNpc(0x80104103, 11534, "Дрессировщик Лисюэ", 3);
+        Tick();
+        Tick(4.1);
+        Tick();
+        Tick();
+        Tick(4.1);
+        Assert.Equal(2, _log.Count(e => e.Message == "Задание 1177: окно NPC не открылось — «привет» ещё раз"));
+
+        _orders.State = new QuestOrderState(null, [1177]);
+        Tick(1.1);
+        Tick();
+        Tick(4.1);
+        Tick();
+
+        Assert.DoesNotContain(_actions.Calls, call => call.StartsWith("accept-task"));
+        Assert.Contains(_log, e => e.Message == "Задание 5910: окно NPC не открылось — «привет» ещё раз");
+    }
+
     // Как в игре со служебным заданием: засчиталось само, и игра открыла окно с одним вариантом — отвечаем им, идём дальше
     [Fact]
     public void GameOpensWindowWithOneOption_AnswersWhileWalking()

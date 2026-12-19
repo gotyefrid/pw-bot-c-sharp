@@ -53,9 +53,11 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home, Func<BrainCon
     public static readonly TimeSpan HelloWait = TimeSpan.FromSeconds(3);
     public static readonly TimeSpan NpcRetryPause = TimeSpan.FromSeconds(5);
     public const int NpcTries = 3;
-    // NpcTries не вышли, а прочность ещё не ниже StopBelow % (порог подняли) и не «нет денег» — фармить дальше и снова через NpcRetryLater
+    // NpcTries не вышли, а прочность ещё не ниже StopBelow % (порог подняли) и не «нет денег» — фармить дальше и снова через
+    // NpcRetryLater, каждая следующая серия — вдвое дольше, не больше NpcRetryLaterMax
     public const double StopBelow = 10;
     public static readonly TimeSpan NpcRetryLater = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan NpcRetryLaterMax = TimeSpan.FromMinutes(60);
 
     private enum Stage { Idle, ToNpc, Approach, Hello, Repair, Close, Back }
 
@@ -74,6 +76,7 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home, Func<BrainCon
     private int _failures;
     // У NPC: попытка (с 0) и «заговорить снова» не раньше _againAt
     private int _tries;
+    private int _laterRounds;
     private bool _again;
     private DateTime? _againAt;
     // Последнее сообщение чата до ремонта: ответ сервера — после него
@@ -258,7 +261,7 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home, Func<BrainCon
         if (repaired)
         {
             c.Log.Info("Починил");
-            (_failures, _retryAt, _tries) = (0, null, 0);
+            (_failures, _retryAt, _tries, _laterRounds) = (0, null, 0, 0);
         }
         else if (_fromBag)
             return BagFailed(c, $"после «Починить всё» прочность не выросла{ServerSaid(c)}", close: true);
@@ -299,12 +302,17 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home, Func<BrainCon
         }
         var worn = WornPercent(c.World);
         var said = c.World.Chat.Where(m => m.Number > _chatSeen && m.Channel == ServerChannel).Select(m => m.Plain).LastOrDefault() ?? "";
-        var broke = said.IndexOf("денег", StringComparison.OrdinalIgnoreCase) >= 0 || said.IndexOf("средств", StringComparison.OrdinalIgnoreCase) >= 0;
+        // Цена ремонта не известна — «нет денег» только по ответу сервера или по нулю в кошельке
+        var broke = said.IndexOf("денег", StringComparison.OrdinalIgnoreCase) >= 0 || said.IndexOf("средств", StringComparison.OrdinalIgnoreCase) >= 0
+                    || c.World.Host.Money == 0;
         if (worn >= StopBelow && !broke)
         {
+            var later = TimeSpan.FromTicks(Math.Min(NpcRetryLaterMax.Ticks, NpcRetryLater.Ticks << Math.Min(_laterRounds, 10)));
             c.Log.Warning($"Ремонт: {why} — {NpcTries} попытки у {repairNpc(c)?.Name} не вышли; прочность {worn:0} % — фармлю дальше, "
-                          + $"снова через {NpcRetryLater.TotalMinutes:0} мин");
-            (_tries, _again, _retryAt) = (0, false, c.Now + NpcRetryLater);
+                          + $"снова через {later.TotalMinutes:0} мин");
+            if (_laterRounds++ == 0)
+                c.Alarm("repair-later", $"Ремонт у {repairNpc(c)?.Name} не выходит, прочность {worn:0} % — продолжаю фарм, повторю позже");
+            (_tries, _again, _retryAt) = (0, false, c.Now + later);
             return Next(c, Stage.Close, "ремонт: закрываю окно");
         }
         c.Send(new NpcDialogCloseAction());
@@ -430,7 +438,7 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home, Func<BrainCon
         _stage = Stage.Idle;
         _gaveUp = false;
         (_failures, _retryAt) = (0, null);
-        (_tries, _again, _againAt) = (0, false, null);
+        (_tries, _again, _againAt, _laterRounds) = (0, false, null, 0);
         _trip = null;
         (_approach, _approached, _approachFailed) = (null, null, null);
         _calmSince = null;
