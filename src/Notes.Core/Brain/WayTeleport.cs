@@ -92,12 +92,12 @@ public sealed class WayTeleport
             _decided = null;
     }
 
-    /// <summary>Поход отменён: телепорт бросить (водитель встаёт, окно мастера закрыто).</summary>
-    public void Cancel(BrainContext c, string why)
+    /// <summary>Поход отменён (погиб): телепорт бросить (водитель встаёт, окно мастера закрыто).</summary>
+    public void Cancel(BrainContext c, string why, string then = "иду пешком")
     {
         if (!_ride.Active)
             return;
-        _ride.Abort(c, why);
+        _ride.Abort(c, why, then);
         _decided = null;
     }
 

@@ -167,6 +167,27 @@ public class TripTeleportTests
         Assert.Equal(2, _log.Count(e => e.Message.Contains("Вернулся на место")));
     }
 
+    // Погиб посреди разговора с мастером: телепорт брошен сразу (иначе «говорю с мастером» держит ремонт и окна до следующего похода),
+    // после воскрешения — решаем заново
+    [Fact]
+    public void DiedTalkingToMaster_RideDropped_DecidesAgain()
+    {
+        Setup(2300);
+        _world.Hp = 0;
+        TickFor(1);
+        for (var t = 0.0; t < 30 && !_actions.Calls.Contains("npc-hello"); t += 0.25)
+            Tick();
+        Assert.Contains("npc-hello", _actions.Calls);
+
+        _world.Hp = 0;
+        Tick();
+        Assert.True(Logged("Телепорт: перс погиб — бросаю"));
+
+        TickFor(DeathReturnBehavior.PauseStep.TotalSeconds + 30);
+        Assert.Equal(2, _log.Count(e => e.Message.StartsWith("Дальний поход (места) — ")));
+        Assert.True(Logged("Вернулся на место"));
+    }
+
     [Fact]
     public void TwoMasters_RidesWithChange()
     {

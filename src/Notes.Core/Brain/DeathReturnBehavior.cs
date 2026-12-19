@@ -136,6 +136,8 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null) 
             // поход на место ждал бы его конца (до 15 мин)
             foreach (var drive in c.Runner.Pending.OfType<DriveAction>().ToList())
                 c.Forget(drive);
+            // И телепорт по дороге: разговор с мастером иначе держал бы «посреди дела» (ремонт, закрытие окон) до следующего похода
+            c.Teleport.Cancel(c, "перс погиб", "бросаю");
             _expBefore = _expAlive;
             _percentBefore = _percentAlive;
             _tries = 0;

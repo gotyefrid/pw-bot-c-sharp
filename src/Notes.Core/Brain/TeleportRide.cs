@@ -134,11 +134,12 @@ public sealed class TeleportRide
             _walkFails++;
     }
 
-    /// <summary>Бросить телепорт (напали, поход отменён): водитель встаёт, окно мастера закрыто; дальше пешком.</summary>
-    public RideStep Abort(BrainContext c, string why)
+    /// <summary>Бросить телепорт (напали, поход отменён, погиб): водитель встаёт, окно мастера закрыто (у живого); дальше пешком.</summary>
+    /// <param name="then">Что дальше — для лога.</param>
+    public RideStep Abort(BrainContext c, string why, string then = "иду пешком")
     {
-        c.Log.Info($"Телепорт: {why} — иду пешком");
-        return Stop(c, closeWindow: true);
+        c.Log.Info($"Телепорт: {why} — {then}");
+        return Stop(c, closeWindow: !c.World.Host.IsDead);
     }
 
     public void Reset()
