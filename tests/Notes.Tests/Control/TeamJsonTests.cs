@@ -1,0 +1,97 @@
+using System;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+using Notes.Core.Brain;
+using Notes.Core.Brain.Group;
+using Notes.Core.Brain.Team;
+using Notes.Core.Control;
+using Notes.Core.World;
+using Xunit;
+using static Notes.Tests.Brain.Team.TeamPlannerTests;
+
+namespace Notes.Tests.Control;
+
+/// <summary>Блок заданий группы для страницы и канала: состояние и фаза шага, роли с расстоянием, очередь, выпавшие, остановка, таблица.</summary>
+public class TeamJsonTests
+{
+    private const QuestStepKind Take = QuestStepKind.Take, Do = QuestStepKind.Do;
+    private static readonly Position Spot = new(100, 0, 100);
+
+    private static GroupViewModel View(params string[] nicks)
+        => new(1, "s", 10, true, GroupTone.Ok, "", nicks.Select((n, i) => new GroupMemberView(n, i == 0, GroupTone.Ok, "", true, true, true)).ToList(),
+            null, null, false);
+
+    private static TeamStep Kill(int quest) => S(Do, quest) with { At = Spot, Targets = [7] };
+
+    [Fact]
+    public void Gather_StepWithRolesDistanceAndCurrentInQueue()
+    {
+        var board = new TeamBoard();
+        QuestFacts[] members = [M("Альфа", [Kill(1)], journal: [1], pos: Spot), M("Бета", [Kill(1)], journal: [1], pos: new Position(130, 0, 140))];
+        board.Publish(members[0]);
+        board.Publish(members[1]);
+        board.Step("1", members, 15, T0);
+
+        var block = TeamJson.Build(View("Альфа", "Бета", "Гамма"), board, T0);
+
+        Assert.Equal("gather", (string)block["state"]!);
+        Assert.Equal("сбор 1 из 2", (string)block["phase"]!);
+        Assert.Equal("выполнить «1»", (string)block["step"]!["what"]!);
+        Assert.Equal("1", (string)block["step"]!["name"]!);
+        var roles = (JArray)block["step"]!["roles"]!;
+        Assert.Equal(["need", "need", "off"], roles.Select(r => (string)r["kind"]!));
+        Assert.Equal([0d, 50d], roles.Take(2).Select(r => (double)r["distance"]!));
+        Assert.True((bool)block["queue"]![0]!["current"]!);
+        Assert.Equal(["Альфа", "Бета"], block["queue"]![0]!["need"]!.Select(n => (string)n!));
+        Assert.Equal([true, true, false], block["members"]!.Select(m => (bool)m["inQuests"]!));
+    }
+
+    [Fact]
+    public void Hold_ShowsLostAndWhen()
+    {
+        var board = new TeamBoard();
+        QuestFacts[] members = [M("Альфа", [S(Take, 1)]), M("Бета", [S(Take, 1)])];
+        board.Publish(members[0]);
+        board.Publish(members[1]);
+        board.Step("1", members, 15, T0, [new TeamAbsent("Гамма", "нет на связи")], TimeSpan.FromMinutes(10));
+
+        var block = TeamJson.Build(View("Альфа", "Бета", "Гамма"), board, T0);
+
+        Assert.Equal("hold", (string)block["state"]!);
+        Assert.StartsWith("ждём выпавших до ", (string)block["phase"]!);
+        var lost = block["lost"]!.Single();
+        Assert.Equal(("Гамма", "нет на связи", true), ((string)lost["nick"]!, (string)lost["why"]!, (bool)lost["waited"]!));
+        Assert.Equal(T0.AddMinutes(10).ToLocalTime().ToString("HH:mm"), (string)lost["until"]!);
+    }
+
+    [Fact]
+    public void Stopped_ShowsReason_WhenBotsStood()
+    {
+        var board = new TeamBoard();
+        QuestFacts[] Members() => [M("Альфа", [S(Take, 2)]), M("Бета", refused: [(2, 7)])];
+        for (var at = T0; at <= T0 + TeamBoard.StuckWait; at = at.AddSeconds(1))
+            board.Step("1", Members(), 15, at);
+
+        var block = TeamJson.Build(View("Альфа", "Бета"), board, T0 + TeamBoard.StuckWait + TimeSpan.FromSeconds(10));
+
+        Assert.Equal("stopped", (string)block["state"]!);
+        Assert.Contains("группа остановлена: подходящих заданий для группы нет", (string)block["phase"]!);
+    }
+
+    [Fact]
+    public void Quests_CellPerMember_WhatEachLacks()
+    {
+        var board = new TeamBoard();
+        board.Publish(M("Альфа", [S(Take, 1), S(QuestStepKind.TurnIn, 2)], journal: [2]));
+        board.Publish(M("Бета", [S(Do, 2) with { Targets = [7] }], journal: [2], refused: [(1, 6)]));
+        board.Publish(M("Гамма", refused: [(1, 15)], held: [new QuestHold(2, "2", "на месте 30 с, игра не засчитала", T0.AddMinutes(5))]));
+
+        var block = TeamJson.Build(View("Альфа", "Бета", "Гамма", "Дельта"), board, T0);
+
+        string[] Row(int quest) => ((JArray)block["quests"]!).Single(q => (int)q["quest"]! == quest)["cells"]!.Select(c => (string)c["text"]!).ToArray();
+        Assert.Equal(["можно взять", "сдал", "не дошёл", "нет данных"], Row(1));
+        Assert.Equal(["готово к сдаче", "выполняет", $"отложено до {T0.AddMinutes(5).ToLocalTime():HH:mm}", "нет данных"], Row(2));
+        Assert.False((bool)((JArray)block["quests"]!).Single(q => (int)q["quest"]! == 1)["taken"]!);
+        Assert.True((bool)((JArray)block["quests"]!).Single(q => (int)q["quest"]! == 2)["taken"]!);
+    }
+}

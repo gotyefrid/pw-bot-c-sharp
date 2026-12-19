@@ -1,0 +1,188 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+using Notes.Core.Brain;
+using Notes.Core.Brain.Group;
+using Notes.Core.Brain.Team;
+using Notes.Core.World;
+
+namespace Notes.Core.Control;
+
+/// <summary>
+/// Блок <c>team</c> группы — задания группы с табло (<see cref="TeamBoard"/>) для страницы заданий и ответа канала <c>group</c>:
+/// состояние и фаза общего шага, шаг с ролями (что делает, сколько до места), очередь группы, что группа не берёт, выпавшие,
+/// участники (уровень, в заданиях ли) и таблица «задание × участник» — кому чего не хватает. Только чтение табло.
+/// </summary>
+public static class TeamJson
+{
+    // Коды проверки игры «можно взять» (QuestRefusals) — как в TeamPlanner
+    private const uint JournalFull = 4, JournalFull2 = 5, Handed = 6, YoungLevel = 7, OldLevel = 8, NotYet = 15;
+
+    /// <summary>
+    /// <c>state</c>: work | gather — группа делает шаг; hold — ждёт выпавших; stopped — остановлена (почему — в <c>phase</c>);
+    /// estimate — прикидка (боты стоят или шаг ещё не выбран); idle — в заданиях меньше двух, каждый сам.
+    /// </summary>
+    public static JObject Build(GroupViewModel view, TeamBoard team, DateTime now)
+    {
+        var group = view.Id.ToString();
+        var nicks = view.Members.Select(m => m.Nick).ToList();
+        var facts = team.Of(nicks, now).Where(f => f.Alive).ToList();
+        var task = team.Current(group);
+        var hold = team.Hold(group);
+        var lost = team.Lost(group);
+        var stopped = team.Stopped(group);
+        var choice = facts.Count >= 2 ? TeamPlanner.Choose(facts) : null;
+        var step = task?.Candidate ?? (hold is null ? choice?.Step : null);
+        var (state, phase) = task is not null ? (task.Phase == TeamPhase.Gather ? "gather" : "work", task.PhaseText)
+            : hold is not null ? ("hold", $"ждём выпавших до {hold.Until.ToLocalTime():HH:mm} — новый шаг не начинаем")
+            : facts.Count < 2 && stopped is not null ? ("stopped", $"группа остановлена: {stopped}")
+            : facts.Count < 2 ? ("idle", "в заданиях меньше двух — каждый идёт своим планом")
+            : ("estimate", step is null ? "общих дел нет" : "прикидка: общий шаг ещё не начат");
+        var at = task?.At ?? step?.Step.At;
+
+        QuestFacts? FactsOf(string nick) => facts.FirstOrDefault(f => Same(f.Nick, nick));
+        TeamLost? LostOf(string nick) => lost.FirstOrDefault(l => Same(l.Nick, nick));
+
+        var block = new JObject
+        {
+            ["state"] = state,
+            ["phase"] = phase,
+            ["stopped"] = stopped,
+            ["hold"] = hold is null ? null : new JObject { ["names"] = hold.Names, ["until"] = hold.Until.ToLocalTime().ToString("HH:mm") },
+            ["lost"] = new JArray(lost.Select(l => new JObject
+            {
+                ["nick"] = l.Nick,
+                ["why"] = l.Why,
+                ["until"] = l.Until.ToLocalTime().ToString("HH:mm"),
+                ["waited"] = l.Waited(now),
+            })),
+            ["members"] = new JArray(nicks.Select(n => FactsOf(n) is { } f
+                ? new JObject { ["nick"] = n, ["inQuests"] = true, ["level"] = f.Level, ["doing"] = f.Doing }
+                : new JObject { ["nick"] = n, ["inQuests"] = false })),
+            ["notTaken"] = new JArray(choice?.NotTaken ?? []),
+        };
+
+        if (step is not null)
+        {
+            block["step"] = new JObject
+            {
+                ["what"] = step.Step.What,
+                ["why"] = step.Why,
+                ["row"] = RowText(step),
+                ["quest"] = step.Step.Quest,
+                ["name"] = NameOf(step.Step.Title),
+                ["hold"] = step.Hold,
+                ["roles"] = new JArray(nicks.Select(n =>
+                {
+                    var f = FactsOf(n);
+                    var role = step.Roles.FirstOrDefault(r => Same(r.Nick, n));
+                    var (kind, text) = LostOf(n) is { } gone
+                        ? ("lost", $"выпал: {gone.Why}{(gone.Waited(now) ? $", ждём до {gone.Until.ToLocalTime():HH:mm}" : ", дальше без него")}")
+                        : role is not null ? (KindName(role.Kind), role.Text)
+                        : f is not null ? ("help", "помогает")
+                        : ("off", "бот не в заданиях");
+                    return new JObject
+                    {
+                        ["nick"] = n,
+                        ["kind"] = kind,
+                        ["text"] = text,
+                        ["doing"] = f?.Doing,
+                        ["distance"] = f is not null && at is { } place ? Math.Round(f.Position.HorizontalDistanceTo(place)) : null,
+                    };
+                })),
+            };
+        }
+
+        block["queue"] = new JArray((choice?.Queue ?? []).Select((c, i) => new JObject
+        {
+            ["n"] = i + 1,
+            ["what"] = c.Step.What,
+            ["why"] = c.Why,
+            ["row"] = RowText(c),
+            ["tone"] = c.Row switch { TeamRow.CatchUp or TeamRow.Timed => "warn", TeamRow.Urgent => "blue", TeamRow.Common => "ok", _ => "" },
+            ["current"] = task is not null && c.Step.Root == task.Step.Root && TeamStep.Compare(c.Step, task.Step) == 0,
+            ["quest"] = c.Step.Quest,
+            ["name"] = NameOf(c.Step.Title),
+            ["need"] = new JArray(c.Roles.Where(r => r.Kind == TeamRoleKind.Need).Select(r => r.Nick)),
+            ["help"] = new JArray(c.Roles.Where(r => r.Kind is TeamRoleKind.Help or TeamRoleKind.Done).Select(r => r.Nick)),
+            ["cannot"] = new JArray(c.Roles.Where(r => r.Kind == TeamRoleKind.Cannot).Select(r => $"{r.Nick}: {r.Why}")),
+        }));
+        block["quests"] = Matrix(facts, nicks);
+        return block;
+    }
+
+    // «Все задания»: строка на задание (по ключу цепочки) из планов и отложенного участников, клетка на участника — что у него с ним
+    private static JArray Matrix(IReadOnlyList<QuestFacts> facts, IReadOnlyList<string> nicks)
+    {
+        var rows = new List<(int Root, int Quest, string Title)>();
+        foreach (var f in facts)
+        {
+            foreach (var s in f.Steps.Where(s => rows.All(r => r.Root != s.Root)))
+                rows.Add((s.Root, s.Quest, s.Title));
+            foreach (var h in f.Held.Where(h => rows.All(r => r.Root != h.Id && r.Quest != h.Id)))
+                rows.Add((h.Id, h.Id, string.IsNullOrWhiteSpace(h.Name) ? $"служебное {h.Id}" : $"«{h.Name}»"));
+        }
+
+        return new JArray(rows.Select(r => new JObject
+        {
+            ["quest"] = r.Quest,
+            ["title"] = r.Title,
+            ["name"] = NameOf(r.Title),
+            ["taken"] = facts.Any(f => f.Journal.Contains(r.Root) || f.Journal.Contains(r.Quest)),
+            ["cells"] = new JArray(nicks.Select(n => facts.FirstOrDefault(f => Same(f.Nick, n)) is { } f ? Cell(f, r.Root, r.Quest) : new JObject
+            {
+                ["nick"] = n,
+                ["text"] = "нет данных",
+                ["tone"] = "",
+            })),
+        }));
+    }
+
+    /// <summary>Что у участника с заданием (ключ <paramref name="root"/>): текст и цвет клетки, пояснение — причина.</summary>
+    public static JObject Cell(QuestFacts f, int root, int quest)
+    {
+        var step = f.StepOf(root);
+        uint? code = f.Refused.TryGetValue(root, out var c) ? c : null;
+        var held = f.Held.FirstOrDefault(h => h.Id == root || h.Id == quest || h.Id == step?.Quest);
+        var (text, tone, why) = held is not null ? (held.Until is { } until ? $"отложено до {until.ToLocalTime():HH:mm}" : "не берёт", "warn", held.Why)
+            : step?.Kind == QuestStepKind.Take ? (step.Ready ? "можно взять" : "пока не взять", step.Ready ? "blue" : "", (string?)null)
+            : step?.Kind == QuestStepKind.TurnIn ? ("готово к сдаче", "ok", null)
+            : step is not null ? (step.Targets.Count > 0 ? "выполняет" : "делает", "warn", null)
+            : code is { } refused ? (refused switch
+            {
+                Handed => "сдал",
+                YoungLevel => "мал уровень",
+                OldLevel => "перерос",
+                NotYet => "не дошёл",
+                JournalFull or JournalFull2 => "журнал полон",
+                _ => "не дают",
+            }, refused is YoungLevel or JournalFull or JournalFull2 ? "red" : "", QuestRefusals.Text(refused))
+            : f.Journal.Contains(root) ? ("взято", "", null)
+            : ("—", "", null);
+        return new JObject { ["nick"] = f.Nick, ["text"] = text, ["tone"] = tone, ["why"] = why };
+    }
+
+    private static string RowText(TeamCandidate c) => c.Row switch
+    {
+        TeamRow.Timed => "идёт время",
+        TeamRow.Urgent => c.Rank == 0 ? "сейчас" : "закреплено",
+        TeamRow.CatchUp => "догоняем",
+        TeamRow.Common => "вместе",
+        _ => "позже",
+    };
+
+    private static string KindName(TeamRoleKind kind) => kind switch
+    {
+        TeamRoleKind.Need => "need",
+        TeamRoleKind.Done => "done",
+        TeamRoleKind.Help => "help",
+        _ => "cannot",
+    };
+
+    // Название для правила «не брать» / «закрепить» из «Название» (у служебного названия нет — правило только по номеру)
+    private static string? NameOf(string title)
+        => title.Length > 2 && title[0] == '«' && title[title.Length - 1] == '»' ? title.Substring(1, title.Length - 2) : null;
+
+    private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+}

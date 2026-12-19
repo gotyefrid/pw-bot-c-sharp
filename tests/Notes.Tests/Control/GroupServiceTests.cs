@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json.Linq;
 using Notes.Core.Brain.Group;
+using Notes.Core.Brain.Team;
 using Notes.Core.Control;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
@@ -313,6 +314,22 @@ public class GroupServiceTests
         Assert.Contains("меняет только группу своего персонажа", Assert.Throws<ControlException>(() => _service.Run(R(GroupDo.Remove, nick: "Альфа"), "Страница заданий", pageNick: "Йота")).Message);
         Assert.Contains("меняет только группу своего персонажа", Assert.Throws<ControlException>(() => _service.Run(R(GroupDo.Leader, nick: "Бета"), "Страница заданий", pageNick: "Нет такого")).Message);
         Assert.Equal(["Бета", "Альфа", "Гамма"], _book.ById(1)!.Members);
+    }
+
+    // Блок заданий группы (team) — в ответе канала, если есть табло заданий
+    [Fact]
+    public void Reply_has_team_block_with_members_when_team_board_is_given()
+    {
+        var team = new TeamBoard();
+        var service = new GroupService(_book, _host, _board, () => Now, team);
+        service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета"]), "т");
+        team.Publish(new QuestFacts("Альфа", Now, 12, null, new Position(0, 0, 0), true, [], [], new Dictionary<int, uint>(), [], "жду"));
+
+        var block = (JObject)((JArray)service.Reply(null)["groups"]!)[0]["team"]!;
+
+        Assert.Equal("idle", (string)block["state"]!);
+        Assert.Equal([true, false], block["members"]!.Select(m => (bool)m["inQuests"]!));
+        Assert.Null(((JArray)_service.Reply(null)["groups"]!)[0]["team"]);
     }
 
     [Fact]

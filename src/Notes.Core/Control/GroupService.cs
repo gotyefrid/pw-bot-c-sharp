@@ -87,7 +87,13 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
 
         var reply = new JObject
         {
-            ["groups"] = new JArray(views.Select(v => GroupCommand.Json(v.View, v.Info, n => StateOf(n).Connected))),
+            ["groups"] = new JArray(views.Select(v =>
+            {
+                var json = GroupCommand.Json(v.View, v.Info, n => StateOf(n).Connected);
+                if (team is not null)
+                    json["team"] = TeamJson.Build(v.View, team, Now);
+                return json;
+            })),
             ["free"] = new JArray(Free().Select(f => new JObject { ["nick"] = f.Nick, ["server"] = f.Server, ["connected"] = f.Connected })),
         };
         if (done is not null)
