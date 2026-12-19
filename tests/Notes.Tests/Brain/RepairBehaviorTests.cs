@@ -418,6 +418,51 @@ public class RepairBehaviorTests
         Assert.NotEmpty(_actions.Calls);
     }
 
+    // Задания: чинит из сумки на месте, даже если «Чинить из сумки» выключено, к NPC из настроек не летит
+    [Fact]
+    public void QuestsRepairFromBagOnSpot()
+    {
+        _mode = BotMode.LevelUp;
+        _fromBag = true;
+        Smith(new Position(300, 0, 0));
+
+        TickFor(8);
+
+        Assert.Equal(["shop", "repair-all", "shop-close"], _actions.Calls.Where(c => c.StartsWith("shop") || c.StartsWith("repair")));
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("fly") || c.StartsWith("drive") || c.StartsWith("npc-"));
+        Assert.Equal(100, RepairBehavior.WornPercent(_world.Snapshot()));
+    }
+
+    // Задания на сервере без лавки из сумки — молчит: к NPC не идёт, в лог не жалуется
+    [Fact]
+    public void QuestsWithoutBagRepairDoNothing()
+    {
+        _mode = BotMode.LevelUp;
+        _actions.Capabilities = Capabilities.All.Without(Capability.RemoteRepair, "нет лавки из сумки");
+        Smith(new Position(3, 0, 0));
+
+        TickFor(6);
+
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("shop") || c.StartsWith("repair") || c.StartsWith("npc-") || c.StartsWith("fly"));
+        Assert.False(Logged("чинить не умею"));
+    }
+
+    // Задания говорят с NPC — лавку из сумки не открывает, пока окно разговора открыто
+    [Fact]
+    public void QuestsRepairWaitsWhileTalkingToNpc()
+    {
+        _mode = BotMode.LevelUp;
+        _fromBag = true;
+        _world.NpcDialogOpen = true;
+
+        TickFor(4);
+        Assert.Equal(0, Count("shop"));
+
+        _world.NpcDialogOpen = false;
+        TickFor(8);
+        Assert.Equal(1, Count("repair-all"));
+    }
+
     [Fact]
     public void BagOptionWithoutServerSupportGoesToNpc()
     {

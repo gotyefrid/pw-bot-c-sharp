@@ -27,7 +27,9 @@ namespace Notes.Core.Brain;
 /// <param name="home">Куда лететь обратно после ремонта у NPC; null в ответе — остаться у NPC.</param>
 /// <param name="repairNpc">Какой NPC чинит: его выбирает режим (фарм и обход — из настроек, <see cref="Settings.RepairSettings.Npc"/>);
 /// null в ответе — «не выбран NPC для ремонта».</param>
-public sealed class RepairBehavior(Func<BrainContext, Spot?> home, Func<BrainContext, Settings.RepairNpc?> repairNpc) : IBehavior, IMultiStepBehavior
+/// <param name="bagOnly">Только из сумки, к NPC не летим (задания: ремонт на месте, между делами); сервер из сумки не умеет — молчим.</param>
+public sealed class RepairBehavior(Func<BrainContext, Spot?> home, Func<BrainContext, Settings.RepairNpc?> repairNpc, bool bagOnly = false)
+    : IBehavior, IMultiStepBehavior
 {
     // NPC ищем у места, где он стоял, когда выбрали
     private const float NpcSearch = 30f;
@@ -100,7 +102,13 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home, Func<BrainCon
             return false;
         }
 
-        _fromBag = s.FromBag && c.Runner.Capabilities.Has(Capability.RemoteRepair);
+        _fromBag = (s.FromBag || bagOnly) && c.Runner.Capabilities.Has(Capability.RemoteRepair);
+        // Задания говорят с NPC — лавку из сумки не открываем: окно разговора перебьётся, сервер ответит «Выполняется другая операция»
+        if (!_fromBag && bagOnly || _fromBag && w.NpcDialogOpen == true)
+        {
+            _calmSince = null;
+            return false;
+        }
         if (!_fromBag && c.Runner.Capabilities.WhyNot(Capability.Repair) is { } why)
             return GiveUp(c, $"чинить не умею ({why})");
 

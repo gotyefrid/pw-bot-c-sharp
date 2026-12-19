@@ -122,7 +122,7 @@ public static class BotModes
     }
 
     /// <summary>
-    /// Выполнение квестов: сторож пати (хода не занимает: вкладки группы собираются в пати) → выжить → лечить и воскрешать пати (в группе) → (прервать каст без цели) → драться на высоте моба (летим, а он наземный — сесть) → пет → медитация → открыть счастливые билеты → бой (напавших — первыми, потом моба задания, которого выбрали
+    /// Выполнение квестов: сторож пати (хода не занимает: вкладки группы собираются в пати) → выжить → лечить и воскрешать пати (в группе) → ремонт из сумки на месте (к NPC не летим) → (прервать каст без цели) → драться на высоте моба (летим, а он наземный — сесть) → пет → медитация → открыть счастливые билеты → убрать в банк из сумки (после лута и когда сумка почти полна) → бой (напавших — первыми, потом моба задания, которого выбрали
     /// задания; бьёт тем, что настроено в «Общем») → лут (как настроен; он же возвращает бой к поиску после убийства) → задания по
     /// плану: найти моба цели и подойти к нему, копать ресурс цели, дойти до места, ходить «умно», брать и сдавать у NPC. Окна, которые
     /// открыла игра (задание-сообщение), — перед заданиями: один вариант — ответить им, несколько — закрыть (<see cref="GameDialogBehavior"/>).
@@ -130,7 +130,7 @@ public static class BotModes
     // Пет не призвался (после телепорта в город так бывает) — не звать снова 30 с
     private static readonly TimeSpan PetPause = TimeSpan.FromSeconds(30);
 
-    // NPC ремонта из настроек («Общее → Ремонт»): его передают режимы, где бот чинит у NPC (фарм, обход); в квестах ремонта пока нет
+    // NPC ремонта из настроек («Общее → Ремонт»): его передают режимы, где бот чинит у NPC (фарм, обход); в квестах — только из сумки
     private static RepairNpc? SavedRepairNpc(BrainContext c) => c.Settings.Repair.Npc;
 
     // Точка медитации из настроек («Общее → Медитация»): её передают режимы, где перс может уйти к ней (фарм, обход); квесты не передают —
@@ -149,7 +149,8 @@ public static class BotModes
                                                        && team.Of(groups.Members(group).Select(m => m.Nick), c.Now).Count >= 2);
         return new BotBrain(context,
             [new PartyKeeperBehavior(leaders, groups), new DeathReturnBehavior(reviveOnly: c => groups.GroupOf(c.World.Host.Name).Length > 0, revival: revival),
-             new SurvivalBehavior(), heal, new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true), new LootBehavior(),
+             new SurvivalBehavior(), heal, new RepairBehavior(_ => null, _ => null, bagOnly: true), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(),
+             new CombatBehavior(defendOnly: true), new LootBehavior(),
              new GameDialogBehavior(), quests],
             main: quests);
     }
