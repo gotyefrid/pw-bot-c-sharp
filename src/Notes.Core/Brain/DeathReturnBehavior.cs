@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Logging;
+using Notes.Core.Profiles;
 using Notes.Core.World;
 
 namespace Notes.Core.Brain;
@@ -33,8 +34,18 @@ public sealed record DeathRecord(int? ExpBefore, int? ExpAfter, double? PercentB
 /// </summary>
 /// <param name="reviveOnly">Случайная смерть — только встать в ближнем городе, назад ведёт сам режим (задания в группе: шаг группы с
 /// табло); да — так и делаем, без паузы и полёта на место.</param>
-public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null, Func<BrainContext, bool>? reviveOnly = null) : IDeathBehavior
+/// <param name="revival">Там, где режим разрешил (задания в группе, <paramref name="reviveOnly"/>): прежде города — дать лекарю пати
+/// воскресить. Воскрешают (игра предлагает) — принять; кто-то воскрешает (<see cref="Brain.Revival.Who"/>) — ждать до
+/// <see cref="Brain.Revival.Wait"/>; некому <see cref="NoReviver"/> после смерти, он пропал или время вышло — город. Нет — сразу город.</param>
+public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null, Func<BrainContext, bool>? reviveOnly = null,
+    Revival? revival = null) : IDeathBehavior
 {
+    /// <summary>Столько после смерти ждём, что кто-то возьмётся воскрешать; никого — встаём в городе.</summary>
+    public static readonly TimeSpan NoReviver = TimeSpan.FromSeconds(3);
+
+    /// <summary>Принять воскрешение: столько ждём, что перс ожил, до следующей попытки.</summary>
+    private static readonly TimeSpan AcceptRetry = TimeSpan.FromSeconds(3);
+
     /// <summary>Столько отфармили после возвращения без смерти — пауза перед вылетом сбрасывается.</summary>
     public static readonly TimeSpan QuietFarm = TimeSpan.FromMinutes(10);
 
@@ -66,6 +77,13 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null, 
     private bool _accidentTrip;
     // Встать и всё: назад ведёт режим (reviveOnly)
     private bool _stay;
+    // Ждём воскрешения до этого времени (null — не ждём: сразу город); кто воскрешал; решили встать в городе; воскрешён на месте
+    private DateTime? _waitUntil;
+    private string? _reviver;
+    private bool _toTown;
+    private bool _onSpot;
+    private int _accepts;
+    private DateTime _acceptAt;
     private DateTime? _backAt;
 
     private int? _expAlive;
@@ -146,8 +164,15 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null, 
             _percentBefore = _percentAlive;
             _tries = 0;
             _reviveAt = c.Now + ReviveDelay;
-            c.Log.Info("Перс умер — встаю в ближнем городе");
+            (_reviver, _toTown, _onSpot, _accepts, _acceptAt) = (null, false, false, 0, c.Now);
+            _waitUntil = _stay && revival?.Wait(c) is { } wait && wait > TimeSpan.Zero ? c.Now + wait : null;
+            c.Log.Info(_waitUntil is { } until
+                ? $"Перс умер — жду воскрешения от лекаря пати (до {(until - c.Now).TotalSeconds:0} с), иначе встану в ближнем городе"
+                : "Перс умер — встаю в ближнем городе");
         }
+
+        if (_waitUntil is not null && !_toTown && WaitRevival(c))
+            return true;
 
         Status = "встаю в ближнем городе";
         if (c.Mine.OfType<ReviveInTownAction>().Any() || c.Now < _reviveAt)
@@ -162,6 +187,47 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null, 
         _reviveAt = c.Now + ReviveRetry;
         c.Send(new ReviveInTownAction());
         return true;
+    }
+
+    // Ждать воскрешения от лекаря пати: воскрешают — принять; кто-то берётся — ждать; иначе — решение встать в городе (false)
+    private bool WaitRevival(BrainContext c)
+    {
+        if (c.Mine.OfType<ReviveAcceptAction>().Any())
+        {
+            Status = "принимаю воскрешение";
+            return true;
+        }
+        if (c.World.Host.ReviveOffered == true && c.Runner.Capabilities.Has(Capability.ReviveAccept) && _accepts < ReviveAttempts)
+        {
+            Status = "принимаю воскрешение";
+            if (c.Now < _acceptAt)
+                return true;
+            _accepts++;
+            _acceptAt = c.Now + AcceptRetry;
+            _onSpot = true;
+            c.Log.Info($"Воскрешают{(_reviver is null ? "" : $" ({_reviver})")} — принимаю");
+            c.Send(new ReviveAcceptAction());
+            return true;
+        }
+
+        var who = revival!.Who(c);
+        var waited = c.Now - _diedAt;
+        var total = _waitUntil!.Value - _diedAt;
+        if (c.Now < _waitUntil && (who is not null || _reviver is null && waited < NoReviver))
+        {
+            if (who is not null && who != _reviver)
+                c.Log.Info($"Воскрешать будет {who} — жду (до {total.TotalSeconds:0} с)");
+            _reviver = who ?? _reviver;
+            Status = who is null ? "смотрю, воскресит ли кто" : $"жду воскрешения от {who}: {waited.TotalSeconds:0} из {total.TotalSeconds:0} с";
+            return true;
+        }
+
+        c.Log.Info(_accepts >= ReviveAttempts ? $"Воскрешение не принялось {ReviveAttempts} раза — встаю в ближнем городе"
+            : c.Now >= _waitUntil ? $"{_reviver ?? "Никто"} не воскресил за {total.TotalSeconds:0} с — встаю в ближнем городе"
+            : _reviver is not null ? $"{_reviver} больше не воскрешает — встаю в ближнем городе"
+            : "Воскресить некому — встаю в ближнем городе");
+        (_toTown, _onSpot, _reviveAt) = (true, false, c.Now);
+        return false;
     }
 
     // Случайная смерть: встаём, если включено и есть куда лететь. Убили снова вскоре после возвращения (или по пути) — пауза в городе
@@ -197,23 +263,24 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null, 
         var host = c.World.Host;
         LastDeath = new DeathRecord(_expBefore, host.Exp, _percentBefore, host.ExpPercent, c.KilledByPlayer?.Invoke(_diedAt) == true);
         Deaths++;
+        var where = _onSpot ? "Воскрешён на месте" : "Встал в городе";
         c.Log.Info(LastDeath.Lost is { } lost
-            ? $"Встал в городе: смерть сняла {lost} опыта ({_percentBefore:0.0} % → {host.ExpPercent:0.0} %)"
-            : "Встал в городе, сколько опыта снято — не знаем");
+            ? $"{where}: смерть сняла {lost} опыта ({_percentBefore:0.0} % → {host.ExpPercent:0.0} %)"
+            : $"{where}, сколько опыта снято — не знаем");
         _phase = Phase.Revived;
         _since = c.Now;
-        Status = "встал в городе";
+        Status = _onSpot ? "воскрешён на месте" : "встал в городе";
         return true;
     }
 
     private bool AfterRevival(BrainContext c)
     {
-        Status = "встал в городе";
+        Status = _onSpot ? "воскрешён на месте" : "встал в городе";
         if (c.Now - _since < AfterRevive)
             return true;
         if (_stay)
         {
-            c.Log.Info("Встал — дальше ведут задания: догоняю группу");
+            c.Log.Info(_onSpot ? "Воскрешён на месте — дальше ведут задания" : "Встал — дальше ведут задания: догоняю группу");
             (_phase, _stay, Status) = (Phase.Idle, false, null);
             return false;
         }
@@ -282,6 +349,7 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null, 
         _streak = 0;
         _pause = TimeSpan.Zero;
         (_accidentTrip, _stay) = (false, false);
+        (_waitUntil, _reviver, _toTown, _onSpot, _accepts) = (null, null, false, false, 0);
         _backAt = null;
         _expAlive = _expBefore = null;
         _percentAlive = _percentBefore = null;
