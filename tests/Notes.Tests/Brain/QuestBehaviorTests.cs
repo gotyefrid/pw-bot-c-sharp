@@ -1026,6 +1026,42 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void CollectGoal_UnderResourceWithoutFlyer_DoesNotTakeOff()
+    {
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        _world.HasFlyer = false;
+        HerbsGrowIn(HerbBush);
+        _world.Ground.Add(new GroundItem(1, 0xC0100001, HerbBush, GroundItemKind.Resource, new Position(1, 10, 0), "Ящик"));
+
+        Tick();
+
+        Assert.DoesNotContain(_actions.Calls, c => c.Contains("воздух"));
+    }
+
+    [Fact]
+    public void CollectGoal_OnlySpotEmpty_WaitsThereWithoutDrivingThenDefers()
+    {
+        // У единственного места ресурса пусто: не «долетать» к нему каждый ход, подождать и отложить задание
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        HerbsGrowIn(HerbBush);
+        _points[(int)HerbBush] = [new Position(1, 0, 0)];
+
+        for (var i = 0; i < 25; i++)
+            Tick(2);
+
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive"));
+        Assert.Single(_log, e => e.Message.Contains("пусто, жду"));
+        Assert.DoesNotContain(_log, e => e.Message.Contains("откладываю"));
+
+        for (var i = 0; i < 6; i++)
+            Tick(2);
+
+        Assert.Single(_log, e => e.Message.Contains("у места цели пусто 60 с — откладываю"));
+    }
+
+    [Fact]
     public void ReachGoal_WalksIntoZoneThenReturnsQuest()
     {
         var walk = new QuestInfo(600, "Дойти до холма", 0, QuestGoals.Reach, Elder, [], []);

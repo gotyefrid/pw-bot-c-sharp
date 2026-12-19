@@ -92,6 +92,11 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private readonly QuestGuide _guide;
     private readonly HashSet<uint> _skip = [];
     private readonly List<Position> _visited = [];
+    // Ждём у единственного места цели, где пусто: задание, с какого времени, прошлый ход ожидания
+    private (int Quest, DateTime Since, DateTime Last)? _empty;
+    private static readonly TimeSpan SpotWait = TimeSpan.FromSeconds(60);
+    // Ожидание прервалось дольше этого (бой, копали) — ждём заново
+    private static readonly TimeSpan EmptyGap = TimeSpan.FromSeconds(3);
     // Места, куда водитель не довёл (вне сетки, застрял): в этот запуск туда больше не идём
     private readonly HashSet<Position> _unreachable = [];
     // Задания, у которых все места цели недостижимы: делаем другие, нечего больше — встаём с причиной
@@ -605,7 +610,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         return w.Host.TargetWid == mob.Wid || c.Submit(new SelectTargetAction(mob));
     }
 
-    // Рядом нет — к ближайшему ещё не осмотренному месту, где они (tid) есть; все осмотрены — по кругу. Недостижимые — мимо
+    // Рядом нет — к ближайшему ещё не осмотренному месту, где они (tid) есть; все осмотрены — по кругу. Недостижимые — мимо. Идти
+    // некуда, кроме места, где стоим (место одно), — ждём у него (Empty)
     private bool Search(BrainContext c, QuestInfo quest, IEnumerable<uint> tids, string unknown, string where)
     {
         var here = c.World.Host.Position;
@@ -622,11 +628,43 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         if (fresh.Count == 0)
         {
             _visited.Clear();
+            fresh = spots.Where(s => s.HorizontalDistanceTo(here) > VisitedRadius).ToList();
+        }
+        if (fresh.Count == 0)
+        {
+            // Дошли (поход кончился) — ждём здесь; ещё идём — доходим
+            if (!c.Mine.OfType<DriveAction>().Any())
+                return Empty(c, quest, where);
             fresh = spots;
         }
 
+        _empty = null;
         Status += " — ищу";
         return DriveWalk.To(c, fresh.OrderBy(s => s.HorizontalDistanceTo(here)).First(), new DriveOptions { Tolerance = SpotTolerance, What = where });
+    }
+
+    // Стоим у единственного места цели, а её нет: не ходим к нему заново (водитель «долетал» каждые 0,3 с со строкой в лог), ждём
+    // SpotWait — появится, заберём. Не появилась — задание откладываем на RetryAfter. Ушли делать другое (бой, цель нашлась) — ждём заново
+    private bool Empty(BrainContext c, QuestInfo quest, string where)
+    {
+        var title = QuestPlanner.Title(quest);
+        if (_empty is not { } empty || empty.Quest != quest.Id || c.Now - empty.Last > EmptyGap)
+        {
+            empty = (quest.Id, c.Now, c.Now);
+            c.Log.Info($"Задание {title}: дошёл к {where} — пусто, жду {SpotWait.TotalSeconds:0} с");
+        }
+        _empty = empty with { Last = c.Now };
+        if (c.Now - empty.Since < SpotWait)
+        {
+            Status += " — жду у места";
+            return true;
+        }
+
+        _empty = null;
+        c.Log.Warning($"Задание {title}: у места цели пусто {SpotWait.TotalSeconds:0} с — откладываю на {RetryAfter.TotalMinutes:0} мин");
+        _later[quest.Id] = new Hold(quest.Name, $"у места цели пусто {SpotWait.TotalSeconds:0} с", c.Now + RetryAfter);
+        _plan = null;
+        return true;
     }
 
     // «Собрать» предметы, которые дают ресурсы: копаем ближайший такой ресурс (подойти водителем на дальность копания, потом
@@ -1383,6 +1421,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         _seenWindow = null;
         _skip.Clear();
         _visited.Clear();
+        _empty = null;
         _unreachable.Clear();
         _blocked.Clear();
         (Status, _doing) = (null, null);
