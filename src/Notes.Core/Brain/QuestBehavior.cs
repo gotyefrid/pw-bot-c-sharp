@@ -1666,9 +1666,11 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     /// <summary>
     /// Цель по мобу задания <paramref name="quest"/> выполнена: набрано сколько нужно. Цель без числа (×0, «убейте как можно больше за
     /// полчаса») у задания «убить» — как в игре: засчитана, когда у задания хоть по одной цели счёт больше нуля; с нулём NPC не примет.
+    /// Своего убийства ей не нужно, если в задании есть цель с числом: её выполнение даст счёт (лишнего моба не ищем).
     /// </summary>
     internal static bool Enough(WorldState w, QuestInfo quest, QuestTarget mob)
-        => Need(mob) > 0 ? Count(w, mob) >= Need(mob) : quest.Goal != QuestGoals.Kill || quest.Monsters.Any(m => Count(w, m) > 0);
+        => Need(mob) > 0 ? Count(w, mob) >= Need(mob)
+            : quest.Goal != QuestGoals.Kill || quest.Monsters.Any(m => Need(m) > 0 || Count(w, m) > 0);
 
     internal static string Progress(WorldState w, QuestTarget mob)
         => (mob.DropItem != 0 ? "предмет " : "") + (Need(mob) > 0 ? $"{Count(w, mob)}/{Need(mob)}" : $"{Count(w, mob)}");

@@ -67,6 +67,11 @@ public class QuestPlannerTests
         Assert.Equal(Wolf, plan.Steps[0].Place!.Tid);
 
         Assert.Equal(["сдать «Смесь»"], Steps(Plan([mixed with { Monsters = [new QuestTarget(Wolf, 5, 5), new QuestTarget(Bear, 0, 0)] }], [])));
+
+        // Медведей ×5 ещё ни одного, волки ×0 ближе — всё равно к медведям: цель ×0 своего убийства не требует
+        plan = Plan([mixed with { Monsters = [new QuestTarget(Bear, 5, 0), new QuestTarget(Wolf, 0, 0)] }], []);
+        Assert.Equal(["«Смесь»: убить", "сдать «Смесь»"], Steps(plan));
+        Assert.Equal(Bear, plan.Steps[0].Place!.Tid);
     }
 
     [Fact]
