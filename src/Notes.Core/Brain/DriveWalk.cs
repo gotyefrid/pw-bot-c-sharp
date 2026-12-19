@@ -172,7 +172,7 @@ public sealed class DriveWalk
     /// <param name="teleport">false — без телепорта (путь к самому мастеру).</param>
     public static bool To(BrainContext c, Position goal, DriveOptions options, bool choose = true, bool teleport = true)
     {
-        if (teleport && c.Teleport.Step(c, goal, options.What))
+        if (teleport && c.Teleport.Step(c, goal, $"Путь к {options.What}"))
             return true;
         // Обход агра и запас — по настройке «Автопуть», как у боя и сбора
         options = options with { Costs = Costs(c), AvoidAggro = c.Settings.Walk.AvoidAggro, AggroMargin = c.Settings.Walk.AggroMargin };
