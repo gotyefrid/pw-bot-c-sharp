@@ -673,6 +673,62 @@ public class QuestBehaviorTests
         Assert.Contains(Report.Deferred, h => h.Id == 1204 && h.Why.Contains("не дойти до") && h.Until is not null);
     }
 
+    private int Drives => _actions.Calls.Count(c => c.StartsWith("drive ("));
+
+    [Fact]
+    public void TurnInNpcUnreachable_NothingElse_WaitsDeferralThenTriesAgain()
+    {
+        // Других дел нет — отложенная сдача остаётся шагом «последним»: не ходить к NPC до срока, через 5 мин — снова
+        _world.AvailableQuests = [];
+        _world.Quests = [KillMoths(10)];
+        _points[(int)Elder] = [new Position(500, 0, 0)];
+        Tick();
+        Driver.Finish(DriveStatus.Failed, "не дойти: участки не приближают к цели (3 подряд)");
+        for (var i = 0; i < 4; i++)
+            Tick();
+        var before = Drives;
+        for (var i = 0; i < 20; i++)
+            Tick(5);
+
+        Assert.Equal(before, Drives);
+        Assert.Single(_log, e => e.Message.Contains("— делаю другие"));
+
+        Tick(200);
+        Tick();
+        Assert.True(Drives > before, string.Join("; ", _actions.Calls));
+    }
+
+    [Fact]
+    public void TakeNpcUnreachable_DefersFiveMinutesNotForWholeRun()
+    {
+        // Застрял по дороге к тому, кто даёт, — взятие откладывается на 5 мин (как сдача), а не до перезапуска бота
+        _points[(int)Mentor] = [new Position(500, 0, 0)];
+        Tick();
+        Driver.Finish(DriveStatus.Failed, "не дойти: застреваю (3 места)");
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.Contains(_log, e => e.Message.Contains($"не дойти до NPC {Mentor} — делаю другие"));
+        Assert.Contains(Report.Deferred, h => h.Id == StartTask && h.Until is not null);
+        Assert.DoesNotContain(Report.NotTaken, h => h.Id == StartTask);
+    }
+
+    [Fact]
+    public void NpcUnreachable_FailureAtGuidePointMatchesNpcSeenNearby()
+    {
+        // Шли к точке справочника, «не дойти» пришёл, когда NPC уже виден в 3 м от неё — то же место: отложить, а не идти заново
+        _world.AvailableQuests = [];
+        _world.Quests = [KillMoths(10)];
+        _points[(int)Elder] = [new Position(100, 0, 0)];
+        Tick();
+        AddNpc(0x80103F92, Elder, "Старейшина", 103);
+        Driver.Finish(DriveStatus.Failed, "не дойти: участки не приближают к цели (3 подряд)");
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.Contains(_log, e => e.Message.Contains("не дойти до Старейшина — делаю другие"));
+    }
+
     [Fact]
     public void KillsDone_ReturnsQuestToNpcAndClosesWindow()
     {

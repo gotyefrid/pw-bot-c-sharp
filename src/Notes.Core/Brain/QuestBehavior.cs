@@ -141,8 +141,10 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private DateTime? _highSince;
     // Поход водителя к NPC: кончился, а до разговора не дошли (стоим под ним, на его пол не дойти) — ждать и встать с причиной
     private DriveAction? _npcDrive;
-    // Куда пеший поход к NPC (_npcDrive) не довёл — водитель сказал «не дойти»
+    // Куда пеший поход к NPC (_npcDrive) не довёл — водитель сказал «не дойти»; NPC в снимке не на точке справочника (или чуть
+    // сдвинулся) — то же место, если ближе NpcFailedNear по горизонтали, м
     private Position? _npcFailed;
+    private const float NpcFailedNear = 8f;
     // Стоим в зоне шага и ждём игру («дойти до места» — пока засчитает, «выдаётся в зоне» — пока выдаст): шаг, журнал на момент
     // прихода (сменился — игра ответила) и с какого времени. Сменился шаг или вышли из зоны — ожидание с нуля
     private (QuestStepKind Kind, QuestInfo Quest, string? Journal, DateTime Since)? _zoneWait;
@@ -502,7 +504,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private bool CanDo(BrainContext c, QuestPlanStep s) => s.Kind switch
     {
         QuestStepKind.Take when s.Place is { Kind: QuestPlaceKind.Delivery } zone => zone.At is not null && !_refused.ContainsKey(s.Quest.Id),
-        QuestStepKind.Take => NpcKnown(c, (_options.TryGetValue(s.Quest.Id, out var option) ? option : s.Quest).GiverNpc),
+        QuestStepKind.Take => NpcKnown(c, (_options.TryGetValue(s.Quest.Id, out var option) ? option : s.Quest).GiverNpc) && !Later(c, s.Quest.Id),
         QuestStepKind.TurnIn => Taken(c, s.Quest) && (s.Along || !Skipped(c, s.Quest)) && NpcKnown(c, s.Quest.AwardNpc) && !Later(c, s.Quest.Id),
         QuestStepKind.Do => Taken(c, s.Quest) && !Skipped(c, s.Quest) && Knows(s.Quest.Goal) && !_blocked.ContainsKey(s.Quest.Id) && !Later(c, s.Quest.Id)
                             && (s.Quest.Goal != QuestGoals.Reach || s.Place?.At is not null),
@@ -1208,29 +1210,37 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         }
         _highSince = null;
 
+        // Отложено (не дойти, NPC не принял), а других дел нет — план взял шаг «последним»: не идём заново, ждём срока
+        if (Later(c, DeferKey(task, accept)))
+        {
+            Status = $"задания: {what} — отложено";
+            return false;
+        }
         var point = npc?.Position ?? _guide.Points.Nearest((int)npcTid, w.Host.Position);
         if (point is null)
             return c.RequestStop($"Не знаю, где {name} ({what}) — останавливаюсь");
-        // Водитель сказал «не дойти» пешком (пути нет, а полётника нет) — не начинаем поход заново каждый ход: брать — не берём (как
-        // «NPC не дал»), сдать — откладываем на RetryAfter (в группе это «не может»). Место забываем: через RetryAfter — попытка заново.
+        // Водитель сказал «не дойти» пешком (пути нет, а полётника нет; или застрял) — не начинаем поход заново каждый ход: взять или
+        // сдать — откладываем на RetryAfter (в группе это «не может»). Место забываем: через RetryAfter — попытка заново.
         // Не вышло лётом (не взлетел) — следующий поход решит «Использовать полёт», обычно пешком
-        if (_npcFailed == point)
+        if (_npcFailed is { } failed && failed.HorizontalDistanceTo(point.Value) <= NpcFailedNear)
         {
             (_npcFailed, _npcDrive) = (null, null);
-            _unreachable.Remove(point.Value);
+            _unreachable.Remove(failed);
             DriveWalk.Forget(c);
             var why = $"не дойти до {name}";
             c.Log.Warning($"Задания: {what} — {why} — делаю другие");
-            if (accept)
-                Refuse(c, task, why);
-            else
-                (_later[task], _plan) = (new Hold(NameOf(c, task), why, c.Now + RetryAfter), null);
+            var key = DeferKey(task, accept);
+            (_later[key], _plan) = (new Hold(NameOf(c, key), why, c.Now + RetryAfter), null);
             return true;
         }
         var walking = DriveWalk.To(c, point.Value, new DriveOptions { Reach = Reach.NpcApproach, Near = point, What = name });
         _npcDrive = c.Mine.OfType<DriveAction>().FirstOrDefault();
         return walking;
     }
+
+    // Что откладывать у шага «к NPC»: взять — предложение (подзадание выдаёт тот же NPC, что и его родитель), сдать — само задание
+    private int DeferKey(int task, bool accept)
+        => accept && _options.FirstOrDefault(o => o.Value.Id == task) is { Value: not null } option ? option.Key : task;
 
     // Перед сдачей — место под награду: хватает — null (сдаём). Нет — просим банк и продажу освободить (RoomWanted) и ждём их;
     // всё равно нет — откладываем на RetryAfter (в группе это роль «не может»: остальные сдают), в Telegram
