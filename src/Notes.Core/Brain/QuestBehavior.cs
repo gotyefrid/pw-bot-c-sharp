@@ -141,6 +141,10 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     // Ресурс, к которому водитель довёл как мог («дошёл»: ближе нельзя — модель, куда пешком не залезть): другой этаж под ним уже не
     // повод идти снова — взлететь или копать
     private uint _mineReached;
+    // Ресурс цели, который видели (задание, id, где с высотой, название): ушёл из вида — идём к нему, а не к месту из справочника
+    private (int Quest, uint Id, Position At, string Name)? _mineSeen;
+    // Ближе этого по горизонтали к месту, где видели ресурс, а его не видно — его там нет (видимость вещей ~75 м), м
+    private const float SeenGone = 40f;
     // Шаги скрипта после сдачи — по порядку, первый — текущий
     private readonly Queue<QuestStep> _steps = new();
     // Какого моба цели бьём (бой — по заявке на доске FightState.Orders) и с какого времени: дольше MobLimit — бросаем
@@ -762,6 +766,14 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         var resource = w.GroundItems.FirstOrDefault(i => i.Id == _mineId && Wanted(i))
                        ?? w.GroundItems.Where(i => Wanted(i) && i.Offset.Horizontal <= SeeRange).OrderBy(i => i.Offset.Direct).FirstOrDefault();
         _mineId = resource?.Id ?? 0;
+        if (resource is not null)
+            _mineSeen = (quest.Id, resource.Id, resource.Position, resource.Name);
+        // Ушёл из вида (путь к нему в обход уводит дальше видимости) — к месту, где видели, тем же походом; у места его нет — забыть
+        else if (_mineSeen is { } seen && seen.Quest == quest.Id && !_badMines.Contains(seen.Id) && w.GroundItems.All(i => i.Id != seen.Id)
+                 && w.Host.Position.HorizontalDistanceTo(seen.At) > SeenGone)
+            return DriveWalk.To(c, seen.At, new DriveOptions { Reach = Reach.Gather, What = seen.Name });
+        else
+            _mineSeen = null;
         if (resource is null)
             return Search(c, quest, mines, $"Задание {QuestPlanner.Title(quest)}: не знаю, где ресурс для {what} — останавливаюсь", $"месту ресурса для {QuestPlanner.Title(quest)}");
 
@@ -1623,6 +1635,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         _badMines.Clear();
         _mineId = 0;
         _mineReached = 0;
+        _mineSeen = null;
         _refused.Clear();
         _mobWid = 0;
         _highSince = null;

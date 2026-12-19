@@ -1221,6 +1221,48 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void CollectGoal_SeenResourceOutOfView_KeepsGoingToItNotToGuideSpot()
+    {
+        // Ящик видели (с высотой), путь к нему в обход увёл из вида: идти тем же походом к месту, где видели, а не к месту из
+        // справочника (земля под мостом) — иначе «к ящику ↔ под мост» по кругу
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        _world.HasFlyer = false;
+        HerbsGrowIn(HerbBush);
+        _points[(int)HerbBush] = [new Position(50, 0, 0)];
+        var box = new GroundItem(1, 0xC0100001, HerbBush, GroundItemKind.Resource, new Position(50, 36, 0), "Ящик");
+        _world.Ground.Add(box);
+        Tick();
+
+        _world.Ground.Remove(box);
+        _world.Position = new Position(-60, 0, 0);
+        Tick();
+        Tick();
+
+        Assert.Equal(["drive (50,0; 0,0; h 36,0) дальность 3,5 — Ящик"], _actions.Calls);
+    }
+
+    [Fact]
+    public void CollectGoal_SeenResourceGoneAtItsPlace_Forgotten()
+    {
+        // Пришли к месту, где видели ящик, а его нет (выкопали) — забыть, дальше по справочнику
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        _world.HasFlyer = false;
+        HerbsGrowIn(HerbBush);
+        _points[(int)HerbBush] = [new Position(150, 0, 0)];
+        var box = new GroundItem(1, 0xC0100001, HerbBush, GroundItemKind.Resource, new Position(50, 36, 0), "Ящик");
+        _world.Ground.Add(box);
+        Tick();
+
+        _world.Ground.Remove(box);
+        _world.Position = new Position(45, 36, 0);
+        Tick();
+
+        Assert.Equal("drive (150,0; 0,0; h 0,0) — месту ресурса для «Собрать травы»", _actions.Calls.Last());
+    }
+
+    [Fact]
     public void CollectGoal_HintPoint_GoesToExactSpotWithHeightNotGroundFromGuide()
     {
         // Справочник: место ящика — земля под мостом; подсказка: сам ящик на мосту (h 36) — путь сразу туда
