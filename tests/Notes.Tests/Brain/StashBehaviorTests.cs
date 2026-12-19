@@ -76,6 +76,29 @@ public class StashBehaviorTests
         Assert.Equal(opens, _actions.Calls.Contains("bank"));
     }
 
+    // Сумка почти полна, банк не открылся — снова не открывает и хода не держит, пока сумка та же; изменилась — пробует
+    [Fact]
+    public void AlmostFullBag_BankRefused_DoesNotRetryUntilBagChanges()
+    {
+        _mode = BotMode.LevelUp;
+        for (var slot = 0; slot < 28; slot++)
+            Put(Item(slot, 805, 1, "Гравий", max: 1));
+        Put(Item(28, 36309, 1, "Карта жизни"));
+        Open();
+        Tick(7);
+        Assert.Contains(_log, e => e.Message.Contains("Банк не открылся: клиент не получил содержимое банка"));
+
+        for (var i = 0; i < 10; i++)
+            Tick(1);
+        Assert.Equal(["bank"], _actions.Calls);
+        Assert.DoesNotContain("банк", Brain.Status);
+
+        _world.Bag[0] = _world.Bag[0] with { Count = 2 };
+        Tick();
+        Tick(1);
+        Assert.Equal(["bank", "bank"], _actions.Calls);
+    }
+
     // В заданиях банк ждёт, пока открыт разговор с NPC
     [Fact]
     public void Quests_BankWaitsWhileTalkingToNpc()

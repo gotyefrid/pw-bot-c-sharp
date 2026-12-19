@@ -203,12 +203,14 @@ public sealed class StashBehavior : IBehavior, IMultiStepBehavior
         return true;
     }
 
-    // Сервер ответил в чате, что банк не открыт: бросаем до следующего цикла. Окна нет — и закрывать нечего
+    // Сервер ответил в чате, что банк не открыт: бросаем до следующего цикла. Окна нет — и закрывать нечего. Сумку запоминаем:
+    // иначе порог «почти полна» открывал бы банк снова и снова, держа ход
     private bool Failed(BrainContext c, string why)
     {
         c.Say("stash-refused", $"Банк не открылся: {why} — уберу после следующего лута", LogLevel.Warning, 600);
         _stage = Stage.Idle;
         _due = false;
+        _gaveUpOn = BagPrint(c.World);
         c.Executor.Control.Requests.Bank = false;
         return false;
     }
