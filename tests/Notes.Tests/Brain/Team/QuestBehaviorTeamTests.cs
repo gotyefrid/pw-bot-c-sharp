@@ -58,13 +58,16 @@ public class QuestBehaviorTeamTests
     private static NpcInfo Mob(uint wid, Position at, uint target = 0)
         => new(wid, wid, NpcKind.Mob, target != 0 ? NpcState.Attacking : NpcState.Standing, target, at, "Мотылёк", 0) { Tid = (int)Moth };
 
-    private Member Add(string nick, uint wid, Position at, bool quest = true)
+    private Member Add(string nick, uint wid, Position at, bool quest = true, Action<BotSettings>? setup = null,
+        Func<WorldState, IReadOnlyList<Vendor>>? vendors = null)
     {
         var world = new FakeWorld { Name = nick, Wid = wid, Position = at, Quests = quest ? [KillMoths()] : [], AvailableQuests = [] };
-        var actions = new FakeActions();
+        // Банки — у торговца (покупка из сумки не проверена)
+        var actions = new FakeActions { Capabilities = Capabilities.All.Without(Capability.RemoteBuy, "тест") };
         var settings = new BotSettings();
         settings.Pet.Enabled = false;
         settings.Potions.MpPercent = 0;
+        setup?.Invoke(settings);
         world.AddSkill(settings.Combat.AttackSkillId);
         world.Npcs.Add(new NpcInfo(0x80103F91, 0x80103F91, NpcKind.Npc, NpcState.Standing, 0, new Position(-30, 0, 0), "Старейшина", 0) { Tid = (int)Elder });
         var log = new List<LogEntry>();
@@ -76,7 +79,7 @@ public class QuestBehaviorTeamTests
             BotModes.Create(BotMode.LevelUp,
                 new ActionRunner(new GameControl(actions, driver: new FakeDriver(actions, world) { Teleport = true }), NullLogger.Instance), new ClassSkills(),
                 settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(log)).For("мозг"), random: new Random(1),
-                quests: guide, groups: _groups, team: _team, land: FakeLand.Flat(), masters: _masters is null ? null : _ => _masters), log);
+                quests: guide, groups: _groups, team: _team, land: FakeLand.Flat(), masters: _masters is null ? null : _ => _masters, vendors: vendors), log);
         _members.Add(member);
         return member;
     }
@@ -324,6 +327,35 @@ public class QuestBehaviorTeamTests
         Gamma();
         Round();
         Assert.Equal("выполнить «Мотыльки»", _team.Current("1")!.Step.What);
+    }
+
+    // Банок мало посреди шага: на табло «занят», но к торговцу — только когда шага нет (дела группы кончились)
+    [Fact]
+    public void PotionsLow_MidStep_GoesOnlyAfterStep()
+    {
+        var shop = new ShopGood(0, null, 0, 0, 1796, "Малое целебное зелье") { Potion = new PotionInfo(1, 25, 10, 0, 0) };
+        var vendor = new Position(1000, 0, 0);
+        var alpha = Add("Альфа", 0x100, Spot, setup: s => s.Potions.KeepHp = 20, vendors: _ => [new Vendor(2192, "Торговец", vendor, [shop])]);
+        var beta = Add("Бета", 0x200, Spot);
+        var gamma = Add("Гамма", 0x300, Spot);
+        alpha.World.Bag.Add(new InventoryItem(0, 1796, 8, 20, new PotionInfo(1, 25, 10, 0, 0), null) { Name = "Малое целебное зелье" });
+        Round();
+        Round();
+        Assert.NotNull(_team.Current("1"));
+
+        alpha.World.Bag.Clear();
+        for (var i = 0; i < 4; i++)
+            Round();
+        Assert.Contains(alpha.Log, e => e.Message.EndsWith("пойду к торговцу, когда группа закончит шаг"));
+        Assert.DoesNotContain(alpha.Actions.Calls, c => c.StartsWith($"drive {vendor}"));
+        Assert.Contains(_team.Lost("1"), l => l.Nick == "Альфа" && l.Why == PotionStockBehavior.Errand);
+
+        // Шаг кончился (дел у группы нет) — пошёл
+        foreach (var m in new[] { alpha, beta, gamma })
+            m.World.Quests = [];
+        for (var i = 0; i < 4; i++)
+            Round();
+        Assert.Contains(alpha.Actions.Calls, c => c.StartsWith($"drive {vendor}"));
     }
 
     // Ушла за банками посреди шага: начатый шаг двое доделывают (он не сбрасывается)
