@@ -746,6 +746,76 @@ public class GroundDriveTests
         Assert.Single(run.Log, l => l.StartsWith("Участок: путь к точке на прямой") && l.Contains("в обход"));
     }
 
+    // Поле с зонами: из зоны в ту же (или в соединённую) — напрямик; в другую обычный поиск не укладывается, глубокий — длинный путь
+    // через проход у y = 3000
+    private static ScriptMap ZoneMap(Func<Position, int> zone, Func<int, int, bool>? joined = null)
+    {
+        ScriptMap map = null!;
+        map = new ScriptMap
+        {
+            PathTo = (from, to) =>
+            {
+                var (a, b) = (zone(from), zone(to));
+                // В проходе (y от 2990) зоны соединены
+                if (a == b || joined?.Invoke(a, b) == true || from.Y >= 2990)
+                    return ScriptMap.Route(from, NavRouteStatus.Found, 1, (to.X, to.Y));
+                return map.Asked[map.Asked.Count - 1].Deep
+                    ? ScriptMap.Route(from, NavRouteStatus.Found, 1, (50, 3000), (150, 3000), (to.X, to.Y))
+                    : ScriptMap.Route(from, NavRouteStatus.TooLong, 1, (from.X + 1, from.Y));
+            },
+        };
+        return map;
+    }
+
+    [Theory]
+    [InlineData(1500)]
+    [InlineData(800)]
+    public void WallAcrossLine_DetoursSidewaysDoNotBreakLongWay(float goalX)
+    {
+        // Стена поперёк прямой на x = 100, проход — в 3 км сбоку: вбок на 90° к цели не приближает, за стену на 45° пути нет —
+        // идём длинным путём, а не «не дойти» после пустых участков
+        var map = ZoneMap(p => p.X < 100 ? 0 : 1);
+        var run = new DriveRun(new GroundDrive(map, Bricks.Flat(0), At(goalX, 0)), new FakeBody(Bricks.Flat(0), At(0, 0)));
+
+        var state = run.Go(2000);
+
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{run.Text}");
+        Assert.DoesNotContain(run.Log, l => l.Contains("в обход"));
+    }
+
+    [Fact]
+    public void DetourIntoPocket_StillArrivesByLongWay()
+    {
+        // На 45° — уступ (мешок): к нему напрямик, от него к цели — только длинным путём. Обход в мешок можно, но поход доходит
+        int Zone(Position p) => p.X < 100 ? 0 : p.X <= 300 && p.Y is >= 100 and <= 500 ? 2 : 1;
+        var map = ZoneMap(Zone, (a, b) => a + b == 2 && a != b);
+        var run = new DriveRun(new GroundDrive(map, Bricks.Flat(0), At(1000, 0)), new FakeBody(Bricks.Flat(0), At(0, 0)));
+
+        var state = run.Go(2000);
+
+        Assert.Contains(run.Log, l => l.Contains("в обход"));
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{run.Text}");
+    }
+
+    [Fact]
+    public void DetourChoseGoal_GoalOffLater_BackToLegs()
+    {
+        // Обход выбрал саму цель (нашлась), следующий поиск к ней — «вне сетки», а до неё ещё далеко: снова участками, не «не дойти»
+        var goalAsks = 0;
+        var map = BridgeMap();
+        var plateau = map.PathTo!;
+        map.PathTo = (from, to) => to.HorizontalDistanceTo(BridgeGoal) >= 1 ? plateau(from, to)
+            : ++goalAsks == 1 || from.HorizontalDistanceTo(to) <= 210 ? ScriptMap.Route(from, NavRouteStatus.Found, 1, (to.X, to.Y))
+            : NavRoute.Fail(NavRouteStatus.GoalOff, "цель вне сетки");
+        var run = new DriveRun(new GroundDrive(map, Bricks.Flat(0), BridgeGoal), new FakeBody(Bricks.Flat(0), BridgeStart));
+
+        var state = run.Go(200);
+
+        Assert.Contains(run.Log, l => l.Contains("к самой цели"));
+        Assert.Contains(run.Log, l => l.StartsWith("К цели напрямую: цель вне сетки — снова участками"));
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{run.Text}");
+    }
+
     [Fact]
     public void LegLongEverywhere_KeepsLegAndAsksDetoursOncePerLeg()
     {

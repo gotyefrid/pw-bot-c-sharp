@@ -246,8 +246,10 @@ public sealed class GroundDrive : IDrive
     private const float LegProgress = 25f;
     private const int MaxIdleLegs = 3;
     // Путь к точке участка длиннее прямой до неё в DetourRatio раз и на DetourMin м (точка на плато, за ущельем: 2,5 км ради цели в
-    // 700 м) — раз на участок пробуем другие: саму цель (не дальше DetourGoal) и точки участка левее и правее прямой (DetourAngles),
-    // обычным поиском. Мерило — длина пути + прямая от его конца до цели; другой — только если короче DetourGain от нынешнего
+    // 700 м) — раз на участок пробуем другие: саму цель (не дальше DetourGoal, глубоким поиском — обычный в ущелье не уложится) и точки
+    // участка левее и правее прямой (DetourAngles, обычным). Годится вариант, что доходит до своей точки и приближает к цели хотя бы на
+    // LegProgress (вбок вдоль стены — нет: такие участки «пустые», после MaxIdleLegs — «не дойти»). Мерило — длина пути + прямая от его
+    // конца до цели; другой — только если короче DetourGain от нынешнего
     private const float DetourRatio = 2.5f, DetourMin = 150f, DetourGoal = 1000f, DetourGain = 0.75f;
     private static readonly float[] DetourAngles = [45, -45, 90, -90];
     // Квадраты впереди по прямой к цели (до BuildReach м, через BuildStep) — непостроенный строить заранее, проверка раз в BuildEvery
@@ -417,7 +419,7 @@ public sealed class GroundDrive : IDrive
         Collect(now, at, swim);
         if (Done)
             return Emit();
-        CollectDetour();
+        CollectDetour(at);
         Legs(at, swim);
         if (Done)
             return Emit();
@@ -608,6 +610,12 @@ public sealed class GroundDrive : IDrive
                     GoDirect(now, at, $"участок: {route.Reason} — напрямик");
                     Log($"Участок: вся прямая вне сетки — иду напрямик ({route.Reason})");
                 }
+                // Обход выбрал саму цель, а она теперь вне сетки — назад к участкам (до неё ещё далеко)
+                else if (_goalDirect)
+                {
+                    (_goalDirect, _toGoal, _force) = (false, false, true);
+                    Log($"К цели напрямую: {route.Reason} — снова участками");
+                }
                 else
                     Fail($"не дойти: {route.Reason}", at, swim);
                 return;
@@ -652,7 +660,7 @@ public sealed class GroundDrive : IDrive
         float dx = (_leg.X - at.X) / straight, dy = (_leg.Y - at.Y) / straight;
         var tries = new List<(Position, bool, Task<NavRoute>)>();
         if (Flat(at, _goal) <= DetourGoal)
-            tries.Add((_goal, true, _map.FindPath(at, _goal, _costs)));
+            tries.Add((_goal, true, _map.FindPath(at, _goal, _costs.Deep)));
         foreach (var angle in DetourAngles)
         {
             double a = angle * Math.PI / 180, cos = Math.Cos(a), sin = Math.Sin(a);
@@ -665,8 +673,8 @@ public sealed class GroundDrive : IDrive
     // Мерило пути участка: его длина + прямая от конца до цели
     private float Score(NavRoute route) => route.Length + Flat(route.Points[route.Points.Count - 1].At, _goal);
 
-    // Обходы посчитаны — короче заметно: точка участка — конец лучшего (или сама цель)
-    private void CollectDetour()
+    // Обходы посчитаны — приближает к цели и короче заметно: точка участка — конец лучшего (или сама цель)
+    private void CollectDetour(Position at)
     {
         if (_detour is not { } detour || detour.Tries.Any(t => !t.Route.IsCompleted))
             return;
@@ -674,9 +682,14 @@ public sealed class GroundDrive : IDrive
         // Участок сменился, пока считали (дошли, точка в скале — ближе) — ответ не про него
         if (detour.Leg != _leg)
             return;
+        var left = Flat(at, _goal);
         var best = detour.Tries
             .Where(t => t.Route.Status == TaskStatus.RanToCompletion && t.Route.Result is { HasPath: true, Status: NavRouteStatus.Found or NavRouteStatus.Nearest })
-            .Select(t => (t.At, t.Goal, Route: t.Route.Result, Score: Score(t.Route.Result)))
+            .Select(t => (t.At, t.Goal, Route: t.Route.Result, End: t.Route.Result.Points[t.Route.Result.Points.Count - 1].At))
+            // «Ближайшее место» — только у самой точки варианта (точка в скале), а не где-то по дороге к ней
+            .Where(t => t.Route.Status == NavRouteStatus.Found || t.End.DistanceTo(t.At) <= NearestArrive)
+            .Where(t => Flat(t.End, _goal) <= left - LegProgress)
+            .Select(t => (t.At, t.Goal, t.Route, Score: Score(t.Route)))
             .OrderBy(t => t.Score).FirstOrDefault();
         var was = detour.Score == float.MaxValue ? "не посчитался" : $"{detour.Score:0} м";
         if (best.Route is null || best.Score >= detour.Score * DetourGain)
