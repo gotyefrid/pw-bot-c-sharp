@@ -1,0 +1,172 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Notes.Core.Actions;
+using Notes.Core.Brain;
+using Notes.Core.Logging;
+using Notes.Core.Profiles;
+using Notes.Core.Settings;
+using Notes.Core.World;
+using Notes.Tests.Fakes;
+using Xunit;
+
+namespace Notes.Tests.Brain;
+
+/// <summary>«Надеть лучшее»: решение (<see cref="WearBest"/>) и поведение в мозге.</summary>
+public sealed class WearBestTests
+{
+    private const uint Worn = 902, Strong = 901, Contested = 903, MageOnly = 904, HighLevel = 905, Ring = 301, Ring2 = 302, Necklace = 174;
+
+    private static readonly Dictionary<uint, GearInfo> Gear = new()
+    {
+        [Worn] = Armor(Worn, 10, 10),
+        [Strong] = Armor(Strong, 50, 10),
+        [Contested] = Armor(Contested, 50, 0),
+        [MageOnly] = Armor(MageOnly, 80, 80) with { Classes = 0x2 },
+        [HighLevel] = Armor(HighLevel, 80, 80) with { Level = 30 },
+        [Ring] = Jewel(Ring, 247, damage: 4, mask: 0x600),
+        [Ring2] = Jewel(Ring2, 247, damage: 6, mask: 0x600),
+        // Ожерелье только на уклонение — не «своё»
+        [Necklace] = Jewel(Necklace, 171, dodge: 5, mask: 0x4),
+    };
+
+    private static readonly RewardGearData Data = new() { Ring = 247, HeavyClasses = [0, 4, 8] };
+
+    private readonly FakeWorld _world = new() { Class = 0, Stats = new HostStats(5, 5, 5, 5), Level = 10 };
+    private readonly GearCatalog _catalog = new(tid => Gear.TryGetValue(tid, out var g) && g.Kind is GearKind.Armor or GearKind.Weapon ? g : null,
+        _ => [], _ => 0, tid => Gear.TryGetValue(tid, out var g) ? g : null);
+
+    private static GearInfo Armor(uint tid, int defence, int magic)
+        => new(tid, $"доспех {tid}", GearKind.Armor, 4) { Defence = defence, MagicDefence = magic, Classes = 0xFFF, Level = 1 };
+
+    private static GearInfo Jewel(uint tid, uint type, uint mask, int damage = 0, int dodge = 0)
+        => new(tid, $"украшение {tid}", GearKind.Decoration, ShopReader.LowestSlot(mask))
+        {
+            Group = type, DamageLow = damage, DamageHigh = damage, Dodge = dodge, Classes = 0xFFF, Level = 1, EquipSlots = mask,
+        };
+
+    private static InventoryItem Item(int slot, uint tid) => new(slot, tid, 0, 1, null, null) { Name = Gear[tid].Name, Wearable = true };
+
+    private WearPick? Pick(List<(InventoryItem, string)>? skipped = null) => WearBest.Pick(_world.Snapshot(), _catalog, Data, skipped);
+
+    public WearBestTests() => _world.Equipment.Add(Item(4, Worn));
+
+    [Fact]
+    public void BetterInEverythingImportant_Wears()
+    {
+        _world.Bag.AddRange([Item(0, Contested), Item(1, Strong)]);
+
+        var pick = Pick();
+
+        Assert.Equal((Strong, 4, Worn), (pick!.Item.Tid, pick.Slot, pick.Worn!.Tid));
+    }
+
+    // Спорно (защита больше, маг. защита меньше) — не трогаем, но говорим почему; не для класса и мал уровень — не надеваем
+    [Fact]
+    public void ContestedForeignOrTooHighLevel_DoesNotWear()
+    {
+        _world.Bag.AddRange([Item(0, Contested), Item(1, MageOnly), Item(2, HighLevel)]);
+        var skipped = new List<(InventoryItem, string)>();
+
+        Assert.Null(Pick(skipped));
+        Assert.Equal([Contested], skipped.Select(s => s.Item1.Tid));
+    }
+
+    // Ценная надетая (с именем создателя) и спорная в сумке — не меняем
+    [Fact]
+    public void ValuableWorn_NotSwappedForContested()
+    {
+        _world.Equipment[0] = Item(4, Worn) with { Maker = "Мастер" };
+        _world.Bag.Add(Item(0, Contested));
+
+        Assert.Null(Pick());
+    }
+
+    // Кольцо на свой урон — в пустое место (первое занято — во второе); места заняты — нет; ожерелье на уклонение — не своё
+    [Fact]
+    public void Decoration_OnlyOwnAndOnlyIntoEmptySlot()
+    {
+        _world.Bag.AddRange([Item(0, Necklace), Item(1, Ring2)]);
+        _world.Equipment.Add(Item(9, Ring));
+
+        Assert.Equal((Ring2, 10), (Pick()!.Item.Tid, Pick()!.Slot));
+
+        _world.Equipment.Add(Item(10, Ring));
+        Assert.Null(Pick());
+    }
+
+    // ── Поведение ────────────────────────────────────────────────────────────
+
+    private readonly FakeActions _actions = new();
+    private readonly List<LogEntry> _log = [];
+    private readonly BotSettings _settings = new();
+    private IBotRunner? _brain;
+
+    private sealed class ListSink(List<LogEntry> entries) : ILogSink
+    {
+        public void Write(LogEntry entry) => entries.Add(entry);
+    }
+
+    private IBotRunner Brain => _brain ??= Create();
+
+    private IBotRunner Create()
+    {
+        _settings.Target.KillMobs = false;
+        _settings.Pet.Enabled = false;
+        _settings.Potions.MpPercent = 0;
+        _settings.Loot.SellNames = [];
+        return BotModes.Create(BotMode.FarmMobs, new ActionRunner(new GameControl(_actions), NullLogger.Instance), new ClassSkills(), _settings,
+            new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1),
+            catalog: () => _catalog, rewardGear: Data);
+    }
+
+    private void Tick(double seconds = 0.25) => Brain.Tick(_world.Wait(seconds).Snapshot());
+
+    [Fact]
+    public void Brain_WearsBetter_MarksTakenOff_OnceForSameBag()
+    {
+        _world.Bag.Add(Item(3, Strong));
+
+        Tick();
+        Assert.Equal(["equip 3 4"], _actions.Calls);
+
+        // Игра поменяла местами: новое надето, старое в той же ячейке сумки
+        _world.Equipment[0] = Item(4, Strong);
+        _world.Bag[0] = Item(3, Worn);
+        Tick();
+        Tick();
+
+        Assert.Equal(["equip 3 4"], _actions.Calls);
+        Assert.Contains(Worn, _catalog.TakenOff);
+        Assert.Contains(_log, e => e.Message.StartsWith($"Надел «доспех {Strong}» вместо «доспех {Worn}»"));
+    }
+
+    [Fact]
+    public void Brain_Off_OrAttacked_DoesNotWear()
+    {
+        _world.Bag.Add(Item(3, Strong));
+        _settings.Loot.WearBetter = false;
+        Tick();
+        Assert.Empty(_actions.Calls);
+
+        var on = _settings.Clone();
+        on.Loot.WearBetter = true;
+        Brain.UpdateSettings(on);
+        _world.AddMob(0x80000001, "Волк", 3, targetWid: FakeWorld.HostWid, hp: 100);
+        Tick();
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("equip"));
+    }
+
+    // Игра не надела — с той же сумкой не пробует снова
+    [Fact]
+    public void Brain_EquipRejected_DoesNotRetry()
+    {
+        _world.Bag.Add(Item(3, Strong));
+
+        for (var i = 0; i < 10; i++)
+            Tick(1);
+
+        Assert.Single(_actions.Calls, c => c == "equip 3 4");
+        Assert.Contains(_log, e => e.Message.Contains("больше не пробую"));
+    }
+}

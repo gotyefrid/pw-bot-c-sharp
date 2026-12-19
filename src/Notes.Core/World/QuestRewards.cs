@@ -53,6 +53,10 @@ public static class QuestRewards
         return (best, best == 0 ? $"{why} — первая" : why);
     }
 
+    /// <summary>Вещь «своя» классу по той же оценке, что выбор награды: почему; null — чужая, нейтральная или только на уклонение.</summary>
+    public static string? Own(GearInfo gear, int cls, RewardGearData data)
+        => Rate(gear, cls, data, []) is { Fit: Fit.Own } rate ? rate.Why : null;
+
     private static (Fit Fit, int Score, string Why) Rate(GearInfo? g, int cls, RewardGearData data, IReadOnlyList<string> stones)
     {
         if (g is null)
