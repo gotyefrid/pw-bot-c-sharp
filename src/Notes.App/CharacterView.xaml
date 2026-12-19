@@ -1183,6 +1183,42 @@
           </StackPanel>
         </Border>
 
+        <Border Style="{StaticResource Card}" Visibility="{Binding Heal.Visible, Converter={StaticResource Visible}}">
+          <StackPanel>
+            <TextBlock Text="ЛЕЧЕНИЕ ПАТИ" Style="{StaticResource CardTitle}" />
+            <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,6"
+                       Text="Только в заданиях группой. Лечит и воскрешает всех в своей пати." />
+            <CheckBox Style="{StaticResource Switch}" Content="Лечить" IsChecked="{Binding Settings.PartyHeal.Enabled}"
+                      ToolTip="Строки сверху вниз: бот берёт первую, у которой скилл готов и есть участник пати (или сам перс) с HP ниже порога, — и лечит самого раненого" />
+            <StackPanel Visibility="{Binding Settings.PartyHeal.Enabled, Converter={StaticResource Visible}}">
+              <ItemsControl ItemsSource="{Binding Heal.Rows}" Margin="0,6,0,0">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <DockPanel Margin="0,0,0,4">
+                      <CheckBox DockPanel.Dock="Left" VerticalAlignment="Center" IsChecked="{Binding Enabled}" ToolTip="Выключенная строка пропускается" />
+                      <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="26" Height="26" Margin="6,0,0,0" Content="&#xE74D;"
+                              Command="{Binding RemoveCommand}" ToolTip="Убрать строку" />
+                      <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Text="{Binding Below, UpdateSourceTrigger=PropertyChanged}"
+                               ToolTip="Лечить, когда HP участника ниже стольких процентов" />
+                      <TextBlock DockPanel.Dock="Right" Text="HP ниже, %" VerticalAlignment="Center" Margin="8,0,6,0" />
+                      <ComboBox ItemsSource="{Binding Choices}" DisplayMemberPath="Text" SelectedValuePath="Name" SelectedValue="{Binding Skill}" Margin="6,0,0,0" />
+                    </DockPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap" Text="{Binding Heal.DefaultsText}"
+                         Visibility="{Binding Heal.UsesDefaults, Converter={StaticResource Visible}}" />
+              <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                <Button Style="{StaticResource ButtonBase}" Content="Добавить строку" Command="{Binding Heal.AddRowCommand}" />
+                <Button Style="{StaticResource ButtonBase}" Content="Взять строки сервера" Margin="6,0,0,0" Command="{Binding Heal.TakeDefaultsCommand}"
+                        Visibility="{Binding Heal.UsesDefaults, Converter={StaticResource Visible}}" />
+              </StackPanel>
+            </StackPanel>
+            <CheckBox Style="{StaticResource Switch}" Content="Воскрешать" IsChecked="{Binding Settings.PartyHeal.Revive}" Margin="0,8,0,0"
+                      ToolTip="Погибшего в своей пати (до 150 м) — скиллом воскрешения, когда лечить некого и перса не бьют" />
+          </StackPanel>
+        </Border>
+
         <Border Style="{StaticResource Card}" Visibility="{Binding CanMeditate, Converter={StaticResource Visible}}">
           <StackPanel>
             <TextBlock Text="МЕДИТАЦИЯ" Style="{StaticResource CardTitle}" />

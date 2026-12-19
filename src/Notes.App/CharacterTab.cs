@@ -180,6 +180,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
                 () => PickLists.Foods(_lastWorld?.Inventory ?? []), () => PickLists.Skills(_lastWorld?.Skills ?? []),
                 () => PickLists.PartyMembers(_lastWorld), () => PickLists.PartyTargets(_lastWorld), buffs), SettingsEdited, dialogs);
         Quests = new QuestsPanel(() => Settings, () => _lastWorld, SettingsEdited);
+        Heal = new HealPanel(() => Settings, () => _lastWorld, () => _profile, SettingsEdited);
         Chat = new ChatPanel(() => _config.App.ChatNotify, () => _profile, SaveSettings, _chatLog);
         Farm.Load();
         Route.Load();
@@ -187,6 +188,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         PetSkills.Load();
         Clicker.Load();
         Quests.Load();
+        Heal.Load();
 
         // Пока подключены, список заперт: обновление могло бы выбрать в нём не того клиента, к которому подключены
         RefreshCommand = new RelayCommand(RefreshClients, () => !IsConnected);
@@ -236,6 +238,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
             OnPropertyChanged(nameof(CanStashToBank));
             OnPropertyChanged(nameof(CanRepairFromBag));
             OnPropertyChanged(nameof(CanMeditate));
+            Heal.Load();
             OnPropertyChanged(nameof(Summary));
             OnPropertyChanged(nameof(Remembered));
             Chat.Refresh();
@@ -958,6 +961,9 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     /// <summary>Вкладка «Чат»: уведомления в Telegram.</summary>
     public ChatPanel Chat { get; }
 
+    /// <summary>Карточка «Лечение пати»: строки «скилл + порог HP» лекаря в заданиях группой.</summary>
+    public HealPanel Heal { get; }
+
     /// <summary>Галочка «Пет только на время боя» — только у сервера, где найден отзыв пета.</summary>
     public bool CanRecallPet => _profile.Capabilities.Has(Capability.RecallPet);
 
@@ -1448,6 +1454,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Farm.ShowFor(w);
         Combos.Observe();
         PetSkills.Observe();
+        Heal.Observe();
         Route.ShowDistances(w);
         Clicker.ShowCurrent();
         ShowLeaderChoices(w);
@@ -1684,6 +1691,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         PetSkills.Load();
         Clicker.Load();
         Quests.Load();
+        Heal.Load();
         ModeChanged();
     }
 
