@@ -66,6 +66,16 @@ public sealed record TeamChoice(IReadOnlyList<TeamCandidate> Queue, IReadOnlyLis
     /// <summary>Ключи заданий (<see cref="TeamStep.Root"/>) из <see cref="NotTaken"/>: группа их ждёт — в одиночку их не делают.</summary>
     public IReadOnlyCollection<int> Waiting { get; init; } = [];
 
+    /// <summary>Из <see cref="Waiting"/> — те, что ждут только роста уровня младшего (код 7), и строки о них.</summary>
+    public IReadOnlyCollection<int> TooYoung { get; init; } = [];
+    public IReadOnlyList<string> TooYoungText { get; init; } = [];
+
+    /// <summary>
+    /// Делать группе нечего и ждать нечего, кроме роста уровня младших: общего шага нет, а всё, что ждёт, — не по уровню. Такие задания
+    /// группа не делает (младшему они скоро понадобятся — пришлось бы делать заново): растим младших.
+    /// </summary>
+    public bool OnlyTooYoung => Step is null && Waiting.Count > 0 && Waiting.All(TooYoung.Contains);
+
     public TeamCandidate? Step => Queue.Count > 0 ? Queue[0] : null;
 }
 
@@ -75,7 +85,7 @@ public sealed record TeamChoice(IReadOnlyList<TeamCandidate> Queue, IReadOnlyLis
 /// верхнему, по порядку карточки) берётся самая ранняя стадия среди участников (взять → выполнить → сдать): пока одному надо добить
 /// волков, остальные не сдают. Стадию держат и шаги, отложенные на время (бот к ним вернётся); не готовый совсем (цель не умеем, NPC
 /// не знаем) группу не держит. Делать шаг может только тот, у кого он готов; ни у кого не готов — ждём. Порядок — <see cref="TeamRow"/>;
-/// кому мал уровень (код 7) — задание не берём. Внутри строки — шаг первого по группе участника, которому он нужен, по порядку его плана.
+/// кому мал уровень (код 7) — задание не берём (решение владельца: младшему оно скоро понадобится — растим младших). Внутри строки — шаг первого по группе участника, которому он нужен, по порядку его плана.
 /// </summary>
 public static class TeamPlanner
 {
@@ -87,6 +97,8 @@ public static class TeamPlanner
         var queue = new List<(TeamCandidate Candidate, int Rank, int Owner, int Index)>();
         var notTaken = new List<string>();
         var waiting = new HashSet<int>();
+        var tooYoung = new HashSet<int>();
+        var tooYoungText = new List<string>();
         foreach (var root in members.SelectMany(m => m.Steps).Select(s => s.Root).Distinct())
         {
             var all = members.Select(m => m.StepOf(root)).ToList();
@@ -121,7 +133,9 @@ public static class TeamPlanner
             else if (earliest.Kind == QuestStepKind.Take && Who(YoungLevel) is { Count: > 0 } young)
             {
                 notTaken.Add($"{step.Title}: не по уровню для {string.Join(", ", young)}");
+                tooYoungText.Add(notTaken[notTaken.Count - 1]);
                 waiting.Add(root);
+                tooYoung.Add(root);
                 continue;
             }
             else if (Who(Handed, OldLevel) is { Count: > 0 } past)
@@ -137,7 +151,7 @@ public static class TeamPlanner
         }
 
         return new TeamChoice(queue.OrderBy(q => q.Candidate.Row).ThenBy(q => q.Rank).ThenBy(q => q.Owner).ThenBy(q => q.Index)
-            .Select(q => q.Candidate).ToList(), notTaken) { Waiting = waiting };
+            .Select(q => q.Candidate).ToList(), notTaken) { Waiting = waiting, TooYoung = tooYoung, TooYoungText = tooYoungText };
     }
 
     // Шаг держит стадию: готов или отложен на время (бот к нему вернётся сам)

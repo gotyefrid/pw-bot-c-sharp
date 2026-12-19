@@ -245,6 +245,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
             Counted(c, quests, waiting.Kind, waiting.Quest);
         var plan = Plan(c, quests);
         var task = Team(c, plan);
+        if (c.StopReason is not null)
+            return true;
         QuestPlanStep? step;
         if (task is not null)
         {
@@ -843,6 +845,15 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IMultiStepBeha
         _seniors = new HashSet<string>(members.TakeWhile(m => !string.Equals(m.Nick, me, StringComparison.OrdinalIgnoreCase)).Select(m => m.Nick),
             StringComparer.OrdinalIgnoreCase);
         var task = _team.Step(group, members, _groups.GatherRadiusOf(group), c.Now);
+        // Делать группе нечего, кроме как ждать роста уровня младших: стоп всей группы, в Telegram — один раз (не каждый участник)
+        if (task is null && _team.Stopping(group, c.Now) is { } stop)
+        {
+            if (_team.TakeStopNotice(group))
+                c.Alarm("group-stop", $"Группа {group}: {stop} — группа остановлена");
+            c.RequestStop($"Группа {group}: {stop}");
+            _teamLine = null;
+            return _task = null;
+        }
         if (task is null && members.Count >= 2 && _team.Waiting(group) is { Count: > 0 } waits)
             (_groupWaits, _groupHolds) = (_facts.Steps.Where(s => waits.Contains(s.Root)).Select(s => s.Quest).ToHashSet(), true);
 

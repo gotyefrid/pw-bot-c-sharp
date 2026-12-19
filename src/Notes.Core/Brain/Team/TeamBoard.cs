@@ -43,6 +43,8 @@ public sealed record TeamTask(string Group, TeamCandidate Candidate, Position At
 /// Шаг «липкий»: его выбирает первый бот, который спросил (под замком), остальные получают тот же, пока он не закончен (у «нужных»
 /// стадия ушла дальше или их не осталось). Сменить на другой можно только ради «пройти сейчас» или закреплённого лучше текущего и только
 /// если у текущего не идёт лимит времени.
+/// Делать нечего, кроме роста уровня младших (<see cref="TeamChoice.OnlyTooYoung"/>), дольше <see cref="StuckWait"/> — группа
+/// останавливается (<see cref="Stopping"/>).
 /// </summary>
 public sealed class TeamBoard
 {
@@ -52,12 +54,27 @@ public sealed class TeamBoard
     /// <summary>Сбор ждём не дольше — с прихода первого; опоздавший подойдёт и включится.</summary>
     public static readonly TimeSpan GatherWait = TimeSpan.FromMinutes(2);
 
+    /// <summary>Делать нечего, кроме роста уровня младших, — столько подряд, и группа останавливается (снимки вкладок расходятся на миг).</summary>
+    public static readonly TimeSpan StuckWait = TimeSpan.FromSeconds(30);
+
     public static TeamBoard Shared { get; } = new();
 
     private readonly object _lock = new();
     private readonly Dictionary<string, QuestFacts> _facts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, TeamTask> _tasks = [];
     private readonly Dictionary<string, IReadOnlyCollection<int>> _waiting = [];
+    // «Делать нечего, кроме роста младших»: с какого времени, когда спрашивали, почему; сработало — группа останавливается
+    private sealed class Stuck(DateTime since)
+    {
+        public DateTime Since { get; } = since;
+        public DateTime Asked { get; set; }
+        public string Why { get; set; } = "";
+        public bool Fired { get; set; }
+        public bool Told { get; set; }
+    }
+
+    private readonly Dictionary<string, Stuck> _stuck = [];
+    private readonly Dictionary<string, string> _stopped = [];
 
     public void Publish(QuestFacts facts)
     {
@@ -92,6 +109,11 @@ public sealed class TeamBoard
         {
             var choice = members.Count < 2 ? null : TeamPlanner.Choose(members);
             _waiting[group] = choice?.Waiting ?? [];
+            if (Stops(group, choice, now))
+            {
+                _tasks.Remove(group);
+                return null;
+            }
             if (choice?.Step is not { } top)
             {
                 _tasks.Remove(group);
@@ -111,8 +133,61 @@ public sealed class TeamBoard
 
             task = Advance(task with { Asked = now }, members, gather, now);
             _tasks[group] = task;
+            _stopped.Remove(group);
             return task;
         }
+    }
+
+    /// <summary>
+    /// Группа останавливается: делать нечего, кроме роста уровня младших (<see cref="TeamChoice.OnlyTooYoung"/>), уже
+    /// <see cref="StuckWait"/>; причина для лога. null — нет. Держится, пока участники спрашивают (остановятся все, а не первый).
+    /// </summary>
+    public string? Stopping(string group, DateTime now)
+    {
+        lock (_lock)
+            return _stuck.TryGetValue(group, out var stuck) && stuck.Fired && now - stuck.Asked <= Fresh ? stuck.Why : null;
+    }
+
+    /// <summary>true один раз за остановку группы: написать в Telegram должен один участник, а не все.</summary>
+    public bool TakeStopNotice(string group)
+    {
+        lock (_lock)
+            return _stuck.TryGetValue(group, out var stuck) && stuck.Fired && !stuck.Told && (stuck.Told = true);
+    }
+
+    /// <summary>Почему группа остановилась в последний раз (для вкладки «Группа»); null — не останавливалась или снова работает.</summary>
+    public string? Stopped(string group)
+    {
+        lock (_lock)
+            return _stopped.TryGetValue(group, out var why) ? why : null;
+    }
+
+    // Делать нечего, кроме роста уровня младших (choice null — не считаем: участник один): дольше StuckWait — группа останавливается;
+    // сработало — держится, пока участники спрашивают. true — группа останавливается
+    private bool Stops(string group, TeamChoice? choice, DateTime now)
+    {
+        if (_stuck.TryGetValue(group, out var stuck) && now - stuck.Asked > Fresh)
+            _stuck.Remove(group);
+        else if (stuck is { Fired: true })
+        {
+            stuck.Asked = now;
+            return true;
+        }
+
+        if (choice is not { OnlyTooYoung: true })
+        {
+            _stuck.Remove(group);
+            return false;
+        }
+        if (!_stuck.TryGetValue(group, out stuck))
+            _stuck[group] = stuck = new Stuck(now);
+        stuck.Asked = now;
+        stuck.Why = $"подходящих заданий для группы нет — {string.Join("; ", choice.TooYoungText)}: такие группа не делает, младшим нужно подрасти";
+        if (now - stuck.Since < StuckWait)
+            return false;
+        stuck.Fired = true;
+        _stopped[group] = stuck.Why;
+        return true;
     }
 
     /// <summary>Задания (ключи), которые группа ждёт или не берёт (<see cref="TeamChoice.Waiting"/>) — по последнему <see cref="Step"/>.</summary>

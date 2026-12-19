@@ -161,6 +161,32 @@ public class TeamBoardTests
         Assert.Null(board.Current("1"));
     }
 
+    // Делать нечего, кроме роста младших: StuckWait подряд — группа останавливается; держится, пока участники спрашивают; одно письмо
+    [Fact]
+    public void OnlyTooYoung_GroupStopsAfterWait_OneNotice()
+    {
+        var board = new TeamBoard();
+        QuestFacts[] Members() => [M("Альфа", [S(Take, 2)]), M("Бета", refused: [(2, 7)])];
+
+        Run(board, Members, T0, T0 + TeamBoard.StuckWait - TimeSpan.FromSeconds(1));
+        Assert.Null(board.Stopping("1", T0 + TeamBoard.StuckWait - TimeSpan.FromSeconds(1)));
+
+        Assert.Null(board.Step("1", Members(), Gather, T0 + TeamBoard.StuckWait));
+        Assert.Contains("«2»: не по уровню для Бета", board.Stopping("1", T0 + TeamBoard.StuckWait));
+        Assert.True(board.TakeStopNotice("1"));
+        Assert.False(board.TakeStopNotice("1"));
+
+        // Бета уже остановилась — Альфа всё равно останавливается, а не берёт задание один
+        Assert.Null(board.Step("1", [M("Альфа", [S(Take, 2)])], Gather, T0 + TeamBoard.StuckWait + TimeSpan.FromSeconds(1)));
+        Assert.NotNull(board.Stopping("1", T0 + TeamBoard.StuckWait + TimeSpan.FromSeconds(1)));
+
+        // Все встали: новый запуск — с нуля; причина для вкладки — пока группа снова не работает
+        Assert.Null(board.Stopping("1", T0 + TeamBoard.StuckWait + TimeSpan.FromSeconds(10)));
+        Assert.NotNull(board.Stopped("1"));
+        board.Step("1", [M("Альфа", [S(Take, 3)]), M("Бета", [S(Take, 3)])], Gather, T0 + TeamBoard.StuckWait + TimeSpan.FromSeconds(10));
+        Assert.Null(board.Stopped("1"));
+    }
+
     [Fact]
     public void View_ShowsStepInWork()
     {

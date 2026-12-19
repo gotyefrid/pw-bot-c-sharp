@@ -232,6 +232,30 @@ public class QuestBehaviorTeamTests
         Assert.DoesNotContain(alpha.Actions.Calls, c => c.StartsWith("npc-hello"));
     }
 
+    // Решение владельца: задание не по уровню младшему группа не делает; кроме таких — ничего — стоп всей группы с причиной, а не «жду»
+    [Fact]
+    public void OnlyTooYoungLeft_GroupStops()
+    {
+        var alpha = Add("Альфа", 0x100, new Position(0, 0, 0), quest: false);
+        // Бета взяла бы «Мотыльков», Гамме мал уровень (код 7)
+        void Others()
+        {
+            _team.Publish(new QuestFacts("Бета", alpha.World.Time, 20, null, new Position(0, 0, 0), true,
+                [new TeamStep(QuestStepKind.Take, 1204, "«Мотыльки»", 1204, new Position(-30, 0, 0), false, null)], [], new Dictionary<int, uint>(), [], null));
+            _team.Publish(new QuestFacts("Гамма", alpha.World.Time, 5, null, new Position(0, 0, 0), true, [], [], new Dictionary<int, uint> { [1204] = 7 }, [], null));
+        }
+
+        for (var i = 0; i < 40; i++)
+        {
+            Others();
+            Round(1);
+        }
+
+        Assert.Contains(alpha.Log, e => e.Message.Contains("«Мотыльки»: не по уровню для Гамма") && e.Message.Contains("бот остановлен"));
+        Assert.Contains("младшим нужно подрасти", _team.Stopped("1"));
+        Assert.DoesNotContain(alpha.Actions.Calls, c => c.StartsWith("npc-hello"));
+    }
+
     [Fact]
     public void GroupWaitsForTeammate_NotTurnedInAlone()
     {

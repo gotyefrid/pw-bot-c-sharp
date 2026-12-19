@@ -102,6 +102,21 @@ public class TeamPlannerTests
         Assert.Equal([1], choice.Queue.Select(c => c.Step.Quest));
         Assert.Equal(["«2»: не по уровню для Бета"], choice.NotTaken);
         Assert.Equal([2], choice.Waiting);
+        Assert.False(choice.OnlyTooYoung);
+    }
+
+    // Решение владельца: не по уровню младшему — группа не делает; кроме таких — ничего: «растим младших»
+    [Fact]
+    public void OnlyTooYoungLeft_Flagged_OtherWaitNot()
+    {
+        var young = TeamPlanner.Choose([M("Альфа", [S(Take, 2)]), M("Бета", refused: [(2, 7)])]);
+        Assert.True(young.OnlyTooYoung);
+        Assert.Equal(["«2»: не по уровню для Бета"], young.TooYoungText);
+
+        // Ещё ждём, пока Альфа сможет другое, — не «только уровень»
+        var later = new QuestHold(3, "«3»", "на месте не засчитали", T0.AddMinutes(5));
+        var other = TeamPlanner.Choose([M("Альфа", [S(Take, 2), S(Do, 3) with { Ready = false }], journal: [3], held: [later]), M("Бета", refused: [(2, 7)])]);
+        Assert.False(other.OnlyTooYoung);
     }
 
     [Fact]

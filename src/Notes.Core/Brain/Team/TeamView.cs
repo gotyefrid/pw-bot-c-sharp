@@ -7,7 +7,8 @@ namespace Notes.Core.Brain.Team;
 /// <summary>
 /// Общий шаг группы для показа (вкладка «Группа» окна, страница, канал <c>group</c>): к виду группы
 /// (<see cref="GroupView"/>, он о заданиях не знает) — строка шага и роль каждого участника. Шаг, который группа делает (с табло),
-/// с фазой; его нет — прикидка. В заданиях меньше двух — без изменений.
+/// с фазой; его нет — прикидка. В заданиях меньше двух — без изменений, а группа остановилась (делать нечего, кроме роста младших) —
+/// почему.
 /// </summary>
 public static class TeamView
 {
@@ -15,7 +16,7 @@ public static class TeamView
     {
         var facts = team.Of(view.Members.Select(m => m.Nick), now);
         if (facts.Count < 2)
-            return view;
+            return team.Stopped(view.Id.ToString()) is { } stopped ? view with { Step = $"группа остановлена: {stopped}" } : view;
         var task = team.Current(view.Id.ToString());
         var step = task?.Candidate ?? TeamPlanner.Choose(facts).Step;
         return view with
