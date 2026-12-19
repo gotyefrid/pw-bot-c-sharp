@@ -44,6 +44,28 @@ public class QuestRulesTests
 
     private QuestInfo? ParentOf(int id) => _quests.TryGetValue(id, out var q) ? q : null;
 
+    // Умолчание нового персонажа: «Первая Проба» (и её подзадания) и «Потерянный змей» не берутся, похожее название — берётся;
+    // «пройти сейчас» игрока важнее умолчания
+    [Fact]
+    public void Default_never_list_skips_owner_quests_unless_player_says_now()
+    {
+        var settings = new QuestSettings();
+        Add(20, "Первая Проба", goal: QuestGoals.Parts);
+        Add(21, "Поговорить со старейшиной", parent: 20);
+        Add(22, "Потерянный змей");
+        Add(23, "Первая проба крыльев");
+
+        bool Skipped(int id) => QuestRules.Skipped(Q(id), settings, _orders, ParentOf);
+        Assert.True(Skipped(20));
+        Assert.True(Skipped(21));
+        Assert.True(Skipped(22));
+        Assert.False(Skipped(23));
+
+        QuestCommand.Run(JObject.Parse("""{ "do": "now", "id": 22 }"""), settings, _orders, ParentOf);
+        Assert.False(Skipped(22));
+        Assert.Equal(0, QuestRules.Urgent(Q(22), settings, _orders, ParentOf));
+    }
+
     [Fact]
     public void Pin_puts_first_without_duplicate_and_unpins()
     {
