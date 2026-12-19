@@ -160,16 +160,49 @@ public sealed class PotionStockTests
         Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive"));
     }
 
-    // Торговец не продал (денег мало) — три раза, потом в Telegram, и не пробует снова сразу
+    // Торговец не продал (цену не знаем — денег или места мало): просит вдвое меньше до 1, потом раз в Telegram; с теми же деньгами и
+    // местом снова не идёт (и через 10 мин), денег стало больше — пробует снова, Telegram второй раз не шлёт
     [Fact]
-    public void VendorRefuses_AlarmAndPause()
+    public void VendorRefuses_HalvesThenWaitsForMoreMoney()
     {
         Vendor(3);
-        for (var i = 0; i < 60; i++)
+        for (var i = 0; i < 120; i++)
             Tick();
-        Assert.Equal(3, _actions.Calls.Count(c => c.StartsWith("buy")));
+        Assert.Equal([$"buy {BigHp}@1x20", $"buy {BigHp}@1x10", $"buy {BigHp}@1x5", $"buy {BigHp}@1x2", $"buy {BigHp}@1x1"],
+            _actions.Calls.Where(c => c.StartsWith("buy")));
         Assert.Single(_alerts);
-        Assert.Contains("NPC не продал банки", _alerts[0]);
+        Assert.Contains("NPC не продал банки — не хватает денег или места в сумке", _alerts[0]);
+
+        Tick(11 * 60);
+        for (var i = 0; i < 20; i++)
+            Tick();
+        Assert.Equal(5, _actions.Calls.Count(c => c.StartsWith("buy")));
+
+        _world.Money = 1100;
+        for (var i = 0; i < 20; i++)
+            Tick();
+        Assert.Equal($"buy {BigHp}@1x20", _actions.Calls.Where(c => c.StartsWith("buy")).ElementAt(5));
+        for (var i = 0; i < 120; i++)
+            Tick();
+        Assert.Single(_alerts);
+    }
+
+    // Отказал за 20 — купил 10: дальше просит по 10, пока не наберёт «держать»
+    [Fact]
+    public void VendorRefusesMany_BuysWhatHeSells()
+    {
+        Vendor(3);
+        for (var i = 0; i < 60 && _actions.Calls.Count(c => c.StartsWith("buy")) < 2; i++)
+            Tick();
+        Assert.Equal($"buy {BigHp}@1x10", _actions.Calls.Last(c => c.StartsWith("buy")));
+        Potions(BigHp, 10, 5);
+        _world.Money = 500;
+        for (var i = 0; i < 6; i++)
+            Tick();
+        Assert.Contains(_log, e => e.Message.StartsWith("Купил у торговца Торговец: «Целебное зелье» ×10"));
+        for (var i = 0; i < 12; i++)
+            Tick();
+        Assert.Equal($"buy {BigHp}@1x10", _actions.Calls.Where(c => c.StartsWith("buy")).ElementAt(2));
     }
 
     // Напали посреди разговора — бросает, окно закрывает

@@ -19,7 +19,8 @@ namespace Notes.Core.Brain;
 /// банками» (<see cref="BrainContext.Errand"/>), группа его ждёт и новый шаг не начинает. Какую — выбранную для питья, если её продают,
 /// иначе («Авто») самую сильную по уровню. Сервер продаёт из сумки (<see cref="Capability.RemoteBuy"/>) — лавкой сумки на месте.
 /// Напали — разговор бросает, поход продолжит после боя. Не вышло (нет денег, торговца, не дойти) — в лог и Telegram, снова не раньше
-/// <see cref="FailPause"/>.
+/// <see cref="FailPause"/>. Цену банки не читаем: торговец отказал — просим вдвое меньше (до 1); и 1 не продал (денег или места мало) —
+/// запоминаем деньги и свободные ячейки и не идём снова, пока их не стало больше; Telegram — раз на такой отказ.
 /// </summary>
 public sealed class PotionStockBehavior : IBehavior, IMultiStepBehavior
 {
@@ -39,6 +40,12 @@ public sealed class PotionStockBehavior : IBehavior, IMultiStepBehavior
     private IReadOnlyList<(uint Tid, int Index, int Count)> _buying = [];
     private Vendor? _trip;
     private DateTime _retryAt;
+    // Сколько просить за раз (торговец отказал — вдвое меньше) и сколько просили в последний раз
+    private int _cap = int.MaxValue;
+    private int _asked;
+    // Не продал и 1: деньги и свободные ячейки тогда; пока не выросли — не идём; сказали ли в Telegram
+    private (int Money, int Free)? _broke;
+    private bool _told;
 
     public string Name => "банки";
     public string? InMiddle => _stage != Stage.Idle || _deal is not null ? "покупаю банки" : null;
@@ -91,6 +98,15 @@ public sealed class PotionStockBehavior : IBehavior, IMultiStepBehavior
         }
         if (attacked || c.Fight.Busy || w.NpcDialogOpen == true || c.InMiddle is not null)
             return false;
+        if (_broke is { } broke)
+        {
+            if ((w.Host.Money ?? 0) <= broke.Money && Free(w) <= broke.Free)
+            {
+                Done(c);
+                return false;
+            }
+            (_broke, _cap) = (null, int.MaxValue);
+        }
 
         if (w.Host.Money is 0)
             return Failed(c, "нет денег");
@@ -138,15 +154,15 @@ public sealed class PotionStockBehavior : IBehavior, IMultiStepBehavior
         return vendor;
     }
 
-    // Строки покупки у торговца с этими товарами: по банке на каждый вид, которого не хватает
-    private static List<(uint Tid, int Index, int Count)> Lines(BrainContext c, IReadOnlyList<ShopGood> goods, IEnumerable<Need> needs)
+    // Строки покупки у торговца с этими товарами: по банке на каждый вид, которого не хватает (не больше, чем просим за раз)
+    private List<(uint Tid, int Index, int Count)> Lines(BrainContext c, IReadOnlyList<ShopGood> goods, IEnumerable<Need> needs)
     {
         var p = c.Settings.Potions;
         var lines = new List<(uint Tid, int Index, int Count)>();
         foreach (var need in needs)
             if (Pick(goods, need.Kind, need.Kind == PotionKind.Hp ? p.HpPotion : p.MpPotion, c.World.Host.Level) is { } good
                 && lines.All(l => l.Tid != good.Tid))
-                lines.Add((good.Tid, good.Index, need.Count));
+                lines.Add((good.Tid, good.Index, Math.Min(need.Count, _cap)));
         return lines;
     }
 
@@ -154,9 +170,10 @@ public sealed class PotionStockBehavior : IBehavior, IMultiStepBehavior
     {
         var had = lines.ToDictionary(l => l.Tid, l => Count(c.World, l.Tid));
         var text = Text(lines, vendor.Shop!);
-        // shortcut: цену банки не читаем (её место в записи не сверено) — просим всё; денег мало — сервер откажет, скажем в Telegram
+        // shortcut: цену банки не читаем (её место в записи не сверено) — просим всё, отказал — вдвое меньше (Refused); прочитать цену — просить по деньгам
+        _asked = lines.Max(l => l.Count);
         _deal = new NpcDeal(vendor.Tid, 0, $"купить банки у {vendor.Name}", () => new NpcBuyAction(lines, text),
-            w => had.All(h => Count(w, h.Key) > h.Value), $"Купил у торговца {vendor.Name}: {text}", "продал банки");
+            w => had.All(h => Count(w, h.Key) > h.Value), $"Купил у торговца {vendor.Name}: {text}", "продал банки", tries: 1);
         c.Log.Info($"Иду купить банки у торговца {vendor.Name} ({vendor.Offset.Direct:0} м): {text}");
         return Deal(c);
     }
@@ -166,13 +183,13 @@ public sealed class PotionStockBehavior : IBehavior, IMultiStepBehavior
         switch (_deal!.Tick(c))
         {
             case DealStep.Done:
-                _deal = null;
+                (_deal, _told) = (null, false);
                 Done(c);
                 return true;
             case DealStep.Failed:
-                var why = _deal.Failed ?? "не вышло";
+                var (why, refused) = (_deal.Failed ?? "не вышло", _deal.Refusals > 0);
                 _deal = null;
-                return Failed(c, $"{why} — не хватает денег или места в сумке?");
+                return refused ? Refused(c, why) : Failed(c, why);
             default:
                 Status = $"банки: {_deal.What}";
                 return true;
@@ -183,7 +200,7 @@ public sealed class PotionStockBehavior : IBehavior, IMultiStepBehavior
     {
         if (c.Runner.BodyBusy(c.World) is not null || c.Send(new OpenShopAction()) != SubmitStatus.Sent)
             return false;
-        (_stage, _at, _buying) = (Stage.Opening, c.Now, lines);
+        (_stage, _at, _buying, _asked) = (Stage.Opening, c.Now, lines, lines.Max(l => l.Count));
         c.Log.Info($"Покупаю банки из сумки: {string.Join(", ", lines.Select(l => $"{l.Count}×{l.Tid}"))}");
         Status = "банки: открываю лавку";
         return true;
@@ -226,7 +243,7 @@ public sealed class PotionStockBehavior : IBehavior, IMultiStepBehavior
             if (outcome.Status == ActionStatus.Confirmed)
                 c.Log.Info("Купил банки из сумки");
             else
-                Failed(c, $"лавка сумки не продала ({outcome.Details})");
+                Refused(c, $"лавка сумки не продала ({outcome.Details})");
             _stage = Stage.Closing;
         }
         // Водитель не довёл до торговца
@@ -245,6 +262,28 @@ public sealed class PotionStockBehavior : IBehavior, IMultiStepBehavior
         return false;
     }
 
+    // Не продал: просим вдвое меньше; не продал и 1 — денег или места мало: ждём, пока их станет больше
+    private bool Refused(BrainContext c, string why)
+    {
+        if (_asked > 1)
+        {
+            _cap = Math.Max(1, _asked / 2);
+            c.Log.Info($"{why} — попробую купить меньше: {_cap} шт.");
+            return false;
+        }
+        var w = c.World;
+        _broke = (w.Host.Money ?? 0, Free(w));
+        if (_told)
+        {
+            c.Log.Warning($"Банки купить не вышло: {why} — снова, когда станет больше денег или места в сумке");
+            _retryAt = c.Now + FailPause;
+            Done(c);
+            return false;
+        }
+        _told = true;
+        return Failed(c, $"{why} — не хватает денег или места в сумке; снова — когда их станет больше");
+    }
+
     // Не вышло: в лог и Telegram, снова не раньше FailPause; группа больше не ждёт
     private bool Failed(BrainContext c, string why)
     {
@@ -261,6 +300,8 @@ public sealed class PotionStockBehavior : IBehavior, IMultiStepBehavior
         c.Errand = null;
     }
 
+    private static int Free(WorldState w) => Math.Max(0, w.InventorySlots - w.Inventory.Count);
+
     private static int Count(WorldState w, uint tid) => w.Inventory.Where(i => i.Tid == tid).Sum(i => i.Count);
 
     private static int Amount(PotionInfo p, PotionKind kind) => kind == PotionKind.Hp ? p.Hp : p.Mp;
@@ -274,6 +315,7 @@ public sealed class PotionStockBehavior : IBehavior, IMultiStepBehavior
     public void Reset()
     {
         (_stage, _deal, _buying, _trip, _retryAt) = (Stage.Idle, null, [], null, DateTime.MinValue);
+        (_cap, _asked, _broke, _told) = (int.MaxValue, 0, null, false);
         Status = null;
     }
 }

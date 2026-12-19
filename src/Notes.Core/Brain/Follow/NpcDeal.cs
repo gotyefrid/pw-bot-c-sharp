@@ -48,6 +48,7 @@ public sealed class NpcDeal
     private readonly Func<WorldState, bool> _done;
     private readonly string _doneLog;
     private readonly string _refused;
+    private readonly int _maxTries;
     private Stage _stage;
     private DateTime _at;
     private int _tries;
@@ -65,8 +66,11 @@ public sealed class NpcDeal
     /// <param name="done">Итог в снимке: вышло.</param>
     /// <param name="doneLog">В лог, когда вышло.</param>
     /// <param name="refused">Чего NPC не сделал — «дал задание 1179».</param>
-    public NpcDeal(int npcTid, int key, string what, Func<GameAction> request, Func<WorldState, bool> done, string doneLog, string refused)
+    /// <param name="tries">Сколько раз просить, пока не сдаться (покупка просит меньше сама — ей хватает одного).</param>
+    public NpcDeal(int npcTid, int key, string what, Func<GameAction> request, Func<WorldState, bool> done, string doneLog, string refused,
+        int tries = Tries)
     {
+        _maxTries = tries;
         _npcTid = npcTid;
         Key = key;
         What = what;
@@ -133,8 +137,8 @@ public sealed class NpcDeal
                 if (c.Now - _at < DealWait)
                     return DealStep.Going;
                 c.Send(new NpcDialogCloseAction());
-                if (++_tries >= Tries)
-                    return Fail($"NPC не {_refused} ({Tries} раза)");
+                if (++_tries >= _maxTries)
+                    return Fail(_maxTries == 1 ? $"NPC не {_refused}" : $"NPC не {_refused} ({_maxTries} раза)");
                 c.Log.Warning($"{What}: NPC не {_refused} — попробую ещё раз");
                 _stage = Stage.Walk;
                 return DealStep.Going;
