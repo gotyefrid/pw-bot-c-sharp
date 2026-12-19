@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain.Follow;
 using Notes.Core.Brain.Group;
@@ -121,7 +122,7 @@ public static class BotModes
     }
 
     /// <summary>
-    /// Выполнение квестов: сторож пати (хода не занимает: вкладки группы собираются в пати) → выжить → (прервать каст без цели) → драться на высоте моба (летим, а он наземный — сесть) → пет → медитация → открыть счастливые билеты → бой (напавших — первыми, потом моба задания, которого выбрали
+    /// Выполнение квестов: сторож пати (хода не занимает: вкладки группы собираются в пати) → выжить → лечить и воскрешать пати (в группе) → (прервать каст без цели) → драться на высоте моба (летим, а он наземный — сесть) → пет → медитация → открыть счастливые билеты → бой (напавших — первыми, потом моба задания, которого выбрали
     /// задания; бьёт тем, что настроено в «Общем») → лут (как настроен; он же возвращает бой к поиску после убийства) → задания по
     /// плану: найти моба цели и подойти к нему, копать ресурс цели, дойти до места, ходить «умно», брать и сдавать у NPC. Окна, которые
     /// открыла игра (задание-сообщение), — перед заданиями: один вариант — ответить им, несколько — закрыть (<see cref="GameDialogBehavior"/>).
@@ -143,9 +144,12 @@ public static class BotModes
     {
         var quests = new QuestBehavior(guide, team, groups);
         var revival = new Revival(leaders, c => groups.GroupOf(c.World.Host.Name) is { Length: > 0 } group ? groups.ReviveWaitOf(group) : TimeSpan.Zero);
+        // Лечить пати — только в группе, когда в заданиях двое и больше (механика общая, включается режимом)
+        var heal = new PartyHealBehavior(leaders, c => groups.GroupOf(c.World.Host.Name) is { Length: > 0 } group
+                                                       && team.Of(groups.Members(group).Select(m => m.Nick), c.Now).Count >= 2);
         return new BotBrain(context,
             [new PartyKeeperBehavior(leaders, groups), new DeathReturnBehavior(reviveOnly: c => groups.GroupOf(c.World.Host.Name).Length > 0, revival: revival),
-             new SurvivalBehavior(), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true), new LootBehavior(),
+             new SurvivalBehavior(), heal, new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true), new LootBehavior(),
              new GameDialogBehavior(), quests],
             main: quests);
     }

@@ -36,6 +36,14 @@ public class BotModesTests
 
     // Точка старта и центр фарма — только у «Бить мобов»: в остальных режимах спросить её не у кого
     [Fact]
+    public void OnlyQuestsHealTheParty()
+    {
+        Assert.NotNull(Create(BotMode.LevelUp).Part<PartyHealBehavior>());
+        foreach (var mode in new[] { BotMode.FarmMobs, BotMode.GatherResources, BotMode.Follow, BotMode.Clicker })
+            Assert.Null(Create(mode).Part<PartyHealBehavior>());
+    }
+
+    [Fact]
     public void OnlyFarmMobsHasFarmHome()
     {
         Assert.NotNull(Create(BotMode.FarmMobs).Part<FarmHome>());

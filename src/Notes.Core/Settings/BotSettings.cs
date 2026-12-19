@@ -30,10 +30,11 @@ public sealed class BotSettings
     private RepairSettings _repair = new();
     private FollowSettings _follow = new();
     private WalkSettings _walk = new();
+    private PartyHealSettings _partyHeal = new();
 
     public BotSettings()
     {
-        foreach (var part in new SettingsPart[] { _target, _combat, _loot, _potions, _meditation, _pet, _route, _clicker, _quests, _expDrain, _repair, _follow, _walk })
+        foreach (var part in new SettingsPart[] { _target, _combat, _loot, _potions, _meditation, _pet, _route, _clicker, _quests, _expDrain, _repair, _follow, _walk, _partyHeal })
             part.PropertyChanged += PartChanged;
     }
 
@@ -75,6 +76,9 @@ public sealed class BotSettings
 
     /// <summary>Наш путь: прыжки, обход агра, телепорт в дальнем пути.</summary>
     public WalkSettings Walk { get => _walk; set => Part(ref _walk, value); }
+
+    /// <summary>Лечение и воскрешение участников пати (лекарь: жрец, мистик).</summary>
+    public PartyHealSettings PartyHeal { get => _partyHeal; set => Part(ref _partyHeal, value); }
 
     /// <summary>Группа вкладок: собираются в пати и держат её (режим «Выполнение квестов»).</summary>
 
@@ -181,6 +185,8 @@ public sealed class BotSettings
         Repair ??= new();
         Follow ??= new();
         Walk ??= new();
+        PartyHeal ??= new();
+        PartyHeal.Rows = HealRow.Clean(PartyHeal.Rows);
 
         Target.MobNames = MobNameFilter.Clean(Target.MobNames);
         Target.MobTimeoutSeconds = Clamp(Target.MobTimeoutSeconds, 10, 3600);
@@ -905,6 +911,51 @@ public enum LootListMode
     OnlyListed,
     /// <summary>Чёрный список: всё, кроме предметов из списка.</summary>
     ExceptListed,
+}
+
+/// <summary>
+/// Лечение пати: строки сверху вниз, как связка скиллов, — скилл и порог HP участника; бот берёт первую строку, у которой есть кого
+/// лечить (HP ниже порога) и скилл готов (<see cref="Brain.PartyHeal"/>). Строк нет — строки по умолчанию для сервера (профиль,
+/// <see cref="Profiles.ClassSkills.Heal"/>). Воскрешать — скиллом воскрешения из профиля (<see cref="Profiles.ClassSkills.Revive"/>).
+/// </summary>
+public sealed class PartyHealSettings : SettingsPart
+{
+    private bool _enabled = true;
+    /// <summary>Лечить участников пати (и себя) строками <see cref="Rows"/>.</summary>
+    public bool Enabled { get => _enabled; set => Set(ref _enabled, value); }
+
+    private List<HealRow> _rows = [];
+    /// <summary>Строки лечения по порядку; пусто — по умолчанию для сервера.</summary>
+    public List<HealRow> Rows { get => _rows; set => Set(ref _rows, value); }
+
+    private bool _revive = true;
+    /// <summary>Воскрешать погибших участников пати.</summary>
+    public bool Revive { get => _revive; set => Set(ref _revive, value); }
+}
+
+/// <summary>Строка лечения: скилл <see cref="SkillId"/> — участнику пати, у кого HP ниже <see cref="Below"/> %.</summary>
+public sealed class HealRow
+{
+    public int SkillId { get; set; }
+
+    /// <summary>Название скилла, запомненное при выборе: для окна и лога, когда перс не в игре.</summary>
+    public string SkillName { get; set; } = "";
+
+    /// <summary>Порог: лечить того, у кого HP ниже стольких процентов.</summary>
+    public int Below { get; set; } = 70;
+
+    /// <summary>Выключенная строка пропускается.</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>«Воодушевление» — по запомненному названию; названия нет — «скилл 115».</summary>
+    [Newtonsoft.Json.JsonIgnore]
+    public string Title => SkillName.Length > 0 ? $"«{SkillName}»" : $"скилл {SkillId}";
+
+    /// <summary>Без пустых строк, порог — 1…100.</summary>
+    public static List<HealRow> Clean(IEnumerable<HealRow?>? rows)
+        => (rows ?? []).Where(r => r is not null && r.SkillId > 0)
+            .Select(r => new HealRow { SkillId = r!.SkillId, SkillName = r.SkillName?.Trim() ?? "", Below = Math.Max(1, Math.Min(100, r.Below)), Enabled = r.Enabled })
+            .ToList();
 }
 
 public sealed class PotionSettings : SettingsPart
