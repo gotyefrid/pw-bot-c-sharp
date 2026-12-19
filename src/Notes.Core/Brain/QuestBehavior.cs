@@ -529,7 +529,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
                 Status = $"задания: жду — {string.Join(", ", waits)}";
                 return null;
             }
-            step = firsts.FirstOrDefault(s => s.Kind != QuestStepKind.Wait && (s.Kind == QuestStepKind.Take || Taken(c, s.Quest)) && !Skipped(c, s.Quest));
+            step = firsts.FirstOrDefault(s => s.Kind != QuestStepKind.Wait && (s.Kind == QuestStepKind.Take || Taken(c, s.Quest)) && !Skipped(c, s.Quest)
+                                              && !(s.Kind == QuestStepKind.TurnIn && _blocked.ContainsKey(s.Quest.Id)));
         }
 
         if (step is not null && (step.Kind, step.Quest.Id) != _current)
@@ -551,7 +552,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     {
         QuestStepKind.Take when s.Place is { Kind: QuestPlaceKind.Delivery } zone => zone.At is not null && !_refused.ContainsKey(s.Quest.Id),
         QuestStepKind.Take => NpcKnown(c, (_options.TryGetValue(s.Quest.Id, out var option) ? option : s.Quest).GiverNpc) && !Later(c, s.Quest.Id),
-        QuestStepKind.TurnIn => Taken(c, s.Quest) && (s.Along || !Skipped(c, s.Quest)) && NpcKnown(c, s.Quest.AwardNpc) && !Later(c, s.Quest.Id),
+        QuestStepKind.TurnIn => Taken(c, s.Quest) && (s.Along || !Skipped(c, s.Quest)) && NpcKnown(c, s.Quest.AwardNpc) && !Later(c, s.Quest.Id)
+                                && !_blocked.ContainsKey(s.Quest.Id),
         QuestStepKind.Do => Taken(c, s.Quest) && !Skipped(c, s.Quest) && Knows(s.Quest.Goal) && !_blocked.ContainsKey(s.Quest.Id) && !Later(c, s.Quest.Id)
                             && (s.Quest.Goal != QuestGoals.Reach || s.Place?.At is not null),
         _ => false,
@@ -1617,7 +1619,15 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
                 _offers = null;
                 return true;
             }
-            return c.RequestStop($"NPC не {(_dealAccept ? "даёт" : "принимает")} задание {_dealTask} ({DealTries} раза) — останавливаюсь");
+            // Сдачу не принимает — не стоим: задание в «не брать» (в настройки персонажа — через окно), до конца запуска не трогаем, дальше другие
+            var name = NameOf(c, _dealTask).Trim();
+            _blocked[_dealTask] = new Hold(name, $"NPC не принимает сдачу ({DealTries} раза) — в «не брать»", null);
+            _plan = null;
+            if (name.Length > 0)
+                _guide.Orders.NeverTake?.Invoke(name);
+            c.Alarm($"quest-turn-in-{_dealTask}",
+                $"NPC не принимает задание {Title(quests, _dealTask)} ({DealTries} раза) — {(name.Length > 0 ? "в «не брать», " : "")}иду к другим заданиям");
+            return true;
         }
         else
         {
@@ -1649,11 +1659,16 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     }
 
     // Цель по мобу выполнена: с него падает предмет — хватает ли их в сумке заданий; иначе — убито ли сколько нужно
+    // Цель без числа («убейте как можно больше за полчаса», ×0): игра засчитывает задание, когда убит хотя бы один — с нулём NPC не
+    // примет. shortcut: игре хватает одного убийства на всё задание, здесь — по одному на каждую такую цель; поправить, если встретится
+    // задание из нескольких целей без числа
+    private static int Wanted(int need) => Math.Max(1, need);
+
     internal static bool Enough(WorldState w, QuestTarget mob)
-        => mob.DropItem != 0 ? w.QuestItemCount(mob.DropItem) >= mob.DropNeed : (mob.Done ?? 0) >= mob.Need;
+        => mob.DropItem != 0 ? w.QuestItemCount(mob.DropItem) >= Wanted(mob.DropNeed) : (mob.Done ?? 0) >= Wanted(mob.Need);
 
     internal static string Progress(WorldState w, QuestTarget mob)
-        => mob.DropItem != 0 ? $"предмет {w.QuestItemCount(mob.DropItem)}/{mob.DropNeed}" : $"{mob.Done ?? 0}/{mob.Need}";
+        => mob.DropItem != 0 ? $"предмет {w.QuestItemCount(mob.DropItem)}/{Wanted(mob.DropNeed)}" : $"{mob.Done ?? 0}/{Wanted(mob.Need)}";
 
     internal static string MobName(WorldState w, uint tid) =>
         w.Npcs.FirstOrDefault(n => n.Tid == tid)?.Name ?? $"моб {tid}";

@@ -155,6 +155,20 @@ public sealed class CharacterTab : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(Summary));
         };
 
+        // Бот просит «не брать» задание (NPC не принимает сдачу) — как команда со страницы заданий: в настройки персонажа и окно
+        QuestOrders.NeverTake = name => UiThread.Run(() =>
+        {
+            try
+            {
+                if (QuestRules.Apply(new QuestRuleCommand("never", true, null, name), Settings.Quests, QuestOrders, _ => null).SettingsChanged)
+                    SettingsChangedOutside();
+                _log.Info($"Бот: «{name}» — в «не брать»");
+            }
+            catch (Notes.Core.Control.ControlException e)
+            {
+                _log.Warning($"Бот: «{name}» в «не брать» не добавлено — {e.Message}");
+            }
+        });
         Pets = new PetsPanel(() => Settings, SettingsEdited);
         Potions = new PotionsPanel(() => Settings, SettingsEdited);
         Develop = new DevelopPanel(() => Settings, SettingsEdited, () => _lastWorld, GearAddons, () => IsRunning,

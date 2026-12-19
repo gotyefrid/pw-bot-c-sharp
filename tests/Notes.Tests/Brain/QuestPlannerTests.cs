@@ -43,6 +43,17 @@ public class QuestPlannerTests
 
     private static string[] Steps(QuestPlan plan) => plan.Steps.Select(s => s.What).ToArray();
 
+    // Цель без числа (×0, «как можно больше за время»): игра засчитывает от одного убийства — до него «убить», не «сдать»
+    [Fact]
+    public void Kill_without_count_needs_one()
+    {
+        var dance = new QuestInfo(9, "Танец", 0, QuestGoals.Kill, Elder, [new QuestTarget(Wolf, 0, 0)], []) { GiverNpc = Elder };
+        _cards[9] = new QuestCard(dance);
+
+        Assert.Equal(["«Танец»: убить", "сдать «Танец»"], Steps(Plan([dance], [])));
+        Assert.Equal(["сдать «Танец»"], Steps(Plan([dance with { Monsters = [new QuestTarget(Wolf, 0, 1)] }], [])));
+    }
+
     [Fact]
     public void Nearest_first_and_same_npc_in_one_visit()
     {

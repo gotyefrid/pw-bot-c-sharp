@@ -57,6 +57,12 @@ public sealed class QuestOrders
     }
 
     public void Clear() => State = QuestOrderState.Empty;
+
+    /// <summary>
+    /// Бот просит положить задание (по названию) в «не брать» персонажа — NPC не принимает сдачу: окно правит его настройки. null — окна
+    /// нет; бот всё равно не трогает задание до конца запуска.
+    /// </summary>
+    public Action<string>? NeverTake { get; set; }
 }
 
 /// <summary>

@@ -837,7 +837,7 @@ public class QuestBehaviorTests
             ],
         };
         _world.AddSkill(329);
-        _world.Quests = [new QuestInfo(5913, "Свирепый волк", 5910, QuestGoals.Kill, Trainer, [new QuestTarget(1047, 0, 0)], [])];
+        _world.Quests = [new QuestInfo(5913, "Свирепый волк", 5910, QuestGoals.Kill, Trainer, [new QuestTarget(1047, 1, 1)], [])];
         AddNpc(0x80104103, Trainer, "Дрессировщик Лисюэ", 3);
 
         Tick();
@@ -1016,9 +1016,12 @@ public class QuestBehaviorTests
         Assert.Equal([$"drive (2000,0; 0,0; h 0,0) дальность 3 — NPC {Elder}"], _actions.Calls);
     }
 
+    // NPC 3 раза не принял сдачу — не стоим: задание в «не брать» (окно), строка в лог, больше его не сдаём, идём к другим
     [Fact]
-    public void NpcDoesNotTakeQuest_TriesAgainThenStops()
+    public void NpcDoesNotTakeQuest_ThreeTimes_NeverTakeAndGoesOn()
     {
+        var never = new List<string>();
+        _orders.NeverTake = never.Add;
         _world.Quests = [KillMoths(10)];
         AddNpc(0x801000FD, Elder, "Старейшина Города Оборотней", 2);
 
@@ -1028,9 +1031,30 @@ public class QuestBehaviorTests
             Tick(1.1);
             Tick(4.1);
         }
+        for (var i = 0; i < 20; i++)
+            Tick(1);
 
         Assert.Equal(3, _actions.Calls.Count(c => c == "return-task 1204"));
-        Assert.NotNull(_stopped);
+        Assert.Equal(["Посетить Город Оборотней"], never);
+        Assert.Contains(_log, e => e.Message == "NPC не принимает задание «Посетить Город Оборотней» (3 раза) — в «не брать», иду к другим заданиям");
+        Assert.DoesNotContain("не принимает", _stopped ?? "");
+    }
+
+    // «Убейте как можно больше за время» (цель ×0): с нулём убитых не сдаём — идём бить; убит один — сдаём
+    [Fact]
+    public void KillAsManyAsPossible_NotReturnedWithZero()
+    {
+        _world.Quests = [new QuestInfo(690, "Танец с волками", 0, QuestGoals.Kill, Elder, [new QuestTarget(Moth, 0, 0)], []) { TimeLimit = 1800 }];
+        AddNpc(0x801000FD, Elder, "Старейшина Города Оборотней", 2);
+
+        Tick();
+        Tick(1.1);
+
+        Assert.DoesNotContain("return-task 690", _actions.Calls);
+        _world.Quests = [_world.Quests[0] with { Monsters = [new QuestTarget(Moth, 0, 1)] }];
+        Tick();
+        Tick(1.1);
+        Assert.Contains("return-task 690", _actions.Calls);
     }
 
     [Fact]
