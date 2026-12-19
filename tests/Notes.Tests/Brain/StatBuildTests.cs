@@ -109,8 +109,12 @@ public sealed class DevelopBehaviorTests
 {
     // Свои и свободные сходятся с уровнем: 44 + 5 + 19 + 7 + 5 = 80 = 4·5 + 5·12
     private readonly FakeWorld _world = new() { Class = 4, Level = 13, StatPoints = 5, Stats = new HostStats(44, 5, 19, 7) };
-    private GearCatalog? _catalog = new(_ => null, item => item.Tid == RingTid ? ["Сила +5", "Ловкость +2"] : [], _ => 0);
-    private const uint RingTid = 700;
+    private const uint RingTid = 700, AgilityRing = 701, StrengthRing = 702;
+    private static readonly Dictionary<uint, string[]> Addons = new()
+    {
+        [RingTid] = ["Сила +5", "Ловкость +2"], [AgilityRing] = ["Ловкость +2"], [StrengthRing] = ["Сила +2"],
+    };
+    private GearCatalog? _catalog = new(_ => null, item => Addons.TryGetValue(item.Tid, out var texts) ? texts : [], _ => 0);
     private readonly FakeActions _actions = new();
     private readonly List<LogEntry> _log = [];
     private readonly BotSettings _settings = new();
@@ -134,14 +138,23 @@ public sealed class DevelopBehaviorTests
         new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1),
         quests: new QuestGuide(new GuidePoints(new Dictionary<int, List<Position>>())), catalog: () => _catalog);
 
-    private void Tick() => Brain.Tick(_world.Wait(0.5).Snapshot());
+    private void Tick(int times = 1)
+    {
+        for (var i = 0; i < times; i++)
+            Brain.Tick(_world.Wait(0.5).Snapshot());
+    }
+
+    // Снимок держится дольше 3 с — бот решает
+    private void Settle() => Tick(8);
 
     private IEnumerable<string> Stats => _actions.Calls.Where(c => c.StartsWith("stats"));
 
     [Fact]
     public void FreePoints_InvestedByBuild_Once()
     {
-        Tick();
+        Tick(5);
+        Assert.Empty(Stats);
+        Tick(3);
         Assert.Equal(["stats 0 0 1 4"], Stats);
         Assert.Contains(_log, e => e.Message == "Вкладываю очки по сценарию «Оборотень: танк, тяжёлая броня»: сила +1, ловкость +4");
         (_world.StatPoints, _world.Stats) = (0, new HostStats(44, 5, 20, 11));
@@ -163,8 +176,7 @@ public sealed class DevelopBehaviorTests
     public void OtherClass_NothingInvested_Logged()
     {
         _world.Class = 3;
-        for (var i = 0; i < 4; i++)
-            Tick();
+        Settle();
         Assert.Empty(Stats);
         Assert.Contains(_log, e => e.Message.Contains("для другого класса"));
     }
@@ -176,7 +188,7 @@ public sealed class DevelopBehaviorTests
     {
         WearRing();
         (_world.Level, _world.Stats) = (21, new HostStats(44, 5, 57, 16));
-        Tick();
+        Settle();
         Assert.Equal(["stats 1 0 3 1"], Stats);
     }
 
@@ -185,7 +197,7 @@ public sealed class DevelopBehaviorTests
     {
         WearRing(broken: true);
         (_world.Level, _world.Stats) = (21, new HostStats(44, 5, 52, 14));
-        Tick();
+        Settle();
         Assert.Equal(["stats 1 0 3 1"], Stats);
     }
 
@@ -194,12 +206,11 @@ public sealed class DevelopBehaviorTests
     public void PointsBeforeLevel_Waits()
     {
         (_world.Level, _world.Stats) = (20, new HostStats(44, 5, 52, 14));
-        for (var i = 0; i < 3; i++)
-            Tick();
+        Settle();
         Assert.Empty(Stats);
         Assert.Contains(_log, e => e.Message.Contains("не сходятся с уровнем 20"));
         _world.Level = 21;
-        Tick();
+        Settle();
         Assert.Equal(["stats 1 0 3 1"], Stats);
     }
 
@@ -209,8 +220,7 @@ public sealed class DevelopBehaviorTests
         WearRing();
         _catalog = null;
         (_world.Level, _world.Stats) = (21, new HostStats(44, 5, 57, 16));
-        for (var i = 0; i < 3; i++)
-            Tick();
+        Settle();
         Assert.Empty(Stats);
         Assert.Contains(_log, e => e.Message.Contains("свойства надетых вещей не прочитать"));
     }
@@ -219,14 +229,30 @@ public sealed class DevelopBehaviorTests
     public void ClassUnknown_NothingInvested_Logged()
     {
         _world.Class = null;
-        for (var i = 0; i < 3; i++)
-            Tick();
+        Settle();
         Assert.Empty(Stats);
         Assert.Contains(_log, e => e.Message == "Очки не вкладываю: класс персонажа неизвестен");
     }
 
-    private void WearRing(bool broken = false)
-        => _world.Equipment.Add(new InventoryItem(20, RingTid, 0, 1, null, null)
+    // Сменил кольцо «Ловкость +2» на «Сила +2»: надетое уже новое, характеристики от сервера ещё старые (52/16). Сумма та же —
+    // предохранитель пропустил бы, и вышло бы «сила +5» вместо «сила +3, ловкость +1, выносливость +1». Ждём, пока снимок устоится
+    [Fact]
+    public void GearSwapped_StatsLate_WaitsForSteadySnapshot()
+    {
+        WearRing(tid: AgilityRing);
+        (_world.Level, _world.Stats) = (21, new HostStats(44, 5, 52, 16));
+        Tick(4);
+        _world.Equipment.Clear();
+        WearRing(tid: StrengthRing);
+        Tick(4);
+        Assert.Empty(Stats);
+        _world.Stats = new HostStats(44, 5, 54, 14);
+        Settle();
+        Assert.Equal(["stats 1 0 3 1"], Stats);
+    }
+
+    private void WearRing(bool broken = false, uint tid = RingTid)
+        => _world.Equipment.Add(new InventoryItem(20, tid, 0, 1, null, null)
             { Addons = [new ItemAddon(441, [5])], MaxDurability = 100, Durability = broken ? 0 : 100 });
 
     [Fact]
@@ -236,7 +262,7 @@ public sealed class DevelopBehaviorTests
         Tick();
         Assert.Empty(Stats);
         _world.NpcDialogOpen = false;
-        Tick();
+        Settle();
         Assert.Single(Stats);
     }
 }

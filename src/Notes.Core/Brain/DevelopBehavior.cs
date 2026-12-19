@@ -3,6 +3,7 @@ using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain.Develop;
 using Notes.Core.Logging;
+using Notes.Core.World;
 
 namespace Notes.Core.Brain;
 
@@ -12,15 +13,20 @@ namespace Notes.Core.Brain;
 /// ничего (вложенное не вынуть). Вне боя, не посреди другого дела и разговора с NPC. Не вышло — снова через <see cref="FailPause"/>.
 /// Игра показывает характеристики с вещами: считаем от своих (<see cref="StatBuild.Own"/>) и вкладываем, только если свои и свободные
 /// сходятся с уровнем (<see cref="StatBuild.Total"/>) — иначе бонус не тот (комплект, баф, свойство без текста) или уровень и очки
-/// пришли разными пакетами и снимок между ними.
+/// пришли разными пакетами и снимок между ними. И только когда уровень, очки, характеристики и надетое не менялись <see cref="Steady"/>:
+/// сменённая вещь видна сразу, а характеристики с её бонусом приходят следом.
 /// </summary>
 public sealed class DevelopBehavior(Func<StatBuilds>? builds = null) : IBehavior
 {
     private static readonly TimeSpan FailPause = TimeSpan.FromMinutes(1);
+    // Сколько снимок должен держаться: вещь сменили — надетое в снимке сразу новое, а характеристики сервер присылает следом
+    private static readonly TimeSpan Steady = TimeSpan.FromSeconds(3);
 
     private readonly Func<StatBuilds> _builds = builds ?? (() => StatBuilds.Default);
     private AddStatsAction? _sent;
     private DateTime _retryAt;
+    private string? _seen;
+    private DateTime _seenAt;
 
     public string Name => "развитие";
     public string? Status { get; private set; }
@@ -39,8 +45,13 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null) : IBehavior
                 return true;
             }
         }
+        // Уровень, очки, характеристики и надетое: сменилось что-то — ждём Steady (в любом состоянии, чтобы смена во время боя тоже считалась)
+        var seen = $"{w.Host.Level}|{w.Host.StatPoints}|{w.Host.Stats}|"
+            + string.Join(";", w.Equipment.Select(i => $"{i.Slot}:{i.Tid}:{i.Addons.Count}:{GearCompare.Broken(i)}"));
+        if (seen != _seen)
+            (_seen, _seenAt) = (seen, c.Now);
         var id = c.Settings.Develop.StatBuild;
-        if (id.Length == 0 || c.Now < _retryAt || w.Host.StatPoints is not { } free || free <= 0 || w.Host.Stats is not { } stats
+        if (id.Length == 0 || c.Now < _retryAt || c.Now - _seenAt < Steady || w.Host.StatPoints is not { } free || free <= 0 || w.Host.Stats is not { } stats
             || c.Aggressor is not null || c.Fight.Busy || w.NpcDialogOpen == true || c.InMiddle is not null)
             return false;
 
@@ -93,5 +104,5 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null) : IBehavior
         _retryAt = c.Now + FailPause;
     }
 
-    public void Reset() => (_sent, _retryAt, Status) = (null, DateTime.MinValue, null);
+    public void Reset() => (_sent, _retryAt, _seen, Status) = (null, DateTime.MinValue, null, null);
 }
