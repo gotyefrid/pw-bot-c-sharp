@@ -198,6 +198,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     public string Name => "задания";
     public string? Status { get; private set; }
 
+    // Что делали на прошлом ходу — для табло группы: Status в начале хода сброшен, а факты кладутся раньше, чем он станет новым
+    private string? _doing;
+
     public QuestReport? Report => _report;
 
     /// <summary>
@@ -227,6 +230,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
 
     private bool Step(BrainContext c)
     {
+        _doing = Status ?? _doing;
         Status = null;
         c.Executor.Control.Requests.Quests = true;
         var quests = c.World.Quests;
@@ -840,7 +844,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         var settings = c.Settings.Quests;
         var held = _report is { } report ? report.Deferred.Concat(report.NotTaken).ToList() : [];
         _facts = QuestFacts.Of(c.World, Firsts(plan), s => CanDo(c, s), _refusedCodes, held,
-            q => QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)), TeamCard, Status) with { Digging = _mineId };
+            q => QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)), TeamCard, Status ?? _doing) with { Digging = _mineId };
         _team.Publish(_facts);
 
         var group = _groups?.GroupOf(me) ?? "";

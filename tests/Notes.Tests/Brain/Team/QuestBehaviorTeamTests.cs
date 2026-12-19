@@ -384,6 +384,19 @@ public class QuestBehaviorTeamTests
         Assert.Contains("Гамма погиб", _team.Stopped("1"));
     }
 
+    // Что делает участник — на табло (для страницы группы): не пусто, хотя статус в начале хода сбрасывается
+    [Fact]
+    public void Facts_HaveWhatMemberDoes()
+    {
+        var alpha = Add("Альфа", 0x100, Spot);
+        Add("Бета", 0x200, Spot);
+        Add("Гамма", 0x300, Spot);
+        for (var i = 0; i < 4; i++)
+            Round();
+
+        Assert.All(_team.Of(Roster, alpha.World.Time), f => Assert.False(string.IsNullOrEmpty(f.Doing)));
+    }
+
     [Fact]
     public void GroupWaitsForTeammate_NotTurnedInAlone()
     {
