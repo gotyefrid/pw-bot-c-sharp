@@ -21,7 +21,7 @@ public sealed class DriveRefusals
     private const float Near = 10f, Moved = 3f;
 
     // Начало причины «дошёл» у водителя, когда цель недостижима и он довёл до ближайшего места
-    private const string Nearest = "ближе нельзя";
+    internal const string Nearest = "ближе нельзя";
 
     private sealed class Refusal(string what, bool air, Position goal, Position from, string why, DateTime until)
     {

@@ -105,9 +105,11 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     // Ждём у единственного места цели, где пусто: задание, с какого времени, прошлый ход ожидания
     private (int Quest, DateTime Since, DateTime Last)? _empty;
     // Моб цели виден, к нему отказ, мест нет — ждём паузы отказов с Since (Last — последний такой ход); дольше RefusedWait — откладываем
-    // задание; перерыв дольше RefusedGap — счёт заново
+    // задание; перерыв дольше RefusedGap (одна попытка с отказом бывает и дольше 20 с: водитель шёл участками) — счёт заново
     private (int Quest, DateTime Since, DateTime Last)? _refusedWait;
-    private static readonly TimeSpan RefusedWait = TimeSpan.FromSeconds(60), RefusedGap = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan RefusedWait = TimeSpan.FromSeconds(60), RefusedGap = TimeSpan.FromSeconds(60);
+    // Задания, про которые «не пройти — откладываю» уже сказано предупреждением: одиночное берётся снова, дальше — Info
+    private readonly HashSet<int> _refusedTold = [];
     private static readonly TimeSpan SpotWait = TimeSpan.FromSeconds(60);
     // Ожидание прервалось дольше этого (бой, копали) — ждём заново
     private static readonly TimeSpan EmptyGap = TimeSpan.FromSeconds(3);
@@ -640,7 +642,11 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             }
             _refusedWait = null;
             var why = $"к {blocked.Name} не пройти {RefusedWait.TotalSeconds:0} с, других мест нет";
-            c.Log.Warning($"Задание {QuestPlanner.Title(quest)}: {why} — откладываю на {RetryAfter.TotalMinutes:0} мин");
+            var line = $"Задание {QuestPlanner.Title(quest)}: {why} — откладываю на {RetryAfter.TotalMinutes:0} мин";
+            if (_refusedTold.Add(quest.Id))
+                c.Log.Warning(line);
+            else
+                c.Log.Info(line);
             _later[quest.Id] = new Hold(quest.Name, why, c.Now + RetryAfter);
             _plan = null;
             return true;
@@ -1630,16 +1636,19 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
                 _npcFailed = drive.Goal;
             if (c.World.GroundItems.FirstOrDefault(i => i.Id == _mineId) is { } mine && mine.Position == drive.Goal)
                 _badMines.Add(mine.Id);
-            // К месту, где видели ресурс, не дойти — его больше не берём: дальше места из справочника
-            if (_mineSeen is { } seen && seen.At == drive.Goal)
-            {
-                _badMines.Add(seen.Id);
-                _mineSeen = null;
-            }
         }
         if (outcome is { Action: DriveAction done, Status: ActionStatus.Confirmed }
             && c.World.GroundItems.FirstOrDefault(i => i.Id == _mineId) is { } reached && reached.Position == done.Goal)
             _mineReached = reached.Id;
+        // К месту, где видели ресурс, не дойти или «ближе нельзя», а ресурса там не видно — его больше не берём: дальше места из
+        // справочника (виденный рядом на модели — копаем как есть, это выше)
+        if (outcome.Action is DriveAction toSeen && _mineSeen is { } seen && seen.At == toSeen.Goal
+            && (outcome.Status == ActionStatus.Rejected
+                || outcome.Status == ActionStatus.Confirmed && outcome.Details.StartsWith(DriveRefusals.Nearest) && c.World.GroundItems.All(i => i.Id != seen.Id)))
+        {
+            _badMines.Add(seen.Id);
+            _mineSeen = null;
+        }
     }
 
     public void Reset()
@@ -1655,6 +1664,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         _mineReached = 0;
         _mineSeen = null;
         _refusedWait = null;
+        _refusedTold.Clear();
         _refused.Clear();
         _mobWid = 0;
         _highSince = null;

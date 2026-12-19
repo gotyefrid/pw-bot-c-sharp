@@ -1266,6 +1266,29 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void CollectGoal_SeenResourceNearestOnly_ToGuideSpot()
+    {
+        // К месту, где видели ящик, водитель довёл лишь «ближе нельзя», ящика не видно — не туда же снова, а место из справочника
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        _world.HasFlyer = false;
+        HerbsGrowIn(HerbBush);
+        _points[(int)HerbBush] = [new Position(150, 0, 0)];
+        var box = new GroundItem(1, 0xC0100001, HerbBush, GroundItemKind.Resource, new Position(50, 36, 0), "Ящик");
+        _world.Ground.Add(box);
+        Tick();
+        _world.Ground.Remove(box);
+        _world.Position = new Position(-60, 0, 0);
+        Tick();
+
+        Driver.Finish(DriveStatus.Arrived, "ближе нельзя: цель вне сетки");
+        Tick();
+        Tick();
+
+        Assert.Equal("drive (150,0; 0,0; h 0,0) — месту ресурса для «Собрать травы»", _actions.Calls.Last());
+    }
+
+    [Fact]
     public void CollectGoal_SeenResourceGoneAtItsPlace_Forgotten()
     {
         // Пришли к месту, где видели ящик, а его нет (выкопали) — забыть, дальше по справочнику
@@ -1749,6 +1772,27 @@ public class QuestBehaviorTests
 
         Assert.Single(_log, e => e.Message.Contains("не пройти 60 с, других мест нет — откладываю"));
         Assert.Null(_stopped);
+    }
+
+    [Fact]
+    public void KillGoal_RefusedMobSlowly_DefersOnceLoudly()
+    {
+        // Отказ водителя раз в 25 с (шёл участками) — ожидание не сбрасывается; одиночное задание берут снова, и отложено второй
+        // раз — уже не предупреждение
+        _world.Quests = [KillMoths(3)];
+        AddMob(0x80103F1C, Moth, "Мотылёк", 40);
+
+        for (var i = 0; i < 1800; i++)
+        {
+            Tick();
+            if (i % 100 == 0 && Driver.State is { Done: false, Trip: > 0 })
+                Driver.Finish(DriveStatus.Failed, "не дойти: цель в теле");
+        }
+
+        var deferred = _log.Where(e => e.Message.Contains("других мест нет — откладываю")).ToList();
+        Assert.True(deferred.Count >= 2);
+        Assert.Equal(LogLevel.Warning, deferred[0].Level);
+        Assert.All(deferred.Skip(1), e => Assert.Equal(LogLevel.Info, e.Level));
     }
 
     [Fact]
