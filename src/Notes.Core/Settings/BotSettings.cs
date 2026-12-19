@@ -192,6 +192,7 @@ public sealed class BotSettings
         PartyHeal ??= new();
         Develop ??= new();
         Develop.StatBuild = Develop.StatBuild?.Trim() ?? "";
+        Develop.Migrate();
         Develop.SkillBuild = Develop.SkillBuild?.Trim() ?? "";
         PartyHeal.Rows = HealRow.Clean(PartyHeal.Rows);
 
@@ -941,9 +942,20 @@ public enum LootListMode
 /// <summary>Развитие персонажа.</summary>
 public sealed class DevelopSettings : SettingsPart
 {
+    // null — настройки до галочки (см. Migrate); в файл — всегда значение галочки
+    private bool? _autoStats;
+    [JsonProperty("autoStats")]
+    private bool? SavedAutoStats { get => AutoStats; set => _autoStats = value; }
+    /// <summary>Вкладывать свободные очки характеристик самому (вложенное не вынуть, поэтому по умолчанию — нет).</summary>
+    [JsonIgnore]
+    public bool AutoStats { get => _autoStats == true; set => Set(ref _autoStats, value); }
+
     private string _statBuild = "";
-    /// <summary>Сценарий очков характеристик (id из stat-builds.jsonc); пусто — бот очки не вкладывает (вложенное не вынуть).</summary>
+    /// <summary>Сценарий очков характеристик (id из stat-builds.jsonc); пусто — стандартный сценарий класса (<see cref="Brain.Develop.StatBuilds.Standard"/>).</summary>
     public string StatBuild { get => _statBuild; set => Set(ref _statBuild, value); }
+
+    /// <summary>Настройки до галочки: сценарий был выбран — бот вкладывал сам, галочка включена.</summary>
+    internal void Migrate() => _autoStats ??= _statBuild.Length > 0;
 
     private string _skillBuild = "";
     /// <summary>Сценарий скиллов (id из skill-builds.jsonc); пусто — бот скиллы сам не учит.</summary>

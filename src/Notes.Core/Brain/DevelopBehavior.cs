@@ -9,8 +9,9 @@ using Notes.Core.World;
 namespace Notes.Core.Brain;
 
 /// <summary>
-/// Развитие персонажа: свободные очки характеристик — по выбранному сценарию (<see cref="Settings.DevelopSettings.StatBuild"/>,
-/// <see cref="StatBuild.Plan"/>) одним действием <see cref="AddStatsAction"/>. Сценарий не выбран, не найден или другого класса —
+/// Развитие персонажа: свободные очки характеристик, если включено <see cref="Settings.DevelopSettings.AutoStats"/>, — по выбранному
+/// сценарию (<see cref="Settings.DevelopSettings.StatBuild"/>), не выбран — по стандартному сценарию класса (<see cref="StatBuilds.Standard"/>),
+/// <see cref="StatBuild.Plan"/>, одним действием <see cref="AddStatsAction"/>. Галочка выключена, сценарий не найден или другого класса —
 /// ничего (вложенное не вынуть). Вне боя, не посреди другого дела и разговора с NPC. Не вышло — снова через <see cref="FailPause"/>.
 /// Игра показывает характеристики с вещами: считаем от своих (<see cref="StatBuild.Own"/>) и вкладываем, только если свои и свободные
 /// сходятся с уровнем (<see cref="StatBuild.Total"/>) — иначе бонус не тот (комплект, баф, свойство без текста) или уровень и очки
@@ -94,21 +95,28 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null, Func<SkillB
     private bool Points(BrainContext c)
     {
         var w = c.World;
-        var id = c.Settings.Develop.StatBuild;
-        if (id.Length == 0 || c.Now < _retryAt || c.Now - _seenAt < Steady || w.Host.StatPoints is not { } free || free <= 0 || w.Host.Stats is not { } stats
+        if (!c.Settings.Develop.AutoStats || c.Now < _retryAt || c.Now - _seenAt < Steady || w.Host.StatPoints is not { } free || free <= 0 || w.Host.Stats is not { } stats
             || c.Aggressor is not null || c.Fight.Busy || w.NpcDialogOpen == true || c.InMiddle is not null)
             return false;
 
         var all = _builds();
-        if (all.Find(id) is not { } build)
+        var id = c.Settings.Develop.StatBuild;
+        var chosen = id.Length > 0 ? all.Find(id) : null;
+        if (id.Length > 0 && chosen is null)
         {
             c.Say("develop-no-build", all.Problem is { } problem ? $"Очки не вкладываю: {problem}" : $"Очки не вкладываю: сценария «{id}» нет",
                 LogLevel.Warning, 3600);
             return false;
         }
-        if (w.Host.Class is null)
+        if (w.Host.Class is not { } cls)
         {
             c.Say("develop-class", "Очки не вкладываю: класс персонажа неизвестен", LogLevel.Warning, 3600);
+            return false;
+        }
+        if ((chosen ?? all.Standard(cls)) is not { } build)
+        {
+            c.Say("develop-no-build", all.Problem is { } problem ? $"Очки не вкладываю: {problem}" : "Очки не вкладываю: стандартного сценария класса нет",
+                LogLevel.Warning, 3600);
             return false;
         }
         if (w.Host.Class != build.Class)

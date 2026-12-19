@@ -1203,11 +1203,13 @@
         <Border Style="{StaticResource Card}">
           <StackPanel>
             <TextBlock Text="РАЗВИТИЕ" Style="{StaticResource CardTitle}" />
-            <DockPanel Style="{StaticResource SettingRow}">
+            <CheckBox Style="{StaticResource Switch}" Content="Вкладывать очки сам" IsChecked="{Binding Settings.Develop.AutoStats}"
+                      ToolTip="Свободные очки характеристик бот вкладывает сам — в «Выполнении квестов» и «Бить мобов», вне боя. Вложенное не вынуть: выключено — очки не трогает" />
+            <DockPanel Style="{StaticResource SettingRow}" Visibility="{Binding Settings.Develop.AutoStats, Converter={StaticResource Visible}}">
               <TextBlock Text="Очки характеристик" VerticalAlignment="Center" />
               <ComboBox DockPanel.Dock="Right" Width="250" ItemsSource="{Binding Develop.StatBuilds}" DisplayMemberPath="Title"
                         SelectedValuePath="Value" SelectedValue="{Binding Develop.StatBuild}"
-                        ToolTip="Свободные очки бот вкладывает сам по выбранному сценарию — в «Выполнении квестов» и «Бить мобов», вне боя. Вложенное не вынуть: без сценария бот очки не трогает. В списке — сценарии класса персонажа" />
+                        ToolTip="По какому сценарию вкладывать. Не выбран — стандартный сценарий класса. В списке — сценарии класса персонажа" />
             </DockPanel>
             <DockPanel Style="{StaticResource SettingRow}">
               <TextBlock Text="Скиллы" VerticalAlignment="Center" />

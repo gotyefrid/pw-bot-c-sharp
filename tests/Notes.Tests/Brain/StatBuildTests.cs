@@ -120,6 +120,16 @@ public sealed class StatBuildTests
         Assert.Equal(Enumerable.Range(0, 10), builds.All.Select(b => b.Class).Distinct().OrderBy(c => c));
     }
 
+    // У каждого класса — ровно один стандарт («…-standard»): им бот вкладывает, когда сценарий не выбран
+    [Fact]
+    public void EveryClass_HasOneStandard()
+    {
+        var builds = StatBuilds.Load(null);
+        foreach (var cls in Enumerable.Range(0, 10))
+            Assert.Single(builds.All, b => b.Class == cls && b.Id.EndsWith("-standard", StringComparison.Ordinal));
+        Assert.Equal("barbarian-standard", builds.Standard(4)?.Id);
+    }
+
     [Fact]
     public void Embedded_ReadsWithoutProblems()
     {
@@ -216,6 +226,7 @@ public sealed class DevelopBehaviorTests
         _settings.Target.KillMobs = false;
         _settings.Pet.Enabled = false;
         _settings.Potions.MpPercent = 0;
+        _settings.Develop.AutoStats = true;
         _settings.Develop.StatBuild = "barbarian-tank";
     }
 
@@ -249,13 +260,23 @@ public sealed class DevelopBehaviorTests
         Assert.Single(Stats);
     }
 
+    // Галочка выключена — очки не трогаем, даже со сценарием
     [Fact]
-    public void NoBuild_NothingInvested()
+    public void AutoOff_NothingInvested()
+    {
+        _settings.Develop.AutoStats = false;
+        Settle();
+        Assert.Empty(Stats);
+    }
+
+    // Сценарий не выбран — стандарт класса
+    [Fact]
+    public void NoBuild_StandardOfClass()
     {
         _settings.Develop.StatBuild = "";
-        for (var i = 0; i < 4; i++)
-            Tick();
-        Assert.Empty(Stats);
+        Settle();
+        Assert.Single(Stats);
+        Assert.Contains(_log, e => e.Message.StartsWith("Вкладываю очки по сценарию «Танк стандарт»"));
     }
 
     [Fact]

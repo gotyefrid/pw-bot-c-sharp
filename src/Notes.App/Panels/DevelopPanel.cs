@@ -76,7 +76,7 @@ public sealed class DevelopPanel : ObservableObject
 
     private void Fill()
     {
-        Fill(StatBuilds, nameof(StatBuild), "Не выбран — очки не вкладывать", _settings().Develop.StatBuild,
+        Fill(StatBuilds, nameof(StatBuild), "Не выбран — стандарт класса", _settings().Develop.StatBuild,
             Core.Brain.Develop.StatBuilds.Default.All.Select(b => (b.Id, b.Name, b.Class)));
         Fill(SkillBuilds, nameof(SkillBuild), "Не выбран — скиллы не учить", _settings().Develop.SkillBuild,
             Core.Brain.Develop.SkillBuilds.Default.All.Select(b => (b.Id, b.Name, b.Class)));

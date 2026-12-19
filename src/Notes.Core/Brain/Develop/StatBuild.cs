@@ -127,6 +127,9 @@ public sealed class StatBuilds
 
     public StatBuild? Find(string id) => All.FirstOrDefault(b => b.Id == id);
 
+    /// <summary>Стандартный сценарий класса — id «…-standard»; им бот вкладывает, когда сценарий не выбран.</summary>
+    public StatBuild? Standard(int cls) => All.FirstOrDefault(b => b.Class == cls && b.Id.EndsWith("-standard", StringComparison.Ordinal));
+
     /// <summary>Из папки <paramref name="directory"/> (если там есть файл), иначе вшитые.</summary>
     public static StatBuilds Load(string? directory)
     {
