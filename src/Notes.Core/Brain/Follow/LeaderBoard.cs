@@ -29,6 +29,9 @@ public sealed class LeaderBoard
     /// <summary>Столько после сдачи ждём награду в сумке; не пришла (сумка полна) — выбор не узнан.</summary>
     public static readonly TimeSpan RewardWait = TimeSpan.FromSeconds(10);
 
+    /// <summary>Обещание «иду воскрешать» живёт столько после последнего (лекарь ставит его каждый ход).</summary>
+    public static readonly TimeSpan PromiseLife = TimeSpan.FromSeconds(5);
+
     /// <summary>Учитель — NPC не дальше этого от персонажа, когда скилл вырос (говорить можно с ~4 м).</summary>
     public const float TeacherNear = 6f;
 
@@ -45,6 +48,8 @@ public sealed class LeaderBoard
     private readonly object _lock = new();
     private readonly Dictionary<string, WorldState> _worlds = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTime> _questsWanted = new(StringComparer.OrdinalIgnoreCase);
+    // Мёртвый → кто обещал его воскресить и когда последний раз
+    private readonly Dictionary<string, (string Healer, DateTime At)> _promises = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Свежий снимок персонажа. Ника нет (ещё не вошёл в игру) — пропускаем.</summary>
     public void Publish(WorldState world)
@@ -148,5 +153,35 @@ public sealed class LeaderBoard
     {
         lock (_lock)
             return _questsWanted.TryGetValue(nick, out var at) && now - at <= QuestsWish;
+    }
+
+    /// <summary>
+    /// <paramref name="healer"/> идёт воскрешать <paramref name="dead"/> (ставит каждый ход, пока намерен; живёт <see cref="PromiseLife"/>).
+    /// Чужое свежее обещание не перебивает: false — мёртвого уже воскрешает другой.
+    /// </summary>
+    public bool PromiseRevive(string healer, string dead, DateTime now)
+    {
+        lock (_lock)
+        {
+            if (_promises.TryGetValue(dead, out var was) && now - was.At <= PromiseLife && !string.Equals(was.Healer, healer, StringComparison.OrdinalIgnoreCase))
+                return false;
+            _promises[dead] = (healer, now);
+            return true;
+        }
+    }
+
+    /// <summary>Снять своё обещание (передумал: мёртвый встал, лекарь ушёл к живым).</summary>
+    public void DropPromise(string healer, string dead)
+    {
+        lock (_lock)
+            if (_promises.TryGetValue(dead, out var was) && string.Equals(was.Healer, healer, StringComparison.OrdinalIgnoreCase))
+                _promises.Remove(dead);
+    }
+
+    /// <summary>Кто сейчас обещает воскресить <paramref name="dead"/>; null — никто (или обещание старше <see cref="PromiseLife"/>).</summary>
+    public string? Reviver(string dead, DateTime now)
+    {
+        lock (_lock)
+            return _promises.TryGetValue(dead, out var p) && now - p.At <= PromiseLife ? p.Healer : null;
     }
 }
