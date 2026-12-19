@@ -112,9 +112,8 @@ public sealed record StatBuild(string Id, string Name, int Class, IReadOnlyList<
 public sealed class StatBuilds
 {
     public const string FileName = "stat-builds.jsonc";
-    private const string Resource = "Notes.Core.Builds." + FileName;
 
-    private static readonly Lazy<StatBuilds> Shared = new(() => Load(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "builds")));
+    private static readonly Lazy<StatBuilds> Shared = new(() => Load(BuildFile.Folder));
 
     /// <summary>Сценарии бота (вшитые или из папки builds), читаются раз.</summary>
     public static StatBuilds Default => Shared.Value;
@@ -131,26 +130,14 @@ public sealed class StatBuilds
     /// <summary>Из папки <paramref name="directory"/> (если там есть файл), иначе вшитые.</summary>
     public static StatBuilds Load(string? directory)
     {
-        var path = directory is null ? null : Path.Combine(directory, FileName);
-        string json;
         try
         {
-            if (path is not null && File.Exists(path))
-            {
-                using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                json = new StreamReader(file).ReadToEnd();
-            }
-            else
-            {
-                using var stream = typeof(StatBuilds).Assembly.GetManifestResourceStream(Resource)!;
-                json = new StreamReader(stream).ReadToEnd();
-            }
+            return Parse(BuildFile.Read(directory, FileName));
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
             return new StatBuilds([], $"{FileName}: {e.Message}");
         }
-        return Parse(json);
     }
 
     public static StatBuilds Parse(string json)
@@ -210,4 +197,22 @@ public sealed class StatBuilds
         "energy" => Stat.Energy,
         _ => throw new FormatException($"«{id}»: неизвестная характеристика «{name}» (strength, agility, vitality, energy)"),
     };
+}
+
+/// <summary>Файл сценариев: из папки builds рядом с ботом, если он там есть (важнее, как профили), иначе вшитый.</summary>
+internal static class BuildFile
+{
+    public static string Folder => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "builds");
+
+    public static string Read(string? directory, string fileName)
+    {
+        var path = directory is null ? null : Path.Combine(directory, fileName);
+        if (path is not null && File.Exists(path))
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            return new StreamReader(file).ReadToEnd();
+        }
+        using var stream = typeof(BuildFile).Assembly.GetManifestResourceStream("Notes.Core.Builds." + fileName)!;
+        return new StreamReader(stream).ReadToEnd();
+    }
 }

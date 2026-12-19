@@ -192,6 +192,7 @@ public sealed class BotSettings
         PartyHeal ??= new();
         Develop ??= new();
         Develop.StatBuild = Develop.StatBuild?.Trim() ?? "";
+        Develop.SkillBuild = Develop.SkillBuild?.Trim() ?? "";
         PartyHeal.Rows = HealRow.Clean(PartyHeal.Rows);
 
         Target.MobNames = MobNameFilter.Clean(Target.MobNames);
@@ -942,6 +943,10 @@ public sealed class DevelopSettings : SettingsPart
     private string _statBuild = "";
     /// <summary>Сценарий очков характеристик (id из stat-builds.jsonc); пусто — бот очки не вкладывает (вложенное не вынуть).</summary>
     public string StatBuild { get => _statBuild; set => Set(ref _statBuild, value); }
+
+    private string _skillBuild = "";
+    /// <summary>Сценарий скиллов (id из skill-builds.jsonc); пусто — бот скиллы сам не учит.</summary>
+    public string SkillBuild { get => _skillBuild; set => Set(ref _skillBuild, value); }
 }
 
 /// <summary>
