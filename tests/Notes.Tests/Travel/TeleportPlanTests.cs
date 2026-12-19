@@ -50,6 +50,17 @@ public class TeleportPlanTests
     }
 
     [Fact]
+    public void LongWayToMasterWalks()
+    {
+        // До мастера 50 м по прямой, а по оценке водителя — 600 с в обход: телепорт не быстрее
+        var choice = TeleportPlan.Choose(Here, FarGoal, [Master()], 13000, 5, new HashSet<int>(), out var why,
+            toMasters: new Dictionary<int, float> { [1] = 600 });
+
+        Assert.Null(choice);
+        Assert.StartsWith("пешком: телепорт не быстрее заметно", why);
+    }
+
+    [Fact]
     public void RefusedPointIsNotOfferedAgain()
     {
         // Точка у цели не открыта (мастер не перенёс) — другая дальше от цели, чем перс: пешком

@@ -49,10 +49,12 @@ public static class TeleportPlan
     /// <paramref name="open"/> — открытые у перса (null — не знаем: пробуем любую); <paramref name="direct"/> — секунды до цели без
     /// телепорта по оценке водителя (пешком или лётом; null — нет: по прямой × <see cref="Detour"/>); <paramref name="flySpeed"/> — скорость
     /// полёта, если перс полетит (плечи длиннее <see cref="FlightChoice.MinDistance"/> — лётом, со взлётом <see cref="FlightChoice.TakeOffSeconds"/>);
-    /// null — плечи бегом.
+    /// null — плечи бегом; <paramref name="toMasters"/> — секунды до мастеров (tid) по оценке водителя: у них плечо к мастеру — это
+    /// время, а не по прямой (мастер на плато над ущельем: 316 м по прямой — больше 2 км в обход).
     /// </summary>
     public static TeleportChoice? Choose(Position here, Position goal, IEnumerable<TeleportMaster> masters, int? money, float runSpeed,
-        ICollection<int> refused, out string why, IReadOnlyCollection<int>? open = null, float? direct = null, float? flySpeed = null)
+        ICollection<int> refused, out string why, IReadOnlyCollection<int>? open = null, float? direct = null, float? flySpeed = null,
+        IReadOnlyDictionary<int, float>? toMasters = null)
     {
         var speed = Math.Max(1f, runSpeed);
         var walk = direct ?? here.HorizontalDistanceTo(goal) * Detour / speed;
@@ -61,6 +63,7 @@ public static class TeleportPlan
         foreach (var master in masters)
         {
             var toMaster = here.HorizontalDistanceTo(master.At);
+            float? known = toMasters is not null && toMasters.TryGetValue(master.Tid, out var s) ? s : null;
             if (toMaster > MaxToMaster)
                 continue;
             foreach (var point in master.Points)
@@ -72,7 +75,7 @@ public static class TeleportPlan
                     poor = true;
                     continue;
                 }
-                var start = Leg(toMaster, speed, flySpeed) + Overhead;
+                var start = (known ?? Leg(toMaster, speed, flySpeed)) + Overhead;
                 Offer(point, null, start + Leg(point.Position.HorizontalDistanceTo(goal), speed, flySpeed));
                 // Пересадка: мастер у точки и его точка ближе к цели
                 foreach (var next in masters)
@@ -126,6 +129,10 @@ public static class TeleportPlan
         why = $"телепорт: {text}";
         return best with { Why = why };
     }
+
+    /// <summary>Плечо от <paramref name="here"/> до <paramref name="at"/> по прямой, как его считает <see cref="Choose"/>, с.</summary>
+    public static float StraightLeg(Position here, Position at, float runSpeed, float? flySpeed)
+        => Leg(here.HorizontalDistanceTo(at), Math.Max(1f, runSpeed), flySpeed);
 
     // Плечо как его пройдёт бот: длинное лётом (по прямой, со взлётом и посадкой), короткое — бегом с обходами
     private static float Leg(float meters, float runSpeed, float? flySpeed)

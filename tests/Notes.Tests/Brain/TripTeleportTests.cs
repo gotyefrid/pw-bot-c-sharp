@@ -264,11 +264,26 @@ public class TripTeleportTests
     }
 
     [Fact]
+    public void MasterFarByRealPath_GoesOwnWay()
+    {
+        // Мастер в 40 м по прямой, а пешком к нему по оценке водителя 600 с (стоит на плато над ущельем) — не к нему, своим ходом
+        Setup(2300);
+        Driver.Estimates = (from, to) => from.HorizontalDistanceTo(to) > 1000 ? (null, null) : (600f, null);
+
+        Die();
+
+        Assert.DoesNotContain("teleport 2", _actions.Calls);
+        Assert.DoesNotContain(Drives, d => d.Contains("Мастер"));
+        Assert.True(Logged("пешком: телепорт не быстрее заметно"));
+    }
+
+    [Fact]
     public void FlyingShoulders_TeleportWhereRunningOnesWouldWalk()
     {
         // Водитель: своим ходом лётом 80 с (со взлётом 81,5). Плечи бегом (40 и 100 м) — ~53 с, не быстрее на 30 с; лётом — ~43 с
         Setup(2300);
-        Driver.Estimates = (_, _) => (null, 80f);
+        // 80 с — до дальнего места; до мастера в 40 м оценки нет — плечо по прямой
+        Driver.Estimates = (from, to) => from.HorizontalDistanceTo(to) > 1000 ? (null, 80f) : (null, null);
 
         Die();
 
