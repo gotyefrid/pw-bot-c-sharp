@@ -6,6 +6,10 @@
     <Nullable>disable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <NoWarn>$(NoWarn);CS1591;CS0618;CS8632</NoWarn>
+    <!-- Всегда с оптимизацией, и в Debug: JIT 32-битного .NET Framework считает float на x87 — без оптимизации каждое
+         промежуточное значение округляется до float, с ней держится в 80 битах. Сетка и пути на краях выходили другими, и тесты
+         навсетки в Debug падали, хотя бот (Release) идёт иначе -->
+    <Optimize>true</Optimize>
   </PropertyGroup>
 
   <ItemGroup>
