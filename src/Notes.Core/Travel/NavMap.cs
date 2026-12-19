@@ -790,10 +790,22 @@ public sealed class NavMap : IDriveMap, IDisposable
 
     private NavRoute Search(Position from, Position to, NavFilter filter)
     {
+        try
+        {
+            return SearchNodes(from, to, filter);
+        }
+        finally
+        {
+            // Глубокий поиск оставил большой запас узлов (~105 байт на шаг: 163 тыс. шагов — 17 МБ) — отдать сразу (после него
+            // поисков по земле может долго не быть: дальше летим), процесс 32-битный
+            if (_query.Nodes > KeepNodes)
+                _query.Trim(KeepNodes);
+        }
+    }
+
+    private NavRoute SearchNodes(Position from, Position to, NavFilter filter)
+    {
         var clock = Stopwatch.StartNew();
-        // Глубокий поиск оставил большой запас узлов (~105 байт на шаг: 163 тыс. шагов — 17 МБ) — отдать, процесс 32-битный
-        if (_query.Nodes > KeepNodes)
-            _query.Trim(KeepNodes);
         if (Problem(from, "начала", NavRouteStatus.StartOff) is { } startProblem)
             return startProblem;
         if (Problem(to, "цели", NavRouteStatus.GoalOff) is { } goalProblem)
