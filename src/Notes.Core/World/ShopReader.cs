@@ -22,7 +22,8 @@ public sealed record ShopGood(int Page, string? PageTitle, int Slot, int Index, 
 public enum GearKind { Weapon, Armor, Decoration, Rune, Stone }
 
 /// <summary>
-/// Оружие, броня или украшение из справочника: куда надевается (<see cref="EquipSlot"/>, место экипировки; у украшения не читаем),
+/// Оружие, броня или украшение из справочника: куда надевается (<see cref="EquipSlot"/>, место экипировки; у украшения — первое из
+/// <see cref="EquipSlots"/>; -1 — не читается),
 /// кому (маска классов, требования) и что даёт. Урон и защита — средние «от–до»; маг. защита — сумма средних пяти стихий.
 /// </summary>
 public sealed record GearInfo(uint Tid, string? Name, GearKind Kind, int EquipSlot)
@@ -47,6 +48,8 @@ public sealed record GearInfo(uint Tid, string? Name, GearKind Kind, int EquipSl
     public int Mp { get; init; }
     /// <summary>Цена покупки у NPC (из справочника); 0 — не знаем.</summary>
     public int ShopPrice { get; init; }
+    /// <summary>Места экипировки маской (бит = место; у кольца — два); 0 — не читаем (у оружия и брони — только <see cref="EquipSlot"/>).</summary>
+    public uint EquipSlots { get; init; }
 }
 
 /// <summary>
@@ -233,7 +236,7 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
         {
             var size = _records.SizeOf(kind);
             var b = MemoryBlock.Read(memory, record, (int)size);
-            var slot = EquipSlot(b.UInt32(g.SubType));
+            var slot = LowestSlot(EquipMask(b.UInt32(g.SubType)));
             if (slot < 0)
                 return null;
             var req = g.ArmorRequirements;
@@ -261,8 +264,10 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
             var magic = 0;
             for (uint i = 0; i < 5; i++)
                 magic += Average(b, g.DecorationMagicDefences + i * 8);
-            return new GearInfo(tid, RecordName(record), GearKind.Decoration, -1)
+            var mask = g.SubType == 0 ? 0 : EquipMask(b.UInt32(g.SubType));
+            return new GearInfo(tid, RecordName(record), GearKind.Decoration, LowestSlot(mask))
             {
+                EquipSlots = mask,
                 Group = g.MajorType == 0 ? 0 : b.UInt32(g.MajorType),
                 Level = b.Int32(g.DecorationLevel),
                 Classes = b.UInt32(g.DecorationClasses),
@@ -279,12 +284,19 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
         return null;
     }
 
-    // Место экипировки брони — младший бит маски мест в записи её подтипа; -1 — не читается
-    private int EquipSlot(uint subType)
+    // Маска мест экипировки в записи подтипа брони или украшения; 0 — не читается
+    private uint EquipMask(uint subType)
     {
         var g = profile.Gear;
-        if (g.SubTypeEquipMask == 0 || _records.Find(subType, out _) is not { } record
-            || !memory.TryReadUInt32(record + g.SubTypeEquipMask, out var mask) || mask == 0)
+        return g.SubTypeEquipMask != 0 && _records.Find(subType, out _) is { } record && memory.TryReadUInt32(record + g.SubTypeEquipMask, out var mask)
+            ? mask
+            : 0;
+    }
+
+    /// <summary>Место — младший бит маски мест; маски нет — -1.</summary>
+    public static int LowestSlot(uint mask)
+    {
+        if (mask == 0)
             return -1;
         var slot = 0;
         while ((mask & 1) == 0)
