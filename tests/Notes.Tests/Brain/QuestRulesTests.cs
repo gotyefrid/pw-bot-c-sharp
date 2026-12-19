@@ -54,12 +54,14 @@ public class QuestRulesTests
         Add(21, "Поговорить со старейшиной", parent: 20);
         Add(22, "Потерянный змей");
         Add(23, "Первая проба крыльев");
+        Add(24, "Знаменитая Ло Ла");
 
         bool Skipped(int id) => QuestRules.Skipped(Q(id), settings, _orders, ParentOf);
         Assert.True(Skipped(20));
         Assert.True(Skipped(21));
         Assert.True(Skipped(22));
         Assert.False(Skipped(23));
+        Assert.True(Skipped(24));
 
         QuestCommand.Run(JObject.Parse("""{ "do": "now", "id": 22 }"""), settings, _orders, ParentOf);
         Assert.False(Skipped(22));
