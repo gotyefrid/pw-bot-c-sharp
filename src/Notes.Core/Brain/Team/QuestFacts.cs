@@ -66,6 +66,9 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// <summary>Ушёл по своему делу («занят: иду за банками»; <see cref="BrainContext.Errand"/>): группа ждёт его, как выпавшего.</summary>
     public string? Errand { get; init; }
 
+    /// <summary>Дерётся (у боя идёт бой): ведущий охоты не уходит от него искать дальше.</summary>
+    public bool Fighting { get; init; }
+
     /// <summary>Живые мобы в <see cref="MobsRange"/> м от него.</summary>
     public IReadOnlyList<TeamMob> Mobs { get; init; } = [];
 

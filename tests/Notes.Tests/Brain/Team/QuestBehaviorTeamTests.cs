@@ -548,6 +548,94 @@ public class QuestBehaviorTeamTests
         Assert.Contains(alpha.Log, e => e.Message == "Группа 1: «Мотыльки» выполнено у всех — идём сдавать");
     }
 
+    // План 66: место ищет только ведущий охоты (владелец шага); другой «нужный» без цели в виду — к нему, а не по своим местам
+    [Fact]
+    public void Needer_NotLead_NoMobInSight_GoesToLead()
+    {
+        var alpha = Add("Альфа", 0x100, Spot);
+        var beta = Add("Бета", 0x200, new Position(52, 0, 0));
+        for (var i = 0; i < 3; i++)
+            Round();
+        Assert.Equal(TeamPhase.Work, _team.Current("1")!.Phase);
+        Assert.Equal("Альфа", _team.Current("1")!.Candidate.Owner);
+
+        alpha.World.Position = new Position(150, 0, 0);
+        beta.Actions.Calls.Clear();
+        Round();
+        Round();
+
+        Assert.Contains(beta.Actions.Calls, c => c.StartsWith("drive (150,0") && c.Contains("Альфа (выполнить «Мотыльки»)"));
+        Assert.DoesNotContain(beta.Actions.Calls, c => c.Contains("где водятся"));
+    }
+
+    // Моб цели дальше 60 м от ведущего — не беру; напал на меня — беру
+    [Fact]
+    public void MobFarFromLead_NotTaken_UnlessHitsMe()
+    {
+        Add("Альфа", 0x100, Spot);
+        var beta = Add("Бета", 0x200, new Position(80, 0, 0));
+        beta.World.Npcs.Add(Mob(MothB, new Position(125, 0, 0)));
+        for (var i = 0; i < 4; i++)
+            Round();
+        Assert.Equal(TeamPhase.Work, _team.Current("1")!.Phase);
+        Assert.False(beta.Selected(MothB));
+
+        beta.World.Replace(beta.World.Npcs.Single(n => n.Wid == MothB), m => m with { State = NpcState.Attacking, TargetWid = 0x200 });
+        Round();
+        Round();
+        Assert.True(beta.Selected(MothB));
+    }
+
+    // Отстающим не хватает разных мобов — помощник бьёт мобов любого, а не только ведущего
+    [Fact]
+    public void Helper_HitsMobsOfEveryLaggard()
+    {
+        const uint Wolf = 1001, WolfA = 0x80200011;
+        QuestInfo Both(int moths, int wolves) => new(1204, "Мотыльки", 0, QuestGoals.Kill, Elder, [new QuestTarget(Moth, 10, moths), new QuestTarget(Wolf, 10, wolves)], []);
+        var alpha = Add("Альфа", 0x100, Spot);
+        alpha.World.Quests = [Both(3, 10)];
+        var beta = Add("Бета", 0x200, Spot);
+        beta.World.Quests = [Both(10, 2)];
+        var gamma = Add("Гамма", 0x300, new Position(52, 0, 0), quest: false);
+        gamma.World.Npcs.Add(new NpcInfo(WolfA, WolfA, NpcKind.Mob, NpcState.Standing, 0, new Position(60, 0, 0), "Волк", 0) { Tid = (int)Wolf });
+
+        for (var i = 0; i < 4; i++)
+            Round();
+
+        Assert.Equal("Альфа", _team.Current("1")!.Candidate.Owner);
+        Assert.True(gamma.Selected(WolfA));
+    }
+
+    // Ведущему искать дальше, а свой в бою — стоит, пока тот дерётся, но не дольше 30 с
+    [Fact]
+    public void Lead_WaitsWhileMateFights_Max30s()
+    {
+        var alpha = Add("Альфа", 0x100, Spot);
+        void Beta(bool fighting) => _team.Publish(new QuestFacts("Бета", alpha.World.Time, 10, null, Spot, true, [], [], new Dictionary<int, uint>(), [], null)
+            { Wid = 0x200, Fighting = fighting });
+        for (var i = 0; i < 3; i++)
+        {
+            Beta(false);
+            Round();
+        }
+        Assert.Equal(TeamPhase.Work, _team.Current("1")!.Phase);
+
+        alpha.World.Position = new Position(120, 0, 0);
+        alpha.Actions.Calls.Clear();
+        Beta(true);
+        Round();
+        Assert.Contains("жду: Бета в бою", alpha.Brain.Status);
+        Assert.DoesNotContain(alpha.Actions.Calls, c => c.StartsWith("drive"));
+
+        for (var i = 0; i < 4; i++)
+        {
+            Beta(true);
+            Round(10);
+        }
+        Assert.DoesNotContain("жду: Бета в бою", alpha.Brain.Status);
+        Assert.Contains(alpha.Actions.Calls, c => c.StartsWith("drive"));
+    }
+
     [Fact]
     public void PartyCredit_Logged()
     {
