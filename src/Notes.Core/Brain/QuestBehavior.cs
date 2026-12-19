@@ -701,9 +701,13 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
 
         Status += $" — {resource.Name}";
         // В полёте дальность копания — по прямой с высотой. Пешком подошли под ресурс, а он выше дальности (в небе, на уступе) —
-        // лётом: водитель взлетит сам
+        // лётом: водитель взлетит сам. Но под ресурсом на мосту (плите) — ещё не подошли: его пол — другой этаж, до него ведёт
+        // водитель (ящик на мосту у входа в город: место из справочника — земля под мостом)
         var flying = w.Host.Flying == true;
-        var reached = flying ? resource.Offset.Direct <= Reach.Gather : resource.Offset.WithinOnFoot(Reach.Gather, NpcStop);
+        var reached = flying
+            ? resource.Offset.Direct <= Reach.Gather
+            : resource.Offset.WithinOnFoot(Reach.Gather, NpcStop)
+              && (resource.Offset.Direct <= Reach.Gather || !Reach.OtherFloor(c.Land, w.Host.Position, resource.Position));
         var lift = !flying && reached && resource.Offset.Vertical > Reach.Gather && w.HasFlyer != false && c.Runner.Capabilities.Has(Capability.FlyTo);
         if (!reached || lift)
             return DriveWalk.To(c, resource.Position, new DriveOptions { Reach = Reach.Gather, What = resource.Name, Air = lift ? new AirCosts() : null }, choose: !lift);

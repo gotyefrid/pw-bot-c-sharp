@@ -1115,6 +1115,39 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void CollectGoal_UnderResourceOnBridge_WalksUpToBridgeNotDigsFromBelow()
+    {
+        // Ящик на мосту (настил на 36 м выше земли), место из справочника — земля под ним; полётника нет. Стоим под ящиком — это не
+        // «дошёл»: копать снизу нельзя, водитель ведёт к ящику на мост
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        _world.HasFlyer = false;
+        _land = FakeLand.Flat(0, null, Bricks.Box(-20, -4, 35, 20, 4, 36));
+        HerbsGrowIn(HerbBush);
+        _world.Ground.Add(new GroundItem(1, 0xC0100001, HerbBush, GroundItemKind.Resource, new Position(1, 36, 0), "Ящик"));
+
+        Tick();
+
+        Assert.Equal(["drive (1,0; 0,0; h 36,0) дальность 3,5 — Ящик"], _actions.Calls);
+    }
+
+    [Fact]
+    public void CollectGoal_UnderResourceOnBridgeWithFlyer_DoesNotTakeOffUnderBridge()
+    {
+        // С полётником — то же: на мост пешком или лётом решает выбор полёта, а не «взлететь из-под моста»
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        _land = FakeLand.Flat(0, null, Bricks.Box(-20, -4, 35, 20, 4, 36));
+        HerbsGrowIn(HerbBush);
+        _world.Ground.Add(new GroundItem(1, 0xC0100001, HerbBush, GroundItemKind.Resource, new Position(1, 36, 0), "Ящик"));
+
+        Tick();
+
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather"));
+        Assert.Contains(_actions.Calls, c => c.StartsWith("drive (1,0; 0,0; h 36,0)"));
+    }
+
+    [Fact]
     public void CollectGoal_OnlySpotEmpty_WaitsThereWithoutDrivingThenDefers()
     {
         // У единственного места ресурса пусто: не «долетать» к нему каждый ход, подождать и отложить задание
