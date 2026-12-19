@@ -631,6 +631,26 @@ public class GroundDriveTests
     }
 
     [Fact]
+    public void TooLongSearchAsksDeepAndTakesItsRoute()
+    {
+        // Обычный поиск упёрся в предел (подъём на плато в обход) — путь «до лучшего места» не берём, сразу глубокий: он находит путь
+        ScriptMap map = null!;
+        map = new ScriptMap
+        {
+            Path = from => map.Costs?.MaxIterations > new NavCosts().MaxIterations
+                ? ScriptMap.Route(from, NavRouteStatus.Found, 1, (100, 0))
+                : ScriptMap.Route(from, NavRouteStatus.TooLong, 1, (from.X + 1, 0)),
+        };
+        var drive = new GroundDrive(map, Bricks.Flat(0), At(100, 0));
+        var run = new DriveRun(drive, new FakeBody(Bricks.Flat(0), At(0, 0)));
+
+        var state = run.Go(40);
+
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{run.Text}");
+        Assert.DoesNotContain(run.Log, l => l.Contains("не посчитался"));
+    }
+
+    [Fact]
     public void TooLongSearchWithoutProgressFailsAtOnce()
     {
         // Цель недостижима, поиск не укладывается: лучшее место всегда одно — дошли до него, путь заново оттуда не ближе к цели —

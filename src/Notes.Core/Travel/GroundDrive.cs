@@ -295,6 +295,10 @@ public sealed class GroundDrive : IDrive
     // Последний ответ «ближайшее место» (Nearest): к чему спрошен, версия сетки при вопросе и когда принят; null — ответ был другой
     private ((Position Goal, Position Leg) Ask, int Version, DateTime At)? _nearest;
     private int _planVersion;
+    // Обычный поиск к этой цели и точке участка упёрся в предел — дальше к ним глубокий (NavCosts.Deep), пересчёт не чаще DeepReplan
+    private (Position Goal, Position Leg)? _deepAsk;
+    private bool _planDeep;
+    private static readonly TimeSpan DeepReplan = TimeSpan.FromSeconds(5);
     private bool _planForce, _force;
     // Цель сдвинулась (MoveGoal): новый путь — без строки в лог, старый держим до него
     private bool _planMoved, _moved;
@@ -477,9 +481,10 @@ public sealed class GroundDrive : IDrive
             _map.Want(at);
             return;
         }
-        (_planForce, _planMoved, _force, _moved, _nextPlan) = (_force, _moved, false, false, now + Replan);
+        _planDeep = _deepAsk is { } deep && deep == (_goal, _leg);
+        (_planForce, _planMoved, _force, _moved, _nextPlan) = (_force, _moved, false, false, now + (_planDeep ? DeepReplan : Replan));
         _planVersion = _map.Version;
-        _plan = _map.FindPath(at, _leg, _costs);
+        _plan = _map.FindPath(at, _leg, _planDeep ? _costs.Deep : _costs);
         _planAsk = (_goal, _leg);
         _planOld = _status == DriveStatus.Walking && _route is not null && !_planForce
             ? _map.RouteCost(at, _route.Points.Skip(_next).ToList(), _costs)
@@ -524,6 +529,13 @@ public sealed class GroundDrive : IDrive
             return;
         }
 
+        // Обычный поиск упёрся в предел (обход горы, подъём на плато) — сразу глубокий; путь «до лучшего места» не берём: по нему перс
+        // уходил в тупик и бродил минутами, а глубокий находил путь
+        if (route.Status == NavRouteStatus.TooLong && !_planDeep)
+        {
+            (_deepAsk, _force, _moved) = (_planAsk, true, _moved || moved);
+            return;
+        }
         _nearest = route.Status == NavRouteStatus.Nearest && route.HasPath ? (_planAsk, _planVersion, now) : null;
         switch (route.Status)
         {

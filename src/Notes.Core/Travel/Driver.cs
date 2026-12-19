@@ -152,7 +152,8 @@ public sealed class Driver : IDriver, IDisposable
             if (margin is { } m)
                 _map.SetMobs(world.Mobs, m);
         }
-        var ground = _map.FindPath(from, to, (_costs ?? new NavCosts()).WithSpeeds(host?.Run, host?.Swim));
+        // Оценка — раз на решение (лететь ли, телепорт ли): глубоким поиском, обычный режет обходы гор («пути нет», а он есть)
+        var ground = _map.FindPath(from, to, (_costs ?? new NavCosts()).WithSpeeds(host?.Run, host?.Swim).Deep);
         var mobs = world?.Mobs ?? [];
         var air = _air is { } nav
             ? Task.Run(() => nav.FindPath(from, to, mobs, new AirCosts { FlySpeed = host?.Fly ?? new AirCosts().FlySpeed }))

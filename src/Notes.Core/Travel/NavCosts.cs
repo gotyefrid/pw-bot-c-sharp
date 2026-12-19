@@ -59,6 +59,15 @@ public sealed record NavCosts
     public TimeSpan MaxTime { get; init; } = TimeSpan.FromMilliseconds(300);
 
     /// <summary>
+    /// Глубокий поиск — когда обычный упёрся в предел, и для оценок: подъём из ущелья на плато в обход (1.4.6) — 163 тыс. шагов,
+    /// 170 мс; обычные пересчёты раз в 0,5 с так дорого не считают.
+    /// </summary>
+    public NavCosts Deep => this with { MaxIterations = DeepIterations, MaxTime = DeepTime };
+
+    public const int DeepIterations = 1_000_000;
+    public static readonly TimeSpan DeepTime = TimeSpan.FromSeconds(1);
+
+    /// <summary>
     /// Цель ближе этого (по горизонтали) к сетке — путь до сетки и последний отрезок напрямик (ресурс у стены); дальше — «до ближайшего
     /// места», м. Цель внутри коробки NPC не прилипает: до ближайшего места, а не напрямик в него.
     /// </summary>
