@@ -67,7 +67,12 @@ public sealed class WayTeleport
         }
     }
 
-    public void OnOutcome(ActionOutcome outcome) => _ride.OnOutcome(outcome);
+    /// <summary>Итог действия мозга (все): к мастеру не дошли — считает поездка; чужие походы (посадка, бой) не в счёт.</summary>
+    public void OnOutcome(ActionOutcome outcome)
+    {
+        if (outcome.Action is DriveAction drive && _ride.MasterAt == drive.Goal)
+            _ride.OnOutcome(outcome);
+    }
 
     public void Reset()
     {

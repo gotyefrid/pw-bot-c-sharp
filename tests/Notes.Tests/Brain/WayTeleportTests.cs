@@ -72,4 +72,22 @@ public sealed class WayTeleportTests
         Assert.Equal(ToMaster, LastDrive);
     }
 
+    [Fact]
+    public void ForeignDriveFails_NotCountedAsMasterUnreachable()
+    {
+        Tick();
+        Assert.Equal(ToMaster, LastDrive);
+
+        // Чужой поход (посадка боя) не удался трижды — к мастеру идём дальше
+        for (var i = 0; i < 3; i++)
+            _context.Teleport.OnOutcome(new ActionOutcome(new DriveAction(new Position(5, 0, 0), new DriveOptions()), ActionStatus.Rejected, "посадка", TimeSpan.Zero));
+        Tick();
+        Assert.DoesNotContain(_log, e => e.Message.Contains("не дойти"));
+
+        // Поход к самому мастеру не удался трижды — мастера для нас нет
+        for (var i = 0; i < 3; i++)
+            _context.Teleport.OnOutcome(new ActionOutcome(new DriveAction(new Position(60, 0, 0), new DriveOptions()), ActionStatus.Rejected, "нет пути", TimeSpan.Zero));
+        Tick();
+        Assert.Contains(_log, e => e.Message.Contains("к Мастер не дойти"));
+    }
 }

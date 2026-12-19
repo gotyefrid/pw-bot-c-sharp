@@ -47,6 +47,9 @@ public sealed class TeleportRide
     /// <summary>Последний телепорт был до пересадки: у точки решить ещё раз (<see cref="Begin"/>) — к тамошнему мастеру.</summary>
     public bool More { get; private set; }
 
+    /// <summary>Где мастер, к которому идём (по файлу клиента); null — телепорт не выбран.</summary>
+    public Position? MasterAt => _choice?.Master.At;
+
     /// <summary>Говорим с мастером: окно NPC — наше, его не трогают.</summary>
     public bool Talking => _deal is not null;
 
