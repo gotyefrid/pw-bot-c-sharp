@@ -43,6 +43,8 @@ public class GroupCommandTests
         var wait = Parse("""{ "do": "wait", "group": 1, "minutes": 15 }""");
         Assert.Equal((15, true), (wait.Minutes, wait.Changes));
         Assert.Equal((GroupDo.Gather, 20), (Parse("""{ "do": "gather", "group": 1, "meters": 20 }""").Do, Parse("""{ "do": "gather", "group": 1, "meters": 20 }""").Meters));
+        Assert.Equal((GroupDo.Revive, 90), (Parse("""{ "do": "revive", "group": 1, "seconds": 90 }""").Do, Parse("""{ "do": "revive", "group": 1, "seconds": 90 }""").Seconds));
+        Assert.Equal(0, Parse("""{ "do": "revive", "group": 1, "seconds": 0 }""").Seconds);
     }
 
     [Theory]
@@ -58,6 +60,9 @@ public class GroupCommandTests
     [InlineData("""{ "do": "start" }""", "номер группы")]
     [InlineData("""{ "do": "wait", "group": 1 }""", "минут")]
     [InlineData("""{ "do": "gather", "group": 1 }""", "метров")]
+    [InlineData("""{ "do": "revive", "group": 1 }""", "секунд")]
+    [InlineData("""{ "do": "revive", "group": 1, "seconds": -5 }""", "секунд")]
+    [InlineData("""{ "do": "revive", "seconds": 60 }""", "номер группы")]
     [InlineData("""{ "do": "remove", "nick": "А", "group": "один" }""", "group — число")]
     public void Bad_requests_say_what_is_wrong(string json, string part)
         => Assert.Contains(part, Fail(json));

@@ -282,6 +282,23 @@ public class GroupServiceTests
         Assert.Equal(20, _board.GatherRadiusOf("1"));
     }
 
+    // Ждать воскрешения: по умолчанию 60 с, 0 — не ждать, больше предела — предел
+    [Fact]
+    public void Revive_sets_how_long_the_dead_waits()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета"]), "т");
+        Assert.Equal(GroupBook.DefaultReviveWait, (int)_service.Reply(null)["groups"]![0]!["reviveWaitSeconds"]!);
+        Assert.Equal(TimeSpan.FromSeconds(60), _board.ReviveWaitOf("1"));
+
+        var reply = _service.Run(new GroupRequest(GroupDo.Revive, 1, "", [], 0, Seconds: 0), "т");
+        Assert.Equal(0, (int)reply["groups"]![0]!["reviveWaitSeconds"]!);
+        Assert.Contains("воскрешения не ждать", (string?)reply["done"]);
+        Assert.Equal(TimeSpan.Zero, _board.ReviveWaitOf("1"));
+
+        _service.Run(new GroupRequest(GroupDo.Revive, 1, "", [], 0, Seconds: 1000), "т");
+        Assert.Equal(TimeSpan.FromSeconds(GroupBook.MaxReviveWait), _board.ReviveWaitOf("1"));
+    }
+
     [Fact]
     public void State_without_do_changes_nothing_and_lists_groups_and_free_characters()
     {

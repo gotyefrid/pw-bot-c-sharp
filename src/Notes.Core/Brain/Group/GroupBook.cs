@@ -26,6 +26,8 @@ public sealed class GroupBook
     public const int DefaultWait = 10;
     /// <summary>Сбор перед боем в заданиях, м: по умолчанию и пределы.</summary>
     public const int DefaultGather = 15, MinGather = 5, MaxGather = 60;
+    /// <summary>Ждать воскрешения, с: по умолчанию и предел (0 — не ждать).</summary>
+    public const int DefaultReviveWait = 60, MaxReviveWait = 300;
 
     private readonly object _lock = new();
     private readonly GroupFile? _file;
@@ -189,6 +191,21 @@ public sealed class GroupBook
                 return new GroupChange(true, "Без перемен", [], id);
             group.GatherRadius = meters;
             return Done($"Группа {id}: сбор перед боем {meters} м", [], id);
+        }
+    }
+
+    /// <summary>Сколько секунд погибшему ждать воскрешения у группы (0 — не ждать).</summary>
+    public GroupChange SetReviveWait(int id, int seconds)
+    {
+        lock (_lock)
+        {
+            if (_groups.FirstOrDefault(g => g.Id == id) is not { } group)
+                return GroupChange.Fail($"Нет группы {id}");
+            seconds = Math.Max(0, Math.Min(seconds, MaxReviveWait));
+            if (group.ReviveWaitSeconds == seconds)
+                return new GroupChange(true, "Без перемен", [], id);
+            group.ReviveWaitSeconds = seconds;
+            return Done(seconds == 0 ? $"Группа {id}: воскрешения не ждать" : $"Группа {id}: ждать воскрешения {seconds} с", [], id);
         }
     }
 

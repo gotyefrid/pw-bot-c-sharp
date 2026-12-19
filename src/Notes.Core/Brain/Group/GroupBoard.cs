@@ -93,6 +93,14 @@ public sealed class GroupBoard
             return Math.Max(GroupBook.MinGather, Math.Min(GroupBook.MaxGather, _groups.FirstOrDefault(g => g.Id.ToString() == group)?.GatherRadius ?? GroupBook.DefaultGather));
     }
 
+    /// <summary>Сколько погибшему ждать воскрешения в группе <paramref name="group"/> (ключ); группы нет — по умолчанию.</summary>
+    public TimeSpan ReviveWaitOf(string group)
+    {
+        lock (_lock)
+            return TimeSpan.FromSeconds(Math.Max(0, Math.Min(GroupBook.MaxReviveWait,
+                _groups.FirstOrDefault(g => g.Id.ToString() == group)?.ReviveWaitSeconds ?? GroupBook.DefaultReviveWait)));
+    }
+
     /// <summary>Вкладка сообщает, запущен ли на ней бот. Состав группы это не меняет.</summary>
     public void Report(string nick, bool started)
     {

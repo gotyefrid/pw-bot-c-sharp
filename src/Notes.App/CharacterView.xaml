@@ -790,6 +790,11 @@
                       <TextBlock DockPanel.Dock="Right" Text="Ждать вылетевшего, мин" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,0,0,0"
                                  ToolTip="Участник пропал со связи (клиент закрылся, идёт перезаход): через столько минут придёт одно сообщение в Telegram («Бот стоит, нужна помощь» в «Чате»). Из пати его никто не исключает — вернётся, его позовут снова" />
                     </DockPanel>
+                    <DockPanel Margin="0,6,0,0">
+                      <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Width="44" Text="{Binding ReviveWaitSeconds, UpdateSourceTrigger=LostFocus}" />
+                      <TextBlock DockPanel.Dock="Right" Text="Ждать воскрешения, с" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,0,0,0"
+                                 ToolTip="«Выполнение квестов» группой: погибший ждёт столько, пока лекарь пати (жрец) его воскресит, потом встаёт в ближнем городе. Лекаря нет рядом — встаёт через 3 с. 0 — не ждать" />
+                    </DockPanel>
                   </StackPanel>
                 </Grid>
               </Border>

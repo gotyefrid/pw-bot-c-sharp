@@ -145,6 +145,7 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
             GroupDo.Stop => StartStop(r.Group, start: false),
             GroupDo.Wait => Check(Book.SetWait(r.Group, r.Minutes)),
             GroupDo.Gather => Check(Book.SetGather(r.Group, r.Meters)),
+            GroupDo.Revive => Check(Book.SetReviveWait(r.Group, r.Seconds)),
             _ => null,
         };
         if (done is not null)
