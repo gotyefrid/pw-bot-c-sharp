@@ -1172,6 +1172,11 @@
                           SelectedValuePath="Value" SelectedValue="{Binding Potions.HpPotion}"
                           ToolTip="В списке — банки HP из сумки. «Авто» — самая слабая подходящая по уровню. Выбранной нет в сумке — бот напишет об этом в лог и перейдёт на «Авто». Не хватает уровня — пока пьёт «Авто», с нужного уровня — выбранную" />
               </DockPanel>
+              <DockPanel Style="{StaticResource SettingRow}">
+                <TextBlock Text="Держать в сумке, шт." VerticalAlignment="Center" />
+                <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Text="{Binding Settings.Potions.KeepHp, UpdateSourceTrigger=PropertyChanged}"
+                         ToolTip="Меньше — бот докупит до этого числа у торговца рядом (не дальше 60 м). Осталось меньше десятой части — сходит к ближайшему торговцу сам, в группе — между шагами заданий. Покупает выбранную банку, при «Авто» — самую сильную по уровню. 0 — не покупать" />
+              </DockPanel>
             </StackPanel>
             <CheckBox Style="{StaticResource Switch}" Content="Использовать банки MP" IsChecked="{Binding Settings.Potions.UseMp}" Margin="0,8,0,0"
                       ToolTip="Выключено — бот банки MP не пьёт" />
@@ -1185,6 +1190,11 @@
                 <ComboBox DockPanel.Dock="Right" Width="250" ItemsSource="{Binding Potions.MpPotions}" DisplayMemberPath="Title"
                           SelectedValuePath="Value" SelectedValue="{Binding Potions.MpPotion}"
                           ToolTip="В списке — банки MP из сумки. «Авто» — самая слабая подходящая по уровню. Выбранной нет в сумке — бот напишет об этом в лог и перейдёт на «Авто». Не хватает уровня — пока пьёт «Авто», с нужного уровня — выбранную" />
+              </DockPanel>
+              <DockPanel Style="{StaticResource SettingRow}">
+                <TextBlock Text="Держать в сумке, шт." VerticalAlignment="Center" />
+                <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Text="{Binding Settings.Potions.KeepMp, UpdateSourceTrigger=PropertyChanged}"
+                         ToolTip="Меньше — бот докупит до этого числа у торговца рядом (не дальше 60 м). Осталось меньше десятой части — сходит к ближайшему торговцу сам, в группе — между шагами заданий. Покупает выбранную банку, при «Авто» — самую сильную по уровню. 0 — не покупать" />
               </DockPanel>
             </StackPanel>
           </StackPanel>
