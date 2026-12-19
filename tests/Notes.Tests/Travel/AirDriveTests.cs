@@ -1045,9 +1045,23 @@ public class AirDriveTests
         var (state, _, _, log) = Go(drive, body, 60);
         Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
         Assert.Contains("Ближе нельзя", log);
+        Assert.StartsWith("ближе нельзя", state.Reason);
         Assert.DoesNotContain("Застрял", log);
         Assert.False(body.Flying);
         Assert.InRange(body.At.HorizontalDistanceTo(new Position(0, 200, 0)), 3, 9);
+    }
+
+    [Fact]
+    public void GoalUnderCanopy_NoLand_ArrivedSaysCloserImpossible()
+    {
+        // Без посадки у ближайшего места — тоже «дошёл, ближе нельзя: …»: по причине поход ставит паузу, а не шлёт тот же каждые 0,3 с
+        var canopy = Bricks.Box(-3, -3, 201.9f, 3, 3, 202.3f);
+        var body = new AirBody(new Position(-30, 210, 0), 200) { Flying = true, Hover = 1.6f };
+        var drive = new AirDrive(Nav(canopy), Bricks.Flat(200, canopy), new Position(0, 200, 0), new DriveOptions { Air = new AirCosts() },
+            background: false);
+        var (state, _, _, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.StartsWith("ближе нельзя", state.Reason);
     }
 
     [Fact]

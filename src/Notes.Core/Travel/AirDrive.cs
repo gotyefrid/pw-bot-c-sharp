@@ -113,6 +113,9 @@ public sealed class AirDrive : IDrive
     private readonly Land _land;
     // Цель (в снимке) и куда летим: она сама или место посадки рядом (под ней вода или агр)
     private Position _aim, _goal;
+    // Долетели до ближайшего места (цель под телом, под землёй): причина «дошёл» — «ближе нельзя: …» (пауза отказов, поведение
+    // видит, что не у цели); "" — у самой цели
+    private string _arrivedWhy = "";
     // Куда искался путь, ответ которого ждём: цель с тех пор сменилась — ответ не нужен
     private Position _planGoal;
     private readonly DriveOptions _options;
@@ -202,7 +205,7 @@ public sealed class AirDrive : IDrive
     {
         if (Done)
             return;
-        (_aim, _goal, _force, _retarget, _landMoves) = (goal, FlyGoal(goal), true, true, 0);
+        (_aim, _goal, _force, _retarget, _landMoves, _arrivedWhy) = (goal, FlyGoal(goal), true, true, 0, "");
         // Напрямик, пока строится карта, — сразу напрямик к новой цели
         if (_status == DriveStatus.Direct && _map is not null)
             (_route, _waitMap) = (null, false);
@@ -282,7 +285,7 @@ public sealed class AirDrive : IDrive
                 if (!_options.Land && !_options.Dive)
                 {
                     Log($"Долетел{About()}");
-                    return Finish(DriveStatus.Arrived, "", host);
+                    return Finish(DriveStatus.Arrived, _arrivedWhy, host);
                 }
                 if (_options.Land && NoLanding(at) is { } why)
                 {
@@ -336,7 +339,7 @@ public sealed class AirDrive : IDrive
                     if (_stillTicks >= (above is null ? LandStillTicks : StillTicks) || now - _phaseSince >= FallMax)
                     {
                         _status = DriveStatus.Arrived;
-                        _reason = "";
+                        _reason = _arrivedWhy;
                         Log($"Сел{About()}");
                     }
                     return Emit();
@@ -370,7 +373,10 @@ public sealed class AirDrive : IDrive
         if (Arrived(at) || AtNearest(at))
         {
             if (!Arrived(at))
+            {
                 Log($"Ближе нельзя: {_route!.Reason}");
+                _arrivedWhy = $"ближе нельзя: {_route.Reason}";
+            }
             // Сесть, нырнуть или ждать покоя — сначала зависнуть и остановиться
             if (_options.Land || _options.Dive || _options.Settle)
             {
@@ -380,7 +386,7 @@ public sealed class AirDrive : IDrive
                 return Emit();
             }
             Log($"Долетел{About()}");
-            return Finish(DriveStatus.Arrived, "", host);
+            return Finish(DriveStatus.Arrived, _arrivedWhy, host);
         }
 
         if (Collect(now, at, host) is { } failed)
