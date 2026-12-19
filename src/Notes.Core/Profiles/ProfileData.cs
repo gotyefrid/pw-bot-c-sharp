@@ -217,6 +217,9 @@ public sealed class PacketFormats
     /// <summary>Команда «надеть» (данные — ячейка сумки и ячейка экипировки, по байту). 0 — не найдено.</summary>
     public uint EquipItemCommand { get; init; }
 
+    /// <summary>Команда «принять воскрешение» (кнопка окна смерти; данные — 4 нулевых байта). 0 — не найдено.</summary>
+    public uint ReviveAcceptCommand { get; init; }
+
     /// <summary>Команда «вложить свободные очки» (данные — 4 числа: выносливость, интеллект, сила, ловкость). 0 — не найдено.</summary>
     public uint AddStatsCommand { get; init; }
 
@@ -530,6 +533,11 @@ public sealed class HostOffsets
     public uint MoveEnv { get; init; }
     /// <summary>[перс + Sitting] — флаги состояния (int): бит 0x20 — сидит в медитации. 0 в профиле — не найдено.</summary>
     public uint Sitting { get; init; }
+    /// <summary>
+    /// [перс + ReviveOffer] — «вас воскрешают» (float): ≥ 0 — другой игрок предложил воскрешение (доля опыта, которую снимет смерть),
+    /// −1 — нет. 0 в профиле — не найдено.
+    /// </summary>
+    public uint ReviveOffer { get; init; }
 }
 
 public sealed class PetManagerOffsets
@@ -1199,6 +1207,22 @@ public sealed class ClassSkills
     /// <summary>«Городской портал» — телепорт в город. 0 — не найдено.</summary>
     public int TownPortal { get; init; }
     public List<int> NotAttack { get; init; } = new();
+
+    /// <summary>
+    /// Лечащие скиллы (одна цель) — строки лечения пати по умолчанию, по порядку: какой скилл и при HP участника ниже скольких
+    /// процентов. Пусто — не знаем: лечение пати — только строками, которые игрок задал сам.
+    /// </summary>
+    public List<HealDefault> Heal { get; init; } = new();
+
+    /// <summary>Скиллы воскрешения игрока (цель — труп участника пати). Пусто — не знаем: воскрешать нечем.</summary>
+    public List<int> Revive { get; init; } = new();
+}
+
+/// <summary>Строка лечения по умолчанию: скилл <see cref="Skill"/> — тому, у кого HP ниже <see cref="Below"/> %.</summary>
+public sealed class HealDefault
+{
+    public int Skill { get; init; }
+    public int Below { get; init; }
 }
 
 public enum CallingConvention

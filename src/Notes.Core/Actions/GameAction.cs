@@ -457,6 +457,22 @@ public sealed class ReviveInTownAction : GameAction
     public override Verdict Check(WorldState start, WorldState now) => now.Host.IsDead ? Verdict.Pending : Verdict.Confirmed();
 }
 
+/// <summary>
+/// Принять воскрешение от другого игрока (кнопка «Принять» окна смерти). Подтверждение — персонаж снова жив; не встал за срок —
+/// бот решит, повторить или встать в городе.
+/// </summary>
+public sealed class ReviveAcceptAction : GameAction
+{
+    public override string Name => "принять воскрешение";
+    public override ActionSlot Slot => ActionSlot.Movement;
+    public override ActionResource Resource => ActionResource.Body;
+    public override TimeSpan Timeout => TimeSpan.FromSeconds(3);
+    public override string? Precondition(WorldState now)
+        => !now.Host.IsDead ? "персонаж жив" : now.Host.ReviveOffered == false ? "никто не воскрешает" : null;
+    public override CallResult Send(GameControl control, WorldState now) => control.Calls.ReviveAccept();
+    public override Verdict Check(WorldState start, WorldState now) => now.Host.IsDead ? Verdict.Pending : Verdict.Confirmed();
+}
+
 /// <summary>Начать разговор с NPC в цели: окно открывает ответ сервера, итог не ждём.</summary>
 public sealed class NpcHelloAction(uint wid) : GameAction
 {

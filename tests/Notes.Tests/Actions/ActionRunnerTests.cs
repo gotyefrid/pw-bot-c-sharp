@@ -1117,6 +1117,7 @@ public class ActionRunnerTests
         public CallResult OpenBank() => Slow();
         public CallResult OpenShop() => Slow();
         public CallResult ReviveInTown() => Slow();
+        public CallResult ReviveAccept() => Slow();
         public CallResult RepairAll() => Slow();
         public CallResult NpcSell(IReadOnlyList<(InventoryItem Item, int Count)> items) => Slow();
         public CallResult NpcHello(uint wid) => Slow();

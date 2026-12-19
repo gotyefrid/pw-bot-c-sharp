@@ -98,7 +98,7 @@ public sealed class WorldReader
         var h = profile.Host;
         _hostSize = BlockSize(h.NamePointer, h.CastFlag, h.Wid, h.Level, h.Hp, h.Mp, h.MaxHp, h.MaxMp, h.TargetId, h.PetFoodCooldown,
             h.HpPotionCooldown, h.HpPotionCooldownFull, h.MpPotionCooldown, h.MpPotionCooldownFull,
-            h.Location + 8, h.Inventory, h.Bank, h.Equipment, h.QuestItems, h.Skills, h.SkillsCount, h.PassiveSkills, h.PassiveSkillsCount, h.PetManager, h.GatherTarget, h.WorkMan, h.GatherElapsed, h.GatherTotal, h.CastingSkill, h.MoveEnv, h.Sitting, h.Exp, h.Chi, h.Money, h.StatPoints, h.Stats + 16, h.Class, h.JumpCount, h.JumpSpeed, h.RunSpeed, h.SwimSpeed, h.FlySpeed);
+            h.Location + 8, h.Inventory, h.Bank, h.Equipment, h.QuestItems, h.Skills, h.SkillsCount, h.PassiveSkills, h.PassiveSkillsCount, h.PetManager, h.GatherTarget, h.WorkMan, h.GatherElapsed, h.GatherTotal, h.CastingSkill, h.MoveEnv, h.Sitting, h.ReviveOffer + 4, h.Exp, h.Chi, h.Money, h.StatPoints, h.Stats + 16, h.Class, h.JumpCount, h.JumpSpeed, h.RunSpeed, h.SwimSpeed, h.FlySpeed);
         _driveHostSize = BlockSize(h.Location + 8, h.MoveEnv, h.RunSpeed, h.SwimSpeed, h.FlySpeed, h.JumpCount, h.JumpSpeed);
         var n = profile.Npc;
         // Расстояние из памяти не читаем — считаем из координат (WorldState); его смещение нужно только сверке в Probe selftest
@@ -267,6 +267,8 @@ public sealed class WorldReader
             Flying = h.MoveEnv == 0 ? null : block.Int32(h.MoveEnv) == MoveEnvAir,
             InWater = h.MoveEnv == 0 ? null : block.Int32(h.MoveEnv) == MoveEnvWater,
             Sitting = h.Sitting == 0 ? null : (block.Int32(h.Sitting) & SittingBit) != 0,
+            // Как у кнопки «Принять» окна смерти: число ≥ 0 — воскрешают
+            ReviveOffered = h.ReviveOffer == 0 ? null : block.Float(h.ReviveOffer) >= 0,
             Exp = h.Exp == 0 ? null : block.Int32(h.Exp),
             Chi = h.Chi == 0 ? null : block.Int32(h.Chi),
             ExpToLevel = ReadExpToLevel((int)Field(block, h.Level)),

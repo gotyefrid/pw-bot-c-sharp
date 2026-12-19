@@ -308,6 +308,12 @@ public sealed record HostState(
     /// <summary>Персонаж сидит в медитации; null — поле не найдено для этого сервера.</summary>
     public bool? Sitting { get; init; }
 
+    /// <summary>
+    /// Мёртвого воскрешают: другой игрок прочитал воскрешение, можно принять (кнопка «Принять» окна смерти); null — поле не найдено
+    /// для этого сервера.
+    /// </summary>
+    public bool? ReviveOffered { get; init; }
+
     /// <summary>Опыт на текущем уровне; null — поле не найдено для этого сервера.</summary>
     public int? Exp { get; init; }
 

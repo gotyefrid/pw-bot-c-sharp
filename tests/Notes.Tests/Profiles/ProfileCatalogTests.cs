@@ -96,9 +96,13 @@ public class ProfileCatalogTests
         var hasParty = id == "comeback146";
         Assert.All(Enum.GetValues(typeof(Capability)).Cast<Capability>()
                 .Where(c => hasRemoteBank || c is not (Capability.RemoteBank or Capability.RemoteRepair))
-                .Where(c => hasParty || c is not (Capability.Party or Capability.PartyLeader)),
+                .Where(c => hasParty || c is not (Capability.Party or Capability.PartyLeader or Capability.ReviveAccept)),
             c => Assert.Null(profile.Capabilities.WhyNot(c)));
         Assert.Equal(hasParty, profile.Capabilities.Has(Capability.Party));
+        // Принять воскрешение, лечение и воскрешение пати — пока только comeback146 (найдено там; на остальных — пустые ключи)
+        Assert.Equal(hasParty, profile.Capabilities.Has(Capability.ReviveAccept));
+        Assert.Equal(hasParty, profile.Data.Skills.Heal.Count > 0);
+        Assert.Equal(hasParty, profile.Data.Skills.Revive.Count > 0);
         Assert.Equal(hasRemoteBank, profile.Capabilities.Has(Capability.RemoteBank));
         Assert.Equal(hasRemoteBank, profile.Capabilities.Has(Capability.RemoteRepair));
         // Группы лута — данные игры, одни на всех; их названия хранятся в настройках персонажа
@@ -114,6 +118,11 @@ public class ProfileCatalogTests
         var profile = _catalog.Load("comeback146");
 
         Assert.Equal("Comeback 1.4.6", profile.Name);
+        // Лечение пати по умолчанию и воскрешение — номера скиллов по текстам клиента 1.4.6
+        Assert.Equal([(115, 50), (113, 70), (116, 80), (1381, 70)], profile.Data.Skills.Heal.Select(h => (h.Skill, h.Below)));
+        Assert.Equal([18, 548], profile.Data.Skills.Revive);
+        Assert.Equal(0x57u, profile.Data.Packets.ReviveAcceptCommand);
+        Assert.Equal(0xCA8u, profile.Data.Host.ReviveOffer);
         Assert.Equal(0x20u, profile.Data.World.Npcs.SlotArray);
         // Выбор цели — метод персонажа: this берётся из памяти, «снять цель» — он же с нулём
         var select = profile.Data.Functions[GameFunctions.SelectTarget];

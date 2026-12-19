@@ -480,6 +480,29 @@ public class WorldReaderTests
         Assert.Equal((0, 0), (h.MpPotionCooldownMs, h.MpPotionCooldownFullMs));
     }
 
+    // «Вас воскрешают» — float, как у кнопки «Принять» окна смерти: −1 — нет, ≥ 0 (доля опыта) — да; на других серверах не найдено
+    [Theory]
+    [InlineData(-1f, false)]
+    [InlineData(0.05f, true)]
+    [InlineData(0f, true)]
+    public void ReviveOfferIsRead(float value, bool offered)
+    {
+        var comeback = new ProfileCatalog().Load("comeback146").Data;
+        var host = BuildWorld(profile: comeback);
+        _memory.Map(host, 0x2000);
+        _memory.WriteBytes(host + comeback.Host.ReviveOffer, System.BitConverter.GetBytes(value));
+
+        Assert.Equal(offered, Reader(comeback).Read().Host.ReviveOffered);
+    }
+
+    [Fact]
+    public void ReviveOfferUnknownWhereNotFound()
+    {
+        BuildWorld();
+
+        Assert.Null(Reader().Read().Host.ReviveOffered);
+    }
+
     [Fact]
     public void PotionCooldownUnknownWhereNotFound()
     {

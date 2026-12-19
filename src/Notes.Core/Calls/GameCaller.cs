@@ -470,6 +470,13 @@ public sealed class GameCaller : IGameActions
         => wid == 0 ? CallResult.Refused("передать лидерство: нет игрока")
             : SendTeam(_profile.Packets.TeamLeaderCommand, "передать лидерство", "teamLeaderCommand", BitConverter.GetBytes(wid));
 
+    /// <summary>
+    /// Принять воскрешение (кнопка «Принять» окна смерти, когда воскрешает другой игрок): пакет [команда:2][0:4], как у клиента.
+    /// Найдено разбором кода клиента; в игре не нажато.
+    /// </summary>
+    public CallResult ReviveAccept()
+        => SendTeam(_profile.Packets.ReviveAcceptCommand, "принять воскрешение", "reviveAcceptCommand", new byte[4]);
+
     /// <summary>Раздел лута пати, которую создаст персонаж: свободный или случайный. Готовую пати не меняет (проверка — Probe).</summary>
     public CallResult PartyLoot(bool free)
         => SendTeam(_profile.Packets.TeamLootCommand, "раздел лута", "teamLootCommand", BitConverter.GetBytes((ushort)(free ? 1 : 0)));

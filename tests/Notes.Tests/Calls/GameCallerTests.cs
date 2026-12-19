@@ -292,6 +292,19 @@ public class GameCallerTests
         ], _runner.Runs.Select(r => r.Data).ToArray());
     }
 
+    // «Принять воскрешение» — как кнопка окна смерти: 6 байт [0x57:2][0:4]; номера нет — отказ, ничего не шлём
+    [Fact]
+    public void ReviveAcceptIsSixBytePacket()
+    {
+        Assert.True(PartyCaller(new PacketFormats { ReviveAcceptCommand = 0x57 }).ReviveAccept().Ok);
+        Assert.Equal([new byte[] { 0x57, 0, 0, 0, 0, 0 }], _runner.Runs.Select(r => r.Data).ToArray());
+
+        var refused = PartyCaller(new PacketFormats()).ReviveAccept();
+        Assert.False(refused.Ok);
+        Assert.Contains("reviveAcceptCommand", refused.Details);
+        Assert.Single(_runner.Runs);
+    }
+
     [Fact]
     public void PartyCommandsAreRefusedWithoutNumberOrTarget()
     {

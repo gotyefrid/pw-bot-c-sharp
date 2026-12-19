@@ -72,6 +72,9 @@ public interface IGameActions
     /// <summary>Встать в ближайшем городе после смерти, как кнопкой окна смерти.</summary>
     CallResult ReviveInTown();
 
+    /// <summary>Принять воскрешение от другого игрока, как кнопкой «Принять» окна смерти.</summary>
+    CallResult ReviveAccept();
+
     /// <summary>Начать разговор с NPC (как кликом): откроется окно со списком услуг.</summary>
     CallResult NpcHello(uint wid);
 
