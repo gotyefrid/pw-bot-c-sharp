@@ -22,11 +22,15 @@ public static class TeamJson
     /// <summary>Сколько шагов очереди в кратком блоке (ответ агенту).</summary>
     public const int BriefQueue = 10;
 
+    /// <summary>Сколько шагов очереди странице: дальше — только число (у живой группы очередь бывает на 120 шагов, ~25 КБ каждую секунду).</summary>
+    public const int PageQueue = 15;
+
     /// <summary>
     /// <c>state</c>: work | gather — группа делает шаг; hold — ждёт выпавших; stopped — остановлена (почему — в <c>phase</c>);
     /// estimate — прикидка (боты стоят или шаг ещё не выбран); idle — в заданиях меньше двух, каждый сам.
-    /// <paramref name="full"/> — для страницы: вся очередь и таблица заданий; иначе (ответ агенту) — очередь до <see cref="BriefQueue"/>
-    /// шагов (<c>queueCount</c> — сколько всего) и без таблицы: у персонажей с сотней заданий она на сотни тысяч знаков.
+    /// <paramref name="full"/> — для страницы: очередь до <see cref="PageQueue"/> шагов и таблица заданий; иначе (ответ агенту) — очередь
+    /// до <see cref="BriefQueue"/> шагов и без таблицы: у персонажей с сотней заданий она на сотни тысяч знаков. <c>queueCount</c> — сколько
+    /// шагов всего.
     /// </summary>
     public static JObject Build(GroupViewModel view, TeamBoard team, DateTime now, bool full = true)
     {
@@ -105,7 +109,8 @@ public static class TeamJson
 
         var queue = choice?.Queue ?? [];
         block["queueCount"] = queue.Count;
-        block["queue"] = new JArray(queue.Take(full ? queue.Count : BriefQueue).Select((c, i) => new JObject
+        block["catchUp"] = queue.Count(c => c.Row == TeamRow.CatchUp);
+        block["queue"] = new JArray(queue.Take(full ? PageQueue : BriefQueue).Select((c, i) => new JObject
         {
             ["n"] = i + 1,
             ["what"] = c.Step.What,

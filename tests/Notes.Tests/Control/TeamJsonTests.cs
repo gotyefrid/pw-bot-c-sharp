@@ -46,21 +46,23 @@ public class TeamJsonTests
         Assert.Equal([true, true, false], block["members"]!.Select(m => (bool)m["inQuests"]!));
     }
 
-    // Агенту — первые BriefQueue шагов очереди и сколько всего
+    // Агенту — первые BriefQueue шагов очереди, странице — PageQueue; и сколько всего
     [Fact]
     public void Brief_QueueCutAndCounted()
     {
         var board = new TeamBoard();
-        var steps = Enumerable.Range(1, TeamJson.BriefQueue + 2).Select(q => S(Take, q)).ToArray();
+        var steps = Enumerable.Range(1, TeamJson.PageQueue + 2).Select(q => S(Take, q)).ToArray();
         board.Publish(M("Альфа", steps));
         board.Publish(M("Бета", steps));
 
         var brief = TeamJson.Build(View("Альфа", "Бета"), board, T0, full: false);
         var full = TeamJson.Build(View("Альфа", "Бета"), board, T0);
 
-        Assert.Equal(TeamJson.BriefQueue + 2, (int)brief["queueCount"]!);
+        Assert.Equal(TeamJson.PageQueue + 2, (int)brief["queueCount"]!);
         Assert.Equal(TeamJson.BriefQueue, ((JArray)brief["queue"]!).Count);
-        Assert.Equal(TeamJson.BriefQueue + 2, ((JArray)full["queue"]!).Count);
+        Assert.Equal(TeamJson.PageQueue + 2, (int)full["queueCount"]!);
+        Assert.Equal(TeamJson.PageQueue, ((JArray)full["queue"]!).Count);
+        Assert.Equal(0, (int)full["catchUp"]!);
     }
 
     // Общее, нужное одному (остальные помогают), — «только Ник», нужное нескольким — «вместе»

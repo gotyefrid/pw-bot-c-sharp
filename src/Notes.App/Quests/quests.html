@@ -1254,7 +1254,7 @@
       });
       box.appendChild(el("span", "spacer"));
       if (!t) return;
-      const catchUp = (t.queue || []).filter(q => q.row === "догоняем").length;
+      const catchUp = t.catchUp || 0;
       if (catchUp) box.appendChild(tag("догоняем: " + catchUp, "warn"));
       (t.lost || []).forEach(l => box.appendChild(tag(l.nick + ": " + l.why, "red")));
       if (t.state === "stopped") box.appendChild(tag("группа остановлена", "red"));
@@ -1368,10 +1368,12 @@
       const on = groupMode(s);
       show("teamQueue", on);
       if (!on) return;
-      const q = teamOf(s).queue || [];
+      const t = teamOf(s), q = t.queue || [];
       clear($("tQueue"));
       if (!q.length) $("tQueue").appendChild(el("div", "empty", "Общих шагов нет: у участников нет заданий, которые группа может делать."));
       q.forEach(x => $("tQueue").appendChild(teamRow(x, true)));
+      const more = (t.queueCount || 0) - q.length;
+      if (more > 0) $("tQueue").appendChild(el("div", "empty", "…и ещё " + more + " — дойдут, когда сделаем эти; все задания — во вкладке «Все задания»."));
     }
 
     function matrix(box, rows, g) {
