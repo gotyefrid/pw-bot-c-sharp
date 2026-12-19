@@ -9,7 +9,7 @@ namespace Notes.Core.Travel;
 /// Поход через точки подхода (<see cref="DriveOptions.Via"/>: вход на мост, проход в стене): по порядку к каждой, потом к цели — тем же
 /// ведением (земля или воздух), один поход. Пройденные помнит сам: путь за точкой может уводить от цели (лестница с разворотом) —
 /// назад к ней не ведёт. Точку, до которой не дойти, — мимо со строкой в лог. В начале похода точки до той, у которой перс уже стоит,
-/// пройдены (поход начат заново после боя).
+/// пройдены; поход к той же цели через те же точки, начатый заново после боя, продолжает с пройденных прежним (<see cref="Resume"/>).
 /// </summary>
 public sealed class ViaDrive : IDrive
 {
@@ -22,24 +22,36 @@ public sealed class ViaDrive : IDrive
     private Position _goal;
     private int _index;
     private IDrive _leg;
-    private bool _started;
+    private bool _started, _stopped;
+
+    /// <summary>Прежний поход шёл не раньше этого — его пройденные точки годятся новому.</summary>
+    public static readonly TimeSpan Memory = TimeSpan.FromMinutes(2);
 
     /// <param name="make">Ведение к точке (земля или воздух — по опциям).</param>
-    public ViaDrive(Position goal, DriveOptions options, Func<Position, DriveOptions, IDrive> make)
+    /// <param name="passed">Сколько точек уже пройдено (<see cref="Resume"/>).</param>
+    public ViaDrive(Position goal, DriveOptions options, Func<Position, DriveOptions, IDrive> make, int passed = 0)
     {
         (_goal, _options, _make) = (goal, options, make);
         _via = options.Via ?? [];
+        _index = Math.Min(passed, _via.Count);
         _leg = Leg();
     }
+
+    /// <summary>
+    /// Сколько точек считать пройденными новому походу: прежний (<paramref name="last"/>, шёл в <paramref name="lastAt"/>) — к той же
+    /// цели через те же точки и недавно (прерван боем) — его пройденные; иначе 0.
+    /// </summary>
+    public static int Resume(ViaDrive? last, DateTime lastAt, Position goal, IReadOnlyList<Position> via, DateTime now)
+        => last is not null && now - lastAt <= Memory && last._goal.DistanceTo(goal) <= Reach && last._via.SequenceEqual(via) ? last._index : 0;
 
     public DriveOptions Options => _options;
 
     /// <summary>Ведение текущего отрезка (к точке подхода или к цели): водителю — мобы для воздуха.</summary>
     public IDrive Current => _leg;
 
-    public bool Done => _index >= _via.Count && _leg.Done;
+    public bool Done => (_stopped || _index >= _via.Count) && _leg.Done;
 
-    public DriveState State => _index >= _via.Count ? _leg.State : _leg.State with { Status = DriveStatus.Walking, Goal = _goal, What = _options.What };
+    public DriveState State => _stopped || _index >= _via.Count ? _leg.State : _leg.State with { Status = DriveStatus.Walking, Goal = _goal, What = _options.What };
 
     public DriveStep Tick(DateTime now, DriveHost host)
     {
@@ -51,7 +63,7 @@ public sealed class ViaDrive : IDrive
             for (var i = 0; i < _via.Count; i++)
                 if (host.At.DistanceTo(_via[i]) <= Reach)
                     at = i;
-            if (at >= 0)
+            if (at + 1 > _index)
             {
                 _index = at + 1;
                 _leg = Leg();
@@ -71,7 +83,7 @@ public sealed class ViaDrive : IDrive
 
     public DriveStep Stop(DriveHost host)
     {
-        _index = _via.Count;
+        _stopped = true;
         return _leg.Stop(host);
     }
 

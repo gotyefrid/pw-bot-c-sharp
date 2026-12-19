@@ -79,6 +79,9 @@ public sealed class Driver : IDriver, IDisposable
     private bool _mobsSet;
     // Запас шаров агра последнего наземного похода (с AggroExtra) — для оценки Estimate
     private float _mobsMargin;
+    // Последний поход через точки подхода и когда он шёл: новый к той же цели (после боя) продолжает с его пройденных
+    private ViaDrive? _via;
+    private DateTime _viaAt;
 
     /// <param name="host">Перс сейчас; null — не прочитался (шаг пропускается).</param>
     /// <param name="world">Вокруг (NPC, мобы); null — препятствия не трогать.</param>
@@ -176,8 +179,8 @@ public sealed class Driver : IDriver, IDisposable
     }
 
     private IDrive NewDrive(Position goal, DriveOptions? options)
-        => options?.Via is { Count: > 0 }
-            ? new ViaDrive(goal, options, NewDrive)
+        => options?.Via is { Count: > 0 } via
+            ? _via = new ViaDrive(goal, options, NewDrive, ViaDrive.Resume(_via, _viaAt, goal, via, DateTime.UtcNow))
             : options?.Air is not null
             ? new AirDrive(_air, _land, goal, options)
             : new GroundDrive(_map, _land, goal, options);
@@ -276,6 +279,8 @@ public sealed class Driver : IDriver, IDisposable
                 }
             }
             Apply(host, drive.Tick(now, host));
+            if (drive is ViaDrive)
+                _viaAt = now;
         }
     }
 

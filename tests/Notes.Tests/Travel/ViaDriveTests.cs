@@ -113,6 +113,33 @@ public sealed class ViaDriveTests
     }
 
     [Fact]
+    public void RestartedAfterFight_ContinuesFromPassedPoints()
+    {
+        // Прошли A, бой прервал поход между A и B (перс далеко от обеих) — новый поход к той же цели через те же точки идёт к B, не к A
+        var first = Drive(A, B);
+        first.Tick(Now, At(new Position(0, 0, 0)));
+        _legs.Last().Status = DriveStatus.Arrived;
+        first.Tick(Now, At(A));
+        first.Stop(At(new Position(80, 36, 60)));
+        Assert.True(first.Done);
+
+        var passed = ViaDrive.Resume(first, Now, Goal, [A, B], Now.AddSeconds(30));
+        var again = new ViaDrive(Goal, new DriveOptions { What = "ящику", Via = [A, B] }, (goal, options) =>
+        {
+            var leg = new Leg(goal, options);
+            _legs.Add(leg);
+            return leg;
+        }, passed);
+        again.Tick(Now, At(new Position(80, 36, 60)));
+
+        Assert.Equal(1, passed);
+        Assert.Equal(B, _legs.Last().Goal);
+        Assert.Equal(0, ViaDrive.Resume(first, Now, Goal, [A, B], Now + ViaDrive.Memory + TimeSpan.FromSeconds(1)));
+        Assert.Equal(0, ViaDrive.Resume(first, Now, Goal, [B], Now));
+        Assert.Equal(0, ViaDrive.Resume(first, Now, new Position(0, 0, 0), [A, B], Now));
+    }
+
+    [Fact]
     public void GoalMoves_DuringApproach_TakenAtLastLeg()
     {
         var drive = Drive(A);
