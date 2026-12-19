@@ -104,7 +104,8 @@ public class PageServerTests : IDisposable
         Assert.Equal(1, _states);
     }
 
-    // who из адреса — функции состояния (кириллица в UTF-8); другой who — состояние собирается заново, не берётся чужое
+    // who из адреса — функции состояния (кириллица в UTF-8); другой who — состояние собирается заново, не берётся чужое; у каждого who
+    // своё недавнее (две вкладки страницы с разными who не пересобирают его друг за другом)
     [Fact]
     public void State_for_who_from_address_is_built_for_him()
     {
@@ -124,6 +125,10 @@ public class PageServerTests : IDisposable
         Assert.Null(State("state"));
         Assert.Equal("Гамма Два", State("state?x=1&who=" + Uri.EscapeDataString("Гамма Два")));
         Assert.Equal(["Бета", null, "Гамма Два"], whos);
+
+        Assert.Equal("Бета", State("state?who=" + Uri.EscapeDataString("Бета")));
+        Assert.Null(State("state"));
+        Assert.Equal(3, whos.Count);
     }
 
     [Theory]

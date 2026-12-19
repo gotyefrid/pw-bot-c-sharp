@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -39,9 +40,8 @@ public sealed class PageServer : IDisposable
     private readonly string _token = NewToken();
     private readonly string _page;
     private readonly object _stateLock = new();
-    private string? _lastState;
-    private string? _lastWho;
-    private DateTime _lastStateAt;
+    // Последнее состояние для каждого who («?who=» вкладки): две вкладки страницы с разными who не пересобирают его друг за другом
+    private readonly Dictionary<string, (string Json, DateTime At)> _states = [];
     private volatile bool _disposed;
 
     /// <param name="page">Текст страницы; <see cref="TokenPlaceholder"/> в нём заменяется ключом.</param>
@@ -192,7 +192,7 @@ public sealed class PageServer : IDisposable
         var done = reply.Value<bool>("ok");
         if (done)
             lock (_stateLock)
-                _lastState = null;
+                _states.Clear();
         Send(context, done ? 200 : 400, reply);
     }
 
@@ -239,13 +239,15 @@ public sealed class PageServer : IDisposable
     {
         lock (_stateLock)
         {
-            if (_lastState is null || _lastWho != who || DateTime.UtcNow - _lastStateAt > StateAge)
-            {
-                _lastState = JsonConvert.SerializeObject(_state(who));
-                _lastWho = who;
-                _lastStateAt = DateTime.UtcNow;
-            }
-            return _lastState;
+            var now = DateTime.UtcNow;
+            if (_states.TryGetValue(who ?? "", out var last) && now - last.At <= StateAge)
+                return last.Json;
+            // Устаревшие — прочь: who приходит из адреса, словарь не должен расти
+            foreach (var old in _states.Where(s => now - s.Value.At > StateAge).Select(s => s.Key).ToList())
+                _states.Remove(old);
+            var json = JsonConvert.SerializeObject(_state(who));
+            _states[who ?? ""] = (json, now);
+            return json;
         }
     }
 
