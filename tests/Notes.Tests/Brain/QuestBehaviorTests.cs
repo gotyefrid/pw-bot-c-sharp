@@ -1182,6 +1182,45 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void CollectGoal_ResourceOnUnreachableModel_DriverNearest_DigsNotDrivesEveryTick()
+    {
+        // Ящик на камне-модели в 4,5 м, наверх пешком не попасть, полётника нет: водитель довёл как мог («ближе нельзя») — копать
+        // отсюда, а не новый поход каждый ход
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        _world.HasFlyer = false;
+        _land = FakeLand.Flat(0, null, Bricks.Box(0.5f, -1, 0, 2.5f, 1, 4.5f));
+        HerbsGrowIn(HerbBush);
+        _world.Ground.Add(new GroundItem(1, 0xC0100001, HerbBush, GroundItemKind.Resource, new Position(1.5f, 4.5f, 0), "Ящик"));
+
+        Tick();
+        Driver.Finish(DriveStatus.Arrived, "ближе нельзя: цель в теле");
+        for (var i = 0; i < 10; i++)
+            Tick();
+
+        Assert.Single(_actions.Calls, c => c.StartsWith("drive"));
+        Assert.Contains(_actions.Calls, c => c.StartsWith("gather"));
+    }
+
+    [Fact]
+    public void CollectGoal_ResourceOnUnreachableModelWithFlyer_DriverNearest_TakesOff()
+    {
+        // То же с полётником — взлететь к ящику, как до «другого этажа»
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        _land = FakeLand.Flat(0, null, Bricks.Box(0.5f, -1, 0, 2.5f, 1, 4.5f));
+        HerbsGrowIn(HerbBush);
+        _world.Ground.Add(new GroundItem(1, 0xC0100001, HerbBush, GroundItemKind.Resource, new Position(1.5f, 4.5f, 0), "Ящик"));
+
+        Tick();
+        Driver.Finish(DriveStatus.Arrived, "ближе нельзя: цель в теле");
+        Tick();
+        Tick();
+
+        Assert.Equal("drive (1,5; 0,0; h 4,5) воздух дальность 3,5 — Ящик", _actions.Calls.Last());
+    }
+
+    [Fact]
     public void CollectGoal_HintPoint_GoesToExactSpotWithHeightNotGroundFromGuide()
     {
         // Справочник: место ящика — земля под мостом; подсказка: сам ящик на мосту (h 36) — путь сразу туда

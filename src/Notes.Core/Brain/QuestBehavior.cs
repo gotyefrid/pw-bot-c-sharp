@@ -138,6 +138,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private readonly HashSet<uint> _badMines = [];
     // Какой ресурс цели копаем (идём к нему)
     private uint _mineId;
+    // Ресурс, к которому водитель довёл как мог («дошёл»: ближе нельзя — модель, куда пешком не залезть): другой этаж под ним уже не
+    // повод идти снова — взлететь или копать
+    private uint _mineReached;
     // Шаги скрипта после сдачи — по порядку, первый — текущий
     private readonly Queue<QuestStep> _steps = new();
     // Какого моба цели бьём (бой — по заявке на доске FightState.Orders) и с какого времени: дольше MobLimit — бросаем
@@ -756,7 +759,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         var reached = flying
             ? resource.Offset.Direct <= Reach.Gather
             : resource.Offset.WithinOnFoot(Reach.Gather, NpcStop)
-              && (resource.Offset.Direct <= Reach.Gather || !Reach.OtherFloor(c.Land, w.Host.Position, resource.Position));
+              && (resource.Offset.Direct <= Reach.Gather || _mineReached == resource.Id || !Reach.OtherFloor(c.Land, w.Host.Position, resource.Position));
         var lift = !flying && reached && resource.Offset.Vertical > Reach.Gather && w.HasFlyer != false && c.Runner.Capabilities.Has(Capability.FlyTo);
         if (!reached || lift)
             return DriveWalk.To(c, resource.Position, new DriveOptions { Reach = Reach.Gather, What = resource.Name, Air = lift ? new AirCosts() : null }, choose: !lift);
@@ -1533,6 +1536,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             if (c.World.GroundItems.FirstOrDefault(i => i.Id == _mineId) is { } mine && mine.Position == drive.Goal)
                 _badMines.Add(mine.Id);
         }
+        if (outcome is { Action: DriveAction done, Status: ActionStatus.Confirmed }
+            && c.World.GroundItems.FirstOrDefault(i => i.Id == _mineId) is { } reached && reached.Position == done.Goal)
+            _mineReached = reached.Id;
     }
 
     public void Reset()
@@ -1545,6 +1551,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         _reached.Clear();
         _badMines.Clear();
         _mineId = 0;
+        _mineReached = 0;
         _refused.Clear();
         _mobWid = 0;
         _highSince = null;
