@@ -48,6 +48,9 @@ public sealed record TeamLost(string Nick, string Why, DateTime Since, DateTime 
 {
     public bool Waited(DateTime now) => now < Until;
 
+    /// <summary>Погибшего воскрешает лекарь пати (<paramref name="by"/>, обещание на табло окна) — «погиб — Бета воскрешает».</summary>
+    public TeamLost Reviving(string? by) => by is null || Why != "погиб" ? this : this with { Why = $"погиб — {by} воскрешает" };
+
     /// <summary>Строка участника: «входит в задания» или «выпал: почему, ждём до ЧЧ:ММ» / «дальше без него».</summary>
     public string Text(DateTime now) => Joining ? "входит в задания"
         : $"выпал: {Why}{(Waited(now) ? $", ждём до {Until.ToLocalTime():HH:mm}" : ", дальше без него")}";

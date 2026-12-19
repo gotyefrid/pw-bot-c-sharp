@@ -1,7 +1,8 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json.Linq;
+using Notes.Core.Brain.Follow;
 using Notes.Core.Brain.Group;
 using Notes.Core.Brain.Team;
 using Notes.Core.Control;
@@ -369,6 +370,27 @@ public class GroupServiceTests
         Assert.Null(block["quests"]);
         Assert.NotNull(((JArray)service.Reply(null, "Альфа")["groups"]!)[0]["team"]!["quests"]);
         Assert.Null(((JArray)_service.Reply(null)["groups"]!)[0]["team"]);
+    }
+
+    // Погибшего воскрешает лекарь пати (обещание на табло снимков) — в строке участника и в блоке заданий
+    [Fact]
+    public void Dead_member_shows_who_revives_him()
+    {
+        var team = new TeamBoard();
+        var leaders = new LeaderBoard();
+        var service = new GroupService(_book, _host, _board, () => Now, team, leaders);
+        service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета", "Гамма"]), "т");
+        QuestFacts Facts(string nick, bool alive) => new(nick, Now, 12, null, new Position(0, 0, 0), alive, [], [], new Dictionary<int, uint>(), [], null);
+        var facts = new[] { Facts("Альфа", true), Facts("Бета", false), Facts("Гамма", true) };
+        foreach (var f in facts)
+            team.Publish(f);
+        team.Step("1", facts, 30, Now, wait: TimeSpan.FromSeconds(60));
+        Assert.StartsWith("выпал: погиб,", service.Views()[0].View.Members[1].Role);
+
+        leaders.PromiseRevive("Альфа", "Бета", Now);
+
+        Assert.StartsWith("выпал: погиб — Альфа воскрешает,", service.Views()[0].View.Members[1].Role);
+        Assert.Equal("погиб — Альфа воскрешает", (string)service.Reply(null)["groups"]![0]!["team"]!["lost"]![0]!["why"]!);
     }
 
     [Fact]

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json.Linq;
+using Notes.Core.Brain.Follow;
 using Notes.Core.Brain.Group;
 using Notes.Core.Brain.Team;
 using Notes.Core.Settings;
@@ -38,13 +39,17 @@ public interface IGroupHost
 /// <summary>
 /// Всё, что окно, страница заданий и агент (MCP) делают с группами, — одно место: состав и лидер в книге (<see cref="GroupBook"/>),
 /// выход из пати убранных, старт и стоп ботов группы, состояние для показа (<see cref="GroupView"/>). Про режимы бота не знает:
-/// группа — только сборка и удержание пати. Прикидку общего шага заданий добавляет табло заданий (<paramref name="team"/>, null — без неё).
+/// группа — только сборка и удержание пати. Прикидку общего шага заданий добавляет табло заданий (<paramref name="team"/>, null — без неё),
+/// кто воскрешает погибшего — табло снимков окна (<paramref name="leaders"/>, null — общее).
 /// </summary>
-public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard board, Func<DateTime>? clock = null, TeamBoard? team = null)
+public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard board, Func<DateTime>? clock = null, TeamBoard? team = null,
+    LeaderBoard? leaders = null)
 {
     public GroupBook Book { get; } = book;
 
     private DateTime Now => clock?.Invoke() ?? DateTime.UtcNow;
+
+    private string? Reviver(string nick) => (leaders ?? LeaderBoard.Shared).Reviver(nick, Now);
 
     private GroupTabInfo? TabOf(string nick)
         => host.Tabs.FirstOrDefault(t => t.Nick is not null && string.Equals(t.Nick, nick, StringComparison.OrdinalIgnoreCase));
@@ -60,7 +65,7 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
             // Что умеет сервер группы — по вкладке этого сервера; вкладок нет — считаем, что умеет (решит сторож по клиенту)
             var tab = host.Tabs.FirstOrDefault(t => t.Server == g.Server);
             var view = GroupView.Build(g, board, Snapshot, StateOf, Now, tab?.CanParty ?? true, tab?.CanLeader ?? true);
-            return (g, team is null ? view : TeamView.Add(view, team, Now));
+            return (g, team is null ? view : TeamView.Add(view, team, Now, Reviver));
         }).ToList();
 
     /// <summary>Персонажи открытых вкладок, не состоящие ни в одной группе (по порядку вкладок).</summary>
@@ -91,7 +96,7 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
             {
                 var json = GroupCommand.Json(v.View, v.Info, n => StateOf(n).Connected);
                 if (team is not null)
-                    json["team"] = TeamJson.Build(v.View, team, Now, full: pageNick is not null);
+                    json["team"] = TeamJson.Build(v.View, team, Now, full: pageNick is not null, reviver: Reviver);
                 return json;
             })),
             ["free"] = new JArray(Free().Select(f => new JObject { ["nick"] = f.Nick, ["server"] = f.Server, ["connected"] = f.Connected })),

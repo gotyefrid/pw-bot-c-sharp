@@ -32,14 +32,14 @@ public static class TeamJson
     /// до <see cref="BriefQueue"/> шагов и без таблицы: у персонажей с сотней заданий она на сотни тысяч знаков. <c>queueCount</c> — сколько
     /// шагов всего.
     /// </summary>
-    public static JObject Build(GroupViewModel view, TeamBoard team, DateTime now, bool full = true)
+    public static JObject Build(GroupViewModel view, TeamBoard team, DateTime now, bool full = true, Func<string, string?>? reviver = null)
     {
         var group = view.Id.ToString();
         var nicks = view.Members.Select(m => m.Nick).ToList();
         var facts = team.Of(nicks, now).Where(f => f.Alive).ToList();
         var task = team.Current(group);
         var hold = team.Hold(group);
-        var lost = team.Lost(group);
+        var lost = team.Lost(group).Select(l => l.Reviving(reviver?.Invoke(l.Nick))).ToList();
         var stopped = team.Stopped(group);
         var choice = facts.Count >= 2 ? TeamPlanner.Choose(facts) : null;
         var step = task?.Candidate ?? (hold is null ? choice?.Step : null);
