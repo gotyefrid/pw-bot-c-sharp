@@ -300,6 +300,8 @@ public sealed class GroundDrive : IDrive
     // цели — обычный (выброшен), глубокий (цель снова сдвинулась — выброшен) по кругу
     private bool _deep;
     private bool _planDeep;
+    // Что и глубокий не уложился, сказано в лог (раз на переход к глубокому, не каждые DeepReplan)
+    private bool _deepTold;
     private static readonly TimeSpan DeepReplan = TimeSpan.FromSeconds(5);
     private bool _planForce, _force;
     // Цель сдвинулась (MoveGoal): новый путь — без строки в лог, старый держим до него
@@ -535,11 +537,17 @@ public sealed class GroundDrive : IDrive
         // уходил в тупик и бродил минутами, а глубокий находил путь
         if (route.Status == NavRouteStatus.TooLong && !_planDeep)
         {
-            (_deep, _force, _moved) = (true, true, _moved || moved);
+            (_deep, _deepTold, _force, _moved) = (true, false, true, _moved || moved);
             return;
         }
-        // Глубокий уложился бы и в обычный предел (дошли до места, где путь короткий) — дальше обычный, раз в Replan
-        if (_planDeep && route.Status != NavRouteStatus.TooLong && route.Iterations < _costs.MaxIterations)
+        if (_planDeep && route.Status == NavRouteStatus.TooLong && !_deepTold)
+        {
+            _deepTold = true;
+            Log($"Глубокий поиск не уложился ({route.Reason})");
+        }
+        // Глубокий уложился бы и в половину обычного предела (дошли до места, где путь короткий) — дальше обычный, раз в Replan.
+        // Половина — запас: у самого предела следующий обычный снова не уложится, и пошло бы «обычный — глубокий» по кругу
+        if (_planDeep && route.Status != NavRouteStatus.TooLong && route.Iterations < _costs.MaxIterations / 2)
             _deep = false;
         _nearest = route.Status == NavRouteStatus.Nearest && route.HasPath ? (_planAsk, _planVersion, now) : null;
         switch (route.Status)

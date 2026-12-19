@@ -722,6 +722,8 @@ public class GroundDriveTests
         Assert.Contains("не посчитался", state.Reason);
         Assert.InRange(body.At.X, 4, 6);
         Assert.DoesNotContain(run.Log, l => l.Contains("путь заново отсюда (2/"));
+        // И глубокий не уложился — в лог раз, а не каждые 5 с
+        Assert.Single(run.Log, l => l.StartsWith("Глубокий поиск не уложился (не посчитался"));
     }
 
     [Fact]
