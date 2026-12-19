@@ -187,6 +187,19 @@ public class TeamBoardTests
         Assert.Null(board.Stopped("1"));
     }
 
+    // У кого-то идёт «подождать» — задание засчитается само, скоро будет что делать: это не «только младшие», группа не останавливается
+    [Fact]
+    public void OnlyTooYoung_SomeoneWaits_NoStop()
+    {
+        var board = new TeamBoard();
+        QuestFacts[] Members() => [M("Альфа", [S(Take, 2)]) with { Waits = true }, M("Бета", refused: [(2, 7)])];
+
+        Run(board, Members, T0, T0 + TeamBoard.StuckWait + TimeSpan.FromSeconds(5));
+
+        Assert.Null(board.Stopping("1", T0 + TeamBoard.StuckWait + TimeSpan.FromSeconds(5)));
+        Assert.Null(board.Stopped("1"));
+    }
+
     // Выпавший: начатый шаг доделывают без него, новый не начинают — ждут у последнего NPC; не вернулся за «ждать» — дальше без него
     [Fact]
     public void Lost_StepFinished_ThenWaitAtLastNpc_ThenGoOn()

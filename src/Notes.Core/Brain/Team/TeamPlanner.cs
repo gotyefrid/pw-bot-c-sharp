@@ -72,9 +72,13 @@ public sealed record TeamChoice(IReadOnlyList<TeamCandidate> Queue, IReadOnlyLis
 
     /// <summary>
     /// Делать группе нечего и ждать нечего, кроме роста уровня младших: общего шага нет, а всё, что ждёт, — не по уровню. Такие задания
-    /// группа не делает (младшему они скоро понадобятся — пришлось бы делать заново): растим младших.
+    /// группа не делает (младшему они скоро понадобятся — пришлось бы делать заново): растим младших. Идёт «подождать» у кого-то
+    /// (<see cref="Pending"/>) — скоро будет что делать: это не «только младшие».
     /// </summary>
-    public bool OnlyTooYoung => Step is null && Waiting.Count > 0 && Waiting.All(TooYoung.Contains);
+    public bool OnlyTooYoung => Step is null && !Pending && Waiting.Count > 0 && Waiting.All(TooYoung.Contains);
+
+    /// <summary>У кого-то из участников идёт «подождать»: задание засчитается само.</summary>
+    public bool Pending { get; init; }
 
     public TeamCandidate? Step => Queue.Count > 0 ? Queue[0] : null;
 }
@@ -151,7 +155,7 @@ public static class TeamPlanner
         }
 
         return new TeamChoice(queue.OrderBy(q => q.Candidate.Row).ThenBy(q => q.Rank).ThenBy(q => q.Owner).ThenBy(q => q.Index)
-            .Select(q => q.Candidate).ToList(), notTaken) { Waiting = waiting, TooYoung = tooYoung, TooYoungText = tooYoungText };
+            .Select(q => q.Candidate).ToList(), notTaken) { Waiting = waiting, TooYoung = tooYoung, TooYoungText = tooYoungText, Pending = members.Any(m => m.Waits) };
     }
 
     // Шаг держит стадию: готов или отложен на время (бот к нему вернётся сам)

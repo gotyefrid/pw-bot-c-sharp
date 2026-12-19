@@ -57,6 +57,9 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// <summary>Какой ресурс задания он копает или к какому идёт (0 — никакой).</summary>
     public uint Digging { get; init; }
 
+    /// <summary>У него идёт «подождать» (задание засчитается само — по времени или на месте): скоро будет что делать.</summary>
+    public bool Waits { get; init; }
+
     /// <summary>Живые мобы в <see cref="MobsRange"/> м от него.</summary>
     public IReadOnlyList<TeamMob> Mobs { get; init; } = [];
 
@@ -93,7 +96,8 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
             return (q.Id, index + 1);
         }
 
-        var steps = firsts.Where(s => s.Kind != QuestStepKind.Wait).Select(s =>
+        var plan = firsts.ToList();
+        var steps = plan.Where(s => s.Kind != QuestStepKind.Wait).Select(s =>
         {
             var (root, part) = KeyOf(s.Quest);
             return new TeamStep(s.Kind, s.Quest.Id, QuestPlanner.Title(s.Quest), root, s.Place?.At,
@@ -106,7 +110,7 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
         return new QuestFacts(w.Host.Name, w.Time, w.Host.Level, w.Host.Class, w.Host.Position, !w.Host.IsDead, steps,
             journal.Select(q => q.Id).ToList(), refused, held, doing)
         {
-            Wid = w.Host.Wid, Target = w.Host.TargetWid,
+            Wid = w.Host.Wid, Target = w.Host.TargetWid, Waits = plan.Any(s => s.Kind == QuestStepKind.Wait),
             Mobs = w.Mobs.Where(m => !m.IsDead && m.Offset.Direct <= MobsRange).Select(m => new TeamMob(m.Wid, m.Tid, m.Position, m.TargetWid)).ToList(),
         };
     }
