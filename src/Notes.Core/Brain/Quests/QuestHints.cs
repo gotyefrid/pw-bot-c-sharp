@@ -15,7 +15,7 @@ namespace Notes.Core.Brain.Quests;
 /// <param name="Quest">Номер задания.</param>
 /// <param name="Target">Ресурс или моб цели (tid); null — любая цель задания.</param>
 /// <param name="At">Точная точка цели; null — место из справочника.</param>
-/// <param name="Via">Точки подхода по порядку (вход на мост); пройденные (перс ближе к цели, чем точка) пропускаются.</param>
+/// <param name="Via">Точки подхода по порядку (вход на мост): ведёт автопуть (<see cref="Travel.ViaDrive"/>), недостижимая — мимо.</param>
 /// <param name="FlightOnly">Без полёта задание не брать.</param>
 public sealed record QuestHint(string Server, int Quest, uint? Target, Position? At, IReadOnlyList<Position> Via, bool FlightOnly);
 

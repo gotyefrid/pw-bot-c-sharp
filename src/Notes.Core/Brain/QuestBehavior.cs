@@ -70,8 +70,6 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private const float NpcStop = 2.5f;
     // До мест, где водятся мобы цели, — с таким допуском, м
     private const float SpotTolerance = 2f;
-    // Точка подхода из подсказки пройдена, если перс ближе этого к ней (по прямой с высотой), м
-    private const float ViaReach = 5f;
     // Стоим под NPC (над ним), а он дальше дальности разговора по высоте — столько ждём (лестница, падение), потом встаём с причиной
     private static readonly TimeSpan HighNpcWait = TimeSpan.FromSeconds(10);
     // С какого расстояния бьём скиллом; дальше — подходим до CastRange - 3
@@ -654,10 +652,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private bool Search(BrainContext c, QuestInfo quest, IEnumerable<uint> tids, string unknown, string where)
     {
         var here = c.World.Host.Position;
-        // Подсказка: точная точка цели (с высотой) вместо мест из справочника, к ней — через точки подхода
+        // Подсказка: точная точка цели (с высотой) вместо мест из справочника, к ней — через точки подхода (ведёт автопуть)
         var hint = Hint(quest.Id, tids);
-        if (hint?.At is { } exact && Via(c, hint, exact, where))
-            return true;
         var known = hint?.At is { } at ? new List<Position> { at } : tids.SelectMany(t => _guide.Points.Of((int)t)).ToList();
         if (known.Count == 0)
             return c.RequestStop(unknown);
@@ -683,26 +679,15 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
 
         _empty = null;
         Status += " — ищу";
-        return DriveWalk.To(c, fresh.OrderBy(s => s.HorizontalDistanceTo(here)).First(), new DriveOptions { Tolerance = SpotTolerance, What = where });
+        return DriveWalk.To(c, fresh.OrderBy(s => s.HorizontalDistanceTo(here)).First(), new DriveOptions { Tolerance = SpotTolerance, What = where, Via = Via(hint) });
     }
 
     // Подсказка к заданию для этой цели (у подсказки без target — любая цель)
     private QuestHint? Hint(int quest, IEnumerable<uint>? tids = null)
         => _guide.Hints.FirstOrDefault(h => h.Quest == quest && (h.Target is not { } t || tids?.Contains(t) == true));
 
-    // Точки подхода подсказки по порядку: идём к первой ещё не пройденной (перс у неё или ближе к цели, чем она, — пройдена). true —
-    // идём к точке подхода
-    private static bool Via(BrainContext c, QuestHint hint, Position goal, string where)
-    {
-        var here = c.World.Host.Position;
-        foreach (var via in hint.Via)
-        {
-            if (here.DistanceTo(via) <= ViaReach || here.DistanceTo(goal) <= via.DistanceTo(goal))
-                continue;
-            return DriveWalk.To(c, via, new DriveOptions { Tolerance = SpotTolerance, What = $"точке подхода к {where}" });
-        }
-        return false;
-    }
+    // Точки подхода подсказки с точной точкой — походу (порядок, пройденные, недостижимые ведёт автопуть); нет — null
+    private static IReadOnlyList<Position>? Via(QuestHint? hint) => hint is { At: not null, Via.Count: > 0 } ? hint.Via : null;
 
     // Стоим у единственного места цели, а её нет: не ходим к нему заново (водитель «долетал» каждые 0,3 с со строкой в лог), ждём
     // SpotWait — появится, заберём. Не появилась — задание откладываем на RetryAfter. Ушли делать другое (бой, цель нашлась) — ждём заново
@@ -791,11 +776,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         var hint = Hint(quest.Id);
         if ((hint?.At ?? place?.At) is not { } at)
             return c.RequestStop($"Задание {QuestPlanner.Title(quest)}: не знаю, где место — останавливаюсь");
-        if (hint is not null && Via(c, hint, at, $"месту задания {QuestPlanner.Title(quest)}"))
-            return true;
         if (_unreachable.Contains(at))
             return Block(c, quest, $"месту задания {QuestPlanner.Title(quest)}");
-        return DriveWalk.To(c, at, new DriveOptions { Tolerance = SpotTolerance, Land = true, What = $"месту задания {QuestPlanner.Title(quest)}" });
+        return DriveWalk.To(c, at, new DriveOptions { Tolerance = SpotTolerance, Land = true, What = $"месту задания {QuestPlanner.Title(quest)}", Via = Via(hint) });
     }
 
     // На месте задания ждём, пока игра засчитает: открыла окно с одним вариантом — отвечаем им здесь (засчитывает ответ на месте,

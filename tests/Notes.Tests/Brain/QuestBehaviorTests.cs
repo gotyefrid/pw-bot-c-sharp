@@ -1211,22 +1211,18 @@ public class QuestBehaviorTests
     }
 
     [Fact]
-    public void CollectGoal_HintVia_ThroughApproachPointThenToTarget()
+    public void CollectGoal_HintVia_OneDriveThroughApproachPoints()
     {
-        // Точка подхода (вход на мост) — сначала к ней; дошли — к цели; уже ближе к цели, чем она, — не возвращаемся
+        // Точки подхода (вход на мост) — походу: порядок и пройденные ведёт автопуть (ViaDrive), поведение шлёт один поход к цели
         _world.Quests = [Herbs()];
         _world.QuestItems = [];
         HerbsGrowIn(HerbBush);
         _hints.Add(new QuestHint("comeback146", 500, null, new Position(150, 36, 0), [new Position(60, 36, 40)], false));
 
         Tick();
-        Assert.Equal("drive (60,0; 40,0; h 36,0) — точке подхода к месту ресурса для «Собрать травы»", _actions.Calls.Last());
+        Tick();
 
-        Driver.Finish(DriveStatus.Arrived);
-        _world.Position = new Position(61, 36, 40);
-        Tick();
-        Tick();
-        Assert.Equal("drive (150,0; 0,0; h 36,0) — месту ресурса для «Собрать травы»", _actions.Calls.Last());
+        Assert.Equal(["drive (150,0; 0,0; h 36,0) через 1 — месту ресурса для «Собрать травы»"], _actions.Calls);
     }
 
     [Fact]

@@ -144,6 +144,12 @@ public sealed record DriveOptions
     /// нырнуть; «дошёл» — по прямой с высотой ближе 2 м.
     /// </summary>
     public bool Dive { get; init; }
+
+    /// <summary>
+    /// Точки подхода по порядку (вход на мост, проход в стене): к каждой, потом к цели (<see cref="ViaDrive"/>); недостижимая — мимо.
+    /// null — сразу к цели.
+    /// </summary>
+    public IReadOnlyList<Position>? Via { get; init; }
 }
 
 /// <summary>Снимок водителя: что видят поведения (статус, почему, к чему идём, точки пути и номер следующей).</summary>

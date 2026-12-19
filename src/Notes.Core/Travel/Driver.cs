@@ -176,7 +176,9 @@ public sealed class Driver : IDriver, IDisposable
     }
 
     private IDrive NewDrive(Position goal, DriveOptions? options)
-        => options?.Air is not null
+        => options?.Via is { Count: > 0 }
+            ? new ViaDrive(goal, options, NewDrive)
+            : options?.Air is not null
             ? new AirDrive(_air, _land, goal, options)
             : new GroundDrive(_map, _land, goal, options);
 
@@ -262,7 +264,7 @@ public sealed class Driver : IDriver, IDisposable
             if (now - _obstaclesAt >= ObstaclesEvery && _world?.Invoke() is { } world)
             {
                 _obstaclesAt = now;
-                if (drive is AirDrive air)
+                if ((drive is ViaDrive via ? via.Current : drive) is AirDrive air)
                     air.SetMobs(drive.Options.AvoidAggro ? world.Mobs : [], drive.Options.LandAwayFromGuard ? world.Guards ?? [] : []);
                 else
                 {
