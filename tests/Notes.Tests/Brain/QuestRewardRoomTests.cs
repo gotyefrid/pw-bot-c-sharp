@@ -99,6 +99,7 @@ public sealed class QuestRewardRoomTests
     {
         _world.Quests = [KillMoths(rewards: 5)];
         _world.Npcs.Add(new NpcInfo(0x5000, 0x5000, NpcKind.Npc, NpcState.Standing, 0, new Position(3, 0, 0), "Торговец", 0) { Tid = 2192, Shop = [] });
+        _settings.Loot.SellNames = ["Предметы ДК"];
         Fill(8, Item(0, 8137, "Мягкое сухожилие", "Предметы ДК"));
 
         for (var i = 0; i < 4; i++)

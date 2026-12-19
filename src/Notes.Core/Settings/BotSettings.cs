@@ -896,9 +896,9 @@ public sealed class LootSettings : SettingsPart
     /// <summary>Что убирать в банк: названия предметов или группы лута («Предметы ДК»). Пусто — ничего.</summary>
     public List<string> StashNames { get => _stashNames; set => Set(ref _stashNames, value); }
 
-    private List<string> _sellNames = ["Предметы ДК"];
+    private List<string> _sellNames = [];
     /// <summary>
-    /// Что продавать, когда сумка почти полна: названия или группы лута. Пусто — ничего. Ценное, снятое ботом, не хуже надетого,
+    /// Что продавать, когда сумка почти полна: названия или группы лута. Пусто (по умолчанию) — ничего: выбирает игрок. Ценное, снятое ботом, не хуже надетого,
     /// банки, корм и выбранное «Убирать в банк» не продаётся (<see cref="LootFilter.Sells"/>, <see cref="Brain.SellBehavior.Why"/>).
     /// </summary>
     public List<string> SellNames { get => _sellNames; set => Set(ref _sellNames, value); }

@@ -206,6 +206,11 @@ public sealed class SellBehaviorTests
         Assert.Equal(sells, _actions.Calls.Count(a => a.StartsWith("sell")));
     }
 
+    // По умолчанию не продаём ничего: список выбирает игрок
+    [Fact]
+    public void ByDefault_SellsNothing()
+        => Assert.Empty(new BotSettings().Loot.SellNames);
+
     [Theory]
     [InlineData("Мягкое сухожилие", "Предметы ДК", true)]
     [InlineData("Гравий", null, false)]
