@@ -49,6 +49,21 @@ public sealed class StatBuildTests
         Assert.Equal((strength, agility, 5), (t[Stat.Strength], t[Stat.Agility], t[Stat.Energy]));
     }
 
+    // «Танк стандарт» (оборотень): на 105-м сила 300, ловкость 50, интеллект 5 (выносливость — остаток 185)
+    [Theory]
+    [InlineData(1, 5, 5)]
+    [InlineData(10, 30, 8)]
+    [InlineData(50, 143, 26)]
+    [InlineData(100, 285, 47)]
+    [InlineData(105, 300, 50)]
+    public void BarbarianStandard_Targets(int level, int strength, int agility)
+    {
+        var tank = StatBuilds.Load(null).Find("barbarian-standard")!;
+        Assert.Equal(4, tank.Class);
+        var t = tank.Targets(level);
+        Assert.Equal((strength, agility, 5), (t[Stat.Strength], t[Stat.Agility], t[Stat.Energy]));
+    }
+
     [Fact]
     public void Embedded_ReadsWithoutProblems()
     {
