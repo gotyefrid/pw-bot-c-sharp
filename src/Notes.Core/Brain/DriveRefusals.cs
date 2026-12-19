@@ -38,7 +38,10 @@ public sealed class DriveRefusals
     {
         if (outcome.Action is DriveAction drive && (outcome.Status is ActionStatus.Rejected or ActionStatus.Failed or ActionStatus.Timeout
                                                     || outcome.Status == ActionStatus.Confirmed && outcome.Details.StartsWith(Nearest)))
+        {
+            Purge(c);
             _all.Add(new Refusal(drive.Options.What, drive.Options.Air is not null, drive.Goal, c.World.Host.Position, outcome.Details, c.Now + Pause));
+        }
     }
 
     /// <summary>Почему поход к <paramref name="goal"/> («к <paramref name="what"/>») сейчас не начинать; null — можно.</summary>
@@ -56,9 +59,15 @@ public sealed class DriveRefusals
 
     private Refusal? Find(BrainContext c, Position goal, string what, bool? air)
     {
+        Purge(c);
+        return _all.LastOrDefault(r => r.What == what && (air is null || air == r.Air) && r.Goal.DistanceTo(goal) <= Near);
+    }
+
+    // Истёкшие и те, от места которых перс ушёл, — забыть (и в OnOutcome: отказы походов не через DriveWalk.To иначе копятся)
+    private void Purge(BrainContext c)
+    {
         var here = c.World.Host.Position;
         _all.RemoveAll(r => c.Now >= r.Until || r.From.DistanceTo(here) > Moved);
-        return _all.LastOrDefault(r => r.What == what && (air is null || air == r.Air) && r.Goal.DistanceTo(goal) <= Near);
     }
 
     public void Reset() => _all.Clear();
