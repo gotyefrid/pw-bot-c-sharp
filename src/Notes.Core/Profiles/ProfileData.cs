@@ -313,6 +313,8 @@ public sealed class GearOffsets
     public uint WeaponMagicDamage { get; init; }
     /// <summary>Цена покупки у NPC.</summary>
     public uint WeaponShopPrice { get; init; }
+    /// <summary>Дальность атаки оружия (float, м): с неё бьёт обычная атака — у лука далеко, у меча рядом.</summary>
+    public uint WeaponAttackRange { get; init; }
     public uint ArmorRequirements { get; init; }
     public uint ArmorClasses { get; init; }
     public uint ArmorLevel { get; init; }

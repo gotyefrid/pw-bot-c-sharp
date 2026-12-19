@@ -781,7 +781,7 @@
   "shop": { "npcService": "", "serviceKind": "", "pages": "", "pageCount": "", "pageSize": "", "pageTitle": "", "goods": "",
             "goodsCount": "", "goodSize": "", "hostPacks": "", "itemBuyPrice": "" },
   "gear": { "weaponKind": "", "armorKind": "", "majorType": "", "subType": "", "subTypeEquipMask": "", "weaponRequirements": "", "weaponClasses": "",
-            "weaponLevel": "", "weaponDamage": "", "weaponMagicDamage": "", "weaponShopPrice": "", "armorRequirements": "", "armorClasses": "", "armorLevel": "",
+            "weaponLevel": "", "weaponDamage": "", "weaponMagicDamage": "", "weaponShopPrice": "", "weaponAttackRange": "", "armorRequirements": "", "armorClasses": "", "armorLevel": "",
             "armorDefence": "", "armorMagicDefences": "", "armorHp": "", "armorMp": "", "armorShopPrice": "",
             "decorationKind": "", "decorationRequirements": "", "decorationClasses": "", "decorationLevel": "", "decorationDamage": "",
             "decorationMagicDamage": "", "decorationDefence": "", "decorationMagicDefences": "", "decorationDodge": "", "decorationShopPrice": "",

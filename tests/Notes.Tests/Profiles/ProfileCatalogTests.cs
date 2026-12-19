@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -103,6 +103,8 @@ public class ProfileCatalogTests
         Assert.Equal(hasParty, profile.Capabilities.Has(Capability.ReviveAccept));
         Assert.Equal(hasParty, profile.Data.Skills.Heal.Count > 0);
         Assert.Equal(hasParty, profile.Data.Skills.Revive.Count > 0);
+        // Дальность оружия (подход обычной атакой) — проверена только на comeback146
+        Assert.Equal(id == "comeback146" ? 0x28Cu : 0u, profile.Data.Gear.WeaponAttackRange);
         Assert.Equal(hasRemoteBank, profile.Capabilities.Has(Capability.RemoteBank));
         Assert.Equal(hasRemoteBank, profile.Capabilities.Has(Capability.RemoteRepair));
         // Группы лута — данные игры, одни на всех; их названия хранятся в настройках персонажа

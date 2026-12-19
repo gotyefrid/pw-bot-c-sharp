@@ -241,6 +241,9 @@ public sealed record WorldState(
     /// <summary>Надетые вещи (ячейка — место: 0 — оружие…); пусто — ничего не надето или на этом сервере не найдены.</summary>
     public IReadOnlyList<InventoryItem> Equipment { get; init; } = [];
 
+    /// <summary>Дальность атаки надетого оружия, м (с неё бьёт обычная атака: лук — далеко, меч — рядом); null — оружия нет или на этом сервере не найдено.</summary>
+    public float? WeaponRange { get; init; }
+
     /// <summary>Надет полётник: можно взлетать. null — не знаем (ячейка или надетые вещи не найдены для этого сервера).</summary>
     public bool? HasFlyer { get; init; }
 

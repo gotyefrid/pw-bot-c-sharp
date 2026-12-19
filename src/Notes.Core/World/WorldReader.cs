@@ -50,6 +50,9 @@ public sealed class WorldReader
     private readonly ShopReader _shops;
     private readonly NpcTalkReader _talk;
     private readonly MapReader _maps;
+    private readonly ElementRecords _records;
+    // Дальность оружия по tid: запись не меняется, пока клиент запущен
+    private readonly Dictionary<uint, float?> _weaponRanges = [];
     private readonly int _hostSize;
     // Перс для водителя: только где, среда и скорости
     private readonly int _driveHostSize;
@@ -94,6 +97,7 @@ public sealed class WorldReader
         _shops = new ShopReader(memory, roots, profile);
         _talk = new NpcTalkReader(memory, roots, profile);
         _maps = new MapReader(memory, profile.World.Maps);
+        _records = new ElementRecords(memory, roots, profile);
 
         var h = profile.Host;
         _hostSize = BlockSize(h.NamePointer, h.CastFlag, h.Wid, h.Level, h.Hp, h.Mp, h.MaxHp, h.MaxMp, h.TargetId, h.PetFoodCooldown,
@@ -158,6 +162,7 @@ public sealed class WorldReader
             QuestCandidates = Requests.Quests ? ReadQuestCandidates(host.Level) : null,
             QuestItems = Requests.Quests && _p.Host.QuestItems != 0 ? ReadInventory(Field(hostBlock, _p.Host.QuestItems), out _) : null,
             Equipment = equipment,
+            WeaponRange = ReadWeaponRange(equipment),
             HasFlyer = _p.Host.Equipment == 0 || _p.Host.FlyerSlot is not { } flyer ? null : equipment.Any(i => i.Slot == flyer),
             Attacks = ReadAttacks(world),
             Chat = ReadChat(),
@@ -553,6 +558,27 @@ public sealed class WorldReader
 
         _mines[tid] = mine;
         return mine;
+    }
+
+    // Дальность атаки надетого оружия (место 0) — из его записи в справочнике; не оружие или не прочлось — null (не прочлось — в
+    // следующем снимке ещё раз)
+    private float? ReadWeaponRange(IReadOnlyList<InventoryItem> equipment)
+    {
+        var gear = _p.Gear;
+        if (gear.WeaponAttackRange == 0 || equipment.FirstOrDefault(i => i.Slot == 0) is not { } weapon)
+            return null;
+        if (_weaponRanges.TryGetValue(weapon.Tid, out var known))
+            return known;
+        try
+        {
+            var record = _records.Find(weapon.Tid, out var kind);
+            var range = record is { } at && kind == gear.WeaponKind ? _memory.ReadFloat(at + gear.WeaponAttackRange) : (float?)null;
+            return _weaponRanges[weapon.Tid] = range is > 0 and < 100 ? range : null;
+        }
+        catch (MemoryAccessException)
+        {
+            return null;
+        }
     }
 
     // Группа лута — по типу из записи предмета; запись не меняется, пока клиент запущен, — по tid читаем один раз
