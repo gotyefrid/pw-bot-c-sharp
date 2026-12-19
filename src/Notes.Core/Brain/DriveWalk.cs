@@ -177,6 +177,18 @@ public sealed class DriveWalk
             return true;
         // Обход агра и запас — по настройке «Автопуть», как у боя и сбора
         options = options with { Costs = Costs(c), AvoidAggro = c.Settings.Walk.AvoidAggro, AggroMargin = c.Settings.Walk.AggroMargin };
+        // Полёт к цели отказал (цель в теле: воздушная карта не видит места у неё) — сесть здесь, дальше пешком: сетка на земле знает
+        // этажи и входы. Иначе — отказ, пауза, снова лётом по кругу
+        if (c.World.Host.Flying == true && c.Flight.Refused(c, goal))
+        {
+            if (c.Mine.OfType<DriveAction>().Any(d => d.Options is { Land: true, Air: not null }))
+                return true;
+            var here = c.World.Host.Position;
+            var land = new DriveOptions { What = $"посадке ({options.What})", Air = new AirCosts(), Land = true, Costs = options.Costs };
+            if (c.Refusals.Refused(c, here, land.What, true) is not null)
+                return true;
+            return c.Replace(new DriveAction(here, land)) is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
+        }
         if (c.World.Host.Flying == true)
             options = options with { Air = new AirCosts() };
         else if (choose)

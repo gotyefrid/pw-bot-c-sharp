@@ -76,6 +76,28 @@ public sealed class DriveRefusalsTests
     }
 
     [Fact]
+    public void FlightRefused_WhileFlying_LandsThenWalks()
+    {
+        // Летит к мобу, полёт отказал («цель в теле») — не лететь снова через паузу, а сесть здесь и идти пешком по сетке
+        _world.Flying = true;
+        Tick();
+        Assert.EndsWith("воздух — Черепаха", _actions.Calls.Last(c => c.StartsWith("drive (")));
+
+        _driver.Finish(DriveStatus.Failed, "не долететь: цель в теле");
+        Tick();
+        Assert.EndsWith("воздух сесть — посадке (Черепаха)", _actions.Calls.Last(c => c.StartsWith("drive (")));
+        Tick();
+        Assert.Equal(2, Drives);
+
+        _world.Flying = false;
+        _driver.Finish(DriveStatus.Arrived);
+        Tick();
+        var walk = _actions.Calls.Last(c => c.StartsWith("drive ("));
+        Assert.EndsWith("— Черепаха", walk);
+        Assert.DoesNotContain("воздух", walk);
+    }
+
+    [Fact]
     public void Refused_OtherGoal_GoesAtOnce()
     {
         Tick();

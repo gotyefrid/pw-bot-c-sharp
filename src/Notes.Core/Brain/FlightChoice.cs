@@ -12,7 +12,8 @@ namespace Notes.Core.Brain;
 /// (<see cref="IDriver.Estimate"/>: сетка и воздушная карта со скоростями перса и обходом агра) плюс взлёт. Одна на мозг
 /// (<see cref="BrainContext.Flight"/>): поход спрашивает каждый ход, оценка — одна на цель; пока считается — пешком, посчитал
 /// «лётом» — поход сменится на полёт (водитель взлетит сам). Уже в воздухе — лётом, как всегда. Не взлетел — <see cref="NoFlyFor"/>
-/// пешком.
+/// пешком. Полёт к цели отказал (цель в теле, не долетел) — к ней <see cref="NoFlyFor"/> пешком (<see cref="Refused"/>: летящий
+/// сначала садится, <see cref="DriveWalk.To"/>).
 /// </summary>
 public sealed class FlightChoice
 {
@@ -43,6 +44,8 @@ public sealed class FlightChoice
     private DateTime _askedAt;
     private bool? _fly;
     private DateTime _noFlyUntil;
+    // К этой цели полёт отказал — до срока к ней пешком
+    private (Position Goal, DateTime Until)? _refused;
 
     /// <summary>
     /// Как идти к <paramref name="goal"/>: в воздухе — лётом; «Использовать полёт» включено, лететь можно и лётом заметно быстрее —
@@ -53,7 +56,7 @@ public sealed class FlightChoice
         var host = c.World.Host;
         if (host.Flying == true)
             return new AirCosts();
-        if (!c.Settings.Walk.UseFlight || host.InWater == true || c.Now < _noFlyUntil || !Trip.CanFly(c))
+        if (!c.Settings.Walk.UseFlight || host.InWater == true || c.Now < _noFlyUntil || !Trip.CanFly(c) || Refused(c, goal))
             return null;
         if (!Same(c, goal) && host.Position.HorizontalDistanceTo(goal) < MinDistance)
             return null;
@@ -103,6 +106,14 @@ public sealed class FlightChoice
     /// </summary>
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
+        // Полёт к цели отказал, а перс в воздухе (взлетел — значит, не «не взлетел»): к ней — пешком, сначала сесть
+        if (outcome is { Action: DriveAction { Options.Air: not null, Options.Land: false } refused, Status: ActionStatus.Rejected }
+            && c.World.Host.Flying == true && !Refused(c, refused.Goal))
+        {
+            _refused = (refused.Goal, c.Now + NoFlyFor);
+            c.Log.Warning($"Не долететь к {refused.Options.What} ({outcome.Details}) — сяду и пойду пешком");
+            return;
+        }
         if (_fly != true || c.Now - _askedAt > Forget || outcome.Action is not DriveAction { Options.Air: not null }
             || outcome.Status is ActionStatus.Confirmed or ActionStatus.Cancelled || c.World.Host.Flying == true)
             return;
@@ -110,7 +121,11 @@ public sealed class FlightChoice
         c.Log.Warning($"Не взлетел ({outcome.Details}) — {NoFlyFor.TotalMinutes:0} мин хожу пешком");
     }
 
-    public void Reset() => (_goal, _estimate, _fly, _noFlyUntil) = (null, null, null, default);
+    public void Reset() => (_goal, _estimate, _fly, _noFlyUntil, _refused) = (null, null, null, default, null);
+
+    /// <summary>К <paramref name="goal"/> полёт недавно отказал (<see cref="NoFlyFor"/>): идти пешком, летящему — сначала сесть.</summary>
+    public bool Refused(BrainContext c, Position goal)
+        => _refused is { } r && c.Now < r.Until && r.Goal.HorizontalDistanceTo(goal) <= SameGoal;
 
     // Оценка для этой цели уже есть или считается (спрашивали недавно)
     private bool Same(BrainContext c, Position goal)
