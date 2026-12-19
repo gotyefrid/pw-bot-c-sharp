@@ -126,7 +126,7 @@ public sealed class TeleportRide
         seconds = 0;
         if (_masterEstimate is not { } asked || asked.Tid != master.Tid)
         {
-            if (c.Executor.Control.Driver?.Estimate(c.World.Host.Position, master.At) is not { } estimate)
+            if (c.Executor.Control.Driver?.Estimate(c.World.Host.Position, master.At, Reach.Npc) is not { } estimate)
                 return Straight(out seconds);
             _masterEstimate = asked = (master.Tid, estimate, c.Now);
         }

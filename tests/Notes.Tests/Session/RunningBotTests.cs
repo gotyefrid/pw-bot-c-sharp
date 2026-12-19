@@ -115,7 +115,7 @@ public class RunningBotTests
         {
         }
 
-        public Task<(float? Ground, float? Air)> Estimate(Position from, Position to) => Task.FromResult<(float?, float?)>((null, null));
+        public Task<(float? Ground, float? Air)> Estimate(Position from, Position to, float reach = 0) => Task.FromResult<(float?, float?)>((null, null));
 
         public void Dispose()
         {

@@ -80,12 +80,12 @@ public sealed record NavRoute(NavRouteStatus Status, string Reason, IReadOnlyLis
     public bool HasPath => Points.Count > 1;
 
     /// <summary>
-    /// Секунды пути, если он доводит до <paramref name="target"/>: найден или до ближайшего места не дальше <see cref="Reach.Npc"/> от
-    /// неё (цель — сам NPC: путь кончается у края его коробки, «ближайшее место»); иначе null.
+    /// Секунды пути, если он доводит до <paramref name="target"/>: найден или до ближайшего места не дальше <paramref name="reach"/> от
+    /// неё (NPC стоит в коробке, ресурс на камне — путь кончается у края, «ближайшее место»); иначе null.
     /// </summary>
-    public float? SecondsTo(Position target)
+    public float? SecondsTo(Position target, float reach)
         => Status == NavRouteStatus.Found
-           || Status == NavRouteStatus.Nearest && HasPath && Points[Points.Count - 1].At.DistanceTo(target) <= Reach.Npc
+           || Status == NavRouteStatus.Nearest && HasPath && Points[Points.Count - 1].At.DistanceTo(target) <= reach
             ? Seconds
             : null;
 

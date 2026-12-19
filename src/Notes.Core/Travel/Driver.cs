@@ -138,7 +138,7 @@ public sealed class Driver : IDriver, IDisposable
     /// Сколько секунд от <paramref name="from"/> до <paramref name="to"/> пешком и лётом — по сетке и воздушной карте, скорости перса
     /// с последнего шага, цены земли (прыжки) и обход агра — последнего похода; перса не двигает. null — пути нет или не узнать (сетка не готова, полёта у водителя нет).
     /// </summary>
-    public Task<(float? Ground, float? Air)> Estimate(Position from, Position to)
+    public Task<(float? Ground, float? Air)> Estimate(Position from, Position to, float reach = 0)
     {
         var host = _lastHost;
         var world = _world?.Invoke();
@@ -160,8 +160,7 @@ public sealed class Driver : IDriver, IDisposable
             : Task.FromResult(NavRoute.Fail(NavRouteStatus.NoMesh, "полёта нет"));
         return Task.WhenAll(ground, air).ContinueWith(_ => (Seconds(ground), Seconds(air)));
 
-        // К NPC (мастер, квестовый) путь «до ближайшего места» у его коробки — тоже путь до него
-        float? Seconds(Task<NavRoute> route) => route.Status == TaskStatus.RanToCompletion ? route.Result.SecondsTo(to) : null;
+        float? Seconds(Task<NavRoute> route) => route.Status == TaskStatus.RanToCompletion ? route.Result.SecondsTo(to, reach) : null;
     }
 
     /// <summary>Поход <paramref name="trip"/> больше не нужен: кончить без «стоять», если он ещё текущий (под замком — шаг не идёт).</summary>

@@ -28,7 +28,8 @@ public interface IDriver
 
     /// <summary>
     /// Секунды от <paramref name="from"/> до <paramref name="to"/> пешком и лётом без хода (поведение решает, лететь ли); не ждать в
-    /// ходе мозга — проверять задачу в следующих. null — пути нет или не узнать.
+    /// ходе мозга — проверять задачу в следующих. null — пути нет или не узнать. Путь, кончившийся не дальше <paramref name="reach"/>
+    /// от цели (NPC — <see cref="Reach.Npc"/>, ресурс — <see cref="Reach.Gather"/>), — тоже до неё; 0 — только найденный до неё.
     /// </summary>
-    Task<(float? Ground, float? Air)> Estimate(Position from, Position to);
+    Task<(float? Ground, float? Air)> Estimate(Position from, Position to, float reach = 0);
 }

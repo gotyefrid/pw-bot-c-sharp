@@ -554,7 +554,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
 
         // Время пешком и лётом — у водителя (без хода); пока считает — идём пешком, решим, когда посчитает
         if (_estimateFor != resource.Id)
-            (_estimateFor, _estimate) = (resource.Id, c.Executor.Control.Driver?.Estimate(host, resource.Position));
+            (_estimateFor, _estimate) = (resource.Id, c.Executor.Control.Driver?.Estimate(host, resource.Position, Reach.Gather));
         if (_estimate is not { IsCompleted: true } estimate)
         {
             if (_estimate is null)
