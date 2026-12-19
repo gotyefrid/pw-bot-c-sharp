@@ -1373,6 +1373,26 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void Flying_GroundQuestMobNotAttacking_LandsBeforeFirstCast()
+    {
+        // Прилетели к мобу задания (наземный, стоит): заявка на бой есть, бой ещё не начат — сначала сесть, скилл не кастовать в воздухе.
+        // Раньше садились, только когда бой уже кастовал: каст прерывали, а скилл без подтверждения держал перса ещё 5 с
+        _settings.Combat.UseSkill = true;
+        _world.Quests = [KillMoths(3)];
+        _world.Flying = true;
+        _world.Npcs.Add(new NpcInfo(0x80103FA0, 0x80103FA0, NpcKind.Mob, NpcState.Standing, 0, new Position(10, 0, 0),
+            "Малахитовый мотыль", 0) { Tid = (int)Moth, Habitat = Habitat.Ground });
+
+        Tick();
+        _world.TargetWid = 0x80103FA0;
+        Tick();
+        Tick();
+
+        Assert.Contains(_actions.Calls, c => c.Contains("сесть") && c.Contains("посадки"));
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("apply") || c.StartsWith("cancel"));
+    }
+
+    [Fact]
     public void Flying_GroundMobAttacks_LandsBeforeFight()
     {
         // Долетели к мобу задания, а он наземный и уже бьёт нас — как у сбора: сначала сесть, драться на земле

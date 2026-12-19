@@ -108,10 +108,14 @@ public sealed class FightStanceBehavior : IBehavior
         }
     }
 
-    // С кем деремся: напавший (не отставший с застрявшей целью), иначе цель боя
+    // С кем деремся: напавший (не отставший с застрявшей целью), иначе цель боя, а до боя — моб самой важной заявки (задание, ассист):
+    // садимся до первого каста — бой каст начнёт раньше, мы его прервём, а неподтверждённый скилл держит перса ещё 5 с. Заявку «пет
+    // первым» (сторож у ресурса) не трогаем: там посадку решает сбор
     private static NpcInfo? Mob(BrainContext c)
         => c.Aggressor
-           ?? (c.Fight.Phase == FightPhase.Fighting ? c.World.Mobs.FirstOrDefault(m => m.Wid == c.Fight.Mob && !m.IsDead) : null);
+           ?? (c.Fight.Phase == FightPhase.Fighting ? c.World.Mobs.FirstOrDefault(m => m.Wid == c.Fight.Mob && !m.IsDead)
+               : c.Fight.Phase == FightPhase.Idle && c.Fight.Orders.ByImportance().FirstOrDefault() is { PetFirst: false } order
+                   ? c.World.Mobs.FirstOrDefault(m => m.Wid == order.Wid && !m.IsDead) : null);
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
