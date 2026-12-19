@@ -414,9 +414,13 @@ public class GroundDriveTests
     [Fact]
     public void GoalBorderHasReserveToGoBackToLegs()
     {
-        // Шёл к самой цели со 190 м, отошёл на 215 (обход по дуге): участка нет, путь к той же цели; на 240 м — снова участками
-        var map = new ScriptMap { PathTo = (from, to) => ScriptMap.Route(from, NavRouteStatus.Found, 1, (to.X, to.Y)) };
+        // Шёл к самой цели со 190 м (путь к ней целиком не нашёлся — поиск не уложился), отошёл на 215 (обход по дуге): участка нет,
+        // путь к той же цели; на 240 м — снова участками. Нашёлся бы целиком — держались бы его (GoalPathLeadsAway_…)
         var goal = At(0, 0);
+        var map = new ScriptMap
+        {
+            PathTo = (from, to) => ScriptMap.Route(from, to.HorizontalDistanceTo(goal) < 1 ? NavRouteStatus.TooLong : NavRouteStatus.Found, 1, (to.X, to.Y)),
+        };
         var drive = new GroundDrive(map, Bricks.Flat(0), goal);
         var body = new FakeBody(Bricks.Flat(0), At(-190, 0));
         var run = new DriveRun(drive, body);
@@ -814,6 +818,26 @@ public class GroundDriveTests
         Assert.Contains(run.Log, l => l.Contains("к самой цели"));
         Assert.Contains(run.Log, l => l.StartsWith("К цели напрямую: цель вне сетки — снова участками"));
         Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{run.Text}");
+    }
+
+    [Fact]
+    public void GoalPathLeadsAway_KeepsItNotBackToLegsUnderBridge()
+    {
+        // Случай с живого клиента: ящик на мосту в 230 м. Участок по прямой — под мост (туда путь короткий), путь к самой цели — в гору,
+        // сначала прочь от неё дальше 230 м. Нашли путь к цели — идём по нему, а не назад к участкам (качались «гора ↔ под мост»)
+        var goal = At(0, 0);
+        var map = new ScriptMap
+        {
+            PathTo = (from, to) => to.HorizontalDistanceTo(goal) < 1
+                ? ScriptMap.Route(from, NavRouteStatus.Found, 1, (500, from.Y), (500, 300), (0, 300), (0, 0))
+                : ScriptMap.Route(from, NavRouteStatus.Found, 1, (to.X, to.Y)),
+        };
+        var run = new DriveRun(new GroundDrive(map, Bricks.Flat(0), goal), new FakeBody(Bricks.Flat(0), At(230, 0)));
+
+        var state = run.Go(600);
+
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{run.Text}");
+        Assert.Single(run.Log, l => l.StartsWith("Участок:"));
     }
 
     [Fact]

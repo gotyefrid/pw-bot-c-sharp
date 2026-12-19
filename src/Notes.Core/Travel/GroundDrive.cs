@@ -284,7 +284,7 @@ public sealed class GroundDrive : IDrive
     // Куда ищем путь сейчас: цель или точка участка
     private Position _leg;
     private bool _legDone, _toGoal;
-    // Обход для этого участка уже проверен; к самой цели дальше участка — обход выбрал её
+    // Обход для этого участка уже проверен; к самой цели дальше участка — обход выбрал её или путь к ней уже нашёлся
     private bool _legChecked, _goalDirect;
     // Поиски обхода: для какой точки участка, мерило её пути, кандидаты (точка, сама ли цель, поиск)
     private (Position Leg, float Score, List<(Position At, bool Goal, Task<NavRoute> Route)> Tries)? _detour;
@@ -650,6 +650,10 @@ public sealed class GroundDrive : IDrive
             Adopt(route, now, at, "старый перекрыт");
         else if (oldCost is { } cost && Better(route, cost))
             Adopt(route, now, at, $"быстрее: цена {cost:0} → {route.Cost:0}");
+        // Путь к самой цели нашёлся — держаться его, пока цель та же: обход (в гору к мосту) уводит дальше LegLength + LegBack, и
+        // участки по прямой вели бы назад под мост — «участок ↔ цель» по кругу
+        if (_leg == _goal && _toGoal && route.Status == NavRouteStatus.Found)
+            _goalDirect = true;
         Detour(at, route);
     }
 
