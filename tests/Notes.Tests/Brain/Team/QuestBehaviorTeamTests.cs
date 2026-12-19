@@ -401,6 +401,11 @@ public class QuestBehaviorTeamTests
             Round();
 
         Assert.All(_team.Of(Roster, alpha.World.Time), f => Assert.False(string.IsNullOrEmpty(f.Doing)));
+
+        // Бот вышел из заданий (сброс) — давнее «что делает» на табло не тянется
+        alpha.Brain.Reset();
+        Round();
+        Assert.Null(_team.Of(["Альфа"], alpha.World.Time).Single().Doing);
     }
 
     [Fact]

@@ -198,7 +198,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     public string Name => "задания";
     public string? Status { get; private set; }
 
-    // Что делали на прошлом ходу — для табло группы: Status в начале хода сброшен, а факты кладутся раньше, чем он станет новым
+    // Что делали на прошлом ходу — для табло группы: Status в начале хода сброшен, а факты кладутся раньше, чем он станет новым.
+    // Только прошлый ход: без статуса на нём — пусто, а не давнее (и после Reset — пусто)
     private string? _doing;
 
     public QuestReport? Report => _report;
@@ -230,7 +231,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
 
     private bool Step(BrainContext c)
     {
-        _doing = Status ?? _doing;
+        _doing = Status;
         Status = null;
         c.Executor.Control.Requests.Quests = true;
         var quests = c.World.Quests;
@@ -1318,6 +1319,6 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         _visited.Clear();
         _unreachable.Clear();
         _blocked.Clear();
-        Status = null;
+        (Status, _doing) = (null, null);
     }
 }
