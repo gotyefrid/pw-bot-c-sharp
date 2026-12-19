@@ -79,6 +79,16 @@ public sealed record NavRoute(NavRouteStatus Status, string Reason, IReadOnlyLis
     /// <summary>Есть по чему идти (хоть до ближайшего места).</summary>
     public bool HasPath => Points.Count > 1;
 
+    /// <summary>
+    /// Секунды пути, если он доводит до <paramref name="target"/>: найден или до ближайшего места не дальше <see cref="Reach.Npc"/> от
+    /// неё (цель — сам NPC: путь кончается у края его коробки, «ближайшее место»); иначе null.
+    /// </summary>
+    public float? SecondsTo(Position target)
+        => Status == NavRouteStatus.Found
+           || Status == NavRouteStatus.Nearest && HasPath && Points[Points.Count - 1].At.DistanceTo(target) <= Reach.Npc
+            ? Seconds
+            : null;
+
     public static NavRoute Fail(NavRouteStatus status, string reason, int? quad = null) => new(status, reason, []) { Quad = quad };
 }
 

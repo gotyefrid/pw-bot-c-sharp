@@ -159,10 +159,10 @@ public sealed class Driver : IDriver, IDisposable
             ? Task.Run(() => nav.FindPath(from, to, mobs, new AirCosts { FlySpeed = host?.Fly ?? new AirCosts().FlySpeed }))
             : Task.FromResult(NavRoute.Fail(NavRouteStatus.NoMesh, "полёта нет"));
         return Task.WhenAll(ground, air).ContinueWith(_ => (Seconds(ground), Seconds(air)));
-    }
 
-    private static float? Seconds(Task<NavRoute> route)
-        => route.Status == TaskStatus.RanToCompletion && route.Result is { Status: NavRouteStatus.Found } found ? found.Seconds : null;
+        // К NPC (мастер, квестовый) путь «до ближайшего места» у его коробки — тоже путь до него
+        float? Seconds(Task<NavRoute> route) => route.Status == TaskStatus.RanToCompletion ? route.Result.SecondsTo(to) : null;
+    }
 
     /// <summary>Поход <paramref name="trip"/> больше не нужен: кончить без «стоять», если он ещё текущий (под замком — шаг не идёт).</summary>
     public void Release(int trip)
