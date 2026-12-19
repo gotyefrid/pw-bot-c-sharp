@@ -14,7 +14,8 @@ namespace Notes.Core.Brain;
 /// «Продавать» (<see cref="LootSettings.SellNames"/>): когда в сумке меньше <see cref="StashBehavior.FreeSlotsLow"/> свободных ячеек
 /// (или меньше, чем просят задания под награду, — <see cref="BrainContext.RoomWanted"/>) — продать то, что выбрано (название или
 /// группа). Сначала банк: выбранное «Убирать в банк» не продаётся. Никогда не продаёт ценное (цвет, свойства, ячейки, создатель),
-/// снятое ботом при замене, оружие и броню, которые не хуже надетого или не сравнить, украшения, банки и корм — см. <see cref="Why"/>.
+/// снятое ботом при замене, оружие и броню, которые не хуже надетого или не сравнить, украшения, банки, корм и предметы, нужные
+/// взятым заданиям, — см. <see cref="Why"/>.
 /// Где: сервер умеет продавать из сумки (<see cref="Capability.RemoteSell"/>) — лавкой сумки на месте; нет — у торговца не дальше
 /// <see cref="VendorRange"/> (поход и разговор — <see cref="NpcDeal"/>); торговца рядом нет — ждёт, пока задания приведут к нему.
 /// Напали — бросает (окно закроет), не вышло — с той же сумкой не пробует <see cref="FailPause"/>.
@@ -46,6 +47,9 @@ public sealed class SellBehavior : IBehavior, IMultiStepBehavior
     /// </summary>
     public static string? Why(InventoryItem item, WorldState w, GearCatalog catalog)
     {
+        // Нужно взятому заданию (сдать или принести) — даже если в списке
+        if (w.Quests?.FirstOrDefault(q => q.Items.Any(i => i.Tid == item.Tid) || q.Monsters.Any(m => m.DropItem == item.Tid)) is { } quest)
+            return $"нужно для задания «{quest.Name}»";
         if (GearCompare.Keep(item, catalog) is { } keep)
             return keep;
         if (catalog.Gear(item.Tid) is { } gear)

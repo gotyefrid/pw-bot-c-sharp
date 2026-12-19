@@ -112,6 +112,20 @@ public sealed class SellBehaviorTests
         Assert.Equal("sell 0x1 4x1", Sell);
     }
 
+    // Предмет нужен взятому заданию — не продаём, даже если он в списке
+    [Fact]
+    public void QuestItem_NeverSold()
+    {
+        _world.Quests = [new QuestInfo(1204, "Сухожилия", 0, QuestGoals.Collect, 0, [], [new QuestTarget(8137, 5, 1)])];
+        Vendor(2);
+        FillBag(Item(0, 8137, "Мягкое сухожилие"), Item(1, 8138, "Твёрдое сухожилие"));
+
+        for (var i = 0; i < 6; i++)
+            Tick(0.5);
+
+        Assert.Equal("sell 1x1", Sell);
+    }
+
     [Fact]
     public void PlentyOfRoom_DoesNotSell()
     {
