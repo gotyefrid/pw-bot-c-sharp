@@ -650,6 +650,64 @@ public class GroundDriveTests
         Assert.DoesNotContain(run.Log, l => l.Contains("не посчитался"));
     }
 
+    // Обычный поиск — «не уложился»; глубокий — путь до точки поиска за deepIterations шагов (или по cheapFound — и обычный находит)
+    private static ScriptMap DeepOnly(int deepIterations, Func<Position, Position, bool>? cheapFound = null)
+    {
+        ScriptMap map = null!;
+        map = new ScriptMap
+        {
+            PathTo = (from, to) => map.Asked[map.Asked.Count - 1].Deep
+                ? ScriptMap.Route(from, NavRouteStatus.Found, 1, (to.X, to.Y)) with { Iterations = deepIterations }
+                : cheapFound?.Invoke(from, to) == true
+                    ? ScriptMap.Route(from, NavRouteStatus.Found, 1, (to.X, to.Y)) with { Iterations = 100 }
+                    : ScriptMap.Route(from, NavRouteStatus.TooLong, 1, (from.X + 1, 0)),
+        };
+        return map;
+    }
+
+    [Fact]
+    public void AfterDeepSearch_ReplansEveryFiveSeconds()
+    {
+        // Глубокий путь нужен всю дорогу — пересчёт им раз в 5 с, а не каждые 0,5
+        var map = DeepOnly(100_000);
+        var run = new DriveRun(new GroundDrive(map, Bricks.Flat(0), At(150, 0)), new FakeBody(Bricks.Flat(0), At(0, 0)));
+
+        run.Go(20);
+
+        Assert.False(map.Asked[0].Deep);
+        Assert.True(map.Asked[1].Deep);
+        Assert.Single(map.Asked, a => !a.Deep);
+        Assert.InRange(map.Asked.Count(a => a.Deep), 3, 6);
+    }
+
+    [Fact]
+    public void DeepSearchWithinUsualLimit_BackToUsualReplans()
+    {
+        // Глубокий нашёл путь за обычный предел шагов (обход кончился) — дальше обычный поиск, раз в 0,5 с
+        var map = DeepOnly(1000, (from, _) => from.X > 1);
+        var run = new DriveRun(new GroundDrive(map, Bricks.Flat(0), At(150, 0)), new FakeBody(Bricks.Flat(0), At(0, 0)));
+
+        run.Go(10);
+
+        Assert.Single(map.Asked, a => a.Deep);
+        Assert.True(map.Asked.Count >= 12, $"поисков {map.Asked.Count}");
+    }
+
+    [Fact]
+    public void NewLegStartsWithUsualSearch()
+    {
+        // Первый участок требовал глубокого поиска — следующий начинает с обычного
+        var map = DeepOnly(100_000, (_, to) => to.X > 250);
+        var run = new DriveRun(new GroundDrive(map, Bricks.Flat(0), At(1000, 0)), new FakeBody(Bricks.Flat(0), At(0, 0)));
+
+        run.Go(60);
+
+        var second = map.Asked.FindIndex(a => a.To.X > 250);
+        Assert.True(second > 0, string.Join("; ", map.Asked));
+        Assert.False(map.Asked[second].Deep);
+        Assert.True(map.Asked.Take(second).Any(a => a.Deep));
+    }
+
     [Fact]
     public void TooLongSearchWithoutProgressFailsAtOnce()
     {

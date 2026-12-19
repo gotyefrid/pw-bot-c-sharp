@@ -295,8 +295,10 @@ public sealed class GroundDrive : IDrive
     // Последний ответ «ближайшее место» (Nearest): к чему спрошен, версия сетки при вопросе и когда принят; null — ответ был другой
     private ((Position Goal, Position Leg) Ask, int Version, DateTime At)? _nearest;
     private int _planVersion;
-    // Обычный поиск к этой цели и точке участка упёрся в предел — дальше к ним глубокий (NavCosts.Deep), пересчёт не чаще DeepReplan
-    private (Position Goal, Position Leg)? _deepAsk;
+    // Обычный поиск упёрся в предел — дальше глубокий (NavCosts.Deep), пересчёт не чаще DeepReplan: до нового участка (или цели
+    // вместо участка) или пока глубокий не уложится в обычный предел. Сдвиг цели (MoveGoal) его не сбрасывает: иначе к движущейся
+    // цели — обычный (выброшен), глубокий (цель снова сдвинулась — выброшен) по кругу
+    private bool _deep;
     private bool _planDeep;
     private static readonly TimeSpan DeepReplan = TimeSpan.FromSeconds(5);
     private bool _planForce, _force;
@@ -481,7 +483,7 @@ public sealed class GroundDrive : IDrive
             _map.Want(at);
             return;
         }
-        _planDeep = _deepAsk is { } deep && deep == (_goal, _leg);
+        _planDeep = _deep;
         (_planForce, _planMoved, _force, _moved, _nextPlan) = (_force, _moved, false, false, now + (_planDeep ? DeepReplan : Replan));
         _planVersion = _map.Version;
         _plan = _map.FindPath(at, _leg, _planDeep ? _costs.Deep : _costs);
@@ -533,9 +535,12 @@ public sealed class GroundDrive : IDrive
         // уходил в тупик и бродил минутами, а глубокий находил путь
         if (route.Status == NavRouteStatus.TooLong && !_planDeep)
         {
-            (_deepAsk, _force, _moved) = (_planAsk, true, _moved || moved);
+            (_deep, _force, _moved) = (true, true, _moved || moved);
             return;
         }
+        // Глубокий уложился бы и в обычный предел (дошли до места, где путь короткий) — дальше обычный, раз в Replan
+        if (_planDeep && route.Status != NavRouteStatus.TooLong && route.Iterations < _costs.MaxIterations)
+            _deep = false;
         _nearest = route.Status == NavRouteStatus.Nearest && route.HasPath ? (_planAsk, _planVersion, now) : null;
         switch (route.Status)
         {
@@ -676,6 +681,9 @@ public sealed class GroundDrive : IDrive
         var left = Flat(at, _goal);
         if (left <= LegLength || _toGoal && left <= LegLength + LegBack)
         {
+            // От участков — к самой цели: поиск заново с обычного (цель сдвинулась — нет)
+            if (!_toGoal)
+                _deep = false;
             _toGoal = true;
             if (_leg != _goal)
                 (_leg, _force) = (_goal, true);
@@ -705,7 +713,7 @@ public sealed class GroundDrive : IDrive
             reach = d;
         }
         var length = reach >= LegNear ? reach : LegLength;
-        _leg = LegPoint(at.X + dx * length, at.Y + dy * length, at.Height);
+        (_leg, _deep) = (LegPoint(at.X + dx * length, at.Y + dy * length, at.Height), false);
         var next = Math.Min(left, length + LegLength);
         _map.Want(LegPoint(at.X + dx * next, at.Y + dy * next, at.Height));
         _force = true;

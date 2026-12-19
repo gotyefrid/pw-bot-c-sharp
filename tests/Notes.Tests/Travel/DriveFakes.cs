@@ -210,11 +210,15 @@ internal sealed class ScriptMap : IDriveMap
     /// <summary>Цены последнего поиска.</summary>
     public NavCosts? Costs { get; private set; }
 
+    /// <summary>Все поиски по порядку: куда и глубокий ли (предел шагов больше обычного).</summary>
+    public List<(Position To, bool Deep)> Asked { get; } = new();
+
     public Task<NavRoute> FindPath(Position from, Position to, NavCosts? costs = null)
     {
         Searches++;
         Costs = costs;
         Searched.Add(to);
+        Asked.Add((to, costs?.MaxIterations > new NavCosts().MaxIterations));
         return Task.FromResult(PathTo?.Invoke(from, to) ?? Path(from));
     }
 
