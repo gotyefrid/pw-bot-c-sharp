@@ -60,11 +60,12 @@ public sealed record NavCosts
 
     /// <summary>
     /// Глубокий поиск — когда обычный упёрся в предел, и для оценок: подъём из ущелья на плато в обход (1.4.6) — 163 тыс. шагов,
-    /// 170 мс; обычные пересчёты раз в 0,5 с так дорого не считают.
+    /// 170 мс, 17 МБ узлов; обычные пересчёты раз в 0,5 с так дорого не считают. Предел — с запасом к этому, но не миллион: узлы
+    /// ~105 байт на шаг, а процесс 32-битный (память после поиска NavMap отдаёт).
     /// </summary>
     public NavCosts Deep => this with { MaxIterations = DeepIterations, MaxTime = DeepTime };
 
-    public const int DeepIterations = 1_000_000;
+    public const int DeepIterations = 400_000;
     public static readonly TimeSpan DeepTime = TimeSpan.FromSeconds(1);
 
     /// <summary>

@@ -78,6 +78,8 @@ public sealed class NavMap : IDriveMap, IDisposable
     // Сетка без detail-mesh врёт по высоте (замер: до 1,25 м в городе, до ~3 м на склоне у деревни 1.4.6) — многоугольники ищем с запасом
     private const float MeshError = 3f;
     private const int MaxPolys = 8192, MaxStraight = 2048, IterationsPerStep = 256;
+    // Узлов поиска держать в запасе не больше (обычный поиск — до 40 тыс. шагов); больше осталось от глубокого — отдать
+    private const int KeepNodes = 65536;
     // Проверка остатка пути: стена ближе этого к концу отрезка — не помеха (поворот пути — у края сетки, на самом её ребре), м
     private const float EdgeSlack = 0.3f, RayNudge = 0.1f;
     // Срезанный угол у края сетки: луч упёрся посреди отрезка, а до точки поворота (она на сетке) ближе этого — не помеха, м
@@ -789,6 +791,9 @@ public sealed class NavMap : IDriveMap, IDisposable
     private NavRoute Search(Position from, Position to, NavFilter filter)
     {
         var clock = Stopwatch.StartNew();
+        // Глубокий поиск оставил большой запас узлов (~105 байт на шаг: 163 тыс. шагов — 17 МБ) — отдать, процесс 32-битный
+        if (_query.Nodes > KeepNodes)
+            _query.Trim(KeepNodes);
         if (Problem(from, "начала", NavRouteStatus.StartOff) is { } startProblem)
             return startProblem;
         if (Problem(to, "цели", NavRouteStatus.GoalOff) is { } goalProblem)
@@ -1310,6 +1315,12 @@ public sealed class NavMap : IDriveMap, IDisposable
         public bool Reached => m_query.startRef == m_query.endRef || m_query.lastBestNode?.id == m_query.endRef;
 
         public DtNode Best { set => m_query.lastBestNode = value; }
+
+        /// <summary>Узлов в запасе у поиска (самый большой поиск с прошлого <see cref="Trim"/>).</summary>
+        public int Nodes => m_nodePool.Capacity;
+
+        /// <summary>Отдать память большого (глубокого) поиска: в запасе — не больше keep узлов.</summary>
+        public void Trim(int keep) => m_nodePool.Trim(keep);
 
         public IEnumerable<DtNode> Visited()
             => m_nodePool.AsEnumerable().Where(n => (n.flags & (DtNodeFlags.DT_NODE_OPEN | DtNodeFlags.DT_NODE_CLOSED)) != 0);

@@ -155,12 +155,15 @@ internal static class NavPathCommand
             Console.WriteLine($"Препятствия: NPC {npcs.Count}, агр {mobs.Count} — разложены по кускам за {clock.ElapsedMilliseconds} мс");
         }
 
+        var searchMemory = GC.GetTotalMemory(true);
         var route = nav.FindPath(from, to, costs).Result;
+        // Пул узлов поиска растёт и не отдаёт память — сколько взял этот поиск
+        var searchGrew = (GC.GetTotalMemory(true) - searchMemory) / 1024.0 / 1024;
         // Второй раз — без первых вызовов (JIT): время поиска как в работе
         var again = nav.FindPath(from, to, costs).Result;
         Console.WriteLine($"{(route.Status == NavRouteStatus.Found ? "✅" : "❌")} {Status(route.Status)}{(route.Reason.Length > 0 ? ": " + route.Reason : "")}");
         Console.WriteLine($"Длина {route.Length:0.0} м, ~{route.Seconds:0.0} с; поиск {route.SearchTime.TotalMilliseconds:0.0} мс (повтор {again.SearchTime.TotalMilliseconds:0.00} мс), "
-                          + $"шагов A* {route.Iterations}, точек {route.Points.Count}");
+                          + $"шагов A* {route.Iterations}, точек {route.Points.Count}; память поиска +{searchGrew:0.0} МБ");
         var worst = 0f;
         for (var i = 0; i < route.Points.Count; i++)
         {

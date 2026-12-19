@@ -25,7 +25,7 @@ namespace DotRecast.Detour
 {
     public class DtNodePool
     {
-        private readonly Dictionary<long, DtNode> m_map;
+        private Dictionary<long, DtNode> m_map;
 
         private int m_nodeCount;
         private readonly List<DtNode> m_nodes;
@@ -40,6 +40,20 @@ namespace DotRecast.Detour
         {
             m_map.Clear();
             m_nodeCount = 0;
+        }
+
+        /// <summary>Узлов в запасе (растёт до самого большого поиска; Clear его не отдаёт).</summary>
+        public int Capacity => m_nodes.Count;
+
+        /// <summary>Очистить и отдать память большого поиска: в запасе оставить не больше keep узлов (не из DotRecast).</summary>
+        public void Trim(int keep)
+        {
+            Clear();
+            if (m_nodes.Count <= keep)
+                return;
+            m_nodes.RemoveRange(keep, m_nodes.Count - keep);
+            m_nodes.TrimExcess();
+            m_map = new Dictionary<long, DtNode>();
         }
 
         public int GetNodeCount()
