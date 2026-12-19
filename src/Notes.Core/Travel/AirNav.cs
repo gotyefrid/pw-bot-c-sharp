@@ -122,6 +122,27 @@ public sealed class AirNav
 
     private AirMap Map(int quad) => _maps.GetOrAdd(quad, _build);
 
+    // Места застревания (тело, которого нет в карте): шар на срок. Общие на процесс, как запреты сетки на земле: поход, начатый
+    // поведением заново, тоже обходит место
+    private readonly List<(Position At, float Radius, DateTime Until)> _stuck = [];
+
+    /// <summary>Место застревания — на <paramref name="life"/> шар, для поиска дорогой, как шар агра (проходим: бывает, что проход один).</summary>
+    public void AddStuck(Position at, float radius, TimeSpan life)
+    {
+        lock (_stuck)
+            _stuck.Add((at, radius, DateTime.UtcNow + life));
+    }
+
+    // Мобы и места застревания — шары для поиска; у места радиус без запаса от агра (поиск прибавляет запас ко всем шарам)
+    private IReadOnlyList<NavMob> WithStuck(IReadOnlyList<NavMob> mobs, AirCosts costs)
+    {
+        lock (_stuck)
+        {
+            _stuck.RemoveAll(s => s.Until <= DateTime.UtcNow);
+            return _stuck.Count == 0 ? mobs : mobs.Concat(_stuck.Select(s => new NavMob(0, s.At, s.Radius - costs.AggroMargin, OnGround: false))).ToList();
+        }
+    }
+
     /// <summary>Центр перса может быть здесь; за краем карты — нет.</summary>
     public bool Free(float x, float h, float y) => _grid.QuadAt(x, y) is { } q && Map(q).Free(x, h, y);
 
@@ -136,7 +157,7 @@ public sealed class AirNav
         Interlocked.Increment(ref _searches);
         var clock = Stopwatch.StartNew();
         costs = Effective(from, to, costs);
-        var search = new Search(this, from, to, mobs, costs);
+        var search = new Search(this, from, to, WithStuck(mobs, costs), costs);
         if (Snap(from, costs.EndReach) is not { } start)
             return Done(NavRoute.Fail(NavRouteStatus.StartOff, "начало в теле: свободного места рядом нет"));
         var status = NavRouteStatus.Found;
@@ -202,7 +223,7 @@ public sealed class AirNav
         if (points.Count < 2)
             return 0;
         var (from, to) = (points[0], points[points.Count - 1]);
-        var search = new Search(this, from, to, mobs, Effective(from, to, costs));
+        var search = new Search(this, from, to, WithStuck(mobs, costs), Effective(from, to, costs));
         var cost = 0f;
         for (var i = 0; i + 1 < points.Count; i++)
         {

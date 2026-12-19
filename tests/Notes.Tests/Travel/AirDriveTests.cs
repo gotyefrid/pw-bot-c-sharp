@@ -29,6 +29,8 @@ public class AirDriveTests
         public bool Flying;
         public bool HasFlyer = true;
         public bool Frozen;
+        // Тело, которого нет в карте: полёт в него — стоит на месте
+        public Func<Position, bool>? Unseen;
         public float? Surface;
         private float? _takeOff;
         private float _hang;
@@ -82,8 +84,10 @@ public class AirDriveTests
                     k = At.Height > ground + Hover ? k * (At.Height - ground - Hover) / (At.Height - h) : 0;
                     h = At.Height + (to.Height - At.Height) * k;
                 }
-                At = new Position(At.X + (to.X - At.X) * k, Flying ? Math.Max(h, Surface ?? h) : Math.Max(ground, Math.Min(Floating, h)),
+                var next = new Position(At.X + (to.X - At.X) * k, Flying ? Math.Max(h, Surface ?? h) : Math.Max(ground, Math.Min(Floating, h)),
                     At.Y + (to.Y - At.Y) * k);
+                if (Unseen?.Invoke(next) != true)
+                    At = next;
             }
             if (!Flying && (_hang -= dt) <= 0 && Hangs <= 0 && At.Height > Floating)
                 At = new Position(At.X, Math.Max(Floating, At.Height - FallSpeed * dt), At.Y);
@@ -1038,6 +1042,31 @@ public class AirDriveTests
         }
         Assert.True(drive.State.Status == DriveStatus.Arrived, $"{drive.State.Status}: {drive.State.Reason}\n{string.Join("\n", log)}");
         Assert.Equal(6, stuck);
+    }
+
+    [Fact]
+    public void UnseenPillarIsFlownAroundAfterStuck()
+    {
+        // Столб высотой 11,5 м, которого нет в карте, на прямой: застрял у него — место впереди дорого, новый путь его обходит
+        var body = new AirBody(new Position(-30, 210, 0), 200) { Flying = true, Unseen = p => Math.Abs(p.X) < 0.5f && Math.Abs(p.Y) < 0.5f && p.Height < 211.5f };
+        var drive = new AirDrive(Nav(), Bricks.Flat(200), new Position(30, 210, 0), new DriveOptions { Air = new AirCosts() }, background: false);
+        var (state, _, _, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.Single(log.Split('\n'), l => l.StartsWith("Застрял") && l.Contains("обхожу"));
+    }
+
+    [Fact]
+    public void StuckPlaceIsAvoidedByNextFlightToo()
+    {
+        // Поход кончился «застрял», поведение начинает новый с той же картой — он сразу обходит место
+        var nav = Nav();
+        var unseen = (Func<Position, bool>)(p => Math.Abs(p.X) < 0.5f && Math.Abs(p.Y) < 0.5f && p.Height < 211.5f);
+        var body = new AirBody(new Position(-30, 210, 0), 200) { Flying = true, Unseen = unseen };
+        Go(new AirDrive(nav, Bricks.Flat(200), new Position(30, 210, 0), new DriveOptions { Air = new AirCosts() }, background: false), body, 15);
+        var again = new AirBody(new Position(-30, 210, 0), 200) { Flying = true, Unseen = unseen };
+        var (state, _, _, log) = Go(new AirDrive(nav, Bricks.Flat(200), new Position(30, 210, 0), new DriveOptions { Air = new AirCosts() }, background: false), again, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.DoesNotContain("Застрял", log);
     }
 
     [Fact]

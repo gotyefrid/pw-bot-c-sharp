@@ -29,7 +29,8 @@ public interface IDrive
 /// повороту (путь ищется дольше <see cref="MapWait"/> — карта квадрата строится — напрямик, пока не найдётся: сначала до высоты
 /// перелёта; упёрся — висит и ждёт карту, застревание не считается); путь заново раз в
 /// секунду — новый берётся, если остаток старого задевает тело или новый дешевле на 10 % (мобы ходят).
-/// Не ближе к точке 2,5 с — застрял: путь заново, больше 5 раз подряд (30 м пути от места — счёт заново) — «не дойти».
+/// Не ближе к точке 2,5 с — застрял: место впереди дорого для поиска на минуту (<see cref="AirNav.AddStuck"/>), путь
+/// заново; больше 5 раз подряд (30 м пути от места — счёт заново) — «не дойти».
 /// У цели — зависнуть; посадка
 /// (<see cref="DriveOptions.Land"/>) — после полной остановки, не в воду и не в агр (с запасом), потом ждать, пока не упадёт до земли;
 /// слез, а висит над полом — шаг в сторону, два шага не помогли — «завис в воздухе».
@@ -53,6 +54,8 @@ public sealed class AirDrive : IDrive
     public static readonly TimeSpan NoCloser = TimeSpan.FromSeconds(2.5);
     private const float Closer = 0.3f;
     public const int MaxStuck = 5;
+    // Место застревания: шар радиуса StuckRadius в StuckAhead м впереди, к точке (перс снаружи — вход в него дорог), м
+    private const float StuckAhead = 1.5f, StuckRadius = 1.2f;
     // Взлёт: «в воздухе» после «Полёт» — около секунды; не взлетел за TakeOffWait — ещё раз, всего MaxToggles
     public static readonly TimeSpan TakeOffWait = TimeSpan.FromSeconds(5);
     private const int MaxToggles = 2, WaterToggles = 3;
@@ -712,12 +715,16 @@ public sealed class AirDrive : IDrive
             return true;
         }
         (_stuck, _stuckAt) = (_stuck + 1, at);
+        var way = at.DistanceTo(target);
+        var ahead = way < 0.01f ? at : new Position(at.X + (target.X - at.X) / way * StuckAhead, at.Height + (target.Height - at.Height) / way * StuckAhead,
+            at.Y + (target.Y - at.Y) / way * StuckAhead);
+        _map?.AddStuck(ahead, StuckRadius, GroundDrive.StuckLife);
         if (_stuck > MaxStuck)
         {
             Finish(DriveStatus.Failed, $"застрял {_stuck} раз", host);
             return true;
         }
-        Log($"Застрял в воздухе у {at} ({_stuck}) — путь заново");
+        Log($"Застрял в воздухе у {at} ({_stuck}) — место впереди обхожу {GroundDrive.StuckLife.TotalSeconds:0} с, путь заново");
         (_route, _force) = (null, true);
         ResetStuck(now, at);
         Send(new DriveCommand(DriveMove.Fly, at));
