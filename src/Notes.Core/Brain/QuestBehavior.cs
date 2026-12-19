@@ -874,7 +874,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         if (task is null && members.Count >= 2 && _team.Waiting(group) is { Count: > 0 } waits)
             (_groupWaits, _groupHolds) = (_facts.Steps.Where(s => waits.Contains(s.Root)).Select(s => s.Quest).ToHashSet(), true);
 
-        var line = task is null ? _hold is { } hold ? $"жду выпавших: {hold.Names} — новый шаг не начинаю, жду до {hold.Until.ToLocalTime():HH:mm}"
+        var line = task is null ? _hold is { } hold ? hold.Joining ? $"жду, пока все войдут в задания: {string.Join(", ", hold.Lost.Select(l => l.Nick))}"
+                : $"жду выпавших: {hold.Names} — новый шаг не начинаю, жду до {hold.Until.ToLocalTime():HH:mm}"
             : _groupHolds ? "общего шага нет — задание ждёт, пока его смогут все; его в одиночку не делаю" : null
             : $"шаг — {task.Step.What} ({task.Candidate.Why}), {(task.Phase == TeamPhase.Gather ? "сбор" : "работа")}; я — {task.RoleOf(me)?.Text ?? "рядом"}";
         if (line != _teamLine)
@@ -911,7 +912,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private bool WaitLost(BrainContext c, TeamHold hold)
     {
         _hunting = false;
-        Status = $"группа: жду {hold.Names} — ещё {Math.Max(1, Math.Ceiling((hold.Until - c.Now).TotalMinutes)):0} мин, новый шаг не начинаю";
+        Status = hold.Joining ? $"группа: жду, пока все войдут в задания: {string.Join(", ", hold.Lost.Select(l => l.Nick))}"
+            : $"группа: жду {hold.Names} — ещё {Math.Max(1, Math.Ceiling((hold.Until - c.Now).TotalMinutes)):0} мин, новый шаг не начинаю";
         var here = c.World.Host.Position;
         var gather = _groups?.GatherRadiusOf(_task?.Group ?? _groups.GroupOf(c.World.Host.Name)) ?? GroupBook.DefaultGather;
         if (hold.At is { } at && at.HorizontalDistanceTo(here) is var far && far > gather && far <= LastNpcRange)

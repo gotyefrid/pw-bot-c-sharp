@@ -282,7 +282,13 @@ public class QuestBehaviorTeamTests
         foreach (var m in _members)
             m.World.Npcs.AddRange([Mob(MothA, new Position(60, 0, 0)), Mob(MothB, new Position(64, 0, 0))]);
 
-        for (var i = 0; i < 10; i++)
+        // Гаммы в этом запуске не было — сперва «входит в задания» (шаг не начинаем), выпала — после паузы на старте (TeamBoard.StartGrace)
+        for (var i = 0; i < 3; i++)
+            Round(1);
+        Assert.Null(_team.Current("1"));
+        Assert.Contains(alpha.Log, e => e.Message == "Группа 1: жду, пока все войдут в задания: Гамма");
+        Assert.DoesNotContain(alpha.Log, e => e.Message.Contains("жду выпавших"));
+        for (var i = 0; i < 9; i++)
             Round(1);
         Assert.Null(_team.Current("1"));
         Assert.Contains(alpha.Log, e => e.Message.StartsWith("Группа 1: жду выпавших: Гамма (бот остановлен) — новый шаг не начинаю"));

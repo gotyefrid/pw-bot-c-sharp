@@ -40,6 +40,7 @@ public static class TeamJson
         var choice = facts.Count >= 2 ? TeamPlanner.Choose(facts) : null;
         var step = task?.Candidate ?? (hold is null ? choice?.Step : null);
         var (state, phase) = task is not null ? (task.Phase == TeamPhase.Gather ? "gather" : "work", task.PhaseText)
+            : hold is { Joining: true } ? ("hold", "ждём, пока все войдут в задания — шаг не начинаем")
             : hold is not null ? ("hold", $"ждём выпавших до {hold.Until.ToLocalTime():HH:mm} — новый шаг не начинаем")
             : facts.Count < 2 && stopped is not null ? ("stopped", $"группа остановлена: {stopped}")
             : facts.Count < 2 ? ("idle", "в заданиях меньше двух — каждый идёт своим планом")
@@ -54,8 +55,11 @@ public static class TeamJson
             ["state"] = state,
             ["phase"] = phase,
             ["stopped"] = stopped,
-            ["hold"] = hold is null ? null : new JObject { ["names"] = hold.Names, ["until"] = hold.Until.ToLocalTime().ToString("HH:mm") },
-            ["lost"] = new JArray(lost.Select(l => new JObject
+            ["hold"] = hold is null ? null : new JObject
+            {
+                ["names"] = hold.Names, ["until"] = hold.Until.ToLocalTime().ToString("HH:mm"), ["joining"] = hold.Joining,
+            },
+            ["lost"] = new JArray(lost.Where(l => !l.Joining).Select(l => new JObject
             {
                 ["nick"] = l.Nick,
                 ["why"] = l.Why,
@@ -83,7 +87,7 @@ public static class TeamJson
                     var f = FactsOf(n);
                     var role = step.Roles.FirstOrDefault(r => Same(r.Nick, n));
                     var (kind, text) = LostOf(n) is { } gone
-                        ? ("lost", $"выпал: {gone.Why}{(gone.Waited(now) ? $", ждём до {gone.Until.ToLocalTime():HH:mm}" : ", дальше без него")}")
+                        ? (gone.Joining ? "off" : "lost", gone.Text(now))
                         : role is not null ? (KindName(role.Kind), role.Text)
                         : f is not null ? ("help", "помогает")
                         : ("off", "бот не в заданиях");

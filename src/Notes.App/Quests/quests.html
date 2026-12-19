@@ -1270,7 +1270,7 @@
       $("tPhase").className = "pill " + pill;
       setText("tPhaseText", t.state === "gather" ? "Сбор у места · " + t.phase.replace(/^сбор /, "")
         : t.state === "work" ? "Работа"
-        : t.state === "hold" ? "Ждём выпавших · до " + (t.hold ? t.hold.until : "")
+        : t.state === "hold" ? (t.hold && t.hold.joining ? "Ждём, пока все войдут в задания" : "Ждём выпавших · до " + (t.hold ? t.hold.until : ""))
         : t.state === "stopped" ? "Группа остановлена"
         : "Прикидка");
       show("tRow", !!st);
@@ -1281,6 +1281,7 @@
       setText("tTitle", st ? cap(st.what) : t.state === "stopped" ? "Группа остановлена" : t.state === "hold" ? "Новый шаг не начинаем" : "Общих дел нет");
       setText("tSub", st ? st.why : "");
       const hint = t.state === "stopped" ? "Причина: " + (t.phase.replace(/^группа остановлена: /, "")) + ". Боты группы остановлены, в Telegram ушло сообщение — запустите группу снова, когда будет что делать."
+        : t.state === "hold" && t.hold.joining ? "Группу только что запустили: ждём, пока боты войдут в задания (до 10 с), потом начнём шаг"
         : t.state === "hold" ? "Ждём: " + t.hold.names + " — до " + t.hold.until + "; начатый шаг доделан, стоим у последнего NPC группы"
         : t.state === "estimate" ? "Шаг ещё не начат (боты группы стоят или только что запущены) — так группа сделала бы"
         : "";

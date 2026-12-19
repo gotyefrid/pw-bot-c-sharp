@@ -262,7 +262,9 @@ public class TeamBoardTests
         Assert.Equal("Гамма (нет на связи)", hold.Names);
         Assert.Equal(T0.AddSeconds(2) + wait, hold.Until);
 
-        // Не вернулась за «ждать» — дальше без неё
+        // Не вернулась за «ждать» — дальше без неё (двое всё это время на табло: запуск тот же)
+        for (var at = T0.AddSeconds(7); at < T0.AddSeconds(2) + wait; at = at.AddSeconds(4))
+            Assert.Null(Step(at, [gone], M("Альфа", [TurnInAt()], journal: [1]), M("Бета", [TurnInAt()], journal: [1])));
         Assert.Equal(TurnIn, Step(T0.AddSeconds(2) + wait, [gone], M("Альфа", [TurnInAt()], journal: [1]), M("Бета", [TurnInAt()], journal: [1]))!.Step.Kind);
         Assert.False(board.Lost("1").Single().Waited(T0.AddSeconds(2) + wait));
 
@@ -281,6 +283,39 @@ public class TeamBoardTests
 
         Assert.Null(task);
         Assert.Equal("Гамма (погиб)", board.Hold("1")!.Names);
+    }
+
+    // «Старт группы»: товарищи ещё не вошли в задания — первые секунды группа их ждёт, но не как выпавших (без ложного «жду выпавших»);
+    // не пришли за паузу — выпали. Кто в этом запуске уже был и пропал — выпал сразу
+    [Fact]
+    public void Start_NotYetJoined_JoiningNotLost_DuringGrace()
+    {
+        var board = new TeamBoard();
+        var wait = TimeSpan.FromMinutes(2);
+        TeamAbsent[] late = [new("Бета", "бот не в заданиях"), new("Гамма", "бот остановлен")];
+        TeamTask? Step(DateTime at, TeamAbsent[] absent, params QuestFacts[] members) => board.Step("1", members, Gather, at, absent, wait);
+        (string, bool)[] Lost() => board.Lost("1").Select(l => (l.Nick, l.Joining)).ToArray();
+
+        Assert.Null(Step(T0, late, M("Альфа", [S(Take, 1)])));
+        Assert.True(board.Hold("1")!.Joining);
+        Assert.Equal([("Бета", true), ("Гамма", true)], Lost());
+        Assert.Equal("входит в задания", board.Lost("1")[0].Text(T0));
+
+        // Бета вошла и пропала — выпала сразу; Гамма ещё входит
+        Step(T0.AddSeconds(2), [late[1]], M("Альфа", [S(Take, 1)]), M("Бета", [S(Take, 1)]));
+        Assert.Null(Step(T0.AddSeconds(4), late, M("Альфа", [S(Take, 1)])));
+        Assert.Equal([("Бета", false), ("Гамма", true)], Lost());
+        Assert.False(board.Hold("1")!.Joining);
+
+        // Пауза прошла — Гамма, так и не пришедшая, тоже выпала; ждём её от первого «нет»
+        Step(T0.AddSeconds(8), late, M("Альфа", [S(Take, 1)]));
+        Step(T0 + TeamBoard.StartGrace, late, M("Альфа", [S(Take, 1)]));
+        Assert.Equal([("Бета", false), ("Гамма", false)], Lost());
+        Assert.Equal(T0 + wait, board.Lost("1")[1].Until);
+
+        // Перерыв дольше Fresh — новый запуск: снова «входит в задания»
+        Step(T0.AddMinutes(10), late, M("Альфа", [S(Take, 1)]));
+        Assert.Equal([("Бета", true), ("Гамма", true)], Lost());
     }
 
     [Fact]

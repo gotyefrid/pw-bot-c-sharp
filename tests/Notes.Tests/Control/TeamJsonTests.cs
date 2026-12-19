@@ -84,7 +84,9 @@ public class TeamJsonTests
         QuestFacts[] members = [M("Альфа", [S(Take, 1)]), M("Бета", [S(Take, 1)])];
         board.Publish(members[0]);
         board.Publish(members[1]);
-        board.Step("1", members, 15, T0, [new TeamAbsent("Гамма", "нет на связи")], TimeSpan.FromMinutes(10));
+        // Первые секунды запуска Гамма «входит в задания», потом — выпала (ждём от первого «нет»)
+        for (var s = 0; s <= TeamBoard.StartGrace.TotalSeconds; s += 5)
+            board.Step("1", members, 15, T0.AddSeconds(s), [new TeamAbsent("Гамма", "нет на связи")], TimeSpan.FromMinutes(10));
 
         var block = TeamJson.Build(View("Альфа", "Бета", "Гамма"), board, T0);
 

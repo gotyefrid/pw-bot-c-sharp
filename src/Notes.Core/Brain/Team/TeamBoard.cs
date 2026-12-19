@@ -40,10 +40,17 @@ public sealed record TeamTask(string Group, TeamCandidate Candidate, Position At
 /// <summary>Участник группы, которого нет в заданиях (нет свежих живых фактов), и почему: нет на связи, погиб, бот остановлен…</summary>
 public sealed record TeamAbsent(string Nick, string Why);
 
-/// <summary>Выпавший участник: с какого времени нет и до какого его ждём («ждать вылетевшего» группы).</summary>
-public sealed record TeamLost(string Nick, string Why, DateTime Since, DateTime Until)
+/// <summary>
+/// Выпавший участник: с какого времени нет и до какого его ждём («ждать вылетевшего» группы). <see cref="Joining"/> — не выпал, а ещё
+/// не вошёл в задания после «Старт группы» (<see cref="TeamBoard.StartGrace"/>): ждём так же, но пишем иначе.
+/// </summary>
+public sealed record TeamLost(string Nick, string Why, DateTime Since, DateTime Until, bool Joining = false)
 {
     public bool Waited(DateTime now) => now < Until;
+
+    /// <summary>Строка участника: «входит в задания» или «выпал: почему, ждём до ЧЧ:ММ» / «дальше без него».</summary>
+    public string Text(DateTime now) => Joining ? "входит в задания"
+        : $"выпал: {Why}{(Waited(now) ? $", ждём до {Until.ToLocalTime():HH:mm}" : ", дальше без него")}";
 }
 
 /// <summary>
@@ -53,6 +60,8 @@ public sealed record TeamLost(string Nick, string Why, DateTime Since, DateTime 
 public sealed record TeamHold(IReadOnlyList<TeamLost> Lost, Position? At)
 {
     public DateTime Until => Lost.Max(l => l.Until);
+    /// <summary>Ждём только тех, кто ещё входит в задания после «Старт группы», — никто не выпал.</summary>
+    public bool Joining => Lost.All(l => l.Joining);
     public string Names => string.Join(", ", Lost.Select(l => $"{l.Nick} ({l.Why})"));
 }
 
@@ -77,6 +86,12 @@ public sealed class TeamBoard
 
     /// <summary>Делать нечего, кроме роста уровня младших, — столько подряд, и группа останавливается (снимки вкладок расходятся на миг).</summary>
     public static readonly TimeSpan StuckWait = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// На «Старт группы» боты входят в задания не разом: кого в этом запуске ещё не было среди участников, столько от начала запуска не
+    /// считаем выпавшим — ждём так же (новый шаг не начинаем), но «входит в задания», а не «жду выпавших». Кто был и пропал — выпал сразу.
+    /// </summary>
+    public static readonly TimeSpan StartGrace = TimeSpan.FromSeconds(10);
 
     /// <summary>
     /// Столько смертей одного участника за <see cref="DeathWindow"/> — группа останавливается: встал в городе, задания ведут назад, а там
@@ -112,6 +127,15 @@ public sealed class TeamBoard
     private readonly Dictionary<string, HashSet<string>> _deadNow = [];
     private readonly Dictionary<string, Dictionary<string, List<DateTime>>> _deaths = [];
     private readonly Dictionary<string, string> _stopped = [];
+    // Запуск группы: начало, последний шаг (перерыв дольше Fresh — новый запуск) и кто в этом запуске уже был участником
+    private sealed class Run(DateTime start)
+    {
+        public DateTime Start { get; } = start;
+        public DateTime Last { get; set; } = start;
+        public HashSet<string> Seen { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private readonly Dictionary<string, Run> _runs = [];
 
     public void Publish(QuestFacts facts)
     {
@@ -149,8 +173,16 @@ public sealed class TeamBoard
         {
             var dead = members.Where(m => !m.Alive).Select(m => new TeamAbsent(m.Nick, "погиб")).ToList();
             var killed = Deaths(group, dead.Select(d => d.Nick), now);
+            if (!_runs.TryGetValue(group, out var run) || now - run.Last > Fresh)
+                _runs[group] = run = new Run(now);
+            run.Last = now;
+            run.Seen.UnionWith(members.Select(m => m.Nick));
+            var joining = now - run.Start < StartGrace ? (absent ?? []).Where(a => !run.Seen.Contains(a.Nick)).Select(a => a.Nick).ToList() : [];
             members = members.Where(m => m.Alive).ToList();
             var lost = Lose(group, (absent ?? []).Concat(dead), wait, now);
+            if (joining.Count > 0)
+                _lost[group] = lost = lost.Select(l => joining.Contains(l.Nick, StringComparer.OrdinalIgnoreCase)
+                    ? l with { Until = run.Start + StartGrace, Joining = true } : l).ToList();
             var waited = lost.Where(l => l.Waited(now)).ToList();
             _holds.Remove(group);
             var choice = members.Count == 0 || members.Count + waited.Count < 2 ? null : TeamPlanner.Choose(members);
