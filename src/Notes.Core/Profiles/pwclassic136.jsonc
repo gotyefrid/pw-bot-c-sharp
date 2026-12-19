@@ -779,7 +779,7 @@
 
   // Лавка NPC и свойства оружия/брони (что это и как найти — в comeback146.jsonc): здесь не проверено
   "shop": { "npcService": "", "serviceKind": "", "pages": "", "pageCount": "", "pageSize": "", "pageTitle": "", "goods": "",
-            "goodsCount": "", "goodSize": "", "hostPacks": "", "itemBuyPrice": "" },
+            "goodsCount": "", "goodSize": "", "hostPacks": "", "itemBuyPrice": "", "sellFromBag": "" },
   "gear": { "weaponKind": "", "armorKind": "", "majorType": "", "subType": "", "subTypeEquipMask": "", "weaponRequirements": "", "weaponClasses": "",
             "weaponLevel": "", "weaponDamage": "", "weaponMagicDamage": "", "weaponShopPrice": "", "weaponAttackRange": "", "armorRequirements": "", "armorClasses": "", "armorLevel": "",
             "armorDefence": "", "armorMagicDefences": "", "armorHp": "", "armorMp": "", "armorShopPrice": "",

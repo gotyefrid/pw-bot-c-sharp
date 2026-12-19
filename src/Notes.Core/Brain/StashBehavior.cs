@@ -116,15 +116,16 @@ public sealed class StashBehavior : IBehavior, IMultiStepBehavior
         }
     }
 
-    // Сумка почти полна (свободных ячеек меньше FreeSlotsLow); размер сумки не знаем — нет
-    private static bool Crowded(WorldState w) => w.InventorySlots > 0 && w.InventorySlots - w.Inventory.Count < FreeSlotsLow;
+    // Сумка почти полна (свободных ячеек меньше FreeSlotsLow или меньше, чем ждут задания под награду); размер сумки не знаем — нет
+    private static bool Crowded(BrainContext c)
+        => c.World.InventorySlots > 0 && c.World.InventorySlots - c.World.Inventory.Count < Math.Max(FreeSlotsLow, c.RoomWanted);
 
     // Пора (цикл, есть что убрать, не напали, бой и лут кончились) — дождаться, пока персонаж постоит без дела, и открыть банк
     private bool Start(BrainContext c, bool on, bool attacked)
     {
         var w = c.World;
         // Открыт разговор с NPC (задания) — банк подождёт: окно разговора перебьётся
-        if (!on || !_due && !Crowded(w) || attacked || c.Fight.Busy || w.NpcDialogOpen == true)
+        if (!on || !_due && !Crowded(c) || attacked || c.Fight.Busy || w.NpcDialogOpen == true)
         {
             _calmSince = null;
             return false;

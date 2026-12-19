@@ -289,6 +289,8 @@ public sealed class ShopOffsets
     public uint GoodSize { get; init; }
     public uint HostPacks { get; init; }
     public uint ItemBuyPrice { get; init; }
+    /// <summary>1 — сервер покупает из сумки (лавка кнопкой сумки, вдали от NPC): проверено в игре; 0 — продаём у торговца.</summary>
+    public uint SellFromBag { get; init; }
 }
 
 /// <summary>

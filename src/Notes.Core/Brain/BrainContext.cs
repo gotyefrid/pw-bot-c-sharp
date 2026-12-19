@@ -108,6 +108,15 @@ public sealed class BrainContext
     /// <summary>Когда последний раз убрали вещь в банк (подтвердилось). Пишет банк; лут после этого снова берёт предметы.</summary>
     public DateTime? StashedAt { get; internal set; }
 
+    /// <summary>Справочник вещей (лучше ли надетого, ценная ли, снята ли ботом) — для продажи; null — не читаем: не продаём.</summary>
+    public Func<GearCatalog?>? Catalog { get; init; }
+
+    /// <summary>
+    /// Сколько свободных ячеек сумки ждут задания под награду (0 — не ждут): меньше — банк и продажа освобождают место, не дожидаясь
+    /// порога «сумка почти полна». Пишут задания перед сдачей.
+    /// </summary>
+    public int RoomWanted { get; internal set; }
+
     public WorldState World { get; internal set; } = null!;
 
     /// <summary>

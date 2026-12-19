@@ -37,6 +37,12 @@ public enum Capability
     /// </summary>
     RemoteRepair,
 
+    /// <summary>
+    /// Продать из сумки, без NPC: лавка кнопкой сумки и пакет продажи. Включается в профиле (<see cref="ShopOffsets.SellFromBag"/>),
+    /// когда проверено в игре; нет — продаём у торговца рядом.
+    /// </summary>
+    RemoteSell,
+
     /// <summary>Медитация: сесть и встать (команды) и признак «сидит» — без него не узнать, сел ли.</summary>
     Meditate,
 
@@ -104,6 +110,8 @@ public sealed class Capabilities
         var durability = profile.Host.Equipment == 0 || profile.Inventory.ItemMaxDurability == 0 ? "в профиле нет прочности надетых вещей" : null;
         Set(Capability.Repair, durability ?? First(GameFunctions.NpcHello, GameFunctions.RepairItem, GameFunctions.NpcDialogClose));
         Set(Capability.RemoteRepair, durability ?? First(GameFunctions.OpenRemotePanel, GameFunctions.RepairItem));
+        Set(Capability.RemoteSell, profile.Shop.SellFromBag == 0 ? "продажа из сумки не проверена для этого сервера"
+            : profile.Packets.SellEntrySize == 0 ? "устройство пакета продажи не найдено" : First(GameFunctions.OpenRemotePanel, GameFunctions.SendPacket));
         Set(Capability.Meditate, profile.Packets.SitDownCommand == 0 || profile.Packets.StandUpCommand == 0
             ? "медитация не найдена для этого сервера"
             : profile.Host.Sitting == 0 ? "признак «сидит» не найден для этого сервера" : First(GameFunctions.SendPacket));

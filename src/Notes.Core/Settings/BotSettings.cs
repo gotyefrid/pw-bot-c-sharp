@@ -205,6 +205,7 @@ public sealed class BotSettings
         Loot.ItemNames = MobNameFilter.Clean(Loot.ItemNames);
         Loot.ResourceNames = MobNameFilter.Clean(Loot.ResourceNames);
         Loot.StashNames = MobNameFilter.Clean(Loot.StashNames);
+        Loot.SellNames = MobNameFilter.Clean(Loot.SellNames);
         Loot.Attempts = Clamp(Loot.Attempts, 1, 20);
         Loot.Radius = Clamp(Loot.Radius, 1, 30);
         Potions.HpPercent = Clamp(Potions.HpPercent, 0, 100);
@@ -895,6 +896,13 @@ public sealed class LootSettings : SettingsPart
     /// <summary>Что убирать в банк: названия предметов или группы лута («Предметы ДК»). Пусто — ничего.</summary>
     public List<string> StashNames { get => _stashNames; set => Set(ref _stashNames, value); }
 
+    private List<string> _sellNames = ["Предметы ДК"];
+    /// <summary>
+    /// Что продавать, когда сумка почти полна: названия или группы лута. Пусто — ничего. Ценное, снятое ботом, не хуже надетого,
+    /// банки, корм и выбранное «Убирать в банк» не продаётся (<see cref="LootFilter.Sells"/>, <see cref="Brain.SellBehavior.Why"/>).
+    /// </summary>
+    public List<string> SellNames { get => _sellNames; set => Set(ref _sellNames, value); }
+
     private bool _openTickets;
     /// <summary>
     /// Открывать счастливые билеты (группа «Счастливые билеты»: карта, билет, мешок, коробка, звезда) из сумки, как правой кнопкой.
@@ -1257,6 +1265,13 @@ public static class LootFilter
     /// <summary>Убрать ли предмет сумки в банк: «Убирать в банк» включено, и предмет (название или группа) в его списке.</summary>
     public static bool Stashes(LootSettings loot, InventoryItem item)
         => loot.StashToBank && Listed(loot.StashNames, item.Name, item.Group);
+
+    /// <summary>
+    /// Продать ли предмет сумки: он (название или группа) в списке «Продавать», не в списке «Убирать в банк» (сначала банк — даже
+    /// если банк выключен), не банка и не корм. Ценное и не хуже надетого отсекает продажа справочником (<see cref="Brain.SellBehavior.Why"/>).
+    /// </summary>
+    public static bool Sells(LootSettings loot, InventoryItem item)
+        => Listed(loot.SellNames, item.Name, item.Group) && !Listed(loot.StashNames, item.Name, item.Group) && item.Potion is null && item.FoodLoyalty is null;
 
     /// <summary>Копать ли ресурс в радиусе фарма: «Копать ресурсы» включено, и список ресурсов разрешает (подбор лута ни при чём).</summary>
     public static bool AllowsGather(LootSettings loot, string? name)
