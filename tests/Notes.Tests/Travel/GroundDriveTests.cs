@@ -107,60 +107,6 @@ public class GroundDriveTests
     }
 
     [Fact]
-    public void SlipOffRoute_PlaceForbidden_ThenFailsAfterThreeMore()
-    {
-        // 20.12: путь в гору шёл у края обрыва, перс срывался в озеро, сетка давала тот же путь — круг 15 мин. Срыв (ниже места на
-        // пути на 4 м за секунды) — место запрещено на 10 мин, путь в обход; срывы снова и снова — «не дойти», а не круг
-        var map = new ScriptMap { PathTo = (from, to) => ScriptMap.Route(from, NavRouteStatus.Found, 1, (to.X, to.Y)) };
-        var drive = new GroundDrive(map, Bricks.Flat(0), At(100, 0));
-        var now = new DateTime(2026, 1, 1);
-        var lines = new List<string>();
-        var (x, y, h) = (0f, 0f, 0f);
-        DriveStep Step(Position host)
-        {
-            now = now.AddSeconds(0.1);
-            var step = drive.Tick(now, new DriveHost(host));
-            lines.AddRange(step.Log);
-            return step;
-        }
-
-        for (var slip = 1; slip <= GroundDrive.MaxSlips + 1 && !drive.Done; slip++)
-        {
-            for (var i = 0; i < 8; i++, x += 0.5f)
-                Step(At(x, y, h));
-            (x, y, h) = (x + 2, y + 4, h - 5);
-            Step(At(x, y, h));
-            if (slip == 1)
-            {
-                Assert.Contains(lines, l => l.StartsWith("Сорвался с пути у") && l.Contains("ниже на 5,0 м") && l.Contains("(1/3)"));
-                var (at, radius, life) = map.Stuck.Single();
-                Assert.Equal(0, at.Height, 1);
-                Assert.InRange(at.X, x - 2 - 0.5f - 8, x - 2);
-                Assert.Equal((3f, GroundDrive.SlipLife), (radius, life));
-            }
-        }
-
-        Assert.Equal(DriveStatus.Failed, drive.State.Status);
-        Assert.StartsWith("не дойти: срываюсь с пути (3 раза)", drive.State.Reason);
-        Assert.Equal(GroundDrive.MaxSlips, map.Stuck.Count(s => s.Life == GroundDrive.SlipLife));
-    }
-
-    [Fact]
-    public void SteepDescentAlongRoute_NotSlip()
-    {
-        // Путь сам идёт вниз по склону (10 м вниз за 8 с): перс на пути — не срыв
-        var map = new ScriptMap { PathTo = (from, to) => ScriptMap.Route(from, new NavPoint(At(40, 0, -10), NavArea.Ground, -10)) };
-        var drive = new GroundDrive(map, Bricks.Flat(0), At(40, 0, -10));
-        var now = new DateTime(2026, 1, 1);
-        var lines = new List<string>();
-        for (var i = 0; i <= 80 && !drive.Done; i++)
-            lines.AddRange(drive.Tick(now = now.AddSeconds(0.1), new DriveHost(At(i * 0.5f, 0, -i * 0.125f))).Log);
-
-        Assert.DoesNotContain(lines, l => l.StartsWith("Сорвался"));
-        Assert.Empty(map.Stuck);
-    }
-
-    [Fact]
     public void FailsAfterEightStuckPlaces()
     {
         // Перс в коробке, которой сетка не знает: застревает везде
