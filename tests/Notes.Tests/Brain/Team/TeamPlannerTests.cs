@@ -48,6 +48,22 @@ public class TeamPlannerTests
         Assert.Equal("Альфа сделал, Бета нужен", Roles(choice.Step));
     }
 
+    // Прогресс «нужен (Волк 3/5)» у роли, «выполнили 1 из 3, ждём…» у шага; цели помощника — мобы всех отстающих
+    [Fact]
+    public void Progress_InRoles_TargetsOfAllNeeders()
+    {
+        var choice = TeamPlanner.Choose([
+            M("Альфа", [S(TurnIn, 100)], journal: [100]),
+            M("Бета", [S(Do, 100) with { Targets = [11], Progress = "Волк 3/5" }], journal: [100]),
+            M("Гамма", [S(Do, 100) with { Targets = [11, 12], Progress = "Волк 4/5, Медведь 0/2" }], journal: [100]),
+        ]);
+
+        Assert.Equal("Альфа сделал, Бета нужен (Волк 3/5), Гамма нужен (Волк 4/5, Медведь 0/2)", Roles(choice.Step!));
+        Assert.Equal("выполнили 1 из 3, ждём: Бета (Волк 3/5), Гамма (Волк 4/5, Медведь 0/2)", choice.Step!.Progress);
+        Assert.Equal([11, 12], choice.Step.Targets);
+        Assert.Equal("нужен", choice.Step.Roles[1].Name);
+    }
+
     [Fact]
     public void Order_TimedUrgentCatchUpCommonAhead()
     {

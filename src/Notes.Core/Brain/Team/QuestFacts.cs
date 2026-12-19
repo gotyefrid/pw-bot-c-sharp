@@ -21,6 +21,9 @@ public sealed record TeamStep(QuestStepKind Kind, int Quest, string Title, int R
     /// <summary>Мобы цели (tid), которых участнику ещё не хватает; у шагов не «убить» — пусто.</summary>
     public IReadOnlyList<int> Targets { get; init; } = [];
 
+    /// <summary>Чего участнику не хватает по цели с мобов, со счётчиком: «Волк 3/5, предмет 1/4»; null — не «выполнить» или всё набрано.</summary>
+    public string? Progress { get; init; }
+
     public string What => Kind switch
     {
         QuestStepKind.Take => $"взять {Title}",
@@ -103,11 +106,13 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
         var steps = plan.Where(s => s.Kind != QuestStepKind.Wait).Select(s =>
         {
             var (root, part) = KeyOf(s.Quest);
+            var left = s.Kind == QuestStepKind.Do ? s.Quest.Monsters.Where(m => !QuestBehavior.Enough(w, m)).ToList() : [];
             return new TeamStep(s.Kind, s.Quest.Id, QuestPlanner.Title(s.Quest), root, s.Place?.At,
                 journal.Any(q => q.Id == s.Quest.Id) && (s.Quest.TimeLimit > 0 || s.Quest.TimeLimitInside > 0), urgent(s.Quest))
             {
                 Part = part, Ready = ready(s),
-                Targets = s.Kind == QuestStepKind.Do ? s.Quest.Monsters.Where(m => !QuestBehavior.Enough(w, m)).Select(m => (int)m.Tid).ToList() : [],
+                Targets = left.Select(m => (int)m.Tid).ToList(),
+                Progress = left.Count > 0 ? string.Join(", ", left.Select(m => $"{QuestBehavior.MobName(w, m.Tid)} {QuestBehavior.Progress(w, m)}")) : null,
             };
         }).ToList();
         return new QuestFacts(w.Host.Name, w.Time, w.Host.Level, w.Host.Class, w.Host.Position, !w.Host.IsDead, steps,

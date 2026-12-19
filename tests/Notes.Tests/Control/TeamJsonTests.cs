@@ -130,4 +130,22 @@ public class TeamJsonTests
         Assert.Null(TeamJson.Build(View("Альфа", "Бета", "Гамма", "Дельта"), board, T0, full: false)["quests"]);
         Assert.True((bool)((JArray)block["quests"]!).Single(q => (int)q["quest"]! == 2)["taken"]!);
     }
+
+    // Счётчики: клетка «Волк 3/5» вместо «выполняет», у шага «выполнили 1 из 2, ждём: Бета (Волк 3/5)», у роли — «нужен (Волк 3/5)»
+    [Fact]
+    public void Progress_InCellStepAndRole()
+    {
+        var board = new TeamBoard();
+        QuestFacts[] members = [M("Альфа", [S(QuestStepKind.TurnIn, 2)], journal: [2], pos: Spot),
+            M("Бета", [Kill(2) with { Progress = "Волк 3/5" }], journal: [2], pos: Spot)];
+        board.Publish(members[0]);
+        board.Publish(members[1]);
+        board.Step("1", members, 15, T0);
+
+        var block = TeamJson.Build(View("Альфа", "Бета"), board, T0);
+
+        Assert.Equal("выполнили 1 из 2, ждём: Бета (Волк 3/5)", (string)block["step"]!["progress"]!);
+        Assert.Equal("нужен (Волк 3/5)", (string)block["step"]!["roles"]![1]!["text"]!);
+        Assert.Equal("Волк 3/5", (string)((JArray)block["quests"]!).Single(q => (int)q["quest"]! == 2)["cells"]![1]!["text"]!);
+    }
 }

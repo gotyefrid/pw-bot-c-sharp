@@ -35,13 +35,22 @@ public enum TeamRoleKind
 
 public sealed record TeamRole(string Nick, TeamRoleKind Kind, string? Why)
 {
-    public string Text => Kind switch
+    /// <summary>У «нужен» в шаге «выполнить» — чего не хватает: «Волк 3/5» (<see cref="TeamStep.Progress"/>).</summary>
+    public string? Progress { get; init; }
+
+    /// <summary>У «нужен» в шаге «выполнить» — мобы цели (tid), которых ему не хватает.</summary>
+    public IReadOnlyList<int> Targets { get; init; } = [];
+
+    /// <summary>Роль без пояснений: «нужен», «сделал»… — для строки лога (счётчик в ней менялся бы с каждым убийством).</summary>
+    public string Name => Kind switch
     {
         TeamRoleKind.Need => "нужен",
         TeamRoleKind.Done => "сделал",
         TeamRoleKind.Help => "помогает",
         _ => "не может",
-    } + (Why is null ? "" : $" ({Why})");
+    };
+
+    public string Text => Name + ((Why ?? Progress) is { } more ? $" ({more})" : "");
 }
 
 /// <summary>Шаг группы: строка очереди, шаг из плана <see cref="Owner"/> (первого по группе из тех, кому он нужен), почему здесь, роли.</summary>
@@ -55,6 +64,23 @@ public sealed record TeamCandidate(TeamRow Row, TeamStep Step, string Owner, str
 
     /// <summary>Кому шаг нужен (делают сами).</summary>
     public IEnumerable<string> Needers => Roles.Where(r => r.Kind == TeamRoleKind.Need).Select(r => r.Nick);
+
+    /// <summary>Мобы цели, которых не хватает хоть одному «нужен» (помощник бьёт мобов любого отстающего, не только ведущего).</summary>
+    public IReadOnlyList<int> Targets => Roles.Where(r => r.Kind == TeamRoleKind.Need).SelectMany(r => r.Targets).Distinct().ToList();
+
+    /// <summary>«выполнили 1 из 3, ждём: Бета (Волк 3/5)» — у шага «выполнить»; иначе null.</summary>
+    public string? Progress
+    {
+        get
+        {
+            if (Step.Kind != QuestStepKind.Do)
+                return null;
+            var need = Roles.Where(r => r.Kind == TeamRoleKind.Need).ToList();
+            var done = Roles.Count(r => r.Kind == TeamRoleKind.Done);
+            return $"выполнили {done} из {done + need.Count}"
+                   + (need.Count > 0 ? $", ждём: {string.Join(", ", need.Select(r => r.Progress is null ? r.Nick : $"{r.Nick} ({r.Progress})"))}" : "");
+        }
+    }
 
     /// <summary>«взять «Волки» (догоняем: Бета уже прошла) — Альфа нужен, Бета помогает (уже сдано…)».</summary>
     public string Text => $"{Step.What} ({Why}) — {string.Join(", ", Roles.Select(r => $"{r.Nick} {r.Text}"))}";
@@ -178,7 +204,7 @@ public static class TeamPlanner
             uint? code = m.Refused.TryGetValue(root, out var c) ? c : null;
             var same = step is not null && TeamStep.Compare(step, chosen) == 0;
             if (same && step!.Ready)
-                return new TeamRole(m.Nick, TeamRoleKind.Need, null);
+                return new TeamRole(m.Nick, TeamRoleKind.Need, null) { Progress = step.Progress, Targets = step.Targets };
             if (m.Held.FirstOrDefault(h => h.Id == root || h.Id == step?.Quest) is { } held)
                 return new TeamRole(m.Nick, TeamRoleKind.Cannot, held.Why);
             if (step is { Ready: false } && TeamStep.Compare(step, chosen) <= 0)

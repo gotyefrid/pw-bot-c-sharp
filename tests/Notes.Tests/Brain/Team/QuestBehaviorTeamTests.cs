@@ -520,6 +520,34 @@ public class QuestBehaviorTeamTests
         Assert.Contains(beta.Actions.Calls, c => c.StartsWith("drive") || c.StartsWith("npc-hello"));
     }
 
+    // Ход шага в логе: выполнивший — кого ждём и у кого держится; отстающий — сколько осталось и кто ведёт; добили — «выполнено у всех»
+    [Fact]
+    public void KillProgress_Logged_ThenDoneByAll()
+    {
+        var alpha = Add("Альфа", 0x100, Spot);
+        alpha.World.Quests = [KillMoths(done: 10)];
+        var beta = Add("Бета", 0x200, Spot);
+        foreach (var m in _members)
+            m.World.Npcs.Add(Mob(MothA, new Position(200, 0, 0)));
+        for (var i = 0; i < 4; i++)
+            Round();
+
+        Assert.Equal(TeamPhase.Work, _team.Current("1")!.Phase);
+        Assert.Contains(alpha.Log, e => e.Message == "Группа 1: «Мотыльки» — я выполнил; ждём: Бета — Мотылёк 3/10. Помогаю рядом с ведущим: Бета");
+        Assert.Contains(beta.Log, e => e.Message == "Группа 1: «Мотыльки» — мне осталось Мотылёк 3/10; ведущий — я, ищу место");
+        Assert.Contains(beta.Log, e => e.Message == "Группа 1: шаг — выполнить «Мотыльки» (нужно: Бета), работа; я — нужен");
+
+        // Счётчик растёт — строку не повторяем
+        beta.World.Quests = [KillMoths(done: 5)];
+        Round();
+        Assert.Single(alpha.Log, e => e.Message.Contains("я выполнил"));
+
+        beta.World.Quests = [KillMoths(done: 10)];
+        Round();
+        Round();
+        Assert.Contains(alpha.Log, e => e.Message == "Группа 1: «Мотыльки» выполнено у всех — идём сдавать");
+    }
+
     [Fact]
     public void PartyCredit_Logged()
     {

@@ -86,6 +86,7 @@ public static class TeamJson
                 ["quest"] = step.Step.Quest,
                 ["name"] = NameOf(step.Step.Title),
                 ["hold"] = step.Hold,
+                ["progress"] = step.Progress,
                 ["roles"] = new JArray(nicks.Select(n =>
                 {
                     var f = FactsOf(n);
@@ -165,7 +166,7 @@ public static class TeamJson
         var (text, tone, why) = held is not null ? (held.Until is { } until ? $"отложено до {until.ToLocalTime():HH:mm}" : "не берёт", "warn", held.Why)
             : step?.Kind == QuestStepKind.Take ? (step.Ready ? "можно взять" : "пока не взять", step.Ready ? "blue" : "", (string?)null)
             : step?.Kind == QuestStepKind.TurnIn ? ("готово к сдаче", "ok", null)
-            : step is not null ? (step.Targets.Count > 0 ? "выполняет" : "делает", "warn", null)
+            : step is not null ? (step.Targets.Count > 0 ? step.Progress ?? "выполняет" : "делает", "warn", null)
             : code is { } refused ? (refused switch
             {
                 Handed => "сдал",
