@@ -124,7 +124,7 @@ public static class QuestPlanner
     {
         var steps = new List<Node>();
         // Что из цели ещё не набрано: мобы (их предметы) и предметы
-        var mobs = q.Monsters.Where(m => !QuestBehavior.Enough(w, m)).Select(m => m.Tid).ToHashSet();
+        var mobs = q.Monsters.Where(m => !QuestBehavior.Enough(w, q, m)).Select(m => m.Tid).ToHashSet();
         var items = q.Items.Where(i => w.QuestItemHave(i) < i.Need).Select(i => i.Tid).ToHashSet();
         Node? work = null;
         if (!done)
@@ -157,7 +157,7 @@ public static class QuestPlanner
     // засчитывает игра; зона во весь мир, как у служебных, — идти некуда); время ожидания прошло
     private static bool Done(WorldState w, QuestInfo q, QuestCard? c, ICollection<int>? reached) => q.Goal switch
     {
-        QuestGoals.Kill or QuestGoals.Collect => q.Monsters.All(m => QuestBehavior.Enough(w, m)) && q.Items.All(i => w.QuestItemHave(i) >= i.Need),
+        QuestGoals.Kill or QuestGoals.Collect => q.Monsters.All(m => QuestBehavior.Enough(w, q, m)) && q.Items.All(i => w.QuestItemHave(i) >= i.Need),
         QuestGoals.Reach => reached?.Contains(q.Id) == true || c?.Zones?.Any(z => z.Everywhere) == true,
         QuestGoals.Instant => c?.WaitSeconds is > 0 and var seconds && q.TakenAt is { } at && w.Time >= at.UtcDateTime.AddSeconds(seconds),
         _ => false,

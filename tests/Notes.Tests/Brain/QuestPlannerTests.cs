@@ -54,6 +54,21 @@ public class QuestPlannerTests
         Assert.Equal(["сдать «Танец»"], Steps(Plan([dance with { Monsters = [new QuestTarget(Wolf, 0, 1)] }], [])));
     }
 
+    // Смешанное «волки ×5 + медведи ×0»: как в игре — цель ×0 засчитана, когда у задания есть хоть одно убийство: медведей не ищем
+    [Fact]
+    public void Kill_without_count_next_to_counted_needs_no_own_kill()
+    {
+        var mixed = new QuestInfo(10, "Смесь", 0, QuestGoals.Kill, Elder, [new QuestTarget(Wolf, 5, 2), new QuestTarget(Bear, 0, 0)], [])
+            { GiverNpc = Elder };
+        _cards[10] = new QuestCard(mixed);
+
+        var plan = Plan([mixed], []);
+        Assert.Equal(["«Смесь»: убить", "сдать «Смесь»"], Steps(plan));
+        Assert.Equal(Wolf, plan.Steps[0].Place!.Tid);
+
+        Assert.Equal(["сдать «Смесь»"], Steps(Plan([mixed with { Monsters = [new QuestTarget(Wolf, 5, 5), new QuestTarget(Bear, 0, 0)] }], [])));
+    }
+
     [Fact]
     public void Nearest_first_and_same_npc_in_one_visit()
     {

@@ -85,7 +85,7 @@ public sealed class FollowQuestBehavior(LeaderBoard board, QuestGuide? guide = n
     private bool Wanted(BrainContext c, FightOrder order)
         => c.Settings.Follow.Quests && Leader.Of(c, board) is not null && c.World.Quests is { } mine
            && c.World.Mobs.FirstOrDefault(m => m.Wid == order.Wid && !m.IsDead) is { } mob
-           && mine.Any(q => q.Goal == QuestGoals.Kill && q.Monsters.Any(t => t.Tid == mob.Tid && !QuestBehavior.Enough(c.World, t)));
+           && mine.Any(q => q.Goal == QuestGoals.Kill && q.Monsters.Any(t => t.Tid == mob.Tid && !QuestBehavior.Enough(c.World, q, t)));
 
     private bool Step(BrainContext c)
     {
@@ -241,7 +241,7 @@ public sealed class FollowQuestBehavior(LeaderBoard board, QuestGuide? guide = n
     // «, Мотылёк 3/10» по целям, которых не хватает (не больше двух); нечего показать — пусто
     private static string Progress(WorldState w, QuestInfo quest)
     {
-        var lacking = quest.Monsters.Where(m => !QuestBehavior.Enough(w, m)).Take(2)
+        var lacking = quest.Monsters.Where(m => !QuestBehavior.Enough(w, quest, m)).Take(2)
             .Select(m => $"{QuestBehavior.MobName(w, m.Tid)} {QuestBehavior.Progress(w, m)}").ToList();
         return lacking.Count == 0 ? "" : ", " + string.Join(", ", lacking);
     }
@@ -256,7 +256,7 @@ public sealed class FollowQuestBehavior(LeaderBoard board, QuestGuide? guide = n
         // сразу, — но «попросили» не отвечаем: идём брать задания главного дальше
         var beaten = !c.Fight.Orders.Leads(this, FightRank.Own);
 
-        var tids = new HashSet<int>(quest.Monsters.Where(m => !QuestBehavior.Enough(c.World, m)).Select(m => (int)m.Tid));
+        var tids = new HashSet<int>(quest.Monsters.Where(m => !QuestBehavior.Enough(c.World, quest, m)).Select(m => (int)m.Tid));
         var mob = c.World.Mobs.Where(m => !m.IsDead && tids.Contains(m.Tid) && m.Offset.Direct <= HuntRange).OrderBy(m => m.Offset.Direct).FirstOrDefault();
         if (mob is null)
         {
@@ -338,9 +338,9 @@ public sealed class FollowQuestBehavior(LeaderBoard board, QuestGuide? guide = n
 
     private static bool Done(WorldState w, QuestInfo quest) => quest.Goal switch
     {
-        QuestGoals.Kill => quest.Monsters.All(m => QuestBehavior.Enough(w, m)),
+        QuestGoals.Kill => quest.Monsters.All(m => QuestBehavior.Enough(w, quest, m)),
         QuestGoals.Talk => true,
-        _ => quest.Monsters.All(m => QuestBehavior.Enough(w, m)),
+        _ => quest.Monsters.All(m => QuestBehavior.Enough(w, quest, m)),
     };
 
     private static NpcInfo? Npc(WorldState w, uint tid)

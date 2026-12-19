@@ -109,7 +109,7 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
         var steps = plan.Where(s => s.Kind != QuestStepKind.Wait).Select(s =>
         {
             var (root, part) = KeyOf(s.Quest);
-            var left = s.Kind == QuestStepKind.Do ? s.Quest.Monsters.Where(m => !QuestBehavior.Enough(w, m)).ToList() : [];
+            var left = s.Kind == QuestStepKind.Do ? s.Quest.Monsters.Where(m => !QuestBehavior.Enough(w, s.Quest, m)).ToList() : [];
             return new TeamStep(s.Kind, s.Quest.Id, QuestPlanner.Title(s.Quest), root, s.Place?.At,
                 journal.Any(q => q.Id == s.Quest.Id) && (s.Quest.TimeLimit > 0 || s.Quest.TimeLimitInside > 0), urgent(s.Quest))
             {

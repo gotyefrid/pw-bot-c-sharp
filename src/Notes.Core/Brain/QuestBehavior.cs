@@ -385,7 +385,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         }
 
         var w = c.World;
-        var left = quest.Monsters.Where(m => !Enough(w, m)).ToList();
+        var left = quest.Monsters.Where(m => !Enough(w, quest, m)).ToList();
         switch (quest.Goal)
         {
             case QuestGoals.Kill when left.Count > 0:
@@ -410,7 +410,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     {
         var w = c.World;
         var journal = Journal(quests);
-        var progress = string.Concat(quests.SelectMany(q => q.Monsters.Select(m => Enough(w, m)).Concat(q.Items.Select(i => w.QuestItemHave(i) >= i.Need)))
+        var progress = string.Concat(quests.SelectMany(q => q.Monsters.Select(m => Enough(w, q, m)).Concat(q.Items.Select(i => w.QuestItemHave(i) >= i.Need)))
             .Select(done => done ? '1' : '0'));
         // «Пройти сейчас» кончилось: задание, которое было в журнале, пропало (сдали, засчитала игра, провал, бросили). Одно пустое
         // чтение журнала (сбой чтения, телепорт, загрузка, перезаход) не в счёт: снимаем, только если его нет непрерывно NowGone
@@ -1303,7 +1303,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         _deaths.RemoveWhere(wid => w.Npcs.FirstOrDefault(n => n.Wid == wid) is not { IsDead: true });
         foreach (var dead in w.Npcs.Where(n => n.IsDead && _struck.ContainsKey(n.Wid) && !_mateHeld.ContainsKey(n.Wid) && _deaths.Add(n.Wid)).ToList())
             foreach (var quest in quests.Where(q => q.Goal == QuestGoals.Kill))
-                foreach (var mob in quest.Monsters.Where(m => m.Tid == (uint)dead.Tid && !Enough(w, m)))
+                foreach (var mob in quest.Monsters.Where(m => m.Tid == (uint)dead.Tid && !Enough(w, quest, m)))
                 {
                     var key = (quest.Id, mob.Tid);
                     _uncredited[key] = ((_uncredited.TryGetValue(key, out var was) ? was.Kills : 0) + 1, c.Now);
@@ -1658,17 +1658,20 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         return true;
     }
 
-    // Цель по мобу выполнена: с него падает предмет — хватает ли их в сумке заданий; иначе — убито ли сколько нужно
-    // Цель без числа («убейте как можно больше за полчаса», ×0): игра засчитывает задание, когда убит хотя бы один — с нулём NPC не
-    // примет. shortcut: игре хватает одного убийства на всё задание, здесь — по одному на каждую такую цель; поправить, если встретится
-    // задание из нескольких целей без числа
-    private static int Wanted(int need) => Math.Max(1, need);
+    // Счёт цели по мобу: с него падает предмет — сколько их в сумке заданий; иначе — сколько убито. И сколько нужно
+    private static int Count(WorldState w, QuestTarget mob) => mob.DropItem != 0 ? w.QuestItemCount(mob.DropItem) : mob.Done ?? 0;
 
-    internal static bool Enough(WorldState w, QuestTarget mob)
-        => mob.DropItem != 0 ? w.QuestItemCount(mob.DropItem) >= Wanted(mob.DropNeed) : (mob.Done ?? 0) >= Wanted(mob.Need);
+    private static int Need(QuestTarget mob) => mob.DropItem != 0 ? mob.DropNeed : mob.Need;
+
+    /// <summary>
+    /// Цель по мобу задания <paramref name="quest"/> выполнена: набрано сколько нужно. Цель без числа (×0, «убейте как можно больше за
+    /// полчаса») у задания «убить» — как в игре: засчитана, когда у задания хоть по одной цели счёт больше нуля; с нулём NPC не примет.
+    /// </summary>
+    internal static bool Enough(WorldState w, QuestInfo quest, QuestTarget mob)
+        => Need(mob) > 0 ? Count(w, mob) >= Need(mob) : quest.Goal != QuestGoals.Kill || quest.Monsters.Any(m => Count(w, m) > 0);
 
     internal static string Progress(WorldState w, QuestTarget mob)
-        => mob.DropItem != 0 ? $"предмет {w.QuestItemCount(mob.DropItem)}/{Wanted(mob.DropNeed)}" : $"{mob.Done ?? 0}/{Wanted(mob.Need)}";
+        => (mob.DropItem != 0 ? "предмет " : "") + (Need(mob) > 0 ? $"{Count(w, mob)}/{Need(mob)}" : $"{Count(w, mob)}");
 
     internal static string MobName(WorldState w, uint tid) =>
         w.Npcs.FirstOrDefault(n => n.Tid == tid)?.Name ?? $"моб {tid}";
