@@ -64,6 +64,24 @@ public sealed class StatBuildTests
         Assert.Equal((strength, agility, 5), (t[Stat.Strength], t[Stat.Agility], t[Stat.Energy]));
     }
 
+    // «Маг стандарт» (маг, шаман, друид, жрец, мистик): на 105-м интеллект 300, сила 57, ловкость 5 (выносливость — остаток 178)
+    [Theory]
+    [InlineData("mage-standard", 1)]
+    [InlineData("shaman-standard", 2)]
+    [InlineData("druid-standard", 3)]
+    [InlineData("priest-standard", 7)]
+    [InlineData("mystic-standard", 9)]
+    public void MageStandard_Targets(string id, int cls)
+    {
+        var mage = StatBuilds.Load(null).Find(id)!;
+        Assert.Equal((cls, "Маг стандарт"), (mage.Class, mage.Name));
+        foreach (var (level, energy, strength) in new[] { (1, 5, 5), (10, 30, 9), (50, 143, 29), (100, 285, 54), (105, 300, 57) })
+        {
+            var t = mage.Targets(level);
+            Assert.Equal((energy, strength, 5), (t[Stat.Energy], t[Stat.Strength], t[Stat.Agility]));
+        }
+    }
+
     [Fact]
     public void Embedded_ReadsWithoutProblems()
     {

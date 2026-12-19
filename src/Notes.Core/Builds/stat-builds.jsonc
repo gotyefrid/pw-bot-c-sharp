@@ -34,5 +34,50 @@
     "steps": [
       { "fromLevel": 1, "everyLevels": 104, "strength": 295, "agility": 145, "rest": "vitality" }
     ]
+  },
+  {
+    "id": "mage-standard",
+    "name": "Маг стандарт",
+    "class": 1,
+    // маг: на 105-м интеллект 300, сила 57, выносливость 178, ловкость 5 (520 очков: +295, +52, +173), ровно по уровням
+    "steps": [
+      { "fromLevel": 1, "everyLevels": 104, "energy": 295, "strength": 52, "rest": "vitality" }
+    ]
+  },
+  {
+    "id": "shaman-standard",
+    "name": "Маг стандарт",
+    "class": 2,
+    // шаман: на 105-м интеллект 300, сила 57, выносливость 178, ловкость 5 (520 очков: +295, +52, +173), ровно по уровням
+    "steps": [
+      { "fromLevel": 1, "everyLevels": 104, "energy": 295, "strength": 52, "rest": "vitality" }
+    ]
+  },
+  {
+    "id": "druid-standard",
+    "name": "Маг стандарт",
+    "class": 3,
+    // друид: на 105-м интеллект 300, сила 57, выносливость 178, ловкость 5 (520 очков: +295, +52, +173), ровно по уровням
+    "steps": [
+      { "fromLevel": 1, "everyLevels": 104, "energy": 295, "strength": 52, "rest": "vitality" }
+    ]
+  },
+  {
+    "id": "priest-standard",
+    "name": "Маг стандарт",
+    "class": 7,
+    // жрец: на 105-м интеллект 300, сила 57, выносливость 178, ловкость 5 (520 очков: +295, +52, +173), ровно по уровням
+    "steps": [
+      { "fromLevel": 1, "everyLevels": 104, "energy": 295, "strength": 52, "rest": "vitality" }
+    ]
+  },
+  {
+    "id": "mystic-standard",
+    "name": "Маг стандарт",
+    "class": 9,
+    // мистик: на 105-м интеллект 300, сила 57, выносливость 178, ловкость 5 (520 очков: +295, +52, +173), ровно по уровням
+    "steps": [
+      { "fromLevel": 1, "everyLevels": 104, "energy": 295, "strength": 52, "rest": "vitality" }
+    ]
   }
 ]
