@@ -870,7 +870,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         if (task is null && members.Count >= 2 && _team.Waiting(group) is { Count: > 0 } waits)
             (_groupWaits, _groupHolds) = (_facts.Steps.Where(s => waits.Contains(s.Root)).Select(s => s.Quest).ToHashSet(), true);
 
-        var line = task is null ? _hold is { } hold ? $"жду выпавших: {hold.Names} — новый шаг не начинаю, жду до {hold.Until:HH:mm}"
+        var line = task is null ? _hold is { } hold ? $"жду выпавших: {hold.Names} — новый шаг не начинаю, жду до {hold.Until.ToLocalTime():HH:mm}"
             : _groupHolds ? "общего шага нет — задание ждёт, пока его смогут все; его в одиночку не делаю" : null
             : $"шаг — {task.Step.What} ({task.Candidate.Why}), {(task.Phase == TeamPhase.Gather ? "сбор" : "работа")}; я — {task.RoleOf(me)?.Text ?? "рядом"}";
         if (line != _teamLine)

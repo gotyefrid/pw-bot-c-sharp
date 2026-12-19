@@ -25,12 +25,12 @@ public static class TeamView
         return view with
         {
             Step = task is not null ? $"шаг: {step!.Step.What} ({step.Why}) — {task.PhaseText}"
-                : hold is not null ? $"жду выпавших до {hold.Until:HH:mm} — новый шаг не начинаю"
+                : hold is not null ? $"жду выпавших до {hold.Until.ToLocalTime():HH:mm} — новый шаг не начинаю"
                 : $"шаг (прикидка): {(step is null ? "общих дел нет" : $"{step.Step.What} ({step.Why})")}",
             Members = view.Members.Select(m => m with
             {
                 Role = lost.FirstOrDefault(l => string.Equals(l.Nick, m.Nick, StringComparison.OrdinalIgnoreCase)) is { } gone
-                    ? $"выпал: {gone.Why}{(gone.Waited(now) ? $", ждём до {gone.Until:HH:mm}" : ", дальше без него")}"
+                    ? $"выпал: {gone.Why}{(gone.Waited(now) ? $", ждём до {gone.Until.ToLocalTime():HH:mm}" : ", дальше без него")}"
                     : step?.Roles.FirstOrDefault(r => string.Equals(r.Nick, m.Nick, StringComparison.OrdinalIgnoreCase))?.Text
                        ?? (facts.Any(f => string.Equals(f.Nick, m.Nick, StringComparison.OrdinalIgnoreCase)) ? null : "бот не в заданиях"),
             }).ToList(),
