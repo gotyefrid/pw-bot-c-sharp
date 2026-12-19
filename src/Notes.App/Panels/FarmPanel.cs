@@ -62,6 +62,7 @@ public sealed class FarmPanel : ObservableObject
         LootNames.CollectionChanged += (_, _) => NameListsEdited();
         FarmResourceNames.CollectionChanged += (_, _) => NameListsEdited();
         StashNames.CollectionChanged += (_, _) => NameListsEdited();
+        SellNames.CollectionChanged += (_, _) => NameListsEdited();
         FarmCenter = new PointPicker(settings, world, log, StartCenter, s => s.Target.FarmPoints, s => s.Target.FarmCenter,
             (s, v) => s.Target.FarmCenter = v, "Точка", "точка фарма", PointsChanged)
         {
@@ -142,6 +143,9 @@ public sealed class FarmPanel : ObservableObject
 
     /// <summary>Что убирать в банк: названия предметов или группы.</summary>
     public ObservableCollection<string> StashNames { get; } = new();
+
+    /// <summary>Что продавать, когда сумка почти полна: названия предметов или группы (варианты — как у банка).</summary>
+    public ObservableCollection<string> SellNames { get; } = new();
 
     public Func<IReadOnlyList<PickOption>> StashOptions
         => () => PickLists.BagItems(_world()?.Inventory ?? [], _seenBagItems, _profile().Data.LootGroups.Select(g => g.Name));
@@ -279,6 +283,7 @@ public sealed class FarmPanel : ObservableObject
             Fill(LootNames, Settings.Loot.ItemNames);
             Fill(FarmResourceNames, Settings.Loot.ResourceNames);
             Fill(StashNames, Settings.Loot.StashNames);
+            Fill(SellNames, Settings.Loot.SellNames);
         }
         finally
         {
@@ -304,6 +309,7 @@ public sealed class FarmPanel : ObservableObject
         Settings.Loot.ItemNames = MobNameFilter.Clean(LootNames);
         Settings.Loot.ResourceNames = MobNameFilter.Clean(FarmResourceNames);
         Settings.Loot.StashNames = MobNameFilter.Clean(StashNames);
+        Settings.Loot.SellNames = MobNameFilter.Clean(SellNames);
         _edited();
     }
 
