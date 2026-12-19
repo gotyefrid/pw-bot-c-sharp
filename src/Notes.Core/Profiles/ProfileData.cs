@@ -1148,6 +1148,9 @@ public sealed class SkillLearnOffsets
     public uint Level { get; init; }
     public uint Book { get; init; }
     public uint Money { get; init; }
+
+    /// <summary>Наибольший уровень скилла — поле самого описания (от его начала, не метод).</summary>
+    public uint MaxLevel { get; init; }
 }
 
 public sealed class SkillRangeOffsets

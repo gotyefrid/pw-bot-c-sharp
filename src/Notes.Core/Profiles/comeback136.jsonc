@@ -676,7 +676,7 @@
     "range": { "element": "0x4", "stub": "0x4", "kind": "0x1C", "rangeKind": "0x81", "scaled": "0x59", "function": "0x1C",
                "chiCost": "0x35", "manaCostFunction": "0x20", "attackTimeFunction": "0x24" },
     // Что нужно для изучения (что это и как найти — в comeback146.jsonc): здесь не проверено
-    "learn": { "spirit": "", "level": "", "book": "", "money": "" }
+    "learn": { "spirit": "", "level": "", "book": "", "money": "", "maxLevel": "" }
   },
 
   "gatherTools": [ 3073 ],

@@ -701,7 +701,7 @@
       "chiCost": "0x34", "manaCostFunction": "0x20", "attackTimeFunction": "0x24"
     },
     // Что нужно для изучения (что это и как найти — в comeback146.jsonc): здесь не проверено
-    "learn": { "spirit": "", "level": "", "book": "", "money": "" }
+    "learn": { "spirit": "", "level": "", "book": "", "money": "", "maxLevel": "" }
   },
 
   // Данные сервера — те же у pwclassic136 и comeback136

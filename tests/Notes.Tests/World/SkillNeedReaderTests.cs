@@ -12,6 +12,7 @@ public sealed class SkillNeedReaderTests
 {
     private const uint Stub = 0x2000_0000, Methods = 0x2000_1000, Code = 0x2000_2000, Tables = 0x2000_3000;
     private static readonly SkillLearnOffsets Offsets = new() { Spirit = 0x4, Level = 0x8, Book = 0x10, Money = 0x14 };
+    private static readonly SkillLearnOffsets WithMax = new() { Spirit = 0x4, Level = 0x8, Book = 0x10, Money = 0x14, MaxLevel = 0x18 };
     private readonly MemoryImage _memory = new();
 
     public SkillNeedReaderTests()
@@ -44,6 +45,17 @@ public sealed class SkillNeedReaderTests
         var reader = new SkillNeedReader(_memory, Offsets);
         Assert.Equal(new SkillNeed(0, 0, 0, 0), reader.Read(Stub, 1));
         Assert.Equal(new SkillNeed(10, 960, 130, 0), reader.Read(Stub, 3));
+    }
+
+    // Наибольший уровень — поле описания +0x18: выше него чисел нет (за таблицей чужие данные)
+    [Fact]
+    public void AboveMaxLevel_NoNumbers()
+    {
+        _memory.WriteUInt32(Stub + 0x18, 2);
+        _memory.WriteBytes(Tables + 12, BitConverter.GetBytes(777));
+        var reader = new SkillNeedReader(_memory, WithMax);
+        Assert.Equal(new SkillNeed(5, 240, 30, 0, 2), reader.Read(Stub, 2));
+        Assert.Equal(new SkillNeed(null, null, null, null, 2), reader.Read(Stub, 3));
     }
 
     [Fact]

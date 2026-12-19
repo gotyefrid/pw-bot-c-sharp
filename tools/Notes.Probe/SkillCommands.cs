@@ -174,6 +174,7 @@ internal static class SkillCommands
         var h = world.Host;
         Console.WriteLine($"Скилл {id} «{names.Get(id) ?? "?"}», описание 0x{stub:X8}; у перса ур. {world.LearnedSkill(id)?.Level ?? 0}");
         Console.WriteLine($"Перс: ур. {h.Level}, дух {h.Spirit?.ToString() ?? "?"}, деньги {h.Money?.ToString() ?? "?"}");
+        Console.WriteLine($"Наибольший уровень скилла: {reader.Read(stub, 1)?.MaxLevel?.ToString() ?? "?"}");
         Console.WriteLine("ур. скилла | ур. перса |       дух |    деньги | книга");
         foreach (var level in levels)
         {

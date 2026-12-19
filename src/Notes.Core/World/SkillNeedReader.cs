@@ -3,8 +3,11 @@ using Notes.Core.Profiles;
 
 namespace Notes.Core.World;
 
-/// <summary>Что нужно, чтобы выучить уровень скилла: уровень перса, дух, деньги, книга (tid в сумке, 0 — не нужна); null — не знаем.</summary>
-public sealed record SkillNeed(int? Level, int? Spirit, int? Money, int? Book);
+/// <summary>
+/// Что нужно, чтобы выучить уровень скилла: уровень перса, дух, деньги, книга (tid в сумке, 0 — не нужна); null — не знаем.
+/// <see cref="MaxLevel"/> — наибольший уровень скилла (выше — чисел нет: за таблицей чужие данные).
+/// </summary>
+public sealed record SkillNeed(int? Level, int? Spirit, int? Money, int? Book, int? MaxLevel = null);
 
 /// <summary>
 /// Требования изучения из описания скилла в памяти клиента (<see cref="SkillLearnOffsets"/>): метод таблицы описания — «xor eax, eax;
@@ -27,9 +30,16 @@ public sealed class SkillNeedReader(IMemory memory, SkillLearnOffsets offsets)
     {
         if (!Known || stub == 0 || level is < 1 or > MaxLevel || !memory.TryReadUInt32(stub, out var methods) || methods == 0)
             return null;
+        var max = Max(stub);
+        if (level > max)
+            return new SkillNeed(null, null, null, null, max);
         return new SkillNeed(Number(methods, offsets.Level, level), Number(methods, offsets.Spirit, level),
-            Number(methods, offsets.Money, level), Number(methods, offsets.Book, level));
+            Number(methods, offsets.Money, level), Number(methods, offsets.Book, level), max);
     }
+
+    // Наибольший уровень — поле описания (int); не в профиле или не похоже на уровень — не знаем
+    private int? Max(uint stub)
+        => offsets.MaxLevel != 0 && memory.TryReadUInt32(stub + offsets.MaxLevel, out var max) && max is >= 1 and <= MaxLevel ? (int)max : null;
 
     private int? Number(uint methods, uint slot, int level)
     {
