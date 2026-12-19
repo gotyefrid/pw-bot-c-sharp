@@ -123,6 +123,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
 
     private Stage _stage;
     private DateTime _stageAt;
+    // «Привет» без окна подряд (Dialog: Hello)
+    private int _hellos;
     private int _dealTask;
     private bool _dealAccept;
     private int _tries;
@@ -1547,10 +1549,18 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         {
             Status = "задания: говорю с NPC";
             // Сервер ставит «привет» в очередь за шагами перса (после бега ответ запаздывает), окно открывает его ответ; просьба
-            // до ответа уходит прошлому собеседнику. Окно открылось — сразу; не открылось за DealWait — как есть (повтор)
+            // до ответа уходит прошлому собеседнику («Служба недоступна»). Окно открылось — сразу; не открылось за DealWait (после
+            // перезахода ответ запаздывает) — «привет» ещё раз, не попытка сделки (NpcDeal.HelloTries раза; дальше — как есть)
             var open = c.World.NpcDialogOpen;
             if (open != true && c.Now - _stageAt < (open is null ? DialogWait : DealWait))
                 return true;
+            if (open == false && ++_hellos < NpcDeal.HelloTries)
+            {
+                c.Log.Warning($"Задание {_dealTask}: окно NPC не открылось — «привет» ещё раз");
+                _stage = Stage.Idle;
+                return true;
+            }
+            _hellos = 0;
             c.Send(_dealAccept ? new NpcAcceptTaskAction(_dealTask) : new NpcReturnTaskAction(_dealTask, RewardChoice(c, quests)));
             (_stage, _stageAt) = (Stage.Deal, c.Now);
             return true;
@@ -1705,6 +1715,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         _mineId = 0;
         _mineReached = 0;
         _mineLift = 0;
+        _hellos = 0;
         _farMines.Clear();
         _mineSeen = null;
         _refusedWait = null;

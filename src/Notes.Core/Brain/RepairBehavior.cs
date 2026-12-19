@@ -53,6 +53,9 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home, Func<BrainCon
     public static readonly TimeSpan HelloWait = TimeSpan.FromSeconds(3);
     public static readonly TimeSpan NpcRetryPause = TimeSpan.FromSeconds(5);
     public const int NpcTries = 3;
+    // NpcTries не вышли, а прочность ещё не ниже StopBelow % (порог подняли) и не «нет денег» — фармить дальше и снова через NpcRetryLater
+    public const double StopBelow = 10;
+    public static readonly TimeSpan NpcRetryLater = TimeSpan.FromMinutes(5);
 
     private enum Stage { Idle, ToNpc, Approach, Hello, Repair, Close, Back }
 
@@ -285,7 +288,7 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home, Func<BrainCon
     }
 
     // У NPC не вышло: «Служба недоступна» бывает временной (разговор не начался) — закрыть окно и заговорить снова через NpcRetryPause;
-    // NpcTries раз не вышло — прочность ниже порога, фармить нельзя: стоп и Telegram
+    // NpcTries раз не вышло: прочность ниже StopBelow или «нет денег» — фармить нельзя: стоп и Telegram; иначе — фарм и снова позже
     private bool NpcFailed(BrainContext c, string why)
     {
         if (++_tries < NpcTries)
@@ -294,8 +297,18 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home, Func<BrainCon
             (_again, _againAt) = (true, c.Now + NpcRetryPause);
             return Next(c, Stage.Close, "ремонт: закрываю окно");
         }
+        var worn = WornPercent(c.World);
+        var said = c.World.Chat.Where(m => m.Number > _chatSeen && m.Channel == ServerChannel).Select(m => m.Plain).LastOrDefault() ?? "";
+        var broke = said.IndexOf("денег", StringComparison.OrdinalIgnoreCase) >= 0 || said.IndexOf("средств", StringComparison.OrdinalIgnoreCase) >= 0;
+        if (worn >= StopBelow && !broke)
+        {
+            c.Log.Warning($"Ремонт: {why} — {NpcTries} попытки у {repairNpc(c)?.Name} не вышли; прочность {worn:0} % — фармлю дальше, "
+                          + $"снова через {NpcRetryLater.TotalMinutes:0} мин");
+            (_tries, _again, _retryAt) = (0, false, c.Now + NpcRetryLater);
+            return Next(c, Stage.Close, "ремонт: закрываю окно");
+        }
         c.Send(new NpcDialogCloseAction());
-        var text = $"Ремонт: {why} — {NpcTries} попытки у {repairNpc(c)?.Name} не вышли, прочность {WornPercent(c.World):0} % — "
+        var text = $"Ремонт: {why} — {NpcTries} попытки у {repairNpc(c)?.Name} не вышли, прочность {worn:0} % — "
                    + "с ломающимися вещами не фармлю; хватает ли денег, чинит ли этот NPC?";
         (_stage, _tries) = (Stage.Idle, 0);
         c.Alarm("repair", text);

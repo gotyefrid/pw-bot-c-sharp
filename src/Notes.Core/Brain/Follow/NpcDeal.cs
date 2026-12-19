@@ -40,6 +40,8 @@ public sealed class NpcDeal
     /// <summary>После «стоять» и «привет» — столько до просьбы: окно NPC открывается за 0,2–0,7 с (замер), с запасом.</summary>
     public static readonly TimeSpan DialogWait = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan DealWait = TimeSpan.FromSeconds(4);
+    // Окно известно и не открылось за DealWait — «привет» ещё раз (не отказ NPC), всего столько
+    public const int HelloTries = 3;
 
     private enum Stage { Walk, Trace, Hello, Deal }
 
@@ -52,6 +54,7 @@ public sealed class NpcDeal
     private Stage _stage;
     private DateTime _at;
     private int _tries;
+    private int _hellos;
     // Подход игрой: где перс был на прошлом ходу, когда сдвинулся последний раз; игра не дала его начать — больше не просим
     private Position _traceAt;
     private DateTime _movedAt;
@@ -118,11 +121,21 @@ public sealed class NpcDeal
 
             case Stage.Hello:
                 // Сервер ставит «привет» в очередь за шагами перса (после бега ответ запаздывает), окно открывает его ответ; просьба
-                // до ответа уходит прошлому собеседнику. Окно открылось — сразу; не открылось за DealWait — как есть (повтор).
-                // Окна на сервере не знаем — DialogWait
+                // до ответа уходит прошлому собеседнику («Служба недоступна»). Окно открылось — сразу; не открылось за DealWait (после
+                // перезахода ответ запаздывает) — «привет» ещё раз, просьбу не шлём и отказом NPC не считаем. Окна на сервере не знаем —
+                // DialogWait
                 var open = w.NpcDialogOpen;
                 if (open != true && c.Now - _at < (open is null ? DialogWait : DealWait))
                     return DealStep.Going;
+                if (open == false)
+                {
+                    if (++_hellos >= HelloTries)
+                        return Fail($"окно NPC не открылось ({HelloTries} раза)");
+                    c.Log.Warning($"{What}: окно NPC не открылось — «привет» ещё раз");
+                    _stage = Stage.Walk;
+                    return DealStep.Going;
+                }
+                _hellos = 0;
                 c.Send(_request());
                 (_stage, _at) = (Stage.Deal, c.Now);
                 return DealStep.Going;

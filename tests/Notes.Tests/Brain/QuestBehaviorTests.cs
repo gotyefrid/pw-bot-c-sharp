@@ -204,6 +204,26 @@ public class QuestBehaviorTests
         Assert.Equal(["npc-hello", "accept-task 1177"], _actions.Calls);
     }
 
+    // Окно так и не открылось (после перезахода сервер не ответил) — «привет» ещё раз, задание вслепую не просим
+    [Fact]
+    public void HelloNotAnswered_SaysHelloAgain_NotDealBlind()
+    {
+        _world.NpcDialogOpen = false;
+        AddNpc(0x80103F91, Mentor, "Наставница", 3);
+
+        Tick();
+        Tick(4.1);
+        Tick();
+        Tick();
+
+        Assert.Equal(["npc-hello", "npc-hello"], _actions.Calls);
+        Assert.Contains(_log, e => e.Message == "Задание 1177: окно NPC не открылось — «привет» ещё раз");
+
+        _world.NpcDialogOpen = true;
+        Tick(0.1);
+        Assert.Equal("accept-task 1177", _actions.Calls.Last());
+    }
+
     // Как в игре со служебным заданием: засчиталось само, и игра открыла окно с одним вариантом — отвечаем им, идём дальше
     [Fact]
     public void GameOpensWindowWithOneOption_AnswersWhileWalking()

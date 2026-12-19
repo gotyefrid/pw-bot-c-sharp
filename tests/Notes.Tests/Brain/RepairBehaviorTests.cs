@@ -49,6 +49,8 @@ public class RepairBehaviorTests
     private bool _dialogs;
     private int _helloLost;
     private string? _stopped;
+    // Сервер отвечает на «Починить всё» в чат, что денег нет
+    private bool _noMoney;
 
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
     {
@@ -131,6 +133,9 @@ public class RepairBehaviorTests
                     break;
                 case "repair-all" when _fromBag && !_shopOpen:
                     _world.Chat.Add(new ChatMessage(++_chatNumber, 10, "Служба недоступна", 0));
+                    break;
+                case "repair-all" when _noMoney:
+                    _world.Chat.Add(new ChatMessage(++_chatNumber, 10, "Недостаточно денег", 0));
                     break;
                 case "repair-all" when _repairs:
                     Wear(10000, 10000);
@@ -596,6 +601,41 @@ public class RepairBehaviorTests
         Assert.Equal(3, Count("repair-all"));
         Assert.Equal(3, Count("npc-hello"));
         Assert.Contains("3 попытки у Кузнец Чан Ху не вышли, прочность 4 % — с ломающимися вещами не фармлю", _stopped);
+    }
+
+    // Порог поднят (50 %), прочность 40 % — 3 попытки не вышли: не стоп, а фарм и снова через 5 мин
+    [Fact]
+    public void HighThreshold_ThreeFailures_FarmsAndRetriesLater()
+    {
+        _settings.Repair.BelowPercent = 50;
+        Wear(4000, 10000);
+        Smith(new Position(20, 0, 0));
+        _repairs = false;
+
+        TickFor(60);
+        Assert.Null(_stopped);
+        Assert.True(Logged("3 попытки у Кузнец Чан Ху не вышли; прочность 40 % — фармлю дальше, снова через 5 мин"));
+        Assert.True(Logged("Вернулся на фарм"));
+        Assert.Equal(3, Count("repair-all"));
+
+        TickFor(5 * 60);
+        Assert.True(Count("repair-all") > 3);
+    }
+
+    // Нет денег — стоп и Telegram и при высокой прочности: чинить нечем
+    [Fact]
+    public void HighThreshold_NoMoney_Stops()
+    {
+        _settings.Repair.BelowPercent = 50;
+        Wear(4000, 10000);
+        Smith(new Position(20, 0, 0));
+        _repairs = false;
+        _noMoney = true;
+
+        for (var i = 0; i < 240 && _stopped is null; i++)
+            Tick();
+
+        Assert.Contains("сервер: «Недостаточно денег»", _stopped);
     }
 
     // Как у игрока после перезахода: «привет» остался без ответа — «Починить всё» не шлём вслепую, заговариваем снова и чиним

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using Notes.Core.Actions;
@@ -17,8 +18,8 @@ public sealed record ShopDealResult(bool Ok, string Text, IReadOnlyList<string> 
 
 /// <summary>
 /// Купить и продать у NPC-торговца рядом, заменить надетое лучшим из его лавки — для агента и Probe. Разговор: «привет» (лавку
-/// открывать не нужно, сервер принимает покупку и продажу в разговоре), через <see cref="NpcDeal.DialogWait"/> — пакет, в конце окно
-/// NPC закрыть. <paramref name="act"/> — одно действие с проверкой по снимкам, <paramref name="now"/> — свежий снимок,
+/// открывать не нужно, сервер принимает покупку и продажу в разговоре), окно NPC открылось (не читается — через
+/// <see cref="NpcDeal.DialogWait"/>; не открылось — «привет» ещё раз) — пакет, в конце окно NPC закрыть. <paramref name="act"/> — одно действие с проверкой по снимкам, <paramref name="now"/> — свежий снимок,
 /// <paramref name="catalog"/> — справочник для сравнения с надетым и защиты ценного от продажи.
 /// </summary>
 public sealed class ShopDeal(Func<GameAction, AgentResult> act, Func<WorldState> now, ShopReader shops, GearCatalog catalog)
@@ -28,6 +29,9 @@ public sealed class ShopDeal(Func<GameAction, AgentResult> act, Func<WorldState>
 
     /// <summary>Цену покупки сервер берёт чуть больше показанной (налог: 160 → 170) — денег с запасом.</summary>
     public const double PriceMargin = 1.1;
+
+    // Окно NPC после «привет» — ждать столько (как у телепорта агента)
+    private static readonly TimeSpan WindowWait = TimeSpan.FromSeconds(2);
 
     /// <summary>Товары торговца с ценами (см. <see cref="ShopReader.WithPrices"/>); не торговец — пусто.</summary>
     public IReadOnlyList<ShopGood> Goods(NpcInfo npc, WorldState world)
@@ -164,12 +168,30 @@ public sealed class ShopDeal(Func<GameAction, AgentResult> act, Func<WorldState>
     // «Привет» торговцу, сделка, окно NPC закрыть в любом случае
     private ShopDealResult Talk(NpcInfo npc, List<string> steps, Func<ShopDealResult> deal)
     {
-        var hello = act(new NpcHelloAction(npc.Wid));
-        steps.Add(hello.Text);
-        if (!hello.Ok)
-            return new ShopDealResult(false, $"не заговорил с {npc.Name}: {hello.Text}", steps);
-        // Просьба до ответа сервера на «привет» — «Служба недоступна»
-        Thread.Sleep(NpcDeal.DialogWait);
+        // Просьба до ответа сервера на «привет» — «Служба недоступна»: ждём окно, не открылось (после перезахода ответ запаздывает) —
+        // «привет» ещё раз
+        for (var attempt = 1; ; attempt++)
+        {
+            var hello = act(new NpcHelloAction(npc.Wid));
+            steps.Add(hello.Text);
+            if (!hello.Ok)
+                return new ShopDealResult(false, $"не заговорил с {npc.Name}: {hello.Text}", steps);
+            var clock = Stopwatch.StartNew();
+            bool? open;
+            do
+            {
+                Thread.Sleep(100);
+                open = now().NpcDialogOpen;
+            }
+            while (open == false && clock.Elapsed < WindowWait);
+            if (clock.Elapsed < NpcDeal.DialogWait)
+                Thread.Sleep(NpcDeal.DialogWait - clock.Elapsed);
+            if (open != false)
+                break;
+            steps.Add($"окно {npc.Name} не открылось");
+            if (attempt >= NpcDeal.HelloTries)
+                return new ShopDealResult(false, $"окно {npc.Name} не открылось ({NpcDeal.HelloTries} раза) — сервер не ответил на «привет»", steps);
+        }
         try
         {
             return deal();

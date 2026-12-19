@@ -187,6 +187,26 @@ public sealed class PotionStockTests
         Assert.Single(_alerts);
     }
 
+    // Окно торговца не открылось (ответ на «привет» запоздал) — «привет» ещё раз; это не отказ: просьба вдвое меньше и Telegram не идут
+    [Fact]
+    public void VendorWindowNotOpened_HelloAgain_NotRefusal()
+    {
+        Vendor(3);
+        _world.NpcDialogOpen = false;
+        for (var i = 0; i < 12; i++)
+            Tick();
+
+        Assert.Null(Buy);
+        Assert.True(_actions.Calls.Count(c => c == "npc-hello") >= 2);
+        Assert.Contains(_log, e => e.Message.EndsWith("окно NPC не открылось — «привет» ещё раз"));
+
+        _world.NpcDialogOpen = true;
+        for (var i = 0; i < 12 && Buy is null; i++)
+            Tick();
+        Assert.Equal($"buy {BigHp}@1x20", Buy);
+        Assert.Empty(_alerts);
+    }
+
     // Отказал за 20 — купил 10 (и подобрал ещё); выпил всё — снова просит сколько нужно (20), а не урезанные 10
     [Fact]
     public void VendorRefusesMany_BuysWhatHeSells()

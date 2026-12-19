@@ -175,6 +175,19 @@ public class ShopDealTests
         Assert.Contains("1000 → 830", result.Text);
     }
 
+    // Окно не открылось (сервер не ответил на «привет») — «привет» ещё раз, покупку вслепую не шлём; так и нет — не вышло
+    [Fact]
+    public void WindowNotOpened_HelloAgain_NoBlindBuy()
+    {
+        _world.NpcDialogOpen = false;
+
+        var result = Deal().Buy(Seller(), ShopReaderTests.SwordTid, 2);
+
+        Assert.False(result.Ok);
+        Assert.Contains("не открылось (3 раза)", result.Text);
+        Assert.Equal(["разговор с NPC", "разговор с NPC", "разговор с NPC"], _acted);
+    }
+
     [Fact]
     public void SellTalksSellsAndClosesDialog()
     {
