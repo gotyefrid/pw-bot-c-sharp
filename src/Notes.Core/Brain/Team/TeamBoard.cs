@@ -250,6 +250,16 @@ public sealed class TeamBoard
             return _stuck.TryGetValue(group, out var stuck) && stuck.Fired && now - stuck.Asked <= Fresh ? stuck.Why : null;
     }
 
+    /// <summary>Остановить группу сразу с причиной (сработал предохранитель участника): остальные увидят <see cref="Stopping"/>.</summary>
+    public void Stop(string group, string why, DateTime now)
+    {
+        lock (_lock)
+        {
+            Stops(group, null, now, why);
+            _tasks.Remove(group);
+        }
+    }
+
     /// <summary>true один раз за остановку группы: написать в Telegram должен один участник, а не все.</summary>
     public bool TakeStopNotice(string group)
     {

@@ -636,6 +636,76 @@ public class QuestBehaviorTeamTests
         Assert.Contains(alpha.Actions.Calls, c => c.StartsWith("drive"));
     }
 
+    // Предохранитель: 5 моих убитых подряд, а счётчик стоит — мне не засчитывается; решение владельца: стоп всей группы и Telegram
+    [Fact]
+    public void FiveKillsNotCounted_WholeGroupStops()
+    {
+        var alpha = Add("Альфа", 0x100, Spot, setup: s => s.Loot.Enabled = false);
+        var beta = Add("Бета", 0x200, Spot);
+        for (var i = 0; i < 3; i++)
+            Round();
+
+        for (uint k = 0; k < 5; k++)
+        {
+            var mob = Mob(0x80200100 + k, new Position(55, 0, 0));
+            alpha.World.Npcs.Add(mob);
+            Round();
+            Round();
+            Assert.True(alpha.Selected(mob.Wid));
+            alpha.World.Replace(mob, m => m with { State = NpcState.Dead });
+            Round();
+        }
+        Round();
+
+        Assert.Contains(alpha.Log, e => e.Message == "Группа 1: «Мотыльки»: 5 моих убийств «Мотылёк» подряд не засчитаны (3/10) — задание мне не засчитывается, без меня группа не сдаёт");
+        foreach (var m in new[] { alpha, beta })
+            Assert.Contains(m.Log, e => e.Message.Contains("без меня группа не сдаёт") && e.Message.Contains("бот остановлен"));
+        Assert.Contains("не засчитывается", _team.Stopped("1"));
+    }
+
+    // Счётчик растёт — убийства засчитаны, предохранитель молчит
+    [Fact]
+    public void KillsCounted_NoStop()
+    {
+        var alpha = Add("Альфа", 0x100, Spot, setup: s => s.Loot.Enabled = false);
+        Add("Бета", 0x200, Spot);
+        for (var i = 0; i < 3; i++)
+            Round();
+
+        for (uint k = 0; k < 6; k++)
+        {
+            var mob = Mob(0x80200100 + k, new Position(55, 0, 0));
+            alpha.World.Npcs.Add(mob);
+            Round();
+            Round();
+            alpha.World.Replace(mob, m => m with { State = NpcState.Dead });
+            alpha.World.Quests = [KillMoths(done: 4 + (int)k)];
+            Round();
+        }
+
+        Assert.Null(_team.Stopped("1"));
+    }
+
+    // Счётчики стоят 10 мин — задание откладывается на 5 мин; второй раз на нём — стоп всей группы
+    [Fact]
+    public void NoProgress10Min_Deferred_ThenGroupStops()
+    {
+        var alpha = Add("Альфа", 0x100, Spot);
+        Add("Бета", 0x200, Spot);
+        for (var i = 0; i < 3; i++)
+            Round();
+        Assert.Equal(TeamPhase.Work, _team.Current("1")!.Phase);
+
+        for (var i = 0; i < 125 && !alpha.Log.Any(e => e.Message.Contains("откладываю")); i++)
+            Round(5);
+        Assert.Contains(alpha.Log, e => e.Message == "Группа 1: «Мотыльки» — счётчик не растёт 10 мин — откладываю на 5 мин");
+        Assert.Null(_team.Stopped("1"));
+
+        for (var i = 0; i < 200 && _team.Stopped("1") is null; i++)
+            Round(5);
+        Assert.Contains("«Мотыльки»: счётчик снова не растёт 10 мин", _team.Stopped("1"));
+    }
+
     [Fact]
     public void PartyCredit_Logged()
     {

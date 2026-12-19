@@ -217,6 +217,18 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private readonly Dictionary<(int Quest, uint Tid), string> _credit = [];
     private readonly Dictionary<uint, DateTime> _struck = [];
     private static readonly TimeSpan StruckMemory = TimeSpan.FromSeconds(10);
+    // Предохранители группы. Моих убийств цели подряд без роста счётчика — столько, и задание мне не засчитывается: группа встаёт
+    private const int UncreditedKills = 5;
+    // Счётчики шага «выполнить» у группы не растут столько — задание откладываем на RetryAfter; второй раз на нём — группа встаёт
+    private static readonly TimeSpan StallLimit = TimeSpan.FromMinutes(10);
+    // Мои убитые (бил, лежит мёртвым), уже посчитанные для UncreditedKills
+    private readonly HashSet<uint> _deaths = [];
+    // Моих убийств подряд без роста счётчика — по заданию и мобу цели
+    private readonly Dictionary<(int Quest, uint Tid), int> _uncredited = [];
+    // Счётчики шага группы (строка прогресса «нужных») не меняются с Since
+    private (int Quest, string Key, DateTime Since)? _stall;
+    // Задания, уже отложенные за StallLimit в этот запуск
+    private readonly HashSet<int> _stalled = [];
     // Окно на месте задания, которое уже видели (текст и варианты): каждое — один раз
     private string? _seenWindow;
 
@@ -294,6 +306,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         if (task is not null)
         {
             Credit(c, quests, task.Group);
+            if (c.StopReason is not null || Stalled(c, task))
+                return true;
             step = Mine(c, plan, task);
             _report = BuildReport(c, plan, step);
             // Не мой шаг (сделал, помогаю, не могу) или сбор перед боем — к месту шага (телепорт, если выгоднее, решает автопуть), там
@@ -1020,6 +1034,46 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             StopGroup(c, group, stop);
     }
 
+    // Предохранитель: счётчики шага «выполнить» у «нужных» группы не меняются StallLimit — откладываю задание на RetryAfter (как «у места
+    // пусто»); второй раз на нём за запуск — группа встаёт. true — сработал
+    private bool Stalled(BrainContext c, TeamTask task)
+    {
+        var progress = task.Candidate.Roles.Where(r => r.Kind == TeamRoleKind.Need && r.Progress is not null).Select(r => $"{r.Nick} {r.Progress}").ToList();
+        if (task is not { Phase: TeamPhase.Work, Step.Kind: QuestStepKind.Do } || progress.Count == 0)
+        {
+            _stall = null;
+            return false;
+        }
+        var key = string.Join("; ", progress);
+        if (_stall is not { } stall || stall.Quest != task.Step.Quest || stall.Key != key)
+        {
+            _stall = (task.Step.Quest, key, c.Now);
+            return false;
+        }
+        if (c.Now - stall.Since < StallLimit)
+            return false;
+
+        _stall = null;
+        var minutes = $"{StallLimit.TotalMinutes:0} мин";
+        if (!_stalled.Add(task.Step.Quest))
+        {
+            StopAll(c, task.Group, $"{task.Step.Title}: счётчик снова не растёт {minutes} — задание не выходит, без него группа не сдаёт");
+            return true;
+        }
+        c.Log.Warning($"Группа {task.Group}: {task.Step.Title} — счётчик не растёт {minutes} — откладываю на {RetryAfter.TotalMinutes:0} мин");
+        _later[task.Step.Quest] = new Hold(NameOf(c, task.Step.Quest), $"счётчик не растёт {minutes}", c.Now + RetryAfter);
+        _plan = null;
+        return true;
+    }
+
+    // Предохранитель сработал: стоп всей группы с причиной (табло остановит и остальных) и Telegram
+    private void StopAll(BrainContext c, string group, string why)
+    {
+        c.Log.Warning($"Группа {group}: {why}");
+        _team!.Stop(group, why, c.Now);
+        StopGroup(c, group, why);
+    }
+
     // Стоп всей группы: в Telegram — один раз (не каждый участник)
     private void StopGroup(BrainContext c, string group, string stop)
     {
@@ -1178,6 +1232,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
                 var now = Progress(w, mob);
                 if (_credit.TryGetValue((quest.Id, mob.Tid), out var was) && was != now)
                 {
+                    _uncredited.Remove((quest.Id, mob.Tid));
                     var killed = _struck.Keys.Where(wid => w.Npcs.FirstOrDefault(n => n.Wid == wid) is not { IsDead: false }).ToList();
                     foreach (var wid in killed)
                         _struck.Remove(wid);
@@ -1186,6 +1241,22 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
                 }
                 _credit[(quest.Id, mob.Tid)] = now;
             }
+
+        // Мои убитые — по разу (ожил с тем же WID — снова свой); счётчик его цели не вырос UncreditedKills раз подряд — мне не
+        // засчитывается: группа встаёт и зовёт владельца, без меня не сдаёт (решение владельца)
+        _deaths.RemoveWhere(wid => w.Npcs.FirstOrDefault(n => n.Wid == wid) is not { IsDead: true });
+        foreach (var dead in w.Npcs.Where(n => n.IsDead && _struck.ContainsKey(n.Wid) && _deaths.Add(n.Wid)).ToList())
+            foreach (var quest in quests.Where(q => q.Goal == QuestGoals.Kill))
+                foreach (var mob in quest.Monsters.Where(m => m.Tid == (uint)dead.Tid && !Enough(w, m)))
+                {
+                    var key = (quest.Id, mob.Tid);
+                    var kills = _uncredited[key] = (_uncredited.TryGetValue(key, out var was) ? was : 0) + 1;
+                    if (kills < UncreditedKills)
+                        continue;
+                    StopAll(c, group, $"{QuestPlanner.Title(quest)}: {kills} моих убийств «{MobName(w, mob.Tid)}» подряд не засчитаны ({Progress(w, mob)}) — "
+                                      + "задание мне не засчитывается, без меня группа не сдаёт");
+                    return;
+                }
     }
 
     // Задания «Доступных», которые игра разрешает взять сейчас (её же проверка, что у окна), не из «не брать». Проверка не вышла
@@ -1565,6 +1636,10 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         _credit.Clear();
         _struck.Clear();
         (_progressLine, _teamStepWas) = (null, null);
+        _deaths.Clear();
+        _uncredited.Clear();
+        (_stall, _leadWait) = (null, null);
+        _stalled.Clear();
         _seenWindow = null;
         _skip.Clear();
         _visited.Clear();
