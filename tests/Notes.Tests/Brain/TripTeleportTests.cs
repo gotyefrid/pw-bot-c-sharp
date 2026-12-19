@@ -167,6 +167,25 @@ public class TripTeleportTests
         Assert.Equal(2, _log.Count(e => e.Message.Contains("Вернулся на место")));
     }
 
+    // Отказ помним не до остановки бота: через RefuseFor точку просим снова (отказ мог быть сбоем)
+    [Fact]
+    public void MasterRefused_AfterRefuseFor_AsksAgain()
+    {
+        Setup(2300);
+        _masterWorks = false;
+        Die();
+        TickFor(30);
+        Assert.Equal(NpcDealTries, _actions.Calls.Count(c => c == "teleport 2"));
+
+        _masterWorks = true;
+        _world.Wait(TeleportRide.RefuseFor.TotalSeconds);
+        Die();
+        TickFor(DeathReturnBehavior.PauseStep.TotalSeconds + 30);
+
+        Assert.Equal(NpcDealTries + 1, _actions.Calls.Count(c => c == "teleport 2"));
+        Assert.Equal(2, _log.Count(e => e.Message.Contains("Вернулся на место")));
+    }
+
     // Погиб посреди разговора с мастером: телепорт брошен сразу (иначе «говорю с мастером» держит ремонт и окна до следующего похода),
     // после воскрешения — решаем заново
     [Fact]

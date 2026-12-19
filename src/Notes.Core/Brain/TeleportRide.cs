@@ -35,7 +35,14 @@ public sealed class TeleportRide
     // К мастеру водитель не довёл столько раз — его нет для нас
     private const int WalkFails = 3;
 
-    private readonly HashSet<int> _refused = [];
+    /// <summary>
+    /// Точку, куда мастер не перенёс, столько не просим. Отказ бывает и сбоем (лаг, окно не открылось): на ферме, что идёт часами,
+    /// рабочую точку навсегда не терять; отказ настоящий — лишний крюк к мастеру не чаще раза в полчаса.
+    /// </summary>
+    public static readonly TimeSpan RefuseFor = TimeSpan.FromMinutes(30);
+
+    // Точка → до какого времени её не просим
+    private readonly Dictionary<int, DateTime> _refused = [];
     private readonly HashSet<int> _noMaster = [];
     private TeleportChoice? _choice;
     private NpcDeal? _deal;
@@ -74,7 +81,8 @@ public sealed class TeleportRide
             return null;
         // Плечи — как пойдёт перс: летит (или полетит) — по воздуху
         float? fly = c.Flight.Flies(c, useFlight) ? w.Host.FlySpeed ?? new AirCosts().FlySpeed : null;
-        var choice = TeleportPlan.Choose(w.Host.Position, goal, masters, w.Host.Money, w.Host.RunSpeed ?? NavCosts.RunSpeed, _refused,
+        var choice = TeleportPlan.Choose(w.Host.Position, goal, masters, w.Host.Money, w.Host.RunSpeed ?? NavCosts.RunSpeed,
+            _refused.Where(r => c.Now < r.Value).Select(r => r.Key).ToList(),
             out var why, w.OpenWaypoints, direct, fly);
         c.Log.Info($"{what} — {why}");
         _choice = choice;
@@ -115,8 +123,8 @@ public sealed class TeleportRide
             case DealStep.Going:
                 return RideStep.Going;
             case DealStep.Failed:
-                c.Log.Warning($"Телепорт в «{point.Name}» не вышел ({_deal.Failed}) — больше её не прошу, иду пешком");
-                _refused.Add(point.Id);
+                c.Log.Warning($"Телепорт в «{point.Name}» не вышел ({_deal.Failed}) — {RefuseFor.TotalMinutes:0} мин её не прошу, иду пешком");
+                _refused[point.Id] = c.Now + RefuseFor;
                 // NpcDeal сам закрыл окно мастера
                 return Stop(c, closeWindow: false);
         }
