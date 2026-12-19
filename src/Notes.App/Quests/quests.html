@@ -210,7 +210,7 @@
   table.mx th{font-size:11px;font-weight:600;color:var(--muted);text-align:left;padding:6px 8px;background:#F7F8FB;white-space:nowrap}
   table.mx td{padding:8px;border-top:1px solid #F0F2F6;vertical-align:top}
   table.mx td.qn{font-weight:600}
-  table.mx .cw{display:block;font-size:11.5px;color:var(--muted);margin-top:2px;font-weight:400}
+  .cw{display:block;font-size:11.5px;color:var(--muted);margin-top:2px;font-weight:400}
 
   @media(max-width:980px){
     .rrow{grid-template-columns:100px 120px minmax(0,1fr)} .rrow .dist{display:none}
@@ -1300,8 +1300,11 @@
           if ((g.members.find(m => m.nick === r.nick) || {}).leader) nm.appendChild(el("span", "crown", "♛"));
           nm.appendChild(document.createTextNode(r.nick));
           row.appendChild(nm);
+          // Тег — коротко, пояснение («уже сдано, повторить нельзя») — мелко под ним
           const role = el("span");
-          role.appendChild(tag(r.text, ROLE_TONE[r.kind]));
+          role.appendChild(tag(ROLE_SHORT[r.kind] || r.text, ROLE_TONE[r.kind]));
+          const more = /\((.*)\)$/.exec(r.text || "");
+          if (more) role.appendChild(el("span", "cw", more[1]));
           row.appendChild(role);
           row.appendChild(el("span", "", r.doing || (r.kind === "off" ? "бот не в «Выполнении квестов» или остановлен" : "")));
           row.appendChild(el("span", "dist", r.distance != null ? fmtNum(r.distance) + " м" : "—"));
@@ -1351,7 +1354,8 @@
       if (q.need.length) m.push((q.need.length === 1 ? "нужен: " : "нужны: ") + q.need.join(", "));
       if (q.help.length) m.push("помогают: " + q.help.join(", "));
       if (q.cannot.length) m.push("не может: " + q.cannot.join(", "));
-      m.push(q.why);
+      // У общих «почему» повторяет, кому нужно
+      if (q.row !== "вместе" && !/^только /.test(q.row)) m.push(q.why);
       main.appendChild(el("div", "m", m.join(" · ")));
       if (withActs && q.quest) main.appendChild(acts({ id: q.quest, name: q.name }, ["now", "pin", "skip"]));
       row.appendChild(main);

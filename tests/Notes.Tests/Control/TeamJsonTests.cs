@@ -63,6 +63,20 @@ public class TeamJsonTests
         Assert.Equal(TeamJson.BriefQueue + 2, ((JArray)full["queue"]!).Count);
     }
 
+    // Общее, нужное одному (остальные помогают), — «только Ник», нужное нескольким — «вместе»
+    [Fact]
+    public void Queue_CommonForOne_IsOnlyHim()
+    {
+        var board = new TeamBoard();
+        board.Publish(M("Альфа", [S(Take, 1), S(Take, 2)]));
+        board.Publish(M("Бета", [S(Take, 2)]));
+
+        var queue = (JArray)TeamJson.Build(View("Альфа", "Бета"), board, T0)["queue"]!;
+
+        Assert.Equal(["вместе", "только Альфа"], queue.OrderBy(q => (int)q["quest"]!).Reverse().Select(q => (string)q["row"]!));
+        Assert.Equal(["ok", ""], queue.OrderBy(q => (int)q["quest"]!).Reverse().Select(q => (string)q["tone"]!));
+    }
+
     [Fact]
     public void Hold_ShowsLostAndWhen()
     {

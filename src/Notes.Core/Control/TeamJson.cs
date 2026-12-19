@@ -107,7 +107,7 @@ public static class TeamJson
             ["what"] = c.Step.What,
             ["why"] = c.Why,
             ["row"] = RowText(c),
-            ["tone"] = c.Row switch { TeamRow.CatchUp or TeamRow.Timed => "warn", TeamRow.Urgent => "blue", TeamRow.Common => "ok", _ => "" },
+            ["tone"] = c.Row switch { TeamRow.CatchUp or TeamRow.Timed => "warn", TeamRow.Urgent => "blue", TeamRow.Common when RowText(c) == "вместе" => "ok", _ => "" },
             ["current"] = task is not null && c.Step.Root == task.Step.Root && TeamStep.Compare(c.Step, task.Step) == 0,
             ["quest"] = c.Step.Quest,
             ["name"] = NameOf(c.Step.Title),
@@ -171,12 +171,13 @@ public static class TeamJson
         return new JObject { ["nick"] = f.Nick, ["text"] = text, ["tone"] = tone, ["why"] = why };
     }
 
+    // Метка строки очереди; общее, нужное одному (остальные помогают), — «только Ник»
     private static string RowText(TeamCandidate c) => c.Row switch
     {
         TeamRow.Timed => "идёт время",
         TeamRow.Urgent => c.Rank == 0 ? "сейчас" : "закреплено",
         TeamRow.CatchUp => "догоняем",
-        TeamRow.Common => "вместе",
+        TeamRow.Common => c.Needers.ToList() is { Count: 1 } one && c.Roles.Count > 1 ? $"только {one[0]}" : "вместе",
         _ => "позже",
     };
 
