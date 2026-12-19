@@ -141,6 +141,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private DateTime? _highSince;
     // Поход водителя к NPC: кончился, а до разговора не дошли (стоим под ним, на его пол не дойти) — ждать и встать с причиной
     private DriveAction? _npcDrive;
+    // Куда пеший поход к NPC (_npcDrive) не довёл — водитель сказал «не дойти»
+    private Position? _npcFailed;
     // Стоим в зоне шага и ждём игру («дойти до места» — пока засчитает, «выдаётся в зоне» — пока выдаст): шаг, журнал на момент
     // прихода (сменился — игра ответила) и с какого времени. Сменился шаг или вышли из зоны — ожидание с нуля
     private (QuestStepKind Kind, QuestInfo Quest, string? Journal, DateTime Since)? _zoneWait;
@@ -1203,6 +1205,22 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         var point = npc?.Position ?? _guide.Points.Nearest((int)npcTid, w.Host.Position);
         if (point is null)
             return c.RequestStop($"Не знаю, где {name} ({what}) — останавливаюсь");
+        // Водитель сказал «не дойти» пешком (пути нет, а полётника нет) — не начинаем поход заново каждый ход: брать — не берём (как
+        // «NPC не дал»), сдать — откладываем на RetryAfter (в группе это «не может»). Место забываем: через RetryAfter — попытка заново.
+        // Не вышло лётом (не взлетел) — следующий поход решит «Использовать полёт», обычно пешком
+        if (_npcFailed == point)
+        {
+            (_npcFailed, _npcDrive) = (null, null);
+            _unreachable.Remove(point.Value);
+            DriveWalk.Forget(c);
+            var why = $"не дойти до {name}";
+            c.Log.Warning($"Задания: {what} — {why} — делаю другие");
+            if (accept)
+                Refuse(c, task, why);
+            else
+                (_later[task], _plan) = (new Hold(NameOf(c, task), why, c.Now + RetryAfter), null);
+            return true;
+        }
         var walking = DriveWalk.To(c, point.Value, new DriveOptions { Reach = Reach.NpcApproach, Near = point, What = name });
         _npcDrive = c.Mine.OfType<DriveAction>().FirstOrDefault();
         return walking;
@@ -1391,6 +1409,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         if (outcome is { Action: DriveAction drive, Status: ActionStatus.Rejected })
         {
             _unreachable.Add(drive.Goal);
+            if (ReferenceEquals(drive, _npcDrive) && drive.Options.Air is null)
+                _npcFailed = drive.Goal;
             if (c.World.GroundItems.FirstOrDefault(i => i.Id == _mineId) is { } mine && mine.Position == drive.Goal)
                 _badMines.Add(mine.Id);
         }
@@ -1409,7 +1429,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         _refused.Clear();
         _mobWid = 0;
         _highSince = null;
-        _npcDrive = null;
+        (_npcDrive, _npcFailed) = (null, null);
         _zoneWait = null;
         _roomWait = null;
         _later.Clear();

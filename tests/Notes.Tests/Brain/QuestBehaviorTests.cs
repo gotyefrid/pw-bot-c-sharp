@@ -655,6 +655,25 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void TurnInNpcUnreachable_DefersInsteadOfWalkingAgainEveryTick()
+    {
+        // Водитель: «не дойти» до NPC (пешком пути нет) — не начинать поход к нему заново каждый ход, сдачу отложить
+        _world.AvailableQuests = [];
+        _world.Quests = [KillMoths(10)];
+        _points[(int)Elder] = [new Position(500, 0, 0)];
+        Tick();
+
+        Driver.Finish(DriveStatus.Failed, "не дойти: участки не приближают к цели (3 подряд)");
+        for (var i = 0; i < 6; i++)
+            Tick();
+
+        // Отказ водителя приходит ходом позже — один повтор
+        Assert.InRange(_actions.Calls.Count(c => c.StartsWith("drive (")), 1, 2);
+        Assert.Contains(_log, e => e.Message.Contains("не дойти до NPC 2206 — делаю другие"));
+        Assert.Contains(Report.Deferred, h => h.Id == 1204 && h.Why.Contains("не дойти до") && h.Until is not null);
+    }
+
+    [Fact]
     public void KillsDone_ReturnsQuestToNpcAndClosesWindow()
     {
         _world.Quests = [KillMoths(10)];
