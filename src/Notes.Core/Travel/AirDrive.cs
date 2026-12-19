@@ -184,10 +184,10 @@ public sealed class AirDrive : IDrive
     }
 
     // Цель под водой глубже, чем достать с поверхности (лут на дне озера): ниже поверхности в полёте не опуститься — висел бы над ней
-    // и «застревал»; долететь над ней, слезть в воду и доплыть, как «нырнуть»
+    // и «застревал»; долететь над ней, слезть в воду и доплыть, как «нырнуть». С дальностью — достать с высоты над поверхностью
     private static DriveOptions DiveIfDeep(Land land, Position goal, DriveOptions options)
         => !options.Dive && !options.Land && land.WaterSurface(goal.X, goal.Y) is { } surface
-           && surface - goal.Height > (options.Reach ?? GoalHeight)
+           && (options.Reach is { } reach ? surface + GoalHeight - goal.Height > reach : surface - goal.Height > GoalHeight)
             ? options with { Dive = true }
             : options;
 
@@ -314,10 +314,10 @@ public sealed class AirDrive : IDrive
                     }
                     return Emit();
                 }
-                // Нырнуть: упал в воду — плыть к цели с её высотой
+                // Нырнуть: упал в воду — плыть к цели с её высотой (с дальностью — до неё: моба бьют издали)
                 if (_options.Dive && Swimming(host))
                 {
-                    if (at.DistanceTo(_aim) <= GroundDrive.DiveTolerance)
+                    if (at.DistanceTo(_aim) <= Math.Max(GroundDrive.DiveTolerance, _options.Reach ?? 0))
                     {
                         Log($"Нырнул{About()}");
                         return Finish(DriveStatus.Arrived, "", host);
@@ -592,10 +592,10 @@ public sealed class AirDrive : IDrive
         return costs with { AggroMargin = _options.AggroMargin, FlySpeed = _fly ?? costs.FlySpeed };
     }
 
-    // На дальности — по прямой с высотой (в полёте — к самой цели), иначе — над точкой на её высоте
+    // На дальности — по прямой с высотой (в полёте — к самой цели или над ней, если она под водой), иначе — над точкой на её высоте
     private bool Arrived(Position at)
-        => _options.Reach is { } reach && _goal == _aim
-            ? at.DistanceTo(_goal) <= reach
+        => _options.Reach is { } reach && (_goal == _aim || !_options.Dive && !_options.Land && _goal.X == _aim.X && _goal.Y == _aim.Y)
+            ? at.DistanceTo(_aim) <= reach
             : at.HorizontalDistanceTo(_goal) <= Math.Max(1, _options.Tolerance) && Math.Abs(at.Height - _goal.Height) <= Math.Max(GoalHeight, _options.Tolerance);
 
     // Перс на этаже цели — как у «дошёл» по земле (GroundDrive.ArrivedAt): пол цели по Местности (не высота цели как есть: у мест
@@ -611,9 +611,13 @@ public sealed class AirDrive : IDrive
 
     // ── Вода и посадка ──
 
-    // Куда лететь: точка «в воде» (нырнуть) — над ней, над поверхностью (под водой не летают)
+    // Куда лететь: точка «в воде» (нырнуть) или под водой на дальности (моб в воде: воздушная карта считает поверхность полом — цель
+    // была бы «в теле») — над ней, над поверхностью (под водой не летают)
     private Position FlyGoal(Position goal)
-        => _options.Dive && _land.WaterSurface(goal.X, goal.Y) is { } surface ? goal with { Height = Math.Max(goal.Height, surface + GoalHeight) } : goal;
+        => (_options.Dive || _options.Reach is not null && !_options.Land) && _land.WaterSurface(goal.X, goal.Y) is { } surface
+           && goal.Height < surface + GoalHeight
+            ? goal with { Height = surface + GoalHeight }
+            : goal;
 
     // Плывёт: флаг памяти, без него — вода над ногами глубже метра (по файлам)
     private bool Swimming(DriveHost host)

@@ -958,6 +958,28 @@ public class AirDriveTests
     }
 
     [Fact]
+    public void ReachUnderWaterOnBotAirMapFliesAboveSurface()
+    {
+        // Карта как у бота: поверхность воды — пол. Моб в 13 м под водой, бить с 15 м: цель «в теле» — лететь над ним к поверхности
+        // и бить сверху, а не отказ «свободного места ближе 8 м нет» (отказ раз в 0,3 с)
+        var land = new Land((_, _) => 190, [], Bricks.Pool(-100, -100, 200, 205));
+        var grid = new NavGrid(2048, 2048, new NavSettings());
+        var nav = new AirNav(grid, q =>
+        {
+            var (minX, minY, _, _) = grid.QuadBounds(q);
+            return AirMap.Build(minX, minY, land.AirGroundAt, []);
+        }, land.AirGroundAt, (x, h, y) => land.Blocked(x, y, h), land.FootingNear);
+        var body = new AirBody(new Position(-30, 215, 0), 190) { Flying = true, Surface = 205 };
+        var goal = new Position(20, 192, 0);
+        var drive = new AirDrive(nav, land, goal, new DriveOptions { Air = new AirCosts(), Reach = 15f }, background: false);
+        var (state, commands, _, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.True(body.Flying);
+        Assert.True(body.At.DistanceTo(goal) <= 15f, $"{body.At}");
+        Assert.DoesNotContain(commands, c => c.Move == DriveMove.Land);
+    }
+
+    [Fact]
     public void NoFlyerDoesNotPressFly()
     {
         var body = new AirBody(new Position(-30, 200, 0), 200) { HasFlyer = false };
