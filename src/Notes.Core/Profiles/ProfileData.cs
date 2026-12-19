@@ -338,6 +338,12 @@ public sealed class GearOffsets
     public uint DecorationMagicDefences { get; init; }
     public uint DecorationDodge { get; init; }
     public uint DecorationShopPrice { get; init; }
+    /// <summary>
+    /// Как игра обращается с вещью — маска (бит 0x40 — привязывается при надевании); у оружия, брони и украшения — своё место в записи.
+    /// </summary>
+    public uint WeaponProcType { get; init; }
+    public uint ArmorProcType { get; init; }
+    public uint DecorationProcType { get; init; }
     /// <summary>Вид записи знака атаки (даёт прибавку к атаке оружия): тип урона и прибавка — смещениями ниже.</summary>
     public uint RuneKind { get; init; }
     /// <summary>Тип урона знака: 0 — физ. атака, 1 — маг. атака.</summary>

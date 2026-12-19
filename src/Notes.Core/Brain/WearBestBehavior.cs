@@ -12,9 +12,11 @@ public sealed record WearPick(InventoryItem Item, int Slot, InventoryItem? Worn,
 
 /// <summary>
 /// «Надеть лучшее» — чистое решение. Оружие и броня из сумки (<see cref="GearCompare.Bag"/>) — только «лучше» надетого по всему, что
-/// важно классу, и «надеть можно» (класс, уровень, характеристики); «спорно» и «не сравнить» не трогаем. Ценную надетую вещь меняем
+/// важно классу, и «надеть можно» (класс, уровень, характеристики); «спорно» и «не сравнить» не трогаем. Оружие — только того же
+/// подтипа, что надето (лук на лук: у арбалета другие снаряды, у меча — другие скиллы); места пустое — любое. Ценную надетую вещь меняем
 /// тоже только на «лучше» — другого здесь и нет. Украшение — только в пустое место и только «своё» по оценке наград
-/// (<see cref="QuestRewards.Own"/>): два украшения сравнить не умеем.
+/// (<see cref="QuestRewards.Own"/>): два украшения сравнить не умеем. Вещь, которая привязывается при надевании, сам не надевает
+/// (решение владельца): пропускает со строкой в лог.
 /// </summary>
 public static class WearBest
 {
@@ -24,10 +26,15 @@ public static class WearBest
         if (w.Host.Class is not { } cls)
             return null;
         var offers = GearCompare.Bag(w, catalog);
+        const string Binds = "привязывается при надевании — надевайте сами";
+        if (skipped is not null)
+            foreach (var o in offers.Where(o => o.Gear.BindsOnEquip && o.Better && SameKind(o, catalog)))
+                skipped.Add((o.Item!, Binds));
+        offers = offers.Where(o => !o.Gear.BindsOnEquip).ToList();
         if (skipped is not null)
             foreach (var o in offers.Where(o => o.CannotWear is null && o.Verdict is GearVerdict.Contested or GearVerdict.Unknown))
                 skipped.Add((o.Item!, $"{GearCompare.Word(o.Verdict)}: {o.Why}"));
-        if (offers.Where(o => o.Better).OrderByDescending(o => o.Main).FirstOrDefault() is { } best)
+        if (offers.Where(o => o.Better && SameKind(o, catalog)).OrderByDescending(o => o.Main).FirstOrDefault() is { } best)
             return new WearPick(best.Item!, best.Gear.EquipSlot, best.Current, best.Why);
 
         var wearable = catalog.Wearable ?? catalog.Gear;
@@ -36,12 +43,22 @@ public static class WearBest
             if (wearable(item.Tid) is not { Kind: GearKind.Decoration, EquipSlots: > 0 } gear || GearCompare.CannotWear(gear, w.Host) is not null
                 || QuestRewards.Own(gear, cls, data) is not { } why)
                 continue;
+            if (gear.BindsOnEquip)
+            {
+                skipped?.Add((item, Binds));
+                continue;
+            }
             for (var slot = 0; slot < 32; slot++)
                 if ((gear.EquipSlots & (1u << slot)) != 0 && w.Equipment.All(e => e.Slot != slot))
                     return new WearPick(item, slot, null, $"место пустое, {why}");
         }
         return null;
     }
+
+    // Оружие — того же подтипа, что надето (подтип не знаем — не меняем); броня и пустое место — как есть
+    private static bool SameKind(GearOffer o, GearCatalog catalog)
+        => o.Gear.Kind != GearKind.Weapon || o.Current is not { } worn
+           || o.Gear.SubType != 0 && catalog.Gear(worn.Tid)?.SubType == o.Gear.SubType;
 }
 
 /// <summary>

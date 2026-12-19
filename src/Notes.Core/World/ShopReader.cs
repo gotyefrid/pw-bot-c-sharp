@@ -48,6 +48,10 @@ public sealed record GearInfo(uint Tid, string? Name, GearKind Kind, int EquipSl
     public int Mp { get; init; }
     /// <summary>Цена покупки у NPC (из справочника); 0 — не знаем.</summary>
     public int ShopPrice { get; init; }
+    /// <summary>Привязывается при надевании (после — не передать и не продать): бот такое сам не надевает.</summary>
+    public bool BindsOnEquip { get; init; }
+    /// <summary>Подтип оружия (лук, арбалет, праща, меч…: от него снаряды и скиллы класса); 0 — не читаем или не оружие.</summary>
+    public uint SubType { get; init; }
     /// <summary>Места экипировки маской (бит = место; у кольца — два); 0 — не читаем (у оружия и брони — только <see cref="EquipSlot"/>).</summary>
     public uint EquipSlots { get; init; }
 }
@@ -223,6 +227,7 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
             return new GearInfo(tid, RecordName(record), GearKind.Weapon, 0)
             {
                 Group = g.MajorType == 0 ? 0 : b.UInt32(g.MajorType),
+                SubType = g.SubType == 0 ? 0 : b.UInt32(g.SubType),
                 Level = b.Int32(g.WeaponLevel),
                 Classes = b.UInt32(g.WeaponClasses),
                 Strength = b.Int32(req), Agility = b.Int32(req + 4), Energy = b.Int32(req + 8), Vitality = b.Int32(req + 12),
@@ -230,6 +235,7 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
                 DamageLow = b.Int32(g.WeaponDamage), DamageHigh = b.Int32(g.WeaponDamage + 8),
                 MagicDamageLow = b.Int32(g.WeaponMagicDamage), MagicDamageHigh = b.Int32(g.WeaponMagicDamage + 8),
                 ShopPrice = g.WeaponShopPrice == 0 ? 0 : b.Int32(g.WeaponShopPrice),
+                BindsOnEquip = Binds(b, g.WeaponProcType),
             };
         }
         if (kind == g.ArmorKind && g.ArmorDefence != 0)
@@ -254,6 +260,7 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
                 Hp = g.ArmorHp == 0 ? 0 : Average(b, g.ArmorHp),
                 Mp = g.ArmorMp == 0 ? 0 : Average(b, g.ArmorMp),
                 ShopPrice = g.ArmorShopPrice == 0 ? 0 : b.Int32(g.ArmorShopPrice),
+                BindsOnEquip = Binds(b, g.ArmorProcType),
             };
         }
         if (kind == g.DecorationKind && g.DecorationDefence != 0)
@@ -279,6 +286,7 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
                 MagicDefence = magic,
                 Dodge = g.DecorationDodge == 0 ? 0 : Average(b, g.DecorationDodge),
                 ShopPrice = g.DecorationShopPrice == 0 ? 0 : b.Int32(g.DecorationShopPrice),
+                BindsOnEquip = Binds(b, g.DecorationProcType),
             };
         }
         return null;
@@ -306,6 +314,10 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
         }
         return slot;
     }
+
+    // Бит «привязывается при надевании» в маске proc_type; места в профиле нет — не знаем (false)
+    private const uint BindOnEquip = 0x40;
+    private static bool Binds(MemoryBlock b, uint at) => at != 0 && (b.UInt32(at) & BindOnEquip) != 0;
 
     private static int Average(MemoryBlock b, uint at) => (b.Int32(at) + b.Int32(at + 4)) / 2;
 

@@ -95,6 +95,40 @@ public sealed class WearBestTests
         Assert.Null(Pick());
     }
 
+    // Надет лук: арбалет «лучше» не надевает (другие снаряды), лук лучше — надевает; руки пустые — любое оружие
+    [Fact]
+    public void Weapon_OnlySameSubType()
+    {
+        var bow = new GearInfo(212, "лук", GearKind.Weapon, 0) { SubType = 96, DamageLow = 10, DamageHigh = 10, Classes = 0xFFF, Level = 1 };
+        var strongBow = bow with { Tid = 220, Name = "сильный лук", DamageLow = 30, DamageHigh = 30 };
+        var crossbow = bow with { Tid = 255, Name = "арбалет", SubType = 209, DamageLow = 50, DamageHigh = 50 };
+        foreach (var g in new[] { bow, strongBow, crossbow })
+            Gear[g.Tid] = g;
+        _world.Equipment.Add(Item(0, 212));
+        _world.Bag.Add(Item(0, 255));
+        Assert.Null(Pick());
+
+        _world.Bag.Add(Item(1, 220));
+        Assert.Equal(220u, Pick()!.Item.Tid);
+
+        _world.Equipment.RemoveAll(e => e.Slot == 0);
+        Assert.Equal(255u, Pick()!.Item.Tid);
+    }
+
+    // Привязывается при надевании — сам не надевает, говорит почему (лучше надетого и украшение в пустое место — тоже)
+    [Fact]
+    public void BindsOnEquip_Skipped()
+    {
+        Gear[906] = Armor(906, 90, 90) with { BindsOnEquip = true };
+        Gear[307] = Jewel(307, 247, damage: 9, mask: 0x600) with { BindsOnEquip = true };
+        _world.Bag.AddRange([Item(0, 906), Item(1, 307)]);
+        var skipped = new List<(InventoryItem, string)>();
+
+        Assert.Null(Pick(skipped));
+        Assert.Equal([906u, 307u], skipped.Select(s => s.Item1.Tid));
+        Assert.All(skipped, s => Assert.Contains("привязывается при надевании", s.Item2));
+    }
+
     // ── Поведение ────────────────────────────────────────────────────────────
 
     private readonly FakeActions _actions = new();

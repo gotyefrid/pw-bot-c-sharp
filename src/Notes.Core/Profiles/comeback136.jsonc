@@ -762,6 +762,7 @@
             "armorDefence": "", "armorMagicDefences": "", "armorHp": "", "armorMp": "", "armorShopPrice": "",
             "decorationKind": "", "decorationRequirements": "", "decorationClasses": "", "decorationLevel": "", "decorationDamage": "",
             "decorationMagicDamage": "", "decorationDefence": "", "decorationMagicDefences": "", "decorationDodge": "", "decorationShopPrice": "",
+            "weaponProcType": "", "armorProcType": "", "decorationProcType": "",
             "runeKind": "", "runeDamageType": "", "runeDamage": "", "stoneKind": "" },
   // Награда задания на выбор по классу (что это и как найти — в comeback146.jsonc): здесь не проверено
   "rewardGear": { "heavyArmor": [], "lightArmor": [], "magicArmor": [], "heavyClasses": [], "lightClasses": [], "magicClasses": [],
