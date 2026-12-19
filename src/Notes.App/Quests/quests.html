@@ -205,7 +205,8 @@
   .tq .m{font-size:12px;color:var(--muted);margin-top:2px}
   .tq .qact{margin-top:3px}
   .mxwrap{border:1px solid var(--border);border-radius:10px;overflow:auto;background:#fff}
-  table.mx{width:100%;border-collapse:collapse;font-size:12.5px}
+  table.mx{width:100%;border-collapse:collapse;font-size:12.5px;table-layout:fixed}
+  table.mx th:first-child{width:26%} table.mx th:last-child{width:210px}
   table.mx th{font-size:11px;font-weight:600;color:var(--muted);text-align:left;padding:6px 8px;background:#F7F8FB;white-space:nowrap}
   table.mx td{padding:8px;border-top:1px solid #F0F2F6;vertical-align:top}
   table.mx td.qn{font-weight:600}
@@ -1225,10 +1226,13 @@
       const box = $("strip");
       clear(box);
       show("strip", !!g);
-      show("whoBanner", !!g && !!state.who);
+      const t = g && g.team;
+      const idle = !state.who && t && t.state === "idle";
+      show("whoBanner", !!g && (!!state.who || idle));
       if (!g) return;
       if (state.who) setText("whoBanner", "Показаны задания: " + state.who + " — его журнал, его награда по классу, его отложенные. Кнопки правил действуют только на него.");
-      const t = g.team;
+      else if (idle) setText("whoBanner", "Общего шага нет: в «Выполнении квестов» работает меньше двух участников. Показаны задания "
+        + (((s.character || {}).name) || "лидера") + "; общий шаг появится после «Старт» группы.");
       box.appendChild(el("span", "gmark", String(g.id)));
       const all = el("button", "mem" + (state.who ? "" : " on"), "Вся группа");
       all.type = "button";
