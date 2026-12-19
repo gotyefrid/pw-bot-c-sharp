@@ -92,6 +92,9 @@ public sealed class PotionStockBehavior : IBehavior, IMultiStepBehavior
         if (attacked || c.Fight.Busy || w.NpcDialogOpen == true || c.InMiddle is not null)
             return false;
 
+        if (w.Host.Money is 0)
+            return Failed(c, "нет денег");
+
         // Попутно: торговец с нашими банками рядом
         foreach (var vendor in w.Npcs.Where(n => n.Kind == NpcKind.Npc && n.Shop is not null && n.Offset.Direct <= SellBehavior.VendorRange)
                      .OrderBy(n => n.Offset.Direct))
@@ -118,8 +121,6 @@ public sealed class PotionStockBehavior : IBehavior, IMultiStepBehavior
             c.Errand = Errand;
             return false;
         }
-        if (w.Host.Money is 0)
-            return Failed(c, "нет денег");
         var here = w.Host.Position;
         _trip ??= vendors.Where(v => Lines(c, v.Goods, urgent).Count > 0).OrderBy(v => v.At.HorizontalDistanceTo(here)).FirstOrDefault()
             is { } found ? Start(c, found, urgent) : null;
