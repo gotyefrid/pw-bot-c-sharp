@@ -109,11 +109,14 @@ public sealed class DevelopPanel : ObservableObject
         set
         {
             int? keep = int.TryParse(value?.Trim().Replace(" ", ""), out var n) ? Math.Max(0, n) : null;
-            if (keep == _settings().Develop.KeepMoney)
-                return;
-            _settings().Develop.KeepMoney = keep;
-            _edited();
-            OnPropertyChanged(nameof(KeepMoneyHint));
+            if (keep != _settings().Develop.KeepMoney)
+            {
+                _settings().Develop.KeepMoney = keep;
+                _edited();
+                OnPropertyChanged(nameof(KeepMoneyHint));
+            }
+            // Поле — как сохранено: не число или слишком большое — пусто (по уровню), «-5» — 0
+            OnPropertyChanged();
         }
     }
 
