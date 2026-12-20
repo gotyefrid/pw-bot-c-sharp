@@ -234,7 +234,7 @@ public sealed partial class ClientConnection : IDisposable
         if (calls is null)
             return new StartResult(transport == CallTransport.Window ? StartStatus.WindowFailed : StartStatus.Failed, problem);
 
-        Driver? driver = null;
+        MapDriver? driver = null;
         try
         {
             foreach (var (name, why) in calls.Caller.Problems)
@@ -243,7 +243,10 @@ public sealed partial class ClientConnection : IDisposable
             var map = _lastWorld?.Map;
             if (map is not null)
                 _logger.For(LogSources.Brain).Info($"Карта: {map}");
-            var travel = Travel(map?.Folder ?? MapInfo.MainWorld);
+            // Карта перса сейчас: не прочиталась (загрузка) — последняя известная
+            var folder = map?.Folder ?? MapInfo.MainWorld;
+            string MapNow() => folder = _lastWorld?.Map?.Folder ?? folder;
+            var travel = Travel(folder);
             Func<uint, GearInfo?> gear = tid => Catalog().Shops.Wearable(tid);
             var skillNeeds = new SkillNeedReader(_game, _profile.Skill.Learn);
             var quests = mode switch
@@ -258,29 +261,33 @@ public sealed partial class ClientConnection : IDisposable
             };
             // Запас агра — из настроек мозга (их меняют на ходу); мозга ещё нет — из настроек запуска
             IBotRunner? made = null;
-            driver = OpenDriver(travel, calls.Caller, () => (made as BotBrain)?.AggroMargin ?? settings.Walk.AggroMargin);
+            // Водитель и сетка — у каждой карты свои: переход в подземелье и обратно (MapWay) идёт дальше на новой
+            var way = new MapWay(quests?.Points.Maps ?? GameMaps.Empty);
+            driver = new MapDriver(MapNow, at => OpenDriver(Travel(at), calls.Caller, () => (made as BotBrain)?.AggroMargin ?? settings.Walk.AggroMargin));
             var runner = new ActionRunner(new GameControl(calls.Caller, new WindowKeys(_game.Pid), _requests, driver), _logger.For(LogSources.Actions));
             var brain = made = BotModes.Create(mode, runner, _profile.Skills, settings, _logger.For(LogSources.Brain), _profile.GatherTools, routeStart,
                 quests: quests, stats: stats, gone: gone,
                 drainMark: drainMark, alert: alert, land: travel.Land, killedByPlayer: killedByPlayer, masters: TeleportMasters,
                 catalog: () => Catalog().Catalog, rewardGear: _profile.RewardGear, vendors: Vendors,
-                skillNeed: (skill, level) => skillNeeds.Read(_skillIcons.StubOf(skill), level), skillsOfClass: SkillsOfClass);
+                skillNeed: (skill, level) => skillNeeds.Read(_skillIcons.StubOf(skill), level), skillsOfClass: SkillsOfClass,
+                mapWay: way, landNow: () => Travel(MapNow()).Land);
             var memoryLog = _logger.For(LogSources.Memory);
             var inspector = new ProcessInspector(_game);
             var guard = new GameMemoryGuard(inspector.QueryFreeMemory, memoryLog);
             if (inspector.QueryFreeMemory() is FreeMemory free)
                 memoryLog.Info($"Свободно у игры {free.TotalMb} МБ, кусок подряд {free.Largest / 1024} КБ");
 
-            var bot = new RunningBot(_monitor, brain, calls, guard.Check, () => calls.Broken, _log, driver, map);
+            var bot = new RunningBot(_monitor, brain, calls, guard.Check, () => calls.Broken, _log, driver, map, way.Expects);
             bot.StatusChanged += status => BotStatusChanged?.Invoke(status);
+            // Новая карта — места бота и заданий на ней в очередь сетки
+            bot.MapChanged += now => PrepareMap(Travel(now.Folder), mode, settings, mode == BotMode.LevelUp ? quests : null);
             bot.StopRequested += reason => BotStopRequested?.Invoke(reason);
             bot.RestartRequested += reason => RestartRequested?.Invoke(reason);
             lock (_lock)
                 _bot = bot;
             bot.Start();
             WatchLink();
-            // Места мобов и NPC заданий — только основного мира
-            PrepareMap(travel, mode, settings, mode == BotMode.LevelUp && travel.Files?.Map == MapInfo.MainWorld ? quests : null);
+            PrepareMap(travel, mode, settings, mode == BotMode.LevelUp ? quests : null);
             return new StartResult(StartStatus.Started);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
@@ -330,8 +337,12 @@ public sealed partial class ClientConnection : IDisposable
         var reader = NewReader();
         var around = new DriveWorldOf();
         Driver? driver = null;
+        var map = travel.Files?.Map;
         DriveHost? Host()
         {
+            // Перс уже на другой карте — координаты чужие: водитель этой карты стоит (команд не шлёт)
+            if (map is not null && _lastWorld?.Map?.Folder is { } now && !string.Equals(now, map, StringComparison.OrdinalIgnoreCase))
+                return null;
             try
             {
                 return reader.ReadDriveHost(_lastWorld?.HasFlyer);

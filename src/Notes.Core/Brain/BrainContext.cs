@@ -57,8 +57,13 @@ public sealed class BrainContext
     public ILogger Log { get; }
     public Random Random { get; }
 
-    /// <summary>Местность нового пути (глубина, суша, этаж — без хода); null — файлов игры нет.</summary>
-    public Travel.Land? Land { get; init; }
+    private readonly Travel.Land? _land;
+
+    /// <summary>Местность нового пути (глубина, суша, этаж — без хода) карты перса; null — файлов игры нет.</summary>
+    public Travel.Land? Land { get => LandNow is { } now ? now() : _land; init => _land = value; }
+
+    /// <summary>Местность карты, на которой перс сейчас (переход в подземелье и обратно); null — одна, <see cref="Land"/>.</summary>
+    public Func<Travel.Land?>? LandNow { get; init; }
 
     /// <summary>Блокнот ресурсов: что пропало у нас на глазах и когда — обход ждёт у точки появления; null — не знаем (не ждём).</summary>
     public Resources.IGoneResources? GoneResources { get; init; }
@@ -92,6 +97,9 @@ public sealed class BrainContext
 
     /// <summary>Телепорт по дороге к дальней цели — решает автопуть (<see cref="DriveWalk.To"/>), одно решение на всех (<see cref="WayTeleport"/>).</summary>
     public WayTeleport Teleport { get; } = new();
+
+    /// <summary>Переход между картами — решает автопуть (<see cref="DriveWalk.To"/>): к двери на другую карту (<see cref="Brain.MapWay"/>).</summary>
+    public MapWay MapWay { get; init; } = MapWay.None;
 
     /// <summary>Отказ водителя: тот же поход сразу не повторять (<see cref="DriveRefusals"/>).</summary>
     public DriveRefusals Refusals { get; } = new();

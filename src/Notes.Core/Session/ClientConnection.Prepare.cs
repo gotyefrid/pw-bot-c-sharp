@@ -29,24 +29,28 @@ public sealed partial class ClientConnection
     private NavPrepare? _prepare;
     private int _prepareTicks;
     private QuestGuide? _prepareQuests;
+    private string _prepareMap = MapInfo.MainWorld;
     private string? _mapStatus;
 
     /// <summary>Строится карта места — «строится карта места, N %»; null — не строится. Из потока таймера.</summary>
     public event Action<string?>? MapStatusChanged;
 
-    // «Старт»: места бота — в очередь, таймер очереди — один на подключение
+    // «Старт» и переход на другую карту: места бота — в очередь, таймер очереди — один на подключение
     private void PrepareMap(TravelKit travel, BotMode mode, BotSettings settings, QuestGuide? quests)
     {
         var prepare = travel.Prepare;
+        var map = travel.Files?.Map ?? MapInfo.MainWorld;
         lock (_prepareGate)
         {
-            // Очередь — карты, на которой запущен бот: другая карта — свой набор пути
-            (_prepare, _prepareQuests, _prepareTicks) = (prepare, quests, 0);
+            // Очередь — карты, на которой бот: другая карта — свой набор пути, места заданий — заново
+            (_prepare, _prepareQuests, _prepareTicks, _prepareMap) = (prepare, quests, 0, map);
             _questsSeen.Clear();
         }
         if (prepare is null)
             return;
-        Queue(prepare, StartPlaces(mode, settings, _lastWorld?.Host.Position));
+        // Точки из настроек (маршрут, медитация, ремонт) — в мире; на другой карте — только где перс
+        var here = _lastWorld?.Host.Position;
+        Queue(prepare, map == MapInfo.MainWorld ? StartPlaces(mode, settings, here) : here is { } h ? [h] : []);
         lock (_lock)
             _prepareTimer ??= new Timer(_ => PrepareTick(), null, PrepareStep, PrepareStep);
     }
@@ -65,7 +69,7 @@ public sealed partial class ClientConnection
                     Queue(prepare, [world.Host.Position]);
                 if (_prepareQuests is { } guide && world.Quests is { } quests)
                     foreach (var quest in quests.Where(q => _questsSeen.Add(q.Id)))
-                        Queue(prepare, QuestPlaces(guide, quest, world.Host.Position));
+                        Queue(prepare, QuestPlaces(guide, quest, world.Host.Position, _prepareMap));
             }
             prepare.Tick();
             var status = prepare.Percent is { } percent ? $"строится карта места, {percent} %" : null;
@@ -113,13 +117,17 @@ public sealed partial class ClientConnection
             yield return death.Position;
     }
 
-    // Задание: ближайшие места мобов цели и NPC, которому сдавать
-    private static IEnumerable<Position> QuestPlaces(QuestGuide guide, QuestInfo quest, Position here)
+    // Задание: ближайшие места мобов цели и NPC, которому сдавать, — те, что на этой карте
+    private static IEnumerable<Position> QuestPlaces(QuestGuide guide, QuestInfo quest, Position here, string map)
     {
+        IEnumerable<Position> Nearest(uint tid, int count) => guide.Points.Find((int)tid, map) is var (on, points) && on == map
+            ? points.OrderBy(p => p.HorizontalDistanceTo(here)).Take(count)
+            : [];
         foreach (var mob in quest.Monsters)
-            foreach (var spot in guide.Points.Of((int)mob.Tid).OrderBy(p => p.HorizontalDistanceTo(here)).Take(QuestSpots))
+            foreach (var spot in Nearest(mob.Tid, QuestSpots))
                 yield return spot;
-        if (quest.AwardNpc != 0 && guide.Points.Nearest((int)quest.AwardNpc, here) is { } npc)
-            yield return npc;
+        if (quest.AwardNpc != 0)
+            foreach (var npc in Nearest(quest.AwardNpc, 1))
+                yield return npc;
     }
 }

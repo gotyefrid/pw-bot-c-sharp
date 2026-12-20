@@ -150,6 +150,12 @@ public sealed record DriveOptions
     /// null — сразу к цели.
     /// </summary>
     public IReadOnlyList<Position>? Via { get; init; }
+
+    /// <summary>
+    /// Номер карты цели (<see cref="GameFiles.GameMaps"/>): перс на другой — автопуть мозга ведёт сначала к двери туда
+    /// (<see cref="Brain.MapWay"/>); null — цель на карте перса. Водителю не нужен: ему — только своя карта.
+    /// </summary>
+    public int? Map { get; init; }
 }
 
 /// <summary>Снимок водителя: что видят поведения (статус, почему, к чему идём, точки пути и номер следующей).</summary>

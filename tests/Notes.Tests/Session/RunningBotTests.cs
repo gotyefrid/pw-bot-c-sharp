@@ -270,6 +270,30 @@ public class RunningBotTests
     }
 
     [Fact]
+    public void OrderedMapChangeGoesOnAndUnorderedStillStops()
+    {
+        // Автопуть вёл к выходу из подземелья — переход в мир заказан: бот идёт дальше; потом незаказанный вход обратно — стоп
+        var dungeon = new MapInfo(108, "a08", "Подземелье");
+        var world = new MapInfo(1, "world", "Мир");
+        using var bot = new RunningBot(_feed, _brain, _calls, map: dungeon, ordered: (map, _) => map == 1);
+        bot.Start();
+        var reasons = new List<string>();
+        var changes = new List<MapInfo>();
+        bot.StopRequested += reasons.Add;
+        bot.MapChanged += changes.Add;
+
+        _feed.Push(_world with { Map = dungeon });
+        _feed.Push(_world with { Map = world });
+        _feed.Push(_world with { Map = world });
+        _feed.Push(_world with { Map = dungeon });
+        _feed.Push(_world with { Map = dungeon });
+
+        Assert.Equal([world], changes);
+        Assert.Equal(["перс перешёл на карту Подземелье (a08)"], reasons);
+        Assert.Equal(["вызов", "вызов", "вызов"], Events());
+    }
+
+    [Fact]
     public void CriticalMemoryAsksRestartAtOnceEvenWhenBusy()
     {
         _brain.Busy = "бой";

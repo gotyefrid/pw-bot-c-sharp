@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
@@ -136,6 +136,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private readonly Dictionary<int, QuestInfo> _options = [];
     private QuestPlan? _plan;
     private DateTime _plannedAt;
+    private string? _planMap;
     private string? _journal;
     private string? _progress;
     // Какой шаг делаем: держимся его, пока он в плане, — не метаться между равными
@@ -451,6 +452,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             _refused.Remove(due);
             _plan = null;
         }
+        // Перс перешёл на другую карту — места с неё другие: план заново
+        if (c.World.MapFolder != _planMap)
+            (_planMap, _plan) = (c.World.MapFolder, null);
         if (_plan is not null && c.Now - _plannedAt < Replan)
             return _plan;
 
@@ -585,7 +589,24 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private static bool Knows(int goal) => goal is QuestGoals.Kill or QuestGoals.Collect or QuestGoals.Reach;
 
     private bool NpcKnown(BrainContext c, uint tid)
-        => tid != 0 && (c.World.Npcs.Any(n => n.Kind == NpcKind.Npc && n.Tid == tid) || _guide.Points.Of((int)tid).Count > 0);
+        => tid != 0 && (c.World.Npcs.Any(n => n.Kind == NpcKind.Npc && n.Tid == tid) || Places(c, [tid]).Points.Count > 0);
+
+    // Места видов из справочника с карты перса (GuidePoints.Find): на ней; нет — на одной карте, где они есть (вход в подземелье, выход
+    // в мир), её номер — автопути (Map; null — карта перса). Карта чужая, а номера её не знаем — мест нет (идти некуда)
+    private (List<Position> Points, int? Map) Places(BrainContext c, IEnumerable<uint> tids)
+    {
+        var here = c.World.MapFolder;
+        var found = tids.Select(t => _guide.Points.Find((int)t, here)).Where(f => f.Points.Count > 0).ToList();
+        if (found.Count == 0)
+            return ([], null);
+        var map = found.Any(f => SameMap(f.Map, here)) ? here : found[0].Map;
+        var points = found.Where(f => SameMap(f.Map, map)).SelectMany(f => f.Points).ToList();
+        if (SameMap(map, here))
+            return (points, null);
+        return _guide.Points.Maps.Id(map) is { } id ? (points, id) : ([], null);
+    }
+
+    private static bool SameMap(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
     // Взять задание у того, кто даёт; «выполнить одно из подзаданий» — подзадание, которое разрешает игра (нет такого — не брать)
     private bool Take(BrainContext c, QuestInfo offer)
@@ -649,7 +670,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
 
         // Моб цели виден, но к нему водитель отказал, а мест в справочнике нет — ждём паузу отказа, а не «не знаю, где водятся»
         if (w.Mobs.FirstOrDefault(m => !m.IsDead && tids.Contains((uint)m.Tid) && m.Offset.Direct <= SeeRange && c.Refusals.Refused(c, m.Position, m.Name) is not null) is { } blocked
-            && Hint(quest.Id, tids)?.At is null && !tids.Any(t => _guide.Points.Of((int)t).Any()))
+            && Hint(quest.Id, tids)?.At is null && Places(c, tids).Points.Count == 0)
         {
             if (_refusedWait is not { } wait || wait.Quest != quest.Id || c.Now - wait.Last > RefusedGap)
                 wait = (quest.Id, c.Now, c.Now);
@@ -721,9 +742,15 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         var here = c.World.Host.Position;
         // Подсказка: точная точка цели (с высотой) вместо мест из справочника, к ней — через точки подхода (ведёт автопуть)
         var hint = Hint(quest.Id, tids);
-        var known = hint?.At is { } at ? new List<Position> { at } : tids.SelectMany(t => _guide.Points.Of((int)t)).ToList();
+        var (known, map) = hint?.At is { } at ? ([at], null) : Places(c, tids);
         if (known.Count == 0)
             return c.RequestStop(unknown);
+        // Места на другой карте — туда (переход ведёт автопуть); там — поиск как обычно
+        if (map is not null)
+        {
+            Status += " — иду на карту цели";
+            return DriveWalk.To(c, known[0], new DriveOptions { Tolerance = SpotTolerance, What = where, Map = map });
+        }
         var spots = known.Where(s => !_unreachable.Contains(s)).ToList();
         if (spots.Count == 0)
             return Block(c, quest, where);
@@ -834,7 +861,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             return DriveWalk.To(c, seen.At, new DriveOptions { Reach = Reach.Gather, What = seen.Name });
         else
             _mineSeen = null;
-        var noPlaces = Hint(quest.Id, mines)?.At is null && mines.All(t => _guide.Points.Of((int)t).Count == 0);
+        var noPlaces = Hint(quest.Id, mines)?.At is null && Places(c, mines).Points.Count == 0;
         // Виден лишь ресурс, который не копается (DigBan), а мест в справочнике нет — ждём у него: срок выйдет — снова; откладывает DigLimit
         if (resource is null && noPlaces && w.GroundItems.FirstOrDefault(i => mines.Contains(i.Tid) && Banned(i)) is { } banned)
         {
@@ -905,7 +932,10 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             return c.RequestStop($"Задание {QuestPlanner.Title(quest)}: не знаю, где место — останавливаюсь");
         if (_unreachable.Contains(at))
             return Block(c, quest, $"месту задания {QuestPlanner.Title(quest)}");
-        return DriveWalk.To(c, at, new DriveOptions { Tolerance = SpotTolerance, Land = true, What = $"месту задания {QuestPlanner.Title(quest)}", Via = Via(hint) });
+        return DriveWalk.To(c, at, new DriveOptions
+        {
+            Tolerance = SpotTolerance, Land = true, What = $"месту задания {QuestPlanner.Title(quest)}", Via = Via(hint), Map = hint?.At is null ? place?.Map : null,
+        });
     }
 
     // На месте задания ждём, пока игра засчитает: открыла окно с одним вариантом — отвечаем им здесь (засчитывает ответ на месте,
@@ -1016,7 +1046,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             Refuse(c, quest.Id, "не дойти до зоны, где его выдают");
             return true;
         }
-        return DriveWalk.To(c, zone.At.Value, new DriveOptions { Tolerance = SpotTolerance, Land = true, What = $"зоне, где выдают {QuestPlanner.Title(quest)}" });
+        return DriveWalk.To(c, zone.At.Value, new DriveOptions { Tolerance = SpotTolerance, Land = true, What = $"зоне, где выдают {QuestPlanner.Title(quest)}", Map = zone.Map });
     }
 
     // Стоим в зоне шага: сколько уже ждём игру (пришли только что — ноль). Поход — забыть
@@ -1274,8 +1304,10 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         var gather = _groups?.GatherRadiusOf(task.Group) ?? GroupBook.DefaultGather;
         var owner = Lead(task);
         var (goal, what) = owner is not null ? (owner.Position, $"{owner.Nick} ({task.Step.What})") : (task.At, $"месту шага группы ({task.Step.What})");
-        if (w.Host.Position.HorizontalDistanceTo(goal) > gather)
-            return DriveWalk.To(c, goal, new DriveOptions { Tolerance = gather / 2f, What = what });
+        // Место шага на другой карте — туда через дверь (автопуть), как одиночка
+        var map = owner is null ? task.Step.Map : null;
+        if (w.Host.Position.HorizontalDistanceTo(goal) > gather || map is { } to && w.Map is { } on && on.Id != to)
+            return DriveWalk.To(c, goal, new DriveOptions { Tolerance = gather / 2f, What = what, Map = map });
         DriveWalk.Forget(c);
         return true;
     }
@@ -1494,7 +1526,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             Status = $"задания: {what} — отложено";
             return false;
         }
-        var point = npc?.Position ?? _guide.Points.Nearest((int)npcTid, w.Host.Position);
+        var (spots, map) = npc is null ? Places(c, [npcTid]) : ([], null);
+        var point = npc?.Position ?? (spots.Count == 0 ? null : spots.OrderBy(p => p.HorizontalDistanceTo(w.Host.Position)).First());
         if (point is null)
             return c.RequestStop($"Не знаю, где {name} ({what}) — останавливаюсь");
         // Водитель сказал «не дойти» пешком (пути нет, а полётника нет; или застрял) — не начинаем поход заново каждый ход: взять или
@@ -1511,7 +1544,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             (_later[key], _plan) = (new Hold(NameOf(c, key), why, c.Now + RetryAfter), null);
             return true;
         }
-        var walking = DriveWalk.To(c, point.Value, new DriveOptions { Reach = Reach.NpcApproach, Near = point, What = name });
+        var walking = DriveWalk.To(c, point.Value, new DriveOptions { Reach = Reach.NpcApproach, Near = point, What = name, Map = map });
         _npcDrive = c.Mine.OfType<DriveAction>().FirstOrDefault();
         return walking;
     }

@@ -173,6 +173,9 @@ public sealed class DriveWalk
     /// <param name="teleport">false — без телепорта (путь к самому мастеру).</param>
     public static bool To(BrainContext c, Position goal, DriveOptions options, bool choose = true, bool teleport = true)
     {
+        // Цель на другой карте — сначала к двери туда (MapWay)
+        if (options.Map is { } map && c.MapWay.Step(c, map, options, choose, teleport) is { } way)
+            return way;
         if (teleport && c.Teleport.Step(c, goal, $"Путь к {options.What}"))
             return true;
         // Обход агра и запас — по настройке «Автопуть», как у боя и сбора

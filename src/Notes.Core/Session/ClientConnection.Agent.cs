@@ -70,6 +70,9 @@ public sealed partial class ClientConnection
     /// </summary>
     public IReadOnlyList<TeleportMaster> TeleportMasters(WorldState world)
     {
+        // Справочник мастеров — основного мира: в подземелье их нет
+        if (world.MapFolder != MapInfo.MainWorld)
+            return [];
         var guide = Guide;
         lock (_guideGate)
         {
@@ -90,6 +93,9 @@ public sealed partial class ClientConnection
     /// <summary>Торговцы карты по файлу клиента (торговец ли — по справочнику игры): куда идти за банками, когда рядом нет.</summary>
     public IReadOnlyList<Vendor> Vendors(WorldState world)
     {
+        // Торговцы справочника — основного мира: из подземелья к ним не ходим
+        if (world.MapFolder != MapInfo.MainWorld)
+            return [];
         var guide = Guide;
         var shops = Catalog().Shops;
         lock (_guideGate)

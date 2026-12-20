@@ -31,7 +31,8 @@ public sealed class RunningBot : IDisposable
     private readonly Func<string?> _broken;
     private readonly ILogger _log;
     private readonly IDriver? _driver;
-    private readonly MapInfo? _map;
+    private MapInfo? _map;
+    private readonly Func<int, DateTime, bool> _ordered;
     private volatile bool _stopping;
     // Поток, который сейчас делает ход: Dispose из самого хода (подписчик StopRequested) не ждёт себя, а просит закрыть после хода
     private volatile Thread? _ticking;
@@ -46,10 +47,13 @@ public sealed class RunningBot : IDisposable
     /// <param name="broken">После хода: вызовы больше не доходят (<see cref="GameCalls.Broken"/>) — причина; null — всё в порядке.</param>
     /// <param name="driver">Водитель нового пути на эти вызовы (<see cref="Driver"/>); останавливается и закрывается до них.</param>
     /// <param name="map">Карта, на которой запущен: перс ушёл на другую — остановка (места и путь у карт свои); null — не следить.</param>
+    /// <param name="ordered">Перешёл ли перс на карту (номер) по заказу автопути (шёл к двери туда, <see cref="MapWay.Expects"/>): да — бот
+    /// идёт дальше на новой карте (<see cref="MapChanged"/>); null — любая смена карты — остановка.</param>
     public RunningBot(IWorldFeed feed, IBotRunner brain, IDisposable calls, Func<DateTime, GameMemoryState>? memory = null,
-        Func<string?>? broken = null, ILogger? log = null, IDriver? driver = null, MapInfo? map = null)
+        Func<string?>? broken = null, ILogger? log = null, IDriver? driver = null, MapInfo? map = null, Func<int, DateTime, bool>? ordered = null)
     {
         _map = map;
+        _ordered = ordered ?? ((_, _) => false);
         _driver = driver;
         _feed = feed;
         _brain = brain;
@@ -79,6 +83,9 @@ public sealed class RunningBot : IDisposable
 
     /// <summary>Бот сам просит остановку (персонаж погиб, связь с окном игры потеряна) — из потока снимков, посреди хода.</summary>
     public event Action<string>? StopRequested;
+
+    /// <summary>Перс перешёл на другую карту по заказу автопути, бот идёт дальше — из потока снимков, до хода на новой карте.</summary>
+    public event Action<MapInfo>? MapChanged;
 
     /// <summary>
     /// У игры кончается память — бот просит закрыть клиент и войти заново (<see cref="GameMemoryGuard"/>): «мало» — после хода,
@@ -110,13 +117,19 @@ public sealed class RunningBot : IDisposable
                 {
                     Restart("у игры кончается память");
                 }
-                else if (_map is { } start && world.Map is { } now && now.Id != start.Id)
+                else if (_map is { } start && world.Map is { } now && now.Id != start.Id && !_ordered(now.Id, world.Time))
                 {
                     _log.Warning($"Перс перешёл на другую карту: {start} → {now} — бот остановлен (места и путь у карт свои), нажмите «Старт»");
                     Halt($"перс перешёл на карту {now}");
                 }
                 else
                 {
+                    if (_map is { } was && world.Map is { } map && map.Id != was.Id)
+                    {
+                        _log.Info($"Перс перешёл на карту {map} — иду дальше по её сетке");
+                        _map = map;
+                        MapChanged?.Invoke(map);
+                    }
                     _brain.Tick(world);
                     if (_broken() is { } why)
                     {

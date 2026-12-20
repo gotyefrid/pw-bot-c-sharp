@@ -25,6 +25,9 @@ public sealed record TeamStep(QuestStepKind Kind, int Quest, string Title, int R
     /// <summary>Чего участнику не хватает по цели с мобов, со счётчиком: «Волк 3/5, предмет 1/4»; null — не «выполнить» или всё набрано.</summary>
     public string? Progress { get; init; }
 
+    /// <summary>Номер карты места <see cref="At"/> (подземелье, основной мир); null — не знаем: на карте участника.</summary>
+    public int? Map { get; init; }
+
     public string What => Kind switch
     {
         QuestStepKind.Take => $"взять {Title}",
@@ -115,6 +118,8 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
                 journal.Any(q => q.Id == s.Quest.Id) && (s.Quest.TimeLimit > 0 || s.Quest.TimeLimitInside > 0), urgent(s.Quest))
             {
                 Part = part, Ready = ready(s),
+                // У места мира номера нет, пока перс в мире: участнику в подземелье он нужен — идти через выход
+                Map = s.Place?.Map ?? (s.Place?.At is not null && w.Map?.Id == GameFiles.GameMaps.WorldId ? GameFiles.GameMaps.WorldId : null),
                 Targets = left.Select(m => (int)m.Tid).ToList(),
                 Progress = left.Count > 0 ? string.Join(", ", left.Select(m => $"{QuestBehavior.MobName(w, m.Tid)} {QuestBehavior.Progress(w, m)}")) : null,
             };
