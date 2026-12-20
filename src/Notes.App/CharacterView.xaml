@@ -796,6 +796,13 @@
                       <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Width="44" Text="{Binding ReviveWaitSeconds, UpdateSourceTrigger=LostFocus}" />
                       <TextBlock DockPanel.Dock="Right" Text="Ждать воскрешения, с" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,0,0,0"
                                  ToolTip="«Выполнение квестов» группой: погибший ждёт столько, пока лекарь пати (жрец) его воскресит, потом встаёт в ближнем городе. Лекаря нет рядом — встаёт через 3 с. 0 — не ждать" />
+                      <TextBlock DockPanel.Dock="Left" Text="Задания группы" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0"
+                                 ToolTip="«Выполнение квестов» группой. Любые — задание хоть у одного делает вся группа, отставших догоняем. Нужные большинству — задание есть больше чем у половины. Только общие — задание есть у каждого. Не общие группа не делает (их видно на странице заданий); закреплённые, «пройти сейчас», задания с идущим временем и начатые группой — делает всегда. Общих нет 30 с — группа останавливается и пишет в Telegram" />
+                      <ComboBox DockPanel.Dock="Left" Width="160" HorizontalAlignment="Left" SelectedIndex="{Binding ScopeIndex}">
+                        <ComboBoxItem Content="любые" />
+                        <ComboBoxItem Content="нужные большинству" />
+                        <ComboBoxItem Content="только общие" />
+                      </ComboBox>
                     </DockPanel>
                   </StackPanel>
                 </Grid>

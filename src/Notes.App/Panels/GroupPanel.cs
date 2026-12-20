@@ -7,6 +7,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Notes.App.Mvvm;
 using Notes.Core.Brain.Group;
+using Notes.Core.Brain.Team;
 using Notes.Core.Control;
 using Notes.Core.Settings;
 
@@ -94,6 +95,7 @@ public sealed class GroupCardVm : ObservableObject
     private Brush _tone = GroupColors.OfTone(GroupTone.Gray);
     private bool _mine, _started, _keepLeader = true;
     private int _wait, _gather, _reviveWait;
+    private TeamScope _scope;
 
     public GroupCardVm(GroupPanel panel, int id)
     {
@@ -139,6 +141,21 @@ public sealed class GroupCardVm : ObservableObject
             _keepLeader = value;
             OnPropertyChanged();
             _panel.Run(new GroupRequest(GroupDo.KeepLeader, Id, "", [], 0, value));
+        }
+    }
+
+    /// <summary>«Задания группы»: положение списка (0 — любые, 1 — нужные большинству, 2 — только общие) — сразу в книгу.</summary>
+    public int ScopeIndex
+    {
+        get => (int)_scope;
+        set
+        {
+            var scope = TeamScopes.Valid((TeamScope)value);
+            if (value < 0 || scope == _scope)
+                return;
+            _scope = scope;
+            OnPropertyChanged();
+            _panel.Run(new GroupRequest(GroupDo.Scope, Id, "", [], 0, Scope: scope));
         }
     }
 
@@ -206,6 +223,11 @@ public sealed class GroupCardVm : ObservableObject
         {
             _gather = info.GatherRadius;
             OnPropertyChanged(nameof(GatherRadius));
+        }
+        if (_scope != TeamScopes.Valid(info.Scope))
+        {
+            _scope = TeamScopes.Valid(info.Scope);
+            OnPropertyChanged(nameof(ScopeIndex));
         }
         if (_reviveWait != info.ReviveWaitSeconds)
         {
