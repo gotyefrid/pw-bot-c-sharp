@@ -8,16 +8,23 @@ using Xunit;
 
 namespace Notes.Tests.Brain;
 
-// Окно «Развитие»: тот же расчёт, что у бота. Пример — воин «Вар стандарт» 47-го с 5 свободными (свои — сетка 46-го: 132/67/41/5)
+// Окно «Развитие»: тот же расчёт, что у бота. Пример — воин со сценарием «Вар стандарт» прежних чисел (на 105-м 300/150/85/5, ровно по
+// уровням) 47-го с 5 свободными (свои — сетка 46-го: 132/67/41/5)
 public sealed class StatSheetTests
 {
+    private static readonly StatBuilds Builds = StatBuilds.Parse("""
+        [ { "id": "warrior-standard", "name": "Вар стандарт", "class": 0,
+            "steps": [ { "fromLevel": 1, "everyLevels": 104, "strength": 295, "agility": 145, "rest": "vitality" } ] },
+          { "id": "barbarian-tank", "name": "Оборотень: танк, тяжёлая броня", "class": 4,
+            "steps": [ { "fromLevel": 1, "everyLevels": 2, "agility": 1, "strength": 5, "rest": "vitality" } ] } ]
+        """);
     private const uint RingTid = 700;
     private readonly FakeWorld _world = new() { Class = 0, Level = 47, StatPoints = 5, Stats = new HostStats(41, 5, 132, 67) };
     private readonly DevelopSettings _settings = new() { AutoStats = true };
     private Dictionary<uint, string[]> _addons = new() { [RingTid] = ["Сила +5"] };
 
     private StatSheet Sheet(bool world = true, bool running = true, DevelopNote? note = null, bool catalog = true)
-        => StatSheet.Make(StatBuilds.Load(null), _settings, world ? _world.Snapshot() : null,
+        => StatSheet.Make(Builds, _settings, world ? _world.Snapshot() : null,
             catalog ? item => _addons.TryGetValue(item.Tid, out var texts) ? texts : [] : null, running, note);
 
     private static int?[] Column(StatSheet sheet, System.Func<StatLine, int?> pick) => sheet.Lines.Select(pick).ToArray();
@@ -134,5 +141,29 @@ public sealed class StatSheetTests
             Assert.Equal((targets[Stat.Strength], targets[Stat.Agility]), (expected.Strength, expected.Agility));
             Assert.Equal(StatBuild.Total(level), expected.Strength + expected.Agility + expected.Vitality + expected.Energy);
         }
+    }
+
+    // Меч 47-го требует ловкость 80 — выше сценария (69): цель и «вложу» — под вещь, строка — почему
+    [Fact]
+    public void GearAboveBuild_TargetAndNextByGear()
+    {
+        var sword = new GearInfo(1, "Меч", GearKind.Weapon, 0) { Group = 1, Level = 47, Classes = 1, Strength = 100, Agility = 80 };
+        var classGear = new Notes.Core.Profiles.RewardGearData { HeavyArmor = [127], HeavyClasses = [0], ClassWeapons = new() { [0] = [1] } };
+
+        var sheet = StatSheet.Make(Builds, _settings, _world.Snapshot(), item => [], true, null, [sword], classGear);
+
+        Assert.Equal([135, 80, 30, 5], Column(sheet, l => l.Target));
+        Assert.Equal([0, 5, 0, 0], Column(sheet, l => l.Add));
+        Assert.Equal("ловкость +5 — под вещи: ловкость до 80 («Меч» 47-го ур.)", sheet.Next);
+    }
+
+    // Стандарт «под вещи» без требований вещей — вкладывать не по чему: так и пишем, «вложу» не показываем
+    [Fact]
+    public void GearOnlyStandard_NoGear_Problem()
+    {
+        var sheet = StatSheet.Make(StatBuilds.Load(null), _settings, _world.Snapshot(), item => [], true, null);
+
+        Assert.Equal(StatSheet.GearUnknown, sheet.Problem);
+        Assert.Null(sheet.Next);
     }
 }

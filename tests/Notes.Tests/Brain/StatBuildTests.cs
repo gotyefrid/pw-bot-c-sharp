@@ -34,82 +34,19 @@ public sealed class StatBuildTests
         Assert.Equal((strength, agility, 5), (t[Stat.Strength], t[Stat.Agility], t[Stat.Energy]));
     }
 
-    // «Вар стандарт»: на 105-м сила 300, ловкость 150, интеллект 5 (выносливость — остаток 85), по пути ровно
-    [Theory]
-    [InlineData(1, 5, 5)]
-    [InlineData(10, 30, 17)]
-    [InlineData(50, 143, 73)]
-    [InlineData(100, 285, 143)]
-    [InlineData(105, 300, 150)]
-    public void WarriorStandard_Targets(int level, int strength, int agility)
+    // Стандарты всех классов — «под вещи»: без очков в характеристики (цель — только требования вещей класса), остальное — в выносливость
+    [Fact]
+    public void Standards_GearOnly_RestVitality()
     {
-        var war = StatBuilds.Load(null).Find("warrior-standard")!;
-        Assert.Equal(0, war.Class);
-        var t = war.Targets(level);
-        Assert.Equal((strength, agility, 5), (t[Stat.Strength], t[Stat.Agility], t[Stat.Energy]));
-    }
-
-    // «Танк стандарт» (оборотень): на 105-м сила 300, ловкость 50, интеллект 5 (выносливость — остаток 185)
-    [Theory]
-    [InlineData(1, 5, 5)]
-    [InlineData(10, 30, 8)]
-    [InlineData(50, 143, 26)]
-    [InlineData(100, 285, 47)]
-    [InlineData(105, 300, 50)]
-    public void BarbarianStandard_Targets(int level, int strength, int agility)
-    {
-        var tank = StatBuilds.Load(null).Find("barbarian-standard")!;
-        Assert.Equal(4, tank.Class);
-        var t = tank.Targets(level);
-        Assert.Equal((strength, agility, 5), (t[Stat.Strength], t[Stat.Agility], t[Stat.Energy]));
-    }
-
-    // «Маг стандарт» (маг, шаман, друид, жрец, мистик): на 105-м интеллект 300, сила 57, ловкость 5 (выносливость — остаток 178)
-    [Theory]
-    [InlineData("mage-standard", 1)]
-    [InlineData("shaman-standard", 2)]
-    [InlineData("druid-standard", 3)]
-    [InlineData("priest-standard", 7)]
-    [InlineData("mystic-standard", 9)]
-    public void MageStandard_Targets(string id, int cls)
-    {
-        var mage = StatBuilds.Load(null).Find(id)!;
-        Assert.Equal((cls, "Маг стандарт"), (mage.Class, mage.Name));
-        foreach (var (level, energy, strength) in new[] { (1, 5, 5), (10, 30, 9), (50, 143, 29), (100, 285, 54), (105, 300, 57) })
+        var builds = StatBuilds.Load(null);
+        foreach (var cls in Enumerable.Range(0, 10))
         {
-            var t = mage.Targets(level);
-            Assert.Equal((energy, strength, 5), (t[Stat.Energy], t[Stat.Strength], t[Stat.Agility]));
+            var standard = builds.Standard(cls)!;
+            Assert.True(standard.GearOnly, standard.Id);
+            Assert.Equal(Stat.Vitality, Assert.Single(standard.Steps).Rest);
+            Assert.Equal(new HostStats(5, 0, 0, 0), standard.Plan(2, new HostStats(5, 5, 5, 5), 5));
         }
-    }
-
-    // Лучник и убийца: на 105-м ловкость 300, сила 109, интеллект 5 (выносливость — остаток 126)
-    [Theory]
-    [InlineData("archer-standard", 6)]
-    [InlineData("assassin-standard", 5)]
-    public void AgilityStandard_Targets(string id, int cls)
-    {
-        var build = StatBuilds.Load(null).Find(id)!;
-        Assert.Equal(cls, build.Class);
-        foreach (var (level, agility, strength) in new[] { (1, 5, 5), (10, 30, 14), (50, 143, 54), (100, 285, 104), (105, 300, 109) })
-        {
-            var t = build.Targets(level);
-            Assert.Equal((agility, strength, 5), (t[Stat.Agility], t[Stat.Strength], t[Stat.Energy]));
-        }
-    }
-
-    // «Страж стандарт»: на 105-м сила 265, ловкость 150, интеллект 5 (выносливость — остаток 120)
-    [Theory]
-    [InlineData(1, 5, 5)]
-    [InlineData(10, 27, 17)]
-    [InlineData(50, 127, 73)]
-    [InlineData(100, 252, 143)]
-    [InlineData(105, 265, 150)]
-    public void GuardianStandard_Targets(int level, int strength, int agility)
-    {
-        var guard = StatBuilds.Load(null).Find("guardian-standard")!;
-        Assert.Equal(8, guard.Class);
-        var t = guard.Targets(level);
-        Assert.Equal((strength, agility, 5), (t[Stat.Strength], t[Stat.Agility], t[Stat.Energy]));
+        Assert.False(Tank.GearOnly);
     }
 
     // У каждого класса 0…9 есть хотя бы один вшитый сценарий
@@ -210,7 +147,13 @@ public sealed class DevelopBehaviorTests
     {
         [RingTid] = ["Сила +5", "Ловкость +2"], [AgilityRing] = ["Ловкость +2"], [StrengthRing] = ["Сила +2"],
     };
-    private GearCatalog? _catalog = new(_ => null, item => Addons.TryGetValue(item.Tid, out var texts) ? texts : [], _ => 0);
+    private GearCatalog? _catalog;
+    // Всё оружие и броня справочника (для очков «под вещи»)
+    private List<GearInfo> _gear = [];
+    private static readonly RewardGearData ClassGear = new()
+    {
+        HeavyArmor = [127], HeavyClasses = [0, 4, 8], ClassWeapons = new() { [4] = [9, 5] },
+    };
     private readonly FakeActions _actions = new();
     private readonly List<LogEntry> _log = [];
     private readonly BotSettings _settings = new();
@@ -223,6 +166,7 @@ public sealed class DevelopBehaviorTests
 
     public DevelopBehaviorTests()
     {
+        _catalog = new(_ => null, item => Addons.TryGetValue(item.Tid, out var texts) ? texts : [], _ => 0, All: () => _gear);
         _settings.Target.KillMobs = false;
         _settings.Pet.Enabled = false;
         _settings.Potions.MpPercent = 0;
@@ -233,7 +177,8 @@ public sealed class DevelopBehaviorTests
     private IBotRunner Brain => _brain ??= BotModes.Create(BotMode.LevelUp,
         new ActionRunner(new GameControl(_actions), NullLogger.Instance), new ClassSkills(), _settings,
         new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1),
-        quests: new QuestGuide(new GuidePoints(new Dictionary<int, List<Position>>())), catalog: () => _catalog);
+        quests: new QuestGuide(new GuidePoints(new Dictionary<int, List<Position>>())), catalog: () => _catalog,
+        rewardGear: ClassGear);
 
     private void Tick(int times = 1)
     {
@@ -270,13 +215,32 @@ public sealed class DevelopBehaviorTests
     }
 
     // Сценарий не выбран — стандарт класса
+    // Сценарий не выбран — стандарт класса «под вещи»: до требований вещей класса, остальное — в выносливость
     [Fact]
-    public void NoBuild_StandardOfClass()
+    public void NoBuild_StandardOfClass_ByGear()
+    {
+        _settings.Develop.StatBuild = "";
+        // Топор 13-го — сила 30, ловкость 8: на 13-м свои 19/7 — 5 очков все в силу (по порядку: сила, ловкость, выносливость, интеллект)
+        _gear = [new GearInfo(1, "Топор", GearKind.Weapon, 0) { Group = 9, Level = 13, Classes = 1u << 4, Strength = 30, Agility = 8 }];
+        Settle();
+        Assert.Equal(["stats 0 0 5 0"], Stats);
+        Assert.Contains(_log, e => e.Message == "Вкладываю очки по сценарию «Танк стандарт»: сила +5 — под вещи: сила до 30 («Топор» 13-го ур.)");
+        (_world.StatPoints, _world.Stats) = (0, new HostStats(44, 5, 24, 7));
+        Tick(2);
+        // Требования набраны — остальное в выносливость
+        (_world.Level, _world.StatPoints, _world.Stats) = (14, 5, new HostStats(37, 5, 30, 8));
+        Settle();
+        Assert.Equal(["stats 0 0 5 0", "stats 5 0 0 0"], Stats);
+    }
+
+    // Стандарт «под вещи», а требований вещей нет (справочник не прочитан, сервер без списков) — не вкладываем
+    [Fact]
+    public void NoBuild_GearUnknown_NothingInvested()
     {
         _settings.Develop.StatBuild = "";
         Settle();
-        Assert.Single(Stats);
-        Assert.Contains(_log, e => e.Message.StartsWith("Вкладываю очки по сценарию «Танк стандарт»"));
+        Assert.Empty(Stats);
+        Assert.Contains(_log, e => e.Message.Contains("требования вещей класса ещё не прочитаны"));
     }
 
     [Fact]

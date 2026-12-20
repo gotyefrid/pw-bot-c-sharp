@@ -14,7 +14,7 @@ public sealed record DevelopNote(string Text, DevelopNoteKind Kind);
 
 /// <summary>
 /// Характеристика в окне: <see cref="Game"/> — как в игре (с вещами), <see cref="Own"/> — свои, <see cref="Target"/> — по сценарию
-/// на уровне персонажа, <see cref="Add"/> — сколько бот вложит сейчас, <see cref="Final"/> — на <see cref="StatSheet.MaxLevel"/>-м.
+/// (не ниже требований вещей, <see cref="StatFloor"/>) на уровне персонажа, <see cref="Add"/> — сколько бот вложит сейчас, <see cref="Final"/> — на <see cref="StatSheet.MaxLevel"/>-м.
 /// Персонажа нет — Game, Own, Target, Add null.
 /// </summary>
 public sealed record StatLine(Stat Stat, string Name, int? Game, int? Own, int? Target, int? Add, int Final);
@@ -55,11 +55,17 @@ public sealed class StatSheet
     public IReadOnlyList<StatLevel> Levels { get; private init; } = [];
     public DevelopNote Note { get; private init; } = new("", DevelopNoteKind.Idle);
 
-    /// <summary>Характеристики по сценарию на уровне <paramref name="level"/>: с нуля по <see cref="StatBuild.Plan"/>, как вкладывал бы бот.</summary>
-    public static HostStats Expected(StatBuild build, int level)
+    /// <summary>Пол «под вещи», с которым считались цели (<see cref="StatFloor.None"/> — справочник вещей не прочитан).</summary>
+    public StatFloor Floor { get; private init; } = StatFloor.None;
+
+    /// <summary>
+    /// Характеристики по сценарию на уровне <paramref name="level"/>: с нуля по <see cref="StatBuild.Plan"/>, как вкладывал бы бот (с полом
+    /// <paramref name="floor"/> «под вещи»; null — только сценарий).
+    /// </summary>
+    public static HostStats Expected(StatBuild build, int level, StatFloor? floor = null)
     {
         var start = new HostStats(StatBuild.Start, StatBuild.Start, StatBuild.Start, StatBuild.Start);
-        var add = build.Plan(level, start, StatBuild.Total(level) - 4 * StatBuild.Start);
+        var add = build.Plan(level, start, StatBuild.Total(level) - 4 * StatBuild.Start, floor?.Stats(level));
         return new HostStats(start.Vitality + add.Vitality, start.Energy + add.Energy, start.Strength + add.Strength, start.Agility + add.Agility);
     }
 
@@ -67,8 +73,10 @@ public sealed class StatSheet
     /// <param name="addons">Свойства вещи текстом (каталог игры); null — ещё не загружен.</param>
     /// <param name="running">Бот запущен.</param>
     /// <param name="behaviorNote">Строка от <see cref="DevelopBehavior"/>; null — в этом режиме развития нет.</param>
+    /// <param name="gear">Всё оружие, броня и украшения справочника (<see cref="GearCatalog.All"/>); null — пол «под вещи» не считаем.</param>
+    /// <param name="classGear">Что носит класс (профиль сервера).</param>
     public static StatSheet Make(StatBuilds builds, DevelopSettings settings, WorldState? world, Func<InventoryItem, IEnumerable<string>>? addons,
-        bool running, DevelopNote? behaviorNote)
+        bool running, DevelopNote? behaviorNote, IReadOnlyList<GearInfo>? gear = null, Profiles.RewardGearData? classGear = null)
     {
         var host = world?.Host;
         var id = settings.StatBuild;
@@ -101,19 +109,22 @@ public sealed class StatSheet
             return new StatSheet { Problem = problem, Note = note };
 
         var level = host is { Level: > 0 } ? host.Level : (int?)null;
-        var final = Expected(build, MaxLevel);
-        var target = level is { } l ? Expected(build, l) : null;
+        var floor = StatFloor.For(gear, host?.Class == build.Class ? build.Class : null, classGear);
+        if (problem is null && build.GearOnly && !floor.Known)
+            problem = GearUnknown;
+        var final = Expected(build, MaxLevel, floor);
+        var target = level is { } l ? Expected(build, l, floor) : null;
         var game = level is not null ? host!.Stats : null;
         var own = game is null ? null : StatBuild.Own(game, world!.Equipment, addons);
         var free = level is not null ? host!.StatPoints : null;
         // Сценарий другого класса бот не вкладывает — и «вложу» не показываем
         var invests = problem is null && own is not null && free is not null;
-        var add = invests && free > 0 && level is { } at ? build.Plan(at, own!, free!.Value) : null;
+        var add = invests && free > 0 && level is { } at ? build.Plan(at, own!, free!.Value, floor.Stats(at)) : null;
 
         var levels = TableLevels.Concat(level is { } me && !TableLevels.Contains(me) ? [me] : []).OrderBy(n => n)
             .Select(n =>
             {
-                var s = Expected(build, n);
+                var s = Expected(build, n, floor);
                 return new StatLevel(n, s.Strength, s.Agility, s.Vitality, s.Energy, n == level);
             })
             .ToList();
@@ -121,6 +132,7 @@ public sealed class StatSheet
         return new StatSheet
         {
             Build = build,
+            Floor = floor,
             Title = id.Length > 0 ? $"«{build.Name}»" : $"«{build.Name}» — стандарт класса",
             Problem = problem,
             Level = level,
@@ -128,12 +140,16 @@ public sealed class StatSheet
             OwnUnknown = game is not null && own is null,
             Lines = Names.Select(n => new StatLine(n.Stat, n.Name, Of(game, n.Stat), Of(own, n.Stat), Of(target, n.Stat),
                 invests ? Of(add, n.Stat) ?? 0 : null, StatBuild.Of(final, n.Stat))).ToList(),
-            Next = add is null ? null : StatBuild.Text(add) is { Length: > 0 } text ? text : null,
-            PerLevel = StatBuild.Text(Minus(Expected(build, nextLevel + 1), Expected(build, nextLevel))) is { Length: > 0 } step ? step : null,
+            Next = add is null ? null : StatBuild.Text(add) is { Length: > 0 } text ? text + DevelopBehavior.GearNote(floor, build, level!.Value, add) : null,
+            PerLevel = StatBuild.Text(Minus(Expected(build, nextLevel + 1, floor), Expected(build, nextLevel, floor))) is { Length: > 0 } step ? step : null,
             Levels = levels,
             Note = note,
         };
     }
+
+    /// <summary>Стандарт «под вещи» без требований вещей класса — вкладывать не по чему.</summary>
+    public const string GearUnknown = "требования вещей класса ещё не прочитаны (или на этом сервере бот не знает, какие вещи носит класс)"
+        + " — по стандарту «под вещи» не вкладываю; выберите другой сценарий или вкладывайте сами";
 
     private static int? Of(HostStats? stats, Stat stat) => stats is null ? null : StatBuild.Of(stats, stat);
 

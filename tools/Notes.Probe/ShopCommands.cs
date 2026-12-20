@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Notes.Core.Brain.Develop;
 using Notes.Core.Clients;
 using Notes.Core.GameFiles;
 using Notes.Core.Memory;
@@ -173,22 +174,47 @@ internal static class ShopCommands
         }
         var roots = GameRoots.Find(game, game.MainModuleBase, profile.Data);
         var shops = new ShopReader(game, roots, profile.Data);
-        var manager = game.ReadUInt32(roots.Base() + e.Manager);
-        var table = manager + e.Table;
-        var buckets = game.ReadUInt32(table + e.BucketCount);
-        var first = game.ReadUInt32(table + e.Buckets);
-        var keys = new SortedSet<uint>();
-        for (uint b = 0; b < buckets; b++)
-        {
-            for (var node = game.ReadUInt32(first + b * 4); node != 0; node = game.ReadUInt32(node))
-            {
-                if (game.ReadUInt32(node + e.NodeKind) == kind)
-                    keys.Add(game.ReadUInt32(node + e.NodeKey));
-            }
-        }
+        var keys = new SortedSet<uint>(new ElementRecords(game, roots, profile.Data).Keys(kind));
         foreach (var key in keys)
             Console.WriteLine($"{key,6}  {shops.Name(key)}");
         Console.WriteLine($"Записей вида {kind}: {keys.Count}");
+        return 0;
+    }
+    /// <summary>
+    /// Очки «под вещи» (<see cref="StatFloor"/>): для стандартного сценария класса перса (или класса из аргумента) по уровням — сценарий,
+    /// пол (наибольшие требования вещей класса не выше уровня и какая вещь) и что вложит бот; вещи «под другую раскачку», которые не в
+    /// счёт. statfloor [КЛАСС]. Только чтение.
+    /// </summary>
+    public static int StatFloors(ServerProfile profile, GameProcess game, string[] args)
+    {
+        var roots = GameRoots.Find(game, game.MainModuleBase, profile.Data);
+        var world = new WorldReader(game, roots, profile.Data).Read();
+        var shops = new ShopReader(game, roots, profile.Data);
+        var clients = NativeWindows.FindClientProcesses();
+        var cls = args.TakeWhile(a => a != "--server").Select(a => int.TryParse(a, out var n) ? (int?)n : null)
+            .FirstOrDefault(n => n is >= 0 and <= 9 && n != game.Pid && !clients.Contains(n.Value)) ?? world.Host.Class;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var gear = shops.AllGear();
+        Console.WriteLine($"Вещей в справочнике: {gear.Count} (прочитано за {watch.ElapsedMilliseconds} мс)");
+        if (cls is not { } c || StatBuilds.Default.Standard(c) is not { } build)
+        {
+            Console.WriteLine("Класс неизвестен или у него нет стандартного сценария");
+            return 1;
+        }
+        var floor = StatFloor.Make(gear, c, profile.Data.RewardGear);
+        Console.WriteLine($"Класс {PlayerClasses.Name(c)}, сценарий «{build.Name}». Сила/ловкость/выносливость/интеллект:");
+        foreach (var level in new[] { 1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100, 105 })
+        {
+            var plain = StatSheet.Expected(build, level);
+            var withFloor = StatSheet.Expected(build, level, floor);
+            var f = floor.Stats(level);
+            static string Row(HostStats? s) => s is null ? "—" : $"{s.Strength,3}/{s.Agility,3}/{s.Vitality,3}/{s.Energy,3}";
+            Console.WriteLine($"{level,3}: сценарий {Row(plain)}  пол {Row(f)}  бот {Row(withFloor)}"
+                              + (floor.Over(build, level) is { Count: > 0 } over ? "  выше сценария: " + StatFloor.Text(over, level) : ""));
+        }
+        Console.WriteLine($"Не в счёт («под другую раскачку»): {floor.Skipped.Count}");
+        foreach (var g in floor.Skipped.OrderBy(g => g.Level).Take(40))
+            Console.WriteLine($"  {g.Level,3} ур. «{g.Name}» (tid {g.Tid}): сила {g.Strength}, ловкость {g.Agility}, выносливость {g.Vitality}, интеллект {g.Energy}");
         return 0;
     }
 }

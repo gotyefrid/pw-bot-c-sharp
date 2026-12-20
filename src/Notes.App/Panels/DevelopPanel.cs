@@ -29,13 +29,14 @@ public sealed class DevelopPanel : ObservableObject
     private readonly Func<bool> _running;
     private readonly Func<DevelopNote?> _note;
     private readonly Func<DevelopNote?> _skillNote;
+    private readonly Func<(IReadOnlyList<GearInfo> All, Core.Profiles.RewardGearData Classes)?> _gear;
     private bool _syncing;
     private int? _class;
     private string? _shown;
 
     public DevelopPanel(Func<BotSettings> settings, Action edited, Func<WorldState?>? world = null,
         Func<Func<InventoryItem, IEnumerable<string>>?>? addons = null, Func<bool>? running = null, Func<DevelopNote?>? note = null,
-        Func<DevelopNote?>? skillNote = null)
+        Func<DevelopNote?>? skillNote = null, Func<(IReadOnlyList<GearInfo> All, Core.Profiles.RewardGearData Classes)?>? gear = null)
     {
         _settings = settings;
         _edited = edited;
@@ -44,6 +45,7 @@ public sealed class DevelopPanel : ObservableObject
         _running = running ?? (() => false);
         _note = note ?? (() => null);
         _skillNote = skillNote ?? (() => null);
+        _gear = gear ?? (() => null);
         Fill();
         Refresh();
     }
@@ -179,12 +181,13 @@ public sealed class DevelopPanel : ObservableObject
     /// <summary>Пересчитать «как распределит» (снимок, настройки, строка бота); не изменилось — окно не трогаем.</summary>
     public void Refresh()
     {
-        var sheet = StatSheet.Make(Core.Brain.Develop.StatBuilds.Default, _settings().Develop, _world(), _addons(), _running(), _note());
+        var gear = _gear();
+        var sheet = StatSheet.Make(Core.Brain.Develop.StatBuilds.Default, _settings().Develop, _world(), _addons(), _running(), _note(), gear?.All, gear?.Classes);
         var skill = !_settings().Develop.AutoSkills ? new DevelopNote("Выключено — скиллы учите сами", DevelopNoteKind.Idle)
             : !_running() ? new DevelopNote("Бот стоит — скиллы учу только в работе", DevelopNoteKind.Idle)
             : _skillNote() ?? new DevelopNote("Скиллы: жду своей очереди (вне боя и разговора с NPC)", DevelopNoteKind.Waiting);
         var key = string.Join("|", KeepMoneyHint, skill.Text, skill.Kind, sheet.Title, sheet.Problem, sheet.Level, sheet.Free, sheet.OwnUnknown, sheet.Next, sheet.Note,
-            string.Join(";", sheet.Lines));
+            string.Join(";", sheet.Lines), string.Join(";", sheet.Levels));
         if (key == _shown)
             return;
         _shown = key;
@@ -237,7 +240,7 @@ public sealed class DevelopPanel : ObservableObject
     {
         if (sheet.Build is not { } build)
             return ([], double.NaN, "");
-        var all = Enumerable.Range(1, StatSheet.MaxLevel).Select(level => StatSheet.Expected(build, level)).ToList();
+        var all = Enumerable.Range(1, StatSheet.MaxLevel).Select(level => StatSheet.Expected(build, level, sheet.Floor)).ToList();
         var top = Math.Max(1, all.Max(s => Math.Max(Math.Max(s.Strength, s.Agility), Math.Max(s.Vitality, s.Energy))));
         double X(int level) => ChartLeft + (level - 1) / (double)(StatSheet.MaxLevel - 1) * (ChartWidth - ChartLeft - ChartRight);
         double Y(int value) => ChartTop + (1 - value / (double)top) * (ChartHeight - ChartTop - ChartBottom);

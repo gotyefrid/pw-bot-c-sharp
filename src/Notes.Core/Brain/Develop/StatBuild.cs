@@ -26,6 +26,9 @@ public sealed record StatBuild(string Id, string Name, int Class, IReadOnlyList<
     /// <summary>С чего начинает новый перс — по 5 в каждой.</summary>
     public const int Start = 5;
 
+    /// <summary>Сценарий только «под вещи»: в steps ни одной характеристики с очками — цель только пол (<see cref="StatFloor"/>), остальное — в rest.</summary>
+    public bool GearOnly => Steps.All(s => s.Points.All(p => p.Points == 0));
+
     /// <summary>Очков за уровень.</summary>
     public const int PerLevel = 5;
 
@@ -69,25 +72,34 @@ public sealed record StatBuild(string Id, string Name, int Class, IReadOnlyList<
 
     /// <summary>
     /// Сколько вложить из <paramref name="free"/> свободных очков при характеристиках <paramref name="now"/> на уровне
-    /// <paramref name="level"/>: сначала до целей текущего отрезка по порядку записи (потом прошлых), остаток — в rest.
+    /// <paramref name="level"/>: сначала до пола «под вещи» <paramref name="floor"/> (<see cref="StatFloor"/>: вещь своего уровня
+    /// должна надеваться, даже если на сценарий не хватит), потом до целей текущего отрезка по порядку записи (потом прошлых; цель —
+    /// не ниже пола), остаток — в rest.
     /// </summary>
-    public HostStats Plan(int level, HostStats now, int free)
+    public HostStats Plan(int level, HostStats now, int free, HostStats? floor = null)
     {
         var step = Steps.LastOrDefault(s => s.FromLevel <= level);
         if (step is null || free <= 0)
             return new HostStats(0, 0, 0, 0);
         var targets = Targets(level);
         var add = new Dictionary<Stat, int>();
-        var order = step.Points.Select(p => p.Stat).Concat(Steps.SelectMany(s => s.Points).Select(p => p.Stat)).Distinct();
-        foreach (var stat in order)
+        int Get(Stat s) => add.TryGetValue(s, out var n) ? n : 0;
+        void Give(Stat stat, int target)
         {
-            var give = Math.Min(free, Math.Max(0, targets[stat] - Of(now, stat)));
-            add[stat] = give;
+            var give = Math.Min(free, Math.Max(0, target - Of(now, stat) - Get(stat)));
+            add[stat] = Get(stat) + give;
             free -= give;
         }
+        var order = step.Points.Select(p => p.Stat).Concat(Steps.SelectMany(s => s.Points).Select(p => p.Stat)).Distinct().ToList();
+        if (floor is not null)
+        {
+            foreach (var stat in order.Concat(Enum.GetValues(typeof(Stat)).Cast<Stat>()).Distinct())
+                Give(stat, Of(floor, stat));
+        }
+        foreach (var stat in order)
+            Give(stat, Math.Max(targets[stat], floor is null ? 0 : Of(floor, stat)));
         if (step.Rest is { } rest)
-            add[rest] = (add.TryGetValue(rest, out var had) ? had : 0) + free;
-        int Get(Stat s) => add.TryGetValue(s, out var n) ? n : 0;
+            add[rest] = Get(rest) + free;
         return new HostStats(Get(Stat.Vitality), Get(Stat.Energy), Get(Stat.Strength), Get(Stat.Agility));
     }
 

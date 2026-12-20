@@ -173,7 +173,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Potions = new PotionsPanel(() => Settings, SettingsEdited);
         Develop = new DevelopPanel(() => Settings, SettingsEdited, () => _lastWorld, GearAddons, () => IsRunning,
             () => IsRunning ? _connection?.Bot?.Brain.Part<DevelopBehavior>()?.Note : null,
-            () => IsRunning ? _connection?.Bot?.Brain.Part<DevelopBehavior>()?.SkillNote : null);
+            () => IsRunning ? _connection?.Bot?.Brain.Part<DevelopBehavior>()?.SkillNote : null,
+            () => _allGear is { Count: > 0 } all && _gearFor is { } connection ? (all, connection.RewardGear) : null);
         Repair = new RepairPanel(() => Settings, _log, SettingsEdited);
         Farm = new FarmPanel(() => Settings, () => _lastWorld, () => _profile, id => _connection?.SkillIcons.Get(id),
             _log, SettingsEdited, () =>
@@ -1617,6 +1618,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     // читает файлы клиента); пока не готов — null, окно пишет «свойства ещё не прочитаны»
     private ClientConnection? _gearFor;
     private GearCatalog? _gear;
+    // Всё оружие, броня и украшения справочника — для очков «под вещи» (первый раз — обход справочника, не в потоке окна)
+    private IReadOnlyList<GearInfo>? _allGear;
     // Не прочиталось — снова не раньше этого времени (файлы клиента могли быть заняты)
     private DateTime _gearRetryAt;
     private static readonly TimeSpan GearRetry = TimeSpan.FromSeconds(30);
@@ -1627,17 +1630,18 @@ public sealed class CharacterTab : ObservableObject, IDisposable
             return null;
         if (_gearFor != connection && DateTime.UtcNow >= _gearRetryAt)
         {
-            (_gearFor, _gear) = (connection, null);
+            (_gearFor, _gear, _allGear) = (connection, null, null);
             Task.Run(() =>
             {
                 try
                 {
                     var gear = connection.GearCatalog();
+                    var all = gear.All?.Invoke();
                     UiThread.Run(() =>
                     {
                         if (_gearFor != connection)
                             return;
-                        _gear = gear;
+                        (_gear, _allGear) = (gear, all);
                         Develop.Refresh();
                     });
                 }

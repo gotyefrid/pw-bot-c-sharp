@@ -102,6 +102,24 @@ public static class QuestRewards
         }
     }
 
+    /// <summary>
+    /// Носит ли класс такую вещь вообще (не «лучше ли»): маска классов, оружие — своей группы, броня — своего вида или для всех,
+    /// украшение — любое. null — что носит класс, не знаем (его нет в списках <paramref name="data"/>).
+    /// </summary>
+    public static bool? Suits(GearInfo g, int cls, RewardGearData data)
+    {
+        if (!data.ClassWeapons.TryGetValue(cls, out var groups) || WornBy(cls, data) is not { } worn)
+            return null;
+        if (cls is < 0 or > 31 || (g.Classes & (1u << cls)) == 0)
+            return false;
+        return g.Kind switch
+        {
+            GearKind.Weapon => groups.Contains(g.Group),
+            GearKind.Armor => ArmorOf(g.Group, data) is not { } kind || kind == worn,
+            _ => true,
+        };
+    }
+
     // Вид брони подтипа: 0 тяжёлая, 1 лёгкая, 2 магическая; null — подтип ни в одном списке (для всех)
     private static int? ArmorOf(uint subType, RewardGearData data)
         => data.HeavyArmor.Contains(subType) ? 0 : data.LightArmor.Contains(subType) ? 1 : data.MagicArmor.Contains(subType) ? 2 : null;
