@@ -1206,18 +1206,12 @@
           <StackPanel>
             <TextBlock Text="РАЗВИТИЕ" Style="{StaticResource CardTitle}" />
             <CheckBox Style="{StaticResource Switch}" Content="Вкладывать очки сам" IsChecked="{Binding Develop.AutoStats}"
-                      ToolTip="Свободные очки характеристик бот вкладывает сам — в «Выполнении квестов» и «Бить мобов», вне боя. Вложенное не вынуть: выключено — очки не трогает" />
-            <DockPanel Style="{StaticResource SettingRow}">
-              <TextBlock Text="Очки характеристик" VerticalAlignment="Center" />
-              <ComboBox DockPanel.Dock="Right" Width="250" ItemsSource="{Binding Develop.StatBuilds}" DisplayMemberPath="Title"
-                        SelectedValuePath="Value" SelectedValue="{Binding Develop.StatBuild}"
-                        ToolTip="По какому сценарию вкладывать. Не выбран — стандартный сценарий класса. В списке — сценарии класса персонажа" />
-            </DockPanel>
+                      ToolTip="Свободные очки характеристик бот вкладывает сам — в «Выполнении квестов» и «Бить мобов», вне боя: столько, чтобы надевалась любая вещь своего класса своего уровня (под будущую вещь — заранее), остальное — в выносливость. Вложенное не вынуть: выключено — очки не трогает" />
             <DockPanel Margin="0,8,0,2">
               <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="Подробнее" Click="OpenDevelop" VerticalAlignment="Top"
                       ToolTip="Окно с подробностями: итог на 105-м, свои и «в игре», что вложу и почему сейчас не вкладываю, график и таблица по уровням. Только смотреть — ничего не меняет" />
               <TextBlock TextWrapping="Wrap" Style="{StaticResource Muted}" FontSize="11.5"
-                         Text="Вложенное не вернуть: очки в игре не вынимаются. Включайте, когда сценарий устраивает." />
+                         Text="Под вещи своего класса, остальное — в выносливость. Вложенное не вернуть: очки в игре не вынимаются." />
             </DockPanel>
             <DockPanel Margin="0,10,0,0">
               <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="{Binding SkillLimits.Title}" Click="OpenSkillLimits"

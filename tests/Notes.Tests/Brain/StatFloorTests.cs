@@ -103,24 +103,4 @@ public sealed class StatFloorTests
         Assert.Null(floor.Stats(20));
         Assert.Same(StatFloor.None, StatFloor.For(null, Archer, ClassGear));
     }
-
-    // Цель — наибольшее из сценария и пола; очков не хватает — сначала пол, потом сценарий, остаток — в rest
-    [Fact]
-    public void Plan_FloorFirst_ThenBuild_ThenRest()
-    {
-        var build = StatBuilds.Parse("""
-            [ { "id": "a", "class": 6, "steps": [ { "fromLevel": 1, "everyLevels": 1, "strength": 2, "agility": 1, "rest": "vitality" } ] } ]
-            """).Find("a")!;
-        var now = new HostStats(5, 5, 25, 15);
-
-        // 11-й: по сценарию сила 25, ловкость 15 — набраны; пол ловкость 20 — все 5 в ловкость
-        Assert.Equal(new HostStats(0, 0, 0, 5), build.Plan(11, now, 5, new HostStats(5, 5, 5, 20)));
-        // Пол ловкость 18: 3 в ловкость, оставшиеся 2 — в силу по сценарию (до 27 на 12-м)
-        Assert.Equal(new HostStats(0, 0, 2, 3), build.Plan(12, now, 5, new HostStats(5, 5, 5, 18)));
-        // Без пола — как раньше: сила +2, ловкость +1, остаток — в выносливость
-        Assert.Equal(new HostStats(2, 0, 2, 1), build.Plan(12, now, 5));
-        // Только «под вещи»: пол, остальное — выносливость
-        var gearOnly = StatBuilds.Load(null).Standard(Archer)!;
-        Assert.Equal(new HostStats(2, 0, 0, 3), gearOnly.Plan(12, now, 5, new HostStats(5, 5, 5, 18)));
-    }
 }

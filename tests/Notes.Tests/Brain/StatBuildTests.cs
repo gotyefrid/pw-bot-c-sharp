@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain;
@@ -15,126 +14,23 @@ using Xunit;
 
 namespace Notes.Tests.Brain;
 
-// Сценарий очков: вшитый «Оборотень: танк» — ровно сетка оборотня (сила 5 + ⌊2,5·(L−1)⌋, ловкость 5 + ⌊(L−1)/2⌋, остальное в выносливость)
+// Распределение очков: сначала требования вещей (пол), остальное — в выносливость
 public sealed class StatBuildTests
 {
-    private static StatBuild Tank => StatBuilds.Load(null).Find("barbarian-tank")!;
-
-    [Theory]
-    [InlineData(1, 5, 5)]
-    [InlineData(2, 7, 5)]
-    [InlineData(12, 32, 10)]
-    [InlineData(13, 35, 11)]
-    [InlineData(20, 52, 14)]
-    [InlineData(40, 102, 24)]
-    [InlineData(100, 252, 54)]
-    public void Targets_AsInGrid(int level, int strength, int agility)
-    {
-        var t = Tank.Targets(level);
-        Assert.Equal((strength, agility, 5), (t[Stat.Strength], t[Stat.Agility], t[Stat.Energy]));
-    }
-
-    // Стандарты всех классов — «под вещи»: без очков в характеристики (цель — только требования вещей класса), остальное — в выносливость
-    [Fact]
-    public void Standards_GearOnly_RestVitality()
-    {
-        var builds = StatBuilds.Load(null);
-        foreach (var cls in Enumerable.Range(0, 10))
-        {
-            var standard = builds.Standard(cls)!;
-            Assert.True(standard.GearOnly, standard.Id);
-            Assert.Equal(Stat.Vitality, Assert.Single(standard.Steps).Rest);
-            Assert.Equal(new HostStats(5, 0, 0, 0), standard.Plan(2, new HostStats(5, 5, 5, 5), 5));
-        }
-        Assert.False(Tank.GearOnly);
-    }
-
-    // У каждого класса 0…9 есть хотя бы один вшитый сценарий
-    [Fact]
-    public void EveryClass_HasEmbeddedBuild()
-    {
-        var builds = StatBuilds.Load(null);
-        Assert.Equal(Enumerable.Range(0, 10), builds.All.Select(b => b.Class).Distinct().OrderBy(c => c));
-    }
-
-    // У каждого класса — ровно один стандарт («…-standard»): им бот вкладывает, когда сценарий не выбран
-    [Fact]
-    public void EveryClass_HasOneStandard()
-    {
-        var builds = StatBuilds.Load(null);
-        foreach (var cls in Enumerable.Range(0, 10))
-            Assert.Single(builds.All, b => b.Class == cls && b.Id.EndsWith("-standard", StringComparison.Ordinal));
-        Assert.Equal("barbarian-standard", builds.Standard(4)?.Id);
-    }
+    private static readonly HostStats Now = new(5, 5, 25, 15);
 
     [Fact]
-    public void Embedded_ReadsWithoutProblems()
+    public void Plan_FloorFirst_RestVitality()
     {
-        var builds = StatBuilds.Load(null);
-        Assert.Null(builds.Problem);
-        Assert.Equal(4, Tank.Class);
-    }
-
-    // Догон, строки сетки: 12-й ур. 19/7/45 — на 13-м ловкость +4, сила +1; на 14-м сила +5; на сетке — остаток в выносливость
-    [Fact]
-    public void Plan_CatchesUpInWriteOrder_ThenRest()
-    {
-        Assert.Equal(new HostStats(0, 0, 1, 4), Tank.Plan(13, new HostStats(45, 5, 19, 7), 5));
-        Assert.Equal(new HostStats(0, 0, 5, 0), Tank.Plan(14, new HostStats(45, 5, 20, 11), 5));
-        Assert.Equal(new HostStats(1, 0, 3, 1), Tank.Plan(21, new HostStats(45, 5, 52, 14), 5));
-        Assert.Equal(new HostStats(3, 0, 2, 0), Tank.Plan(22, new HostStats(46, 5, 55, 15), 5));
-        // Новый перс 2-го уровня: 5 очков — сила +2, остальное в выносливость
-        Assert.Equal(new HostStats(3, 0, 2, 0), Tank.Plan(2, new HostStats(5, 5, 5, 5), 5));
-    }
-
-    // Следующий отрезок считает от набранного прошлым; без rest остаток не тратится
-    [Fact]
-    public void SeveralSteps_FromReached_NoRestKeepsPoints()
-    {
-        var builds = StatBuilds.Parse("""
-            [ { "id": "t", "name": "Т", "class": 1, "steps": [
-                { "fromLevel": 1, "everyLevels": 1, "energy": 5 },
-                { "fromLevel": 11, "everyLevels": 1, "energy": 3, "strength": 2 } ] } ]
-            """);
-        var b = builds.Find("t")!;
-        var t = b.Targets(15);
-        Assert.Equal((5 + 50 + 12, 5 + 8), (t[Stat.Energy], t[Stat.Strength]));
-        Assert.Equal(new HostStats(0, 3, 0, 0), b.Plan(15, new HostStats(5, 64, 13, 5), 10));
-    }
-
-    [Theory]
-    [InlineData("""[ { "id": "x", "class": 4, "steps": [ { "fromLevel": 1, "everyLevels": 2, "luck": 1 } ] } ]""")]
-    [InlineData("""[ { "id": "x", "class": 4, "steps": [ { "fromLevel": 1, "everyLevels": 0, "strength": 1 } ] } ]""")]
-    [InlineData("""[ { "id": "x", "class": 12, "steps": [ { "strength": 1 } ] } ]""")]
-    [InlineData("""[ { "id": "x", "class": 4, "steps": [ ] } ]""")]
-    [InlineData("""[ { "id": "x", "class": 4, "steps": [ { "strength": 1 } ] }, { "id": "x", "class": 4, "steps": [ { "strength": 1 } ] } ]""")]
-    [InlineData("не json")]
-    [InlineData("""[ { "id": "x", "class": {}, "steps": [ { "strength": 1 } ] } ]""")]
-    [InlineData("""[ { "id": "x", "class": 4, "steps": [ { "strength": [5] } ] } ]""")]
-    [InlineData("""[ { "id": "x", "class": 4, "steps": [ { "strength": 99999999999 } ] } ]""")]
-    [InlineData("""[ { "id": [], "class": 4, "steps": [ { "strength": 1, "rest": {} } ] } ]""")]
-    public void Broken_NoBuilds_WithProblem(string json)
-    {
-        var builds = StatBuilds.Parse(json);
-        Assert.Empty(builds.All);
-        Assert.NotNull(builds.Problem);
-    }
-
-    [Fact]
-    public void FileInBuildsFolder_WinsOverEmbedded()
-    {
-        var dir = Path.Combine(Path.GetTempPath(), "notes-builds-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        try
-        {
-            File.WriteAllText(Path.Combine(dir, StatBuilds.FileName), """[ { "id": "mine", "class": 1, "steps": [ { "energy": 5 } ] } ]""");
-            Assert.Equal(["mine"], StatBuilds.Load(dir).All.Select(b => b.Id));
-            Assert.NotNull(StatBuilds.Load(Path.Combine(dir, "нет")).Find("barbarian-tank"));
-        }
-        finally
-        {
-            Directory.Delete(dir, true);
-        }
+        // Пол ловкость 20: все 5 в ловкость
+        Assert.Equal(new HostStats(0, 0, 0, 5), StatBuild.Plan(Now, 5, new HostStats(5, 5, 5, 20)));
+        // Пол ловкость 18: 3 в ловкость, остальное — в выносливость
+        Assert.Equal(new HostStats(2, 0, 0, 3), StatBuild.Plan(Now, 5, new HostStats(5, 5, 5, 18)));
+        // Пол набран — всё в выносливость
+        Assert.Equal(new HostStats(5, 0, 0, 0), StatBuild.Plan(Now, 5, new HostStats(5, 5, 20, 10)));
+        // Не хватает на весь пол — по порядку: сила, потом ловкость
+        Assert.Equal(new HostStats(0, 0, 4, 1), StatBuild.Plan(Now, 5, new HostStats(5, 5, 29, 20)));
+        Assert.Equal(new HostStats(0, 0, 0, 0), StatBuild.Plan(Now, 0, new HostStats(5, 5, 29, 20)));
     }
 }
 
@@ -148,8 +44,8 @@ public sealed class DevelopBehaviorTests
         [RingTid] = ["Сила +5", "Ловкость +2"], [AgilityRing] = ["Ловкость +2"], [StrengthRing] = ["Сила +2"],
     };
     private GearCatalog? _catalog;
-    // Всё оружие и броня справочника (для очков «под вещи»)
-    private List<GearInfo> _gear = [];
+    // Всё оружие и броня справочника (для очков «под вещи»): топор 13-го — сила 20, ловкость 11; 21-го — 55 и 15
+    private List<GearInfo> _gear = [Axe(1, 13, 20, 11), Axe(2, 21, 55, 15)];
     private static readonly RewardGearData ClassGear = new()
     {
         HeavyArmor = [127], HeavyClasses = [0, 4, 8], ClassWeapons = new() { [4] = [9, 5] },
@@ -171,8 +67,10 @@ public sealed class DevelopBehaviorTests
         _settings.Pet.Enabled = false;
         _settings.Potions.MpPercent = 0;
         _settings.Develop.AutoStats = true;
-        _settings.Develop.StatBuild = "barbarian-tank";
     }
+
+    private static GearInfo Axe(uint tid, int level, int strength, int agility)
+        => new(tid, "Топор", GearKind.Weapon, 0) { Group = 9, Level = level, Classes = 1u << 4, Strength = strength, Agility = agility };
 
     private IBotRunner Brain => _brain ??= BotModes.Create(BotMode.LevelUp,
         new ActionRunner(new GameControl(_actions), NullLogger.Instance), new ClassSkills(), _settings,
@@ -192,20 +90,20 @@ public sealed class DevelopBehaviorTests
     private IEnumerable<string> Stats => _actions.Calls.Where(c => c.StartsWith("stats"));
 
     [Fact]
-    public void FreePoints_InvestedByBuild_Once()
+    public void FreePoints_InvestedByGear_Once()
     {
         Tick(5);
         Assert.Empty(Stats);
         Tick(3);
         Assert.Equal(["stats 0 0 1 4"], Stats);
-        Assert.Contains(_log, e => e.Message == "Вкладываю очки по сценарию «Оборотень: танк, тяжёлая броня»: сила +1, ловкость +4");
+        Assert.Contains(_log, e => e.Message == "Вкладываю очки: сила +1, ловкость +4 — под вещи: сила до 20 («Топор» 13-го ур.), ловкость до 11 («Топор» 13-го ур.)");
         (_world.StatPoints, _world.Stats) = (0, new HostStats(44, 5, 20, 11));
         for (var i = 0; i < 4; i++)
             Tick();
         Assert.Single(Stats);
     }
 
-    // Галочка выключена — очки не трогаем, даже со сценарием
+    // Галочка выключена — очки не трогаем
     [Fact]
     public void AutoOff_NothingInvested()
     {
@@ -214,17 +112,15 @@ public sealed class DevelopBehaviorTests
         Assert.Empty(Stats);
     }
 
-    // Сценарий не выбран — стандарт класса
-    // Сценарий не выбран — стандарт класса «под вещи»: до требований вещей класса, остальное — в выносливость
+    // До требований вещей класса, остальное — в выносливость
     [Fact]
-    public void NoBuild_StandardOfClass_ByGear()
+    public void ByGear_ThenVitality()
     {
-        _settings.Develop.StatBuild = "";
         // Топор 13-го — сила 30, ловкость 8: на 13-м свои 19/7 — 5 очков все в силу (по порядку: сила, ловкость, выносливость, интеллект)
         _gear = [new GearInfo(1, "Топор", GearKind.Weapon, 0) { Group = 9, Level = 13, Classes = 1u << 4, Strength = 30, Agility = 8 }];
         Settle();
         Assert.Equal(["stats 0 0 5 0"], Stats);
-        Assert.Contains(_log, e => e.Message == "Вкладываю очки по сценарию «Танк стандарт»: сила +5 — под вещи: сила до 30 («Топор» 13-го ур.)");
+        Assert.Contains(_log, e => e.Message == "Вкладываю очки: сила +5 — под вещи: сила до 30 («Топор» 13-го ур.)");
         (_world.StatPoints, _world.Stats) = (0, new HostStats(44, 5, 24, 7));
         Tick(2);
         // Требования набраны — остальное в выносливость
@@ -233,26 +129,27 @@ public sealed class DevelopBehaviorTests
         Assert.Equal(["stats 0 0 5 0", "stats 5 0 0 0"], Stats);
     }
 
-    // Стандарт «под вещи», а требований вещей нет (справочник не прочитан, сервер без списков) — не вкладываем
+    // Требований вещей нет (справочник не прочитан, сервер без списков) — не вкладываем
     [Fact]
-    public void NoBuild_GearUnknown_NothingInvested()
+    public void GearUnknown_NothingInvested()
     {
-        _settings.Develop.StatBuild = "";
+        _gear = [];
         Settle();
         Assert.Empty(Stats);
         Assert.Contains(_log, e => e.Message.Contains("требования вещей класса ещё не прочитаны"));
     }
 
+    // Что носит класс, не знаем (его нет в списках сервера) — не вкладываем
     [Fact]
-    public void OtherClass_NothingInvested_Logged()
+    public void ClassGearUnknown_NothingInvested()
     {
         _world.Class = 3;
         Settle();
         Assert.Empty(Stats);
-        Assert.Contains(_log, e => e.Message.Contains("для другого класса"));
+        Assert.Contains(_log, e => e.Message.Contains("требования вещей класса ещё не прочитаны"));
     }
 
-    // 21-й уровень, свои 52/14 (сетка 20-го); кольцо «Сила +5, Ловкость +2» — игра показывает 57/16. По сетке 21-го — сила +3,
+    // 21-й уровень, свои 52/14; кольцо «Сила +5, Ловкость +2» — игра показывает 57/16. Под топор 21-го (55/15) — сила +3,
     // ловкость +1, выносливость +1, а не всё в выносливость
     [Fact]
     public void GearBonus_NotCountedAsOwn()
@@ -347,7 +244,8 @@ public sealed class DevelopBehaviorTests
         Assert.Equal(new DevelopNote("Не вкладываю: жду, пока характеристики устоятся (3 с после смены вещей, уровня или очков)",
             DevelopNoteKind.Waiting), Note);
         Settle();
-        Assert.Equal(new DevelopNote("Вкладываю: сила +1, ловкость +4", DevelopNoteKind.Doing), Note);
+        Assert.Equal(new DevelopNote("Вкладываю: сила +1, ловкость +4 — под вещи: сила до 20 («Топор» 13-го ур.), ловкость до 11 («Топор» 13-го ур.)",
+            DevelopNoteKind.Doing), Note);
         (_world.StatPoints, _world.Stats) = (0, new HostStats(44, 5, 20, 11));
         Tick(2);
         Assert.Equal(new DevelopNote("Свободных очков нет", DevelopNoteKind.Idle), Note);
@@ -387,13 +285,5 @@ public sealed class DevelopBehaviorTests
         Settle();
         Assert.Equal(DevelopNoteKind.Problem, Note!.Kind);
         Assert.Contains("не сходятся с уровнем 20", Note.Text);
-    }
-
-    [Fact]
-    public void Note_OtherClass_IsProblem()
-    {
-        _world.Class = 3;
-        Settle();
-        Assert.Equal(new DevelopNote("Не вкладываю: сценарий «Оборотень: танк, тяжёлая броня» для другого класса", DevelopNoteKind.Problem), Note);
     }
 }

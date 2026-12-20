@@ -9,11 +9,10 @@ using Notes.Core.World;
 namespace Notes.Core.Brain;
 
 /// <summary>
-/// Развитие персонажа: свободные очки характеристик, если включено <see cref="Settings.DevelopSettings.AutoStats"/>, — по выбранному
-/// сценарию (<see cref="Settings.DevelopSettings.StatBuild"/>), не выбран — по стандартному сценарию класса (<see cref="StatBuilds.Standard"/>),
-/// <see cref="StatBuild.Plan"/>, одним действием <see cref="AddStatsAction"/>; но не ниже требований вещей класса своего уровня
-/// (<see cref="StatFloor"/>, справочник — <see cref="GearCatalog.All"/>): вещь своего уровня должна надеваться. Галочка выключена,
-/// сценарий не найден или другого класса, стандарт «под вещи» без требований вещей — ничего (вложенное не вынуть). Вне боя, не посреди другого дела и разговора с NPC. Не вышло — снова через <see cref="FailPause"/>.
+/// Развитие персонажа: свободные очки характеристик, если включено <see cref="Settings.DevelopSettings.AutoStats"/>, — до требований
+/// вещей класса своего уровня (<see cref="StatFloor"/>, справочник — <see cref="GearCatalog.All"/>; вещь своего уровня должна
+/// надеваться), остальное — в выносливость (<see cref="StatBuild.Plan"/>), одним действием <see cref="AddStatsAction"/>. Галочка
+/// выключена или требований вещей нет — ничего (вложенное не вынуть). Вне боя, не посреди другого дела и разговора с NPC. Не вышло — снова через <see cref="FailPause"/>.
 /// Игра показывает характеристики с вещами: считаем от своих (<see cref="StatBuild.Own"/>) и вкладываем, только если свои и свободные
 /// сходятся с уровнем (<see cref="StatBuild.Total"/>) — иначе бонус не тот (комплект, баф, свойство без текста) или уровень и очки
 /// пришли разными пакетами и снимок между ними. И только когда уровень, очки, характеристики и надетое не менялись <see cref="Steady"/>:
@@ -30,7 +29,7 @@ namespace Notes.Core.Brain;
 /// учёбы — окно закрывается.
 /// </para>
 /// </summary>
-public sealed class DevelopBehavior(Func<StatBuilds>? builds = null) : IBehavior, IMultiStepBehavior, IWatchingBehavior
+public sealed class DevelopBehavior : IBehavior, IMultiStepBehavior, IWatchingBehavior
 {
     /// <summary>Что учить: уровень <see cref="Level"/> скилла <see cref="Goal"/>; <see cref="Saving"/> — не хватает духа или денег (копим).</summary>
     public sealed record SkillStep(TeachSkill Goal, int Level, SkillNeed? Need, string? Saving);
@@ -45,7 +44,6 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null) : IBehavior
     // Сколько снимок должен держаться: вещь сменили — надетое в снимке сразу новое, а характеристики сервер присылает следом
     private static readonly TimeSpan Steady = TimeSpan.FromSeconds(3);
 
-    private readonly Func<StatBuilds> _builds = builds ?? (() => StatBuilds.Default);
     private GameAction? _sent;
     private SkillStep? _learn;
     private Stage _stage;
@@ -127,17 +125,8 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null) : IBehavior
         if (c.Now - _seenAt < Steady)
             return Not(Wait($"жду, пока характеристики устоятся ({Steady.TotalSeconds:0} с после смены вещей, уровня или очков)"));
 
-        var all = _builds();
-        var id = c.Settings.Develop.StatBuild;
-        var chosen = id.Length > 0 ? all.Find(id) : null;
-        if (id.Length > 0 && chosen is null)
-            return Refuse(c, "develop-no-build", all.Problem ?? $"сценария «{id}» нет");
         if (w.Host.Class is not { } cls)
             return Refuse(c, "develop-class", "класс персонажа неизвестен");
-        if ((chosen ?? all.Standard(cls)) is not { } build)
-            return Refuse(c, "develop-no-build", all.Problem ?? "стандартного сценария класса нет");
-        if (w.Host.Class != build.Class)
-            return Refuse(c, "develop-class", $"сценарий «{build.Name}» для другого класса");
         var own = StatBuild.Own(stats, w.Equipment, c.Catalog?.Invoke()?.Addons);
         if (own is null || own.Vitality + own.Energy + own.Strength + own.Agility + free != StatBuild.Total(w.Host.Level))
         {
@@ -147,34 +136,30 @@ public sealed class DevelopBehavior(Func<StatBuilds>? builds = null) : IBehavior
                   + $" не сходятся с уровнем {w.Host.Level} (должно быть {StatBuild.Total(w.Host.Level)})");
         }
         var floor = StatFloor.For(c.Catalog?.Invoke()?.All?.Invoke(), cls, c.RewardGear);
-        if (build.GearOnly && !floor.Known)
+        if (floor.Stats(w.Host.Level) is not { } need)
             return Refuse(c, "develop-gear", StatSheet.GearUnknown);
-        var add = build.Plan(w.Host.Level, own, free, floor.Stats(w.Host.Level));
-        if (add.Vitality + add.Energy + add.Strength + add.Agility == 0)
-            return Not(new DevelopNote($"По сценарию «{build.Name}» сейчас вкладывать нечего", DevelopNoteKind.Idle));
+        var add = StatBuild.Plan(own, free, need);
         var action = new AddStatsAction(add.Vitality, add.Energy, add.Strength, add.Agility);
         if (c.Send(action) != SubmitStatus.Sent)
             return Not(Wait("игра занята — пробую снова"));
         _sent = action;
-        var gear = GearNote(floor, build, w.Host.Level, add);
+        var gear = GearNote(floor, w.Host.Level, add);
         Note = new DevelopNote($"Вкладываю: {StatBuild.Text(add)}{gear}", DevelopNoteKind.Doing);
-        c.Log.Info($"Вкладываю очки по сценарию «{build.Name}»: {StatBuild.Text(add)}{gear}");
+        c.Log.Info($"Вкладываю очки: {StatBuild.Text(add)}{gear}");
         Status = $"вкладываю очки: {StatBuild.Text(add)}";
         return true;
     }
 
     /// <summary>
-    /// « — под вещи: ловкость до 62 («Лук» 20-го ур.), остальное — в выносливость»: требования выше сценария, в которые идут очки
+    /// « — под вещи: ловкость до 62 («Лук» 20-го ур.), остальное — в выносливость»: требования вещей, в которые идут очки
     /// <paramref name="add"/>; нет — пусто.
     /// </summary>
-    public static string GearNote(StatFloor floor, StatBuild build, int level, HostStats add)
+    public static string GearNote(StatFloor floor, int level, HostStats add)
     {
-        var needs = floor.Over(build, level).Where(n => StatBuild.Of(add, n.Stat) > 0).ToList();
+        var needs = floor.At(level).Where(n => StatBuild.Of(add, n.Stat) > 0).ToList();
         if (needs.Count == 0)
             return "";
-        var rest = build.Steps.LastOrDefault(s => s.FromLevel <= level)?.Rest is { } r && StatBuild.Of(add, r) > 0 && needs.All(n => n.Stat != r)
-            ? $", остальное — в {(r == Stat.Strength ? "силу" : StatFloor.StatName(r))}"
-            : "";
+        var rest = StatBuild.Of(add, StatBuild.Rest) > 0 && needs.All(n => n.Stat != StatBuild.Rest) ? ", остальное — в выносливость" : "";
         return $" — под вещи: {StatFloor.Text(needs, level)}{rest}";
     }
 

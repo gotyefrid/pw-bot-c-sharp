@@ -67,8 +67,8 @@ public class SettingsTests
         Assert.False(s.Route.ChooseTravel);
     }
 
-    // «Вкладывать очки сам»: по умолчанию выключено; старый файл со сценарием — включено (бот вкладывал), без сценария — нет;
-    // выключенное со сценарием так и сохраняется
+    // «Вкладывать очки сам»: по умолчанию выключено; старый файл с выбранным сценарием (выбора больше нет) — включено (бот вкладывал),
+    // без сценария — нет; старый ключ в файл не пишется
     [Fact]
     public void AutoStats_DefaultOff_OldFileWithBuildOn()
     {
@@ -78,8 +78,8 @@ public class SettingsTests
         Assert.False(SettingsJson.Parse("""{ "develop": { "statBuild": "barbarian-tank", "autoStats": false } }""").Develop.AutoStats);
 
         var s = new BotSettings();
-        s.Develop.StatBuild = "barbarian-tank";
         Assert.False(SettingsJson.Parse(SettingsJson.Serialize(s)).Develop.AutoStats);
+        Assert.DoesNotContain("statBuild", SettingsJson.Serialize(SettingsJson.Parse("""{ "develop": { "statBuild": "barbarian-tank" } }""")));
         s.Develop.AutoStats = true;
         Assert.Contains("\"autoStats\": true", SettingsJson.Serialize(s));
         Assert.True(SettingsJson.Parse(SettingsJson.Serialize(s)).Develop.AutoStats);

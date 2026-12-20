@@ -81,7 +81,7 @@ public sealed class BotSettings
     /// <summary>Лечение и воскрешение участников пати (лекарь: жрец, мистик).</summary>
     public PartyHealSettings PartyHeal { get => _partyHeal; set => Part(ref _partyHeal, value); }
 
-    /// <summary>Развитие персонажа: сценарий очков характеристик.</summary>
+    /// <summary>Развитие персонажа: очки характеристик и скиллы.</summary>
     public DevelopSettings Develop { get => _develop; set => Part(ref _develop, value); }
 
     /// <summary>Группа вкладок: собираются в пати и держат её (режим «Выполнение квестов»).</summary>
@@ -191,7 +191,6 @@ public sealed class BotSettings
         Walk ??= new();
         PartyHeal ??= new();
         Develop ??= new();
-        Develop.StatBuild = Develop.StatBuild?.Trim() ?? "";
         Develop.Migrate();
         Develop.SkillLimits = SkillLimit.Clean(Develop.SkillLimits);
         PartyHeal.Rows = HealRow.Clean(PartyHeal.Rows);
@@ -951,12 +950,13 @@ public sealed class DevelopSettings : SettingsPart
     [JsonIgnore]
     public bool AutoStats { get => _autoStats == true; set => Set(ref _autoStats, value); }
 
-    private string _statBuild = "";
-    /// <summary>Сценарий очков характеристик (id из stat-builds.jsonc); пусто — стандартный сценарий класса (<see cref="Brain.Develop.StatBuilds.Standard"/>).</summary>
-    public string StatBuild { get => _statBuild; set => Set(ref _statBuild, value); }
+    // Старый ключ выбранного сценария очков (сценарий теперь один): только прочитать — для Migrate, в файл не пишется
+    private bool _hadBuild;
+    [JsonProperty("statBuild")]
+    private string? OldStatBuild { set => _hadBuild = value?.Trim().Length > 0; }
 
     /// <summary>Настройки до галочки: сценарий был выбран — бот вкладывал сам, галочка включена.</summary>
-    internal void Migrate() => _autoStats ??= _statBuild.Length > 0;
+    internal void Migrate() => _autoStats ??= _hadBuild;
 
     private bool _autoSkills;
     /// <summary>Учить скиллы класса самому: всё, что можно выучить сейчас, кроме ограничений <see cref="SkillLimits"/>.</summary>

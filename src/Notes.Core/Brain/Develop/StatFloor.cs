@@ -20,8 +20,7 @@ public sealed record StatNeed(Stat Stat, int Value, GearInfo Gear)
 /// Пол очков «под вещи»: на уровне L по каждой характеристике — наибольшее требование среди вещей справочника, которые класс носит
 /// (<see cref="QuestRewards.Suits"/>: оружие своей группы, броня своего вида или для всех, украшения) и которые можно надеть на L
 /// (уровень вещи не выше L). Требование, которое прыгает быстрее 5 очков за уровень, набирается заранее (<see cref="StatNeed"/>).
-/// Цель бота — наибольшее из сценария и пола; очков на всё не хватает — сначала пол (<see cref="StatBuild.Plan"/>). Стандарт класса без
-/// очков в steps (<see cref="StatBuild.GearOnly"/>) — только пол, остальное — в rest.
+/// Цель бота — ровно пол, остальное — в выносливость (<see cref="StatBuild.Plan"/>).
 /// <para>
 /// Вещь «под другую раскачку» не в счёт: ей нужна характеристика, которой не требует почти ни одна вещь класса (меньше
 /// <see cref="MainShare"/> вещей с требованиями) — у лучника лук с выносливостью 92 на 30-м, броня с интеллектом 89 на 70-м: ради
@@ -52,7 +51,7 @@ public sealed class StatFloor
 
     private static readonly Stat[] All = [Stat.Strength, Stat.Agility, Stat.Vitality, Stat.Energy];
 
-    /// <summary>Пола нет: цель — только сценарий.</summary>
+    /// <summary>Пола нет: вкладывать не по чему.</summary>
     public static readonly StatFloor None = new(null, []);
 
     // [уровень][характеристика] — требование на этом уровне (с набором заранее); null у всего массива — пола нет
@@ -160,13 +159,6 @@ public sealed class StatFloor
         var needs = At(level);
         int Of(Stat s) => needs.FirstOrDefault(n => n.Stat == s)?.Value ?? StatBuild.Start;
         return new HostStats(Of(Stat.Vitality), Of(Stat.Energy), Of(Stat.Strength), Of(Stat.Agility));
-    }
-
-    /// <summary>Требования выше сценария на уровне <paramref name="level"/>: из-за них бот вкладывает не по сценарию.</summary>
-    public IReadOnlyList<StatNeed> Over(StatBuild build, int level)
-    {
-        var plain = StatSheet.Expected(build, level);
-        return At(level).Where(n => n.Value > StatBuild.Of(plain, n.Stat)).ToList();
     }
 
     /// <summary>

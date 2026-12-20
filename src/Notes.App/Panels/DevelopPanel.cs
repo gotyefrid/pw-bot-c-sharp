@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Media;
@@ -12,9 +11,8 @@ using Notes.Core.World;
 namespace Notes.App.Panels;
 
 /// <summary>
-/// «Развитие»: какие сценарии очков у персонажа — «не выбран» и сценарии его класса (класса ещё не знаем — все). Выбранный,
-/// которого нет в файле или он другого класса, остаётся в списке с пометкой. Как бот распределит очки (<see cref="StatSheet"/>) — в окне
-/// «Подробнее» (только смотреть). Скиллы: галочка «Учить скиллы сам» и строка, что бот делает со скиллами (<see cref="SkillState"/>).
+/// «Развитие»: галочка «Вкладывать очки сам»; как бот распределит очки — под вещи класса, остальное в выносливость
+/// (<see cref="StatSheet"/>) — в окне «Подробнее» (только смотреть). Скиллы: галочка «Учить скиллы сам» и строка, что бот делает со скиллами (<see cref="SkillState"/>).
 /// </summary>
 public sealed class DevelopPanel : ObservableObject
 {
@@ -30,8 +28,6 @@ public sealed class DevelopPanel : ObservableObject
     private readonly Func<DevelopNote?> _note;
     private readonly Func<DevelopNote?> _skillNote;
     private readonly Func<(IReadOnlyList<GearInfo> All, Core.Profiles.RewardGearData Classes)?> _gear;
-    private bool _syncing;
-    private int? _class;
     private string? _shown;
 
     public DevelopPanel(Func<BotSettings> settings, Action edited, Func<WorldState?>? world = null,
@@ -46,11 +42,8 @@ public sealed class DevelopPanel : ObservableObject
         _note = note ?? (() => null);
         _skillNote = skillNote ?? (() => null);
         _gear = gear ?? (() => null);
-        Fill();
         Refresh();
     }
-
-    public sealed record BuildChoice(string Value, string Title);
 
     /// <summary>Строка характеристики: числа текстом («—» — не знаем), полоски «свои» и «свои с прибавкой» в долях итога.</summary>
     public sealed record StatRow(string Name, Brush Color, string Game, string Own, string Target, string Add, bool Adds, string Final,
@@ -59,8 +52,6 @@ public sealed class DevelopPanel : ObservableObject
     public sealed record LevelRow(string Level, string Strength, string Agility, string Vitality, string Energy, string Total, bool Current);
 
     public sealed record ChartLine(PointCollection Points, Brush Color, string Name, double LabelY);
-
-    public ObservableCollection<BuildChoice> StatBuilds { get; } = new();
 
     public bool AutoStats
     {
@@ -72,20 +63,6 @@ public sealed class DevelopPanel : ObservableObject
             _settings().Develop.AutoStats = value;
             _edited();
             OnPropertyChanged();
-            Refresh();
-        }
-    }
-
-    // Пока список пересобирается — null: окно, сбросив выбор, перечитает его после пересборки (как у банок)
-    public string? StatBuild
-    {
-        get => _syncing ? null : _settings().Develop.StatBuild;
-        set
-        {
-            if (_syncing || value is null || value == _settings().Develop.StatBuild)
-                return;
-            _settings().Develop.StatBuild = value;
-            _edited();
             Refresh();
         }
     }
@@ -132,7 +109,8 @@ public sealed class DevelopPanel : ObservableObject
 
     // ---- как бот распределит очки ----
 
-    public bool HasBuild { get; private set; }
+    /// <summary>Расчёт есть: класс и требования вещей известны.</summary>
+    public bool HasPlan { get; private set; }
     /// <summary>Персонаж подключён: есть «сейчас».</summary>
     public bool HasNow { get; private set; }
     public string Title { get; private set; } = "";
@@ -159,43 +137,33 @@ public sealed class DevelopPanel : ObservableObject
     /// <summary>Выбор в окне ← настройки (сменился персонаж).</summary>
     public void Rebind()
     {
-        Fill();
         OnPropertyChanged(nameof(AutoStats));
-        OnPropertyChanged(nameof(StatBuild));
         OnPropertyChanged(nameof(AutoSkills));
         OnPropertyChanged(nameof(KeepMoney));
         Refresh();
     }
 
-    /// <summary>Класс персонажа ← снимок.</summary>
-    public void Observe(WorldState w)
-    {
-        if (w.Host.Class != _class)
-        {
-            _class = w.Host.Class;
-            Fill();
-        }
-        Refresh();
-    }
+    /// <summary>Персонаж ← снимок.</summary>
+    public void Observe(WorldState w) => Refresh();
 
     /// <summary>Пересчитать «как распределит» (снимок, настройки, строка бота); не изменилось — окно не трогаем.</summary>
     public void Refresh()
     {
         var gear = _gear();
-        var sheet = StatSheet.Make(Core.Brain.Develop.StatBuilds.Default, _settings().Develop, _world(), _addons(), _running(), _note(), gear?.All, gear?.Classes);
+        var sheet = StatSheet.Make(_settings().Develop, _world(), _addons(), _running(), _note(), gear?.All, gear?.Classes);
         var skill = !_settings().Develop.AutoSkills ? new DevelopNote("Выключено — скиллы учите сами", DevelopNoteKind.Idle)
             : !_running() ? new DevelopNote("Бот стоит — скиллы учу только в работе", DevelopNoteKind.Idle)
             : _skillNote() ?? new DevelopNote("Скиллы: жду своей очереди (вне боя и разговора с NPC)", DevelopNoteKind.Waiting);
-        var key = string.Join("|", KeepMoneyHint, skill.Text, skill.Kind, sheet.Title, sheet.Problem, sheet.Level, sheet.Free, sheet.OwnUnknown, sheet.Next, sheet.Note,
+        var key = string.Join("|", KeepMoneyHint, skill.Text, skill.Kind, sheet.Problem, sheet.Level, sheet.Free, sheet.OwnUnknown, sheet.Next, sheet.Note,
             string.Join(";", sheet.Lines), string.Join(";", sheet.Levels));
         if (key == _shown)
             return;
         _shown = key;
 
         (SkillState, SkillKind) = (skill.Text, skill.Kind);
-        HasBuild = sheet.Build is not null;
+        HasPlan = sheet.Floor.Known;
         HasNow = sheet.Level is not null;
-        Title = sheet.Build is null ? "" : sheet.Title;
+        Title = HasPlan ? StatSheet.Title : "";
         Problem = sheet.Problem;
         Note = sheet.Note.Text;
         NoteKind = sheet.Note.Kind;
@@ -235,12 +203,12 @@ public sealed class DevelopPanel : ObservableObject
             l.Own is null ? $"{l.Final}" : add > 0 ? $"{own} +{add} / {l.Final}" : $"{own} / {l.Final}");
     }
 
-    // Линии характеристик по уровням 1…105 (по сценарию) и отметка уровня персонажа
+    // Линии характеристик по уровням 1…105 и отметка уровня персонажа
     private static (IReadOnlyList<ChartLine>, double, string) Draw(StatSheet sheet)
     {
-        if (sheet.Build is not { } build)
+        if (!sheet.Floor.Known)
             return ([], double.NaN, "");
-        var all = Enumerable.Range(1, StatSheet.MaxLevel).Select(level => StatSheet.Expected(build, level, sheet.Floor)).ToList();
+        var all = Enumerable.Range(1, StatSheet.MaxLevel).Select(level => StatSheet.Expected(level, sheet.Floor)).ToList();
         var top = Math.Max(1, all.Max(s => Math.Max(Math.Max(s.Strength, s.Agility), Math.Max(s.Vitality, s.Energy))));
         double X(int level) => ChartLeft + (level - 1) / (double)(StatSheet.MaxLevel - 1) * (ChartWidth - ChartLeft - ChartRight);
         double Y(int value) => ChartTop + (1 - value / (double)top) * (ChartHeight - ChartTop - ChartBottom);
@@ -251,34 +219,5 @@ public sealed class DevelopPanel : ObservableObject
             return new ChartLine(points, Colors[l.Stat], l.Name.ToLowerInvariant(), Y(l.Final) - 14);
         }).ToList();
         return sheet.Level is { } level ? (lines, X(Math.Min(level, StatSheet.MaxLevel)), $"{level} — вы здесь") : (lines, double.NaN, "");
-    }
-
-    private void Fill()
-    {
-        Fill(StatBuilds, nameof(StatBuild), "Не выбран — стандарт класса", _settings().Develop.StatBuild,
-            Core.Brain.Develop.StatBuilds.Default.All.Select(b => (b.Id, b.Name, b.Class)));
-    }
-
-    private void Fill(ObservableCollection<BuildChoice> target, string property, string none, string chosen, IEnumerable<(string Id, string Name, int Class)> builds)
-    {
-        var all = builds.ToList();
-        var list = new List<BuildChoice> { new("", none) };
-        list.AddRange(all.Where(b => _class is null || b.Class == _class).Select(b => new BuildChoice(b.Id, b.Name)));
-        if (chosen.Length > 0 && list.All(c => c.Value != chosen))
-            list.Add(new BuildChoice(chosen, all.FirstOrDefault(b => b.Id == chosen) is { Id: not null } other ? $"{other.Name} — другой класс" : $"{chosen} — нет в файле"));
-        if (list.SequenceEqual(target))
-            return;
-        _syncing = true;
-        try
-        {
-            target.Clear();
-            foreach (var choice in list)
-                target.Add(choice);
-        }
-        finally
-        {
-            _syncing = false;
-        }
-        OnPropertyChanged(property);
     }
 }

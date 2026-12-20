@@ -20,7 +20,7 @@
           <TextBlock Text="{Binding Problem}" TextWrapping="Wrap" FontSize="12" Foreground="#9A6206" Margin="0,4,0,0"
                      Visibility="{Binding HasProblem, Converter={StaticResource DevelopVisible}}" />
 
-          <StackPanel Visibility="{Binding HasBuild, Converter={StaticResource DevelopVisible}}">
+          <StackPanel Visibility="{Binding HasPlan, Converter={StaticResource DevelopVisible}}">
             <!-- К 105-му: четыре плашки -->
             <TextBlock Text="К 105-му уровню будет (свои, без вещей)" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource MutedText}" Margin="0,12,0,5" />
             <ItemsControl ItemsSource="{Binding Rows}">
@@ -41,7 +41,7 @@
               </ItemsControl.ItemTemplate>
             </ItemsControl>
 
-            <!-- Сейчас: в игре / свои / по сценарию / вложу -->
+            <!-- Сейчас: в игре / свои / цель / вложу -->
             <StackPanel Visibility="{Binding HasNow, Converter={StaticResource DevelopVisible}}">
               <TextBlock Text="{Binding Now, StringFormat=Сейчас · {0}}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource MutedText}" Margin="0,14,0,5" />
               <Border Background="#F7F8FB" Padding="6,3">
@@ -55,7 +55,7 @@
                   </Grid.ColumnDefinitions>
                   <TextBlock Grid.Column="1" Text="в игре" HorizontalAlignment="Right" />
                   <TextBlock Grid.Column="2" Text="свои" HorizontalAlignment="Right" />
-                  <TextBlock Grid.Column="3" Text="по сценарию" HorizontalAlignment="Right" />
+                  <TextBlock Grid.Column="3" Text="цель" HorizontalAlignment="Right" />
                   <TextBlock Grid.Column="4" Text="вложу" HorizontalAlignment="Right" />
                 </Grid>
               </Border>

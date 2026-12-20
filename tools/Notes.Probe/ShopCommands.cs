@@ -181,8 +181,8 @@ internal static class ShopCommands
         return 0;
     }
     /// <summary>
-    /// Очки «под вещи» (<see cref="StatFloor"/>): для стандартного сценария класса перса (или класса из аргумента) по уровням — сценарий,
-    /// пол (наибольшие требования вещей класса не выше уровня и какая вещь) и что вложит бот; вещи «под другую раскачку», которые не в
+    /// Очки «под вещи» (<see cref="StatFloor"/>) для класса перса (или класса из аргумента) по уровням: пол (наибольшие требования вещей
+    /// класса не выше уровня и какая вещь), что вложит бот и влезает ли пол в очки уровня; вещи «под другую раскачку», которые не в
     /// счёт. statfloor [КЛАСС]. Только чтение.
     /// </summary>
     public static int StatFloors(ServerProfile profile, GameProcess game, string[] args)
@@ -196,25 +196,35 @@ internal static class ShopCommands
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var gear = shops.AllGear();
         Console.WriteLine($"Вещей в справочнике: {gear.Count} (прочитано за {watch.ElapsedMilliseconds} мс)");
-        if (cls is not { } c || StatBuilds.Default.Standard(c) is not { } build)
+        if (cls is not { } c)
         {
-            Console.WriteLine("Класс неизвестен или у него нет стандартного сценария");
+            Console.WriteLine("Класс неизвестен");
             return 1;
         }
         var floor = StatFloor.Make(gear, c, profile.Data.RewardGear);
-        Console.WriteLine($"Класс {PlayerClasses.Name(c)}, сценарий «{build.Name}». Сила/ловкость/выносливость/интеллект:");
+        if (!floor.Known)
+        {
+            Console.WriteLine($"Класс {PlayerClasses.Name(c)}: что носит класс, профиль не знает (rewardGear) — пола нет, бот не вкладывает");
+            return 1;
+        }
+        // Влезает: на каждом уровне пол не больше своих очков уровня
+        var over = Enumerable.Range(1, StatFloor.MaxLevel).Where(l => Sum(floor.Stats(l)!) > StatBuild.Total(l)).ToList();
+        Console.WriteLine(over.Count == 0
+            ? $"Класс {PlayerClasses.Name(c)}: пол влезает в очки на всех уровнях 1–{StatFloor.MaxLevel}"
+            : $"Класс {PlayerClasses.Name(c)}: пол НЕ влезает в очки на {over.Count} уровнях (с {over[0]}-го: нужно {Sum(floor.Stats(over[0])!)} из {StatBuild.Total(over[0])})");
+        Console.WriteLine("Сила/ловкость/выносливость/интеллект, очков нужно / есть:");
         foreach (var level in new[] { 1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100, 105 })
         {
-            var plain = StatSheet.Expected(build, level);
-            var withFloor = StatSheet.Expected(build, level, floor);
-            var f = floor.Stats(level);
-            static string Row(HostStats? s) => s is null ? "—" : $"{s.Strength,3}/{s.Agility,3}/{s.Vitality,3}/{s.Energy,3}";
-            Console.WriteLine($"{level,3}: сценарий {Row(plain)}  пол {Row(f)}  бот {Row(withFloor)}"
-                              + (floor.Over(build, level) is { Count: > 0 } over ? "  выше сценария: " + StatFloor.Text(over, level) : ""));
+            var f = floor.Stats(level)!;
+            static string Row(HostStats s) => $"{s.Strength,3}/{s.Agility,3}/{s.Vitality,3}/{s.Energy,3}";
+            Console.WriteLine($"{level,3}: пол {Row(f)} ({Sum(f)}/{StatBuild.Total(level)})  бот {Row(StatSheet.Expected(level, floor))}"
+                              + (floor.At(level) is { Count: > 0 } needs ? "  " + StatFloor.Text(needs, level) : ""));
         }
         Console.WriteLine($"Не в счёт («под другую раскачку»): {floor.Skipped.Count}");
         foreach (var g in floor.Skipped.OrderBy(g => g.Level).Take(40))
             Console.WriteLine($"  {g.Level,3} ур. «{g.Name}» (tid {g.Tid}): сила {g.Strength}, ловкость {g.Agility}, выносливость {g.Vitality}, интеллект {g.Energy}");
         return 0;
     }
+
+    private static int Sum(HostStats s) => s.Strength + s.Agility + s.Vitality + s.Energy;
 }

@@ -63,16 +63,15 @@ MSB3027 при сборке — `Notes.exe` занят запущенным бо
 
 Обслуживание и развитие (в «Выполнении квестов» и «Бить мобов», вне боя): ремонт и банк из сумки (`RepairBehavior`, `StashBehavior`),
 продажа по списку (`SellBehavior`), «надеть лучшее» (`WearBestBehavior`, сравнение — `GearCompare`), банки до «держать»
-(`PotionStockBehavior`, торговцы карты — `BrainContext.Vendors`), развитие (`DevelopBehavior`). Очки — при галочке «Вкладывать очки сам» (`AutoStats`) по `Builds/stat-builds.jsonc`
-(сценарий не выбран — `…-standard` класса; поверх любого — требования вещей класса из справочника клиента, `StatFloor`, Probe
-`statfloor`; стандарты — только «под вещи», остальное в выносливость; что покажет окно «Развитие» и «Подробнее» — `StatSheet`,
-строка «почему не вкладываю» — `DevelopBehavior.Note`),
+(`PotionStockBehavior`, торговцы карты — `BrainContext.Vendors`), развитие (`DevelopBehavior`). Очки — при галочке «Вкладывать очки сам» (`AutoStats`), у всех классов одинаково: требования
+вещей своего класса из справочника клиента (`StatFloor`, будущую вещь — заранее; что носит класс — `rewardGear` профиля), остальное
+в выносливость (`StatBuild.Plan`); Probe `statfloor`; что покажет окно «Развитие» и «Подробнее» — `StatSheet`, строка «почему не
+вкладываю» — `DevelopBehavior.Note`;
 от своих характеристик (в памяти — с вещами, бонус надетого вычитается) и только если свои + свободные = 20 + 5·(L−1) и снимок
 устоялся: вложенное не вынуть. Скиллы — при галочке «Учить скиллы сам» (`AutoSkills`) все скиллы класса (`SkillsOfClass`: класс
 описания — `skill.learn.class` профиля, Probe `skillclass`), кроме «Ограничений» (`SkillLimits`: 0 — не учить, N — не выше); выбор —
 `DevelopBehavior.NextSkill`, строка в окне — `DevelopBehavior.SkillNote`. Требования (уровень, дух, деньги, книга) — из таблиц
-описания скилла в `elementskill.dll` (`SkillNeedReader`, `skill.learn` профиля, Probe `skillneed`). Файл в папке `builds` рядом с
-ботом важнее вшитого.
+описания скилла в `elementskill.dll` (`SkillNeedReader`, `skill.learn` профиля, Probe `skillneed`).
 
 ## Нельзя
 

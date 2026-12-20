@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Brain.Develop;
+using Notes.Core.Profiles;
 using Notes.Core.Settings;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
@@ -8,40 +9,41 @@ using Xunit;
 
 namespace Notes.Tests.Brain;
 
-// Окно «Развитие»: тот же расчёт, что у бота. Пример — воин со сценарием «Вар стандарт» прежних чисел (на 105-м 300/150/85/5, ровно по
-// уровням) 47-го с 5 свободными (свои — сетка 46-го: 132/67/41/5)
+// Окно «Развитие»: тот же расчёт, что у бота. Пример — воин 47-го с 5 свободными (свои 132/67/41/5); его мечи: 47-го — сила 135,
+// ловкость 69; 105-го — 300 и 150
 public sealed class StatSheetTests
 {
-    private static readonly StatBuilds Builds = StatBuilds.Parse("""
-        [ { "id": "warrior-standard", "name": "Вар стандарт", "class": 0,
-            "steps": [ { "fromLevel": 1, "everyLevels": 104, "strength": 295, "agility": 145, "rest": "vitality" } ] },
-          { "id": "barbarian-tank", "name": "Оборотень: танк, тяжёлая броня", "class": 4,
-            "steps": [ { "fromLevel": 1, "everyLevels": 2, "agility": 1, "strength": 5, "rest": "vitality" } ] } ]
-        """);
     private const uint RingTid = 700;
+    private static readonly RewardGearData ClassGear = new() { HeavyArmor = [127], HeavyClasses = [0], ClassWeapons = new() { [0] = [1] } };
+    private static readonly List<GearInfo> Gear = [Sword(1, 47, 135, 69), Sword(2, 105, 300, 150)];
     private readonly FakeWorld _world = new() { Class = 0, Level = 47, StatPoints = 5, Stats = new HostStats(41, 5, 132, 67) };
     private readonly DevelopSettings _settings = new() { AutoStats = true };
     private Dictionary<uint, string[]> _addons = new() { [RingTid] = ["Сила +5"] };
 
-    private StatSheet Sheet(bool world = true, bool running = true, DevelopNote? note = null, bool catalog = true)
-        => StatSheet.Make(Builds, _settings, world ? _world.Snapshot() : null,
-            catalog ? item => _addons.TryGetValue(item.Tid, out var texts) ? texts : [] : null, running, note);
+    private static GearInfo Sword(uint tid, int level, int strength, int agility)
+        => new(tid, "Меч", GearKind.Weapon, 0) { Group = 1, Level = level, Classes = 1, Strength = strength, Agility = agility };
+
+    private StatSheet Sheet(bool world = true, bool running = true, DevelopNote? note = null, bool catalog = true, bool gear = true)
+        => StatSheet.Make(_settings, world ? _world.Snapshot() : null,
+            catalog ? item => _addons.TryGetValue(item.Tid, out var texts) ? texts : [] : null, running, note, gear ? Gear : null, ClassGear);
 
     private static int?[] Column(StatSheet sheet, System.Func<StatLine, int?> pick) => sheet.Lines.Select(pick).ToArray();
+
+    private const string Next47 = "сила +3, ловкость +2 — под вещи: сила до 135 («Меч» 47-го ур.), ловкость до 69 («Меч» 47-го ур.)";
 
     [Fact]
     public void Warrior47_OwnTargetAddFinal()
     {
         var sheet = Sheet();
 
-        Assert.Equal("«Вар стандарт» — стандарт класса", sheet.Title);
+        Assert.Null(sheet.Problem);
         Assert.Equal(["Сила", "Ловкость", "Выносливость", "Интеллект"], sheet.Lines.Select(l => l.Name));
         Assert.Equal([132, 67, 41, 5], Column(sheet, l => l.Own));
         Assert.Equal([135, 69, 41, 5], Column(sheet, l => l.Target));
         Assert.Equal([3, 2, 0, 0], Column(sheet, l => l.Add));
         Assert.Equal([300, 150, 85, 5], Column(sheet, l => l.Final));
-        Assert.Equal("сила +3, ловкость +2", sheet.Next);
-        Assert.Equal("сила +3, ловкость +1, выносливость +1", sheet.PerLevel);
+        Assert.Equal(Next47, sheet.Next);
+        Assert.Equal("выносливость +5", sheet.PerLevel);
         Assert.Equal((47, 5), (sheet.Level, sheet.Free));
     }
 
@@ -55,6 +57,7 @@ public sealed class StatSheetTests
         var last = sheet.Levels.Last();
         Assert.Equal((300, 150, 85, 5, 540), (last.Strength, last.Agility, last.Vitality, last.Energy, last.Total));
         Assert.Equal((5, 5, 5, 5), (sheet.Levels[0].Strength, sheet.Levels[0].Agility, sheet.Levels[0].Vitality, sheet.Levels[0].Energy));
+        Assert.All(sheet.Levels, l => Assert.Equal(StatBuild.Total(l.Level), l.Total));
     }
 
     // Кольцо «Сила +5»: в игре 137, свои 132 — вкладывает от своих
@@ -68,7 +71,7 @@ public sealed class StatSheetTests
 
         Assert.Equal([137, 67, 41, 5], Column(sheet, l => l.Game));
         Assert.Equal([132, 67, 41, 5], Column(sheet, l => l.Own));
-        Assert.Equal("сила +3, ловкость +2", sheet.Next);
+        Assert.Equal(Next47, sheet.Next);
     }
 
     // Свойства вещей ещё не прочитать — своих не знаем, «вложу» не показываем
@@ -85,35 +88,16 @@ public sealed class StatSheetTests
         Assert.Equal([135, 69, 41, 5], Column(sheet, l => l.Target));
     }
 
-    // До подключения: выбранный сценарий — итог и таблица, без «сейчас»; не выбран — класса не знаем, сценария нет
+    // До подключения класса не знаем — считать не по чему
     [Fact]
-    public void NoCharacter_OnlyBuildAndTable()
+    public void NoCharacter_Problem()
     {
-        _settings.StatBuild = "warrior-standard";
         var sheet = Sheet(world: false);
 
-        Assert.Equal("«Вар стандарт»", sheet.Title);
-        Assert.Null(sheet.Level);
-        Assert.All(sheet.Lines, l => Assert.Null(l.Target));
-        Assert.Equal([300, 150, 85, 5], Column(sheet, l => l.Final));
-        Assert.Equal(12, sheet.Levels.Count);
-        Assert.DoesNotContain(sheet.Levels, l => l.Current);
-
-        _settings.StatBuild = "";
-        var none = Sheet(world: false);
-        Assert.Null(none.Build);
-        Assert.Contains("когда подключится персонаж", none.Problem);
-    }
-
-    [Fact]
-    public void OtherClassBuild_ShownWithProblem()
-    {
-        _settings.StatBuild = "barbarian-tank";
-        var sheet = Sheet();
-
-        Assert.Equal("сценарий «Оборотень: танк, тяжёлая броня» для другого класса — не вкладываю", sheet.Problem);
-        Assert.All(sheet.Lines, l => Assert.Null(l.Add));
-        Assert.Null(sheet.Next);
+        Assert.Contains("когда подключится персонаж", sheet.Problem);
+        Assert.False(sheet.Floor.Known);
+        Assert.Empty(sheet.Lines);
+        Assert.Empty(sheet.Levels);
     }
 
     // Строка «почему»: галочка выключена → бот стоит → в режиме нет развития → строка поведения
@@ -129,39 +113,11 @@ public sealed class StatSheetTests
         Assert.Equal(new DevelopNote("Очки не трогаю — распределяете сами", DevelopNoteKind.Idle), Sheet(note: doing).Note);
     }
 
-    // «По сценарию» — тот же Plan с нуля: у танка оборотня совпадает с целями Targets
+    // Требований вещей нет — вкладывать не по чему: так и пишем, «вложу» не показываем
     [Fact]
-    public void Expected_MatchesTargets()
+    public void NoGear_Problem()
     {
-        var tank = StatBuilds.Load(null).Find("barbarian-tank")!;
-        foreach (var level in new[] { 2, 13, 21, 60, 105 })
-        {
-            var expected = StatSheet.Expected(tank, level);
-            var targets = tank.Targets(level);
-            Assert.Equal((targets[Stat.Strength], targets[Stat.Agility]), (expected.Strength, expected.Agility));
-            Assert.Equal(StatBuild.Total(level), expected.Strength + expected.Agility + expected.Vitality + expected.Energy);
-        }
-    }
-
-    // Меч 47-го требует ловкость 80 — выше сценария (69): цель и «вложу» — под вещь, строка — почему
-    [Fact]
-    public void GearAboveBuild_TargetAndNextByGear()
-    {
-        var sword = new GearInfo(1, "Меч", GearKind.Weapon, 0) { Group = 1, Level = 47, Classes = 1, Strength = 100, Agility = 80 };
-        var classGear = new Notes.Core.Profiles.RewardGearData { HeavyArmor = [127], HeavyClasses = [0], ClassWeapons = new() { [0] = [1] } };
-
-        var sheet = StatSheet.Make(Builds, _settings, _world.Snapshot(), item => [], true, null, [sword], classGear);
-
-        Assert.Equal([135, 80, 30, 5], Column(sheet, l => l.Target));
-        Assert.Equal([0, 5, 0, 0], Column(sheet, l => l.Add));
-        Assert.Equal("ловкость +5 — под вещи: ловкость до 80 («Меч» 47-го ур.)", sheet.Next);
-    }
-
-    // Стандарт «под вещи» без требований вещей — вкладывать не по чему: так и пишем, «вложу» не показываем
-    [Fact]
-    public void GearOnlyStandard_NoGear_Problem()
-    {
-        var sheet = StatSheet.Make(StatBuilds.Load(null), _settings, _world.Snapshot(), item => [], true, null);
+        var sheet = Sheet(gear: false);
 
         Assert.Equal(StatSheet.GearUnknown, sheet.Problem);
         Assert.Null(sheet.Next);

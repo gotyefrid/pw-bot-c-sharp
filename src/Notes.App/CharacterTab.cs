@@ -958,7 +958,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     public PetsPanel Pets { get; }
     public PotionsPanel Potions { get; }
 
-    /// <summary>Карточка «Развитие»: сценарий очков.</summary>
+    /// <summary>Карточка «Развитие»: очки характеристик и скиллы.</summary>
     public DevelopPanel Develop { get; }
 
     /// <summary>Окно «Ограничения скиллов» и подпись его кнопки в карточке «Развитие».</summary>
