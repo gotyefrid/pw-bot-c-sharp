@@ -12,7 +12,8 @@ namespace Notes.Core.Control;
 /// <summary>
 /// Блок <c>team</c> группы — задания группы с табло (<see cref="TeamBoard"/>) для страницы заданий и ответа канала <c>group</c>:
 /// состояние и фаза общего шага, шаг с ролями (что делает, сколько до места), очередь группы, что группа не берёт, выпавшие,
-/// участники (уровень, в заданиях ли) и таблица «задание × участник» — кому чего не хватает. Только чтение табло.
+/// участники (уровень, в заданиях ли), не общие задания («Задания группы»: кому нужно, у кого нет и почему) и таблица «задание ×
+/// участник» — кому чего не хватает. Только чтение табло.
 /// </summary>
 public static class TeamJson
 {
@@ -57,6 +58,7 @@ public static class TeamJson
         var lost = team.Lost(group).Select(l => l.Reviving(reviver?.Invoke(l.Nick))).ToList();
         var stopped = team.Stopped(group);
         var choice = facts.Count >= 2 ? TeamPlanner.Choose(facts, scope) : null;
+        var uncommon = choice?.Uncommon ?? [];
         var step = task?.Candidate ?? (hold is null ? choice?.Step : null);
         var (state, phase) = task is not null ? (task.Phase == TeamPhase.Gather ? "gather" : "work", task.PhaseText)
             : hold is { Joining: true } ? ("hold", "ждём, пока все войдут в задания — шаг не начинаем")
@@ -90,7 +92,18 @@ public static class TeamJson
             ["members"] = new JArray(nicks.Select(n => FactsOf(n) is { } f
                 ? new JObject { ["nick"] = n, ["inQuests"] = live.Contains(f), ["level"] = f.Level, ["doing"] = f.Doing }
                 : new JObject { ["nick"] = n, ["inQuests"] = false })),
-            ["notTaken"] = new JArray(choice?.NotTaken ?? []),
+            // Не общие — своим списком (uncommon), не в «не берёт»
+            ["notTaken"] = new JArray((choice?.NotTaken ?? []).Where(x => uncommon.All(u => u.Text != x))),
+            ["uncommonCount"] = uncommon.Count,
+            ["uncommon"] = new JArray(uncommon.Take(full ? int.MaxValue : BriefQueue).Select(u => new JObject
+            {
+                ["quest"] = u.Quest,
+                ["name"] = NameOf(u.Title),
+                ["title"] = u.Title,
+                ["need"] = new JArray(u.Need),
+                ["of"] = u.Of,
+                ["lack"] = new JArray(u.Lack),
+            })),
         };
 
         if (step is not null)
@@ -143,12 +156,12 @@ public static class TeamJson
             ["cannot"] = new JArray(c.Roles.Where(r => r.Kind == TeamRoleKind.Cannot).Select(r => $"{r.Nick}: {r.Why}")),
         }));
         if (full)
-            block["quests"] = Matrix(facts, nicks);
+            block["quests"] = Matrix(facts, nicks, uncommon.Select(u => u.Root).ToHashSet());
         return block;
     }
 
     // «Все задания»: строка на задание (по ключу цепочки) из планов и отложенного участников, клетка на участника — что у него с ним
-    private static JArray Matrix(IReadOnlyList<QuestFacts> facts, IReadOnlyList<string> nicks)
+    private static JArray Matrix(IReadOnlyList<QuestFacts> facts, IReadOnlyList<string> nicks, HashSet<int> uncommon)
     {
         var rows = new List<(int Root, int Quest, string Title)>();
         foreach (var f in facts)
@@ -165,6 +178,7 @@ public static class TeamJson
             ["title"] = r.Title,
             ["name"] = NameOf(r.Title),
             ["taken"] = facts.Any(f => f.Journal.Contains(r.Root) || f.Journal.Contains(r.Quest)),
+            ["uncommon"] = uncommon.Contains(r.Root),
             ["cells"] = new JArray(nicks.Select(n => facts.FirstOrDefault(f => Same(f.Nick, n)) is { } f ? Cell(f, r.Root, r.Quest) : new JObject
             {
                 ["nick"] = n,

@@ -306,6 +306,10 @@
         </div>
         <div class="note" id="tLost" hidden></div>
         <div class="note" id="tNotTaken" hidden></div>
+        <div id="tUncommonNow" hidden>
+          <div class="title" style="margin-top:12px">НЕ ОБЩИЕ — ГРУППА НЕ ДЕЛАЕТ</div>
+          <div class="list" id="tUncommonNowList"></div>
+        </div>
         <div class="row" id="tActions" style="margin-top:12px;gap:2px"></div>
       </div>
       <div class="stack">
@@ -450,6 +454,10 @@
       <div class="sect">
         <div class="sect-head"><h3>Ещё не взятые</h3><span class="cnt" id="tOtherCnt">0</span><span class="hint">кто может взять, а кому игра не даёт и почему</span></div>
         <div class="mxwrap" id="tOther"></div>
+      </div>
+      <div class="sect" id="tUncommonSect" hidden>
+        <div class="sect-head"><h3>Не общие — группа не делает</h3><span class="cnt" id="tUncommonCnt">0</span><span class="hint">«Задания группы» на вкладке «Группа»; закрепите или «пройти сейчас» — сделает вся группа</span></div>
+        <div class="list" id="tUncommon"></div>
       </div>
       <div class="sect">
         <div class="sect-head"><h3>Группа не берёт</h3><span class="cnt" id="tSkipCnt">0</span><span class="hint">ждём, пока смогут, или не по уровню младшему</span></div>
@@ -1389,7 +1397,22 @@
       const catchUp = t.catchUp || 0;
       if (catchUp) box.appendChild(tag("догоняем: " + catchUp, "warn"));
       (t.lost || []).forEach(l => box.appendChild(tag(l.nick + ": " + l.why, "red")));
+      if (g.scope && g.scope !== "any") box.appendChild(tag("задания: " + g.scopeText, "blue"));
       if (t.state === "stopped") box.appendChild(tag("группа остановлена", "red"));
+    }
+
+    // Не общее задание: кому нужно, у кого нет и почему; «закрепить» и «сейчас» — его сделает вся группа
+    function uncommonRow(u) {
+      const li = el("div", "li");
+      const left = el("div");
+      left.appendChild(el("div", "name", u.title));
+      left.appendChild(el("div", "meta", "нужно: " + u.need.join(", ") + " (" + u.need.length + " из " + u.of + ")"
+        + (u.lack.length ? " · нет у: " + u.lack.join(", ") : "")));
+      li.appendChild(left);
+      const end = el("div", "end");
+      end.appendChild(acts({ id: u.quest, name: u.name }, ["pin", "now"], "end"));
+      li.appendChild(end);
+      return li;
     }
 
     function renderTeamNow(s) {
@@ -1463,6 +1486,10 @@
       const nt = t.notTaken || [];
       show("tNotTaken", !st && nt.length > 0);
       setText("tNotTaken", nt.length ? "Группа не берёт: " + nt.join("; ") : "");
+      const un = t.uncommon || [];
+      show("tUncommonNow", !st && un.length > 0);
+      clear($("tUncommonNowList"));
+      un.forEach(u => $("tUncommonNowList").appendChild(uncommonRow(u)));
 
       clear($("tActions"));
       if (st && st.quest) {
@@ -1524,7 +1551,9 @@
       table.appendChild(head);
       rows.forEach(q => {
         const tr = el("tr");
-        tr.appendChild(el("td", "qn", q.title));
+        const qn = el("td", "qn", q.title);
+        if (q.uncommon) { qn.appendChild(document.createTextNode(" ")); qn.appendChild(tag("не общее", "warn")); }
+        tr.appendChild(qn);
         q.cells.forEach(c => {
           const td = el("td");
           td.appendChild(tag(c.text, c.tone));
@@ -1546,6 +1575,11 @@
       const t = teamOf(s), g = groupOf(s);
       const rows = t.quests || [];
       const taken = rows.filter(q => q.taken), other = rows.filter(q => !q.taken);
+      const un = t.uncommon || [];
+      show("tUncommonSect", un.length > 0);
+      setText("tUncommonCnt", un.length);
+      clear($("tUncommon"));
+      un.forEach(u => $("tUncommon").appendChild(uncommonRow(u)));
       setText("tTakenCnt", taken.length);
       setText("tOtherCnt", other.length);
       matrix($("tTaken"), taken, g);
@@ -1578,6 +1612,7 @@
       box.appendChild(setRow("Сбор перед боем, м", "Бой и сбор ресурсов начинаются, когда все участники шага не дальше этого от места.", el("span", "chip", String(g.gatherRadius))));
       box.appendChild(setRow("Ждать воскрешения, с", "Погибший ждёт, пока лекарь пати его воскресит, потом встаёт в ближнем городе; 0 — не ждать.", el("span", "chip", String(g.reviveWaitSeconds))));
       box.appendChild(setRow("Ждать вылетевшего, мин", "Группа доделывает шаг и ждёт у последнего NPC; потом идёт без него и пишет в Telegram.", el("span", "chip", String(g.waitMinutes))));
+      box.appendChild(setRow("Задания группы", "Любые — задание хоть у одного делает вся группа; нужные большинству — есть больше чем у половины; только общие — есть у каждого. Закреплённые, «пройти сейчас», с идущим временем и начатые группой делаются всегда; общих нет 30 с — стоп группы и Telegram.", tag(g.scopeText || "любые", g.scope && g.scope !== "any" ? "blue" : "")));
       box.appendChild(setRow("Возвращать лидерство само", "После вылета игра отдаёт лидерство другому — бот возвращает его выбранному лидеру.", tag(g.keepLeader ? "включено" : "выключено", g.keepLeader ? "ok" : "")));
       box.appendChild(el("div", "muted small", "Меняются на вкладке «Группа» окна бота."));
     }

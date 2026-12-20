@@ -236,6 +236,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private bool _teamTicked;
     // Шаг группы, фаза и своя роль — что писали в лог (пишем при смене)
     private string? _teamLine;
+    // Группа, которой уже сказали в лог «не общих заданий N» (одна строка на запуск)
+    private string? _uncommonTold;
     // Ход шага «выполнить» группы (задание, моя роль, ведущий) — что писали в лог; шаг группы на прошлом ходу — для «выполнено у всех»
     private string? _progressLine;
     private (int Root, QuestStepKind Kind)? _teamStepWas;
@@ -1142,11 +1144,22 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             return _task = null;
         }
         _hold = task is null ? _team.Hold(group) : null;
+        var uncommon = _team.Uncommon(group);
+        if (uncommon.Count > 0 && _uncommonTold != group)
+        {
+            _uncommonTold = group;
+            c.Log.Info($"Группа {group}: не общих заданий {uncommon.Count} — группа их не делает («Задания группы»: {TeamScopes.Text(_groups.ScopeOf(group))})");
+        }
+        var onlyUncommon = false;
         if (task is null && members.Count >= 2 && _team.Waiting(group) is { Count: > 0 } waits)
+        {
             (_groupWaits, _groupHolds) = (_facts.Steps.Where(s => waits.Contains(s.Root)).Select(s => s.Quest).ToHashSet(), true);
+            onlyUncommon = waits.All(r => uncommon.Any(u => u.Root == r));
+        }
 
         var line = task is null ? _hold is { } hold ? hold.Joining ? $"жду, пока все войдут в задания: {string.Join(", ", hold.Lost.Select(l => l.Nick))}"
                 : $"жду выпавших: {hold.Names} — новый шаг не начинаю, жду до {hold.Until.ToLocalTime():HH:mm}"
+            : onlyUncommon ? $"общего шага нет — не общие задания ({uncommon.Count}) группа не делает, в одиночку тоже"
             : _groupHolds ? "общего шага нет — задание ждёт, пока его смогут все; его в одиночку не делаю" : null
             : $"шаг — {task.Step.What} ({task.Candidate.Why}), {(task.Phase == TeamPhase.Gather ? "сбор" : "работа")}; я — {(task.RoleOf(me) is { } mine ? mine.Kind == TeamRoleKind.Need ? mine.Name : mine.Text : "рядом")}";
         if (line != _teamLine)
@@ -1869,6 +1882,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         _later.Clear();
         (_rules, _orderSerial, _report, _gameRefused, _nowGoneAt) = (null, -1, null, [], null);
         (_refusedCodes, _teamLine, _task, _mates, _facts, _groupWaits, _groupHolds, _hold) = (new Dictionary<int, uint>(), null, null, [], null, [], false, null);
+        _uncommonTold = null;
         _cards.Clear();
         _credit.Clear();
         _struck.Clear();

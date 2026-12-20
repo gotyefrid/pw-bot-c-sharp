@@ -23,6 +23,27 @@ public class TeamJsonTests
 
     private static TeamStep Kill(int quest) => S(Do, quest) with { At = Spot, Targets = [7] };
 
+    // «Только общие»: не общее — своим списком (кому нужно, у кого нет), не в «не берёт»; в таблице — метка
+    [Fact]
+    public void Uncommon_OwnListAndMarkInTable()
+    {
+        var board = new TeamBoard();
+        board.Publish(M("Альфа", [S(Take, 1), S(Take, 2)]));
+        board.Publish(M("Бета", [S(Take, 1)], refused: [(2, 6)]));
+
+        var block = TeamJson.Build(View("Альфа", "Бета"), board, T0, scope: TeamScope.Common);
+
+        Assert.Equal([1], block["queue"]!.Select(q => (int)q["quest"]!));
+        Assert.Empty((JArray)block["notTaken"]!);
+        var uncommon = block["uncommon"]!.Single();
+        Assert.Equal((2, "2", 2), ((int)uncommon["quest"]!, (string)uncommon["name"]!, (int)uncommon["of"]!));
+        Assert.Equal(["Альфа"], uncommon["need"]!.Select(n => (string)n!));
+        Assert.Equal(["Бета — уже сдано, повторить нельзя"], uncommon["lack"]!.Select(n => (string)n!));
+        Assert.Equal(1, (int)block["uncommonCount"]!);
+        Assert.Equal([false, true], block["quests"]!.OrderBy(q => (int)q["quest"]!).Select(q => (bool)q["uncommon"]!));
+        Assert.Empty((JArray)TeamJson.Build(View("Альфа", "Бета"), board, T0)["uncommon"]!);
+    }
+
     [Fact]
     public void Gather_StepWithRolesDistanceAndCurrentInQueue()
     {

@@ -298,6 +298,8 @@ public class QuestBehaviorTeamTests
         }
 
         Assert.Contains(alpha.Log, e => e.Message.Contains("общих заданий нет: не общих 1") && e.Message.Contains("бот остановлен"));
+        Assert.Single(alpha.Log, e => e.Message == "Группа 1: не общих заданий 1 — группа их не делает («Задания группы»: только общие)");
+        Assert.Contains(alpha.Log, e => e.Message == "Группа 1: общего шага нет — не общие задания (1) группа не делает, в одиночку тоже");
         Assert.DoesNotContain(alpha.Actions.Calls, c => c.StartsWith("npc-hello"));
     }
 

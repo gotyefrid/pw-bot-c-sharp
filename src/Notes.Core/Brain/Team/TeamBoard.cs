@@ -113,6 +113,7 @@ public sealed class TeamBoard
     private readonly Dictionary<string, QuestFacts> _facts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, TeamTask> _tasks = [];
     private readonly Dictionary<string, IReadOnlyCollection<int>> _waiting = [];
+    private readonly Dictionary<string, IReadOnlyList<TeamUncommon>> _uncommon = [];
     // Выпавшие по группам: ник → с какого времени; последние «кто выпал»; ожидание выпавших; где был последний NPC группы
     private readonly Dictionary<string, Dictionary<string, DateTime>> _lostSince = [];
     private readonly Dictionary<string, IReadOnlyList<TeamLost>> _lost = [];
@@ -227,6 +228,7 @@ public sealed class TeamBoard
             _holds.Remove(group);
             var choice = members.Count == 0 || members.Count + waited.Count < 2 ? null : TeamPlanner.Choose(members, scope, started);
             _waiting[group] = choice?.Waiting ?? [];
+            _uncommon[group] = choice?.Uncommon ?? [];
             if (Stops(group, waited.Count == 0 ? choice : null, now, killed ?? stalled))
             {
                 _tasks.Remove(group);
@@ -432,6 +434,13 @@ public sealed class TeamBoard
         stuck.Fired = true;
         _stopped[group] = stuck.Why;
         return true;
+    }
+
+    /// <summary>Не общие задания группы («Задания группы», <see cref="TeamChoice.Uncommon"/>) — по последнему <see cref="Step"/>.</summary>
+    public IReadOnlyList<TeamUncommon> Uncommon(string group)
+    {
+        lock (_lock)
+            return _uncommon.TryGetValue(group, out var uncommon) ? uncommon : [];
     }
 
     /// <summary>Задания (ключи), которые группа ждёт или не берёт (<see cref="TeamChoice.Waiting"/>) — по последнему <see cref="Step"/>.</summary>
