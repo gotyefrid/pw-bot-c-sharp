@@ -107,6 +107,31 @@ public sealed class StatFloorTests
         Assert.True(QuestRewards.Suits(sword, 0, data));
     }
 
+    // Вещи будущего уровня: после лука 5-го 35 уровней без вещей, потом лук 40-го с большими требованиями сразу к двум характеристикам
+    // (ловкость 150, сила 50 — почти все очки). Бот, вкладывая с 1-го по 5 очков за уровень, на каждом уровне держит пол, пол ни на одном
+    // уровне не больше очков уровня, а к уровню вещи её требования набраны
+    [Fact]
+    public void FutureGear_ReachedByItsLevel_NeverOverPoints()
+    {
+        var floor = Floor([Bow(5, 15), Bow(40, 150, strength: 50)]);
+        var own = new HostStats(5, 5, 5, 5);
+        for (var level = 1; level <= StatFloor.MaxLevel; level++)
+        {
+            var need = floor.Stats(level)!;
+            Assert.True(need.Strength + need.Agility + need.Vitality + need.Energy <= StatBuild.Total(level), $"{level}-й: пол больше очков");
+            if (level > 1)
+            {
+                var add = StatBuild.Plan(own, StatBuild.PerLevel, need);
+                own = new HostStats(own.Vitality + add.Vitality, own.Energy + add.Energy, own.Strength + add.Strength, own.Agility + add.Agility);
+            }
+            Assert.True(own.Strength >= need.Strength && own.Agility >= need.Agility, $"{level}-й: свои {own} ниже пола {need}");
+        }
+        Assert.Equal((50, 150), (floor.Stats(40)!.Strength, floor.Stats(40)!.Agility));
+        Assert.True(floor.Stats(5)!.Agility >= 15);
+        // Набирать начали заранее (очков впритык — уже с 5-го): на 39-м уже почти всё
+        Assert.Equal(195, floor.Stats(39)!.Strength + floor.Stats(39)!.Agility);
+    }
+
     // Что носит класс, не знаем (сервер без списков) — пола нет
     [Fact]
     public void ClassGearUnknown_None()
