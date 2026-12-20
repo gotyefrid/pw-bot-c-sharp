@@ -72,8 +72,8 @@ public sealed class WayTeleportTests
         Assert.Equal(ToMaster, LastDrive);
     }
 
-    // Мастер по файлу в 60 м, точка 7 у цели; водитель сразу у цели похода; общий список «нет на месте»
-    private (BotBrain Brain, FakeWorld World, FakeActions Actions, FakeDriver Driver) Make(MissingMasters missing)
+    // Мастер по файлу в 60 м, точка 7 у цели; водитель сразу у цели похода
+    private (BotBrain Brain, FakeWorld World, FakeActions Actions, FakeDriver Driver) Make()
     {
         var masters = new List<TeleportMaster> { new(4000, "Мастер", new Position(60, 0, 0), [new TeleportPoint(2, 7, "У цели", new Position(1980, 0, 0), 200)]) };
         var world = new FakeWorld { Name = "Персонаж", OpenWaypoints = [7] };
@@ -81,7 +81,7 @@ public sealed class WayTeleportTests
         var driver = new FakeDriver(actions, world) { Teleport = true };
         var runner = new ActionRunner(new GameControl(actions, driver: driver), NullLogger.Instance);
         var context = new BrainContext(runner, new ClassSkills(), new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), new Random(1))
-            { Settings = new BotSettings(), Land = FakeLand.Flat(), Masters = _ => masters, MissingMasters = missing };
+            { Settings = new BotSettings(), Land = FakeLand.Flat(), Masters = _ => masters };
         var walker = new Walker();
         return (new BotBrain(context, [walker], walker), world, actions, driver);
     }
@@ -92,48 +92,11 @@ public sealed class WayTeleportTests
             bot.Brain.Tick(bot.World.Wait(0.25).Snapshot());
     }
 
-    // Другой NPC у места: список NPC клиента прогрузился
-    private static void Villager(FakeWorld world)
-        => world.Npcs.Add(new NpcInfo(0x80100001, 0x80100001, NpcKind.Npc, NpcState.Standing, 0, new Position(70, 0, 5), "Житель", 0) { Tid = 5000 });
-
-    [Fact]
-    public void MasterMissingAtFilePlace_OtherBrainsOfServerNoLongerRideThroughHim()
-    {
-        // Дошли до места мастера из файла, постояли, NPC вокруг видны, а его нет: в общий список сервера — другая вкладка (и следующий
-        // запуск) через него путь не строит, идёт своим ходом
-        var missing = new MissingMasters();
-        var first = Make(missing);
-        Villager(first.World);
-        Ticks(first, 20);
-        Assert.Contains(_log, e => e.Message.Contains("Мастер у места из файла клиента нет"));
-        Assert.True(missing.Has(4000, new Position(60, 0, 0), first.World.Time));
-
-        var second = Make(missing);
-        Ticks(second, 2);
-        Assert.DoesNotContain(second.Actions.Calls, c => c.Contains("— Мастер"));
-        Assert.Contains(second.Actions.Calls, c => c.StartsWith("drive (2000,0"));
-    }
-
-    [Fact]
-    public void AtMasterPlace_WaitsBeforeNo_EmptySnapshotNotWrittenToShared()
-    {
-        // Сразу после прихода NPC ещё не пришли: «нет» не раньше AbsentWait; NPC вокруг не видно вовсе — «нет» только на эту поездку
-        var missing = new MissingMasters();
-        var bot = Make(missing);
-        Ticks(bot, 4);
-        Assert.DoesNotContain(_log, e => e.Message.Contains("у места из файла клиента нет"));
-
-        Ticks(bot, 16);
-        Assert.Contains(_log, e => e.Message.Contains("Мастер у места из файла клиента нет"));
-        Assert.False(missing.Has(4000, new Position(60, 0, 0), bot.World.Time));
-    }
-
     [Fact]
     public void MasterMissing_DecidesAgainFromHere()
     {
         // После «нет на месте» — решить заново отсюда (без него), а не сразу идти своим ходом через всю карту
-        var bot = Make(new MissingMasters());
-        Villager(bot.World);
+        var bot = Make();
         Ticks(bot, 1);
         // У мастера; дальше походы не долетают сразу
         bot.Driver.Teleport = false;

@@ -35,8 +35,6 @@ public sealed class TeleportRide
     private const float Arrived = 8f;
     // К мастеру водитель не довёл столько раз — его нет для нас
     private const int WalkFails = 3;
-    // У места мастера, а его в снимке нет: ждать столько (NPC после телепорта приходят не сразу), потом — нет
-    public static readonly TimeSpan AbsentWait = TimeSpan.FromSeconds(3);
 
     /// <summary>
     /// Точку, куда мастер не перенёс, столько не просим. Отказ бывает и сбоем (лаг, окно не открылось): на ферме, что идёт часами,
@@ -60,8 +58,6 @@ public sealed class TeleportRide
     private static readonly TimeSpan MasterEstimateWait = TimeSpan.FromSeconds(5);
     private NpcDeal? _deal;
     private int _walkFails;
-    // С каких пор стоим у места мастера, а его нет
-    private DateTime? _absentSince;
 
     /// <summary>Телепорт выбран и ещё не кончился (идём к мастеру, говорим с ним).</summary>
     public bool Active => _choice is not null;
@@ -95,10 +91,7 @@ public sealed class TeleportRide
             asking = (w.Host.Position, c.Now);
         }
         _asking = asking with { Last = c.Now };
-        // Видимый мастер — он на месте (снова стоит у места из списка «нет»)
-        foreach (var seen in w.Npcs.Where(n => n.Teleports is { Count: > 0 }))
-            c.MissingMasters?.Seen(seen.Tid, seen.Position);
-        var masters = c.Masters!(w).Where(m => !_noMaster.Contains(m.Tid) && c.MissingMasters?.Has(m.Tid, m.At, c.Now) != true).ToList();
+        var masters = c.Masters!(w).Where(m => !_noMaster.Contains(m.Tid)).ToList();
         // Без телепорта — время по оценке водителя (пешком или лётом); пока считает — ждём
         float? direct = null;
         if (masters.Count > 0 && !c.Flight.Seconds(c, goal, out direct, useFlight))
@@ -172,20 +165,11 @@ public sealed class TeleportRide
                     return Abandon(c, $"к {master.Name} не дойти — иду пешком", master);
                 if (w.Host.Position.HorizontalDistanceTo(master.At) > Arrived)
                 {
-                    _absentSince = null;
                     DriveWalk.To(c, master.At, new DriveOptions { Reach = Reach.NpcApproach, Near = master.At, What = master.Name }, teleport: false);
                     return RideStep.Going;
                 }
-                _absentSince ??= c.Now;
-                if (c.Now - _absentSince < AbsentWait)
-                    return RideStep.Going;
-                // Нет и для других вкладок, и после перезапуска (через него больше не строим путь и пересадку) — только если NPC вокруг
-                // уже видны: пустой снимок (место не прогрузилось) — «нет» только на эту поездку
-                if (w.Npcs.Any(n => n.Kind == NpcKind.Npc))
-                    c.MissingMasters?.Add(master.Tid, master.At, c.Now);
                 return Abandon(c, $"{master.Name} у места из файла клиента нет — иду пешком", master);
             }
-            _absentSince = null;
             DriveWalk.Forget(c);
             // Номер строки — из списка видимого мастера (у мастера по файлу он тот же)
             var p = npc.Teleports?.FirstOrDefault(t => t.Id == point.Id) ?? point;
@@ -227,7 +211,7 @@ public sealed class TeleportRide
 
     public void Reset()
     {
-        (_choice, _deal, _walkFails, Status, More, _absentSince) = (null, null, 0, null, false, null);
+        (_choice, _deal, _walkFails, Status, More) = (null, null, 0, null, false);
         _refused.Clear();
         _noMaster.Clear();
         Forget();
@@ -252,7 +236,7 @@ public sealed class TeleportRide
         DriveWalk.Forget(c);
         if (closeWindow && _deal is not null)
             c.Send(new NpcDialogCloseAction());
-        (_choice, _deal, _walkFails, _absentSince) = (null, null, 0, null);
+        (_choice, _deal, _walkFails) = (null, null, 0);
         return RideStep.Abandoned;
     }
 }

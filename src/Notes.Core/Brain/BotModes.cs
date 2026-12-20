@@ -86,8 +86,7 @@ public static class BotModes
         IExpDrainMark? drainMark = null, Action<string>? alert = null, Travel.Land? land = null, Func<DateTime, bool>? killedByPlayer = null,
         Func<WorldState, IReadOnlyList<Travel.TeleportMaster>>? masters = null, TeamBoard? team = null, Func<GearCatalog?>? catalog = null,
         RewardGearData? rewardGear = null, Func<WorldState, IReadOnlyList<Vendor>>? vendors = null, Func<int, int, SkillNeed?>? skillNeed = null,
-        Func<int, IReadOnlyList<Develop.TeachSkill>>? skillsOfClass = null, MapWay? mapWay = null, Func<Travel.Land?>? landNow = null,
-        Travel.MissingMasters? missingMasters = null)
+        Func<int, IReadOnlyList<Develop.TeachSkill>>? skillsOfClass = null, MapWay? mapWay = null, Func<Travel.Land?>? landNow = null)
     {
         // Копия настроек: окно может менять свои дальше (новые мозг получит через UpdateSettings)
         var context = new BrainContext(runner, skills, log, random ?? new Random())
@@ -96,7 +95,6 @@ public static class BotModes
             Land = land, KilledByPlayer = killedByPlayer, Masters = masters ?? quests?.Masters, Catalog = catalog, Vendors = vendors, SkillNeed = skillNeed, SkillsOfClass = skillsOfClass,
             RewardGear = rewardGear ?? quests?.RewardGear ?? new RewardGearData(),
             MapWay = mapWay ?? (quests is null ? MapWay.None : new MapWay(quests.Points.Maps)), LandNow = landNow,
-            MissingMasters = missingMasters,
         };
         var tools = gatherTools ?? [];
         return mode switch
