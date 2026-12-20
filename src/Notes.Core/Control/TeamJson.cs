@@ -57,7 +57,8 @@ public static class TeamJson
         var hold = team.Hold(group);
         var lost = team.Lost(group).Select(l => l.Reviving(reviver?.Invoke(l.Nick))).ToList();
         var stopped = team.Stopped(group);
-        var choice = facts.Count >= 2 ? TeamPlanner.Choose(facts, scope) : null;
+        // Начатые группой — как у бота: доводит, не «не общие»
+        var choice = facts.Count >= 2 ? TeamPlanner.Choose(facts, scope, team.Started(group)) : null;
         var uncommon = choice?.Uncommon ?? [];
         var step = task?.Candidate ?? (hold is null ? choice?.Step : null);
         var (state, phase) = task is not null ? (task.Phase == TeamPhase.Gather ? "gather" : "work", task.PhaseText)

@@ -443,6 +443,16 @@ public sealed class TeamBoard
             return _uncommon.TryGetValue(group, out var uncommon) ? uncommon : [];
     }
 
+    /// <summary>
+    /// Задания (ключи), которые группа начала и доводит до конца: «Задания группы» их не отсеивают. Странице и прикидке — чтобы считать,
+    /// как бот (<see cref="TeamPlanner.Choose"/> с ними).
+    /// </summary>
+    public IReadOnlyCollection<int> Started(string group)
+    {
+        lock (_lock)
+            return _started.TryGetValue(group, out var started) ? started.ToList() : [];
+    }
+
     /// <summary>Задания (ключи), которые группа ждёт или не берёт (<see cref="TeamChoice.Waiting"/>) — по последнему <see cref="Step"/>.</summary>
     public IReadOnlyCollection<int> Waiting(string group)
     {

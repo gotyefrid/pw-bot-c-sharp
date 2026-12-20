@@ -44,6 +44,24 @@ public class TeamJsonTests
         Assert.Empty((JArray)TeamJson.Build(View("Альфа", "Бета"), board, T0)["uncommon"]!);
     }
 
+    // Задание, которое группа начала и доводит, страница не зовёт «не общим» — считает, как бот (TeamBoard.Started)
+    [Fact]
+    public void Uncommon_StartedByGroupIsNotListed()
+    {
+        var board = new TeamBoard();
+        board.Step("1", [M("Альфа", [S(Take, 1)]), M("Бета", [S(Take, 1)])], 15, T0, scope: TeamScope.Common);
+        QuestFacts[] after = [M("Альфа", [Kill(1)], journal: [1]), M("Бета", refused: [(1, 4)])];
+        board.Step("1", after, 15, T0.AddSeconds(1), scope: TeamScope.Common);
+        board.Publish(after[0]);
+        board.Publish(after[1]);
+
+        var block = TeamJson.Build(View("Альфа", "Бета"), board, T0.AddSeconds(1), scope: TeamScope.Common);
+
+        Assert.Empty((JArray)block["uncommon"]!);
+        Assert.Equal([1], block["queue"]!.Select(q => (int)q["quest"]!));
+        Assert.Equal([1], board.Started("1"));
+    }
+
     [Fact]
     public void Gather_StepWithRolesDistanceAndCurrentInQueue()
     {

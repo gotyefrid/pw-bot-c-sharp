@@ -23,7 +23,7 @@ public static class TeamView
             return team.Stopped(group) is { } stopped ? view with { Step = $"группа остановлена: {stopped}" } : view;
         var task = team.Current(group);
         var lost = team.Lost(group).Select(l => l.Reviving(reviver?.Invoke(l.Nick))).ToList();
-        var step = task?.Candidate ?? (hold is null ? TeamPlanner.Choose(facts, scope).Step : null);
+        var step = task?.Candidate ?? (hold is null ? TeamPlanner.Choose(facts, scope, team.Started(group)).Step : null);
         return view with
         {
             Step = task is not null ? $"шаг: {step!.Step.What} ({step.Why}) — {task.PhaseText}"

@@ -1577,7 +1577,7 @@
       const taken = rows.filter(q => q.taken), other = rows.filter(q => !q.taken);
       const un = t.uncommon || [];
       show("tUncommonSect", un.length > 0);
-      setText("tUncommonCnt", un.length);
+      setText("tUncommonCnt", t.uncommonCount != null ? t.uncommonCount : un.length);
       clear($("tUncommon"));
       un.forEach(u => $("tUncommon").appendChild(uncommonRow(u)));
       setText("tTakenCnt", taken.length);
