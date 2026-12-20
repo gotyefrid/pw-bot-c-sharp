@@ -80,15 +80,16 @@ public sealed class GameMaps
 
     /// <summary>
     /// Куда идти с карты <paramref name="from"/>, чтобы попасть на карту <paramref name="to"/>: дверь этой карты на кратчайшей (по числу
-    /// переходов) цепочке, из таких — ближайшая к <paramref name="at"/>. Та же карта или пути нет — null.
+    /// переходов) цепочке, из таких — ближайшая к <paramref name="at"/>. Двери, которые пускают с уровня выше <paramref name="level"/>,
+    /// — не путь (игра не перенесёт); null — уровень не смотрим. Та же карта или пути нет — null.
     /// </summary>
-    public MapTransfer? Door(int from, int to, Position at)
+    public MapTransfer? Door(int from, int to, Position at, int? level = null)
     {
         if (from == to)
             return null;
         // Сколько переходов до цели — назад от неё по слоям
         var steps = new Dictionary<int, int> { [to] = 0 };
-        var doors = Transfers.Where(t => t.To != t.From && Math.Max(t.Extents.X, t.Extents.Y) <= MaxDoor).ToList();
+        var doors = Transfers.Where(t => t.To != t.From && Math.Max(t.Extents.X, t.Extents.Y) <= MaxDoor && (level is null || t.Level <= level)).ToList();
         for (var layer = 0; !steps.ContainsKey(from); layer++)
         {
             var next = doors.Where(t => !steps.ContainsKey(t.From) && steps.TryGetValue(t.To, out var s) && s == layer).Select(t => t.From).Distinct().ToList();
@@ -97,7 +98,7 @@ public sealed class GameMaps
             foreach (var map in next)
                 steps[map] = layer + 1;
         }
-        return DoorsOn(from).Where(t => steps.TryGetValue(t.To, out var s) && s == steps[from] - 1)
+        return doors.Where(t => t.From == from && steps.TryGetValue(t.To, out var s) && s == steps[from] - 1)
             .OrderBy(t => t.Center.HorizontalDistanceTo(at)).FirstOrDefault();
     }
 

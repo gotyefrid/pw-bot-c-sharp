@@ -117,7 +117,7 @@ public sealed partial class ClientConnection
     /// Места задания, ближайшие к <paramref name="from"/>, с карты перса по последнему снимку (<see cref="QuestPlaces"/>). Ресурсы
     /// читаются при первом вопросе.
     /// </summary>
-    public IReadOnlyList<QuestPlace> QuestPlaces(QuestCard card, Position from) => World.QuestPlaces.Of(card, Guide, Mines(), from, _lastWorld?.MapFolder);
+    public IReadOnlyList<QuestPlace> QuestPlaces(QuestCard card, Position from) => World.QuestPlaces.Of(card, Guide, Mines(), from, _lastWorld?.MapFolder, _lastWorld?.Host.Level);
 
     /// <summary>Задание в подземелье — название подземелья (<see cref="World.QuestPlaces.Dungeon"/>); нет — null.</summary>
     public string? Dungeon(QuestCard card) => World.QuestPlaces.Dungeon(QuestPlaces(card, _lastWorld?.Host.Position ?? default), Guide.Maps);

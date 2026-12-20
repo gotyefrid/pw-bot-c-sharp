@@ -39,7 +39,8 @@ public sealed class MapWay(GameMaps maps)
     {
         if (c.World.Map is not { } here || here.Id == map)
             return null;
-        if (maps.Door(here.Id, map, c.World.Host.Position) is not { } door)
+        // Дверь с уровня выше перса — не путь: игра не перенесёт, перс стоял бы в ящике
+        if (maps.Door(here.Id, map, c.World.Host.Position, c.World.Host.Level) is not { } door)
         {
             if (_lost != map)
             {

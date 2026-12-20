@@ -97,6 +97,25 @@ public sealed class MapWayTests
     }
 
     [Fact]
+    public void Door_above_host_level_is_not_a_way()
+    {
+        // Вход в нору — с 30 уровня, перс 10-го: к двери не идём (стоял бы в ящике по кругу), строка в лог
+        var maps = new Notes.Core.GameFiles.GameMaps(new System.Collections.Generic.Dictionary<int, (string, string)> { [106] = ("a06", "Волчья нора") },
+            [new Notes.Core.GameFiles.MapTransfer(106, 1, 30, new Position(-303, 311, 708), new Position(10, 10, 10), default)]);
+        var runner = new ActionRunner(new GameControl(_actions, driver: new FakeDriver(_actions, _world)), NullLogger.Instance);
+        var brain = new BotBrain(new BrainContext(runner, new ClassSkills(), NullLogger.Instance, new Random(1))
+            { Settings = new BotSettings(), Land = FakeLand.Flat(), MapWay = new MapWay(maps) }, [_walker], _walker);
+        _world.Level = 10;
+
+        brain.Tick(_world.Wait(0.25).Snapshot() with { Map = World });
+        Assert.Empty(Drives);
+
+        _world.Level = 30;
+        brain.Tick(_world.Wait(0.25).Snapshot() with { Map = World });
+        Assert.Equal(["drive (-303,0; 708,0; h 311,0) — входу в Волчья нора"], Drives);
+    }
+
+    [Fact]
     public void Unknown_map_of_host_walks_as_before()
     {
         _brain.Tick(_world.Wait(0.25).Snapshot() with { Map = null });

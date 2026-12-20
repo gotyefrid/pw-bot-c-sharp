@@ -36,15 +36,16 @@ public static class QuestPlaces
     /// Места задания <paramref name="card"/>, ближайшие к <paramref name="from"/>: кто даёт, кому сдать (если сдаётся NPC), мобы
     /// цели, ресурсы для предметов цели и для самого задания, зоны, зоны, где задание выдаётся само. Перс на карте
     /// <paramref name="map"/> (папка; null — основной мир): мобы и NPC — на ней, нет — там, где они есть (<see cref="GuidePoints.Find"/>):
-    /// у места на другой карте — её номер и дверь к ней на карте перса, ближайшая точка — к месту, где перенесёт.
+    /// у места на другой карте — её номер и дверь к ней на карте перса (двери с уровня выше <paramref name="level"/> — не путь; null —
+    /// уровень не смотрим), ближайшая точка — к месту, где перенесёт.
     /// </summary>
-    public static IReadOnlyList<QuestPlace> Of(QuestCard card, GuidePoints guide, MineSources mines, Position from, string? map = null)
+    public static IReadOnlyList<QuestPlace> Of(QuestCard card, GuidePoints guide, MineSources mines, Position from, string? map = null, int? level = null)
     {
         var q = card.Quest;
         var places = new List<QuestPlace>();
         var here = map ?? MapInfo.MainWorld;
         var maps = guide.Maps;
-        Position? DoorTo(int? map) => map is { } to && maps.Id(here) is { } now ? maps.Door(now, to, from)?.Center : null;
+        Position? DoorTo(int? map) => map is { } to && maps.Id(here) is { } now ? maps.Door(now, to, from, level)?.Center : null;
         QuestPlace Place(QuestPlaceKind kind, uint tid)
         {
             var (folder, points) = guide.Find((int)tid, here);

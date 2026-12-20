@@ -463,7 +463,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         var settings = c.Settings.Quests;
         _plan = QuestPlanner.Plan(c.World, quests,
             _offers.Where(q => !_refused.ContainsKey(q.Id) && !Skipped(c, q) && QuestRules.CannotDo(q, settings, _guide.Orders) is null), Card,
-            (card, at) => QuestPlaces.Of(card, _guide.Points, mines?.Invoke() ?? MineSources.Empty, at, c.World.MapFolder), c.World.Host.Position, _reached,
+            (card, at) => QuestPlaces.Of(card, _guide.Points, mines?.Invoke() ?? MineSources.Empty, at, c.World.MapFolder, c.World.Host.Level), c.World.Host.Position, _reached,
             q => Skipped(c, q), q => QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)));
         _plannedAt = c.Now;
         return _plan;

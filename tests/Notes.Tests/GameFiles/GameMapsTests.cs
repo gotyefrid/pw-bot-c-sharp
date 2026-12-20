@@ -137,6 +137,20 @@ public class GameMapsTests
     }
 
     [Fact]
+    public void DoorAboveHostLevelIsNotAWay()
+    {
+        // Вход в храм — с 60 уровня; второй, далёкий, — всем
+        var high = new MapTransfer(131, 1, 60, new Position(10, 0, 10), new Position(5, 5, 5), default);
+        var open = new MapTransfer(131, 1, 0, new Position(900, 0, 900), new Position(5, 5, 5), default);
+        var maps = new GameMaps(new Dictionary<int, (string, string)>(), [high, open]);
+
+        Assert.Same(high, maps.Door(1, 131, new Position(0, 0, 0), 60));
+        Assert.Same(open, maps.Door(1, 131, new Position(0, 0, 0), 41));
+        Assert.Same(high, maps.Door(1, 131, new Position(0, 0, 0)));
+        Assert.Null(new GameMaps(new Dictionary<int, (string, string)>(), [high]).Door(1, 131, new Position(0, 0, 0), 41));
+    }
+
+    [Fact]
     public void RealClientKnowsWolfLairEntranceAndExit()
     {
         var directory = Environment.GetEnvironmentVariable("NOTES_COMEBACK146_DIR") ?? "";
