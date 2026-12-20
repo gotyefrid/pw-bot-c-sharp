@@ -23,8 +23,11 @@ namespace Notes.Core.Control;
 /// </summary>
 public sealed class PageServer : IDisposable
 {
-    // Как часто пересобирать состояние: страница спрашивает раз в секунду, чаще незачем (чтение карточек — память игры)
-    private static readonly TimeSpan StateAge = TimeSpan.FromMilliseconds(700);
+    /// <summary>
+    /// Как часто пересобирать состояние: страница спрашивает раз в секунду, чаще незачем (чтение карточек — память игры). Тесты
+    /// ставят больше: под нагрузкой между двумя их запросами проходит больше 700 мс, и копия устаревает раньше проверки.
+    /// </summary>
+    internal TimeSpan StateAge { get; set; } = TimeSpan.FromMilliseconds(700);
 
     /// <summary>Что в тексте страницы заменяется ключом.</summary>
     public const string TokenPlaceholder = "__NOTES_TOKEN__";

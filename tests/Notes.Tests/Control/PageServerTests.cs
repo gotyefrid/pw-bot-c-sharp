@@ -23,6 +23,9 @@ public class PageServerTests : IDisposable
 
     private sealed record Answer(int Status, string Body, WebHeaderCollection Headers);
 
+    // Копия состояния не устаревает за время теста: проверяем, что сбрасывает её только успешная команда, а не часы
+    private static readonly TimeSpan KeepState = TimeSpan.FromMinutes(5);
+
     private int _states;
     private readonly List<JObject> _commands = [];
     private Func<JObject, JToken?> _handler;
@@ -36,7 +39,7 @@ public class PageServerTests : IDisposable
         {
             _commands.Add(c);
             return _handler(c);
-        }, ["quest_rule"], new NoLog());
+        }, ["quest_rule"], new NoLog()) { StateAge = KeepState };
         _token = Get("").Body.Replace("<html>key=", "").Replace("</html>", "");
     }
 
@@ -143,7 +146,7 @@ public class PageServerTests : IDisposable
             var view = new JObject { ["for"] = q.TryGetValue("for", out var f) ? f : null, ["who"] = q.TryGetValue("who", out var w) ? w : null };
             asked.Add($"{view["for"]}|{view["who"]}");
             return view;
-        }, _ => null, ["quest_rule"], new NoLog());
+        }, _ => null, ["quest_rule"], new NoLog()) { StateAge = KeepState };
         string State(string path)
         {
             using var client = new WebClient { Encoding = Encoding.UTF8 };
