@@ -141,14 +141,14 @@ public sealed class LeaderBoard
             return _worlds.Values.Where(w => now - w.Time <= Fresh).Select(w => w.Host.Name).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    /// <summary>Помощнику нужен журнал заданий главного <paramref name="nick"/>.</summary>
+    /// <summary>Помощнику (или странице заданий, пока она на него смотрит) нужен журнал заданий персонажа <paramref name="nick"/>.</summary>
     public void WantQuests(string nick, DateTime now)
     {
         lock (_lock)
             _questsWanted[nick.Trim()] = now;
     }
 
-    /// <summary>Кто-то из помощников недавно (<see cref="QuestsWish"/>) просил журнал заданий персонажа <paramref name="nick"/>.</summary>
+    /// <summary>Кто-то из помощников или страница заданий недавно (<see cref="QuestsWish"/>) просил журнал заданий персонажа <paramref name="nick"/>.</summary>
     public bool QuestsWanted(string nick, DateTime now)
     {
         lock (_lock)

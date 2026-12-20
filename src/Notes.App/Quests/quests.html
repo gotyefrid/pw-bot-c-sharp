@@ -281,7 +281,7 @@
     <div class="card problem" id="problemCard" hidden style="margin-bottom:10px">
       <span class="title">Пока нечего показать</span>
       <div class="qtitle" style="font-size:15px" id="problemText"></div>
-      <div class="muted small">Страница читает то же, что и бот: журнал, доступные, план и пати. Если задания не читаются — включите режим «Выполнение квестов».</div>
+      <div class="muted small">Страница читает то же, что и бот: журнал, доступные, план и пати. Пока страница открыта, журнал выбранного персонажа (у группы — всех участников) читается в любом режиме.</div>
     </div>
 
     <!-- Общий шаг группы -->
@@ -1228,7 +1228,7 @@
     function cap(t) { return t ? t[0].toUpperCase() + t.slice(1) : ""; }
     function groupOf(s) { return (s.party && s.party.group) || null; }
     function teamOf(s) { const g = groupOf(s); return (g && g.team) || null; }
-    // Страница группы целиком: выбрана «Вся группа» и в заданиях хотя бы двое (иначе — страница персонажа, как у одиночки)
+    // Страница группы целиком: выбрана «Вся группа» и в заданиях хотя бы двое или боты стоят — прикидка очереди (иначе — страница персонажа)
     function groupMode(s) { const t = teamOf(s); return !state.who && !!t && t.state !== "idle"; }
     function roleOf(t, nick) { return t && t.step ? (t.step.roles || []).find(r => r.nick === nick) : null; }
     function pick(who) { state.who = who; state.key = null; state.askRemove = null; syncUrl(); tick(); }
@@ -1313,6 +1313,7 @@
         : t.state === "work" ? "Работа"
         : t.state === "hold" ? (t.hold && t.hold.joining ? "Ждём, пока все войдут в задания" : "Ждём выпавших · до " + (t.hold ? t.hold.until : ""))
         : t.state === "stopped" ? "Группа остановлена"
+        : t.stand ? "Прикидка · группа стоит"
         : "Прикидка");
       show("tRow", !!st);
       if (st) {
@@ -1324,6 +1325,7 @@
       const hint = t.state === "stopped" ? "Причина: " + (t.phase.replace(/^группа остановлена: /, "")) + ". Боты группы остановлены, в Telegram ушло сообщение — запустите группу снова, когда будет что делать."
         : t.state === "hold" && t.hold.joining ? "Группу только что запустили: ждём, пока боты войдут в задания (до 10 с), потом начнём шаг"
         : t.state === "hold" ? "Ждём: " + t.hold.names + " — до " + t.hold.until + "; начатый шаг доделан, стоим у последнего NPC группы"
+        : t.state === "estimate" && t.stand ? "Боты группы стоят — так группа пойдёт после «Старт». Порядок можно готовить заранее"
         : t.state === "estimate" ? "Шаг ещё не начат (боты группы стоят или только что запущены) — так группа сделала бы"
         : st && st.progress ? cap(st.progress) + ". Сдаём, когда выполнят все"
         : "";

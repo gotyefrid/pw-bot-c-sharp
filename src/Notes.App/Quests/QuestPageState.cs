@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Brain;
+using Notes.Core.Brain.Follow;
 using Notes.Core.Brain.Group;
+using Notes.Core.Brain.Team;
 using Notes.Core.Control;
 using Notes.Core.Logging;
 using Notes.Core.Session;
@@ -18,12 +20,18 @@ namespace Notes.App.Quests;
 /// бот стоит — прикидка по тем же правилам. Ничего не меняет и не ищет новых полей в клиенте. Персонаж в группе — страница группы:
 /// блок <c>team</c> (<see cref="TeamJson"/>) в <c>party.group</c>, общий журнал группы; <c>who</c> — задания участника своей группы.
 /// Страница одна на окно: кого показать, говорит <c>for</c> (<see cref="QuestPageFor"/>), что можно выбрать — <c>choices</c>.
+/// Пока страница смотрит на персонажа (или его группу), журнал у них читается и без режима «Выполнение квестов» (просьба
+/// <see cref="LeaderBoard.WantQuests"/> на каждый запрос состояния; закрыли страницу — через <see cref="LeaderBoard.QuestsWish"/> перестаёт).
+/// Боты группы стоят — очередь группы прикидкой по фактам участников без бота (<see cref="QuestFacts.Estimate"/>).
 /// </summary>
 internal static class QuestPageState
 {
     // Что берём из окна одним заходом в его поток: правила (копии — окно их правит), команды запуска и отчёт бота
-    private sealed record UiState(QuestSettings Rules, QuestOrderState Orders, QuestReport? Report, string Status, bool Running, string Mode, string Tab, JObject? Group,
-        IReadOnlyList<(string Nick, CharacterTab Tab)> Mates);
+    private sealed record UiState(QuestSettings Rules, QuestOrderState Orders, QuestReport? Report, string Status, bool Running, string Mode, string Tab,
+        IReadOnlyList<Mate> Mates);
+
+    // Участник группы страницы: вкладка (лог), клиент и копии его правил — для прикидки очереди группы, пока боты стоят
+    private sealed record Mate(string Nick, CharacterTab Tab, ClientConnection? Conn, QuestSettings Rules, QuestOrderState Orders);
 
     // Что выбрано: кого можно выбрать, чья вкладка собирает страницу (null — никто, причина в Problem), выбор как есть
     private sealed record Pick(JArray Choices, CharacterTab? Tab, string? For, string? Problem);
@@ -41,6 +49,9 @@ internal static class QuestPageState
                 try
                 {
                     var (nick, chosen) = QuestPageFor.Tab(groups, asked);
+                    // Страница смотрит — журнал персонажа (всех из его группы) читается и без режима «Выполнение квестов»
+                    foreach (var n in groups.Book.Of(nick)?.Members ?? [nick])
+                        LeaderBoard.Shared.WantQuests(n, DateTime.UtcNow);
                     return new Pick(choices, TabOf(tabs, nick), chosen, null);
                 }
                 catch (ControlException e)
@@ -109,8 +120,16 @@ internal static class QuestPageState
 
         var ui = ControlCommands.OnUi(() => new UiState(
             Copy(tab.Settings.Quests), tab.QuestOrders.State, tab.IsRunning ? conn.Bot?.Brain.Part<IQuestReport>()?.Report : null,
-            tab.BotState, tab.IsRunning, BotModes.Title(tab.Mode), tab.TabTitle, GroupOf(tab),
-            mine && tab.GroupId > 0 ? tab.AllTabs().Where(t => t.GroupId == tab.GroupId && t.CharacterNick is not null).Select(t => (t.CharacterNick!, t)).ToList() : []));
+            tab.BotState, tab.IsRunning, BotModes.Title(tab.Mode), tab.TabTitle,
+            mine && tab.GroupId > 0
+                ? tab.AllTabs().Where(t => t.GroupId == tab.GroupId && t.CharacterNick is not null)
+                    .Select(t => new Mate(t.CharacterNick!, t, t.Connection, Copy(t.Settings.Quests), t.QuestOrders.State)).ToList()
+                : []));
+        // Ботов группы в заданиях меньше двух — очередь группы прикидкой (считаем не в потоке окна: план каждого участника)
+        var estimate = ui.Mates.Count > 0 && TeamBoard.Shared.Of(ui.Mates.Select(m => m.Nick), DateTime.UtcNow).Count(f => f.Alive) < 2
+            ? Estimate(ui.Mates)
+            : null;
+        var group = ControlCommands.OnUi(() => Tuple.Create(GroupOf(tab, estimate))).Item1;
 
         var view = new JObject
         {
@@ -124,7 +143,7 @@ internal static class QuestPageState
             ["rules"] = QuestCommand.Rules(ui.Rules, ui.Orders),
             ["updated"] = DateTime.Now.ToString("HH:mm:ss"),
             ["character"] = Character(world, ui.Tab),
-            ["party"] = Party(world, ui.Group),
+            ["party"] = Party(world, group),
             ["log"] = Log(tab),
         };
         if (ui.Mates.Count > 0)
@@ -133,7 +152,7 @@ internal static class QuestPageState
         if (world.Quests is not { } taken)
         {
             view["ok"] = false;
-            view["problem"] = "Задания не читаются: включите режим «Выполнение квестов»";
+            view["problem"] = "Журнал заданий ещё не прочитан — подождите пару секунд";
             return view;
         }
 
@@ -176,6 +195,13 @@ internal static class QuestPageState
 
         return view;
     }
+
+    // Факты участников без бота: план по правилам каждого (закреплённое, «пройти сейчас», «не брать» — свои)
+    private static IReadOnlyList<QuestFacts> Estimate(IReadOnlyList<Mate> mates)
+        => mates.Select(m => m.Conn is { LastWorld: { } w } conn
+                ? QuestFacts.Estimate(w, w.AvailableQuests ?? [], conn.QuestCard, conn.QuestPlaces, m.Rules, new QuestOrders { State = m.Orders })
+                : null)
+            .Where(f => f is not null).Select(f => f!).ToList();
 
     // Копия правил из окна: страница читает их не в потоке окна, а окно может править их в это время
     private static QuestSettings Copy(QuestSettings q)
@@ -365,8 +391,8 @@ internal static class QuestPageState
     };
 
     // Группа этого персонажа для страницы: итог, участники с состояниями, вопрос перед «убрать» (те же слова, что в окне)
-    private static JObject? GroupOf(CharacterTab tab)
-        => tab.CharacterNick is { Length: > 0 } nick ? tab.GroupService.Reply(null, nick)["groups"]!.FirstOrDefault() as JObject : null;
+    private static JObject? GroupOf(CharacterTab tab, IReadOnlyList<QuestFacts>? estimate)
+        => tab.CharacterNick is { Length: > 0 } nick ? tab.GroupService.Reply(null, nick, estimate)["groups"]!.FirstOrDefault() as JObject : null;
 
     private static JObject Party(WorldState world, JObject? group)
     {
@@ -395,7 +421,7 @@ internal static class QuestPageState
     }
 
     // Журнал группы: строки заданий и общего шага («Группа N: …») всех участников, с ником, по времени
-    private static JArray GroupLog(IReadOnlyList<(string Nick, CharacterTab Tab)> mates)
+    private static JArray GroupLog(IReadOnlyList<Mate> mates)
     {
         var lines = mates.SelectMany(m => m.Tab.RecentLog(300).Where(e => QuestLine(e) || e.Message.StartsWith("Группа ", StringComparison.Ordinal))
                 .Select(e => (m.Nick, Entry: e)))
