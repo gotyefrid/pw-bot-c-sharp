@@ -148,4 +148,45 @@ public class TeamJsonTests
         Assert.Equal("нужен (Волк 3/5)", (string)block["step"]!["roles"]![1]!["text"]!);
         Assert.Equal("Волк 3/5", (string)((JArray)block["quests"]!).Single(q => (int)q["quest"]! == 2)["cells"]![1]!["text"]!);
     }
+    // Боты стоят (на табло фактов нет): очередь группы — прикидкой по фактам без бота; без них — каждый сам
+    [Fact]
+    public void Standing_group_queue_from_estimate()
+    {
+        var board = new TeamBoard();
+        QuestFacts[] guess = [M("Альфа", [S(Take, 1), S(Take, 2)]), M("Бета", [S(Take, 2)])];
+
+        Assert.Equal("idle", (string)TeamJson.Build(View("Альфа", "Бета"), board, T0)["state"]!);
+
+        var block = TeamJson.Build(View("Альфа", "Бета", "Гамма"), board, T0, estimate: guess);
+
+        Assert.Equal("estimate", (string)block["state"]!);
+        Assert.Equal(TeamJson.StandPhase, (string)block["phase"]!);
+        Assert.True((bool)block["stand"]!);
+        Assert.Equal(2, (int)block["queueCount"]!);
+        Assert.NotNull(block["step"]);
+        Assert.Equal([1, 2], block["queue"]!.Select(q => (int)q["quest"]!).OrderBy(q => q));
+        Assert.Equal([false, false, false], block["members"]!.Select(m => (bool)m["inQuests"]!));
+        Assert.Equal(["Альфа", "Бета"], block["quests"]![0]!["cells"]!.Take(2).Select(c => (string)c["nick"]!));
+        Assert.Equal("нет данных", (string)block["quests"]![0]!["cells"]![2]!["text"]!);
+    }
+
+    // Один бот работает: его живые факты важнее прикидки; двое в заданиях — прикидка не нужна
+    [Fact]
+    public void Live_facts_win_over_estimate()
+    {
+        var board = new TeamBoard();
+        board.Publish(M("Альфа", [S(Take, 3)]));
+        QuestFacts[] guess = [M("Альфа", [S(Take, 1)]), M("Бета", [S(Take, 1), S(Take, 3)])];
+
+        var block = TeamJson.Build(View("Альфа", "Бета"), board, T0, estimate: guess);
+
+        Assert.True((bool)block["stand"]!);
+        Assert.Equal("взять «3»", (string)block["step"]!["what"]!);
+        Assert.Equal([true, false], block["members"]!.Select(m => (bool)m["inQuests"]!));
+
+        board.Publish(M("Бета", [S(Take, 1)]));
+        block = TeamJson.Build(View("Альфа", "Бета"), board, T0, estimate: guess);
+        Assert.False((bool)block["stand"]!);
+        Assert.NotEqual(TeamJson.StandPhase, (string)block["phase"]!);
+    }
 }

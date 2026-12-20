@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Notes.Core.Settings;
 using Notes.Core.World;
 
 namespace Notes.Core.Brain.Team;
@@ -41,8 +42,8 @@ public sealed record TeamMob(uint Wid, int Tid, Position Position, uint Target);
 /// <summary>
 /// Что у участника с заданиями — для общего шага группы (<see cref="TeamPlanner"/>): кто он и где, первые шаги его плана по
 /// порядку (готовые и нет), журнал (номера заданий), что игра не даёт и с каким кодом (<see cref="QuestRefusals"/>), что отложено или
-/// не берётся (причина — та же, что в логе), что делает сейчас. Кладёт его бот заданий (<see cref="QuestBehavior"/>) каждый ход,
-/// Probe — без бота.
+/// не берётся (причина — та же, что в логе), что делает сейчас. Кладёт его бот заданий (<see cref="QuestBehavior"/>) каждый ход;
+/// без бота — прикидка <see cref="Estimate"/> (страница группы при стоящих ботах, Probe).
 /// </summary>
 public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Class, Position Position, bool Alive, IReadOnlyList<TeamStep> Steps,
     IReadOnlyList<int> Journal, IReadOnlyDictionary<int, uint> Refused, IReadOnlyList<QuestHold> Held, string? Doing)
@@ -124,5 +125,25 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
             Wid = w.Host.Wid, Target = w.Host.TargetWid, Waits = plan.Any(s => s.Kind == QuestStepKind.Wait),
             Mobs = w.Mobs.Where(m => !m.IsDead && m.Offset.Direct <= MobsRange).Select(m => new TeamMob(m.Wid, m.Tid, m.Position, m.TargetWid)).ToList(),
         };
+    }
+
+    /// <summary>
+    /// Факты без бота — прикидка: план по правилам персонажа (<paramref name="rules"/>, <paramref name="orders"/>; <see cref="QuestRules.Plan"/>)
+    /// из журнала и <paramref name="offers"/> (без NPC — как у бота, не берутся), место среди важных — по тем же правилам, все шаги «готовы»;
+    /// не берётся — цели, которых бот не умеет; отложенного бота нет. <paramref name="refused"/> — коды проверки игры «можно взять» (кто
+    /// проверял). null — журнал не читали.
+    /// </summary>
+    public static QuestFacts? Estimate(WorldState w, IEnumerable<QuestInfo> offers, Func<int, QuestCard?> card,
+        Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, QuestSettings rules, QuestOrders? orders, IReadOnlyDictionary<int, uint>? refused = null)
+    {
+        if (w.Quests is not { } taken)
+            return null;
+        var given = offers.Where(q => q.GiverNpc != 0).ToList();
+        var plan = QuestRules.Plan(w, taken, given, card, places, rules, orders);
+        var held = given.Select(q => (Quest: q, Why: QuestRules.CannotDo(q, rules, orders))).Where(x => x.Why is not null && !rules.Skips(x.Quest.Name))
+            .Select(x => new QuestHold(x.Quest.Id, x.Quest.Name, x.Why!, null)).ToList();
+        QuestInfo? Parent(int id) => taken.FirstOrDefault(q => q.Id == id);
+        return Of(w, plan.Steps.GroupBy(s => s.Quest.Id).Select(g => g.First()), _ => true, refused ?? new Dictionary<int, uint>(), held,
+            q => QuestRules.Urgent(q, rules, orders, Parent), card, null);
     }
 }

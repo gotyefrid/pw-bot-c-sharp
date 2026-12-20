@@ -80,8 +80,11 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
     /// <summary>Сколько открыто вкладок, где персонаж ещё не выбран (в новую группу их не взять).</summary>
     public int Unnamed() => host.Tabs.Count(t => string.IsNullOrEmpty(t.Nick));
 
-    /// <summary>Состояние для ответа канала и страницы: группы, свободные персонажи, что сделано.</summary>
-    public JObject Reply(string? done, string? pageNick = null)
+    /// <summary>
+    /// Состояние для ответа канала и страницы: группы, свободные персонажи, что сделано. <paramref name="estimate"/> — факты участников
+    /// группы <paramref name="pageNick"/> без бота (<see cref="TeamJson.Build"/>): очередь группы, пока боты стоят.
+    /// </summary>
+    public JObject Reply(string? done, string? pageNick = null, IReadOnlyList<QuestFacts>? estimate = null)
     {
         var views = Views().AsEnumerable();
         if (pageNick is not null)
@@ -96,7 +99,7 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
             {
                 var json = GroupCommand.Json(v.View, v.Info, n => StateOf(n).Connected);
                 if (team is not null)
-                    json["team"] = TeamJson.Build(v.View, team, Now, full: pageNick is not null, reviver: Reviver);
+                    json["team"] = TeamJson.Build(v.View, team, Now, full: pageNick is not null, reviver: Reviver, estimate: estimate);
                 return json;
             })),
             ["free"] = new JArray(Free().Select(f => new JObject { ["nick"] = f.Nick, ["server"] = f.Server, ["connected"] = f.Connected })),

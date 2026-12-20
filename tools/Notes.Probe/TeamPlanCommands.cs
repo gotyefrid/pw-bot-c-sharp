@@ -16,8 +16,8 @@ namespace Notes.Probe;
 
 /// <summary>
 /// Прикидка общего шага группы без бота (часть 3а): на двух-трёх клиентах читает журнал и «Доступные», проверку игры «можно взять»
-/// (её коды), строит план каждого по правилам по умолчанию (без «не брать» персонажа, отложенного и отказов бота) и печатает факты
-/// участников, очередь общих шагов с ролями и что группа не берёт. Команд в игру не шлёт — только проверку «можно взять», как окно.
+/// (её коды), считает факты каждого прикидкой (<see cref="QuestFacts.Estimate"/> — как страница группы при стоящих ботах; правила по
+/// умолчанию, без «не брать» персонажа) и печатает факты участников, очередь общих шагов с ролями и что группа не берёт. Команд в игру не шлёт — только проверку «можно взять», как окно.
 /// teamplan PID PID [PID]
 /// </summary>
 internal static class TeamPlanCommands
@@ -59,13 +59,9 @@ internal static class TeamPlanCommands
             var offers = QuestOffers.Takeable(world, calls.Caller.QuestChecks, settings, out var check, refused) ?? [];
             if (check is not null)
                 Console.WriteLine($"⚠ {world.Host.Name}: проверка «можно взять» не вышла ({check}) — по списку игры");
-            var plan = QuestRules.Plan(world, taken, offers.Where(q => q.GiverNpc != 0), reader.ReadQuestCard,
-                (card, at) => QuestPlaces.Of(card, points, MineSources.Empty, at), settings, null);
-            var firsts = plan.Steps.GroupBy(s => s.Quest.Id).Select(g => g.First());
-            QuestInfo? Parent(int id) => taken.FirstOrDefault(q => q.Id == id);
             // shortcut: готовность шага без бота не проверяем (NPC, цель) — все шаги «готовы»
-            var mine = QuestFacts.Of(world, firsts, _ => true, refused.GroupBy(r => r.Quest.Id).ToDictionary(g => g.Key, g => g.First().Code), [],
-                q => QuestRules.Urgent(q, settings, null, Parent), reader.ReadQuestCard, null);
+            var mine = QuestFacts.Estimate(world, offers, reader.ReadQuestCard, (card, at) => QuestPlaces.Of(card, points, MineSources.Empty, at),
+                settings, null, refused.GroupBy(r => r.Quest.Id).ToDictionary(g => g.Key, g => g.First().Code))!;
             facts.Add(mine);
 
             Console.WriteLine($"{mine.Nick} (PID {pid}), ур. {mine.Level}: в журнале {taken.Count}, шагов {mine.Steps.Count}");

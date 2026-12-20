@@ -25,18 +25,28 @@ public static class TeamJson
     /// <summary>Сколько шагов очереди странице: дальше — только число (у живой группы очередь бывает на 120 шагов, ~25 КБ каждую секунду).</summary>
     public const int PageQueue = 15;
 
+    /// <summary>Фаза прикидки, когда ботов группы в заданиях меньше двух, а очередь посчитана по фактам без бота.</summary>
+    public const string StandPhase = "прикидка: группа стоит — порядок можно готовить до «Старт»";
+
     /// <summary>
     /// <c>state</c>: work | gather — группа делает шаг; hold — ждёт выпавших; stopped — остановлена (почему — в <c>phase</c>);
     /// estimate — прикидка (боты стоят или шаг ещё не выбран); idle — в заданиях меньше двух, каждый сам.
+    /// <paramref name="estimate"/> — факты участников без бота (<see cref="QuestFacts.Estimate"/>): живых фактов на табло меньше двух —
+    /// очередь считается по ним (живые факты важнее), <c>stand</c> = true, <c>state</c> = estimate (или stopped).
     /// <paramref name="full"/> — для страницы: очередь до <see cref="PageQueue"/> шагов и таблица заданий; иначе (ответ агенту) — очередь
     /// до <see cref="BriefQueue"/> шагов и без таблицы: у персонажей с сотней заданий она на сотни тысяч знаков. <c>queueCount</c> — сколько
     /// шагов всего.
     /// </summary>
-    public static JObject Build(GroupViewModel view, TeamBoard team, DateTime now, bool full = true, Func<string, string?>? reviver = null)
+    public static JObject Build(GroupViewModel view, TeamBoard team, DateTime now, bool full = true, Func<string, string?>? reviver = null,
+        IReadOnlyList<QuestFacts>? estimate = null)
     {
         var group = view.Id.ToString();
         var nicks = view.Members.Select(m => m.Nick).ToList();
-        var facts = team.Of(nicks, now).Where(f => f.Alive).ToList();
+        var live = team.Of(nicks, now).Where(f => f.Alive).ToList();
+        var stand = live.Count < 2 && estimate is not null;
+        var facts = stand
+            ? nicks.Select(n => live.FirstOrDefault(f => Same(f.Nick, n)) ?? estimate!.FirstOrDefault(f => Same(f.Nick, n))).Where(f => f is not null).Select(f => f!).ToList()
+            : live;
         var task = team.Current(group);
         var hold = team.Hold(group);
         var lost = team.Lost(group).Select(l => l.Reviving(reviver?.Invoke(l.Nick))).ToList();
@@ -46,8 +56,9 @@ public static class TeamJson
         var (state, phase) = task is not null ? (task.Phase == TeamPhase.Gather ? "gather" : "work", task.PhaseText)
             : hold is { Joining: true } ? ("hold", "ждём, пока все войдут в задания — шаг не начинаем")
             : hold is not null ? ("hold", $"ждём выпавших до {hold.Until.ToLocalTime():HH:mm} — новый шаг не начинаем")
-            : facts.Count < 2 && stopped is not null ? ("stopped", $"группа остановлена: {stopped}")
+            : live.Count < 2 && stopped is not null ? ("stopped", $"группа остановлена: {stopped}")
             : facts.Count < 2 ? ("idle", "в заданиях меньше двух — каждый идёт своим планом")
+            : stand ? ("estimate", StandPhase)
             : ("estimate", step is null ? "общих дел нет" : "прикидка: общий шаг ещё не начат");
         var at = task?.At ?? step?.Step.At;
 
@@ -58,6 +69,7 @@ public static class TeamJson
         {
             ["state"] = state,
             ["phase"] = phase,
+            ["stand"] = stand && facts.Count >= 2,
             ["stopped"] = stopped,
             ["hold"] = hold is null ? null : new JObject
             {
@@ -71,7 +83,7 @@ public static class TeamJson
                 ["waited"] = l.Waited(now),
             })),
             ["members"] = new JArray(nicks.Select(n => FactsOf(n) is { } f
-                ? new JObject { ["nick"] = n, ["inQuests"] = true, ["level"] = f.Level, ["doing"] = f.Doing }
+                ? new JObject { ["nick"] = n, ["inQuests"] = live.Contains(f), ["level"] = f.Level, ["doing"] = f.Doing }
                 : new JObject { ["nick"] = n, ["inQuests"] = false })),
             ["notTaken"] = new JArray(choice?.NotTaken ?? []),
         };
