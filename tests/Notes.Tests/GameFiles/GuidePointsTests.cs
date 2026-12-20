@@ -28,7 +28,7 @@ public class GuidePointsTests
     private const int BlackIron = 3080;
     private const int Moth = 1000;
 
-    private static GuidePoints Points() => new(GuidePoints.Parse(CoordData));
+    private static GuidePoints Points() => GuidePoints.OfMaps(GuidePoints.Parse(CoordData));
 
     [Fact]
     public void ReadsMainWorldLinesOnly()
@@ -90,6 +90,54 @@ public class GuidePointsTests
 
         Assert.Equal([new Position(5, 6, 7)], points.Of(1000));
         Assert.Single(points.Of(2206));
+    }
+
+    // Волк водится только в «норе» (106): в мире у него одна точка — вход; кабан — и в мире, и у входа
+    private const string DungeonData = "6360\tworld\t-303.40\t310.85\t708.19\r\n" +
+                                       "6360\ta06\t-200.00\t330.00\t250.00\r\n" +
+                                       "6360\ta06\t-210.00\t330.00\t260.00\r\n" +
+                                       "7000\tworld\t-300.00\t310.00\t700.00\r\n" +
+                                       "7000\tworld\t500.00\t220.00\t500.00\r\n" +
+                                       "7000\ta06\t-100.00\t330.00\t100.00\r\n" +
+                                       "8000\ta06\t-1.00\t330.00\t1.00\r\n";
+
+
+    [Fact]
+    public void KeepsPointsOfEveryMap()
+    {
+        var points = GuidePoints.OfMaps(GuidePoints.Parse(CoordData));
+
+        Assert.Equal([new Position(1, 2, 3)], points.Of(1000, "a05"));
+        Assert.Equal(2, points.Of(1000).Count);
+        Assert.Empty(points.Of(2206, "a05"));
+    }
+
+    [Fact]
+    public void DungeonMobIsFoundInsideNotAtEntrance()
+    {
+        var points = GuidePoints.OfMaps(GuidePoints.Parse(DungeonData), GameMapsTests.Sample());
+
+        // Из мира: точка в мире — вход, место волка — в «норе»
+        var (map, spots) = points.Find(6360, "world");
+        Assert.Equal("a06", map);
+        Assert.Equal(2, spots.Count);
+        // Внутри — точки этой карты
+        Assert.Equal(("a06", 2), (points.Find(6360, "a06").Map, points.Find(6360, "a06").Points.Count));
+        // Кабан есть и в мире не у входа — из мира идём к нему в мире, точка у входа не в счёт
+        Assert.Equal(("world", new Position(500, 220, 500)), (points.Find(7000, "world").Map, points.Find(7000, "world").Points.Single()));
+        // Только в подземелье, в мире точек нет
+        Assert.Equal("a06", points.Find(8000, "world").Map);
+        // Не знаем вида — мир, пусто
+        Assert.Equal(("world", 0), (points.Find(9999, "a06").Map, points.Find(9999, "a06").Points.Count));
+    }
+
+    [Fact]
+    public void WithoutMapsEntrancePointStaysWorldPlace()
+    {
+        // Ящиков не знаем — точка мира остаётся местом (как было)
+        var points = GuidePoints.OfMaps(GuidePoints.Parse(DungeonData));
+
+        Assert.Equal("world", points.Find(6360, "world").Map);
     }
 
     [Fact]

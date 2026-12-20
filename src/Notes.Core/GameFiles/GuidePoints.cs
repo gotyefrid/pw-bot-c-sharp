@@ -17,8 +17,12 @@ namespace Notes.Core.GameFiles;
 /// обычно одна.
 /// <para>
 /// В боте вшит свой такой файл (с Comeback 1.4.6, tid у серверов общие) — справочник на случай, когда файла в клиенте нет или он
-/// не прочитался. Файл клиента читается поверх вшитого: вид, который есть в клиенте, берётся из клиента целиком. У PW Classic
-/// ресурсы — в configs2.pck, по несколько точек на место (в configs.pck — только мобы и NPC заданий).
+/// не прочитался. Файл клиента читается поверх вшитого: вид, который есть в клиенте, берётся из клиента целиком (на каждой карте
+/// отдельно). У PW Classic ресурсы — в configs2.pck, по несколько точек на место (в configs.pck — только мобы и NPC заданий).
+/// </para>
+/// <para>
+/// Точки хранятся по картам. У моба из подземелья точка в мире — это вход в подземелье (центр ящика входа), а сам он — в точках
+/// карты подземелья: где искать вид, решает <see cref="Find"/> по ящикам переноса (<see cref="Maps"/>).
 /// </para>
 /// </summary>
 public sealed class GuidePoints
@@ -31,16 +35,38 @@ public sealed class GuidePoints
     // Порядок важен: что прочитано позже, то и верно (configs2 — поверх configs)
     private static readonly string[] Archives = ["configs.pck", "configs2.pck"];
 
-    private static readonly Lazy<Dictionary<int, List<Position>>> BuiltInPoints = new(ReadBuiltIn);
+    // Точка в мире у входа в подземелье дальше этого от края ящика входа — уже не вход, а место вида в мире, м. В coord_data 1.4.6
+    // точки-входы — до 46 м от края (у «Логова» — центр ящика и место у пещеры), настоящие места в мире — от 190 м
+    private const float EntranceSlack = 50;
 
+    private static readonly Lazy<Dictionary<string, Dictionary<int, List<Position>>>> BuiltInPoints = new(ReadBuiltIn);
+
+    // Карта (папка) → вид → точки; основной мир — _points
+    private readonly Dictionary<string, Dictionary<int, List<Position>>> _maps;
     private readonly Dictionary<int, List<Position>> _points;
 
-    public GuidePoints(Dictionary<int, List<Position>> points) => _points = points;
+    /// <summary>Точки только основного мира.</summary>
+    public GuidePoints(Dictionary<int, List<Position>> points) : this(new Dictionary<string, Dictionary<int, List<Position>>> { [MainWorld] = points })
+    {
+    }
 
-    public static GuidePoints Empty { get; } = new([]);
+    private GuidePoints(Dictionary<string, Dictionary<int, List<Position>>> maps)
+    {
+        _maps = new Dictionary<string, Dictionary<int, List<Position>>>(maps, StringComparer.OrdinalIgnoreCase);
+        _points = _maps.TryGetValue(MainWorld, out var world) ? world : [];
+    }
+
+    /// <summary>Точки по картам (папка → вид → точки) и карты клиента с ящиками переноса.</summary>
+    internal static GuidePoints OfMaps(Dictionary<string, Dictionary<int, List<Position>>> maps, GameMaps? game = null)
+        => new(maps) { Maps = game ?? GameMaps.Empty };
+
+    public static GuidePoints Empty { get; } = new(new Dictionary<int, List<Position>>());
 
     /// <summary>Только вшитый в бота справочник.</summary>
     public static GuidePoints BuiltIn => new(BuiltInPoints.Value);
+
+    /// <summary>Карты клиента и ящики переноса между ними; пусто — не знаем (всё — в основном мире).</summary>
+    public GameMaps Maps { get; init; } = GameMaps.Empty;
 
     /// <summary>Сколько видов знаем.</summary>
     public int Count => _points.Count;
@@ -50,6 +76,29 @@ public sealed class GuidePoints
 
     /// <summary>Все точки вида на основной карте; нет — пусто.</summary>
     public IReadOnlyList<Position> Of(int tid) => _points.TryGetValue(tid, out var list) ? list : [];
+
+    /// <summary>Все точки вида на карте <paramref name="map"/> (папка); нет — пусто.</summary>
+    public IReadOnlyList<Position> Of(int tid, string map)
+        => _maps.TryGetValue(map, out var points) && points.TryGetValue(tid, out var list) ? list : [];
+
+    /// <summary>
+    /// Где искать вид, если перс на карте <paramref name="here"/> (папка): точки этой карты; нет — точки мира, кроме входов в
+    /// подземелья, где вид водится (точка у ящика входа на его карту); нет и их — точки первой карты, где вид есть. Не знаем вид —
+    /// основной мир и пусто.
+    /// </summary>
+    public (string Map, IReadOnlyList<Position> Points) Find(int tid, string here)
+    {
+        // В мире точка у входа — не место вида: проверяем ниже
+        if (!string.Equals(here, MainWorld, StringComparison.OrdinalIgnoreCase) && Of(tid, here) is { Count: > 0 } local)
+            return (here, local);
+        var elsewhere = _maps.Where(m => !string.Equals(m.Key, MainWorld, StringComparison.OrdinalIgnoreCase) && m.Value.ContainsKey(tid))
+            .Select(m => m.Key).OrderBy(m => m, StringComparer.OrdinalIgnoreCase).ToList();
+        var entrances = Maps.DoorsOn(GameMaps.WorldId).Where(d => Maps.Folder(d.To) is { } folder && elsewhere.Contains(folder, StringComparer.OrdinalIgnoreCase)).ToList();
+        var world = Of(tid).Where(p => !entrances.Any(d => d.Center.HorizontalDistanceTo(p) <= Math.Max(d.Extents.X, d.Extents.Y) + EntranceSlack)).ToList();
+        if (world.Count > 0 || elsewhere.Count == 0)
+            return (MainWorld, world);
+        return (elsewhere[0], Of(tid, elsewhere[0]));
+    }
 
     /// <summary>Ближайшая к <paramref name="from"/> точка вида (по горизонтали); нет — null.</summary>
     public Position? Nearest(int tid, Position from) =>
@@ -71,24 +120,31 @@ public sealed class GuidePoints
     public static GuidePoints LoadFromGameDirectory(string gameDirectory, GameFilesData files, out string? problem, out int fromClient)
     {
         var client = ReadClient(gameDirectory, files, out problem);
-        fromClient = client?.Count ?? 0;
-        return Merge(BuiltInPoints.Value, client);
+        fromClient = client is not null && client.TryGetValue(MainWorld, out var world) ? world.Count : 0;
+        return OfMaps(Merge(BuiltInPoints.Value, client)._maps, GameMaps.Load(gameDirectory, files.Pck));
     }
 
-    /// <summary>Виды из <paramref name="client"/> заменяют такие же из <paramref name="builtIn"/> целиком; остальные — из вшитого.</summary>
-    internal static GuidePoints Merge(Dictionary<int, List<Position>> builtIn, Dictionary<int, List<Position>>? client)
+    /// <summary>
+    /// Виды из <paramref name="client"/> заменяют такие же из <paramref name="builtIn"/> целиком (на каждой карте отдельно); остальные — из
+    /// вшитого.
+    /// </summary>
+    internal static GuidePoints Merge(Dictionary<string, Dictionary<int, List<Position>>> builtIn, Dictionary<string, Dictionary<int, List<Position>>>? client)
     {
-        var points = new Dictionary<int, List<Position>>(builtIn);
-        if (client is not null)
-            foreach (var pair in client)
+        var maps = builtIn.ToDictionary(m => m.Key, m => new Dictionary<int, List<Position>>(m.Value), StringComparer.OrdinalIgnoreCase);
+        foreach (var map in client ?? [])
+        {
+            if (!maps.TryGetValue(map.Key, out var points))
+                maps[map.Key] = points = [];
+            foreach (var pair in map.Value)
                 points[pair.Key] = pair.Value;
-        return new GuidePoints(points);
+        }
+        return new GuidePoints(maps);
     }
 
-    private static Dictionary<int, List<Position>>? ReadClient(string gameDirectory, GameFilesData files, out string? problem)
+    private static Dictionary<string, Dictionary<int, List<Position>>>? ReadClient(string gameDirectory, GameFilesData files, out string? problem)
     {
         problem = "Не найдены configs.pck/configs2.pck в " + gameDirectory;
-        Dictionary<int, List<Position>>? points = null;
+        Dictionary<string, Dictionary<int, List<Position>>>? points = null;
         foreach (var archive in Archives)
         {
             var path = Path.Combine(gameDirectory, archive);
@@ -105,9 +161,14 @@ public sealed class GuidePoints
                     continue;
                 }
 
-                points ??= [];
-                foreach (var pair in Parse(Decode(data)))
-                    points[pair.Key] = pair.Value;
+                points ??= new Dictionary<string, Dictionary<int, List<Position>>>(StringComparer.OrdinalIgnoreCase);
+                foreach (var map in Parse(Decode(data)))
+                {
+                    if (!points.TryGetValue(map.Key, out var kinds))
+                        points[map.Key] = kinds = [];
+                    foreach (var pair in map.Value)
+                        kinds[pair.Key] = pair.Value;
+                }
                 problem = null;
             }
             catch (Exception e) when (e is IOException or InvalidDataException)
@@ -120,7 +181,7 @@ public sealed class GuidePoints
         return points;
     }
 
-    private static Dictionary<int, List<Position>> ReadBuiltIn()
+    private static Dictionary<string, Dictionary<int, List<Position>>> ReadBuiltIn()
     {
         using var stream = typeof(GuidePoints).Assembly.GetManifestResourceStream(BuiltInResource)
                            ?? throw new InvalidOperationException("В сборке нет " + BuiltInResource);
@@ -133,23 +194,25 @@ public sealed class GuidePoints
     // Файл в GBK; нужны только числа и латинское название карты — кодировка не важна
     private static string Decode(byte[] data) => Encoding.GetEncoding(28591).GetString(data);
 
-    /// <summary>Строки «tid карта x высота y» основной карты; заголовок, подземелья и строки не по формату пропускаются.</summary>
-    internal static Dictionary<int, List<Position>> Parse(string text)
+    /// <summary>Строки «tid карта x высота y» по картам (папка → вид → точки); заголовок и строки не по формату пропускаются.</summary>
+    internal static Dictionary<string, Dictionary<int, List<Position>>> Parse(string text)
     {
-        var points = new Dictionary<int, List<Position>>();
+        var maps = new Dictionary<string, Dictionary<int, List<Position>>>(StringComparer.OrdinalIgnoreCase);
         foreach (var line in text.Split('\n'))
         {
             var f = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (f.Length < 5 || f[1] != MainWorld || !int.TryParse(f[0], NumberStyles.None, CultureInfo.InvariantCulture, out var tid)
+            if (f.Length < 5 || !int.TryParse(f[0], NumberStyles.None, CultureInfo.InvariantCulture, out var tid)
                 || !TryFloat(f[2], out var x) || !TryFloat(f[3], out var height) || !TryFloat(f[4], out var y))
                 continue;
 
+            if (!maps.TryGetValue(f[1], out var points))
+                maps[f[1]] = points = [];
             if (!points.TryGetValue(tid, out var list))
                 points[tid] = list = [];
             list.Add(new Position(x, height, y));
         }
 
-        return points;
+        return maps;
     }
 
     private static bool TryFloat(string s, out float value) =>

@@ -22,6 +22,17 @@ public static class JumpLimits
     /// <summary>Ограничен ли прыжок на карте (папка в maps: «a08»); файла нет или карты в нём нет — нет (<paramref name="problem"/>).</summary>
     public static bool Limited(string gameDirectory, string map, PckFormat format, out string? problem)
     {
+        if (ReadText(gameDirectory, format, out problem) is not { } text)
+            return false;
+        if (Parse(text).TryGetValue(map, out var limited))
+            return limited;
+        problem = $"В instance.txt нет карты {map}";
+        return false;
+    }
+
+    /// <summary>Текст instance.txt клиента (список карт); нет файла — null и причина в <paramref name="problem"/>.</summary>
+    internal static string? ReadText(string gameDirectory, PckFormat format, out string? problem)
+    {
         problem = "Не найдены configs.pck/configs2.pck в " + gameDirectory;
         foreach (var archive in Archives)
         {
@@ -36,17 +47,14 @@ public static class JumpLimits
                     continue;
                 }
                 problem = null;
-                if (Parse(Encoding.Unicode.GetString(data)).TryGetValue(map, out var limited))
-                    return limited;
-                problem = $"В instance.txt нет карты {map}";
-                return false;
+                return Encoding.Unicode.GetString(data);
             }
             catch (Exception e) when (e is IOException or InvalidDataException)
             {
                 problem = $"{archive}: {e.Message}";
             }
         }
-        return false;
+        return null;
     }
 
     /// <summary>Папка карты → ограничен ли прыжок. У одной папки бывает несколько номеров: ограничен хоть один — ограничена.</summary>
