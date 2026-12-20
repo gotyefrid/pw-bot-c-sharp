@@ -62,6 +62,30 @@ public class QuestCommandTests
         Assert.Equal("2||5", _orders.State.Fingerprint);
     }
 
+    [Theory]
+    [InlineData("""{ "do": "order" }""", "names")]
+    [InlineData("""{ "do": "order", "names": "Волки" }""", "names")]
+    [InlineData("""{ "do": "order", "names": ["Волки", 5], "moved": "Волки" }""", "names")]
+    [InlineData("""{ "do": "order", "names": ["Волки"] }""", "moved")]
+    [InlineData("""{ "do": "order", "names": ["Волки"], "moved": "Медведи" }""", "moved")]
+    public void Bad_order_fails_and_keeps_pins(string json, string problem)
+    {
+        _settings.PinnedNames = ["Медведи"];
+
+        var e = Assert.Throws<ControlException>(() => Run(json));
+
+        Assert.Contains(problem, e.Message);
+        Assert.Equal(["Медведи"], _settings.PinnedNames);
+    }
+
+    // Хвост ответа порядка группы: у всех или у скольких и кому не записано
+    [Fact]
+    public void Group_whose_names_members_without_tab()
+    {
+        Assert.Equal("у всех 3 участников", QuestCommand.GroupWhose(3, []));
+        Assert.Equal("у 2 из 3 участников; не записано (вкладки в окне нет): Помощник", QuestCommand.GroupWhose(2, ["Помощник"]));
+    }
+
     [Fact]
     public void Reply_has_done_and_rules_matching_settings_and_orders()
     {

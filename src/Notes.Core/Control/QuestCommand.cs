@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json.Linq;
 using Notes.Core.Brain;
@@ -12,8 +13,9 @@ public sealed record QuestCommandResult(JObject Reply, bool SettingsChanged, str
 
 /// <summary>
 /// Протокол команды заданий (<c>quest_rule</c>): JSON запроса → <see cref="QuestRuleCommand"/>, JSON ответа. Правила сами — в
-/// <see cref="QuestRules"/>. Запрос: <c>do</c> (now | skip | pin | never | force; нет — только показать правила), <c>id</c> или
-/// <c>name</c>, <c>on</c> (по умолчанию true). Ответ: <c>done</c> (что сделано) и <c>rules</c> — действующие правила.
+/// <see cref="QuestRules"/>. Запрос: <c>do</c> (now | skip | pin | never | force | order; нет — только показать правила), <c>id</c> или
+/// <c>name</c>, <c>on</c> (по умолчанию true); у order — <c>names</c> (названия по порядку после перетаскивания, пусто — сбросить
+/// порядок) и <c>moved</c> (перенесённое). Ответ: <c>done</c> (что сделано) и <c>rules</c> — действующие правила.
 /// </summary>
 public static class QuestCommand
 {
@@ -26,8 +28,15 @@ public static class QuestCommand
         if (request["do"] is null || request["do"]!.Type == JTokenType.Null)
             return null;
         var what = request["do"]!.Type == JTokenType.String ? (string)request["do"]! : null;
-        if (what is not ("now" or "skip" or "pin" or "never" or "force"))
+        if (what is not ("now" or "skip" or "pin" or "never" or "force" or "order"))
             throw new ControlException("Не понял команду");
+        if (what == "order")
+        {
+            if (request["names"] is not JArray names || names.Any(n => n.Type != JTokenType.String))
+                throw new ControlException("Не понял команду: names — список названий");
+            var moved = request["moved"]?.Type == JTokenType.String ? (string?)request["moved"] : null;
+            return new QuestRuleCommand(what, true, null, "", QuestRules.OrderUpTo(names.Select(n => (string)n!), moved));
+        }
         var on = true;
         if (request["on"] is { Type: not JTokenType.Null } onToken)
             on = onToken.Type == JTokenType.Boolean ? (bool)onToken : throw new ControlException("Не понял команду: on — true или false");
@@ -40,6 +49,14 @@ public static class QuestCommand
             throw new ControlException("Нужен номер задания (id) или название (name)");
         return new QuestRuleCommand(what, on, id, name);
     }
+
+    /// <summary>
+    /// У кого записано правило группы — хвост ответа «Порядок: …»: у всех или у скольких из скольких и кому не записано (вкладки в окне нет).
+    /// </summary>
+    public static string GroupWhose(int written, IReadOnlyCollection<string> missing)
+        => missing.Count == 0
+            ? $"у всех {written} участников"
+            : $"у {written} из {written + missing.Count} участников; не записано (вкладки в окне нет): {string.Join(", ", missing)}";
 
     /// <summary>Действующие правила: now, skipNow, pinned, never, force.</summary>
     public static JObject Rules(QuestSettings settings, QuestOrderState orders) => new()

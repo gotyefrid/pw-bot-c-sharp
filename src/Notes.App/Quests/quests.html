@@ -203,6 +203,10 @@
   .tq{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:10px;align-items:start;padding:9px 0;border-top:1px solid #F0F2F6}
   .tq:first-child{border-top:0}
   .tq .num{font-size:11.5px;font-weight:600;color:#9AA3B4;text-align:center;padding-top:2px}
+  .drag{cursor:grab}
+  .drag.dragging{opacity:.4}
+  .drop-before{box-shadow:inset 0 2px 0 var(--accent)}
+  .drop-after{box-shadow:inset 0 -2px 0 var(--accent)}
   .tq .t{font-size:13px;font-weight:600}
   .tq .m{font-size:12px;color:var(--muted);margin-top:2px}
   .tq .qact{margin-top:3px}
@@ -401,10 +405,12 @@
       <div class="row" style="margin-bottom:4px">
         <span class="title">ОЧЕРЕДЬ ГРУППЫ</span>
         <span class="muted small">идёт время → «сейчас» и закреплённые → догоняющие → общие → то, до чего кто-то ещё не дошёл</span>
+        <button class="btn flat" type="button" id="tResetOrder" style="margin-left:auto">сбросить порядок</button>
       </div>
       <div id="tQueue"></div>
       <div class="muted" style="font-size:11.5px;margin-top:8px">
-        Кнопки ставят правило всем участникам; только одному — выберите его в полоске сверху.
+        Кнопки ставят правило всем участникам; только одному — выберите его в полоске сверху. Перетащите задание мышью вверх или
+        вниз — оно и все задания выше закрепятся по этому порядку.
       </div>
     </div>
 
@@ -419,6 +425,7 @@
         <span class="title">Очередь</span>
         <span class="tag warn" id="estimate" hidden>прикидка: бот стоит</span>
         <span class="muted" style="font-size:11.5px">настоящий план работающего бота; обновляется сам</span>
+        <button class="btn flat" type="button" id="resetOrder" style="margin-left:auto">сбросить порядок</button>
       </div>
       <div id="planList"></div>
       <div class="notes" id="planNotes" hidden>
@@ -428,6 +435,7 @@
       <div class="muted" style="font-size:11.5px;margin-top:8px">
         Порядок: задание с лимитом, которое только что взяли; «пройти сейчас»; закреплённые по порядку; дальше — ближайшее из
         готовых шагов. Попутные на тех же мобов — если NPC по пути, крюк до 100 м (пока есть «сейчас» или закреплённое — не берутся).
+        Перетащите задание мышью вверх или вниз — оно и все задания выше закрепятся по этому порядку.
       </div>
     </div>
   </section>
@@ -723,6 +731,71 @@
       return t;
     }
 
+    // ── Порядок перетаскиванием ──────────────────────────────────────────
+    // cards — карточки очереди по порядку: {row, name}; без названия (служебные) не тащатся, но на них можно бросить. Все карточки
+    // одного задания (одно название) двигаются вместе. Бросили — сервер закрепляет задания сверху до перенесённого включительно
+    function orderable(cards) {
+      // После перетаскивания браузер не шлёт pointerup — отметку «кнопка нажата» снимаем сами, иначе ответ не перерисуется 3 с
+      const unmark = () => { state.downAt = 0; cards.forEach(c => c.row.classList.remove("drop-before", "drop-after", "dragging")); };
+      const below = (c, e) => { const r = c.row.getBoundingClientRect(); return e.clientY > r.top + r.height / 2; };
+      cards.forEach((c, i) => {
+        if (c.name) {
+          c.row.draggable = true;
+          c.row.classList.add("drag");
+          c.row.addEventListener("dragstart", e => {
+            state.drag = c.name;
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", c.name);
+            cards.forEach(x => x.row.classList.toggle("dragging", x.name === c.name));
+          });
+          c.row.addEventListener("dragend", () => { state.drag = null; unmark(); });
+        }
+        c.row.addEventListener("dragover", e => {
+          if (!state.drag) return;
+          e.preventDefault();
+          const after = below(c, e);
+          cards.forEach(x => x.row.classList.remove("drop-before", "drop-after"));
+          if (c.name !== state.drag) c.row.classList.add(after ? "drop-after" : "drop-before");
+        });
+        c.row.addEventListener("drop", e => {
+          const moved = state.drag;
+          if (!moved) return;
+          e.preventDefault();
+          state.drag = null;
+          unmark();
+          if (c.name === moved) return;
+          send({ do: "order", names: reorder(cards.map(x => x.name), moved, i, below(c, e)), moved: moved });
+        });
+      });
+    }
+    // Названия карточек после переноса всех карточек задания moved перед карточкой at (after — после неё)
+    function reorder(names, moved, at, after) {
+      const list = names.map((n, i) => ({ n: n, i: i }));
+      const rest = list.filter(x => x.n !== moved);
+      let pos = rest.findIndex(x => x.i >= at + (after ? 1 : 0));
+      if (pos < 0) pos = rest.length;
+      rest.splice(pos, 0, ...list.filter(x => x.n === moved));
+      return rest.map(x => x.n || "");
+    }
+    // «Сбросить порядок»: первое нажатие спрашивает «точно?», второе в течение 4 с — снимает все закрепления
+    function resetButton(id) {
+      const b = $(id), label = b.textContent;
+      let armed = null;
+      b.addEventListener("click", () => {
+        if (!armed) {
+          b.textContent = "точно сбросить? нажмите ещё раз";
+          armed = setTimeout(() => { armed = null; b.textContent = label; }, 4000);
+          return;
+        }
+        clearTimeout(armed);
+        armed = null;
+        b.textContent = label;
+        send({ do: "order", names: [] }, b);
+      });
+    }
+    resetButton("resetOrder");
+    resetButton("tResetOrder");
+
     function percent(v, max) { return max > 0 ? Math.max(0, Math.min(100, Math.round(v * 100 / max))) : 0; }
 
     // Цель по мобу: с него падает предмет задания — считаем предметы (как бот), иначе — убийства
@@ -907,8 +980,10 @@
       show("estimate", s.fromBot === false && steps.length > 0);
       const cur = s.fromBot && s.now && s.now.step ? s.now.step : null;
       clear($("planList"));
+      const cards = [];
       steps.forEach(st => {
         const row = el("div", "q");
+        cards.push({ row: row, name: st.questName || "" });
         row.appendChild(el("span", "num", st.n));
         const kind = st.kind === "взять" ? "take" : st.kind === "сдать" ? "turn" : st.kind === "подождать" ? "wait" : "do";
         row.appendChild(el("span", "qi " + kind, st.kind === "взять" ? "→" : st.kind === "сдать" ? "✓" : st.kind === "подождать" ? "…" : "•"));
@@ -932,6 +1007,7 @@
         if (st.questId) row.appendChild(acts({ id: st.questId, name: st.questName, now: st.now, pin: st.pin, skipNow: st.skipNow }, ["now", "pin", "skip"]));
         $("planList").appendChild(row);
       });
+      orderable(cards);
       clear($("planNotesList"));
       const notes = plan.notes || [];
       show("planNotes", notes.length > 0);
@@ -1415,7 +1491,9 @@
       const t = teamOf(s), q = t.queue || [];
       clear($("tQueue"));
       if (!q.length) $("tQueue").appendChild(el("div", "empty", "Общих шагов нет: у участников нет заданий, которые группа может делать."));
-      q.forEach(x => $("tQueue").appendChild(teamRow(x, true)));
+      const cards = q.map(x => ({ row: teamRow(x, true), name: x.name || "" }));
+      cards.forEach(c => $("tQueue").appendChild(c.row));
+      orderable(cards);
       const more = (t.queueCount || 0) - q.length;
       if (more > 0) $("tQueue").appendChild(el("div", "empty", "…и ещё " + more + " — дойдут, когда сделаем эти; все задания — во вкладке «Все задания»."));
     }
@@ -1536,8 +1614,8 @@
         if (asked !== params()) return;
         // Не перерисовываем, если состояние то же (без времени обновления): иначе кнопки каждую секунду пересоздаются под курсором
         const key = JSON.stringify(Object.assign({}, data, { updated: null }));
-        // (отпустили вне окна — через 3 с считаем, что отпущена)
-        if (state.downAt && Date.now() - state.downAt < 3000) return;
+        // (отпустили вне окна — через 3 с считаем, что отпущена); тащат карточку очереди — тоже ждём
+        if (state.drag || state.downAt && Date.now() - state.downAt < 3000) return;
         if (key === state.key) {
           setText("updated", data.updated ? "обновлено " + data.updated : "");
           return;

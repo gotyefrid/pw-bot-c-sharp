@@ -85,6 +85,48 @@ public class QuestRulesTests
         Assert.Equal(["Медведи"], _settings.PinnedNames);
     }
 
+    // Перетащили карточку: закреплены задания сверху до перенесённой включительно, шаги одного задания — одно место, ниже — не закреплены
+    [Fact]
+    public void Order_pins_names_up_to_moved_without_repeats_and_replaces_old_pins()
+    {
+        _settings.PinnedNames = ["Старый маяк", "Ещё волки"];
+
+        var result = Run("""{ "do": "order", "names": ["Волки", "", "Медведи", "волки", "Ещё волки"], "moved": "медведи" }""");
+
+        Assert.Equal(["Волки", "Медведи"], _settings.PinnedNames);
+        Assert.True(result.SettingsChanged);
+        Assert.Equal("Порядок: 1. Волки, 2. Медведи — закреплено", result.Text);
+        Assert.Equal(1, Urgent(1));
+        Assert.Equal(2, Urgent(2));
+        Assert.Null(Urgent(3));
+    }
+
+    // Порядок — как «закрепить» для каждого: снимает «не брать» и «пропустить сейчас»; чужие «не брать» остаются
+    [Fact]
+    public void Order_clears_never_and_skip_for_pinned_only()
+    {
+        _settings.SkipNames = ["Волки", "Ещё волки"];
+        _orders.State = new QuestOrderState(null, [1, 3]);
+
+        Run("""{ "do": "order", "names": ["Волки", "Ещё волки"], "moved": "Волки" }""");
+
+        Assert.Equal(["Ещё волки"], _settings.SkipNames);
+        Assert.Equal([3], _orders.State.SkipNow);
+        Assert.Equal(["Волки"], _settings.PinnedNames);
+    }
+
+    [Fact]
+    public void Order_with_empty_names_resets_all_pins()
+    {
+        _settings.PinnedNames = ["Волки", "Медведи"];
+
+        var result = Run("""{ "do": "order", "names": [] }""");
+
+        Assert.Empty(_settings.PinnedNames);
+        Assert.Equal("Порядок сброшен — закреплённых нет", result.Text);
+        Assert.False(Run("""{ "do": "order", "names": [] }""").SettingsChanged);
+    }
+
     [Fact]
     public void Never_and_force_toggle_their_own_lists()
     {

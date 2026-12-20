@@ -66,10 +66,11 @@ public sealed class QuestOrders
 }
 
 /// <summary>
-/// Команда игрока заданию: <see cref="Do"/> — now | skip | pin | never | force; <see cref="Id"/> — номер задания, <see cref="Name"/> —
-/// название (пусто — нет). Разбор запроса — <c>Control.QuestCommand</c>.
+/// Команда игрока заданию: <see cref="Do"/> — now | skip | pin | never | force | order; <see cref="Id"/> — номер задания, <see cref="Name"/> —
+/// название (пусто — нет); <see cref="Order"/> — у order: закреплённые по порядку целиком (пусто — сбросить порядок). Разбор запроса —
+/// <c>Control.QuestCommand</c>.
 /// </summary>
-public sealed record QuestRuleCommand(string Do, bool On, int? Id, string Name);
+public sealed record QuestRuleCommand(string Do, bool On, int? Id, string Name, IReadOnlyList<string>? Order = null);
 
 /// <summary>Что сделала команда: текст для лога и ответа, менялись ли настройки персонажа (тогда их надо сохранить и отдать боту).</summary>
 public sealed record QuestRuleResult(string Text, bool SettingsChanged);
@@ -87,7 +88,8 @@ public static class QuestRules
     /// <summary>
     /// Проверить и применить команду: правка настроек и/или команд запуска. Ошибка (<see cref="ControlException"/>) — ничего не
     /// изменилось. Правило «побеждает последняя»: «не брать» убирает задание из закреплённых, «всё равно брать» и «сейчас»;
-    /// «закрепить», «сейчас», «всё равно брать» — из «не брать» и «пропустить»; «пропустить» снимает «сейчас».
+    /// «закрепить», «сейчас», «всё равно брать» — из «не брать» и «пропустить»; «пропустить» снимает «сейчас». «Порядок» — закреплённые
+    /// целиком заменяются списком (каждое из них — как «закрепить»).
     /// </summary>
     /// <param name="find">Задание по номеру: из журнала или «Доступных»; нет — null.</param>
     public static QuestRuleResult Apply(QuestRuleCommand command, QuestSettings settings, QuestOrders orders, Func<int, QuestInfo?> find)
@@ -103,7 +105,7 @@ public static class QuestRules
             if (quest is null)
                 throw new ControlException("Задания нет ни в журнале, ни в доступных");
         }
-        else if (name.Length == 0)
+        else if (what != "order" && name.Length == 0)
         {
             if (quest is null)
                 throw new ControlException("Задания нет ни в журнале, ни в доступных");
@@ -154,6 +156,14 @@ public static class QuestRules
                 }
                 return Done(on ? $"Закреплено первым: «{name}»" : $"Откреплено: «{name}»");
 
+            case "order":
+                pinned = command.Order!.ToList();
+                foreach (var pin in pinned)
+                    Unskip(pin);
+                return Done(pinned.Count == 0
+                    ? "Порядок сброшен — закреплённых нет"
+                    : $"Порядок: {string.Join(", ", pinned.Select((n, i) => $"{i + 1}. {n}"))} — закреплено");
+
             case "never":
                 Remove(skip, name);
                 if (on)
@@ -198,6 +208,26 @@ public static class QuestRules
                 (settings.SkipNames, settings.PinnedNames, settings.ForceNames) = (skip, pinned, force);
             return new QuestRuleResult(text, changed);
         }
+    }
+
+    /// <summary>
+    /// Закреплённые после перетаскивания на странице: названия по видимому порядку от первой карточки до перенесённой включительно, без
+    /// повторов (несколько шагов одного задания — одно задание); ниже — не закреплены. Пустой список — сбросить порядок.
+    /// </summary>
+    /// <param name="names">Названия карточек по порядку после переноса (пустые — служебные, пропускаются).</param>
+    /// <param name="moved">Название перенесённого задания; должно быть в списке.</param>
+    public static IReadOnlyList<string> OrderUpTo(IEnumerable<string> names, string? moved)
+    {
+        var order = new List<string>();
+        foreach (var name in names.Select(n => n.Trim()).Where(n => n.Length > 0))
+            if (!order.Any(n => n.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                order.Add(name);
+        if (order.Count == 0)
+            return order;
+        var at = order.FindIndex(n => n.Equals(moved?.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (at < 0)
+            throw new ControlException("Не понял команду: moved — название перенесённого задания из names");
+        return order.Take(at + 1).ToList();
     }
 
     private static void Remove(List<string> names, string name)

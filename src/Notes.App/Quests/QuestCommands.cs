@@ -19,7 +19,7 @@ internal static class QuestCommands
     /// Выполнить запрос <c>quest_rule</c> на вкладке (в потоке окна): ответ — <c>done</c> и <c>rules</c>. Правка настроек — как правка
     /// в окне (сохранить и отдать работающему боту). Ошибка — <see cref="ControlException"/> с понятным текстом. Персонаж в группе —
     /// правило ставится и остальным её участникам с вкладками в этом окне (у кого задания нет — молча мимо), их ники — в <c>group</c>;
-    /// <c>"scope": "me"</c> — только этому.
+    /// <c>"scope": "me"</c> — только этому. Порядок (<c>order</c>) — одинаковый всем; в <c>done</c> — у кого записан.
     /// </summary>
     /// <param name="who">Кто просит, для лога: «Страница заданий» или «Команда извне: задания».</param>
     public static JObject Rule(CharacterTab tab, JObject request, string who)
@@ -27,8 +27,14 @@ internal static class QuestCommands
         var scope = request["scope"] is { Type: not JTokenType.Null } scopeToken ? scopeToken.Type == JTokenType.String ? (string)scopeToken! : "" : "group";
         if (scope is not ("me" or "group"))
             throw new ControlException("Не понял команду: scope — me или group");
+        var order = (string?)(request["do"] as JValue) == "order";
         if (scope == "me" || request["do"] is null or { Type: JTokenType.Null } || tab.GroupId == 0)
-            return Apply(tab, request, who);
+        {
+            var mine = Apply(tab, request, who);
+            if (order)
+                mine["done"] = (string?)mine["done"] + " у персонажа";
+            return mine;
+        }
 
         // Всей группе: у кого задания нет — мимо (и у этой вкладки тоже: страница группы показывает задания всех); ни у кого — ошибка
         JObject? reply = null;
@@ -63,6 +69,12 @@ internal static class QuestCommands
         if (reply is null)
             throw refused!;
         reply["group"] = group;
+        if (order)
+        {
+            var missing = (tab.GroupService.Book.Of(tab.CharacterNick ?? "")?.Members ?? [])
+                .Where(m => !tab.AllTabs().Any(t => string.Equals(t.CharacterNick, m, StringComparison.OrdinalIgnoreCase))).ToList();
+            reply["done"] = (string?)reply["done"] + " " + QuestCommand.GroupWhose(group.Count + (refused is null ? 1 : 0), missing);
+        }
         return reply;
     }
 
