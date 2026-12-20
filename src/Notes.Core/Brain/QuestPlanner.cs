@@ -201,7 +201,7 @@ public static class QuestPlanner
                 ready = important.Where(n => rank[n] == top).ToList();
             }
             var ranked = ready.Select(n => (Node: n, Place: Where(n, card, places, here)))
-                .Select(x => (x.Node, x.Place, Distance: x.Node.Where is null ? 0f : x.Place?.At is { } at ? at.HorizontalDistanceTo(here) : (float?)null))
+                .Select(x => (x.Node, x.Place, Distance: x.Node.Where is null ? 0f : x.Place?.Near is { } at ? at.HorizontalDistanceTo(here) : (float?)null))
                 .OrderBy(x => x.Distance ?? float.MaxValue).ToList();
             var best = ranked.First();
             // Перед походом к мобам — взять у NPC по пути задания на тех же мобов: одно убийство игра засчитает во все. С лимитом
@@ -240,6 +240,7 @@ public static class QuestPlanner
         if (n.Where is null || (n.Card ?? card(n.Quest.Id)) is not { } c)
             return null;
         var fit = places(c with { Quest = n.Quest }, here).Where(n.Where).ToList();
-        return fit.Where(p => p.At is not null).OrderBy(p => p.At!.Value.HorizontalDistanceTo(here)).FirstOrDefault() ?? fit.FirstOrDefault();
+        // Место на другой карте — по двери к ней
+        return fit.Where(p => p.Near is not null).OrderBy(p => p.Near!.Value.HorizontalDistanceTo(here)).FirstOrDefault() ?? fit.FirstOrDefault();
     }
 }

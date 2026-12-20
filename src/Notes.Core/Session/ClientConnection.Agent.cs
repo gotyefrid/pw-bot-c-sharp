@@ -107,8 +107,14 @@ public sealed partial class ClientConnection
         }
     }
 
-    /// <summary>Места задания, ближайшие к <paramref name="from"/> (<see cref="QuestPlaces"/>). Ресурсы читаются при первом вопросе.</summary>
-    public IReadOnlyList<QuestPlace> QuestPlaces(QuestCard card, Position from) => World.QuestPlaces.Of(card, Guide, Mines(), from);
+    /// <summary>
+    /// Места задания, ближайшие к <paramref name="from"/>, с карты перса по последнему снимку (<see cref="QuestPlaces"/>). Ресурсы
+    /// читаются при первом вопросе.
+    /// </summary>
+    public IReadOnlyList<QuestPlace> QuestPlaces(QuestCard card, Position from) => World.QuestPlaces.Of(card, Guide, Mines(), from, _lastWorld?.MapFolder);
+
+    /// <summary>Задание в подземелье — название подземелья (<see cref="World.QuestPlaces.Dungeon"/>); нет — null.</summary>
+    public string? Dungeon(QuestCard card) => World.QuestPlaces.Dungeon(QuestPlaces(card, _lastWorld?.Host.Position ?? default), Guide.Maps);
 
     /// <summary>Какие ресурсы дают предметы заданий (<see cref="MineSources"/>) — читается при первом вопросе.</summary>
     public MineSources Mines()

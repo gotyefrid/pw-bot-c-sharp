@@ -162,7 +162,7 @@ internal static class QuestPageState
 
         var lookup = conn.Lookup();
         var orders = new QuestOrders { State = ui.Orders };
-        var marks = new Marks(ui.Rules, orders, id => taken.FirstOrDefault(q => q.Id == id));
+        var marks = new Marks(ui.Rules, orders, id => taken.FirstOrDefault(q => q.Id == id), id => conn.QuestCard(id) is { } c ? conn.Dungeon(c) : null);
         var offers = (world.AvailableQuests ?? []).Where(q => !ui.Rules.Skips(q.Name)).ToList();
         var report = ui.Report;
         var plan = report?.Plan ?? QuestRules.Plan(world, taken, offers, conn.QuestCard, conn.QuestPlaces, ui.Rules, orders);
@@ -211,11 +211,18 @@ internal static class QuestPageState
     private static QuestSettings Copy(QuestSettings q)
         => new() { SkipNames = q.SkipNames.ToList(), PinnedNames = q.PinnedNames.ToList(), ForceNames = q.ForceNames.ToList(), StoneNames = q.StoneNames.ToList() };
 
-    // Правила у задания — для кнопок и пометок на странице: сейчас, закреплено (место), пропустить сейчас, не брать, всё равно брать
-    private sealed class Marks(QuestSettings rules, QuestOrders orders, Func<int, QuestInfo?> parent)
+    // Правила у задания — для кнопок и пометок на странице: сейчас, закреплено (место), пропустить сейчас, не брать, всё равно брать;
+    // подземелье, если цель задания в нём
+    private sealed class Marks(QuestSettings rules, QuestOrders orders, Func<int, QuestInfo?> parent, Func<int, string?> dungeon)
     {
+        // Одно задание бывает на странице несколько раз (план, взятые) — подземелье считаем раз
+        private readonly Dictionary<int, string?> _dungeons = [];
+
         public void Add(JObject view, QuestInfo q)
         {
+            if (!_dungeons.TryGetValue(q.Id, out var cave))
+                _dungeons[q.Id] = cave = dungeon(q.Id);
+            view["dungeon"] = cave;
             var urgent = QuestRules.Urgent(q, rules, orders, parent);
             view["now"] = urgent == 0;
             view["pin"] = urgent > 0 ? urgent : null;

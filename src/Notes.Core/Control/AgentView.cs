@@ -567,7 +567,8 @@ public static class AgentView
         ["name"] = p.Tid == 0 ? null : lookup?.Name(p.Tid),
         ["forItem"] = p.ForItem == 0 ? null : p.ForItem,
         ["at"] = p.At is { } at ? At(at) : null,
-        ["distance"] = p.At is { } point ? Round(point.HorizontalDistanceTo(w.Host.Position)) : null,
+        // На другой карте — до двери к ней
+        ["distance"] = p.Near is { } point ? Round(point.HorizontalDistanceTo(w.Host.Position)) : null,
         ["known"] = p.Known,
         ["map"] = p.Map is { } map && map != 1 ? map : null,
     };

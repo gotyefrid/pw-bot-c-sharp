@@ -728,6 +728,7 @@
       if (q.skipNow) t.appendChild(tag("пропущено сейчас", "warn"));
       if (q.never) t.appendChild(tag("не брать", "red"));
       if (q.force) t.appendChild(tag("всё равно брать", "ok"));
+      if (q.dungeon) t.appendChild(tag("подземелье: " + q.dungeon));
       return t;
     }
 
@@ -1015,6 +1016,7 @@
         if (st.skipNow) tags.appendChild(tag("пропущено сейчас", "warn"));
         if (st.limit) tags.appendChild(tag("лимит " + fmtLeft(st.secondsLeft), "warn"));
         if (st.along) tags.appendChild(tag("попутно"));
+        if (st.dungeon) tags.appendChild(tag("подземелье: " + st.dungeon));
         if (st.kind === "сдать") tags.appendChild(tag("NPC"));
         row.appendChild(tags);
         if (st.questId) row.appendChild(acts({ id: st.questId, name: st.questName, now: st.now, pin: st.pin, skipNow: st.skipNow }, ["now", "pin", "skip"]));
