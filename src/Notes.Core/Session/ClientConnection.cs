@@ -335,9 +335,11 @@ public sealed partial class ClientConnection : IDisposable
     {
         var log = _logger.For(LogSources.Brain);
         var reader = NewReader();
-        var around = new DriveWorldOf();
-        Driver? driver = null;
         var map = travel.Files?.Map;
+        // Двери карты — запретные места для пути (не зайти в подземелье случайно), кроме той, куда идём
+        var maps = Guide.Maps;
+        var around = new DriveWorldOf { Doors = maps.Id(map ?? MapInfo.MainWorld) is { } id ? maps.DoorsOn(id).ToList() : [] };
+        Driver? driver = null;
         DriveHost? Host()
         {
             // Перс уже на другой карте — координаты чужие: водитель этой карты стоит (команд не шлёт)

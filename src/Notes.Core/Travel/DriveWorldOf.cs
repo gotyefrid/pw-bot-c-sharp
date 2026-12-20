@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Notes.Core.GameFiles;
 using Notes.Core.World;
 
 namespace Notes.Core.Travel;
@@ -17,6 +18,8 @@ namespace Notes.Core.Travel;
 /// в его агр, поиск перебирает сотни метров и выходит крюк, новый при каждом пересчёте (05.12: прямо 11 м — путь 98 м). Шар-прогноз,
 /// накрывший цель, убирается один: моб идёт к цели — остальные его шары остаются препятствием.</item>
 /// </list>
+/// Двери карты (ящики переноса в подземелье и из него, <see cref="Doors"/>) — коробки, как NPC: путь их обходит, чтобы не зайти в
+/// портал случайно. Не препятствие — дверь, в которой цель похода или то, к чему идём: в неё идём намеренно.
 /// Один на водителя: помнит, куда шли мобы.
 /// </summary>
 public sealed class DriveWorldOf
@@ -25,6 +28,10 @@ public sealed class DriveWorldOf
     private const float Chest = 1f;
 
     private readonly MobMotion _motion = new();
+
+    /// <summary>Двери карты водителя (<see cref="GameMaps.DoorsOn"/>); пусто — не знаем.</summary>
+    // shortcut: обходит только путь по земле; лётом над дверью не следим — ящик у земли, перелёт выше, садимся по своей проверке
+    public IReadOnlyList<MapTransfer> Doors { get; init; } = [];
 
     /// <param name="goal">Цель похода (<see cref="DriveState.Goal"/>); null — похода нет, сторожей нет.</param>
     /// <param name="margin">Запас к радиусу агра, как его ставит водитель (настройка + <see cref="Driver.AggroExtra"/>), м: им
@@ -38,6 +45,15 @@ public sealed class DriveWorldOf
 
         var npcs = world.Npcs.Where(n => n is { Kind: NpcKind.Npc, IsDead: false })
             .Select(n => new NavNpc(n.Wid, n.Position, n.Body?.Radius ?? 0, n.Body?.Height ?? 0)).ToList();
+        // Двери — свои номера (отрицательные: WID не совпадут), по месту в списке: сетка держит препятствия по номеру
+        for (var i = 0; i < Doors.Count; i++)
+        {
+            var door = Doors[i];
+            if (goal is { } g && door.Holds(g) || near is { } n && door.Holds(n))
+                continue;
+            var e = door.Extents;
+            npcs.Add(new NavNpc(-1 - i, new Position(door.Center.X, door.Center.Height - e.Height, door.Center.Y), Math.Max(e.X, e.Y), 2 * e.Height));
+        }
         var mobs = new List<NavMob>();
         var guards = new List<NavMob>();
         foreach (var m in world.Mobs.Where(m => m is { IsDead: false, Aggressive: true, AggroRadius: > 0 } && m.Wid != host.TargetWid))

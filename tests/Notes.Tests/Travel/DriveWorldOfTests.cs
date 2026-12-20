@@ -37,6 +37,22 @@ public class DriveWorldOfTests
     private DriveWorld Read(Position? goal = null, float margin = 0, Position? near = null) => _of.Read(_world.Snapshot(), goal, margin, near);
 
     [Fact]
+    public void DoorsAreBoxesExceptTheOneWeGoInto()
+    {
+        // Вход в подземелье (ящик ±10 м) и второй вход подальше
+        var cave = new Notes.Core.GameFiles.MapTransfer(106, 1, 0, new Position(-303, 311, 708), new Position(10, 10, 10), default);
+        var pit = new Notes.Core.GameFiles.MapTransfer(107, 1, 0, new Position(100, 220, 100), new Position(6, 5, 5), default);
+        var of = new DriveWorldOf { Doors = [cave, pit] };
+
+        // Идём мимо — обе двери препятствия: коробка от низа ящика на всю высоту
+        var aside = of.Read(_world.Snapshot(), new Position(0, 0, 0), 0).Npcs;
+        Assert.Equal([new NavNpc(-1, new Position(-303, 301, 708), 10, 20), new NavNpc(-2, new Position(100, 215, 100), 6, 10)], aside);
+        // Идём в «нору» (цель — середина ящика) — её дверь не препятствие
+        var into = of.Read(_world.Snapshot(), new Position(-303, 311, 708), 0).Npcs;
+        Assert.Equal([-2L], into.Select(n => n.Id));
+    }
+
+    [Fact]
     public void NpcsAreBoxesByBodyAndDeadAreSkipped()
     {
         _world.Npcs.Add(new NpcInfo(1, 1, NpcKind.Npc, NpcState.Standing, 0, new Position(5, 0, 5), "Банкир", 100)
