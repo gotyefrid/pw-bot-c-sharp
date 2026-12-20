@@ -29,8 +29,26 @@ public sealed class GroupInfo
     public int ReviveWaitSeconds { get; set; } = Brain.Group.GroupBook.DefaultReviveWait;
 
     /// <summary>«Задания группы» в «Выполнении квестов»: любые (как было), нужные большинству, только общие (<see cref="TeamScope"/>).</summary>
-    [JsonConverter(typeof(StringEnumConverter))]
+    [JsonConverter(typeof(ScopeConverter))]
     public TeamScope Scope { get; set; } = TeamScope.Any;
+
+    // Пишет словом (Common); читает терпимо: незнакомое слово или не то значение — «любые», а не весь groups.json в .bad
+    private sealed class ScopeConverter : StringEnumConverter
+    {
+        public override object? ReadJson(JsonReader reader, Type objectType, object? existingValue, JsonSerializer serializer)
+            => reader.TokenType switch
+            {
+                JsonToken.String => Enum.TryParse<TeamScope>((string)reader.Value!, true, out var scope) ? TeamScopes.Valid(scope) : TeamScope.Any,
+                JsonToken.Integer => TeamScopes.Valid((TeamScope)Convert.ToInt32(reader.Value)),
+                _ => Skip(reader),
+            };
+
+        private static TeamScope Skip(JsonReader reader)
+        {
+            reader.Skip();
+            return TeamScope.Any;
+        }
+    }
 
     public GroupInfo Copy() => new()
     {

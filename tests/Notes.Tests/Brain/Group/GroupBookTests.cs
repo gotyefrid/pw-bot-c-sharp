@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using Notes.Core.Brain.Group;
+using Notes.Core.Brain.Team;
 using Notes.Core.Settings;
 using Xunit;
 
@@ -251,6 +252,27 @@ public class GroupBookTests : IDisposable
 
         Assert.False(new GroupBook(new GroupFile(_folder)).ById(1)!.KeepLeader);
         Assert.False(book.SetKeepLeader(9, true).Ok);
+    }
+
+    // Опечатка в «Scope» (или старый файл без поля) — «любые», остальные группы и поля целы, файл не уходит в .bad
+    [Theory]
+    [InlineData("\"Scope\": \"all\",", TeamScope.Any)]
+    [InlineData("\"Scope\": 7,", TeamScope.Any)]
+    [InlineData("\"Scope\": [1],", TeamScope.Any)]
+    [InlineData("\"Scope\": \"most\",", TeamScope.Most)]
+    [InlineData("\"Scope\": 2,", TeamScope.Common)]
+    [InlineData("", TeamScope.Any)]
+    public void Scope_typo_in_file_reads_as_any_and_keeps_groups(string scope, TeamScope expected)
+    {
+        Directory.CreateDirectory(_folder);
+        var file = new GroupFile(_folder);
+        File.WriteAllText(file.Path, "{ \"Groups\": [ { \"Id\": 1, \"Server\": \"s\", " + scope + " \"Members\": [\"Альфа\", \"Бета\"], \"WaitMinutes\": 15 } ] }");
+
+        var groups = file.Load(out var problem);
+
+        Assert.Null(problem);
+        Assert.Equal((1, expected, 15), (groups.Single().Id, groups.Single().Scope, groups.Single().WaitMinutes));
+        Assert.False(File.Exists(file.Path + ".bad"));
     }
 
     // «Задания группы»: по умолчанию «любые», как было; в groups.json — словом; переживает перезапуск
