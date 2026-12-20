@@ -27,14 +27,15 @@ namespace Notes.App.Quests;
 internal static class QuestPageState
 {
     // Что берём из окна одним заходом в его поток: правила (копии — окно их правит), команды запуска и отчёт бота
+    // Own — в Rules настройки персонажа вкладки (клиент в этом запуске подключался), иначе общие: списки не показываем
     private sealed record UiState(QuestSettings Rules, QuestOrderState Orders, QuestReport? Report, string Status, bool Running, string Mode, string Tab,
-        IReadOnlyList<Mate> Mates);
+        IReadOnlyList<Mate> Mates, bool Own);
 
     // Участник группы страницы: вкладка (лог), клиент и копии его правил — для прикидки очереди группы, пока боты стоят
-    private sealed record Mate(string Nick, CharacterTab Tab, ClientConnection? Conn, QuestSettings Rules, QuestOrderState Orders);
+    private sealed record Mate(string Nick, CharacterTab Tab, ClientConnection? Conn, QuestSettings Rules, QuestOrderState Orders, bool Own);
 
-    // Что выбрано: кого можно выбрать, чья вкладка собирает страницу (null — никто, причина в Problem), выбор как есть
-    private sealed record Pick(JArray Choices, CharacterTab? Tab, string? For, string? Problem);
+    // Что выбрано: кого можно выбрать, чья вкладка собирает страницу (null — вкладки нет), чей ник, выбор как есть, отказ
+    private sealed record Pick(JArray Choices, CharacterTab? Tab, string? Nick, string? For, string? Problem);
 
     /// <summary>Состояние страницы окна для параметров адреса: <c>for</c> — кого показать, <c>who</c> — участник выбранной группы.</summary>
     public static JObject Build(GroupService groups, IEnumerable<CharacterTab> tabs, IReadOnlyDictionary<string, string> query)
@@ -49,19 +50,21 @@ internal static class QuestPageState
                 try
                 {
                     var (nick, chosen) = QuestPageFor.Tab(groups, asked);
-                    var tab = TabOf(tabs, nick);
+                    var tab = tabs.FirstOrDefault(t => string.Equals(t.CharacterNick, nick, StringComparison.OrdinalIgnoreCase));
                     // Страница смотрит — журнал персонажа (всех из его группы с вкладками в окне) читается и без режима «Выполнение квестов»
                     foreach (var n in groups.Book.Of(nick)?.Members ?? [nick])
                         if (tabs.Any(t => string.Equals(t.CharacterNick, n, StringComparison.OrdinalIgnoreCase)))
                             LeaderBoard.Shared.WantQuests(n, DateTime.UtcNow);
-                    return new Pick(choices, tab, chosen, null);
+                    return new Pick(choices, tab, nick, chosen, null);
                 }
                 catch (ControlException e)
                 {
-                    return new Pick(choices, null, asked, e.Message);
+                    return new Pick(choices, null, null, asked, e.Message);
                 }
             });
-            var view = pick.Tab is { } tab ? Build(tab, who) : Problem(pick.Problem!);
+            var view = pick.Problem is { } problem ? Problem(problem)
+                : pick.Tab is { } tab ? Build(tab, who)
+                : NoTab(groups, pick.Nick!);
             view["for"] = pick.For;
             view["choices"] = pick.Choices;
             return view;
@@ -108,25 +111,52 @@ internal static class QuestPageState
 
     private static JObject Problem(string text) => new() { ["ok"] = false, ["problem"] = text };
 
+    // Группа, у участников которой нет вкладок в окне: только настройки группы
+    private static JObject NoTab(GroupService groups, string nick)
+    {
+        var view = Problem("Вкладок участников группы в окне нет — работают только настройки группы");
+        view["party"] = new JObject { ["group"] = ControlCommands.OnUi(() => Tuple.Create(groups.Reply(null, nick)["groups"]!.FirstOrDefault() as JObject)).Item1 };
+        return view;
+    }
+
+    // Правила заданий и «Награда и бой» — в состояние страницы; общие настройки вместо своих (клиент не подключался) — не показываем
+    private static void AddRules(JObject view, CharacterTab tab, UiState ui)
+    {
+        view["stoneChoices"] = new JArray(QuestSettings.StoneChoices);
+        if (!ui.Own)
+        {
+            view["rulesProblem"] = "Клиент персонажа в этом запуске окна ещё не подключался — его списки появятся после подключения";
+            return;
+        }
+        var mates = ui.Mates.Where(m => m.Own).ToList();
+        view["skips"] = new JArray(ui.Rules.SkipNames);
+        view["rules"] = QuestCommand.Rules(ui.Rules, ui.Orders);
+        view["members"] = Members(tab.CharacterNick ?? "", ui.Rules, mates);
+        if (mates.Count > 0)
+            view["groupRules"] = QuestCommand.GroupRules(mates.Select(m => (m.Nick, m.Rules)).ToList());
+    }
+
     // mine — страница этой вкладки (в группе — «вся группа»: с общим журналом); иначе — участник, выбранный в полоске
     private static JObject BuildCore(CharacterTab tab, bool mine)
     {
-        if (tab.Connection is not { } conn)
-            return Problem("Клиент не подключён");
-        if (conn.LastWorld is not { } world)
-        {
-            var empty = Problem("Мир ещё не прочитан — подключитесь и запустите бота");
-            empty["updated"] = DateTime.Now.ToString("HH:mm:ss");
-            return empty;
-        }
-
         var ui = ControlCommands.OnUi(() => new UiState(
-            Copy(tab.Settings.Quests), tab.QuestOrders.State, tab.IsRunning ? conn.Bot?.Brain.Part<IQuestReport>()?.Report : null,
+            Copy(tab.Settings.Quests), tab.QuestOrders.State, tab.IsRunning ? tab.Connection?.Bot?.Brain.Part<IQuestReport>()?.Report : null,
             tab.BotState, tab.IsRunning, BotModes.Title(tab.Mode), tab.TabTitle,
             mine && tab.GroupId > 0
                 ? tab.AllTabs().Where(t => t.GroupId == tab.GroupId && t.CharacterNick is not null)
-                    .Select(t => new Mate(t.CharacterNick!, t, t.Connection, Copy(t.Settings.Quests), t.QuestOrders.State)).ToList()
-                : []));
+                    .Select(t => new Mate(t.CharacterNick!, t, t.Connection, Copy(t.Settings.Quests), t.QuestOrders.State, t.HasOwnSettings)).ToList()
+                : [],
+            tab.HasOwnSettings));
+        // Клиента нет или мир не прочитан — заданий не показать, но настройки группы и правила (если они у вкладки свои) работают
+        if (tab.Connection is not { } conn || conn.LastWorld is not { } world)
+        {
+            var empty = Problem(tab.Connection is null ? "Клиент не подключён" : "Мир ещё не прочитан — подключитесь и запустите бота");
+            empty["updated"] = DateTime.Now.ToString("HH:mm:ss");
+            empty["tab"] = ui.Tab;
+            empty["party"] = new JObject { ["group"] = ControlCommands.OnUi(() => Tuple.Create(GroupOf(tab, null))).Item1 };
+            AddRules(empty, tab, ui);
+            return empty;
+        }
         // Ботов группы в заданиях меньше двух — очередь группы прикидкой (считаем не в потоке окна: план каждого участника)
         var estimate = ui.Mates.Count > 0 && TeamBoard.Shared.Of(ui.Mates.Select(m => m.Nick), DateTime.UtcNow).Count(f => f.Alive) < 2
             ? Estimate(ui.Mates)
@@ -140,21 +170,15 @@ internal static class QuestPageState
             ["status"] = ui.Status,
             ["running"] = ui.Running,
             ["tab"] = ui.Tab,
-            ["skips"] = new JArray(ui.Rules.SkipNames),
             ["fromBot"] = ui.Report is not null,
-            ["rules"] = QuestCommand.Rules(ui.Rules, ui.Orders),
-            ["members"] = Members(tab.CharacterNick ?? "", ui.Rules, ui.Mates),
-            ["stoneChoices"] = new JArray(QuestSettings.StoneChoices),
             ["updated"] = DateTime.Now.ToString("HH:mm:ss"),
             ["character"] = Character(world, ui.Tab),
             ["party"] = Party(world, group),
             ["log"] = Log(tab),
         };
+        AddRules(view, tab, ui);
         if (ui.Mates.Count > 0)
-        {
             view["groupLog"] = GroupLog(ui.Mates);
-            view["groupRules"] = QuestCommand.GroupRules(ui.Mates.Select(m => (m.Nick, m.Rules)).ToList());
-        }
 
         if (world.Quests is not { } taken)
         {

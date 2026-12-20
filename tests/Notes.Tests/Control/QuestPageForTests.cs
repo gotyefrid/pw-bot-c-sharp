@@ -68,12 +68,16 @@ public class QuestPageForTests
     public void Unknown_choice_is_a_clear_refusal(string? value, string text)
         => Assert.StartsWith(text, Assert.Throws<ControlException>(() => QuestPageFor.Tab(_groups, value)).Message);
 
+    // Не подключён никто — страница всё равно открывается (настройки группы): первый с вкладкой, вкладок нет — лидер
     [Fact]
-    public void Group_without_connected_clients_is_refused()
+    public void Group_without_connected_clients_opens_on_first_member_with_a_tab()
     {
-        _book.Create("s", ["Гамма", "Дельта"]);
+        _book.Create("s", ["Эпсилон", "Гамма", "Дельта"]);
         _host.TabList[2] = new GroupTabInfo("Гамма", "s", "Сервер", false, false, false);
-        Assert.Contains("не подключены", Assert.Throws<ControlException>(() => QuestPageFor.Tab(_groups, "group:2")).Message);
+        Assert.Equal(("Гамма", "group:2"), QuestPageFor.Tab(_groups, "group:2"));
+
+        _book.Create("s", ["Дзета", "Эта"]);
+        Assert.Equal(("Дзета", "group:3"), QuestPageFor.Tab(_groups, "group:3"));
     }
 
     // Вверху: группы по номерам (первый — лидер), потом персонажи вкладок вне групп; вкладка без персонажа — не в списке

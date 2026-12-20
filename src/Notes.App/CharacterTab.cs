@@ -362,6 +362,12 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     /// <summary>Персонаж этой вкладки (подключённый или тот, что был здесь последним); null — вкладка новая.</summary>
     internal string? CharacterNick => Nick ?? _wanted;
 
+    /// <summary>
+    /// В <see cref="Settings"/> — настройки персонажа этой вкладки: окно берёт их при подключении к нему, до этого там общие. Править
+    /// правила заданий извне (страница, агент) можно только тогда.
+    /// </summary>
+    internal bool HasOwnSettings => _config.Character is { } own && string.Equals(own, CharacterNick, StringComparison.OrdinalIgnoreCase);
+
     // ── Группа: метка на вкладке в полосе (цветной квадратик с номером и корона у лидера) ──
 
     /// <summary>Номер группы персонажа этой вкладки; 0 — не в группе.</summary>

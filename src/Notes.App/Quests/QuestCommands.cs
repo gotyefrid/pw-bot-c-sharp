@@ -85,6 +85,8 @@ internal static class QuestCommands
 
     private static JObject Apply(CharacterTab tab, JObject request, string who)
     {
+        if (request["do"] is { Type: not JTokenType.Null } && !tab.HasOwnSettings)
+            throw new ControlException("клиент персонажа в этом запуске окна ещё не подключался — его настройки окно не открыло");
         var world = tab.Connection?.LastWorld;
         if (request["do"] is { Type: not JTokenType.Null } && request["id"] is { Type: not JTokenType.Null } && world?.Quests is null && world?.AvailableQuests is null)
             throw new ControlException(tab.Connection is { QuestsKnown: false }
@@ -113,9 +115,10 @@ internal static class QuestCommands
         => ControlCommands.OnUi(() =>
         {
             var (nick, _) = QuestPageFor.Tab(groups, request["for"]?.Type == JTokenType.String ? (string?)request["for"] : null);
-            var tab = QuestPageState.TabOf(tabs, nick);
+            // Настройки группы — без вкладки и клиента: от них не зависят
             if ((string?)request["command"] == GroupCommand.Name)
-                return tab.GroupService.Run(GroupCommand.Parse(request), "Страница заданий", tab.CharacterNick ?? "");
+                return groups.Run(GroupCommand.Parse(request), "Страница заданий", nick);
+            var tab = QuestPageState.TabOf(tabs, nick);
             var who = request["who"]?.Type == JTokenType.String ? (string?)request["who"] : null;
             if (tab.GroupService.PageMember(tab.CharacterNick ?? "", who) is not { } member)
                 return Rule(tab, request, "Страница заданий");

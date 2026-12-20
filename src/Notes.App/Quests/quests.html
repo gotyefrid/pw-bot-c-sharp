@@ -1350,7 +1350,12 @@
       chips("skipChips", common ? s.groupRules.never : s.skips || [], "never");
       chips("pinChips", common ? s.groupRules.pinned : rules.pinned || [], "pin");
       chips("forceChips", common ? s.groupRules.force : rules.force || [], "force");
-      $("neverName").disabled = $("neverAdd").disabled = !!state.offline;
+      // Клиент персонажа ещё не подключался — списков нет (у вкладки общие настройки, не его)
+      if (s.rulesProblem) ["skipChips", "pinChips", "forceChips", "nowChips", "skipNowChips", "fightRows"].forEach(id => {
+        clear($(id));
+        $(id).appendChild(el("span", "muted small", s.rulesProblem));
+      });
+      $("neverName").disabled = $("neverAdd").disabled = !!state.offline || !!s.rulesProblem;
     }
     async function addNever() {
       const name = $("neverName").value.trim();
@@ -1772,6 +1777,9 @@
       // Полоска группы уже держится сверху — карточка персонажа под ней не залипает
       $("charbar").style.position = g ? "static" : "";
       setText("h1", team ? "Задания группы" : "Задания");
+      // Открытых страниц бывает несколько — во вкладке браузера видно, чья это
+      const f = s.for || state.for || "";
+      document.title = "Задания — " + (f.indexOf("group:") === 0 ? "Группа " + f.slice(6) : f.indexOf("nick:") === 0 ? f.slice(5) : ch.name || s.tab || "бот");
       const ch = s.character || {};
       setText("cname", ch.name || s.tab || "—");
       const cls = ch.level ? ch.level + " уровень" + (ch.class ? " · " + ch.class : "") : (ch.class || "");
@@ -1810,6 +1818,10 @@
         const key = JSON.stringify(Object.assign({}, data, { updated: null }));
         // (отпустили вне окна — через 3 с считаем, что отпущена); тащат карточку очереди — тоже ждём
         if (state.drag || state.downAt && Date.now() - state.downAt < 3000) return;
+        // В поле числа или списке камней печатают/выбирают — не перерисовываем под руками
+        const focus = document.activeElement;
+        if (focus && focus.closest && focus.closest("#groupSettings, #fightRows")) return;
+        state.offline = false;
         if (key === state.key) {
           setText("updated", data.updated ? "обновлено " + data.updated : "");
           return;
@@ -1818,6 +1830,9 @@
         render(data);
       } catch (e) {
         state.key = null;
+        // Связи нет — кнопки и поля гаснут: менять нечего и некому
+        if (!state.offline && state.data) { state.offline = true; render(state.data); }
+        state.offline = true;
         $("state").classList.add("bad");
         setText("stateText", "Нет связи с ботом");
         setText("updated", "обновите страницу, когда бот снова запустится");

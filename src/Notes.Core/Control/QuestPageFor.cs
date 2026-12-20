@@ -20,8 +20,9 @@ public static class QuestPageFor
 
     /// <summary>
     /// Чья вкладка собирает страницу для <paramref name="for"/> (<c>Tab</c> — ник) и выбор как есть (<c>For</c>: персонаж из группы —
-    /// его группа). Группа — лидер, не подключён — следующий подключённый (<see cref="GroupLayout.QuestsPageOf"/>). Нельзя —
-    /// <see cref="ControlException"/> с текстом для страницы.
+    /// его группа). Группа — лидер, не подключён — следующий подключённый (<see cref="GroupLayout.QuestsPageOf"/>); не подключён никто —
+    /// первый с вкладкой в окне, вкладок нет — лидер: страница всё равно показывает настройки группы. Нельзя — <see cref="ControlException"/>
+    /// с текстом для страницы.
     /// </summary>
     public static (string Tab, string For) Tab(GroupService groups, string? @for)
     {
@@ -41,7 +42,7 @@ public static class QuestPageFor
             throw new ControlException("Выберите вверху персонажа или группу");
 
         var tab = GroupLayout.QuestsPageOf(group.Members.Select(n => (n, groups.StateOf(n).Connected)).ToList())
-                  ?? throw new ControlException($"Группа {group.Id}: клиенты участников не подключены");
+                  ?? group.Members.FirstOrDefault(n => groups.StateOf(n).Open) ?? group.Members[0];
         return (tab, GroupPrefix + group.Id);
     }
 
