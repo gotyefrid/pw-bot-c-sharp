@@ -452,6 +452,8 @@ public sealed class GroundDrive : IDrive
             Send(new DriveCommand(DriveMove.Swim, DivePoint));
             return Emit();
         }
+        // Не в нырке — счёт «упёрся» заново: вернёмся (к сдвинутой цели) — с нового места и времени
+        _diveBest = float.MaxValue;
 
         Collect(now, at, swim);
         if (Done)
@@ -513,7 +515,7 @@ public sealed class GroundDrive : IDrive
         _goal = _options.Reach is null || _start is null ? goal : Place(_at);
         if (_start is null)
             _leg = _goal;
-        (_goalFloor, _restarts, _settleSince, _routeEnded) = (null, 0, null, false);
+        (_goalFloor, _restarts, _settleSince, _routeEnded, _diveBest) = (null, 0, null, false, float.MaxValue);
         (_force, _moved, _detour, _goalDirect) = (true, true, null, false);
     }
 

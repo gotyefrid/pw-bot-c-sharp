@@ -1173,6 +1173,30 @@ public class GroundDriveTests
         Assert.InRange(body.At.Height, -2.6f, -2.4f);
     }
 
+    [Fact]
+    public void DiveGoalMoved_StuckCountStartsAgain()
+    {
+        // В нырке цель сдвинулась на 15 м (тоже на дно): к новому месту по поверхности, там нырок заново — не «упёрся» по старому счёту
+        using var world = Lake();
+        var (drive, run, body, _) = Start(world, At(490, 520), At(520, 530, -6), options: new DriveOptions { Reach = 3 });
+        var moved = false;
+        var state = run.Go(60, r =>
+        {
+            if (!moved && body.At.Height < -3)
+                (moved, _) = (true, Moved());
+        });
+        Assert.True(moved, run.Text);
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.Equal("", state.Reason);
+        Assert.True(body.At.DistanceTo(At(520, 545, -6)) <= 3, $"{body.At}");
+
+        bool Moved()
+        {
+            drive.MoveGoal(At(520, 545, -6));
+            return true;
+        }
+    }
+
     // ── Переходы: сетка по сценарию, точка-переход задана руками ──
 
     private static NavPoint P(float x, float y, float h = 0, NavArea area = NavArea.Ground) => new(At(x, y, h), area, h);
