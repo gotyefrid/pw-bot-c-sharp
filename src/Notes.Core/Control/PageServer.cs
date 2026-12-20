@@ -33,7 +33,7 @@ public sealed class PageServer : IDisposable
     private const int MaxBody = 4096;
     private const string TokenHeader = "X-Notes-Token";
 
-    private readonly HttpListener _listener = new();
+    private readonly HttpListener _listener;
     private readonly Func<IReadOnlyDictionary<string, string>, JObject> _state;
     private readonly Func<JObject, JToken?> _command;
     private readonly HashSet<string> _allowed;
@@ -56,21 +56,61 @@ public sealed class PageServer : IDisposable
     }
 
     /// <param name="state">Состояние для параметров из адреса <c>/state?…</c> (непустые, в UTF-8).</param>
-    public PageServer(string page, Func<IReadOnlyDictionary<string, string>, JObject> state, Func<JObject, JToken?> command, IEnumerable<string> allowed, ILogger log)
+    /// <param name="port">Порт прошлого запуска — пробуется первым, чтобы открытая вкладка браузера нашла окно снова; занят или 0 — свободный.</param>
+    public PageServer(string page, Func<IReadOnlyDictionary<string, string>, JObject> state, Func<JObject, JToken?> command, IEnumerable<string> allowed, ILogger log,
+        int port = 0)
     {
         _allowed = new HashSet<string>(allowed);
         _state = state;
         _command = command;
         _log = log;
         _page = page.Replace(TokenPlaceholder, _token);
-        Url = $"http://localhost:{FreePort()}/";
-        _listener.Prefixes.Add(Url);
-        _listener.Start();
+        (_listener, Url) = Open(port);
         new Thread(Serve) { IsBackground = true, Name = "Страница: сервер" }.Start();
     }
 
-    /// <summary>Адрес страницы; порт — свободный, при каждом запуске свой.</summary>
+    /// <summary>Адрес страницы: порт прошлого запуска, если свободен, иначе любой свободный.</summary>
     public string Url { get; }
+
+    /// <summary>Порт адреса — запомнить до следующего запуска.</summary>
+    public int Port => new Uri(Url).Port;
+
+    private static (HttpListener, string) Open(int port)
+    {
+        if (port is > 0 and <= IPEndPoint.MaxPort)
+        {
+            try
+            {
+                return Listen(port);
+            }
+            catch (Exception e) when (e is HttpListenerException or SocketException)
+            {
+                // Занят (другое окно бота или чужая программа) — берём свободный
+            }
+        }
+        return Listen(FreePort());
+    }
+
+    private static (HttpListener, string) Listen(int port)
+    {
+        // Порт держит не http.sys, а обычная программа — HttpListener может и запуститься, а ответов не получит: проверяем сами
+        var probe = new TcpListener(IPAddress.Loopback, port);
+        probe.Start();
+        probe.Stop();
+        var url = $"http://localhost:{port}/";
+        var listener = new HttpListener();
+        listener.Prefixes.Add(url);
+        try
+        {
+            listener.Start();
+        }
+        catch
+        {
+            listener.Close();
+            throw;
+        }
+        return (listener, url);
+    }
 
     private static string NewToken()
     {

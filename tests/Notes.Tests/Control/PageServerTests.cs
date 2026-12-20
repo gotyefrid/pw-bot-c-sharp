@@ -104,6 +104,34 @@ public class PageServerTests : IDisposable
         Assert.Equal(1, _states);
     }
 
+    // Порт прошлого запуска — тот же адрес; занят (другим окном бота или обычной программой) — свободный, страница всё равно открывается
+    [Fact]
+    public void Remembered_port_is_reused_and_busy_one_gives_a_free_port()
+    {
+        var port = _server.Port;
+        _server.Dispose();
+        using (var again = new PageServer("<html></html>", _ => new JObject(), _ => null, ["quest_rule"], new NoLog(), port))
+        {
+            Assert.Equal(port, again.Port);
+            using var second = new PageServer("<html>второй</html>", _ => new JObject(), _ => null, ["quest_rule"], new NoLog(), port);
+            Assert.NotEqual(port, second.Port);
+            using var client = new WebClient { Encoding = Encoding.UTF8 };
+            Assert.Equal("<html>второй</html>", client.DownloadString(second.Url));
+        }
+
+        var other = new System.Net.Sockets.TcpListener(IPAddress.Loopback, port);
+        other.Start();
+        try
+        {
+            using var third = new PageServer("<html></html>", _ => new JObject(), _ => null, ["quest_rule"], new NoLog(), port);
+            Assert.NotEqual(port, third.Port);
+        }
+        finally
+        {
+            other.Stop();
+        }
+    }
+
     // Параметры адреса — функции состояния (кириллица в UTF-8, пустые не в счёт); другой выбор — состояние собирается заново, не берётся
     // чужое; у каждого выбора своё недавнее (две вкладки страницы с разным выбором не пересобирают его друг за другом)
     [Fact]

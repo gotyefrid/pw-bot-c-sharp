@@ -1821,6 +1821,8 @@
         // В поле числа или списке камней печатают/выбирают — не перерисовываем под руками
         const focus = document.activeElement;
         if (focus && focus.closest && focus.closest("#groupSettings, #fightRows")) return;
+        // Окно бота запустили заново (адрес тот же) — страницу целиком заново: у нового запуска свой ключ команд
+        if (state.offline && state.data) { location.reload(); return; }
         state.offline = false;
         if (key === state.key) {
           setText("updated", data.updated ? "обновлено " + data.updated : "");

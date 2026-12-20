@@ -133,7 +133,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         try
         {
             _questPage ??= new PageServer(Quests.QuestPage.Text(), query => Quests.QuestPageState.Build(Groups, Tabs, query),
-                request => Quests.QuestCommands.Page(Groups, Tabs, request), [QuestCommand.Name, GroupCommand.Name], Selected.WindowLog);
+                request => Quests.QuestCommands.Page(Groups, Tabs, request), [QuestCommand.Name, GroupCommand.Name], Selected.WindowLog,
+                _services.Settings.Value.Connection.PagePort);
+            if (_services.Settings.Value.Connection.PagePort == 0)
+            {
+                _services.Settings.Value.Connection.PagePort = _questPage.Port;
+                _services.Settings.Save();
+            }
             return _questPage.Url;
         }
         catch (Exception e)
