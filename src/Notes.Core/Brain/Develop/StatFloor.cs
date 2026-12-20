@@ -18,7 +18,8 @@ public sealed record StatNeed(Stat Stat, int Value, GearInfo Gear)
 
 /// <summary>
 /// Пол очков «под вещи»: на уровне L по каждой характеристике — наибольшее требование среди вещей справочника, которые класс носит
-/// (<see cref="QuestRewards.Suits"/>: оружие своей группы, броня своего вида или для всех, украшения) и которые можно надеть на L
+/// (<see cref="QuestRewards.Suits"/>: оружие своей группы — из тех, под которые класс качается, <see cref="RewardGearData.StatWeapons"/>,
+/// броня своего вида или для всех, украшения) и которые можно надеть на L
 /// (уровень вещи не выше L). Требование, которое прыгает быстрее 5 очков за уровень, набирается заранее (<see cref="StatNeed"/>).
 /// Цель бота — ровно пол, остальное — в выносливость (<see cref="StatBuild.Plan"/>).
 /// <para>
@@ -70,7 +71,9 @@ public sealed class StatFloor
     /// <param name="data">Что носит класс (<see cref="ProfileData.RewardGear"/>).</param>
     public static StatFloor Make(IEnumerable<GearInfo> gear, int cls, RewardGearData data)
     {
-        var suits = gear.Where(g => g.Level <= MaxLevel && QuestRewards.Suits(g, cls, data) == true).ToList();
+        var weapons = data.StatWeapons.TryGetValue(cls, out var only) ? only : null;
+        var suits = gear.Where(g => g.Level <= MaxLevel && QuestRewards.Suits(g, cls, data) == true
+                                    && (g.Kind != GearKind.Weapon || weapons is null || weapons.Contains(g.Group))).ToList();
         if (suits.Count == 0)
             return None;
         var needing = suits.Where(g => All.Any(s => Required(g, s) > StatBuild.Start)).ToList();

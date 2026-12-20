@@ -93,6 +93,20 @@ public sealed class StatFloorTests
         Assert.Equal("ловкость до 70 («Лук 20» 20-го ур.)", StatFloor.Text(floor.At(20), 20));
     }
 
+    // Очки — только под группы оружия statWeapons класса (воин: топоры, не мечи); надеть меч он по-прежнему может
+    [Fact]
+    public void StatWeapons_OnlyListedGroups()
+    {
+        var data = new RewardGearData { HeavyArmor = [127], HeavyClasses = [0], ClassWeapons = new() { [0] = [1, 9] }, StatWeapons = new() { [0] = [9] } };
+        var sword = new GearInfo(_tid++, "Меч", GearKind.Weapon, 0) { Group = 1, Level = 10, Classes = 1, Strength = 20, Agility = 30 };
+        var axe = new GearInfo(_tid++, "Топор", GearKind.Weapon, 0) { Group = 9, Level = 10, Classes = 1, Strength = 30, Agility = 10 };
+
+        Assert.Equal(new HostStats(5, 5, 30, 10), StatFloor.Make([sword, axe], 0, data).Stats(10));
+        Assert.Equal(new HostStats(5, 5, 30, 30), StatFloor.Make([sword, axe], 0, new RewardGearData
+            { HeavyArmor = [127], HeavyClasses = [0], ClassWeapons = new() { [0] = [1, 9] } }).Stats(10));
+        Assert.True(QuestRewards.Suits(sword, 0, data));
+    }
+
     // Что носит класс, не знаем (сервер без списков) — пола нет
     [Fact]
     public void ClassGearUnknown_None()

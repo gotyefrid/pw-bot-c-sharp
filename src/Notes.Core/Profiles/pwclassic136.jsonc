@@ -794,7 +794,7 @@
             "runeKind": "", "runeDamageType": "", "runeDamage": "", "stoneKind": "" },
   // Награда задания на выбор по классу (что это и как найти — в comeback146.jsonc): здесь не проверено
   "rewardGear": { "heavyArmor": [], "lightArmor": [], "magicArmor": [], "heavyClasses": [], "lightClasses": [], "magicClasses": [],
-                  "classWeapons": {}, "ring": "", "stones": {} },
+                  "classWeapons": {}, "statWeapons": {}, "ring": "", "stones": {} },
 
   // Окна игры: [game + 0x14] — менеджеры окон; [+0x8] — окна в мире (CECGameUIMan), если [+0xC] = 1; в них [+0x69C] — окно
   // разговора с NPC (CDlgNPC, имя «Win_NPC» в поле окна +0x4C). Как найти на другом клиенте: код, который зовёт окно по имени

@@ -371,6 +371,11 @@ public sealed class RewardGearData
     public List<int> MagicClasses { get; init; } = new();
     /// <summary>Класс → группы оружия (тип записи оружия).</summary>
     public Dictionary<int, List<uint>> ClassWeapons { get; init; } = new();
+    /// <summary>
+    /// Класс → группы оружия, под требования которых вкладываются очки (<see cref="Brain.Develop.StatFloor"/>); класса нет — все его
+    /// группы из <see cref="ClassWeapons"/>. Что класс может надеть и взять наградой, не меняет.
+    /// </summary>
+    public Dictionary<int, List<uint>> StatWeapons { get; init; } = new();
     /// <summary>Тип украшения «кольцо»: у него важен урон, у остальных — защита.</summary>
     public uint Ring { get; init; }
     /// <summary>Камни души: название камня (без уровня), как в настройках заданий → подтип камня в справочнике.</summary>
