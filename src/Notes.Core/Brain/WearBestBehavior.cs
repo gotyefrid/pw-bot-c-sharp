@@ -11,12 +11,12 @@ namespace Notes.Core.Brain;
 public sealed record WearPick(InventoryItem Item, int Slot, InventoryItem? Worn, string Why);
 
 /// <summary>
-/// «Надеть лучшее» — чистое решение. Оружие и броня из сумки (<see cref="GearCompare.Bag"/>) — только «лучше» надетого по всему, что
-/// важно классу, и «надеть можно» (класс, уровень, характеристики); «спорно» и «не сравнить» не трогаем. Оружие — только того же
-/// подтипа, что надето (лук на лук: у арбалета другие снаряды, у меча — другие скиллы); места пустое — любое. Ценную надетую вещь меняем
-/// тоже только на «лучше» — другого здесь и нет. Украшение — только в пустое место и только «своё» по оценке наград
-/// (<see cref="QuestRewards.Own"/>): два украшения сравнить не умеем. Вещь, которая привязывается при надевании, сам не надевает
-/// (решение владельца): пропускает со строкой в лог.
+/// «Надеть лучшее» — чистое решение. Оружие, броня и украшения на занятые места из сумки (<see cref="GearCompare.Bag"/>) — только
+/// «лучше» надетого по всему, что важно классу, и «надеть можно» (класс, уровень, характеристики); «спорно» и «не сравнить» не трогаем.
+/// Оружие — только того же подтипа, что надето (лук на лук: у арбалета другие снаряды, у меча — другие скиллы); места пустое — любое.
+/// Ценную надетую вещь меняем тоже только на «лучше» — другого здесь и нет. Кольцо при двух надетых меняет более слабое. Украшение,
+/// у которого есть пустое место, — туда и только «своё» по оценке наград (<see cref="QuestRewards.Own"/>). Вещь, которая
+/// привязывается при надевании, сам не надевает (решение владельца): пропускает со строкой в лог.
 /// </summary>
 public static class WearBest
 {
@@ -35,7 +35,7 @@ public static class WearBest
             foreach (var o in offers.Where(o => o.CannotWear is null && o.Verdict is GearVerdict.Contested or GearVerdict.Unknown))
                 skipped.Add((o.Item!, $"{GearCompare.Word(o.Verdict)}: {o.Why}"));
         if (offers.Where(o => o.Better && SameKind(o, catalog)).OrderByDescending(o => o.Main).FirstOrDefault() is { } best)
-            return new WearPick(best.Item!, best.Gear.EquipSlot, best.Current, best.Why);
+            return new WearPick(best.Item!, best.Slot, best.Current, best.Why);
 
         var wearable = catalog.Wearable ?? catalog.Gear;
         foreach (var item in w.Inventory.OrderBy(i => i.Slot))
@@ -43,14 +43,16 @@ public static class WearBest
             if (wearable(item.Tid) is not { Kind: GearKind.Decoration, EquipSlots: > 0 } gear || GearCompare.CannotWear(gear, w.Host) is not null
                 || QuestRewards.Own(gear, cls, data) is not { } why)
                 continue;
-            if (gear.BindsOnEquip)
-            {
-                skipped?.Add((item, Binds));
-                continue;
-            }
+            // Все места заняты — такое украшение уже сравнили с надетым выше
             for (var slot = 0; slot < 32; slot++)
-                if ((gear.EquipSlots & (1u << slot)) != 0 && w.Equipment.All(e => e.Slot != slot))
+            {
+                if ((gear.EquipSlots & (1u << slot)) == 0 || w.Equipment.Any(e => e.Slot == slot))
+                    continue;
+                if (!gear.BindsOnEquip)
                     return new WearPick(item, slot, null, $"место пустое, {why}");
+                skipped?.Add((item, Binds));
+                break;
+            }
         }
         return null;
     }

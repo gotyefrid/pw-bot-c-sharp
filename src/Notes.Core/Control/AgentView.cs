@@ -380,7 +380,7 @@ public static class AgentView
         ["tid"] = o.Good.Tid,
         ["name"] = o.Good.Name,
         ["price"] = o.Good.Price,
-        ["equipSlot"] = o.Gear.EquipSlot,
+        ["equipSlot"] = o.Slot,
         ["gives"] = o.Score.ToString(),
         ["cannotWear"] = o.CannotWear,
         ["better"] = o.Better,
@@ -438,8 +438,8 @@ public static class AgentView
     // Что даёт вещь против надетого, можно ли надеть, лучше ли и почему
     private static JObject Gear(GearOffer offer) => new()
     {
-        ["kind"] = offer.Gear.Kind == GearKind.Weapon ? "оружие" : "броня",
-        ["equipSlot"] = offer.Gear.EquipSlot,
+        ["kind"] = offer.Gear.Kind switch { GearKind.Weapon => "оружие", GearKind.Decoration => "украшение", _ => "броня" },
+        ["equipSlot"] = offer.Slot,
         ["level"] = offer.Gear.Level,
         ["gives"] = offer.Score.ToString(),
         ["cannotWear"] = offer.CannotWear,

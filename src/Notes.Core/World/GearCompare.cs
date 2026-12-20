@@ -45,7 +45,7 @@ public enum GearVerdict
     Contested,
     /// <summary>Всё важное то же.</summary>
     Same,
-    /// <summary>Надето не оружие и не броня — не сравнить.</summary>
+    /// <summary>Надето другого вида или его нет в справочнике — не сравнить.</summary>
     Unknown,
 }
 
@@ -88,8 +88,11 @@ public sealed record GearOffer(ShopGood Good, GearInfo Gear, GearScore Score, In
     /// <summary>Почему надетая вещь ценная (<see cref="GearCompare.Valuable"/>); null — обычная или места пустое.</summary>
     public string? CurrentValuable { get; init; }
 
-    /// <summary>Главный показатель для выбора лучшего на место: у оружия — атака класса, у брони — защита.</summary>
+    /// <summary>Главный показатель для выбора лучшего на место: у оружия — атака класса, у брони и украшения — защита.</summary>
     public int Main { get; init; }
+
+    /// <summary>Место, на которое надевать (у кольца их два — то, с чем сравнивали).</summary>
+    public int Slot { get; init; }
 }
 
 /// <summary>
@@ -157,8 +160,9 @@ public static class GearCompare
     /// <summary>Показатели вещи; <paramref name="addons"/> — тексты её свойств (у вещи из лавки их нет).</summary>
     public static GearScore Score(GearInfo gear, IEnumerable<string>? addons = null)
     {
-        var weapon = gear.Kind == GearKind.Weapon;
-        int attack = weapon ? (gear.DamageLow + gear.DamageHigh) / 2 : 0, magicAttack = weapon ? (gear.MagicDamageLow + gear.MagicDamageHigh) / 2 : 0;
+        // Базовая атака — у оружия и украшения (у брони в этих полях ничего)
+        var attacks = gear.Kind is GearKind.Weapon or GearKind.Decoration;
+        int attack = attacks ? (gear.DamageLow + gear.DamageHigh) / 2 : 0, magicAttack = attacks ? (gear.MagicDamageLow + gear.MagicDamageHigh) / 2 : 0;
         int defence = gear.Defence, magic = gear.MagicDefence, hp = gear.Hp, mp = gear.Mp;
         int strength = 0, agility = 0, energy = 0, vitality = 0;
         var unknown = new List<string>();
@@ -233,23 +237,24 @@ public static class GearCompare
         => catalog.TakenOff.Contains(item.Tid) ? "снята ботом при замене" : Valuable(item, catalog) is { } why ? "ценная: " + why : null;
 
     /// <summary>
-    /// Вещь против надетого в том же месте. <paramref name="item"/> — вещь из сумки (её свойства и прочность в счёт), у товара и
-    /// награды — null.
+    /// Вещь против надетого в том же месте (<paramref name="slot"/>; null — младшее место вещи). <paramref name="item"/> — вещь из
+    /// сумки (её свойства и прочность в счёт), у товара и награды — null.
     /// </summary>
-    public static GearOffer Judge(ShopGood good, GearInfo gear, InventoryItem? item, WorldState world, GearCatalog catalog)
+    public static GearOffer Judge(ShopGood good, GearInfo gear, InventoryItem? item, WorldState world, GearCatalog catalog, int? slot = null)
     {
+        var at = slot ?? gear.EquipSlot;
         var score = item is null ? Score(gear) : Score(gear, catalog.Addons(item));
-        var current = world.Equipment.FirstOrDefault(i => i.Slot == gear.EquipSlot);
+        var current = world.Equipment.FirstOrDefault(i => i.Slot == at);
         // Надетое сломано — ничего не даёт
         var broken = current is not null && Broken(current);
         GearScore? currentScore = current is null || broken ? GearScore.None
-            : catalog.Gear(current.Tid) is { } worn && worn.Kind == gear.Kind ? Score(worn, catalog.Addons(current)) : null;
+            : (catalog.Wearable ?? catalog.Gear)(current.Tid) is { } worn && worn.Kind == gear.Kind ? Score(worn, catalog.Addons(current)) : null;
         var important = Important(world.Host.Class);
         var against = current is null ? "место пустое" : $"против{(broken ? " сломанной" : "")} «{current.Name}»";
         GearVerdict verdict;
         string why;
         if (currentScore is null)
-            (verdict, why) = (GearVerdict.Unknown, $"надето «{current?.Name}» — не оружие и не броня, не сравнить");
+            (verdict, why) = (GearVerdict.Unknown, $"надето «{current?.Name}» — другого вида или нет в справочнике, не сравнить");
         else if (important is null)
             (verdict, why) = (GearVerdict.Unknown, $"{against}: класс перса неизвестен, не сравнить");
         else if (item is not null && Broken(item))
@@ -261,7 +266,6 @@ public static class GearCompare
             if (currentScore.Unknown.Count > 0 && verdict is GearVerdict.Better or GearVerdict.Same)
                 (verdict, why) = (GearVerdict.Contested, $"{why}; у надетой не посчитано: {string.Join(", ", currentScore.Unknown)}");
         }
-        var main = gear.Kind == GearKind.Armor ? score.Defence : important?.Contains("маг. атака") == true ? score.MagicAttack : score.Attack;
         return new GearOffer(good, gear, score, current, currentScore)
         {
             CannotWear = CannotWear(gear, world.Host),
@@ -269,9 +273,14 @@ public static class GearCompare
             Why = why,
             Item = item,
             CurrentValuable = current is null ? null : Valuable(current, catalog),
-            Main = main,
+            Main = Main(gear.Kind, score, important),
+            Slot = at,
         };
     }
+
+    // Главный показатель: у оружия — атака класса, у брони и украшения — защита
+    private static int Main(GearKind kind, GearScore score, IReadOnlyList<string>? important)
+        => kind != GearKind.Weapon ? score.Defence : important?.Contains("маг. атака") == true ? score.MagicAttack : score.Attack;
 
     /// <summary>Оружие и броня из лавки против надетого.</summary>
     public static IReadOnlyList<GearOffer> Offers(IEnumerable<ShopGood> goods, WorldState world, GearCatalog catalog)
@@ -281,12 +290,31 @@ public static class GearCompare
     public static GearOffer? Of(uint tid, WorldState world, GearCatalog catalog)
         => catalog.Gear(tid) is { } gear ? Judge(new ShopGood(0, null, 0, 0, tid, gear.Name) { Gear = gear }, gear, null, world, catalog) : null;
 
-    /// <summary>Оружие и броня из сумки против надетого (с их свойствами и прочностью).</summary>
+    /// <summary>
+    /// Оружие и броня из сумки против надетого (с их свойствами и прочностью). Украшение — только если все его места заняты: против
+    /// каждого, одно предложение — «лучше» самого слабого надетого, иначе первое (с пустым местом его решает <c>WearBest</c>).
+    /// </summary>
     public static IReadOnlyList<GearOffer> Bag(WorldState world, GearCatalog catalog)
-        => world.Inventory.Select(i => catalog.Gear(i.Tid) is { } gear
-                ? Judge(new ShopGood(0, null, i.Slot, i.Slot, i.Tid, i.Name ?? gear.Name) { Gear = gear }, gear, i, world, catalog)
-                : null)
-            .OfType<GearOffer>().ToList();
+    {
+        var important = Important(world.Host.Class);
+        var result = new List<GearOffer>();
+        foreach (var i in world.Inventory)
+        {
+            if (catalog.Gear(i.Tid) is { } gear)
+                result.Add(Judge(new ShopGood(0, null, i.Slot, i.Slot, i.Tid, i.Name ?? gear.Name) { Gear = gear }, gear, i, world, catalog));
+            else if (catalog.Wearable?.Invoke(i.Tid) is { Kind: GearKind.Decoration, EquipSlots: > 0 } jewel
+                     && Enumerable.Range(0, 32).Where(s => (jewel.EquipSlots & (1u << s)) != 0).ToList() is var slots
+                     && slots.All(s => world.Equipment.Any(e => e.Slot == s)))
+            {
+                var good = new ShopGood(0, null, i.Slot, i.Slot, i.Tid, i.Name ?? jewel.Name) { Gear = jewel };
+                result.Add(slots.Select(s => Judge(good, jewel, i, world, catalog, s))
+                    .OrderByDescending(o => o.Better)
+                    .ThenBy(o => o.CurrentScore is { } worn ? Main(o.Gear.Kind, worn, important) : int.MaxValue)
+                    .First());
+            }
+        }
+        return result;
+    }
 
     /// <summary>Оружие и броня в наградах принятых заданий (на выбор — номер варианта с 1) против надетого.</summary>
     public static IReadOnlyList<(QuestInfo Quest, int Choice, GearOffer Offer)> Rewards(WorldState world, GearCatalog catalog)

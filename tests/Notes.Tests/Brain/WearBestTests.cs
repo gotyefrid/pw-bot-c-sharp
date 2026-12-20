@@ -39,10 +39,10 @@ public sealed class WearBestTests
     private static GearInfo Armor(uint tid, int defence, int magic)
         => new(tid, $"доспех {tid}", GearKind.Armor, 4) { Defence = defence, MagicDefence = magic, Classes = 0xFFF, Level = 1 };
 
-    private static GearInfo Jewel(uint tid, uint type, uint mask, int damage = 0, int dodge = 0)
+    private static GearInfo Jewel(uint tid, uint type, uint mask, int damage = 0, int dodge = 0, int defence = 0)
         => new(tid, $"украшение {tid}", GearKind.Decoration, ShopReader.LowestSlot(mask))
         {
-            Group = type, DamageLow = damage, DamageHigh = damage, Dodge = dodge, Classes = 0xFFF, Level = 1, EquipSlots = mask,
+            Group = type, DamageLow = damage, DamageHigh = damage, Dodge = dodge, Defence = defence, Classes = 0xFFF, Level = 1, EquipSlots = mask,
         };
 
     private static InventoryItem Item(int slot, uint tid) => new(slot, tid, 0, 1, null, null) { Name = Gear[tid].Name, Wearable = true };
@@ -82,17 +82,65 @@ public sealed class WearBestTests
         Assert.Null(Pick());
     }
 
-    // Кольцо на свой урон — в пустое место (первое занято — во второе); места заняты — нет; ожерелье на уклонение — не своё
+    // Кольцо на свой урон — в пустое место (первое занято — во второе); ожерелье на уклонение — не своё
     [Fact]
-    public void Decoration_OnlyOwnAndOnlyIntoEmptySlot()
+    public void Decoration_OwnIntoEmptySlot()
     {
         _world.Bag.AddRange([Item(0, Necklace), Item(1, Ring2)]);
         _world.Equipment.Add(Item(9, Ring));
 
         Assert.Equal((Ring2, 10), (Pick()!.Item.Tid, Pick()!.Slot));
+    }
 
-        _world.Equipment.Add(Item(10, Ring));
-        Assert.Null(Pick());
+    // Перевязь лучше надетой (защита больше, атака та же) — надевает на её место
+    [Fact]
+    public void Decoration_BetterThanWorn_WearsOnItsSlot()
+    {
+        Gear[311] = Jewel(311, 250, mask: 0x20, defence: 17);
+        Gear[312] = Jewel(312, 250, mask: 0x20, defence: 39);
+        _world.Equipment.Add(Item(5, 311));
+        _world.Bag.Add(Item(0, 312));
+
+        var pick = Pick();
+
+        Assert.Equal((312u, 5, 311u), (pick!.Item.Tid, pick.Slot, pick.Worn!.Tid));
+    }
+
+    // Два кольца надеты: лучше только одного — меняет его; лучше обоих — меняет более слабое (меньше защита)
+    [Fact]
+    public void Ring_ReplacesTheWeakerWorn()
+    {
+        Gear[321] = Jewel(321, 247, mask: 0x600, damage: 6, defence: 5);
+        Gear[322] = Jewel(322, 247, mask: 0x600, damage: 4, defence: 5);
+        Gear[323] = Jewel(323, 247, mask: 0x600, damage: 5, defence: 5);
+        _world.Equipment.AddRange([Item(9, 321), Item(10, 322)]);
+        _world.Bag.Add(Item(0, 323));
+
+        Assert.Equal((323u, 10, 322u), (Pick()!.Item.Tid, Pick()!.Slot, Pick()!.Worn!.Tid));
+
+        Gear[324] = Jewel(324, 247, mask: 0x600, damage: 6, defence: 2);
+        Gear[325] = Jewel(325, 247, mask: 0x600, damage: 9, defence: 6);
+        _world.Equipment.Clear();
+        _world.Equipment.AddRange([Item(9, 321), Item(10, 324)]);
+        _world.Bag[0] = Item(0, 325);
+
+        Assert.Equal((325u, 10), (Pick()!.Item.Tid, Pick()!.Slot));
+    }
+
+    // Украшение спорно (атака больше, защита меньше) — не надевает, причина в лог
+    [Fact]
+    public void Decoration_Contested_Skipped()
+    {
+        Gear[331] = Jewel(331, 250, mask: 0x20, damage: 1, defence: 20);
+        Gear[332] = Jewel(332, 250, mask: 0x20, damage: 9, defence: 10);
+        _world.Equipment.Add(Item(5, 331));
+        _world.Bag.Add(Item(0, 332));
+        var skipped = new List<(InventoryItem, string)>();
+
+        Assert.Null(Pick(skipped));
+        var (item, why) = Assert.Single(skipped);
+        Assert.Equal(332u, item.Tid);
+        Assert.StartsWith("спорно", why);
     }
 
     // Надет лук: арбалет «лучше» не надевает (другие снаряды), лук лучше — надевает; руки пустые — любое оружие

@@ -208,6 +208,16 @@ public class GearCompareTests
         Assert.Contains("снята", GearCompare.Keep(plain, catalog));
     }
 
+    // Базовая атака украшения из записи — в счёт, как у оружия; у брони этих полей нет
+    [Fact]
+    public void DecorationBaseAttackCounts()
+    {
+        var ring = new GearInfo(1, "кольцо", GearKind.Decoration, 9) { DamageLow = 4, DamageHigh = 8, MagicDamageLow = 2, MagicDamageHigh = 6, Defence = 3 };
+
+        Assert.Equal((6, 4, 3), (GearCompare.Score(ring).Attack, GearCompare.Score(ring).MagicAttack, GearCompare.Score(ring).Defence));
+        Assert.Equal(0, GearCompare.Score(ring with { Kind = GearKind.Armor }).Attack);
+    }
+
     [Fact]
     public void BagAndRewardsAreJudgedTheSameWay()
     {
