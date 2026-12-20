@@ -384,6 +384,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
 
         if (step.Kind == QuestStepKind.Do && _blocked.ContainsKey(step.Quest.Id))
             return c.RequestStop($"Задание {QuestPlanner.Title(step.Quest)}: не дойти ни до одного места цели, других дел нет — останавливаюсь");
+        if (step.Place is { NoDoor: true } closed)
+            return c.RequestStop($"Задание {QuestPlanner.Title(step.Quest)}: {NoDoor(closed)}, других дел нет — останавливаюсь");
 
         var quest = step.Quest;
         switch (step.Kind)
@@ -563,7 +565,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private List<QuestPlanStep> Ready(BrainContext c, QuestPlan plan) => Firsts(plan).Where(s => CanDo(c, s)).ToList();
 
     // Задание ещё не в журнале (придёт само после сдачи прошлого) — его цель и сдачу не делаем
-    private bool CanDo(BrainContext c, QuestPlanStep s) => s.Kind switch
+    private bool CanDo(BrainContext c, QuestPlanStep s) => s.Place is not { NoDoor: true } && s.Kind switch
     {
         QuestStepKind.Take when s.Place is { Kind: QuestPlaceKind.Delivery } zone => zone.At is not null && !_refused.ContainsKey(s.Quest.Id),
         QuestStepKind.Take => NpcKnown(c, (_options.TryGetValue(s.Quest.Id, out var option) ? option : s.Quest).GiverNpc) && !Later(c, s.Quest.Id),
@@ -748,6 +750,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         // Места на другой карте — туда (переход ведёт автопуть); там — поиск как обычно
         if (map is not null)
         {
+            if (!c.MapWay.Reaches(c.World, map.Value))
+                return Block(c, quest, $"{where} — двери на ту карту отсюда нет");
             Status += " — иду на карту цели";
             return DriveWalk.To(c, known[0], new DriveOptions { Tolerance = SpotTolerance, What = where, Map = map });
         }
@@ -1456,6 +1460,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     // Почему первый шаг задания сейчас не сделать, хотя дело не во времени и не в отказе (null — можно или это ожидание)
     private string? Unable(BrainContext c, QuestPlanStep s) => s.Kind switch
     {
+        _ when s.Place is { NoDoor: true } closed => NoDoor(closed),
         QuestStepKind.Take when s.Place is { Kind: QuestPlaceKind.Delivery } zone => zone.At is null ? "не знаю, где зона выдачи" : null,
         QuestStepKind.Take => NpcKnown(c, (_options.TryGetValue(s.Quest.Id, out var option) ? option : s.Quest).GiverNpc) ? null : "не знаю, где NPC, который его даёт",
         QuestStepKind.TurnIn when Taken(c, s.Quest) => NpcKnown(c, s.Quest.AwardNpc) ? null : "не знаю, где NPC, которому сдавать",
@@ -1463,6 +1468,10 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         QuestStepKind.Do when Taken(c, s.Quest) && s.Quest.Goal == QuestGoals.Reach && s.Place?.At is null => "не знаю, где место",
         _ => null,
     };
+
+    // Место на другой карте без двери туда (QuestPlace.NoDoor) — почему не идём
+    private string NoDoor(QuestPlace place)
+        => $"место — в «{(place.Map is { } map ? _guide.Points.Maps.Name(map) ?? $"карта {map}" : "?")}», а двери туда отсюда нет (пускает NPC или нужен уровень выше)";
 
     // «Выполнить одно из подзаданий»: NPC выдаёт подзадание — первое, которое игра разрешает (как пункты его окна); обычное — само
     private static QuestInfo? Option(BrainContext c, QuestInfo quest)

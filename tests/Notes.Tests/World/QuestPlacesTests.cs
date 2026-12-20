@@ -90,6 +90,21 @@ public class QuestPlacesTests
     }
 
     [Fact]
+    public void Mob_in_dungeon_without_door_has_no_way_and_no_distance()
+    {
+        // В нору не ведёт ни одна дверь (пускает NPC): место есть, а идти некуда — планировщик не меряет до него по чужим координатам
+        var maps = new GameMaps(new Dictionary<int, (string, string)> { [1] = ("world", "Мир"), [106] = ("a06", "Волчья нора") }, []);
+        var guide = GuidePoints.OfMaps(GuidePoints.Parse("6360\ta06\t-200.00\t330.00\t250.00\r\n"), maps);
+
+        var mob = QuestPlaces.Of(new QuestCard(Wolf) { ByNpc = true }, guide, MineSources.Empty, new Position(-250, 300, 790), "world")
+            .Single(p => p.Kind == QuestPlaceKind.Monster);
+
+        Assert.Equal((106, (Position?)null, true), (mob.Map, mob.Door, mob.NoDoor));
+        Assert.NotNull(mob.At);
+        Assert.Null(mob.Near);
+    }
+
+    [Fact]
     public void World_quest_is_not_in_dungeon()
     {
         var places = QuestPlaces.Of(new QuestCard(new QuestInfo(1340, "Загадка", 0, QuestGoals.Kill, 4100, [new QuestTarget(1517, 10, null)], []))

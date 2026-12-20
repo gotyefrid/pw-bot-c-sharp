@@ -222,7 +222,7 @@ public static class QuestPlanner
                             ? Detour(here, npc, goal) : npc.HorizontalDistanceTo(here)) <= AlongDetour;
             steps.Add(new QuestPlanStep(best.Node.Kind, best.Node.Quest, best.Place, best.Node.What + (along ? " попутно: в «не брать», выполнено" : ""))
                 { Distance = best.Distance, Along = along });
-            if (best.Place?.At is { } next)
+            if (best.Place is { NoDoor: false, At: { } next })
                 here = next;
             rush = best.Node.Kind == QuestStepKind.Take && (best.Node.Quest.TimeLimit > 0 || best.Node.Quest.TimeLimitInside > 0) ? best.Node
                 : rush is not null && best.Node.Quest.Id == rush.Quest.Id ? rush : null;

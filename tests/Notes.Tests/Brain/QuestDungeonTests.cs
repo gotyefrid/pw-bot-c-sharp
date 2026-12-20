@@ -45,6 +45,27 @@ public sealed class QuestDungeonTests
             new ClassSkills(), _settings, NullLogger.Instance, random: new Random(1), quests: new QuestGuide(Points), land: FakeLand.Flat());
     }
 
+    // Нора без двери (туда пускает NPC, как Куб судьбы); в мире — другие мобы 1517
+    private static readonly GuidePoints Closed = GuidePoints.OfMaps(GuidePoints.Parse(
+        "6360\ta06\t-200.00\t330.00\t250.00\r\n" +
+        "1517\tworld\t100.00\t300.00\t900.00\r\n" +
+        "4100\tworld\t-250.00\t300.00\t800.00\r\n"),
+        new GameMaps(new Dictionary<int, (string, string)> { [1] = ("world", "Большой мир"), [106] = ("a06", "Волчья нора") }, []));
+
+    private static readonly QuestInfo Field = new(1340, "Загадка", 0, QuestGoals.Kill, Keeper, [new QuestTarget(1517, 10, 0)], []);
+
+    private string? _stopped;
+
+    // Мозг на карте без двери; withCards — карточки заданий (по ним места знает план), без них — только поиск
+    private IBotRunner ClosedBrain(bool withCards)
+    {
+        var brain = BotModes.Create(BotMode.LevelUp, new ActionRunner(new GameControl(_actions, driver: new FakeDriver(_actions, _world)), NullLogger.Instance),
+            new ClassSkills(), _settings, NullLogger.Instance, random: new Random(1),
+            quests: new QuestGuide(Closed) { Card = withCards ? _ => new QuestCard(Field) { ByNpc = true } : null }, land: FakeLand.Flat());
+        brain.StopRequested += reason => _stopped = reason;
+        return brain;
+    }
+
     private static QuestInfo Hunt(int done) => new(20183, "Безумный зверь", 0, QuestGoals.Kill, Keeper, [new QuestTarget(Wolf, 10, done)], []);
 
     private void Tick(MapInfo map) => _brain.Tick(_world.Wait(0.25).Snapshot() with { Map = map });
@@ -72,6 +93,45 @@ public sealed class QuestDungeonTests
         Tick(Cave);
 
         Assert.Equal(["drive (-200,0; 250,0; h 330,0) — месту, где водятся моб 6360"], Drives.Distinct());
+    }
+
+    [Fact]
+    public void Dungeon_without_door_is_left_for_other_quest_with_reason()
+    {
+        var brain = ClosedBrain(withCards: true);
+        _world.Quests = [Hunt(0), Field];
+
+        for (var i = 0; i < 4; i++)
+            brain.Tick(_world.Wait(0.25).Snapshot() with { Map = World });
+
+        Assert.Equal(["drive (100,0; 900,0; h 300,0) — месту, где водятся моб 1517"], Drives.Distinct());
+        Assert.Contains(brain.Part<IQuestReport>()!.Report!.Deferred, h => h.Id == 20183 && h.Why.Contains("«Волчья нора», а двери туда отсюда нет"));
+        Assert.Null(_stopped);
+    }
+
+    [Fact]
+    public void Only_dungeon_without_door_stops_with_reason()
+    {
+        var brain = ClosedBrain(withCards: true);
+        _world.Quests = [Hunt(0)];
+
+        brain.Tick(_world.Wait(0.25).Snapshot() with { Map = World });
+
+        Assert.Empty(Drives);
+        Assert.Contains("двери туда отсюда нет", _stopped);
+    }
+
+    [Fact]
+    public void Without_card_search_blocks_dungeon_without_door()
+    {
+        var brain = ClosedBrain(withCards: false);
+        _world.Quests = [Hunt(0)];
+
+        for (var i = 0; i < 3; i++)
+            brain.Tick(_world.Wait(0.25).Snapshot() with { Map = World });
+
+        Assert.Empty(Drives);
+        Assert.Contains("не дойти ни до одного места цели", _stopped);
     }
 
     [Fact]

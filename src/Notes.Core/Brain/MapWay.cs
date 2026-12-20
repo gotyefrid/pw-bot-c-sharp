@@ -32,6 +32,13 @@ public sealed class MapWay(GameMaps maps)
     public bool Expects(int map, DateTime now) => _to == map && now - _at <= Hold;
 
     /// <summary>
+    /// До карты <paramref name="map"/> отсюда есть дверь по уровню перса (или перс на ней, или его карта не прочитана). Нет — туда
+    /// пускает NPC (Куб судьбы, арены…) или дверь с уровня выше: автопуть туда не поведёт.
+    /// </summary>
+    public bool Reaches(WorldState w, int map)
+        => w.Map is not { } here || here.Id == map || maps.Door(here.Id, map, w.Host.Position, w.Host.Level) is not null;
+
+    /// <summary>
     /// Ход к цели на карте <paramref name="map"/>: null — перс на ней (или карта перса не прочитана) — идти как обычно; иначе — к двери на
     /// пути туда (итог похода), пути туда нет — false и строка в лог.
     /// </summary>
