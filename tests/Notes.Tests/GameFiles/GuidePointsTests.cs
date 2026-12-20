@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Notes.Core.GameFiles;
@@ -129,6 +130,54 @@ public class GuidePointsTests
         Assert.Equal("a06", points.Find(8000, "world").Map);
         // Не знаем вида — мир, пусто
         Assert.Equal(("world", 0), (points.Find(9999, "a06").Map, points.Find(9999, "a06").Points.Count));
+    }
+
+    [Fact]
+    public void DungeonBehindDungeonIsFoundByItsOwnPoints()
+    {
+        // Чистилище (123) — только через Земли (121): у вида точка в мире — вход в Земли, точка в Землях — вход в Чистилище,
+        // места — в Чистилище; ещё одна случайная точка в другом подземелье (105) — меньше мест, не берём
+        var maps = new GameMaps(new Dictionary<int, (string, string)> { [1] = ("world", "Мир"), [121] = ("a21", "Земли"), [123] = ("a23", "Чистилище"), [105] = ("a05", "Пещера") },
+        [
+            new MapTransfer(121, 1, 0, new Position(-2780, 381, 3074), new Position(2.5f, 2.5f, 2.5f), new Position(760, 183, -482)),
+            new MapTransfer(123, 121, 0, new Position(235, 220, 260), new Position(5, 5, 5), new Position(-50, 100, -50)),
+            new MapTransfer(105, 1, 0, new Position(30, 220, 4530), new Position(7, 7, 15), default),
+        ]);
+        var points = GuidePoints.OfMaps(GuidePoints.Parse(
+            "9150\tworld\t-2779.8\t381\t3074.5\r\n" +
+            "9150\ta21\t235.2\t220\t259.8\r\n" +
+            "9150\ta23\t10\t100\t10\r\n" +
+            "9150\ta23\t20\t100\t20\r\n" +
+            "9150\ta05\t1\t300\t1\r\n"), maps);
+
+        Assert.Equal(("a23", 2), (points.Find(9150, "world").Map, points.Find(9150, "world").Points.Count));
+        // Уже в Землях: точка у двери в Чистилище — не место
+        Assert.Equal("a23", points.Find(9150, "a21").Map);
+        Assert.Equal("a23", points.Find(9150, "a23").Map);
+        // Путь — мир → Земли → Чистилище
+        Assert.Equal(121, maps.Door(1, 123, new Position(0, 0, 0))?.To);
+    }
+
+    [Fact]
+    public void DungeonWithItsOwnWorldDoorIsNotTakenForItsNeighbour()
+    {
+        // Как на 1.4.6: в Чистилище есть и своя дверь из мира, у вида по одной точке в Землях (в двери в Чистилище) и в Чистилище —
+        // Земли не место: иначе бот идёт в Земли и заходит в дверь Чистилища незаказанно
+        var maps = new GameMaps(new Dictionary<int, (string, string)> { [1] = ("world", "Мир"), [121] = ("a21", "Земли"), [123] = ("a23", "Чистилище") },
+        [
+            new MapTransfer(121, 1, 0, new Position(-2780, 381, 3074), new Position(2.5f, 2.5f, 2.5f), new Position(760, 183, -482)),
+            new MapTransfer(123, 121, 0, new Position(235, 220, 260), new Position(4, 4, 4), new Position(-50, 100, -50)),
+            new MapTransfer(123, 1, 0, new Position(-2742, 381, 3135), new Position(2.5f, 2.5f, 2.5f), new Position(-50, 100, -50)),
+            new MapTransfer(1, 123, 0, new Position(329, 100, -276), new Position(5, 5, 5), new Position(-2700, 381, 3100)),
+        ]);
+        var points = GuidePoints.OfMaps(GuidePoints.Parse(
+            "9314\tworld\t-2779.8\t381\t3074.5\r\n" +
+            "9314\ta21\t235.2\t220\t259.8\r\n" +
+            "9314\ta23\t339.5\t100\t-114.9\r\n"), maps);
+
+        Assert.Equal("a23", points.Find(9314, "world").Map);
+        Assert.Equal("a23", points.Find(9314, "a21").Map);
+        Assert.Equal(("a23", 1), (points.Find(9314, "a23").Map, points.Find(9314, "a23").Points.Count));
     }
 
     [Fact]

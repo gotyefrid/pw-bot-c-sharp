@@ -38,6 +38,8 @@ public sealed class GuidePoints
     // Точка в мире у входа в подземелье дальше этого от края ящика входа — уже не вход, а место вида в мире, м. В coord_data 1.4.6
     // точки-входы — до 46 м от края (у «Логова» — центр ящика и место у пещеры), настоящие места в мире — от 190 м
     private const float EntranceSlack = 50;
+    // В подземелье точка-вход в следующее — в самой двери (у Чистилища в Землях — 0,6 м от центра); мобы у выхода — уже места
+    private const float InnerSlack = 5;
 
     private static readonly Lazy<Dictionary<string, Dictionary<int, List<Position>>>> BuiltInPoints = new(ReadBuiltIn);
 
@@ -82,23 +84,35 @@ public sealed class GuidePoints
         => _maps.TryGetValue(map, out var points) && points.TryGetValue(tid, out var list) ? list : [];
 
     /// <summary>
-    /// Где искать вид, если перс на карте <paramref name="here"/> (папка): точки этой карты; нет — точки мира, кроме входов в
-    /// подземелья, где вид водится (точка у ящика входа на его карту); нет и их — точки первой карты, где вид есть. Не знаем вид —
+    /// Где искать вид, если перс на карте <paramref name="here"/> (папка): места этой карты; нет — мира; нет и там — карты, где мест
+    /// больше всего. Место — точка вида, кроме точек у двери на другую карту, где вид водится: это вход (в мире — до
+    /// <see cref="EntranceSlack"/> от ящика, в подземелье — в самой двери, как вход в Чистилище в Землях небожителей). Не знаем вид —
     /// основной мир и пусто.
     /// </summary>
     public (string Map, IReadOnlyList<Position> Points) Find(int tid, string here)
     {
-        // В мире точка у входа — не место вида: проверяем ниже
-        if (!string.Equals(here, MainWorld, StringComparison.OrdinalIgnoreCase) && Of(tid, here) is { Count: > 0 } local)
+        var lives = _maps.Where(m => m.Value.ContainsKey(tid)).Select(m => m.Key).ToList();
+        List<Position> Places(string map)
+        {
+            var doors = Maps.Id(map) is { } id
+                ? Maps.DoorsOn(id).Where(d => Maps.Folder(d.To) is { } to && lives.Any(m => Same(m, to))).ToList()
+                : [];
+            var slack = Same(map, MainWorld) ? EntranceSlack : InnerSlack;
+            return Of(tid, map).Where(p => !doors.Any(d => d.Center.HorizontalDistanceTo(p) <= Math.Max(d.Extents.X, d.Extents.Y) + slack)).ToList();
+        }
+
+        if (Places(here) is { Count: > 0 } local)
             return (here, local);
-        var elsewhere = _maps.Where(m => !string.Equals(m.Key, MainWorld, StringComparison.OrdinalIgnoreCase) && m.Value.ContainsKey(tid))
-            .Select(m => m.Key).OrderBy(m => m, StringComparer.OrdinalIgnoreCase).ToList();
-        var entrances = Maps.DoorsOn(GameMaps.WorldId).Where(d => Maps.Folder(d.To) is { } folder && elsewhere.Contains(folder, StringComparer.OrdinalIgnoreCase)).ToList();
-        var world = Of(tid).Where(p => !entrances.Any(d => d.Center.HorizontalDistanceTo(p) <= Math.Max(d.Extents.X, d.Extents.Y) + EntranceSlack)).ToList();
-        if (world.Count > 0 || elsewhere.Count == 0)
+        if (!Same(here, MainWorld) && Places(MainWorld) is { Count: > 0 } world)
             return (MainWorld, world);
-        return (elsewhere[0], Of(tid, elsewhere[0]));
+        var best = lives.Where(m => !Same(m, here) && !Same(m, MainWorld)).Select(m => (Map: m, Points: Places(m)))
+            .Where(x => x.Points.Count > 0).OrderByDescending(x => x.Points.Count).ThenBy(x => x.Map, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+        if (best.Map is null)
+            return (MainWorld, []);
+        return (best.Map, best.Points);
     }
+
+    private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Ближайшая к <paramref name="from"/> точка вида (по горизонтали); нет — null.</summary>
     public Position? Nearest(int tid, Position from) =>
