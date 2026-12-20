@@ -85,20 +85,21 @@ public class QuestRulesTests
         Assert.Equal(["Медведи"], _settings.PinnedNames);
     }
 
-    // Перетащили карточку: закреплены задания сверху до перенесённой включительно, шаги одного задания — одно место, ниже — не закреплены
+    // Перетащили карточку: первыми — задания сверху до перенесённой включительно (шаги одного задания — одно место); прежние
+    // закреплённые не из отрезка (их может не быть на странице) остаются после него в прежнем порядке
     [Fact]
-    public void Order_pins_names_up_to_moved_without_repeats_and_replaces_old_pins()
+    public void Order_pins_names_up_to_moved_first_and_keeps_old_pins_after()
     {
-        _settings.PinnedNames = ["Старый маяк", "Ещё волки"];
+        _settings.PinnedNames = ["Старый маяк", "Ещё волки", "медведи"];
 
         var result = Run("""{ "do": "order", "names": ["Волки", "", "Медведи", "волки", "Ещё волки"], "moved": "медведи" }""");
 
-        Assert.Equal(["Волки", "Медведи"], _settings.PinnedNames);
+        Assert.Equal(["Волки", "Медведи", "Старый маяк", "Ещё волки"], _settings.PinnedNames);
         Assert.True(result.SettingsChanged);
-        Assert.Equal("Порядок: 1. Волки, 2. Медведи — закреплено", result.Text);
+        Assert.Equal("Порядок: 1. Волки, 2. Медведи — закреплено, дальше прежние закреплённые: 2", result.Text);
         Assert.Equal(1, Urgent(1));
         Assert.Equal(2, Urgent(2));
-        Assert.Null(Urgent(3));
+        Assert.Equal(4, Urgent(3));
     }
 
     // Порядок — как «закрепить» для каждого: снимает «не брать» и «пропустить сейчас»; чужие «не брать» остаются

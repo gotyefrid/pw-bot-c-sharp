@@ -67,7 +67,7 @@ public sealed class QuestOrders
 
 /// <summary>
 /// Команда игрока заданию: <see cref="Do"/> — now | skip | pin | never | force | order; <see cref="Id"/> — номер задания, <see cref="Name"/> —
-/// название (пусто — нет); <see cref="Order"/> — у order: закреплённые по порядку целиком (пусто — сбросить порядок). Разбор запроса —
+/// название (пусто — нет); <see cref="Order"/> — у order: закреплённые по порядку от верха до перенесённого (пусто — сбросить порядок). Разбор запроса —
 /// <c>Control.QuestCommand</c>.
 /// </summary>
 public sealed record QuestRuleCommand(string Do, bool On, int? Id, string Name, IReadOnlyList<string>? Order = null);
@@ -88,8 +88,9 @@ public static class QuestRules
     /// <summary>
     /// Проверить и применить команду: правка настроек и/или команд запуска. Ошибка (<see cref="ControlException"/>) — ничего не
     /// изменилось. Правило «побеждает последняя»: «не брать» убирает задание из закреплённых, «всё равно брать» и «сейчас»;
-    /// «закрепить», «сейчас», «всё равно брать» — из «не брать» и «пропустить»; «пропустить» снимает «сейчас». «Порядок» — закреплённые
-    /// целиком заменяются списком (каждое из них — как «закрепить»).
+    /// «закрепить», «сейчас», «всё равно брать» — из «не брать» и «пропустить»; «пропустить» снимает «сейчас». «Порядок» — список
+    /// встаёт первым (каждое из него — как «закрепить»), прежние закреплённые не из списка остаются после него в прежнем порядке: их
+    /// может не быть на странице (отложены, нет в журнале, личные у участника группы). Пустой список — снять все.
     /// </summary>
     /// <param name="find">Задание по номеру: из журнала или «Доступных»; нет — null.</param>
     public static QuestRuleResult Apply(QuestRuleCommand command, QuestSettings settings, QuestOrders orders, Func<int, QuestInfo?> find)
@@ -157,12 +158,19 @@ public static class QuestRules
                 return Done(on ? $"Закреплено первым: «{name}»" : $"Откреплено: «{name}»");
 
             case "order":
-                pinned = command.Order!.ToList();
-                foreach (var pin in pinned)
+                var head = command.Order!;
+                var kept = new List<string>();
+                if (head.Count > 0)
+                    foreach (var pin in pinned)
+                        if (!head.Any(n => Same(n, pin)) && !kept.Any(k => Same(k, pin)))
+                            kept.Add(pin);
+                pinned = head.Concat(kept).ToList();
+                foreach (var pin in head)
                     Unskip(pin);
-                return Done(pinned.Count == 0
+                return Done(head.Count == 0
                     ? "Порядок сброшен — закреплённых нет"
-                    : $"Порядок: {string.Join(", ", pinned.Select((n, i) => $"{i + 1}. {n}"))} — закреплено");
+                    : $"Порядок: {string.Join(", ", head.Select((n, i) => $"{i + 1}. {n}"))} — закреплено"
+                      + (kept.Count > 0 ? $", дальше прежние закреплённые: {kept.Count}" : ""));
 
             case "never":
                 Remove(skip, name);
@@ -211,8 +219,8 @@ public static class QuestRules
     }
 
     /// <summary>
-    /// Закреплённые после перетаскивания на странице: названия по видимому порядку от первой карточки до перенесённой включительно, без
-    /// повторов (несколько шагов одного задания — одно задание); ниже — не закреплены. Пустой список — сбросить порядок.
+    /// Отрезок для «порядка» после перетаскивания на странице: названия по видимому порядку от первой карточки до перенесённой
+    /// включительно, без повторов (несколько шагов одного задания — одно задание). Пустой список — сбросить порядок.
     /// </summary>
     /// <param name="names">Названия карточек по порядку после переноса (пустые — служебные, пропускаются).</param>
     /// <param name="moved">Название перенесённого задания; должно быть в списке.</param>
@@ -230,8 +238,9 @@ public static class QuestRules
         return order.Take(at + 1).ToList();
     }
 
-    private static void Remove(List<string> names, string name)
-        => names.RemoveAll(n => string.Equals(n.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase));
+    private static void Remove(List<string> names, string name) => names.RemoveAll(n => Same(n, name));
+
+    private static bool Same(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Задание само или его родитель не берётся и не делается: «не брать» (настройки) или «пропустить сейчас». Уже выполненное само —
