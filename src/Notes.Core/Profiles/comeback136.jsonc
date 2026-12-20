@@ -216,6 +216,7 @@
     "money": "0x5AC",
     "statPoints": "",
     "spirit": "",
+    "status": "",
     "stats": "",
     // Класс (int) — то же поле, что у игроков рядом (player.class): перс устроен как игрок, ник/WID/уровень на тех же
     // смещениях. Проверено на персах владельца: друид — 3 (31.10). Как найти: int сразу за указателем на ник (namePointer + 4)
@@ -677,7 +678,7 @@
     "range": { "element": "0x4", "stub": "0x4", "kind": "0x1C", "rangeKind": "0x81", "scaled": "0x59", "function": "0x1C",
                "chiCost": "0x35", "manaCostFunction": "0x20", "attackTimeFunction": "0x24" },
     // Что нужно для изучения (что это и как найти — в comeback146.jsonc): здесь не проверено
-    "learn": { "spirit": "", "level": "", "book": "", "money": "", "maxLevel": "", "class": "" }
+    "learn": { "spirit": "", "level": "", "book": "", "money": "", "maxLevel": "", "class": "", "status": "" }
   },
 
   "gatherTools": [ 3073 ],

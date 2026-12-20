@@ -5,9 +5,15 @@ namespace Notes.Core.World;
 
 /// <summary>
 /// Что нужно, чтобы выучить уровень скилла: уровень перса, дух, деньги, книга (tid в сумке, 0 — не нужна); null — не знаем.
-/// <see cref="MaxLevel"/> — наибольший уровень скилла (выше — чисел нет: за таблицей чужие данные).
+/// <see cref="MaxLevel"/> — наибольший уровень скилла (выше — чисел нет: за таблицей чужие данные); <see cref="Status"/> — статус перса.
 /// </summary>
-public sealed record SkillNeed(int? Level, int? Spirit, int? Money, int? Book, int? MaxLevel = null);
+public sealed record SkillNeed(int? Level, int? Spirit, int? Money, int? Book, int? MaxLevel = null, int? Status = null)
+{
+    /// <summary>
+    /// Подходит ли статус перса, как в клиенте и на сервере: требуемый не выше и (общий 0–9 или та же десятка — 22 учит 20, 30 — нет).
+    /// </summary>
+    public static bool StatusFits(int need, int has) => need <= has && (need / 10 == 0 || need / 10 == has / 10);
+}
 
 /// <summary>
 /// Требования изучения из описания скилла в памяти клиента (<see cref="SkillLearnOffsets"/>): метод таблицы описания — «xor eax, eax;
@@ -32,14 +38,18 @@ public sealed class SkillNeedReader(IMemory memory, SkillLearnOffsets offsets)
             return null;
         var max = Max(stub);
         if (level > max)
-            return new SkillNeed(null, null, null, null, max);
+            return new SkillNeed(null, null, null, null, max, Status(stub));
         return new SkillNeed(Number(methods, offsets.Level, level), Number(methods, offsets.Spirit, level),
-            Number(methods, offsets.Money, level), Number(methods, offsets.Book, level), max);
+            Number(methods, offsets.Money, level), Number(methods, offsets.Book, level), max, Status(stub));
     }
 
     /// <summary>Класс скилла (как у перса) — поле описания; не в профиле или не прочитать — null.</summary>
     public int? ClassOf(uint stub)
         => offsets.Class != 0 && stub != 0 && memory.TryReadUInt32(stub + offsets.Class, out var cls) ? (int)cls : null;
+
+    // Требуемый статус — поле описания (int); не в профиле — не знаем
+    private int? Status(uint stub)
+        => offsets.Status != 0 && memory.TryReadUInt32(stub + offsets.Status, out var status) ? (int)status : null;
 
     // Наибольший уровень — поле описания (int); не в профиле или не похоже на уровень — не знаем
     private int? Max(uint stub)

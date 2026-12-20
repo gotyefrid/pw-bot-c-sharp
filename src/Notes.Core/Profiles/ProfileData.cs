@@ -488,6 +488,8 @@ public sealed class HostOffsets
     public uint StatPoints { get; init; }
     /// <summary>Дух (int, «Текущий дух» в окне «Умения»). 0 — не найдено.</summary>
     public uint Spirit { get; init; }
+    /// <summary>Статус (ранг, int; строка «Статус» в окне персонажа) — нужен для изучения скиллов. 0 — не найдено.</summary>
+    public uint Status { get; init; }
     /// <summary>Характеристики — четыре int подряд: выносливость, интеллект, сила, ловкость (с вещами). 0 — не найдено.</summary>
     public uint Stats { get; init; }
     /// <summary>
@@ -1163,6 +1165,9 @@ public sealed class SkillLearnOffsets
 
     /// <summary>Класс скилла (как у перса: 0 воин … ) — поле самого описания; по нему бот знает все скиллы класса.</summary>
     public uint Class { get; init; }
+
+    /// <summary>Требуемый статус перса (int) — поле самого описания.</summary>
+    public uint Status { get; init; }
 }
 
 public sealed class SkillRangeOffsets

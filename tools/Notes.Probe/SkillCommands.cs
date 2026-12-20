@@ -173,8 +173,10 @@ internal static class SkillCommands
         var items = new ShopReader(game, roots, profile.Data);
         var h = world.Host;
         Console.WriteLine($"Скилл {id} «{names.Get(id) ?? "?"}», описание 0x{stub:X8}; у перса ур. {world.LearnedSkill(id)?.Level ?? 0}");
-        Console.WriteLine($"Перс: ур. {h.Level}, дух {h.Spirit?.ToString() ?? "?"}, деньги {h.Money?.ToString() ?? "?"}");
-        Console.WriteLine($"Наибольший уровень скилла: {reader.Read(stub, 1)?.MaxLevel?.ToString() ?? "?"}");
+        Console.WriteLine($"Перс: ур. {h.Level}, дух {h.Spirit?.ToString() ?? "?"}, деньги {h.Money?.ToString() ?? "?"}, статус {h.Status?.ToString() ?? "?"}");
+        var first = reader.Read(stub, 1);
+        Console.WriteLine($"Наибольший уровень скилла: {first?.MaxLevel?.ToString() ?? "?"}, нужен статус: {first?.Status?.ToString() ?? "?"}"
+            + (first?.Status is { } st && h.Status is { } hs ? (SkillNeed.StatusFits(st, hs) ? " (подходит)" : " (не подходит)") : ""));
         Console.WriteLine("ур. скилла | ур. перса |       дух |    деньги | книга");
         foreach (var level in levels)
         {

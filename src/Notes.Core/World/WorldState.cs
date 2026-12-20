@@ -339,6 +339,9 @@ public sealed record HostState(
     /// <summary>Дух (на него учат скиллы); null — поле не найдено для этого сервера.</summary>
     public int? Spirit { get; init; }
 
+    /// <summary>Статус (ранг: 0–9 общие, 20/22 и 30 — ветки) — для изучения скиллов; null — поле не найдено для этого сервера.</summary>
+    public int? Status { get; init; }
+
     /// <summary>Характеристики (с вещами); null — поле не найдено для этого сервера.</summary>
     public HostStats? Stats { get; init; }
 

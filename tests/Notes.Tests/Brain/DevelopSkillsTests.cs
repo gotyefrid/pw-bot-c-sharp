@@ -172,6 +172,21 @@ public sealed class DevelopSkillsTests
         Assert.Equal((Pet, 1, "коплю на «Исцеление питомца» ур. 1: дух 30 из 40, деньги 5 из 10"), Pick());
     }
 
+    // Статус перса ниже нужного или другая ветка — не учим (как клиент и сервер); общий 0–9 — любая ветка
+    [Fact]
+    public void Next_StatusTooLowOrOtherBranch_Skipped()
+    {
+        _world.Status = 3;
+        _needs = (skill, level) => skill == Clarity && level == 2 ? new SkillNeed(5, 240, 30, 0, Status: 4) : null;
+        Assert.Null(Pick());
+        _world.Status = 4;
+        Assert.Equal((Clarity, 2, null), Pick());
+        Assert.True(SkillNeed.StatusFits(20, 22));
+        Assert.False(SkillNeed.StatusFits(20, 30));
+        Assert.True(SkillNeed.StatusFits(9, 30));
+        Assert.False(SkillNeed.StatusFits(22, 20));
+    }
+
     // Требований не знаем — не учим; отказ сервера и выше наибольшего уровня — пропуск
     [Fact]
     public void Next_UnknownRefusedAboveMax_Skipped()

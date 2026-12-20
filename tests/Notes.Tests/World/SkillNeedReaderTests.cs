@@ -47,6 +47,15 @@ public sealed class SkillNeedReaderTests
         Assert.Equal(new SkillNeed(10, 960, 130, 0), reader.Read(Stub, 3));
     }
 
+    // Требуемый статус — поле описания +0x20
+    [Fact]
+    public void Status_FromStub()
+    {
+        _memory.WriteUInt32(Stub + 0x20, 4);
+        var reader = new SkillNeedReader(_memory, new SkillLearnOffsets { Spirit = 0x4, Level = 0x8, Book = 0x10, Money = 0x14, Status = 0x20 });
+        Assert.Equal(new SkillNeed(5, 240, 30, 0, null, 4), reader.Read(Stub, 2));
+    }
+
     // Наибольший уровень — поле описания +0x18: выше него чисел нет (за таблицей чужие данные)
     [Fact]
     public void AboveMaxLevel_NoNumbers()

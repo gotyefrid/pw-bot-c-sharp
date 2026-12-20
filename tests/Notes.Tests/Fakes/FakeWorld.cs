@@ -39,6 +39,7 @@ internal sealed class FakeWorld
     public HostStats? Stats { get; set; }
     public int? StatPoints { get; set; }
     public int? Spirit { get; set; }
+    public int? Status { get; set; }
 
     /// <summary>Ярость (100 — одна капля); null — не найдено на сервере.</summary>
     public int? Chi { get; set; }
@@ -136,7 +137,7 @@ internal sealed class FakeWorld
     public WorldState Snapshot() => new(
         Time, TimeSpan.Zero,
         new HostState(0x1FA1F868, Wid, Name, Level, Hp, MaxHp, Mp, MaxMp, Position, TargetWid, Casting, PetFoodCooldownMs)
-            { Gather = Gather, CastingSkillId = CastingSkillId, Flying = Flying, Jumps = Jumps, InWater = InWater, Sitting = Sitting, ReviveOffered = ReviveOffered, Exp = Exp, ExpToLevel = ExpToLevel, Chi = Chi, Money = Money, Class = Class, Stats = Stats, StatPoints = StatPoints, Spirit = Spirit, RunSpeed = RunSpeed, FlySpeed = FlySpeed, HpPotionCooldownMs = HpPotionCooldownMs, MpPotionCooldownMs = MpPotionCooldownMs },
+            { Gather = Gather, CastingSkillId = CastingSkillId, Flying = Flying, Jumps = Jumps, InWater = InWater, Sitting = Sitting, ReviveOffered = ReviveOffered, Exp = Exp, ExpToLevel = ExpToLevel, Chi = Chi, Money = Money, Class = Class, Stats = Stats, StatPoints = StatPoints, Spirit = Spirit, Status = Status, RunSpeed = RunSpeed, FlySpeed = FlySpeed, HpPotionCooldownMs = HpPotionCooldownMs, MpPotionCooldownMs = MpPotionCooldownMs },
         Npcs.ToList(), Ground.ToList(), Bag.ToList(), Skills.ToList(), Pet) { InventorySlots = BagSlots, PassiveSkills = PassiveSkills.ToList(), Waypoints = Waypoints.ToList(), OpenWaypoints = OpenWaypoints, TeleportRunes = Bag.Where(i => Runes.Contains(i.Tid)).ToList(), Bank = Bank?.ToList(), BankSlots = BankSlots, Attacks = Attacks.ToList(), Players = Players.ToList(), Chat = Chat.ToList(), Quests = Quests?.ToList(), AvailableQuests = AvailableQuests?.ToList(), QuestCandidates = QuestCandidates?.ToList(), QuestItems = QuestItems?.ToList(), HasFlyer = HasFlyer, Equipment = Equipment.ToList(), WeaponRange = WeaponRange, AttackRange = AttackRange, Party = Party, NpcDialogOpen = NpcDialogOpen, NpcTalk = NpcTalk, SkillDialogOpen = SkillDialogOpen, TargetBuffs = TargetBuffs?.ToList(), MyBuffs = MyBuffs?.ToList(), Map = Map };
 
     /// <param name="state">Не задано: с целью — бьёт, без — стоит.</param>

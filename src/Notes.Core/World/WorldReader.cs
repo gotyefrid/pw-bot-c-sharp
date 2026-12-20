@@ -102,7 +102,7 @@ public sealed class WorldReader
         var h = profile.Host;
         _hostSize = BlockSize(h.NamePointer, h.CastFlag, h.Wid, h.Level, h.Hp, h.Mp, h.MaxHp, h.MaxMp, h.TargetId, h.PetFoodCooldown,
             h.HpPotionCooldown, h.HpPotionCooldownFull, h.MpPotionCooldown, h.MpPotionCooldownFull,
-            h.Location + 8, h.Inventory, h.Bank, h.Equipment, h.QuestItems, h.Skills, h.SkillsCount, h.PassiveSkills, h.PassiveSkillsCount, h.PetManager, h.GatherTarget, h.WorkMan, h.GatherElapsed, h.GatherTotal, h.CastingSkill, h.MoveEnv, h.Sitting, h.ReviveOffer + 4, h.Exp, h.Chi, h.Money, h.StatPoints, h.Spirit, h.Stats + 16, h.Class, h.JumpCount, h.JumpSpeed, h.RunSpeed, h.SwimSpeed, h.FlySpeed, h.AttackRange);
+            h.Location + 8, h.Inventory, h.Bank, h.Equipment, h.QuestItems, h.Skills, h.SkillsCount, h.PassiveSkills, h.PassiveSkillsCount, h.PetManager, h.GatherTarget, h.WorkMan, h.GatherElapsed, h.GatherTotal, h.CastingSkill, h.MoveEnv, h.Sitting, h.ReviveOffer + 4, h.Exp, h.Chi, h.Money, h.StatPoints, h.Spirit, h.Status, h.Stats + 16, h.Class, h.JumpCount, h.JumpSpeed, h.RunSpeed, h.SwimSpeed, h.FlySpeed, h.AttackRange);
         _driveHostSize = BlockSize(h.Location + 8, h.MoveEnv, h.RunSpeed, h.SwimSpeed, h.FlySpeed, h.JumpCount, h.JumpSpeed);
         var n = profile.Npc;
         // Расстояние из памяти не читаем — считаем из координат (WorldState); его смещение нужно только сверке в Probe selftest
@@ -281,6 +281,7 @@ public sealed class WorldReader
             Money = h.Money == 0 ? null : block.Int32(h.Money),
             StatPoints = h.StatPoints == 0 ? null : block.Int32(h.StatPoints),
             Spirit = h.Spirit == 0 ? null : block.Int32(h.Spirit),
+            Status = h.Status == 0 ? null : block.Int32(h.Status),
             Stats = h.Stats == 0 ? null
                 : new HostStats(block.Int32(h.Stats), block.Int32(h.Stats + 4), block.Int32(h.Stats + 8), block.Int32(h.Stats + 12)),
             Class = h.Class == 0 ? null : block.Int32(h.Class),

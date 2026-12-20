@@ -256,7 +256,7 @@ public sealed class DevelopBehavior : IBehavior, IMultiStepBehavior, IWatchingBe
     /// <summary>
     /// Какой скилл класса учить, по одному уровню: следующий уровень каждого скилла, кроме ограничений (<paramref name="limits"/>:
     /// не выше уровня, 0 — не учить), отказов сервера (<paramref name="refused"/>), выше наибольшего уровня, младше уровня перса и без
-    /// книги в сумке. Требований не знаем — не учим (вслепую по всему классу — одни отказы); невыученный, у которого 1-й уровень без
+    /// книги в сумке, не по статусу перса. Требований не знаем — не учим (вслепую по всему классу — одни отказы); невыученный, у которого 1-й уровень без
     /// требования уровня перса, — не у учителя (врождённый, за задание): не учим. Из оставшихся — самый ранний по уровню перса, потом
     /// по духу и деньгам; на него не хватает — следующий, на который хватает; ни на что не хватает — копим на самый дешёвый. null —
     /// учить нечего. Деньги: после покупки должно остаться не меньше <paramref name="keepMoney"/> (на ремонт и банки: ремонт без денег
@@ -275,6 +275,8 @@ public sealed class DevelopBehavior : IBehavior, IMultiStepBehavior, IWatchingBe
             if (need?.Invoke(skill.Id, level) is not { } n || n.MaxLevel is { } max && level > max)
                 continue;
             if (learned == 0 && n.Level is not > 0 || n.Level > w.Host.Level || n.Book is > 0 and var book && w.Inventory.All(i => i.Tid != (uint)book))
+                continue;
+            if (n.Status is { } status && w.Host.Status is { } has && !SkillNeed.StatusFits(status, has))
                 continue;
             ready.Add((skill, level, n));
         }
