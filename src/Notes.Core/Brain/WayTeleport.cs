@@ -74,6 +74,9 @@ public sealed class WayTeleport
                     _decided = null;
                 return false;
             default:
+                // Не вышло (мастера нет, не дойти, отказал) — без него решить заново отсюда: другой мастер рядом или открытая точка
+                // ближе, чем своим ходом через всю карту
+                _decided = null;
                 return false;
         }
     }

@@ -47,4 +47,30 @@ public sealed class MissingMastersTests
             File.Delete(file);
         }
     }
+
+    [Fact]
+    public void TwoCopiesOfBot_NoEntryLost_SeenNotRevived()
+    {
+        // Две копии бота на один файл: A — 1, B — 2, A — 3 → в файле все три; B вычеркнул 1 — следующая запись A его не вернёт
+        var file = Path.Combine(Path.GetTempPath(), $"missing-masters-{Guid.NewGuid():N}.txt");
+        try
+        {
+            var (a, b) = (new MissingMasters(file), new MissingMasters(file));
+            a.Add(1, Place, Now);
+            b.Add(2, Place, Now);
+            a.Add(3, Place, Now);
+            var read = new MissingMasters(file);
+            Assert.True(read.Has(1, Place, Now) && read.Has(2, Place, Now) && read.Has(3, Place, Now));
+
+            b.Seen(1, Place);
+            a.Add(4, Place, Now);
+            read = new MissingMasters(file);
+            Assert.False(read.Has(1, Place, Now));
+            Assert.True(read.Has(2, Place, Now) && read.Has(3, Place, Now) && read.Has(4, Place, Now));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
 }
