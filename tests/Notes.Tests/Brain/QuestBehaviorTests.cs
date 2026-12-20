@@ -2152,7 +2152,7 @@ public class QuestBehaviorTests
     public void PinnedFarQuest_FirstTripIsToItNotToNearOne()
     {
         NearAndFar();
-        _settings.Quests.PinnedNames.Add("Дальнее");
+        _orders.State = _orders.State with { Pinned = ["Дальнее"] };
 
         Tick();
 
@@ -2236,7 +2236,7 @@ public class QuestBehaviorTests
         _cards[far.Id] = new QuestCard(far);
         _points[2200] = [new Position(300, 0, 0)];
         _points[2100] = [new Position(-500, 0, 0)];
-        _settings.Quests.PinnedNames.Add("Дальнее");
+        _orders.State = _orders.State with { Pinned = ["Дальнее"] };
 
         Tick();
 
@@ -2258,6 +2258,24 @@ public class QuestBehaviorTests
         Tick();
 
         Assert.Null(_orders.State.Now);
+    }
+
+    // Сдали закреплённое задание — закрепление снимается (по названию), другие закреплённые остаются
+    [Fact]
+    public void PinIsClearedWhenItsQuestIsTurnedIn()
+    {
+        var moths = KillMoths(10);
+        _orders.State = new QuestOrderState(null, []) { Pinned = [moths.Name.ToUpperInvariant(), "Другое"] };
+        _world.Quests = [moths];
+        AddNpc(0x801000FD, Elder, "Старейшина Города Оборотней", 2);
+        Tick();
+        Tick(1.1);
+        Assert.Equal(2, _orders.State.Pinned.Count);
+
+        _world.Quests = [];
+        Tick();
+
+        Assert.Equal(["Другое"], _orders.State.Pinned);
     }
 
     // В журнале пусто, а все доступные «пропущены сейчас» — ждём команды, не останавливаемся

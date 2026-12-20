@@ -9,15 +9,33 @@ using Notes.Core.World;
 
 namespace Notes.Core.Brain;
 
-/// <summary>Команды игрока на этот запуск окна бота: «пройти сейчас» (одно задание) и «пропустить сейчас» (по номерам). Неизменяемый снимок.</summary>
+/// <summary>
+/// Команды игрока на этот запуск окна бота: «пройти сейчас» (одно задание), «пропустить сейчас» (по номерам) и закреплённые первыми
+/// (<see cref="Pinned"/>, по названиям). Неизменяемый снимок.
+/// </summary>
 /// <param name="Serial">Сколько раз нажали «пройти сейчас»: повторное «сейчас» с тем же номером тоже меняет отпечаток и снимает отсрочки
 /// задания; другие команды (закрепить, не брать…) отсрочек не снимают.</param>
 public sealed record QuestOrderState(int? Now, IReadOnlyList<int> SkipNow, int Serial = 0)
 {
     public static readonly QuestOrderState Empty = new(null, []);
 
+    /// <summary>
+    /// Закреплённые первыми: шаги этих заданий — раньше остальных, по порядку списка (без учёта регистра). Живут до сдачи задания
+    /// (<see cref="QuestOrders.Unpin"/>) или до перезапуска окна бота — в файл настроек не пишутся.
+    /// </summary>
+    public IReadOnlyList<string> Pinned { get; init; } = [];
+
+    /// <summary>Место названия среди закреплённых (с 0); -1 — не закреплено.</summary>
+    public int PinIndex(string name)
+    {
+        for (var i = 0; i < Pinned.Count; i++)
+            if (string.Equals(Pinned[i].Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase))
+                return i;
+        return -1;
+    }
+
     /// <summary>Отпечаток для мозга: сменился — правила изменились.</summary>
-    public string Fingerprint => $"{Now}|{string.Join(",", SkipNow)}|{Serial}";
+    public string Fingerprint => $"{Now}|{string.Join(",", SkipNow)}|{Serial}" + (Pinned.Count > 0 ? "|" + string.Join(";", Pinned) : "");
 }
 
 /// <summary>
@@ -42,6 +60,14 @@ public sealed class QuestOrders
                 NowSeen = null;
                 return;
             }
+    }
+
+    /// <summary>Задание сдано — его закрепление кончилось (по названию: закреплено одно правило на все задания с ним).</summary>
+    public void Unpin(string name)
+    {
+        while (State is { } state && state.PinIndex(name) >= 0)
+            if (TryReplace(state, state with { Pinned = state.Pinned.Where(p => !string.Equals(p.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase)).ToList() }))
+                return;
     }
 
     private int _nowSeen = int.MinValue;
@@ -119,9 +145,9 @@ public static class QuestRules
         }
 
         var skip = settings.SkipNames.ToList();
-        var pinned = settings.PinnedNames.ToList();
         var force = settings.ForceNames.ToList();
         var state = orders.State;
+        var pinned = state.Pinned.ToList();
         var now = state.Now;
         var skipNow = state.SkipNow.ToList();
 
@@ -208,15 +234,15 @@ public static class QuestRules
 
         QuestRuleResult Done(string text)
         {
-            var changed = !skip.SequenceEqual(settings.SkipNames) || !pinned.SequenceEqual(settings.PinnedNames) || !force.SequenceEqual(settings.ForceNames);
-            // Бот мог снять «сейчас» (сдал задание) между чтением и записью — ничего не меняем, пусть нажмут ещё раз
-            if (!orders.TryReplace(state, new QuestOrderState(now, skipNow, state.Serial + (what == "now" ? 1 : 0))))
+            var changed = !skip.SequenceEqual(settings.SkipNames) || !force.SequenceEqual(settings.ForceNames);
+            // Бот мог снять «сейчас» или закрепление (сдал задание) между чтением и записью — ничего не меняем, пусть нажмут ещё раз
+            if (!orders.TryReplace(state, new QuestOrderState(now, skipNow, state.Serial + (what == "now" ? 1 : 0)) { Pinned = pinned }))
                 throw new ControlException("Бот только что изменил команды — нажмите ещё раз");
             // Новое «сейчас» — заново ждём, когда задание появится в журнале (старая отметка от прошлого раза не годится)
             if (what == "now")
                 orders.NowSeen = null;
             if (changed)
-                (settings.SkipNames, settings.PinnedNames, settings.ForceNames) = (skip, pinned, force);
+                (settings.SkipNames, settings.ForceNames) = (skip, force);
             return new QuestRuleResult(text, changed);
         }
     }
@@ -299,7 +325,7 @@ public static class QuestRules
         var now = orders?.State.Now;
         for (var (q, depth) = (quest, 0); q is not null && depth < ParentDepth; depth++)
         {
-            var rank = q.Id == now ? 0 : settings.PinIndex(q.Name) is var i and >= 0 ? i + 1 : (int?)null;
+            var rank = q.Id == now ? 0 : orders?.State.PinIndex(q.Name) is { } i and >= 0 ? i + 1 : (int?)null;
             if (rank is { } r && (best is null || r < best))
                 best = r;
             q = q.ParentId == 0 ? null : parent(q.ParentId);

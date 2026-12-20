@@ -242,7 +242,6 @@ public sealed class BotSettings
         Clicker.Steps = ClickerStep.Clean(Clicker.Steps);
         Quests.FightRadius = Clamp(Quests.FightRadius, 0, 500);
         Quests.SkipNames = MobNameFilter.Clean(Quests.SkipNames);
-        Quests.PinnedNames = MobNameFilter.Clean(Quests.PinnedNames);
         Quests.ForceNames = MobNameFilter.Clean(Quests.ForceNames);
         Quests.StoneNames = MobNameFilter.Clean(Quests.StoneNames);
         Follow.Leader = Follow.Leader?.Trim() ?? "";
@@ -591,8 +590,9 @@ public sealed class RoutePoint
 }
 
 /// <summary>
-/// Прокачка (<see cref="Brain.QuestBehavior"/>): какие задания не брать никогда, какие делать первыми и каким не сдаваться после
-/// отказа. Список правит окно (только «не брать») и страница заданий.
+/// Прокачка (<see cref="Brain.QuestBehavior"/>): какие задания не брать никогда и каким не сдаваться после отказа; правит страница
+/// заданий. Закреплённые первыми — не здесь, а в командах запуска (<see cref="Brain.QuestOrderState.Pinned"/>): до сдачи задания или
+/// перезапуска окна; старое поле <c>pinnedNames</c> в файлах при чтении пропускается и больше не пишется.
 /// </summary>
 public sealed class QuestSettings : SettingsPart
 {
@@ -630,18 +630,10 @@ public sealed class QuestSettings : SettingsPart
     /// <summary>Задание с таким названием не брать.</summary>
     public bool Skips(string name) => Has(SkipNames, name);
 
-    private List<string> _pinnedNames = [];
-
-    /// <summary>Закреплённые первыми: шаги этих заданий — раньше остальных, по порядку списка (без учёта регистра).</summary>
-    public List<string> PinnedNames { get => _pinnedNames; set => Set(ref _pinnedNames, value); }
-
     private List<string> _forceNames = [];
 
     /// <summary>«Всё равно брать»: после отказа (NPC не дал, в зоне не выдали, не дойти до зоны) пробовать снова.</summary>
     public List<string> ForceNames { get => _forceNames; set => Set(ref _forceNames, value); }
-
-    /// <summary>Место названия в списке закреплённых (с 0); -1 — не закреплено.</summary>
-    public int PinIndex(string name) => PinnedNames.FindIndex(s => Same(s, name));
 
     /// <summary>Задание с таким названием «всё равно брать».</summary>
     public bool Forces(string name) => Has(ForceNames, name);

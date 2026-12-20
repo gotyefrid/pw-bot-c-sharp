@@ -52,14 +52,13 @@ public class QuestCommandTests
     [InlineData("""{ "do": "now", "id": 999 }""", "ни в журнале, ни в доступных")]
     public void Bad_request_fails_with_text_and_changes_nothing(string json, string problem)
     {
-        _settings.PinnedNames = ["Медведи"];
-        _orders.State = new QuestOrderState(2, [], 5);
+        _orders.State = new QuestOrderState(2, [], 5) { Pinned = ["Медведи"] };
 
         var e = Assert.Throws<ControlException>(() => Run(json));
 
         Assert.Contains(problem, e.Message);
-        Assert.Equal(["Медведи"], _settings.PinnedNames);
-        Assert.Equal("2||5", _orders.State.Fingerprint);
+        Assert.Equal(["Медведи"], _orders.State.Pinned);
+        Assert.Equal("2||5|Медведи", _orders.State.Fingerprint);
     }
 
     [Theory]
@@ -70,12 +69,12 @@ public class QuestCommandTests
     [InlineData("""{ "do": "order", "names": ["Волки"], "moved": "Медведи" }""", "moved")]
     public void Bad_order_fails_and_keeps_pins(string json, string problem)
     {
-        _settings.PinnedNames = ["Медведи"];
+        _orders.State = _orders.State with { Pinned = ["Медведи"] };
 
         var e = Assert.Throws<ControlException>(() => Run(json));
 
         Assert.Contains(problem, e.Message);
-        Assert.Equal(["Медведи"], _settings.PinnedNames);
+        Assert.Equal(["Медведи"], _orders.State.Pinned);
     }
 
     // Хвост ответа порядка группы: у всех или у скольких и кому не записано
@@ -98,7 +97,7 @@ public class QuestCommandTests
         var rules = (JObject)result.Reply["rules"]!;
         Assert.Equal(1, (int?)rules["now"]);
         Assert.Equal([2], rules["skipNow"]!.Select(t => (int)t));
-        Assert.Equal(_settings.PinnedNames, rules["pinned"]!.Select(t => (string?)t));
+        Assert.Equal(_orders.State.Pinned, rules["pinned"]!.Select(t => (string?)t));
         Assert.Equal(["Старый маяк"], rules["force"]!.Select(t => (string?)t));
         Assert.Equal(_settings.SkipNames, rules["never"]!.Select(t => (string?)t));
         Assert.True(Run("""{ "do": "never", "id": 1 }""").SettingsChanged);
@@ -123,7 +122,7 @@ public class QuestCommandTests
 
         Assert.True(ok.Value<bool>("ok"));
         Assert.Equal("Закреплено первым: «Волки»", (string?)ok["result"]!["done"]);
-        Assert.Equal(["Волки"], _settings.PinnedNames);
+        Assert.Equal(["Волки"], _orders.State.Pinned);
         Assert.False(bad.Value<bool>("ok"));
         Assert.Equal("Задания нет ни в журнале, ни в доступных", (string?)bad["error"]);
         Assert.Null(_orders.State.Now);
@@ -178,24 +177,24 @@ public class QuestCommandTests
     [Fact]
     public void Without_do_only_rules_are_shown_and_nothing_changes()
     {
-        _settings.PinnedNames = ["Волки"];
-        _orders.State = new QuestOrderState(1, [2], 3);
+        _orders.State = new QuestOrderState(1, [2], 3) { Pinned = ["Волки"] };
 
         var result = Run("""{ "id": 1, "on": true }""");
 
         Assert.Null(result.Reply["done"]);
         Assert.False(result.SettingsChanged);
         Assert.Equal(["Волки"], result.Reply["rules"]!["pinned"]!.Select(t => (string?)t));
-        Assert.Equal("1|2|3", _orders.State.Fingerprint);
+        Assert.Equal("1|2|3|Волки", _orders.State.Fingerprint);
     }
 
     [Fact]
     public void Group_rules_are_one_list_marking_names_not_everyone_has()
     {
-        var alpha = new QuestSettings { SkipNames = ["Волки", "Медведи"], PinnedNames = ["Лисы"], ForceNames = [] };
-        var beta = new QuestSettings { SkipNames = [" волки", "Кабаны"], PinnedNames = ["Лисы"], ForceNames = [] };
+        var alpha = new QuestSettings { SkipNames = ["Волки", "Медведи"], ForceNames = [] };
+        var beta = new QuestSettings { SkipNames = [" волки", "Кабаны"], ForceNames = [] };
+        var pins = new QuestOrderState(null, []) { Pinned = ["Лисы"] };
 
-        var rules = QuestCommand.GroupRules([("Альфа", alpha), ("Бета", beta)]);
+        var rules = QuestCommand.GroupRules([("Альфа", alpha, pins), ("Бета", beta, pins)]);
 
         string Line(JToken t) => (string)t["name"]! + ":" + string.Join(",", t["only"]!.Select(n => (string?)n));
         Assert.Equal(["Волки:", "Медведи:Альфа", "Кабаны:Бета"], rules["never"]!.Select(Line));

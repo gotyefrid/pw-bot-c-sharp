@@ -126,6 +126,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     // «Привет» без окна подряд (Dialog: Hello)
     private int _hellos;
     private int _dealTask;
+    // Название задания, с которым говорим: после сдачи его уже нет в журнале, а закрепление снимается по названию
+    private string _dealName = "";
     private bool _dealAccept;
     private int _tries;
     // Не дали (NPC не дал, в зоне не выдали, не дойти до зоны) — больше не просить в этот запуск; «всё равно брать» — повторить через RetryAfter
@@ -490,7 +492,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private string Rules(BrainContext c)
     {
         var q = c.Settings.Quests;
-        return string.Join("|", string.Join(";", q.SkipNames), string.Join(";", q.PinnedNames), string.Join(";", q.ForceNames), _guide.Orders.State.Fingerprint);
+        return string.Join("|", string.Join(";", q.SkipNames), string.Join(";", q.ForceNames), _guide.Orders.State.Fingerprint);
     }
 
     // Правила изменились (кнопка на странице, правка в окне): доступные и план — заново (фильтр «не брать» закеширован вместе с ними).
@@ -1528,7 +1530,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
                 return true;
             if (task != _dealTask || accept != _dealAccept)
                 _hellos = 0;
-            (_stage, _stageAt, _dealTask, _dealAccept) = (Stage.Hello, c.Now, task, accept);
+            (_stage, _stageAt, _dealTask, _dealAccept, _dealName) = (Stage.Hello, c.Now, task, accept, NameOf(c, task));
             c.Log.Info($"Задания: {what} — говорю с {name}");
             return true;
         }
@@ -1681,9 +1683,13 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         {
             c.Log.Info(instant ? $"Задание {_dealTask} выполнено сразу при взятии"
                 : _dealAccept ? $"Взял задание {Title(quests, _dealTask)}" : $"Сдал задание {_dealTask}");
-            // Сдали (или выполнилось при взятии и в журнал не попало) — «пройти сейчас» с этим заданием кончилось
+            // Сдали (или выполнилось при взятии и в журнал не попало) — «пройти сейчас» и закрепление этого задания кончились
             if (!_dealAccept || instant)
+            {
                 _guide.Orders.ClearNow(_dealTask);
+                if (_dealName.Trim().Length > 0)
+                    _guide.Orders.Unpin(_dealName);
+            }
             _tries = 0;
             (_offers, _plan) = (null, null);
             if (!_dealAccept && _guide.Scripts?.TryGetValue(_dealTask, out var script) == true && script.After.Count > 0)

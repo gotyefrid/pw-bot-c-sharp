@@ -76,7 +76,7 @@ public static class QuestCommand
     {
         ["now"] = orders.Now,
         ["skipNow"] = new JArray(orders.SkipNow),
-        ["pinned"] = new JArray(settings.PinnedNames),
+        ["pinned"] = new JArray(orders.Pinned),
         ["never"] = new JArray(settings.SkipNames),
         ["force"] = new JArray(settings.ForceNames),
         ["stones"] = new JArray(settings.StoneNames),
@@ -87,27 +87,27 @@ public static class QuestCommand
     /// Списки правил группы одним списком для страницы «Вся группа»: never, pinned, force — <c>{name, only}</c>; <c>only</c> — у кого
     /// из участников оно есть, если не у всех (у всех — пусто). Порядок — первого участника, у кого правило есть (лидер — первый).
     /// </summary>
-    /// <param name="members">Участники и их настройки.</param>
-    public static JObject GroupRules(IReadOnlyList<(string Nick, QuestSettings Rules)> members)
+    /// <param name="members">Участники, их настройки и команды запуска (закреплённые).</param>
+    public static JObject GroupRules(IReadOnlyList<(string Nick, QuestSettings Rules, QuestOrderState Orders)> members)
     {
-        JArray Merge(Func<QuestSettings, IEnumerable<string>> list)
+        JArray Merge(Func<(string Nick, QuestSettings Rules, QuestOrderState Orders), IEnumerable<string>> list)
         {
             var names = new List<string>();
-            foreach (var name in members.SelectMany(m => list(m.Rules)).Select(n => n.Trim()).Where(n => n.Length > 0))
+            foreach (var name in members.SelectMany(list).Select(n => n.Trim()).Where(n => n.Length > 0))
                 if (!names.Any(n => n.Equals(name, StringComparison.OrdinalIgnoreCase)))
                     names.Add(name);
             return new JArray(names.Select(name =>
             {
-                var who = members.Where(m => list(m.Rules).Any(n => n.Trim().Equals(name, StringComparison.OrdinalIgnoreCase))).Select(m => m.Nick).ToList();
+                var who = members.Where(m => list(m).Any(n => n.Trim().Equals(name, StringComparison.OrdinalIgnoreCase))).Select(m => m.Nick).ToList();
                 return new JObject { ["name"] = name, ["only"] = new JArray(who.Count == members.Count ? [] : who) };
             }));
         }
 
         return new JObject
         {
-            ["never"] = Merge(r => r.SkipNames),
-            ["pinned"] = Merge(r => r.PinnedNames),
-            ["force"] = Merge(r => r.ForceNames),
+            ["never"] = Merge(m => m.Rules.SkipNames),
+            ["pinned"] = Merge(m => m.Orders.Pinned),
+            ["force"] = Merge(m => m.Rules.ForceNames),
         };
     }
 

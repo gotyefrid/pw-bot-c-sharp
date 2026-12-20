@@ -425,21 +425,27 @@ public class SettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public void QuestPinnedAndForceLists_SurviveSaveAndLoad()
+    public void QuestForceList_SurvivesSaveAndLoad()
     {
         var s = new BotSettings();
-        s.Quests.PinnedNames = ["Волки", "Медведи"];
         s.Quests.ForceNames = ["Старый маяк"];
 
         var json = SettingsJson.Serialize(s);
         var again = SettingsJson.Parse(json).Quests;
 
-        Assert.Contains("\"pinnedNames\"", json);
         Assert.Contains("\"forceNames\"", json);
-        Assert.Equal(["Волки", "Медведи"], again.PinnedNames);
         Assert.Equal(["Старый маяк"], again.ForceNames);
-        Assert.Equal(1, again.PinIndex("медведи"));
         Assert.True(again.Forces(" старый МАЯК "));
+    }
+
+    // Закреплённые живут до сдачи задания или перезапуска окна: старый список в файле пропускается и при сохранении исчезает
+    [Fact]
+    public void OldPinnedListInFile_IsIgnoredAndNotWrittenBack()
+    {
+        var s = SettingsJson.Parse("""{ "quests": { "skipNames": ["Рудокоп"], "pinnedNames": ["Волки", "Медведи"] } }""");
+
+        Assert.Equal(["Рудокоп"], s.Quests.SkipNames);
+        Assert.DoesNotContain("pinned", SettingsJson.Serialize(s), StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -448,9 +454,7 @@ public class SettingsStoreTests : IDisposable
         var q = SettingsJson.Parse("""{ "quests": { "skipNames": ["Рудокоп"] } }""").Quests;
 
         Assert.Equal(["Рудокоп"], q.SkipNames);
-        Assert.Empty(q.PinnedNames);
         Assert.Empty(q.ForceNames);
-        Assert.Equal(-1, q.PinIndex("Волки"));
     }
 
     [Fact]
@@ -469,12 +473,10 @@ public class SettingsStoreTests : IDisposable
     public void QuestLists_NormalizeTrimsAndDropsDuplicates()
     {
         var s = new BotSettings();
-        s.Quests.PinnedNames = [" Волки ", "волки", "", "Медведи"];
         s.Quests.ForceNames = ["Маяк ", "  ", "МАЯК"];
 
         s.Normalize();
 
-        Assert.Equal(["Волки", "Медведи"], s.Quests.PinnedNames);
         Assert.Equal(["Маяк"], s.Quests.ForceNames);
     }
 }

@@ -363,8 +363,8 @@ public class QuestPlannerTests
         var wolves = Kill(1, "Волки", Elder, Elder, Wolf);
         var bears = Kill(2, "Медведи", Elder, Elder, Bear);
         var escort = new QuestInfo(3, "Проводить купца", 0, 9, Elder, [], []) { GiverNpc = Elder };
-        var settings = new Notes.Core.Settings.QuestSettings { SkipNames = [], PinnedNames = ["Медведи"] };
-        var orders = new QuestOrders { State = new QuestOrderState(null, [1]) };
+        var settings = new Notes.Core.Settings.QuestSettings { SkipNames = [] };
+        var orders = new QuestOrders { State = new QuestOrderState(null, [1]) { Pinned = ["Медведи"] } };
 
         var plan = QuestRules.Plan(_world.Snapshot(), [wolves, bears], [escort], id => _cards.TryGetValue(id, out var c) ? c : null,
             (card, at) => QuestPlaces.Of(card, _guide, MineSources.Empty, at), settings, orders);

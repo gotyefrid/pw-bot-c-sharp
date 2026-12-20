@@ -133,7 +133,7 @@ internal static class QuestPageState
         view["rules"] = QuestCommand.Rules(ui.Rules, ui.Orders);
         view["members"] = Members(tab.CharacterNick ?? "", ui.Rules, mates);
         if (mates.Count > 0)
-            view["groupRules"] = QuestCommand.GroupRules(mates.Select(m => (m.Nick, m.Rules)).ToList());
+            view["groupRules"] = QuestCommand.GroupRules(mates.Select(m => (m.Nick, m.Rules, m.Orders)).ToList());
     }
 
     // mine — страница этой вкладки (в группе — «вся группа»: с общим журналом); иначе — участник, выбранный в полоске
@@ -240,7 +240,7 @@ internal static class QuestPageState
     private static QuestSettings Copy(QuestSettings q)
         => new()
         {
-            SkipNames = q.SkipNames.ToList(), PinnedNames = q.PinnedNames.ToList(), ForceNames = q.ForceNames.ToList(), StoneNames = q.StoneNames.ToList(),
+            SkipNames = q.SkipNames.ToList(), ForceNames = q.ForceNames.ToList(), StoneNames = q.StoneNames.ToList(),
             FightRadius = q.FightRadius,
         };
 
