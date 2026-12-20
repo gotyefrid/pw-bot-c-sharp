@@ -341,6 +341,13 @@ public class GroupServiceTests
 
         foreach (var request in new[] { R(GroupDo.Create, nicks: ["Гамма"]), R(GroupDo.Add, 1, "Дельта"), R(GroupDo.Disband, 1), R(GroupDo.Start, 1), R(GroupDo.Wait, 1, minutes: 5) })
             Assert.Contains("только делать лидером и убирать", Assert.Throws<ControlException>(() => _service.Run(request, "Страница заданий", pageNick: "Гамма")).Message);
+        // Настройки заданий своей группы — можно, чужой — нет
+        _service.Run(new GroupRequest(GroupDo.Scope, 1, "", [], 0, Scope: Notes.Core.Brain.Team.TeamScope.Most), "Страница заданий", pageNick: "Гамма");
+        _service.Run(new GroupRequest(GroupDo.Gather, 1, "", [], 0, Meters: 25), "Страница заданий", pageNick: "Гамма");
+        _service.Run(new GroupRequest(GroupDo.Revive, 1, "", [], 0, Seconds: 0), "Страница заданий", pageNick: "Гамма");
+        Assert.Equal((Notes.Core.Brain.Team.TeamScope.Most, 25, 0), (_book.ById(1)!.Scope, _book.ById(1)!.GatherRadius, _book.ById(1)!.ReviveWaitSeconds));
+        foreach (var request in new[] { new GroupRequest(GroupDo.Scope, 2, "", [], 0), new GroupRequest(GroupDo.Gather, 2, "", [], 0, Meters: 25), new GroupRequest(GroupDo.Revive, 2, "", [], 0) })
+            Assert.Contains("меняет только группу своего персонажа", Assert.Throws<ControlException>(() => _service.Run(request, "Страница заданий", pageNick: "Гамма")).Message);
         // Чужая группа и персонаж не из группы
         Assert.Contains("меняет только группу своего персонажа", Assert.Throws<ControlException>(() => _service.Run(R(GroupDo.Leader, nick: "Дельта"), "Страница заданий", pageNick: "Гамма")).Message);
         Assert.Contains("меняет только группу своего персонажа", Assert.Throws<ControlException>(() => _service.Run(R(GroupDo.Remove, nick: "Альфа"), "Страница заданий", pageNick: "Йота")).Message);

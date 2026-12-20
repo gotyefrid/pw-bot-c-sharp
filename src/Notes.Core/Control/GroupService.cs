@@ -127,13 +127,16 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
     /// <summary>
     /// Выполнить запрос группы (в потоке окна): ответ — <c>done</c>, <c>groups</c>, <c>free</c>. Ошибка — <see cref="ControlException"/> с
     /// понятным текстом (ничего не изменилось). <paramref name="pageNick"/> — просит страница заданий этого персонажа: ей можно только
-    /// «лидером» и «убрать» в группе своего персонажа.
+    /// «лидером» и «убрать» в группе своего персонажа и настройки заданий своей группы («Задания группы», «Сбор перед боем», «Ждать
+    /// воскрешения»); старт, стоп, состав и роспуск — только в окне.
     /// </summary>
     /// <param name="who">Кто просит, для лога: «Окно», «Страница заданий», «Команда извне».</param>
     public JObject Run(GroupRequest r, string who, string? pageNick = null)
     {
-        if (pageNick is not null && r.Do is not (GroupDo.State or GroupDo.Leader or GroupDo.Remove))
-            throw new ControlException("Страница заданий может только делать лидером и убирать из группы своего персонажа");
+        if (pageNick is not null && r.Do is not (GroupDo.State or GroupDo.Leader or GroupDo.Remove or GroupDo.Scope or GroupDo.Gather or GroupDo.Revive))
+            throw new ControlException("Страница заданий может только делать лидером и убирать из группы своего персонажа и менять настройки заданий группы");
+        if (pageNick is not null && r.Do is GroupDo.Scope or GroupDo.Gather or GroupDo.Revive && Book.Of(pageNick)?.Id != r.Group)
+            throw new ControlException("Страница заданий меняет только группу своего персонажа");
         if (pageNick is not null && r.Do is GroupDo.Leader or GroupDo.Remove)
         {
             var mine = Book.Of(pageNick);
