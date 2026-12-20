@@ -366,8 +366,15 @@ public sealed class GroundDrive : IDrive
         _map = map;
         _land = land;
         _aim = _goal = _leg = goal;
-        _options = options ?? new DriveOptions();
+        _options = DiveIfDeep(land, goal, options ?? new DriveOptions());
     }
+
+    // Цель на дальности под водой глубже дальности от поверхности (NPC на дне): путь сетки кончается на поверхности над ней — оттуда
+    // не достать; доплыть до места над ней и нырнуть к ней (Dive)
+    private static DriveOptions DiveIfDeep(Land land, Position goal, DriveOptions options)
+        => options is { Dive: false, Reach: { } reach } && land.WaterSurface(goal.X, goal.Y) is { } surface && surface - goal.Height > reach
+            ? options with { Dive = true }
+            : options;
 
     /// <summary>Цель (к чему идём).</summary>
     public Position Goal => _aim;
@@ -421,10 +428,10 @@ public sealed class GroundDrive : IDrive
             Arrive(now, at, swim, arrived);
             return Emit();
         }
-        // Конец в воде: у цели — прямо к ней с её высотой (путь сетки — по поверхности)
-        if (_options.Dive && swim && Flat(at, _goal) <= DiveNear)
+        // Конец в воде: у цели — прямо к ней с её высотой (путь сетки — по поверхности); на дальности — к самой цели
+        if (_options.Dive && swim && Flat(at, DiveTarget) <= Math.Max(DiveNear, _options.Reach ?? 0))
         {
-            Send(new DriveCommand(DriveMove.Swim, _goal with { Height = Math.Max(_goal.Height, _land.GroundAt(_goal.X, _goal.Y) ?? float.MinValue) }));
+            Send(new DriveCommand(DriveMove.Swim, DivePoint));
             return Emit();
         }
 
@@ -494,9 +501,10 @@ public sealed class GroundDrive : IDrive
 
     // ── Путь ──
 
-    // Место встать пешком на дальности от цели — на её этаже, где можно встать
+    // Место встать пешком на дальности от цели — на её этаже, где можно встать; нырять к ней — на поверхности над ней (сетка — по ней)
     private Position Place(Position at)
-        => Reach.Stand(at, _aim, Math.Max(StandTolerance, _options.Reach!.Value - Reach.Margin), (x, y) => _land.FootingNear(x, y, _aim.Height));
+        => _options.Dive && _land.WaterSurface(_aim.X, _aim.Y) is { } surface ? _aim with { Height = surface }
+        : Reach.Stand(at, _aim, Math.Max(StandTolerance, _options.Reach!.Value - Reach.Margin), (x, y) => _land.FootingNear(x, y, _aim.Height));
 
     private void Plan(DateTime now, Position at)
     {
@@ -1108,8 +1116,15 @@ public sealed class GroundDrive : IDrive
             return ArrivedAt(at, swim, _options.Tolerance) ? "" : null;
         if (Reach.InReach(at, _aim, reach, !swim, _land))
             return "";
+        // Нырок к цели на дальности: ближе нельзя — только у точки нырка (цель в дне, в скале), не на поверхности над ней
+        if (_options.Dive && swim)
+            return at.DistanceTo(DivePoint) <= DiveTolerance ? $"ближе не встать: до цели {at.DistanceTo(_aim):0.0} м" : null;
         return ArrivedAt(at, swim, StandTolerance) ? $"ближе не встать: до цели {at.DistanceTo(_aim):0.0} м" : null;
     }
+
+    // Куда нырять: точка «в воде» или сама цель на дальности — не ниже дна
+    private Position DiveTarget => _options.Reach is null ? _goal : _aim;
+    private Position DivePoint => DiveTarget with { Height = Math.Max(DiveTarget.Height, _land.GroundAt(DiveTarget.X, DiveTarget.Y) ?? float.MinValue) };
 
     // Ближайшее место недостижимой цели (end — конец пути): рядом с целью — дошёл, ближе нельзя; далеко — не дойти
     private void ArriveAtNearest(DateTime now, Position at, Position end, bool swim, NavRoute route)

@@ -1124,6 +1124,39 @@ public class GroundDriveTests
         Assert.Contains(run.Commands, c => c.Move == DriveMove.Swim && c.To == goal);
         Assert.True(body.At.DistanceTo(goal) <= GroundDrive.DiveTolerance);
     }
+    // Озеро: поверхность 0, дно пологое (0,5 м на метр) до −6 у середины (x 508…532); rock — под (520; 530) скала до −2
+    private static NavWorld Lake(bool rock = false)
+        => new(Here, (x, y) => rock && Math.Abs(x - 520) < 2 && Math.Abs(y - 530) < 2 ? -2
+                              : x > 508 && x < 532 ? -Math.Min(6, Math.Min(x - 508, 532 - x) / 2) : 0,
+            Notes.Core.GameFiles.SceneWater.Of([new Notes.Core.GameFiles.SceneWater.Area(1, 500, 300, 2, 20, 200, 0, Enumerable.Repeat((byte)1, 4000).ToArray())]));
+
+    [Fact]
+    public void ReachTargetDeepUnderWater_DivesToIt()
+    {
+        // NPC на дне на 6 м под водой, дальность 3: путь сетки кончается на поверхности над ним — оттуда нырнуть к нему
+        using var world = Lake();
+        var npc = At(520, 530, -6);
+        var (drive, run, body, _) = Start(world, At(490, 520), npc, options: new DriveOptions { Reach = 3 });
+        var state = run.Go(40);
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.True(drive.Options.Dive);
+        Assert.Equal("", state.Reason);
+        Assert.True(body.At.DistanceTo(npc) <= 3, $"{body.At}");
+    }
+
+    [Fact]
+    public void ReachTargetInsideRockUnderWater_ArrivesNearestAtDivePoint()
+    {
+        // NPC в скале под водой: нырнуть до верха скалы над ним, там «ближе не встать» — а не на поверхности и не кружить
+        using var world = Lake(rock: true);
+        var npc = At(520, 530, -6);
+        var (_, run, body, _) = Start(world, At(490, 520), npc, options: new DriveOptions { Reach = 3 });
+        var state = run.Go(40);
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.StartsWith("ближе не встать", state.Reason);
+        Assert.InRange(body.At.Height, -2.5f, -1);
+    }
+
     // ── Переходы: сетка по сценарию, точка-переход задана руками ──
 
     private static NavPoint P(float x, float y, float h = 0, NavArea area = NavArea.Ground) => new(At(x, y, h), area, h);

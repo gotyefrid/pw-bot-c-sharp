@@ -76,6 +76,15 @@ internal sealed class FakeBody(Land land, Position at)
         }
         if (_command is not { } command)
             return;
+        // Нырок: «плыть» к точке ниже уровня плавания — прямо к ней с её высотой (не ниже дна)
+        if (command.Move == DriveMove.Swim && Swimming && Deep(At.X, At.Y) is { } top && command.To.Height < top - SwimBelow)
+        {
+            var to = command.To with { Height = Math.Max(command.To.Height, land.GroundAt(command.To.X, command.To.Y) ?? command.To.Height) };
+            var gap = At.DistanceTo(to);
+            var k = gap < 1e-3f ? 0 : Math.Min(1, Swim * dt / gap);
+            At = new Position(At.X + (to.X - At.X) * k, At.Height + (to.Height - At.Height) * k, At.Y + (to.Y - At.Y) * k);
+            return;
+        }
         float dx = command.To.X - At.X, dy = command.To.Y - At.Y;
         var distance = (float)Math.Sqrt(dx * dx + dy * dy);
         if (distance < 1e-3f)
