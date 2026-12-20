@@ -104,31 +104,34 @@ public class PageServerTests : IDisposable
         Assert.Equal(1, _states);
     }
 
-    // who из адреса — функции состояния (кириллица в UTF-8); другой who — состояние собирается заново, не берётся чужое; у каждого who
-    // своё недавнее (две вкладки страницы с разными who не пересобирают его друг за другом)
+    // Параметры адреса — функции состояния (кириллица в UTF-8, пустые не в счёт); другой выбор — состояние собирается заново, не берётся
+    // чужое; у каждого выбора своё недавнее (две вкладки страницы с разным выбором не пересобирают его друг за другом)
     [Fact]
-    public void State_for_who_from_address_is_built_for_him()
+    public void State_for_choice_from_address_is_built_for_it()
     {
-        var whos = new List<string?>();
-        using var server = new PageServer("<html></html>", (string? who) =>
+        var asked = new List<string>();
+        using var server = new PageServer("<html></html>", q =>
         {
-            whos.Add(who);
-            return new JObject { ["who"] = who };
+            var view = new JObject { ["for"] = q.TryGetValue("for", out var f) ? f : null, ["who"] = q.TryGetValue("who", out var w) ? w : null };
+            asked.Add($"{view["for"]}|{view["who"]}");
+            return view;
         }, _ => null, ["quest_rule"], new NoLog());
-        string? State(string path)
+        string State(string path)
         {
             using var client = new WebClient { Encoding = Encoding.UTF8 };
-            return (string?)JObject.Parse(client.DownloadString(server.Url + path))["who"];
+            var view = JObject.Parse(client.DownloadString(server.Url + path));
+            return $"{view["for"]}|{view["who"]}";
         }
 
-        Assert.Equal("Бета", State("state?who=" + Uri.EscapeDataString("Бета")));
-        Assert.Null(State("state"));
-        Assert.Equal("Гамма Два", State("state?x=1&who=" + Uri.EscapeDataString("Гамма Два")));
-        Assert.Equal(["Бета", null, "Гамма Два"], whos);
+        Assert.Equal("|Бета", State("state?who=" + Uri.EscapeDataString("Бета")));
+        Assert.Equal("|", State("state?who="));
+        Assert.Equal("group:2|Гамма Два", State("state?for=group%3A2&who=" + Uri.EscapeDataString("Гамма Два")));
+        Assert.Equal("nick:Бета|", State("state?for=" + Uri.EscapeDataString("nick:Бета")));
+        Assert.Equal(["|Бета", "|", "group:2|Гамма Два", "nick:Бета|"], asked);
 
-        Assert.Equal("Бета", State("state?who=" + Uri.EscapeDataString("Бета")));
-        Assert.Null(State("state"));
-        Assert.Equal(3, whos.Count);
+        Assert.Equal("|Бета", State("state?who=" + Uri.EscapeDataString("Бета")));
+        Assert.Equal("group:2|Гамма Два", State("state?who=" + Uri.EscapeDataString("Гамма Два") + "&for=group:2"));
+        Assert.Equal(4, asked.Count);
     }
 
     [Theory]

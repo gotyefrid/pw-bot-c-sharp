@@ -27,6 +27,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private readonly OpenTabsFile _remembered;
     private readonly TelegramPoller _commands;
     private ControlServer? _control;
+    // Страница заданий в браузере — одна на окно (запускается при первом открытии)
+    private PageServer? _questPage;
 
     /// <summary>Группы окна: все действия с ними (окно, страница заданий, агент) — через неё.</summary>
     internal GroupService Groups { get; }
@@ -59,7 +61,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             text => UiThread.Run(() => Selected.ChatLog.Info(text)), text => UiThread.Run(() => Selected.ChatLog.Warning(text)));
         AddTabCommand = new RelayCommand(AddTab);
         CloseTabCommand = new RelayCommand<CharacterTab>(CloseTab);
-        OpenQuestsCommand = new RelayCommand(OpenQuests, CanOpenQuests);
+        OpenQuestsCommand = new RelayCommand(OpenQuests);
         StartAllCommand = new RelayCommand(() => RunAll(t => t.StartCommand), () => Tabs.Any(t => t.StartCommand.CanExecute(null)));
         StopAllCommand = new RelayCommand(() => RunAll(t => t.StopCommand), () => Tabs.Any(t => t.StopCommand.CanExecute(null)));
     }
@@ -67,7 +69,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>«Старт все»: запустить ботов на всех вкладках, где клиент подключён, а бот стоит.</summary>
     public ICommand StartAllCommand { get; }
 
-    /// <summary>Кнопка «Задания» в шапке: страница заданий выбранной вкладки; вкладка в группе, а у кого-то режим не «Выполнение квестов» — сперва вопрос.</summary>
+    /// <summary>
+    /// Кнопка «Задания» в шапке: страница заданий окна (одна на все вкладки, вверху — выбор персонажа или группы), сразу с выбранной
+    /// вкладкой или её группой; вкладка в группе, а у кого-то режим не «Выполнение квестов» — сперва вопрос.
+    /// </summary>
     public ICommand OpenQuestsCommand { get; }
 
     /// <summary>«Стоп все»: остановить всех работающих ботов.</summary>
@@ -98,27 +103,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    // Вкладка, чьи задания открывает «Задания»: свободная — она сама; из группы — страница группы: у лидера, а не подключён — у первого
-    // подключённого участника по порядку группы (до этапа 3 страница группы — страница одного её участника); null — открывать нечего
-    private CharacterTab? QuestsTab()
-    {
-        var tab = Selected;
-        if (tab is null || tab.CharacterNick is not { } nick || _services.Groups.Of(nick) is not { } group)
-            return tab is { IsConnected: true } ? tab : null;
-        var members = group.Members.Select(n => Tabs.FirstOrDefault(t => string.Equals(t.CharacterNick, n, StringComparison.OrdinalIgnoreCase))).ToList();
-        var at = GroupLayout.QuestsPageOf(group.Members.Select((n, i) => (n, members[i]?.IsConnected == true)).ToList());
-        return at is { } who ? members[group.Members.ToList().FindIndex(m => string.Equals(m, who, StringComparison.OrdinalIgnoreCase))] : null;
-    }
-
-    private bool CanOpenQuests() => QuestsTab() is not null;
-
     // «Задания»: одна кнопка. Выбранная вкладка в группе, а у кого-то из участников режим не «Выполнение квестов» — сперва вопрос, переключить
-    // ли всех (нет — ничего, страницу не открываем). Потом — страница: вкладки (свободная) или группы
+    // ли всех (нет — ничего, страницу не открываем). Потом — страница окна, выбор в адресе: вкладка (свободная) или её группа
     private void OpenQuests()
     {
-        var page = QuestsTab();
-        if (page is null)
-            return;
         if (Selected.CharacterNick is { } nick && _services.Groups.Of(nick) is { } group)
         {
             var tabs = group.Members.Select(n => Tabs.FirstOrDefault(t => string.Equals(t.CharacterNick, n, StringComparison.OrdinalIgnoreCase)))
@@ -132,7 +120,35 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             }
         }
 
-        page.OpenQuestPage();
+        if (ServeQuestPage() is not { } url)
+            return;
+        if (QuestPageFor.Of(Groups, Selected.CharacterNick) is { } chosen)
+            url += "?for=" + Uri.EscapeDataString(chosen);
+        Selected.WindowLog.Info($"Задания в браузере: {url}");
+        try
+        {
+            System.Diagnostics.Process.Start(url);
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            Selected.WindowLog.Warning($"Браузер не открылся ({e.Message}) — откройте адрес сами: {url}");
+        }
+    }
+
+    // Сервер страницы заданий окна; не вышло — null, причина в логе выбранной вкладки
+    private string? ServeQuestPage()
+    {
+        try
+        {
+            _questPage ??= new PageServer(Quests.QuestPage.Text(), query => Quests.QuestPageState.Build(Groups, Tabs, query),
+                request => Quests.QuestCommands.Page(Groups, Tabs, request), [QuestCommand.Name, GroupCommand.Name], Selected.WindowLog);
+            return _questPage.Url;
+        }
+        catch (Exception e)
+        {
+            Selected.WindowLog.Warning($"Задания в браузере не открылись: {e.Message}");
+            return null;
+        }
     }
 
     /// <summary>Открыть вкладку персонажа (щелчок по нику в карточке группы).</summary>
@@ -279,6 +295,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         _loading = true;
         _control?.Dispose();
+        _questPage?.Dispose();
         _commands.Dispose();
         var closing = Tabs.Select(tab => tab.CloseAsync()).ToArray();
         Task.WaitAll(closing, ClientConnection.StopWait + TimeSpan.FromSeconds(1));

@@ -179,6 +179,8 @@
   [hidden]{display:none!important}
 
   /* Страница группы: полоска участников, роли в шаге, таблица «задание × участник» */
+  .pickbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+  .mem:disabled{opacity:.45;cursor:default}
   .strip{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px;position:sticky;top:6px;z-index:20}
   .gmark{width:20px;height:20px;border-radius:5px;background:var(--accent);color:#fff;font-size:11.5px;font-weight:700;
          display:inline-flex;align-items:center;justify-content:center}
@@ -246,6 +248,9 @@
       <span class="muted small" id="updated"></span>
     </div>
   </header>
+
+  <!-- Кого показать: группы окна и персонажи вне групп (выбор — в адресе: ?for=group:N или ?for=nick:Ник) -->
+  <div class="pickbar" id="pick"></div>
 
   <!-- Полоска участников группы: «Вся группа» — общий шаг и задания всех; участник — его личные задания -->
   <div class="strip" id="strip" hidden></div>
@@ -613,9 +618,18 @@
     const $ = id => document.getElementById(id);
     // Ключ вписывает сервер при выдаче страницы: без него команды отклоняются (чужой сайт его не видит)
     const TOKEN = "__NOTES_TOKEN__";
-    // who — участник группы, выбранный в полоске (null — «вся группа» или страница одиночки)
-    // (адрес страницы ?who=НИК#вкладка — сразу участник и вкладка: ссылку можно сохранить)
-    const state = { data: null, key: null, open: {}, downAt: 0, askRemove: null, who: new URLSearchParams(location.search).get("who") || null, lastGroup: null };
+    // for — кого показать (group:N — группа, nick:Ник — персонаж), выбор вверху; who — участник группы, выбранный в полоске (null —
+    // «вся группа» или страница одиночки). Оба — в адресе (?for=…&who=НИК#вкладка): обновление страницы и сохранённая ссылка их помнят
+    const query = new URLSearchParams(location.search);
+    const state = { data: null, key: null, open: {}, downAt: 0, askRemove: null, for: query.get("for") || null, who: query.get("who") || null, lastGroup: null };
+    function params() {
+      const q = new URLSearchParams();
+      if (state.for) q.set("for", state.for);
+      if (state.who) q.set("who", state.who);
+      const s = q.toString();
+      return s ? "?" + s : "";
+    }
+    function syncUrl() { history.replaceState(null, "", location.pathname + params() + location.hash); }
     // Пока кнопка мыши нажата, страницу не перерисовываем: иначе нажатие на кнопке, которую пересоздали, теряется
     document.addEventListener("pointerdown", () => { state.downAt = Date.now(); });
     document.addEventListener("pointerup", () => { state.downAt = 0; });
@@ -665,8 +679,8 @@
         const r = await fetch("/command", {
           method: "POST", cache: "no-store",
           headers: { "Content-Type": "application/json", "X-Notes-Token": TOKEN },
-          // Выбран участник — правило ему одному; иначе — всей группе (одиночке — ему)
-          body: JSON.stringify(Object.assign({ command: command || "quest_rule" }, !command && state.who ? { who: state.who } : {}, body)),
+          // for — чья это страница; выбран участник — правило ему одному; иначе — всей группе (одиночке — ему)
+          body: JSON.stringify(Object.assign({ command: command || "quest_rule", for: state.for }, !command && state.who ? { who: state.who } : {}, body)),
         });
         const j = await r.json().catch(() => ({ ok: false, error: "HTTP " + r.status }));
         showMsg(j.ok ? (j.result && j.result.done) || "Готово" : (j.error || "HTTP " + r.status), !j.ok);
@@ -1217,7 +1231,34 @@
     // Страница группы целиком: выбрана «Вся группа» и в заданиях хотя бы двое (иначе — страница персонажа, как у одиночки)
     function groupMode(s) { const t = teamOf(s); return !state.who && !!t && t.state !== "idle"; }
     function roleOf(t, nick) { return t && t.step ? (t.step.roles || []).find(r => r.nick === nick) : null; }
-    function pick(who) { state.who = who; state.key = null; state.askRemove = null; tick(); }
+    function pick(who) { state.who = who; state.key = null; state.askRemove = null; syncUrl(); tick(); }
+    function choose(f) { state.for = f; state.who = null; state.lastGroup = null; state.key = null; state.askRemove = null; syncUrl(); tick(); }
+
+    // Выбор вверху: группы (♛ — лидер) и персонажи вне групп; без подключённого клиента — серые, показывать нечего
+    function renderPick(s) {
+      const box = $("pick");
+      clear(box);
+      const list = s.choices || [];
+      show("pick", list.length > 0);
+      box.appendChild(el("span", "muted small", "Кого показать:"));
+      list.forEach(c => {
+        const b = el("button", "mem" + (c.for === (s.for || state.for) ? " on" : ""));
+        b.type = "button";
+        b.disabled = !c.connected;
+        b.title = c.connected ? "" : "клиент не подключён";
+        if (c.group) {
+          b.appendChild(el("span", "gmark", String(c.group)));
+          (c.members || []).forEach((m, i) => {
+            if (i === 0) b.appendChild(el("span", "crown", "♛"));
+            b.appendChild(document.createTextNode(m + (i < c.members.length - 1 ? "," : "")));
+          });
+        } else {
+          b.appendChild(document.createTextNode(c.nick));
+        }
+        b.addEventListener("click", () => choose(c.for));
+        box.appendChild(b);
+      });
+    }
 
     function renderStrip(s) {
       if (groupOf(s)) state.lastGroup = groupOf(s);
@@ -1449,6 +1490,7 @@
     // ── Общее обновление ─────────────────────────────────────────────────
     function render(s) {
       state.data = s;
+      renderPick(s);
       renderStrip(s);
       const team = groupMode(s);
       const g = groupOf(s);
@@ -1485,11 +1527,11 @@
 
     async function tick() {
       try {
-        const who = state.who;
-        const r = await fetch("/state" + (who ? "?who=" + encodeURIComponent(who) : ""), { cache: "no-store" });
+        const asked = params();
+        const r = await fetch("/state" + asked, { cache: "no-store" });
         if (!r.ok) throw new Error("HTTP " + r.status);
         const data = await r.json();
-        if (who !== state.who) return;
+        if (asked !== params()) return;
         // Не перерисовываем, если состояние то же (без времени обновления): иначе кнопки каждую секунду пересоздаются под курсором
         const key = JSON.stringify(Object.assign({}, data, { updated: null }));
         // (отпустили вне окна — через 3 с считаем, что отпущена)

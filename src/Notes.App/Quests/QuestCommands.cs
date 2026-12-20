@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json.Linq;
 using Notes.Core.Control;
@@ -86,11 +87,14 @@ internal static class QuestCommands
 
     /// <summary>
     /// Вход страницы заданий: обработчик запроса канала для <see cref="PageServer"/> (какие команды страница может слать, проверяет
-    /// сервер). Вкладку выбирает сервер вкладки, а не запрос; <c>who</c> — участник своей группы, выбранный в полоске: правило — ему одному.
+    /// сервер). Вкладку выбирает <c>for</c> запроса (<see cref="QuestPageFor"/>): персонаж — его вкладка, группа — та же вкладка, что
+    /// собирает её страницу; <c>who</c> — участник этой группы, выбранный в полоске: правило — ему одному.
     /// </summary>
-    public static JToken? Page(CharacterTab tab, JObject request)
+    public static JToken? Page(GroupService groups, IEnumerable<CharacterTab> tabs, JObject request)
         => ControlCommands.OnUi(() =>
         {
+            var (nick, _) = QuestPageFor.Tab(groups, request["for"]?.Type == JTokenType.String ? (string?)request["for"] : null);
+            var tab = QuestPageState.TabOf(tabs, nick);
             if ((string?)request["command"] == GroupCommand.Name)
                 return tab.GroupService.Run(GroupCommand.Parse(request), "Страница заданий", tab.CharacterNick ?? "");
             var who = request["who"]?.Type == JTokenType.String ? (string?)request["who"] : null;

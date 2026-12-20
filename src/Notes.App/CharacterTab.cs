@@ -1117,7 +1117,6 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
     public void Dispose()
     {
-        _questPage?.Dispose();
         CloseAsync().Wait(ClientConnection.StopWait + TimeSpan.FromSeconds(1));
     }
 
@@ -1605,60 +1604,13 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         }
     }
 
-    // ── Страница заданий в браузере ─────────────────────────────────────────
-
-    private Notes.Core.Control.PageServer? _questPage;
-    private ICommand? _questPageCommand;
+    // ── Страница заданий в браузере (одна на окно — MainViewModel) ──────────
 
     /// <summary>
     /// Команды заданиям на этот запуск окна («пройти сейчас», «пропустить сейчас» со страницы): переживают «Стоп → Старт» и переподключение,
     /// сбрасываются при смене персонажа (окно закрыли — вкладки нет, и команд тоже).
     /// </summary>
     internal Notes.Core.Brain.QuestOrders QuestOrders { get; } = new();
-
-    /// <summary>
-    /// Кнопка «Задания» вверху окна: открыть в браузере страницу этой вкладки (кнопки у заданий — правила для бота). Персонаж в группе —
-    /// окно открывает страницу у вкладки лидера (MainViewModel.QuestsTab): она страница всей группы.
-    /// </summary>
-    public ICommand QuestPageCommand => _questPageCommand ??= new RelayCommand(OpenQuestPage, () => IsConnected);
-
-    public void OpenQuestPage()
-    {
-        if (_connection is null)
-        {
-            _log.Info("Задания в браузере: сначала подключитесь к клиенту");
-            return;
-        }
-
-        if (ServeQuestPage() is not { } url)
-            return;
-        _log.Info($"Задания в браузере: {url}");
-        try
-        {
-            System.Diagnostics.Process.Start(url);
-        }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
-        {
-            _log.Warning($"Браузер не открылся ({e.Message}) — откройте адрес сами: {url}");
-        }
-    }
-
-    // Сервер страницы этой вкладки (запускается при первом открытии); не вышло — null, причина в логе
-    private string? ServeQuestPage()
-    {
-        try
-        {
-            _questPage ??= new Notes.Core.Control.PageServer(Notes.App.Quests.QuestPage.Text(),
-                (string? who) => Notes.App.Quests.QuestPageState.Build(this, who), command => Notes.App.Quests.QuestCommands.Page(this, command),
-                [Notes.Core.Control.QuestCommand.Name, Notes.Core.Control.GroupCommand.Name], _log);
-            return _questPage.Url;
-        }
-        catch (Exception e)
-        {
-            _log.Warning($"Задания в браузере не открылись: {e.Message}");
-            return null;
-        }
-    }
 
     // Свойства надетых вещей текстом — для «своих» характеристик в «Развитии». Каталог игры грузится не в потоке окна (первый раз
     // читает файлы клиента); пока не готов — null, окно пишет «свойства ещё не прочитаны»

@@ -16,7 +16,8 @@ namespace Notes.Core.Control;
 /// <summary>
 /// Страница в браузере: маленький сервер только на этом компьютере (localhost), как 3D-картинка
 /// (<see cref="Notes.Core.Travel.LiveNav"/>). Отдаёт страницу, <c>/state</c> — снимок того, что бот знает сейчас, и принимает
-/// <c>POST /command</c> — кнопки. <c>/state?who=НИК</c> — состояние участника группы: кого можно показать, решает функция состояния. О заданиях не знает: что делать с командой, решает переданная функция. Команда идёт только с ключом,
+/// <c>POST /command</c> — кнопки. Параметры адреса <c>/state?…</c> (кого показать: <c>for</c>, <c>who</c>) получает функция состояния,
+/// что с ними делать, решает она. О заданиях не знает: что делать с командой, решает переданная функция. Команда идёт только с ключом,
 /// вписанным в страницу при выдаче: чужой сайт в браузере ключа не видит, а свой заголовок заставляет браузер сперва спросить сервер,
 /// и сервер не разрешает. Все маршруты — только запросам с этого компьютера.
 /// </summary>
@@ -33,14 +34,14 @@ public sealed class PageServer : IDisposable
     private const string TokenHeader = "X-Notes-Token";
 
     private readonly HttpListener _listener = new();
-    private readonly Func<string?, JObject> _state;
+    private readonly Func<IReadOnlyDictionary<string, string>, JObject> _state;
     private readonly Func<JObject, JToken?> _command;
     private readonly HashSet<string> _allowed;
     private readonly ILogger _log;
     private readonly string _token = NewToken();
     private readonly string _page;
     private readonly object _stateLock = new();
-    // Последнее состояние для каждого who («?who=» вкладки): две вкладки страницы с разными who не пересобирают его друг за другом
+    // Последнее состояние для каждого набора параметров адреса: две вкладки страницы с разным выбором не пересобирают его друг за другом
     private readonly Dictionary<string, (string Json, DateTime At)> _states = [];
     private volatile bool _disposed;
 
@@ -54,8 +55,8 @@ public sealed class PageServer : IDisposable
     {
     }
 
-    /// <param name="state">Состояние для <c>who</c> из адреса (null — не задан).</param>
-    public PageServer(string page, Func<string?, JObject> state, Func<JObject, JToken?> command, IEnumerable<string> allowed, ILogger log)
+    /// <param name="state">Состояние для параметров из адреса <c>/state?…</c> (непустые, в UTF-8).</param>
+    public PageServer(string page, Func<IReadOnlyDictionary<string, string>, JObject> state, Func<JObject, JToken?> command, IEnumerable<string> allowed, ILogger log)
     {
         _allowed = new HashSet<string>(allowed);
         _state = state;
@@ -130,7 +131,7 @@ public sealed class PageServer : IDisposable
             var (body, type) = path switch
             {
                 "" => (_page, "text/html"),
-                "state" => (State(Who(context.Request.RawUrl)), "application/json"),
+                "state" => (State(Query(context.Request.RawUrl)), "application/json"),
                 _ => ((string?)null, ""),
             };
             if (body is null)
@@ -223,30 +224,40 @@ public sealed class PageServer : IDisposable
         context.Response.Close();
     }
 
-    // who из адреса: сами, в UTF-8 (QueryString http.sys разбирает в кодировке системы — кириллица ломается); нет — null
-    private static string? Who(string? rawUrl)
+    // Параметры адреса: сами, в UTF-8 (QueryString http.sys разбирает в кодировке системы — кириллица ломается); пустые — не в счёт,
+    // повтор — первый
+    private static SortedDictionary<string, string> Query(string? rawUrl)
     {
         var at = rawUrl?.IndexOf('?') ?? -1;
         var query = at >= 0 ? rawUrl!.Substring(at + 1) : "";
+        var found = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (var part in query.Split('&'))
-            if (part.StartsWith("who=", StringComparison.Ordinal))
-                return Uri.UnescapeDataString(part.Substring(4).Replace('+', ' ')) is { Length: > 0 } who ? who : null;
-        return null;
+        {
+            var eq = part.IndexOf('=');
+            if (eq <= 0)
+                continue;
+            var name = Uri.UnescapeDataString(part.Substring(0, eq));
+            var value = Uri.UnescapeDataString(part.Substring(eq + 1).Replace('+', ' '));
+            if (value.Length > 0 && !found.ContainsKey(name))
+                found[name] = value;
+        }
+        return found;
     }
 
-    // Одно состояние на всех (для одного who): сеть и страница не должны собирать его наперегонки
-    private string State(string? who)
+    // Одно состояние на всех (для одних параметров): сеть и страница не должны собирать его наперегонки
+    private string State(SortedDictionary<string, string> query)
     {
+        var key = string.Join("&", query.Select(p => Uri.EscapeDataString(p.Key) + "=" + Uri.EscapeDataString(p.Value)));
         lock (_stateLock)
         {
             var now = DateTime.UtcNow;
-            if (_states.TryGetValue(who ?? "", out var last) && now - last.At <= StateAge)
+            if (_states.TryGetValue(key, out var last) && now - last.At <= StateAge)
                 return last.Json;
-            // Устаревшие — прочь: who приходит из адреса, словарь не должен расти
+            // Устаревшие — прочь: параметры приходят из адреса, словарь не должен расти
             foreach (var old in _states.Where(s => now - s.Value.At > StateAge).Select(s => s.Key).ToList())
                 _states.Remove(old);
-            var json = JsonConvert.SerializeObject(_state(who));
-            _states[who ?? ""] = (json, now);
+            var json = JsonConvert.SerializeObject(_state(query));
+            _states[key] = (json, now);
             return json;
         }
     }

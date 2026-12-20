@@ -17,12 +17,52 @@ namespace Notes.App.Quests;
 /// хвост лога, — и правила игрока. План, отложенное и «не берутся» — настоящие, от работающего бота (<see cref="IQuestReport"/>);
 /// бот стоит — прикидка по тем же правилам. Ничего не меняет и не ищет новых полей в клиенте. Персонаж в группе — страница группы:
 /// блок <c>team</c> (<see cref="TeamJson"/>) в <c>party.group</c>, общий журнал группы; <c>who</c> — задания участника своей группы.
+/// Страница одна на окно: кого показать, говорит <c>for</c> (<see cref="QuestPageFor"/>), что можно выбрать — <c>choices</c>.
 /// </summary>
 internal static class QuestPageState
 {
     // Что берём из окна одним заходом в его поток: правила (копии — окно их правит), команды запуска и отчёт бота
     private sealed record UiState(QuestSettings Rules, QuestOrderState Orders, QuestReport? Report, string Status, bool Running, string Mode, string Tab, JObject? Group,
         IReadOnlyList<(string Nick, CharacterTab Tab)> Mates);
+
+    // Что выбрано: кого можно выбрать, чья вкладка собирает страницу (null — никто, причина в Problem), выбор как есть
+    private sealed record Pick(JArray Choices, CharacterTab? Tab, string? For, string? Problem);
+
+    /// <summary>Состояние страницы окна для параметров адреса: <c>for</c> — кого показать, <c>who</c> — участник выбранной группы.</summary>
+    public static JObject Build(GroupService groups, IEnumerable<CharacterTab> tabs, IReadOnlyDictionary<string, string> query)
+    {
+        query.TryGetValue("for", out var asked);
+        query.TryGetValue("who", out var who);
+        try
+        {
+            var pick = ControlCommands.OnUi(() =>
+            {
+                var choices = QuestPageFor.Choices(groups);
+                try
+                {
+                    var (nick, chosen) = QuestPageFor.Tab(groups, asked);
+                    return new Pick(choices, TabOf(tabs, nick), chosen, null);
+                }
+                catch (ControlException e)
+                {
+                    return new Pick(choices, null, asked, e.Message);
+                }
+            });
+            var view = pick.Tab is { } tab ? Build(tab, who) : Problem(pick.Problem!);
+            view["for"] = pick.For;
+            view["choices"] = pick.Choices;
+            return view;
+        }
+        catch (Exception e)
+        {
+            return Problem(e is ControlException ? e.Message : $"Не удалось собрать состояние: {e.Message}");
+        }
+    }
+
+    /// <summary>Вкладка персонажа (в потоке окна); нет — <see cref="ControlException"/>.</summary>
+    internal static CharacterTab TabOf(IEnumerable<CharacterTab> tabs, string nick)
+        => tabs.FirstOrDefault(t => string.Equals(t.CharacterNick, nick, StringComparison.OrdinalIgnoreCase))
+           ?? throw new ControlException($"{nick}: вкладки персонажа в окне нет");
 
     /// <param name="who">Участник группы, чьи задания показать (null — эта вкладка, в группе — вся группа); не из группы — отказ.</param>
     public static JObject Build(CharacterTab tab, string? who = null)
