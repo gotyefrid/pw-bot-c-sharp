@@ -2335,6 +2335,25 @@ public class QuestBehaviorTests
         Assert.Equal(["Другое"], _orders.State.Pinned);
     }
 
+    // Сдали одно из заданий с закреплённым названием (подзадание обёртки, два одноимённых), а второе ещё в журнале — закрепление держится
+    [Fact]
+    public void PinStaysWhileQuestWithSameNameIsStillInJournal()
+    {
+        var moths = KillMoths(10);
+        var wrapper = moths with { Id = 1205, Monsters = [new QuestTarget(Moth, 10, 0)] };
+        _orders.State = new QuestOrderState(null, []) { Pinned = [moths.Name] };
+        _world.Quests = [moths, wrapper];
+        AddNpc(0x801000FD, Elder, "Старейшина Города Оборотней", 2);
+        Tick();
+        Tick(1.1);
+
+        _world.Quests = [wrapper];
+        Tick();
+
+        Assert.Contains(_log, e => e.Message.Contains("Сдал задание 1204"));
+        Assert.Equal([moths.Name], _orders.State.Pinned);
+    }
+
     // В журнале пусто, а все доступные «пропущены сейчас» — ждём команды, не останавливаемся
     [Fact]
     public void OnlySkipNowAvailable_WaitsWithStatusNotStops()

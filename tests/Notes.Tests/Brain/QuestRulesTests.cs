@@ -68,6 +68,31 @@ public class QuestRulesTests
         Assert.Equal(0, QuestRules.Urgent(Q(22), settings, _orders, ParentOf));
     }
 
+    // Сторож по журналу (любая сдача — мозг, «Следовать», руками, засчитала игра): закреплённое было в журнале и пропало на 5 с —
+    // снято; пока в журнале есть одноимённое — держится; одно пустое чтение и непрочитанный журнал — не в счёт; не бывшее в журнале
+    // (закрепили из «Доступных») — не снимается
+    [Fact]
+    public void Journal_watch_unpins_only_quest_that_left_the_journal()
+    {
+        var t0 = new System.DateTime(2026, 1, 1);
+        var wolves = Q(1);
+        _orders.State = new QuestOrderState(null, []) { Pinned = ["волки", "Медведи"] };
+
+        _orders.WatchJournal([wolves, wolves with { Id = 9 }], t0);
+        _orders.WatchJournal([wolves with { Id = 9 }], t0.AddSeconds(1));
+        _orders.WatchJournal([], t0.AddSeconds(2));
+        _orders.WatchJournal(null, t0.AddSeconds(5));
+        _orders.WatchJournal([wolves], t0.AddSeconds(6));
+        _orders.WatchJournal([], t0.AddSeconds(7));
+        _orders.WatchJournal([], t0.AddSeconds(11));
+        Assert.Equal(["волки", "Медведи"], _orders.State.Pinned);
+
+        _orders.WatchJournal([], t0.AddSeconds(12));
+        Assert.Equal(["Медведи"], _orders.State.Pinned);
+        _orders.WatchJournal([], t0.AddSeconds(60));
+        Assert.Equal(["Медведи"], _orders.State.Pinned);
+    }
+
     // Закрепление снимается при сдаче задания — по названию, без учёта регистра; остальные закреплённые и «сейчас» остаются
     [Fact]
     public void Unpin_removes_only_that_name()

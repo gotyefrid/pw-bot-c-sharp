@@ -65,10 +65,57 @@ public sealed class QuestOrders
     /// <summary>Задание сдано — его закрепление кончилось (по названию: закреплено одно правило на все задания с ним).</summary>
     public void Unpin(string name)
     {
+        if (name.Trim().Length == 0)
+            return;
         while (State is { } state && state.PinIndex(name) >= 0)
             if (TryReplace(state, state with { Pinned = state.Pinned.Where(p => !string.Equals(p.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase)).ToList() }))
                 return;
     }
+
+    /// <summary>Сколько закреплённого задания не должно быть в журнале, чтобы считать его ушедшим: одно пустое чтение (телепорт,
+    /// загрузка, перезаход) не в счёт.</summary>
+    public static readonly TimeSpan PinGone = TimeSpan.FromSeconds(5);
+
+    private readonly object _watchLock = new();
+    // Закреплённые названия, которые были в журнале, и с какого момента их там нет
+    private readonly Dictionary<string, DateTime?> _pinWatch = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Сторож закреплений по журналу — одно место для любой сдачи (мозг заданий, «Следовать», руками агента или страницы, засчитала
+    /// игра): закреплённое задание было в журнале, а теперь задания с этим названием там нет <see cref="PinGone"/> — закрепление снято.
+    /// Пока в журнале есть задание с этим названием (обёртка и её подзадание, два одноимённых), закрепление держится. Зовёт вкладка на
+    /// каждом снимке; журнал не прочитан (null) — ничего не решает.
+    /// </summary>
+    public void WatchJournal(IReadOnlyList<QuestInfo>? journal, DateTime now)
+    {
+        if (journal is null)
+            return;
+        var pinned = State.Pinned.Select(p => p.Trim()).Where(p => p.Length > 0).ToList();
+        lock (_watchLock)
+        {
+            foreach (var old in _pinWatch.Keys.Where(k => !pinned.Contains(k, StringComparer.OrdinalIgnoreCase)).ToList())
+                _pinWatch.Remove(old);
+            foreach (var pin in pinned)
+            {
+                if (InJournal(journal, pin))
+                    _pinWatch[pin] = null;
+                else if (_pinWatch.TryGetValue(pin, out var goneAt))
+                {
+                    if (goneAt is null)
+                        _pinWatch[pin] = now;
+                    else if (now - goneAt >= PinGone)
+                    {
+                        _pinWatch.Remove(pin);
+                        Unpin(pin);
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>В журнале есть задание с этим названием (без учёта регистра и пробелов по краям).</summary>
+    public static bool InJournal(IEnumerable<QuestInfo> journal, string name)
+        => journal.Any(q => string.Equals(q.Name.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase));
 
     private int _nowSeen = int.MinValue;
 
@@ -104,8 +151,8 @@ public sealed record QuestRuleResult(string Text, bool SettingsChanged);
 
 /// <summary>
 /// Правила игрока для заданий — одни на бот, страницу и агента: «пройти сейчас», «закрепить первым», «пропустить сейчас», «не брать
-/// никогда», «всё равно брать». Закреплённые, «не брать» и «всё равно брать» лежат в настройках персонажа
-/// (<see cref="QuestSettings"/>), «сейчас» и «пропустить» — в <see cref="QuestOrders"/>. Правило по названию (два задания с одним
+/// никогда», «всё равно брать». «Не брать» и «всё равно брать» лежат в настройках персонажа (<see cref="QuestSettings"/>),
+/// «сейчас», «пропустить» и закреплённые — в <see cref="QuestOrders"/> (до сдачи задания или перезапуска окна). Правило по названию (два задания с одним
 /// названием — одно правило); действует и на подзадания (проверка родителей).
 /// </summary>
 public static class QuestRules

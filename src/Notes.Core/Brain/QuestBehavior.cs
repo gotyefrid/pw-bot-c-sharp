@@ -1719,7 +1719,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             if (!_dealAccept || instant)
             {
                 _guide.Orders.ClearNow(_dealTask);
-                if (_dealName.Trim().Length > 0)
+                // Сдали подзадание обёртки с тем же названием или одно из одноимённых — закреплённое ещё в журнале, держим
+                if (!QuestOrders.InJournal(quests, _dealName))
                     _guide.Orders.Unpin(_dealName);
             }
             _tries = 0;

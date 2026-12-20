@@ -1456,6 +1456,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
         _lastWorld = w;
         _lastWorldAt = DateTime.UtcNow;
+        // Закреплённое задание ушло из журнала (сдали в любом режиме, засчитала игра) — закрепление снято
+        QuestOrders.WatchJournal(w.Quests, _lastWorldAt);
         if (_liveSceneShown != LiveSceneOn)
         {
             _liveSceneShown = LiveSceneOn;
