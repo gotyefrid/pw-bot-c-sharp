@@ -168,8 +168,10 @@ public sealed class TeleportWalk(Func<Position, TimeSpan, CancellationToken, GoR
         var sample = world.Npcs.FirstOrDefault(n => n.Kind == NpcKind.Npc && n.Tid > 0)?.Tid ?? 0;
         foreach (var tid in guide.Within(here, radius).Select(e => e.Tid).Distinct())
         {
+            // Место — мира: точка у двери на другую карту (мастер Морая у входа в Морай) — не он
             if (masters.Any(m => m.Tid == tid) || reader.TeleportsOf(tid, sample) is not { Count: > 0 } points
-                || guide.Nearest(tid, here) is not { } at)
+                || guide.WorldPlaces(tid).OrderBy(p => p.HorizontalDistanceTo(here)).Select(p => (Position?)p).FirstOrDefault() is not { } at
+                || at.HorizontalDistanceTo(here) > radius)
                 continue;
             masters.Add(new TeleportMaster(tid, $"мастер телепортации (tid {tid})", at, points));
         }
@@ -185,7 +187,7 @@ public sealed class TeleportWalk(Func<Position, TimeSpan, CancellationToken, GoR
         var masters = new List<TeleportMaster>();
         foreach (var tid in guide.Tids)
             if (reader.TeleportsOf(tid, sample) is { Count: > 0 } points)
-                foreach (var at in guide.Of(tid))
+                foreach (var at in guide.WorldPlaces(tid))
                     masters.Add(new TeleportMaster(tid, $"мастер телепортации (tid {tid})", at, points));
         return masters;
     }

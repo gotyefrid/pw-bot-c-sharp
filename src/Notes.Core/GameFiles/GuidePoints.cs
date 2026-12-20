@@ -112,6 +112,12 @@ public sealed class GuidePoints
         return (best.Map, best.Points);
     }
 
+    /// <summary>
+    /// Места вида в основном мире (<see cref="Find"/> из мира): без точек-входов на карту, где он водится (мастер телепортации Морая
+    /// в мире записан у двери в Морай — это не место мастера). Живёт только на другой карте — пусто.
+    /// </summary>
+    public IReadOnlyList<Position> WorldPlaces(int tid) => Find(tid, MainWorld) is var (map, points) && Same(map, MainWorld) ? points : [];
+
     private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Ближайшая к <paramref name="from"/> точка вида (по горизонтали); нет — null.</summary>

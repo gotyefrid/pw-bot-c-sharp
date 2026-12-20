@@ -133,6 +133,17 @@ public class GuidePointsTests
     }
 
     [Fact]
+    public void WorldPlaces_WithoutEntrancesToOtherMaps()
+    {
+        // Места в мире для мастеров и торговцев: точка у двери на карту, где вид водится (мастер Морая у входа в Морай), — не место
+        var points = GuidePoints.OfMaps(GuidePoints.Parse(DungeonData), GameMapsTests.Sample());
+
+        Assert.Empty(points.WorldPlaces(6360));
+        Assert.Equal([new Position(500, 220, 500)], points.WorldPlaces(7000));
+        Assert.Empty(points.WorldPlaces(8000));
+    }
+
+    [Fact]
     public void DungeonBehindDungeonIsFoundByItsOwnPoints()
     {
         // Чистилище (123) — только через Земли (121): у вида точка в мире — вход в Земли, точка в Землях — вход в Чистилище,

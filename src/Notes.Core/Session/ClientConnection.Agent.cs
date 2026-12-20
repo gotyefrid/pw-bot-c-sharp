@@ -105,7 +105,7 @@ public sealed partial class ClientConnection
                 var all = new List<Vendor>();
                 foreach (var tid in guide.Tids)
                     if (shops.GoodsOf(tid, sample) is { Count: > 0 } goods)
-                        all.AddRange(guide.Of(tid).Select(at => new Vendor(tid, shops.Name((uint)tid), at, goods)));
+                        all.AddRange(guide.WorldPlaces(tid).Select(at => new Vendor(tid, shops.Name((uint)tid), at, goods)));
                 if (all.Count > 0)
                     _vendors = all;
             }
