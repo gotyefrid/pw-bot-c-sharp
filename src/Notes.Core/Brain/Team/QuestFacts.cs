@@ -58,6 +58,9 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
 
     public uint Wid { get; init; }
 
+    /// <summary>Номер карты, на которой участник (<see cref="Position"/> — в её координатах); null — не прочитана.</summary>
+    public int? Map { get; init; }
+
     /// <summary>Кого он выбрал целью (0 — никого).</summary>
     public uint Target { get; init; }
 
@@ -127,7 +130,7 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
         return new QuestFacts(w.Host.Name, w.Time, w.Host.Level, w.Host.Class, w.Host.Position, !w.Host.IsDead, steps,
             journal.Select(q => q.Id).ToList(), refused, held, doing)
         {
-            Wid = w.Host.Wid, Target = w.Host.TargetWid, Waits = plan.Any(s => s.Kind == QuestStepKind.Wait),
+            Wid = w.Host.Wid, Target = w.Host.TargetWid, Waits = plan.Any(s => s.Kind == QuestStepKind.Wait), Map = w.Map?.Id,
             Mobs = w.Mobs.Where(m => !m.IsDead && m.Offset.Direct <= MobsRange).Select(m => new TeamMob(m.Wid, m.Tid, m.Position, m.TargetWid)).ToList(),
         };
     }

@@ -1293,6 +1293,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         return KeepUp(c, task);
     }
 
+    // Карта участника, если он не на моей (его координаты — её); на моей или не знаем — null
+    private static int? OtherMap(WorldState w, QuestFacts mate) => mate.Map is { } map && w.Map is { } mine && mine.Id != map ? map : null;
+
     // Ведущий охоты — владелец шага «выполнить» в работе, если это свой на связи; я или нет его — null
     private QuestFacts? Lead(TeamTask task) => task is { Phase: TeamPhase.Work, Step.Kind: QuestStepKind.Do }
         ? _mates.FirstOrDefault(m => string.Equals(m.Nick, task.Candidate.Owner, StringComparison.OrdinalIgnoreCase)) : null;
@@ -1304,8 +1307,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         var gather = _groups?.GatherRadiusOf(task.Group) ?? GroupBook.DefaultGather;
         var owner = Lead(task);
         var (goal, what) = owner is not null ? (owner.Position, $"{owner.Nick} ({task.Step.What})") : (task.At, $"месту шага группы ({task.Step.What})");
-        // Место шага на другой карте — туда через дверь (автопуть), как одиночка
-        var map = owner is null ? task.Step.Map : null;
+        // Место шага или ведущий на другой карте — туда через дверь (автопуть), как одиночка
+        var map = owner is null ? task.Step.Map : OtherMap(w, owner);
         if (w.Host.Position.HorizontalDistanceTo(goal) > gather || map is { } to && w.Map is { } on && on.Id != to)
             return DriveWalk.To(c, goal, new DriveOptions { Tolerance = gather / 2f, What = what, Map = map });
         DriveWalk.Forget(c);
@@ -1329,7 +1332,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         var taken = _mates.Select(m => m.Target).Where(wid => wid != 0).ToHashSet();
         var senior = _mates.Where(m => _seniors.Contains(m.Nick)).Select(m => m.Target).ToHashSet();
         // Не дальше LeadRange от ведущего охоты (кроме напавшего на меня или пета)
-        var lead = _task is null ? null : Lead(_task)?.Position;
+        var leader = _task is null ? null : Lead(_task);
+        var lead = leader is not null && OtherMap(w, leader) is null ? leader.Position : (Position?)null;
         bool Wanted(NpcInfo m) => !m.IsDead && wanted.Contains((uint)m.Tid) && !_skip.Contains(m.Wid) && c.Refusals.Refused(c, m.Position, m.Name) is null
                                   && (lead is not { } at || m.Position.DistanceTo(at) <= LeadRange || w.AttacksUs(m));
         var near = w.Mobs.Where(m => Wanted(m) && m.Offset.Direct <= SeeRange).OrderBy(m => m.Offset.Direct).ToList();

@@ -28,6 +28,9 @@ internal sealed class FakeWorld
     public int? MaxMp { get; set; } = 500;
     public int Level { get; set; } = 10;
 
+    /// <summary>Карта перса; null — не прочитана.</summary>
+    public MapInfo? Map { get; set; }
+
     /// <summary>Опыт и сколько нужно до уровня; null — не найдено на сервере.</summary>
     public int? Exp { get; set; }
     public int? ExpToLevel { get; set; }
@@ -134,7 +137,7 @@ internal sealed class FakeWorld
         Time, TimeSpan.Zero,
         new HostState(0x1FA1F868, Wid, Name, Level, Hp, MaxHp, Mp, MaxMp, Position, TargetWid, Casting, PetFoodCooldownMs)
             { Gather = Gather, CastingSkillId = CastingSkillId, Flying = Flying, Jumps = Jumps, InWater = InWater, Sitting = Sitting, ReviveOffered = ReviveOffered, Exp = Exp, ExpToLevel = ExpToLevel, Chi = Chi, Money = Money, Class = Class, Stats = Stats, StatPoints = StatPoints, Spirit = Spirit, RunSpeed = RunSpeed, FlySpeed = FlySpeed, HpPotionCooldownMs = HpPotionCooldownMs, MpPotionCooldownMs = MpPotionCooldownMs },
-        Npcs.ToList(), Ground.ToList(), Bag.ToList(), Skills.ToList(), Pet) { InventorySlots = BagSlots, PassiveSkills = PassiveSkills.ToList(), Waypoints = Waypoints.ToList(), OpenWaypoints = OpenWaypoints, TeleportRunes = Bag.Where(i => Runes.Contains(i.Tid)).ToList(), Bank = Bank?.ToList(), BankSlots = BankSlots, Attacks = Attacks.ToList(), Players = Players.ToList(), Chat = Chat.ToList(), Quests = Quests?.ToList(), AvailableQuests = AvailableQuests?.ToList(), QuestCandidates = QuestCandidates?.ToList(), QuestItems = QuestItems?.ToList(), HasFlyer = HasFlyer, Equipment = Equipment.ToList(), WeaponRange = WeaponRange, AttackRange = AttackRange, Party = Party, NpcDialogOpen = NpcDialogOpen, NpcTalk = NpcTalk, SkillDialogOpen = SkillDialogOpen, TargetBuffs = TargetBuffs?.ToList(), MyBuffs = MyBuffs?.ToList() };
+        Npcs.ToList(), Ground.ToList(), Bag.ToList(), Skills.ToList(), Pet) { InventorySlots = BagSlots, PassiveSkills = PassiveSkills.ToList(), Waypoints = Waypoints.ToList(), OpenWaypoints = OpenWaypoints, TeleportRunes = Bag.Where(i => Runes.Contains(i.Tid)).ToList(), Bank = Bank?.ToList(), BankSlots = BankSlots, Attacks = Attacks.ToList(), Players = Players.ToList(), Chat = Chat.ToList(), Quests = Quests?.ToList(), AvailableQuests = AvailableQuests?.ToList(), QuestCandidates = QuestCandidates?.ToList(), QuestItems = QuestItems?.ToList(), HasFlyer = HasFlyer, Equipment = Equipment.ToList(), WeaponRange = WeaponRange, AttackRange = AttackRange, Party = Party, NpcDialogOpen = NpcDialogOpen, NpcTalk = NpcTalk, SkillDialogOpen = SkillDialogOpen, TargetBuffs = TargetBuffs?.ToList(), MyBuffs = MyBuffs?.ToList(), Map = Map };
 
     /// <param name="state">Не задано: с целью — бьёт, без — стоит.</param>
     public NpcInfo AddMob(uint wid, string name, float distance, uint targetWid = 0, NpcState? state = null, int hp = 0,

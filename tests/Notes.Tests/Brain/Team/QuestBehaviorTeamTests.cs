@@ -31,6 +31,8 @@ public class QuestBehaviorTeamTests
     private readonly List<Member> _members = [];
     private bool _personal;
     private List<TeleportMaster>? _masters;
+    // Карты и двери справочника мест; null — не знаем (всё в мире)
+    private GameMaps? _maps;
 
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
     {
@@ -71,7 +73,8 @@ public class QuestBehaviorTeamTests
         world.AddSkill(settings.Combat.AttackSkillId);
         world.Npcs.Add(new NpcInfo(0x80103F91, 0x80103F91, NpcKind.Npc, NpcState.Standing, 0, new Position(-30, 0, 0), "Старейшина", 0) { Tid = (int)Elder });
         var log = new List<LogEntry>();
-        var guide = new QuestGuide(new GuidePoints(new Dictionary<int, List<Position>> { [(int)Moth] = [Spot] }))
+        var points = new Dictionary<int, List<Position>> { [(int)Moth] = [Spot] };
+        var guide = new QuestGuide(_maps is null ? new GuidePoints(points) : GuidePoints.OfMaps(new() { ["world"] = points }, _maps))
         {
             Card = id => id == 1204 ? new QuestCard(KillMoths()) { Teamwork = _personal ? false : true } : null,
         };
@@ -566,6 +569,30 @@ public class QuestBehaviorTeamTests
 
         Assert.Contains(beta.Actions.Calls, c => c.StartsWith("drive (150,0") && c.Contains("Альфа (выполнить «Мотыльки»)"));
         Assert.DoesNotContain(beta.Actions.Calls, c => c.Contains("где водятся"));
+    }
+
+    // Ведущий охоты уже в подземелье, помощник в мире — к нему через вход (автопуть), а не к его координатам на карте мира
+    [Fact]
+    public void Lead_on_other_map_follower_goes_through_door()
+    {
+        _maps = Notes.Tests.GameFiles.GameMapsTests.Sample();
+        var alpha = Add("Альфа", 0x100, Spot);
+        var beta = Add("Бета", 0x200, new Position(52, 0, 0));
+        foreach (var m in _members)
+            m.World.Map = new MapInfo(1, "world", "Большой мир");
+        for (var i = 0; i < 3; i++)
+            Round();
+        Assert.Equal(TeamPhase.Work, _team.Current("1")!.Phase);
+        Assert.Equal("Альфа", _team.Current("1")!.Candidate.Owner);
+
+        alpha.World.Map = new MapInfo(106, "a06", "Волчья нора");
+        alpha.World.Position = new Position(-200, 330, 250);
+        beta.Actions.Calls.Clear();
+        Round();
+        Round();
+
+        Assert.Contains(beta.Actions.Calls, c => c.StartsWith("drive (-303,4; 708,2; h 310,9)") && c.Contains("входу в Волчья нора"));
+        Assert.DoesNotContain(beta.Actions.Calls, c => c.StartsWith("drive (-200,0"));
     }
 
     // Моб цели дальше 60 м от ведущего — не беру; напал на меня — беру
