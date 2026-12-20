@@ -74,6 +74,9 @@ public sealed class BrainContext
     /// </summary>
     public Func<WorldState, IReadOnlyList<Travel.TeleportMaster>>? Masters { get; init; }
 
+    /// <summary>Мастера, которых у места из файла клиента нет (общий список сервера); null — помнит только <see cref="TeleportRide"/>.</summary>
+    public Travel.MissingMasters? MissingMasters { get; init; }
+
     /// <summary>Куда мозг отдаёт события статистики (<see cref="StatsWatcher"/>); null — не ведём. Поведениям не нужна.</summary>
     internal IStatsSink? Stats { get; init; }
 

@@ -73,6 +73,37 @@ public sealed class WayTeleportTests
     }
 
     [Fact]
+    public void MasterMissingAtFilePlace_OtherBrainsOfServerNoLongerRideThroughHim()
+    {
+        // Дошли до места мастера из файла, а его в игре нет: в общий список сервера — другая вкладка (и следующий запуск) через него
+        // путь не строит, идёт своим ходом
+        var missing = new MissingMasters();
+        var masters = new List<TeleportMaster> { new(4000, "Мастер", new Position(60, 0, 0), [new TeleportPoint(2, 7, "У цели", new Position(1980, 0, 0), 200)]) };
+        (BotBrain Brain, FakeWorld World, FakeActions Actions) Make()
+        {
+            var world = new FakeWorld { Name = "Персонаж", OpenWaypoints = [7] };
+            var actions = new FakeActions();
+            var runner = new ActionRunner(new GameControl(actions, driver: new FakeDriver(actions, world) { Teleport = true }), NullLogger.Instance);
+            var context = new BrainContext(runner, new ClassSkills(), new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), new Random(1))
+                { Settings = new BotSettings(), Land = FakeLand.Flat(), Masters = _ => masters, MissingMasters = missing };
+            var walker = new Walker();
+            return (new BotBrain(context, [walker], walker), world, actions);
+        }
+
+        var first = Make();
+        for (var i = 0; i < 4; i++)
+            first.Brain.Tick(first.World.Wait(0.25).Snapshot());
+        Assert.Contains(_log, e => e.Message.Contains("Мастер у места из файла клиента нет"));
+        Assert.True(missing.Has(4000, new Position(60, 0, 0), first.World.Time));
+
+        var second = Make();
+        second.Brain.Tick(second.World.Wait(0.25).Snapshot());
+        second.Brain.Tick(second.World.Wait(0.25).Snapshot());
+        Assert.DoesNotContain(second.Actions.Calls, c => c.Contains("— Мастер"));
+        Assert.Contains(second.Actions.Calls, c => c.StartsWith("drive (2000,0"));
+    }
+
+    [Fact]
     public void ForeignDriveFails_NotCountedAsMasterUnreachable()
     {
         Tick();

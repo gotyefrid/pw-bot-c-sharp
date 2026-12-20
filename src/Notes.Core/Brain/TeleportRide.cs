@@ -91,7 +91,10 @@ public sealed class TeleportRide
             asking = (w.Host.Position, c.Now);
         }
         _asking = asking with { Last = c.Now };
-        var masters = c.Masters!(w).Where(m => !_noMaster.Contains(m.Tid)).ToList();
+        // Видимый мастер — он на месте (снова стоит у места из списка «нет»)
+        foreach (var seen in w.Npcs.Where(n => n.Teleports is { Count: > 0 }))
+            c.MissingMasters?.Seen(seen.Tid, seen.Position);
+        var masters = c.Masters!(w).Where(m => !_noMaster.Contains(m.Tid) && c.MissingMasters?.Has(m.Tid, m.At, c.Now) != true).ToList();
         // Без телепорта — время по оценке водителя (пешком или лётом); пока считает — ждём
         float? direct = null;
         if (masters.Count > 0 && !c.Flight.Seconds(c, goal, out direct, useFlight))
@@ -168,7 +171,11 @@ public sealed class TeleportRide
                     DriveWalk.To(c, master.At, new DriveOptions { Reach = Reach.NpcApproach, Near = master.At, What = master.Name }, teleport: false);
                     return RideStep.Going;
                 }
+            {
+                // Нет и для других вкладок, и после перезапуска: через него больше не строим путь (и пересадку)
+                c.MissingMasters?.Add(master.Tid, master.At, c.Now);
                 return Abandon(c, $"{master.Name} у места из файла клиента нет — иду пешком", master);
+            }
             }
             DriveWalk.Forget(c);
             // Номер строки — из списка видимого мастера (у мастера по файлу он тот же)
