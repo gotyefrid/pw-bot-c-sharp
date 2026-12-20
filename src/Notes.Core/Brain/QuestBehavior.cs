@@ -1526,7 +1526,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         // поход) и «привет» — одним ходом: окно открывается и так (замер в игре)
         if (npc is { Offset.Direct: <= Reach.Npc })
         {
-            (_highSince, _npcDrive) = (null, null);
+            (_highSince, _npcDrive, _npcDriveSince) = (null, null, null);
             DriveWalk.Forget(c);
             if (c.Runner.BodyBusy(w) is not null)
                 return true;
@@ -1573,7 +1573,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             }
             return true;
         }
-        _highSince = null;
+        (_highSince, _npcDriveSince) = (null, null);
 
         var (spots, map) = npc is null ? Places(c, [npcTid]) : ([], null);
         var point = npc?.Position ?? (spots.Count == 0 ? null : spots.OrderBy(p => p.HorizontalDistanceTo(w.Host.Position)).First());

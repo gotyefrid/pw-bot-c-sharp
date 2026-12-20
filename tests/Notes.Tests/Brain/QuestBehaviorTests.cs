@@ -347,6 +347,26 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void MentorBelow_LeftAndCameBack_DriveWaitStartsAgain()
+    {
+        // Ждали поход над Наставницей 20 с, отошли (вышли из «выше/ниже»), вернулись — минута ожидания снова целиком, а не остаток
+        var npc = AddNpc(0x80103F91, Mentor, "Наставница", 30);
+        _world.Replace(npc, n => n with { Position = n.Position with { Height = -10 } });
+        Tick();
+        var above = npc.Position with { X = npc.Position.X - 2, Height = 0 };
+        _world.Position = above;
+        for (var i = 0; i < 80; i++)
+            Tick();
+        _world.Position = above with { X = above.X - 20 };
+        Tick();
+        _world.Position = above;
+        for (var i = 0; i < 200; i++)
+            Tick();
+
+        Assert.DoesNotContain(_log, e => e.Message.Contains("делаю другие"));
+    }
+
+    [Fact]
     public void MentorUnderWaterBelowUs_NoDriveYet_DrivesToDive()
     {
         // Висим над Наставницей на дне озера, похода к ней не было: не ждать 10 с и откладывать, а дать поход — водитель нырнёт
