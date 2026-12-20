@@ -50,15 +50,17 @@ public static class GroupLayout
 
     /// <summary>
     /// Вопрос кнопки «Задания», когда у кого-то из группы режим не «Выполнение квестов»; у кого бот работает — он остановится при смене
-    /// режима, это сказано в вопросе.
+    /// режима, это сказано в вопросе. «Нет» — страница открывается без переключения (журнал она читает в любом режиме).
     /// </summary>
     public static string SwitchToQuestsAsk(IEnumerable<(string Nick, BotMode Mode, bool Running)> members)
     {
         var stops = members.Where(m => m.Mode != BotMode.LevelUp && m.Running).Select(m => $"{m.Nick} ({BotModes.Title(m.Mode)})").ToList();
-        return SwitchToQuestsQuestion + (stops.Count > 0 ? $" Бот остановится у: {string.Join(", ", stops)}." : "");
+        return SwitchToQuestsQuestion + (stops.Count > 0 ? $" Бот остановится у: {string.Join(", ", stops)}." : "") + SwitchToQuestsNo;
     }
 
     public const string SwitchToQuestsQuestion = "Переключить режим у всех участников группы на «Выполнение квестов»?";
+
+    private const string SwitchToQuestsNo = " «Нет» — страница заданий откроется без переключения.";
 
     /// <summary>Ники участников группы, чей режим не «Выполнение квестов» (открытые вкладки).</summary>
     public static IReadOnlyList<string> NotInQuestMode(IEnumerable<(string Nick, BotMode Mode)> members)

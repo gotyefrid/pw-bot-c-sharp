@@ -104,20 +104,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     }
 
     // «Задания»: одна кнопка. Выбранная вкладка в группе, а у кого-то из участников режим не «Выполнение квестов» — сперва вопрос, переключить
-    // ли всех (нет — ничего, страницу не открываем). Потом — страница окна, выбор в адресе: вкладка (свободная) или её группа
+    // ли всех (чтобы после «Старт» группа делала задания; нет — страница без переключения: журнал она читает в любом режиме). Потом —
+    // страница окна, выбор в адресе: вкладка (свободная) или её группа
     private void OpenQuests()
     {
         if (Selected.CharacterNick is { } nick && _services.Groups.Of(nick) is { } group)
         {
             var tabs = group.Members.Select(n => Tabs.FirstOrDefault(t => string.Equals(t.CharacterNick, n, StringComparison.OrdinalIgnoreCase)))
                 .Where(t => t is not null).Select(t => t!).ToList();
-            if (GroupLayout.NotInQuestMode(tabs.Select(t => (t.TabTitle, t.Mode))).Count > 0)
-            {
-                if (!_dialogs.AskYesNo(GroupLayout.SwitchToQuestsAsk(tabs.Select(t => (t.TabTitle, t.Mode, t.IsRunning)))))
-                    return;
+            if (GroupLayout.NotInQuestMode(tabs.Select(t => (t.TabTitle, t.Mode))).Count > 0
+                && _dialogs.AskYesNo(GroupLayout.SwitchToQuestsAsk(tabs.Select(t => (t.TabTitle, t.Mode, t.IsRunning)))))
                 foreach (var other in tabs.Where(t => t.Mode != BotMode.LevelUp))
                     other.Mode = BotMode.LevelUp;
-            }
         }
 
         if (ServeQuestPage() is not { } url)

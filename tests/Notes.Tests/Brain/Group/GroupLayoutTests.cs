@@ -71,8 +71,10 @@ public class GroupLayoutTests
     [Fact]
     public void Quests_button_asks_only_when_somebody_is_not_in_quest_mode()
     {
-        Assert.Equal("Переключить режим у всех участников группы на «Выполнение квестов»?", GroupLayout.SwitchToQuestsAsk([("А", BotMode.FarmMobs, false)]));
-        Assert.Equal("Переключить режим у всех участников группы на «Выполнение квестов»? Бот остановится у: Б (Бить мобов), В (Собирать ресурсы).",
+        Assert.Equal("Переключить режим у всех участников группы на «Выполнение квестов»? «Нет» — страница заданий откроется без переключения.",
+            GroupLayout.SwitchToQuestsAsk([("А", BotMode.FarmMobs, false)]));
+        Assert.Equal("Переключить режим у всех участников группы на «Выполнение квестов»? Бот остановится у: Б (Бить мобов), В (Собирать ресурсы)."
+                     + " «Нет» — страница заданий откроется без переключения.",
             GroupLayout.SwitchToQuestsAsk([("А", BotMode.LevelUp, true), ("Б", BotMode.FarmMobs, true), ("В", BotMode.GatherResources, true), ("Г", BotMode.Clicker, false)]));
         Assert.Empty(GroupLayout.NotInQuestMode([("А", BotMode.LevelUp), ("Б", BotMode.LevelUp)]));
         Assert.Equal(["Б", "В"], GroupLayout.NotInQuestMode([("А", BotMode.LevelUp), ("Б", BotMode.FarmMobs), ("В", BotMode.Clicker)]));
