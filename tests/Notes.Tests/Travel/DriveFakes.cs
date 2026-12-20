@@ -38,6 +38,9 @@ internal sealed class FakeBody(Land land, Position at)
     /// <summary>Нажатий прыжка.</summary>
     public int Presses { get; private set; }
 
+    /// <summary>Ниже этой высоты нырок не пускает (модель над целью: камень, палуба — рельеф её не знает); null — только дно.</summary>
+    public float? DiveFloor { get; set; }
+
     /// <summary>Флаг «плывёт» из памяти (как на 1.4.6): в глубокой воде ниже поверхности (на мосту над ней — нет).</summary>
     public bool Swimming => Deep(At.X, At.Y) is { } surface && At.Height < surface - 0.5f;
 
@@ -79,7 +82,8 @@ internal sealed class FakeBody(Land land, Position at)
         // Нырок: «плыть» к точке ниже уровня плавания — прямо к ней с её высотой (не ниже дна)
         if (command.Move == DriveMove.Swim && Swimming && Deep(At.X, At.Y) is { } top && command.To.Height < top - SwimBelow)
         {
-            var to = command.To with { Height = Math.Max(command.To.Height, land.GroundAt(command.To.X, command.To.Y) ?? command.To.Height) };
+            var to = command.To with { Height = Math.Max(Math.Max(command.To.Height, land.GroundAt(command.To.X, command.To.Y) ?? command.To.Height),
+                DiveFloor ?? float.MinValue) };
             var gap = At.DistanceTo(to);
             var k = gap < 1e-3f ? 0 : Math.Min(1, Swim * dt / gap);
             At = new Position(At.X + (to.X - At.X) * k, At.Height + (to.Height - At.Height) * k, At.Y + (to.Y - At.Y) * k);

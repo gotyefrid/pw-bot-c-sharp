@@ -1157,6 +1157,22 @@ public class GroundDriveTests
         Assert.InRange(body.At.Height, -2.5f, -1);
     }
 
+    [Fact]
+    public void DiveBlockedByModel_ArrivesNearestWithReason()
+    {
+        // Над NPC на дне — модель (рельеф её не знает): нырок упирается на −2,5 — через несколько секунд «ближе не встать» с причиной,
+        // а не поход без конца
+        using var world = Lake();
+        var npc = At(520, 530, -6);
+        var (_, run, body, _) = Start(world, At(490, 520), npc, options: new DriveOptions { Reach = 3 });
+        body.DiveFloor = -2.5f;
+        var state = run.Go(40);
+        Assert.True(state.Status == DriveStatus.Arrived, run.Text);
+        Assert.StartsWith("ближе не встать", state.Reason);
+        Assert.Contains("нырок упёрся", state.Reason);
+        Assert.InRange(body.At.Height, -2.6f, -2.4f);
+    }
+
     // ── Переходы: сетка по сценарию, точка-переход задана руками ──
 
     private static NavPoint P(float x, float y, float h = 0, NavArea area = NavArea.Ground) => new(At(x, y, h), area, h);

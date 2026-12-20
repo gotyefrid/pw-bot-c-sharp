@@ -276,6 +276,8 @@ public sealed class GroundDrive : IDrive
     // Конец в воде: «дошёл» по прямой с высотой ближе этого; ближе DiveNear по горизонтали — плыть прямо к цели с её высотой, м
     public const float DiveTolerance = 2f;
     private const float DiveNear = 3f;
+    // Нырок не ближе к точке на Closer столько — упёрся
+    public static readonly TimeSpan DiveStuck = TimeSpan.FromSeconds(3);
     // Переход: у начала ближе LinkHold новый путь не принимается (иначе пересчёт гоняет между местами соседних переходов); подход
     // под углом больше 45° (косинус Turn) на ходу (сдвиг за шаг от Moving) — «стоять» перед прыжком; сел дальше MissFar от места —
     // промах, м; столько промахов — дальше без прыжков
@@ -355,6 +357,9 @@ public sealed class GroundDrive : IDrive
     private List<string> _log = new();
     private int? _build;
     private Floor? _goalFloor;
+    // Нырок: ближе всего к точке нырка (по прямой с высотой) и когда
+    private float _diveBest;
+    private DateTime _diveBestAt;
     // Переход: шаг, промахи за поход, без прыжков (2 промаха), «счётчик прыжков не прочитан» сказано; где перс был шагом раньше
     private JumpStep? _jump;
     private int _misses;
@@ -366,11 +371,14 @@ public sealed class GroundDrive : IDrive
         _map = map;
         _land = land;
         _aim = _goal = _leg = goal;
+        _diveBest = float.MaxValue;
         _options = DiveIfDeep(land, goal, options ?? new DriveOptions());
     }
 
     // Цель на дальности под водой глубже дальности от поверхности (NPC на дне): путь сетки кончается на поверхности над ней — оттуда
-    // не достать; доплыть до места над ней и нырнуть к ней (Dive)
+    // не достать; доплыть до места над ней и нырнуть к ней (Dive).
+    // shortcut: вода — одна плоскость по карте воды; пещера под озером даст ложный нырок (к дну над ней, там «ближе не встать») —
+    // если такие цели встретятся, решать по полу сетки под целью
     private static DriveOptions DiveIfDeep(Land land, Position goal, DriveOptions options)
         => options is { Dive: false, Reach: { } reach } && land.WaterSurface(goal.X, goal.Y) is { } surface && surface - goal.Height > reach
             ? options with { Dive = true }
@@ -431,6 +439,16 @@ public sealed class GroundDrive : IDrive
         // Конец в воде: у цели — прямо к ней с её высотой (путь сетки — по поверхности); на дальности — к самой цели
         if (_options.Dive && swim && Flat(at, DiveTarget) <= Math.Max(DiveNear, _options.Reach ?? 0))
         {
+            // Застрял в нырке (модель над целью: камень, палуба, свод — рельеф их не знает): не ближе к точке DiveStuck — ближе нельзя
+            var gap = at.DistanceTo(DivePoint);
+            if (gap < _diveBest - Closer)
+                (_diveBest, _diveBestAt) = (gap, now);
+            else if (now - _diveBestAt >= DiveStuck)
+            {
+                Log($"Нырок упёрся: до точки {gap:0.0} м");
+                Arrive(now, at, swim, $"ближе не встать: до цели {at.DistanceTo(_aim):0.0} м (нырок упёрся)");
+                return Emit();
+            }
             Send(new DriveCommand(DriveMove.Swim, DivePoint));
             return Emit();
         }
