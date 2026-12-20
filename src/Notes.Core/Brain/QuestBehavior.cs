@@ -1687,8 +1687,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     {
         if (outcome.Action is GatherAction gather && outcome.Status != ActionStatus.Confirmed)
             _badMines.Add(gather.Item.Id);
-        // Водитель не довёл: место — больше не идём; ресурс, к которому шли, — не берём
-        if (outcome is { Action: DriveAction drive, Status: ActionStatus.Rejected })
+        // Водитель не довёл: место — больше не идём; ресурс, к которому шли, — не берём. Отказал полёт, а перс в воздухе — к цели
+        // пойдём пешком (FlightChoice): не довёл ещё не он
+        if (outcome is { Action: DriveAction drive, Status: ActionStatus.Rejected } && FlightChoice.WalksOn(c, outcome) is null)
         {
             _unreachable.Add(drive.Goal);
             if (ReferenceEquals(drive, _npcDrive) && drive.Options.Air is null)

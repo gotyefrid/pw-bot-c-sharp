@@ -632,6 +632,31 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void FlightRefusedToSpot_WhileFlying_WalksThereNotGivesUp()
+    {
+        // Летит к месту задания, полёт отказал («цель в теле»: точка справочника под землёй) — сесть и идти пешком к тому же месту;
+        // место не «недостижимое»: раньше сел, дошёл почти до места, а задание уже было отложено как «не дойти»
+        _world.Quests = [KillMoths(3)];
+        _points[(int)Moth] = [new Position(120, 0, 0)];
+        _world.Flying = true;
+        Tick();
+
+        Driver.Finish(DriveStatus.Failed, "не долететь: цель в теле: свободного места ближе 8 м нет");
+        Tick();
+        Assert.Contains("посадке", _actions.Calls.Last(c => c.StartsWith("drive (")));
+
+        _world.Flying = false;
+        Driver.Finish(DriveStatus.Arrived);
+        Tick();
+        Tick();
+
+        var walk = _actions.Calls.Last(c => c.StartsWith("drive ("));
+        Assert.Equal($"drive (120,0; 0,0; h 0,0) — месту, где водятся моб {Moth}", walk);
+        Assert.DoesNotContain(_log, e => e.Message.Contains("не дойти"));
+        Assert.Null(_stopped);
+    }
+
+    [Fact]
     public void AllSpotsOffMesh_DoesOtherQuest()
     {
         var other = new QuestInfo(1300, "Другое", 0, QuestGoals.Kill, Elder, [new QuestTarget(2000, 5, 0)], []);

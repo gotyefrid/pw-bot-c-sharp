@@ -107,8 +107,7 @@ public sealed class FlightChoice
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
         // Полёт к цели отказал, а перс в воздухе (взлетел — значит, не «не взлетел»): к ней — пешком, сначала сесть
-        if (outcome is { Action: DriveAction { Options.Air: not null, Options.Land: false } refused, Status: ActionStatus.Rejected }
-            && c.World.Host.Flying == true && !Refused(c, refused.Goal))
+        if (WalksOn(c, outcome) is { } refused && !Refused(c, refused.Goal))
         {
             _refused = (refused.Goal, c.Now + NoFlyFor);
             c.Log.Warning($"Не долететь к {refused.Options.What} ({outcome.Details}) — сяду и пойду пешком");
@@ -120,6 +119,14 @@ public sealed class FlightChoice
         (_noFlyUntil, _fly) = (c.Now + NoFlyFor, false);
         c.Log.Warning($"Не взлетел ({outcome.Details}) — {NoFlyFor.TotalMinutes:0} мин хожу пешком");
     }
+
+    /// <summary>
+    /// Полёт к цели отказал, а перс в воздухе: к ней пойдём пешком (сначала сесть) — цель не «недостижимая», это решит пеший поход.
+    /// null — не этот случай.
+    /// </summary>
+    public static DriveAction? WalksOn(BrainContext c, ActionOutcome outcome)
+        => outcome is { Action: DriveAction { Options.Air: not null, Options.Land: false } refused, Status: ActionStatus.Rejected }
+           && c.World.Host.Flying == true ? refused : null;
 
     public void Reset() => (_goal, _estimate, _fly, _noFlyUntil, _refused) = (null, null, null, default, null);
 
