@@ -14,8 +14,8 @@ public sealed record QuestCommandResult(JObject Reply, bool SettingsChanged, str
 /// <summary>
 /// Протокол команды заданий (<c>quest_rule</c>): JSON запроса → <see cref="QuestRuleCommand"/>, JSON ответа. Правила сами — в
 /// <see cref="QuestRules"/>. Запрос: <c>do</c> (now | skip | pin | never | force | order; нет — только показать правила), <c>id</c> или
-/// <c>name</c>, <c>on</c> (по умолчанию true); у order — <c>names</c> (названия по порядку после перетаскивания, пусто — сбросить
-/// порядок) и <c>moved</c> (перенесённое). Ответ: <c>done</c> (что сделано) и <c>rules</c> — действующие правила.
+/// <c>name</c>, <c>on</c> (по умолчанию true); у order — <c>names</c> (названия по порядку после перетаскивания от верха до
+/// перенесённого, пусто — сбросить порядок) и <c>moved</c> (перенесённое). Ответ: <c>done</c> (что сделано) и <c>rules</c> — действующие правила.
 /// </summary>
 public static class QuestCommand
 {

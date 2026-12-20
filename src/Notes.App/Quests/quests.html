@@ -764,7 +764,7 @@
           state.drag = null;
           unmark();
           if (c.name === moved) return;
-          send({ do: "order", names: reorder(cards.map(x => x.name), moved, i, below(c, e)), moved: moved });
+          send({ do: "order", names: orderHead(reorder(cards.map(x => x.name), moved, i, below(c, e)), moved), moved: moved });
         });
       });
     }
@@ -776,6 +776,19 @@
       if (pos < 0) pos = rest.length;
       rest.splice(pos, 0, ...list.filter(x => x.n === moved));
       return rest.map(x => x.n || "");
+    }
+    // Что слать серверу: названия сверху до moved включительно, без пустых и повторов (шаги одного задания — одно) — запрос
+    // остаётся маленьким и при длинном плане
+    function orderHead(names, moved) {
+      const seen = new Set(), head = [], last = moved.trim().toLowerCase();
+      for (const n of names) {
+        const name = (n || "").trim(), key = name.toLowerCase();
+        if (!name || seen.has(key)) continue;
+        seen.add(key);
+        head.push(name);
+        if (key === last) break;
+      }
+      return head;
     }
     // «Сбросить порядок»: первое нажатие спрашивает «точно?», второе в течение 4 с — снимает все закрепления
     function resetButton(id) {
@@ -983,7 +996,7 @@
       const cards = [];
       steps.forEach(st => {
         const row = el("div", "q");
-        cards.push({ row: row, name: st.questName || "" });
+        cards.push({ row: row, name: (st.questName || "").trim() });
         row.appendChild(el("span", "num", st.n));
         const kind = st.kind === "взять" ? "take" : st.kind === "сдать" ? "turn" : st.kind === "подождать" ? "wait" : "do";
         row.appendChild(el("span", "qi " + kind, st.kind === "взять" ? "→" : st.kind === "сдать" ? "✓" : st.kind === "подождать" ? "…" : "•"));
@@ -1491,7 +1504,7 @@
       const t = teamOf(s), q = t.queue || [];
       clear($("tQueue"));
       if (!q.length) $("tQueue").appendChild(el("div", "empty", "Общих шагов нет: у участников нет заданий, которые группа может делать."));
-      const cards = q.map(x => ({ row: teamRow(x, true), name: x.name || "" }));
+      const cards = q.map(x => ({ row: teamRow(x, true), name: (x.name || "").trim() }));
       cards.forEach(c => $("tQueue").appendChild(c.row));
       orderable(cards);
       const more = (t.queueCount || 0) - q.length;
