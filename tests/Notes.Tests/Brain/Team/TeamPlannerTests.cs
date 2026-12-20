@@ -135,6 +135,54 @@ public class TeamPlannerTests
         Assert.False(other.OnlyTooYoung);
     }
 
+    // «Задания группы»: старое задание одного (остальные сдали) и задание двоих из трёх — по положению; «любые» — как было
+    [Fact]
+    public void Scope_CommonMostAny()
+    {
+        QuestFacts[] Members() =>
+        [
+            M("Альфа", [S(Take, 1), S(Take, 2), S(Take, 3)]),
+            M("Бета", [S(Take, 1), S(Take, 2)], refused: [(3, 6)]),
+            M("Гамма", [S(Take, 1)], refused: [(2, 15), (3, 6)], held: [new QuestHold(4, "«4»", "в «не брать»", null)]),
+        ];
+
+        Assert.Equal([3, 1, 2], TeamPlanner.Choose(Members()).Queue.Select(c => c.Step.Quest));
+        Assert.Empty(TeamPlanner.Choose(Members()).Uncommon);
+
+        var most = TeamPlanner.Choose(Members(), TeamScope.Most);
+        Assert.Equal([1, 2], most.Queue.Select(c => c.Step.Quest));
+        Assert.Equal(["«3»: не общее — нужно: Альфа (1 из 3); нет у: Бета — уже сдано, повторить нельзя, Гамма — уже сдано, повторить нельзя"],
+            most.NotTaken);
+        Assert.Contains(3, most.Waiting);
+
+        var common = TeamPlanner.Choose(Members(), TeamScope.Common);
+        Assert.Equal([1], common.Queue.Select(c => c.Step.Quest));
+        Assert.Equal([2, 3], common.Uncommon.Select(u => u.Root).OrderBy(r => r));
+        Assert.Equal(["Гамма — не сданы предыдущие задания"], common.Uncommon.Single(u => u.Root == 2).Lack);
+    }
+
+    // Рычаг не трогает «идёт время», «сейчас» и закреплённые; начатое группой доводим до конца
+    [Fact]
+    public void Scope_KeepsTimedUrgentAndStarted()
+    {
+        var alpha = M("Альфа", [S(Do, 5, timed: true), S(Take, 6, urgent: 1), S(Take, 7), S(Take, 8)], journal: [5]);
+        var beta = M("Бета", refused: [(7, 6), (8, 6)]);
+
+        var choice = TeamPlanner.Choose([alpha, beta], TeamScope.Common, started: [8]);
+
+        Assert.Equal([5, 6, 8], choice.Queue.Select(c => c.Step.Quest));
+        Assert.Equal([7], choice.Uncommon.Select(u => u.Root));
+        Assert.False(choice.Idle);
+    }
+
+    // Общих нет, ждать нечего — группе делать нечего (стоп); у кого-то «подождать» — нет
+    [Fact]
+    public void Scope_NothingCommon_Idle()
+    {
+        Assert.True(TeamPlanner.Choose([M("Альфа", [S(Take, 7)]), M("Бета", refused: [(7, 6)])], TeamScope.Common).Idle);
+        Assert.False(TeamPlanner.Choose([M("Альфа", [S(Take, 7)]) with { Waits = true }, M("Бета", refused: [(7, 6)])], TeamScope.Common).Idle);
+    }
+
     [Fact]
     public void TooYoungForOne_TakenAlready_StillDone()
     {

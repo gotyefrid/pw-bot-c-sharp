@@ -78,8 +78,8 @@ public sealed record TeamHold(IReadOnlyList<TeamLost> Lost, Position? At)
 /// стадия ушла дальше или их не осталось). Сменить на другой можно только ради «пройти сейчас» или закреплённого лучше текущего и только
 /// если у текущего не идёт лимит времени.
 /// Выпавший (нет свежих фактов, погиб): начатый шаг доделывают без него, новый не начинают — ждут у последнего NPC до «ждать
-/// вылетевшего», потом дальше без него; вернулся — снова участник. Делать нечего, кроме роста уровня младших
-/// (<see cref="TeamChoice.OnlyTooYoung"/>), дольше <see cref="StuckWait"/>, или участник погиб <see cref="DeathLimit"/> раз за
+/// вылетевшего», потом дальше без него; вернулся — снова участник. Делать нечего, кроме роста уровня младших или не общих заданий
+/// (<see cref="TeamChoice.Idle"/>), дольше <see cref="StuckWait"/>, или участник погиб <see cref="DeathLimit"/> раз за
 /// <see cref="DeathWindow"/> — группа останавливается (<see cref="Stopping"/>).
 /// </summary>
 public sealed class TeamBoard
@@ -129,6 +129,8 @@ public sealed class TeamBoard
     }
 
     private readonly Dictionary<string, Stuck> _stuck = [];
+    // Задания (ключи), которые группа начала: «Задания группы» их не отсеивают — доводим до конца (живёт до перезапуска окна)
+    private readonly Dictionary<string, HashSet<int>> _started = [];
     // Смерти по группам: кто мёртв на прошлом шаге (новая смерть — переход «жив → мёртв») и когда умирал
     private readonly Dictionary<string, HashSet<string>> _deadNow = [];
     private readonly Dictionary<string, Dictionary<string, List<DateTime>>> _deaths = [];
@@ -183,9 +185,10 @@ public sealed class TeamBoard
     /// null (каждый сам, как одиночка). <paramref name="gather"/> — радиус сбора группы, м.
     /// Выпавшие — <paramref name="absent"/> (у кого свежих фактов нет) и погибшие (факты свежие, но мёртв): их ждём
     /// <paramref name="wait"/> с того, как выпали, — начатый шаг доделываем, новый не начинаем (<see cref="Hold"/>).
+    /// <paramref name="scope"/> — «Задания группы»: какие задания группа делает (начатые группой — до конца).
     /// </summary>
     public TeamTask? Step(string group, IReadOnlyList<QuestFacts> members, int gather, DateTime now,
-        IReadOnlyList<TeamAbsent>? absent = null, TimeSpan wait = default)
+        IReadOnlyList<TeamAbsent>? absent = null, TimeSpan wait = default, TeamScope scope = TeamScope.Any)
     {
         lock (_lock)
         {
@@ -203,6 +206,11 @@ public sealed class TeamBoard
             var joining = now - run.Start < StartGrace ? (absent ?? []).Where(a => !run.Seen.Contains(a.Nick)).Select(a => a.Nick).ToList() : [];
             members = members.Where(m => m.Alive).ToList();
             var stalled = Stall(group, now);
+            if (!_started.TryGetValue(group, out var started))
+                _started[group] = started = [];
+            // Задание ушло у всех (сдано) — больше не «начатое»: повторное начнётся заново
+            if (members.Count > 0)
+                started.IntersectWith(members.SelectMany(m => m.Steps).Select(s => s.Root));
             // Отложенные группой задания — как будто их нет ни у кого: ни делать, ни сдавать, пока не кончится срок
             if (_deferred.TryGetValue(group, out var deferred))
             {
@@ -217,7 +225,7 @@ public sealed class TeamBoard
                     ? l with { Until = run.Start + StartGrace, Joining = true } : l).ToList();
             var waited = lost.Where(l => l.Waited(now)).ToList();
             _holds.Remove(group);
-            var choice = members.Count == 0 || members.Count + waited.Count < 2 ? null : TeamPlanner.Choose(members);
+            var choice = members.Count == 0 || members.Count + waited.Count < 2 ? null : TeamPlanner.Choose(members, scope, started);
             _waiting[group] = choice?.Waiting ?? [];
             if (Stops(group, waited.Count == 0 ? choice : null, now, killed ?? stalled))
             {
@@ -244,7 +252,10 @@ public sealed class TeamBoard
                 return null;
             }
             else
+            {
                 task = Start(group, top, members, now);
+                started.Add(top.Step.Root);
+            }
 
             task = Advance(task with { Asked = now }, members, gather, now);
             _tasks[group] = task;
@@ -404,7 +415,7 @@ public sealed class TeamBoard
             return true;
         }
 
-        if (choice is not { OnlyTooYoung: true })
+        if (choice is not { Idle: true })
         {
             _stuck.Remove(group);
             return false;
@@ -412,7 +423,10 @@ public sealed class TeamBoard
         if (!_stuck.TryGetValue(group, out stuck))
             _stuck[group] = stuck = new Stuck(now);
         stuck.Asked = now;
-        stuck.Why = $"подходящих заданий для группы нет — {string.Join("; ", choice.TooYoungText)}: такие группа не делает, младшим нужно подрасти";
+        stuck.Why = choice.Uncommon.Count > 0
+            ? $"общих заданий нет: не общих {choice.Uncommon.Count} — закрепите нужное или переключите «Задания группы»"
+              + (choice.TooYoung.Count > 0 ? $"; не по уровню младшим: {choice.TooYoung.Count}" : "")
+            : $"подходящих заданий для группы нет — {string.Join("; ", choice.TooYoungText)}: такие группа не делает, младшим нужно подрасти";
         if (now - stuck.Since < StuckWait)
             return false;
         stuck.Fired = true;

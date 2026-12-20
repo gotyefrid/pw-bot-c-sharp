@@ -187,6 +187,36 @@ public class TeamBoardTests
         Assert.Null(board.Stopped("1"));
     }
 
+    // «Только общие», а общих нет: StuckWait — стоп группы с причиной, одно письмо
+    [Fact]
+    public void NothingCommon_GroupStopsAfterWait()
+    {
+        var board = new TeamBoard();
+        QuestFacts[] Members() => [M("Альфа", [S(Take, 2), S(Take, 3)]), M("Бета", refused: [(2, 6), (3, 15)])];
+        var end = T0 + TeamBoard.StuckWait;
+
+        for (var at = T0; at < end; at = at.AddSeconds(1))
+            Assert.Null(board.Step("1", Members(), Gather, at, scope: TeamScope.Common));
+        Assert.Null(board.Stopping("1", end - TimeSpan.FromSeconds(1)));
+
+        Assert.Null(board.Step("1", Members(), Gather, end, scope: TeamScope.Common));
+        Assert.Equal("общих заданий нет: не общих 2 — закрепите нужное или переключите «Задания группы»", board.Stopping("1", end));
+        Assert.True(board.TakeStopNotice("1"));
+        Assert.Equal([2, 3], board.Waiting("1").OrderBy(r => r));
+    }
+
+    // Начатое группой доводим: Бете NPC не дал взять (журнал полон) — задание уже не общее, а шаг группы держится и после его конца
+    [Fact]
+    public void StartedByGroup_StaysAfterItStopsBeingCommon()
+    {
+        var board = new TeamBoard();
+        Assert.Equal(1, board.Step("1", [M("Альфа", [S(Take, 1)]), M("Бета", [S(Take, 1)])], Gather, T0, scope: TeamScope.Common)!.Step.Quest);
+
+        var after = board.Step("1", [M("Альфа", [Kill(1)], journal: [1]), M("Бета", refused: [(1, 4)])], Gather, T0.AddSeconds(1), scope: TeamScope.Common);
+
+        Assert.Equal((Do, 1), (after!.Step.Kind, after.Step.Quest));
+    }
+
     // У кого-то идёт «подождать» — задание засчитается само, скоро будет что делать: это не «только младшие», группа не останавливается
     [Fact]
     public void OnlyTooYoung_SomeoneWaits_NoStop()

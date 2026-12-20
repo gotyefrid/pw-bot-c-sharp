@@ -20,6 +20,26 @@ public enum TeamRow
     Ahead,
 }
 
+/// <summary>Какие задания делает группа — настройка группы «Задания группы» (в groups.json).</summary>
+public enum TeamScope
+{
+    /// <summary>Любые: задание хоть у одного — делает вся группа, отставших догоняем.</summary>
+    Any,
+    /// <summary>Нужные большинству: задание есть больше чем у половины участников в заданиях.</summary>
+    Most,
+    /// <summary>Только общие: задание есть у каждого участника в заданиях.</summary>
+    Common,
+}
+
+/// <summary>
+/// Задание, которое группа не делает: не общее по «Задания группы» (<see cref="TeamScope"/>). Кому нужно (<see cref="Need"/>), у кого его
+/// нет и почему (<see cref="Lack"/>: «Бета — уже сдано…»), из скольких участников (<see cref="Of"/>).
+/// </summary>
+public sealed record TeamUncommon(int Root, int Quest, string Title, IReadOnlyList<string> Need, IReadOnlyList<string> Lack, int Of)
+{
+    public string Text => $"{Title}: не общее — нужно: {string.Join(", ", Need)} ({Need.Count} из {Of}); нет у: {string.Join(", ", Lack)}";
+}
+
 /// <summary>Роль участника в шаге группы.</summary>
 public enum TeamRoleKind
 {
@@ -103,6 +123,15 @@ public sealed record TeamChoice(IReadOnlyList<TeamCandidate> Queue, IReadOnlyLis
     /// </summary>
     public bool OnlyTooYoung => Step is null && !Pending && Waiting.Count > 0 && Waiting.All(TooYoung.Contains);
 
+    /// <summary>Не общие задания (<see cref="TeamScope"/>): группа их не делает, в одиночку — тоже (они в <see cref="Waiting"/>).</summary>
+    public IReadOnlyList<TeamUncommon> Uncommon { get; init; } = [];
+
+    /// <summary>
+    /// Делать группе нечего и ждать нечего: общего шага нет, а всё, что ждёт, — не по уровню младшим или не общее. Как
+    /// <see cref="OnlyTooYoung"/>, но и с не общими: группа останавливается.
+    /// </summary>
+    public bool Idle => Step is null && !Pending && Waiting.Count > 0 && Waiting.All(r => TooYoung.Contains(r) || Uncommon.Any(u => u.Root == r));
+
     /// <summary>У кого-то из участников идёт «подождать»: задание засчитается само.</summary>
     public bool Pending { get; init; }
 
@@ -116,14 +145,17 @@ public sealed record TeamChoice(IReadOnlyList<TeamCandidate> Queue, IReadOnlyLis
 /// волков, остальные не сдают. Стадию держат и шаги, отложенные на время (бот к ним вернётся); не готовый совсем (цель не умеем, NPC
 /// не знаем) группу не держит. Делать шаг может только тот, у кого он готов; ни у кого не готов — ждём. Порядок — <see cref="TeamRow"/>;
 /// кому мал уровень (код 7) — задание не берём (решение владельца: младшему оно скоро понадобится — растим младших). Внутри строки — шаг первого по группе участника, которому он нужен, по порядку его плана.
+/// «Задания группы» (<see cref="TeamScope"/>) отсеивают не общие — кроме строк «идёт время» и «сейчас»/закреплённых и заданий, которые
+/// группа уже начала (<c>started</c>): их доводим до конца, даже если кому-то NPC не дал.
 /// </summary>
 public static class TeamPlanner
 {
     // Коды проверки игры «можно взять» (QuestRefusals): журнал полон, уже сдано, мал уровень, уровень выше, не сданы предыдущие
     private const uint JournalFull = 4, JournalFull2 = 5, Handed = 6, YoungLevel = 7, OldLevel = 8, NotYet = 15;
 
-    public static TeamChoice Choose(IReadOnlyList<QuestFacts> members)
+    public static TeamChoice Choose(IReadOnlyList<QuestFacts> members, TeamScope scope = TeamScope.Any, IReadOnlyCollection<int>? started = null)
     {
+        var uncommon = new List<TeamUncommon>();
         var queue = new List<(TeamCandidate Candidate, int Rank, int Owner, int Index)>();
         var notTaken = new List<string>();
         var waiting = new HashSet<int>();
@@ -168,6 +200,13 @@ public static class TeamPlanner
                 tooYoung.Add(root);
                 continue;
             }
+            else if (scope != TeamScope.Any && started?.Contains(root) != true && Uncommon(members, all, root, step, scope) is { } no)
+            {
+                notTaken.Add(no.Text);
+                uncommon.Add(no);
+                waiting.Add(root);
+                continue;
+            }
             else if (Who(Handed, OldLevel) is { Count: > 0 } past)
                 (row, why) = (TeamRow.CatchUp, $"догоняем: {Names(past, "уже прошёл", "уже прошли")}");
             else if (Who(NotYet) is { Count: > 0 } behind)
@@ -181,8 +220,27 @@ public static class TeamPlanner
         }
 
         return new TeamChoice(queue.OrderBy(q => q.Candidate.Row).ThenBy(q => q.Rank).ThenBy(q => q.Owner).ThenBy(q => q.Index)
-            .Select(q => q.Candidate).ToList(), notTaken) { Waiting = waiting, TooYoung = tooYoung, TooYoungText = tooYoungText, Pending = members.Any(m => m.Waits) };
+            .Select(q => q.Candidate).ToList(), notTaken)
+        {
+            Waiting = waiting, TooYoung = tooYoung, TooYoungText = tooYoungText, Pending = members.Any(m => m.Waits), Uncommon = uncommon,
+        };
     }
+
+    // Задание не общее по «Задания группы»: нужно (есть шаг — взято или можно взять) не каждому / не большинству; общее — null
+    private static TeamUncommon? Uncommon(IReadOnlyList<QuestFacts> members, IReadOnlyList<TeamStep?> all, int root, TeamStep step, TeamScope scope)
+    {
+        var need = members.Where((_, i) => all[i] is not null).Select(m => m.Nick).ToList();
+        if (scope == TeamScope.Common ? need.Count == members.Count : need.Count * 2 > members.Count)
+            return null;
+        var lack = members.Where((_, i) => all[i] is null).Select(m => $"{m.Nick} — {Lack(m, root)}").ToList();
+        return new TeamUncommon(root, step.Quest, step.Title, need, lack, members.Count);
+    }
+
+    // Почему задания нет у участника: что сказала игра («уже сдано», «не сданы предыдущие»), «не брать» и отложенное — их причина
+    private static string Lack(QuestFacts m, int root)
+        => m.Refused.TryGetValue(root, out var code) && QuestRefusals.Text(code) is { } refused ? refused
+            : m.Held.FirstOrDefault(h => h.Id == root) is { } held ? held.Why
+            : m.Journal.Contains(root) ? "взято, но шага нет" : "нет задания";
 
     // Шаг держит стадию: готов или отложен на время (бот к нему вернётся сам)
     private static bool Counts(QuestFacts m, TeamStep s) => s.Ready || m.Held.Any(h => (h.Id == s.Quest || h.Id == s.Root) && h.Until is not null);
