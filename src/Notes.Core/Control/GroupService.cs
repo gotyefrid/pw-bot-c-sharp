@@ -65,7 +65,7 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
             // Что умеет сервер группы — по вкладке этого сервера; вкладок нет — считаем, что умеет (решит сторож по клиенту)
             var tab = host.Tabs.FirstOrDefault(t => t.Server == g.Server);
             var view = GroupView.Build(g, board, Snapshot, StateOf, Now, tab?.CanParty ?? true, tab?.CanLeader ?? true);
-            return (g, team is null ? view : TeamView.Add(view, team, Now, Reviver));
+            return (g, team is null ? view : TeamView.Add(view, team, Now, Reviver, TeamScopes.Valid(g.Scope)));
         }).ToList();
 
     /// <summary>Персонажи открытых вкладок, не состоящие ни в одной группе (по порядку вкладок).</summary>
@@ -99,7 +99,8 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
             {
                 var json = GroupCommand.Json(v.View, v.Info, n => StateOf(n).Connected);
                 if (team is not null)
-                    json["team"] = TeamJson.Build(v.View, team, Now, full: pageNick is not null, reviver: Reviver, estimate: estimate);
+                    json["team"] = TeamJson.Build(v.View, team, Now, full: pageNick is not null, reviver: Reviver, estimate: estimate,
+                        scope: TeamScopes.Valid(v.Info.Scope));
                 return json;
             })),
             ["free"] = new JArray(Free().Select(f => new JObject { ["nick"] = f.Nick, ["server"] = f.Server, ["connected"] = f.Connected })),
@@ -154,6 +155,7 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
             GroupDo.Wait => Check(Book.SetWait(r.Group, r.Minutes)),
             GroupDo.Gather => Check(Book.SetGather(r.Group, r.Meters)),
             GroupDo.Revive => Check(Book.SetReviveWait(r.Group, r.Seconds)),
+            GroupDo.Scope => Check(Book.SetScope(r.Group, r.Scope)),
             _ => null,
         };
         if (done is not null)

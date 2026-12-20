@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Notes.Core.Brain.Team;
 using Notes.Core.Settings;
 
 namespace Notes.Core.Brain.Group;
@@ -206,6 +207,20 @@ public sealed class GroupBook
                 return new GroupChange(true, "Без перемен", [], id);
             group.ReviveWaitSeconds = seconds;
             return Done(seconds == 0 ? $"Группа {id}: воскрешения не ждать" : $"Группа {id}: ждать воскрешения {seconds} с", [], id);
+        }
+    }
+
+    /// <summary>«Задания группы»: какие задания группа делает в «Выполнении квестов».</summary>
+    public GroupChange SetScope(int id, TeamScope scope)
+    {
+        lock (_lock)
+        {
+            if (_groups.FirstOrDefault(g => g.Id == id) is not { } group)
+                return GroupChange.Fail($"Нет группы {id}");
+            if (group.Scope == scope)
+                return new GroupChange(true, "Без перемен", [], id);
+            group.Scope = scope;
+            return Done($"Группа {id}: задания группы — {TeamScopes.Text(scope)}", [], id);
         }
     }
 

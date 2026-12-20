@@ -252,4 +252,20 @@ public class GroupBookTests : IDisposable
         Assert.False(new GroupBook(new GroupFile(_folder)).ById(1)!.KeepLeader);
         Assert.False(book.SetKeepLeader(9, true).Ok);
     }
+
+    // «Задания группы»: по умолчанию «любые», как было; в groups.json — словом; переживает перезапуск
+    [Fact]
+    public void Scope_is_any_by_default_can_be_switched_and_survives_reopening()
+    {
+        var book = new GroupBook(new GroupFile(_folder));
+        book.Create(Server, ["Альфа", "Бета"]);
+        Assert.Equal(Notes.Core.Brain.Team.TeamScope.Any, book.ById(1)!.Scope);
+
+        var change = book.SetScope(1, Notes.Core.Brain.Team.TeamScope.Common);
+
+        Assert.Equal((true, "Группа 1: задания группы — только общие"), (change.Ok, change.Text));
+        Assert.Contains("\"Scope\": \"Common\"", System.IO.File.ReadAllText(new GroupFile(_folder).Path));
+        Assert.Equal(Notes.Core.Brain.Team.TeamScope.Common, new GroupBook(new GroupFile(_folder)).ById(1)!.Scope);
+        Assert.False(book.SetScope(9, Notes.Core.Brain.Team.TeamScope.Most).Ok);
+    }
 }

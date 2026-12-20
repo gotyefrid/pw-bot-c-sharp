@@ -45,6 +45,10 @@ public class GroupCommandTests
         Assert.Equal((GroupDo.Gather, 20), (Parse("""{ "do": "gather", "group": 1, "meters": 20 }""").Do, Parse("""{ "do": "gather", "group": 1, "meters": 20 }""").Meters));
         Assert.Equal((GroupDo.Revive, 90), (Parse("""{ "do": "revive", "group": 1, "seconds": 90 }""").Do, Parse("""{ "do": "revive", "group": 1, "seconds": 90 }""").Seconds));
         Assert.Equal(0, Parse("""{ "do": "revive", "group": 1, "seconds": 0 }""").Seconds);
+        Assert.Equal((GroupDo.Scope, Notes.Core.Brain.Team.TeamScope.Most), (Parse("""{ "do": "scope", "group": 1, "scope": "Most" }""").Do,
+            Parse("""{ "do": "scope", "group": 1, "scope": "Most" }""").Scope));
+        Assert.Contains("any (любые), most", Fail("""{ "do": "scope", "group": 1, "scope": "all" }"""));
+        Assert.Contains("номер группы", Fail("""{ "do": "scope", "scope": "common" }"""));
     }
 
     [Theory]

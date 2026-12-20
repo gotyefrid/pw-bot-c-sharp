@@ -13,7 +13,8 @@ namespace Notes.Core.Brain.Team;
 public static class TeamView
 {
     /// <param name="reviver">Кто воскрешает погибшего (ник); null — никто.</param>
-    public static GroupViewModel Add(GroupViewModel view, TeamBoard team, DateTime now, Func<string, string?>? reviver = null)
+    /// <param name="scope">«Задания группы» — для прикидки шага.</param>
+    public static GroupViewModel Add(GroupViewModel view, TeamBoard team, DateTime now, Func<string, string?>? reviver = null, TeamScope scope = TeamScope.Any)
     {
         var group = view.Id.ToString();
         var facts = team.Of(view.Members.Select(m => m.Nick), now).Where(f => f.Alive).ToList();
@@ -22,7 +23,7 @@ public static class TeamView
             return team.Stopped(group) is { } stopped ? view with { Step = $"группа остановлена: {stopped}" } : view;
         var task = team.Current(group);
         var lost = team.Lost(group).Select(l => l.Reviving(reviver?.Invoke(l.Nick))).ToList();
-        var step = task?.Candidate ?? (hold is null ? TeamPlanner.Choose(facts).Step : null);
+        var step = task?.Candidate ?? (hold is null ? TeamPlanner.Choose(facts, scope).Step : null);
         return view with
         {
             Step = task is not null ? $"шаг: {step!.Step.What} ({step.Why}) — {task.PhaseText}"

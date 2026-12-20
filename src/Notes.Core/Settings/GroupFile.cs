@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Converters;
+using Notes.Core.Brain.Team;
 
 namespace Notes.Core.Settings;
 
@@ -26,10 +28,14 @@ public sealed class GroupInfo
     /// <summary>Погибший в «Выполнении квестов» ждёт воскрешения от лекаря пати столько секунд, потом встаёт в городе; 0 — не ждать.</summary>
     public int ReviveWaitSeconds { get; set; } = Brain.Group.GroupBook.DefaultReviveWait;
 
+    /// <summary>«Задания группы» в «Выполнении квестов»: любые (как было), нужные большинству, только общие (<see cref="TeamScope"/>).</summary>
+    [JsonConverter(typeof(StringEnumConverter))]
+    public TeamScope Scope { get; set; } = TeamScope.Any;
+
     public GroupInfo Copy() => new()
     {
         Id = Id, Server = Server, Members = [.. Members], WaitMinutes = WaitMinutes, KeepLeader = KeepLeader, GatherRadius = GatherRadius,
-        ReviveWaitSeconds = ReviveWaitSeconds,
+        ReviveWaitSeconds = ReviveWaitSeconds, Scope = Scope,
     };
 }
 

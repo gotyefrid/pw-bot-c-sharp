@@ -49,11 +49,12 @@ public class QuestBehaviorTeamTests
     // незапущенного участника группа ждёт, как вылетевшего
     private bool _wholeGroup;
     private int _waitMinutes = 10;
+    private TeamScope _scope = TeamScope.Any;
 
     public QuestBehaviorTeamTests() => Group(Roster);
 
     private void Group(IEnumerable<string> nicks)
-        => _groups.SetGroups([new GroupInfo { Id = 1, Server = "comeback146", Members = nicks.ToList(), WaitMinutes = _waitMinutes }]);
+        => _groups.SetGroups([new GroupInfo { Id = 1, Server = "comeback146", Members = nicks.ToList(), WaitMinutes = _waitMinutes, Scope = _scope }]);
 
     private static QuestInfo KillMoths(int done = 3) => new(1204, "Мотыльки", 0, QuestGoals.Kill, Elder, [new QuestTarget(Moth, 10, done)], []);
 
@@ -273,6 +274,30 @@ public class QuestBehaviorTeamTests
 
         Assert.Contains(alpha.Log, e => e.Message.Contains("«Мотыльки»: не по уровню для Гамма") && e.Message.Contains("бот остановлен"));
         Assert.Contains("младшим нужно подрасти", _team.Stopped("1"));
+        Assert.DoesNotContain(alpha.Actions.Calls, c => c.StartsWith("npc-hello"));
+    }
+
+    // «Задания группы: только общие»: «Мотыльков» Гамма уже сдала — не общее, других нет: стоп всей группы через 30 с, а не «догоняем»
+    [Fact]
+    public void OnlyCommon_NothingCommon_GroupStops()
+    {
+        _scope = TeamScope.Common;
+        Group(Roster);
+        var alpha = Add("Альфа", 0x100, new Position(0, 0, 0), quest: false);
+        void Others()
+        {
+            _team.Publish(new QuestFacts("Бета", alpha.World.Time, 20, null, new Position(0, 0, 0), true,
+                [new TeamStep(QuestStepKind.Take, 1204, "«Мотыльки»", 1204, new Position(-30, 0, 0), false, null)], [], new Dictionary<int, uint>(), [], null));
+            _team.Publish(new QuestFacts("Гамма", alpha.World.Time, 20, null, new Position(0, 0, 0), true, [], [], new Dictionary<int, uint> { [1204] = 6 }, [], null));
+        }
+
+        for (var i = 0; i < 40; i++)
+        {
+            Others();
+            Round(1);
+        }
+
+        Assert.Contains(alpha.Log, e => e.Message.Contains("общих заданий нет: не общих 1") && e.Message.Contains("бот остановлен"));
         Assert.DoesNotContain(alpha.Actions.Calls, c => c.StartsWith("npc-hello"));
     }
 

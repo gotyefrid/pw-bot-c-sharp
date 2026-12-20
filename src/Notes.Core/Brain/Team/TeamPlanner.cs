@@ -31,6 +31,23 @@ public enum TeamScope
     Common,
 }
 
+/// <summary>«Задания группы»: имя для команды и JSON (any | most | common) и слова для окна и страницы.</summary>
+public static class TeamScopes
+{
+    public static string Name(TeamScope scope) => scope switch { TeamScope.Most => "most", TeamScope.Common => "common", _ => "any" };
+
+    public static string Text(TeamScope scope) => scope switch { TeamScope.Most => "нужные большинству", TeamScope.Common => "только общие", _ => "любые" };
+
+    /// <summary>any | most | common (без учёта регистра); другое — null.</summary>
+    public static TeamScope? Parse(string? name) => name?.Trim().ToLowerInvariant() switch
+    {
+        "any" => TeamScope.Any, "most" => TeamScope.Most, "common" => TeamScope.Common, _ => null,
+    };
+
+    /// <summary>Число из groups.json, вписанное руками, вне положений — «любые».</summary>
+    public static TeamScope Valid(TeamScope scope) => Enum.IsDefined(typeof(TeamScope), scope) ? scope : TeamScope.Any;
+}
+
 /// <summary>
 /// Задание, которое группа не делает: не общее по «Задания группы» (<see cref="TeamScope"/>). Кому нужно (<see cref="Need"/>), у кого его
 /// нет и почему (<see cref="Lack"/>: «Бета — уже сдано…»), из скольких участников (<see cref="Of"/>).

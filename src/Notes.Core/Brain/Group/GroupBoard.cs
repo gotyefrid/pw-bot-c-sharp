@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Notes.Core.Brain.Team;
 using Notes.Core.Settings;
 
 namespace Notes.Core.Brain.Group;
@@ -91,6 +92,13 @@ public sealed class GroupBoard
         lock (_lock)
             // Границы — и для числа, вписанного в groups.json руками
             return Math.Max(GroupBook.MinGather, Math.Min(GroupBook.MaxGather, _groups.FirstOrDefault(g => g.Id.ToString() == group)?.GatherRadius ?? GroupBook.DefaultGather));
+    }
+
+    /// <summary>«Задания группы» группы <paramref name="group"/> (ключ); группы нет — «любые».</summary>
+    public TeamScope ScopeOf(string group)
+    {
+        lock (_lock)
+            return TeamScopes.Valid(_groups.FirstOrDefault(g => g.Id.ToString() == group)?.Scope ?? TeamScope.Any);
     }
 
     /// <summary>Сколько погибшему ждать воскрешения в группе <paramref name="group"/> (ключ); группы нет — по умолчанию.</summary>

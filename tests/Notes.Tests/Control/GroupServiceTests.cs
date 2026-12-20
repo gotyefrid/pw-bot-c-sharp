@@ -283,6 +283,20 @@ public class GroupServiceTests
         Assert.Equal(20, _board.GatherRadiusOf("1"));
     }
 
+    // «Задания группы»: по умолчанию «любые»; команда scope меняет, ответ и табло видят
+    [Fact]
+    public void Scope_sets_which_quests_the_group_does()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета"]), "т");
+        Assert.Equal("any", (string?)_service.Reply(null)["groups"]![0]!["scope"]);
+
+        var reply = _service.Run(new GroupRequest(GroupDo.Scope, 1, "", [], 0, Scope: Notes.Core.Brain.Team.TeamScope.Common), "т");
+
+        Assert.Equal(("common", "только общие"), ((string?)reply["groups"]![0]!["scope"], (string?)reply["groups"]![0]!["scopeText"]));
+        Assert.Contains("задания группы — только общие", (string?)reply["done"]);
+        Assert.Equal(Notes.Core.Brain.Team.TeamScope.Common, _board.ScopeOf("1"));
+    }
+
     // Ждать воскрешения: по умолчанию 60 с, 0 — не ждать, больше предела — предел
     [Fact]
     public void Revive_sets_how_long_the_dead_waits()
