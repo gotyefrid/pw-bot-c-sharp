@@ -72,6 +72,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private const float SpotTolerance = 2f;
     // Стоим под NPC (над ним), а он дальше дальности разговора по высоте — столько ждём (лестница, падение), потом встаём с причиной
     private static readonly TimeSpan HighNpcWait = TimeSpan.FromSeconds(10);
+    // Поход к NPC выше или ниже (нырок, спуск) — ждать не дольше (застрял, а водитель не заметил)
+    private static readonly TimeSpan NpcDriveWait = TimeSpan.FromSeconds(60);
     // С какого расстояния бьём скиллом; дальше — подходим до CastRange - 3
     private const float CastRange = 18f;
     // Моба цели ищем в этом радиусе; дальше — идём к местам, где они водятся
@@ -184,6 +186,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private bool _hunting;
     // С какого времени стоим под (над) NPC, а по высоте до него не достать
     private DateTime? _highSince;
+    // С какого времени ждём идущий поход у NPC выше или ниже (ныряем, спускаемся) — дольше NpcDriveWait не ждём
+    private DateTime? _npcDriveSince;
     // Поход водителя к NPC: кончился, а до разговора не дошли (стоим под ним, на его пол не дойти) — ждать и встать с причиной
     private DriveAction? _npcDrive;
     // Куда пеший поход к NPC (_npcDrive) не довёл — водитель сказал «не дойти»; NPC в снимке не на точке справочника (или чуть
@@ -1544,7 +1548,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
 
         // Под (над) NPC, а он на другом этаже (помост, балкон) — водитель ведёт на его пол; на том же (вершина скалы над нами) —
         // подождать (идём по лестнице, падаем), потом отложить: другие задания не ждут
-        if (npc is not null && npc.Offset.WithinOnFoot(Reach.Npc, NpcStop)
+        if (npc is not null && npc.Offset.WithinOnFoot(Reach.Npc, NpcStop) && !DiveTo(c, npc)
             && (w.Host.Flying == true || _npcDrive is { } drove && !c.Mine.Contains(drove)
                 || !Reach.OtherFloor(c.Land, w.Host.Position, npc.Position)))
         {
@@ -1552,8 +1556,14 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             if (_npcDrive is { } going && c.Mine.Contains(going))
             {
                 _highSince = null;
-                return true;
+                _npcDriveSince ??= c.Now;
+                if (c.Now - _npcDriveSince < NpcDriveWait)
+                    return true;
+                _npcDriveSince = null;
+                return DeferNpc(c, task, accept, what, $"{name} {(npc.Offset.Vertical > 0 ? "выше" : "ниже")} на {Math.Abs(npc.Offset.Vertical):0} м — "
+                                                       + $"не добрался за {NpcDriveWait.TotalSeconds:0} с");
             }
+            _npcDriveSince = null;
             _highSince ??= c.Now;
             if (c.Now - _highSince >= HighNpcWait)
             {
@@ -1582,6 +1592,11 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         _npcDrive = c.Mine.OfType<DriveAction>().FirstOrDefault();
         return walking;
     }
+
+    // NPC под водой под нами, а похода к нему не было (остались над ним после откладки, пришли по другому делу) — поход: водитель нырнёт
+    private bool DiveTo(BrainContext c, NpcInfo npc)
+        => _npcDrive is null && c.World.Host.Flying != true && c.Land.WaterSurface(npc.Position.X, npc.Position.Y) is { } surface
+           && surface - npc.Position.Height > Reach.NpcApproach;
 
     // К NPC не подойти — взять или сдать откладываем на RetryAfter (в группе это «не может»), делаем другие; других нет — план возьмёт
     // этот шаг «последним» и будет ждать срока
@@ -1898,7 +1913,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         _refusedTold.Clear();
         _refused.Clear();
         _mobWid = 0;
-        _highSince = null;
+        (_highSince, _npcDriveSince) = (null, null);
         (_npcDrive, _npcFailed) = (null, null);
         _zoneWait = null;
         _roomWait = null;

@@ -328,6 +328,39 @@ public class QuestBehaviorTests
         Assert.Contains(_log, e => e.Message.Contains("Наставница ниже на 10 м — не подойти, чтобы заговорить — делаю другие"));
     }
 
+    [Fact]
+    public void MentorBelow_DriveNeverEnds_DefersAfterMinute()
+    {
+        // Водитель не кончает поход (застрял, а сам не заметил): у NPC под нами ждём его не дольше минуты, потом откладываем
+        var npc = AddNpc(0x80103F91, Mentor, "Наставница", 30);
+        _world.Replace(npc, n => n with { Position = n.Position with { Height = -10 } });
+        Tick();
+        _world.Position = npc.Position with { X = npc.Position.X - 2, Height = 0 };
+        for (var i = 0; i < 230; i++)
+            Tick();
+        Assert.DoesNotContain(_log, e => e.Message.Contains("делаю другие"));
+
+        for (var i = 0; i < 20; i++)
+            Tick();
+        Assert.Null(_stopped);
+        Assert.Contains(_log, e => e.Message.Contains("Наставница ниже на 10 м — не добрался за 60 с — делаю другие"));
+    }
+
+    [Fact]
+    public void MentorUnderWaterBelowUs_NoDriveYet_DrivesToDive()
+    {
+        // Висим над Наставницей на дне озера, похода к ней не было: не ждать 10 с и откладывать, а дать поход — водитель нырнёт
+        _land = FakeLand.Flat(-12, Notes.Core.GameFiles.SceneWater.Of([new Notes.Core.GameFiles.SceneWater.Area(1, -20, -20, 2, 20, 20, 0,
+            Enumerable.Repeat((byte)1, 400).ToArray())]));
+        var npc = AddNpc(0x80103F91, Mentor, "Наставница", 2);
+        _world.Replace(npc, n => n with { Position = n.Position with { Height = -12 } });
+
+        Tick();
+        Tick();
+
+        Assert.Equal(["drive (2,0; 0,0; h -12,0) дальность 3 — Наставница"], _actions.Calls);
+    }
+
     // Помост 4 м (x 10…20, y 0…10) и пандус к нему с запада (x 0…10, y 0…4, 22°); Наставница на нём у края, мы под ней
     private void MentorOnDais()
     {
