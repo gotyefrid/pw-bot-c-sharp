@@ -1535,26 +1535,36 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             return true;
         }
 
+        // Отложено (не дойти, NPC не принял, не подойти), а других дел нет — план взял шаг «последним»: не идём заново, ждём срока
+        if (Later(c, DeferKey(task, accept)))
+        {
+            (_highSince, Status) = (null, $"задания: {what} — отложено");
+            return false;
+        }
+
         // Под (над) NPC, а он на другом этаже (помост, балкон) — водитель ведёт на его пол; на том же (вершина скалы над нами) —
-        // подождать (идём по лестнице, падаем), потом встать с причиной
+        // подождать (идём по лестнице, падаем), потом отложить: другие задания не ждут
         if (npc is not null && npc.Offset.WithinOnFoot(Reach.Npc, NpcStop)
             && (w.Host.Flying == true || _npcDrive is { } drove && !c.Mine.Contains(drove)
                 || !Reach.OtherFloor(c.Land, w.Host.Position, npc.Position)))
         {
+            // Поход ещё идёт (ныряем к NPC на дне, спускаемся) — ждём водителя, срок — с его конца
+            if (_npcDrive is { } going && c.Mine.Contains(going))
+            {
+                _highSince = null;
+                return true;
+            }
             _highSince ??= c.Now;
             if (c.Now - _highSince >= HighNpcWait)
-                return c.RequestStop($"{name} {(npc.Offset.Vertical > 0 ? "выше" : "ниже")} на {Math.Abs(npc.Offset.Vertical):0} м — "
-                                     + $"не подойти, чтобы заговорить ({what}) — останавливаюсь");
+            {
+                _highSince = null;
+                return DeferNpc(c, task, accept, what,
+                    $"{name} {(npc.Offset.Vertical > 0 ? "выше" : "ниже")} на {Math.Abs(npc.Offset.Vertical):0} м — не подойти, чтобы заговорить");
+            }
             return true;
         }
         _highSince = null;
 
-        // Отложено (не дойти, NPC не принял), а других дел нет — план взял шаг «последним»: не идём заново, ждём срока
-        if (Later(c, DeferKey(task, accept)))
-        {
-            Status = $"задания: {what} — отложено";
-            return false;
-        }
         var (spots, map) = npc is null ? Places(c, [npcTid]) : ([], null);
         var point = npc?.Position ?? (spots.Count == 0 ? null : spots.OrderBy(p => p.HorizontalDistanceTo(w.Host.Position)).First());
         if (point is null)
@@ -1564,18 +1574,25 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         // Не вышло лётом (не взлетел) — следующий поход решит «Использовать полёт», обычно пешком
         if (_npcFailed is { } failed && failed.HorizontalDistanceTo(point.Value) <= NpcFailedNear)
         {
-            (_npcFailed, _npcDrive) = (null, null);
+            _npcFailed = null;
             _unreachable.Remove(failed);
-            DriveWalk.Forget(c);
-            var why = $"не дойти до {name}";
-            c.Log.Warning($"Задания: {what} — {why} — делаю другие");
-            var key = DeferKey(task, accept);
-            (_later[key], _plan) = (new Hold(NameOf(c, key), why, c.Now + RetryAfter), null);
-            return true;
+            return DeferNpc(c, task, accept, what, $"не дойти до {name}");
         }
         var walking = DriveWalk.To(c, point.Value, new DriveOptions { Reach = Reach.NpcApproach, Near = point, What = name, Map = map });
         _npcDrive = c.Mine.OfType<DriveAction>().FirstOrDefault();
         return walking;
+    }
+
+    // К NPC не подойти — взять или сдать откладываем на RetryAfter (в группе это «не может»), делаем другие; других нет — план возьмёт
+    // этот шаг «последним» и будет ждать срока
+    private bool DeferNpc(BrainContext c, int task, bool accept, string what, string why)
+    {
+        _npcDrive = null;
+        DriveWalk.Forget(c);
+        c.Log.Warning($"Задания: {what} — {why} — делаю другие");
+        var key = DeferKey(task, accept);
+        (_later[key], _plan) = (new Hold(NameOf(c, key), why, c.Now + RetryAfter), null);
+        return true;
     }
 
     // Что откладывать у шага «к NPC»: взять — предложение (подзадание выдаёт тот же NPC, что и его родитель), сдать — само задание

@@ -290,18 +290,42 @@ public class QuestBehaviorTests
 
     // Как с кузнецом в игре: стоим над NPC (2 м по карте), а он на 10 м ниже — сервер не слышит («Служба недоступна»)
     [Fact]
-    public void MentorNearOnMapButFarBelow_WaitsThenStops()
+    public void MentorNearOnMapButFarBelow_WaitsThenDefers()
     {
+        // Подождав, задание откладываем (бот делает другие), а не останавливаемся; других нет — ждём срока, не откладывая снова
         var npc = AddNpc(0x80103F91, Mentor, "Наставница", 2);
         _world.Replace(npc, n => n with { Position = n.Position with { Height = -10 } });
 
         Tick();
         Assert.DoesNotContain("npc-hello", _actions.Calls);
 
-        for (var i = 0; i < 50 && _stopped is null; i++)
+        for (var i = 0; i < 150; i++)
             Tick();
         Assert.DoesNotContain("npc-hello", _actions.Calls);
-        Assert.Contains("ниже на 10 м", _stopped);
+        Assert.Null(_stopped);
+        Assert.Single(_log, e => e.Message.Contains("Наставница ниже на 10 м — не подойти, чтобы заговорить — делаю другие"));
+    }
+
+    [Fact]
+    public void MentorOnLakeBottom_WaitsWhileDriverDives_ThenDefers()
+    {
+        // Наставница на дне озера: доплыли до места над ней, водитель ныряет — не откладываем, пока поход идёт; кончился, а она
+        // всё ещё на 10 м ниже — через 10 с откладываем
+        var npc = AddNpc(0x80103F91, Mentor, "Наставница", 30);
+        _world.Replace(npc, n => n with { Position = n.Position with { Height = -10 } });
+        Tick();
+        Assert.Single(_actions.Calls, c => c.StartsWith("drive ("));
+
+        _world.Position = npc.Position with { X = npc.Position.X - 2, Height = 0 };
+        for (var i = 0; i < 80; i++)
+            Tick();
+        Assert.DoesNotContain(_log, e => e.Message.Contains("не подойти, чтобы заговорить"));
+
+        Driver.Finish(DriveStatus.Arrived, "ближе не встать: до цели 10,2 м");
+        for (var i = 0; i < 50; i++)
+            Tick();
+        Assert.Null(_stopped);
+        Assert.Contains(_log, e => e.Message.Contains("Наставница ниже на 10 м — не подойти, чтобы заговорить — делаю другие"));
     }
 
     // Помост 4 м (x 10…20, y 0…10) и пандус к нему с запада (x 0…10, y 0…4, 22°); Наставница на нём у края, мы под ней
@@ -327,17 +351,17 @@ public class QuestBehaviorTests
     }
 
     [Fact]
-    public void MentorOnDaisAbove_DriverCouldNotGetUp_WaitsThenStops()
+    public void MentorOnDaisAbove_DriverCouldNotGetUp_WaitsThenDefers()
     {
         MentorOnDais();
         Tick();
 
         Driver.Finish(DriveStatus.Arrived, "ближе нельзя");
-        for (var i = 0; i < 50 && _stopped is null; i++)
+        for (var i = 0; i < 50; i++)
             Tick();
 
-        Assert.Single(_actions.Calls);
-        Assert.Contains("выше на 4 м", _stopped);
+        Assert.Null(_stopped);
+        Assert.Contains(_log, e => e.Message.Contains("выше на 4 м — не подойти, чтобы заговорить — делаю другие"));
     }
 
     [Fact]
