@@ -61,19 +61,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             text => UiThread.Run(() => Selected.ChatLog.Info(text)), text => UiThread.Run(() => Selected.ChatLog.Warning(text)));
         AddTabCommand = new RelayCommand(AddTab);
         CloseTabCommand = new RelayCommand<CharacterTab>(CloseTab);
-        OpenQuestsCommand = new RelayCommand(OpenQuests);
         StartAllCommand = new RelayCommand(() => RunAll(t => t.StartCommand), () => Tabs.Any(t => t.StartCommand.CanExecute(null)));
         StopAllCommand = new RelayCommand(() => RunAll(t => t.StopCommand), () => Tabs.Any(t => t.StopCommand.CanExecute(null)));
     }
 
     /// <summary>«Старт все»: запустить ботов на всех вкладках, где клиент подключён, а бот стоит.</summary>
     public ICommand StartAllCommand { get; }
-
-    /// <summary>
-    /// Кнопка «Задания» в шапке: страница заданий окна (одна на все вкладки, вверху — выбор персонажа или группы), сразу с выбранной
-    /// вкладкой или её группой; вкладка в группе, а у кого-то режим не «Выполнение квестов» — сперва вопрос.
-    /// </summary>
-    public ICommand OpenQuestsCommand { get; }
 
     /// <summary>«Стоп все»: остановить всех работающих ботов.</summary>
     public ICommand StopAllCommand { get; }
@@ -103,12 +96,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    // «Задания»: одна кнопка. Выбранная вкладка в группе, а у кого-то из участников режим не «Выполнение квестов» — сперва вопрос, переключить
-    // ли всех (чтобы после «Старт» группа делала задания; нет — страница без переключения: журнал она читает в любом режиме). Потом —
-    // страница окна, выбор в адресе: вкладка (свободная) или её группа
-    private void OpenQuests()
+    // «Открыть настройки заданий» на вкладке «Задания»: вкладка в группе, а у кого-то из участников режим не «Выполнение квестов» — сперва
+    // вопрос, переключить ли всех (чтобы после «Старт» группа делала задания; нет — страница без переключения: журнал она читает в любом
+    // режиме). Потом — страница окна на «Настройках», выбор в адресе: вкладка (свободная) или её группа
+    private void OpenQuests(CharacterTab tab)
     {
-        if (Selected.CharacterNick is { } nick && _services.Groups.Of(nick) is { } group)
+        if (tab.CharacterNick is { } nick && _services.Groups.Of(nick) is { } group)
         {
             var tabs = group.Members.Select(n => Tabs.FirstOrDefault(t => string.Equals(t.CharacterNick, n, StringComparison.OrdinalIgnoreCase)))
                 .Where(t => t is not null).Select(t => t!).ToList();
@@ -120,16 +113,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         if (ServeQuestPage() is not { } url)
             return;
-        if (QuestPageFor.Of(Groups, Selected.CharacterNick) is { } chosen)
+        if (QuestPageFor.Of(Groups, tab.CharacterNick) is { } chosen)
             url += "?for=" + Uri.EscapeDataString(chosen);
-        Selected.WindowLog.Info($"Задания в браузере: {url}");
+        url += "#settings";
+        tab.WindowLog.Info($"Задания в браузере: {url}");
         try
         {
             System.Diagnostics.Process.Start(url);
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
-            Selected.WindowLog.Warning($"Браузер не открылся ({e.Message}) — откройте адрес сами: {url}");
+            tab.WindowLog.Warning($"Браузер не открылся ({e.Message}) — откройте адрес сами: {url}");
         }
     }
 
@@ -232,6 +226,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         tab.GroupPanel = _groupPanel;
         tab.GroupService = Groups;
         tab.AllTabs = () => Tabs;
+        tab.OpenQuestPage = OpenQuests;
         tab.PropertyChanged += TabChanged;
         Tabs.Add(tab);
         TabAdded?.Invoke(tab);

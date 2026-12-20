@@ -94,8 +94,7 @@ public sealed class GroupCardVm : ObservableObject
     private string _title = "", _summary = "", _hint = "", _warning = "", _step = "", _startText = "Старт группы";
     private Brush _tone = GroupColors.OfTone(GroupTone.Gray);
     private bool _mine, _started, _keepLeader = true;
-    private int _wait, _gather, _reviveWait;
-    private TeamScope _scope;
+    private int _wait;
 
     public GroupCardVm(GroupPanel panel, int id)
     {
@@ -144,49 +143,6 @@ public sealed class GroupCardVm : ObservableObject
         }
     }
 
-    /// <summary>«Задания группы»: положение списка (0 — любые, 1 — нужные большинству, 2 — только общие) — сразу в книгу.</summary>
-    public int ScopeIndex
-    {
-        get => (int)_scope;
-        set
-        {
-            var scope = TeamScopes.Valid((TeamScope)value);
-            if (value < 0 || scope == _scope)
-                return;
-            _scope = scope;
-            OnPropertyChanged();
-            _panel.Run(new GroupRequest(GroupDo.Scope, Id, "", [], 0, Scope: scope));
-        }
-    }
-
-    /// <summary>«Сбор перед боем, м»: правка в поле — сразу в книгу.</summary>
-    public int GatherRadius
-    {
-        get => _gather;
-        set
-        {
-            if (value == _gather || value <= 0)
-                return;
-            _gather = value;
-            OnPropertyChanged();
-            _panel.Run(new GroupRequest(GroupDo.Gather, Id, "", [], 0, Meters: value));
-        }
-    }
-
-    /// <summary>«Ждать воскрешения, с»: правка в поле — сразу в книгу (0 — не ждать).</summary>
-    public int ReviveWaitSeconds
-    {
-        get => _reviveWait;
-        set
-        {
-            if (value == _reviveWait || value < 0)
-                return;
-            _reviveWait = value;
-            OnPropertyChanged();
-            _panel.Run(new GroupRequest(GroupDo.Revive, Id, "", [], 0, Seconds: value));
-        }
-    }
-
     /// <summary>«Ждать вылетевшего, мин»: правка в поле — сразу в книгу.</summary>
     public int WaitMinutes
     {
@@ -219,21 +175,6 @@ public sealed class GroupCardVm : ObservableObject
         }
 
         Mine = currentNick is not null && info.Members.Any(m => string.Equals(m, currentNick, StringComparison.OrdinalIgnoreCase));
-        if (_gather != info.GatherRadius)
-        {
-            _gather = info.GatherRadius;
-            OnPropertyChanged(nameof(GatherRadius));
-        }
-        if (_scope != TeamScopes.Valid(info.Scope))
-        {
-            _scope = TeamScopes.Valid(info.Scope);
-            OnPropertyChanged(nameof(ScopeIndex));
-        }
-        if (_reviveWait != info.ReviveWaitSeconds)
-        {
-            _reviveWait = info.ReviveWaitSeconds;
-            OnPropertyChanged(nameof(ReviveWaitSeconds));
-        }
         if (_wait != view.WaitMinutes)
         {
             _wait = view.WaitMinutes;

@@ -199,7 +199,6 @@ public sealed class CharacterTab : ObservableObject, IDisposable
             new ClickerChoices(() => Farm.LootOptions(), () => Route.RouteOptions(), () => Farm.TargetOptions(),
                 () => PickLists.Foods(_lastWorld?.Inventory ?? []), () => PickLists.Skills(_lastWorld?.Skills ?? []),
                 () => PickLists.PartyMembers(_lastWorld), () => PickLists.PartyTargets(_lastWorld), buffs), SettingsEdited, dialogs);
-        Quests = new QuestsPanel(() => Settings, () => _lastWorld, SettingsEdited);
         Heal = new HealPanel(() => Settings, () => _lastWorld, () => _profile, SettingsEdited);
         Chat = new ChatPanel(() => _config.App.ChatNotify, () => _profile, SaveSettings, _chatLog);
         Farm.Load();
@@ -207,8 +206,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Combos.Load();
         PetSkills.Load();
         Clicker.Load();
-        Quests.Load();
         Heal.Load();
+        OpenQuestsCommand = new RelayCommand(() => OpenQuestPage?.Invoke(this));
 
         // Пока подключены, список заперт: обновление могло бы выбрать в нём не того клиента, к которому подключены
         RefreshCommand = new RelayCommand(RefreshClients, () => !IsConnected);
@@ -987,8 +986,11 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     /// <summary>Вкладка «Кликер»: сценарий — шаги по кругу, у каждого действие и условие.</summary>
     public ClickerPanel Clicker { get; }
 
-    /// <summary>Вкладка «Задания» режима «Выполнение квестов».</summary>
-    public QuestsPanel Quests { get; }
+    /// <summary>Вкладка «Задания» режима «Выполнение квестов»: «Открыть настройки заданий» — страница заданий окна на этом персонаже.</summary>
+    public ICommand OpenQuestsCommand { get; }
+
+    /// <summary>Открыть страницу заданий на вкладке «Настройки» для этой вкладки (окно; вопрос о режиме группы — там).</summary>
+    internal Action<CharacterTab>? OpenQuestPage { get; set; }
 
     /// <summary>Вкладка «Чат»: уведомления в Telegram.</summary>
     public ChatPanel Chat { get; }
@@ -1724,7 +1726,6 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Combos.Load();
         PetSkills.Load();
         Clicker.Load();
-        Quests.Load();
         Heal.Load();
         ModeChanged();
     }
