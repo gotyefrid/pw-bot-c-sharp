@@ -151,7 +151,10 @@ internal static class QuestPageState
             ["log"] = Log(tab),
         };
         if (ui.Mates.Count > 0)
+        {
             view["groupLog"] = GroupLog(ui.Mates);
+            view["groupRules"] = QuestCommand.GroupRules(ui.Mates.Select(m => (m.Nick, m.Rules)).ToList());
+        }
 
         if (world.Quests is not { } taken)
         {

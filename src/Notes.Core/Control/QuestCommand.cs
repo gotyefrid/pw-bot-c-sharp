@@ -84,6 +84,34 @@ public static class QuestCommand
     };
 
     /// <summary>
+    /// Списки правил группы одним списком для страницы «Вся группа»: never, pinned, force — <c>{name, only}</c>; <c>only</c> — у кого
+    /// из участников оно есть, если не у всех (у всех — пусто). Порядок — первого участника, у кого правило есть (лидер — первый).
+    /// </summary>
+    /// <param name="members">Участники и их настройки.</param>
+    public static JObject GroupRules(IReadOnlyList<(string Nick, QuestSettings Rules)> members)
+    {
+        JArray Merge(Func<QuestSettings, IEnumerable<string>> list)
+        {
+            var names = new List<string>();
+            foreach (var name in members.SelectMany(m => list(m.Rules)).Select(n => n.Trim()).Where(n => n.Length > 0))
+                if (!names.Any(n => n.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                    names.Add(name);
+            return new JArray(names.Select(name =>
+            {
+                var who = members.Where(m => list(m.Rules).Any(n => n.Trim().Equals(name, StringComparison.OrdinalIgnoreCase))).Select(m => m.Nick).ToList();
+                return new JObject { ["name"] = name, ["only"] = new JArray(who.Count == members.Count ? [] : who) };
+            }));
+        }
+
+        return new JObject
+        {
+            ["never"] = Merge(r => r.SkipNames),
+            ["pinned"] = Merge(r => r.PinnedNames),
+            ["force"] = Merge(r => r.ForceNames),
+        };
+    }
+
+    /// <summary>
     /// Разобрать запрос, применить и ответить. Без <c>do</c> — только <c>rules</c>, ничего не меняется. Ошибка — <see cref="ControlException"/>
     /// с понятным текстом (ничего не изменилось).
     /// </summary>

@@ -555,8 +555,20 @@
       <div class="card">
         <span class="title">Не брать никогда</span>
         <div class="row" id="skipChips" style="gap:5px;margin-top:9px"></div>
+        <div class="row" style="gap:5px;margin-top:8px">
+          <input class="name" id="neverName" placeholder="название задания">
+          <button class="btn flat" type="button" id="neverAdd">не брать</button>
+        </div>
         <div class="muted" style="font-size:12px;margin-top:8px">
-          Бот не берёт эти задания. Список общий с окном бота (вкладка «Задания»).
+          Бот не берёт эти задания. Задания, которые NPC не принимает, бот дописывает сюда сам.
+        </div>
+      </div>
+
+      <div class="card">
+        <span class="title">Пропущены сейчас</span>
+        <div class="row" id="skipNowChips" style="gap:5px;margin-top:9px"></div>
+        <div class="muted" style="font-size:12px;margin-top:8px">
+          Бот обходит эти задания, пока их не вернули в очередь (×).
         </div>
       </div>
 
@@ -572,7 +584,7 @@
         <span class="title">Закреплённые</span>
         <div class="row" id="pinChips" style="gap:5px;margin-top:9px"></div>
         <div class="muted" style="font-size:12px;margin-top:8px">
-          Делаются раньше остальных, по порядку списка: последнее закреплённое — первое. Только на этой странице.
+          Делаются раньше остальных, по порядку списка: последнее закреплённое — первое.
         </div>
       </div>
 
@@ -581,7 +593,7 @@
         <div class="row" id="forceChips" style="gap:5px;margin-top:9px"></div>
         <div class="muted" style="font-size:12px;margin-top:8px">
           Если NPC не дал, в зоне не выдали или не дойти до зоны — бот пробует снова каждые 5 минут и не бросает задание с целью,
-          которую не умеет. Только на этой странице.
+          которую не умеет.
         </div>
       </div>
 
@@ -704,6 +716,7 @@
         const j = await r.json().catch(() => ({ ok: false, error: "HTTP " + r.status }));
         showMsg(j.ok ? (j.result && j.result.done) || "Готово" : (j.error || "HTTP " + r.status), !j.ok);
         if (j.ok) await tick();
+        return j.ok;
       } catch (e) {
         showMsg("Нет связи с ботом", true);
       } finally {
@@ -1280,27 +1293,35 @@
     }
 
     // Список названий с кнопкой «×»: снять правило
+    // Список правил с крестиками: строка или {name, only} (страница «Вся группа»: only — у кого есть, если не у всех; × снимает у всех)
     function chips(id, names, kind) {
       clear($(id));
-      names.forEach(name => {
+      names.forEach(item => {
+        const name = typeof item === "string" ? item : item.name, only = (typeof item === "string" ? null : item.only) || [];
         const c = el("span", "chip", name);
+        if (only.length) c.appendChild(el("span", "muted small", "только у " + only.join(", ")));
         const x = el("button", "", "×");
         x.type = "button";
-        x.title = "Снять";
+        x.title = only.length ? "Снять у всех" : "Снять";
+        x.disabled = !!state.offline;
         x.addEventListener("click", () => send({ do: kind, name: name, on: false }, x));
         c.appendChild(x);
         $(id).appendChild(c);
       });
       if (!names.length) $(id).appendChild(el("span", "muted small", "Список пуст."));
     }
+    // Задание по номеру — номер и название из того, что есть на странице
+    function questTitle(s, id) {
+      const all = [].concat((s.plan && s.plan.steps) || [], s.taken || [], s.available || [], s.deferred || [], s.notTaken || []);
+      const found = all.find(x => (x.questId || x.id) === id);
+      return "№" + id + (found && (found.questName || found.name) ? " — " + (found.questName || found.name) : "");
+    }
     function renderSettings(s) {
       const rules = s.rules || {};
       // «Пройти сейчас»: номер и название (из того, что на странице), с кнопкой «отменить»
       clear($("nowChips"));
       if (rules.now != null) {
-        const all = [].concat((s.plan && s.plan.steps) || [], s.taken || [], s.available || [], s.deferred || [], s.notTaken || []);
-        const found = all.find(x => (x.questId || x.id) === rules.now);
-        const c = el("span", "chip", "№" + rules.now + (found && (found.questName || found.name) ? " — " + (found.questName || found.name) : ""));
+        const c = el("span", "chip", questTitle(s, rules.now));
         const x = el("button", "", "×");
         x.type = "button";
         x.title = "Отменить";
@@ -1312,10 +1333,32 @@
       }
       renderGroupSettings(s);
       renderFight(s);
-      chips("skipChips", s.skips || [], "never");
-      chips("pinChips", rules.pinned || [], "pin");
-      chips("forceChips", rules.force || [], "force");
+      clear($("skipNowChips"));
+      (rules.skipNow || []).forEach(id => {
+        const c = el("span", "chip", questTitle(s, id));
+        const x = el("button", "", "×");
+        x.type = "button";
+        x.title = "Вернуть в очередь";
+        x.disabled = !!state.offline;
+        x.addEventListener("click", () => send({ do: "skip", id: id, on: false }, x));
+        c.appendChild(x);
+        $("skipNowChips").appendChild(c);
+      });
+      if (!(rules.skipNow || []).length) $("skipNowChips").appendChild(el("span", "muted small", "Нет."));
+      // «Вся группа» — списки всех участников одним списком; выбран участник или одиночка — его списки
+      const common = !state.who && s.groupRules;
+      chips("skipChips", common ? s.groupRules.never : s.skips || [], "never");
+      chips("pinChips", common ? s.groupRules.pinned : rules.pinned || [], "pin");
+      chips("forceChips", common ? s.groupRules.force : rules.force || [], "force");
+      $("neverName").disabled = $("neverAdd").disabled = !!state.offline;
     }
+    async function addNever() {
+      const name = $("neverName").value.trim();
+      if (!name) return;
+      if (await send({ do: "never", name: name, on: true }, $("neverAdd"))) $("neverName").value = "";
+    }
+    $("neverAdd").addEventListener("click", addNever);
+    $("neverName").addEventListener("keydown", e => { if (e.key === "Enter") addNever(); });
 
     // ── Группа: полоска, общий шаг, очередь, задания всех ───────────────
     const ROLE_TONE = { need: "warn", done: "blue", help: "blue", cannot: "red", lost: "red", off: "" };
@@ -1611,8 +1654,10 @@
         box.appendChild(setRow("Персонаж не в группе", "Группы собираются на вкладке «Группа» окна бота. В группе эта страница показывает общий шаг и задания всех участников.", tag("одиночка")));
         return;
       }
-      box.appendChild(setRow("Правила — всей группе", "Кнопки у заданий ставят правило каждому участнику; только одному — выберите его в полоске сверху. Списки на этой вкладке — "
-        + (state.who || ((s.character || {}).name) || "персонажа") + ".", tag(state.who ? "только " + state.who : "всем", "blue")));
+      box.appendChild(setRow("Правила — всей группе", state.who
+        ? "Выбран " + state.who + ": кнопки и списки на этой вкладке — только его. Всей группе — «Вся группа» в полоске сверху."
+        : "Кнопки у заданий ставят правило каждому участнику; только одному — выберите его в полоске сверху. Списки ниже — всех участников: «только у …» — правило не у всех, × снимает у всех.",
+        tag(state.who ? "только " + state.who : "всем", "blue")));
       // «Задания группы»: три положения, под ними — что значит выбранное; действует на всю группу сразу
       const scope = g.scope || "any";
       const seg = el("div", "segbox");

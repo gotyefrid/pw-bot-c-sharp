@@ -190,6 +190,20 @@ public class QuestCommandTests
     }
 
     [Fact]
+    public void Group_rules_are_one_list_marking_names_not_everyone_has()
+    {
+        var alpha = new QuestSettings { SkipNames = ["Волки", "Медведи"], PinnedNames = ["Лисы"], ForceNames = [] };
+        var beta = new QuestSettings { SkipNames = [" волки", "Кабаны"], PinnedNames = ["Лисы"], ForceNames = [] };
+
+        var rules = QuestCommand.GroupRules([("Альфа", alpha), ("Бета", beta)]);
+
+        string Line(JToken t) => (string)t["name"]! + ":" + string.Join(",", t["only"]!.Select(n => (string?)n));
+        Assert.Equal(["Волки:", "Медведи:Альфа", "Кабаны:Бета"], rules["never"]!.Select(Line));
+        Assert.Equal(["Лисы:"], rules["pinned"]!.Select(Line));
+        Assert.Empty(rules["force"]!);
+    }
+
+    [Fact]
     public void Stones_keep_given_order_with_game_names_and_no_repeats()
     {
         var result = Run("""{ "do": "stones", "names": [" сапфировый камень", "Рубиновый камень", "Сапфировый камень"] }""");
