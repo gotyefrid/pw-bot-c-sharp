@@ -28,8 +28,20 @@ public static class QuestCommand
         if (request["do"] is null || request["do"]!.Type == JTokenType.Null)
             return null;
         var what = request["do"]!.Type == JTokenType.String ? (string)request["do"]! : null;
-        if (what is not ("now" or "skip" or "pin" or "never" or "force" or "order"))
+        if (what is not ("now" or "skip" or "pin" or "never" or "force" or "order" or "stones" or "chase"))
             throw new ControlException("Не понял команду");
+        if (what == "stones")
+        {
+            if (request["names"] is not JArray stones || stones.Any(n => n.Type != JTokenType.String))
+                throw new ControlException("Не понял команду: names — список камней по порядку важности");
+            return new QuestRuleCommand(what, true, null, "", stones.Select(n => ((string)n!).Trim()).ToList());
+        }
+        if (what == "chase")
+        {
+            if (request["meters"] is not { Type: JTokenType.Integer or JTokenType.Float } meters)
+                throw new ControlException("Не понял команду: meters — число метров");
+            return new QuestRuleCommand(what, true, null, "", Meters: (int)Math.Round((double)meters));
+        }
         if (what == "order")
         {
             if (request["names"] is not JArray names || names.Any(n => n.Type != JTokenType.String))
@@ -59,7 +71,7 @@ public static class QuestCommand
             ? $"у всех {written} участников"
             : $"у {written} из {written + missing.Count} участников; не записано: {string.Join(", ", missing)}";
 
-    /// <summary>Действующие правила: now, skipNow, pinned, never, force.</summary>
+    /// <summary>Действующие правила: now, skipNow, pinned, never, force, stones (камни души по важности), chase (предел погони, м).</summary>
     public static JObject Rules(QuestSettings settings, QuestOrderState orders) => new()
     {
         ["now"] = orders.Now,
@@ -67,6 +79,8 @@ public static class QuestCommand
         ["pinned"] = new JArray(settings.PinnedNames),
         ["never"] = new JArray(settings.SkipNames),
         ["force"] = new JArray(settings.ForceNames),
+        ["stones"] = new JArray(settings.StoneNames),
+        ["chase"] = settings.FightRadius,
     };
 
     /// <summary>

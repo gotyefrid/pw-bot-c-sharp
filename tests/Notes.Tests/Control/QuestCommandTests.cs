@@ -188,4 +188,44 @@ public class QuestCommandTests
         Assert.Equal(["Волки"], result.Reply["rules"]!["pinned"]!.Select(t => (string?)t));
         Assert.Equal("1|2|3", _orders.State.Fingerprint);
     }
+
+    [Fact]
+    public void Stones_keep_given_order_with_game_names_and_no_repeats()
+    {
+        var result = Run("""{ "do": "stones", "names": [" сапфировый камень", "Рубиновый камень", "Сапфировый камень"] }""");
+
+        Assert.True(result.SettingsChanged);
+        Assert.Equal(["Сапфировый камень", "Рубиновый камень"], _settings.StoneNames);
+        Assert.Equal(["Сапфировый камень", "Рубиновый камень"], result.Reply["rules"]!["stones"]!.Select(t => (string?)t));
+        Assert.False(Run("""{ "do": "stones", "names": ["Сапфировый камень", "Рубиновый камень"] }""").SettingsChanged);
+
+        Run("""{ "do": "stones", "names": [] }""");
+        Assert.Empty(_settings.StoneNames);
+    }
+
+    [Fact]
+    public void Unknown_stone_is_refused_and_list_stays()
+    {
+        _settings.StoneNames = ["Янтарный камень"];
+
+        var e = Assert.Throws<ControlException>(() => Run("""{ "do": "stones", "names": ["Рубиновый камень", "Алмаз"] }"""));
+
+        Assert.Contains("Алмаз", e.Message);
+        Assert.Equal(["Янтарный камень"], _settings.StoneNames);
+        Assert.Throws<ControlException>(() => Run("""{ "do": "stones", "names": "Рубиновый камень" }"""));
+    }
+
+    [Theory]
+    [InlineData(25, 25)]
+    [InlineData(0, 0)]
+    [InlineData(-5, 0)]
+    [InlineData(900, 500)]
+    public void Chase_limit_is_kept_within_0_to_500(int asked, int kept)
+    {
+        var result = Run($$"""{ "do": "chase", "meters": {{asked}} }""");
+
+        Assert.Equal(kept, _settings.FightRadius);
+        Assert.Equal(kept, (int)result.Reply["rules"]!["chase"]!);
+        Assert.Throws<ControlException>(() => Run("""{ "do": "chase", "meters": "много" }"""));
+    }
 }

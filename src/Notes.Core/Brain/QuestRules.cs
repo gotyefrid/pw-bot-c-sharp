@@ -66,11 +66,12 @@ public sealed class QuestOrders
 }
 
 /// <summary>
-/// Команда игрока заданию: <see cref="Do"/> — now | skip | pin | never | force | order; <see cref="Id"/> — номер задания, <see cref="Name"/> —
-/// название (пусто — нет); <see cref="Order"/> — у order: закреплённые по порядку от верха до перенесённого (пусто — сбросить порядок). Разбор запроса —
-/// <c>Control.QuestCommand</c>.
+/// Команда игрока заданию: <see cref="Do"/> — now | skip | pin | never | force | order | stones | chase; <see cref="Id"/> — номер задания,
+/// <see cref="Name"/> — название (пусто — нет); <see cref="Order"/> — у order: закреплённые по порядку от верха до перенесённого (пусто —
+/// сбросить порядок), у stones — камни души в награде по важности (пусто — не брать камни); <see cref="Meters"/> — у chase: предел
+/// погони за мобом задания (0 — без предела). Разбор запроса — <c>Control.QuestCommand</c>.
 /// </summary>
-public sealed record QuestRuleCommand(string Do, bool On, int? Id, string Name, IReadOnlyList<string>? Order = null);
+public sealed record QuestRuleCommand(string Do, bool On, int? Id, string Name, IReadOnlyList<string>? Order = null, int Meters = 0);
 
 /// <summary>Что сделала команда: текст для лога и ответа, менялись ли настройки персонажа (тогда их надо сохранить и отдать боту).</summary>
 public sealed record QuestRuleResult(string Text, bool SettingsChanged);
@@ -96,6 +97,8 @@ public static class QuestRules
     public static QuestRuleResult Apply(QuestRuleCommand command, QuestSettings settings, QuestOrders orders, Func<int, QuestInfo?> find)
     {
         var (what, on, id, name) = (command.Do, command.On, command.Id, command.Name);
+        if (what is "stones" or "chase")
+            return Fight(command, settings);
 
         var quest = id is { } known ? find(known) : null;
         // «Сейчас» и «пропустить» — по номеру; остальные — по названию (номер даёт только название)
@@ -216,6 +219,31 @@ public static class QuestRules
                 (settings.SkipNames, settings.PinnedNames, settings.ForceNames) = (skip, pinned, force);
             return new QuestRuleResult(text, changed);
         }
+    }
+
+    /// <summary>Награда и бой: камни души по важности (только из <see cref="QuestSettings.StoneChoices"/>, иначе отказ) и предел погони (0–500 м).</summary>
+    private static QuestRuleResult Fight(QuestRuleCommand command, QuestSettings settings)
+    {
+        if (command.Do == "chase")
+        {
+            var meters = Math.Max(0, Math.Min(500, command.Meters));
+            var was = settings.FightRadius;
+            settings.FightRadius = meters;
+            return new QuestRuleResult(meters == 0 ? "Предел погони: без предела" : $"Предел погони: {meters} м", meters != was);
+        }
+
+        var stones = new List<string>();
+        foreach (var asked in command.Order ?? [])
+        {
+            var stone = QuestSettings.StoneChoices.FirstOrDefault(s => Same(s, asked))
+                        ?? throw new ControlException($"Не знаю камня «{asked}»: можно {string.Join(", ", QuestSettings.StoneChoices)}");
+            if (!stones.Contains(stone))
+                stones.Add(stone);
+        }
+        var changed = !stones.SequenceEqual(settings.StoneNames);
+        if (changed)
+            settings.StoneNames = stones;
+        return new QuestRuleResult(stones.Count == 0 ? "Камни души в награде: не брать" : $"Камни души в награде: {string.Join(", ", stones)}", changed);
     }
 
     /// <summary>

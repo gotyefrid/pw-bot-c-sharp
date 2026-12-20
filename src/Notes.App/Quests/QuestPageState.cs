@@ -143,6 +143,8 @@ internal static class QuestPageState
             ["skips"] = new JArray(ui.Rules.SkipNames),
             ["fromBot"] = ui.Report is not null,
             ["rules"] = QuestCommand.Rules(ui.Rules, ui.Orders),
+            ["members"] = Members(tab.CharacterNick ?? "", ui.Rules, ui.Mates),
+            ["stoneChoices"] = new JArray(QuestSettings.StoneChoices),
             ["updated"] = DateTime.Now.ToString("HH:mm:ss"),
             ["character"] = Character(world, ui.Tab),
             ["party"] = Party(world, group),
@@ -209,7 +211,20 @@ internal static class QuestPageState
 
     // Копия правил из окна: страница читает их не в потоке окна, а окно может править их в это время
     private static QuestSettings Copy(QuestSettings q)
-        => new() { SkipNames = q.SkipNames.ToList(), PinnedNames = q.PinnedNames.ToList(), ForceNames = q.ForceNames.ToList(), StoneNames = q.StoneNames.ToList() };
+        => new()
+        {
+            SkipNames = q.SkipNames.ToList(), PinnedNames = q.PinnedNames.ToList(), ForceNames = q.ForceNames.ToList(), StoneNames = q.StoneNames.ToList(),
+            FightRadius = q.FightRadius,
+        };
+
+    // «Награда и бой»: по строке на участника (у одиночки и у выбранного участника — одна) — камни души по важности и предел погони
+    private static JArray Members(string nick, QuestSettings rules, IReadOnlyList<Mate> mates)
+        => new((mates.Count > 0 ? mates.Select(m => (m.Nick, m.Rules)) : [(nick, rules)]).Select(m => new JObject
+        {
+            ["nick"] = m.Nick,
+            ["stones"] = new JArray(m.Rules.StoneNames),
+            ["chase"] = m.Rules.FightRadius,
+        }));
 
     // Правила у задания — для кнопок и пометок на странице: сейчас, закреплено (место), пропустить сейчас, не брать, всё равно брать;
     // подземелье, если цель задания в нём

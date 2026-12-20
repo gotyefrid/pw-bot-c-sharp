@@ -170,7 +170,7 @@
   .set:first-of-type{border-top:0}
   .set .tt{font-size:12.5px;font-weight:600}
   input.num{width:64px;padding:4px 7px;border:1px solid #D5DBE5;border-radius:6px;font:inherit;font-size:12.5px;text-align:right}
-  input.name{width:220px;padding:4px 7px;border:1px solid #D5DBE5;border-radius:6px;font:inherit;font-size:12.5px}
+  input.name,select.name{width:220px;padding:4px 7px;border:1px solid #D5DBE5;border-radius:6px;font:inherit;font-size:12.5px}
   .set .d{font-size:11.5px;color:var(--muted);margin-top:1px;max-width:52ch}
   .plain{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:12px}
   .plain li{padding-left:12px;position:relative;color:#404A5E}
@@ -586,7 +586,8 @@
       </div>
 
       <div class="card">
-        <span class="title">Награда на выбор</span>
+        <span class="title">Награда и бой</span>
+        <div id="fightRows"></div>
         <div class="set">
           <div><div class="tt">Выбирает по классу</div>
             <div class="d">Своё оружие → свой тип брони → кольцо на урон → защита → уклонение.
@@ -1310,6 +1311,7 @@
         $("nowChips").appendChild(el("span", "muted small", "Нет."));
       }
       renderGroupSettings(s);
+      renderFight(s);
       chips("skipChips", s.skips || [], "never");
       chips("pinChips", rules.pinned || [], "pin");
       chips("forceChips", rules.force || [], "force");
@@ -1644,6 +1646,50 @@
         numInput(g.reviveWaitSeconds, 0, 300, v => send({ do: "revive", group: g.id, seconds: v }, null, "group"))));
       box.appendChild(setRow("Ждать вылетевшего, мин", "Группа доделывает шаг и ждёт у последнего NPC; потом идёт без него и пишет в Telegram. Меняется в окне бота, вкладка «Группа».", el("span", "chip", String(g.waitMinutes))));
       box.appendChild(setRow("Возвращать лидерство само", "После вылета игра отдаёт лидерство другому — бот возвращает его выбранному лидеру. Меняется в окне бота, вкладка «Группа».", tag(g.keepLeader ? "включено" : "выключено", g.keepLeader ? "ok" : "")));
+    }
+
+    // «Награда и бой»: строка на участника — камни души по важности (↑ — выше, × — убрать, список — добавить) и предел погони
+    function renderFight(s) {
+      const box = $("fightRows");
+      clear(box);
+      const list = s.members || [], many = list.length > 1;
+      list.forEach(m => {
+        const stones = m.stones || [];
+        const put = (names, b) => send({ do: "stones", names: names, who: m.nick }, b);
+        const row = el("div", "row");
+        row.style.gap = "5px";
+        stones.forEach((name, i) => {
+          const c = el("span", "chip", (i + 1) + ". " + name);
+          if (i > 0) {
+            const up = el("button", "", "↑");
+            up.type = "button";
+            up.title = "Важнее";
+            up.disabled = !!state.offline;
+            up.addEventListener("click", () => put(stones.slice(0, i - 1).concat([name, stones[i - 1]], stones.slice(i + 1)), up));
+            c.appendChild(up);
+          }
+          const x = el("button", "", "×");
+          x.type = "button";
+          x.title = "Не брать этот камень";
+          x.disabled = !!state.offline;
+          x.addEventListener("click", () => put(stones.filter(n => n !== name), x));
+          c.appendChild(x);
+          row.appendChild(c);
+        });
+        if (!stones.length) row.appendChild(el("span", "muted small", "камни не берёт"));
+        const rest = (s.stoneChoices || []).filter(n => stones.indexOf(n) < 0);
+        if (rest.length) {
+          const add = el("select", "name");
+          add.disabled = !!state.offline;
+          add.appendChild(el("option", "", "+ камень"));
+          rest.forEach(n => add.appendChild(el("option", "", n)));
+          add.addEventListener("change", () => { if (add.selectedIndex > 0) put(stones.concat([add.value]), null); });
+          row.appendChild(add);
+        }
+        box.appendChild(setRow((many ? m.nick + ": " : "") + "камни души", "Какой камень взять, если награда на выбор; выше — важнее.", row));
+        box.appendChild(setRow((many ? m.nick + ": " : "") + "предел погони, м", "Насколько далеко бежать за мобом задания от места, где он стоял; 0 — без предела.",
+          numInput(m.chase, 0, 500, v => send({ do: "chase", meters: v, who: m.nick }))));
+      });
     }
 
     const SCOPES = [["any", "любые"], ["most", "нужные большинству"], ["common", "только общие"]];
