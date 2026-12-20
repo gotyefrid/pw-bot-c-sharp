@@ -175,6 +175,36 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
         }
     }
 
+    /// <summary>
+    /// Всё оружие, броня и украшения справочника (для требований вещей по уровням, <see cref="Brain.Develop.StatFloor"/>): читается
+    /// раз — справочник не меняется, пока клиент запущен; не читается — пусто (и в следующий раз пробуем снова).
+    /// </summary>
+    public IReadOnlyList<GearInfo> AllGear()
+    {
+        // Окно и мозг спрашивают из разных потоков — обходить таблицу один раз
+        lock (_allGate)
+        {
+            if (_all is not null)
+                return _all;
+            var g = profile.Gear;
+            try
+            {
+                var all = new List<GearInfo>();
+                foreach (var kind in new[] { g.WeaponKind, g.ArmorKind, g.DecorationKind }.Where(k => k != 0))
+                    all.AddRange(_records.Keys(kind).Select(Wearable).OfType<GearInfo>());
+                return _all = all;
+            }
+            catch (MemoryAccessException)
+            {
+                return [];
+            }
+        }
+    }
+
+    private readonly object _allGate = new();
+
+    private IReadOnlyList<GearInfo>? _all;
+
     /// <summary>Название вещи по tid (записи с типом — <see cref="ProfileData.ItemEssences"/>, без типа — сразу за tid); null — нет.</summary>
     public string? Name(uint tid)
     {

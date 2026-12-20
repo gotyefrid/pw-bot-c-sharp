@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using Notes.Core.Memory;
 using Notes.Core.Profiles;
 
@@ -41,6 +43,37 @@ public sealed class ElementRecords(IMemory memory, GameRoots roots, ProfileData 
             return records + slot * size;
         }
         return null;
+    }
+
+    /// <summary>
+    /// Номера всех записей вида <paramref name="kind"/> — обходом всей таблицы поиска (долго: десятки тысяч чтений, звать раз на
+    /// подключение). Чтение памяти может бросить <see cref="MemoryAccessException"/>.
+    /// </summary>
+    public List<uint> Keys(uint kind)
+    {
+        var e = profile.ElementData;
+        var keys = new List<uint>();
+        if (e.Manager == 0)
+            return keys;
+        var manager = memory.ReadUInt32(roots.Base() + e.Manager);
+        var table = manager + e.Table;
+        var buckets = memory.ReadUInt32(table + e.BucketCount);
+        if (manager == 0 || buckets == 0)
+            return keys;
+        var first = MemoryBlock.Read(memory, memory.ReadUInt32(table + e.Buckets), (int)buckets * 4);
+        var nodeSize = (int)Math.Max(e.NodeKey, e.NodeKind) + 4;
+        for (uint b = 0; b < buckets; b++)
+        {
+            var node = first.UInt32(b * 4);
+            for (var i = 0; node != 0 && i < MaxChain; i++)
+            {
+                var n = MemoryBlock.Read(memory, node, nodeSize);
+                if (n.UInt32(e.NodeKind) == kind)
+                    keys.Add(n.UInt32(e.NodeKey));
+                node = n.UInt32(0);
+            }
+        }
+        return keys;
     }
 
     /// <summary>Размер записи вида <paramref name="kind"/>; 0 — не читается.</summary>
