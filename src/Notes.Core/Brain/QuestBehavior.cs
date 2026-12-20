@@ -142,8 +142,19 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private (QuestStepKind Kind, int Quest)? _current;
     // «Дойти до места» со сдачей NPC: где уже побывали (журнал этого не покажет; не засчитано — NPC не примет, тогда забываем)
     private readonly HashSet<int> _reached = [];
-    // Ресурсы, которые не выкопались (не дошли, игра не дала)
+    // Ресурсы, к которым не дойти (водитель не довёл, к виденному не вернуться)
     private readonly HashSet<uint> _badMines = [];
+    // Копание не началось (напарник копает тот же, игра не приняла): сколько раз подряд у ресурса; снова — не раньше At (DigRetry);
+    // DigTries раз подряд — ресурс не берём до срока (DigBan), идём к другим, потом снова (второй круг). Задание, где копаем, и с какого
+    // времени не выкапывается (с первой неудачи; выкопали — с нуля; последней неудачи нет дольше DigLimit — ушли к другим, тоже с нуля):
+    // дольше DigLimit — откладываем
+    private readonly Dictionary<uint, int> _digFails = [];
+    private (uint Id, DateTime At)? _digRetry;
+    private readonly Dictionary<uint, DateTime> _digBanned = [];
+    private int _digQuest;
+    private (int Quest, DateTime Since, DateTime Last)? _digFailing;
+    private const int DigTries = 3;
+    private static readonly TimeSpan DigRetry = TimeSpan.FromSeconds(5), DigBan = TimeSpan.FromMinutes(1), DigLimit = TimeSpan.FromMinutes(10);
     // Какой ресурс цели копаем (идём к нему)
     private uint _mineId;
     // Ресурс, к которому водитель довёл как мог («дошёл»: ближе нельзя — модель, куда пешком не залезть): другой этаж под ним уже не
@@ -750,13 +761,16 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private bool Empty(BrainContext c, QuestInfo quest, string where)
     {
         var title = QuestPlanner.Title(quest);
+        // Ресурс здесь не выкапывается, других мест нет — ждём, пока снова можно копать; откладывает DigLimit (Gather)
+        var digging = _digFailing is { } failing && failing.Quest == quest.Id;
         if (_empty is not { } empty || empty.Quest != quest.Id || c.Now - empty.Last > EmptyGap)
         {
             empty = (quest.Id, c.Now, c.Now);
-            c.Log.Info($"Задание {title}: дошёл к {where} — пусто, жду {SpotWait.TotalSeconds:0} с");
+            c.Log.Info(digging ? $"Задание {title}: у {where} не выкапывается, других мест нет — жду здесь и пробую снова"
+                : $"Задание {title}: дошёл к {where} — пусто, жду {SpotWait.TotalSeconds:0} с");
         }
         _empty = empty with { Last = c.Now };
-        if (c.Now - empty.Since < SpotWait)
+        if (c.Now - empty.Since < SpotWait || digging)
         {
             Status += " — жду у места";
             return true;
@@ -770,7 +784,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     }
 
     // «Собрать» предметы, которые дают ресурсы: копаем ближайший такой ресурс (подойти водителем на дальность копания, потом
-    // «копать»); рядом нет — к местам, где он есть. Не выкопался — его больше не берём
+    // «копать»); рядом нет — к местам, где он есть. Не выкопался — снова через DigRetry, DigTries раз подряд — к другим (Dug)
     private bool Gather(BrainContext c, QuestInfo quest, List<QuestTarget> items)
     {
         var w = c.World;
@@ -786,12 +800,24 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             Status += $" — копаю {digging.Item.Name}";
             return true;
         }
+        if (_digFailing is { } stale && c.Now - stale.Last >= DigLimit)
+            _digFailing = null;
+        if (_digFailing is { } failing && failing.Quest == quest.Id && c.Now - failing.Since >= DigLimit)
+        {
+            var why = $"{DigLimit.TotalMinutes:0} мин не выкапывается ни в одной точке";
+            c.Log.Warning($"Задание {QuestPlanner.Title(quest)}: {why} — откладываю на {RetryAfter.TotalMinutes:0} мин");
+            _digFailing = null;
+            _later[quest.Id] = new Hold(quest.Name, why, c.Now + RetryAfter);
+            _plan = null;
+            return true;
+        }
 
         // Выбранный ресурс держим, пока он на земле: на краю SeeRange (выше нас, путь в обход уводит дальше) иначе мечемся между
         // ним и местом из справочника. SeeRange — по горизонтали: ресурс в небе (ящики «Полет» на 87 м над местом из справочника,
         // у которого высота — земля) иначе не виден и бот висит под ним, летая к месту
         bool Far(GroundItem i) => _farMines.TryGetValue(i.Id, out var until) && c.Now < until;
-        bool Wanted(GroundItem i) => i.Kind == GroundItemKind.Resource && mines.Contains(i.Tid) && !_badMines.Contains(i.Id) && !Far(i)
+        bool Banned(GroundItem i) => _digBanned.TryGetValue(i.Id, out var until) && c.Now < until;
+        bool Wanted(GroundItem i) => i.Kind == GroundItemKind.Resource && mines.Contains(i.Tid) && !_badMines.Contains(i.Id) && !Far(i) && !Banned(i)
                                      && _mates.All(m => m.Digging != i.Id);
         var resource = w.GroundItems.FirstOrDefault(i => i.Id == _mineId && Wanted(i))
                        ?? w.GroundItems.Where(i => Wanted(i) && i.Offset.Horizontal <= SeeRange).OrderBy(i => i.Offset.Direct).FirstOrDefault();
@@ -808,9 +834,15 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             return DriveWalk.To(c, seen.At, new DriveOptions { Reach = Reach.Gather, What = seen.Name });
         else
             _mineSeen = null;
+        var noPlaces = Hint(quest.Id, mines)?.At is null && mines.All(t => _guide.Points.Of((int)t).Count == 0);
+        // Виден лишь ресурс, который не копается (DigBan), а мест в справочнике нет — ждём у него: срок выйдет — снова; откладывает DigLimit
+        if (resource is null && noPlaces && w.GroundItems.FirstOrDefault(i => mines.Contains(i.Tid) && Banned(i)) is { } banned)
+        {
+            Status += $" — {banned.Name} не копается, других мест нет, жду";
+            return true;
+        }
         // Виден лишь ресурс, к которому ближе не подойти, а мест в справочнике нет — откладываем (не стоп: «не знаю, где ресурс»)
-        if (resource is null && w.GroundItems.FirstOrDefault(i => mines.Contains(i.Tid) && Far(i)) is { } far
-            && Hint(quest.Id, mines)?.At is null && mines.All(t => _guide.Points.Of((int)t).Count == 0))
+        if (resource is null && w.GroundItems.FirstOrDefault(i => mines.Contains(i.Tid) && Far(i)) is { } far && noPlaces)
         {
             var why = $"к {far.Name} ближе не подойти, других мест нет";
             Status += $" — отложено: {why}";
@@ -844,9 +876,17 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         DriveWalk.Forget(c);
         if (c.Runner.BodyBusy(w) is not null)
             return true;
+        if (_digRetry is { } retry && retry.Id == resource.Id && c.Now < retry.At)
+        {
+            Status += $" — {resource.Name} не копается, пробую снова";
+            return true;
+        }
         var sent = c.Send(new GatherAction(resource));
         if (sent == SubmitStatus.Sent)
+        {
+            _digQuest = quest.Id;
             c.Log.Info($"Задание {QuestPlanner.Title(quest)}: копаю {resource.Name}");
+        }
         return sent is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
     }
 
@@ -1685,8 +1725,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
-        if (outcome.Action is GatherAction gather && outcome.Status != ActionStatus.Confirmed)
-            _badMines.Add(gather.Item.Id);
+        if (outcome.Action is GatherAction gather)
+            Dug(c, gather, outcome);
         // Водитель не довёл: место — больше не идём; ресурс, к которому шли, — не берём. Отказал полёт, а перс в воздухе — к цели
         // пойдём пешком (FlightChoice): не довёл ещё не он
         if (outcome is { Action: DriveAction drive, Status: ActionStatus.Rejected } && FlightChoice.WalksOn(c, outcome) is null)
@@ -1726,6 +1766,33 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         }
     }
 
+    // Итог копания: выкопали — счёт неудач с нуля. Не началось (напарник копает тот же, игра не приняла) — снова через DigRetry;
+    // DigTries раз подряд — ресурс не берём DigBan (к другим ресурсам и местам, потом второй круг). Прервали (бой) — не попытка
+    private void Dug(BrainContext c, GatherAction gather, ActionOutcome outcome)
+    {
+        var id = gather.Item.Id;
+        if (outcome.Status == ActionStatus.Confirmed)
+        {
+            _digFails.Remove(id);
+            (_digRetry, _digFailing) = (null, null);
+            return;
+        }
+        if (outcome.Status != ActionStatus.Rejected)
+            return;
+        _digFailing = _digFailing is { } f && f.Quest == _digQuest && c.Now - f.Last < DigLimit ? f with { Last = c.Now } : (_digQuest, c.Now, c.Now);
+        var tries = _digFails[id] = _digFails.TryGetValue(id, out var t) ? t + 1 : 1;
+        if (tries < DigTries)
+        {
+            _digRetry = (id, c.Now + DigRetry);
+            c.Log.Info($"{gather.Item.Name}: {outcome.Details} — пробую снова через {DigRetry.TotalSeconds:0} с ({tries + 1}/{DigTries})");
+            return;
+        }
+        _digFails.Remove(id);
+        _digRetry = null;
+        _digBanned[id] = c.Now + DigBan;
+        c.Log.Warning($"{gather.Item.Name}: не копается {DigTries} раза подряд — к другим местам, к нему — через {DigBan.TotalMinutes:0} мин");
+    }
+
     public void Reset()
     {
         _stage = Stage.Idle;
@@ -1735,6 +1802,9 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         _options.Clear();
         _reached.Clear();
         _badMines.Clear();
+        _digFails.Clear();
+        _digBanned.Clear();
+        (_digRetry, _digFailing, _digQuest) = (null, null, 0);
         _mineId = 0;
         _mineReached = 0;
         _mineLift = 0;

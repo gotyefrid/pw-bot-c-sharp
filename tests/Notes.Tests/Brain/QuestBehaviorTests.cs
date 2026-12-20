@@ -1155,6 +1155,83 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void CollectGoal_DigNotStarted_RetriesEveryFiveSecondsThreeTimesThenOtherResource()
+    {
+        // Копание не началось (напарник копает тот же, игра не приняла) — снова через 5 с, а не сразу к другому; три раза подряд —
+        // к другому ресурсу
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        HerbsGrowIn(HerbBush);
+        _world.Ground.Add(new GroundItem(1, 0xC0100001, HerbBush, GroundItemKind.Resource, new Position(2, 0, 0), "Куст трав"));
+        _world.Ground.Add(new GroundItem(2, 0xC0100002, HerbBush, GroundItemKind.Resource, new Position(30, 0, 0), "Куст трав"));
+        _world.Gather = new GatherProgress(false, 0, 0);
+
+        for (var i = 0; i < 32; i++) // 8 с: первая попытка (4,5 с) и пауза
+            Tick();
+        Assert.Equal(1, _actions.Calls.Count(c => c == "gather C0100001"));
+
+        for (var i = 0; i < 80; i++)
+            Tick();
+
+        Assert.Equal(3, _actions.Calls.Count(c => c == "gather C0100001"));
+        Assert.Contains(_log, e => e.Message == "Куст трав: стоим 4 с, а копание не началось — пробую снова через 5 с (2/3)");
+        Assert.Contains(_log, e => e.Message.StartsWith("Куст трав: не копается 3 раза подряд — к другим местам"));
+        Assert.Contains(_actions.Calls, c => c.Contains("(30,0; 0,0; h 0,0)") || c == "gather C0100002");
+        Assert.Null(_stopped);
+    }
+
+    [Fact]
+    public void CollectGoal_DigNeverStarts_WaitsAtOnlyResourceAndRetries_DefersAfterTenMinutes()
+    {
+        // Ресурс один, мест в справочнике нет: не стоп и не «пусто», а ждём у него и пробуем снова (второй круг); 10 мин ни разу — откладываем
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        HerbsGrowIn(HerbBush);
+        _world.Ground.Add(new GroundItem(1, 0xC0100001, HerbBush, GroundItemKind.Resource, new Position(2, 0, 0), "Куст трав"));
+        _world.Gather = new GatherProgress(false, 0, 0);
+
+        for (var i = 0; i < 580; i++) // 9 мин 40 с
+            Tick(1);
+        Assert.True(_actions.Calls.Count(c => c == "gather C0100001") > 3);
+        Assert.DoesNotContain(_log, e => e.Message.Contains("откладываю"));
+        Assert.Null(_stopped);
+
+        for (var i = 0; i < 40; i++)
+            Tick(1);
+        Assert.Contains(_log, e => e.Message == "Задание «Собрать травы»: 10 мин не выкапывается ни в одной точке — откладываю на 5 мин");
+    }
+
+    [Fact]
+    public void CollectGoal_DugOnce_TenMinutesCountedAgain()
+    {
+        // Выкопали — отсчёт 10 мин с нуля: неудачи до этого не в счёт
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        HerbsGrowIn(HerbBush);
+        _world.Ground.Add(new GroundItem(1, 0xC0100001, HerbBush, GroundItemKind.Resource, new Position(2, 0, 0), "Куст трав"));
+        _world.Gather = new GatherProgress(false, 0, 0);
+        for (var i = 0; i < 20 && !_log.Any(e => e.Message.Contains("(2/3)")); i++) // первая неудача
+            Tick(1);
+
+        for (var i = 0; i < 8 && _actions.Calls.Count(c => c == "gather C0100001") < 2; i++) // через 5 с — вторая попытка
+            Tick(1);
+        Assert.Equal(2, _actions.Calls.Count(c => c == "gather C0100001"));
+        _world.Gather = new GatherProgress(true, 1000, 8000); // копание пошло
+        Tick(1);
+        // Выкопали — ресурс пропал, рядом вырос новый
+        _world.Ground.RemoveAll(g => g.Id == 0xC0100001);
+        _world.Ground.Add(new GroundItem(1, 0xC0100003, HerbBush, GroundItemKind.Resource, new Position(2, 0, 0), "Куст трав"));
+        Tick(1);
+
+        _world.Gather = new GatherProgress(false, 0, 0);
+        for (var i = 0; i < 595; i++)
+            Tick(1);
+        Assert.Contains(_actions.Calls, c => c == "gather C0100003");
+        Assert.DoesNotContain(_log, e => e.Message.Contains("10 мин не выкапывается"));
+        Assert.Null(_stopped);
+    }
+
+    [Fact]
     public void CollectGoal_FarResource_DriverIntoGatherReach()
     {
         _world.Quests = [Herbs()];
