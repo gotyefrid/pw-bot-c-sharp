@@ -866,24 +866,31 @@ public class BrainScenarioTests
         Assert.Equal(10, _actions.Calls.Count(c => c == "attack"));
     }
 
-    // Обычная атака бьёт с дальности оружия: лук (20 м) — с места в 15 м, без него (или меч) — подходим на удар, 3 м
+    // Обычная атака бьёт с большего из дальности оружия и дальности от сервера минус 1 м: лук (20 м) — с места в 15 м; меч (3 м), но
+    // сервер говорит 21 (пассивка) — тоже с места; без оружия и дальности (или меч) — подходим на удар, 3 м
     [Theory]
-    [InlineData(20f, false)]
-    [InlineData(3f, true)]
-    [InlineData(null, true)]
-    public void SwordApproachesToWeaponRange(float? weapon, bool walks)
+    [InlineData(20f, null, null)]
+    [InlineData(20f, 15f, null)]
+    [InlineData(3f, 21f, null)]
+    [InlineData(10f, 13f, 12)]
+    [InlineData(12f, 10f, 12)]
+    [InlineData(3f, 3.3f, 3)]
+    [InlineData(3f, null, 3)]
+    [InlineData(null, null, 3)]
+    public void SwordApproachesToWeaponRange(float? weapon, float? server, int? walksTo)
     {
         _settings.Target.KillMobs = true;
         _settings.Combat.UseSkill = false;
         _settings.Combat.UseSword = true;
         _settings.Combat.ComeCloser = false;
         _world.WeaponRange = weapon;
+        _world.AttackRange = server;
         _world.TargetWid = _world.AddMob(0x80000001, "Волк", 15, hp: 500).Wid;
 
         Tick();
 
-        if (walks)
-            Assert.Contains(_actions.Calls, c => c.StartsWith("drive") && c.Contains("дальность 3 "));
+        if (walksTo is { } reach)
+            Assert.Contains(_actions.Calls, c => c.StartsWith("drive") && c.Contains($"дальность {reach} "));
         else
             Assert.Equal(["attack"], _actions.Calls);
     }

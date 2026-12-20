@@ -511,6 +511,8 @@ public sealed class HostOffsets
     public uint SwimSpeed { get; init; }
     /// <summary>Скорость полёта (float, м/с): базовые 5 + обычный полёт полётника (без ускорения). 0 — не найдено.</summary>
     public uint FlySpeed { get; init; }
+    /// <summary>Дальность обычной атаки (float, м): итог от сервера — оружие, прибавки скиллов и вещей, тело перса. 0 — не найдено.</summary>
+    public uint AttackRange { get; init; }
     /// <summary>Координаты: X, высота, Y — три float подряд.</summary>
     public uint Location { get; init; }
     /// <summary>Указатель на объект скилла, который кастуется сейчас (0 — не кастует); номер — по <see cref="SkillOffsets.Id"/>.</summary>

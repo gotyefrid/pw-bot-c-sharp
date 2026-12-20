@@ -493,11 +493,11 @@ public sealed class CombatBehavior(bool defendOnly = false, bool leaveDangerous 
 
     /// <summary>true — подходим (или ещё бежим), бить пока рано.</summary>
     /// <summary>
-    /// Обычная атака бьёт с дальности оружия (лук — 20 м, меч — 3 м): дальнее — с запасом 1 м, как скилл; оружия не знаем или оно
-    /// ближнее — подходим на удар (<see cref="Reach.Melee"/>, замер в игре).
+    /// Обычная атака: большее из дальности оружия (лук — 20 м, меч — 3 м) и дальности от сервера (с пассивкой лучника, бафами, вещами
+    /// и телом перса) минус запас 1 м; ничего не знаем или вышло ближе удара — подходим на удар (<see cref="Reach.Melee"/>, замер в игре).
     /// </summary>
     internal static float SwordReach(WorldState w)
-        => w.WeaponRange is { } weapon ? Math.Max(Reach.Melee, weapon - RangeMargin) : Reach.Melee;
+        => Math.Max(Reach.Melee, Math.Max(w.WeaponRange ?? 0, (w.AttackRange ?? 0) - RangeMargin));
 
     private bool ComeCloser(BrainContext c, NpcInfo mob)
     {

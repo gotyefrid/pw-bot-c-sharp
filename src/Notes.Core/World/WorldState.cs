@@ -244,6 +244,9 @@ public sealed record WorldState(
     /// <summary>Дальность атаки надетого оружия, м (с неё бьёт обычная атака: лук — далеко, меч — рядом); null — оружия нет или на этом сервере не найдено.</summary>
     public float? WeaponRange { get; init; }
 
+    /// <summary>Дальность обычной атаки от сервера, м: оружие, прибавки (пассивка лучника, бафы, вещи) и тело перса; null — не найдено.</summary>
+    public float? AttackRange { get; init; }
+
     /// <summary>Надет полётник: можно взлетать. null — не знаем (ячейка или надетые вещи не найдены для этого сервера).</summary>
     public bool? HasFlyer { get; init; }
 

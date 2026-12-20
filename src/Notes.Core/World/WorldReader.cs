@@ -102,7 +102,7 @@ public sealed class WorldReader
         var h = profile.Host;
         _hostSize = BlockSize(h.NamePointer, h.CastFlag, h.Wid, h.Level, h.Hp, h.Mp, h.MaxHp, h.MaxMp, h.TargetId, h.PetFoodCooldown,
             h.HpPotionCooldown, h.HpPotionCooldownFull, h.MpPotionCooldown, h.MpPotionCooldownFull,
-            h.Location + 8, h.Inventory, h.Bank, h.Equipment, h.QuestItems, h.Skills, h.SkillsCount, h.PassiveSkills, h.PassiveSkillsCount, h.PetManager, h.GatherTarget, h.WorkMan, h.GatherElapsed, h.GatherTotal, h.CastingSkill, h.MoveEnv, h.Sitting, h.ReviveOffer + 4, h.Exp, h.Chi, h.Money, h.StatPoints, h.Spirit, h.Stats + 16, h.Class, h.JumpCount, h.JumpSpeed, h.RunSpeed, h.SwimSpeed, h.FlySpeed);
+            h.Location + 8, h.Inventory, h.Bank, h.Equipment, h.QuestItems, h.Skills, h.SkillsCount, h.PassiveSkills, h.PassiveSkillsCount, h.PetManager, h.GatherTarget, h.WorkMan, h.GatherElapsed, h.GatherTotal, h.CastingSkill, h.MoveEnv, h.Sitting, h.ReviveOffer + 4, h.Exp, h.Chi, h.Money, h.StatPoints, h.Spirit, h.Stats + 16, h.Class, h.JumpCount, h.JumpSpeed, h.RunSpeed, h.SwimSpeed, h.FlySpeed, h.AttackRange);
         _driveHostSize = BlockSize(h.Location + 8, h.MoveEnv, h.RunSpeed, h.SwimSpeed, h.FlySpeed, h.JumpCount, h.JumpSpeed);
         var n = profile.Npc;
         // Расстояние из памяти не читаем — считаем из координат (WorldState); его смещение нужно только сверке в Probe selftest
@@ -163,6 +163,7 @@ public sealed class WorldReader
             QuestItems = Requests.Quests && _p.Host.QuestItems != 0 ? ReadInventory(Field(hostBlock, _p.Host.QuestItems), out _) : null,
             Equipment = equipment,
             WeaponRange = ReadWeaponRange(equipment),
+            AttackRange = _p.Host.AttackRange != 0 && hostBlock.Float(_p.Host.AttackRange) is var range and > 0 and < 100 ? range : null,
             HasFlyer = _p.Host.Equipment == 0 || _p.Host.FlyerSlot is not { } flyer ? null : equipment.Any(i => i.Slot == flyer),
             Attacks = ReadAttacks(world),
             Chat = ReadChat(),
