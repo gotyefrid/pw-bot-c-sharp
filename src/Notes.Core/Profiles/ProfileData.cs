@@ -256,6 +256,8 @@ public sealed class TeleportOffsets
     public uint WaypointName { get; init; }
     /// <summary>Координаты: x, высота, y (float).</summary>
     public uint WaypointPosition { get; init; }
+    /// <summary>Номер карты точки (int, как <see cref="World.MapInfo.Id"/>): координаты — этой карты. 0 — не найдено (карта точки не известна).</summary>
+    public uint WaypointMap { get; init; }
     /// <summary>В записи NPC: номер его услуги телепорта (0 — не мастер).</summary>
     public uint NpcService { get; init; }
     /// <summary>Вид записи справочника «услуга телепорта».</summary>

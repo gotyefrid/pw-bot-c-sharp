@@ -112,7 +112,7 @@ public sealed class TeleportRide
         // Плечо к выбранному мастеру — по оценке водителя, а не по прямой: долгий (мастер на плато над ущельем, 316 м по прямой — больше
         // 2 км в обход) — выбор заново (другой мастер или своим ходом). Пока водитель считает — спросить на следующем ходу
         while ((choice = TeleportPlan.Choose(w.Host.Position, goal, masters, w.Host.Money, w.Host.RunSpeed ?? NavCosts.RunSpeed, refused,
-                   out why, w.OpenWaypoints, direct, fly, _toMasters)) is { } picked && !_toMasters.ContainsKey(picked.Master.Tid))
+                   out why, w.OpenWaypoints, direct, fly, _toMasters, w.Map?.Id)) is { } picked && !_toMasters.ContainsKey(picked.Master.Tid))
         {
             if (!ToMaster(c, picked.Master, flies, out var seconds))
                 return null;

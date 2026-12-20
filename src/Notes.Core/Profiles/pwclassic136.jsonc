@@ -768,6 +768,7 @@
     "waypointSize": "0x58",
     "waypointName": "0x4",
     "waypointPosition": "0x48",
+    "waypointMap": "",
     "npcService": "0x30C",
     "serviceKind": "0x33", "destinationCount": "0x44", "destinations": "0x48", "destinationSize": "0xC", "destinationFee": "0x4",
     // Открытые точки перса (см. comeback146): [перс + 0x1560] — номера по 2 байта, [перс + 0x1564] — сколько. Код как в Comeback

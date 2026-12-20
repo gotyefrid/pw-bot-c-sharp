@@ -743,6 +743,7 @@
     "waypointSize": "0x58",
     "waypointName": "0x4",
     "waypointPosition": "0x48",
+    "waypointMap": "",
     // Номер услуги в записи NPC (справочник): проверено на 136 — у tid 3581 в +0x30C лежит 0xE04
     "npcService": "0x30C",
     "serviceKind": "0x33", "destinationCount": "0x44", "destinations": "0x48", "destinationSize": "0xC", "destinationFee": "0x4",

@@ -6,8 +6,11 @@ using Notes.Core.Profiles;
 
 namespace Notes.Core.World;
 
-/// <summary>Точка из списка мастера телепортации: <see cref="Index"/> — номер строки в его списке (его и просим у NPC).</summary>
-public sealed record TeleportPoint(int Index, int Id, string? Name, Position Position, int Fee);
+/// <summary>
+/// Точка из списка мастера телепортации: <see cref="Index"/> — номер строки в его списке (его и просим у NPC); <see cref="Map"/> — номер
+/// карты точки (<see cref="MapInfo.Id"/>, координаты — её), null — не знаем.
+/// </summary>
+public sealed record TeleportPoint(int Index, int Id, string? Name, Position Position, int Fee, int? Map = null);
 
 /// <summary>
 /// Куда ведёт мастер телепортации: по записи NPC в справочнике — номер его услуги, по нему — список точек, названия и
@@ -21,7 +24,7 @@ internal sealed class TeleportReader(IMemory memory, GameRoots roots, ProfileDat
 
     private readonly ElementRecords _records = new(memory, roots, profile);
     private readonly Dictionary<uint, IReadOnlyList<TeleportPoint>?> _byNpc = [];
-    private Dictionary<int, (string? Name, Position Position)>? _waypoints;
+    private Dictionary<int, (string? Name, Position Position, int? Map)>? _waypoints;
     private IReadOnlyList<TeleportPoint>? _all;
 
     /// <summary>Все точки телепорта игры (<see cref="TeleportPoint.Index"/> — 0, у мастера не нужен); пусто — не найдены.</summary>
@@ -33,7 +36,7 @@ internal sealed class TeleportReader(IMemory memory, GameRoots roots, ProfileDat
         {
             var list = new List<TeleportPoint>();
             foreach (var p in Waypoints())
-                list.Add(new TeleportPoint(0, p.Key, p.Value.Name, p.Value.Position, 0));
+                list.Add(new TeleportPoint(0, p.Key, p.Value.Name, p.Value.Position, 0, p.Value.Map));
             return list.Count == 0 ? list : _all = list;
         }
         catch (MemoryAccessException)
@@ -99,7 +102,7 @@ internal sealed class TeleportReader(IMemory memory, GameRoots roots, ProfileDat
             var id = memory.ReadInt32(row);
             if (id == 0 || !waypoints.TryGetValue(id, out var point))
                 continue;
-            list.Add(new TeleportPoint(i, id, point.Name, point.Position, memory.ReadInt32(row + t.DestinationFee)));
+            list.Add(new TeleportPoint(i, id, point.Name, point.Position, memory.ReadInt32(row + t.DestinationFee), point.Map));
         }
         return list;
     }
@@ -107,13 +110,13 @@ internal sealed class TeleportReader(IMemory memory, GameRoots roots, ProfileDat
     // Запись справочника по её номеру; null — нет такой
     private uint? Record(uint key, out uint kind) => _records.Find(key, out kind);
 
-    // Таблица точек игры: номер → название и координаты (не меняется — читаем один раз)
-    private Dictionary<int, (string? Name, Position Position)> Waypoints()
+    // Таблица точек игры: номер → название, координаты и карта (не меняется — читаем один раз)
+    private Dictionary<int, (string? Name, Position Position, int? Map)> Waypoints()
     {
         if (_waypoints is { } known)
             return known;
         var t = profile.Teleports;
-        var result = new Dictionary<int, (string?, Position)>();
+        var result = new Dictionary<int, (string?, Position, int?)>();
         if (roots.Waypoints() is { } at && t.WaypointSize != 0)
         {
             var array = memory.ReadUInt32(at.Table);
@@ -127,7 +130,8 @@ internal sealed class TeleportReader(IMemory memory, GameRoots roots, ProfileDat
                     var id = block.Int32(o);
                     var name = Text(block, o + t.WaypointName, t.WaypointPosition - t.WaypointName - 4);
                     var p = o + t.WaypointPosition;
-                    result[id] = (name, new Position(block.Float(p), block.Float(p + 4), block.Float(p + 8)));
+                    result[id] = (name, new Position(block.Float(p), block.Float(p + 4), block.Float(p + 8)),
+                        t.WaypointMap != 0 ? block.Int32(o + t.WaypointMap) : null);
                 }
             }
         }

@@ -50,11 +50,12 @@ public static class TeleportPlan
     /// телепорта по оценке водителя (пешком или лётом; null — нет: по прямой × <see cref="Detour"/>); <paramref name="flySpeed"/> — скорость
     /// полёта, если перс полетит (плечи длиннее <see cref="FlightChoice.MinDistance"/> — лётом, со взлётом <see cref="FlightChoice.TakeOffSeconds"/>);
     /// null — плечи бегом; <paramref name="toMasters"/> — секунды до мастеров (tid) по оценке водителя: у них плечо к мастеру — это
-    /// время, а не по прямой (мастер на плато над ущельем: 316 м по прямой — больше 2 км в обход).
+    /// время, а не по прямой (мастер на плато над ущельем: 316 м по прямой — больше 2 км в обход); <paramref name="map"/> — карта перса
+    /// (<see cref="MapInfo.Id"/>): точки других карт (Морай, подземелья — координаты там свои) не берём; null — не знаем.
     /// </summary>
     public static TeleportChoice? Choose(Position here, Position goal, IEnumerable<TeleportMaster> masters, int? money, float runSpeed,
         ICollection<int> refused, out string why, IReadOnlyCollection<int>? open = null, float? direct = null, float? flySpeed = null,
-        IReadOnlyDictionary<int, float>? toMasters = null)
+        IReadOnlyDictionary<int, float>? toMasters = null, int? map = null)
     {
         var speed = Math.Max(1f, runSpeed);
         var walk = direct ?? here.HorizontalDistanceTo(goal) * Detour / speed;
@@ -106,7 +107,7 @@ public static class TeleportPlan
         }
 
         bool Usable(TeleportPoint point, TeleportMaster of)
-            => !refused.Contains(point.Id) && (open is null || open.Contains(point.Id))
+            => !refused.Contains(point.Id) && (open is null || open.Contains(point.Id)) && (map is null || point.Map is not { } on || on == map)
                 && point.Position.HorizontalDistanceTo(of.At) >= SamePlace;
 
         if (best is null)

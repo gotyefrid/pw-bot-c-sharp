@@ -29,6 +29,26 @@ public class TeleportPlanTests
     }
 
     [Fact]
+    public void PointOnOtherMap_NotTaken()
+    {
+        // Точка у цели — на другой карте (Морай: координаты свои, совпали с мировыми у цели): её не берём; карта перса неизвестна —
+        // как раньше
+        var master = new TeleportMaster(1, "Мастер", new Position(50, 0, 0),
+        [
+            new TeleportPoint(0, 10, "Ставка на другой карте", new Position(1900, 0, 0), 200, Map: 137),
+            new TeleportPoint(1, 11, "В стороне", new Position(-1500, 0, 0), 200, Map: 1),
+        ]);
+        Assert.Null(TeleportPlan.Choose(Here, FarGoal, [master], 13000, 5, new HashSet<int>(), out var why, map: 1));
+        Assert.StartsWith("пешком", why);
+        Assert.Equal(10, TeleportPlan.Choose(Here, FarGoal, [master], 13000, 5, new HashSet<int>(), out _)!.Point.Id);
+
+        // Пересадка у мастера, чья точка у цели — на другой карте: тоже нет
+        var second = new TeleportMaster(2, "Второй", new Position(-1480, 0, 0),
+            [new TeleportPoint(0, 12, "Ставка на другой карте", new Position(1950, 0, 0), 200, Map: 137)]);
+        Assert.Null(TeleportPlan.Choose(Here, FarGoal, [master with { Points = [master.Points[1]] }, second], 13000, 5, new HashSet<int>(), out _, map: 1));
+    }
+
+    [Fact]
     public void NearGoalWalks()
     {
         // До цели 150 м: дойти быстрее, чем к мастеру и обратно от точки
