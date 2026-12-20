@@ -131,7 +131,8 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// Факты без бота — прикидка: план по правилам персонажа (<paramref name="rules"/>, <paramref name="orders"/>; <see cref="QuestRules.Plan"/>)
     /// из журнала и <paramref name="offers"/> (без NPC — как у бота, не берутся), место среди важных — по тем же правилам, все шаги «готовы»;
     /// не берётся — цели, которых бот не умеет; отложенного бота нет. <paramref name="refused"/> — коды проверки игры «можно взять» (кто
-    /// проверял). null — журнал не читали.
+    /// проверял). null — журнал не читали. Доступные берутся целиком: без проверки игры «можно взять» (<see cref="QuestOffers.Takeable"/>)
+    /// и без отсева «только с полётом» — в прикидке бывает задание, которое бот не возьмёт.
     /// </summary>
     public static QuestFacts? Estimate(WorldState w, IEnumerable<QuestInfo> offers, Func<int, QuestCard?> card,
         Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, QuestSettings rules, QuestOrders? orders, IReadOnlyDictionary<int, uint>? refused = null)

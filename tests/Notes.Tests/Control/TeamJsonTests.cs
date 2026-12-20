@@ -170,7 +170,7 @@ public class TeamJsonTests
         Assert.Equal("нет данных", (string)block["quests"]![0]!["cells"]![2]!["text"]!);
     }
 
-    // Один бот работает: его живые факты важнее прикидки; двое в заданиях — прикидка не нужна
+    // Один бот работает: его живые факты важнее прикидки, но группа не «стоит»; двое в заданиях — прикидка не нужна
     [Fact]
     public void Live_facts_win_over_estimate()
     {
@@ -180,7 +180,9 @@ public class TeamJsonTests
 
         var block = TeamJson.Build(View("Альфа", "Бета"), board, T0, estimate: guess);
 
-        Assert.True((bool)block["stand"]!);
+        Assert.False((bool)block["stand"]!);
+        Assert.Equal("estimate", (string)block["state"]!);
+        Assert.Equal(TeamJson.OnePhase, (string)block["phase"]!);
         Assert.Equal("взять «3»", (string)block["step"]!["what"]!);
         Assert.Equal([true, false], block["members"]!.Select(m => (bool)m["inQuests"]!));
 

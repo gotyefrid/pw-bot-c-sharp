@@ -25,14 +25,18 @@ public static class TeamJson
     /// <summary>Сколько шагов очереди странице: дальше — только число (у живой группы очередь бывает на 120 шагов, ~25 КБ каждую секунду).</summary>
     public const int PageQueue = 15;
 
-    /// <summary>Фаза прикидки, когда ботов группы в заданиях меньше двух, а очередь посчитана по фактам без бота.</summary>
+    /// <summary>Фаза прикидки, когда ботов группы в заданиях нет, а очередь посчитана по фактам без бота.</summary>
     public const string StandPhase = "прикидка: группа стоит — порядок можно готовить до «Старт»";
+
+    /// <summary>Фаза прикидки, когда в заданиях один бот: остальные посчитаны по фактам без бота.</summary>
+    public const string OnePhase = "прикидка: в заданиях один — общий шаг не начат";
 
     /// <summary>
     /// <c>state</c>: work | gather — группа делает шаг; hold — ждёт выпавших; stopped — остановлена (почему — в <c>phase</c>);
     /// estimate — прикидка (боты стоят или шаг ещё не выбран); idle — в заданиях меньше двух, каждый сам.
     /// <paramref name="estimate"/> — факты участников без бота (<see cref="QuestFacts.Estimate"/>): живых фактов на табло меньше двух —
-    /// очередь считается по ним (живые факты важнее), <c>stand</c> = true, <c>state</c> = estimate (или stopped).
+    /// очередь считается по ним (живые факты важнее), <c>state</c> = estimate (или stopped); <c>stand</c> («группа стоит») — только когда
+    /// живых фактов нет вовсе.
     /// <paramref name="full"/> — для страницы: очередь до <see cref="PageQueue"/> шагов и таблица заданий; иначе (ответ агенту) — очередь
     /// до <see cref="BriefQueue"/> шагов и без таблицы: у персонажей с сотней заданий она на сотни тысяч знаков. <c>queueCount</c> — сколько
     /// шагов всего.
@@ -43,8 +47,9 @@ public static class TeamJson
         var group = view.Id.ToString();
         var nicks = view.Members.Select(m => m.Nick).ToList();
         var live = team.Of(nicks, now).Where(f => f.Alive).ToList();
-        var stand = live.Count < 2 && estimate is not null;
-        var facts = stand
+        var guess = live.Count < 2 && estimate is not null;
+        var stand = guess && live.Count == 0;
+        var facts = guess
             ? nicks.Select(n => live.FirstOrDefault(f => Same(f.Nick, n)) ?? estimate!.FirstOrDefault(f => Same(f.Nick, n))).Where(f => f is not null).Select(f => f!).ToList()
             : live;
         var task = team.Current(group);
@@ -58,7 +63,7 @@ public static class TeamJson
             : hold is not null ? ("hold", $"ждём выпавших до {hold.Until.ToLocalTime():HH:mm} — новый шаг не начинаем")
             : live.Count < 2 && stopped is not null ? ("stopped", $"группа остановлена: {stopped}")
             : facts.Count < 2 ? ("idle", "в заданиях меньше двух — каждый идёт своим планом")
-            : stand ? ("estimate", StandPhase)
+            : guess ? ("estimate", stand ? StandPhase : OnePhase)
             : ("estimate", step is null ? "общих дел нет" : "прикидка: общий шаг ещё не начат");
         var at = task?.At ?? step?.Step.At;
 
