@@ -83,7 +83,7 @@ public class QuestCommandTests
     public void Group_whose_names_members_without_tab()
     {
         Assert.Equal("у всех 3 участников", QuestCommand.GroupWhose(3, []));
-        Assert.Equal("у 2 из 3 участников; не записано (вкладки в окне нет): Помощник", QuestCommand.GroupWhose(2, ["Помощник"]));
+        Assert.Equal("у 2 из 3 участников; не записано: Помощник (вкладки в окне нет)", QuestCommand.GroupWhose(2, ["Помощник (вкладки в окне нет)"]));
     }
 
     [Fact]

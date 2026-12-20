@@ -49,10 +49,12 @@ internal static class QuestPageState
                 try
                 {
                     var (nick, chosen) = QuestPageFor.Tab(groups, asked);
-                    // Страница смотрит — журнал персонажа (всех из его группы) читается и без режима «Выполнение квестов»
+                    var tab = TabOf(tabs, nick);
+                    // Страница смотрит — журнал персонажа (всех из его группы с вкладками в окне) читается и без режима «Выполнение квестов»
                     foreach (var n in groups.Book.Of(nick)?.Members ?? [nick])
-                        LeaderBoard.Shared.WantQuests(n, DateTime.UtcNow);
-                    return new Pick(choices, TabOf(tabs, nick), chosen, null);
+                        if (tabs.Any(t => string.Equals(t.CharacterNick, n, StringComparison.OrdinalIgnoreCase)))
+                            LeaderBoard.Shared.WantQuests(n, DateTime.UtcNow);
+                    return new Pick(choices, tab, chosen, null);
                 }
                 catch (ControlException e)
                 {
@@ -152,7 +154,9 @@ internal static class QuestPageState
         if (world.Quests is not { } taken)
         {
             view["ok"] = false;
-            view["problem"] = "Журнал заданий ещё не прочитан — подождите пару секунд";
+            view["problem"] = conn.QuestsKnown
+                ? "Журнал заданий ещё не прочитан — подождите пару секунд"
+                : "На этом сервере журнал заданий не читается — заданий бот не видит";
             return view;
         }
 

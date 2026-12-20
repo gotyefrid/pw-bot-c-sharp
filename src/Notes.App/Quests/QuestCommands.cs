@@ -18,8 +18,8 @@ internal static class QuestCommands
     /// <summary>
     /// Выполнить запрос <c>quest_rule</c> на вкладке (в потоке окна): ответ — <c>done</c> и <c>rules</c>. Правка настроек — как правка
     /// в окне (сохранить и отдать работающему боту). Ошибка — <see cref="ControlException"/> с понятным текстом. Персонаж в группе —
-    /// правило ставится и остальным её участникам с вкладками в этом окне (у кого задания нет — молча мимо), их ники — в <c>group</c>;
-    /// <c>"scope": "me"</c> — только этому. Порядок (<c>order</c>) — одинаковый всем; в <c>done</c> — у кого записан.
+    /// правило ставится и остальным её участникам с вкладками в этом окне (у кого задания нет — мимо), их ники — в <c>group</c>;
+    /// <c>"scope": "me"</c> — только этому. Порядок (<c>order</c>) — одинаковый всем; в <c>done</c> — у кого записан и кому нет (почему).
     /// </summary>
     /// <param name="who">Кто просит, для лога: «Страница заданий» или «Команда извне: задания».</param>
     public static JObject Rule(CharacterTab tab, JObject request, string who)
@@ -48,6 +48,8 @@ internal static class QuestCommands
             refused = e;
         }
         var group = new JArray();
+        // Кому порядок не записан — «ник (почему)»: в ответ order
+        var missing = refused is null ? new List<string>() : [$"{tab.CharacterNick} ({refused.Message})"];
         foreach (var other in tab.AllTabs().Where(t => t != tab && t.GroupId == tab.GroupId))
         {
             try
@@ -56,14 +58,16 @@ internal static class QuestCommands
                 reply ??= done;
                 group.Add(other.CharacterNick);
             }
-            catch (ControlException)
+            catch (ControlException e)
             {
                 // Задания у него нет или задания не читаются — правило не для него
+                missing.Add($"{other.CharacterNick} ({e.Message})");
             }
             catch (Exception e)
             {
                 // Своё правило уже стоит: сбой у другого участника ответ не роняет
                 other.WindowLog.Warning($"{who} (для группы): не вышло — {e.Message}");
+                missing.Add($"{other.CharacterNick} (сбой, подробности в логе)");
             }
         }
         if (reply is null)
@@ -71,8 +75,9 @@ internal static class QuestCommands
         reply["group"] = group;
         if (order)
         {
-            var missing = (tab.GroupService.Book.Of(tab.CharacterNick ?? "")?.Members ?? [])
-                .Where(m => !tab.AllTabs().Any(t => string.Equals(t.CharacterNick, m, StringComparison.OrdinalIgnoreCase))).ToList();
+            missing.AddRange((tab.GroupService.Book.Of(tab.CharacterNick ?? "")?.Members ?? [])
+                .Where(m => !tab.AllTabs().Any(t => string.Equals(t.CharacterNick, m, StringComparison.OrdinalIgnoreCase)))
+                .Select(m => $"{m} (вкладки в окне нет)"));
             reply["done"] = (string?)reply["done"] + " " + QuestCommand.GroupWhose(group.Count + (refused is null ? 1 : 0), missing);
         }
         return reply;
@@ -82,7 +87,9 @@ internal static class QuestCommands
     {
         var world = tab.Connection?.LastWorld;
         if (request["do"] is { Type: not JTokenType.Null } && request["id"] is { Type: not JTokenType.Null } && world?.Quests is null && world?.AvailableQuests is null)
-            throw new ControlException("Задания не читаются: включите режим «Выполнение квестов» и запустите бота");
+            throw new ControlException(tab.Connection is { QuestsKnown: false }
+                ? "На этом сервере журнал заданий не читается"
+                : "Журнал заданий ещё не прочитан: откройте страницу заданий (или режим «Выполнение квестов») и подождите пару секунд");
 
         var result = QuestCommand.Run(request, tab.Settings.Quests, tab.QuestOrders, id => Find(world, id));
         if (result.SettingsChanged)

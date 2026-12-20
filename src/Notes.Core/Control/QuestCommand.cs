@@ -51,12 +51,13 @@ public static class QuestCommand
     }
 
     /// <summary>
-    /// У кого записано правило группы — хвост ответа «Порядок: …»: у всех или у скольких из скольких и кому не записано (вкладки в окне нет).
+    /// У кого записано правило группы — хвост ответа «Порядок: …»: у всех или у скольких из скольких и кому не записано.
     /// </summary>
+    /// <param name="missing">Кому не записано — «ник (почему)».</param>
     public static string GroupWhose(int written, IReadOnlyCollection<string> missing)
         => missing.Count == 0
             ? $"у всех {written} участников"
-            : $"у {written} из {written + missing.Count} участников; не записано (вкладки в окне нет): {string.Join(", ", missing)}";
+            : $"у {written} из {written + missing.Count} участников; не записано: {string.Join(", ", missing)}";
 
     /// <summary>Действующие правила: now, skipNow, pinned, never, force.</summary>
     public static JObject Rules(QuestSettings settings, QuestOrderState orders) => new()
