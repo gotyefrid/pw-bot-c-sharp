@@ -161,9 +161,12 @@ public static class BotModes
             [new PartyKeeperBehavior(leaders, groups), new DeathReturnBehavior(reviveOnly: c => GroupOf(c).Length > 0, revival: revival),
              new SurvivalBehavior(), heal, new RepairBehavior(_ => null, _ => null, bagOnly: true), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(),
              new CombatBehavior(defendOnly: true), new LootBehavior(),
-             new GameDialogBehavior(closeOnly: solo), quests],
+             new GameDialogBehavior(closeOnly: solo), .. Supply(guide), quests],
             main: quests);
     }
+
+    // Добыча камней подготовленных квестов до взятия — только если у квестов сервера она есть
+    private static IBehavior[] Supply(QuestGuide guide) => guide.Prepared.Any(q => q.Craft is not null) ? [new StoneSupplyBehavior(guide)] : [];
 
     /// <summary>
     /// Следовать за главным (персонаж другой вкладки): прыгнуть, как он (хода не занимает) → выжить → «Городской портал», если его кастует главный → (прервать каст без цели) → пет → открыть счастливые билеты → бой (напавших — первыми, потом

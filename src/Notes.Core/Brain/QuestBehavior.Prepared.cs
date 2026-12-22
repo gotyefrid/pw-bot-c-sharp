@@ -39,7 +39,8 @@ public sealed partial class QuestBehavior
         if (quest.VariantAt(c.World.Host.Level) is null)
             _preparedWhy[id] = $"квест для {quest.Levels}, у персонажа {c.World.Host.Level}";
         else if (PreparedQuests.Items(quest, id, c.World).Where(i => i.Missing).ToList() is { Count: > 0 } lack)
-            _preparedWhy[id] = "не хватает: " + string.Join(", ", lack.Select(i => _guide.ItemName?.Invoke(i.Tid) ?? $"предмет {i.Tid}"));
+            _preparedWhy[id] = _guide.StoneNotes.TryGetValue(id, out var supply) ? supply
+                : "не хватает: " + string.Join(", ", lack.Select(i => _guide.ItemName?.Invoke(i.Tid) ?? $"предмет {i.Tid}"));
         return !_preparedWhy.ContainsKey(id);
     }
 }

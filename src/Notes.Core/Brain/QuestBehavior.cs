@@ -67,6 +67,18 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
 
     /// <summary>Название предмета по tid — «не хватает: …»; null — не знаем, пишем номер.</summary>
     public Func<uint, string?>? ItemName { get; init; }
+
+    /// <summary>NPC карты с услугой изготовления (номер услуги → места) — алхимики для камней; null — не знаем.</summary>
+    public Func<WorldState, int, IReadOnlyList<ServiceNpc>>? Makers { get; init; }
+
+    /// <summary>Изготовление у NPC проверено на сервере (номер услуги есть в профиле): без него камни только покупаются.</summary>
+    public bool CanMake { get; init; }
+
+    /// <summary>
+    /// Что сейчас с добычей камней строки (<see cref="StoneSupplyBehavior"/>): номер варианта → «иду к торговцу», «нужно 71 550
+    /// монет, есть 40 000»; заметка строки очереди берёт её вместо «не хватает». Один мозг — один поток.
+    /// </summary>
+    public Dictionary<int, string> StoneNotes { get; } = [];
 }
 
 /// <summary>

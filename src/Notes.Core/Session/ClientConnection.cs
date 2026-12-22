@@ -269,6 +269,7 @@ public sealed partial class ClientConnection : IDisposable
                     Card = QuestCard, Mines = Mines, Gear = gear, RewardGear = _profile.RewardGear, Orders = orders ?? new Brain.QuestOrders(),
                     Queue = queue, GroupQueue = queue is null || gate.Limited ? null : Brain.QuestQueues.Shared.OfGroup,
                     Chains = ChainsKnown && !gate.Limited ? Chains : null, Gate = gate, Prepared = prepared, ItemName = ItemName,
+                    Makers = Makers, CanMake = _profile.Packets.MakeItemService != 0,
                 },
                 // «Следовать»: только выбор награды по классу
                 BotMode.Follow => new QuestGuide(GuidePoints.Empty) { Gear = gear, RewardGear = _profile.RewardGear },
