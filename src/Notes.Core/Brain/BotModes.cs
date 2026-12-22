@@ -148,16 +148,20 @@ public static class BotModes
     // задания (шаг группы с табло); одиночка — стоп, как было
     private static BotBrain LevelUp(BrainContext context, QuestGuide guide, LeaderBoard leaders, GroupBoard groups, TeamBoard team)
     {
-        var quests = new QuestBehavior(guide, team, groups);
-        var revival = new Revival(leaders, c => groups.GroupOf(c.World.Host.Name) is { Length: > 0 } group ? groups.ReviveWaitOf(group) : TimeSpan.Zero);
+        // Публичная сборка (задания — только список): без заданий группой — ни табло, ни лекаря, смерть — как у одиночки, окна от игры
+        // только закрывать; пати сторож собирает, как в любом режиме
+        var solo = guide.Gate.Limited;
+        var quests = solo ? new QuestBehavior(guide) : new QuestBehavior(guide, team, groups);
+        string GroupOf(BrainContext c) => solo ? "" : groups.GroupOf(c.World.Host.Name);
+        var revival = new Revival(leaders, c => GroupOf(c) is { Length: > 0 } group ? groups.ReviveWaitOf(group) : TimeSpan.Zero);
         // Лечить пати — только в группе, когда в заданиях двое и больше (механика общая, включается режимом)
-        var heal = new PartyHealBehavior(leaders, c => groups.GroupOf(c.World.Host.Name) is { Length: > 0 } group
+        var heal = new PartyHealBehavior(leaders, c => GroupOf(c) is { Length: > 0 } group
                                                        && team.Of(groups.Members(group).Select(m => m.Nick), c.Now).Count >= 2);
         return new BotBrain(context,
-            [new PartyKeeperBehavior(leaders, groups), new DeathReturnBehavior(reviveOnly: c => groups.GroupOf(c.World.Host.Name).Length > 0, revival: revival),
+            [new PartyKeeperBehavior(leaders, groups), new DeathReturnBehavior(reviveOnly: c => GroupOf(c).Length > 0, revival: revival),
              new SurvivalBehavior(), heal, new RepairBehavior(_ => null, _ => null, bagOnly: true), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(),
              new CombatBehavior(defendOnly: true), new LootBehavior(),
-             new GameDialogBehavior(), quests],
+             new GameDialogBehavior(closeOnly: solo), quests],
             main: quests);
     }
 

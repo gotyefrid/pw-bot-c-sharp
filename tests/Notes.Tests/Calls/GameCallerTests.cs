@@ -1040,6 +1040,8 @@ public class GameCallerTests
         // Номер из списка — без карточки
         Assert.True(caller.NpcAcceptTask(7345).Ok);
         // Подзадание — только когда карточка прочиталась
+        Assert.False(caller.NpcReturnTask(7346).Ok);
+        caller.QuestCards = _ => null;
         Assert.Contains("карточка не прочиталась", caller.NpcReturnTask(7346).Details);
         caller.QuestCards = id => id == 7346 ? Card(7346, 7345) : null;
         Assert.True(caller.NpcReturnTask(7346).Ok);

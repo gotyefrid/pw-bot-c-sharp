@@ -246,7 +246,7 @@ public sealed partial class QuestBehavior
     {
         if (Card(id) is not { } card)
             return null;
-        if (c.Settings.Quests.Skips(card.Quest.Name))
+        if (!_guide.Gate.Limited && c.Settings.Quests.Skips(card.Quest.Name))
             return $"звено {QuestPlanner.Title(card.Quest)} в «не брать»";
         return WhereOf(id)?.Elsewhere is { } where ? $"звено {QuestPlanner.Title(card.Quest)} в другой локации ({where})" : null;
     }
@@ -400,7 +400,8 @@ public sealed partial class QuestBehavior
         // «Старт»; строки убрал игрок на ходу («Очистить», ✕) — встать: он, скорее всего, составит свою. Собрать нечего —
         // стоп, а не круг (собранное уже в очереди второй раз не берётся)
         var group = run.Group.Length > 0 && _team is not null ? run.Group : null;
-        var auto = group is null ? c.Settings.Quests.AutoGather : _groups!.AutoGatherOf(group);
+        // Публичная сборка очередь не собирает: только подготовленные квесты из вкладки «Задания»
+        var auto = !_guide.Gate.Limited && (group is null ? c.Settings.Quests.AutoGather : _groups!.AutoGatherOf(group));
         var byPlayer = run.Queue.State.Rows.Count == 0 && run.Queue.EmptiedByPlayer && _queueHadRows;
         var gathered = auto && !byPlayer;
         // В группе свой сбор — на табло сразу: новую очередь соберёт тот, кто первым дождётся, из сборов всех
@@ -480,6 +481,7 @@ public sealed partial class QuestBehavior
               + string.Join("; ", rows.Select(r => $"{ShownTitle(r.Id)} — {(notes.TryGetValue(r.Id, out var note) ? note : "делать нечего")}"))
             : queue.DoneCount > 0 ? $"Очередь пройдена: сделано строк {queue.DoneCount}"
             : auto ? "Очередь пуста"
+            : _guide.Gate.Limited ? "Квесты не выбраны — включите их на вкладке «Задания»"
             : "Очередь пуста — добавьте квесты на странице заданий (вкладка «Очередь») или включите там «Собирать автоматически по окончании»";
         return gathered && queue.Gathered is { } gather ? $"{text}. {QuestAutoFill.Text(gather)}" : text;
     }

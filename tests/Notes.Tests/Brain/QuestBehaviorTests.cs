@@ -70,6 +70,9 @@ public class QuestBehaviorTests
         _world.AddSkill(_settings.Combat.AttackSkillId);
     }
 
+    // Правило заданий режима (публичная сборка — только список)
+    private QuestGate _gate = QuestGate.Open;
+
     private IBotRunner Brain
     {
         get
@@ -86,6 +89,7 @@ public class QuestBehaviorTests
                     Masters = _masters is null ? null : _ => _masters,
                     Orders = _orders,
                     Hints = _hints,
+                    Gate = _gate,
                 }, land: _land);
             _brain.StopRequested += reason => _stopped = reason;
             return _brain;
@@ -266,6 +270,25 @@ public class QuestBehaviorTests
 
         Assert.Equal("npc-choose 0", _actions.Calls.Last());
         Assert.Single(_actions.Calls, "npc-choose 0");
+    }
+
+    // Публичная сборка: окно от игры только закрываем — ответ мог бы взять задание не из списка
+    [Fact]
+    public void PreparedOnly_GameWindowWithOneOption_Closed()
+    {
+        _gate = QuestGate.Only([KillMoths(3).Id]);
+        _world.Quests = [KillMoths(3)];
+        _points[(int)Moth] = [new Position(200, 0, 0)];
+        Tick();
+
+        _world.Quests = [KillMoths(3), new QuestInfo(2671, "В Портовый город", 2653, QuestGoals.Talk, 3377, [], [])];
+        _world.NpcDialogOpen = true;
+        _world.NpcTalk = new NpcTalk("Отправляйтесь к Портовому городу", ["Хорошо."]);
+        Tick();
+        Tick(1.1);
+
+        Assert.DoesNotContain("npc-choose 0", _actions.Calls);
+        Assert.Equal("npc-back", _actions.Calls.Last());
     }
 
     // Окно NPC в своём разговоре (взяли задание — журнал сменился) — его закрывает разговор, а не ответ «единственным вариантом»

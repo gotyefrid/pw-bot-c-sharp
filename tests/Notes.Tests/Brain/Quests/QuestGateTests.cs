@@ -48,7 +48,7 @@ public class QuestGateTests
     {
         var gate = QuestGate.Only([Jade]);
 
-        Assert.Contains("карточка не прочиталась", gate.Refusal(Part, null));
+        Assert.Contains("не из списка", gate.Refusal(Part, null));
         Assert.Contains("карточка не прочиталась", gate.Refusal(Part, _ => null));
         // Родитель не прочитался — тоже отказ, а не «можно»
         Assert.Contains("карточка не прочиталась", gate.Refusal(Inner, id => id == Inner ? _cards[Inner] : null));

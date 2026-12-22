@@ -52,16 +52,18 @@ public sealed class QuestGate
 
     /// <summary>
     /// Почему задание <paramref name="id"/> брать и сдавать нельзя; null — можно. Подзадание — по родителям из карточки
-    /// <paramref name="card"/>: карточка не прочиталась — нельзя (не проверить).
+    /// <paramref name="card"/>: карточка не прочиталась — нельзя (не проверить); карточек нет совсем — только номера списка.
     /// </summary>
     public string? Refusal(int id, Func<int, QuestCard?>? card)
     {
         if (_ids is null || _ids.Contains(id))
             return null;
+        if (card is null)
+            return $"задание {id} не из списка подготовленных квестов";
         var at = id;
         for (var depth = 0; depth < ParentDepth; depth++)
         {
-            if (card?.Invoke(at) is not { } read)
+            if (card(at) is not { } read)
                 return $"задание {id}: карточка не прочиталась — из списка ли оно, не проверить";
             at = read.Quest.ParentId;
             if (at == 0)

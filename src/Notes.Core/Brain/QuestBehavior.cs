@@ -52,6 +52,12 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
 
     /// <summary>Цепочки заданий (полная таблица игры; ещё читаются — null); null — на этом сервере их нет: строка очереди — само задание.</summary>
     public Func<QuestChains?>? Chains { get; init; }
+
+    /// <summary>
+    /// Какие задания можно (<see cref="Quests.QuestGate"/>). Ограничено списком (публичная сборка) — режим без группы, автосбора и
+    /// «не брать»: делает только очередь из подготовленных квестов.
+    /// </summary>
+    public Quests.QuestGate Gate { get; init; } = Quests.QuestGate.Open;
 }
 
 /// <summary>
@@ -565,7 +571,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     // Само задание или его родитель в списке «не брать» — уже взятое не делаем и не сдаём (игрок откажется сам
     // или оставит); выполнилось само — сдаём, если NPC по пути (QuestPlanStep.Along)
     private bool Skipped(BrainContext c, QuestInfo quest)
-        => QuestRules.Skipped(quest, c.Settings.Quests, id => ParentOf(c, id));
+        => !_guide.Gate.Limited && QuestRules.Skipped(quest, c.Settings.Quests, id => ParentOf(c, id));
 
     // Шаг не делаем: без очереди — задание в «не брать»; с очередью — делаем только её, а готовое
     // сдаём любое

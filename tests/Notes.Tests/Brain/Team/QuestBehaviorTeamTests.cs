@@ -4,6 +4,7 @@ using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain;
 using Notes.Core.Brain.Group;
+using Notes.Core.Brain.Quests;
 using Notes.Core.Brain.Team;
 using Notes.Core.GameFiles;
 using Notes.Core.Logging;
@@ -37,6 +38,8 @@ public class QuestBehaviorTeamTests
     private QuestChains? _chains;
     // Какая ступень культивации нужна «Мотылькам» (карточка); null — не нужна
     private int? _cultivation;
+    // Правило заданий режима: публичная сборка — только список (группа заданий не делает)
+    private QuestGate _gate = QuestGate.Open;
 
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
     {
@@ -99,6 +102,7 @@ public class QuestBehaviorTeamTests
             Chains = _chains is null ? null : () => _chains,
             Queue = _queued ? new QuestQueue() : null,
             GroupQueue = _queued ? _queues.OfGroup : null,
+            Gate = _gate,
         };
         var member = new Member(world, actions,
             BotModes.Create(BotMode.LevelUp,
@@ -1411,5 +1415,22 @@ public class QuestBehaviorTeamTests
 
         Assert.Contains(alpha.Log, e => e.Message.StartsWith("Задания: «Мотыльки»"));
         Assert.Null(_team.Stopped("1"));
+    }
+
+    // Публичная сборка: группа из groups.json заданий не объединяет — у каждого своя очередь, общего шага и стопа группы нет
+    [Fact]
+    public void Prepared_only_ignores_group_queue_and_board()
+    {
+        _gate = QuestGate.Only([7345]);
+        GroupQueue(1204);
+        var alpha = Add("Альфа", 0x100, Spot);
+        Add("Бета", 0x200, Spot);
+        for (var i = 0; i < 4; i++)
+            Round();
+
+        // Сторож пати в группе остаётся; заданий группой — нет
+        Assert.DoesNotContain(alpha.Log, e => e.Message.StartsWith("Группа 1: шаг"));
+        Assert.Null(_team.Current("1"));
+        Assert.Contains(alpha.Log, e => e.Message.Contains("Квесты не выбраны — включите их на вкладке «Задания»"));
     }
 }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain;
+using Notes.Core.Brain.Quests;
 using Notes.Core.GameFiles;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
@@ -28,6 +29,7 @@ public class QuestBehaviorQueueTests
     private readonly QuestOrders _orders = new();
     private readonly List<string> _alerts = [];
     private QuestChains? _chains;
+    private QuestGate _gate = QuestGate.Open;
     private FakeDriver? _driver;
     private FakeDriver Driver => _driver ??= new FakeDriver(_actions, _world);
     private string? _stopped;
@@ -63,6 +65,7 @@ public class QuestBehaviorQueueTests
                     Queue = _queue,
                     Orders = _orders,
                     Chains = () => _chains,
+                    Gate = _gate,
                 }, land: FakeLand.Flat(), alert: _alerts.Add);
             _brain.StopRequested += reason => _stopped = reason;
             return _brain;
@@ -748,5 +751,21 @@ public class QuestBehaviorQueueTests
             for (var t = 0; t < 8 && _stopped is null; t++)
                 Tick(60);
         Assert.Contains("«Потерянная память» (часть «Любовь без памяти»)", _stopped);
+    }
+
+    // Публичная сборка: галка автосбора из старых настроек не действует — пустая очередь — стоп с подсказкой про вкладку
+    [Fact]
+    public void Prepared_only_ignores_auto_gather()
+    {
+        _gate = QuestGate.Only([50]);
+        _settings.Quests.AutoGather = true;
+        _world.AvailableQuests = [Talk(50, Elder), Talk(60, Guard)];
+
+        for (var i = 0; i < 8; i++)
+            Tick(1);
+
+        Assert.Empty(_queue.State.Rows);
+        Assert.Null(Drive);
+        Assert.Equal("Квесты не выбраны — включите их на вкладке «Задания»", _stopped);
     }
 }
