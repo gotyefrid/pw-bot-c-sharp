@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Brain;
 using Notes.Core.Brain.Team;
@@ -500,5 +501,29 @@ public class TeamBoardTests
 
         QuestFacts First(string nick) => M(nick, [AtNpc(TurnIn, 1, 0), Q(Do, 2, row: 1) with { Targets = [8] }], journal: [1, 2], pos: Spot);
         Assert.Equal(TurnIn, board.Step("1", [First("Альфа"), First("Бета")], Gather, T0.AddSeconds(1), queue: 1)!.Step.Kind);
+    }
+
+    // Отставший вылетел, пока его дотягивали: его звено без него не сделать — группа ждёт его («Ждать вылетевшего»), своё следующее
+    // звено не начинает; не вернулся за это время — дальше без него (правило выпавших прежнее)
+    [Fact]
+    public void Queue_Lag_LaggardLost_GroupWaitsThenGoesOn()
+    {
+        var board = new TeamBoard();
+        var wait = TimeSpan.FromMinutes(2);
+        QuestFacts Ahead(string nick, DateTime at) => M(nick, [Q(Take, 105, row: 0) with { Link = 5 }], refused: [(100, 6)], at: at)
+            with { Links = new Dictionary<int, (int Link, int Quest)> { [0] = (5, 105) } };
+        var lag = M("Гамма", [Q(Take, 100, row: 0)], at: T0) with { Links = new Dictionary<int, (int Link, int Quest)> { [0] = (0, 100) } };
+        Assert.Equal(100, board.Step("1", [Ahead("Альфа", T0), Ahead("Бета", T0), lag], Gather, T0, [], wait, queue: 1)!.Step.Quest);
+
+        var gone = new TeamAbsent("Гамма", "нет на связи");
+        var lost = T0.AddSeconds(5);
+        Assert.Null(board.Step("1", [Ahead("Альфа", lost), Ahead("Бета", lost)], Gather, lost, [gone], wait, queue: 1));
+        Assert.Equal("Гамма (нет на связи)", board.Hold("1")!.Names);
+
+        // Двое всё это время на табло (запуск тот же) — новый шаг не начинают
+        for (var at = lost.AddSeconds(4); at < lost + wait; at = at.AddSeconds(4))
+            Assert.Null(board.Step("1", [Ahead("Альфа", at), Ahead("Бета", at)], Gather, at, [gone], wait, queue: 1));
+        var after = lost + wait;
+        Assert.Equal(105, board.Step("1", [Ahead("Альфа", after), Ahead("Бета", after)], Gather, after, [gone], wait, queue: 1)!.Step.Quest);
     }
 }

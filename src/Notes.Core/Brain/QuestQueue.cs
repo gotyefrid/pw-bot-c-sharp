@@ -286,6 +286,17 @@ public sealed class QuestQueue
     public static Func<QuestQueueRow, IReadOnlyList<int>> LinksOf(QuestChains? chains, int? cls, ICollection<int> chosen)
         => row => row.Chain && chains is not null ? chains.Path(row.Id, cls, chosen).Links : [row.Id];
 
+    /// <summary>
+    /// Звенья строки «только это» в группе: предыдущие задания по цепочке и само оно (отставшего, у кого их нет, дотягивают через них);
+    /// в цепочке его нет — только оно.
+    /// </summary>
+    public static IReadOnlyList<int> Before(QuestChains chains, int id, int? cls, ICollection<int> chosen)
+    {
+        var links = chains.Path(id, cls, chosen).Links.ToList();
+        var at = links.IndexOf(id);
+        return at < 0 ? [id] : links.Take(at + 1).ToList();
+    }
+
     /// <summary>Место звена в очереди: номер задания → строка (0 — верхняя) и звено в её цепочке; звено двух строк — у верхней.</summary>
     public static IReadOnlyDictionary<int, (int Row, int Link)> Places(IReadOnlyList<QuestQueueRow> rows, Func<QuestQueueRow, IReadOnlyList<int>> links)
     {

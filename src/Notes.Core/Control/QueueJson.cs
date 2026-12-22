@@ -138,6 +138,33 @@ public static class QueueJson
         return cells.Select(c => c is { Kind: "wait" or "stuck" } || c is { Kind: "queued" } q && Stage(q) < active).ToList();
     }
 
+    /// <summary>Номер звена строки, на котором персонаж (первое несделанное, с 0), и сколько в строке звеньев; всё сделано — null.</summary>
+    public static (int Index, int Count)? LinkIndex(QueueFacts f, QuestQueueRow row)
+    {
+        var links = (PathOf(f, row)?.Links ?? [row.Id]).ToList();
+        var at = links.FindIndex(id => !f.Done.Contains(id));
+        return at < 0 ? null : (at, links.Count);
+    }
+
+    /// <summary>
+    /// Строка-цепочка группы, где кто-то отстал на звено: отставшие — «… · звено N из M» и держат строку (их дотягивают), ушедшие вперёд —
+    /// «впереди · звено K» (ждут, своё не делают). Все на одном звене — клетки как есть, никто не отстал.
+    /// </summary>
+    public static (IReadOnlyList<QueueCell?> Cells, IReadOnlyList<bool> Lagging) Lag(IReadOnlyList<QueueCell?> cells,
+        IReadOnlyList<(int Index, int Count)?> at, IReadOnlyList<string> nicks)
+    {
+        var known = at.OfType<(int Index, int Count)>().ToList();
+        if (known.Count == 0 || known.Min(a => a.Index) == known.Max(a => a.Index))
+            return (cells, cells.Select(_ => false).ToList());
+        var first = known.Min(a => a.Index);
+        var lagging = at.Select(a => a?.Index == first).ToList();
+        var text = $"дотягиваем {string.Join(", ", nicks.Where((_, i) => lagging[i]))}: звено {first + 1} из {known[0].Count}";
+        return (cells.Select((c, i) => c is null || at[i] is not { } a ? c
+            : a.Index == first ? c with { Text = $"{c.Text} · звено {first + 1} из {a.Count}", Why = $"{text} — {c.Why}" }
+            : c with { Kind = "help", Text = $"впереди · звено {a.Index + 1}", Tone = "", Why = $"ушёл вперёд (звено {a.Index + 1}), своё не делает — {text}" }).ToList(),
+            lagging);
+    }
+
     /// <summary>Звено строки, на котором персонаж (первое несделанное); всё сделано — 0.</summary>
     public static int CurrentLink(QueueFacts f, QuestQueueRow row) => (PathOf(f, row)?.Links ?? [row.Id]).FirstOrDefault(id => !f.Done.Contains(id));
 

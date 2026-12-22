@@ -22,6 +22,8 @@ public sealed partial class QuestBehavior
         public string Group { get; init; } = "";
         public int Version { get; init; }
         public IReadOnlyCollection<int> Held { get; init; } = [];
+        // Группа: место строки, которую держу, → моё первое несделанное звено (номер в цепочке и задание) — по нему дотягивают отставшего
+        public IReadOnlyDictionary<int, (int Link, int Quest)> Links { get; init; } = new Dictionary<int, (int Link, int Quest)>();
     }
 
     // Чья очередь действовала на прошлом ходу: сменилась (вступил в группу, вышел) — её учёт с нуля
@@ -32,6 +34,8 @@ public sealed partial class QuestBehavior
     private readonly HashSet<int> _doneOnceMine = [];
 
     private QueueRun? _queueRun;
+    // Код проверки игры «не сданы предыдущие задания» (QuestRefusals)
+    private const uint NotYet = 15;
     // Сданные на прошлом снимке: «сделано» — только то, что видно два снимка подряд (пока клиент перезаходит, список бывает мусором)
     private HashSet<int> _donePrev = [];
     // Задания «по журналу» (повторяемые, дневные; на сервере без списка сданных — все): были в журнале — и с какого времени их нет
@@ -105,7 +109,14 @@ public sealed partial class QuestBehavior
         var rank = new Dictionary<int, int>();
         var linkAt = new Dictionary<int, int>();
         var held = new HashSet<int>();
+        var at = new Dictionary<int, (int Link, int Quest)>();
         var rows = new List<QueueRow>();
+        // В группе проваленное, которое игра снова не даёт, — «никогда»: дальше по строке не иду и её не держу, помогаю (на странице —
+        // «провалено»); без группы — строка застряла
+        var never = group.Length > 0
+            ? w.QuestsDone?.Where(d => d.Failed && !taken.Contains(d.Id) && w.AvailableQuests?.Any(q => q.Id == d.Id) != true && _offers?.Any(q => q.Id == d.Id) != true)
+                .Select(d => d.Id).ToHashSet() ?? []
+            : [];
         var notes = new Dictionary<int, string>();
         var state = queue.State;
         _queueHadRows |= state.Rows.Count > 0;
@@ -113,11 +124,18 @@ public sealed partial class QuestBehavior
         {
             var row = state.Rows[i];
             var path = row.Chain && chains is not null ? chains.Path(row.Id, w.Host.Class, chosen) : null;
+            // В группе у задания «только это» номера звеньев — по цепочке до него; игра не даёт его без предыдущих (или одно из них
+            // уже взято) — дотягивают через них
+            var before = group.Length > 0 && !row.Chain && chains is not null ? QuestQueue.Before(chains, row.Id, w.Host.Class, chosen) : null;
+            var order = (path?.Links ?? before ?? [row.Id]).ToList();
+            var behind = before is not null && (_refusedCodes.TryGetValue(row.Id, out var no) && no == NotYet || before.Any(id => id != row.Id && taken.Contains(id)));
             var pending = new List<int>();
-            var chain = path?.Links ?? [row.Id];
+            var chain = path?.Links ?? (behind ? before! : [row.Id]);
             // В группе звено не моего класса — не моё: делают другие, я помогаю
             foreach (var id in chain.Where(l => !done.Contains(l) && (group.Length == 0 || taken.Contains(l) || chains?.Fits(l, w.Host.Class) != false)))
             {
+                if (never.Contains(id))
+                    break;
                 // Звено в другой локации или в «не брать» обрывает цепочку; само задание строки игрок выбрал сам — делаем всегда
                 if (id != row.Id && !taken.Contains(id) && LinkStop(c, id) is { } why)
                 {
@@ -126,10 +144,13 @@ public sealed partial class QuestBehavior
                 }
                 pending.Add(id);
                 if (!rank.ContainsKey(id))
-                    (rank[id], linkAt[id]) = (i, chain.ToList().IndexOf(id));
+                    (rank[id], linkAt[id]) = (i, order.IndexOf(id));
             }
             if (group.Length > 0 && Holds(pending, taken))
+            {
                 held.Add(row.Id);
+                at[i] = (order.IndexOf(pending[0]), pending[0]);
+            }
             if (pending.Count == 0 && !notes.ContainsKey(row.Id))
             {
                 if (path is { End: QuestChainEnd.Fork } fork)
@@ -149,10 +170,10 @@ public sealed partial class QuestBehavior
         queue.Notes = notes;
         // Строк нет (пройдена, очищена, пуста при «Старт») — очередь всё равно действует: бот сдаёт готовое и встаёт (QueueIdle), а не
         // берёт задания сам
-        _queueRun = new QueueRun(queue, rank, rows) { LinkAt = linkAt, Group = group, Version = state.Version, Held = held };
+        _queueRun = new QueueRun(queue, rank, rows) { LinkAt = linkAt, Group = group, Version = state.Version, Held = held, Links = at };
         // Провалено — только если задания сейчас нет в журнале: отметка «провалено» остаётся в списке сданных и после того, как его взяли снова
-        // Игра даёт взять снова — не застряло: возьмёт заново (в группе остальные помогут и подождут)
-        foreach (var failed in w.QuestsDone?.Where(d => d.Failed && rank.ContainsKey(d.Id) && !taken.Contains(d.Id) && !queue.IsStuck(d.Id, c.Now)
+        // Игра даёт взять снова — не застряло: возьмёт заново (в группе остальные помогут и подождут); в группе не даёт — он помогает
+        foreach (var failed in w.QuestsDone?.Where(d => group.Length == 0 && d.Failed && rank.ContainsKey(d.Id) && !taken.Contains(d.Id) && !queue.IsStuck(d.Id, c.Now)
                                                         && w.AvailableQuests?.Any(q => q.Id == d.Id) != true && _offers?.Any(q => q.Id == d.Id) != true) ?? [])
             Stuck(c, failed.Id, "провалено");
     }

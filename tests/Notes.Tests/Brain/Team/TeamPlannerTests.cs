@@ -290,7 +290,7 @@ public class TeamPlannerTests
         Assert.Equal("очередь, строка 1", choice.Queue[2].Why);
     }
 
-    // Отставший на звено: в строке раньше — его звено, остальные помогают (звено уже сдали)
+    // Отставший на звено: в строке раньше — его звено, остальные помогают (звено уже сдали), своё следующее звено не берут
     [Fact]
     public void Queue_BehindOnLink_CatchesUpFirst()
     {
@@ -299,7 +299,8 @@ public class TeamPlannerTests
 
         var choice = TeamPlanner.Choose([alpha, beta], queued: true);
 
-        Assert.Equal([101, 102], choice.Queue.Select(c => c.Step.Quest));
+        Assert.Equal([101], choice.Queue.Select(c => c.Step.Quest));
+        Assert.Equal("«102»: ждёт — дотягиваем Бета: звено 2", Assert.Single(choice.Blocked).Why);
         Assert.Equal("Альфа помогает, Бета нужен", Roles(choice.Step!));
     }
 
@@ -395,15 +396,15 @@ public class TeamPlannerTests
         Assert.Equal([1], choice.Waiting);
     }
 
-    // Отставший на звено той же строки не держит следующее звено: группа сначала догоняет его
+    // «Не сданы предыдущие» у отставшего на звено той же строки строку не откладывает: группа сначала дотягивает его
     [Fact]
     public void Queue_BehindOnChain_NotBlocked()
     {
         var choice = TeamPlanner.Choose([M("Альфа", [Q(Take, 102, row: 0, link: 2)]), M("Бета", [Q(Take, 101, row: 0, link: 1)], refused: [(102, 15)])],
             queued: true);
 
-        Assert.Empty(choice.Blocked);
-        Assert.Equal([101, 102], choice.Queue.Select(c => c.Step.Quest));
+        Assert.DoesNotContain(choice.Blocked, b => b.Why.Contains("отложено"));
+        Assert.Equal([101], choice.Queue.Select(c => c.Step.Quest));
     }
 
     // Из игры (22.12): «сдаём готовое» начали с задания не из очереди, хотя верхняя строка тоже была готова. Верхняя строка — первой,
@@ -449,7 +450,142 @@ public class TeamPlannerTests
         Assert.Same(view, TeamView.Add(view, new TeamBoard(), T0));
     }
 
+    // ── Дотягиваем отставшего (решение владельца 22.12): цель строки — пройдена всеми ──
+
+    // Строка 0 — цепочка 100…109: у участника место строки → первое несделанное звено
+    private static QuestFacts L(QuestFacts m, int link) => m with { Links = new Dictionary<int, (int Link, int Quest)> { [0] = (link, 100 + link) } };
+
+    // Сдал строку целиком (или она не его) — строку не держит
+    private static QuestFacts Passed(QuestFacts m) => m with { Links = new Dictionary<int, (int Link, int Quest)>() };
+
     private static QuestFacts[] Five(Func<string, QuestFacts> one) => new[] { "Альфа", "Бета", "Гамма", "Дельта", "Эпсилон" }.Select(one).ToArray();
+
+    // Пример владельца: пятеро на звене 6, шестой звено 1 ещё не брал — группа идёт с ним брать звено 1, своё звено 6 пятеро не делают
+    [Fact]
+    public void Queue_Lag_FiveAhead_SixthNotTaken_AllPullHim()
+    {
+        var five = Five(n => L(M(n, [Q(Take, 105, row: 0, link: 5)], refused: [(100, 6)]), 5));
+        var sixth = L(M("Шестой", [Q(Take, 100, row: 0, link: 0)]), 0);
+
+        var choice = TeamPlanner.Choose([.. five, sixth], queued: true);
+
+        Assert.Equal([100], choice.Queue.Select(c => c.Step.Quest));
+        Assert.Equal(["Шестой"], choice.Step!.Needers);
+        Assert.Equal("«105»: ждёт — дотягиваем Шестой: звено 1", Assert.Single(choice.Blocked).Why);
+
+        // Дотянули до звена 6 — дальше вместе
+        var together = TeamPlanner.Choose([.. five, L(M("Шестой", [Q(Take, 105, row: 0, link: 5)]), 5)], queued: true);
+        Assert.Equal(105, together.Step!.Step.Quest);
+        Assert.Equal(6, together.Step.Needers.Count());
+        Assert.Empty(together.Blocked);
+    }
+
+    // Отставших двое на разных звеньях — с самого дальнего позади; дошёл до второго — дальше обоих вместе
+    [Fact]
+    public void Queue_Lag_TwoBehind_FarthestFirst()
+    {
+        QuestFacts At(string nick, int link) => L(M(nick, [Q(Take, 100 + link, row: 0, link: link)]), link);
+
+        var choice = TeamPlanner.Choose([At("Альфа", 5), At("Бета", 2), At("Гамма", 0)], queued: true);
+        Assert.Equal(100, choice.Step!.Step.Quest);
+        Assert.All(choice.Blocked, b => Assert.EndsWith("дотягиваем Гамма: звено 1", b.Why));
+
+        var next = TeamPlanner.Choose([At("Альфа", 5), At("Бета", 2), At("Гамма", 2)], queued: true);
+        Assert.Equal(102, next.Step!.Step.Quest);
+        Assert.Equal(["Бета", "Гамма"], next.Step.Needers);
+        Assert.Equal("«105»: ждёт — дотягиваем Бета, Гамма: звено 3", Assert.Single(next.Blocked).Why);
+    }
+
+    // Сдал раньше — не помеха: помогает, строку делают остальные
+    [Fact]
+    public void Queue_Lag_PassedEarlier_Helps()
+    {
+        var choice = TeamPlanner.Choose([L(M("Альфа", [Q(Take, 100, row: 0)]), 0), L(M("Бета", [Q(Take, 100, row: 0)]), 0),
+            Passed(M("Гамма", refused: [(100, 6)]))], queued: true);
+
+        Assert.Equal(100, choice.Step!.Step.Quest);
+        Assert.Empty(choice.Blocked);
+        Assert.Equal(TeamRoleKind.Help, choice.Step.Roles.Single(r => r.Nick == "Гамма").Kind);
+    }
+
+    // Мал уровень на его звене — строку не начинают, откладывают у всей группы с причиной; уровень подрос — строка вернулась
+    [Fact]
+    public void Queue_Lag_TooYoungNow_RowSkipped_ThenBack()
+    {
+        var five = Five(n => L(M(n, [Q(Take, 105, row: 0, link: 5)], refused: [(100, 6)]), 5));
+
+        var young = TeamPlanner.Choose([.. five, L(M("Шестой", refused: [(100, 7)]), 0)], queued: true);
+        Assert.Null(young.Step);
+        Assert.Equal("«105»: отложено у всей группы — Шестой: мал уровень (звено 1)", Assert.Single(young.Blocked).Why);
+
+        var grown = TeamPlanner.Choose([.. five, L(M("Шестой", [Q(Take, 100, row: 0)]), 0)], queued: true);
+        Assert.Equal(100, grown.Step!.Step.Quest);
+    }
+
+    // Мал уровень на дальнем звене: до него идут вместе, на нём строку откладывают
+    [Fact]
+    public void Queue_Lag_TooYoungAtFarLink_GoTogetherThenSkip()
+    {
+        QuestFacts At(string nick, int link, bool young = false)
+            => L(young ? M(nick, refused: [(100 + link, 7)]) : M(nick, [Q(Take, 100 + link, row: 0, link: link)]), link);
+
+        Assert.Equal(102, TeamPlanner.Choose([At("Альфа", 2), At("Бета", 2)], queued: true).Step!.Step.Quest);
+
+        var far = TeamPlanner.Choose([At("Альфа", 3), At("Бета", 3, young: true)], queued: true);
+        Assert.Null(far.Step);
+        Assert.Equal("«103»: отложено у всей группы — Бета: мал уровень (звено 4)", Assert.Single(far.Blocked).Why);
+    }
+
+    // Пятеро строку прошли, нужна одному: строку не отсеивают ни «Задания группы», ни «уже сдано» — пятеро помогают ему
+    [Fact]
+    public void Queue_FivePassed_OneNeeds_AllHelp()
+    {
+        var five = Five(n => Passed(M(n, refused: [(100, 6)])));
+
+        var choice = TeamPlanner.Choose([.. five, L(M("Шестой", [Q(Take, 100, row: 0)]), 0)], TeamScope.Common, queued: true);
+
+        Assert.Equal(100, choice.Step!.Step.Quest);
+        Assert.Equal(["Шестой"], choice.Step.Needers);
+        Assert.Equal(5, choice.Step.Roles.Count(r => r.Kind == TeamRoleKind.Help));
+        Assert.Empty(choice.Blocked);
+        Assert.Empty(choice.Uncommon);
+    }
+
+    // То же с цепочкой, которую пятеро прошли целиком: шестой на звене 4 — все с ним
+    [Fact]
+    public void Queue_FivePassedChain_OneOnLinkFour_AllHelp()
+    {
+        var five = Five(n => Passed(M(n, refused: [(103, 6)])));
+
+        var choice = TeamPlanner.Choose([.. five, L(M("Шестой", [Q(Do, 103, row: 0, link: 3)], journal: [103]), 3)], TeamScope.Common, queued: true);
+
+        Assert.Equal((Do, 103), (choice.Step!.Step.Kind, choice.Step.Step.Quest));
+        Assert.Equal(["Шестой"], choice.Step.Needers);
+        Assert.Empty(choice.Blocked);
+    }
+
+    // Коды игры: «никогда» (сдал, перерос, пол, класс, культивация) — он помогает, строку делают; «пока нельзя» и незнакомый код —
+    // строку откладывают у всей группы
+    [Theory]
+    [InlineData(6u, true)]
+    [InlineData(8u, true)]
+    [InlineData(12u, true)]
+    [InlineData(13u, true)]
+    [InlineData(14u, true)]
+    [InlineData(7u, false)]
+    [InlineData(9u, false)]
+    [InlineData(10u, false)]
+    [InlineData(11u, false)]
+    [InlineData(15u, false)]
+    [InlineData(17u, false)]
+    [InlineData(99u, false)]
+    public void Queue_Refusal_NeverHelps_LaterSkips(uint code, bool never)
+    {
+        var choice = TeamPlanner.Choose([M("Альфа", [Q(Take, 1, row: 0)]), M("Бета", refused: [(1, code)])], queued: true);
+
+        Assert.Equal(never, choice.Step is not null);
+        Assert.Equal(never, choice.Blocked.Count == 0);
+    }
 
     // Из игры (22.12): пятеро набрали 10/10, у шестого 6/10 — шаг «собрать»: дотягиваем его, он «нужен», пятеро «сделал»; сдают после
     [Fact]

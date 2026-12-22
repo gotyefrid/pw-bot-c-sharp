@@ -94,6 +94,12 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// </summary>
     public IReadOnlyCollection<int> Rows { get; init; } = [];
 
+    /// <summary>
+    /// Строки очереди группы, которые он держит: место строки → его первое несделанное звено (номер в цепочке строки и задание) — по
+    /// нему группа дотягивает отставшего; null — не знаем (прикидка без бота).
+    /// </summary>
+    public IReadOnlyDictionary<int, (int Link, int Quest)>? Links { get; init; }
+
     /// <summary>Живые мобы в <see cref="MobsRange"/> м от него.</summary>
     public IReadOnlyList<TeamMob> Mobs { get; init; } = [];
 

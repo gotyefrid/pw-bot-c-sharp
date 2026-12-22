@@ -252,4 +252,23 @@ public class QueueJsonTests
         Assert.True((bool?)taken[0]!["ready"]);
         Assert.Null(taken[1]!["ready"]);
     }
+
+    // Цепочка группы: отставший на звено — «… · звено 2 из 10», держит строку, в причине — кого дотягиваем; ушедшие вперёд — «впереди»
+    [Fact]
+    public void Lag_ShowsWhoIsBehindAndWhere()
+    {
+        QueueCell Cell(string text) => new("queued", text, "blue", text);
+        var (cells, lagging) = QueueJson.Lag([Cell("можно взять"), Cell("взято"), null], [(5, 10), (1, 10), null], ["Альфа", "Бета", "Гамма"]);
+
+        Assert.Equal(("help", "впереди · звено 6"), (cells[0]!.Kind, cells[0]!.Text));
+        Assert.Equal("взято · звено 2 из 10", cells[1]!.Text);
+        Assert.StartsWith("дотягиваем Бета: звено 2 из 10", cells[1]!.Why);
+        Assert.Null(cells[2]);
+        Assert.Equal([false, true, false], lagging);
+
+        // Все на одном звене — никто не отстал
+        var (same, none) = QueueJson.Lag([Cell("взято"), Cell("взято")], [(1, 10), (1, 10)], ["Альфа", "Бета"]);
+        Assert.Equal("взято", same[0]!.Text);
+        Assert.DoesNotContain(true, none);
+    }
 }

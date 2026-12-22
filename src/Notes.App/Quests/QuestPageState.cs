@@ -344,7 +344,7 @@ internal static class QuestPageState
                 item["cells"] = cells;
     }
 
-    // Статусы участников: строки очереди (у цепочки — о звене группы: звене большинства) и задания «не в очереди»
+    // Статусы участников: строки очереди (у цепочки — о звене группы: самом раннем, на нём отставших дотягивают) и задания «не в очереди»
     private static JObject CrewData(QuestQueue queue, UiState ui, IReadOnlyList<int> outside, DateTime now)
     {
         var states = ui.Crew.Select(m =>
@@ -367,8 +367,10 @@ internal static class QuestPageState
 
         JArray Cells(QuestQueueRow row, int groupLink)
         {
-            var cells = states.Select(s => s.Facts is { } f ? QueueJson.Status(f, row, s.Checks, groupLink) : null).ToList();
-            var holds = QueueJson.Holders(cells);
+            // Цепочка: кто отстал на звено — его дотягивают (держит строку), ушедшие вперёд ждут
+            var (cells, lagging) = QueueJson.Lag(states.Select(s => s.Facts is { } f ? QueueJson.Status(f, row, s.Checks, groupLink) : null).ToList(),
+                states.Select(s => s.Facts is { } f ? QueueJson.LinkIndex(f, row) : null).ToList(), states.Select(s => s.m.Nick).ToList());
+            var holds = QueueJson.Holders(cells).Select((h, n) => h || lagging[n]).ToList();
             return new JArray(cells.Select((c, n) => c is null
                 ? new JObject { ["kind"] = "off", ["text"] = "нет связи", ["tone"] = "", ["why"] = "клиент не подключён", ["hold"] = false }
                 : Cell(c, holds[n])));
@@ -388,8 +390,8 @@ internal static class QuestPageState
         var rows = new JObject();
         foreach (var row in queue.State.Rows)
         {
-            var group = states.Select(s => s.Facts is { } f ? QueueJson.CurrentLink(f, row) : 0).Where(l => l != 0).GroupBy(l => l)
-                .OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault();
+            var group = states.Select(s => s.Facts is { } f && QueueJson.LinkIndex(f, row) is { } at ? (at.Index, Link: QueueJson.CurrentLink(f, row)) : (int.MaxValue, Link: 0))
+                .OrderBy(x => x.Item1).First().Link;
             rows[row.Id.ToString()] = Cells(row, group);
         }
         var others = new JObject();

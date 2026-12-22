@@ -33,6 +33,8 @@ public class QuestBehaviorTeamTests
     private List<TeleportMaster>? _masters;
     // Карты и двери справочника мест; null — не знаем (всё в мире)
     private GameMaps? _maps;
+    // Цепочки заданий клиента; null — не читали
+    private QuestChains? _chains;
 
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
     {
@@ -63,6 +65,9 @@ public class QuestBehaviorTeamTests
     private void Group(IEnumerable<string> nicks)
         => _groups.SetGroups([new GroupInfo { Id = 1, Server = "comeback146", Members = nicks.ToList(), WaitMinutes = _waitMinutes, Scope = _scope, AutoGather = _autoGather }]);
 
+    // Задание перед «Мотыльками» по цепочке
+    private static QuestInfo Prologue() => new(1203, "Пролог", 0, QuestGoals.Kill, Elder, [new QuestTarget(Moth, 1, 0)], []) { GiverNpc = Elder };
+
     private static QuestInfo KillMoths(int done = 3) => new(1204, "Мотыльки", 0, QuestGoals.Kill, Elder, [new QuestTarget(Moth, 10, done)], []);
 
     private static NpcInfo Mob(uint wid, Position at, uint target = 0)
@@ -87,7 +92,9 @@ public class QuestBehaviorTeamTests
             points[(int)Elder] = [new Position(-30, 0, 0)];
         var guide = new QuestGuide(_maps is null ? new GuidePoints(points) : GuidePoints.OfMaps(new() { ["world"] = points }, _maps))
         {
-            Card = id => id == 1204 ? new QuestCard(KillMoths() with { GiverNpc = _queued ? Elder : 0 }) { Teamwork = _personal ? false : true } : null,
+            Card = id => id == 1204 ? new QuestCard(KillMoths() with { GiverNpc = _queued ? Elder : 0 }) { Teamwork = _personal ? false : true }
+                : id == Prologue().Id ? new QuestCard(Prologue()) : null,
+            Chains = _chains is null ? null : () => _chains,
             Queue = _queued ? new QuestQueue() : null,
             GroupQueue = _queued ? _queues.OfGroup : null,
         };
@@ -1118,10 +1125,10 @@ public class QuestBehaviorTeamTests
         Assert.Empty(queue.Gathered!.Late);
     }
 
-    // Решение владельца (22.12): группа всё делает вместе. Один провалил задание строки (в журнале его нет, взять снова нельзя) —
-    // строка откладывается у всей группы, в причине — у кого
+    // Решение владельца (22.12): провалил, а взять снова нельзя, — «никогда»: строка не застревает, он помогает, группа делает
+    // (на странице у него — «провалено»)
     [Fact]
-    public void Queue_Group_OneFailed_RowDeferredForAll()
+    public void Queue_Group_OneFailed_HeHelps_GroupDoes()
     {
         var queue = GroupQueue(1204);
         var alpha = Add("Альфа", 0x100, Spot);
@@ -1131,9 +1138,10 @@ public class QuestBehaviorTeamTests
         for (var i = 0; i < 6; i++)
             Round();
 
-        Assert.True(queue.IsStuck(1204, alpha.World.Time));
-        Assert.Equal("у Бета: провалено", queue.Stuck[1204].Why);
-        Assert.Null(_team.Current("1"));
+        Assert.False(queue.IsStuck(1204, alpha.World.Time));
+        var task = _team.Current("1")!;
+        Assert.Equal(1204, task.Step.Quest);
+        Assert.Equal(TeamRoleKind.Help, task.RoleOf("Бета")!.Kind);
     }
 
     // Провалил, но игра даёт взять снова — не застряло: он берёт, остальные ждут
@@ -1153,5 +1161,27 @@ public class QuestBehaviorTeamTests
         var task = _team.Current("1")!;
         Assert.Equal((QuestStepKind.Take, 1204), (task.Step.Kind, task.Step.Quest));
         Assert.Equal(["Бета"], task.Candidate.Needers);
+    }
+
+    // Строка «только это», а у Беты не сдано прошлое задание (игра: «не сданы предыдущие») — группа дотягивает его через прошлое:
+    // шаг — Бете взять «Пролог», Альфа своё задание строки пока не делает и не сдаёт
+    [Fact]
+    public void Queue_Group_OnlyThis_PullsThroughPrevious()
+    {
+        _chains = new QuestChains([new QuestLink(1203, 1204, [], 0, []), new QuestLink(1204, 0, [1203], 0, [])]);
+        var queue = GroupQueue(1204);
+        var alpha = Add("Альфа", 0x100, Spot);
+        var beta = Add("Бета", 0x200, Spot, quest: false);
+        alpha.World.QuestsDone = [new QuestDone(1203, false)];
+        beta.World.QuestsDone = [];
+        beta.World.AvailableQuests = [Prologue()];
+        beta.Actions.QuestCheckAnswers[1204] = 15;
+        for (var i = 0; i < 6; i++)
+            Round();
+
+        var task = _team.Current("1")!;
+        Assert.Equal((QuestStepKind.Take, 1203), (task.Step.Kind, task.Step.Quest));
+        Assert.Equal(TeamRoleKind.Need, task.RoleOf("Бета")!.Kind);
+        Assert.False(queue.IsStuck(1204, alpha.World.Time));
     }
 }
