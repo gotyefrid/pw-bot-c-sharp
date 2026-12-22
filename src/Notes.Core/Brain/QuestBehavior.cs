@@ -1468,12 +1468,18 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         return takeable.Where(q => q.GiverNpc != 0 && (flies || !_guide.Hints.Any(h => h.Quest == q.Id && h.FlightOnly))).ToList();
     }
 
-    // Не дали: больше не просим в этот запуск, а «всё равно брать» — повторим через RetryAfter. Причина — для страницы
+    // Не дали: больше не просим в этот запуск, а «всё равно брать» — повторим через RetryAfter. Причина — для страницы. Из очереди —
+    // строка застряла: повтор через 5 мин снимет и этот отказ
     private void Refuse(BrainContext c, int id, string why)
     {
         var name = NameOf(c, id);
         _refused[id] = new Hold(name, why, name.Length > 0 && c.Settings.Quests.Forces(name) ? c.Now + RetryAfter : null);
         _plan = null;
+        if (QueueLinkOf(c, DeferKey(id, accept: true)) is { } link)
+        {
+            _refused[link] = _refused[id];
+            Stuck(c, link, why);
+        }
     }
 
     private string NameOf(BrainContext c, int id)

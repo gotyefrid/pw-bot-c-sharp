@@ -365,4 +365,53 @@ public class QuestBehaviorQueueTests
         Assert.Equal("NPC не принимает сдачу (3 раза)", _queue.Stuck[50].Why);
         Assert.Null(_stopped);
     }
+
+    // NPC трижды не дал задание из очереди: строка застряла (через 5 мин — снова), бот идёт к следующей
+    [Fact]
+    public void Take_refused_three_times_is_stuck_and_next_row_goes_on()
+    {
+        Talk(50, Elder);
+        Talk(60, Guard);
+        AddNpc(0x801000FD, Elder, "Старейшина", 2);
+        Add(50);
+        Add(60);
+
+        for (var i = 0; i < 3; i++)
+        {
+            Tick();
+            Tick(1.1);
+            Tick(4.1);
+        }
+        for (var i = 0; i < 3; i++)
+            Tick(1);
+
+        Assert.Equal(3, _actions.Calls.Count(c => c == "accept-task 50"));
+        Assert.Equal("NPC не дал 3 раза", _queue.Stuck[50].Why);
+        Assert.Contains("(0,0; 200,0; h 0,0)", Drive);
+        Assert.Null(_stopped);
+    }
+
+    // Застрявшее звено через 5 мин — снова в работе
+    [Fact]
+    public void Stuck_link_is_tried_again_after_five_minutes()
+    {
+        Talk(50, Elder);
+        AddNpc(0x801000FD, Elder, "Старейшина", 2);
+        Add(50);
+        for (var i = 0; i < 3; i++)
+        {
+            Tick();
+            Tick(1.1);
+            Tick(4.1);
+        }
+        Tick(1);
+        Assert.True(_queue.IsStuck(50, _world.Snapshot().Time));
+
+        Tick(300);
+        Tick();
+        Tick(1.1);
+
+        Assert.Equal(4, _actions.Calls.Count(c => c == "accept-task 50"));
+        Assert.Null(_stopped);
+    }
 }
