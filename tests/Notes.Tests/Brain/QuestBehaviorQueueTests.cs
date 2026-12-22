@@ -414,4 +414,76 @@ public class QuestBehaviorQueueTests
         Assert.Equal(4, _actions.Calls.Count(c => c == "accept-task 50"));
         Assert.Null(_stopped);
     }
+
+    // Строки переставили посреди боя с мобом цели: бой доводится до конца, потом — новая главная строка
+    [Fact]
+    public void Reorder_during_fight_finishes_the_fight_first()
+    {
+        _settings.Combat.UseSkill = true;
+        _world.Quests = [Moths()];
+        // Места мотылей — за спиной: к строке 60 они не по дороге
+        _points[(int)Moth] = [new Position(-150, 0, 0)];
+        Talk(60, Guard);
+        Add(1204);
+        Add(60);
+        var moth = new NpcInfo(0x80103FA0, 0x80103FA0, NpcKind.Mob, NpcState.Standing, 0, new Position(12, 0, 0), "Мотыль", 0) { Tid = (int)Moth };
+        _world.Npcs.Add(moth);
+        Tick();
+        _world.TargetWid = moth.Wid;
+        Tick();
+        Assert.StartsWith("apply", _actions.Calls.Last());
+
+        _queue.Move(60, 1204, QuestQueue.LinksOf(null, null, new HashSet<int>()), i => i.ToString());
+        for (var i = 0; i < 4; i++)
+            Tick(0.5);
+        Assert.Null(Drive);
+
+        // Моб убит — к новой первой строке
+        _world.Npcs.Remove(moth);
+        _world.TargetWid = 0;
+        for (var i = 0; i < 4; i++)
+            Tick(0.5);
+        Assert.Contains("(0,0; 200,0; h 0,0)", Drive);
+    }
+
+    // Как 6037 после одного из 5988…5991: задание 3 сервер выдаёт после 1 или после 2
+    private void AnyOfTwo()
+    {
+        _chains = new QuestChains([new QuestLink(1, 3, [], 0, []), new QuestLink(2, 3, [], 0, []), new QuestLink(3, 0, [], 0, [])]);
+        Talk(1, Elder);
+        Talk(2, Elder);
+        Talk(3, Elder);
+        _actions.QuestCheckAnswers[3] = 15;
+    }
+
+    // Источник не выбран: строка ждёт выбора игрока, бот идёт к следующей
+    [Fact]
+    public void Unchosen_variant_waits_for_player_and_next_row_goes_on()
+    {
+        AnyOfTwo();
+        Talk(60, Guard);
+        Add(3, chain: true);
+        Add(60);
+
+        for (var i = 0; i < 3; i++)
+            Tick();
+
+        Assert.Equal("ждёт выбора игрока: «Задание 1», «Задание 2»", _queue.Notes[3]);
+        Assert.Contains("(0,0; 200,0; h 0,0)", Drive);
+    }
+
+    // Источник взят (ещё не сдан) — выбор сделан: он в строке, бот сдаёт его, а не ждёт вечно
+    [Fact]
+    public void Taken_variant_counts_as_choice()
+    {
+        AnyOfTwo();
+        _world.Quests = [_cards[1].Quest];
+        Add(3, chain: true);
+
+        for (var i = 0; i < 3; i++)
+            Tick();
+
+        Assert.False(_queue.Notes.ContainsKey(3));
+        Assert.Contains("(150,0; 0,0; h 0,0)", Drive);
+    }
 }
