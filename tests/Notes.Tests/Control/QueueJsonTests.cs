@@ -157,7 +157,7 @@ public class QueueJsonTests
 
         _done.Clear();
         _taken.Add(1);
-        Assert.Equal(("queued", "«Задание 1» — взято"), QueueJson.Member(Facts(), row));
+        Assert.Equal(("queued", "«Задание 1»: готово к сдаче"), QueueJson.Member(Facts(), row));
 
         _taken.Clear();
         Assert.Equal(("help", "«Задание 1»: уже сдано, повторить нельзя — помогает"), QueueJson.Member(Facts(), row, new Dictionary<int, uint> { [1] = 6 }));
@@ -174,5 +174,27 @@ public class QueueJsonTests
         var facts = Facts() with { Chains = chains, Class = 4 };
 
         Assert.Equal(("help", "не его класс — помогает"), QueueJson.Member(facts, _queue.State.Rows[0]));
+    }
+
+    // Из игры (22.12): три сделанных «поговорить» в очереди показывались «взято» — у такого задания считать нечего, взято — значит готово
+    [Fact]
+    public void Taken_talk_quest_is_ready_to_hand_in()
+    {
+        Add(10, chain: false);
+        _taken.Add(10);
+
+        Assert.Equal(("queued", "«Задание 10»: готово к сдаче"), ((string?)Row(0)["state"], (string?)Row(0)["why"]));
+    }
+
+    // Задание не из очереди (сдача готового заодно) — странице нужно это знать
+    [Fact]
+    public void In_queue_by_row_or_link()
+    {
+        Add(2);
+        Add(10, chain: false);
+
+        Assert.True(QueueJson.InQueue(Facts(), 3));
+        Assert.True(QueueJson.InQueue(Facts(), 10));
+        Assert.False(QueueJson.InQueue(Facts(), 20));
     }
 }

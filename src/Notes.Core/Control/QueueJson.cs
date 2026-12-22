@@ -85,6 +85,9 @@ public static class QueueJson
         => f.Queue.State.Rows.Select(row => (PathOf(f, row)?.Links ?? [row.Id]).FirstOrDefault(id => !f.Done.Contains(id)))
             .Where(id => id != 0 && !f.Taken.Contains(id)).Distinct().ToList();
 
+    /// <summary>Задание стоит в очереди — строкой или звеном строки (по сданному и взятому, как у бота).</summary>
+    public static bool InQueue(QueueFacts f, int id) => id != 0 && f.Queue.State.Rows.Any(r => (PathOf(f, r)?.Links ?? [r.Id]).Contains(id));
+
     /// <summary>Звенья строки по сданному и взятому — как у бота.</summary>
     public static QuestChain? PathOf(QueueFacts f, QuestQueueRow row)
         => row.Chain && f.Chains is { } chains ? chains.Path(row.Id, f.Class, new HashSet<int>(f.Done.Concat(f.Taken))) : null;
@@ -146,7 +149,9 @@ public static class QueueJson
             return ("wait", note);
         var first = pending[0];
         if (pending.FirstOrDefault(f.Taken.Contains) is var taken and not 0)
-            return ("queued", f.Progress?.Invoke(taken) is { } progress ? $"{Title(f, taken)}: {progress}" : $"{Title(f, taken)} — взято");
+            // «Поговорить» считать нечего: взято — значит готово к сдаче
+            return ("queued", (f.Progress?.Invoke(taken) ?? (f.Card(taken)?.Quest.Goal == QuestGoals.Talk ? "готово к сдаче" : null)) is { } progress
+                ? $"{Title(f, taken)}: {progress}" : $"{Title(f, taken)} — взято");
         if (f.Offered.Contains(first) || pending.Any(f.Offered.Contains))
             return ("queued", "можно взять");
         var card = f.Card(first);
