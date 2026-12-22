@@ -258,7 +258,10 @@ public sealed class QuestQueue
         => row => row.Chain && chains is not null ? chains.Path(row.Id, cls, chosen).Links : [row.Id];
 }
 
-/// <summary>Очереди заданий окна: одна на персонажа (ключ — сервер и выбор страницы заданий, <c>сервер/nick:Ник</c>), одна на процесс.</summary>
+/// <summary>
+/// Очереди заданий окна: одна на персонажа (ключ — сервер и выбор страницы заданий, <c>сервер/nick:Ник</c>) и одна на группу
+/// (<c>group:N</c>: номер группы в книге окна), одна на процесс.
+/// </summary>
 public sealed class QuestQueues
 {
     public static QuestQueues Shared { get; } = new();
@@ -269,4 +272,7 @@ public sealed class QuestQueues
 
     /// <summary>Очередь персонажа: сервер и ник (одинаковые ники на разных серверах — разные персонажи, номера заданий у серверов свои).</summary>
     public QuestQueue OfCharacter(string server, string nick) => Of($"{server}/{QuestPageFor.NickPrefix}{nick.Trim()}");
+
+    /// <summary>Очередь группы по её ключу (номер в книге групп; у разных серверов группы разные).</summary>
+    public QuestQueue OfGroup(string group) => Of($"{QuestPageFor.GroupPrefix}{group.Trim()}");
 }

@@ -255,7 +255,7 @@ public sealed partial class ClientConnection : IDisposable
                 BotMode.LevelUp => LoadQuestGuide() with
                 {
                     Card = QuestCard, Mines = Mines, Gear = gear, RewardGear = _profile.RewardGear, Orders = orders ?? new Brain.QuestOrders(),
-                    Queue = queue, Chains = ChainsKnown ? Chains : null,
+                    Queue = queue, GroupQueue = queue is null ? null : Brain.QuestQueues.Shared.OfGroup, Chains = ChainsKnown ? Chains : null,
                 },
                 // «Следовать»: только выбор награды по классу
                 BotMode.Follow => new QuestGuide(GuidePoints.Empty) { Gear = gear, RewardGear = _profile.RewardGear },

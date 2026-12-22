@@ -243,5 +243,6 @@ public sealed class QuestChains
     private List<int> Of(Dictionary<int, List<int>> map, int id, int? cls)
         => map.TryGetValue(id, out var list) ? list.Where(n => Fits(n, cls)).ToList() : [];
 
-    private bool Fits(int id, int? cls) => cls is not { } c || _links[id].Classes.Count == 0 || _links[id].Classes.Contains(c);
+    /// <summary>Задание подходит классу <paramref name="cls"/> (null — любой; задания нет в таблице — подходит).</summary>
+    public bool Fits(int id, int? cls) => cls is not { } c || !_links.TryGetValue(id, out var link) || link.Classes.Count == 0 || link.Classes.Contains(c);
 }

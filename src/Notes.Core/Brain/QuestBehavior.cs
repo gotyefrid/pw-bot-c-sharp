@@ -43,10 +43,12 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
     public IReadOnlyList<QuestHint> Hints { get; init; } = [];
 
     /// <summary>
-    /// Очередь игрока (<see cref="QuestQueue"/>): непустая — бот-одиночка делает только её; в группе и с пустой очередью — как без неё.
-    /// null — очереди нет.
+    /// Очередь игрока (<see cref="QuestQueue"/>): бот-одиночка делает только её (пустая — сдать готовое и встать). null — очереди нет.
     /// </summary>
     public QuestQueue? Queue { get; init; }
+
+    /// <summary>Очередь группы по её ключу (<see cref="QuestQueues.OfGroup"/>): в группе действует она, а не своя. null — у группы очереди нет.</summary>
+    public Func<string, QuestQueue>? GroupQueue { get; init; }
 
     /// <summary>Цепочки заданий (полная таблица игры; ещё читаются — null); null — на этом сервере их нет: строка очереди — само задание.</summary>
     public Func<QuestChains?>? Chains { get; init; }
@@ -1147,8 +1149,12 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             return _task = null;
         var settings = c.Settings.Quests;
         var held = _report is { } report ? report.Deferred.Concat(report.NotTaken).ToList() : [];
+        // С очередью группы порядок — её: места в ней вместо «сейчас» и закреплённых
+        var run = _queueRun is { Group.Length: > 0 } queued ? queued : null;
         _facts = QuestFacts.Of(c.World, Firsts(plan), s => CanDo(c, s), _refusedCodes, held,
-            q => QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)), TeamCard, Status ?? _doing) with { Digging = _mineId, Errand = c.Errand, Fighting = c.Fight.Phase == FightPhase.Fighting };
+            q => run is null ? QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)) : null, TeamCard, Status ?? _doing,
+            run is null ? null : q => QueueLink(c, q) is { } link ? (run.Rank[link], run.LinkAt[link]) : null)
+            with { Digging = _mineId, Errand = c.Errand, Fighting = c.Fight.Phase == FightPhase.Fighting, Flushing = run is not null && _flushing, Rows = run?.Held ?? [] };
         _team.Publish(_facts);
 
         var group = _groups?.GroupOf(me) ?? "";
@@ -1171,8 +1177,12 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         _seniors = new HashSet<string>(members.TakeWhile(m => !string.Equals(m.Nick, me, StringComparison.OrdinalIgnoreCase)).Select(m => m.Nick),
             StringComparer.OrdinalIgnoreCase);
         var task = _team.Step(group, members, _groups.GatherRadiusOf(group), c.Now, absent, TimeSpan.FromMinutes(_groups.WaitMinutesOf(group)),
-            _groups.ScopeOf(group));
+            _groups.ScopeOf(group), run?.Queue.State.Version);
         Defer(c, group);
+        // Счётчики у группы встали второй раз — строка очереди застряла (помечает один участник), группа идёт к следующей
+        foreach (var stalled in _team.TakeStalled(group))
+            if (run is not null)
+                Stuck(c, QueueLinkOf(c, stalled.Root) ?? stalled.Root, $"у группы счётчик снова не растёт {TeamBoard.StallLimit.TotalMinutes:0} мин");
         // Делать группе нечего, кроме как ждать роста уровня младших, или участника убивают раз за разом: стоп всей группы
         if (task is null && _team.Stopping(group, c.Now) is { } stop)
         {

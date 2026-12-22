@@ -6,15 +6,30 @@ using Notes.Core.World;
 
 namespace Notes.Core.Brain;
 
-// Очередь игрока (QuestQueue) в «Выполнении квестов»: что делать, что сделано, что застряло, конец очереди и автосбор. У одиночки
-// действует всегда: пустая — сдать готовое и встать (или собрать новую по галке). Бот в группе — всё как без неё
+// Очередь игрока (QuestQueue) в «Выполнении квестов»: что делать, что сделано, что застряло, конец очереди и автосбор. Действует
+// всегда: пустая — сдать готовое и встать (или собрать новую по галке). В группе — очередь группы, одна на всех (GroupQueue): строка
+// закрывается, когда в ней никому больше нечего делать; конец очереди — стоп всей группы, сообщение одно
 public sealed partial class QuestBehavior
 {
     // Строка очереди сейчас: её цепочка (null — само задание) и звенья, которые ещё не сделаны (до звена, которое строку обрывает)
     private sealed record QueueRow(QuestQueueRow Row, QuestChain? Path, IReadOnlyList<int> Pending);
 
-    // Очередь этого хода: место строки у звеньев (0 — верхняя) и строки; null — очереди нет или она не действует
-    private sealed record QueueRun(QuestQueue Queue, IReadOnlyDictionary<int, int> Rank, IReadOnlyList<QueueRow> Rows);
+    // Очередь этого хода: место строки у звеньев (0 — верхняя), место звена в цепочке строки, строки, ключ группы (пусто — своя
+    // очередь) и строки, где мне ещё есть что делать (для группы); null — очереди нет или она не действует
+    private sealed record QueueRun(QuestQueue Queue, IReadOnlyDictionary<int, int> Rank, IReadOnlyList<QueueRow> Rows)
+    {
+        public IReadOnlyDictionary<int, int> LinkAt { get; init; } = new Dictionary<int, int>();
+        public string Group { get; init; } = "";
+        public int Version { get; init; }
+        public IReadOnlyCollection<int> Held { get; init; } = [];
+    }
+
+    // Коды игры «можно взять», с которыми задание участнику не подходит (сдано, уровень, пол, класс, культивация): строку он не держит
+    private static readonly HashSet<uint> NotForMe = [6, 7, 8, 12, 13, 14];
+    // Чья очередь действовала на прошлом ходу: сменилась (вступил в группу, вышел) — её учёт с нуля
+    private QuestQueue? _queueOf;
+    // В группе «сделано по журналу» — своё: у другого участника то же задание может быть не сделано
+    private readonly HashSet<int> _doneOnceMine = [];
 
     private QueueRun? _queueRun;
     // Сданные на прошлом снимке: «сделано» — только то, что видно два снимка подряд (пока клиент перезаходит, список бывает мусором)
@@ -40,20 +55,25 @@ public sealed partial class QuestBehavior
     // Где задание целиком (из мира): другая локация или место неизвестно — для автосбора и обрыва цепочки. Раз на номер
     private readonly Dictionary<int, QuestWhere?> _whereOf = [];
 
-    // Очередь действует у бота без группы (группа — как раньше, до части 6)
+    // Очередь действует всегда: в группе — очередь группы, без группы — своя
     private QuestQueue? ActiveQueue(BrainContext c)
-        => _guide.Queue is { } queue && (_groups?.GroupOf(c.World.Host.Name) ?? "").Length == 0 ? queue : null;
+        => GroupKey(c) is { Length: > 0 } group ? _guide.GroupQueue?.Invoke(group) : _guide.Queue;
+
+    private string GroupKey(BrainContext c) => _groups?.GroupOf(c.World.Host.Name) ?? "";
 
     // Каждый ход: что сделано (строки уходят), звенья строк и их места, что застряло — по снимку и очереди
     private void QueueTick(BrainContext c, IReadOnlyList<QuestInfo> quests)
     {
         var queue = ActiveQueue(c);
-        if (queue is null)
+        if (!ReferenceEquals(queue, _queueOf))
         {
-            _queueRun = null;
-            return;
+            QueueReset();
+            _queueOf = queue;
         }
+        if (queue is null)
+            return;
         var w = c.World;
+        var group = GroupKey(c);
         // Отсрочки, снятые игроком («Повторить», «Сделать первым»), и вышедший срок застрявшего — снять и у себя
         if (queue.Retried is var retry && retry.Serial != _retrySerial)
         {
@@ -71,13 +91,15 @@ public sealed partial class QuestBehavior
         var listed = w.QuestsDone?.Where(d => !d.Failed).Select(d => d.Id).ToHashSet();
         var done = listed?.Where(id => _donePrev.Contains(id) && chains?.Exists(id) != false && !ByJournal(id, false)).ToHashSet() ?? [];
         _donePrev = listed ?? [];
-        WatchJournal(queue, quests, c.Now, listed is null);
-        done.UnionWith(queue.DoneOnceIds);
+        WatchJournal(queue, quests, c.Now, listed is null, group.Length > 0);
+        done.UnionWith(group.Length > 0 ? _doneOnceMine : queue.DoneOnceIds);
         // Сделанный выбор (развилка, «одно из») — сданные вместе с взятыми
         var taken = quests.Select(q => q.Id).ToHashSet();
         var chosen = _chosen = new HashSet<int>(done.Concat(taken));
 
         var rank = new Dictionary<int, int>();
+        var linkAt = new Dictionary<int, int>();
+        var held = new HashSet<int>();
         var rows = new List<QueueRow>();
         var notes = new Dictionary<int, string>();
         var state = queue.State;
@@ -87,7 +109,9 @@ public sealed partial class QuestBehavior
             var row = state.Rows[i];
             var path = row.Chain && chains is not null ? chains.Path(row.Id, w.Host.Class, chosen) : null;
             var pending = new List<int>();
-            foreach (var id in (path?.Links ?? [row.Id]).Where(l => !done.Contains(l)))
+            var chain = path?.Links ?? [row.Id];
+            // В группе звено не моего класса — не моё: делают другие, я помогаю
+            foreach (var id in chain.Where(l => !done.Contains(l) && (group.Length == 0 || taken.Contains(l) || chains?.Fits(l, w.Host.Class) != false)))
             {
                 // Звено в другой локации или в «не брать» обрывает цепочку; само задание строки игрок выбрал сам — делаем всегда
                 if (id != row.Id && !taken.Contains(id) && LinkStop(c, id) is { } why)
@@ -97,14 +121,16 @@ public sealed partial class QuestBehavior
                 }
                 pending.Add(id);
                 if (!rank.ContainsKey(id))
-                    rank[id] = i;
+                    (rank[id], linkAt[id]) = (i, chain.ToList().IndexOf(id));
             }
+            if (group.Length > 0 && Holds(pending, taken))
+                held.Add(row.Id);
             if (pending.Count == 0 && !notes.ContainsKey(row.Id))
             {
                 if (path is { End: QuestChainEnd.Fork } fork)
                     notes[row.Id] = $"ждёт выбора игрока: дальше {string.Join(" или ", fork.Branches.Select(LinkTitle))}";
-                // Цепочки ещё читаются — по одному заданию строку не закрываем
-                else if (!(row.Chain && chains is null && _guide.Chains is not null))
+                // Цепочки ещё читаются — по одному заданию строку не закрываем; в группе — пока в ней есть дело у другого участника
+                else if (!(row.Chain && chains is null && _guide.Chains is not null) && !HeldByMates(c, group, row.Id))
                 {
                     queue.Complete(row);
                     c.Log.Info($"Очередь: {LinkTitle(row.Id)} — сделано");
@@ -116,13 +142,27 @@ public sealed partial class QuestBehavior
         queue.Notes = notes;
         // Строк нет (пройдена, очищена, пуста при «Старт») — очередь всё равно действует: бот сдаёт готовое и встаёт (QueueIdle), а не
         // берёт задания сам
-        _queueRun = new QueueRun(queue, rank, rows);
+        _queueRun = new QueueRun(queue, rank, rows) { LinkAt = linkAt, Group = group, Version = state.Version, Held = held };
         foreach (var failed in w.QuestsDone?.Where(d => d.Failed && rank.ContainsKey(d.Id) && !queue.IsStuck(d.Id, c.Now)) ?? [])
             Stuck(c, failed.Id, "провалено");
     }
 
-    // Сделано «по журналу»: задание было в журнале, а теперь его нет JournalGone (одно пустое чтение — не в счёт)
-    private void WatchJournal(QuestQueue queue, IReadOnlyList<QuestInfo> quests, DateTime now, bool noList)
+    // Строку держу (в группе): первое несделанное звено взято или игра не сказала, что оно не для меня
+    private bool Holds(List<int> pending, ICollection<int> taken)
+        => pending.Count > 0 && (taken.Contains(pending[0]) || !(_refusedCodes.TryGetValue(pending[0], out var code) && NotForMe.Contains(code)));
+
+    // Строку держит другой участник группы (по его свежим фактам на табло); бот которого стоит — не держит
+    private bool HeldByMates(BrainContext c, string group, int row)
+    {
+        if (group.Length == 0 || _team is null || _groups is null)
+            return false;
+        var me = c.World.Host.Name;
+        return _team.Of(_groups.Members(group).Select(m => m.Nick).Where(n => !string.Equals(n, me, StringComparison.OrdinalIgnoreCase)), c.Now)
+            .Any(f => f.Rows.Contains(row));
+    }
+
+    // Сделано «по журналу»: задание было в журнале, а теперь его нет JournalGone (одно пустое чтение — не в счёт); в группе — только у себя
+    private void WatchJournal(QuestQueue queue, IReadOnlyList<QuestInfo> quests, DateTime now, bool noList, bool mine)
     {
         foreach (var q in quests.Where(q => q.ParentId == 0 && ByJournal(q.Id, noList)))
             _journalSeen[q.Id] = null;
@@ -132,7 +172,10 @@ public sealed partial class QuestBehavior
             if (now - since < JournalGone)
                 continue;
             _journalSeen.Remove(id);
-            queue.MarkDoneOnce(id);
+            if (mine)
+                _doneOnceMine.Add(id);
+            else
+                queue.MarkDoneOnce(id);
         }
     }
 
@@ -242,7 +285,7 @@ public sealed partial class QuestBehavior
     // игрока (вариант «одно из» или ветка развилки не выбраны), придёт само после прошлого звена
     private void QueueNotes(BrainContext c, QuestPlan plan)
     {
-        if (_queueRun is not { } run)
+        if (_queueRun is not { Group.Length: 0 } run)
             return;
         var notes = run.Queue.Notes.ToDictionary(n => n.Key, n => n.Value);
         var planned = plan.Steps.Select(s => QueueLink(c, s.Quest)).OfType<int>().ToHashSet();
@@ -267,7 +310,8 @@ public sealed partial class QuestBehavior
     private bool QueueIdle(BrainContext c, IReadOnlyList<QuestInfo> quests)
     {
         var run = _queueRun!;
-        if (Status is not null)
+        // Очередь поменялась после расчёта хода (строки добавил игрок, другой участник собрал) — сначала посчитать заново
+        if (Status is not null || run.Queue.State.Version != run.Version)
         {
             _queueIdleSince = null;
             return false;
@@ -289,17 +333,30 @@ public sealed partial class QuestBehavior
         // («Очистить», ✕) — сдать готовое и встать: он, скорее всего, составит свою. Собрать нечего — стоп, а не круг (собранное уже в
         // очереди второй раз не берётся)
         var byPlayer = run.Queue.State.Rows.Count == 0 && run.Queue.EmptiedByPlayer && _queueHadRows;
-        var gathered = c.Settings.Quests.AutoGather && !byPlayer;
+        var gathered = run.Group.Length == 0 && c.Settings.Quests.AutoGather && !byPlayer;
         if (gathered && GatherQueue(c, quests) > 0)
         {
             (_queueIdleSince, Status) = (null, "очередь: собрал новую");
             return false;
         }
         var text = byPlayer ? "Очередь убрана — готовое сдано, останавливаюсь" : QueueEnd(run.Queue, gathered, c.Settings.Quests.AutoGather);
+        if (run.Group.Length > 0 && _team is not null)
+            return QueueEndGroup(c, run.Group, byPlayer ? "очередь группы убрана — готовое сдано, группа встаёт" : text, _queueHadRows && !byPlayer);
         // Одно сообщение на конец очереди; пустая при «Старт» или убрана игроком — без Telegram: он сам у окна
         if (_queueHadRows && !byPlayer)
             c.Alarm("quest-queue-end", text);
         return c.RequestStop(text);
+    }
+
+    // Конец очереди группы: стоп всей группы (табло остановит остальных), в Telegram — одно сообщение на группу и только если в очереди
+    // были строки и её не убрал игрок
+    private bool QueueEndGroup(BrainContext c, string group, string text, bool tell)
+    {
+        _team!.Stop(group, text, c.Now);
+        c.Log.Info($"Группа {group}: {text}");
+        if (_team.TakeStopNotice(group) && tell)
+            c.Alarm("quest-queue-end", $"Группа {group}: {text}");
+        return c.RequestStop($"Группа {group}: {text}");
     }
 
     // Почему встаём: очередь пройдена или пуста, или в ней ничего не сделать (что сделано, что ждёт); с галкой — итог автосбора
@@ -336,6 +393,8 @@ public sealed partial class QuestBehavior
     private void QueueReset()
     {
         _queueRun = null;
+        _queueOf = null;
+        _doneOnceMine.Clear();
         _donePrev = [];
         _journalSeen.Clear();
         _byJournal.Clear();

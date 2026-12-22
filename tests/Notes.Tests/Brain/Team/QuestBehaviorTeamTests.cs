@@ -50,6 +50,10 @@ public class QuestBehaviorTeamTests
     private bool _wholeGroup;
     private int _waitMinutes = 10;
     private TeamScope _scope = TeamScope.Any;
+    // Очередь группы (true — у ботов есть очереди, в группе действует очередь группы) и что ушло в Telegram
+    private bool _queued;
+    private readonly QuestQueues _queues = new();
+    private readonly List<string> _alerts = [];
 
     public QuestBehaviorTeamTests() => Group(Roster);
 
@@ -78,12 +82,15 @@ public class QuestBehaviorTeamTests
         var guide = new QuestGuide(_maps is null ? new GuidePoints(points) : GuidePoints.OfMaps(new() { ["world"] = points }, _maps))
         {
             Card = id => id == 1204 ? new QuestCard(KillMoths()) { Teamwork = _personal ? false : true } : null,
+            Queue = _queued ? new QuestQueue() : null,
+            GroupQueue = _queued ? _queues.OfGroup : null,
         };
         var member = new Member(world, actions,
             BotModes.Create(BotMode.LevelUp,
                 new ActionRunner(new GameControl(actions, driver: new FakeDriver(actions, world) { Teleport = true }), NullLogger.Instance), new ClassSkills(),
                 settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(log)).For("мозг"), random: new Random(1),
-                quests: guide, groups: _groups, team: _team, land: FakeLand.Flat(), masters: _masters is null ? null : _ => _masters, vendors: vendors), log);
+                quests: guide, groups: _groups, team: _team, land: FakeLand.Flat(), masters: _masters is null ? null : _ => _masters, vendors: vendors,
+                alert: _alerts.Add), log);
         _members.Add(member);
         return member;
     }
@@ -842,5 +849,103 @@ public class QuestBehaviorTeamTests
         Round();
 
         Assert.Contains(alpha.Log, e => e.Message == "Группа 1: «Мотыльки» — Мотылёк 4/10: засчитано без моего удара (зачёт пати)");
+    }
+
+    // Очередь группы: строка игрока — общий шаг группы «очередь, строка 1»
+    private QuestQueue GroupQueue(params int[] ids)
+    {
+        _queued = true;
+        var queue = _queues.OfGroup("1");
+        foreach (var id in ids)
+            queue.Add(id, chain: false, row => [row.Id], n => $"задание {n}");
+        return queue;
+    }
+
+    private static void Done(Member m, int id)
+    {
+        m.World.Quests = [];
+        m.World.QuestsDone = [new QuestDone(id, false)];
+    }
+
+    // Строка закрывается, когда в ней никому больше нечего делать: сдал один — строка ждёт второго
+    [Fact]
+    public void Queue_Group_RowClosesWhenNobodyHolds()
+    {
+        var queue = GroupQueue(1204);
+        var alpha = Add("Альфа", 0x100, Spot);
+        var beta = Add("Бета", 0x200, Spot);
+        foreach (var m in _members)
+            m.World.QuestsDone = [];
+        for (var i = 0; i < 3; i++)
+            Round();
+        Assert.Contains(alpha.Log, e => e.Message == "Группа 1: шаг — выполнить «Мотыльки» (очередь, строка 1), работа; я — нужен");
+
+        Done(alpha, 1204);
+        for (var i = 0; i < 4; i++)
+            Round();
+        Assert.Single(queue.State.Rows);
+        Assert.Equal(["Бета"], _team.Current("1")!.Candidate.Needers);
+
+        Done(beta, 1204);
+        for (var i = 0; i < 4; i++)
+            Round();
+        Assert.Empty(queue.State.Rows);
+        Assert.Equal(1, queue.DoneCount);
+    }
+
+    // Очередь группы кончилась — стоп всей группы, в Telegram одно сообщение на группу
+    [Fact]
+    public void Queue_Group_End_WholeGroupStops_OneTelegram()
+    {
+        GroupQueue(1204);
+        var alpha = Add("Альфа", 0x100, Spot);
+        var beta = Add("Бета", 0x200, Spot);
+        foreach (var m in _members)
+            m.World.QuestsDone = [];
+        for (var i = 0; i < 3; i++)
+            Round();
+        Done(alpha, 1204);
+        Done(beta, 1204);
+        for (var i = 0; i < 12; i++)
+            Round(1);
+
+        Assert.Equal("Очередь пройдена: сделано строк 1, готовое сдано", _team.Stopped("1"));
+        Assert.Equal(["Группа 1: Очередь пройдена: сделано строк 1, готовое сдано"], _alerts);
+        foreach (var m in new[] { alpha, beta })
+            Assert.Contains(m.Log, e => e.Message.Contains("Группа 1: Очередь пройдена") && e.Message.Contains("бот остановлен"));
+    }
+
+    // Пустая очередь группы: задания не из очереди группа не делает — сдать готовое и встать, без Telegram
+    [Fact]
+    public void Queue_Group_Empty_StopsWithoutTelegram()
+    {
+        GroupQueue();
+        Add("Альфа", 0x100, Spot);
+        Add("Бета", 0x200, Spot);
+        for (var i = 0; i < 12; i++)
+            Round(1);
+
+        Assert.Null(_team.Current("1"));
+        Assert.StartsWith("Очередь пуста", _team.Stopped("1"));
+        Assert.Empty(_alerts);
+    }
+
+    // Счётчики у группы встали второй раз — строка застряла, а не стоп группы
+    [Fact]
+    public void Queue_Group_NoProgressTwice_RowStuck_NotGroupStop()
+    {
+        var queue = GroupQueue(1204);
+        var alpha = Add("Альфа", 0x100, Spot);
+        Add("Бета", 0x200, Spot);
+        for (var i = 0; i < 3; i++)
+            Round();
+
+        for (var i = 0; i < 400 && !queue.IsStuck(1204, alpha.World.Time); i++)
+            Round(5);
+
+        Assert.True(queue.IsStuck(1204, alpha.World.Time));
+        Assert.Equal(1, queue.Stuck[1204].Tries);
+        Assert.Null(_team.Stopped("1"));
+        Assert.Contains(_members.SelectMany(m => m.Log), e => e.Message.StartsWith("Очередь: «Мотыльки» застряло — у группы счётчик снова не растёт 10 мин"));
     }
 }

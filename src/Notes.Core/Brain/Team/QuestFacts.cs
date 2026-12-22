@@ -85,6 +85,12 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// <summary>По очереди сдаёт всё готовое (набралось 5, <see cref="QuestPlan.Flushing"/>): группа идёт сдавать.</summary>
     public bool Flushing { get; init; }
 
+    /// <summary>
+    /// Строки очереди группы (задание строки), в которых ему ещё есть что делать: строка закрывается, когда её не держит никто. Кому
+    /// задание не подходит (класс, уровень, уже сдано), тот строку не держит.
+    /// </summary>
+    public IReadOnlyCollection<int> Rows { get; init; } = [];
+
     /// <summary>Живые мобы в <see cref="MobsRange"/> м от него.</summary>
     public IReadOnlyList<TeamMob> Mobs { get; init; } = [];
 
@@ -103,8 +109,10 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// <paramref name="ready"/> — можно ли делать шаг сейчас, <paramref name="urgent"/> — место задания среди важных по правилам персонажа
     /// (<see cref="QuestRules.Urgent"/>), <paramref name="card"/> — карточка задания (порядок подзаданий; null — не знаем).
     /// </summary>
+    /// <param name="queue">Место задания в очереди группы: строка и звено (null — не из очереди); null — очереди нет.</param>
     public static QuestFacts Of(WorldState w, IEnumerable<QuestPlanStep> firsts, Func<QuestPlanStep, bool> ready, IReadOnlyDictionary<int, uint> refused,
-        IReadOnlyList<QuestHold> held, Func<QuestInfo, int?> urgent, Func<int, QuestCard?> card, string? doing)
+        IReadOnlyList<QuestHold> held, Func<QuestInfo, int?> urgent, Func<int, QuestCard?> card, string? doing,
+        Func<QuestInfo, (int Row, int Link)?>? queue = null)
     {
         var journal = w.Quests ?? [];
         // Ключ и номер подзадания: поднимаемся к верхнему; подзадание «одно из» — отдельный ключ
@@ -126,10 +134,11 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
         {
             var (root, part) = KeyOf(s.Quest);
             var left = s.Kind == QuestStepKind.Do ? s.Quest.Monsters.Where(m => !QuestBehavior.Enough(w, s.Quest, m)).ToList() : [];
+            var place = queue?.Invoke(s.Quest);
             return new TeamStep(s.Kind, s.Quest.Id, QuestPlanner.Title(s.Quest), root, s.Place?.At,
                 journal.Any(q => q.Id == s.Quest.Id) && (s.Quest.TimeLimit > 0 || s.Quest.TimeLimitInside > 0), urgent(s.Quest))
             {
-                Part = part, Ready = ready(s),
+                Part = part, Ready = ready(s), Queue = place?.Row, Link = place?.Link ?? 0,
                 // У места мира номера нет, пока перс в мире: участнику в подземелье он нужен — идти через выход
                 Map = s.Place?.Map ?? (s.Place?.At is not null && w.Map?.Id == GameFiles.GameMaps.WorldId ? GameFiles.GameMaps.WorldId : null),
                 Targets = left.Select(m => (int)m.Tid).ToList(),
