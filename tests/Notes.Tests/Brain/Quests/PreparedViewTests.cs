@@ -1,0 +1,67 @@
+using System.Collections.Generic;
+using Notes.Core.Brain.Quests;
+using Notes.Core.World;
+using Notes.Tests.Fakes;
+using Xunit;
+
+namespace Notes.Tests.Brain.Quests;
+
+/// <summary>Строка квеста во вкладке «Задания»: состояние по номерам, сумке, журналу и ответу игры.</summary>
+public class PreparedViewTests
+{
+    private static readonly PreparedQuest Jade = new("jade", "Камень", "5 камней", [new PreparedVariant(40, 41, [5292, 5299], [50, 60])]);
+    private static readonly Dictionary<int, string> NoNotes = [];
+    private readonly FakeWorld _world = new() { Level = 40, Quests = [] };
+
+    private static string? Name(uint tid) => tid == 5299 ? "Зелёная яшма 1 ур." : null;
+
+    private PreparedState State(bool on = true, bool running = false, IReadOnlyDictionary<int, uint>? checks = null, IReadOnlyDictionary<int, string>? notes = null)
+        => PreparedView.State(Jade, on, _world.Snapshot(), running, checks, notes ?? NoNotes, Name);
+
+    private void Stones()
+    {
+        _world.Bag.Add(new InventoryItem(0, 5292, 0, 1, null, null));
+        _world.Bag.Add(new InventoryItem(1, 5299, 0, 1, null, null));
+    }
+
+    [Fact]
+    public void Off_And_NoGame()
+    {
+        Assert.Equal(new PreparedState("Выключен", PreparedTone.Off), State(on: false));
+        Assert.Equal(PreparedTone.Muted, PreparedView.State(Jade, true, null, false, null, NoNotes, Name).Tone);
+    }
+
+    [Fact]
+    public void OutOfLevels_SaysLevels()
+    {
+        _world.Level = 30;
+        Assert.Equal(new PreparedState("Квест для 40–41 ур., у персонажа 30", PreparedTone.Warn), State());
+    }
+
+    [Fact]
+    public void MissingStones_NamedWithHint()
+    {
+        _world.Bag.Add(new InventoryItem(0, 5292, 0, 1, null, null));
+        Assert.Equal(new PreparedState("Не хватает: Зелёная яшма 1 ур.", PreparedTone.Warn, "Положите в сумку: 5 камней"), State());
+    }
+
+    [Fact]
+    public void GameAnswer_CanOrCannot()
+    {
+        Stones();
+        Assert.Equal(new PreparedState("Можно сделать", PreparedTone.Good), State(checks: new Dictionary<int, uint> { [50] = 0 }));
+        // «Сделан сегодня» пока не отличаем: честно «сейчас нельзя»
+        Assert.Equal("Сейчас нельзя взять: задание по расписанию — сейчас не его время", State(checks: new Dictionary<int, uint> { [50] = 21 }).Text);
+        Assert.Equal(PreparedTone.Good, State().Tone);
+    }
+
+    [Fact]
+    public void Running_ShowsBotNote()
+    {
+        Stones();
+        Assert.Equal(new PreparedState("В очереди", PreparedTone.Now), State(running: true));
+        _world.Quests = [new QuestInfo(50, "Камень", 0, QuestGoals.Parts, 0, [], [])];
+        Assert.Equal(new PreparedState("Награда через 7:32", PreparedTone.Now), State(running: true, notes: new Dictionary<int, string> { [50] = "Награда через 7:32" }));
+        Assert.Equal(new PreparedState("Взят — «Старт» доделает", PreparedTone.Now), State());
+    }
+}

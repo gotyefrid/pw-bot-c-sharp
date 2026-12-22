@@ -554,6 +554,12 @@
       </Border>
     </ScrollViewer>
 
+    <!-- Задания публичной сборки: подготовленные квесты -->
+    <ScrollViewer Grid.Row="3" Grid.RowSpan="3" VerticalScrollBarVisibility="Auto"
+                  Visibility="{Binding Tab, Converter={StaticResource TabVisible}, ConverterParameter=10}">
+      <app:PreparedQuestsView DataContext="{Binding Prepared}" />
+    </ScrollViewer>
+
     <!-- Следовать — режим «Следовать»: за кем идти и что повторять за главным -->
     <ScrollViewer Grid.Row="3" Grid.RowSpan="3" VerticalScrollBarVisibility="Auto"
                   Visibility="{Binding Tab, Converter={StaticResource TabVisible}, ConverterParameter=8}">

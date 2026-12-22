@@ -56,7 +56,14 @@ public sealed partial class ClientConnection
     private MineSources? _mines;
 
     /// <summary>Название предмета по tid из справочника игры; null — не знаем.</summary>
-    public string? ItemName(uint tid) => Catalog().Shops.Name(tid);
+    public string? ItemName(uint tid)
+    {
+        // Только справочник названий: справочник вещей (GearCatalog) для этого не нужен, а читается долго
+        ShopReader shops;
+        lock (_guideGate)
+            shops = _shops ??= new ShopReader(_game, _roots, _profile);
+        return shops.Name(tid);
+    }
 
     /// <summary>Карточка задания по номеру (<see cref="QuestCard"/>); null — нет такого или заданий нет в профиле.</summary>
     public QuestCard? QuestCard(int id)
