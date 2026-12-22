@@ -101,6 +101,33 @@ public class QuestChainsTests
     }
 
     [Fact]
+    public void Given_after_any_of_several_takes_only_the_one_in_chain()
+    {
+        // Как 5988…5991 → 6037: C выдаётся после A или после B, своих предыдущих у C нет
+        var chains = new QuestChains([L(1, next: 3), L(2, next: 3), L(3)]);
+
+        var fromA = chains.Path(1, null, None);
+        Assert.Equal([1, 3], fromA.Links);
+        Assert.Equal([2], fromA.Side);
+        // От самого C: выбирает игрок — оба сбоку; сдан B — цепочка через B
+        Assert.Equal([3], chains.Path(3, null, None).Links);
+        Assert.Equal([1, 2], chains.Path(3, null, None).Side);
+        Assert.Equal([2, 3], chains.Path(3, null, new HashSet<int> { 2 }).Links);
+    }
+
+    [Fact]
+    public void Branches_meeting_only_through_next_are_a_fork()
+    {
+        // Как 14925 → 15774 / 15780 → 14643: обе ветки выдают 14643 «следующим» — нужна одна, выбирает игрок
+        var chains = new QuestChains([L(1), L(2, previous: [1], next: 4), L(3, previous: [1], next: 4), L(4)]);
+
+        var chain = chains.Path(1, null, None);
+
+        Assert.Equal(QuestChainEnd.Fork, chain.End);
+        Assert.Equal([2, 3], chain.Branches);
+    }
+
+    [Fact]
     public void Merge_needs_both_branches_before()
     {
         var chains = new QuestChains([L(1), L(2), L(3, previous: [1, 2])]);

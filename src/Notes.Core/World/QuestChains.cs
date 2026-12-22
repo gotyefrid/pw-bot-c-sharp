@@ -28,16 +28,26 @@ public sealed class QuestChains
     private readonly Dictionary<int, QuestLink> _links;
     private readonly Dictionary<int, List<int>> _after = [];
     private readonly Dictionary<int, List<int>> _before = [];
+    // Обязательные предыдущие — только из записи («предыдущие», с LeastPrevious); после кого сервер выдаёт задание само
+    // («следующее» у них) — «одно из»: выдаётся после любого
+    private readonly Dictionary<int, List<int>> _required = [];
+    private readonly Dictionary<int, List<int>> _givers = [];
 
     public QuestChains(IEnumerable<QuestLink> links)
     {
         var all = links.GroupBy(l => l.Id).ToDictionary(g => g.Key, g => g.First());
         foreach (var l in all.Values)
         {
-            if (all.ContainsKey(l.Next))
+            if (all.ContainsKey(l.Next) && l.Next != l.Id)
+            {
                 Link(l.Id, l.Next);
-            foreach (var p in l.Previous.Where(all.ContainsKey))
+                Add(_givers, l.Next, l.Id);
+            }
+            foreach (var p in l.Previous.Where(p => all.ContainsKey(p) && p != l.Id))
+            {
                 Link(p, l.Id);
+                Add(_required, l.Id, p);
+            }
         }
         _links = all.Values.Where(l => _after.ContainsKey(l.Id) || _before.ContainsKey(l.Id)).ToDictionary(l => l.Id);
     }
@@ -60,8 +70,8 @@ public sealed class QuestChains
 
     /// <summary>
     /// Цепочка задания <paramref name="id"/> для класса <paramref name="cls"/> (null — любой) при сданных <paramref name="done"/>.
-    /// Назад — все предыдущие (слияние — обе ветки); «хватит N из предыдущих» — сданные или уже в цепочке, иначе варианты сбоку
-    /// и дальше назад не идём. Вперёд — пока путь один, у каждого звена — и его остальные предыдущие; на развилке сданная ветка
+    /// Назад — все предыдущие из записи (слияние — обе ветки); «хватит N из предыдущих» и «выдаётся после любого из» (связь
+    /// «следующее» от нескольких) — сданные или уже в цепочке, иначе варианты сбоку и дальше назад не идём. Вперёд — пока путь один, у каждого звена — и его остальные предыдущие; на развилке сданная ветка
     /// или ровно одна продолжающаяся (тупики — сбоку), иначе конец «развилка».
     /// </summary>
     public QuestChain Path(int id, int? cls, ICollection<int> done)
@@ -162,20 +172,14 @@ public sealed class QuestChains
         // Глубже — данные с ошибкой: цепочек длиннее нескольких десятков нет
         if (members.Contains(id) || depth >= MaxDepth)
             return;
-        var before = Before(id, cls);
+        var required = Of(_required, id, cls);
+        var before = required;
         var least = _links.TryGetValue(id, out var link) ? link.LeastPrevious : 0;
-        if (least > 0 && least < before.Count)
-        {
-            var have = before.Where(p => members.Contains(p) || done.Contains(p)).ToList();
-            if (have.Count < least)
-            {
-                // Хватит части предыдущих, а каких — решает игрок: варианты сбоку
-                side.AddRange(before);
-                before = [];
-            }
-            else
-                before = have;
-        }
+        if (least > 0 && least < required.Count)
+            before = OneOf(required, least, done, members, side);
+        // Выдаётся после любого из нескольких — тот, что уже в цепочке или сдан; иначе выбирает игрок
+        var givers = Of(_givers, id, cls).Where(g => !required.Contains(g)).ToList();
+        before = before.Concat(givers.Count == 1 ? givers : OneOf(givers, 1, done, members, side)).ToList();
         // Звено — в цепочку до обхода: кольцо не уводит назад бесконечно; порядок наводит Order
         members.Add(id);
         foreach (var p in before)
@@ -183,6 +187,16 @@ public sealed class QuestChains
     }
 
     private const int MaxDepth = 200;
+
+    // Нужно least из вариантов: те, что уже в цепочке или сданы, остальные — сбоку; их меньше — выбирает игрок: все сбоку
+    private static List<int> OneOf(List<int> variants, int least, ICollection<int> done, List<int> members, List<int> side)
+    {
+        var have = variants.Where(p => members.Contains(p) || done.Contains(p)).ToList();
+        if (have.Count < least)
+            have.Clear();
+        side.AddRange(variants.Except(have));
+        return have;
+    }
 
     // Предыдущие раньше следующих; из готовых к ходу — меньший номер (один порядок, с какого звена ни открой); кольцо рвём на
     // меньшем номере
