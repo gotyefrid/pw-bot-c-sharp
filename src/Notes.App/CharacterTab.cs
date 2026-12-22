@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Input;
@@ -13,6 +14,7 @@ using Notes.Core.Actions;
 using Notes.Core.Brain;
 using Notes.Core.Brain.Follow;
 using Notes.Core.Brain.Group;
+using Notes.Core.Brain.Quests;
 using Notes.Core.Clicker;
 using Notes.Core.Calls;
 using Notes.Core.Clients;
@@ -821,8 +823,12 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     /// <summary>Строки «Игра» и «Патч»: exe сервера, состояние файла, кнопки «Выбрать…», «Пропатчить», «Откат».</summary>
     public ClientPatchPanel Patch { get; }
 
-    /// <summary>Версия бота (Directory.Build.props) — в шапке окна: по ней видно, какой релиз запущен.</summary>
-    public string Version { get; } = typeof(CharacterTab).Assembly.GetName().Version?.ToString(3) ?? "";
+    /// <summary>
+    /// Версия бота (Directory.Build.props) — в шапке окна: по ней видно, какой релиз запущен; у полной сборки — с меткой «-full»
+    /// (такую не выкладывать).
+    /// </summary>
+    public string Version { get; } = typeof(CharacterTab).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+                                     ?? typeof(CharacterTab).Assembly.GetName().Version?.ToString(3) ?? "";
 
     // ── Состояние ────────────────────────────────────────────────────────────
 
@@ -1799,6 +1805,9 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     public bool ShowMobsTab => Settings.Mode == BotMode.FarmMobs;
     public bool ShowClickerTab => Settings.Mode == BotMode.Clicker;
     public bool ShowQuestsTab => Settings.Mode == BotMode.LevelUp;
+    // Задания: полная сборка — щелчок открывает страницу в браузере, публичная — своя вкладка с подготовленными квестами
+    public bool ShowQuestsPage => ShowQuestsTab && !QuestGate.PublicEdition;
+    public bool ShowPreparedTab => ShowQuestsTab && QuestGate.PublicEdition;
     public bool ShowFollowTab => Settings.Mode == BotMode.Follow;
     // Кликер — только свои шаги: бой, лут, банки и пет из «Общего» он не использует
     public bool ShowCommonTab => Settings.Mode != BotMode.Clicker;
@@ -1810,11 +1819,13 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowClickerTab));
         OnPropertyChanged(nameof(ShowMobsTab));
         OnPropertyChanged(nameof(ShowQuestsTab));
+        OnPropertyChanged(nameof(ShowQuestsPage));
+        OnPropertyChanged(nameof(ShowPreparedTab));
         OnPropertyChanged(nameof(ShowFollowTab));
         OnPropertyChanged(nameof(ShowCommonTab));
         // Вкладка исчезла — на «Бот»
         if ((Tab == TabResources && !ShowResourcesTab) || (Tab == TabClicker && !ShowClickerTab) || (Tab == TabMobs && !ShowMobsTab)
-            || (Tab == TabFollow && !ShowFollowTab) || (Tab == TabCommon && !ShowCommonTab))
+            || (Tab == TabFollow && !ShowFollowTab) || (Tab == TabCommon && !ShowCommonTab) || (Tab == TabPrepared && !ShowPreparedTab))
             Tab = 0;
     }
 
@@ -1824,6 +1835,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     public const int TabCommon = 5;
     public const int TabFollow = 8;
     public const int TabGroup = 9;
+    public const int TabPrepared = 10;
 
     /// <summary>Чьи настройки сейчас на вкладках «Мобы» и «Общее».</summary>
     public string SettingsOwner => _config.Character is null ? "Общие настройки (персонаж не выбран)" : $"Настройки персонажа {_config.Character}";

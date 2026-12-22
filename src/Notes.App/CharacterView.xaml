@@ -2,7 +2,8 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:app="clr-namespace:Notes.App"
-             xmlns:settings="clr-namespace:Notes.Core.Settings;assembly=Notes.Core">
+             xmlns:settings="clr-namespace:Notes.Core.Settings;assembly=Notes.Core"
+             xmlns:quests="clr-namespace:Notes.Core.Brain.Quests;assembly=Notes.Core">
   <!-- Вкладка персонажа: всё, что раньше было окном бота (DataContext — CharacterTab) -->
   <UserControl.Resources>
     <ResourceDictionary>
@@ -193,10 +194,13 @@
                        Visibility="{Binding ShowClickerTab, Converter={StaticResource Visible}}" />
           <RadioButton Style="{StaticResource Segment}" Content="Мобы" GroupName="View" IsChecked="{Binding Tab, Converter={StaticResource TabChecked}, ConverterParameter=1}"
                        Visibility="{Binding ShowMobsTab, Converter={StaticResource Visible}}" />
-          <!-- Задания — не вкладка окна: щелчок открывает страницу заданий в браузере, окно остаётся на своей вкладке -->
+          <!-- Задания в полной сборке — не вкладка окна: щелчок открывает страницу заданий в браузере, окно остаётся на своей вкладке -->
           <Button Style="{StaticResource SegmentButton}" Content="Задания" Command="{Binding OpenQuestsCommand}"
-                  Visibility="{Binding ShowQuestsTab, Converter={StaticResource Visible}}"
+                  Visibility="{Binding ShowQuestsPage, Converter={StaticResource Visible}}"
                   ToolTip="Открыть страницу заданий в браузере: очередь, «не брать», камни души в награде, предел погони, задания группы. В группе — на группе" />
+          <!-- Задания в публичной сборке — вкладка с подготовленными квестами -->
+          <RadioButton Style="{StaticResource Segment}" Content="Задания" GroupName="View" IsChecked="{Binding Tab, Converter={StaticResource TabChecked}, ConverterParameter=10}"
+                       Visibility="{Binding ShowPreparedTab, Converter={StaticResource Visible}}" />
           <RadioButton Style="{StaticResource Segment}" Content="Следовать" GroupName="View" IsChecked="{Binding Tab, Converter={StaticResource TabChecked}, ConverterParameter=8}"
                        Visibility="{Binding ShowFollowTab, Converter={StaticResource Visible}}" />
           <RadioButton Style="{StaticResource Segment}" Content="Общее" GroupName="View" IsChecked="{Binding Tab, Converter={StaticResource TabChecked}, ConverterParameter=5}"
@@ -763,7 +767,8 @@
                                  ToolTip="Участник пропал со связи (клиент закрылся, идёт перезаход): через столько минут придёт одно сообщение в Telegram («Бот стоит, нужна помощь» в «Чате»). Из пати его никто не исключает — вернётся, его позовут снова" />
                     </DockPanel>
                     <TextBlock Text="Задания группы, сбор перед боем и ожидание воскрешения настраиваются на странице заданий (вкладка «Задания» персонажа)"
-                               Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                               Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,0"
+                               Visibility="{Binding Source={x:Static quests:QuestGate.PublicEdition}, Converter={StaticResource Hidden}}" />
                   </StackPanel>
                 </Grid>
               </Border>

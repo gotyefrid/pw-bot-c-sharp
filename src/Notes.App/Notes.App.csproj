@@ -13,7 +13,10 @@
 
   <ItemGroup>
     <Resource Include="app.ico" />
-    <!-- Страница заданий в браузере: отдаётся локальным сервером (Quests/QuestPageServer) -->
+  </ItemGroup>
+
+  <!-- Страница заданий в браузере: отдаётся локальным сервером (Quests/QuestPageServer); только в полной сборке -->
+  <ItemGroup Condition="'$(Edition)' == 'Full'">
     <EmbeddedResource Include="Quests\quests.html" LogicalName="Notes.App.Quests.quests.html" />
   </ItemGroup>
 
