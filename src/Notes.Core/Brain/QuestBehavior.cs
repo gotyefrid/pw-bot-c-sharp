@@ -780,7 +780,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         var hint = Hint(quest.Id, tids);
         var (known, map) = hint?.At is { } at ? ([at], null) : Places(c, tids);
         if (known.Count == 0)
-            return c.RequestStop(unknown);
+            return StopOrStuck(c, quest, unknown, "не знаю, где цель: мест нет в справочнике");
         // Места на другой карте — туда (переход ведёт автопуть); там — поиск как обычно
         if (map is not null)
         {

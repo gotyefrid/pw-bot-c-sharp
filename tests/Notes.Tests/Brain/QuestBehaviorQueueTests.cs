@@ -271,4 +271,21 @@ public class QuestBehaviorQueueTests
         Assert.Equal($"цель «{QuestGoals.Text(9)}» бот пока не делает", _queue.Stuck[800].Why);
         Assert.Equal(1, _queue.Stuck[800].Tries);
     }
+
+    // Мест мобов цели не знаем: у задания из очереди строка застряла, бот идёт к следующей
+    [Fact]
+    public void Unknown_mob_places_row_is_stuck_and_next_row_goes_on()
+    {
+        _world.Quests = [Moths()];
+        Talk(60, Guard);
+        Add(1204);
+        Add(60);
+
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.Null(_stopped);
+        Assert.Equal("не знаю, где цель: мест нет в справочнике", _queue.Stuck[1204].Why);
+        Assert.Contains("(0,0; 200,0; h 0,0)", Drive);
+    }
 }
