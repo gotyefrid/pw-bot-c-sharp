@@ -221,13 +221,17 @@
   .cw{display:block;font-size:11.5px;color:var(--muted);margin-top:2px;font-weight:400}
   /* Колонки участников группы в «Очереди»: шапка с никами и клетка на участника у каждой строки */
   .qcrew,.qcells{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:4px}
-  .qcrew{margin:0 0 6px 40px;font-size:11px;font-weight:600;color:var(--muted)}
+  .qcrew{margin:0 13px 6px 41px;font-size:11px;font-weight:600;color:var(--muted)}
+  .qcrew.out{margin:8px 0 2px}
   .qcrew span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .qcrew small{display:block;font-weight:400}
   .qcells{margin:6px 12px 8px 40px}
   .qcell{min-width:0;font-size:11.5px}
   .qcell .tag{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;vertical-align:top}
-  .qcell.hold .tag{outline:1.5px solid var(--red);outline-offset:1px}
+  .qcell.hold .tag{outline:1.5px solid var(--bad);outline-offset:1px}
+  /* Подсказка клеток участников: своя, вне перерисовываемых блоков — не пропадает, когда страница обновляется под мышью */
+  .tipbox{position:fixed;z-index:50;max-width:360px;padding:6px 8px;border-radius:6px;background:var(--ink);color:var(--card);font-size:12px;
+          line-height:1.35;pointer-events:none;box-shadow:0 4px 14px rgba(0,0,0,.25);white-space:pre-line}
   .qcell .cn{display:none}
   .li .qcells{margin:6px 0 0 0;grid-column:1/-1}
   @media (max-width:700px){
@@ -514,8 +518,8 @@
           собирает новую (собрать нечего — останавливается). Автосбор не берёт «не брать», другую локацию и задания, где место неизвестно. Порядок — перетащите строку за ручку ⠿ слева или стрелками ↑ ↓ на ручке. Очередь живёт,
           пока открыто окно бота.
           <span id="qGroupHelp" hidden>В группе очередь одна на всех: шаг выбирает группа, отставшего дотягивают (ушедшие вперёд своё не делают и ждут), остальные помогают; строка
-          закрывается, когда в ней никому больше нечего делать, а кому задание не подходит (класс, уровень, уже сдано), тот помогает.
-          «Задания группы» и «мал уровень у младшего» действуют только на автосбор — строку, добавленную вами, они не отсеивают. Очередь
+          закрывается, когда её прошли все; кому задание не дадут никогда (класс, уже сдано, уровень выше), тот помогает, а кто «пока не может»
+          (мал уровень, журнал полон) — строку откладывают все. «Задания группы» действуют только на автосбор. Очередь
           кончилась — встаёт вся группа, сообщение в Telegram одно.</span>
         </div>
       </div>
@@ -1134,6 +1138,7 @@
       const name = el("button", "qname", (open ? "▾ " : "▸ ") + r.name);
       name.type = "button";
       name.setAttribute("aria-expanded", open ? "true" : "false");
+      name.dataset.key = "open:" + r.id;
       name.title = open ? "Скрыть подробности" : "Показать подробности";
       name.addEventListener("click", () => { if (open) state.qopen.delete(r.id); else state.qopen.add(r.id); state.key = null; tick(); });
       title.appendChild(name);
@@ -1255,6 +1260,7 @@
       clear(box);
       setText(cntId, items.length);
       if (!items.length && empty) box.appendChild(el("div", "empty", empty));
+      if (state.crew && items.some(q => q.cells)) box.appendChild(crewHead(el("div", "qcrew out"), state.crew));
       const closed = catClosed();
       byCat(items, listId === "qTaken").forEach(g => {
         const key = listId + ":" + (g.cat ? g.cat.id : "-");
@@ -1268,6 +1274,7 @@
           const ready = g.items.filter(q => q.ready).length;
           head.appendChild(el("span", "muted", g.items.length + (ready ? ", готовых к сдаче " + ready : "")));
           head.title = shut ? "Показать раздел" : "Свернуть раздел";
+          head.dataset.key = "cat:" + key;
           head.addEventListener("click", () => { setCatClosed(key, !shut); state.key = null; tick(); });
           box.appendChild(head);
           if (shut) return;
@@ -1282,7 +1289,7 @@
         const name = el("div", "name", q.name);
         if (q.other) name.appendChild(tag("другая локация: " + q.other, "warn"));
         // Готовое не из очереди бот не сдаёт — его надо добавить
-        if (q.ready) name.appendChild(tag("готов к сдаче", "ok"));
+        if (q.ready) name.appendChild(tag("готово к сдаче", "ok"));
         left.appendChild(name);
         if (q.of) left.appendChild(el("div", "meta", "цепочка: " + q.n + "-й из " + q.of));
         li.appendChild(left);
@@ -1816,12 +1823,12 @@
 
     // Клетка участника: коротко с цветом (как на «Все задания»); full — причина строкой ниже, иначе — при наведении. hold — из-за него
     // группа ждёт или не сдаёт
-    function crewCell(c, full, nick) {
+    function crewCell(c, full, nick, label) {
       const box = el("div", "qcell" + (c.hold ? " hold" : ""));
-      if (nick) box.appendChild(el("span", "cn", nick));
+      if (nick && label !== false) box.appendChild(el("span", "cn", nick));
       const t = tag(c.text, c.tone);
-      const tip = (c.hold ? "Группа ждёт его. " : "") + (c.why || "");
-      if (tip) t.title = tip;
+      const tip = (nick ? nick + ": " : "") + (c.hold ? "группа ждёт его. " : "") + (c.why || c.text || "");
+      if (tip) t.dataset.tip = tip;
       box.appendChild(t);
       if (full && c.why) box.appendChild(el("span", "cw", c.why));
       return box;
@@ -1833,11 +1840,9 @@
       cells.forEach((c, i) => box.appendChild(crewCell(c, false, crew[i] && crew[i].nick)));
       return box;
     }
-    function renderCrew(q) {
-      const crew = q.crew || [];
-      const head = $("qCrew");
+    // Шапка колонок участников: ники и «бот стоит» / «нет связи»
+    function crewHead(head, crew) {
       clear(head);
-      show("qCrew", crew.length > 0 && (q.rows || []).length > 0);
       head.style.setProperty("--n", crew.length);
       crew.forEach(m => {
         const h = el("span", "", m.nick);
@@ -1845,6 +1850,12 @@
         if (m.bot) h.appendChild(el("small", "", m.bot));
         head.appendChild(h);
       });
+      return head;
+    }
+    function renderCrew(q) {
+      const crew = q.crew || [];
+      crewHead($("qCrew"), crew);
+      show("qCrew", crew.length > 0 && (q.rows || []).length > 0);
     }
 
     function matrix(box, rows, g) {
@@ -1864,7 +1875,7 @@
         tr.appendChild(qn);
         q.cells.forEach(c => {
           const td = el("td");
-          td.appendChild(crewCell(c, true));
+          td.appendChild(crewCell(c, true, g.members[q.cells.indexOf(c)] && g.members[q.cells.indexOf(c)].nick, false));
           tr.appendChild(td);
         });
         const end = el("td");
@@ -2062,6 +2073,35 @@
       renderSettings(s);
     }
 
+    // Фокус клавиатуры при перерисовке: тот же элемент по ключу (data-key, иначе подпись и текст кнопки)
+    function focusKey(e) {
+      if (!e || e === document.body || !e.tagName) return null;
+      return e.dataset && e.dataset.key ? "k:" + e.dataset.key : e.tagName + "|" + (e.getAttribute("aria-label") || "") + "|" + e.textContent;
+    }
+    function refocus(k) {
+      if (!k) return;
+      const found = [...document.querySelectorAll("button, input, select, a")].find(e => focusKey(e) === k && e.offsetParent !== null);
+      if (found) found.focus({ preventScroll: true });
+    }
+    // Подсказка клетки по месту мыши: после перерисовки — новый текст той же клетки, мышь ушла — прячем
+    const tipBox = el("div", "tipbox");
+    tipBox.hidden = true;
+    document.body.appendChild(tipBox);
+    let mouseAt = null;
+    function showTip() {
+      const under = mouseAt && document.elementFromPoint(mouseAt.x, mouseAt.y);
+      const host = under && under.closest && under.closest("[data-tip]");
+      if (!host) { tipBox.hidden = true; return; }
+      tipBox.textContent = host.dataset.tip;
+      tipBox.hidden = false;
+      const r = tipBox.getBoundingClientRect();
+      tipBox.style.left = Math.max(4, Math.min(mouseAt.x + 12, innerWidth - r.width - 4)) + "px";
+      tipBox.style.top = (mouseAt.y + 20 + r.height > innerHeight ? mouseAt.y - r.height - 8 : mouseAt.y + 20) + "px";
+    }
+    document.addEventListener("mousemove", e => { mouseAt = { x: e.clientX, y: e.clientY }; showTip(); });
+    document.documentElement.addEventListener("mouseleave", () => { mouseAt = null; tipBox.hidden = true; });
+    window.addEventListener("scroll", showTip, { passive: true });
+
     async function tick() {
       try {
         const asked = params();
@@ -2084,7 +2124,10 @@
           return;
         }
         state.key = key;
+        const focused = focusKey(document.activeElement);
         render(data);
+        refocus(focused);
+        showTip();
       } catch (e) {
         state.key = null;
         // Связи нет — кнопки и поля гаснут: менять нечего и некому
