@@ -233,7 +233,8 @@ public class QuestBehaviorQueueTests
         Tick();
         Tick(2);
         Assert.Null(_stopped);
-        Tick(4);
+        Tick(2);
+        Tick(2);
 
         Assert.StartsWith("Очередь: делать больше нечего", _stopped);
         Assert.Contains("мал уровень", _stopped);
@@ -544,6 +545,31 @@ public class QuestBehaviorQueueTests
         Assert.Contains("(-200,0; 0,0; h 0,0)", Drive);
     }
 
+    // «Делать нечего» — 5 с подряд: ход занял бой — после него отсчёт заново, и конец очереди наступает как обычно
+    [Fact]
+    public void Nothing_to_do_counts_only_consecutive_seconds()
+    {
+        Talk(50, Elder);
+        _actions.QuestCheckAnswers[50] = 7;
+        Add(50);
+        for (var i = 0; i < 4; i++)
+            Tick(1);
+        Assert.Contains("смотрю, что дальше", Brain.Status);
+
+        var wolf = _world.AddMob(0x9001, "Волк", 2);
+        _world.Replace(wolf, m => m with { TargetWid = _world.Snapshot().Host.Wid });
+        for (var i = 0; i < 5; i++)
+            Tick(1);
+        _world.Npcs.RemoveAll(n => n.Wid == 0x9001);
+        for (var i = 0; i < 4; i++)
+            Tick(1);
+        Assert.Null(_stopped);
+        for (var i = 0; i < 4; i++)
+            Tick(1);
+
+        Assert.StartsWith("Очередь: делать больше нечего", _stopped);
+    }
+
     // Цель «убить» набрана — готово к сдаче
     private QuestInfo Killed(int id, uint award)
     {
@@ -752,6 +778,8 @@ public class QuestBehaviorQueueTests
         for (var i = 0; i < 3 && _stopped is null; i++)
             for (var t = 0; t < 8 && _stopped is null; t++)
                 Tick(60);
+        for (var i = 0; i < 4 && _stopped is null; i++)
+            Tick(2);
         Assert.Contains("«Потерянная память» (часть «Любовь без памяти»)", _stopped);
     }
 

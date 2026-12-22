@@ -31,6 +31,10 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
 {
     /// <summary>Разговор без итога: ждать перемены в сумке не дольше этого — ответ сервера на покупку бывает поздним.</summary>
     public static readonly TimeSpan Settle = TimeSpan.FromSeconds(5);
+    // После своего разговора — столько держим ход, пока окно NPC открыто: закрывается оно не сразу, а задания при открытом окне решили бы,
+    // что делать нечего. Не закрылось за CloseAgain — «закрыть» ещё раз
+    private static readonly TimeSpan CloseWait = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan CloseAgain = TimeSpan.FromSeconds(1);
     // Проверка игры «можно взять» — не чаще
     private static readonly TimeSpan CheckEvery = TimeSpan.FromSeconds(30);
     // Поход к NPC — до стольких метров от его места: дальше его видно в снимке, подойдёт разговор
@@ -45,6 +49,8 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
     // Разговор без итога: до каких пор ждать перемены в сумке и что в ней было (камни цепочек квеста)
     private DateTime _settleUntil;
     private string _settleBag = "";
+    private DateTime _closeUntil;
+    private DateTime _closeAt;
     private PreparedQuest? _dealQuest;
     // Разговоров без итога подряд и последняя причина — по ключу квеста, до «Стоп»
     private readonly Dictionary<string, (int Count, string Why)> _failed = [];
@@ -60,6 +66,13 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
         Status = null;
         if (_deal is not null)
             return c.Aggressor is not null ? Drop(c) : Deal(c);
+        if (c.World.NpcDialogOpen == true && c.Now < _closeUntil && c.Aggressor is null)
+        {
+            if (c.Now - _closeAt >= CloseAgain && c.Send(new NpcDialogCloseAction()) == SubmitStatus.Sent)
+                _closeAt = c.Now;
+            Status = "камни: закрываю окно NPC";
+            return true;
+        }
         // Разговор без итога: ждём ответ сервера (перемену в сумке), держа ход — иначе задания решат, что делать нечего, и остановят бота
         if (c.Now < _settleUntil && Stones(c.World) == _settleBag)
         {
@@ -228,6 +241,7 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
     {
         _settleBag = wait ? Stones(c.World) : "";
         (_deal, _settleUntil) = (null, wait ? c.Now + Settle : default);
+        (_closeAt, _closeUntil) = (c.Now, c.Now + CloseWait);
     }
 
     // Камни всех цепочек квестов с добычей в сумке — строкой: сменилась — сервер ответил
@@ -274,7 +288,7 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
 
     public void Reset()
     {
-        (_deal, _dealQuest, _trip, _settleUntil) = (null, null, null, default);
+        (_deal, _dealQuest, _trip, _settleUntil, _closeUntil) = (null, null, null, default, default);
         _failed.Clear();
         _absent.Clear();
         _checks.Clear();

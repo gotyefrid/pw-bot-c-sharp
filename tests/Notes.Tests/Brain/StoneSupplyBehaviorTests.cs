@@ -32,6 +32,9 @@ public class StoneSupplyBehaviorTests
     private readonly List<Vendor> _vendors = [];
     private string? _stopped;
     private IBotRunner? _brain;
+    private FakeDriver? _driver;
+    // Дорога: сразу у цели или идём, пока тест не скажет «дошли»
+    private bool _teleport = true;
 
     // 40 ур. — камень 2 ур. (3 камня 1 ур.), 41 ур. — камень 3 ур. (9 камней 1 ур.)
     private static readonly PreparedQuest Jade = new("jade", "Камень", "1 камень",
@@ -76,8 +79,9 @@ public class StoneSupplyBehaviorTests
         {
             if (_brain is not null)
                 return _brain;
+            _driver = new FakeDriver(_actions, _world) { Teleport = _teleport };
             _brain = BotModes.Create(BotMode.LevelUp,
-                new ActionRunner(new GameControl(_actions, requests: new WorldRequests(), driver: new FakeDriver(_actions, _world) { Teleport = true }), NullLogger.Instance),
+                new ActionRunner(new GameControl(_actions, requests: new WorldRequests(), driver: _driver), NullLogger.Instance),
                 new ClassSkills(), _settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1),
                 quests: new QuestGuide(new GuidePoints(new Dictionary<int, List<Position>> { [(int)Elder] = [new Position(150, 0, 0)] }))
                 {
@@ -326,5 +330,70 @@ public class StoneSupplyBehaviorTests
 
         Assert.Equal(["make 671x3", "make 671x2"], Calls("make"));
         Assert.Empty(Calls("buy"));
+    }
+
+    // Двух торговцев подряд нет на месте, дорога к каждому дольше 5 с: «делать нечего» между ними — не конец очереди
+    [Fact]
+    public void TwoVendorsAbsent_GoesToThird()
+    {
+        _vendors.Clear();
+        _world.Npcs.RemoveAll(n => n.Tid == VendorTid);
+        VendorAt(2002, 200, visible: false);
+        VendorAt(2003, 1000, visible: false);
+        VendorAt(2004, 3000);
+        _teleport = false;
+        for (var i = 0; i < 3; i++)
+        {
+            Ticks(20);
+            Assert.Null(_stopped);
+            _driver!.Finish(Notes.Core.Travel.DriveStatus.Arrived);
+            _world.Position = _driver.State.Goal;
+        }
+        for (var i = 0; i < 20 && !Calls("buy").Any(); i++)
+            Tick();
+
+        Assert.Null(_stopped);
+        Assert.Equal([$"buy {Low}@72x3"], Calls("buy"));
+    }
+
+    // Окно NPC закрывается позже команды (на 1, 2 снимка; первое «закрыть» пропало): ход держит добыча, бот доделывает и идёт за квестом
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(5)]
+    public void DialogClosesLater_KeepsTurn(int lag)
+    {
+        _world.NpcDialogOpen = false;
+        var (seen, closing) = (0, 0);
+        for (var i = 0; i < 60; i++)
+        {
+            if (closing > 0 && --closing == 0)
+                _world.NpcDialogOpen = false;
+            for (; seen < _actions.Calls.Count; seen++)
+            {
+                var call = _actions.Calls[seen];
+                if (call == "npc-hello")
+                    (_world.NpcDialogOpen, closing) = (true, 0);
+                else if (call == "npc-back" && closing == 0)
+                    closing = lag;
+                else if (call.StartsWith("buy"))
+                    Bought();
+                else if (call.StartsWith("make"))
+                {
+                    Take(Low, 3);
+                    Put(High, 1);
+                }
+            }
+            Tick();
+            if (_actions.Calls.Any(c => c.StartsWith("drive (150,0")))
+                break;
+            // Открытое окно задания не видят, пока его держит добыча
+            Assert.DoesNotContain("смотрю, что дальше", Brain.Status ?? "");
+        }
+
+        Assert.Null(_stopped);
+        Assert.Single(Calls("buy"));
+        Assert.Single(Calls("make"));
+        Assert.Contains(_actions.Calls, c => c.StartsWith("drive (150,0"));
     }
 }

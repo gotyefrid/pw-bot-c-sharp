@@ -48,6 +48,10 @@ public sealed partial class QuestBehavior
     private int _retrySerial;
     // С какого времени по очереди делать нечего: дольше QueueIdleWait — стоп (сразу после сдачи следующее звено ещё не пришло)
     private DateTime? _queueIdleSince;
+    // Когда последний раз смотрели «делать нечего»: ход между тем занимали другие (добыча камней, бой) дольше QueueIdleGap — это не
+    // подряд, отсчёт заново
+    private DateTime _queueIdleAt;
+    private static readonly TimeSpan QueueIdleGap = TimeSpan.FromSeconds(2);
     // При какой версии очереди началось «делать нечего»: очередь поменялась (другой участник собрал новую) — ждём заново
     private int _queueIdleVersion;
     // Сдаём всё готовое (набралось 5) — до нуля, через пересчёты плана после каждой сдачи
@@ -380,10 +384,13 @@ public sealed partial class QuestBehavior
     }
 
     // По очереди делать нечего: застрявшее ждёт повтора по времени или взятое засчитается само — ждём; иначе стоп с итогом. Сразу
-    // после сдачи следующее звено может ещё не прийти — стоп только после QueueIdleWait
+    // после сдачи следующее звено может ещё не прийти — стоп только после QueueIdleWait подряд
     private bool QueueIdle(BrainContext c, IReadOnlyList<QuestInfo> quests)
     {
         var run = _queueRun!;
+        if (c.Now - _queueIdleAt > QueueIdleGap)
+            _queueIdleSince = null;
+        _queueIdleAt = c.Now;
         // Очередь поменялась после расчёта хода или с начала ожидания (строки добавил игрок, другой участник собрал) — сначала посчитать
         // заново
         if (Status is not null || run.Queue.State.Version != run.Version || _queueIdleSince is not null && _queueIdleVersion != run.Version)
