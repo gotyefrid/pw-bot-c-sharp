@@ -118,6 +118,58 @@ public class SceneObstaclesTests
     }
 
     [Fact]
+    public void BodyTestsMatchPlaneByPlaneCount()
+    {
+        // Тело — числа плоскостей посчитаны заранее: ответ тот же, что прямой счёт по плоскостям (нормали не единичные, со скосами)
+        var rnd = new Random(5);
+        float R(float a, float b) => a + (float)rnd.NextDouble() * (b - a);
+        for (var n = 0; n < 200; n++)
+        {
+            var planes = Enumerable.Range(0, 4 + rnd.Next(8)).Select(_ =>
+            {
+                float nx = R(-2, 2), nh = R(-2, 2), ny = R(-2, 2);
+                return new ConvexBrush.Plane(nx, nh, ny, nx * 10 + nh * 200 + ny * 20 + R(0.5f, 6), rnd.Next(4) == 0);
+            }).ToList();
+            var body = new ConvexBrush(0, 190, 10, 20, 210, 30, planes, wire: false);
+            for (var k = 0; k < 200; k++)
+            {
+                float x = R(-2, 22), h = R(188, 212), y = R(8, 32), half = R(0, 2), tall = R(0, 3), grow = rnd.Next(3) == 0 ? 0 : R(0, 1.5f);
+                Assert.Equal(Overlap(body, x, h, y, half, tall, grow), body.Overlap(x, h, y, half, tall, grow));
+                Assert.Equal(Contains(body, x, h, y, grow), body.Contains(x, h, y, grow));
+            }
+        }
+
+        static int Overlap(ConvexBrush b, float x, float h, float y, float half, float tall, float grow)
+        {
+            if (x + half < b.MinX - grow || x - half > b.MaxX + grow || y + half < b.MinY - grow || y - half > b.MaxY + grow
+                || h + tall < b.MinHeight - grow || h - tall > b.MaxHeight + grow)
+                return -1;
+            var inside = true;
+            foreach (var p in b.Planes)
+            {
+                var length = (float)Math.Sqrt(p.NX * p.NX + p.NH * p.NH + p.NY * p.NY);
+                var v = p.NX * x + p.NH * h + p.NY * y - p.D - grow * length;
+                var e = half * (Math.Abs(p.NX) + Math.Abs(p.NY)) + tall * Math.Abs(p.NH);
+                if (v - e > 0)
+                    return -1;
+                if (v + e > 0)
+                    inside = false;
+            }
+            return inside ? 1 : 0;
+        }
+
+        static bool Contains(ConvexBrush b, float x, float h, float y, float grow)
+        {
+            if (x < b.MinX - grow || x > b.MaxX + grow || y < b.MinY - grow || y > b.MaxY + grow || h < b.MinHeight - grow || h > b.MaxHeight + grow)
+                return false;
+            foreach (var p in grow > 0 ? b.Planes : b.Hull)
+                if (p.NX * x + p.NH * h + p.NY * y > p.D + grow * (float)Math.Sqrt(p.NX * p.NX + p.NH * p.NH + p.NY * p.NY))
+                    return false;
+            return true;
+        }
+    }
+
+    [Fact]
     public void RejectsUnknownFormat()
     {
         var data = Model();

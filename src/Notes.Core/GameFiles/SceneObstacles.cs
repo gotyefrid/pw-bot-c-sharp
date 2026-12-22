@@ -22,6 +22,10 @@ public sealed class ConvexBrush
     private readonly Plane[] _planes;
     // Без скосов (Plane.Bevel): само тело — для точки и вершин
     private readonly Plane[] _hull;
+    // Плоскости _planes подряд по Stride чисел: нормаль (x, высота, y), d, длина нормали (раздутие на grow — сдвиг плоскости на
+    // grow × длину), |nx| + |ny| и |nh| (проекция коробки на нормаль). Карта полёта спрашивает тело миллионы раз — не считать заново
+    private readonly float[] _flat;
+    private const int Stride = 7;
 
     /// <param name="wire">Трос ли (<see cref="Wire"/>) — уже известно (склад); null — посчитать по плоскостям (у тела с сотней плоскостей —
     /// долго: тройки плоскостей).</param>
@@ -36,6 +40,7 @@ public sealed class ConvexBrush
         MaxY = maxY;
         _planes = planes.ToArray();
         _hull = _planes.Where(p => !p.Bevel).ToArray();
+        _flat = _planes.SelectMany(p => new[] { p.NX, p.NH, p.NY, p.D, Length(p), Math.Abs(p.NX) + Math.Abs(p.NY), Math.Abs(p.NH) }).ToArray();
         Wire = wire ?? IsWire();
     }
 
@@ -197,12 +202,17 @@ public sealed class ConvexBrush
             grow += WirePad;
         if (x < MinX - grow || x > MaxX + grow || y < MinY - grow || y > MaxY + grow || h < MinHeight - grow || h > MaxHeight + grow)
             return false;
-        foreach (var p in grow > 0 ? _planes : _hull)
+        if (grow <= 0)
         {
-            var length = (float)Math.Sqrt(p.NX * p.NX + p.NH * p.NH + p.NY * p.NY);
-            if (p.NX * x + p.NH * h + p.NY * y > p.D + grow * length)
-                return false;
+            foreach (var p in _hull)
+                if (p.NX * x + p.NH * h + p.NY * y > p.D)
+                    return false;
+            return true;
         }
+        var f = _flat;
+        for (var i = 0; i < f.Length; i += Stride)
+            if (f[i] * x + f[i + 1] * h + f[i + 2] * y > f[i + 3] + grow * f[i + 4])
+                return false;
         return true;
     }
 
@@ -224,11 +234,11 @@ public sealed class ConvexBrush
             || h + halfHeight < MinHeight - grow || h - halfHeight > MaxHeight + grow)
             return -1;
         var inside = true;
-        foreach (var p in _planes)
+        var f = _flat;
+        for (var i = 0; i < f.Length; i += Stride)
         {
-            var length = (float)Math.Sqrt(p.NX * p.NX + p.NH * p.NH + p.NY * p.NY);
-            var v = p.NX * x + p.NH * h + p.NY * y - p.D - grow * length;
-            var e = half * (Math.Abs(p.NX) + Math.Abs(p.NY)) + halfHeight * Math.Abs(p.NH);
+            var v = f[i] * x + f[i + 1] * h + f[i + 2] * y - f[i + 3] - grow * f[i + 4];
+            var e = half * f[i + 5] + halfHeight * f[i + 6];
             if (v - e > 0)
                 return -1;
             if (v + e > 0)
