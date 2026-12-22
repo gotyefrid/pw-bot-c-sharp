@@ -54,8 +54,10 @@ public sealed record QuestCard(QuestInfo Quest)
     public int? NeedMoney { get; init; }
     public int? NeedReputation { get; init; }
     public IReadOnlyList<int>? PreviousQuests { get; init; }
-    /// <summary>Из <see cref="PreviousQuests"/> хватит одного сданного; false — нужны все.</summary>
-    public bool? AnyPrevious { get; init; }
+    /// <summary>Сколько из <see cref="PreviousQuests"/> сдать минимум (0 — все).</summary>
+    public int? LeastPrevious { get; init; }
+    /// <summary>Сервер выдаёт одно случайное подзадание: из <see cref="Parts"/> нужно одно.</summary>
+    public bool? RandomOne { get; init; }
     /// <summary>После сдачи номер пишется в сданные (<see cref="WorldState.QuestsDone"/>); false — дневные и повторяемые.</summary>
     public bool? RecordsDone { get; init; }
     public IReadOnlyList<int>? Classes { get; init; }

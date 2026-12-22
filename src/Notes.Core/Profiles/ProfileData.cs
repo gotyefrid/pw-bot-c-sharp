@@ -787,6 +787,8 @@ public sealed class QuestOffsets
     public uint NextSibling { get; init; }
     /// <summary>В записи задания: байт «выполнить одно из подзаданий» — NPC выдаёт подзадание, а не само задание.</summary>
     public uint ChooseOne { get; init; }
+    /// <summary>В записи задания: байт «случайное подзадание» — нужно одно из подзаданий, какое — решает сервер.</summary>
+    public uint RandOne { get; init; }
 
     /// <summary>В записи задания: указатель на награду за выполнение (поле не выровнено); 0 — не найдено для сервера.</summary>
     public uint Award { get; init; }
@@ -882,8 +884,8 @@ public sealed class QuestOffsets
     public uint TableNodeTemplate { get; init; }
     /// <summary>В записи задания: байт «после сдачи пишется в сданные» (0 у дневных и повторяемых).</summary>
     public uint RecordsDone { get; init; }
-    /// <summary>В записи задания: int «из предыдущих хватит одного» (0 — нужны все).</summary>
-    public uint AnyPrevious { get; init; }
+    /// <summary>В записи задания: int «сколько предыдущих сдать минимум» (0 — все).</summary>
+    public uint LeastPrevious { get; init; }
 }
 
 /// <summary>

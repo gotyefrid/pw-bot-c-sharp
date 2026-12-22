@@ -49,7 +49,7 @@ public class QuestCardTests
         Int(Template + q.PreviousCount, 2);
         Int(Template + q.Previous, 63863);
         Int(Template + q.Previous + 4, 63858);
-        Int(Template + q.AnyPrevious, 1);
+        Int(Template + q.LeastPrevious, 1);
         _memory.WriteBytes(Template + q.RecordsDone, [1]);
         Int(Template + q.ClassCount, 2);
         Int(Template + q.Classes, 3);
@@ -83,7 +83,7 @@ public class QuestCardTests
         Assert.Equal(["зачёт: пати", "выход из пати — провал"], card.PartyRules);
         Assert.Equal((30, 35, 100000), (card.MinLevel, card.SuggestedLevel, card.NeedMoney));
         Assert.Equal([63863, 63858], card.PreviousQuests!);
-        Assert.Equal((true, true), (card.AnyPrevious, card.RecordsDone));
+        Assert.Equal((1, true), (card.LeastPrevious, card.RecordsDone));
         Assert.Equal([3, 4], card.Classes!);
         Assert.Equal([new QuestTarget(35843, 1, null)], card.GivenItems!);
         Assert.Empty(card.NeedItems!);

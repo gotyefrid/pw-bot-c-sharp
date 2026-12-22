@@ -109,8 +109,9 @@ public static class QuestPlaces
         // Глубже подзаданий не бывает: дальше — запись с ошибкой
         if (depth < 8)
         {
-            var options = card.Quest.Options.Count > 0;
-            var children = (options ? card.Quest.Options : card.Parts).Select(c => cards(c.Id)).OfType<QuestCard>()
+            // «Одно из»: выбор игрока (chooseOne) или случайное подзадание от сервера
+            var options = card.Quest.Options.Count > 0 || card.RandomOne == true;
+            var children = (card.Quest.Options.Count > 0 ? card.Quest.Options : card.Parts).Select(c => cards(c.Id)).OfType<QuestCard>()
                 .Select(c => Where(c, cards, guide, mines, depth + 1)).ToList();
             if (children.Count > 0)
                 parts.Add(options ? QuestWhere.Any(children) : QuestWhere.All(children));

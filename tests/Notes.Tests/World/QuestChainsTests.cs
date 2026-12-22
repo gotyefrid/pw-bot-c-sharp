@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Notes.Core.World;
 using Xunit;
 
@@ -9,8 +10,15 @@ public class QuestChainsTests
 {
     private static readonly HashSet<int> None = [];
 
-    private static QuestLink L(int id, int next = 0, int[]? previous = null, bool any = false, int[]? classes = null)
-        => new(id, next, previous ?? [], any, classes ?? []);
+    private static QuestLink L(int id, int next = 0, int[]? previous = null, int least = 0, int[]? classes = null)
+        => new(id, next, previous ?? [], least, classes ?? []);
+
+    // От любого звена цепочки — тот же список
+    private static void SameFromEveryLink(QuestChains chains, int from, int[] expected)
+    {
+        foreach (var link in expected.Prepend(from).Distinct())
+            Assert.Equal(expected, chains.Path(link, null, None).Links);
+    }
 
     [Fact]
     public void Linear_chain_from_middle_has_past_and_future()
@@ -29,7 +37,7 @@ public class QuestChainsTests
     {
         var chains = new QuestChains([L(1), L(2, previous: [1]), L(3, previous: [2])]);
 
-        Assert.Equal([1, 2, 3], chains.Path(1, null, None).Links);
+        SameFromEveryLink(chains, 1, [1, 2, 3]);
     }
 
     [Fact]
@@ -68,6 +76,31 @@ public class QuestChainsTests
     }
 
     [Fact]
+    public void Branches_that_meet_again_are_all_in_chain()
+    {
+        // После 1 — 2 и 3 (обе продолжаются), а 6 требует обе линии: это не выбор, а две части одной цепочки
+        var chains = new QuestChains([L(1), L(2, previous: [1]), L(3, previous: [1]), L(4, previous: [2]), L(5, previous: [3]),
+            L(6, previous: [4, 5]), L(7, previous: [6])]);
+
+        SameFromEveryLink(chains, 1, [1, 2, 3, 4, 5, 6, 7]);
+        Assert.Equal(QuestChainEnd.End, chains.Path(1, null, None).End);
+    }
+
+    [Fact]
+    public void Later_link_that_also_needs_the_start_is_not_a_branch()
+    {
+        // Как 735 → 472 → 473/474 на клиенте: 474 требует и 1, и 2 — от 1 это не развилка «2 или 4», а 2, потом выбор 3 или 4
+        var chains = new QuestChains([L(1), L(2, previous: [1]), L(3, previous: [2]), L(4, previous: [1, 2])]);
+
+        var chain = chains.Path(1, null, None);
+
+        Assert.Equal([1, 2], chain.Links);
+        Assert.Equal(QuestChainEnd.Fork, chain.End);
+        Assert.Equal([3, 4], chain.Branches);
+        Assert.Equal([1, 2, 3], chains.Path(1, null, new HashSet<int> { 3 }).Links);
+    }
+
+    [Fact]
     public void Merge_needs_both_branches_before()
     {
         var chains = new QuestChains([L(1), L(2), L(3, previous: [1, 2])]);
@@ -76,15 +109,53 @@ public class QuestChainsTests
     }
 
     [Fact]
-    public void Any_previous_takes_the_done_one_or_shows_choices_aside()
+    public void Merge_met_going_forward_brings_other_previous_in()
     {
-        var chains = new QuestChains([L(1), L(2), L(3, previous: [1, 2], any: true)]);
+        // 1 → 5, а 5 требует все четыре; у 6 после 5 ещё один предыдущий — 7
+        var chains = new QuestChains([L(1, next: 5), L(2), L(3), L(4), L(5, previous: [1, 2, 3, 4]), L(6, previous: [5, 7]), L(7)]);
+
+        SameFromEveryLink(chains, 1, [1, 2, 3, 4, 5, 7, 6]);
+    }
+
+    [Fact]
+    public void Diamond_keeps_previous_before_next()
+    {
+        // 1 → 2 → 3 → 4, и 4 требует ещё 1 напрямую: 1 — раньше всех, с какого звена ни открой
+        var chains = new QuestChains([L(1), L(2, previous: [1]), L(3, previous: [2]), L(4, previous: [3, 1])]);
+
+        SameFromEveryLink(chains, 4, [1, 2, 3, 4]);
+    }
+
+    [Fact]
+    public void Least_previous_takes_the_done_ones_or_shows_choices_aside()
+    {
+        var chains = new QuestChains([L(1), L(2), L(3, previous: [1, 2], least: 1)]);
 
         var open = chains.Path(3, null, None);
         Assert.Equal([3], open.Links);
         Assert.Equal([1, 2], open.Side);
 
         Assert.Equal([2, 3], chains.Path(3, null, new HashSet<int> { 2 }).Links);
+    }
+
+    [Fact]
+    public void Least_previous_equal_to_count_needs_all()
+    {
+        // «Сдать минимум 2 из 2» — нужны все, как у 34051 (4 из 4)
+        var chains = new QuestChains([L(1), L(2), L(3, previous: [1, 2], least: 2)]);
+
+        Assert.Equal([1, 2, 3], chains.Path(3, null, None).Links);
+        Assert.Empty(chains.Path(3, null, None).Side);
+    }
+
+    [Fact]
+    public void Ring_with_continuation_goes_on()
+    {
+        // 1 → 2, 2 → 1 (кольцо), после 2 ещё 3
+        var chains = new QuestChains([L(1, next: 2), L(2, next: 1), L(3, previous: [2])]);
+
+        SameFromEveryLink(chains, 1, [1, 2, 3]);
+        Assert.Equal(QuestChainEnd.End, chains.Path(1, null, None).End);
     }
 
     [Fact]

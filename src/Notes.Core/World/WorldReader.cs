@@ -26,9 +26,9 @@ public sealed class WorldReader
     private const uint MaxAvailableQuests = 256;
     // Всех заданий верхнего уровня у 1.4.6 — 2225
     private const uint MaxAllQuests = 16384;
-    // Сданных у персонажей 27–60 уровня — 113–131; больше — число прочиталось мусором. Корзин полной таблицы и записей в ней
-    // (у 1.4.6 — 32 790 записей) с запасом
-    private const int MaxQuestsDone = 8192;
+    // Больше сданных игра не хранит (у персонажей 27–60 уровня — 113–131): больше — число прочиталось мусором. Корзин полной
+    // таблицы и записей в ней (у 1.4.6 — 32 790 записей) с запасом
+    private const int MaxQuestsDone = 2040;
     private const uint MaxTableBuckets = 1 << 20;
     private const int MaxTableQuests = 1 << 17;
     private static readonly System.Text.RegularExpressions.Regex Color = new(@"\^[0-9A-Fa-f]{6}");
@@ -815,8 +815,8 @@ public sealed class WorldReader
     }
 
     /// <summary>
-    /// Сданные задания (<see cref="WorldState.QuestsDone"/>): номер и «провалено». Не входит в снимок мира — по требованию.
-    /// null — в профиле их нет.
+    /// Сданные задания (<see cref="WorldState.QuestsDone"/>): номер и «провалено». В снимке — вместе с журналом
+    /// (<see cref="WorldRequests.Quests"/>). null — в профиле их нет.
     /// </summary>
     public IReadOnlyList<QuestDone>? ReadQuestsDone()
     {
@@ -879,7 +879,7 @@ public sealed class WorldReader
             return null;
 
         var size = BlockSize(q.Id, q.PreviousCount, q.Previous + MaxPreviousQuests * 4, q.ClassCount, q.Classes + MaxQuestClasses * 4,
-            q.AnyPrevious, q.Award);
+            q.LeastPrevious, q.Award);
         var links = new List<QuestLink>(table.Count);
         foreach (var (id, at) in table.Select(t => (t.Key, t.Value)))
         {
@@ -891,7 +891,7 @@ public sealed class WorldReader
             var next = q.Award != 0 && q.AwardNextQuest != 0 && t.UInt32(q.Award) is var award and not 0
                        && _memory.TryReadUInt32(award + q.AwardNextQuest, out var n) && n <= ushort.MaxValue ? (int)n : 0;
             links.Add(new QuestLink(id, next, Numbers(q.PreviousCount, q.Previous, MaxPreviousQuests),
-                q.AnyPrevious != 0 && t.Int32(q.AnyPrevious) != 0, Numbers(q.ClassCount, q.Classes, MaxQuestClasses)));
+                q.LeastPrevious == 0 ? 0 : Math.Max(t.Int32(q.LeastPrevious), 0), Numbers(q.ClassCount, q.Classes, MaxQuestClasses)));
         }
         return links;
     }
@@ -1089,7 +1089,7 @@ public sealed class WorldReader
         var size = BlockSize(q.Text, q.FinishType, q.SuggestedLevel, q.CanGiveUp, q.CanRedo, q.FailOnDeath, q.NeedItemCount, q.NeedItems,
             q.GivenItemCount, q.GivenItems, q.NeedMoney, q.NeedReputation, q.PreviousCount, q.Previous + MaxPreviousQuests * 4, q.ClassCount,
             q.Classes + MaxQuestClasses * 4, q.Frequency, q.NeedPeriod, q.MoneyWanted, q.Zones, q.ZoneCount, q.ZoneMap, q.WaitTime, q.MinLevel, q.MaxLevel, q.Award, q.AutoDeliver, q.DeliverInZone, q.DeliverMap,
-            q.DeliverZoneCount, q.DeliverZones, q.ShowPrompt, q.Teamwork, q.TakenByParty, q.LeaveFails, q.AnyPrevious, q.RecordsDone);
+            q.DeliverZoneCount, q.DeliverZones, q.ShowPrompt, q.Teamwork, q.TakenByParty, q.LeaveFails, q.LeastPrevious, q.RecordsDone, q.RandOne);
         if (!MemoryBlock.TryRead(_memory, address, size, out var t))
             return null;
 
@@ -1125,7 +1125,8 @@ public sealed class WorldReader
             NeedMoney = Int(q.NeedMoney),
             NeedReputation = Int(q.NeedReputation),
             PreviousQuests = Numbers(q.PreviousCount, q.Previous, MaxPreviousQuests),
-            AnyPrevious = q.AnyPrevious == 0 ? null : t.Int32(q.AnyPrevious) != 0,
+            LeastPrevious = Int(q.LeastPrevious),
+            RandomOne = Flag(q.RandOne),
             RecordsDone = Flag(q.RecordsDone),
             Classes = Numbers(q.ClassCount, q.Classes, MaxQuestClasses),
             GivenItems = Items(q.GivenItemCount, q.GivenItems),

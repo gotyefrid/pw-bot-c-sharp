@@ -5,23 +5,23 @@ namespace Notes.Core.World;
 
 /// <summary>
 /// Связи задания для цепочек (из записи задания): что сервер выдаёт сразу после сдачи (<see cref="Next"/>, 0 — нет), какие
-/// задания надо сдать раньше (<see cref="Previous"/>, при <see cref="AnyPrevious"/> хватит одного), каким классам можно (пусто —
-/// любому).
+/// задания надо сдать раньше (<see cref="Previous"/>; <see cref="LeastPrevious"/> — сколько из них минимум, 0 — все), каким
+/// классам можно (пусто — любому).
 /// </summary>
-public sealed record QuestLink(int Id, int Next, IReadOnlyList<int> Previous, bool AnyPrevious, IReadOnlyList<int> Classes);
+public sealed record QuestLink(int Id, int Next, IReadOnlyList<int> Previous, int LeastPrevious, IReadOnlyList<int> Classes);
 
 /// <summary>Чем кончается цепочка: последним звеном, развилкой (выбирает игрок) или кольцом (звено ссылается назад).</summary>
 public enum QuestChainEnd { End, Fork, Ring }
 
 /// <summary>
-/// Цепочка задания: звенья по порядку (пройденные, само задание, будущие), боковые тупики и «любой из» в прошлом (показать
-/// серым), чем кончается и ветки развилки на конце.
+/// Цепочка задания: звенья по порядку (предыдущие раньше следующих; от любого звена — тот же список, кроме развилок), боковые
+/// тупики и «любой из» в прошлом (показать серым), чем кончается и ветки развилки на конце.
 /// </summary>
 public sealed record QuestChain(IReadOnlyList<int> Links, IReadOnlyList<int> Side, QuestChainEnd End, IReadOnlyList<int> Branches);
 
 /// <summary>
 /// Цепочки заданий по связям всех заданий игры: связь берётся из обоих полей — «следующее после сдачи» и «предыдущие» (у
-/// большинства «следующих» обратной ссылки нет).
+/// большинства «следующих» обратной ссылки нет). Держит только задания со связями.
 /// </summary>
 public sealed class QuestChains
 {
@@ -31,14 +31,15 @@ public sealed class QuestChains
 
     public QuestChains(IEnumerable<QuestLink> links)
     {
-        _links = links.GroupBy(l => l.Id).ToDictionary(g => g.Key, g => g.First());
-        foreach (var l in _links.Values)
+        var all = links.GroupBy(l => l.Id).ToDictionary(g => g.Key, g => g.First());
+        foreach (var l in all.Values)
         {
-            if (_links.ContainsKey(l.Next))
+            if (all.ContainsKey(l.Next))
                 Link(l.Id, l.Next);
-            foreach (var p in l.Previous.Where(_links.ContainsKey))
+            foreach (var p in l.Previous.Where(all.ContainsKey))
                 Link(p, l.Id);
         }
+        _links = all.Values.Where(l => _after.ContainsKey(l.Id) || _before.ContainsKey(l.Id)).ToDictionary(l => l.Id);
     }
 
     private void Link(int from, int to)
@@ -59,28 +60,53 @@ public sealed class QuestChains
 
     /// <summary>
     /// Цепочка задания <paramref name="id"/> для класса <paramref name="cls"/> (null — любой) при сданных <paramref name="done"/>.
-    /// Назад — все предыдущие (слияние — обе ветки); «хватит одного» — сданное, иначе варианты сбоку и дальше назад не идём.
-    /// Вперёд — пока путь один; на развилке сданная ветка или ровно одна продолжающаяся (тупики — сбоку), иначе конец «развилка».
+    /// Назад — все предыдущие (слияние — обе ветки); «хватит N из предыдущих» — сданные или уже в цепочке, иначе варианты сбоку
+    /// и дальше назад не идём. Вперёд — пока путь один, у каждого звена — и его остальные предыдущие; на развилке сданная ветка
+    /// или ровно одна продолжающаяся (тупики — сбоку), иначе конец «развилка».
     /// </summary>
     public QuestChain Path(int id, int? cls, ICollection<int> done)
     {
-        var seen = new HashSet<int> { id };
+        var members = new List<int>();
         var side = new List<int>();
-        var back = new List<int>();
-        Back(id, cls, done, seen, back, side, 0);
+        Back(id, cls, done, members, side, 0);
 
-        var links = new List<int>(back) { id };
         var end = QuestChainEnd.End;
         var branches = new List<int>();
-        for (var at = id; ;)
+        List<int> order;
+        while (true)
         {
-            var next = Next(at, cls);
+            // Дальше — от последнего звена по порядку: обычно это само задание или выбранное следующее; у кольца с продолжением
+            // (звено вернулось назад и пошло дальше) — то, от которого идёт продолжение
+            order = Order(members, cls);
+            var all = Next(order[order.Count - 1], cls);
+            var next = all.Where(n => !members.Contains(n)).ToList();
             if (next.Count == 0)
-                break;
-            if (next.Any(seen.Contains))
             {
-                end = QuestChainEnd.Ring;
+                // Все следующие уже в цепочке — ссылка назад
+                if (all.Count > 0)
+                    end = QuestChainEnd.Ring;
                 break;
+            }
+            // Следующее, до которого дойдём и через другое следующее, — не ветка, а звено дальше (474 нужны и 735, и 472 после него)
+            if (next.Count > 1)
+            {
+                var reach = next.ToDictionary(n => n, n => Reach(n, cls));
+                var direct = next.Where(n => !next.Any(o => o != n && reach[o].ContainsKey(n))).ToList();
+                if (direct.Count > 0)
+                    next = direct;
+            }
+            // Ветки потом сходятся в звене, которому нужны все, — это не выбор: цепочка идёт через все ветки до него
+            if (next.Count > 1 && Meet(next, cls) is { } meet)
+            {
+                var withAll = new List<int>(members);
+                var aside = new List<int>();
+                Back(meet, cls, done, withAll, aside, 0);
+                if (next.All(withAll.Contains))
+                {
+                    members = withAll;
+                    side.AddRange(aside);
+                    continue;
+                }
             }
             var go = next.Count == 1 ? next[0] : Choose(next, cls, done);
             if (go is null)
@@ -90,11 +116,34 @@ public sealed class QuestChains
                 break;
             }
             side.AddRange(next.Where(n => n != go));
-            seen.UnionWith(next);
-            links.Add(go.Value);
-            at = go.Value;
+            Back(go.Value, cls, done, members, side, 0);
         }
-        return new QuestChain(links, side, end, branches);
+        return new QuestChain(order, side.Distinct().Where(s => !members.Contains(s)).ToList(), end, branches);
+    }
+
+    // Ближайшее звено, куда ведут все ветки (меньше всего шагов от самой дальней ветки, потом от всех вместе); нет — null
+    private int? Meet(List<int> branches, int? cls)
+    {
+        var reach = branches.Select(b => Reach(b, cls)).ToList();
+        return reach[0].Keys.Where(n => reach.All(r => r.ContainsKey(n)))
+            .OrderBy(n => reach.Max(r => r[n])).ThenBy(n => reach.Sum(r => r[n])).ThenBy(n => n).Select(n => (int?)n).FirstOrDefault();
+    }
+
+    // Куда ведёт звено вперёд и за сколько шагов (с ним самим)
+    private Dictionary<int, int> Reach(int from, int? cls)
+    {
+        var steps = new Dictionary<int, int> { [from] = 0 };
+        var queue = new Queue<int>([from]);
+        while (queue.Count > 0 && steps.Count < MaxDepth)
+        {
+            var at = queue.Dequeue();
+            foreach (var n in Next(at, cls).Where(n => !steps.ContainsKey(n)))
+            {
+                steps[n] = steps[at] + 1;
+                queue.Enqueue(n);
+            }
+        }
+        return steps;
     }
 
     // Ветка развилки: сданная; нет — единственная, у которой есть продолжение; иначе выбирает игрок (null)
@@ -107,33 +156,54 @@ public sealed class QuestChains
         return alive.Count == 1 ? alive[0] : null;
     }
 
-    // Предыдущие звенья раньше своих следующих
-    private void Back(int id, int? cls, ICollection<int> done, HashSet<int> seen, List<int> back, List<int> side, int depth)
+    // Звено и все его нужные предыдущие вглубь (в members — после своих предыдущих)
+    private void Back(int id, int? cls, ICollection<int> done, List<int> members, List<int> side, int depth)
     {
-        var before = Before(id, cls).Where(p => !seen.Contains(p)).ToList();
-        if (before.Count > 1 && _links[id].AnyPrevious)
-        {
-            var chosen = before.FirstOrDefault(done.Contains);
-            if (chosen == 0)
-            {
-                side.AddRange(before);
-                seen.UnionWith(before);
-                return;
-            }
-            before = [chosen];
-        }
-        seen.UnionWith(before);
         // Глубже — данные с ошибкой: цепочек длиннее нескольких десятков нет
-        if (depth >= MaxDepth)
+        if (members.Contains(id) || depth >= MaxDepth)
             return;
-        foreach (var p in before)
+        var before = Before(id, cls);
+        var least = _links.TryGetValue(id, out var link) ? link.LeastPrevious : 0;
+        if (least > 0 && least < before.Count)
         {
-            Back(p, cls, done, seen, back, side, depth + 1);
-            back.Add(p);
+            var have = before.Where(p => members.Contains(p) || done.Contains(p)).ToList();
+            if (have.Count < least)
+            {
+                // Хватит части предыдущих, а каких — решает игрок: варианты сбоку
+                side.AddRange(before);
+                before = [];
+            }
+            else
+                before = have;
         }
+        // Звено — в цепочку до обхода: кольцо не уводит назад бесконечно; порядок наводит Order
+        members.Add(id);
+        foreach (var p in before)
+            Back(p, cls, done, members, side, depth + 1);
     }
 
     private const int MaxDepth = 200;
+
+    // Предыдущие раньше следующих; из готовых к ходу — меньший номер (один порядок, с какого звена ни открой); кольцо рвём на
+    // меньшем номере
+    private List<int> Order(List<int> members, int? cls)
+    {
+        var set = new HashSet<int>(members);
+        var waits = members.ToDictionary(m => m, m => Before(m, cls).Count(set.Contains));
+        var ready = new SortedSet<int>(members.Where(m => waits[m] == 0));
+        var order = new List<int>(members.Count);
+        while (order.Count < members.Count)
+        {
+            var m = ready.Count > 0 ? ready.Min : waits.Where(w => w.Value > 0).Min(w => w.Key);
+            ready.Remove(m);
+            waits[m] = -1;
+            order.Add(m);
+            foreach (var n in Next(m, cls).Where(n => set.Contains(n) && waits[n] > 0))
+                if (--waits[n] == 0)
+                    ready.Add(n);
+        }
+        return order;
+    }
 
     private List<int> Next(int id, int? cls) => Of(_after, id, cls);
     private List<int> Before(int id, int? cls) => Of(_before, id, cls);

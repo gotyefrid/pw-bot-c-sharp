@@ -76,6 +76,52 @@ public class QuestDoneTests
         Assert.Null(Reader(pwc).ReadQuestTable());
     }
 
+    // Таблица из одной корзины: узлы подряд с номером и записью
+    private void Table(params (uint Id, uint Template)[] records)
+    {
+        var q = Profile.Quests;
+        const uint buckets = 0x0B00_0000, nodes = 0x0C00_0000;
+        _memory.Map(Lists, 0x100);
+        _memory.WriteUInt32(Lists, Lists);
+        _memory.WriteUInt32(Lists + q.Table, buckets);
+        _memory.WriteUInt32(Lists + q.Table + 4, buckets + 4);
+        _memory.Map(buckets, 0x10);
+        _memory.WriteUInt32(buckets, nodes);
+        for (var i = 0u; i < records.Length; i++)
+        {
+            var node = nodes + i * 0x10;
+            _memory.Map(node, 0x10);
+            _memory.WriteUInt32(node, i + 1 < records.Length ? node + 0x10 : 0);
+            _memory.WriteUInt32(node + q.TableNodeId, records[i].Id);
+            _memory.WriteUInt32(node + q.TableNodeTemplate, records[i].Template);
+        }
+    }
+
+    [Fact]
+    public void Links_skip_wrong_record_cap_previous_and_drop_wild_next()
+    {
+        var q = Profile.Quests;
+        const uint good = 0x0D00_0000, wrong = 0x0D00_1000, award = 0x0D00_2000;
+        Table((1357, good), (1358, wrong));
+        _memory.Map(good, 0x600);
+        _memory.WriteUInt32(good + q.Id, 1357);
+        // Мусорное число предыдущих — берём не больше 20; следующее больше номера задания — нет
+        _memory.WriteUInt32(good + q.PreviousCount, 1000);
+        for (var i = 0u; i < 20; i++)
+            _memory.WriteUInt32(good + q.Previous + i * 4, 100 + i);
+        _memory.WriteUInt32(good + q.LeastPrevious, 2);
+        _memory.WriteUInt32(good + q.Award, award);
+        _memory.Map(award, 0x40);
+        _memory.WriteUInt32(award + q.AwardNextQuest, 70000);
+        // Номер в записи не совпал с таблицей — запись не та
+        _memory.Map(wrong, 0x600);
+        _memory.WriteUInt32(wrong + q.Id, 999);
+
+        var link = Assert.Single(Reader().ReadQuestLinks()!);
+
+        Assert.Equal((1357, 0, 20, 100, 2), (link.Id, link.Next, link.Previous.Count, link.Previous[0], link.LeastPrevious));
+    }
+
     [Fact]
     public void Table_reads_all_buckets_and_survives_ring_in_chain()
     {

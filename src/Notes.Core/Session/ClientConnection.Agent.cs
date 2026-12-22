@@ -136,12 +136,14 @@ public sealed partial class ClientConnection
         return where;
     }
 
-    // Цепочки заданий: читаются раз, в фоне (десятки тысяч записей)
+    // Цепочки заданий: читаются раз, в фоне (десятки тысяч записей); не прочитались (экран входа) — снова не чаще ChainsRetry
     private System.Threading.Tasks.Task<QuestChains?>? _chains;
+    private DateTime _chainsStarted;
+    private static readonly TimeSpan ChainsRetry = TimeSpan.FromSeconds(15);
 
     /// <summary>
     /// Цепочки заданий по полной таблице игры (<see cref="World.QuestChains"/>); ещё читаются или на этом сервере их нет — null
-    /// (не прочиталось — в следующий раз читается заново).
+    /// (не прочиталось — читается заново, не чаще раза в 15 с).
     /// </summary>
     public QuestChains? Chains()
     {
@@ -149,9 +151,14 @@ public sealed partial class ClientConnection
             return null;
         lock (_guideGate)
         {
-            if (_chains is { IsCompleted: true, Status: not System.Threading.Tasks.TaskStatus.RanToCompletion } or { IsCompleted: true, Result: null })
+            if (_chains is { IsCompleted: true } && (_chains.Status != System.Threading.Tasks.TaskStatus.RanToCompletion || _chains.Result is null)
+                && DateTime.UtcNow - _chainsStarted >= ChainsRetry)
                 _chains = null;
-            _chains ??= System.Threading.Tasks.Task.Run(() => NewReader().ReadQuestLinks() is { Count: > 0 } links ? new QuestChains(links) : null);
+            if (_chains is null)
+            {
+                _chainsStarted = DateTime.UtcNow;
+                _chains = System.Threading.Tasks.Task.Run(() => NewReader().ReadQuestLinks() is { Count: > 0 } links ? new QuestChains(links) : null);
+            }
             return _chains.Status == System.Threading.Tasks.TaskStatus.RanToCompletion ? _chains.Result : null;
         }
     }

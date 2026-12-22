@@ -381,7 +381,8 @@ internal static class WorldCommands
             Line("подсказка на экране", c.ShowPrompt switch { true => "да", false => "нет", _ => null });
             Line("сдать", c.ByNpc switch { true => $"NPC {q.AwardNpc}", false => "само", _ => null });
             Line("уровень", c.MinLevel is null ? null : $"{c.MinLevel}–{c.MaxLevel}, рекомендуемый {c.SuggestedLevel}");
-            Line("сначала сдать", List(c.PreviousQuests, p => p.ToString()) is { } previous ? previous + (c.AnyPrevious == true ? " (хватит одного)" : "") : null);
+            Line("сначала сдать", List(c.PreviousQuests, p => p.ToString()) is { } previous ? previous + (c.LeastPrevious is > 0 and var least && least < c.PreviousQuests!.Count ? $" (хватит {least})" : "") : null);
+            Line("подзадания", c.RandomOne == true ? "одно случайное" : null);
             Line("в сданные", c.RecordsDone == false ? "не пишется" : null);
             Line("классы", List(c.Classes, k => PlayerClasses.Name(k) ?? k.ToString()));
             Line("нужно предметов", List(c.NeedItems, i => $"{i.Tid} ×{i.Need}"));
