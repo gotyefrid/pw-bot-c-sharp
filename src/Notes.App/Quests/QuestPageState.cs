@@ -180,7 +180,7 @@ internal static class QuestPageState
         var live = TeamBoard.Shared.Of(ui.Mates.Select(m => m.Nick), DateTime.UtcNow).Where(f => f.Alive).ToList();
         var estimate = ui.Mates.Count > 0 && live.Count < ui.Mates.Count
             ? ui.Mates.Select(m => live.FirstOrDefault(f => string.Equals(f.Nick, m.Nick, StringComparison.OrdinalIgnoreCase))
-                                   ?? Estimate([m]).FirstOrDefault()).OfType<QuestFacts>().ToList()
+                                   ?? ByQueue(Estimate([m]).FirstOrDefault(), m, QuestQueues.Shared.OfGroup(ui.Group.ToString()))).OfType<QuestFacts>().ToList()
             : null;
         var group = ControlCommands.OnUi(() => Tuple.Create(GroupOf(tab, estimate))).Item1;
 
@@ -355,6 +355,15 @@ internal static class QuestPageState
                 ? QuestFacts.Estimate(w, w.AvailableQuests ?? [], conn.QuestCard, conn.QuestPlaces, m.Rules, new QuestOrders { State = m.Orders })
                 : null)
             .Where(f => f is not null).Select(f => f!).ToList();
+
+    // Прикидка участника по очереди группы: места строк — по его цепочкам, сданным и взятым (как у его бота)
+    private static QuestFacts? ByQueue(QuestFacts? facts, Mate m, QuestQueue queue)
+    {
+        if (facts is null || m.Conn is not { LastWorld: { } w } c)
+            return facts;
+        var chosen = (w.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id).Concat((w.Quests ?? []).Select(q => q.Id)).ToHashSet();
+        return facts.ByQueue(QuestQueue.Places(queue.State.Rows, QuestQueue.LinksOf(c.Chains(), w.Host.Class, chosen)));
+    }
 
     // Копия правил из окна: страница читает их не в потоке окна, а окно может править их в это время
     private static QuestSettings Copy(QuestSettings q)

@@ -230,4 +230,45 @@ public class TeamJsonTests
         Assert.False((bool)block["stand"]!);
         Assert.NotEqual(TeamJson.StandPhase, (string)block["phase"]!);
     }
+
+    // До «Старт» шаг — по очереди группы: прикидка без бота (план по прежним правилам) — места по очереди, не из очереди остаётся сдача
+    [Fact]
+    public void Estimate_ByQueue_NotOldOrder()
+    {
+        var queue = new QuestQueue();
+        queue.Add(2, false, r => [r.Id], i => i.ToString());
+        var places = QuestQueue.Places(queue.State.Rows, r => [r.Id]);
+        QuestFacts Guess(string nick) => M(nick, [S(Take, 9, urgent: 0), S(Take, 2), S(QuestStepKind.TurnIn, 5)], journal: [5]).ByQueue(places);
+
+        var block = TeamJson.Build(View("Альфа", "Бета"), new TeamBoard(), T0, estimate: [Guess("Альфа"), Guess("Бета")], groupQueue: queue);
+
+        Assert.Equal([2, 5], block["queue"]!.Select(q => (int)q["quest"]!));
+        Assert.Equal(2, (int)block["step"]!["quest"]!);
+        Assert.Equal("очередь, строка 1", (string)block["step"]!["why"]!);
+    }
+
+    [Fact]
+    public void EmptyQueue_SaidSo()
+    {
+        var block = TeamJson.Build(View("Альфа", "Бета"), new TeamBoard(), T0, estimate: [M("Альфа", [S(Take, 1)]), M("Бета", [S(Take, 1)])],
+            groupQueue: new QuestQueue());
+
+        Assert.Equal(TeamView.EmptyQueue, (string)block["phase"]!);
+    }
+
+    // Вкладка «Группа» окна: боты стоят — шага не прикинуть, но что в очереди — видно
+    [Fact]
+    public void Window_StoppedBots_QueueRowsOrEmpty()
+    {
+        var queue = new QuestQueue();
+        Assert.Equal(TeamView.EmptyQueue, TeamView.Add(View("Альфа", "Бета"), new TeamBoard(), T0, queue: queue).Step);
+        queue.Add(2, false, r => [r.Id], i => i.ToString());
+        Assert.Equal("в очереди группы строк: 1 — после «Старт» группа пойдёт по ней сверху", TeamView.Add(View("Альфа", "Бета"), new TeamBoard(), T0, queue: queue).Step);
+
+        // Боты в заданиях: прикидка по очереди, а не «пройти сейчас»
+        var board = new TeamBoard();
+        board.Publish(M("Альфа", [S(Take, 9, urgent: 0), S(Take, 2) with { Queue = 0 }]));
+        board.Publish(M("Бета", [S(Take, 2) with { Queue = 0 }]));
+        Assert.StartsWith("шаг (прикидка): взять «2» (очередь, строка 1)", TeamView.Add(View("Альфа", "Бета"), board, T0, queue: queue).Step);
+    }
 }

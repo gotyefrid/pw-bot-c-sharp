@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json.Linq;
+using Notes.Core.Brain;
 using Notes.Core.Brain.Follow;
 using Notes.Core.Brain.Group;
 using Notes.Core.Brain.Team;
@@ -42,8 +43,9 @@ public interface IGroupHost
 /// группа — только сборка и удержание пати. Прикидку общего шага заданий добавляет табло заданий (<paramref name="team"/>, null — без неё),
 /// кто воскрешает погибшего — табло снимков окна (<paramref name="leaders"/>, null — общее).
 /// </summary>
+/// <param name="queues">Очереди заданий: прикидка шага группы — по очереди группы; null — без очереди.</param>
 public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard board, Func<DateTime>? clock = null, TeamBoard? team = null,
-    LeaderBoard? leaders = null)
+    LeaderBoard? leaders = null, QuestQueues? queues = null)
 {
     public GroupBook Book { get; } = book;
 
@@ -65,7 +67,7 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
             // Что умеет сервер группы — по вкладке этого сервера; вкладок нет — считаем, что умеет (решит сторож по клиенту)
             var tab = host.Tabs.FirstOrDefault(t => t.Server == g.Server);
             var view = GroupView.Build(g, board, Snapshot, StateOf, Now, tab?.CanParty ?? true, tab?.CanLeader ?? true);
-            return (g, team is null ? view : TeamView.Add(view, team, Now, Reviver, TeamScopes.Valid(g.Scope)));
+            return (g, team is null ? view : TeamView.Add(view, team, Now, Reviver, TeamScopes.Valid(g.Scope), queues?.OfGroup(g.Id.ToString())));
         }).ToList();
 
     /// <summary>Персонажи открытых вкладок, не состоящие ни в одной группе (по порядку вкладок).</summary>
@@ -100,7 +102,7 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
                 var json = GroupCommand.Json(v.View, v.Info, n => StateOf(n).Connected);
                 if (team is not null)
                     json["team"] = TeamJson.Build(v.View, team, Now, full: pageNick is not null, reviver: Reviver, estimate: estimate,
-                        scope: TeamScopes.Valid(v.Info.Scope));
+                        scope: TeamScopes.Valid(v.Info.Scope), groupQueue: queues?.OfGroup(v.Info.Id.ToString()));
                 return json;
             })),
             ["free"] = new JArray(Free().Select(f => new JObject { ["nick"] = f.Nick, ["server"] = f.Server, ["connected"] = f.Connected })),

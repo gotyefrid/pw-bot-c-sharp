@@ -94,6 +94,18 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// <summary>Живые мобы в <see cref="MobsRange"/> м от него.</summary>
     public IReadOnlyList<TeamMob> Mobs { get; init; } = [];
 
+    /// <summary>
+    /// Прикидка по очереди группы (бот стоит, а план — по прежним правилам): шагам — место в очереди (<paramref name="places"/>, по
+    /// заданию или его верхнему); не из очереди остаётся только «сдать» — готовое бот сдаст.
+    /// </summary>
+    public QuestFacts ByQueue(IReadOnlyDictionary<int, (int Row, int Link)> places)
+        => this with
+        {
+            Steps = Steps.Select(s => places.TryGetValue(s.Quest, out var p) || places.TryGetValue(s.Root, out p) ? s with { Queue = p.Row, Link = p.Link }
+                    : s.Kind == QuestStepKind.TurnIn ? s : null)
+                .OfType<TeamStep>().ToList(),
+        };
+
     /// <summary>Шаг участника по ключу задания: самая ранняя стадия среди его первых шагов; нет — null.</summary>
     public TeamStep? StepOf(int root)
     {

@@ -268,6 +268,20 @@ public sealed class QuestQueue
     /// </summary>
     public static Func<QuestQueueRow, IReadOnlyList<int>> LinksOf(QuestChains? chains, int? cls, ICollection<int> chosen)
         => row => row.Chain && chains is not null ? chains.Path(row.Id, cls, chosen).Links : [row.Id];
+
+    /// <summary>Место звена в очереди: номер задания → строка (0 — верхняя) и звено в её цепочке; звено двух строк — у верхней.</summary>
+    public static IReadOnlyDictionary<int, (int Row, int Link)> Places(IReadOnlyList<QuestQueueRow> rows, Func<QuestQueueRow, IReadOnlyList<int>> links)
+    {
+        var places = new Dictionary<int, (int Row, int Link)>();
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var chain = links(rows[i]);
+            for (var j = 0; j < chain.Count; j++)
+                if (!places.ContainsKey(chain[j]))
+                    places[chain[j]] = (i, j);
+        }
+        return places;
+    }
 }
 
 /// <summary>

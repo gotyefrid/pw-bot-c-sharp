@@ -43,7 +43,7 @@ public static class TeamJson
     /// шагов всего.
     /// </summary>
     public static JObject Build(GroupViewModel view, TeamBoard team, DateTime now, bool full = true, Func<string, string?>? reviver = null,
-        IReadOnlyList<QuestFacts>? estimate = null, TeamScope scope = TeamScope.Any)
+        IReadOnlyList<QuestFacts>? estimate = null, TeamScope scope = TeamScope.Any, QuestQueue? groupQueue = null)
     {
         var group = view.Id.ToString();
         var nicks = view.Members.Select(m => m.Nick).ToList();
@@ -58,14 +58,16 @@ public static class TeamJson
         var lost = team.Lost(group).Select(l => l.Reviving(reviver?.Invoke(l.Nick))).ToList();
         var stopped = team.Stopped(group);
         // Начатые группой — как у бота: доводит, не «не общие»
-        var choice = facts.Count >= 2 ? TeamPlanner.Choose(facts, scope, team.Started(group)) : null;
+        var choice = facts.Count >= 2 ? TeamPlanner.Choose(facts, scope, team.Started(group), groupQueue is not null) : null;
         var uncommon = choice?.Uncommon ?? [];
         var step = task?.Candidate ?? (hold is null ? choice?.Step : null);
         var (state, phase) = task is not null ? (task.Phase == TeamPhase.Gather ? "gather" : "work", task.PhaseText)
             : hold is { Joining: true } ? ("hold", "ждём, пока все войдут в задания — шаг не начинаем")
             : hold is not null ? ("hold", $"ждём выпавших до {hold.Until.ToLocalTime():HH:mm} — новый шаг не начинаем")
             : live.Count < 2 && stopped is not null ? ("stopped", $"группа остановлена: {stopped}")
+            : groupQueue is { State.Rows.Count: 0 } ? ("estimate", TeamView.EmptyQueue)
             : facts.Count < 2 ? ("idle", "в заданиях меньше двух — каждый идёт своим планом")
+            : groupQueue is not null && step is null ? ("estimate", TeamView.NothingInQueue)
             : guess ? ("estimate", stand ? StandPhase : OnePhase)
             : ("estimate", step is null ? "общих дел нет" : "прикидка: общий шаг ещё не начат");
         var at = task?.At ?? step?.Step.At;

@@ -12,24 +12,36 @@ namespace Notes.Core.Brain.Team;
 /// </summary>
 public static class TeamView
 {
+    /// <summary>Очередь группы пуста — что будет при «Старт».</summary>
+    public const string EmptyQueue = "очередь группы пуста — после «Старт» группа сдаст готовое и встанет";
+
+    /// <summary>Очередь есть, а шага по ней прикидка не нашла.</summary>
+    public const string NothingInQueue = "по очереди группе делать нечего";
+
     /// <param name="reviver">Кто воскрешает погибшего (ник); null — никто.</param>
     /// <param name="scope">«Задания группы» — для прикидки шага.</param>
-    public static GroupViewModel Add(GroupViewModel view, TeamBoard team, DateTime now, Func<string, string?>? reviver = null, TeamScope scope = TeamScope.Any)
+    /// <param name="queue">Очередь группы: прикидка шага — по ней (<see cref="TeamPlanner.Choose"/> с <c>queued</c>); null — без очереди.</param>
+    public static GroupViewModel Add(GroupViewModel view, TeamBoard team, DateTime now, Func<string, string?>? reviver = null, TeamScope scope = TeamScope.Any,
+        QuestQueue? queue = null)
     {
         var group = view.Id.ToString();
         var facts = team.Of(view.Members.Select(m => m.Nick), now).Where(f => f.Alive).ToList();
         var hold = team.Hold(group);
         if (facts.Count < 2 && hold is null)
-            return team.Stopped(group) is { } stopped ? view with { Step = $"группа остановлена: {stopped}" } : view;
+            return team.Stopped(group) is { } stopped ? view with { Step = $"группа остановлена: {stopped}" }
+                // Боты стоят — шага не прикинуть (планы участников считает страница), но что в очереди — видно
+                : queue is { State.Rows.Count: var rows } ? view with { Step = rows == 0 ? EmptyQueue : $"в очереди группы строк: {rows} — после «Старт» группа пойдёт по ней сверху" }
+                : view;
         var task = team.Current(group);
         var lost = team.Lost(group).Select(l => l.Reviving(reviver?.Invoke(l.Nick))).ToList();
-        var step = task?.Candidate ?? (hold is null ? TeamPlanner.Choose(facts, scope, team.Started(group)).Step : null);
+        var step = task?.Candidate ?? (hold is null ? TeamPlanner.Choose(facts, scope, team.Started(group), queue is not null).Step : null);
         return view with
         {
             Step = task is not null ? $"шаг: {step!.Step.What} ({step.Why}) — {task.PhaseText}"
                 : hold is { Joining: true } ? "жду, пока все войдут в задания"
                 : hold is not null ? $"жду выпавших до {hold.Until.ToLocalTime():HH:mm} — новый шаг не начинаю"
-                : $"шаг (прикидка): {(step is null ? "общих дел нет" : $"{step.Step.What} ({step.Why})")}",
+                : queue is { State.Rows.Count: 0 } ? EmptyQueue
+                : $"шаг (прикидка): {(step is null ? queue is null ? "общих дел нет" : NothingInQueue : $"{step.Step.What} ({step.Why})")}",
             Members = view.Members.Select(m => m with
             {
                 Role = lost.FirstOrDefault(l => string.Equals(l.Nick, m.Nick, StringComparison.OrdinalIgnoreCase)) is { } gone
