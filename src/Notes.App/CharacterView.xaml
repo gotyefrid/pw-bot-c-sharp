@@ -193,8 +193,10 @@
                        Visibility="{Binding ShowClickerTab, Converter={StaticResource Visible}}" />
           <RadioButton Style="{StaticResource Segment}" Content="Мобы" GroupName="View" IsChecked="{Binding Tab, Converter={StaticResource TabChecked}, ConverterParameter=1}"
                        Visibility="{Binding ShowMobsTab, Converter={StaticResource Visible}}" />
-          <RadioButton Style="{StaticResource Segment}" Content="Задания" GroupName="View" IsChecked="{Binding Tab, Converter={StaticResource TabChecked}, ConverterParameter=6}"
-                       Visibility="{Binding ShowQuestsTab, Converter={StaticResource Visible}}" />
+          <!-- Задания — не вкладка окна: щелчок открывает страницу заданий в браузере, окно остаётся на своей вкладке -->
+          <Button Style="{StaticResource SegmentButton}" Content="Задания" Command="{Binding OpenQuestsCommand}"
+                  Visibility="{Binding ShowQuestsTab, Converter={StaticResource Visible}}"
+                  ToolTip="Открыть страницу заданий в браузере: очередь, «не брать», камни души в награде, предел погони, задания группы. В группе — на группе" />
           <RadioButton Style="{StaticResource Segment}" Content="Следовать" GroupName="View" IsChecked="{Binding Tab, Converter={StaticResource TabChecked}, ConverterParameter=8}"
                        Visibility="{Binding ShowFollowTab, Converter={StaticResource Visible}}" />
           <RadioButton Style="{StaticResource Segment}" Content="Общее" GroupName="View" IsChecked="{Binding Tab, Converter={StaticResource TabChecked}, ConverterParameter=5}"
@@ -595,22 +597,6 @@
               <CheckBox Style="{StaticResource Switch}" Content="Телепорт за главным" IsChecked="{Binding Settings.Follow.Teleport}" Margin="0,4,18,4"
                         ToolTip="Главный телепортировался у мастера телепортации рядом — телепортироваться туда же у того же мастера (деньги — свои)" />
             </WrapPanel>
-          </StackPanel>
-        </Border>
-      </StackPanel>
-    </ScrollViewer>
-
-    <!-- Задания — режим «Выполнение квестов»: все настройки заданий на странице заданий в браузере -->
-    <ScrollViewer Grid.Row="3" Grid.RowSpan="3" VerticalScrollBarVisibility="Auto"
-                  Visibility="{Binding Tab, Converter={StaticResource TabVisible}, ConverterParameter=6}">
-      <StackPanel>
-        <Border Style="{StaticResource Card}">
-          <StackPanel>
-            <TextBlock Text="НАСТРОЙКИ ЗАДАНИЙ" Style="{StaticResource CardTitle}" />
-            <TextBlock Text="Очередь заданий, «не брать», камни души в награде, предел погони и задания группы настраиваются на странице заданий в браузере. В группе страница открывается на группе"
-                       Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,8" />
-            <Button Style="{StaticResource FlatButton}" Content="Открыть настройки заданий" Command="{Binding OpenQuestsCommand}" HorizontalAlignment="Left"
-                    ToolTip="Страница заданий в браузере, вкладка «Настройки»: этот персонаж или его группа" />
           </StackPanel>
         </Border>
       </StackPanel>

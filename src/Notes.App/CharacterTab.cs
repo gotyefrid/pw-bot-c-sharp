@@ -207,7 +207,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         PetSkills.Load();
         Clicker.Load();
         Heal.Load();
-        OpenQuestsCommand = new RelayCommand(() => OpenQuestPage?.Invoke(this));
+        OpenQuestsCommand = new RelayCommand(OpenQuests);
 
         // Пока подключены, список заперт: обновление могло бы выбрать в нём не того клиента, к которому подключены
         RefreshCommand = new RelayCommand(RefreshClients, () => !IsConnected);
@@ -998,8 +998,21 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     /// <summary>Вкладка «Кликер»: сценарий — шаги по кругу, у каждого действие и условие.</summary>
     public ClickerPanel Clicker { get; }
 
-    /// <summary>Вкладка «Задания» режима «Выполнение квестов»: «Открыть настройки заданий» — страница заданий окна на этом персонаже.</summary>
+    /// <summary>«Задания» в полоске вкладок (режим «Выполнение квестов»): страница заданий окна на этом персонаже, окно остаётся на своей вкладке.</summary>
     public ICommand OpenQuestsCommand { get; }
+
+    // Двойной щелчок — одна страница: повтор раньше этого не открывает
+    private static readonly TimeSpan OpenQuestsAgain = TimeSpan.FromSeconds(1.5);
+    private DateTime _questsOpened;
+
+    private void OpenQuests()
+    {
+        var now = DateTime.UtcNow;
+        if (now - _questsOpened < OpenQuestsAgain)
+            return;
+        _questsOpened = now;
+        OpenQuestPage?.Invoke(this);
+    }
 
     /// <summary>Открыть страницу заданий на вкладке «Настройки» для этой вкладки (окно; вопрос о режиме группы — там).</summary>
     internal Action<CharacterTab>? OpenQuestPage { get; set; }
@@ -1801,7 +1814,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowCommonTab));
         // Вкладка исчезла — на «Бот»
         if ((Tab == TabResources && !ShowResourcesTab) || (Tab == TabClicker && !ShowClickerTab) || (Tab == TabMobs && !ShowMobsTab)
-            || (Tab == TabQuests && !ShowQuestsTab) || (Tab == TabFollow && !ShowFollowTab) || (Tab == TabCommon && !ShowCommonTab))
+            || (Tab == TabFollow && !ShowFollowTab) || (Tab == TabCommon && !ShowCommonTab))
             Tab = 0;
     }
 
@@ -1809,7 +1822,6 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     public const int TabResources = 3;
     public const int TabClicker = 4;
     public const int TabCommon = 5;
-    public const int TabQuests = 6;
     public const int TabFollow = 8;
     public const int TabGroup = 9;
 
