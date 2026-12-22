@@ -88,4 +88,24 @@ public class QuestQueueCommandTests
         Assert.Throws<ControlException>(() => Run("""{"do":"gather"}"""));
         Assert.Throws<ControlException>(() => Go("""{"do":"auto"}"""));
     }
+
+    // «Сделать первым» (вместо «пройти сейчас»): в очереди — строка наверх; нет в очереди — добавить первым (цепочкой по умолчанию); нет в
+    // игре — отказ
+    [Fact]
+    public void First_moves_row_up_or_adds_it_first()
+    {
+        Run("""{"do":"add","id":10,"chain":false}""");
+        Run("""{"do":"add","id":20,"chain":false}""");
+
+        Assert.Equal([20, 10], Run("""{"do":"first","id":20}""")["rows"]!.Select(r => (int)r["id"]!));
+
+        var added = Run("""{"do":"first","id":2}""");
+        Assert.Equal("Первым в очередь: «2»", (string?)added["done"]);
+        Assert.Equal([2, 20, 10], added["rows"]!.Select(r => (int)r["id"]!));
+        Assert.True((bool)added["rows"]![0]!["chain"]!);
+        // Звено цепочки, которая уже стоит, — её строка наверх, новой строки нет
+        Run("""{"do":"first","id":10}""");
+        Assert.Equal([2, 10, 20], Run("""{"do":"first","id":3}""")["rows"]!.Select(r => (int)r["id"]!));
+        Assert.Throws<ControlException>(() => Run("""{"do":"first","id":99}"""));
+    }
 }

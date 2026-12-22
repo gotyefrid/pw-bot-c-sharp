@@ -29,7 +29,7 @@ internal static class QuestPageState
     // Что берём из окна одним заходом в его поток: правила (копии — окно их правит), команды запуска и отчёт бота
     // Own — в Rules настройки персонажа вкладки (клиент в этом запуске подключался), иначе общие: списки не показываем
     // Crew — участники группы персонажа (и у страницы одного участника): для очереди группы; Group — номер группы (0 — нет), Server — сервер
-    private sealed record UiState(QuestSettings Rules, QuestOrderState Orders, QuestReport? Report, string Status, bool Running, string Mode, string Tab,
+    private sealed record UiState(QuestSettings Rules, QuestReport? Report, string Status, bool Running, string Mode, string Tab,
         IReadOnlyList<Mate> Mates, bool Own)
     {
         public IReadOnlyList<Mate> Crew { get; init; } = [];
@@ -39,7 +39,7 @@ internal static class QuestPageState
     }
 
     // Участник группы страницы: вкладка (лог), клиент и копии его правил — для прикидки очереди группы, пока боты стоят; запущен ли бот
-    private sealed record Mate(string Nick, CharacterTab Tab, ClientConnection? Conn, QuestSettings Rules, QuestOrderState Orders, bool Own,
+    private sealed record Mate(string Nick, CharacterTab Tab, ClientConnection? Conn, QuestSettings Rules, bool Own,
         bool Running = false);
 
     // Что выбрано: кого можно выбрать, чья вкладка собирает страницу (null — вкладки нет), чей ник, выбор как есть, отказ
@@ -142,10 +142,10 @@ internal static class QuestPageState
         }
         var mates = ui.Mates.Where(m => m.Own).ToList();
         view["skips"] = new JArray(ui.Rules.SkipNames);
-        view["rules"] = QuestCommand.Rules(ui.Rules, ui.Orders);
+        view["rules"] = QuestCommand.Rules(ui.Rules);
         view["members"] = Members(tab.CharacterNick ?? "", ui.Rules, mates);
         if (mates.Count > 0)
-            view["groupRules"] = QuestCommand.GroupRules(mates.Select(m => (m.Nick, m.Rules, m.Orders)).ToList());
+            view["groupRules"] = QuestCommand.GroupRules(mates.Select(m => (m.Nick, m.Rules)).ToList());
     }
 
     // mine — страница этой вкладки (в группе — «вся группа»: с общим журналом); иначе — участник, выбранный в полоске
@@ -155,10 +155,10 @@ internal static class QuestPageState
         {
             var crew = tab.GroupId > 0
                 ? tab.AllTabs().Where(t => t.GroupId == tab.GroupId && t.CharacterNick is not null)
-                    .Select(t => new Mate(t.CharacterNick!, t, t.Connection, Copy(t.Settings.Quests), t.QuestOrders.State, t.HasOwnSettings, t.IsRunning)).ToList()
+                    .Select(t => new Mate(t.CharacterNick!, t, t.Connection, Copy(t.Settings.Quests), t.HasOwnSettings, t.IsRunning)).ToList()
                 : [];
             return new UiState(
-                Copy(tab.Settings.Quests), tab.QuestOrders.State, tab.IsRunning ? tab.Connection?.Bot?.Brain.Part<IQuestReport>()?.Report : null,
+                Copy(tab.Settings.Quests), tab.IsRunning ? tab.Connection?.Bot?.Brain.Part<IQuestReport>()?.Report : null,
                 tab.BotState, tab.IsRunning, BotModes.Title(tab.Mode), tab.TabTitle, mine ? crew : [], tab.HasOwnSettings)
             {
                 Crew = crew, Group = tab.GroupId, GroupAuto = tab.GroupId > 0 && tab.GroupService.Book.ById(tab.GroupId)?.AutoGather == true,
@@ -211,14 +211,13 @@ internal static class QuestPageState
         }
 
         var lookup = conn.Lookup();
-        var orders = new QuestOrders { State = ui.Orders };
         var chains = conn.Chains();
         var done = new HashSet<int>((world.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id));
-        var marks = new Marks(ui.Rules, orders, id => taken.FirstOrDefault(q => q.Id == id), id => conn.QuestCard(id) is { } c ? conn.Where(c) : null,
+        var marks = new Marks(ui.Rules, id => conn.QuestCard(id) is { } c ? conn.Where(c) : null,
             id => chains?.Path(id, world.Host.Class, done));
         var offers = (world.AvailableQuests ?? []).Where(q => !ui.Rules.Skips(q.Name)).ToList();
         var report = ui.Report;
-        var plan = report?.Plan ?? QuestRules.Plan(world, taken, offers, conn.QuestCard, conn.QuestPlaces, ui.Rules, orders);
+        var plan = report?.Plan ?? QuestRules.Plan(world, taken, offers, conn.QuestCard, conn.QuestPlaces, ui.Rules);
 
         view["plan"] = new JObject
         {
@@ -242,7 +241,7 @@ internal static class QuestPageState
         view["available"] = new JArray(offers.Select(q => Offer(q, conn, lookup, marks)));
         view["deferred"] = new JArray((report?.Deferred ?? []).Select(h => Hold(h, marks)));
         // Бот стоит — сами показываем то, что он не станет брать из-за цели
-        view["notTaken"] = new JArray((report?.NotTaken ?? offers.Select(q => (Quest: q, Why: QuestRules.CannotDo(q, ui.Rules, orders)))
+        view["notTaken"] = new JArray((report?.NotTaken ?? offers.Select(q => (Quest: q, Why: QuestRules.CannotDo(q, ui.Rules)))
             .Where(x => x.Why is not null).Select(x => new QuestHold(x.Quest.Id, x.Quest.Name, x.Why!, null)).ToList()).Select(h => Hold(h, marks)));
         view["gameRefused"] = new JArray((report?.GameRefused ?? []).Select(g => new JObject
         {
@@ -349,11 +348,11 @@ internal static class QuestPageState
         return parts.Count == 0 ? null : all ? "готов к сдаче" : string.Join(", ", parts);
     }
 
-    // Факты участников без бота: план по правилам каждого («пройти сейчас», «не брать» — свои)
+    // Факты участников без бота: план по правилам каждого («не брать» — свой)
     // Прикидка участника без бота по очереди группы — как сделает его бот (QuestFacts.EstimateByQueue)
     private static QuestFacts? ByQueue(Mate m, QuestQueue queue)
         => m.Conn is { LastWorld: { } w } c
-            ? QuestFacts.EstimateByQueue(w, w.AvailableQuests ?? [], c.QuestCard, c.QuestPlaces, m.Rules, new QuestOrders { State = m.Orders }, queue, c.Chains())
+            ? QuestFacts.EstimateByQueue(w, w.AvailableQuests ?? [], c.QuestCard, c.QuestPlaces, m.Rules, queue, c.Chains())
             : null;
 
     // Копия правил из окна: страница читает их не в потоке окна, а окно может править их в это время
@@ -373,9 +372,9 @@ internal static class QuestPageState
             ["chase"] = m.Rules.FightRadius,
         }));
 
-    // Правила у задания — для кнопок и пометок на странице: сейчас, не брать;
+    // Правила у задания — для кнопок и пометок на странице: не брать;
     // другая локация или «место неизвестно»; место в цепочке
-    private sealed class Marks(QuestSettings rules, QuestOrders orders, Func<int, QuestInfo?> parent, Func<int, QuestWhere?> where,
+    private sealed class Marks(QuestSettings rules, Func<int, QuestWhere?> where,
         Func<int, QuestChain?> chain)
     {
         // Одно задание бывает на странице несколько раз (план, взятые) — место и цепочку считаем раз
@@ -390,12 +389,8 @@ internal static class QuestPageState
             view["chain"] = known.Chain is { Links.Count: > 1 } c
                 ? new JObject { ["n"] = c.Links.ToList().IndexOf(q.Id) + 1, ["of"] = c.Links.Count, ["fork"] = c.End == QuestChainEnd.Fork }
                 : null;
-            var urgent = QuestRules.Urgent(q, rules, orders, parent);
-            view["now"] = urgent == 0;
             view["never"] = rules.Skips(q.Name);
         }
-
-        public int? Rank(QuestInfo q) => QuestRules.Urgent(q, rules, orders, parent);
     }
 
     private static JObject Hold(QuestHold h, Marks marks)
@@ -463,11 +458,7 @@ internal static class QuestPageState
     // Почему план поставил этот шаг первым — только то, что действительно известно: лимит, цепочка, попутность
     private static IEnumerable<string> Why(QuestPlanStep s, QuestCard? card, AgentLookup lookup, Marks marks)
     {
-        yield return marks.Rank(s.Quest) switch
-        {
-            0 => "Вы нажали «пройти сейчас» — бот делает это задание первым.",
-            _ => "Первый в плане: бот ставит вперёд срочные и ближайшие дела.",
-        };
+        yield return "Первый в плане: бот ставит вперёд срочные и ближайшие дела.";
         if (s.Quest.TimeLimit > 0 || s.Quest.TimeLimitInside > 0)
             yield return "У задания лимит времени — такие бот делает первыми.";
         if (card?.Award?.NextQuest is int next and not 0)

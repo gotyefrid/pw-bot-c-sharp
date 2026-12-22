@@ -144,7 +144,7 @@ public class QuestBehaviorTeamTests
             m.World.Npcs.AddRange([Mob(MothA, new Position(60, 0, 0)), Mob(MothB, new Position(64, 0, 0))]);
         // Бета уже на табло (её бот запущен раньше)
         _team.Publish(new QuestFacts("Бета", alpha.World.Time, 10, null, beta.World.Position, true,
-            [new TeamStep(QuestStepKind.Do, 1204, "«Мотыльки»", 1204, Spot, false, null)], [1204], new Dictionary<int, uint>(), [], null));
+            [new TeamStep(QuestStepKind.Do, 1204, "«Мотыльки»", 1204, Spot, false)], [1204], new Dictionary<int, uint>(), [], null));
 
         Round();
         var task = _team.Current("1")!;
@@ -254,7 +254,7 @@ public class QuestBehaviorTeamTests
         var elder = new Position(-30, 0, 0);
         // Бета задание не взяла: её шаг — взять у Старейшины
         void Beta() => _team.Publish(new QuestFacts("Бета", alpha.World.Time, 10, null, new Position(200, 0, 0), true,
-            [new TeamStep(QuestStepKind.Take, 1204, "«Мотыльки»", 1204, elder, false, null)], [], new Dictionary<int, uint>(), [], null));
+            [new TeamStep(QuestStepKind.Take, 1204, "«Мотыльки»", 1204, elder, false)], [], new Dictionary<int, uint>(), [], null));
 
         for (var i = 0; i < 3; i++)
         {
@@ -278,7 +278,7 @@ public class QuestBehaviorTeamTests
         void Others()
         {
             _team.Publish(new QuestFacts("Бета", alpha.World.Time, 20, null, new Position(0, 0, 0), true,
-                [new TeamStep(QuestStepKind.Take, 1204, "«Мотыльки»", 1204, new Position(-30, 0, 0), false, null)], [], new Dictionary<int, uint>(), [], null));
+                [new TeamStep(QuestStepKind.Take, 1204, "«Мотыльки»", 1204, new Position(-30, 0, 0), false)], [], new Dictionary<int, uint>(), [], null));
             _team.Publish(new QuestFacts("Гамма", alpha.World.Time, 5, null, new Position(0, 0, 0), true, [], [], new Dictionary<int, uint> { [1204] = 7 }, [], null));
         }
 
@@ -303,7 +303,7 @@ public class QuestBehaviorTeamTests
         void Others()
         {
             _team.Publish(new QuestFacts("Бета", alpha.World.Time, 20, null, new Position(0, 0, 0), true,
-                [new TeamStep(QuestStepKind.Take, 1204, "«Мотыльки»", 1204, new Position(-30, 0, 0), false, null)], [], new Dictionary<int, uint>(), [], null));
+                [new TeamStep(QuestStepKind.Take, 1204, "«Мотыльки»", 1204, new Position(-30, 0, 0), false)], [], new Dictionary<int, uint>(), [], null));
             _team.Publish(new QuestFacts("Гамма", alpha.World.Time, 20, null, new Position(0, 0, 0), true, [], [], new Dictionary<int, uint> { [1204] = 6 }, [], null));
         }
 
@@ -359,7 +359,7 @@ public class QuestBehaviorTeamTests
         Add("Бета", 0x200, Spot);
         string? errand = PotionStockBehavior.Errand;
         void Gamma() => _team.Publish(new QuestFacts("Гамма", alpha.World.Time, 10, null, Spot, true,
-            [new TeamStep(QuestStepKind.Do, 1204, "«Мотыльки»", 1204, Spot, false, null)], [1204], new Dictionary<int, uint>(), [], null) { Errand = errand });
+            [new TeamStep(QuestStepKind.Do, 1204, "«Мотыльки»", 1204, Spot, false)], [1204], new Dictionary<int, uint>(), [], null) { Errand = errand });
 
         for (var i = 0; i < 12; i++)
         {
@@ -412,7 +412,7 @@ public class QuestBehaviorTeamTests
         Add("Бета", 0x200, Spot);
         string? errand = null;
         void Gamma() => _team.Publish(new QuestFacts("Гамма", alpha.World.Time, 10, null, Spot, true,
-            [new TeamStep(QuestStepKind.Do, 1204, "«Мотыльки»", 1204, Spot, false, null)], [1204], new Dictionary<int, uint>(), [], null) { Errand = errand });
+            [new TeamStep(QuestStepKind.Do, 1204, "«Мотыльки»", 1204, Spot, false)], [1204], new Dictionary<int, uint>(), [], null) { Errand = errand });
         for (var i = 0; i < 3; i++)
         {
             Gamma();
@@ -441,7 +441,7 @@ public class QuestBehaviorTeamTests
         var elder = new Position(-30, 0, 0);
         // Гамма задание не взяла: шаг группы — взять у Старейшины
         void Gamma() => _team.Publish(new QuestFacts("Гамма", alpha.World.Time, 10, null, elder, true,
-            [new TeamStep(QuestStepKind.Take, 1204, "«Мотыльки»", 1204, elder, false, null)], [], new Dictionary<int, uint>(), [], null));
+            [new TeamStep(QuestStepKind.Take, 1204, "«Мотыльки»", 1204, elder, false)], [], new Dictionary<int, uint>(), [], null));
         for (var i = 0; i < 3; i++)
         {
             Gamma();
@@ -546,7 +546,7 @@ public class QuestBehaviorTeamTests
         // Альфа то же задание не добил: отложено на 5 минут
         var held = new QuestHold(1204, "«Мотыльки»", "на месте не засчитали", beta.World.Time.AddMinutes(5));
         void Alpha() => _team.Publish(new QuestFacts("Альфа", beta.World.Time, 10, null, new Position(0, 0, 0), true,
-            [new TeamStep(QuestStepKind.Do, 1204, "«Мотыльки»", 1204, Spot, false, null) { Ready = false }], [1204], new Dictionary<int, uint>(), [held], null)
+            [new TeamStep(QuestStepKind.Do, 1204, "«Мотыльки»", 1204, Spot, false) { Ready = false }], [1204], new Dictionary<int, uint>(), [held], null)
             { Wid = 0x100 });
 
         for (var i = 0; i < 6; i++)

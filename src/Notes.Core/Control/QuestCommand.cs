@@ -13,7 +13,7 @@ public sealed record QuestCommandResult(JObject Reply, bool SettingsChanged, str
 
 /// <summary>
 /// Протокол команды заданий (<c>quest_rule</c>): JSON запроса → <see cref="QuestRuleCommand"/>, JSON ответа. Правила сами — в
-/// <see cref="QuestRules"/>. Запрос: <c>do</c> (now | never | stones | chase; нет — только показать правила), <c>id</c> или
+/// <see cref="QuestRules"/>. Запрос: <c>do</c> (never | stones | chase; нет — только показать правила), <c>id</c> или
 /// <c>name</c>, <c>on</c> (по умолчанию true); у stones — <c>names</c> (камни по важности), у chase — <c>meters</c>. Ответ: <c>done</c> (что сделано) и <c>rules</c> — действующие правила.
 /// </summary>
 public static class QuestCommand
@@ -27,7 +27,7 @@ public static class QuestCommand
         if (request["do"] is null || request["do"]!.Type == JTokenType.Null)
             return null;
         var what = request["do"]!.Type == JTokenType.String ? (string)request["do"]! : null;
-        if (what is not ("now" or "never" or "stones" or "chase"))
+        if (what is not ("never" or "stones" or "chase"))
             throw new ControlException("Не понял команду");
         if (what == "stones")
         {
@@ -54,10 +54,9 @@ public static class QuestCommand
         return new QuestRuleCommand(what, on, id, name);
     }
 
-    /// <summary>Действующие правила: now, never, stones (камни души по важности), chase (предел погони, м).</summary>
-    public static JObject Rules(QuestSettings settings, QuestOrderState orders) => new()
+    /// <summary>Действующие правила: never, stones (камни души по важности), chase (предел погони, м).</summary>
+    public static JObject Rules(QuestSettings settings) => new()
     {
-        ["now"] = orders.Now,
         ["never"] = new JArray(settings.SkipNames),
         ["stones"] = new JArray(settings.StoneNames),
         ["chase"] = settings.FightRadius,
@@ -67,10 +66,10 @@ public static class QuestCommand
     /// Списки правил группы одним списком для страницы «Вся группа»: never — <c>{name, only}</c>; <c>only</c> — у кого
     /// из участников оно есть, если не у всех (у всех — пусто). Порядок — первого участника, у кого правило есть (лидер — первый).
     /// </summary>
-    /// <param name="members">Участники, их настройки и команды запуска.</param>
-    public static JObject GroupRules(IReadOnlyList<(string Nick, QuestSettings Rules, QuestOrderState Orders)> members)
+    /// <param name="members">Участники и их настройки.</param>
+    public static JObject GroupRules(IReadOnlyList<(string Nick, QuestSettings Rules)> members)
     {
-        JArray Merge(Func<(string Nick, QuestSettings Rules, QuestOrderState Orders), IEnumerable<string>> list)
+        JArray Merge(Func<(string Nick, QuestSettings Rules), IEnumerable<string>> list)
         {
             var names = new List<string>();
             foreach (var name in members.SelectMany(list).Select(n => n.Trim()).Where(n => n.Length > 0))
@@ -94,11 +93,11 @@ public static class QuestCommand
     /// с понятным текстом (ничего не изменилось).
     /// </summary>
     /// <param name="find">Задание по номеру (журнал, «Доступные»); нет — null.</param>
-    public static QuestCommandResult Run(JObject request, QuestSettings settings, QuestOrders orders, Func<int, QuestInfo?> find)
+    public static QuestCommandResult Run(JObject request, QuestSettings settings, Func<int, QuestInfo?> find)
     {
         if (Parse(request) is not { } command)
-            return new QuestCommandResult(new JObject { ["rules"] = Rules(settings, orders.State) }, false, null);
-        var result = QuestRules.Apply(command, settings, orders, find);
-        return new QuestCommandResult(new JObject { ["done"] = result.Text, ["rules"] = Rules(settings, orders.State) }, result.SettingsChanged, result.Text);
+            return new QuestCommandResult(new JObject { ["rules"] = Rules(settings) }, false, null);
+        var result = QuestRules.Apply(command, settings, find);
+        return new QuestCommandResult(new JObject { ["done"] = result.Text, ["rules"] = Rules(settings) }, result.SettingsChanged, result.Text);
     }
 }

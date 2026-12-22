@@ -31,12 +31,12 @@ public class QuestFactsEstimateTests
         return q;
     }
 
-    private QuestFacts? Estimate(FakeWorld world, IEnumerable<QuestInfo> offers, QuestSettings rules, QuestOrders? orders = null)
+    private QuestFacts? Estimate(FakeWorld world, IEnumerable<QuestInfo> offers, QuestSettings rules)
         => QuestFacts.Estimate(world.Snapshot(), offers, id => _cards.TryGetValue(id, out var c) ? c : null,
-            (card, at) => QuestPlaces.Of(card, _guide, MineSources.Empty, at), rules, orders);
+            (card, at) => QuestPlaces.Of(card, _guide, MineSources.Empty, at), rules);
 
     [Fact]
-    public void Plan_by_own_rules_now_first_and_unknown_goal_not_taken()
+    public void Plan_by_own_rules_and_unknown_goal_not_taken()
     {
         var wolves = Kill(1, "Волки", Wolf);
         var bears = Kill(2, "Медведи", Bear);
@@ -44,33 +44,21 @@ public class QuestFactsEstimateTests
         var nobody = Kill(4, "Без NPC", Wolf) with { GiverNpc = 0 };
         var world = new FakeWorld { Name = "Альфа", Quests = [wolves] };
 
-        var facts = Estimate(world, [bears, escort, nobody], new QuestSettings { SkipNames = [] },
-            new QuestOrders { State = new QuestOrderState(2) })!;
+        var facts = Estimate(world, [bears, escort, nobody], new QuestSettings { SkipNames = [] })!;
 
         Assert.Equal("Альфа", facts.Nick);
         Assert.Equal([1], facts.Journal);
-        Assert.Equal("взять «Медведи»", facts.Steps[0].What);
-        Assert.Equal(0, facts.Steps[0].Urgent);
-        Assert.Null(facts.StepOf(1)!.Urgent);
+        Assert.Contains(facts.Steps, s => s.What == "взять «Медведи»");
+        Assert.Contains(facts.Steps, s => s.What == "выполнить «Волки»");
         Assert.All(facts.Steps, s => Assert.True(s.Ready));
         Assert.DoesNotContain(facts.Steps, s => s.Quest is 3 or 4);
         Assert.Equal([3], facts.Held.Select(h => h.Id));
     }
 
-    // «Пройти сейчас» у персонажа — место 0 в его фактах; журнал не читали — фактов нет
+    // Журнал не читали — фактов нет
     [Fact]
-    public void Now_order_is_rank_zero_and_no_journal_no_facts()
-    {
-        var wolves = Kill(1, "Волки", Wolf);
-        var bears = Kill(2, "Медведи", Bear);
-        var rules = new QuestSettings { SkipNames = [] };
-
-        var facts = Estimate(new FakeWorld { Quests = [wolves, bears] }, [], rules, new QuestOrders { State = new QuestOrderState(2) })!;
-
-        Assert.Equal(0, facts.StepOf(2)!.Urgent);
-        Assert.Null(Estimate(new FakeWorld(), [bears], rules));
-    }
-
+    public void No_journal_no_facts()
+        => Assert.Null(Estimate(new FakeWorld(), [Kill(2, "Медведи", Bear)], new QuestSettings { SkipNames = [] }));
     // По очереди группы — как бот: звено строки, которого нет в «Доступных», — тоже предложение; «не брать» строку очереди не отсеивает
     [Fact]
     public void ByQueue_link_missing_from_available_and_never_list_ignored()
@@ -83,7 +71,7 @@ public class QuestFactsEstimateTests
 
         var facts = QuestFacts.EstimateByQueue(new FakeWorld { Name = "Альфа", Quests = [], QuestsDone = [] }.Snapshot(), [bears],
             id => _cards.TryGetValue(id, out var c) ? c : null, (card, at) => QuestPlaces.Of(card, _guide, MineSources.Empty, at),
-            new QuestSettings { SkipNames = ["Медведи"] }, null, queue, null)!;
+            new QuestSettings { SkipNames = ["Медведи"] }, queue, null)!;
 
         Assert.Equal([(1, 0), (2, 1)], facts.Steps.Select(s => (s.Quest, s.Queue ?? -1)).OrderBy(x => x.Item1));
         var choice = TeamPlanner.Choose([facts, facts with { Nick = "Бета" }], queued: true);

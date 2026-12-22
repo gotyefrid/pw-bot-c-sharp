@@ -72,17 +72,18 @@ public class TeamBoardTests
         Assert.Equal(2, task.Step.Quest);
     }
 
+    // Лимит времени перебивает начатый шаг, начатый с лимитом — ничто
     [Fact]
-    public void NowRule_Preempts_TimedDoesNot()
+    public void Timed_Preempts_TimedStepIsKept()
     {
         var board = new TeamBoard();
-        board.Step("1", [M("Альфа", [S(Take, 1), S(Take, 2)]), M("Бета")], Gather, T0);
-        var now = board.Step("1", [M("Альфа", [S(Take, 1), S(Take, 2, urgent: 0)]), M("Бета")], Gather, T0.AddSeconds(1))!;
-        Assert.Equal(2, now.Step.Quest);
+        board.Step("1", [M("Альфа", [S(Take, 1)]), M("Бета")], Gather, T0);
+        var timed = board.Step("1", [M("Альфа", [S(Take, 1), Kill(2, timed: true)], journal: [2]), M("Бета")], Gather, T0.AddSeconds(1))!;
+        Assert.Equal(2, timed.Step.Quest);
 
-        var timed = new TeamBoard();
-        timed.Step("1", [M("Альфа", [Kill(1, timed: true)], journal: [1]), M("Бета")], Gather, T0);
-        var still = timed.Step("1", [M("Альфа", [Kill(1, timed: true), S(Take, 2, urgent: 0)], journal: [1]), M("Бета")], Gather, T0.AddSeconds(1))!;
+        var other = new TeamBoard();
+        other.Step("1", [M("Альфа", [Kill(1, timed: true)], journal: [1]), M("Бета")], Gather, T0);
+        var still = other.Step("1", [M("Альфа", [Kill(1, timed: true), Kill(2, timed: true)], journal: [1, 2]), M("Бета")], Gather, T0.AddSeconds(1))!;
         Assert.Equal(1, still.Step.Quest);
     }
 

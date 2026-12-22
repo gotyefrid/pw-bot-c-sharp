@@ -160,7 +160,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         {
             try
             {
-                if (QuestRules.Apply(new QuestRuleCommand("never", true, null, name), Settings.Quests, QuestOrders, _ => null).SettingsChanged)
+                if (QuestRules.Apply(new QuestRuleCommand("never", true, null, name), Settings.Quests, _ => null).SettingsChanged)
                     SettingsChangedOutside();
                 _log.Info($"Бот: «{name}» — в «не брать»");
             }
@@ -1618,8 +1618,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     // ── Страница заданий в браузере (одна на окно — MainViewModel) ──────────
 
     /// <summary>
-    /// Команды заданиям на этот запуск окна («пройти сейчас» со страницы): переживают «Стоп → Старт» и переподключение,
-    /// сбрасываются при смене персонажа (окно закрыли — вкладки нет, и команд тоже).
+    /// Связь бота заданий с окном на этот запуск: бот просит положить задание в «не брать» (NPC не принимает сдачу).
     /// </summary>
     internal Notes.Core.Brain.QuestOrders QuestOrders { get; } = new();
 
@@ -1687,8 +1686,6 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         if (nick == _config.Character && _profile.Id == _config.Server)
             return;
 
-        // Команды заданиям — прошлого персонажа
-        QuestOrders.Clear();
         // Правки прошлого персонажа — в его файл, пока он ещё текущий
         FlushSettings();
         Settings.Edited -= SettingsEdited;

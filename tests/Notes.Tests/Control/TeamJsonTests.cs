@@ -231,14 +231,14 @@ public class TeamJsonTests
         Assert.NotEqual(TeamJson.StandPhase, (string)block["phase"]!);
     }
 
-    // До «Старт» шаг — по очереди группы: прикидка без бота (план по прежним правилам) — места по очереди, не из очереди остаётся сдача
+    // До «Старт» шаг — по очереди группы: прикидка без бота (план по правилам персонажа) — места по очереди, не из очереди остаётся сдача
     [Fact]
     public void Estimate_ByQueue_NotOldOrder()
     {
         var queue = new QuestQueue();
         queue.Add(2, false, r => [r.Id], i => i.ToString());
         var places = QuestQueue.Places(queue.State.Rows, r => [r.Id]);
-        QuestFacts Guess(string nick) => M(nick, [S(Take, 9, urgent: 0), S(Take, 2), S(QuestStepKind.TurnIn, 5)], journal: [5]).ByQueue(places);
+        QuestFacts Guess(string nick) => M(nick, [S(Take, 9), S(Take, 2), S(QuestStepKind.TurnIn, 5)], journal: [5]).ByQueue(places);
 
         var block = TeamJson.Build(View("Альфа", "Бета"), new TeamBoard(), T0, estimate: [Guess("Альфа"), Guess("Бета")], groupQueue: queue);
 
@@ -265,9 +265,9 @@ public class TeamJsonTests
         queue.Add(2, false, r => [r.Id], i => i.ToString());
         Assert.Equal("в очереди группы строк: 1 — после «Старт» группа пойдёт по ней сверху", TeamView.Add(View("Альфа", "Бета"), new TeamBoard(), T0, queue: queue).Step);
 
-        // Боты в заданиях: прикидка по очереди, а не «пройти сейчас»
+        // Боты в заданиях: прикидка по очереди, а не по ближнему
         var board = new TeamBoard();
-        board.Publish(M("Альфа", [S(Take, 9, urgent: 0), S(Take, 2) with { Queue = 0 }]));
+        board.Publish(M("Альфа", [S(Take, 9), S(Take, 2) with { Queue = 0 }]));
         board.Publish(M("Бета", [S(Take, 2) with { Queue = 0 }]));
         Assert.StartsWith("шаг (прикидка): взять «2» (очередь, строка 1)", TeamView.Add(View("Альфа", "Бета"), board, T0, queue: queue).Step);
     }

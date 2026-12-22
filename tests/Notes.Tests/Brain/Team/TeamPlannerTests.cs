@@ -19,8 +19,8 @@ public class TeamPlannerTests
     internal static readonly DateTime T0 = new(2026, 12, 18, 12, 0, 0, DateTimeKind.Utc);
     private const QuestStepKind Take = QuestStepKind.Take, Do = QuestStepKind.Do, TurnIn = QuestStepKind.TurnIn;
 
-    internal static TeamStep S(QuestStepKind kind, int quest, int? root = null, bool timed = false, int? urgent = null)
-        => new(kind, quest, $"«{quest}»", root ?? quest, null, timed, urgent);
+    internal static TeamStep S(QuestStepKind kind, int quest, int? root = null, bool timed = false)
+        => new(kind, quest, $"«{quest}»", root ?? quest, null, timed);
 
     internal static QuestFacts M(string nick, TeamStep[]? steps = null, int[]? journal = null, (int Quest, uint Code)[]? refused = null,
         QuestHold[]? held = null, DateTime? at = null, Position? pos = null)
@@ -65,18 +65,18 @@ public class TeamPlannerTests
     }
 
     [Fact]
-    public void Order_TimedUrgentCatchUpCommonAhead()
+    public void Order_TimedCatchUpCommonAhead()
     {
-        var alpha = M("Альфа", [S(Take, 1), S(Take, 2), S(Take, 3), S(Take, 4, urgent: 1), S(Do, 5, timed: true)], journal: [5]);
+        var alpha = M("Альфа", [S(Take, 1), S(Take, 2), S(Take, 3), S(Do, 5, timed: true)], journal: [5]);
         var beta = M("Бета", [S(Take, 1)], refused: [(2, 15), (3, 6)]);
 
         var choice = TeamPlanner.Choose([alpha, beta]);
 
-        Assert.Equal([5, 4, 3, 1, 2], choice.Queue.Select(c => c.Step.Quest));
-        Assert.Equal([TeamRow.Timed, TeamRow.Urgent, TeamRow.CatchUp, TeamRow.Common, TeamRow.Ahead], choice.Queue.Select(c => c.Row));
-        Assert.Equal("догоняем: Бета уже прошёл", choice.Queue[2].Why);
-        Assert.Equal("впереди: Бета ещё не дошёл", choice.Queue[4].Why);
-        Assert.Equal("общее", choice.Queue[3].Why);
+        Assert.Equal([5, 3, 1, 2], choice.Queue.Select(c => c.Step.Quest));
+        Assert.Equal([TeamRow.Timed, TeamRow.CatchUp, TeamRow.Common, TeamRow.Ahead], choice.Queue.Select(c => c.Row));
+        Assert.Equal("догоняем: Бета уже прошёл", choice.Queue[1].Why);
+        Assert.Equal("впереди: Бета ещё не дошёл", choice.Queue[3].Why);
+        Assert.Equal("общее", choice.Queue[2].Why);
     }
 
     [Fact]
@@ -95,19 +95,6 @@ public class TeamPlannerTests
 
         Assert.Equal(2, choice.Step!.Step.Quest);
         Assert.Equal("Альфа нужен, Бета помогает (уровень выше нужного)", Roles(choice.Step));
-    }
-
-    [Fact]
-    public void NowBeforePinned_RuleOfOneRaisesStepForAll()
-    {
-        var alpha = M("Альфа", [S(Take, 1), S(Take, 2, urgent: 2), S(Take, 3)]);
-        var beta = M("Бета", [S(Take, 1), S(Take, 3, urgent: 0)]);
-
-        var choice = TeamPlanner.Choose([alpha, beta]);
-
-        Assert.Equal([3, 2, 1], choice.Queue.Select(c => c.Step.Quest));
-        Assert.Equal("пройти сейчас", choice.Step!.Why);
-        Assert.Equal("пройти сейчас", choice.Queue[1].Why);
     }
 
     [Fact]
@@ -161,16 +148,16 @@ public class TeamPlannerTests
         Assert.Equal(["Гамма — не сданы предыдущие задания"], common.Uncommon.Single(u => u.Root == 2).Lack);
     }
 
-    // Рычаг не трогает «идёт время», «сейчас» и закреплённые; начатое группой доводим до конца
+    // Рычаг не трогает «идёт время»; начатое группой доводим до конца
     [Fact]
-    public void Scope_KeepsTimedUrgentAndStarted()
+    public void Scope_KeepsTimedAndStarted()
     {
-        var alpha = M("Альфа", [S(Do, 5, timed: true), S(Take, 6, urgent: 1), S(Take, 7), S(Take, 8)], journal: [5]);
+        var alpha = M("Альфа", [S(Do, 5, timed: true), S(Take, 7), S(Take, 8)], journal: [5]);
         var beta = M("Бета", refused: [(7, 6), (8, 6)]);
 
         var choice = TeamPlanner.Choose([alpha, beta], TeamScope.Common, started: [8]);
 
-        Assert.Equal([5, 6, 8], choice.Queue.Select(c => c.Step.Quest));
+        Assert.Equal([5, 8], choice.Queue.Select(c => c.Step.Quest));
         Assert.Equal([7], choice.Uncommon.Select(u => u.Root));
         Assert.False(choice.Idle);
     }
@@ -274,7 +261,7 @@ public class TeamPlannerTests
     [Fact]
     public void Candidate_RankAndHold()
     {
-        var choice = TeamPlanner.Choose([M("Альфа", [S(Do, 1, timed: true), S(Take, 2, urgent: 1)], journal: [1]), M("Бета")]);
+        var choice = TeamPlanner.Choose([M("Альфа", [S(Do, 1, timed: true), S(Take, 2) with { Queue = 1 }], journal: [1]), M("Бета")], queued: true);
 
         Assert.True(choice.Queue[0].Hold);
         Assert.False(choice.Queue[1].Hold);

@@ -150,7 +150,7 @@ public static class TeamJson
             ["what"] = c.Step.What,
             ["why"] = c.Why,
             ["row"] = RowText(c),
-            ["tone"] = c.Row switch { TeamRow.CatchUp or TeamRow.Timed => "warn", TeamRow.Urgent => "blue", TeamRow.Common when RowText(c) == "вместе" => "ok", _ => "" },
+            ["tone"] = c.Row switch { TeamRow.CatchUp or TeamRow.Timed => "warn", TeamRow.Common when RowText(c) == "вместе" => "ok", _ => "" },
             ["current"] = task is not null && c.Step.Root == task.Step.Root && TeamStep.Compare(c.Step, task.Step) == 0,
             ["quest"] = c.Step.Quest,
             ["name"] = NameOf(c.Step.Title),
@@ -219,7 +219,6 @@ public static class TeamJson
     private static string RowText(TeamCandidate c) => c.Row switch
     {
         TeamRow.Timed => "идёт время",
-        TeamRow.Urgent => "сейчас",
         TeamRow.CatchUp => "догоняем",
         TeamRow.Common => c.Needers.ToList() is { Count: 1 } one && c.Roles.Count > 1 ? $"только {one[0]}" : "вместе",
         _ => "позже",

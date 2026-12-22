@@ -36,7 +36,7 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
     /// <summary>Что какому классу брать в награду (профиль сервера).</summary>
     public RewardGearData RewardGear { get; init; } = new();
 
-    /// <summary>Команды игрока на этот запуск окна («пройти сейчас»): их пишет окно, бот читает.</summary>
+    /// <summary>Связь с окном на этот запуск: просьба положить задание в «не брать».</summary>
     public QuestOrders Orders { get; init; } = new();
 
     /// <summary>Подсказки к особым заданиям этого сервера (quest-hints.jsonc): точная точка цели, точки подхода, «только с полётом».</summary>
@@ -221,10 +221,6 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private const string NoRoom = "нет места в сумке под награду";
     // Правила игрока на прошлом ходу (списки настроек и команды запуска) и какое задание было «сейчас»: сменились — план заново
     private string? _rules;
-    private int _orderSerial = -1;
-    // «Сейчас»-задание, которое видели в журнале, не нашлось в журнале: с какого времени подряд; дольше NowGone — «сейчас» снимается
-    private DateTime? _nowGoneAt;
-    private static readonly TimeSpan NowGone = TimeSpan.FromSeconds(5);
     // Отчёт для окна (подменяется целиком) и задания, которые не даёт сама игра (читаются вместе с «Доступными»)
     private volatile QuestReport? _report;
     private IReadOnlyList<QuestGameRefusal> _gameRefused = [];
@@ -443,21 +439,6 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         var journal = Journal(quests);
         var progress = string.Concat(quests.SelectMany(q => q.Monsters.Select(m => Enough(w, q, m)).Concat(q.Items.Select(i => w.QuestItemHave(i) >= i.Need)))
             .Select(done => done ? '1' : '0'));
-        // «Пройти сейчас» кончилось: задание, которое было в журнале, пропало (сдали, засчитала игра, провал, бросили). Одно пустое
-        // чтение журнала (сбой чтения, телепорт, загрузка, перезаход) не в счёт: снимаем, только если его нет непрерывно NowGone
-        if (_guide.Orders.State.Now is { } nowQuest && quests.Any(q => q.Id == nowQuest))
-            (_guide.Orders.NowSeen, _nowGoneAt) = (nowQuest, null);
-        else if (_guide.Orders.State.Now is { } goneQuest && _guide.Orders.NowSeen == goneQuest)
-        {
-            _nowGoneAt ??= c.Now;
-            if (c.Now - _nowGoneAt >= NowGone)
-            {
-                _guide.Orders.ClearNow(goneQuest);
-                _nowGoneAt = null;
-            }
-        }
-        else
-            _nowGoneAt = null;
         QueueTick(c, quests);
         var rules = Rules(c);
         if (rules != _rules)
@@ -478,9 +459,9 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         // Очередь: берём только её звенья — их выбрал игрок («не брать» и цель, которую бот не умеет, не отсеивают)
         var queued = _queueRun is not null;
         _plan = QuestPlanner.Plan(c.World, quests,
-            _offers.Where(q => !_refused.ContainsKey(q.Id) && (queued || !Skipped(c, q) && QuestRules.CannotDo(q, settings, _guide.Orders) is null)), Card,
+            _offers.Where(q => !_refused.ContainsKey(q.Id) && (queued || !Skipped(c, q) && QuestRules.CannotDo(q, settings) is null)), Card,
             (card, at) => QuestPlaces.Of(card, _guide.Points, mines?.Invoke() ?? MineSources.Empty, at, c.World.MapFolder, c.World.Host.Level), c.World.Host.Position, _reached,
-            queued ? null : q => Skipped(c, q), queued ? null : q => QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)),
+            queued ? null : q => Skipped(c, q), null,
             queued ? new QueueOrder(q => QueueRank(c, q), q => TurnInHeld(c, q), _flushing) : null);
         _flushing = queued && _plan.Flushing;
         _plannedAt = c.Now;
@@ -491,7 +472,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private string NothingLeft(BrainContext c)
     {
         var reasons = new List<string>();
-        var cannot = (_offers ?? []).Count(q => !_refused.ContainsKey(q.Id) && QuestRules.CannotDo(q, c.Settings.Quests, _guide.Orders) is not null);
+        var cannot = (_offers ?? []).Count(q => !_refused.ContainsKey(q.Id) && QuestRules.CannotDo(q, c.Settings.Quests) is not null);
         if (cannot > 0)
             reasons.Add($"{cannot} с целью, которую бот не умеет");
         if (_refused.Count > 0)
@@ -504,13 +485,12 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private string Rules(BrainContext c)
     {
         var q = c.Settings.Quests;
-        return string.Join("|", string.Join(";", q.SkipNames), _guide.Orders.State.Fingerprint,
+        return string.Join("|", string.Join(";", q.SkipNames),
             _queueRun is { } run ? $"q{run.Queue.State.Version}:{string.Join(",", run.Rank.Keys.OrderBy(k => k))}" : "");
     }
 
-    // Правила изменились (кнопка на странице, правка в окне): доступные и план — заново (фильтр «не брать» закеширован вместе с ними).
-    // Бот сам делает лишь начатый шаг задания с лимитом времени; «пройти сейчас» снимает с задания отсрочки; «всё равно брать» у
-    // отказанного — пробуем сразу
+    // Правила изменились (кнопка на странице, правка в окне, очередь): доступные и план — заново (фильтр «не брать» закеширован вместе
+    // с ними). Бот сам делает лишь начатый шаг задания с лимитом времени
     private void RulesChanged(BrainContext c, string rules)
     {
         _rules = rules;
@@ -518,16 +498,6 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         if (_current is not { } current || c.World.Quests?.FirstOrDefault(q => q.Id == current.Quest) is not { } timed
             || timed.TimeLimit == 0 && timed.TimeLimitInside == 0)
             _current = null;
-
-        // Каждая команда «сейчас» (и повторная тоже) снимает с задания отсрочки: пробуем заново
-        var orders = _guide.Orders.State;
-        if (orders.Serial != _orderSerial && orders.Now is { } id)
-        {
-            _later.Remove(id);
-            _blocked.Remove(id);
-            _refused.Remove(id);
-        }
-        _orderSerial = orders.Serial;
     }
 
     private QuestInfo? ParentOf(BrainContext c, int id) => c.World.Quests?.FirstOrDefault(p => p.Id == id);
@@ -1133,10 +1103,10 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             return _task = null;
         var settings = c.Settings.Quests;
         var held = _report is { } report ? report.Deferred.Concat(report.NotTaken).ToList() : [];
-        // С очередью группы порядок — её: места в ней вместо «сейчас»
+        // С очередью группы порядок — её: места в ней
         var run = _queueRun is { Group.Length: > 0 } queued ? queued : null;
         _facts = QuestFacts.Of(c.World, Firsts(plan), s => CanDo(c, s), _refusedCodes, held,
-            q => run is null ? QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)) : null, TeamCard, Status ?? _doing,
+            TeamCard, Status ?? _doing,
             run is null ? null : q => QueueLink(c, q) is { } link ? (run.Rank[link], run.LinkAt[link]) : null)
             with { Digging = _mineId, Errand = c.Errand, Fighting = c.Fight.Phase == FightPhase.Fighting, Flushing = run is not null && _flushing, Rows = run?.Held ?? [] };
         _team.Publish(_facts);
@@ -1504,7 +1474,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
                 deferred[first.Quest.Id] = new QuestHold(first.Quest.Id, first.Quest.Name, why, null);
         // Доступные, которых не берём: цель, которую бот не умеет
         foreach (var offer in _offers ?? [])
-            if (!_refused.ContainsKey(offer.Id) && !Skipped(c, offer) && QuestRules.CannotDo(offer, c.Settings.Quests, _guide.Orders) is { } cannot)
+            if (!_refused.ContainsKey(offer.Id) && !Skipped(c, offer) && QuestRules.CannotDo(offer, c.Settings.Quests) is { } cannot)
                 notTaken.Add(new QuestHold(offer.Id, offer.Name, cannot, null));
         return new QuestReport(plan, step, deferred.Values.ToList(), notTaken, _gameRefused);
     }
@@ -1747,9 +1717,6 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         {
             c.Log.Info(instant ? $"Задание {_dealTask} выполнено сразу при взятии"
                 : _dealAccept ? $"Взял задание {Title(quests, _dealTask)}" : $"Сдал задание {_dealTask}");
-            // Сдали (или выполнилось при взятии и в журнал не попало) — «пройти сейчас» этого задания кончилось
-            if (!_dealAccept || instant)
-                _guide.Orders.ClearNow(_dealTask);
             _tries = 0;
             (_offers, _plan) = (null, null);
             if (!_dealAccept && _guide.Scripts?.TryGetValue(_dealTask, out var script) == true && script.After.Count > 0)
@@ -1953,7 +1920,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         _zoneWait = null;
         _roomWait = null;
         _later.Clear();
-        (_rules, _orderSerial, _report, _gameRefused, _nowGoneAt) = (null, -1, null, [], null);
+        (_rules, _report, _gameRefused) = (null, null, []);
         (_refusedCodes, _teamLine, _task, _mates, _facts, _groupWaits, _groupHolds, _hold) = (new Dictionary<int, uint>(), null, null, [], null, [], false, null);
         _uncommonTold = null;
         _cards.Clear();

@@ -9,7 +9,7 @@ namespace Notes.Core.Control;
 /// <summary>
 /// Протокол команды очереди заданий (<c>quest_queue</c>): запрос → действие над <see cref="QuestQueue"/>, ответ — очередь. Запрос:
 /// <c>do</c> (add | remove | move | first | retry | clear | gather | auto; нет — только показать), <c>id</c> — задание, у add —
-/// <c>chain</c> (по умолчанию true: вся цепочка), у move — <c>before</c> (перед строкой какого задания; нет — в конец), у auto — <c>on</c>
+/// <c>chain</c> (по умолчанию true: вся цепочка; и у first — задания нет в очереди: добавить первым), у move — <c>before</c> (перед строкой какого задания; нет — в конец), у auto — <c>on</c>
 /// («собирать автоматически по окончании»). Ответ: <c>done</c> (что сделано), <c>rows</c> — строки по порядку (звенья, заметка бота,
 /// застрявшее), <c>doneCount</c> — сколько строк сделано, <c>gathered</c> — итог последнего автосбора (что не взято и почему).
 /// </summary>
@@ -39,7 +39,9 @@ public static class QuestQueueCommand
                 : throw new ControlException($"Задания {Id(request)} нет в игре"),
             "remove" => queue.Remove(Id(request), links, title),
             "move" => queue.Move(Id(request), Number(request, "before"), links, title),
-            "first" => queue.First(Id(request), links, title),
+            "first" => queue.State.Rows.SelectMany(links).Contains(Id(request)) || known(Id(request))
+                ? queue.MakeFirst(Id(request), Flag(request, "chain") ?? true, links, title)
+                : throw new ControlException($"Задания {Id(request)} нет в игре"),
             "retry" => queue.Retry(Id(request), links, title),
             "clear" => queue.Clear(),
             "gather" => (gather ?? throw new ControlException("Собрать автоматически здесь нельзя"))(),

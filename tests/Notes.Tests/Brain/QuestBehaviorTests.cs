@@ -63,7 +63,6 @@ public class QuestBehaviorTests
     /// <summary>Местность нового пути (<see cref="FakeLand"/>): своя — до первого хода мозга.</summary>
     private Land? _land = FakeLand.Flat();
 
-
     public QuestBehaviorTests()
     {
         _settings.Pet.Enabled = false;
@@ -2226,17 +2225,6 @@ public class QuestBehaviorTests
         Assert.Equal("drive (50,0; 0,0; h 0,0) — месту, где водятся моб 2000", LastDrive);
     }
 
-    [Fact]
-    public void NowFarQuest_FirstTripIsToItNotToNearOne()
-    {
-        NearAndFar();
-        _orders.State = new QuestOrderState(1301);
-
-        Tick();
-
-        Assert.Equal("drive (-500,0; 0,0; h 0,0) — месту, где водятся моб 2100", LastDrive);
-    }
-
     // Бьём мотыльков, задание положили в «не брать»: бой больше не просят, бот берётся за другое
     [Fact]
     public void NeverOnQuestWeFight_LeavesItForOther()
@@ -2291,42 +2279,6 @@ public class QuestBehaviorTests
         Assert.Single(_actions.Calls);
     }
 
-    // Уже взятое задание с лимитом не перебивается закреплённым дальним: сначала к его мобам
-    [Fact]
-    public void TakenTimedQuest_GoesBeforeNowFarOne()
-    {
-        _world.AvailableQuests = [];
-        var timed = new QuestInfo(1500, "На время", 0, QuestGoals.Kill, Elder, [new QuestTarget(2200, 5, 0)], []) { TimeLimit = 300 };
-        var far = new QuestInfo(1301, "Дальнее", 0, QuestGoals.Kill, Elder, [new QuestTarget(2100, 5, 0)], []);
-        _world.Quests = [far, timed];
-        _cards[timed.Id] = new QuestCard(timed);
-        _cards[far.Id] = new QuestCard(far);
-        _points[2200] = [new Position(300, 0, 0)];
-        _points[2100] = [new Position(-500, 0, 0)];
-        _orders.State = new QuestOrderState(1301);
-
-        Tick();
-
-        Assert.Equal("drive (300,0; 0,0; h 0,0) — месту, где водятся моб 2200", LastDrive);
-    }
-
-    // Сдали «сейчас»-задание — «сейчас» снимается (повторяемое придёт обычным)
-    [Fact]
-    public void NowIsClearedWhenItsQuestIsTurnedIn()
-    {
-        _orders.State = new QuestOrderState(1204);
-        _world.Quests = [KillMoths(10)];
-        AddNpc(0x801000FD, Elder, "Старейшина Города Оборотней", 2);
-        Tick();
-        Tick(1.1);
-        Assert.Equal(1204, _orders.State.Now);
-
-        _world.Quests = [];
-        Tick();
-
-        Assert.Null(_orders.State.Now);
-    }
-
     [Fact]
     public void OnlyGoalsTheBotCannotDoAvailable_StopsNamingTheRealReason()
     {
@@ -2335,141 +2287,6 @@ public class QuestBehaviorTests
         Tick();
 
         Assert.Contains("1 с целью, которую бот не умеет", _stopped);
-    }
-
-    // Повторное «сейчас» на том же задании снова снимает отсрочку (бот его уже откладывал)
-    [Fact]
-    public void RepeatedNow_LiftsNewDeferralToo()
-    {
-        _world.AvailableQuests = [];
-        ArriveAtCamp();
-        Tick(24);
-        Tick(1.1);
-        Tick();
-        _world.Position = new Position(300, 0, 0);
-        _orders.State = new QuestOrderState(851, 1);
-        Tick();
-        Tick();
-        Assert.Equal("drive (45,0; 0,0; h 5,0) — месту задания «Найти лагерь»", LastDrive);
-
-        // На месте снова не засчитали — отложено
-        _world.Position = new Position(45, 0, 0);
-        Tick();
-        Tick(31);
-        Tick();
-        Tick();
-        Assert.Equal("drive (300,0; 0,0; h 0,0) — месту, где водятся моб 1000", LastDrive);
-
-        _world.Position = new Position(300, 0, 0);
-        _orders.State = new QuestOrderState(851, 2);
-        Tick();
-        Tick();
-        Assert.Equal("drive (45,0; 0,0; h 5,0) — месту задания «Найти лагерь»", LastDrive);
-    }
-
-    // «Сейчас» кончается, когда задание пропало из журнала после того, как было в нём (засчитала игра, сдали руками, провал)
-    [Fact]
-    public void NowIsClearedWhenQuestVanishesFromJournal()
-    {
-        _world.AvailableQuests = [];
-        _orders.State = new QuestOrderState(1204, 1);
-        _world.Quests = [KillMoths(3)];
-        AddMob(0x80103FA0, Moth, "Малахитовый мотыль", 12);
-        Tick();
-        Assert.Equal(1204, _orders.State.Now);
-
-        _world.Quests = [];
-        Tick();
-        Tick(5.1);
-
-        Assert.Null(_orders.State.Now);
-        Assert.Null(_orders.NowSeen);
-    }
-
-    // Журнал пуст один тик (сбой чтения, телепорт, загрузка) — «сейчас» остаётся; задание вернулось — отсчёт с нуля
-    [Fact]
-    public void NowStaysWhenJournalIsEmptyForOneTickOnly()
-    {
-        _world.AvailableQuests = [];
-        _orders.State = new QuestOrderState(1204, 1);
-        _world.Quests = [KillMoths(3)];
-        Tick();
-
-        _world.Quests = [];
-        Tick();
-        Tick(2);
-        Assert.Equal(1204, _orders.State.Now);
-
-        _world.Quests = [KillMoths(3)];
-        Tick();
-        _world.Quests = [];
-        Tick();
-        Tick(4);
-        Assert.Equal(1204, _orders.State.Now);
-
-        Tick(1.5);
-        Assert.Null(_orders.State.Now);
-    }
-
-    // Задание пропало, пока бот стоял: новый запуск бота «сейчас» тоже снимает
-    [Fact]
-    public void NowIsClearedAfterRestartIfQuestVanishedWhileBotWasStopped()
-    {
-        _world.AvailableQuests = [];
-        _orders.State = new QuestOrderState(1204, 1);
-        _world.Quests = [KillMoths(3)];
-        Tick();
-
-        _brain = null;
-        _world.Quests = [];
-        Tick();
-        Tick(5.1);
-
-        Assert.Null(_orders.State.Now);
-    }
-
-    // «Сейчас» на ещё не взятом задании (доступном) остаётся: в журнале его не было
-    [Fact]
-    public void NowOnAvailableQuestStaysUntilItWasTakenAndGone()
-    {
-        _orders.State = new QuestOrderState(StartTask, 1);
-        AddNpc(0x80103F91, Mentor, "Наставница", 30);
-
-        Tick();
-        Tick(2);
-
-        Assert.Equal(StartTask, _orders.State.Now);
-    }
-
-    // «Не брать» у другого задания — отсрочка «сейчас»-задания не снимается, бот не бросается снова к нему
-    [Fact]
-    public void NeverOfOtherQuest_DoesNotLiftDeferralOfNowQuest()
-    {
-        _world.AvailableQuests = [];
-        ArriveAtCamp();
-        _world.Position = new Position(300, 0, 0);
-        QuestInfo? Find(int id) => _world.Quests!.FirstOrDefault(q => q.Id == id);
-        QuestCommand.Run(JObject.Parse("""{ "do": "now", "id": 851 }"""), _settings.Quests, _orders, Find);
-        Tick();
-        Tick();
-        Assert.Equal("drive (45,0; 0,0; h 5,0) — месту задания «Найти лагерь»", LastDrive);
-
-        // На месте не засчитали — отложено на 5 минут, бот делает мотыльков
-        _world.Position = new Position(45, 0, 0);
-        Tick();
-        Tick(31);
-        Tick();
-        Tick();
-        Assert.Equal("drive (300,0; 0,0; h 0,0) — месту, где водятся моб 1000", LastDrive);
-        Assert.Contains(Report.Deferred, h => h.Id == 851);
-
-        _world.Position = new Position(300, 0, 0);
-        QuestCommand.Run(JObject.Parse("""{ "do": "never", "name": "Другое задание" }"""), _settings.Quests, _orders, Find);
-        Tick();
-        Tick();
-
-        Assert.Contains(Report.Deferred, h => h.Id == 851);
-        Assert.Equal("drive (300,0; 0,0; h 0,0) — месту, где водятся моб 1000", LastDrive);
     }
 
     // Из игры (18.12): после телепорта в город пет не призвался (8 с без подтверждения) — бот ушёл на 905 м «в центр фарма», то есть к
@@ -2500,8 +2317,9 @@ public class QuestBehaviorTests
         Assert.Single(_actions.Calls, c => c == "summon 1");
         Assert.Equal("drive (1000,0; 0,0; h 0,0) — месту, где водятся моб 2000", LastDrive);
 
-        // Кнопка страницы «пройти сейчас» на другое задание меняет цель похода
-        QuestCommand.Run(JObject.Parse("""{ "do": "now", "id": 1301 }"""), _settings.Quests, _orders, id => _world.Quests!.FirstOrDefault(q => q.Id == id));
+        // Кнопка страницы «не брать» у этого задания меняет цель похода
+        QuestCommand.Run(JObject.Parse("""{ "do": "never", "id": 1300 }"""), _settings.Quests, id => _world.Quests!.FirstOrDefault(q => q.Id == id));
+        Brain.UpdateSettings(_settings);
         Tick();
         Tick();
         Assert.Equal("drive (-1000,0; 0,0; h 0,0) — месту, где водятся моб 2100", LastDrive);
@@ -2609,25 +2427,6 @@ public class QuestBehaviorTests
         var hold = Assert.Single(Report.NotTaken);
         Assert.Equal(800, hold.Id);
         Assert.Contains("проводить NPC до места", hold.Why);
-    }
-
-    [Fact]
-    public void NowOnDeferredQuest_DeferralLiftedAndGoesToIt()
-    {
-        _world.AvailableQuests = [];
-        ArriveAtCamp();
-        Tick(24);
-        Tick(1.1);
-        Tick();
-        Assert.Equal("drive (300,0; 0,0; h 0,0) — месту, где водятся моб 1000", LastDrive);
-
-        _world.Position = new Position(300, 0, 0);
-        _orders.State = new QuestOrderState(851, 1);
-        Tick();
-        Tick();
-
-        Assert.Equal("drive (45,0; 0,0; h 5,0) — месту задания «Найти лагерь»", LastDrive);
-        Assert.Empty(Report.Deferred);
     }
 
     [Fact]

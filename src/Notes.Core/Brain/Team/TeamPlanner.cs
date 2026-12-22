@@ -10,8 +10,6 @@ public enum TeamRow
 {
     /// <summary>Взятое задание с идущим лимитом времени.</summary>
     Timed,
-    /// <summary>«Пройти сейчас» — у любого участника.</summary>
-    Urgent,
     /// <summary>Кто-то задание уже сдал или перерос (код игры 6 или 8), а другому оно нужно.</summary>
     CatchUp,
     /// <summary>Общие и «боковые» (не тот класс, «не брать» у одного).</summary>
@@ -100,10 +98,10 @@ public sealed record TeamRole(string Nick, TeamRoleKind Kind, string? Why)
 /// <summary>Шаг группы: строка очереди, шаг из плана <see cref="Owner"/> (первого по группе из тех, кому он нужен), почему здесь, роли.</summary>
 public sealed record TeamCandidate(TeamRow Row, TeamStep Step, string Owner, string Why, IReadOnlyList<TeamRole> Roles)
 {
-    /// <summary>Место среди важных (строка <see cref="TeamRow.Urgent"/>): 0 — «пройти сейчас».</summary>
+    /// <summary>Место строки очереди (строка <see cref="TeamRow.Queued"/>): 0 — верхняя.</summary>
     public int Rank { get; init; }
 
-    /// <summary>Держать до сдачи: не менять на другой шаг ни из-за правил, ни из-за «пройти сейчас» (идёт лимит времени).</summary>
+    /// <summary>Держать до сдачи: не менять на другой шаг (идёт лимит времени).</summary>
     public bool Hold { get; init; }
 
     /// <summary>Кому шаг нужен (делают сами).</summary>
@@ -169,7 +167,7 @@ public sealed record TeamChoice(IReadOnlyList<TeamCandidate> Queue, IReadOnlyLis
 /// волков, остальные не сдают. Стадию держат и шаги, отложенные на время (бот к ним вернётся); не готовый совсем (цель не умеем, NPC
 /// не знаем) группу не держит. Делать шаг может только тот, у кого он готов; ни у кого не готов — ждём. Порядок — <see cref="TeamRow"/>;
 /// кому мал уровень (код 7) — задание не берём (решение владельца: младшему оно скоро понадобится — растим младших). Внутри строки — шаг первого по группе участника, которому он нужен, по порядку его плана.
-/// «Задания группы» (<see cref="TeamScope"/>) отсеивают не общие — кроме строк «идёт время» и «сейчас» и заданий, которые
+/// «Задания группы» (<see cref="TeamScope"/>) отсеивают не общие — кроме строк «идёт время» и заданий, которые
 /// группа уже начала (<c>started</c>): их доводим до конца, даже если кому-то NPC не дал.
 /// С очередью группы (<c>queued</c>) порядок другой: идёт время → 5 готовых у кого-то → место в очереди (строка, раньше — ранее звено) →
 /// попутное; отсева нет — кому задание не подходит, тот помогает.
@@ -208,7 +206,6 @@ public static class TeamPlanner
             }
             var step = mine[owner]!;
             var needers = members.Where((_, i) => AtEarliest(mine[i]) && mine[i]!.Ready).Select(m => m.Nick).ToList();
-            var urgent = members.SelectMany(m => m.Steps).Where(s => s.Root == root).Min(s => s.Urgent);
 
             List<string> Who(params uint[] codes)
                 => members.Where(m => m.Refused.TryGetValue(root, out var code) && codes.Contains(code)).Select(m => m.Nick).ToList();
@@ -225,8 +222,6 @@ public static class TeamPlanner
                     ? (TeamRow.Flush, $"сдаём готовое: у {string.Join(", ", flush)} набралось {QuestPlanner.FlushTurnIns}")
                     : place is { } p ? (TeamRow.Queued, $"очередь, строка {p + 1}" + (needers.Count == members.Count ? "" : $"; нужно: {string.Join(", ", needers)}"))
                     : (TeamRow.Along, "попутно, не из очереди");
-            else if (urgent is { } u)
-                (row, why) = (TeamRow.Urgent, "пройти сейчас");
             else if (earliest.Kind == QuestStepKind.Take && Who(YoungLevel) is { Count: > 0 } young)
             {
                 notTaken.Add($"{step.Title}: не по уровню для {string.Join(", ", young)}");
@@ -249,7 +244,7 @@ public static class TeamPlanner
             else
                 (row, why) = (TeamRow.Common, needers.Count == members.Count ? "общее" : $"нужно: {string.Join(", ", needers)}");
 
-            var rank = row == TeamRow.Urgent ? urgent ?? 0 : row == TeamRow.Queued ? place ?? 0 : 0;
+            var rank = row == TeamRow.Queued ? place ?? 0 : 0;
             var candidate = new TeamCandidate(row, step, members[owner].Nick, why, Roles(members, step)) { Rank = rank, Hold = row == TeamRow.Timed };
             var link = row == TeamRow.Queued ? members.SelectMany(m => m.Steps).Where(s => s.Root == root && s.Queue == place).Min(s => s.Link) : 0;
             queue.Add((candidate, rank, link, owner, IndexOf(members[owner].Steps, step)));

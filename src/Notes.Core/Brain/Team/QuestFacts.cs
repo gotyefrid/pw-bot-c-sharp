@@ -9,9 +9,9 @@ namespace Notes.Core.Brain.Team;
 /// <summary>
 /// Первый шаг плана участника по заданию: вид, задание (<see cref="Title"/> — как в логе), ключ (<see cref="Root"/>: верхнее задание
 /// цепочки; у подзаданий «одно из» — само подзадание, их делают по очереди), место (null — где угодно или не знаем), идёт ли лимит
-/// времени взятого задания, место среди важных (0 — «пройти сейчас», null — обычное).
+/// времени взятого задания.
 /// </summary>
-public sealed record TeamStep(QuestStepKind Kind, int Quest, string Title, int Root, Position? At, bool Timed, int? Urgent)
+public sealed record TeamStep(QuestStepKind Kind, int Quest, string Title, int Root, Position? At, bool Timed)
 {
     /// <summary>Каким по счёту подзаданием верхнего идёт задание (порядок карточки верхнего); 0 — само верхнее или порядок не знаем.</summary>
     public int Part { get; init; }
@@ -115,7 +115,7 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// не отсеивает, места шагов — по очереди (<see cref="ByQueue"/>). null — журнал не читали.
     /// </summary>
     public static QuestFacts? EstimateByQueue(WorldState w, IEnumerable<QuestInfo> offers, Func<int, QuestCard?> card,
-        Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, QuestSettings rules, QuestOrders? orders, QuestQueue queue, QuestChains? chains)
+        Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, QuestSettings rules, QuestQueue queue, QuestChains? chains)
     {
         if (w.Quests is not { } taken)
             return null;
@@ -127,7 +127,7 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
             .Where(id => given.All(o => o.Id != id)).Select(id => card(id)?.Quest).OfType<QuestInfo>().Where(q => q.GiverNpc != 0);
         var named = queue.State.Rows.SelectMany(links).Select(id => card(id)?.Quest.Name).OfType<string>().ToList();
         var mine = new QuestSettings { SkipNames = rules.SkipNames.Where(n => !named.Any(q => string.Equals(q.Trim(), n.Trim(), StringComparison.OrdinalIgnoreCase))).ToList() };
-        return Estimate(w, given.Concat(next), card, places, mine, orders)?.ByQueue(QuestQueue.Places(queue.State.Rows, links));
+        return Estimate(w, given.Concat(next), card, places, mine)?.ByQueue(QuestQueue.Places(queue.State.Rows, links));
     }
 
     /// <summary>Шаг участника по ключу задания: самая ранняя стадия среди его первых шагов; нет — null.</summary>
@@ -142,12 +142,11 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
 
     /// <summary>
     /// Факты со снимка <paramref name="w"/>: <paramref name="firsts"/> — первые шаги плана по заданиям (по порядку плана),
-    /// <paramref name="ready"/> — можно ли делать шаг сейчас, <paramref name="urgent"/> — место задания среди важных по правилам персонажа
-    /// (<see cref="QuestRules.Urgent"/>), <paramref name="card"/> — карточка задания (порядок подзаданий; null — не знаем).
+    /// <paramref name="ready"/> — можно ли делать шаг сейчас, <paramref name="card"/> — карточка задания (порядок подзаданий; null — не знаем).
     /// </summary>
     /// <param name="queue">Место задания в очереди группы: строка и звено (null — не из очереди); null — очереди нет.</param>
     public static QuestFacts Of(WorldState w, IEnumerable<QuestPlanStep> firsts, Func<QuestPlanStep, bool> ready, IReadOnlyDictionary<int, uint> refused,
-        IReadOnlyList<QuestHold> held, Func<QuestInfo, int?> urgent, Func<int, QuestCard?> card, string? doing,
+        IReadOnlyList<QuestHold> held, Func<int, QuestCard?> card, string? doing,
         Func<QuestInfo, (int Row, int Link)?>? queue = null)
     {
         var journal = w.Quests ?? [];
@@ -172,7 +171,7 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
             var left = s.Kind == QuestStepKind.Do ? s.Quest.Monsters.Where(m => !QuestBehavior.Enough(w, s.Quest, m)).ToList() : [];
             var place = queue?.Invoke(s.Quest);
             return new TeamStep(s.Kind, s.Quest.Id, QuestPlanner.Title(s.Quest), root, s.Place?.At,
-                journal.Any(q => q.Id == s.Quest.Id) && (s.Quest.TimeLimit > 0 || s.Quest.TimeLimitInside > 0), urgent(s.Quest))
+                journal.Any(q => q.Id == s.Quest.Id) && (s.Quest.TimeLimit > 0 || s.Quest.TimeLimitInside > 0))
             {
                 Part = part, Ready = ready(s), Queue = place?.Row, Link = place?.Link ?? 0,
                 Later = s.Quest.TimeLimit > 0 || s.Quest.TimeLimitInside > 0 || card(s.Quest.Id)?.Frequency is > 0,
@@ -191,23 +190,21 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     }
 
     /// <summary>
-    /// Факты без бота — прикидка: план по правилам персонажа (<paramref name="rules"/>, <paramref name="orders"/>; <see cref="QuestRules.Plan"/>)
-    /// из журнала и <paramref name="offers"/> (без NPC — как у бота, не берутся), место среди важных — по тем же правилам, все шаги «готовы»;
+    /// Факты без бота — прикидка: план по правилам персонажа (<paramref name="rules"/>; <see cref="QuestRules.Plan"/>)
+    /// из журнала и <paramref name="offers"/> (без NPC — как у бота, не берутся), все шаги «готовы»;
     /// не берётся — цели, которых бот не умеет; отложенного бота нет. <paramref name="refused"/> — коды проверки игры «можно взять» (кто
     /// проверял). null — журнал не читали. Доступные берутся целиком: без проверки игры «можно взять» (<see cref="QuestOffers.Takeable"/>)
     /// и без отсева «только с полётом» — в прикидке бывает задание, которое бот не возьмёт.
     /// </summary>
     public static QuestFacts? Estimate(WorldState w, IEnumerable<QuestInfo> offers, Func<int, QuestCard?> card,
-        Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, QuestSettings rules, QuestOrders? orders, IReadOnlyDictionary<int, uint>? refused = null)
+        Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, QuestSettings rules, IReadOnlyDictionary<int, uint>? refused = null)
     {
         if (w.Quests is not { } taken)
             return null;
         var given = offers.Where(q => q.GiverNpc != 0).ToList();
-        var plan = QuestRules.Plan(w, taken, given, card, places, rules, orders);
-        var held = given.Select(q => (Quest: q, Why: QuestRules.CannotDo(q, rules, orders))).Where(x => x.Why is not null && !rules.Skips(x.Quest.Name))
+        var plan = QuestRules.Plan(w, taken, given, card, places, rules);
+        var held = given.Select(q => (Quest: q, Why: QuestRules.CannotDo(q, rules))).Where(x => x.Why is not null && !rules.Skips(x.Quest.Name))
             .Select(x => new QuestHold(x.Quest.Id, x.Quest.Name, x.Why!, null)).ToList();
-        QuestInfo? Parent(int id) => taken.FirstOrDefault(q => q.Id == id);
-        return Of(w, plan.Steps.GroupBy(s => s.Quest.Id).Select(g => g.First()), _ => true, refused ?? new Dictionary<int, uint>(), held,
-            q => QuestRules.Urgent(q, rules, orders, Parent), card, null);
+        return Of(w, plan.Steps.GroupBy(s => s.Quest.Id).Select(g => g.First()), _ => true, refused ?? new Dictionary<int, uint>(), held, card, null);
     }
 }

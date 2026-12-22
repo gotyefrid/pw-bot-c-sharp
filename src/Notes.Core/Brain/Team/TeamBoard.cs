@@ -81,7 +81,7 @@ public sealed record TeamHold(IReadOnlyList<TeamLost> Lost, Position? At)
 /// Табло заданий: факты участников (<see cref="QuestFacts"/>, ключ — ник; состав и порядок группы — из <see cref="Group.GroupBoard"/>)
 /// и общий шаг каждой группы. Одно на процесс (<see cref="Shared"/>), переживает перезаход вкладки.
 /// Шаг «липкий»: его выбирает первый бот, который спросил (под замком), остальные получают тот же, пока он не закончен (у «нужных»
-/// стадия ушла дальше или их не осталось). Сменить на другой можно только ради «пройти сейчас» и только
+/// стадия ушла дальше или их не осталось). Сменить на другой можно только ради задания с идущим лимитом времени и только
 /// если у текущего не идёт лимит времени.
 /// Выпавший (нет свежих фактов, погиб): начатый шаг доделывают без него, новый не начинают — ждут у последнего NPC до «ждать
 /// вылетевшего», потом дальше без него; вернулся — снова участник. Делать нечего, кроме роста уровня младших или не общих заданий
@@ -286,7 +286,7 @@ public sealed class TeamBoard
             var moved = queue is not null && task is not null && task.Queue != queue;
             // Выпавших ждём — начатый шаг доделываем, на другой не меняем и новый не начинаем
             if (same is not null && (waited.Count > 0 || task!.Candidate.Hold || top == same
-                                     || !moved && (top!.Row > TeamRow.Urgent || (top.Row, top.Rank).CompareTo((same.Row, same.Rank)) >= 0)))
+                                     || !moved && (top!.Row != TeamRow.Timed || same.Row == TeamRow.Timed)))
                 task = task! with { Candidate = same, Queue = queue, Mobs = task.Mobs.Union(same.Targets).ToList() };
             else if (top is null || waited.Count > 0 || members.Count < 2)
             {

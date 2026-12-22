@@ -76,7 +76,7 @@ internal static class QuestCommands
                 ? "На этом сервере журнал заданий не читается"
                 : "Журнал заданий ещё не прочитан: откройте страницу заданий (или режим «Выполнение квестов») и подождите пару секунд");
 
-        var result = QuestCommand.Run(request, tab.Settings.Quests, tab.QuestOrders, id => Find(world, id));
+        var result = QuestCommand.Run(request, tab.Settings.Quests, id => Find(world, id));
         if (result.SettingsChanged)
             tab.SettingsChangedOutside();
         if (result.Done is { } done)

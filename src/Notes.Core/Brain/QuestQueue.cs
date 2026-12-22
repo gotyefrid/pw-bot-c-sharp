@@ -191,6 +191,23 @@ public sealed class QuestQueue
         }
     }
 
+    /// <summary>
+    /// «Сделать первым» откуда угодно: задание в очереди (строкой или звеном) — его строка наверх и отсрочки сняты (<see cref="First"/>);
+    /// нет в очереди — добавить строкой (<paramref name="chain"/> — всей цепочкой) и сразу наверх.
+    /// </summary>
+    public string MakeFirst(int id, bool chain, Func<QuestQueueRow, IReadOnlyList<int>> links, Func<int, string> title)
+    {
+        lock (_gate)
+        {
+            // Звено строки — наверх её строка
+            if (State.Rows.FirstOrDefault(r => links(r).Contains(id)) is { } row)
+                return First(row.Id, links, title);
+            Add(id, chain, links, title);
+            First(id, links, title);
+            return $"Первым в очередь: {title(id)}";
+        }
+    }
+
     /// <summary>«Повторить»: застрявшие звенья строки — снова в работу.</summary>
     public string Retry(int id, Func<QuestQueueRow, IReadOnlyList<int>> links, Func<int, string> title)
     {

@@ -61,7 +61,7 @@ internal static class TeamPlanCommands
                 Console.WriteLine($"⚠ {world.Host.Name}: проверка «можно взять» не вышла ({check}) — по списку игры");
             // shortcut: готовность шага без бота не проверяем (NPC, цель) — все шаги «готовы»
             var mine = QuestFacts.Estimate(world, offers, reader.ReadQuestCard, (card, at) => QuestPlaces.Of(card, points, MineSources.Empty, at),
-                settings, null, refused.GroupBy(r => r.Quest.Id).ToDictionary(g => g.Key, g => g.First().Code))!;
+                settings, refused.GroupBy(r => r.Quest.Id).ToDictionary(g => g.Key, g => g.First().Code))!;
             facts.Add(mine);
 
             Console.WriteLine($"{mine.Nick} (PID {pid}), ур. {mine.Level}: в журнале {taken.Count}, шагов {mine.Steps.Count}");
