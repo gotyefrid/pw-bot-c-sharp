@@ -288,4 +288,20 @@ public class QuestBehaviorQueueTests
         Assert.Equal("не знаю, где цель: мест нет в справочнике", _queue.Stuck[1204].Why);
         Assert.Contains("(0,0; 200,0; h 0,0)", Drive);
     }
+
+    // Собрать предметы, а ресурса с ними нет в справочнике: у задания из очереди строка застряла, а не стоп
+    [Fact]
+    public void Unknown_resource_row_is_stuck_not_stop()
+    {
+        var herbs = new QuestInfo(500, "Собрать травы", 0, QuestGoals.Collect, Elder, [], [new QuestTarget(3098, 5, null)]);
+        _cards[500] = new QuestCard(herbs) { ByNpc = true, RecordsDone = true };
+        _world.Quests = [herbs];
+        Add(500);
+
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.Null(_stopped);
+        Assert.StartsWith("не знаю, где взять предмет 3098", _queue.Stuck[500].Why);
+    }
 }

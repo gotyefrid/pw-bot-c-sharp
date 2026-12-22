@@ -858,7 +858,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         var what = string.Join(", ", items.Select(i => $"предмет {i.Tid} {w.QuestItemHave(i)}/{i.Need}"));
         Status = $"задание {QuestPlanner.Title(quest)}: {what}";
         if (mines.Count == 0)
-            return c.RequestStop($"Задание {QuestPlanner.Title(quest)}: не знаю, где взять {what} (ресурса с ним нет в справочнике) — останавливаюсь");
+            return StopOrStuck(c, quest, $"Задание {QuestPlanner.Title(quest)}: не знаю, где взять {what} (ресурса с ним нет в справочнике) — останавливаюсь",
+                $"не знаю, где взять {what}: ресурса с ним нет в справочнике");
 
         if (c.Mine.OfType<GatherAction>().FirstOrDefault() is { } digging)
         {
