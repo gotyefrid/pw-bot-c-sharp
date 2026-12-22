@@ -50,6 +50,7 @@ public class QuestBehaviorTeamTests
     private bool _wholeGroup;
     private int _waitMinutes = 10;
     private TeamScope _scope = TeamScope.Any;
+    private bool _autoGather;
     // Очередь группы (true — у ботов есть очереди, в группе действует очередь группы) и что ушло в Telegram
     private bool _queued;
     private readonly QuestQueues _queues = new();
@@ -58,7 +59,7 @@ public class QuestBehaviorTeamTests
     public QuestBehaviorTeamTests() => Group(Roster);
 
     private void Group(IEnumerable<string> nicks)
-        => _groups.SetGroups([new GroupInfo { Id = 1, Server = "comeback146", Members = nicks.ToList(), WaitMinutes = _waitMinutes, Scope = _scope }]);
+        => _groups.SetGroups([new GroupInfo { Id = 1, Server = "comeback146", Members = nicks.ToList(), WaitMinutes = _waitMinutes, Scope = _scope, AutoGather = _autoGather }]);
 
     private static QuestInfo KillMoths(int done = 3) => new(1204, "Мотыльки", 0, QuestGoals.Kill, Elder, [new QuestTarget(Moth, 10, done)], []);
 
@@ -79,9 +80,12 @@ public class QuestBehaviorTeamTests
         world.Npcs.Add(new NpcInfo(0x80103F91, 0x80103F91, NpcKind.Npc, NpcState.Standing, 0, new Position(-30, 0, 0), "Старейшина", 0) { Tid = (int)Elder });
         var log = new List<LogEntry>();
         var points = new Dictionary<int, List<Position>> { [(int)Moth] = [Spot] };
+        // Автосбор берёт задание, только если знает, где его NPC
+        if (_queued)
+            points[(int)Elder] = [new Position(-30, 0, 0)];
         var guide = new QuestGuide(_maps is null ? new GuidePoints(points) : GuidePoints.OfMaps(new() { ["world"] = points }, _maps))
         {
-            Card = id => id == 1204 ? new QuestCard(KillMoths()) { Teamwork = _personal ? false : true } : null,
+            Card = id => id == 1204 ? new QuestCard(KillMoths() with { GiverNpc = _queued ? Elder : 0 }) { Teamwork = _personal ? false : true } : null,
             Queue = _queued ? new QuestQueue() : null,
             GroupQueue = _queued ? _queues.OfGroup : null,
         };
@@ -947,5 +951,44 @@ public class QuestBehaviorTeamTests
         Assert.Equal(1, queue.Stuck[1204].Tries);
         Assert.Null(_team.Stopped("1"));
         Assert.Contains(_members.SelectMany(m => m.Log), e => e.Message.StartsWith("Очередь: «Мотыльки» застряло — у группы счётчик снова не растёт 10 мин"));
+    }
+
+    // Очередь группы кончилась, галка группы стоит: каждый кладёт свой сбор, первый дождавшийся собирает общую — группа идёт дальше
+    [Fact]
+    public void Queue_Group_AutoGather_FromMembersFills()
+    {
+        var queue = GroupQueue();
+        _autoGather = true;
+        Group(Roster);
+        foreach (var m in new[] { Add("Альфа", 0x100, Spot, quest: false), Add("Бета", 0x200, Spot, quest: false) })
+        {
+            m.World.QuestsDone = [];
+            m.World.AvailableQuests = [KillMoths() with { GiverNpc = Elder }];
+        }
+        for (var i = 0; i < 10; i++)
+            Round(1);
+
+        Assert.Equal([1204], queue.State.Rows.Select(r => r.Id));
+        Assert.Equal(1, queue.Gathered!.Added);
+        Assert.Null(_team.Stopped("1"));
+        Assert.Contains(_members.SelectMany(m => m.Log), e => e.Message == "Группа 1: Собрано строк: 1 (сборы: Альфа, Бета)");
+    }
+
+    // «Только общие»: задание есть у одного — не берём; собрать нечего — стоп группы с причиной
+    [Fact]
+    public void Queue_Group_AutoGather_ScopeCommon_NothingCommon_Stops()
+    {
+        GroupQueue();
+        (_autoGather, _scope) = (true, TeamScope.Common);
+        Group(Roster);
+        var alpha = Add("Альфа", 0x100, Spot, quest: false);
+        Add("Бета", 0x200, Spot, quest: false);
+        foreach (var m in _members)
+            (m.World.QuestsDone, m.World.AvailableQuests) = ([], []);
+        alpha.World.AvailableQuests = [KillMoths() with { GiverNpc = Elder }];
+        for (var i = 0; i < 12; i++)
+            Round(1);
+
+        Assert.Equal("Очередь пуста. Собрать нечего; не взяты: не общее — 1", _team.Stopped("1"));
     }
 }

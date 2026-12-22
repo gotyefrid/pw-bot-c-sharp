@@ -162,6 +162,11 @@ public sealed class TeamBoard
     private readonly Dictionary<(string Group, int Root), int> _stalls = [];
     // Очередь: задания, у которых счётчики встали второй раз, — строка застряла (забирает один участник)
     private readonly Dictionary<string, List<TeamDeferral>> _stalled = [];
+    // Сборы участников для автосбора группы и когда положены
+    private readonly Dictionary<string, (MemberFill Fill, DateTime At)> _fills = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Сбор участника для автосбора группы живёт столько: кладут его, когда очередь группы кончилась.</summary>
+    public static readonly TimeSpan FillFresh = TimeSpan.FromSeconds(30);
 
     public void Publish(QuestFacts facts)
     {
@@ -169,6 +174,20 @@ public sealed class TeamBoard
             return;
         lock (_lock)
             _facts[facts.Nick] = facts;
+    }
+
+    /// <summary>Сбор участника (что собрал бы он один) — для автосбора группы.</summary>
+    public void PublishFill(MemberFill fill, DateTime now)
+    {
+        lock (_lock)
+            _fills[fill.Nick] = (fill, now);
+    }
+
+    /// <summary>Свежие (<see cref="FillFresh"/>) сборы персонажей <paramref name="nicks"/> в их порядке; у кого нет — пропущены.</summary>
+    public IReadOnlyList<MemberFill> Fills(IEnumerable<string> nicks, DateTime now)
+    {
+        lock (_lock)
+            return nicks.Select(n => _fills.TryGetValue(n, out var f) && now - f.At <= FillFresh ? f.Fill : null).OfType<MemberFill>().ToList();
     }
 
     /// <summary>Свежие факты персонажей <paramref name="nicks"/> в их порядке (порядок группы); у кого нет свежих — пропущены.</summary>

@@ -42,6 +42,8 @@ public sealed partial class QuestBehavior
     private int _retrySerial;
     // С какого времени по очереди делать нечего: дольше QueueIdleWait — стоп (сразу после сдачи следующее звено ещё не пришло)
     private DateTime? _queueIdleSince;
+    // При какой версии очереди началось «делать нечего»: очередь поменялась (другой участник собрал новую) — ждём заново
+    private int _queueIdleVersion;
     // Сдаём всё готовое (набралось 5) — до нуля, через пересчёты плана после каждой сдачи
     private bool _flushing;
     // Пока клиент перезаходит или грузит карту, журнал читается пустым (объекта заданий ещё нет) — несколько секунд, а сторож связи
@@ -310,8 +312,9 @@ public sealed partial class QuestBehavior
     private bool QueueIdle(BrainContext c, IReadOnlyList<QuestInfo> quests)
     {
         var run = _queueRun!;
-        // Очередь поменялась после расчёта хода (строки добавил игрок, другой участник собрал) — сначала посчитать заново
-        if (Status is not null || run.Queue.State.Version != run.Version)
+        // Очередь поменялась после расчёта хода или с начала ожидания (строки добавил игрок, другой участник собрал) — сначала посчитать
+        // заново
+        if (Status is not null || run.Queue.State.Version != run.Version || _queueIdleSince is not null && _queueIdleVersion != run.Version)
         {
             _queueIdleSince = null;
             return false;
@@ -323,23 +326,51 @@ public sealed partial class QuestBehavior
             _queueIdleSince = null;
             return false;
         }
-        _queueIdleSince ??= c.Now;
+        // Галка «собирать по окончании» (у группы — своя, в groups.json) — новая очередь, если эта кончилась сама или была пуста при
+        // «Старт»; строки убрал игрок на ходу («Очистить», ✕) — сдать готовое и встать: он, скорее всего, составит свою. Собрать нечего —
+        // стоп, а не круг (собранное уже в очереди второй раз не берётся)
+        var group = run.Group.Length > 0 && _team is not null ? run.Group : null;
+        var auto = group is null ? c.Settings.Quests.AutoGather : _groups!.AutoGatherOf(group);
+        var byPlayer = run.Queue.State.Rows.Count == 0 && run.Queue.EmptiedByPlayer && _queueHadRows;
+        var gathered = auto && !byPlayer;
+        // В группе свой сбор — на табло сразу: новую очередь соберёт тот, кто первым дождётся, из сборов всех
+        if (_queueIdleSince is null && gathered && group is not null)
+            _team!.PublishFill(new MemberFill(c.World.Host.Name, c.World.Host.Level, CollectMine(c, quests)), c.Now);
+        if (_queueIdleSince is null)
+            (_queueIdleSince, _queueIdleVersion) = (c.Now, run.Version);
         if (c.Now - _queueIdleSince < QueueIdleWait)
         {
             Status = "очередь: смотрю, что дальше";
             return false;
         }
-        // Галка «собирать по окончании» — новая очередь, если эта кончилась сама или была пуста при «Старт»; строки убрал игрок на ходу
-        // («Очистить», ✕) — сдать готовое и встать: он, скорее всего, составит свою. Собрать нечего — стоп, а не круг (собранное уже в
-        // очереди второй раз не берётся)
-        var byPlayer = run.Queue.State.Rows.Count == 0 && run.Queue.EmptiedByPlayer && _queueHadRows;
-        var gathered = run.Group.Length == 0 && c.Settings.Quests.AutoGather && !byPlayer;
-        if (gathered && GatherQueue(c, quests) > 0)
+        if (gathered && group is not null)
+        {
+            if (!run.Queue.TryStartGather())
+            {
+                Status = "очередь группы: собирает другой участник";
+                return false;
+            }
+            try
+            {
+                GatherGroup(c, run.Queue, group);
+            }
+            finally
+            {
+                run.Queue.EndGather();
+            }
+            // Строки появились (собрал я или другой участник раньше меня) — дальше по ним
+            if (run.Queue.State.Version != run.Version && run.Queue.State.Rows.Count > 0)
+            {
+                (_queueIdleSince, Status) = (null, "очередь группы: собрана новая");
+                return false;
+            }
+        }
+        else if (gathered && GatherQueue(c, quests) > 0)
         {
             (_queueIdleSince, Status) = (null, "очередь: собрал новую");
             return false;
         }
-        var text = byPlayer ? "Очередь убрана — готовое сдано, останавливаюсь" : QueueEnd(run.Queue, gathered, c.Settings.Quests.AutoGather);
+        var text = byPlayer ? "Очередь убрана — готовое сдано, останавливаюсь" : QueueEnd(run.Queue, gathered, auto);
         if (run.Group.Length > 0 && _team is not null)
             return QueueEndGroup(c, run.Group, byPlayer ? "очередь группы убрана — готовое сдано, группа встаёт" : text, _queueHadRows && !byPlayer);
         // Одно сообщение на конец очереди; пустая при «Старт» или убрана игроком — без Telegram: он сам у окна
@@ -377,17 +408,33 @@ public sealed partial class QuestBehavior
     private int GatherQueue(BrainContext c, IReadOnlyList<QuestInfo> quests)
     {
         var queue = _queueRun!.Queue;
+        var added = QuestAutoFill.Gather(queue, CollectMine(c, quests), QuestQueue.LinksOf(_guide.Chains?.Invoke(), c.World.Host.Class, _chosen), LinkTitle, c.Now);
+        c.Log.Info($"Очередь: {QuestAutoFill.Text(queue.Gathered!)}");
+        return added;
+    }
+
+    // Автосбор группы: сборы участников со свежими сборами на табло (бот которого стоит — не в счёт) — в одну очередь по «Заданиям
+    // группы»; итог — в лог
+    private void GatherGroup(BrainContext c, QuestQueue queue, string group)
+    {
+        var fills = _team!.Fills(_groups!.Members(group).Select(m => m.Nick), c.Now);
+        var fill = QuestAutoFill.Merge(fills, _groups.ScopeOf(group), Card);
+        QuestAutoFill.Gather(queue, fill, QuestQueue.LinksOf(_guide.Chains?.Invoke(), c.World.Host.Class, _chosen), LinkTitle, c.Now);
+        c.Log.Info($"Группа {group}: {QuestAutoFill.Text(queue.Gathered!)} (сборы: {string.Join(", ", fills.Select(f => f.Nick))})");
+    }
+
+    // Что собрал бы я один (QuestAutoFill.Collect): план по взятым и тем, что игра даёт сейчас
+    private QuestFill CollectMine(BrainContext c, IReadOnlyList<QuestInfo> quests)
+    {
+        var queue = _queueRun!.Queue;
         var w = c.World;
         // Кандидаты по уровню после проверки игры; «не брать» не выкидываем здесь — его причину покажет автосбор
         var offers = QuestOffers.Takeable(w, c.Executor.Control.Calls.QuestChecks, new Settings.QuestSettings { SkipNames = [] }, out _) ?? [];
         var mines = _guide.Mines?.Invoke() ?? MineSources.Empty;
         var chains = _guide.Chains?.Invoke();
-        var fill = QuestAutoFill.Collect(new GatherFacts(w, quests, offers, Card,
+        return QuestAutoFill.Collect(new GatherFacts(w, quests, offers, Card,
             (card, at) => QuestPlaces.Of(card, _guide.Points, mines, at, w.MapFolder, w.Host.Level), c.Settings.Quests, WhereOf, queue, chains, _chosen)
             { Reached = _reached });
-        var added = QuestAutoFill.Gather(queue, fill, QuestQueue.LinksOf(chains, w.Host.Class, _chosen), LinkTitle, c.Now);
-        c.Log.Info($"Очередь: {QuestAutoFill.Text(queue.Gathered!)}");
-        return added;
     }
 
     private void QueueReset()
