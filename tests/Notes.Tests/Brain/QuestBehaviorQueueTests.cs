@@ -26,6 +26,7 @@ public class QuestBehaviorQueueTests
     private readonly Dictionary<int, List<Position>> _points = [];
     private readonly QuestQueue _queue = new();
     private readonly QuestOrders _orders = new();
+    private readonly List<string> _alerts = [];
     private QuestChains? _chains;
     private FakeDriver? _driver;
     private FakeDriver Driver => _driver ??= new FakeDriver(_actions, _world);
@@ -62,7 +63,7 @@ public class QuestBehaviorQueueTests
                     Queue = _queue,
                     Orders = _orders,
                     Chains = () => _chains,
-                }, land: FakeLand.Flat());
+                }, land: FakeLand.Flat(), alert: _alerts.Add);
             _brain.StopRequested += reason => _stopped = reason;
             return _brain;
         }
@@ -148,7 +149,11 @@ public class QuestBehaviorQueueTests
         Tick();
         Tick();
         Assert.Empty(_queue.State.Rows);
+        // Пройдена — сначала сдать готовое (его нет), потом стоп и одно сообщение в Telegram
+        for (var i = 0; i < 8; i++)
+            Tick(1);
         Assert.StartsWith("Очередь пройдена: сделано строк 2", _stopped);
+        Assert.Equal([_stopped], _alerts);
     }
 
     [Fact]
@@ -556,5 +561,68 @@ public class QuestBehaviorQueueTests
 
         Assert.Null(Drive);
         Assert.StartsWith("Очередь: делать больше нечего", _stopped);
+    }
+
+    // Пустая очередь при «Старт» (галки нет): бот задания сам не берёт, готовое сдал бы, встаёт с понятным текстом; Telegram — нет
+    [Fact]
+    public void Empty_queue_does_not_take_quests_and_stops_with_hint()
+    {
+        _world.AvailableQuests = [Talk(50, Elder), Talk(60, Guard)];
+
+        for (var i = 0; i < 8; i++)
+            Tick(1);
+
+        Assert.Null(Drive);
+        Assert.StartsWith("Очередь пуста — добавьте квесты", _stopped);
+        Assert.Empty(_alerts);
+    }
+
+    // Пустая очередь, готовое к сдаче не из очереди: сначала сдать, потом встать
+    [Fact]
+    public void Empty_queue_hands_in_ready_first()
+    {
+        _world.Quests = [Killed(11, Elder)];
+
+        Tick();
+        Tick();
+
+        Assert.Contains("(150,0; 0,0; h 0,0)", Drive);
+        Assert.Null(_stopped);
+    }
+
+    // Галка «собирать по окончании»: очередь пуста — собрал новую по плану и пошёл делать
+    [Fact]
+    public void Auto_gather_fills_empty_queue_and_goes()
+    {
+        _settings.Quests.AutoGather = true;
+        _world.AvailableQuests = [Talk(50, Elder), Talk(60, Guard)];
+
+        for (var i = 0; i < 8; i++)
+            Tick(1);
+
+        Assert.Equal([50, 60], _queue.State.Rows.Select(r => r.Id));
+        Assert.Equal(2, _queue.Gathered!.Added);
+        Assert.Null(_stopped);
+        Assert.Contains("(150,0; 0,0; h 0,0)", Drive);
+    }
+
+    // Собрать нечего — стоп, а не круг; в тексте — почему
+    [Fact]
+    public void Auto_gather_with_nothing_to_take_stops()
+    {
+        _settings.Quests.AutoGather = true;
+        var escort = new QuestInfo(800, "Проводить купца", 0, 9, Elder, [], []) { GiverNpc = Elder };
+        _cards[800] = new QuestCard(escort) { ByNpc = true };
+        _world.AvailableQuests = [escort];
+        Talk(10, Elder);
+        Add(10);
+        _world.QuestsDone = [new QuestDone(10, false)];
+
+        for (var i = 0; i < 12; i++)
+            Tick(1);
+
+        Assert.Contains("Собрать нечего", _stopped);
+        Assert.Equal("Проводить купца", Assert.Single(_queue.Gathered!.Skipped).Name.Trim('«', '»'));
+        Assert.Single(_alerts);
     }
 }
