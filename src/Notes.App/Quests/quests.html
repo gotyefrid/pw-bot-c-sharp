@@ -248,6 +248,9 @@
   .qdet li{padding:2px 0;color:var(--muted);overflow-wrap:anywhere}
   .qdet li.done{text-decoration:line-through}
   .qdet li.act{color:var(--good);font-weight:600}
+  .who{display:grid;grid-template-columns:max-content 1fr;gap:2px 14px;margin:4px 0 10px}
+  .who dt{font-weight:600}
+  .who dd{margin:0;overflow-wrap:anywhere}
   .qdet li.other{color:var(--warn)}
   .qnow{border-left:3px solid var(--good);margin-bottom:10px}
   .qnow.off{border-left-color:var(--border)}
@@ -478,15 +481,11 @@
       </div>
     </div>
 
-    <div class="note" id="teamQueueNote" hidden style="margin-bottom:10px">
-      Очередь пока работает только у персонажа без группы — группа выбирает задания, как раньше.
-    </div>
-
     <div id="myQueue" hidden>
       <div class="card qnow" id="qNow"></div>
       <div class="card" style="margin-bottom:12px">
         <div class="row" style="margin-bottom:8px">
-          <span class="title">ОЧЕРЕДЬ</span>
+          <span class="title" id="qHead">ОЧЕРЕДЬ</span>
           <span class="muted small" id="qDone"></span>
           <button class="btn flat" type="button" id="qGather" style="margin-left:auto">Собрать автоматически</button>
           <button class="btn flat" type="button" id="qClear">Очистить</button>
@@ -494,6 +493,7 @@
             <input type="checkbox" id="qAuto"> Собирать автоматически по окончании
           </label>
         </div>
+        <div class="small muted" id="qOwner" style="margin:-4px 0 8px"></div>
         <div id="qRows"></div>
         <div class="small muted" id="qGathered" hidden style="margin-top:6px"></div>
         <div class="muted" style="font-size:11.5px;margin-top:6px">
@@ -501,6 +501,10 @@
           всегда, набралось 5 — идёт сдавать. Очередь кончилась — сдаёт готовое, останавливается и пишет в Telegram; с галкой —
           собирает новую (собрать нечего — останавливается). Автосбор не берёт «не брать», другую локацию и задания, где место неизвестно. Порядок — перетащите строку за ручку ⠿ слева или стрелками ↑ ↓ на ручке. Очередь живёт,
           пока открыто окно бота.
+          <span id="qGroupHelp" hidden>В группе очередь одна на всех: шаг выбирает группа, отставшие догоняют, остальные помогают; строка
+          закрывается, когда в ней никому больше нечего делать, а кому задание не подходит (класс, уровень, уже сдано), тот помогает.
+          «Задания группы» и «мал уровень у младшего» действуют только на автосбор — строку, добавленную вами, они не отсеивают. Очередь
+          кончилась — встаёт вся группа, сообщение в Telegram одно.</span>
         </div>
       </div>
       <div class="sect">
@@ -1090,12 +1094,14 @@
 
     // ── Очередь ───────────────────────────────────────────────────────────
     function renderQueue(s) {
-      renderTeamQueue(s);
       const q = s.queue;
+      // Прежний порядок группы — только пока очереди нет (персонаж не известен)
+      if (q) show("teamQueue", false); else renderTeamQueue(s);
       show("myQueue", !!q && s.ok !== false);
-      // Нет очереди — персонаж в группе (у группы — прежний порядок)
-      show("teamQueueNote", !q && s.ok !== false);
       if (!q) return;
+      setText("qHead", q.group ? "ОЧЕРЕДЬ ГРУППЫ" : "ОЧЕРЕДЬ");
+      setText("qOwner", q.owner || "");
+      show("qGroupHelp", !!q.group);
       renderQueueNow(s, q);
       renderQueueRows(q);
       renderOutside("qAvail", "qAvailCnt", q.available || [], "Всё из «Доступных» уже в очереди или брать нечего.");
@@ -1123,8 +1129,15 @@
         if (q.along) now.appendChild(el("div", "muted small", "Попутно, по дороге: " + q.along));
       } else if (q.running) {
         now.appendChild(el("div", "", rows.length ? (s.status || "Бот работает")
+          : q.group ? (q.autoGather && !q.emptiedByPlayer ? "Очередь группы пуста: сдаём готовое и собираем новую из заданий всех участников"
+            : "Очередь группы пуста: сдаём готовое, и вся группа встаёт" + (q.emptiedByPlayer ? " (очередь убрали — новую не собираем)" : ""))
           : q.autoGather && !q.emptiedByPlayer ? "Очередь пуста: сдаю готовое и собираю новую"
           : "Очередь пуста: сдаю готовое и останавливаюсь" + (q.emptiedByPlayer ? " (очередь убрали — новую не собираю)" : "")));
+      } else if (q.group) {
+        now.appendChild(el("div", "muted", rows.length
+          ? "Бот стоит. После «Старт» группа делает только то, что в очереди: сверху вниз, отставшие догоняют, остальные помогают"
+          : q.autoGather ? "Бот стоит. Очередь группы пуста — после «Старт» группа соберёт её сама из заданий всех участников (по «Заданиям группы»)"
+          : "Бот стоит. Очередь группы пуста — после «Старт» группа только сдаст готовое и встанет. Добавьте задания или нажмите «Собрать автоматически»"));
       } else {
         now.appendChild(el("div", "muted", rows.length
           ? "Бот стоит. После «Старт» он делает только то, что в очереди: сверху вниз, нижние строки — попутно"
@@ -1141,7 +1154,8 @@
       $("qClear").disabled = !rows.length;
       $("qAuto").checked = !!q.autoGather;
       if (!rows.length)
-        box.appendChild(el("div", "qempty", "Очередь пуста. Добавьте задания из списка ниже или нажмите «Собрать автоматически» — бот делает только то, что в очереди."));
+        box.appendChild(el("div", "qempty", "Очередь пуста. Добавьте задания из списка ниже или нажмите «Собрать автоматически» — "
+          + (q.group ? "группа делает" : "бот делает") + " только то, что в очереди."));
       rows.forEach((r, i) => box.appendChild(queueRow(rows, r, i)));
       renderGathered(q.gathered);
     }
@@ -1227,6 +1241,20 @@
       d.appendChild(ol);
       if (r.links.some(l => l.s === "cut"))
         d.appendChild(el("div", "small muted", "Перед другой локацией (или заданием из «не брать») цепочка остановится, бот перейдёт к следующей строке. Чтобы пройти дальше, добавьте то задание отдельно."));
+      // Группа: что у каждого участника в этой строке
+      if (r.members && r.members.length) {
+        const head = el("div", "title", "Персонажи");
+        head.style.marginTop = "8px";
+        d.appendChild(head);
+        const who = el("dl", "who");
+        r.members.forEach(m => {
+          const dd = el("dd", "", m.text);
+          if (m.bot) dd.appendChild(el("span", "muted", " · " + m.bot));
+          who.appendChild(el("dt", "", m.nick));
+          who.appendChild(dd);
+        });
+        d.appendChild(who);
+      }
       if (r.choices && r.choices.length) {
         d.appendChild(el("div", "title", "Варианты — выбирает игрок"));
         r.choices.forEach(c => {
