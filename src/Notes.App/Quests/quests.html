@@ -220,6 +220,62 @@
   table.mx td.qn{font-weight:600}
   .cw{display:block;font-size:11.5px;color:var(--muted);margin-top:2px;font-weight:400}
 
+  /* Очередь заданий: строки с ручкой слева, полоска цепочки, подробности */
+  .qq{border:1px solid var(--border);border-radius:10px;margin-bottom:8px;background:var(--card)}
+  .qq.cur{border-color:var(--good)}
+  .qq.stuck{border-color:var(--warn)}
+  .qrow{display:flex;gap:8px;align-items:center;padding:9px 12px 9px 6px;flex-wrap:wrap}
+  .qq .num{width:20px;text-align:right;font-size:11.5px;font-weight:600;color:var(--muted)}
+  .qbody{flex:1;min-width:180px}
+  .qname{background:none;border:0;padding:0;font:inherit;font-weight:600;font-size:13px;text-align:left;color:inherit;cursor:pointer;
+         overflow-wrap:anywhere}
+  .qsub{font-size:12px;color:var(--muted);margin-top:2px;overflow-wrap:anywhere}
+  .qsub.warn{color:var(--warn)}
+  .segs{display:flex;gap:3px;margin-top:6px;max-width:340px}
+  .segs i{height:6px;flex:1;border-radius:3px;background:var(--border)}
+  .segs i.d{background:var(--muted)}
+  .segs i.a{background:var(--good)}
+  .segs i.o{background:none;box-shadow:inset 0 0 0 1px var(--warn)}
+  .grip{align-self:stretch;background:none;border:0;color:var(--muted);font-size:18px;line-height:1;padding:2px 6px;cursor:grab;
+        touch-action:none;border-radius:6px}
+  .grip:hover{background:var(--track)}
+  .grip:focus-visible,.qname:focus-visible,.btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .qq.lift{border-color:var(--accent);box-shadow:0 4px 14px rgb(0 0 0/.25)}
+  .dragging,.dragging *{cursor:grabbing!important;user-select:none}
+  .qdet{border-top:1px solid var(--border);padding:10px 12px 12px 40px;font-size:12.5px}
+  .qdet ol{margin:4px 0 10px;padding-left:22px}
+  .qdet li{padding:2px 0;color:var(--muted);overflow-wrap:anywhere}
+  .qdet li.done{text-decoration:line-through}
+  .qdet li.act{color:var(--good);font-weight:600}
+  .qdet li.other{color:var(--warn)}
+  .qnow{border-left:3px solid var(--good);margin-bottom:10px}
+  .qnow.off{border-left-color:var(--border)}
+  .qempty{border:1px dashed var(--border);border-radius:10px;padding:16px;text-align:center;color:var(--muted)}
+  .xbtn{min-width:30px}
+  .qq .tag,#qAvail .tag,#qTaken .tag{white-space:normal}
+  @media(max-width:520px){
+    #qAvail .li,#qTaken .li{grid-template-columns:1fr}
+    #qAvail .end,#qTaken .end{justify-content:flex-start}
+  }
+
+  /* Тёмная тема системы */
+  @media(prefers-color-scheme:dark){
+    :root{--accent:#7D93F5;--accent-hover:#93A6F7;--bg:#12161E;--card:#1B202B;--border:#2B3241;--ink:#E4E8F0;--muted:#98A1B3;
+          --track:#262C39;--soft:#252B38;--segbox:#202633;--good:#3DBE80;--warn:#E9A23B;--bad:#F0686C}
+    .segbox button.on{background:#2B3241;color:var(--ink)}
+    .tag,.pill.stop,.qi,.chip,.sect-head .cnt{background:#262C39;color:#B6BECC}
+    .tag.ok,.pill.run,.state,.msg{background:#1B3A2B;color:var(--good)}
+    .tag.warn,.qi.do{background:#3A2E18;color:var(--warn)}
+    .tag.blue,.qi.take,.pill.wait,.banner{background:#232B4B;color:var(--accent)}
+    .tag.red,.state.bad,.msg.bad,.pill.red{background:#3D2023;color:var(--bad)}
+    .q,.li,.tq,.f,.set,.prow,.rrow,details.grp,.notes{border-color:#262C38}
+    .why,.note,.rrow.head,table.mx th{background:#222835;color:#C9D0DC}
+    .mem,.mxwrap{background:var(--card);color:var(--ink)}
+    .notes li,.plain li,.f .txt,details.grp ul{color:#C9D0DC}
+    input.num,input.name,select.name{background:#12161E;color:var(--ink);border-color:#353D4E}
+    .problem{background:#2A1A1C;border-color:#5A2A2E}
+  }
+
   @media(max-width:980px){
     .rrow{grid-template-columns:100px 120px minmax(0,1fr)} .rrow .dist{display:none}
     .now-grid,.grid2{grid-template-columns:1fr}
@@ -420,29 +476,32 @@
       </div>
     </div>
 
-    <div class="card" id="emptyQueue" hidden>
-      <span class="title">Очередь</span>
-      <div class="qtitle" style="font-size:15px">Очередь пуста</div>
-      <div class="muted small">В журнале нет заданий, которые бот может делать, и нечего брать.</div>
+    <div class="note" id="teamQueueNote" hidden style="margin-bottom:10px">
+      Очередь пока работает только у персонажа без группы — группа выбирает задания, как раньше.
     </div>
 
-    <div class="card" id="planCard" hidden>
-      <div class="row" style="margin-bottom:2px">
-        <span class="title">Очередь</span>
-        <span class="tag warn" id="estimate" hidden>прикидка: бот стоит</span>
-        <span class="muted" style="font-size:11.5px">настоящий план работающего бота; обновляется сам</span>
-        <button class="btn flat" type="button" id="resetOrder" style="margin-left:auto">сбросить порядок</button>
+    <div id="myQueue" hidden>
+      <div class="card qnow" id="qNow"></div>
+      <div class="card" style="margin-bottom:12px">
+        <div class="row" style="margin-bottom:8px">
+          <span class="title">ОЧЕРЕДЬ</span>
+          <span class="muted small" id="qDone"></span>
+          <button class="btn flat" type="button" id="qClear" style="margin-left:auto">Очистить</button>
+        </div>
+        <div id="qRows"></div>
+        <div class="muted" style="font-size:11.5px;margin-top:6px">
+          Бот делает только то, что в очереди: верхнюю строку, остальные — попутно, если по дороге (крюк до 100 м). Готовое сдаёт
+          всегда, набралось 5 — идёт сдавать. Порядок — перетащите строку за ручку ⠿ слева или стрелками ↑ ↓ на ручке. Очередь живёт,
+          пока открыто окно бота.
+        </div>
       </div>
-      <div id="planList"></div>
-      <div class="notes" id="planNotes" hidden>
-        <div class="title">Заметки плана</div>
-        <ul id="planNotesList"></ul>
+      <div class="sect">
+        <div class="sect-head"><h3>Доступные, не в очереди</h3><span class="cnt" id="qAvailCnt">0</span><span class="hint">из окна «Доступные» игры</span></div>
+        <div class="list" id="qAvail"></div>
       </div>
-      <div class="muted" style="font-size:11.5px;margin-top:8px">
-        Порядок: задание с лимитом, которое только что взяли; «пройти сейчас»; закреплённые по порядку; дальше — ближайшее из
-        готовых шагов. Попутные на тех же мобов — если NPC по пути, крюк до 100 м (пока есть «сейчас» или закреплённое — не берутся).
-        Перетащите задание мышью вверх или вниз — оно и все задания выше закрепятся первыми по этому порядку (до сдачи задания или
-        перезапуска бота).
+      <div class="sect" id="qTakenSect">
+        <div class="sect-head"><h3>Взято, не в очереди</h3><span class="cnt" id="qTakenCnt">0</span><span class="hint">в журнале, бот их не делает; готовое сдаст</span></div>
+        <div class="list" id="qTaken"></div>
       </div>
     </div>
   </section>
@@ -654,11 +713,14 @@
     // for — кого показать (group:N — группа, nick:Ник — персонаж), выбор вверху; who — участник группы, выбранный в полоске (null —
     // «вся группа» или страница одиночки). Оба — в адресе (?for=…&who=НИК#вкладка): обновление страницы и сохранённая ссылка их помнят
     const query = new URLSearchParams(location.search);
-    const state = { data: null, key: null, open: {}, downAt: 0, askRemove: null, for: query.get("for") || null, who: query.get("who") || null, lastGroup: null };
+    const state = { data: null, key: null, open: {}, downAt: 0, askRemove: null, for: query.get("for") || null, who: query.get("who") || null, lastGroup: null,
+      qopen: new Set() };
     function params() {
       const q = new URLSearchParams();
       if (state.for) q.set("for", state.for);
       if (state.who) q.set("who", state.who);
+      // Раскрытые строки очереди: их звенья сервер отдаёт подробно, остальные — кратко
+      if (state.qopen.size) q.set("open", [...state.qopen].join(","));
       const s = q.toString();
       return s ? "?" + s : "";
     }
@@ -841,7 +903,6 @@
         send({ do: "order", names: [] }, b);
       });
     }
-    resetButton("resetOrder");
     resetButton("tResetOrder");
 
     function percent(v, max) { return max > 0 ? Math.max(0, Math.min(100, Math.round(v * 100 / max))) : 0; }
@@ -1019,56 +1080,215 @@
 
     // ── Очередь ───────────────────────────────────────────────────────────
     function renderQueue(s) {
-      const plan = s.plan || { steps: [], notes: [] };
-      const steps = plan.steps || [];
-      const team = groupMode(s);
       renderTeamQueue(s);
-      show("planCard", !team && steps.length > 0);
-      show("emptyQueue", !team && steps.length === 0 && s.ok !== false);
-      show("estimate", s.fromBot === false && steps.length > 0);
-      const cur = s.fromBot && s.now && s.now.step ? s.now.step : null;
-      clear($("planList"));
-      const cards = [];
-      steps.forEach(st => {
-        const row = el("div", "q");
-        cards.push({ row: row, name: (st.questName || "").trim() });
-        row.appendChild(el("span", "num", st.n));
-        const kind = st.kind === "взять" ? "take" : st.kind === "сдать" ? "turn" : st.kind === "подождать" ? "wait" : "do";
-        row.appendChild(el("span", "qi " + kind, st.kind === "взять" ? "→" : st.kind === "сдать" ? "✓" : st.kind === "подождать" ? "…" : "•"));
-        const main = el("div", "qmain");
-        main.appendChild(el("div", "t", st.what));
-        const meta = [];
-        if (st.place && st.place.name) meta.push(st.place.name);
-        else if (st.place && st.place.kind) meta.push(st.place.kind);
-        if (st.walk != null) meta.push(Math.round(st.walk) + " м");
-        main.appendChild(el("div", "m", meta.join(" · ") || "где — не знаем"));
-        row.appendChild(main);
-        const tags = el("div", "qmeta");
-        if (cur && cur.questId === st.questId && cur.kind === st.kind) tags.appendChild(tag("делает", "ok"));
-        if (st.now) tags.appendChild(tag("сейчас", "blue"));
-        if (st.pin) tags.appendChild(tag("закреплено " + st.pin, "blue"));
-        if (st.skipNow) tags.appendChild(tag("пропущено сейчас", "warn"));
-        if (st.limit) tags.appendChild(tag("лимит " + fmtLeft(st.secondsLeft), "warn"));
-        if (st.along) tags.appendChild(tag("попутно"));
-        placeTags(st).forEach(x => tags.appendChild(x));
-        if (st.kind === "сдать") tags.appendChild(tag("NPC"));
-        row.appendChild(tags);
-        if (st.questId) row.appendChild(acts({ id: st.questId, name: st.questName, now: st.now, pin: st.pin, skipNow: st.skipNow }, ["now", "pin", "skip"]));
-        $("planList").appendChild(row);
+      const q = s.queue;
+      show("myQueue", !!q && s.ok !== false);
+      // Нет очереди — персонаж в группе (у группы — прежний порядок)
+      show("teamQueueNote", !q && s.ok !== false);
+      if (!q) return;
+      renderQueueNow(s, q);
+      renderQueueRows(q);
+      renderOutside("qAvail", "qAvailCnt", q.available || [], "Всё из «Доступных» уже в очереди или брать нечего.");
+      renderOutside("qTaken", "qTakenCnt", q.takenOutside || [], null);
+      show("qTakenSect", (q.takenOutside || []).length > 0);
+    }
+
+    // Команда очереди: строка ответа — как у правил; ok — сразу перечитали
+    function queueCmd(body, button) { return send(body, button, "quest_queue"); }
+
+    const QSTATE = { act: ["делаю", "ok"], queued: ["в очереди", ""], wait: ["ждёт", "warn"], stuck: ["застряла", "red"], done: ["сделано", "ok"] };
+
+    // Что делает бот и что попутно; стоит — как будет после «Старт»
+    function renderQueueNow(s, q) {
+      const now = $("qNow");
+      clear(now);
+      now.classList.toggle("off", !q.running);
+      const rows = q.rows || [];
+      if (q.running && q.doing) {
+        now.appendChild(el("div", "qtitle", "Делаю: " + q.doing));
+        const along = rows.filter(r => r.state === "queued").map(r => r.name).slice(0, 5);
+        if (along.length) now.appendChild(el("div", "muted small", "Попутно, если по дороге: " + along.join(", ")));
+      } else if (q.running) {
+        now.appendChild(el("div", "", rows.length ? (s.status || "Бот работает") : "Очередь пуста — бот берёт задания сам, как раньше"));
+      } else {
+        now.appendChild(el("div", "muted", rows.length
+          ? "Бот стоит. После «Старт» он делает только то, что в очереди: сверху вниз, нижние строки — попутно"
+          : "Бот стоит. Составьте очередь заранее — после «Старт» бот будет делать только её"));
+      }
+    }
+
+    function renderQueueRows(q) {
+      const box = $("qRows");
+      clear(box);
+      const rows = q.rows || [];
+      setText("qDone", q.doneCount ? "сделано строк: " + q.doneCount : "");
+      $("qClear").disabled = !rows.length;
+      if (!rows.length)
+        box.appendChild(el("div", "qempty", "Очередь пуста — бот берёт задания сам, как раньше. Добавьте задания из списка ниже: тогда он будет делать только их."));
+      rows.forEach((r, i) => box.appendChild(queueRow(rows, r, i)));
+    }
+
+    function flatBtn(text, label, fn) {
+      const b = el("button", "btn flat", text);
+      b.type = "button";
+      b.title = label;
+      b.setAttribute("aria-label", label);
+      b.addEventListener("click", () => fn(b));
+      return b;
+    }
+
+    function queueRow(rows, r, i) {
+      const card = el("div", "qq" + (r.state === "act" ? " cur" : r.state === "stuck" ? " stuck" : ""));
+      card.dataset.id = r.id;
+      const row = el("div", "qrow");
+      row.appendChild(grip(rows, r, i, card));
+      row.appendChild(el("div", "num", i + 1));
+      const body = el("div", "qbody");
+      const title = el("div", "row");
+      title.style.gap = "6px";
+      const open = state.qopen.has(r.id);
+      const name = el("button", "qname", (open ? "▾ " : "▸ ") + r.name);
+      name.type = "button";
+      name.setAttribute("aria-expanded", open ? "true" : "false");
+      name.title = open ? "Скрыть подробности" : "Показать подробности";
+      name.addEventListener("click", () => { if (open) state.qopen.delete(r.id); else state.qopen.add(r.id); state.key = null; tick(); });
+      title.appendChild(name);
+      const st = QSTATE[r.state] || [r.state, ""];
+      title.appendChild(tag(st[0], st[1]));
+      if (r.other) title.appendChild(tag("другая локация: " + r.other, "warn"));
+      body.appendChild(title);
+      const what = r.chain ? "вся цепочка, " + r.n + "-й из " + r.of : "только этот квест";
+      body.appendChild(el("div", "qsub" + (r.state === "stuck" || r.state === "wait" ? " warn" : ""), [r.state === "act" ? null : r.why, what].filter(Boolean).join(" · ")));
+      if (r.segs) {
+        const segs = el("div", "segs");
+        segs.setAttribute("aria-hidden", "true");
+        [...r.segs].forEach(c => segs.appendChild(el("i", c)));
+        body.appendChild(segs);
+      }
+      row.appendChild(body);
+      const ctl = el("div", "row");
+      if (r.state === "stuck" || r.state === "wait") ctl.appendChild(flatBtn("Повторить", "Повторить: " + r.name, b => queueCmd({ do: "retry", id: r.id }, b)));
+      const x = flatBtn("✕", "Убрать из очереди: " + r.name, b => queueCmd({ do: "remove", id: r.id }, b));
+      x.classList.add("xbtn");
+      ctl.appendChild(x);
+      row.appendChild(ctl);
+      card.appendChild(row);
+      if (open && r.links) card.appendChild(queueDetails(r));
+      return card;
+    }
+
+    // Подробности строки: звенья (сдано зачёркнуто, текущее зелёным, будущие серым, другая локация отмечена), варианты с «+»
+    function queueDetails(r) {
+      const d = el("div", "qdet");
+      const ol = el("ol");
+      r.links.forEach(l => {
+        const li = el("li", l.s === "cut" ? "next" : l.s, l.name + (l.where ? " (другая локация: " + l.where + ")" : ""));
+        if (l.s === "cut") li.title = "Цепочка до него не дойдёт: добавьте его отдельной строкой";
+        ol.appendChild(li);
       });
-      orderable(cards);
-      clear($("planNotesList"));
-      const notes = plan.notes || [];
-      show("planNotes", notes.length > 0);
-      notes.forEach(t => {
-        const li = el("li");
-        const svg = el("svg", "i");
-        svg.innerHTML = '<use href="#i-alert"/>';
-        li.appendChild(svg);
-        li.appendChild(el("span", "", t));
-        $("planNotesList").appendChild(li);
+      d.appendChild(ol);
+      if (r.links.some(l => l.s === "cut"))
+        d.appendChild(el("div", "small muted", "Перед другой локацией (или заданием из «не брать») цепочка остановится, бот перейдёт к следующей строке. Чтобы пройти дальше, добавьте то задание отдельно."));
+      if (r.choices && r.choices.length) {
+        d.appendChild(el("div", "title", "Варианты — выбирает игрок"));
+        r.choices.forEach(c => {
+          const line = el("div", "row");
+          line.appendChild(el("span", "", c.name + (c.where ? " (другая локация: " + c.where + ")" : "")));
+          line.appendChild(flatBtn("+", "Добавить в очередь: " + c.name, b => queueCmd({ do: "add", id: c.id }, b)));
+          d.appendChild(line);
+        });
+      }
+      return d;
+    }
+
+    // Ручка слева: тянуть мышью или пальцем; с клавиатуры — стрелки вверх и вниз. Ход — команда «перед какой строкой»
+    function grip(rows, r, i, card) {
+      const g = el("button", "grip", "⠿");
+      g.type = "button";
+      g.title = "Перетащить: " + r.name + " (или стрелки ↑ ↓)";
+      g.setAttribute("aria-label", "Перетащить: " + r.name + ", место " + (i + 1) + " из " + rows.length + ". Стрелки вверх и вниз — переставить");
+      g.addEventListener("keydown", async e => {
+        const to = i + (e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0);
+        if (to === i || to < 0 || to >= rows.length) return;
+        e.preventDefault();
+        const order = rows.map(x => x.id).filter(id => id !== r.id);
+        order.splice(to, 0, r.id);
+        const ok = await queueCmd({ do: "move", id: r.id, before: order[to + 1] || null });
+        const again = document.querySelector('#qRows [data-id="' + r.id + '"] .grip');
+        if (ok && again) again.focus();
+      });
+      g.addEventListener("pointerdown", e => {
+        if (e.button) return;
+        e.preventDefault();
+        const list = $("qRows");
+        state.drag = "queue";
+        card.classList.add("lift");
+        document.body.classList.add("dragging");
+        const move = ev => {
+          const next = [...list.children].find(c => c !== card && ev.clientY < c.getBoundingClientRect().top + c.getBoundingClientRect().height / 2) || null;
+          if (next !== card.nextElementSibling) list.insertBefore(card, next);
+        };
+        const end = () => {
+          removeEventListener("pointermove", move);
+          removeEventListener("pointerup", end);
+          removeEventListener("pointercancel", end);
+          document.body.classList.remove("dragging");
+          card.classList.remove("lift");
+          state.drag = null;
+          const order = [...list.children].map(c => +c.dataset.id);
+          const at = order.indexOf(r.id);
+          if (at === i) { state.key = null; tick(); return; }
+          queueCmd({ do: "move", id: r.id, before: order[at + 1] || null });
+        };
+        addEventListener("pointermove", move);
+        addEventListener("pointerup", end);
+        addEventListener("pointercancel", end);
+      });
+      return g;
+    }
+
+    // Вне очереди: из «Доступных» или журнала; у звена цепочки — «+ Вся цепочка» и «+ Только этот» (от любого звена)
+    function renderOutside(listId, cntId, items, empty) {
+      const box = $(listId);
+      clear(box);
+      setText(cntId, items.length);
+      if (!items.length && empty) box.appendChild(el("div", "empty", empty));
+      items.forEach(q => {
+        const li = el("div", "li");
+        const left = el("div");
+        const name = el("div", "name", q.name);
+        if (q.other) name.appendChild(tag("другая локация: " + q.other, "warn"));
+        left.appendChild(name);
+        if (q.of) left.appendChild(el("div", "meta", "цепочка: " + q.n + "-й из " + q.of));
+        li.appendChild(left);
+        const end = el("div", "end");
+        if (q.of) {
+          end.appendChild(flatBtn("+ Вся цепочка", "Добавить всю цепочку: " + q.name, b => queueCmd({ do: "add", id: q.id, chain: true }, b)));
+          end.appendChild(flatBtn("+ Только этот", "Добавить только это задание: " + q.name, b => queueCmd({ do: "add", id: q.id, chain: false }, b)));
+        } else {
+          end.appendChild(flatBtn("+ В очередь", "Добавить в очередь: " + q.name, b => queueCmd({ do: "add", id: q.id, chain: false }, b)));
+        }
+        li.appendChild(end);
+        box.appendChild(li);
       });
     }
+
+    // «Очистить» — нажать дважды: случайный щелчок не сотрёт собранную очередь
+    (function () {
+      const b = $("qClear"), label = b.textContent;
+      let armed = null;
+      b.addEventListener("click", () => {
+        if (!armed) {
+          b.textContent = "точно очистить? нажмите ещё раз";
+          armed = setTimeout(() => { armed = null; b.textContent = label; }, 4000);
+          return;
+        }
+        clearTimeout(armed);
+        armed = null;
+        b.textContent = label;
+        queueCmd({ do: "clear" }, b);
+      });
+    })();
 
     // ── Все задания ───────────────────────────────────────────────────────
     function renderAll(s) {
