@@ -55,6 +55,8 @@ public class QuestBehaviorTeamTests
     private bool _queued;
     private readonly QuestQueues _queues = new();
     private readonly List<string> _alerts = [];
+    // Чьи боты не ходят (вылетел, перезаходит)
+    private readonly HashSet<string> _paused = [];
 
     public QuestBehaviorTeamTests() => Group(Roster);
 
@@ -110,7 +112,10 @@ public class QuestBehaviorTeamTests
         }
         foreach (var m in _members)
         {
-            m.Brain.Tick(m.World.Wait(seconds).Snapshot());
+            m.World.Wait(seconds);
+            if (_paused.Contains(m.World.Name))
+                continue;
+            m.Brain.Tick(m.World.Snapshot());
             if (m.Actions.Calls.LastOrDefault(c => c.StartsWith("select ")) is { } select)
                 m.World.TargetWid = Convert.ToUInt32(select.Substring("select ".Length), 16);
         }
@@ -990,5 +995,78 @@ public class QuestBehaviorTeamTests
             Round(1);
 
         Assert.Equal("Очередь пуста. Собрать нечего; не взяты: не общее — 1", _team.Stopped("1"));
+    }
+
+    // Вылетевший, которого группа ждёт, держит строку по последним фактам; вернулся — догоняет её
+    private (Member Alpha, Member Beta, QuestQueue Queue) TwoWithRow()
+    {
+        var queue = GroupQueue(1204);
+        _wholeGroup = true;
+        Group(["Альфа", "Бета"]);
+        var alpha = Add("Альфа", 0x100, Spot);
+        var beta = Add("Бета", 0x200, Spot);
+        foreach (var m in _members)
+        {
+            m.World.QuestsDone = [];
+            _groups.Report(m.World.Name, true);
+        }
+        for (var i = 0; i < 3; i++)
+            Round();
+        return (alpha, beta, queue);
+    }
+
+    [Fact]
+    public void Queue_Group_LostMemberHoldsRow_BackCatchesUp()
+    {
+        var (alpha, beta, queue) = TwoWithRow();
+        _paused.Add("Бета");
+        Done(alpha, 1204);
+        for (var i = 0; i < 12; i++)
+            Round(1);
+        Assert.Single(queue.State.Rows);
+        Assert.Null(_team.Stopped("1"));
+
+        _paused.Clear();
+        for (var i = 0; i < 4; i++)
+            Round();
+        Assert.Equal(["Бета"], _team.Current("1")!.Candidate.Needers);
+        Done(beta, 1204);
+        for (var i = 0; i < 4; i++)
+            Round();
+        Assert.Empty(queue.State.Rows);
+        Assert.Empty(queue.Dropped);
+    }
+
+    // Время ожидания вышло — строка закрывается без него, это видно в очереди и в итоге
+    [Fact]
+    public void Queue_Group_LostMemberWaitOver_RowClosedAndSaid()
+    {
+        _waitMinutes = 1;
+        var (alpha, _, queue) = TwoWithRow();
+        _paused.Add("Бета");
+        Done(alpha, 1204);
+        for (var i = 0; i < 30 && queue.State.Rows.Count > 0; i++)
+            Round(5);
+
+        Assert.Empty(queue.State.Rows);
+        Assert.Equal(["«Мотыльки» — без Бета: не вернулись за 1 мин"], queue.Dropped);
+        for (var i = 0; i < 4 && _team.Stopped("1") is null; i++)
+            Round(5);
+        Assert.Contains("закрыты без не вернувшихся: «Мотыльки» — без Бета", _team.Stopped("1"));
+    }
+
+    // Бот остановлен игроком — строку не держит
+    [Fact]
+    public void Queue_Group_StoppedByPlayer_DoesNotHoldRow()
+    {
+        var (alpha, _, queue) = TwoWithRow();
+        _paused.Add("Бета");
+        _groups.Report("Бета", false);
+        Done(alpha, 1204);
+        for (var i = 0; i < 6; i++)
+            Round(1);
+
+        Assert.Empty(queue.State.Rows);
+        Assert.Empty(queue.Dropped);
     }
 }

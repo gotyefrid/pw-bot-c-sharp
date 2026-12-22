@@ -130,10 +130,12 @@ public sealed partial class QuestBehavior
                 if (path is { End: QuestChainEnd.Fork } fork)
                     notes[row.Id] = $"ждёт выбора игрока: дальше {string.Join(" или ", fork.Branches.Select(LinkTitle))}";
                 // Цепочки ещё читаются — по одному заданию строку не закрываем; в группе — пока в ней есть дело у другого участника
-                else if (!(row.Chain && chains is null && _guide.Chains is not null) && !HeldByMates(c, group, row.Id))
+                else if (!(row.Chain && chains is null && _guide.Chains is not null) && Mates(c, group, row.Id) is { Held: false } mates)
                 {
-                    queue.Complete(row);
-                    c.Log.Info($"Очередь: {LinkTitle(row.Id)} — сделано");
+                    var without = mates.Gone.Count > 0
+                        ? $"{LinkTitle(row.Id)} — без {string.Join(", ", mates.Gone)}: не вернулись за {_groups!.WaitMinutesOf(group)} мин" : null;
+                    queue.Complete(row, without);
+                    c.Log.Info(without is null ? $"Очередь: {LinkTitle(row.Id)} — сделано" : $"Очередь: строка закрыта: {without}");
                     continue;
                 }
             }
@@ -151,14 +153,33 @@ public sealed partial class QuestBehavior
     private bool Holds(List<int> pending, ICollection<int> taken)
         => pending.Count > 0 && (taken.Contains(pending[0]) || !(_refusedCodes.TryGetValue(pending[0], out var code) && QuestRefusals.NotFor(code)));
 
-    // Строку держит другой участник группы (по его свежим фактам на табло); бот которого стоит — не держит
-    private bool HeldByMates(BrainContext c, string group, int row)
+    // Держит ли строку другой участник группы: на связи — по свежим фактам; вылетел или перезаходит, а группа его ещё ждёт («Ждать
+    // вылетевшего») — по последним. Не держат: бот остановлен игроком (на связи, бот не запущен), вышел из группы, время ожидания вышло
+    // (Gone — у таких в строке ещё было дело)
+    private (bool Held, List<string> Gone) Mates(BrainContext c, string group, int row)
     {
+        var gone = new List<string>();
         if (group.Length == 0 || _team is null || _groups is null)
-            return false;
+            return (false, gone);
         var me = c.World.Host.Name;
-        return _team.Of(_groups.Members(group).Select(m => m.Nick).Where(n => !string.Equals(n, me, StringComparison.OrdinalIgnoreCase)), c.Now)
-            .Any(f => f.Rows.Contains(row));
+        var missing = _groups.Missing(group, c.Now).Select(m => m.Nick).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var lost = _team.Lost(group);
+        foreach (var tab in _groups.Members(group).Where(t => !string.Equals(t.Nick, me, StringComparison.OrdinalIgnoreCase)))
+        {
+            if (_team.Of([tab.Nick], c.Now).FirstOrDefault() is { } fresh)
+            {
+                if (fresh.Rows.Contains(row))
+                    return (true, gone);
+                continue;
+            }
+            if (_team.Last(tab.Nick) is not { } last || !last.Rows.Contains(row) || !tab.Started && !missing.Contains(tab.Nick))
+                continue;
+            if (lost.FirstOrDefault(l => string.Equals(l.Nick, tab.Nick, StringComparison.OrdinalIgnoreCase)) is { } away && !away.Waited(c.Now))
+                gone.Add(tab.Nick);
+            else
+                return (true, gone);
+        }
+        return (false, gone);
     }
 
     // Сделано «по журналу»: задание было в журнале, а теперь его нет JournalGone (одно пустое чтение — не в счёт); в группе — только у себя
@@ -397,6 +418,7 @@ public sealed partial class QuestBehavior
             ? $"Очередь: делать больше нечего (сделано строк {queue.DoneCount}); ждут: "
               + string.Join("; ", rows.Select(r => $"{LinkTitle(r.Id)} — {(notes.TryGetValue(r.Id, out var note) ? note : "делать нечего")}"))
             : queue.DoneCount > 0 ? $"Очередь пройдена: сделано строк {queue.DoneCount}, готовое сдано"
+              + (queue.Dropped.Count > 0 ? $"; закрыты без не вернувшихся: {string.Join("; ", queue.Dropped)}" : "")
             : auto ? "Очередь пуста"
             : "Очередь пуста — добавьте квесты на странице заданий (вкладка «Очередь») или включите там «Собирать автоматически по окончании»";
         return gathered && queue.Gathered is { } gather ? $"{text}. {QuestAutoFill.Text(gather)}" : text;

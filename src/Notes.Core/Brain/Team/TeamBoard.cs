@@ -190,6 +190,13 @@ public sealed class TeamBoard
             return nicks.Select(n => _fills.TryGetValue(n, out var f) && now - f.At <= FillFresh ? f.Fill : null).OfType<MemberFill>().ToList();
     }
 
+    /// <summary>Последние факты персонажа, какой бы давности; не было — null (вылетевший держит строки очереди по ним).</summary>
+    public QuestFacts? Last(string nick)
+    {
+        lock (_lock)
+            return _facts.TryGetValue(nick, out var f) ? f : null;
+    }
+
     /// <summary>Свежие факты персонажей <paramref name="nicks"/> в их порядке (порядок группы); у кого нет свежих — пропущены.</summary>
     public IReadOnlyList<QuestFacts> Of(IEnumerable<string> nicks, DateTime now)
     {

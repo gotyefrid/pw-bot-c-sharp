@@ -47,6 +47,8 @@ public sealed class QuestQueue
     private readonly ConcurrentDictionary<int, byte> _doneOnce = new();
     private IReadOnlyDictionary<int, string> _notes = new Dictionary<int, string>();
     private int _done;
+    // Строки группы, закрытые без участника, который не вернулся за время ожидания
+    private IReadOnlyList<string> _dropped = [];
     // Один объект: бот читает его без замка
     private QuestRetry _retried = QuestRetry.None;
 
@@ -54,6 +56,12 @@ public sealed class QuestQueue
 
     /// <summary>Сколько строк сделано (строка уходит из очереди).</summary>
     public int DoneCount => Volatile.Read(ref _done);
+
+    /// <summary>
+    /// Строки очереди группы, закрытые без вылетевшего участника: время ожидания вышло, а у него в строке ещё было дело (««Мотыльки» —
+    /// без Бета: не вернулся за 10 мин»). Для страницы и итога; «Очистить» сбрасывает.
+    /// </summary>
+    public IReadOnlyList<string> Dropped => Volatile.Read(ref _dropped);
 
     /// <summary>Застрявшие звенья: номер → почему и до когда.</summary>
     public IReadOnlyDictionary<int, QuestStuck> Stuck => _stuck;
@@ -203,6 +211,7 @@ public sealed class QuestQueue
             _stuck.Clear();
             _doneOnce.Clear();
             Notes = new Dictionary<int, string>();
+            Volatile.Write(ref _dropped, []);
             Set([]);
             _emptiedByPlayer = true;
             return "Очередь очищена";
@@ -210,13 +219,16 @@ public sealed class QuestQueue
     }
 
     /// <summary>Строка сделана (бот): уходит из очереди, счётчик сделанного растёт.</summary>
-    public void Complete(QuestQueueRow row)
+    /// <param name="dropped">Строка закрыта без кого-то (время ожидания вышло) — что сказать странице и в итоге.</param>
+    public void Complete(QuestQueueRow row, string? dropped = null)
     {
         lock (_gate)
         {
             if (!State.Rows.Contains(row))
                 return;
             Interlocked.Increment(ref _done);
+            if (dropped is not null)
+                Volatile.Write(ref _dropped, [.. _dropped, dropped]);
             Set(State.Rows.Where(r => r != row).ToList());
             _emptiedByPlayer = false;
         }

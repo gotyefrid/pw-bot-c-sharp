@@ -494,6 +494,7 @@
           </label>
         </div>
         <div class="small muted" id="qOwner" style="margin:-4px 0 8px"></div>
+        <div class="small" id="qDropped" hidden style="margin:-4px 0 8px;color:var(--warn)"></div>
         <div id="qRows"></div>
         <div class="small muted" id="qGathered" hidden style="margin-top:6px"></div>
         <div class="muted" style="font-size:11.5px;margin-top:6px">
@@ -1151,6 +1152,9 @@
       clear(box);
       const rows = q.rows || [];
       setText("qDone", q.doneCount ? "сделано строк: " + q.doneCount : "");
+      // Строки группы, закрытые без участника, который не вернулся за время ожидания
+      setText("qDropped", (q.dropped || []).length ? "Закрыты без не вернувшихся: " + q.dropped.join("; ") : "");
+      show("qDropped", (q.dropped || []).length > 0);
       $("qClear").disabled = !rows.length;
       $("qAuto").checked = !!q.autoGather;
       if (!rows.length)
