@@ -1066,7 +1066,7 @@ public class FollowModeTests
     private static Land DaisLand() => FakeLand.Flat(0, null, Bricks.Box(10, 0, -1, 20, 10, 4), Bricks.Ramp(0, 0, -1, 10, 4, 0, 4));
 
     [Fact]
-    public void LeaderHandedIn_NpcFar_DriverToTalkReach_ThenStandAndHelloAtOnce()
+    public void LeaderHandedIn_NpcFar_DriverToTalkReach_ThenStandsAndHello()
     {
         AddNpc(_me, Giver, 30);
         _me.Quests = [Quest(done: 10)];
@@ -1077,9 +1077,11 @@ public class FollowModeTests
         Tick();
         Assert.Equal(["drive (30,0; 0,0; h 0,0) дальность 3 — Старейшина"], _actions.Calls);
 
-        // Подошли на 4,5 м, водитель ещё не сказал «дошёл»: «стоять» и «привет» одним ходом
+        // Подошли на 4,5 м, водитель ещё не сказал «дошёл»: «стоять», полсекунды постоять и «привет»
         _me.Position = new Position(26, 0, 0);
         Tick();
+        Assert.DoesNotContain("npc-hello", _actions.Calls);
+        Tick(0.5);
         Assert.Equal(["drive (30,0; 0,0; h 0,0) дальность 3 — Старейшина", "drive (26,0; 0,0; h 0,0) стоять", "npc-hello"], _actions.Calls);
     }
 
@@ -1551,7 +1553,8 @@ public class FollowModeTests
         Tick(1.1);
         _me.Skills[_me.Skills.Count - 1] = new SkillInfo(Swarm, 2, 0, 3000, 0, "Исцеление питомца");
         Tick();
-        Tick();
+        // Второй «привет» — не раньше 2,2 с после первого
+        Tick(1);
         Tick(1.1);
 
         Assert.Equal(2, _actions.Calls.Count(x => x == $"learn-skill {Swarm}"));

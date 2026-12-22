@@ -149,7 +149,33 @@ public sealed class BrainContext
     /// <summary>Идёт общий шаг группы (задания): своё дело (<see cref="Errand"/>) — только когда его нет, между шагами.</summary>
     public bool InTeamStep { get; internal set; }
 
-    public WorldState World { get; internal set; } = null!;
+    public WorldState World
+    {
+        get => _world;
+        internal set
+        {
+            if (_world is not null && value.Host.Position.DistanceTo(_world.Host.Position) > StillMove)
+                _movedAt = value.Time;
+            _world = value;
+        }
+    }
+
+    private WorldState _world = null!;
+
+    // «Привет» раньше этого после прошлого сервер не принимает: по логам 20–23.12 раньше 2 с — ни одного окна из 48
+    private static readonly TimeSpan HelloGap = TimeSpan.FromSeconds(2.2);
+    // Сразу после остановки «привет» ещё в очереди за последним шагом, и команда «встал» его вытесняет (терялся каждый пятый)
+    private static readonly TimeSpan HelloStand = TimeSpan.FromSeconds(0.5);
+    // Сдвинулся меньше — стоит, м
+    private const float StillMove = 0.05f;
+    private DateTime _movedAt;
+    private DateTime _helloAt;
+
+    /// <summary>
+    /// «Привет» NPC сервер сейчас пропустит (перс только что встал или прошлый «привет» был только что) — подождать, держа ход: иначе
+    /// окно не откроется, и на повтор уйдёт ещё 4 с. Окно умений здоровается с NPC само — тоже считается.
+    /// </summary>
+    public bool HelloTooEarly => Now - _helloAt < HelloGap || Now - _movedAt < HelloStand;
 
     /// <summary>
     /// Кто сейчас напал на перса или пета — ближайший (<see cref="TargetSelector.Aggressor"/>), кроме отставших с застрявшей целью
@@ -195,7 +221,13 @@ public sealed class BrainContext
     /// Отправить и узнать, что вышло: Sent — ушло сейчас (можно писать в лог «лечу», сдвигать таймеры). Хозяин — поведение,
     /// которое сейчас ходит: итог придёт ему в <see cref="IBehavior.OnOutcome"/>.
     /// </summary>
-    public SubmitStatus Send(GameAction action) => Said(action, Executor.Submit(Me, action, World));
+    public SubmitStatus Send(GameAction action)
+    {
+        var sent = Said(action, Executor.Submit(Me, action, World));
+        if (sent == SubmitStatus.Sent && action is NpcHelloAction or TalkToAction or OpenSkillDialogAction)
+            _helloAt = Now;
+        return sent;
+    }
 
     /// <summary>Отправить вместо своего такого же ждущего (новая точка, пока бежим к старой); чужое — уступит, только если это важнее.</summary>
     public SubmitStatus Replace(GameAction action) => Said(action, Executor.Replace(Me, action, World));

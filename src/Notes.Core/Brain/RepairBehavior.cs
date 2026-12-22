@@ -224,7 +224,7 @@ public sealed class RepairBehavior(Func<BrainContext, Spot?> home, Func<BrainCon
         var away = w.Host.Position.DistanceTo(npc.Position);
         if (away > Travel.Reach.Npc + TalkSlack)
             return GiveUp(c, $"{saved.Name} в {away:0} м — ближе не подойти");
-        if (c.Send(new NpcHelloAction(npc.Wid)) != SubmitStatus.Sent)
+        if (c.HelloTooEarly || c.Send(new NpcHelloAction(npc.Wid)) != SubmitStatus.Sent)
             return true;
         return Next(c, Stage.Hello, $"ремонт: говорю с {saved.Name}");
     }

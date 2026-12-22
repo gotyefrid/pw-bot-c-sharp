@@ -108,7 +108,7 @@ public sealed class QuestRewardRoomTests
         Assert.Contains("sell 0x1", _actions.Calls);
 
         _world.Bag.RemoveAt(0);
-        for (var i = 0; i < 4; i++)
+        for (var i = 0; i < 6; i++)
             Tick(0.5);
 
         Assert.True(Returned);

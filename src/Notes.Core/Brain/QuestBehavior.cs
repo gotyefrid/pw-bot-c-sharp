@@ -1587,12 +1587,12 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         Status = $"задания: {what} — {name}";
 
         // Говорить — по прямой, с высотой: NPC на этаж выше или под нами сервер не слышит («Служба недоступна»). «Стоять» (забыть
-        // поход) и «привет» — одним ходом: окно открывается и так (замер в игре)
+        // поход), постоять (HelloTooEarly) и «привет»
         if (npc is { Offset.Direct: <= Reach.Npc })
         {
             (_highSince, _npcDrive, _npcDriveSince) = (null, null, null);
             DriveWalk.Forget(c);
-            if (c.Runner.BodyBusy(w) is not null)
+            if (c.Runner.BodyBusy(w) is not null || c.HelloTooEarly)
                 return true;
             if (c.Send(new NpcHelloAction(npc.Wid)) != SubmitStatus.Sent)
                 return true;

@@ -16,7 +16,7 @@ public enum DealStep
 
 /// <summary>
 /// Одна услуга NPC: подойти водителем (<see cref="DriveAction"/>) почти вплотную <see cref="Reach.NpcApproach"/> (по прямой с
-/// высотой), «стоять» и «привет» одним ходом, как откроется окно NPC (окна на сервере не знаем — через <see cref="DialogWait"/>) — попросить (взять или сдать задание, выучить скилл),
+/// высотой), «стоять» и «привет», как откроется окно NPC (окна на сервере не знаем — через <see cref="DialogWait"/>) — попросить (взять или сдать задание, выучить скилл),
 /// дождаться итога в снимке (<see cref="DealWait"/>), закрыть окно. Не вышло — ещё раз, всего <see cref="Tries"/> раза. Тот же
 /// разговор, что у режима «Выполнение квестов» (<see cref="QuestBehavior"/>), без его скриптов после сдачи.
 /// В полёте (ближе <see cref="TraceRange"/>) и пешком, когда ближе не подойти (NPC этажом выше или ниже), подход и «привет» отдаём
@@ -161,11 +161,11 @@ public sealed class NpcDeal
         if (npc is null)
             return Fail($"NPC {_npcTid} пропал из виду");
 
-        // Говорить — по прямой, с высотой: NPC на этаж выше или ниже сервер не слышит. «Стоять» (забыть поход) и «привет» — одним ходом
+        // Говорить — по прямой, с высотой: NPC на этаж выше или ниже сервер не слышит. «Стоять» (забыть поход), постоять (HelloTooEarly) и «привет»
         if (npc.Offset.Direct <= Reach.Npc)
         {
             ForgetWalk(c);
-            if (c.Runner.BodyBusy(w) is not null)
+            if (c.Runner.BodyBusy(w) is not null || c.HelloTooEarly)
                 return DealStep.Going;
             if (c.Send(new NpcHelloAction(npc.Wid)) == SubmitStatus.Sent)
                 (_stage, _at) = (Stage.Hello, c.Now);

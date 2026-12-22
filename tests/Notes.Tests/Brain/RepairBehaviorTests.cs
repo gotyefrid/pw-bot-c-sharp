@@ -371,13 +371,13 @@ public class RepairBehaviorTests
         Assert.True(Logged("Кузнец Чан Ху в 10 м — ближе не подойти"));
     }
 
-    // У NPC: подойти на дальность разговора (к чему идём — он: его сторожа не помеха) и заговорить сразу, без секунды покоя
+    // У NPC: подойти на дальность разговора (к чему идём — он: его сторожа не помеха) и заговорить, постояв полсекунды
     [Fact]
-    public void ApproachesToTalkReachAndSaysHelloAtOnce()
+    public void ApproachesToTalkReachStandsAndSaysHello()
     {
         Smith(new Position(3, 0, 0));
 
-        TickFor(1);
+        TickFor(2);
 
         Assert.Equal(["drive (3,0; 0,0; h 0,0) дальность 3 — Кузнец Чан Ху", "npc-hello"], _actions.Calls.Take(2));
         Assert.Equal(new Position(3, 0, 0), Driver.Options!.Near);

@@ -79,6 +79,7 @@ public class QuestBehaviorTests
         {
             if (_brain is not null)
                 return _brain;
+            (_actions.Gate, _actions.Cards) = (_gate, id => _cards.TryGetValue(id, out var known) ? known : null);
 
             _brain = BotModes.Create(BotMode.LevelUp, new ActionRunner(new GameControl(_actions, requests: _requests, driver: Driver), NullLogger.Instance),
                 new ClassSkills(), _settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1),
@@ -158,7 +159,7 @@ public class QuestBehaviorTests
     }
 
     [Fact]
-    public void MentorInTalkReach_StandAndHelloAtOnce()
+    public void MentorInTalkReach_StandsThenHello()
     {
         AddNpc(0x80103F91, Mentor, "Наставница", 30);
         Tick();
@@ -166,8 +167,47 @@ public class QuestBehaviorTests
         // Подошли на 4,5 м, водитель ещё не сказал «дошёл»
         _world.Position = new Position(26, 0, 0);
         Tick();
+        Assert.Equal(["drive (30,0; 0,0; h 0,0) дальность 3 — Наставница", "drive (26,0; 0,0; h 0,0) стоять"], _actions.Calls);
 
+        // Полсекунды стоит — «привет»: на последнем шаге сервер его теряет
+        Tick();
+        Tick();
         Assert.Equal(["drive (30,0; 0,0; h 0,0) дальность 3 — Наставница", "drive (26,0; 0,0; h 0,0) стоять", "npc-hello"], _actions.Calls);
+    }
+
+    // Прошлый «привет» был только что (взяли задание, следующее — у того же NPC): сервер принимает новый через 2 с — ждём, а не теряем 4 с
+    [Fact]
+    public void SecondHello_NotBeforeServerAcceptsIt()
+    {
+        AddNpc(0x80103F91, Mentor, "Наставница", 3);
+        _world.AvailableQuests = [.. _world.AvailableQuests!, new QuestInfo(1178, "Второе", 0, QuestGoals.Parts, 0, [], []) { GiverNpc = Mentor }];
+        _world.NpcDialogOpen = false;
+        DateTime? hello = null;
+        var hellos = 0;
+        var seen = 0;
+        for (var i = 0; i < 60 && _actions.Calls.Count(x => x.StartsWith("accept-task")) < 2; i++)
+        {
+            Tick();
+            for (; seen < _actions.Calls.Count; seen++)
+                switch (_actions.Calls[seen])
+                {
+                    case "npc-hello":
+                        _world.NpcDialogOpen = hello is null || (_world.Time - hello.Value).TotalSeconds >= 2;
+                        (hello, hellos) = (_world.Time, hellos + 1);
+                        break;
+                    case "npc-back":
+                        _world.NpcDialogOpen = false;
+                        break;
+                    case $"accept-task 1177":
+                        _world.Quests = [new QuestInfo(StartTask, "Первое приключение", 0, QuestGoals.Parts, 0, [], [])];
+                        _world.AvailableQuests!.RemoveAll(q => q.Id == StartTask);
+                        break;
+                }
+        }
+
+        Assert.Contains("accept-task 1178", _actions.Calls);
+        Assert.Equal(2, hellos);
+        Assert.DoesNotContain(_log, e => e.Message.Contains("«привет» ещё раз"));
     }
 
     [Fact]
