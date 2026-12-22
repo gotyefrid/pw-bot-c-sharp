@@ -1043,25 +1043,24 @@ public class QuestBehaviorTeamTests
         for (var i = 0; i < 4; i++)
             Round();
         Assert.Empty(queue.State.Rows);
-        Assert.Empty(queue.Dropped);
     }
 
-    // Время ожидания вышло — строка закрывается без него, это видно в очереди и в итоге
+    // Решение владельца (22.12): не вернулся за «Ждать вылетевшего», а дело по очереди у него есть — встаёт вся группа, одно сообщение
+    // в Telegram; его строку не закрывают, вперёд никто не идёт
     [Fact]
-    public void Queue_Group_LostMemberWaitOver_RowClosedAndSaid()
+    public void Queue_Group_LostMemberWaitOver_WholeGroupStops_RowKept()
     {
         _waitMinutes = 1;
         var (alpha, _, queue) = TwoWithRow();
         _paused.Add("Бета");
         Done(alpha, 1204);
-        for (var i = 0; i < 30 && queue.State.Rows.Count > 0; i++)
+        for (var i = 0; i < 30 && _team.Stopped("1") is null; i++)
             Round(5);
 
-        Assert.Empty(queue.State.Rows);
-        Assert.Equal(["«Мотыльки» — без Бета: не вернулись за 1 мин"], queue.Dropped);
-        for (var i = 0; i < 4 && _team.Stopped("1") is null; i++)
-            Round(5);
-        Assert.Contains("закрыты без не вернувшихся: «Мотыльки» — без Бета", _team.Stopped("1"));
+        Assert.Equal("Бета не вернулся за 1 мин, группа стоит", _team.Stopped("1"));
+        Assert.Contains("Бета не вернулся за 1 мин", Assert.Single(_alerts));
+        Assert.Equal([1204], queue.State.Rows.Select(r => r.Id));
+        Assert.Null(_team.Current("1"));
     }
 
     // Бот остановлен игроком — строку не держит
@@ -1076,7 +1075,6 @@ public class QuestBehaviorTeamTests
             Round(1);
 
         Assert.Empty(queue.State.Rows);
-        Assert.Empty(queue.Dropped);
     }
 
     // Автосбор группы ждёт сборы всех, у кого бот запущен, до 30 с; не дождался — собирает из тех, что есть, и пишет, кого не дождался

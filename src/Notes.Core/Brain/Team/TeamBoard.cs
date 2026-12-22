@@ -124,6 +124,8 @@ public sealed class TeamBoard
     private readonly Dictionary<string, IReadOnlyCollection<int>> _waiting = [];
     private readonly Dictionary<string, IReadOnlyList<TeamUncommon>> _uncommon = [];
     private readonly Dictionary<string, IReadOnlyList<TeamBlocked>> _blocked = [];
+    // Кто не вернулся за «Ждать вылетевшего», хотя дело по очереди у него есть (из-за них группа встала)
+    private readonly Dictionary<string, IReadOnlyList<string>> _notBack = [];
     // Выпавшие по группам: ник → с какого времени; последние «кто выпал»; ожидание выпавших; где был последний NPC группы
     private readonly Dictionary<string, Dictionary<string, DateTime>> _lostSince = [];
     private readonly Dictionary<string, IReadOnlyList<TeamLost>> _lost = [];
@@ -266,12 +268,18 @@ public sealed class TeamBoard
                 _lost[group] = lost = lost.Select(l => joining.Contains(l.Nick, StringComparer.OrdinalIgnoreCase)
                     ? l with { Until = run.Start + StartGrace, Joining = true } : l).ToList();
             var waited = lost.Where(l => l.Waited(now)).ToList();
+            // Не вернулся за «Ждать вылетевшего», а дело по очереди у него есть — встаёт вся группа: без него вперёд не идём, его строки
+            // не закрываем (вернётся — группу запустят снова, его дотянут)
+            var left = queue is null ? [] : lost.Where(l => !l.Joining && !l.Waited(now) && _facts.TryGetValue(l.Nick, out var last) && last.Rows.Count > 0)
+                .Select(l => l.Nick).ToList();
+            _notBack[group] = left;
+            var notBack = left.Count == 0 ? null : $"{string.Join(", ", left)} {(left.Count == 1 ? "не вернулся" : "не вернулись")} за {wait.TotalMinutes:0} мин, группа стоит";
             _holds.Remove(group);
             var choice = members.Count == 0 || members.Count + waited.Count < 2 ? null : TeamPlanner.Choose(members, scope, started, queue is not null);
             _waiting[group] = choice?.Waiting ?? [];
             _blocked[group] = choice?.Blocked ?? [];
             _uncommon[group] = choice?.Uncommon ?? [];
-            if (Stops(group, waited.Count == 0 ? choice : null, now, killed ?? stalled))
+            if (Stops(group, waited.Count == 0 ? choice : null, now, killed ?? stalled ?? notBack))
             {
                 _tasks.Remove(group);
                 return null;
@@ -529,6 +537,13 @@ public sealed class TeamBoard
     {
         lock (_lock)
             return _waiting.TryGetValue(group, out var waiting) ? waiting : [];
+    }
+
+    /// <summary>Кто не вернулся за «Ждать вылетевшего», а дело по очереди у него было (из-за них группа встала) — по последнему <see cref="Step"/>.</summary>
+    public IReadOnlyList<string> NotBack(string group)
+    {
+        lock (_lock)
+            return _notBack.TryGetValue(group, out var nicks) ? nicks : [];
     }
 
     /// <summary>Очередь группы: задания, отложенные у всей группы (кто-то из нуждающихся не может) — по последнему <see cref="Step"/>.</summary>

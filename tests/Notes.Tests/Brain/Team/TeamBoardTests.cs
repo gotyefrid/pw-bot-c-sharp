@@ -504,15 +504,16 @@ public class TeamBoardTests
     }
 
     // Отставший вылетел, пока его дотягивали: его звено без него не сделать — группа ждёт его («Ждать вылетевшего»), своё следующее
-    // звено не начинает; не вернулся за это время — дальше без него (правило выпавших прежнее)
+    // звено не начинает; не вернулся за это время — встаёт вся группа (решение владельца 22.12), вперёд без него не идут
     [Fact]
-    public void Queue_Lag_LaggardLost_GroupWaitsThenGoesOn()
+    public void Queue_Lag_LaggardLost_GroupWaitsThenStops()
     {
         var board = new TeamBoard();
         var wait = TimeSpan.FromMinutes(2);
         QuestFacts Ahead(string nick, DateTime at) => M(nick, [Q(Take, 105, row: 0) with { Link = 5 }], refused: [(100, 6)], at: at)
             with { Links = new Dictionary<int, (int Link, int Quest)> { [0] = (5, 105) } };
         var lag = M("Гамма", [Q(Take, 100, row: 0)], at: T0) with { Links = new Dictionary<int, (int Link, int Quest)> { [0] = (0, 100) } };
+        board.Publish(lag with { Rows = [100] });
         Assert.Equal(100, board.Step("1", [Ahead("Альфа", T0), Ahead("Бета", T0), lag], Gather, T0, [], wait, queue: 1)!.Step.Quest);
 
         var gone = new TeamAbsent("Гамма", "нет на связи");
@@ -524,6 +525,7 @@ public class TeamBoardTests
         for (var at = lost.AddSeconds(4); at < lost + wait; at = at.AddSeconds(4))
             Assert.Null(board.Step("1", [Ahead("Альфа", at), Ahead("Бета", at)], Gather, at, [gone], wait, queue: 1));
         var after = lost + wait;
-        Assert.Equal(105, board.Step("1", [Ahead("Альфа", after), Ahead("Бета", after)], Gather, after, [gone], wait, queue: 1)!.Step.Quest);
+        Assert.Null(board.Step("1", [Ahead("Альфа", after), Ahead("Бета", after)], Gather, after, [gone], wait, queue: 1));
+        Assert.Equal("Гамма не вернулся за 2 мин, группа стоит", board.Stopping("1", after));
     }
 }

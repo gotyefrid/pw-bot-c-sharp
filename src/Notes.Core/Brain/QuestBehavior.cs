@@ -1222,8 +1222,11 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     // Стоп всей группы: в Telegram — один раз (не каждый участник)
     private void StopGroup(BrainContext c, string group, string stop)
     {
-        if (_team!.TakeStopNotice(group))
-            c.Alarm("group-stop", $"Группа {group}: {stop} — группа остановлена");
+        // Встали из-за не вернувшегося — письмо одно: сторож пати уже сообщил о нём — второго не шлём, ещё нет — шлём своё (он промолчит)
+        var notBack = _team!.NotBack(group);
+        var told = notBack.Count > 0 && _groups is not null && notBack.Count(_groups.TakeNoticeNow) == 0;
+        if (_team.TakeStopNotice(group) && !told)
+            c.Alarm("group-stop", notBack.Count > 0 ? $"Группа {group}: {stop}" : $"Группа {group}: {stop} — группа остановлена");
         c.RequestStop($"Группа {group}: {stop}");
     }
 

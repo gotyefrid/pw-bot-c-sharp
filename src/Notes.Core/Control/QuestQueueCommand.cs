@@ -70,7 +70,6 @@ public static class QuestQueueCommand
                 ["note"] = notes.TryGetValue(row.Id, out var note) ? note : null,
             })),
             ["doneCount"] = queue.DoneCount,
-            ["dropped"] = new JArray(queue.Dropped),
             ["gathered"] = queue.Gathered is { } g
                 ? new JObject
                 {

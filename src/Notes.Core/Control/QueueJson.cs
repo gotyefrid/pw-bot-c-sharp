@@ -63,7 +63,7 @@ public static class QueueJson
         var state = f.Queue.State;
         for (var i = 0; i < state.Rows.Count; i++)
             rows.Add(Row(f, state.Rows[i], i, open.Contains(state.Rows[i].Id)));
-        return new JObject { ["rows"] = rows, ["doneCount"] = f.Queue.DoneCount, ["dropped"] = new JArray(f.Queue.Dropped) };
+        return new JObject { ["rows"] = rows, ["doneCount"] = f.Queue.DoneCount };
     }
 
     /// <summary>
