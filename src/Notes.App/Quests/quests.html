@@ -18,6 +18,8 @@
   html,body{margin:0}
   body{background:var(--bg);color:var(--ink);font:13px/1.45 "Segoe UI",system-ui,-apple-system,sans-serif}
   .app{max-width:1160px;margin:0 auto;padding:12px 16px 34px}
+  /* Группа: столбцы участников — шире окно, шире страница */
+  .app.crew{max-width:1680px}
   svg.i{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;
         stroke-linecap:round;stroke-linejoin:round}
 
@@ -219,15 +221,21 @@
   table.mx td{padding:8px;border-top:1px solid #F0F2F6;vertical-align:top}
   table.mx td.qn{font-weight:600}
   .cw{display:block;font-size:11.5px;color:var(--muted);margin-top:2px;font-weight:400}
-  /* Колонки участников группы в «Очереди»: шапка с никами и клетка на участника у каждой строки */
-  .qcrew,.qcells{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:4px}
-  .qcrew{margin:0 13px 6px 41px;font-size:11px;font-weight:600;color:var(--muted)}
-  /* «Не в очереди» — колонки там же, где у очереди: отступы подобраны по странице (рамки и поля блоков разные) */
-  .qcrew.out{margin:8px 13px 2px 41px}
+  /* Строки очереди и «не в очереди» — одна сетка: ручка с номером, задание (название, родитель, метки, под ними кнопки), столбец на
+     участника; шапка с никами — та же сетка, столбцы ровно под никами. Рамка 1 px и правое поле 12 px — у карточки строки и у списка */
+  .qg{display:grid;grid-template-columns:44px minmax(200px,1.4fr) repeat(var(--n,1),minmax(0,1fr));column-gap:10px;align-items:start}
+  /* Одиночка: столбцов участников нет (repeat(0) браузер не примет — правило пропало бы целиком) */
+  .qg.solo{grid-template-columns:44px minmax(0,1fr)}
+  .qg > .qcells{display:contents}
+  .qcrew{margin:0 13px 6px 1px;font-size:11px;font-weight:600;color:var(--muted)}
+  .qcrew.out{margin:8px 27px 2px 15px}
   .qcrew span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .qcrew small{display:block;font-weight:400}
-  .qcells{margin:6px 12px 8px 40px}
-  .qcell{min-width:0;font-size:11.5px}
+  .qlead{display:flex;align-items:center;justify-content:flex-end;gap:2px;padding-top:1px}
+  .qmainc{min-width:0}
+  .qacts{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}
+  .qacts .btn.flat{padding:2px 6px}
+  .qcell{min-width:0;font-size:11.5px;padding-top:2px}
   .qcell .tag{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;vertical-align:top}
   .qcell.hold .tag{outline:1.5px solid var(--bad);outline-offset:1px}
   /* На другом этапе того же квеста — приглушённо, где он; его этап у строки очереди — над статусом */
@@ -237,21 +245,28 @@
   .tipbox{position:fixed;z-index:50;max-width:360px;padding:6px 8px;border-radius:6px;background:var(--ink);color:var(--card);font-size:12px;
           line-height:1.35;pointer-events:none;box-shadow:0 4px 14px rgba(0,0,0,.25);white-space:pre-line}
   .qcell .cn{display:none}
-  .li .qcells{margin:6px 13px 0 41px;grid-column:1/-1}
+  /* Узкий экран: задание во всю ширину, клетки — плиткой с ником */
   @media (max-width:700px){
     .qcrew{display:none}
-    .qcells{grid-template-columns:repeat(auto-fill,minmax(130px,1fr));margin-left:12px}
-    .li .qcells{margin:6px 0 0}
+    .qg{grid-template-columns:44px minmax(0,1fr)}
+    .qg > .qcells{display:grid;grid-column:2;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:4px;margin-top:6px}
     .qcell .cn{display:block;color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .qli{padding:9px 12px 9px 0}
   }
 
   /* Очередь заданий: строки с ручкой слева, полоска цепочки, подробности */
   .qq{border:1px solid var(--border);border-radius:10px;margin-bottom:8px;background:var(--card)}
   .qq.cur{border-color:var(--good)}
   .qq.stuck{border-color:var(--warn)}
-  .qrow{display:flex;gap:8px;align-items:center;padding:9px 12px 9px 6px;flex-wrap:wrap}
+  .qrow{padding:9px 12px 9px 0}
+  /* «Не в очереди»: строки внутри одного списка, сетка как у очереди: список шире карточки очереди на её поле (15 px) — те же
+     отступы внутри рамки, столбцы ровно под столбцами очереди */
+  .list.qlist{padding:0}
+  .qli{padding:9px 27px 9px 15px;border-top:1px solid #F0F2F6}
+  .qli:first-child{border-top:0}
+  .qli .name{font-size:13px;font-weight:600;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .qli .meta{font-size:12px;color:var(--muted);margin-top:2px}
   .qq .num{width:20px;text-align:right;font-size:11.5px;font-weight:600;color:var(--muted)}
-  .qbody{flex:1;min-width:180px}
   .qname{background:none;border:0;padding:0;font:inherit;font-weight:600;font-size:13px;text-align:left;color:inherit;cursor:pointer;
          overflow-wrap:anywhere}
   .qsub{font-size:12px;color:var(--muted);margin-top:2px;overflow-wrap:anywhere}
@@ -286,7 +301,7 @@
   /* Категория (раздел окна «Задания» игры): точка цвета игры и обычный текст — читается в обеих темах и не путается с метками-ошибками */
   .cat{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:500;color:var(--muted);margin-left:8px;white-space:nowrap;vertical-align:middle}
   .cat i{width:8px;height:8px;border-radius:50%;flex:none;background:var(--muted);box-shadow:0 0 0 1px rgba(0,0,0,.35)}
-  .catgrp{display:flex;align-items:center;gap:6px;width:100%;border:0;background:none;padding:8px 2px 4px;font:inherit;font-size:12px;font-weight:600;color:var(--muted);cursor:pointer;text-align:left}
+  .catgrp{display:flex;align-items:center;gap:6px;width:100%;border:0;background:none;padding:8px 27px 4px 29px;font:inherit;font-size:12px;font-weight:600;color:var(--muted);cursor:pointer;text-align:left}
   .catgrp:hover{color:var(--ink)}
   .catgrp .cat{margin-left:0;font-size:12px;font-weight:600}
   @media(max-width:520px){
@@ -530,11 +545,11 @@
       </div>
       <div class="sect" id="qTakenSect">
         <div class="sect-head"><h3>Взято, не в очереди</h3><span class="cnt" id="qTakenCnt">0</span><span class="hint">в журнале, бот их не делает и не сдаёт — даже готовые: чтобы сдать, добавьте в очередь</span></div>
-        <div class="list" id="qTaken"></div>
+        <div class="list qlist" id="qTaken"></div>
       </div>
       <div class="sect">
         <div class="sect-head"><h3>Доступные, не в очереди</h3><span class="cnt" id="qAvailCnt">0</span><span class="hint">из окна «Доступные» игры</span></div>
-        <div class="list" id="qAvail"></div>
+        <div class="list qlist" id="qAvail"></div>
       </div>
     </div>
   </section>
@@ -1090,6 +1105,7 @@
       const rows = q.rows || [];
       // Участники группы (колонки строк); у одиночки — нет
       state.crew = (q.crew || []).length ? q.crew : null;
+      document.querySelector(".app").classList.toggle("crew", !!state.crew);
       renderCrew(q);
       setText("qDone", q.doneCount ? "сделано строк: " + q.doneCount : "");
       // Строки группы, закрытые без участника, который не вернулся за время ожидания
@@ -1133,10 +1149,15 @@
     function queueRow(rows, r, i) {
       const card = el("div", "qq" + (r.state === "act" ? " cur" : r.state === "stuck" ? " stuck" : ""));
       card.dataset.id = r.id;
-      const row = el("div", "qrow");
-      row.appendChild(grip(rows, r, i, card));
-      row.appendChild(el("div", "num", i + 1));
-      const body = el("div", "qbody");
+      const crew = state.crew;
+      // Ручка и номер | задание: название, родитель, метки, под ними действия | столбцы участников
+      const row = el("div", "qrow qg" + (crew && r.cells ? "" : " solo"));
+      row.style.setProperty("--n", crew ? crew.length : 1);
+      const lead = el("div", "qlead");
+      lead.appendChild(grip(rows, r, i, card));
+      lead.appendChild(el("div", "num", i + 1));
+      row.appendChild(lead);
+      const body = el("div", "qmainc");
       const title = el("div", "row");
       title.style.gap = "6px";
       const open = state.qopen.has(r.id);
@@ -1148,29 +1169,32 @@
       name.addEventListener("click", () => { if (open) state.qopen.delete(r.id); else state.qopen.add(r.id); state.key = null; tick(); });
       title.appendChild(name);
       title.appendChild(catTag(r.cat));
+      // У группы статус квеста — в столбцах участников; здесь — только то, что про всю строку: делаю, ждёт (почему), застряла
+      const rowWide = !crew || r.state === "act" || r.state === "wait" || r.state === "stuck";
       const st = QSTATE[r.state] || [r.state, ""];
-      title.appendChild(tag(st[0], st[1]));
+      if (rowWide) title.appendChild(tag(st[0], st[1]));
       if (r.other) title.appendChild(tag("другая локация: " + r.other, "warn"));
       body.appendChild(title);
       if (r.partOf) body.appendChild(el("div", "qsub", "часть квеста «" + r.partOf + "»"));
       const what = r.chain ? "вся цепочка, " + r.n + "-й из " + r.of : "только этот квест";
-      body.appendChild(el("div", "qsub" + (r.state === "stuck" || r.state === "wait" ? " warn" : ""), [r.why === "делаю" ? null : r.why, what].filter(Boolean).join(" · ")));
+      const why = r.why === "делаю" || crew && !(r.state === "wait" || r.state === "stuck") ? null : r.why;
+      body.appendChild(el("div", "qsub" + (r.state === "stuck" || r.state === "wait" ? " warn" : ""), [why, what].filter(Boolean).join(" · ")));
       if (r.segs) {
         const segs = el("div", "segs");
         segs.setAttribute("aria-hidden", "true");
         [...r.segs].forEach(c => segs.appendChild(el("i", c)));
         body.appendChild(segs);
       }
-      row.appendChild(body);
-      const ctl = el("div", "row");
+      const ctl = el("div", "qacts");
       // «Повторить» — только у застрявшей: у ждущей (уровня, выбора) нажатие ничего бы не изменило
       if (r.state === "stuck") ctl.appendChild(flatBtn("Повторить", "Повторить: " + r.name, b => queueCmd({ do: "retry", id: r.id }, b)));
       const x = flatBtn("✕", "Убрать из очереди: " + r.name, b => queueCmd({ do: "remove", id: r.id }, b));
       x.classList.add("xbtn");
       ctl.appendChild(x);
-      row.appendChild(ctl);
+      body.appendChild(ctl);
+      row.appendChild(body);
+      if (r.cells && crew) row.appendChild(crewCells(r.cells, crew));
       card.appendChild(row);
-      if (r.cells && state.crew) card.appendChild(crewCells(r.cells, state.crew));
       if (open && r.links) card.appendChild(queueDetails(r));
       return card;
     }
@@ -1289,27 +1313,30 @@
     }
 
     function outsideItem(q) {
-        const li = el("div", "li");
-        const left = el("div");
-        const name = el("div", "name", q.name);
-        if (q.other) name.appendChild(tag("другая локация: " + q.other, "warn"));
-        // Готовое не из очереди бот не сдаёт — его надо добавить
-        if (q.ready) name.appendChild(tag("готово к сдаче", "ok"));
-        left.appendChild(name);
-        // Подзадание, как в журнале игры; чьё оно — мелко
-        if (q.partOf) left.appendChild(el("div", "meta", "часть квеста «" + q.partOf + "»"));
-        if (q.of) left.appendChild(el("div", "meta", "цепочка: " + q.n + "-й из " + q.of));
-        li.appendChild(left);
-        const end = el("div", "end");
-        if (q.of) {
-          end.appendChild(flatBtn("+ Вся цепочка", "Добавить всю цепочку: " + q.name, b => queueCmd({ do: "add", id: q.id, chain: true }, b)));
-          end.appendChild(flatBtn("+ Только этот", "Добавить только это задание: " + q.name, b => queueCmd({ do: "add", id: q.id, chain: false }, b)));
-        } else {
-          end.appendChild(flatBtn("+ В очередь", "Добавить в очередь: " + q.name, b => queueCmd({ do: "add", id: q.id, chain: false }, b)));
-        }
-        li.appendChild(end);
-        if (q.cells && state.crew) li.appendChild(crewCells(q.cells, state.crew));
-        return li;
+      const crew = state.crew;
+      const li = el("div", "qli qg" + (crew && q.cells ? "" : " solo"));
+      li.style.setProperty("--n", crew && q.cells ? crew.length : 1);
+      li.appendChild(el("div"));
+      const left = el("div", "qmainc");
+      const name = el("div", "name", q.name);
+      if (q.other) name.appendChild(tag("другая локация: " + q.other, "warn"));
+      // Готовое не из очереди бот не сдаёт — его надо добавить; у группы это видно в столбцах участников
+      if (q.ready && !(crew && q.cells)) name.appendChild(tag("готово к сдаче", "ok"));
+      left.appendChild(name);
+      // Подзадание, как в журнале игры; чьё оно — мелко
+      if (q.partOf) left.appendChild(el("div", "meta", "часть квеста «" + q.partOf + "»"));
+      if (q.of) left.appendChild(el("div", "meta", "цепочка: " + q.n + "-й из " + q.of));
+      const acts = el("div", "qacts");
+      if (q.of) {
+        acts.appendChild(flatBtn("+ Вся цепочка", "Добавить всю цепочку: " + q.name, b => queueCmd({ do: "add", id: q.id, chain: true }, b)));
+        acts.appendChild(flatBtn("+ Только этот", "Добавить только это задание: " + q.name, b => queueCmd({ do: "add", id: q.id, chain: false }, b)));
+      } else {
+        acts.appendChild(flatBtn("+ В очередь", "Добавить в очередь: " + (q.partOf || q.name), b => queueCmd({ do: "add", id: q.id, chain: false }, b)));
+      }
+      left.appendChild(acts);
+      li.appendChild(left);
+      if (q.cells && crew) li.appendChild(crewCells(q.cells, crew));
+      return li;
     }
 
     $("qGather").addEventListener("click", () => queueCmd({ do: "gather" }, $("qGather")));
@@ -1845,14 +1872,16 @@
     // Колонки участников (очередь группы): клетка на каждого в порядке шапки
     function crewCells(cells, crew) {
       const box = el("div", "qcells");
-      box.style.setProperty("--n", crew.length);
       cells.forEach((c, i) => box.appendChild(crewCell(c, false, crew[i] && crew[i].nick)));
       return box;
     }
     // Шапка колонок участников: ники и «бот стоит» / «нет связи»
     function crewHead(head, crew) {
       clear(head);
+      head.classList.add("qg");
       head.style.setProperty("--n", crew.length);
+      head.appendChild(el("span"));
+      head.appendChild(el("span", "", "Задание"));
       crew.forEach(m => {
         const h = el("span", "", m.nick);
         h.title = m.nick + (m.bot ? " — " + m.bot : "");
