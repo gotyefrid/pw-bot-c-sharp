@@ -36,7 +36,14 @@ public sealed class PreparedPanel : ObservableObject
     public bool HasRows => Rows.Count > 0;
 
     /// <summary>Подпись под списком.</summary>
-    public string Footer => _facts().Running ? "Пока ждёт награду, бот делает следующий квест" : "Бот сделает включённые квесты сверху вниз и остановится";
+    public string Footer => _facts().Running ? "Пока ждёт награду, бот делает следующий квест. Включить или выключить — после «Стоп»"
+        : "Бот сделает включённые квесты сверху вниз и остановится";
+
+    /// <summary>
+    /// Переключатели открыты, пока бот стоит: очередь собирается при «Старт», и на ходу переключатель не менял бы ни очередь, ни защиту
+    /// камней от продажи и банка.
+    /// </summary>
+    public bool CanToggle => !_facts().Running;
 
     /// <summary>Новый снимок — пересчитать не чаще раза в секунду.</summary>
     public void Observe()
@@ -67,10 +74,16 @@ public sealed class PreparedPanel : ObservableObject
             row.Show(enabled, PreparedView.State(row.Quest, enabled, facts.World, facts.Running, checks, facts.Notes, facts.ItemName));
         }
         OnPropertyChanged(nameof(Footer));
+        OnPropertyChanged(nameof(CanToggle));
     }
 
     private void Toggle(PreparedRow row, bool on)
     {
+        if (!CanToggle)
+        {
+            Refresh();
+            return;
+        }
         var settings = _settings().Quests;
         var keys = settings.Prepared.Where(k => !string.Equals(k, row.Quest.Key, StringComparison.OrdinalIgnoreCase)).ToList();
         if (on)

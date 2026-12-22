@@ -26,7 +26,8 @@
               <Border x:Name="Line" BorderBrush="{StaticResource Track}" BorderThickness="0,1,0,0" Padding="0,10">
                 <DockPanel>
                   <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding On}" VerticalAlignment="Top" Margin="0,0,12,0"
-                            ToolTip="Включённые квесты бот делает после «Старт» сверху вниз и останавливается" />
+                            IsEnabled="{Binding DataContext.CanToggle, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                            ToolTip="Включённые квесты бот делает после «Старт» сверху вниз и останавливается. Включить или выключить — когда бот стоит" />
                   <StackPanel x:Name="Body">
                     <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
                     <TextBlock x:Name="State" Text="{Binding Text}" TextWrapping="Wrap" Margin="0,2,0,0" />
