@@ -437,6 +437,64 @@ internal static class WorldCommands
         return 0;
     }
 
+    /// <summary>Цепочки заданий для перса и где задание — сверить со страницей заданий. questchain ID...</summary>
+    public static int QuestChain(ServerProfile profile, GameProcess game, string[] args)
+    {
+        var clients = Notes.Core.Clients.NativeWindows.FindClientProcesses();
+        var ids = args.TakeWhile(a => a != "--server").Select(a => int.TryParse(a, out var n) ? n : 0)
+            .Where(n => n > 0 && !clients.Contains(n)).ToList();
+        var reader = CreateReader(profile, game, out _);
+        // Не номер — часть названия: все такие задания
+        var text = string.Join(" ", args.TakeWhile(a => a != "--server").Where(a => !int.TryParse(a, out _)));
+        if (text.Length > 0)
+            ids.AddRange(reader.QuestTemplates().Where(t => reader.ReadQuestCard(t.Address)?.Quest.Name.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0)
+                .Select(t => t.Id).Distinct());
+        var clock = Stopwatch.StartNew();
+        if (ids.Count == 0 || reader.ReadQuestLinks() is not { } links)
+        {
+            Console.WriteLine(ids.Count == 0 ? "Нужно: questchain ID... или часть названия" : $"❌ {profile.Name}: в профиле нет полной таблицы или предыдущих (quests.table, quests.previous)");
+            return 1;
+        }
+        var chains = new QuestChains(links);
+        Console.WriteLine($"Связи: {links.Count} заданий, чтение {clock.ElapsedMilliseconds} мс");
+
+        reader.Requests.Quests = true;
+        var world = reader.Read();
+        var done = new HashSet<int>((world.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id));
+        var taken = new HashSet<int>((world.Quests ?? []).Select(q => q.Id));
+        var roots = GameRoots.Find(game, game.MainModuleBase, profile.Data);
+        var guide = GuidePoints.LoadFromGameDirectory(Path.GetDirectoryName(game.MainModulePath)!, profile.Data.GameFiles, out _, out _);
+        var mines = MineSources.Read(game, roots, profile.Data, guide.Tids);
+        // Звенья не из «всех» (их выдаёт сервер) — по полной таблице
+        var table = reader.ReadQuestTable() ?? new Dictionary<int, uint>();
+        QuestCard? Card(int id) => reader.ReadQuestCard(id) ?? (table.TryGetValue(id, out var at) ? reader.ReadQuestCard(at) : null);
+        string Name(int id) => Card(id)?.Quest.Name ?? "?";
+        string Where(int id) => Card(id) is not { } card ? "" : QuestPlaces.Where(card, Card, guide, mines) switch
+        {
+            { Elsewhere: { } map } => $" — другая локация: {map}",
+            { Unknown: true } => " — место неизвестно",
+            _ => "",
+        };
+        string Mark(int id) => done.Contains(id) ? "сдано " : taken.Contains(id) ? "взято " : "";
+
+        Console.WriteLine($"Перс: {PlayerClasses.Name(world.Host.Class ?? -1) ?? "класс не прочитан"}, сдано {done.Count}");
+        foreach (var id in ids)
+        {
+            var chain = chains.Path(id, world.Host.Class, done);
+            Console.WriteLine($"{id} «{Name(id)}»{Where(id)}: {chain.Links.ToList().IndexOf(id) + 1}-й из {chain.Links.Count}, конец — " + chain.End switch
+            {
+                QuestChainEnd.Fork => "развилка", QuestChainEnd.Ring => "кольцо", _ => "последнее звено",
+            });
+            foreach (var link in chain.Links)
+                Console.WriteLine($"  {(link == id ? "▶" : " ")} {Mark(link)}{link} «{Name(link)}»{Where(link)}");
+            foreach (var side in chain.Side)
+                Console.WriteLine($"    сбоку: {Mark(side)}{side} «{Name(side)}»");
+            foreach (var branch in chain.Branches)
+                Console.WriteLine($"    ветка: {Mark(branch)}{branch} «{Name(branch)}»");
+        }
+        return 0;
+    }
+
     public static int Quests(ServerProfile profile, GameProcess game)
     {
         var reader = CreateReader(profile, game, out _);

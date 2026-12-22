@@ -74,7 +74,7 @@ public class QuestPlacesTests
         Assert.Equal(mob.Door, mob.Near);
         var award = places.Single(p => p.Kind == QuestPlaceKind.Award);
         Assert.Equal((null, null), (award.Map, award.Door));
-        Assert.Equal("Волчья нора", QuestPlaces.Dungeon(places, Cave.Maps));
+        Assert.Equal("Волчья нора", QuestPlaces.Where(new QuestCard(Wolf) { ByNpc = true }, _ => null, Cave, MineSources.Empty).Elsewhere);
     }
 
     [Fact]
@@ -86,7 +86,8 @@ public class QuestPlacesTests
         Assert.Equal((106, (Position?)null, new Position(-200, 330, 250)), (mob.Map, mob.Door, mob.At!.Value));
         var award = places.Single(p => p.Kind == QuestPlaceKind.Award);
         Assert.Equal((1, new Position(-398.188690f, 336.496643f, 317.403717f)), (award.Map, award.Door));
-        Assert.Equal("Волчья нора", QuestPlaces.Dungeon(places, Cave.Maps));
+        // Метка считается из мира: перс в норе — та же «Волчья нора», а не «в мире»
+        Assert.Equal("Волчья нора", QuestPlaces.Where(new QuestCard(Wolf) { ByNpc = true }, _ => null, Cave, MineSources.Empty).Elsewhere);
     }
 
     [Fact]
@@ -105,14 +106,65 @@ public class QuestPlacesTests
     }
 
     [Fact]
-    public void World_quest_is_not_in_dungeon()
+    public void World_quest_is_in_world_and_zone_on_dungeon_map_is_elsewhere()
     {
-        var places = QuestPlaces.Of(new QuestCard(new QuestInfo(1340, "Загадка", 0, QuestGoals.Kill, 4100, [new QuestTarget(1517, 10, null)], []))
-            { ByNpc = true }, _guide, _mines, Here);
+        var card = new QuestCard(new QuestInfo(1340, "Загадка", 0, QuestGoals.Kill, 3725, [new QuestTarget(1517, 10, null)], [])) { ByNpc = true };
+        Assert.Equal(QuestWhere.World, QuestPlaces.Where(card, _ => null, _guide, _mines));
 
-        Assert.Null(QuestPlaces.Dungeon(places, GameMapsTests.Sample()));
-        // Зона на карте подземелья — задание в подземелье
-        var zone = new QuestPlace(QuestPlaceKind.Zone, 0, new Position(1, 2, 3), 1) { Map = 106 };
-        Assert.Equal("Волчья нора", QuestPlaces.Dungeon([zone], GameMapsTests.Sample()));
+        var zone = new QuestZone(new Position(0, 0, 0), new Position(10, 10, 10));
+        var reach = new QuestCard(new QuestInfo(58217, "Зона", 0, QuestGoals.Reach, 0, [], [])) { ByNpc = false, Zones = [zone], ZoneMap = 106 };
+        Assert.Equal("Волчья нора", QuestPlaces.Where(reach, _ => null, Cave, MineSources.Empty).Elsewhere);
+    }
+
+    // Волк 6360 — только в норе, моб 5000 и NPC 4100 — в мире; ресурс 3079 — в норе, 3080 — в мире
+    private static readonly GuidePoints Mixed = GuidePoints.OfMaps(GuidePoints.Parse(
+        "6360\ta06\t-200.00\t330.00\t250.00\r\n" +
+        "5000\tworld\t100.00\t300.00\t100.00\r\n" +
+        "4100\tworld\t-250.00\t300.00\t800.00\r\n" +
+        "3079\ta06\t-210.00\t330.00\t260.00\r\n" +
+        "3080\tworld\t120.00\t300.00\t120.00\r\n"), GameMapsTests.Sample());
+
+    // Предмет 800 — с обоих ресурсов, 801 — только с ресурса в норе
+    private static readonly MineSources MixedMines = new(new Dictionary<uint, List<uint>> { [800] = [3079, 3080], [801] = [3079] }, new Dictionary<int, List<uint>>());
+
+    private static QuestCard Kill(int id, params uint[] mobs)
+        => new(new QuestInfo(id, "Охота", 0, QuestGoals.Kill, 4100, mobs.Select(m => new QuestTarget(m, 5, null)).ToList(), [])) { ByNpc = true };
+
+    [Fact]
+    public void All_needed_one_goal_elsewhere_is_enough()
+    {
+        Assert.Equal(QuestWhere.World, QuestPlaces.Where(Kill(1, 5000), _ => null, Mixed, MixedMines));
+        Assert.Equal("Волчья нора", QuestPlaces.Where(Kill(1, 5000, 6360), _ => null, Mixed, MixedMines).Elsewhere);
+    }
+
+    [Fact]
+    public void One_of_resources_in_world_is_world()
+    {
+        QuestCard Collect(uint item) => new(new QuestInfo(2, "Сбор", 0, QuestGoals.Collect, 4100, [], [new QuestTarget(item, 5, null)])) { ByNpc = true };
+
+        Assert.Equal(QuestWhere.World, QuestPlaces.Where(Collect(800), _ => null, Mixed, MixedMines));
+        Assert.Equal("Волчья нора", QuestPlaces.Where(Collect(801), _ => null, Mixed, MixedMines).Elsewhere);
+    }
+
+    [Fact]
+    public void Goal_in_nested_part_counts_and_options_need_all_elsewhere()
+    {
+        var cards = new[] { Kill(11, 5000), Kill(12, 6360) }.ToDictionary(c => c.Quest.Id);
+        QuestCard? Card(int id) => cards.TryGetValue(id, out var c) ? c : null;
+        var parent = new QuestInfo(10, "Испытание", 0, QuestGoals.Parts, 0, [], []);
+
+        // Подзадания по порядку — нужно всё
+        var parts = new QuestCard(parent) { ByNpc = false, Parts = [cards[11].Quest, cards[12].Quest] };
+        Assert.Equal("Волчья нора", QuestPlaces.Where(parts, Card, Mixed, MixedMines).Elsewhere);
+        // «Одно из подзаданий» — одно в мире: задание в мире
+        var options = new QuestCard(parent with { Options = [cards[11].Quest, cards[12].Quest] }) { ByNpc = false, Parts = [cards[11].Quest, cards[12].Quest] };
+        Assert.Equal(QuestWhere.World, QuestPlaces.Where(options, Card, Mixed, MixedMines));
+    }
+
+    [Fact]
+    public void Unknown_place_is_said_unless_something_is_elsewhere()
+    {
+        Assert.Equal(QuestWhere.NotKnown, QuestPlaces.Where(Kill(1, 5000, 9999), _ => null, Mixed, MixedMines));
+        Assert.Equal("Волчья нора", QuestPlaces.Where(Kill(1, 9999, 6360), _ => null, Mixed, MixedMines).Elsewhere);
     }
 }

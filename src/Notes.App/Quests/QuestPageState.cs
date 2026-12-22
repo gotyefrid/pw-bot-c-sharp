@@ -191,7 +191,10 @@ internal static class QuestPageState
 
         var lookup = conn.Lookup();
         var orders = new QuestOrders { State = ui.Orders };
-        var marks = new Marks(ui.Rules, orders, id => taken.FirstOrDefault(q => q.Id == id), id => conn.QuestCard(id) is { } c ? conn.Dungeon(c) : null);
+        var chains = conn.Chains();
+        var done = new HashSet<int>((world.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id));
+        var marks = new Marks(ui.Rules, orders, id => taken.FirstOrDefault(q => q.Id == id), id => conn.QuestCard(id) is { } c ? conn.Where(c) : null,
+            id => chains?.Path(id, world.Host.Class, done));
         var offers = (world.AvailableQuests ?? []).Where(q => !ui.Rules.Skips(q.Name)).ToList();
         var report = ui.Report;
         var plan = report?.Plan ?? QuestRules.Plan(world, taken, offers, conn.QuestCard, conn.QuestPlaces, ui.Rules, orders);
@@ -254,17 +257,22 @@ internal static class QuestPageState
         }));
 
     // Правила у задания — для кнопок и пометок на странице: сейчас, закреплено (место), пропустить сейчас, не брать, всё равно брать;
-    // подземелье, если цель задания в нём
-    private sealed class Marks(QuestSettings rules, QuestOrders orders, Func<int, QuestInfo?> parent, Func<int, string?> dungeon)
+    // другая локация или «место неизвестно»; место в цепочке
+    private sealed class Marks(QuestSettings rules, QuestOrders orders, Func<int, QuestInfo?> parent, Func<int, QuestWhere?> where,
+        Func<int, QuestChain?> chain)
     {
-        // Одно задание бывает на странице несколько раз (план, взятые) — подземелье считаем раз
-        private readonly Dictionary<int, string?> _dungeons = [];
+        // Одно задание бывает на странице несколько раз (план, взятые) — место и цепочку считаем раз
+        private readonly Dictionary<int, (QuestWhere? Where, QuestChain? Chain)> _known = [];
 
         public void Add(JObject view, QuestInfo q)
         {
-            if (!_dungeons.TryGetValue(q.Id, out var cave))
-                _dungeons[q.Id] = cave = dungeon(q.Id);
-            view["dungeon"] = cave;
+            if (!_known.TryGetValue(q.Id, out var known))
+                _known[q.Id] = known = (where(q.Id), chain(q.Id));
+            view["dungeon"] = known.Where?.Elsewhere;
+            view["placeUnknown"] = known.Where?.Unknown == true;
+            view["chain"] = known.Chain is { Links.Count: > 1 } c
+                ? new JObject { ["n"] = c.Links.ToList().IndexOf(q.Id) + 1, ["of"] = c.Links.Count, ["fork"] = c.End == QuestChainEnd.Fork }
+                : null;
             var urgent = QuestRules.Urgent(q, rules, orders, parent);
             view["now"] = urgent == 0;
             view["pin"] = urgent > 0 ? urgent : null;

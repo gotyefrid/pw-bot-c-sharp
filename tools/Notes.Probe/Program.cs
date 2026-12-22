@@ -86,6 +86,8 @@ internal static class Program
                     return WithClient(rest, (profile, game) => WorldCommands.QuestCards(profile, game, rest));
                 case "questdone":
                     return WithClient(rest, (profile, game) => WorldCommands.QuestsDone(profile, game));
+                case "questchain":
+                    return WithClient(rest, (profile, game) => WorldCommands.QuestChain(profile, game, rest));
                 case "chat":
                     return WithClient(rest, (profile, game) => WorldCommands.Chat(profile, game, rest));
                 case "hostints":
@@ -177,6 +179,7 @@ internal static class Program
         Console.WriteLine("  quests    принятые задания, как в окне «Задания»: цель, кого убить или что собрать, кому сдать");
         Console.WriteLine("  questcard ID...  карточка задания (принятого или нет): текст, как сдаётся, требования, правила, цель, награда, подзадания");
         Console.WriteLine("  questdone сданные задания персонажа (номер, название, «провалено») и сколько записей в полной таблице заданий игры");
+        Console.WriteLine("  questchain ID...|НАЗВАНИЕ  цепочка задания для этого перса: звенья (сдано, взято), тупики сбоку, чем кончается; где задание (мир, другая локация, не знаем)");
         Console.WriteLine("  chat      [сколько] [watch]  последние сообщения окна чата (канал, номер, текст); watch — печатать новые и записывать мир вокруг смерти в logs\\deaths, Ctrl+C — выход");
         Console.WriteLine("  questfields ID... [0xОТ 0xДО]  записи заданий рядом (принятые и нет): по каждому байту — байт и int с него, указатель на строку — «текст»; нули у всех пропущены");
         Console.WriteLine("  mobfields [мин макс]  поля мобов, одинаковые у одного вида и разные у разных (уровень?)");

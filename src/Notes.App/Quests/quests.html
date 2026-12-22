@@ -754,8 +754,16 @@
       if (q.skipNow) t.appendChild(tag("пропущено сейчас", "warn"));
       if (q.never) t.appendChild(tag("не брать", "red"));
       if (q.force) t.appendChild(tag("всё равно брать", "ok"));
-      if (q.dungeon) t.appendChild(tag("подземелье: " + q.dungeon));
+      placeTags(q).forEach(x => t.appendChild(x));
       return t;
+    }
+    // Другая локация или «место неизвестно» и место в цепочке
+    function placeTags(q) {
+      const out = [];
+      if (q.dungeon) out.push(tag("другая локация: " + q.dungeon));
+      if (q.placeUnknown) out.push(tag("место неизвестно"));
+      if (q.chain) out.push(tag(q.chain.n + "-й из " + q.chain.of + " в цепочке" + (q.chain.fork ? ", дальше развилка" : "")));
+      return out;
     }
 
     // ── Порядок перетаскиванием ──────────────────────────────────────────
@@ -1042,7 +1050,7 @@
         if (st.skipNow) tags.appendChild(tag("пропущено сейчас", "warn"));
         if (st.limit) tags.appendChild(tag("лимит " + fmtLeft(st.secondsLeft), "warn"));
         if (st.along) tags.appendChild(tag("попутно"));
-        if (st.dungeon) tags.appendChild(tag("подземелье: " + st.dungeon));
+        placeTags(st).forEach(x => tags.appendChild(x));
         if (st.kind === "сдать") tags.appendChild(tag("NPC"));
         row.appendChild(tags);
         if (st.questId) row.appendChild(acts({ id: st.questId, name: st.questName, now: st.now, pin: st.pin, skipNow: st.skipNow }, ["now", "pin", "skip"]));

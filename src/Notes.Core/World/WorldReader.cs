@@ -869,6 +869,34 @@ public sealed class WorldReader
     }
 
     /// <summary>
+    /// Связи всех заданий полной таблицы для цепочек (<see cref="QuestChains"/>): следующее после сдачи, предыдущие, классы.
+    /// Тяжело — раз на клиент, в фоне. null — в профиле нет таблицы или предыдущих.
+    /// </summary>
+    public IReadOnlyList<QuestLink>? ReadQuestLinks()
+    {
+        var q = _p.Quests;
+        if (q.PreviousCount == 0 || q.Previous == 0 || ReadQuestTable() is not { } table)
+            return null;
+
+        var size = BlockSize(q.Id, q.PreviousCount, q.Previous + MaxPreviousQuests * 4, q.ClassCount, q.Classes + MaxQuestClasses * 4,
+            q.AnyPrevious, q.Award);
+        var links = new List<QuestLink>(table.Count);
+        foreach (var (id, at) in table.Select(t => (t.Key, t.Value)))
+        {
+            if (!MemoryBlock.TryRead(_memory, at, size, out var t) || t.Int32(q.Id) != id)
+                continue;
+            List<int> Numbers(uint count, uint first, int max)
+                => count == 0 || first == 0 ? []
+                    : Enumerable.Range(0, Math.Min(Math.Max(t.Int32(count), 0), max)).Select(i => t.Int32(first + (uint)i * 4)).ToList();
+            var next = q.Award != 0 && q.AwardNextQuest != 0 && t.UInt32(q.Award) is var award and not 0
+                       && _memory.TryReadUInt32(award + q.AwardNextQuest, out var n) && n <= ushort.MaxValue ? (int)n : 0;
+            links.Add(new QuestLink(id, next, Numbers(q.PreviousCount, q.Previous, MaxPreviousQuests),
+                q.AnyPrevious != 0 && t.Int32(q.AnyPrevious) != 0, Numbers(q.ClassCount, q.Classes, MaxQuestClasses)));
+        }
+        return links;
+    }
+
+    /// <summary>
     /// Доступные задания — как вкладка «Доступные» окна «Задания», по порядку (прогресса у них нет). Не входит в снимок мира —
     /// по требованию. null — в профиле их нет или код с переменной не нашёлся.
     /// </summary>

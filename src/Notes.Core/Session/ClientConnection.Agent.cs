@@ -119,8 +119,42 @@ public sealed partial class ClientConnection
     /// </summary>
     public IReadOnlyList<QuestPlace> QuestPlaces(QuestCard card, Position from) => World.QuestPlaces.Of(card, Guide, Mines(), from, _lastWorld?.MapFolder, _lastWorld?.Host.Level);
 
-    /// <summary>Задание в подземелье — название подземелья (<see cref="World.QuestPlaces.Dungeon"/>); нет — null.</summary>
-    public string? Dungeon(QuestCard card) => World.QuestPlaces.Dungeon(QuestPlaces(card, _lastWorld?.Host.Position ?? default), Guide.Maps);
+    // Где задание (из мира — от перса не зависит): номер → ответ
+    private readonly Dictionary<int, QuestWhere> _where = [];
+
+    /// <summary>Где задание целиком — в мире, в другой локации или место не знаем (<see cref="World.QuestPlaces.Where"/>); считается раз на номер.</summary>
+    public QuestWhere Where(QuestCard card)
+    {
+        var guide = Guide;
+        var mines = Mines();
+        lock (_guideGate)
+            if (_where.TryGetValue(card.Quest.Id, out var known))
+                return known;
+        var where = World.QuestPlaces.Where(card, QuestCard, guide, mines);
+        lock (_guideGate)
+            _where[card.Quest.Id] = where;
+        return where;
+    }
+
+    // Цепочки заданий: читаются раз, в фоне (десятки тысяч записей)
+    private System.Threading.Tasks.Task<QuestChains?>? _chains;
+
+    /// <summary>
+    /// Цепочки заданий по полной таблице игры (<see cref="World.QuestChains"/>); ещё читаются или на этом сервере их нет — null
+    /// (не прочиталось — в следующий раз читается заново).
+    /// </summary>
+    public QuestChains? Chains()
+    {
+        if (_profile.Quests.Table == 0)
+            return null;
+        lock (_guideGate)
+        {
+            if (_chains is { IsCompleted: true, Status: not System.Threading.Tasks.TaskStatus.RanToCompletion } or { IsCompleted: true, Result: null })
+                _chains = null;
+            _chains ??= System.Threading.Tasks.Task.Run(() => NewReader().ReadQuestLinks() is { Count: > 0 } links ? new QuestChains(links) : null);
+            return _chains.Status == System.Threading.Tasks.TaskStatus.RanToCompletion ? _chains.Result : null;
+        }
+    }
 
     /// <summary>Какие ресурсы дают предметы заданий (<see cref="MineSources"/>) — читается при первом вопросе.</summary>
     public MineSources Mines()

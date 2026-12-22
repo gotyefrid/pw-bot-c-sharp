@@ -85,14 +85,60 @@ public static class QuestPlaces
     }
 
     /// <summary>
-    /// Задание в подземелье — цель (моб, ресурс, зона «дойти» или «взять в зоне») на карте не основного мира: название этой карты
-    /// (не знаем названия — «карта N»); нет — null.
+    /// Где задание целиком — с подзаданиями вглубь (карточки — <paramref name="cards"/>), считая из основного мира: ответ не зависит
+    /// от того, где стоит перс. Нужное всё (мобы, NPC, подзадания по порядку) — хватает одного не в мире; «одно из» (ресурсы одного
+    /// предмета, зоны, варианты подзаданий) — только если все варианты не в мире. Места не знаем — «неизвестно», если ничего не
+    /// в другой локации.
     /// </summary>
-    public static string? Dungeon(IEnumerable<QuestPlace> places, GameMaps maps)
-        => places.FirstOrDefault(p => p.Kind is QuestPlaceKind.Monster or QuestPlaceKind.Resource or QuestPlaceKind.Zone or QuestPlaceKind.Delivery
-                                      && p.Map is { } id && id != GameMaps.WorldId)?.Map is { } map
-            ? maps.Name(map) ?? $"карта {map}"
-            : null;
+    public static QuestWhere Where(QuestCard card, Func<int, QuestCard?> cards, GuidePoints guide, MineSources mines, int depth = 0)
+    {
+        var maps = guide.Maps;
+        QuestWhere One(QuestPlace p) => p.Known == 0 ? QuestWhere.NotKnown
+            : p.Map is { } id && id != GameMaps.WorldId ? new QuestWhere(maps.Name(id) ?? $"карта {id}", false)
+            : QuestWhere.World;
+
+        var parts = Of(card, guide, mines, default)
+            .GroupBy(p => p.Kind switch
+            {
+                // Один предмет с разных ресурсов, любая из зон — «одно из»; остальное нужно каждое
+                QuestPlaceKind.Resource => $"r{p.ForItem}",
+                QuestPlaceKind.Zone or QuestPlaceKind.Delivery => p.Kind.ToString(),
+                _ => $"{p.Kind}{p.Tid}",
+            })
+            .Select(g => QuestWhere.Any(g.Select(One))).ToList();
+        // Глубже подзаданий не бывает: дальше — запись с ошибкой
+        if (depth < 8)
+        {
+            var options = card.Quest.Options.Count > 0;
+            var children = (options ? card.Quest.Options : card.Parts).Select(c => cards(c.Id)).OfType<QuestCard>()
+                .Select(c => Where(c, cards, guide, mines, depth + 1)).ToList();
+            if (children.Count > 0)
+                parts.Add(options ? QuestWhere.Any(children) : QuestWhere.All(children));
+        }
+        return QuestWhere.All(parts);
+    }
 
     private static bool IsWorld(string map) => string.Equals(map, MapInfo.MainWorld, StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>Где задание: в мире (<see cref="World"/>), в другой локации (<see cref="Elsewhere"/> — её название) или место не знаем.</summary>
+public sealed record QuestWhere(string? Elsewhere, bool Unknown)
+{
+    public static readonly QuestWhere World = new(null, false);
+    public static readonly QuestWhere NotKnown = new(null, true);
+
+    /// <summary>Нужно всё: хватает одного в другой локации; иначе одного неизвестного.</summary>
+    public static QuestWhere All(IEnumerable<QuestWhere> parts)
+    {
+        var list = parts.ToList();
+        return list.FirstOrDefault(p => p.Elsewhere is not null) ?? (list.Any(p => p.Unknown) ? NotKnown : World);
+    }
+
+    /// <summary>Нужно одно из: в мире, если хоть один вариант в мире; иначе неизвестно, если такой вариант есть; иначе другая локация.</summary>
+    public static QuestWhere Any(IEnumerable<QuestWhere> parts)
+    {
+        var list = parts.ToList();
+        return list.Count == 0 || list.Any(p => p.Elsewhere is null && !p.Unknown) ? World
+            : list.Any(p => p.Unknown) ? NotKnown : list[0];
+    }
 }
