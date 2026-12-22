@@ -411,4 +411,61 @@ public class TeamBoardTests
         Assert.Equal("шаг: выполнить «1» (нужно: Альфа) — сбор 1 из 2", team.Step);
         Assert.Equal(["нужен", "сделал"], team.Members.Select(m => m.Role));
     }
+
+    // У NPC — взять и сдать там же всё из очереди: строки 1 и 2 у одного NPC на одних мобах — один поход
+    private static readonly Position Npc = new(-30, 0, 0);
+    private static TeamStep AtNpc(QuestStepKind kind, int quest, int? row) => S(kind, quest) with { Queue = row, At = Npc };
+
+    [Fact]
+    public void Queue_AtNpc_TakeSecondRowThere_OneTrip()
+    {
+        var board = new TeamBoard();
+        board.Step("1", [M("Альфа", [AtNpc(Take, 1, 0), AtNpc(Take, 2, 1)]), M("Бета", [AtNpc(Take, 1, 0), AtNpc(Take, 2, 1)])], Gather, T0, queue: 1);
+
+        // Первое взяли — не к мобам, а взять второе у того же NPC
+        QuestFacts Took1(string nick) => M(nick, [Q(Do, 1, row: 0), AtNpc(Take, 2, 1)], journal: [1]);
+        var second = board.Step("1", [Took1("Альфа"), Took1("Бета")], Gather, T0.AddSeconds(1), queue: 1)!;
+        Assert.Equal((Take, 2), (second.Step.Kind, second.Step.Quest));
+
+        // Оба взяты — к мобам один раз
+        QuestFacts Took2(string nick) => M(nick, [Q(Do, 1, row: 0), Q(Do, 2, row: 1)], journal: [1, 2]);
+        Assert.Equal((Do, 1), (board.Step("1", [Took2("Альфа"), Took2("Бета")], Gather, T0.AddSeconds(2), queue: 1)!.Step.Kind,
+            board.Current("1")!.Step.Quest));
+    }
+
+    // Второго задания у участника нет — он помогает, остальных у NPC не держит
+    [Fact]
+    public void Queue_AtNpc_MemberWithoutSecond_DoesNotHold()
+    {
+        var board = new TeamBoard();
+        board.Step("1", [M("Альфа", [AtNpc(Take, 1, 0), AtNpc(Take, 2, 1)]), M("Бета", [AtNpc(Take, 1, 0)])], Gather, T0, queue: 1);
+
+        var second = board.Step("1", [M("Альфа", [Q(Do, 1, row: 0), AtNpc(Take, 2, 1)], journal: [1]), M("Бета", [Q(Do, 1, row: 0)], journal: [1])],
+            Gather, T0.AddSeconds(1), queue: 1)!;
+        Assert.Equal(2, second.Step.Quest);
+        Assert.Equal(["Альфа"], second.Candidate.Needers);
+        Assert.Equal(TeamRoleKind.Help, second.RoleOf("Бета")!.Kind);
+
+        var hunt = board.Step("1", [M("Альфа", [Q(Do, 1, row: 0), Q(Do, 2, row: 1)], journal: [1, 2]), M("Бета", [Q(Do, 1, row: 0)], journal: [1])],
+            Gather, T0.AddSeconds(2), queue: 1)!;
+        Assert.Equal((Do, 1), (hunt.Step.Kind, hunt.Step.Quest));
+    }
+
+    // Дневное и с лимитом времени заранее не берём; сдать готовое у того же NPC — сдаём; начатый шаг «заодно» не сбивает
+    [Fact]
+    public void Queue_AtNpc_LaterNotTaken_ReadyHandedIn_StartedNotBroken()
+    {
+        var board = new TeamBoard();
+        board.Step("1", [M("Альфа", [AtNpc(Take, 1, 0)]), M("Бета", [AtNpc(Take, 1, 0)])], Gather, T0, queue: 1);
+        QuestFacts Daily(string nick) => M(nick, [Q(Do, 1, row: 0), AtNpc(Take, 2, 1) with { Later = true }], journal: [1]);
+        Assert.Equal(1, board.Step("1", [Daily("Альфа"), Daily("Бета")], Gather, T0.AddSeconds(1), queue: 1)!.Step.Quest);
+
+        var turnIn = new TeamBoard();
+        turnIn.Step("1", [M("Альфа", [AtNpc(TurnIn, 1, 0)], journal: [1]), M("Бета", [AtNpc(TurnIn, 1, 0)], journal: [1])], Gather, T0, queue: 1);
+        QuestFacts Ready(string nick) => M(nick, [Q(Take, 4, row: 1), AtNpc(TurnIn, 3, null)], journal: [3]);
+        var next = turnIn.Step("1", [Ready("Альфа"), Ready("Бета")], Gather, T0.AddSeconds(1), queue: 1)!;
+        Assert.Equal((TurnIn, 3), (next.Step.Kind, next.Step.Quest));
+        // Начатый шаг держится до конца: «заодно» выбирается только для нового шага
+        Assert.Equal(3, turnIn.Step("1", [Ready("Альфа"), Ready("Бета")], Gather, T0.AddSeconds(2), queue: 1)!.Step.Quest);
+    }
 }

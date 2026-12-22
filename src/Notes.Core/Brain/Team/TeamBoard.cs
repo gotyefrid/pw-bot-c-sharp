@@ -102,6 +102,9 @@ public sealed class TeamBoard
     /// </summary>
     public static readonly TimeSpan StartGrace = TimeSpan.FromSeconds(10);
 
+    /// <summary>Шаг у того же NPC, если его место не дальше, м (место NPC в справочнике у всех шагов одно).</summary>
+    public const float SameNpc = 5f;
+
     /// <summary>
     /// Столько смертей одного участника за <see cref="DeathWindow"/> — группа останавливается: встал в городе, задания ведут назад, а там
     /// убивают снова, и каждая смерть снимает опыт. Одна смерть — случайность, две подряд — неудачный бой, три за 15 мин — у места шага
@@ -291,8 +294,10 @@ public sealed class TeamBoard
             }
             else
             {
-                task = Start(group, top, members, now) with { Queue = queue };
-                started.Add(top.Step.Root);
+                // Прошлый шаг у NPC закончен — взять и сдать там же всё из очереди и сдать готовое: задания на одних мобах — за один поход
+                var next = queue is not null && same is null && task is { Step.Kind: not QuestStepKind.Do } was ? AtNpc(choice!, was.At, top) : top;
+                task = Start(group, next, members, now) with { Queue = queue };
+                started.Add(next.Step.Root);
             }
 
             task = Advance(task with { Asked = now }, members, gather, now);
@@ -517,6 +522,15 @@ public sealed class TeamBoard
         lock (_lock)
             return _waiting.TryGetValue(group, out var waiting) ? waiting : [];
     }
+
+    // Следующий шаг у того же NPC (место прошлого шага): сдать что угодно или взять строку очереди, кроме «заранее не брать»; лимит
+    // времени важнее; нет такого — шаг по очереди
+    private static TeamCandidate AtNpc(TeamChoice choice, Position npc, TeamCandidate top)
+        => top.Row == TeamRow.Timed ? top
+            : choice.Queue.FirstOrDefault(c => c.Step.At is { } at && at.HorizontalDistanceTo(npc) <= SameNpc
+                                               && (c.Step.Kind == QuestStepKind.TurnIn
+                                                   || c.Step.Kind == QuestStepKind.Take && !c.Step.Later && c.Row is TeamRow.Queued or TeamRow.Flush))
+              ?? top;
 
     private static TeamTask Start(string group, TeamCandidate candidate, IReadOnlyList<QuestFacts> members, DateTime now)
     {

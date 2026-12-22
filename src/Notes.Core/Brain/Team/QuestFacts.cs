@@ -34,6 +34,9 @@ public sealed record TeamStep(QuestStepKind Kind, int Quest, string Title, int R
     /// <summary>Каким по счёту звеном цепочки строки идёт задание (0 — первое): в строке раньше — самое раннее звено, отставший догоняет.</summary>
     public int Link { get; init; }
 
+    /// <summary>Заранее не брать (дневное или с лимитом времени): у NPC «заодно» его не берут, только своей очередью.</summary>
+    public bool Later { get; init; }
+
     public string What => Kind switch
     {
         QuestStepKind.Take => $"взять {Title}",
@@ -151,6 +154,7 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
                 journal.Any(q => q.Id == s.Quest.Id) && (s.Quest.TimeLimit > 0 || s.Quest.TimeLimitInside > 0), urgent(s.Quest))
             {
                 Part = part, Ready = ready(s), Queue = place?.Row, Link = place?.Link ?? 0,
+                Later = s.Quest.TimeLimit > 0 || s.Quest.TimeLimitInside > 0 || card(s.Quest.Id)?.Frequency is > 0,
                 // У места мира номера нет, пока перс в мире: участнику в подземелье он нужен — идти через выход
                 Map = s.Place?.Map ?? (s.Place?.At is not null && w.Map?.Id == GameFiles.GameMaps.WorldId ? GameFiles.GameMaps.WorldId : null),
                 Targets = left.Select(m => (int)m.Tid).ToList(),
