@@ -125,6 +125,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
             tab.WindowLog.Warning($"Браузер не открылся ({e.Message}) — откройте адрес сами: {url}");
+            _dialogs.Tell($"Страница заданий не открылась: {e.Message}. Адрес: {url}");
         }
     }
 
@@ -146,6 +147,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         catch (Exception e)
         {
             Selected.WindowLog.Warning($"Задания в браузере не открылись: {e.Message}");
+            _dialogs.Tell($"Страница заданий не запустилась: {e.Message}");
             return null;
         }
     }
