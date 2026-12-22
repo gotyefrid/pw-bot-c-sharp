@@ -317,15 +317,14 @@ public sealed partial class QuestBehavior
     {
         var queue = _queueRun!.Queue;
         var w = c.World;
-        var offers = (QuestOffers.Takeable(w, c.Executor.Control.Calls.QuestChecks, c.Settings.Quests, out _) ?? []).Where(q => q.GiverNpc != 0).ToList();
+        // Кандидаты по уровню после проверки игры; «не брать» не выкидываем здесь — его причину покажет автосбор
+        var offers = QuestOffers.Takeable(w, c.Executor.Control.Calls.QuestChecks, new Settings.QuestSettings { SkipNames = [] }, out _) ?? [];
         var mines = _guide.Mines?.Invoke() ?? MineSources.Empty;
-        var plan = QuestPlanner.Plan(w, quests, offers, Card,
-            (card, at) => QuestPlaces.Of(card, _guide.Points, mines, at, w.MapFolder, w.Host.Level), w.Host.Position, _reached);
-        var links = QuestQueue.LinksOf(_guide.Chains?.Invoke(), w.Host.Class, _chosen);
-        var fill = QuestAutoFill.Fill(plan,
-            q => QuestAutoFill.Why(q, c.Settings.Quests, WhereOf(q.Id), queue.Stuck.TryGetValue(q.Id, out var stuck) && stuck.Until is null),
-            id => links(new QuestQueueRow(id, true)), queue.State.Rows.SelectMany(links).ToHashSet(), id => ParentOf(c, id));
-        var added = QuestAutoFill.Gather(queue, fill, links, LinkTitle, c.Now);
+        var chains = _guide.Chains?.Invoke();
+        var fill = QuestAutoFill.Collect(new GatherFacts(w, quests, offers, Card,
+            (card, at) => QuestPlaces.Of(card, _guide.Points, mines, at, w.MapFolder, w.Host.Level), c.Settings.Quests, WhereOf, queue, chains, _chosen)
+            { Reached = _reached });
+        var added = QuestAutoFill.Gather(queue, fill, QuestQueue.LinksOf(chains, w.Host.Class, _chosen), LinkTitle, c.Now);
         c.Log.Info($"Очередь: {QuestAutoFill.Text(queue.Gathered!)}");
         return added;
     }

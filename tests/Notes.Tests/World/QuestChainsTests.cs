@@ -214,4 +214,15 @@ public class QuestChainsTests
 
         Assert.Equal([5], chains.Path(5, null, None).Links);
     }
+
+    [Fact]
+    public void Choice_names_branches_of_unchosen_fork_only()
+    {
+        // После 1 — 2 → 4 и 3 → 5; 6 — после 2 без развилки
+        var chains = new QuestChains([L(1), L(2, previous: [1]), L(3, previous: [1]), L(4, previous: [2]), L(5, previous: [3]), L(6, previous: [4])]);
+
+        Assert.Equal([2, 3], chains.Choice(2, null, new HashSet<int> { 1 }));
+        Assert.Null(chains.Choice(2, null, new HashSet<int> { 1, 3 }));
+        Assert.Null(chains.Choice(6, null, new HashSet<int> { 1 }));
+    }
 }

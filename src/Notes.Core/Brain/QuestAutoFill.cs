@@ -13,6 +13,19 @@ public sealed record QuestSkip(int Id, string Name, string Why);
 /// <summary>Что собрал автосбор: строки по порядку и что пропустил.</summary>
 public sealed record QuestFill(IReadOnlyList<QuestQueueRow> Rows, IReadOnlyList<QuestSkip> Skipped);
 
+/// <summary>
+/// Откуда автосбор берёт задания и чем отсеивает — одно для бота и кнопки страницы. <see cref="Offers"/> — что можно взять: у бота —
+/// кандидаты по уровню после проверки игры, у кнопки — «Доступные» игры (из потока окна игру не зовём); «не брать» в них не выкинуто —
+/// причину покажем. <see cref="Chosen"/> — сданные и взятые (выбор на развилках).
+/// </summary>
+public sealed record GatherFacts(WorldState World, IReadOnlyList<QuestInfo> Taken, IReadOnlyList<QuestInfo> Offers, Func<int, QuestCard?> Card,
+    Func<QuestCard, Position, IReadOnlyList<QuestPlace>> Places, QuestSettings Rules, Func<int, QuestWhere?> Where, QuestQueue Queue,
+    QuestChains? Chains, ICollection<int> Chosen)
+{
+    /// <summary>«Дойти до места», где уже побывали (у бота); страница — null.</summary>
+    public ICollection<int>? Reached { get; init; }
+}
+
 /// <summary>Последний автосбор (для страницы): когда, сколько строк добавил и что не взял.</summary>
 public sealed record QuestGather(DateTime At, int Added, IReadOnlyList<QuestSkip> Skipped);
 
@@ -23,6 +36,28 @@ public sealed record QuestGather(DateTime At, int Added, IReadOnlyList<QuestSkip
 /// </summary>
 public static class QuestAutoFill
 {
+    /// <summary>
+    /// Собрать по фактам (<see cref="GatherFacts"/>): план по взятым и тем, что можно взять (выдаёт NPC), строки и причины пропуска,
+    /// включая «развилка — выбираете вы»: задание из цепочки, в которой ещё не выбрана ветка (ни одна не сдана и не взята).
+    /// </summary>
+    public static QuestFill Collect(GatherFacts f)
+    {
+        var w = f.World;
+        var offers = f.Offers.Where(q => q.GiverNpc != 0 && f.Taken.All(t => t.Id != q.Id)).GroupBy(q => q.Id).Select(g => g.First()).ToList();
+        var plan = QuestPlanner.Plan(w, f.Taken, offers, f.Card, f.Places, w.Host.Position, f.Reached);
+        var links = QuestQueue.LinksOf(f.Chains, w.Host.Class, f.Chosen);
+        IReadOnlyList<int> ChainOf(int id) => links(new QuestQueueRow(id, true));
+        string Title(int id) => f.Card(id)?.Quest is { } q ? QuestPlanner.Title(q) : $"задание {id}";
+        string? Fork(QuestInfo q)
+            => f.Chains is { } chains && ChainOf(q.Id).Where(l => !f.Chosen.Contains(l)).Select(l => chains.Choice(l, w.Host.Class, f.Chosen))
+                    .FirstOrDefault(b => b is not null) is { } branches
+                ? $"развилка — выбираете вы: {string.Join(" или ", branches.Select(Title))}"
+                : null;
+        return Fill(plan,
+            q => Why(q, f.Rules, f.Where(q.Id), f.Queue.Stuck.TryGetValue(q.Id, out var stuck) && stuck.Until is null) ?? Fork(q),
+            ChainOf, f.Queue.State.Rows.SelectMany(links).ToHashSet(), id => f.Taken.FirstOrDefault(t => t.Id == id));
+    }
+
     /// <param name="plan">План без очереди: взятые и доступные (как без правил игрока).</param>
     /// <param name="why">Почему задание не берём (<see cref="Why"/>); null — берём.</param>
     /// <param name="chainOf">Звенья цепочки задания (одно — не в цепочке).</param>
@@ -89,7 +124,7 @@ public static class QuestAutoFill
     /// <summary>Итог автосбора одной строкой: сколько добавлено и сколько не взято по каким причинам.</summary>
     public static string Text(QuestGather gather)
     {
-        var why = gather.Skipped.GroupBy(s => s.Why.StartsWith("другая локация") ? "другая локация" : s.Why)
+        var why = gather.Skipped.GroupBy(s => s.Why.StartsWith("другая локация") ? "другая локация" : s.Why.StartsWith("развилка") ? "развилка — выбираете вы" : s.Why)
             .Select(g => $"{g.Key} — {g.Count()}").ToList();
         return (gather.Added > 0 ? $"Собрано строк: {gather.Added}" : "Собрать нечего")
                + (why.Count > 0 ? $"; не взяты: {string.Join(", ", why)}" : "");

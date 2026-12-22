@@ -492,6 +492,8 @@ internal static class WorldCommands
                 Console.WriteLine($"    сбоку: {Mark(side)}{side} «{Name(side)}»");
             foreach (var branch in chain.Branches)
                 Console.WriteLine($"    ветка: {Mark(branch)}{branch} «{Name(branch)}»");
+            if (chains.Choice(id, world.Host.Class, done.Concat(taken).ToHashSet()) is { } choice)
+                Console.WriteLine($"    ветка развилки, выбирает игрок: {string.Join(" или ", choice.Select(b => $"{b} «{Name(b)}»"))}");
         }
         return 0;
     }

@@ -58,6 +58,18 @@ public sealed class QuestChains
     /// <summary>Такое задание есть в полной таблице игры.</summary>
     public bool Exists(int id) => _all.Contains(id);
 
+    /// <summary>
+    /// Задание — ветка развилки, где выбор не сделан (ни одна ветка не сдана и не взята — <paramref name="chosen"/>): ветки развилки;
+    /// иначе null. Выбирает игрок: автосбор такое задание не ставит.
+    /// </summary>
+    public IReadOnlyList<int>? Choice(int id, int? cls, ICollection<int> chosen)
+    {
+        foreach (var before in Before(id, cls))
+            if (Path(before, cls, chosen) is { End: QuestChainEnd.Fork } path && path.Branches.Contains(id) && !path.Branches.Any(chosen.Contains))
+                return path.Branches;
+        return null;
+    }
+
     private void Link(int from, int to)
     {
         if (from == to)

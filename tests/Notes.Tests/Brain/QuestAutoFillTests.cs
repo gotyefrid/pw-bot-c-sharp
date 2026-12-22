@@ -63,4 +63,25 @@ public class QuestAutoFillTests
         Assert.Equal([99, 10], queue.State.Rows.Select(r => r.Id));
         Assert.Equal("Собрано строк: 1; не взяты: место неизвестно — 1", QuestAutoFill.Text(queue.Gathered!));
     }
+
+    // Развилка: 1 сдано, после него ветки 2 → 4 и 3 → 5 (обе продолжаются) — выбирает игрок: автосбор не ставит ни одну, причина видна
+    [Fact]
+    public void Fork_branches_are_not_gathered_until_player_chooses()
+    {
+        var chains = new QuestChains([new QuestLink(1, 0, [], 0, []), new QuestLink(2, 0, [1], 0, []), new QuestLink(3, 0, [1], 0, []),
+            new QuestLink(4, 0, [2], 0, []), new QuestLink(5, 0, [3], 0, [])]);
+        var cards = new[] { Q(2), Q(3) }.ToDictionary(q => q.Id, q => new QuestCard(q) { ByNpc = true });
+        GatherFacts Facts(params QuestInfo[] taken) => new(new Notes.Tests.Fakes.FakeWorld().Snapshot(), taken, [Q(2), Q(3)],
+            id => cards.TryGetValue(id, out var c) ? c : null, (_, _) => [], new QuestSettings { SkipNames = [] }, _ => QuestWhere.World,
+            new QuestQueue(), chains, new HashSet<int>(taken.Select(t => t.Id).Append(1)));
+
+        var fill = QuestAutoFill.Collect(Facts());
+
+        Assert.Empty(fill.Rows);
+        Assert.All(fill.Skipped, s => Assert.Equal("развилка — выбираете вы: «З2» или «З3»", s.Why));
+        Assert.Equal([2, 3], fill.Skipped.Select(s => s.Id).OrderBy(i => i));
+        Assert.Equal("Собрать нечего; не взяты: развилка — выбираете вы — 2", QuestAutoFill.Text(new QuestGather(DateTime.UtcNow, 0, fill.Skipped)));
+        // Игрок взял ветку 2 — выбор сделан: она в очереди
+        Assert.Contains(QuestAutoFill.Collect(Facts(Q(2))).Rows, r => r.Id == 2);
+    }
 }
