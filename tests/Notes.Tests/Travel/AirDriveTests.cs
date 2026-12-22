@@ -1171,6 +1171,20 @@ public class AirDriveTests
     }
 
     [Fact]
+    public void TakesOffUnderLowCanopyAndFliesOutFromUnderIt()
+    {
+        // Стоит под навесом в 2 м над землёй: взлетел (на метр — выше навес не пускает), вышел из-под навеса вбок и долетел (а не
+        // «начало в теле»)
+        var canopy = Bricks.Box(-3, -3, 202, 3, 3, 202.4f);
+        var body = new AirBody(new Position(0, 200, 0), 200) { Unseen = p => Math.Abs(p.X) < 3.5f && Math.Abs(p.Y) < 3.5f && p.Height > 201.05f };
+        var drive = new AirDrive(Nav(canopy), Bricks.Flat(200, canopy), new Position(60, 210, 0), new DriveOptions { Air = new AirCosts() },
+            background: false);
+        var (state, _, _, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.DoesNotContain("Застрял", log);
+    }
+
+    [Fact]
     public void StuckPlaceIsAvoidedByNextFlightToo()
     {
         // Поход кончился «застрял», поведение начинает новый с той же картой — он сразу обходит место

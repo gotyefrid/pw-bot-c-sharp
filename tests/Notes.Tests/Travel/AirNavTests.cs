@@ -174,6 +174,21 @@ public class AirNavTests
     }
 
     [Fact]
+    public void StartUnderLowCanopyLeavesItThenFlies()
+    {
+        // Перс под навесом 6×6 в 2 м над землёй: в 3 м места для тела нет. Путь — из-под навеса вбок (под ним, не сквозь) к ближайшему
+        // свободному месту не дальше 8 м и оттуда к цели, а не «начало в теле»
+        var canopy = Bricks.Box(-3, -3, 202, 3, 3, 202.4f);
+        var nav = Nav(canopy);
+        var route = nav.FindPath(P(0, 200, 0), P(100, 210, 0), [], new AirCosts());
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        var (from, start) = (route.Points[0].At, route.Points[1].At);
+        Assert.InRange(from.HorizontalDistanceTo(start), 3.01f, 8);
+        Assert.True(nav.Free(start.X, start.Height, start.Y), $"{start}");
+        Assert.True(start.Height < 202, $"сквозь навес: {start}");
+    }
+
+    [Fact]
     public void KeepsOnlyRecentQuadMaps()
     {
         // 17 квадратов подряд: в памяти — 16 недавних, первый вытеснен и строится снова; недавний — нет

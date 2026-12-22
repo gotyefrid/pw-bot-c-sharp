@@ -51,7 +51,7 @@ public sealed record AirCosts
 
     /// <summary>
     /// Цель под телом (под навесом лодки 1.3.6 — 2,2 м до навеса): в <see cref="EndReach"/> места нет — ближайшее свободное не дальше
-    /// стольких м, путь до него («ближе нельзя»), м.
+    /// стольких м, путь до него («ближе нельзя»), м. Начало под телом — так же: из-под него к свободному месту и оттуда путь.
     /// </summary>
     public float NearReach { get; init; } = 8f;
 
@@ -161,8 +161,10 @@ public sealed class AirNav
         var clock = Stopwatch.StartNew();
         costs = Effective(from, to, costs);
         var search = new Search(this, from, to, WithStuck(mobs, costs), costs);
-        if (Snap(from, costs.EndReach) is not { } start)
-            return Done(NavRoute.Fail(NavRouteStatus.StartOff, "начало в теле: свободного места рядом нет"));
+        // Под низким навесом места для тела рядом нет — выйти из-под него к свободному месту не дальше NearReach (отрезок — тело без
+        // запаса, под навесом, не сквозь) и оттуда лететь, а не идти пешком весь путь
+        if ((Snap(from, costs.EndReach) ?? Snap(from, costs.NearReach)) is not { } start)
+            return Done(NavRoute.Fail(NavRouteStatus.StartOff, $"начало в теле: свободного места ближе {costs.NearReach:0} м нет"));
         var status = NavRouteStatus.Found;
         var reason = "";
         if (Snap(to, costs.EndReach) is not { } goal)
