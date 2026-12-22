@@ -528,4 +528,103 @@ public class TeamBoardTests
         Assert.Null(board.Step("1", [Ahead("Альфа", after), Ahead("Бета", after)], Gather, after, [gone], wait, queue: 1));
         Assert.Equal("Гамма не вернулся за 2 мин, группа стоит", board.Stopping("1", after));
     }
+
+    // Шаг очереди, начатый группой: две строки, первая — у всех, кроме того, что сказано
+    private static TeamTask? Row(TeamBoard board, double seconds, QuestFacts a, QuestFacts b, int queue = 1) => board.Step("1", [a, b], Gather, T0.AddSeconds(seconds), queue: queue);
+
+    private static readonly TeamStep Second = Q(TurnIn, 2, row: 1) with { At = new Position(500, 0, 0) };
+
+    // Чем может мигнуть отметка у одного: шаг пропал (взято, а подзадания нет; «можно взять» на миг ответило «нельзя») или откатился
+    public static TheoryData<string> Blinks() => new("сдать: взято, а шага нет", "сдать: цель не набрана", "взять: журнал полон", "выполнить: журнала нет", "сдать: шаг не готов");
+
+    private static (TeamStep Step, Func<string, QuestFacts> Ok, Func<string, QuestFacts> Bad) Blink(string kind)
+    {
+        QuestFacts Need(string nick, TeamStep step, int[] journal) => M(nick, [step, Second], journal: journal) with { Links = new Dictionary<int, (int, int)> { [0] = (0, 1), [1] = (0, 2) } };
+        var (turnIn, take, work) = (Q(TurnIn, 1, row: 0), Q(Take, 1, row: 0), Q(Do, 1, row: 0));
+        QuestFacts Gone(string nick, int[] journal, uint? code = null) => Need(nick, Second, journal) with { Steps = [Second], Refused = code is { } c ? new Dictionary<int, uint> { [1] = c } : [] };
+        return kind switch
+        {
+            "сдать: взято, а шага нет" => (turnIn, n => Need(n, turnIn, [1, 2]), n => Gone(n, [1, 2])),
+            "сдать: цель не набрана" => (turnIn, n => Need(n, turnIn, [1, 2]), n => Need(n, work, [1, 2])),
+            "взять: журнал полон" => (take, n => Need(n, take, [2]), n => Gone(n, [2], code: 5)),
+            "выполнить: журнала нет" => (work, n => Need(n, work, [1, 2]), n => Gone(n, [], code: 5)),
+            _ => (turnIn, n => Need(n, turnIn, [1, 2]), n => Need(n, turnIn with { Ready = false }, [1, 2])),
+        };
+    }
+
+    // Начатый шаг мигнул у одного (и даже у всех) — держим; вернулся — тот же шаг; нет его 3 с подряд — причина настоящая, уходят все
+    [Theory]
+    [MemberData(nameof(Blinks))]
+    public void Queue_StepBlinks_KeptThreeSeconds(string kind)
+    {
+        var (step, ok, bad) = Blink(kind);
+        var board = new TeamBoard();
+        void Same(TeamTask? task) => Assert.Equal((1, step.Kind, T0), (task!.Step.Quest, task.Step.Kind, task.Since));
+        Same(Row(board, 0, ok("Альфа"), ok("Бета")));
+
+        Same(Row(board, 1, ok("Альфа"), bad("Бета")));
+        Assert.Empty(board.Blocked("1"));
+        Same(Row(board, 2, bad("Альфа"), bad("Бета")));
+        Same(Row(board, 3.5, ok("Альфа"), bad("Бета")));
+        // Вернулся — счёт с нуля
+        Same(Row(board, 3.8, ok("Альфа"), ok("Бета")));
+        Same(Row(board, 5, ok("Альфа"), bad("Бета")));
+        Same(Row(board, 7.5, ok("Альфа"), bad("Бета")));
+
+        var next = Row(board, 8.1, ok("Альфа"), bad("Бета"));
+        Assert.NotEqual((1, step.Kind), (next!.Step.Quest, next.Step.Kind));
+    }
+
+    // Закончили все — ждать нечего: следующий шаг сразу
+    [Fact]
+    public void Queue_StepDoneByAll_NextAtOnce()
+    {
+        var board = new TeamBoard();
+        QuestFacts F(string nick, TeamStep? step, params int[] journal) => M(nick, step is null ? [Second] : [step, Second], journal: journal);
+        var (take, work, turnIn) = (Q(Take, 1, row: 0), Q(Do, 1, row: 0), Q(TurnIn, 1, row: 0));
+        TeamTask? Both(double at, TeamStep? step, params int[] journal) => Row(board, at, F("Альфа", step, journal), F("Бета", step, journal));
+        Assert.Equal(Take, Both(0, take, 2)!.Step.Kind);
+        Assert.Equal(Do, Both(1, work, 1, 2)!.Step.Kind);
+        Assert.Equal(TurnIn, Both(2, turnIn, 1, 2)!.Step.Kind);
+        Assert.Equal(2, Both(3, null, 2)!.Step.Quest);
+    }
+
+    // Не ждут: лимит времени у другого задания и правка очереди игроком
+    [Fact]
+    public void Queue_StepBlinks_TimedAndPlayerEdit_AtOnce()
+    {
+        var (_, ok, bad) = Blink("сдать: взято, а шага нет");
+        var board = new TeamBoard();
+        Row(board, 0, ok("Альфа"), ok("Бета"));
+        var timed = Q(TurnIn, 3, row: 2) with { Timed = true };
+        QuestFacts WithTimed(QuestFacts f) => f with { Steps = [.. f.Steps, timed], Journal = [.. f.Journal, 3] };
+        Assert.Equal(3, Row(board, 1, WithTimed(ok("Альфа")), WithTimed(bad("Бета")))!.Step.Quest);
+
+        board = new TeamBoard();
+        Row(board, 0, ok("Альфа"), ok("Бета"));
+        Assert.Equal(2, Row(board, 1, ok("Альфа"), bad("Бета"), queue: 2)!.Step.Quest);
+    }
+
+    // Начатое задание с лимитом мигнуло — его тоже держим, хотя сверху другое с лимитом
+    [Fact]
+    public void Queue_TimedStepBlinks_KeptOverOtherTimed()
+    {
+        var board = new TeamBoard();
+        TeamStep T(int quest, int row) => Q(TurnIn, quest, row) with { Timed = true };
+        QuestFacts F(string nick, params TeamStep[] steps) => M(nick, steps, journal: [1, 2]);
+        Row(board, 0, F("Альфа", T(1, 0), T(2, 1)), F("Бета", T(1, 0), T(2, 1)));
+        Assert.Equal(1, Row(board, 1, F("Альфа", T(1, 0), T(2, 1)), F("Бета", T(2, 1)))!.Step.Quest);
+    }
+
+    // Один вылетел, у оставшегося шаг мигнул — начатое не бросаем: нового группа без вылетевшего не начнёт
+    [Fact]
+    public void Queue_StepBlinks_WhileWaitingLost_Kept()
+    {
+        var (_, ok, bad) = Blink("сдать: взято, а шага нет");
+        var board = new TeamBoard();
+        Row(board, 0, ok("Альфа"), ok("Бета"));
+        TeamTask? Alone(double at, QuestFacts a) => board.Step("1", [a], Gather, T0.AddSeconds(at), [new TeamAbsent("Бета", "нет на связи")], TimeSpan.FromMinutes(10), queue: 1);
+        Assert.Equal(1, Alone(1, bad("Альфа"))!.Step.Quest);
+        Assert.Equal(1, Alone(2, ok("Альфа"))!.Step.Quest);
+    }
 }

@@ -221,4 +221,36 @@ public partial class QuestBehaviorTeamTests
 
         Assert.All(_members, m => Assert.Contains("accept-task 1310", m.Actions.Calls));
     }
+
+    // Подзадания: у одного на ход (и на 2 с) в журнале есть само задание, но нет подзадания — группа не уходит к другой строке
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(2, 8)]
+    [InlineData(3, 1)]
+    [InlineData(4, 8)]
+    public void Queue_Group_TurnIn_PartMissingForMoment_NoTurnAround(int seed, int rounds)
+    {
+        var run = new HandIn(new Random(seed));
+        var queue = HandInGroup(run, [(1300, Elder), (1310, Keeper)], parts: true);
+        QuestInfo? part = null;
+        var from = -1;
+        run.Before = (round, m) =>
+        {
+            if (m.World.Name != "Дзета")
+                return;
+            if (from < 0 && _team.Current("1") is not null && m.World.Quests!.FirstOrDefault(q => q.Id == 1301) is { } has)
+            {
+                (from, part) = (round, has);
+                m.World.Quests = m.World.Quests!.Where(q => q.Id != 1301).ToList();
+            }
+            else if (part is not null && round >= from + rounds)
+            {
+                m.World.Quests = [.. m.World.Quests!, part];
+                part = null;
+            }
+        };
+        Play(run, new Reply(6), () => queue.State.Rows.Count == 0);
+
+        AssertTogether(run, 1301, 1311);
+    }
 }
