@@ -32,6 +32,15 @@ public sealed record QueueFacts(QuestQueue Queue, QuestChains? Chains, int? Clas
     /// <summary>Ступень культивации персонажа (<see cref="WorldState.Status"/>): код игры 14 — «никогда» или «подрастёт»; null — не прочитана.</summary>
     public int? Status { get; init; }
 
+    /// <summary>Ход цели <see cref="Progress"/>, когда всё набрано: ровно эта строка (в остальных — названия предметов, там бывает «готов»).</summary>
+    public const string ReadyText = "готов к сдаче";
+
+    /// <summary>
+    /// Взятое задание <paramref name="id"/> готово к сдаче: ход цели — ровно <see cref="ReadyText"/>; хода нет — у «поговорить» (считать
+    /// нечего, взято — значит готово).
+    /// </summary>
+    public bool Ready(int id) => Progress?.Invoke(id) is { } progress ? progress == ReadyText : Card(id)?.Quest.Goal == QuestGoals.Talk;
+
     /// <summary>Проваленные (отметка в списке сданных) — для клетки «провалено».</summary>
     public ISet<int> Failed { get; init; } = new HashSet<int>();
 
@@ -120,7 +129,7 @@ public static class QueueJson
         var (shortText, shortTone) = kind switch
         {
             "stuck" => ("застряла", "red"),
-            "queued" when taken != 0 && (progress?.StartsWith("готов") ?? f.Card(taken)?.Quest.Goal == QuestGoals.Talk) => ("готово к сдаче", "ok"),
+            "queued" when taken != 0 && f.Ready(taken) => ("готово к сдаче", "ok"),
             "queued" when progress is not null && System.Text.RegularExpressions.Regex.Match(progress, @"(\d+) из (\d+)") is { Success: true } m
                 => ($"взято {m.Groups[1].Value}/{m.Groups[2].Value}", "warn"),
             "queued" when taken != 0 => ("взято", ""),
@@ -313,7 +322,7 @@ public static class QueueJson
         var inQueue = f.Queue.State.Rows.SelectMany(r => PathOf(f, r)?.Links ?? [r.Id]).ToHashSet();
         var chosen = new HashSet<int>(f.Done.Concat(f.Taken));
         // Взятое готово к сдаче: ход цели «готов…» или «поговорить» (считать нечего)
-        bool Ready(QuestInfo q) => f.Progress?.Invoke(q.Id)?.Contains("готов") == true || q.Goal == QuestGoals.Talk;
+        bool Ready(QuestInfo q) => f.Ready(q.Id) || f.Progress?.Invoke(q.Id) is null && q.Goal == QuestGoals.Talk;
         JObject Item(QuestInfo q)
         {
             var item = new JObject { ["id"] = q.Id, ["name"] = Name(q), ["other"] = f.Elsewhere(q.Id), ["cat"] = Cat(f.Card(q.Id)) };

@@ -222,7 +222,8 @@
   /* Колонки участников группы в «Очереди»: шапка с никами и клетка на участника у каждой строки */
   .qcrew,.qcells{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:4px}
   .qcrew{margin:0 13px 6px 41px;font-size:11px;font-weight:600;color:var(--muted)}
-  .qcrew.out{margin:8px 0 2px}
+  /* «Не в очереди» — колонки там же, где у очереди: отступы подобраны по странице (рамки и поля блоков разные) */
+  .qcrew.out{margin:8px 13px 2px 41px}
   .qcrew span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .qcrew small{display:block;font-weight:400}
   .qcells{margin:6px 12px 8px 40px}
@@ -233,10 +234,11 @@
   .tipbox{position:fixed;z-index:50;max-width:360px;padding:6px 8px;border-radius:6px;background:var(--ink);color:var(--card);font-size:12px;
           line-height:1.35;pointer-events:none;box-shadow:0 4px 14px rgba(0,0,0,.25);white-space:pre-line}
   .qcell .cn{display:none}
-  .li .qcells{margin:6px 0 0 0;grid-column:1/-1}
+  .li .qcells{margin:6px 13px 0 41px;grid-column:1/-1}
   @media (max-width:700px){
     .qcrew{display:none}
     .qcells{grid-template-columns:repeat(auto-fill,minmax(130px,1fr));margin-left:12px}
+    .li .qcells{margin:6px 0 0}
     .qcell .cn{display:block;color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   }
 

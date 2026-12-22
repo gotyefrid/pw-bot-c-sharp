@@ -311,4 +311,23 @@ public class QueueJsonTests
         Assert.Equal(("взято", ""), Short(QueueJson.Status(Facts(), row)));
         Assert.Equal(("готово к сдаче", "ok"), Short(QueueJson.Status(Facts() with { Progress = _ => "готов к сдаче" }, row)));
     }
+
+    // Из игры (1.4.6): у «Магия готов» цель — предмет «Формулы племени готов» ×1. «Готов» в названии предмета — не готовность:
+    // готово к сдаче только при ходе цели ровно «готов к сдаче», и на странице, и в клетке
+    [Fact]
+    public void Ready_is_exact_not_word_in_item_name()
+    {
+        var magic = new QuestInfo(13926, "Магия готов", 0, QuestGoals.Collect, 100, [], []);
+        _cards[13926] = new QuestCard(magic);
+        _taken.Add(13926);
+        var notYet = Facts() with { Progress = _ => "Формулы племени готов: 0 из 1" };
+
+        var done = Facts() with { Progress = _ => QueueFacts.ReadyText };
+        Assert.Null(QueueJson.Outside(notYet, [], [magic]).Taken[0]!["ready"]);
+        Assert.True((bool?)QueueJson.Outside(done, [], [magic]).Taken[0]!["ready"]);
+
+        Add(13926, chain: false);
+        Assert.Equal(("взято 0/1", "warn"), Short(QueueJson.Status(notYet, _queue.State.Rows[0])));
+        Assert.Equal(("готово к сдаче", "ok"), Short(QueueJson.Status(done, _queue.State.Rows[0])));
+    }
 }

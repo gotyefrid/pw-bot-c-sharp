@@ -433,7 +433,7 @@ internal static class QuestPageState
             all &= have >= i.Need;
             parts.Add($"{lookup.Name(i.Tid)}: {Math.Min(have, i.Need)} из {i.Need}");
         }
-        return parts.Count == 0 ? null : all ? "готов к сдаче" : string.Join(", ", parts);
+        return parts.Count == 0 ? null : all ? QueueFacts.ReadyText : string.Join(", ", parts);
     }
 
     // Факты участников без бота: план по правилам каждого («не брать» — свой)
