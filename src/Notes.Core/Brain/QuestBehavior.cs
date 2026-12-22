@@ -249,6 +249,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private string? _teamLine;
     // Группа, которой уже сказали в лог «не общих заданий N» (одна строка на запуск)
     private string? _uncommonTold;
+    // Отложенное группой (TeamBoard.Blocked), что уже написали в лог: строка — при появлении, а не каждый ход
+    private HashSet<string> _blockedTold = [];
     // Ход шага «выполнить» группы (задание, моя роль, ведущий) — что писали в лог; шаг группы на прошлом ходу — для «выполнено у всех»
     private string? _progressLine;
     private (int Root, QuestStepKind Kind)? _teamStepWas;
@@ -1169,11 +1171,16 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             onlyUncommon = waits.All(r => uncommon.Any(u => u.Root == r));
         }
         // Отложенное у всей группы (кто-то не может) в одиночку не делаем; на странице у строки — кто и почему
-        if (_team.Blocked(group) is { Count: > 0 } blocked)
+        var blocked = _team.Blocked(group);
+        if (blocked.Count > 0)
         {
             _groupWaits.UnionWith(_facts.Steps.Where(s => blocked.Any(b => b.Root == s.Root)).Select(s => s.Quest));
             BlockedNotes(c, blocked);
         }
+        // Почему группа отложила задание (и могла уйти к другой строке) — в лог при появлении: иначе видно только на странице
+        foreach (var why in blocked.Select(b => b.Why).Where(w => !_blockedTold.Contains(w)))
+            c.Log.Info($"Группа {group}: {why}");
+        _blockedTold = blocked.Select(b => b.Why).ToHashSet();
 
         var line = task is null ? _hold is { } hold ? hold.Joining ? $"жду, пока все войдут в задания: {string.Join(", ", hold.Lost.Select(l => l.Nick))}"
                 : $"жду выпавших: {hold.Names} — новый шаг не начинаю, жду до {hold.Until.ToLocalTime():HH:mm}"

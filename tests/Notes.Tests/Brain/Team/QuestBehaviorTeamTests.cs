@@ -1315,6 +1315,8 @@ public class QuestBehaviorTeamTests
 
         Assert.Null(_team.Current("1"));
         Assert.Contains("Бета: мал уровень", queue.Notes[1204]);
+        // И в лог — один раз, при появлении
+        Assert.Single(alpha.Log, e => e.Message.StartsWith("Группа 1: «Мотыльки»: отложено у всей группы — Бета: мал уровень"));
     }
 
     // Культивация (код 14): ступень ниже нужной — подрастёт, строку откладывают все; не ниже (другая ветка) — никогда, он помогает
@@ -1470,6 +1472,7 @@ public class QuestBehaviorTeamTests
         Assert.True(handed.FindLastIndex(h => h.Quest == 1204) < handed.FindIndex(h => h.Quest == 1310),
             string.Join(", ", handed.Select(h => $"{h.Nick} {h.Quest}")) + "\n" + string.Join("\n", _members.SelectMany(m => m.Log.Select(e => $"{e.Time:ss.fff} {m.World.Name} {e.Message}")).Where(l => l.Contains("Группа") || l.Contains("Сдал") || l.Contains("Задания:")).OrderBy(l => l)));
         Assert.All(steps, q => Assert.Equal(1204, q));
+        Assert.DoesNotContain(_members.SelectMany(m => m.Log), e => e.Message.Contains("отложено у всей группы"));
         for (var i = 0; i < 4; i++)
             Round();
         Assert.Empty(queue.State.Rows);
