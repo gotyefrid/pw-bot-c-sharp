@@ -93,6 +93,8 @@ public sealed class AirDrive : IDrive
     private const int MaxHangSteps = 2;
     // Поиск пути падал с ошибкой столько раз подряд — «не долететь» (иначе строка в лог раз в секунду, а перс висит до срока)
     private const int MaxPlanErrors = 3;
+    // Конец пути «не уложился»: ответа поиска отсюда ждать не дольше этого
+    public static readonly TimeSpan EndWait = TimeSpan.FromSeconds(10);
     // Новый путь лучше старого, если дешевле на столько (доля) и метров
     private const float BetterShare = 0.1f, BetterBy = 5f;
     // Та же команда — ближе этого к посланной, м
@@ -145,6 +147,11 @@ public sealed class AirDrive : IDrive
     private int _next;
     private Task<(NavRoute Route, float? Old)>? _plan;
     private DateTime _nextPlan, _planAt;
+    // Откуда спрошен идущий поиск; последний ответ к этой цели — откуда спрошен, как кончился, почему; с какого времени висим в конце
+    // пути «не уложился» в ожидании ответа отсюда
+    private Position _planFrom;
+    private (Position From, NavRouteStatus Status, string Reason)? _answer;
+    private DateTime? _atEnd;
     // Ответ ищется от места, где висели до «напрямик», — не брать, искать заново отсюда
     private bool _planStale;
     // Напрямик (карта строится) упёрся: висим и ждём ответ поиска, «напрямик» заново не берём, застревание не считаем
@@ -403,11 +410,24 @@ public sealed class AirDrive : IDrive
 
         if (Collect(now, at, host) is { } failed)
             return failed;
-        // Долетел до конца пути «поиск не уложился» (до лучшего места), а поиск и отсюда не укладывается — лётом не долететь: поведение
-        // сядет и пойдёт пешком (сетка на земле знает входы), а не висеть здесь до шести застреваний
+        // Долетел до конца пути «поиск не уложился» (до лучшего места) — висеть и спросить поиск отсюда (идущий от другого места —
+        // дождаться и спросить снова). Отсюда тоже не полный путь — лётом не долететь: поведение сядет и пойдёт пешком (сетка на земле
+        // знает входы), а не висеть здесь до шести застреваний. Полный — его возьмёт Collect. Ответа нет EndWait — тоже «не долететь»
         if (_route is { Status: NavRouteStatus.TooLong } partial && _next >= partial.Points.Count - 1
-            && at.DistanceTo(partial.Points[partial.Points.Count - 1].At) <= PointReached)
-            return Finish(DriveStatus.Failed, $"не долететь: {partial.Reason}", host);
+            && partial.Points[partial.Points.Count - 1].At is var end && at.DistanceTo(end) <= PointReached)
+        {
+            if (_answer is { } answer && answer.From.DistanceTo(at) <= PointReached && answer.Status != NavRouteStatus.Found)
+                return Finish(DriveStatus.Failed, $"не долететь: {answer.Reason}", host);
+            _atEnd ??= now;
+            if (now - _atEnd.Value >= EndWait)
+                return Finish(DriveStatus.Failed, $"не долететь: {partial.Reason}; поиск отсюда не ответил за {EndWait.TotalSeconds:0} с", host);
+            if (_plan is null)
+                _force = true;
+            Plan(now, at);
+            Send(new DriveCommand(DriveMove.Fly, end));
+            return Emit();
+        }
+        _atEnd = null;
         Plan(now, at);
         if (_route is null)
         {
@@ -452,7 +472,7 @@ public sealed class AirDrive : IDrive
             _nextPlan = now + Replan;
             return;
         }
-        (_force, _planRetarget, _retarget, _nextPlan, _planAt) = (false, _retarget, false, now + Replan, now);
+        (_force, _planRetarget, _retarget, _nextPlan, _planAt, _planFrom) = (false, _retarget, false, now + Replan, now, at);
         var (mobs, costs, old, goal) = (_mobs, Costs(), _route is null ? null : Remaining(at), _goal);
         _planGoal = goal;
         if (_map is { } asked)
@@ -551,6 +571,7 @@ public sealed class AirDrive : IDrive
         // Цель сменилась, пока искали: путь к новой — со следующего шага, старый пока в силе
         if (_planGoal != _goal)
             return null;
+        _answer = (_planFrom, route.Status, route.Reason);
         // Летим напрямик, пока строилась карта: путь по ней — первый
         var straight = _status == DriveStatus.Direct && _map is not null;
         if (!route.HasPath)

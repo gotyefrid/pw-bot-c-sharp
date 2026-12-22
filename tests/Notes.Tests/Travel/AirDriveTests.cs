@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using Notes.Core.GameFiles;
@@ -1155,6 +1156,75 @@ public class AirDriveTests
         Assert.True(state.Status == DriveStatus.Failed, $"{state.Status}: {state.Reason}\n{log}");
         Assert.Contains("не уложился", state.Reason);
         Assert.DoesNotContain("Застрял", log);
+    }
+
+    [Fact]
+    public void EndOfTooLongRouteAsksSearchFromThereBeforeGivingUp()
+    {
+        // Со старта поиск не уложился — путь до стены (x −4); отсюда уже укладывается. Долетел до конца раньше, чем поиск повторился
+        // бы сам, — спросить отсюда и дождаться ответа, а не «не долететь»
+        var body = new AirBody(new Position(-30, 210, 0), 200) { Flying = true };
+        var drive = new AirDrive(Nav(Bricks.Box(-1, -30, 195, 1, 30, 240)), Bricks.Flat(200), new Position(15, 210, 0),
+            new DriveOptions { Air = new AirCosts { MaxCells = 6000 } }, background: false);
+        var (state, _, _, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.Contains("не уложился", log);
+    }
+
+    [Fact]
+    public void EndOfTooLongRouteGivesUpWhenSearchFromThereDoesNotAnswer()
+    {
+        // Поиск со старта (100 м до стены) не уложился — путь до стены; поиски после первого висят (рельеф для цены ждёт): поиск по
+        // дороге не вернулся, в конце пути «не уложился» ждать его не вечно — через EndWait «не долететь»
+        using var gate = new ManualResetEventSlim(false);
+        var blocked = false;
+        var wall = Bricks.Box(-1, -30, 195, 1, 30, 240);
+        var grid = new NavGrid(2048, 2048, new NavSettings());
+        var nav = new AirNav(grid, q =>
+        {
+            var (minX, minY, _, _) = grid.QuadBounds(q);
+            return AirMap.Build(minX, minY, (_, _) => 200, [wall]);
+        }, (_, _) =>
+        {
+            if (Volatile.Read(ref blocked))
+                gate.Wait();
+            return 200;
+        });
+        var body = new AirBody(new Position(-100, 210, 0), 200) { Flying = true, Unseen = p => wall.Contains(p.X, p.Height, p.Y, 0.5f) };
+        var drive = new AirDrive(nav, Bricks.Flat(200), new Position(40, 210, 0), new DriveOptions { Air = new AirCosts { MaxCells = 8000 } });
+        var start = new DateTime(2026, 1, 1);
+        var log = new List<string>();
+        try
+        {
+            for (var t = 0f; t < 60 && !drive.Done; t += Dt)
+            {
+                var step = drive.Tick(start.AddSeconds(t), body.Host);
+                if (step.Command is { } c)
+                    body.Command(c);
+                log.AddRange(step.Log);
+                // Первый поиск — по-настоящему (в фоне): шаги в то же мгновение, пока не придёт путь; дальше все поиски висят
+                if (t == 0)
+                {
+                    var clock = Stopwatch.StartNew();
+                    while (drive.State.Points.Count == 0 && clock.ElapsedMilliseconds < 20_000)
+                    {
+                        Thread.Sleep(20);
+                        var wait = drive.Tick(start, body.Host);
+                        if (wait.Command is { } w)
+                            body.Command(w);
+                        log.AddRange(wait.Log);
+                    }
+                    Volatile.Write(ref blocked, true);
+                }
+                body.Advance(Dt);
+            }
+        }
+        finally
+        {
+            gate.Set();
+        }
+        Assert.True(drive.State.Status == DriveStatus.Failed, $"{drive.State.Status}: {drive.State.Reason}\n{string.Join("\n", log)}");
+        Assert.Contains("не ответил", drive.State.Reason);
     }
 
     [Fact]
