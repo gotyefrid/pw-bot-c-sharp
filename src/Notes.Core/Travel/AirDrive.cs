@@ -30,8 +30,10 @@ public interface IDrive
 /// перелёта; упёрся — висит и ждёт карту, застревание не считается); путь заново раз в
 /// секунду — новый берётся, если остаток старого задевает тело или новый дешевле на 10 % (мобы ходят).
 /// Точка пути пройдена ближе 1,5 м, только если от перса до следующей прямая свободна (у тела путь сначала отводит от него — угол не
-/// срезать). Не ближе к точке 2,5 с — застрял: место впереди дорого для поиска на минуту (<see cref="AirNav.AddStuck"/>), путь
-/// заново; больше 5 раз подряд (30 м пути от места — счёт заново) — «не дойти».
+/// срезать). Не ближе к точке 2,5 с — застрял (упёрся в то, чего нет в карте): место впереди дорого для поиска на минуту
+/// (<see cref="AirNav.AddStuck"/>), и перс выбирается сам — от места, где упёрся, ниже на рост с запасом и вперёд за него (упёрся
+/// головой — проём ниже), не вышло — выше, левее, правее (что свободно по карте); потом путь заново. Больше 5 раз подряд (30 м пути от
+/// места — счёт заново) — «не дойти».
 /// У цели — зависнуть; посадка
 /// (<see cref="DriveOptions.Land"/>) — после полной остановки, не в воду и не в агр (с запасом), потом ждать, пока не упадёт до земли;
 /// слез, а висит над полом — шаг в сторону, два шага не помогли — «завис в воздухе».
@@ -57,6 +59,9 @@ public sealed class AirDrive : IDrive
     public const int MaxStuck = 5;
     // Место застревания: шар радиуса StuckRadius в StuckAhead м впереди, к точке (перс снаружи — вход в него дорог), м
     private const float StuckAhead = 1.5f, StuckRadius = 1.2f;
+    // Выбраться, упёршись: сдвиг от места на EscapeStep (рост с запасом: упёрся головой — ниже на столько голова проходит под тем, во
+    // что упёрлась) и вперёд за него на EscapeAhead; точка выбора пройдена ближе EscapeReached, м
+    private const float EscapeStep = AirMap.BodyHeight + 0.4f, EscapeAhead = 8f, EscapeReached = 0.5f;
     // Взлёт: «в воздухе» после «Полёт» — около секунды; не взлетел за TakeOffWait — ещё раз, всего MaxToggles
     public static readonly TimeSpan TakeOffWait = TimeSpan.FromSeconds(5);
     private const int MaxToggles = 2, WaterToggles = 3;
@@ -169,6 +174,11 @@ public sealed class AirDrive : IDrive
     private DateTime _bestSince;
     private int _stuck;
     private Position _stuckAt;
+    // Выбраться: точки (в сторону от места, где упёрся, и вперёд за него); пусто — по пути. Место, куда летели (вперёд — к нему), и
+    // какой сдвиг пробовали последним (ниже, выше, левее, правее)
+    private readonly List<Position> _escape = [];
+    private Position _escapeFrom, _escapeTo;
+    private int _escapeTry;
 
     private DriveCommand? _sent;
     private DriveCommand? _out;
@@ -404,7 +414,9 @@ public sealed class AirDrive : IDrive
                 return Emit();
             }
         }
-        var target = Follow(at);
+        if (_escape.Count > 0 && Escaped(now, at))
+            return Emit();
+        var target = _escape.Count > 0 ? _escape[0] : Follow(at);
         if (CheckStuck(now, at, target, host))
             return Emit();
         Send(new DriveCommand(DriveMove.Fly, target));
@@ -737,9 +749,69 @@ public sealed class AirDrive : IDrive
             Finish(DriveStatus.Failed, $"застрял {_stuck} раз", host);
             return true;
         }
+        // Упёрся, летя по пути, — выбираться от этого места к точке, куда летел; упёрся, выбираясь, — следующий сдвиг от того же места
+        if (_escape.Count == 0)
+            (_escapeFrom, _escapeTo, _escapeTry) = (at, target, 0);
+        _escape.Clear();
+        ResetStuck(now, at);
+        if (Escape(at) is { } way2)
+        {
+            Log($"Застрял в воздухе у {at} ({_stuck}) — место впереди обхожу {GroundDrive.StuckLife.TotalSeconds:0} с, выбираюсь: {way2}");
+            Send(new DriveCommand(DriveMove.Fly, _escape[0]));
+            return true;
+        }
         Log($"Застрял в воздухе у {at} ({_stuck}) — место впереди обхожу {GroundDrive.StuckLife.TotalSeconds:0} с, путь заново");
         (_route, _force) = (null, true);
+        Send(new DriveCommand(DriveMove.Fly, at));
+        return true;
+    }
+
+    // Следующий сдвиг от места, где упёрся (ниже, выше, левее, правее — первый, куда по карте можно: от перса к месту сбоку, оттуда
+    // вперёд за место): точки в _escape и слово для лога; null — сдвиги кончились
+    private string? Escape(Position at)
+    {
+        var (from, to) = (_escapeFrom, _escapeTo);
+        float dx = to.X - from.X, dy = to.Y - from.Y;
+        var flat = (float)Math.Sqrt(dx * dx + dy * dy);
+        // Вперёд — по горизонтали к точке, куда летел (над ней — отвесно: вперёд некуда, только сдвиг)
+        float fx = flat < 0.1f ? 0 : dx / flat, fy = flat < 0.1f ? 0 : dy / flat, forward = Math.Min(EscapeAhead, flat);
+        (string Name, float X, float H, float Y)[] shifts =
+        [
+            ("ниже", 0, -EscapeStep, 0), ("выше", 0, EscapeStep, 0),
+            ("левее", -fy * EscapeStep, 0, fx * EscapeStep), ("правее", fy * EscapeStep, 0, -fx * EscapeStep),
+        ];
+        while (_escapeTry < shifts.Length)
+        {
+            var (name, sx, sh, sy) = shifts[_escapeTry++];
+            if (flat < 0.1f && sh == 0)
+                continue;
+            var side = new Position(from.X + sx, from.Height + sh, from.Y + sy);
+            var past = new Position(side.X + fx * forward, side.Height, side.Y + fy * forward);
+            if (!Open(at, side) || !Open(side, past))
+                continue;
+            _escape.Add(side);
+            if (forward > EscapeReached)
+                _escape.Add(past);
+            return $"{name} на {EscapeStep:0.0} м и вперёд на {forward:0} м";
+        }
+        return null;
+    }
+
+    // Отрезок свободен по карте; карты нет — только не ниже земли
+    private bool Open(Position a, Position b)
+        => _map is { } map ? map.Free(b.X, b.Height, b.Y) && map.SegmentFree(a, b)
+            : _land.GroundAt(b.X, b.Y) is not { } ground || b.Height > ground + AirMap.GroundGap;
+
+    // Выбирается: точка пройдена — к следующей; все пройдены — путь заново отсюда (висеть, пока не найден). true — шаг уже решён
+    private bool Escaped(DateTime now, Position at)
+    {
+        while (_escape.Count > 0 && at.DistanceTo(_escape[0]) <= EscapeReached)
+            _escape.RemoveAt(0);
+        if (_escape.Count > 0)
+            return false;
+        (_route, _force) = (null, true);
         ResetStuck(now, at);
+        _hold = at;
         Send(new DriveCommand(DriveMove.Fly, at));
         return true;
     }

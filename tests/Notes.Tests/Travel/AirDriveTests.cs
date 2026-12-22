@@ -1103,12 +1103,31 @@ public class AirDriveTests
     [Fact]
     public void UnseenPillarIsFlownAroundAfterStuck()
     {
-        // Столб высотой 11,5 м, которого нет в карте, на прямой: застрял у него — место впереди дорого, новый путь его обходит
+        // Столб высотой 11,5 м, которого нет в карте, на прямой: застрял у него — ниже (столб до земли — снова упёрся), выше — пролетел
         var body = new AirBody(new Position(-30, 210, 0), 200) { Flying = true, Unseen = p => Math.Abs(p.X) < 0.5f && Math.Abs(p.Y) < 0.5f && p.Height < 211.5f };
         var drive = new AirDrive(Nav(), Bricks.Flat(200), new Position(30, 210, 0), new DriveOptions { Air = new AirCosts() }, background: false);
         var (state, _, _, log) = Go(drive, body, 60);
         Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
-        Assert.Single(log.Split('\n'), l => l.StartsWith("Застрял") && l.Contains("обхожу"));
+        Assert.Equal(["ниже", "выше"], log.Split('\n').Where(l => l.StartsWith("Застрял") && l.Contains("обхожу")).Select(l => l.Contains("ниже") ? "ниже" : "выше"));
+    }
+
+    [Theory]
+    [InlineData(211, 400)]
+    [InlineData(211, 214)]
+    [InlineData(150, 211)]
+    public void UnseenObstacleIsPassedLowerOrHigher(float low, float high)
+    {
+        // Тело, которого нет в карте, поперёк всей карты (x −2,5…2,5) на пути с ногами на 210: перекладина на высоте головы (низ 211,
+        // рост 2,1) со стеной над ней до неба — проём только ниже; перекладина 211…214 в небе; забор от земли до 211 — только выше.
+        // Перс упёрся — сам ниже или выше и пролетел
+        var body = new AirBody(new Position(-30, 210, 0), 200)
+        {
+            Flying = true,
+            Unseen = p => Math.Abs(p.X) < 2.5f && p.Height + 2.1f > low && p.Height < high,
+        };
+        var drive = new AirDrive(Nav(), Bricks.Flat(200), new Position(30, 210, 0), new DriveOptions { Air = new AirCosts() }, background: false);
+        var (state, _, _, log) = Go(drive, body, 90);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
     }
 
     [Fact]
