@@ -20,6 +20,9 @@ public sealed class CharacterSettings(string directory)
     /// <summary>Отметка «слив опыта идёт» (<see cref="Brain.ExpDrainMarkFile"/>) — рядом с файлом персонажа.</summary>
     public string DrainMarkFor(string server, string nick) => Path.ChangeExtension(PathFor(server, nick), ".drain.json");
 
+    /// <summary>Учёт добычи камней за день (<see cref="Brain.Quests.StoneLedger"/>) — рядом с файлом персонажа.</summary>
+    public string StonesFor(string server, string nick) => Path.ChangeExtension(PathFor(server, nick), ".stones.json");
+
     /// <summary>Файл от прошлых версий бота — без папки сервера.</summary>
     public string OldPathFor(string nick) => Path.Combine(Directory, SafeName(nick, nameof(nick)) + ".json");
 

@@ -221,9 +221,11 @@ public sealed partial class ClientConnection : IDisposable
     /// <param name="alert">Куда писать «бот стоит, нужна помощь» (Telegram); нет — только в лог.</param>
     /// <param name="orders">Связь бота заданий с окном («не брать» по просьбе бота); нет — без неё.</param>
     /// <param name="queue">Очередь заданий персонажа (<see cref="Brain.QuestQueue"/>); нет — без очереди.</param>
+    /// <param name="stones">Учёт добычи камней персонажа за день (файл); нет — в памяти этого запуска.</param>
     public StartResult StartBot(BotMode mode, BotSettings settings, int routeStart, CallTransport transport, IStatsSink? stats = null,
         Resources.IGoneResources? gone = null, Brain.IExpDrainMark? drainMark = null, Action<string>? alert = null,
-        Func<DateTime, bool>? killedByPlayer = null, Brain.QuestOrders? orders = null, Brain.QuestQueue? queue = null)
+        Func<DateTime, bool>? killedByPlayer = null, Brain.QuestOrders? orders = null, Brain.QuestQueue? queue = null,
+        Brain.Quests.StoneLedger? stones = null)
     {
         lock (_lock)
         {
@@ -269,7 +271,7 @@ public sealed partial class ClientConnection : IDisposable
                     Card = QuestCard, Mines = Mines, Gear = gear, RewardGear = _profile.RewardGear, Orders = orders ?? new Brain.QuestOrders(),
                     Queue = queue, GroupQueue = queue is null || gate.Limited ? null : Brain.QuestQueues.Shared.OfGroup,
                     Chains = ChainsKnown && !gate.Limited ? Chains : null, Gate = gate, Prepared = prepared, ItemName = ItemName,
-                    Makers = Makers, CanMake = _profile.Packets.MakeItemService != 0,
+                    Makers = Makers, CanMake = _profile.Packets.MakeItemService != 0, Stones = stones ?? new Brain.Quests.StoneLedger(),
                 },
                 // «Следовать»: только выбор награды по классу
                 BotMode.Follow => new QuestGuide(GuidePoints.Empty) { Gear = gear, RewardGear = _profile.RewardGear },
