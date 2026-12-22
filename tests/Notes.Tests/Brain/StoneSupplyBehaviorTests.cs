@@ -255,6 +255,16 @@ public class StoneSupplyBehaviorTests
 
         Assert.Equal([$"buy {Low}@72x3"], Calls("buy"));
         Assert.Contains(_log, e => e.Message.Contains("Торговец 2001 нет на месте"));
+
+        // Пока торговца искали, задания уже решили «камня не хватает» — камень готов: всё равно идёт за квестом
+        Bought();
+        for (var i = 0; i < 20 && !Calls("make").Any(); i++)
+            Tick();
+        Take(Low, 3);
+        Put(High, 1);
+        Ticks(20);
+        Assert.Null(_stopped);
+        Assert.Contains(_actions.Calls, c => c.StartsWith("drive (150,0"));
     }
 
     // Изготовление на сервере не проверено (номера услуги нет в профиле) — не покупает под изготовление, говорит почему

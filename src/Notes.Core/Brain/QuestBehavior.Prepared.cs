@@ -43,4 +43,9 @@ public sealed partial class QuestBehavior
                 : "не хватает: " + string.Join(", ", lack.Select(i => _guide.ItemName?.Invoke(i.Tid) ?? $"предмет {i.Tid}"));
         return !_preparedWhy.ContainsKey(id);
     }
+
+    // Не хватало предметов, а теперь все в сумке (добыл сам, положил игрок) — «можно взять» спросить заново: ответ «не хватает» запомнен
+    private bool PreparedArrived(BrainContext c)
+        => _preparedWhy.Keys.Any(id => PreparedOf(id) is { } quest && quest.VariantAt(c.World.Host.Level) is not null
+                                       && PreparedQuests.Items(quest, id, c.World).All(i => !i.Missing));
 }

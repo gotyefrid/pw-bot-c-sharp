@@ -479,6 +479,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             (_journal, _offers, _plan) = (journal, null, null);
         if (progress != _progress)
             (_progress, _plan) = (progress, null);
+        if (PreparedArrived(c))
+            (_offers, _plan) = (null, null);
         // Перс перешёл на другую карту — места с неё другие: план заново
         if (c.World.MapFolder != _planMap)
             (_planMap, _plan) = (c.World.MapFolder, null);
