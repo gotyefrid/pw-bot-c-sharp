@@ -506,7 +506,18 @@
     "awardExp": "",
     "awardSpirit": "",
     "awardReputation": "",
-    "awardNextQuest": ""
+    "awardNextQuest": "",
+    // Сданные задания, полная таблица записей, «пишется в сданные», «хватит одного предыдущего» — не найдены: как искать, см.
+    // одноимённые ключи в comeback146.jsonc. Без них в очередь ставятся отдельные задания, «сделано» — по журналу
+    "done": "",
+    "doneEntries": "",
+    "doneSize": "",
+    "doneFlags": "",
+    "table": "",
+    "tableNodeId": "",
+    "tableNodeTemplate": "",
+    "recordsDone": "",
+    "anyPrevious": ""
   },
 
   // Другой игрок. У игры это тот же класс, что наш персонаж: ник, WID и координаты — на тех же смещениях, что в "host"

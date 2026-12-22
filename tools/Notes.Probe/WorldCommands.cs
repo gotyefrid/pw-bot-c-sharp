@@ -381,7 +381,8 @@ internal static class WorldCommands
             Line("подсказка на экране", c.ShowPrompt switch { true => "да", false => "нет", _ => null });
             Line("сдать", c.ByNpc switch { true => $"NPC {q.AwardNpc}", false => "само", _ => null });
             Line("уровень", c.MinLevel is null ? null : $"{c.MinLevel}–{c.MaxLevel}, рекомендуемый {c.SuggestedLevel}");
-            Line("сначала сдать", List(c.PreviousQuests, p => p.ToString()));
+            Line("сначала сдать", List(c.PreviousQuests, p => p.ToString()) is { } previous ? previous + (c.AnyPrevious == true ? " (хватит одного)" : "") : null);
+            Line("в сданные", c.RecordsDone == false ? "не пишется" : null);
             Line("классы", List(c.Classes, k => PlayerClasses.Name(k) ?? k.ToString()));
             Line("нужно предметов", List(c.NeedItems, i => $"{i.Tid} ×{i.Need}"));
             Line("нужно денег", c.NeedMoney is > 0 ? c.NeedMoney : null);
@@ -412,6 +413,27 @@ internal static class WorldCommands
                 Console.WriteLine($"  место — {what}: {name}{at}, всего мест {place.Known}" + (place.Map is { } m ? $", карта {m}" : ""));
             }
         }
+        return 0;
+    }
+
+    /// <summary>Сданные задания персонажа и полная таблица заданий — сверить «до/после» сдачи. questdone</summary>
+    public static int QuestsDone(ServerProfile profile, GameProcess game)
+    {
+        var reader = CreateReader(profile, game, out _);
+        if (reader.ReadQuestsDone() is not { } done)
+        {
+            Console.Error.WriteLine($"❌ {profile.Name}: сданных в профиле нет (quests.done)");
+            return 1;
+        }
+
+        var clock = Stopwatch.StartNew();
+        var table = reader.ReadQuestTable();
+        var time = clock.ElapsedMilliseconds;
+        string Name(int id) => table is not null && table.TryGetValue(id, out var at) && reader.ReadQuestCard(at) is { } c ? c.Quest.Name : "?";
+        Console.WriteLine($"Сданных: {done.Count}, провалено: {done.Count(d => d.Failed)}");
+        foreach (var d in done)
+            Console.WriteLine($"  {d.Id} «{Name(d.Id)}»{(d.Failed ? " — провалено" : "")}");
+        Console.WriteLine(table is null ? "Полная таблица: в профиле нет (quests.table)" : $"Полная таблица: {table.Count} записей, обход {time} мс");
         return 0;
     }
 

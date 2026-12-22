@@ -864,6 +864,26 @@ public sealed class QuestOffsets
     public uint AwardReputation { get; init; }
     /// <summary>В награде: номер задания (int), которое сервер выдаёт сразу после этого (0 — нет).</summary>
     public uint AwardNextQuest { get; init; }
+
+    /// <summary>
+    /// [объект заданий + Done] — сданные задания: ushort сколько, с <see cref="DoneEntries"/> — записи по <see cref="DoneSize"/>
+    /// байт: ushort номер, байт пометок на <see cref="DoneFlags"/> (бит 0 — провалено). 0 — не найдено.
+    /// </summary>
+    public uint Done { get; init; }
+    public uint DoneEntries { get; init; }
+    public uint DoneSize { get; init; }
+    public uint DoneFlags { get; init; }
+    /// <summary>
+    /// [объект списков + Table] — полная таблица записей заданий: начало, +4 конец массива корзин; узел: +0 следующий,
+    /// +<see cref="TableNodeId"/> номер, +<see cref="TableNodeTemplate"/> запись. 0 — не найдено.
+    /// </summary>
+    public uint Table { get; init; }
+    public uint TableNodeId { get; init; }
+    public uint TableNodeTemplate { get; init; }
+    /// <summary>В записи задания: байт «после сдачи пишется в сданные» (0 у дневных и повторяемых).</summary>
+    public uint RecordsDone { get; init; }
+    /// <summary>В записи задания: int «из предыдущих хватит одного» (0 — нужны все).</summary>
+    public uint AnyPrevious { get; init; }
 }
 
 /// <summary>

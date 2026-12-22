@@ -54,6 +54,10 @@ public sealed record QuestCard(QuestInfo Quest)
     public int? NeedMoney { get; init; }
     public int? NeedReputation { get; init; }
     public IReadOnlyList<int>? PreviousQuests { get; init; }
+    /// <summary>Из <see cref="PreviousQuests"/> хватит одного сданного; false — нужны все.</summary>
+    public bool? AnyPrevious { get; init; }
+    /// <summary>После сдачи номер пишется в сданные (<see cref="WorldState.QuestsDone"/>); false — дневные и повторяемые.</summary>
+    public bool? RecordsDone { get; init; }
     public IReadOnlyList<int>? Classes { get; init; }
     /// <summary>Ступень культивации для взятия (0 — любая).</summary>
     public int? NeedPeriod { get; init; }
@@ -110,3 +114,6 @@ public sealed record QuestAward(int Money, int Exp, int Spirit, int Reputation)
     /// <summary>Задание, которое сервер выдаёт сразу после этого (0 — нет).</summary>
     public int NextQuest { get; init; }
 }
+
+/// <summary>Сданное задание из списка игры: номер и «провалено».</summary>
+public sealed record QuestDone(int Id, bool Failed);

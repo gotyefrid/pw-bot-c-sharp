@@ -26,6 +26,11 @@ public sealed class WorldReader
     private const uint MaxAvailableQuests = 256;
     // Всех заданий верхнего уровня у 1.4.6 — 2225
     private const uint MaxAllQuests = 16384;
+    // Сданных у персонажей 27–60 уровня — 113–131; больше — число прочиталось мусором. Корзин полной таблицы и записей в ней
+    // (у 1.4.6 — 32 790 записей) с запасом
+    private const int MaxQuestsDone = 8192;
+    private const uint MaxTableBuckets = 1 << 20;
+    private const int MaxTableQuests = 1 << 17;
     private static readonly System.Text.RegularExpressions.Regex Color = new(@"\^[0-9A-Fa-f]{6}");
     private const int MaxSkills = 256;
     private const int MaxAttacks = 64;
@@ -159,6 +164,7 @@ public sealed class WorldReader
             BankSlots = bankSlots,
             Quests = Requests.Quests ? ReadQuests() : null,
             AvailableQuests = Requests.Quests ? ReadAvailableQuests() : null,
+            QuestsDone = Requests.Quests ? ReadQuestsDone() : null,
             QuestCandidates = Requests.Quests ? ReadQuestCandidates(host.Level) : null,
             QuestItems = Requests.Quests && _p.Host.QuestItems != 0 ? ReadInventory(Field(hostBlock, _p.Host.QuestItems), out _) : null,
             Equipment = equipment,
@@ -809,6 +815,60 @@ public sealed class WorldReader
     }
 
     /// <summary>
+    /// Сданные задания (<see cref="WorldState.QuestsDone"/>): номер и «провалено». Не входит в снимок мира — по требованию.
+    /// null — в профиле их нет.
+    /// </summary>
+    public IReadOnlyList<QuestDone>? ReadQuestsDone()
+    {
+        var q = _p.Quests;
+        if (_p.Host.Quests == 0 || q.Done == 0 || q.DoneSize == 0)
+            return null;
+
+        var result = new List<QuestDone>();
+        ReadHost(GameAddress(), out var hostBlock);
+        var book = Field(hostBlock, _p.Host.Quests);
+        if (book == 0 || !_memory.TryReadUInt32(book + q.Done, out var list) || !MemoryBlock.TryRead(_memory, list, 2, out var head))
+            return result;
+        var count = (int)head.UInt16(0);
+        if (count == 0 || count > MaxQuestsDone || !MemoryBlock.TryRead(_memory, list + q.DoneEntries, count * (int)q.DoneSize, out var entries))
+            return result;
+        for (var i = 0u; i < count; i++)
+            result.Add(new QuestDone(entries.UInt16(i * q.DoneSize), (entries.Byte(i * q.DoneSize + q.DoneFlags) & 1) != 0));
+        return result;
+    }
+
+    /// <summary>
+    /// Полная таблица записей заданий игры: номер → адрес записи — и подзадания, и те, что выдаёт сервер сам (десятки тысяч, обход
+    /// заметный — раз на клиент, не в снимок). null — в профиле её нет или список не найден.
+    /// </summary>
+    public IReadOnlyDictionary<int, uint>? ReadQuestTable()
+    {
+        var q = _p.Quests;
+        if (q.Table == 0 || q.TableNodeTemplate == 0 || _roots.QuestLists() is not { } variable)
+            return null;
+
+        var table = new Dictionary<int, uint>();
+        if (!_memory.TryReadUInt32(variable, out var lists) || lists == 0
+            || !_memory.TryReadUInt32(lists + q.Table, out var begin) || !_memory.TryReadUInt32(lists + q.Table + 4, out var end)
+            || end <= begin || (end - begin) / 4 > MaxTableBuckets || !MemoryBlock.TryRead(_memory, begin, (int)(end - begin), out var buckets))
+            return table;
+
+        var nodeSize = BlockSize(NextNode, q.TableNodeId, q.TableNodeTemplate);
+        for (var i = 0u; i < end - begin && table.Count < MaxTableQuests; i += 4)
+        {
+            var node = buckets.UInt32(i);
+            // Цепочка длиннее MaxChain — кольцо или мусор: дальше не идём
+            for (var chain = 0; node != 0 && chain < MaxChain && MemoryBlock.TryRead(_memory, node, nodeSize, out var n); chain++)
+            {
+                if (n.UInt32(q.TableNodeId) is var id and > 0 and <= ushort.MaxValue && n.UInt32(q.TableNodeTemplate) is var at and not 0)
+                    table[(int)id] = at;
+                node = n.UInt32(NextNode);
+            }
+        }
+        return table;
+    }
+
+    /// <summary>
     /// Доступные задания — как вкладка «Доступные» окна «Задания», по порядку (прогресса у них нет). Не входит в снимок мира —
     /// по требованию. null — в профиле их нет или код с переменной не нашёлся.
     /// </summary>
@@ -1001,7 +1061,7 @@ public sealed class WorldReader
         var size = BlockSize(q.Text, q.FinishType, q.SuggestedLevel, q.CanGiveUp, q.CanRedo, q.FailOnDeath, q.NeedItemCount, q.NeedItems,
             q.GivenItemCount, q.GivenItems, q.NeedMoney, q.NeedReputation, q.PreviousCount, q.Previous + MaxPreviousQuests * 4, q.ClassCount,
             q.Classes + MaxQuestClasses * 4, q.Frequency, q.NeedPeriod, q.MoneyWanted, q.Zones, q.ZoneCount, q.ZoneMap, q.WaitTime, q.MinLevel, q.MaxLevel, q.Award, q.AutoDeliver, q.DeliverInZone, q.DeliverMap,
-            q.DeliverZoneCount, q.DeliverZones, q.ShowPrompt, q.Teamwork, q.TakenByParty, q.LeaveFails);
+            q.DeliverZoneCount, q.DeliverZones, q.ShowPrompt, q.Teamwork, q.TakenByParty, q.LeaveFails, q.AnyPrevious, q.RecordsDone);
         if (!MemoryBlock.TryRead(_memory, address, size, out var t))
             return null;
 
@@ -1037,6 +1097,8 @@ public sealed class WorldReader
             NeedMoney = Int(q.NeedMoney),
             NeedReputation = Int(q.NeedReputation),
             PreviousQuests = Numbers(q.PreviousCount, q.Previous, MaxPreviousQuests),
+            AnyPrevious = q.AnyPrevious == 0 ? null : t.Int32(q.AnyPrevious) != 0,
+            RecordsDone = Flag(q.RecordsDone),
             Classes = Numbers(q.ClassCount, q.Classes, MaxQuestClasses),
             GivenItems = Items(q.GivenItemCount, q.GivenItems),
             MoneyWanted = Int(q.MoneyWanted),

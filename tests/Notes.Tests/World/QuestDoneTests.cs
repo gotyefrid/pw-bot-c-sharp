@@ -1,0 +1,104 @@
+using System;
+using System.Linq;
+using Notes.Core.Memory;
+using Notes.Core.Profiles;
+using Notes.Core.World;
+using Xunit;
+
+namespace Notes.Tests.World;
+
+/// <summary>Сданные задания и полная таблица заданий (раскладка comeback146) — на «бумажной» памяти.</summary>
+public class QuestDoneTests
+{
+    private static readonly ProfileData Profile = new ProfileCatalog().Load("comeback146").Data;
+    private const uint BasePointer = 0x009B_3EEC, Lists = 0x0A00_0000;
+    private const uint BasePtr = 0x1000_0000, Game = 0x1001_0000, Host = 0x1002_0000, Book = 0x1005_0000, Done = 0x1006_0000;
+    private readonly MemoryImage _memory = new();
+
+    public QuestDoneTests()
+    {
+        _memory.WriteUInt32(BasePointer, BasePtr);
+        _memory.WriteUInt32(BasePtr + Profile.Base.Game, Game);
+        _memory.Map(Host, 0x2000);
+        _memory.WriteUInt32(Game + Profile.Host.Struct, Host);
+        _memory.WriteUInt32(Host + Profile.Host.Quests, Book);
+        _memory.Map(Book, 0x20);
+    }
+
+    private WorldReader Reader(ProfileData? profile = null)
+        => new(_memory, new GameRoots(_memory, BasePointer, profile ?? Profile, questLists: Lists), profile ?? Profile);
+
+    // Список сданных: ushort сколько, дальше записи (номер, пометки)
+    private void DoneList(int count, params (ushort Id, byte Flags)[] entries)
+    {
+        var q = Profile.Quests;
+        _memory.WriteUInt32(Book + q.Done, Done);
+        _memory.Map(Done, 0x100);
+        _memory.WriteBytes(Done, BitConverter.GetBytes((ushort)count));
+        for (var i = 0; i < entries.Length; i++)
+        {
+            var at = Done + q.DoneEntries + (uint)i * q.DoneSize;
+            _memory.WriteBytes(at, BitConverter.GetBytes(entries[i].Id));
+            _memory.WriteBytes(at + q.DoneFlags, [entries[i].Flags]);
+        }
+    }
+
+    [Fact]
+    public void Empty_list_is_empty()
+    {
+        DoneList(0);
+
+        Assert.Empty(Reader().ReadQuestsDone()!);
+    }
+
+    [Fact]
+    public void Several_with_failed_one()
+    {
+        DoneList(3, (13, 0), (1177, 0), (3430, 1));
+
+        Assert.Equal([new QuestDone(13, false), new QuestDone(1177, false), new QuestDone(3430, true)], Reader().ReadQuestsDone());
+    }
+
+    [Fact]
+    public void Garbage_count_gives_empty_list()
+    {
+        DoneList(60000, (13, 0));
+
+        Assert.Empty(Reader().ReadQuestsDone()!);
+    }
+
+    [Fact]
+    public void Without_address_in_profile_nothing_is_read()
+    {
+        var pwc = new ProfileCatalog().Load("pwclassic136").Data;
+
+        Assert.Null(Reader(pwc).ReadQuestsDone());
+        Assert.Null(Reader(pwc).ReadQuestTable());
+    }
+
+    [Fact]
+    public void Table_reads_all_buckets_and_survives_ring_in_chain()
+    {
+        // Две корзины: в первой — два узла, во второй узел ссылается сам на себя (кольцо)
+        var q = Profile.Quests;
+        const uint buckets = 0x0B00_0000, a = 0x0C00_0000, b = 0x0C00_0100, ring = 0x0C00_0200;
+        _memory.Map(Lists, 0x100);
+        _memory.WriteUInt32(Lists, Lists);
+        _memory.WriteUInt32(Lists + q.Table, buckets);
+        _memory.WriteUInt32(Lists + q.Table + 4, buckets + 8);
+        _memory.Map(buckets, 0x10);
+        _memory.WriteUInt32(buckets, a);
+        _memory.WriteUInt32(buckets + 4, ring);
+        foreach (var (node, next, id, template) in new[] { (a, b, 1177u, 0x0D00_0000u), (b, 0u, 1204u, 0x0D00_1000u), (ring, ring, 3430u, 0x0D00_2000u) })
+        {
+            _memory.Map(node, 0x10);
+            _memory.WriteUInt32(node, next);
+            _memory.WriteUInt32(node + q.TableNodeId, id);
+            _memory.WriteUInt32(node + q.TableNodeTemplate, template);
+        }
+
+        var table = Reader().ReadQuestTable()!;
+
+        Assert.Equal([(1177, 0x0D00_0000u), (1204, 0x0D00_1000u), (3430, 0x0D00_2000u)], table.OrderBy(t => t.Key).Select(t => (t.Key, t.Value)));
+    }
+}

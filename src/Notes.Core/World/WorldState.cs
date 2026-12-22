@@ -219,6 +219,12 @@ public sealed record WorldState(
     /// </summary>
     public IReadOnlyList<QuestInfo>? Quests { get; init; }
 
+    /// <summary>
+    /// Сданные задания (дневные и повторяемые игра сюда не пишет), читаются вместе с <see cref="Quests"/>; null — не читали или
+    /// на этом сервере не найдены.
+    /// </summary>
+    public IReadOnlyList<QuestDone>? QuestsDone { get; init; }
+
     /// <summary>Доступные задания (вкладка «Доступные»), читаются вместе с <see cref="Quests"/>; null — не читали или не найдены.</summary>
     public IReadOnlyList<QuestInfo>? AvailableQuests { get; init; }
 
