@@ -282,6 +282,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private string? _teamLine;
     // Группа, которой уже сказали в лог «не общих заданий N» (одна строка на запуск)
     private string? _uncommonTold;
+    // Отложенное группой (TeamBoard.Blocked), что уже написали в лог: строка — при появлении, а не каждый ход
+    private HashSet<string> _blockedTold = [];
     // Ход шага «выполнить» группы (задание, моя роль, ведущий) — что писали в лог; шаг группы на прошлом ходу — для «выполнено у всех»
     private string? _progressLine;
     private (int Root, QuestStepKind Kind)? _teamStepWas;
@@ -1141,11 +1143,17 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         var held = _report is { } report ? report.Deferred.Concat(report.NotTaken).ToList() : [];
         // С очередью группы порядок — её: места в ней
         var run = _queueRun is { Group.Length: > 0 } queued ? queued : null;
-        _facts = QuestFacts.Of(c.World, Firsts(plan), s => CanDo(c, s), _refusedCodes, held,
+        var facts = QuestFacts.Of(c.World, Firsts(plan), s => CanDo(c, s), _refusedCodes, held,
             TeamCard, Status ?? _doing,
             run is null ? null : q => QueueLink(c, q) is { } link ? (run.Rank[link], run.LinkAt[link]) : null)
             with { Digging = _mineId, Errand = c.Errand, Fighting = c.Fight.Phase == FightPhase.Fighting, Flushing = run is not null && _flushing, Rows = run?.Held ?? [], Links = run?.Links,
                 Choices = run?.Choices ?? new Dictionary<int, string>() };
+        // Журнал сменился после плана (сдал или взял у NPC, план — на следующем ходу): шаги старого плана с новым журналом врут — сданное
+        // выглядит «сдать, а не может», и группа откладывала строку у всех и уходила к другой, пока остальные ещё не сдали. Шаги и
+        // журнал — с прошлого хода, до нового плана
+        if (_facts is { } was && Journal(c.World.Quests) != _journal)
+            facts = facts with { Steps = was.Steps, Journal = was.Journal };
+        _facts = facts;
         _team.Publish(_facts);
 
         var group = _groups?.GroupOf(me) ?? "";
@@ -1199,11 +1207,16 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             onlyUncommon = waits.All(r => uncommon.Any(u => u.Root == r));
         }
         // Отложенное у всей группы (кто-то не может) в одиночку не делаем; на странице у строки — кто и почему
-        if (_team.Blocked(group) is { Count: > 0 } blocked)
+        var blocked = _team.Blocked(group);
+        if (blocked.Count > 0)
         {
             _groupWaits.UnionWith(_facts.Steps.Where(s => blocked.Any(b => b.Root == s.Root)).Select(s => s.Quest));
             BlockedNotes(c, blocked);
         }
+        // Почему группа отложила задание (и могла уйти к другой строке) — в лог при появлении: иначе видно только на странице
+        foreach (var why in blocked.Select(b => b.Why).Where(w => !_blockedTold.Contains(w)))
+            c.Log.Info($"Группа {group}: {why}");
+        _blockedTold = blocked.Select(b => b.Why).ToHashSet();
 
         var line = task is null ? _hold is { } hold ? hold.Joining ? $"жду, пока все войдут в задания: {string.Join(", ", hold.Lost.Select(l => l.Nick))}"
                 : $"жду выпавших: {hold.Names} — новый шаг не начинаю, жду до {hold.Until.ToLocalTime():HH:mm}"

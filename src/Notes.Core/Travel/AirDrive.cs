@@ -62,8 +62,10 @@ public sealed class AirDrive : IDrive
     // Выбраться, упёршись: сдвиг от места на EscapeStep (рост с запасом: упёрся головой — ниже на столько голова проходит под тем, во
     // что упёрлась) и вперёд за него на EscapeAhead; точка выбора пройдена ближе EscapeReached, м
     private const float EscapeStep = AirMap.BodyHeight + 0.4f, EscapeAhead = 8f, EscapeReached = 0.5f;
-    // Ниже стольких метров над опорой (рельеф, вода, верх модели) игра летящего не опустит, м: точку «выбраться» ниже не брать
-    private const float MinAir = 1.6f;
+    // Ниже стольких метров над опорой (рельеф, вода, верх модели) игра летящего не опустит, м: точку «выбраться» ниже не брать. С
+    // допуском MinAirSlack: опора игры — самое высокое под коробкой тела, пол по файлам — под центром, бывает выше на ~0,1 м; на столько
+    // игра поднимет, а точка всё равно пройдена (ближе EscapeReached)
+    private const float MinAir = 1.6f, MinAirSlack = 0.2f;
     // Взлёт: «в воздухе» после «Полёт» — около секунды; не взлетел за TakeOffWait — ещё раз, всего MaxToggles
     public static readonly TimeSpan TakeOffWait = TimeSpan.FromSeconds(5);
     private const int MaxToggles = 2, WaterToggles = 3;
@@ -93,6 +95,9 @@ public sealed class AirDrive : IDrive
     private const int MaxHangSteps = 2;
     // Поиск пути падал с ошибкой столько раз подряд — «не долететь» (иначе строка в лог раз в секунду, а перс висит до срока)
     private const int MaxPlanErrors = 3;
+    // Конец пути «не уложился»: ответа поиска ждать не дольше этого (отсюда — с его запуска, начатого с дороги — с прилёта): только от
+    // зависшего, холодный поиск идёт до ~10 с
+    public static readonly TimeSpan EndWait = TimeSpan.FromSeconds(60);
     // Новый путь лучше старого, если дешевле на столько (доля) и метров
     private const float BetterShare = 0.1f, BetterBy = 5f;
     // Та же команда — ближе этого к посланной, м
@@ -145,6 +150,11 @@ public sealed class AirDrive : IDrive
     private int _next;
     private Task<(NavRoute Route, float? Old)>? _plan;
     private DateTime _nextPlan, _planAt;
+    // Откуда спрошен идущий поиск; последний ответ к этой цели — откуда спрошен, как кончился, почему; с какого времени висим в конце
+    // пути «не уложился» в ожидании ответа отсюда
+    private Position _planFrom;
+    private (Position From, NavRouteStatus Status, string Reason)? _answer;
+    private DateTime? _atEnd;
     // Ответ ищется от места, где висели до «напрямик», — не брать, искать заново отсюда
     private bool _planStale;
     // Напрямик (карта строится) упёрся: висим и ждём ответ поиска, «напрямик» заново не берём, застревание не считаем
@@ -403,11 +413,28 @@ public sealed class AirDrive : IDrive
 
         if (Collect(now, at, host) is { } failed)
             return failed;
-        // Долетел до конца пути «поиск не уложился» (до лучшего места), а поиск и отсюда не укладывается — лётом не долететь: поведение
-        // сядет и пойдёт пешком (сетка на земле знает входы), а не висеть здесь до шести застреваний
+        // Долетел до конца пути «поиск не уложился» (до лучшего места) — висеть и спросить поиск отсюда (идущий от другого места —
+        // дождаться и спросить снова). Отсюда тоже не полный путь — лётом не долететь: поведение сядет и пойдёт пешком (сетка на земле
+        // знает входы), а не висеть здесь до шести застреваний. Полный — его возьмёт Collect. Поиск ограничен кубами и кончается сам,
+        // но холодные карты строятся секунды (кэш общий на вкладки): срок EndWait — только от зависшего, свой — с его запуска, чужой —
+        // с прилёта сюда
         if (_route is { Status: NavRouteStatus.TooLong } partial && _next >= partial.Points.Count - 1
-            && at.DistanceTo(partial.Points[partial.Points.Count - 1].At) <= PointReached)
-            return Finish(DriveStatus.Failed, $"не долететь: {partial.Reason}", host);
+            && partial.Points[partial.Points.Count - 1].At is var end && at.DistanceTo(end) <= PointReached)
+        {
+            if (_answer is { } answer && answer.From.DistanceTo(at) <= PointReached && answer.Status != NavRouteStatus.Found)
+                return Finish(DriveStatus.Failed, $"не долететь: {answer.Reason}", host);
+            _atEnd ??= now;
+            if (_plan is null)
+                _force = true;
+            Plan(now, at);
+            var mine = _plan is not null && _planFrom.DistanceTo(at) <= PointReached;
+            if (now - (mine ? _planAt : _atEnd.Value) >= EndWait)
+                return Finish(DriveStatus.Failed,
+                    $"не долететь: {partial.Reason}; поиск {(mine ? "отсюда" : "с дороги")} не ответил за {EndWait.TotalSeconds:0} с", host);
+            Send(new DriveCommand(DriveMove.Fly, end));
+            return Emit();
+        }
+        _atEnd = null;
         Plan(now, at);
         if (_route is null)
         {
@@ -452,7 +479,7 @@ public sealed class AirDrive : IDrive
             _nextPlan = now + Replan;
             return;
         }
-        (_force, _planRetarget, _retarget, _nextPlan, _planAt) = (false, _retarget, false, now + Replan, now);
+        (_force, _planRetarget, _retarget, _nextPlan, _planAt, _planFrom) = (false, _retarget, false, now + Replan, now, at);
         var (mobs, costs, old, goal) = (_mobs, Costs(), _route is null ? null : Remaining(at), _goal);
         _planGoal = goal;
         if (_map is { } asked)
@@ -551,6 +578,7 @@ public sealed class AirDrive : IDrive
         // Цель сменилась, пока искали: путь к новой — со следующего шага, старый пока в силе
         if (_planGoal != _goal)
             return null;
+        _answer = (_planFrom, route.Status, route.Reason);
         // Летим напрямик, пока строилась карта: путь по ней — первый
         var straight = _status == DriveStatus.Direct && _map is not null;
         if (!route.HasPath)
@@ -559,6 +587,10 @@ public sealed class AirDrive : IDrive
         // («не уложился», «ближе нельзя») — тоже всегда: остаток старого до его конца короткий и всегда дешевле
         if (_route is not null && !_planRetarget && !straight && old is { } cost && route.Cost > cost * (1 - BetterShare) - BetterBy
             && !(route.Status == NavRouteStatus.Found && _route.Status != NavRouteStatus.Found))
+            return null;
+        // Путь до самой цели, остаток которого цел, на путь до лучшего места не менять (мобы или место застревания утяжелили поиск):
+        // тот короче и «дешевле», а в его конце пришлось бы сдаться
+        if (_route is { Status: NavRouteStatus.Found } && !_planRetarget && !straight && old is not null && route.Status != NavRouteStatus.Found)
             return null;
         var quiet = _route is not null && _planRetarget && !straight;
         var first = _route is null || straight;
@@ -810,7 +842,8 @@ public sealed class AirDrive : IDrive
     private bool Open(Position a, Position b)
         => (_map is { } map ? map.Free(b.X, b.Height, b.Y) && map.SegmentFree(a, b)
                : _land.GroundAt(b.X, b.Y) is not { } ground || b.Height > ground + AirMap.GroundGap)
-           && _land.Floors(b.X, b.Y).Where(f => f.Height <= b.Height).Select(f => f.Height).DefaultIfEmpty(float.MinValue).Max() + MinAir <= b.Height;
+           && _land.Floors(b.X, b.Y).Where(f => f.Height <= b.Height).Select(f => f.Height).DefaultIfEmpty(float.MinValue).Max() + MinAir
+           <= b.Height + MinAirSlack;
 
     // Выбирается: точка пройдена — к следующей; все пройдены — путь заново отсюда (висеть, пока не найден). true — шаг уже решён
     private bool Escaped(DateTime now, Position at)

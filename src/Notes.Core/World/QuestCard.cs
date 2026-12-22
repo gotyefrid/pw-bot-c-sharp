@@ -96,6 +96,37 @@ public sealed record QuestCard(QuestInfo Quest)
 
     /// <summary>Раздел окна «Задания» игры (у подзадания — верхнего задания); null — не найдено или неизвестный номер.</summary>
     public QuestCategory? Category { get; init; }
+
+    /// <summary>
+    /// Путь подзадания <paramref name="part"/> в дереве задания <paramref name="root"/>: номер в подзаданиях родителя на каждом уровне,
+    /// сверху вниз (второй уровень, третий…); само <paramref name="root"/> — пусто. Карточки уровня нет или подзадания в ней нет — на
+    /// этом уровне конец (int.MaxValue). Сравнивать — <see cref="PathOrder"/>.
+    /// </summary>
+    public static IReadOnlyList<int> PartPath(Func<int, QuestCard?> card, int root, QuestInfo part)
+    {
+        var path = new List<int>();
+        for (var (q, depth) = (part, 0); q.Id != root && depth < 8; depth++)
+        {
+            if (card(q.ParentId) is not { } parent)
+            {
+                path.Insert(0, int.MaxValue);
+                break;
+            }
+            var at = parent.Parts.Select((p, i) => (p, i)).FirstOrDefault(x => x.p.Id == q.Id);
+            path.Insert(0, at.p is null ? int.MaxValue : at.i);
+            q = parent.Quest;
+        }
+        return path;
+    }
+
+    /// <summary>Пути подзаданий (<see cref="PartPath"/>) — по уровням: раньше тот, у кого раньше на первом различии; родитель раньше своих подзаданий.</summary>
+    public static readonly IComparer<IReadOnlyList<int>> PathOrder = Comparer<IReadOnlyList<int>>.Create((a, b) =>
+    {
+        for (var i = 0; i < Math.Min(a.Count, b.Count); i++)
+            if (a[i] != b[i])
+                return a[i].CompareTo(b[i]);
+        return a.Count.CompareTo(b.Count);
+    });
 }
 
 /// <summary>

@@ -240,7 +240,14 @@ internal static class QuestPageState
         if (tab.CharacterNick is { } nick)
         {
             var own = QuestQueues.Shared.OfCharacter(ui.Server, nick);
-            var queue = Queue(ui.Group > 0 ? QuestQueues.Shared.OfGroup(ui.Group.ToString()) : own, conn, world, ui, open, lookup);
+            var shared = ui.Group > 0 ? QuestQueues.Shared.OfGroup(ui.Group.ToString()) : own;
+            // Группа: «Взято, не в очереди» — этапы всех участников (кто на другом подзадании — своя строка)
+            var mates = ui.Group > 0
+                ? ui.Crew.Where(m => !string.Equals(m.Nick, nick, StringComparison.OrdinalIgnoreCase))
+                    .Select(m => MemberFacts(m, shared, DateTime.UtcNow)).OfType<(QueueFacts Facts, IReadOnlyList<QuestInfo> Journal)>()
+                    .Select(mf => (mf.Facts, (IEnumerable<QuestInfo>)mf.Journal)).ToList()
+                : null;
+            var queue = Queue(shared, conn, world, ui, open, lookup, mates);
             queue["owner"] = ui.Group > 0
                 ? $"Очередь группы {ui.Group} — одна на всех: {string.Join(", ", ui.Crew.Select(m => m.Nick))}"
                   + (own.State.Rows.Count > 0 ? $". Своя очередь {nick} ({own.State.Rows.Count} стр.) ждёт: пока он в группе, действует очередь группы" : "")
@@ -277,7 +284,8 @@ internal static class QuestPageState
     }
 
     // Вкладка «Очередь»: строки (бот стоит — состояния считаем сами), «Доступные» и «взято» вне очереди, что бот делает
-    private static JObject Queue(QuestQueue queue, ClientConnection conn, WorldState world, UiState ui, ISet<int> open, AgentLookup lookup)
+    private static JObject Queue(QuestQueue queue, ClientConnection conn, WorldState world, UiState ui, ISet<int> open, AgentLookup lookup,
+        IReadOnlyList<(QueueFacts Facts, IEnumerable<QuestInfo> Taken)>? mates)
     {
         // Карточки — один раз на ответ: названия и места нужны по нескольку раз
         var cards = new Dictionary<int, QuestCard?>();
@@ -288,11 +296,10 @@ internal static class QuestPageState
             journal.Select(q => q.Id).ToHashSet(), (world.AvailableQuests ?? []).Select(q => q.Id).ToHashSet(),
             Card, id => Card(id) is { } c ? conn.Where(c).Elsewhere : null, ui.Rules.Skips, ui.Running, DateTime.UtcNow,
             current is null ? null : current.Quest.ParentId != 0 ? current.Quest.ParentId : current.Quest.Id,
-            id => journal.FirstOrDefault(q => q.Id == id) is { } q
-                ? GoalProgress(q.Goal == QuestGoals.Parts ? journal.FirstOrDefault(c => c.ParentId == id) ?? q : q, world, lookup)
-                : null) { Current = id => QueueJson.CurrentPart(journal, id) };
+            id => journal.FirstOrDefault(q => q.Id == id) is { } q ? GoalProgress(QueueJson.CurrentPart(journal, id) ?? q, world, lookup) : null)
+            { Current = id => QueueJson.CurrentPart(journal, id) };
         var view = QueueJson.Build(facts, open);
-        var (available, taken) = QueueJson.Outside(facts, world.AvailableQuests ?? [], world.Quests ?? []);
+        var (available, taken) = QueueJson.Outside(facts, world.AvailableQuests ?? [], world.Quests ?? [], mates);
         view["available"] = available;
         view["takenOutside"] = taken;
         view["running"] = ui.Running;
@@ -320,13 +327,14 @@ internal static class QuestPageState
     {
         var rows = view["rows"] as JArray ?? [];
         var outside = (view["available"] as JArray ?? []).Concat(view["takenOutside"] as JArray ?? []).OfType<JObject>().ToList();
-        var keys = string.Join(",", outside.Select(o => (int?)o["id"]));
+        var stages = outside.Select(o => (Key: (string?)o["key"] ?? ((int)o["id"]!).ToString(), Root: (int)o["id"]!, Part: (int?)o["part"] ?? 0)).ToList();
+        var keys = string.Join(",", stages.Select(x => x.Key));
         var now = DateTime.UtcNow;
         JObject data;
         lock (CrewCache)
         {
             if (!CrewCache.TryGetValue(ui.Group, out var cached) || now - cached.At >= CrewEvery || cached.Version != queue.State.Version || cached.Keys != keys)
-                CrewCache[ui.Group] = cached = (now, queue.State.Version, keys, CrewData(queue, ui, outside.Select(o => (int)o["id"]!).ToList(), now));
+                CrewCache[ui.Group] = cached = (now, queue.State.Version, keys, CrewData(queue, ui, stages, now));
             data = cached.Data;
         }
         view["crew"] = data["crew"];
@@ -335,6 +343,9 @@ internal static class QuestPageState
             if (data["rows"]?[(string?)row["id"] ?? ""] is not JArray cells)
                 continue;
             row["cells"] = cells;
+            // Название — этап самого отставшего (с него группа начнёт), а не того, чья страница
+            if (data["titles"]?[(string?)row["id"] ?? ""] is JObject title)
+                (row["name"], row["partOf"], row["other"]) = (title["name"], title["partOf"], title["other"]);
             if ((int?)row["id"] is { } id && open.Contains(id))
                 row["members"] = new JArray(cells.OfType<JObject>().Select((c, n) => new JObject
                 {
@@ -342,33 +353,40 @@ internal static class QuestPageState
                 }));
         }
         foreach (var item in outside)
-            if (data["outside"]?[(string?)item["id"] ?? ""] is JArray cells)
+            if (data["outside"]?[(string?)item["key"] ?? (string?)item["id"] ?? ""] is JArray cells)
                 item["cells"] = cells;
     }
 
     // Статусы участников: строки очереди (у цепочки — о звене группы: самом раннем, на нём отставших дотягивают) и задания «не в очереди»
-    private static JObject CrewData(QuestQueue queue, UiState ui, IReadOnlyList<int> outside, DateTime now)
+    // Факты участника для очереди (журнал, ход цели по текущему подзаданию, места); клиента или журнала нет — null
+    private static (QueueFacts Facts, IReadOnlyList<QuestInfo> Journal)? MemberFacts(Mate m, QuestQueue queue, DateTime now)
+    {
+        if (m.Conn is not { LastWorld: { Quests: { } journal } w } c)
+            return null;
+        var lookup = c.Lookup();
+        return (new QueueFacts(queue, c.Chains(), w.Host.Class, w.Host.Level, QueueFacts.DoneOf(w.QuestsDone, queue, c.ByJournal),
+            journal.Select(q => q.Id).ToHashSet(), (w.AvailableQuests ?? []).Select(q => q.Id).ToHashSet(), c.QuestCard,
+            id => c.QuestCard(id) is { } card ? c.Where(card).Elsewhere : null, m.Rules.Skips, false, now, null,
+            id => journal.FirstOrDefault(q => q.Id == id) is { } q ? GoalProgress(QueueJson.CurrentPart(journal, id) ?? q, w, lookup) : null)
+        {
+            Current = id => QueueJson.CurrentPart(journal, id),
+            Failed = (w.QuestsDone ?? []).Where(d => d.Failed).Select(d => d.Id).ToHashSet(),
+            Status = w.Host.Status,
+        }, journal);
+    }
+
+    private static JObject CrewData(QuestQueue queue, UiState ui, IReadOnlyList<(string Key, int Root, int Part)> outside, DateTime now)
     {
         var states = ui.Crew.Select(m =>
         {
-            if (m.Conn is not { LastWorld: { Quests: { } journal } w } c)
+            if (MemberFacts(m, queue, now) is not { } mf)
                 return (m, Facts: (QueueFacts?)null, Checks: (IReadOnlyDictionary<int, uint>?)null);
-            var lookup = c.Lookup();
-            var facts = new QueueFacts(queue, c.Chains(), w.Host.Class, w.Host.Level, QueueFacts.DoneOf(w.QuestsDone, queue, c.ByJournal),
-                journal.Select(q => q.Id).ToHashSet(), (w.AvailableQuests ?? []).Select(q => q.Id).ToHashSet(), c.QuestCard,
-                id => c.QuestCard(id) is { } card ? c.Where(card).Elsewhere : null, m.Rules.Skips, false, now, null,
-                id => journal.FirstOrDefault(q => q.Id == id) is { } q
-                    ? GoalProgress(q.Goal == QuestGoals.Parts ? journal.FirstOrDefault(p => p.ParentId == id) ?? q : q, w, lookup)
-                    : null)
-            {
-                Current = id => QueueJson.CurrentPart(journal, id),
-                Failed = (w.QuestsDone ?? []).Where(d => d.Failed).Select(d => d.Id).ToHashSet(),
-                Status = w.Host.Status,
-            };
-            return (m, Facts: (QueueFacts?)facts, Checks: m.Running ? null : c.PageChecks(QueueJson.FirstLinks(facts).Concat(outside).Distinct().ToList()));
+            var facts = mf.Facts;
+            return (m, Facts: (QueueFacts?)facts,
+                Checks: m.Running ? null : m.Conn!.PageChecks(QueueJson.FirstLinks(facts).Concat(outside.Select(o => o.Root)).Distinct().ToList()));
         }).ToList();
 
-        JArray Cells(QuestQueueRow row, int groupLink)
+        JArray Cells(QuestQueueRow row, int groupLink, IReadOnlyList<string?>? labels = null)
         {
             // Цепочка: кто отстал на звено — его дотягивают (держит строку), ушедшие вперёд ждут
             var (cells, lagging) = QueueJson.Lag(states.Select(s => s.Facts is { } f ? QueueJson.Status(f, row, s.Checks, groupLink) : null).ToList(),
@@ -379,13 +397,16 @@ internal static class QuestPageState
                         ?? QueueJson.Holders(cells).Select((h, n) => h || lagging[n]).ToList();
             return new JArray(cells.Select((c, n) => c is null
                 ? new JObject { ["kind"] = "off", ["text"] = "нет связи", ["tone"] = "", ["why"] = "клиент не подключён", ["hold"] = false }
-                : Cell(c, holds[n])));
+                : Cell(c, holds[n], labels?[n])));
         }
 
         // Ответ раз в секунду — без пустых полей: «держит» только когда да, причина — только если она не то же, что коротко
-        static JObject Cell(QueueCell c, bool hold)
+        static JObject Cell(QueueCell c, bool hold, string? part = null)
         {
             var cell = new JObject { ["kind"] = c.Kind, ["text"] = c.Text, ["tone"] = c.Tone };
+            // На другом этапе строки, чем группа, — его этап над статусом
+            if (part is not null)
+                cell["part"] = part;
             if (c.Why != c.Text)
                 cell["why"] = c.Why;
             if (hold)
@@ -394,15 +415,26 @@ internal static class QuestPageState
         }
 
         var rows = new JObject();
+        var titles = new JObject();
         foreach (var row in queue.State.Rows)
         {
             var group = states.Select(s => s.Facts is { } f && QueueJson.LinkIndex(f, row) is { } at ? (at.Index, Link: QueueJson.CurrentLink(f, row)) : (int.MaxValue, Link: 0))
                 .OrderBy(x => x.Item1).First().Link;
-            rows[row.Id.ToString()] = Cells(row, group);
+            var title = QueueJson.GroupTitle(states.Select(s => s.Facts).ToList(), row);
+            rows[row.Id.ToString()] = Cells(row, group, title?.Labels);
+            if (title is { } t)
+                titles[row.Id.ToString()] = new JObject { ["name"] = t.Name, ["partOf"] = t.PartOf, ["other"] = t.Other };
         }
+        // «Не в очереди» — по этапам: у кого другое подзадание того же задания — «сейчас: …»
         var others = new JObject();
-        foreach (var id in outside.Distinct())
-            others[id.ToString()] = Cells(new QuestQueueRow(id, false), 0);
+        foreach (var (key, root, part) in outside.GroupBy(o => o.Key).Select(g => g.First()))
+        {
+            var cells = states.Select(s => s.Facts is { } f ? QueueJson.OutsideCell(f, root, part, s.Checks) : null).ToList();
+            var holds = QueueJson.Holders(cells);
+            others[key] = new JArray(cells.Select((c, n) => c is null
+                ? new JObject { ["kind"] = "off", ["text"] = "нет связи", ["tone"] = "", ["why"] = "клиент не подключён", ["hold"] = false }
+                : Cell(c, holds[n])));
+        }
         return new JObject
         {
             ["crew"] = new JArray(states.Select(s => new JObject
@@ -410,6 +442,7 @@ internal static class QuestPageState
                 ["nick"] = s.m.Nick, ["bot"] = s.Facts is null ? "нет связи" : s.m.Running ? null : "бот стоит",
             })),
             ["rows"] = rows,
+            ["titles"] = titles,
             ["outside"] = others,
         };
     }
