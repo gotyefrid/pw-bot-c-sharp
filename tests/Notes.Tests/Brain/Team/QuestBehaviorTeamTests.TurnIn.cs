@@ -472,6 +472,38 @@ public partial class QuestBehaviorTeamTests
                     && run.Steps.SequenceEqual([1300, 1310, 1400]), Story(run));
     }
 
+    // Одному про следующее звено игра сразу ответила «никогда» (сдал, перерос, пол, класс) или «уже взято» (в журнале ещё не видно), остальным
+    // ещё «не сданы предыдущие»: группа ждёт звено, а не уходит к строке 2; кому не дадут — помогает
+    [Theory]
+    [MemberData(nameof(OtherAnswers))]
+    public void Queue_Group_TurnIn_NextLinkLate_OtherAnswerForOne_ChainFirst(uint code, int seed)
+    {
+        var run = new HandIn(new Random(seed));
+        var queue = ChainAndSecondRow(run, code: 15);
+        var one = _members[seed];
+        one.Actions.QuestCheckAnswers[1310] = code;
+        DateTime? handed = null;
+        var gave = new HashSet<string>();
+        // Список сданных (а с ним и ответ про звено) обновился у всех через 4 с после последней сдачи
+        run.Before = (_, m) =>
+        {
+            handed ??= run.Handed.Count(h => h.Quest == 1300) == 6 ? m.World.Time : null;
+            if (handed is not { } at || m.World.Time < at.AddSeconds(4) || !gave.Add(m.World.Name))
+                return;
+            m.World.QuestsDone = [.. m.World.QuestsDone!, new QuestDone(1300, false)];
+            if (m != one)
+                m.Actions.QuestCheckAnswers[1310] = 0;
+            else if (code == 3)
+                m.World.Quests = [.. m.World.Quests!, .. Ready(1310, Elder, parts: false)];
+        };
+        Play(run, new Reply(6, Listed: false), () => queue.State.Rows.Count == 0);
+
+        Assert.True(run.Steps.SequenceEqual([1300, 1310, 1400]) && run.Handed.Count(h => h.Quest == 1310) == (code == 3 ? 6 : 5)
+                    && run.Handed.Count(h => h.Quest == 1400) == 6, Story(run));
+    }
+
+    public static MatrixTheoryData<uint, int> OtherAnswers => new([3, 6, 8, 12, 13], [1, 2, 3, 4]);
+
     // Следующее звено не дают и потом: «не сданы предыдущие» — ждём 8 с один раз, причина ясна сразу (мал уровень) — не ждём; дальше строка 2
     [Theory]
     [InlineData(15u, 7, 10)]

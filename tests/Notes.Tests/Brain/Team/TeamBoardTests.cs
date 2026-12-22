@@ -699,6 +699,12 @@ public class TeamBoardTests
     [InlineData("отложил сам", false)]
     [InlineData("развилка", false)]
     [InlineData("одному 15, другому мал уровень", false)]
+    [InlineData("одному 15, другому 3", true)]
+    [InlineData("одному 15, другому 6", true)]
+    [InlineData("одному 15, другому 8", true)]
+    [InlineData("одному 15, другому 12", true)]
+    [InlineData("одному 15, другому 13", true)]
+    [InlineData("обоим никогда", false)]
     [InlineData("строка кончилась", false)]
     public void Queue_NextLinkNotGivenYet_KeptEightSeconds(string kind, bool waits)
     {
@@ -712,8 +718,9 @@ public class TeamBoardTests
                 Links = kind == "строка кончилась" ? new Dictionary<int, (int, int)> { [1] = (0, 2) } : new Dictionary<int, (int, int)> { [0] = (1, 5), [1] = (0, 2) },
                 Choices = kind == "развилка" ? new Dictionary<int, string> { [0] = "ждёт выбора игрока: Бета — X или Y" } : new Dictionary<int, string>(),
             };
-        uint? code = kind switch { "мал уровень" => 7, "15" or "одному 15, другому мал уровень" => 15, _ => null };
-        TeamTask? Both(double at) => Row(board, at, Done("Альфа", code), Done("Бета", kind.StartsWith("одному") ? 7 : code));
+        uint? code = kind switch { "мал уровень" => 7, "обоим никогда" => 13, "15" => 15, _ when kind.StartsWith("одному 15") => 15, _ => null };
+        uint? other = !kind.StartsWith("одному") ? code : uint.TryParse(kind.Split(' ').Last(), out var own) ? own : 7;
+        TeamTask? Both(double at) => Row(board, at, Done("Альфа", code), Done("Бета", other));
         Row(board, 0, Can("Альфа"), Can("Бета"));
 
         Assert.Equal(waits ? 1 : 2, Both(1)!.Step.Quest);
@@ -723,5 +730,20 @@ public class TeamBoardTests
             Assert.Empty(board.Blocked("1"));
         Assert.Equal(2, Both(9.1)!.Step.Quest);
         Assert.Equal(2, Both(12)!.Step.Quest);
+    }
+
+    // Одному следующее звено не дадут никогда, а другому его уже дали — берём сразу: того, кто только помогает, не ждём
+    [Fact]
+    public void Queue_NextLinkGiven_OtherNever_TakenAtOnce()
+    {
+        var board = new TeamBoard();
+        var turnIn = Q(TurnIn, 1, row: 0);
+        var links = new Dictionary<int, (int, int)> { [0] = (1, 5), [1] = (0, 2) };
+        Row(board, 0, M("Альфа", [turnIn, Second], journal: [1, 2]), M("Бета", [turnIn, Second], journal: [1, 2]));
+
+        var task = Row(board, 1, M("Альфа", [Q(Take, 5, row: 0) with { Link = 1 }, Second], journal: [2]) with { Links = links },
+            M("Бета", [Second], journal: [2], refused: [(5, 6u)]) with { Links = links });
+
+        Assert.Equal(5, task!.Step.Quest);
     }
 }

@@ -620,7 +620,8 @@ public sealed class TeamBoard
 
     // Звено шага закончили, и строка у кого-то стоит уже на следующем, а шага по нему ещё нет: игра ответила «не сданы предыдущие» (сданное
     // дошло не до всего) или пока ничего — вот-вот даст. Номера этих звеньев. Причина настоящая хоть у одного (отложил сам, другой отказ
-    // игры, развилка без выбора) — строку группа всё равно не начнёт: не ждём
+    // игры, развилка без выбора) — строку группа всё равно не начнёт: не ждём. «Уже взято» — вот-вот покажется в журнале; «никогда» — он
+    // только помогает: ждать остальных не мешает, а его самого не ждём
     private static IReadOnlyCollection<int> NextLinkComing(IReadOnlyList<QuestFacts> members, TeamTask task, IReadOnlyList<int>? rows)
     {
         if (task.Step.Queue is not { } was)
@@ -633,8 +634,11 @@ public sealed class TeamBoard
                 return [];
             if (m.Links is not { } links || !links.TryGetValue(row, out var next) || next.Link <= task.Step.Link || m.Waits || m.Steps.Any(s => s.Queue == row))
                 continue;
-            if (m.Held.Any(h => h.Id == next.Quest) || m.Refused.TryGetValue(next.Quest, out var code) && code is not (QuestRefusals.Allowed or TeamPlanner.NotYet))
+            if (m.Held.Any(h => h.Id == next.Quest) || m.Refused.TryGetValue(next.Quest, out var code) && code is not (QuestRefusals.Allowed or 3 or TeamPlanner.NotYet)
+                && !m.NeverFor(next.Quest, code))
                 return [];
+            if (m.NeverFor(next.Quest, code))
+                continue;
             coming.Add(next.Quest);
         }
         return coming;
