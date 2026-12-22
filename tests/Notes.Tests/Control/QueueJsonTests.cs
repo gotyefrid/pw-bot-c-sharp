@@ -441,4 +441,26 @@ public class QueueJsonTests
         // Кто ещё не взял — раньше всех: название — сам квест
         Assert.Equal(("Сяо Хуа и Сяо Цао", null), QueueJson.GroupTitle([main, Facts()], row) is { } t ? (t.Name, t.PartOf) : default);
     }
+
+    // Третий уровень подзаданий: у R — C1 и C2, у C2 — G1 и G2. Отстаёт тот, кто на C1, а не на G2, даже если тот стоит в группе
+    // первым; G1 раньше G2
+    [Fact]
+    public void Group_row_title_orders_parts_by_full_tree_path()
+    {
+        var r = new QuestInfo(60, "Задание R", 0, QuestGoals.Parts, 0, [], []);
+        var c1 = new QuestInfo(61, "C1", 60, QuestGoals.Kill, 100, [], []);
+        var c2 = new QuestInfo(62, "C2", 60, QuestGoals.Parts, 0, [], []);
+        var g1 = new QuestInfo(63, "G1", 62, QuestGoals.Kill, 100, [], []);
+        var g2 = new QuestInfo(64, "G2", 62, QuestGoals.Kill, 100, [], []);
+        _cards[60] = new QuestCard(r) { Parts = [c1, c2] };
+        _cards[62] = new QuestCard(c2) { Parts = [g1, g2] };
+        QueueFacts On(QuestInfo part) => Facts() with { Taken = new HashSet<int> { 60 }, Current = id => id == 60 ? part : null };
+        Add(60, chain: false);
+        var row = _queue.State.Rows[0];
+
+        Assert.Equal("C1", QueueJson.GroupTitle([On(g2), On(c1)], row)!.Value.Name);
+        Assert.Equal("G1", QueueJson.GroupTitle([On(g2), On(g1)], row)!.Value.Name);
+        Assert.Equal(["G2", null], QueueJson.GroupTitle([On(g2), On(g1)], row)!.Value.Labels);
+        Assert.Equal([1, 1], QueueJson.PartPath(On(g2), 60, g2));
+    }
 }
