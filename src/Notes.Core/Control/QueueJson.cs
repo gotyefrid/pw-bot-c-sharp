@@ -37,9 +37,29 @@ public sealed record QueueFacts(QuestQueue Queue, QuestChains? Chains, int? Clas
 
     /// <summary>
     /// Взятое задание <paramref name="id"/> готово к сдаче: ход цели — ровно <see cref="ReadyText"/>; хода нет — у «поговорить» (считать
-    /// нечего, взято — значит готово).
+    /// нечего, взято — значит готово). Из подзаданий — по текущей части (<see cref="Current"/>): «поговорить» и последняя на каждом уровне
+    /// (после неё задание сдаётся); часть не последняя — не готово, как в «Все задания» (там — её цель, без «выполнено»).
     /// </summary>
-    public bool Ready(int id) => Progress?.Invoke(id) is { } progress ? progress == ReadyText : Card(id)?.Quest.Goal == QuestGoals.Talk;
+    public bool Ready(int id)
+    {
+        if (Progress?.Invoke(id) is { } progress)
+            return progress == ReadyText;
+        if (Current?.Invoke(id) is { } part)
+            return part.Goal == QuestGoals.Talk && LastPart(part, id);
+        return Card(id)?.Quest.Goal == QuestGoals.Talk;
+    }
+
+    // Часть — последняя по карточке родителя на каждом уровне до задания id; карточки нет — не знаем, не последняя
+    private bool LastPart(QuestInfo part, int id)
+    {
+        for (var (q, depth) = (part, 0); q.Id != id; depth++)
+        {
+            if (depth >= 8 || Card(q.ParentId) is not { Parts.Count: > 0 } parent || parent.Parts[parent.Parts.Count - 1].Id != q.Id)
+                return false;
+            q = parent.Quest;
+        }
+        return true;
+    }
 
     /// <summary>Проваленные (отметка в списке сданных) — для клетки «провалено».</summary>
     public ISet<int> Failed { get; init; } = new HashSet<int>();
@@ -273,8 +293,8 @@ public static class QueueJson
             return ("wait", note);
         var first = pending[0];
         if (pending.FirstOrDefault(f.Taken.Contains) is var taken and not 0)
-            // «Поговорить» считать нечего: взято — значит готово к сдаче
-            return ("queued", (f.Progress?.Invoke(taken) ?? (f.Card(taken)?.Quest.Goal == QuestGoals.Talk ? "готово к сдаче" : null)) is { } progress
+            // «Поговорить» (и последняя часть «поговорить») считать нечего: взято — значит готово к сдаче
+            return ("queued", (f.Progress?.Invoke(taken) ?? (f.Ready(taken) ? "готово к сдаче" : null)) is { } progress
                 ? $"{Title(f, taken)}: {progress}" : $"{Title(f, taken)} — взято");
         if (f.Offered.Contains(first) || pending.Any(f.Offered.Contains))
             return ("queued", "можно взять");

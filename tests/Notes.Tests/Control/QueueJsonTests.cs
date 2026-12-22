@@ -330,4 +330,26 @@ public class QueueJsonTests
         Assert.Equal(("взято 0/1", "warn"), Short(QueueJson.Status(notYet, _queue.State.Rows[0])));
         Assert.Equal(("готово к сдаче", "ok"), Short(QueueJson.Status(done, _queue.State.Rows[0])));
     }
+
+    // Из подзаданий, текущая часть «поговорить» (хода цели нет): последняя — после неё задание сдаётся, «готово к сдаче» (1766 →
+    // 1862); не последняя — «взято», как в «Все задания» (99 → 101, дальше ещё пять частей)
+    [Theory]
+    [InlineData(true, "готово к сдаче")]
+    [InlineData(false, "взято")]
+    public void Parts_quest_with_talk_part_is_ready_only_at_last_part(bool last, string word)
+    {
+        var talk = new QuestInfo(41, "Поговорить с учителем", 40, QuestGoals.Talk, 100, [], []);
+        var other = new QuestInfo(42, "Ещё часть", 40, QuestGoals.Kill, 100, [], []);
+        var parent = new QuestInfo(40, "Просветление", 0, QuestGoals.Parts, 100, [], []);
+        _cards[40] = new QuestCard(parent) { Parts = last ? [other, talk] : [talk, other] };
+        _cards[41] = new QuestCard(talk);
+        Add(40, chain: false);
+        _taken.Add(40);
+        var facts = Facts() with { Current = id => id == 40 ? talk : null };
+
+        Assert.Equal(word, QueueJson.Status(facts, _queue.State.Rows[0]).Text);
+        Assert.Equal(last, ((string?)QueueJson.Build(facts, [])["rows"]![0]!["why"])!.EndsWith("готово к сдаче"));
+        _queue.Clear();
+        Assert.Equal(last ? true : null, (bool?)QueueJson.Outside(facts, [], [parent]).Taken[0]!["ready"]);
+    }
 }
