@@ -36,7 +36,7 @@ public class QuestFactsEstimateTests
             (card, at) => QuestPlaces.Of(card, _guide, MineSources.Empty, at), rules, orders);
 
     [Fact]
-    public void Plan_by_own_rules_pinned_first_and_unknown_goal_not_taken()
+    public void Plan_by_own_rules_now_first_and_unknown_goal_not_taken()
     {
         var wolves = Kill(1, "Волки", Wolf);
         var bears = Kill(2, "Медведи", Bear);
@@ -45,12 +45,12 @@ public class QuestFactsEstimateTests
         var world = new FakeWorld { Name = "Альфа", Quests = [wolves] };
 
         var facts = Estimate(world, [bears, escort, nobody], new QuestSettings { SkipNames = [] },
-            new QuestOrders { State = new QuestOrderState(Now: null) { Pinned = ["Медведи"] } })!;
+            new QuestOrders { State = new QuestOrderState(2) })!;
 
         Assert.Equal("Альфа", facts.Nick);
         Assert.Equal([1], facts.Journal);
         Assert.Equal("взять «Медведи»", facts.Steps[0].What);
-        Assert.Equal(1, facts.Steps[0].Urgent);
+        Assert.Equal(0, facts.Steps[0].Urgent);
         Assert.Null(facts.StepOf(1)!.Urgent);
         Assert.All(facts.Steps, s => Assert.True(s.Ready));
         Assert.DoesNotContain(facts.Steps, s => s.Quest is 3 or 4);

@@ -107,7 +107,7 @@ public class TeamPlannerTests
 
         Assert.Equal([3, 2, 1], choice.Queue.Select(c => c.Step.Quest));
         Assert.Equal("пройти сейчас", choice.Step!.Why);
-        Assert.Equal("закреплено", choice.Queue[1].Why);
+        Assert.Equal("пройти сейчас", choice.Queue[1].Why);
     }
 
     [Fact]

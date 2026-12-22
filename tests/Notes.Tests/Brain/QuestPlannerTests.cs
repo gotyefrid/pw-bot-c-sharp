@@ -356,15 +356,15 @@ public class QuestPlannerTests
         Assert.Equal(Steps(Plan([wolves], [bears, more])), Steps(Plan([wolves], [bears, more], urgent: _ => null)));
     }
 
-    // Общий план по правилам (страница при остановленном боте, агент): закреплённое первым, непонятная цель не берётся
+    // Общий план по правилам (страница при остановленном боте, агент): «сейчас» первым, непонятная цель не берётся
     [Fact]
-    public void Rules_plan_pins_and_drops_goals_the_bot_cannot_do()
+    public void Rules_plan_now_first_and_drops_goals_the_bot_cannot_do()
     {
         var wolves = Kill(1, "Волки", Elder, Elder, Wolf);
         var bears = Kill(2, "Медведи", Elder, Elder, Bear);
         var escort = new QuestInfo(3, "Проводить купца", 0, 9, Elder, [], []) { GiverNpc = Elder };
         var settings = new Notes.Core.Settings.QuestSettings { SkipNames = [] };
-        var orders = new QuestOrders { State = new QuestOrderState(Now: null) { Pinned = ["Медведи"] } };
+        var orders = new QuestOrders { State = new QuestOrderState(2) };
 
         var plan = QuestRules.Plan(_world.Snapshot(), [wolves, bears], [escort], id => _cards.TryGetValue(id, out var c) ? c : null,
             (card, at) => QuestPlaces.Of(card, _guide, MineSources.Empty, at), settings, orders);

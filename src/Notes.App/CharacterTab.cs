@@ -1457,8 +1457,6 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
         _lastWorld = w;
         _lastWorldAt = DateTime.UtcNow;
-        // Закреплённое задание ушло из журнала (сдали в любом режиме, засчитала игра) — закрепление снято
-        QuestOrders.WatchJournal(w.Quests, _lastWorldAt);
         if (_liveSceneShown != LiveSceneOn)
         {
             _liveSceneShown = LiveSceneOn;
@@ -1620,7 +1618,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     // ── Страница заданий в браузере (одна на окно — MainViewModel) ──────────
 
     /// <summary>
-    /// Команды заданиям на этот запуск окна («пройти сейчас», закреплённые — со страницы): переживают «Стоп → Старт» и переподключение,
+    /// Команды заданиям на этот запуск окна («пройти сейчас» со страницы): переживают «Стоп → Старт» и переподключение,
     /// сбрасываются при смене персонажа (окно закрыли — вкладки нет, и команд тоже).
     /// </summary>
     internal Notes.Core.Brain.QuestOrders QuestOrders { get; } = new();

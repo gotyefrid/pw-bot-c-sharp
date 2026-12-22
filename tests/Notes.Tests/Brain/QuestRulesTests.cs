@@ -68,104 +68,6 @@ public class QuestRulesTests
         Assert.Equal(0, QuestRules.Urgent(Q(22), settings, _orders, ParentOf));
     }
 
-    // Сторож по журналу (любая сдача — мозг, «Следовать», руками, засчитала игра): закреплённое было в журнале и пропало на 5 с —
-    // снято; пока в журнале есть одноимённое — держится; одно пустое чтение и непрочитанный журнал — не в счёт; не бывшее в журнале
-    // (закрепили из «Доступных») — не снимается
-    [Fact]
-    public void Journal_watch_unpins_only_quest_that_left_the_journal()
-    {
-        var t0 = new System.DateTime(2026, 1, 1);
-        var wolves = Q(1);
-        _orders.State = new QuestOrderState(Now: null) { Pinned = ["волки", "Медведи"] };
-
-        _orders.WatchJournal([wolves, wolves with { Id = 9 }], t0);
-        _orders.WatchJournal([wolves with { Id = 9 }], t0.AddSeconds(1));
-        _orders.WatchJournal([], t0.AddSeconds(2));
-        _orders.WatchJournal(null, t0.AddSeconds(5));
-        _orders.WatchJournal([wolves], t0.AddSeconds(6));
-        _orders.WatchJournal([], t0.AddSeconds(7));
-        _orders.WatchJournal([], t0.AddSeconds(11));
-        Assert.Equal(["волки", "Медведи"], _orders.State.Pinned);
-
-        _orders.WatchJournal([], t0.AddSeconds(12));
-        Assert.Equal(["Медведи"], _orders.State.Pinned);
-        _orders.WatchJournal([], t0.AddSeconds(60));
-        Assert.Equal(["Медведи"], _orders.State.Pinned);
-    }
-
-    // Закрепление снимается при сдаче задания — по названию, без учёта регистра; остальные закреплённые и «сейчас» остаются
-    [Fact]
-    public void Unpin_removes_only_that_name()
-    {
-        _orders.State = new QuestOrderState(2) { Pinned = ["Волки", "Медведи"] };
-
-        _orders.Unpin(" волки");
-        _orders.Unpin("Нет такого");
-
-        Assert.Equal(["Медведи"], _orders.State.Pinned);
-        Assert.Equal(2, _orders.State.Now);
-    }
-
-    [Fact]
-    public void Pin_puts_first_without_duplicate_and_unpins()
-    {
-        Run("""{ "do": "pin", "id": 1 }""");
-        Run("""{ "do": "pin", "name": "Медведи" }""");
-        Assert.Equal(["Медведи", "Волки"], _orders.State.Pinned);
-
-        // Повторное закрепление двигает в начало, регистр букв не важен
-        var again = Run("""{ "do": "pin", "name": "ВОЛКИ", "on": true }""");
-        Assert.Equal(["ВОЛКИ", "Медведи"], _orders.State.Pinned);
-        // Закреплённые — в командах запуска, не в настройках персонажа: сохранять нечего
-        Assert.False(again.SettingsChanged);
-        Assert.Equal("Закреплено первым: «ВОЛКИ»", again.Text);
-
-        Run("""{ "do": "pin", "name": "волки", "on": false }""");
-        Assert.Equal(["Медведи"], _orders.State.Pinned);
-    }
-
-    // Перетащили карточку: первыми — задания сверху до перенесённой включительно (шаги одного задания — одно место); прежние
-    // закреплённые не из отрезка (их может не быть на странице) остаются после него в прежнем порядке
-    [Fact]
-    public void Order_pins_names_up_to_moved_first_and_keeps_old_pins_after()
-    {
-        _orders.State = _orders.State with { Pinned = ["Старый маяк", "Ещё волки", "медведи"] };
-
-        var result = Run("""{ "do": "order", "names": ["Волки", "", "Медведи", "волки", "Ещё волки"], "moved": "медведи" }""");
-
-        Assert.Equal(["Волки", "Медведи", "Старый маяк", "Ещё волки"], _orders.State.Pinned);
-        Assert.False(result.SettingsChanged);
-        Assert.Equal("Порядок: 1. Волки, 2. Медведи — закреплено, дальше прежние закреплённые: 2", result.Text);
-        Assert.Equal(1, Urgent(1));
-        Assert.Equal(2, Urgent(2));
-        Assert.Equal(4, Urgent(3));
-    }
-
-    // Порядок — как «закрепить» для каждого: снимает «не брать»; чужие «не брать» остаются
-    [Fact]
-    public void Order_clears_never_for_pinned_only()
-    {
-        _settings.SkipNames = ["Волки", "Ещё волки"];
-        _orders.State = new QuestOrderState(Now: null);
-
-        Run("""{ "do": "order", "names": ["Волки", "Ещё волки"], "moved": "Волки" }""");
-
-        Assert.Equal(["Ещё волки"], _settings.SkipNames);
-        Assert.Equal(["Волки"], _orders.State.Pinned);
-    }
-
-    [Fact]
-    public void Order_with_empty_names_resets_all_pins()
-    {
-        _orders.State = _orders.State with { Pinned = ["Волки", "Медведи"] };
-
-        var result = Run("""{ "do": "order", "names": [] }""");
-
-        Assert.Empty(_orders.State.Pinned);
-        Assert.Equal("Порядок сброшен — закреплённых нет", result.Text);
-        Assert.False(Run("""{ "do": "order", "names": [] }""").SettingsChanged);
-    }
-
     [Fact]
     public void Never_toggles_its_list()
     {
@@ -186,35 +88,18 @@ public class QuestRulesTests
 
         Run("""{ "do": "now", "id": 1, "on": false }""");
         Assert.Null(_orders.State.Now);
-        Assert.Empty(_orders.State.Pinned);
     }
 
     [Fact]
-    public void Last_command_wins_never_clears_pin_and_now()
-    {
-        Run("""{ "do": "pin", "id": 1 }""");
-        Run("""{ "do": "now", "id": 1 }""");
-
-        Run("""{ "do": "never", "id": 1 }""");
-
-        Assert.Empty(_orders.State.Pinned);
-        Assert.Equal(["Волки"], _settings.SkipNames);
-        Assert.Null(_orders.State.Now);
-    }
-
-    [Fact]
-    public void Last_command_wins_pin_and_now_clear_never()
+    public void Last_command_wins_never_clears_now_and_now_clears_never()
     {
         // Задания 1 и 4 — одно название: правило на оба
-        _settings.SkipNames = ["Волки", "Медведи", "Ещё волки"];
-        _orders.State = new QuestOrderState(Now: null);
+        Run("""{ "do": "now", "id": 1 }""");
 
-        Run("""{ "do": "pin", "id": 1 }""");
-        Assert.Equal(["Медведи", "Ещё волки"], _settings.SkipNames);
+        Run("""{ "do": "never", "id": 4 }""");
 
-        Run("""{ "do": "now", "id": 3 }""");
-        Assert.Equal(["Медведи"], _settings.SkipNames);
-        Assert.Equal(3, _orders.State.Now);
+        Assert.Equal(["волки"], _settings.SkipNames);
+        Assert.Null(_orders.State.Now);
     }
 
     [Fact]
@@ -228,26 +113,27 @@ public class QuestRulesTests
     [Theory]
     [InlineData("""{ "do": "dance", "id": 1 }""", "Не понял команду")]
     [InlineData("""{ "do": 5, "id": 1 }""", "Не понял команду")]
-    [InlineData("""{ "do": "pin" }""", "Нужен номер")]
-    [InlineData("""{ "do": "pin", "id": "один" }""", "число")]
-    [InlineData("""{ "do": "pin", "id": 99999999999 }""", "число")]
-    [InlineData("""{ "do": "pin", "id": 1, "on": "да" }""", "on")]
+    [InlineData("""{ "do": "never" }""", "Нужен номер")]
+    [InlineData("""{ "do": "never", "id": "один" }""", "число")]
+    [InlineData("""{ "do": "never", "id": 99999999999 }""", "число")]
+    [InlineData("""{ "do": "never", "id": 1, "on": "да" }""", "on")]
     [InlineData("""{ "do": "now", "name": "Волки" }""", "Нужен номер")]
     [InlineData("""{ "do": "now", "id": 999 }""", "ни в журнале, ни в доступных")]
     [InlineData("""{ "do": "skip", "id": 2 }""", "Не понял команду")]
-    [InlineData("""{ "do": "pin", "id": 999 }""", "ни в журнале, ни в доступных")]
+    [InlineData("""{ "do": "never", "id": 999 }""", "ни в журнале, ни в доступных")]
+    [InlineData("""{ "do": "pin", "id": 1 }""", "Не понял команду")]
+    [InlineData("""{ "do": "order", "names": [] }""", "Не понял команду")]
     [InlineData("""{ "do": "never", "id": 5 }""", "нет названия")]
     [InlineData("""{ "do": "force", "name": "Волки" }""", "Не понял команду")]
     public void Bad_command_fails_and_changes_nothing(string json, string problem)
     {
         _settings.SkipNames = ["Рудокоп"];
-        _orders.State = new QuestOrderState(2) { Pinned = ["Медведи"] };
+        _orders.State = new QuestOrderState(2);
 
         var e = Assert.Throws<ControlException>(() => Run(json));
 
         Assert.Contains(problem, e.Message);
         Assert.Equal(["Рудокоп"], _settings.SkipNames);
-        Assert.Equal(["Медведи"], _orders.State.Pinned);
         Assert.Equal(2, _orders.State.Now);
     }
 
@@ -266,14 +152,13 @@ public class QuestRulesTests
         Assert.Null(_orders.State.Now);
     }
 
-    // Закрепить, не брать, пропустить по другому заданию не меняют Serial: отсрочки «сейчас»-задания не снимаются
+    // «Не брать» по другому заданию не меняет Serial: отсрочки «сейчас»-задания не снимаются
     [Fact]
     public void Only_now_bumps_serial()
     {
         Run("""{ "do": "now", "id": 1 }""");
         var serial = _orders.State.Serial;
 
-        Run("""{ "do": "pin", "id": 2 }""");
         Run("""{ "do": "never", "name": "Медведи" }""");
         Assert.Equal(serial, _orders.State.Serial);
 
@@ -301,34 +186,21 @@ public class QuestRulesTests
     }
 
     [Fact]
-    public void Nameless_service_quest_can_be_now_but_not_pinned()
+    public void Nameless_service_quest_can_be_now_but_not_never()
     {
         Run("""{ "do": "now", "id": 5 }""");
 
         Assert.Equal(0, Urgent(5));
-        Assert.Throws<ControlException>(() => Run("""{ "do": "pin", "id": 5 }"""));
-    }
-
-    [Fact]
-    public void Urgent_rank_now_is_zero_pinned_follow_list_order()
-    {
-        _orders.State = new QuestOrderState(3) { Pinned = ["Медведи", "Волки"] };
-
-        Assert.Equal(0, Urgent(3));
-        Assert.Equal(1, Urgent(2));
-        Assert.Equal(2, Urgent(1));
-        // Название то же, что у закреплённого, — то же место (регистр букв не важен)
-        Assert.Equal(2, Urgent(4));
-        Assert.Null(Urgent(5));
+        Assert.Throws<ControlException>(() => Run("""{ "do": "never", "id": 5 }"""));
     }
 
     [Fact]
     public void Parent_rule_covers_subquest()
     {
-        _orders.State = _orders.State with { Pinned = ["Отважное сердце"] };
-        Assert.Equal(1, Urgent(11));
+        _orders.State = new QuestOrderState(10);
+        Assert.Equal(0, Urgent(11));
 
-        _orders.State = _orders.State with { Pinned = [] };
+        _orders.State = QuestOrderState.Empty;
         _settings.SkipNames = ["Отважное сердце"];
         Assert.True(Skipped(11));
         Assert.True(Skipped(10));

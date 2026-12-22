@@ -9,7 +9,7 @@ namespace Notes.Core.Brain.Team;
 /// <summary>
 /// Первый шаг плана участника по заданию: вид, задание (<see cref="Title"/> — как в логе), ключ (<see cref="Root"/>: верхнее задание
 /// цепочки; у подзаданий «одно из» — само подзадание, их делают по очереди), место (null — где угодно или не знаем), идёт ли лимит
-/// времени взятого задания, место среди важных (0 — «пройти сейчас», 1… — закреплённые, null — обычное).
+/// времени взятого задания, место среди важных (0 — «пройти сейчас», null — обычное).
 /// </summary>
 public sealed record TeamStep(QuestStepKind Kind, int Quest, string Title, int Root, Position? At, bool Timed, int? Urgent)
 {

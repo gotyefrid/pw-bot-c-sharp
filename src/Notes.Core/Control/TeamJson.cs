@@ -219,7 +219,7 @@ public static class TeamJson
     private static string RowText(TeamCandidate c) => c.Row switch
     {
         TeamRow.Timed => "идёт время",
-        TeamRow.Urgent => c.Rank == 0 ? "сейчас" : "закреплено",
+        TeamRow.Urgent => "сейчас",
         TeamRow.CatchUp => "догоняем",
         TeamRow.Common => c.Needers.ToList() is { Count: 1 } one && c.Roles.Count > 1 ? $"только {one[0]}" : "вместе",
         _ => "позже",
@@ -233,7 +233,7 @@ public static class TeamJson
         _ => "cannot",
     };
 
-    // Название для правила «не брать» / «закрепить» из «Название» (у служебного названия нет — правило только по номеру)
+    // Название для правила «не брать» из «Название» (у служебного названия нет — правило только по номеру)
     private static string? NameOf(string title)
         => title.Length > 2 && title[0] == '«' && title[title.Length - 1] == '»' ? title.Substring(1, title.Length - 2) : null;
 

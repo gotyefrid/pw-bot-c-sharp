@@ -468,18 +468,6 @@
 
   <!-- ==================== ОЧЕРЕДЬ ==================== -->
   <section class="panel" id="p-queue">
-    <div class="card" id="teamQueue" hidden>
-      <div class="row" style="margin-bottom:4px">
-        <span class="title">ОЧЕРЕДЬ ГРУППЫ</span>
-        <span class="muted small">идёт время → «сейчас» и закреплённые → догоняющие → общие → то, до чего кто-то ещё не дошёл</span>
-        <button class="btn flat" type="button" id="tResetOrder" style="margin-left:auto">сбросить порядок</button>
-      </div>
-      <div id="tQueue"></div>
-      <div class="muted" style="font-size:11.5px;margin-top:8px">
-        Кнопки ставят правило всем участникам; только одному — выберите его в полоске сверху. Перетащите задание мышью вверх или
-        вниз — оно и все задания выше закрепятся первыми по этому порядку (до сдачи задания или перезапуска бота).
-      </div>
-    </div>
 
     <div id="myQueue" hidden>
       <div class="card qnow" id="qNow"></div>
@@ -531,7 +519,7 @@
         <div class="mxwrap" id="tOther"></div>
       </div>
       <div class="sect" id="tUncommonSect" hidden>
-        <div class="sect-head"><h3>Не общие — группа не делает</h3><span class="cnt" id="tUncommonCnt">0</span><span class="hint">«Задания группы» на вкладке «Группа»; закрепите или «пройти сейчас» — сделает вся группа</span></div>
+        <div class="sect-head"><h3>Не общие — группа не делает</h3><span class="cnt" id="tUncommonCnt">0</span><span class="hint">«Задания группы» на вкладке «Группа»; поставьте в очередь — сделает вся группа</span></div>
         <div class="list" id="tUncommon"></div>
       </div>
       <div class="sect">
@@ -646,15 +634,6 @@
       </div>
 
       <div class="card">
-        <span class="title">Закреплённые</span>
-        <div class="row" id="pinChips" style="gap:5px;margin-top:9px"></div>
-        <div class="muted" style="font-size:12px;margin-top:8px">
-          Делаются раньше остальных, по порядку списка: последнее закреплённое — первое. Закрепление держится до сдачи задания или
-          перезапуска бота.
-        </div>
-      </div>
-
-      <div class="card">
         <span class="title">Награда и бой</span>
         <div id="fightRows"></div>
         <div class="set">
@@ -696,7 +675,7 @@
 
   <div class="muted" style="font-size:11.5px;margin-top:16px">
     Страница живёт на этом компьютере (localhost). Кнопки меняют очередь бота и его настройки («не брать»);
-    закреплённые — до сдачи задания или перезапуска бота, «пройти сейчас» — до закрытия окна бота или смены персонажа.
+    «пройти сейчас» — до закрытия окна бота или смены персонажа.
   </div>
 
 </div>
@@ -786,11 +765,10 @@
       }
     }
 
-    // Кнопки правил у задания q ({id, name, now, pin, never}); закрепить/не брать — только у задания
+    // Кнопки правил у задания q ({id, name, now, never}); «не брать» — только у задания
     // с названием (служебному постоянное правило не поставить)
     const ACT = {
       now: q => q.now ? ["отменить «сейчас»", { do: "now", id: q.id, on: false }] : ["пройти сейчас", { do: "now", id: q.id, on: true }],
-      pin: q => q.pin ? ["открепить", { do: "pin", id: q.id, name: q.name, on: false }] : ["закрепить первым", { do: "pin", id: q.id, name: q.name, on: true }],
       never: q => q.never ? ["вернуть", { do: "never", id: q.id, name: q.name, on: false }] : ["не брать никогда", { do: "never", id: q.id, name: q.name, on: true }],
     };
     function acts(q, kinds, cls) {
@@ -808,7 +786,6 @@
     function marks(q) {
       const t = el("span", "qmeta");
       if (q.now) t.appendChild(tag("сейчас", "blue"));
-      if (q.pin) t.appendChild(tag("закреплено " + q.pin, "blue"));
       if (q.never) t.appendChild(tag("не брать", "red"));
       placeTags(q).forEach(x => t.appendChild(x));
       return t;
@@ -822,82 +799,6 @@
       return out;
     }
 
-    // ── Порядок перетаскиванием ──────────────────────────────────────────
-    // cards — карточки очереди по порядку: {row, name}; без названия (служебные) не тащатся, но на них можно бросить. Все карточки
-    // одного задания (одно название) двигаются вместе. Бросили — сервер закрепляет задания сверху до перенесённого включительно
-    function orderable(cards) {
-      // После перетаскивания браузер не шлёт pointerup — отметку «кнопка нажата» снимаем сами, иначе ответ не перерисуется 3 с
-      const unmark = () => { state.downAt = 0; cards.forEach(c => c.row.classList.remove("drop-before", "drop-after", "dragging")); };
-      const below = (c, e) => { const r = c.row.getBoundingClientRect(); return e.clientY > r.top + r.height / 2; };
-      cards.forEach((c, i) => {
-        if (c.name) {
-          c.row.draggable = true;
-          c.row.classList.add("drag");
-          c.row.addEventListener("dragstart", e => {
-            state.drag = c.name;
-            e.dataTransfer.effectAllowed = "move";
-            e.dataTransfer.setData("text/plain", c.name);
-            cards.forEach(x => x.row.classList.toggle("dragging", x.name === c.name));
-          });
-          c.row.addEventListener("dragend", () => { state.drag = null; unmark(); });
-        }
-        c.row.addEventListener("dragover", e => {
-          if (!state.drag) return;
-          e.preventDefault();
-          const after = below(c, e);
-          cards.forEach(x => x.row.classList.remove("drop-before", "drop-after"));
-          if (c.name !== state.drag) c.row.classList.add(after ? "drop-after" : "drop-before");
-        });
-        c.row.addEventListener("drop", e => {
-          const moved = state.drag;
-          if (!moved) return;
-          e.preventDefault();
-          state.drag = null;
-          unmark();
-          if (c.name === moved) return;
-          send({ do: "order", names: orderHead(reorder(cards.map(x => x.name), moved, i, below(c, e)), moved), moved: moved });
-        });
-      });
-    }
-    // Названия карточек после переноса всех карточек задания moved перед карточкой at (after — после неё)
-    function reorder(names, moved, at, after) {
-      const list = names.map((n, i) => ({ n: n, i: i }));
-      const rest = list.filter(x => x.n !== moved);
-      let pos = rest.findIndex(x => x.i >= at + (after ? 1 : 0));
-      if (pos < 0) pos = rest.length;
-      rest.splice(pos, 0, ...list.filter(x => x.n === moved));
-      return rest.map(x => x.n || "");
-    }
-    // Что слать серверу: названия сверху до moved включительно, без пустых и повторов (шаги одного задания — одно) — запрос
-    // остаётся маленьким и при длинном плане
-    function orderHead(names, moved) {
-      const seen = new Set(), head = [], last = moved.trim().toLowerCase();
-      for (const n of names) {
-        const name = (n || "").trim(), key = name.toLowerCase();
-        if (!name || seen.has(key)) continue;
-        seen.add(key);
-        head.push(name);
-        if (key === last) break;
-      }
-      return head;
-    }
-    // «Сбросить порядок»: первое нажатие спрашивает «точно?», второе в течение 4 с — снимает все закрепления
-    function resetButton(id) {
-      const b = $(id), label = b.textContent;
-      let armed = null;
-      b.addEventListener("click", () => {
-        if (!armed) {
-          b.textContent = "точно сбросить? нажмите ещё раз";
-          armed = setTimeout(() => { armed = null; b.textContent = label; }, 4000);
-          return;
-        }
-        clearTimeout(armed);
-        armed = null;
-        b.textContent = label;
-        send({ do: "order", names: [] }, b);
-      });
-    }
-    resetButton("tResetOrder");
 
     function percent(v, max) { return max > 0 ? Math.max(0, Math.min(100, Math.round(v * 100 / max))) : 0; }
 
@@ -1076,7 +977,6 @@
     function renderQueue(s) {
       const q = s.queue;
       // Прежний порядок группы — только пока очереди нет (персонаж не известен)
-      if (q) show("teamQueue", false); else renderTeamQueue(s);
       show("myQueue", !!q && s.ok !== false);
       if (!q) return;
       setText("qHead", q.group ? "ОЧЕРЕДЬ ГРУППЫ" : "ОЧЕРЕДЬ");
@@ -1380,7 +1280,7 @@
         if (q.turnInSelf) end.appendChild(tag("засчитается само"));
         if (q.reward) end.appendChild(el("span", "muted", rewardText(q.reward)));
         end.appendChild(marks(q));
-        end.appendChild(acts(q, ["now", "pin", "never"], "end"));
+        end.appendChild(acts(q, ["now", "never"], "end"));
         li.appendChild(end);
         $("takenList").appendChild(li);
       });
@@ -1404,7 +1304,7 @@
         if (q.limit) end.appendChild(tag("лимит " + fmtLeft(q.limit), "warn"));
         if (q.reward) end.appendChild(el("span", "muted", rewardText(q.reward)));
         end.appendChild(marks(q));
-        end.appendChild(acts(q, ["now", "pin", "never"], "end"));
+        end.appendChild(acts(q, ["now", "never"], "end"));
         li.appendChild(end);
         $("availList").appendChild(li);
       });
@@ -1618,9 +1518,8 @@
       // «Вся группа» — списки всех участников одним списком; выбран участник или одиночка — его списки
       const common = !state.who && s.groupRules;
       chips("skipChips", common ? s.groupRules.never : s.skips || [], "never");
-      chips("pinChips", common ? s.groupRules.pinned : rules.pinned || [], "pin");
       // Клиент персонажа ещё не подключался — списков нет (у вкладки общие настройки, не его)
-      if (s.rulesProblem) ["skipChips", "pinChips", "nowChips", "fightRows"].forEach(id => {
+      if (s.rulesProblem) ["skipChips", "nowChips", "fightRows"].forEach(id => {
         clear($(id));
         $(id).appendChild(el("span", "muted small", s.rulesProblem));
       });
@@ -1640,7 +1539,6 @@
     const ROW_WHY = {
       "идёт время": "У задания идёт время — группа держит его до сдачи.",
       "сейчас": "У одного из участников нажато «пройти сейчас» — шаг общий, переключились все.",
-      "закреплено": "Закреплено первым у одного из участников — группа делает его раньше остальных.",
       "догоняем": "Догоняем: кто-то это задание уже прошёл, другому оно ещё нужно — такие шаги идут раньше общих.",
       "вместе": "Общее: задание нужно нескольким — делаем вместе.",
       "позже": "Кому-то игра его ещё не даёт — он догонит; остальные делают сейчас.",
@@ -1722,7 +1620,7 @@
       if (t.state === "stopped") box.appendChild(tag("группа остановлена", "red"));
     }
 
-    // Не общее задание: кому нужно, у кого нет и почему; «закрепить» и «сейчас» — его сделает вся группа
+    // Не общее задание: кому нужно, у кого нет и почему
     function uncommonRow(u) {
       const li = el("div", "li");
       const left = el("div");
@@ -1731,7 +1629,7 @@
         + (u.lack.length ? " · нет у: " + u.lack.join(", ") : "")));
       li.appendChild(left);
       const end = el("div", "end");
-      end.appendChild(acts({ id: u.quest, name: u.name }, ["pin", "now"], "end"));
+      end.appendChild(acts({ id: u.quest, name: u.name }, ["now"], "end"));
       li.appendChild(end);
       return li;
     }
@@ -1752,7 +1650,7 @@
         : "Прикидка");
       show("tRow", !!st);
       if (st) {
-        $("tRow").className = "tag " + ({ "догоняем": "warn", "идёт время": "warn", "вместе": "ok", "сейчас": "blue", "закреплено": "blue" }[st.row] || "");
+        $("tRow").className = "tag " + ({ "догоняем": "warn", "идёт время": "warn", "вместе": "ok", "сейчас": "blue" }[st.row] || "");
         setText("tRow", st.row);
       }
       setText("tTitle", st ? cap(st.what) : t.state === "stopped" ? "Группа остановлена" : t.state === "hold" ? "Новый шаг не начинаем" : "Общих дел нет");
@@ -1841,25 +1739,12 @@
       // У общих «почему» повторяет, кому нужно
       if (q.row !== "вместе" && !/^только /.test(q.row)) m.push(q.why);
       main.appendChild(el("div", "m", m.join(" · ")));
-      if (withActs && q.quest) main.appendChild(acts({ id: q.quest, name: q.name }, ["now", "pin"]));
+      if (withActs && q.quest) main.appendChild(acts({ id: q.quest, name: q.name }, ["now"]));
       row.appendChild(main);
       row.appendChild(tag(q.row, q.tone));
       return row;
     }
 
-    function renderTeamQueue(s) {
-      const on = groupMode(s);
-      show("teamQueue", on);
-      if (!on) return;
-      const t = teamOf(s), q = t.queue || [];
-      clear($("tQueue"));
-      if (!q.length) $("tQueue").appendChild(el("div", "empty", "Общих шагов нет: у участников нет заданий, которые группа может делать."));
-      const cards = q.map(x => ({ row: teamRow(x, true), name: (x.name || "").trim() }));
-      cards.forEach(c => $("tQueue").appendChild(c.row));
-      orderable(cards);
-      const more = (t.queueCount || 0) - q.length;
-      if (more > 0) $("tQueue").appendChild(el("div", "empty", "…и ещё " + more + " — дойдут, когда сделаем эти; все задания — во вкладке «Все задания»."));
-    }
 
     function matrix(box, rows, g) {
       clear(box);
@@ -2017,7 +1902,7 @@
       most: "Делаем задания, которые есть больше чем у половины; остальные помогают.",
       common: "Делаем только задания, которые есть у каждого.",
     };
-    const SCOPE_ALWAYS = "Закреплённые, «пройти сейчас», с идущим временем и начатые группой — всегда; общих нет 30 с — стоп группы и Telegram.";
+    const SCOPE_ALWAYS = "Без очереди: «пройти сейчас», с идущим временем и начатые группой — всегда; общих нет 30 с — стоп группы и Telegram.";
     // Поле числа: сохраняется по Enter или когда ушли из поля; страница его не перерисовывает, пока в нём курсор
     function numInput(value, min, max, commit) {
       const input = el("input", "num");

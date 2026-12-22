@@ -36,7 +36,7 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
     /// <summary>Что какому классу брать в награду (профиль сервера).</summary>
     public RewardGearData RewardGear { get; init; } = new();
 
-    /// <summary>Команды игрока на этот запуск окна («пройти сейчас», закреплённые): их пишет окно, бот читает.</summary>
+    /// <summary>Команды игрока на этот запуск окна («пройти сейчас»): их пишет окно, бот читает.</summary>
     public QuestOrders Orders { get; init; } = new();
 
     /// <summary>Подсказки к особым заданиям этого сервера (quest-hints.jsonc): точная точка цели, точки подхода, «только с полётом».</summary>
@@ -139,8 +139,6 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     // «Привет» без окна подряд (Dialog: Hello)
     private int _hellos;
     private int _dealTask;
-    // Название задания, с которым говорим: после сдачи его уже нет в журнале, а закрепление снимается по названию
-    private string _dealName = "";
     private bool _dealAccept;
     private int _tries;
     // Не дали (NPC не дал, в зоне не выдали, не дойти до зоны) — больше не просить в этот запуск (из очереди — повтор застрявшей строки)
@@ -1135,7 +1133,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             return _task = null;
         var settings = c.Settings.Quests;
         var held = _report is { } report ? report.Deferred.Concat(report.NotTaken).ToList() : [];
-        // С очередью группы порядок — её: места в ней вместо «сейчас» и закреплённых
+        // С очередью группы порядок — её: места в ней вместо «сейчас»
         var run = _queueRun is { Group.Length: > 0 } queued ? queued : null;
         _facts = QuestFacts.Of(c.World, Firsts(plan), s => CanDo(c, s), _refusedCodes, held,
             q => run is null ? QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)) : null, TeamCard, Status ?? _doing,
@@ -1568,7 +1566,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
                 return true;
             if (task != _dealTask || accept != _dealAccept)
                 _hellos = 0;
-            (_stage, _stageAt, _dealTask, _dealAccept, _dealName) = (Stage.Hello, c.Now, task, accept, NameOf(c, task));
+            (_stage, _stageAt, _dealTask, _dealAccept) = (Stage.Hello, c.Now, task, accept);
             c.Log.Info($"Задания: {what} — говорю с {name}");
             return true;
         }
@@ -1749,14 +1747,9 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         {
             c.Log.Info(instant ? $"Задание {_dealTask} выполнено сразу при взятии"
                 : _dealAccept ? $"Взял задание {Title(quests, _dealTask)}" : $"Сдал задание {_dealTask}");
-            // Сдали (или выполнилось при взятии и в журнал не попало) — «пройти сейчас» и закрепление этого задания кончились
+            // Сдали (или выполнилось при взятии и в журнал не попало) — «пройти сейчас» этого задания кончилось
             if (!_dealAccept || instant)
-            {
                 _guide.Orders.ClearNow(_dealTask);
-                // Сдали подзадание обёртки с тем же названием или одно из одноимённых — закреплённое ещё в журнале, держим
-                if (!QuestOrders.InJournal(quests, _dealName))
-                    _guide.Orders.Unpin(_dealName);
-            }
             _tries = 0;
             (_offers, _plan) = (null, null);
             if (!_dealAccept && _guide.Scripts?.TryGetValue(_dealTask, out var script) == true && script.After.Count > 0)

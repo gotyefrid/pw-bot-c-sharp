@@ -10,32 +10,16 @@ using Notes.Core.World;
 namespace Notes.Core.Brain;
 
 /// <summary>
-/// Команды игрока на этот запуск окна бота: «пройти сейчас» (одно задание) и закреплённые первыми (<see cref="Pinned"/>, по
-/// названиям). Неизменяемый снимок.
+/// Команды игрока на этот запуск окна бота: «пройти сейчас» (одно задание). Неизменяемый снимок.
 /// </summary>
 /// <param name="Serial">Сколько раз нажали «пройти сейчас»: повторное «сейчас» с тем же номером тоже меняет отпечаток и снимает отсрочки
-/// задания; другие команды (закрепить, не брать…) отсрочек не снимают.</param>
+/// задания; другие команды («не брать»…) отсрочек не снимают.</param>
 public sealed record QuestOrderState(int? Now, int Serial = 0)
 {
     public static readonly QuestOrderState Empty = new(Now: null);
 
-    /// <summary>
-    /// Закреплённые первыми: шаги этих заданий — раньше остальных, по порядку списка (без учёта регистра). Живут до сдачи задания
-    /// (<see cref="QuestOrders.Unpin"/>) или до перезапуска окна бота — в файл настроек не пишутся.
-    /// </summary>
-    public IReadOnlyList<string> Pinned { get; init; } = [];
-
-    /// <summary>Место названия среди закреплённых (с 0); -1 — не закреплено.</summary>
-    public int PinIndex(string name)
-    {
-        for (var i = 0; i < Pinned.Count; i++)
-            if (string.Equals(Pinned[i].Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase))
-                return i;
-        return -1;
-    }
-
     /// <summary>Отпечаток для мозга: сменился — правила изменились.</summary>
-    public string Fingerprint => $"{Now}|{Serial}" + (Pinned.Count > 0 ? "|" + string.Join(";", Pinned) : "");
+    public string Fingerprint => $"{Now}|{Serial}";
 }
 
 /// <summary>
@@ -62,61 +46,6 @@ public sealed class QuestOrders
             }
     }
 
-    /// <summary>Задание сдано — его закрепление кончилось (по названию: закреплено одно правило на все задания с ним).</summary>
-    public void Unpin(string name)
-    {
-        if (name.Trim().Length == 0)
-            return;
-        while (State is { } state && state.PinIndex(name) >= 0)
-            if (TryReplace(state, state with { Pinned = state.Pinned.Where(p => !string.Equals(p.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase)).ToList() }))
-                return;
-    }
-
-    /// <summary>Сколько закреплённого задания не должно быть в журнале, чтобы считать его ушедшим: одно пустое чтение (телепорт,
-    /// загрузка, перезаход) не в счёт.</summary>
-    public static readonly TimeSpan PinGone = TimeSpan.FromSeconds(5);
-
-    private readonly object _watchLock = new();
-    // Закреплённые названия, которые были в журнале, и с какого момента их там нет
-    private readonly Dictionary<string, DateTime?> _pinWatch = new(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// Сторож закреплений по журналу — одно место для любой сдачи (мозг заданий, «Следовать», руками агента или страницы, засчитала
-    /// игра): закреплённое задание было в журнале, а теперь задания с этим названием там нет <see cref="PinGone"/> — закрепление снято.
-    /// Пока в журнале есть задание с этим названием (обёртка и её подзадание, два одноимённых), закрепление держится. Зовёт вкладка на
-    /// каждом снимке; журнал не прочитан (null) — ничего не решает.
-    /// </summary>
-    public void WatchJournal(IReadOnlyList<QuestInfo>? journal, DateTime now)
-    {
-        if (journal is null)
-            return;
-        var pinned = State.Pinned.Select(p => p.Trim()).Where(p => p.Length > 0).ToList();
-        lock (_watchLock)
-        {
-            foreach (var old in _pinWatch.Keys.Where(k => !pinned.Contains(k, StringComparer.OrdinalIgnoreCase)).ToList())
-                _pinWatch.Remove(old);
-            foreach (var pin in pinned)
-            {
-                if (InJournal(journal, pin))
-                    _pinWatch[pin] = null;
-                else if (_pinWatch.TryGetValue(pin, out var goneAt))
-                {
-                    if (goneAt is null)
-                        _pinWatch[pin] = now;
-                    else if (now - goneAt >= PinGone)
-                    {
-                        _pinWatch.Remove(pin);
-                        Unpin(pin);
-                    }
-                }
-            }
-        }
-    }
-
-    /// <summary>В журнале есть задание с этим названием (без учёта регистра и пробелов по краям).</summary>
-    public static bool InJournal(IEnumerable<QuestInfo> journal, string name)
-        => journal.Any(q => string.Equals(q.Name.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase));
-
     private int _nowSeen = int.MinValue;
 
     /// <summary>
@@ -139,9 +68,8 @@ public sealed class QuestOrders
 }
 
 /// <summary>
-/// Команда игрока заданию: <see cref="Do"/> — now | pin | never | order | stones | chase; <see cref="Id"/> — номер задания,
-/// <see cref="Name"/> — название (пусто — нет); <see cref="Order"/> — у order: закреплённые по порядку от верха до перенесённого (пусто —
-/// сбросить порядок), у stones — камни души в награде по важности (пусто — не брать камни); <see cref="Meters"/> — у chase: предел
+/// Команда игрока заданию: <see cref="Do"/> — now | never | stones | chase; <see cref="Id"/> — номер задания,
+/// <see cref="Name"/> — название (пусто — нет); <see cref="Order"/> — у stones: камни души в награде по важности (пусто — не брать камни); <see cref="Meters"/> — у chase: предел
 /// погони за мобом задания (0 — без предела). Разбор запроса — <c>Control.QuestCommand</c>.
 /// </summary>
 public sealed record QuestRuleCommand(string Do, bool On, int? Id, string Name, IReadOnlyList<string>? Order = null, int Meters = 0);
@@ -150,8 +78,8 @@ public sealed record QuestRuleCommand(string Do, bool On, int? Id, string Name, 
 public sealed record QuestRuleResult(string Text, bool SettingsChanged);
 
 /// <summary>
-/// Правила игрока для заданий — одни на бот, страницу и агента: «пройти сейчас», «закрепить первым», «не брать никогда». «Не брать» лежит в настройках персонажа (<see cref="QuestSettings"/>),
-/// «сейчас» и закреплённые — в <see cref="QuestOrders"/> (до сдачи задания или перезапуска окна). Правило по названию (два задания с одним
+/// Правила игрока для заданий — одни на бот, страницу и агента: «пройти сейчас», «не брать никогда». «Не брать» лежит в настройках персонажа (<see cref="QuestSettings"/>),
+/// «сейчас» — в <see cref="QuestOrders"/> (до сдачи задания или перезапуска окна). Правило по названию (два задания с одним
 /// названием — одно правило); действует и на подзадания (проверка родителей).
 /// </summary>
 public static class QuestRules
@@ -160,10 +88,7 @@ public static class QuestRules
 
     /// <summary>
     /// Проверить и применить команду: правка настроек и/или команд запуска. Ошибка (<see cref="ControlException"/>) — ничего не
-    /// изменилось. Правило «побеждает последняя»: «не брать» убирает задание из закреплённых и «сейчас»; «закрепить» и «сейчас» —
-    /// из «не брать». «Порядок» — список
-    /// встаёт первым (каждое из него — как «закрепить»), прежние закреплённые не из списка остаются после него в прежнем порядке: их
-    /// может не быть на странице (отложены, нет в журнале, личные у участника группы). Пустой список — снять все.
+    /// изменилось. Правило «побеждает последняя»: «не брать» снимает «сейчас», «сейчас» — «не брать».
     /// </summary>
     /// <param name="find">Задание по номеру: из журнала или «Доступных»; нет — null.</param>
     public static QuestRuleResult Apply(QuestRuleCommand command, QuestSettings settings, QuestOrders orders, Func<int, QuestInfo?> find)
@@ -181,7 +106,7 @@ public static class QuestRules
             if (quest is null)
                 throw new ControlException("Задания нет ни в журнале, ни в доступных");
         }
-        else if (what != "order" && name.Length == 0)
+        else if (name.Length == 0)
         {
             if (quest is null)
                 throw new ControlException("Задания нет ни в журнале, ни в доступных");
@@ -192,7 +117,6 @@ public static class QuestRules
 
         var skip = settings.SkipNames.ToList();
         var state = orders.State;
-        var pinned = state.Pinned.ToList();
         var now = state.Now;
 
         string title;
@@ -209,36 +133,11 @@ public static class QuestRules
                     now = null;
                 return Done(on ? $"Пройти сейчас: {title}" : $"Отменено «сейчас»: {title}");
 
-            case "pin":
-                Remove(pinned, name);
-                if (on)
-                {
-                    pinned.Insert(0, name);
-                    Unskip(name);
-                }
-                return Done(on ? $"Закреплено первым: «{name}»" : $"Откреплено: «{name}»");
-
-            case "order":
-                var head = command.Order!;
-                var kept = new List<string>();
-                if (head.Count > 0)
-                    foreach (var pin in pinned)
-                        if (!head.Any(n => Same(n, pin)) && !kept.Any(k => Same(k, pin)))
-                            kept.Add(pin);
-                pinned = head.Concat(kept).ToList();
-                foreach (var pin in head)
-                    Unskip(pin);
-                return Done(head.Count == 0
-                    ? "Порядок сброшен — закреплённых нет"
-                    : $"Порядок: {string.Join(", ", head.Select((n, i) => $"{i + 1}. {n}"))} — закреплено"
-                      + (kept.Count > 0 ? $", дальше прежние закреплённые: {kept.Count}" : ""));
-
             case "never":
                 Remove(skip, name);
                 if (on)
                 {
                     skip.Add(name);
-                    Remove(pinned, name);
                     if (now is { } current && find(current)?.Name.Trim().Equals(name, StringComparison.OrdinalIgnoreCase) == true)
                         now = null;
                 }
@@ -258,8 +157,8 @@ public static class QuestRules
         QuestRuleResult Done(string text)
         {
             var changed = !skip.SequenceEqual(settings.SkipNames);
-            // Бот мог снять «сейчас» или закрепление (сдал задание) между чтением и записью — ничего не меняем, пусть нажмут ещё раз
-            if (!orders.TryReplace(state, new QuestOrderState(now, state.Serial + (what == "now" ? 1 : 0)) { Pinned = pinned }))
+            // Бот мог снять «сейчас» (сдал задание) между чтением и записью — ничего не меняем, пусть нажмут ещё раз
+            if (!orders.TryReplace(state, new QuestOrderState(now, state.Serial + (what == "now" ? 1 : 0))))
                 throw new ControlException("Бот только что изменил команды — нажмите ещё раз");
             // Новое «сейчас» — заново ждём, когда задание появится в журнале (старая отметка от прошлого раза не годится)
             if (what == "now")
@@ -295,26 +194,6 @@ public static class QuestRules
         return new QuestRuleResult(stones.Count == 0 ? "Камни души в награде: не брать" : $"Камни души в награде: {string.Join(", ", stones)}", changed);
     }
 
-    /// <summary>
-    /// Отрезок для «порядка» после перетаскивания на странице: названия по видимому порядку от первой карточки до перенесённой
-    /// включительно, без повторов (несколько шагов одного задания — одно задание). Пустой список — сбросить порядок.
-    /// </summary>
-    /// <param name="names">Названия карточек по порядку после переноса (пустые — служебные, пропускаются).</param>
-    /// <param name="moved">Название перенесённого задания; должно быть в списке.</param>
-    public static IReadOnlyList<string> OrderUpTo(IEnumerable<string> names, string? moved)
-    {
-        var order = new List<string>();
-        foreach (var name in names.Select(n => n.Trim()).Where(n => n.Length > 0))
-            if (!order.Any(n => n.Equals(name, StringComparison.OrdinalIgnoreCase)))
-                order.Add(name);
-        if (order.Count == 0)
-            return order;
-        var at = order.FindIndex(n => n.Equals(moved?.Trim(), StringComparison.OrdinalIgnoreCase));
-        if (at < 0)
-            throw new ControlException("Не понял команду: moved — название перенесённого задания из names");
-        return order.Take(at + 1).ToList();
-    }
-
     private static void Remove(List<string> names, string name) => names.RemoveAll(n => Same(n, name));
 
     private static bool Same(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
@@ -336,23 +215,19 @@ public static class QuestRules
     }
 
     /// <summary>
-    /// Место задания среди важных: 0 — «пройти сейчас», 1… — закреплённые по списку; null — обычное. Правило родителя действует на
-    /// подзадание (берётся лучшее место). Задание из «не брать» не важно.
+    /// Место задания среди важных: 0 — «пройти сейчас» (само или его родитель); null — обычное. Задание из «не брать» не важно.
     /// </summary>
     public static int? Urgent(QuestInfo quest, QuestSettings settings, QuestOrders? orders, Func<int, QuestInfo?> parent)
     {
-        if (Skipped(quest, settings, parent))
+        if (Skipped(quest, settings, parent) || orders?.State.Now is not { } now)
             return null;
-        int? best = null;
-        var now = orders?.State.Now;
         for (var (q, depth) = (quest, 0); q is not null && depth < ParentDepth; depth++)
         {
-            var rank = q.Id == now ? 0 : orders?.State.PinIndex(q.Name) is { } i and >= 0 ? i + 1 : (int?)null;
-            if (rank is { } r && (best is null || r < best))
-                best = r;
+            if (q.Id == now)
+                return 0;
             q = q.ParentId == 0 ? null : parent(q.ParentId);
         }
-        return best;
+        return null;
     }
 
     /// <summary>

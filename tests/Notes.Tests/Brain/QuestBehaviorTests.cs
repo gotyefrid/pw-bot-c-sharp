@@ -2227,10 +2227,10 @@ public class QuestBehaviorTests
     }
 
     [Fact]
-    public void PinnedFarQuest_FirstTripIsToItNotToNearOne()
+    public void NowFarQuest_FirstTripIsToItNotToNearOne()
     {
         NearAndFar();
-        _orders.State = _orders.State with { Pinned = ["Дальнее"] };
+        _orders.State = new QuestOrderState(1301);
 
         Tick();
 
@@ -2293,7 +2293,7 @@ public class QuestBehaviorTests
 
     // Уже взятое задание с лимитом не перебивается закреплённым дальним: сначала к его мобам
     [Fact]
-    public void TakenTimedQuest_GoesBeforePinnedFarOne()
+    public void TakenTimedQuest_GoesBeforeNowFarOne()
     {
         _world.AvailableQuests = [];
         var timed = new QuestInfo(1500, "На время", 0, QuestGoals.Kill, Elder, [new QuestTarget(2200, 5, 0)], []) { TimeLimit = 300 };
@@ -2303,7 +2303,7 @@ public class QuestBehaviorTests
         _cards[far.Id] = new QuestCard(far);
         _points[2200] = [new Position(300, 0, 0)];
         _points[2100] = [new Position(-500, 0, 0)];
-        _orders.State = _orders.State with { Pinned = ["Дальнее"] };
+        _orders.State = new QuestOrderState(1301);
 
         Tick();
 
@@ -2325,43 +2325,6 @@ public class QuestBehaviorTests
         Tick();
 
         Assert.Null(_orders.State.Now);
-    }
-
-    // Сдали закреплённое задание — закрепление снимается (по названию), другие закреплённые остаются
-    [Fact]
-    public void PinIsClearedWhenItsQuestIsTurnedIn()
-    {
-        var moths = KillMoths(10);
-        _orders.State = new QuestOrderState(Now: null) { Pinned = [moths.Name.ToUpperInvariant(), "Другое"] };
-        _world.Quests = [moths];
-        AddNpc(0x801000FD, Elder, "Старейшина Города Оборотней", 2);
-        Tick();
-        Tick(1.1);
-        Assert.Equal(2, _orders.State.Pinned.Count);
-
-        _world.Quests = [];
-        Tick();
-
-        Assert.Equal(["Другое"], _orders.State.Pinned);
-    }
-
-    // Сдали одно из заданий с закреплённым названием (подзадание обёртки, два одноимённых), а второе ещё в журнале — закрепление держится
-    [Fact]
-    public void PinStaysWhileQuestWithSameNameIsStillInJournal()
-    {
-        var moths = KillMoths(10);
-        var wrapper = moths with { Id = 1205, Monsters = [new QuestTarget(Moth, 10, 0)] };
-        _orders.State = new QuestOrderState(Now: null) { Pinned = [moths.Name] };
-        _world.Quests = [moths, wrapper];
-        AddNpc(0x801000FD, Elder, "Старейшина Города Оборотней", 2);
-        Tick();
-        Tick(1.1);
-
-        _world.Quests = [wrapper];
-        Tick();
-
-        Assert.Contains(_log, e => e.Message.Contains("Сдал задание 1204"));
-        Assert.Equal([moths.Name], _orders.State.Pinned);
     }
 
     [Fact]
@@ -2478,9 +2441,9 @@ public class QuestBehaviorTests
         Assert.Equal(StartTask, _orders.State.Now);
     }
 
-    // Закрепили другое задание — отсрочка «сейчас»-задания не снимается, бот не бросается снова к нему
+    // «Не брать» у другого задания — отсрочка «сейчас»-задания не снимается, бот не бросается снова к нему
     [Fact]
-    public void PinOfOtherQuest_DoesNotLiftDeferralOfNowQuest()
+    public void NeverOfOtherQuest_DoesNotLiftDeferralOfNowQuest()
     {
         _world.AvailableQuests = [];
         ArriveAtCamp();
@@ -2501,7 +2464,7 @@ public class QuestBehaviorTests
         Assert.Contains(Report.Deferred, h => h.Id == 851);
 
         _world.Position = new Position(300, 0, 0);
-        QuestCommand.Run(JObject.Parse("""{ "do": "pin", "id": 1204 }"""), _settings.Quests, _orders, Find);
+        QuestCommand.Run(JObject.Parse("""{ "do": "never", "name": "Другое задание" }"""), _settings.Quests, _orders, Find);
         Tick();
         Tick();
 

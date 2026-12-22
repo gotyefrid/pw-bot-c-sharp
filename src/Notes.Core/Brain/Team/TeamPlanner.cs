@@ -10,7 +10,7 @@ public enum TeamRow
 {
     /// <summary>Взятое задание с идущим лимитом времени.</summary>
     Timed,
-    /// <summary>«Пройти сейчас», затем закреплённые — у любого участника.</summary>
+    /// <summary>«Пройти сейчас» — у любого участника.</summary>
     Urgent,
     /// <summary>Кто-то задание уже сдал или перерос (код игры 6 или 8), а другому оно нужно.</summary>
     CatchUp,
@@ -100,7 +100,7 @@ public sealed record TeamRole(string Nick, TeamRoleKind Kind, string? Why)
 /// <summary>Шаг группы: строка очереди, шаг из плана <see cref="Owner"/> (первого по группе из тех, кому он нужен), почему здесь, роли.</summary>
 public sealed record TeamCandidate(TeamRow Row, TeamStep Step, string Owner, string Why, IReadOnlyList<TeamRole> Roles)
 {
-    /// <summary>Место среди важных (строка <see cref="TeamRow.Urgent"/>): 0 — «пройти сейчас», 1… — закреплённые.</summary>
+    /// <summary>Место среди важных (строка <see cref="TeamRow.Urgent"/>): 0 — «пройти сейчас».</summary>
     public int Rank { get; init; }
 
     /// <summary>Держать до сдачи: не менять на другой шаг ни из-за правил, ни из-за «пройти сейчас» (идёт лимит времени).</summary>
@@ -169,7 +169,7 @@ public sealed record TeamChoice(IReadOnlyList<TeamCandidate> Queue, IReadOnlyLis
 /// волков, остальные не сдают. Стадию держат и шаги, отложенные на время (бот к ним вернётся); не готовый совсем (цель не умеем, NPC
 /// не знаем) группу не держит. Делать шаг может только тот, у кого он готов; ни у кого не готов — ждём. Порядок — <see cref="TeamRow"/>;
 /// кому мал уровень (код 7) — задание не берём (решение владельца: младшему оно скоро понадобится — растим младших). Внутри строки — шаг первого по группе участника, которому он нужен, по порядку его плана.
-/// «Задания группы» (<see cref="TeamScope"/>) отсеивают не общие — кроме строк «идёт время» и «сейчас»/закреплённых и заданий, которые
+/// «Задания группы» (<see cref="TeamScope"/>) отсеивают не общие — кроме строк «идёт время» и «сейчас» и заданий, которые
 /// группа уже начала (<c>started</c>): их доводим до конца, даже если кому-то NPC не дал.
 /// С очередью группы (<c>queued</c>) порядок другой: идёт время → 5 готовых у кого-то → место в очереди (строка, раньше — ранее звено) →
 /// попутное; отсева нет — кому задание не подходит, тот помогает.
@@ -226,7 +226,7 @@ public static class TeamPlanner
                     : place is { } p ? (TeamRow.Queued, $"очередь, строка {p + 1}" + (needers.Count == members.Count ? "" : $"; нужно: {string.Join(", ", needers)}"))
                     : (TeamRow.Along, "попутно, не из очереди");
             else if (urgent is { } u)
-                (row, why) = (TeamRow.Urgent, u == 0 ? "пройти сейчас" : "закреплено");
+                (row, why) = (TeamRow.Urgent, "пройти сейчас");
             else if (earliest.Kind == QuestStepKind.Take && Who(YoungLevel) is { Count: > 0 } young)
             {
                 notTaken.Add($"{step.Title}: не по уровню для {string.Join(", ", young)}");

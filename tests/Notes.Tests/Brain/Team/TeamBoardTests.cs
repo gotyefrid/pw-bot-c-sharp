@@ -200,7 +200,7 @@ public class TeamBoardTests
         Assert.Null(board.Stopping("1", end - TimeSpan.FromSeconds(1)));
 
         Assert.Null(board.Step("1", Members(), Gather, end, scope: TeamScope.Common));
-        Assert.Equal("общих заданий нет: не общих 2 — закрепите нужное или переключите «Задания группы»", board.Stopping("1", end));
+        Assert.Equal("общих заданий нет: не общих 2 — поставьте нужное в очередь или переключите «Задания группы»", board.Stopping("1", end));
         Assert.True(board.TakeStopNotice("1"));
         Assert.Equal([2, 3], board.Waiting("1").OrderBy(r => r));
     }

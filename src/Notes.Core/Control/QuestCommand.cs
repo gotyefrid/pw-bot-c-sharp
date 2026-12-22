@@ -13,9 +13,8 @@ public sealed record QuestCommandResult(JObject Reply, bool SettingsChanged, str
 
 /// <summary>
 /// Протокол команды заданий (<c>quest_rule</c>): JSON запроса → <see cref="QuestRuleCommand"/>, JSON ответа. Правила сами — в
-/// <see cref="QuestRules"/>. Запрос: <c>do</c> (now | pin | never | order | stones | chase; нет — только показать правила), <c>id</c> или
-/// <c>name</c>, <c>on</c> (по умолчанию true); у order — <c>names</c> (названия по порядку после перетаскивания от верха до
-/// перенесённого, пусто — сбросить порядок) и <c>moved</c> (перенесённое). Ответ: <c>done</c> (что сделано) и <c>rules</c> — действующие правила.
+/// <see cref="QuestRules"/>. Запрос: <c>do</c> (now | never | stones | chase; нет — только показать правила), <c>id</c> или
+/// <c>name</c>, <c>on</c> (по умолчанию true); у stones — <c>names</c> (камни по важности), у chase — <c>meters</c>. Ответ: <c>done</c> (что сделано) и <c>rules</c> — действующие правила.
 /// </summary>
 public static class QuestCommand
 {
@@ -28,7 +27,7 @@ public static class QuestCommand
         if (request["do"] is null || request["do"]!.Type == JTokenType.Null)
             return null;
         var what = request["do"]!.Type == JTokenType.String ? (string)request["do"]! : null;
-        if (what is not ("now" or "pin" or "never" or "order" or "stones" or "chase"))
+        if (what is not ("now" or "never" or "stones" or "chase"))
             throw new ControlException("Не понял команду");
         if (what == "stones")
         {
@@ -41,13 +40,6 @@ public static class QuestCommand
             if (request["meters"] is not { Type: JTokenType.Integer or JTokenType.Float } meters)
                 throw new ControlException("Не понял команду: meters — число метров");
             return new QuestRuleCommand(what, true, null, "", Meters: (int)Math.Round((double)meters));
-        }
-        if (what == "order")
-        {
-            if (request["names"] is not JArray names || names.Any(n => n.Type != JTokenType.String))
-                throw new ControlException("Не понял команду: names — список названий");
-            var moved = request["moved"]?.Type == JTokenType.String ? (string?)request["moved"] : null;
-            return new QuestRuleCommand(what, true, null, "", QuestRules.OrderUpTo(names.Select(n => (string)n!), moved));
         }
         var on = true;
         if (request["on"] is { Type: not JTokenType.Null } onToken)
@@ -62,30 +54,20 @@ public static class QuestCommand
         return new QuestRuleCommand(what, on, id, name);
     }
 
-    /// <summary>
-    /// У кого записано правило группы — хвост ответа «Порядок: …»: у всех или у скольких из скольких и кому не записано.
-    /// </summary>
-    /// <param name="missing">Кому не записано — «ник (почему)».</param>
-    public static string GroupWhose(int written, IReadOnlyCollection<string> missing)
-        => missing.Count == 0
-            ? $"у всех {written} участников"
-            : $"у {written} из {written + missing.Count} участников; не записано: {string.Join(", ", missing)}";
-
-    /// <summary>Действующие правила: now, pinned, never, stones (камни души по важности), chase (предел погони, м).</summary>
+    /// <summary>Действующие правила: now, never, stones (камни души по важности), chase (предел погони, м).</summary>
     public static JObject Rules(QuestSettings settings, QuestOrderState orders) => new()
     {
         ["now"] = orders.Now,
-        ["pinned"] = new JArray(orders.Pinned),
         ["never"] = new JArray(settings.SkipNames),
         ["stones"] = new JArray(settings.StoneNames),
         ["chase"] = settings.FightRadius,
     };
 
     /// <summary>
-    /// Списки правил группы одним списком для страницы «Вся группа»: never, pinned — <c>{name, only}</c>; <c>only</c> — у кого
+    /// Списки правил группы одним списком для страницы «Вся группа»: never — <c>{name, only}</c>; <c>only</c> — у кого
     /// из участников оно есть, если не у всех (у всех — пусто). Порядок — первого участника, у кого правило есть (лидер — первый).
     /// </summary>
-    /// <param name="members">Участники, их настройки и команды запуска (закреплённые).</param>
+    /// <param name="members">Участники, их настройки и команды запуска.</param>
     public static JObject GroupRules(IReadOnlyList<(string Nick, QuestSettings Rules, QuestOrderState Orders)> members)
     {
         JArray Merge(Func<(string Nick, QuestSettings Rules, QuestOrderState Orders), IEnumerable<string>> list)
@@ -104,7 +86,6 @@ public static class QuestCommand
         return new JObject
         {
             ["never"] = Merge(m => m.Rules.SkipNames),
-            ["pinned"] = Merge(m => m.Orders.Pinned),
         };
     }
 

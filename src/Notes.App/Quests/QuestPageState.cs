@@ -349,7 +349,7 @@ internal static class QuestPageState
         return parts.Count == 0 ? null : all ? "готов к сдаче" : string.Join(", ", parts);
     }
 
-    // Факты участников без бота: план по правилам каждого (закреплённое, «пройти сейчас», «не брать» — свои)
+    // Факты участников без бота: план по правилам каждого («пройти сейчас», «не брать» — свои)
     // Прикидка участника без бота по очереди группы — как сделает его бот (QuestFacts.EstimateByQueue)
     private static QuestFacts? ByQueue(Mate m, QuestQueue queue)
         => m.Conn is { LastWorld: { } w } c
@@ -373,7 +373,7 @@ internal static class QuestPageState
             ["chase"] = m.Rules.FightRadius,
         }));
 
-    // Правила у задания — для кнопок и пометок на странице: сейчас, закреплено (место), не брать;
+    // Правила у задания — для кнопок и пометок на странице: сейчас, не брать;
     // другая локация или «место неизвестно»; место в цепочке
     private sealed class Marks(QuestSettings rules, QuestOrders orders, Func<int, QuestInfo?> parent, Func<int, QuestWhere?> where,
         Func<int, QuestChain?> chain)
@@ -392,7 +392,6 @@ internal static class QuestPageState
                 : null;
             var urgent = QuestRules.Urgent(q, rules, orders, parent);
             view["now"] = urgent == 0;
-            view["pin"] = urgent > 0 ? urgent : null;
             view["never"] = rules.Skips(q.Name);
         }
 
@@ -467,7 +466,6 @@ internal static class QuestPageState
         yield return marks.Rank(s.Quest) switch
         {
             0 => "Вы нажали «пройти сейчас» — бот делает это задание первым.",
-            { } pin => $"Закреплено первым (место {pin}) — бот делает такие задания раньше остальных.",
             _ => "Первый в плане: бот ставит вперёд срочные и ближайшие дела.",
         };
         if (s.Quest.TimeLimit > 0 || s.Quest.TimeLimitInside > 0)

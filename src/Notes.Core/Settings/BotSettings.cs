@@ -590,9 +590,8 @@ public sealed class RoutePoint
 
 /// <summary>
 /// Прокачка (<see cref="Brain.QuestBehavior"/>): какие задания не брать никогда и каким не сдаваться после отказа; правит страница
-/// заданий. Закреплённые первыми — не здесь, а в командах запуска (<see cref="Brain.QuestOrderState.Pinned"/>): до сдачи задания или
-/// перезапуска окна. Старые поля <c>pinnedNames</c> и <c>forceNames</c> («всё равно брать» — теперь задание в очереди) в файлах при
-/// чтении пропускаются и больше не пишутся.
+/// заданий. Порядок задаёт очередь заданий (<see cref="Brain.QuestQueue"/>). Старые поля <c>pinnedNames</c> (закреплённые) и
+/// <c>forceNames</c> («всё равно брать») в файлах при чтении пропускаются и больше не пишутся.
 /// </summary>
 public sealed class QuestSettings : SettingsPart
 {

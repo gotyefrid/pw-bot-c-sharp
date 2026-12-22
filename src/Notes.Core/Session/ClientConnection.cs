@@ -219,7 +219,7 @@ public sealed partial class ClientConnection : IDisposable
     /// <param name="gone">Блокнот ресурсов: что пропало у нас на глазах (обход ждёт появления у точки); нет — не ждём.</param>
     /// <param name="drainMark">Отметка «слив опыта идёт» персонажа (переживает перезапуск); нет — слив только по порогу.</param>
     /// <param name="alert">Куда писать «бот стоит, нужна помощь» (Telegram); нет — только в лог.</param>
-    /// <param name="orders">Команды игрока заданиям на этот запуск окна («пройти сейчас», закреплённые); нет — без команд.</param>
+    /// <param name="orders">Команды игрока заданиям на этот запуск окна («пройти сейчас»); нет — без команд.</param>
     /// <param name="queue">Очередь заданий персонажа (<see cref="Brain.QuestQueue"/>); нет — без очереди.</param>
     public StartResult StartBot(BotMode mode, BotSettings settings, int routeStart, CallTransport transport, IStatsSink? stats = null,
         Resources.IGoneResources? gone = null, Brain.IExpDrainMark? drainMark = null, Action<string>? alert = null,

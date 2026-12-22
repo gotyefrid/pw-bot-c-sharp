@@ -19,7 +19,7 @@ internal static class QuestCommands
     /// Выполнить запрос <c>quest_rule</c> на вкладке (в потоке окна): ответ — <c>done</c> и <c>rules</c>. Правка настроек — как правка
     /// в окне (сохранить и отдать работающему боту). Ошибка — <see cref="ControlException"/> с понятным текстом. Персонаж в группе —
     /// правило ставится и остальным её участникам с вкладками в этом окне (у кого задания нет — мимо), их ники — в <c>group</c>;
-    /// <c>"scope": "me"</c> — только этому. Порядок (<c>order</c>) — одинаковый всем; в <c>done</c> — у кого записан и кому нет (почему).
+    /// <c>"scope": "me"</c> — только этому.
     /// </summary>
     /// <param name="who">Кто просит, для лога: «Страница заданий» или «Команда извне: задания».</param>
     public static JObject Rule(CharacterTab tab, JObject request, string who)
@@ -27,14 +27,8 @@ internal static class QuestCommands
         var scope = request["scope"] is { Type: not JTokenType.Null } scopeToken ? scopeToken.Type == JTokenType.String ? (string)scopeToken! : "" : "group";
         if (scope is not ("me" or "group"))
             throw new ControlException("Не понял команду: scope — me или group");
-        var order = (string?)(request["do"] as JValue) == "order";
         if (scope == "me" || request["do"] is null or { Type: JTokenType.Null } || tab.GroupId == 0)
-        {
-            var mine = Apply(tab, request, who);
-            if (order)
-                mine["done"] = (string?)mine["done"] + " у персонажа";
-            return mine;
-        }
+            return Apply(tab, request, who);
 
         // Всей группе: у кого задания нет — мимо (и у этой вкладки тоже: страница группы показывает задания всех); ни у кого — ошибка
         JObject? reply = null;
@@ -48,8 +42,6 @@ internal static class QuestCommands
             refused = e;
         }
         var group = new JArray();
-        // Кому порядок не записан — «ник (почему)»: в ответ order
-        var missing = refused is null ? new List<string>() : [$"{tab.CharacterNick} ({refused.Message})"];
         foreach (var other in tab.AllTabs().Where(t => t != tab && t.GroupId == tab.GroupId))
         {
             try
@@ -58,28 +50,19 @@ internal static class QuestCommands
                 reply ??= done;
                 group.Add(other.CharacterNick);
             }
-            catch (ControlException e)
+            catch (ControlException)
             {
                 // Задания у него нет или задания не читаются — правило не для него
-                missing.Add($"{other.CharacterNick} ({e.Message})");
             }
             catch (Exception e)
             {
                 // Своё правило уже стоит: сбой у другого участника ответ не роняет
                 other.WindowLog.Warning($"{who} (для группы): не вышло — {e.Message}");
-                missing.Add($"{other.CharacterNick} (сбой, подробности в логе)");
             }
         }
         if (reply is null)
             throw refused!;
         reply["group"] = group;
-        if (order)
-        {
-            missing.AddRange((tab.GroupService.Book.Of(tab.CharacterNick ?? "")?.Members ?? [])
-                .Where(m => !tab.AllTabs().Any(t => string.Equals(t.CharacterNick, m, StringComparison.OrdinalIgnoreCase)))
-                .Select(m => $"{m} (вкладки в окне нет)"));
-            reply["done"] = (string?)reply["done"] + " " + QuestCommand.GroupWhose(group.Count + (refused is null ? 1 : 0), missing);
-        }
         return reply;
     }
 
