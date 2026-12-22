@@ -436,7 +436,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
                 _plan = null;
                 return true;
             default:
-                return c.RequestStop($"Задание {QuestPlanner.Title(quest)}: цель «{QuestGoals.Text(quest.Goal)}» пока не умею — останавливаюсь");
+                return StopOrStuck(c, quest, $"Задание {QuestPlanner.Title(quest)}: цель «{QuestGoals.Text(quest.Goal)}» пока не умею — останавливаюсь",
+                    $"цель «{QuestGoals.Text(quest.Goal)}» бот пока не делает");
         }
     }
 

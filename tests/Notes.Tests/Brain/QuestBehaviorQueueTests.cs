@@ -254,4 +254,21 @@ public class QuestBehaviorQueueTests
         Assert.Equal(1, _queue.Stuck[1204].Tries);
         Assert.StartsWith("очередь: делать нечего — жду повтора", Brain.Part<QuestBehavior>()!.Status);
     }
+
+    // Цель, которую бот не умеет, у задания из очереди: строка застряла, а не стоп
+    [Fact]
+    public void Unknown_goal_in_queue_is_stuck_not_stop()
+    {
+        var escort = new QuestInfo(800, "Проводить купца", 0, 9, Elder, [], []);
+        _cards[800] = new QuestCard(escort) { ByNpc = true, RecordsDone = true };
+        _world.Quests = [escort];
+        Add(800);
+
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.Null(_stopped);
+        Assert.Equal($"цель «{QuestGoals.Text(9)}» бот пока не делает", _queue.Stuck[800].Why);
+        Assert.Equal(1, _queue.Stuck[800].Tries);
+    }
 }
