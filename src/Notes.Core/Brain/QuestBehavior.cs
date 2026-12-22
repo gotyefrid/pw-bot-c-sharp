@@ -1228,11 +1228,12 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     {
         // Встали из-за не вернувшегося — письмо одно, от группы (сторож пати о нём молчит, LeaveNotice): кто, что группа стоит и что нажать
         var notBack = _team!.NotBack(group);
-        foreach (var nick in notBack)
-            _groups?.MarkNoticed(nick);
+        foreach (var gone in notBack)
+            _groups?.MarkNoticed(gone.Nick);
+        var then = notBack.All(a => a.Why is "бот остановлен" or "бот не в заданиях") ? "Запустите его или уберите из группы, потом нажмите «Старт» группы"
+            : "Вернётся — нажмите «Старт» группы";
         if (_team.TakeStopNotice(group))
-            c.Alarm("group-stop", notBack.Count > 0 ? $"Группа {group}: {stop}. Вернётся — нажмите «Старт» группы"
-                : $"Группа {group}: {stop} — группа остановлена");
+            c.Alarm("group-stop", notBack.Count > 0 ? $"Группа {group}: {stop}. {then}" : $"Группа {group}: {stop} — группа остановлена");
         c.RequestStop($"Группа {group}: {stop}");
     }
 

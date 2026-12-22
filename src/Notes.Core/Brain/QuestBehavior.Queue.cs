@@ -190,15 +190,13 @@ public sealed partial class QuestBehavior
         => pending.Count > 0 && (taken.Contains(pending[0])
                                  || !(_refusedCodes.TryGetValue(pending[0], out var code) && QuestRefusals.Never(code, status, Card(pending[0]))));
 
-    // Держит ли строку другой участник группы: на связи — по свежим фактам; вылетел или перезаходит — по последним (не вернулся за
-    // «Ждать вылетевшего» — группа встаёт, строку без него не закрываем). Не держат: бот остановлен игроком (на связи, бот не
-    // запущен), вышел из группы
+    // Держит ли строку другой участник группы: на связи — по свежим фактам; вылетел, перезаходит или бот остановлен игроком — по
+    // последним (не вернулся за «Ждать вылетевшего» — группа встаёт, строку без него не закрываем). Не держит, кто вышел из группы
     private bool Mates(BrainContext c, string group, int row)
     {
         if (group.Length == 0 || _team is null || _groups is null)
             return false;
         var me = c.World.Host.Name;
-        var missing = _groups.Missing(group, c.Now).Select(m => m.Nick).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var tab in _groups.Members(group).Where(t => !string.Equals(t.Nick, me, StringComparison.OrdinalIgnoreCase)))
         {
             if (_team.Of([tab.Nick], c.Now).FirstOrDefault() is { } fresh)
@@ -207,7 +205,7 @@ public sealed partial class QuestBehavior
                     return true;
                 continue;
             }
-            if (_team.Last(tab.Nick) is { } last && last.Rows.Contains(row) && (tab.Started || missing.Contains(tab.Nick)))
+            if (_team.Last(tab.Nick) is { } last && last.Rows.Contains(row))
                 return true;
         }
         return false;

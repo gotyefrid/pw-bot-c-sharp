@@ -1064,18 +1064,84 @@ public class QuestBehaviorTeamTests
         Assert.Null(_team.Current("1"));
     }
 
-    // Бот остановлен игроком — строку не держит
+    // Решение владельца (22.12): бот остановлен игроком — ждём его, как вылетевшего. Строку держит (Альфа сдала — строка не
+    // закрывается), ожидание вышло — встаёт вся группа, письмо одно и правдивое
     [Fact]
-    public void Queue_Group_StoppedByPlayer_DoesNotHoldRow()
+    public void Queue_Group_StoppedByPlayer_HoldsRow_ThenGroupStops()
     {
+        _waitMinutes = 1;
         var (alpha, _, queue) = TwoWithRow();
         _paused.Add("Бета");
         _groups.Report("Бета", false);
         Done(alpha, 1204);
         for (var i = 0; i < 6; i++)
             Round(1);
+        Assert.Equal([1204], queue.State.Rows.Select(r => r.Id));
+        Assert.Null(_team.Stopped("1"));
+
+        for (var i = 0; i < 30 && _team.Stopped("1") is null; i++)
+            Round(5);
+        Assert.Equal("Бета: бот остановлен, группа стоит", _team.Stopped("1"));
+        Assert.Equal("Группа 1: Бета: бот остановлен, группа стоит. Запустите его или уберите из группы, потом нажмите «Старт» группы",
+            Assert.Single(_alerts));
+        Assert.Equal([1204], queue.State.Rows.Select(r => r.Id));
+    }
+
+    // Запустили его раньше, чем вышло ожидание, — группа продолжает сама: его дотягивают
+    [Fact]
+    public void Queue_Group_StoppedByPlayer_StartedAgain_GroupGoesOn()
+    {
+        var (alpha, beta, queue) = TwoWithRow();
+        _paused.Add("Бета");
+        _groups.Report("Бета", false);
+        Done(alpha, 1204);
+        for (var i = 0; i < 6; i++)
+            Round(1);
+
+        _paused.Clear();
+        _groups.Report("Бета", true);
+        for (var i = 0; i < 4; i++)
+            Round();
+        Assert.Equal(["Бета"], _team.Current("1")!.Candidate.Needers);
+        Done(beta, 1204);
+        for (var i = 0; i < 4; i++)
+            Round();
+        Assert.Empty(queue.State.Rows);
+        Assert.DoesNotContain(_alerts, a => a.Contains("группа стоит"));
+    }
+
+    // Убрали его из группы — строку не держит: строка закрывается без него, группа не встаёт
+    [Fact]
+    public void Queue_Group_StoppedAndRemoved_DoesNotHoldRow()
+    {
+        var (alpha, _, queue) = TwoWithRow();
+        _paused.Add("Бета");
+        _groups.Report("Бета", false);
+        Group(["Альфа"]);
+        Done(alpha, 1204);
+        for (var i = 0; i < 6; i++)
+            Round(1);
 
         Assert.Empty(queue.State.Rows);
+        Assert.DoesNotContain(_alerts, a => a.Contains("группа стоит"));
+    }
+
+    // Игрок остановил всю группу — письма нет
+    [Fact]
+    public void Queue_Group_WholeGroupStoppedByPlayer_NoLetter()
+    {
+        _waitMinutes = 1;
+        TwoWithRow();
+        foreach (var nick in new[] { "Альфа", "Бета" })
+        {
+            _paused.Add(nick);
+            _groups.Report(nick, false);
+        }
+        for (var i = 0; i < 30; i++)
+            Round(5);
+
+        Assert.Empty(_alerts);
+        Assert.Null(_team.Stopped("1"));
     }
 
     // Автосбор группы ждёт сборы всех, у кого бот запущен, до 30 с; не дождался — собирает из тех, что есть, и пишет, кого не дождался

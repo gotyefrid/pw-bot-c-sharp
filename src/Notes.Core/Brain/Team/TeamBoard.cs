@@ -125,7 +125,10 @@ public sealed class TeamBoard
     private readonly Dictionary<string, IReadOnlyList<TeamUncommon>> _uncommon = [];
     private readonly Dictionary<string, IReadOnlyList<TeamBlocked>> _blocked = [];
     // Кто не вернулся за «Ждать вылетевшего», хотя дело по очереди у него есть (из-за них группа встала)
-    private readonly Dictionary<string, IReadOnlyList<string>> _notBack = [];
+    private readonly Dictionary<string, IReadOnlyList<TeamAbsent>> _notBack = [];
+
+    // Выпал не сам: бот на связи, но остановлен игроком или не в заданиях (TeamAbsent.Why)
+    private static bool StoppedBot(string why) => why is "бот остановлен" or "бот не в заданиях";
     // Выпавшие по группам: ник → с какого времени; последние «кто выпал»; ожидание выпавших; где был последний NPC группы
     private readonly Dictionary<string, Dictionary<string, DateTime>> _lostSince = [];
     private readonly Dictionary<string, IReadOnlyList<TeamLost>> _lost = [];
@@ -270,10 +273,15 @@ public sealed class TeamBoard
             var waited = lost.Where(l => l.Waited(now)).ToList();
             // Не вернулся за «Ждать вылетевшего», а дело по очереди у него есть — встаёт вся группа: без него вперёд не идём, его строки
             // не закрываем (вернётся — группу запустят снова, его дотянут)
+            // Бот остановлен игроком — так же: ждём его столько же, потом стоп; текст — правдивый («Ник: бот остановлен»)
             var left = queue is null ? [] : lost.Where(l => !l.Joining && !l.Waited(now) && _facts.TryGetValue(l.Nick, out var last) && last.Rows.Count > 0)
-                .Select(l => l.Nick).ToList();
-            _notBack[group] = left;
-            var notBack = left.Count == 0 ? null : $"{string.Join(", ", left)} {(left.Count == 1 ? "не вернулся" : "не вернулись")} за {wait.TotalMinutes:0} мин, группа стоит";
+                .ToList();
+            _notBack[group] = left.Select(l => new TeamAbsent(l.Nick, l.Why)).ToList();
+            var away = left.Where(l => !StoppedBot(l.Why)).Select(l => l.Nick).ToList();
+            var notBack = left.Count == 0 ? null
+                : string.Join("; ", left.Where(l => StoppedBot(l.Why)).Select(l => $"{l.Nick}: {l.Why}")
+                      .Concat(away.Count == 0 ? [] : [$"{string.Join(", ", away)} {(away.Count == 1 ? "не вернулся" : "не вернулись")} за {wait.TotalMinutes:0} мин"]))
+                  + ", группа стоит";
             _holds.Remove(group);
             var choice = members.Count == 0 || members.Count + waited.Count < 2 ? null : TeamPlanner.Choose(members, scope, started, queue is not null);
             _waiting[group] = choice?.Waiting ?? [];
@@ -540,7 +548,7 @@ public sealed class TeamBoard
     }
 
     /// <summary>Кто не вернулся за «Ждать вылетевшего», а дело по очереди у него было (из-за них группа встала) — по последнему <see cref="Step"/>.</summary>
-    public IReadOnlyList<string> NotBack(string group)
+    public IReadOnlyList<TeamAbsent> NotBack(string group)
     {
         lock (_lock)
             return _notBack.TryGetValue(group, out var nicks) ? nicks : [];
