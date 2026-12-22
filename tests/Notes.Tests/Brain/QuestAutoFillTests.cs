@@ -1,0 +1,66 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Notes.Core.Brain;
+using Notes.Core.Settings;
+using Notes.Core.World;
+using Xunit;
+
+namespace Notes.Tests.Brain;
+
+/// <summary>Автосбор очереди: порядок плана, цепочки, подзадания, причины пропуска, дописывает в конец.</summary>
+public class QuestAutoFillTests
+{
+    private static QuestInfo Q(int id, string name = "", int parent = 0, int goal = QuestGoals.Talk)
+        => new(id, name.Length > 0 ? name : $"З{id}", parent, goal, 100, [], []) { GiverNpc = 100 };
+
+    private static QuestPlan Plan(params QuestInfo[] quests)
+        => new(quests.Select(q => new QuestPlanStep(QuestStepKind.Take, q, null, "")).ToList(), []);
+
+    // Цепочка 1 → 2 → 3
+    private static IReadOnlyList<int> Chain(int id) => id is >= 1 and <= 3 ? [1, 2, 3] : [id];
+
+    [Fact]
+    public void Rows_follow_plan_order_chain_once_subquest_as_parent()
+    {
+        var parent = Q(50);
+        var fill = QuestAutoFill.Fill(Plan(Q(2), Q(10), Q(3), Q(51, parent: 50)), _ => null, Chain, new HashSet<int>(), id => id == 50 ? parent : null);
+
+        Assert.Equal([(2, true), (10, false), (50, false)], fill.Rows.Select(r => (r.Id, r.Chain)));
+    }
+
+    [Fact]
+    public void Each_reason_is_said()
+    {
+        var rules = new QuestSettings { SkipNames = ["Не брать"] };
+        Assert.Equal("в «не брать»", QuestAutoFill.Why(Q(1, "Не брать"), rules, null, false));
+        Assert.Contains("бот её пока не делает", QuestAutoFill.Why(Q(1, goal: 9), rules, null, false));
+        Assert.Equal("другая локация: Волчья нора", QuestAutoFill.Why(Q(1), rules, new QuestWhere("Волчья нора", false), false));
+        Assert.Equal("место неизвестно", QuestAutoFill.Why(Q(1), rules, QuestWhere.NotKnown, false));
+        Assert.StartsWith("застряло трижды", QuestAutoFill.Why(Q(1), rules, QuestWhere.World, true));
+        Assert.Null(QuestAutoFill.Why(Q(1), rules, QuestWhere.World, false));
+    }
+
+    [Fact]
+    public void Skipped_are_listed_and_queue_rows_are_not_taken_again()
+    {
+        var fill = QuestAutoFill.Fill(Plan(Q(10), Q(20), Q(30)), q => q.Id == 20 ? "место неизвестно" : null, Chain, new HashSet<int> { 30 }, _ => null);
+
+        Assert.Equal([10], fill.Rows.Select(r => r.Id));
+        Assert.Equal((20, "место неизвестно"), (fill.Skipped.Single().Id, fill.Skipped.Single().Why));
+    }
+
+    [Fact]
+    public void Gather_appends_to_end_and_reports()
+    {
+        var queue = new QuestQueue();
+        queue.Add(99, false, r => [r.Id], i => i.ToString());
+        var fill = new QuestFill([new QuestQueueRow(10, false), new QuestQueueRow(99, false)], [new QuestSkip(20, "«З20»", "место неизвестно")]);
+
+        var added = QuestAutoFill.Gather(queue, fill, r => [r.Id], i => i.ToString(), DateTime.UtcNow);
+
+        Assert.Equal(1, added);
+        Assert.Equal([99, 10], queue.State.Rows.Select(r => r.Id));
+        Assert.Equal("Собрано строк: 1; не взяты: место неизвестно — 1", QuestAutoFill.Text(queue.Gathered!));
+    }
+}

@@ -66,6 +66,11 @@ public sealed class QuestQueue
         => _stuck.AddOrUpdate(id, _ => new QuestStuck(why, now + StuckRetry, 1),
             (_, was) => was.Tries + 1 is var tries && tries >= StuckTries ? new QuestStuck(why, null, tries) : new QuestStuck(why, now + StuckRetry, tries));
 
+    private QuestGather? _gathered;
+
+    /// <summary>Последний автосбор (<see cref="QuestAutoFill"/>): что добавил и что не взял; null — не собирали.</summary>
+    public QuestGather? Gathered { get => Volatile.Read(ref _gathered); set => Volatile.Write(ref _gathered, value); }
+
     /// <summary>Заметки бота по строкам (номер строки → почему ждёт); подменяются целиком.</summary>
     public IReadOnlyDictionary<int, string> Notes { get => Volatile.Read(ref _notes); set => Volatile.Write(ref _notes, value); }
 

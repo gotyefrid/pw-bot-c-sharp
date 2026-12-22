@@ -624,6 +624,14 @@ public sealed class QuestSettings : SettingsPart
     /// </summary>
     public int FightRadius { get => _fightRadius; set => Set(ref _fightRadius, value); }
 
+    private bool _autoGather;
+
+    /// <summary>
+    /// «Собирать автоматически по окончании»: очередь заданий кончилась (или пуста при «Старт») — бот собирает новую сам; нет — сдаёт
+    /// готовое и встаёт. Меняется на странице заданий.
+    /// </summary>
+    public bool AutoGather { get => _autoGather; set => Set(ref _autoGather, value); }
+
     /// <summary>Названия заданий, как в окне «Задания» (без учёта регистра).</summary>
     public List<string> SkipNames { get => _skipNames; set => Set(ref _skipNames, value); }
 
