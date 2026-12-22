@@ -10,8 +10,8 @@ using Notes.Core.Logging;
 namespace Notes.App.Quests;
 
 /// <summary>
-/// Команда очереди заданий (<c>quest_queue</c>) на вкладке: очередь персонажа (<see cref="QuestQueues"/>), звенья — по цепочкам его
-/// клиента, сданным и взятым. Протокол — <see cref="QuestQueueCommand"/>.
+/// Команда очереди заданий (<c>quest_queue</c>) на вкладке: очередь персонажа (<see cref="QuestQueues"/>), в группе — очередь группы
+/// (одна на всех), звенья — по цепочкам клиента вкладки, её сданным и взятым. Протокол — <see cref="QuestQueueCommand"/>.
 /// </summary>
 internal static class QuestQueueCommands
 {
@@ -34,24 +34,36 @@ internal static class QuestQueueCommands
 
         // Есть в игре: карточка или полная таблица (задания, которые выдаёт сервер, карточкой по номеру не находятся)
         bool Known(int id) => conn?.QuestCard(id) is not null || chains?.Exists(id) == true;
-        var queue = QuestQueues.Shared.OfCharacter(tab.Remembered.Server, nick);
+        var group = tab.GroupId;
+        var queue = group != 0 ? QuestQueues.Shared.OfGroup(group.ToString()) : QuestQueues.Shared.OfCharacter(tab.Remembered.Server, nick);
+        // Кто собирает: персонаж или все участники группы с подключённым клиентом (правила — копии: окно их правит)
+        var members = (group != 0 ? tab.AllTabs().Where(t => t.GroupId == group) : [tab])
+            .Select(t => (Nick: t.CharacterNick ?? "", Conn: t.Connection, World: t.Connection?.LastWorld,
+                Rules: new QuestSettings { SkipNames = t.Settings.Quests.SkipNames.ToList(), ForceNames = t.Settings.Quests.ForceNames.ToList() }))
+            .Where(m => m.Nick.Length > 0 && m.Conn is not null && m.World?.Quests is not null).ToList();
+        var scope = group != 0 ? Notes.Core.Brain.Team.TeamScopes.Valid(tab.GroupService.Book.ById(group)?.Scope ?? default) : default;
 
         // «Собрать автоматически»: план по взятым и «Доступным» игры (из потока окна игру не зовём) — в фоне, окно не замирает; строки
-        // и итог (что не взято и почему) страница покажет при следующем обновлении
+        // и итог (что не взято и почему) страница покажет при следующем обновлении. Группа — сборы участников вместе (QuestAutoFill.Merge)
         string Gather()
         {
-            if (conn is null || world?.Quests is not { } taken)
+            if (conn is null || world?.Quests is null || members.Count == 0)
                 throw new ControlException("Журнал заданий ещё не прочитан — подождите пару секунд");
             if (!queue.TryStartGather())
                 return "Уже собираю — строки появятся через пару секунд";
-            var rules = new QuestSettings { SkipNames = tab.Settings.Quests.SkipNames.ToList(), ForceNames = tab.Settings.Quests.ForceNames.ToList() };
             var log = tab.WindowLog;
             Task.Run(() =>
             {
                 try
                 {
-                    var fill = QuestAutoFill.Collect(new GatherFacts(world, taken, world.AvailableQuests ?? [], conn.QuestCard, conn.QuestPlaces, rules,
-                        id => conn.QuestCard(id) is { } card ? conn.Where(card) : null, queue, chains, chosen));
+                    var fills = members.Select(m =>
+                    {
+                        var (c, w) = (m.Conn!, m.World!);
+                        var done = (w.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id).Concat(w.Quests!.Select(q => q.Id)).ToHashSet();
+                        return new MemberFill(m.Nick, w.Host.Level, QuestAutoFill.Collect(new GatherFacts(w, w.Quests!, w.AvailableQuests ?? [], c.QuestCard,
+                            c.QuestPlaces, m.Rules, id => c.QuestCard(id) is { } card ? c.Where(card) : null, queue, c.Chains(), done)));
+                    }).ToList();
+                    var fill = group != 0 ? QuestAutoFill.Merge(fills, scope, conn.QuestCard) : fills[0].Fill;
                     QuestAutoFill.Gather(queue, fill, links, Title, DateTime.UtcNow);
                     log.Info($"{who}: {QuestAutoFill.Text(queue.Gathered!)}");
                 }
@@ -69,9 +81,11 @@ internal static class QuestQueueCommands
             return "Собираю очередь — строки появятся через пару секунд";
         }
 
-        // Галка «собирать автоматически по окончании» — в настройках персонажа, как правка в окне
+        // Галка «собирать автоматически по окончании» — в настройках персонажа, как правка в окне; у группы — в настройках группы
         string Auto(bool on)
         {
+            if (group != 0)
+                return tab.GroupService.SetAutoGather(group, on);
             if (!tab.HasOwnSettings)
                 throw new ControlException("Клиент персонажа в этом запуске окна ещё не подключался — его настройки окно не открыло");
             if (tab.Settings.Quests.AutoGather != on)
@@ -87,8 +101,6 @@ internal static class QuestQueueCommands
             tab.WindowLog.Info($"{who}: {done}");
         if (asked && chains is null)
             reply["warning"] = "На этом сервере цепочки не читаются — в очереди только само задание";
-        if (tab.GroupId != 0)
-            reply["warning"] = "Персонаж в группе: очередь пока работает только у одиночки — бот группы делает задания, как раньше";
         return reply;
     }
 }
