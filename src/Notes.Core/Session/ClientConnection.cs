@@ -240,6 +240,10 @@ public sealed partial class ClientConnection : IDisposable
         {
             foreach (var (name, why) in calls.Caller.Problems)
                 _log.Warning($"Функция {name} недоступна: {why}");
+            // Какие задания брать и сдавать: последний рубеж — у вызовов игры. Публичная сборка — только подготовленные, «Следовать» — любые
+            var gate = Brain.Quests.QuestGate.ForServer(_profile.Id).For(mode);
+            calls.Caller.Quests = gate;
+            calls.Caller.QuestCards = QuestCard;
 
             var map = _lastWorld?.Map;
             if (map is not null)

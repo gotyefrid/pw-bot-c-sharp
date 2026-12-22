@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Notes.Core.Actions;
+using Notes.Core.Brain.Quests;
 using Notes.Core.Memory;
 using Notes.Core.Profiles;
 using Notes.Core.World;
@@ -151,7 +152,18 @@ public sealed class GameCaller : IGameActions
         _functions = profile.Functions.ToDictionary(f => f.Key, f => resolver.Resolve(f.Key, f.Value));
         _prepared = profile.Functions.ToDictionary(f => f.Key, f => Prepare(f.Key, f.Value));
         Capabilities = Capabilities.From(profile, WhyNot);
+        Quests = QuestGate.ForServer(profile.Id);
     }
+
+    /// <summary>
+    /// Какие задания брать и сдавать (<see cref="QuestGate"/>) — последний рубеж: через <see cref="NpcAcceptTask"/> и
+    /// <see cref="NpcReturnTask"/> идут все просьбы «взять» и «сдать». По умолчанию — правило этой сборки для сервера профиля;
+    /// «Старт» ставит правило режима (<see cref="QuestGate.For"/>).
+    /// </summary>
+    public QuestGate Quests { get; set; }
+
+    /// <summary>Карточка задания — чтобы пропустить подзадание разрешённого (по родителю); null — проходят только номера списка.</summary>
+    public Func<int, QuestCard?>? QuestCards { get; set; }
 
     public string Mode => "вызовы";
 
@@ -311,14 +323,16 @@ public sealed class GameCaller : IGameActions
     /// (номер 0): так клиент сдаёт задания без выбора награды.
     /// </summary>
     public CallResult NpcReturnTask(int taskId, int choice = 0)
-        => Call(GameFunctions.NpcReturnTask, null, ("task", (uint)taskId), ("choice", (uint)choice));
+        => Quests.Refusal(taskId, QuestCards) is { } why ? CallResult.Refused($"сдать: {why}")
+            : Call(GameFunctions.NpcReturnTask, null, ("task", (uint)taskId), ("choice", (uint)choice));
 
     /// <summary>
     /// Взять задание у NPC, с которым начат разговор (<see cref="NpcHello"/>), как пунктом задания в его окне. Склад и обновление —
     /// 0: обычное задание, не с «доски заданий».
     /// </summary>
     public CallResult NpcAcceptTask(int taskId) =>
-        Call(GameFunctions.NpcAcceptTask, null, ("task", (uint)taskId), ("storage", 0), ("refresh", 0));
+        Quests.Refusal(taskId, QuestCards) is { } why ? CallResult.Refused($"взять: {why}")
+            : Call(GameFunctions.NpcAcceptTask, null, ("task", (uint)taskId), ("storage", 0), ("refresh", 0));
 
     /// <summary>
     /// Выучить скилл у NPC, с которым начат разговор, как в его окне навыков. Учебник (если скилл его требует) сервер берёт из
