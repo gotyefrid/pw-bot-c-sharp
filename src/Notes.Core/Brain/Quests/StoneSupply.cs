@@ -1,0 +1,157 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+using Notes.Core.World;
+
+namespace Notes.Core.Brain.Quests;
+
+/// <summary>
+/// Камень одного цвета по уровням: <see cref="Tids"/> с 1-го уровня, рецепт <see cref="Recipes"/>[i] делает <see cref="Tids"/>[i + 1]
+/// из камней <see cref="Tids"/>[i]. Рецепт — по номеру, а не по результату: у камней 4 ур. есть второй рецепт с платой, у алхимиков его нет.
+/// </summary>
+public sealed record StoneChain(IReadOnlyList<uint> Tids, IReadOnlyList<int> Recipes);
+
+/// <summary>
+/// Как добыть камни подготовленного квеста (часть <c>craft</c> каталога): купить 1 ур. в лавках <see cref="Shops"/> (услуга торговли
+/// NPC) по <see cref="Price"/> и изготовить старшие у NPC с услугой изготовления <see cref="MakeService"/>: <see cref="Take"/> камней
+/// уровнем ниже — один следующего.
+/// </summary>
+public sealed record StoneCraft(IReadOnlyList<int> Shops, int MakeService, int Take, int Price, IReadOnlyList<StoneChain> Chains)
+{
+    /// <summary>Цепочка и уровень камня (0 — 1-й); null — камня нет в цепочках.</summary>
+    public (StoneChain Chain, int Level)? Find(uint tid)
+        => Chains.Select(c => (Chain: c, Level: c.Tids.ToList().IndexOf(tid))).FirstOrDefault(x => x.Level >= 0) is { Chain: not null } found ? found : null;
+
+    /// <summary>Полный набор с пустой сумки, штук 1 ур.: предел покупки за один «Старт» и один вариант квеста.</summary>
+    public int FullSet(IEnumerable<PreparedItem> items)
+        => items.Sum(i => Find(i.Tid) is { } at ? i.Need * (int)Math.Pow(Take, at.Level) : 0);
+
+    public static StoneCraft Parse(JObject o, string key)
+    {
+        var chains = (o["chains"] as JArray)?.Children<JObject>()
+            .Select(c => new StoneChain(c["tids"]?.Values<uint>().ToList() ?? [], c["recipes"]?.Values<int>().ToList() ?? [])).ToList() ?? [];
+        var craft = new StoneCraft(o["shops"]?.Values<int>().ToList() ?? [], (int?)o["makeService"] ?? 0, (int?)o["take"] ?? 0, (int?)o["price"] ?? 0, chains);
+        if (craft.Shops.Count == 0 || craft.Take < 2 || craft.Price <= 0 || chains.Count == 0)
+            throw new FormatException($"{key}: craft — нужны shops, take (от 2), price и chains");
+        if (chains.FirstOrDefault(c => c.Tids.Count == 0 || c.Recipes.Count != c.Tids.Count - 1) is { } bad)
+            throw new FormatException($"{key}: craft — у цепочки {string.Join(",", bad.Tids)} рецептов должно быть на один меньше, чем камней");
+        if (craft.MakeService <= 0 && chains.Any(c => c.Recipes.Count > 0))
+            throw new FormatException($"{key}: craft — есть рецепты, нет makeService");
+        return craft;
+    }
+}
+
+/// <summary>Купить <see cref="Count"/> штук <see cref="Tid"/>.</summary>
+public sealed record StoneBuy(uint Tid, int Count);
+
+/// <summary>Изготовить <see cref="Count"/> раз по рецепту <see cref="Recipe"/>: из <see cref="From"/> — <see cref="To"/>.</summary>
+public sealed record StoneMake(int Recipe, uint From, uint To, int Count);
+
+/// <summary>
+/// Что сделать, чтобы в сумке были все предметы варианта: купить (<see cref="Buy"/>, одним разговором), изготовить (<see cref="Make"/>,
+/// по порядку — уровни снизу вверх), сколько монет и свободных ячеек нужно до начала. <see cref="Unknown"/> — чего не добыть (нет в
+/// цепочках: кладёт игрок).
+/// </summary>
+public sealed record StonePlan(IReadOnlyList<StoneBuy> Buy, IReadOnlyList<StoneMake> Make, int Coins, int Slots, IReadOnlyList<uint> Unknown)
+{
+    public bool Ready => Buy.Count == 0 && Make.Count == 0 && Unknown.Count == 0;
+    public int BuyCount => Buy.Sum(b => b.Count);
+}
+
+/// <summary>
+/// Расчёт добычи камней (<see cref="StoneCraft"/>) от того, что лежит в сумке: отдельного состояния нет — после вылета, смерти или
+/// «Стоп» бот докупает только разницу. Камни выше нужного уровня не подходят и не разбираются.
+/// </summary>
+public static class StoneSupply
+{
+    /// <summary>
+    /// План по списку «есть / нужно» (<see cref="PreparedQuests.Items"/>) и сумке <paramref name="bag"/>. Для каждого цвета сверху вниз:
+    /// нужный камень есть — готово; нет — нужно <see cref="StoneCraft.Take"/> уровнем ниже минус то, что лежит, и так до 1 ур., его покупаем.
+    /// </summary>
+    public static StonePlan Plan(StoneCraft craft, IReadOnlyList<PreparedItem> items, IReadOnlyList<InventoryItem> bag)
+    {
+        var stock = bag.GroupBy(i => i.Tid).ToDictionary(g => g.Key, g => g.Sum(i => i.Count));
+        int Have(uint tid) => stock.TryGetValue(tid, out var n) ? n : 0;
+        var buy = new Dictionary<uint, int>();
+        var makes = new List<(int Level, int Chain, StoneMake Make)>();
+        var unknown = new List<uint>();
+        foreach (var item in items.Where(i => i.Missing))
+        {
+            if (craft.Find(item.Tid) is not { } at)
+            {
+                unknown.Add(item.Tid);
+                continue;
+            }
+            var (chain, top) = at;
+            var deficit = item.Need - item.Have;
+            for (var level = top; level > 0 && deficit > 0; level--)
+            {
+                makes.Add((level, craft.Chains.ToList().IndexOf(chain), new StoneMake(chain.Recipes[level - 1], chain.Tids[level - 1], chain.Tids[level], deficit)));
+                var below = chain.Tids[level - 1];
+                var want = craft.Take * deficit;
+                var used = Math.Min(Have(below), want);
+                stock[below] = Have(below) - used;
+                deficit = want - used;
+            }
+            if (deficit > 0)
+                buy[chain.Tids[0]] = (buy.TryGetValue(chain.Tids[0], out var n) ? n : 0) + deficit;
+        }
+        var buys = buy.Select(b => new StoneBuy(b.Key, b.Value)).ToList();
+        // Уровни снизу вверх, внутри уровня — по порядку цепочек; один рецепт — одной строкой
+        var steps = makes.OrderBy(m => m.Level).ThenBy(m => m.Chain).GroupBy(m => m.Make.Recipe)
+            .Select(g => g.First().Make with { Count = g.Sum(m => m.Make.Count) }).ToList();
+        return new StonePlan(buys, steps, buys.Sum(b => b.Count) * craft.Price, Slots(craft, buys, steps, bag), unknown);
+    }
+
+    /// <summary>
+    /// Сколько свободных ячеек нужно до начала — проходом по шагам от сумки. Предположение (в игре не
+    /// проверено): покупка требует пустую ячейку на каждую строку, даже если камни лягут в готовую стопку; перед каждым изготовленным
+    /// камнем нужна пустая ячейка. Стопка — одна ячейка (до 9999).
+    /// </summary>
+    public static int Slots(StoneCraft craft, IReadOnlyList<StoneBuy> buy, IReadOnlyList<StoneMake> make, IReadOnlyList<InventoryItem> bag)
+    {
+        var count = bag.GroupBy(i => i.Tid).ToDictionary(g => g.Key, g => g.Sum(i => i.Count));
+        // used — сколько ячеек заняли сверх нынешних (минус — освободили); need — сколько свободных нужно до начала
+        var (used, need) = (0, buy.Count);
+        foreach (var b in buy)
+        {
+            if (!count.ContainsKey(b.Tid))
+                used++;
+            count[b.Tid] = (count.TryGetValue(b.Tid, out var n) ? n : 0) + b.Count;
+        }
+        foreach (var m in make)
+            for (var k = 0; k < m.Count; k++)
+            {
+                need = Math.Max(need, used + 1);
+                if ((count[m.From] -= craft.Take) <= 0)
+                {
+                    count.Remove(m.From);
+                    used--;
+                }
+                if (!count.ContainsKey(m.To))
+                {
+                    count[m.To] = 0;
+                    used++;
+                }
+                count[m.To]++;
+            }
+        return need;
+    }
+
+    /// <summary>Почему не начинать: «нужно 71 550 монет, есть 40 000», «нужно 7 свободных ячеек, есть 4»; null — хватает.</summary>
+    public static string? Short(StonePlan plan, int money, int free)
+        => plan.Coins > money ? $"нужно {Coins(plan.Coins)} монет, есть {Coins(money)}"
+            : plan.Slots > free ? $"нужно {plan.Slots} {Cells(plan.Slots)}, есть {free}"
+            : null;
+
+    public static string Coins(int n) => n.ToString("#,0", new NumberFormatInfo { NumberGroupSeparator = " " });
+
+    private static string Cells(int n) => (n % 10, n % 100) switch
+    {
+        (1, not 11) => "свободная ячейка",
+        (2 or 3 or 4, < 12 or > 14) => "свободные ячейки",
+        _ => "свободных ячеек",
+    };
+}

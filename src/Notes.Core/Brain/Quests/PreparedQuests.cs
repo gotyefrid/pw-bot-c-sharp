@@ -19,6 +19,9 @@ public sealed record PreparedVariant(int From, int To, IReadOnlyList<uint> Items
 /// <summary>Подготовленный квест: ключ (в настройках персонажа), название и подсказка для окна, варианты по уровням.</summary>
 public sealed record PreparedQuest(string Key, string Title, string Hint, IReadOnlyList<PreparedVariant> Variants)
 {
+    /// <summary>Как добыть предметы до взятия (купить и изготовить, <see cref="StoneSupply"/>); null — кладёт игрок.</summary>
+    public StoneCraft? Craft { get; init; }
+
     public IEnumerable<int> Ids => Variants.SelectMany(v => v.Ids);
 
     public PreparedVariant? VariantAt(int level) => Variants.FirstOrDefault(v => v.IdAt(level) is not null);
@@ -77,7 +80,8 @@ public sealed class PreparedQuests
         var variants = (o["variants"] as JArray)?.Children<JObject>().Select(v => ParseVariant(v, key)).ToList() ?? [];
         if (variants.Count == 0)
             throw new FormatException($"{key}: нет variants");
-        return new PreparedQuest(key, (string?)o["title"] ?? key, (string?)o["hint"] ?? "", variants);
+        return new PreparedQuest(key, (string?)o["title"] ?? key, (string?)o["hint"] ?? "", variants)
+            { Craft = o["craft"] is JObject craft ? StoneCraft.Parse(craft, key) : null };
     }
 
     private static PreparedVariant ParseVariant(JObject o, string key)
@@ -98,7 +102,9 @@ public sealed class PreparedQuests
     public IReadOnlyCollection<uint> Kept(IEnumerable<string> keys)
     {
         var on = keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return _servers.Values.SelectMany(q => q).Where(q => on.Contains(q.Key)).SelectMany(q => q.Variants).SelectMany(v => v.Items).ToHashSet();
+        // С добычей — и камни ниже нужного: из них бот делает нужные
+        return _servers.Values.SelectMany(q => q).Where(q => on.Contains(q.Key))
+            .SelectMany(q => q.Variants.SelectMany(v => v.Items).Concat(q.Craft?.Chains.SelectMany(c => c.Tids) ?? [])).ToHashSet();
     }
 
     /// <summary>Что беречь от продажи и банка у персонажа: в публичной сборке — камни его включённых квестов, в полной — ничего.</summary>

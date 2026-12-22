@@ -1,0 +1,124 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Notes.Core.Brain.Quests;
+using Notes.Core.World;
+using Xunit;
+
+namespace Notes.Tests.Brain.Quests;
+
+/// <summary>Расчёт добычи камней: что купить, что изготовить, монеты и ячейки — от того, что в сумке.</summary>
+public class StoneSupplyTests
+{
+    private static PreparedQuest Jade => PreparedQuests.Embedded.For("comeback146").Single(q => q.Key == "jade");
+    private static StoneCraft Craft => Jade.Craft!;
+
+    private static List<InventoryItem> Bag(params (uint Tid, int Count)[] items)
+        => items.Select((x, i) => new InventoryItem(i, x.Tid, 0, x.Count, null, null)).ToList();
+
+    private static StonePlan PlanFor(int level, List<InventoryItem> bag)
+    {
+        var id = Jade.VariantAt(level)!.IdAt(level)!.Value;
+        var items = Jade.VariantOf(id)!.Items.Select(t => new PreparedItem(t, bag.Where(b => b.Tid == t).Sum(b => b.Count), 1)).ToList();
+        return StoneSupply.Plan(Craft, items, bag);
+    }
+
+    // С пустой сумки: 5/15/45/135 камней 1 ур., монеты по 530, крафтов 0/5/20/65, ячеек 5/6/7/7
+    [Theory]
+    [InlineData(35, 5, 0, 5)]
+    [InlineData(50, 15, 5, 6)]
+    [InlineData(70, 45, 20, 7)]
+    [InlineData(90, 135, 65, 7)]
+    public void EmptyBag_ByLevel(int level, int buy, int crafts, int slots)
+    {
+        var plan = PlanFor(level, []);
+
+        Assert.Equal(buy, plan.BuyCount);
+        Assert.Equal(5, plan.Buy.Count);
+        Assert.Equal(buy * 530, plan.Coins);
+        Assert.Equal(crafts, plan.Make.Sum(m => m.Count));
+        Assert.Equal(slots, plan.Slots);
+        Assert.Equal(buy, Craft.FullSet(Jade.VariantOf(PreparedQuests.Pick(Jade, [], level)!.Value)!.Items.Select(t => new PreparedItem(t, 0, 1))));
+    }
+
+    // Пример плана: 2 белых 3 ур. и 10 зелёных 1 ур. — белых купить 9, зелёных 17, остальных по 27; 107 штук, 56 710 монет, 6 ячеек
+    [Fact]
+    public void MixedBag_BuysOnlyDifference()
+    {
+        var plan = PlanFor(90, Bag((5294, 2), (5299, 10)));
+
+        Assert.Equal(new Dictionary<uint, int> { [5292] = 9, [5299] = 17, [5306] = 27, [5313] = 27, [5320] = 27 }, plan.Buy.ToDictionary(b => b.Tid, b => b.Count));
+        Assert.Equal(107, plan.BuyCount);
+        Assert.Equal(56710, plan.Coins);
+        Assert.Equal(6, plan.Slots);
+        // Белая: 3 раза 671, 1 раз 672, 1 раз 673
+        Assert.Equal(3, plan.Make.Single(m => m.Recipe == 671).Count);
+        Assert.Equal(1, plan.Make.Single(m => m.Recipe == 672).Count);
+        Assert.Equal(1, plan.Make.Single(m => m.Recipe == 673).Count);
+    }
+
+    // Уровни снизу вверх: все 1→2 раньше любых 2→3
+    [Fact]
+    public void Make_LevelsBottomUp()
+    {
+        var plan = PlanFor(90, []);
+        var levels = plan.Make.Select(m => Craft.Find(m.To)!.Value.Level).ToList();
+        Assert.Equal(levels.OrderBy(l => l), levels);
+        Assert.Equal(15, plan.Make.Count);
+    }
+
+    // Лишние камни и камень старше нужного: нужный есть — готово; старше — не подходит и не разбирается
+    [Fact]
+    public void ExtraAndHigherStones()
+    {
+        var plan = PlanFor(50, Bag((5293, 3), (5300, 1), (5294, 1), (5309, 4), (5306, 7)));
+
+        // Белая и зелёная 2 ур. есть; чёрная — из 7 своих 1 ур. (3 нужно), красная и жёлтая — купить по 3
+        Assert.Equal(new Dictionary<uint, int> { [5313] = 3, [5320] = 3 }, plan.Buy.ToDictionary(b => b.Tid, b => b.Count));
+        Assert.Equal([685, 692, 699], plan.Make.Select(m => m.Recipe));
+        Assert.DoesNotContain(plan.Make, m => m.From == 5294 || m.From == 5309);
+    }
+
+    [Fact]
+    public void AllThere_Ready()
+    {
+        var plan = PlanFor(50, Bag((5293, 1), (5300, 1), (5307, 1), (5314, 1), (5321, 1)));
+        Assert.True(plan.Ready);
+        Assert.Equal(0, plan.Coins);
+    }
+
+    // Рецепт с платой (1147–1151) того же результата не выбирается: только номера каталога
+    [Fact]
+    public void OnlyCatalogRecipes()
+    {
+        var recipes = PlanFor(90, []).Make.Select(m => m.Recipe).ToHashSet();
+        Assert.DoesNotContain(1147, recipes);
+        Assert.Subset(new HashSet<int>(Craft.Chains.SelectMany(c => c.Recipes)), recipes);
+    }
+
+    // Денег меньше на 1 или ячеек меньше на 1 — не начинать, причина числами
+    [Fact]
+    public void Short_MoneyAndSlots()
+    {
+        var plan = PlanFor(90, []);
+        Assert.Equal("нужно 71 550 монет, есть 71 549", StoneSupply.Short(plan, 71549, 20));
+        Assert.Equal("нужно 7 свободных ячеек, есть 6", StoneSupply.Short(plan, 71550, 6));
+        Assert.Null(StoneSupply.Short(plan, 71550, 7));
+    }
+
+    // Не из цепочек — добыть нельзя: кладёт игрок
+    [Fact]
+    public void UnknownItem()
+    {
+        var plan = StoneSupply.Plan(Craft, [new PreparedItem(1, 0, 1)], []);
+        Assert.Equal([1u], plan.Unknown);
+        Assert.False(plan.Ready);
+    }
+
+    [Theory]
+    [InlineData("""{ "shops": [1], "makeService": 1, "take": 3, "price": 1, "chains": [ { "tids": [1, 2], "recipes": [] } ] }""", "рецептов")]
+    [InlineData("""{ "shops": [], "take": 3, "price": 1, "chains": [ { "tids": [1], "recipes": [] } ] }""", "нужны shops")]
+    [InlineData("""{ "shops": [1], "take": 3, "price": 1, "chains": [ { "tids": [1, 2], "recipes": [5] } ] }""", "нет makeService")]
+    public void Parse_Broken(string json, string why)
+        => Assert.Contains(why, Assert.Throws<FormatException>(() => StoneCraft.Parse(Newtonsoft.Json.Linq.JObject.Parse(json), "k")).Message);
+}
