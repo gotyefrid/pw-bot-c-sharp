@@ -1156,6 +1156,8 @@ public class QuestBehaviorTeamTests
             m.World.AvailableQuests = [KillMoths() with { GiverNpc = Elder }];
             _groups.Report(m.World.Name, true);
         }
+        // Бот Беты успел положить факты (строк нет), потом замолчал: без фактов совсем он держал бы все строки и группа встала бы
+        _team.Publish(TeamPlannerTests.M("Бета", at: _members[0].World.Time));
         if (betaLate)
             _paused.Add("Бета");
         return queue;
@@ -1351,6 +1353,63 @@ public class QuestBehaviorTeamTests
             Round(5);
 
         Assert.Equal("Группа 1: Бета не вернулся за 1 мин", Assert.Single(_alerts));
+        Assert.Null(_team.Stopped("1"));
+    }
+
+    // Бета в группе, но её бот в этом окне ни разу не запускался (фактов нет): держит все строки, как остановленный. Альфа одна
+    // строку не делает; ожидание вышло — встаёт вся группа, письмо одно
+    private Member AlphaWithSilentBeta()
+    {
+        _waitMinutes = 1;
+        GroupQueue(1204);
+        _wholeGroup = true;
+        Group(["Альфа", "Бета"]);
+        var alpha = Add("Альфа", 0x100, Spot);
+        alpha.World.QuestsDone = [];
+        _groups.Report("Альфа", true);
+        return alpha;
+    }
+
+    [Fact]
+    public void Queue_Group_MateNeverStarted_NoSoloThenGroupStops()
+    {
+        var alpha = AlphaWithSilentBeta();
+        for (var i = 0; i < 40 && _team.Stopped("1") is null; i++)
+            Round(5);
+
+        Assert.DoesNotContain(alpha.Log, e => e.Message.Contains("дальше сам") || e.Message.StartsWith("Задания: «Мотыльки»"));
+        Assert.Equal("Бета: бот остановлен, группа стоит", _team.Stopped("1"));
+        Assert.Equal("Группа 1: Бета: бот остановлен, группа стоит. Запустите его или уберите из группы, потом нажмите «Старт» группы",
+            Assert.Single(_alerts));
+    }
+
+    // Бету запустили раньше, чем вышло ожидание, — идут вместе
+    [Fact]
+    public void Queue_Group_MateNeverStarted_StartedInTime_GoTogether()
+    {
+        AlphaWithSilentBeta();
+        for (var i = 0; i < 4; i++)
+            Round(5);
+        var beta = Add("Бета", 0x200, Spot);
+        beta.World.QuestsDone = [];
+        _groups.Report("Бета", true);
+        for (var i = 0; i < 4; i++)
+            Round();
+
+        Assert.Equal(["Альфа", "Бета"], _team.Current("1")!.Candidate.Needers);
+        Assert.Null(_team.Stopped("1"));
+    }
+
+    // Бету убрали из группы — Альфа идёт одна
+    [Fact]
+    public void Queue_Group_MateNeverStarted_Removed_AlphaGoes()
+    {
+        var alpha = AlphaWithSilentBeta();
+        Group(["Альфа"]);
+        for (var i = 0; i < 8; i++)
+            Round(1);
+
+        Assert.Contains(alpha.Log, e => e.Message.StartsWith("Задания: «Мотыльки»"));
         Assert.Null(_team.Stopped("1"));
     }
 }

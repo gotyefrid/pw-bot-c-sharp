@@ -1133,7 +1133,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             StringComparer.OrdinalIgnoreCase);
         // Выпавший, у кого дело в очереди группы: не вернётся — встанет вся группа, и письмо о нём одно — от группы, а не от сторожа пати
         if (run is not null)
-            foreach (var gone in absent.Where(a => _team.Last(a.Nick) is { Rows.Count: > 0 }))
+            foreach (var gone in absent.Where(a => _team.Last(a.Nick) is not { Rows.Count: 0 }))
                 _groups.LeaveNotice(gone.Nick, c.Now);
         var task = _team.Step(group, members, _groups.GatherRadiusOf(group), c.Now, absent, TimeSpan.FromMinutes(_groups.WaitMinutesOf(group)),
             _groups.ScopeOf(group), run?.Queue.State.Version);

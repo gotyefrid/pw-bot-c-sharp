@@ -191,7 +191,8 @@ public sealed partial class QuestBehavior
                                  || !(_refusedCodes.TryGetValue(pending[0], out var code) && QuestRefusals.Never(code, status, Card(pending[0]))));
 
     // Держит ли строку другой участник группы: на связи — по свежим фактам; вылетел, перезаходит или бот остановлен игроком — по
-    // последним (не вернулся за «Ждать вылетевшего» — группа встаёт, строку без него не закрываем). Не держит, кто вышел из группы
+    // последним (не вернулся за «Ждать вылетевшего» — группа встаёт, строку без него не закрываем); фактов нет совсем (бот в этом окне
+    // не запускался) — держит все. Не держит, кто вышел из группы
     private bool Mates(BrainContext c, string group, int row)
     {
         if (group.Length == 0 || _team is null || _groups is null)
@@ -205,7 +206,7 @@ public sealed partial class QuestBehavior
                     return true;
                 continue;
             }
-            if (_team.Last(tab.Nick) is { } last && last.Rows.Contains(row))
+            if (_team.Last(tab.Nick) is not { } last || last.Rows.Contains(row))
                 return true;
         }
         return false;

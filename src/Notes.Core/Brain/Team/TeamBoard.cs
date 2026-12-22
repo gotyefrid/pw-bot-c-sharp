@@ -273,8 +273,9 @@ public sealed class TeamBoard
             var waited = lost.Where(l => l.Waited(now)).ToList();
             // Не вернулся за «Ждать вылетевшего», а дело по очереди у него есть — встаёт вся группа: без него вперёд не идём, его строки
             // не закрываем (вернётся — группу запустят снова, его дотянут)
-            // Бот остановлен игроком — так же: ждём его столько же, потом стоп; текст — правдивый («Ник: бот остановлен»)
-            var left = queue is null ? [] : lost.Where(l => !l.Joining && !l.Waited(now) && _facts.TryGetValue(l.Nick, out var last) && last.Rows.Count > 0)
+            // Бот остановлен игроком — так же: ждём его столько же, потом стоп; текст — правдивый («Ник: бот остановлен»). Фактов нет
+            // совсем (бот в этом окне не запускался) — держит всё: без него группа не идёт
+            var left = queue is null ? [] : lost.Where(l => !l.Joining && !l.Waited(now) && (!_facts.TryGetValue(l.Nick, out var last) || last.Rows.Count > 0))
                 .ToList();
             _notBack[group] = left.Select(l => new TeamAbsent(l.Nick, l.Why)).ToList();
             var away = left.Where(l => !StoppedBot(l.Why)).Select(l => l.Nick).ToList();
