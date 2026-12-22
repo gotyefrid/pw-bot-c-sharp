@@ -174,6 +174,28 @@ public class QuestBehaviorQueueTests
         Assert.Equal([60], _queue.State.Rows.Select(r => r.Id));
     }
 
+    // Повторяемое сделано и ушло из очереди — поставили снова: строка работает, а не уходит сразу «сделанной»
+    [Fact]
+    public void Repeatable_quest_added_again_is_done_again()
+    {
+        var miner = Talk(64250, Elder, canRedo: true);
+        _world.Quests = [miner];
+        Add(64250);
+        Add(60);
+        Talk(60, Guard);
+        Tick();
+        _world.Quests = [];
+        Tick();
+        Tick(6);
+        Assert.Equal([60], _queue.State.Rows.Select(r => r.Id));
+
+        Add(64250);
+        for (var i = 0; i < 4; i++)
+            Tick(1);
+
+        Assert.Contains(_queue.State.Rows, r => r.Id == 64250);
+    }
+
     [Fact]
     public void Chain_row_goes_on_to_next_link_after_turn_in()
     {

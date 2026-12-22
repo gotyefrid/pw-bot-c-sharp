@@ -64,7 +64,7 @@ public sealed class QuestQueue
 
     /// <summary>
     /// Задания, сделанные «по журналу» (повторяемые и дневные игра в сданные не пишет; на сервере без списка сданных — все): бот видел
-    /// их в журнале, потом их не стало.
+    /// их в журнале, потом их не стало. Задание поставили в очередь снова (или очистили её) — забывается: повторяемое делается ещё раз.
     /// </summary>
     public bool DoneOnce(int id) => _doneOnce.ContainsKey(id);
 
@@ -95,6 +95,8 @@ public sealed class QuestQueue
                 throw new ControlException($"{title(id)} уже в очереди: строка {at.i + 1} ({title(at.r.Id)})");
             }
             var eaten = rows.Where(r => links(r).All(mine.Contains)).ToList();
+            foreach (var link in mine)
+                _doneOnce.TryRemove(link, out _);
             Set(rows.Except(eaten).Append(row).ToList());
             var what = chain ? $"цепочка {title(id)} ({mine.Count} {Plural(mine.Count)})" : title(id);
             return $"В очередь: {what}" + (eaten.Count > 0 ? $"; вошли в неё и убраны строки: {string.Join(", ", eaten.Select(r => title(r.Id)))}" : "");
@@ -166,6 +168,7 @@ public sealed class QuestQueue
         lock (_gate)
         {
             _stuck.Clear();
+            _doneOnce.Clear();
             Notes = new Dictionary<int, string>();
             Set([]);
             return "Очередь очищена";
