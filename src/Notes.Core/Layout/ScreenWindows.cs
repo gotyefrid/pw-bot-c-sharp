@@ -51,8 +51,16 @@ public static class ScreenWindows
     /// </summary>
     public static bool Move(IntPtr window, PixelRect to)
     {
-        if (IsIconic(window))
-            ShowWindowAsync(window, SwShowNoActivate);
+        // Свёрнутое — сразу в обычное на новом месте, даже если до этого было на весь экран: иначе следующая просьба «развернуть»
+        // (щелчок по превью, двойной щелчок по вкладке), пока игра занята, вернула бы его на старое место
+        var placement = new Placement { Size = Marshal.SizeOf<Placement>() };
+        if (IsIconic(window) && GetWindowPlacement(window, ref placement))
+        {
+            placement.Flags = WpfAsync;
+            placement.Show = SwShowNoActivate;
+            placement.Normal = new Rect { Left = to.X, Top = to.Y, Right = to.Right, Bottom = to.Bottom };
+            SetWindowPlacement(window, ref placement);
+        }
         return SetWindowPos(window, IntPtr.Zero, to.X, to.Y, to.Width, to.Height, SwpNoZOrder | SwpNoActivate | SwpAsync);
     }
 
@@ -91,6 +99,7 @@ public static class ScreenWindows
     private const int SwRestore = 9, SwShowNoActivate = 4;
     private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpNoZOrder = 0x0004, SwpNoActivate = 0x0010, SwpAsync = 0x4000;
     private static readonly IntPtr HwndTop = IntPtr.Zero, HwndTopmost = new(-1), HwndNoTopmost = new(-2);
+    private const int WpfAsync = 0x0004;
     private const int DwmwaExtendedFrameBounds = 9;
     private const uint MonitorInfoFPrimary = 1;
 
@@ -100,6 +109,13 @@ public static class ScreenWindows
         public int Left, Top, Right, Bottom;
 
         public PixelRect ToRect() => PixelRect.FromEdges(Left, Top, Right, Bottom);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Placement
+    {
+        public int Size, Flags, Show, MinX, MinY, MaxX, MaxY;
+        public Rect Normal;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -130,6 +146,12 @@ public static class ScreenWindows
 
     [DllImport("user32.dll")]
     private static extern bool ShowWindowAsync(IntPtr window, int command);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowPlacement(IntPtr window, ref Placement placement);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPlacement(IntPtr window, ref Placement placement);
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);

@@ -99,10 +99,13 @@ public partial class ThumbnailPanel : Window
         }
 
         Empty.Visibility = items.All(i => i.Main) ? Visibility.Visible : Visibility.Collapsed;
-        // Окно встаёт на место главного чуть позже просьбы (ScreenWindows.Move) — новый размер меняет и форму ячеек
-        if (same && SourceSize() == _source)
+        if (same)
         {
-            UpdateThumbnails();
+            // Окно встаёт на место главного чуть позже просьбы (ScreenWindows.Move) — новый размер меняет и форму ячеек
+            if (SourceSize() == _source)
+                UpdateThumbnails();
+            else
+                Arrange();
             return;
         }
 
