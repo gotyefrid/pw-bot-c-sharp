@@ -71,7 +71,7 @@ public sealed class PreparedPanel : ObservableObject
         foreach (var row in Rows)
         {
             var enabled = on.Contains(row.Quest.Key, StringComparer.OrdinalIgnoreCase);
-            row.Show(enabled, PreparedView.State(row.Quest, enabled, facts.World, facts.Running, checks, facts.Notes, facts.ItemName));
+            row.Show(enabled, PreparedView.State(row.Quest, enabled, facts.World, facts.Running, checks, facts.Notes, facts.ItemName, facts.CanMake));
         }
         OnPropertyChanged(nameof(Footer));
         OnPropertyChanged(nameof(CanToggle));
@@ -96,7 +96,7 @@ public sealed class PreparedPanel : ObservableObject
 
 /// <summary>Что знает окно сейчас — для строк вкладки «Задания».</summary>
 public sealed record PreparedFacts(WorldState? World, bool Running, Func<IReadOnlyList<int>, IReadOnlyDictionary<int, uint>?> Checks,
-    IReadOnlyDictionary<int, string> Notes, Func<uint, string?> ItemName);
+    IReadOnlyDictionary<int, string> Notes, Func<uint, string?> ItemName, bool CanMake);
 
 /// <summary>Строка вкладки «Задания»: переключатель, название, состояние.</summary>
 public sealed class PreparedRow : ObservableObject

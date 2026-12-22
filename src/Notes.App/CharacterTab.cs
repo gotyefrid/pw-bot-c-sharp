@@ -181,7 +181,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Prepared = new PreparedPanel(() => Settings, SettingsEdited, () => _profile.Id, () => new PreparedFacts(_lastWorld, IsRunning,
             ids => _connection?.PageChecks(ids),
             CharacterNick is { } nick ? QuestQueues.Shared.OfCharacter(_profile.Id, nick).Notes : new Dictionary<int, string>(),
-            tid => _connection?.ItemName(tid)));
+            tid => _connection?.ItemName(tid), _profile.Data.Packets.MakeItemService != 0));
         Farm = new FarmPanel(() => Settings, () => _lastWorld, () => _profile, id => _connection?.SkillIcons.Get(id),
             _log, SettingsEdited, () =>
         {

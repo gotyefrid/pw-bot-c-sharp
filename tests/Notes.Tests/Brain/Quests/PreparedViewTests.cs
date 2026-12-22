@@ -61,6 +61,21 @@ public class PreparedViewTests
         => Assert.Equal(new PreparedState("Сейчас нельзя взять: задание по расписанию — сейчас не его время", PreparedTone.Warn),
             State(checks: new Dictionary<int, uint> { [50] = 21 }));
 
+    // Квест с добычей: бот купит (и изготовит, если изготовление проверено) сам — подсказка с ценой и ячейками
+    [Fact]
+    public void MissingStones_WithCraft_BotWillSupply()
+    {
+        var craft = Jade with { Craft = new StoneCraft([900], 5396, 3, 530, [new StoneChain([5291, 5292], [671]), new StoneChain([5298, 5299], [678])]) };
+        PreparedState Hint(bool canMake) => PreparedView.State(craft, true, _world.Snapshot(), false, null, NoNotes, Name, canMake);
+
+        Assert.Equal("Бот купит и изготовит сам: 3 180 монет, свободных ячеек — 3", Hint(canMake: true).Hint);
+        // Изготовление не проверено — кладёт игрок
+        Assert.Equal("Положите в сумку: 5 камней", Hint(canMake: false).Hint);
+        // Камни 1 ур. одного цвета уже в сумке — покупает только другой цвет
+        _world.Bag.Add(new InventoryItem(0, 5291, 0, 3, null, null));
+        Assert.Equal("Бот купит и изготовит сам: 1 590 монет, свободных ячеек — 2", Hint(canMake: true).Hint);
+    }
+
     [Fact]
     public void Running_ShowsBotNote()
     {

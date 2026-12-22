@@ -19,8 +19,9 @@ public static class PreparedView
 {
     /// <param name="checks">Ответ игры «можно взять» по номерам (0 — можно); null — не спрашивали (бот работает, нет связи).</param>
     /// <param name="notes">Заметки очереди по номеру строки — что пишет работающий бот.</param>
+    /// <param name="canMake">Изготовление у NPC на сервере проверено: недостающие камни старше 1 ур. бот сделает сам.</param>
     public static PreparedState State(PreparedQuest quest, bool on, WorldState? w, bool running, IReadOnlyDictionary<int, uint>? checks,
-        IReadOnlyDictionary<int, string> notes, Func<uint, string?> itemName)
+        IReadOnlyDictionary<int, string> notes, Func<uint, string?> itemName, bool canMake = false)
     {
         if (!on)
             return new("Выключен", PreparedTone.Off);
@@ -34,11 +35,22 @@ public static class PreparedView
         // Сначала ответ игры: сегодня недоступный квест камней не просит
         if (!running && checks?.TryGetValue(id, out var refused) == true && refused != 0)
             return new($"Сейчас нельзя взять: {QuestRefusals.Text(refused) ?? $"код {refused}"}", PreparedTone.Warn);
-        if (PreparedQuests.Items(quest, id, w).Where(i => i.Missing).ToList() is { Count: > 0 } lack)
+        var items = PreparedQuests.Items(quest, id, w);
+        if (items.Where(i => i.Missing).ToList() is { Count: > 0 } lack)
             return new("Не хватает: " + string.Join(", ", lack.Select(i => itemName(i.Tid) ?? $"предмет {i.Tid}")), PreparedTone.Warn,
-                $"Положите в сумку: {quest.Hint}");
+                Supply(quest, items, w, canMake) ?? $"Положите в сумку: {quest.Hint}");
         if (running)
             return new(note ?? "В очереди", PreparedTone.Now);
         return checks?.ContainsKey(id) == true ? new("Можно сделать", PreparedTone.Good) : new("Предметы на месте", PreparedTone.Good);
+    }
+
+    // Добудет ли бот недостающее сам (StoneSupplyBehavior): что это стоит; null — нет (кладёт игрок)
+    private static string? Supply(PreparedQuest quest, IReadOnlyList<PreparedItem> items, WorldState w, bool canMake)
+    {
+        if (quest.Craft is not { } craft || StoneSupply.Plan(craft, items, w.Inventory) is not { Unknown.Count: 0 } plan
+            || plan.Make.Count > 0 && !canMake)
+            return null;
+        return $"Бот {(plan.Make.Count > 0 ? "купит и изготовит" : "купит")} сам: {StoneSupply.Coins(plan.Coins)} монет, " +
+               $"свободных ячеек — {plan.Slots}";
     }
 }
