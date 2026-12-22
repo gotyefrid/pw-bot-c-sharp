@@ -95,8 +95,9 @@ public sealed class AirDrive : IDrive
     private const int MaxHangSteps = 2;
     // Поиск пути падал с ошибкой столько раз подряд — «не долететь» (иначе строка в лог раз в секунду, а перс висит до срока)
     private const int MaxPlanErrors = 3;
-    // Конец пути «не уложился»: ответа поиска отсюда ждать не дольше этого
-    public static readonly TimeSpan EndWait = TimeSpan.FromSeconds(10);
+    // Конец пути «не уложился»: ответа поиска ждать не дольше этого (отсюда — с его запуска, начатого с дороги — с прилёта): только от
+    // зависшего, холодный поиск идёт до ~10 с
+    public static readonly TimeSpan EndWait = TimeSpan.FromSeconds(60);
     // Новый путь лучше старого, если дешевле на столько (доля) и метров
     private const float BetterShare = 0.1f, BetterBy = 5f;
     // Та же команда — ближе этого к посланной, м
@@ -414,18 +415,22 @@ public sealed class AirDrive : IDrive
             return failed;
         // Долетел до конца пути «поиск не уложился» (до лучшего места) — висеть и спросить поиск отсюда (идущий от другого места —
         // дождаться и спросить снова). Отсюда тоже не полный путь — лётом не долететь: поведение сядет и пойдёт пешком (сетка на земле
-        // знает входы), а не висеть здесь до шести застреваний. Полный — его возьмёт Collect. Ответа нет EndWait — тоже «не долететь»
+        // знает входы), а не висеть здесь до шести застреваний. Полный — его возьмёт Collect. Поиск ограничен кубами и кончается сам,
+        // но холодные карты строятся секунды (кэш общий на вкладки): срок EndWait — только от зависшего, свой — с его запуска, чужой —
+        // с прилёта сюда
         if (_route is { Status: NavRouteStatus.TooLong } partial && _next >= partial.Points.Count - 1
             && partial.Points[partial.Points.Count - 1].At is var end && at.DistanceTo(end) <= PointReached)
         {
             if (_answer is { } answer && answer.From.DistanceTo(at) <= PointReached && answer.Status != NavRouteStatus.Found)
                 return Finish(DriveStatus.Failed, $"не долететь: {answer.Reason}", host);
             _atEnd ??= now;
-            if (now - _atEnd.Value >= EndWait)
-                return Finish(DriveStatus.Failed, $"не долететь: {partial.Reason}; поиск отсюда не ответил за {EndWait.TotalSeconds:0} с", host);
             if (_plan is null)
                 _force = true;
             Plan(now, at);
+            var mine = _plan is not null && _planFrom.DistanceTo(at) <= PointReached;
+            if (now - (mine ? _planAt : _atEnd.Value) >= EndWait)
+                return Finish(DriveStatus.Failed,
+                    $"не долететь: {partial.Reason}; поиск {(mine ? "отсюда" : "с дороги")} не ответил за {EndWait.TotalSeconds:0} с", host);
             Send(new DriveCommand(DriveMove.Fly, end));
             return Emit();
         }

@@ -1172,10 +1172,27 @@ public class AirDriveTests
     }
 
     [Fact]
-    public void EndOfTooLongRouteGivesUpWhenSearchFromThereDoesNotAnswer()
+    public void EndOfTooLongRouteGivesUpWhenSearchDoesNotAnswer()
     {
-        // Поиск со старта (100 м до стены) не уложился — путь до стены; поиски после первого висят (рельеф для цены ждёт): поиск по
-        // дороге не вернулся, в конце пути «не уложился» ждать его не вечно — через EndWait «не долететь»
+        // Поиски после первого висят: ждать ответа в конце пути «не уложился» не вечно — через EndWait «не долететь»
+        var (drive, log, arrivedAt) = SlowSearchAtEnd(release: null);
+        Assert.True(drive.State.Status == DriveStatus.Failed, $"{drive.State.Status}: {drive.State.Reason}\n{log}");
+        Assert.Contains("не ответил", drive.State.Reason);
+        Assert.NotNull(arrivedAt);
+    }
+
+    [Fact]
+    public void EndOfTooLongRouteWaitsForSlowSearch()
+    {
+        // Карты остыли (вытеснены другими вкладками) — поиск в конце пути «не уложился» идёт 15 с: дождаться и долететь
+        var (drive, log, _) = SlowSearchAtEnd(release: 15);
+        Assert.True(drive.State.Status == DriveStatus.Arrived, $"{drive.State.Status}: {drive.State.Reason}\n{log}");
+    }
+
+    // Поиск со старта (100 м до стены) не уложился — путь до стены (x −4); поиски после первого висят (рельеф для цены ждёт) до
+    // release с после прилёта в конец пути (null — не отпускать). Итог: водитель, лог, когда прилетел (с)
+    private static (AirDrive Drive, string Log, float? ArrivedAt) SlowSearchAtEnd(float? release)
+    {
         using var gate = new ManualResetEventSlim(false);
         var blocked = false;
         var wall = Bricks.Box(-1, -30, 195, 1, 30, 240);
@@ -1194,9 +1211,10 @@ public class AirDriveTests
         var drive = new AirDrive(nav, Bricks.Flat(200), new Position(40, 210, 0), new DriveOptions { Air = new AirCosts { MaxCells = 8000 } });
         var start = new DateTime(2026, 1, 1);
         var log = new List<string>();
+        float? arrived = null;
         try
         {
-            for (var t = 0f; t < 60 && !drive.Done; t += Dt)
+            for (var t = 0f; t < 200 && !drive.Done; t += Dt)
             {
                 var step = drive.Tick(start.AddSeconds(t), body.Host);
                 if (step.Command is { } c)
@@ -1216,6 +1234,15 @@ public class AirDriveTests
                     }
                     Volatile.Write(ref blocked, true);
                 }
+                if (arrived is null && body.At.DistanceTo(new Position(-4, 210, 0)) <= 1.5f)
+                    arrived = t;
+                // Отпустить поиски и дать им дойти (в фоне, по-настоящему), пока время хода стоит
+                if (release is { } r && arrived is { } a && t >= a + r && !gate.IsSet)
+                {
+                    Volatile.Write(ref blocked, false);
+                    gate.Set();
+                    Thread.Sleep(500);
+                }
                 body.Advance(Dt);
             }
         }
@@ -1223,8 +1250,7 @@ public class AirDriveTests
         {
             gate.Set();
         }
-        Assert.True(drive.State.Status == DriveStatus.Failed, $"{drive.State.Status}: {drive.State.Reason}\n{string.Join("\n", log)}");
-        Assert.Contains("не ответил", drive.State.Reason);
+        return (drive, string.Join("\n", log), arrived);
     }
 
     [Fact]
