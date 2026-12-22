@@ -1412,4 +1412,66 @@ public class QuestBehaviorTeamTests
         Assert.Contains(alpha.Log, e => e.Message.StartsWith("Задания: «Мотыльки»"));
         Assert.Null(_team.Stopped("1"));
     }
+    // Сдача у группы — одна строка всеми, потом следующая (лог 23.12: шестеро, две готовые строки у разных NPC). Сдал один — табло не
+    // уводит остальных к другой строке: у троих окно NPC открывается не сразу («привет» ещё раз), они сдают первую строку позже
+    private const uint Keeper = 2300;
+
+    private static QuestInfo Strength() => new(1310, "Сила", 0, QuestGoals.Kill, Keeper, [new QuestTarget(Moth, 1, 1)], []);
+
+    [Fact]
+    public void Queue_Group_TurnIn_AllHandFirstRow_ThenSecond_NoTurnAround()
+    {
+        var queue = GroupQueue(1204, 1310);
+        string[] six = ["Альфа", "Бета", "Гамма", "Дельта", "Эпсилон", "Дзета"];
+        _wholeGroup = true;
+        Group(six);
+        for (var i = 0; i < six.Length; i++)
+        {
+            var m = Add(six[i], (uint)(0x100 * (i + 1)), new Position(-30 + 40 * i, 0, 20 * i));
+            m.World.Quests = [KillMoths(done: 10), Strength()];
+            m.World.QuestsDone = [];
+            m.World.NpcDialogOpen = i < 3;
+            m.World.Npcs.Add(new NpcInfo(0x80103F92, 0x80103F92, NpcKind.Npc, NpcState.Standing, 0, new Position(300, 0, 0), "Хранитель", 0) { Tid = (int)Keeper });
+            _groups.Report(six[i], true);
+        }
+
+        // Кто что сдал (по порядку) и шаг табло, пока у кого-то первая строка ещё не сдана
+        var handed = new List<(string Nick, int Quest)>();
+        var steps = new List<int>();
+        var start = _members[0].World.Time;
+        for (var round = 0; round < 240 && handed.Count < 12; round++)
+        {
+            foreach (var m in _members)
+            {
+                m.World.Wait(0.25);
+                // Окно NPC у последних троих отвечает через 6 с
+                if (m.World.Time - start >= TimeSpan.FromSeconds(6))
+                    m.World.NpcDialogOpen = true;
+                m.Brain.Tick(m.World.Snapshot());
+                // Сервер принял сдачу: задания нет в журнале, оно в сданных, «можно взять» — уже сдано
+                foreach (var call in m.Actions.Calls.Where(c => c.StartsWith("return-task ")).Distinct().ToList())
+                {
+                    var id = int.Parse(call.Split(' ')[1]);
+                    if (handed.Contains((m.World.Name, id)))
+                        continue;
+                    handed.Add((m.World.Name, id));
+                    m.World.Quests = m.World.Quests!.Where(q => q.Id != id).ToList();
+                    m.World.QuestsDone = [.. m.World.QuestsDone!, new QuestDone(id, false)];
+                    m.Actions.QuestCheckAnswers[id] = 6;
+                }
+            }
+            if (_members.Any(m => m.World.Quests!.Any(q => q.Id == 1204)) && _team.Current("1") is { } task)
+                steps.Add(task.Step.Quest);
+        }
+
+        // Первую строку сдали все, и только потом кто-то — вторую; табло не уходило ко второй, пока первая сдана не у всех
+        Assert.All(six, n => Assert.Contains((n, 1204), handed));
+        Assert.All(six, n => Assert.Contains((n, 1310), handed));
+        Assert.True(handed.FindLastIndex(h => h.Quest == 1204) < handed.FindIndex(h => h.Quest == 1310),
+            string.Join(", ", handed.Select(h => $"{h.Nick} {h.Quest}")) + "\n" + string.Join("\n", _members.SelectMany(m => m.Log.Select(e => $"{e.Time:ss.fff} {m.World.Name} {e.Message}")).Where(l => l.Contains("Группа") || l.Contains("Сдал") || l.Contains("Задания:")).OrderBy(l => l)));
+        Assert.All(steps, q => Assert.Equal(1204, q));
+        for (var i = 0; i < 4; i++)
+            Round();
+        Assert.Empty(queue.State.Rows);
+    }
 }

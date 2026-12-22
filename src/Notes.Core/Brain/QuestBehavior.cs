@@ -1105,11 +1105,17 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         var held = _report is { } report ? report.Deferred.Concat(report.NotTaken).ToList() : [];
         // С очередью группы порядок — её: места в ней
         var run = _queueRun is { Group.Length: > 0 } queued ? queued : null;
-        _facts = QuestFacts.Of(c.World, Firsts(plan), s => CanDo(c, s), _refusedCodes, held,
+        var facts = QuestFacts.Of(c.World, Firsts(plan), s => CanDo(c, s), _refusedCodes, held,
             TeamCard, Status ?? _doing,
             run is null ? null : q => QueueLink(c, q) is { } link ? (run.Rank[link], run.LinkAt[link]) : null)
             with { Digging = _mineId, Errand = c.Errand, Fighting = c.Fight.Phase == FightPhase.Fighting, Flushing = run is not null && _flushing, Rows = run?.Held ?? [], Links = run?.Links,
                 Choices = run?.Choices ?? new Dictionary<int, string>() };
+        // Журнал сменился после плана (сдал или взял у NPC, план — на следующем ходу): шаги старого плана с новым журналом врут — сданное
+        // выглядит «сдать, а не может», и группа откладывала строку у всех и уходила к другой, пока остальные ещё не сдали. Шаги и
+        // журнал — с прошлого хода, до нового плана
+        if (_facts is { } was && Journal(c.World.Quests) != _journal)
+            facts = facts with { Steps = was.Steps, Journal = was.Journal };
+        _facts = facts;
         _team.Publish(_facts);
 
         var group = _groups?.GroupOf(me) ?? "";
