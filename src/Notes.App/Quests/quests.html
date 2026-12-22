@@ -245,7 +245,15 @@
   .tipbox{position:fixed;z-index:50;max-width:360px;padding:6px 8px;border-radius:6px;background:var(--ink);color:var(--card);font-size:12px;
           line-height:1.35;pointer-events:none;box-shadow:0 4px 14px rgba(0,0,0,.25);white-space:pre-line}
   .qcell .cn{display:none}
-  /* Узкий экран: задание во всю ширину, клетки — плиткой с ником */
+  /* Узкий экран: задание во всю ширину, клетки — плиткой с ником; при 5–6 участниках — уже с 1000 px (иначе столбцы ~70 px и
+     слова режутся) */
+  @media (max-width:1000px){
+    .app.many .qcrew{display:none}
+    .app.many .qg{grid-template-columns:44px minmax(0,1fr)}
+    .app.many .qg > .qcells{display:grid;grid-column:2;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:4px;margin-top:6px}
+    .app.many .qcell .cn{display:block;color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .app.many .qli{padding:9px 12px 9px 0}
+  }
   @media (max-width:700px){
     .qcrew{display:none}
     .qg{grid-template-columns:44px minmax(0,1fr)}
@@ -1106,6 +1114,7 @@
       // Участники группы (колонки строк); у одиночки — нет
       state.crew = (q.crew || []).length ? q.crew : null;
       document.querySelector(".app").classList.toggle("crew", !!state.crew);
+      document.querySelector(".app").classList.toggle("many", !!state.crew && state.crew.length > 4);
       renderCrew(q);
       setText("qDone", q.doneCount ? "сделано строк: " + q.doneCount : "");
       // Строки группы, закрытые без участника, который не вернулся за время ожидания
@@ -1287,7 +1296,10 @@
     function renderOutside(listId, cntId, items, empty) {
       const box = $(listId);
       clear(box);
-      setText(cntId, items.length);
+      // Счётчик — квестов; у группы этапы одного квеста — отдельные строки: тогда и сколько строк
+      const quests = new Set(items.map(q => q.id)).size;
+      setText(cntId, quests === items.length ? quests : quests + " · строк " + items.length);
+      $(cntId).title = quests === items.length ? "" : "Квестов " + quests + "; участники на разных подзаданиях — у каждого этапа своя строка";
       if (!items.length && empty) box.appendChild(el("div", "empty", empty));
       if (state.crew && items.some(q => q.cells)) box.appendChild(crewHead(el("div", "qcrew out"), state.crew));
       const closed = catClosed();
@@ -1328,8 +1340,8 @@
       if (q.of) left.appendChild(el("div", "meta", "цепочка: " + q.n + "-й из " + q.of));
       const acts = el("div", "qacts");
       if (q.of) {
-        acts.appendChild(flatBtn("+ Вся цепочка", "Добавить всю цепочку: " + q.name, b => queueCmd({ do: "add", id: q.id, chain: true }, b)));
-        acts.appendChild(flatBtn("+ Только этот", "Добавить только это задание: " + q.name, b => queueCmd({ do: "add", id: q.id, chain: false }, b)));
+        acts.appendChild(flatBtn("+ Вся цепочка", "Добавить всю цепочку: " + (q.partOf || q.name), b => queueCmd({ do: "add", id: q.id, chain: true }, b)));
+        acts.appendChild(flatBtn("+ Только этот", "Добавить только это задание: " + (q.partOf || q.name), b => queueCmd({ do: "add", id: q.id, chain: false }, b)));
       } else {
         acts.appendChild(flatBtn("+ В очередь", "Добавить в очередь: " + (q.partOf || q.name), b => queueCmd({ do: "add", id: q.id, chain: false }, b)));
       }
