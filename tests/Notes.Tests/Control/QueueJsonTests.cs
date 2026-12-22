@@ -142,4 +142,37 @@ public class QueueJsonTests
         Assert.Null(QueueJson.Along(Facts(), [Step(10), Step(20)], current: 10));
         Assert.Null(QueueJson.Along(Facts(), [Step(1)], current: 1));
     }
+
+    // Блок «Персонажи»: что у участника в строке — сделано, взято, игра не даёт (не подходит — помогает), не его класс
+    [Fact]
+    public void Member_states()
+    {
+        Add(1);
+        var row = _queue.State.Rows[0];
+
+        _done.UnionWith([1, 2, 3]);
+        Assert.Equal(("wait", "дальше «Задание 4» в другой локации (Волчья нора) — добавьте его отдельной строкой"), QueueJson.Member(Facts(), row));
+        _done.Add(4);
+        Assert.Equal(("done", "сделано"), QueueJson.Member(Facts(), row));
+
+        _done.Clear();
+        _taken.Add(1);
+        Assert.Equal(("queued", "«Задание 1» — взято"), QueueJson.Member(Facts(), row));
+
+        _taken.Clear();
+        Assert.Equal(("help", "«Задание 1»: уже сдано, повторить нельзя — помогает"), QueueJson.Member(Facts(), row, new Dictionary<int, uint> { [1] = 6 }));
+        Assert.Equal(("wait", "«Задание 1»: журнал заданий полон"), QueueJson.Member(Facts(), row, new Dictionary<int, uint> { [1] = 4 }));
+        Assert.Equal(("queued", "можно взять"), QueueJson.Member(Facts(), row, new Dictionary<int, uint> { [1] = 0 }));
+        Assert.Equal([1], QueueJson.FirstLinks(Facts()));
+    }
+
+    [Fact]
+    public void Member_other_class_helps()
+    {
+        var chains = new QuestChains([new QuestLink(7, 0, [], 0, [3])]);
+        _queue.Add(7, false, r => [r.Id], i => i.ToString());
+        var facts = Facts() with { Chains = chains, Class = 4 };
+
+        Assert.Equal(("help", "не его класс — помогает"), QueueJson.Member(facts, _queue.State.Rows[0]));
+    }
 }

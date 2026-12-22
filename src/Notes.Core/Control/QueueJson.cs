@@ -51,6 +51,40 @@ public static class QueueJson
         return new JObject { ["rows"] = rows, ["doneCount"] = f.Queue.DoneCount };
     }
 
+    /// <summary>
+    /// Что у участника группы в строке очереди — для блока «Персонажи» (<paramref name="f"/> — его факты): <c>done</c> — сделано,
+    /// <c>help</c> — не подходит (не его класс, игра говорит «уже сдано», «мал уровень»…): помогает, строку не держит, <c>queued</c> —
+    /// взято (ход цели) или можно взять, <c>wait</c> — ждёт (почему), <c>stuck</c> — застряло. <paramref name="refused"/> — ответ игры
+    /// «можно взять» по его звеньям (null — не спрашивали).
+    /// </summary>
+    public static (string Kind, string Text) Member(QueueFacts f, QuestQueueRow row, IReadOnlyDictionary<int, uint>? refused = null)
+    {
+        var path = PathOf(f, row);
+        var links = path?.Links ?? [row.Id];
+        if (!links.Any(id => f.Taken.Contains(id) || f.Chains?.Fits(id, f.Class) != false))
+            return ("help", "не его класс — помогает");
+        // Как у строки: до обрыва цепочки (другая локация, «не брать»), звенья не его класса — не его
+        var cut = links.Select((id, i) => (id, i)).FirstOrDefault(x => x.id != row.Id && !f.Done.Contains(x.id) && !f.Taken.Contains(x.id) && Stop(f, x.id) is not null);
+        var cutAt = cut.id == 0 ? links.Count : cut.i;
+        var pending = links.Take(cutAt).Where(id => !f.Done.Contains(id) && (f.Taken.Contains(id) || f.Chains?.Fits(id, f.Class) != false)).ToList();
+        if (pending.Count == 0)
+        {
+            var (end, text) = State(f with { Running = false, Doing = null }, row, path, pending, cutAt < links.Count ? Stop(f, links[cutAt]) : null, 0);
+            return (end, text ?? "");
+        }
+        var first = pending[0];
+        if (!f.Taken.Contains(first) && refused is not null && refused.TryGetValue(first, out var code) && QuestRefusals.Text(code, f.Card(first)) is { } no)
+            return QuestRefusals.NotFor(code) ? ("help", $"{Title(f, first)}: {no} — помогает") : ("wait", $"{Title(f, first)}: {no}");
+        var offered = refused is null ? f.Offered : new HashSet<int>(f.Offered.Concat(refused.Where(r => r.Value == QuestRefusals.Allowed).Select(r => r.Key)));
+        var (kind, why) = State(f with { Offered = offered, Running = false, Doing = null }, row, path, pending, null, 0);
+        return (kind == "act" ? "queued" : kind, why ?? "");
+    }
+
+    /// <summary>Первые несделанные звенья строк очереди у персонажа (<paramref name="f"/> — его факты), кроме взятых: их спросить у игры «можно взять».</summary>
+    public static IReadOnlyList<int> FirstLinks(QueueFacts f)
+        => f.Queue.State.Rows.Select(row => (PathOf(f, row)?.Links ?? [row.Id]).FirstOrDefault(id => !f.Done.Contains(id)))
+            .Where(id => id != 0 && !f.Taken.Contains(id)).Distinct().ToList();
+
     /// <summary>Звенья строки по сданному и взятому — как у бота.</summary>
     public static QuestChain? PathOf(QueueFacts f, QuestQueueRow row)
         => row.Chain && f.Chains is { } chains ? chains.Path(row.Id, f.Class, new HashSet<int>(f.Done.Concat(f.Taken))) : null;

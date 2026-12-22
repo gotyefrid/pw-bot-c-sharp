@@ -34,11 +34,14 @@ public sealed class QuestChains
     // («следующее» у них) — «одно из»: выдаётся после любого
     private readonly Dictionary<int, List<int>> _required = [];
     private readonly Dictionary<int, List<int>> _givers = [];
+    // Классы заданий с ограничением по классу (и вне цепочек: одиночное задание тоже бывает классовым)
+    private readonly Dictionary<int, IReadOnlyList<int>> _classes;
 
     public QuestChains(IEnumerable<QuestLink> links)
     {
         var all = links.GroupBy(l => l.Id).ToDictionary(g => g.Key, g => g.First());
         _all = [.. all.Keys];
+        _classes = all.Values.Where(l => l.Classes.Count > 0).ToDictionary(l => l.Id, l => l.Classes);
         foreach (var l in all.Values)
         {
             if (all.ContainsKey(l.Next) && l.Next != l.Id)
@@ -244,5 +247,5 @@ public sealed class QuestChains
         => map.TryGetValue(id, out var list) ? list.Where(n => Fits(n, cls)).ToList() : [];
 
     /// <summary>Задание подходит классу <paramref name="cls"/> (null — любой; задания нет в таблице — подходит).</summary>
-    public bool Fits(int id, int? cls) => cls is not { } c || !_links.TryGetValue(id, out var link) || link.Classes.Count == 0 || link.Classes.Contains(c);
+    public bool Fits(int id, int? cls) => cls is not { } c || !_classes.TryGetValue(id, out var classes) || classes.Contains(c);
 }

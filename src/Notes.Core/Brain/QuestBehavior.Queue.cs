@@ -24,8 +24,6 @@ public sealed partial class QuestBehavior
         public IReadOnlyCollection<int> Held { get; init; } = [];
     }
 
-    // Коды игры «можно взять», с которыми задание участнику не подходит (сдано, уровень, пол, класс, культивация): строку он не держит
-    private static readonly HashSet<uint> NotForMe = [6, 7, 8, 12, 13, 14];
     // Чья очередь действовала на прошлом ходу: сменилась (вступил в группу, вышел) — её учёт с нуля
     private QuestQueue? _queueOf;
     // В группе «сделано по журналу» — своё: у другого участника то же задание может быть не сделано
@@ -151,7 +149,7 @@ public sealed partial class QuestBehavior
 
     // Строку держу (в группе): первое несделанное звено взято или игра не сказала, что оно не для меня
     private bool Holds(List<int> pending, ICollection<int> taken)
-        => pending.Count > 0 && (taken.Contains(pending[0]) || !(_refusedCodes.TryGetValue(pending[0], out var code) && NotForMe.Contains(code)));
+        => pending.Count > 0 && (taken.Contains(pending[0]) || !(_refusedCodes.TryGetValue(pending[0], out var code) && QuestRefusals.NotFor(code)));
 
     // Строку держит другой участник группы (по его свежим фактам на табло); бот которого стоит — не держит
     private bool HeldByMates(BrainContext c, string group, int row)

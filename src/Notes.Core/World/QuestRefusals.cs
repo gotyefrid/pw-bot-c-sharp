@@ -12,6 +12,9 @@ public static class QuestRefusals
 {
     public const uint Allowed = 0;
 
+    /// <summary>С этим кодом задание персонажу не подходит (уже сдано, уровень, пол, класс, культивация): в группе он помогает, строку очереди не держит.</summary>
+    public static bool NotFor(uint code) => code is 6 or 7 or 8 or 12 or 13 or 14;
+
     /// <summary>Причина одной строкой; код 0 — null (можно взять). Подробности (какой уровень, какие задания) — из карточки, если она есть.</summary>
     public static string? Text(uint code, QuestCard? card = null) => code switch
     {
