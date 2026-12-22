@@ -89,4 +89,41 @@ public class QuestAutoFillTests
     [Fact]
     public void Text_Error()
         => Assert.Equal("Собрать не вышло: журнал не прочитан", QuestAutoFill.Text(new QuestGather(DateTime.UtcNow, 0, []) { Error = "журнал не прочитан" }));
+
+    // Автосбор группы: строки участников вместе; «Задания группы» и «мал уровень» действуют здесь, а не на строки игрока
+    private static MemberFill Member(string nick, int level, int[] rows, params QuestSkip[] skipped)
+        => new(nick, level, new QuestFill(rows.Select(id => new QuestQueueRow(id, false)).ToList(), skipped));
+
+    [Theory]
+    [InlineData(Notes.Core.Brain.Team.TeamScope.Any, new[] { 1, 2, 3 })]
+    [InlineData(Notes.Core.Brain.Team.TeamScope.Most, new[] { 1, 2 })]
+    [InlineData(Notes.Core.Brain.Team.TeamScope.Common, new[] { 1 })]
+    public void Merge_by_scope(Notes.Core.Brain.Team.TeamScope scope, int[] rows)
+    {
+        var members = new[] { Member("Альфа", 10, [1, 2, 3]), Member("Бета", 10, [2, 1]), Member("Гамма", 10, [1]) };
+
+        var fill = QuestAutoFill.Merge(members, scope, id => new QuestCard(Q(id)));
+
+        Assert.Equal(rows, fill.Rows.Select(r => r.Id));
+        if (scope == Notes.Core.Brain.Team.TeamScope.Common)
+            Assert.Equal(["не общее: нужно Альфа, Бета (2 из 3)", "не общее: нужно Альфа (1 из 3)"], fill.Skipped.Select(s => s.Why));
+    }
+
+    [Fact]
+    public void Merge_too_young_skipped_reasons_joined()
+    {
+        var members = new[]
+        {
+            Member("Альфа", 20, [1, 2], new QuestSkip(5, "«З5»", "в «не брать»"), new QuestSkip(6, "«З6»", "место неизвестно")),
+            Member("Бета", 12, [1], new QuestSkip(5, "«З5»", "в «не брать»"), new QuestSkip(6, "«З6»", "другая локация: Нора")),
+        };
+
+        var fill = QuestAutoFill.Merge(members, Notes.Core.Brain.Team.TeamScope.Any, id => new QuestCard(Q(id)) { MinLevel = id == 2 ? 15 : 1 });
+
+        Assert.Equal([1], fill.Rows.Select(r => r.Id));
+        Assert.Equal(["мал уровень: Бета", "в «не брать»", "у участников разное: Альфа — место неизвестно; Бета — другая локация: Нора"],
+            fill.Skipped.Select(s => s.Why));
+        Assert.Equal("Собрать нечего; не взяты: мал уровень — 1, в «не брать» — 1, у участников разное — 1",
+            QuestAutoFill.Text(new QuestGather(DateTime.UtcNow, 0, fill.Skipped)));
+    }
 }

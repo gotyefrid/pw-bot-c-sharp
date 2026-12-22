@@ -101,6 +101,13 @@ public sealed class GroupBoard
             return TeamScopes.Valid(_groups.FirstOrDefault(g => g.Id.ToString() == group)?.Scope ?? TeamScope.Any);
     }
 
+    /// <summary>Галка очереди группы <paramref name="group"/> (ключ) «собирать автоматически по окончании»; группы нет — нет.</summary>
+    public bool AutoGatherOf(string group)
+    {
+        lock (_lock)
+            return _groups.FirstOrDefault(g => g.Id.ToString() == group)?.AutoGather ?? false;
+    }
+
     /// <summary>Сколько погибшему ждать воскрешения в группе <paramref name="group"/> (ключ); группы нет — по умолчанию.</summary>
     public TimeSpan ReviveWaitOf(string group)
     {

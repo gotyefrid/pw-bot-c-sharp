@@ -99,6 +99,7 @@ public static class GroupCommand
         ["keepLeader"] = group.KeepLeader,
         ["scope"] = TeamScopes.Name(TeamScopes.Valid(group.Scope)),
         ["scopeText"] = TeamScopes.Text(TeamScopes.Valid(group.Scope)),
+        ["autoGather"] = group.AutoGather,
         ["started"] = view.Started,
         ["tone"] = ToneName(view.Tone),
         ["summary"] = view.Summary,

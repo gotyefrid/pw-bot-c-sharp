@@ -32,6 +32,9 @@ public sealed class GroupInfo
     [JsonConverter(typeof(ScopeConverter))]
     public TeamScope Scope { get; set; } = TeamScope.Any;
 
+    /// <summary>Очередь группы кончилась — собрать новую автоматически (<see cref="Brain.QuestAutoFill.Merge"/>); выключено — сдать готовое и встать.</summary>
+    public bool AutoGather { get; set; }
+
     // Пишет словом (Common); читает терпимо: незнакомое слово или не то значение — «любые», а не весь groups.json в .bad
     private sealed class ScopeConverter : StringEnumConverter
     {
@@ -53,7 +56,7 @@ public sealed class GroupInfo
     public GroupInfo Copy() => new()
     {
         Id = Id, Server = Server, Members = [.. Members], WaitMinutes = WaitMinutes, KeepLeader = KeepLeader, GatherRadius = GatherRadius,
-        ReviveWaitSeconds = ReviveWaitSeconds, Scope = Scope,
+        ReviveWaitSeconds = ReviveWaitSeconds, Scope = Scope, AutoGather = AutoGather,
     };
 }
 

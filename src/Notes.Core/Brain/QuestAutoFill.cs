@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Notes.Core.Brain.Team;
 using Notes.Core.Control;
 using Notes.Core.Settings;
 using Notes.Core.World;
@@ -25,6 +26,9 @@ public sealed record GatherFacts(WorldState World, IReadOnlyList<QuestInfo> Take
     /// <summary>«Дойти до места», где уже побывали (у бота); страница — null.</summary>
     public ICollection<int>? Reached { get; init; }
 }
+
+/// <summary>Сбор участника группы: ник, уровень и что собрал бы он один (<see cref="QuestAutoFill.Collect"/>).</summary>
+public sealed record MemberFill(string Nick, int Level, QuestFill Fill);
 
 /// <summary>Последний автосбор (для страницы): когда, сколько строк добавил и что не взял.</summary>
 public sealed record QuestGather(DateTime At, int Added, IReadOnlyList<QuestSkip> Skipped)
@@ -125,12 +129,46 @@ public static class QuestAutoFill
         return added;
     }
 
+    /// <summary>
+    /// Автосбор группы: сборы участников (<paramref name="members"/>, в порядке группы) — в одну очередь. Строки — в порядке первого
+    /// появления у участников; не берётся строка, где кому-то мал уровень (младшему оно скоро понадобится — растим младших), и не общая
+    /// по «Заданиям группы» (<paramref name="scope"/>: нужна каждому / больше чем половине; «любые» — хоть одному). Причины пропуска
+    /// участников — тоже (одна у всех — без ников).
+    /// </summary>
+    public static QuestFill Merge(IReadOnlyList<MemberFill> members, TeamScope scope, Func<int, QuestCard?> card)
+    {
+        var rows = new List<QuestQueueRow>();
+        var skipped = new List<QuestSkip>();
+        string Title(int id) => card(id)?.Quest is { } q ? QuestPlanner.Title(q) : $"задание {id}";
+        foreach (var row in members.SelectMany(m => m.Fill.Rows).GroupBy(r => r.Id).Select(g => g.First()))
+        {
+            var need = members.Where(m => m.Fill.Rows.Any(r => r.Id == row.Id)).Select(m => m.Nick).ToList();
+            var young = card(row.Id)?.MinLevel is > 0 and var min ? members.Where(m => m.Level < min).Select(m => m.Nick).ToList() : [];
+            if (young.Count > 0)
+                skipped.Add(new QuestSkip(row.Id, Title(row.Id), $"мал уровень: {string.Join(", ", young)}"));
+            else if (scope == TeamScope.Common ? need.Count < members.Count : scope == TeamScope.Most && need.Count * 2 <= members.Count)
+                skipped.Add(new QuestSkip(row.Id, Title(row.Id), $"не общее: нужно {string.Join(", ", need)} ({need.Count} из {members.Count})"));
+            else
+                rows.Add(row);
+        }
+        var taken = rows.Select(r => r.Id).Concat(skipped.Select(s => s.Id)).ToHashSet();
+        foreach (var same in members.SelectMany(m => m.Fill.Skipped.Select(s => (m.Nick, Skip: s))).Where(x => !taken.Contains(x.Skip.Id)).GroupBy(x => x.Skip.Id))
+        {
+            var list = same.ToList();
+            var why = list.Select(x => x.Skip.Why).Distinct().Count() == 1 ? list[0].Skip.Why : "у участников разное: " + string.Join("; ", list.Select(x => $"{x.Nick} — {x.Skip.Why}"));
+            skipped.Add(list[0].Skip with { Why = why });
+        }
+        return new QuestFill(rows, skipped);
+    }
+
     /// <summary>Итог автосбора одной строкой: сколько добавлено и сколько не взято по каким причинам.</summary>
     public static string Text(QuestGather gather)
     {
         if (gather.Error is { } error)
             return $"Собрать не вышло: {error}";
-        var why = gather.Skipped.GroupBy(s => s.Why.StartsWith("другая локация") ? "другая локация" : s.Why.StartsWith("развилка") ? "развилка — выбираете вы" : s.Why)
+        string Key(string why) => why.StartsWith("другая локация") ? "другая локация" : why.StartsWith("развилка") ? "развилка — выбираете вы"
+            : why.StartsWith("мал уровень") ? "мал уровень" : why.StartsWith("не общее") ? "не общее" : why.StartsWith("у участников разное") ? "у участников разное" : why;
+        var why = gather.Skipped.GroupBy(s => Key(s.Why))
             .Select(g => $"{g.Key} — {g.Count()}").ToList();
         return (gather.Added > 0 ? $"Собрано строк: {gather.Added}" : "Собрать нечего")
                + (why.Count > 0 ? $"; не взяты: {string.Join(", ", why)}" : "");

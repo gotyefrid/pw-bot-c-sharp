@@ -168,6 +168,9 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
 
     private static string Check(GroupChange change) => change.Ok ? change.Text : throw new ControlException(change.Text);
 
+    /// <summary>Галка очереди группы «собирать автоматически по окончании» (команда очереди страницы и агента); текст итога.</summary>
+    public string SetAutoGather(int group, bool on) => Check(Book.SetAutoGather(group, on));
+
 
     // «Лидером»: порядок в книге и явная просьба сторожу — передать лидерство в игре, даже если автовозврат выключен
     private string Leader(string nick)

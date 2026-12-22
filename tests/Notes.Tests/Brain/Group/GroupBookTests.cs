@@ -290,4 +290,18 @@ public class GroupBookTests : IDisposable
         Assert.Equal(Notes.Core.Brain.Team.TeamScope.Common, new GroupBook(new GroupFile(_folder)).ById(1)!.Scope);
         Assert.False(book.SetScope(9, Notes.Core.Brain.Team.TeamScope.Most).Ok);
     }
+
+    // Галка очереди группы «собирать автоматически по окончании»: по умолчанию выключена, переживает перезапуск
+    [Fact]
+    public void AutoGather_is_off_by_default_can_be_switched_and_survives_reopening()
+    {
+        var book = new GroupBook(new GroupFile(_folder));
+        book.Create(Server, ["Альфа", "Бета"]);
+        Assert.False(book.ById(1)!.AutoGather);
+
+        Assert.Equal("Группа 1: по окончании очереди — собирать новую автоматически", book.SetAutoGather(1, true).Text);
+
+        Assert.True(new GroupBook(new GroupFile(_folder)).ById(1)!.AutoGather);
+        Assert.False(book.SetAutoGather(9, true).Ok);
+    }
 }

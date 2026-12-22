@@ -224,6 +224,21 @@ public sealed class GroupBook
         }
     }
 
+    /// <summary>Галка очереди группы «собирать автоматически по окончании».</summary>
+    public GroupChange SetAutoGather(int id, bool on)
+    {
+        lock (_lock)
+        {
+            if (_groups.FirstOrDefault(g => g.Id == id) is not { } group)
+                return GroupChange.Fail($"Нет группы {id}");
+            if (group.AutoGather == on)
+                return new GroupChange(true, "Без перемен", [], id);
+            group.AutoGather = on;
+            return Done(on ? $"Группа {id}: по окончании очереди — собирать новую автоматически" : $"Группа {id}: по окончании очереди — сдать готовое и встать",
+                [], id);
+        }
+    }
+
     /// <summary>Включить или выключить «возвращать лидерство само» у группы.</summary>
     public GroupChange SetKeepLeader(int id, bool on)
     {
