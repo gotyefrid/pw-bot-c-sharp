@@ -216,4 +216,38 @@ public class QueueJsonTests
         Assert.StartsWith("«Потерянная память» (часть «Любовь без памяти»)", (string?)row["why"]);
         Assert.Null(QueueJson.CurrentPart([part], 84));
     }
+
+    // Колонки участников во «Очереди»: коротко теми же словами и цветами, что «Все задания», полная причина — рядом
+    [Fact]
+    public void Status_short_words_tones_and_why()
+    {
+        Add(1);
+        var row = _queue.State.Rows[0];
+
+        Assert.Equal(("можно взять", "blue"), Short(QueueJson.Status(Facts(), row, new Dictionary<int, uint> { [1] = 0 })));
+        Assert.Equal(("мал уровень", "red"), Short(QueueJson.Status(Facts(), row, new Dictionary<int, uint> { [1] = 7 })));
+        Assert.Equal(("сдал", ""), Short(QueueJson.Status(Facts(), row, new Dictionary<int, uint> { [1] = 6 })));
+        _taken.Add(1);
+        Assert.Equal(("готово к сдаче", "ok"), Short(QueueJson.Status(Facts(), row)));
+        Assert.Equal(("взято 6/10", "warn"), Short(QueueJson.Status(Facts() with { Progress = _ => "Мотыль: 6 из 10" }, row)));
+        _taken.Clear();
+        var failed = QueueJson.Status(Facts() with { Failed = new HashSet<int> { 1 } }, row);
+        Assert.Equal(("провалено", "red", "«Задание 1»: провалено"), (failed.Text, failed.Tone, failed.Why));
+        // На другом звене, чем группа, — номер звена
+        _done.Add(1);
+        Assert.Equal("можно взять · звено 2", QueueJson.Status(Facts(), row, new Dictionary<int, uint> { [2] = 0 }, groupLink: 3).Text);
+    }
+
+    private static (string, string) Short(QueueCell c) => (c.Text, c.Tone);
+
+    // Кто держит строку: застрял, ждёт или отстал по стадии; сдавший и помогающий — нет
+    [Fact]
+    public void Holders_are_behind_or_waiting()
+    {
+        QueueCell Cell(string kind, string text) => new(kind, text, "", "");
+
+        var holds = QueueJson.Holders([Cell("queued", "готово к сдаче"), Cell("queued", "взято 3/10"), Cell("done", "сдал"), Cell("wait", "мал уровень"), null]);
+
+        Assert.Equal([false, true, false, true, false], holds);
+    }
 }

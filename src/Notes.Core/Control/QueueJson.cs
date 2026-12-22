@@ -29,6 +29,9 @@ public sealed record QueueFacts(QuestQueue Queue, QuestChains? Chains, int? Clas
     /// </summary>
     public Func<int, QuestInfo?>? Current { get; init; }
 
+    /// <summary>Проваленные (отметка в списке сданных) — для клетки «провалено».</summary>
+    public ISet<int> Failed { get; init; } = new HashSet<int>();
+
     /// <summary>
     /// Сделанное для страницы — тем же правилом, что у бота: из списка сданных, кроме тех, что считаются по журналу (дневные,
     /// повторяемые), плюс сделанное ботом по журналу; списка сданных нет — только сделанное по журналу.
@@ -37,6 +40,9 @@ public sealed record QueueFacts(QuestQueue Queue, QuestChains? Chains, int? Clas
     public static ISet<int> DoneOf(IReadOnlyList<QuestDone>? listed, QuestQueue queue, Func<int, bool> byJournal)
         => (listed ?? []).Where(d => !d.Failed && !byJournal(d.Id)).Select(d => d.Id).Concat(queue.DoneOnceIds).ToHashSet();
 }
+
+/// <summary>Клетка участника: вид (как у <see cref="QueueJson.Member"/>), коротко, цвет и полная причина.</summary>
+public sealed record QueueCell(string Kind, string Text, string Tone, string Why);
 
 /// <summary>
 /// Вкладка «Очередь» страницы заданий: строки кратко (название, состояние простыми словами, полоска цепочки), звенья — только у
@@ -65,10 +71,22 @@ public static class QueueJson
     /// </summary>
     public static (string Kind, string Text) Member(QueueFacts f, QuestQueueRow row, IReadOnlyDictionary<int, uint>? refused = null)
     {
+        var cell = Status(f, row, refused);
+        return (cell.Kind, cell.Why);
+    }
+
+    /// <summary>
+    /// Клетка участника у строки очереди (и у задания вне очереди): <see cref="QueueCell.Kind"/> — как в <see cref="Member"/>, коротко —
+    /// теми же словами и цветами, что «Все задания» (можно взять, взято 6/10, готово к сдаче, сдал, мал уровень, не его класс…), полная
+    /// причина — в <see cref="QueueCell.Why"/>. <paramref name="groupLink"/> — звено строки, на котором группа (0 — не знаем): кто на
+    /// другом звене — у того номер его звена.
+    /// </summary>
+    public static QueueCell Status(QueueFacts f, QuestQueueRow row, IReadOnlyDictionary<int, uint>? refused = null, int groupLink = 0)
+    {
         var path = PathOf(f, row);
         var links = path?.Links ?? [row.Id];
         if (!links.Any(id => f.Taken.Contains(id) || f.Chains?.Fits(id, f.Class) != false))
-            return ("help", "не его класс — помогает");
+            return new QueueCell("help", "не его класс", "", "не его класс — помогает");
         // Как у строки: до обрыва цепочки (другая локация, «не брать»), звенья не его класса — не его
         var cut = links.Select((id, i) => (id, i)).FirstOrDefault(x => x.id != row.Id && !f.Done.Contains(x.id) && !f.Taken.Contains(x.id) && Stop(f, x.id) is not null);
         var cutAt = cut.id == 0 ? links.Count : cut.i;
@@ -76,15 +94,52 @@ public static class QueueJson
         if (pending.Count == 0)
         {
             var (end, text) = State(f with { Running = false, Doing = null }, row, path, pending, cutAt < links.Count ? Stop(f, links[cutAt]) : null, 0);
-            return (end, text ?? "");
+            return end == "done" ? new QueueCell("done", "сдал", "", text ?? "сделано") : new QueueCell(end, "ждёт", "warn", text ?? "");
         }
         var first = pending[0];
+        // На другом звене цепочки, чем группа, — номер его звена
+        var link = groupLink != 0 && first != groupLink && links.Count > 1 ? $" · звено {links.ToList().IndexOf(first) + 1}" : "";
+        if (!f.Taken.Contains(first) && f.Failed.Contains(first) && !f.Offered.Contains(first) && refused?.TryGetValue(first, out var again) != true)
+            return new QueueCell("wait", "провалено" + link, "red", $"{Title(f, first)}: провалено");
         if (!f.Taken.Contains(first) && refused is not null && refused.TryGetValue(first, out var code) && QuestRefusals.Text(code, f.Card(first)) is { } no)
-            return QuestRefusals.NotFor(code) ? ("help", $"{Title(f, first)}: {no} — помогает") : ("wait", $"{Title(f, first)}: {no}");
+        {
+            var (word, tone) = TeamJson.Refusal(code);
+            return QuestRefusals.NotFor(code) ? new QueueCell("help", word + link, tone, $"{Title(f, first)}: {no} — помогает")
+                : new QueueCell("wait", word + link, tone, $"{Title(f, first)}: {no}");
+        }
         var offered = refused is null ? f.Offered : new HashSet<int>(f.Offered.Concat(refused.Where(r => r.Value == QuestRefusals.Allowed).Select(r => r.Key)));
         var (kind, why) = State(f with { Offered = offered, Running = false, Doing = null }, row, path, pending, null, 0);
-        return (kind == "act" ? "queued" : kind, why ?? "");
+        why ??= "";
+        kind = kind == "act" ? "queued" : kind;
+        var (shortText, shortTone) = kind switch
+        {
+            "stuck" => ("застряло", "red"),
+            "queued" when why.Contains("готов") => ("готово к сдаче", "ok"),
+            "queued" when System.Text.RegularExpressions.Regex.Match(why, @"(\d+) из (\d+)") is { Success: true } m => ($"взято {m.Groups[1].Value}/{m.Groups[2].Value}", "warn"),
+            "queued" when why.EndsWith("взято") => ("взято", ""),
+            "queued" when why == "можно взять" => ("можно взять", "blue"),
+            "queued" => ("придёт само", ""),
+            _ when why.Contains("уровня") => ("мал уровень", "red"),
+            _ when why.StartsWith("ждёт выбора") => ("ждёт выбора", "warn"),
+            _ when why.StartsWith("игра пока не даёт") => ("пока не даёт", ""),
+            _ => ("ждёт", "warn"),
+        };
+        return new QueueCell(kind, shortText + link, shortTone, why);
     }
+
+    /// <summary>
+    /// Кто держит строку (из-за кого группа ждёт или не сдаёт): ждёт или застрял; у остальных стадия дальше (взяли — он ещё нет, готово —
+    /// он не выполнил). Сдавшие и помогающие не держат.
+    /// </summary>
+    public static IReadOnlyList<bool> Holders(IReadOnlyList<QueueCell?> cells)
+    {
+        static int Stage(QueueCell c) => c.Text.StartsWith("готово") ? 2 : c.Text.StartsWith("взято") ? 1 : 0;
+        var active = cells.Where(c => c is { Kind: "queued" }).Select(c => Stage(c!)).DefaultIfEmpty(0).Max();
+        return cells.Select(c => c is { Kind: "wait" or "stuck" } || c is { Kind: "queued" } q && Stage(q) < active).ToList();
+    }
+
+    /// <summary>Звено строки, на котором персонаж (первое несделанное); всё сделано — 0.</summary>
+    public static int CurrentLink(QueueFacts f, QuestQueueRow row) => (PathOf(f, row)?.Links ?? [row.Id]).FirstOrDefault(id => !f.Done.Contains(id));
 
     /// <summary>Первые несделанные звенья строк очереди у персонажа (<paramref name="f"/> — его факты), кроме взятых: их спросить у игры «можно взять».</summary>
     public static IReadOnlyList<int> FirstLinks(QueueFacts f)

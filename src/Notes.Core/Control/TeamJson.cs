@@ -201,19 +201,23 @@ public static class TeamJson
             : step?.Kind == QuestStepKind.Take ? (step.Ready ? "можно взять" : "пока не взять", step.Ready ? "blue" : "", (string?)null)
             : step?.Kind == QuestStepKind.TurnIn ? ("готово к сдаче", "ok", null)
             : step is not null ? (step.Targets.Count > 0 ? step.Progress ?? "выполняет" : "делает", "warn", null)
-            : code is { } refused ? (refused switch
-            {
-                Handed => "сдал",
-                YoungLevel => "мал уровень",
-                OldLevel => "перерос",
-                NotYet => "не дошёл",
-                JournalFull or JournalFull2 => "журнал полон",
-                _ => "не дают",
-            }, refused is YoungLevel or JournalFull or JournalFull2 ? "red" : "", QuestRefusals.Text(refused))
+            : code is { } refused ? (Refusal(refused).Text, Refusal(refused).Tone, QuestRefusals.Text(refused))
             : f.Journal.Contains(root) ? ("взято", "", null)
             : ("—", "", null);
         return new JObject { ["nick"] = f.Nick, ["text"] = text, ["tone"] = tone, ["why"] = why };
     }
+
+    /// <summary>Отказ игры «можно взять» коротко и цвет клетки — одни слова для «Все задания» и колонок очереди.</summary>
+    public static (string Text, string Tone) Refusal(uint code) => code switch
+    {
+        Handed => ("сдал", ""),
+        YoungLevel => ("мал уровень", "red"),
+        OldLevel => ("перерос", ""),
+        NotYet => ("не дошёл", ""),
+        JournalFull or JournalFull2 => ("журнал полон", "red"),
+        13 => ("не его класс", ""),
+        _ => ("не дают", ""),
+    };
 
     // Метка строки очереди; общее, нужное одному (остальные помогают), — «только Ник»
     private static string RowText(TeamCandidate c) => c.Row switch

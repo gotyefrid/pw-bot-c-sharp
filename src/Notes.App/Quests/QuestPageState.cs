@@ -309,13 +309,47 @@ internal static class QuestPageState
         return view;
     }
 
-    // Очередь группы: у раскрытых строк — блок «Персонажи» (ник и что у него в строке; бот стоит — так и сказано), бот стоит — ответ игры
-    // «можно взять» спрашиваем в фоне и редко (ClientConnection.PageChecks)
+    // Колонки участников во «Очереди» (статусы считаются раз в CrewEvery на группу, между ними — прошлые): ответ страницы раз в секунду
+    // не тяжелеет, бот не нагружается
+    private static readonly TimeSpan CrewEvery = TimeSpan.FromSeconds(3);
+    private static readonly Dictionary<int, (DateTime At, int Version, string Keys, JObject Data)> CrewCache = [];
+
+    // Очередь группы: у каждой строки и у заданий «не в очереди» — клетка на участника (как на «Все задания»: коротко, цвет, причина при
+    // наведении), кто держит строку; у раскрытых строк — блок «Персонажи». Бот участника стоит — ответ игры «можно взять» спрашиваем в
+    // фоне и редко (ClientConnection.PageChecks)
     private static void Crew(JObject view, QuestQueue queue, UiState ui, ISet<int> open)
     {
-        if (open.Count == 0 || view["rows"] is not JArray rows)
-            return;
+        var rows = view["rows"] as JArray ?? [];
+        var outside = (view["available"] as JArray ?? []).Concat(view["takenOutside"] as JArray ?? []).OfType<JObject>().ToList();
+        var keys = string.Join(",", outside.Select(o => (int?)o["id"]));
         var now = DateTime.UtcNow;
+        JObject data;
+        lock (CrewCache)
+        {
+            if (!CrewCache.TryGetValue(ui.Group, out var cached) || now - cached.At >= CrewEvery || cached.Version != queue.State.Version || cached.Keys != keys)
+                CrewCache[ui.Group] = cached = (now, queue.State.Version, keys, CrewData(queue, ui, outside.Select(o => (int)o["id"]!).ToList(), now));
+            data = cached.Data;
+        }
+        view["crew"] = data["crew"];
+        foreach (var row in rows.OfType<JObject>())
+        {
+            if (data["rows"]?[(string?)row["id"] ?? ""] is not JArray cells)
+                continue;
+            row["cells"] = cells;
+            if ((int?)row["id"] is { } id && open.Contains(id))
+                row["members"] = new JArray(cells.OfType<JObject>().Select((c, n) => new JObject
+                {
+                    ["nick"] = data["crew"]![n]!["nick"], ["state"] = c["kind"], ["text"] = c["why"] ?? c["text"], ["bot"] = data["crew"]![n]!["bot"],
+                }));
+        }
+        foreach (var item in outside)
+            if (data["outside"]?[(string?)item["id"] ?? ""] is JArray cells)
+                item["cells"] = cells;
+    }
+
+    // Статусы участников: строки очереди (у цепочки — о звене группы: звене большинства) и задания «не в очереди»
+    private static JObject CrewData(QuestQueue queue, UiState ui, IReadOnlyList<int> outside, DateTime now)
+    {
         var states = ui.Crew.Select(m =>
         {
             if (m.Conn is not { LastWorld: { Quests: { } journal } w } c)
@@ -326,19 +360,53 @@ internal static class QuestPageState
                 id => c.QuestCard(id) is { } card ? c.Where(card).Elsewhere : null, m.Rules.Skips, false, now, null,
                 id => journal.FirstOrDefault(q => q.Id == id) is { } q
                     ? GoalProgress(q.Goal == QuestGoals.Parts ? journal.FirstOrDefault(p => p.ParentId == id) ?? q : q, w, lookup)
-                    : null) { Current = id => QueueJson.CurrentPart(journal, id) };
-            return (m, Facts: (QueueFacts?)facts, Checks: m.Running ? null : c.PageChecks(QueueJson.FirstLinks(facts)));
-        }).ToList();
-        foreach (var row in rows.OfType<JObject>())
-        {
-            if ((int?)row["id"] is not { } id || !open.Contains(id) || queue.State.Rows.FirstOrDefault(r => r.Id == id) is not { } queued)
-                continue;
-            row["members"] = new JArray(states.Select(s =>
+                    : null)
             {
-                var (kind, text) = s.Facts is { } f ? QueueJson.Member(f, queued, s.Checks) : ("off", "клиент не подключён");
-                return new JObject { ["nick"] = s.m.Nick, ["state"] = kind, ["text"] = text, ["bot"] = s.m.Running ? null : "бот стоит" };
-            }));
+                Current = id => QueueJson.CurrentPart(journal, id),
+                Failed = (w.QuestsDone ?? []).Where(d => d.Failed).Select(d => d.Id).ToHashSet(),
+            };
+            return (m, Facts: (QueueFacts?)facts, Checks: m.Running ? null : c.PageChecks(QueueJson.FirstLinks(facts).Concat(outside).Distinct().ToList()));
+        }).ToList();
+
+        JArray Cells(QuestQueueRow row, int groupLink)
+        {
+            var cells = states.Select(s => s.Facts is { } f ? QueueJson.Status(f, row, s.Checks, groupLink) : null).ToList();
+            var holds = QueueJson.Holders(cells);
+            return new JArray(cells.Select((c, n) => c is null
+                ? new JObject { ["kind"] = "off", ["text"] = "нет связи", ["tone"] = "", ["why"] = "клиент не подключён", ["hold"] = false }
+                : Cell(c, holds[n])));
         }
+
+        // Ответ раз в секунду — без пустых полей: «держит» только когда да, причина — только если она не то же, что коротко
+        static JObject Cell(QueueCell c, bool hold)
+        {
+            var cell = new JObject { ["kind"] = c.Kind, ["text"] = c.Text, ["tone"] = c.Tone };
+            if (c.Why != c.Text)
+                cell["why"] = c.Why;
+            if (hold)
+                cell["hold"] = true;
+            return cell;
+        }
+
+        var rows = new JObject();
+        foreach (var row in queue.State.Rows)
+        {
+            var group = states.Select(s => s.Facts is { } f ? QueueJson.CurrentLink(f, row) : 0).Where(l => l != 0).GroupBy(l => l)
+                .OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault();
+            rows[row.Id.ToString()] = Cells(row, group);
+        }
+        var others = new JObject();
+        foreach (var id in outside.Distinct())
+            others[id.ToString()] = Cells(new QuestQueueRow(id, false), 0);
+        return new JObject
+        {
+            ["crew"] = new JArray(states.Select(s => new JObject
+            {
+                ["nick"] = s.m.Nick, ["bot"] = s.Facts is null ? "нет связи" : s.m.Running ? null : "бот стоит",
+            })),
+            ["rows"] = rows,
+            ["outside"] = others,
+        };
     }
 
     // Ход цели одной строкой: «Мотыль: 6 из 10, Шкура: 2 из 5»; всё набрано — «готов к сдаче»; цели со счётом нет — null
