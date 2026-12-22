@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
+using Notes.Core.Brain.Quests;
 using Notes.Core.Calls;
 using Notes.Core.Profiles;
 using Notes.Core.World;
@@ -254,8 +255,14 @@ internal sealed class FakeActions : IGameActions, IGameKeys
         => Record("buy " + string.Join(" ", goods.Select(g => $"{g.Tid}@{g.Index}x{g.Count}")));
     public CallResult OpenSkillDialog() => Record("skills-open");
     public CallResult NpcOpenBank() => Record("npc-bank");
-    public CallResult NpcReturnTask(int taskId, int choice = 0) => Record(choice == 0 ? $"return-task {taskId}" : $"return-task {taskId} награда {choice}");
-    public CallResult NpcAcceptTask(int taskId) => Record($"accept-task {taskId}");
+    /// <summary>Правило заданий и карточки к нему — тот же последний рубеж, что у настоящих вызовов: отказ не записывается в <see cref="Calls"/>.</summary>
+    public QuestGate Gate { get; set; } = QuestGate.Open;
+    public Func<int, QuestCard?>? Cards { get; set; }
+
+    private CallResult Task(int id, string call) => Gate.Refusal(id, Cards) is { } why ? CallResult.Refused(why) : Record(call);
+
+    public CallResult NpcReturnTask(int taskId, int choice = 0) => Task(taskId, choice == 0 ? $"return-task {taskId}" : $"return-task {taskId} награда {choice}");
+    public CallResult NpcAcceptTask(int taskId) => Task(taskId, $"accept-task {taskId}");
     public CallResult NpcMakeItem(int recipe, int count, int skill = 0) => Record($"make {recipe}x{count}");
     public CallResult NpcLearnSkill(int skillId) => Record($"learn-skill {skillId}");
     public CallResult NpcTeleport(int index) => Record($"teleport {index}");

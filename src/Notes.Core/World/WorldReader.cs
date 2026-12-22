@@ -1091,7 +1091,7 @@ public sealed class WorldReader
     public QuestCard? ReadQuestCard(uint address)
     {
         var q = _p.Quests;
-        if (ReadQuestTemplate(address, null, 0, null) is not { } quest)
+        if (ReadQuestTemplate(address, null, ParentQuest(address), null) is not { } quest)
             return null;
         var size = BlockSize(q.Text, q.FinishType, q.SuggestedLevel, q.CanGiveUp, q.CanRedo, q.FailOnDeath, q.NeedItemCount, q.NeedItems,
             q.GivenItemCount, q.GivenItems, q.NeedMoney, q.NeedReputation, q.PreviousCount, q.Previous + MaxPreviousQuests * 4, q.ClassCount,
@@ -1151,6 +1151,11 @@ public sealed class WorldReader
             Category = ReadQuestCategory(address),
         };
     }
+
+    // Номер задания-родителя записи; 0 — верхнее (или указателя на родителя нет в профиле)
+    private int ParentQuest(uint address)
+        => _p.Quests.Parent != 0 && _memory.TryReadUInt32(address + _p.Quests.Parent, out var up) && up != 0
+           && _memory.TryReadUInt32(up + _p.Quests.Id, out var id) && id <= ushort.MaxValue ? (int)id : 0;
 
     // Категория задания — у верхнего: окно игры кладёт подзадания в раздел верхнего (имени здесь нет — оно в строках клиента)
     private QuestCategory? ReadQuestCategory(uint address)

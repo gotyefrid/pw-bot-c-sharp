@@ -58,6 +58,7 @@ public class QuestBehaviorQueueTests
         {
             if (_brain is not null)
                 return _brain;
+            (_actions.Gate, _actions.Cards) = (_gate, id => _cards.TryGetValue(id, out var known) ? known : null);
             _brain = BotModes.Create(BotMode.LevelUp, new ActionRunner(new GameControl(_actions, requests: new WorldRequests(), driver: Driver), NullLogger.Instance),
                 new ClassSkills(), _settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1),
                 quests: new QuestGuide(new GuidePoints(_points))

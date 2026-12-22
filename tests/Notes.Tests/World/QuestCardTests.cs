@@ -188,6 +188,8 @@ public class QuestCardTests
 
         Assert.Equal(new QuestCategory(101, "Престиж", "#EE9C0F"), Named(Reader().ReadQuestCard(Template)!.Category));
         Assert.Equal(new QuestCategory(101, "Престиж", "#EE9C0F"), Named(Reader().ReadQuestCard(Child + 0x1000)!.Category));
+        // И номер родителя — у каждого свой, у верхнего 0
+        Assert.Equal([0, 891, 892], new[] { Template, Child, Child + 0x1000 }.Select(at => Reader().ReadQuestCard(at)!.Quest.ParentId));
     }
 
     [Fact]
