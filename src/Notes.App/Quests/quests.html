@@ -230,6 +230,9 @@
   .qcell{min-width:0;font-size:11.5px}
   .qcell .tag{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;vertical-align:top}
   .qcell.hold .tag{outline:1.5px solid var(--bad);outline-offset:1px}
+  /* На другом этапе того же квеста — приглушённо, где он; его этап у строки очереди — над статусом */
+  .qcell .tag.dim{background:none;color:var(--muted);font-weight:500;padding-left:0}
+  .qcell .cp{display:block;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:2px}
   /* Подсказка клеток участников: своя, вне перерисовываемых блоков — не пропадает, когда страница обновляется под мышью */
   .tipbox{position:fixed;z-index:50;max-width:360px;padding:6px 8px;border-radius:6px;background:var(--ink);color:var(--card);font-size:12px;
           line-height:1.35;pointer-events:none;box-shadow:0 4px 14px rgba(0,0,0,.25);white-space:pre-line}
@@ -1293,6 +1296,8 @@
         // Готовое не из очереди бот не сдаёт — его надо добавить
         if (q.ready) name.appendChild(tag("готово к сдаче", "ok"));
         left.appendChild(name);
+        // Подзадание, как в журнале игры; чьё оно — мелко
+        if (q.partOf) left.appendChild(el("div", "meta", "часть квеста «" + q.partOf + "»"));
         if (q.of) left.appendChild(el("div", "meta", "цепочка: " + q.n + "-й из " + q.of));
         li.appendChild(left);
         const end = el("div", "end");
@@ -1828,7 +1833,9 @@
     function crewCell(c, full, nick, label) {
       const box = el("div", "qcell" + (c.hold ? " hold" : ""));
       if (nick && label !== false) box.appendChild(el("span", "cn", nick));
-      const t = tag(c.text, c.tone);
+      // Этап участника, если он не тот, что у строки (другое подзадание или звено), — над статусом
+      if (c.part) box.appendChild(el("span", "cp", c.part));
+      const t = tag(c.text, c.tone + (c.kind === "part" ? " dim" : ""));
       const tip = (nick ? nick + ": " : "") + (c.hold ? "группа ждёт его. " : "") + (c.why || c.text || "");
       if (tip) t.dataset.tip = tip;
       box.appendChild(t);

@@ -335,14 +335,18 @@ public static class QueueJson
 
     /// <summary>
     /// Задания вне очереди: из «Доступных» (<paramref name="available"/>) и взятые (<paramref name="taken"/>, только верхнего уровня) —
-    /// с местом в цепочке (номер звена и сколько их), чтобы поставить всю цепочку от любого звена или только его.
+    /// с местом в цепочке (номер звена и сколько их), чтобы поставить всю цепочку от любого звена или только его. Взятое — по этапам, как
+    /// в журнале игры: строка — текущее подзадание (родитель — мелко, <c>partOf</c>), у группы — и этапы других участников
+    /// (<paramref name="mates"/>: их факты и взятые): кто на другом подзадании того же задания — своя строка. Этапы — по номерам, не по
+    /// названиям. «+» у любой строки ставит в очередь задание целиком (<c>id</c>), <c>key</c> — ключ клеток участников.
     /// </summary>
-    public static (JArray Available, JArray Taken) Outside(QueueFacts f, IEnumerable<QuestInfo> available, IEnumerable<QuestInfo> taken)
+    public static (JArray Available, JArray Taken) Outside(QueueFacts f, IEnumerable<QuestInfo> available, IEnumerable<QuestInfo> taken,
+        IReadOnlyList<(QueueFacts Facts, IEnumerable<QuestInfo> Taken)>? mates = null)
     {
         var inQueue = f.Queue.State.Rows.SelectMany(r => PathOf(f, r)?.Links ?? [r.Id]).ToHashSet();
         var chosen = new HashSet<int>(f.Done.Concat(f.Taken));
         // Взятое готово к сдаче: ход цели «готов…» или «поговорить» (считать нечего)
-        bool Ready(QuestInfo q) => f.Ready(q.Id) || f.Progress?.Invoke(q.Id) is null && q.Goal == QuestGoals.Talk;
+        static bool Ready(QueueFacts g, QuestInfo q) => g.Ready(q.Id) || g.Progress?.Invoke(q.Id) is null && q.Goal == QuestGoals.Talk;
         JObject Item(QuestInfo q)
         {
             var item = new JObject { ["id"] = q.Id, ["name"] = Name(q), ["other"] = f.Elsewhere(q.Id), ["cat"] = Cat(f.Card(q.Id)) };
@@ -350,16 +354,91 @@ public static class QueueJson
                 (item["n"], item["of"]) = (path.Links.ToList().IndexOf(q.Id) + 1, path.Links.Count);
             return item;
         }
+
+        // Этапы взятого: задание и его текущее подзадание (нет подзаданий — само задание), у кого он
+        var stages = new List<(QuestInfo Root, QuestInfo? Part, List<QueueFacts> Who)>();
+        void Collect(QueueFacts g, IEnumerable<QuestInfo> list)
+        {
+            foreach (var q in list.Where(q => q.ParentId == 0 && !inQueue.Contains(q.Id)))
+            {
+                var part = g.Current?.Invoke(q.Id);
+                var at = stages.FindIndex(x => x.Root.Id == q.Id && x.Part?.Id == part?.Id);
+                if (at < 0)
+                    stages.Add((q, part, [g]));
+                else
+                    stages[at].Who.Add(g);
+            }
+        }
+        Collect(f, taken);
+        foreach (var (facts, list) in mates ?? [])
+            Collect(facts, list);
+
         return (new JArray(available.Where(q => !inQueue.Contains(q.Id) && q.Name.Trim().Length > 0).GroupBy(q => q.Id).Select(g => Item(g.First()))),
-            // Готовые к сдаче — первыми и с пометкой: бот сдаёт только из очереди, их надо добавить
-            new JArray(taken.Where(q => q.ParentId == 0 && !inQueue.Contains(q.Id)).Select(q => (Quest: q, Ready: Ready(q)))
-                .OrderBy(x => x.Ready ? 0 : 1).Select(x =>
+            // Готовые к сдаче (у всех, кто на этом этапе) — первыми и с пометкой: бот сдаёт только из очереди, их надо добавить
+            new JArray(stages.Select(x => (Stage: x, Ready: x.Who.All(g => Ready(g, x.Root)))).OrderBy(x => x.Ready ? 0 : 1).Select(x =>
+            {
+                var (root, part, who) = x.Stage;
+                var item = Item(root);
+                if (part is not null)
                 {
-                    var item = Item(x.Quest);
-                    if (x.Ready)
-                        item["ready"] = true;
-                    return item;
-                })));
+                    (item["name"], item["partOf"], item["part"]) = (Name(part), Name(root), part.Id);
+                    item["key"] = Key(root.Id, part.Id);
+                    // Другая локация — по этому подзаданию, а не по заданию целиком (там — место любой его части)
+                    item["other"] = who[0].Elsewhere(part.Id);
+                }
+                if (x.Ready)
+                    item["ready"] = true;
+                return item;
+            })));
+    }
+
+    /// <summary>Ключ этапа задания для клеток участников: номер задания, у подзадания — «задание:подзадание».</summary>
+    public static string Key(int root, int part) => part == 0 || part == root ? root.ToString() : $"{root}:{part}";
+
+    /// <summary>
+    /// Клетка участника у строки «не в очереди» — этапа <paramref name="part"/> задания <paramref name="root"/> (0 — само задание): он на
+    /// другом подзадании этого задания — приглушённо, где он («сейчас: Мастер полетов»); иначе — как у строки очереди (<see cref="Status"/>).
+    /// </summary>
+    public static QueueCell OutsideCell(QueueFacts f, int root, int part, IReadOnlyDictionary<int, uint>? refused = null)
+    {
+        var mine = f.Taken.Contains(root) ? f.Current?.Invoke(root) : null;
+        if (f.Taken.Contains(root) && (mine?.Id ?? 0) != (part == root ? 0 : part))
+        {
+            var name = mine is not null ? Name(mine) : Name(f, root);
+            return new QueueCell("part", $"сейчас: {name}", "", $"на другом этапе этого квеста: {name}");
+        }
+        return Status(f, new QuestQueueRow(root, false), refused);
+    }
+
+    /// <summary>
+    /// Название строки очереди у группы: этап самого отставшего (с него группа и начнёт) — звено строки, у взятого с подзаданиями — его
+    /// текущее подзадание (родитель — <c>PartOf</c>), «другая локация» — по этому этапу. <c>Labels</c> — у кого этап другой (взял, но
+    /// на другом подзадании или звене) — его название, над статусом в клетке; все на одном — пусто. Этапы — по номерам. Фактов нет ни
+    /// у кого — null.
+    /// </summary>
+    public static (string Name, string? PartOf, string? Other, IReadOnlyList<string?> Labels)? GroupTitle(IReadOnlyList<QueueFacts?> crew, QuestQueueRow row)
+    {
+        var stages = crew.Select(f =>
+        {
+            if (f is null || LinkIndex(f, row) is not { } at)
+                return null;
+            var link = CurrentLink(f, row);
+            var part = f.Taken.Contains(link) ? f.Current?.Invoke(link) : null;
+            // Порядок этапа: звено, потом подзадание по карточке (не взял — раньше всех: группа начнёт с «взять»)
+            var order = !f.Taken.Contains(link) ? -1 : part is null ? 0
+                : (f.Card(link)?.Parts.Select((p, i) => (p, i)).FirstOrDefault(x => x.p.Id == part.Id).i ?? 0) + 1;
+            return ((int Link, int Order, int LinkId, QuestInfo? Part, QueueFacts F)?)(at.Index, order, link, part, f);
+        }).ToList();
+        if (stages.OfType<(int Link, int Order, int LinkId, QuestInfo? Part, QueueFacts F)>().OrderBy(s => s.Link).ThenBy(s => s.Order).FirstOrDefault() is not
+            { F: not null } first)
+            return null;
+        bool Same((int Link, int Order, int LinkId, QuestInfo? Part, QueueFacts F) s) => s.LinkId == first.LinkId && s.Part?.Id == first.Part?.Id
+                                                                                          && s.F.Taken.Contains(s.LinkId) == first.F.Taken.Contains(first.LinkId);
+        var labels = stages.Select(s => s is { } x && !Same(x) && x.F.Taken.Contains(x.LinkId)
+            ? x.Part is { } p ? Name(p) : Name(x.F, x.LinkId) : null).ToList();
+        return first.Part is { } part
+            ? (Name(part), Name(first.F, first.LinkId), first.F.Elsewhere(part.Id), labels)
+            : (Name(first.F, first.LinkId), null, first.F.Elsewhere(first.LinkId), labels);
     }
 
     /// <summary>

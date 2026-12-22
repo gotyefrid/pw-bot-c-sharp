@@ -352,4 +352,93 @@ public class QueueJsonTests
         _queue.Clear();
         Assert.Equal(last ? true : null, (bool?)QueueJson.Outside(facts, [], [parent]).Taken[0]!["ready"]);
     }
+
+    // ── Этапы одного квеста у группы (из игры 23.12: главный — на «Мастер полетов», остальные — на «Безумном волке») ──
+
+    // Квест 50 из подзаданий: 51 «Безумный волк» (у волков, другая локация), 52 «Мастер полетов»
+    private static readonly QuestInfo Parent = new(50, "Сяо Хуа и Сяо Цао", 0, QuestGoals.Parts, 0, [], []);
+    private static readonly QuestInfo Wolf = new(51, "Безумный волк", 50, QuestGoals.Kill, 100, [], []);
+    private static readonly QuestInfo Master = new(52, "Мастер полетов", 50, QuestGoals.Collect, 100, [], []);
+
+    // Участник, взявший квест 50 и стоящий на подзадании part
+    private QueueFacts OnPart(QuestInfo part, string? progress = QueueFacts.ReadyText)
+    {
+        _cards[50] = new QuestCard(Parent) { Parts = [Wolf, Master] };
+        _cards[51] = new QuestCard(Wolf);
+        _cards[52] = new QuestCard(Master);
+        _where[51] = "Логово бешеных волков";
+        return Facts() with { Taken = new HashSet<int> { 50 }, Current = id => id == 50 ? part : null, Progress = id => id == 50 ? progress : null };
+    }
+
+    [Fact]
+    public void Taken_outside_by_stage_each_part_its_own_row()
+    {
+        var main = OnPart(Master);
+        var mate = OnPart(Wolf);
+
+        var (_, taken) = QueueJson.Outside(main, [], [Parent], [(mate, [Parent])]);
+
+        Assert.Equal([("Мастер полетов", "50:52"), ("Безумный волк", "50:51")], taken.Select(t => ((string)t["name"]!, (string)t["key"]!)));
+        Assert.All(taken, t => Assert.Equal((50, "Сяо Хуа и Сяо Цао"), ((int)t["id"]!, (string)t["partOf"]!)));
+        // «Другая локация» — у подзадания с волками, а не у всего квеста
+        Assert.Equal([null, "Логово бешеных волков"], taken.Select(t => (string?)t["other"]));
+        // Готово к сдаче — у каждого этапа своё
+        Assert.All(taken, t => Assert.True((bool?)t["ready"]));
+        Assert.Null(QueueJson.Outside(main, [], [Parent], [(OnPart(Wolf, "Волк: 3 из 7"), [Parent])]).Taken[1]!["ready"]);
+
+        // Клетки: кто на другом подзадании — приглушённо, где он
+        var other = QueueJson.OutsideCell(mate, 50, 52);
+        Assert.Equal(("part", "сейчас: Безумный волк"), (other.Kind, other.Text));
+        Assert.Equal("готово к сдаче", QueueJson.OutsideCell(main, 50, 52).Text);
+    }
+
+    // «+» у любой из строк этапов ставит квест целиком: строка в очереди одна, обе уходят из «Взято»
+    [Fact]
+    public void Add_from_any_stage_row_one_queue_row_both_leave_taken()
+    {
+        var main = OnPart(Master);
+        var mate = OnPart(Wolf);
+        var (_, taken) = QueueJson.Outside(main, [], [Parent], [(mate, [Parent])]);
+
+        _queue.Add((int)taken[1]!["id"]!, false, row => [row.Id], i => i.ToString());
+        // Вторая строка этапа — тот же квест: второй строки в очереди нет
+        Assert.Throws<ControlException>(() => _queue.Add((int)taken[0]!["id"]!, false, row => [row.Id], i => i.ToString()));
+
+        Assert.Equal([50], _queue.State.Rows.Select(r => r.Id));
+        Assert.Empty(QueueJson.Outside(main, [], [Parent], [(mate, [Parent])]).Taken);
+    }
+
+    // Одинаковые названия разных подзаданий — разные этапы (сравнение по номерам)
+    [Fact]
+    public void Same_names_different_ids_are_different_stages()
+    {
+        var twin = new QuestInfo(53, "Безумный волк", 50, QuestGoals.Kill, 100, [], []);
+        var main = OnPart(Wolf);
+        _cards[53] = new QuestCard(twin);
+        var mate = Facts() with { Taken = new HashSet<int> { 50 }, Current = id => id == 50 ? twin : null, Progress = _ => null };
+
+        var (_, taken) = QueueJson.Outside(main, [], [Parent], [(mate, [Parent]), (OnPart(Wolf), [Parent])]);
+
+        Assert.Equal(["50:51", "50:53"], taken.Select(t => (string)t["key"]!).OrderBy(k => k));
+        Assert.Equal("part", QueueJson.OutsideCell(mate, 50, 51).Kind);
+    }
+
+    // Строка очереди у группы: название — этап самого отставшего (с него группа начнёт), у остальных их этап — над статусом
+    [Fact]
+    public void Group_row_title_is_laggard_stage_others_labelled()
+    {
+        var main = OnPart(Master);
+        var mate = OnPart(Wolf);
+        Add(50, chain: false);
+        var row = _queue.State.Rows[0];
+
+        var title = QueueJson.GroupTitle([main, mate, null], row)!.Value;
+
+        Assert.Equal(("Безумный волк", "Сяо Хуа и Сяо Цао", "Логово бешеных волков"), (title.Name, title.PartOf, title.Other));
+        Assert.Equal(["Мастер полетов", null, null], title.Labels);
+        // Все на одном — названия в клетках не повторяем
+        Assert.All(QueueJson.GroupTitle([mate, OnPart(Wolf)], row)!.Value.Labels, Assert.Null);
+        // Кто ещё не взял — раньше всех: название — сам квест
+        Assert.Equal(("Сяо Хуа и Сяо Цао", null), QueueJson.GroupTitle([main, Facts()], row) is { } t ? (t.Name, t.PartOf) : default);
+    }
 }
