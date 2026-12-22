@@ -58,6 +58,15 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
     /// «не брать»: делает только очередь из подготовленных квестов.
     /// </summary>
     public Quests.QuestGate Gate { get; init; } = Quests.QuestGate.Open;
+
+    /// <summary>
+    /// Подготовленные квесты сервера (публичная сборка): перед взятием — вариант по уровню и предметы в сумке
+    /// (<see cref="Quests.PreparedQuests"/>). Пусто — нет такой проверки.
+    /// </summary>
+    public IReadOnlyList<Quests.PreparedQuest> Prepared { get; init; } = [];
+
+    /// <summary>Название предмета по tid — «не хватает: …»; null — не знаем, пишем номер.</summary>
+    public Func<uint, string?>? ItemName { get; init; }
 }
 
 /// <summary>

@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using Notes.Core.Brain;
 using Notes.Core.Brain.Quests;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
@@ -84,4 +85,40 @@ public class PreparedQuestsTests
     [InlineData("""{ "s": [ { "key": "a", "variants": [ { "levels": [1, 1], "ids": [5] } ] }, { "key": "b", "variants": [ { "levels": [2, 2], "ids": [5] } ] } ] }""", "задание 5 дважды")]
     public void Parse_BrokenFile_Throws(string json, string why)
         => Assert.Contains(why, Assert.Throws<FormatException>(() => PreparedQuests.Parse(json)).Message);
+
+    [Fact]
+    public void Kept_AllStonesOfEnabledQuests()
+    {
+        var kept = PreparedQuests.Embedded.Kept(["jade"]);
+        Assert.Equal(20, kept.Count);
+        Assert.Contains(5292u, kept);
+        Assert.Contains(5323u, kept);
+        Assert.Empty(PreparedQuests.Embedded.Kept([]));
+    }
+
+    // «Старт»: очередь — ровно включённые квесты, номер по уровню; прежние строки убраны
+    [Fact]
+    public void Fill_QueueIsEnabledQuestsByLevel()
+    {
+        var queue = new QuestQueues(isPublic: true).OfCharacter("comeback146", "Персонаж");
+        queue.Add(7320, false, r => [r.Id], id => $"{id}");
+
+        PreparedQuests.Fill(queue, PreparedQuests.Embedded.For("comeback146"), ["jade"], [], 61);
+        Assert.Equal([new QuestQueueRow(7404, false)], queue.State.Rows);
+
+        PreparedQuests.Fill(queue, PreparedQuests.Embedded.For("comeback146"), [], [], 61);
+        Assert.Empty(queue.State.Rows);
+    }
+
+    [Fact]
+    public void Replace_KeepsPlace_RefusesOutsideList()
+    {
+        var queue = new QuestQueues(isPublic: true).OfCharacter("comeback146", "Персонаж");
+        queue.Add(7342, false, r => [r.Id], id => $"{id}");
+
+        queue.Replace(7342, 7345);
+        Assert.Equal([7345], queue.State.Rows.Select(r => r.Id));
+        queue.Replace(7345, 1179);
+        Assert.Equal([7345], queue.State.Rows.Select(r => r.Id));
+    }
 }

@@ -30,6 +30,7 @@ public class QuestBehaviorQueueTests
     private readonly List<string> _alerts = [];
     private QuestChains? _chains;
     private QuestGate _gate = QuestGate.Open;
+    private IReadOnlyList<PreparedQuest> _prepared = [];
     private FakeDriver? _driver;
     private FakeDriver Driver => _driver ??= new FakeDriver(_actions, _world);
     private string? _stopped;
@@ -66,6 +67,7 @@ public class QuestBehaviorQueueTests
                     Orders = _orders,
                     Chains = () => _chains,
                     Gate = _gate,
+                    Prepared = _prepared,
                 }, land: FakeLand.Flat(), alert: _alerts.Add);
             _brain.StopRequested += reason => _stopped = reason;
             return _brain;
@@ -767,5 +769,74 @@ public class QuestBehaviorQueueTests
         Assert.Empty(_queue.State.Rows);
         Assert.Null(Drive);
         Assert.Equal("Квесты не выбраны — включите их на вкладке «Задания»", _stopped);
+    }
+
+    // Подготовленный квест: 40 ур. — задание 50 и камень 5292, 41 ур. — задание 60 и камень 5293
+    private void Prepared()
+    {
+        _prepared = [new PreparedQuest("jade", "Камень", "", [new PreparedVariant(40, 40, [5292], [50]), new PreparedVariant(41, 41, [5293], [60])])];
+        _gate = QuestGate.Only(_prepared[0].Ids);
+        _world.Level = 40;
+        _world.AvailableQuests = [Talk(50, Elder), Talk(60, Guard)];
+    }
+
+    // Без камня в сумке подготовленный квест не берём: ожидание с причиной, а не «застряло»; итог называет, чего нет
+    [Fact]
+    public void Prepared_without_items_is_not_taken_and_named()
+    {
+        Prepared();
+        Add(50);
+
+        for (var i = 0; i < 8; i++)
+            Tick(1);
+
+        Assert.Null(Drive);
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("accept-task"));
+        Assert.Empty(_queue.Stuck);
+        Assert.Contains("не хватает: предмет 5292", _stopped);
+    }
+
+    [Fact]
+    public void Prepared_with_items_is_taken()
+    {
+        Prepared();
+        _world.Bag.Add(new InventoryItem(0, 5292, 0, 1, null, null));
+        Add(50);
+
+        Tick();
+        Tick();
+
+        Assert.Contains("(150,0; 0,0; h 0,0)", Drive);
+        Assert.Null(_stopped);
+    }
+
+    // Уровень вырос до взятия — строка на вариант нового уровня (другие камни)
+    [Fact]
+    public void Prepared_row_follows_level_until_taken()
+    {
+        Prepared();
+        _world.Bag.Add(new InventoryItem(0, 5293, 0, 1, null, null));
+        Add(50);
+        _world.Level = 41;
+
+        Tick();
+        Tick();
+
+        Assert.Equal([60], _queue.State.Rows.Select(r => r.Id));
+        Assert.Contains("(0,0; 200,0; h 0,0)", Drive);
+    }
+
+    // Взятый на 40 ур. остаётся своим вариантом и после роста
+    [Fact]
+    public void Prepared_taken_variant_stays_after_level_up()
+    {
+        Prepared();
+        Add(50);
+        _world.Quests = [_world.AvailableQuests![0]];
+        _world.Level = 41;
+
+        Tick();
+
+        Assert.Equal([50], _queue.State.Rows.Select(r => r.Id));
     }
 }

@@ -244,6 +244,10 @@ public sealed partial class ClientConnection : IDisposable
             var gate = Brain.Quests.QuestGate.ForServer(_profile.Id).For(mode);
             calls.Caller.Quests = gate;
             calls.Caller.QuestCards = QuestCard;
+            // Публичная сборка: очередь — ровно включённые на вкладке «Задания» квесты, номер — по уровню
+            var prepared = gate.Limited ? Brain.Quests.PreparedQuests.Embedded.For(_profile.Id) : [];
+            if (mode == BotMode.LevelUp && gate.Limited && queue is not null)
+                Brain.Quests.PreparedQuests.Fill(queue, prepared, settings.Quests.Prepared, _lastWorld?.Quests, _lastWorld?.Host.Level ?? 0);
 
             var map = _lastWorld?.Map;
             if (map is not null)
@@ -260,7 +264,7 @@ public sealed partial class ClientConnection : IDisposable
                 {
                     Card = QuestCard, Mines = Mines, Gear = gear, RewardGear = _profile.RewardGear, Orders = orders ?? new Brain.QuestOrders(),
                     Queue = queue, GroupQueue = queue is null || gate.Limited ? null : Brain.QuestQueues.Shared.OfGroup,
-                    Chains = ChainsKnown && !gate.Limited ? Chains : null, Gate = gate,
+                    Chains = ChainsKnown && !gate.Limited ? Chains : null, Gate = gate, Prepared = prepared, ItemName = ItemName,
                 },
                 // «Следовать»: только выбор награды по классу
                 BotMode.Follow => new QuestGuide(GuidePoints.Empty) { Gear = gear, RewardGear = _profile.RewardGear },

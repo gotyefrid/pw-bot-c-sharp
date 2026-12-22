@@ -634,6 +634,14 @@ public sealed class QuestSettings : SettingsPart
     /// <summary>Названия заданий, как в окне «Задания» (без учёта регистра).</summary>
     public List<string> SkipNames { get => _skipNames; set => Set(ref _skipNames, value); }
 
+    private List<string> _prepared = [];
+
+    /// <summary>
+    /// Публичная сборка: какие подготовленные квесты включены (ключи каталога, <see cref="Brain.Quests.PreparedQuests"/>) — вкладка
+    /// «Задания». При «Старт» из них собирается очередь.
+    /// </summary>
+    public List<string> Prepared { get => _prepared; set => Set(ref _prepared, value); }
+
     /// <summary>Задание с таким названием не брать.</summary>
     public bool Skips(string name) => Has(SkipNames, name);
 
@@ -1333,16 +1341,20 @@ public static class LootFilter
 
     public static bool Allows(LootSettings loot, GroundItem item) => Allows(loot, item.Kind, item.Name, item.Group);
 
-    /// <summary>Убрать ли предмет сумки в банк: «Убирать в банк» включено, и предмет (название или группа) в его списке.</summary>
-    public static bool Stashes(LootSettings loot, InventoryItem item)
-        => loot.StashToBank && Listed(loot.StashNames, item.Name, item.Group);
+    /// <summary>
+    /// Убрать ли предмет сумки в банк: «Убирать в банк» включено, и предмет (название или группа) в его списке. <paramref name="keep"/> —
+    /// что не трогать никогда (камни включённых подготовленных квестов, <see cref="Brain.Quests.PreparedQuests.Kept(QuestSettings)"/>).
+    /// </summary>
+    public static bool Stashes(LootSettings loot, InventoryItem item, IReadOnlyCollection<uint>? keep = null)
+        => loot.StashToBank && Listed(loot.StashNames, item.Name, item.Group) && keep?.Contains(item.Tid) != true;
 
     /// <summary>
     /// Продать ли предмет сумки: он (название или группа) в списке «Продавать», не в списке «Убирать в банк» (сначала банк — даже
     /// если банк выключен), не банка и не корм. Ценное и не хуже надетого отсекает продажа справочником (<see cref="Brain.SellBehavior.Why"/>).
     /// </summary>
-    public static bool Sells(LootSettings loot, InventoryItem item)
-        => Listed(loot.SellNames, item.Name, item.Group) && !Listed(loot.StashNames, item.Name, item.Group) && item.Potion is null && item.FoodLoyalty is null;
+    public static bool Sells(LootSettings loot, InventoryItem item, IReadOnlyCollection<uint>? keep = null)
+        => Listed(loot.SellNames, item.Name, item.Group) && !Listed(loot.StashNames, item.Name, item.Group) && item.Potion is null && item.FoodLoyalty is null
+           && keep?.Contains(item.Tid) != true;
 
     /// <summary>Копать ли ресурс в радиусе фарма: «Копать ресурсы» включено, и список ресурсов разрешает (подбор лута ни при чём).</summary>
     public static bool AllowsGather(LootSettings loot, string? name)

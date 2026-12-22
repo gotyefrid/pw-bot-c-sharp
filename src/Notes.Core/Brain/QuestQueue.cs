@@ -209,6 +209,19 @@ public sealed class QuestQueue
         }
     }
 
+    /// <summary>
+    /// Заменить номер строки задания <paramref name="id"/> на <paramref name="with"/> на том же месте — другой вариант того же
+    /// подготовленного квеста (уровень вырос). Нет такой строки или замену правило не пускает — ничего.
+    /// </summary>
+    public void Replace(int id, int with)
+    {
+        if (Gate.Refusal(with, null) is not null)
+            return;
+        lock (_gate)
+            if (State.Rows.Any(r => r.Id == id) && State.Rows.All(r => r.Id != with))
+                Set(State.Rows.Select(r => r.Id == id ? r with { Id = with } : r).ToList());
+    }
+
     /// <summary>«Повторить»: застрявшие звенья строки — снова в работу.</summary>
     public string Retry(int id, Func<QuestQueueRow, IReadOnlyList<int>> links, Func<int, string> title)
     {

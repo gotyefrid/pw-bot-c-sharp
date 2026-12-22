@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json.Linq;
+using Notes.Core.Settings;
 using Notes.Core.World;
 
 namespace Notes.Core.Brain.Quests;
@@ -91,13 +92,52 @@ public sealed class PreparedQuests
     }
 
     /// <summary>
+    /// Что бот не продаёт и не убирает в банк: предметы всех вариантов включённых квестов <paramref name="keys"/> (на любом сервере —
+    /// ключи у квестов свои). Пусто — беречь нечего.
+    /// </summary>
+    public IReadOnlyCollection<uint> Kept(IEnumerable<string> keys)
+    {
+        var on = keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return _servers.Values.SelectMany(q => q).Where(q => on.Contains(q.Key)).SelectMany(q => q.Variants).SelectMany(v => v.Items).ToHashSet();
+    }
+
+    /// <summary>Что беречь от продажи и банка у персонажа: в публичной сборке — камни его включённых квестов, в полной — ничего.</summary>
+    public static IReadOnlyCollection<uint> Kept(QuestSettings quests)
+    {
+        if (!QuestGate.PublicEdition || quests.Prepared.Count == 0)
+            return [];
+        // Спрашивают на каждый предмет сумки каждый ход — помним последний ответ
+        var key = string.Join("|", quests.Prepared);
+        var last = _kept;
+        if (last?.Item1 != key)
+            _kept = last = Tuple.Create(key, Embedded.Kept(quests.Prepared));
+        return last!.Item2;
+    }
+
+    // Один объект: читают без замка из ботов разных вкладок
+    private static Tuple<string, IReadOnlyCollection<uint>>? _kept;
+
+    /// <summary>
+    /// Очередь к «Старт»: включённые квесты <paramref name="enabled"/> по порядку каталога, номер — взятый или по уровню (уровень не
+    /// из вариантов — первый: бот скажет, для каких уровней квест). Прежние строки убираются: очередь — ровно переключатели вкладки.
+    /// </summary>
+    public static void Fill(QuestQueue queue, IReadOnlyList<PreparedQuest> quests, IReadOnlyCollection<string> enabled, IReadOnlyList<QuestInfo>? journal, int level)
+    {
+        queue.Clear();
+        foreach (var quest in quests.Where(q => enabled.Contains(q.Key, StringComparer.OrdinalIgnoreCase)))
+            queue.Add(Pick(quest, journal, level) ?? quest.Ids.First(), false, row => [row.Id], id => $"«{quest.Title}» ({id})");
+    }
+
+    /// <summary>
     /// Какой номер делать: взятый сейчас (он или его подзадание в журнале <paramref name="journal"/>), иначе — для уровня
     /// <paramref name="level"/>; null — для этого уровня варианта нет.
     /// </summary>
     public static int? Pick(PreparedQuest quest, IReadOnlyList<QuestInfo>? journal, int level)
-        => journal?.Select(q => Top(q, journal)).FirstOrDefault(id => quest.VariantOf(id) is not null) is > 0 and var taken
-            ? taken
-            : quest.VariantAt(level)?.IdAt(level);
+        => Taken(quest, journal) ?? quest.VariantAt(level)?.IdAt(level);
+
+    /// <summary>Какой вариант взят сейчас (он или его подзадание в журнале); null — не взят.</summary>
+    public static int? Taken(PreparedQuest quest, IReadOnlyList<QuestInfo>? journal)
+        => journal?.Select(q => Top(q, journal)).FirstOrDefault(id => quest.VariantOf(id) is not null) is > 0 and var taken ? taken : null;
 
     /// <summary>
     /// Предметы варианта задания <paramref name="id"/> в сумке <paramref name="w"/>: сколько есть и сколько нужно — список, а не

@@ -55,6 +55,9 @@ public sealed partial class ClientConnection
     private WorldReader? _cards;
     private MineSources? _mines;
 
+    /// <summary>Название предмета по tid из справочника игры; null — не знаем.</summary>
+    public string? ItemName(uint tid) => Catalog().Shops.Name(tid);
+
     /// <summary>Карточка задания по номеру (<see cref="QuestCard"/>); null — нет такого или заданий нет в профиле.</summary>
     public QuestCard? QuestCard(int id)
     {

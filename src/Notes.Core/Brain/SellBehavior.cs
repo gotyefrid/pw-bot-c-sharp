@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain.Follow;
+using Notes.Core.Brain.Quests;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
@@ -61,9 +62,10 @@ public sealed class SellBehavior : IBehavior, IMultiStepBehavior
     }
 
     /// <summary>Что продать сейчас: в списке «Продавать», продаётся за деньги (цена известна) и не бережём (<see cref="Why"/>).</summary>
-    public static IReadOnlyList<InventoryItem> Junk(WorldState w, LootSettings loot, GearCatalog catalog)
+    /// <param name="keep">Что не продавать никогда (камни включённых подготовленных квестов).</param>
+    public static IReadOnlyList<InventoryItem> Junk(WorldState w, LootSettings loot, GearCatalog catalog, IReadOnlyCollection<uint>? keep = null)
         // shortcut: цена 0 — «не знаем» (PW Classic её не читает) или «даром»: такое не продаём; научить Classic — читать цену
-        => w.Inventory.Where(i => i.Price > 0 && LootFilter.Sells(loot, i) && Why(i, w, catalog) is null).OrderBy(i => i.Slot).ToList();
+        => w.Inventory.Where(i => i.Price > 0 && LootFilter.Sells(loot, i, keep) && Why(i, w, catalog) is null).OrderBy(i => i.Slot).ToList();
 
     public bool Tick(BrainContext c)
     {
@@ -89,7 +91,7 @@ public sealed class SellBehavior : IBehavior, IMultiStepBehavior
         if (c.Catalog?.Invoke() is not { } catalog || c.Now < _retryAt || !Short(c) || attacked || c.Fight.Busy || w.NpcDialogOpen == true
             || c.InMiddle is not null || _gaveUpOn == BagPrint(w))
             return false;
-        var junk = Junk(w, c.Settings.Loot, catalog);
+        var junk = Junk(w, c.Settings.Loot, catalog, PreparedQuests.Kept(c.Settings.Quests));
         if (junk.Count == 0)
             return false;
 

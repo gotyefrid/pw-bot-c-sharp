@@ -85,6 +85,7 @@ public sealed partial class QuestBehavior
         var w = c.World;
         var group = GroupKey(c);
         _journalNow = quests;
+        PreparedRepick(c, queue, quests);
         // Отсрочки, снятые игроком («Повторить», «Сделать первым»), и вышедший срок застрявшего — снять и у себя
         if (queue.Retried is var retry && retry.Serial != _retrySerial)
         {
@@ -336,7 +337,7 @@ public sealed partial class QuestBehavior
     private List<QuestInfo> QueueOffers(BrainContext c)
     {
         var run = _queueRun!;
-        return run.Rank.Keys.Where(id => c.World.Quests?.Any(q => q.Id == id) != true && !run.Queue.IsStuck(id, c.Now))
+        return run.Rank.Keys.Where(id => c.World.Quests?.Any(q => q.Id == id) != true && !run.Queue.IsStuck(id, c.Now) && PreparedReady(c, id))
             .Select(id => Card(id)?.Quest).OfType<QuestInfo>().ToList();
     }
 
@@ -366,7 +367,8 @@ public sealed partial class QuestBehavior
                 continue;
             var id = pending[0];
             var code = _refusedCodes.TryGetValue(id, out var refused) ? refused : (uint?)null;
-            notes[row.Id] = run.Queue.Stuck.TryGetValue(id, out var stuck) && run.Queue.IsStuck(id, c.Now) ? $"застряло: {stuck.Why}"
+            notes[row.Id] = _preparedWhy.TryGetValue(id, out var lack) ? lack
+                : run.Queue.Stuck.TryGetValue(id, out var stuck) && run.Queue.IsStuck(id, c.Now) ? $"застряло: {stuck.Why}"
                 : c.World.Quests?.Any(q => q.Id == id) == true ? $"{LinkTitle(id)} взято — жду"
                 : code is 4 or 5 ? $"{LinkTitle(id)}: {QuestRefusals.Text(code.Value, Card(id))} — сдайте готовое: бот сдаёт только из очереди, добавьте готовые задания в очередь"
                 : code is not (null or 15) ? $"{LinkTitle(id)}: {QuestRefusals.Text(code.Value, Card(id))}"

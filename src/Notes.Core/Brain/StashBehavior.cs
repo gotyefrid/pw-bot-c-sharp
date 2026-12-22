@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
+using Notes.Core.Brain.Quests;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
@@ -85,7 +86,7 @@ public sealed class StashBehavior : IBehavior, IMultiStepBehavior
             // Ячейку занял не банк (ремонт закрывает лавку и отдаёт ход), а убрать пора — ход держим: иначе бой успеет взять
             // следующую цель раньше банка
             return _stage is Stage.Opening or Stage.Moving
-                   || _stage == Stage.Idle && on && _due && !attacked && !c.Fight.Busy && w.Inventory.Any(i => LootFilter.Stashes(loot, i));
+                   || _stage == Stage.Idle && on && _due && !attacked && !c.Fight.Busy && w.Inventory.Any(i => LootFilter.Stashes(loot, i, PreparedQuests.Kept(c.Settings.Quests)));
         }
 
         switch (_stage)
@@ -131,7 +132,7 @@ public sealed class StashBehavior : IBehavior, IMultiStepBehavior
             return false;
         }
 
-        var wanted = w.Inventory.Where(i => LootFilter.Stashes(c.Settings.Loot, i)).ToList();
+        var wanted = w.Inventory.Where(i => LootFilter.Stashes(c.Settings.Loot, i, PreparedQuests.Kept(c.Settings.Quests))).ToList();
         // Убирать нечего; или в прошлый раз не влезло ровно это, а сумка с тех пор та же
         if (wanted.Count == 0 || _gaveUpOn == BagPrint(w))
         {
@@ -176,7 +177,7 @@ public sealed class StashBehavior : IBehavior, IMultiStepBehavior
         if (c.Now < _nextMove)
             return true;
 
-        var item = w.Inventory.Where(i => LootFilter.Stashes(c.Settings.Loot, i) && !_stuck.Contains(i.Tid)).OrderBy(i => i.Slot).FirstOrDefault();
+        var item = w.Inventory.Where(i => LootFilter.Stashes(c.Settings.Loot, i, PreparedQuests.Kept(c.Settings.Quests)) && !_stuck.Contains(i.Tid)).OrderBy(i => i.Slot).FirstOrDefault();
         if (item is null)
         {
             _due = false;

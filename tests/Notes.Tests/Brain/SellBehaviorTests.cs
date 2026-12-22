@@ -234,4 +234,18 @@ public sealed class SellBehaviorTests
         var loot = new LootSettings { SellNames = ["Предметы ДК", "Карта жизни"], StashNames = ["Карта жизни"] };
         Assert.Equal(sells, LootFilter.Sells(loot, Item(0, 1, name, group)));
     }
+
+    // Камни включённого подготовленного квеста не продаём и не убираем в банк, даже если они в списках
+    [Fact]
+    public void LootFilter_KeepsPreparedStones()
+    {
+        var loot = new LootSettings { SellNames = ["Яшма"], StashNames = [], StashToBank = true };
+        var stone = Item(0, 1, "Белая яшма", "Яшма");
+        Assert.True(LootFilter.Sells(loot, stone));
+        Assert.False(LootFilter.Sells(loot, stone, [stone.Tid]));
+
+        loot = new LootSettings { StashNames = ["Яшма"], StashToBank = true };
+        Assert.True(LootFilter.Stashes(loot, stone));
+        Assert.False(LootFilter.Stashes(loot, stone, [stone.Tid]));
+    }
 }
