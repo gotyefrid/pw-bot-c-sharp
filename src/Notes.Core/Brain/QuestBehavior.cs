@@ -1609,7 +1609,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         var (spots, map) = npc is null ? Places(c, [npcTid]) : ([], null);
         var point = npc?.Position ?? (spots.Count == 0 ? null : spots.OrderBy(p => p.HorizontalDistanceTo(w.Host.Position)).First());
         if (point is null)
-            return c.RequestStop($"Не знаю, где {name} ({what}) — останавливаюсь");
+            return StopOrStuck(c, DeferKey(task, accept), $"Не знаю, где {name} ({what}) — останавливаюсь", $"не знаю, где {name}");
         // Водитель сказал «не дойти» пешком (пути нет, а полётника нет; или застрял) — не начинаем поход заново каждый ход: взять или
         // сдать — откладываем на RetryAfter (в группе это «не может»). Место забываем: через RetryAfter — попытка заново.
         // Не вышло лётом (не взлетел) — следующий поход решит «Использовать полёт», обычно пешком

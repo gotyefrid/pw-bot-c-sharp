@@ -196,6 +196,17 @@ public sealed partial class QuestBehavior
         return true;
     }
 
+    // То же по номеру задания (взять — номер предложения, сдать — взятого)
+    private bool StopOrStuck(BrainContext c, int task, string stop, string why)
+    {
+        var link = c.World.Quests?.FirstOrDefault(q => q.Id == task) is { } quest ? QueueLink(c, quest)
+            : _queueRun?.Rank.ContainsKey(task) == true ? task : null;
+        if (link is null)
+            return c.RequestStop(stop);
+        Stuck(c, link.Value, why);
+        return true;
+    }
+
     // Отсрочки бота у звена — снять: оно снова в работе
     private void Release(int id)
     {

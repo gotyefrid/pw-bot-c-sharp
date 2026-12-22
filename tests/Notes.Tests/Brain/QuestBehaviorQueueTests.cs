@@ -320,4 +320,19 @@ public class QuestBehaviorQueueTests
         Assert.Null(_stopped);
         Assert.Equal("не знаю, где место", _queue.Stuck[58217].Why);
     }
+
+    // Где NPC, который даёт задание, не знаем: у задания из очереди строка застряла, а не стоп
+    [Fact]
+    public void Unknown_npc_row_is_stuck_not_stop()
+    {
+        _points.Remove((int)Guard);
+        Talk(60, Guard);
+        Add(60);
+
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.Null(_stopped);
+        Assert.Equal("не знаю, где NPC 2207", _queue.Stuck[60].Why);
+    }
 }
