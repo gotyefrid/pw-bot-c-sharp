@@ -1228,6 +1228,31 @@ public class AirDriveTests
     }
 
     [Fact]
+    public void FullRouteIsNotReplacedByTooLongOne()
+    {
+        // Путь до цели найден; по дороге появился моб над стеной — поиск отсюда не укладывается, путь до лучшего места короче и
+        // «дешевле». Полный путь не менять на него: долетел
+        var body = new AirBody(new Position(-20, 210, 0), 200) { Flying = true };
+        var drive = new AirDrive(Nav(Bricks.Box(-1, -30, 195, 1, 30, 240)), Bricks.Flat(200), new Position(15, 210, 0),
+            new DriveOptions { Air = new AirCosts { MaxCells = 6000 } }, background: false);
+        var mob = new NavMob(1, new Position(0, 245, 0), 10, OnGround: false);
+        var start = new DateTime(2026, 1, 1);
+        var log = new List<string>();
+        for (var t = 0f; t < 60 && !drive.Done; t += Dt)
+        {
+            if (t >= 0.5f)
+                drive.SetMobs([mob]);
+            var step = drive.Tick(start.AddSeconds(t), body.Host);
+            if (step.Command is { } c)
+                body.Command(c);
+            log.AddRange(step.Log);
+            body.Advance(Dt);
+        }
+        Assert.True(drive.State.Status == DriveStatus.Arrived, $"{drive.State.Status}: {drive.State.Reason}\n{string.Join("\n", log)}");
+        Assert.DoesNotContain("не уложился", string.Join("\n", log));
+    }
+
+    [Fact]
     public void FullRouteFoundOnTheWayReplacesTooLongOne()
     {
         // От начала (100 м до стены) поиск не уложился — путь до лучшего места у стены; с 40 м уже укладывается: полный путь берётся,

@@ -581,6 +581,10 @@ public sealed class AirDrive : IDrive
         if (_route is not null && !_planRetarget && !straight && old is { } cost && route.Cost > cost * (1 - BetterShare) - BetterBy
             && !(route.Status == NavRouteStatus.Found && _route.Status != NavRouteStatus.Found))
             return null;
+        // Путь до самой цели, остаток которого цел, на путь до лучшего места не менять (мобы или место застревания утяжелили поиск):
+        // тот короче и «дешевле», а в его конце пришлось бы сдаться
+        if (_route is { Status: NavRouteStatus.Found } && !_planRetarget && !straight && old is not null && route.Status != NavRouteStatus.Found)
+            return null;
         var quiet = _route is not null && _planRetarget && !straight;
         var first = _route is null || straight;
         _hold = null;
