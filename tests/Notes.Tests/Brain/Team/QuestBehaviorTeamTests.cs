@@ -1474,4 +1474,46 @@ public class QuestBehaviorTeamTests
             Round();
         Assert.Empty(queue.State.Rows);
     }
+    // То же у «взять»: взял один — остальные берут ту же строку, а не уходят к другой (вторую до того не берёт никто)
+    [Fact]
+    public void Queue_Group_Take_AllTakeFirstRow_ThenSecond()
+    {
+        GroupQueue(1204, 1310);
+        string[] six = ["Альфа", "Бета", "Гамма", "Дельта", "Эпсилон", "Дзета"];
+        _wholeGroup = true;
+        Group(six);
+        for (var i = 0; i < six.Length; i++)
+        {
+            var m = Add(six[i], (uint)(0x100 * (i + 1)), new Position(-30 + 40 * i, 0, 20 * i), quest: false);
+            m.World.AvailableQuests = [KillMoths(done: 10) with { GiverNpc = Elder }, Strength() with { GiverNpc = Keeper }];
+            m.World.QuestsDone = [];
+            m.World.NpcDialogOpen = i < 3;
+            m.World.Npcs.Add(new NpcInfo(0x80103F92, 0x80103F92, NpcKind.Npc, NpcState.Standing, 0, new Position(300, 0, 0), "Хранитель", 0) { Tid = (int)Keeper });
+            _groups.Report(six[i], true);
+        }
+
+        var taken = new List<(string Nick, int Quest)>();
+        var start = _members[0].World.Time;
+        for (var round = 0; round < 240 && taken.Count(t => t.Quest == 1204) < 6; round++)
+            foreach (var m in _members)
+            {
+                m.World.Wait(0.25);
+                if (m.World.Time - start >= TimeSpan.FromSeconds(6))
+                    m.World.NpcDialogOpen = true;
+                m.Brain.Tick(m.World.Snapshot());
+                foreach (var call in m.Actions.Calls.Where(c => c.StartsWith("accept-task ")).Distinct().ToList())
+                {
+                    var id = int.Parse(call.Split(' ')[1]);
+                    if (taken.Contains((m.World.Name, id)))
+                        continue;
+                    taken.Add((m.World.Name, id));
+                    var quest = m.World.AvailableQuests!.First(q => q.Id == id);
+                    m.World.Quests = [.. m.World.Quests!, quest];
+                    m.World.AvailableQuests = m.World.AvailableQuests!.Where(q => q.Id != id).ToList();
+                }
+            }
+
+        Assert.All(six, n => Assert.Contains((n, 1204), taken));
+        Assert.DoesNotContain(taken, t => t.Quest == 1310);
+    }
 }
