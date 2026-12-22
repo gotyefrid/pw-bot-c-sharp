@@ -153,7 +153,11 @@ public sealed class GameCaller : IGameActions
         _prepared = profile.Functions.ToDictionary(f => f.Key, f => Prepare(f.Key, f.Value));
         Capabilities = Capabilities.From(profile, WhyNot);
         Quests = QuestGate.ForServer(profile.Id);
+        MakeItemService = profile.Packets.MakeItemService;
     }
+
+    /// <summary>Номер услуги «изготовить» (<see cref="NpcMakeItem"/>): из профиля; Probe ставит свой для пробы, пока в профиле пусто.</summary>
+    public uint MakeItemService { get; set; }
 
     /// <summary>
     /// Какие задания брать и сдавать (<see cref="QuestGate"/>) — последний рубеж: через <see cref="NpcAcceptTask"/> и
@@ -342,6 +346,16 @@ public sealed class GameCaller : IGameActions
         => skillId <= 0
             ? CallResult.Refused($"выучить скилл: неверный номер {skillId}")
             : NpcService(_profile.Packets.LearnSkillService, "выучить скилл (packets.learnSkillService)", (uint)skillId);
+
+    /// <summary>
+    /// Изготовить у NPC, с которым начат разговор (<see cref="NpcHello"/>), как кнопкой окна изготовления: рецепт и сколько раз;
+    /// <paramref name="skill"/> — навык из записи услуги изготовления (у алхимика камней — 0). Окно открывать не нужно (так строит
+    /// пакет и клиент). Деньги, материалы и место в сумке проверяет сервер.
+    /// </summary>
+    public CallResult NpcMakeItem(int recipe, int count, int skill = 0)
+        => recipe <= 0 || count <= 0 || skill < 0
+            ? CallResult.Refused($"изготовить: неверный рецепт {recipe} или число {count}")
+            : NpcService(MakeItemService, "изготовить (packets.makeItemService)", (uint)skill, (uint)recipe, (uint)count);
 
     /// <summary>
     /// Телепорт у мастера телепортации, с которым начат разговор (<see cref="NpcHello"/>), как выбором точки в его окне: номер строки

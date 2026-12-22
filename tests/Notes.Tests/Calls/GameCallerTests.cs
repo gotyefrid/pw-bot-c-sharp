@@ -142,6 +142,39 @@ public class GameCallerTests
         Assert.Equal(expected, packet);
     }
 
+    // Изготовить — как функция клиента 1.4.6 (rva 0x1D4CD0): 0x25, услуга 0xC, длина 0xC, навык, рецепт, сколько раз
+    [Fact]
+    public void MakeItemPacketIsLikeClientOne()
+    {
+        PutHost();
+        var (sell, send) = SendPacketProfile();
+        var profile = new ProfileData { Base = sell.Base, Host = sell.Host, Packets = new() { MakeItemService = 0xC }, Functions = sell.Functions };
+        _memory.WriteBytes(ModuleBase + send.Rva, CodeFor(send.Signature!));
+
+        var result = Caller(profile).NpcMakeItem(671, 3);
+
+        Assert.True(result.Ok, result.Details);
+        var expected = new List<byte> { 0x25, 0x00 };
+        foreach (var value in new uint[] { 0xC, 0xC, 0, 671, 3 })
+            expected.AddRange(BitConverter.GetBytes(value));
+        Assert.Equal(expected, Assert.Single(_runner.Runs).Data);
+    }
+
+    // Номер услуги не проверен (в профиле пусто) — отказ без пакета; Probe ставит свой для пробы
+    [Fact]
+    public void MakeItemWithoutServiceIsRefused()
+    {
+        PutHost();
+        var (sell, send) = SendPacketProfile();
+        _memory.WriteBytes(ModuleBase + send.Rva, CodeFor(send.Signature!));
+        var caller = Caller(sell);
+
+        Assert.Contains("makeItemService", caller.NpcMakeItem(671, 1).Details);
+        Assert.Empty(_runner.Runs);
+        caller.MakeItemService = 0xC;
+        Assert.True(caller.NpcMakeItem(671, 1).Ok);
+    }
+
     [Fact]
     public void BuySendsPacketThroughSession()
     {

@@ -527,6 +527,25 @@ public sealed class NpcAcceptTaskAction(int taskId) : GameAction
     public override Verdict Check(WorldState start, WorldState now) => Verdict.Confirmed();
 }
 
+/// <summary>
+/// Изготовить у NPC, с которым уже начат разговор: рецепт <c>recipe</c> <c>count</c> раз, результат — <c>made</c>. Подтверждение — их
+/// в сумке стало на <c>count</c> больше; сервер сделал меньше (сумка полна) или ничего — «не вышло» по таймауту, вызывающий пересчитает
+/// от сумки.
+/// </summary>
+public sealed class NpcMakeItemAction(int recipe, int count, uint made, string? what = null) : GameAction
+{
+    public override string Name => what ?? $"изготовить рецепт {recipe} ×{count}";
+    public override ActionSlot Slot => ActionSlot.Bank;
+    public override TimeSpan Timeout => TimeSpan.FromSeconds(4);
+    public override ActionStatus TimeoutStatus => ActionStatus.Rejected;
+    public override CallResult Send(GameControl control, WorldState now) => control.Calls.NpcMakeItem(recipe, count);
+
+    public override Verdict Check(WorldState start, WorldState now)
+        => Have(now) >= Have(start) + count ? Verdict.Confirmed($"сделано {count}") : Verdict.Pending;
+
+    private int Have(WorldState w) => w.Inventory.Where(i => i.Tid == made).Sum(i => i.Count);
+}
+
 /// <summary>Выучить скилл у NPC, с которым уже начат разговор. Подтверждение — скилл появился у перса (смотрит вызывающий).</summary>
 public sealed class NpcLearnSkillAction(int skillId) : GameAction
 {

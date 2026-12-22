@@ -66,6 +66,8 @@ internal static class ActCommands
           act deal-sell ИМЯ ЯЧ[xЧИСЛО]... продать торговцу рядом, как агент
           act deal-upgrade ИМЯ [--buy] [--max ЦЕНА]  что из лавки лучше надетого; --buy — купить и надеть
           act buy TID [ЧИСЛО]   купить у ближайшего торговца с этим товаром (Probe shop), после act npc-hello
+          act make РЕЦЕПТ [ЧИСЛО] [--service 0xC]   изготовить у NPC (камни у алхимика, рецепт — из prepared-quests.jsonc),
+                                после act npc-hello; --service — номер услуги, пока packets.makeItemService в профиле пуст
           act sell ЯЧ[xЧИСЛО] ...  продать одним пакетом: ячейка — вся стопка, 28x1 — часть (лавка открыта: act shop-open)
           act repair-all        починить всё, как кнопкой «Починить все» (лавка открыта: act shop-open)
           act shop-close        закрыть лавку, как крестиком (смотреть в игре: лавка и сумка спрятались)
@@ -273,6 +275,10 @@ internal static class ActCommands
         }
         // Probe — инструмент разработки, в релиз не входит: задания любые и в публичной сборке
         calls.Caller.Quests = Notes.Core.Brain.Quests.QuestGate.Open;
+        // Номер услуги «изготовить» для пробы, пока в профиле пусто
+        if (rest.SkipWhile(a => a != "--service").Skip(1).FirstOrDefault() is { } service)
+            calls.Caller.MakeItemService = service.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                ? Convert.ToUInt32(service.Substring(2), 16) : uint.Parse(service, CultureInfo.InvariantCulture);
 
         Console.WriteLine(transport == CallTransport.Thread ? "Вызовы: отдельным потоком (--thread)" : "Вызовы: в главном потоке игры (через окно)");
         var log = new Logger { MinLevel = LogLevel.Debug }.AddSink(new ConsoleSink()).For("act");
@@ -536,6 +542,27 @@ internal static class ActCommands
         return new NpcBuyAction([(tid, good.Index, count)], $"{count} × {good.Name ?? tid.ToString()}");
     }
 
+    // act make РЕЦЕПТ [ЧИСЛО]: рецепт камня из каталога подготовленных квестов (что выйдет — по цепочке); разговор начат (npc-hello)
+    private static GameAction? BuildMake(string[] args, WorldState w, ProfileData data, out string problem)
+    {
+        problem = "нужно: act make РЕЦЕПТ [ЧИСЛО] [--service 0xC] (рецепт — из prepared-quests.jsonc; сначала act npc-hello у алхимика)";
+        var numbers = args.TakeWhile(a => a != "--service").Select(a => int.TryParse(a, out var n) ? n : 0).Where(n => n > 0).ToList();
+        if (numbers.Count == 0)
+            return null;
+        var (recipe, count) = (numbers[0], numbers.Count > 1 ? numbers[1] : 1);
+        var chain = Notes.Core.Brain.Quests.PreparedQuests.Embedded.For(data.Id).Select(q => q.Craft).OfType<Notes.Core.Brain.Quests.StoneCraft>()
+            .SelectMany(c => c.Chains).FirstOrDefault(c => c.Recipes.Contains(recipe));
+        problem = $"рецепта {recipe} нет в каталоге подготовленных квестов сервера {data.Id}";
+        if (chain is null)
+            return null;
+        var at = chain.Recipes.ToList().IndexOf(recipe);
+        var (from, made) = (chain.Tids[at], chain.Tids[at + 1]);
+        int Have(uint tid) => w.Inventory.Where(i => i.Tid == tid).Sum(i => i.Count);
+        Console.WriteLine($"Изготовить: рецепт {recipe} ×{count}: из tid {from} (в сумке {Have(from)}) → tid {made} (в сумке {Have(made)}); " +
+                          $"свободных ячеек {w.InventorySlots - w.Inventory.Count}, деньги {w.Host.Money}");
+        return new NpcMakeItemAction(recipe, count, made);
+    }
+
     private static GameAction? BuildBank(bool put, string[] args, WorldState w, WorldReader reader, out string problem)
     {
         problem = "";
@@ -748,6 +775,9 @@ internal static class ActCommands
 
             case "buy":
                 return BuildBuy(args, w, out problem);
+
+            case "make":
+                return BuildMake(args, w, data, out problem);
 
             case "jump":
                 return new JumpAction();

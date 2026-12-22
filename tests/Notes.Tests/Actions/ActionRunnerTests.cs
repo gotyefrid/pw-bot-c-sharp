@@ -1130,6 +1130,7 @@ public class ActionRunnerTests
         public CallResult NpcReturnTask(int taskId, int choice = 0) => Slow();
         public CallResult NpcAcceptTask(int taskId) => Slow();
         public CallResult NpcLearnSkill(int skillId) => Slow();
+        public CallResult NpcMakeItem(int recipe, int count, int skill = 0) => Slow();
         public CallResult NpcTeleport(int index) => Slow();
         public CallResult TeleportRune(InventoryItem rune, int waypoint) => Slow();
         public CallResult TeamAssist(uint wid) => Slow();

@@ -87,6 +87,9 @@ public interface IGameActions
     /// <summary>Взять задание у NPC, с которым начат разговор.</summary>
     CallResult NpcAcceptTask(int taskId);
 
+    /// <summary>Изготовить у NPC, с которым начат разговор: рецепт <paramref name="recipe"/>, <paramref name="count"/> раз (навык <paramref name="skill"/>).</summary>
+    CallResult NpcMakeItem(int recipe, int count, int skill = 0);
+
     /// <summary>Можно ли взять задания сейчас (проверка игры): ответы в <see cref="CallResult.Values"/>, 0 — можно.</summary>
     CallResult QuestChecks(IReadOnlyList<int> taskIds);
 
