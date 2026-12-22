@@ -11,7 +11,7 @@ namespace Notes.App.Layout;
 /// <summary>
 /// «Окна игр» — отдельный модуль окна бота: главный клиент большой, остальные — живые превью на панели сбоку
 /// (<see cref="ThumbnailPanel"/>). Щелчок по превью — этот клиент встаёт на место главного и становится активным, прежний
-/// уходит за него и появляется на панели. Кроме клиентов PW — окна, добавленные вручную (другая игра, браузер); клиенты из
+/// возвращается в свою ячейку панели (у главного она пустая — остальные не переезжают). Кроме клиентов PW — окна, добавленные вручную (другая игра, браузер); клиенты из
 /// исключений модуль не трогает (<see cref="Exclusions"/>). Панель — не «поверх всех»: другое окно (браузер) её закрывает, а
 /// стало активным окно с панели — она выходит вперёд вместе с ним. Все окна
 /// стоят в одном месте друг под другом и не сворачиваются: превью свёрнутого окна Windows не рисует. Персонажей, ботов и игру не трогает — только окна. Настройки — layout.json.
@@ -31,6 +31,8 @@ public sealed class GameWindowsLayout : IDisposable
     // Активное окно в прошлый раз: панель выходит вперёд, только когда активным стало окно с панели, — один раз, не споря с другими
     private IntPtr _foreground;
     private List<Entry> _entries = new();
+    // Порядок ячеек панели: новое окно — в конец (PID у нового клиента бывает меньше, чем у открытых)
+    private readonly List<IntPtr> _order = new();
 
     /// <param name="folder">Папка бота: layout.json.</param>
     /// <param name="log">Куда писать (лог окна выбранной вкладки).</param>
@@ -118,6 +120,7 @@ public sealed class GameWindowsLayout : IDisposable
     {
         _timer.Stop();
         _placed.Clear();
+        _order.Clear();
         _main = IntPtr.Zero;
         _foreground = IntPtr.Zero;
         if (_panel is { } panel)
@@ -192,6 +195,9 @@ public sealed class GameWindowsLayout : IDisposable
 
         DropClosedExclusions();
         var entries = Entries();
+        _order.RemoveAll(w => entries.All(e => e.Window != w));
+        _order.AddRange(entries.Select(e => e.Window).Except(_order));
+        entries = entries.OrderBy(e => _order.IndexOf(e.Window)).ToList();
         _entries = entries;
         _placed.IntersectWith(entries.Select(w => w.Window));
         var foreground = ScreenWindows.Foreground();
@@ -212,8 +218,8 @@ public sealed class GameWindowsLayout : IDisposable
                 Place(entry);
         }
 
-        _panel.Display(entries.Where(w => w.Window != _main)
-            .Select(w => new ThumbnailItem(w.Window, w.Caption, ScreenWindows.IsMinimized(w.Window)))
+        _panel.Display(entries
+            .Select(w => new ThumbnailItem(w.Window, w.Caption, ScreenWindows.IsMinimized(w.Window), w.Window == _main))
             .ToList());
     }
 

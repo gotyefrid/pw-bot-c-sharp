@@ -10,8 +10,8 @@ using Notes.Core.Layout;
 
 namespace Notes.App.Layout;
 
-/// <summary>Превью на панели: окно клиента, подпись (ник), свёрнуто ли.</summary>
-public sealed record ThumbnailItem(IntPtr Window, string Caption, bool Minimized);
+/// <summary>Превью на панели: окно клиента, подпись (ник), свёрнуто ли, главное ли (тогда ячейка пустая).</summary>
+public sealed record ThumbnailItem(IntPtr Window, string Caption, bool Minimized, bool Main);
 
 /// <summary>
 /// Панель «Окна игр» сбоку экрана: сетка живых превью клиентов с ником под каждым. Картинку рисует Windows
@@ -79,7 +79,7 @@ public partial class ThumbnailPanel : Window
             ScreenWindows.BringToTop(_handle);
     }
 
-    /// <summary>Какие окна показать, по порядку. Те же окна — превью остаются, меняются только подписи.</summary>
+    /// <summary>Какие окна показать, по порядку. Те же окна — превью остаются, меняются только подписи и пустая ячейка.</summary>
     public void Display(IReadOnlyList<ThumbnailItem> items)
     {
         if (_handle == IntPtr.Zero)
@@ -92,9 +92,11 @@ public partial class ThumbnailPanel : Window
             if (!_slots.TryGetValue(item.Window, out var slot))
                 _slots[item.Window] = slot = NewSlot(item.Window);
             slot.Caption.Text = item.Minimized ? item.Caption + " · свёрнуто" : item.Caption;
+            // Hidden, а не Collapsed: место в сетке остаётся за окном
+            slot.Frame.Visibility = item.Main ? Visibility.Hidden : Visibility.Visible;
         }
 
-        Empty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        Empty.Visibility = items.All(i => i.Main) ? Visibility.Visible : Visibility.Collapsed;
         if (same)
         {
             UpdateThumbnails();
