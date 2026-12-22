@@ -168,4 +168,48 @@ public class ClientListTests
         }
         Assert.False(ClientLock.IsTaken(pid));
     }
+
+    private sealed class LiveSource : IClientSource
+    {
+        public Dictionary<int, string?> Clients { get; } = new();
+        public List<int> Read { get; } = [];
+
+        public IReadOnlyList<ClientProcess> FindProcesses() => Clients.Keys.Select(pid => new ClientProcess(pid, IntPtr.Zero, null)).ToList();
+
+        public string? ReadNick(int pid)
+        {
+            Read.Add(pid);
+            return Clients[pid];
+        }
+    }
+
+    // Запуск окна: ник клиента читает первая вкладка сервера; у другого сервера смещения другие — читает свой
+    [Fact]
+    public void StartNicks_ReadOncePerServer()
+    {
+        var source = new LiveSource { Clients = { [100] = "Лучница", [200] = "Воин" } };
+        var nicks = new StartNicks();
+
+        for (var tab = 0; tab < 6; tab++)
+            Assert.Equal(["Лучница", "Воин"], ClientList.Build(nicks.For("первый", source)).Select(c => c.Nick));
+        Assert.Equal([100, 200], source.Read);
+
+        ClientList.Build(nicks.For("второй", source));
+        Assert.Equal([100, 200, 100, 200], source.Read);
+    }
+
+    // Пока вкладки запускаются, один клиент закрыли, другой запустили, в третьем вошли в мир
+    [Fact]
+    public void StartNicks_ChangesDuringStart_Seen()
+    {
+        var source = new LiveSource { Clients = { [100] = "Лучница", [200] = null } };
+        var nicks = new StartNicks();
+        ClientList.Build(nicks.For("сервер", source));
+
+        source.Clients.Remove(100);
+        source.Clients[200] = "Воин";
+        source.Clients[300] = "Жрица";
+
+        Assert.Equal([(200, "Воин"), (300, "Жрица")], ClientList.Build(nicks.For("сервер", source)).Select(c => (c.Pid, c.Nick)));
+    }
 }

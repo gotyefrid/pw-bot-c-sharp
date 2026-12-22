@@ -224,14 +224,25 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         _log.Info("Запущено");
     }
 
+    // Только на время StartUp: ⟳ и всё, что позже, читают клиентов сами
+    private StartNicks? _startNicks;
+
     /// <summary>
     /// Первое обновление списка клиентов — отдельно от конструктора: окно зовёт это по Loaded, когда оно уже показано.
     /// Вкладка из прошлого запуска (tabs.json) и клиент её персонажа запущен и свободен — подключиться к нему (бот не
-    /// стартует); иначе только заполнить список.
+    /// стартует); иначе только заполнить список. <paramref name="nicks"/> — ники, прочитанные другими вкладками окна.
     /// </summary>
-    public void StartUp()
+    public void StartUp(StartNicks nicks)
     {
-        RefreshClients();
+        _startNicks = nicks;
+        try
+        {
+            RefreshClients();
+        }
+        finally
+        {
+            _startNicks = null;
+        }
         if (_wanted is { } nick && SelectedClient is { } client && client.Nick == nick && !ClientLock.IsTaken(client.Pid))
         {
             _connectionLog.Info($"{nick}: вкладка из прошлого запуска — подключаюсь");
@@ -1172,7 +1183,9 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         // Подсказка и её кнопки — про прежний список: после обновления там может быть выбран уже другой клиент
         ClearHint();
         var keep = _selectedClient?.Pid;
-        var source = new SystemClientSource(_profile.Data);
+        IClientSource source = new SystemClientSource(_profile.Data);
+        if (_startNicks is { } nicks)
+            source = nicks.For(_profile.Id, source);
         var processes = source.FindProcesses();
         var game = Patch.GamePath;
         var clients = ClientList.Build(source, processes, game);

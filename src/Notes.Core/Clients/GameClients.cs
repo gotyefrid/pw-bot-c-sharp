@@ -132,3 +132,30 @@ public sealed class SystemClientSource(ProfileData profile) : IClientSource
         }
     }
 }
+
+/// <summary>
+/// Ники клиентов на время запуска окна: первая вкладка их читает (каждый — поиск адресов в памяти клиента), остальные вкладки
+/// того же сервера берут готовые. Процессы — каждый раз свежие, непрочитанный ник не запоминается: клиент, который запустили,
+/// закрыли или в который вошли, пока окно запускается, не теряется.
+/// </summary>
+public sealed class StartNicks
+{
+    private readonly Dictionary<(string Server, int Pid), string> _nicks = new();
+
+    /// <summary>Источник для вкладки сервера <paramref name="server"/> поверх <paramref name="source"/>.</summary>
+    public IClientSource For(string server, IClientSource source) => new Source(_nicks, server, source);
+
+    private sealed class Source(Dictionary<(string Server, int Pid), string> nicks, string server, IClientSource source) : IClientSource
+    {
+        public IReadOnlyList<ClientProcess> FindProcesses() => source.FindProcesses();
+
+        public string? ReadNick(int pid)
+        {
+            if (nicks.TryGetValue((server, pid), out var known))
+                return known;
+            if (source.ReadNick(pid) is not { } nick)
+                return null;
+            return nicks[(server, pid)] = nick;
+        }
+    }
+}

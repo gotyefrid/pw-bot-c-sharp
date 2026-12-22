@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using Notes.App.Mvvm;
+using Notes.Core.Clients;
 using Notes.Core.Control;
 using Notes.Core.Brain.Group;
 using Notes.Core.Brain.Team;
@@ -171,8 +172,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>Окно показано: первые списки клиентов во вкладках, вкладки прошлого запуска подключаются к своим.</summary>
     public void StartUp()
     {
+        var nicks = new StartNicks();
         foreach (var tab in Tabs)
-            tab.StartUp();
+            tab.StartUp(nicks);
         _commands.Start();
         StartControl();
     }
@@ -262,7 +264,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         var tab = New(null);
         Selected = tab;
-        tab.StartUp();
+        tab.StartUp(new StartNicks());
     }
 
     private void CloseTab(CharacterTab? tab)
