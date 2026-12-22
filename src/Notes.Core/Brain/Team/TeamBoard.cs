@@ -168,8 +168,8 @@ public sealed class TeamBoard
     // Сборы участников для автосбора группы и когда положены
     private readonly Dictionary<string, (MemberFill Fill, DateTime At)> _fills = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Сбор участника для автосбора группы живёт столько: кладут его, когда очередь группы кончилась.</summary>
-    public static readonly TimeSpan FillFresh = TimeSpan.FromSeconds(30);
+    /// <summary>Сбор участника для автосбора группы живёт столько: кладут его, когда очередь группы кончилась (ждут сборы до 30 с).</summary>
+    public static readonly TimeSpan FillFresh = TimeSpan.FromSeconds(60);
 
     public void Publish(QuestFacts facts)
     {

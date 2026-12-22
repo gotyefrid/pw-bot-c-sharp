@@ -1069,4 +1069,52 @@ public class QuestBehaviorTeamTests
         Assert.Empty(queue.State.Rows);
         Assert.Empty(queue.Dropped);
     }
+
+    // Автосбор группы ждёт сборы всех, у кого бот запущен, до 30 с; не дождался — собирает из тех, что есть, и пишет, кого не дождался
+    private QuestQueue AutoGatherTwo(bool betaLate)
+    {
+        var queue = GroupQueue();
+        (_autoGather, _waitMinutes, _wholeGroup) = (true, 0, true);
+        Group(["Альфа", "Бета"]);
+        foreach (var m in new[] { Add("Альфа", 0x100, Spot, quest: false), Add("Бета", 0x200, Spot, quest: false) })
+        {
+            m.World.QuestsDone = [];
+            m.World.AvailableQuests = [KillMoths() with { GiverNpc = Elder }];
+            _groups.Report(m.World.Name, true);
+        }
+        if (betaLate)
+            _paused.Add("Бета");
+        return queue;
+    }
+
+    [Fact]
+    public void Queue_Group_AutoGather_WaitsForRunningMembers_ThenSaysWhoIsLate()
+    {
+        var queue = AutoGatherTwo(betaLate: true);
+        for (var i = 0; i < 20; i++)
+            Round(1);
+        Assert.Empty(queue.State.Rows);
+
+        // Вход в задания (10 с), «смотрю, что дальше» (5 с) и ожидание сборов (30 с)
+        for (var i = 0; i < 40 && queue.State.Rows.Count == 0; i++)
+            Round(1);
+        Assert.Equal([1204], queue.State.Rows.Select(r => r.Id));
+        Assert.Equal(["Бета"], queue.Gathered!.Late);
+        Assert.Equal("Собрано строк: 1; не дождался сборов: Бета", QuestAutoFill.Text(queue.Gathered));
+    }
+
+    [Fact]
+    public void Queue_Group_AutoGather_LateMemberWaitedFor()
+    {
+        var queue = AutoGatherTwo(betaLate: true);
+        for (var i = 0; i < 15; i++)
+            Round(1);
+        Assert.Empty(queue.State.Rows);
+        _paused.Clear();
+        for (var i = 0; i < 10 && queue.State.Rows.Count == 0; i++)
+            Round(1);
+
+        Assert.Equal([1204], queue.State.Rows.Select(r => r.Id));
+        Assert.Empty(queue.Gathered!.Late);
+    }
 }

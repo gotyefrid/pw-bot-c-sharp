@@ -48,6 +48,8 @@ public sealed partial class QuestBehavior
     // ждёт разрыв 5 с, прежде чем остановить бота: «пропало» засчитываем с запасом
     private static readonly TimeSpan JournalGone = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan QueueIdleWait = TimeSpan.FromSeconds(5);
+    // Автосбор группы ждёт сборы участников с запущенным ботом не дольше: потом собирает из тех, что есть
+    private static readonly TimeSpan FillWait = TimeSpan.FromSeconds(30);
     // В этом запуске в очереди были строки: её конец — повод написать в Telegram (пустая при «Старт» — нет)
     private bool _queueHadRows;
     // Сделанный выбор этого хода (сданные и взятые) — для цепочек автосбора
@@ -364,6 +366,15 @@ public sealed partial class QuestBehavior
         }
         if (gathered && group is not null)
         {
+            // Сборы всех, у кого бот запущен, — ждём до FillWait: иначе «мал уровень» и «только общие» посчитаются без них
+            var fills = _team!.Fills(_groups!.Members(group).Select(m => m.Nick), c.Now);
+            var late = _groups.Members(group).Where(m => m.Started && fills.All(f => !string.Equals(f.Nick, m.Nick, StringComparison.OrdinalIgnoreCase)))
+                .Select(m => m.Nick).ToList();
+            if (late.Count > 0 && c.Now - _queueIdleSince < QueueIdleWait + FillWait)
+            {
+                Status = $"очередь группы: жду, что соберут {string.Join(", ", late)}";
+                return false;
+            }
             if (!run.Queue.TryStartGather())
             {
                 Status = "очередь группы: собирает другой участник";
@@ -371,7 +382,7 @@ public sealed partial class QuestBehavior
             }
             try
             {
-                GatherGroup(c, run.Queue, group);
+                GatherGroup(c, run.Queue, group, late);
             }
             finally
             {
@@ -435,11 +446,13 @@ public sealed partial class QuestBehavior
 
     // Автосбор группы: сборы участников со свежими сборами на табло (бот которого стоит — не в счёт) — в одну очередь по «Заданиям
     // группы»; итог — в лог
-    private void GatherGroup(BrainContext c, QuestQueue queue, string group)
+    private void GatherGroup(BrainContext c, QuestQueue queue, string group, IReadOnlyList<string> late)
     {
         var fills = _team!.Fills(_groups!.Members(group).Select(m => m.Nick), c.Now);
         var fill = QuestAutoFill.Merge(fills, _groups.ScopeOf(group), Card);
         QuestAutoFill.Gather(queue, fill, QuestQueue.LinksOf(_guide.Chains?.Invoke(), c.World.Host.Class, _chosen), LinkTitle, c.Now);
+        if (late.Count > 0)
+            queue.Gathered = queue.Gathered! with { Late = late };
         c.Log.Info($"Группа {group}: {QuestAutoFill.Text(queue.Gathered!)} (сборы: {string.Join(", ", fills.Select(f => f.Nick))})");
     }
 

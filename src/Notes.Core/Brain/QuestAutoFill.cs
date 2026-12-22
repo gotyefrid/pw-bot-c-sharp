@@ -35,6 +35,9 @@ public sealed record QuestGather(DateTime At, int Added, IReadOnlyList<QuestSkip
 {
     /// <summary>Собрать не вышло (ошибка фонового сбора) — почему; строк он не добавил.</summary>
     public string? Error { get; init; }
+
+    /// <summary>Автосбор группы: чьих сборов не дождался (собрал из тех, что были).</summary>
+    public IReadOnlyList<string> Late { get; init; } = [];
 }
 
 /// <summary>
@@ -171,6 +174,7 @@ public static class QuestAutoFill
         var why = gather.Skipped.GroupBy(s => Key(s.Why))
             .Select(g => $"{g.Key} — {g.Count()}").ToList();
         return (gather.Added > 0 ? $"Собрано строк: {gather.Added}" : "Собрать нечего")
-               + (why.Count > 0 ? $"; не взяты: {string.Join(", ", why)}" : "");
+               + (why.Count > 0 ? $"; не взяты: {string.Join(", ", why)}" : "")
+               + (gather.Late.Count > 0 ? $"; не дождался сборов: {string.Join(", ", gather.Late)}" : "");
     }
 }
