@@ -644,4 +644,62 @@ public class QuestBehaviorQueueTests
         Assert.Null(_queue.Gathered);
         Assert.Empty(_alerts);
     }
+
+    // Ночной запуск: пустая при «Старт», галка — бот собрал; игрок «Очистил» на ходу — сдать готовое и встать, а не собирать снова
+    [Fact]
+    public void Started_empty_with_auto_gather_then_cleared_by_player_stops()
+    {
+        _settings.Quests.AutoGather = true;
+        _world.AvailableQuests = [Talk(50, Elder), Talk(60, Guard)];
+        for (var i = 0; i < 8; i++)
+            Tick(1);
+        var first = _queue.Gathered!;
+        Assert.Equal(2, first.Added);
+
+        _queue.Clear();
+        for (var i = 0; i < 8; i++)
+            Tick(1);
+
+        Assert.Equal("Очередь убрана — готовое сдано, останавливаюсь", _stopped);
+        Assert.Same(first, _queue.Gathered);
+        Assert.Empty(_alerts);
+    }
+
+    // Пустая при «Старт», галка: собранная очередь кончилась сама — собирает снова (собрать нечего — стоп)
+    [Fact]
+    public void Started_empty_with_auto_gather_gathers_again_when_queue_ends_by_itself()
+    {
+        _settings.Quests.AutoGather = true;
+        _world.AvailableQuests = [Talk(50, Elder)];
+        for (var i = 0; i < 8; i++)
+            Tick(1);
+        var first = _queue.Gathered!;
+        Assert.Equal([50], _queue.State.Rows.Select(r => r.Id));
+
+        // Сдано — строка уходит сама; нового нет — новый сбор, собрать нечего, стоп с итогом
+        _world.AvailableQuests = [];
+        _world.QuestsDone = [new QuestDone(50, false)];
+        for (var i = 0; i < 10; i++)
+            Tick(1);
+
+        Assert.NotSame(first, _queue.Gathered);
+        Assert.StartsWith("Очередь пройдена: сделано строк 1", _stopped);
+        Assert.Contains("Собрать нечего", _stopped);
+    }
+
+    // Очередь очистили до «Старт» (признак «убрал игрок» остался), галка: при «Старт» — первый сбор
+    [Fact]
+    public void Cleared_before_start_with_auto_gather_gathers_first_time()
+    {
+        _settings.Quests.AutoGather = true;
+        Add(50);
+        _queue.Clear();
+        _world.AvailableQuests = [Talk(50, Elder), Talk(60, Guard)];
+
+        for (var i = 0; i < 8; i++)
+            Tick(1);
+
+        Assert.Equal([50, 60], _queue.State.Rows.Select(r => r.Id));
+        Assert.Null(_stopped);
+    }
 }
