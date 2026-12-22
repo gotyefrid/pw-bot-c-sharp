@@ -403,6 +403,11 @@ public sealed class AirDrive : IDrive
 
         if (Collect(now, at, host) is { } failed)
             return failed;
+        // Долетел до конца пути «поиск не уложился» (до лучшего места), а поиск и отсюда не укладывается — лётом не долететь: поведение
+        // сядет и пойдёт пешком (сетка на земле знает входы), а не висеть здесь до шести застреваний
+        if (_route is { Status: NavRouteStatus.TooLong } partial && _next >= partial.Points.Count - 1
+            && at.DistanceTo(partial.Points[partial.Points.Count - 1].At) <= PointReached)
+            return Finish(DriveStatus.Failed, $"не долететь: {partial.Reason}", host);
         Plan(now, at);
         if (_route is null)
         {
@@ -550,8 +555,10 @@ public sealed class AirDrive : IDrive
         var straight = _status == DriveStatus.Direct && _map is not null;
         if (!route.HasPath)
             return _route is null || _planRetarget || straight ? Finish(DriveStatus.Failed, $"не долететь: {route.Reason}", host) : null;
-        // Путь к той же цели — новый, только если заметно дешевле; к сдвинутой — всегда
-        if (_route is not null && !_planRetarget && !straight && old is { } cost && route.Cost > cost * (1 - BetterShare) - BetterBy)
+        // Путь к той же цели — новый, только если заметно дешевле; к сдвинутой — всегда; до самой цели вместо пути до лучшего места
+        // («не уложился», «ближе нельзя») — тоже всегда: остаток старого до его конца короткий и всегда дешевле
+        if (_route is not null && !_planRetarget && !straight && old is { } cost && route.Cost > cost * (1 - BetterShare) - BetterBy
+            && !(route.Status == NavRouteStatus.Found && _route.Status != NavRouteStatus.Found))
             return null;
         var quiet = _route is not null && _planRetarget && !straight;
         var first = _route is null || straight;

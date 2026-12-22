@@ -1144,6 +1144,33 @@ public class AirDriveTests
     }
 
     [Fact]
+    public void EndOfTooLongRouteFailsAtOnceInsteadOfHanging()
+    {
+        // Поиск не уложился (предел кубов мал для обхода стены): путь до лучшего места. Долетел до него, а поиск отсюда снова не
+        // укладывается — «не долететь» сразу (поведение сядет и пойдёт пешком), а не висеть до шести застреваний
+        var body = new AirBody(new Position(-40, 210, 0), 200) { Flying = true };
+        var drive = new AirDrive(Nav(Bricks.Box(-1, -30, 195, 1, 30, 240)), Bricks.Flat(200), new Position(40, 210, 0),
+            new DriveOptions { Air = new AirCosts { MaxCells = 300 } }, background: false);
+        var (state, _, _, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Failed, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.Contains("не уложился", state.Reason);
+        Assert.DoesNotContain("Застрял", log);
+    }
+
+    [Fact]
+    public void FullRouteFoundOnTheWayReplacesTooLongOne()
+    {
+        // От начала (100 м до стены) поиск не уложился — путь до лучшего места у стены; с 40 м уже укладывается: полный путь берётся,
+        // хоть и дороже короткого остатка до того места, — долетел, а не «не долететь» у стены
+        var body = new AirBody(new Position(-100, 210, 0), 200) { Flying = true };
+        var drive = new AirDrive(Nav(Bricks.Box(-1, -30, 195, 1, 30, 240)), Bricks.Flat(200), new Position(40, 210, 0),
+            new DriveOptions { Air = new AirCosts { MaxCells = 8000 } }, background: false);
+        var (state, _, _, log) = Go(drive, body, 90);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.Contains("не уложился", log);
+    }
+
+    [Fact]
     public void StuckPlaceIsAvoidedByNextFlightToo()
     {
         // Поход кончился «застрял», поведение начинает новый с той же картой — он сразу обходит место
