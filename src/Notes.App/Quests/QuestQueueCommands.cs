@@ -32,7 +32,38 @@ internal static class QuestQueueCommands
 
         // Есть в игре: карточка или полная таблица (задания, которые выдаёт сервер, карточкой по номеру не находятся)
         bool Known(int id) => conn?.QuestCard(id) is not null || chains?.Exists(id) == true;
-        var reply = QuestQueueCommand.Run(request, QuestQueues.Shared.OfCharacter(tab.Remembered.Server, nick), links, Title, Known, DateTime.UtcNow);
+        var queue = QuestQueues.Shared.OfCharacter(tab.Remembered.Server, nick);
+
+        // «Собрать автоматически»: план по взятым и «Доступным» игры (без правил игрока — причины пропуска покажем), в конец очереди
+        string Gather()
+        {
+            if (conn is null || world?.Quests is not { } taken)
+                throw new ControlException("Журнал заданий ещё не прочитан — подождите пару секунд");
+            var plan = QuestPlanner.Plan(world, taken, world.AvailableQuests ?? [], conn.QuestCard, conn.QuestPlaces, world.Host.Position);
+            var rules = tab.Settings.Quests;
+            var fill = QuestAutoFill.Fill(plan,
+                q => QuestAutoFill.Why(q, rules, conn.QuestCard(q.Id) is { } card ? conn.Where(card) : null,
+                    queue.Stuck.TryGetValue(q.Id, out var stuck) && stuck.Until is null),
+                id => links(new QuestQueueRow(id, true)), queue.State.Rows.SelectMany(links).ToHashSet(),
+                id => taken.FirstOrDefault(q => q.Id == id));
+            QuestAutoFill.Gather(queue, fill, links, Title, DateTime.UtcNow);
+            return QuestAutoFill.Text(queue.Gathered!);
+        }
+
+        // Галка «собирать автоматически по окончании» — в настройках персонажа, как правка в окне
+        string Auto(bool on)
+        {
+            if (!tab.HasOwnSettings)
+                throw new ControlException("Клиент персонажа в этом запуске окна ещё не подключался — его настройки окно не открыло");
+            if (tab.Settings.Quests.AutoGather != on)
+            {
+                tab.Settings.Quests.AutoGather = on;
+                tab.SettingsChangedOutside();
+            }
+            return on ? "По окончании очереди — собирать новую автоматически" : "По окончании очереди — сдать готовое и остановиться";
+        }
+
+        var reply = QuestQueueCommand.Run(request, queue, links, Title, Known, DateTime.UtcNow, Gather, Auto);
         if (reply["done"] is { } done)
             tab.WindowLog.Info($"{who}: {done}");
         if (asked && chains is null)

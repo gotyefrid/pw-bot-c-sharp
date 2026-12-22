@@ -70,4 +70,22 @@ public class QuestQueueCommandTests
         Assert.Equal("Очередь очищена", (string?)Run("""{"do":"clear"}""")["done"]);
         Assert.Empty(_queue.State.Rows);
     }
+
+    [Fact]
+    public void Gather_and_auto_go_to_their_handlers_and_reply_shows_last_gather()
+    {
+        var asked = new List<string>();
+        JObject Go(string json) => QuestQueueCommand.Run(JObject.Parse(json), _queue, Links, id => $"«{id}»", _ => true, Now,
+            () => { asked.Add("gather"); _queue.Gathered = new QuestGather(Now, 0, [new QuestSkip(20, "«20»", "место неизвестно")]); return "Собрать нечего"; },
+            on => { asked.Add("auto " + on); return "ok"; });
+
+        var reply = Go("""{"do":"gather"}""");
+        Go("""{"do":"auto","on":true}""");
+
+        Assert.Equal(["gather", "auto True"], asked);
+        Assert.Equal("Собрать нечего", (string?)reply["done"]);
+        Assert.Equal("место неизвестно", (string?)reply["gathered"]!["skipped"]![0]!["why"]);
+        Assert.Throws<ControlException>(() => Run("""{"do":"gather"}"""));
+        Assert.Throws<ControlException>(() => Go("""{"do":"auto"}"""));
+    }
 }

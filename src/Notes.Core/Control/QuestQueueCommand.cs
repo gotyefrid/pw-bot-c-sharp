@@ -8,9 +8,10 @@ namespace Notes.Core.Control;
 
 /// <summary>
 /// Протокол команды очереди заданий (<c>quest_queue</c>): запрос → действие над <see cref="QuestQueue"/>, ответ — очередь. Запрос:
-/// <c>do</c> (add | remove | move | first | retry | clear; нет — только показать), <c>id</c> — задание, у add — <c>chain</c> (по
-/// умолчанию true: вся цепочка), у move — <c>before</c> (перед строкой какого задания; нет — в конец). Ответ: <c>done</c> (что сделано),
-/// <c>rows</c> — строки по порядку (звенья, заметка бота, застрявшее), <c>doneCount</c> — сколько строк сделано.
+/// <c>do</c> (add | remove | move | first | retry | clear | gather | auto; нет — только показать), <c>id</c> — задание, у add —
+/// <c>chain</c> (по умолчанию true: вся цепочка), у move — <c>before</c> (перед строкой какого задания; нет — в конец), у auto — <c>on</c>
+/// («собирать автоматически по окончании»). Ответ: <c>done</c> (что сделано), <c>rows</c> — строки по порядку (звенья, заметка бота,
+/// застрявшее), <c>doneCount</c> — сколько строк сделано, <c>gathered</c> — итог последнего автосбора (что не взято и почему).
 /// </summary>
 public static class QuestQueueCommand
 {
@@ -23,8 +24,10 @@ public static class QuestQueueCommand
     /// <param name="links">Звенья строки сейчас (<see cref="QuestQueue.LinksOf"/>).</param>
     /// <param name="title">Название задания для ответа и лога.</param>
     /// <param name="known">Такое задание есть в игре (добавлять можно только его).</param>
+    /// <param name="gather">«Собрать автоматически» (нет — на этом месте не умеем: отказ); текст итога.</param>
+    /// <param name="auto">Галка «собирать автоматически по окончании»; текст итога.</param>
     public static JObject Run(JObject request, QuestQueue queue, Func<QuestQueueRow, IReadOnlyList<int>> links, Func<int, string> title,
-        Func<int, bool> known, DateTime now)
+        Func<int, bool> known, DateTime now, Func<string>? gather = null, Func<bool, string>? auto = null)
     {
         var what = request["do"] is { Type: not JTokenType.Null } token
             ? token.Type == JTokenType.String ? (string)token! : throw new ControlException("Не понял команду")
@@ -39,7 +42,9 @@ public static class QuestQueueCommand
             "first" => queue.First(Id(request), links, title),
             "retry" => queue.Retry(Id(request), links, title),
             "clear" => queue.Clear(),
-            _ => throw new ControlException("Не понял команду: do — add, remove, move, first, retry или clear"),
+            "gather" => (gather ?? throw new ControlException("Собрать автоматически здесь нельзя"))(),
+            "auto" => (auto ?? throw new ControlException("Галку автосбора здесь не поставить"))(Flag(request, "on") ?? throw new ControlException("on — true или false")),
+            _ => throw new ControlException("Не понял команду: do — add, remove, move, first, retry, clear, gather или auto"),
         };
         var reply = View(queue, links, title, now);
         if (done is not null)
@@ -63,6 +68,14 @@ public static class QuestQueueCommand
                 ["note"] = notes.TryGetValue(row.Id, out var note) ? note : null,
             })),
             ["doneCount"] = queue.DoneCount,
+            ["gathered"] = queue.Gathered is { } g
+                ? new JObject
+                {
+                    ["text"] = QuestAutoFill.Text(g),
+                    ["at"] = g.At.ToLocalTime().ToString("HH:mm"),
+                    ["skipped"] = new JArray(g.Skipped.Select(s => new JObject { ["id"] = s.Id, ["name"] = s.Name, ["why"] = s.Why })),
+                }
+                : null,
         };
     }
 
