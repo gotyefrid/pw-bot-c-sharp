@@ -186,7 +186,8 @@ public sealed record TeamChoice(IReadOnlyList<TeamCandidate> Queue, IReadOnlyLis
 public static class TeamPlanner
 {
     // Коды проверки игры «можно взять» (QuestRefusals): журнал полон, уже сдано, мал уровень, уровень выше, не сданы предыдущие
-    private const uint JournalFull = 4, JournalFull2 = 5, Handed = 6, YoungLevel = 7, OldLevel = 8, NotYet = 15;
+    private const uint JournalFull = 4, JournalFull2 = 5, Handed = 6, YoungLevel = 7, OldLevel = 8;
+    internal const uint NotYet = 15;
 
     /// <param name="queued">У группы очередь: порядок — идёт время, 5 готовых, место в очереди; «Задания группы» и «мал уровень»
     /// строку не отсеивают (они — для автосбора), младший помогает.</param>

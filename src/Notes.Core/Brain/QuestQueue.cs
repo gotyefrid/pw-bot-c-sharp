@@ -16,6 +16,12 @@ public sealed record QuestQueueRow(int Id, bool Chain);
 public sealed record QuestQueueState(IReadOnlyList<QuestQueueRow> Rows, int Version)
 {
     public static readonly QuestQueueState Empty = new([], 0);
+
+    /// <summary>
+    /// Счётчик правок состава и порядка: добавить, убрать, перенести, повторить, очистить (автосбор — тоже). Строку, которую бот сделал и
+    /// закрыл сам, не считает: по нему группа бросает начатый шаг и выбирает заново.
+    /// </summary>
+    public int Edits { get; init; }
 }
 
 /// <summary>«Повторить» или «сделать первым»: номер команды (растёт) и с каких звеньев снять отсрочки.</summary>
@@ -68,10 +74,14 @@ public sealed class QuestQueue
     /// <summary>Звено застряло и время повтора ещё не пришло (или повтор только по «Повторить»).</summary>
     public bool IsStuck(int id, DateTime now) => _stuck.TryGetValue(id, out var s) && (s.Until is null || now < s.Until);
 
-    /// <summary>Звено застряло ещё раз: повтор через <see cref="StuckRetry"/>, с <see cref="StuckTries"/>-го раза — только по «Повторить».</summary>
-    public QuestStuck MarkStuck(int id, string why, DateTime now)
+    /// <summary>
+    /// Звено застряло ещё раз: повтор через <see cref="StuckRetry"/>, с <see cref="StuckTries"/>-го раза — только по «Повторить».
+    /// <paramref name="once"/> — уже застрявшее ещё раз не считать: одно и то же отмечают несколько участников группы.
+    /// </summary>
+    public QuestStuck MarkStuck(int id, string why, DateTime now, bool once = false)
         => _stuck.AddOrUpdate(id, _ => new QuestStuck(why, now + StuckRetry, 1),
-            (_, was) => was.Tries + 1 is var tries && tries >= StuckTries ? new QuestStuck(why, null, tries) : new QuestStuck(why, now + StuckRetry, tries));
+            (_, was) => once && (was.Until is null || now < was.Until) ? was
+                : was.Tries + 1 is var tries && tries >= StuckTries ? new QuestStuck(why, null, tries) : new QuestStuck(why, now + StuckRetry, tries));
 
     private QuestGather? _gathered;
     private volatile bool _emptiedByPlayer;
@@ -256,7 +266,7 @@ public sealed class QuestQueue
             if (!State.Rows.Contains(row))
                 return;
             Interlocked.Increment(ref _done);
-            Set(State.Rows.Where(r => r != row).ToList());
+            Set(State.Rows.Where(r => r != row).ToList(), edit: false);
             _emptiedByPlayer = false;
         }
     }
@@ -279,7 +289,8 @@ public sealed class QuestQueue
         Volatile.Write(ref _retried, new QuestRetry(Retried.Serial + 1, ids.ToList()));
     }
 
-    private void Set(IReadOnlyList<QuestQueueRow> rows) => Volatile.Write(ref _state, new QuestQueueState(rows, State.Version + 1));
+    private void Set(IReadOnlyList<QuestQueueRow> rows, bool edit = true)
+        => Volatile.Write(ref _state, new QuestQueueState(rows, State.Version + 1) { Edits = State.Edits + (edit ? 1 : 0) });
 
     private static string Plural(int n) => (n % 10, n % 100) switch
     {

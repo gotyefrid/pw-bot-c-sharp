@@ -28,8 +28,17 @@ public sealed record TeamTask(string Group, TeamCandidate Candidate, Position At
     public DateTime Asked { get; init; } = Since;
     public DateTime? ArrivedSince { get; init; }
 
-    /// <summary>Версия очереди группы, при которой шаг выбран (<see cref="QuestQueueState.Version"/>); null — очереди нет.</summary>
+    /// <summary>Правка очереди группы игроком, при которой шаг выбран (<see cref="QuestQueueState.Edits"/>); null — очереди нет.</summary>
     public int? Queue { get; init; }
+
+    /// <summary>Строки очереди (номера заданий по порядку), по которым у шага место <see cref="TeamStep.Queue"/>; null — не знаем.</summary>
+    public IReadOnlyList<int>? RowIds { get; init; }
+
+    /// <summary>Кто эту правку ещё не посчитал (<see cref="QuestFacts.Edits"/>): посчитает — шаг выбирается ещё раз.</summary>
+    public IReadOnlyList<string> Behind { get; init; } = [];
+
+    /// <summary>С какого времени начатого шага нет среди шагов группы (мигнул или его правда больше нет); null — есть.</summary>
+    public DateTime? GoneSince { get; init; }
 
     /// <summary>Мобы цели, которых за время шага «выполнить» не хватало хоть кому-то (tid): следующим — другое задание на них же.</summary>
     public IReadOnlyCollection<int> Mobs { get; init; } = [];
@@ -98,6 +107,18 @@ public sealed class TeamBoard
 
     /// <summary>Делать нечего, кроме роста уровня младших, — столько подряд, и группа останавливается (снимки вкладок расходятся на миг).</summary>
     public static readonly TimeSpan StuckWait = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// С очередью: начатый шаг пропал или откатился, а закончили его не все — держим его столько подряд. Отметка у одного мигает (игра
+    /// ответила не то, подзадание ещё не пришло), а новый шаг группа уже не бросит. Дольше — причина настоящая, уходят все.
+    /// </summary>
+    public static readonly TimeSpan GoneWait = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// Звено цепочки закончили все, а следующего у кого-то ещё нет (игра даёт или выдаёт его не сразу) — ждём его столько, а не уходим к
+    /// другой строке. Один раз на звено: дальше группа берётся за другой шаг.
+    /// </summary>
+    public static readonly TimeSpan NextLinkWait = TimeSpan.FromSeconds(8);
 
     /// <summary>
     /// На «Старт группы» боты входят в задания не разом: кого в этом запуске ещё не было среди участников, столько от начала запуска не
@@ -230,12 +251,13 @@ public sealed class TeamBoard
     /// Выпавшие — <paramref name="absent"/> (у кого свежих фактов нет) и погибшие (факты свежие, но мёртв): их ждём
     /// <paramref name="wait"/> с того, как выпали, — начатый шаг доделываем, новый не начинаем (<see cref="Hold"/>).
     /// <paramref name="scope"/> — «Задания группы»: какие задания группа делает (начатые группой — до конца).
-    /// <paramref name="queue"/> — версия очереди группы (null — очереди нет): шаг выбирается по ней (<see cref="TeamPlanner.Choose"/>),
-    /// начатый меняется на другой только с новой версией (игрок поправил очередь) или ради лимита времени — не из-за попутного; счётчики
+    /// <paramref name="queue"/> — счётчик правок очереди группы игроком (null — очереди нет), <paramref name="rows"/> — её строки сейчас: шаг выбирается по ней (<see cref="TeamPlanner.Choose"/>),
+    /// начатый, если пропал, держится ещё <see cref="GoneWait"/>, а меняется на другой только с новой правкой игрока (строка, которую бот закрыл сам, — не правка) или ради лимита времени — не из-за попутного; счётчики
     /// встали второй раз — не стоп группы, а <see cref="TakeStalled"/>.
     /// </summary>
     public TeamTask? Step(string group, IReadOnlyList<QuestFacts> members, int gather, DateTime now,
-        IReadOnlyList<TeamAbsent>? absent = null, TimeSpan wait = default, TeamScope scope = TeamScope.Any, int? queue = null)
+        IReadOnlyList<TeamAbsent>? absent = null, TimeSpan wait = default, TeamScope scope = TeamScope.Any, int? queue = null,
+        IReadOnlyList<int>? rows = null)
     {
         lock (_lock)
         {
@@ -251,7 +273,7 @@ public sealed class TeamBoard
             run.Last = now;
             run.Seen.UnionWith(members.Select(m => m.Nick));
             var joining = now - run.Start < StartGrace ? (absent ?? []).Where(a => !run.Seen.Contains(a.Nick)).Select(a => a.Nick).ToList() : [];
-            members = members.Where(m => m.Alive).ToList();
+            members = members.Where(m => m.Alive).Select(m => rows is null ? m : m.InRows(rows)).ToList();
             var stalled = Stall(group, now, queue is not null);
             if (!_started.TryGetValue(group, out var started))
                 _started[group] = started = [];
@@ -301,12 +323,27 @@ public sealed class TeamBoard
             var top = choice?.Step;
             var same = task is null || choice is null ? null
                 : choice.Queue.FirstOrDefault(q => q.Step.Root == task.Step.Root && TeamStep.Compare(q.Step, task.Step) == 0);
-            // Игрок поправил очередь — шаг выбираем заново (тот же сверху — держим)
-            var moved = queue is not null && task is not null && task.Queue != queue;
+            // Игрок поправил очередь — шаг выбираем заново (тот же сверху — держим); и ещё раз, когда правку посчитает тот, кто отстал
+            // (говорил с NPC): до того его шагов по новому порядку на табло нет
+            if (task?.Queue > queue)
+                queue = task.Queue;
+            var behind = (task?.Queue == queue && task is not null ? task.Behind : members.Select(m => m.Nick))
+                .Where(n => members.All(m => !string.Equals(m.Nick, n, StringComparison.OrdinalIgnoreCase) || m.Edits < queue)).ToList();
+            var moved = queue is not null && task is not null && (task.Queue != queue || behind.Count < task.Behind.Count);
+            var coming = same is null && task is not null && waited.Count == 0 ? NextLinkComing(members, task, rows) : [];
             // Выпавших ждём — начатый шаг доделываем, на другой не меняем и новый не начинаем
             if (same is not null && (waited.Count > 0 || task!.Candidate.Hold || top == same
                                      || !moved && (top!.Row != TeamRow.Timed || same.Row == TeamRow.Timed)))
-                task = task! with { Candidate = same, Queue = queue, Mobs = task.Mobs.Union(same.Targets).ToList() };
+                task = task! with { Candidate = same, Queue = queue, RowIds = rows, Behind = behind, Mobs = task.Mobs.Union(same.Targets).ToList(), GoneSince = null };
+            else if (same is null && queue is not null && task is not null && choice is not null && !moved
+                     && (top?.Row != TeamRow.Timed || task.Candidate.Row == TeamRow.Timed)
+                     && (HandingIn(members, choice, task.Step) is var rest && rest
+                         || Unfinished(members, task.Step) && now - (task.GoneSince ?? now) < GoneWait
+                         || coming.Count > 0 && now - (task.GoneSince ?? now) < NextLinkWait))
+            {
+                task = task with { Candidate = task.Candidate with { Roles = TeamPlanner.Roles(members, task.Step) }, GoneSince = rest ? null : task.GoneSince ?? now };
+                _blocked[group] = choice.Blocked.Where(b => b.Root != task.Step.Root && !coming.Contains(b.Root)).ToList();
+            }
             else if (top is null || waited.Count > 0 || members.Count < 2)
             {
                 _tasks.Remove(group);
@@ -321,7 +358,7 @@ public sealed class TeamBoard
                 var next = queue is null || same is not null || task is null ? top
                     : task.Step.Kind == QuestStepKind.Do ? SameMobs(choice!, task.Mobs, top)
                     : AtNpc(choice!, task.At, top);
-                task = Start(group, next, members, now) with { Queue = queue };
+                task = Start(group, next, members, now) with { Queue = queue, RowIds = rows, Behind = behind };
                 started.Add(next.Step.Root);
             }
 
@@ -560,6 +597,51 @@ public sealed class TeamBoard
     {
         lock (_lock)
             return _blocked.TryGetValue(group, out var blocked) ? blocked : [];
+    }
+
+    // Начатая сдача, а кто-то не может (NPC не принял, сумка полна): остальные, кто готов, досдают, потом группа идёт дальше вместе. Кто-то
+    // откатился на более раннюю стадию — не тот случай: идём к его стадии
+    private static bool HandingIn(IReadOnlyList<QuestFacts> members, TeamChoice choice, TeamStep step)
+        => step.Kind == QuestStepKind.TurnIn && choice.Queue.All(c => c.Step.Root != step.Root)
+           && members.Any(m => m.StepOf(step.Root) is { Ready: true } s && TeamStep.Compare(s, step) == 0);
+
+    // Шаг, которого нет среди шагов группы, закончили не все: кто-то ещё на этой стадии или раньше; взято, а шага нет (у «взять» — уже
+    // сделано; засчитается само — не в счёт); ни в журнале, ни шага, а строка на нём и стоит. Кто-то отложил его сам (NPC не принял,
+    // не дойти) — это не миг: не ждём
+    private static bool Unfinished(IReadOnlyList<QuestFacts> members, TeamStep step)
+    {
+        var steps = members.Select(m => (Member: m, Step: m.StepOf(step.Root))).ToList();
+        if (steps.Any(x => x.Step?.Ready != true && x.Member.Held.Any(h => h.Id == step.Root || h.Id == (x.Step ?? step).Quest)))
+            return false;
+        return steps.Any(x => x.Step is { } s ? TeamStep.Compare(s, step) <= 0
+            : x.Member.Journal.Contains(step.Root) ? step.Kind != QuestStepKind.Take && !x.Member.Waits
+            : x.Member.Links?.Values.Any(l => l.Quest == step.Root) == true);
+    }
+
+    // Звено шага закончили, и строка у кого-то стоит уже на следующем, а шага по нему ещё нет: игра ответила «не сданы предыдущие» (сданное
+    // дошло не до всего) или пока ничего — вот-вот даст. Номера этих звеньев. Причина настоящая хоть у одного (отложил сам, другой отказ
+    // игры, развилка без выбора) — строку группа всё равно не начнёт: не ждём. «Уже взято» — вот-вот покажется в журнале; «никогда» — он
+    // только помогает: ждать остальных не мешает, а его самого не ждём
+    private static IReadOnlyCollection<int> NextLinkComing(IReadOnlyList<QuestFacts> members, TeamTask task, IReadOnlyList<int>? rows)
+    {
+        if (task.Step.Queue is not { } was)
+            return [];
+        var row = rows is not null && task.RowIds is { } ids ? rows.ToList().IndexOf(ids[was]) : was;
+        var coming = new HashSet<int>();
+        foreach (var m in members)
+        {
+            if (m.Choices.ContainsKey(row))
+                return [];
+            if (m.Links is not { } links || !links.TryGetValue(row, out var next) || next.Link <= task.Step.Link || m.Waits || m.Steps.Any(s => s.Queue == row))
+                continue;
+            if (m.Held.Any(h => h.Id == next.Quest) || m.Refused.TryGetValue(next.Quest, out var code) && code is not (QuestRefusals.Allowed or 3 or TeamPlanner.NotYet)
+                && !m.NeverFor(next.Quest, code))
+                return [];
+            if (m.NeverFor(next.Quest, code))
+                continue;
+            coming.Add(next.Quest);
+        }
+        return coming;
     }
 
     // Следующий шаг у того же NPC (место прошлого шага): сдать что угодно или взять строку очереди, кроме «заранее не брать»; лимит

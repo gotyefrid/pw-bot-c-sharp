@@ -520,7 +520,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     {
         var q = c.Settings.Quests;
         return string.Join("|", string.Join(";", q.SkipNames),
-            _queueRun is { } run ? $"q{run.Queue.State.Version}:{string.Join(",", run.Rank.Keys.OrderBy(k => k))}" : "");
+            _queueRun is { } run ? $"q{run.Queue.State.Version}:{string.Join(",", run.Rank.Keys.OrderBy(k => k))}:{_doneKey}" : "");
     }
 
     // Правила изменились (кнопка на странице, правка в окне, очередь): доступные и план — заново (фильтр «не брать» закеширован вместе
@@ -1142,7 +1142,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         var facts = QuestFacts.Of(c.World, Firsts(plan), s => CanDo(c, s), _refusedCodes, held,
             TeamCard, Status ?? _doing,
             run is null ? null : q => QueueLink(c, q) is { } link ? (run.Rank[link], run.LinkAt[link]) : null)
-            with { Digging = _mineId, Errand = c.Errand, Fighting = c.Fight.Phase == FightPhase.Fighting, Flushing = run is not null && _flushing, Rows = run?.Held ?? [], Links = run?.Links,
+            with { Digging = _mineId, Errand = c.Errand, Fighting = c.Fight.Phase == FightPhase.Fighting, Flushing = run is not null && _flushing, Rows = run?.Held ?? [], Links = run?.Links, Edits = run?.Edits, RowIds = run?.RowIds,
                 Choices = run?.Choices ?? new Dictionary<int, string>() };
         // Журнал сменился после плана (сдал или взял у NPC, план — на следующем ходу): шаги старого плана с новым журналом врут — сданное
         // выглядит «сдать, а не может», и группа откладывала строку у всех и уходила к другой, пока остальные ещё не сдали. Шаги и
@@ -1175,9 +1175,12 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         if (run is not null)
             foreach (var gone in absent.Where(a => _team.Last(a.Nick) is not { Rows.Count: 0 }))
                 _groups.LeaveNotice(gone.Nick, c.Now);
+        // Очередь — какая она сейчас: места участников, посчитанные по прошлому порядку, табло переведёт само
+        var queue = run?.Queue.State;
         var task = _team.Step(group, members, _groups.GatherRadiusOf(group), c.Now, absent, TimeSpan.FromMinutes(_groups.WaitMinutesOf(group)),
-            _groups.ScopeOf(group), run?.Queue.State.Version);
+            _groups.ScopeOf(group), queue?.Edits, queue?.Rows.Select(r => r.Id).ToList());
         Defer(c, group);
+        TurnInRefused(c, task);
         // Счётчики у группы встали второй раз — строка очереди застряла (помечает один участник), группа идёт к следующей
         foreach (var stalled in _team.TakeStalled(group))
             if (run is not null)
@@ -1681,7 +1684,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         => accept && _options.FirstOrDefault(o => o.Value.Id == task) is { Value: not null } option ? option.Key : task;
 
     // Перед сдачей — место под награду: хватает — null (сдаём). Нет — просим банк и продажу освободить (RoomWanted) и ждём их;
-    // всё равно нет — откладываем на RetryAfter (в группе это роль «не может»: остальные сдают), в Telegram
+    // всё равно нет — откладываем на RetryAfter (в группе это роль «не может»: остальные досдают), в Telegram
     private bool? Room(BrainContext c, QuestInfo quest)
     {
         var w = c.World;
@@ -1783,6 +1786,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
                 : _dealAccept ? $"Взял задание {Title(quests, _dealTask)}" : $"Сдал задание {_dealTask}");
             _tries = 0;
             (_offers, _plan) = (null, null);
+            if (instant || !_dealAccept)
+                HandedIn(quests, instant ? DeferKey(_dealTask, accept: true) : _dealTask, c.Now);
             if (!_dealAccept && _guide.Scripts?.TryGetValue(_dealTask, out var script) == true && script.After.Count > 0)
             {
                 // Окно не закрываем: шаги — у того же NPC
@@ -1821,8 +1826,17 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             var name = NameOf(c, _dealTask).Trim();
             if (QueueLinkOf(c, _dealTask) is { } link)
             {
-                _blocked[_dealTask] = new Hold(name, $"NPC не принимает сдачу ({DealTries} раза)", null);
-                Stuck(c, link, $"NPC не принимает сдачу ({DealTries} раза)");
+                var why = $"NPC не принимает сдачу ({DealTries} раза)";
+                _blocked[_dealTask] = new Hold(name, why, null);
+                // В группе остальные досдают: строка застряла у всех, когда сдавать больше некому (TurnInRefused)
+                if (_queueRun!.Group.Length > 0)
+                {
+                    c.Log.Warning($"Группа {_queueRun.Group}: {ShownTitle(link)} — мне {why}, остальные досдают");
+                    _turnInRefused[_dealTask] = (link, why);
+                    _plan = null;
+                }
+                else
+                    Stuck(c, link, why);
                 return true;
             }
             _blocked[_dealTask] = new Hold(name, $"NPC не принимает сдачу ({DealTries} раза) — в «не брать»", null);
@@ -2001,6 +2015,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         _empty = null;
         _unreachable.Clear();
         _blocked.Clear();
+        _turnInRefused.Clear();
         (Status, _doing) = (null, null);
         QueueReset();
     }
