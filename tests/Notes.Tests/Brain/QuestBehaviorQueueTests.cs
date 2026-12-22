@@ -518,7 +518,7 @@ public class QuestBehaviorQueueTests
         _points[(int)BackNpc] = [new Position(-200, 0, 0)];
         _points[(int)Moth] = [new Position(200, 0, 0)];
         AddNpc(0x80100100, NearNpc, "Ближний", 2);
-        var ready = new[] { Talk(11, NearNpc) }.Concat(Enumerable.Range(12, 4).Select(id => Talk(id, BackNpc))).ToList();
+        var ready = new[] { Killed(11, NearNpc) }.Concat(Enumerable.Range(12, 4).Select(id => Killed(id, BackNpc))).ToList();
         _world.Quests = [Moths(), .. ready];
         Add(1204);
 
@@ -530,5 +530,31 @@ public class QuestBehaviorQueueTests
             Tick(1.1);
 
         Assert.Contains("(-200,0; 0,0; h 0,0)", Drive);
+    }
+
+    // Цель «убить» набрана — готово к сдаче
+    private QuestInfo Killed(int id, uint award)
+    {
+        var q = new QuestInfo(id, $"Убито {id}", 0, QuestGoals.Kill, award, [new QuestTarget(Moth, 5, 5)], []);
+        _cards[id] = new QuestCard(q) { ByNpc = true, RecordsDone = true };
+        return q;
+    }
+
+    // «Поговорить» не из очереди — только попутно: очереди делать нечего, а его NPC за 3 км — бот туда не едет, а встаёт с причиной
+    [Fact]
+    public void Talk_out_of_queue_far_away_is_not_a_reason_to_go()
+    {
+        const uint FarNpc = 2900;
+        _points[(int)FarNpc] = [new Position(3000, 0, 0)];
+        _world.Quests = [Talk(70, FarNpc)];
+        Talk(50, Elder);
+        _actions.QuestCheckAnswers[50] = 7;
+        Add(50);
+
+        for (var i = 0; i < 6; i++)
+            Tick(1.5);
+
+        Assert.Null(Drive);
+        Assert.StartsWith("Очередь: делать больше нечего", _stopped);
     }
 }
