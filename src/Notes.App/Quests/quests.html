@@ -996,6 +996,8 @@
       const rows = q.rows || [];
       if (q.running && q.doing) {
         now.appendChild(el("div", "qtitle", "Делаю: " + q.doing));
+        // Почему этот шаг: строка очереди или «не из очереди» (чьё задание, что сдаётся заодно)
+        if (q.doingWhy) now.appendChild(el("div", "small", q.doingWhy));
         // Попутно — что бот по своему плану сделает раньше главной строки
         if (q.along) now.appendChild(el("div", "muted small", "Попутно, по дороге: " + q.along));
       } else if (q.running) {

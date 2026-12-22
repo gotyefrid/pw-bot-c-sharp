@@ -286,6 +286,12 @@ internal static class QuestPageState
         view["takenOutside"] = taken;
         view["running"] = ui.Running;
         view["doing"] = current?.What;
+        // Не из очереди (готовое сдаётся заодно, попутное «поговорить») — сказать, иначе непонятно, откуда шаг
+        if (current is not null && !QueueJson.InQueue(facts, current.Quest.Id) && !QueueJson.InQueue(facts, current.Quest.ParentId))
+            view["doingWhy"] = current.Kind == QuestStepKind.TurnIn ? "не из очереди: готовое задание, бот сдаёт его заодно" : "не из очереди: попутно";
+        // Группа: делаем общий шаг — его и причину (чьё задание, строка очереди или «не из очереди»)
+        if (ui.Running && ui.Group > 0 && TeamBoard.Shared.Current(ui.Group.ToString()) is { } task)
+            (view["doing"], view["doingWhy"]) = (task.Step.What, task.Candidate.Why);
         view["autoGather"] = ui.Group > 0 ? ui.GroupAuto : ui.Rules.AutoGather;
         view["group"] = ui.Group > 0 ? ui.Group : null;
         view["emptiedByPlayer"] = queue.EmptiedByPlayer;
