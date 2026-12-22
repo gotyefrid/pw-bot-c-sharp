@@ -360,7 +360,7 @@ internal static class QuestPageState
     private static QuestSettings Copy(QuestSettings q)
         => new()
         {
-            SkipNames = q.SkipNames.ToList(), ForceNames = q.ForceNames.ToList(), StoneNames = q.StoneNames.ToList(),
+            SkipNames = q.SkipNames.ToList(), StoneNames = q.StoneNames.ToList(),
             FightRadius = q.FightRadius, AutoGather = q.AutoGather,
         };
 
@@ -373,7 +373,7 @@ internal static class QuestPageState
             ["chase"] = m.Rules.FightRadius,
         }));
 
-    // Правила у задания — для кнопок и пометок на странице: сейчас, закреплено (место), пропустить сейчас, не брать, всё равно брать;
+    // Правила у задания — для кнопок и пометок на странице: сейчас, закреплено (место), пропустить сейчас, не брать;
     // другая локация или «место неизвестно»; место в цепочке
     private sealed class Marks(QuestSettings rules, QuestOrders orders, Func<int, QuestInfo?> parent, Func<int, QuestWhere?> where,
         Func<int, QuestChain?> chain)
@@ -395,7 +395,6 @@ internal static class QuestPageState
             view["pin"] = urgent > 0 ? urgent : null;
             view["skipNow"] = orders.State.SkipNow.Contains(q.Id);
             view["never"] = rules.Skips(q.Name);
-            view["force"] = rules.Forces(q.Name);
         }
 
         public int? Rank(QuestInfo q) => QuestRules.Urgent(q, rules, orders, parent);

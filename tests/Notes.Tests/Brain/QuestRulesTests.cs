@@ -169,17 +169,13 @@ public class QuestRulesTests
     }
 
     [Fact]
-    public void Never_and_force_toggle_their_own_lists()
+    public void Never_toggles_its_list()
     {
         Run("""{ "do": "never", "id": 2 }""");
-        Run("""{ "do": "force", "name": "Старый маяк" }""");
         Assert.Equal(["Медведи"], _settings.SkipNames);
-        Assert.Equal(["Старый маяк"], _settings.ForceNames);
 
         Run("""{ "do": "never", "name": "медведи", "on": false }""");
-        Run("""{ "do": "force", "name": "Старый маяк", "on": false }""");
         Assert.Empty(_settings.SkipNames);
-        Assert.Empty(_settings.ForceNames);
     }
 
     [Fact]
@@ -201,22 +197,20 @@ public class QuestRulesTests
     }
 
     [Fact]
-    public void Last_command_wins_never_clears_pin_force_and_now()
+    public void Last_command_wins_never_clears_pin_and_now()
     {
         Run("""{ "do": "pin", "id": 1 }""");
-        Run("""{ "do": "force", "id": 1 }""");
         Run("""{ "do": "now", "id": 1 }""");
 
         Run("""{ "do": "never", "id": 1 }""");
 
         Assert.Empty(_orders.State.Pinned);
-        Assert.Empty(_settings.ForceNames);
         Assert.Equal(["Волки"], _settings.SkipNames);
         Assert.Null(_orders.State.Now);
     }
 
     [Fact]
-    public void Last_command_wins_pin_now_and_force_clear_never_and_skip()
+    public void Last_command_wins_pin_and_now_clear_never_and_skip()
     {
         // Задания 1 и 4 — одно название: правило на оба
         _settings.SkipNames = ["Волки", "Медведи", "Ещё волки"];
@@ -226,12 +220,8 @@ public class QuestRulesTests
         Assert.Equal(["Медведи", "Ещё волки"], _settings.SkipNames);
         Assert.Equal([2], _orders.State.SkipNow);
 
-        Run("""{ "do": "force", "name": "Медведи" }""");
-        Assert.Equal(["Ещё волки"], _settings.SkipNames);
-        Assert.Empty(_orders.State.SkipNow);
-
         Run("""{ "do": "now", "id": 3 }""");
-        Assert.Empty(_settings.SkipNames);
+        Assert.Equal(["Медведи"], _settings.SkipNames);
         Assert.Equal(3, _orders.State.Now);
     }
 
@@ -264,11 +254,10 @@ public class QuestRulesTests
     [InlineData("""{ "do": "skip", "id": 999 }""", "ни в журнале, ни в доступных")]
     [InlineData("""{ "do": "pin", "id": 999 }""", "ни в журнале, ни в доступных")]
     [InlineData("""{ "do": "never", "id": 5 }""", "нет названия")]
-    [InlineData("""{ "do": "force", "id": 5 }""", "нет названия")]
+    [InlineData("""{ "do": "force", "name": "Волки" }""", "Не понял команду")]
     public void Bad_command_fails_and_changes_nothing(string json, string problem)
     {
         _settings.SkipNames = ["Рудокоп"];
-        _settings.ForceNames = ["Старый маяк"];
         _orders.State = new QuestOrderState(2, [3]) { Pinned = ["Медведи"] };
 
         var e = Assert.Throws<ControlException>(() => Run(json));
@@ -276,7 +265,6 @@ public class QuestRulesTests
         Assert.Contains(problem, e.Message);
         Assert.Equal(["Рудокоп"], _settings.SkipNames);
         Assert.Equal(["Медведи"], _orders.State.Pinned);
-        Assert.Equal(["Старый маяк"], _settings.ForceNames);
         Assert.Equal(2, _orders.State.Now);
         Assert.Equal([3], _orders.State.SkipNow);
     }
@@ -296,7 +284,7 @@ public class QuestRulesTests
         Assert.Null(_orders.State.Now);
     }
 
-    // Закрепить, не брать, всё равно брать, пропустить по другому заданию не меняют Serial: отсрочки «сейчас»-задания не снимаются
+    // Закрепить, не брать, пропустить по другому заданию не меняют Serial: отсрочки «сейчас»-задания не снимаются
     [Fact]
     public void Only_now_bumps_serial()
     {
@@ -305,7 +293,6 @@ public class QuestRulesTests
 
         Run("""{ "do": "pin", "id": 2 }""");
         Run("""{ "do": "never", "name": "Медведи" }""");
-        Run("""{ "do": "force", "name": "Старый маяк" }""");
         Run("""{ "do": "skip", "id": 2 }""");
         Assert.Equal(serial, _orders.State.Serial);
 
@@ -380,14 +367,11 @@ public class QuestRulesTests
     }
 
     [Fact]
-    public void Goal_the_bot_cannot_do_is_named_unless_forced()
+    public void Goal_the_bot_cannot_do_is_named()
     {
         var escort = new QuestInfo(800, "Проводить купца", 0, 9, 0, [], []);
 
         Assert.Contains("проводить NPC до места", QuestRules.CannotDo(escort, _settings));
         Assert.Null(QuestRules.CannotDo(Q(1), _settings));
-
-        _settings.ForceNames = ["проводить купца"];
-        Assert.Null(QuestRules.CannotDo(escort, _settings));
     }
 }

@@ -242,7 +242,6 @@ public sealed class BotSettings
         Clicker.Steps = ClickerStep.Clean(Clicker.Steps);
         Quests.FightRadius = Clamp(Quests.FightRadius, 0, 500);
         Quests.SkipNames = MobNameFilter.Clean(Quests.SkipNames);
-        Quests.ForceNames = MobNameFilter.Clean(Quests.ForceNames);
         Quests.StoneNames = MobNameFilter.Clean(Quests.StoneNames);
         Follow.Leader = Follow.Leader?.Trim() ?? "";
         Follow.Distance = Clamp(Follow.Distance, FollowSettings.MinDistance, FollowSettings.MaxDistance);
@@ -592,7 +591,8 @@ public sealed class RoutePoint
 /// <summary>
 /// Прокачка (<see cref="Brain.QuestBehavior"/>): какие задания не брать никогда и каким не сдаваться после отказа; правит страница
 /// заданий. Закреплённые первыми — не здесь, а в командах запуска (<see cref="Brain.QuestOrderState.Pinned"/>): до сдачи задания или
-/// перезапуска окна; старое поле <c>pinnedNames</c> в файлах при чтении пропускается и больше не пишется.
+/// перезапуска окна. Старые поля <c>pinnedNames</c> и <c>forceNames</c> («всё равно брать» — теперь задание в очереди) в файлах при
+/// чтении пропускаются и больше не пишутся.
 /// </summary>
 public sealed class QuestSettings : SettingsPart
 {
@@ -637,14 +637,6 @@ public sealed class QuestSettings : SettingsPart
 
     /// <summary>Задание с таким названием не брать.</summary>
     public bool Skips(string name) => Has(SkipNames, name);
-
-    private List<string> _forceNames = [];
-
-    /// <summary>«Всё равно брать»: после отказа (NPC не дал, в зоне не выдали, не дойти до зоны) пробовать снова.</summary>
-    public List<string> ForceNames { get => _forceNames; set => Set(ref _forceNames, value); }
-
-    /// <summary>Задание с таким названием «всё равно брать».</summary>
-    public bool Forces(string name) => Has(ForceNames, name);
 
     internal static bool Has(IEnumerable<string> names, string name) => names.Any(s => Same(s, name));
 

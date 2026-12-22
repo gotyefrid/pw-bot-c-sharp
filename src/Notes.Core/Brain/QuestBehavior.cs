@@ -143,7 +143,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private string _dealName = "";
     private bool _dealAccept;
     private int _tries;
-    // Не дали (NPC не дал, в зоне не выдали, не дойти до зоны) — больше не просить в этот запуск; «всё равно брать» — повторить через RetryAfter
+    // Не дали (NPC не дал, в зоне не выдали, не дойти до зоны) — больше не просить в этот запуск (из очереди — повтор застрявшей строки)
     private readonly Dictionary<int, Hold> _refused = [];
     // Задания, которые можно взять (проверка игры): до сделки или смены журнала
     private List<QuestInfo>? _offers;
@@ -474,12 +474,6 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             (_journal, _offers, _plan) = (journal, null, null);
         if (progress != _progress)
             (_progress, _plan) = (progress, null);
-        // «Всё равно брать»: время повторить отказанное пришло
-        foreach (var due in _refused.Where(r => r.Value.Until is { } until && c.Now >= until).Select(r => r.Key).ToList())
-        {
-            _refused.Remove(due);
-            _plan = null;
-        }
         // Перс перешёл на другую карту — места с неё другие: план заново
         if (c.World.MapFolder != _planMap)
             (_planMap, _plan) = (c.World.MapFolder, null);
@@ -518,7 +512,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private string Rules(BrainContext c)
     {
         var q = c.Settings.Quests;
-        return string.Join("|", string.Join(";", q.SkipNames), string.Join(";", q.ForceNames), _guide.Orders.State.Fingerprint,
+        return string.Join("|", string.Join(";", q.SkipNames), _guide.Orders.State.Fingerprint,
             _queueRun is { } run ? $"q{run.Queue.State.Version}:{string.Join(",", run.Rank.Keys.OrderBy(k => k))}" : "");
     }
 
@@ -542,8 +536,6 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             _refused.Remove(id);
         }
         _orderSerial = orders.Serial;
-        foreach (var forced in _refused.Where(r => r.Value.Until is null && c.Settings.Quests.Forces(r.Value.Name)).Select(r => r.Key).ToList())
-            _refused.Remove(forced);
     }
 
     private QuestInfo? ParentOf(BrainContext c, int id) => c.World.Quests?.FirstOrDefault(p => p.Id == id);
@@ -1479,12 +1471,12 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         return takeable.Where(q => q.GiverNpc != 0 && (flies || !_guide.Hints.Any(h => h.Quest == q.Id && h.FlightOnly))).ToList();
     }
 
-    // Не дали: больше не просим в этот запуск, а «всё равно брать» — повторим через RetryAfter. Причина — для страницы. Из очереди —
+    // Не дали: больше не просим в этот запуск. Причина — для страницы. Из очереди —
     // строка застряла: повтор через 5 мин снимет и этот отказ
     private void Refuse(BrainContext c, int id, string why)
     {
         var name = NameOf(c, id);
-        _refused[id] = new Hold(name, why, name.Length > 0 && c.Settings.Quests.Forces(name) ? c.Now + RetryAfter : null);
+        _refused[id] = new Hold(name, why, null);
         _plan = null;
         if (QueueLinkOf(c, DeferKey(id, accept: true)) is { } link)
         {

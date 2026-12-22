@@ -39,7 +39,7 @@ internal static class QuestQueueCommands
         // Кто собирает: персонаж или все участники группы с подключённым клиентом (правила — копии: окно их правит)
         var members = (group != 0 ? tab.AllTabs().Where(t => t.GroupId == group) : [tab])
             .Select(t => (Nick: t.CharacterNick ?? "", Conn: t.Connection, World: t.Connection?.LastWorld,
-                Rules: new QuestSettings { SkipNames = t.Settings.Quests.SkipNames.ToList(), ForceNames = t.Settings.Quests.ForceNames.ToList() }))
+                Rules: new QuestSettings { SkipNames = t.Settings.Quests.SkipNames.ToList() }))
             .Where(m => m.Nick.Length > 0 && m.Conn is not null && m.World?.Quests is not null).ToList();
         var scope = group != 0 ? Notes.Core.Brain.Team.TeamScopes.Valid(tab.GroupService.Book.ById(group)?.Scope ?? default) : default;
 

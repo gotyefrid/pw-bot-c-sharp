@@ -139,7 +139,7 @@ public sealed class QuestOrders
 }
 
 /// <summary>
-/// Команда игрока заданию: <see cref="Do"/> — now | skip | pin | never | force | order | stones | chase; <see cref="Id"/> — номер задания,
+/// Команда игрока заданию: <see cref="Do"/> — now | skip | pin | never | order | stones | chase; <see cref="Id"/> — номер задания,
 /// <see cref="Name"/> — название (пусто — нет); <see cref="Order"/> — у order: закреплённые по порядку от верха до перенесённого (пусто —
 /// сбросить порядок), у stones — камни души в награде по важности (пусто — не брать камни); <see cref="Meters"/> — у chase: предел
 /// погони за мобом задания (0 — без предела). Разбор запроса — <c>Control.QuestCommand</c>.
@@ -151,7 +151,7 @@ public sealed record QuestRuleResult(string Text, bool SettingsChanged);
 
 /// <summary>
 /// Правила игрока для заданий — одни на бот, страницу и агента: «пройти сейчас», «закрепить первым», «пропустить сейчас», «не брать
-/// никогда», «всё равно брать». «Не брать» и «всё равно брать» лежат в настройках персонажа (<see cref="QuestSettings"/>),
+/// никогда». «Не брать» лежит в настройках персонажа (<see cref="QuestSettings"/>),
 /// «сейчас», «пропустить» и закреплённые — в <see cref="QuestOrders"/> (до сдачи задания или перезапуска окна). Правило по названию (два задания с одним
 /// названием — одно правило); действует и на подзадания (проверка родителей).
 /// </summary>
@@ -161,8 +161,8 @@ public static class QuestRules
 
     /// <summary>
     /// Проверить и применить команду: правка настроек и/или команд запуска. Ошибка (<see cref="ControlException"/>) — ничего не
-    /// изменилось. Правило «побеждает последняя»: «не брать» убирает задание из закреплённых, «всё равно брать» и «сейчас»;
-    /// «закрепить», «сейчас», «всё равно брать» — из «не брать» и «пропустить»; «пропустить» снимает «сейчас». «Порядок» — список
+    /// изменилось. Правило «побеждает последняя»: «не брать» убирает задание из закреплённых и «сейчас»; «закрепить» и «сейчас» —
+    /// из «не брать» и «пропустить»; «пропустить» снимает «сейчас». «Порядок» — список
     /// встаёт первым (каждое из него — как «закрепить»), прежние закреплённые не из списка остаются после него в прежнем порядке: их
     /// может не быть на странице (отложены, нет в журнале, личные у участника группы). Пустой список — снять все.
     /// </summary>
@@ -192,7 +192,6 @@ public static class QuestRules
         }
 
         var skip = settings.SkipNames.ToList();
-        var force = settings.ForceNames.ToList();
         var state = orders.State;
         var pinned = state.Pinned.ToList();
         var now = state.Now;
@@ -254,20 +253,13 @@ public static class QuestRules
                 {
                     skip.Add(name);
                     Remove(pinned, name);
-                    Remove(force, name);
                     if (now is { } current && find(current)?.Name.Trim().Equals(name, StringComparison.OrdinalIgnoreCase) == true)
                         now = null;
                 }
                 return Done(on ? $"Не брать никогда: «{name}»" : $"Возвращено из «не брать»: «{name}»");
 
             default:
-                Remove(force, name);
-                if (on)
-                {
-                    force.Add(name);
-                    Unskip(name);
-                }
-                return Done(on ? $"Всё равно брать: «{name}»" : $"Снято «всё равно брать»: «{name}»");
+                throw new ControlException("Не понял команду");
         }
 
         // Задание вернули в работу: из «не брать» и «пропустить» (все задания с этим названием)
@@ -281,7 +273,7 @@ public static class QuestRules
 
         QuestRuleResult Done(string text)
         {
-            var changed = !skip.SequenceEqual(settings.SkipNames) || !force.SequenceEqual(settings.ForceNames);
+            var changed = !skip.SequenceEqual(settings.SkipNames);
             // Бот мог снять «сейчас» или закрепление (сдал задание) между чтением и записью — ничего не меняем, пусть нажмут ещё раз
             if (!orders.TryReplace(state, new QuestOrderState(now, skipNow, state.Serial + (what == "now" ? 1 : 0)) { Pinned = pinned }))
                 throw new ControlException("Бот только что изменил команды — нажмите ещё раз");
@@ -289,7 +281,7 @@ public static class QuestRules
             if (what == "now")
                 orders.NowSeen = null;
             if (changed)
-                (settings.SkipNames, settings.ForceNames) = (skip, force);
+                settings.SkipNames = skip;
             return new QuestRuleResult(text, changed);
         }
     }
@@ -394,11 +386,11 @@ public static class QuestRules
 
     /// <summary>
     /// Почему бот не берёт это задание, а не его вина, — цель, которую бот не умеет (вопрос, мини-игра, охрана NPC…); null — берёт.
-    /// «Всё равно брать» и «пройти сейчас» это перебивают.
+    /// «Пройти сейчас» это перебивает; задание в очереди бот берёт и так (его поставил игрок).
     /// </summary>
     public static string? CannotDo(QuestInfo quest, QuestSettings settings, QuestOrders? orders = null)
         => quest.Goal is QuestGoals.Parts or QuestGoals.Kill or QuestGoals.Collect or QuestGoals.Talk or QuestGoals.Reach or QuestGoals.Instant
-           || settings.Forces(quest.Name) || orders?.State.Now == quest.Id
+           || orders?.State.Now == quest.Id
             ? null
             : $"цель «{QuestGoals.Text(quest.Goal)}» — бот её пока не делает";
 }

@@ -13,7 +13,7 @@ public sealed record QuestCommandResult(JObject Reply, bool SettingsChanged, str
 
 /// <summary>
 /// Протокол команды заданий (<c>quest_rule</c>): JSON запроса → <see cref="QuestRuleCommand"/>, JSON ответа. Правила сами — в
-/// <see cref="QuestRules"/>. Запрос: <c>do</c> (now | skip | pin | never | force | order; нет — только показать правила), <c>id</c> или
+/// <see cref="QuestRules"/>. Запрос: <c>do</c> (now | skip | pin | never | order | stones | chase; нет — только показать правила), <c>id</c> или
 /// <c>name</c>, <c>on</c> (по умолчанию true); у order — <c>names</c> (названия по порядку после перетаскивания от верха до
 /// перенесённого, пусто — сбросить порядок) и <c>moved</c> (перенесённое). Ответ: <c>done</c> (что сделано) и <c>rules</c> — действующие правила.
 /// </summary>
@@ -28,7 +28,7 @@ public static class QuestCommand
         if (request["do"] is null || request["do"]!.Type == JTokenType.Null)
             return null;
         var what = request["do"]!.Type == JTokenType.String ? (string)request["do"]! : null;
-        if (what is not ("now" or "skip" or "pin" or "never" or "force" or "order" or "stones" or "chase"))
+        if (what is not ("now" or "skip" or "pin" or "never" or "order" or "stones" or "chase"))
             throw new ControlException("Не понял команду");
         if (what == "stones")
         {
@@ -71,20 +71,19 @@ public static class QuestCommand
             ? $"у всех {written} участников"
             : $"у {written} из {written + missing.Count} участников; не записано: {string.Join(", ", missing)}";
 
-    /// <summary>Действующие правила: now, skipNow, pinned, never, force, stones (камни души по важности), chase (предел погони, м).</summary>
+    /// <summary>Действующие правила: now, skipNow, pinned, never, stones (камни души по важности), chase (предел погони, м).</summary>
     public static JObject Rules(QuestSettings settings, QuestOrderState orders) => new()
     {
         ["now"] = orders.Now,
         ["skipNow"] = new JArray(orders.SkipNow),
         ["pinned"] = new JArray(orders.Pinned),
         ["never"] = new JArray(settings.SkipNames),
-        ["force"] = new JArray(settings.ForceNames),
         ["stones"] = new JArray(settings.StoneNames),
         ["chase"] = settings.FightRadius,
     };
 
     /// <summary>
-    /// Списки правил группы одним списком для страницы «Вся группа»: never, pinned, force — <c>{name, only}</c>; <c>only</c> — у кого
+    /// Списки правил группы одним списком для страницы «Вся группа»: never, pinned — <c>{name, only}</c>; <c>only</c> — у кого
     /// из участников оно есть, если не у всех (у всех — пусто). Порядок — первого участника, у кого правило есть (лидер — первый).
     /// </summary>
     /// <param name="members">Участники, их настройки и команды запуска (закреплённые).</param>
@@ -107,7 +106,6 @@ public static class QuestCommand
         {
             ["never"] = Merge(m => m.Rules.SkipNames),
             ["pinned"] = Merge(m => m.Orders.Pinned),
-            ["force"] = Merge(m => m.Rules.ForceNames),
         };
     }
 

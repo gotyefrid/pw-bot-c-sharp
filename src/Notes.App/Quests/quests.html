@@ -663,15 +663,6 @@
       </div>
 
       <div class="card">
-        <span class="title">Всё равно брать</span>
-        <div class="row" id="forceChips" style="gap:5px;margin-top:9px"></div>
-        <div class="muted" style="font-size:12px;margin-top:8px">
-          Если NPC не дал, в зоне не выдали или не дойти до зоны — бот пробует снова каждые 5 минут и не бросает задание с целью,
-          которую не умеет.
-        </div>
-      </div>
-
-      <div class="card">
         <span class="title">Награда и бой</span>
         <div id="fightRows"></div>
         <div class="set">
@@ -703,7 +694,7 @@
           <li>выполнить действие</li>
         </ul>
         <div class="muted" style="font-size:12px;margin-top:8px">
-          Такие задания бот не берёт — они в «Не берутся». «Всё равно брать» берёт их, но цели бот не сделает.
+          Такие задания бот сам не берёт — они в «Не берутся». Поставленные в очередь — берёт, но цели не сделает.
         </div>
       </div>
 
@@ -712,7 +703,7 @@
   </section>
 
   <div class="muted" style="font-size:11.5px;margin-top:16px">
-    Страница живёт на этом компьютере (localhost). Кнопки меняют порядок дел бота и его настройки («не брать», «всё равно брать»);
+    Страница живёт на этом компьютере (localhost). Кнопки меняют очередь бота и его настройки («не брать»);
     закреплённые — до сдачи задания или перезапуска бота, «пройти сейчас» и «пропустить сейчас» — до закрытия окна бота или смены персонажа.
   </div>
 
@@ -803,14 +794,13 @@
       }
     }
 
-    // Кнопки правил у задания q ({id, name, now, pin, skipNow, never, force}); закрепить/не брать/всё равно брать — только у задания
+    // Кнопки правил у задания q ({id, name, now, pin, skipNow, never}); закрепить/не брать — только у задания
     // с названием (служебному постоянное правило не поставить)
     const ACT = {
       now: q => q.now ? ["отменить «сейчас»", { do: "now", id: q.id, on: false }] : ["пройти сейчас", { do: "now", id: q.id, on: true }],
       pin: q => q.pin ? ["открепить", { do: "pin", id: q.id, name: q.name, on: false }] : ["закрепить первым", { do: "pin", id: q.id, name: q.name, on: true }],
       skip: q => q.skipNow ? ["вернуть в очередь", { do: "skip", id: q.id, on: false }] : ["пропустить сейчас", { do: "skip", id: q.id, on: true }],
       never: q => q.never ? ["вернуть", { do: "never", id: q.id, name: q.name, on: false }] : ["не брать никогда", { do: "never", id: q.id, name: q.name, on: true }],
-      force: q => q.force ? ["снять «всё равно брать»", { do: "force", id: q.id, name: q.name, on: false }] : ["всё равно брать", { do: "force", id: q.id, name: q.name, on: true }],
     };
     function acts(q, kinds, cls) {
       const box = el("div", cls || "qact");
@@ -830,7 +820,6 @@
       if (q.pin) t.appendChild(tag("закреплено " + q.pin, "blue"));
       if (q.skipNow) t.appendChild(tag("пропущено сейчас", "warn"));
       if (q.never) t.appendChild(tag("не брать", "red"));
-      if (q.force) t.appendChild(tag("всё равно брать", "ok"));
       placeTags(q).forEach(x => t.appendChild(x));
       return t;
     }
@@ -1454,7 +1443,7 @@
       li.appendChild(left);
       const end = el("div", "end");
       end.appendChild(marks(h));
-      end.appendChild(acts(h, kinds === "deferred" ? ["now"] : ["now", "force"], "end"));
+      end.appendChild(acts(h, ["now"], "end"));
       li.appendChild(end);
       return li;
     }
@@ -1652,9 +1641,8 @@
       const common = !state.who && s.groupRules;
       chips("skipChips", common ? s.groupRules.never : s.skips || [], "never");
       chips("pinChips", common ? s.groupRules.pinned : rules.pinned || [], "pin");
-      chips("forceChips", common ? s.groupRules.force : rules.force || [], "force");
       // Клиент персонажа ещё не подключался — списков нет (у вкладки общие настройки, не его)
-      if (s.rulesProblem) ["skipChips", "pinChips", "forceChips", "nowChips", "skipNowChips", "fightRows"].forEach(id => {
+      if (s.rulesProblem) ["skipChips", "pinChips", "nowChips", "skipNowChips", "fightRows"].forEach(id => {
         clear($(id));
         $(id).appendChild(el("span", "muted small", s.rulesProblem));
       });

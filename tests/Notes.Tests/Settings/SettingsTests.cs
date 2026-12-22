@@ -424,18 +424,15 @@ public class SettingsStoreTests : IDisposable
         Assert.Equal(299, s.Combat.AttackSkillId);
     }
 
+    // «Всё равно брать» убрано (его заменяет очередь): старый список в файле пропускается, остальные настройки целы, обратно не пишется
     [Fact]
-    public void QuestForceList_SurvivesSaveAndLoad()
+    public void OldForceListInFile_IsIgnoredAndNotWrittenBack()
     {
-        var s = new BotSettings();
-        s.Quests.ForceNames = ["Старый маяк"];
+        var s = SettingsJson.Parse("""{ "quests": { "skipNames": ["Рудокоп"], "forceNames": ["Старый маяк"], "fightRadius": 40 } }""");
 
-        var json = SettingsJson.Serialize(s);
-        var again = SettingsJson.Parse(json).Quests;
-
-        Assert.Contains("\"forceNames\"", json);
-        Assert.Equal(["Старый маяк"], again.ForceNames);
-        Assert.True(again.Forces(" старый МАЯК "));
+        Assert.Equal(["Рудокоп"], s.Quests.SkipNames);
+        Assert.Equal(40, s.Quests.FightRadius);
+        Assert.DoesNotContain("force", SettingsJson.Serialize(s), StringComparison.OrdinalIgnoreCase);
     }
 
     // Закреплённые живут до сдачи задания или перезапуска окна: старый список в файле пропускается и при сохранении исчезает
@@ -454,7 +451,7 @@ public class SettingsStoreTests : IDisposable
         var q = SettingsJson.Parse("""{ "quests": { "skipNames": ["Рудокоп"] } }""").Quests;
 
         Assert.Equal(["Рудокоп"], q.SkipNames);
-        Assert.Empty(q.ForceNames);
+        Assert.NotEmpty(q.StoneNames);
     }
 
     [Fact]
@@ -473,10 +470,10 @@ public class SettingsStoreTests : IDisposable
     public void QuestLists_NormalizeTrimsAndDropsDuplicates()
     {
         var s = new BotSettings();
-        s.Quests.ForceNames = ["Маяк ", "  ", "МАЯК"];
+        s.Quests.SkipNames = ["Маяк ", "  ", "МАЯК"];
 
         s.Normalize();
 
-        Assert.Equal(["Маяк"], s.Quests.ForceNames);
+        Assert.Equal(["Маяк"], s.Quests.SkipNames);
     }
 }

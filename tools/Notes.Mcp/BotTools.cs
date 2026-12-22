@@ -89,19 +89,18 @@ public static class BotTools
             + "(одно, новое заменяет прежнее; снимает с него отсрочки; до закрытия окна бота или смены персонажа); pin — закрепить "
             + "первым (шаги закреплённых раньше остальных, последнее закреплённое — первое; до сдачи задания или перезапуска окна бота, в "
             + "файл настроек не пишется); skip — пропустить сейчас (не брать и не "
-            + "делать; до закрытия окна); never — не брать никогда (список «не брать»); force — всё равно брать (после отказа NPC или "
-            + "зоны пробовать снова каждые 5 минут, брать и задания с целью, которую бот не умеет); stones — камни души в награде на выбор "
+            + "делать; до закрытия окна); never — не брать никогда (список «не брать»; задание в очереди бот берёт всё равно); stones — камни души в награде на выбор "
             + "(names — весь список по важности: Рубиновый, Сапфировый, Янтарный, Изумрудный камень; пусто — камни не брать; другое название — "
             + "отказ); chase — предел погони за мобом задания (meters, 0–500, 0 — без предела). on: false — снять правило. Задание — "
-            + "id (из world: quests, available) или name (для pin, never, force). Побеждает последняя команда: never убирает из "
-            + "закреплённых, force и now; pin, now и force — из never и skip. Без do ничего не меняет, показывает правила. Ответ: done и "
-            + "rules (now, skipNow, pinned, never, force, stones, chase). Действует сразу, в том числе на работающего бота; в логе окна — «Команда извне». "
+            + "id (из world: quests, available) или name (для pin, never). Побеждает последняя команда: never убирает из "
+            + "закреплённых и now; pin и now — из never и skip. Без do ничего не меняет, показывает правила. Ответ: done и "
+            + "rules (now, skipNow, pinned, never, stones, chase). Действует сразу, в том числе на работающего бота; в логе окна — «Команда извне». "
             + "Персонаж в группе — правило ставится всей группе (у кого задания нет — мимо; кому поставили — в group); scope: me — только ему.",
             Schema(TargetProperties(new JObject
             {
-                ["do"] = new JObject { ["type"] = "string", ["enum"] = new JArray("now", "skip", "pin", "never", "force", "stones", "chase"), ["description"] = "Что сделать; без — только показать правила" },
+                ["do"] = new JObject { ["type"] = "string", ["enum"] = new JArray("now", "skip", "pin", "never", "stones", "chase"), ["description"] = "Что сделать; без — только показать правила" },
                 ["id"] = new JObject { ["type"] = "integer", ["description"] = "Номер задания (now и skip — только номер)" },
-                ["name"] = new JObject { ["type"] = "string", ["description"] = "Название задания, как в журнале (pin, never, force)" },
+                ["name"] = new JObject { ["type"] = "string", ["description"] = "Название задания, как в журнале (pin, never)" },
                 ["on"] = new JObject { ["type"] = "boolean", ["description"] = "true (по умолчанию) — поставить правило, false — снять" },
                 ["names"] = new JObject { ["type"] = "array", ["items"] = new JObject { ["type"] = "string" }, ["description"] = "stones: камни души по важности, весь список" },
                 ["meters"] = new JObject { ["type"] = "integer", ["description"] = "chase: предел погони, м (0–500, 0 — без предела)" },
