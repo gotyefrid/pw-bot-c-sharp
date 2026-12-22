@@ -109,6 +109,28 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
                 .OfType<TeamStep>().ToList(),
         };
 
+    /// <summary>
+    /// Прикидка без бота по очереди группы (<paramref name="queue"/>), как сделает его бот: к предложениям (<paramref name="offers"/>,
+    /// «Доступные» игры) — первые несделанные звенья строк, которых там нет (бот спрашивает игру и про них), «не брать» звенья очереди
+    /// не отсеивает, места шагов — по очереди (<see cref="ByQueue"/>). null — журнал не читали.
+    /// </summary>
+    public static QuestFacts? EstimateByQueue(WorldState w, IEnumerable<QuestInfo> offers, Func<int, QuestCard?> card,
+        Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, QuestSettings rules, QuestOrders? orders, QuestQueue queue, QuestChains? chains)
+    {
+        if (w.Quests is not { } taken)
+            return null;
+        var done = (w.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id).ToHashSet();
+        var chosen = new HashSet<int>(done.Concat(taken.Select(q => q.Id)));
+        var links = QuestQueue.LinksOf(chains, w.Host.Class, chosen);
+        var given = offers.ToList();
+        var next = queue.State.Rows.Select(r => links(r).FirstOrDefault(id => !done.Contains(id))).Where(id => id != 0 && !chosen.Contains(id))
+            .Where(id => given.All(o => o.Id != id)).Select(id => card(id)?.Quest).OfType<QuestInfo>().Where(q => q.GiverNpc != 0);
+        var named = queue.State.Rows.SelectMany(links).Select(id => card(id)?.Quest.Name).OfType<string>().ToList();
+        var mine = new QuestSettings { SkipNames = rules.SkipNames.Where(n => !named.Any(q => string.Equals(q.Trim(), n.Trim(), StringComparison.OrdinalIgnoreCase))).ToList(),
+            ForceNames = rules.ForceNames.ToList() };
+        return Estimate(w, given.Concat(next), card, places, mine, orders)?.ByQueue(QuestQueue.Places(queue.State.Rows, links));
+    }
+
     /// <summary>Шаг участника по ключу задания: самая ранняя стадия среди его первых шагов; нет — null.</summary>
     public TeamStep? StepOf(int root)
     {

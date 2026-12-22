@@ -70,4 +70,23 @@ public class QuestFactsEstimateTests
         Assert.Equal(0, facts.StepOf(2)!.Urgent);
         Assert.Null(Estimate(new FakeWorld(), [bears], rules));
     }
+
+    // По очереди группы — как бот: звено строки, которого нет в «Доступных», — тоже предложение; «не брать» строку очереди не отсеивает
+    [Fact]
+    public void ByQueue_link_missing_from_available_and_never_list_ignored()
+    {
+        Kill(1, "Волки", Wolf);
+        var bears = Kill(2, "Медведи", Bear);
+        var queue = new QuestQueue();
+        queue.Add(1, false, r => [r.Id], i => i.ToString());
+        queue.Add(2, false, r => [r.Id], i => i.ToString());
+
+        var facts = QuestFacts.EstimateByQueue(new FakeWorld { Name = "Альфа", Quests = [], QuestsDone = [] }.Snapshot(), [bears],
+            id => _cards.TryGetValue(id, out var c) ? c : null, (card, at) => QuestPlaces.Of(card, _guide, MineSources.Empty, at),
+            new QuestSettings { SkipNames = ["Медведи"] }, null, queue, null)!;
+
+        Assert.Equal([(1, 0), (2, 1)], facts.Steps.Select(s => (s.Quest, s.Queue ?? -1)).OrderBy(x => x.Item1));
+        var choice = TeamPlanner.Choose([facts, facts with { Nick = "Бета" }], queued: true);
+        Assert.Equal(1, choice.Step!.Step.Quest);
+    }
 }
