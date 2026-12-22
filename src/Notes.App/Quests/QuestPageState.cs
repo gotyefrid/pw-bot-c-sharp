@@ -373,7 +373,7 @@ internal static class QuestPageState
             ["chase"] = m.Rules.FightRadius,
         }));
 
-    // Правила у задания — для кнопок и пометок на странице: сейчас, закреплено (место), пропустить сейчас, не брать;
+    // Правила у задания — для кнопок и пометок на странице: сейчас, закреплено (место), не брать;
     // другая локация или «место неизвестно»; место в цепочке
     private sealed class Marks(QuestSettings rules, QuestOrders orders, Func<int, QuestInfo?> parent, Func<int, QuestWhere?> where,
         Func<int, QuestChain?> chain)
@@ -393,7 +393,6 @@ internal static class QuestPageState
             var urgent = QuestRules.Urgent(q, rules, orders, parent);
             view["now"] = urgent == 0;
             view["pin"] = urgent > 0 ? urgent : null;
-            view["skipNow"] = orders.State.SkipNow.Contains(q.Id);
             view["never"] = rules.Skips(q.Name);
         }
 

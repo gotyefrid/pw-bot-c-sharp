@@ -40,7 +40,7 @@ public class QuestRulesTests
 
     private int? Urgent(int id) => QuestRules.Urgent(Q(id), _settings, _orders, ParentOf);
 
-    private bool Skipped(int id) => QuestRules.Skipped(Q(id), _settings, _orders, ParentOf);
+    private bool Skipped(int id) => QuestRules.Skipped(Q(id), _settings, ParentOf);
 
     private QuestInfo? ParentOf(int id) => _quests.TryGetValue(id, out var q) ? q : null;
 
@@ -56,7 +56,7 @@ public class QuestRulesTests
         Add(23, "Первая проба крыльев");
         Add(24, "Знаменитая Ло Ла");
 
-        bool Skipped(int id) => QuestRules.Skipped(Q(id), settings, _orders, ParentOf);
+        bool Skipped(int id) => QuestRules.Skipped(Q(id), settings, ParentOf);
         Assert.True(Skipped(20));
         Assert.True(Skipped(21));
         Assert.True(Skipped(22));
@@ -76,7 +76,7 @@ public class QuestRulesTests
     {
         var t0 = new System.DateTime(2026, 1, 1);
         var wolves = Q(1);
-        _orders.State = new QuestOrderState(null, []) { Pinned = ["волки", "Медведи"] };
+        _orders.State = new QuestOrderState(Now: null) { Pinned = ["волки", "Медведи"] };
 
         _orders.WatchJournal([wolves, wolves with { Id = 9 }], t0);
         _orders.WatchJournal([wolves with { Id = 9 }], t0.AddSeconds(1));
@@ -97,14 +97,13 @@ public class QuestRulesTests
     [Fact]
     public void Unpin_removes_only_that_name()
     {
-        _orders.State = new QuestOrderState(2, [3]) { Pinned = ["Волки", "Медведи"] };
+        _orders.State = new QuestOrderState(2) { Pinned = ["Волки", "Медведи"] };
 
         _orders.Unpin(" волки");
         _orders.Unpin("Нет такого");
 
         Assert.Equal(["Медведи"], _orders.State.Pinned);
         Assert.Equal(2, _orders.State.Now);
-        Assert.Equal([3], _orders.State.SkipNow);
     }
 
     [Fact]
@@ -142,17 +141,16 @@ public class QuestRulesTests
         Assert.Equal(4, Urgent(3));
     }
 
-    // Порядок — как «закрепить» для каждого: снимает «не брать» и «пропустить сейчас»; чужие «не брать» остаются
+    // Порядок — как «закрепить» для каждого: снимает «не брать»; чужие «не брать» остаются
     [Fact]
-    public void Order_clears_never_and_skip_for_pinned_only()
+    public void Order_clears_never_for_pinned_only()
     {
         _settings.SkipNames = ["Волки", "Ещё волки"];
-        _orders.State = new QuestOrderState(null, [1, 3]);
+        _orders.State = new QuestOrderState(Now: null);
 
         Run("""{ "do": "order", "names": ["Волки", "Ещё волки"], "moved": "Волки" }""");
 
         Assert.Equal(["Ещё волки"], _settings.SkipNames);
-        Assert.Equal([3], _orders.State.SkipNow);
         Assert.Equal(["Волки"], _orders.State.Pinned);
     }
 
@@ -179,20 +177,15 @@ public class QuestRulesTests
     }
 
     [Fact]
-    public void Now_and_skip_toggle_orders_by_number_without_touching_settings()
+    public void Now_toggles_by_number_without_touching_settings()
     {
         var now = Run("""{ "do": "now", "id": 1 }""");
-        Run("""{ "do": "skip", "id": 2 }""");
-        Run("""{ "do": "skip", "id": 3 }""");
 
         Assert.False(now.SettingsChanged);
         Assert.Equal(1, _orders.State.Now);
-        Assert.Equal([2, 3], _orders.State.SkipNow);
 
-        Run("""{ "do": "skip", "id": 2, "on": false }""");
         Run("""{ "do": "now", "id": 1, "on": false }""");
         Assert.Null(_orders.State.Now);
-        Assert.Equal([3], _orders.State.SkipNow);
         Assert.Empty(_orders.State.Pinned);
     }
 
@@ -210,15 +203,14 @@ public class QuestRulesTests
     }
 
     [Fact]
-    public void Last_command_wins_pin_and_now_clear_never_and_skip()
+    public void Last_command_wins_pin_and_now_clear_never()
     {
         // Задания 1 и 4 — одно название: правило на оба
         _settings.SkipNames = ["Волки", "Медведи", "Ещё волки"];
-        _orders.State = new QuestOrderState(null, [1, 4, 2]);
+        _orders.State = new QuestOrderState(Now: null);
 
         Run("""{ "do": "pin", "id": 1 }""");
         Assert.Equal(["Медведи", "Ещё волки"], _settings.SkipNames);
-        Assert.Equal([2], _orders.State.SkipNow);
 
         Run("""{ "do": "now", "id": 3 }""");
         Assert.Equal(["Медведи"], _settings.SkipNames);
@@ -226,20 +218,11 @@ public class QuestRulesTests
     }
 
     [Fact]
-    public void Last_command_wins_skip_clears_now_and_new_now_replaces_old()
+    public void New_now_replaces_old()
     {
         Run("""{ "do": "now", "id": 1 }""");
         Run("""{ "do": "now", "id": 2 }""");
         Assert.Equal(2, _orders.State.Now);
-
-        Run("""{ "do": "skip", "id": 2 }""");
-        Assert.Null(_orders.State.Now);
-        Assert.Equal([2], _orders.State.SkipNow);
-
-        // «Сейчас» снимает «пропустить» с того же задания
-        Run("""{ "do": "now", "id": 2 }""");
-        Assert.Equal(2, _orders.State.Now);
-        Assert.Empty(_orders.State.SkipNow);
     }
 
     [Theory]
@@ -251,14 +234,14 @@ public class QuestRulesTests
     [InlineData("""{ "do": "pin", "id": 1, "on": "да" }""", "on")]
     [InlineData("""{ "do": "now", "name": "Волки" }""", "Нужен номер")]
     [InlineData("""{ "do": "now", "id": 999 }""", "ни в журнале, ни в доступных")]
-    [InlineData("""{ "do": "skip", "id": 999 }""", "ни в журнале, ни в доступных")]
+    [InlineData("""{ "do": "skip", "id": 2 }""", "Не понял команду")]
     [InlineData("""{ "do": "pin", "id": 999 }""", "ни в журнале, ни в доступных")]
     [InlineData("""{ "do": "never", "id": 5 }""", "нет названия")]
     [InlineData("""{ "do": "force", "name": "Волки" }""", "Не понял команду")]
     public void Bad_command_fails_and_changes_nothing(string json, string problem)
     {
         _settings.SkipNames = ["Рудокоп"];
-        _orders.State = new QuestOrderState(2, [3]) { Pinned = ["Медведи"] };
+        _orders.State = new QuestOrderState(2) { Pinned = ["Медведи"] };
 
         var e = Assert.Throws<ControlException>(() => Run(json));
 
@@ -266,7 +249,6 @@ public class QuestRulesTests
         Assert.Equal(["Рудокоп"], _settings.SkipNames);
         Assert.Equal(["Медведи"], _orders.State.Pinned);
         Assert.Equal(2, _orders.State.Now);
-        Assert.Equal([3], _orders.State.SkipNow);
     }
 
     [Fact]
@@ -276,7 +258,7 @@ public class QuestRulesTests
         var first = _orders.State.Serial;
         Run("""{ "do": "now", "id": 1 }""");
         Assert.True(_orders.State.Serial > first);
-        Assert.NotEqual(_orders.State.Fingerprint, new QuestOrderState(1, [], first).Fingerprint);
+        Assert.NotEqual(_orders.State.Fingerprint, new QuestOrderState(1, first).Fingerprint);
 
         _orders.ClearNow(2);
         Assert.Equal(1, _orders.State.Now);
@@ -293,7 +275,6 @@ public class QuestRulesTests
 
         Run("""{ "do": "pin", "id": 2 }""");
         Run("""{ "do": "never", "name": "Медведи" }""");
-        Run("""{ "do": "skip", "id": 2 }""");
         Assert.Equal(serial, _orders.State.Serial);
 
         Run("""{ "do": "now", "id": 1 }""");
@@ -320,20 +301,18 @@ public class QuestRulesTests
     }
 
     [Fact]
-    public void Nameless_service_quest_can_be_now_or_skipped_but_not_pinned()
+    public void Nameless_service_quest_can_be_now_but_not_pinned()
     {
         Run("""{ "do": "now", "id": 5 }""");
-        Run("""{ "do": "skip", "id": 5 }""");
 
-        Assert.Equal([5], _orders.State.SkipNow);
-        Assert.Null(Urgent(5));
-        Assert.True(Skipped(5));
+        Assert.Equal(0, Urgent(5));
+        Assert.Throws<ControlException>(() => Run("""{ "do": "pin", "id": 5 }"""));
     }
 
     [Fact]
     public void Urgent_rank_now_is_zero_pinned_follow_list_order()
     {
-        _orders.State = new QuestOrderState(3, []) { Pinned = ["Медведи", "Волки"] };
+        _orders.State = new QuestOrderState(3) { Pinned = ["Медведи", "Волки"] };
 
         Assert.Equal(0, Urgent(3));
         Assert.Equal(1, Urgent(2));
@@ -354,16 +333,6 @@ public class QuestRulesTests
         Assert.True(Skipped(11));
         Assert.True(Skipped(10));
         Assert.False(Skipped(1));
-    }
-
-    [Fact]
-    public void Skip_now_is_skipped_and_not_urgent_even_if_pinned()
-    {
-        _orders.State = new QuestOrderState(null, [1]) { Pinned = ["Волки"] };
-
-        Assert.True(Skipped(1));
-        Assert.Null(Urgent(1));
-        Assert.False(Skipped(2));
     }
 
     [Fact]

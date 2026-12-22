@@ -45,7 +45,7 @@ public class QuestFactsEstimateTests
         var world = new FakeWorld { Name = "Альфа", Quests = [wolves] };
 
         var facts = Estimate(world, [bears, escort, nobody], new QuestSettings { SkipNames = [] },
-            new QuestOrders { State = new QuestOrderState(null, []) { Pinned = ["Медведи"] } })!;
+            new QuestOrders { State = new QuestOrderState(Now: null) { Pinned = ["Медведи"] } })!;
 
         Assert.Equal("Альфа", facts.Nick);
         Assert.Equal([1], facts.Journal);
@@ -65,7 +65,7 @@ public class QuestFactsEstimateTests
         var bears = Kill(2, "Медведи", Bear);
         var rules = new QuestSettings { SkipNames = [] };
 
-        var facts = Estimate(new FakeWorld { Quests = [wolves, bears] }, [], rules, new QuestOrders { State = new QuestOrderState(2, []) })!;
+        var facts = Estimate(new FakeWorld { Quests = [wolves, bears] }, [], rules, new QuestOrders { State = new QuestOrderState(2) })!;
 
         Assert.Equal(0, facts.StepOf(2)!.Urgent);
         Assert.Null(Estimate(new FakeWorld(), [bears], rules));

@@ -239,7 +239,8 @@ public class QuestBehaviorTests
         Tick(4.1);
         Assert.Equal(2, _log.Count(e => e.Message == "Задание 1177: окно NPC не открылось — «привет» ещё раз"));
 
-        _orders.State = new QuestOrderState(null, [1177]);
+        _settings.Quests.SkipNames.Add("Первое приключение");
+        Brain.UpdateSettings(_settings);
         Tick(1.1);
         Tick();
         Tick(4.1);
@@ -2236,9 +2237,9 @@ public class QuestBehaviorTests
         Assert.Equal("drive (-500,0; 0,0; h 0,0) — месту, где водятся моб 2100", LastDrive);
     }
 
-    // Бьём мотыльков, нажали «пропустить сейчас»: бой больше не просят, бот берётся за другое; пропущенное доступное не берёт
+    // Бьём мотыльков, задание положили в «не брать»: бой больше не просят, бот берётся за другое
     [Fact]
-    public void SkipNow_OnQuestWeFight_LeavesItForOther()
+    public void NeverOnQuestWeFight_LeavesItForOther()
     {
         var other = new QuestInfo(1300, "Другое", 0, QuestGoals.Kill, Elder, [new QuestTarget(2000, 5, 0)], []);
         _world.Quests = [KillMoths(3), other];
@@ -2247,7 +2248,8 @@ public class QuestBehaviorTests
         Tick();
         Assert.Equal([$"select {moth.Wid:X}"], _actions.Calls);
 
-        _orders.State = new QuestOrderState(null, [1204]);
+        _settings.Quests.SkipNames.Add("Посетить Город Оборотней");
+        Brain.UpdateSettings(_settings);
         _actions.Calls.Clear();
         Tick();
         Tick();
@@ -2257,31 +2259,19 @@ public class QuestBehaviorTests
     }
 
     [Fact]
-    public void SkipNow_OnAvailableQuest_NotTakenBotWaits()
-    {
-        _orders.State = new QuestOrderState(null, [StartTask]);
-        AddNpc(0x80103F91, Mentor, "Наставница", 3);
-
-        Tick();
-
-        Assert.Null(_stopped);
-        Assert.Empty(_actions.Calls);
-        Assert.Contains("пропущено", Brain.Status);
-    }
-
-    [Fact]
     public void AllRemainingSkipped_StatusSaysSo_NothingDone()
     {
         _world.AvailableQuests = [];
         _world.Quests = [KillMoths(3)];
         AddMob(0x80103FA0, Moth, "Малахитовый мотыль", 12);
-        _orders.State = new QuestOrderState(null, [1204]);
+        _settings.Quests.SkipNames.Add("Посетить Город Оборотней");
+        Brain.UpdateSettings(_settings);
 
         Tick();
 
         Assert.Empty(_actions.Calls);
         Assert.Null(_stopped);
-        Assert.Equal("задания: всё оставшееся пропущено или в «не брать»", Brain.Status);
+        Assert.Equal("задания: всё оставшееся — в «не брать»", Brain.Status);
     }
 
     // «Не брать» добавили на ходу: доступные закешированы вместе с фильтром — но правила сменились, и план строится заново
@@ -2324,7 +2314,7 @@ public class QuestBehaviorTests
     [Fact]
     public void NowIsClearedWhenItsQuestIsTurnedIn()
     {
-        _orders.State = new QuestOrderState(1204, []);
+        _orders.State = new QuestOrderState(1204);
         _world.Quests = [KillMoths(10)];
         AddNpc(0x801000FD, Elder, "Старейшина Города Оборотней", 2);
         Tick();
@@ -2342,7 +2332,7 @@ public class QuestBehaviorTests
     public void PinIsClearedWhenItsQuestIsTurnedIn()
     {
         var moths = KillMoths(10);
-        _orders.State = new QuestOrderState(null, []) { Pinned = [moths.Name.ToUpperInvariant(), "Другое"] };
+        _orders.State = new QuestOrderState(Now: null) { Pinned = [moths.Name.ToUpperInvariant(), "Другое"] };
         _world.Quests = [moths];
         AddNpc(0x801000FD, Elder, "Старейшина Города Оборотней", 2);
         Tick();
@@ -2361,7 +2351,7 @@ public class QuestBehaviorTests
     {
         var moths = KillMoths(10);
         var wrapper = moths with { Id = 1205, Monsters = [new QuestTarget(Moth, 10, 0)] };
-        _orders.State = new QuestOrderState(null, []) { Pinned = [moths.Name] };
+        _orders.State = new QuestOrderState(Now: null) { Pinned = [moths.Name] };
         _world.Quests = [moths, wrapper];
         AddNpc(0x801000FD, Elder, "Старейшина Города Оборотней", 2);
         Tick();
@@ -2372,20 +2362,6 @@ public class QuestBehaviorTests
 
         Assert.Contains(_log, e => e.Message.Contains("Сдал задание 1204"));
         Assert.Equal([moths.Name], _orders.State.Pinned);
-    }
-
-    // В журнале пусто, а все доступные «пропущены сейчас» — ждём команды, не останавливаемся
-    [Fact]
-    public void OnlySkipNowAvailable_WaitsWithStatusNotStops()
-    {
-        _orders.State = new QuestOrderState(null, [StartTask]);
-        _world.AvailableQuests = [_world.AvailableQuests![1]];
-
-        Tick();
-        Tick(2);
-
-        Assert.Null(_stopped);
-        Assert.Contains("пропущено", Brain.Status);
     }
 
     [Fact]
@@ -2408,7 +2384,7 @@ public class QuestBehaviorTests
         Tick(1.1);
         Tick();
         _world.Position = new Position(300, 0, 0);
-        _orders.State = new QuestOrderState(851, [], 1);
+        _orders.State = new QuestOrderState(851, 1);
         Tick();
         Tick();
         Assert.Equal("drive (45,0; 0,0; h 5,0) — месту задания «Найти лагерь»", LastDrive);
@@ -2422,7 +2398,7 @@ public class QuestBehaviorTests
         Assert.Equal("drive (300,0; 0,0; h 0,0) — месту, где водятся моб 1000", LastDrive);
 
         _world.Position = new Position(300, 0, 0);
-        _orders.State = new QuestOrderState(851, [], 2);
+        _orders.State = new QuestOrderState(851, 2);
         Tick();
         Tick();
         Assert.Equal("drive (45,0; 0,0; h 5,0) — месту задания «Найти лагерь»", LastDrive);
@@ -2433,7 +2409,7 @@ public class QuestBehaviorTests
     public void NowIsClearedWhenQuestVanishesFromJournal()
     {
         _world.AvailableQuests = [];
-        _orders.State = new QuestOrderState(1204, [], 1);
+        _orders.State = new QuestOrderState(1204, 1);
         _world.Quests = [KillMoths(3)];
         AddMob(0x80103FA0, Moth, "Малахитовый мотыль", 12);
         Tick();
@@ -2452,7 +2428,7 @@ public class QuestBehaviorTests
     public void NowStaysWhenJournalIsEmptyForOneTickOnly()
     {
         _world.AvailableQuests = [];
-        _orders.State = new QuestOrderState(1204, [], 1);
+        _orders.State = new QuestOrderState(1204, 1);
         _world.Quests = [KillMoths(3)];
         Tick();
 
@@ -2477,7 +2453,7 @@ public class QuestBehaviorTests
     public void NowIsClearedAfterRestartIfQuestVanishedWhileBotWasStopped()
     {
         _world.AvailableQuests = [];
-        _orders.State = new QuestOrderState(1204, [], 1);
+        _orders.State = new QuestOrderState(1204, 1);
         _world.Quests = [KillMoths(3)];
         Tick();
 
@@ -2493,7 +2469,7 @@ public class QuestBehaviorTests
     [Fact]
     public void NowOnAvailableQuestStaysUntilItWasTakenAndGone()
     {
-        _orders.State = new QuestOrderState(StartTask, [], 1);
+        _orders.State = new QuestOrderState(StartTask, 1);
         AddNpc(0x80103F91, Mentor, "Наставница", 30);
 
         Tick();
@@ -2683,7 +2659,7 @@ public class QuestBehaviorTests
         Assert.Equal("drive (300,0; 0,0; h 0,0) — месту, где водятся моб 1000", LastDrive);
 
         _world.Position = new Position(300, 0, 0);
-        _orders.State = new QuestOrderState(851, [], 1);
+        _orders.State = new QuestOrderState(851, 1);
         Tick();
         Tick();
 

@@ -29,7 +29,6 @@ public class QuestCommandTests
 
     [Theory]
     [InlineData("now")]
-    [InlineData("skip")]
     [InlineData("pin")]
     [InlineData("never")]
     public void Each_do_parses_to_its_command_and_on_defaults_to_true(string what)
@@ -51,13 +50,13 @@ public class QuestCommandTests
     [InlineData("""{ "do": "now", "id": 999 }""", "ни в журнале, ни в доступных")]
     public void Bad_request_fails_with_text_and_changes_nothing(string json, string problem)
     {
-        _orders.State = new QuestOrderState(2, [], 5) { Pinned = ["Медведи"] };
+        _orders.State = new QuestOrderState(2, 5) { Pinned = ["Медведи"] };
 
         var e = Assert.Throws<ControlException>(() => Run(json));
 
         Assert.Contains(problem, e.Message);
         Assert.Equal(["Медведи"], _orders.State.Pinned);
-        Assert.Equal("2||5|Медведи", _orders.State.Fingerprint);
+        Assert.Equal("2|5|Медведи", _orders.State.Fingerprint);
     }
 
     [Theory]
@@ -88,13 +87,12 @@ public class QuestCommandTests
     public void Reply_has_done_and_rules_matching_settings_and_orders()
     {
         Run("""{ "do": "pin", "id": 2 }""");
-        Run("""{ "do": "skip", "id": 2 }""");
         var result = Run("""{ "do": "now", "id": 1 }""");
 
         Assert.Equal("Пройти сейчас: «Волки»", (string?)result.Reply["done"]);
         var rules = (JObject)result.Reply["rules"]!;
         Assert.Equal(1, (int?)rules["now"]);
-        Assert.Equal([2], rules["skipNow"]!.Select(t => (int)t));
+        Assert.Null(rules["skipNow"]);
         Assert.Equal(_orders.State.Pinned, rules["pinned"]!.Select(t => (string?)t));
         Assert.Null(rules["force"]);
         Assert.Equal(_settings.SkipNames, rules["never"]!.Select(t => (string?)t));
@@ -175,14 +173,14 @@ public class QuestCommandTests
     [Fact]
     public void Without_do_only_rules_are_shown_and_nothing_changes()
     {
-        _orders.State = new QuestOrderState(1, [2], 3) { Pinned = ["Волки"] };
+        _orders.State = new QuestOrderState(1, 3) { Pinned = ["Волки"] };
 
         var result = Run("""{ "id": 1, "on": true }""");
 
         Assert.Null(result.Reply["done"]);
         Assert.False(result.SettingsChanged);
         Assert.Equal(["Волки"], result.Reply["rules"]!["pinned"]!.Select(t => (string?)t));
-        Assert.Equal("1|2|3|Волки", _orders.State.Fingerprint);
+        Assert.Equal("1|3|Волки", _orders.State.Fingerprint);
     }
 
     [Fact]
@@ -190,7 +188,7 @@ public class QuestCommandTests
     {
         var alpha = new QuestSettings { SkipNames = ["Волки", "Медведи"] };
         var beta = new QuestSettings { SkipNames = [" волки", "Кабаны"] };
-        var pins = new QuestOrderState(null, []) { Pinned = ["Лисы"] };
+        var pins = new QuestOrderState(Now: null) { Pinned = ["Лисы"] };
 
         var rules = QuestCommand.GroupRules([("Альфа", alpha, pins), ("Бета", beta, pins)]);
 

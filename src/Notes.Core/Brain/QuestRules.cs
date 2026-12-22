@@ -10,14 +10,14 @@ using Notes.Core.World;
 namespace Notes.Core.Brain;
 
 /// <summary>
-/// Команды игрока на этот запуск окна бота: «пройти сейчас» (одно задание), «пропустить сейчас» (по номерам) и закреплённые первыми
-/// (<see cref="Pinned"/>, по названиям). Неизменяемый снимок.
+/// Команды игрока на этот запуск окна бота: «пройти сейчас» (одно задание) и закреплённые первыми (<see cref="Pinned"/>, по
+/// названиям). Неизменяемый снимок.
 /// </summary>
 /// <param name="Serial">Сколько раз нажали «пройти сейчас»: повторное «сейчас» с тем же номером тоже меняет отпечаток и снимает отсрочки
 /// задания; другие команды (закрепить, не брать…) отсрочек не снимают.</param>
-public sealed record QuestOrderState(int? Now, IReadOnlyList<int> SkipNow, int Serial = 0)
+public sealed record QuestOrderState(int? Now, int Serial = 0)
 {
-    public static readonly QuestOrderState Empty = new(null, []);
+    public static readonly QuestOrderState Empty = new(Now: null);
 
     /// <summary>
     /// Закреплённые первыми: шаги этих заданий — раньше остальных, по порядку списка (без учёта регистра). Живут до сдачи задания
@@ -35,7 +35,7 @@ public sealed record QuestOrderState(int? Now, IReadOnlyList<int> SkipNow, int S
     }
 
     /// <summary>Отпечаток для мозга: сменился — правила изменились.</summary>
-    public string Fingerprint => $"{Now}|{string.Join(",", SkipNow)}|{Serial}" + (Pinned.Count > 0 ? "|" + string.Join(";", Pinned) : "");
+    public string Fingerprint => $"{Now}|{Serial}" + (Pinned.Count > 0 ? "|" + string.Join(";", Pinned) : "");
 }
 
 /// <summary>
@@ -139,7 +139,7 @@ public sealed class QuestOrders
 }
 
 /// <summary>
-/// Команда игрока заданию: <see cref="Do"/> — now | skip | pin | never | order | stones | chase; <see cref="Id"/> — номер задания,
+/// Команда игрока заданию: <see cref="Do"/> — now | pin | never | order | stones | chase; <see cref="Id"/> — номер задания,
 /// <see cref="Name"/> — название (пусто — нет); <see cref="Order"/> — у order: закреплённые по порядку от верха до перенесённого (пусто —
 /// сбросить порядок), у stones — камни души в награде по важности (пусто — не брать камни); <see cref="Meters"/> — у chase: предел
 /// погони за мобом задания (0 — без предела). Разбор запроса — <c>Control.QuestCommand</c>.
@@ -150,9 +150,8 @@ public sealed record QuestRuleCommand(string Do, bool On, int? Id, string Name, 
 public sealed record QuestRuleResult(string Text, bool SettingsChanged);
 
 /// <summary>
-/// Правила игрока для заданий — одни на бот, страницу и агента: «пройти сейчас», «закрепить первым», «пропустить сейчас», «не брать
-/// никогда». «Не брать» лежит в настройках персонажа (<see cref="QuestSettings"/>),
-/// «сейчас», «пропустить» и закреплённые — в <see cref="QuestOrders"/> (до сдачи задания или перезапуска окна). Правило по названию (два задания с одним
+/// Правила игрока для заданий — одни на бот, страницу и агента: «пройти сейчас», «закрепить первым», «не брать никогда». «Не брать» лежит в настройках персонажа (<see cref="QuestSettings"/>),
+/// «сейчас» и закреплённые — в <see cref="QuestOrders"/> (до сдачи задания или перезапуска окна). Правило по названию (два задания с одним
 /// названием — одно правило); действует и на подзадания (проверка родителей).
 /// </summary>
 public static class QuestRules
@@ -162,7 +161,7 @@ public static class QuestRules
     /// <summary>
     /// Проверить и применить команду: правка настроек и/или команд запуска. Ошибка (<see cref="ControlException"/>) — ничего не
     /// изменилось. Правило «побеждает последняя»: «не брать» убирает задание из закреплённых и «сейчас»; «закрепить» и «сейчас» —
-    /// из «не брать» и «пропустить»; «пропустить» снимает «сейчас». «Порядок» — список
+    /// из «не брать». «Порядок» — список
     /// встаёт первым (каждое из него — как «закрепить»), прежние закреплённые не из списка остаются после него в прежнем порядке: их
     /// может не быть на странице (отложены, нет в журнале, личные у участника группы). Пустой список — снять все.
     /// </summary>
@@ -174,8 +173,8 @@ public static class QuestRules
             return Fight(command, settings);
 
         var quest = id is { } known ? find(known) : null;
-        // «Сейчас» и «пропустить» — по номеру; остальные — по названию (номер даёт только название)
-        if (what is "now" or "skip")
+        // «Сейчас» — по номеру; остальные — по названию (номер даёт только название)
+        if (what == "now")
         {
             if (id is null)
                 throw new ControlException("Нужен номер задания (id)");
@@ -188,14 +187,13 @@ public static class QuestRules
                 throw new ControlException("Задания нет ни в журнале, ни в доступных");
             name = quest.Name.Trim();
             if (name.Length == 0)
-                throw new ControlException($"У служебного задания нет названия — постоянное правило поставить нельзя (оно {quest.Id}); можно «сейчас» и «пропустить»");
+                throw new ControlException($"У служебного задания нет названия — постоянное правило поставить нельзя (оно {quest.Id}); можно «сейчас»");
         }
 
         var skip = settings.SkipNames.ToList();
         var state = orders.State;
         var pinned = state.Pinned.ToList();
         var now = state.Now;
-        var skipNow = state.SkipNow.ToList();
 
         string title;
         switch (what)
@@ -205,23 +203,11 @@ public static class QuestRules
                 if (on)
                 {
                     now = id;
-                    skipNow.Remove(id!.Value);
                     Unskip(quest!.Name);
                 }
                 else if (now == id)
                     now = null;
                 return Done(on ? $"Пройти сейчас: {title}" : $"Отменено «сейчас»: {title}");
-
-            case "skip":
-                title = QuestPlanner.Title(quest!);
-                skipNow.Remove(id!.Value);
-                if (on)
-                {
-                    skipNow.Add(id.Value);
-                    if (now == id)
-                        now = null;
-                }
-                return Done(on ? $"Пропустить сейчас: {title}" : $"Возвращено в очередь: {title}");
 
             case "pin":
                 Remove(pinned, name);
@@ -262,20 +248,18 @@ public static class QuestRules
                 throw new ControlException("Не понял команду");
         }
 
-        // Задание вернули в работу: из «не брать» и «пропустить» (все задания с этим названием)
+        // Задание вернули в работу: из «не брать» (все задания с этим названием)
         void Unskip(string title)
         {
-            if (title.Trim().Length == 0)
-                return;
-            Remove(skip, title);
-            skipNow.RemoveAll(n => find(n)?.Name.Trim().Equals(title.Trim(), StringComparison.OrdinalIgnoreCase) == true);
+            if (title.Trim().Length > 0)
+                Remove(skip, title);
         }
 
         QuestRuleResult Done(string text)
         {
             var changed = !skip.SequenceEqual(settings.SkipNames);
             // Бот мог снять «сейчас» или закрепление (сдал задание) между чтением и записью — ничего не меняем, пусть нажмут ещё раз
-            if (!orders.TryReplace(state, new QuestOrderState(now, skipNow, state.Serial + (what == "now" ? 1 : 0)) { Pinned = pinned }))
+            if (!orders.TryReplace(state, new QuestOrderState(now, state.Serial + (what == "now" ? 1 : 0)) { Pinned = pinned }))
                 throw new ControlException("Бот только что изменил команды — нажмите ещё раз");
             // Новое «сейчас» — заново ждём, когда задание появится в журнале (старая отметка от прошлого раза не годится)
             if (what == "now")
@@ -336,16 +320,15 @@ public static class QuestRules
     private static bool Same(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Задание само или его родитель не берётся и не делается: «не брать» (настройки) или «пропустить сейчас». Уже выполненное само —
-    /// сдаётся, если NPC по пути (<see cref="QuestPlanStep.Along"/>).
+    /// Задание само или его родитель не берётся и не делается: «не брать» (настройки). Уже выполненное само — сдаётся, если NPC по
+    /// пути (<see cref="QuestPlanStep.Along"/>).
     /// </summary>
     /// <param name="parent">Задание по номеру (родитель); нет — null.</param>
-    public static bool Skipped(QuestInfo quest, QuestSettings settings, QuestOrders? orders, Func<int, QuestInfo?> parent)
+    public static bool Skipped(QuestInfo quest, QuestSettings settings, Func<int, QuestInfo?> parent)
     {
-        var now = orders?.State.SkipNow;
         for (var (q, depth) = (quest, 0); q is not null && depth < ParentDepth; depth++)
         {
-            if (settings.Skips(q.Name) || now?.Contains(q.Id) == true)
+            if (settings.Skips(q.Name))
                 return true;
             q = q.ParentId == 0 ? null : parent(q.ParentId);
         }
@@ -354,11 +337,11 @@ public static class QuestRules
 
     /// <summary>
     /// Место задания среди важных: 0 — «пройти сейчас», 1… — закреплённые по списку; null — обычное. Правило родителя действует на
-    /// подзадание (берётся лучшее место). Пропущенное не важно.
+    /// подзадание (берётся лучшее место). Задание из «не брать» не важно.
     /// </summary>
     public static int? Urgent(QuestInfo quest, QuestSettings settings, QuestOrders? orders, Func<int, QuestInfo?> parent)
     {
-        if (Skipped(quest, settings, orders, parent))
+        if (Skipped(quest, settings, parent))
             return null;
         int? best = null;
         var now = orders?.State.Now;
@@ -374,14 +357,14 @@ public static class QuestRules
 
     /// <summary>
     /// План по правилам игрока без памяти бота (отказы, отложенное, «уже дошёл» ему неизвестны): для страницы, когда бот стоит, и для
-    /// агента. Доступные — без «не брать», «пропустить сейчас» и целей, которые бот не умеет.
+    /// агента. Доступные — без «не брать» и целей, которые бот не умеет.
     /// </summary>
     public static QuestPlan Plan(WorldState w, IReadOnlyList<QuestInfo> taken, IEnumerable<QuestInfo> offers, Func<int, QuestCard?> card,
         Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, QuestSettings settings, QuestOrders? orders)
     {
         QuestInfo? Parent(int id) => taken.FirstOrDefault(q => q.Id == id);
-        return QuestPlanner.Plan(w, taken, offers.Where(q => !Skipped(q, settings, orders, Parent) && CannotDo(q, settings, orders) is null), card, places,
-            w.Host.Position, skipped: q => Skipped(q, settings, orders, Parent), urgent: q => Urgent(q, settings, orders, Parent));
+        return QuestPlanner.Plan(w, taken, offers.Where(q => !Skipped(q, settings, Parent) && CannotDo(q, settings, orders) is null), card, places,
+            w.Host.Position, skipped: q => Skipped(q, settings, Parent), urgent: q => Urgent(q, settings, orders, Parent));
     }
 
     /// <summary>

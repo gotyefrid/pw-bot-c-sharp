@@ -638,14 +638,6 @@
       </div>
 
       <div class="card">
-        <span class="title">Пропущены сейчас</span>
-        <div class="row" id="skipNowChips" style="gap:5px;margin-top:9px"></div>
-        <div class="muted" style="font-size:12px;margin-top:8px">
-          Бот обходит эти задания, пока их не вернули в очередь (×).
-        </div>
-      </div>
-
-      <div class="card">
         <span class="title">Пройти сейчас</span>
         <div class="row" id="nowChips" style="gap:5px;margin-top:9px"></div>
         <div class="muted" style="font-size:12px;margin-top:8px">
@@ -704,7 +696,7 @@
 
   <div class="muted" style="font-size:11.5px;margin-top:16px">
     Страница живёт на этом компьютере (localhost). Кнопки меняют очередь бота и его настройки («не брать»);
-    закреплённые — до сдачи задания или перезапуска бота, «пройти сейчас» и «пропустить сейчас» — до закрытия окна бота или смены персонажа.
+    закреплённые — до сдачи задания или перезапуска бота, «пройти сейчас» — до закрытия окна бота или смены персонажа.
   </div>
 
 </div>
@@ -794,18 +786,17 @@
       }
     }
 
-    // Кнопки правил у задания q ({id, name, now, pin, skipNow, never}); закрепить/не брать — только у задания
+    // Кнопки правил у задания q ({id, name, now, pin, never}); закрепить/не брать — только у задания
     // с названием (служебному постоянное правило не поставить)
     const ACT = {
       now: q => q.now ? ["отменить «сейчас»", { do: "now", id: q.id, on: false }] : ["пройти сейчас", { do: "now", id: q.id, on: true }],
       pin: q => q.pin ? ["открепить", { do: "pin", id: q.id, name: q.name, on: false }] : ["закрепить первым", { do: "pin", id: q.id, name: q.name, on: true }],
-      skip: q => q.skipNow ? ["вернуть в очередь", { do: "skip", id: q.id, on: false }] : ["пропустить сейчас", { do: "skip", id: q.id, on: true }],
       never: q => q.never ? ["вернуть", { do: "never", id: q.id, name: q.name, on: false }] : ["не брать никогда", { do: "never", id: q.id, name: q.name, on: true }],
     };
     function acts(q, kinds, cls) {
       const box = el("div", cls || "qact");
       kinds.forEach(k => {
-        if (!q.name && k !== "now" && k !== "skip") return;
+        if (!q.name && k !== "now") return;
         const [label, body] = ACT[k](q);
         const b = el("button", "btn flat", label);
         b.type = "button";
@@ -818,7 +809,6 @@
       const t = el("span", "qmeta");
       if (q.now) t.appendChild(tag("сейчас", "blue"));
       if (q.pin) t.appendChild(tag("закреплено " + q.pin, "blue"));
-      if (q.skipNow) t.appendChild(tag("пропущено сейчас", "warn"));
       if (q.never) t.appendChild(tag("не брать", "red"));
       placeTags(q).forEach(x => t.appendChild(x));
       return t;
@@ -1012,11 +1002,11 @@
         $("nowChoiceRow").appendChild(el("span", "muted", "— " + (n.reward.why || "")));
       }
 
-      // «Пропустить сейчас» и «не брать никогда» — у текущего задания (служебному постоянное правило не поставить)
+      // «Не брать никогда» — у текущего задания (служебному постоянное правило не поставить)
       clear($("nowActions"));
       if (step.questId) {
         const cur = Object.assign({ id: step.questId, name: step.questName }, step);
-        $("nowActions").appendChild(acts(cur, ["skip", "never"], "row"));
+        $("nowActions").appendChild(acts(cur, ["never"], "row"));
       }
 
       renderQuest(q, n);
@@ -1390,7 +1380,7 @@
         if (q.turnInSelf) end.appendChild(tag("засчитается само"));
         if (q.reward) end.appendChild(el("span", "muted", rewardText(q.reward)));
         end.appendChild(marks(q));
-        end.appendChild(acts(q, ["now", "pin", "skip", "never"], "end"));
+        end.appendChild(acts(q, ["now", "pin", "never"], "end"));
         li.appendChild(end);
         $("takenList").appendChild(li);
       });
@@ -1414,7 +1404,7 @@
         if (q.limit) end.appendChild(tag("лимит " + fmtLeft(q.limit), "warn"));
         if (q.reward) end.appendChild(el("span", "muted", rewardText(q.reward)));
         end.appendChild(marks(q));
-        end.appendChild(acts(q, ["now", "pin", "skip", "never"], "end"));
+        end.appendChild(acts(q, ["now", "pin", "never"], "end"));
         li.appendChild(end);
         $("availList").appendChild(li);
       });
@@ -1625,24 +1615,12 @@
       }
       renderGroupSettings(s);
       renderFight(s);
-      clear($("skipNowChips"));
-      (rules.skipNow || []).forEach(id => {
-        const c = el("span", "chip", questTitle(s, id));
-        const x = el("button", "", "×");
-        x.type = "button";
-        x.title = "Вернуть в очередь";
-        x.disabled = !!state.offline;
-        x.addEventListener("click", () => send({ do: "skip", id: id, on: false }, x));
-        c.appendChild(x);
-        $("skipNowChips").appendChild(c);
-      });
-      if (!(rules.skipNow || []).length) $("skipNowChips").appendChild(el("span", "muted small", "Нет."));
       // «Вся группа» — списки всех участников одним списком; выбран участник или одиночка — его списки
       const common = !state.who && s.groupRules;
       chips("skipChips", common ? s.groupRules.never : s.skips || [], "never");
       chips("pinChips", common ? s.groupRules.pinned : rules.pinned || [], "pin");
       // Клиент персонажа ещё не подключался — списков нет (у вкладки общие настройки, не его)
-      if (s.rulesProblem) ["skipChips", "pinChips", "nowChips", "skipNowChips", "fightRows"].forEach(id => {
+      if (s.rulesProblem) ["skipChips", "pinChips", "nowChips", "fightRows"].forEach(id => {
         clear($(id));
         $(id).appendChild(el("span", "muted small", s.rulesProblem));
       });
@@ -1836,7 +1814,7 @@
 
       clear($("tActions"));
       if (st && st.quest) {
-        $("tActions").appendChild(acts({ id: st.quest, name: st.name }, ["skip", "never"], "row"));
+        $("tActions").appendChild(acts({ id: st.quest, name: st.name }, ["never"], "row"));
         $("tActions").appendChild(el("span", "muted small", "— для всей группы; одному — выберите его в полоске"));
       }
 
@@ -1863,7 +1841,7 @@
       // У общих «почему» повторяет, кому нужно
       if (q.row !== "вместе" && !/^только /.test(q.row)) m.push(q.why);
       main.appendChild(el("div", "m", m.join(" · ")));
-      if (withActs && q.quest) main.appendChild(acts({ id: q.quest, name: q.name }, ["now", "pin", "skip"]));
+      if (withActs && q.quest) main.appendChild(acts({ id: q.quest, name: q.name }, ["now", "pin"]));
       row.appendChild(main);
       row.appendChild(tag(q.row, q.tone));
       return row;

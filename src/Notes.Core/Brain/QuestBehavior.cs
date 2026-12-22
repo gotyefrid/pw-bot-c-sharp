@@ -36,7 +36,7 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
     /// <summary>Что какому классу брать в награду (профиль сервера).</summary>
     public RewardGearData RewardGear { get; init; } = new();
 
-    /// <summary>Команды игрока на этот запуск окна («пройти сейчас», «пропустить сейчас»): их пишет окно, бот читает.</summary>
+    /// <summary>Команды игрока на этот запуск окна («пройти сейчас», закреплённые): их пишет окно, бот читает.</summary>
     public QuestOrders Orders { get; init; } = new();
 
     /// <summary>Подсказки к особым заданиям этого сервера (quest-hints.jsonc): точная точка цели, точки подхода, «только с полётом».</summary>
@@ -388,19 +388,13 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             {
                 // Статус — только если дело именно в этом: все оставшиеся пропущены
                 if (Status is null && plan.Steps.All(s => Skipped(c, s.Quest)) && quests.Where(q => q.Goal != QuestGoals.Parts).All(q => Skipped(c, q)))
-                    Status = "задания: всё оставшееся пропущено или в «не брать»";
+                    Status = "задания: всё оставшееся — в «не брать»";
                 return false;
             }
             if (quests.Count > 0)
                 return c.RequestStop($"Задание {QuestPlanner.Title(quests[0])} без цели, которую я понимаю — останавливаюсь");
             if (c.World.QuestCandidates is null && c.World.AvailableQuests is null)
                 return c.RequestStop("Не вижу доступных заданий (на этом сервере не найдены) — возьмите задание в игре и нажмите «Старт»");
-            // «Пропустить сейчас» отменяется кнопкой — ждём, а не останавливаемся
-            if ((_offers ?? []).Any(q => Skipped(c, q)))
-            {
-                Status = "задания: всё оставшееся пропущено — жду команды";
-                return false;
-            }
             return c.RequestStop(NothingLeft(c));
         }
 
@@ -600,12 +594,12 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         _ => false,
     };
 
-    // Само задание или его родитель в списке «не брать» или «пропустить сейчас» — уже взятое не делаем и не сдаём (игрок откажется сам
+    // Само задание или его родитель в списке «не брать» — уже взятое не делаем и не сдаём (игрок откажется сам
     // или оставит); выполнилось само — сдаём, если NPC по пути (QuestPlanStep.Along)
     private bool Skipped(BrainContext c, QuestInfo quest)
-        => QuestRules.Skipped(quest, c.Settings.Quests, _guide.Orders, id => ParentOf(c, id));
+        => QuestRules.Skipped(quest, c.Settings.Quests, id => ParentOf(c, id));
 
-    // Шаг не делаем: без очереди — задание пропущено («не брать», «пропустить сейчас»); с очередью — делаем только её, а готовое
+    // Шаг не делаем: без очереди — задание в «не брать»; с очередью — делаем только её, а готовое
     // сдаём любое
     private bool Excluded(BrainContext c, QuestPlanStep s)
         => _queueRun is null ? Skipped(c, s.Quest) : s.Kind != QuestStepKind.TurnIn && QueueLink(c, s.Quest) is null;
