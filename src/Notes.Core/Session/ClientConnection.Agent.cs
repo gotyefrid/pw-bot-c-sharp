@@ -55,13 +55,16 @@ public sealed partial class ClientConnection
     private WorldReader? _cards;
     private MineSources? _mines;
 
+    private readonly object _namesGate = new();
+    private ShopReader? _names;
+
     /// <summary>Название предмета по tid из справочника игры; null — не знаем.</summary>
     public string? ItemName(uint tid)
     {
-        // Только справочник названий: справочник вещей (GearCatalog) для этого не нужен, а читается долго. Под замком: окно и мозг
+        // Свой читатель и свой замок: окно не ждёт, пока под общим замком грузятся справочник мест, ресурсы и алхимики; окно и мозг
         // спрашивают из разных потоков, а ShopReader запоминает названия в обычный словарь
-        lock (_guideGate)
-            return (_shops ??= new ShopReader(_game, _roots, _profile)).Name(tid);
+        lock (_namesGate)
+            return (_names ??= new ShopReader(_game, _roots, _profile)).Name(tid);
     }
 
     /// <summary>Карточка задания по номеру (<see cref="QuestCard"/>); null — нет такого или заданий нет в профиле.</summary>
