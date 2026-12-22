@@ -16,10 +16,25 @@ public static class QuestOffers
     /// причина — в <paramref name="problem"/>. null — заданий не читали. <paramref name="refused"/> — куда сложить задания, которые игра
     /// не даёт (кроме «не брать»), с кодом причины (<see cref="QuestRefusals"/>).
     /// </summary>
+    /// <param name="only">Очередь: проверять только эти задания (звенья строк; «не брать» не действует — их выбрал игрок) вместо
+    /// кандидатов по уровню; проверка не вышла — те из них, что есть в сохранённом списке игры.</param>
     public static IReadOnlyList<QuestInfo>? Takeable(WorldState w, Func<IReadOnlyList<int>, CallResult> check, QuestSettings settings,
-        out string? problem, List<(QuestInfo Quest, uint Code)>? refused = null)
+        out string? problem, List<(QuestInfo Quest, uint Code)>? refused = null, IReadOnlyList<QuestInfo>? only = null)
     {
         problem = null;
+        if (only is not null)
+        {
+            if (only.Count == 0)
+                return [];
+            var asked = check(only.Select(q => q.Id).ToList());
+            if (asked is { Ok: true, Values: { } answers } && answers.Count == only.Count)
+            {
+                refused?.AddRange(only.Select((q, i) => (q, answers[i])).Where(x => x.Item2 != 0));
+                return only.Where((_, i) => answers[i] == 0).ToList();
+            }
+            problem = asked.Details;
+            return only.Where(q => w.AvailableQuests?.Any(a => a.Id == q.Id) == true).ToList();
+        }
         IEnumerable<QuestInfo>? takeable = w.AvailableQuests;
         if (w.QuestCandidates is { } candidates)
         {

@@ -220,9 +220,10 @@ public sealed partial class ClientConnection : IDisposable
     /// <param name="drainMark">Отметка «слив опыта идёт» персонажа (переживает перезапуск); нет — слив только по порогу.</param>
     /// <param name="alert">Куда писать «бот стоит, нужна помощь» (Telegram); нет — только в лог.</param>
     /// <param name="orders">Команды игрока заданиям на этот запуск окна («пройти сейчас», «пропустить сейчас»); нет — без команд.</param>
+    /// <param name="queue">Очередь заданий персонажа (<see cref="Brain.QuestQueue"/>); нет — без очереди.</param>
     public StartResult StartBot(BotMode mode, BotSettings settings, int routeStart, CallTransport transport, IStatsSink? stats = null,
         Resources.IGoneResources? gone = null, Brain.IExpDrainMark? drainMark = null, Action<string>? alert = null,
-        Func<DateTime, bool>? killedByPlayer = null, Brain.QuestOrders? orders = null)
+        Func<DateTime, bool>? killedByPlayer = null, Brain.QuestOrders? orders = null, Brain.QuestQueue? queue = null)
     {
         lock (_lock)
         {
@@ -254,6 +255,7 @@ public sealed partial class ClientConnection : IDisposable
                 BotMode.LevelUp => LoadQuestGuide() with
                 {
                     Card = QuestCard, Mines = Mines, Gear = gear, RewardGear = _profile.RewardGear, Orders = orders ?? new Brain.QuestOrders(),
+                    Queue = queue, Chains = ChainsKnown ? Chains : null,
                 },
                 // «Следовать»: только выбор награды по классу
                 BotMode.Follow => new QuestGuide(GuidePoints.Empty) { Gear = gear, RewardGear = _profile.RewardGear },

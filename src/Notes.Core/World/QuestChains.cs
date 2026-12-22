@@ -26,6 +26,8 @@ public sealed record QuestChain(IReadOnlyList<int> Links, IReadOnlyList<int> Sid
 public sealed class QuestChains
 {
     private readonly Dictionary<int, QuestLink> _links;
+    // Номера всех заданий таблицы (и без связей): есть ли такое задание в игре
+    private readonly HashSet<int> _all;
     private readonly Dictionary<int, List<int>> _after = [];
     private readonly Dictionary<int, List<int>> _before = [];
     // Обязательные предыдущие — только из записи («предыдущие», с LeastPrevious); после кого сервер выдаёт задание само
@@ -36,6 +38,7 @@ public sealed class QuestChains
     public QuestChains(IEnumerable<QuestLink> links)
     {
         var all = links.GroupBy(l => l.Id).ToDictionary(g => g.Key, g => g.First());
+        _all = [.. all.Keys];
         foreach (var l in all.Values)
         {
             if (all.ContainsKey(l.Next) && l.Next != l.Id)
@@ -51,6 +54,9 @@ public sealed class QuestChains
         }
         _links = all.Values.Where(l => _after.ContainsKey(l.Id) || _before.ContainsKey(l.Id)).ToDictionary(l => l.Id);
     }
+
+    /// <summary>Такое задание есть в полной таблице игры.</summary>
+    public bool Exists(int id) => _all.Contains(id);
 
     private void Link(int from, int to)
     {

@@ -70,6 +70,8 @@ public sealed class QuestQueue
 
     public void MarkDoneOnce(int id) => _doneOnce[id] = 0;
 
+    public IReadOnlyCollection<int> DoneOnceIds => _doneOnce.Keys.ToList();
+
     /// <summary>
     /// «Повторить» и «сделать первым»: с каких звеньев снять отсрочки бота. Serial растёт с каждой командой — бот по нему видит новую.
     /// </summary>

@@ -1,0 +1,204 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Notes.Core.Actions;
+using Notes.Core.Brain;
+using Notes.Core.GameFiles;
+using Notes.Core.Logging;
+using Notes.Core.Profiles;
+using Notes.Core.Settings;
+using Notes.Core.World;
+using Notes.Tests.Fakes;
+using Xunit;
+
+namespace Notes.Tests.Brain;
+
+/// <summary>«Выполнение квестов» по очереди игрока: только её задания, порядок строк, «сделано», конец очереди, застрявшее.</summary>
+public class QuestBehaviorQueueTests
+{
+    private const uint Elder = 2206, Guard = 2207, Mentor = 3518;
+
+    private readonly FakeWorld _world = new() { Quests = [], AvailableQuests = [] };
+    private readonly FakeActions _actions = new();
+    private readonly BotSettings _settings = new();
+    private readonly Dictionary<int, QuestCard> _cards = [];
+    private readonly Dictionary<int, List<Position>> _points = [];
+    private readonly QuestQueue _queue = new();
+    private QuestChains? _chains;
+    private string? _stopped;
+    private IBotRunner? _brain;
+    private readonly List<LogEntry> _log = [];
+
+    private sealed class ListSink(List<LogEntry> entries) : ILogSink
+    {
+        public void Write(LogEntry entry) => entries.Add(entry);
+    }
+
+    public QuestBehaviorQueueTests()
+    {
+        _settings.Pet.Enabled = false;
+        _settings.Potions.MpPercent = 0;
+        _world.AddSkill(_settings.Combat.AttackSkillId);
+        _points[(int)Elder] = [new Position(150, 0, 0)];
+        _points[(int)Guard] = [new Position(0, 0, 200)];
+        _points[(int)Mentor] = [new Position(3, 0, 0)];
+    }
+
+    private IBotRunner Brain
+    {
+        get
+        {
+            if (_brain is not null)
+                return _brain;
+            _brain = BotModes.Create(BotMode.LevelUp, new ActionRunner(new GameControl(_actions, requests: new WorldRequests(), driver: new FakeDriver(_actions, _world)), NullLogger.Instance),
+                new ClassSkills(), _settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1),
+                quests: new QuestGuide(new GuidePoints(_points))
+                {
+                    Card = id => _cards.TryGetValue(id, out var card) ? card : null,
+                    Queue = _queue,
+                    Chains = () => _chains,
+                }, land: FakeLand.Flat());
+            _brain.StopRequested += reason => _stopped = reason;
+            return _brain;
+        }
+    }
+
+    private void Tick(double seconds = 0.25) => Brain.Tick(_world.Wait(seconds).Snapshot());
+
+    // Задание «поговорить» у NPC: взять у giver, сдать ему же
+    private QuestInfo Talk(int id, uint giver, bool canRedo = false)
+    {
+        var q = new QuestInfo(id, $"Задание {id}", 0, QuestGoals.Talk, giver, [], []) { GiverNpc = giver };
+        _cards[id] = new QuestCard(q) { ByNpc = true, CanRedo = canRedo, RecordsDone = true };
+        return q;
+    }
+
+    private void Add(int id, bool chain = false)
+        => _queue.Add(id, chain, QuestQueue.LinksOf(_chains, null, new HashSet<int>()), i => i.ToString());
+
+    private string? Drive => _actions.Calls.LastOrDefault(c => c.StartsWith("drive"));
+
+    [Fact]
+    public void Only_queue_quests_are_taken()
+    {
+        // Без очереди бот взял бы ближнее у Наставницы
+        _world.AvailableQuests = [Talk(1177, Mentor), Talk(50, Elder)];
+        Talk(60, Guard);
+        Add(50);
+
+        Tick();
+        Tick();
+
+        Assert.Contains("(150,0; 0,0; h 0,0)", Drive);
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("npc-hello"));
+    }
+
+    [Fact]
+    public void Link_missing_from_available_is_taken_after_game_check()
+    {
+        // В «Доступных» его нет (игра не всегда показывает звенья) — проверяем сами
+        Talk(60, Guard);
+        Add(60);
+
+        Tick();
+        Tick();
+
+        Assert.Contains("(0,0; 200,0; h 0,0)", Drive);
+    }
+
+    [Fact]
+    public void Reorder_switches_main_step()
+    {
+        Talk(50, Elder);
+        Talk(60, Guard);
+        Add(50);
+        Add(60);
+        Tick();
+        Tick();
+        Assert.Contains("(150,0; 0,0; h 0,0)", Drive);
+
+        _queue.Move(60, 50, QuestQueue.LinksOf(null, null, new HashSet<int>()), i => i.ToString());
+        Tick();
+        Tick();
+
+        Assert.Contains("(0,0; 200,0; h 0,0)", Drive);
+    }
+
+    [Fact]
+    public void Row_is_done_when_listed_two_snapshots_in_a_row_and_queue_end_stops()
+    {
+        Talk(50, Elder);
+        Talk(60, Guard);
+        Add(50);
+        Add(60);
+        _world.QuestsDone = [new QuestDone(50, false)];
+
+        Tick();
+        Assert.Equal(2, _queue.State.Rows.Count);
+        Tick();
+        Assert.Equal([60], _queue.State.Rows.Select(r => r.Id));
+        Assert.Equal(1, _queue.DoneCount);
+
+        _world.QuestsDone = [new QuestDone(50, false), new QuestDone(60, false)];
+        Tick();
+        Tick();
+        Assert.Empty(_queue.State.Rows);
+        Assert.StartsWith("Очередь пройдена: сделано строк 2", _stopped);
+    }
+
+    [Fact]
+    public void Repeatable_quest_is_done_once_by_journal()
+    {
+        // «Рудокоп»: в сданных он есть, но повторяемый — сделано, когда сданный ботом пропал из журнала
+        var miner = Talk(64250, Elder, canRedo: true);
+        _world.QuestsDone = [new QuestDone(64250, false)];
+        _world.Quests = [miner];
+        Add(64250);
+        Add(60);
+        Talk(60, Guard);
+
+        Tick();
+        Tick();
+        Assert.Equal(2, _queue.State.Rows.Count);
+
+        _world.Quests = [];
+        Tick();
+        Tick(3);
+        Assert.Equal(2, _queue.State.Rows.Count);
+        Tick(3);
+        Assert.Equal([60], _queue.State.Rows.Select(r => r.Id));
+    }
+
+    [Fact]
+    public void Chain_row_goes_on_to_next_link_after_turn_in()
+    {
+        _chains = new QuestChains([new QuestLink(70, 71, [], 0, []), new QuestLink(71, 0, [], 0, [])]);
+        Talk(70, Elder);
+        Talk(71, Guard);
+        Add(70, chain: true);
+        _world.QuestsDone = [new QuestDone(70, false)];
+
+        Tick();
+        Tick();
+        Tick();
+
+        Assert.Single(_queue.State.Rows);
+        Assert.Contains("(0,0; 200,0; h 0,0)", Drive);
+    }
+
+    [Fact]
+    public void Nothing_to_do_stops_with_reasons_after_a_pause()
+    {
+        Talk(50, Elder);
+        _actions.QuestCheckAnswers[50] = 7;
+        Add(50);
+
+        Tick();
+        Tick(2);
+        Assert.Null(_stopped);
+        Tick(4);
+
+        Assert.StartsWith("Очередь: делать больше нечего", _stopped);
+        Assert.Contains("мал уровень", _stopped);
+    }
+}

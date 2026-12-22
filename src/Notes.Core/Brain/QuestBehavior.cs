@@ -41,6 +41,15 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
 
     /// <summary>Подсказки к особым заданиям этого сервера (quest-hints.jsonc): точная точка цели, точки подхода, «только с полётом».</summary>
     public IReadOnlyList<QuestHint> Hints { get; init; } = [];
+
+    /// <summary>
+    /// Очередь игрока (<see cref="QuestQueue"/>): непустая — бот-одиночка делает только её; в группе и с пустой очередью — как без неё.
+    /// null — очереди нет.
+    /// </summary>
+    public QuestQueue? Queue { get; init; }
+
+    /// <summary>Цепочки заданий (полная таблица игры; ещё читаются — null); null — на этом сервере их нет: строка очереди — само задание.</summary>
+    public Func<QuestChains?>? Chains { get; init; }
 }
 
 /// <summary>
@@ -64,7 +73,7 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
 /// прошлого, «выдаётся само»), у NPC не берёт и его цель не делает, пока его нет в журнале; выдаётся при входе в зону — идёт в зону
 /// и ждёт (окно, которое откроет игра, — у <see cref="GameDialogBehavior"/>).
 /// </summary>
-public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingBehavior, IMultiStepBehavior, IQuestReport
+public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingBehavior, IMultiStepBehavior, IQuestReport
 {
     // Под NPC (над ним) ближе этого по земле — пешком высоту не набрать, м
     private const float NpcStop = 2.5f;
@@ -358,6 +367,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         {
             _credit.Clear();
             step = Pick(c, plan, quests);
+            QueueNotes(c, plan);
             _report = BuildReport(c, plan, step);
         }
         if (_zoneWait is { } was && (step?.Kind, step?.Quest.Id) != (was.Kind, was.Quest.Id))
@@ -370,6 +380,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
                 Status ??= "группа: жду — общее задание отложено, пока его не смогут все";
                 return false;
             }
+            if (_queueRun is not null)
+                return QueueIdle(c, quests);
             if (plan.Steps.Count > 0 || quests.Any(q => q.Goal != QuestGoals.Parts))
             {
                 // Статус — только если дело именно в этом: все оставшиеся пропущены
@@ -390,6 +402,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
             return c.RequestStop(NothingLeft(c));
         }
 
+        _queueIdleSince = null;
         if (step.Kind == QuestStepKind.Do && _blocked.ContainsKey(step.Quest.Id))
             return c.RequestStop($"Задание {QuestPlanner.Title(step.Quest)}: не дойти ни до одного места цели, других дел нет — останавливаюсь");
         if (step.Place is { NoDoor: true } closed)
@@ -449,6 +462,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         }
         else
             _nowGoneAt = null;
+        QueueTick(c, quests);
         var rules = Rules(c);
         if (rules != _rules)
             RulesChanged(c, rules);
@@ -471,10 +485,13 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         _offers ??= Offers(c);
         var mines = _guide.Mines;
         var settings = c.Settings.Quests;
+        // Очередь: берём только её звенья — их выбрал игрок («не брать» и цель, которую бот не умеет, не отсеивают)
+        var queued = _queueRun is not null;
         _plan = QuestPlanner.Plan(c.World, quests,
-            _offers.Where(q => !_refused.ContainsKey(q.Id) && !Skipped(c, q) && QuestRules.CannotDo(q, settings, _guide.Orders) is null), Card,
+            _offers.Where(q => !_refused.ContainsKey(q.Id) && (queued || !Skipped(c, q) && QuestRules.CannotDo(q, settings, _guide.Orders) is null)), Card,
             (card, at) => QuestPlaces.Of(card, _guide.Points, mines?.Invoke() ?? MineSources.Empty, at, c.World.MapFolder, c.World.Host.Level), c.World.Host.Position, _reached,
-            q => Skipped(c, q), q => QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)));
+            queued ? null : q => Skipped(c, q), queued ? null : q => QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)),
+            queued ? new QueueOrder(q => QueueRank(c, q), q => TurnInHeld(c, q)) : null);
         _plannedAt = c.Now;
         return _plan;
     }
@@ -496,7 +513,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private string Rules(BrainContext c)
     {
         var q = c.Settings.Quests;
-        return string.Join("|", string.Join(";", q.SkipNames), string.Join(";", q.ForceNames), _guide.Orders.State.Fingerprint);
+        return string.Join("|", string.Join(";", q.SkipNames), string.Join(";", q.ForceNames), _guide.Orders.State.Fingerprint,
+            _queueRun is { } run ? $"q{run.Queue.State.Version}:{string.Join(",", run.Rank.Keys.OrderBy(k => k))}" : "");
     }
 
     // Правила изменились (кнопка на странице, правка в окне): доступные и план — заново (фильтр «не брать» закеширован вместе с ними).
@@ -546,7 +564,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         {
             // Делать нечего: что-то засчитается само или ждём время — ждём; иначе первый шаг — он и скажет, почему встали
             var waits = firsts.Where(s => s.Kind == QuestStepKind.Wait).Select(s => s.What)
-                .Concat(quests.Where(q => q.Goal != QuestGoals.Parts && !_groupWaits.Contains(q.Id) && plan.Steps.All(s => s.Quest.Id != q.Id))
+                .Concat(quests.Where(q => q.Goal != QuestGoals.Parts && !_groupWaits.Contains(q.Id) && plan.Steps.All(s => s.Quest.Id != q.Id)
+                                          && (_queueRun is null || QueueLink(c, q) is not null && !QueueStuck(c, q)))
                     .Select(q => $"{QuestPlanner.Title(q)} засчитается само"))
                 .ToList();
             if (waits.Count > 0)
@@ -554,7 +573,7 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
                 Status = $"задания: жду — {string.Join(", ", waits)}";
                 return null;
             }
-            step = firsts.FirstOrDefault(s => s.Kind != QuestStepKind.Wait && (s.Kind == QuestStepKind.Take || Taken(c, s.Quest)) && !Skipped(c, s.Quest)
+            step = firsts.FirstOrDefault(s => s.Kind != QuestStepKind.Wait && (s.Kind == QuestStepKind.Take || Taken(c, s.Quest)) && !Excluded(c, s)
                                               && !(s.Kind == QuestStepKind.TurnIn && _blocked.ContainsKey(s.Quest.Id)));
         }
 
@@ -573,13 +592,13 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private List<QuestPlanStep> Ready(BrainContext c, QuestPlan plan) => Firsts(plan).Where(s => CanDo(c, s)).ToList();
 
     // Задание ещё не в журнале (придёт само после сдачи прошлого) — его цель и сдачу не делаем
-    private bool CanDo(BrainContext c, QuestPlanStep s) => s.Place is not { NoDoor: true } && s.Kind switch
+    private bool CanDo(BrainContext c, QuestPlanStep s) => s.Place is not { NoDoor: true } && !(_queueRun is not null && QueueStuck(c, s.Quest)) && s.Kind switch
     {
         QuestStepKind.Take when s.Place is { Kind: QuestPlaceKind.Delivery } zone => zone.At is not null && !_refused.ContainsKey(s.Quest.Id),
         QuestStepKind.Take => NpcKnown(c, (_options.TryGetValue(s.Quest.Id, out var option) ? option : s.Quest).GiverNpc) && !Later(c, s.Quest.Id),
-        QuestStepKind.TurnIn => Taken(c, s.Quest) && (s.Along || !Skipped(c, s.Quest)) && NpcKnown(c, s.Quest.AwardNpc) && !Later(c, s.Quest.Id)
+        QuestStepKind.TurnIn => Taken(c, s.Quest) && (s.Along || !Excluded(c, s)) && NpcKnown(c, s.Quest.AwardNpc) && !Later(c, s.Quest.Id)
                                 && !_blocked.ContainsKey(s.Quest.Id),
-        QuestStepKind.Do => Taken(c, s.Quest) && !Skipped(c, s.Quest) && Knows(s.Quest.Goal) && !_blocked.ContainsKey(s.Quest.Id) && !Later(c, s.Quest.Id)
+        QuestStepKind.Do => Taken(c, s.Quest) && !Excluded(c, s) && Knows(s.Quest.Goal) && !_blocked.ContainsKey(s.Quest.Id) && !Later(c, s.Quest.Id)
                             && (s.Quest.Goal != QuestGoals.Reach || s.Place?.At is not null),
         _ => false,
     };
@@ -588,6 +607,11 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     // или оставит); выполнилось само — сдаём, если NPC по пути (QuestPlanStep.Along)
     private bool Skipped(BrainContext c, QuestInfo quest)
         => QuestRules.Skipped(quest, c.Settings.Quests, _guide.Orders, id => ParentOf(c, id));
+
+    // Шаг не делаем: без очереди — задание пропущено («не брать», «пропустить сейчас»); с очередью — делаем только её, а готовое
+    // сдаём любое
+    private bool Excluded(BrainContext c, QuestPlanStep s)
+        => _queueRun is null ? Skipped(c, s.Quest) : s.Kind != QuestStepKind.TurnIn && QueueLink(c, s.Quest) is null;
 
     private bool Later(BrainContext c, int quest) => _later.TryGetValue(quest, out var hold) && c.Now < hold.Until;
 
@@ -1423,7 +1447,8 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
     private List<QuestInfo> Offers(BrainContext c)
     {
         var refused = new List<(QuestInfo Quest, uint Code)>();
-        var takeable = QuestOffers.Takeable(c.World, c.Executor.Control.Calls.QuestChecks, c.Settings.Quests, out var problem, refused) ?? [];
+        var takeable = QuestOffers.Takeable(c.World, c.Executor.Control.Calls.QuestChecks, c.Settings.Quests, out var problem, refused,
+            _queueRun is null ? null : QueueOffers(c)) ?? [];
         if (problem is not null)
             c.Say("quest-check", $"Проверка «можно взять» не вышла ({problem}) — беру из списка игры", LogLevel.Warning, 60);
         // Что не даёт сама игра — по причинам; служебные без названия и уже взятые не показываем
@@ -1937,5 +1962,6 @@ public sealed class QuestBehavior : IBehavior, IWatchingBehavior, IDeadWatchingB
         _unreachable.Clear();
         _blocked.Clear();
         (Status, _doing) = (null, null);
+        QueueReset();
     }
 }
