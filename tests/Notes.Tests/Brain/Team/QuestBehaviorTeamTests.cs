@@ -1117,4 +1117,41 @@ public class QuestBehaviorTeamTests
         Assert.Equal([1204], queue.State.Rows.Select(r => r.Id));
         Assert.Empty(queue.Gathered!.Late);
     }
+
+    // Решение владельца (22.12): группа всё делает вместе. Один провалил задание строки (в журнале его нет, взять снова нельзя) —
+    // строка откладывается у всей группы, в причине — у кого
+    [Fact]
+    public void Queue_Group_OneFailed_RowDeferredForAll()
+    {
+        var queue = GroupQueue(1204);
+        var alpha = Add("Альфа", 0x100, Spot);
+        var beta = Add("Бета", 0x200, Spot, quest: false);
+        alpha.World.QuestsDone = [];
+        beta.World.QuestsDone = [new QuestDone(1204, true)];
+        for (var i = 0; i < 6; i++)
+            Round();
+
+        Assert.True(queue.IsStuck(1204, alpha.World.Time));
+        Assert.Equal("у Бета: провалено", queue.Stuck[1204].Why);
+        Assert.Null(_team.Current("1"));
+    }
+
+    // Провалил, но игра даёт взять снова — не застряло: он берёт, остальные ждут
+    [Fact]
+    public void Queue_Group_FailedButTakeable_HeTakesOthersWait()
+    {
+        var queue = GroupQueue(1204);
+        var alpha = Add("Альфа", 0x100, Spot);
+        var beta = Add("Бета", 0x200, Spot, quest: false);
+        alpha.World.QuestsDone = [];
+        beta.World.QuestsDone = [new QuestDone(1204, true)];
+        beta.World.AvailableQuests = [KillMoths() with { GiverNpc = Elder }];
+        for (var i = 0; i < 6; i++)
+            Round();
+
+        Assert.False(queue.IsStuck(1204, alpha.World.Time));
+        var task = _team.Current("1")!;
+        Assert.Equal((QuestStepKind.Take, 1204), (task.Step.Kind, task.Step.Quest));
+        Assert.Equal(["Бета"], task.Candidate.Needers);
+    }
 }

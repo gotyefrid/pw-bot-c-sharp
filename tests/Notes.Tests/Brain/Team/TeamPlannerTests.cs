@@ -326,16 +326,81 @@ public class TeamPlannerTests
         Assert.Equal([1, 7, 2], choice.Queue.Select(c => c.Step.Quest));
     }
 
-    // Строку игрока не отсеивают ни «мал уровень», ни «Задания группы»: младший помогает
+    // Строку игрока «Задания группы» не отсеивают; помогает без своего задания только тот, кому игра его уже не даст (сдал раньше)
     [Fact]
-    public void Queue_YoungAndScope_DoNotFilterRow()
+    public void Queue_Scope_DoesNotFilterRow_HandedHelps()
     {
-        var choice = TeamPlanner.Choose([M("Альфа", [Q(Take, 2, row: 0)]), M("Бета", refused: [(2, 7)])], TeamScope.Common, queued: true);
+        var choice = TeamPlanner.Choose([M("Альфа", [Q(Take, 2, row: 0)]), M("Бета", refused: [(2, 6)])], TeamScope.Common, queued: true);
 
         Assert.Equal(2, choice.Step!.Step.Quest);
         Assert.Empty(choice.NotTaken);
         Assert.Empty(choice.Uncommon);
-        Assert.Equal("Альфа нужен, Бета помогает (мал уровень)", Roles(choice.Step));
+        Assert.Equal("Альфа нужен, Бета помогает (уже сдано, повторить нельзя)", Roles(choice.Step));
+    }
+
+    // Решение владельца (22.12): группа делает всё вместе. Кто-то из нуждающихся сейчас не может (мал уровень, журнал полон, NPC
+    // отказал, шаг не сделать) — строку откладывают все и идут к следующей; кто и почему — в причине
+    [Fact]
+    public void Queue_OneCannot_RowDeferredForAll_GoToNext()
+    {
+        var young = TeamPlanner.Choose([M("Альфа", [Q(Take, 2, row: 0), Q(Take, 5, row: 1)]), M("Бета", [Q(Take, 5, row: 1)], refused: [(2, 7)])], queued: true);
+        Assert.Equal(5, young.Step!.Step.Quest);
+        Assert.Equal("«2»: отложено у всей группы — Бета: мал уровень", Assert.Single(young.Blocked).Why);
+        Assert.Empty(young.Waiting);
+
+        var full = TeamPlanner.Choose([M("Альфа", [Q(Take, 2, row: 0)]), M("Бета", refused: [(2, 4)])], queued: true);
+        Assert.Null(full.Step);
+        Assert.Equal([2], full.Blocked.Select(b => b.Root));
+    }
+
+    // У пятерых готово, у шестого цель не сделать (шаг не готов) — никто не сдаёт
+    [Fact]
+    public void Queue_FiveReady_SixthCannot_NobodyHandsIn()
+    {
+        QuestFacts Ready(string nick) => M(nick, [Q(TurnIn, 1, row: 0)], journal: [1]) with { Flushing = true };
+        var sixth = M("Е", [Q(Do, 1, row: 0) with { Ready = false }], journal: [1]);
+
+        var choice = TeamPlanner.Choose([Ready("А"), Ready("Б"), Ready("В"), Ready("Г"), Ready("Д"), sixth], queued: true);
+
+        Assert.Null(choice.Step);
+        Assert.Contains("Е: шаг пока не сделать", Assert.Single(choice.Blocked).Why);
+    }
+
+    // «5 готовых» у одного, а у другого этот квест ещё не выполнен — сдачи нет, сначала выполняют вместе
+    [Fact]
+    public void Queue_FlushByOne_OtherNotDone_NoHandIn()
+    {
+        var alpha = M("Альфа", [Q(TurnIn, 1, row: 0)], journal: [1]) with { Flushing = true };
+        var beta = M("Бета", [Q(Do, 1, row: 0)], journal: [1]);
+
+        var choice = TeamPlanner.Choose([alpha, beta], queued: true);
+
+        Assert.Equal((Do, TeamRow.Queued), (choice.Step!.Step.Kind, choice.Step.Row));
+        Assert.Equal("Альфа сделал, Бета нужен", Roles(choice.Step));
+    }
+
+    // NPC отказал одному после того, как остальные сдали: у него отсрочка — задание отложено у всей группы, и группа ждёт срока, если
+    // больше делать нечего (не уходит без него)
+    [Fact]
+    public void Queue_NpcRefusedOneAfterOthersHandedIn_WholeGroupWaits()
+    {
+        var held = new QuestHold(1, "«1»", "NPC не принял", T0.AddMinutes(5));
+        var choice = TeamPlanner.Choose([M("Альфа"), M("Бета", [Q(TurnIn, 1, row: 0) with { Ready = false }], journal: [1], held: [held])], queued: true);
+
+        Assert.Null(choice.Step);
+        Assert.Equal("«1»: отложено у всей группы — Бета: NPC не принял", Assert.Single(choice.Blocked).Why);
+        Assert.Equal([1], choice.Waiting);
+    }
+
+    // Отставший на звено той же строки не держит следующее звено: группа сначала догоняет его
+    [Fact]
+    public void Queue_BehindOnChain_NotBlocked()
+    {
+        var choice = TeamPlanner.Choose([M("Альфа", [Q(Take, 102, row: 0, link: 2)]), M("Бета", [Q(Take, 101, row: 0, link: 1)], refused: [(102, 15)])],
+            queued: true);
+
+        Assert.Empty(choice.Blocked);
+        Assert.Equal([101, 102], choice.Queue.Select(c => c.Step.Quest));
     }
 
     // Из игры (22.12): «сдаём готовое» начали с задания не из очереди, хотя верхняя строка тоже была готова. Верхняя строка — первой,

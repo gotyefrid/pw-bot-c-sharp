@@ -1136,7 +1136,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         // Счётчики у группы встали второй раз — строка очереди застряла (помечает один участник), группа идёт к следующей
         foreach (var stalled in _team.TakeStalled(group))
             if (run is not null)
-                Stuck(c, QueueLinkOf(c, stalled.Root) ?? stalled.Root, $"у группы счётчик снова не растёт {TeamBoard.StallLimit.TotalMinutes:0} мин");
+                Stuck(c, QueueLinkOf(c, stalled.Root) ?? stalled.Root, $"у группы счётчик снова не растёт {TeamBoard.StallLimit.TotalMinutes:0} мин", whole: true);
         // Делать группе нечего, кроме как ждать роста уровня младших, или участника убивают раз за разом: стоп всей группы
         if (task is null && _team.Stopping(group, c.Now) is { } stop)
         {
@@ -1156,6 +1156,12 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         {
             (_groupWaits, _groupHolds) = (_facts.Steps.Where(s => waits.Contains(s.Root)).Select(s => s.Quest).ToHashSet(), true);
             onlyUncommon = waits.All(r => uncommon.Any(u => u.Root == r));
+        }
+        // Отложенное у всей группы (кто-то не может) в одиночку не делаем; на странице у строки — кто и почему
+        if (_team.Blocked(group) is { Count: > 0 } blocked)
+        {
+            _groupWaits.UnionWith(_facts.Steps.Where(s => blocked.Any(b => b.Root == s.Root)).Select(s => s.Quest));
+            BlockedNotes(c, blocked);
         }
 
         var line = task is null ? _hold is { } hold ? hold.Joining ? $"жду, пока все войдут в задания: {string.Join(", ", hold.Lost.Select(l => l.Nick))}"

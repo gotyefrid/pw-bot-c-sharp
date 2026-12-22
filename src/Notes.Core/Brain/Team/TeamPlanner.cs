@@ -129,8 +129,17 @@ public sealed record TeamCandidate(TeamRow Row, TeamStep Step, string Owner, str
 }
 
 /// <summary>Очередь шагов группы (первый — шаг, который группа делала бы сейчас) и задания, которые группа не берёт, с причиной.</summary>
+/// <summary>Задание, которое группа с очередью отложила целиком: кто-то из тех, кому оно нужно, сейчас не может его делать (кто и почему).</summary>
+public sealed record TeamBlocked(int Root, string Title, string Why);
+
 public sealed record TeamChoice(IReadOnlyList<TeamCandidate> Queue, IReadOnlyList<string> NotTaken)
 {
+    /// <summary>
+    /// Очередь группы: задания, отложенные у всей группы (группа делает всё вместе — без отстающего вперёд не уходит, идёт к следующей
+    /// строке). Временные (отсрочка у участника) — ещё и в <see cref="Waiting"/>.
+    /// </summary>
+    public IReadOnlyList<TeamBlocked> Blocked { get; init; } = [];
+
     /// <summary>Ключи заданий (<see cref="TeamStep.Root"/>) из <see cref="NotTaken"/>: группа их ждёт — в одиночку их не делают.</summary>
     public IReadOnlyCollection<int> Waiting { get; init; } = [];
 
@@ -170,7 +179,8 @@ public sealed record TeamChoice(IReadOnlyList<TeamCandidate> Queue, IReadOnlyLis
 /// «Задания группы» (<see cref="TeamScope"/>) отсеивают не общие — кроме строк «идёт время» и заданий, которые
 /// группа уже начала (<c>started</c>): их доводим до конца, даже если кому-то NPC не дал.
 /// С очередью группы (<c>queued</c>) порядок другой: идёт время → 5 готовых у кого-то → место в очереди (строка, раньше — ранее звено) →
-/// попутное; отсева нет — кому задание не подходит, тот помогает.
+/// попутное; отсева нет — кому игра задание уже не даст, тот помогает. Группа делает всё вместе: кто-то из тех, кому задание нужно,
+/// сейчас не может — оно отложено у всех (<see cref="TeamChoice.Blocked"/>).
 /// </summary>
 public static class TeamPlanner
 {
@@ -188,11 +198,24 @@ public static class TeamPlanner
         var waiting = new HashSet<int>();
         var tooYoung = new HashSet<int>();
         var tooYoungText = new List<string>();
+        var blocked = new List<TeamBlocked>();
         // Верхняя строка очереди, где у кого-то есть шаг
         var top = members.SelectMany(m => m.Steps).Min(s => s.Queue);
         foreach (var root in members.SelectMany(m => m.Steps).Select(s => s.Root).Distinct())
         {
             var all = members.Select(m => m.StepOf(root)).ToList();
+            // Очередь группы — всё вместе: кто-то из тех, кому задание нужно, сейчас не может — откладываем у всех, идём к следующей строке
+            if (queued && Unable(members, all, root) is { Count: > 0 } unable)
+            {
+                var title = all.OfType<TeamStep>().First().Title;
+                var off = $"{title}: отложено у всей группы — {string.Join("; ", unable.Select(u => u.Text))}";
+                notTaken.Add(off);
+                blocked.Add(new TeamBlocked(root, title, off));
+                // Отсрочка на время — делать больше нечего, группа ждёт её срока, а не встаёт
+                if (unable.Any(u => u.Later))
+                    waiting.Add(root);
+                continue;
+            }
             var mine = members.Select((m, i) => all[i] is { } s && Counts(m, s) ? s : null).ToList();
             if (mine.All(s => s is null))
                 continue;
@@ -259,7 +282,7 @@ public static class TeamPlanner
         return new TeamChoice(queue.OrderBy(q => q.Candidate.Row).ThenBy(q => q.Rank).ThenBy(q => q.Link).ThenBy(q => q.Owner).ThenBy(q => q.Index)
             .Select(q => q.Candidate).ToList(), notTaken)
         {
-            Waiting = waiting, TooYoung = tooYoung, TooYoungText = tooYoungText, Pending = members.Any(m => m.Waits), Uncommon = uncommon,
+            Waiting = waiting, TooYoung = tooYoung, TooYoungText = tooYoungText, Pending = members.Any(m => m.Waits), Uncommon = uncommon, Blocked = blocked,
         };
     }
 
@@ -278,6 +301,29 @@ public static class TeamPlanner
         => m.Refused.TryGetValue(root, out var code) && QuestRefusals.Text(code) is { } refused ? refused
             : m.Held.FirstOrDefault(h => h.Id == root) is { } held ? held.Why
             : m.Journal.Contains(root) ? "взято, но шага нет" : "нет задания";
+
+    // Кто из тех, кому задание нужно, сейчас не может его делать, и почему (Later — отсрочка на время): шаг у него есть, но не готов
+    // (NPC не дал, не дойти, застряло, отложено); шага нет, а игра не даёт (журнал полон, мал уровень, нет денег…). Не мешают: кому
+    // игра его уже не даст (сдал раньше, уровень выше, не его класс), и отставший на звено той же строки — он догоняет
+    private static List<(string Text, bool Later)> Unable(IReadOnlyList<QuestFacts> members, IReadOnlyList<TeamStep?> all, int root)
+    {
+        var steps = all.OfType<TeamStep>().ToList();
+        var place = steps.Min(s => s.Queue);
+        var link = steps.Where(s => s.Queue == place).Min(s => s.Link);
+        var unable = new List<(string Text, bool Later)>();
+        for (var i = 0; i < members.Count; i++)
+        {
+            var (m, s) = (members[i], all[i]);
+            var held = m.Held.FirstOrDefault(h => h.Id == root || h.Id == s?.Quest);
+            if (s is { Ready: false })
+                unable.Add(($"{m.Nick}: {held?.Why ?? "шаг пока не сделать"}", held?.Until is not null));
+            else if (s is null && m.Refused.TryGetValue(root, out var code) && code is not (QuestRefusals.Allowed or 3)
+                     && (code == YoungLevel || !QuestRefusals.NotFor(code))
+                     && !(code == NotYet && place is not null && m.Steps.Any(o => o.Queue == place && o.Link < link)))
+                unable.Add(($"{m.Nick}: {QuestRefusals.Text(code)}", false));
+        }
+        return unable;
+    }
 
     // Шаг держит стадию: готов или отложен на время (бот к нему вернётся сам)
     private static bool Counts(QuestFacts m, TeamStep s) => s.Ready || m.Held.Any(h => (h.Id == s.Quest || h.Id == s.Root) && h.Until is not null);

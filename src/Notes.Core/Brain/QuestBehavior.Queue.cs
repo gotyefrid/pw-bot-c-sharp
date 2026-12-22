@@ -148,7 +148,9 @@ public sealed partial class QuestBehavior
         // берёт задания сам
         _queueRun = new QueueRun(queue, rank, rows) { LinkAt = linkAt, Group = group, Version = state.Version, Held = held };
         // Провалено — только если задания сейчас нет в журнале: отметка «провалено» остаётся в списке сданных и после того, как его взяли снова
-        foreach (var failed in w.QuestsDone?.Where(d => d.Failed && rank.ContainsKey(d.Id) && !taken.Contains(d.Id) && !queue.IsStuck(d.Id, c.Now)) ?? [])
+        // Игра даёт взять снова — не застряло: возьмёт заново (в группе остальные помогут и подождут)
+        foreach (var failed in w.QuestsDone?.Where(d => d.Failed && rank.ContainsKey(d.Id) && !taken.Contains(d.Id) && !queue.IsStuck(d.Id, c.Now)
+                                                        && w.AvailableQuests?.Any(q => q.Id == d.Id) != true && _offers?.Any(q => q.Id == d.Id) != true) ?? [])
             Stuck(c, failed.Id, "провалено");
     }
 
@@ -255,9 +257,12 @@ public sealed partial class QuestBehavior
     private bool TurnInHeld(BrainContext c, QuestInfo quest) => Later(c, quest.Id) || _blocked.ContainsKey(quest.Id) || QueueStuck(c, quest);
 
     // Звено застряло: строка ждёт повтора (QuestQueue.StuckRetry; с третьего раза — «Повторить»), бот идёт к следующей
-    private void Stuck(BrainContext c, int link, string why)
+    // В группе застревает строка у всей группы (всё вместе): в причине — у кого (whole — причина общая, ник не нужен)
+    private void Stuck(BrainContext c, int link, string why, bool whole = false)
     {
-        var stuck = _queueRun!.Queue.MarkStuck(link, why, c.Now);
+        if (_queueRun!.Group.Length > 0 && !whole)
+            why = $"у {c.World.Host.Name}: {why}";
+        var stuck = _queueRun.Queue.MarkStuck(link, why, c.Now);
         _stuckMarked.Add(link);
         c.Log.Warning($"Очередь: {LinkTitle(link)} застряло — {why}; "
                       + (stuck.Until is { } until ? $"повтор в {until.ToLocalTime():HH:mm}" : $"{stuck.Tries} раза подряд — только по «Повторить»")
@@ -303,6 +308,18 @@ public sealed partial class QuestBehavior
         var run = _queueRun!;
         return run.Rank.Keys.Where(id => c.World.Quests?.Any(q => q.Id == id) != true && !run.Queue.IsStuck(id, c.Now))
             .Select(id => Card(id)?.Quest).OfType<QuestInfo>().ToList();
+    }
+
+    // Группа отложила задания строк (кто-то не может): заметка строки — кто и почему (страница, итог очереди)
+    private void BlockedNotes(BrainContext c, IReadOnlyList<Team.TeamBlocked> blocked)
+    {
+        if (_queueRun is not { } run)
+            return;
+        var notes = run.Queue.Notes.ToDictionary(n => n.Key, n => n.Value);
+        foreach (var b in blocked)
+            if (run.Rows.FirstOrDefault(r => r.Row.Id == b.Root || r.Pending.Contains(b.Root) || QueueLinkOf(c, b.Root) is { } l && r.Pending.Contains(l)) is { } row)
+                notes[row.Row.Id] = b.Why;
+        run.Queue.Notes = notes;
     }
 
     // Почему строка ждёт, если в плане у неё нет ни одного шага: застряло, игра не даёт (мал уровень, журнал полон…), ждёт выбора

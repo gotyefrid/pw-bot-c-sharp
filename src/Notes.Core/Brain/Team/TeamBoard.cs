@@ -123,6 +123,7 @@ public sealed class TeamBoard
     private readonly Dictionary<string, TeamTask> _tasks = [];
     private readonly Dictionary<string, IReadOnlyCollection<int>> _waiting = [];
     private readonly Dictionary<string, IReadOnlyList<TeamUncommon>> _uncommon = [];
+    private readonly Dictionary<string, IReadOnlyList<TeamBlocked>> _blocked = [];
     // Выпавшие по группам: ник → с какого времени; последние «кто выпал»; ожидание выпавших; где был последний NPC группы
     private readonly Dictionary<string, Dictionary<string, DateTime>> _lostSince = [];
     private readonly Dictionary<string, IReadOnlyList<TeamLost>> _lost = [];
@@ -268,6 +269,7 @@ public sealed class TeamBoard
             _holds.Remove(group);
             var choice = members.Count == 0 || members.Count + waited.Count < 2 ? null : TeamPlanner.Choose(members, scope, started, queue is not null);
             _waiting[group] = choice?.Waiting ?? [];
+            _blocked[group] = choice?.Blocked ?? [];
             _uncommon[group] = choice?.Uncommon ?? [];
             if (Stops(group, waited.Count == 0 ? choice : null, now, killed ?? stalled))
             {
@@ -527,6 +529,13 @@ public sealed class TeamBoard
     {
         lock (_lock)
             return _waiting.TryGetValue(group, out var waiting) ? waiting : [];
+    }
+
+    /// <summary>Очередь группы: задания, отложенные у всей группы (кто-то из нуждающихся не может) — по последнему <see cref="Step"/>.</summary>
+    public IReadOnlyList<TeamBlocked> Blocked(string group)
+    {
+        lock (_lock)
+            return _blocked.TryGetValue(group, out var blocked) ? blocked : [];
     }
 
     // Следующий шаг у того же NPC (место прошлого шага): сдать что угодно или взять строку очереди, кроме «заранее не брать»; лимит
