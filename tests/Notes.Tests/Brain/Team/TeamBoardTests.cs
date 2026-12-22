@@ -690,4 +690,38 @@ public class TeamBoardTests
         Assert.Equal((3, T0), (third.Step.Quest, third.Since));
         Assert.Equal(1, third.Step.Queue);
     }
+
+    // Звено сдали все, следующего ещё нет: почему ждём и почему нет
+    [Theory]
+    [InlineData("нет ответа", true)]
+    [InlineData("15", true)]
+    [InlineData("мал уровень", false)]
+    [InlineData("отложил сам", false)]
+    [InlineData("развилка", false)]
+    [InlineData("одному 15, другому мал уровень", false)]
+    [InlineData("строка кончилась", false)]
+    public void Queue_NextLinkNotGivenYet_KeptEightSeconds(string kind, bool waits)
+    {
+        var board = new TeamBoard();
+        var turnIn = Q(TurnIn, 1, row: 0);
+        QuestFacts Can(string nick) => M(nick, [turnIn, Second], journal: [1, 2]);
+        QuestFacts Done(string nick, uint? code) => M(nick, [Second], journal: [2], refused: code is { } c ? [(5, c)] : [],
+                held: kind == "отложил сам" ? [new QuestHold(5, "5", "не дойти", null)] : [])
+            with
+            {
+                Links = kind == "строка кончилась" ? new Dictionary<int, (int, int)> { [1] = (0, 2) } : new Dictionary<int, (int, int)> { [0] = (1, 5), [1] = (0, 2) },
+                Choices = kind == "развилка" ? new Dictionary<int, string> { [0] = "ждёт выбора игрока: Бета — X или Y" } : new Dictionary<int, string>(),
+            };
+        uint? code = kind switch { "мал уровень" => 7, "15" or "одному 15, другому мал уровень" => 15, _ => null };
+        TeamTask? Both(double at) => Row(board, at, Done("Альфа", code), Done("Бета", kind.StartsWith("одному") ? 7 : code));
+        Row(board, 0, Can("Альфа"), Can("Бета"));
+
+        Assert.Equal(waits ? 1 : 2, Both(1)!.Step.Quest);
+        Both(5);
+        Assert.Equal(waits ? 1 : 2, Both(8.5)!.Step.Quest);
+        if (waits)
+            Assert.Empty(board.Blocked("1"));
+        Assert.Equal(2, Both(9.1)!.Step.Quest);
+        Assert.Equal(2, Both(12)!.Step.Quest);
+    }
 }

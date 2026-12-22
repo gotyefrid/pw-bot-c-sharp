@@ -17,7 +17,7 @@ public partial class QuestBehaviorTeamTests
     private static readonly string[] Six = ["Альфа", "Бета", "Гамма", "Дельта", "Эпсилон", "Дзета"];
 
     // Что игра отвечает про сданное задание, через сколько секунд — правильное «уже сдано» (6; null — никогда) и пишет ли его в сданные
-    private sealed record Reply(uint Code, double? Later = null, bool Listed = true);
+    private sealed record Reply(uint Code, double? Later = null, bool Listed = true, double ListDelay = 5);
 
     // Готовое задание: у него своя сдача (part 0) или подзадание с тем же номером + 1, а само оно — из подзаданий
     private static List<QuestInfo> Ready(int id, uint npc, bool parts)
@@ -107,6 +107,9 @@ public partial class QuestBehaviorTeamTests
                         w.NpcDialogOpen = false;
                     else if (call.StartsWith("return-task ") && int.Parse(call.Split(' ')[1]) is var id && !run.Refused(w.Name, id))
                         events.Add((w.Time.AddSeconds(run.Next(1.6)), () => Accept(run, reply, m, id, events)));
+                    else if (call.StartsWith("accept-task ") && int.Parse(call.Split(' ')[1]) is var take
+                             && !(m.Actions.QuestCheckAnswers.TryGetValue(take, out var code) && code != 0) && w.Quests!.All(q => q.Id != take))
+                        w.Quests = [.. w.Quests!, _cardOf!(take)!.Quest];
                 seen[m] = m.Actions.Calls.Count;
                 if (_team.Current("1") is { Step: { Kind: QuestStepKind.TurnIn } step } && run.Steps.LastOrDefault() != step.Quest)
                     run.Steps.Add(step.Quest);
@@ -126,7 +129,7 @@ public partial class QuestBehaviorTeamTests
         if (reply.Later is { } later)
             events.Add((w.Time.AddSeconds(run.Next(later)), () => m.Actions.QuestCheckAnswers[top] = 6));
         if (reply.Listed)
-            events.Add((w.Time.AddSeconds(run.Next(5)), () => w.QuestsDone = [.. w.QuestsDone!, new QuestDone(top, false)]));
+            events.Add((w.Time.AddSeconds(run.Next(reply.ListDelay)), () => w.QuestsDone = [.. w.QuestsDone!, new QuestDone(top, false)]));
     }
 
     private string Story(HandIn run) => run.Text + "\n" + string.Join("\n", _members.SelectMany(m => m.Log.Select(e => (e.Time, Text: $"{e.Time:mm:ss.fff} {m.World.Name} {e.Message}")))
@@ -418,5 +421,77 @@ public partial class QuestBehaviorTeamTests
         Assert.Contains("NPC не принимает сдачу", _team.Stopped("1"));
         Assert.Equal([1300], queue.State.Rows.Select(r => r.Id));
         Assert.Equal((QuestQueue.StuckTries, null), (queue.Stuck[1300].Tries, queue.Stuck[1300].Until));
+    }
+
+    // Строка 1 — цепочка 1300 → 1310, строка 2 — готовое 1400 у другого NPC; у всех готовы 1300 и 1400, 1310 игра пока не даёт (code)
+    private QuestQueue ChainAndSecondRow(HandIn run, uint code)
+    {
+        _chains = new QuestChains([new QuestLink(1300, 0, [], 0, []), new QuestLink(1310, 0, [1300], 0, []), new QuestLink(1400, 0, [], 0, [])]);
+        var queue = HandInGroup(run, [(1300, Elder), (1310, Elder), (1400, Keeper)]);
+        queue.Clear();
+        queue.Add(1300, chain: true, QuestQueue.LinksOf(_chains, null, new HashSet<int>()), n => $"задание {n}");
+        queue.Add(1400, chain: false, r => [r.Id], n => $"задание {n}");
+        foreach (var m in _members)
+        {
+            m.World.Quests = m.World.Quests!.Where(q => q.Id != 1310).ToList();
+            m.Actions.QuestCheckAnswers[1310] = code;
+        }
+        return queue;
+    }
+
+    public static TheoryData<bool, double, int> NextLinkDelays()
+    {
+        var data = new TheoryData<bool, double, int>();
+        foreach (var given in new[] { false, true })
+            foreach (var delay in new[] { 0.6, 2.5, 5 })
+                for (var seed = 1; seed <= 4; seed++)
+                    data.Add(given, delay, seed);
+        return data;
+    }
+
+    // Сдали звено, а следующее игра даёт (или выдаёт сама) не сразу, у каждого по-своему: группа ждёт его у NPC, а не уходит к строке 2
+    [Theory]
+    [MemberData(nameof(NextLinkDelays))]
+    public void Queue_Group_TurnIn_NextLinkLate_ChainFirst(bool given, double delay, int seed)
+    {
+        var run = new HandIn(new Random(seed));
+        var queue = ChainAndSecondRow(run, code: 15);
+        var gave = new HashSet<string>();
+        run.Before = (_, m) =>
+        {
+            if (m.World.QuestsDone!.All(d => d.Id != 1300) || !gave.Add(m.World.Name))
+                return;
+            if (given)
+                m.World.Quests = [.. m.World.Quests!, .. Ready(1310, Elder, parts: false)];
+            else
+                m.Actions.QuestCheckAnswers[1310] = 0;
+        };
+        Play(run, new Reply(6, ListDelay: delay), () => queue.State.Rows.Count == 0);
+
+        Assert.True(run.Handed.Select(h => h.Quest).SequenceEqual(new[] { 1300, 1310, 1400 }.SelectMany(q => Enumerable.Repeat(q, 6)))
+                    && run.Steps.SequenceEqual([1300, 1310, 1400]), Story(run));
+    }
+
+    // Следующее звено не дают и потом: «не сданы предыдущие» — ждём 8 с один раз, причина ясна сразу (мал уровень) — не ждём; дальше строка 2
+    [Theory]
+    [InlineData(15u, 7, 10)]
+    [InlineData(7u, 0, 1)]
+    public void Queue_Group_TurnIn_NextLinkNever_GoesOnOnce(uint code, double from, double to)
+    {
+        var run = new HandIn(new Random(1));
+        var queue = ChainAndSecondRow(run, code);
+        DateTime? handed = null, left = null;
+        run.Before = (_, m) =>
+        {
+            handed ??= run.Handed.Count(h => h.Quest == 1300) == 6 ? m.World.Time : null;
+            left ??= _team.Current("1")?.Step.Quest == 1400 ? m.World.Time : null;
+        };
+        Play(run, new Reply(6), () => _team.Stopped("1") is not null);
+
+        Assert.True(run.Steps.SequenceEqual([1300, 1400]), Story(run));
+        Assert.InRange((left!.Value - handed!.Value).TotalSeconds, from, to);
+        Assert.Equal(6, run.Handed.Count(h => h.Quest == 1400));
+        Assert.Equal([1300], queue.State.Rows.Select(r => r.Id));
+        Assert.NotNull(_team.Stopped("1"));
     }
 }
