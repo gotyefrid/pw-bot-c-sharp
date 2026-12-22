@@ -304,4 +304,20 @@ public class QuestBehaviorQueueTests
         Assert.Null(_stopped);
         Assert.StartsWith("не знаю, где взять предмет 3098", _queue.Stuck[500].Why);
     }
+
+    // «Дойти до места», а где место — не знаем: у задания из очереди строка застряла, а не стоп
+    [Fact]
+    public void Unknown_place_to_reach_row_is_stuck_not_stop()
+    {
+        var reach = new QuestInfo(58217, "Зона", 0, QuestGoals.Reach, 0, [], []);
+        _cards[58217] = new QuestCard(reach) { ByNpc = false, RecordsDone = true };
+        _world.Quests = [reach];
+        Add(58217);
+
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.Null(_stopped);
+        Assert.Equal("не знаю, где место", _queue.Stuck[58217].Why);
+    }
 }

@@ -968,7 +968,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         Status = $"задание {QuestPlanner.Title(quest)}: иду к месту";
         var hint = Hint(quest.Id);
         if ((hint?.At ?? place?.At) is not { } at)
-            return c.RequestStop($"Задание {QuestPlanner.Title(quest)}: не знаю, где место — останавливаюсь");
+            return StopOrStuck(c, quest, $"Задание {QuestPlanner.Title(quest)}: не знаю, где место — останавливаюсь", "не знаю, где место");
         if (_unreachable.Contains(at))
             return Block(c, quest, $"месту задания {QuestPlanner.Title(quest)}");
         return DriveWalk.To(c, at, new DriveOptions
