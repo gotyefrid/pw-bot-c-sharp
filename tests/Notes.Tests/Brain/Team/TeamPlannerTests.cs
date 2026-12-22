@@ -613,4 +613,17 @@ public class TeamPlannerTests
         Assert.Null(choice.Step);
         Assert.Equal("«1»: отложено у всей группы — Шестой: взято, а шага нет", Assert.Single(choice.Blocked).Why);
     }
+
+    // Развилка без выбора у одного: ветку другого группа не делает — строка отложена у всех с заметкой, чей выбор ждём
+    [Fact]
+    public void Queue_ForkNotChosen_RowWaitsForPlayer()
+    {
+        var alpha = M("Альфа", [Q(Do, 102, row: 0, link: 1)], journal: [102]);
+        var beta = M("Бета") with { Choices = new Dictionary<int, string> { [0] = "ждёт выбора игрока: Бета — «102» или «103»" } };
+
+        var choice = TeamPlanner.Choose([alpha, beta, M("Гамма", [Q(Take, 9, row: 1)])], queued: true);
+
+        Assert.Equal(9, choice.Step!.Step.Quest);
+        Assert.Equal("ждёт выбора игрока: Бета — «102» или «103»", Assert.Single(choice.Blocked).Why);
+    }
 }

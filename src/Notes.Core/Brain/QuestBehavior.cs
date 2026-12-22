@@ -1108,7 +1108,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         _facts = QuestFacts.Of(c.World, Firsts(plan), s => CanDo(c, s), _refusedCodes, held,
             TeamCard, Status ?? _doing,
             run is null ? null : q => QueueLink(c, q) is { } link ? (run.Rank[link], run.LinkAt[link]) : null)
-            with { Digging = _mineId, Errand = c.Errand, Fighting = c.Fight.Phase == FightPhase.Fighting, Flushing = run is not null && _flushing, Rows = run?.Held ?? [], Links = run?.Links };
+            with { Digging = _mineId, Errand = c.Errand, Fighting = c.Fight.Phase == FightPhase.Fighting, Flushing = run is not null && _flushing, Rows = run?.Held ?? [], Links = run?.Links,
+                Choices = run?.Choices ?? new Dictionary<int, string>() };
         _team.Publish(_facts);
 
         var group = _groups?.GroupOf(me) ?? "";

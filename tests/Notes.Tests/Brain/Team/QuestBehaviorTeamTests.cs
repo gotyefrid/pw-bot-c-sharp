@@ -1184,4 +1184,52 @@ public class QuestBehaviorTeamTests
         Assert.Equal(TeamRoleKind.Need, task.RoleOf("Бета")!.Kind);
         Assert.False(queue.IsStuck(1204, alpha.World.Time));
     }
+
+    // Развилка: 1203 → 1204 → 1206 или 1203 → 1205 → 1207 (обе ветки живые — выбирает игрок)
+    private QuestQueue ForkQueue()
+    {
+        _chains = new QuestChains([new QuestLink(1203, 0, [], 0, []), new QuestLink(1204, 1206, [1203], 0, []), new QuestLink(1205, 1207, [1203], 0, []),
+            new QuestLink(1206, 0, [1204], 0, []), new QuestLink(1207, 0, [1205], 0, [])]);
+        var queue = GroupQueue();
+        queue.Add(1203, chain: true, QuestQueue.LinksOf(_chains, null, new HashSet<int>()), n => $"задание {n}");
+        return queue;
+    }
+
+    // Альфа прошёл ветку 1204 целиком, Бета на развилке ещё не выбирал: строка не закрывается — Бета её держит, у строки — чей выбор ждём
+    [Fact]
+    public void Queue_Group_ForkNotChosenByOne_RowStaysOpen()
+    {
+        var queue = ForkQueue();
+        var alpha = Add("Альфа", 0x100, Spot, quest: false);
+        var beta = Add("Бета", 0x200, Spot, quest: false);
+        alpha.World.QuestsDone = [new QuestDone(1203, false), new QuestDone(1204, false), new QuestDone(1206, false)];
+        beta.World.QuestsDone = [new QuestDone(1203, false)];
+        for (var i = 0; i < 6; i++)
+            Round();
+
+        Assert.Equal([1203], queue.State.Rows.Select(r => r.Id));
+        Assert.Equal("ждёт выбора игрока: Бета — «Мотыльки» или задание 1205", queue.Notes[1203]);
+    }
+
+    // Альфа взял ветку 1204, Бета не выбирал: ветку Альфа один не делает — строка отложена у всей группы, пока Бета не выберет
+    [Fact]
+    public void Queue_Group_ForkNotChosenByOne_GroupDoesNotGoAhead()
+    {
+        var queue = ForkQueue();
+        var alpha = Add("Альфа", 0x100, Spot);
+        var beta = Add("Бета", 0x200, Spot, quest: false);
+        alpha.World.QuestsDone = [new QuestDone(1203, false)];
+        beta.World.QuestsDone = [new QuestDone(1203, false)];
+        for (var i = 0; i < 6; i++)
+            Round();
+
+        Assert.Null(_team.Current("1"));
+        Assert.Equal([1203], queue.State.Rows.Select(r => r.Id));
+        Assert.Contains("ждёт выбора игрока: Бета — «Мотыльки» или задание 1205", queue.Notes[1203]);
+
+        // Других дел нет — обычный стоп группы с этой причиной
+        for (var i = 0; i < 40 && _team.Stopped("1") is null; i++)
+            Round(1);
+        Assert.Contains("ждёт выбора игрока: Бета — «Мотыльки» или задание 1205", _team.Stopped("1"));
+    }
 }

@@ -24,6 +24,8 @@ public sealed partial class QuestBehavior
         public IReadOnlyCollection<int> Held { get; init; } = [];
         // Группа: место строки, которую держу, → моё первое несделанное звено (номер в цепочке и задание) — по нему дотягивают отставшего
         public IReadOnlyDictionary<int, (int Link, int Quest)> Links { get; init; } = new Dictionary<int, (int Link, int Quest)>();
+        // Группа: место строки, где мой путь кончился развилкой без выбора, → «ждёт выбора игрока: Ник — X или Y»
+        public IReadOnlyDictionary<int, string> Choices { get; init; } = new Dictionary<int, string>();
     }
 
     // Чья очередь действовала на прошлом ходу: сменилась (вступил в группу, вышел) — её учёт с нуля
@@ -110,6 +112,7 @@ public sealed partial class QuestBehavior
         var linkAt = new Dictionary<int, int>();
         var held = new HashSet<int>();
         var at = new Dictionary<int, (int Link, int Quest)>();
+        var choices = new Dictionary<int, string>();
         var rows = new List<QueueRow>();
         // В группе проваленное, которое игра снова не даёт, — «никогда»: дальше по строке не иду и её не держу, помогаю (на странице —
         // «провалено»); без группы — строка застряла
@@ -153,8 +156,14 @@ public sealed partial class QuestBehavior
             }
             if (pending.Count == 0 && !notes.ContainsKey(row.Id))
             {
-                if (path is { End: QuestChainEnd.Fork } fork)
-                    notes[row.Id] = $"ждёт выбора игрока: дальше {string.Join(" или ", fork.Branches.Select(LinkTitle))}";
+                // В группе выбора ждёт строка всех: я её держу, ветку другого группа без меня не делает и строку не закрывает
+                if (path is { End: QuestChainEnd.Fork } fork && group.Length > 0)
+                {
+                    notes[row.Id] = choices[i] = $"{Notes.Core.Brain.Team.TeamPlanner.ForkWait}: {w.Host.Name} — {string.Join(" или ", fork.Branches.Select(LinkTitle))}";
+                    held.Add(row.Id);
+                }
+                else if (path is { End: QuestChainEnd.Fork } solo)
+                    notes[row.Id] = $"{Notes.Core.Brain.Team.TeamPlanner.ForkWait}: дальше {string.Join(" или ", solo.Branches.Select(LinkTitle))}";
                 // Цепочки ещё читаются — по одному заданию строку не закрываем; в группе — пока в ней есть дело у другого участника
                 else if (!(row.Chain && chains is null && _guide.Chains is not null) && Mates(c, group, row.Id) is { Held: false } mates)
                 {
@@ -170,7 +179,7 @@ public sealed partial class QuestBehavior
         queue.Notes = notes;
         // Строк нет (пройдена, очищена, пуста при «Старт») — очередь всё равно действует: бот сдаёт готовое и встаёт (QueueIdle), а не
         // берёт задания сам
-        _queueRun = new QueueRun(queue, rank, rows) { LinkAt = linkAt, Group = group, Version = state.Version, Held = held, Links = at };
+        _queueRun = new QueueRun(queue, rank, rows) { LinkAt = linkAt, Group = group, Version = state.Version, Held = held, Links = at, Choices = choices };
         // Провалено — только если задания сейчас нет в журнале: отметка «провалено» остаётся в списке сданных и после того, как его взяли снова
         // Игра даёт взять снова — не застряло: возьмёт заново (в группе остальные помогут и подождут); в группе не даёт — он помогает
         foreach (var failed in w.QuestsDone?.Where(d => group.Length == 0 && d.Failed && rank.ContainsKey(d.Id) && !taken.Contains(d.Id) && !queue.IsStuck(d.Id, c.Now)

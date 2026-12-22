@@ -100,6 +100,12 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// </summary>
     public IReadOnlyDictionary<int, (int Link, int Quest)>? Links { get; init; }
 
+    /// <summary>
+    /// Строки очереди группы, где его путь кончился развилкой, а ветку он не выбрал: место строки → «ждёт выбора игрока: Ник — X или Y».
+    /// Строку он держит, группа её откладывает, пока игрок не выберет.
+    /// </summary>
+    public IReadOnlyDictionary<int, string> Choices { get; init; } = new Dictionary<int, string>();
+
     /// <summary>Живые мобы в <see cref="MobsRange"/> м от него.</summary>
     public IReadOnlyList<TeamMob> Mobs { get; init; } = [];
 

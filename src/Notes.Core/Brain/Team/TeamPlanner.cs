@@ -234,7 +234,7 @@ public static class TeamPlanner
                 {
                     if (rowLink.TryGetValue(line, out var first) && first.Link == at)
                         rowOff[line] = off;
-                    notTaken.Add($"{title}: {off.Text}");
+                    notTaken.Add(off.Text.StartsWith(ForkWait) ? off.Text : $"{title}: {off.Text}");
                     blocked.Add(new TeamBlocked(root, title, notTaken[notTaken.Count - 1]));
                     // Отсрочка на время — делать больше нечего, группа ждёт её срока, а не встаёт
                     if (off.Later)
@@ -377,6 +377,9 @@ public static class TeamPlanner
             if (cannot.Count > 0)
                 off[row] = ($"отложено у всей группы — {string.Join("; ", cannot.Select(c => c.Text))} (звено {first + 1})", cannot.Any(c => c.Later));
         }
+        // Развилка без выбора у кого-то: ветку другого группа без него не делает — ждёт игрока
+        foreach (var row in members.SelectMany(m => m.Choices.Keys).Distinct())
+            off[row] = (string.Join("; ", members.Where(m => m.Choices.ContainsKey(row)).Select(m => m.Choices[row])), false);
         return (links, off);
     }
 
@@ -394,6 +397,9 @@ public static class TeamPlanner
         return string.Join(", ", members.Select((m, i) => (m, s: mine[i])).Where(x => x.s is not null && TeamStep.Compare(x.s, earliest) == 0)
             .Select(x => x.s!.Progress is { } left ? $"{x.m.Nick}: {left}" : x.m.Nick));
     }
+
+    /// <summary>Начало заметки строки, которая ждёт выбора ветки развилки игроком.</summary>
+    public const string ForkWait = "ждёт выбора игрока";
 
     // Взято, а шага в плане нет: не сделал — сдавать без него нельзя
     private const string NoStep = "взято, а шага нет";
