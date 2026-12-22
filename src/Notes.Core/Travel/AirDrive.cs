@@ -32,8 +32,8 @@ public interface IDrive
 /// Точка пути пройдена ближе 1,5 м, только если от перса до следующей прямая свободна (у тела путь сначала отводит от него — угол не
 /// срезать). Не ближе к точке 2,5 с — застрял (упёрся в то, чего нет в карте): место впереди дорого для поиска на минуту
 /// (<see cref="AirNav.AddStuck"/>), и перс выбирается сам — от места, где упёрся, ниже на рост с запасом и вперёд за него (упёрся
-/// головой — проём ниже), не вышло — выше, левее, правее (что свободно по карте); потом путь заново. Больше 5 раз подряд (30 м пути от
-/// места — счёт заново) — «не дойти».
+/// головой — проём ниже), не вышло — выше, левее, правее (что свободно по карте и не ниже 1,6 м над опорой: ниже игра не опустит);
+/// потом путь заново. Больше 5 раз подряд (30 м пути от места — счёт заново) — «не дойти».
 /// У цели — зависнуть; посадка
 /// (<see cref="DriveOptions.Land"/>) — после полной остановки, не в воду и не в агр (с запасом), потом ждать, пока не упадёт до земли;
 /// слез, а висит над полом — шаг в сторону, два шага не помогли — «завис в воздухе».
@@ -62,6 +62,8 @@ public sealed class AirDrive : IDrive
     // Выбраться, упёршись: сдвиг от места на EscapeStep (рост с запасом: упёрся головой — ниже на столько голова проходит под тем, во
     // что упёрлась) и вперёд за него на EscapeAhead; точка выбора пройдена ближе EscapeReached, м
     private const float EscapeStep = AirMap.BodyHeight + 0.4f, EscapeAhead = 8f, EscapeReached = 0.5f;
+    // Ниже стольких метров над опорой (рельеф, вода, верх модели) игра летящего не опустит, м: точку «выбраться» ниже не брать
+    private const float MinAir = 1.6f;
     // Взлёт: «в воздухе» после «Полёт» — около секунды; не взлетел за TakeOffWait — ещё раз, всего MaxToggles
     public static readonly TimeSpan TakeOffWait = TimeSpan.FromSeconds(5);
     private const int MaxToggles = 2, WaterToggles = 3;
@@ -797,10 +799,11 @@ public sealed class AirDrive : IDrive
         return null;
     }
 
-    // Отрезок свободен по карте; карты нет — только не ниже земли
+    // Отрезок свободен по карте (карты нет — не ниже земли), конец — не ниже MinAir над опорой под ним
     private bool Open(Position a, Position b)
-        => _map is { } map ? map.Free(b.X, b.Height, b.Y) && map.SegmentFree(a, b)
-            : _land.GroundAt(b.X, b.Y) is not { } ground || b.Height > ground + AirMap.GroundGap;
+        => (_map is { } map ? map.Free(b.X, b.Height, b.Y) && map.SegmentFree(a, b)
+               : _land.GroundAt(b.X, b.Y) is not { } ground || b.Height > ground + AirMap.GroundGap)
+           && _land.Floors(b.X, b.Y).Where(f => f.Height <= b.Height).Select(f => f.Height).DefaultIfEmpty(float.MinValue).Max() + MinAir <= b.Height;
 
     // Выбирается: точка пройдена — к следующей; все пройдены — путь заново отсюда (висеть, пока не найден). true — шаг уже решён
     private bool Escaped(DateTime now, Position at)

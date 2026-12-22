@@ -1131,6 +1131,19 @@ public class AirDriveTests
     }
 
     [Fact]
+    public void EscapeDoesNotGoBelowWhereGameHoldsFlyer()
+    {
+        // Летит в 3 м над землёй, впереди стенка до 204, которой нет в карте. «Ниже» — на 0,5 м над землёй: игра ниже 1,6 м над опорой
+        // не опустит, перс упрётся снова. Сразу «выше» — одно застревание
+        var body = new AirBody(new Position(-30, 203, 0), 200) { Flying = true, Hover = 1.6f, Unseen = p => Math.Abs(p.X) < 2.5f && p.Height < 204 };
+        var drive = new AirDrive(Nav(), Bricks.Flat(200), new Position(30, 203, 0), new DriveOptions { Air = new AirCosts() }, background: false);
+        var (state, _, _, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        var stuck = Assert.Single(log.Split('\n'), l => l.StartsWith("Застрял"));
+        Assert.Contains("выше", stuck);
+    }
+
+    [Fact]
     public void StuckPlaceIsAvoidedByNextFlightToo()
     {
         // Поход кончился «застрял», поведение начинает новый с той же картой — он сразу обходит место
