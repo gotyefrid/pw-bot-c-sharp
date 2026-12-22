@@ -79,6 +79,7 @@ public class StoneSupplyBehaviorTests
         {
             if (_brain is not null)
                 return _brain;
+            (_actions.Gate, _actions.Cards) = (QuestGate.Only([Quest, Quest41]), id => id == Quest ? Card : id == Quest41 ? Card41 : null);
             _driver = new FakeDriver(_actions, _world) { Teleport = _teleport };
             _brain = BotModes.Create(BotMode.LevelUp,
                 new ActionRunner(new GameControl(_actions, requests: new WorldRequests(), driver: _driver), NullLogger.Instance),
@@ -311,7 +312,7 @@ public class StoneSupplyBehaviorTests
     {
         Ticks(6);
         Bought();
-        Ticks(5);
+        Ticks(7);
 
         Assert.Equal(["make 671x1"], Calls("make"));
     }
@@ -330,6 +331,65 @@ public class StoneSupplyBehaviorTests
 
         Assert.Equal(["make 671x3", "make 671x2"], Calls("make"));
         Assert.Empty(Calls("buy"));
+    }
+
+    // Все рецепты — одним разговором: команда, камни в сумке, следующая команда; окно закрываем в конце
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AllRecipes_OneConversation(bool playerClosesWindow)
+    {
+        _world.Level = 41;
+        Put(Low, 9);
+        _world.NpcDialogOpen = false;
+        var seen = 0;
+        for (var i = 0; i < 40 && !_actions.Calls.Any(c => c.StartsWith("drive (150,0")); i++)
+        {
+            Tick();
+            for (; seen < _actions.Calls.Count; seen++)
+                switch (_actions.Calls[seen])
+                {
+                    case "npc-hello":
+                        _world.NpcDialogOpen = true;
+                        break;
+                    case "npc-back":
+                        _world.NpcDialogOpen = false;
+                        break;
+                    case "make 671x3":
+                        Take(Low, 9);
+                        Put(High, 3);
+                        _world.NpcDialogOpen = !playerClosesWindow;
+                        break;
+                    case "make 672x1":
+                        Take(High, 3);
+                        Put(Top, 1);
+                        break;
+                }
+        }
+
+        Assert.Equal(playerClosesWindow ? ["npc-hello", "make 671x3", "npc-hello", "make 672x1", "npc-back"] : ["npc-hello", "make 671x3", "make 672x1", "npc-back"],
+            _actions.Calls.Where(c => c.StartsWith("npc-") || c.StartsWith("make")));
+        Assert.Null(_stopped);
+    }
+
+    // Напали между рецептами — дерётся; после боя доделывает по сумке
+    [Fact]
+    public void AttackedBetweenRecipes_ContinuesFromBag()
+    {
+        _world.Level = 41;
+        Put(Low, 9);
+        while (!Calls("make").Any())
+            Tick();
+        var mob = _world.AddMob(0x80200001, "Волк", 3, FakeWorld.HostWid, hp: 100, maxHp: 100);
+        Tick();
+        Take(Low, 9);
+        Put(High, 3);
+        Ticks(4);
+        Assert.Equal(["make 671x3"], Calls("make"));
+        _world.Npcs.RemoveAll(n => n.Wid == mob.Wid);
+        Ticks(30);
+
+        Assert.Equal(["make 671x3", "make 672x1"], Calls("make").Take(2));
     }
 
     // Двух торговцев подряд нет на месте, дорога к каждому дольше 5 с: «делать нечего» между ними — не конец очереди

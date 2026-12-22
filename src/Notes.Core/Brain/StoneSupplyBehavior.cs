@@ -13,7 +13,7 @@ namespace Notes.Core.Brain;
 /// <summary>
 /// Добыча камней подготовленного квеста до взятия (<see cref="PreparedQuest.Craft"/>, публичная сборка): строка очереди, которую бот
 /// возьмёт, а в сумке не всё (<see cref="PreparedQuests.Items"/>), — купить недостающие 1 ур. у торговца одним разговором и
-/// изготовить старшие у алхимика, уровни снизу вверх, рецепт — разговором (<see cref="StoneSupply"/>, пара NPC —
+/// изготовить старшие у алхимика, уровни снизу вверх, рецепт за рецептом в одном разговоре (<see cref="StoneSupply"/>, пара NPC —
 /// <see cref="StoneRoute"/>, дорога — автопуть). Задания этот ход не берут: взять разрешит та же проверка сумки
 /// (<see cref="QuestBehavior"/>), когда всё будет.
 /// <para>Не начинает: игра квест сегодня не даёт, денег или свободных ячеек меньше расчёта, изготовление на сервере не проверено —
@@ -201,14 +201,27 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
 
     private bool StartMake(BrainContext c, Job job, ServiceNpc maker)
     {
-        var step = job.Plan.Make[0];
-        var want = Count(c.World, step.To) + step.Count;
-        var text = $"рецепт {step.Recipe} ×{step.Count}";
-        _deal = new NpcDeal(maker.Tid, job.Id, $"изготовить у {maker.Name}: {text}", () => new NpcMakeItemAction(step.Recipe, step.Count, step.To, $"изготовить {text}"),
-            w => Count(w, step.To) >= want, $"Изготовил у {maker.Name}: {text}", "изготовил камни", tries: 1);
+        var ask = MakeAsk(c, job, maker);
+        _deal = new NpcDeal(maker.Tid, job.Id, ask.What, ask.Request, ask.Done, ask.DoneLog, "изготовил камни", tries: 1, next: after => NextMake(after, job, maker));
         Note(job.Id, $"изготавливаю камни у {maker.Name}");
         _dealQuest = job.Quest;
         return Deal(c);
+    }
+
+    private static NpcAsk MakeAsk(BrainContext c, Job job, ServiceNpc maker)
+    {
+        var step = job.Plan.Make[0];
+        var want = Count(c.World, step.To) + step.Count;
+        var text = $"рецепт {step.Recipe} ×{step.Count}";
+        return new NpcAsk($"изготовить у {maker.Name}: {text}", () => new NpcMakeItemAction(step.Recipe, step.Count, step.To, $"изготовить {text}"),
+            w => Count(w, step.To) >= want, $"Изготовил у {maker.Name}: {text}");
+    }
+
+    // Рецепт готов — следующий в том же разговоре, по расчёту от сумки; делать нечего или нужен другой NPC — null, окно закрываем
+    private NpcAsk? NextMake(BrainContext c, Job made, ServiceNpc maker)
+    {
+        _failed.Remove(made.Quest.Key);
+        return Next(c) is { Plan: { Buy.Count: 0, Make.Count: > 0 } } job && job.Id == made.Id ? MakeAsk(c, job, maker) : null;
     }
 
     private bool Deal(BrainContext c)

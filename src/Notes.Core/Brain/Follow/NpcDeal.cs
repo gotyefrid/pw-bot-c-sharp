@@ -14,8 +14,11 @@ public enum DealStep
     Failed,
 }
 
+/// <summary>Просьба NPC в разговоре <see cref="NpcDeal"/>: что делаем (для лога и окна), действие, итог в снимке, строка в лог.</summary>
+public sealed record NpcAsk(string What, Func<GameAction> Request, Func<WorldState, bool> Done, string DoneLog);
+
 /// <summary>
-/// Одна услуга NPC: подойти водителем (<see cref="DriveAction"/>) почти вплотную <see cref="Reach.NpcApproach"/> (по прямой с
+/// Одна услуга NPC (или несколько подряд, не закрывая окна, — <c>next</c>): подойти водителем (<see cref="DriveAction"/>) почти вплотную <see cref="Reach.NpcApproach"/> (по прямой с
 /// высотой), «стоять» и «привет», как откроется окно NPC (окна на сервере не знаем — через <see cref="DialogWait"/>) — попросить (взять или сдать задание, выучить скилл),
 /// дождаться итога в снимке (<see cref="DealWait"/>), закрыть окно. Не вышло — ещё раз, всего <see cref="Tries"/> раза. Тот же
 /// разговор, что у режима «Выполнение квестов» (<see cref="QuestBehavior"/>), без его скриптов после сдачи.
@@ -43,12 +46,11 @@ public sealed class NpcDeal
     // Окно известно и не открылось за DealWait — «привет» ещё раз (не отказ NPC), всего столько
     public const int HelloTries = 3;
 
-    private enum Stage { Walk, Trace, Hello, Deal }
+    private enum Stage { Walk, Trace, Hello, Ask, Deal }
 
     private readonly int _npcTid;
-    private readonly Func<GameAction> _request;
-    private readonly Func<WorldState, bool> _done;
-    private readonly string _doneLog;
+    private readonly Func<BrainContext, NpcAsk?>? _next;
+    private NpcAsk _ask;
     private readonly string _refused;
     private readonly int _maxTries;
     private Stage _stage;
@@ -70,16 +72,15 @@ public sealed class NpcDeal
     /// <param name="doneLog">В лог, когда вышло.</param>
     /// <param name="refused">Чего NPC не сделал — «дал задание 1179».</param>
     /// <param name="tries">Сколько раз просить, пока не сдаться (покупка просит меньше сама — ей хватает одного).</param>
+    /// <param name="next">Вышло — о чём просить дальше в том же разговоре; null — больше ни о чём, окно закрываем.</param>
     public NpcDeal(int npcTid, int key, string what, Func<GameAction> request, Func<WorldState, bool> done, string doneLog, string refused,
-        int tries = Tries)
+        int tries = Tries, Func<BrainContext, NpcAsk?>? next = null)
     {
         _maxTries = tries;
         _npcTid = npcTid;
         Key = key;
-        What = what;
-        _request = request;
-        _done = done;
-        _doneLog = doneLog;
+        _ask = new NpcAsk(what, request, done, doneLog);
+        _next = next;
         _refused = refused;
     }
 
@@ -100,7 +101,7 @@ public sealed class NpcDeal
             $"учит скилл {skill}");
 
     public int Key { get; }
-    public string What { get; }
+    public string What => _ask.What;
 
     /// <summary>Сколько раз NPC уже отказал (сделка пробует снова, пока не <see cref="Tries"/>).</summary>
     public int Refusals => _tries;
@@ -136,14 +137,24 @@ public sealed class NpcDeal
                     return DealStep.Going;
                 }
                 _hellos = 0;
-                c.Send(_request());
-                (_stage, _at) = (Stage.Deal, c.Now);
-                return DealStep.Going;
+                return Ask(c);
+
+            case Stage.Ask:
+                return Ask(c);
 
             case Stage.Deal:
-                if (_done(w))
+                if (_ask.Done(w))
                 {
-                    c.Log.Info(_doneLog);
+                    c.Log.Info(_ask.DoneLog);
+                    if (_next?.Invoke(c) is { } more)
+                    {
+                        (_ask, _tries) = (more, 0);
+                        // Окно закрыли (игрок) — заговорить заново
+                        if (w.NpcDialogOpen != false)
+                            return Ask(c);
+                        _stage = Stage.Walk;
+                        return DealStep.Going;
+                    }
                     c.Send(new NpcDialogCloseAction());
                     return DealStep.Done;
                 }
@@ -202,6 +213,13 @@ public sealed class NpcDeal
                 _drive = drive;
                 break;
         }
+        return DealStep.Going;
+    }
+
+    // Не ушла (прошлая просьба ещё ждёт итога) — на следующем ходу
+    private DealStep Ask(BrainContext c)
+    {
+        (_stage, _at) = (c.Send(_ask.Request()) is SubmitStatus.Busy or SubmitStatus.AlreadyPending ? Stage.Ask : Stage.Deal, c.Now);
         return DealStep.Going;
     }
 
