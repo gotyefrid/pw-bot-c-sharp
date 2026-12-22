@@ -51,10 +51,10 @@ public sealed partial class QuestBehavior
         }
         var w = c.World;
         // Отсрочки, снятые игроком («Повторить», «Сделать первым»), и вышедший срок застрявшего — снять и у себя
-        if (queue.Retried is var (serial, ids) && serial != _retrySerial)
+        if (queue.Retried is var retry && retry.Serial != _retrySerial)
         {
-            _retrySerial = serial;
-            foreach (var id in ids)
+            _retrySerial = retry.Serial;
+            foreach (var id in retry.Ids)
                 Release(id);
         }
         foreach (var id in _stuckMarked.Where(id => !queue.IsStuck(id, c.Now)).ToList())

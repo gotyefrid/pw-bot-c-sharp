@@ -30,7 +30,9 @@ internal static class QuestQueueCommands
         var links = QuestQueue.LinksOf(chains, world?.Host.Class, chosen);
         string Title(int id) => conn?.QuestCard(id)?.Quest is { } q ? QuestPlanner.Title(q) : $"задание {id}";
 
-        var reply = QuestQueueCommand.Run(request, QuestQueues.Shared.OfNick(nick), links, Title, id => conn?.QuestCard(id) is not null, DateTime.UtcNow);
+        // Есть в игре: карточка или полная таблица (задания, которые выдаёт сервер, карточкой по номеру не находятся)
+        bool Known(int id) => conn?.QuestCard(id) is not null || chains?.Exists(id) == true;
+        var reply = QuestQueueCommand.Run(request, QuestQueues.Shared.OfCharacter(tab.Remembered.Server, nick), links, Title, Known, DateTime.UtcNow);
         if (reply["done"] is { } done)
             tab.WindowLog.Info($"{who}: {done}");
         if (asked && chains is null)

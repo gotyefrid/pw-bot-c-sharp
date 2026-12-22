@@ -17,6 +17,12 @@ public sealed record QuestQueueState(IReadOnlyList<QuestQueueRow> Rows, int Vers
     public static readonly QuestQueueState Empty = new([], 0);
 }
 
+/// <summary>«Повторить» или «сделать первым»: номер команды (растёт) и с каких звеньев снять отсрочки.</summary>
+public sealed record QuestRetry(int Serial, IReadOnlyCollection<int> Ids)
+{
+    public static readonly QuestRetry None = new(0, []);
+}
+
 /// <summary>Звено застряло: почему, когда повтор (null — только по «Повторить») и сколько раз уже застревало.</summary>
 public sealed record QuestStuck(string Why, DateTime? Until, int Tries);
 
@@ -41,7 +47,8 @@ public sealed class QuestQueue
     private readonly ConcurrentDictionary<int, byte> _doneOnce = new();
     private IReadOnlyDictionary<int, string> _notes = new Dictionary<int, string>();
     private int _done;
-    private (int Serial, IReadOnlyCollection<int> Ids) _retried = (0, []);
+    // Один объект: бот читает его без замка
+    private QuestRetry _retried = QuestRetry.None;
 
     public QuestQueueState State => Volatile.Read(ref _state);
 
@@ -75,7 +82,7 @@ public sealed class QuestQueue
     /// <summary>
     /// «Повторить» и «сделать первым»: с каких звеньев снять отсрочки бота. Serial растёт с каждой командой — бот по нему видит новую.
     /// </summary>
-    public (int Serial, IReadOnlyCollection<int> Ids) Retried => _retried;
+    public QuestRetry Retried => Volatile.Read(ref _retried);
 
     /// <summary>
     /// Добавить строку в конец. Задание уже в очереди (все звенья новой строки уже есть в других строках) — отказ с номером строки.
@@ -202,7 +209,7 @@ public sealed class QuestQueue
     {
         foreach (var id in ids)
             _stuck.TryRemove(id, out _);
-        _retried = (_retried.Serial + 1, ids.ToList());
+        Volatile.Write(ref _retried, new QuestRetry(Retried.Serial + 1, ids.ToList()));
     }
 
     private void Set(IReadOnlyList<QuestQueueRow> rows) => Volatile.Write(ref _state, new QuestQueueState(rows, State.Version + 1));
@@ -223,7 +230,7 @@ public sealed class QuestQueue
         => row => row.Chain && chains is not null ? chains.Path(row.Id, cls, chosen).Links : [row.Id];
 }
 
-/// <summary>Очереди заданий окна: одна на персонажа (ключ — как у страницы заданий, <c>nick:Ник</c>), одна на процесс.</summary>
+/// <summary>Очереди заданий окна: одна на персонажа (ключ — сервер и выбор страницы заданий, <c>сервер/nick:Ник</c>), одна на процесс.</summary>
 public sealed class QuestQueues
 {
     public static QuestQueues Shared { get; } = new();
@@ -232,6 +239,6 @@ public sealed class QuestQueues
 
     public QuestQueue Of(string key) => _queues.GetOrAdd(key, _ => new QuestQueue());
 
-    /// <summary>Очередь персонажа по нику.</summary>
-    public QuestQueue OfNick(string nick) => Of(QuestPageFor.NickPrefix + nick.Trim());
+    /// <summary>Очередь персонажа: сервер и ник (одинаковые ники на разных серверах — разные персонажи, номера заданий у серверов свои).</summary>
+    public QuestQueue OfCharacter(string server, string nick) => Of($"{server}/{QuestPageFor.NickPrefix}{nick.Trim()}");
 }

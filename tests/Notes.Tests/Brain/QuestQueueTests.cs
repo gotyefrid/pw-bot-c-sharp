@@ -119,4 +119,13 @@ public class QuestQueueTests
         Assert.Equal([20], Rows);
         Assert.Equal(1, _queue.DoneCount);
     }
+
+    [Fact]
+    public void Same_nick_on_other_server_has_its_own_queue()
+    {
+        var queues = new QuestQueues();
+
+        Assert.Same(queues.OfCharacter("comeback146", "Персонаж"), queues.OfCharacter("comeback146", "персонаж "));
+        Assert.NotSame(queues.OfCharacter("comeback146", "Персонаж"), queues.OfCharacter("comeback136", "Персонаж"));
+    }
 }
