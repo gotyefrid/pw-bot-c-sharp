@@ -142,7 +142,7 @@ public sealed partial class QuestBehavior
             return true;
         // Карточки нет (задание выдаёт сервер) — тоже запоминаем: иначе поиск записи в памяти клиента на каждом ходу
         if (!_byJournal.TryGetValue(id, out var by))
-            _byJournal[id] = by = Card(id) is { } card && (card.RecordsDone == false || card.Frequency is > 0 || card.CanRedo == true);
+            _byJournal[id] = by = QuestQueue.ByJournal(Card(id));
         return by;
     }
 

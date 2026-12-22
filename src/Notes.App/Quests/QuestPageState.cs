@@ -211,7 +211,7 @@ internal static class QuestPageState
         view["taken"] = new JArray(taken.Select(q => Brief(q, conn, world, lookup, marks)));
         // Очередь — у персонажа без группы (у группы — пока прежний порядок)
         if (ControlCommands.OnUi(() => Tuple.Create(tab.GroupId == 0 ? tab.Remembered.Server : null)).Item1 is { } server && tab.CharacterNick is { } nick)
-            view["queue"] = Queue(QuestQueues.Shared.OfCharacter(server, nick), conn, world, ui, open);
+            view["queue"] = Queue(QuestQueues.Shared.OfCharacter(server, nick), conn, world, ui, open, lookup);
         view["available"] = new JArray(offers.Select(q => Offer(q, conn, lookup, marks)));
         view["deferred"] = new JArray((report?.Deferred ?? []).Select(h => Hold(h, marks)));
         // Бот стоит — сами показываем то, что он не станет брать из-за цели
@@ -240,24 +240,51 @@ internal static class QuestPageState
     }
 
     // Вкладка «Очередь»: строки (бот стоит — состояния считаем сами), «Доступные» и «взято» вне очереди, что бот делает
-    private static JObject Queue(QuestQueue queue, ClientConnection conn, WorldState world, UiState ui, ISet<int> open)
+    private static JObject Queue(QuestQueue queue, ClientConnection conn, WorldState world, UiState ui, ISet<int> open, AgentLookup lookup)
     {
         // Карточки — один раз на ответ: названия и места нужны по нескольку раз
         var cards = new Dictionary<int, QuestCard?>();
         QuestCard? Card(int id) => cards.TryGetValue(id, out var card) ? card : cards[id] = conn.QuestCard(id);
         var current = ui.Running ? ui.Report?.Current : null;
-        var facts = new QueueFacts(queue, conn.Chains(), world.Host.Class, world.Host.Level,
-            (world.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id).Concat(queue.DoneOnceIds).ToHashSet(),
-            (world.Quests ?? []).Select(q => q.Id).ToHashSet(), (world.AvailableQuests ?? []).Select(q => q.Id).ToHashSet(),
+        var journal = world.Quests ?? [];
+        var facts = new QueueFacts(queue, conn.Chains(), world.Host.Class, world.Host.Level, QueueFacts.DoneOf(world.QuestsDone, queue, Card),
+            journal.Select(q => q.Id).ToHashSet(), (world.AvailableQuests ?? []).Select(q => q.Id).ToHashSet(),
             Card, id => Card(id) is { } c ? conn.Where(c).Elsewhere : null, ui.Rules.Skips, ui.Running, DateTime.UtcNow,
-            current is null ? null : current.Quest.ParentId != 0 ? current.Quest.ParentId : current.Quest.Id);
+            current is null ? null : current.Quest.ParentId != 0 ? current.Quest.ParentId : current.Quest.Id,
+            id => journal.FirstOrDefault(q => q.Id == id) is { } q
+                ? GoalProgress(q.Goal == QuestGoals.Parts ? journal.FirstOrDefault(c => c.ParentId == id) ?? q : q, world, lookup)
+                : null);
         var view = QueueJson.Build(facts, open);
         var (available, taken) = QueueJson.Outside(facts, world.AvailableQuests ?? [], world.Quests ?? []);
         view["available"] = available;
         view["takenOutside"] = taken;
         view["running"] = ui.Running;
         view["doing"] = current?.What;
+        if (current is not null && ui.Report is { } report)
+            view["along"] = QueueJson.Along(facts, report.Plan.Steps, current.Quest.Id);
         return view;
+    }
+
+    // Ход цели одной строкой: «Мотыль: 6 из 10, Шкура: 2 из 5»; всё набрано — «готов к сдаче»; цели со счётом нет — null
+    private static string? GoalProgress(QuestInfo q, WorldState w, AgentLookup lookup)
+    {
+        var parts = new List<string>();
+        var all = true;
+        foreach (var m in q.Monsters)
+        {
+            var (tid, need, have) = m.DropItem != 0 ? (m.DropItem, m.DropNeed, w.QuestItemCount(m.DropItem)) : (m.Tid, m.Need, m.Done ?? 0);
+            if (need <= 0)
+                continue;
+            all &= have >= need;
+            parts.Add($"{lookup.Name(tid)}: {Math.Min(have, need)} из {need}");
+        }
+        foreach (var i in q.Items.Where(i => i.Need > 0))
+        {
+            var have = w.QuestItemHave(i);
+            all &= have >= i.Need;
+            parts.Add($"{lookup.Name(i.Tid)}: {Math.Min(have, i.Need)} из {i.Need}");
+        }
+        return parts.Count == 0 ? null : all ? "готов к сдаче" : string.Join(", ", parts);
     }
 
     // Факты участников без бота: план по правилам каждого (закреплённое, «пройти сейчас», «не брать» — свои)

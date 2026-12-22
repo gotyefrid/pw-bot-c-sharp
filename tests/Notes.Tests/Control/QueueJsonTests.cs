@@ -106,4 +106,40 @@ public class QueueJsonTests
         var (again, _) = QueueJson.Outside(Facts(), quests.Where(q => q.Id == 3), []);
         Assert.Equal((3, 4), ((int)again[0]!["n"]!, (int)again[0]!["of"]!));
     }
+
+    // Повторяемое из списка сданных (64250 «Рудокоп») — не «сделано»: бот после «Старт» будет его делать
+    [Fact]
+    public void Repeatable_in_done_list_is_not_done_on_page()
+    {
+        _cards[64250] = new QuestCard(new QuestInfo(64250, "Рудокоп", 0, QuestGoals.Talk, 100, [], []) { GiverNpc = 100 }) { CanRedo = true, RecordsDone = true };
+        var done = QueueFacts.DoneOf([new QuestDone(64250, false), new QuestDone(1, false), new QuestDone(2, true)], _queue,
+            id => _cards.TryGetValue(id, out var c) ? c : null);
+
+        Assert.Equal([1], done);
+    }
+
+    // Взятое — ход цели; бот делает — ход цели вместо «делаю»
+    [Fact]
+    public void Taken_row_shows_goal_progress()
+    {
+        Add(10, chain: false);
+        _taken.Add(10);
+        var facts = Facts() with { Progress = id => id == 10 ? "Мотыль: 6 из 10" : null };
+
+        Assert.Equal("«Задание 10»: Мотыль: 6 из 10", (string?)QueueJson.Build(facts, new HashSet<int>())["rows"]![0]!["why"]);
+        Assert.Equal("Мотыль: 6 из 10", (string?)QueueJson.Build(facts with { Running = true, Doing = 10 }, new HashSet<int>())["rows"]![0]!["why"]);
+    }
+
+    // «Попутно» — шаги плана раньше главной строки, кроме текущего; плана с главной строкой нет — пусто
+    [Fact]
+    public void Along_is_what_plan_does_before_main_row()
+    {
+        Add(10, chain: false);
+        Add(20, chain: false);
+        QuestPlanStep Step(int id) => new(QuestStepKind.TurnIn, _cards[id].Quest, null, "");
+
+        Assert.Equal("Задание 20", QueueJson.Along(Facts(), [Step(1), Step(20), Step(10)], current: 1));
+        Assert.Null(QueueJson.Along(Facts(), [Step(10), Step(20)], current: 10));
+        Assert.Null(QueueJson.Along(Facts(), [Step(1)], current: 1));
+    }
 }

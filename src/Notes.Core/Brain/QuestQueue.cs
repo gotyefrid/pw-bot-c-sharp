@@ -77,6 +77,12 @@ public sealed class QuestQueue
 
     public void MarkDoneOnce(int id) => _doneOnce[id] = 0;
 
+    /// <summary>
+    /// «Сделано» у задания считается по журналу, а не по списку сданных: игра его туда не пишет (дневные) или оно повторяемое (64250
+    /// «Рудокоп» пишется, но берётся снова). Одно правило для бота и страницы; карточки нет — по списку сданных.
+    /// </summary>
+    public static bool ByJournal(QuestCard? card) => card is not null && (card.RecordsDone == false || card.Frequency is > 0 || card.CanRedo == true);
+
     public IReadOnlyCollection<int> DoneOnceIds => _doneOnce.Keys.ToList();
 
     /// <summary>

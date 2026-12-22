@@ -239,6 +239,7 @@
   .grip{align-self:stretch;background:none;border:0;color:var(--muted);font-size:18px;line-height:1;padding:2px 6px;cursor:grab;
         touch-action:none;border-radius:6px}
   .grip:hover{background:var(--track)}
+  .grip:disabled,.qname:disabled{opacity:.45;cursor:default}
   .grip:focus-visible,.qname:focus-visible,.btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .qq.lift{border-color:var(--accent);box-shadow:0 4px 14px rgb(0 0 0/.25)}
   .dragging,.dragging *{cursor:grabbing!important;user-select:none}
@@ -1093,6 +1094,8 @@
       renderOutside("qAvail", "qAvailCnt", q.available || [], "Всё из «Доступных» уже в очереди или брать нечего.");
       renderOutside("qTaken", "qTakenCnt", q.takenOutside || [], null);
       show("qTakenSect", (q.takenOutside || []).length > 0);
+      // Связи с ботом нет — менять очередь нечем: кнопки и ручки гаснут
+      if (state.offline) $("myQueue").querySelectorAll("button").forEach(b => { b.disabled = true; });
     }
 
     // Команда очереди: строка ответа — как у правил; ok — сразу перечитали
@@ -1108,8 +1111,8 @@
       const rows = q.rows || [];
       if (q.running && q.doing) {
         now.appendChild(el("div", "qtitle", "Делаю: " + q.doing));
-        const along = rows.filter(r => r.state === "queued").map(r => r.name).slice(0, 5);
-        if (along.length) now.appendChild(el("div", "muted small", "Попутно, если по дороге: " + along.join(", ")));
+        // Попутно — что бот по своему плану сделает раньше главной строки
+        if (q.along) now.appendChild(el("div", "muted small", "Попутно, по дороге: " + q.along));
       } else if (q.running) {
         now.appendChild(el("div", "", rows.length ? (s.status || "Бот работает") : "Очередь пуста — бот берёт задания сам, как раньше"));
       } else {
@@ -1160,7 +1163,7 @@
       if (r.other) title.appendChild(tag("другая локация: " + r.other, "warn"));
       body.appendChild(title);
       const what = r.chain ? "вся цепочка, " + r.n + "-й из " + r.of : "только этот квест";
-      body.appendChild(el("div", "qsub" + (r.state === "stuck" || r.state === "wait" ? " warn" : ""), [r.state === "act" ? null : r.why, what].filter(Boolean).join(" · ")));
+      body.appendChild(el("div", "qsub" + (r.state === "stuck" || r.state === "wait" ? " warn" : ""), [r.why === "делаю" ? null : r.why, what].filter(Boolean).join(" · ")));
       if (r.segs) {
         const segs = el("div", "segs");
         segs.setAttribute("aria-hidden", "true");
@@ -1169,7 +1172,8 @@
       }
       row.appendChild(body);
       const ctl = el("div", "row");
-      if (r.state === "stuck" || r.state === "wait") ctl.appendChild(flatBtn("Повторить", "Повторить: " + r.name, b => queueCmd({ do: "retry", id: r.id }, b)));
+      // «Повторить» — только у застрявшей: у ждущей (уровня, выбора) нажатие ничего бы не изменило
+      if (r.state === "stuck") ctl.appendChild(flatBtn("Повторить", "Повторить: " + r.name, b => queueCmd({ do: "retry", id: r.id }, b)));
       const x = flatBtn("✕", "Убрать из очереди: " + r.name, b => queueCmd({ do: "remove", id: r.id }, b));
       x.classList.add("xbtn");
       ctl.appendChild(x);

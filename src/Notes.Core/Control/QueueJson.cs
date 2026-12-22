@@ -18,8 +18,18 @@ namespace Notes.Core.Control;
 /// <param name="Elsewhere">Задание в другой локации — её название; в мире или не знаем — null.</param>
 /// <param name="Never">Название в «не брать».</param>
 /// <param name="Doing">Звено, которое бот делает сейчас (его шаг); бот стоит — null.</param>
+/// <param name="Progress">Ход цели взятого задания одной строкой («Мотыль: 6 из 10», «готов к сдаче»); не знаем — null.</param>
 public sealed record QueueFacts(QuestQueue Queue, QuestChains? Chains, int? Class, int Level, ISet<int> Done, ISet<int> Taken, ISet<int> Offered,
-    Func<int, QuestCard?> Card, Func<int, string?> Elsewhere, Func<string, bool> Never, bool Running, DateTime Now, int? Doing = null);
+    Func<int, QuestCard?> Card, Func<int, string?> Elsewhere, Func<string, bool> Never, bool Running, DateTime Now, int? Doing = null,
+    Func<int, string?>? Progress = null)
+{
+    /// <summary>
+    /// Сделанное для страницы — тем же правилом, что у бота: из списка сданных, кроме тех, что считаются по журналу (дневные,
+    /// повторяемые), плюс сделанное ботом по журналу; списка сданных нет — только сделанное по журналу.
+    /// </summary>
+    public static ISet<int> DoneOf(IReadOnlyList<QuestDone>? listed, QuestQueue queue, Func<int, QuestCard?> card)
+        => (listed ?? []).Where(d => !d.Failed && !QuestQueue.ByJournal(card(d.Id))).Select(d => d.Id).Concat(queue.DoneOnceIds).ToHashSet();
+}
 
 /// <summary>
 /// Вкладка «Очередь» страницы заданий: строки кратко (название, состояние простыми словами, полоска цепочки), звенья — только у
@@ -96,12 +106,12 @@ public static class QueueJson
         if (stuck is not null)
             return ("stuck", "застряла: " + stuck.Why + (stuck.Until is { } until ? $", повтор в {until.ToLocalTime():HH:mm}" : ""));
         if (f.Doing is { } doing && pending.Contains(doing))
-            return ("act", "делаю");
+            return ("act", f.Progress?.Invoke(doing) ?? "делаю");
         if (f.Running && f.Queue.Notes.TryGetValue(row.Id, out var note))
             return ("wait", note);
         var first = pending[0];
-        if (pending.Any(f.Taken.Contains))
-            return ("queued", $"{Title(f, pending.First(f.Taken.Contains))} — взято");
+        if (pending.FirstOrDefault(f.Taken.Contains) is var taken and not 0)
+            return ("queued", f.Progress?.Invoke(taken) is { } progress ? $"{Title(f, taken)}: {progress}" : $"{Title(f, taken)} — взято");
         if (f.Offered.Contains(first) || pending.Any(f.Offered.Contains))
             return ("queued", "можно взять");
         var card = f.Card(first);
@@ -119,6 +129,25 @@ public static class QueueJson
         => f.Card(id) is { } card && f.Never(card.Quest.Name) ? $"{Title(f, id)} в «не брать»"
             : f.Elsewhere(id) is { } where ? $"{Title(f, id)} в другой локации ({where})"
             : null;
+
+    /// <summary>
+    /// «Попутно» по плану бота: задания, чьи шаги стоят в плане раньше первого шага главной строки (верхней, у которой в плане есть шаг),
+    /// кроме того, что бот делает сейчас. Ничего — null.
+    /// </summary>
+    public static string? Along(QueueFacts f, IReadOnlyList<QuestPlanStep> steps, int current)
+    {
+        var rowOf = new Dictionary<int, int>();
+        var rows = f.Queue.State.Rows;
+        for (var i = rows.Count - 1; i >= 0; i--)
+            foreach (var id in PathOf(f, rows[i])?.Links ?? [rows[i].Id])
+                rowOf[id] = i;
+        int? Row(QuestInfo q) => rowOf.TryGetValue(q.Id, out var r) || q.ParentId != 0 && rowOf.TryGetValue(q.ParentId, out r) ? r : null;
+        if (steps.Select(s => Row(s.Quest)).Where(r => r is not null).Min() is not { } main)
+            return null;
+        var along = steps.TakeWhile(s => Row(s.Quest) != main).Where(s => s.Quest.Id != current && s.Quest.ParentId != current)
+            .Select(s => Name(s.Quest)).Distinct().Take(5).ToList();
+        return along.Count > 0 ? string.Join(", ", along) : null;
+    }
 
     /// <summary>
     /// Задания вне очереди: из «Доступных» (<paramref name="available"/>) и взятые (<paramref name="taken"/>, только верхнего уровня) —
