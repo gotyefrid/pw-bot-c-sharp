@@ -21,7 +21,7 @@ namespace Notes.Tests.Brain.Team;
 /// месту и ждут; «убить» — сбор у места, потом каждый своего моба (не того, кого бьёт свой) не дальше предела от места, помощник бьёт
 /// мобов шага (у «зачёт лично» — нет), моба, который бьёт участника, — вместе. Один в заданиях — как одиночка.
 /// </summary>
-public class QuestBehaviorTeamTests
+public partial class QuestBehaviorTeamTests
 {
     private const uint Elder = 2206, Moth = 1000, MothA = 0x80200001, MothB = 0x80200002;
     private static readonly Position Spot = new(50, 0, 0);
@@ -35,6 +35,11 @@ public class QuestBehaviorTeamTests
     private GameMaps? _maps;
     // Цепочки заданий клиента; null — не читали
     private QuestChains? _chains;
+    // Карточки заданий вместо обычных; null — обычные
+    private Func<int, QuestCard?>? _cardOf;
+    // Водители персонажей (по нику) и ходят ли сами: true — перса двигает тест, false — сразу у цели
+    private readonly Dictionary<string, FakeDriver> _drivers = [];
+    private bool _walk;
     // Какая ступень культивации нужна «Мотылькам» (карточка); null — не нужна
     private int? _cultivation;
 
@@ -94,15 +99,16 @@ public class QuestBehaviorTeamTests
             points[(int)Elder] = [new Position(-30, 0, 0)];
         var guide = new QuestGuide(_maps is null ? new GuidePoints(points) : GuidePoints.OfMaps(new() { ["world"] = points }, _maps))
         {
-            Card = id => id == 1204 ? new QuestCard(KillMoths() with { GiverNpc = _queued ? Elder : 0 }) { Teamwork = _personal ? false : true, NeedPeriod = _cultivation }
+            Card = id => _cardOf is not null ? _cardOf(id) : id == 1204 ? new QuestCard(KillMoths() with { GiverNpc = _queued ? Elder : 0 }) { Teamwork = _personal ? false : true, NeedPeriod = _cultivation }
                 : id == Prologue().Id ? new QuestCard(Prologue()) : null,
             Chains = _chains is null ? null : () => _chains,
             Queue = _queued ? new QuestQueue() : null,
             GroupQueue = _queued ? _queues.OfGroup : null,
         };
+        var driver = _drivers[nick] = new FakeDriver(actions, world) { Teleport = !_walk };
         var member = new Member(world, actions,
             BotModes.Create(BotMode.LevelUp,
-                new ActionRunner(new GameControl(actions, driver: new FakeDriver(actions, world) { Teleport = true }), NullLogger.Instance), new ClassSkills(),
+                new ActionRunner(new GameControl(actions, driver: driver), NullLogger.Instance), new ClassSkills(),
                 settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(log)).For("мозг"), random: new Random(1),
                 quests: guide, groups: _groups, team: _team, land: FakeLand.Flat(), masters: _masters is null ? null : _ => _masters, vendors: vendors,
                 alert: _alerts.Add), log);

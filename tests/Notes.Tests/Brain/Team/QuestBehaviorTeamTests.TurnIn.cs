@@ -1,0 +1,224 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Notes.Core.Brain;
+using Notes.Core.Brain.Team;
+using Notes.Core.World;
+using Xunit;
+
+namespace Notes.Tests.Brain.Team;
+
+/// <summary>
+/// Сдача группой: шестеро с готовыми строками очереди, случайные расстояния, задержки окна NPC и ответа сервера (зерно задано). Каждую
+/// строку сдают все, и только потом группа идёт к следующей — что бы игра ни отвечала сдавшему на «можно взять».
+/// </summary>
+public partial class QuestBehaviorTeamTests
+{
+    private static readonly string[] Six = ["Альфа", "Бета", "Гамма", "Дельта", "Эпсилон", "Дзета"];
+
+    // Что игра отвечает про сданное задание, через сколько секунд — правильное «уже сдано» (6; null — никогда) и пишет ли его в сданные
+    private sealed record Reply(uint Code, double? Later = null, bool Listed = true);
+
+    // Готовое задание: у него своя сдача (part 0) или подзадание с тем же номером + 1, а само оно — из подзаданий
+    private static List<QuestInfo> Ready(int id, uint npc, bool parts)
+    {
+        var whole = new QuestInfo(id, $"Дело {id}", 0, QuestGoals.Kill, npc, [new QuestTarget(Moth, 1, 1)], []) { GiverNpc = npc };
+        return parts ? [whole with { Goal = QuestGoals.Parts, Monsters = [] }, whole with { Id = id + 1, Name = $"Часть {id}", ParentId = id, GiverNpc = 0 }] : [whole];
+    }
+
+    private sealed class HandIn(Random random)
+    {
+        public List<(string Nick, int Quest)> Handed { get; } = [];
+        /// <summary>Какие строки сдавала группа — по порядку, без повторов подряд.</summary>
+        public List<int> Steps { get; } = [];
+        /// <summary>Кому и какое задание NPC не принимает.</summary>
+        public HashSet<(string Nick, int Quest)> Refuses { get; } = [];
+        /// <summary>Перед ходом персонажа (номер хода с 0).</summary>
+        public Action<int, Member>? Before { get; set; }
+        public double Next(double max) => random.NextDouble() * max;
+        public string Text => string.Join(", ", Handed.Select(h => $"{h.Nick} {h.Quest}")) + $"\nшаги: {string.Join(" → ", Steps)}";
+    }
+
+    // Шестеро у начала пути: строки очереди rows (задание и его NPC) у всех готовы
+    private QuestQueue HandInGroup(HandIn run, (int Id, uint Npc)[] rows, bool parts = false, int? frequency = null, bool canRedo = false)
+    {
+        var infos = rows.SelectMany(r => Ready(r.Id, r.Npc, parts)).ToList();
+        _cardOf = id => infos.FirstOrDefault(q => q.Id == id) is { } q ? new QuestCard(q) { Frequency = frequency, CanRedo = canRedo } : null;
+        (_walk, _wholeGroup) = (true, true);
+        var queue = GroupQueue(rows.Select(r => r.Id).ToArray());
+        Group(Six);
+        for (var i = 0; i < Six.Length; i++)
+        {
+            var m = Add(Six[i], (uint)(0x100 * (i + 1)), new Position((float)run.Next(200) - 30, 0, (float)run.Next(60)));
+            m.World.Quests = infos.ToList();
+            m.World.QuestsDone = [];
+            m.World.NpcDialogOpen = false;
+            m.World.Npcs.Add(new NpcInfo(0x80103F92, 0x80103F92, NpcKind.Npc, NpcState.Standing, 0, new Position(120, 0, 0), "Хранитель", 0) { Tid = (int)Keeper });
+            _groups.Report(Six[i], true);
+        }
+        return queue;
+    }
+
+    // Игра для группы: перс идёт 8 м/с, окно NPC открывается через 0–2 с после «привет», сдачу сервер принимает через 0–1,6 с
+    private void Play(HandIn run, Reply reply, Func<bool> until, int rounds = 1200)
+    {
+        const double tick = 0.25;
+        var seen = _members.ToDictionary(m => m, _ => 0);
+        var events = new List<(DateTime At, Action Do)>();
+        for (var round = 0; round < rounds && !until(); round++)
+            foreach (var m in _members)
+            {
+                var w = m.World;
+                w.Wait(tick);
+                foreach (var due in events.Where(e => e.At <= w.Time).ToList())
+                {
+                    events.Remove(due);
+                    due.Do();
+                }
+                if (_drivers[w.Name] is { State: { Done: false, Goal: { } goal } } driver)
+                {
+                    var left = goal.HorizontalDistanceTo(w.Position);
+                    var part = left <= 2 ? 1 : Math.Min(1, 8 * tick / left);
+                    w.Position = new Position((float)(w.Position.X + (goal.X - w.Position.X) * part), 0, (float)(w.Position.Y + (goal.Y - w.Position.Y) * part));
+                    if (part >= 1)
+                        driver.Finish(Core.Travel.DriveStatus.Arrived);
+                }
+                run.Before?.Invoke(round, m);
+                m.Brain.Tick(w.Snapshot());
+                foreach (var call in m.Actions.Calls.Skip(seen[m]).ToList())
+                    if (call == "npc-hello")
+                        events.Add((w.Time.AddSeconds(run.Next(2)), () => w.NpcDialogOpen = true));
+                    else if (call == "npc-back")
+                        w.NpcDialogOpen = false;
+                    else if (call.StartsWith("return-task ") && int.Parse(call.Split(' ')[1]) is var id && !run.Refuses.Contains((w.Name, id)))
+                        events.Add((w.Time.AddSeconds(run.Next(1.6)), () => Accept(run, reply, m, id, events)));
+                seen[m] = m.Actions.Calls.Count;
+                if (_team.Current("1") is { Step: { Kind: QuestStepKind.TurnIn } step } && run.Steps.LastOrDefault() != step.Quest)
+                    run.Steps.Add(step.Quest);
+            }
+    }
+
+    // Сервер принял сдачу: подзадание уходит вместе с самим заданием
+    private static void Accept(HandIn run, Reply reply, Member m, int id, List<(DateTime At, Action Do)> events)
+    {
+        var w = m.World;
+        if (w.Quests!.FirstOrDefault(q => q.Id == id) is not { } quest)
+            return;
+        var top = quest.ParentId == 0 ? id : quest.ParentId;
+        run.Handed.Add((w.Name, id));
+        w.Quests = w.Quests!.Where(q => q.Id != id && q.Id != top).ToList();
+        m.Actions.QuestCheckAnswers[top] = reply.Code;
+        if (reply.Later is { } later)
+            events.Add((w.Time.AddSeconds(run.Next(later)), () => m.Actions.QuestCheckAnswers[top] = 6));
+        if (reply.Listed)
+            events.Add((w.Time.AddSeconds(run.Next(5)), () => w.QuestsDone = [.. w.QuestsDone!, new QuestDone(top, false)]));
+    }
+
+    private string Story(HandIn run) => run.Text + "\n" + string.Join("\n", _members.SelectMany(m => m.Log.Select(e => (e.Time, Text: $"{e.Time:mm:ss.fff} {m.World.Name} {e.Message}")))
+        .Where(l => l.Text.Contains("Группа") || l.Text.Contains("Сдал") || l.Text.Contains("Очередь") || l.Text.Contains("NPC не")).OrderBy(l => l.Time).Select(l => l.Text));
+
+    // Каждую строку сдали все шестеро подряд, группа не возвращалась; взять сданное снова никто не просил
+    private void AssertTogether(HandIn run, params int[] order)
+    {
+        Assert.True(run.Handed.Select(h => h.Quest).SequenceEqual(order.SelectMany(q => Enumerable.Repeat(q, Six.Length))) && run.Steps.SequenceEqual(order), Story(run));
+        Assert.DoesNotContain(_members.SelectMany(m => m.Actions.Calls), c => c.StartsWith("accept-task"));
+        Assert.DoesNotContain(_members.SelectMany(m => m.Log), e => e.Message.Contains("застряло"));
+    }
+
+    public static TheoryData<string, int> Replies()
+    {
+        var data = new TheoryData<string, int>();
+        foreach (var kind in new[] { "6", "0 с задержкой", "5 с задержкой", "21 с задержкой", "23 с задержкой", "21 навсегда", "дневной", "повторяемый" })
+            for (var seed = 1; seed <= 6; seed++)
+                data.Add(kind, seed);
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(Replies))]
+    public void Queue_Group_TurnIn_AnyReply_AllHandFirstRow_ThenSecond(string kind, int seed)
+    {
+        var run = new HandIn(new Random(seed));
+        var queue = HandInGroup(run, [(1300, Elder), (1310, Keeper)], frequency: kind == "дневной" ? 1 : null, canRedo: kind == "повторяемый");
+        Play(run, kind switch
+        {
+            "6" => new Reply(6),
+            "21 навсегда" => new Reply(21),
+            "дневной" => new Reply(21, Listed: false),
+            "повторяемый" => new Reply(0, Listed: false),
+            _ => new Reply(uint.Parse(kind.Split(' ')[0]), Later: 3),
+        }, () => queue.State.Rows.Count == 0 || _team.Stopped("1") is not null);
+
+        AssertTogether(run, 1300, 1310);
+        Assert.Empty(queue.State.Rows);
+    }
+
+    // Сданное снова в журнале (сдача показалась) — отметка снята: он сдаёт ещё раз, строка до того не закрывается
+    [Fact]
+    public void Queue_Group_TurnIn_BackInJournal_HandsAgain()
+    {
+        var run = new HandIn(new Random(1));
+        var queue = HandInGroup(run, [(1300, Elder)]);
+        var back = false;
+        run.Before = (_, m) =>
+        {
+            if (back || m.World.Name != "Бета" || !m.Log.Any(e => e.Message == "Сдал задание 1300"))
+                return;
+            back = true;
+            m.World.Quests = Ready(1300, Elder, parts: false);
+        };
+        Play(run, new Reply(21, Listed: false), () => queue.State.Rows.Count == 0);
+
+        Assert.True(back);
+        Assert.Equal(2, run.Handed.Count(h => h.Nick == "Бета"));
+        Assert.Equal(7, run.Handed.Count);
+        Assert.Empty(queue.State.Rows);
+    }
+
+    // Журнал во время сдачи прочитан пустым (клиент перезаходит) — это не сдача: строки остаются
+    [Fact]
+    public void Queue_Group_TurnIn_BlankJournal_NotHanded()
+    {
+        var run = new HandIn(new Random(1));
+        var queue = HandInGroup(run, [(1300, Elder), (1310, Keeper)]);
+        foreach (var nick in Six)
+            run.Refuses.Add((nick, 1300));
+        var blank = new HashSet<string>();
+        run.Before = (_, m) =>
+        {
+            if (m.World.Quests is { Count: > 0 } && m.Actions.Calls.LastOrDefault() == "return-task 1300" && blank.Add(m.World.Name))
+                m.World.Quests = [];
+            else if (m.World.Quests is { Count: 0 })
+                m.World.Quests = [.. Ready(1300, Elder, parts: false), .. Ready(1310, Keeper, parts: false)];
+        };
+        Play(run, new Reply(6), () => blank.Count == Six.Length, 400);
+
+        Assert.Equal(Six.Length, blank.Count);
+        Assert.Equal(2, queue.State.Rows.Count);
+        Assert.Empty(run.Handed);
+    }
+
+    // Цепочка: сданное видно в списке сданных позже, до того игра не даёт следующее звено (15) — потом его спрашивают снова и берут все
+    [Fact]
+    public void Queue_Group_TurnIn_DoneListLate_NextLinkTaken()
+    {
+        _chains = new QuestChains([new QuestLink(1300, 0, [], 0, []), new QuestLink(1310, 0, [1300], 0, [])]);
+        var run = new HandIn(new Random(1));
+        var queue = HandInGroup(run, [(1300, Elder), (1310, Keeper)]);
+        queue.Clear();
+        queue.Add(1300, chain: true, QuestQueue.LinksOf(_chains, null, new HashSet<int>()), n => $"задание {n}");
+        foreach (var m in _members)
+        {
+            m.World.Quests = Ready(1300, Elder, parts: false);
+            m.Actions.QuestCheckAnswers[1310] = 15;
+        }
+        run.Before = (_, m) =>
+        {
+            if (m.World.QuestsDone!.Count > 0)
+                m.Actions.QuestCheckAnswers[1310] = 0;
+        };
+        Play(run, new Reply(6), () => _members.All(m => m.Actions.Calls.Contains("accept-task 1310")), 400);
+
+        Assert.All(_members, m => Assert.Contains("accept-task 1310", m.Actions.Calls));
+    }
+}

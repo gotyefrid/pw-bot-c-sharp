@@ -488,7 +488,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     {
         var q = c.Settings.Quests;
         return string.Join("|", string.Join(";", q.SkipNames),
-            _queueRun is { } run ? $"q{run.Queue.State.Version}:{string.Join(",", run.Rank.Keys.OrderBy(k => k))}" : "");
+            _queueRun is { } run ? $"q{run.Queue.State.Version}:{string.Join(",", run.Rank.Keys.OrderBy(k => k))}:{_doneKey}" : "");
     }
 
     // Правила изменились (кнопка на странице, правка в окне, очередь): доступные и план — заново (фильтр «не брать» закеширован вместе
@@ -1749,6 +1749,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
                 : _dealAccept ? $"Взял задание {Title(quests, _dealTask)}" : $"Сдал задание {_dealTask}");
             _tries = 0;
             (_offers, _plan) = (null, null);
+            if (instant || !_dealAccept)
+                HandedIn(quests, instant ? DeferKey(_dealTask, accept: true) : _dealTask, c.Now);
             if (!_dealAccept && _guide.Scripts?.TryGetValue(_dealTask, out var script) == true && script.After.Count > 0)
             {
                 // Окно не закрываем: шаги — у того же NPC

@@ -35,6 +35,15 @@ public sealed partial class QuestBehavior
     // В группе «сделано по журналу» — своё: у другого участника то же задание может быть не сделано
     private readonly HashSet<int> _doneOnceMine = [];
 
+    // Сданное ботом (сделка прошла, из журнала ушло) и когда: сделано, что бы игра ни отвечала на «можно взять» — «уже сдано» приходит
+    // позже, а у дневных и повторяемых не приходит совсем. Снова в журнале или строки с ним больше нет — забывается
+    private readonly Dictionary<int, DateTime> _handed = [];
+    // Строку, где всё сделано только по этой отметке, закрываем не сразу: пока клиент перезаходит, журнал пуст и сдача лишь кажется
+    private static TimeSpan HandedSure => QueueIdleWait;
+    // Сколько сданных в списке игры и сколько сдач им ещё не подтверждено: сменилось — «можно взять» спросить заново (следующее звено
+    // игра даёт, когда прошлое уже в сданных)
+    private string _doneKey = "";
+
     private QueueRun? _queueRun;
     // Код проверки игры «не сданы предыдущие задания» (QuestRefusals)
     private const uint NotYet = 15;
@@ -106,6 +115,13 @@ public sealed partial class QuestBehavior
         done.UnionWith(group.Length > 0 ? _doneOnceMine : queue.DoneOnceIds);
         // Сделанный выбор (развилка, «одно из») — сданные вместе с взятыми
         var taken = quests.Select(q => q.Id).ToHashSet();
+        foreach (var back in _handed.Keys.Where(taken.Contains).ToList())
+            _handed.Remove(back);
+        // Сделано только по своей сдаче, и она свежая
+        var unsure = _handed.Where(h => !done.Contains(h.Key) && c.Now - h.Value < HandedSure).Select(h => h.Key).ToHashSet();
+        _doneKey = $"{listed?.Count}/{unsure.Count}";
+        done.UnionWith(_handed.Keys);
+        var links = new HashSet<int>();
         var chosen = _chosen = new HashSet<int>(done.Concat(taken));
 
         var rank = new Dictionary<int, int>();
@@ -134,6 +150,7 @@ public sealed partial class QuestBehavior
             var behind = before is not null && (_refusedCodes.TryGetValue(row.Id, out var no) && no == NotYet || before.Any(id => id != row.Id && taken.Contains(id)));
             var pending = new List<int>();
             var chain = path?.Links ?? (behind ? before! : [row.Id]);
+            links.UnionWith(order);
             // В группе звено не моего класса — не моё: делают другие, я помогаю
             foreach (var id in chain.Where(l => !done.Contains(l) && (group.Length == 0 || taken.Contains(l) || chains?.Fits(l, w.Host.Class) != false)))
             {
@@ -165,7 +182,7 @@ public sealed partial class QuestBehavior
                 else if (path is { End: QuestChainEnd.Fork } solo)
                     notes[row.Id] = $"{Notes.Core.Brain.Team.TeamPlanner.ForkWait}: дальше {string.Join(" или ", solo.Branches.Select(LinkTitle))}";
                 // Цепочки ещё читаются — по одному заданию строку не закрываем; в группе — пока в ней есть дело у другого участника
-                else if (!(row.Chain && chains is null && _guide.Chains is not null) && !Mates(c, group, row.Id))
+                else if (!(row.Chain && chains is null && _guide.Chains is not null) && !order.Any(unsure.Contains) && !Mates(c, group, row.Id))
                 {
                     queue.Complete(row);
                     c.Log.Info($"Очередь: {LinkTitle(row.Id)} — сделано");
@@ -175,6 +192,8 @@ public sealed partial class QuestBehavior
             rows.Add(new QueueRow(row, path, pending));
         }
         queue.Notes = notes;
+        foreach (var gone in _handed.Keys.Where(id => !links.Contains(id)).ToList())
+            _handed.Remove(gone);
         // Строк нет (пройдена, очищена, пуста при «Старт») — очередь всё равно действует: бот сдаёт готовое и встаёт (QueueIdle), а не
         // берёт задания сам
         _queueRun = new QueueRun(queue, rank, rows) { LinkAt = linkAt, Group = group, Version = state.Version, Held = held, Links = at, Choices = choices };
@@ -183,6 +202,20 @@ public sealed partial class QuestBehavior
         foreach (var failed in w.QuestsDone?.Where(d => group.Length == 0 && d.Failed && rank.ContainsKey(d.Id) && !taken.Contains(d.Id) && !queue.IsStuck(d.Id, c.Now)
                                                         && w.AvailableQuests?.Any(q => q.Id == d.Id) != true && _offers?.Any(q => q.Id == d.Id) != true) ?? [])
             Stuck(c, failed.Id, "провалено");
+    }
+
+    // Сдал (или выполнилось сразу при взятии): задание и его родители, которые ушли из журнала вместе с ним. Журнал весь пуст, хотя в нём
+    // было и другое, — это не сдача, а непрочитанный журнал
+    private void HandedIn(IReadOnlyList<QuestInfo> quests, int task, DateTime now)
+    {
+        var was = _journalNow ?? [];
+        var gone = new List<int> { task };
+        for (var q = was.FirstOrDefault(q => q.Id == task); q is { ParentId: not 0 } && gone.Count < 8; q = was.FirstOrDefault(p => p.Id == q.ParentId))
+            gone.Add(q.ParentId);
+        if (quests.Count == 0 && was.Any(q => !gone.Contains(q.Id)))
+            return;
+        foreach (var id in gone.Where(id => quests.All(q => q.Id != id)))
+            _handed[id] = now;
     }
 
     // Строку держу (в группе): первое несделанное звено взято или игра не сказала, что не даст его никогда (мал уровень — подрасту)
@@ -524,6 +557,7 @@ public sealed partial class QuestBehavior
         _queueRun = null;
         _queueOf = null;
         _doneOnceMine.Clear();
+        _handed.Clear();
         _donePrev = [];
         _journalSeen.Clear();
         _byJournal.Clear();
