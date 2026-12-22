@@ -326,10 +326,11 @@ public sealed class TeamBoard
                                      || !moved && (top!.Row != TeamRow.Timed || same.Row == TeamRow.Timed)))
                 task = task! with { Candidate = same, Queue = queue, Behind = behind, Mobs = task.Mobs.Union(same.Targets).ToList(), GoneSince = null };
             else if (same is null && queue is not null && task is not null && choice is not null && !moved
-                     && (top?.Row != TeamRow.Timed || task.Candidate.Row == TeamRow.Timed) && Unfinished(members, task.Step)
-                     && now - (task.GoneSince ?? now) < GoneWait)
+                     && (top?.Row != TeamRow.Timed || task.Candidate.Row == TeamRow.Timed)
+                     && (HandingIn(members, choice, task.Step) is var rest && rest
+                         || Unfinished(members, task.Step) && now - (task.GoneSince ?? now) < GoneWait))
             {
-                task = task with { Candidate = task.Candidate with { Roles = TeamPlanner.Roles(members, task.Step) }, GoneSince = task.GoneSince ?? now };
+                task = task with { Candidate = task.Candidate with { Roles = TeamPlanner.Roles(members, task.Step) }, GoneSince = rest ? null : task.GoneSince ?? now };
                 _blocked[group] = choice.Blocked.Where(b => b.Root != task.Step.Root).ToList();
             }
             else if (top is null || waited.Count > 0 || members.Count < 2)
@@ -586,6 +587,12 @@ public sealed class TeamBoard
         lock (_lock)
             return _blocked.TryGetValue(group, out var blocked) ? blocked : [];
     }
+
+    // Начатая сдача, а кто-то не может (NPC не принял, сумка полна): остальные, кто готов, досдают, потом группа идёт дальше вместе. Кто-то
+    // откатился на более раннюю стадию — не тот случай: идём к его стадии
+    private static bool HandingIn(IReadOnlyList<QuestFacts> members, TeamChoice choice, TeamStep step)
+        => step.Kind == QuestStepKind.TurnIn && choice.Queue.All(c => c.Step.Root != step.Root)
+           && members.Any(m => m.StepOf(step.Root) is { Ready: true } s && TeamStep.Compare(s, step) == 0);
 
     // Шаг, которого нет среди шагов группы, закончили не все: кто-то ещё на этой стадии или раньше; взято, а шага нет (у «взять» — уже
     // сделано; засчитается само — не в счёт); ни в журнале, ни шага, а строка на нём и стоит. Кто-то отложил его сам (NPC не принял,

@@ -67,10 +67,14 @@ public sealed class QuestQueue
     /// <summary>Звено застряло и время повтора ещё не пришло (или повтор только по «Повторить»).</summary>
     public bool IsStuck(int id, DateTime now) => _stuck.TryGetValue(id, out var s) && (s.Until is null || now < s.Until);
 
-    /// <summary>Звено застряло ещё раз: повтор через <see cref="StuckRetry"/>, с <see cref="StuckTries"/>-го раза — только по «Повторить».</summary>
-    public QuestStuck MarkStuck(int id, string why, DateTime now)
+    /// <summary>
+    /// Звено застряло ещё раз: повтор через <see cref="StuckRetry"/>, с <see cref="StuckTries"/>-го раза — только по «Повторить».
+    /// <paramref name="once"/> — уже застрявшее ещё раз не считать: одно и то же отмечают несколько участников группы.
+    /// </summary>
+    public QuestStuck MarkStuck(int id, string why, DateTime now, bool once = false)
         => _stuck.AddOrUpdate(id, _ => new QuestStuck(why, now + StuckRetry, 1),
-            (_, was) => was.Tries + 1 is var tries && tries >= StuckTries ? new QuestStuck(why, null, tries) : new QuestStuck(why, now + StuckRetry, tries));
+            (_, was) => once && (was.Until is null || now < was.Until) ? was
+                : was.Tries + 1 is var tries && tries >= StuckTries ? new QuestStuck(why, null, tries) : new QuestStuck(why, now + StuckRetry, tries));
 
     private QuestGather? _gathered;
     private volatile bool _emptiedByPlayer;

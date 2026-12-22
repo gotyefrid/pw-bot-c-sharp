@@ -568,11 +568,26 @@ public class TeamBoardTests
         Same(Row(board, 3.5, ok("Альфа"), bad("Бета")));
         // Вернулся — счёт с нуля
         Same(Row(board, 3.8, ok("Альфа"), ok("Бета")));
-        Same(Row(board, 5, ok("Альфа"), bad("Бета")));
-        Same(Row(board, 7.5, ok("Альфа"), bad("Бета")));
+        Same(Row(board, 5, bad("Альфа"), bad("Бета")));
+        Same(Row(board, 7.5, bad("Альфа"), bad("Бета")));
 
-        var next = Row(board, 8.1, ok("Альфа"), bad("Бета"));
+        var next = Row(board, 8.1, bad("Альфа"), bad("Бета"));
         Assert.NotEqual((1, step.Kind), (next!.Step.Quest, next.Step.Kind));
+    }
+
+    // Сдача начата, а Бета не может (NPC не принял): Альфа досдаёт, сколько бы ни шёл; сдал — уходят сразу
+    [Fact]
+    public void Queue_TurnInRefusedToOne_OthersFinish()
+    {
+        var board = new TeamBoard();
+        var turnIn = Q(TurnIn, 1, row: 0);
+        QuestFacts Can(string nick) => M(nick, [turnIn, Second], journal: [1, 2]);
+        var cannot = M("Бета", [turnIn with { Ready = false }, Second], journal: [1, 2], held: [new QuestHold(1, "1", "NPC не принимает сдачу", null)]);
+        Row(board, 0, Can("Альфа"), Can("Бета"));
+        for (var at = 1; at < 60; at++)
+            Assert.Equal((1, "нужен", "не может (NPC не принимает сдачу)"),
+                Row(board, at, Can("Альфа"), cannot) is { } t ? (t.Step.Quest, t.RoleOf("Альфа")!.Text, t.RoleOf("Бета")!.Text) : default);
+        Assert.Equal(2, Row(board, 60, M("Альфа", [Second], journal: [2]), cannot)!.Step.Quest);
     }
 
     // Закончили все — ждать нечего: следующий шаг сразу

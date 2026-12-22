@@ -57,6 +57,8 @@ public sealed partial class QuestBehavior
     private readonly Dictionary<int, bool> _byJournal = [];
     // Звенья, которые бот пометил застрявшими: срок вышел или «Повторить» — снять и свои отсрочки
     private readonly HashSet<int> _stuckMarked = [];
+    // Группа: сдача (номер задания), которую NPC не принял у меня, — её звено и почему; остальные ещё досдают
+    private readonly Dictionary<int, (int Link, string Why)> _turnInRefused = [];
     private int _retrySerial;
     // С какого времени по очереди делать нечего: дольше QueueIdleWait — стоп (сразу после сдачи следующее звено ещё не пришло)
     private DateTime? _queueIdleSince;
@@ -102,12 +104,12 @@ public sealed partial class QuestBehavior
         {
             _retrySerial = retry.Serial;
             foreach (var id in retry.Ids)
-                Release(id);
+                Release(c, id);
         }
         foreach (var id in _stuckMarked.Where(id => !queue.IsStuck(id, c.Now)).ToList())
         {
             _stuckMarked.Remove(id);
-            Release(id);
+            Release(c, id);
         }
 
         var chains = _guide.Chains?.Invoke();
@@ -324,16 +326,30 @@ public sealed partial class QuestBehavior
 
     // Звено застряло: строка ждёт повтора (QuestQueue.StuckRetry; с третьего раза — «Повторить»), бот идёт к следующей
     // В группе застревает строка у всей группы (всё вместе): в причине — у кого (whole — причина общая, ник не нужен)
-    private void Stuck(BrainContext c, int link, string why, bool whole = false)
+    private void Stuck(BrainContext c, int link, string why, bool whole = false, bool once = false)
     {
         if (_queueRun!.Group.Length > 0 && !whole)
             why = $"у {c.World.Host.Name}: {why}";
-        var stuck = _queueRun.Queue.MarkStuck(link, why, c.Now);
+        var stuck = _queueRun.Queue.MarkStuck(link, why, c.Now, once);
         _stuckMarked.Add(link);
         c.Log.Warning($"Очередь: {ShownTitle(link)} застряло — {why}; "
                       + (stuck.Until is { } until ? $"повтор в {until.ToLocalTime():HH:mm}" : $"{stuck.Tries} раза подряд — только по «Повторить»")
                       + ", иду к следующему");
         (_plan, _offers) = (null, null);
+    }
+
+    // Группа: NPC не принял сдачу у меня. Пока группа её сдаёт и может кто-то другой, строка не застряла — досдают; некому (или группу
+    // увёл игрок, лимит времени) — застряла у всех (раз на всех): группа вернётся к ней через QuestQueue.StuckRetry
+    private void TurnInRefused(BrainContext c, Team.TeamTask? step)
+    {
+        foreach (var (task, link, why) in _turnInRefused.Select(r => (r.Key, r.Value.Link, r.Value.Why)).ToList())
+        {
+            if (step is { Step.Kind: QuestStepKind.TurnIn } && step.Step.Quest == task && _mates.Any(m => m.Steps.Any(s => s is { Ready: true, Kind: QuestStepKind.TurnIn } && s.Quest == task)))
+                continue;
+            _turnInRefused.Remove(task);
+            if (_queueRun is { Group.Length: > 0 })
+                Stuck(c, link, why, once: true);
+        }
     }
 
     // Остановка из-за одного задания: из очереди — строка застряла, бот идёт дальше; иначе — стоп, как без очереди
@@ -359,12 +375,16 @@ public sealed partial class QuestBehavior
         => c.World.Quests?.FirstOrDefault(q => q.Id == task) is { } quest ? QueueLink(c, quest)
             : _queueRun?.Rank.ContainsKey(task) == true ? task : null;
 
-    // Отсрочки бота у звена — снять: оно снова в работе
-    private void Release(int id)
+    // Отсрочки бота у звена и его подзаданий — снять: оно снова в работе
+    private void Release(BrainContext c, int id)
     {
-        _later.Remove(id);
-        _blocked.Remove(id);
-        _refused.Remove(id);
+        foreach (var task in _later.Keys.Concat(_blocked.Keys).Concat(_refused.Keys).Distinct().Where(t => t == id || QueueLinkOf(c, t) == id).ToList())
+        {
+            _later.Remove(task);
+            _blocked.Remove(task);
+            _refused.Remove(task);
+            _turnInRefused.Remove(task);
+        }
         (_plan, _offers) = (null, null);
     }
 
@@ -425,7 +445,9 @@ public sealed partial class QuestBehavior
             _queueIdleSince = null;
             return false;
         }
-        var retry = run.Rank.Keys.Select(id => run.Queue.Stuck.TryGetValue(id, out var s) ? s.Until : null).Where(u => u > c.Now).Min();
+        // В группе — и у остальных: я своё сдал, а строка ждёт того, кому NPC не принял
+        var held = run.Group.Length > 0 ? _mates.SelectMany(m => m.Links?.Values.Select(l => l.Quest) ?? []) : [];
+        var retry = run.Rank.Keys.Concat(held).Select(id => run.Queue.Stuck.TryGetValue(id, out var s) ? s.Until : null).Where(u => u > c.Now).Min();
         if (retry is { } at)
         {
             Status = $"очередь: делать нечего — жду повтора застрявшего в {at.ToLocalTime():HH:mm}";

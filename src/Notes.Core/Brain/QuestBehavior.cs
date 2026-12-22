@@ -1148,6 +1148,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         var task = _team.Step(group, members, _groups.GatherRadiusOf(group), c.Now, absent, TimeSpan.FromMinutes(_groups.WaitMinutesOf(group)),
             _groups.ScopeOf(group), queue?.Edits, queue?.Rows.Select(r => r.Id).ToList());
         Defer(c, group);
+        TurnInRefused(c, task);
         // Счётчики у группы встали второй раз — строка очереди застряла (помечает один участник), группа идёт к следующей
         foreach (var stalled in _team.TakeStalled(group))
             if (run is not null)
@@ -1649,7 +1650,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         => accept && _options.FirstOrDefault(o => o.Value.Id == task) is { Value: not null } option ? option.Key : task;
 
     // Перед сдачей — место под награду: хватает — null (сдаём). Нет — просим банк и продажу освободить (RoomWanted) и ждём их;
-    // всё равно нет — откладываем на RetryAfter (в группе это роль «не может»: остальные сдают), в Telegram
+    // всё равно нет — откладываем на RetryAfter (в группе это роль «не может»: остальные досдают), в Telegram
     private bool? Room(BrainContext c, QuestInfo quest)
     {
         var w = c.World;
@@ -1791,8 +1792,17 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             var name = NameOf(c, _dealTask).Trim();
             if (QueueLinkOf(c, _dealTask) is { } link)
             {
-                _blocked[_dealTask] = new Hold(name, $"NPC не принимает сдачу ({DealTries} раза)", null);
-                Stuck(c, link, $"NPC не принимает сдачу ({DealTries} раза)");
+                var why = $"NPC не принимает сдачу ({DealTries} раза)";
+                _blocked[_dealTask] = new Hold(name, why, null);
+                // В группе остальные досдают: строка застряла у всех, когда сдавать больше некому (TurnInRefused)
+                if (_queueRun!.Group.Length > 0)
+                {
+                    c.Log.Warning($"Группа {_queueRun.Group}: {ShownTitle(link)} — мне {why}, остальные досдают");
+                    _turnInRefused[_dealTask] = (link, why);
+                    _plan = null;
+                }
+                else
+                    Stuck(c, link, why);
                 return true;
             }
             _blocked[_dealTask] = new Hold(name, $"NPC не принимает сдачу ({DealTries} раза) — в «не брать»", null);
@@ -1971,6 +1981,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         _empty = null;
         _unreachable.Clear();
         _blocked.Clear();
+        _turnInRefused.Clear();
         (Status, _doing) = (null, null);
         QueueReset();
     }

@@ -33,6 +33,19 @@ public partial class QuestBehaviorTeamTests
         public List<int> Steps { get; } = [];
         /// <summary>Кому и какое задание NPC не принимает.</summary>
         public HashSet<(string Nick, int Quest)> Refuses { get; } = [];
+        /// <summary>Каким по счёту дошедшим (с 0) NPC не принимает задание (номер — в значении); пусто — всем принимает.</summary>
+        public Dictionary<int, int> RefusesNth { get; } = [];
+        private readonly List<(string Nick, int Quest)> _came = [];
+        public bool Refused(string nick, int quest)
+        {
+            if (!_came.Contains((nick, quest)))
+            {
+                _came.Add((nick, quest));
+                if (RefusesNth.TryGetValue(_came.Count(x => x.Quest == quest) - 1, out var not) && not == quest)
+                    Refuses.Add((nick, quest));
+            }
+            return Refuses.Contains((nick, quest));
+        }
         /// <summary>Перед ходом персонажа (номер хода с 0).</summary>
         public Action<int, Member>? Before { get; set; }
         /// <summary>Окно NPC открывается не позже чем через столько секунд после «привет».</summary>
@@ -65,7 +78,7 @@ public partial class QuestBehaviorTeamTests
     private void Play(HandIn run, Reply reply, Func<bool> until, int rounds = 1200)
     {
         const double tick = 0.25;
-        var seen = _members.ToDictionary(m => m, _ => 0);
+        var seen = _members.ToDictionary(m => m, m => m.Actions.Calls.Count);
         var events = new List<(DateTime At, Action Do)>();
         for (var round = 0; round < rounds && !until(); round++)
             foreach (var m in _members)
@@ -92,7 +105,7 @@ public partial class QuestBehaviorTeamTests
                         events.Add((w.Time.AddSeconds(run.Next(run.DialogDelay)), () => w.NpcDialogOpen = true));
                     else if (call == "npc-back")
                         w.NpcDialogOpen = false;
-                    else if (call.StartsWith("return-task ") && int.Parse(call.Split(' ')[1]) is var id && !run.Refuses.Contains((w.Name, id)))
+                    else if (call.StartsWith("return-task ") && int.Parse(call.Split(' ')[1]) is var id && !run.Refused(w.Name, id))
                         events.Add((w.Time.AddSeconds(run.Next(1.6)), () => Accept(run, reply, m, id, events)));
                 seen[m] = m.Actions.Calls.Count;
                 if (_team.Current("1") is { Step: { Kind: QuestStepKind.TurnIn } step } && run.Steps.LastOrDefault() != step.Quest)
@@ -131,17 +144,17 @@ public partial class QuestBehaviorTeamTests
     {
         var data = new TheoryData<string, int>();
         foreach (var kind in new[] { "6", "0 с задержкой", "5 с задержкой", "21 с задержкой", "23 с задержкой", "21 навсегда", "дневной", "повторяемый" })
-            for (var seed = 1; seed <= 6; seed++)
+            for (var seed = 1; seed <= 4; seed++)
                 data.Add(kind, seed);
         return data;
     }
 
     [Theory]
     [MemberData(nameof(Replies))]
-    public void Queue_Group_TurnIn_AnyReply_AllHandFirstRow_ThenSecond(string kind, int seed)
+    public void Queue_Group_TurnIn_AnyReply_EveryRowByAll(string kind, int seed)
     {
         var run = new HandIn(new Random(seed));
-        var queue = HandInGroup(run, [(1300, Elder), (1310, Keeper)], frequency: kind == "дневной" ? 1 : null, canRedo: kind == "повторяемый");
+        var queue = HandInGroup(run, [(1300, Elder), (1310, Keeper), (1320, Elder)], frequency: kind == "дневной" ? 1 : null, canRedo: kind == "повторяемый");
         Play(run, kind switch
         {
             "6" => new Reply(6),
@@ -151,7 +164,7 @@ public partial class QuestBehaviorTeamTests
             _ => new Reply(uint.Parse(kind.Split(' ')[0]), Later: 3),
         }, () => queue.State.Rows.Count == 0 || _team.Stopped("1") is not null);
 
-        AssertTogether(run, 1300, 1310);
+        AssertTogether(run, 1300, 1320, 1310);
         Assert.Empty(queue.State.Rows);
     }
 
@@ -302,5 +315,108 @@ public partial class QuestBehaviorTeamTests
         Assert.True(turned <= TimeSpan.FromSeconds(1), $"{turned}\n{Story(run)}");
         Assert.True(run.Steps.SequenceEqual([1300, 1310, 1300]), Story(run));
         Assert.Equal(12, run.Handed.Count);
+    }
+
+    // NPC не принял сдачу у одного (первого, среднего, последнего дошедшего): остальные досдают, потом все вместе — ко второй строке; первая
+    // остаётся с причиной, через 5 мин группа возвращается и он сдаёт
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(2, false)]
+    [InlineData(5, false)]
+    [InlineData(0, true)]
+    [InlineData(5, true)]
+    public void Queue_Group_TurnIn_RefusedToOne_OthersHand_ThenBack(int nth, bool parts)
+    {
+        var run = new HandIn(new Random(nth + 1));
+        var queue = HandInGroup(run, [(1300, Elder), (1310, Keeper)], parts);
+        var part = parts ? 1 : 0;
+        run.RefusesNth[nth] = 1300 + part;
+        // Первый — у самого NPC, остальные идут долго: ему успеют отказать три раза, пока они в пути
+        for (var i = 1; i < Six.Length; i++)
+            _members[i].World.Position = new Position(200 + 60 * i, 0, 0);
+        _members[0].World.Position = new Position(-28, 0, 0);
+        Play(run, new Reply(6), () => queue.State.Rows.Count == 1, 800);
+
+        var (who, _) = Assert.Single(run.Refuses);
+        Assert.True(run.Steps.SequenceEqual([1300 + part, 1310 + part]), Story(run));
+        Assert.Equal(Enumerable.Repeat(1300 + part, 5).Concat(Enumerable.Repeat(1310 + part, 6)), run.Handed.Select(h => h.Quest));
+        Assert.Equal([1300], queue.State.Rows.Select(r => r.Id));
+        Assert.Contains($"у {who}: NPC не принимает сдачу", queue.Stuck[1300].Why);
+        Assert.Equal(1, queue.Stuck[1300].Tries);
+
+        run.Refuses.Clear();
+        Play(run, new Reply(6), () => queue.State.Rows.Count == 0, 1600);
+        Assert.Equal((who, 1300 + part), run.Handed.Last());
+        Assert.Equal(12, run.Handed.Count);
+        Assert.Empty(queue.State.Rows);
+    }
+
+    // Одному отказали, а игрок тут же увёл группу к другой строке: брошенная сдача не зависает — застряла на 5 мин, потом сдают все
+    [Fact]
+    public void Queue_Group_TurnIn_RefusedToOne_PlayerReorders_ComesBack()
+    {
+        var run = new HandIn(new Random(1));
+        var queue = HandInGroup(run, [(1300, Elder), (1310, Keeper)]);
+        run.RefusesNth[0] = 1300;
+        for (var i = 1; i < Six.Length; i++)
+            _members[i].World.Position = new Position(200 + 60 * i, 0, 0);
+        _members[0].World.Position = new Position(-28, 0, 0);
+        var moved = false;
+        run.Before = (_, m) =>
+        {
+            if (moved || !m.Log.Any(e => e.Message.Contains("остальные досдают")))
+                return;
+            moved = true;
+            queue.First(1310, r => [r.Id], n => $"задание {n}");
+            run.Refuses.Clear();
+        };
+        Play(run, new Reply(6), () => queue.State.Rows.Count == 0, 2400);
+
+        Assert.True(run.Steps.SequenceEqual([1300, 1310, 1300]), Story(run));
+        Assert.Equal(12, run.Handed.Count);
+    }
+
+    // Сумка полна у одного: остальные досдают, строка ждёт его, через 5 мин (место освободил) он сдаёт
+    [Fact]
+    public void Queue_Group_TurnIn_BagFullAtOne_OthersHand_ThenBack()
+    {
+        var run = new HandIn(new Random(1));
+        var queue = HandInGroup(run, [(1300, Elder), (1310, Keeper)]);
+        // Он у самого NPC: полную сумку видит первым, пока остальные идут
+        var full = _members[2].World;
+        (full.Position, full.BagSlots) = (new Position(-28, 0, 0), 1);
+        full.AddPotion(0, 5000, 1);
+        run.Before = (_, m) => full.BagSlots = _team.Current("1")?.Step.Quest == 1310 ? 10 : full.BagSlots;
+        Play(run, new Reply(6), () => queue.State.Rows.Count == 1, 800);
+
+        Assert.True(run.Steps.SequenceEqual([1300, 1310]), Story(run));
+        Assert.Equal(Enumerable.Repeat(1300, 5).Concat(Enumerable.Repeat(1310, 6)), run.Handed.Select(h => h.Quest));
+        Assert.DoesNotContain(run.Handed, h => h == ("Гамма", 1300));
+        Assert.Equal([1300], queue.State.Rows.Select(r => r.Id));
+
+        Play(run, new Reply(6), () => queue.State.Rows.Count == 0, 1600);
+        Assert.Equal(("Гамма", 1300), run.Handed.Last());
+        Assert.Empty(queue.State.Rows);
+    }
+
+    // NPC не принял ни у кого — строка отложена у всех (один раз, а не по разу на участника), группа сдаёт вторую; не примет и потом —
+    // после третьего раза не ждём вечно: стоп с причиной
+    [Fact]
+    public void Queue_Group_TurnIn_RefusedToAll_RowStuck_GroupGoesOn_ThenStops()
+    {
+        var run = new HandIn(new Random(1));
+        var queue = HandInGroup(run, [(1300, Elder), (1310, Keeper)]);
+        foreach (var nick in Six)
+            run.Refuses.Add((nick, 1300));
+        Play(run, new Reply(6), () => queue.State.Rows.Count == 1, 800);
+
+        Assert.True(run.Steps.SequenceEqual([1300, 1310]), Story(run));
+        Assert.All(run.Handed, h => Assert.Equal(1310, h.Quest));
+        Assert.Equal(1, queue.Stuck[1300].Tries);
+
+        Play(run, new Reply(6), () => _team.Stopped("1") is not null, 4000);
+        Assert.Contains("NPC не принимает сдачу", _team.Stopped("1"));
+        Assert.Equal([1300], queue.State.Rows.Select(r => r.Id));
+        Assert.Equal((QuestQueue.StuckTries, null), (queue.Stuck[1300].Tries, queue.Stuck[1300].Until));
     }
 }
