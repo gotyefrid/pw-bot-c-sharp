@@ -12,8 +12,13 @@ public static class QuestRefusals
 {
     public const uint Allowed = 0;
 
-    /// <summary>С этим кодом задание персонажу не подходит (уже сдано, уровень, пол, класс, культивация): в группе он помогает, строку очереди не держит.</summary>
-    public static bool NotFor(uint code) => code is 6 or 7 or 8 or 12 or 13 or 14;
+    /// <summary>
+    /// «Никогда»: с этим кодом игра не даст задание и потом — уже сдано, уровень выше, пол, класс; культивация (14) — если ступень
+    /// <paramref name="status"/> не ниже нужной (<see cref="QuestCard.NeedPeriod"/>: выше или другая ветка). В группе он помогает,
+    /// строку очереди не держит. Остальное — «пока нельзя»: мал уровень, ступень ниже нужной или не прочитана — подрастёт.
+    /// </summary>
+    public static bool Never(uint code, int? status = null, QuestCard? card = null)
+        => code is 6 or 8 or 12 or 13 || code == 14 && status is { } have && card?.NeedPeriod is > 0 and var need && have >= need;
 
     /// <summary>Причина одной строкой; код 0 — null (можно взять). Подробности (какой уровень, какие задания) — из карточки, если она есть.</summary>
     public static string? Text(uint code, QuestCard? card = null) => code switch

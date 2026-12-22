@@ -346,7 +346,7 @@ public static class TeamPlanner
             // Взято, а шага нет (задание засчитается само — не в счёт): не сделал, без него не сдаём
             else if (s is null && m.Journal.Contains(root) && !m.Waits)
                 unable.Add(($"{m.Nick}: {NoStep}", false));
-            else if (s is null && m.Refused.TryGetValue(root, out var code) && Blocks(code)
+            else if (s is null && m.Refused.TryGetValue(root, out var code) && Blocks(m, root, code)
                      && !(code == NotYet && place is not null && m.Steps.Any(o => o.Queue == place && o.Link < link)))
                 unable.Add(($"{m.Nick}: {QuestRefusals.Text(code)}{Hint(code)}", false));
         }
@@ -371,7 +371,7 @@ public static class TeamPlanner
             // Отставший без шага на своём звене: игра не даёт (не «никогда») или отложено — строку не начинаем
             var cannot = behind.Select(x => (x.m, at[x.i][row].Quest)).Where(x => x.m.Steps.All(s => s.Quest != x.Quest)).Select(x =>
                     x.m.Held.FirstOrDefault(h => h.Id == x.Quest) is { } held ? ($"{x.m.Nick}: {held.Why}", held.Until is not null)
-                    : x.m.Refused.TryGetValue(x.Quest, out var code) && Blocks(code) ? ($"{x.m.Nick}: {QuestRefusals.Text(code)}{Hint(code)}", false)
+                    : x.m.Refused.TryGetValue(x.Quest, out var code) && Blocks(x.m, x.Quest, code) ? ($"{x.m.Nick}: {QuestRefusals.Text(code)}{Hint(code)}", false)
                     : ((string, bool)?)null)
                 .OfType<(string Text, bool Later)>().ToList();
             if (cannot.Count > 0)
@@ -385,7 +385,7 @@ public static class TeamPlanner
 
     // Код проверки игры, с которым строку не начинаем: «пока нельзя» (мал уровень, нет предметов, денег, репутации, не сданы
     // предыдущие, журнал полон, незнакомый код); «никогда» (сдал, уровень выше, класс, пол, культивация) — он помогает
-    private static bool Blocks(uint code) => code is not (QuestRefusals.Allowed or 3) && (code == YoungLevel || !QuestRefusals.NotFor(code));
+    private static bool Blocks(QuestFacts m, int quest, uint code) => code is not (QuestRefusals.Allowed or 3) && !m.NeverFor(quest, code);
 
     private static string Hint(uint code) => code is JournalFull or JournalFull2 ? " — добавьте его готовые задания в очередь, бот сдаёт только из очереди" : "";
 

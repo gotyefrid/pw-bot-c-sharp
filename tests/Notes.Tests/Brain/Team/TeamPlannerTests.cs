@@ -564,14 +564,14 @@ public class TeamPlannerTests
         Assert.Empty(choice.Blocked);
     }
 
-    // Коды игры: «никогда» (сдал, перерос, пол, класс, культивация) — он помогает, строку делают; «пока нельзя» и незнакомый код —
-    // строку откладывают у всей группы
+    // Коды игры: «никогда» (сдал, перерос, пол, класс) — он помогает, строку делают; «пока нельзя» и незнакомый код — строку
+    // откладывают у всей группы. Культивация (14) сама по себе — «пока нельзя»: ступень ниже нужной или не прочитана
     [Theory]
     [InlineData(6u, true)]
     [InlineData(8u, true)]
     [InlineData(12u, true)]
     [InlineData(13u, true)]
-    [InlineData(14u, true)]
+    [InlineData(14u, false)]
     [InlineData(7u, false)]
     [InlineData(9u, false)]
     [InlineData(10u, false)]
@@ -625,5 +625,15 @@ public class TeamPlannerTests
 
         Assert.Equal(9, choice.Step!.Step.Quest);
         Assert.Equal("ждёт выбора игрока: Бета — «102» или «103»", Assert.Single(choice.Blocked).Why);
+    }
+
+    // Культивация (14), а ступень у него не ниже нужной (выше или другая ветка, бот это знает — Never): никогда, он помогает
+    [Fact]
+    public void Queue_Cultivation_HigherOrOtherBranch_Helps()
+    {
+        var choice = TeamPlanner.Choose([M("Альфа", [Q(Take, 1, row: 0)]), M("Бета", refused: [(1, 14)]) with { Never = [1] }], queued: true);
+
+        Assert.Equal(1, choice.Step!.Step.Quest);
+        Assert.Empty(choice.Blocked);
     }
 }

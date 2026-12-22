@@ -35,6 +35,8 @@ public class QuestBehaviorTeamTests
     private GameMaps? _maps;
     // Цепочки заданий клиента; null — не читали
     private QuestChains? _chains;
+    // Какая ступень культивации нужна «Мотылькам» (карточка); null — не нужна
+    private int? _cultivation;
 
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
     {
@@ -92,7 +94,7 @@ public class QuestBehaviorTeamTests
             points[(int)Elder] = [new Position(-30, 0, 0)];
         var guide = new QuestGuide(_maps is null ? new GuidePoints(points) : GuidePoints.OfMaps(new() { ["world"] = points }, _maps))
         {
-            Card = id => id == 1204 ? new QuestCard(KillMoths() with { GiverNpc = _queued ? Elder : 0 }) { Teamwork = _personal ? false : true }
+            Card = id => id == 1204 ? new QuestCard(KillMoths() with { GiverNpc = _queued ? Elder : 0 }) { Teamwork = _personal ? false : true, NeedPeriod = _cultivation }
                 : id == Prologue().Id ? new QuestCard(Prologue()) : null,
             Chains = _chains is null ? null : () => _chains,
             Queue = _queued ? new QuestQueue() : null,
@@ -1231,5 +1233,40 @@ public class QuestBehaviorTeamTests
         for (var i = 0; i < 40 && _team.Stopped("1") is null; i++)
             Round(1);
         Assert.Contains("ждёт выбора игрока: Бета — «Мотыльки» или задание 1205", _team.Stopped("1"));
+    }
+
+    // Бете задание «мал уровень» (игра: код 7) — он подрастёт, значит строку держит, и группа её откладывает, а не делает без него
+    [Fact]
+    public void Queue_Group_OneTooYoung_RowDeferredForAll()
+    {
+        var queue = GroupQueue(1204);
+        var alpha = Add("Альфа", 0x100, Spot);
+        var beta = Add("Бета", 0x200, Spot, quest: false);
+        beta.Actions.QuestCheckAnswers[1204] = 7;
+        for (var i = 0; i < 6; i++)
+            Round();
+
+        Assert.Null(_team.Current("1"));
+        Assert.Contains("Бета: мал уровень", queue.Notes[1204]);
+    }
+
+    // Культивация (код 14): ступень ниже нужной — подрастёт, строку откладывают все; не ниже (другая ветка) — никогда, он помогает
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(2, true)]
+    public void Queue_Group_Cultivation_LowerWaits_HigherHelps(int status, bool helps)
+    {
+        _cultivation = 1;
+        var queue = GroupQueue(1204);
+        var alpha = Add("Альфа", 0x100, Spot);
+        var beta = Add("Бета", 0x200, Spot, quest: false);
+        beta.World.Status = status;
+        beta.Actions.QuestCheckAnswers[1204] = 14;
+        for (var i = 0; i < 6; i++)
+            Round();
+
+        Assert.Equal(helps, _team.Current("1") is { Step.Quest: 1204 });
+        if (!helps)
+            Assert.Contains("Бета: не та ступень культивации", queue.Notes[1204]);
     }
 }

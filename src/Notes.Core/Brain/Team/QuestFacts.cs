@@ -106,6 +106,14 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// </summary>
     public IReadOnlyDictionary<int, string> Choices { get; init; } = new Dictionary<int, string>();
 
+    /// <summary>
+    /// Задания, которые игра ему не даст никогда, хотя по коду не видно (культивация: ступень не ниже нужной, <see cref="QuestRefusals.Never"/>).
+    /// </summary>
+    public IReadOnlyCollection<int> Never { get; init; } = [];
+
+    /// <summary>Игра ответила <paramref name="code"/> на задание <paramref name="quest"/> — не даст никогда: он помогает, строку не держит.</summary>
+    public bool NeverFor(int quest, uint code) => QuestRefusals.Never(code) || Never.Contains(quest);
+
     /// <summary>Живые мобы в <see cref="MobsRange"/> м от него.</summary>
     public IReadOnlyList<TeamMob> Mobs { get; init; } = [];
 
@@ -200,6 +208,7 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
         return new QuestFacts(w.Host.Name, w.Time, w.Host.Level, w.Host.Class, w.Host.Position, !w.Host.IsDead, steps,
             journal.Select(q => q.Id).ToList(), refused, held, doing)
         {
+            Never = refused.Where(r => QuestRefusals.Never(r.Value, w.Host.Status, card(r.Key))).Select(r => r.Key).ToList(),
             Wid = w.Host.Wid, Target = w.Host.TargetWid, Waits = plan.Any(s => s.Kind == QuestStepKind.Wait), Map = w.Map?.Id,
             Mobs = w.Mobs.Where(m => !m.IsDead && m.Offset.Direct <= MobsRange).Select(m => new TeamMob(m.Wid, m.Tid, m.Position, m.TargetWid)).ToList(),
         };

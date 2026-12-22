@@ -149,7 +149,7 @@ public sealed partial class QuestBehavior
                 if (!rank.ContainsKey(id))
                     (rank[id], linkAt[id]) = (i, order.IndexOf(id));
             }
-            if (group.Length > 0 && Holds(pending, taken))
+            if (group.Length > 0 && Holds(pending, taken, w.Host.Status))
             {
                 held.Add(row.Id);
                 at[i] = (order.IndexOf(pending[0]), pending[0]);
@@ -187,9 +187,10 @@ public sealed partial class QuestBehavior
             Stuck(c, failed.Id, "провалено");
     }
 
-    // Строку держу (в группе): первое несделанное звено взято или игра не сказала, что оно не для меня
-    private bool Holds(List<int> pending, ICollection<int> taken)
-        => pending.Count > 0 && (taken.Contains(pending[0]) || !(_refusedCodes.TryGetValue(pending[0], out var code) && QuestRefusals.NotFor(code)));
+    // Строку держу (в группе): первое несделанное звено взято или игра не сказала, что не даст его никогда (мал уровень — подрасту)
+    private bool Holds(List<int> pending, ICollection<int> taken, int? status)
+        => pending.Count > 0 && (taken.Contains(pending[0])
+                                 || !(_refusedCodes.TryGetValue(pending[0], out var code) && QuestRefusals.Never(code, status, Card(pending[0]))));
 
     // Держит ли строку другой участник группы: на связи — по свежим фактам; вылетел или перезаходит, а группа его ещё ждёт («Ждать
     // вылетевшего») — по последним. Не держат: бот остановлен игроком (на связи, бот не запущен), вышел из группы, время ожидания вышло

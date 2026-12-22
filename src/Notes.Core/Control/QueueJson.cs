@@ -29,6 +29,9 @@ public sealed record QueueFacts(QuestQueue Queue, QuestChains? Chains, int? Clas
     /// </summary>
     public Func<int, QuestInfo?>? Current { get; init; }
 
+    /// <summary>Ступень культивации персонажа (<see cref="WorldState.Status"/>): код игры 14 — «никогда» или «подрастёт»; null — не прочитана.</summary>
+    public int? Status { get; init; }
+
     /// <summary>Проваленные (отметка в списке сданных) — для клетки «провалено».</summary>
     public ISet<int> Failed { get; init; } = new HashSet<int>();
 
@@ -104,7 +107,7 @@ public static class QueueJson
         if (!f.Taken.Contains(first) && refused is not null && refused.TryGetValue(first, out var code) && QuestRefusals.Text(code, f.Card(first)) is { } no)
         {
             var (word, tone) = TeamJson.Refusal(code);
-            return QuestRefusals.NotFor(code) ? new QueueCell("help", word + link, tone, $"{Title(f, first)}: {no} — помогает")
+            return QuestRefusals.Never(code, f.Status, f.Card(first)) ? new QueueCell("help", word + link, tone, $"{Title(f, first)}: {no} — помогает")
                 : new QueueCell("wait", word + link, tone, $"{Title(f, first)}: {no}");
         }
         var offered = refused is null ? f.Offered : new HashSet<int>(f.Offered.Concat(refused.Where(r => r.Value == QuestRefusals.Allowed).Select(r => r.Key)));

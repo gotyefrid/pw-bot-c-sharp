@@ -363,6 +363,7 @@ internal static class QuestPageState
             {
                 Current = id => QueueJson.CurrentPart(journal, id),
                 Failed = (w.QuestsDone ?? []).Where(d => d.Failed).Select(d => d.Id).ToHashSet(),
+                Status = w.Host.Status,
             };
             return (m, Facts: (QueueFacts?)facts, Checks: m.Running ? null : c.PageChecks(QueueJson.FirstLinks(facts).Concat(outside).Distinct().ToList()));
         }).ToList();
