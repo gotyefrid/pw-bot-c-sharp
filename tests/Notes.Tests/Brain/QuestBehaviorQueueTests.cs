@@ -702,4 +702,27 @@ public class QuestBehaviorQueueTests
         Assert.Equal([50, 60], _queue.State.Rows.Select(r => r.Id));
         Assert.Null(_stopped);
     }
+
+    // Из игры (22.12): задание когда-то провалили, потом взяли снова — в списке сданных старая отметка «провалено», а в журнале оно
+    // есть. Строка не застревает: проваленным считается только то, чего в журнале нет
+    [Fact]
+    public void Failed_long_ago_but_taken_again_is_not_stuck()
+    {
+        var talk = Talk(50, Elder);
+        _world.Quests = [talk];
+        _world.QuestsDone = [new QuestDone(50, true)];
+        Add(50);
+
+        Tick();
+        Tick();
+
+        Assert.False(_queue.IsStuck(50, _world.Time));
+        Assert.DoesNotContain(_log, e => e.Message.Contains("провалено"));
+
+        // Провалено и в журнале его нет — застряло, как раньше
+        _world.Quests = [];
+        Tick();
+        Tick();
+        Assert.True(_queue.IsStuck(50, _world.Time));
+    }
 }

@@ -147,7 +147,8 @@ public sealed partial class QuestBehavior
         // Строк нет (пройдена, очищена, пуста при «Старт») — очередь всё равно действует: бот сдаёт готовое и встаёт (QueueIdle), а не
         // берёт задания сам
         _queueRun = new QueueRun(queue, rank, rows) { LinkAt = linkAt, Group = group, Version = state.Version, Held = held };
-        foreach (var failed in w.QuestsDone?.Where(d => d.Failed && rank.ContainsKey(d.Id) && !queue.IsStuck(d.Id, c.Now)) ?? [])
+        // Провалено — только если задания сейчас нет в журнале: отметка «провалено» остаётся в списке сданных и после того, как его взяли снова
+        foreach (var failed in w.QuestsDone?.Where(d => d.Failed && rank.ContainsKey(d.Id) && !taken.Contains(d.Id) && !queue.IsStuck(d.Id, c.Now)) ?? [])
             Stuck(c, failed.Id, "провалено");
     }
 
