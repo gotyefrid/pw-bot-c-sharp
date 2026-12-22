@@ -373,7 +373,10 @@ internal static class QuestPageState
             // Цепочка: кто отстал на звено — его дотягивают (держит строку), ушедшие вперёд ждут
             var (cells, lagging) = QueueJson.Lag(states.Select(s => s.Facts is { } f ? QueueJson.Status(f, row, s.Checks, groupLink) : null).ToList(),
                 states.Select(s => s.Facts is { } f ? QueueJson.LinkIndex(f, row) : null).ToList(), states.Select(s => s.m.Nick).ToList());
-            var holds = QueueJson.Holders(cells).Select((h, n) => h || lagging[n]).ToList();
+            var nicks = states.Select(s => s.m.Nick).ToList();
+            // Ждёт выбора ветки — обведён только тот, чей выбор нужен
+            var holds = QueueJson.ForkHolders(queue.Notes.TryGetValue(row.Id, out var note) ? note : null, nicks)
+                        ?? QueueJson.Holders(cells).Select((h, n) => h || lagging[n]).ToList();
             return new JArray(cells.Select((c, n) => c is null
                 ? new JObject { ["kind"] = "off", ["text"] = "нет связи", ["tone"] = "", ["why"] = "клиент не подключён", ["hold"] = false }
                 : Cell(c, holds[n])));

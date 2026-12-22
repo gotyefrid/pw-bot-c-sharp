@@ -288,4 +288,27 @@ public class QueueJsonTests
         Assert.Null(rows[1]["cat"]);
         Assert.Null(rows[2]["cat"]);
     }
+
+    // Ждёт выбора ветки — обведён только тот, чей выбор нужен; другая заметка — решают клетки
+    [Fact]
+    public void Fork_holds_only_who_must_choose()
+    {
+        Assert.Equal([false, true, false], QueueJson.ForkHolders("ждёт выбора игрока: Бета — «X» или «Y»", ["Альфа", "Бета", "Гамма"]));
+        Assert.Null(QueueJson.ForkHolders("«X»: отложено у всей группы — Бета: мал уровень", ["Альфа", "Бета"]));
+        Assert.Null(QueueJson.ForkHolders(null, ["Альфа"]));
+    }
+
+    // Слово клетки — по ходу цели, а не по тексту причины: в названии «Приготовить варенье» есть «готов», а набрано 3 из 10
+    [Fact]
+    public void Status_word_from_progress_not_from_title()
+    {
+        _cards[30] = new QuestCard(new QuestInfo(30, "Приготовить варенье", 0, QuestGoals.Kill, 100, [], []));
+        Add(30, chain: false);
+        _taken.Add(30);
+        var row = _queue.State.Rows[0];
+
+        Assert.Equal(("взято 3/10", "warn"), Short(QueueJson.Status(Facts() with { Progress = _ => "Ягода: 3 из 10" }, row)));
+        Assert.Equal(("взято", ""), Short(QueueJson.Status(Facts(), row)));
+        Assert.Equal(("готово к сдаче", "ok"), Short(QueueJson.Status(Facts() with { Progress = _ => "готов к сдаче" }, row)));
+    }
 }

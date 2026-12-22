@@ -114,15 +114,19 @@ public static class QueueJson
         var (kind, why) = State(f with { Offered = offered, Running = false, Doing = null }, row, path, pending, null, 0);
         why ??= "";
         kind = kind == "act" ? "queued" : kind;
+        // Слово — по состоянию задания (ход цели), а не по тексту причины: в нём название задания («Приготовить варенье»)
+        var taken = pending.FirstOrDefault(f.Taken.Contains);
+        var progress = taken == 0 ? null : f.Progress?.Invoke(taken);
         var (shortText, shortTone) = kind switch
         {
-            "stuck" => ("застряло", "red"),
-            "queued" when why.Contains("готов") => ("готово к сдаче", "ok"),
-            "queued" when System.Text.RegularExpressions.Regex.Match(why, @"(\d+) из (\d+)") is { Success: true } m => ($"взято {m.Groups[1].Value}/{m.Groups[2].Value}", "warn"),
-            "queued" when why.EndsWith("взято") => ("взято", ""),
+            "stuck" => ("застряла", "red"),
+            "queued" when taken != 0 && (progress?.StartsWith("готов") ?? f.Card(taken)?.Quest.Goal == QuestGoals.Talk) => ("готово к сдаче", "ok"),
+            "queued" when progress is not null && System.Text.RegularExpressions.Regex.Match(progress, @"(\d+) из (\d+)") is { Success: true } m
+                => ($"взято {m.Groups[1].Value}/{m.Groups[2].Value}", "warn"),
+            "queued" when taken != 0 => ("взято", ""),
             "queued" when why == "можно взять" => ("можно взять", "blue"),
             "queued" => ("придёт само", ""),
-            _ when why.Contains("уровня") => ("мал уровень", "red"),
+            _ when why.StartsWith("ждёт ") && why.EndsWith(" уровня") => ("мал уровень", "red"),
             _ when why.StartsWith("ждёт выбора") => ("ждёт выбора", "warn"),
             _ when why.StartsWith("игра пока не даёт") => ("пока не даёт", ""),
             _ => ("ждёт", "warn"),
@@ -140,6 +144,13 @@ public static class QueueJson
         var active = cells.Where(c => c is { Kind: "queued" }).Select(c => Stage(c!)).DefaultIfEmpty(0).Max();
         return cells.Select(c => c is { Kind: "wait" or "stuck" } || c is { Kind: "queued" } q && Stage(q) < active).ToList();
     }
+
+    /// <summary>
+    /// Строка ждёт выбора ветки игроком (заметка «ждёт выбора игрока: Ник — X или Y»): держат её только те, чей выбор нужен; другая
+    /// заметка — null (держат по клеткам, <see cref="Holders"/>).
+    /// </summary>
+    public static IReadOnlyList<bool>? ForkHolders(string? note, IReadOnlyList<string> nicks)
+        => note is not null && note.StartsWith(Notes.Core.Brain.Team.TeamPlanner.ForkWait) ? nicks.Select(n => note.Contains($": {n} — ")).ToList() : null;
 
     /// <summary>Номер звена строки, на котором персонаж (первое несделанное, с 0), и сколько в строке звеньев; всё сделано — null.</summary>
     public static (int Index, int Count)? LinkIndex(QueueFacts f, QuestQueueRow row)
