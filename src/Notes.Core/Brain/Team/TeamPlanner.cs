@@ -219,7 +219,10 @@ public static class TeamPlanner
                 (row, why) = (TeamRow.Timed, "идёт время задания");
             else if (queued)
                 (row, why) = earliest.Kind == QuestStepKind.TurnIn && members.Where(m => m.Flushing).Select(m => m.Nick).ToList() is { Count: > 0 } flush
-                    ? (TeamRow.Flush, $"сдаём готовое: у {string.Join(", ", flush)} набралось {QuestPlanner.FlushTurnIns}")
+                    ? (TeamRow.Flush, place is { } at
+                        ? $"сдаём готовое, строка {at + 1}: у {string.Join(", ", flush)} набралось {QuestPlanner.FlushTurnIns}"
+                        // Не из очереди: чьё задание и почему его сдаём — иначе непонятно, откуда шаг
+                        : $"не из очереди — задание {string.Join(", ", needers)}; сдаём заодно: у {string.Join(", ", flush)} набралось {QuestPlanner.FlushTurnIns} готовых")
                     : place is { } p ? (TeamRow.Queued, $"очередь, строка {p + 1}" + (needers.Count == members.Count ? "" : $"; нужно: {string.Join(", ", needers)}"))
                     : (TeamRow.Along, "попутно, не из очереди");
             else if (earliest.Kind == QuestStepKind.Take && Who(YoungLevel) is { Count: > 0 } young)

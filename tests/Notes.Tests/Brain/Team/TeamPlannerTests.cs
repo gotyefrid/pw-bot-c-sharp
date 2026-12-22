@@ -284,7 +284,7 @@ public class TeamPlannerTests
 
         Assert.Equal([4, 3, 1, 2, 9], choice.Queue.Select(c => c.Step.Quest));
         Assert.Equal([TeamRow.Timed, TeamRow.Flush, TeamRow.Queued, TeamRow.Queued, TeamRow.Along], choice.Queue.Select(c => c.Row));
-        Assert.Equal("сдаём готовое: у Альфа набралось 5", choice.Queue[1].Why);
+        Assert.Equal("сдаём готовое, строка 3: у Альфа набралось 5", choice.Queue[1].Why);
         Assert.Equal("очередь, строка 1", choice.Queue[2].Why);
         Assert.Equal("попутно, не из очереди", choice.Queue[4].Why);
     }
@@ -348,6 +348,18 @@ public class TeamPlannerTests
         var choice = TeamPlanner.Choose([alpha, M("Бета")], queued: true);
 
         Assert.Equal([1, 3, 9], choice.Queue.Select(c => c.Step.Quest));
+    }
+
+    // Сдача не из очереди понятна по причине шага: чьё задание, что его нет в очереди и почему сдаём
+    [Fact]
+    public void Queue_Flush_OutsideQueue_SaysWhoseAndWhy()
+    {
+        var alpha = M("Альфа", [S(TurnIn, 9), Q(TurnIn, 1, row: 0)], journal: [9, 1]) with { Flushing = true };
+
+        var choice = TeamPlanner.Choose([alpha, M("Бета", [Q(TurnIn, 1, row: 0)], journal: [1])], queued: true);
+
+        Assert.Equal("сдаём готовое, строка 1: у Альфа набралось 5", choice.Queue[0].Why);
+        Assert.Equal("не из очереди — задание Альфа; сдаём заодно: у Альфа набралось 5 готовых", choice.Queue[1].Why);
     }
 
     [Fact]
