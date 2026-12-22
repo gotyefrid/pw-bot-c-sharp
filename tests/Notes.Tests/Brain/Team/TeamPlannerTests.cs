@@ -338,6 +338,18 @@ public class TeamPlannerTests
         Assert.Equal("Альфа нужен, Бета помогает (мал уровень)", Roles(choice.Step));
     }
 
+    // Из игры (22.12): «сдаём готовое» начали с задания не из очереди, хотя верхняя строка тоже была готова. Сдача — по месту в очереди,
+    // не из очереди — после неё
+    [Fact]
+    public void Queue_Flush_QueueRowsFirstByPlace()
+    {
+        var alpha = M("Альфа", [S(TurnIn, 9), Q(TurnIn, 3, row: 2), Q(TurnIn, 1, row: 0)], journal: [9, 3, 1]) with { Flushing = true };
+
+        var choice = TeamPlanner.Choose([alpha, M("Бета")], queued: true);
+
+        Assert.Equal([1, 3, 9], choice.Queue.Select(c => c.Step.Quest));
+    }
+
     [Fact]
     public void NothingReady_NoStep()
         => Assert.Null(TeamPlanner.Choose([M("Альфа"), M("Бета")]).Step);

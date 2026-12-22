@@ -112,4 +112,17 @@ public class QuestPlannerQueueTests
         Assert.DoesNotContain("«З2»: убить", Steps([main, Kill(2, Near)], [], new() { [1] = 0 }));
         Assert.Contains("сдать «З3»", Steps([main, Kill(3, Near, done: 5)], [], new() { [1] = 0 }));
     }
+
+    // Пять готовых: первой сдаётся верхняя строка очереди (хоть она и дальше), не из очереди — после строк
+    [Fact]
+    public void Flush_hands_in_top_row_first()
+    {
+        var top = Kill(1, Far, done: 5, award: Way);
+        var outside = Enumerable.Range(10, 4).Select(id => Kill(id, Far, done: 5)).ToList();
+
+        var steps = Steps(outside.Prepend(top), [], new() { [1] = 0 });
+
+        Assert.Equal("сдать «З1»", steps[0]);
+        Assert.All(steps.Skip(1).Take(4), s => Assert.StartsWith("сдать", s));
+    }
 }

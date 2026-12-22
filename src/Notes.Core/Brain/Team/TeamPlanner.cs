@@ -244,7 +244,8 @@ public static class TeamPlanner
             else
                 (row, why) = (TeamRow.Common, needers.Count == members.Count ? "общее" : $"нужно: {string.Join(", ", needers)}");
 
-            var rank = row == TeamRow.Queued ? place ?? 0 : 0;
+            // Сдача готового — тоже по месту в очереди: верхняя строка первой, не из очереди — после
+            var rank = row is TeamRow.Queued or TeamRow.Flush ? place ?? int.MaxValue : 0;
             var candidate = new TeamCandidate(row, step, members[owner].Nick, why, Roles(members, step)) { Rank = rank, Hold = row == TeamRow.Timed };
             var link = row == TeamRow.Queued ? members.SelectMany(m => m.Steps).Where(s => s.Root == root && s.Queue == place).Min(s => s.Link) : 0;
             queue.Add((candidate, rank, link, owner, IndexOf(members[owner].Steps, step)));
