@@ -7,11 +7,16 @@
 
 ```bash
 MSB=$(ls /c/Program\ Files*/Microsoft\ Visual\ Studio/*/*/MSBuild/Current/Bin/MSBuild.exe | head -1)
-"$MSB" PwBot.sln -restore -t:Build -p:Configuration=Release -m -v:minimal -nologo
+"$MSB" PwBot.sln -restore -t:Build -p:Configuration=Release -m -v:minimal -nologo                    # публичная сборка
+"$MSB" PwBot.sln -restore -t:Build -p:Configuration=Release -p:Edition=Full -m -v:minimal -nologo  # полная — для владельца
 tests/Notes.Tests/bin/Release/net48/Notes.Tests.exe            # все тесты; -class / -method — выборочно
 tools/Notes.Probe/bin/Release/net48/Notes.Probe.exe            # без аргументов — список команд; без --server — профиль pwclassic136
 ```
 
+Издание: без параметра — публичное («Выполнение квестов» делает только подготовленные квесты, `Brain/Quests/QuestGate` и
+`Builds/prepared-quests.jsonc`; страницы заданий и канала управления нет), `-p:Edition=Full` — полное, версия в заголовке с
+«-full». `#if FULL_EDITION` — только в `QuestGate`; остальное спрашивает правило, тесты проходят в обеих сборках (гонять обе).
+Перед выкладкой проверить версию exe: с «-full» не выкладывать.
 MSB3027 при сборке — `Notes.exe` занят запущенным ботом, остальное собралось. Тесты на файлах настоящего клиента
 пропускаются, пока не задана папка `element` клиента: `NOTES_PWCLASSIC136_DIR`, `NOTES_COMEBACK146_DIR`,
 `NOTES_COMEBACK136_DIR`.
