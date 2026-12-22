@@ -92,12 +92,12 @@ public class TeamBoardTests
     {
         var board = new TeamBoard();
         var far = new Position(300, 0, 300);
-        var task = board.Step("1", [M("Альфа", [Kill(1)], journal: [1], pos: Spot), M("Бета", journal: [1], pos: far)], Gather, T0)!;
+        var task = board.Step("1", [M("Альфа", [Kill(1)], journal: [1], pos: Spot), M("Бета", [S(TurnIn, 1)], journal: [1], pos: far)], Gather, T0)!;
         Assert.Equal(TeamPhase.Gather, task.Phase);
         Assert.Equal("сбор 1 из 2", task.PhaseText);
         Assert.Equal(Spot, task.At);
 
-        task = board.Step("1", [M("Альфа", [Kill(1)], journal: [1], pos: Spot), M("Бета", journal: [1], pos: new Position(110, 0, 100))], Gather, T0.AddSeconds(20))!;
+        task = board.Step("1", [M("Альфа", [Kill(1)], journal: [1], pos: Spot), M("Бета", [S(TurnIn, 1)], journal: [1], pos: new Position(110, 0, 100))], Gather, T0.AddSeconds(20))!;
         Assert.Equal(TeamPhase.Work, task.Phase);
     }
 
@@ -106,7 +106,7 @@ public class TeamBoardTests
     {
         var board = new TeamBoard();
         var far = new Position(300, 0, 300);
-        QuestFacts[] Members() => [M("Альфа", [Kill(1)], journal: [1], pos: Spot), M("Бета", journal: [1], pos: far)];
+        QuestFacts[] Members() => [M("Альфа", [Kill(1)], journal: [1], pos: Spot), M("Бета", [S(TurnIn, 1)], journal: [1], pos: far)];
 
         Assert.Equal(TeamPhase.Gather, Run(board, Members, T0, T0 + TeamBoard.GatherWait - TimeSpan.FromSeconds(1)).Phase);
         Assert.Equal(TeamPhase.Work, board.Step("1", Members(), Gather, T0 + TeamBoard.GatherWait)!.Phase);
@@ -117,7 +117,7 @@ public class TeamBoardTests
     {
         var board = new TeamBoard();
         var far = new Position(300, 0, 300);
-        QuestFacts[] Members() => [M("Альфа", [Kill(1)], journal: [1], pos: far), M("Бета", journal: [1], pos: far)];
+        QuestFacts[] Members() => [M("Альфа", [Kill(1)], journal: [1], pos: far), M("Бета", [S(TurnIn, 1)], journal: [1], pos: far)];
 
         Assert.Equal(TeamPhase.Gather, Run(board, Members, T0, T0 + TeamBoard.GatherWait).Phase);
         Assert.Equal(TeamPhase.Work, Run(board, Members, T0 + TeamBoard.GatherWait, T0 + TeamBoard.GatherWait + TeamBoard.GatherWait).Phase);
@@ -127,7 +127,7 @@ public class TeamBoardTests
     public void OldStep_FromPreviousRun_StartsOver()
     {
         var board = new TeamBoard();
-        QuestFacts[] Members(DateTime at) => [M("Альфа", [Kill(1)], journal: [1], pos: Spot, at: at), M("Бета", journal: [1], pos: new Position(300, 0, 300), at: at)];
+        QuestFacts[] Members(DateTime at) => [M("Альфа", [Kill(1)], journal: [1], pos: Spot, at: at), M("Бета", [S(TurnIn, 1)], journal: [1], pos: new Position(300, 0, 300), at: at)];
         Assert.Equal(TeamPhase.Work, Run(board, () => Members(T0), T0, T0 + TeamBoard.GatherWait).Phase);
 
         var later = T0.AddHours(1);
@@ -402,7 +402,7 @@ public class TeamBoardTests
     {
         var board = new TeamBoard();
         board.Publish(M("Альфа", [Kill(1)], journal: [1], pos: Spot));
-        board.Publish(M("Бета", journal: [1], pos: new Position(300, 0, 300)));
+        board.Publish(M("Бета", [S(TurnIn, 1)], journal: [1], pos: new Position(300, 0, 300)));
         board.Step("1", board.Of(["Альфа", "Бета"], T0), Gather, T0);
         Notes.Core.Brain.Group.GroupMemberView Member(string nick) => new(nick, false, Notes.Core.Brain.Group.GroupTone.Ok, "", true, true, true);
         var view = new Notes.Core.Brain.Group.GroupViewModel(1, "comeback146", 10, true, Notes.Core.Brain.Group.GroupTone.Ok, "", [Member("Альфа"), Member("Бета")], null, null, false);

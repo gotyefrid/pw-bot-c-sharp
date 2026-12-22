@@ -524,8 +524,10 @@ internal static class WorldCommands
                                   + (m.DropItem != 0 ? $", предмет {m.DropItem}: {world.QuestItemCount(m.DropItem)}/{m.DropNeed}" : ""));
             foreach (var i in q.Items)
             {
-                var have = world.Inventory.Where(x => x.Tid == i.Tid).Sum(x => x.Count);
-                Console.WriteLine($"{indent}    предмет {i.Tid}: в сумке {have}/{i.Need}");
+                // Как в игре: что знает игра, иначе сумка заданий плюс обычная сумка (каждая отдельно — для сверки)
+                var bag = world.Inventory.Where(x => x.Tid == i.Tid).Sum(x => x.Count);
+                Console.WriteLine($"{indent}    предмет {i.Tid}: {world.QuestItemHave(i)}/{i.Need} (сумка заданий {world.QuestItemCount(i.Tid)}, сумка {bag}"
+                                  + (i.Done is { } known ? $", игра: {known}" : "") + ")");
             }
             if (q.RewardChoices is { Count: > 0 } choices)
                 for (var c = 0; c < choices.Count; c++)

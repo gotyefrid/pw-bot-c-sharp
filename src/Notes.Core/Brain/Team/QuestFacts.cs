@@ -168,6 +168,8 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
         {
             var (root, part) = KeyOf(s.Quest);
             var left = s.Kind == QuestStepKind.Do ? s.Quest.Monsters.Where(m => !QuestBehavior.Enough(w, s.Quest, m)).ToList() : [];
+            // Собрать: сумка заданий плюс обычная — как в игре
+            var items = s.Kind == QuestStepKind.Do ? s.Quest.Items.Where(i => i.Need > 0 && w.QuestItemHave(i) < i.Need).ToList() : [];
             var place = queue?.Invoke(s.Quest);
             return new TeamStep(s.Kind, s.Quest.Id, QuestPlanner.Title(s.Quest), root, s.Place?.At,
                 journal.Any(q => q.Id == s.Quest.Id) && (s.Quest.TimeLimit > 0 || s.Quest.TimeLimitInside > 0))
@@ -177,7 +179,10 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
                 // У места мира номера нет, пока перс в мире: участнику в подземелье он нужен — идти через выход
                 Map = s.Place?.Map ?? (s.Place?.At is not null && w.Map?.Id == GameFiles.GameMaps.WorldId ? GameFiles.GameMaps.WorldId : null),
                 Targets = left.Select(m => (int)m.Tid).ToList(),
-                Progress = left.Count > 0 ? string.Join(", ", left.Select(m => $"{QuestBehavior.MobName(w, m.Tid)} {QuestBehavior.Progress(w, m)}")) : null,
+                Progress = left.Count + items.Count > 0
+                    ? string.Join(", ", left.Select(m => $"{QuestBehavior.MobName(w, m.Tid)} {QuestBehavior.Progress(w, m)}")
+                        .Concat(items.Select(i => $"собрано {w.QuestItemHave(i)}/{i.Need}")))
+                    : null,
             };
         }).ToList();
         return new QuestFacts(w.Host.Name, w.Time, w.Host.Level, w.Host.Class, w.Host.Position, !w.Host.IsDead, steps,

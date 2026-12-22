@@ -246,7 +246,8 @@ public static class TeamPlanner
             else if (queued)
                 (row, why) = earliest.Kind == QuestStepKind.TurnIn && members.Where(m => m.Flushing).Select(m => m.Nick).ToList() is { Count: > 0 } flush
                     ? (TeamRow.Flush, $"сдаём готовое, строка {(place ?? 0) + 1}: у {string.Join(", ", flush)} набралось {QuestPlanner.FlushTurnIns}")
-                    : (TeamRow.Queued, $"очередь, строка {(place ?? 0) + 1}" + (needers.Count == members.Count ? "" : $"; нужно: {string.Join(", ", needers)}"));
+                    : (TeamRow.Queued, $"очередь, строка {(place ?? 0) + 1}" + (Behind(members, mine, earliest) is { Length: > 0 } lag ? $"; дотягиваем {lag}"
+                        : needers.Count == members.Count ? "" : $"; нужно: {string.Join(", ", needers)}"));
             else if (earliest.Kind == QuestStepKind.Take && Who(YoungLevel) is { Count: > 0 } young)
             {
                 notTaken.Add($"{step.Title}: не по уровню для {string.Join(", ", young)}");
@@ -314,6 +315,9 @@ public static class TeamPlanner
             var held = m.Held.FirstOrDefault(h => h.Id == root || h.Id == s?.Quest);
             if (s is { Ready: false })
                 unable.Add(($"{m.Nick}: {held?.Why ?? "шаг пока не сделать"}", held?.Until is not null));
+            // Взято, а шага нет (задание засчитается само — не в счёт): не сделал, без него не сдаём
+            else if (s is null && m.Journal.Contains(root) && !m.Waits)
+                unable.Add(($"{m.Nick}: {NoStep}", false));
             else if (s is null && m.Refused.TryGetValue(root, out var code) && code is not (QuestRefusals.Allowed or 3)
                      && (code == YoungLevel || !QuestRefusals.NotFor(code))
                      && !(code == NotYet && place is not null && m.Steps.Any(o => o.Queue == place && o.Link < link)))
@@ -321,6 +325,18 @@ public static class TeamPlanner
         }
         return unable;
     }
+
+    // Отставшие по стадии того же задания (у других стадия дальше: набрали, взяли), с ходом цели: «Бета: собрано 6/10»; нет — пусто
+    private static string Behind(IReadOnlyList<QuestFacts> members, IReadOnlyList<TeamStep?> mine, TeamStep earliest)
+    {
+        if (!mine.Any(s => s is not null && TeamStep.Compare(s, earliest) > 0))
+            return "";
+        return string.Join(", ", members.Select((m, i) => (m, s: mine[i])).Where(x => x.s is not null && TeamStep.Compare(x.s, earliest) == 0)
+            .Select(x => x.s!.Progress is { } left ? $"{x.m.Nick}: {left}" : x.m.Nick));
+    }
+
+    // Взято, а шага в плане нет: не сделал — сдавать без него нельзя
+    private const string NoStep = "взято, а шага нет";
 
     // Шаг держит стадию: готов или отложен на время (бот к нему вернётся сам)
     private static bool Counts(QuestFacts m, TeamStep s) => s.Ready || m.Held.Any(h => (h.Id == s.Quest || h.Id == s.Root) && h.Until is not null);
@@ -349,8 +365,11 @@ public static class TeamPlanner
                 return new TeamRole(m.Nick, TeamRoleKind.Cannot, "шаг пока не сделать");
             if (code is JournalFull or JournalFull2)
                 return new TeamRole(m.Nick, TeamRoleKind.Cannot, QuestRefusals.Text(code.Value));
-            if (step is not null || m.Journal.Contains(root))
+            // «Сделал» — только кто ушёл дальше этой стадии; взято, а шага нет — не сделал (отстал или бот не знает, как делать)
+            if (step is not null && TeamStep.Compare(step, chosen) > 0)
                 return new TeamRole(m.Nick, TeamRoleKind.Done, null);
+            if (step is not null || m.Journal.Contains(root) && !m.Waits)
+                return new TeamRole(m.Nick, TeamRoleKind.Cannot, NoStep);
             return new TeamRole(m.Nick, TeamRoleKind.Help, code is { } refused ? QuestRefusals.Text(refused) : null);
         }).ToList();
 }

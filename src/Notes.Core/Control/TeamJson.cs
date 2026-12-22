@@ -225,6 +225,8 @@ public static class TeamJson
         TeamRow.Timed => "идёт время",
         TeamRow.CatchUp => "догоняем",
         TeamRow.Common => c.Needers.ToList() is { Count: 1 } one && c.Roles.Count > 1 ? $"только {one[0]}" : "вместе",
+        TeamRow.Flush => "сдаём готовое",
+        TeamRow.Queued => "очередь",
         _ => "позже",
     };
 

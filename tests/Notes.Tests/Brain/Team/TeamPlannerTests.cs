@@ -207,11 +207,13 @@ public class TeamPlannerTests
             M("Бета", held: [held]),
             M("Гамма", refused: [(1, 4)]),
             M("Дельта", refused: [(1, 13)]),
-            M("Эпсилон", journal: [1]),
+            M("Эпсилон", [S(TurnIn, 1)], journal: [1]),
+            // Взято, а шага нет — не «сделал»: отставший или бот не знает, как делать
+            M("Дзета", journal: [1]),
         ]);
 
         Assert.Equal("Альфа нужен, Бета не может (не дойти ни до одного места цели), Гамма не может (журнал заданий полон), "
-                     + "Дельта помогает (не тот класс), Эпсилон сделал", Roles(choice.Step!));
+                     + "Дельта помогает (не тот класс), Эпсилон сделал, Дзета не может (взято, а шага нет)", Roles(choice.Step!));
     }
 
     [Fact]
@@ -445,5 +447,34 @@ public class TeamPlannerTests
         Assert.Equal("шаг (прикидка): взять «1» (нужно: Альфа)", team.Step);
         Assert.Equal(["нужен", "помогает", "бот не в заданиях"], team.Members.Select(m => m.Role));
         Assert.Same(view, TeamView.Add(view, new TeamBoard(), T0));
+    }
+
+    private static QuestFacts[] Five(Func<string, QuestFacts> one) => new[] { "Альфа", "Бета", "Гамма", "Дельта", "Эпсилон" }.Select(one).ToArray();
+
+    // Из игры (22.12): пятеро набрали 10/10, у шестого 6/10 — шаг «собрать»: дотягиваем его, он «нужен», пятеро «сделал»; сдают после
+    [Fact]
+    public void Queue_ItemsBehind_CollectFirst_HeIsNotDone()
+    {
+        var five = Five(n => M(n, [Q(TurnIn, 1, row: 0)], journal: [1]));
+        var sixth = M("Шестой", [Q(Do, 1, row: 0) with { Progress = "собрано 6/10" }], journal: [1]);
+
+        var choice = TeamPlanner.Choose([.. five, sixth], queued: true);
+
+        Assert.Equal(Do, choice.Step!.Step.Kind);
+        Assert.Equal("очередь, строка 1; дотягиваем Шестой: собрано 6/10", choice.Step.Why);
+        Assert.Equal(TeamRoleKind.Need, choice.Step.Roles.Single(r => r.Nick == "Шестой").Kind);
+        Assert.All(choice.Step.Roles.Where(r => r.Nick != "Шестой"), r => Assert.Equal(TeamRoleKind.Done, r.Kind));
+    }
+
+    // Прикидка показала «сдать» и «Шестой сделал»: у него взято, а шага не было. Взято без шага — не сделал, без него не сдают
+    [Fact]
+    public void Queue_TakenWithoutStep_NoTurnInWithoutHim()
+    {
+        var five = Five(n => M(n, [Q(TurnIn, 1, row: 0)], journal: [1]));
+
+        var choice = TeamPlanner.Choose([.. five, M("Шестой", journal: [1])], queued: true);
+
+        Assert.Null(choice.Step);
+        Assert.Equal("«1»: отложено у всей группы — Шестой: взято, а шага нет", Assert.Single(choice.Blocked).Why);
     }
 }
