@@ -1,5 +1,8 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using Notes.Core.Brain.Develop;
 using Notes.Core.Profiles;
 using Notes.Core.World;
@@ -141,5 +144,39 @@ public sealed class StatFloorTests
         Assert.False(floor.Known);
         Assert.Null(floor.Stats(20));
         Assert.Same(StatFloor.None, StatFloor.For(null, Archer, ClassGear));
+    }
+
+    // Шесть вкладок: у каждой свой справочник, спрашивают по кругу и из разных потоков — пол каждой считается раз
+    [Fact]
+    public void For_EachTabGear_CountedOnce()
+    {
+        var tabs = Enumerable.Range(1, 6).Select(i => Bows(1, 10 + i)).ToList();
+        var first = tabs.Select(gear => StatFloor.For(gear, Archer, ClassGear)).ToList();
+
+        Parallel.For(0, 600, i => Assert.Same(first[i % 6], StatFloor.For(tabs[i % 6], Archer, ClassGear)));
+
+        Assert.Equal(48, first[5].Stats(100)!.Agility);
+        Assert.NotSame(first[0], StatFloor.For(tabs[0], 0, ClassGear));
+    }
+
+    // Вкладку закрыли — её справочник не держится запомненным полом
+    [Fact]
+    public void For_ClosedTabGear_Released()
+    {
+        var gear = Asked();
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(gear.IsAlive);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        WeakReference Asked()
+        {
+            var list = Bows(1, 20);
+            Assert.True(StatFloor.For(list, Archer, ClassGear).Known);
+            return new WeakReference(list);
+        }
     }
 }

@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Notes.Core.Profiles;
 using Notes.Core.World;
 
@@ -133,8 +135,9 @@ public sealed class StatFloor
 
     private static int Value(StatNeed? need) => need?.Value ?? StatBuild.Start;
 
-    // Последний пол: окно и мозг спрашивают с одними и теми же справочником и классом — считать раз
-    private static (IReadOnlyList<GearInfo> Gear, int Class, RewardGearData Data, StatFloor Floor)? _last;
+    // Полы по справочнику и классу: у каждой вкладки свой справочник, спрашивают и окно, и мозг. Закрыли вкладку — её справочник
+    // и полы уходят вместе (пол сам список вещей не держит)
+    private static readonly ConditionalWeakTable<object, ConcurrentDictionary<(int Class, RewardGearData Data), StatFloor>> Floors = new();
 
     /// <summary>
     /// Пол для класса (<see cref="Make"/>), посчитанный раз на тот же справочник; справочник не прочитан или класса нет — <see cref="None"/>.
@@ -143,11 +146,7 @@ public sealed class StatFloor
     {
         if (gear is not { Count: > 0 } || cls is not { } c || data is null)
             return None;
-        if (_last is { } last && ReferenceEquals(last.Gear, gear) && last.Class == c && ReferenceEquals(last.Data, data))
-            return last.Floor;
-        var floor = Make(gear, c, data);
-        _last = (gear, c, data, floor);
-        return floor;
+        return Floors.GetOrCreateValue(gear).GetOrAdd((c, data), _ => Make(gear, c, data));
     }
 
     /// <summary>Требования на уровне <paramref name="level"/> — только те, что выше начальных 5.</summary>
