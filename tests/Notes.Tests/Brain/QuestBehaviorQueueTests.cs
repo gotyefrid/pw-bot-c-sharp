@@ -625,4 +625,23 @@ public class QuestBehaviorQueueTests
         Assert.Equal("Проводить купца", Assert.Single(_queue.Gathered!.Skipped).Name.Trim('«', '»'));
         Assert.Single(_alerts);
     }
+
+    // Очередь убрал игрок на ходу («Очистить»), галка стоит: новую не собираем — сдать готовое и встать, без Telegram
+    [Fact]
+    public void Queue_cleared_by_player_is_not_gathered_again()
+    {
+        _settings.Quests.AutoGather = true;
+        _world.AvailableQuests = [Talk(50, Elder), Talk(60, Guard)];
+        Add(50);
+        Tick();
+        Tick();
+
+        _queue.Clear();
+        for (var i = 0; i < 8; i++)
+            Tick(1);
+
+        Assert.Equal("Очередь убрана — готовое сдано, останавливаюсь", _stopped);
+        Assert.Null(_queue.Gathered);
+        Assert.Empty(_alerts);
+    }
 }

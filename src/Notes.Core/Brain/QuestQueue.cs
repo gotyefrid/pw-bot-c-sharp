@@ -67,6 +67,19 @@ public sealed class QuestQueue
             (_, was) => was.Tries + 1 is var tries && tries >= StuckTries ? new QuestStuck(why, null, tries) : new QuestStuck(why, now + StuckRetry, tries));
 
     private QuestGather? _gathered;
+    private volatile bool _emptiedByPlayer;
+
+    /// <summary>
+    /// Строки убрал игрок («Очистить», ✕ последней строки), а не кончились сами: бот тогда сдаёт готовое и встаёт, новую очередь не
+    /// собирает и в Telegram не пишет.
+    /// </summary>
+    public bool EmptiedByPlayer => _emptiedByPlayer;
+    private int _gathering;
+
+    /// <summary>Начать автосбор кнопкой (он идёт в фоне): false — уже идёт.</summary>
+    public bool TryStartGather() => Interlocked.CompareExchange(ref _gathering, 1, 0) == 0;
+
+    public void EndGather() => Volatile.Write(ref _gathering, 0);
 
     /// <summary>Последний автосбор (<see cref="QuestAutoFill"/>): что добавил и что не взял; null — не собирали.</summary>
     public QuestGather? Gathered { get => Volatile.Read(ref _gathered); set => Volatile.Write(ref _gathered, value); }
@@ -116,6 +129,7 @@ public sealed class QuestQueue
             foreach (var link in mine)
                 _doneOnce.TryRemove(link, out _);
             Set(rows.Except(eaten).Append(row).ToList());
+            _emptiedByPlayer = false;
             var what = chain ? $"цепочка {title(id)} ({mine.Count} {Plural(mine.Count)})" : title(id);
             return $"В очередь: {what}" + (eaten.Count > 0 ? $"; вошли в неё и убраны строки: {string.Join(", ", eaten.Select(r => title(r.Id)))}" : "");
         }
@@ -128,6 +142,7 @@ public sealed class QuestQueue
         {
             var row = Row(id, links, title);
             Set(State.Rows.Where(r => r != row).ToList());
+            _emptiedByPlayer = State.Rows.Count == 0;
             return $"Убрано из очереди: {title(row.Id)}";
         }
     }
@@ -189,6 +204,7 @@ public sealed class QuestQueue
             _doneOnce.Clear();
             Notes = new Dictionary<int, string>();
             Set([]);
+            _emptiedByPlayer = true;
             return "Очередь очищена";
         }
     }
@@ -202,6 +218,7 @@ public sealed class QuestQueue
                 return;
             Interlocked.Increment(ref _done);
             Set(State.Rows.Where(r => r != row).ToList());
+            _emptiedByPlayer = false;
         }
     }
 

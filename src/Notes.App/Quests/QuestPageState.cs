@@ -261,6 +261,7 @@ internal static class QuestPageState
         view["running"] = ui.Running;
         view["doing"] = current?.What;
         view["autoGather"] = ui.Rules.AutoGather;
+        view["emptiedByPlayer"] = queue.EmptiedByPlayer;
         if (current is not null && ui.Report is { } report)
             view["along"] = QueueJson.Along(facts, report.Plan.Steps, current.Quest.Id);
         return view;

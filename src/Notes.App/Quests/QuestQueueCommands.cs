@@ -1,5 +1,7 @@
 using System;
 using System.Linq;
+using System.Threading.Tasks;
+using Notes.Core.Settings;
 using Newtonsoft.Json.Linq;
 using Notes.Core.Brain;
 using Notes.Core.Control;
@@ -34,20 +36,35 @@ internal static class QuestQueueCommands
         bool Known(int id) => conn?.QuestCard(id) is not null || chains?.Exists(id) == true;
         var queue = QuestQueues.Shared.OfCharacter(tab.Remembered.Server, nick);
 
-        // «Собрать автоматически»: план по взятым и «Доступным» игры (без правил игрока — причины пропуска покажем), в конец очереди
+        // «Собрать автоматически»: план по взятым и «Доступным» игры (из потока окна игру не зовём) — в фоне, окно не замирает; строки
+        // и итог (что не взято и почему) страница покажет при следующем обновлении
         string Gather()
         {
             if (conn is null || world?.Quests is not { } taken)
                 throw new ControlException("Журнал заданий ещё не прочитан — подождите пару секунд");
-            var plan = QuestPlanner.Plan(world, taken, world.AvailableQuests ?? [], conn.QuestCard, conn.QuestPlaces, world.Host.Position);
-            var rules = tab.Settings.Quests;
-            var fill = QuestAutoFill.Fill(plan,
-                q => QuestAutoFill.Why(q, rules, conn.QuestCard(q.Id) is { } card ? conn.Where(card) : null,
-                    queue.Stuck.TryGetValue(q.Id, out var stuck) && stuck.Until is null),
-                id => links(new QuestQueueRow(id, true)), queue.State.Rows.SelectMany(links).ToHashSet(),
-                id => taken.FirstOrDefault(q => q.Id == id));
-            QuestAutoFill.Gather(queue, fill, links, Title, DateTime.UtcNow);
-            return QuestAutoFill.Text(queue.Gathered!);
+            if (!queue.TryStartGather())
+                return "Уже собираю — строки появятся через пару секунд";
+            var rules = new QuestSettings { SkipNames = tab.Settings.Quests.SkipNames.ToList(), ForceNames = tab.Settings.Quests.ForceNames.ToList() };
+            var log = tab.WindowLog;
+            Task.Run(() =>
+            {
+                try
+                {
+                    var fill = QuestAutoFill.Collect(new GatherFacts(world, taken, world.AvailableQuests ?? [], conn.QuestCard, conn.QuestPlaces, rules,
+                        id => conn.QuestCard(id) is { } card ? conn.Where(card) : null, queue, chains, chosen));
+                    QuestAutoFill.Gather(queue, fill, links, Title, DateTime.UtcNow);
+                    log.Info($"{who}: {QuestAutoFill.Text(queue.Gathered!)}");
+                }
+                catch (Exception e)
+                {
+                    log.Warning($"{who}: собрать очередь не вышло — {e.Message}");
+                }
+                finally
+                {
+                    queue.EndGather();
+                }
+            });
+            return "Собираю очередь — строки появятся через пару секунд";
         }
 
         // Галка «собирать автоматически по окончании» — в настройках персонажа, как правка в окне

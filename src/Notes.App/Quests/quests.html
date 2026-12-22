@@ -1123,7 +1123,8 @@
         if (q.along) now.appendChild(el("div", "muted small", "Попутно, по дороге: " + q.along));
       } else if (q.running) {
         now.appendChild(el("div", "", rows.length ? (s.status || "Бот работает")
-          : q.autoGather ? "Очередь пуста: сдаю готовое и собираю новую" : "Очередь пуста: сдаю готовое и останавливаюсь"));
+          : q.autoGather && !q.emptiedByPlayer ? "Очередь пуста: сдаю готовое и собираю новую"
+          : "Очередь пуста: сдаю готовое и останавливаюсь" + (q.emptiedByPlayer ? " (очередь убрали — новую не собираю)" : "")));
       } else {
         now.appendChild(el("div", "muted", rows.length
           ? "Бот стоит. После «Старт» он делает только то, что в очереди: сверху вниз, нижние строки — попутно"

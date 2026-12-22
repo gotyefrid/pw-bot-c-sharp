@@ -35,6 +35,8 @@ public sealed partial class QuestBehavior
     private static readonly TimeSpan QueueIdleWait = TimeSpan.FromSeconds(5);
     // В этом запуске в очереди были строки: её конец — повод написать в Telegram (пустая при «Старт» — нет)
     private bool _queueHadRows;
+    // Очередь была пуста при «Старт» (первый ход запуска): с галкой — собрать; null — ещё не смотрели
+    private bool? _emptyAtStart;
     // Сделанный выбор этого хода (сданные и взятые) — для цепочек автосбора
     private HashSet<int> _chosen = [];
     // Где задание целиком (из мира): другая локация или место неизвестно — для автосбора и обрыва цепочки. Раз на номер
@@ -82,6 +84,7 @@ public sealed partial class QuestBehavior
         var notes = new Dictionary<int, string>();
         var state = queue.State;
         _queueHadRows |= state.Rows.Count > 0;
+        _emptyAtStart ??= state.Rows.Count == 0;
         for (var i = 0; i < state.Rows.Count; i++)
         {
             var row = state.Rows[i];
@@ -285,22 +288,25 @@ public sealed partial class QuestBehavior
             Status = "очередь: смотрю, что дальше";
             return false;
         }
-        // Галка «собирать по окончании» — новая очередь; собрать нечего — стоп, а не круг (собранное уже в очереди второй раз не берётся)
-        var gathered = c.Settings.Quests.AutoGather;
+        // Галка «собирать по окончании» — новая очередь, если эта кончилась сама или была пуста при «Старт»; строки убрал игрок на ходу
+        // («Очистить», ✕) — сдать готовое и встать: он, скорее всего, составит свою. Собрать нечего — стоп, а не круг (собранное уже в
+        // очереди второй раз не берётся)
+        var byPlayer = run.Queue.State.Rows.Count == 0 && run.Queue.EmptiedByPlayer && _emptyAtStart != true;
+        var gathered = c.Settings.Quests.AutoGather && !byPlayer;
         if (gathered && GatherQueue(c, quests) > 0)
         {
             (_queueIdleSince, Status) = (null, "очередь: собрал новую");
             return false;
         }
-        var text = QueueEnd(run.Queue, gathered);
-        // Одно сообщение на конец очереди; пустая при «Старт» — без Telegram: игрок только что сам нажал
-        if (_queueHadRows)
+        var text = byPlayer ? "Очередь убрана — готовое сдано, останавливаюсь" : QueueEnd(run.Queue, gathered, c.Settings.Quests.AutoGather);
+        // Одно сообщение на конец очереди; пустая при «Старт» или убрана игроком — без Telegram: он сам у окна
+        if (_queueHadRows && !byPlayer)
             c.Alarm("quest-queue-end", text);
         return c.RequestStop(text);
     }
 
     // Почему встаём: очередь пройдена или пуста, или в ней ничего не сделать (что сделано, что ждёт); с галкой — итог автосбора
-    private string QueueEnd(QuestQueue queue, bool gathered)
+    private string QueueEnd(QuestQueue queue, bool gathered, bool auto)
     {
         var rows = queue.State.Rows;
         var notes = queue.Notes;
@@ -308,7 +314,8 @@ public sealed partial class QuestBehavior
             ? $"Очередь: делать больше нечего (сделано строк {queue.DoneCount}); ждут: "
               + string.Join("; ", rows.Select(r => $"{LinkTitle(r.Id)} — {(notes.TryGetValue(r.Id, out var note) ? note : "делать нечего")}"))
             : queue.DoneCount > 0 ? $"Очередь пройдена: сделано строк {queue.DoneCount}, готовое сдано"
-            : "Очередь пуста — добавьте квесты на странице заданий (вкладка «Очередь»)";
+            : auto ? "Очередь пуста"
+            : "Очередь пуста — добавьте квесты на странице заданий (вкладка «Очередь») или включите там «Собирать автоматически по окончании»";
         return gathered && queue.Gathered is { } gather ? $"{text}. {QuestAutoFill.Text(gather)}" : text;
     }
 
@@ -337,6 +344,7 @@ public sealed partial class QuestBehavior
         _byJournal.Clear();
         _whereOf.Clear();
         _queueHadRows = false;
+        _emptyAtStart = null;
         _stuckMarked.Clear();
         _queueIdleSince = null;
         _flushing = false;
