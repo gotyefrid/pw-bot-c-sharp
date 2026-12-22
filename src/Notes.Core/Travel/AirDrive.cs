@@ -62,8 +62,10 @@ public sealed class AirDrive : IDrive
     // Выбраться, упёршись: сдвиг от места на EscapeStep (рост с запасом: упёрся головой — ниже на столько голова проходит под тем, во
     // что упёрлась) и вперёд за него на EscapeAhead; точка выбора пройдена ближе EscapeReached, м
     private const float EscapeStep = AirMap.BodyHeight + 0.4f, EscapeAhead = 8f, EscapeReached = 0.5f;
-    // Ниже стольких метров над опорой (рельеф, вода, верх модели) игра летящего не опустит, м: точку «выбраться» ниже не брать
-    private const float MinAir = 1.6f;
+    // Ниже стольких метров над опорой (рельеф, вода, верх модели) игра летящего не опустит, м: точку «выбраться» ниже не брать. С
+    // допуском MinAirSlack: опора игры — самое высокое под коробкой тела, пол по файлам — под центром, бывает выше на ~0,1 м; на столько
+    // игра поднимет, а точка всё равно пройдена (ближе EscapeReached)
+    private const float MinAir = 1.6f, MinAirSlack = 0.2f;
     // Взлёт: «в воздухе» после «Полёт» — около секунды; не взлетел за TakeOffWait — ещё раз, всего MaxToggles
     public static readonly TimeSpan TakeOffWait = TimeSpan.FromSeconds(5);
     private const int MaxToggles = 2, WaterToggles = 3;
@@ -835,7 +837,8 @@ public sealed class AirDrive : IDrive
     private bool Open(Position a, Position b)
         => (_map is { } map ? map.Free(b.X, b.Height, b.Y) && map.SegmentFree(a, b)
                : _land.GroundAt(b.X, b.Y) is not { } ground || b.Height > ground + AirMap.GroundGap)
-           && _land.Floors(b.X, b.Y).Where(f => f.Height <= b.Height).Select(f => f.Height).DefaultIfEmpty(float.MinValue).Max() + MinAir <= b.Height;
+           && _land.Floors(b.X, b.Y).Where(f => f.Height <= b.Height).Select(f => f.Height).DefaultIfEmpty(float.MinValue).Max() + MinAir
+           <= b.Height + MinAirSlack;
 
     // Выбирается: точка пройдена — к следующей; все пройдены — путь заново отсюда (висеть, пока не найден). true — шаг уже решён
     private bool Escaped(DateTime now, Position at)

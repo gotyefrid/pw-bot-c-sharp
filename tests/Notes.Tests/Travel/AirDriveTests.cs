@@ -1280,6 +1280,22 @@ public class AirDriveTests
     }
 
     [Fact]
+    public void EscapeAsideIsKeptWhenFloorThereIsSlightlyHigher()
+    {
+        // Летит ровно в 1,6 м над землёй (низко не дороже), впереди столб до неба, которого нет в карте: ниже и выше не помогут. Сбоку
+        // плита в 0,1 м над землёй — пол там чуть выше, но сдвиг вбок на той же высоте игра даст (поднимет на 0,1 м): после «выше» —
+        // «левее», а не «путь заново»
+        var slab = Bricks.Box(-10, -6, 199, 20, 6, 200.1f);
+        var body = new AirBody(new Position(-30, 201.6f, 0), 200) { Flying = true, Unseen = p => Math.Abs(p.X) < 1 && Math.Abs(p.Y) < 1 };
+        var drive = new AirDrive(Nav(slab), Bricks.Flat(200, slab), new Position(30, 201.6f, 0),
+            new DriveOptions { Air = new AirCosts { LowCost = 1 } }, background: false);
+        var (state, _, _, log) = Go(drive, body, 60);
+        Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
+        Assert.Contains(log.Split('\n'), l => l.StartsWith("Застрял") && (l.Contains("левее") || l.Contains("правее")));
+        Assert.DoesNotContain("путь заново", log);
+    }
+
+    [Fact]
     public void StuckPlaceIsAvoidedByNextFlightToo()
     {
         // Поход кончился «застрял», поведение начинает новый с той же картой — он сразу обходит место
