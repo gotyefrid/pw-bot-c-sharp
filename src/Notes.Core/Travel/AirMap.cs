@@ -5,27 +5,40 @@ using Notes.Core.GameFiles;
 namespace Notes.Core.Travel;
 
 /// <summary>
-/// Воздушная карта квадрата: где может быть центр летящего перса (шар <see cref="Radius"/>). Дерево кубов: корень — квадрат
+/// Воздушная карта квадрата: где могут быть ноги летящего перса (точка перса в памяти). Дерево кубов: корень — квадрат
 /// <see cref="Side"/> м под потолком полёта; куб целиком свободный или целиком занятый — лист, задетый телом или землёй — делится на 8,
-/// до кирпича <see cref="Brick"/> м, в нём 64 клетки по 1 м битами (клетка занята, если её центр в раздутом теле или ниже земли +
-/// <see cref="GroundGap"/>). Пустое небо — несколько крупных кубов, мелко — только у тел и земли.
+/// до кирпича <see cref="Brick"/> м, в нём 64 клетки по 1 м битами (клетка занята, если тело перса с ногами где угодно в ней задевает
+/// тело модели или дерева с запасом <see cref="Gap"/>, или если её центр ниже земли + <see cref="GroundGap"/>). Пустое небо — несколько
+/// крупных кубов, мелко — только у тел и земли.
+/// <para>
+/// Тело перса в полёте — та же коробка, что на земле: от ног вверх на рост, по земле — полуширина (игра двигает летящего коробкой
+/// AABB; меч, крылья — только картинка). Шар вокруг ног по центру клетки оставлял над ногами 1,0…1,5 м вместо роста 2,1: путь шёл в
+/// арку на высоте, где верхняя половина перса упиралась в перекладину (22.12, Comeback 1.4.6).
+/// </para>
 /// </summary>
 public sealed class AirMap
 {
-    /// <summary>Шар летящего перса: столько от тел, м (как у старого поиска в воздухе).</summary>
-    public const float Radius = 1.5f;
+    /// <summary>Тело перса: полуширина по земле и рост от ног, м (самый крупный перс — как на земле).</summary>
+    public const float BodyHalf = HostBody.Radius, BodyHeight = HostBody.Height;
 
     /// <summary>
-    /// Тела квадрата берём с запасом за его границу, м: центр перса держится от тел на <see cref="Radius"/> (трос Местности раздут
-    /// меньше), и тело соседнего квадрата ближе этого к границе, не заходя за неё, иначе в список квадрата не попало бы.
+    /// Запас от тела перса до тел во все стороны, м: перс летит не точно по пути. По земле с полушириной тела ноги держатся от тел
+    /// на 1 м и больше, как у прежнего шара 1,5 м в центре клетки; над головой — 0,5 м сверх роста.
     /// </summary>
-    public const float BodyMargin = Radius;
+    public const float Gap = 0.5f;
+
+    /// <summary>
+    /// Тела квадрата берём с запасом за его границу, м: ноги перса держатся от тел на <see cref="BodyHalf"/> + <see cref="Gap"/>
+    /// (с запасом троса — больше), и тело соседнего квадрата ближе этого к границе, не заходя за неё, иначе в список квадрата не
+    /// попало бы. Число — то же, что у прежнего шара: по нему же собраны тела в складе.
+    /// </summary>
+    public const float BodyMargin = 1.5f;
 
     /// <summary>Тела квадрата для воздушной карты, склада и Местности: задевающие его прямоугольник, расширенный на <see cref="BodyMargin"/>.</summary>
     public static IReadOnlyList<ConvexBrush> BodiesAround(IMapGeometry map, float minX, float minY, float maxX, float maxY)
         => map.BodiesIn(minX - BodyMargin, minY - BodyMargin, maxX + BodyMargin, maxY + BodyMargin);
 
-    /// <summary>Центр перса не ниже земли + столько, м: ниже — уже земля.</summary>
+    /// <summary>Ноги перса не ниже земли + столько, м: ниже — уже земля (в игре перс и так держится в 1,6 м над ней).</summary>
     public const float GroundGap = 0.5f;
 
     /// <summary>Потолок полёта во всей игре (71 на экране = 710 в памяти; выше 72 игра не пускает).</summary>
@@ -83,7 +96,7 @@ public sealed class AirMap
         map.Add(Cell.Free);
         var around = new List<ConvexBrush>();
         foreach (var b in bodies)
-            if (b.Overlap(minX + Side / 2f, Low + Side / 2f, minY + Side / 2f, Side / 2f, Radius) >= 0)
+            if (Touch(b, minX + Side / 2f, Low + Side / 2f, minY + Side / 2f, Side / 2f) >= 0)
                 around.Add(b);
         map.Fill(0, 0, 0, 0, Side, around.ToArray(), heights);
         // Списки росли удвоением и урезались хвостами: карта потом только читается — запас ёмкости (до двух раз) не держать
@@ -93,7 +106,7 @@ public sealed class AirMap
         return map;
     }
 
-    /// <summary>Центр перса может быть здесь. За краем квадрата — не знаем: свободно; выше потолка и ниже корня — нет.</summary>
+    /// <summary>Ноги перса могут быть здесь. За краем квадрата — не знаем: свободно; выше потолка и ниже корня — нет.</summary>
     public bool Free(float x, float h, float y)
     {
         float dx = x - MinX, dz = h - Low, dy = y - MinY;
@@ -205,7 +218,7 @@ public sealed class AirMap
         var touching = new List<ConvexBrush>();
         foreach (var b in candidates)
         {
-            var overlap = b.Overlap(cx, ch, cy, half, Radius);
+            var overlap = Touch(b, cx, ch, cy, half);
             if (overlap > 0)
             {
                 _state[node] = Cell.Solid;
@@ -231,7 +244,7 @@ public sealed class AirMap
                         float px = MinX + ix + x + 0.5f, ph = Low + iz + z + 0.5f, py = MinY + iy + y + 0.5f;
                         var solid = ph < floor;
                         for (var k = 0; k < touching.Count && !solid; k++)
-                            solid = touching[k].Contains(px, ph, py, Radius);
+                            solid = Touch(touching[k], px, ph, py, 0.5f) >= 0;
                         if (solid)
                             bits |= 1UL << Voxel(x, z, y);
                     }
@@ -268,6 +281,11 @@ public sealed class AirMap
             _state.RemoveRange(first, tail);
         }
     }
+
+    // Тело перса с ногами где угодно в кубе (центр, половина стороны) и тело модели с запасом Gap: −1 — не задевает ни при каких ногах
+    // в кубе, 1 — задевает при любых, 0 — бывает по-разному (как ConvexBrush.Overlap)
+    private static int Touch(ConvexBrush b, float x, float h, float y, float half)
+        => b.Overlap(x, h + BodyHeight / 2, y, half + BodyHalf, half + BodyHeight / 2, Gap);
 
     // Наименьшая и наибольшая высота земли над квадратами 2^k м: по узлам каждого метра (рельеф — сетка 2 м, между узлами — ровно)
     private sealed class GroundPyramid

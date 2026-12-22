@@ -46,7 +46,7 @@ public sealed record AirCosts
 
     public float NearCost { get; init; } = 3f;
 
-    /// <summary>Свободное место у начала и цели (центр перса в теле или у земли) — не дальше, м.</summary>
+    /// <summary>Свободное место у начала и цели (тело перса в теле модели или ноги у земли) — не дальше, м.</summary>
     public float EndReach { get; init; } = 3f;
 
     /// <summary>
@@ -146,7 +146,7 @@ public sealed class AirNav
         }
     }
 
-    /// <summary>Центр перса может быть здесь; за краем карты — нет.</summary>
+    /// <summary>Ноги перса могут быть здесь (тело с запасом свободно); за краем карты — нет.</summary>
     public bool Free(float x, float h, float y) => _grid.QuadAt(x, y) is { } q && Map(q).Free(x, h, y);
 
     private int _searches;
@@ -325,7 +325,7 @@ public sealed class AirNav
         return best;
     }
 
-    /// <summary>Прямая a→b свободна для центра перса (по точкам через 0,5 м).</summary>
+    /// <summary>Прямая a→b свободна для ног перса (по точкам через 0,5 м).</summary>
     public bool SegmentFree(Position a, Position b)
     {
         var steps = Math.Max(1, (int)Math.Ceiling(a.DistanceTo(b) / SegmentStep));

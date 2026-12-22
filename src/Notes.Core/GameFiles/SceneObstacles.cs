@@ -210,19 +210,25 @@ public sealed class ConvexBrush
     /// Куб (центр, половина стороны <paramref name="half"/>) и тело, раздутое как в <see cref="Contains"/>: −1 — куб целиком снаружи,
     /// 1 — целиком внутри, 0 — задевает. По каждой плоскости — дальняя и ближняя к ней вершины куба.
     /// </summary>
-    public int Overlap(float x, float h, float y, float half, float grow = 0)
+    public int Overlap(float x, float h, float y, float half, float grow = 0) => Overlap(x, h, y, half, half, grow);
+
+    /// <summary>
+    /// То же для коробки: по земле половина стороны <paramref name="half"/>, по высоте — <paramref name="halfHeight"/> (тело перса и
+    /// все места его ног в кубе карты).
+    /// </summary>
+    public int Overlap(float x, float h, float y, float half, float halfHeight, float grow)
     {
         if (Wire)
             grow += WirePad;
         if (x + half < MinX - grow || x - half > MaxX + grow || y + half < MinY - grow || y - half > MaxY + grow
-            || h + half < MinHeight - grow || h - half > MaxHeight + grow)
+            || h + halfHeight < MinHeight - grow || h - halfHeight > MaxHeight + grow)
             return -1;
         var inside = true;
         foreach (var p in _planes)
         {
             var length = (float)Math.Sqrt(p.NX * p.NX + p.NH * p.NH + p.NY * p.NY);
             var v = p.NX * x + p.NH * h + p.NY * y - p.D - grow * length;
-            var e = half * (Math.Abs(p.NX) + Math.Abs(p.NH) + Math.Abs(p.NY));
+            var e = half * (Math.Abs(p.NX) + Math.Abs(p.NY)) + halfHeight * Math.Abs(p.NH);
             if (v - e > 0)
                 return -1;
             if (v + e > 0)

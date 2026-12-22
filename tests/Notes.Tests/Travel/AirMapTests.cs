@@ -46,14 +46,18 @@ public class AirMapTests
     }
 
     [Fact]
-    public void BodyIsGrownByHostSphere()
+    public void BodyIsHostBoxWithGap()
     {
-        // Шар 1,5 м: у стены в метре — занято, в 2,5 м — свободно; над крышей так же
+        // Ноги — где угодно в клетке 1 м, тело перса — коробка от ног на рост 2,1, полуширина 0,5, и запас 0,5: у стены в метре —
+        // занято, в 2,5 м — свободно; над крышей — от 0,5 м; под навесом голова с запасом ниже его — ноги на 2,6 м ниже
         Assert.False(Map.Free(105, 210, 105));
         Assert.False(Map.Free(98.9f, 210, 105));
         Assert.True(Map.Free(97.4f, 210, 105));
-        Assert.False(Map.Free(105, 221, 105));
-        Assert.True(Map.Free(105, 222.6f, 105));
+        Assert.False(Map.Free(105, 220.6f, 105));
+        Assert.True(Map.Free(105, 221.2f, 105));
+        var canopy = AirMap.Build(0, 0, (_, _) => 200, [Bricks.Box(200, 200, 210, 210, 210, 212)]);
+        Assert.False(canopy.Free(205, 207.2f, 205));
+        Assert.True(canopy.Free(205, 206.5f, 205));
     }
 
     [Fact]

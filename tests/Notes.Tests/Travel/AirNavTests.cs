@@ -101,6 +101,55 @@ public class AirNavTests
         }
     }
 
+    // Путь по точкам через 0,2 м (начало и цель — на свободном месте): коробка тела перса — от ног до роста, полуширина как в игре
+    // (самый крупный перс) — ни в одно тело не заходит
+    private static void AssertBodyClear(NavRoute route, params ConvexBrush[] bodies)
+    {
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        var points = route.Points.Select(p => p.At).ToList();
+        for (var i = 0; i + 1 < points.Count; i++)
+        {
+            var (a, b) = (points[i], points[i + 1]);
+            var steps = Math.Max(1, (int)Math.Ceiling(a.DistanceTo(b) / 0.2f));
+            for (var k = 0; k <= steps; k++)
+            {
+                var t = (float)k / steps;
+                float x = a.X + (b.X - a.X) * t, h = a.Height + (b.Height - a.Height) * t, y = a.Y + (b.Y - a.Y) * t;
+                // Коробка тела — три куба со стороной 1 м: от ног до роста 2,1
+                foreach (var body in bodies)
+                    Assert.False(new[] { 0.5f, 1.05f, 1.6f }.Any(up => body.Overlap(x, h + up, y, HostBody.Radius) >= 0),
+                        $"тело перса с ногами в ({x:0.00} {y:0.00} h {h:0.00}) задевает тело; путь: {string.Join(" ", points.Select(p => $"({p.X:0.0} {p.Y:0.0} {p.Height:0.00})"))}");
+            }
+        }
+    }
+
+    [Fact]
+    public void ArchIsFlownUnderCrossbarWithWholeBody()
+    {
+        // Арка в стене (Comeback 1.4.6, 22.12): пол проёма 213,07, низ перекладины 221,05, вокруг стена до неба. Путь был на 219,99 —
+        // ноги в 1,06 м под перекладиной, верхняя половина перса в неё упиралась. Сквозь проём — ниже, чтобы голова прошла
+        var bodies = new[]
+        {
+            Bricks.Box(-4, -60, 195, 4, -4, 400), Bricks.Box(-4, 4, 195, 4, 60, 400),
+            Bricks.Box(-4, -4, 195, 4, 4, 213.07f), Bricks.Box(-4, -4, 221.05f, 4, 4, 400),
+        };
+        var route = Nav(bodies).FindPath(P(-30, 225, 0), P(30, 218, 0), [], new AirCosts());
+        AssertBodyClear(route, bodies);
+        Assert.True(route.Length < 70, $"длина {route.Length:0.0}");
+    }
+
+    [Theory]
+    [InlineData(-20, 211.3f)]
+    [InlineData(0.4f, 211.5f)]
+    public void ThinBranchAtHeadHeightIsNotFlownInto(float fromY, float low)
+    {
+        // Ветка 0,2 м толщиной поперёк пути на высоте головы — над прямой (fromY −20: через весь путь) или сбоку (торчит до 0,4 м от
+        // прямой): центр шара у ног её не задевал, голова — задевает
+        var branch = Bricks.Box(-0.1f, fromY, low, 0.1f, 20, low + 0.2f, BrushKind.Tree);
+        var route = Nav(branch).FindPath(P(-30, 210, 0), P(30, 210, 0), [], new AirCosts());
+        AssertBodyClear(route, branch);
+    }
+
     [Fact]
     public void OpenSkyIsStraight()
     {
@@ -297,11 +346,12 @@ public class AirNavTests
     public void DeepGoalIsDescendedToInCone()
     {
         // Цель на 300 м ниже высоты перелёта: спуск к ней — наискось в конусе над ней, а не отвесно у самой цели (перебор до предела)
-        // Плато — тело до 478, обрыв у x = −260; кубы у стены обрыва мелкие
+        // Плато — тело до 478, обрыв у x = −260; кубы у стены обрыва мелкие. Ноги над телом — от 0,5 м (не 1,5, как у шара вокруг
+        // ног): у плато свободен слой ниже, перебор вырос с 88 до 129 тыс. кубов (на настоящих путях Comeback 1.4.6 — не вырос)
         var route = Nav(Bricks.Box(-1000, -200, 195, -260, 200, 478)).FindPath(P(-700, 480, 0), P(-150, 205, 0), [],
             new AirCosts { Cruise = 520 });
         Assert.Equal(NavRouteStatus.Found, route.Status);
-        Assert.True(route.Iterations < 120_000, $"кубов {route.Iterations}");
+        Assert.True(route.Iterations < 150_000, $"кубов {route.Iterations}");
     }
 
     [Fact]
