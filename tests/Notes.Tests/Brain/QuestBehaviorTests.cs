@@ -272,6 +272,31 @@ public class QuestBehaviorTests
         Assert.Single(_actions.Calls, "npc-choose 0");
     }
 
+    // Публичное правило без очереди (ник не прочитан при «Старт» — ClientConnection такой «Старт» не даёт): ни чужого NPC, ни
+    // чужого задания из журнала — стоп с причиной
+    [Fact]
+    public void LimitedWithoutQueue_DoesNotGoToForeignGiver()
+    {
+        _gate = QuestGate.Only([7345]);
+        AddNpc(0x80103F91, Mentor, "Наставница", 30);
+        Tick();
+        Tick();
+        Assert.Empty(_actions.Calls);
+        Assert.Contains("очереди персонажа нет", _stopped);
+    }
+
+    [Fact]
+    public void LimitedWithoutQueue_DoesNotWorkForeignJournalQuest()
+    {
+        _gate = QuestGate.Only([7345]);
+        _world.Quests = [KillMoths(3)];
+        _points[(int)Moth] = [new Position(200, 0, 0)];
+        Tick();
+        Tick();
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive"));
+        Assert.Contains("очереди персонажа нет", _stopped);
+    }
+
     // Публичная сборка: окно от игры только закрываем — ответ мог бы взять задание не из списка
     [Fact]
     public void PreparedOnly_GameWindowWithOneOption_Closed()

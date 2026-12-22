@@ -231,6 +231,12 @@ public sealed partial class ClientConnection : IDisposable
                 return new StartResult(StartStatus.Failed, "бот уже работает или ещё останавливается");
         }
 
+        // Какие задания брать и сдавать: последний рубеж — у вызовов игры. Публичная сборка — только подготовленные, «Следовать» — любые.
+        // Публичная без очереди персонажа (ник ещё не прочитан) не стартует: иначе режим квестов пошёл бы по всем заданиям
+        var gate = Brain.Quests.QuestGate.ForServer(_profile.Id).For(mode);
+        if (mode == BotMode.LevelUp && gate.Limited && queue is null)
+            return new StartResult(StartStatus.Failed, "персонаж ещё не прочитан — нажмите «Старт» через пару секунд");
+
         var calls = GameCalls.Open(_game, _roots, _profile, transport, out var problem);
         if (calls is null)
             return new StartResult(transport == CallTransport.Window ? StartStatus.WindowFailed : StartStatus.Failed, problem);
@@ -240,8 +246,6 @@ public sealed partial class ClientConnection : IDisposable
         {
             foreach (var (name, why) in calls.Caller.Problems)
                 _log.Warning($"Функция {name} недоступна: {why}");
-            // Какие задания брать и сдавать: последний рубеж — у вызовов игры. Публичная сборка — только подготовленные, «Следовать» — любые
-            var gate = Brain.Quests.QuestGate.ForServer(_profile.Id).For(mode);
             calls.Caller.Quests = gate;
             calls.Caller.QuestCards = QuestCard;
             // Публичная сборка: очередь — ровно включённые на вкладке «Задания» квесты, номер — по уровню

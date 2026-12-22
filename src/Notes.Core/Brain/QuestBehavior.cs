@@ -311,6 +311,9 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
 
     public bool Tick(BrainContext c)
     {
+        // Публичная сборка делает только очередь подготовленных: без очереди — ничего, даже если «Старт» её не дал
+        if (_guide.Gate.Limited && _guide.Queue is null)
+            return c.RequestStop("Подготовленные квесты: очереди персонажа нет — нажмите «Старт» ещё раз");
         (_hunting, _teamTicked) = (false, false);
         if (c.Teleport.Arrivals != _arrivals)
             (_arrivals, _plan) = (c.Teleport.Arrivals, null);
