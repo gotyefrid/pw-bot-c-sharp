@@ -27,6 +27,8 @@ public class PartyIdleKeeperTests
 
     public PartyIdleKeeperTests()
     {
+        // Команда уходит через пул потоков; в полном прогоне его занимают другие тесты, а пул добавляет потоки медленно
+        TestThreads.Enough();
         _groups.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = ["Альфа", "Бета"] }]);
         _groups.Report("Альфа", true);
         _groups.Report("Бета", true);
@@ -48,7 +50,7 @@ public class PartyIdleKeeperTests
 
     private void WaitSent(int count)
     {
-        for (var i = 0; i < 300; i++)
+        for (var i = 0; i < 1000; i++)
         {
             lock (_sent)
                 if (_sent.Count >= count)
@@ -59,7 +61,7 @@ public class PartyIdleKeeperTests
 
     private void WaitFree()
     {
-        for (var i = 0; i < 200 && _keeper.Busy; i++)
+        for (var i = 0; i < 1000 && _keeper.Busy; i++)
             Thread.Sleep(10);
     }
 

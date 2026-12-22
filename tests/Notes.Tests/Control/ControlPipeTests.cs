@@ -4,6 +4,7 @@ using System.Linq;
 using Notes.Core.Control;
 using Notes.Core.Logging;
 using Newtonsoft.Json.Linq;
+using Notes.Tests.Fakes;
 using Xunit;
 
 namespace Notes.Tests.Control;
@@ -12,7 +13,10 @@ namespace Notes.Tests.Control;
 [Collection("control-pipe")]
 public class ControlPipeTests
 {
-    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
+
+    // Канал создаётся в фоне через пул потоков; в полном прогоне его занимают другие тесты
+    public ControlPipeTests() => TestThreads.Enough();
     private static readonly int Pid = Process.GetCurrentProcess().Id;
 
     private sealed class NoLog : ILogger
