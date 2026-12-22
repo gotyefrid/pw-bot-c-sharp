@@ -29,6 +29,8 @@ public sealed partial class QuestBehavior
     private int _retrySerial;
     // С какого времени по очереди делать нечего: дольше QueueIdleWait — стоп (сразу после сдачи следующее звено ещё не пришло)
     private DateTime? _queueIdleSince;
+    // Сдаём всё готовое (набралось 5) — до нуля, через пересчёты плана после каждой сдачи
+    private bool _flushing;
     private static readonly TimeSpan JournalGone = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan QueueIdleWait = TimeSpan.FromSeconds(5);
 
@@ -288,5 +290,6 @@ public sealed partial class QuestBehavior
         _linkWhere.Clear();
         _stuckMarked.Clear();
         _queueIdleSince = null;
+        _flushing = false;
     }
 }

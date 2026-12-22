@@ -493,7 +493,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             _offers.Where(q => !_refused.ContainsKey(q.Id) && (queued || !Skipped(c, q) && QuestRules.CannotDo(q, settings, _guide.Orders) is null)), Card,
             (card, at) => QuestPlaces.Of(card, _guide.Points, mines?.Invoke() ?? MineSources.Empty, at, c.World.MapFolder, c.World.Host.Level), c.World.Host.Position, _reached,
             queued ? null : q => Skipped(c, q), queued ? null : q => QuestRules.Urgent(q, settings, _guide.Orders, id => ParentOf(c, id)),
-            queued ? new QueueOrder(q => QueueRank(c, q), q => TurnInHeld(c, q)) : null);
+            queued ? new QueueOrder(q => QueueRank(c, q), q => TurnInHeld(c, q), _flushing) : null);
+        _flushing = queued && _plan.Flushing;
         _plannedAt = c.Now;
         return _plan;
     }

@@ -508,4 +508,27 @@ public class QuestBehaviorQueueTests
         Assert.False(_queue.Notes.ContainsKey(3));
         Assert.Contains("(150,0; 0,0; h 0,0)", Drive);
     }
+
+    // Готовых к сдаче 5: сдаём все до нуля — после первой сдачи (осталось 4) бот идёт к следующей сдаче, а не к главной строке
+    [Fact]
+    public void Five_ready_are_handed_in_to_zero_across_replans()
+    {
+        const uint NearNpc = 2300, BackNpc = 2400;
+        _points[(int)NearNpc] = [new Position(2, 0, 0)];
+        _points[(int)BackNpc] = [new Position(-200, 0, 0)];
+        _points[(int)Moth] = [new Position(200, 0, 0)];
+        AddNpc(0x80100100, NearNpc, "Ближний", 2);
+        var ready = new[] { Talk(11, NearNpc) }.Concat(Enumerable.Range(12, 4).Select(id => Talk(id, BackNpc))).ToList();
+        _world.Quests = [Moths(), .. ready];
+        Add(1204);
+
+        Tick();
+        Tick(1.1);
+        Assert.Equal("return-task 11", _actions.Calls.Last());
+        _world.Quests = _world.Quests.Where(q => q.Id != 11).ToList();
+        for (var i = 0; i < 4; i++)
+            Tick(1.1);
+
+        Assert.Contains("(-200,0; 0,0; h 0,0)", Drive);
+    }
 }

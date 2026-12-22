@@ -23,11 +23,19 @@ public sealed record QuestPlanStep(QuestStepKind Kind, QuestInfo Quest, QuestPla
 /// <summary>
 /// Порядок по очереди игрока (<see cref="QuestQueue"/>): место задания в очереди (<see cref="Rank"/>: 0 — верхняя строка, null — не в
 /// очереди) и сдача, которую сейчас нельзя (<see cref="Hold"/>: отложена, нет места под награду) — она не в счёт «готовых сдать».
+/// <see cref="Flushing"/> — бот уже сдаёт всё готовое (прошлый план, <see cref="QuestPlan.Flushing"/>): держится до нуля готовых, а не
+/// до первой сдачи.
 /// </summary>
-public sealed record QueueOrder(Func<QuestInfo, int?> Rank, Func<QuestInfo, bool>? Hold = null);
+public sealed record QueueOrder(Func<QuestInfo, int?> Rank, Func<QuestInfo, bool>? Hold = null, bool Flushing = false);
 
-/// <summary>План: шаги по порядку и заметки (что сделается само, чего бот не умеет, чьих мест не знаем).</summary>
-public sealed record QuestPlan(IReadOnlyList<QuestPlanStep> Steps, IReadOnlyList<string> Notes);
+/// <summary>
+/// План: шаги по порядку и заметки (что сделается само, чего бот не умеет, чьих мест не знаем). <see cref="Flushing"/> — первый шаг
+/// плана по очереди — «сдать всё готовое» (передать в следующий план через <see cref="QueueOrder.Flushing"/>).
+/// </summary>
+public sealed record QuestPlan(IReadOnlyList<QuestPlanStep> Steps, IReadOnlyList<string> Notes)
+{
+    public bool Flushing { get; init; }
+}
 
 /// <summary>
 /// Что брать, делать и сдавать — по порядку, без LLM. Каждый следующий шаг — ближайший к месту предыдущего из тех, что уже можно
@@ -88,8 +96,9 @@ public static class QuestPlanner
         {
             var c = card(q.Id);
             var done = Done(w, q, c, reached);
-            // Не из очереди: не делаем, а готовое сдаём
-            if (queue is not null && queue.Rank(q) is null && !done)
+            var work = q.Goal == QuestGoals.Parts ? [] : Work(w, q, c, done, taken: null, notes);
+            // Не из очереди: не делаем, а готовое (осталось только сдать — и «поговорить») сдаём
+            if (queue is not null && queue.Rank(q) is null && (q.Goal == QuestGoals.Parts || work.Any(n => n.Kind != QuestStepKind.TurnIn)))
             {
                 if (q.Goal != QuestGoals.Parts)
                     notes.Add($"{Title(q)}: не в очереди — не делаю");
@@ -97,7 +106,6 @@ public static class QuestPlanner
             }
             if (skipped?.Invoke(q) == true && skips.Add(q.Id) && done)
                 spare.Add(q.Id);
-            var work = q.Goal == QuestGoals.Parts ? [] : Work(w, q, c, done, taken: null, notes);
             nodes.AddRange(work);
             if (c?.Award?.NextQuest is int next and not 0)
             {
@@ -132,7 +140,8 @@ public static class QuestPlanner
                 nodes.AddRange(Work(w, q, c, done: false, taken: take, notes));
         }
 
-        return new QuestPlan(Order(nodes, card, places, from, notes, skips, spare, queue?.Rank ?? urgent, queue), notes);
+        var steps = Order(nodes, card, places, from, notes, skips, spare, queue?.Rank ?? urgent, queue, out var flushing);
+        return new QuestPlan(steps, notes) { Flushing = flushing };
     }
 
     /// <summary>Название в кавычках; служебное задание без названия — «служебное» и номер.</summary>
@@ -185,8 +194,9 @@ public static class QuestPlanner
     // Ближайший следующий шаг из тех, что можно делать; взятое задание с лимитом — его шаги подряд; важные задания — раньше остальных
     private static List<QuestPlanStep> Order(List<Node> nodes, Func<int, QuestCard?> card,
         Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, Position from, List<string> notes, HashSet<int> skips, HashSet<int> spare,
-        Func<QuestInfo, int?>? urgent, QueueOrder? queue)
+        Func<QuestInfo, int?>? urgent, QueueOrder? queue, out bool flushing)
     {
+        flushing = queue?.Flushing == true;
         // Место в очереди важных у шага важного задания и у шагов, без которых к нему не подойти (After — цепочка назад)
         var rank = new Dictionary<Node, int>();
         if (urgent is not null)
@@ -210,7 +220,7 @@ public static class QuestPlanner
         Node? rush = null;
         var unknown = new HashSet<int>();
         // Очередь: идём сдавать всё готовое (набралось FlushTurnIns) — до нуля
-        var flush = false;
+        var flush = queue?.Flushing == true;
         while (done.Count < nodes.Count)
         {
             var ready = nodes.Where(n => !done.Contains(n) && (n.After is null || done.Contains(n.After))).ToList();
@@ -227,7 +237,11 @@ public static class QuestPlanner
                 .OrderBy(x => x.Distance ?? float.MaxValue).ToList();
             var best = ranked.First();
             if (queue is not null && !rushing)
+            {
                 best = Queued(ranked, rank, queue, here, ref flush) ?? best;
+                if (steps.Count == 0)
+                    flushing = flush;
+            }
             // Перед походом к мобам — взять у NPC по пути задания на тех же мобов: одно убийство игра засчитает во все. С лимитом
             // времени — нет: его время пошло бы раньше; по очереди и дневное — нет
             if (best.Node.Kind == QuestStepKind.Do && !skips.Contains(best.Node.Quest.Id) && best.Place is { Kind: QuestPlaceKind.Monster, At: { } mobs } spot
