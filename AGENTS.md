@@ -19,7 +19,8 @@ tools/Notes.Probe/bin/Release/net48/Notes.Probe.exe            # без аргу
 Перед выкладкой проверить версию exe: с «-full» не выкладывать. Публичная: вкладка «Задания» (`Panels/PreparedPanel`, состояние —
 `Brain/Quests/PreparedView`), очередь при «Старт» из включённых, вариант по уровню и сумка перед взятием (`QuestBehavior.Prepared`);
 камни до взятия добывает `StoneSupplyBehavior` (расчёт — `StoneSupply`, пара торговец → алхимик — `StoneRoute`, `craft` в каталоге).
-Изготовление включается, когда `packets.makeItemService` в профиле не пуст (проба: Probe `act make РЕЦЕПТ 1 --service 0xC`).
+Изготовление — пока `packets.makeItemService` в профиле не пуст (1.4.6 — проверено; другой клиент — Probe `act make РЕЦЕПТ 1 --service N`
+у алхимика): одна команда на рецепт, новая команда, ход или удар до конца серии её обрывают (сервер).
 MSB3027 при сборке — `Notes.exe` занят запущенным ботом, остальное собралось. Тесты на файлах настоящего клиента
 пропускаются, пока не задана папка `element` клиента: `NOTES_PWCLASSIC136_DIR`, `NOTES_COMEBACK146_DIR`,
 `NOTES_COMEBACK136_DIR`.
