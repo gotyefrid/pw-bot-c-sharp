@@ -28,6 +28,12 @@ public sealed record TeamStep(QuestStepKind Kind, int Quest, string Title, int R
     /// <summary>Номер карты места <see cref="At"/> (подземелье, основной мир); null — не знаем: на карте участника.</summary>
     public int? Map { get; init; }
 
+    /// <summary>Место задания в очереди группы (0 — верхняя строка); null — не из очереди (попутное) или очереди нет.</summary>
+    public int? Queue { get; init; }
+
+    /// <summary>Каким по счёту звеном цепочки строки идёт задание (0 — первое): в строке раньше — самое раннее звено, отставший догоняет.</summary>
+    public int Link { get; init; }
+
     public string What => Kind switch
     {
         QuestStepKind.Take => $"взять {Title}",
@@ -75,6 +81,9 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
 
     /// <summary>Дерётся (у боя идёт бой): ведущий охоты не уходит от него искать дальше.</summary>
     public bool Fighting { get; init; }
+
+    /// <summary>По очереди сдаёт всё готовое (набралось 5, <see cref="QuestPlan.Flushing"/>): группа идёт сдавать.</summary>
+    public bool Flushing { get; init; }
 
     /// <summary>Живые мобы в <see cref="MobsRange"/> м от него.</summary>
     public IReadOnlyList<TeamMob> Mobs { get; init; } = [];

@@ -18,6 +18,13 @@ public enum TeamRow
     Common,
     /// <summary>Кому-то игра его ещё не даёт: не сданы предыдущие (код 15).</summary>
     Ahead,
+    // Дальше — порядок группы с очередью (Timed, Flush, Queued, Along); строки выше Ahead у неё не бывает
+    /// <summary>Очередь: у кого-то набралось 5 готовых — сдаём то, что готово у всех, у кого оно есть.</summary>
+    Flush,
+    /// <summary>Очередь: звено строки (<see cref="TeamCandidate.Rank"/> — место строки).</summary>
+    Queued,
+    /// <summary>Очередь: не из неё — только когда по очереди группе делать нечего.</summary>
+    Along,
 }
 
 /// <summary>Какие задания делает группа — настройка группы «Задания группы» (в groups.json).</summary>
@@ -164,16 +171,21 @@ public sealed record TeamChoice(IReadOnlyList<TeamCandidate> Queue, IReadOnlyLis
 /// кому мал уровень (код 7) — задание не берём (решение владельца: младшему оно скоро понадобится — растим младших). Внутри строки — шаг первого по группе участника, которому он нужен, по порядку его плана.
 /// «Задания группы» (<see cref="TeamScope"/>) отсеивают не общие — кроме строк «идёт время» и «сейчас»/закреплённых и заданий, которые
 /// группа уже начала (<c>started</c>): их доводим до конца, даже если кому-то NPC не дал.
+/// С очередью группы (<c>queued</c>) порядок другой: идёт время → 5 готовых у кого-то → место в очереди (строка, раньше — ранее звено) →
+/// попутное; отсева нет — кому задание не подходит, тот помогает.
 /// </summary>
 public static class TeamPlanner
 {
     // Коды проверки игры «можно взять» (QuestRefusals): журнал полон, уже сдано, мал уровень, уровень выше, не сданы предыдущие
     private const uint JournalFull = 4, JournalFull2 = 5, Handed = 6, YoungLevel = 7, OldLevel = 8, NotYet = 15;
 
-    public static TeamChoice Choose(IReadOnlyList<QuestFacts> members, TeamScope scope = TeamScope.Any, IReadOnlyCollection<int>? started = null)
+    /// <param name="queued">У группы очередь: порядок — идёт время, 5 готовых, место в очереди, попутное; «Задания группы» и «мал уровень»
+    /// строку не отсеивают (они — для автосбора), младший помогает.</param>
+    public static TeamChoice Choose(IReadOnlyList<QuestFacts> members, TeamScope scope = TeamScope.Any, IReadOnlyCollection<int>? started = null,
+        bool queued = false)
     {
         var uncommon = new List<TeamUncommon>();
-        var queue = new List<(TeamCandidate Candidate, int Rank, int Owner, int Index)>();
+        var queue = new List<(TeamCandidate Candidate, int Rank, int Link, int Owner, int Index)>();
         var notTaken = new List<string>();
         var waiting = new HashSet<int>();
         var tooYoung = new HashSet<int>();
@@ -205,8 +217,14 @@ public static class TeamPlanner
             TeamRow row;
             string why;
             // Лимит идёт у того, кто уже взял, даже если другой ещё не взял (его стадия раньше)
+            var place = members.SelectMany(m => m.Steps).Where(s => s.Root == root).Min(s => s.Queue);
             if (all.Any(s => s?.Timed == true))
                 (row, why) = (TeamRow.Timed, "идёт время задания");
+            else if (queued)
+                (row, why) = earliest.Kind == QuestStepKind.TurnIn && members.Where(m => m.Flushing).Select(m => m.Nick).ToList() is { Count: > 0 } flush
+                    ? (TeamRow.Flush, $"сдаём готовое: у {string.Join(", ", flush)} набралось {QuestPlanner.FlushTurnIns}")
+                    : place is { } p ? (TeamRow.Queued, $"очередь, строка {p + 1}" + (needers.Count == members.Count ? "" : $"; нужно: {string.Join(", ", needers)}"))
+                    : (TeamRow.Along, "попутно, не из очереди");
             else if (urgent is { } u)
                 (row, why) = (TeamRow.Urgent, u == 0 ? "пройти сейчас" : "закреплено");
             else if (earliest.Kind == QuestStepKind.Take && Who(YoungLevel) is { Count: > 0 } young)
@@ -231,12 +249,13 @@ public static class TeamPlanner
             else
                 (row, why) = (TeamRow.Common, needers.Count == members.Count ? "общее" : $"нужно: {string.Join(", ", needers)}");
 
-            var rank = row == TeamRow.Urgent ? urgent ?? 0 : 0;
+            var rank = row == TeamRow.Urgent ? urgent ?? 0 : row == TeamRow.Queued ? place ?? 0 : 0;
             var candidate = new TeamCandidate(row, step, members[owner].Nick, why, Roles(members, step)) { Rank = rank, Hold = row == TeamRow.Timed };
-            queue.Add((candidate, rank, owner, IndexOf(members[owner].Steps, step)));
+            var link = row == TeamRow.Queued ? members.SelectMany(m => m.Steps).Where(s => s.Root == root && s.Queue == place).Min(s => s.Link) : 0;
+            queue.Add((candidate, rank, link, owner, IndexOf(members[owner].Steps, step)));
         }
 
-        return new TeamChoice(queue.OrderBy(q => q.Candidate.Row).ThenBy(q => q.Rank).ThenBy(q => q.Owner).ThenBy(q => q.Index)
+        return new TeamChoice(queue.OrderBy(q => q.Candidate.Row).ThenBy(q => q.Rank).ThenBy(q => q.Link).ThenBy(q => q.Owner).ThenBy(q => q.Index)
             .Select(q => q.Candidate).ToList(), notTaken)
         {
             Waiting = waiting, TooYoung = tooYoung, TooYoungText = tooYoungText, Pending = members.Any(m => m.Waits), Uncommon = uncommon,

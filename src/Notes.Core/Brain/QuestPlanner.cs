@@ -53,7 +53,7 @@ public static class QuestPlanner
     // ≈20 с бегом
     private const float AlongDetour = 100f;
     // Очередь: столько готовых к сдаче — идём сдавать все, ближайшие сначала, до нуля
-    private const int FlushTurnIns = 5;
+    public const int FlushTurnIns = 5;
 
     private sealed class Node(QuestStepKind kind, QuestInfo quest, QuestCard? card, string what, Func<QuestPlace, bool>? where)
     {

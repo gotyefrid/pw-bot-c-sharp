@@ -282,6 +282,75 @@ public class TeamPlannerTests
         Assert.Equal(["Альфа"], choice.Queue[1].Needers);
     }
 
+    // Очередь группы: шаг с местом в очереди (строка, звено)
+    private static TeamStep Q(QuestStepKind kind, int quest, int row, int link = 0, bool timed = false)
+        => S(kind, quest, timed: timed) with { Queue = row, Link = link };
+
+    [Fact]
+    public void Queue_Order_TimedFlushRowAlong()
+    {
+        var alpha = M("Альфа", [S(Take, 9), Q(Take, 2, row: 1), Q(Take, 1, row: 0), Q(TurnIn, 3, row: 2), Q(Do, 4, row: 3, timed: true)], journal: [3, 4])
+            with { Flushing = true };
+        var beta = M("Бета", [Q(Take, 1, row: 0)]);
+
+        var choice = TeamPlanner.Choose([alpha, beta], queued: true);
+
+        Assert.Equal([4, 3, 1, 2, 9], choice.Queue.Select(c => c.Step.Quest));
+        Assert.Equal([TeamRow.Timed, TeamRow.Flush, TeamRow.Queued, TeamRow.Queued, TeamRow.Along], choice.Queue.Select(c => c.Row));
+        Assert.Equal("сдаём готовое: у Альфа набралось 5", choice.Queue[1].Why);
+        Assert.Equal("очередь, строка 1", choice.Queue[2].Why);
+        Assert.Equal("попутно, не из очереди", choice.Queue[4].Why);
+    }
+
+    // Отставший на звено: в строке раньше — его звено, остальные помогают (звено уже сдали)
+    [Fact]
+    public void Queue_BehindOnLink_CatchesUpFirst()
+    {
+        var alpha = M("Альфа", [Q(Take, 102, row: 0, link: 2)]);
+        var beta = M("Бета", [Q(Do, 101, row: 0, link: 1)], journal: [101]);
+
+        var choice = TeamPlanner.Choose([alpha, beta], queued: true);
+
+        Assert.Equal([101, 102], choice.Queue.Select(c => c.Step.Quest));
+        Assert.Equal("Альфа помогает, Бета нужен", Roles(choice.Step!));
+    }
+
+    // Чужой класс: задания у него нет — помогает, шаг группы тот же
+    [Fact]
+    public void Queue_OtherClass_Helps()
+    {
+        var choice = TeamPlanner.Choose([M("Альфа", [Q(Take, 1, row: 0)]), M("Бета")], queued: true);
+
+        Assert.Equal(1, choice.Step!.Step.Quest);
+        Assert.Equal("Альфа нужен, Бета помогает", Roles(choice.Step));
+    }
+
+    // 5 готовых у одного: сдаём то, что готово у всех, у кого оно есть; не готовое у другого — не сдача
+    [Fact]
+    public void Queue_FlushByOne_OnlyWhatIsReadyForAll()
+    {
+        var alpha = M("Альфа", [Q(TurnIn, 1, row: 3), Q(TurnIn, 2, row: 4), Q(Take, 7, row: 0)], journal: [1, 2]) with { Flushing = true };
+        var beta = M("Бета", [Q(Do, 2, row: 4)], journal: [2]);
+
+        var choice = TeamPlanner.Choose([alpha, beta], queued: true);
+
+        Assert.Equal((TeamRow.Flush, 1), (choice.Step!.Row, choice.Step.Step.Quest));
+        Assert.Equal([TeamRow.Flush, TeamRow.Queued, TeamRow.Queued], choice.Queue.Select(c => c.Row));
+        Assert.Equal([1, 7, 2], choice.Queue.Select(c => c.Step.Quest));
+    }
+
+    // Строку игрока не отсеивают ни «мал уровень», ни «Задания группы»: младший помогает
+    [Fact]
+    public void Queue_YoungAndScope_DoNotFilterRow()
+    {
+        var choice = TeamPlanner.Choose([M("Альфа", [Q(Take, 2, row: 0)]), M("Бета", refused: [(2, 7)])], TeamScope.Common, queued: true);
+
+        Assert.Equal(2, choice.Step!.Step.Quest);
+        Assert.Empty(choice.NotTaken);
+        Assert.Empty(choice.Uncommon);
+        Assert.Equal("Альфа нужен, Бета помогает (мал уровень)", Roles(choice.Step));
+    }
+
     [Fact]
     public void NothingReady_NoStep()
         => Assert.Null(TeamPlanner.Choose([M("Альфа"), M("Бета")]).Step);
