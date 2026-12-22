@@ -271,6 +271,8 @@ internal static class ActCommands
             Console.WriteLine($"❌ вызовы не подключились: {callsProblem}");
             return 3;
         }
+        // Probe — инструмент разработки, в релиз не входит: задания любые и в публичной сборке
+        calls.Caller.Quests = Notes.Core.Brain.Quests.QuestGate.Open;
 
         Console.WriteLine(transport == CallTransport.Thread ? "Вызовы: отдельным потоком (--thread)" : "Вызовы: в главном потоке игры (через окно)");
         var log = new Logger { MinLevel = LogLevel.Debug }.AddSink(new ConsoleSink()).For("act");
