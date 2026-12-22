@@ -139,6 +139,27 @@ public class AirNavTests
     }
 
     [Theory]
+    [InlineData(213.07f, 4.6f)]
+    [InlineData(213.3f, 4.6f)]
+    [InlineData(213.0f, 5.2f)]
+    [InlineData(213.25f, 5.2f)]
+    [InlineData(213.5f, 5.2f)]
+    [InlineData(213.75f, 5.2f)]
+    public void OpeningOverModelHighEnoughForBodyIsFlownThrough(float floor, float height)
+    {
+        // Сторож от лишнего запаса: проём в стене до неба над верхом модели. Нужно 0,5 + рост 2,1 + 0,5 = 3,1 м и клетка 1 м — от 4,1
+        // до 5,1 м смотря по тому, как пол лёг на сетку: 4,6 м при поле, как у арки, — проходится, 5,2 м — при любом
+        var bodies = new[]
+        {
+            Bricks.Box(-4, -60, 195, 4, -4, 400), Bricks.Box(-4, 4, 195, 4, 60, 400),
+            Bricks.Box(-4, -4, 195, 4, 4, floor), Bricks.Box(-4, -4, floor + height, 4, 4, 400),
+        };
+        var route = Nav(bodies).FindPath(P(-30, floor + 2, 0), P(30, floor + 2, 0), [], new AirCosts());
+        AssertBodyClear(route, bodies);
+        Assert.True(route.Length < 62, $"длина {route.Length:0.0}");
+    }
+
+    [Theory]
     [InlineData(-20, 211.3f)]
     [InlineData(0.4f, 211.5f)]
     public void ThinBranchAtHeadHeightIsNotFlownInto(float fromY, float low)
