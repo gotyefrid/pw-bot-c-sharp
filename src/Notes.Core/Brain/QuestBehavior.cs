@@ -1131,6 +1131,10 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
                 ?? (missing.Contains(t.Nick) ? "нет на связи" : t.Started ? "бот не в заданиях" : "бот остановлен"))).ToList();
         _seniors = new HashSet<string>(members.TakeWhile(m => !string.Equals(m.Nick, me, StringComparison.OrdinalIgnoreCase)).Select(m => m.Nick),
             StringComparer.OrdinalIgnoreCase);
+        // Выпавший, у кого дело в очереди группы: не вернётся — встанет вся группа, и письмо о нём одно — от группы, а не от сторожа пати
+        if (run is not null)
+            foreach (var gone in absent.Where(a => _team.Last(a.Nick) is { Rows.Count: > 0 }))
+                _groups.LeaveNotice(gone.Nick, c.Now);
         var task = _team.Step(group, members, _groups.GatherRadiusOf(group), c.Now, absent, TimeSpan.FromMinutes(_groups.WaitMinutesOf(group)),
             _groups.ScopeOf(group), run?.Queue.State.Version);
         Defer(c, group);
@@ -1222,11 +1226,13 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     // Стоп всей группы: в Telegram — один раз (не каждый участник)
     private void StopGroup(BrainContext c, string group, string stop)
     {
-        // Встали из-за не вернувшегося — письмо одно: сторож пати уже сообщил о нём — второго не шлём, ещё нет — шлём своё (он промолчит)
+        // Встали из-за не вернувшегося — письмо одно, от группы (сторож пати о нём молчит, LeaveNotice): кто, что группа стоит и что нажать
         var notBack = _team!.NotBack(group);
-        var told = notBack.Count > 0 && _groups is not null && notBack.Count(_groups.TakeNoticeNow) == 0;
-        if (_team.TakeStopNotice(group) && !told)
-            c.Alarm("group-stop", notBack.Count > 0 ? $"Группа {group}: {stop}" : $"Группа {group}: {stop} — группа остановлена");
+        foreach (var nick in notBack)
+            _groups?.MarkNoticed(nick);
+        if (_team.TakeStopNotice(group))
+            c.Alarm("group-stop", notBack.Count > 0 ? $"Группа {group}: {stop}. Вернётся — нажмите «Старт» группы"
+                : $"Группа {group}: {stop} — группа остановлена");
         c.RequestStop($"Группа {group}: {stop}");
     }
 

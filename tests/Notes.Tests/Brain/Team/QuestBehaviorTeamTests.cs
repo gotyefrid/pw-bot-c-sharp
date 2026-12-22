@@ -1058,7 +1058,8 @@ public class QuestBehaviorTeamTests
             Round(5);
 
         Assert.Equal("Бета не вернулся за 1 мин, группа стоит", _team.Stopped("1"));
-        Assert.Contains("Бета не вернулся за 1 мин", Assert.Single(_alerts));
+        // Письмо одно, хотя сторож пати заметил его первым: кто, что группа стоит и что нажать
+        Assert.Equal("Группа 1: Бета не вернулся за 1 мин, группа стоит. Вернётся — нажмите «Старт» группы", Assert.Single(_alerts));
         Assert.Equal([1204], queue.State.Rows.Select(r => r.Id));
         Assert.Null(_team.Current("1"));
     }
@@ -1266,5 +1267,24 @@ public class QuestBehaviorTeamTests
         Assert.Equal(helps, _team.Current("1") is { Step.Quest: 1204 });
         if (!helps)
             Assert.Contains("Бета: не та ступень культивации", queue.Notes[1204]);
+    }
+
+    // Группа без очереди: о не вернувшемся пишет сторож пати, как раньше; группа не встаёт
+    [Fact]
+    public void NoQueue_LostMember_KeeperLetterAsBefore()
+    {
+        _waitMinutes = 1;
+        Add("Альфа", 0x100, Spot);
+        Add("Бета", 0x200, Spot);
+        foreach (var m in _members)
+            _groups.Report(m.World.Name, true);
+        for (var i = 0; i < 3; i++)
+            Round();
+        _paused.Add("Бета");
+        for (var i = 0; i < 30 && _alerts.Count == 0; i++)
+            Round(5);
+
+        Assert.Equal("Группа 1: Бета не вернулся за 1 мин", Assert.Single(_alerts));
+        Assert.Null(_team.Stopped("1"));
     }
 }

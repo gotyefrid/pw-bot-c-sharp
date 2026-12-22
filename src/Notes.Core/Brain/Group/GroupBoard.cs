@@ -48,6 +48,10 @@ public sealed class GroupBoard
     private readonly Dictionary<(string From, string To), DateTime> _invited = [];
     private readonly Dictionary<string, DateTime> _missingSince = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _told = new(StringComparer.OrdinalIgnoreCase);
+    // Об отсутствии этих ников сообщит не сторож, а тот, кто их ждёт (задания группы): ник → когда это подтвердили последний раз
+    private readonly Dictionary<string, DateTime> _noticeLeft = new(StringComparer.OrdinalIgnoreCase);
+    // Подтверждение живёт столько: перестали подтверждать (боты заданий встали) — сообщает сторож
+    private static readonly TimeSpan NoticeLeftFor = TimeSpan.FromSeconds(30);
     private readonly Dictionary<string, GroupStatus?> _status = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<DateTime>> _rebuilds = new(StringComparer.OrdinalIgnoreCase);
     private sealed class Episode
@@ -297,22 +301,33 @@ public sealed class GroupBoard
 
     /// <summary>
     /// true один раз за отсутствие: <paramref name="nick"/> не на связи уже <paramref name="wait"/> и о нём ещё не сообщали. Отметка
-    /// «сообщили» снимается, когда он вернулся.
+    /// «сообщили» снимается, когда он вернулся. Об отсутствии того, о ком сообщит другой (<see cref="LeaveNotice"/>), — false: письмо
+    /// одно, от него.
     /// </summary>
     public bool TakeNotice(string nick, DateTime now, TimeSpan wait)
     {
         lock (_lock)
-            return _missingSince.TryGetValue(nick, out var since) && now - since >= wait && _told.Add(nick);
+            return !(_noticeLeft.TryGetValue(nick, out var left) && now - left <= NoticeLeftFor)
+                   && _missingSince.TryGetValue(nick, out var since) && now - since >= wait && _told.Add(nick);
     }
 
     /// <summary>
-    /// Сообщить о не вернувшемся <paramref name="nick"/> сейчас (вся группа встала): true, если о нём ещё не сообщали, — тогда сторож пати
-    /// второго письма не пошлёт. Отметка снимается, когда он вернулся.
+    /// Об отсутствии <paramref name="nick"/> сообщит не сторож, а тот, кто его ждёт (задания группы с делом для него в очереди):
+    /// подтверждать каждый ход, иначе через <see cref="NoticeLeftFor"/> снова сообщает сторож.
     /// </summary>
-    public bool TakeNoticeNow(string nick)
+    public void LeaveNotice(string nick, DateTime now)
     {
         lock (_lock)
-            return _told.Add(nick);
+            _noticeLeft[nick] = now;
+    }
+
+    /// <summary>
+    /// Сообщили о не вернувшемся <paramref name="nick"/> сами (вся группа встала): сторож пати о нём больше не пишет, пока он не вернётся.
+    /// </summary>
+    public void MarkNoticed(string nick)
+    {
+        lock (_lock)
+            _told.Add(nick);
     }
 
     /// <summary>
