@@ -31,7 +31,9 @@ public sealed partial class QuestBehavior
     private DateTime? _queueIdleSince;
     // Сдаём всё готовое (набралось 5) — до нуля, через пересчёты плана после каждой сдачи
     private bool _flushing;
-    private static readonly TimeSpan JournalGone = TimeSpan.FromSeconds(5);
+    // Пока клиент перезаходит или грузит карту, журнал читается пустым (объекта заданий ещё нет) — несколько секунд, а сторож связи
+    // ждёт разрыв 5 с, прежде чем остановить бота: «пропало» засчитываем с запасом
+    private static readonly TimeSpan JournalGone = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan QueueIdleWait = TimeSpan.FromSeconds(5);
 
     // Очередь действует: непустая, а бот не в группе (группа — как раньше)
@@ -138,8 +140,9 @@ public sealed partial class QuestBehavior
     {
         if (noList)
             return true;
-        if (!_byJournal.TryGetValue(id, out var by) && Card(id) is { } card)
-            _byJournal[id] = by = card.RecordsDone == false || card.Frequency is > 0 || card.CanRedo == true;
+        // Карточки нет (задание выдаёт сервер) — тоже запоминаем: иначе поиск записи в памяти клиента на каждом ходу
+        if (!_byJournal.TryGetValue(id, out var by))
+            _byJournal[id] = by = Card(id) is { } card && (card.RecordsDone == false || card.Frequency is > 0 || card.CanRedo == true);
         return by;
     }
 

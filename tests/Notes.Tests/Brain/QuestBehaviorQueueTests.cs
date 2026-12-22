@@ -168,9 +168,9 @@ public class QuestBehaviorQueueTests
 
         _world.Quests = [];
         Tick();
-        Tick(3);
+        Tick(20);
         Assert.Equal(2, _queue.State.Rows.Count);
-        Tick(3);
+        Tick(11);
         Assert.Equal([60], _queue.State.Rows.Select(r => r.Id));
     }
 
@@ -186,7 +186,7 @@ public class QuestBehaviorQueueTests
         Tick();
         _world.Quests = [];
         Tick();
-        Tick(6);
+        Tick(31);
         Assert.Equal([60], _queue.State.Rows.Select(r => r.Id));
 
         Add(64250);
