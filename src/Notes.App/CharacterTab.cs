@@ -1713,7 +1713,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     {
         _lastWorld = null;
         Develop.Refresh();
-        Prepared.Refresh();
+        if (QuestGate.PublicEdition)
+            Prepared.Refresh();
         _spots.Forget();
         Status.Clear();
     }
@@ -1759,7 +1760,9 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Pets.Rebind();
         Potions.Rebind();
         Develop.Rebind();
-        Prepared.Refresh();
+        // Полная сборка вкладки не показывает: ни строк, ни проверки игры «можно взять»
+        if (QuestGate.PublicEdition)
+            Prepared.Refresh();
         SkillLimits.Observe();
         Repair.Rebind();
         Farm.Load();
