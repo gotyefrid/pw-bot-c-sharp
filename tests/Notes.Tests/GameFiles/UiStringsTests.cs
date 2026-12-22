@@ -3,6 +3,7 @@ using System.IO;
 using Notes.Core.Calls;
 using Notes.Core.GameFiles;
 using Notes.Core.Profiles;
+using Notes.Core.World;
 using Xunit;
 
 namespace Notes.Tests.GameFiles;
@@ -61,5 +62,25 @@ public class UiStringsTests
 
         Assert.Null(problem);
         Assert.Equal("Вы говорите с &%s&: %s", strings!.Get(profile.Ui.WhisperSentText));
+    }
+
+    // Названия и цвета категорий заданий — где они есть в профиле
+    [Theory]
+    [InlineData("comeback146", "NOTES_COMEBACK146_DIR")]
+    [InlineData("comeback136", "NOTES_COMEBACK136_DIR")]
+    public void RealClientHasQuestCategories(string server, string variable)
+    {
+        var directory = Environment.GetEnvironmentVariable(variable) ?? "";
+        Assert.SkipUnless(Directory.Exists(directory), $"Не задана {variable} — папка element клиента {server}");
+
+        var profile = new ProfileCatalog().Load(server).Data;
+        var q = profile.Quests;
+        var strings = UiStrings.LoadFromGameDirectory(directory, profile.GameFiles.Pck, out _);
+        QuestCategory? Named(int id) => new QuestCategory(id).Named(strings, q.CategoryNames, q.CategoryColors);
+
+        Assert.Equal(new QuestCategory(101, "Престиж", "#EE9C0F"), Named(101));
+        Assert.Equal(new QuestCategory(103, "Основные", "#FFFFFF"), Named(103));
+        Assert.Equal(new QuestCategory(107, "Функции", "#78FF78"), Named(107));
+        Assert.Equal(new QuestCategory(108, "Сюжет", "#FF0000"), Named(108));
     }
 }

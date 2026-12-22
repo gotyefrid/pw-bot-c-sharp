@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Text;
+using Notes.Core.GameFiles;
 using Notes.Core.Memory;
 using Notes.Core.Profiles;
 using Notes.Core.World;
@@ -162,5 +163,44 @@ public class QuestCardTests
 
         Assert.Equal((null, null, null, null), (card.ByNpc, card.WaitSeconds, card.Zones, card.Award));
         Assert.Equal((null, null, null), (card.AutoDeliver, card.DeliverZones, card.ShowPrompt));
+        Assert.Null(card.Category);
+    }
+
+    // Строки окон, как в ingame.stf 1.4.6: названия с 3101, цвета с 3121
+    private static readonly UiStrings Strings = UiStrings.Parse("3101\t\"Ежедневные\"\n3102\t\"Престиж\"\n3109\t\"Сюжет\"\n3111 \t\"Задания дома\"\n"
+        + "3122\t\"^EE9C0F\"\n3129\t\"^ff0000\"\n");
+
+    private static QuestCategory? Named(QuestCategory? category)
+        => category?.Named(Strings, Profile.Quests.CategoryNames, Profile.Quests.CategoryColors);
+
+    [Fact]
+    public void Part_takes_category_of_top_quest()
+    {
+        var q = Profile.Quests;
+        Record(Template, 891, "Страх приводит к гневу...", QuestGoals.Parts);
+        Record(Child, 892, "Подзадание", QuestGoals.Talk);
+        Record(Child + 0x1000, 893, "Подзадание подзадания", QuestGoals.Talk);
+        Int(Template + q.Category, 101);
+        // Свой номер у подзадания окно не смотрит — раздел верхнего
+        Int(Child + q.Category, 108);
+        _memory.WriteUInt32(Child + q.Parent, Template);
+        _memory.WriteUInt32(Child + 0x1000 + q.Parent, Child);
+
+        Assert.Equal(new QuestCategory(101, "Престиж", "#EE9C0F"), Named(Reader().ReadQuestCard(Template)!.Category));
+        Assert.Equal(new QuestCategory(101, "Престиж", "#EE9C0F"), Named(Reader().ReadQuestCard(Child + 0x1000)!.Category));
+    }
+
+    [Fact]
+    public void Category_name_and_color_from_game_strings()
+    {
+        Assert.Equal(new QuestCategory(108, "Сюжет", "#FF0000"), Named(new QuestCategory(108)));
+        // Строка с пробелом перед табуляцией, цвета нет
+        Assert.Equal(new QuestCategory(110, "Задания дома"), Named(new QuestCategory(110)));
+        // Номера нет в строках или строк нет — категории нет
+        Assert.Null(Named(new QuestCategory(105)));
+        Assert.Null(new QuestCategory(101).Named(null, Profile.Quests.CategoryNames, Profile.Quests.CategoryColors));
+        // Записи без номера категории — тоже
+        Record(Template, 1177, "Первое приключение", QuestGoals.Parts);
+        Assert.Null(Reader().ReadQuestCard(Template)!.Category);
     }
 }

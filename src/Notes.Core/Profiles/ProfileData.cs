@@ -886,6 +886,16 @@ public sealed class QuestOffsets
     public uint RecordsDone { get; init; }
     /// <summary>В записи задания: int «сколько предыдущих сдать минимум» (0 — все).</summary>
     public uint LeastPrevious { get; init; }
+    /// <summary>В записи задания: int — категория (раздел окна «Задания»: «Основные», «Сюжет»…), 100 и больше; 0 — не найдено.</summary>
+    public uint Category { get; init; }
+    /// <summary>В записи задания: указатель на запись-родителя (0 у верхнего) — категория подзадания у верхнего; 0 — не найдено.</summary>
+    public uint Parent { get; init; }
+    /// <summary>
+    /// Номера строк в interfaces\ingame.stf: название категории N — <see cref="CategoryNames"/> + N, цвет «^RRGGBB» —
+    /// <see cref="CategoryColors"/> + N. 0 — не найдено.
+    /// </summary>
+    public uint CategoryNames { get; init; }
+    public uint CategoryColors { get; init; }
 }
 
 /// <summary>

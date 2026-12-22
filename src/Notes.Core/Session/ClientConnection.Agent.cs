@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using Notes.Core.Actions;
@@ -58,7 +59,28 @@ public sealed partial class ClientConnection
     public QuestCard? QuestCard(int id)
     {
         lock (_guideGate)
-            return (_cards ??= NewReader()).ReadQuestCard(id);
+        {
+            var card = (_cards ??= NewReader()).ReadQuestCard(id);
+            return card?.Category is { } category
+                ? card with { Category = category.Named(GameStrings(), _profile.Quests.CategoryNames, _profile.Quests.CategoryColors) }
+                : card;
+        }
+    }
+
+    private bool _gameStringsTried;
+
+    // Строки окон игры — с диска один раз; не прочитались — больше не пробуем (карточки просят часто)
+    private UiStrings? GameStrings()
+    {
+        if (!_gameStringsTried)
+        {
+            _gameStringsTried = true;
+            string? problem = null;
+            _uiStrings ??= UiStrings.LoadFromGameDirectory(Path.GetDirectoryName(_game.MainModulePath)!, _profile.GameFiles.Pck, out problem);
+            if (problem is not null)
+                _log.Warning($"Категории заданий без названий: {problem}");
+        }
+        return _uiStrings;
     }
 
     // Мастера всей карты (для пересадки): справочник не меняется — читаем раз; пусто (игра грузится) — в другой раз

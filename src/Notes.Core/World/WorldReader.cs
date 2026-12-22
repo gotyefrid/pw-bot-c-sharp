@@ -1148,7 +1148,19 @@ public sealed class WorldReader
             ShowPrompt = Flag(q.ShowPrompt),
             Award = q.AwardExp == 0 || q.Award == 0 ? null : ReadAward(t.UInt32(q.Award)),
             Parts = Children(address).Select(c => ReadQuestTemplate(c, null, quest.Id, null)).Where(c => c is not null).ToList()!,
+            Category = ReadQuestCategory(address),
         };
+    }
+
+    // Категория задания — у верхнего: окно игры кладёт подзадания в раздел верхнего (имени здесь нет — оно в строках клиента)
+    private QuestCategory? ReadQuestCategory(uint address)
+    {
+        var q = _p.Quests;
+        if (q.Category == 0)
+            return null;
+        for (var depth = 0; q.Parent != 0 && depth < 8 && _memory.TryReadUInt32(address + q.Parent, out var up) && up != 0; depth++)
+            address = up;
+        return _memory.TryReadUInt32(address + q.Category, out var id) && id is > 0 and < 1000 ? new QuestCategory((int)id) : null;
     }
 
     // Зоны задания: по 6 float — угол «от» (x, h, y) и угол «до»

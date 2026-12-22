@@ -84,6 +84,8 @@ internal static class Program
                     return WithClient(rest, (profile, game) => WorldCommands.Quests(profile, game));
                 case "questcard":
                     return WithClient(rest, (profile, game) => WorldCommands.QuestCards(profile, game, rest));
+                case "questcat":
+                    return WithClient(rest, (profile, game) => QuestCategoryCommand.Run(profile, game, rest));
                 case "questdone":
                     return WithClient(rest, (profile, game) => WorldCommands.QuestsDone(profile, game));
                 case "questchain":
@@ -178,6 +180,7 @@ internal static class Program
         Console.WriteLine("  teamplan PID PID [PID]  прикидка общего шага группы заданий без бота: факты участников, очередь, роли (только читает)");
         Console.WriteLine("  quests    принятые задания, как в окне «Задания»: цель, кого убить или что собрать, кому сдать");
         Console.WriteLine("  questcard ID...  карточка задания (принятого или нет): текст, как сдаётся, требования, правила, цель, награда, подзадания");
+        Console.WriteLine("  questcat [ID... | часть названия]  категории заданий (разделы окна «Задания»): все разделы с числом и примерами, принятые и доступные по разделам");
         Console.WriteLine("  questdone сданные задания персонажа (номер, название, «провалено») и сколько записей в полной таблице заданий игры");
         Console.WriteLine("  questchain ID...|НАЗВАНИЕ  цепочка задания для этого перса: звенья (сдано, взято), тупики сбоку, чем кончается; где задание (мир, другая локация, не знаем)");
         Console.WriteLine("  chat      [сколько] [watch]  последние сообщения окна чата (канал, номер, текст); watch — печатать новые и записывать мир вокруг смерти в logs\\deaths, Ctrl+C — выход");

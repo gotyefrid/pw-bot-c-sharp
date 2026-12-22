@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Notes.Core.GameFiles;
 
 namespace Notes.Core.World;
 
@@ -92,6 +93,33 @@ public sealed record QuestCard(QuestInfo Quest)
 
     /// <summary>Подзадания по порядку дерева (их своих подзаданий здесь нет — у каждого своя карточка).</summary>
     public IReadOnlyList<QuestInfo> Parts { get; init; } = [];
+
+    /// <summary>Раздел окна «Задания» игры (у подзадания — верхнего задания); null — не найдено или неизвестный номер.</summary>
+    public QuestCategory? Category { get; init; }
+}
+
+/// <summary>
+/// Категория задания — раздел окна «Задания» игры («Основные», «Сюжет»…): номер из записи задания, название и цвет — из строк
+/// окон клиента (у каждого сервера свои). Окно ставит разделы по возрастанию номера; цветом раздела красит и его задания.
+/// </summary>
+/// <param name="Color">Цвет «#RRGGBB»; null — у категории его нет.</param>
+public sealed record QuestCategory(int Id, string? Name = null, string? Color = null)
+{
+    /// <summary>
+    /// Название и цвет из строк окон игры: <paramref name="names"/> + номер, <paramref name="colors"/> + номер. Нет названия
+    /// (неизвестный номер, строки не прочитались) — null.
+    /// </summary>
+    public QuestCategory? Named(UiStrings? strings, uint names, uint colors)
+    {
+        if (strings is null || names == 0 || strings.Get(names + (uint)Id) is not { Length: > 0 } name)
+            return null;
+        var color = colors == 0 ? null : strings.Get(colors + (uint)Id);
+        return this with
+        {
+            Name = name.Trim(),
+            Color = color is { Length: 7 } && color[0] == '^' ? "#" + color.Substring(1).ToUpperInvariant() : null,
+        };
+    }
 }
 
 /// <summary>Зона задания: от угла <see cref="From"/> до угла <see cref="To"/> (координаты мира).</summary>
