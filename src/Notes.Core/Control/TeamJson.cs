@@ -18,7 +18,7 @@ namespace Notes.Core.Control;
 public static class TeamJson
 {
     // Коды проверки игры «можно взять» (QuestRefusals) — как в TeamPlanner
-    private const uint JournalFull = 4, JournalFull2 = 5, Handed = 6, YoungLevel = 7, OldLevel = 8, NotYet = 15;
+    private const uint JournalFull = 4, JournalFull2 = 5, Handed = 6, YoungLevel = 7, OldLevel = 8, WrongClass = 13, NotYet = 15;
 
     /// <summary>Сколько шагов очереди в кратком блоке (ответ агенту).</summary>
     public const int BriefQueue = 10;
@@ -215,7 +215,7 @@ public static class TeamJson
         OldLevel => ("перерос", ""),
         NotYet => ("не дошёл", ""),
         JournalFull or JournalFull2 => ("журнал полон", "red"),
-        13 => ("не его класс", ""),
+        WrongClass => ("не его класс", ""),
         _ => ("не дают", ""),
     };
 

@@ -167,8 +167,8 @@ public class QuestCardTests
     }
 
     // Строки окон, как в ingame.stf 1.4.6: названия с 3101, цвета с 3121
-    private static readonly UiStrings Strings = UiStrings.Parse("3101\t\"Ежедневные\"\n3102\t\"Престиж\"\n3109\t\"Сюжет\"\n3111 \t\"Задания дома\"\n"
-        + "3122\t\"^EE9C0F\"\n3129\t\"^ff0000\"\n");
+    private static readonly UiStrings Strings = UiStrings.Parse("3100\t\"  ^00e83aNEW\"\n3101\t\"Ежедневные\"\n3102\t\"Престиж\"\n3109\t\"Сюжет\"\n3111 \t\"Задания дома\"\n"
+        + "3122\t\"^EE9C0F\"\n3129\t\"^ff0000\"\n3301\t\"Чужая строка окна\"\n");
 
     private static QuestCategory? Named(QuestCategory? category)
         => category?.Named(Strings, Profile.Quests.CategoryNames, Profile.Quests.CategoryColors);
@@ -199,6 +199,9 @@ public class QuestCardTests
         // Номера нет в строках или строк нет — категории нет
         Assert.Null(Named(new QuestCategory(105)));
         Assert.Null(new QuestCategory(101).Named(null, Profile.Quests.CategoryNames, Profile.Quests.CategoryColors));
+        // Битый номер: строка-код цвета (99 → «^00e83aNEW») или чужая строка окна за разделами (200+) — не категория
+        Assert.Null(Named(new QuestCategory(99)));
+        Assert.Null(Named(new QuestCategory(200)));
         // Записи без номера категории — тоже
         Record(Template, 1177, "Первое приключение", QuestGoals.Parts);
         Assert.Null(Reader().ReadQuestCard(Template)!.Category);
