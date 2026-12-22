@@ -24,6 +24,12 @@ public sealed record QueueFacts(QuestQueue Queue, QuestChains? Chains, int? Clas
     Func<int, string?>? Progress = null)
 {
     /// <summary>
+    /// Текущее подзадание взятого задания (самое глубокое в журнале; <see cref="QueueJson.CurrentPart"/>): его имя игра показывает в
+    /// журнале, имя родителя — мелко рядом. null — подзаданий нет или не знаем.
+    /// </summary>
+    public Func<int, QuestInfo?>? Current { get; init; }
+
+    /// <summary>
     /// Сделанное для страницы — тем же правилом, что у бота: из списка сданных, кроме тех, что считаются по журналу (дневные,
     /// повторяемые), плюс сделанное ботом по журналу; списка сданных нет — только сделанное по журналу.
     /// </summary>
@@ -85,6 +91,18 @@ public static class QueueJson
         => f.Queue.State.Rows.Select(row => (PathOf(f, row)?.Links ?? [row.Id]).FirstOrDefault(id => !f.Done.Contains(id)))
             .Where(id => id != 0 && !f.Taken.Contains(id)).Distinct().ToList();
 
+    /// <summary>
+    /// Текущее подзадание взятого задания <paramref name="id"/>: идём вниз по журналу (подзадание подзадания…); подзаданий нет — null.
+    /// Его имя игра показывает в журнале вместо имени родителя.
+    /// </summary>
+    public static QuestInfo? CurrentPart(IReadOnlyList<QuestInfo> journal, int id)
+    {
+        QuestInfo? part = null;
+        for (var (at, depth) = (id, 0); depth < 8 && journal.FirstOrDefault(q => q.ParentId == at && q.Id != at) is { } child; depth++)
+            (part, at) = (child, child.Id);
+        return part;
+    }
+
     /// <summary>Задание стоит в очереди — строкой или звеном строки (по сданному и взятому, как у бота).</summary>
     public static bool InQueue(QueueFacts f, int id) => id != 0 && f.Queue.State.Rows.Any(r => (PathOf(f, r)?.Links ?? [r.Id]).Contains(id));
 
@@ -103,10 +121,13 @@ public static class QueueJson
         var current = pending.FirstOrDefault();
         var (kind, why) = State(f, row, path, pending, cutAt < links.Count ? Stop(f, links[cutAt]) : null, index);
 
+        // Взятое с подзаданиями — имя текущего подзадания, как в журнале игры; родитель — мелко рядом
+        var part = current != 0 && f.Taken.Contains(current) ? f.Current?.Invoke(current) : null;
         var view = new JObject
         {
             ["id"] = row.Id,
-            ["name"] = Name(f, row.Id),
+            ["name"] = part is not null ? Name(part) : Name(f, row.Id),
+            ["partOf"] = part is not null ? Name(f, current) : null,
             ["chain"] = path is not null,
             ["n"] = current == 0 ? links.Count : links.ToList().IndexOf(current) + 1,
             ["of"] = links.Count,
@@ -208,7 +229,12 @@ public static class QueueJson
             new JArray(taken.Where(q => q.ParentId == 0 && !inQueue.Contains(q.Id)).Select(Item)));
     }
 
-    private static string Title(QueueFacts f, int id) => f.Card(id)?.Quest is { } q ? QuestPlanner.Title(q) : $"задание {id}";
+    // Название для текстов: взятое с подзаданиями — «Подзадание» (часть «Родитель»), как в журнале игры
+    private static string Title(QueueFacts f, int id)
+    {
+        var title = f.Card(id)?.Quest is { } q ? QuestPlanner.Title(q) : $"задание {id}";
+        return f.Taken.Contains(id) && f.Current?.Invoke(id) is { } part ? $"{QuestPlanner.Title(part)} (часть {title})" : title;
+    }
 
     private static string Name(QueueFacts f, int id) => f.Card(id)?.Quest is { } q ? Name(q) : $"задание {id}";
 

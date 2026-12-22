@@ -762,7 +762,7 @@
     // очередь группы), «не брать» — только у задания с названием (служебному постоянное правило не поставить)
     const ACT = {
       first: q => ["сделать первым", { do: "first", id: q.id }, "quest_queue"],
-      never: q => q.never ? ["вернуть", { do: "never", id: q.id, name: q.name, on: false }] : ["не брать никогда", { do: "never", id: q.id, name: q.name, on: true }],
+      never: q => q.never ? ["вернуть", { do: "never", id: q.id, name: q.rule || q.name, on: false }] : ["не брать никогда", { do: "never", id: q.id, name: q.rule || q.name, on: true }],
     };
     function acts(q, kinds, cls) {
       const box = el("div", cls || "qact");
@@ -1084,6 +1084,7 @@
       title.appendChild(tag(st[0], st[1]));
       if (r.other) title.appendChild(tag("другая локация: " + r.other, "warn"));
       body.appendChild(title);
+      if (r.partOf) body.appendChild(el("div", "qsub", "часть квеста «" + r.partOf + "»"));
       const what = r.chain ? "вся цепочка, " + r.n + "-й из " + r.of : "только этот квест";
       body.appendChild(el("div", "qsub" + (r.state === "stuck" || r.state === "wait" ? " warn" : ""), [r.why === "делаю" ? null : r.why, what].filter(Boolean).join(" · ")));
       if (r.segs) {
@@ -1254,6 +1255,8 @@
         const name = el("div", "name", q.name || "служебное задание");
         if (q.limit) name.appendChild(tag("лимит " + fmtLeft(q.secondsLeft), "warn"));
         left.appendChild(name);
+        // Подзадание, как в журнале игры; чьё оно — мелко
+        if (q.partOf) left.appendChild(el("div", "meta", "часть квеста «" + q.partOf + "»"));
         const meta = [q.goal || ""];
         (q.monsters || []).forEach(m => {
           const drop = m.dropItemName || m.dropName;

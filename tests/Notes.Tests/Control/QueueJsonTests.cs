@@ -197,4 +197,23 @@ public class QueueJsonTests
         Assert.True(QueueJson.InQueue(Facts(), 10));
         Assert.False(QueueJson.InQueue(Facts(), 20));
     }
+
+    // Из игры (22.12): в боте «Любовь без памяти», а в игре — «Потерянная память» (текущее подзадание). Имя строки и текстов — как в
+    // журнале игры, родитель — рядом
+    [Fact]
+    public void Taken_quest_with_parts_shows_current_part()
+    {
+        var parent = new QuestInfo(23, "Любовь без памяти", 0, QuestGoals.Parts, 0, [], []);
+        var part = new QuestInfo(84, "Потерянная память", 23, QuestGoals.Collect, 100, [], []);
+        _cards[23] = new QuestCard(parent);
+        Add(23, chain: false);
+        _taken.Add(23);
+        var facts = Facts() with { Current = id => QueueJson.CurrentPart([parent, part], id) };
+
+        var row = (JObject)QueueJson.Build(facts, [])["rows"]![0]!;
+
+        Assert.Equal(("Потерянная память", "Любовь без памяти"), ((string?)row["name"], (string?)row["partOf"]));
+        Assert.StartsWith("«Потерянная память» (часть «Любовь без памяти»)", (string?)row["why"]);
+        Assert.Null(QueueJson.CurrentPart([part], 84));
+    }
 }

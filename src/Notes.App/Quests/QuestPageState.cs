@@ -224,7 +224,16 @@ internal static class QuestPageState
             ["steps"] = new JArray(plan.Steps.Select((s, i) => Step(s, i + 1, lookup, marks))),
             ["notes"] = new JArray(plan.Notes),
         };
-        view["taken"] = new JArray(taken.Select(q => Brief(q, conn, world, lookup, marks)));
+        // Взятые — как в журнале игры: у задания с подзаданиями — текущее подзадание (его имя, цель, кому сдать), родитель — мелко рядом;
+        // кнопки — по родителю (в очередь ставится оно, «не брать» — по его названию)
+        view["taken"] = new JArray(taken.Where(q => q.ParentId == 0 || taken.All(p => p.Id != q.ParentId)).Select(q =>
+        {
+            if (QueueJson.CurrentPart(taken, q.Id) is not { } part)
+                return Brief(q, conn, world, lookup, marks);
+            var brief = Brief(part, conn, world, lookup, marks);
+            (brief["id"], brief["rule"], brief["partOf"], brief["never"]) = (q.Id, q.Name, q.Name, ui.Rules.Skips(q.Name));
+            return brief;
+        }));
         // Очередь: у персонажа без группы — своя, в группе — очередь группы (одна на всех)
         if (tab.CharacterNick is { } nick)
         {
@@ -279,7 +288,7 @@ internal static class QuestPageState
             current is null ? null : current.Quest.ParentId != 0 ? current.Quest.ParentId : current.Quest.Id,
             id => journal.FirstOrDefault(q => q.Id == id) is { } q
                 ? GoalProgress(q.Goal == QuestGoals.Parts ? journal.FirstOrDefault(c => c.ParentId == id) ?? q : q, world, lookup)
-                : null);
+                : null) { Current = id => QueueJson.CurrentPart(journal, id) };
         var view = QueueJson.Build(facts, open);
         var (available, taken) = QueueJson.Outside(facts, world.AvailableQuests ?? [], world.Quests ?? []);
         view["available"] = available;
@@ -317,7 +326,7 @@ internal static class QuestPageState
                 id => c.QuestCard(id) is { } card ? c.Where(card).Elsewhere : null, m.Rules.Skips, false, now, null,
                 id => journal.FirstOrDefault(q => q.Id == id) is { } q
                     ? GoalProgress(q.Goal == QuestGoals.Parts ? journal.FirstOrDefault(p => p.ParentId == id) ?? q : q, w, lookup)
-                    : null);
+                    : null) { Current = id => QueueJson.CurrentPart(journal, id) };
             return (m, Facts: (QueueFacts?)facts, Checks: m.Running ? null : c.PageChecks(QueueJson.FirstLinks(facts)));
         }).ToList();
         foreach (var row in rows.OfType<JObject>())

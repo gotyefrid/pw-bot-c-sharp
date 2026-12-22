@@ -725,4 +725,26 @@ public class QuestBehaviorQueueTests
         Tick();
         Assert.True(_queue.IsStuck(50, _world.Time));
     }
+
+    // Лог и итог очереди (и сообщение в Telegram) называют задание, как журнал игры: текущее подзадание, родитель — рядом
+    [Fact]
+    public void Queue_names_current_part_like_the_game()
+    {
+        var parent = new QuestInfo(23, "Любовь без памяти", 0, QuestGoals.Parts, 0, [], []);
+        var part = new QuestInfo(84, "Потерянная память", 23, QuestGoals.Collect, 9999, [], [new QuestTarget(2334, 1, 0)]);
+        _cards[23] = new QuestCard(parent);
+        _cards[84] = new QuestCard(part);
+        _world.Quests = [parent, part];
+        Add(23);
+
+        for (var i = 0; i < 4; i++)
+            Tick(1);
+
+        Assert.Contains(_log, e => e.Message.StartsWith("Очередь: «Потерянная память» (часть «Любовь без памяти») застряло"));
+        // Застряло трижды — повтор только по «Повторить», делать нечего: итог очереди с тем же именем
+        for (var i = 0; i < 3 && _stopped is null; i++)
+            for (var t = 0; t < 8 && _stopped is null; t++)
+                Tick(60);
+        Assert.Contains("«Потерянная память» (часть «Любовь без памяти»)", _stopped);
+    }
 }

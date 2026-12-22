@@ -26,6 +26,8 @@ public sealed partial class QuestBehavior
 
     // Чья очередь действовала на прошлом ходу: сменилась (вступил в группу, вышел) — её учёт с нуля
     private QuestQueue? _queueOf;
+    // Журнал этого хода — для названий, как в игре (текущее подзадание)
+    private IReadOnlyList<QuestInfo>? _journalNow;
     // В группе «сделано по журналу» — своё: у другого участника то же задание может быть не сделано
     private readonly HashSet<int> _doneOnceMine = [];
 
@@ -76,6 +78,7 @@ public sealed partial class QuestBehavior
             return;
         var w = c.World;
         var group = GroupKey(c);
+        _journalNow = quests;
         // Отсрочки, снятые игроком («Повторить», «Сделать первым»), и вышедший срок застрявшего — снять и у себя
         if (queue.Retried is var retry && retry.Serial != _retrySerial)
         {
@@ -235,6 +238,11 @@ public sealed partial class QuestBehavior
 
     private string LinkTitle(int id) => Card(id)?.Quest is { } q ? QuestPlanner.Title(q) : $"задание {id}";
 
+    // Название, как в журнале игры: у взятого с подзаданиями — текущее подзадание (часть родителя)
+    private string ShownTitle(int id)
+        => _journalNow is { } journal && journal.Any(q => q.Id == id) && Control.QueueJson.CurrentPart(journal, id) is { } part
+            ? $"{QuestPlanner.Title(part)} (часть {LinkTitle(id)})" : LinkTitle(id);
+
     // Звено очереди, к которому относится задание (само или родитель); не из очереди — null
     private int? QueueLink(BrainContext c, QuestInfo quest)
     {
@@ -264,7 +272,7 @@ public sealed partial class QuestBehavior
             why = $"у {c.World.Host.Name}: {why}";
         var stuck = _queueRun.Queue.MarkStuck(link, why, c.Now);
         _stuckMarked.Add(link);
-        c.Log.Warning($"Очередь: {LinkTitle(link)} застряло — {why}; "
+        c.Log.Warning($"Очередь: {ShownTitle(link)} застряло — {why}; "
                       + (stuck.Until is { } until ? $"повтор в {until.ToLocalTime():HH:mm}" : $"{stuck.Tries} раза подряд — только по «Повторить»")
                       + ", иду к следующему");
         (_plan, _offers) = (null, null);
@@ -445,7 +453,7 @@ public sealed partial class QuestBehavior
         var notes = queue.Notes;
         var text = rows.Count > 0
             ? $"Очередь: делать больше нечего (сделано строк {queue.DoneCount}); ждут: "
-              + string.Join("; ", rows.Select(r => $"{LinkTitle(r.Id)} — {(notes.TryGetValue(r.Id, out var note) ? note : "делать нечего")}"))
+              + string.Join("; ", rows.Select(r => $"{ShownTitle(r.Id)} — {(notes.TryGetValue(r.Id, out var note) ? note : "делать нечего")}"))
             : queue.DoneCount > 0 ? $"Очередь пройдена: сделано строк {queue.DoneCount}, готовое сдано"
               + (queue.Dropped.Count > 0 ? $"; закрыты без не вернувшихся: {string.Join("; ", queue.Dropped)}" : "")
             : auto ? "Очередь пуста"
