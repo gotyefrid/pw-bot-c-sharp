@@ -31,14 +31,14 @@ public static class PreparedView
         notes.TryGetValue(id, out var note);
         if (PreparedQuests.Taken(quest, w.Quests) is not null)
             return new(running ? note ?? "Выполняется" : "Взят — «Старт» доделает", PreparedTone.Now);
+        // Сначала ответ игры: сегодня недоступный квест камней не просит
+        if (!running && checks?.TryGetValue(id, out var refused) == true && refused != 0)
+            return new($"Сейчас нельзя взять: {QuestRefusals.Text(refused) ?? $"код {refused}"}", PreparedTone.Warn);
         if (PreparedQuests.Items(quest, id, w).Where(i => i.Missing).ToList() is { Count: > 0 } lack)
             return new("Не хватает: " + string.Join(", ", lack.Select(i => itemName(i.Tid) ?? $"предмет {i.Tid}")), PreparedTone.Warn,
                 $"Положите в сумку: {quest.Hint}");
         if (running)
             return new(note ?? "В очереди", PreparedTone.Now);
-        return checks?.TryGetValue(id, out var code) == true
-            ? code == 0 ? new("Можно сделать", PreparedTone.Good)
-              : new($"Сейчас нельзя взять: {QuestRefusals.Text(code) ?? $"код {code}"}", PreparedTone.Warn)
-            : new("Предметы на месте", PreparedTone.Good);
+        return checks?.ContainsKey(id) == true ? new("Можно сделать", PreparedTone.Good) : new("Предметы на месте", PreparedTone.Good);
     }
 }

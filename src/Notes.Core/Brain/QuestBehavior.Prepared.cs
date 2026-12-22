@@ -29,11 +29,10 @@ public sealed partial class QuestBehavior
             }
     }
 
-    // Проверка перед взятием — одна: вариант для уровня есть и предметы в сумке (PreparedQuests.Items — список «есть / нужно»). Нет —
-    // не берём, почему — в заметку строки
+    // Проверка перед взятием — одна, после ответа игры «можно взять»: вариант для уровня есть и предметы в сумке
+    // (PreparedQuests.Items — список «есть / нужно»). Нет — не берём, почему — в заметку строки
     private bool PreparedReady(BrainContext c, int id)
     {
-        _preparedWhy.Remove(id);
         // Взятый (камни могли уже уйти торговцу) — не проверяем
         if (PreparedOf(id) is not { } quest || PreparedQuests.Taken(quest, c.World.Quests) is not null)
             return true;

@@ -796,6 +796,22 @@ public class QuestBehaviorQueueTests
         Assert.Contains("не хватает: предмет 5292", _stopped);
     }
 
+    // Сегодня уже сделан (игра отвечает 21), камней нет — в итоге «не его время», а не «не хватает»
+    [Fact]
+    public void Prepared_game_refusal_wins_over_missing_items()
+    {
+        Prepared();
+        _actions.QuestCheckAnswers[50] = 21;
+        Add(50);
+
+        for (var i = 0; i < 8; i++)
+            Tick(1);
+
+        Assert.Null(Drive);
+        Assert.Contains("не его время", _stopped);
+        Assert.DoesNotContain("не хватает", _stopped);
+    }
+
     [Fact]
     public void Prepared_with_items_is_taken()
     {

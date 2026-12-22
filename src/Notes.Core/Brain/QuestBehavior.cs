@@ -1450,8 +1450,10 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private List<QuestInfo> Offers(BrainContext c)
     {
         var refused = new List<(QuestInfo Quest, uint Code)>();
-        var takeable = QuestOffers.Takeable(c.World, c.Executor.Control.Calls.QuestChecks, c.Settings.Quests, out var problem, refused,
-            _queueRun is null ? null : QueueOffers(c)) ?? [];
+        // Подготовленные квесты: сначала ответ игры «можно взять», потом сумка — сегодня недоступный квест камней не просит
+        _preparedWhy.Clear();
+        var takeable = (QuestOffers.Takeable(c.World, c.Executor.Control.Calls.QuestChecks, c.Settings.Quests, out var problem, refused,
+            _queueRun is null ? null : QueueOffers(c)) ?? []).Where(q => PreparedReady(c, q.Id)).ToList();
         if (problem is not null)
             c.Say("quest-check", $"Проверка «можно взять» не вышла ({problem}) — беру из списка игры", LogLevel.Warning, 60);
         // Что не даёт сама игра — по причинам; служебные без названия и уже взятые не показываем

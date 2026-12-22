@@ -55,6 +55,12 @@ public class PreparedViewTests
         Assert.Equal(PreparedTone.Good, State().Tone);
     }
 
+    // Квест сегодня уже сдан, камни ушли: «сейчас нельзя взять», а не «не хватает»
+    [Fact]
+    public void GameRefusal_BeforeMissingStones()
+        => Assert.Equal(new PreparedState("Сейчас нельзя взять: задание по расписанию — сейчас не его время", PreparedTone.Warn),
+            State(checks: new Dictionary<int, uint> { [50] = 21 }));
+
     [Fact]
     public void Running_ShowsBotNote()
     {

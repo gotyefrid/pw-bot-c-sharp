@@ -337,7 +337,7 @@ public sealed partial class QuestBehavior
     private List<QuestInfo> QueueOffers(BrainContext c)
     {
         var run = _queueRun!;
-        return run.Rank.Keys.Where(id => c.World.Quests?.Any(q => q.Id == id) != true && !run.Queue.IsStuck(id, c.Now) && PreparedReady(c, id))
+        return run.Rank.Keys.Where(id => c.World.Quests?.Any(q => q.Id == id) != true && !run.Queue.IsStuck(id, c.Now))
             .Select(id => Card(id)?.Quest).OfType<QuestInfo>().ToList();
     }
 
