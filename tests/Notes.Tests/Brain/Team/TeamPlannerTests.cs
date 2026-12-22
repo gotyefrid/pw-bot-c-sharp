@@ -261,7 +261,7 @@ public class TeamPlannerTests
     [Fact]
     public void Candidate_RankAndHold()
     {
-        var choice = TeamPlanner.Choose([M("Альфа", [S(Do, 1, timed: true), S(Take, 2) with { Queue = 1 }], journal: [1]), M("Бета")], queued: true);
+        var choice = TeamPlanner.Choose([M("Альфа", [S(Do, 1, timed: true) with { Queue = 0 }, S(Take, 2) with { Queue = 1 }], journal: [1]), M("Бета")], queued: true);
 
         Assert.True(choice.Queue[0].Hold);
         Assert.False(choice.Queue[1].Hold);
@@ -274,19 +274,18 @@ public class TeamPlannerTests
         => S(kind, quest, timed: timed) with { Queue = row, Link = link };
 
     [Fact]
-    public void Queue_Order_TimedFlushRowAlong()
+    public void Queue_Order_TimedFlushRow()
     {
-        var alpha = M("Альфа", [S(Take, 9), Q(Take, 2, row: 1), Q(Take, 1, row: 0), Q(TurnIn, 3, row: 2), Q(Do, 4, row: 3, timed: true)], journal: [3, 4])
+        var alpha = M("Альфа", [Q(Take, 2, row: 1), Q(Take, 1, row: 0), Q(TurnIn, 3, row: 2), Q(Do, 4, row: 3, timed: true)], journal: [3, 4])
             with { Flushing = true };
         var beta = M("Бета", [Q(Take, 1, row: 0)]);
 
         var choice = TeamPlanner.Choose([alpha, beta], queued: true);
 
-        Assert.Equal([4, 3, 1, 2, 9], choice.Queue.Select(c => c.Step.Quest));
-        Assert.Equal([TeamRow.Timed, TeamRow.Flush, TeamRow.Queued, TeamRow.Queued, TeamRow.Along], choice.Queue.Select(c => c.Row));
+        Assert.Equal([4, 3, 1, 2], choice.Queue.Select(c => c.Step.Quest));
+        Assert.Equal([TeamRow.Timed, TeamRow.Flush, TeamRow.Queued, TeamRow.Queued], choice.Queue.Select(c => c.Row));
         Assert.Equal("сдаём готовое, строка 3: у Альфа набралось 5", choice.Queue[1].Why);
         Assert.Equal("очередь, строка 1", choice.Queue[2].Why);
-        Assert.Equal("попутно, не из очереди", choice.Queue[4].Why);
     }
 
     // Отставший на звено: в строке раньше — его звено, остальные помогают (звено уже сдали)
@@ -351,6 +350,8 @@ public class TeamPlannerTests
         var full = TeamPlanner.Choose([M("Альфа", [Q(Take, 2, row: 0)]), M("Бета", refused: [(2, 4)])], queued: true);
         Assert.Null(full.Step);
         Assert.Equal([2], full.Blocked.Select(b => b.Root));
+        // Журнал полон, а готовое не из очереди бот не сдаёт — причина говорит, что делать
+        Assert.Contains("добавьте его готовые задания в очередь", full.Blocked[0].Why);
     }
 
     // У пятерых готово, у шестого цель не сделать (шаг не готов) — никто не сдаёт
@@ -408,23 +409,11 @@ public class TeamPlannerTests
     [Fact]
     public void Queue_Flush_TopRowFirst_RestNearest()
     {
-        var alpha = M("Альфа", [S(TurnIn, 9), Q(TurnIn, 3, row: 2), Q(TurnIn, 1, row: 0)], journal: [9, 3, 1]) with { Flushing = true };
+        var alpha = M("Альфа", [Q(TurnIn, 9, row: 3), Q(TurnIn, 3, row: 2), Q(TurnIn, 1, row: 0)], journal: [9, 3, 1]) with { Flushing = true };
 
         var choice = TeamPlanner.Choose([alpha, M("Бета")], queued: true);
 
         Assert.Equal([1, 9, 3], choice.Queue.Select(c => c.Step.Quest));
-    }
-
-    // Сдача не из очереди понятна по причине шага: чьё задание, что его нет в очереди и почему сдаём
-    [Fact]
-    public void Queue_Flush_OutsideQueue_SaysWhoseAndWhy()
-    {
-        var alpha = M("Альфа", [S(TurnIn, 9), Q(TurnIn, 1, row: 0)], journal: [9, 1]) with { Flushing = true };
-
-        var choice = TeamPlanner.Choose([alpha, M("Бета", [Q(TurnIn, 1, row: 0)], journal: [1])], queued: true);
-
-        Assert.Equal("сдаём готовое, строка 1: у Альфа набралось 5", choice.Queue[0].Why);
-        Assert.Equal("не из очереди — задание Альфа; сдаём заодно: у Альфа набралось 5 готовых", choice.Queue[1].Why);
     }
 
     [Fact]

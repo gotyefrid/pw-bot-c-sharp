@@ -242,7 +242,7 @@ public class TeamJsonTests
 
         var block = TeamJson.Build(View("Альфа", "Бета"), new TeamBoard(), T0, estimate: [Guess("Альфа"), Guess("Бета")], groupQueue: queue);
 
-        Assert.Equal([2, 5], block["queue"]!.Select(q => (int)q["quest"]!));
+        Assert.Equal([2], block["queue"]!.Select(q => (int)q["quest"]!));
         Assert.Equal(2, (int)block["step"]!["quest"]!);
         Assert.Equal("очередь, строка 1", (string)block["step"]!["why"]!);
     }

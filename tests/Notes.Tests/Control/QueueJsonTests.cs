@@ -186,18 +186,6 @@ public class QueueJsonTests
         Assert.Equal(("queued", "«Задание 10»: готово к сдаче"), ((string?)Row(0)["state"], (string?)Row(0)["why"]));
     }
 
-    // Задание не из очереди (сдача готового заодно) — странице нужно это знать
-    [Fact]
-    public void In_queue_by_row_or_link()
-    {
-        Add(2);
-        Add(10, chain: false);
-
-        Assert.True(QueueJson.InQueue(Facts(), 3));
-        Assert.True(QueueJson.InQueue(Facts(), 10));
-        Assert.False(QueueJson.InQueue(Facts(), 20));
-    }
-
     // Из игры (22.12): в боте «Любовь без памяти», а в игре — «Потерянная память» (текущее подзадание). Имя строки и текстов — как в
     // журнале игры, родитель — рядом
     [Fact]
@@ -249,5 +237,19 @@ public class QueueJsonTests
         var holds = QueueJson.Holders([Cell("queued", "готово к сдаче"), Cell("queued", "взято 3/10"), Cell("done", "сдал"), Cell("wait", "мал уровень"), null]);
 
         Assert.Equal([false, true, false, true, false], holds);
+    }
+
+    // «Взято, не в очереди»: готовые к сдаче — первыми и с пометкой (бот их не сдаст, пока их нет в очереди)
+    [Fact]
+    public void Taken_outside_ready_first()
+    {
+        var kill = new QuestInfo(30, "Волки", 0, QuestGoals.Kill, 100, [], []);
+        var talk = new QuestInfo(31, "Поговорить", 0, QuestGoals.Talk, 100, [], []);
+
+        var (_, taken) = QueueJson.Outside(Facts(), [], [kill, talk]);
+
+        Assert.Equal([31, 30], taken.Select(t => (int)t["id"]!));
+        Assert.True((bool?)taken[0]!["ready"]);
+        Assert.Null(taken[1]!["ready"]);
     }
 }

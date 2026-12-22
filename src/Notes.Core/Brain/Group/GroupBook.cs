@@ -234,7 +234,7 @@ public sealed class GroupBook
             if (group.AutoGather == on)
                 return new GroupChange(true, "Без перемен", [], id);
             group.AutoGather = on;
-            return Done(on ? $"Группа {id}: по окончании очереди — собирать новую автоматически" : $"Группа {id}: по окончании очереди — сдать готовое и встать",
+            return Done(on ? $"Группа {id}: по окончании очереди — собирать новую автоматически" : $"Группа {id}: по окончании очереди — встать",
                 [], id);
         }
     }

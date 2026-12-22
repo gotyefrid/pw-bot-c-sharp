@@ -463,10 +463,10 @@ public class TeamBoardTests
 
         var turnIn = new TeamBoard();
         turnIn.Step("1", [M("Альфа", [AtNpc(TurnIn, 1, 0)], journal: [1]), M("Бета", [AtNpc(TurnIn, 1, 0)], journal: [1])], Gather, T0, queue: 1);
-        QuestFacts Ready(string nick) => M(nick, [Q(Take, 4, row: 1), AtNpc(TurnIn, 3, null)], journal: [3]);
+        QuestFacts Ready(string nick) => M(nick, [Q(Take, 4, row: 1), AtNpc(TurnIn, 3, 2)], journal: [3]);
         var next = turnIn.Step("1", [Ready("Альфа"), Ready("Бета")], Gather, T0.AddSeconds(1), queue: 1)!;
         Assert.Equal((TurnIn, 3), (next.Step.Kind, next.Step.Quest));
-        // Начатый шаг держится до конца: «заодно» выбирается только для нового шага
+        // Начатый шаг держится до конца: «там же» выбирается только для нового шага
         Assert.Equal(3, turnIn.Step("1", [Ready("Альфа"), Ready("Бета")], Gather, T0.AddSeconds(2), queue: 1)!.Step.Quest);
     }
 

@@ -158,9 +158,6 @@ public static class QueueJson
         return part;
     }
 
-    /// <summary>Задание стоит в очереди — строкой или звеном строки (по сданному и взятому, как у бота).</summary>
-    public static bool InQueue(QueueFacts f, int id) => id != 0 && f.Queue.State.Rows.Any(r => (PathOf(f, r)?.Links ?? [r.Id]).Contains(id));
-
     /// <summary>Звенья строки по сданному и взятому — как у бота.</summary>
     public static QuestChain? PathOf(QueueFacts f, QuestQueueRow row)
         => row.Chain && f.Chains is { } chains ? chains.Path(row.Id, f.Class, new HashSet<int>(f.Done.Concat(f.Taken))) : null;
@@ -273,6 +270,8 @@ public static class QueueJson
     {
         var inQueue = f.Queue.State.Rows.SelectMany(r => PathOf(f, r)?.Links ?? [r.Id]).ToHashSet();
         var chosen = new HashSet<int>(f.Done.Concat(f.Taken));
+        // Взятое готово к сдаче: ход цели «готов…» или «поговорить» (считать нечего)
+        bool Ready(QuestInfo q) => f.Progress?.Invoke(q.Id)?.Contains("готов") == true || q.Goal == QuestGoals.Talk;
         JObject Item(QuestInfo q)
         {
             var item = new JObject { ["id"] = q.Id, ["name"] = Name(q), ["other"] = f.Elsewhere(q.Id) };
@@ -281,7 +280,15 @@ public static class QueueJson
             return item;
         }
         return (new JArray(available.Where(q => !inQueue.Contains(q.Id) && q.Name.Trim().Length > 0).GroupBy(q => q.Id).Select(g => Item(g.First()))),
-            new JArray(taken.Where(q => q.ParentId == 0 && !inQueue.Contains(q.Id)).Select(Item)));
+            // Готовые к сдаче — первыми и с пометкой: бот сдаёт только из очереди, их надо добавить
+            new JArray(taken.Where(q => q.ParentId == 0 && !inQueue.Contains(q.Id)).Select(q => (Quest: q, Ready: Ready(q)))
+                .OrderBy(x => x.Ready ? 0 : 1).Select(x =>
+                {
+                    var item = Item(x.Quest);
+                    if (x.Ready)
+                        item["ready"] = true;
+                    return item;
+                })));
     }
 
     // Название для текстов: взятое с подзаданиями — «Подзадание» (часть «Родитель»), как в журнале игры

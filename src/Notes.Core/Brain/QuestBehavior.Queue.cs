@@ -7,7 +7,7 @@ using Notes.Core.World;
 namespace Notes.Core.Brain;
 
 // Очередь игрока (QuestQueue) в «Выполнении квестов»: что делать, что сделано, что застряло, конец очереди и автосбор. Действует
-// всегда: пустая — сдать готовое и встать (или собрать новую по галке). В группе — очередь группы, одна на всех (GroupQueue): строка
+// всегда: пустая — сразу встать, ничего не сдавая (или собрать новую по галке); не из очереди бот ничего не делает и не сдаёт. В группе — очередь группы, одна на всех (GroupQueue): строка
 // закрывается, когда в ней никому больше нечего делать; конец очереди — стоп всей группы, сообщение одно
 public sealed partial class QuestBehavior
 {
@@ -346,6 +346,7 @@ public sealed partial class QuestBehavior
             var code = _refusedCodes.TryGetValue(id, out var refused) ? refused : (uint?)null;
             notes[row.Id] = run.Queue.Stuck.TryGetValue(id, out var stuck) && run.Queue.IsStuck(id, c.Now) ? $"застряло: {stuck.Why}"
                 : c.World.Quests?.Any(q => q.Id == id) == true ? $"{LinkTitle(id)} взято — жду"
+                : code is 4 or 5 ? $"{LinkTitle(id)}: {QuestRefusals.Text(code.Value, Card(id))} — сдайте готовое: бот сдаёт только из очереди, добавьте готовые задания в очередь"
                 : code is not (null or 15) ? $"{LinkTitle(id)}: {QuestRefusals.Text(code.Value, Card(id))}"
                 : path is { Side.Count: > 0 } ? $"ждёт выбора игрока: {string.Join(", ", path.Side.Select(LinkTitle))}"
                 : code is 15 ? $"{LinkTitle(id)}: {QuestRefusals.Text(15, Card(id))}"
@@ -374,7 +375,7 @@ public sealed partial class QuestBehavior
             return false;
         }
         // Галка «собирать по окончании» (у группы — своя, в groups.json) — новая очередь, если эта кончилась сама или была пуста при
-        // «Старт»; строки убрал игрок на ходу («Очистить», ✕) — сдать готовое и встать: он, скорее всего, составит свою. Собрать нечего —
+        // «Старт»; строки убрал игрок на ходу («Очистить», ✕) — встать: он, скорее всего, составит свою. Собрать нечего —
         // стоп, а не круг (собранное уже в очереди второй раз не берётся)
         var group = run.Group.Length > 0 && _team is not null ? run.Group : null;
         var auto = group is null ? c.Settings.Quests.AutoGather : _groups!.AutoGatherOf(group);
@@ -385,7 +386,8 @@ public sealed partial class QuestBehavior
             _team!.PublishFill(new MemberFill(c.World.Host.Name, c.World.Host.Level, CollectMine(c, quests)), c.Now);
         if (_queueIdleSince is null)
             (_queueIdleSince, _queueIdleVersion) = (c.Now, run.Version);
-        if (c.Now - _queueIdleSince < QueueIdleWait)
+        // Пустая очередь — встать сразу (ждать следующего звена нечего); с галкой автосбора — как обычно
+        if (c.Now - _queueIdleSince < QueueIdleWait && !(run.Queue.State.Rows.Count == 0 && !gathered))
         {
             Status = "очередь: смотрю, что дальше";
             return false;
@@ -426,9 +428,9 @@ public sealed partial class QuestBehavior
             (_queueIdleSince, Status) = (null, "очередь: собрал новую");
             return false;
         }
-        var text = byPlayer ? "Очередь убрана — готовое сдано, останавливаюсь" : QueueEnd(run.Queue, gathered, auto);
+        var text = byPlayer ? "Очередь убрана — останавливаюсь" : QueueEnd(run.Queue, gathered, auto);
         if (run.Group.Length > 0 && _team is not null)
-            return QueueEndGroup(c, run.Group, byPlayer ? "очередь группы убрана — готовое сдано, группа встаёт" : text, _queueHadRows && !byPlayer);
+            return QueueEndGroup(c, run.Group, byPlayer ? "очередь группы убрана — группа встаёт" : text, _queueHadRows && !byPlayer);
         // Одно сообщение на конец очереди; пустая при «Старт» или убрана игроком — без Telegram: он сам у окна
         if (_queueHadRows && !byPlayer)
             c.Alarm("quest-queue-end", text);
@@ -454,7 +456,7 @@ public sealed partial class QuestBehavior
         var text = rows.Count > 0
             ? $"Очередь: делать больше нечего (сделано строк {queue.DoneCount}); ждут: "
               + string.Join("; ", rows.Select(r => $"{ShownTitle(r.Id)} — {(notes.TryGetValue(r.Id, out var note) ? note : "делать нечего")}"))
-            : queue.DoneCount > 0 ? $"Очередь пройдена: сделано строк {queue.DoneCount}, готовое сдано"
+            : queue.DoneCount > 0 ? $"Очередь пройдена: сделано строк {queue.DoneCount}"
               + (queue.Dropped.Count > 0 ? $"; закрыты без не вернувшихся: {string.Join("; ", queue.Dropped)}" : "")
             : auto ? "Очередь пуста"
             : "Очередь пуста — добавьте квесты на странице заданий (вкладка «Очередь») или включите там «Собирать автоматически по окончании»";

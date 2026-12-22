@@ -73,8 +73,8 @@ public static class QuestPlanner
     /// персонаж уже побывал (игра это засчитала). <paramref name="skipped"/> — задание в списке «не брать» (само или родитель).
     /// <paramref name="urgent"/> — место задания среди важных (0 — первое), null — обычное: шаги важного
     /// и всё, без чего к нему не подойти, идут раньше остальных (кроме задания с лимитом, которое только что взяли).
-    /// <paramref name="queue"/> — очередь игрока (вместо <paramref name="urgent"/>): взятое не из очереди не делается (готовое —
-    /// сдаётся); главный шаг — у верхней строки, где есть что делать, по дороге к нему — готовый шаг другой строки или сдача, если крюк
+    /// <paramref name="queue"/> — очередь игрока (вместо <paramref name="urgent"/>): взятое не из очереди не делается и не сдаётся (даже
+    /// готовое); главный шаг — у верхней строки, где есть что делать, по дороге к нему — готовый шаг другой строки или сдача, если крюк
     /// не больше <see cref="AlongDetour"/> (взять задание с лимитом или дневное — только главным); готовых сдать <see cref="FlushTurnIns"/>
     /// и больше — сдать все. Взятое из очереди с лимитом — первым.
     /// </summary>
@@ -91,24 +91,19 @@ public static class QuestPlanner
         // Задания из «не брать» и те из них, что уже выполнены
         var skips = new HashSet<int>();
         var spare = new HashSet<int>();
-        // Очередь: задания не из неё, которые делаются только попутно
-        var alongOnly = new HashSet<int>();
         // Действует подзадание: у задания из подзаданий своей цели нет; следующее после сдачи бывает и у родителя
         foreach (var q in journal)
         {
             var c = card(q.Id);
             var done = Done(w, q, c, reached);
             var work = q.Goal == QuestGoals.Parts ? [] : Work(w, q, c, done, taken: null, notes);
-            // Не из очереди: не делаем, а готовое (осталось только сдать — и «поговорить») сдаём
-            if (queue is not null && queue.Rank(q) is null && (q.Goal == QuestGoals.Parts || work.Any(n => n.Kind != QuestStepKind.TurnIn)))
+            // Не из очереди — не делаем и не сдаём, даже готовое (решение владельца): бот делает только очередь
+            if (queue is not null && queue.Rank(q) is null)
             {
                 if (q.Goal != QuestGoals.Parts)
-                    notes.Add($"{Title(q)}: не в очереди — не делаю");
+                    notes.Add($"{Title(q)}: не в очереди — не делаю и не сдаю");
                 continue;
             }
-            // «Поговорить» не из очереди (цели нет — сдать и есть дело) — только попутно: к его NPC отдельно не ходим
-            if (queue is not null && queue.Rank(q) is null && !done)
-                alongOnly.Add(q.Id);
             if (skipped?.Invoke(q) == true && skips.Add(q.Id) && done)
                 spare.Add(q.Id);
             nodes.AddRange(work);
@@ -145,7 +140,7 @@ public static class QuestPlanner
                 nodes.AddRange(Work(w, q, c, done: false, taken: take, notes));
         }
 
-        var steps = Order(nodes, card, places, from, notes, skips, spare, queue?.Rank ?? urgent, queue, alongOnly, out var flushing);
+        var steps = Order(nodes, card, places, from, notes, skips, spare, queue?.Rank ?? urgent, queue, out var flushing);
         return new QuestPlan(steps, notes) { Flushing = flushing };
     }
 
@@ -199,7 +194,7 @@ public static class QuestPlanner
     // Ближайший следующий шаг из тех, что можно делать; взятое задание с лимитом — его шаги подряд; важные задания — раньше остальных
     private static List<QuestPlanStep> Order(List<Node> nodes, Func<int, QuestCard?> card,
         Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, Position from, List<string> notes, HashSet<int> skips, HashSet<int> spare,
-        Func<QuestInfo, int?>? urgent, QueueOrder? queue, HashSet<int> alongOnly, out bool flushing)
+        Func<QuestInfo, int?>? urgent, QueueOrder? queue, out bool flushing)
     {
         flushing = queue?.Flushing == true;
         // Место в очереди важных у шага важного задания и у шагов, без которых к нему не подойти (After — цепочка назад)
@@ -229,9 +224,6 @@ public static class QuestPlanner
         while (done.Count < nodes.Count)
         {
             var ready = nodes.Where(n => !done.Contains(n) && (n.After is null || done.Contains(n.After))).ToList();
-            // Остались только попутные, а пути, по которому они были бы попутно, нет — их не делаем
-            if (ready.All(n => alongOnly.Contains(n.Quest.Id)))
-                break;
             var rushing = rush is not null && ready.Any(n => n.Quest.Id == rush.Quest.Id);
             if (rushing)
                 ready = ready.Where(n => n.Quest.Id == rush!.Quest.Id).ToList();
@@ -246,7 +238,7 @@ public static class QuestPlanner
             var best = ranked.First();
             if (queue is not null && !rushing)
             {
-                best = Queued(ranked, rank, queue, alongOnly, here, ref flush);
+                best = Queued(ranked, rank, queue, here, ref flush);
                 if (steps.Count == 0)
                     flushing = flush;
             }
@@ -278,12 +270,11 @@ public static class QuestPlanner
 
     // Шаг по очереди: готовых сдать FlushTurnIns и больше (не отложенных; чужое на другой карте не в счёт) — сначала готовое верхней
     // строки, дальше ближайшие, пока не сдадим все; иначе главный — ближайший шаг верхней строки, где есть что делать, а по дороге к нему — ближайший готовый шаг с
-    // крюком не больше AlongDetour (взять с лимитом или дневное — нет). Строк с делом нет — ближайший из остального (сдать готовое);
-    // «поговорить» не из очереди (alongOnly) — только попутно: не в счёт готовых и не «из остального»
+    // крюком не больше AlongDetour (взять с лимитом или дневное — нет). Шагов не из очереди в плане нет (их не делаем и не сдаём)
     private static (Node Node, QuestPlace? Place, float? Distance) Queued(List<(Node Node, QuestPlace? Place, float? Distance)> ranked,
-        Dictionary<Node, int> rank, QueueOrder queue, HashSet<int> alongOnly, Position here, ref bool flush)
+        Dictionary<Node, int> rank, QueueOrder queue, Position here, ref bool flush)
     {
-        var turnIns = ranked.Where(x => x.Node.Kind == QuestStepKind.TurnIn && queue.Hold?.Invoke(x.Node.Quest) != true && !alongOnly.Contains(x.Node.Quest.Id)
+        var turnIns = ranked.Where(x => x.Node.Kind == QuestStepKind.TurnIn && queue.Hold?.Invoke(x.Node.Quest) != true
                                         && (rank.ContainsKey(x.Node) || x.Place is not ({ Door: not null } or { NoDoor: true }))).ToList();
         flush = turnIns.Count > 0 && (flush || turnIns.Count >= FlushTurnIns);
         // Сдаём все готовые: готовое верхней строки (самой верхней из тех, где есть шаг) — первым, остальные — ближайшие
@@ -294,7 +285,7 @@ public static class QuestPlanner
             return turnIns.FirstOrDefault(x => rank.TryGetValue(x.Node, out var r) && r == first) is { Node: not null } head ? head : turnIns[0];
         }
         if (ranked.Where(x => rank.ContainsKey(x.Node)).ToList() is not { Count: > 0 } queued)
-            return ranked.First(x => !alongOnly.Contains(x.Node.Quest.Id));
+            return ranked.First();
         var top = queued.Min(x => rank[x.Node]);
         var main = queued.First(x => rank[x.Node] == top);
         // Взятое с лимитом (ранг −1) — без попутного: время идёт

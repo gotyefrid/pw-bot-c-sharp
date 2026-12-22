@@ -43,7 +43,7 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
     public IReadOnlyList<QuestHint> Hints { get; init; } = [];
 
     /// <summary>
-    /// Очередь игрока (<see cref="QuestQueue"/>): бот-одиночка делает только её (пустая — сдать готовое и встать). null — очереди нет.
+    /// Очередь игрока (<see cref="QuestQueue"/>): бот-одиночка делает только её (пустая — сразу встать). null — очереди нет.
     /// </summary>
     public QuestQueue? Queue { get; init; }
 

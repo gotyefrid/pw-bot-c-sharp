@@ -299,7 +299,7 @@ public sealed class TeamBoard
             }
             else
             {
-                // Прошлый шаг у NPC закончен — взять и сдать там же всё из очереди и сдать готовое; прошлый шаг «выполнить» закончен —
+                // Прошлый шаг у NPC закончен — взять и сдать там же всё из очереди; прошлый шаг «выполнить» закончен —
                 // добить другое задание очереди на тех же мобах, а потом сдавать: задания на одних мобах — за один поход
                 var next = queue is null || same is not null || task is null ? top
                     : task.Step.Kind == QuestStepKind.Do ? SameMobs(choice!, task.Mobs, top)

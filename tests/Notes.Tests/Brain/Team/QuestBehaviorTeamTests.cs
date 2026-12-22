@@ -918,8 +918,8 @@ public class QuestBehaviorTeamTests
         for (var i = 0; i < 12; i++)
             Round(1);
 
-        Assert.Equal("Очередь пройдена: сделано строк 1, готовое сдано", _team.Stopped("1"));
-        Assert.Equal(["Группа 1: Очередь пройдена: сделано строк 1, готовое сдано"], _alerts);
+        Assert.Equal("Очередь пройдена: сделано строк 1", _team.Stopped("1"));
+        Assert.Equal(["Группа 1: Очередь пройдена: сделано строк 1"], _alerts);
         foreach (var m in new[] { alpha, beta })
             Assert.Contains(m.Log, e => e.Message.Contains("Группа 1: Очередь пройдена") && e.Message.Contains("бот остановлен"));
     }

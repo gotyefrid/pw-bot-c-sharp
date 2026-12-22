@@ -93,7 +93,7 @@ internal static class QuestQueueCommands
                 tab.Settings.Quests.AutoGather = on;
                 tab.SettingsChangedOutside();
             }
-            return on ? "По окончании очереди — собирать новую автоматически" : "По окончании очереди — сдать готовое и остановиться";
+            return on ? "По окончании очереди — собирать новую автоматически" : "По окончании очереди — остановиться";
         }
 
         var reply = QuestQueueCommand.Run(request, queue, links, Title, Known, DateTime.UtcNow, Gather, Auto);

@@ -28,7 +28,7 @@ public sealed record TeamStep(QuestStepKind Kind, int Quest, string Title, int R
     /// <summary>Номер карты места <see cref="At"/> (подземелье, основной мир); null — не знаем: на карте участника.</summary>
     public int? Map { get; init; }
 
-    /// <summary>Место задания в очереди группы (0 — верхняя строка); null — не из очереди (попутное) или очереди нет.</summary>
+    /// <summary>Место задания в очереди группы (0 — верхняя строка); null — очереди нет.</summary>
     public int? Queue { get; init; }
 
     /// <summary>Каким по счёту звеном цепочки строки идёт задание (0 — первое): в строке раньше — самое раннее звено, отставший догоняет.</summary>
@@ -99,13 +99,12 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
 
     /// <summary>
     /// Прикидка по очереди группы (бот стоит, а план — по прежним правилам): шагам — место в очереди (<paramref name="places"/>, по
-    /// заданию или его верхнему); не из очереди остаётся только «сдать» — готовое бот сдаст.
+    /// заданию или его верхнему); не из очереди бот ничего не делает и не сдаёт — таких шагов нет.
     /// </summary>
     public QuestFacts ByQueue(IReadOnlyDictionary<int, (int Row, int Link)> places)
         => this with
         {
-            Steps = Steps.Select(s => places.TryGetValue(s.Quest, out var p) || places.TryGetValue(s.Root, out p) ? s with { Queue = p.Row, Link = p.Link }
-                    : s.Kind == QuestStepKind.TurnIn ? s : null)
+            Steps = Steps.Select(s => places.TryGetValue(s.Quest, out var p) || places.TryGetValue(s.Root, out p) ? s with { Queue = p.Row, Link = p.Link } : null)
                 .OfType<TeamStep>().ToList(),
         };
 

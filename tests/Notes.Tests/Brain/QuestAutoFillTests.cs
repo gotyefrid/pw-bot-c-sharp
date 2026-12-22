@@ -126,4 +126,15 @@ public class QuestAutoFillTests
         Assert.Equal("Собрать нечего; не взяты: мал уровень — 1, в «не брать» — 1, у участников разное — 1",
             QuestAutoFill.Text(new QuestGather(DateTime.UtcNow, 0, fill.Skipped)));
     }
+
+    // Готовые к сдаче взятые — выше прочих: бот сдаёт только из очереди
+    [Fact]
+    public void Ready_taken_go_first()
+    {
+        var plan = new QuestPlan([new QuestPlanStep(QuestStepKind.Take, Q(1), null, ""), new QuestPlanStep(QuestStepKind.TurnIn, Q(5), null, "")], []);
+
+        var fill = QuestAutoFill.Fill(plan, _ => null, Chain, new HashSet<int>(), _ => null);
+
+        Assert.Equal([5, 1], fill.Rows.Select(r => r.Id));
+    }
 }

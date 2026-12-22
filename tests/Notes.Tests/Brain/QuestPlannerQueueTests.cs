@@ -68,11 +68,12 @@ public class QuestPlannerQueueTests
         var main = Kill(1, Way);
         var ready = Enumerable.Range(10, 5).Select(id => Kill(id, Far, done: 5, award: Back)).ToList();
 
-        var steps = Steps(ready.Prepend(main), [], new() { [1] = 0 });
+        var rank = new Dictionary<int, int> { [1] = 0, [10] = 1, [11] = 2, [12] = 3, [13] = 4, [14] = 5 };
+        var steps = Steps(ready.Prepend(main), [], rank);
 
         Assert.All(steps.Take(5), s => Assert.StartsWith("сдать", s));
         // Четыре готовых — сначала главное (сдавать их — в обратную сторону)
-        Assert.Equal("«З1»: убить", Steps(ready.Take(4).Prepend(main), [], new() { [1] = 0 })[0]);
+        Assert.Equal("«З1»: убить", Steps(ready.Take(4).Prepend(main), [], rank)[0]);
     }
 
     [Fact]
@@ -105,22 +106,25 @@ public class QuestPlannerQueueTests
     }
 
     [Fact]
-    public void Taken_quest_out_of_queue_is_not_done_but_ready_one_is_handed_in()
+    // Решение владельца (22.12): не из очереди бот не делает и не сдаёт — даже готовое
+    public void Taken_quest_out_of_queue_is_neither_done_nor_handed_in()
     {
         var main = Kill(1, Far);
 
         Assert.DoesNotContain("«З2»: убить", Steps([main, Kill(2, Near)], [], new() { [1] = 0 }));
-        Assert.Contains("сдать «З3»", Steps([main, Kill(3, Near, done: 5)], [], new() { [1] = 0 }));
+        Assert.DoesNotContain("сдать «З3»", Steps([main, Kill(3, Near, done: 5)], [], new() { [1] = 0 }));
+        // Пять готовых не из очереди — не «5 готовых»: сдавать не идёт
+        Assert.Equal(["«З1»: убить"], Steps(Enumerable.Range(10, 5).Select(id => Kill(id, Near, done: 5)).Prepend(main), [], new() { [1] = 0 }).Take(1));
     }
 
-    // Пять готовых: первой сдаётся верхняя строка очереди (хоть она и дальше), не из очереди — после строк
+    // Пять готовых: первой сдаётся верхняя строка очереди (хоть она и дальше)
     [Fact]
     public void Flush_hands_in_top_row_first()
     {
         var top = Kill(1, Far, done: 5, award: Way);
-        var outside = Enumerable.Range(10, 4).Select(id => Kill(id, Far, done: 5)).ToList();
+        var others = Enumerable.Range(10, 4).Select(id => Kill(id, Far, done: 5)).ToList();
 
-        var steps = Steps(outside.Prepend(top), [], new() { [1] = 0 });
+        var steps = Steps(others.Prepend(top), [], new() { [1] = 0, [10] = 1, [11] = 2, [12] = 3, [13] = 4 });
 
         Assert.Equal("сдать «З1»", steps[0]);
         Assert.All(steps.Skip(1).Take(4), s => Assert.StartsWith("сдать", s));
@@ -135,7 +139,7 @@ public class QuestPlannerQueueTests
         var near = Kill(3, Far, done: 5);
         var more = Enumerable.Range(10, 2).Select(id => Kill(id, Far, done: 5, award: Back)).ToList();
 
-        var steps = Steps(more.Prepend(near).Prepend(far).Prepend(top), [], new() { [1] = 0, [2] = 1, [3] = 2 });
+        var steps = Steps(more.Prepend(near).Prepend(far).Prepend(top), [], new() { [1] = 0, [2] = 1, [3] = 2, [10] = 3, [11] = 4 });
 
         Assert.Equal(["сдать «З1»", "сдать «З3»"], steps.Take(2));
     }

@@ -13,7 +13,7 @@ namespace Notes.Core.Brain.Team;
 public static class TeamView
 {
     /// <summary>Очередь группы пуста — что будет при «Старт».</summary>
-    public const string EmptyQueue = "очередь группы пуста — после «Старт» группа сдаст готовое и встанет";
+    public const string EmptyQueue = "очередь группы пуста — после «Старт» группа сразу встанет, ничего не сдавая";
 
     /// <summary>Очередь есть, а шага по ней прикидка не нашла.</summary>
     public const string NothingInQueue = "по очереди группе делать нечего";

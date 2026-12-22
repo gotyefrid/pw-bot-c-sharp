@@ -80,7 +80,8 @@ public static class QuestAutoFill
         var skipped = new List<QuestSkip>();
         var covered = new HashSet<int>(inQueue);
         var seen = new HashSet<int>();
-        foreach (var step in plan.Steps)
+        // Готовые к сдаче взятые — выше прочих: бот сдаёт только из очереди
+        foreach (var step in plan.Steps.OrderBy(s => s.Kind == QuestStepKind.TurnIn ? 0 : 1))
         {
             var quest = step.Quest.ParentId != 0 && parent(step.Quest.ParentId) is { } top ? top : step.Quest;
             if (!seen.Add(quest.Id) || covered.Contains(quest.Id))

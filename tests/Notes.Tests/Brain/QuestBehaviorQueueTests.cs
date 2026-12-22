@@ -526,6 +526,8 @@ public class QuestBehaviorQueueTests
         var ready = new[] { Killed(11, NearNpc) }.Concat(Enumerable.Range(12, 4).Select(id => Killed(id, BackNpc))).ToList();
         _world.Quests = [Moths(), .. ready];
         Add(1204);
+        foreach (var q in ready)
+            Add(q.Id);
 
         Tick();
         Tick(1.1);
@@ -563,7 +565,7 @@ public class QuestBehaviorQueueTests
         Assert.StartsWith("Очередь: делать больше нечего", _stopped);
     }
 
-    // Пустая очередь при «Старт» (галки нет): бот задания сам не берёт, готовое сдал бы, встаёт с понятным текстом; Telegram — нет
+    // Пустая очередь при «Старт» (галки нет): бот задания сам не берёт, встаёт с понятным текстом; Telegram — нет
     [Fact]
     public void Empty_queue_does_not_take_quests_and_stops_with_hint()
     {
@@ -577,17 +579,17 @@ public class QuestBehaviorQueueTests
         Assert.Empty(_alerts);
     }
 
-    // Пустая очередь, готовое к сдаче не из очереди: сначала сдать, потом встать
+    // Решение владельца (22.12): пустая очередь, а в журнале готовое не из очереди — встать сразу, ничего не сдавая
     [Fact]
-    public void Empty_queue_hands_in_ready_first()
+    public void Empty_queue_stops_at_once_without_handing_in()
     {
         _world.Quests = [Killed(11, Elder)];
 
         Tick();
         Tick();
 
-        Assert.Contains("(150,0; 0,0; h 0,0)", Drive);
-        Assert.Null(_stopped);
+        Assert.Null(Drive);
+        Assert.StartsWith("Очередь пуста", _stopped);
     }
 
     // Галка «собирать по окончании»: очередь пуста — собрал новую по плану и пошёл делать
@@ -640,12 +642,12 @@ public class QuestBehaviorQueueTests
         for (var i = 0; i < 8; i++)
             Tick(1);
 
-        Assert.Equal("Очередь убрана — готовое сдано, останавливаюсь", _stopped);
+        Assert.Equal("Очередь убрана — останавливаюсь", _stopped);
         Assert.Null(_queue.Gathered);
         Assert.Empty(_alerts);
     }
 
-    // Ночной запуск: пустая при «Старт», галка — бот собрал; игрок «Очистил» на ходу — сдать готовое и встать, а не собирать снова
+    // Ночной запуск: пустая при «Старт», галка — бот собрал; игрок «Очистил» на ходу — встать, а не собирать снова
     [Fact]
     public void Started_empty_with_auto_gather_then_cleared_by_player_stops()
     {
@@ -660,7 +662,7 @@ public class QuestBehaviorQueueTests
         for (var i = 0; i < 8; i++)
             Tick(1);
 
-        Assert.Equal("Очередь убрана — готовое сдано, останавливаюсь", _stopped);
+        Assert.Equal("Очередь убрана — останавливаюсь", _stopped);
         Assert.Same(first, _queue.Gathered);
         Assert.Empty(_alerts);
     }

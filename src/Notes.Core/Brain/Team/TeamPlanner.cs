@@ -16,13 +16,11 @@ public enum TeamRow
     Common,
     /// <summary>Кому-то игра его ещё не даёт: не сданы предыдущие (код 15).</summary>
     Ahead,
-    // Дальше — порядок группы с очередью (Timed, Flush, Queued, Along); строки выше Ahead у неё не бывает
+    // Дальше — порядок группы с очередью (Timed, Flush, Queued); строки выше Ahead у неё не бывает
     /// <summary>Очередь: у кого-то набралось 5 готовых — сдаём то, что готово у всех, у кого оно есть.</summary>
     Flush,
     /// <summary>Очередь: звено строки (<see cref="TeamCandidate.Rank"/> — место строки).</summary>
     Queued,
-    /// <summary>Очередь: не из неё — только когда по очереди группе делать нечего.</summary>
-    Along,
 }
 
 /// <summary>Какие задания делает группа — настройка группы «Задания группы» (в groups.json).</summary>
@@ -178,8 +176,8 @@ public sealed record TeamChoice(IReadOnlyList<TeamCandidate> Queue, IReadOnlyLis
 /// кому мал уровень (код 7) — задание не берём (решение владельца: младшему оно скоро понадобится — растим младших). Внутри строки — шаг первого по группе участника, которому он нужен, по порядку его плана.
 /// «Задания группы» (<see cref="TeamScope"/>) отсеивают не общие — кроме строк «идёт время» и заданий, которые
 /// группа уже начала (<c>started</c>): их доводим до конца, даже если кому-то NPC не дал.
-/// С очередью группы (<c>queued</c>) порядок другой: идёт время → 5 готовых у кого-то → место в очереди (строка, раньше — ранее звено) →
-/// попутное; отсева нет — кому игра задание уже не даст, тот помогает. Группа делает всё вместе: кто-то из тех, кому задание нужно,
+/// С очередью группы (<c>queued</c>) порядок другой: идёт время → 5 готовых у кого-то → место в очереди (строка, раньше — ранее звено);
+/// не из очереди в планах участников шагов нет; отсева нет — кому игра задание уже не даст, тот помогает. Группа делает всё вместе: кто-то из тех, кому задание нужно,
 /// сейчас не может — оно отложено у всех (<see cref="TeamChoice.Blocked"/>).
 /// </summary>
 public static class TeamPlanner
@@ -187,7 +185,7 @@ public static class TeamPlanner
     // Коды проверки игры «можно взять» (QuestRefusals): журнал полон, уже сдано, мал уровень, уровень выше, не сданы предыдущие
     private const uint JournalFull = 4, JournalFull2 = 5, Handed = 6, YoungLevel = 7, OldLevel = 8, NotYet = 15;
 
-    /// <param name="queued">У группы очередь: порядок — идёт время, 5 готовых, место в очереди, попутное; «Задания группы» и «мал уровень»
+    /// <param name="queued">У группы очередь: порядок — идёт время, 5 готовых, место в очереди; «Задания группы» и «мал уровень»
     /// строку не отсеивают (они — для автосбора), младший помогает.</param>
     public static TeamChoice Choose(IReadOnlyList<QuestFacts> members, TeamScope scope = TeamScope.Any, IReadOnlyCollection<int>? started = null,
         bool queued = false)
@@ -204,6 +202,9 @@ public static class TeamPlanner
         foreach (var root in members.SelectMany(m => m.Steps).Select(s => s.Root).Distinct())
         {
             var all = members.Select(m => m.StepOf(root)).ToList();
+            // С очередью — только её строки: задание не из очереди группа не делает и не сдаёт
+            if (queued && all.All(s => s?.Queue is null))
+                continue;
             // Очередь группы — всё вместе: кто-то из тех, кому задание нужно, сейчас не может — откладываем у всех, идём к следующей строке
             if (queued && Unable(members, all, root) is { Count: > 0 } unable)
             {
@@ -244,12 +245,8 @@ public static class TeamPlanner
                 (row, why) = (TeamRow.Timed, "идёт время задания");
             else if (queued)
                 (row, why) = earliest.Kind == QuestStepKind.TurnIn && members.Where(m => m.Flushing).Select(m => m.Nick).ToList() is { Count: > 0 } flush
-                    ? (TeamRow.Flush, place is { } at
-                        ? $"сдаём готовое, строка {at + 1}: у {string.Join(", ", flush)} набралось {QuestPlanner.FlushTurnIns}"
-                        // Не из очереди: чьё задание и почему его сдаём — иначе непонятно, откуда шаг
-                        : $"не из очереди — задание {string.Join(", ", needers)}; сдаём заодно: у {string.Join(", ", flush)} набралось {QuestPlanner.FlushTurnIns} готовых")
-                    : place is { } p ? (TeamRow.Queued, $"очередь, строка {p + 1}" + (needers.Count == members.Count ? "" : $"; нужно: {string.Join(", ", needers)}"))
-                    : (TeamRow.Along, "попутно, не из очереди");
+                    ? (TeamRow.Flush, $"сдаём готовое, строка {(place ?? 0) + 1}: у {string.Join(", ", flush)} набралось {QuestPlanner.FlushTurnIns}")
+                    : (TeamRow.Queued, $"очередь, строка {(place ?? 0) + 1}" + (needers.Count == members.Count ? "" : $"; нужно: {string.Join(", ", needers)}"));
             else if (earliest.Kind == QuestStepKind.Take && Who(YoungLevel) is { Count: > 0 } young)
             {
                 notTaken.Add($"{step.Title}: не по уровню для {string.Join(", ", young)}");
@@ -320,7 +317,7 @@ public static class TeamPlanner
             else if (s is null && m.Refused.TryGetValue(root, out var code) && code is not (QuestRefusals.Allowed or 3)
                      && (code == YoungLevel || !QuestRefusals.NotFor(code))
                      && !(code == NotYet && place is not null && m.Steps.Any(o => o.Queue == place && o.Link < link)))
-                unable.Add(($"{m.Nick}: {QuestRefusals.Text(code)}", false));
+                unable.Add(($"{m.Nick}: {QuestRefusals.Text(code)}" + (code is JournalFull or JournalFull2 ? " — добавьте его готовые задания в очередь, бот сдаёт только из очереди" : ""), false));
         }
         return unable;
     }
