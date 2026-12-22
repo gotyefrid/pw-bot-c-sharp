@@ -21,6 +21,9 @@ public sealed partial class QuestBehavior
         public IReadOnlyDictionary<int, int> LinkAt { get; init; } = new Dictionary<int, int>();
         public string Group { get; init; } = "";
         public int Version { get; init; }
+        // По какой правке игрока и по каким строкам (номера заданий по порядку) посчитаны места
+        public int Edits { get; init; }
+        public IReadOnlyList<int> RowIds { get; init; } = [];
         public IReadOnlyCollection<int> Held { get; init; } = [];
         // Группа: место строки, которую держу, → моё первое несделанное звено (номер в цепочке и задание) — по нему дотягивают отставшего
         public IReadOnlyDictionary<int, (int Link, int Quest)> Links { get; init; } = new Dictionary<int, (int Link, int Quest)>();
@@ -196,7 +199,7 @@ public sealed partial class QuestBehavior
             _handed.Remove(gone);
         // Строк нет (пройдена, очищена, пуста при «Старт») — очередь всё равно действует: бот сдаёт готовое и встаёт (QueueIdle), а не
         // берёт задания сам
-        _queueRun = new QueueRun(queue, rank, rows) { LinkAt = linkAt, Group = group, Version = state.Version, Held = held, Links = at, Choices = choices };
+        _queueRun = new QueueRun(queue, rank, rows) { LinkAt = linkAt, Group = group, Version = state.Version, Edits = state.Edits, RowIds = state.Rows.Select(r => r.Id).ToList(), Held = held, Links = at, Choices = choices };
         // Провалено — только если задания сейчас нет в журнале: отметка «провалено» остаётся в списке сданных и после того, как его взяли снова
         // Игра даёт взять снова — не застряло: возьмёт заново (в группе остальные помогут и подождут); в группе не даёт — он помогает
         foreach (var failed in w.QuestsDone?.Where(d => group.Length == 0 && d.Failed && rank.ContainsKey(d.Id) && !taken.Contains(d.Id) && !queue.IsStuck(d.Id, c.Now)

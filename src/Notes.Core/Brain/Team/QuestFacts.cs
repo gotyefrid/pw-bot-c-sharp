@@ -109,6 +109,30 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// </summary>
     public IReadOnlyDictionary<int, string> Choices { get; init; } = new Dictionary<int, string>();
 
+    /// <summary>По какой правке очереди игроком посчитаны места (<see cref="QuestQueueState.Edits"/>); null — не знаем.</summary>
+    public int? Edits { get; init; }
+
+    /// <summary>Строки очереди (номера заданий по порядку), по которым посчитаны места <see cref="TeamStep.Queue"/>; null — не знаем.</summary>
+    public IReadOnlyList<int>? RowIds { get; init; }
+
+    /// <summary>
+    /// Те же факты с местами по строкам <paramref name="rows"/> (очередь сейчас): окна считают места в разное время, и после закрытой или
+    /// перенесённой строки у одного место 1 — это уже другая строка. Строки больше нет — нет и её шагов.
+    /// </summary>
+    public QuestFacts InRows(IReadOnlyList<int> rows)
+    {
+        if (RowIds is not { } was || was.SequenceEqual(rows))
+            return this;
+        var now = was.Select((id, i) => (Was: i, Now: rows.ToList().IndexOf(id))).Where(x => x.Now >= 0).ToDictionary(x => x.Was, x => x.Now);
+        return this with
+        {
+            RowIds = rows,
+            Steps = Steps.Where(s => s.Queue is not { } q || now.ContainsKey(q)).Select(s => s.Queue is { } q ? s with { Queue = now[q] } : s).ToList(),
+            Links = Links?.Where(l => now.ContainsKey(l.Key)).ToDictionary(l => now[l.Key], l => l.Value),
+            Choices = Choices.Where(c => now.ContainsKey(c.Key)).ToDictionary(c => now[c.Key], c => c.Value),
+        };
+    }
+
     /// <summary>
     /// Задания, которые игра ему не даст никогда, хотя по коду не видно (культивация: ступень не ниже нужной, <see cref="QuestRefusals.Never"/>).
     /// </summary>

@@ -35,6 +35,8 @@ public partial class QuestBehaviorTeamTests
         public HashSet<(string Nick, int Quest)> Refuses { get; } = [];
         /// <summary>Перед ходом персонажа (номер хода с 0).</summary>
         public Action<int, Member>? Before { get; set; }
+        /// <summary>Окно NPC открывается не позже чем через столько секунд после «привет».</summary>
+        public double DialogDelay { get; set; } = 2;
         public double Next(double max) => random.NextDouble() * max;
         public string Text => string.Join(", ", Handed.Select(h => $"{h.Nick} {h.Quest}")) + $"\nшаги: {string.Join(" → ", Steps)}";
     }
@@ -87,7 +89,7 @@ public partial class QuestBehaviorTeamTests
                 m.Brain.Tick(w.Snapshot());
                 foreach (var call in m.Actions.Calls.Skip(seen[m]).ToList())
                     if (call == "npc-hello")
-                        events.Add((w.Time.AddSeconds(run.Next(2)), () => w.NpcDialogOpen = true));
+                        events.Add((w.Time.AddSeconds(run.Next(run.DialogDelay)), () => w.NpcDialogOpen = true));
                     else if (call == "npc-back")
                         w.NpcDialogOpen = false;
                     else if (call.StartsWith("return-task ") && int.Parse(call.Split(' ')[1]) is var id && !run.Refuses.Contains((w.Name, id)))
@@ -252,5 +254,53 @@ public partial class QuestBehaviorTeamTests
         Play(run, new Reply(6), () => queue.State.Rows.Count == 0);
 
         AssertTogether(run, 1301, 1311);
+    }
+
+    // Три готовые строки, 1 и 3 у одного NPC: сдали первую — там же третью, потом вторую. Первую бот закрывает, пока сдают третью, — это
+    // не правка игрока, группа не разделяется
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    [InlineData(6)]
+    [InlineData(7)]
+    [InlineData(8)]
+    public void Queue_Group_TurnIn_ThreeRows_TwoAtSameNpc(int seed)
+    {
+        var run = new HandIn(new Random(seed)) { DialogDelay = 3.9 };
+        var queue = HandInGroup(run, [(1300, Elder), (1310, Keeper), (1320, Elder)]);
+        Play(run, new Reply(6), () => queue.State.Rows.Count == 0);
+
+        AssertTogether(run, 1300, 1320, 1310);
+    }
+
+    // Порядок поменял игрок посреди сдачи — группа сразу идёт к новой верхней, потом досдаёт первую
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void Queue_Group_TurnIn_PlayerReorders_GoesToNewTopAtOnce(int seed)
+    {
+        var run = new HandIn(new Random(seed));
+        var queue = HandInGroup(run, [(1300, Elder), (1310, Keeper)]);
+        DateTime? moved = null;
+        TimeSpan? turned = null;
+        run.Before = (_, m) =>
+        {
+            if (moved is null && run.Handed.Count > 0)
+            {
+                moved = m.World.Time;
+                queue.First(1310, r => [r.Id], n => $"задание {n}");
+            }
+            if (moved is { } at && turned is null && _team.Current("1")?.Step.Quest == 1310)
+                turned = m.World.Time - at;
+        };
+        Play(run, new Reply(6), () => queue.State.Rows.Count == 0);
+
+        Assert.True(turned <= TimeSpan.FromSeconds(1), $"{turned}\n{Story(run)}");
+        Assert.True(run.Steps.SequenceEqual([1300, 1310, 1300]), Story(run));
+        Assert.Equal(12, run.Handed.Count);
     }
 }

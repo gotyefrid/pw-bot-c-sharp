@@ -15,6 +15,12 @@ public sealed record QuestQueueRow(int Id, bool Chain);
 public sealed record QuestQueueState(IReadOnlyList<QuestQueueRow> Rows, int Version)
 {
     public static readonly QuestQueueState Empty = new([], 0);
+
+    /// <summary>
+    /// Счётчик правок состава и порядка: добавить, убрать, перенести, повторить, очистить (автосбор — тоже). Строку, которую бот сделал и
+    /// закрыл сам, не считает: по нему группа бросает начатый шаг и выбирает заново.
+    /// </summary>
+    public int Edits { get; init; }
 }
 
 /// <summary>«Повторить» или «сделать первым»: номер команды (растёт) и с каких звеньев снять отсрочки.</summary>
@@ -234,7 +240,7 @@ public sealed class QuestQueue
             if (!State.Rows.Contains(row))
                 return;
             Interlocked.Increment(ref _done);
-            Set(State.Rows.Where(r => r != row).ToList());
+            Set(State.Rows.Where(r => r != row).ToList(), edit: false);
             _emptiedByPlayer = false;
         }
     }
@@ -257,7 +263,8 @@ public sealed class QuestQueue
         Volatile.Write(ref _retried, new QuestRetry(Retried.Serial + 1, ids.ToList()));
     }
 
-    private void Set(IReadOnlyList<QuestQueueRow> rows) => Volatile.Write(ref _state, new QuestQueueState(rows, State.Version + 1));
+    private void Set(IReadOnlyList<QuestQueueRow> rows, bool edit = true)
+        => Volatile.Write(ref _state, new QuestQueueState(rows, State.Version + 1) { Edits = State.Edits + (edit ? 1 : 0) });
 
     private static string Plural(int n) => (n % 10, n % 100) switch
     {

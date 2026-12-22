@@ -128,4 +128,31 @@ public class QuestQueueTests
         Assert.Same(queues.OfCharacter("comeback146", "Персонаж"), queues.OfCharacter("comeback146", "персонаж "));
         Assert.NotSame(queues.OfCharacter("comeback146", "Персонаж"), queues.OfCharacter("comeback136", "Персонаж"));
     }
+
+    // Правки игрока считаются отдельно: строку, которую бот сделал и закрыл сам, группа не примет за правку
+    [Fact]
+    public void Edits_count_player_changes_not_completed_rows()
+    {
+        Func<QuestQueueRow, IReadOnlyList<int>> self = r => [r.Id];
+        Func<int, string> title = n => $"задание {n}";
+        var queue = new QuestQueue();
+        var was = queue.State.Edits;
+        void Edited(Action edit)
+        {
+            edit();
+            Assert.Equal(++was, queue.State.Edits);
+        }
+        foreach (var id in new[] { 1, 2, 3 })
+            Edited(() => queue.Add(id, chain: false, self, title));
+        Edited(() => queue.Move(3, 1, self, title));
+        Edited(() => queue.First(2, self, title));
+        Edited(() => queue.Retry(2, self, title));
+        Edited(() => queue.Remove(3, self, title));
+
+        var version = queue.State.Version;
+        queue.Complete(new QuestQueueRow(2, false));
+
+        Assert.Equal((was, version + 1), (queue.State.Edits, queue.State.Version));
+        Edited(() => queue.Clear());
+    }
 }

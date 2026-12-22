@@ -1110,7 +1110,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         var facts = QuestFacts.Of(c.World, Firsts(plan), s => CanDo(c, s), _refusedCodes, held,
             TeamCard, Status ?? _doing,
             run is null ? null : q => QueueLink(c, q) is { } link ? (run.Rank[link], run.LinkAt[link]) : null)
-            with { Digging = _mineId, Errand = c.Errand, Fighting = c.Fight.Phase == FightPhase.Fighting, Flushing = run is not null && _flushing, Rows = run?.Held ?? [], Links = run?.Links,
+            with { Digging = _mineId, Errand = c.Errand, Fighting = c.Fight.Phase == FightPhase.Fighting, Flushing = run is not null && _flushing, Rows = run?.Held ?? [], Links = run?.Links, Edits = run?.Edits, RowIds = run?.RowIds,
                 Choices = run?.Choices ?? new Dictionary<int, string>() };
         // Журнал сменился после плана (сдал или взял у NPC, план — на следующем ходу): шаги старого плана с новым журналом врут — сданное
         // выглядит «сдать, а не может», и группа откладывала строку у всех и уходила к другой, пока остальные ещё не сдали. Шаги и
@@ -1143,8 +1143,10 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         if (run is not null)
             foreach (var gone in absent.Where(a => _team.Last(a.Nick) is not { Rows.Count: 0 }))
                 _groups.LeaveNotice(gone.Nick, c.Now);
+        // Очередь — какая она сейчас: места участников, посчитанные по прошлому порядку, табло переведёт само
+        var queue = run?.Queue.State;
         var task = _team.Step(group, members, _groups.GatherRadiusOf(group), c.Now, absent, TimeSpan.FromMinutes(_groups.WaitMinutesOf(group)),
-            _groups.ScopeOf(group), run?.Queue.State.Version);
+            _groups.ScopeOf(group), queue?.Edits, queue?.Rows.Select(r => r.Id).ToList());
         Defer(c, group);
         // Счётчики у группы встали второй раз — строка очереди застряла (помечает один участник), группа идёт к следующей
         foreach (var stalled in _team.TakeStalled(group))

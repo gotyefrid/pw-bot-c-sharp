@@ -627,4 +627,52 @@ public class TeamBoardTests
         Assert.Equal(1, Alone(1, bad("Альфа"))!.Step.Quest);
         Assert.Equal(1, Alone(2, ok("Альфа"))!.Step.Quest);
     }
+
+    // Игрок поменял строки местами, а Бета (говорит с NPC) места ещё не пересчитал: группа идёт к новой верхней, его старые места правку
+    // не гасят
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Queue_PlayerEdit_MateStillByOldOrder_NewTop(bool firstBehind)
+    {
+        var board = new TeamBoard();
+        var far = new Position(500, 0, 0);
+        QuestFacts F(string nick, int edits, params int[] rows) => M(nick, rows.Select((r, i) => S(TurnIn, r) with { Queue = i, At = r == 1 ? Spot : far }).ToArray(), journal: rows)
+            with { Edits = edits, RowIds = rows };
+        TeamTask? Both(double at, QuestFacts a, QuestFacts b, int queue, params int[] rows)
+            => board.Step("1", firstBehind ? [b, a] : [a, b], Gather, T0.AddSeconds(at), queue: queue, rows: rows);
+        Assert.Equal(1, Both(0, F("Альфа", 1, 1, 2), F("Бета", 1, 1, 2), 1, 1, 2)!.Step.Quest);
+
+        Assert.Equal(2, Both(1, F("Альфа", 2, 2, 1), F("Бета", 1, 1, 2), 2, 2, 1)!.Step.Quest);
+        Assert.Equal(2, Both(2, F("Альфа", 2, 2, 1), F("Бета", 2, 2, 1), 2, 2, 1)!.Step.Quest);
+    }
+
+    // Новую верхнюю строку игрока считают не все сразу: посчитал последний — группа идёт к ней, правка не теряется
+    [Fact]
+    public void Queue_PlayerAddsTop_StepsLater_NewTop()
+    {
+        var board = new TeamBoard();
+        QuestFacts F(string nick, int edits, params int[] rows) => M(nick, rows.Select((r, i) => S(TurnIn, r) with { Queue = i, At = new Position(500 * r, 0, 0) }).ToArray(), journal: [1, 2, 3])
+            with { Edits = edits, RowIds = rows };
+        TeamTask? Both(double at, QuestFacts a, QuestFacts b, int queue, params int[] rows) => board.Step("1", [a, b], Gather, T0.AddSeconds(at), queue: queue, rows: rows);
+        Both(0, F("Альфа", 1, 1, 2), F("Бета", 1, 1, 2), 1, 1, 2);
+        Assert.Equal(1, Both(1, F("Альфа", 1, 1, 2), F("Бета", 1, 1, 2), 2, 3, 1, 2)!.Step.Quest);
+        // Бета по новому порядку ещё не считал: строку 3 без него не начинаем
+        Assert.Equal(1, Both(2, F("Альфа", 2, 3, 1, 2), F("Бета", 1, 1, 2), 2, 3, 1, 2)!.Step.Quest);
+        Assert.Equal(3, Both(3, F("Альфа", 2, 3, 1, 2), F("Бета", 2, 3, 1, 2), 2, 3, 1, 2)!.Step.Quest);
+    }
+
+    // Строку закрыл бот — не правка: начатый шаг держим, хотя у Беты места ещё по прежним строкам
+    [Fact]
+    public void Queue_RowClosedByBot_StepKept()
+    {
+        var board = new TeamBoard();
+        QuestFacts F(string nick, params int[] rows) => M(nick, rows.Where(r => r != 1).Select(r => S(TurnIn, r) with { Queue = Array.IndexOf(rows, r), At = r == 2 ? Spot : Npc }).ToArray(), journal: [2, 3])
+            with { Edits = 1, RowIds = rows };
+        board.Step("1", [F("Альфа", 3, 2), F("Бета", 3, 2)], Gather, T0, queue: 1, rows: [3, 2]);
+        var third = board.Step("1", [F("Альфа", 2, 3), F("Бета", 1, 2, 3)], Gather, T0.AddSeconds(1), queue: 1, rows: [2, 3])!;
+
+        Assert.Equal((3, T0), (third.Step.Quest, third.Since));
+        Assert.Equal(1, third.Step.Queue);
+    }
 }
