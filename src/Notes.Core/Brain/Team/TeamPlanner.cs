@@ -188,6 +188,8 @@ public static class TeamPlanner
         var waiting = new HashSet<int>();
         var tooYoung = new HashSet<int>();
         var tooYoungText = new List<string>();
+        // Верхняя строка очереди, где у кого-то есть шаг
+        var top = members.SelectMany(m => m.Steps).Min(s => s.Queue);
         foreach (var root in members.SelectMany(m => m.Steps).Select(s => s.Root).Distinct())
         {
             var all = members.Select(m => m.StepOf(root)).ToList();
@@ -247,8 +249,8 @@ public static class TeamPlanner
             else
                 (row, why) = (TeamRow.Common, needers.Count == members.Count ? "общее" : $"нужно: {string.Join(", ", needers)}");
 
-            // Сдача готового — тоже по месту в очереди: верхняя строка первой, не из очереди — после
-            var rank = row is TeamRow.Queued or TeamRow.Flush ? place ?? int.MaxValue : 0;
+            // Сдача готового: верхняя строка очереди — первой, остальные — ближайшие (порядок плана участника)
+            var rank = row == TeamRow.Queued ? place ?? 0 : row == TeamRow.Flush ? place == top ? 0 : 1 : 0;
             var candidate = new TeamCandidate(row, step, members[owner].Nick, why, Roles(members, step)) { Rank = rank, Hold = row == TeamRow.Timed };
             var link = row == TeamRow.Queued ? members.SelectMany(m => m.Steps).Where(s => s.Root == root && s.Queue == place).Min(s => s.Link) : 0;
             queue.Add((candidate, rank, link, owner, IndexOf(members[owner].Steps, step)));

@@ -276,8 +276,8 @@ public static class QuestPlanner
         return steps;
     }
 
-    // Шаг по очереди: готовых сдать FlushTurnIns и больше (не отложенных; чужое на другой карте не в счёт) — сдача верхней строки (не
-    // из очереди — после строк; при равных — ближайшая), пока не сдадим все; иначе главный — ближайший шаг верхней строки, где есть что делать, а по дороге к нему — ближайший готовый шаг с
+    // Шаг по очереди: готовых сдать FlushTurnIns и больше (не отложенных; чужое на другой карте не в счёт) — сначала готовое верхней
+    // строки, дальше ближайшие, пока не сдадим все; иначе главный — ближайший шаг верхней строки, где есть что делать, а по дороге к нему — ближайший готовый шаг с
     // крюком не больше AlongDetour (взять с лимитом или дневное — нет). Строк с делом нет — ближайший из остального (сдать готовое);
     // «поговорить» не из очереди (alongOnly) — только попутно: не в счёт готовых и не «из остального»
     private static (Node Node, QuestPlace? Place, float? Distance) Queued(List<(Node Node, QuestPlace? Place, float? Distance)> ranked,
@@ -286,9 +286,13 @@ public static class QuestPlanner
         var turnIns = ranked.Where(x => x.Node.Kind == QuestStepKind.TurnIn && queue.Hold?.Invoke(x.Node.Quest) != true && !alongOnly.Contains(x.Node.Quest.Id)
                                         && (rank.ContainsKey(x.Node) || x.Place is not ({ Door: not null } or { NoDoor: true }))).ToList();
         flush = turnIns.Count > 0 && (flush || turnIns.Count >= FlushTurnIns);
-        // Сдаём все готовые: сначала строки очереди по месту (верхняя — первой), не из очереди — после; при равных — ближайшая
+        // Сдаём все готовые: готовое верхней строки (самой верхней из тех, где есть шаг) — первым, остальные — ближайшие
         if (flush)
-            return turnIns.OrderBy(x => rank.TryGetValue(x.Node, out var r) ? r : int.MaxValue).First();
+        {
+            // Верхняя строка плана — по всем шагам (и уже поставленным): её готовое сдано — дальше только ближайшие
+            var first = rank.Values.Where(r => r >= 0).DefaultIfEmpty(int.MaxValue).Min();
+            return turnIns.FirstOrDefault(x => rank.TryGetValue(x.Node, out var r) && r == first) is { Node: not null } head ? head : turnIns[0];
+        }
         if (ranked.Where(x => rank.ContainsKey(x.Node)).ToList() is not { Count: > 0 } queued)
             return ranked.First(x => !alongOnly.Contains(x.Node.Quest.Id));
         var top = queued.Min(x => rank[x.Node]);

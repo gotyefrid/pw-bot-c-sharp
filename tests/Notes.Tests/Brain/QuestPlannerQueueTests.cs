@@ -125,4 +125,18 @@ public class QuestPlannerQueueTests
         Assert.Equal("сдать «З1»", steps[0]);
         Assert.All(steps.Skip(1).Take(4), s => Assert.StartsWith("сдать", s));
     }
+
+    // Пять готовых: после верхней строки — ближайшие, а не по номерам строк (иначе гоняет через карту)
+    [Fact]
+    public void Flush_after_top_row_goes_nearest_not_by_row()
+    {
+        var top = Kill(1, Far, done: 5, award: Way);
+        var far = Kill(2, Far, done: 5, award: Back);
+        var near = Kill(3, Far, done: 5);
+        var more = Enumerable.Range(10, 2).Select(id => Kill(id, Far, done: 5, award: Back)).ToList();
+
+        var steps = Steps(more.Prepend(near).Prepend(far).Prepend(top), [], new() { [1] = 0, [2] = 1, [3] = 2 });
+
+        Assert.Equal(["сдать «З1»", "сдать «З3»"], steps.Take(2));
+    }
 }

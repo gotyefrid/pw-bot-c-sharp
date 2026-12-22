@@ -338,16 +338,16 @@ public class TeamPlannerTests
         Assert.Equal("Альфа нужен, Бета помогает (мал уровень)", Roles(choice.Step));
     }
 
-    // Из игры (22.12): «сдаём готовое» начали с задания не из очереди, хотя верхняя строка тоже была готова. Сдача — по месту в очереди,
-    // не из очереди — после неё
+    // Из игры (22.12): «сдаём готовое» начали с задания не из очереди, хотя верхняя строка тоже была готова. Верхняя строка — первой,
+    // остальные — ближайшие (порядок плана, в нём ближние раньше)
     [Fact]
-    public void Queue_Flush_QueueRowsFirstByPlace()
+    public void Queue_Flush_TopRowFirst_RestNearest()
     {
         var alpha = M("Альфа", [S(TurnIn, 9), Q(TurnIn, 3, row: 2), Q(TurnIn, 1, row: 0)], journal: [9, 3, 1]) with { Flushing = true };
 
         var choice = TeamPlanner.Choose([alpha, M("Бета")], queued: true);
 
-        Assert.Equal([1, 3, 9], choice.Queue.Select(c => c.Step.Quest));
+        Assert.Equal([1, 9, 3], choice.Queue.Select(c => c.Step.Quest));
     }
 
     // Сдача не из очереди понятна по причине шага: чьё задание, что его нет в очереди и почему сдаём
