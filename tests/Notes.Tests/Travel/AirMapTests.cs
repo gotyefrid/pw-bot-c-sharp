@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Linq;
 using System.Reflection;
+using Notes.Core.GameFiles;
 using Notes.Core.Travel;
 using Xunit;
 
@@ -58,6 +59,34 @@ public class AirMapTests
         var canopy = AirMap.Build(0, 0, (_, _) => 200, [Bricks.Box(200, 200, 210, 210, 210, 212)]);
         Assert.False(canopy.Free(205, 207.2f, 205));
         Assert.True(canopy.Free(205, 206.5f, 205));
+    }
+
+    [Fact]
+    public void CellIsSolidExactlyWhenBodyAtAnyFeetInItTouchesBody()
+    {
+        // Кирпичи решаются по восьмушкам 2×2×2: ответ тот же, что по каждой клетке — коробка всех мест тела с ногами в клетке
+        // (полуширина 0,5 + 0,5, от ног до роста 2,1) задевает тело с запасом 0,5. Наклонные, тонкие и мелкие тела, земля ровная
+        var rnd = new Random(3);
+        float R(float a, float b) => a + (float)rnd.NextDouble() * (b - a);
+        var bodies = Enumerable.Range(0, 60).Select(i =>
+        {
+            float x = R(100, 140), y = R(100, 140), h = R(200, 215);
+            return i % 3 == 0 ? Bricks.Ramp(x, y, h, x + R(1, 8), y + R(1, 8), h + R(0, 3), h + R(0, 6))
+                : Bricks.Box(x, y, h, x + R(0.05f, 4), y + R(0.05f, 4), h + R(0.05f, 3), i % 3 == 1 ? BrushKind.Tree : BrushKind.Model);
+        }).ToArray();
+        var map = AirMap.Build(0, 0, (_, _) => 200, bodies);
+        var free = 0;
+        for (var x = 96; x < 146; x++)
+            for (var y = 96; y < 146; y++)
+                for (var z = 198; z < 225; z++)
+                {
+                    float px = x + 0.5f, ph = z + 0.5f, py = y + 0.5f;
+                    var solid = ph < 200 + AirMap.GroundGap
+                                || bodies.Any(b => b.Overlap(px, ph + 1.05f, py, 1, 1.55f, AirMap.Gap) >= 0);
+                    Assert.True(map.Free(px, ph, py) == !solid, $"клетка ({x} {y} h {z})");
+                    free += solid ? 0 : 1;
+                }
+        Assert.InRange(free, 10_000, 60_000);
     }
 
     [Fact]

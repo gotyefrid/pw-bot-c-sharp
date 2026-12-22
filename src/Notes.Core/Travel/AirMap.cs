@@ -240,13 +240,34 @@ public sealed class AirMap
                 {
                     var floor = heights.Max(ix + x, iy + y) + GroundGap;
                     for (var z = 0; z < Brick; z++)
-                    {
-                        float px = MinX + ix + x + 0.5f, ph = Low + iz + z + 0.5f, py = MinY + iy + y + 0.5f;
-                        var solid = ph < floor;
-                        for (var k = 0; k < touching.Count && !solid; k++)
-                            solid = Touch(touching[k], px, ph, py, 0.5f) >= 0;
-                        if (solid)
+                        if (Low + iz + z + 0.5f < floor)
                             bits |= 1UL << Voxel(x, z, y);
+                }
+            // Тела — по восьмушкам кирпича 2×2×2: восьмушка не задета (или задета вся) — её клетки решены разом, иначе — по клетке.
+            // Ответ тот же, что по клетке сразу (клетка внутри восьмушки), а клеток с телом в кирпиче обычно мало
+            foreach (var b in touching)
+                for (var o = 0; o < 8; o++)
+                {
+                    int ox = (o & 1) * 2, oz = (o >> 1 & 1) * 2, oy = (o >> 2 & 1) * 2;
+                    var mask = 0UL;
+                    for (var c = 0; c < 8; c++)
+                        mask |= 1UL << Voxel(ox + (c & 1), oz + (c >> 1 & 1), oy + (c >> 2 & 1));
+                    if ((bits & mask) == mask)
+                        continue;
+                    var all = Touch(b, MinX + ix + ox + 1, Low + iz + oz + 1, MinY + iy + oy + 1, 1);
+                    if (all < 0)
+                        continue;
+                    if (all > 0)
+                    {
+                        bits |= mask;
+                        continue;
+                    }
+                    for (var c = 0; c < 8; c++)
+                    {
+                        int x = ox + (c & 1), z = oz + (c >> 1 & 1), y = oy + (c >> 2 & 1);
+                        var bit = 1UL << Voxel(x, z, y);
+                        if ((bits & bit) == 0 && Touch(b, MinX + ix + x + 0.5f, Low + iz + z + 0.5f, MinY + iy + y + 0.5f, 0.5f) >= 0)
+                            bits |= bit;
                     }
                 }
             _state[node] = bits == 0 ? Cell.Free : bits == ulong.MaxValue ? Cell.Solid : Cell.Bits;
