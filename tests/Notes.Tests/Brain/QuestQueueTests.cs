@@ -1,0 +1,122 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Notes.Core.Brain;
+using Notes.Core.Control;
+using Xunit;
+
+namespace Notes.Tests.Brain;
+
+/// <summary>Очередь заданий: добавить, повтор, поглощение цепочкой, перенос, версия, застрявшее.</summary>
+public class QuestQueueTests
+{
+    private readonly QuestQueue _queue = new();
+
+    // Цепочка 1 → 2 → 3; остальные задания — одиночные
+    private static IReadOnlyList<int> Links(QuestQueueRow row) => row.Chain && row.Id is >= 1 and <= 3 ? [1, 2, 3] : [row.Id];
+
+    private static string Title(int id) => $"«{id}»";
+
+    private int[] Rows => _queue.State.Rows.Select(r => r.Id).ToArray();
+
+    [Fact]
+    public void Add_appends_and_raises_version()
+    {
+        _queue.Add(10, false, Links, Title);
+        var version = _queue.State.Version;
+        _queue.Add(20, false, Links, Title);
+
+        Assert.Equal([10, 20], Rows);
+        Assert.True(_queue.State.Version > version);
+    }
+
+    [Fact]
+    public void Same_quest_twice_is_refused_with_its_row()
+    {
+        _queue.Add(10, false, Links, Title);
+        _queue.Add(1, true, Links, Title);
+
+        Assert.Contains("строка 1", Assert.Throws<ControlException>(() => _queue.Add(10, false, Links, Title)).Message);
+        // Звено цепочки отдельной строкой — тоже уже в очереди
+        Assert.Contains("строка 2", Assert.Throws<ControlException>(() => _queue.Add(2, false, Links, Title)).Message);
+    }
+
+    [Fact]
+    public void Chain_absorbs_rows_of_its_links()
+    {
+        _queue.Add(2, false, Links, Title);
+        _queue.Add(10, false, Links, Title);
+
+        var done = _queue.Add(3, true, Links, Title);
+
+        Assert.Equal([10, 3], Rows);
+        Assert.Contains("убраны строки: «2»", done);
+    }
+
+    [Fact]
+    public void Move_puts_row_before_other_or_to_end()
+    {
+        foreach (var id in new[] { 10, 20, 30 })
+            _queue.Add(id, false, Links, Title);
+
+        _queue.Move(30, 10, Links, Title);
+        Assert.Equal([30, 10, 20], Rows);
+        _queue.Move(30, null, Links, Title);
+        Assert.Equal([10, 20, 30], Rows);
+    }
+
+    [Fact]
+    public void Link_of_chain_is_not_a_row()
+    {
+        _queue.Add(1, true, Links, Title);
+
+        Assert.Contains("звено строки 1", Assert.Throws<ControlException>(() => _queue.Remove(2, Links, Title)).Message);
+        Assert.Contains("нет в очереди", Assert.Throws<ControlException>(() => _queue.Remove(99, Links, Title)).Message);
+    }
+
+    [Fact]
+    public void Stuck_retries_in_five_minutes_and_after_third_time_only_by_retry()
+    {
+        var now = new DateTime(2026, 12, 22, 12, 0, 0, DateTimeKind.Utc);
+        _queue.Add(10, false, Links, Title);
+
+        _queue.MarkStuck(10, "не дойти", now);
+        Assert.True(_queue.IsStuck(10, now.AddMinutes(4)));
+        Assert.False(_queue.IsStuck(10, now.AddMinutes(5)));
+        _queue.MarkStuck(10, "не дойти", now);
+        var third = _queue.MarkStuck(10, "не дойти", now);
+        Assert.Null(third.Until);
+        Assert.True(_queue.IsStuck(10, now.AddHours(1)));
+
+        _queue.Retry(10, Links, Title);
+        Assert.False(_queue.IsStuck(10, now));
+        Assert.Equal([10], _queue.Retried.Ids);
+    }
+
+    [Fact]
+    public void First_moves_up_and_releases_links()
+    {
+        var now = DateTime.UtcNow;
+        _queue.Add(10, false, Links, Title);
+        _queue.Add(1, true, Links, Title);
+        _queue.MarkStuck(2, "NPC не дал", now);
+
+        _queue.First(1, Links, Title);
+
+        Assert.Equal([1, 10], Rows);
+        Assert.False(_queue.IsStuck(2, now));
+        Assert.Equal([1, 2, 3], _queue.Retried.Ids);
+    }
+
+    [Fact]
+    public void Complete_removes_row_and_counts()
+    {
+        _queue.Add(10, false, Links, Title);
+        _queue.Add(20, false, Links, Title);
+
+        _queue.Complete(new QuestQueueRow(10, false));
+
+        Assert.Equal([20], Rows);
+        Assert.Equal(1, _queue.DoneCount);
+    }
+}

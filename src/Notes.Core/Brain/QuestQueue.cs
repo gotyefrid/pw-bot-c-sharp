@@ -1,0 +1,232 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using Notes.Core.Control;
+using Notes.Core.World;
+
+namespace Notes.Core.Brain;
+
+/// <summary>Строка очереди заданий: задание (номер) и «вся цепочка» (<see cref="Chain"/>) или «только этот».</summary>
+public sealed record QuestQueueRow(int Id, bool Chain);
+
+/// <summary>Снимок очереди: строки по порядку и номер версии (растёт с каждой правкой — бот по нему пересчитывает план).</summary>
+public sealed record QuestQueueState(IReadOnlyList<QuestQueueRow> Rows, int Version)
+{
+    public static readonly QuestQueueState Empty = new([], 0);
+}
+
+/// <summary>Звено застряло: почему, когда повтор (null — только по «Повторить») и сколько раз уже застревало.</summary>
+public sealed record QuestStuck(string Why, DateTime? Until, int Tries);
+
+/// <summary>
+/// Очередь заданий персонажа, которую собирает игрок: бот делает только то, что в ней, сверху вниз (попутное — по дороге). Строки
+/// меняются целиком (<see cref="State"/>), звенья цепочек не хранятся — их каждый раз считает <see cref="QuestChains.Path"/> по сданным,
+/// поэтому состав строки сам меняется по мере сдачи. Рядом — что застряло (по номеру звена), заметки бота по строкам («ждёт выбора
+/// игрока», «ждёт уровня») и счётчик сделанного: их видят страница и агент. Живёт, пока открыто окно (<see cref="QuestQueues.Shared"/>):
+/// переживает «Стоп → Старт», перезапуск окна — нет.
+/// </summary>
+public sealed class QuestQueue
+{
+    /// <summary>Застряло столько раз — дальше только по «Повторить».</summary>
+    public const int StuckTries = 3;
+
+    /// <summary>Застрявшее звено бот пробует снова через столько.</summary>
+    public static readonly TimeSpan StuckRetry = TimeSpan.FromMinutes(5);
+
+    private readonly object _gate = new();
+    private QuestQueueState _state = QuestQueueState.Empty;
+    private readonly ConcurrentDictionary<int, QuestStuck> _stuck = new();
+    private readonly ConcurrentDictionary<int, byte> _doneOnce = new();
+    private IReadOnlyDictionary<int, string> _notes = new Dictionary<int, string>();
+    private int _done;
+    private (int Serial, IReadOnlyCollection<int> Ids) _retried = (0, []);
+
+    public QuestQueueState State => Volatile.Read(ref _state);
+
+    /// <summary>Сколько строк сделано (строка уходит из очереди).</summary>
+    public int DoneCount => Volatile.Read(ref _done);
+
+    /// <summary>Застрявшие звенья: номер → почему и до когда.</summary>
+    public IReadOnlyDictionary<int, QuestStuck> Stuck => _stuck;
+
+    /// <summary>Звено застряло и время повтора ещё не пришло (или повтор только по «Повторить»).</summary>
+    public bool IsStuck(int id, DateTime now) => _stuck.TryGetValue(id, out var s) && (s.Until is null || now < s.Until);
+
+    /// <summary>Звено застряло ещё раз: повтор через <see cref="StuckRetry"/>, с <see cref="StuckTries"/>-го раза — только по «Повторить».</summary>
+    public QuestStuck MarkStuck(int id, string why, DateTime now)
+        => _stuck.AddOrUpdate(id, _ => new QuestStuck(why, now + StuckRetry, 1),
+            (_, was) => was.Tries + 1 is var tries && tries >= StuckTries ? new QuestStuck(why, null, tries) : new QuestStuck(why, now + StuckRetry, tries));
+
+    /// <summary>Заметки бота по строкам (номер строки → почему ждёт); подменяются целиком.</summary>
+    public IReadOnlyDictionary<int, string> Notes { get => Volatile.Read(ref _notes); set => Volatile.Write(ref _notes, value); }
+
+    /// <summary>
+    /// Задания, сделанные «по журналу» (повторяемые и дневные игра в сданные не пишет; на сервере без списка сданных — все): бот видел
+    /// их в журнале, потом их не стало.
+    /// </summary>
+    public bool DoneOnce(int id) => _doneOnce.ContainsKey(id);
+
+    public void MarkDoneOnce(int id) => _doneOnce[id] = 0;
+
+    /// <summary>
+    /// «Повторить» и «сделать первым»: с каких звеньев снять отсрочки бота. Serial растёт с каждой командой — бот по нему видит новую.
+    /// </summary>
+    public (int Serial, IReadOnlyCollection<int> Ids) Retried => _retried;
+
+    /// <summary>
+    /// Добавить строку в конец. Задание уже в очереди (все звенья новой строки уже есть в других строках) — отказ с номером строки.
+    /// Строки, все звенья которых входят в новую, ею поглощаются (убираются). <paramref name="links"/> — звенья строки сейчас.
+    /// </summary>
+    public string Add(int id, bool chain, Func<QuestQueueRow, IReadOnlyList<int>> links, Func<int, string> title)
+    {
+        lock (_gate)
+        {
+            var row = new QuestQueueRow(id, chain);
+            var mine = links(row);
+            var rows = State.Rows;
+            var have = rows.SelectMany(links).ToHashSet();
+            if (mine.All(have.Contains))
+            {
+                var at = rows.Select((r, i) => (r, i)).First(x => links(x.r).Contains(id));
+                throw new ControlException($"{title(id)} уже в очереди: строка {at.i + 1} ({title(at.r.Id)})");
+            }
+            var eaten = rows.Where(r => links(r).All(mine.Contains)).ToList();
+            Set(rows.Except(eaten).Append(row).ToList());
+            var what = chain ? $"цепочка {title(id)} ({mine.Count} {Plural(mine.Count)})" : title(id);
+            return $"В очередь: {what}" + (eaten.Count > 0 ? $"; вошли в неё и убраны строки: {string.Join(", ", eaten.Select(r => title(r.Id)))}" : "");
+        }
+    }
+
+    /// <summary>Убрать строку задания <paramref name="id"/>. Задание — звено чужой строки — отказ: убрать можно только строку.</summary>
+    public string Remove(int id, Func<QuestQueueRow, IReadOnlyList<int>> links, Func<int, string> title)
+    {
+        lock (_gate)
+        {
+            var row = Row(id, links, title);
+            Set(State.Rows.Where(r => r != row).ToList());
+            return $"Убрано из очереди: {title(row.Id)}";
+        }
+    }
+
+    /// <summary>
+    /// Перенести строку задания <paramref name="id"/> перед строкой задания <paramref name="before"/> (null — в конец): «перед каким», а
+    /// не номер места, — две открытые страницы не испортят порядок.
+    /// </summary>
+    public string Move(int id, int? before, Func<QuestQueueRow, IReadOnlyList<int>> links, Func<int, string> title)
+    {
+        lock (_gate)
+        {
+            var row = Row(id, links, title);
+            var rest = State.Rows.Where(r => r != row).ToList();
+            var at = rest.Count;
+            if (before is { } other)
+            {
+                var target = Row(other, links, title);
+                if (target == row)
+                    return $"Порядок не изменился: {title(row.Id)}";
+                at = rest.IndexOf(target);
+            }
+            rest.Insert(at, row);
+            Set(rest);
+            return before is null ? $"В конец очереди: {title(row.Id)}" : $"{title(row.Id)} — перед {title(before.Value)}";
+        }
+    }
+
+    /// <summary>Сделать первым: строка наверх, с её звеньев сняты отсрочки (застрявшее — сразу снова).</summary>
+    public string First(int id, Func<QuestQueueRow, IReadOnlyList<int>> links, Func<int, string> title)
+    {
+        lock (_gate)
+        {
+            var row = Row(id, links, title);
+            Release(links(row));
+            Set(State.Rows.Where(r => r != row).Prepend(row).ToList());
+            return $"Первым в очереди: {title(row.Id)}";
+        }
+    }
+
+    /// <summary>«Повторить»: застрявшие звенья строки — снова в работу.</summary>
+    public string Retry(int id, Func<QuestQueueRow, IReadOnlyList<int>> links, Func<int, string> title)
+    {
+        lock (_gate)
+        {
+            var row = Row(id, links, title);
+            Release(links(row));
+            Set(State.Rows.ToList());
+            return $"Повторить: {title(row.Id)}";
+        }
+    }
+
+    /// <summary>Очистить очередь (сделанное и застрявшее — тоже).</summary>
+    public string Clear()
+    {
+        lock (_gate)
+        {
+            _stuck.Clear();
+            Notes = new Dictionary<int, string>();
+            Set([]);
+            return "Очередь очищена";
+        }
+    }
+
+    /// <summary>Строка сделана (бот): уходит из очереди, счётчик сделанного растёт.</summary>
+    public void Complete(QuestQueueRow row)
+    {
+        lock (_gate)
+        {
+            if (!State.Rows.Contains(row))
+                return;
+            Interlocked.Increment(ref _done);
+            Set(State.Rows.Where(r => r != row).ToList());
+        }
+    }
+
+    // Строка задания: своя или звено чужой — отказ с понятным текстом
+    private QuestQueueRow Row(int id, Func<QuestQueueRow, IReadOnlyList<int>> links, Func<int, string> title)
+    {
+        var rows = State.Rows;
+        if (rows.FirstOrDefault(r => r.Id == id) is { } row)
+            return row;
+        if (rows.Select((r, i) => (r, i)).FirstOrDefault(x => links(x.r).Contains(id)) is { r: not null } inside)
+            throw new ControlException($"{title(id)} — звено строки {inside.i + 1} ({title(inside.r.Id)}), а не отдельная строка");
+        throw new ControlException($"{title(id)} нет в очереди");
+    }
+
+    private void Release(IReadOnlyList<int> ids)
+    {
+        foreach (var id in ids)
+            _stuck.TryRemove(id, out _);
+        _retried = (_retried.Serial + 1, ids.ToList());
+    }
+
+    private void Set(IReadOnlyList<QuestQueueRow> rows) => Volatile.Write(ref _state, new QuestQueueState(rows, State.Version + 1));
+
+    private static string Plural(int n) => (n % 10, n % 100) switch
+    {
+        (1, not 11) => "звено",
+        (2 or 3 or 4, < 12 or > 14) => "звена",
+        _ => "звеньев",
+    };
+
+    /// <summary>
+    /// Звенья строки сейчас: «вся цепочка» — по <see cref="QuestChains.Path"/> для класса <paramref name="cls"/> и сделанного выбора
+    /// <paramref name="chosen"/> (сданные вместе с взятыми: иначе строка от задания, чей источник взят, а не сдан, ждала бы вечно);
+    /// «только этот» или цепочек на сервере нет — само задание.
+    /// </summary>
+    public static Func<QuestQueueRow, IReadOnlyList<int>> LinksOf(QuestChains? chains, int? cls, ICollection<int> chosen)
+        => row => row.Chain && chains is not null ? chains.Path(row.Id, cls, chosen).Links : [row.Id];
+}
+
+/// <summary>Очереди заданий окна: одна на персонажа (ключ — как у страницы заданий, <c>nick:Ник</c>), одна на процесс.</summary>
+public sealed class QuestQueues
+{
+    public static QuestQueues Shared { get; } = new();
+
+    private readonly ConcurrentDictionary<string, QuestQueue> _queues = new(StringComparer.OrdinalIgnoreCase);
+
+    public QuestQueue Of(string key) => _queues.GetOrAdd(key, _ => new QuestQueue());
+
+    /// <summary>Очередь персонажа по нику.</summary>
+    public QuestQueue OfNick(string nick) => Of(QuestPageFor.NickPrefix + nick.Trim());
+}
