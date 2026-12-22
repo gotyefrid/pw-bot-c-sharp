@@ -392,40 +392,8 @@ public static class QueueJson
             })));
     }
 
-    /// <summary>
-    /// Путь подзадания <paramref name="part"/> в дереве задания <paramref name="root"/>: номер в подзаданиях родителя на каждом уровне,
-    /// сверху вниз (второй уровень, третий…). Карточки уровня нет или подзадания в ней нет — на этом уровне конец (int.MaxValue).
-    /// </summary>
-    public static IReadOnlyList<int> PartPath(QueueFacts f, int root, QuestInfo part)
-    {
-        var path = new List<int>();
-        for (var (q, depth) = (part, 0); q.Id != root && depth < 8; depth++)
-        {
-            if (f.Card(q.ParentId) is not { } parent)
-            {
-                path.Insert(0, int.MaxValue);
-                break;
-            }
-            var at = parent.Parts.Select((p, i) => (p, i)).FirstOrDefault(x => x.p.Id == q.Id);
-            path.Insert(0, at.p is null ? int.MaxValue : at.i);
-            q = parent.Quest;
-        }
-        return path;
-    }
-
-    // Пути подзаданий — по уровням: раньше тот, у кого раньше на первом различии; родитель раньше своих подзаданий
-    private sealed class PathOrder : IComparer<IReadOnlyList<int>>
-    {
-        public static readonly PathOrder Instance = new();
-
-        public int Compare(IReadOnlyList<int>? a, IReadOnlyList<int>? b)
-        {
-            for (var i = 0; i < Math.Min(a!.Count, b!.Count); i++)
-                if (a[i] != b[i])
-                    return a[i].CompareTo(b[i]);
-            return a.Count.CompareTo(b.Count);
-        }
-    }
+    /// <summary>Путь подзадания <paramref name="part"/> в дереве задания <paramref name="root"/> — <see cref="QuestCard.PartPath"/>.</summary>
+    public static IReadOnlyList<int> PartPath(QueueFacts f, int root, QuestInfo part) => QuestCard.PartPath(f.Card, root, part);
 
     /// <summary>Ключ этапа задания для клеток участников: номер задания, у подзадания — «задание:подзадание».</summary>
     public static string Key(int root, int part) => part == 0 || part == root ? root.ToString() : $"{root}:{part}";
@@ -464,7 +432,7 @@ public static class QueueJson
             return ((int Link, IReadOnlyList<int> Order, int LinkId, QuestInfo? Part, QueueFacts F)?)(at.Index, order, link, part, f);
         }).ToList();
         if (stages.OfType<(int Link, IReadOnlyList<int> Order, int LinkId, QuestInfo? Part, QueueFacts F)>().OrderBy(s => s.Link)
-                .ThenBy(s => s.Order, PathOrder.Instance).FirstOrDefault() is not { F: not null } first)
+                .ThenBy(s => s.Order, QuestCard.PathOrder).FirstOrDefault() is not { F: not null } first)
             return null;
         bool Same((int Link, IReadOnlyList<int> Order, int LinkId, QuestInfo? Part, QueueFacts F) s) => s.LinkId == first.LinkId && s.Part?.Id == first.Part?.Id
                                                                                           && s.F.Taken.Contains(s.LinkId) == first.F.Taken.Contains(first.LinkId);

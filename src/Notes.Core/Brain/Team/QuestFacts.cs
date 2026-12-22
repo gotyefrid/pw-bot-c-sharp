@@ -13,8 +13,11 @@ namespace Notes.Core.Brain.Team;
 /// </summary>
 public sealed record TeamStep(QuestStepKind Kind, int Quest, string Title, int Root, Position? At, bool Timed)
 {
-    /// <summary>Каким по счёту подзаданием верхнего идёт задание (порядок карточки верхнего); 0 — само верхнее или порядок не знаем.</summary>
-    public int Part { get; init; }
+    /// <summary>
+    /// Где задание в дереве верхнего: номер в подзаданиях родителя на каждом уровне (<see cref="QuestCard.PartPath"/>); пусто — само
+    /// верхнее или карточки верхнего нет.
+    /// </summary>
+    public IReadOnlyList<int> Part { get; init; } = [];
 
     /// <summary>Бот может делать шаг сейчас (NPC и место знает, цель умеет, не отложено).</summary>
     public bool Ready { get; init; } = true;
@@ -44,8 +47,8 @@ public sealed record TeamStep(QuestStepKind Kind, int Quest, string Title, int R
         _ => $"выполнить {Title}",
     };
 
-    /// <summary>Стадия: раньше другой — сначала подзадание раньше по карточке, потом взять → выполнить → сдать.</summary>
-    public static int Compare(TeamStep a, TeamStep b) => a.Part != b.Part ? a.Part.CompareTo(b.Part) : a.Kind.CompareTo(b.Kind);
+    /// <summary>Стадия: раньше другой — сначала подзадание раньше по дереву карточек (на любом уровне), потом взять → выполнить → сдать.</summary>
+    public static int Compare(TeamStep a, TeamStep b) => QuestCard.PathOrder.Compare(a.Part, b.Part) is var order and not 0 ? order : a.Kind.CompareTo(b.Kind);
 }
 
 /// <summary>Моб рядом с участником: для «не бить того, кого бьёт свой» и «моб бьёт участника».</summary>
@@ -169,18 +172,16 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
         Func<QuestInfo, (int Row, int Link)?>? queue = null)
     {
         var journal = w.Quests ?? [];
-        // Ключ и номер подзадания: поднимаемся к верхнему; подзадание «одно из» — отдельный ключ
-        (int Root, int Part) KeyOf(QuestInfo q)
+        // Ключ и путь подзадания по дереву: поднимаемся к верхнему; подзадание «одно из» — отдельный ключ (путь — от него)
+        (int Root, IReadOnlyList<int> Part) KeyOf(QuestInfo q)
         {
-            var below = q;
+            var (part, below) = (q, q);
             for (var depth = 0; q.ParentId != 0 && depth < ParentDepth && journal.FirstOrDefault(p => p.Id == q.ParentId) is { } parent; depth++)
                 (below, q) = (q, parent);
             if (below.Id == q.Id || card(q.Id) is not { } top)
-                return (q.Id, 0);
-            if (top.Quest.Options.Count > 0)
-                return (below.Id, 0);
-            var index = top.Parts.ToList().FindIndex(p => p.Id == below.Id);
-            return (q.Id, index + 1);
+                return (q.Id, []);
+            var root = top.Quest.Options.Count > 0 ? below.Id : q.Id;
+            return (root, QuestCard.PartPath(card, root, part));
         }
 
         var plan = firsts.ToList();

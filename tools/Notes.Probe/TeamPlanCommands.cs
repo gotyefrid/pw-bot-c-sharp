@@ -66,7 +66,7 @@ internal static class TeamPlanCommands
 
             Console.WriteLine($"{mine.Nick} (PID {pid}), ур. {mine.Level}: в журнале {taken.Count}, шагов {mine.Steps.Count}");
             foreach (var s in mine.Steps.Take(8))
-                Console.WriteLine($"    {s.What}{(s.Root != s.Quest ? $" (верхнее {s.Root}, подзадание {s.Part})" : "")}{(s.Timed ? ", идёт время" : "")}");
+                Console.WriteLine($"    {s.What}{(s.Root != s.Quest ? $" (верхнее {s.Root}, подзадание {string.Join(".", s.Part.Select(i => i == int.MaxValue ? "?" : $"{i + 1}"))})" : "")}{(s.Timed ? ", идёт время" : "")}");
             foreach (var code in mine.Refused.GroupBy(r => r.Value).Where(g => g.Key is 6 or 7 or 8 or 15).OrderBy(g => g.Key))
                 Console.WriteLine($"    код {code.Key} ({QuestRefusals.Text(code.Key)}): {code.Count()} зад.");
         }

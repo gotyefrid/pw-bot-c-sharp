@@ -231,8 +231,8 @@ public class TeamPlannerTests
     {
         var choice = TeamPlanner.Choose(
         [
-            M("Альфа", [S(Take, 202, root: 200) with { Part = 2 }], journal: [200]),
-            M("Бета", [S(TurnIn, 201, root: 200) with { Part = 1 }], journal: [200, 201]),
+            M("Альфа", [S(Take, 202, root: 200) with { Part = [1] }], journal: [200]),
+            M("Бета", [S(TurnIn, 201, root: 200) with { Part = [0] }], journal: [200, 201]),
         ]);
 
         Assert.Single(choice.Queue);
