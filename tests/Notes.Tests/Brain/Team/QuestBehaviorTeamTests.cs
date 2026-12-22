@@ -1431,6 +1431,6 @@ public class QuestBehaviorTeamTests
         // Сторож пати в группе остаётся; заданий группой — нет
         Assert.DoesNotContain(alpha.Log, e => e.Message.StartsWith("Группа 1: шаг"));
         Assert.Null(_team.Current("1"));
-        Assert.Contains(alpha.Log, e => e.Message.Contains("Квесты не выбраны — включите их на вкладке «Задания»"));
+        Assert.Contains(alpha.Log, e => e.Message.Contains("Для этого сервера подготовленных квестов пока нет"));
     }
 }

@@ -483,7 +483,8 @@ public sealed partial class QuestBehavior
               + string.Join("; ", rows.Select(r => $"{ShownTitle(r.Id)} — {(notes.TryGetValue(r.Id, out var note) ? note : "делать нечего")}"))
             : queue.DoneCount > 0 ? $"Очередь пройдена: сделано строк {queue.DoneCount}"
             : auto ? "Очередь пуста"
-            : _guide.Gate.Limited ? "Квесты не выбраны — включите их на вкладке «Задания»"
+            : _guide.Gate.Limited ? _guide.Prepared.Count == 0 ? "Для этого сервера подготовленных квестов пока нет"
+                : "Квесты не выбраны — включите их на вкладке «Задания»"
             : "Очередь пуста — добавьте квесты на странице заданий (вкладка «Очередь») или включите там «Собирать автоматически по окончании»";
         return gathered && queue.Gathered is { } gather ? $"{text}. {QuestAutoFill.Text(gather)}" : text;
     }

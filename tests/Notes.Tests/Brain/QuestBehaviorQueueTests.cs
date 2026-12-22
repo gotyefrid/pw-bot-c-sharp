@@ -760,6 +760,7 @@ public class QuestBehaviorQueueTests
     public void Prepared_only_ignores_auto_gather()
     {
         _gate = QuestGate.Only([50]);
+        _prepared = [new PreparedQuest("jade", "Камень", "", [new PreparedVariant(40, 40, [], [50])])];
         _settings.Quests.AutoGather = true;
         _world.AvailableQuests = [Talk(50, Elder), Talk(60, Guard)];
 
@@ -769,6 +770,18 @@ public class QuestBehaviorQueueTests
         Assert.Empty(_queue.State.Rows);
         Assert.Null(Drive);
         Assert.Equal("Квесты не выбраны — включите их на вкладке «Задания»", _stopped);
+    }
+
+    // Сервер без подготовленных квестов: включать нечего — так и сказать
+    [Fact]
+    public void Prepared_server_without_catalog_says_so()
+    {
+        _gate = QuestGate.Only([]);
+
+        for (var i = 0; i < 8; i++)
+            Tick(1);
+
+        Assert.Equal("Для этого сервера подготовленных квестов пока нет", _stopped);
     }
 
     // Подготовленный квест: 40 ур. — задание 50 и камень 5292, 41 ур. — задание 60 и камень 5293
