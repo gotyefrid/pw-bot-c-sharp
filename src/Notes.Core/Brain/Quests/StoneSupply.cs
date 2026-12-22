@@ -64,11 +64,13 @@ public static class StoneSupply
 {
     /// <summary>
     /// План по списку «есть / нужно» (<see cref="PreparedQuests.Items"/>) и сумке <paramref name="bag"/>. Для каждого цвета сверху вниз:
-    /// нужный камень есть — готово; нет — нужно <see cref="StoneCraft.Take"/> уровнем ниже минус то, что лежит, и так до 1 ур., его покупаем.
+    /// нужный камень есть — готово (и в работу не идёт: его ждёт квест уровнем ниже); нет — нужно <see cref="StoneCraft.Take"/> уровнем ниже минус то, что лежит, и так до 1 ур., его покупаем.
     /// </summary>
     public static StonePlan Plan(StoneCraft craft, IReadOnlyList<PreparedItem> items, IReadOnlyList<InventoryItem> bag)
     {
         var stock = bag.GroupBy(i => i.Tid).ToDictionary(g => g.Key, g => g.Sum(i => i.Count));
+        foreach (var item in items.Where(i => stock.ContainsKey(i.Tid)))
+            stock[item.Tid] -= Math.Min(stock[item.Tid], item.Need);
         int Have(uint tid) => stock.TryGetValue(tid, out var n) ? n : 0;
         var buy = new Dictionary<uint, int>();
         var makes = new List<(int Level, int Chain, StoneMake Make)>();

@@ -24,6 +24,9 @@ public sealed record PreparedQuest(string Key, string Title, string Hint, IReadO
 
     public IEnumerable<int> Ids => Variants.SelectMany(v => v.Ids);
 
+    /// <summary>Уровень, для которого задание <paramref name="id"/>; null — не этого квеста.</summary>
+    public int? LevelOf(int id) => VariantOf(id) is { } v ? v.From + v.Ids.ToList().IndexOf(id) : null;
+
     public PreparedVariant? VariantAt(int level) => Variants.FirstOrDefault(v => v.IdAt(level) is not null);
 
     /// <summary>Вариант задания <paramref name="id"/> (номер — из списка вариантов); null — не этого квеста.</summary>
@@ -124,26 +127,34 @@ public sealed class PreparedQuests
     private static Tuple<string, IReadOnlyCollection<uint>>? _kept;
 
     /// <summary>
-    /// Очередь к «Старт»: включённые квесты <paramref name="enabled"/> по порядку каталога, номер — взятый или по уровню (уровень не
+    /// Очередь к «Старт»: включённые квесты <paramref name="enabled"/> по порядку каталога, номера — <see cref="Todo"/> (пусто: уровень не
     /// из вариантов — первый: бот скажет, для каких уровней квест). Прежние строки убираются: очередь — ровно переключатели вкладки.
     /// </summary>
     public static void Fill(QuestQueue queue, IReadOnlyList<PreparedQuest> quests, IReadOnlyCollection<string> enabled, IReadOnlyList<QuestInfo>? journal, int level)
     {
         queue.Clear();
         foreach (var quest in quests.Where(q => enabled.Contains(q.Key, StringComparer.OrdinalIgnoreCase)))
-            queue.Add(Pick(quest, journal, level) ?? quest.Ids.First(), false, row => [row.Id], id => $"«{quest.Title}» ({id})");
+            foreach (var id in Todo(quest, journal, level).DefaultIfEmpty(quest.Ids.First()))
+                queue.Add(id, false, row => [row.Id], i => $"«{quest.Title}» ({i})");
     }
 
     /// <summary>
-    /// Какой номер делать: взятый сейчас (он или его подзадание в журнале <paramref name="journal"/>), иначе — для уровня
-    /// <paramref name="level"/>; null — для этого уровня варианта нет.
+    /// Какие номера делать, по порядку: сначала взятые (<see cref="Taken"/>, любого уровня — повысил уровень, а старый висит), потом — для
+    /// уровня <paramref name="level"/>. Даст ли игра второй, пока взят первый, решает её проверка «можно взять».
     /// </summary>
-    public static int? Pick(PreparedQuest quest, IReadOnlyList<QuestInfo>? journal, int level)
-        => Taken(quest, journal) ?? quest.VariantAt(level)?.IdAt(level);
+    public static IReadOnlyList<int> Todo(PreparedQuest quest, IReadOnlyList<QuestInfo>? journal, int level)
+        => Taken(quest, journal).Concat(quest.VariantAt(level)?.IdAt(level) is { } id ? [id] : []).Distinct().ToList();
 
-    /// <summary>Какой вариант взят сейчас (он или его подзадание в журнале); null — не взят.</summary>
-    public static int? Taken(PreparedQuest quest, IReadOnlyList<QuestInfo>? journal)
-        => journal?.Select(q => Top(q, journal)).FirstOrDefault(id => quest.VariantOf(id) is not null) is > 0 and var taken ? taken : null;
+    /// <summary>Какие варианты взяты сейчас (сами или подзадание в журнале), по порядку уровней.</summary>
+    public static IReadOnlyList<int> Taken(PreparedQuest quest, IReadOnlyList<QuestInfo>? journal)
+    {
+        var tops = journal?.Select(q => Top(q, journal)).ToHashSet() ?? [];
+        return quest.Ids.Where(tops.Contains).ToList();
+    }
+
+    /// <summary>Просит ли нынешняя часть взятого варианта <paramref name="id"/> его предметы: отдал торговцу — уже нет.</summary>
+    public static bool Asks(PreparedQuest quest, int id, IReadOnlyList<QuestInfo> journal)
+        => journal.Any(q => Top(q, journal) == id && q.Items.Any(t => quest.VariantOf(id)!.Items.Contains(t.Tid)));
 
     /// <summary>
     /// Предметы варианта задания <paramref name="id"/> в сумке <paramref name="w"/>: сколько есть и сколько нужно — список, а не

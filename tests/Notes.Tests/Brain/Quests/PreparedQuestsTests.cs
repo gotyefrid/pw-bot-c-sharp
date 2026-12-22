@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Brain;
 using Notes.Core.Brain.Quests;
@@ -12,6 +13,8 @@ namespace Notes.Tests.Brain.Quests;
 public class PreparedQuestsTests
 {
     private static PreparedQuest Jade => PreparedQuests.Embedded.For("comeback146").Single(q => q.Key == "jade");
+    private static int? Pick(PreparedQuest quest, IReadOnlyList<QuestInfo> journal, int level)
+        => PreparedQuests.Todo(quest, journal, level).Cast<int?>().FirstOrDefault();
 
     [Fact]
     public void Embedded_JadeHas70LevelsWithoutMorai()
@@ -34,7 +37,7 @@ public class PreparedQuestsTests
     [InlineData(99, 7518, 5295u)]
     public void Pick_ByLevel_RightIdAndStones(int level, int id, uint whiteStone)
     {
-        var picked = PreparedQuests.Pick(Jade, [], level);
+        var picked = Pick(Jade, [], level);
 
         Assert.Equal(id, picked);
         var stones = Jade.VariantOf(id)!.Items;
@@ -45,7 +48,7 @@ public class PreparedQuestsTests
     [Theory]
     [InlineData(29)]
     [InlineData(100)]
-    public void Pick_OutOfLevels_None(int level) => Assert.Null(PreparedQuests.Pick(Jade, [], level));
+    public void Pick_OutOfLevels_None(int level) => Assert.Null(Pick(Jade, [], level));
 
     [Fact]
     public void Pick_TakenWins_EvenAfterLevelUp()
@@ -54,11 +57,28 @@ public class PreparedQuestsTests
         var top = new QuestInfo(7342, "Безумный камень", 0, QuestGoals.Parts, 0, [], []);
         var part = new QuestInfo(7343, "Безумный камень", 7342, QuestGoals.Collect, 0, [], []);
 
-        Assert.Equal(7342, PreparedQuests.Pick(Jade, [top, part], 41));
+        Assert.Equal(7342, Pick(Jade, [top, part], 41));
         // В журнале только подзадание — по его родителю
-        Assert.Equal(7342, PreparedQuests.Pick(Jade, [part], 41));
+        Assert.Equal(7342, Pick(Jade, [part], 41));
         // Чужое взятое не мешает
-        Assert.Equal(7345, PreparedQuests.Pick(Jade, [new QuestInfo(1179, "Другое", 0, QuestGoals.Talk, 0, [], [])], 41));
+        Assert.Equal(7345, Pick(Jade, [new QuestInfo(1179, "Другое", 0, QuestGoals.Talk, 0, [], [])], 41));
+    }
+
+    // Висит вариант 79 ур., перс уже 81: сначала взятый, потом вариант нынешнего уровня — и в очереди «Старта» так же
+    [Fact]
+    public void Todo_TakenOldFirst_ThenCurrentLevel()
+    {
+        QuestInfo[] journal = [new QuestInfo(7459, "Сила пяти элементов", 7458, QuestGoals.Collect, 0, [], [new QuestTarget(5294, 1, null)])];
+
+        Assert.Equal([7458, 7464], PreparedQuests.Todo(Jade, journal, 81));
+        Assert.Equal([7458], PreparedQuests.Todo(Jade, journal, 79));
+        Assert.Equal([7458], PreparedQuests.Todo(Jade, journal, 100));
+        Assert.True(PreparedQuests.Asks(Jade, 7458, journal));
+        Assert.False(PreparedQuests.Asks(Jade, 7464, journal));
+
+        var queue = new QuestQueues(isPublic: true).OfCharacter("comeback146", "Персонаж");
+        PreparedQuests.Fill(queue, PreparedQuests.Embedded.For("comeback146"), ["jade"], journal, 81);
+        Assert.Equal([7458, 7464], queue.State.Rows.Select(r => r.Id));
     }
 
     [Fact]

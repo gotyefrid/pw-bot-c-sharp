@@ -49,7 +49,7 @@ public class PreparedViewTests
     public void GameAnswer_CanOrCannot()
     {
         Stones();
-        Assert.Equal(new PreparedState("Можно сделать", PreparedTone.Good), State(checks: new Dictionary<int, uint> { [50] = 0 }));
+        Assert.Equal(new PreparedState("Доступен на 40 ур.", PreparedTone.Good), State(checks: new Dictionary<int, uint> { [50] = 0 }));
         // «Сделан сегодня» пока не отличаем: честно «сейчас нельзя»
         Assert.Equal("Сейчас нельзя взять: задание по расписанию — сейчас не его время", State(checks: new Dictionary<int, uint> { [50] = 21 }).Text);
         Assert.Equal(PreparedTone.Good, State().Tone);
@@ -82,7 +82,22 @@ public class PreparedViewTests
         Stones();
         Assert.Equal(new PreparedState("В очереди", PreparedTone.Now), State(running: true));
         _world.Quests = [new QuestInfo(50, "Камень", 0, QuestGoals.Parts, 0, [], [])];
-        Assert.Equal(new PreparedState("Награда через 7:32", PreparedTone.Now), State(running: true, notes: new Dictionary<int, string> { [50] = "Награда через 7:32" }));
-        Assert.Equal(new PreparedState("Взят — «Старт» доделает", PreparedTone.Now), State());
+        Assert.Equal(new PreparedState("Взят на 40 ур.: Награда через 7:32", PreparedTone.Now), State(running: true, notes: new Dictionary<int, string> { [50] = "Награда через 7:32" }));
+        Assert.Equal(new PreparedState("Взят на 40 ур. — «Старт» доделает", PreparedTone.Now), State());
+    }
+
+    // Взят на прошлом уровне: и какой взят, и что с вариантом нынешнего уровня
+    [Theory]
+    [InlineData(0u, "тоже доступен")]
+    [InlineData(23u, "после него")]
+    [InlineData(21u, "задание по расписанию — сейчас не его время")]
+    public void TakenOnOldLevel_ShowsBoth(uint code, string next)
+    {
+        _world.Level = 41;
+        _world.Quests = [new QuestInfo(50, "Камень", 0, QuestGoals.Parts, 0, [], [])];
+
+        Assert.Equal($"Взят на 40 ур. — «Старт» доделает. На 41 ур. — {next}", State(checks: new Dictionary<int, uint> { [60] = code }).Text);
+        Assert.Equal("Взят на 40 ур.: выполняется. На 41 ур.: покупаю камни",
+            State(running: true, notes: new Dictionary<int, string> { [60] = "покупаю камни" }).Text);
     }
 }

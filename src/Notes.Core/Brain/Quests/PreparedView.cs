@@ -27,11 +27,13 @@ public static class PreparedView
             return new("Выключен", PreparedTone.Off);
         if (w is null)
             return new("Нет связи с игрой", PreparedTone.Muted);
-        if (PreparedQuests.Pick(quest, w.Quests, w.Host.Level) is not { } id)
-            return new($"Квест для {quest.Levels}, у персонажа {w.Host.Level}", PreparedTone.Warn);
+        var level = w.Host.Level;
+        var now = quest.VariantAt(level)?.IdAt(level);
+        if (PreparedQuests.Taken(quest, w.Quests) is { Count: > 0 } taken)
+            return new(Taken(quest, taken, taken.Contains(now ?? 0) ? null : now, running, checks, notes), PreparedTone.Now);
+        if (now is not { } id)
+            return new($"Квест для {quest.Levels}, у персонажа {level}", PreparedTone.Warn);
         notes.TryGetValue(id, out var note);
-        if (PreparedQuests.Taken(quest, w.Quests) is not null)
-            return new(running ? note ?? "Выполняется" : "Взят — «Старт» доделает", PreparedTone.Now);
         // Сначала ответ игры: сегодня недоступный квест камней не просит
         if (!running && checks?.TryGetValue(id, out var refused) == true && refused != 0)
             return new($"Сейчас нельзя взять: {QuestRefusals.Text(refused) ?? $"код {refused}"}", PreparedTone.Warn);
@@ -41,7 +43,26 @@ public static class PreparedView
                 Supply(quest, items, w, canMake) ?? $"Положите в сумку: {quest.Hint}");
         if (running)
             return new(note ?? "В очереди", PreparedTone.Now);
-        return checks?.ContainsKey(id) == true ? new("Можно сделать", PreparedTone.Good) : new("Предметы на месте", PreparedTone.Good);
+        return checks?.ContainsKey(id) == true ? new($"Доступен на {level} ур.", PreparedTone.Good) : new("Предметы на месте", PreparedTone.Good);
+    }
+
+    // Взятые варианты (уровень — на котором взят) и вариант нынешнего уровня <now>, если он другой: «Взят на 79 ур. — «Старт» доделает.
+    // На 81 ур. — после него»
+    private static string Taken(PreparedQuest quest, IReadOnlyList<int> taken, int? now, bool running, IReadOnlyDictionary<int, uint>? checks,
+        IReadOnlyDictionary<int, string> notes)
+    {
+        string? Note(int id) => notes.TryGetValue(id, out var note) ? note : null;
+        if (running)
+            return string.Join(". ", taken.Select(id => $"Взят на {quest.LevelOf(id)} ур.: {Note(id) ?? "выполняется"}")
+                .Concat(now is { } id && Note(id) is { } next ? [$"На {quest.LevelOf(id)} ур.: {next}"] : []));
+        var text = $"Взят на {string.Join(" и ", taken.Select(id => quest.LevelOf(id)))} ур. — «Старт» доделает";
+        return now is not { } other || checks?.TryGetValue(other, out var code) != true ? text
+            : $"{text}. На {quest.LevelOf(other)} ур. — " + code switch
+            {
+                QuestRefusals.Allowed => "тоже доступен",
+                QuestRefusals.Conflict => "после него",
+                _ => QuestRefusals.Text(code),
+            };
     }
 
     // Добудет ли бот недостающее сам (StoneSupplyBehavior): что это стоит; null — нет (кладёт игрок)

@@ -67,7 +67,7 @@ public sealed class PreparedPanel : ObservableObject
         }
         var facts = _facts();
         var on = _settings().Quests.Prepared;
-        var checks = facts.Checks(Rows.Select(r => facts.World is { } w ? PreparedQuests.Pick(r.Quest, w.Quests, w.Host.Level) : null).OfType<int>().ToList());
+        var checks = facts.Checks(Rows.SelectMany(r => facts.World is { } w ? PreparedQuests.Todo(r.Quest, w.Quests, w.Host.Level) : []).ToList());
         foreach (var row in Rows)
         {
             var enabled = on.Contains(row.Quest.Key, StringComparer.OrdinalIgnoreCase);

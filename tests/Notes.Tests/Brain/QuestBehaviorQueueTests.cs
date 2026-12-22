@@ -884,7 +884,7 @@ public class QuestBehaviorQueueTests
         Assert.Contains("(0,0; 200,0; h 0,0)", Drive);
     }
 
-    // Взятый на 40 ур. остаётся своим вариантом и после роста
+    // Взятый на 40 ур. остаётся своим вариантом и после роста, вариант нового уровня — второй строкой
     [Fact]
     public void Prepared_taken_variant_stays_after_level_up()
     {
@@ -895,6 +895,6 @@ public class QuestBehaviorQueueTests
 
         Tick();
 
-        Assert.Equal([50], _queue.State.Rows.Select(r => r.Id));
+        Assert.Equal([50, 60], _queue.State.Rows.Select(r => r.Id));
     }
 }

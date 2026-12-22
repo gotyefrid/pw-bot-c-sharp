@@ -536,6 +536,7 @@ public sealed partial class QuestBehavior
         _queueRun = null;
         _queueOf = null;
         _doneOnceMine.Clear();
+        _preparedTaken.Clear();
         _donePrev = [];
         _journalSeen.Clear();
         _byJournal.Clear();

@@ -16,6 +16,8 @@ namespace Notes.Core.Brain;
 /// изготовить старшие у алхимика, уровни снизу вверх, рецепт за рецептом в одном разговоре (<see cref="StoneSupply"/>, пара NPC —
 /// <see cref="StoneRoute"/>, дорога — автопуть). Задания этот ход не берут: взять разрешит та же проверка сумки
 /// (<see cref="QuestBehavior"/>), когда всё будет.
+/// <para>Вариантов сразу может быть два: старый взят на прошлом уровне и ещё просит камни, а игра даёт и новый. Камни — на оба одним
+/// походом, старший камень из нужного старому не делаем; на оба не хватает денег или ячеек — сначала старому.</para>
 /// <para>Не начинает: игра квест сегодня не даёт, денег или свободных ячеек меньше расчёта, изготовление на сервере не проверено —
 /// причина в заметке строки (<see cref="QuestGuide.StoneNotes"/>), задания идут дальше. Состояния нет — каждый раз от сумки: после
 /// вылета, смерти или «Стоп» докупает только разницу.</para>
@@ -42,7 +44,10 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
     // Разговоров без итога подряд на вариант — столько, и строка встаёт
     private const int Failures = 3;
 
-    private sealed record Job(PreparedQuest Quest, StoneCraft Craft, int Id, IReadOnlyList<PreparedItem> Items, StonePlan Plan);
+    private sealed record Job(PreparedQuest Quest, StoneCraft Craft, IReadOnlyList<int> Ids, StonePlan Plan)
+    {
+        public int Id => Ids[0];
+    }
 
     private NpcDeal? _deal;
     private (int Id, StoneTrip Trip)? _trip;
@@ -56,6 +61,8 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
     private readonly Dictionary<string, (int Count, string Why)> _failed = [];
     private readonly HashSet<int> _absent = [];
     private readonly Dictionary<int, (DateTime At, string? Why)> _checks = [];
+    // При каком журнале спрашивали: сменился (сдали старый вариант) — игра могла начать давать новый, спросить сразу
+    private string _checksJournal = "";
 
     public string Name => "камни";
     public string? InMiddle => _deal is not null ? "добываю камни" : null;
@@ -90,53 +97,75 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
         return Go(c, job);
     }
 
-    // Первая строка очереди, которой нужны камни и которую можно добывать сейчас; остальным — заметка, почему нет
+    // Первый квест очереди, вариантам которого нужны камни и который можно добывать сейчас; остальным — заметка, почему нет
     private Job? Next(BrainContext c)
     {
         var w = c.World;
         if (guide.Queue is not { } queue || w.Quests is not { } journal)
             return null;
-        foreach (var row in queue.State.Rows)
+        foreach (var quest in queue.State.Rows.Select(r => guide.Prepared.FirstOrDefault(q => q.VariantOf(r.Id) is not null)).OfType<PreparedQuest>().Distinct())
         {
-            if (guide.Prepared.FirstOrDefault(q => q.VariantOf(row.Id) is not null) is not { Craft: { } craft } quest)
+            if (quest.Craft is not { } craft)
                 continue;
-            var taken = PreparedQuests.Taken(quest, journal);
-            if ((taken ?? PreparedQuests.Pick(quest, journal, w.Host.Level)) is not { } id)
-                continue;
-            var items = PreparedQuests.Items(quest, id, w);
-            if (items.All(i => !i.Missing))
-                continue;
-            // Взят: камни нужны, только пока их просит нынешняя часть (отдал торговцу — ждём награду, не докупаем)
-            if (taken is not null && !journal.Any(q => q.Items.Any(t => items.Any(i => i.Tid == t.Tid))))
-                continue;
-            if (_failed.TryGetValue(quest.Key, out var failed) && failed.Count >= Failures)
+            var active = Active(c, quest, queue, journal);
+            // Сначала на все варианты сразу; не вышло — без последнего (взятые — первыми)
+            for (var n = active.Count; n > 0; n--)
             {
-                Note(id, GaveUp(failed.Why));
-                continue;
+                var items = active.Take(n).SelectMany(id => PreparedQuests.Items(quest, id, w)).GroupBy(i => i.Tid)
+                    .Select(g => g.First() with { Need = g.Sum(i => i.Need) }).ToList();
+                var lack = items.Where(i => i.Missing).Select(i => i.Tid).ToHashSet();
+                if (lack.Count == 0)
+                    break;
+                var ids = active.Take(n).Where(id => quest.VariantOf(id)!.Items.Any(lack.Contains)).ToList();
+                if (_failed.TryGetValue(quest.Key, out var failed) && failed.Count >= Failures)
+                {
+                    Note(ids, GaveUp(failed.Why));
+                    break;
+                }
+                var plan = StoneSupply.Plan(craft, items, w.Inventory);
+                if (plan.Unknown.Count > 0)
+                    continue;
+                // Сначала то, что не исправить деньгами: иначе игрок накопит монеты и только тогда узнает, что изготовления нет
+                if (plan.Make.Count > 0 && !guide.CanMake)
+                    Note(ids, "изготовление камней на этом сервере ещё не проверено — положите камни в сумку сами");
+                else if (StoneSupply.Short(plan, w.Host.Money ?? 0, Free(w)) is { } shortage)
+                    Note(ids, shortage);
+                else
+                    return new Job(quest, craft, ids, plan);
             }
-            // Игра не даёт квест сегодня — ничего не покупаем
-            if (taken is null && Check(c, id) is { } refused)
-            {
-                Note(id, refused);
-                continue;
-            }
-            var plan = StoneSupply.Plan(craft, items, w.Inventory);
-            if (plan.Unknown.Count > 0)
-                continue;
-            // Сначала то, что не исправить деньгами: иначе игрок накопит монеты и только тогда узнает, что изготовления нет
-            if (plan.Make.Count > 0 && !guide.CanMake)
-            {
-                Note(id, "изготовление камней на этом сервере ещё не проверено — положите камни в сумку сами");
-                continue;
-            }
-            if (StoneSupply.Short(plan, w.Host.Money ?? 0, Free(w)) is { } shortage)
-            {
-                Note(id, shortage);
-                continue;
-            }
-            return new Job(quest, craft, id, items, plan);
         }
         return null;
+    }
+
+    // Варианты квеста, которым сейчас нужны камни, по порядку очереди: взятые, пока их часть просит камни (отдал торговцу — ждём награду,
+    // не докупаем), и вариант нынешнего уровня, если игра даёт его взять. Застрявшему не добываем, но лежащее ему бережём
+    private List<int> Active(BrainContext c, PreparedQuest quest, QuestQueue queue, IReadOnlyList<QuestInfo> journal)
+    {
+        var level = c.World.Host.Level;
+        var (taken, now) = (PreparedQuests.Taken(quest, journal), quest.VariantAt(level)?.IdAt(level));
+        var active = new List<int>();
+        var ids = string.Join(",", journal.Select(q => q.Id));
+        if (ids != _checksJournal)
+            _checks.Clear();
+        _checksJournal = ids;
+        foreach (var id in queue.State.Rows.Select(r => r.Id).Where(id => taken.Contains(id) || id == now))
+        {
+            var missing = PreparedQuests.Items(quest, id, c.World).Any(i => i.Missing);
+            if (taken.Contains(id))
+            {
+                if (PreparedQuests.Asks(quest, id, journal) && !(missing && queue.IsStuck(id, c.Now)))
+                    active.Add(id);
+            }
+            // Игра не даёт квест сегодня — ничего не покупаем
+            else if (missing || active.Count > 0)
+            {
+                if (Check(c, id) is not { } refused)
+                    active.Add(id);
+                else if (missing)
+                    Note([id], refused);
+            }
+        }
+        return active;
     }
 
     // Проверка игры «можно взять» (раз в CheckEvery): null — можно; иначе почему нет
@@ -164,7 +193,7 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
             var makers = make ? guide.Makers?.Invoke(w, job.Craft.MakeService) ?? [] : [];
             if (StoneRoute.Pick(w.Host.Position, vendors, makers, QuestNpc(job.Id), buy, make, _absent) is not { } trip)
             {
-                Note(job.Id, buy ? "не знаю торговца с камнями на этой карте" : "не знаю алхимика на этой карте");
+                Note(job.Ids, buy ? "не знаю торговца с камнями на этой карте" : "не знаю алхимика на этой карте");
                 return false;
             }
             _trip = (job.Id, trip);
@@ -183,7 +212,7 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
             return false;
         }
         Status = $"камни: иду к {(buy ? "торговцу" : "алхимику")} {name}";
-        Note(job.Id, Status.Substring("камни: ".Length));
+        Note(job.Ids, Status.Substring("камни: ".Length));
         return DriveWalk.To(c, at, new DriveOptions { Tolerance = TripTolerance, What = $"{(buy ? "торговцу" : "алхимику")} {name}" });
     }
 
@@ -195,7 +224,7 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
         _dealQuest = job.Quest;
         _deal = new NpcDeal(vendor.Tid, job.Id, $"купить камни у {vendor.Name}", () => new NpcBuyAction(lines, $"камни: {text}"),
             w => want.All(x => Count(w, x.Key) >= x.Value), $"Купил камни у {vendor.Name}: {text}", "продал камни", tries: 1);
-        Note(job.Id, $"покупаю камни: {text}");
+        Note(job.Ids, $"покупаю камни: {text}");
         return Deal(c);
     }
 
@@ -203,7 +232,7 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
     {
         var ask = MakeAsk(c, job, maker);
         _deal = new NpcDeal(maker.Tid, job.Id, ask.What, ask.Request, ask.Done, ask.DoneLog, "изготовил камни", tries: 1, next: after => NextMake(after, job, maker));
-        Note(job.Id, $"изготавливаю камни у {maker.Name}");
+        Note(job.Ids, $"изготавливаю камни у {maker.Name}");
         _dealQuest = job.Quest;
         return Deal(c);
     }
@@ -221,7 +250,7 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
     private NpcAsk? NextMake(BrainContext c, Job made, ServiceNpc maker)
     {
         _failed.Remove(made.Quest.Key);
-        return Next(c) is { Plan: { Buy.Count: 0, Make.Count: > 0 } } job && job.Id == made.Id ? MakeAsk(c, job, maker) : null;
+        return Next(c) is { Plan: { Buy.Count: 0, Make.Count: > 0 } } job && job.Quest == made.Quest ? MakeAsk(c, job, maker) : null;
     }
 
     private bool Deal(BrainContext c)
@@ -266,7 +295,11 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
 
     private static string GaveUp(string why) => $"добыть камни не вышло {Failures} раза подряд ({why}) — нажмите «Старт», чтобы попробовать ещё";
 
-    private void Note(int id, string text) => guide.StoneNotes[id] = text;
+    private void Note(IEnumerable<int> ids, string text)
+    {
+        foreach (var id in ids)
+            guide.StoneNotes[id] = text;
+    }
 
     // Где NPC, который даёт задание (последний отрезок дороги); null — не знаем
     private Position? QuestNpc(int id)

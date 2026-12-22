@@ -15,18 +15,34 @@ public sealed partial class QuestBehavior
 
     private PreparedQuest? PreparedOf(int id) => _guide.Prepared.FirstOrDefault(q => q.VariantOf(id) is not null);
 
-    // Строка подготовленного квеста, который ещё не взят, — на вариант нынешнего уровня: за поход перс мог вырасти, а на 41, 61 и 81
-    // нужны другие камни
+    // Варианты, которые видели взятыми в этот запуск: сданный заново в очередь не ставим
+    private readonly HashSet<int> _preparedTaken = [];
+
+    // Строки подготовленного квеста: сначала взятые варианты (любого уровня), за ними — вариант нынешнего уровня. Перс мог вырасти на
+    // ходу, а на 41, 61 и 81 нужны другие камни: не взятая строка меняется, у взятой появляется вторая
     private void PreparedRepick(BrainContext c, QuestQueue queue, IReadOnlyList<QuestInfo> journal)
     {
         if (_guide.Prepared.Count == 0)
             return;
-        foreach (var row in queue.State.Rows)
-            if (PreparedOf(row.Id) is { } quest && PreparedQuests.Pick(quest, journal, c.World.Host.Level) is { } id && id != row.Id)
+        var level = c.World.Host.Level;
+        foreach (var quest in queue.State.Rows.Select(r => PreparedOf(r.Id)).OfType<PreparedQuest>().Distinct().ToList())
+        {
+            string Title(int id) => $"{quest.Title}, {quest.LevelOf(id)} ур.";
+            var taken = PreparedQuests.Taken(quest, journal);
+            _preparedTaken.UnionWith(taken);
+            foreach (var id in taken.Where(id => queue.State.Rows.All(r => r.Id != id)))
             {
-                queue.Replace(row.Id, id);
-                c.Log.Info($"Очередь: {quest.Title} — вариант для {c.World.Host.Level} ур. (задание {id})");
+                queue.MakeFirst(id, false, r => [r.Id], Title);
+                c.Log.Info($"Очередь: {Title(id)} — уже взят, сначала он (задание {id})");
             }
+            if (quest.VariantAt(level)?.IdAt(level) is not { } now || _preparedTaken.Contains(now) || queue.State.Rows.Any(r => r.Id == now))
+                continue;
+            if (queue.State.Rows.FirstOrDefault(r => quest.VariantOf(r.Id) is not null && !_preparedTaken.Contains(r.Id)) is { } row)
+                queue.Replace(row.Id, now);
+            else
+                queue.Add(now, false, r => [r.Id], Title);
+            c.Log.Info($"Очередь: {Title(now)} (задание {now})");
+        }
     }
 
     // Проверка перед взятием — одна, после ответа игры «можно взять»: вариант для уровня есть и предметы в сумке
@@ -34,7 +50,7 @@ public sealed partial class QuestBehavior
     private bool PreparedReady(BrainContext c, int id)
     {
         // Взятый (камни могли уже уйти торговцу) — не проверяем
-        if (PreparedOf(id) is not { } quest || PreparedQuests.Taken(quest, c.World.Quests) is not null)
+        if (PreparedOf(id) is not { } quest || PreparedQuests.Taken(quest, c.World.Quests).Contains(id))
             return true;
         if (quest.VariantAt(c.World.Host.Level) is null)
             _preparedWhy[id] = $"квест для {quest.Levels}, у персонажа {c.World.Host.Level}";
