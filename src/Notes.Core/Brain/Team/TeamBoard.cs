@@ -28,6 +28,9 @@ public sealed record TeamTask(string Group, TeamCandidate Candidate, Position At
     public DateTime Asked { get; init; } = Since;
     public DateTime? ArrivedSince { get; init; }
 
+    /// <summary>Версия очереди группы, при которой шаг выбран (<see cref="QuestQueueState.Version"/>); null — очереди нет.</summary>
+    public int? Queue { get; init; }
+
     /// <summary>Сколько участников у места и сколько ждём (все, кроме «не может»).</summary>
     public int Arrived { get; init; }
     public int Expected { get; init; }
@@ -157,6 +160,8 @@ public sealed class TeamBoard
     // Отложенные группой задания по ключу; сколько раз откладывали в этом запуске группы
     private readonly Dictionary<string, Dictionary<int, TeamDeferral>> _deferred = [];
     private readonly Dictionary<(string Group, int Root), int> _stalls = [];
+    // Очередь: задания, у которых счётчики встали второй раз, — строка застряла (забирает один участник)
+    private readonly Dictionary<string, List<TeamDeferral>> _stalled = [];
 
     public void Publish(QuestFacts facts)
     {
@@ -187,9 +192,12 @@ public sealed class TeamBoard
     /// Выпавшие — <paramref name="absent"/> (у кого свежих фактов нет) и погибшие (факты свежие, но мёртв): их ждём
     /// <paramref name="wait"/> с того, как выпали, — начатый шаг доделываем, новый не начинаем (<see cref="Hold"/>).
     /// <paramref name="scope"/> — «Задания группы»: какие задания группа делает (начатые группой — до конца).
+    /// <paramref name="queue"/> — версия очереди группы (null — очереди нет): шаг выбирается по ней (<see cref="TeamPlanner.Choose"/>),
+    /// начатый меняется на другой только с новой версией (игрок поправил очередь) или ради лимита времени — не из-за попутного; счётчики
+    /// встали второй раз — не стоп группы, а <see cref="TakeStalled"/>.
     /// </summary>
     public TeamTask? Step(string group, IReadOnlyList<QuestFacts> members, int gather, DateTime now,
-        IReadOnlyList<TeamAbsent>? absent = null, TimeSpan wait = default, TeamScope scope = TeamScope.Any)
+        IReadOnlyList<TeamAbsent>? absent = null, TimeSpan wait = default, TeamScope scope = TeamScope.Any, int? queue = null)
     {
         lock (_lock)
         {
@@ -206,7 +214,7 @@ public sealed class TeamBoard
             run.Seen.UnionWith(members.Select(m => m.Nick));
             var joining = now - run.Start < StartGrace ? (absent ?? []).Where(a => !run.Seen.Contains(a.Nick)).Select(a => a.Nick).ToList() : [];
             members = members.Where(m => m.Alive).ToList();
-            var stalled = Stall(group, now);
+            var stalled = Stall(group, now, queue is not null);
             if (!_started.TryGetValue(group, out var started))
                 _started[group] = started = [];
             // Задание ушло у всех (сдано) — больше не «начатое»: повторное начнётся заново
@@ -226,7 +234,7 @@ public sealed class TeamBoard
                     ? l with { Until = run.Start + StartGrace, Joining = true } : l).ToList();
             var waited = lost.Where(l => l.Waited(now)).ToList();
             _holds.Remove(group);
-            var choice = members.Count == 0 || members.Count + waited.Count < 2 ? null : TeamPlanner.Choose(members, scope, started);
+            var choice = members.Count == 0 || members.Count + waited.Count < 2 ? null : TeamPlanner.Choose(members, scope, started, queue is not null);
             _waiting[group] = choice?.Waiting ?? [];
             _uncommon[group] = choice?.Uncommon ?? [];
             if (Stops(group, waited.Count == 0 ? choice : null, now, killed ?? stalled))
@@ -242,10 +250,12 @@ public sealed class TeamBoard
             var top = choice?.Step;
             var same = task is null || choice is null ? null
                 : choice.Queue.FirstOrDefault(q => q.Step.Root == task.Step.Root && TeamStep.Compare(q.Step, task.Step) == 0);
+            // Игрок поправил очередь — шаг выбираем заново (тот же сверху — держим)
+            var moved = queue is not null && task is not null && task.Queue != queue;
             // Выпавших ждём — начатый шаг доделываем, на другой не меняем и новый не начинаем
-            if (same is not null && (waited.Count > 0 || task!.Candidate.Hold || top == same || top!.Row > TeamRow.Urgent
-                                     || (top.Row, top.Rank).CompareTo((same.Row, same.Rank)) >= 0))
-                task = task! with { Candidate = same };
+            if (same is not null && (waited.Count > 0 || task!.Candidate.Hold || top == same
+                                     || !moved && (top!.Row > TeamRow.Urgent || (top.Row, top.Rank).CompareTo((same.Row, same.Rank)) >= 0)))
+                task = task! with { Candidate = same, Queue = queue };
             else if (top is null || waited.Count > 0 || members.Count < 2)
             {
                 _tasks.Remove(group);
@@ -255,7 +265,7 @@ public sealed class TeamBoard
             }
             else
             {
-                task = Start(group, top, members, now);
+                task = Start(group, top, members, now) with { Queue = queue };
                 started.Add(top.Step.Root);
             }
 
@@ -276,8 +286,8 @@ public sealed class TeamBoard
     }
 
     // Прошлый шаг группы — «выполнить» в работе, а счётчики «нужных» стоят StallLimit: первый раз — отложить задание у всей группы
-    // на DeferFor (шаг снят), второй раз за запуск — причина стопа группы; иначе null
-    private string? Stall(string group, DateTime now)
+    // на DeferFor (шаг снят), второй раз за запуск — причина стопа группы (с очередью — строка застряла: TakeStalled); иначе null
+    private string? Stall(string group, DateTime now, bool queued)
     {
         if (!_tasks.TryGetValue(group, out var task) || task is not { Phase: TeamPhase.Work, Step.Kind: QuestStepKind.Do } || now - task.Asked > Fresh)
         {
@@ -297,12 +307,34 @@ public sealed class TeamBoard
         _flat.Remove(group);
         _tasks.Remove(group);
         var times = _stalls[(group, task.Step.Root)] = (_stalls.TryGetValue((group, task.Step.Root), out var was) ? was : 0) + 1;
+        if (times >= 2 && queued)
+        {
+            if (!_stalled.TryGetValue(group, out var list))
+                _stalled[group] = list = [];
+            list.Add(new TeamDeferral(task.Step.Root, task.Step.Title, now));
+            return null;
+        }
         if (times >= 2)
             return $"{task.Step.Title}: счётчик снова не растёт {StallLimit.TotalMinutes:0} мин — задание не выходит, без него группа не сдаёт";
         if (!_deferred.TryGetValue(group, out var deferred))
             _deferred[group] = deferred = [];
         deferred[task.Step.Root] = new TeamDeferral(task.Step.Root, task.Step.Title, now + DeferFor);
         return null;
+    }
+
+    /// <summary>
+    /// Очередь группы: задания (ключи), у которых счётчики встали второй раз за запуск, — строку пометить застрявшей. Отдаёт один раз:
+    /// помечает один участник, а не каждый.
+    /// </summary>
+    public IReadOnlyList<TeamDeferral> TakeStalled(string group)
+    {
+        lock (_lock)
+        {
+            if (!_stalled.TryGetValue(group, out var list))
+                return [];
+            _stalled.Remove(group);
+            return list;
+        }
     }
 
     /// <summary>Группа ждёт выпавших (новый шаг не начинает) — по последнему <see cref="Step"/>; null — не ждёт.</summary>

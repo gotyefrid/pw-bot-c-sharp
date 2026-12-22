@@ -348,6 +348,54 @@ public class TeamBoardTests
         Assert.Equal([("Бета", true), ("Гамма", true)], Lost());
     }
 
+    private static TeamStep Q(QuestStepKind kind, int quest, int row) => S(kind, quest) with { Queue = row, At = Spot, Targets = kind == Do ? [7] : [] };
+
+    // Очередь: попутное и строка выше (её звено пришло позже) начатый шаг не сбивают — только новая версия очереди
+    [Fact]
+    public void Queue_StepSticky_UntilQueueVersionChanges()
+    {
+        var board = new TeamBoard();
+        board.Step("1", [M("Альфа", [Q(Take, 2, row: 1)]), M("Бета", [Q(Take, 2, row: 1)])], Gather, T0, queue: 7);
+
+        QuestFacts[] Later() => [M("Альфа", [Q(Take, 1, row: 0), S(Take, 9), Q(Take, 2, row: 1)]), M("Бета", [Q(Take, 2, row: 1)])];
+        Assert.Equal(2, board.Step("1", Later(), Gather, T0.AddSeconds(1), queue: 7)!.Step.Quest);
+
+        var moved = board.Step("1", Later(), Gather, T0.AddSeconds(2), queue: 8)!;
+        Assert.Equal((1, 8), (moved.Step.Quest, moved.Queue));
+        Assert.Equal(T0.AddSeconds(2), moved.Since);
+    }
+
+    // Новая версия, а сверху тот же шаг — держим, сбор не начинается заново
+    [Fact]
+    public void Queue_NewVersion_SameTop_Kept()
+    {
+        var board = new TeamBoard();
+        QuestFacts[] Members() => [M("Альфа", [Q(Do, 1, row: 0)], journal: [1], pos: Spot), M("Бета", [Q(Do, 1, row: 0)], journal: [1], pos: Spot)];
+        board.Step("1", Members(), Gather, T0, queue: 1);
+
+        var kept = board.Step("1", Members(), Gather, T0.AddSeconds(1), queue: 2)!;
+
+        Assert.Equal((T0, TeamPhase.Work, 2), (kept.Since, kept.Phase, kept.Queue));
+    }
+
+    // Очередь: счётчики встали второй раз — не стоп группы, а строка застряла (отдаётся один раз)
+    [Fact]
+    public void Queue_StallTwice_RowStuck_NotGroupStop()
+    {
+        var board = new TeamBoard();
+        QuestFacts[] Members() => [M("Альфа", [Q(Do, 1, row: 0) with { Progress = "Волк 1/5" }], journal: [1], pos: Spot),
+            M("Бета", [Q(Do, 1, row: 0) with { Progress = "Волк 2/5" }], journal: [1], pos: Spot)];
+        var at = T0;
+        // Первый раз — отложено на 5 мин, после срока — снова шаг и снова стоит
+        for (; at < T0 + TeamBoard.StallLimit + TeamBoard.DeferFor + TeamBoard.StallLimit + TimeSpan.FromSeconds(10); at = at.AddSeconds(1))
+            board.Step("1", Members(), Gather, at, queue: 1);
+
+        Assert.Null(board.Stopped("1"));
+        Assert.Null(board.Stopping("1", at));
+        Assert.Equal([1], board.TakeStalled("1").Select(s => s.Root));
+        Assert.Empty(board.TakeStalled("1"));
+    }
+
     [Fact]
     public void View_ShowsStepInWork()
     {
