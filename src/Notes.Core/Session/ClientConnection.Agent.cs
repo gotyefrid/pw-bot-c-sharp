@@ -137,11 +137,37 @@ public sealed partial class ClientConnection
                 var all = new List<Vendor>();
                 foreach (var tid in guide.Tids)
                     if (shops.GoodsOf(tid, sample) is { Count: > 0 } goods)
-                        all.AddRange(guide.WorldPlaces(tid).Select(at => new Vendor(tid, shops.Name((uint)tid), at, goods)));
+                    {
+                        var service = (int)shops.SellServiceOf(tid, sample);
+                        all.AddRange(guide.WorldPlaces(tid).Select(at => new Vendor(tid, shops.Name((uint)tid), at, goods) { Service = service }));
+                    }
                 if (all.Count > 0)
                     _vendors = all;
             }
             return _vendors ?? [];
+        }
+    }
+
+    // NPC основного мира с услугой изготовления: услуга → места; справочник не меняется — читаем раз на услугу
+    private readonly Dictionary<int, List<ServiceNpc>> _makers = [];
+
+    /// <summary>NPC карты по файлу клиента с услугой изготовления <paramref name="service"/> (алхимики) — куда идти делать камни.</summary>
+    public IReadOnlyList<ServiceNpc> Makers(WorldState world, int service)
+    {
+        if (world.MapFolder != MapInfo.MainWorld || service <= 0)
+            return [];
+        var guide = Guide;
+        var shops = Catalog().Shops;
+        lock (_guideGate)
+        {
+            if (!_makers.TryGetValue(service, out var all) && world.Npcs.FirstOrDefault(n => n.Kind == NpcKind.Npc && n.Tid > 0)?.Tid is { } sample)
+            {
+                all = guide.Tids.Where(tid => shops.MakeServiceOf(tid, sample) == service)
+                    .SelectMany(tid => guide.WorldPlaces(tid).Select(at => new ServiceNpc(tid, shops.Name((uint)tid), at))).ToList();
+                if (all.Count > 0)
+                    _makers[service] = all;
+            }
+            return all ?? [];
         }
     }
 

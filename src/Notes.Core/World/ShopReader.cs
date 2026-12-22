@@ -21,7 +21,14 @@ public sealed record ShopGood(int Page, string? PageTitle, int Slot, int Index, 
 }
 
 /// <summary>Торговец карты по файлу клиента: tid, место (одно из мест NPC) и его товары.</summary>
-public sealed record Vendor(int Tid, string? Name, Position At, IReadOnlyList<ShopGood> Goods);
+public sealed record Vendor(int Tid, string? Name, Position At, IReadOnlyList<ShopGood> Goods)
+{
+    /// <summary>Номер его лавки (услуга торговли, запись справочника); 0 — не знаем.</summary>
+    public int Service { get; init; }
+}
+
+/// <summary>NPC карты по файлу клиента с нужной услугой (алхимик): tid, имя, место (одно из мест NPC).</summary>
+public sealed record ServiceNpc(int Tid, string? Name, Position At);
 
 /// <summary>Оружие, броня, украшение (ожерелье, пояс, кольцо), знак атаки или камень души (два последних не надеваются на место).</summary>
 public enum GearKind { Weapon, Armor, Decoration, Rune, Stone }
@@ -116,6 +123,28 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
         catch (MemoryAccessException)
         {
             return null;
+        }
+    }
+
+    /// <summary>Номер лавки NPC (услуга торговли) по его tid; 0 — не торговец, не NPC (вид записи не как у <paramref name="sameKindAs"/>) или не читается.</summary>
+    public uint SellServiceOf(int tid, int sameKindAs) => ServiceOf(tid, sameKindAs, profile.Shop.NpcService);
+
+    /// <summary>Номер услуги изготовления NPC по его tid (<see cref="ShopOffsets.NpcMakeService"/>); 0 — нет или не читается.</summary>
+    public uint MakeServiceOf(int tid, int sameKindAs) => ServiceOf(tid, sameKindAs, profile.Shop.NpcMakeService);
+
+    private uint ServiceOf(int tid, int sameKindAs, uint offset)
+    {
+        try
+        {
+            uint npcKind = 0;
+            if (offset == 0 || tid <= 0 || _records.Find((uint)sameKindAs, out npcKind) is null
+                || _records.Find((uint)tid, out var kind) is not { } record || kind != npcKind)
+                return 0;
+            return memory.TryReadUInt32(record + offset, out var service) ? service : 0;
+        }
+        catch (MemoryAccessException)
+        {
+            return 0;
         }
     }
 

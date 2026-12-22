@@ -190,6 +190,12 @@ public sealed class PacketFormats
     /// <summary>Номер услуги NPC «вывести питомца из яйца» (данные — ячейка яйца в сумке и его tid). 0 — не найдено.</summary>
     public uint HatchPetService { get; init; }
 
+    /// <summary>
+    /// Номер услуги NPC «изготовить» (данные — навык из записи услуги изготовления, номер рецепта, сколько раз). 0 — не найдено или
+    /// в игре не проверено (изготовление недоступно).
+    /// </summary>
+    public uint MakeItemService { get; init; }
+
     /// <summary>Команда «ассист»: взять в цель то же, что в цели у члена пати (данные — его WID). 0 — не найдено.</summary>
     public uint TeamAssistCommand { get; init; }
 
@@ -281,6 +287,8 @@ public sealed class TeleportOffsets
 public sealed class ShopOffsets
 {
     public uint NpcService { get; init; }
+    /// <summary>В записи NPC — номер его услуги изготовления (запись справочника); 0 — не найдено.</summary>
+    public uint NpcMakeService { get; init; }
     public uint ServiceKind { get; init; }
     public uint Pages { get; init; }
     public uint PageCount { get; init; }

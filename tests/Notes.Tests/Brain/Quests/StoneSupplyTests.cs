@@ -122,3 +122,38 @@ public class StoneSupplyTests
     public void Parse_Broken(string json, string why)
         => Assert.Contains(why, Assert.Throws<FormatException>(() => StoneCraft.Parse(Newtonsoft.Json.Linq.JObject.Parse(json), "k")).Message);
 }
+
+/// <summary>Пара NPC за камнями: короткая дорога «я → торговец → алхимик → NPC квеста», кого нет на месте — мимо.</summary>
+public class StoneRouteTests
+{
+    private static readonly Position Here = new(0, 0, 0);
+    private static Vendor V(int tid, float x) => new(tid, $"Торговец {tid}", new Position(x, 0, 0), []);
+    private static ServiceNpc M(int tid, float x) => new(tid, $"Алхимик {tid}", new Position(x, 0, 0));
+
+    [Fact]
+    public void ShortestWholeTrip_NotNearestVendor()
+    {
+        // Ближний торговец в 10 м позади, дальний — в 100 м по дороге к алхимику и NPC квеста
+        var trip = StoneRoute.Pick(Here, [V(1, -10), V(2, 100)], [M(11, 300), M(12, 110)], new Position(120, 0, 0), buy: true, make: true, []);
+
+        Assert.Equal(2, trip!.Vendor!.Tid);
+        Assert.Equal(12, trip.Maker!.Tid);
+    }
+
+    [Fact]
+    public void Absent_NextPair()
+    {
+        var trip = StoneRoute.Pick(Here, [V(1, 10), V(2, 100)], [M(12, 110)], null, buy: true, make: true, [1]);
+        Assert.Equal(2, trip!.Vendor!.Tid);
+        Assert.Null(StoneRoute.Pick(Here, [V(1, 10)], [M(12, 110)], null, buy: true, make: true, [12]));
+    }
+
+    [Fact]
+    public void OnlyWhatIsNeeded()
+    {
+        var buyOnly = StoneRoute.Pick(Here, [V(1, 10)], [], null, buy: true, make: false, []);
+        Assert.Equal((1, (ServiceNpc?)null), (buyOnly!.Vendor!.Tid, buyOnly.Maker));
+        var makeOnly = StoneRoute.Pick(Here, [], [M(12, 110)], null, buy: false, make: true, []);
+        Assert.Equal(((Vendor?)null, 12), (makeOnly!.Vendor, makeOnly.Maker!.Tid));
+    }
+}
