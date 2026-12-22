@@ -219,7 +219,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private static readonly TimeSpan RoomWait = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan RoomLimit = TimeSpan.FromSeconds(90);
     private const string NoRoom = "нет места в сумке под награду";
-    // Правила игрока на прошлом ходу (списки настроек и команды запуска) и какое задание было «сейчас»: сменились — план заново
+    // Правила игрока на прошлом ходу (списки настроек и очередь): сменились — план заново
     private string? _rules;
     // Отчёт для окна (подменяется целиком) и задания, которые не даёт сама игра (читаются вместе с «Доступными»)
     private volatile QuestReport? _report;

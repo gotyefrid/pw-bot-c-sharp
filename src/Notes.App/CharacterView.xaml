@@ -607,7 +607,7 @@
         <Border Style="{StaticResource Card}">
           <StackPanel>
             <TextBlock Text="НАСТРОЙКИ ЗАДАНИЙ" Style="{StaticResource CardTitle}" />
-            <TextBlock Text="«Не брать», закреплённые, камни души в награде, предел погони и задания группы настраиваются на странице заданий в браузере. В группе страница открывается на группе"
+            <TextBlock Text="Очередь заданий, «не брать», камни души в награде, предел погони и задания группы настраиваются на странице заданий в браузере. В группе страница открывается на группе"
                        Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,8" />
             <Button Style="{StaticResource FlatButton}" Content="Открыть настройки заданий" Command="{Binding OpenQuestsCommand}" HorizontalAlignment="Left"
                     ToolTip="Страница заданий в браузере, вкладка «Настройки»: этот персонаж или его группа" />
