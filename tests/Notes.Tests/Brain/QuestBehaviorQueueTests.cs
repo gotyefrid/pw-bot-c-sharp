@@ -7,6 +7,7 @@ using Notes.Core.GameFiles;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
+using Notes.Core.Travel;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
@@ -25,6 +26,8 @@ public class QuestBehaviorQueueTests
     private readonly Dictionary<int, List<Position>> _points = [];
     private readonly QuestQueue _queue = new();
     private QuestChains? _chains;
+    private FakeDriver? _driver;
+    private FakeDriver Driver => _driver ??= new FakeDriver(_actions, _world);
     private string? _stopped;
     private IBotRunner? _brain;
     private readonly List<LogEntry> _log = [];
@@ -50,7 +53,7 @@ public class QuestBehaviorQueueTests
         {
             if (_brain is not null)
                 return _brain;
-            _brain = BotModes.Create(BotMode.LevelUp, new ActionRunner(new GameControl(_actions, requests: new WorldRequests(), driver: new FakeDriver(_actions, _world)), NullLogger.Instance),
+            _brain = BotModes.Create(BotMode.LevelUp, new ActionRunner(new GameControl(_actions, requests: new WorldRequests(), driver: Driver), NullLogger.Instance),
                 new ClassSkills(), _settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1),
                 quests: new QuestGuide(new GuidePoints(_points))
                 {
@@ -200,5 +203,55 @@ public class QuestBehaviorQueueTests
 
         Assert.StartsWith("Очередь: делать больше нечего", _stopped);
         Assert.Contains("мал уровень", _stopped);
+    }
+
+    private const uint Moth = 1000;
+
+    private QuestInfo Moths(int id = 1204)
+    {
+        var q = new QuestInfo(id, "Мотыльки", 0, QuestGoals.Kill, Elder, [new QuestTarget(Moth, 10, 3)], []);
+        _cards[id] = new QuestCard(q) { ByNpc = true, RecordsDone = true };
+        return q;
+    }
+
+    // Ни до одного места цели не дойти: без очереди — стоп; с очередью — строка застряла, бот идёт к следующей
+    [Fact]
+    public void All_spots_unreachable_row_is_stuck_and_next_row_goes_on()
+    {
+        _world.Quests = [Moths()];
+        _points[(int)Moth] = [new Position(120, 0, 0)];
+        Talk(60, Guard);
+        Add(1204);
+        Add(60);
+        Tick();
+        Tick();
+
+        Driver.Finish(DriveStatus.Failed, "не дойти: цель вне сетки");
+        for (var i = 0; i < 6; i++)
+            Tick();
+
+        Assert.Null(_stopped);
+        Assert.Equal("не дойти ни до одного места цели", _queue.Stuck[1204].Why);
+        Assert.Equal(1, _queue.Stuck[1204].Tries);
+        Assert.Contains("(0,0; 200,0; h 0,0)", Drive);
+    }
+
+    // Строка одна: застряла — бот ждёт повтора, а не встаёт
+    [Fact]
+    public void Only_row_stuck_waits_for_retry_instead_of_stop()
+    {
+        _world.Quests = [Moths()];
+        _points[(int)Moth] = [new Position(120, 0, 0)];
+        Add(1204);
+        Tick();
+        Tick();
+
+        Driver.Finish(DriveStatus.Failed, "не дойти: цель вне сетки");
+        for (var i = 0; i < 10; i++)
+            Tick(1);
+
+        Assert.Null(_stopped);
+        Assert.Equal(1, _queue.Stuck[1204].Tries);
+        Assert.StartsWith("очередь: делать нечего — жду повтора", Brain.Part<QuestBehavior>()!.Status);
     }
 }

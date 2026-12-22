@@ -404,7 +404,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
 
         _queueIdleSince = null;
         if (step.Kind == QuestStepKind.Do && _blocked.ContainsKey(step.Quest.Id))
-            return c.RequestStop($"Задание {QuestPlanner.Title(step.Quest)}: не дойти ни до одного места цели, других дел нет — останавливаюсь");
+            return StopOrStuck(c, step.Quest, $"Задание {QuestPlanner.Title(step.Quest)}: не дойти ни до одного места цели, других дел нет — останавливаюсь",
+                "не дойти ни до одного места цели");
         if (step.Place is { NoDoor: true } closed)
             return c.RequestStop($"Задание {QuestPlanner.Title(step.Quest)}: {NoDoor(closed)}, других дел нет — останавливаюсь");
 
@@ -574,7 +575,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
                 return null;
             }
             step = firsts.FirstOrDefault(s => s.Kind != QuestStepKind.Wait && (s.Kind == QuestStepKind.Take || Taken(c, s.Quest)) && !Excluded(c, s)
-                                              && !(s.Kind == QuestStepKind.TurnIn && _blocked.ContainsKey(s.Quest.Id)));
+                                              && !(s.Kind == QuestStepKind.TurnIn && _blocked.ContainsKey(s.Quest.Id)) && !QueueStuck(c, s.Quest));
         }
 
         if (step is not null && (step.Kind, step.Quest.Id) != _current)
@@ -1053,6 +1054,9 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         {
             c.Log.Warning($"Задание {QuestPlanner.Title(quest)}: не дойти к {where} — делаю другие");
             _blocked[quest.Id] = new Hold(quest.Name, $"не дойти ни до одного места цели ({where})", null);
+            // Из очереди — строка застряла: повтор через 5 мин снимет и эту отсрочку
+            if (QueueLink(c, quest) is { } link)
+                Stuck(c, link, "не дойти ни до одного места цели");
         }
         _plan = null;
         return true;
