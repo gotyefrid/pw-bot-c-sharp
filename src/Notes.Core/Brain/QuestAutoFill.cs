@@ -27,7 +27,11 @@ public sealed record GatherFacts(WorldState World, IReadOnlyList<QuestInfo> Take
 }
 
 /// <summary>Последний автосбор (для страницы): когда, сколько строк добавил и что не взял.</summary>
-public sealed record QuestGather(DateTime At, int Added, IReadOnlyList<QuestSkip> Skipped);
+public sealed record QuestGather(DateTime At, int Added, IReadOnlyList<QuestSkip> Skipped)
+{
+    /// <summary>Собрать не вышло (ошибка фонового сбора) — почему; строк он не добавил.</summary>
+    public string? Error { get; init; }
+}
 
 /// <summary>
 /// «Собрать автоматически»: один прогон имеющегося планировщика (взятые и те, что можно взять) — строки в порядке первого появления
@@ -124,6 +128,8 @@ public static class QuestAutoFill
     /// <summary>Итог автосбора одной строкой: сколько добавлено и сколько не взято по каким причинам.</summary>
     public static string Text(QuestGather gather)
     {
+        if (gather.Error is { } error)
+            return $"Собрать не вышло: {error}";
         var why = gather.Skipped.GroupBy(s => s.Why.StartsWith("другая локация") ? "другая локация" : s.Why.StartsWith("развилка") ? "развилка — выбираете вы" : s.Why)
             .Select(g => $"{g.Key} — {g.Count()}").ToList();
         return (gather.Added > 0 ? $"Собрано строк: {gather.Added}" : "Собрать нечего")

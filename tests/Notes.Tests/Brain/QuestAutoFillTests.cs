@@ -84,4 +84,9 @@ public class QuestAutoFillTests
         // Игрок взял ветку 2 — выбор сделан: она в очереди
         Assert.Contains(QuestAutoFill.Collect(Facts(Q(2))).Rows, r => r.Id == 2);
     }
+
+    // Ошибка фонового сбора — в итоге автосбора, а не прошлый итог
+    [Fact]
+    public void Text_Error()
+        => Assert.Equal("Собрать не вышло: журнал не прочитан", QuestAutoFill.Text(new QuestGather(DateTime.UtcNow, 0, []) { Error = "журнал не прочитан" }));
 }

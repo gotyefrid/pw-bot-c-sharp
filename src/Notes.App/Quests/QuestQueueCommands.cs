@@ -57,6 +57,8 @@ internal static class QuestQueueCommands
                 }
                 catch (Exception e)
                 {
+                    // Итог автосбора на странице — с причиной, а не прошлый итог
+                    queue.Gathered = new QuestGather(DateTime.UtcNow, 0, []) { Error = e.Message };
                     log.Warning($"{who}: собрать очередь не вышло — {e.Message}");
                 }
                 finally
