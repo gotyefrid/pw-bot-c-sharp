@@ -407,7 +407,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             return StopOrStuck(c, step.Quest, $"Задание {QuestPlanner.Title(step.Quest)}: не дойти ни до одного места цели, других дел нет — останавливаюсь",
                 "не дойти ни до одного места цели");
         if (step.Place is { NoDoor: true } closed)
-            return c.RequestStop($"Задание {QuestPlanner.Title(step.Quest)}: {NoDoor(closed)}, других дел нет — останавливаюсь");
+            return StopOrStuck(c, step.Quest, $"Задание {QuestPlanner.Title(step.Quest)}: {NoDoor(closed)}, других дел нет — останавливаюсь", NoDoor(closed));
 
         var quest = step.Quest;
         switch (step.Kind)

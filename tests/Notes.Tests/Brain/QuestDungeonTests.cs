@@ -57,11 +57,11 @@ public sealed class QuestDungeonTests
     private string? _stopped;
 
     // Мозг на карте без двери; withCards — карточки заданий (по ним места знает план), без них — только поиск
-    private IBotRunner ClosedBrain(bool withCards)
+    private IBotRunner ClosedBrain(bool withCards, QuestQueue? queue = null)
     {
         var brain = BotModes.Create(BotMode.LevelUp, new ActionRunner(new GameControl(_actions, driver: new FakeDriver(_actions, _world)), NullLogger.Instance),
             new ClassSkills(), _settings, NullLogger.Instance, random: new Random(1),
-            quests: new QuestGuide(Closed) { Card = withCards ? _ => new QuestCard(Field) { ByNpc = true } : null }, land: FakeLand.Flat());
+            quests: new QuestGuide(Closed) { Card = withCards ? _ => new QuestCard(Field) { ByNpc = true } : null, Queue = queue }, land: FakeLand.Flat());
         brain.StopRequested += reason => _stopped = reason;
         return brain;
     }
@@ -119,6 +119,24 @@ public sealed class QuestDungeonTests
 
         Assert.Empty(Drives);
         Assert.Contains("двери туда отсюда нет", _stopped);
+    }
+
+    // С очередью: задание из неё — строка застряла, бот ждёт повтора, а не встаёт
+    [Fact]
+    public void Only_dungeon_without_door_in_queue_is_stuck_not_stop()
+    {
+        var queue = new QuestQueue();
+        queue.Add(20183, false, row => [row.Id], id => id.ToString());
+        var brain = ClosedBrain(withCards: true, queue);
+        _world.Quests = [Hunt(0)];
+
+        for (var i = 0; i < 4; i++)
+            brain.Tick(_world.Wait(0.25).Snapshot() with { Map = World });
+
+        Assert.Empty(Drives);
+        Assert.Null(_stopped);
+        Assert.Contains("двери туда отсюда нет", queue.Stuck[20183].Why);
+        Assert.Equal(1, queue.Stuck[20183].Tries);
     }
 
     [Fact]
