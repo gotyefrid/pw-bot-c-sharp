@@ -29,6 +29,9 @@ public enum StartStatus
 
     /// <summary>Не вышло совсем.</summary>
     Failed,
+
+    /// <summary>Рано: персонаж ещё не прочитан — «Старт» через пару секунд пройдёт (с клиентом всё в порядке).</summary>
+    NotReady,
 }
 
 /// <param name="Problem">Причина для пользователя (пусто, если запущен).</param>
@@ -237,7 +240,7 @@ public sealed partial class ClientConnection : IDisposable
         // Публичная без очереди персонажа (ник ещё не прочитан) не стартует: иначе режим квестов пошёл бы по всем заданиям
         var gate = Brain.Quests.QuestGate.ForServer(_profile.Id).For(mode);
         if (mode == BotMode.LevelUp && gate.Limited && queue is null)
-            return new StartResult(StartStatus.Failed, "персонаж ещё не прочитан — нажмите «Старт» через пару секунд");
+            return new StartResult(StartStatus.NotReady, "персонаж ещё не прочитан — нажмите «Старт» через пару секунд");
 
         var calls = GameCalls.Open(_game, _roots, _profile, transport, out var problem);
         if (calls is null)

@@ -935,6 +935,10 @@ public sealed class CharacterTab : ObservableObject, IDisposable
                 _log.Info("Запасной способ не выбран — бот не запущен");
                 return "запасной способ не выбран";
 
+            case StartStatus.NotReady:
+                _log.Info($"Бот не запущен: {result.Problem}");
+                return result.Problem;
+
             default:
                 _log.Error($"Бот не может управлять этим клиентом: {result.Problem}");
                 if (!quiet)
