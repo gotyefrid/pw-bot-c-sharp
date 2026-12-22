@@ -32,6 +32,8 @@ public partial class ThumbnailPanel : Window
     private IntPtr _handle;
     private int _columns = 2;
     private PixelRect? _at;
+    // Размер окна игры, под который сейчас сделаны ячейки
+    private (int Width, int Height) _source;
 
     private sealed class Slot(Border frame, Grid screen, TextBlock caption, WindowThumbnail thumbnail)
     {
@@ -97,7 +99,8 @@ public partial class ThumbnailPanel : Window
         }
 
         Empty.Visibility = items.All(i => i.Main) ? Visibility.Visible : Visibility.Collapsed;
-        if (same)
+        // Окно встаёт на место главного чуть позже просьбы (ScreenWindows.Move) — новый размер меняет и форму ячеек
+        if (same && SourceSize() == _source)
         {
             UpdateThumbnails();
             return;
@@ -154,14 +157,17 @@ public partial class ThumbnailPanel : Window
         var width = (ActualWidth - 12) / _columns - Gap - 4;
         var rows = (int)Math.Ceiling((double)_items.Count / _columns);
         var fit = (ActualHeight - 12 - CloseButton.ActualHeight) / Math.Max(1, rows) - Gap - 4 - CaptionHeight;
-        var first = _slots.Values.First().Thumbnail.SourceSize();
-        var aspect = first.Width > 0 && first.Height > 0 ? (double)first.Width / first.Height : Aspect;
+        _source = SourceSize();
+        var aspect = _source is { Width: > 0, Height: > 0 } ? (double)_source.Width / _source.Height : Aspect;
         var height = Math.Max(20, Math.Min(width / aspect, fit));
         foreach (var slot in _slots.Values)
             slot.Screen.Height = height;
         UpdateLayout();
         UpdateThumbnails();
     }
+
+    // По размеру этого окна — форма всех ячеек
+    private (int Width, int Height) SourceSize() => _slots.Count > 0 ? _slots.Values.First().Thumbnail.SourceSize() : default;
 
     // Где рисовать каждое превью — в пикселях окна: место серого прямоугольника, без искажения
     private void UpdateThumbnails()

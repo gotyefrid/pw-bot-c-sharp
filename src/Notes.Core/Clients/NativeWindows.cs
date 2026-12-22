@@ -101,15 +101,15 @@ public static class NativeWindows
 
     /// <summary>
     /// Окно — в стопке окон сразу под <paramref name="above"/>, без фокуса: тот остаётся сверху и активным. Свёрнутое —
-    /// развернуть, тоже без фокуса. false — не вышло.
+    /// развернуть, тоже без фокуса. Окно игры не ждём — встанет чуть позже. false — не вышло.
     /// </summary>
     public static bool PlaceBelow(IntPtr window, IntPtr above)
     {
         if (window == IntPtr.Zero || above == IntPtr.Zero)
             return false;
         if (IsIconic(window))
-            ShowWindow(window, SwShowNoActivate);
-        return SetWindowPos(window, above, 0, 0, 0, 0, SwpNoSize | SwpNoMove | SwpNoActivate);
+            ShowWindowAsync(window, SwShowNoActivate);
+        return SetWindowPos(window, above, 0, 0, 0, 0, SwpNoSize | SwpNoMove | SwpNoActivate | SwpAsync);
     }
 
     /// <summary>Окно видно (не скрыто в трей).</summary>
@@ -118,13 +118,13 @@ public static class NativeWindows
     // Развернуть свёрнутое в прежний размер, не делая активным
     private const int SwShowNoActivate = 4;
 
-    private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpNoActivate = 0x0010;
+    private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpNoActivate = 0x0010, SwpAsync = 0x4000;
 
     [DllImport("user32.dll")]
     private static extern bool IsIconic(IntPtr window);
 
     [DllImport("user32.dll")]
-    private static extern bool ShowWindow(IntPtr window, int command);
+    private static extern bool ShowWindowAsync(IntPtr window, int command);
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);

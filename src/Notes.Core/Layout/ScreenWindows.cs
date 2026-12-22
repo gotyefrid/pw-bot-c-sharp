@@ -44,12 +44,16 @@ public static class ScreenWindows
 
     public static bool IsMinimized(IntPtr window) => IsIconic(window);
 
-    /// <summary>Поставить окно в <paramref name="to"/> (размер — тоже), не делая активным и не меняя порядок окон.</summary>
+    /// <summary>
+    /// Поставить окно в <paramref name="to"/> (размер — тоже), не делая активным и не меняя порядок окон. Окно игры не ждём
+    /// (занятая загрузкой игра держала бы окно бота секундами): true — просьба принята, встанет оно чуть позже. Развернуть и
+    /// поставить игра выполняет в том же порядке.
+    /// </summary>
     public static bool Move(IntPtr window, PixelRect to)
     {
         if (IsIconic(window))
-            ShowWindow(window, SwShowNoActivate);
-        return SetWindowPos(window, IntPtr.Zero, to.X, to.Y, to.Width, to.Height, SwpNoZOrder | SwpNoActivate);
+            ShowWindowAsync(window, SwShowNoActivate);
+        return SetWindowPos(window, IntPtr.Zero, to.X, to.Y, to.Width, to.Height, SwpNoZOrder | SwpNoActivate | SwpAsync);
     }
 
     /// <summary>
@@ -59,7 +63,7 @@ public static class ScreenWindows
     public static bool Activate(IntPtr window)
     {
         if (IsIconic(window))
-            ShowWindow(window, SwRestore);
+            ShowWindowAsync(window, SwRestore);
         return SetForegroundWindow(window);
     }
 
@@ -85,7 +89,7 @@ public static class ScreenWindows
     public static IntPtr Foreground() => GetForegroundWindow();
 
     private const int SwRestore = 9, SwShowNoActivate = 4;
-    private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpNoZOrder = 0x0004, SwpNoActivate = 0x0010;
+    private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpNoZOrder = 0x0004, SwpNoActivate = 0x0010, SwpAsync = 0x4000;
     private static readonly IntPtr HwndTop = IntPtr.Zero, HwndTopmost = new(-1), HwndNoTopmost = new(-2);
     private const int DwmwaExtendedFrameBounds = 9;
     private const uint MonitorInfoFPrimary = 1;
@@ -125,7 +129,7 @@ public static class ScreenWindows
     private static extern bool IsIconic(IntPtr window);
 
     [DllImport("user32.dll")]
-    private static extern bool ShowWindow(IntPtr window, int command);
+    private static extern bool ShowWindowAsync(IntPtr window, int command);
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
