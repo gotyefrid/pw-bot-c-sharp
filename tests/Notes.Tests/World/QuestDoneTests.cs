@@ -97,6 +97,21 @@ public class QuestDoneTests
         }
     }
 
+    // Задание, которое выдаёт сервер (нет среди «всех» и в журнале), — карточка по полной таблице
+    [Fact]
+    public void Card_of_quest_only_in_full_table_is_found()
+    {
+        var q = Profile.Quests;
+        const uint record = 0x0D00_0000;
+        Table((6037, record));
+        _memory.Map(record, 0x600);
+        _memory.WriteUInt32(record + q.Id, 6037);
+        _memory.WriteBytes(record + q.Name, System.Text.Encoding.Unicode.GetBytes("Награда\0"));
+
+        Assert.Equal("Награда", Reader().ReadQuestCard(6037)?.Quest.Name);
+        Assert.Null(Reader().ReadQuestCard(6038));
+    }
+
     [Fact]
     public void Links_skip_wrong_record_cap_previous_and_drop_wild_next()
     {

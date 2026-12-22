@@ -989,6 +989,8 @@ public sealed class WorldReader
 
     // Номер задания → адрес записи: строится при первой карточке и заново, когда игра пересоздала записи (Forget)
     private Dictionary<int, uint>? _questIndex;
+    // Полная таблица заданий (номер → запись) для тех, кого нет среди «всех» и в журнале; null — ещё не читали
+    private IReadOnlyDictionary<int, uint>? _table;
     // Начало списка всех заданий, при котором запомнены адреса записей
     private uint _questListBegin;
 
@@ -999,6 +1001,7 @@ public sealed class WorldReader
             return;
         _questListBegin = begin;
         _questIndex = null;
+        _table = null;
         _questTemplates.Clear();
         _questLevels.Clear();
     }
@@ -1047,6 +1050,10 @@ public sealed class WorldReader
             foreach (var (number, template) in JournalTemplates())
                 IndexTree(index, number, template);
         }
+        // Нет и в журнале — в полной таблице игры (звенья цепочек, которые выдаёт сервер): она читается раз до перезахода
+        if (!index.ContainsKey(id) && (_table ??= ReadQuestTable()) is { } table && table.TryGetValue(id, out var listed)
+            && _memory.TryReadUInt32(listed + _p.Quests.Id, out var tableId) && tableId == id)
+            index[id] = listed;
         return index.TryGetValue(id, out var at) ? at : null;
     }
 
