@@ -113,7 +113,7 @@ public class QueueJsonTests
     {
         _cards[64250] = new QuestCard(new QuestInfo(64250, "Рудокоп", 0, QuestGoals.Talk, 100, [], []) { GiverNpc = 100 }) { CanRedo = true, RecordsDone = true };
         var done = QueueFacts.DoneOf([new QuestDone(64250, false), new QuestDone(1, false), new QuestDone(2, true)], _queue,
-            id => _cards.TryGetValue(id, out var c) ? c : null);
+            id => QuestQueue.ByJournal(_cards.TryGetValue(id, out var c) ? c : null));
 
         Assert.Equal([1], done);
     }

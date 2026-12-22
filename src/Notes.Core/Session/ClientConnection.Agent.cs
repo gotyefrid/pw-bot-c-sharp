@@ -119,6 +119,24 @@ public sealed partial class ClientConnection
     /// </summary>
     public IReadOnlyList<QuestPlace> QuestPlaces(QuestCard card, Position from) => World.QuestPlaces.Of(card, Guide, Mines(), from, _lastWorld?.MapFolder, _lastWorld?.Host.Level);
 
+    // «Сделано» по журналу или по списку сданных (QuestQueue.ByJournal): номер → ответ; данные задания не меняются
+    private readonly Dictionary<int, bool> _byJournal = [];
+
+    /// <summary>
+    /// Задание считается сделанным по журналу, а не по списку сданных (<see cref="Brain.QuestQueue.ByJournal"/>); запоминается по номеру:
+    /// страница спрашивает про все сданные каждую секунду.
+    /// </summary>
+    public bool ByJournal(int id)
+    {
+        lock (_guideGate)
+            if (_byJournal.TryGetValue(id, out var known))
+                return known;
+        var by = Brain.QuestQueue.ByJournal(QuestCard(id));
+        lock (_guideGate)
+            _byJournal[id] = by;
+        return by;
+    }
+
     // Где задание (из мира — от перса не зависит): номер → ответ
     private readonly Dictionary<int, QuestWhere> _where = [];
 

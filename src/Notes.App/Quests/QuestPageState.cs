@@ -247,7 +247,7 @@ internal static class QuestPageState
         QuestCard? Card(int id) => cards.TryGetValue(id, out var card) ? card : cards[id] = conn.QuestCard(id);
         var current = ui.Running ? ui.Report?.Current : null;
         var journal = world.Quests ?? [];
-        var facts = new QueueFacts(queue, conn.Chains(), world.Host.Class, world.Host.Level, QueueFacts.DoneOf(world.QuestsDone, queue, Card),
+        var facts = new QueueFacts(queue, conn.Chains(), world.Host.Class, world.Host.Level, QueueFacts.DoneOf(world.QuestsDone, queue, conn.ByJournal),
             journal.Select(q => q.Id).ToHashSet(), (world.AvailableQuests ?? []).Select(q => q.Id).ToHashSet(),
             Card, id => Card(id) is { } c ? conn.Where(c).Elsewhere : null, ui.Rules.Skips, ui.Running, DateTime.UtcNow,
             current is null ? null : current.Quest.ParentId != 0 ? current.Quest.ParentId : current.Quest.Id,
@@ -260,6 +260,7 @@ internal static class QuestPageState
         view["takenOutside"] = taken;
         view["running"] = ui.Running;
         view["doing"] = current?.What;
+        view["autoGather"] = ui.Rules.AutoGather;
         if (current is not null && ui.Report is { } report)
             view["along"] = QueueJson.Along(facts, report.Plan.Steps, current.Quest.Id);
         return view;
@@ -299,7 +300,7 @@ internal static class QuestPageState
         => new()
         {
             SkipNames = q.SkipNames.ToList(), ForceNames = q.ForceNames.ToList(), StoneNames = q.StoneNames.ToList(),
-            FightRadius = q.FightRadius,
+            FightRadius = q.FightRadius, AutoGather = q.AutoGather,
         };
 
     // «Награда и бой»: по строке на участника (у одиночки и у выбранного участника — одна) — камни души по важности и предел погони

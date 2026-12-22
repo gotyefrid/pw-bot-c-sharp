@@ -27,8 +27,9 @@ public sealed record QueueFacts(QuestQueue Queue, QuestChains? Chains, int? Clas
     /// Сделанное для страницы — тем же правилом, что у бота: из списка сданных, кроме тех, что считаются по журналу (дневные,
     /// повторяемые), плюс сделанное ботом по журналу; списка сданных нет — только сделанное по журналу.
     /// </summary>
-    public static ISet<int> DoneOf(IReadOnlyList<QuestDone>? listed, QuestQueue queue, Func<int, QuestCard?> card)
-        => (listed ?? []).Where(d => !d.Failed && !QuestQueue.ByJournal(card(d.Id))).Select(d => d.Id).Concat(queue.DoneOnceIds).ToHashSet();
+    /// <param name="byJournal">Задание считается по журналу (<see cref="QuestQueue.ByJournal"/>; лучше с запоминанием по номеру).</param>
+    public static ISet<int> DoneOf(IReadOnlyList<QuestDone>? listed, QuestQueue queue, Func<int, bool> byJournal)
+        => (listed ?? []).Where(d => !d.Failed && !byJournal(d.Id)).Select(d => d.Id).Concat(queue.DoneOnceIds).ToHashSet();
 }
 
 /// <summary>

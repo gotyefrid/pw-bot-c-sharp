@@ -253,6 +253,7 @@
   .qnow.off{border-left-color:var(--border)}
   .qempty{border:1px dashed var(--border);border-radius:10px;padding:16px;text-align:center;color:var(--muted)}
   .xbtn{min-width:30px}
+  #qGathered summary{cursor:pointer}
   .qq .tag,#qAvail .tag,#qTaken .tag{white-space:normal}
   @media(max-width:520px){
     #qAvail .li,#qTaken .li{grid-template-columns:1fr}
@@ -487,12 +488,18 @@
         <div class="row" style="margin-bottom:8px">
           <span class="title">ОЧЕРЕДЬ</span>
           <span class="muted small" id="qDone"></span>
-          <button class="btn flat" type="button" id="qClear" style="margin-left:auto">Очистить</button>
+          <button class="btn flat" type="button" id="qGather" style="margin-left:auto">Собрать автоматически</button>
+          <button class="btn flat" type="button" id="qClear">Очистить</button>
+          <label class="small" style="display:inline-flex;gap:6px;align-items:center;cursor:pointer">
+            <input type="checkbox" id="qAuto"> Собирать автоматически по окончании
+          </label>
         </div>
         <div id="qRows"></div>
+        <div class="small muted" id="qGathered" hidden style="margin-top:6px"></div>
         <div class="muted" style="font-size:11.5px;margin-top:6px">
           Бот делает только то, что в очереди: верхнюю строку, остальные — попутно, если по дороге (крюк до 100 м). Готовое сдаёт
-          всегда, набралось 5 — идёт сдавать. Порядок — перетащите строку за ручку ⠿ слева или стрелками ↑ ↓ на ручке. Очередь живёт,
+          всегда, набралось 5 — идёт сдавать. Очередь кончилась — сдаёт готовое, останавливается и пишет в Telegram; с галкой —
+          собирает новую (собрать нечего — останавливается). Автосбор не берёт «не брать», другую локацию и задания, где место неизвестно. Порядок — перетащите строку за ручку ⠿ слева или стрелками ↑ ↓ на ручке. Очередь живёт,
           пока открыто окно бота.
         </div>
       </div>
@@ -1095,7 +1102,8 @@
       renderOutside("qTaken", "qTakenCnt", q.takenOutside || [], null);
       show("qTakenSect", (q.takenOutside || []).length > 0);
       // Связи с ботом нет — менять очередь нечем: кнопки и ручки гаснут
-      if (state.offline) $("myQueue").querySelectorAll("button").forEach(b => { b.disabled = true; });
+      if (state.offline) $("myQueue").querySelectorAll("button, input").forEach(b => { b.disabled = true; });
+      else $("qAuto").disabled = false;
     }
 
     // Команда очереди: строка ответа — как у правил; ok — сразу перечитали
@@ -1114,11 +1122,13 @@
         // Попутно — что бот по своему плану сделает раньше главной строки
         if (q.along) now.appendChild(el("div", "muted small", "Попутно, по дороге: " + q.along));
       } else if (q.running) {
-        now.appendChild(el("div", "", rows.length ? (s.status || "Бот работает") : "Очередь пуста — бот берёт задания сам, как раньше"));
+        now.appendChild(el("div", "", rows.length ? (s.status || "Бот работает")
+          : q.autoGather ? "Очередь пуста: сдаю готовое и собираю новую" : "Очередь пуста: сдаю готовое и останавливаюсь"));
       } else {
         now.appendChild(el("div", "muted", rows.length
           ? "Бот стоит. После «Старт» он делает только то, что в очереди: сверху вниз, нижние строки — попутно"
-          : "Бот стоит. Составьте очередь заранее — после «Старт» бот будет делать только её"));
+          : q.autoGather ? "Бот стоит. Очередь пуста — после «Старт» он соберёт её сам (галка «Собирать автоматически по окончании»)"
+          : "Бот стоит. Очередь пуста — после «Старт» он только сдаст готовое и остановится. Добавьте задания или нажмите «Собрать автоматически»"));
       }
     }
 
@@ -1128,9 +1138,30 @@
       const rows = q.rows || [];
       setText("qDone", q.doneCount ? "сделано строк: " + q.doneCount : "");
       $("qClear").disabled = !rows.length;
+      $("qAuto").checked = !!q.autoGather;
       if (!rows.length)
-        box.appendChild(el("div", "qempty", "Очередь пуста — бот берёт задания сам, как раньше. Добавьте задания из списка ниже: тогда он будет делать только их."));
+        box.appendChild(el("div", "qempty", "Очередь пуста. Добавьте задания из списка ниже или нажмите «Собрать автоматически» — бот делает только то, что в очереди."));
       rows.forEach((r, i) => box.appendChild(queueRow(rows, r, i)));
+      renderGathered(q.gathered);
+    }
+
+    // Итог последнего автосбора: сколько собрано и что не попало в очередь — с причиной у каждого
+    function renderGathered(g) {
+      const box = $("qGathered");
+      clear(box);
+      show("qGathered", !!g);
+      if (!g) return;
+      const skipped = g.skipped || [];
+      if (!skipped.length) { box.textContent = "Автосбор в " + g.at + ": " + g.text; return; }
+      const d = el("details");
+      // Раскрытый список не схлопывается, когда страница перерисовывается
+      d.open = !!state.gatherOpen;
+      d.addEventListener("toggle", () => { state.gatherOpen = d.open; });
+      d.appendChild(el("summary", "", "Автосбор в " + g.at + ": " + g.text));
+      const ul = el("ul", "plain");
+      skipped.forEach(x => ul.appendChild(el("li", "", x.name + " — " + x.why)));
+      d.appendChild(ul);
+      box.appendChild(d);
     }
 
     function flatBtn(text, label, fn) {
@@ -1278,6 +1309,9 @@
         box.appendChild(li);
       });
     }
+
+    $("qGather").addEventListener("click", () => queueCmd({ do: "gather" }, $("qGather")));
+    $("qAuto").addEventListener("change", () => queueCmd({ do: "auto", on: $("qAuto").checked }, $("qAuto")));
 
     // «Очистить» — нажать дважды: случайный щелчок не сотрёт собранную очередь
     (function () {
