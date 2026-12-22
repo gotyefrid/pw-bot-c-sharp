@@ -1,0 +1,88 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+using Notes.Core.Brain;
+
+namespace Notes.Core.Control;
+
+/// <summary>
+/// Протокол команды очереди заданий (<c>quest_queue</c>): запрос → действие над <see cref="QuestQueue"/>, ответ — очередь. Запрос:
+/// <c>do</c> (add | remove | move | first | retry | clear; нет — только показать), <c>id</c> — задание, у add — <c>chain</c> (по
+/// умолчанию true: вся цепочка), у move — <c>before</c> (перед строкой какого задания; нет — в конец). Ответ: <c>done</c> (что сделано),
+/// <c>rows</c> — строки по порядку (звенья, заметка бота, застрявшее), <c>doneCount</c> — сколько строк сделано.
+/// </summary>
+public static class QuestQueueCommand
+{
+    /// <summary>Имя команды канала: <c>{"command":"quest_queue", …}</c>.</summary>
+    public const string Name = "quest_queue";
+
+    /// <summary>
+    /// Выполнить запрос и ответить. Ошибка — <see cref="ControlException"/> с понятным текстом (ничего не изменилось).
+    /// </summary>
+    /// <param name="links">Звенья строки сейчас (<see cref="QuestQueue.LinksOf"/>).</param>
+    /// <param name="title">Название задания для ответа и лога.</param>
+    /// <param name="known">Такое задание есть в игре (добавлять можно только его).</param>
+    public static JObject Run(JObject request, QuestQueue queue, Func<QuestQueueRow, IReadOnlyList<int>> links, Func<int, string> title,
+        Func<int, bool> known, DateTime now)
+    {
+        var what = request["do"] is { Type: not JTokenType.Null } token
+            ? token.Type == JTokenType.String ? (string)token! : throw new ControlException("Не понял команду")
+            : null;
+        string? done = what switch
+        {
+            null => null,
+            "add" => known(Id(request)) ? queue.Add(Id(request), Flag(request, "chain") ?? true, links, title)
+                : throw new ControlException($"Задания {Id(request)} нет в игре"),
+            "remove" => queue.Remove(Id(request), links, title),
+            "move" => queue.Move(Id(request), Number(request, "before"), links, title),
+            "first" => queue.First(Id(request), links, title),
+            "retry" => queue.Retry(Id(request), links, title),
+            "clear" => queue.Clear(),
+            _ => throw new ControlException("Не понял команду: do — add, remove, move, first, retry или clear"),
+        };
+        var reply = View(queue, links, title, now);
+        if (done is not null)
+            reply["done"] = done;
+        return reply;
+    }
+
+    /// <summary>Очередь для ответа: строки (номер, задание, звенья с застрявшим, заметка бота) и сколько сделано.</summary>
+    public static JObject View(QuestQueue queue, Func<QuestQueueRow, IReadOnlyList<int>> links, Func<int, string> title, DateTime now)
+    {
+        var notes = queue.Notes;
+        return new JObject
+        {
+            ["rows"] = new JArray(queue.State.Rows.Select((row, i) => new JObject
+            {
+                ["n"] = i + 1,
+                ["id"] = row.Id,
+                ["name"] = title(row.Id),
+                ["chain"] = row.Chain,
+                ["links"] = new JArray(links(row).Select(id => Link(queue, id, title, now))),
+                ["note"] = notes.TryGetValue(row.Id, out var note) ? note : null,
+            })),
+            ["doneCount"] = queue.DoneCount,
+        };
+    }
+
+    private static JObject Link(QuestQueue queue, int id, Func<int, string> title, DateTime now)
+    {
+        var link = new JObject { ["id"] = id, ["name"] = title(id) };
+        if (queue.Stuck.TryGetValue(id, out var stuck) && queue.IsStuck(id, now))
+            link["stuck"] = stuck.Until is { } until ? $"{stuck.Why} — повтор в {until.ToLocalTime():HH:mm}" : $"{stuck.Why} — только по «Повторить»";
+        return link;
+    }
+
+    private static int Id(JObject request) => Number(request, "id") ?? throw new ControlException("Нужен номер задания (id)");
+
+    private static int? Number(JObject request, string name)
+        => request[name] is { Type: not JTokenType.Null } token
+            ? token.Type == JTokenType.Integer && int.TryParse(token.ToString(), out var n) ? n : throw new ControlException($"{name} — номер задания, число")
+            : null;
+
+    private static bool? Flag(JObject request, string name)
+        => request[name] is { Type: not JTokenType.Null } token
+            ? token.Type == JTokenType.Boolean ? (bool)token : throw new ControlException($"{name} — true или false")
+            : null;
+}

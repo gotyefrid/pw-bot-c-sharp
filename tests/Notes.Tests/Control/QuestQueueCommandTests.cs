@@ -1,0 +1,73 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+using Notes.Core.Brain;
+using Notes.Core.Control;
+using Xunit;
+
+namespace Notes.Tests.Control;
+
+/// <summary>Команда очереди заданий: разбор запроса, действия и ответ.</summary>
+public class QuestQueueCommandTests
+{
+    private static readonly DateTime Now = new(2026, 12, 22, 12, 0, 0, DateTimeKind.Utc);
+    private readonly QuestQueue _queue = new();
+
+    // Цепочка 1 → 2 → 3; задания 1–3 и 10, 20 есть в игре
+    private static IReadOnlyList<int> Links(QuestQueueRow row) => row.Chain && row.Id is >= 1 and <= 3 ? [1, 2, 3] : [row.Id];
+
+    private JObject Run(string json)
+        => QuestQueueCommand.Run(JObject.Parse(json), _queue, Links, id => $"«{id}»", id => id is (>= 1 and <= 3) or 10 or 20, Now);
+
+    [Fact]
+    public void Add_is_chain_by_default_and_reply_shows_rows()
+    {
+        var reply = Run("""{"do":"add","id":2}""");
+
+        Assert.StartsWith("В очередь: цепочка «2» (3 звена)", (string?)reply["done"]);
+        var row = (JObject)reply["rows"]![0]!;
+        Assert.Equal((1, 2, true), ((int)row["n"]!, (int)row["id"]!, (bool)row["chain"]!));
+        Assert.Equal([1, 2, 3], row["links"]!.Select(l => (int)l["id"]!));
+    }
+
+    [Fact]
+    public void Only_this_quest_and_move_before()
+    {
+        Run("""{"do":"add","id":10,"chain":false}""");
+        Run("""{"do":"add","id":20,"chain":false}""");
+
+        var reply = Run("""{"do":"move","id":20,"before":10}""");
+
+        Assert.Equal([20, 10], reply["rows"]!.Select(r => (int)r["id"]!));
+    }
+
+    [Fact]
+    public void Stuck_link_is_shown_and_retry_releases_it()
+    {
+        Run("""{"do":"add","id":10}""");
+        _queue.MarkStuck(10, "не дойти", Now);
+
+        Assert.StartsWith("не дойти — повтор в", (string?)Run("{}")["rows"]![0]!["links"]![0]!["stuck"]);
+        Assert.Null(Run("""{"do":"retry","id":10}""")["rows"]![0]!["links"]![0]!["stuck"]);
+    }
+
+    [Fact]
+    public void Without_do_nothing_changes_and_bad_requests_are_refused()
+    {
+        Assert.Empty((JArray)Run("{}")["rows"]!);
+        Assert.Throws<ControlException>(() => Run("""{"do":"add","id":99}"""));
+        Assert.Throws<ControlException>(() => Run("""{"do":"add"}"""));
+        Assert.Throws<ControlException>(() => Run("""{"do":"jump","id":10}"""));
+        Assert.Equal(0, _queue.State.Version);
+    }
+
+    [Fact]
+    public void Clear_empties_queue()
+    {
+        Run("""{"do":"add","id":10}""");
+
+        Assert.Equal("Очередь очищена", (string?)Run("""{"do":"clear"}""")["done"]);
+        Assert.Empty(_queue.State.Rows);
+    }
+}

@@ -136,6 +136,9 @@ public sealed partial class ClientConnection
         return where;
     }
 
+    /// <summary>На этом сервере есть полная таблица заданий — цепочки читаются (<see cref="Chains"/>).</summary>
+    public bool ChainsKnown => _profile.Quests.Table != 0;
+
     // Цепочки заданий: читаются раз, в фоне (десятки тысяч записей); не прочитались (экран входа) — снова не чаще ChainsRetry
     private System.Threading.Tasks.Task<QuestChains?>? _chains;
     private DateTime _chainsStarted;
