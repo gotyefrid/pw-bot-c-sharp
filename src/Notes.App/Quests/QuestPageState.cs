@@ -183,6 +183,8 @@ internal static class QuestPageState
                                    ?? ByQueue(m, QuestQueues.Shared.OfGroup(ui.Group.ToString()))).OfType<QuestFacts>().ToList()
             : null;
         var group = ControlCommands.OnUi(() => Tuple.Create(GroupOf(tab, estimate))).Item1;
+        // «Все задания» группы — с категорией, как в окне игры
+        QueueJson.AddCats(group?["team"]?["quests"] as JArray, conn.QuestCard, "quest");
 
         var view = new JObject
         {
@@ -600,6 +602,7 @@ internal static class QuestPageState
             })),
             ["awardNpc"] = q.AwardNpc == 0 ? null : lookup.Name(q.AwardNpc),
             ["turnInSelf"] = card is { ByNpc: false },
+            ["cat"] = QueueJson.Cat(card),
             ["reward"] = card?.Award is { } award ? Award(award) : null,
             ["thenQuest"] = card?.Award?.NextQuest is int next and not 0
                 ? new JObject { ["id"] = next, ["name"] = lookup.Card?.Invoke(next)?.Quest.Name }
@@ -623,6 +626,7 @@ internal static class QuestPageState
             ["frequency"] = card?.FrequencyText,
             ["limit"] = q.TimeLimitInside > 0 ? q.TimeLimitInside : null,
             ["hasChoice"] = q.RewardChoices is { Count: > 1 },
+            ["cat"] = QueueJson.Cat(card),
             ["reward"] = card?.Award is { } award ? Award(award) : null,
         };
         marks.Add(view, q);

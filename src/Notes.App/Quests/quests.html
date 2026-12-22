@@ -274,6 +274,12 @@
   .xbtn{min-width:30px}
   #qGathered summary{cursor:pointer}
   .qq .tag,#qAvail .tag,#qTaken .tag{white-space:normal}
+  /* Категория (раздел окна «Задания» игры): точка цвета игры и обычный текст — читается в обеих темах и не путается с метками-ошибками */
+  .cat{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:500;color:var(--muted);margin-left:8px;white-space:nowrap;vertical-align:middle}
+  .cat i{width:8px;height:8px;border-radius:50%;flex:none;background:var(--muted);box-shadow:0 0 0 1px rgba(0,0,0,.35)}
+  .catgrp{display:flex;align-items:center;gap:6px;width:100%;border:0;background:none;padding:8px 2px 4px;font:inherit;font-size:12px;font-weight:600;color:var(--muted);cursor:pointer;text-align:left}
+  .catgrp:hover{color:var(--ink)}
+  .catgrp .cat{margin-left:0;font-size:12px;font-weight:600}
   @media(max-width:520px){
     #qAvail .li,#qTaken .li{grid-template-columns:1fr}
     #qAvail .end,#qTaken .end{justify-content:flex-start}
@@ -727,6 +733,39 @@
     function setText(id, text) { $(id).textContent = text == null ? "" : text; }
     function show(id, on) { $(id).hidden = !on; }
     function tag(text, cls) { return el("span", "tag " + (cls || ""), text); }
+    // Категория задания, как раздел окна «Задания» игры: цветная точка (цвет игры) и название обычным текстом; нет — ничего
+    function catTag(c) {
+      if (!c || !c.name) return document.createTextNode("");
+      const s = el("span", "cat");
+      const dot = el("i");
+      if (c.color) dot.style.background = c.color;
+      s.appendChild(dot);
+      s.appendChild(document.createTextNode(c.name));
+      s.title = "Раздел окна «Задания» игры: " + c.name;
+      return s;
+    }
+    // Свёрнутые разделы списков «не в очереди» — помнит браузер
+    const CAT_CLOSED = "notes.quests.catClosed";
+    function catClosed() { try { return new Set(JSON.parse(localStorage.getItem(CAT_CLOSED) || "[]")); } catch (e) { return new Set(); } }
+    function setCatClosed(key, on) {
+      const set = catClosed();
+      if (on) set.add(key); else set.delete(key);
+      try { localStorage.setItem(CAT_CLOSED, JSON.stringify([...set])); } catch (e) { }
+    }
+    // Разделы по категориям в порядке игры (по номеру), без категории — в конце; readyFirst — разделы с готовыми к сдаче выше.
+    // Порядок внутри раздела — как пришёл (готовые первыми). Категорий нет ни у кого — один раздел без заголовка
+    function byCat(items, readyFirst) {
+      if (!items.some(q => q.cat)) return [{ cat: null, items: items }];
+      const groups = [];
+      items.forEach(q => {
+        const id = q.cat ? q.cat.id : null;
+        let g = groups.find(x => (x.cat ? x.cat.id : null) === id);
+        if (!g) groups.push(g = { cat: q.cat || null, items: [] });
+        g.items.push(q);
+      });
+      const rank = g => (readyFirst && g.items.some(q => q.ready) ? 0 : 1) * 1e6 + (g.cat ? g.cat.id : 9e5);
+      return groups.sort((a, b) => rank(a) - rank(b));
+    }
     function fmtNum(n) { return n == null ? "" : Number(n).toLocaleString("ru-RU"); }
     function fmtLeft(sec) {
       if (sec == null) return "";
@@ -1101,6 +1140,7 @@
       name.title = open ? "Скрыть подробности" : "Показать подробности";
       name.addEventListener("click", () => { if (open) state.qopen.delete(r.id); else state.qopen.add(r.id); state.key = null; tick(); });
       title.appendChild(name);
+      title.appendChild(catTag(r.cat));
       const st = QSTATE[r.state] || [r.state, ""];
       title.appendChild(tag(st[0], st[1]));
       if (r.other) title.appendChild(tag("другая локация: " + r.other, "warn"));
@@ -1218,7 +1258,28 @@
       clear(box);
       setText(cntId, items.length);
       if (!items.length && empty) box.appendChild(el("div", "empty", empty));
-      items.forEach(q => {
+      const closed = catClosed();
+      byCat(items, listId === "qTaken").forEach(g => {
+        const key = listId + ":" + (g.cat ? g.cat.id : "-");
+        if (g.cat || items.some(q => q.cat)) {
+          const shut = closed.has(key);
+          const head = el("button", "catgrp");
+          head.type = "button";
+          head.setAttribute("aria-expanded", shut ? "false" : "true");
+          head.appendChild(document.createTextNode(shut ? "▸" : "▾"));
+          if (g.cat) head.appendChild(catTag(g.cat)); else head.appendChild(document.createTextNode(" Без раздела"));
+          const ready = g.items.filter(q => q.ready).length;
+          head.appendChild(el("span", "muted", g.items.length + (ready ? ", готовых к сдаче " + ready : "")));
+          head.title = shut ? "Показать раздел" : "Свернуть раздел";
+          head.addEventListener("click", () => { setCatClosed(key, !shut); state.key = null; tick(); });
+          box.appendChild(head);
+          if (shut) return;
+        }
+        g.items.forEach(q => box.appendChild(outsideItem(q)));
+      });
+    }
+
+    function outsideItem(q) {
         const li = el("div", "li");
         const left = el("div");
         const name = el("div", "name", q.name);
@@ -1237,8 +1298,7 @@
         }
         li.appendChild(end);
         if (q.cells && state.crew) li.appendChild(crewCells(q.cells, state.crew));
-        box.appendChild(li);
-      });
+        return li;
     }
 
     $("qGather").addEventListener("click", () => queueCmd({ do: "gather" }, $("qGather")));
@@ -1278,6 +1338,7 @@
         const li = el("div", "li");
         const left = el("div");
         const name = el("div", "name", q.name || "служебное задание");
+        name.appendChild(catTag(q.cat));
         if (q.limit) name.appendChild(tag("лимит " + fmtLeft(q.secondsLeft), "warn"));
         left.appendChild(name);
         // Подзадание, как в журнале игры; чьё оно — мелко
@@ -1312,6 +1373,7 @@
         const li = el("div", "li");
         const left = el("div");
         const name = el("div", "name", q.name || "служебное задание");
+        name.appendChild(catTag(q.cat));
         if (q.hasChoice) name.appendChild(tag("выбор", "blue"));
         left.appendChild(name);
         const meta = [];
@@ -1800,6 +1862,7 @@
       rows.forEach(q => {
         const tr = el("tr");
         const qn = el("td", "qn", q.title);
+        qn.appendChild(catTag(q.cat));
         if (q.uncommon) { qn.appendChild(document.createTextNode(" ")); qn.appendChild(tag("не общее", "warn")); }
         tr.appendChild(qn);
         q.cells.forEach(c => {

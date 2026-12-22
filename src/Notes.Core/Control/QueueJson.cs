@@ -213,6 +213,7 @@ public static class QueueJson
             ["state"] = kind,
             ["why"] = why,
             ["other"] = f.Elsewhere(row.Id),
+            ["cat"] = Cat(f.Card(row.Id)),
         };
         if (path is not null && links.Count > 1)
             view["segs"] = new string(links.Select((id, i) => f.Done.Contains(id) ? 'd' : i >= cutAt || f.Elsewhere(id) is not null ? 'o' : id == current ? 'a' : 'n').ToArray());
@@ -301,7 +302,7 @@ public static class QueueJson
         bool Ready(QuestInfo q) => f.Progress?.Invoke(q.Id)?.Contains("готов") == true || q.Goal == QuestGoals.Talk;
         JObject Item(QuestInfo q)
         {
-            var item = new JObject { ["id"] = q.Id, ["name"] = Name(q), ["other"] = f.Elsewhere(q.Id) };
+            var item = new JObject { ["id"] = q.Id, ["name"] = Name(q), ["other"] = f.Elsewhere(q.Id), ["cat"] = Cat(f.Card(q.Id)) };
             if (f.Chains?.Path(q.Id, f.Class, chosen) is { Links.Count: > 1 } path)
                 (item["n"], item["of"]) = (path.Links.ToList().IndexOf(q.Id) + 1, path.Links.Count);
             return item;
@@ -316,6 +317,21 @@ public static class QueueJson
                         item["ready"] = true;
                     return item;
                 })));
+    }
+
+    /// <summary>
+    /// Категория задания для страницы — раздел окна «Задания» игры: { id, name, color «#RRGGBB» } (у подзадания — верхнего); не знаем
+    /// (другой сервер, неизвестный номер) — null.
+    /// </summary>
+    public static JObject? Cat(QuestCard? card)
+        => card?.Category is { Name: { } name } c ? new JObject { ["id"] = c.Id, ["name"] = name, ["color"] = c.Color } : null;
+
+    /// <summary>Метка категории каждому заданию списка (номер задания — в поле <paramref name="key"/>), где она известна.</summary>
+    public static void AddCats(JArray? items, Func<int, QuestCard?> card, string key)
+    {
+        foreach (var item in items?.OfType<JObject>() ?? [])
+            if (item[key]?.Type == JTokenType.Integer && Cat(card((int)item[key]!)) is { } cat)
+                item["cat"] = cat;
     }
 
     // Название для текстов: взятое с подзаданиями — «Подзадание» (часть «Родитель»), как в журнале игры

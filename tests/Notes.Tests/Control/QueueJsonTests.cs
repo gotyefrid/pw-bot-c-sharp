@@ -271,4 +271,21 @@ public class QueueJsonTests
         Assert.Equal("взято", same[0]!.Text);
         Assert.DoesNotContain(true, none);
     }
+
+    // Категория — раздел окна «Задания» игры: номер, название, цвет; не знаем — метки нет, список не ломается
+    [Fact]
+    public void Category_ForPage_OrNothing()
+    {
+        var quest = new QuestInfo(5, "Склад", 0, QuestGoals.Talk, 0, [], []);
+        var cat = QueueJson.Cat(new QuestCard(quest) { Category = new QuestCategory(107, "Функции", "#78FF78") })!;
+        Assert.Equal((107, "Функции", "#78FF78"), ((int)cat["id"]!, (string)cat["name"]!, (string)cat["color"]!));
+        Assert.Null(QueueJson.Cat(new QuestCard(quest)));
+        Assert.Null(QueueJson.Cat(new QuestCard(quest) { Category = new QuestCategory(107) }));
+
+        var rows = new JArray(new JObject { ["quest"] = 5 }, new JObject { ["quest"] = 6 }, new JObject { ["title"] = "без номера" });
+        QueueJson.AddCats(rows, id => id == 5 ? new QuestCard(quest) { Category = new QuestCategory(107, "Функции") } : null, "quest");
+        Assert.Equal("Функции", (string)rows[0]["cat"]!["name"]!);
+        Assert.Null(rows[1]["cat"]);
+        Assert.Null(rows[2]["cat"]);
+    }
 }
