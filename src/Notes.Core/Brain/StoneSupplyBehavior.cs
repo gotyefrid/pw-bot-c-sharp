@@ -19,10 +19,9 @@ namespace Notes.Core.Brain;
 /// <para>Не начинает: игра квест сегодня не даёт, денег или свободных ячеек меньше расчёта, изготовление на сервере не проверено —
 /// причина в заметке строки (<see cref="QuestGuide.StoneNotes"/>), задания идут дальше. Состояния нет — каждый раз от сумки: после
 /// вылета, смерти или «Стоп» докупает только разницу.</para>
-/// <para>Защита денег: разговор без итога — ждём, пока в сумке что-то сменится, но не дольше <see cref="Settle"/>, и только потом
-/// расчёт заново по сумке (опоздавший ответ сервера не вызовет вторую покупку); заказано за день больше полного набора нынешнего
-/// варианта — строка встаёт; первая покупка дороже расчёта больше чем на 10 % — тоже. Учёт — у персонажа по ключу квеста
-/// (<see cref="StoneLedger"/>).</para>
+/// <para>Разговор без итога — ждём, пока в сумке что-то сменится, но не дольше <see cref="Settle"/>, и только потом расчёт заново по
+/// сумке. Не вышло <see cref="Failures"/> раза подряд — строка встаёт с причиной до следующего «Старт». Учёта трат нет: камни дёшевы,
+/// редкая лишняя покупка (ответ опоздал ещё больше) не страшна.</para>
 /// <para>Изготовление — одна команда на рецепт с полным числом: сервер делает камни по одному шагами таймера рецепта (замер 23.12:
 /// первый через 0,3 с, следующие через 65 мс) и обрывает серию, если за это время придёт новая команда, ход или удар (следующее
 /// дело в очереди кончает нынешнее без камня). Поэтому, пока камни не в сумке, ход держит разговор
@@ -38,8 +37,6 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
     private const float TripTolerance = 10f;
     // Разговоров без итога подряд на вариант — столько, и строка встаёт
     private const int Failures = 3;
-    // Покупка дороже расчёта во столько раз — строка встаёт
-    private const double PriceSlack = 1.1;
 
     private sealed record Job(PreparedQuest Quest, StoneCraft Craft, int Id, IReadOnlyList<PreparedItem> Items, StonePlan Plan);
 
@@ -48,14 +45,11 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
     // Разговор без итога: до каких пор ждать перемены в сумке и что в ней было (камни цепочек квеста)
     private DateTime _settleUntil;
     private string _settleBag = "";
-    // Заказано за день, неудачи подряд и остановки — в учёте персонажа по ключу квеста (QuestGuide.Stones): переживают «Стоп/Старт»,
-    // рост уровня и перезапуск окна
     private PreparedQuest? _dealQuest;
+    // Разговоров без итога подряд и последняя причина — по ключу квеста, до «Стоп»
+    private readonly Dictionary<string, (int Count, string Why)> _failed = [];
     private readonly HashSet<int> _absent = [];
     private readonly Dictionary<int, (DateTime At, string? Why)> _checks = [];
-    // Покупка в пути: квест, деньги до, сколько ждали потратить — сверить после паузы
-    private (PreparedQuest Quest, int Id, int Before, int Expected)? _price;
-    private bool _priceChecked;
 
     public string Name => "камни";
     public string? InMiddle => _deal is not null ? "добываю камни" : null;
@@ -72,8 +66,6 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
             Status = "камни: жду ответа сервера";
             return true;
         }
-        if (_price is { } price)
-            CheckPrice(c, price);
         if (c.Aggressor is not null || c.Fight.Busy || c.World.NpcDialogOpen == true || c.InMiddle is not null)
             return false;
         guide.StoneNotes.Clear();
@@ -104,10 +96,9 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
             // Взят: камни нужны, только пока их просит нынешняя часть (отдал торговцу — ждём награду, не докупаем)
             if (taken is not null && !journal.Any(q => q.Items.Any(t => items.Any(i => i.Tid == t.Tid))))
                 continue;
-            var day = guide.Stones.Today(quest.Key, c.Now);
-            if (day.Blocked is { } blocked)
+            if (_failed.TryGetValue(quest.Key, out var failed) && failed.Count >= Failures)
             {
-                Note(id, blocked);
+                Note(id, GaveUp(failed.Why));
                 continue;
             }
             // Игра не даёт квест сегодня — ничего не покупаем
@@ -128,13 +119,6 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
             if (StoneSupply.Short(plan, w.Host.Money ?? 0, Free(w)) is { } shortage)
             {
                 Note(id, shortage);
-                continue;
-            }
-            // Предел — полный набор нынешнего варианта вместе с тем, что уже заказано сегодня (и на другом уровне)
-            var full = craft.FullSet(items);
-            if (day.Ordered + plan.BuyCount > full)
-            {
-                Block(c, quest, id, $"камни пропадают из сумки: куплено уже {day.Ordered} из {full} за сегодня — добычу остановил");
                 continue;
             }
             return new Job(quest, craft, id, items, plan);
@@ -195,11 +179,6 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
         var lines = job.Plan.Buy.Select(b => (b.Tid, vendor.Goods.First(g => g.Tid == b.Tid).Index, b.Count)).ToList();
         var want = lines.ToDictionary(l => l.Tid, l => Count(c.World, l.Tid) + l.Count);
         var text = $"{job.Plan.BuyCount} шт. ({StoneSupply.Coins(job.Plan.Coins)} монет)";
-        // Заказано — до отправки: если ответ опоздает, расчёт по сумке не купит сверх полного набора
-        var day = guide.Stones.Today(job.Quest.Key, c.Now);
-        guide.Stones.Save(job.Quest.Key, day with { Ordered = day.Ordered + job.Plan.BuyCount });
-        if (!_priceChecked)
-            _price ??= (job.Quest, job.Id, c.World.Host.Money ?? 0, job.Plan.Coins);
         _dealQuest = job.Quest;
         _deal = new NpcDeal(vendor.Tid, job.Id, $"купить камни у {vendor.Name}", () => new NpcBuyAction(lines, $"камни: {text}"),
             w => want.All(x => Count(w, x.Key) >= x.Value), $"Купил камни у {vendor.Name}: {text}", "продал камни", tries: 1);
@@ -221,13 +200,11 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
 
     private bool Deal(BrainContext c)
     {
-        var (id, quest) = (_deal!.Key, _dealQuest!);
-        var day = guide.Stones.Today(quest.Key, c.Now);
-        switch (_deal.Tick(c))
+        var quest = _dealQuest!;
+        switch (_deal!.Tick(c))
         {
             case DealStep.Done:
-                if (day.Failures > 0)
-                    guide.Stones.Save(quest.Key, day with { Failures = 0 });
+                _failed.Remove(quest.Key);
                 // Итог уже в сумке — дальше сразу
                 Finish(c, wait: false);
                 return true;
@@ -235,9 +212,10 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
                 var why = _deal.Failed ?? "не вышло";
                 Finish(c, wait: true);
                 c.Log.Warning($"Камни: {why} — пересчитаю по сумке");
-                guide.Stones.Save(quest.Key, day = day with { Failures = day.Failures + 1 });
-                if (day.Failures >= Failures)
-                    Block(c, quest, id, $"добыть камни не вышло {Failures} раза подряд ({why})");
+                var count = _failed.TryGetValue(quest.Key, out var known) ? known.Count + 1 : 1;
+                _failed[quest.Key] = (count, why);
+                if (count >= Failures)
+                    c.Alarm($"stones-{quest.Key}", $"«{quest.Title}»: {GaveUp(why)}");
                 return true;
             default:
                 Status = $"камни: {_deal.What}";
@@ -259,28 +237,7 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
         return string.Join(",", w.Inventory.Where(i => tids.Contains(i.Tid)).GroupBy(i => i.Tid).OrderBy(g => g.Key).Select(g => $"{g.Key}:{g.Sum(i => i.Count)}"));
     }
 
-    // Первая покупка: потрачено больше расчёта на 10 % — строка встаёт (цена не та, что в каталоге)
-    private void CheckPrice(BrainContext c, (PreparedQuest Quest, int Id, int Before, int Expected) price)
-    {
-        _price = null;
-        if (c.World.Host.Money is not { } now)
-            return;
-        var spent = price.Before - now;
-        if (spent > price.Expected * PriceSlack)
-            Block(c, price.Quest, price.Id, $"камни дороже расчёта: потрачено {StoneSupply.Coins(spent)} вместо {StoneSupply.Coins(price.Expected)}");
-        // Сверяем первую покупку, которая прошла (деньги ушли): дальше цена известна; не прошла — сверим следующую
-        _priceChecked = spent > 0;
-    }
-
-    private void Block(BrainContext c, PreparedQuest quest, int id, string why)
-    {
-        var day = guide.Stones.Today(quest.Key, c.Now);
-        if (day.Blocked is not null)
-            return;
-        guide.Stones.Save(quest.Key, day with { Blocked = why });
-        Note(id, why);
-        c.Alarm($"stones-{quest.Key}", $"«{quest.Title}»: {why}");
-    }
+    private static string GaveUp(string why) => $"добыть камни не вышло {Failures} раза подряд ({why}) — нажмите «Старт», чтобы попробовать ещё";
 
     private void Note(int id, string text) => guide.StoneNotes[id] = text;
 
@@ -317,8 +274,8 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
 
     public void Reset()
     {
-        // Учёт за день (guide.Stones) не сбрасывается: предел трат и остановки живут весь день
-        (_deal, _dealQuest, _trip, _settleUntil, _price, _priceChecked) = (null, null, null, default, null, false);
+        (_deal, _dealQuest, _trip, _settleUntil) = (null, null, null, default);
+        _failed.Clear();
         _absent.Clear();
         _checks.Clear();
         guide.StoneNotes.Clear();

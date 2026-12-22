@@ -90,10 +90,6 @@ public sealed class SettingsService
     public Brain.IExpDrainMark? DrainMark()
         => Character is { } nick && Server is { } server ? new Brain.ExpDrainMarkFile(_characters.DrainMarkFor(server, nick), _log) : null;
 
-    /// <summary>Учёт добычи камней текущего персонажа за день (файл рядом с его настройками); персонаж неизвестен — null.</summary>
-    public Brain.Quests.StoneLedger? StoneLedger()
-        => Character is { } nick && Server is { } server ? new Brain.Quests.StoneLedger(_characters.StonesFor(server, nick), _log) : null;
-
     /// <summary>Общие настройки — в settings.json.</summary>
     public void SaveApp()
     {

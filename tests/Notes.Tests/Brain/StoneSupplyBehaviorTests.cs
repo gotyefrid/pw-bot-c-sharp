@@ -15,8 +15,8 @@ using Xunit;
 namespace Notes.Tests.Brain;
 
 /// <summary>
-/// Добыча камней до взятия подготовленного квеста: купить у торговца, изготовить у алхимика, потом взять. Деньги — под защитой:
-/// опоздавший ответ, предел трат, цена дороже расчёта; продолжение — от сумки.
+/// Добыча камней до взятия подготовленного квеста: купить у торговца, изготовить у алхимика, потом взять. Продолжение —
+/// от сумки, три неудачи подряд — стоп строки до следующего «Старт».
 /// </summary>
 public class StoneSupplyBehaviorTests
 {
@@ -30,8 +30,6 @@ public class StoneSupplyBehaviorTests
     private readonly List<string> _alerts = [];
     private readonly List<LogEntry> _log = [];
     private readonly List<Vendor> _vendors = [];
-    // Учёт добычи персонажа за день — один на «Старты» (как файл рядом с настройками)
-    private readonly StoneLedger _stones = new();
     private string? _stopped;
     private IBotRunner? _brain;
 
@@ -86,7 +84,6 @@ public class StoneSupplyBehaviorTests
                     Card = id => id == Quest ? Card : id == Quest41 ? Card41 : null,
                     Queue = _queue,
                     Gate = QuestGate.Only([Quest, Quest41]),
-                    Stones = _stones,
                     Prepared = [Jade],
                     Makers = (_, service) => service == 5396 ? [new ServiceNpc(MakerTid, "Алхимик", new Position(25, 0, 0))] : [],
                     CanMake = true,
@@ -117,10 +114,10 @@ public class StoneSupplyBehaviorTests
     }
 
     // Сервер выполнил покупку: камни в сумке, деньги ушли
-    private void Bought(int count = 3, int price = 530)
+    private void Bought(int count = 3)
     {
         Put(Low, count);
-        _world.Money -= count * price;
+        _world.Money -= count * 530;
     }
 
     [Fact]
@@ -141,39 +138,65 @@ public class StoneSupplyBehaviorTests
         Assert.Null(_stopped);
     }
 
-    // Ответ на покупку опоздал: разговор кончился без камней — после паузы расчёт по сумке, второй покупки нет (предел — полный набор)
+    // Ответ на покупку опоздал (разговор уже кончился): ждём перемены в сумке — второй покупки нет
     [Fact]
     public void LateAnswer_NoSecondPurchase()
     {
-        Ticks(6);
-        Ticks(30);
+        while (!Calls("buy").Any())
+            Tick();
+        Ticks(14);
         Bought();
-        Ticks(6);
+        Ticks(12);
 
         Assert.Single(Calls("buy"));
-        Assert.Contains(_alerts, a => a.Contains("камни пропадают"));
+        Assert.Equal(["make 671x1"], Calls("make"));
     }
 
-    // Купленные камни пропали до изготовления — заново не покупает: предел трат за «Старт»
+    // Сервер один раз не продал: расчёт по сумке — покупает ещё раз
     [Fact]
-    public void StonesVanish_SpendLimitHolds()
+    public void RefusedOnce_BuysAgain()
     {
-        Ticks(6);
+        while (Calls("buy").Count() < 2)
+            Tick();
         Bought();
-        Tick();
-        _world.Bag.Clear();
-        Ticks(30);
+        Ticks(14);
 
-        Assert.Single(Calls("buy"));
-        Assert.Empty(Calls("make"));
-        Assert.Contains(_alerts, a => a.Contains("куплено уже 3 из 3"));
+        Assert.Equal(2, Calls("buy").Count());
+        Assert.Equal(["make 671x1"], Calls("make"));
+        Assert.Empty(_alerts);
+    }
+
+    // Не продал три раза подряд — строка встаёт с причиной; новый «Старт» пробует снова
+    [Fact]
+    public void RefusedThreeTimes_StopsUntilNextStart()
+    {
+        Ticks(120);
+
+        Assert.Equal(3, Calls("buy").Count());
+        Assert.Contains("не вышло 3 раза подряд", _stopped);
+        Assert.Single(_alerts, a => a.StartsWith("«Камень»: добыть камни не вышло 3 раза подряд"));
+
+        (_brain, _stopped) = (null, null);
+        Ticks(6);
+        Assert.Equal(4, Calls("buy").Count());
+    }
+
+    // «Стоп» по дороге к торговцу: новый «Старт» покупает
+    [Fact]
+    public void StopOnTheWay_NextStartBuys()
+    {
+        Ticks(2);
+        Assert.Empty(Calls("buy"));
+        _brain = null;
+        Ticks(6);
+
+        Assert.Equal([$"buy {Low}@72x3"], Calls("buy"));
     }
 
     // Остановили после покупки (новый «Старт» — новый мозг): камни 1 ур. в сумке — сразу к алхимику, не покупает
     [Fact]
     public void RestartAfterBuy_ContinuesFromBag()
     {
-        _stones.Save("jade", new StoneDay(StoneLedger.DayOf(_world.Snapshot().Time), 3, 0, null));
         Put(Low, 3);
         Ticks(10);
 
@@ -222,22 +245,11 @@ public class StoneSupplyBehaviorTests
         _world.Npcs.RemoveAll(n => n.Tid == VendorTid);
         VendorAt(VendorTid, 5, visible: false);
         VendorAt(2002, 300);
-        Ticks(30);
+        for (var i = 0; i < 30 && !Calls("buy").Any(); i++)
+            Tick();
 
         Assert.Equal([$"buy {Low}@72x3"], Calls("buy"));
         Assert.Contains(_log, e => e.Message.Contains("Торговец 2001 нет на месте"));
-    }
-
-    // Первая покупка дороже расчёта больше чем на 10 % — строка встаёт
-    [Fact]
-    public void PriceAboveExpected_Stops()
-    {
-        Ticks(6);
-        Bought(price: 600);
-        Ticks(20);
-
-        Assert.Empty(Calls("make"));
-        Assert.Contains(_alerts, a => a.Contains("дороже расчёта: потрачено 1 800 вместо 1 590"));
     }
 
     // Изготовление на сервере не проверено (номера услуги нет в профиле) — не покупает под изготовление, говорит почему
@@ -276,39 +288,9 @@ public class StoneSupplyBehaviorTests
         Assert.Empty(Calls("buy"));
     }
 
-    // Купленное пропало, а бота перезапустили («Стоп/Старт», перезапуск окна): предел за день тот же — второй покупки нет
+    // Уровень вырос после покупки: докупает только разницу до нового варианта (3 + 6 = 9)
     [Fact]
-    public void SpendLimit_SurvivesRestart()
-    {
-        Ticks(6);
-        Bought();
-        Ticks(2);
-        _world.Bag.Clear();
-        _brain = null;
-        Ticks(30);
-
-        Assert.Single(Calls("buy"));
-        Assert.Contains(_alerts, a => a.Contains("куплено уже 3 из 3 за сегодня"));
-    }
-
-    // Остановка (цена дороже расчёта) держится и после перезапуска
-    [Fact]
-    public void Block_SurvivesRestart()
-    {
-        Ticks(6);
-        Bought(price: 600);
-        Ticks(10);
-        _brain = null;
-        _stopped = null;
-        Ticks(20);
-
-        Assert.Empty(Calls("make"));
-        Assert.Contains("дороже расчёта", _stopped);
-    }
-
-    // Уровень вырос после покупки: предел — полный набор нового варианта вместе с уже купленным (3 + 6 = 9)
-    [Fact]
-    public void LevelUp_LimitCountsAlreadyBought()
+    public void LevelUp_BuysDifference()
     {
         Ticks(6);
         Bought();
@@ -317,21 +299,6 @@ public class StoneSupplyBehaviorTests
         Ticks(10);
 
         Assert.Equal([$"buy {Low}@72x3", $"buy {Low}@72x6"], Calls("buy"));
-    }
-
-    // Уровень вырос, а купленное пропало: 3 + 9 больше полного набора 41 ур. (9) — не покупает
-    [Fact]
-    public void LevelUp_LostStones_LimitHolds()
-    {
-        Ticks(6);
-        Bought();
-        _world.Bag.Clear();
-        _world.Level = 41;
-        _brain = null;
-        Ticks(20);
-
-        Assert.Single(Calls("buy"));
-        Assert.Contains(_alerts, a => a.Contains("куплено уже 3 из 9 за сегодня"));
     }
 
     // Купил — итог в сумке, к алхимику сразу, без паузы

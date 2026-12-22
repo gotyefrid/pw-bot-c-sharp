@@ -38,7 +38,6 @@ public class StoneSupplyTests
         Assert.Equal(buy * 530, plan.Coins);
         Assert.Equal(crafts, plan.Make.Sum(m => m.Count));
         Assert.Equal(slots, plan.Slots);
-        Assert.Equal(buy, Craft.FullSet(Jade.VariantOf(PreparedQuests.Pick(Jade, [], level)!.Value)!.Items.Select(t => new PreparedItem(t, 0, 1))));
     }
 
     // Пример плана: 2 белых 3 ур. и 10 зелёных 1 ур. — белых купить 9, зелёных 17, остальных по 27; 107 штук, 56 710 монет, 6 ячеек

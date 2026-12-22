@@ -75,12 +75,6 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
     public bool CanMake { get; init; }
 
     /// <summary>
-    /// Учёт добычи камней персонажа за день (<see cref="Quests.StoneLedger"/>): сколько заказано, неудачи, остановки — по ключу квеста.
-    /// По умолчанию — в памяти этого запуска; окно даёт файл персонажа.
-    /// </summary>
-    public Quests.StoneLedger Stones { get; init; } = new();
-
-    /// <summary>
     /// Что сейчас с добычей камней строки (<see cref="StoneSupplyBehavior"/>): номер варианта → «иду к торговцу», «нужно 71 550
     /// монет, есть 40 000»; заметка строки очереди берёт её вместо «не хватает». Один мозг — один поток.
     /// </summary>

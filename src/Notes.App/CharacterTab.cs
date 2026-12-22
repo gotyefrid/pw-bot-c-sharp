@@ -914,7 +914,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
             time => _killer?.KillerAt(time));
         var result = _connection.StartBot(Settings.Mode, Settings, routeStart ?? Route.StartIndex, transport, stats, _spots,
             _config.DrainMark(), Alarm, time => _killer?.PlayerKilledAt(time) == true, QuestOrders,
-            CharacterNick is { Length: > 0 } nick ? QuestQueues.Shared.OfCharacter(_profile.Id, nick) : null, _config.StoneLedger());
+            CharacterNick is { Length: > 0 } nick ? QuestQueues.Shared.OfCharacter(_profile.Id, nick) : null);
         switch (result.Status)
         {
             case StartStatus.Started:

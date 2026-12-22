@@ -24,10 +24,6 @@ public sealed record StoneCraft(IReadOnlyList<int> Shops, int MakeService, int T
     public (StoneChain Chain, int Level)? Find(uint tid)
         => Chains.Select(c => (Chain: c, Level: c.Tids.ToList().IndexOf(tid))).FirstOrDefault(x => x.Level >= 0) is { Chain: not null } found ? found : null;
 
-    /// <summary>Полный набор с пустой сумки, штук 1 ур.: предел покупки за один «Старт» и один вариант квеста.</summary>
-    public int FullSet(IEnumerable<PreparedItem> items)
-        => items.Sum(i => Find(i.Tid) is { } at ? i.Need * (int)Math.Pow(Take, at.Level) : 0);
-
     public static StoneCraft Parse(JObject o, string key)
     {
         var chains = (o["chains"] as JArray)?.Children<JObject>()
