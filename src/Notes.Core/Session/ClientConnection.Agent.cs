@@ -184,6 +184,43 @@ public sealed partial class ClientConnection
         }
     }
 
+    // Ответ игры «можно взять» для страницы: по какому журналу, уровню и списку заданий спрашивали, ответ; идёт ли проверка
+    private Tuple<string, IReadOnlyDictionary<int, uint>>? _pageChecks;
+    private System.Threading.Tasks.Task? _pageChecking;
+    private DateTime _pageCheckedAt;
+    // Не чаще: шесть окон со страницей не должны дёргать игру каждую секунду
+    private static readonly TimeSpan PageCheckGap = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Можно ли взять задания <paramref name="ids"/> — ответ игры для страницы, пока бот стоит (у работающего бота проверяет он сам: null).
+    /// Спрашивает в фоне и редко: заново — только при смене журнала, уровня или списка, не чаще раза в 10 с. Пока ответа нет — прошлый
+    /// (по другому журналу) или null.
+    /// </summary>
+    public IReadOnlyDictionary<int, uint>? PageChecks(IReadOnlyList<int> ids)
+    {
+        if (Bot is not null || _lastWorld is not { Quests: { } journal } w || ids.Count == 0)
+            return null;
+        var key = $"{w.Host.Level}|{string.Join(",", journal.Select(q => q.Id))}|{string.Join(",", ids.OrderBy(i => i))}";
+        lock (_guideGate)
+        {
+            if (_pageChecks?.Item1 != key && _pageChecking is not { IsCompleted: false } && DateTime.UtcNow - _pageCheckedAt >= PageCheckGap)
+            {
+                _pageCheckedAt = DateTime.UtcNow;
+                var asked = ids.ToList();
+                _pageChecking = System.Threading.Tasks.Task.Run(() =>
+                {
+                    var answer = QuestChecks(asked);
+                    IReadOnlyDictionary<int, uint> codes = answer is { Ok: true, Values: { } values } && values.Count == asked.Count
+                        ? asked.Select((id, i) => (id, values[i])).ToDictionary(x => x.id, x => x.Item2)
+                        : new Dictionary<int, uint>();
+                    lock (_guideGate)
+                        _pageChecks = Tuple.Create(key, codes);
+                });
+            }
+            return _pageChecks?.Item2;
+        }
+    }
+
     /// <summary>Какие ресурсы дают предметы заданий (<see cref="MineSources"/>) — читается при первом вопросе.</summary>
     public MineSources Mines()
     {

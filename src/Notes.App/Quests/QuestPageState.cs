@@ -28,11 +28,19 @@ internal static class QuestPageState
 {
     // Что берём из окна одним заходом в его поток: правила (копии — окно их правит), команды запуска и отчёт бота
     // Own — в Rules настройки персонажа вкладки (клиент в этом запуске подключался), иначе общие: списки не показываем
+    // Crew — участники группы персонажа (и у страницы одного участника): для очереди группы; Group — номер группы (0 — нет), Server — сервер
     private sealed record UiState(QuestSettings Rules, QuestOrderState Orders, QuestReport? Report, string Status, bool Running, string Mode, string Tab,
-        IReadOnlyList<Mate> Mates, bool Own);
+        IReadOnlyList<Mate> Mates, bool Own)
+    {
+        public IReadOnlyList<Mate> Crew { get; init; } = [];
+        public int Group { get; init; }
+        public bool GroupAuto { get; init; }
+        public string Server { get; init; } = "";
+    }
 
-    // Участник группы страницы: вкладка (лог), клиент и копии его правил — для прикидки очереди группы, пока боты стоят
-    private sealed record Mate(string Nick, CharacterTab Tab, ClientConnection? Conn, QuestSettings Rules, QuestOrderState Orders, bool Own);
+    // Участник группы страницы: вкладка (лог), клиент и копии его правил — для прикидки очереди группы, пока боты стоят; запущен ли бот
+    private sealed record Mate(string Nick, CharacterTab Tab, ClientConnection? Conn, QuestSettings Rules, QuestOrderState Orders, bool Own,
+        bool Running = false);
 
     // Что выбрано: кого можно выбрать, чья вкладка собирает страницу (null — вкладки нет), чей ник, выбор как есть, отказ
     private sealed record Pick(JArray Choices, CharacterTab? Tab, string? Nick, string? For, string? Problem);
@@ -143,14 +151,20 @@ internal static class QuestPageState
     // mine — страница этой вкладки (в группе — «вся группа»: с общим журналом); иначе — участник, выбранный в полоске
     private static JObject BuildCore(CharacterTab tab, bool mine, ISet<int> open)
     {
-        var ui = ControlCommands.OnUi(() => new UiState(
-            Copy(tab.Settings.Quests), tab.QuestOrders.State, tab.IsRunning ? tab.Connection?.Bot?.Brain.Part<IQuestReport>()?.Report : null,
-            tab.BotState, tab.IsRunning, BotModes.Title(tab.Mode), tab.TabTitle,
-            mine && tab.GroupId > 0
+        var ui = ControlCommands.OnUi(() =>
+        {
+            var crew = tab.GroupId > 0
                 ? tab.AllTabs().Where(t => t.GroupId == tab.GroupId && t.CharacterNick is not null)
-                    .Select(t => new Mate(t.CharacterNick!, t, t.Connection, Copy(t.Settings.Quests), t.QuestOrders.State, t.HasOwnSettings)).ToList()
-                : [],
-            tab.HasOwnSettings));
+                    .Select(t => new Mate(t.CharacterNick!, t, t.Connection, Copy(t.Settings.Quests), t.QuestOrders.State, t.HasOwnSettings, t.IsRunning)).ToList()
+                : [];
+            return new UiState(
+                Copy(tab.Settings.Quests), tab.QuestOrders.State, tab.IsRunning ? tab.Connection?.Bot?.Brain.Part<IQuestReport>()?.Report : null,
+                tab.BotState, tab.IsRunning, BotModes.Title(tab.Mode), tab.TabTitle, mine ? crew : [], tab.HasOwnSettings)
+            {
+                Crew = crew, Group = tab.GroupId, GroupAuto = tab.GroupId > 0 && tab.GroupService.Book.ById(tab.GroupId)?.AutoGather == true,
+                Server = tab.Remembered.Server,
+            };
+        });
         // Клиента нет или мир не прочитан — заданий не показать, но настройки группы и правила (если они у вкладки свои) работают
         if (tab.Connection is not { } conn || conn.LastWorld is not { } world)
         {
@@ -161,9 +175,12 @@ internal static class QuestPageState
             AddRules(empty, tab, ui);
             return empty;
         }
-        // Ботов группы в заданиях меньше двух — очередь группы прикидкой (считаем не в потоке окна: план каждого участника)
-        var estimate = ui.Mates.Count > 0 && TeamBoard.Shared.Of(ui.Mates.Select(m => m.Nick), DateTime.UtcNow).Count(f => f.Alive) < 2
-            ? Estimate(ui.Mates)
+        // Не у всех ботов группы есть живые факты — шаг группы прикидкой: живые факты, у остальных — прикидка по их правилам (считаем
+        // не в потоке окна: план каждого участника)
+        var live = TeamBoard.Shared.Of(ui.Mates.Select(m => m.Nick), DateTime.UtcNow).Where(f => f.Alive).ToList();
+        var estimate = ui.Mates.Count > 0 && live.Count < ui.Mates.Count
+            ? ui.Mates.Select(m => live.FirstOrDefault(f => string.Equals(f.Nick, m.Nick, StringComparison.OrdinalIgnoreCase))
+                                   ?? Estimate([m]).FirstOrDefault()).OfType<QuestFacts>().ToList()
             : null;
         var group = ControlCommands.OnUi(() => Tuple.Create(GroupOf(tab, estimate))).Item1;
 
@@ -209,9 +226,19 @@ internal static class QuestPageState
             ["notes"] = new JArray(plan.Notes),
         };
         view["taken"] = new JArray(taken.Select(q => Brief(q, conn, world, lookup, marks)));
-        // Очередь — у персонажа без группы (у группы — пока прежний порядок)
-        if (ControlCommands.OnUi(() => Tuple.Create(tab.GroupId == 0 ? tab.Remembered.Server : null)).Item1 is { } server && tab.CharacterNick is { } nick)
-            view["queue"] = Queue(QuestQueues.Shared.OfCharacter(server, nick), conn, world, ui, open, lookup);
+        // Очередь: у персонажа без группы — своя, в группе — очередь группы (одна на всех)
+        if (tab.CharacterNick is { } nick)
+        {
+            var own = QuestQueues.Shared.OfCharacter(ui.Server, nick);
+            var queue = Queue(ui.Group > 0 ? QuestQueues.Shared.OfGroup(ui.Group.ToString()) : own, conn, world, ui, open, lookup);
+            queue["owner"] = ui.Group > 0
+                ? $"Очередь группы {ui.Group} — одна на всех: {string.Join(", ", ui.Crew.Select(m => m.Nick))}"
+                  + (own.State.Rows.Count > 0 ? $". Своя очередь {nick} ({own.State.Rows.Count} стр.) ждёт: пока он в группе, действует очередь группы" : "")
+                : $"Своя очередь {nick}";
+            if (ui.Group > 0)
+                Crew(queue, QuestQueues.Shared.OfGroup(ui.Group.ToString()), ui, open);
+            view["queue"] = queue;
+        }
         view["available"] = new JArray(offers.Select(q => Offer(q, conn, lookup, marks)));
         view["deferred"] = new JArray((report?.Deferred ?? []).Select(h => Hold(h, marks)));
         // Бот стоит — сами показываем то, что он не станет брать из-за цели
@@ -260,11 +287,44 @@ internal static class QuestPageState
         view["takenOutside"] = taken;
         view["running"] = ui.Running;
         view["doing"] = current?.What;
-        view["autoGather"] = ui.Rules.AutoGather;
+        view["autoGather"] = ui.Group > 0 ? ui.GroupAuto : ui.Rules.AutoGather;
+        view["group"] = ui.Group > 0 ? ui.Group : null;
         view["emptiedByPlayer"] = queue.EmptiedByPlayer;
         if (current is not null && ui.Report is { } report)
             view["along"] = QueueJson.Along(facts, report.Plan.Steps, current.Quest.Id);
         return view;
+    }
+
+    // Очередь группы: у раскрытых строк — блок «Персонажи» (ник и что у него в строке; бот стоит — так и сказано), бот стоит — ответ игры
+    // «можно взять» спрашиваем в фоне и редко (ClientConnection.PageChecks)
+    private static void Crew(JObject view, QuestQueue queue, UiState ui, ISet<int> open)
+    {
+        if (open.Count == 0 || view["rows"] is not JArray rows)
+            return;
+        var now = DateTime.UtcNow;
+        var states = ui.Crew.Select(m =>
+        {
+            if (m.Conn is not { LastWorld: { Quests: { } journal } w } c)
+                return (m, Facts: (QueueFacts?)null, Checks: (IReadOnlyDictionary<int, uint>?)null);
+            var lookup = c.Lookup();
+            var facts = new QueueFacts(queue, c.Chains(), w.Host.Class, w.Host.Level, QueueFacts.DoneOf(w.QuestsDone, queue, c.ByJournal),
+                journal.Select(q => q.Id).ToHashSet(), (w.AvailableQuests ?? []).Select(q => q.Id).ToHashSet(), c.QuestCard,
+                id => c.QuestCard(id) is { } card ? c.Where(card).Elsewhere : null, m.Rules.Skips, false, now, null,
+                id => journal.FirstOrDefault(q => q.Id == id) is { } q
+                    ? GoalProgress(q.Goal == QuestGoals.Parts ? journal.FirstOrDefault(p => p.ParentId == id) ?? q : q, w, lookup)
+                    : null);
+            return (m, Facts: (QueueFacts?)facts, Checks: m.Running ? null : c.PageChecks(QueueJson.FirstLinks(facts)));
+        }).ToList();
+        foreach (var row in rows.OfType<JObject>())
+        {
+            if ((int?)row["id"] is not { } id || !open.Contains(id) || queue.State.Rows.FirstOrDefault(r => r.Id == id) is not { } queued)
+                continue;
+            row["members"] = new JArray(states.Select(s =>
+            {
+                var (kind, text) = s.Facts is { } f ? QueueJson.Member(f, queued, s.Checks) : ("off", "клиент не подключён");
+                return new JObject { ["nick"] = s.m.Nick, ["state"] = kind, ["text"] = text, ["bot"] = s.m.Running ? null : "бот стоит" };
+            }));
+        }
     }
 
     // Ход цели одной строкой: «Мотыль: 6 из 10, Шкура: 2 из 5»; всё набрано — «готов к сдаче»; цели со счётом нет — null
