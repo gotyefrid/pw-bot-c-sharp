@@ -31,6 +31,9 @@ public sealed record TeamTask(string Group, TeamCandidate Candidate, Position At
     /// <summary>Версия очереди группы, при которой шаг выбран (<see cref="QuestQueueState.Version"/>); null — очереди нет.</summary>
     public int? Queue { get; init; }
 
+    /// <summary>Мобы цели, которых за время шага «выполнить» не хватало хоть кому-то (tid): следующим — другое задание на них же.</summary>
+    public IReadOnlyCollection<int> Mobs { get; init; } = [];
+
     /// <summary>Сколько участников у места и сколько ждём (все, кроме «не может»).</summary>
     public int Arrived { get; init; }
     public int Expected { get; init; }
@@ -284,7 +287,7 @@ public sealed class TeamBoard
             // Выпавших ждём — начатый шаг доделываем, на другой не меняем и новый не начинаем
             if (same is not null && (waited.Count > 0 || task!.Candidate.Hold || top == same
                                      || !moved && (top!.Row > TeamRow.Urgent || (top.Row, top.Rank).CompareTo((same.Row, same.Rank)) >= 0)))
-                task = task! with { Candidate = same, Queue = queue };
+                task = task! with { Candidate = same, Queue = queue, Mobs = task.Mobs.Union(same.Targets).ToList() };
             else if (top is null || waited.Count > 0 || members.Count < 2)
             {
                 _tasks.Remove(group);
@@ -294,8 +297,11 @@ public sealed class TeamBoard
             }
             else
             {
-                // Прошлый шаг у NPC закончен — взять и сдать там же всё из очереди и сдать готовое: задания на одних мобах — за один поход
-                var next = queue is not null && same is null && task is { Step.Kind: not QuestStepKind.Do } was ? AtNpc(choice!, was.At, top) : top;
+                // Прошлый шаг у NPC закончен — взять и сдать там же всё из очереди и сдать готовое; прошлый шаг «выполнить» закончен —
+                // добить другое задание очереди на тех же мобах, а потом сдавать: задания на одних мобах — за один поход
+                var next = queue is null || same is not null || task is null ? top
+                    : task.Step.Kind == QuestStepKind.Do ? SameMobs(choice!, task.Mobs, top)
+                    : AtNpc(choice!, task.At, top);
                 task = Start(group, next, members, now) with { Queue = queue };
                 started.Add(next.Step.Root);
             }
@@ -532,11 +538,17 @@ public sealed class TeamBoard
                                                    || c.Step.Kind == QuestStepKind.Take && !c.Step.Later && c.Row is TeamRow.Queued or TeamRow.Flush))
               ?? top;
 
+    // Следующий шаг на тех же мобах (tid прошлого «выполнить»): «выполнить» строки очереди, кому-то не хватает тех же мобов; лимит времени
+    // и «5 готовых» важнее; нет такого — шаг по очереди
+    private static TeamCandidate SameMobs(TeamChoice choice, IReadOnlyCollection<int> mobs, TeamCandidate top)
+        => top.Row is TeamRow.Timed or TeamRow.Flush || mobs.Count == 0 ? top
+            : choice.Queue.FirstOrDefault(c => c.Step.Kind == QuestStepKind.Do && c.Row == TeamRow.Queued && c.Targets.Any(mobs.Contains)) ?? top;
+
     private static TeamTask Start(string group, TeamCandidate candidate, IReadOnlyList<QuestFacts> members, DateTime now)
     {
         var at = candidate.Step.At ?? Owner(candidate, members)?.Position ?? members[0].Position;
         var phase = candidate.Step.Kind == QuestStepKind.Do ? TeamPhase.Gather : TeamPhase.Work;
-        return new TeamTask(group, candidate, at, phase, now);
+        return new TeamTask(group, candidate, at, phase, now) { Mobs = candidate.Targets };
     }
 
     private static QuestFacts? Owner(TeamCandidate candidate, IReadOnlyList<QuestFacts> members)

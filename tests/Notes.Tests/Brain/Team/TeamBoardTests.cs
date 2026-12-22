@@ -468,4 +468,36 @@ public class TeamBoardTests
         // Начатый шаг держится до конца: «заодно» выбирается только для нового шага
         Assert.Equal(3, turnIn.Step("1", [Ready("Альфа"), Ready("Бета")], Gather, T0.AddSeconds(2), queue: 1)!.Step.Quest);
     }
+
+    // Первое задание выполнено, второму на тех же мобах нужно больше — сначала добить его, потом сдавать оба (у NPC — заодно)
+    [Fact]
+    public void Queue_SameMobs_FinishOtherRowBeforeTurnIn()
+    {
+        var board = new TeamBoard();
+        QuestFacts Hunt(string nick) => M(nick, [Q(Do, 1, row: 0), Q(Do, 2, row: 1)], journal: [1, 2], pos: Spot);
+        board.Step("1", [Hunt("Альфа"), Hunt("Бета")], Gather, T0, queue: 1);
+
+        QuestFacts First(string nick) => M(nick, [AtNpc(TurnIn, 1, 0), Q(Do, 2, row: 1)], journal: [1, 2], pos: Spot);
+        var more = board.Step("1", [First("Альфа"), First("Бета")], Gather, T0.AddSeconds(1), queue: 1)!;
+        Assert.Equal((Do, 2), (more.Step.Kind, more.Step.Quest));
+        // Пока добиваем — сдача первого шаг не сбивает
+        Assert.Equal(2, board.Step("1", [First("Альфа"), First("Бета")], Gather, T0.AddSeconds(2), queue: 1)!.Step.Quest);
+
+        QuestFacts Both(string nick) => M(nick, [AtNpc(TurnIn, 1, 0), AtNpc(TurnIn, 2, 1)], journal: [1, 2], pos: Spot);
+        Assert.Equal((TurnIn, 1), (board.Step("1", [Both("Альфа"), Both("Бета")], Gather, T0.AddSeconds(3), queue: 1)!.Step.Kind, board.Current("1")!.Step.Quest));
+        QuestFacts Second(string nick) => M(nick, [AtNpc(TurnIn, 2, 1)], journal: [2], pos: Npc);
+        Assert.Equal(2, board.Step("1", [Second("Альфа"), Second("Бета")], Gather, T0.AddSeconds(4), queue: 1)!.Step.Quest);
+    }
+
+    // Мобы другие — сначала сдача по очереди, как раньше
+    [Fact]
+    public void Queue_OtherMobs_TurnInFirst()
+    {
+        var board = new TeamBoard();
+        QuestFacts Hunt(string nick) => M(nick, [Q(Do, 1, row: 0), Q(Do, 2, row: 1) with { Targets = [8] }], journal: [1, 2], pos: Spot);
+        board.Step("1", [Hunt("Альфа"), Hunt("Бета")], Gather, T0, queue: 1);
+
+        QuestFacts First(string nick) => M(nick, [AtNpc(TurnIn, 1, 0), Q(Do, 2, row: 1) with { Targets = [8] }], journal: [1, 2], pos: Spot);
+        Assert.Equal(TurnIn, board.Step("1", [First("Альфа"), First("Бета")], Gather, T0.AddSeconds(1), queue: 1)!.Step.Kind);
+    }
 }
