@@ -1,0 +1,147 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+using Notes.Core.Brain;
+using Notes.Core.World;
+
+namespace Notes.Core.Control;
+
+/// <summary>
+/// Что знает страница об очереди персонажа: очередь, цепочки, сданное и взятое, «Доступные» игры, карточки и метка локации. Бот
+/// стоит — состояние строк страница считает сама по этим фактам; работает — берёт и заметки бота (<see cref="QuestQueue.Notes"/>).
+/// </summary>
+/// <param name="Chains">Цепочки; null — на сервере их нет или ещё читаются: строка — само задание.</param>
+/// <param name="Done">Сданные (и сделанные «по журналу»).</param>
+/// <param name="Taken">Номера заданий в журнале.</param>
+/// <param name="Offered">Номера из «Доступных» игры — можно взять.</param>
+/// <param name="Elsewhere">Задание в другой локации — её название; в мире или не знаем — null.</param>
+/// <param name="Never">Название в «не брать».</param>
+/// <param name="Doing">Звено, которое бот делает сейчас (его шаг); бот стоит — null.</param>
+public sealed record QueueFacts(QuestQueue Queue, QuestChains? Chains, int? Class, int Level, ISet<int> Done, ISet<int> Taken, ISet<int> Offered,
+    Func<int, QuestCard?> Card, Func<int, string?> Elsewhere, Func<string, bool> Never, bool Running, DateTime Now, int? Doing = null);
+
+/// <summary>
+/// Вкладка «Очередь» страницы заданий: строки кратко (название, состояние простыми словами, полоска цепочки), звенья — только у
+/// раскрытых строк (иначе ответ раз в секунду тяжёлый); «Доступные, не в очереди» с «+ Вся цепочка» / «+ Только этот» и «взято, не в
+/// очереди». Состояния: <c>act</c> — делает сейчас, <c>queued</c> — в очереди, <c>wait</c> — ждёт (уровня, выбора игрока, звена),
+/// <c>stuck</c> — застряла (с «Повторить»), <c>done</c> — сделана (уйдёт при работе бота). Полоска (<c>segs</c>) — по букве на звено:
+/// d — сдано, a — текущее, n — будущее, o — другая локация или за обрывом цепочки.
+/// </summary>
+public static class QueueJson
+{
+    /// <summary>Очередь: строки и сколько сделано. <paramref name="open"/> — номера раскрытых строк (их звенья — подробно).</summary>
+    public static JObject Build(QueueFacts f, ICollection<int> open)
+    {
+        var rows = new JArray();
+        var state = f.Queue.State;
+        for (var i = 0; i < state.Rows.Count; i++)
+            rows.Add(Row(f, state.Rows[i], i, open.Contains(state.Rows[i].Id)));
+        return new JObject { ["rows"] = rows, ["doneCount"] = f.Queue.DoneCount };
+    }
+
+    /// <summary>Звенья строки по сданному и взятому — как у бота.</summary>
+    public static QuestChain? PathOf(QueueFacts f, QuestQueueRow row)
+        => row.Chain && f.Chains is { } chains ? chains.Path(row.Id, f.Class, new HashSet<int>(f.Done.Concat(f.Taken))) : null;
+
+    private static JObject Row(QueueFacts f, QuestQueueRow row, int index, bool open)
+    {
+        var path = PathOf(f, row);
+        var links = path?.Links ?? [row.Id];
+        // Обрыв цепочки: звено в другой локации или в «не брать» (кроме самого задания строки и взятого)
+        var cut = links.Select((id, i) => (id, i)).FirstOrDefault(x => x.id != row.Id && !f.Done.Contains(x.id) && !f.Taken.Contains(x.id) && Stop(f, x.id) is not null);
+        var cutAt = cut.id == 0 ? links.Count : cut.i;
+        var pending = links.Take(cutAt).Where(id => !f.Done.Contains(id)).ToList();
+        var current = pending.FirstOrDefault();
+        var (kind, why) = State(f, row, path, pending, cutAt < links.Count ? Stop(f, links[cutAt]) : null, index);
+
+        var view = new JObject
+        {
+            ["id"] = row.Id,
+            ["name"] = Name(f, row.Id),
+            ["chain"] = path is not null,
+            ["n"] = current == 0 ? links.Count : links.ToList().IndexOf(current) + 1,
+            ["of"] = links.Count,
+            ["state"] = kind,
+            ["why"] = why,
+            ["other"] = f.Elsewhere(row.Id),
+        };
+        if (path is not null && links.Count > 1)
+            view["segs"] = new string(links.Select((id, i) => f.Done.Contains(id) ? 'd' : i >= cutAt || f.Elsewhere(id) is not null ? 'o' : id == current ? 'a' : 'n').ToArray());
+        if (!open)
+            return view;
+
+        view["links"] = new JArray(links.Select((id, i) => new JObject
+        {
+            ["id"] = id,
+            ["name"] = Name(f, id),
+            ["s"] = f.Done.Contains(id) ? "done" : i >= cutAt ? "cut" : id == current ? "act" : f.Elsewhere(id) is not null ? "other" : "next",
+            ["where"] = f.Elsewhere(id),
+        }));
+        // Варианты: ветки развилки на конце и «одно из» сбоку — поставить в очередь игрок может любой
+        var choices = (path?.Branches ?? []).Concat(path?.Side ?? []).Distinct().ToList();
+        if (choices.Count > 0)
+            view["choices"] = new JArray(choices.Select(id => new JObject { ["id"] = id, ["name"] = Name(f, id), ["where"] = f.Elsewhere(id) }));
+        return view;
+    }
+
+    // Состояние строки и почему — простыми словами
+    private static (string Kind, string? Why) State(QueueFacts f, QuestQueueRow row, QuestChain? path, List<int> pending, string? cut, int index)
+    {
+        if (pending.Count == 0)
+            return path is { End: QuestChainEnd.Fork } fork ? ("wait", $"ждёт выбора: дальше {string.Join(" или ", fork.Branches.Select(id => Title(f, id)))} — добавьте ветку")
+                : cut is not null ? ("wait", $"дальше {cut} — добавьте его отдельной строкой")
+                : ("done", "сделано");
+        var stuck = pending.Select(id => f.Queue.Stuck.TryGetValue(id, out var s) && f.Queue.IsStuck(id, f.Now) ? s : null).FirstOrDefault(s => s is not null);
+        if (stuck is not null)
+            return ("stuck", "застряла: " + stuck.Why + (stuck.Until is { } until ? $", повтор в {until.ToLocalTime():HH:mm}" : ""));
+        if (f.Doing is { } doing && pending.Contains(doing))
+            return ("act", "делаю");
+        if (f.Running && f.Queue.Notes.TryGetValue(row.Id, out var note))
+            return ("wait", note);
+        var first = pending[0];
+        if (pending.Any(f.Taken.Contains))
+            return ("queued", $"{Title(f, pending.First(f.Taken.Contains))} — взято");
+        if (f.Offered.Contains(first) || pending.Any(f.Offered.Contains))
+            return ("queued", "можно взять");
+        var card = f.Card(first);
+        if (card?.MinLevel is > 0 and var min && min > f.Level)
+            return ("wait", $"ждёт {min} уровня");
+        if (path is { Side.Count: > 0 } && pending.Count > 0 && card is not null && card.Quest.GiverNpc == 0)
+            return ("wait", $"ждёт выбора: {string.Join(" или ", path.Side.Select(id => Title(f, id)))} — добавьте нужный");
+        if (card is null || card.Quest.GiverNpc == 0)
+            return ("queued", "придёт само после прошлого звена");
+        return ("wait", "игра пока не даёт взять — бот проверит при старте");
+    }
+
+    // Звено обрывает цепочку: в «не брать» или в другой локации
+    private static string? Stop(QueueFacts f, int id)
+        => f.Card(id) is { } card && f.Never(card.Quest.Name) ? $"{Title(f, id)} в «не брать»"
+            : f.Elsewhere(id) is { } where ? $"{Title(f, id)} в другой локации ({where})"
+            : null;
+
+    /// <summary>
+    /// Задания вне очереди: из «Доступных» (<paramref name="available"/>) и взятые (<paramref name="taken"/>, только верхнего уровня) —
+    /// с местом в цепочке (номер звена и сколько их), чтобы поставить всю цепочку от любого звена или только его.
+    /// </summary>
+    public static (JArray Available, JArray Taken) Outside(QueueFacts f, IEnumerable<QuestInfo> available, IEnumerable<QuestInfo> taken)
+    {
+        var inQueue = f.Queue.State.Rows.SelectMany(r => PathOf(f, r)?.Links ?? [r.Id]).ToHashSet();
+        var chosen = new HashSet<int>(f.Done.Concat(f.Taken));
+        JObject Item(QuestInfo q)
+        {
+            var item = new JObject { ["id"] = q.Id, ["name"] = Name(q), ["other"] = f.Elsewhere(q.Id) };
+            if (f.Chains?.Path(q.Id, f.Class, chosen) is { Links.Count: > 1 } path)
+                (item["n"], item["of"]) = (path.Links.ToList().IndexOf(q.Id) + 1, path.Links.Count);
+            return item;
+        }
+        return (new JArray(available.Where(q => !inQueue.Contains(q.Id) && q.Name.Trim().Length > 0).GroupBy(q => q.Id).Select(g => Item(g.First()))),
+            new JArray(taken.Where(q => q.ParentId == 0 && !inQueue.Contains(q.Id)).Select(Item)));
+    }
+
+    private static string Title(QueueFacts f, int id) => f.Card(id)?.Quest is { } q ? QuestPlanner.Title(q) : $"задание {id}";
+
+    private static string Name(QueueFacts f, int id) => f.Card(id)?.Quest is { } q ? Name(q) : $"задание {id}";
+
+    private static string Name(QuestInfo q) => string.IsNullOrWhiteSpace(q.Name) ? $"служебное {q.Id}" : q.Name.Trim();
+}

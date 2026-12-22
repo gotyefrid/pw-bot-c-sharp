@@ -119,6 +119,10 @@ internal static class QuestCommands
             if ((string?)request["command"] == GroupCommand.Name)
                 return groups.Run(GroupCommand.Parse(request), "Страница заданий", nick);
             var tab = QuestPageState.TabOf(tabs, nick);
+            // Очередь — только своя, у персонажа без группы
+            if ((string?)request["command"] == QuestQueueCommand.Name)
+                return tab.GroupId == 0 ? QuestQueueCommands.Run(tab, request, "Страница заданий")
+                    : throw new ControlException("У группы очередь пока не работает — группа выбирает задания, как раньше");
             var who = request["who"]?.Type == JTokenType.String ? (string?)request["who"] : null;
             if (tab.GroupService.PageMember(tab.CharacterNick ?? "", who) is not { } member)
                 return Rule(tab, request, "Страница заданий");

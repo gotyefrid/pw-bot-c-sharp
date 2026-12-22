@@ -1,0 +1,109 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+using Notes.Core.Brain;
+using Notes.Core.Control;
+using Notes.Core.World;
+using Xunit;
+
+namespace Notes.Tests.Control;
+
+/// <summary>Вкладка «Очередь»: состояния строк, когда бот стоит, полоска цепочки, звенья только у раскрытых, вне очереди.</summary>
+public class QueueJsonTests
+{
+    private static readonly DateTime Now = new(2026, 12, 22, 12, 0, 0, DateTimeKind.Utc);
+    private readonly QuestQueue _queue = new();
+    private readonly Dictionary<int, QuestCard> _cards = [];
+    private readonly HashSet<int> _done = [], _taken = [], _offered = [];
+    private readonly Dictionary<int, string> _where = [];
+    // Цепочка 1 → 2 → 3 → 4; 4 — в подземелье
+    private readonly QuestChains _chains = new([new QuestLink(1, 2, [], 0, []), new QuestLink(2, 3, [], 0, []), new QuestLink(3, 4, [], 0, []), new QuestLink(4, 0, [], 0, [])]);
+
+    public QueueJsonTests()
+    {
+        foreach (var id in new[] { 1, 2, 3, 4, 10, 20 })
+            _cards[id] = new QuestCard(new QuestInfo(id, $"Задание {id}", 0, QuestGoals.Talk, 100, [], []) { GiverNpc = 100 }) { MinLevel = id == 20 ? 30 : 1 };
+        _where[4] = "Волчья нора";
+    }
+
+    private QueueFacts Facts(bool running = false) => new(_queue, _chains, null, 20, _done, _taken, _offered,
+        id => _cards.TryGetValue(id, out var c) ? c : null, id => _where.TryGetValue(id, out var w) ? w : null, name => name == "Задание 10", running, Now);
+
+    private void Add(int id, bool chain = true)
+        => _queue.Add(id, chain, row => row.Chain ? _chains.Path(row.Id, null, new HashSet<int>()).Links : [row.Id], i => i.ToString());
+
+    private JObject Row(int index, params int[] open) => (JObject)QueueJson.Build(Facts(), open)["rows"]![index]!;
+
+    [Fact]
+    public void Chain_row_has_progress_and_stops_before_other_location()
+    {
+        Add(2);
+        _done.Add(1);
+        _offered.Add(2);
+
+        var row = Row(0);
+
+        Assert.Equal("dano", (string?)row["segs"]);
+        Assert.Equal((2, 4, "queued", "можно взять"), ((int)row["n"]!, (int)row["of"]!, (string?)row["state"], (string?)row["why"]));
+        Assert.Null(row["links"]);
+    }
+
+    [Fact]
+    public void Open_row_lists_links_with_states()
+    {
+        Add(2);
+        _done.Add(1);
+
+        var links = Row(0, 2)["links"]!.Select(l => (string?)l["s"]).ToArray();
+
+        Assert.Equal(["done", "act", "next", "cut"], links);
+    }
+
+    [Fact]
+    public void Stopped_bot_states_are_counted_by_page()
+    {
+        Add(20, chain: false);
+        Add(10, chain: false);
+        _taken.Add(10);
+
+        Assert.Equal(("wait", "ждёт 30 уровня"), ((string?)Row(0)["state"], (string?)Row(0)["why"]));
+        Assert.Equal("queued", (string?)Row(1)["state"]);
+    }
+
+    [Fact]
+    public void Stuck_row_says_why_and_when()
+    {
+        Add(10, chain: false);
+        _queue.MarkStuck(10, "не дойти", Now);
+
+        Assert.Equal("stuck", (string?)Row(0)["state"]);
+        Assert.StartsWith("застряла: не дойти, повтор в", (string?)Row(0)["why"]);
+    }
+
+    [Fact]
+    public void Done_chain_row_says_done_until_bot_removes_it()
+    {
+        Add(1);
+        _done.UnionWith([1, 2, 3]);
+
+        // Звено 4 — в другой локации: цепочка кончается перед ним
+        Assert.Equal(("wait", "дальше «Задание 4» в другой локации (Волчья нора) — добавьте его отдельной строкой"), ((string?)Row(0)["state"], (string?)Row(0)["why"]));
+    }
+
+    [Fact]
+    public void Outside_lists_available_and_taken_not_in_queue_with_chain_place()
+    {
+        Add(1);
+        var quests = _cards.Values.Select(c => c.Quest).ToList();
+
+        var (available, taken) = QueueJson.Outside(Facts(), quests.Where(q => q.Id is 3 or 10 or 20), quests.Where(q => q.Id == 20));
+
+        // 3 — звено строки 1, уже в очереди
+        Assert.Equal([10, 20], available.Select(a => (int)a["id"]!));
+        Assert.Equal([20], taken.Select(t => (int)t["id"]!));
+        _queue.Clear();
+        var (again, _) = QueueJson.Outside(Facts(), quests.Where(q => q.Id == 3), []);
+        Assert.Equal((3, 4), ((int)again[0]!["n"]!, (int)again[0]!["of"]!));
+    }
+}

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json.Linq;
 using Notes.Core.Brain.Group;
@@ -13,6 +14,9 @@ namespace Notes.Core.Control;
 public static class QuestPageFor
 {
     public const string GroupPrefix = "group:", NickPrefix = "nick:";
+
+    /// <summary>Какие команды канала может слать страница заданий (<see cref="PageServer"/>): правила, очередь, настройки группы.</summary>
+    public static readonly IReadOnlyList<string> Commands = [QuestCommand.Name, QuestQueueCommand.Name, GroupCommand.Name];
 
     /// <summary>Выбор для персонажа: в группе — его группа, иначе он сам; персонаж не выбран — null.</summary>
     public static string? Of(GroupService groups, string? nick)

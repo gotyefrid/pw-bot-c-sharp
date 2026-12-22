@@ -42,6 +42,10 @@ internal static class QuestPageState
     {
         query.TryGetValue("for", out var asked);
         query.TryGetValue("who", out var who);
+        // Раскрытые строки очереди (через запятую): звенья — только у них
+        var open = query.TryGetValue("open", out var opened)
+            ? opened.Split(',').Select(s => int.TryParse(s, out var id) ? id : 0).Where(id => id > 0).ToHashSet()
+            : [];
         try
         {
             var pick = ControlCommands.OnUi(() =>
@@ -63,7 +67,7 @@ internal static class QuestPageState
                 }
             });
             var view = pick.Problem is { } problem ? Problem(problem)
-                : pick.Tab is { } tab ? Build(tab, who)
+                : pick.Tab is { } tab ? Build(tab, who, open)
                 : NoTab(groups, pick.Nick!);
             view["for"] = pick.For;
             view["choices"] = pick.Choices;
@@ -81,12 +85,12 @@ internal static class QuestPageState
            ?? throw new ControlException($"{nick}: вкладки персонажа в окне нет");
 
     /// <param name="who">Участник группы, чьи задания показать (null — эта вкладка, в группе — вся группа); не из группы — отказ.</param>
-    public static JObject Build(CharacterTab tab, string? who = null)
+    public static JObject Build(CharacterTab tab, string? who = null, ISet<int>? open = null)
     {
         try
         {
             if (who is null)
-                return BuildCore(tab, mine: true);
+                return BuildCore(tab, mine: true, open ?? new HashSet<int>());
             var found = ControlCommands.OnUi(() =>
             {
                 var nick = tab.GroupService.PageMember(tab.CharacterNick ?? "", who);
@@ -95,7 +99,7 @@ internal static class QuestPageState
             var (member, target) = (found.Item1, found.Item2);
             if (target is null)
                 return Problem($"{member}: вкладки персонажа в окне нет");
-            var view = BuildCore(target, mine: false);
+            var view = BuildCore(target, mine: false, open ?? new HashSet<int>());
             view["who"] = member;
             return view;
         }
@@ -137,7 +141,7 @@ internal static class QuestPageState
     }
 
     // mine — страница этой вкладки (в группе — «вся группа»: с общим журналом); иначе — участник, выбранный в полоске
-    private static JObject BuildCore(CharacterTab tab, bool mine)
+    private static JObject BuildCore(CharacterTab tab, bool mine, ISet<int> open)
     {
         var ui = ControlCommands.OnUi(() => new UiState(
             Copy(tab.Settings.Quests), tab.QuestOrders.State, tab.IsRunning ? tab.Connection?.Bot?.Brain.Part<IQuestReport>()?.Report : null,
@@ -205,6 +209,9 @@ internal static class QuestPageState
             ["notes"] = new JArray(plan.Notes),
         };
         view["taken"] = new JArray(taken.Select(q => Brief(q, conn, world, lookup, marks)));
+        // Очередь — у персонажа без группы (у группы — пока прежний порядок)
+        if (ControlCommands.OnUi(() => Tuple.Create(tab.GroupId == 0 ? tab.Remembered.Server : null)).Item1 is { } server && tab.CharacterNick is { } nick)
+            view["queue"] = Queue(QuestQueues.Shared.OfCharacter(server, nick), conn, world, ui, open);
         view["available"] = new JArray(offers.Select(q => Offer(q, conn, lookup, marks)));
         view["deferred"] = new JArray((report?.Deferred ?? []).Select(h => Hold(h, marks)));
         // Бот стоит — сами показываем то, что он не станет брать из-за цели
@@ -229,6 +236,27 @@ internal static class QuestPageState
             };
         }
 
+        return view;
+    }
+
+    // Вкладка «Очередь»: строки (бот стоит — состояния считаем сами), «Доступные» и «взято» вне очереди, что бот делает
+    private static JObject Queue(QuestQueue queue, ClientConnection conn, WorldState world, UiState ui, ISet<int> open)
+    {
+        // Карточки — один раз на ответ: названия и места нужны по нескольку раз
+        var cards = new Dictionary<int, QuestCard?>();
+        QuestCard? Card(int id) => cards.TryGetValue(id, out var card) ? card : cards[id] = conn.QuestCard(id);
+        var current = ui.Running ? ui.Report?.Current : null;
+        var facts = new QueueFacts(queue, conn.Chains(), world.Host.Class, world.Host.Level,
+            (world.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id).Concat(queue.DoneOnceIds).ToHashSet(),
+            (world.Quests ?? []).Select(q => q.Id).ToHashSet(), (world.AvailableQuests ?? []).Select(q => q.Id).ToHashSet(),
+            Card, id => Card(id) is { } c ? conn.Where(c).Elsewhere : null, ui.Rules.Skips, ui.Running, DateTime.UtcNow,
+            current is null ? null : current.Quest.ParentId != 0 ? current.Quest.ParentId : current.Quest.Id);
+        var view = QueueJson.Build(facts, open);
+        var (available, taken) = QueueJson.Outside(facts, world.AvailableQuests ?? [], world.Quests ?? []);
+        view["available"] = available;
+        view["takenOutside"] = taken;
+        view["running"] = ui.Running;
+        view["doing"] = current?.What;
         return view;
     }
 

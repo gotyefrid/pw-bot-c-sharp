@@ -39,7 +39,7 @@ public class PageServerTests : IDisposable
         {
             _commands.Add(c);
             return _handler(c);
-        }, ["quest_rule"], new NoLog()) { StateAge = KeepState };
+        }, QuestPageFor.Commands, new NoLog()) { StateAge = KeepState };
         _token = Get("").Body.Replace("<html>key=", "").Replace("</html>", "");
     }
 
@@ -243,6 +243,16 @@ public class PageServerTests : IDisposable
         Command("""{ "command": "quest_rule", "do": "pin", "id": 1 }""");
         Get("state");
         Assert.Equal(2, _states);
+    }
+
+    // Очередь заданий — команда страницы
+    [Fact]
+    public void Queue_command_reaches_handler()
+    {
+        var answer = Command("""{ "command": "quest_queue", "do": "add", "id": 1204 }""");
+
+        Assert.Equal(200, answer.Status);
+        Assert.Equal("quest_queue", (string?)Assert.Single(_commands)["command"]);
     }
 
     // Даже с верным ключом страница шлёт только разрешённые команды: старт, стоп и set не доходят до обработчика
