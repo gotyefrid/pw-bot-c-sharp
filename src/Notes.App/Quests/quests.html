@@ -779,7 +779,9 @@
         });
         const j = await r.json().catch(() => ({ ok: false, error: "HTTP " + r.status }));
         showMsg(j.ok ? (j.result && j.result.done) || "Готово" : (j.error || "HTTP " + r.status), !j.ok);
-        if (j.ok) await tick();
+        // Не вышло — страницу сразу по состоянию бота: строка, перетащенная мышью, не остаётся на месте, куда она не встала
+        if (!j.ok) state.key = null;
+        await tick();
         return j.ok;
       } catch (e) {
         showMsg("Нет связи с ботом", true);
