@@ -1212,6 +1212,21 @@ public class AirDriveTests
         var start = new DateTime(2026, 1, 1);
         var log = new List<string>();
         float? arrived = null;
+        // Поиск идёт по-настоящему (в фоне), а время хода стоит: шаги в то же мгновение, пока он не ответит, — сколько бы компьютер его ни
+        // считал. Предел — только от зависшего
+        void Freeze(DateTime now, Func<bool> answered)
+        {
+            var clock = Stopwatch.StartNew();
+            while (!answered() && !drive.Done)
+            {
+                Assert.True(clock.Elapsed < TimeSpan.FromMinutes(2), $"поиск завис\n{string.Join("\n", log)}");
+                Thread.Sleep(20);
+                var wait = drive.Tick(now, body.Host);
+                if (wait.Command is { } w)
+                    body.Command(w);
+                log.AddRange(wait.Log);
+            }
+        }
         try
         {
             for (var t = 0f; t < 200 && !drive.Done; t += Dt)
@@ -1220,28 +1235,20 @@ public class AirDriveTests
                 if (step.Command is { } c)
                     body.Command(c);
                 log.AddRange(step.Log);
-                // Первый поиск — по-настоящему (в фоне): шаги в то же мгновение, пока не придёт путь; дальше все поиски висят
+                // Первый путь пришёл — дальше все поиски висят
                 if (t == 0)
                 {
-                    var clock = Stopwatch.StartNew();
-                    while (drive.State.Points.Count == 0 && clock.ElapsedMilliseconds < 20_000)
-                    {
-                        Thread.Sleep(20);
-                        var wait = drive.Tick(start, body.Host);
-                        if (wait.Command is { } w)
-                            body.Command(w);
-                        log.AddRange(wait.Log);
-                    }
+                    Freeze(start, () => drive.State.Points.Count > 0);
                     Volatile.Write(ref blocked, true);
                 }
                 if (arrived is null && body.At.DistanceTo(new Position(-4, 210, 0)) <= 1.5f)
                     arrived = t;
-                // Отпустить поиски и дать им дойти (в фоне, по-настоящему), пока время хода стоит
+                // Отпустить поиски и дождаться пути до самой цели (висевший — с дороги, за ним — поиск отсюда)
                 if (release is { } r && arrived is { } a && t >= a + r && !gate.IsSet)
                 {
                     Volatile.Write(ref blocked, false);
                     gate.Set();
-                    Thread.Sleep(500);
+                    Freeze(start.AddSeconds(t), () => drive.State.Points is { Count: > 0 } p && p[p.Count - 1].At.DistanceTo(new Position(40, 210, 0)) <= 1.5f);
                 }
                 body.Advance(Dt);
             }
