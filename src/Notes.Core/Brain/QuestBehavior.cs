@@ -1789,8 +1789,15 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
                 _offers = null;
                 return true;
             }
-            // Сдачу не принимает — не стоим: задание в «не брать» (в настройки персонажа — через окно), до конца запуска не трогаем, дальше другие
+            // Сдачу не принимает — не стоим: задание в «не брать» (в настройки персонажа — через окно), до конца запуска не трогаем, дальше другие.
+            // Из очереди — только «застряла»: повтор через 5 мин
             var name = NameOf(c, _dealTask).Trim();
+            if (QueueLinkOf(c, _dealTask) is { } link)
+            {
+                _blocked[_dealTask] = new Hold(name, $"NPC не принимает сдачу ({DealTries} раза)", null);
+                Stuck(c, link, $"NPC не принимает сдачу ({DealTries} раза)");
+                return true;
+            }
             _blocked[_dealTask] = new Hold(name, $"NPC не принимает сдачу ({DealTries} раза) — в «не брать»", null);
             _plan = null;
             if (name.Length > 0)

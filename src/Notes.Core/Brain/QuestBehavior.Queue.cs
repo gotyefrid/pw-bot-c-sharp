@@ -199,13 +199,16 @@ public sealed partial class QuestBehavior
     // То же по номеру задания (взять — номер предложения, сдать — взятого)
     private bool StopOrStuck(BrainContext c, int task, string stop, string why)
     {
-        var link = c.World.Quests?.FirstOrDefault(q => q.Id == task) is { } quest ? QueueLink(c, quest)
-            : _queueRun?.Rank.ContainsKey(task) == true ? task : null;
-        if (link is null)
+        if (QueueLinkOf(c, task) is not { } link)
             return c.RequestStop(stop);
-        Stuck(c, link.Value, why);
+        Stuck(c, link, why);
         return true;
     }
+
+    // Звено очереди по номеру задания: взятое — по нему и родителям, нет в журнале — само звено; не из очереди — null
+    private int? QueueLinkOf(BrainContext c, int task)
+        => c.World.Quests?.FirstOrDefault(q => q.Id == task) is { } quest ? QueueLink(c, quest)
+            : _queueRun?.Rank.ContainsKey(task) == true ? task : null;
 
     // Отсрочки бота у звена — снять: оно снова в работе
     private void Release(int id)

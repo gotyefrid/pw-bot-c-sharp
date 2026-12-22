@@ -25,6 +25,7 @@ public class QuestBehaviorQueueTests
     private readonly Dictionary<int, QuestCard> _cards = [];
     private readonly Dictionary<int, List<Position>> _points = [];
     private readonly QuestQueue _queue = new();
+    private readonly QuestOrders _orders = new();
     private QuestChains? _chains;
     private FakeDriver? _driver;
     private FakeDriver Driver => _driver ??= new FakeDriver(_actions, _world);
@@ -59,6 +60,7 @@ public class QuestBehaviorQueueTests
                 {
                     Card = id => _cards.TryGetValue(id, out var card) ? card : null,
                     Queue = _queue,
+                    Orders = _orders,
                     Chains = () => _chains,
                 }, land: FakeLand.Flat());
             _brain.StopRequested += reason => _stopped = reason;
@@ -334,5 +336,33 @@ public class QuestBehaviorQueueTests
 
         Assert.Null(_stopped);
         Assert.Equal("не знаю, где NPC 2207", _queue.Stuck[60].Why);
+    }
+
+    private void AddNpc(uint wid, uint tid, string name, float distance)
+        => _world.Npcs.Add(new NpcInfo(wid, wid, NpcKind.Npc, NpcState.Standing, 0, new Position(distance, 0, 0), name, 0) { Tid = (int)tid });
+
+    // NPC трижды не принял сдачу: без очереди — в «не брать»; с очередью — строка застряла, «не брать» не трогаем
+    [Fact]
+    public void Turn_in_refused_three_times_is_stuck_not_never_take()
+    {
+        var never = new List<string>();
+        _orders.NeverTake = never.Add;
+        _world.Quests = [Talk(50, Elder)];
+        AddNpc(0x801000FD, Elder, "Старейшина", 2);
+        Add(50);
+
+        for (var i = 0; i < 3; i++)
+        {
+            Tick();
+            Tick(1.1);
+            Tick(4.1);
+        }
+        for (var i = 0; i < 5; i++)
+            Tick(1);
+
+        Assert.Equal(3, _actions.Calls.Count(c => c == "return-task 50"));
+        Assert.Empty(never);
+        Assert.Equal("NPC не принимает сдачу (3 раза)", _queue.Stuck[50].Why);
+        Assert.Null(_stopped);
     }
 }
