@@ -191,6 +191,58 @@ public class GuidePointsTests
         Assert.Equal(("a23", 1), (points.Find(9314, "a23").Map, points.Find(9314, "a23").Points.Count));
     }
 
+    // Обитатели кургана (108): в мире у всех одна точка — вход, прямой двери в курган из мира нет
+    private static string Barrow(int kinds) => string.Concat(Enumerable.Range(8240, kinds).Select(tid =>
+        $"{tid}\tworld\t1673.29\t244.04\t1932.46\r\n{tid}\ta08\t-{tid - 8000}.00\t355.61\t89.29\r\n"));
+
+    private static readonly Dictionary<int, (string, string)> BarrowMaps = new() { [1] = ("world", "Мир"), [102] = ("a02", "Могильник"), [108] = ("a08", "Курган") };
+
+    [Fact]
+    public void PointSharedByDungeonDwellersIsEntrance_DoorLeadsToMapOnTheWay()
+    {
+        // Как на 1.4.6: точка — у двери в Могильник, а живут в кургане за ним. 9000 — свой моб мира, случайно на той же точке
+        var points = GuidePoints.OfMaps(GuidePoints.Parse(Barrow(12) + "9000\tworld\t1673.29\t244.04\t1932.46\r\n"), new GameMaps(BarrowMaps,
+        [
+            new MapTransfer(102, 1, 0, new Position(1669, 242, 1935), new Position(3.5f, 7.5f, 3.5f), new Position(44, 219, -284)),
+            new MapTransfer(108, 102, 0, new Position(75, 223, -21), new Position(5, 5, 5), new Position(-25, 333, -71)),
+        ]));
+
+        Assert.Equal(("a08", 1), (points.Find(8245, "world").Map, points.Find(8245, "world").Points.Count));
+        Assert.Empty(points.WorldPlaces(8245));
+        Assert.Equal("world", points.Find(9000, "world").Map);
+    }
+
+    [Fact]
+    public void PointSharedByDungeonDwellersIsEntrance_WithoutAnyDoor()
+    {
+        // Пускает NPC: дверей туда нет
+        Assert.Equal("a08", GuidePoints.OfMaps(GuidePoints.Parse(Barrow(12)), new GameMaps(BarrowMaps, [])).Find(8245, "world").Map);
+        // Карты в этом клиенте нет — точка остаётся местом
+        Assert.Equal("world", GuidePoints.OfMaps(GuidePoints.Parse(Barrow(12))).Find(8245, "world").Map);
+    }
+
+    [Fact]
+    public void PointSharedByFewKindsStaysPlace()
+    {
+        // Ресурсы и звери рядом на одном месте мира, которые есть и в подземелье, — обычное место
+        Assert.Equal("world", GuidePoints.OfMaps(GuidePoints.Parse(Barrow(6)), new GameMaps(BarrowMaps, [])).Find(8245, "world").Map);
+    }
+
+    [Fact]
+    public void RealClientDwellersOfFarDungeonsAreNotInWorld()
+    {
+        Assert.SkipUnless(Directory.Exists(ComebackDirectory), $"Не задана {ComebackVariable} — папка element клиента Comeback 1.4.6");
+
+        var points = GuidePoints.LoadFromGameDirectory(ComebackDirectory, new ProfileCatalog().Load("comeback146").Data.GameFiles, out _, out _);
+
+        // Призрак в синем — «Зеленый курган» за «Могильником героя»; Воин Эола — «Лабиринт времени», дверь в 150 м от точки
+        Assert.Equal("a08", points.Find(8245, "world").Map);
+        Assert.Equal("a33", points.Find(20500, "world").Map);
+        // Бабочки и ресурсы, которые есть и в мире, и в Землях, — в мире
+        Assert.Equal("world", points.Find(3094, "world").Map);
+        Assert.Equal("world", points.Find(BlackIron, "world").Map);
+    }
+
     [Fact]
     public void WithoutMapsEntrancePointStaysWorldPlace()
     {

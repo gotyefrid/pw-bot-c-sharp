@@ -21,8 +21,9 @@ namespace Notes.Core.GameFiles;
 /// отдельно). У PW Classic ресурсы — в configs2.pck, по несколько точек на место (в configs.pck — только мобы и NPC заданий).
 /// </para>
 /// <para>
-/// Точки хранятся по картам. У моба из подземелья точка в мире — это вход в подземелье (центр ящика входа), а сам он — в точках
-/// карты подземелья: где искать вид, решает <see cref="Find"/> по ящикам переноса (<see cref="Maps"/>).
+/// Точки хранятся по картам. У моба из подземелья точка в мире — это вход в подземелье (центр ящика входа или место у NPC, который
+/// пускает), а сам он — в точках карты подземелья: где искать вид, решает <see cref="Find"/> по ящикам переноса (<see cref="Maps"/>)
+/// и по точкам, общим для всех обитателей карты.
 /// </para>
 /// </summary>
 public sealed class GuidePoints
@@ -40,12 +41,18 @@ public sealed class GuidePoints
     private const float EntranceSlack = 50;
     // В подземелье точка-вход в следующее — в самой двери (у Чистилища в Землях — 0,6 м от центра); мобы у выхода — уже места
     private const float InnerSlack = 5;
+    // Общая точка-вход: её делят не меньше стольких видов, и живут на той карте почти все (доля). В coord_data 1.4.6 точку входа делят
+    // от 12 до 422 видов, настоящее место — не больше 6
+    private const int EntranceKinds = 10;
+    private const float EntranceShare = 0.9f;
 
     private static readonly Lazy<Dictionary<string, Dictionary<int, List<Position>>>> BuiltInPoints = new(ReadBuiltIn);
 
     // Карта (папка) → вид → точки; основной мир — _points
     private readonly Dictionary<string, Dictionary<int, List<Position>>> _maps;
     private readonly Dictionary<int, List<Position>> _points;
+    // Карта (папка) → общая точка-вход → папки карт, куда она ведёт
+    private readonly Lazy<Dictionary<string, Dictionary<Position, HashSet<string>>>> _entrances;
 
     /// <summary>Точки только основного мира.</summary>
     public GuidePoints(Dictionary<int, List<Position>> points) : this(new Dictionary<string, Dictionary<int, List<Position>>> { [MainWorld] = points })
@@ -56,6 +63,31 @@ public sealed class GuidePoints
     {
         _maps = new Dictionary<string, Dictionary<int, List<Position>>>(maps, StringComparer.OrdinalIgnoreCase);
         _points = _maps.TryGetValue(MainWorld, out var world) ? world : [];
+        _entrances = new(FindEntrances);
+    }
+
+    // Всем обитателям подземелья игра пишет в мире одну и ту же точку — где в него входят. Двери рядом может не быть: вход у NPC,
+    // дверь в сотне метров («Лабиринт времени») или ведёт на карту по дороге («Зеленый курган» — через «Могильник героя»)
+    private Dictionary<string, Dictionary<Position, HashSet<string>>> FindEntrances()
+    {
+        var homes = _maps.Where(m => !Same(m.Key, MainWorld)).SelectMany(m => m.Value.Keys.Select(tid => (Tid: tid, Map: m.Key)))
+            .ToLookup(x => x.Tid, x => x.Map);
+        var all = new Dictionary<string, Dictionary<Position, HashSet<string>>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var map in _maps)
+        {
+            var entrances = all[map.Key] = [];
+            foreach (var at in map.Value.SelectMany(kind => kind.Value.Distinct().Select(p => (Tid: kind.Key, Point: p))).GroupBy(x => x.Point, x => x.Tid))
+            {
+                var kinds = at.Count();
+                if (kinds < EntranceKinds)
+                    continue;
+                var to = at.SelectMany(tid => homes[tid]).Where(m => !Same(m, map.Key)).GroupBy(m => m, StringComparer.OrdinalIgnoreCase)
+                    .Where(g => g.Count() >= Math.Max(EntranceKinds, kinds * EntranceShare)).Select(g => g.Key).ToList();
+                if (to.Count > 0)
+                    entrances[at.Key] = new HashSet<string>(to, StringComparer.OrdinalIgnoreCase);
+            }
+        }
+        return all;
     }
 
     /// <summary>Точки по картам (папка → вид → точки) и карты клиента с ящиками переноса.</summary>
@@ -85,9 +117,9 @@ public sealed class GuidePoints
 
     /// <summary>
     /// Где искать вид, если перс на карте <paramref name="here"/> (папка): места этой карты; нет — мира; нет и там — карты, где мест
-    /// больше всего. Место — точка вида, кроме точек у двери на другую карту, где вид водится: это вход (в мире — до
-    /// <see cref="EntranceSlack"/> от ящика, в подземелье — в самой двери, как вход в Чистилище в Землях небожителей). Не знаем вид —
-    /// основной мир и пусто.
+    /// больше всего. Место — точка вида, кроме входов на другую карту, где вид водится: точка у двери туда (в мире — до
+    /// <see cref="EntranceSlack"/> от ящика, в подземелье — в самой двери, как вход в Чистилище в Землях небожителей) или одна точка на
+    /// всех обитателей той карты (<see cref="EntranceKinds"/>). Не знаем вид — основной мир и пусто.
     /// </summary>
     public (string Map, IReadOnlyList<Position> Points) Find(int tid, string here)
     {
@@ -98,7 +130,10 @@ public sealed class GuidePoints
                 ? Maps.DoorsOn(id).Where(d => Maps.Folder(d.To) is { } to && lives.Any(m => Same(m, to))).ToList()
                 : [];
             var slack = Same(map, MainWorld) ? EntranceSlack : InnerSlack;
-            return Of(tid, map).Where(p => !doors.Any(d => d.Center.HorizontalDistanceTo(p) <= Math.Max(d.Extents.X, d.Extents.Y) + slack)).ToList();
+            // Карты в клиенте нет — вести туда нечем: точка мира остаётся местом
+            var shared = _entrances.Value.TryGetValue(map, out var found) ? found : null;
+            return Of(tid, map).Where(p => !(shared is not null && shared.TryGetValue(p, out var to) && lives.Any(m => to.Contains(m) && Maps.Id(m) is not null))
+                                           && !doors.Any(d => d.Center.HorizontalDistanceTo(p) <= Math.Max(d.Extents.X, d.Extents.Y) + slack)).ToList();
         }
 
         if (Places(here) is { Count: > 0 } local)

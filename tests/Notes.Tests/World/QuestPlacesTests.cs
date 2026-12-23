@@ -138,6 +138,17 @@ public class QuestPlacesTests
     }
 
     [Fact]
+    public void Mob_behind_another_dungeon_is_elsewhere()
+    {
+        // «Призрак в синем»: в мире у обитателей кургана одна точка на всех — вход, живут на другой карте; NPC — в мире
+        var guide = GuidePoints.OfMaps(GuidePoints.Parse("4100\tworld\t-250.00\t300.00\t800.00\r\n" + string.Concat(Enumerable.Range(8240, 12).Select(tid =>
+            $"{tid}\tworld\t1673.29\t244.04\t1932.46\r\n{tid}\ta08\t-32.89\t355.61\t89.29\r\n"))),
+            new GameMaps(new Dictionary<int, (string, string)> { [1] = ("world", "Мир"), [108] = ("a08", "Курган") }, []));
+
+        Assert.Equal("Курган", QuestPlaces.Where(Kill(1, 8245), _ => null, guide, MineSources.Empty).Elsewhere);
+    }
+
+    [Fact]
     public void One_of_resources_in_world_is_world()
     {
         QuestCard Collect(uint item) => new(new QuestInfo(2, "Сбор", 0, QuestGoals.Collect, 4100, [], [new QuestTarget(item, 5, null)])) { ByNpc = true };
