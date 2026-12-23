@@ -68,6 +68,9 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
 
     // Скилл + WID цели (0 — сам) → неудачи подряд и до какого времени не пробуем
     private readonly Dictionary<(int Skill, uint Wid), Fail> _fails = [];
+    // Участник, по которому каст не прошёл, → до какого времени не пробуем по нему ничего: дело обычно в нём (стена, бежит), а не в
+    // скилле, и каждый следующий баф простоял бы те же секунды. Счёт «три подряд» — у каждого бафа свой: один негодный не выключает остальные
+    private readonly Dictionary<uint, DateTime> _refusedBy = [];
     // Скилл → с какого времени баф нужен
     private readonly Dictionary<int, DateTime> _wanted = [];
     // Чьему пустому списку значков верим; ушёл из видимости — проверять заново
@@ -248,6 +251,8 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
         var count = (_fails.TryGetValue((row.SkillId, wid), out var was) ? was.Count : 0) + 1;
         var pause = count >= FailLimit ? LongPause : FailPause;
         _fails[(row.SkillId, wid)] = new Fail(count, c.Now + pause, refused);
+        if (refused && wid != 0)
+            _refusedBy[wid] = c.Now + FailPause;
         c.Log.Info($"Бафы: {row.Title} — {what}, {(count >= FailLimit ? $"{count}-й раз подряд — 10 мин" : "20 с")} не пробую");
     }
 
@@ -268,7 +273,8 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
                 : c.Talking ? "разговор с NPC"
                 : c.InMiddle ?? (body is null || walking ? null : body.Name),
             Paused = (skill, wid) => _fails.TryGetValue((skill, wid), out var f) && f.Until > c.Now
-                ? new BuffPause(f.Until - c.Now, f.Refused, f.Count >= FailLimit) : null,
+                ? new BuffPause(f.Until - c.Now, f.Refused, f.Count >= FailLimit)
+                : _refusedBy.TryGetValue(wid, out var until) && until > c.Now ? new BuffPause(until - c.Now, true, false) : null,
             Wanted = skill => _wanted.TryGetValue(skill, out var since) ? c.Now - since : TimeSpan.Zero,
             LearnFailed = _learnFailed.Contains,
         };
@@ -301,8 +307,12 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
                 _casting = null;
                 Say($"Останавливаюсь — бафну {act.Title}");
                 return true;
+            case MateCastStep.Failed:
+                (_casting, _preparing) = (null, null);
+                Failed(c, act.Row, act.Wid, act.Wid == 0 ? "не прошло" : $"не прошло: {act.Nick}", refused: true);
+                return Restore(c);
             default:
-                // Отказ каста придёт итогом (OnOutcome) — пауза; занято — попробуем на следующем ходу
+                _casting = null;
                 Say("Жду: занято");
                 return _cast.Restore(c);
         }
@@ -377,7 +387,7 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
         if (outcome.Status == ActionStatus.Confirmed)
             _casting = casting with { Confirmed = context.Now };
         else
-            Failed(context, casting.Act.Row, casting.Act.Wid, $"не прошло{(outcome.Details.Length > 0 ? $" ({outcome.Details})" : "")}", refused: true);
+            Failed(context, casting.Act.Row, casting.Act.Wid, $"не прошло{(casting.Act.Nick.Length > 0 ? ": " + casting.Act.Nick : "")}{(outcome.Details.Length > 0 ? $" ({outcome.Details})" : "")}", refused: true);
     }
 
     public void Observe(BrainContext context, IBehavior? acted)
@@ -402,6 +412,7 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
     {
         (_casting, _preparing, _check, _reason, Status) = (null, null, null, null, null);
         _fails.Clear();
+        _refusedBy.Clear();
         _wanted.Clear();
         _checked.Clear();
         _learnFailed.Clear();

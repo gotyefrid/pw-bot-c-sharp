@@ -215,6 +215,21 @@ public class PartyBuffBehaviorTests
         Assert.Equal([ToGoal, ToGoal], Drives);
     }
 
+    // Каст по участнику не прошёл — 20 с по нему и другим бафом не пробуем
+    [Fact]
+    public void MateRefused_OtherBuffWaitsToo()
+    {
+        _world.AddSkill(11);
+        _settings.Buffs.Rows.Add(new BuffRow { SkillId = 11, SkillName = "Опека", Buff = 31, Where = BuffWhere.Each });
+        _world.MyBuffs = [Icon, 31];
+        _accepts = false;
+        Mate(7);
+        Tick(4 * 25);
+        Assert.Equal([$"cast {Aura} {Beta:X}"], _actions.Calls.Where(c => c.StartsWith("cast")));
+        Tick(4 * 15);
+        Assert.Equal(2, Casts);
+    }
+
     // Участник не выделяется (или толкают) — не держать ход вечно
     [Fact]
     public void CannotSelect_GivesUp()
