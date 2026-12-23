@@ -82,10 +82,14 @@ public class NpcTalkReaderTests
     [Fact]
     public void Not_read_where_profile_has_no_offsets()
     {
-        // PW Classic: окно есть, но что в нём — не проверено (пустые ключи npcTalk)
+        // Окно есть, но в профиле нет смещений текста/вариантов — не читаем
         Window("Текст", "●Вариант");
+        var json = new ProfileCatalog().ReadJson("comeback146");
+        var unknown = ProfileJson.Parse(json.Replace(
+            "\"npcTalk\": { \"options\": \"0x24C\", \"content\": \"0x250\", \"listItems\": \"0x168\", \"listCount\": \"0x174\", \"itemSize\": \"0x808\" }",
+            "\"npcTalk\": { \"options\": \"\", \"content\": \"\", \"listItems\": \"\", \"listCount\": \"\", \"itemSize\": \"\" }"));
 
-        Assert.Null(Read(new ProfileCatalog().Load("pwclassic136").Data));
+        Assert.Null(Read(unknown));
     }
 
     [Fact]

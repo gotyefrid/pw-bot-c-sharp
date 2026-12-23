@@ -141,6 +141,18 @@ public class GameCallerTests
         Assert.Equal(expected, packet);
     }
 
+    [Fact]
+    public void BuyPacketIsLikePwClassicClient()
+    {
+        // PW Classic: одно нулевое число, длина данных 8 + 0xC·N, число строк на +0xE, записи с +0x12
+        var packet = GameCaller.BuyPacket(1, [(47u, 8, 1)], headerZeros: 4);
+
+        var expected = new List<byte> { 0x25, 0x00 };
+        foreach (var value in new uint[] { 1, 8 + 0xC, 0, 1, 47, 8, 1 })
+            expected.AddRange(BitConverter.GetBytes(value));
+        Assert.Equal(expected, packet);
+    }
+
     // Изготовить — как функция клиента 1.4.6 (rva 0x1D4CD0): 0x25, услуга 0xC, длина 0xC, навык, рецепт, сколько раз
     [Fact]
     public void MakeItemPacketIsLikeClientOne()
@@ -179,7 +191,8 @@ public class GameCallerTests
     {
         PutHost();
         var (sell, send) = SendPacketProfile();
-        var profile = new ProfileData { Base = sell.Base, Host = sell.Host, Packets = new() { BuyService = 1 }, Functions = sell.Functions };
+        var profile = new ProfileData { Base = sell.Base, Host = sell.Host,
+            Packets = new() { BuyService = 1, BuyHeaderZeros = 0x18 }, Functions = sell.Functions };
         _memory.WriteBytes(ModuleBase + send.Rva, CodeFor(send.Signature!));
 
         var result = Caller(profile).NpcBuy([(47u, 8, 1)]);
@@ -197,7 +210,8 @@ public class GameCallerTests
     {
         PutHost();
         var (sell, send) = SendPacketProfile();
-        var profile = new ProfileData { Base = sell.Base, Host = sell.Host, Packets = new() { BuyService = service }, Functions = sell.Functions };
+        var profile = new ProfileData { Base = sell.Base, Host = sell.Host,
+            Packets = new() { BuyService = service, BuyHeaderZeros = 0x18 }, Functions = sell.Functions };
         _memory.WriteBytes(ModuleBase + send.Rva, CodeFor(send.Signature!));
 
         var result = Caller(profile).NpcBuy([(47u, index, count)]);

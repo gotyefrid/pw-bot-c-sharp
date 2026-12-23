@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using Notes.Core.Clients;
 using Notes.Core.Memory;
 using Notes.Core.Profiles;
 
@@ -467,11 +468,24 @@ public sealed class WorldReader
         return _memory.TryRead(dialog + shown, flag, 1) ? flag[0] != 0 : null;
     }
 
-    // Окно «Умения» показано — тот же флаг показа, что у всех окон
+    // Окно «Умения» показано — тот же флаг показа, что у всех окон. У PW Classic для старых классов оно называется
+    // Win_Skill<класс> и ищется по имени, а не по полю ui.skillDialog (там Win_SkillAction для классов 8/9)
     private bool? ReadSkillDialogOpen()
     {
         var shown = _p.LoginScreen.DialogShown;
-        if (shown == 0 || !_roots.TrySkillDialog(out var dialog))
+        if (shown == 0)
+            return null;
+        uint dialog;
+        var ui = _p.Ui;
+        if (ui.SkillDialogNameFormat.Length > 0 && ui.SkillDialogNameMaxClass > 0
+            && _roots.TryHost(out var host) && _p.Host.Class != 0
+            && _memory.TryReadUInt32(host + _p.Host.Class, out var cls) && cls <= ui.SkillDialogNameMaxClass)
+        {
+            dialog = new LoginScreen(_memory, _roots, _p).FindDialogAny(string.Format(ui.SkillDialogNameFormat, cls));
+            if (dialog == 0)
+                return null;
+        }
+        else if (!_roots.TrySkillDialog(out dialog))
             return null;
         var flag = new byte[1];
         return _memory.TryRead(dialog + shown, flag, 1) ? flag[0] != 0 : null;

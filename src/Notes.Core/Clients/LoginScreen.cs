@@ -133,11 +133,19 @@ public sealed class LoginScreen : ILoginScreen
     }
 
     /// <summary>Адрес показанного окна по имени (Win_Login); 0 — не показано или окна не читаются.</summary>
-    public uint FindDialog(string name)
+    public uint FindDialog(string name) => FindDialog(name, shownOnly: true);
+
+    /// <summary>
+    /// Адрес окна по имени, даже если оно сейчас спрятано (Win_Skill3 существует с загрузки, а флаг показа гаснет):
+    /// 0 — такого окна нет или окна не читаются.
+    /// </summary>
+    public uint FindDialogAny(string name) => FindDialog(name, shownOnly: false);
+
+    private uint FindDialog(string name, bool shownOnly)
     {
         if (_offsets.Dialogs == 0 || !_roots.TryUiManager(out var manager, out _) || manager == 0)
             return 0;
-        return ShownDialogs(manager).FirstOrDefault(d => d.Name == name)?.Address ?? 0;
+        return Dialogs(manager, shownOnly).FirstOrDefault(d => d.Name == name)?.Address ?? 0;
     }
 
     /// <summary>Адрес показанного окна-сообщения (MsgBox_…) с текстом; 0 — сообщения нет.</summary>
@@ -157,7 +165,9 @@ public sealed class LoginScreen : ILoginScreen
 
     private sealed record Control(uint Address, string Name, string Text);
 
-    private List<Dialog> ShownDialogs(uint manager)
+    private List<Dialog> ShownDialogs(uint manager) => Dialogs(manager, shownOnly: true);
+
+    private List<Dialog> Dialogs(uint manager, bool shownOnly)
     {
         var result = new List<Dialog>();
         if (!_memory.TryReadUInt32(manager + _offsets.Dialogs, out var begin)
@@ -174,7 +184,7 @@ public sealed class LoginScreen : ILoginScreen
         for (var i = 0; i < count; i++)
         {
             var dialog = BitConverter.ToUInt32(raw, i * 4);
-            if (dialog != 0 && _memory.TryRead(dialog + _offsets.DialogShown, flag, 1) && flag[0] != 0
+            if (dialog != 0 && (!shownOnly || (_memory.TryRead(dialog + _offsets.DialogShown, flag, 1) && flag[0] != 0))
                 && _memory.TryReadUInt32(dialog + _offsets.DialogName, out var name) && Ansi(name) is { } text)
                 result.Add(new Dialog(dialog, text));
         }

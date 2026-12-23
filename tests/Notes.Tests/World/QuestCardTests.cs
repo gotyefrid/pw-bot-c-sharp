@@ -156,7 +156,15 @@ public class QuestCardTests
     [Fact]
     public void Fields_not_found_on_server_are_unknown()
     {
-        var empty = new ProfileCatalog().Load("comeback136").Data;
+        var json = new ProfileCatalog().ReadJson("comeback136");
+        foreach (var key in new[]
+                 {
+                     "finishType", "waitTime", "zones", "zoneCount", "zoneMap", "award", "awardExp", "awardSpirit",
+                     "awardMoney", "awardReputation", "awardNextQuest", "autoDeliver", "deliverInZone", "deliverMap",
+                     "deliverZoneCount", "deliverZones", "showPrompt", "category", "categoryNames", "categoryColors"
+                 })
+            json = System.Text.RegularExpressions.Regex.Replace(json, $"\"{key}\"\\s*:\\s*\"[^\"]*\"", $"\"{key}\": \"\"");
+        var empty = ProfileJson.Parse(json);
         Record(Template, 3429, "Первая Проба", QuestGoals.Parts);
 
         var card = new WorldReader(_memory, new GameRoots(_memory, 0x009B_3EEC, empty), empty).ReadQuestCard(Template)!;

@@ -93,6 +93,14 @@ public sealed class UiOffsets
     public uint ShopDialog { get; init; }
     public uint SkillDialog { get; init; }
     /// <summary>
+    /// Имя окна умений для классов не выше <see cref="SkillDialogNameMaxClass"/> (формат string.Format, например «Win_Skill{0}»):
+    /// такое окно ищется в списке окон по имени (<see cref="LoginScreenOffsets.Dialogs"/>), потому что в CECGameUIMan у него
+    /// нет своего поля. Пусто — окно умений всегда по <see cref="SkillDialog"/>.
+    /// </summary>
+    public string SkillDialogNameFormat { get; init; } = "";
+    /// <summary>Наибольший номер класса, для которого окно умений называется по <see cref="SkillDialogNameFormat"/> (0 — не использовать).</summary>
+    public uint SkillDialogNameMaxClass { get; init; }
+    /// <summary>
     /// Номер строки в interfaces\ingame.stf клиента — «Вы говорите с &amp;%s&amp;: %s»: так окно чата пишет у себя отправленную
     /// личку. 0 — не найдено: бот после лички из Telegram строку у себя не пишет.
     /// </summary>
@@ -183,6 +191,12 @@ public sealed class PacketFormats
     /// 0 — не найдено (покупка недоступна).
     /// </summary>
     public uint BuyService { get; init; }
+
+    /// <summary>
+    /// Сколько нулевых байт перед числом строк в данных покупки (0x25, услуга <see cref="BuyService"/>): 0x18 — шесть нулевых чисел
+    /// (Comeback 1.3.6/1.4.6), 0x4 — одно (PW Classic 1.3.6). 0 — устройство пакета покупки не найдено.
+    /// </summary>
+    public uint BuyHeaderZeros { get; init; }
 
     /// <summary>Номер услуги NPC «выучить скилл» (данные — номер скилла). 0 — не найдено.</summary>
     public uint LearnSkillService { get; init; }

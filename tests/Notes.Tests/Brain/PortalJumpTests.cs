@@ -865,15 +865,21 @@ public sealed class PortalJumpTests
         Assert.Empty(RunesUsed);
     }
 
-    // «Следовать» тратит только проверенную 69449, автопуть — её последней; два других сервера не проверены
+    // «Следовать» тратит только свой проверенный список; автопуть — свои руны, на 1.4.6/1.3.6 проверенная последней
     [Fact]
     public void Profile_FollowSpendsOnlyItsRune_WaySpendsItLast()
     {
         var packets = new ProfileCatalog().Load("comeback146").Data.Packets;
         Assert.Equal([69449u], packets.TeleportRunes);
         Assert.Equal((59410u, 69449u), (packets.WayRunes[0], packets.WayRunes.Last()));
-        foreach (var other in new[] { "comeback136", "pwclassic136" })
-            Assert.Empty(new ProfileCatalog().Load(other).Data.Packets.WayRunes);
+        var comeback136 = new ProfileCatalog().Load("comeback136").Data.Packets;
+        Assert.Equal([36905u], comeback136.TeleportRunes);
+        Assert.Equal(packets.WayRunes, comeback136.WayRunes);
+        var pwclassic = new ProfileCatalog().Load("pwclassic136").Data.Packets;
+        Assert.Equal([14351u], pwclassic.TeleportRunes);
+        Assert.Equal([14351u, 26651u], pwclassic.WayRunes);
+        foreach (var other in new[] { comeback136, pwclassic })
+            Assert.Contains(other.TeleportRunes[0], other.WayRunes);
     }
 
     [Fact]

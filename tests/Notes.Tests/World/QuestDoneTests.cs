@@ -70,10 +70,13 @@ public class QuestDoneTests
     [Fact]
     public void Without_address_in_profile_nothing_is_read()
     {
-        var pwc = new ProfileCatalog().Load("pwclassic136").Data;
+        var json = new ProfileCatalog().ReadJson("comeback146");
+        var profile = ProfileJson.Parse(json
+            .Replace("\"done\": \"0xC\"", "\"done\": \"\"")
+            .Replace("\"table\": \"0x28\"", "\"table\": \"\""));
 
-        Assert.Null(Reader(pwc).ReadQuestsDone());
-        Assert.Null(Reader(pwc).ReadQuestTable());
+        Assert.Null(Reader(profile).ReadQuestsDone());
+        Assert.Null(Reader(profile).ReadQuestTable());
     }
 
     // Таблица из одной корзины: узлы подряд с номером и записью

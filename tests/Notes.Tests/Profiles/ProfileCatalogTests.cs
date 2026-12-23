@@ -79,8 +79,7 @@ public class ProfileCatalogTests
         // (банк из сумки — только Comeback; на PW Classic банк открывается у банкира): там возможность честно недоступна, с причиной
         var profile = _catalog.Load(id);
         var hasRemoteBank = id != "pwclassic136";
-        // Найдено и проверено пока только на одном клиенте; на остальных бот обходится без него (проверка заданий; кнопки экрана
-        // входа — без них бот жмёт клавиши; ответ вариантом окна NPC и окно «Умения» — только у агента)
+        // Кнопки экрана входа и разговор с NPC вариантом — не во всех сборках; бот обходится без них (клавиши/свои действия)
         static bool Everywhere(string function) => function is not (GameFunctions.QuestCheck or GameFunctions.UiSetText
             or GameFunctions.LoginConfirm or GameFunctions.SelectRole or GameFunctions.SelectPlay or GameFunctions.AgreementAccept
             or GameFunctions.DialogCommand or GameFunctions.NpcDialogChoose or GameFunctions.SkillDialogShow);
@@ -92,21 +91,18 @@ public class ProfileCatalogTests
                 .OrderBy(k => k),
             profile.Data.Functions.Keys.Where(Everywhere).OrderBy(k => k));
         // Лавка из сумки (ремонт без NPC) — та же кнопка сумки, что и банк
-        // Пати собирается пока только на comeback146 (команды и список приглашений проверены там; на остальных — пустые ключи профиля)
-        var hasParty = id == "comeback146";
         Assert.All(Enum.GetValues(typeof(Capability)).Cast<Capability>()
                 .Where(c => hasRemoteBank || c is not (Capability.RemoteBank or Capability.RemoteRepair))
-                .Where(c => hasParty || c is not (Capability.Party or Capability.PartyLeader or Capability.ReviveAccept))
                 // Продажа и покупка из сумки — нигде пока не проверены в игре: продаём и покупаем у торговца
                 .Where(c => c is not (Capability.RemoteSell or Capability.RemoteBuy)),
             c => Assert.Null(profile.Capabilities.WhyNot(c)));
-        Assert.Equal(hasParty, profile.Capabilities.Has(Capability.Party));
-        // Принять воскрешение, лечение и воскрешение пати — пока только comeback146 (найдено там; на остальных — пустые ключи)
-        Assert.Equal(hasParty, profile.Capabilities.Has(Capability.ReviveAccept));
-        Assert.Equal(hasParty, profile.Data.Skills.Heal.Count > 0);
-        Assert.Equal(hasParty, profile.Data.Skills.Revive.Count > 0);
-        // Дальность оружия (подход обычной атакой) — проверена только на comeback146
-        Assert.Equal(id == "comeback146" ? 0x28Cu : 0u, profile.Data.Gear.WeaponAttackRange);
+        Assert.True(profile.Capabilities.Has(Capability.Party));
+        Assert.True(profile.Capabilities.Has(Capability.PartyLeader));
+        Assert.True(profile.Capabilities.Has(Capability.ReviveAccept));
+        Assert.NotEmpty(profile.Data.Skills.Heal);
+        Assert.NotEmpty(profile.Data.Skills.Revive);
+        // Дальность оружия (подход обычной атакой): у 1.4.6/1.3.6 запись вида 4 того же размера, у PW Classic короче на 4 байта
+        Assert.Equal(id == "pwclassic136" ? 0x288u : 0x28Cu, profile.Data.Gear.WeaponAttackRange);
         Assert.Equal(hasRemoteBank, profile.Capabilities.Has(Capability.RemoteBank));
         Assert.Equal(hasRemoteBank, profile.Capabilities.Has(Capability.RemoteRepair));
         Assert.False(profile.Capabilities.Has(Capability.RemoteSell));

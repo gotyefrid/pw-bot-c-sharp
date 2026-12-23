@@ -37,6 +37,42 @@ public class WorldReaderTests
         => new(_memory, new GameRoots(_memory, BasePointer, profile ?? Profile, chatList, expTable: expTable), profile ?? Profile);
 
     [Fact]
+    public void PwClassicSkillDialogIsFoundByNameForOldClass()
+    {
+        // PW Classic: у старых классов окно умений Win_Skill<класс>, отдельного поля в менеджере окон нет — ищем по имени
+        var pwc = new ProfileCatalog().Load("pwclassic136").Data;
+        var host = BuildWorld(profile: pwc);
+        const uint game = 0x1001_0000, managers = 0x1005_0000, inGame = 0x1006_0000;
+        const uint list = 0x1007_0000, action = 0x1008_0000, tree = 0x1009_0000, nameAction = 0x100A_0000, nameTree = 0x100A_0100;
+        _memory.WriteUInt32(host + pwc.Host.Class, 3);
+        _memory.Map(managers, 0x20);
+        _memory.WriteUInt32(game + pwc.Ui.Managers, managers);
+        _memory.WriteUInt32(managers + pwc.Ui.Active, 1);
+        _memory.WriteUInt32(managers + pwc.Ui.InGame, inGame);
+        _memory.Map(inGame, 0x500);
+        _memory.WriteUInt32(inGame + pwc.Ui.SkillDialog, action);
+        _memory.WriteUInt32(inGame + pwc.LoginScreen.Dialogs, list);
+        _memory.WriteUInt32(inGame + pwc.LoginScreen.Dialogs + 4, list + 12);
+        _memory.Map(list, 0x10);
+        _memory.WriteUInt32(list, action);
+        _memory.WriteUInt32(list + 4, tree);
+        _memory.Map(action, 0x100);
+        _memory.WriteUInt32(action + pwc.LoginScreen.DialogName, nameAction);
+        _memory.Map(tree, 0x100);
+        _memory.WriteUInt32(tree + pwc.LoginScreen.DialogName, nameTree);
+        _memory.WriteBytes(tree + pwc.LoginScreen.DialogShown, [1]);
+        _memory.Map(nameAction, 0x40);
+        _memory.WriteBytes(nameAction, System.Text.Encoding.ASCII.GetBytes("Win_SkillAction\0"));
+        _memory.Map(nameTree, 0x40);
+        _memory.WriteBytes(nameTree, System.Text.Encoding.ASCII.GetBytes("Win_Skill3\0"));
+
+        Assert.True(Reader(pwc).Read().SkillDialogOpen);
+
+        _memory.WriteBytes(tree + pwc.LoginScreen.DialogShown, [0]);
+        Assert.False(Reader(pwc).Read().SkillDialogOpen);
+    }
+
+    [Fact]
     public void PartyIsReadWithNamesFromTheNameTable()
     {
         // [перс + team] → пати: лидер, массив участников; ники — в таблице ников игры (корзины, в узле WID и указатель на ник)
@@ -498,9 +534,11 @@ public class WorldReaderTests
     [Fact]
     public void ReviveOfferUnknownWhereNotFound()
     {
-        BuildWorld();
+        var json = new ProfileCatalog().ReadJson("pwclassic136");
+        var profile = ProfileJson.Parse(json.Replace("\"reviveOffer\": \"0xB00\"", "\"reviveOffer\": \"\""));
+        BuildWorld(profile: profile);
 
-        Assert.Null(Reader().Read().Host.ReviveOffered);
+        Assert.Null(Reader(profile).Read().Host.ReviveOffered);
     }
 
     [Fact]
@@ -704,18 +742,22 @@ public class WorldReaderTests
     [Fact]
     public void SkillWindowUnknownWhereNotFoundForServer()
     {
-        BuildWorld();
-        Assert.Null(Reader().Read().SkillDialogOpen);
+        var json = new ProfileCatalog().ReadJson("comeback146");
+        var profile = ProfileJson.Parse(json.Replace("\"skillDialog\": \"0xA20\"", "\"skillDialog\": \"\""));
+        BuildWorld(profile: profile);
+        Assert.Null(Reader(profile).Read().SkillDialogOpen);
     }
 
     [Fact]
     public void NoPassiveSkillsWhereNotFoundForServer()
     {
-        // В профиле PW Classic пассивные не найдены ("") — список пуст, активные читаются как раньше
-        Assert.Equal(0u, Profile.Host.PassiveSkills);
-        BuildWorld();
+        // Адреса пассивных скиллов в профиле нет — список пуст, активные читаются как раньше
+        var json = new ProfileCatalog().ReadJson("comeback146");
+        var profile = ProfileJson.Parse(json.Replace("\"passiveSkills\": \"0x1A64\"", "\"passiveSkills\": \"\""));
+        Assert.Equal(0u, profile.Host.PassiveSkills);
+        BuildWorld(profile: profile);
 
-        Assert.Empty(Reader().Read().PassiveSkills);
+        Assert.Empty(Reader(profile).Read().PassiveSkills);
     }
 
     [Fact]
