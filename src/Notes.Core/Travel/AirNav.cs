@@ -382,12 +382,12 @@ public sealed class AirNav
             {
                 if (p.Height >= AirMap.Ceiling - 1 || Least(a.DistanceTo(p) + p.DistanceTo(b)) >= bestCost || !Free(p.X, p.Height, p.Y))
                     continue;
-                // Сначала короткий отрезок к точке: не годится он — хвост на километры не считать
-                var cost = search.Cost(a, p);
-                if (cost + Least(p.DistanceTo(b)) >= bestCost || !SegmentFree(a, p))
+                // Сначала свободны ли прямые: занятая обрывается у первого же тела или склона, а цена — это весь отрезок по метрам
+                if (!SegmentFree(a, p) || !SegmentFree(p, b))
                     continue;
-                cost += search.Cost(p, b);
-                if (cost < bestCost && SegmentFree(p, b))
+                var cost = search.Cost(a, p);
+                cost += search.Cost(p, b, bestCost - cost);
+                if (cost < bestCost)
                     (best, bestCost) = (p, cost);
             }
         }
@@ -537,8 +537,11 @@ public sealed class AirNav
         // до предела кубов (10.12: цель в 10 м от скорпиона)
         private readonly List<NavMob> mobs = all.Where(m => Distance(to, m.At) > m.AggroRadius + costs.AggroMargin).ToList();
 
-        /// <summary>Цена отрезка, м: длина × доплаты по точкам через 1 м + вход в шар нового моба.</summary>
-        public float Cost(Position a, Position b)
+        /// <summary>
+        /// Цена отрезка, м: длина × доплаты по точкам через 1 м + вход в шар нового моба. Уже не меньше <paramref name="limit"/> —
+        /// дальше не считать (ответ — не меньше него).
+        /// </summary>
+        public float Cost(Position a, Position b, float limit = float.MaxValue)
         {
             var length = a.DistanceTo(b);
             if (length < 1e-4f)
@@ -551,6 +554,8 @@ public sealed class AirNav
             {
                 var t = (i + 0.5f) / steps;
                 cost += piece * Factor(a.X + (b.X - a.X) * t, a.Height + (b.Height - a.Height) * t, a.Y + (b.Y - a.Y) * t, near);
+                if (cost >= limit)
+                    return cost;
             }
             // Вход в шар моба, снаружи которого был в начале отрезка
             foreach (var m in near)
@@ -604,12 +609,17 @@ public sealed class AirNav
         private List<NavMob> Near(Position a, Position b)
         {
             _near.Clear();
+            float minX = Math.Min(a.X, b.X), maxX = Math.Max(a.X, b.X), minY = Math.Min(a.Y, b.Y), maxY = Math.Max(a.Y, b.Y);
             var area = _mobsArea ??= MobsArea();
-            if (Math.Max(a.X, b.X) < area.MinX || Math.Min(a.X, b.X) > area.MaxX || Math.Max(a.Y, b.Y) < area.MinY || Math.Min(a.Y, b.Y) > area.MaxY)
+            if (maxX < area.MinX || minX > area.MaxX || maxY < area.MinY || minY > area.MaxY)
                 return _near;
             foreach (var m in mobs)
-                if (FlatSegmentDistance(a, b, m.At) <= m.AggroRadius + costs.AggroMargin + costs.NearBand)
+            {
+                var r = m.AggroRadius + costs.AggroMargin + costs.NearBand;
+                // Сначала дёшево, по координатам: из сотни шаров у отрезка обычно единицы
+                if (m.At.X + r >= minX && m.At.X - r <= maxX && m.At.Y + r >= minY && m.At.Y - r <= maxY && FlatSegmentDistance(a, b, m.At) <= r)
                     _near.Add(m);
+            }
             return _near;
         }
 
