@@ -206,6 +206,31 @@ public class GroundDriveTests
         Assert.True(closest > 0.85f, $"{closest}");
     }
 
+    // «Камень грез» в 5 м от мастера телепорта, как в городе (модель ещё не загрузилась): к мастеру — мимо камня с запасом (тело до 1,2 м
+    // и коробка перса 0,5 м), в проход между ними; к самому камню — на дальность разговора; от самого камня — выйти
+    [Theory]
+    [InlineData(522.2f, 526.2f, 518.1f, 520.4f, true)]
+    [InlineData(520, 540, 520, 525, false)]
+    [InlineData(521.4f, 525, 518.1f, 520.4f, false)]
+    [InlineData(521.4f, 525, 540, 530, false)]
+    public void DreamStoneIsPassedReachedAndLeft(float fromX, float fromY, float toX, float toY, bool past)
+    {
+        using var world = new NavWorld(Here, Flat);
+        Position stone = At(520, 525), master = At(518.1f, 520.4f), goal = At(toX, toY);
+        var (_, run, body, map) = Start(world, At(fromX, fromY), goal, options: new DriveOptions { Reach = Reach.NpcApproach, Near = goal });
+        NpcInfo Npc(uint wid, int tid, Position at) => new(wid, wid, NpcKind.Npc, NpcState.Standing, 0, at, "", 100) { Tid = tid, Body = new NpcBody(0.4f, 1.7f) };
+        map.SetNpcs([NavNpc.Of(Npc(1, NavNpc.DreamStone, stone)), NavNpc.Of(Npc(2, 2, master))]);
+
+        var closest = float.MaxValue;
+        var state = run.Go(20, _ => closest = Math.Min(closest, body.At.HorizontalDistanceTo(stone)));
+
+        Assert.Equal(DriveStatus.Arrived, state.Status);
+        Assert.True(body.At.HorizontalDistanceTo(goal) <= Reach.NpcApproach + 0.1f, $"{body.At}");
+        Assert.Equal(0, map.StuckPlaces);
+        if (past)
+            Assert.True(closest > 1.2f + 0.5f, $"{closest}");
+    }
+
     [Fact]
     public void FallingOffBridgeReplansFromBelow()
     {

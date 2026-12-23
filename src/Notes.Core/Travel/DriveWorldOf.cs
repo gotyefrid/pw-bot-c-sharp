@@ -44,7 +44,7 @@ public sealed class DriveWorldOf
         var lift = host.Flying == true ? 0 : Chest;
 
         var npcs = world.Npcs.Where(n => n is { Kind: NpcKind.Npc, IsDead: false })
-            .Select(n => new NavNpc(n.Wid, n.Position, n.Body?.Radius ?? 0, n.Body?.Height ?? 0)).ToList();
+            .Select(NavNpc.Of).ToList();
         // Двери — свои номера (отрицательные: WID не совпадут), по месту в списке: сетка держит препятствия по номеру
         for (var i = 0; i < Doors.Count; i++)
         {

@@ -64,6 +64,19 @@ public class DriveWorldOfTests
         Assert.Equal(new NavNpc(1, new Position(5, 0, 5), 0.8f, 2.5f), npc);
     }
 
+    // «Камень грез»: радиус с запасом сразу — и пока модель не загрузилась (тело в памяти как у человека или неизвестно)
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(0.4f)]
+    [InlineData(1.1f)]
+    public void DreamStoneIsWideBeforeAndAfterModelLoads(float body)
+    {
+        _world.Npcs.Add(new NpcInfo(1, 1, NpcKind.Npc, NpcState.Standing, 0, new Position(5, 0, 5), "Камень грез", 100)
+            { Tid = NavNpc.DreamStone, Body = body > 0 ? new NpcBody(body, 1.7f) : null });
+
+        Assert.Equal(NavNpc.DreamStoneRadius, Assert.Single(Read().Npcs).Radius);
+    }
+
     [Fact]
     public void OnlyLivingAggressiveMobsNotInTargetAreObstacles()
     {

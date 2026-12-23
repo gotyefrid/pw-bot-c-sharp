@@ -305,6 +305,22 @@ public class NavMapTests
         Assert.Equal(2, world.Path(500, 520, 0, 540, 520, 0).Points.Count);
     }
 
+    // Модель NPC загрузилась, пока шли: тело выросло с 0,4 до 1,1 м — коробка тоже (оставалась маленькой, и путь шёл сквозь край тела)
+    [Fact]
+    public void NpcBoxGrowsWhenItsModelLoads()
+    {
+        using var world = new NavWorld(Here, Flat);
+        world.Nav.SetNpcs([new NavNpc(7, new Position(520, 0, 520), 0.4f, 1.7f)]);
+        world.Settle();
+        Assert.InRange(Clearance(world.Path(500, 520, 0, 540, 520, 0), 520, 520), 0.85f, 1.8f);
+
+        world.Nav.SetNpcs([new NavNpc(7, new Position(520, 0, 520), 1.1f, 3.9f)]);
+        world.Settle();
+        var around = world.Path(500, 520, 0, 540, 520, 0);
+        Assert.Equal(NavRouteStatus.Found, around.Status);
+        Assert.True(Clearance(around, 520, 520) > 1.1f + 0.5f, $"{Clearance(around, 520, 520)}");
+    }
+
     [Fact]
     public void RouteCostSeesNpcAndFloor()
     {

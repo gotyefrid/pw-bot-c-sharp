@@ -93,7 +93,20 @@ public sealed record NavRoute(NavRouteStatus Status, string Reason, IReadOnlyLis
 }
 
 /// <summary>NPC — запрет для пути: ноги и тело по модели (0 — неизвестно). Id — свой у каждого (WID).</summary>
-public readonly record struct NavNpc(long Id, Position Feet, float Radius, float Height);
+public readonly record struct NavNpc(long Id, Position Feet, float Radius, float Height)
+{
+    /// <summary>
+    /// «Камень грез» (номер вида общий у серверов): стоит в городах рядом с мастерами телепорта, в его теле сервер откидывает назад.
+    /// Модель — неровная глыба до 1,2 м от ног; радиус — с запасом и не меньше этого и тогда, когда клиент её ещё не загрузил
+    /// (до этого тело в памяти — как у человека, 0,4 м). Обход — от 2,35 м до середины, подойти на дальность разговора (3 м) можно.
+    /// </summary>
+    internal const int DreamStone = 13191;
+    internal const float DreamStoneRadius = 1.6f;
+
+    /// <summary>Препятствие по NPC из снимка мира.</summary>
+    public static NavNpc Of(NpcInfo n)
+        => new(n.Wid, n.Position, n.Tid == DreamStone ? Math.Max(n.Body?.Radius ?? 0, DreamStoneRadius) : n.Body?.Radius ?? 0, n.Body?.Height ?? 0);
+}
 
 /// <summary>
 /// Моб, нападающий сам: где он и радиус агра, м. Id — свой у каждого (WID). <paramref name="OnGround"/> — ходит только по земле

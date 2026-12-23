@@ -158,7 +158,7 @@ internal static class NavGoCommand
         }
         DriveWorld? Around() => new(
             world.Npcs.Where(n => n is { Kind: NpcKind.Npc, IsDead: false })
-                .Select(n => new NavNpc(n.Wid, n.Position, n.Body?.Radius ?? 0, n.Body?.Height ?? 0)).ToList(),
+                .Select(NavNpc.Of).ToList(),
             world.Mobs.Where(m => m is { IsDead: false, Aggressive: true, AggroRadius: > 0 })
                 .Select(m => new NavMob(m.Wid, m.Position, m.AggroRadius, m.Habitat is null || m.Lives(Habitat.Ground) && !m.Lives(Habitat.Air)))
                 .Concat(fakeMobs.Select((f, i) => new NavMob(-1 - i, new Position(f.X, files.GroundAt(f.X, f.Y) ?? 0, f.Y), f.R, f.OnGround)))

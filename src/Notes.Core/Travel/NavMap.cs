@@ -66,6 +66,8 @@ public sealed class NavMap : IDriveMap, IDisposable
     private const float NpcRadius = 1f, NpcHeight = 2f, NpcBelow = 0.5f;
     // Сдвинулся больше — переставить препятствие, м
     private const float Moved = 1f;
+    // Размер изменился больше — тоже: пока модель NPC не загрузилась, тело в памяти меньше настоящего на доли метра, м
+    private const float Resized = 0.1f;
     // Агр — по груди перса: пол до метра ниже шара в счёт
     private const float Chest = 1f;
     // Место застревания — от ног −1 до +3 м: мост над головой и дорога под ним не запрещаются
@@ -270,7 +272,7 @@ public sealed class NavMap : IDriveMap, IDisposable
     /// <summary>
     /// NPC из снимка — запрет: коробка по осям, полуширина — радиус тела модели (без тела — 1 м) + полуширина коробки перса и запас, рост — модели (без тела — 2 м),
     /// от ног с запасом вниз.
-    /// Пропавшие убираются, сдвинувшиеся больше чем на 1 м — переставляются. Куски перестраиваются тут же (как <see cref="AddStuck"/>).
+    /// Пропавшие убираются, сдвинувшиеся больше чем на 1 м и сменившие размер (загрузилась модель) — переставляются. Куски перестраиваются тут же (как <see cref="AddStuck"/>).
     /// </summary>
     public void SetNpcs(IEnumerable<NavNpc> npcs)
     {
@@ -751,7 +753,8 @@ public sealed class NavMap : IDriveMap, IDisposable
             {
                 var s = old.Shape;
                 float dx = s.X - shape.X, dy = s.Y - shape.Y, dh = s.Low - shape.Low;
-                if (dx * dx + dy * dy + dh * dh < Moved * Moved && Math.Abs(s.Radius - shape.Radius) < Moved)
+                if (dx * dx + dy * dy + dh * dh < Moved * Moved
+                    && Math.Abs(s.Radius - shape.Radius) < Resized && Math.Abs(s.Height - shape.Height) < Resized)
                     continue;
                 Remove(old);
             }
