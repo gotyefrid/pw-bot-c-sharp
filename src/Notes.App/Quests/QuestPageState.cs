@@ -367,9 +367,12 @@ internal static class QuestPageState
         if (m.Conn is not { LastWorld: { Quests: { } journal } w } c)
             return null;
         var lookup = c.Lookup();
+        // Карточка — из памяти клиента: на один ответ читаем раз
+        var cards = new Dictionary<int, QuestCard?>();
+        QuestCard? Card(int id) => cards.TryGetValue(id, out var card) ? card : cards[id] = c.QuestCard(id);
         return (new QueueFacts(queue, c.Chains(), w.Host.Class, w.Host.Level, QueueFacts.DoneOf(w.QuestsDone, queue, c.ByJournal),
-            journal.Select(q => q.Id).ToHashSet(), (w.AvailableQuests ?? []).Select(q => q.Id).ToHashSet(), c.QuestCard,
-            id => c.QuestCard(id) is { } card ? c.Where(card).Elsewhere : null, m.Rules.Skips, false, now, null,
+            journal.Select(q => q.Id).ToHashSet(), (w.AvailableQuests ?? []).Select(q => q.Id).ToHashSet(), Card,
+            id => Card(id) is { } card ? c.Where(card).Elsewhere : null, m.Rules.Skips, false, now, null,
             id => journal.FirstOrDefault(q => q.Id == id) is { } q ? GoalProgress(QueueJson.CurrentPart(journal, id) ?? q, w, lookup) : null)
         {
             Current = id => QueueJson.CurrentPart(journal, id),
