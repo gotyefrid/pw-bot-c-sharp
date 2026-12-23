@@ -161,6 +161,41 @@ public class TeleportPlanTests
         Assert.Null(TeleportPlan.Choose(Here, goal, Chain(), 13000, 5, new HashSet<int>(), out _, open: new HashSet<int> { 20 })!.Then);
     }
 
+    private static JumpWay Way(float x, float gain = 60) => new(JumpKind.Skill, "портал", new Position(x, 0, 0), gain);
+
+    private static JumpChoice? Jump(float usual, TeleportMaster[]? masters = null, int? money = 13000, IReadOnlyCollection<int>? open = null, params JumpWay[] ways)
+        => TeleportPlan.ChooseJump(FarGoal, ways, usual, masters ?? [], money, 5, new HashSet<int>(), open);
+
+    [Fact]
+    public void JumpTakenOnlyWhenItSavesItsThreshold()
+    {
+        // От города до цели 500 м бегом: 500 × 1,4 / 5 + 15 = 155 с
+        Assert.Equal(155, Jump(215, ways: Way(1500))!.Seconds, 1);
+        Assert.Null(Jump(214, ways: Way(1500)));
+        Assert.Null(Jump(215, ways: Way(1500, gain: 120)));
+    }
+
+    [Fact]
+    public void FastestJumpWins_EqualKeepsFirst()
+    {
+        var first = Way(1500);
+        Assert.Same(first, Jump(1000, ways: [first, Way(1500)])!.Way);
+        var near = Way(1900);
+        Assert.Same(near, Jump(1000, ways: [first, near])!.Way);
+    }
+
+    [Fact]
+    public void JumpCountsMasterAtTown_WhenHeCanTakeUsOn()
+    {
+        // Город в 3000 м от цели, у него мастер с точкой у цели: 50 и 100 м бегом, перенос и разговор — 72 с
+        var master = new TeleportMaster(1, "Мастер города", new Position(-950, 0, 0), [new TeleportPoint(0, 10, "У цели", new Position(1900, 0, 0), 200)]);
+
+        Assert.Equal(72, Jump(560, [master], ways: Way(-1000))!.Seconds, 1);
+        // Нет денег, точка закрыта — своим ходом от города: дольше обычного пути
+        Assert.Null(Jump(560, [master], money: 100, ways: Way(-1000)));
+        Assert.Null(Jump(560, [master], open: new HashSet<int> { 11 }, ways: Way(-1000)));
+    }
+
     [Fact]
     public void ShortShouldersStayOnFootEvenWhenFlying()
     {

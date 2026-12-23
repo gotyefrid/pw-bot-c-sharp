@@ -85,13 +85,18 @@ public sealed class TeleportRide
     /// <summary>Телепорт вообще можно: мастера известны мозгу и включено «Телепорт в дальнем пути».</summary>
     public static bool Allowed(BrainContext c) => c.Masters is not null && c.Settings.Walk.Teleport;
 
+    /// <summary>Перенос, который быстрее выбранного на последнем <see cref="Begin"/>; null — такого нет.</summary>
+    public JumpChoice? Jump { get; private set; }
+
     /// <summary>
     /// Решить: телепорт или пешком (строка в лог с <paramref name="what"/>). null — водитель ещё считает путь «своим ходом»:
     /// спросить на следующем ходу; true — телепорт выбран (дальше <see cref="Step"/>); false — пешком.
     /// </summary>
     /// <param name="useFlight">Как пойдёт перс своим ходом: см. <see cref="FlightChoice.Seconds"/>.</param>
-    public bool? Begin(BrainContext c, Position goal, string what, bool? useFlight = null)
+    /// <param name="ways">Переносы, готовые сейчас: выгоднее обычного пути — в <see cref="Jump"/> (что с ним делать, решает <see cref="WayTeleport"/>).</param>
+    public bool? Begin(BrainContext c, Position goal, string what, bool? useFlight = null, IReadOnlyList<JumpWay>? ways = null)
     {
+        Jump = null;
         var w = c.World;
         if (_asking is not { } asking || asking.At.HorizontalDistanceTo(w.Host.Position) > AskMoved || c.Now - asking.Last > AskGap)
         {
@@ -99,10 +104,10 @@ public sealed class TeleportRide
             asking = (w.Host.Position, c.Now);
         }
         _asking = asking with { Last = c.Now };
-        var masters = c.Masters!(w).Where(m => !_noMaster.Contains(m.Tid)).ToList();
+        var masters = Allowed(c) ? c.Masters!(w).Where(m => !_noMaster.Contains(m.Tid)).ToList() : [];
         // Без телепорта — время по оценке водителя (пешком или лётом); пока считает — ждём
         float? direct = null;
-        if (masters.Count > 0 && !c.Flight.Seconds(c, goal, out direct, useFlight))
+        if ((masters.Count > 0 || ways is { Count: > 0 }) && !c.Flight.Seconds(c, goal, out direct, useFlight))
             return null;
         // Плечи — как пойдёт перс: летит (или полетит) — по воздуху
         var flies = c.Flight.Flies(c, useFlight);
@@ -120,7 +125,10 @@ public sealed class TeleportRide
             _toMasters[picked.Master.Tid] = seconds;
         }
         Forget();
-        c.Log.Info($"{what} — {why}");
+        c.Log.Info($"{what} — {(Allowed(c) ? why : "своим ходом: «Телепорт в дальнем пути» выключен")}");
+        if (ways is { Count: > 0 })
+            Jump = TeleportPlan.ChooseJump(goal, ways, choice?.Seconds ?? direct ?? TeleportPlan.StraightLeg(w.Host.Position, goal, w.Host.RunSpeed ?? NavCosts.RunSpeed, fly),
+                masters, w.Host.Money, w.Host.RunSpeed ?? NavCosts.RunSpeed, refused, w.OpenWaypoints, fly, w.Map?.Id);
         _choice = choice;
         (More, TimedOut, _silentSince) = (false, false, null);
         return choice is not null;
@@ -245,6 +253,9 @@ public sealed class TeleportRide
         c.Log.Info($"Телепорт: {why} — {then}");
         return Stop(c, closeWindow: !c.World.Host.IsDead);
     }
+
+    /// <summary>Выбранное не начинать: вместо него — перенос.</summary>
+    public void Forgo() => _choice = null;
 
     public void Reset()
     {

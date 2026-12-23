@@ -1,0 +1,307 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Notes.Core.Actions;
+using Notes.Core.GameFiles;
+using Notes.Core.Logging;
+using Notes.Core.Travel;
+using Notes.Core.World;
+
+namespace Notes.Core.Brain;
+
+/// <summary>
+/// Перенос в дальнем пути (автопуть <see cref="WayTeleport"/>): «Городской портал». Что готово сейчас (<see cref="Ways"/>), как применить
+/// (<see cref="Step"/>: закрыть окно NPC, встать, начать, стоять до конца подготовки) и чем кончилось (<see cref="Watch"/>, каждый снимок).
+/// Куда попали, судим только по месту перса. Не перенесло за <see cref="Wait"/> — неудача, что бы ей ни помешало (мог и потратиться);
+/// вторая подряд — способ отложен на <see cref="RefuseFor"/>. Попали не туда — тоже отложен. К одной цели — один перенос, пока до неё не
+/// дошли: по кругу не прыгаем.
+/// </summary>
+public sealed class PortalJump
+{
+    /// <summary>Скилл бесплатный, но раз в час: быстрее обычного пути хотя бы на столько, с.</summary>
+    public const float SkillGain = 60f;
+
+    /// <summary>От ожидаемого места ближе этого — попали куда ждали, м.</summary>
+    public const float AtPlace = 30f;
+
+    /// <summary>Столько ждём переноса: подготовка 10 с, применение и загрузка места.</summary>
+    public static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
+
+    /// <summary>Способ после <see cref="Tries"/> неудач подряд или прыжка не туда; к той же цели второй раз.</summary>
+    public static readonly TimeSpan RefuseFor = TeleportRide.RefuseFor;
+    public const int Tries = 2;
+
+    // Встать и закрыть окно — дольше не ждём
+    private static readonly TimeSpan PrepareLimit = TimeSpan.FromSeconds(10);
+    // Место после переноса бывает не сразу верным (загрузка): «не туда» — только если и через столько не там
+    private static readonly TimeSpan Settle = TimeSpan.FromSeconds(3);
+    // Поведение не ходило дольше этого (ход был у боя, лечения) — готовимся заново
+    private static readonly TimeSpan StepGap = TimeSpan.FromSeconds(2);
+
+    /// <summary>Применили и ждём.</summary>
+    private sealed record Sent(JumpChoice Choice, Position Goal, Position From, DateTime At)
+    {
+        /// <summary>Почему бросили (напали, цель сменилась); null — стоим и ждём.</summary>
+        public string? Broken { get; init; }
+        /// <summary>Когда видели каст первый и последний раз; null — не видели.</summary>
+        public (DateTime First, DateTime Last)? Cast { get; init; }
+    }
+
+    private JumpChoice? _choice;
+    private Position _goal;
+    private DateTime _since, _steppedAt;
+    private Sent? _sent;
+    private PortalAction? _action;
+    // Место на прошлом снимке и когда перса перебросило
+    private Position? _last;
+    private DateTime? _leapAt;
+    private readonly Dictionary<JumpKind, (int Count, DateTime At)> _fails = [];
+    private readonly Dictionary<JumpKind, DateTime> _off = [];
+    // Куда уже прыгали и ещё не дошли
+    private readonly List<Sent> _spent = [];
+
+    /// <summary>Перенос выбран: готовимся или ждём его, ход занят.</summary>
+    public bool Active => _choice is not null;
+
+    /// <summary>Идёт подготовка: стоим, никаких своих дел.</summary>
+    public bool Casting => _choice is not null && _sent is not null;
+
+    public string? Status => _choice is { } choice ? $"{choice.Way.Title}: переношусь ближе к цели" : null;
+
+    /// <summary>Сколько раз перенесло.</summary>
+    public int Arrivals { get; private set; }
+
+    /// <summary>
+    /// Чем перенестись к <paramref name="goal"/> прямо сейчас: включено, изучено или есть в сумке, не в откате и не отложено. Только в
+    /// основном мире и на сервере, где города известны. <paramref name="later"/> — когда спросить снова: способ занят ненадолго; null — незачем.
+    /// </summary>
+    public IReadOnlyList<JumpWay> Ways(BrainContext c, Position goal, out DateTime? later)
+    {
+        later = null;
+        var (walk, w) = (c.Settings.Walk, c.World);
+        if (!walk.PortalSkill || c.TownPoint is null || w.MapFolder != MapInfo.MainWorld
+            || _spent.Any(s => s.Goal.HorizontalDistanceTo(goal) < Trip.TeleportFrom))
+            return [];
+        // Прошлый перенос ещё может случиться: второй не начинаем
+        if (_sent is { } sent)
+        {
+            later = sent.At + Wait;
+            return [];
+        }
+
+        var ways = new List<JumpWay>();
+        var skill = walk.PortalSkill && !Off(c, JumpKind.Skill) && SkillReady(c);
+        if (skill && c.TownPoint(w.Host.Position) is { } town && Far(town))
+            ways.Add(new JumpWay(JumpKind.Skill, "«Городской портал»", town, SkillGain));
+        return ways;
+
+        bool Far(Position at) => w.Host.Position.HorizontalDistanceTo(at) >= Trip.TeleportFrom;
+    }
+
+    private bool Off(BrainContext c, JumpKind kind) => _off.TryGetValue(kind, out var until) && c.Now < until;
+
+    private static bool SkillReady(BrainContext c)
+        => c.World.Skill(c.Skills.TownPortal) is { IsReady: true } skill && c.World.SkillShortage(skill) is null;
+
+    private static bool Ready(BrainContext c, JumpKind kind) => SkillReady(c);
+
+    /// <summary>
+    /// Почему сейчас не начинать: бой, напали или рядом (в зоне агра с запасом) агрессивный моб — удар сорвёт подготовку, а откат может
+    /// уйти. null — можно.
+    /// </summary>
+    public static string? Unsafe(BrainContext c)
+        => c.Fight.Busy || c.Aggressor is not null ? "идёт бой"
+            : c.World.Mobs.FirstOrDefault(m => DangerZones.Aggressive(m) && DangerZones.Inside(m, c.World.Host.Position, c.Settings.Walk.AggroMargin)) is { } mob
+                ? $"рядом агрессивный моб ({mob.Name})" : null;
+
+    public void Start(BrainContext c, JumpChoice choice, Position goal) => (_choice, _goal, _since) = (choice, goal, c.Now);
+
+    /// <summary>Шаг: true — ход занят; false — передумали или не вышло (причина в логе), решать путь заново.</summary>
+    public bool Step(BrainContext c)
+    {
+        if (_sent is not null)
+            return true;
+        var way = _choice!.Way;
+        if (c.Now - _steppedAt > StepGap)
+            _since = c.Now;
+        _steppedAt = c.Now;
+        if ((Unsafe(c) ?? (Ready(c, way.Kind) ? null : "уже не готов")) is { } why)
+        {
+            c.Log.Info($"{way.Title}: {why} — не начинаю");
+            _choice = null;
+            return false;
+        }
+        if (c.Now - _since > PrepareLimit)
+        {
+            Count(c, way, $"не смог встать и начать за {PrepareLimit.TotalSeconds:0} с");
+            _choice = null;
+            return false;
+        }
+        if (c.World.NpcDialogOpen == true)
+        {
+            c.Send(new NpcDialogCloseAction());
+            return true;
+        }
+        if (DriveWalk.StopAll(c) || c.Runner.BodyBusy(c.World) is not null || c.Standing < MateCast.Stand)
+            return true;
+
+        var action = new PortalAction(way.Title, Send(c, way));
+        switch (c.Send(action))
+        {
+            case SubmitStatus.Sent:
+                _action = action;
+                _sent = new Sent(_choice, _goal, c.World.Host.Position, c.Now);
+                _leapAt = null;
+                c.Log.Info($"{way.Title}: начинаю в {At(c.World.Host.Position)}, жду в {At(way.At)}; прогноз ~{_choice.Seconds:0} с с переносом против ~{_choice.Usual:0} с без него{Left(c, way.Kind)}");
+                return true;
+            case SubmitStatus.Failed:
+                Count(c, way, "игра не приняла вызов");
+                _choice = null;
+                return false;
+            default:
+                return true;
+        }
+    }
+
+    // Скилл — как кнопкой
+    private static Func<GameControl, Calls.CallResult> Send(BrainContext c, JumpWay way)
+    {
+        var skill = c.Skills.TownPortal;
+        return control => control.Calls.ApplySkill(skill, 0);
+    }
+
+    /// <summary>
+    /// Бросить: напали, цель сменилась, погиб. Начатое ещё <see cref="Wait"/> может сработать — следим (<see cref="Watch"/>), но тело
+    /// отпускаем.
+    /// </summary>
+    public void Drop(BrainContext c, string why)
+    {
+        if (_choice is not { } choice)
+            return;
+        _choice = null;
+        if (_action is { } action)
+            c.Forget(action);
+        _action = null;
+        if (_sent is { } sent)
+            _sent = sent with { Broken = $"{why} на {(c.Now - sent.At).TotalSeconds:0.0} с" };
+        c.Log.Info($"{choice.Way.Title}: {why} — {(_sent is null ? "не начинаю" : "бросаю")}");
+    }
+
+    /// <summary>
+    /// Каждый снимок, до хода поведений: перенесло ли, напали ли, вышел ли срок. true — решать путь заново.
+    /// </summary>
+    public bool Watch(BrainContext c)
+    {
+        var (host, last) = (c.World.Host, _last);
+        _last = host.IsDead ? null : host.Position;
+        if (_spent.Count > 0)
+            Reached(c);
+        if (_sent is not { } sent)
+            return false;
+        if (host.IsDead)
+        {
+            Drop(c, "перс погиб");
+            Failed(c, _sent);
+            return true;
+        }
+
+        if (last is { } was && was.HorizontalDistanceTo(host.Position) > PortalAction.Leap)
+            _leapAt ??= c.Now;
+        if (_leapAt is { } leap)
+        {
+            var off = host.Position.HorizontalDistanceTo(sent.Choice.Way.At);
+            if (off > AtPlace && c.Now - leap < Settle)
+                return false;
+            // Место моргнуло (загрузка) и вернулось — не перенос
+            if (off > AtPlace && host.Position.HorizontalDistanceTo(sent.From) <= PortalAction.Leap)
+            {
+                _leapAt = null;
+                return false;
+            }
+            Landed(c, sent, leap, off);
+            return true;
+        }
+
+        if (host.IsCasting || host.CastingSkillId is > 0)
+            _sent = sent = sent with { Cast = (sent.Cast?.First ?? c.Now, c.Now) };
+        if (_choice is not null && c.Aggressor is { } mob)
+        {
+            Drop(c, $"напал {mob.Name}");
+            return true;
+        }
+        if (c.Now - sent.At < Wait)
+            return false;
+        var waiting = _choice is not null;
+        Failed(c, sent);
+        return waiting;
+    }
+
+    /// <summary>Перенёс мастер: прыжок места — его, а не наш.</summary>
+    public void RodeInstead() => (_sent, _leapAt) = (null, null);
+
+    private void Landed(BrainContext c, Sent sent, DateTime leap, float off)
+    {
+        var way = sent.Choice.Way;
+        var text = $"{way.Title}: перенесло за {(leap - sent.At).TotalSeconds:0.0} с из {At(sent.From)} в {At(c.World.Host.Position)}";
+        _fails.Remove(way.Kind);
+        if (off <= AtPlace)
+            c.Log.Info($"{text} — куда ждали{Broken(sent)}{Left(c, way.Kind)}");
+        else
+        {
+            _off[way.Kind] = c.Now + RefuseFor;
+            c.Log.Warning($"{text}, а ждали в {At(way.At)}: промах {off:0} м{Broken(sent)}{Left(c, way.Kind)} — {RefuseFor.TotalMinutes:0} мин так не переношусь, путь решаю отсюда");
+        }
+        _spent.Add(sent);
+        Arrivals++;
+        Clear();
+    }
+
+    private void Failed(BrainContext c, Sent sent)
+    {
+        var cast = sent.Cast is { } seen ? $"каст видел с {(seen.First - sent.At).TotalSeconds:0.0} по {(seen.Last - sent.At).TotalSeconds:0.0} с" : "каста не видел";
+        Count(c, sent.Choice.Way, $"не перенесло за {(c.Now - sent.At).TotalSeconds:0} с ({(sent.Broken is { } why ? why + ", " : "")}{cast}), был в {At(sent.From)}, сейчас в {At(c.World.Host.Position)}");
+        Clear();
+    }
+
+    private void Clear() => (_choice, _action, _sent, _leapAt) = (null, null, null, null);
+
+    // Неудача способа; вторая подряд — отложить
+    private void Count(BrainContext c, JumpWay way, string why)
+    {
+        var count = _fails.TryGetValue(way.Kind, out var was) && c.Now - was.At < RefuseFor ? was.Count + 1 : 1;
+        _fails[way.Kind] = (count, c.Now);
+        if (count >= Tries)
+        {
+            _off[way.Kind] = c.Now + RefuseFor;
+            _fails.Remove(way.Kind);
+        }
+        c.Log.Warning($"{way.Title}: {why}{Left(c, way.Kind)} — {(count >= Tries ? $"{count}-й раз подряд, {RefuseFor.TotalMinutes:0} мин так не переношусь" : "иду обычным путём, потом попробую ещё раз")}");
+    }
+
+    // Дошли до цели, к которой прыгали, — к ней снова можно; заодно сверить прогноз
+    private void Reached(BrainContext c)
+        => _spent.RemoveAll(s =>
+        {
+            if (s.Goal.HorizontalDistanceTo(c.World.Host.Position) >= Trip.TeleportFrom)
+                return c.Now - s.At >= RefuseFor;
+            c.Log.Info($"{s.Choice.Way.Title}: у цели через {(c.Now - s.At).TotalSeconds:0} с от начала переноса (прогноз ~{s.Choice.Seconds:0} с, без переноса ~{s.Choice.Usual:0} с)");
+            return true;
+        });
+
+    private static string Broken(Sent sent) => sent.Broken is { } why ? $" (хотя {why})" : "";
+
+    // Чего осталось — чтобы по логу видеть, потратился ли при срыве
+    private static string Left(BrainContext c, JumpKind kind)
+        => c.World.Skill(c.Skills.TownPortal) is { IsReady: false } skill ? $"; откат скилла {TimeSpan.FromMilliseconds(skill.CooldownLeftMs):h\\:mm\\:ss}" : "; скилл не в откате";
+
+    private static string At(Position p) => $"({p.X:0}; {p.Y:0}; h {p.Height:0})";
+
+    public void Reset()
+    {
+        Clear();
+        _last = null;
+        _fails.Clear();
+        _off.Clear();
+        _spent.Clear();
+    }
+}

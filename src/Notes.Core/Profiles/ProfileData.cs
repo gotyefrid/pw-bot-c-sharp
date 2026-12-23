@@ -453,6 +453,11 @@ public sealed class GameFilesData
     /// Пусто — не найдено (бот покажет номер свойства и числа).
     /// </summary>
     public Dictionary<int, List<string>> AddonTexts { get; init; } = new();
+    /// <summary>
+    /// Файл областей мира от папки клиента (<see cref="GameFiles.TownAreas"/>): куда ведёт портал в город. Пусто — на сервере не проверен:
+    /// переносов в дальнем пути (<see cref="Brain.PortalJump"/>) нет.
+    /// </summary>
+    public string TownAreas { get; init; } = "";
 }
 
 /// <summary>От базы. Где она сама, бот находит в коде клиента (<see cref="BasePointerSearch"/>) — в профиле её нет.</summary>

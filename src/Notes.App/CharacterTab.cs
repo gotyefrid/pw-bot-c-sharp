@@ -277,6 +277,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
             OnPropertyChanged(nameof(CanStashToBank));
             OnPropertyChanged(nameof(CanRepairFromBag));
             OnPropertyChanged(nameof(CanMeditate));
+            OnPropertyChanged(nameof(CanJumpFar));
             Heal.Load();
             Buffs.Load();
             OnPropertyChanged(nameof(Summary));
@@ -1056,6 +1057,9 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
     /// <summary>Карточка «Медитация» — только у сервера, где найдены команды «сесть/встать» и признак «сидит».</summary>
     public bool CanMeditate => _profile.Capabilities.Has(Capability.Meditate);
+
+    /// <summary>Переносы в дальнем пути — только у сервера, где известно, куда ведёт портал в город.</summary>
+    public bool CanJumpFar => _profile.Data.GameFiles.TownAreas.Length > 0;
 
     /// <summary>
     /// Любая правка настройки (привязкой — сообщают сами настройки, из кода — так же или явным вызовом): через 0,5 с после

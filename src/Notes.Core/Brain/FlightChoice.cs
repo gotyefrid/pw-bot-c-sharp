@@ -135,6 +135,9 @@ public sealed class FlightChoice
 
     public void Reset() => (_goal, _estimate, _fly, _noFlyUntil, _refused) = (null, null, null, default, null);
 
+    /// <summary>Перса перенесло: время до цели от старого места не годится.</summary>
+    public void Moved() => (_goal, _estimate, _fly) = (null, null, null);
+
     /// <summary>К <paramref name="goal"/> полёт недавно отказал (<see cref="NoFlyFor"/>): идти пешком, летящему — сначала сесть.</summary>
     public bool Refused(BrainContext c, Position goal)
         => _refused is { } r && c.Now < r.Until && r.Goal.HorizontalDistanceTo(goal) <= SameGoal;

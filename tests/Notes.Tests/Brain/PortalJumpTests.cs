@@ -1,0 +1,329 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Notes.Core.Actions;
+using Notes.Core.Brain;
+using Notes.Core.Brain.Follow;
+using Notes.Core.Logging;
+using Notes.Core.Profiles;
+using Notes.Core.Settings;
+using Notes.Core.Travel;
+using Notes.Core.World;
+using Notes.Tests.Fakes;
+using Xunit;
+
+namespace Notes.Tests.Brain;
+
+/// <summary>Перенос в дальнем пути (<see cref="PortalJump"/>): когда начинаем, чем кончилось и сколько раз пробуем.</summary>
+public sealed class PortalJumpTests
+{
+    private const int Portal = 167, Heal = 115;
+    private const string Cast = "apply 167 0";
+    private static readonly Position Town = new(4500, 0, 0), Far = new(5000, 0, 0);
+
+    private readonly FakeWorld _world = new() { Name = "Персонаж", Wid = 0x100, OpenWaypoints = [7] };
+    private readonly FakeActions _actions = new();
+    private readonly FakeDriver _driver;
+    private readonly List<LogEntry> _log = [];
+    private readonly Walker _walker = new();
+    private readonly BotSettings _settings = new();
+    private readonly ClassSkills _skills = new() { TownPortal = Portal, Heal = [new HealDefault { Skill = Heal, Below = 50 }] };
+    private readonly List<TeleportMaster> _masters = [];
+    private Position? _town = Town;
+    private readonly BrainContext _context;
+    private readonly BotBrain _brain;
+
+    private sealed class ListSink(List<LogEntry> entries) : ILogSink
+    {
+        public void Write(LogEntry entry) => entries.Add(entry);
+    }
+
+    private sealed class Walker : IBehavior
+    {
+        public Position Goal = Far;
+        public string Name => "ходок";
+        public string? Status => null;
+        public bool Tick(BrainContext c) => DriveWalk.To(c, Goal, new DriveOptions { What = "цели" });
+        public void OnOutcome(BrainContext c, ActionOutcome outcome) { }
+        public void Reset() { }
+    }
+
+    public PortalJumpTests()
+    {
+        _settings.Walk.PortalSkill = true;
+        _world.AddSkill(Portal);
+        _world.AddSkill(Heal);
+        _driver = new FakeDriver(_actions, _world);
+        var runner = new ActionRunner(new GameControl(_actions, driver: _driver), NullLogger.Instance);
+        _context = new BrainContext(runner, _skills, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), new Random(1))
+            { Settings = _settings, Land = FakeLand.Flat(), Masters = _ => _masters, TownPoint = _ => _town };
+        _brain = new BotBrain(_context, [new PartyHealBehavior(new LeaderBoard(), _ => true), new PartyBuffBehavior(), _walker], _walker);
+    }
+
+    private void Tick(double seconds = 0.25)
+    {
+        for (var passed = 0.0; passed < seconds; passed += 0.25)
+            _brain.Tick(_world.Wait(0.25).Snapshot());
+    }
+
+    private int Casts => _actions.Calls.Count(c => c == Cast);
+    private bool Logged(string part) => _log.Any(e => e.Message.Contains(part));
+    private bool Warned(string part) => _log.Any(e => e.Level == LogLevel.Warning && e.Message.Contains(part));
+    private string LastDrive => _actions.Calls.Last(c => c.StartsWith("drive ("));
+
+    private void Mate(int hp) => _world.Party = new PartyInfo(_world.Wid,
+        [new PartyMember(_world.Wid, "", 10, 0, 0, 0, 0, null), new PartyMember(0x200, "Бета", 10, hp, 1000, 100, 100, new Position(10, 0, 0))]);
+
+    // Начали и стоим в подготовке
+    private void Begin()
+    {
+        Tick(3);
+        Assert.Equal(1, Casts);
+    }
+
+    private void Land(Position at)
+    {
+        _world.Position = at;
+        _world.SetCooldown(Portal, 3_600_000);
+        Tick();
+    }
+
+    [Fact]
+    public void Success_StandsWhilePreparing_ThenWalksFromTown()
+    {
+        Begin();
+        Tick(9);
+        Assert.Equal(1, Casts);
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive ("));
+
+        Land(new Position(4510, 5, 0));
+        Tick(1);
+
+        Assert.StartsWith("drive (5000,0", LastDrive);
+        Assert.True(Logged("куда ждали"));
+        Assert.True(Logged("прогноз"));
+        Assert.True(Logged("откат скилла 1:00:00"));
+        // Дошли — сверка прогноза
+        _world.Position = new Position(4990, 0, 0);
+        Tick();
+        Assert.True(Logged("у цели через"));
+        Assert.DoesNotContain(_log, e => e.Level >= LogLevel.Warning);
+    }
+
+    [Fact]
+    public void Off_WalksAsBefore()
+    {
+        _settings.Walk.PortalSkill = false;
+        _settings.Walk.Teleport = false;
+        Tick();
+
+        // Первый же ход — поход к цели, в логе ни строки о переносах
+        Assert.Equal(["drive (5000,0; 0,0; h 0,0) — цели"], _actions.Calls);
+        Assert.False(Logged("ортал"));
+        Tick(30);
+        Assert.Equal(0, Casts);
+    }
+
+    [Fact]
+    public void DefaultsAreOff() => Assert.False(new BotSettings().Walk.PortalSkill);
+
+    [Theory]
+    [InlineData("откат")]
+    [InlineData("не изучен")]
+    [InlineData("города не знаем")]
+    [InlineData("подземелье")]
+    [InlineData("город рядом")]
+    [InlineData("цель близко")]
+    public void NotReady_Walks(string why)
+    {
+        switch (why)
+        {
+            case "откат": _world.SetCooldown(Portal, 60_000); break;
+            case "не изучен": _world.Skills.Clear(); break;
+            case "города не знаем": _town = null; break;
+            case "подземелье": _world.Map = new MapInfo(120, "a20", null); break;
+            case "город рядом": _town = new Position(20, 0, 0); break;
+            case "цель близко": _walker.Goal = new Position(100, 0, 0); break;
+        }
+        Tick(5);
+
+        Assert.Equal(0, Casts);
+        Assert.Contains(_actions.Calls, c => c.StartsWith("drive ("));
+    }
+
+    [Fact]
+    public void NotMoved_SecondTry_ThenOffForHalfAnHour()
+    {
+        Begin();
+        Tick(15);
+        Assert.Equal(1, Casts);
+        // Срок вышел, скилл не в откате — вторая и последняя
+        Tick(8);
+        Assert.Equal(2, Casts);
+        Tick(25);
+        Assert.True(Warned("2-й раз подряд, 30 мин"));
+        Assert.StartsWith("drive (5000,0", LastDrive);
+        Tick(28 * 60);
+        Assert.Equal(2, Casts);
+    }
+
+    [Fact]
+    public void NotMoved_SkillOnCooldown_WalksWithoutSecondTry()
+    {
+        Begin();
+        _world.SetCooldown(Portal, 3_600_000);
+        Tick(60);
+
+        Assert.Equal(1, Casts);
+        Assert.True(Warned("не перенесло"));
+        Assert.StartsWith("drive (5000,0", LastDrive);
+    }
+
+    [Fact]
+    public void WrongPlace_WarnsAndDecidesFromThere_NoRepeat()
+    {
+        Begin();
+        _world.Position = new Position(-3000, 0, 0);
+        Tick(5);
+
+        Assert.True(Warned("а ждали в (4500; 0; h 0)"));
+        Assert.StartsWith("drive (5000,0", LastDrive);
+        // Скилл не в откате, цель другая — всё равно отложен
+        _walker.Goal = new Position(8000, 0, 0);
+        Tick(60);
+        Assert.Equal(1, Casts);
+    }
+
+    [Fact]
+    public void SameGoalNotReached_NoSecondJump()
+    {
+        Begin();
+        Land(Town);
+        // Увело далеко назад, а скилл снова готов: по кругу не прыгаем
+        _world.Position = new Position(0, 0, 0);
+        _world.SetCooldown(Portal, 0);
+        Tick(120);
+
+        Assert.Equal(1, Casts);
+    }
+
+    [Fact]
+    public void MobNear_NotStarted_LaterStarts()
+    {
+        var mob = _world.AddMob(0x300, "Волк", 10);
+        _world.Replace(mob, m => m with { Aggressive = true, AggroRadius = 12 });
+        Tick(5);
+
+        Assert.Equal(0, Casts);
+        Assert.True(Logged("рядом агрессивный моб (Волк)"));
+        Assert.StartsWith("drive (5000,0", LastDrive);
+
+        _world.Npcs.Clear();
+        Tick(20);
+        Assert.Equal(1, Casts);
+    }
+
+    [Fact]
+    public void Attacked_WhilePreparing_BodyFreed_NoSecondUntilTimeout()
+    {
+        Begin();
+        Tick(3);
+        _world.AddMob(0x300, "Волк", 2, _world.Wid);
+        Tick();
+
+        Assert.True(Logged("напал Волк"));
+        Assert.DoesNotContain("портал", _context.Runner.BodyBusy(_context.World) ?? "");
+        // Отбились сразу: пока прошлый ещё может сработать, второй не начинаем
+        _world.Npcs.Clear();
+        Tick(10);
+        Assert.Equal(1, Casts);
+    }
+
+    [Fact]
+    public void LateLanding_AfterDrop_IsStillOurs()
+    {
+        Begin();
+        Tick(9);
+        _world.AddMob(0x300, "Волк", 2, _world.Wid);
+        Tick();
+        _world.Npcs.Clear();
+        Land(Town);
+
+        Assert.True(Logged("куда ждали (хотя напал Волк"));
+        Assert.Equal(1, _context.Teleport.Arrivals);
+        Tick(1);
+        Assert.StartsWith("drive (5000,0", LastDrive);
+    }
+
+    [Fact]
+    public void NpcWindow_ClosedFirst()
+    {
+        _world.NpcDialogOpen = true;
+        Tick(1);
+        Assert.Equal(0, Casts);
+        Assert.Contains("npc-back", _actions.Calls);
+
+        _world.NpcDialogOpen = false;
+        Tick(3);
+        Assert.Equal(1, Casts);
+    }
+
+    [Fact]
+    public void GoalChanged_Dropped()
+    {
+        Begin();
+        _walker.Goal = new Position(100, 0, 0);
+        Tick(1);
+
+        Assert.True(Logged("цель сменилась"));
+        Assert.StartsWith("drive (100,0", LastDrive);
+    }
+
+    [Fact]
+    public void Died_CountsAsFailure()
+    {
+        Begin();
+        _world.Hp = 0;
+        Tick();
+
+        Assert.True(Warned("перс погиб"));
+    }
+
+    [Fact]
+    public void HealAndBuff_DoNotBreakPreparation()
+    {
+        _world.AddSkill(300);
+        _world.MyBuffs = [];
+        _settings.Buffs.Enabled = true;
+        _settings.Buffs.Rows = [new BuffRow { SkillId = 300, SkillName = "Аура", Buff = 9, Where = BuffWhere.Self }];
+        // Баф сначала на месте — начинаем перенос; потом спал, и участник ранен
+        _world.MyBuffs = [9];
+        Mate(1000);
+        Begin();
+        var before = _actions.Calls.Count;
+        _world.MyBuffs = [];
+        Mate(300);
+        Tick(9);
+
+        // Ни каста, ни шага, ни отмены: стоим до конца
+        Assert.DoesNotContain(_actions.Calls.Skip(before), c => c.StartsWith("cast") || c.StartsWith("drive") || c == "cancel");
+
+        Land(Town);
+        Tick(5);
+        Assert.Contains(_actions.Calls.Skip(before), c => c.StartsWith("cast"));
+    }
+
+    [Fact]
+    public void AfterLanding_MasterOfTownTaken()
+    {
+        // До цели от города 3000 м; мастер в городе переносит к ней
+        _walker.Goal = new Position(7500, 0, 0);
+        _masters.Add(new(4000, "Мастер", new Position(4540, 0, 0), [new TeleportPoint(2, 7, "У цели", new Position(7480, 0, 0), 0)]));
+        Begin();
+        Land(Town);
+        Tick(1);
+
+        Assert.StartsWith("drive (4540,0", LastDrive);
+        Assert.Equal(1, Casts);
+    }
+}

@@ -86,8 +86,9 @@ public sealed class BotBrain : IBotRunner
             _context.Executor.Update(world);
             NoteWater(WaterHere.Of(world.Host, _context.Land));
             Deliver();
+            _context.Teleport.Watch(_context);
             _context.InMiddle = _behaviors.OfType<IMultiStepBehavior>().Select(b => b.InMiddle).FirstOrDefault(s => s is not null)
-                                ?? (_context.Teleport.Talking ? "говорю с мастером телепортации" : null);
+                                ?? (_context.Teleport.Talking ? "говорю с мастером телепортации" : _context.Teleport.Jumping ? "переношусь" : null);
 
             if (world.Host.IsDead)
             {

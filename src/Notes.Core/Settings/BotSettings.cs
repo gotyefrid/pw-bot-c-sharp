@@ -689,6 +689,13 @@ public sealed class WalkSettings : SettingsPart
     /// </summary>
     public bool Teleport { get => _teleport; set => Set(ref _teleport, value); }
 
+    private bool _portalSkill;
+    /// <summary>
+    /// Дальний путь — через «Городской портал», если с ним быстрее хотя бы на минуту (<see cref="Brain.PortalJump"/>): перенос в ближайший
+    /// город, дальше — обычный путь. Выключено по умолчанию.
+    /// </summary>
+    public bool PortalSkill { get => _portalSkill; set => Set(ref _portalSkill, value); }
+
     private bool _useFlight;
     /// <summary>
     /// Походы мозга (задания, лут, пет…) сами выбирают: идти или лететь — что быстрее (<see cref="Brain.FlightChoice"/>). Выключено по

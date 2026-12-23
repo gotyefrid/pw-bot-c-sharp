@@ -49,6 +49,8 @@ public sealed class Trip
     private readonly float _walkUpTo;
     // Телепорт автопути идёт для этого похода (решили или ведём к мастеру)
     private bool _riding;
+    // Сколько раз переносило к началу похода: перенос (портал) виден между ходами, не внутри своего
+    private int _arrivals;
     private DriveAction? _drive;
     private bool _arrived;
     private int _fails;
@@ -66,6 +68,7 @@ public sealed class Trip
         _landAside = landAside;
         _walkUpTo = walkUpTo;
         c.Teleport.NewTrip();
+        _arrivals = c.Teleport.Arrivals;
         var host = c.World.Host;
         if (host.Flying == true)
             return;
@@ -137,10 +140,10 @@ public sealed class Trip
     // (хоть «Использовать полёт» и выключено). true — ход занят телепортом. Напали, не вышло — обычный поход (причина в логе)
     private bool Ride(BrainContext c)
     {
-        var arrivals = c.Teleport.Arrivals;
         _riding = c.Teleport.Step(c, _to.Position, $"Дальний поход ({_what})", useFlight: !Walking);
-        if (c.Teleport.Arrivals == arrivals)
+        if (c.Teleport.Arrivals == _arrivals)
             return _riding;
+        _arrivals = c.Teleport.Arrivals;
         // Перенесло — от точки, может, уже пешком
         if (c.World.Host.Flying != true && Near(c))
             Walking = true;

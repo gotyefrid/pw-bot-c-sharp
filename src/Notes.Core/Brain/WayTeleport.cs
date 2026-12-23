@@ -9,27 +9,48 @@ namespace Notes.Core.Brain;
 /// Телепорт в автопути (<see cref="DriveWalk.To"/>, дальние походы <see cref="Trip"/>): поведение говорит, куда идти, а идти ли
 /// пешком, лететь или через мастера телепортации — решает автопуть, одинаково для всех. Цель дальше <see cref="Trip.TeleportFrom"/> — раз на цель решить, быстрее ли
 /// через мастера (<see cref="TeleportRide"/>), и если да — сначала к нему. Цель «та же», пока она в <see cref="Trip.TeleportFrom"/> от
-/// той, о которой решали (идём за движущимся), и спрашивали недавно. Одно на мозг (<see cref="BrainContext.Teleport"/>).
+/// той, о которой решали (идём за движущимся), и спрашивали недавно. Перенос (<see cref="PortalJump"/>: «Городской портал») быстрее обычного
+/// пути — вместо него, а после переноса решаем заново от нового места. Одно на мозг (<see cref="BrainContext.Teleport"/>).
 /// </summary>
 public sealed class WayTeleport
 {
     // Не спрашивали дольше этого (бой, другое дело) — решение забыто: следующий поход к той же цели решает заново, от нового места
     private static readonly TimeSpan Forget = TimeSpan.FromSeconds(60);
 
+    // Перенос выгоден, а рядом опасно: идём обычным путём и столько не решаем заново
+    private static readonly TimeSpan UnsafePause = TimeSpan.FromSeconds(15);
+
     private readonly TeleportRide _ride = new();
+    private readonly PortalJump _jump = new();
     private Position? _decided;
     private DateTime _askedAt;
+    // Способ переноса занят ненадолго: своим ходом — до этого времени, потом решить заново
+    private DateTime _again = DateTime.MaxValue;
+    private int _rides;
     // О какой цели уже написали «напали — телепорт не ищу» (решим, когда отстанут)
     private Position? _attackedFor;
 
     /// <summary>Говорим с мастером: окно NPC — наше.</summary>
     public bool Talking => _ride.Talking;
 
-    /// <summary>Что делает телепорт («телепорт в «Точка» — Мастер»); null — не идёт.</summary>
-    public string? Status => _ride.Active ? _ride.Status : null;
+    /// <summary>Стоим и ждём переноса: своё дело (банк, продажа, скиллы) подождёт.</summary>
+    public bool Jumping => _jump.Casting;
+
+    /// <summary>Что делает телепорт («телепорт в «Точка» — Мастер») или перенос; null — не идут.</summary>
+    public string? Status => _ride.Active ? _ride.Status : _jump.Status;
 
     /// <summary>Сколько раз перенесло: поведение, которое планирует от места перса, считает заново.</summary>
-    public int Arrivals { get; private set; }
+    public int Arrivals => _rides + _jump.Arrivals;
+
+    /// <summary>Каждый снимок до хода поведений (мозг): чем кончился перенос — виден и когда ход у других.</summary>
+    public void Watch(BrainContext c)
+    {
+        var arrivals = _jump.Arrivals;
+        if (_jump.Watch(c))
+            _decided = null;
+        if (_jump.Arrivals != arrivals)
+            c.Flight.Moved();
+    }
 
     /// <summary>Ход к <paramref name="goal"/>: true — ход занят телепортом (считаем, идём к мастеру, говорим); false — идти своим ходом.</summary>
     /// <param name="what">Начало строки лога о решении («Путь к …», «Дальний поход (…)»).</param>
@@ -44,9 +65,20 @@ public sealed class WayTeleport
             // Брошенная поездка — не решение «пешком»: к той же цели после драки решить заново, от нового места
             (_decided, same) = (null, false);
         }
+        if (_jump.Active && !same)
+            _jump.Drop(c, "цель сменилась");
+        if (_jump.Active)
+        {
+            if (_jump.Step(c))
+                return true;
+            (_decided, same) = (null, false);
+        }
         if (!_ride.Active)
         {
-            if (same || !TeleportRide.Allowed(c) || c.World.Host.Position.HorizontalDistanceTo(goal) < Trip.TeleportFrom)
+            if (same && c.Now < _again)
+                return false;
+            var ways = _jump.Ways(c, goal, out var later);
+            if (!TeleportRide.Allowed(c) && ways.Count == 0 || c.World.Host.Position.HorizontalDistanceTo(goal) < Trip.TeleportFrom)
                 return false;
             if (c.Aggressor is not null)
             {
@@ -55,10 +87,23 @@ public sealed class WayTeleport
                 _attackedFor = goal;
                 return false;
             }
-            var go = _ride.Begin(c, goal, what, useFlight);
+            var go = _ride.Begin(c, goal, what, useFlight, ways);
             if (go is null)
                 return true;
-            _decided = goal;
+            (_decided, _again) = (goal, later ?? DateTime.MaxValue);
+            if (_ride.Jump is { } jump)
+            {
+                var gain = $"{what} — {jump.Way.Title} быстрее: ~{jump.Seconds:0} с против ~{jump.Usual:0} с";
+                if (PortalJump.Unsafe(c) is not { } danger)
+                {
+                    c.Log.Info(gain);
+                    _ride.Forgo();
+                    _jump.Start(c, jump, goal);
+                    return _jump.Step(c);
+                }
+                c.Log.Info($"{gain}, но {danger} — пока обычным путём");
+                _again = c.Now + UnsafePause;
+            }
             if (go == false)
                 return false;
         }
@@ -68,7 +113,8 @@ public sealed class WayTeleport
             case RideStep.Going:
                 return true;
             case RideStep.Done:
-                Arrivals++;
+                _rides++;
+                _jump.RodeInstead();
                 // Пересадка — у точки решить ещё раз
                 if (_ride.More)
                     _decided = null;
@@ -92,13 +138,18 @@ public sealed class WayTeleport
     /// <summary>Новый поход (<see cref="Trip"/>): к той же цели решить заново, а не по прошлому походу.</summary>
     public void NewTrip()
     {
-        if (!_ride.Active)
+        if (!_ride.Active && !_jump.Active)
             _decided = null;
     }
 
-    /// <summary>Поход отменён (погиб): телепорт бросить (водитель встаёт, окно мастера закрыто).</summary>
+    /// <summary>Поход отменён (погиб): телепорт и перенос бросить (водитель встаёт, окно мастера закрыто).</summary>
     public void Cancel(BrainContext c, string why, string then = "иду пешком")
     {
+        if (_jump.Active)
+        {
+            _jump.Drop(c, why);
+            _decided = null;
+        }
         if (!_ride.Active)
             return;
         _ride.Abort(c, why, then);
@@ -108,6 +159,7 @@ public sealed class WayTeleport
     public void Reset()
     {
         _ride.Reset();
-        (_decided, _attackedFor) = (null, null);
+        _jump.Reset();
+        (_decided, _attackedFor, _again) = (null, null, DateTime.MaxValue);
     }
 }

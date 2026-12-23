@@ -16,6 +16,19 @@ public sealed record TeleportMaster(int Tid, string Name, Position At, IReadOnly
 /// </summary>
 public sealed record TeleportChoice(TeleportMaster Master, TeleportPoint Point, float Seconds, float Walk, string Why, TeleportPoint? Then = null);
 
+/// <summary>Чем перенестись по дороге к дальней цели, не ища мастера.</summary>
+public enum JumpKind
+{
+    /// <summary>Скилл «Городской портал»: бесплатный, раз в час.</summary>
+    Skill,
+}
+
+/// <summary>Готовый перенос: чем, куда попадём и на сколько секунд он должен быть быстрее обычного пути.</summary>
+public sealed record JumpWay(JumpKind Kind, string Title, Position At, float MinGain);
+
+/// <summary>Перенос выгоден: секунды с ним и без него (своим ходом или через мастера).</summary>
+public sealed record JumpChoice(JumpWay Way, float Seconds, float Usual);
+
 /// <summary>
 /// Дальний путь — пешком или через мастера телепортации: дойти до мастера, телепорт, от точки — пешком до цели. Время — по прямой ×
 /// <see cref="Detour"/> на бег (перс полетит — длинное плечо по прямой на скорости полёта и со взлётом), у телепорта ещё <see cref="Overhead"/>; без телепорта — по оценке водителя, если она есть (пешком или лётом). Телепорт — только если быстрее пешего хотя бы на
@@ -69,7 +82,7 @@ public static class TeleportPlan
                 continue;
             foreach (var point in master.Points)
             {
-                if (!Usable(point, master))
+                if (!Usable(point, master, refused, open, map))
                     continue;
                 if (money is { } have && point.Fee > have)
                 {
@@ -86,7 +99,7 @@ public static class TeleportPlan
                         continue;
                     foreach (var then in next.Points)
                     {
-                        if (then.Id == point.Id || !Usable(then, next))
+                        if (then.Id == point.Id || !Usable(then, next, refused, open, map))
                             continue;
                         if (money is { } coins && point.Fee + then.Fee > coins)
                         {
@@ -105,10 +118,6 @@ public static class TeleportPlan
                 }
             }
         }
-
-        bool Usable(TeleportPoint point, TeleportMaster of)
-            => !refused.Contains(point.Id) && (open is null || open.Contains(point.Id)) && (map is null || point.Map is not { } on || on == map)
-                && point.Position.HorizontalDistanceTo(of.At) >= SamePlace;
 
         if (best is null)
         {
@@ -129,6 +138,42 @@ public static class TeleportPlan
         }
         why = $"телепорт: {text}";
         return best with { Why = why };
+    }
+
+    // Точка этого мастера открыта, на нашей карте и не у него самого
+    private static bool Usable(TeleportPoint point, TeleportMaster of, ICollection<int> refused, IReadOnlyCollection<int>? open, int? map)
+        => !refused.Contains(point.Id) && (open is null || open.Contains(point.Id)) && (map is null || point.Map is not { } on || on == map)
+            && point.Position.HorizontalDistanceTo(of.At) >= SamePlace;
+
+    /// <summary>
+    /// Перенос (<paramref name="ways"/> — готовые сейчас), который быстрее обычного пути (<paramref name="usual"/> с: своим ходом или через
+    /// мастера) хотя бы на свой порог; подходят несколько — самый быстрый, поровну — первый в списке. Время: <see cref="Overhead"/>
+    /// (подготовка и загрузка) и путь от места прибытия — по прямой своим ходом или через тамошнего мастера, если с ним быстрее на
+    /// <see cref="MinGain"/>. null — ни один не стоит того. Остальное — как у <see cref="Choose"/>.
+    /// </summary>
+    public static JumpChoice? ChooseJump(Position goal, IEnumerable<JumpWay> ways, float usual, IReadOnlyCollection<TeleportMaster> masters,
+        int? money, float runSpeed, ICollection<int> refused, IReadOnlyCollection<int>? open = null, float? flySpeed = null, int? map = null)
+    {
+        var speed = Math.Max(1f, runSpeed);
+        JumpChoice? best = null;
+        foreach (var way in ways)
+        {
+            var own = Leg(way.At.HorizontalDistanceTo(goal), speed, flySpeed);
+            var ride = own;
+            foreach (var master in masters)
+            {
+                var toMaster = way.At.HorizontalDistanceTo(master.At);
+                if (toMaster > MaxToMaster)
+                    continue;
+                foreach (var point in master.Points)
+                    if (Usable(point, master, refused, open, map) && !(point.Fee > money))
+                        ride = Math.Min(ride, Leg(toMaster, speed, flySpeed) + Overhead + Leg(point.Position.HorizontalDistanceTo(goal), speed, flySpeed));
+            }
+            var seconds = Overhead + (own - ride >= MinGain ? ride : own);
+            if (usual - seconds >= way.MinGain && (best is null || seconds < best.Seconds))
+                best = new JumpChoice(way, seconds, usual);
+        }
+        return best;
     }
 
     /// <summary>Плечо от <paramref name="here"/> до <paramref name="at"/> по прямой, как его считает <see cref="Choose"/>, с.</summary>

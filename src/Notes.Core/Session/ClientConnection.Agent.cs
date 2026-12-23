@@ -121,6 +121,18 @@ public sealed partial class ClientConnection
         }
     }
 
+    // Куда с места перенесёт «в город»: файл областей читаем при первом вопросе (переносы в дальнем пути включены); на сервере не проверен — null
+    private Func<Position, Position?>? TownPoint
+        => _profile.GameFiles.TownAreas is not { Length: > 0 } file ? null : at =>
+        {
+            var areas = TownAreas.Of(Path.Combine(Path.GetDirectoryName(_game.MainModulePath)!, file));
+            if (areas.Problem is { } problem && !_townsTold)
+                _log.Warning($"Куда ведёт портал в город, не знаю: {problem} — без него");
+            _townsTold = true;
+            return areas.Town(at);
+        };
+    private bool _townsTold;
+
     // Торговцы всей карты (поход за банками): справочник не меняется — читаем раз; пусто (игра грузится) — в другой раз
     private List<Vendor>? _vendors;
 

@@ -71,6 +71,8 @@ public enum ActionSlot
     Key,
     /// <summary>Прыжок.</summary>
     Jump,
+    /// <summary>Перенос по дороге: «Городской портал».</summary>
+    Portal,
     /// <summary>Сообщение в чат игры.</summary>
     Chat,
     /// <summary>Команда пати (пригласить, принять, выйти, раздел лута): одна в полёте.</summary>
@@ -642,6 +644,26 @@ public sealed class TeleportRuneAction(InventoryItem rune, int waypoint, string?
     public override TimeSpan Timeout => TimeSpan.FromSeconds(2);
     public override CallResult Send(GameControl control, WorldState now) => control.Calls.TeleportRune(rune, waypoint);
     public override Verdict Check(WorldState start, WorldState now) => Verdict.Confirmed();
+}
+
+/// <summary>
+/// Перенос по дороге (<see cref="Brain.PortalJump"/>): подготовка около 10 с стоя. Тело — его до конца и важнее обычного: лечение, баф,
+/// призыв пета и копание «занято», подготовку не сбивают; напали — его забывает хозяин. Подтверждение — перс оказался в другом месте.
+/// </summary>
+public sealed class PortalAction(string title, Func<GameControl, CallResult> send) : GameAction
+{
+    /// <summary>За снимок столько не пройти и не пролететь, м.</summary>
+    public const float Leap = 50f;
+
+    public override string Name => title;
+    public override ActionSlot Slot => ActionSlot.Portal;
+    public override ActionResource Resource => ActionResource.Body;
+    public override ActionPriority Priority { get; init; } = ActionPriority.Urgent;
+    public override TimeSpan Timeout => TimeSpan.FromSeconds(20);
+    public override CallResult Send(GameControl control, WorldState now) => send(control);
+
+    public override Verdict Check(WorldState start, WorldState now)
+        => now.Host.Position.HorizontalDistanceTo(start.Host.Position) > Leap ? Verdict.Confirmed() : Verdict.Pending;
 }
 
 /// <summary>Вывести питомца из яйца у NPC, с которым уже начат разговор. Подтверждение — яйца нет в сумке (смотрит вызывающий).</summary>

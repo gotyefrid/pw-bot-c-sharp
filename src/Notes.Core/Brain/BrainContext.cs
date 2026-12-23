@@ -74,6 +74,12 @@ public sealed class BrainContext
     /// </summary>
     public Func<WorldState, IReadOnlyList<Travel.TeleportMaster>>? Masters { get; init; }
 
+    /// <summary>
+    /// Куда с этого места основного мира перенесёт «в город» (<see cref="GameFiles.TownAreas"/>; null — не знаем); null целиком — на сервере
+    /// не проверено: переносов в дальнем пути нет (<see cref="PortalJump"/>).
+    /// </summary>
+    public Func<Position, Position?>? TownPoint { get; init; }
+
     /// <summary>Куда мозг отдаёт события статистики (<see cref="StatsWatcher"/>); null — не ведём. Поведениям не нужна.</summary>
     internal IStatsSink? Stats { get; init; }
 
