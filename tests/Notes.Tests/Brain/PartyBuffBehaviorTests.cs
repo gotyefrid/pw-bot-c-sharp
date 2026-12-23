@@ -104,7 +104,7 @@ public class PartyBuffBehaviorTests
             _brain.Tick(_world.Wait(0.25).Snapshot());
             _world.SetCooldown(Aura, 0);
             foreach (var call in _actions.Calls.Skip(before).ToList())
-                if (_actions.Refuse.Any(call.StartsWith))
+                if (_actions.Refuse.Any(call.StartsWith) || !_selects && call.StartsWith("select"))
                     continue;
                 else if (call.StartsWith("select "))
                     _world.TargetWid = Convert.ToUInt32(call.Split(' ')[1], 16);
@@ -118,7 +118,7 @@ public class PartyBuffBehaviorTests
         }
     }
 
-    private bool _accepts = true;
+    private bool _accepts = true, _selects = true;
 
     private int Casts => _actions.Calls.Count(c => c.StartsWith("cast"));
     private IEnumerable<string> Drives => _actions.Calls.Where(c => c.StartsWith("drive") && !c.EndsWith("стоять"));
@@ -228,6 +228,28 @@ public class PartyBuffBehaviorTests
         Assert.Equal([$"cast {Aura} {Beta:X}"], _actions.Calls.Where(c => c.StartsWith("cast")));
         Tick(4 * 15);
         Assert.Equal(2, Casts);
+    }
+
+    // Пустой список значков, а участник не выделяется (игра молчит или отказывает) — 5 с, и ход снова у заданий
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CannotSelectToCheck_GivesUp(bool callFails)
+    {
+        _selects = false;
+        if (callFails)
+            _actions.Refuse.Add("select");
+        _world.MyBuffs = [Icon];
+        Mate();
+        var turns = 0;
+        _walker.Do = _ =>
+        {
+            turns++;
+            return false;
+        };
+        Tick(4 * 120);
+        Assert.True(turns > 4 * 80, $"ходов у заданий {turns} из {4 * 120}");
+        Assert.DoesNotContain("Смотрю бафы", _buffs.View.Note);
     }
 
     // Участник не выделяется (или толкают) — не держать ход вечно

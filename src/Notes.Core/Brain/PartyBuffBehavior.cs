@@ -63,8 +63,8 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
     private Casting? _casting;
     // С какого времени готовимся к касту
     private DateTime? _preparing;
-    // Кого взяли в цель ради значков, когда, и кто был в ней до того
-    private (uint Wid, DateTime Since, uint Before)? _check;
+    // Кого берём в цель ради значков, с какого времени, когда взяли, и кто был в ней до того
+    private (uint Wid, DateTime Started, DateTime Since, uint Before)? _check;
 
     // Скилл + WID цели (0 — сам) → неудачи подряд и до какого времени не пробуем
     private readonly Dictionary<(int Skill, uint Wid), Fail> _fails = [];
@@ -322,9 +322,9 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
     private bool Check(BrainContext c, BuffAct act)
     {
         if (_check is not { } check || check.Wid != act.Wid)
-            _check = check = (act.Wid, c.Now, _check?.Before ?? c.World.Host.TargetWid);
-        // Не выделяется — верим пустому списку: худшее — один лишний каст
-        if (c.Now - check.Since > PrepareLimit)
+            _check = check = (act.Wid, c.Now, c.Now, _check?.Before ?? c.World.Host.TargetWid);
+        // Не выделяется — верим пустому списку: худшее — один лишний каст. Срок — от начала: попытки выделить его не продлевают
+        if (c.Now - check.Started > PrepareLimit)
         {
             _checked.Add(act.Wid);
             return Restore(c);
