@@ -128,7 +128,7 @@ public static class BotModes
     }
 
     /// <summary>
-    /// Выполнение квестов: сторож пати (хода не занимает: вкладки группы собираются в пати) → выжить → лечить и воскрешать пати (в группе) → ремонт из сумки на месте (к NPC не летим) → (прервать каст без цели) → драться на высоте моба (летим, а он наземный — сесть) → пет → медитация → открыть счастливые билеты → убрать в банк из сумки (после лута и когда сумка почти полна) → бой (напавших — первыми, потом моба задания, которого выбрали
+    /// Выполнение квестов: сторож пати (хода не занимает: вкладки группы собираются в пати) → выжить → лечить и воскрешать пати (в группе) → бафы на себя и пати → ремонт из сумки на месте (к NPC не летим) → (прервать каст без цели) → драться на высоте моба (летим, а он наземный — сесть) → пет → медитация → открыть счастливые билеты → убрать в банк из сумки (после лута и когда сумка почти полна) → бой (напавших — первыми, потом моба задания, которого выбрали
     /// задания; бьёт тем, что настроено в «Общем») → лут (как настроен; он же возвращает бой к поиску после убийства) → задания по
     /// плану: найти моба цели и подойти к нему, копать ресурс цели, дойти до места, ходить «умно», брать и сдавать у NPC. Окна, которые
     /// открыла игра (задание-сообщение), — перед заданиями: один вариант — ответить им, несколько — закрыть (<see cref="GameDialogBehavior"/>).
@@ -159,7 +159,7 @@ public static class BotModes
                                                        && team.Of(groups.Members(group).Select(m => m.Nick), c.Now).Count >= 2);
         return new BotBrain(context,
             [new PartyKeeperBehavior(leaders, groups), new DeathReturnBehavior(reviveOnly: c => GroupOf(c).Length > 0, revival: revival),
-             new SurvivalBehavior(), heal, new RepairBehavior(_ => null, _ => null, bagOnly: true), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(),
+             new SurvivalBehavior(), heal, new PartyBuffBehavior(), new RepairBehavior(_ => null, _ => null, bagOnly: true), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(),
              new CombatBehavior(defendOnly: true), new LootBehavior(),
              new GameDialogBehavior(closeOnly: solo), .. Supply(guide), quests],
             main: quests);
@@ -169,7 +169,7 @@ public static class BotModes
     private static IBehavior[] Supply(QuestGuide guide) => guide.Prepared.Any(q => q.Craft is not null) ? [new StoneSupplyBehavior(guide)] : [];
 
     /// <summary>
-    /// Следовать за главным (персонаж другой вкладки): прыгнуть, как он (хода не занимает) → выжить → «Городской портал», если его кастует главный → (прервать каст без цели) → пет → открыть счастливые билеты → бой (напавших — первыми, потом
+    /// Следовать за главным (персонаж другой вкладки): прыгнуть, как он (хода не занимает) → выжить → «Городской портал», если его кастует главный → бафы → (прервать каст без цели) → пет → открыть счастливые билеты → бой (напавших — первыми, потом
     /// моба, которого просят: бьёт главный или нужен своему заданию; бьёт тем, что настроено в «Общем») → лут → телепорт у мастера, если у него телепортировался главный → ассист (просьба бою)
     /// → задания за главным (взять и сдать у NPC рядом) → скиллы за главным (у того же учителя) → окна, которые открыла игра (один
     /// вариант — ответить им, несколько — закрыть) → идти за главным.
@@ -178,13 +178,13 @@ public static class BotModes
     {
         var follow = new FollowBehavior(leaders);
         return new BotBrain(context,
-            [keeper, new FollowJumpBehavior(leaders), new FollowFlightBehavior(leaders), new SurvivalBehavior(), new FollowPortalBehavior(leaders), new UselessCastBehavior(), new PetSkillBehavior(), new PetBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true),
+            [keeper, new FollowJumpBehavior(leaders), new FollowFlightBehavior(leaders), new SurvivalBehavior(), new FollowPortalBehavior(leaders), new PartyBuffBehavior(), new UselessCastBehavior(), new PetSkillBehavior(), new PetBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true),
              new LootBehavior(), new FollowTeleportBehavior(leaders), new AssistBehavior(leaders), new FollowQuestBehavior(leaders, quests), new FollowSkillsBehavior(leaders), new GameDialogBehavior(), follow],
             main: follow);
     }
 
     /// <summary>
-    /// Фарм мобов (единственный режим с центром фарма — <see cref="FarmHome"/>): после смерти → долететь до центра фарма («Старт» издалека) → слив опыта → выжить → (прервать каст без цели) → пет → медитация → открыть счастливые билеты → убрать в банк (после лута) → копать ресурсы в радиусе фарма →
+    /// Фарм мобов (единственный режим с центром фарма — <see cref="FarmHome"/>): после смерти → долететь до центра фарма («Старт» издалека) → слив опыта → выжить → бафы → (прервать каст без цели) → пет → медитация → открыть счастливые билеты → убрать в банк (после лута) → копать ресурсы в радиусе фарма →
     /// бой → лут → вернуться в центр фарма. Первой — запись центра фарма в лог; ни она, ни прерывание каста хода не занимают.
     /// «После смерти» — встать в городе и вернуться: смерть ждали (слив опыта) — куда скажет слив, нет — в центр фарма, если включено
     /// «встать и вернуться»; пока встаёт и летит, ход у него.
@@ -197,14 +197,14 @@ public static class BotModes
         var combat = new CombatBehavior(area: home.InArea);
         var afterDeath = new DeathReturnBehavior(home.FarmSpot);
         return new BotBrain(context,
-            [keeper, home, afterDeath, new RepairBehavior(home.FarmSpot, SavedRepairNpc), new StartTripBehavior(home), new ExpDrainBehavior(new DeathDrain(afterDeath), home.FarmSpot), new SurvivalBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(home), new PetSkillBehavior(), new PetBehavior(home.Center), new MeditationBehavior(home.FarmSpot, MeditationPoint), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(), new GatherBehavior(tools, new FarmAreaScope(home)),
+            [keeper, home, afterDeath, new RepairBehavior(home.FarmSpot, SavedRepairNpc), new StartTripBehavior(home), new ExpDrainBehavior(new DeathDrain(afterDeath), home.FarmSpot), new SurvivalBehavior(), new PartyBuffBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(home), new PetSkillBehavior(), new PetBehavior(home.Center), new MeditationBehavior(home.FarmSpot, MeditationPoint), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(), new GatherBehavior(tools, new FarmAreaScope(home)),
              combat, new LootBehavior(), new ReturnBehavior(home)],
             main: combat);
     }
 
     /// <summary>
     /// Обход ресурсов: после смерти → ремонт (как в «Бить мобов», по общим настройкам: боя нет — поношено — чиним из сумки или у NPC;
-    /// от NPC не возвращаемся — обход сам летит к своей точке) → выжить → (прервать каст без цели) → уйти вверх от опасного моба → драться на высоте моба (наземный — сесть) → пет (центра
+    /// от NPC не возвращаемся — обход сам летит к своей точке) → выжить → (прервать каст без цели) → уйти вверх от опасного моба → бафы → драться на высоте моба (наземный — сесть) → пет (центра
     /// фарма нет: не призвался — зовёт снова на месте, никуда не уходит) → медитация → открыть счастливые билеты → убрать в банк (после лута) → копать у текущей точки (у ресурса агрессивные мобы — сначала пет: летающий в полёте, наземный — сесть вне агра) → защита
     /// (бьём только напавших, опасных — никогда) → лут → к следующей точке. «После смерти» — включено «встать и вернуться»: встать в городе и долететь
     /// до точки, у которой погибли (дальше обход как обычно); выключено — стоп; пока встаёт и летит, ход у него.
@@ -214,7 +214,7 @@ public static class BotModes
         var combat = new CombatBehavior(defendOnly: true, leaveDangerous: true);
         var route = new RouteBehavior(tools, routeStart);
         return new BotBrain(context,
-            [keeper, new DeathReturnBehavior(route.AfterDeath), new RepairBehavior(_ => null, SavedRepairNpc), new SurvivalBehavior(), new UselessCastBehavior(), new EscapeBehavior(route), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(stepAside: true),
+            [keeper, new DeathReturnBehavior(route.AfterDeath), new RepairBehavior(_ => null, SavedRepairNpc), new SurvivalBehavior(), new UselessCastBehavior(), new EscapeBehavior(route), new PartyBuffBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(stepAside: true),
              new MeditationBehavior(seat: MeditationPoint), new TicketBehavior(), new StashBehavior(), new GatherBehavior(tools, route, petAhead: true), combat, new LootBehavior(), route],
             main: combat);
     }
