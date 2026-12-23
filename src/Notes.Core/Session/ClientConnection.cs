@@ -260,23 +260,26 @@ public sealed partial class ClientConnection : IDisposable
             var travel = Travel(folder);
             Func<uint, GearInfo?> gear = tid => Catalog().Shops.Wearable(tid);
             var skillNeeds = new SkillNeedReader(_game, _profile.Skill.Learn);
-            var quests = mode switch
+            var quests = (mode switch
             {
                 BotMode.LevelUp => LoadQuestGuide() with
                 {
                     Card = QuestCard, Mines = Mines, Gear = gear, RewardGear = _profile.RewardGear, Orders = orders ?? new Brain.QuestOrders(),
-                    Queue = queue, GroupQueue = queue is null ? null : Brain.QuestQueues.Shared.OfGroup,
-                    Chains = ChainsKnown ? Chains : null, Prepared = Prepared, ItemName = ItemName,
+                    Chains = ChainsKnown ? Chains : null, ItemName = ItemName,
                     Makers = Makers, CanMake = _profile.Packets.MakeItemService != 0,
                 },
                 // «Следовать»: только выбор награды по классу
                 BotMode.Follow => new QuestGuide(GuidePoints.Empty) { Gear = gear, RewardGear = _profile.RewardGear },
-                _ => null,
+                _ => new QuestGuide(GuidePoints.Empty),
+            }) with
+            {
+                // Очередь и каталог — всем режимам: что нужно заданиям, не продают и не убирают в банк (QuestGuide.Kept)
+                Queue = queue, GroupQueue = queue is null ? null : Brain.QuestQueues.Shared.OfGroup, Prepared = Prepared,
             };
             // Запас агра — из настроек мозга (их меняют на ходу); мозга ещё нет — из настроек запуска
             IBotRunner? made = null;
             // Водитель и сетка — у каждой карты свои: переход в подземелье и обратно (MapWay) идёт дальше на новой
-            var way = new MapWay(quests?.Points.Maps ?? GameMaps.Empty);
+            var way = new MapWay(quests.Points.Maps);
             driver = new MapDriver(MapNow, at => OpenDriver(Travel(at), calls.Caller, () => (made as BotBrain)?.AggroMargin ?? settings.Walk.AggroMargin));
             var runner = new ActionRunner(new GameControl(calls.Caller, new WindowKeys(_game.Pid), _requests, driver), _logger.For(LogSources.Actions));
             var brain = made = BotModes.Create(mode, runner, _profile.Skills, settings, _logger.For(LogSources.Brain), _profile.GatherTools, routeStart,

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain.Follow;
-using Notes.Core.Brain.Quests;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
@@ -91,7 +90,7 @@ public sealed class SellBehavior : IBehavior, IMultiStepBehavior
         if (c.Catalog?.Invoke() is not { } catalog || c.Now < _retryAt || !Short(c) || attacked || c.Fight.Busy || w.NpcDialogOpen == true
             || c.InMiddle is not null || _gaveUpOn == BagPrint(w))
             return false;
-        var junk = Junk(w, c.Settings.Loot, catalog, PreparedQuests.Embedded.Kept);
+        var junk = Junk(w, c.Settings.Loot, catalog, c.KeepItems);
         if (junk.Count == 0)
             return false;
 

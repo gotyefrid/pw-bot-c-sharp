@@ -137,6 +137,10 @@ public sealed class BrainContext
     /// </summary>
     public int RoomWanted { get; internal set; }
 
+    /// <summary>Что не продавать и не убирать в банк, хоть и в списках: нужно заданиям (<see cref="QuestGuide.Kept"/>).</summary>
+    public IReadOnlyCollection<uint> KeepItems => KeepOf?.Invoke(World) ?? [];
+    internal Func<WorldState, IReadOnlyCollection<uint>>? KeepOf { get; init; }
+
     /// <summary>Что нужно для уровня скилла (номер, уровень с 1) — из клиента (<see cref="SkillNeedReader"/>); null — не знаем: учим попыткой.</summary>
     public Func<int, int, SkillNeed?>? SkillNeed { get; init; }
 

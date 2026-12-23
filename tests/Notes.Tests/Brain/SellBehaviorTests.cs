@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain;
+using Notes.Core.Brain.Quests;
+using Notes.Core.GameFiles;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
@@ -27,6 +29,7 @@ public sealed class SellBehaviorTests
         WornArmor => new GearInfo(WornArmor, "Надетый доспех", GearKind.Armor, 4) { Defence = 10 },
         _ => null,
     }, _ => [], _ => 0);
+    private QuestGuide? _guide;
     private IBotRunner? _brain;
     private BotMode _mode = BotMode.LevelUp;
 
@@ -46,7 +49,8 @@ public sealed class SellBehaviorTests
 
     private IBotRunner Brain => _brain ??= BotModes.Create(_mode,
         new ActionRunner(new GameControl(_actions), NullLogger.Instance), new ClassSkills(), _settings,
-        new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1), catalog: () => _catalog);
+        new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1), catalog: () => _catalog,
+        quests: _guide);
 
     private void Tick(double seconds = 0.25) => Brain.Tick(_world.Wait(seconds).Snapshot());
 
@@ -233,6 +237,35 @@ public sealed class SellBehaviorTests
     {
         var loot = new LootSettings { SellNames = ["Предметы ДК", "Карта жизни"], StashNames = ["Карта жизни"] };
         Assert.Equal(sells, LootFilter.Sells(loot, Item(0, 1, name, group)));
+    }
+
+    // Камни «Яшмы»: в очереди (своей или группы) или взята — не продаём, в любом режиме; иначе — обычный хлам. Журнала нет — бережём
+    [Theory]
+    [InlineData("own", false)]
+    [InlineData("group", false)]
+    [InlineData("taken", false)]
+    [InlineData("journal-unread", false)]
+    [InlineData("none", true)]
+    public void PreparedStones_KeptWhileQuestWanted(string why, bool sold)
+    {
+        _mode = BotMode.FarmMobs;
+        var jade = PreparedQuests.Embedded.For("comeback146").Single();
+        var (own, group) = (new QuestQueue(), new QuestQueue());
+        if (why is "own" or "group")
+            (why == "own" ? own : group).Add(jade.Ids.Last(), false, r => [r.Id], i => $"{i}");
+        _world.Quests = why == "journal-unread" ? null
+            : why == "taken" ? [new QuestInfo(jade.Ids.First(), "Камень", 0, QuestGoals.Parts, 0, [], [])] : [];
+        _guide = new QuestGuide(GuidePoints.Empty) { Prepared = [jade], Queue = own, GroupQueue = _ => group };
+        var stone = Item(0, jade.Stones.First(), "Белая яшма", "Предметы ДК");
+
+        Assert.Equal(!sold, _guide.Kept(_world.Snapshot(), why == "group" ? "1" : "").Contains(stone.Tid));
+        if (why == "group")
+            return;
+        Vendor(2);
+        FillBag(stone);
+        for (var i = 0; i < 6; i++)
+            Tick(0.5);
+        Assert.Equal(sold, Sell is not null);
     }
 
     // Камни включённого подготовленного квеста не продаём и не убираем в банк, даже если они в списках

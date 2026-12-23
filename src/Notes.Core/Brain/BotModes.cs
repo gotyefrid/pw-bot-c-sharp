@@ -66,7 +66,7 @@ public static class BotModes
     /// <param name="routeStart">Обход: с какой точки начинать (с 0) — выбранная в окне.</param>
     /// <param name="random">Паузы и разброс; тесты задают свой, чтобы ход повторялся.</param>
     /// <param name="quests">Прокачка: где мобы и NPC; нет — без точек (идти можно только к тем, кого видно). «Следовать» берёт отсюда
-    /// только вещи для выбора награды.</param>
+    /// только вещи для выбора награды, остальные режимы — что нужно заданиям (не продавать).</param>
     /// <param name="stats">Куда писать статистику (персонажа); нет — не ведём.</param>
     /// <param name="leaders">Где брать снимки других вкладок («Следовать» — главного, сторож пати — своих); нет — общее табло окна (<see cref="LeaderBoard.Shared"/>).</param>
     /// <param name="groups">Табло групп (<see cref="GroupBoard.Shared"/> по умолчанию) — сторож пати, он первый в каждом режиме.</param>
@@ -97,6 +97,7 @@ public static class BotModes
             Settings = settings.Clone(), Stats = stats, GoneResources = gone, DrainMark = drainMark, Alert = alert,
             Land = land, KilledByPlayer = killedByPlayer, Masters = masters ?? quests?.Masters, Catalog = catalog, Vendors = vendors, SkillNeed = skillNeed, SkillsOfClass = skillsOfClass,
             RewardGear = rewardGear ?? quests?.RewardGear ?? new RewardGearData(),
+            KeepOf = quests is null ? null : w => quests.Kept(w, (groups ?? GroupBoard.Shared).GroupOf(w.Host.Name)),
             MapWay = mapWay ?? (quests is null ? MapWay.None : new MapWay(quests.Points.Maps)), LandNow = landNow, TownPoint = townPoint, Teleport = new WayTeleport(jumps),
         };
         var tools = gatherTools ?? [];

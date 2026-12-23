@@ -24,6 +24,9 @@ public sealed record PreparedQuest(string Key, string Title, string Hint, IReadO
 
     public IEnumerable<int> Ids => Variants.SelectMany(v => v.Ids);
 
+    /// <summary>Предметы всех вариантов, а с добычей — и камни ниже нужных: из них бот делает нужные.</summary>
+    public IEnumerable<uint> Stones => Variants.SelectMany(v => v.Items).Concat(Craft?.Chains.SelectMany(c => c.Tids) ?? []);
+
     /// <summary>Уровень, для которого задание <paramref name="id"/>; null — не этого квеста.</summary>
     public int? LevelOf(int id) => VariantOf(id) is { } v ? v.From + v.Ids.ToList().IndexOf(id) : null;
 
@@ -100,12 +103,6 @@ public sealed class PreparedQuests
             throw new FormatException($"{key}: уровней {levels[0]}–{levels[1]}, а номеров {ids.Count}");
         return new PreparedVariant(levels[0], levels[1], o["items"]?.Values<uint>().ToList() ?? [], ids);
     }
-
-    /// <summary>Что не продавать и не убирать в банк: камни всех квестов каталога, с добычей — и ниже нужного: из них бот делает нужные.</summary>
-    public IReadOnlyCollection<uint> Kept => _kept ??= _servers.Values.SelectMany(q => q)
-        .SelectMany(q => q.Variants.SelectMany(v => v.Items).Concat(q.Craft?.Chains.SelectMany(c => c.Tids) ?? [])).ToHashSet();
-
-    private IReadOnlyCollection<uint>? _kept;
 
     /// <summary>
     /// Какие номера делать, по порядку: сначала взятые (<see cref="Taken"/>, любого уровня — повысил уровень, а старый висит), потом — для

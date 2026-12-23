@@ -1431,7 +1431,7 @@ public static class LootFilter
 
     /// <summary>
     /// Убрать ли предмет сумки в банк: «Убирать в банк» включено, и предмет (название или группа) в его списке. <paramref name="keep"/> —
-    /// что не трогать никогда (камни подготовленных квестов, <see cref="Brain.Quests.PreparedQuests.Kept"/>).
+    /// что не трогать никогда (камни подготовленных квестов, <see cref="Brain.QuestGuide.Kept"/>).
     /// </summary>
     public static bool Stashes(LootSettings loot, InventoryItem item, IReadOnlyCollection<uint>? keep = null)
         => loot.StashToBank && Listed(loot.StashNames, item.Name, item.Group) && keep?.Contains(item.Tid) != true;

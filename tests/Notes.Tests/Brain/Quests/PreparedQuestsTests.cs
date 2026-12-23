@@ -123,9 +123,9 @@ public class PreparedQuestsTests
         => Assert.Contains(why, Assert.Throws<FormatException>(() => PreparedQuests.Parse(json)).Message);
 
     [Fact]
-    public void Kept_AllStonesOfCatalog()
+    public void Stones_AllLevels()
     {
-        var kept = PreparedQuests.Embedded.Kept;
+        var kept = PreparedQuests.Embedded.For("comeback146").Single().Stones.ToHashSet();
         Assert.Equal(20, kept.Count);
         Assert.Contains(5292u, kept);
         Assert.Contains(5323u, kept);

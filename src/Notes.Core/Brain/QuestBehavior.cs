@@ -59,6 +59,20 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
     /// </summary>
     public IReadOnlyList<Quests.PreparedQuest> Prepared { get; init; } = [];
 
+    /// <summary>
+    /// Что не продавать и не убирать в банк: камни подготовленных квестов, которые стоят в очереди (своей или группы
+    /// <paramref name="group"/>) или взяты. Журнал не прочитан — взятых не знаем, бережём камни всех.
+    /// </summary>
+    public IReadOnlyCollection<uint> Kept(WorldState w, string group)
+    {
+        if (Prepared.Count == 0)
+            return [];
+        var ids = new[] { Queue, group.Length > 0 ? GroupQueue?.Invoke(group) : null }.OfType<QuestQueue>()
+            .SelectMany(q => q.State.Rows).Select(r => r.Id).ToHashSet();
+        return Prepared.Where(q => w.Quests is not { } journal || q.Ids.Any(ids.Contains) || Quests.PreparedQuests.Taken(q, journal).Count > 0)
+            .SelectMany(q => q.Stones).ToHashSet();
+    }
+
     /// <summary>Название предмета по tid — «не хватает: …»; null — не знаем, пишем номер.</summary>
     public Func<uint, string?>? ItemName { get; init; }
 
