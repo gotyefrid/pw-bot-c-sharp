@@ -688,6 +688,40 @@ public sealed class PortalJumpTests
         Assert.Equal(1, Used);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void FailedTwice_OtherCharacterStartsClean_SameDoesNot(bool other, bool restart)
+    {
+        Tick(50);
+        Assert.Equal(2, Casts);
+        Assert.True(Warned("2-й раз подряд"));
+
+        if (other)
+            _world.Wid = 0x101;
+        if (restart)
+            Restart();
+        Tick(5);
+        Assert.Equal(other ? 3 : 2, Casts);
+    }
+
+    [Fact]
+    public void OtherCharacter_FewerScrolls_NotCountedAsSpent()
+    {
+        Scrolls(5);
+        _settings.Walk.PortalSkill = false;
+        Tick(3);
+        _brain.Reset();
+        _world.Wid = 0x101;
+        _world.Consume(5);
+        (_context, _brain) = Create();
+        Tick(30);
+
+        Assert.False(Warned("потрачен зря"));
+    }
+
     [Fact]
     public void Restart_WrongTownRemembered()
     {

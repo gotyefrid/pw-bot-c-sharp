@@ -251,6 +251,13 @@ public sealed class PortalJump(JumpMemory memory)
     /// </summary>
     public bool Watch(BrainContext c)
     {
+        if (_memory.Changed(c.World.Host.Wid))
+        {
+            if (_action is { } old)
+                c.Forget(old);
+            (_choice, _action, _leapAt, _last) = (null, null, null, c.World.Host.Position);
+            return true;
+        }
         var (host, last) = (c.World.Host, _last);
         _last = host.IsDead ? null : host.Position;
         if (_memory.Spent.Count > 0)
@@ -382,10 +389,25 @@ public sealed class PortalJump(JumpMemory memory)
 
 /// <summary>
 /// Память переносов: откат предмета, неудачи и отказы способов, куда уже прыгали. Одна на подключение: мозг на каждый «Старт» новый, а
-/// забыть — значит потратить ещё штуку.
+/// забыть — значит потратить ещё штуку. Помнит одного персонажа: вошли в том же клиенте другим — с чистого листа.
 /// </summary>
 public sealed class JumpMemory
 {
+    private uint _wid;
+
+    /// <summary>Персонаж не тот, что был, — память очищена. Без WID (загрузка) — не знаем, не трогаем.</summary>
+    internal bool Changed(uint wid)
+    {
+        if (wid == 0 || wid == _wid)
+            return false;
+        _wid = wid;
+        (Sent, ItemAt) = (null, default);
+        Fails.Clear();
+        Off.Clear();
+        Spent.Clear();
+        return true;
+    }
+
     internal PortalJump.Sent? Sent { get; set; }
     /// <summary>Когда применили предмет.</summary>
     internal DateTime ItemAt { get; set; }
