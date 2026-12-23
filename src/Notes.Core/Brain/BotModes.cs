@@ -80,6 +80,7 @@ public static class BotModes
     /// <paramref name="quests"/>, у остальных — пешком.</param>
     /// <param name="mapWay">Переход между картами (подземелья) в автопути; нет — по ящикам из <paramref name="quests"/>, у остальных — нет.</param>
     /// <param name="townPoint">Куда с места перенесёт «в город»; нет — без переносов в дальнем пути.</param>
+    /// <param name="jumps">Память о потраченных переносах, одна на подключение.</param>
     /// <param name="landNow">Местность карты, на которой перс сейчас; нет — одна, <paramref name="land"/>.</param>
     public static IBotRunner Create(BotMode mode, ActionRunner runner, ClassSkills skills, BotSettings settings, ILogger log,
         IReadOnlyCollection<uint>? gatherTools = null, int routeStart = 0, Random? random = null, QuestGuide? quests = null,
@@ -88,7 +89,7 @@ public static class BotModes
         Func<WorldState, IReadOnlyList<Travel.TeleportMaster>>? masters = null, TeamBoard? team = null, Func<GearCatalog?>? catalog = null,
         RewardGearData? rewardGear = null, Func<WorldState, IReadOnlyList<Vendor>>? vendors = null, Func<int, int, SkillNeed?>? skillNeed = null,
         Func<int, IReadOnlyList<Develop.TeachSkill>>? skillsOfClass = null, MapWay? mapWay = null, Func<Travel.Land?>? landNow = null,
-        Func<Position, Position?>? townPoint = null)
+        Func<Position, Position?>? townPoint = null, JumpMemory? jumps = null)
     {
         // Копия настроек: окно может менять свои дальше (новые мозг получит через UpdateSettings)
         var context = new BrainContext(runner, skills, log, random ?? new Random())
@@ -96,7 +97,7 @@ public static class BotModes
             Settings = settings.Clone(), Stats = stats, GoneResources = gone, DrainMark = drainMark, Alert = alert,
             Land = land, KilledByPlayer = killedByPlayer, Masters = masters ?? quests?.Masters, Catalog = catalog, Vendors = vendors, SkillNeed = skillNeed, SkillsOfClass = skillsOfClass,
             RewardGear = rewardGear ?? quests?.RewardGear ?? new RewardGearData(),
-            MapWay = mapWay ?? (quests is null ? MapWay.None : new MapWay(quests.Points.Maps)), LandNow = landNow, TownPoint = townPoint,
+            MapWay = mapWay ?? (quests is null ? MapWay.None : new MapWay(quests.Points.Maps)), LandNow = landNow, TownPoint = townPoint, Teleport = new WayTeleport(jumps),
         };
         var tools = gatherTools ?? [];
         return mode switch

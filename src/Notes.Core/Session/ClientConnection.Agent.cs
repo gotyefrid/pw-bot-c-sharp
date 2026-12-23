@@ -132,6 +132,8 @@ public sealed partial class ClientConnection
             return areas.Town(at);
         };
     private bool _townsTold;
+    // Мозг на каждый «Старт» новый, память о потраченных переносах — одна
+    private readonly Brain.JumpMemory _jumps = new();
 
     // Торговцы всей карты (поход за банками): справочник не меняется — читаем раз; пусто (игра грузится) — в другой раз
     private List<Vendor>? _vendors;

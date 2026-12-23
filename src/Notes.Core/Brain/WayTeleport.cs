@@ -12,7 +12,8 @@ namespace Notes.Core.Brain;
 /// той, о которой решали (идём за движущимся), и спрашивали недавно. Перенос (<see cref="PortalJump"/>: «Городской портал») быстрее обычного
 /// пути — вместо него, а после переноса решаем заново от нового места. Одно на мозг (<see cref="BrainContext.Teleport"/>).
 /// </summary>
-public sealed class WayTeleport
+/// <param name="jumps">Память переносов: у подключения; нет — своя.</param>
+public sealed class WayTeleport(JumpMemory? jumps = null)
 {
     // Не спрашивали дольше этого (бой, другое дело) — решение забыто: следующий поход к той же цели решает заново, от нового места
     private static readonly TimeSpan Forget = TimeSpan.FromSeconds(60);
@@ -21,7 +22,7 @@ public sealed class WayTeleport
     private static readonly TimeSpan UnsafePause = TimeSpan.FromSeconds(15);
 
     private readonly TeleportRide _ride = new();
-    private readonly PortalJump _jump = new();
+    private readonly PortalJump _jump = new(jumps ?? new JumpMemory());
     private Position? _decided;
     private DateTime _askedAt;
     // Способ переноса занят ненадолго: своим ходом — до этого времени, потом решить заново

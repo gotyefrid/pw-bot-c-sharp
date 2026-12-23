@@ -16,7 +16,8 @@ namespace Notes.Core.Brain;
 /// вторая подряд или предмет ушёл впустую — способ отложен на <see cref="RefuseFor"/>; бросили сами — не неудача. Попали не туда — тоже отложен. К одной цели — один перенос, пока до неё не
 /// дошли: по кругу не прыгаем.
 /// </summary>
-public sealed class PortalJump
+/// <param name="memory">Память о тратах: у подключения, переживает «Стоп» и «Старт».</param>
+public sealed class PortalJump(JumpMemory memory)
 {
     /// <summary>Скилл бесплатный, но раз в час: быстрее обычного пути хотя бы на столько, с.</summary>
     public const float SkillGain = 60f;
@@ -50,7 +51,7 @@ public sealed class PortalJump
 
     /// <summary>Применили и ждём.</summary>
     /// <param name="Had">Сколько предметов этого способа было; у скилла — 0.</param>
-    private sealed record Sent(JumpChoice Choice, Position Goal, Position From, DateTime At, int Had)
+    internal sealed record Sent(JumpChoice Choice, Position Goal, Position From, DateTime At, int Had)
     {
         /// <summary>Почему бросили (напали, цель сменилась); null — стоим и ждём.</summary>
         public string? Broken { get; init; }
@@ -63,23 +64,17 @@ public sealed class PortalJump
     private JumpChoice? _choice;
     private Position _goal;
     private DateTime _since, _steppedAt;
-    private Sent? _sent;
     private PortalAction? _action;
     // Место на прошлом снимке и когда перса перебросило
     private Position? _last;
     private DateTime? _leapAt;
-    private readonly Dictionary<JumpKind, (int Count, DateTime At)> _fails = [];
-    private readonly Dictionary<JumpKind, DateTime> _off = [];
-    // Когда применили предмет
-    private DateTime _itemAt;
-    // Куда уже прыгали и ещё не дошли
-    private readonly List<Sent> _spent = [];
+    private readonly JumpMemory _memory = memory;
 
     /// <summary>Перенос выбран: готовимся или ждём его, ход занят.</summary>
     public bool Active => _choice is not null;
 
     /// <summary>Идёт подготовка: стоим, никаких своих дел.</summary>
-    public bool Casting => _choice is not null && _sent is not null;
+    public bool Casting => _choice is not null && _memory.Sent is not null;
 
     public string? Status => _choice is { } choice ? $"{choice.Way.Title}: переношусь ближе к цели" : null;
 
@@ -95,10 +90,10 @@ public sealed class PortalJump
         later = null;
         var (walk, w) = (c.Settings.Walk, c.World);
         if (!(walk.PortalSkill || walk.PortalScroll || walk.PortalRune) || c.TownPoint is null || w.MapFolder != MapInfo.MainWorld
-            || _spent.Any(s => s.Goal.HorizontalDistanceTo(goal) < Trip.TeleportFrom))
+            || _memory.Spent.Any(s => s.Goal.HorizontalDistanceTo(goal) < Trip.TeleportFrom))
             return [];
         // Прошлый перенос ещё может случиться: второй не начинаем
-        if (_sent is { } sent)
+        if (_memory.Sent is { } sent)
         {
             later = sent.At + Wait;
             return [];
@@ -111,7 +106,7 @@ public sealed class PortalJump
         var open = walk.PortalRune && !Off(c, JumpKind.Rune) && w.WayRunes.Count > 0 ? w.OpenWaypoints : null;
         // Откат у предмета и руны общий
         if ((scroll || open is not null) && !ItemReady(c))
-            (scroll, open, later) = (false, null, _itemAt + ItemCooldown);
+            (scroll, open, later) = (false, null, _memory.ItemAt + ItemCooldown);
         // Скилл — первым: поровну — он, предмет цел
         if ((skill || scroll) && c.TownPoint(w.Host.Position) is { } town && Far(town))
         {
@@ -128,12 +123,12 @@ public sealed class PortalJump
         bool Far(Position at) => w.Host.Position.HorizontalDistanceTo(at) >= Trip.TeleportFrom;
     }
 
-    private bool Off(BrainContext c, JumpKind kind) => _off.TryGetValue(kind, out var until) && c.Now < until;
+    private bool Off(BrainContext c, JumpKind kind) => _memory.Off.TryGetValue(kind, out var until) && c.Now < until;
 
     private static bool SkillReady(BrainContext c)
         => c.World.Skill(c.Skills.TownPortal) is { IsReady: true } skill && c.World.SkillShortage(skill) is null;
 
-    private bool ItemReady(BrainContext c) => c.Now - _itemAt >= ItemCooldown;
+    private bool ItemReady(BrainContext c) => c.Now - _memory.ItemAt >= ItemCooldown;
 
     // Чем тратим способ; у скилла — ничем
     private static IReadOnlyList<InventoryItem> Items(BrainContext c, JumpKind kind) => kind switch
@@ -159,7 +154,7 @@ public sealed class PortalJump
     /// <summary>Шаг: true — ход занят; false — передумали или не вышло (причина в логе), решать путь заново.</summary>
     public bool Step(BrainContext c)
     {
-        if (_sent is not null)
+        if (_memory.Sent is not null)
             return true;
         var way = _choice!.Way;
         if (c.Now - _steppedAt > StepGap)
@@ -190,11 +185,11 @@ public sealed class PortalJump
         {
             case SubmitStatus.Sent:
                 _action = action;
-                _sent = new Sent(_choice, _goal, c.World.Host.Position, c.Now, Items(c, way.Kind).Sum(i => i.Count));
+                _memory.Sent = new Sent(_choice, _goal, c.World.Host.Position, c.Now, Items(c, way.Kind).Sum(i => i.Count));
                 if (way.Kind != JumpKind.Skill)
-                    _itemAt = c.Now;
+                    _memory.ItemAt = c.Now;
                 _leapAt = null;
-                c.Log.Info($"{way.Title}: начинаю в {At(c.World.Host.Position)}, жду в {At(way.At)}; прогноз ~{_choice.Seconds:0} с с переносом против ~{_choice.Usual:0} с без него{Left(c, _sent)}");
+                c.Log.Info($"{way.Title}: начинаю в {At(c.World.Host.Position)}, жду в {At(way.At)}; прогноз ~{_choice.Seconds:0} с с переносом против ~{_choice.Usual:0} с без него{Left(c, _memory.Sent)}");
                 return true;
             case SubmitStatus.Failed:
                 Count(c, way, "игра не приняла вызов");
@@ -235,9 +230,9 @@ public sealed class PortalJump
         if (_action is { } action)
             c.Forget(action);
         _action = null;
-        if (_sent is { } sent)
-            _sent = sent with { Broken = $"{why} на {(c.Now - sent.At).TotalSeconds:0.0} с", Own = own };
-        c.Log.Info($"{choice.Way.Title}: {why} — {(_sent is null ? "не начинаю" : "бросаю")}");
+        if (_memory.Sent is { } sent)
+            _memory.Sent = sent with { Broken = $"{why} на {(c.Now - sent.At).TotalSeconds:0.0} с", Own = own };
+        c.Log.Info($"{choice.Way.Title}: {why} — {(_memory.Sent is null ? "не начинаю" : "бросаю")}");
     }
 
     /// <summary>
@@ -247,18 +242,20 @@ public sealed class PortalJump
     {
         var (host, last) = (c.World.Host, _last);
         _last = host.IsDead ? null : host.Position;
-        if (_spent.Count > 0)
+        if (_memory.Spent.Count > 0)
             Reached(c);
-        if (_sent is not { } sent)
+        if (_memory.Sent is not { } sent)
             return false;
         if (host.IsDead)
         {
             Drop(c, "перс погиб", own: false);
-            Failed(c, _sent);
+            Failed(c, _memory.Sent);
             return true;
         }
 
-        if (last is { } was && was.HorizontalDistanceTo(host.Position) > PortalAction.Leap)
+        // Бота остановили посреди подготовки и запустили снова: прошлого места нет — судим по городу
+        if ((last ?? (host.Position.HorizontalDistanceTo(sent.Choice.Way.At) <= AtPlace ? sent.From : null)) is { } was
+            && was.HorizontalDistanceTo(host.Position) > PortalAction.Leap)
             _leapAt ??= c.Now;
         if (_leapAt is { } leap)
         {
@@ -276,7 +273,7 @@ public sealed class PortalJump
         }
 
         if (host.IsCasting || host.CastingSkillId is > 0)
-            _sent = sent = sent with { Cast = (sent.Cast?.First ?? c.Now, c.Now) };
+            _memory.Sent = sent = sent with { Cast = (sent.Cast?.First ?? c.Now, c.Now) };
         if (_choice is not null && c.Aggressor is { } mob)
         {
             Drop(c, $"напал {mob.Name}", own: false);
@@ -290,13 +287,13 @@ public sealed class PortalJump
     }
 
     /// <summary>Перенёс мастер: прыжок места — его, а не наш.</summary>
-    public void RodeInstead() => (_sent, _leapAt) = (null, null);
+    public void RodeInstead() => (_memory.Sent, _leapAt) = (null, null);
 
     private void Landed(BrainContext c, Sent sent, DateTime leap, float off)
     {
         var way = sent.Choice.Way;
         var text = $"{way.Title}: перенесло за {(leap - sent.At).TotalSeconds:0.0} с из {At(sent.From)} в {At(c.World.Host.Position)}";
-        _fails.Remove(way.Kind);
+        _memory.Fails.Remove(way.Kind);
         if (off <= AtPlace)
             c.Log.Info($"{text} — куда ждали{Broken(sent)}{Left(c, sent)}");
         else
@@ -304,10 +301,10 @@ public sealed class PortalJump
             // Скилл и предмет ведут в один город: ошиблись в нём — не тратить и второй способ
             JumpKind[] wrong = way.Kind == JumpKind.Rune ? [JumpKind.Rune] : [JumpKind.Skill, JumpKind.Scroll];
             foreach (var kind in wrong)
-                _off[kind] = c.Now + RefuseFor;
+                _memory.Off[kind] = c.Now + RefuseFor;
             c.Log.Warning($"{text}, а ждали в {At(way.At)}: промах {off:0} м{Broken(sent)}{Left(c, sent)} — {RefuseFor.TotalMinutes:0} мин {(way.Kind == JumpKind.Rune ? "руной" : "в город")} не переношусь, путь решаю отсюда");
         }
-        _spent.Add(sent);
+        _memory.Spent.Add(sent);
         Arrivals++;
         Clear();
     }
@@ -319,7 +316,7 @@ public sealed class PortalJump
         // Предмет ушёл, а переноса нет — второй не тратить, кто бы ни был виноват
         if (Items(c, sent.Choice.Way.Kind).Sum(i => i.Count) < sent.Had)
         {
-            _off[sent.Choice.Way.Kind] = c.Now + RefuseFor;
+            _memory.Off[sent.Choice.Way.Kind] = c.Now + RefuseFor;
             c.Log.Warning($"{sent.Choice.Way.Title}: {text} — потрачен зря, {RefuseFor.TotalMinutes:0} мин так не переношусь");
         }
         else if (sent.Own)
@@ -329,24 +326,24 @@ public sealed class PortalJump
         Clear();
     }
 
-    private void Clear() => (_choice, _action, _sent, _leapAt) = (null, null, null, null);
+    private void Clear() => (_choice, _action, _memory.Sent, _leapAt) = (null, null, null, null);
 
     // Неудача способа; вторая подряд — отложить
     private void Count(BrainContext c, JumpWay way, string why)
     {
-        var count = _fails.TryGetValue(way.Kind, out var was) && c.Now - was.At < RefuseFor ? was.Count + 1 : 1;
-        _fails[way.Kind] = (count, c.Now);
+        var count = _memory.Fails.TryGetValue(way.Kind, out var was) && c.Now - was.At < RefuseFor ? was.Count + 1 : 1;
+        _memory.Fails[way.Kind] = (count, c.Now);
         if (count >= Tries)
         {
-            _off[way.Kind] = c.Now + RefuseFor;
-            _fails.Remove(way.Kind);
+            _memory.Off[way.Kind] = c.Now + RefuseFor;
+            _memory.Fails.Remove(way.Kind);
         }
         c.Log.Warning($"{way.Title}: {why} — {(count >= Tries ? $"{count}-й раз подряд, {RefuseFor.TotalMinutes:0} мин так не переношусь" : "иду обычным путём, потом попробую ещё раз")}");
     }
 
     // Дошли до цели, к которой прыгали, — к ней снова можно; заодно сверить прогноз
     private void Reached(BrainContext c)
-        => _spent.RemoveAll(s =>
+        => _memory.Spent.RemoveAll(s =>
         {
             if (s.Goal.HorizontalDistanceTo(c.World.Host.Position) >= Trip.TeleportFrom)
                 return c.Now - s.At >= RefuseFor;
@@ -363,12 +360,26 @@ public sealed class PortalJump
 
     private static string At(Position p) => $"({p.X:0}; {p.Y:0}; h {p.Height:0})";
 
+    /// <summary>Бот остановлен. Память о тратах остаётся, о начатом — тоже: чем кончилось, скажет следующий запуск.</summary>
     public void Reset()
     {
-        Clear();
-        (_last, _itemAt) = (null, default);
-        _fails.Clear();
-        _off.Clear();
-        _spent.Clear();
+        if (_memory.Sent is { Broken: null } sent)
+            _memory.Sent = sent with { Broken = "бот остановлен", Own = true };
+        (_choice, _action, _leapAt, _last) = (null, null, null, null);
     }
+}
+
+/// <summary>
+/// Память переносов: откат предмета, неудачи и отказы способов, куда уже прыгали. Одна на подключение: мозг на каждый «Старт» новый, а
+/// забыть — значит потратить ещё штуку.
+/// </summary>
+public sealed class JumpMemory
+{
+    internal PortalJump.Sent? Sent { get; set; }
+    /// <summary>Когда применили предмет.</summary>
+    internal DateTime ItemAt { get; set; }
+    internal Dictionary<JumpKind, (int Count, DateTime At)> Fails { get; } = [];
+    internal Dictionary<JumpKind, DateTime> Off { get; } = [];
+    /// <summary>Куда уже прыгали и ещё не дошли.</summary>
+    internal List<PortalJump.Sent> Spent { get; } = [];
 }

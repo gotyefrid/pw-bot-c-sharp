@@ -102,7 +102,7 @@ public sealed class BrainContext
     public FlightChoice Flight { get; } = new();
 
     /// <summary>Телепорт по дороге к дальней цели — решает автопуть (<see cref="DriveWalk.To"/>), одно решение на всех (<see cref="WayTeleport"/>).</summary>
-    public WayTeleport Teleport { get; } = new();
+    public WayTeleport Teleport { get; init; } = new();
 
     /// <summary>Переход между картами — решает автопуть (<see cref="DriveWalk.To"/>): к двери на другую карту (<see cref="Brain.MapWay"/>).</summary>
     public MapWay MapWay { get; init; } = MapWay.None;

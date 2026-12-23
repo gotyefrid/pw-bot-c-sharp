@@ -30,8 +30,9 @@ public sealed class PortalJumpTests
     private readonly ClassSkills _skills = new() { TownPortal = Portal, Heal = [new HealDefault { Skill = Heal, Below = 50 }], Revive = [18] };
     private readonly List<TeleportMaster> _masters = [];
     private Position? _town = Town;
-    private readonly BrainContext _context;
-    private readonly BotBrain _brain;
+    private readonly JumpMemory _jumps = new();
+    private BrainContext _context;
+    private BotBrain _brain;
 
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
     {
@@ -54,10 +55,15 @@ public sealed class PortalJumpTests
         _world.AddSkill(Portal);
         _world.AddSkill(Heal);
         _driver = new FakeDriver(_actions, _world);
+        (_context, _brain) = Create();
+    }
+
+    private (BrainContext, BotBrain) Create()
+    {
         var runner = new ActionRunner(new GameControl(_actions, driver: _driver), NullLogger.Instance);
-        _context = new BrainContext(runner, _skills, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), new Random(1))
-            { Settings = _settings, Land = FakeLand.Flat(), Masters = _ => _masters, TownPoint = _ => _town };
-        _brain = new BotBrain(_context, [new PartyHealBehavior(new LeaderBoard(), _ => true), new PartyBuffBehavior(), _walker], _walker);
+        var context = new BrainContext(runner, _skills, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), new Random(1))
+            { Settings = _settings, Land = FakeLand.Flat(), Masters = _ => _masters, TownPoint = _ => _town, Teleport = new WayTeleport(_jumps) };
+        return (context, new BotBrain(context, [new PartyHealBehavior(new LeaderBoard(), _ => true), new PartyBuffBehavior(), _walker], _walker));
     }
 
     private void Tick(double seconds = 0.25)
@@ -462,6 +468,53 @@ public sealed class PortalJumpTests
         Tick(60);
 
         Assert.True(Warned("потрачен зря"));
+        Assert.Equal(1, Used);
+    }
+
+    // «Стоп» и «Старт»: мозг новый, память переносов — прежняя
+    private void Restart()
+    {
+        _brain.Reset();
+        (_context, _brain) = Create();
+    }
+
+    [Fact]
+    public void Restart_ItemNotSpentAgainAtOnce()
+    {
+        Scrolls(5);
+        _settings.Walk.PortalSkill = false;
+        Tick(3);
+        Assert.Equal(1, Used);
+        Restart();
+        Tick(25);
+        Assert.Equal(1, Used);
+    }
+
+    [Fact]
+    public void Restart_WrongTownRemembered()
+    {
+        Begin();
+        _world.Position = new Position(-3000, 0, 0);
+        Tick(5);
+        Restart();
+        Tick(60);
+        Assert.Equal(1, Casts);
+    }
+
+    [Fact]
+    public void Restart_JumpFinishedMeanwhile_IsOurs()
+    {
+        Scrolls(5);
+        _settings.Walk.PortalSkill = false;
+        Tick(3);
+        _brain.Reset();
+        _world.Consume(5);
+        _world.Position = Town;
+        (_context, _brain) = Create();
+        Tick(60);
+
+        Assert.True(Logged("куда ждали (хотя бот остановлен"));
+        Assert.False(Warned("потрачен зря"));
         Assert.Equal(1, Used);
     }
 
