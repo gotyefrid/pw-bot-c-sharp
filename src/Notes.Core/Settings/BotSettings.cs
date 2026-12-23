@@ -696,6 +696,10 @@ public sealed class WalkSettings : SettingsPart
     /// </summary>
     public bool PortalSkill { get => _portalSkill; set => Set(ref _portalSkill, value); }
 
+    private bool _portalScroll;
+    /// <summary>То же предметом «Портал в город»: одна штука за перенос. Выключено по умолчанию.</summary>
+    public bool PortalScroll { get => _portalScroll; set => Set(ref _portalScroll, value); }
+
     private bool _useFlight;
     /// <summary>
     /// Походы мозга (задания, лут, пет…) сами выбирают: идти или лететь — что быстрее (<see cref="Brain.FlightChoice"/>). Выключено по

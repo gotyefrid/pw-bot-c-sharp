@@ -10,7 +10,7 @@ using Notes.Core.World;
 namespace Notes.Core.Brain;
 
 /// <summary>
-/// Перенос в дальнем пути (автопуть <see cref="WayTeleport"/>): «Городской портал». Что готово сейчас (<see cref="Ways"/>), как применить
+/// Перенос в дальнем пути (автопуть <see cref="WayTeleport"/>): скилл «Городской портал», предмет «Портал в город». Что готово сейчас (<see cref="Ways"/>), как применить
 /// (<see cref="Step"/>: закрыть окно NPC, встать, начать, стоять до конца подготовки) и чем кончилось (<see cref="Watch"/>, каждый снимок).
 /// Куда попали, судим только по месту перса. Не перенесло за <see cref="Wait"/> — неудача, что бы ей ни помешало (мог и потратиться);
 /// вторая подряд — способ отложен на <see cref="RefuseFor"/>. Попали не туда — тоже отложен. К одной цели — один перенос, пока до неё не
@@ -20,6 +20,9 @@ public sealed class PortalJump
 {
     /// <summary>Скилл бесплатный, но раз в час: быстрее обычного пути хотя бы на столько, с.</summary>
     public const float SkillGain = 60f;
+
+    /// <summary>То же у предмета «Портал в город»: тратится, но дешёвый.</summary>
+    public const float ScrollGain = 60f;
 
     /// <summary>От ожидаемого места ближе этого — попали куда ждали, м.</summary>
     public const float AtPlace = 30f;
@@ -31,6 +34,10 @@ public sealed class PortalJump
     public static readonly TimeSpan RefuseFor = TeleportRide.RefuseFor;
     public const int Tries = 2;
 
+    // Откат предмета переноса после применения. shortcut: считаем сами от своего последнего применения — в памяти он не найден;
+    // найдётся — читать оттуда. Рано — игра откажет, и это сочтётся неудачей
+    private static readonly TimeSpan ItemCooldown = TimeSpan.FromSeconds(30);
+
     // Встать и закрыть окно — дольше не ждём
     private static readonly TimeSpan PrepareLimit = TimeSpan.FromSeconds(10);
     // Место после переноса бывает не сразу верным (загрузка): «не туда» — только если и через столько не там
@@ -39,7 +46,8 @@ public sealed class PortalJump
     private static readonly TimeSpan StepGap = TimeSpan.FromSeconds(2);
 
     /// <summary>Применили и ждём.</summary>
-    private sealed record Sent(JumpChoice Choice, Position Goal, Position From, DateTime At)
+    /// <param name="Had">Сколько предметов этого способа было; у скилла — 0.</param>
+    private sealed record Sent(JumpChoice Choice, Position Goal, Position From, DateTime At, int Had)
     {
         /// <summary>Почему бросили (напали, цель сменилась); null — стоим и ждём.</summary>
         public string? Broken { get; init; }
@@ -57,6 +65,8 @@ public sealed class PortalJump
     private DateTime? _leapAt;
     private readonly Dictionary<JumpKind, (int Count, DateTime At)> _fails = [];
     private readonly Dictionary<JumpKind, DateTime> _off = [];
+    // Когда применили предмет
+    private DateTime _itemAt;
     // Куда уже прыгали и ещё не дошли
     private readonly List<Sent> _spent = [];
 
@@ -79,7 +89,7 @@ public sealed class PortalJump
     {
         later = null;
         var (walk, w) = (c.Settings.Walk, c.World);
-        if (!walk.PortalSkill || c.TownPoint is null || w.MapFolder != MapInfo.MainWorld
+        if (!(walk.PortalSkill || walk.PortalScroll) || c.TownPoint is null || w.MapFolder != MapInfo.MainWorld
             || _spent.Any(s => s.Goal.HorizontalDistanceTo(goal) < Trip.TeleportFrom))
             return [];
         // Прошлый перенос ещё может случиться: второй не начинаем
@@ -91,8 +101,17 @@ public sealed class PortalJump
 
         var ways = new List<JumpWay>();
         var skill = walk.PortalSkill && !Off(c, JumpKind.Skill) && SkillReady(c);
-        if (skill && c.TownPoint(w.Host.Position) is { } town && Far(town))
-            ways.Add(new JumpWay(JumpKind.Skill, "«Городской портал»", town, SkillGain));
+        var scroll = walk.PortalScroll && !Off(c, JumpKind.Scroll) && w.TownScrolls.Count > 0;
+        if (scroll && !ItemReady(c))
+            (scroll, later) = (false, _itemAt + ItemCooldown);
+        // Скилл — первым: поровну — он, предмет цел
+        if ((skill || scroll) && c.TownPoint(w.Host.Position) is { } town && Far(town))
+        {
+            if (skill)
+                ways.Add(new JumpWay(JumpKind.Skill, "Скилл «Городской портал»", town, SkillGain));
+            if (scroll)
+                ways.Add(new JumpWay(JumpKind.Scroll, "Предмет «Портал в город»", town, ScrollGain));
+        }
         return ways;
 
         bool Far(Position at) => w.Host.Position.HorizontalDistanceTo(at) >= Trip.TeleportFrom;
@@ -103,7 +122,12 @@ public sealed class PortalJump
     private static bool SkillReady(BrainContext c)
         => c.World.Skill(c.Skills.TownPortal) is { IsReady: true } skill && c.World.SkillShortage(skill) is null;
 
-    private static bool Ready(BrainContext c, JumpKind kind) => SkillReady(c);
+    private bool ItemReady(BrainContext c) => c.Now - _itemAt >= ItemCooldown;
+
+    // Чем тратим способ; у скилла — ничем
+    private static IReadOnlyList<InventoryItem> Items(BrainContext c, JumpKind kind) => kind == JumpKind.Scroll ? c.World.TownScrolls : [];
+
+    private bool Ready(BrainContext c, JumpKind kind) => kind == JumpKind.Skill ? SkillReady(c) : Items(c, kind).Count > 0 && ItemReady(c);
 
     /// <summary>
     /// Почему сейчас не начинать: бой, напали или рядом (в зоне агра с запасом) агрессивный моб — удар сорвёт подготовку, а откат может
@@ -150,9 +174,11 @@ public sealed class PortalJump
         {
             case SubmitStatus.Sent:
                 _action = action;
-                _sent = new Sent(_choice, _goal, c.World.Host.Position, c.Now);
+                _sent = new Sent(_choice, _goal, c.World.Host.Position, c.Now, Items(c, way.Kind).Sum(i => i.Count));
+                if (way.Kind != JumpKind.Skill)
+                    _itemAt = c.Now;
                 _leapAt = null;
-                c.Log.Info($"{way.Title}: начинаю в {At(c.World.Host.Position)}, жду в {At(way.At)}; прогноз ~{_choice.Seconds:0} с с переносом против ~{_choice.Usual:0} с без него{Left(c, way.Kind)}");
+                c.Log.Info($"{way.Title}: начинаю в {At(c.World.Host.Position)}, жду в {At(way.At)}; прогноз ~{_choice.Seconds:0} с с переносом против ~{_choice.Usual:0} с без него{Left(c, _sent)}");
                 return true;
             case SubmitStatus.Failed:
                 Count(c, way, "игра не приняла вызов");
@@ -163,9 +189,14 @@ public sealed class PortalJump
         }
     }
 
-    // Скилл — как кнопкой
+    // Скилл — как кнопкой, предмет — как двойным щелчком
     private static Func<GameControl, Calls.CallResult> Send(BrainContext c, JumpWay way)
     {
+        if (way.Kind == JumpKind.Scroll)
+        {
+            var item = c.World.TownScrolls[0];
+            return control => control.Calls.UseItem(item);
+        }
         var skill = c.Skills.TownPortal;
         return control => control.Calls.ApplySkill(skill, 0);
     }
@@ -245,11 +276,12 @@ public sealed class PortalJump
         var text = $"{way.Title}: перенесло за {(leap - sent.At).TotalSeconds:0.0} с из {At(sent.From)} в {At(c.World.Host.Position)}";
         _fails.Remove(way.Kind);
         if (off <= AtPlace)
-            c.Log.Info($"{text} — куда ждали{Broken(sent)}{Left(c, way.Kind)}");
+            c.Log.Info($"{text} — куда ждали{Broken(sent)}{Left(c, sent)}");
         else
         {
-            _off[way.Kind] = c.Now + RefuseFor;
-            c.Log.Warning($"{text}, а ждали в {At(way.At)}: промах {off:0} м{Broken(sent)}{Left(c, way.Kind)} — {RefuseFor.TotalMinutes:0} мин так не переношусь, путь решаю отсюда");
+            // Скилл и предмет ведут в один город: ошиблись в нём — не тратить и второй способ
+            _off[JumpKind.Skill] = _off[JumpKind.Scroll] = c.Now + RefuseFor;
+            c.Log.Warning($"{text}, а ждали в {At(way.At)}: промах {off:0} м{Broken(sent)}{Left(c, sent)} — {RefuseFor.TotalMinutes:0} мин в город не переношусь, путь решаю отсюда");
         }
         _spent.Add(sent);
         Arrivals++;
@@ -259,7 +291,7 @@ public sealed class PortalJump
     private void Failed(BrainContext c, Sent sent)
     {
         var cast = sent.Cast is { } seen ? $"каст видел с {(seen.First - sent.At).TotalSeconds:0.0} по {(seen.Last - sent.At).TotalSeconds:0.0} с" : "каста не видел";
-        Count(c, sent.Choice.Way, $"не перенесло за {(c.Now - sent.At).TotalSeconds:0} с ({(sent.Broken is { } why ? why + ", " : "")}{cast}), был в {At(sent.From)}, сейчас в {At(c.World.Host.Position)}");
+        Count(c, sent.Choice.Way, $"не перенесло за {(c.Now - sent.At).TotalSeconds:0} с ({(sent.Broken is { } why ? why + ", " : "")}{cast}), был в {At(sent.From)}, сейчас в {At(c.World.Host.Position)}{Left(c, sent)}");
         Clear();
     }
 
@@ -275,7 +307,7 @@ public sealed class PortalJump
             _off[way.Kind] = c.Now + RefuseFor;
             _fails.Remove(way.Kind);
         }
-        c.Log.Warning($"{way.Title}: {why}{Left(c, way.Kind)} — {(count >= Tries ? $"{count}-й раз подряд, {RefuseFor.TotalMinutes:0} мин так не переношусь" : "иду обычным путём, потом попробую ещё раз")}");
+        c.Log.Warning($"{way.Title}: {why} — {(count >= Tries ? $"{count}-й раз подряд, {RefuseFor.TotalMinutes:0} мин так не переношусь" : "иду обычным путём, потом попробую ещё раз")}");
     }
 
     // Дошли до цели, к которой прыгали, — к ней снова можно; заодно сверить прогноз
@@ -291,15 +323,16 @@ public sealed class PortalJump
     private static string Broken(Sent sent) => sent.Broken is { } why ? $" (хотя {why})" : "";
 
     // Чего осталось — чтобы по логу видеть, потратился ли при срыве
-    private static string Left(BrainContext c, JumpKind kind)
-        => c.World.Skill(c.Skills.TownPortal) is { IsReady: false } skill ? $"; откат скилла {TimeSpan.FromMilliseconds(skill.CooldownLeftMs):h\\:mm\\:ss}" : "; скилл не в откате";
+    private static string Left(BrainContext c, Sent sent)
+        => sent.Choice.Way.Kind != JumpKind.Skill ? $"; в сумке {Items(c, sent.Choice.Way.Kind).Sum(i => i.Count)} (было {sent.Had})"
+            : c.World.Skill(c.Skills.TownPortal) is { IsReady: false } skill ? $"; откат скилла {TimeSpan.FromMilliseconds(skill.CooldownLeftMs):h\\:mm\\:ss}" : "; скилл не в откате";
 
     private static string At(Position p) => $"({p.X:0}; {p.Y:0}; h {p.Height:0})";
 
     public void Reset()
     {
         Clear();
-        _last = null;
+        (_last, _itemAt) = (null, default);
         _fails.Clear();
         _off.Clear();
         _spent.Clear();

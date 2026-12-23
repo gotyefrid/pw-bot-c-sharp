@@ -1081,6 +1081,11 @@
             <StackPanel Visibility="{Binding CanJumpFar, Converter={StaticResource Visible}}">
               <CheckBox Style="{StaticResource Switch}" Content="Скилл «Городской портал»" IsChecked="{Binding Settings.Walk.PortalSkill}"
                         ToolTip="До дальней цели — сначала в ближайший город, если так быстрее хотя бы на минуту. Бесплатно, раз в час. В бою и рядом с агрессивными мобами не начинает" />
+              <DockPanel Style="{StaticResource SettingRow}">
+                <TextBlock DockPanel.Dock="Right" Style="{StaticResource Muted}" VerticalAlignment="Center" Text="{Binding TownScrollsLeft, StringFormat=в сумке {0}}" />
+                <CheckBox Style="{StaticResource Switch}" Content="Предмет «Портал в город»" IsChecked="{Binding Settings.Walk.PortalScroll}"
+                          ToolTip="То же предметом из сумки, когда скилл выключен или не готов: тратится одна штука за перенос" />
+              </DockPanel>
             </StackPanel>
             <DockPanel Style="{StaticResource SettingRow}">
               <TextBlock Text="Запас от агра, м" VerticalAlignment="Center"

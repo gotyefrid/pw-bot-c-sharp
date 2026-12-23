@@ -243,6 +243,9 @@ public sealed class PacketFormats
 
     /// <summary>Руны переноса (tid) — порядок: какую брать первой (обычная раньше идеальной). Пусто — нет.</summary>
     public List<uint> TeleportRunes { get; init; } = new();
+
+    /// <summary>Какие предметы — «Портал в город» (tid), по порядку, в котором тратить; пусто — не знаем.</summary>
+    public List<uint> TownScrolls { get; init; } = new();
 }
 
 /// <summary>

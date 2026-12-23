@@ -125,7 +125,7 @@ public sealed class PortalJumpTests
     }
 
     [Fact]
-    public void DefaultsAreOff() => Assert.False(new BotSettings().Walk.PortalSkill);
+    public void DefaultsAreOff() => Assert.False(new BotSettings().Walk is { PortalSkill: true } or { PortalScroll: true });
 
     [Theory]
     [InlineData("откат")]
@@ -311,6 +311,82 @@ public sealed class PortalJumpTests
         Land(Town);
         Tick(5);
         Assert.Contains(_actions.Calls.Skip(before), c => c.StartsWith("cast"));
+    }
+
+    private const uint ScrollTid = 2100;
+    private int Used => _actions.Calls.Count(c => c.StartsWith("use "));
+
+    private void Scrolls(int count)
+    {
+        _settings.Walk.PortalScroll = true;
+        _world.Scrolls.Add(ScrollTid);
+        _world.Bag.Add(new InventoryItem(5, ScrollTid, 9, count, null, null));
+    }
+
+    [Fact]
+    public void Scroll_SkillReady_SkillFirst()
+    {
+        Scrolls(3);
+        Begin();
+
+        Assert.Equal(0, Used);
+    }
+
+    [Fact]
+    public void Scroll_SkillOnCooldown_OneSpent()
+    {
+        Scrolls(3);
+        _world.SetCooldown(Portal, 60_000);
+        Tick(10);
+        Assert.Equal((0, 1), (Casts, Used));
+
+        _world.Consume(5);
+        Land(Town);
+        Assert.True(Logged("в сумке 2 (было 3)"));
+        Tick(60);
+        Assert.Equal(1, Used);
+    }
+
+    [Fact]
+    public void Scroll_Off_NotSpent()
+    {
+        Scrolls(3);
+        _settings.Walk.PortalScroll = false;
+        _world.SetCooldown(Portal, 60_000);
+        Tick(60);
+
+        Assert.Equal((0, 0), (Casts, Used));
+    }
+
+    [Fact]
+    public void Scroll_NotMoved_SecondAfterCooldown_NoThird()
+    {
+        Scrolls(5);
+        _settings.Walk.PortalSkill = false;
+        Tick(3);
+        Assert.Equal(1, Used);
+        // Срок вышел на 20 с, откат предмета — 30 с: пока своим ходом
+        Tick(23);
+        Assert.Equal(1, Used);
+        Assert.StartsWith("drive (5000,0", LastDrive);
+        Tick(10);
+        Assert.Equal(2, Used);
+        Tick(25 * 60);
+        Assert.Equal(2, Used);
+    }
+
+    [Fact]
+    public void WrongTown_ScrollIsOffToo()
+    {
+        Scrolls(5);
+        Begin();
+        _world.SetCooldown(Portal, 3_600_000);
+        _world.Position = new Position(-3000, 0, 0);
+        Tick(5);
+        _walker.Goal = new Position(8000, 0, 0);
+        Tick(60);
+
+        Assert.Equal(0, Used);
     }
 
     [Fact]

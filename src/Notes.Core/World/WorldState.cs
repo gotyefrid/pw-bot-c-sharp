@@ -204,6 +204,9 @@ public sealed record WorldState(
     /// <summary>Руны переноса в сумке — в порядке профиля (обычная раньше идеальной); пусто — нет или не найдены для сервера.</summary>
     public IReadOnlyList<InventoryItem> TeleportRunes { get; init; } = [];
 
+    /// <summary>«Портал в город» в сумке (<c>packets.townScrolls</c> профиля, по порядку); нет или сервер не проверен — пусто.</summary>
+    public IReadOnlyList<InventoryItem> TownScrolls { get; init; } = [];
+
     /// <summary>
     /// Основная вкладка банка. null — не читали (не просили, см. <see cref="WorldRequests"/>, или банка в профиле нет); пусто при
     /// <see cref="BankSlots"/> = 0 — клиент ещё не получил банк от сервера (его открывают первый раз за вход).

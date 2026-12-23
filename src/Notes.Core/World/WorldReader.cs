@@ -161,6 +161,7 @@ public sealed class WorldReader
             Waypoints = _teleports.All(),
             OpenWaypoints = ReadOpenWaypoints(host.Address),
             TeleportRunes = _p.Packets.TeleportRunes.SelectMany(t => inventory.Where(i => i.Tid == t)).ToList(),
+            TownScrolls = _p.Packets.TownScrolls.SelectMany(t => inventory.Where(i => i.Tid == t)).ToList(),
             Bank = bank,
             BankSlots = bankSlots,
             Quests = Requests.Quests ? ReadQuests() : null,

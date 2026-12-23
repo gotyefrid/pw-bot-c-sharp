@@ -1061,6 +1061,10 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     /// <summary>Переносы в дальнем пути — только у сервера, где известно, куда ведёт портал в город.</summary>
     public bool CanJumpFar => _profile.Data.GameFiles.TownAreas.Length > 0;
 
+    /// <summary>Сколько «Порталов в город» в сумке.</summary>
+    public int TownScrollsLeft { get => _townScrollsLeft; private set => SetProperty(ref _townScrollsLeft, value); }
+    private int _townScrollsLeft;
+
     /// <summary>
     /// Любая правка настройки (привязкой — сообщают сами настройки, из кода — так же или явным вызовом): через 0,5 с после
     /// последней — сохранить файл и отдать копию работающему боту. Поле не переписывается на ходу (иначе «1» по дороге к «100»
@@ -1528,6 +1532,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
             _connection.Requests.Quests = true;
         else if (_connection.Bot is null)
             _connection.Requests.Quests = false;
+        TownScrollsLeft = w.TownScrolls.Sum(i => i.Count);
         Pets.Observe(w);
         Potions.Observe(w, _connection.Bot?.Brain.Part<IPotionFallback>());
         Develop.Observe(w);
