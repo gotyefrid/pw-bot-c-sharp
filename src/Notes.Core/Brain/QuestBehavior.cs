@@ -67,12 +67,6 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
 
     /// <summary>Изготовление у NPC проверено на сервере (номер услуги есть в профиле): без него камни только покупаются.</summary>
     public bool CanMake { get; init; }
-
-    /// <summary>
-    /// Что сейчас с добычей камней строки (<see cref="StoneSupplyBehavior"/>): номер варианта → «иду к торговцу», «нужно 71 550
-    /// монет, есть 40 000»; заметка строки очереди берёт её вместо «не хватает». Один мозг — один поток.
-    /// </summary>
-    public Dictionary<int, string> StoneNotes { get; } = [];
 }
 
 /// <summary>
@@ -324,7 +318,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     /// <param name="team">Табло заданий: бот кладёт туда свои факты каждый ход (<see cref="QuestFacts"/>); null — не кладёт.</param>
     /// <param name="groups">Составы групп: с ними — в лог прикидка общего шага своей группы (<see cref="TeamPlanner"/>); ходит бот, как одиночка.</param>
     public QuestBehavior(QuestGuide guide, TeamBoard? team = null, GroupBoard? groups = null)
-        => (_guide, _team, _groups) = (guide, team, groups);
+        => (_guide, _team, _groups, _stones) = (guide, team, groups, new StoneErrand(guide));
 
     public string Name => "задания";
     public string? Status { get; private set; }
@@ -338,7 +332,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     /// <summary>
     /// Свой разговор с NPC (взять, сдать, шаги после сдачи) или ждём на месте задания: окно NPC — наше, его не трогают.
     /// </summary>
-    public string? InMiddle => _stage != Stage.Idle ? "говорю с NPC"
+    public string? InMiddle => _stones.Talking ? "добываю камни" : _stage != Stage.Idle ? "говорю с NPC"
         : _zoneWait is { Kind: QuestStepKind.Do } ? "жду на месте задания" : null;
 
     public bool Tick(BrainContext c)
@@ -370,6 +364,12 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         Status = null;
         c.RoomWanted = 0;
         c.Executor.Control.Requests.Quests = true;
+        // Начатый разговор за камнями — до конца, потом следующий шаг
+        if (_stones.Continue(c))
+        {
+            Status = _stones.Status;
+            return true;
+        }
         var quests = c.World.Quests;
         if (quests is null)
         {
@@ -389,6 +389,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         if (_zoneWait is { } waiting && waiting.Journal != Journal(quests))
             Counted(c, quests, waiting.Kind, waiting.Quest);
         var plan = Plan(c, quests);
+        Stones(c, plan, quests);
         var task = Team(c, plan);
         if (c.StopReason is not null)
             return true;
@@ -452,6 +453,13 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         if (step.Place is { NoDoor: true } closed)
             return StopOrStuck(c, step.Quest, $"Задание {QuestPlanner.Title(step.Quest)}: {NoDoor(closed)}, других дел нет — останавливаюсь", NoDoor(closed));
 
+        if (StonesFor(c, step) is { } job)
+        {
+            var going = _stones.Go(c, job);
+            Status = _stones.Status ?? "камни: ищу другого NPC";
+            return going;
+        }
+
         var quest = step.Quest;
         switch (step.Kind)
         {
@@ -500,8 +508,6 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             (_journal, _offers, _plan) = (journal, null, null);
         if (progress != _progress)
             (_progress, _plan) = (progress, null);
-        if (PreparedArrived(c))
-            (_offers, _plan) = (null, null);
         // Перс перешёл на другую карту — места с неё другие: план заново
         if (c.World.MapFolder != _planMap)
             (_planMap, _plan) = (c.World.MapFolder, null);
@@ -588,7 +594,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
                 return null;
             }
             step = firsts.FirstOrDefault(s => s.Kind != QuestStepKind.Wait && (s.Kind == QuestStepKind.Take || Taken(c, s.Quest)) && !Excluded(c, s)
-                                              && !(s.Kind == QuestStepKind.TurnIn && _blocked.ContainsKey(s.Quest.Id)) && !QueueStuck(c, s.Quest));
+                                              && !(s.Kind == QuestStepKind.TurnIn && _blocked.ContainsKey(s.Quest.Id)) && !QueueStuck(c, s.Quest)
+                                              && !WaitsStones(c, s.Quest));
         }
 
         if (step is not null && (step.Kind, step.Quest.Id) != _current)
@@ -606,7 +613,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private List<QuestPlanStep> Ready(BrainContext c, QuestPlan plan) => Firsts(plan).Where(s => CanDo(c, s)).ToList();
 
     // Задание ещё не в журнале (придёт само после сдачи прошлого) — его цель и сдачу не делаем
-    private bool CanDo(BrainContext c, QuestPlanStep s) => s.Place is not { NoDoor: true } && !(_queueRun is not null && QueueStuck(c, s.Quest)) && s.Kind switch
+    private bool CanDo(BrainContext c, QuestPlanStep s) => s.Place is not { NoDoor: true } && !(_queueRun is not null && QueueStuck(c, s.Quest)) && !WaitsStones(c, s.Quest) && s.Kind switch
     {
         QuestStepKind.Take when s.Place is { Kind: QuestPlaceKind.Delivery } zone => zone.At is not null && !_refused.ContainsKey(s.Quest.Id),
         QuestStepKind.Take => NpcKnown(c, (_options.TryGetValue(s.Quest.Id, out var option) ? option : s.Quest).GiverNpc) && !Later(c, s.Quest.Id),
@@ -1703,10 +1710,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private List<QuestInfo> Offers(BrainContext c)
     {
         var refused = new List<(QuestInfo Quest, uint Code)>();
-        // Подготовленные квесты: сначала ответ игры «можно взять», потом сумка — сегодня недоступный квест камней не просит
-        _preparedWhy.Clear();
         var takeable = (QuestOffers.Takeable(c.World, c.Executor.Control.Calls.QuestChecks, c.Settings.Quests, out var problem, refused,
-            _queueRun is null ? null : QueueOffers(c)) ?? []).Where(q => PreparedReady(c, q.Id)).ToList();
+            _queueRun is null ? null : QueueOffers(c)) ?? []).ToList();
         if (problem is not null)
             c.Say("quest-check", $"Проверка «можно взять» не вышла ({problem}) — беру из списка игры", LogLevel.Warning, 60);
         // Что не даёт сама игра — по причинам; служебные без названия и уже взятые не показываем
@@ -2152,6 +2157,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
+        if (_stones.OnOutcome(c, outcome))
+            return;
         if (outcome.Action is GatherAction gather)
             Dug(c, gather, outcome);
         // Водитель не довёл: место — больше не идём; ресурс, к которому шли, — не берём. Отказал полёт, а перс в воздухе — к цели
@@ -2271,6 +2278,9 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         _blocked.Clear();
         _turnInRefused.Clear();
         (Status, _doing) = (null, null);
+        _stones.Reset();
+        _stoneJobs.Clear();
+        _preparedWhy.Clear();
         QueueReset();
     }
 }

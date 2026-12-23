@@ -19,7 +19,7 @@ namespace Notes.Tests.Brain;
 /// Добыча камней до взятия подготовленного квеста: купить у торговца, изготовить у алхимика, потом взять. Продолжение —
 /// от сумки, три неудачи подряд — стоп строки до следующего «Старт».
 /// </summary>
-public class StoneSupplyBehaviorTests
+public class StoneErrandTests
 {
     private const uint Elder = 2206, Low = 5292, High = 5293, Top = 5294;
     private const int Quest = 50, Quest41 = 51, VendorTid = 2001, MakerTid = 3001;
@@ -50,7 +50,7 @@ public class StoneSupplyBehaviorTests
         public void Write(LogEntry entry) => entries.Add(entry);
     }
 
-    public StoneSupplyBehaviorTests()
+    public StoneErrandTests()
     {
         _settings.Pet.Enabled = false;
         _settings.Potions.MpPercent = 0;

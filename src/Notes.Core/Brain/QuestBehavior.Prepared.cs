@@ -8,11 +8,14 @@ using Notes.Core.World;
 namespace Notes.Core.Brain;
 
 // Подготовленные квесты (QuestGuide.Prepared), пока только без группы: та же очередь и тот же движок, перед взятием — вариант по уровню и
-// предметы в сумке. Не хватает — не берём и пишем, чего (заметка строки, итог очереди); это ожидание, а не «строка застряла»
+// предметы в сумке. Не хватает — добываем сами (StoneErrand), нельзя — ждём и пишем почему (заметка строки, итог очереди), ход у
+// следующих строк; это ожидание, а не «строка застряла»
 public sealed partial class QuestBehavior
 {
-    // Почему подготовленный квест сейчас не взять — по номеру (заметка строки); пересчитывается перед каждым взятием
+    // Почему вариант ждёт предметов — по номеру (заметка строки) и что добыть; каждый ход заново: появились деньги — оживает сам
     private readonly Dictionary<int, string> _preparedWhy = [];
+    private readonly List<StoneErrand.Job> _stoneJobs = [];
+    private readonly StoneErrand _stones;
 
     private PreparedQuest? PreparedOf(BrainContext c, int id)
         => GroupKey(c).Length > 0 ? null : _guide.Prepared.FirstOrDefault(q => q.VariantOf(id) is not null);
@@ -51,19 +54,50 @@ public sealed partial class QuestBehavior
         return null;
     }
 
-    // Проверка перед взятием — одна, после ответа игры «можно взять»: предметы в сумке (PreparedQuests.Items — список «есть / нужно»). Нет — не берём, почему — в заметку строки
-    private bool PreparedReady(BrainContext c, int id)
+    // Кому из вариантов строк не хватает предметов: добывать можно (_stoneJobs) или ждать (_preparedWhy). Варианты строки — взятые, пока
+    // их часть просит предметы (отдал торговцу — ждём награду, не докупаем), и тот, который игра даёт взять
+    private void Stones(BrainContext c, QuestPlan plan, IReadOnlyList<QuestInfo> journal)
     {
-        // Взятый (камни могли уже уйти торговцу) — не проверяем
-        if (PreparedOf(c, id) is not { } quest || PreparedQuests.Taken(quest, c.World.Quests).Contains(id))
-            return true;
-        if (PreparedQuests.Items(quest, id, c.World).Where(i => i.Missing).ToList() is { Count: > 0 } lack)
-            _preparedWhy[id] = _guide.StoneNotes.TryGetValue(id, out var supply) ? supply
-                : "не хватает: " + string.Join(", ", lack.Select(i => _guide.ItemName?.Invoke(i.Tid) ?? $"предмет {i.Tid}"));
-        return !_preparedWhy.ContainsKey(id);
+        _preparedWhy.Clear();
+        _stoneJobs.Clear();
+        foreach (var row in _queueRun?.Rows ?? [])
+        {
+            if (PreparedOf(c, row.Row.Id) is not { } quest)
+                continue;
+            var taken = PreparedQuests.Taken(quest, journal);
+            var (active, missing) = (new List<int>(), new List<int>());
+            foreach (var id in row.Pending)
+            {
+                if (taken.Contains(id) ? !PreparedQuests.Asks(quest, id, journal) : plan.Steps.All(s => s.Kind != QuestStepKind.Take || s.Quest.Id != id))
+                    continue;
+                var lacks = PreparedQuests.Items(quest, id, c.World).Any(i => i.Missing);
+                // Застрявшему не добываем, но лежащее ему бережём
+                if (lacks && _queueRun!.Queue.IsStuck(id, c.Now))
+                    continue;
+                if (lacks || taken.Contains(id) || active.Count > 0)
+                    active.Add(id);
+                if (lacks)
+                    missing.Add(id);
+            }
+            if (missing.Count == 0)
+                continue;
+            if (_stones.Plan(c, quest, active, _preparedWhy) is { } job)
+                _stoneJobs.Add(job);
+            foreach (var id in missing)
+                if (_stoneJobs.Any(j => j.Ids.Contains(id)))
+                    _preparedWhy.Remove(id);
+                else if (!_preparedWhy.ContainsKey(id))
+                    _preparedWhy[id] = "не хватает: " + string.Join(", ", PreparedQuests.Items(quest, id, c.World).Where(i => i.Missing)
+                        .Select(i => _guide.ItemName?.Invoke(i.Tid) ?? $"предмет {i.Tid}"));
+        }
     }
 
-    // Не хватало предметов, а теперь все в сумке (добыл сам, положил игрок) — «можно взять» спросить заново: ответ «не хватает» запомнен
-    private bool PreparedArrived(BrainContext c)
-        => _preparedWhy.Keys.Any(id => PreparedOf(c, id) is { } quest && PreparedQuests.Items(quest, id, c.World).All(i => !i.Missing));
+    // Задание — вариант (или его часть), который ждёт предметов: его шаг не делаем
+    private bool WaitsStones(BrainContext c, QuestInfo quest)
+        => _preparedWhy.Count > 0 && QueueLink(c, quest) is { } link && _preparedWhy.ContainsKey(link);
+
+    // Для шага взять или отдать сначала добыть камни; null — всё есть
+    private StoneErrand.Job? StonesFor(BrainContext c, QuestPlanStep step)
+        => _stoneJobs.Count > 0 && step.Kind is QuestStepKind.Take or QuestStepKind.Do && QueueLink(c, step.Quest) is { } link
+            ? _stoneJobs.FirstOrDefault(j => j.Ids.Contains(link)) : null;
 }

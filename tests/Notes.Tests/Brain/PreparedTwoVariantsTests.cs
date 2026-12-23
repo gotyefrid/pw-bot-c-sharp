@@ -20,7 +20,7 @@ namespace Notes.Tests.Brain;
 /// </summary>
 public class PreparedTwoVariantsTests
 {
-    private const int VendorTid = 4445, MakerTid = 6637, GiverTid = 12970, TraderTid = 4447;
+    private const int VendorTid = 4445, MakerTid = 6637, GiverTid = 12970, TraderTid = 4447, FarTid = 5000;
     private static readonly PreparedQuest Jade = PreparedQuests.Embedded.For("comeback146").Single(q => q.Key == "jade");
 
     private readonly FakeWorld _world = new() { BagSlots = 30, Money = 3000000, Quests = [], AvailableQuests = [], NpcDialogOpen = false };
@@ -32,6 +32,11 @@ public class PreparedTwoVariantsTests
     private string? _stopped;
     private IBotRunner? _brain;
     private int _seen;
+    // Обычные задания «поговорить» в очереди вокруг «Яшмы»
+    private const int Before = 1200, After = 1201;
+    private bool _ordinary;
+    // Строки «Яшмы» нет
+    private bool _noJade;
     // Часть, которую торговец не принимает
     private int _refusedPart;
 
@@ -45,6 +50,7 @@ public class PreparedTwoVariantsTests
         Npc(MakerTid, 40);
         Npc(TraderTid, 60);
         Npc(GiverTid, 80);
+        Npc(FarTid, -300);
     }
 
     private void Npc(int tid, float x) => _world.Npcs.Add(
@@ -55,8 +61,11 @@ public class PreparedTwoVariantsTests
     private static QuestInfo Give(int id) => new(id + 1, $"Отдать {id}", id, QuestGoals.Collect, TraderTid, [], Jade.VariantOf(id)!.Items.Select(t => new QuestTarget(t, 1, null)).ToList());
     private static QuestInfo Reward(int id) => new(id + 2, $"Награда {id}", id, QuestGoals.Instant, GiverTid, [], []);
 
+    private static QuestInfo Talk(int id) => new(id, $"Поговорить {id}", 0, QuestGoals.Talk, id == After ? FarTid : (uint)GiverTid, [], []) { GiverNpc = id == After ? FarTid : (uint)GiverTid };
+
     private static QuestCard? Card(int id)
-        => Jade.VariantOf(id) is not null ? new QuestCard(Top(id)) { ByNpc = true, Frequency = 1, RecordsDone = false }
+        => id is Before or After ? new QuestCard(Talk(id)) { ByNpc = true }
+            : Jade.VariantOf(id) is not null ? new QuestCard(Top(id)) { ByNpc = true, Frequency = 1, RecordsDone = false }
             : Jade.VariantOf(id - 1) is not null ? new QuestCard(Give(id - 1)) { ByNpc = true }
             : Jade.VariantOf(id - 2) is not null ? new QuestCard(Reward(id - 2)) { ByNpc = true, WaitSeconds = 600 } : null;
 
@@ -68,12 +77,17 @@ public class PreparedTwoVariantsTests
                 return _brain;
             var vendor = new Vendor(VendorTid, "Торговец", new Position(20, 0, 0),
                 Jade.Craft!.Chains.Select((c, i) => new ShopGood(2, "III", i, 72 + i, c.Tids[0], "яшма")).ToList()) { Service = 2673 };
+            if (_ordinary)
+                _queue.Add(Before, false, r => [r.Id], i => $"{i}");
             // Строка одна, номером любого уровня
-            _queue.Add(Jade.Ids.First(), false, r => [r.Id], i => $"{i}");
+            if (!_noJade)
+                _queue.Add(Jade.Ids.First(), false, r => [r.Id], i => $"{i}");
+            if (_ordinary)
+                _queue.Add(After, false, r => [r.Id], i => $"{i}");
             _brain = BotModes.Create(BotMode.LevelUp,
                 new ActionRunner(new GameControl(_actions, requests: new WorldRequests(), driver: new FakeDriver(_actions, _world) { Teleport = true }), NullLogger.Instance),
                 new ClassSkills(), _settings, NullLogger.Instance, random: new Random(1),
-                quests: new QuestGuide(new GuidePoints(new Dictionary<int, List<Position>> { [GiverTid] = [new Position(80, 0, 0)], [TraderTid] = [new Position(60, 0, 0)] }))
+                quests: new QuestGuide(new GuidePoints(new Dictionary<int, List<Position>> { [GiverTid] = [new Position(80, 0, 0)], [TraderTid] = [new Position(60, 0, 0)], [FarTid] = [new Position(-300, 0, 0)] }))
                 {
                     Card = Card, Queue = _queue, Prepared = [Jade], CanMake = true,
                     Makers = (_, _) => [new ServiceNpc(MakerTid, "Алхимик", new Position(40, 0, 0))],
@@ -128,7 +142,7 @@ public class PreparedTwoVariantsTests
             _actions.QuestCheckAnswers[other] = 8;
         _actions.QuestCheckAnswers[id] = Taken(id) ? 3u : _doneToday.Contains(id) ? 21u
             : Jade.Ids.Any(x => Conflict(x) && (Taken(x) || _doneToday.Contains(x))) ? 23u : 0u;
-        _world.AvailableQuests = [Top(id)];
+        _world.AvailableQuests = [Top(id), .. _ordinary ? new[] { Talk(Before), Talk(After) } : []];
     }
 
     private void Server()
@@ -156,12 +170,22 @@ public class PreparedTwoVariantsTests
                     break;
                 case "accept-task":
                     var id = int.Parse(call[1]);
+                    if (id is Before or After)
+                    {
+                        _world.Quests = [.. _world.Quests!, Talk(id) with { TakenAt = Now }];
+                        break;
+                    }
                     Assert.Equal(0u, _actions.QuestCheckAnswers[id]);
                     _doneToday.Add(id);
                     _world.Quests = [.. _world.Quests!, Top(id), Give(id) with { TakenAt = Now }];
                     break;
                 case "return-task":
                     var part = int.Parse(call[1]);
+                    if (part is Before or After)
+                    {
+                        _world.Quests = _world.Quests!.Where(q => q.Id != part).ToList();
+                        break;
+                    }
                     if (part == _refusedPart)
                         break;
                     if (Jade.VariantOf(part - 1) is { } given)
@@ -193,6 +217,60 @@ public class PreparedTwoVariantsTests
     private int Bought => (3000000 - (int)_world.Money!) / 530;
     private bool Accepted(int level) => _actions.Calls.Any(c => c.StartsWith($"accept-task {IdAt(level)}"));
     private bool Returned(int id) => _actions.Calls.Any(c => c.StartsWith($"return-task {id}"));
+
+    private int At(string call) => _actions.Calls.FindIndex(c => c.StartsWith(call));
+
+    // «Яшма» между двумя обычными: камни — только когда до неё дошла очередь, 10 минут отданы третьей строке, потом награда
+    [Fact]
+    public void Order_StonesAfterFirstRow_WaitGivenToThird()
+    {
+        _world.Level = 40;
+        _ordinary = true;
+
+        Run();
+
+        var (reward, stones) = (At($"return-task {IdAt(40) + 2}"), At($"return-task {IdAt(40) + 1}"));
+        Assert.InRange(At("buy"), At($"return-task {Before}"), stones);
+        Assert.InRange(At($"return-task {After}"), stones, reward);
+        Assert.Empty(_queue.State.Rows);
+        Assert.Single(Calls("buy"));
+    }
+
+    // Денег нет: причина у строки, ход у следующей; появились — оживает сама
+    [Fact]
+    public void NoMoney_NextRowGoes_ThenComesAlive()
+    {
+        _world.Level = 40;
+        _ordinary = true;
+        _world.Money = 100;
+        string? note = null;
+
+        Run(() =>
+        {
+            note ??= _queue.Notes.Values.FirstOrDefault(n => n.Contains("монет"));
+            return _actions.Calls.Any(c => c.StartsWith($"accept-task {After}"));
+        });
+        Assert.Empty(Calls("buy"));
+        Assert.Equal("нужно 2 650 монет, есть 100", note);
+        _world.Money = 3000000;
+        Run();
+
+        Assert.True(Returned(IdAt(40) + 2));
+    }
+
+    // Квеста нет в очереди — ни покупки, ни взятия
+    [Fact]
+    public void NotInQueue_NothingBoughtOrTaken()
+    {
+        _world.Level = 40;
+        (_ordinary, _noJade) = (true, true);
+
+        Run();
+
+        Assert.True(Returned(After));
+        Assert.Empty(Calls("buy"));
+        Assert.False(Accepted(40));
+    }
 
     // Соседние уровни вместе нельзя: доделывает старый своими камнями, потом берёт и делает новый
     [Theory]

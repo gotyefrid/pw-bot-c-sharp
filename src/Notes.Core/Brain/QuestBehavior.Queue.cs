@@ -457,7 +457,7 @@ public sealed partial class QuestBehavior
         foreach (var (row, path, pending) in run.Rows.Where(r => r.Pending.Count > 0 && !notes.ContainsKey(r.Row.Id)))
         {
             var quest = PreparedOf(c, row.Id);
-            if (pending.Any(id => planned.Contains(id) && !(quest is not null && run.Queue.IsStuck(id, c.Now))))
+            if (pending.Any(id => planned.Contains(id) && !_preparedWhy.ContainsKey(id) && !(quest is not null && run.Queue.IsStuck(id, c.Now))))
                 continue;
             // У подготовленного квеста звенья независимы (уровень прошлый и нынешний): почему ждёт каждое
             notes[row.Id] = quest is not null && pending.Count > 1
