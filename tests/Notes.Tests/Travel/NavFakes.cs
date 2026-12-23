@@ -54,7 +54,8 @@ internal sealed class NavProbe
             maxTiles = 1 << 14,
             maxObstacles = 16,
         };
-        var byTile = NavMap.ByTile(grid, links ?? []).ToDictionary(g => g.Key, g => g.ToList());
+        var byTile = new Dictionary<(int X, int Y), IReadOnlyList<NavLink>>();
+        NavMap.AddLinks(byTile, grid, (links ?? []).ToList());
         var cache = new DtTileCache(options, NavTileBuilder.Storage, _mesh, DtTileCacheCompressorFactory.Shared.Create(0), new NavMap.WalkFlags(byTile));
         foreach (var layer in tiles.SelectMany(t => t.Layers))
             cache.BuildNavMeshTile(cache.AddTile(layer, 0));

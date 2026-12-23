@@ -408,6 +408,7 @@ namespace DotRecast.Detour
             DtMeshHeader header = new DtMeshHeader();
             float[] navVerts = new float[3 * totVertCount];
             DtPoly[] navPolys = new DtPoly[totPolyCount];
+            int[] noNeighbours = new int[nvp]; // Notes: один на переходы куска
             DtPolyDetail[] navDMeshes = new DtPolyDetail[option.polyCount];
             float[] navDVerts = new float[3 * uniqueDetailVertCount];
             int[] navDTris = new int[4 * detailTriCount];
@@ -515,7 +516,7 @@ namespace DotRecast.Detour
                 // Only store connections which start from this tile.
                 if (offMeshConClass[i * 2 + 0] == 0xff)
                 {
-                    DtPoly p = new DtPoly(offMeshPolyBase + n, nvp);
+                    DtPoly p = new DtPoly(offMeshPolyBase + n, nvp, noNeighbours);
                     navPolys[offMeshPolyBase + n] = p;
                     p.vertCount = 2;
                     p.verts[0] = offMeshVertsBase + n * 2;

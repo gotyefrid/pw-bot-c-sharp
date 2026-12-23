@@ -148,8 +148,9 @@ public sealed class NavMap : IDriveMap, IDisposable
     // каждой перестройки куска оно уходит) и до какого времени; читает фильтр поиска — в том же потоке-владельце
     private readonly List<(NavLink Link, DateTime Until)> _banned = new();
     private readonly List<TaskCompletionSource<bool>> _settleWaiters = new();
-    // Переходы загруженных частей по кускам их начала: подаются в кусок при каждой его (пере)стройке (WalkFlags)
-    private readonly Dictionary<(int X, int Y), List<NavLink>> _links = new();
+    // Переходы загруженных частей по кускам их начала: подаются в кусок при каждой его (пере)стройке (WalkFlags). Списки — куски массива
+    // самой части (AddLinks), общие у сеток процесса: не менять
+    private readonly Dictionary<(int X, int Y), IReadOnlyList<NavLink>> _links = new();
     private readonly long[] _rayPath = new long[MaxPolys];
     // Коридор и прямой путь поиска: поиск идёт только в потоке-владельце и один за раз — массивы (до 114 КБ) переиспользуются
     private readonly long[] _corridor = new long[MaxPolys];
@@ -593,13 +594,7 @@ public sealed class NavMap : IDriveMap, IDisposable
                 return;
             }
             // Переходы — до кусков части: каждый кусок получит свои при (пере)стройке
-            foreach (var tile in ByTile(_grid, part.Data.Links))
-            {
-                if (!_links.TryGetValue(tile.Key, out var list))
-                    _links[tile.Key] = list = new List<NavLink>();
-                list.AddRange(tile);
-                part.LinkTiles.Add(tile.Key);
-            }
+            part.LinkTiles.AddRange(AddLinks(_links, _grid, part.Data.Links));
         }
         var tiles = part.Data.Tiles;
         while (part.Tile < tiles.Count && clock.ElapsedMilliseconds < _options.SliceMs)
@@ -1304,16 +1299,33 @@ public sealed class NavMap : IDriveMap, IDisposable
         public readonly List<(int X, int Y)> LinkTiles = new();
     }
 
-    /// <summary>Переходы по кускам сетки, где их начало (там их хранит Detour).</summary>
-    internal static IEnumerable<IGrouping<(int X, int Y), NavLink>> ByTile(NavGrid grid, IEnumerable<NavLink> links)
-        => links.GroupBy(l => ((int)Math.Floor((l.FromX - grid.OriginX) / grid.Settings.TileSize),
-            (int)Math.Floor((l.FromY - grid.OriginY) / grid.Settings.TileSize)));
+    /// <summary>
+    /// Разложить переходы по кускам сетки, где их начало (там их хранит Detour); куда попали. В складе переходы куска идут подряд — список
+    /// куска не копия, а отрезок массива части (переходов сотни тысяч); вразнобой — склеиваются.
+    /// </summary>
+    internal static HashSet<(int X, int Y)> AddLinks(Dictionary<(int X, int Y), IReadOnlyList<NavLink>> to, NavGrid grid, IReadOnlyList<NavLink> links)
+    {
+        (int, int) TileOf(NavLink l) => ((int)Math.Floor((l.FromX - grid.OriginX) / grid.Settings.TileSize),
+            (int)Math.Floor((l.FromY - grid.OriginY) / grid.Settings.TileSize));
+        var all = links as NavLink[] ?? links.ToArray();
+        var tiles = new HashSet<(int, int)>();
+        for (int start = 0, end; start < all.Length; start = end)
+        {
+            var tile = TileOf(all[start]);
+            for (end = start + 1; end < all.Length && TileOf(all[end]) == tile;)
+                end++;
+            var run = new ArraySegment<NavLink>(all, start, end - start);
+            to[tile] = to.TryGetValue(tile, out var have) ? [.. have, .. run] : run;
+            tiles.Add(tile);
+        }
+        return tiles;
+    }
 
     /// <summary>
     /// Все многоугольники — «ходить»: что пропускать — решает фильтр по виду пола. Переходы куска — в каждый его слой (односторонние;
     /// вид пола — вид перехода, флаги — признаки, номер — место в списке куска): Detour оставит их в слое, где нашлось начало.
     /// </summary>
-    internal sealed class WalkFlags(Dictionary<(int X, int Y), List<NavLink>> links) : IDtTileCacheMeshProcess
+    internal sealed class WalkFlags(Dictionary<(int X, int Y), IReadOnlyList<NavLink>> links) : IDtTileCacheMeshProcess
     {
         public void Process(DtNavMeshCreateParams option)
         {

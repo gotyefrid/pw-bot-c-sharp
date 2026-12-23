@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using DotRecast.Core.Numerics;
 using DotRecast.Detour;
 using Notes.Core.Travel;
 using Notes.Core.World;
@@ -70,21 +71,65 @@ public class NavSharedTests
         {
             Interlocked.Increment(ref builds);
             Thread.Sleep(20);
-            return new DtMeshData { header = new DtMeshHeader { offMeshConCount = 1 }, polys = [new DtPoly(0, 6)], verts = [1, 2, 3] };
+            return LinkTile();
         }
         var link = new NavLink(NavLinkKind.Descent, 1, 2, 3, 4, 5, 6, 0.5f);
         var copies = new DtMeshData?[6];
         Parallel.For(0, copies.Length, i => copies[i] = NavShared.Mesh(layer, Settings, [link], Build));
         Assert.Equal(1, builds);
-        // Связи и концы переходов — свои
+        // Связи и концы переходов — свои; сдвинул хозяин конец перехода к своей сетке — в новой копии он снова на месте
         copies[0]!.polys[0].firstLink = 77;
         copies[0]!.verts[0] = 77;
         Assert.All(copies.Skip(1), c => Assert.Equal((0, 1f), (c!.polys[0].firstLink, c.verts[0])));
+        foreach (var c in copies)
+            c!.verts[4] = 77;
+        Assert.Equal([1, 2, 3, 4, 5, 6], NavShared.Mesh(layer, Settings, [link], Build)!.verts);
+        Assert.Equal(1, builds);
 
         NavShared.Mesh(layer, Settings, [], Build);
         NavShared.Mesh(layer, Settings with { AgentHeight = 1 }, [link], Build);
         Assert.Equal(3, builds);
         Assert.Null(NavShared.Mesh(new byte[4], Settings, [], () => null));
+        GC.KeepAlive(copies);
+    }
+
+    // Кусок с одним переходом (1; 2; 3) → (4; 5; 6)
+    private static DtMeshData LinkTile()
+    {
+        var poly = new DtPoly(0, 6);
+        poly.verts[1] = 1;
+        return new DtMeshData
+        {
+            header = new DtMeshHeader { offMeshConCount = 1 },
+            polys = [poly],
+            verts = [1, 2, 3, 4, 5, 6],
+            offMeshCons = [new DtOffMeshConnection { pos = [new RcVec3f(1, 2, 3), new RcVec3f(4, 5, 6)] }],
+        };
+    }
+
+    [Fact]
+    public void OnlyOwnerGetsBuiltTileItselfAndItIsForgottenWithHim()
+    {
+        // Один в квадрате: собранное — его, без второго экземпляра; выгрузил — не держим, следующему собираем заново
+        var layer = new byte[4];
+        var builds = 0;
+        First(layer);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        NavShared.Mesh(layer, Settings, [], () =>
+        {
+            builds++;
+            return LinkTile();
+        });
+        Assert.Equal(1, builds);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void First(byte[] layer)
+        {
+            var built = LinkTile();
+            Assert.Same(built, NavShared.Mesh(layer, Settings, [], () => built));
+        }
     }
 
     [Fact]

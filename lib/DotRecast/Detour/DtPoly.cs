@@ -46,6 +46,14 @@ namespace DotRecast.Detour
         /// @note Use the structure's set and get methods to access this value.
         public int areaAndtype;
 
+        // Notes: переход (off-mesh) — соседей у него нет: пустой массив общий, переходов в сетке больше, чем многоугольников
+        public DtPoly(int index, int maxVertsPerPoly, int[] noNeighbours)
+        {
+            this.index = index;
+            verts = new int[maxVertsPerPoly];
+            neis = noNeighbours;
+        }
+
         public DtPoly(int index, int maxVertsPerPoly)
         {
             this.index = index;
