@@ -224,9 +224,9 @@ public class PartyBuffBehaviorTests
         _world.MyBuffs = [Icon, 31];
         _accepts = false;
         Mate(7);
-        Tick(4 * 25);
+        Tick(4 * 20);
         Assert.Equal([$"cast {Aura} {Beta:X}"], _actions.Calls.Where(c => c.StartsWith("cast")));
-        Tick(4 * 15);
+        Tick(4 * 6);
         Assert.Equal(2, Casts);
     }
 
@@ -250,6 +250,50 @@ public class PartyBuffBehaviorTests
         Tick(4 * 120);
         Assert.True(turns > 4 * 80, $"ходов у заданий {turns} из {4 * 120}");
         Assert.DoesNotContain("Смотрю бафы", _buffs.View.Note);
+    }
+
+    // Игра молча не приняла каст, а на нас напали: ход у боя через ~2 с, а не через 8
+    [Fact]
+    public void CastNotStarted_FightGetsTurnSoon()
+    {
+        _accepts = false;
+        var turns = 0;
+        _walker.Do = _ =>
+        {
+            turns++;
+            return false;
+        };
+        while (Casts == 0)
+            Tick();
+        _world.AddMob(0x80000001, "Волк", 3, targetWid: Me);
+        turns = 0;
+        Tick(9);
+        Assert.InRange(turns, 1, 3);
+        Assert.Equal(1, Logged("Бафы: «Аура» — не прошло, 20 с не пробую"));
+    }
+
+    // Каст идёт долго (в игре виден только кастуемый скилл) — не обрываем; значок есть, а скилл ещё кастуется — следующий баф ждёт
+    [Fact]
+    public void LongCast_IsNotDropped_NextWaitsForItsEnd()
+    {
+        _walker.Do = _ => false;
+        _world.AddSkill(11);
+        _settings.Buffs.Rows.Add(new BuffRow { SkillId = 11, SkillName = "Опека", Buff = 31 });
+        _accepts = false;
+        while (Casts == 0)
+            Tick();
+        _world.CastingSkillId = Aura;
+        Tick(4 * 4);
+        Assert.Equal((1, 0), (Casts, Logged("не прошло")));
+
+        _world.SetCooldown(Aura, 5000);
+        _world.MyBuffs = [Icon];
+        Tick(4 * 5);
+        Assert.Equal(1, Casts);
+        _world.CastingSkillId = 0;
+        Tick(4);
+        Assert.Equal($"cast 11 {Me:X}", _actions.Calls.Last());
+        Assert.Equal(0, Logged("не прошло"));
     }
 
     // Участник не выделяется (или толкают) — не держать ход вечно

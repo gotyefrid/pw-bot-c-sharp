@@ -51,8 +51,15 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
 
     private sealed record Fail(int Count, DateTime Until, bool Refused);
 
+    /// <summary>
+    /// Столько после отправки нет ни каста, ни перезарядки — игра баф не приняла (далеко, стена): не стоим весь срок действия, он держал
+    /// бы бой и лечение. Принятый каст виден по кастуемому скиллу через 0,2 с.
+    /// </summary>
+    public static readonly TimeSpan StartWait = TimeSpan.FromSeconds(2);
+
     /// <summary>Каст, итога которого ждём; <paramref name="Before"/> — свои значки до него.</summary>
-    private sealed record Casting(BuffAct Act, HashSet<int> Before)
+    /// <param name="Alive">Когда последний раз видели, что каст идёт (сначала — когда отправили).</param>
+    private sealed record Casting(BuffAct Act, HashSet<int> Before, DateTime Alive)
     {
         public DateTime? Confirmed { get; init; }
         /// <summary>Когда появился новый значок (учебный каст).</summary>
@@ -202,10 +209,21 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
     {
         if (casting.Confirmed is not { } confirmed)
         {
-            if (c.Mine.OfType<SkillAction>().Any())
-                return true;
-            _casting = null;
-            return false;
+            if (c.Mine.OfType<SkillAction>().FirstOrDefault() is { } sent)
+            {
+                // Кастуемый скилл не читается — отличить «не принят» от «кастуется» нечем: ждём срок действия
+                var host = c.World.Host;
+                if (host.CastingSkillId is null || host.IsCasting || host.CastingSkillId == casting.Act.Row.SkillId)
+                    _casting = casting with { Alive = c.Now };
+                else if (c.Now - casting.Alive >= StartWait)
+                {
+                    c.Forget(sent);
+                    Refused(c, casting.Act, "");
+                }
+            }
+            else
+                _casting = null;
+            return _casting is not null;
         }
 
         var (act, over) = (casting.Act, c.Now - confirmed >= IconWait);
@@ -227,6 +245,9 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
             : look.Mates.Any(m => m.Wid == wid && m.State is MateBuff.Lacks or MateBuff.Unsure)).ToList();
         if (missing.Count > 0 && !over)
             return true;
+        // Значки есть, а скилл ещё кастуется (0,6–3,5 с): следующий баф игра молча не примет, а шаг может его сорвать
+        if (missing.Count == 0 && !over && c.World.Host.CastingSkillId == act.Row.SkillId)
+            return true;
         foreach (var wid in missing)
             Failed(c, act.Row, wid, wid == 0 ? "значок не появился" : $"не достал: {look!.Mates.First(m => m.Wid == wid).Nick}", refused: false);
         _casting = null;
@@ -244,6 +265,12 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
         }
         _learnFailed.Add(row.SkillId);
         c.Log.Info($"Бафы: {row.Title} — значок не определился (новых значков {icons.Count}{(icons.Count > 0 ? ": " + string.Join(", ", icons) : "")}) — выбери в окне");
+    }
+
+    private void Refused(BrainContext c, BuffAct act, string details)
+    {
+        (_casting, _preparing) = (null, null);
+        Failed(c, act.Row, act.Wid, $"не прошло{(act.Nick.Length > 0 ? ": " + act.Nick : "")}{(details.Length > 0 ? $" ({details})" : "")}", refused: true);
     }
 
     private void Failed(BrainContext c, BuffRow row, uint wid, string what, bool refused)
@@ -265,7 +292,7 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
         {
             Fighting = c.Aggressor is not null || c.Fight.Busy,
             Walking = walking,
-            Busy = c.World.Host.IsCasting ? "кастую"
+            Busy = c.World.Host.IsCasting || c.World.Host.CastingSkillId > 0 ? "кастую"
                 : c.World.Host.Gather is { Active: true } || pending.Any(a => a is GatherAction) ? "копаю"
                 : pending.Any(a => a is PickupAction) ? "подбираю"
                 : pending.Any(a => a is FlyAction) ? "взлетаю или сажусь"
@@ -294,7 +321,7 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
 
         // И на себя, и по области — свой WID: с нулевым сервер скилл на цель не принимает, а по области принимает оба
         var wid = act.Wid == 0 ? c.World.Host.Wid : act.Wid;
-        _casting = new Casting(act, [.. c.World.MyBuffs ?? []]);
+        _casting = new Casting(act, [.. c.World.MyBuffs ?? []], c.Now);
         switch (_cast.Step(c, new SkillAction(act.Row.SkillId, wid, approach: false, $"баф {act.Title}"), act.Nick))
         {
             case MateCastStep.Sent:
@@ -308,8 +335,7 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
                 Say($"Останавливаюсь — бафну {act.Title}");
                 return true;
             case MateCastStep.Failed:
-                (_casting, _preparing) = (null, null);
-                Failed(c, act.Row, act.Wid, act.Wid == 0 ? "не прошло" : $"не прошло: {act.Nick}", refused: true);
+                Refused(c, act, "");
                 return Restore(c);
             default:
                 _casting = null;
@@ -387,7 +413,7 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
         if (outcome.Status == ActionStatus.Confirmed)
             _casting = casting with { Confirmed = context.Now };
         else
-            Failed(context, casting.Act.Row, casting.Act.Wid, $"не прошло{(casting.Act.Nick.Length > 0 ? ": " + casting.Act.Nick : "")}{(outcome.Details.Length > 0 ? $" ({outcome.Details})" : "")}", refused: true);
+            Refused(context, casting.Act, outcome.Details);
     }
 
     public void Observe(BrainContext context, IBehavior? acted)
