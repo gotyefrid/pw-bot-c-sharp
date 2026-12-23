@@ -168,6 +168,8 @@ public sealed class PortalJumpTests
         Assert.Equal(2, Casts);
         Tick(25);
         Assert.True(Warned("2-й раз подряд, 30 мин"));
+        // Срок вышел сам — отменять в игре нечего
+        Assert.DoesNotContain("cancel", _actions.Calls);
         Assert.StartsWith("drive (5000,0", LastDrive);
         Tick(28 * 60);
         Assert.Equal(2, Casts);
@@ -447,6 +449,21 @@ public sealed class PortalJumpTests
         // Отбились сразу: пока прошлый ещё может сработать, второй не начинаем
         _world.Npcs.Clear();
         Tick(10);
+        Assert.Equal(1, Casts);
+        // И не выбираем его снова, а идём
+        Assert.StartsWith("drive (5000,0", _actions.Calls.Last());
+        Assert.Single(_log, e => e.Message.Contains("«Городской портал» быстрее"));
+    }
+
+    [Fact]
+    public void PausedBeforeStart_DecidedAnew()
+    {
+        _world.NpcDialogOpen = true;
+        Tick(1);
+        _world.Wait(5).NpcDialogOpen = false;
+        Tick(1);
+
+        Assert.Equal(2, _log.Count(e => e.Message.Contains("«Городской портал» быстрее")));
         Assert.Equal(1, Casts);
     }
 
