@@ -100,7 +100,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     // Щелчок по «Задания» в полоске вкладок: вкладка в группе, а у кого-то из участников режим не «Выполнение квестов» — сперва
     // вопрос, переключить ли всех (чтобы после «Старт» группа делала задания; нет — страница без переключения: журнал она читает в любом
-    // режиме). Потом — страница окна на «Настройках», выбор в адресе: вкладка (свободная) или её группа
+    // режиме). Потом — страница окна на «Очереди», выбор в адресе: вкладка (свободная) или её группа
     private void OpenQuests(CharacterTab tab)
     {
         // Публичная сборка: страницы нет — задания на своей вкладке окна
@@ -120,7 +120,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             return;
         if (QuestPageFor.Of(Groups, tab.CharacterNick) is { } chosen)
             url += "?for=" + Uri.EscapeDataString(chosen);
-        url += "#settings";
+        url += "#queue";
         tab.WindowLog.Info($"Задания в браузере: {url}");
         try
         {
