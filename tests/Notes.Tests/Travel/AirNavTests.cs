@@ -273,6 +273,56 @@ public class AirNavTests
         Assert.True(route.Length < 160, $"длина {route.Length:0.0}");
     }
 
+    // Цель в 1,8 км за стеной; путь найден, когда мобов ещё не было
+    private static (AirNav Nav, Position From, NavRoute Route) LongWay()
+    {
+        var nav = Nav(Bricks.Box(399, -60, 195, 401, 60, 300));
+        var from = P(-900, 230, 0);
+        var route = nav.FindPath(from, P(900, 230, 0), [], new AirCosts());
+        Assert.Equal(NavRouteStatus.Found, route.Status);
+        return (nav, from, route);
+    }
+
+    [Fact]
+    public void NearSearchAvoidsMobAndCostsLikeFullOne()
+    {
+        var (nav, from, route) = LongWay();
+        // Моб встал прямо на пути в 60 м от перса
+        var ahead = route.Points[1].At;
+        var k = 60 / from.DistanceTo(ahead);
+        var mob = new NavMob(1, P(from.X + (ahead.X - from.X) * k, from.Height + (ahead.Height - from.Height) * k, from.Y + (ahead.Y - from.Y) * k), 15, OnGround: false);
+        var near = nav.FindNear(from, route, 1, [mob], [], new AirCosts());
+        Assert.NotNull(near);
+        var (found, old) = near.Value;
+        var full = nav.FindPath(from, P(900, 230, 0), [mob], new AirCosts());
+        Assert.Equal(NavRouteStatus.Found, found.Status);
+        Assert.True(Closest(found, mob) > 15, $"задел агр: {Closest(found, mob)}");
+        Assert.InRange(found.Cost, full.Cost * 0.9f, full.Cost * 1.05f);
+        Assert.True(old > found.Cost, "старый путь сквозь агр — дороже");
+        Assert.Equal(route.Points[route.Points.Count - 1].At, found.Points[found.Points.Count - 1].At);
+        AssertFree(nav, found);
+    }
+
+    [Fact]
+    public void NearSearchDropsDetourOfMobThatLeft()
+    {
+        var (nav, from, route) = LongWay();
+        var side = P(from.X + 30, 230, 60);
+        var detour = new NavRoute(route.Status, route.Reason, [route.Points[0], new NavPoint(side, NavArea.Ground, side.Height), .. route.Points.Skip(1)]);
+        var near = nav.FindNear(from, detour, 1, [], [new NavMob(1, P(from.X + 60, 230, 0), 15, OnGround: false)], new AirCosts());
+        Assert.NotNull(near);
+        Assert.True(near.Value.Route.Cost < near.Value.Old - 5, $"{near.Value.Route.Cost} против {near.Value.Old}");
+    }
+
+    [Fact]
+    public void NearSearchIsRefusedWhenGoalIsAmongMobs()
+    {
+        var (nav, _, route) = LongWay();
+        var at = P(880, 230, 0);
+        var last = route.Points.Count - 1;
+        Assert.Null(nav.FindNear(at, route, last, [new NavMob(1, P(870, 230, 30), 15, OnGround: false)], [], new AirCosts()));
+    }
+
     [Fact]
     public void GoalInAggroIsReachedQuickly()
     {

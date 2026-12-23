@@ -154,6 +154,11 @@ public sealed class AirNav
     /// <summary>Сколько раз искали путь (<see cref="FindPath"/>): для проверки, что водитель не ищет без нужды.</summary>
     internal int Searches => Volatile.Read(ref _searches);
 
+    private int _nearSearches;
+
+    /// <summary>Сколько из них — только участок у мобов (<see cref="FindNear"/>).</summary>
+    internal int NearSearches => Volatile.Read(ref _nearSearches);
+
     /// <summary>Путь от <paramref name="from"/> к <paramref name="to"/>; мобы — шары агра.</summary>
     public NavRoute FindPath(Position from, Position to, IReadOnlyList<NavMob> mobs, AirCosts costs)
     {
@@ -213,6 +218,64 @@ public sealed class AirNav
         return Done(Route(status, reason, points, search, costs) with { Iterations = cells });
 
         NavRoute Done(NavRoute route) => route with { SearchTime = clock.Elapsed };
+    }
+
+    /// <summary>
+    /// Путь заново, когда изменились только мобы: ищется участок от <paramref name="at"/> до места, где путь <paramref name="route"/>
+    /// выходит из круга с мобами, дальше — прежний путь. Мобы видны только рядом с персом, а путь бывает на километры: искать его
+    /// весь ради шага моба — секунды процессора. null — участок не годится (цель в круге, не нашёлся, высота перелёта ещё не
+    /// набрана): искать весь путь. Old — цена остатка прежнего пути с мобами сейчас.
+    /// </summary>
+    /// <param name="next">Точка пути, к которой перс летит.</param>
+    /// <param name="before">Мобы прошлого поиска: ушедший моб оставил обход, который больше не нужен.</param>
+    public (NavRoute Route, float? Old)? FindNear(Position at, NavRoute route, int next, IReadOnlyList<NavMob> mobs, IReadOnlyList<NavMob> before,
+        AirCosts costs)
+    {
+        var rest = route.Points.Skip(next).ToList();
+        var end = rest[rest.Count - 1].At;
+        var reach = mobs.Concat(before).Select(m => at.HorizontalDistanceTo(m.At) + m.AggroRadius).DefaultIfEmpty(0).Max()
+                    + costs.AggroMargin + costs.NearBand + costs.EndZone;
+        // Последний выход пути из круга: дальше него мобы цену не меняют
+        if (Exit(at, rest, reach) is not var (index, join) || Effective(at, join, costs) != Effective(at, end, costs))
+            return null;
+        var near = FindPath(at, join, mobs, costs);
+        List<Position> head = [at, .. rest.Take(index).Select(p => p.At), join], tail = [join, .. rest.Skip(index).Select(p => p.At)];
+        if (near.Status != NavRouteStatus.Found || PathCost(head, mobs, costs) is not { } old || PathCost(tail, mobs, costs) is not { } far)
+            return null;
+        var length = near.Length;
+        for (var i = 1; i < tail.Count; i++)
+            length += tail[i - 1].DistanceTo(tail[i]);
+        Interlocked.Increment(ref _nearSearches);
+        return (new NavRoute(route.Status, route.Reason, [.. near.Points, .. rest.Skip(index)])
+        {
+            Length = length,
+            Seconds = length / costs.FlySpeed,
+            Cost = near.Cost + far,
+            SearchTime = near.SearchTime,
+            Iterations = near.Iterations,
+        }, old + far);
+    }
+
+    // Где путь (от at через points) последний раз выходит из круга радиуса reach вокруг at (по горизонтали): место и номер точки за
+    // ним; null — конец пути в круге
+    private static (int Index, Position At)? Exit(Position at, IReadOnlyList<NavPoint> points, float reach)
+    {
+        if (at.HorizontalDistanceTo(points[points.Count - 1].At) <= reach)
+            return null;
+        for (var i = points.Count - 1; i >= 0; i--)
+        {
+            var (a, b) = (i == 0 ? at : points[i - 1].At, points[i].At);
+            // Отрезок и окружность: дальний корень — выход (конец b — всегда снаружи)
+            float dx = b.X - a.X, dy = b.Y - a.Y, fx = a.X - at.X, fy = a.Y - at.Y;
+            float len2 = dx * dx + dy * dy, half = fx * dx + fy * dy, d = half * half - len2 * (fx * fx + fy * fy - reach * reach);
+            if (len2 < 1e-6f || d < 0)
+                continue;
+            var t = (-half + (float)Math.Sqrt(d)) / len2;
+            if (t is <= 0 or >= 1)
+                continue;
+            return (i, new Position(a.X + dx * t, a.Height + (b.Height - a.Height) * t, a.Y + dy * t));
+        }
+        return null;
     }
 
     // Перелёт короче подъёма до высоты перелёта и спуска с неё к цели — без неё; выше потолка — на потолке
@@ -317,15 +380,23 @@ public sealed class AirNav
                 new Position(mob.X - px * d, mob.Height, mob.Y - py * d),
             })
             {
-                if (p.Height >= AirMap.Ceiling - 1 || !Free(p.X, p.Height, p.Y))
+                if (p.Height >= AirMap.Ceiling - 1 || Least(a.DistanceTo(p) + p.DistanceTo(b)) >= bestCost || !Free(p.X, p.Height, p.Y))
                     continue;
-                var cost = search.Cost(a, p) + search.Cost(p, b);
-                if (cost < bestCost && SegmentFree(a, p) && SegmentFree(p, b))
+                // Сначала короткий отрезок к точке: не годится он — хвост на километры не считать
+                var cost = search.Cost(a, p);
+                if (cost + Least(p.DistanceTo(b)) >= bestCost || !SegmentFree(a, p))
+                    continue;
+                cost += search.Cost(p, b);
+                if (cost < bestCost && SegmentFree(p, b))
                     (best, bestCost) = (p, cost);
             }
         }
         return best;
     }
+
+    // Дешевле своей длины отрезок не бывает (доплаты — только множители от 1): уже хуже найденного — цену по метрам не считать.
+    // Доля — на округление: цена складывается из тысяч кусков
+    private static float Least(float length) => length * 0.999f;
 
     /// <summary>Прямая a→b свободна для ног перса (по точкам через 0,5 м).</summary>
     public bool SegmentFree(Position a, Position b)
@@ -516,10 +587,26 @@ public sealed class AirNav
         // Мобы, до которых от отрезка по горизонтали не дальше шара и полосы у него: остальные цену отрезка не меняют (а их сотни —
         // каждый метр каждого отрезка перебирал бы всех). Список один на поиск: поиск идёт в одном потоке
         private readonly List<NavMob> _near = [];
+        // Прямоугольник, вне которого цену не меняет ни один моб: мобы видны только рядом с персом, а путь — на километры
+        private (float MinX, float MinY, float MaxX, float MaxY)? _mobsArea;
+
+        private (float MinX, float MinY, float MaxX, float MaxY) MobsArea()
+        {
+            var area = (MinX: float.MaxValue, MinY: float.MaxValue, MaxX: float.MinValue, MaxY: float.MinValue);
+            foreach (var m in mobs)
+            {
+                var r = m.AggroRadius + costs.AggroMargin + costs.NearBand + 1;
+                area = (Math.Min(area.MinX, m.At.X - r), Math.Min(area.MinY, m.At.Y - r), Math.Max(area.MaxX, m.At.X + r), Math.Max(area.MaxY, m.At.Y + r));
+            }
+            return area;
+        }
 
         private List<NavMob> Near(Position a, Position b)
         {
             _near.Clear();
+            var area = _mobsArea ??= MobsArea();
+            if (Math.Max(a.X, b.X) < area.MinX || Math.Min(a.X, b.X) > area.MaxX || Math.Max(a.Y, b.Y) < area.MinY || Math.Min(a.Y, b.Y) > area.MaxY)
+                return _near;
             foreach (var m in mobs)
                 if (FlatSegmentDistance(a, b, m.At) <= m.AggroRadius + costs.AggroMargin + costs.NearBand)
                     _near.Add(m);
@@ -597,8 +684,11 @@ public sealed class AirNav
                     if (closed.Contains(k))
                         continue;
                     var p = k == goalKey ? goal : nav.Enter(here, n, axis, plane);
+                    var known = recs.TryGetValue(k, out var old);
+                    if (known && old.G <= rec.G + Least(Distance(here, p)))
+                        continue;
                     var cost = rec.G + Cost(here, p);
-                    if (recs.TryGetValue(k, out var old) && old.G <= cost)
+                    if (known && old.G <= cost)
                         continue;
                     recs[k] = new Rec(cost, p, key, n);
                     open.Push(cost + costs.HeuristicWeight * Distance(p, goal), k);

@@ -168,6 +168,8 @@ public sealed class AirDrive : IDrive
     private bool _overLogged;
     // Чем спрошен последний поиск (цель, цены с высотой перелёта как для этого места, мобы, карты) и когда: то же — ответ тот же
     private (Position Goal, AirCosts Costs, NavMob[] Mobs, int Built, DateTime At)? _asked;
+    // Когда спрошен последний поиск всего пути: между ними из-за мобов ищется только участок рядом (AirNav.FindNear)
+    private DateTime _fullAt;
 
     private DateTime? _toggledAt;
     private int _toggles;
@@ -479,6 +481,12 @@ public sealed class AirDrive : IDrive
             _nextPlan = now + Replan;
             return;
         }
+        // Изменились только мобы — путь заново только там, где они есть; весь — не реже SameKeep
+        var near = !_force && !_retarget && _map is not null && _status == DriveStatus.Walking && _route is { HasPath: true } && now - _fullAt < SameKeep
+                   && _asked is { } last && last.Goal == _goal && last.Built == _map.Built && last.Costs == AirNav.Effective(at, _goal, Costs())
+            ? (_route, _next, last.Mobs) : ((NavRoute Route, int Next, NavMob[] Before)?)null;
+        if (near is null)
+            _fullAt = now;
         (_force, _planRetarget, _retarget, _nextPlan, _planAt, _planFrom) = (false, _retarget, false, now + Replan, now, at);
         var (mobs, costs, old, goal) = (_mobs, Costs(), _route is null ? null : Remaining(at), _goal);
         _planGoal = goal;
@@ -489,7 +497,9 @@ public sealed class AirDrive : IDrive
             _plan = Task.FromResult<(NavRoute, float?)>((Straight(at, goal, costs, mobs), null));
             return;
         }
-        (NavRoute, float?) Work() => (map.FindPath(at, goal, mobs, costs), old is null ? null : map.PathCost(old, mobs, costs));
+        (NavRoute, float?) Work() => near is { } n && map.FindNear(at, n.Route, n.Next, mobs, n.Before, costs) is { } part
+            ? part
+            : (map.FindPath(at, goal, mobs, costs), old is null ? null : map.PathCost(old, mobs, costs));
         _plan = _background ? Task.Run(Work) : Task.FromResult(Work());
     }
 

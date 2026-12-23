@@ -197,6 +197,20 @@ public class AirDriveTests
     }
 
     [Fact]
+    public void MovingMobOnLongFlightIsSearchedNearbyNotToTheGoal()
+    {
+        // Цель далеко, рядом ходит моб: каждую секунду путь ищется, но весь — раз в SameKeep, остальное — участок у моба
+        var nav = Nav(Bricks.Box(399, -60, 195, 401, 60, 300));
+        var body = new AirBody(new Position(-900, 210, 0), 200) { Flying = true };
+        var drive = new AirDrive(nav, Bricks.Flat(200), new Position(900, 210, 0), new DriveOptions { Air = new AirCosts() }, background: false);
+        Fly(drive, body, 25, t => drive.SetMobs([new NavMob(7, new Position(body.At.X + 40, 200, 20 + t), 8)]));
+        Assert.Equal(DriveStatus.Walking, drive.State.Status);
+        Assert.InRange(nav.Searches, 20, 27);
+        Assert.InRange(nav.Searches - nav.NearSearches, 1, 3);
+        Assert.Equal(900, drive.State.Points[drive.State.Points.Count - 1].At.X, 1f);
+    }
+
+    [Fact]
     public void StandingMobDoesNotMakePlanBeSearchedAgain()
     {
         // Моб стоит (снимки одинаковые) — как без мобов: поиск раз, а не каждую секунду
