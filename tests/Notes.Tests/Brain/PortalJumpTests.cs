@@ -125,7 +125,7 @@ public sealed class PortalJumpTests
     }
 
     [Fact]
-    public void DefaultsAreOff() => Assert.False(new BotSettings().Walk is { PortalSkill: true } or { PortalScroll: true });
+    public void DefaultsAreOff() => Assert.False(new BotSettings().Walk is { PortalSkill: true } or { PortalScroll: true } or { PortalRune: true });
 
     [Theory]
     [InlineData("откат")]
@@ -387,6 +387,73 @@ public sealed class PortalJumpTests
         Tick(60);
 
         Assert.Equal(0, Used);
+    }
+
+    // Две руны (в сумке ценная первой), точка 7 у цели
+    private void Runes(int map = 1)
+    {
+        (_settings.Walk.PortalRune, _settings.Walk.PortalSkill) = (true, false);
+        _world.Runes.AddRange([69449, 36905]);
+        _world.Bag.Add(new InventoryItem(5, 69449, 9, 4, null, null));
+        _world.Bag.Add(new InventoryItem(6, 36905, 9, 9, null, null));
+        _world.Waypoints.Add(new TeleportPoint(0, 7, "У цели", new Position(4900, 0, 0), 0, map));
+        _world.Waypoints.Add(new TeleportPoint(0, 8, "Закрытая", new Position(4990, 0, 0), 0, map));
+    }
+
+    private List<string> RunesUsed => _actions.Calls.Where(c => c.StartsWith("rune ")).ToList();
+
+    [Fact]
+    public void Rune_OpenPointNearGoal_CheapRuneFirst()
+    {
+        Runes();
+        Tick(10);
+        Assert.Equal(["rune 36905 7"], RunesUsed);
+
+        _world.Consume(6);
+        Land(new Position(4900, 0, 0));
+        Tick(60);
+        Assert.True(Logged("в сумке 12 (было 13)"));
+        Assert.Equal(1, RunesUsed.Count);
+    }
+
+    [Theory]
+    [InlineData("другая карта")]
+    [InlineData("открытые неизвестны")]
+    [InlineData("выключена")]
+    [InlineData("меньше двух минут")]
+    public void Rune_NotSpent(string why)
+    {
+        Runes(why == "другая карта" ? 137 : 1);
+        if (why == "открытые неизвестны")
+            _world.OpenWaypoints = null;
+        if (why == "выключена")
+            _settings.Walk.PortalRune = false;
+        // 300 м до цели: 84 с своим ходом, точка у самой цели
+        if (why == "меньше двух минут")
+        {
+            _walker.Goal = new Position(300, 0, 0);
+            _world.Waypoints[0] = _world.Waypoints[0] with { Position = new Position(290, 0, 0) };
+        }
+        Tick(60);
+
+        Assert.Empty(RunesUsed);
+    }
+
+    // «Следовать» берёт руну с начала списка: проверенная 69449 остаётся первой, что бы ни добавили автопути
+    [Fact]
+    public void Profile_FollowStillSpendsSameRune()
+        => Assert.Equal(69449u, new ProfileCatalog().Load("comeback146").Data.Packets.TeleportRunes[0]);
+
+    [Fact]
+    public void RuneAndScroll_ShareCooldown()
+    {
+        // Портал в город ведёт дальше от цели, но руна сорвалась: сразу следом портал не тратим
+        Runes();
+        Scrolls(3);
+        Tick(3);
+        Assert.Single(RunesUsed);
+        Tick(23);
+        Assert.Equal((1, 0), (RunesUsed.Count, Used));
     }
 
     [Fact]

@@ -23,10 +23,12 @@ public enum JumpKind
     Skill,
     /// <summary>Предмет «Портал в город»: туда же, тратится.</summary>
     Scroll,
+    /// <summary>Руна переноса: к любой открытой точке телепорта, тратится (кроме бесконечной).</summary>
+    Rune,
 }
 
-/// <summary>Готовый перенос: чем, куда попадём и на сколько секунд он должен быть быстрее обычного пути.</summary>
-public sealed record JumpWay(JumpKind Kind, string Title, Position At, float MinGain);
+/// <summary>Готовый перенос: чем, куда попадём и на сколько секунд он должен быть быстрее обычного пути; у руны — номер точки.</summary>
+public sealed record JumpWay(JumpKind Kind, string Title, Position At, float MinGain, int Point = 0);
 
 /// <summary>Перенос выгоден: секунды с ним и без него (своим ходом или через мастера).</summary>
 public sealed record JumpChoice(JumpWay Way, float Seconds, float Usual);

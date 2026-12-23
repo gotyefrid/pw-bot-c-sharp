@@ -201,7 +201,7 @@ public sealed record WorldState(
     /// <summary>Номера точек телепорта (<see cref="TeleportPoint.Id"/>), открытых у перса; null — не знаем (не найдено для сервера).</summary>
     public IReadOnlyCollection<int>? OpenWaypoints { get; init; }
 
-    /// <summary>Руны переноса в сумке — в порядке профиля (обычная раньше идеальной); пусто — нет или не найдены для сервера.</summary>
+    /// <summary>Руны переноса в сумке — в порядке профиля («Следовать» берёт первую, автопуть — последнюю); пусто — нет или не найдены для сервера.</summary>
     public IReadOnlyList<InventoryItem> TeleportRunes { get; init; } = [];
 
     /// <summary>«Портал в город» в сумке (<c>packets.townScrolls</c> профиля, по порядку); нет или сервер не проверен — пусто.</summary>

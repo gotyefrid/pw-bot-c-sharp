@@ -77,8 +77,10 @@ public sealed class WayTeleport
         {
             if (same && c.Now < _again)
                 return false;
+            if (c.World.Host.Position.HorizontalDistanceTo(goal) < Trip.TeleportFrom)
+                return false;
             var ways = _jump.Ways(c, goal, out var later);
-            if (!TeleportRide.Allowed(c) && ways.Count == 0 || c.World.Host.Position.HorizontalDistanceTo(goal) < Trip.TeleportFrom)
+            if (!TeleportRide.Allowed(c) && ways.Count == 0)
                 return false;
             if (c.Aggressor is not null)
             {

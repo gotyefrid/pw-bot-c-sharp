@@ -10,7 +10,7 @@ using Notes.Core.World;
 namespace Notes.Core.Brain;
 
 /// <summary>
-/// Перенос в дальнем пути (автопуть <see cref="WayTeleport"/>): скилл «Городской портал», предмет «Портал в город». Что готово сейчас (<see cref="Ways"/>), как применить
+/// Перенос в дальнем пути (автопуть <see cref="WayTeleport"/>): скилл «Городской портал», предмет «Портал в город», руна переноса. Что готово сейчас (<see cref="Ways"/>), как применить
 /// (<see cref="Step"/>: закрыть окно NPC, встать, начать, стоять до конца подготовки) и чем кончилось (<see cref="Watch"/>, каждый снимок).
 /// Куда попали, судим только по месту перса. Не перенесло за <see cref="Wait"/> — неудача, что бы ей ни помешало (мог и потратиться);
 /// вторая подряд — способ отложен на <see cref="RefuseFor"/>. Попали не туда — тоже отложен. К одной цели — один перенос, пока до неё не
@@ -23,6 +23,9 @@ public sealed class PortalJump
 
     /// <summary>То же у предмета «Портал в город»: тратится, но дешёвый.</summary>
     public const float ScrollGain = 60f;
+
+    /// <summary>То же у руны переноса: дороже портала.</summary>
+    public const float RuneGain = 120f;
 
     /// <summary>От ожидаемого места ближе этого — попали куда ждали, м.</summary>
     public const float AtPlace = 30f;
@@ -89,7 +92,7 @@ public sealed class PortalJump
     {
         later = null;
         var (walk, w) = (c.Settings.Walk, c.World);
-        if (!(walk.PortalSkill || walk.PortalScroll) || c.TownPoint is null || w.MapFolder != MapInfo.MainWorld
+        if (!(walk.PortalSkill || walk.PortalScroll || walk.PortalRune) || c.TownPoint is null || w.MapFolder != MapInfo.MainWorld
             || _spent.Any(s => s.Goal.HorizontalDistanceTo(goal) < Trip.TeleportFrom))
             return [];
         // Прошлый перенос ещё может случиться: второй не начинаем
@@ -102,8 +105,11 @@ public sealed class PortalJump
         var ways = new List<JumpWay>();
         var skill = walk.PortalSkill && !Off(c, JumpKind.Skill) && SkillReady(c);
         var scroll = walk.PortalScroll && !Off(c, JumpKind.Scroll) && w.TownScrolls.Count > 0;
-        if (scroll && !ItemReady(c))
-            (scroll, later) = (false, _itemAt + ItemCooldown);
+        // Без списка открытых точек руну не тратим: закрытая не сработает
+        var open = walk.PortalRune && !Off(c, JumpKind.Rune) && w.TeleportRunes.Count > 0 ? w.OpenWaypoints : null;
+        // Откат у предмета и руны общий
+        if ((scroll || open is not null) && !ItemReady(c))
+            (scroll, open, later) = (false, null, _itemAt + ItemCooldown);
         // Скилл — первым: поровну — он, предмет цел
         if ((skill || scroll) && c.TownPoint(w.Host.Position) is { } town && Far(town))
         {
@@ -112,6 +118,9 @@ public sealed class PortalJump
             if (scroll)
                 ways.Add(new JumpWay(JumpKind.Scroll, "Предмет «Портал в город»", town, ScrollGain));
         }
+        if (open is not null)
+            ways.AddRange(w.Waypoints.Where(p => open.Contains(p.Id) && p.Map == (w.Map?.Id ?? 1) && Far(p.Position))
+                .Select(p => new JumpWay(JumpKind.Rune, $"Руна переноса в «{p.Name}»", p.Position, RuneGain, p.Id)));
         return ways;
 
         bool Far(Position at) => w.Host.Position.HorizontalDistanceTo(at) >= Trip.TeleportFrom;
@@ -125,7 +134,12 @@ public sealed class PortalJump
     private bool ItemReady(BrainContext c) => c.Now - _itemAt >= ItemCooldown;
 
     // Чем тратим способ; у скилла — ничем
-    private static IReadOnlyList<InventoryItem> Items(BrainContext c, JumpKind kind) => kind == JumpKind.Scroll ? c.World.TownScrolls : [];
+    private static IReadOnlyList<InventoryItem> Items(BrainContext c, JumpKind kind) => kind switch
+    {
+        JumpKind.Scroll => c.World.TownScrolls,
+        JumpKind.Rune => c.World.TeleportRunes,
+        _ => [],
+    };
 
     private bool Ready(BrainContext c, JumpKind kind) => kind == JumpKind.Skill ? SkillReady(c) : Items(c, kind).Count > 0 && ItemReady(c);
 
@@ -189,13 +203,19 @@ public sealed class PortalJump
         }
     }
 
-    // Скилл — как кнопкой, предмет — как двойным щелчком
+    // Скилл — как кнопкой, предмет — как двойным щелчком, руна — с номером точки
     private static Func<GameControl, Calls.CallResult> Send(BrainContext c, JumpWay way)
     {
         if (way.Kind == JumpKind.Scroll)
         {
             var item = c.World.TownScrolls[0];
             return control => control.Calls.UseItem(item);
+        }
+        if (way.Kind == JumpKind.Rune)
+        {
+            // Ценная — в начале списка: берём с конца
+            var rune = c.World.TeleportRunes[c.World.TeleportRunes.Count - 1];
+            return control => control.Calls.TeleportRune(rune, way.Point);
         }
         var skill = c.Skills.TownPortal;
         return control => control.Calls.ApplySkill(skill, 0);
@@ -280,8 +300,10 @@ public sealed class PortalJump
         else
         {
             // Скилл и предмет ведут в один город: ошиблись в нём — не тратить и второй способ
-            _off[JumpKind.Skill] = _off[JumpKind.Scroll] = c.Now + RefuseFor;
-            c.Log.Warning($"{text}, а ждали в {At(way.At)}: промах {off:0} м{Broken(sent)}{Left(c, sent)} — {RefuseFor.TotalMinutes:0} мин в город не переношусь, путь решаю отсюда");
+            JumpKind[] wrong = way.Kind == JumpKind.Rune ? [JumpKind.Rune] : [JumpKind.Skill, JumpKind.Scroll];
+            foreach (var kind in wrong)
+                _off[kind] = c.Now + RefuseFor;
+            c.Log.Warning($"{text}, а ждали в {At(way.At)}: промах {off:0} м{Broken(sent)}{Left(c, sent)} — {RefuseFor.TotalMinutes:0} мин {(way.Kind == JumpKind.Rune ? "руной" : "в город")} не переношусь, путь решаю отсюда");
         }
         _spent.Add(sent);
         Arrivals++;

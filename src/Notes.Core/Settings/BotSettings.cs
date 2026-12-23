@@ -700,6 +700,10 @@ public sealed class WalkSettings : SettingsPart
     /// <summary>То же предметом «Портал в город»: одна штука за перенос. Выключено по умолчанию.</summary>
     public bool PortalScroll { get => _portalScroll; set => Set(ref _portalScroll, value); }
 
+    private bool _portalRune;
+    /// <summary>То же руной переноса, к открытой точке телепорта ближе к цели, если с ней быстрее хотя бы на две минуты. Выключено по умолчанию.</summary>
+    public bool PortalRune { get => _portalRune; set => Set(ref _portalRune, value); }
+
     private bool _useFlight;
     /// <summary>
     /// Походы мозга (задания, лут, пет…) сами выбирают: идти или лететь — что быстрее (<see cref="Brain.FlightChoice"/>). Выключено по

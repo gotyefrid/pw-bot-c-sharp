@@ -1086,6 +1086,11 @@
                 <CheckBox Style="{StaticResource Switch}" Content="Предмет «Портал в город»" IsChecked="{Binding Settings.Walk.PortalScroll}"
                           ToolTip="То же предметом из сумки, когда скилл выключен или не готов: тратится одна штука за перенос" />
               </DockPanel>
+              <DockPanel Style="{StaticResource SettingRow}">
+                <TextBlock DockPanel.Dock="Right" Style="{StaticResource Muted}" VerticalAlignment="Center" Text="{Binding TeleportRunesLeft, StringFormat=в сумке {0}}" />
+                <CheckBox Style="{StaticResource Switch}" Content="Руна переноса" IsChecked="{Binding Settings.Walk.PortalRune}"
+                          ToolTip="До дальней цели — руной к открытой точке телепорта рядом с ней, если так быстрее хотя бы на две минуты. Тратится одна руна за перенос; бесконечные — первыми" />
+              </DockPanel>
             </StackPanel>
             <DockPanel Style="{StaticResource SettingRow}">
               <TextBlock Text="Запас от агра, м" VerticalAlignment="Center"
