@@ -68,8 +68,8 @@ public class PreparedTwoVariantsTests
                 return _brain;
             var vendor = new Vendor(VendorTid, "Торговец", new Position(20, 0, 0),
                 Jade.Craft!.Chains.Select((c, i) => new ShopGood(2, "III", i, 72 + i, c.Tids[0], "яшма")).ToList()) { Service = 2673 };
-            foreach (var id in PreparedQuests.Todo(Jade, _world.Quests, _world.Level))
-                _queue.Add(id, false, r => [r.Id], i => $"{i}");
+            // Строка одна, номером любого уровня
+            _queue.Add(Jade.Ids.First(), false, r => [r.Id], i => $"{i}");
             _brain = BotModes.Create(BotMode.LevelUp,
                 new ActionRunner(new GameControl(_actions, requests: new WorldRequests(), driver: new FakeDriver(_actions, _world) { Teleport = true }), NullLogger.Instance),
                 new ClassSkills(), _settings, NullLogger.Instance, random: new Random(1),
@@ -112,8 +112,16 @@ public class PreparedTwoVariantsTests
     private void Rules()
     {
         var level = _world.Level;
-        var id = IdAt(level);
         bool Taken(int x) => _world.Quests!.Any(q => q.Id == x);
+        // Перерос: ни один номер не даётся
+        if (level > 99)
+        {
+            _world.AvailableQuests = [];
+            foreach (var x in Jade.Ids)
+                _actions.QuestCheckAnswers[x] = Taken(x) ? 3u : 8u;
+            return;
+        }
+        var id = IdAt(level);
         bool Conflict(int x) => Enumerable.Range(1, 5).Any(n => IdAt(level - n) == x);
         _actions.QuestCheckAnswers.Clear();
         foreach (var other in Jade.Ids.Where(x => x != id))
@@ -291,18 +299,57 @@ public class PreparedTwoVariantsTests
         Assert.Contains("несовместимо", _stopped);
     }
 
-    // Вырос на ходу, старый взят: вторая строка появляется сама
+    // Вырос на ходу, старый взят: в строке появляется второе звено, строка та же
     [Fact]
-    public void LevelUpWhileTaken_AddsNewRow()
+    public void LevelUpWhileTaken_SameRowDoesBoth()
     {
         _world.Level = 40;
         Take(40);
         Run(() => Returned(IdAt(40) + 1));
+        var edits = _queue.State.Edits;
         _world.Level = 41;
         Run();
 
         Assert.True(Returned(IdAt(40) + 2));
         Assert.True(Returned(IdAt(41) + 2));
+        // Сделана одна строка, и бот её сам не правил
+        Assert.Equal((1, edits), (_queue.DoneCount, _queue.State.Edits));
+    }
+
+    // Взят на 98 или 99 ур., стал 100: старый доделывает, дальше уровня нет — строка закрыта, и бот не ждёт
+    [Theory]
+    [InlineData(98)]
+    [InlineData(99)]
+    public void Outgrown_FinishesTaken_ThenRowCloses(int old)
+    {
+        _world.Level = 100;
+        Take(old);
+
+        Run();
+
+        Assert.True(Returned(IdAt(old) + 2));
+        Assert.Equal(135, Bought);
+        Assert.Empty(_queue.State.Rows);
+        Assert.NotNull(_stopped);
+    }
+
+    // Уровень поднялся, пока старый ждёт награду: дальше пяти уровней — делает и новый
+    [Fact]
+    public void LevelUpWhileWaiting_DoesNewToo()
+    {
+        _world.Level = 75;
+        Take(75, waiting: true);
+        for (var i = 0; i < 4; i++)
+        {
+            Server();
+            Brain.Tick(_world.Wait(0.5).Snapshot());
+        }
+        _world.Level = 81;
+        Run();
+
+        Assert.True(Returned(IdAt(75) + 2));
+        Assert.True(Returned(IdAt(81) + 2));
+        Assert.Equal(135, Bought);
     }
 
     // Старый взяли сегодня же — новый игра даст только завтра: стоп с причиной, без покупок

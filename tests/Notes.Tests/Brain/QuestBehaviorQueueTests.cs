@@ -1051,7 +1051,7 @@ public class QuestBehaviorQueueTests
         Assert.Null(_stopped);
     }
 
-    // Уровень вырос до взятия — строка на вариант нового уровня (другие камни)
+    // Уровень вырос до взятия — строка та же, а берёт вариант нового уровня (другие камни)
     [Fact]
     public void Prepared_row_follows_level_until_taken()
     {
@@ -1063,21 +1063,23 @@ public class QuestBehaviorQueueTests
         Tick();
         Tick();
 
-        Assert.Equal([60], _queue.State.Rows.Select(r => r.Id));
+        Assert.Equal([50], _queue.State.Rows.Select(r => r.Id));
         Assert.Contains("(0,0; 200,0; h 0,0)", Drive);
     }
 
-    // Взятый на 40 ур. остаётся своим вариантом и после роста, вариант нового уровня — второй строкой
+    // Взятый на 40 ур. доделывает и после роста, хоть строку добавили номером нового уровня; строка одна
     [Fact]
     public void Prepared_taken_variant_stays_after_level_up()
     {
         Prepared();
-        Add(50);
+        Add(60);
         _world.Quests = [_world.AvailableQuests![0]];
         _world.Level = 41;
 
         Tick();
+        Tick();
 
-        Assert.Equal([50, 60], _queue.State.Rows.Select(r => r.Id));
+        Assert.Equal([60], _queue.State.Rows.Select(r => r.Id));
+        Assert.Contains("(150,0; 0,0; h 0,0)", Drive);
     }
 }

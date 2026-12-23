@@ -140,18 +140,17 @@ public sealed class StoneSupplyBehavior(QuestGuide guide, Func<BrainContext, boo
         return null;
     }
 
-    // Варианты квеста, которым сейчас нужны камни, по порядку очереди: взятые, пока их часть просит камни (отдал торговцу — ждём награду,
+    // Варианты строки квеста, которым сейчас нужны камни: взятые, пока их часть просит камни (отдал торговцу — ждём награду,
     // не докупаем), и вариант нынешнего уровня, если игра даёт его взять. Застрявшему не добываем, но лежащее ему бережём
     private List<int> Active(BrainContext c, PreparedQuest quest, QuestQueue queue, IReadOnlyList<QuestInfo> journal)
     {
-        var level = c.World.Host.Level;
-        var (taken, now) = (PreparedQuests.Taken(quest, journal), quest.VariantAt(level)?.IdAt(level));
+        var taken = PreparedQuests.Taken(quest, journal);
         var active = new List<int>();
         var ids = string.Join(",", journal.Select(q => q.Id));
         if (ids != _checksJournal)
             _checks.Clear();
         _checksJournal = ids;
-        foreach (var id in queue.State.Rows.Select(r => r.Id).Where(id => taken.Contains(id) || id == now))
+        foreach (var id in PreparedQuests.Todo(quest, journal, c.World.Host.Level))
         {
             var missing = PreparedQuests.Items(quest, id, c.World).Any(i => i.Missing);
             if (taken.Contains(id))

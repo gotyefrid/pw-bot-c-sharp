@@ -104,7 +104,6 @@ public sealed partial class QuestBehavior
         var group = GroupKey(c);
         var was = _journalNow;
         _journalNow = quests;
-        PreparedRepick(c, queue, quests);
         // Отсрочки, снятые игроком («Повторить», «Сделать первым»), и вышедший срок застрявшего — снять и у себя
         if (queue.Retried is var retry && retry.Serial != _retrySerial)
         {
@@ -634,7 +633,6 @@ public sealed partial class QuestBehavior
         _queueRun = null;
         _queueOf = null;
         _doneOnceMine.Clear();
-        _preparedTaken.Clear();
         _notToday.Clear();
         _closed.Clear();
         _handed.Clear();

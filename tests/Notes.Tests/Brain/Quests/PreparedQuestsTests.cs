@@ -130,14 +130,4 @@ public class PreparedQuestsTests
         Assert.Contains(5292u, kept);
         Assert.Contains(5323u, kept);
     }
-
-    [Fact]
-    public void Replace_KeepsPlace()
-    {
-        var queue = new QuestQueue();
-        queue.Add(7342, false, r => [r.Id], id => $"{id}");
-
-        queue.Replace(7342, 7345);
-        Assert.Equal([7345], queue.State.Rows.Select(r => r.Id));
-    }
 }
