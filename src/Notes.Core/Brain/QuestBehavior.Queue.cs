@@ -185,6 +185,9 @@ public sealed partial class QuestBehavior
                 held.Add(row.Id);
                 at[i] = (order.IndexOf(pending[0]), pending[0]);
             }
+            // Цепочки ещё читаются (вход в мир) — своих звеньев не знаю: строку держу, чтобы группа не закрыла её без меня
+            if (group.Length > 0 && row.Chain && chains is null && _guide.Chains is not null)
+                held.Add(row.Id);
             if (pending.Count == 0 && !notes.ContainsKey(row.Id))
             {
                 // Развилка в конце чужой цепочки — не мой выбор

@@ -65,6 +65,7 @@ public class PreparedTreeTests
         _memory.WriteUInt32(Lists, Lists);
         _memory.WriteUInt32(Lists + q.Table, Buckets);
         _memory.WriteUInt32(Lists + q.Table + 4, Buckets + (uint)_at.Count * 4);
+        _memory.WriteUInt32(Lists + q.TableCount, (uint)_at.Count);
         _memory.Map(Buckets, _at.Count * 4);
         foreach (var (id, i) in _at.Keys.Select((id, i) => (id, i)))
         {

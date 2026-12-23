@@ -851,7 +851,7 @@ public sealed class WorldReader
 
     /// <summary>
     /// Полная таблица записей заданий игры: номер → адрес записи — и подзадания, и те, что выдаёт сервер сам (десятки тысяч, обход
-    /// заметный — раз на клиент, не в снимок). null — в профиле её нет или список не найден.
+    /// заметный — раз на клиент, не в снимок). null — в профиле её нет, список не найден или игра таблицу ещё грузит (вход в мир).
     /// </summary>
     public IReadOnlyDictionary<int, uint>? ReadQuestTable()
     {
@@ -877,12 +877,17 @@ public sealed class WorldReader
                 node = n.UInt32(NextNode);
             }
         }
-        return table;
+        return QuestTableWhole(table.Count) ? table : null;
     }
+
+    // Прочитано столько записей, сколько в таблице по счётчику игры: при входе в мир она выбрасывает таблицу и грузит заново
+    private bool QuestTableWhole(int read)
+        => _p.Quests.TableCount == 0 || _roots.QuestLists() is { } variable && _memory.TryReadUInt32(variable, out var lists)
+            && _memory.TryReadUInt32(lists + _p.Quests.TableCount, out var count) && count == read;
 
     /// <summary>
     /// Связи всех заданий полной таблицы для цепочек (<see cref="QuestChains"/>): следующее после сдачи, предыдущие, классы.
-    /// Тяжело — раз на клиент, в фоне. null — в профиле нет таблицы или предыдущих.
+    /// Тяжело — раз на клиент, в фоне. null — в профиле нет таблицы или предыдущих либо игра таблицу ещё грузит.
     /// </summary>
     public IReadOnlyList<QuestLink>? ReadQuestLinks()
     {
@@ -910,7 +915,8 @@ public sealed class WorldReader
                              && GivesSameAgain(at, previous.Where(table.ContainsKey).Select(p => table[p])),
             });
         }
-        return links;
+        // Пока читали записи, игра могла начать грузить таблицу заново
+        return QuestTableWhole(table.Count) ? links : null;
     }
 
     // Всё, что даёт задание, уже дали предыдущие (наградой или при взятии)

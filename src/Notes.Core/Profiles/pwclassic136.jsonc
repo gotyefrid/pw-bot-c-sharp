@@ -536,6 +536,7 @@
     "doneSize": "",
     "doneFlags": "",
     "table": "",
+    "tableCount": "",
     "tableNodeId": "",
     "tableNodeTemplate": "",
     "recordsDone": "",

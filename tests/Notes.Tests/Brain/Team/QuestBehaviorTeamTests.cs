@@ -1225,6 +1225,22 @@ public partial class QuestBehaviorTeamTests
         Assert.Equal(1204, _team.Current("1")!.Step.Quest);
     }
 
+    // Участник перезашёл, цепочки его клиента ещё не прочитаны: само задание строки он сдал, но строку держит — без него не закроют
+    [Fact]
+    public void Queue_Group_ChainsNotRead_HoldsRow()
+    {
+        _chains = new QuestChains([new QuestLink(1204, 0, [], 0, []), new QuestLink(1310, 0, [1204], 0, [])]);
+        var queue = GroupQueue();
+        queue.Add(1204, chain: true, QuestQueue.LinksOf(_chains, null, new HashSet<int>()), n => $"задание {n}");
+        var alpha = Add("Альфа", 0x100, Spot);
+        _chains = null;
+        Done(alpha, 1204);
+        for (var i = 0; i < 3; i++)
+            Round();
+
+        Assert.Equal([1204], Assert.Single(_team.Of(["Альфа"], alpha.World.Time)).Rows);
+    }
+
     [Fact]
     public void Queue_Group_RowClosesWhenNobodyHolds()
     {

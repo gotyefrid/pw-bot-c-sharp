@@ -49,6 +49,21 @@ public class QueueJsonTests
         Assert.Null(row["links"]);
     }
 
+    // Перезашёл, цепочки ещё не прочитаны: само задание строки сдано, а дальше — не знаем; без цепочек на сервере — сделано
+    [Theory]
+    [InlineData(true, true, "wait")]
+    [InlineData(true, false, "done")]
+    [InlineData(false, true, "done")]
+    public void Chain_not_read_yet_is_not_done(bool chain, bool reading, string kind)
+    {
+        Add(2, chain);
+        _done.Add(2);
+        var facts = Facts() with { Chains = null, ChainsReading = reading };
+
+        Assert.Equal(kind, QueueJson.Status(facts, _queue.State.Rows[0]).Kind);
+        Assert.Equal(kind, (string?)QueueJson.Build(facts, [])["rows"]![0]!["state"]);
+    }
+
     [Fact]
     public void Open_row_lists_links_with_states()
     {

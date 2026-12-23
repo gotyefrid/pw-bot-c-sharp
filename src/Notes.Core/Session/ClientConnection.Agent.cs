@@ -292,14 +292,15 @@ public sealed partial class ClientConnection
     /// <summary>На этом сервере есть полная таблица заданий — цепочки читаются (<see cref="Chains"/>).</summary>
     public bool ChainsKnown => _profile.Quests.Table != 0;
 
-    // Цепочки заданий: читаются раз, в фоне (десятки тысяч записей); не прочитались (экран входа) — снова не чаще ChainsRetry
+    // Цепочки заданий: читаются раз, в фоне (десятки тысяч записей); не прочитались (экран входа, игра грузит таблицу) — снова не чаще
+    // ChainsRetry: меньше, чем бот ждёт с «делать нечего», прежде чем встать
     private System.Threading.Tasks.Task<QuestChains?>? _chains;
     private DateTime _chainsStarted;
-    private static readonly TimeSpan ChainsRetry = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan ChainsRetry = TimeSpan.FromSeconds(2);
 
     /// <summary>
     /// Цепочки заданий по полной таблице игры (<see cref="World.QuestChains"/>); ещё читаются или на этом сервере их нет — null
-    /// (не прочиталось — читается заново, не чаще раза в 15 с).
+    /// (не прочиталось — читается заново, не чаще раза в 2 с).
     /// </summary>
     public QuestChains? Chains()
     {

@@ -899,6 +899,8 @@ public sealed class QuestOffsets
     /// +<see cref="TableNodeId"/> номер, +<see cref="TableNodeTemplate"/> запись. 0 — не найдено.
     /// </summary>
     public uint Table { get; init; }
+    /// <summary>[объект списков + TableCount] — сколько записей в полной таблице (int, счётчик игры). 0 — не найдено: не сверяем.</summary>
+    public uint TableCount { get; init; }
     public uint TableNodeId { get; init; }
     public uint TableNodeTemplate { get; init; }
     /// <summary>В записи задания: байт «после сдачи пишется в сданные» (0 у дневных и повторяемых).</summary>
