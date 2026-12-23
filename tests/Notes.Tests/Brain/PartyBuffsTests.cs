@@ -236,24 +236,6 @@ public class PartyBuffsTests
         Idle("«Аура»: не прошло — снова через 14 с", Decide(PauseOf(0, refused: true)));
     }
 
-    // Очередь баферов: второй в пати ждёт 3 с — вдруг бафнет первый; рядом никого или баф себе — не ждёт
-    [Fact]
-    public void SecondInParty_WaitsForFirst()
-    {
-        Row(BuffWhere.Party);
-        Mate(0x050, "Первый", 10, [7]);
-        BuffSituation After(double s) => new() { Queued = TimeSpan.FromSeconds(s) };
-        Idle("«Аура»: жду 2 с — вдруг бафнет другой", Decide(After(1)));
-        Assert.NotNull(Decide(After(3)).Act);
-        Idle("«Аура»: уже бафает Первый", Decide(After(3) with { CastBy = _ => "Первый" }));
-
-        _buffs.Rows[0].Where = BuffWhere.Self;
-        Assert.NotNull(Decide(After(1)).Act);
-        _buffs.Rows[0].Where = BuffWhere.Party;
-        _world.Players.Clear();
-        Assert.NotNull(Decide(After(1)).Act);
-    }
-
     [Fact]
     public void Summary_SaysWhoIsNear()
     {

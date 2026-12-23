@@ -308,6 +308,26 @@ public class PartyBuffBehaviorTests
         Assert.Equal(1, Casts);
     }
 
+    // Других баферов не ждём: шестой в пати бафает, как только секунду видит, что значка нет
+    [Theory]
+    [InlineData(BuffWhere.Party)]
+    [InlineData(BuffWhere.Each)]
+    public void SixthInParty_BuffsAtOnce(BuffWhere where)
+    {
+        Row.Where = where;
+        uint[] before = [0x51, 0x52, 0x53, 0x54, 0x55];
+        _world.Party = new PartyInfo(before[0], [.. before.Append(Me).Select(w => new PartyMember(w, "П" + w, 10, 100, 100, 0, 0, null))]);
+        _world.Players.AddRange(before.Select(w => new PlayerInfo(w, w, "П" + w, new Position(5, 0, 0)) { Buffs = [Icon] }));
+        _world.MyBuffs = [Icon];
+        _walker.Do = _ => false;
+        Tick(8);
+        Assert.Equal(0, Casts);
+
+        _world.MyBuffs = [];
+        Tick(6);
+        Assert.Equal([$"cast {Aura} {Me:X}"], _actions.Calls.Where(c => c.StartsWith("cast")));
+    }
+
     // Участник не выделяется (или толкают) — не держать ход вечно
     [Fact]
     public void CannotSelect_GivesUp()

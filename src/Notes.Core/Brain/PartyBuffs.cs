@@ -64,12 +64,6 @@ public sealed record BuffSituation
     /// <summary>Сколько уже держится нужда по скиллу.</summary>
     public Func<int, TimeSpan> Wanted { get; init; } = _ => TimeSpan.MaxValue;
 
-    /// <summary>Сколько уже отстояли в очереди баферов.</summary>
-    public TimeSpan Queued { get; init; } = TimeSpan.MaxValue;
-
-    /// <summary>Кто из пати прямо сейчас кастует этот скилл (ник); null — никто или не знаем.</summary>
-    public Func<int, string?> CastBy { get; init; } = _ => null;
-
     /// <summary>Учебный каст был, значок не определился.</summary>
     public Func<int, bool> LearnFailed { get; init; } = _ => false;
 }
@@ -119,13 +113,6 @@ public static class PartyBuffs
 {
     /// <summary>Нужда держится столько — кастуем: после телепорта и загрузки карты список значков бывает пуст снимок-другой.</summary>
     public static readonly TimeSpan Settle = TimeSpan.FromSeconds(1);
-
-    /// <summary>
-    /// Очередь баферов: каждый ждёт столько на каждого, кто в пати перед ним, — иначе два бафера с одним бафом кастуют его в один такт
-    /// каждый раз, когда он кончается. Хватает на обычный каст (до 2 с) и на то, чтобы значок увидели остальные. Считает поведение: только пока
-    /// бафать можно, и заново, когда баф положил кто-то другой, — первый работает.
-    /// </summary>
-    public static readonly TimeSpan QueueStep = TimeSpan.FromSeconds(3);
 
     /// <summary>Включённые строки глазами персонажа.</summary>
     /// <param name="checkedMate">Пустому списку значков этого участника можно верить; null — верить всем.</param>
@@ -219,10 +206,6 @@ public static class PartyBuffs
                 Wait(lack, dot);
             else if (wanted < Settle)
                 Wait(need, dot);
-            else if (target.Kind == BuffActKind.Cast && row.Where != BuffWhere.Self && now.CastBy(row.SkillId) is { } other)
-                Wait($"уже бафает {other}", dot);
-            else if (target.Kind == BuffActKind.Cast && Queue(w, look) - now.Queued is var left && left > TimeSpan.Zero)
-                Wait($"жду {Math.Ceiling(left.TotalSeconds):0} с — вдруг бафнет другой", dot);
             else
             {
                 Say(need, dot);
@@ -239,8 +222,8 @@ public static class PartyBuffs
         return new BuffPlan(act, note, act is null && (commonNote is not null || waiting), rows);
     }
 
-    /// <summary>Почему сейчас нельзя ни одну строку; null — можно.</summary>
-    public static string? Common(WorldState w, BuffSettings s, BuffSituation now)
+    // Почему сейчас нельзя ни одну строку; null — можно
+    private static string? Common(WorldState w, BuffSettings s, BuffSituation now)
         => w.Host.MpPercent < s.ManaFloor ? $"Мана {w.Host.MpPercent} % — жду {s.ManaFloor} %"
             : now.Fighting && !s.InCombat ? "Бой — бафну после"
             : now.Busy is { } busy ? $"Жду: {busy}"
@@ -281,10 +264,6 @@ public static class PartyBuffs
             : $"значок не появляется — снова через {Left(p.Left)}";
 
     private static string Left(TimeSpan t) => t.TotalSeconds <= 90 ? $"{Math.Ceiling(t.TotalSeconds):0} с" : $"{Math.Ceiling(t.TotalMinutes):0} мин";
-
-    // Место — по порядку WID в пати: он у всех клиентов один. Рядом никого или баф только себе — не ждём
-    private static TimeSpan Queue(WorldState w, RowLook look)
-        => look.Mates.Any(m => m.Near) ? TimeSpan.FromTicks(QueueStep.Ticks * w.Party.Members.Count(m => m.Wid < w.Host.Wid)) : TimeSpan.Zero;
 
     /// <summary>Строка состояния карточки: кого из пати бот видит и у всех ли есть бафы.</summary>
     /// <param name="partyReadable">Значки участников на этом сервере читаются.</param>
