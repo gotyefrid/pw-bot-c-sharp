@@ -9,6 +9,7 @@ using Notes.App.Mvvm;
 using Notes.Core.Brain.Group;
 using Notes.Core.Brain.Team;
 using Notes.Core.Control;
+using Notes.Core.Session;
 using Notes.Core.Settings;
 
 namespace Notes.App.Panels;
@@ -164,7 +165,7 @@ public sealed class GroupCardVm : ObservableObject
         Tone = GroupColors.OfTone(view.Tone);
         Hint = view.Hint ?? "";
         Warning = view.Warning ?? "";
-        Step = view.Step ?? "";
+        Step = TeamView.StepText(view, view.StepQuest is { } s && _panel.ConnectionOf(info.Members) is { } conn ? conn.LevelsLater(s.Quest, s.Root) : default);
         _started = view.Started;
         StartText = view.Started ? "Стоп группы" : "Старт группы";
         OnPropertyChanged(nameof(IsStarted));
@@ -279,17 +280,20 @@ public sealed class GroupPanel : ObservableObject
     private readonly IDialogs _dialogs;
     private readonly Func<string?> _current;
     private readonly Action<string> _open;
+    private readonly Func<string, ClientConnection?> _connection;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool _attention, _hasGroups, _canCreate;
     private string _createText = "", _freeText = "";
     private bool _showPicks;
 
-    public GroupPanel(GroupService controller, IDialogs dialogs, Func<string?> currentNick, Action<string> openTab)
+    /// <param name="connection">Подключение персонажа по нику (уровень квеста в строке шага); null — не подключён.</param>
+    public GroupPanel(GroupService controller, IDialogs dialogs, Func<string?> currentNick, Action<string> openTab, Func<string, ClientConnection?> connection)
     {
         _controller = controller;
         _dialogs = dialogs;
         _current = currentNick;
         _open = openTab;
+        _connection = connection;
         CreateCommand = new RelayCommand(Create, () => _canCreate);
         _timer.Tick += (_, _) =>
         {
@@ -322,6 +326,8 @@ public sealed class GroupPanel : ObservableObject
     private int NextId() => Enumerable.Range(1, int.MaxValue).First(i => Cards.All(c => c.Id != i));
 
     internal void OpenTab(string nick) => _open(nick);
+
+    internal ClientConnection? ConnectionOf(IEnumerable<string> nicks) => nicks.Select(_connection).FirstOrDefault(c => c is not null);
 
     internal void MakeLeader(string nick) => Run(new GroupRequest(GroupDo.Leader, 0, nick, [], 0));
 

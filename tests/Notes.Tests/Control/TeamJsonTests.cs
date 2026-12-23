@@ -283,14 +283,13 @@ public class TeamJsonTests
         // Чем выше номер, тем ниже уровень
         QuestLevels Of(int quest, int root) => new(50 - quest * 10, 0);
 
-        foreach (var key in new[] { "quests", "notTakenRows" })
-            QueueJson.AddLevels(block, key, Of, sort: true);
-        QueueJson.AddLevels(block, "queue", Of, sort: false);
+        TeamJson.AddLevels(block, Of);
 
         Assert.Equal([4, 3, 2, 1], block["quests"]!.Select(q => (int)q["quest"]!));
         Assert.Equal([("4", "(10+)", "«4»: не по уровню для Бета"), ("3", "(20+)", "«3»: не по уровню для Бета")],
             block["notTakenRows"]!.Select(q => ((string)q["name"]!, (string)q["lv"]!, (string)q["text"]!)));
-        Assert.Equal([(1, "(40+)"), (2, "(30+)")], block["queue"]!.Select(q => ((int)q["quest"]!, (string)q["lv"]!)));
+        Assert.Equal([(1, 1, "(40+)"), (2, 2, "(30+)")], block["queue"]!.Select(q => ((int)q["quest"]!, (int)q["root"]!, (string)q["lv"]!)));
+        Assert.Equal("(40+)", (string)block["step"]!["lv"]!);
         // Агенту — прежние строки без уровня
         Assert.Equal(["«3»: не по уровню для Бета", "«4»: не по уровню для Бета"], block["notTaken"]!.Select(x => (string)x!));
     }

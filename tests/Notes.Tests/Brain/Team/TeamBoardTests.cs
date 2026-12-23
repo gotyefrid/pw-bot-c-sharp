@@ -430,6 +430,10 @@ public class TeamBoardTests
         var team = TeamView.Add(view, board, T0);
 
         Assert.Equal("шаг: выполнить «1» (нужно: Альфа) — сбор 1 из 2", team.Step);
+        // В окне — с уровнем после названия; не знаем его или там не шаг — строка как есть
+        Assert.Equal("шаг: выполнить «1» (21-55) (нужно: Альфа) — сбор 1 из 2", TeamView.StepText(team, new QuestLevels(21, 55)));
+        Assert.Equal(team.Step, TeamView.StepText(team, default));
+        Assert.Equal("жду", TeamView.StepText(view with { Step = "жду" }, new QuestLevels(21, 55)));
         Assert.Equal(["нужен", "сделал"], team.Members.Select(m => m.Role));
     }
 

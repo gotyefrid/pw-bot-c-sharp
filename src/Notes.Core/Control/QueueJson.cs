@@ -504,7 +504,7 @@ public static class QueueJson
     /// Уровни заданиям списка <paramref name="key"/> блока (номер — <c>quest</c>, верхнее — <c>root</c>) — поле <c>lv</c>;
     /// <paramref name="sort"/> — и порядок по уровню (списку, где порядок — не очередь дел).
     /// </summary>
-    public static void AddLevels(JObject? block, string key, Func<int, int, QuestLevels> levels, bool sort)
+    internal static void AddLevels(JObject? block, string key, Func<int, int, QuestLevels> levels, bool sort)
     {
         if (block?[key] is not JArray items)
             return;

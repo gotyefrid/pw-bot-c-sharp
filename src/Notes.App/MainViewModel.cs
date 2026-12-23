@@ -45,7 +45,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _dialogs = dialogs;
         _remembered = new OpenTabsFile(appDirectory);
         Groups = new GroupService(_services.Groups, new GroupHost(() => Tabs), GroupBoard.Shared, team: TeamBoard.Shared, queues: Notes.Core.Brain.QuestQueues.Shared);
-        _groupPanel = new Panels.GroupPanel(Groups, dialogs, () => _selected?.CharacterNick, SelectCharacter);
+        _groupPanel = new Panels.GroupPanel(Groups, dialogs, () => _selected?.CharacterNick, SelectCharacter,
+            nick => Tabs.FirstOrDefault(t => string.Equals(t.CharacterNick, nick, StringComparison.OrdinalIgnoreCase))?.Connection);
         _services.Groups.SaveFailed += text => UiThread.Run(() => Selected.WindowLog.Warning(text));
         var (tabs, selected) = _remembered.Load(out var problem);
         foreach (var tab in tabs)

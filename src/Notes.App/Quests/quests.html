@@ -1564,7 +1564,9 @@
           row.appendChild(box);
           $("partyGroup").appendChild(row);
         });
-        if (g.step) $("partyGroup").appendChild(el("div", "psub", g.step));
+        // Уровень — если в строке назван тот самый шаг (боты стоят — там не шаг, а «в очереди строк: …»)
+        const st = g.team && g.team.step;
+        if (g.step) $("partyGroup").appendChild(withLv(el("div", "psub"), g.step, st && g.step.includes(st.name) && st.lv, st && st.name));
         if (g.hint) $("partyGroup").appendChild(el("div", "psub", g.hint));
         if (g.warning) $("partyGroup").appendChild(el("div", "psub", "⚠ " + g.warning));
       }

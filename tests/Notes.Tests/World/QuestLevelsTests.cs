@@ -41,7 +41,15 @@ public class QuestLevelsTests
     [InlineData(1, 150, "(21-55)")]
     [InlineData(149, 149, "(21-55)")]
     [InlineData(30, 39, "(30-39)")]
-    public void Part_without_own_bounds_takes_the_top_ones(int min, int max, string label)
+    // Своя граница только одна или слабее верхней — недостающее и большее «от» берём у верхнего
+    [InlineData(30, 0, "(30-55)")]
+    [InlineData(30, 150, "(30-55)")]
+    [InlineData(10, 0, "(21-55)")]
+    [InlineData(10, 40, "(21-40)")]
+    [InlineData(0, 40, "(21-40)")]
+    [InlineData(5, 10, "(21-55)")]
+    [InlineData(60, 0, "(60+)")]
+    public void Part_bounds_are_completed_by_the_top_ones(int min, int max, string label)
     {
         // 3 — подзадание 2, а то — подзадание 1
         var cards = new[] { Card(1, 21, 55), Card(2, 0, 0, 1), Card(3, min, max, 2) }.ToDictionary(c => c.Quest.Id);

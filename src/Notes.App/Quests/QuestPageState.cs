@@ -197,14 +197,10 @@ internal static class QuestPageState
                                    ?? ByQueue(m, QuestQueues.Shared.OfGroup(ui.Group.ToString()))).OfType<QuestFacts>().ToList()
             : null;
         var group = ControlCommands.OnUi(() => Tuple.Create(GroupOf(tab, estimate))).Item1;
-        // «Все задания» группы — с категорией, как в окне игры, и уровнем; очередь шагов — порядок дел, её не сортируем
+        // «Все задания» группы — с категорией, как в окне игры, и уровнем
         var team = group?["team"] as JObject;
         QueueJson.AddCats(team?["quests"] as JArray, conn.QuestCard, "quest");
-        foreach (var key in new[] { "quests", "uncommon", "notTakenRows" })
-            QueueJson.AddLevels(team, key, conn.Levels, sort: true);
-        QueueJson.AddLevels(team, "queue", conn.Levels, sort: false);
-        if (team?["step"] is JObject teamStep)
-            teamStep["lv"] = conn.Levels((int)teamStep["quest"]!, (int)teamStep["root"]!).Label;
+        TeamJson.AddLevels(team, conn.Levels);
 
         var view = new JObject
         {

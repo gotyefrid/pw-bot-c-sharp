@@ -25,6 +25,9 @@ public sealed record GroupViewModel(int Id, string Server, int WaitMinutes, bool
 {
     /// <summary>Общий шаг заданий группы (<see cref="Team.TeamView"/>); null — в заданиях меньше двух.</summary>
     public string? Step { get; init; }
+
+    /// <summary>Шаг, названный в <see cref="Step"/>; null — там не шаг.</summary>
+    public Team.TeamStep? StepQuest { get; init; }
 }
 
 /// <summary>

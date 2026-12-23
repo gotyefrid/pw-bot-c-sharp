@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using Notes.Core.Brain.Group;
+using Notes.Core.World;
 
 namespace Notes.Core.Brain.Team;
 
@@ -37,6 +38,7 @@ public static class TeamView
         var step = task?.Candidate ?? (hold is null ? TeamPlanner.Choose(facts, scope, team.Started(group), queue is not null).Step : null);
         return view with
         {
+            StepQuest = task is not null || hold is null && queue is not { State.Rows.Count: 0 } ? step?.Step : null,
             Step = task is not null ? $"шаг: {step!.Step.What} ({step.Why}) — {task.PhaseText}"
                 : hold is { Joining: true } ? "жду, пока все войдут в задания"
                 : hold is not null ? $"жду выпавших до {hold.Until.ToLocalTime():HH:mm} — новый шаг не начинаю"
@@ -51,4 +53,9 @@ public static class TeamView
             }).ToList(),
         };
     }
+
+    /// <summary>Строка шага для окна: уровень квеста сразу после названия; агенту и в журнал идёт <see cref="GroupViewModel.Step"/> без него.</summary>
+    public static string StepText(GroupViewModel view, QuestLevels levels)
+        => view is { Step: { } text, StepQuest.Title: var title } && levels.Label is { } label && text.IndexOf(title, StringComparison.Ordinal) is >= 0 and var at
+            ? text.Insert(at + title.Length, " " + label) : view.Step ?? "";
 }

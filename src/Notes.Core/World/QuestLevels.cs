@@ -35,8 +35,8 @@ public readonly record struct QuestLevels(int Min, int Max)
     }
 
     /// <summary>
-    /// Уровни задания <paramref name="id"/>; у подзадания без своих границ — ближайшего задания выше, у которого они есть: по ним его и
-    /// берут. «От 1» у подзадания — заготовка, а не граница: важнее то, что выше.
+    /// Уровни задания <paramref name="id"/>; у подзадания — вместе с заданиями выше, по которым его берут: нижний — больший из всех («от 1» в
+    /// записи — заготовка), верхний — свой, а нет его — ближайшего выше.
     /// </summary>
     /// <param name="root">Верхнее задание, если известно (не на всех серверах в записи видно родителя); 0 — нет.</param>
     public static QuestLevels Of(int id, Func<int, QuestCard?> card, int root = 0)
@@ -46,10 +46,8 @@ public readonly record struct QuestLevels(int Min, int Max)
         {
             var known = card(at);
             var levels = Of(known?.MinLevel ?? 0, known?.MaxLevel ?? 0);
-            if (levels != None && levels != new QuestLevels(1, 0))
-                return levels;
-            if (own == None)
-                own = levels;
+            var min = Math.Max(own.Min, levels.Min);
+            own = Of(min, own.Max >= min && own.Max > 0 ? own.Max : levels.Max);
             at = known?.Quest.ParentId is > 0 and var up ? up : at != root ? root : 0;
         }
         return own;

@@ -230,6 +230,31 @@ public sealed partial class ClientConnection
         return levels;
     }
 
+    private readonly HashSet<(int Id, int Root)> _levelsAsked = [];
+
+    /// <summary>То же для окна: ещё не прочитаны — читаются в фоне (чтение ждёт справочник, окну ждать нельзя), пока — «границ нет».</summary>
+    public QuestLevels LevelsLater(int id, int root)
+    {
+        lock (_levels)
+        {
+            if (_levels.TryGetValue((id, root), out var known) || !_levelsAsked.Add((id, root)))
+                return known;
+        }
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            try
+            {
+                Levels(id, root);
+            }
+            finally
+            {
+                lock (_levels)
+                    _levelsAsked.Remove((id, root));
+            }
+        });
+        return QuestLevels.None;
+    }
+
     /// <summary>Уровни заданий по названиям (<see cref="WorldReader.ReadQuestLevels"/>): список игры обходим только ради новых названий.</summary>
     public Func<string, QuestLevels> LevelsByName(IEnumerable<string> names)
     {

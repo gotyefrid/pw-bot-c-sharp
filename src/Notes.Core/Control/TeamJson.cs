@@ -233,6 +233,19 @@ public static class TeamJson
         _ => ("не дают", ""),
     };
 
+    /// <summary>
+    /// Для страницы: уровни (<c>lv</c>) шагу и всем спискам блока. Таблица, «не общие» и «не берёт» — по уровню; очередь шагов — порядок дел,
+    /// её не сортируем.
+    /// </summary>
+    public static void AddLevels(JObject? team, Func<int, int, QuestLevels> levels)
+    {
+        foreach (var key in new[] { "quests", "uncommon", "notTakenRows" })
+            QueueJson.AddLevels(team, key, levels, sort: true);
+        QueueJson.AddLevels(team, "queue", levels, sort: false);
+        if (team?["step"] is JObject step)
+            step["lv"] = levels((int)step["quest"]!, (int)step["root"]!).Label;
+    }
+
     // Метка строки очереди; общее, нужное одному (остальные помогают), — «только Ник»
     private static string RowText(TeamCandidate c) => c.Row switch
     {
