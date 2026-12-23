@@ -630,6 +630,8 @@ namespace DotRecast.Detour
             nmd.detailTris = navDTris;
             nmd.bvTree = navBvtree;
             nmd.offMeshCons = offMeshCons;
+            if (navBvtree == null || navBvtree.Length == 0)
+                nmd.CalcPolyBounds(); // Notes: см. DtMeshData.polyBounds
             return nmd;
         }
     }

@@ -299,6 +299,21 @@ namespace DotRecast.Detour
 
                 return n;
             }
+            else if (tile.data.polyBounds != null)
+            {
+                int n = 0;
+                long @base = GetPolyRefBase(tile);
+                int count = tile.data.OverlapsPoly(-1, qmin, qmax) ? tile.data.header.offMeshBase : 0;
+                for (int i = 0; i < count; ++i)
+                {
+                    if (n < maxPolys && tile.data.OverlapsPoly(i, qmin, qmax))
+                    {
+                        polys[n++] = (@base | (long)i);
+                    }
+                }
+
+                return n;
+            }
             else
             {
                 RcVec3f bmin = new RcVec3f();

@@ -18,6 +18,8 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 */
 
+using DotRecast.Core.Numerics;
+
 namespace DotRecast.Detour
 {
     public class DtMeshData
@@ -39,5 +41,49 @@ namespace DotRecast.Detour
         public DtBVNode[] bvTree;
 
         public DtOffMeshConnection[] offMeshCons; //< The tile off-mesh connections. [Size: dtMeshHeader::offMeshConCount]
+
+        // Notes: коробки (min x, y, z, max x, y, z): первая — весь кусок, дальше — многоугольники пола по порядку. Вершины пола после
+        // сборки не меняются, а перебор без bvTree считал их границы заново на каждый конец перехода. null — считать на месте
+        public float[] polyBounds;
+
+        internal void CalcPolyBounds()
+        {
+            float[] all = new float[(header.offMeshBase + 1) * 6];
+            for (int k = 0; k < 3; ++k)
+            {
+                all[k] = float.MaxValue;
+                all[k + 3] = float.MinValue;
+            }
+
+            for (int i = 0; i < header.offMeshBase; ++i)
+            {
+                DtPoly p = polys[i];
+                for (int k = 0; k < 3; ++k)
+                {
+                    float min = float.MaxValue, max = float.MinValue;
+                    for (int j = 0; j < p.vertCount; ++j)
+                    {
+                        float v = verts[p.verts[j] * 3 + k];
+                        min = v < min ? v : min;
+                        max = v > max ? v : max;
+                    }
+
+                    all[(i + 1) * 6 + k] = min;
+                    all[(i + 1) * 6 + k + 3] = max;
+                    all[k] = min < all[k] ? min : all[k];
+                    all[k + 3] = max > all[k + 3] ? max : all[k + 3];
+                }
+            }
+
+            polyBounds = all;
+        }
+
+        /// Notes: задевает ли коробка запроса многоугольник пола i; i = -1 — хоть какой-то (весь кусок)
+        internal bool OverlapsPoly(int i, in RcVec3f qmin, in RcVec3f qmax)
+        {
+            float[] b = polyBounds;
+            int o = (i + 1) * 6;
+            return !(qmin.X > b[o + 3] || qmax.X < b[o] || qmin.Y > b[o + 4] || qmax.Y < b[o + 1] || qmin.Z > b[o + 5] || qmax.Z < b[o + 2]);
+        }
     }
 }

@@ -679,8 +679,15 @@ namespace DotRecast.Detour
                 RcVec3f bmin = new RcVec3f();
                 RcVec3f bmax = new RcVec3f();
                 long @base = m_nav.GetPolyRefBase(tile);
-                for (int i = 0; i < tile.data.header.polyCount; ++i)
+                bool known = tile.data.polyBounds != null;
+                int count = !known ? tile.data.header.polyCount : tile.data.OverlapsPoly(-1, qmin, qmax) ? tile.data.header.offMeshBase : 0;
+                for (int i = 0; i < count; ++i)
                 {
+                    if (known && !tile.data.OverlapsPoly(i, qmin, qmax))
+                    {
+                        continue;
+                    }
+
                     DtPoly p = tile.data.polys[i];
                     // Do not return off-mesh connection polygons.
                     if (p.GetPolyType() == DtPolyTypes.DT_POLYTYPE_OFFMESH_CONNECTION)
