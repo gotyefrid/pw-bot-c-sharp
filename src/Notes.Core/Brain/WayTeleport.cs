@@ -81,6 +81,12 @@ public sealed class WayTeleport(JumpMemory? jumps = null)
         {
             if (same && c.Now < _again)
                 return false;
+            // Пауза вышла, а перс всё шёл: время «без переноса» — заново, отсюда
+            if (same)
+            {
+                c.Flight.Moved();
+                _decided = null;
+            }
             if (c.World.Host.Position.HorizontalDistanceTo(goal) < Trip.TeleportFrom)
                 return false;
             var ways = _jump.Ways(c, goal, out var later);

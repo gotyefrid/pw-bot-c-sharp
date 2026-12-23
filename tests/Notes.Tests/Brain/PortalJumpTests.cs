@@ -230,6 +230,26 @@ public sealed class PortalJumpTests
     }
 
     [Fact]
+    public void DecidedAgainAfterPause_EstimateFromHere()
+    {
+        // Полёт включён: оценку спрашивают каждый ход, сама она не устареет
+        _settings.Walk.UseFlight = true;
+        (_world.Flying, _world.HasFlyer) = (false, true);
+        _driver.Estimates = (from, to) => (from.HorizontalDistanceTo(to) / 5, null);
+        var mob = _world.AddMob(0x300, "Волк", 10);
+        _world.Replace(mob, m => m with { Aggressive = true, AggroRadius = 12 });
+        Tick(10);
+        _world.Npcs.Clear();
+        _world.Position = new Position(40, 0, 0);
+        Tick(2);
+        _world.Position = new Position(75, 0, 0);
+        Tick(10);
+
+        Assert.True(Logged("против ~1000 с"));
+        Assert.Contains(_log, e => e.Message.Contains("начинаю в (75") && e.Message.Contains("против ~985 с"));
+    }
+
+    [Fact]
     public void Attacked_WhilePreparing_BodyFreed_NoSecondUntilTimeout()
     {
         Begin();
