@@ -1097,6 +1097,27 @@ public partial class QuestBehaviorTeamTests
         Assert.Contains(_members.SelectMany(m => m.Log), e => e.Message == "Группа 1: Собрано строк: 1 (сборы: Альфа, Бета)");
     }
 
+    // Повторяемое, которое выполняется при взятии, автосбор группы не ставит — покупали бы по кругу
+    [Fact]
+    public void Queue_Group_AutoGather_DoesNotBuyPaidInstant()
+    {
+        var trip = new QuestInfo(1310, "Рейс", 0, QuestGoals.Instant, 0, [], []) { GiverNpc = Elder };
+        _cardOf = id => id == 1310 ? new QuestCard(trip) { ByNpc = false, CanRedo = true, RecordsDone = false, WaitSeconds = 0, NeedMoney = 20000 } : null;
+        var queue = GroupQueue();
+        _autoGather = true;
+        Group(Roster);
+        Add("Альфа", 0x100, new Position(-28, 0, 0), quest: false);
+        Add("Бета", 0x200, new Position(-28, 0, 0), quest: false);
+        foreach (var m in _members)
+            (m.World.Money, m.World.QuestsDone, m.World.AvailableQuests) = (1000000, [], [trip]);
+        for (var i = 0; i < 60; i++)
+            Round(1);
+
+        Assert.All(_members, m => Assert.DoesNotContain("accept-task 1310", m.Actions.Calls));
+        Assert.Equal("выполняется при взятии, повторяемое — добавьте сами", Assert.Single(queue.Gathered!.Skipped).Why);
+        Assert.StartsWith("Очередь пуста. Собрать нечего", _team.Stopped("1"));
+    }
+
     // «Только общие»: задание есть у одного — не берём; собрать нечего — стоп группы с причиной
     [Fact]
     public void Queue_Group_AutoGather_ScopeCommon_NothingCommon_Stops()

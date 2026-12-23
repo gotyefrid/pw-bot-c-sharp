@@ -438,6 +438,27 @@ public class QuestBehaviorQueueTests
 
     private int Trips => _actions.Calls.Count(c => c == "accept-task 77");
 
+    // Автосбор такое не ставит: купил бы, строка закрылась, очередь пуста — и снова по кругу. Причина — на странице
+    [Fact]
+    public void Auto_gather_does_not_buy_paid_instant_quest()
+    {
+        _settings.Quests.AutoGather = true;
+        AddTrip();
+        _queue.Remove(77, r => [r.Id], i => i.ToString());
+        _brain = null;
+        _world.AvailableQuests = [_cards[77].Quest];
+        for (var i = 0; i < 120 && _stopped is null; i++)
+        {
+            var before = Trips;
+            Tick(1);
+            _world.Money -= 20000 * (Trips - before);
+        }
+
+        Assert.Equal(0, Trips);
+        Assert.Equal((77, "выполняется при взятии, повторяемое — добавьте сами"), (Assert.Single(_queue.Gathered!.Skipped).Id, _queue.Gathered.Skipped[0].Why));
+        Assert.Contains("Собрать нечего", _stopped);
+    }
+
     private void AskTrip()
     {
         for (var i = 0; i < 20 && Trips == 0; i++)

@@ -43,7 +43,8 @@ public sealed record QuestGather(DateTime At, int Added, IReadOnlyList<QuestSkip
 /// <summary>
 /// «Собрать автоматически»: один прогон имеющегося планировщика (взятые и те, что можно взять) — строки в порядке первого появления
 /// задания в плане; подзадание — строкой своего задания верхнего уровня; звено цепочки — всей цепочкой. Не берёт: «не брать», цель,
-/// которую бот не умеет, другую локацию (цель или NPC), место неизвестно, застрявшее окончательно, повторную покупку за деньги; уже в очереди — мимо, без причины.
+/// которую бот не умеет, другую локацию (цель или NPC), место неизвестно, застрявшее окончательно, повторную покупку за деньги, повторяемое, которое
+/// выполняется при взятии; уже в очереди — мимо, без причины.
 /// </summary>
 public static class QuestAutoFill
 {
@@ -66,7 +67,11 @@ public static class QuestAutoFill
                 : null;
         return Fill(plan,
             q => Why(q, f.Rules, f.Where(q.Id), f.Queue.Stuck.TryGetValue(q.Id, out var stuck) && stuck.Until is null)
-                 ?? (f.Chains?.Repurchase(q.Id) == true && f.Taken.All(t => t.Id != q.Id) ? "повторная покупка за деньги" : null) ?? Fork(q),
+                 ?? (f.Taken.Any(t => t.Id == q.Id) ? null
+                     : f.Chains?.Repurchase(q.Id) == true ? "повторная покупка за деньги"
+                     // Сделал — игра даёт его снова: автосбор покупал бы по кругу
+                     : f.Card(q.Id) is { DoneByTaking: true, CanRedo: true } ? "выполняется при взятии, повторяемое — добавьте сами" : null)
+                 ?? Fork(q),
             ChainOf, f.Queue.State.Rows.SelectMany(links).ToHashSet(), id => f.Taken.FirstOrDefault(t => t.Id == id));
     }
 
