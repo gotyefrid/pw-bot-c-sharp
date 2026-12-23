@@ -185,7 +185,14 @@ public sealed class DriveWalk
         if (c.World.Host.Flying == true && c.Flight.Refused(c, goal, options.What))
         {
             var here = c.World.Host.Position;
-            var land = new DriveOptions { What = $"посадке ({options.What})", Air = new AirCosts(), Land = true, Costs = options.Costs };
+            var land = new DriveOptions { What = FlightChoice.LandingTo(options.What), Air = new AirCosts(), Land = true, Costs = options.Costs };
+            // Суши рядом нет, под нами вода без агрессивных мобов — слезть в неё, дальше вплавь
+            if (c.Flight.Landings(c, goal, options.What) > 0 && c.Land?.WaterSurface(here.X, here.Y) is { } surface)
+            {
+                var water = here with { Height = surface - 1 };
+                if (!c.World.Mobs.Any(m => DangerZones.Aggressive(m) && DangerZones.Inside(m, water, c.Settings.Walk.AggroMargin)))
+                    (here, land) = (water, land with { What = FlightChoice.WaterTo(options.What), Land = false, Dive = true });
+            }
             if (c.Mine.OfType<DriveAction>().Any(d => d.Options.What == land.What))
                 return true;
             if (c.Refusals.Refused(c, here, land.What, true) is not null)

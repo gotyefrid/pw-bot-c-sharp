@@ -2514,7 +2514,8 @@ public class QuestBehaviorTests
     [Fact]
     public void ReachGoal_FlightRefusedInAir_LandsAndWalksThere()
     {
-        // Место в 405 м — взлетели; полёт в воздухе отказал: место не «недостижимое», а сесть и дойти пешком. Не дошли и пешком — откладываем
+        // Место в 405 м — взлетели; полёт в воздухе отказал: место не «недостижимое», а сесть и дойти пешком. Не дошли и пешком — ещё раз
+        // лётом, отказал и он — откладываем
         _settings.Walk.UseFlight = true;
         var walk = new QuestInfo(600, "Дойти до холма", 0, QuestGoals.Reach, Elder, [], []);
         _world.Quests = [walk];
@@ -2536,10 +2537,51 @@ public class QuestBehaviorTests
         Assert.Equal("drive (405,0; 0,0; h 5,0) — месту задания «Дойти до холма»", LastDrive);
         Assert.Null(_stopped);
 
+        _world.Position = new Position(20, 0, 0);
         Driver.Finish(DriveStatus.Failed, "не дойти");
         Tick();
         Tick();
+        Assert.Contains("воздух сесть — месту задания", LastDrive);
+        Assert.Null(_stopped);
+
+        _world.Flying = true;
+        Driver.Finish(DriveStatus.Failed, "застрял 6 раз");
+        Tick();
+        Tick();
         Assert.NotNull(_stopped);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FlightRefusedInAir_NowhereToLand_GivesUp(bool npc)
+    {
+        // Полёт к цели отказывает, сесть негде: три посадки, ещё один полёт — и обычное «не дойти», а не висеть без конца
+        _settings.Walk.UseFlight = true;
+        if (npc)
+            AddNpc(0x80103F91, Mentor, "Наставница", 405);
+        else
+        {
+            var walk = new QuestInfo(600, "Дойти до холма", 0, QuestGoals.Reach, Elder, [], []);
+            _world.Quests = [walk];
+            _cards[600] = new QuestCard(walk) { Zones = [new QuestZone(new Position(400, 0, -5), new Position(410, 10, 5))] };
+        }
+        Driver.Estimates = (_, _) => (80f, 78f);
+        for (var i = 0; i < 120 && _stopped is null; i++)
+        {
+            Tick();
+            if (Driver.State is not { Done: false, Trip: > 0 })
+                continue;
+            _world.Flying = true;
+            Driver.Finish(DriveStatus.Failed, Driver.Options!.What.StartsWith("посадке") ? "внизу не встать — садиться негде ближе 40 м" : "застрял 6 раз");
+        }
+
+        Assert.Equal(3, _actions.Calls.Count(c => c.Contains("— посадке (")));
+        Assert.Equal(2, _actions.Calls.Count(c => c.StartsWith("drive (405") && c.Contains("воздух")));
+        if (npc)
+            Assert.Contains(_log, e => e.Message.Contains("не дойти до Наставница — делаю другие"));
+        else
+            Assert.NotNull(_stopped);
     }
 
     [Fact]

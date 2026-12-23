@@ -158,7 +158,7 @@ public sealed record DriveOptions
     public int? Map { get; init; }
 
     /// <summary>
-    /// Полёт откажет — автопуть мозга сядет и поведёт туда же пешком (<see cref="Brain.FlightChoice.WalksOn"/>); false — дальний поход режима и
+    /// Полёт откажет — автопуть мозга сядет и поведёт туда же пешком (<see cref="Brain.FlightChoice.GoesOn"/>); false — дальний поход режима и
     /// сама посадка. Водителю не нужен.
     /// </summary>
     public bool OrWalk { get; init; }

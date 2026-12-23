@@ -10,6 +10,7 @@ using Notes.Core.Settings;
 using Notes.Core.Travel;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
+using Notes.Tests.Travel;
 using Xunit;
 
 namespace Notes.Tests.Brain;
@@ -26,6 +27,7 @@ public class FlightChoiceTests
     private readonly Walker _walker = new();
     private readonly BotSettings _settings = new();
     private readonly List<TeleportMaster> _masters = [];
+    private Land _land = FakeLand.Flat();
     private readonly BrainContext _context;
     private readonly BotBrain _brain;
 
@@ -50,7 +52,7 @@ public class FlightChoiceTests
         _driver = new FakeDriver(_actions, _world);
         var runner = new ActionRunner(new GameControl(_actions, driver: _driver), NullLogger.Instance);
         _context = new BrainContext(runner, new ClassSkills { TownPortal = Portal }, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), new Random(1))
-            { Settings = _settings, Land = FakeLand.Flat(), Masters = _ => _masters, TownPoint = _ => _town };
+            { Settings = _settings, LandNow = () => _land, Masters = _ => _masters, TownPoint = _ => _town };
         _brain = new BotBrain(_context, [_walker], _walker);
         // Пешком быстрее: без порога бот шёл бы
         _driver.Estimates = (_, _) => (20f, 25f);
@@ -272,10 +274,72 @@ public class FlightChoiceTests
     {
         // Десять секунд ход был у боя, ведущий отбежал — тот же поход, пешком; так далеко уйти он не мог — новое место
         Refuse(500);
+        Go(502);
         _world.Wait(10);
-        Go(500 + moved);
+        Go(502 + moved);
 
         Assert.Equal(flies, Flies);
+    }
+
+    [Fact]
+    public void FlightRefused_ThenFight_OtherPlaceOfSameQuest_Flies_FirstStillRemembered()
+    {
+        // Места из справочника не ходят: отказ у одного не переезжает на соседнее с тем же «к кому»
+        Refuse(500);
+        _world.Wait(20);
+        Go(620);
+        Assert.True(Flies);
+
+        Go(500);
+        Assert.False(Flies);
+    }
+
+    [Fact]
+    public void FlightRefused_ThenNoWayOnFoot_FliesAgain_ThenFinal()
+    {
+        Refuse(500);
+        _world.Position = new Position(20, 0, 0);
+        _driver.Finish(DriveStatus.Failed, "не дойти");
+        Tick(0.5);
+        Assert.True(Flies);
+        Assert.Equal(new Position(500, 0, 0), _driver.State.Goal);
+        Assert.True(_context.Flight.NoWayOnFoot(_context, new Position(500, 0, 0), "цели"));
+
+        // Откажет и этот полёт — это уже «не дойти»: не садимся и не идём пешком по кругу
+        _world.Flying = true;
+        _driver.Finish(DriveStatus.Failed, "застрял 6 раз");
+        Tick(0.5);
+        Assert.False(_driver.Options!.Land);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NowhereToLand_WaterBelow_SwimsUnlessMobsThere(bool mob)
+    {
+        _land = FakeLand.Flat(-30, Bricks.Pool(-100, -100, 200, 0));
+        if (mob)
+            _world.Replace(_world.AddMob(0x300, "Акула", 5), m => m with { Aggressive = true, AggroRadius = 12 });
+        _world.Position = new Position(0, 20, 0);
+        Go(500);
+        _world.Flying = true;
+        _driver.Finish(DriveStatus.Failed, "застрял 6 раз");
+        Tick(0.5);
+        Assert.True(_driver.Options!.Land);
+
+        // Сначала — на сушу, её нет — в воду под собой
+        _driver.Finish(DriveStatus.Failed, "под персом вода — садиться негде ближе 40 м");
+        Tick(0.5);
+        Assert.Equal(!mob, _driver.Options!.Dive);
+        if (mob)
+            return;
+        Assert.Equal(new Position(0, -1, 0), _driver.State.Goal);
+
+        (_world.Flying, _world.InWater, _world.Position) = (false, true, new Position(0, -1, 0));
+        _driver.Finish(DriveStatus.Arrived);
+        Tick(0.5);
+        Assert.False(Flies);
+        Assert.Equal(new Position(500, 0, 0), _driver.State.Goal);
     }
 
     [Fact]

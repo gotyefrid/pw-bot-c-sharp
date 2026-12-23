@@ -69,12 +69,25 @@ public sealed class FlightChoice
         public readonly DateTime Until = at + NoFlyFor;
         public Position Goal = goal;
         public DateTime SeenAt = at;
+        // Цель при нас сдвигалась (ведущий, а не место из справочника)
+        public bool Moving;
+        // Сколько раз не вышло сесть
+        public int Landings;
+        // Сесть негде или пешком не дойти: отказ полёта ему больше не помеха
+        public bool NoWayOnFoot;
     }
+
+    // Столько раз пробуем сесть после отказа полёта
+    private const int MaxLandings = 3;
+    // Поход, который продолжим другим способом
+    private DriveAction? _goesOn;
 
     private readonly List<Refusal> _refused = [];
     // Ход был у других (бой) не дольше этого — та же цель могла уйти на столько, сколько пробегает за это время, м/с
     private static readonly TimeSpan SeenGap = TimeSpan.FromSeconds(30);
     private const float GoalSpeed = 6f;
+    // Дальше этого за ход цель не уходит, м
+    private const float GoalStep = 5f;
 
     /// <summary>
     /// Как идти к <paramref name="goal"/>: в воздухе — лётом; «Использовать полёт» включено, лететь можно и дорога длиннее порога или лётом
@@ -88,7 +101,9 @@ public sealed class FlightChoice
             return new AirCosts();
         if (!c.Settings.Walk.UseFlight || host.InWater == true || NoFly(c) || !Trip.CanFly(c) || Refused(c, goal, what))
             return null;
-        if (!Same(c, goal) && Near(c, goal) && !LongRoad(c, goal))
+        // Пешком туда не дойти — лётом, если лётный путь есть
+        var noWay = NoWayOnFoot(c, goal, what);
+        if (!noWay && !Same(c, goal) && Near(c, goal) && !LongRoad(c, goal))
             return null;
         if (!Track(c, goal, out var way))
             return _fly == true ? new AirCosts() : null;
@@ -96,10 +111,10 @@ public sealed class FlightChoice
         if (_fly is null || _fly == true && way.Air is null)
         {
             var from = From(c, goal);
-            _fly = Chooses(way.Ground, way.Air, way.Road, from);
+            _fly = noWay && way.Air is not null || Chooses(way.Ground, way.Air, way.Road, from);
             var walk = way.Ground is { } g ? $"пешком {g:0} с ({way.Road:0} м)" : "пешком пути нет";
             var fly = way.Air is { } a ? $"лётом {a + TakeOffSeconds:0} с" : "лётом пути нет";
-            var why = _fly == true && !Faster(way.Ground, way.Air) ? $" (дорога длиннее {from:0} м)" : "";
+            var why = _fly == true && !noWay && !Faster(way.Ground, way.Air) ? $" (дорога длиннее {from:0} м)" : "";
             c.Log.Info($"До цели в {host.Position.HorizontalDistanceTo(goal):0} м: {walk}, {fly} — {(_fly == true ? "лечу" : "иду пешком")}{why}");
         }
         return _fly == true ? new AirCosts() : null;
@@ -165,11 +180,10 @@ public sealed class FlightChoice
     /// </summary>
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
-        // Полёт к цели отказал, а перс в воздухе (взлетел — значит, не «не взлетел»): к ней — пешком, сначала сесть
-        if (WalksOn(c, outcome) is { } refused && !Refused(c, refused.Goal, refused.Options.What))
+        _goesOn = null;
+        if (outcome.Action is DriveAction drive && outcome.Status is not (ActionStatus.Confirmed or ActionStatus.Cancelled) && Switches(c, drive, outcome))
         {
-            _refused.Add(new Refusal(refused.Options.What, refused.Goal, c.Now));
-            c.Log.Warning($"Не долететь к {refused.Options.What} ({outcome.Details}) — сяду и пойду пешком");
+            _goesOn = drive;
             return;
         }
         if (outcome is { Action: DriveAction { Options.Air: not null }, Status: ActionStatus.Confirmed })
@@ -182,13 +196,53 @@ public sealed class FlightChoice
         c.Log.Warning($"Не взлетел ({outcome.Details}) — {(NoFlyHere(c) ? "до выхода отсюда" : $"{NoFlyFor.TotalMinutes:0} мин")} хожу пешком");
     }
 
-    /// <summary>
-    /// Полёт к цели отказал, а перс в воздухе: к ней пойдём пешком (сначала сесть) — цель не «недостижимая», это решит пеший поход.
-    /// null — не этот случай.
-    /// </summary>
-    public static DriveAction? WalksOn(BrainContext c, ActionOutcome outcome)
-        => outcome is { Action: DriveAction { Options.Air: not null } refused, Status: ActionStatus.Rejected }
-           && (!refused.Options.Land || refused.Options.OrWalk) && c.World.Host.Flying == true ? refused : null;
+    /// <summary>Поход отказал, но к цели продолжим другим способом (пешком вместо полёта или наоборот): она ещё не «недостижимая».</summary>
+    public bool GoesOn(DriveAction drive) => ReferenceEquals(drive, _goesOn);
+
+    /// <summary>К цели полёт отказал, а пешком не дойти или сесть негде: ещё раз лётом, его отказ — уже «не дойти».</summary>
+    public bool NoWayOnFoot(BrainContext c, Position goal, string what) => Find(c, goal, what) is { NoWayOnFoot: true };
+
+    /// <summary>Сколько раз пробовали сесть после отказа полёта к <paramref name="goal"/>.</summary>
+    internal int Landings(BrainContext c, Position goal, string what) => Find(c, goal, what)?.Landings ?? 0;
+
+    internal static string LandingTo(string what) => $"посадке ({what})";
+    internal static string WaterTo(string what) => $"спуску в воду ({what})";
+
+    // Отказ похода меняет способ: полёт отказал в воздухе — сесть и пешком; пешком не дойти или сесть негде — ещё раз лётом, и его отказ
+    // уже окончательный (false)
+    private bool Switches(BrainContext c, DriveAction drive, ActionOutcome outcome)
+    {
+        var (what, flying) = (drive.Options.What, c.World.Host.Flying == true);
+        if (_refused.FirstOrDefault(r => what == LandingTo(r.What) || what == WaterTo(r.What)) is { } landed)
+        {
+            if (flying && ++landed.Landings == MaxLandings)
+            {
+                landed.NoWayOnFoot = true;
+                c.Log.Warning($"Сесть негде ({outcome.Details}) — к {landed.What} ещё раз лётом, не выйдет — не дойти");
+            }
+            return false;
+        }
+        if (outcome.Status != ActionStatus.Rejected)
+            return false;
+        var known = Find(c, drive.Goal, what);
+        if (drive.Options.Air is not null)
+        {
+            // Дальний поход режима и посадка — не наши
+            if (!flying || drive.Options is { Land: true, OrWalk: false } || known is { NoWayOnFoot: true })
+                return false;
+            if (known is null)
+            {
+                _refused.Add(new Refusal(what, drive.Goal, c.Now));
+                c.Log.Warning($"Не долететь к {what} ({outcome.Details}) — сяду и пойду пешком");
+            }
+            return true;
+        }
+        if (known is not { NoWayOnFoot: false } || !Flies(c))
+            return false;
+        known.NoWayOnFoot = true;
+        c.Log.Warning($"К {what} пешком не дойти ({outcome.Details}) — ещё раз лётом");
+        return true;
+    }
 
     // «Не взлетел» недавно и на той же карте
     private bool NoFly(BrainContext c)
@@ -232,14 +286,24 @@ public sealed class FlightChoice
     /// </summary>
     public bool Refused(BrainContext c, Position goal, string? what = null)
     {
-        _refused.RemoveAll(r => c.Now >= r.Until);
-        if (_refused.OrderBy(r => r.Goal.HorizontalDistanceTo(goal)).FirstOrDefault(r => r.Goal.HorizontalDistanceTo(goal) <= Reached(r)) is not { } same)
+        if (Find(c, goal, what) is not { } same)
             return false;
-        if (same.What == what)
+        // Соседнее место того же задания — не «цель ушла»: за ход она так далеко не уходит
+        var step = same.Goal.HorizontalDistanceTo(goal);
+        same.Moving |= same.What == what && step > 0.1f && step <= GoalStep;
+        if (same.What == what && (same.Moving || step <= GoalStep))
             (same.Goal, same.SeenAt) = (goal, c.Now);
-        return true;
+        return !same.NoWayOnFoot;
+    }
 
-        float Reached(Refusal r) => r.What == what && c.Now - r.SeenAt <= SeenGap ? SameGoal + GoalSpeed * (float)(c.Now - r.SeenAt).TotalSeconds : SameGoal;
+    // Отказ у этой цели; за ходящей — и там, куда она успела уйти, пока ход был у других
+    private Refusal? Find(BrainContext c, Position goal, string? what)
+    {
+        _refused.RemoveAll(r => c.Now >= r.Until);
+        return _refused.OrderBy(r => r.Goal.HorizontalDistanceTo(goal)).FirstOrDefault(r => r.Goal.HorizontalDistanceTo(goal) <= Reached(r));
+
+        float Reached(Refusal r) => r.Moving && r.What == what && c.Now - r.SeenAt <= SeenGap
+            ? SameGoal + GoalSpeed * (float)(c.Now - r.SeenAt).TotalSeconds : SameGoal;
     }
 
     // Оценка для этой цели уже есть или считается (спрашивали недавно)

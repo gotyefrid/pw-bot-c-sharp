@@ -2165,10 +2165,10 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             Dug(c, gather, outcome);
         // Водитель не довёл: место — больше не идём; ресурс, к которому шли, — не берём. Отказал полёт, а перс в воздухе — к цели
         // пойдём пешком (FlightChoice): не довёл ещё не он
-        if (outcome is { Action: DriveAction drive, Status: ActionStatus.Rejected } && FlightChoice.WalksOn(c, outcome) is null)
+        if (outcome is { Action: DriveAction drive, Status: ActionStatus.Rejected } && !c.Flight.GoesOn(drive))
         {
             _unreachable.Add(drive.Goal);
-            if (ReferenceEquals(drive, _npcDrive) && drive.Options.Air is null)
+            if (ReferenceEquals(drive, _npcDrive) && (drive.Options.Air is null || c.Flight.NoWayOnFoot(c, drive.Goal, drive.Options.What)))
                 _npcFailed = drive.Goal;
             // Не взлетел к ресурсу на уступе — как «ближе нельзя»: не берём до срока (без мест задание откладывается, а не стоп)
             if (c.World.GroundItems.FirstOrDefault(i => i.Id == _mineId) is { } mine && mine.Position == drive.Goal)
@@ -2197,7 +2197,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         if (outcome is { Action: DriveAction away, Status: ActionStatus.Confirmed } && away.Goal == _retreat && outcome.Details.StartsWith(DriveRefusals.Nearest))
             _unreachable.Add(away.Goal);
         if (outcome.Action is DriveAction toSeen && _mineSeen is { } seen && seen.At == toSeen.Goal
-            && (outcome.Status == ActionStatus.Rejected
+            && (outcome.Status == ActionStatus.Rejected && !c.Flight.GoesOn(toSeen)
                 || outcome.Status == ActionStatus.Confirmed && outcome.Details.StartsWith(DriveRefusals.Nearest) && c.World.GroundItems.All(i => i.Id != seen.Id)))
         {
             _badMines.Add(seen.Id);
