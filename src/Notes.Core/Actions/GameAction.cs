@@ -648,7 +648,8 @@ public sealed class TeleportRuneAction(InventoryItem rune, int waypoint, string?
 
 /// <summary>
 /// Перенос по дороге (<see cref="Brain.PortalJump"/>): подготовка около 10 с стоя. Тело — его до конца и важнее обычного: лечение, баф,
-/// призыв пета и копание «занято», подготовку не сбивают; напали — его забывает хозяин. Подтверждение — перс оказался в другом месте.
+/// призыв пета и копание «занято», подготовку не сбивают. Хозяин бросил (напали, цель сменилась) или бот остановлен — подготовка
+/// отменяется и в игре, иначе перенос всё равно случился бы. Подтверждение — перс оказался в другом месте.
 /// </summary>
 public sealed class PortalAction(string title, Func<GameControl, CallResult> send) : GameAction
 {
@@ -664,6 +665,12 @@ public sealed class PortalAction(string title, Func<GameControl, CallResult> sen
 
     public override Verdict Check(WorldState start, WorldState now)
         => now.Host.Position.HorizontalDistanceTo(start.Host.Position) > Leap ? Verdict.Confirmed() : Verdict.Pending;
+
+    public override void Dropped(GameControl control, bool stop)
+    {
+        if (stop)
+            control.Calls.CancelAction();
+    }
 }
 
 /// <summary>Вывести питомца из яйца у NPC, с которым уже начат разговор. Подтверждение — яйца нет в сумке (смотрит вызывающий).</summary>

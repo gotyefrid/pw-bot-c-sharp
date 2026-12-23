@@ -279,6 +279,43 @@ public sealed class PortalJumpTests
         Assert.StartsWith("drive (100,0", LastDrive);
     }
 
+    // Каст виден, как в игре: пока он идёт, исполнитель шагнуть не даст — без отмены перс стоял бы и улетел в город
+    [Theory]
+    [InlineData("цель")]
+    [InlineData("стоп")]
+    [InlineData("напали")]
+    public void Dropped_CancelsCastInGame(string why)
+    {
+        Begin();
+        _world.CastingSkillId = Portal;
+        Tick(3);
+        Assert.DoesNotContain("cancel", _actions.Calls);
+
+        switch (why)
+        {
+            case "цель": _walker.Goal = new Position(100, 0, 0); Tick(); break;
+            case "стоп": _brain.Reset(); break;
+            case "напали": _world.AddMob(0x300, "Волк", 2, _world.Wid); Tick(); break;
+        }
+        Assert.Single(_actions.Calls, c => c == "cancel");
+        if (why == "стоп")
+            return;
+        // Каст в игре кончился — перс пошёл
+        _world.CastingSkillId = 0;
+        Tick(1);
+        Assert.Equal(1, Casts);
+        Assert.StartsWith(why == "цель" ? "drive (100,0" : "drive (5000,0", LastDrive);
+    }
+
+    [Fact]
+    public void Landed_NothingToCancel()
+    {
+        Begin();
+        Land(Town);
+        Tick(30);
+        Assert.DoesNotContain("cancel", _actions.Calls);
+    }
+
     [Fact]
     public void Died_CountsAsFailure()
     {

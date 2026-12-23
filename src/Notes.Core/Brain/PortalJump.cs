@@ -221,8 +221,8 @@ public sealed class PortalJump
     }
 
     /// <summary>
-    /// Бросить: напали, цель сменилась, погиб. Начатое ещё <see cref="Wait"/> может сработать — следим (<see cref="Watch"/>), но тело
-    /// отпускаем.
+    /// Бросить: напали, цель сменилась, погиб. Подготовку игра отменяет (<see cref="PortalAction.Dropped"/>), но самый её конец отменить
+    /// нельзя: ещё <see cref="Wait"/> перенос может случиться — следим (<see cref="Watch"/>).
     /// </summary>
     public void Drop(BrainContext c, string why)
     {
