@@ -147,12 +147,13 @@ public sealed class WorldReader
         var bank = Requests.Bank && _p.Host.Bank != 0 ? ReadInventory(Field(hostBlock, _p.Host.Bank), out bankSlots) : null;
         var equipment = _p.Host.Equipment != 0 ? ReadInventory(Field(hostBlock, _p.Host.Equipment), out _) : [];
         var dialogOpen = ReadNpcDialogOpen();
+        var party = ReadParty(game, hostBlock) ?? PartyInfo.None;
 
         return new WorldState(time, watch.Elapsed, host, npcs, items, inventory, skills, pet)
         {
             NpcCountInGame = npcCount,
             GroundItemCountInGame = itemCount,
-            Players = players,
+            Players = WithPartyBuffs(players, party, host.Wid),
             PlayerCountInGame = playerCount,
             Map = _maps.Read(game, world),
             InventorySlots = slots,
@@ -176,12 +177,21 @@ public sealed class WorldReader
             NpcDialogOpen = dialogOpen,
             NpcTalk = dialogOpen == true ? _talk.Read() : null,
             SkillDialogOpen = ReadSkillDialogOpen(),
-            Party = ReadParty(game, hostBlock) ?? PartyInfo.None,
+            Party = party,
             MyBuffs = _p.Host.Buffs == 0 ? null : ReadBuffs(host.Address + _p.Host.Buffs),
             TargetBuffs = _p.Npc.Buffs == 0 || npcs.FirstOrDefault(n => n.Wid == host.TargetWid) is not { } target
                 ? null
                 : ReadBuffs(target.Address + _p.Npc.Buffs),
         };
+    }
+
+    // Значки — только участникам своей пати: в городе вокруг сотня чужих
+    private List<PlayerInfo> WithPartyBuffs(List<PlayerInfo> players, PartyInfo party, uint me)
+    {
+        if (_p.Player.Buffs == 0 || !party.InParty)
+            return players;
+        var mates = new HashSet<uint>(party.Members.Select(m => m.Wid).Where(wid => wid != me));
+        return players.Select(p => mates.Contains(p.Wid) ? p with { Buffs = ReadBuffs(p.Address + _p.Player.Buffs) } : p).ToList();
     }
 
     // Вектор бафов {начало, конец, …}: номера записей по порядку; не прочитался или похож на мусор — null
