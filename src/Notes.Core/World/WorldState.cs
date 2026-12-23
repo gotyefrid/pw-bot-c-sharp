@@ -502,7 +502,8 @@ public sealed record PlayerInfo(uint Address, uint Wid, string Name, Position Po
 
     /// <summary>
     /// Номера бафов и дебафов (как <see cref="WorldState.MyBuffs"/>) — только у участников своей пати; null — неизвестно: не в пати, не
-    /// прочитались или на этом сервере не найдены.
+    /// прочитались или на этом сервере не найдены. Пусто — ещё не «бафов нет»: у вернувшегося в видимость список пуст, пока его не выделить
+    /// (<see cref="Brain.MateBuff.Unsure"/>).
     /// </summary>
     public IReadOnlyList<int>? Buffs { get; init; }
 
