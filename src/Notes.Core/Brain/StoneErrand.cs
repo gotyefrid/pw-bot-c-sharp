@@ -52,6 +52,7 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
     }
 
     private NpcDeal? _deal;
+    // Начатый поход: пару NPC выбираем, когда до камней дошла очередь, и держим до его конца (Forget)
     private (int Id, StoneTrip Trip)? _trip;
     // О каком походе уже написали в лог
     private StoneTrip? _told;
@@ -100,6 +101,7 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
         if (Lack(c, quest, active, note) is not { } job)
             return null;
         var (buy, make) = (job.Plan.Buy.Count > 0, job.Plan.Make.Count > 0);
+        var picked = _trip?.Trip;
         if (_trip is not { } known || known.Id != job.Id || buy && known.Trip.Vendor is null || !buy && make && known.Trip.Maker is null)
         {
             var w = c.World;
@@ -107,14 +109,14 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
                 ? (c.Vendors?.Invoke(w) ?? []).Where(v => job.Craft.Shops.Contains(v.Service) && job.Plan.Buy.All(b => v.Goods.Any(g => g.Tid == b.Tid))).ToList()
                 : [];
             var makers = make ? guide.Makers?.Invoke(w, job.Craft.MakeService) ?? [] : [];
-            if (StoneRoute.Pick(w.Host.Position, vendors, makers, QuestNpc(job.Id), buy, make, _absent) is not { } trip)
+            picked = StoneRoute.Pick(w.Host.Position, vendors, makers, QuestNpc(job.Id), buy, make, _absent);
+            if (picked is null)
             {
                 Note(note, job.Ids, buy ? "не знаю торговца с камнями на этой карте" : "не знаю алхимика на этой карте");
                 return null;
             }
-            _trip = (job.Id, trip);
         }
-        return job with { Trip = _trip!.Value.Trip };
+        return job with { Trip = picked };
     }
 
     // Чего не хватает вариантам и как это получить: сначала на все сразу; не вышло — без последнего (взятые — первыми)
@@ -145,6 +147,9 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
         return null;
     }
 
+    /// <summary>Шаг уже не за камнями: в следующий раз пара NPC — от нового места.</summary>
+    public void Forget() => _trip = null;
+
     /// <summary>Добывать: идти к NPC и говорить с ним. false — сейчас не до того (бой, открыто чужое окно).</summary>
     public bool Go(BrainContext c, Job job)
     {
@@ -155,6 +160,7 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
             return false;
         }
         var buy = job.Plan.Buy.Count > 0;
+        _trip = (job.Id, job.Trip!);
         if (job.Trip != _told)
         {
             _told = job.Trip;

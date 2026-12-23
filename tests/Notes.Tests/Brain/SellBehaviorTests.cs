@@ -239,12 +239,15 @@ public sealed class SellBehaviorTests
         Assert.Equal(sells, LootFilter.Sells(loot, Item(0, 1, name, group)));
     }
 
-    // Камни «Яшмы»: в очереди (своей или группы) или взята — не продаём, в любом режиме; иначе — обычный хлам. Журнала нет — бережём
+    // Камни «Яшмы»: в очереди (своей или группы) или взята — не продаём, в любом режиме; иначе — обычный хлам. В «Бить мобов»
+    // журнала в снимке нет — читаем отдельно; не прочитался — бережём
     [Theory]
     [InlineData("own", false)]
     [InlineData("group", false)]
     [InlineData("taken", false)]
     [InlineData("journal-unread", false)]
+    [InlineData("read-taken", false)]
+    [InlineData("read-none", true)]
     [InlineData("none", true)]
     public void PreparedStones_KeptWhileQuestWanted(string why, bool sold)
     {
@@ -253,12 +256,16 @@ public sealed class SellBehaviorTests
         var (own, group) = (new QuestQueue(), new QuestQueue());
         if (why is "own" or "group")
             (why == "own" ? own : group).Add(jade.Ids.Last(), false, r => [r.Id], i => $"{i}");
-        _world.Quests = why == "journal-unread" ? null
-            : why == "taken" ? [new QuestInfo(jade.Ids.First(), "Камень", 0, QuestGoals.Parts, 0, [], [])] : [];
-        _guide = new QuestGuide(GuidePoints.Empty) { Prepared = [jade], Queue = own, GroupQueue = _ => group };
+        List<QuestInfo> taken = [new(jade.Ids.First(), "Камень", 0, QuestGoals.Parts, 0, [], [])];
+        _world.Quests = why is "journal-unread" or "read-taken" or "read-none" ? null : why == "taken" ? taken : [];
+        _guide = new QuestGuide(GuidePoints.Empty)
+        {
+            Prepared = [jade], Queue = own, GroupQueue = _ => group,
+            Journal = () => why == "read-taken" ? taken : why == "read-none" ? [] : null,
+        };
         var stone = Item(0, jade.Stones.First(), "Белая яшма", "Предметы ДК");
 
-        Assert.Equal(!sold, _guide.Kept(_world.Snapshot(), why == "group" ? "1" : "").Contains(stone.Tid));
+        Assert.Equal(!sold, _guide.Kept(_world.Snapshot(), why == "group" ? "1" : "", [stone.Tid]).Contains(stone.Tid));
         if (why == "group")
             return;
         Vendor(2);

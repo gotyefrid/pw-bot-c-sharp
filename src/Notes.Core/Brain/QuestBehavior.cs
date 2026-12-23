@@ -61,17 +61,23 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
 
     /// <summary>
     /// Что не продавать и не убирать в банк: камни подготовленных квестов, которые стоят в очереди (своей или группы
-    /// <paramref name="group"/>) или взяты. Журнал не прочитан — взятых не знаем, бережём камни всех.
+    /// <paramref name="group"/>) или взяты. Решаем только про <paramref name="listed"/> — что стоит в списках и лежит в сумке: в режимах без
+    /// заданий журнала в снимке нет, и ради них он читается отдельно (<see cref="Journal"/>). Прочитать не вышло — бережём.
     /// </summary>
-    public IReadOnlyCollection<uint> Kept(WorldState w, string group)
+    public IReadOnlyCollection<uint> Kept(WorldState w, string group, IReadOnlyCollection<uint> listed)
     {
-        if (Prepared.Count == 0)
+        var asked = Prepared.Where(q => q.Stones.Any(listed.Contains)).ToList();
+        if (asked.Count == 0)
             return [];
         var ids = new[] { Queue, group.Length > 0 ? GroupQueue?.Invoke(group) : null }.OfType<QuestQueue>()
             .SelectMany(q => q.State.Rows).Select(r => r.Id).ToHashSet();
-        return Prepared.Where(q => w.Quests is not { } journal || q.Ids.Any(ids.Contains) || Quests.PreparedQuests.Taken(q, journal).Count > 0)
+        var journal = w.Quests;
+        return asked.Where(q => q.Ids.Any(ids.Contains) || (journal ??= Journal?.Invoke()) is null || Quests.PreparedQuests.Taken(q, journal).Count > 0)
             .SelectMany(q => q.Stones).ToHashSet();
     }
+
+    /// <summary>Прочитать журнал заданий сейчас, мимо снимка; null — не вышло или читать нечем.</summary>
+    public Func<IReadOnlyList<QuestInfo>?>? Journal { get; init; }
 
     /// <summary>Название предмета по tid — «не хватает: …»; null — не знаем, пишем номер.</summary>
     public Func<uint, string?>? ItemName { get; init; }
@@ -467,7 +473,9 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         if (step.Place is { NoDoor: true } closed)
             return StopOrStuck(c, step.Quest, $"Задание {QuestPlanner.Title(step.Quest)}: {NoDoor(closed)}, других дел нет — останавливаюсь", NoDoor(closed));
 
-        if (StonesFor(c, step) is { } job)
+        if (StonesFor(c, step) is not { } job)
+            _stones.Forget();
+        else
         {
             var going = _stones.Go(c, job);
             Status = _stones.Status ?? "камни: ищу другого NPC";

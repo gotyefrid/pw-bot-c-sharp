@@ -79,6 +79,13 @@ public sealed partial class ClientConnection
         }
     }
 
+    /// <summary>Журнал заданий сейчас, мимо снимка (в режимах без заданий снимок его не читает).</summary>
+    public IReadOnlyList<QuestInfo>? QuestJournal()
+    {
+        lock (_guideGate)
+            return (_cards ??= NewReader()).ReadQuests();
+    }
+
     private bool _gameStringsTried;
 
     // Строки окон игры — с диска один раз; не прочитались — больше не пробуем (карточки просят часто)

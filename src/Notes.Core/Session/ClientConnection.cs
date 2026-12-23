@@ -274,7 +274,7 @@ public sealed partial class ClientConnection : IDisposable
             }) with
             {
                 // Очередь и каталог — всем режимам: что нужно заданиям, не продают и не убирают в банк (QuestGuide.Kept)
-                Queue = queue, GroupQueue = queue is null ? null : Brain.QuestQueues.Shared.OfGroup, Prepared = Prepared,
+                Queue = queue, GroupQueue = queue is null ? null : Brain.QuestQueues.Shared.OfGroup, Prepared = Prepared, Journal = QuestJournal,
             };
             // Запас агра — из настроек мозга (их меняют на ходу); мозга ещё нет — из настроек запуска
             IBotRunner? made = null;

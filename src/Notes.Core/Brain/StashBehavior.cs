@@ -85,7 +85,7 @@ public sealed class StashBehavior : IBehavior, IMultiStepBehavior
             // Ячейку занял не банк (ремонт закрывает лавку и отдаёт ход), а убрать пора — ход держим: иначе бой успеет взять
             // следующую цель раньше банка
             return _stage is Stage.Opening or Stage.Moving
-                   || _stage == Stage.Idle && on && _due && !attacked && !c.Fight.Busy && w.Inventory.Any(i => LootFilter.Stashes(loot, i, c.KeepItems));
+                   || _stage == Stage.Idle && on && _due && !attacked && !c.Fight.Busy && Wanted(c).Count > 0;
         }
 
         switch (_stage)
@@ -116,6 +116,13 @@ public sealed class StashBehavior : IBehavior, IMultiStepBehavior
         }
     }
 
+    // Что из сумки убрать: по списку, кроме нужного заданиям
+    private static List<InventoryItem> Wanted(BrainContext c)
+    {
+        var keep = c.Keep(i => LootFilter.Stashes(c.Settings.Loot, i));
+        return c.World.Inventory.Where(i => LootFilter.Stashes(c.Settings.Loot, i, keep)).ToList();
+    }
+
     // Сумка почти полна (свободных ячеек меньше FreeSlotsLow или меньше, чем ждут задания под награду); размер сумки не знаем — нет
     private static bool Crowded(BrainContext c)
         => c.World.InventorySlots > 0 && c.World.InventorySlots - c.World.Inventory.Count < Math.Max(FreeSlotsLow, c.RoomWanted);
@@ -131,7 +138,7 @@ public sealed class StashBehavior : IBehavior, IMultiStepBehavior
             return false;
         }
 
-        var wanted = w.Inventory.Where(i => LootFilter.Stashes(c.Settings.Loot, i, c.KeepItems)).ToList();
+        var wanted = Wanted(c);
         // Убирать нечего; или в прошлый раз не влезло ровно это, а сумка с тех пор та же
         if (wanted.Count == 0 || _gaveUpOn == BagPrint(w))
         {
@@ -176,7 +183,7 @@ public sealed class StashBehavior : IBehavior, IMultiStepBehavior
         if (c.Now < _nextMove)
             return true;
 
-        var item = w.Inventory.Where(i => LootFilter.Stashes(c.Settings.Loot, i, c.KeepItems) && !_stuck.Contains(i.Tid)).OrderBy(i => i.Slot).FirstOrDefault();
+        var item = Wanted(c).Where(i => !_stuck.Contains(i.Tid)).OrderBy(i => i.Slot).FirstOrDefault();
         if (item is null)
         {
             _due = false;

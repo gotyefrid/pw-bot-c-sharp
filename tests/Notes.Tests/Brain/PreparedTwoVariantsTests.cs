@@ -408,7 +408,7 @@ public class PreparedTwoVariantsTests
         Assert.True(Returned(IdAt(old) + 2));
         Assert.Equal(135, Bought);
         Assert.Empty(_queue.State.Rows);
-        Assert.NotNull(_stopped);
+        Assert.Contains("сделано строк 1", _stopped);
     }
 
     // Уровень поднялся, пока старый ждёт награду: дальше пяти уровней — делает и новый
@@ -453,11 +453,11 @@ public class PreparedTwoVariantsTests
         Take(79, waiting: true);
         _queue.Add(1179, false, r => [r.Id], i => $"{i}");
         var journal = _world.Quests!;
+        _actions.QuestCheckAnswers[IdAt(81)] = 23;
         for (var i = 0; i < 4; i++)
             Brain.Tick(_world.Wait(0.5).Snapshot());
-        _actions.QuestCheckAnswers[IdAt(81)] = 23;
         _world.Quests = [];
-        for (var i = 0; i < 8; i++)
+        for (var i = 0; i < 20; i++)
             Brain.Tick(_world.Wait(0.5).Snapshot());
 
         Assert.Contains(_queue.State.Rows, r => Jade.VariantOf(r.Id) is not null);

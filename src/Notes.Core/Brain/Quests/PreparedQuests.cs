@@ -16,8 +16,8 @@ public sealed record PreparedVariant(int From, int To, IReadOnlyList<uint> Items
     public int? IdAt(int level) => level >= From && level <= To ? Ids[level - From] : null;
 }
 
-/// <summary>Подготовленный квест: ключ (в настройках персонажа), название и подсказка для окна, варианты по уровням.</summary>
-public sealed record PreparedQuest(string Key, string Title, string Hint, IReadOnlyList<PreparedVariant> Variants)
+/// <summary>Подготовленный квест: ключ, название для лога, варианты по уровням.</summary>
+public sealed record PreparedQuest(string Key, string Title, IReadOnlyList<PreparedVariant> Variants)
 {
     /// <summary>Как добыть предметы до взятия (купить и изготовить, <see cref="StoneSupply"/>); null — кладёт игрок.</summary>
     public StoneCraft? Craft { get; init; }
@@ -37,9 +37,6 @@ public sealed record PreparedQuest(string Key, string Title, string Hint, IReadO
 
     /// <summary>Уровни всех вариантов — подпись у названия.</summary>
     public string? LevelLabel => new QuestLevels(Variants.Min(v => v.From), Variants.Max(v => v.To)).Label;
-
-    /// <summary>Уровни всех вариантов словами: «30–99 ур.».</summary>
-    public string Levels => $"{Variants.Min(v => v.From)}–{Variants.Max(v => v.To)} ур.";
 }
 
 /// <summary>Предмет подготовленного квеста в сумке: сколько есть и сколько нужно до взятия.</summary>
@@ -89,7 +86,7 @@ public sealed class PreparedQuests
         var variants = (o["variants"] as JArray)?.Children<JObject>().Select(v => ParseVariant(v, key)).ToList() ?? [];
         if (variants.Count == 0)
             throw new FormatException($"{key}: нет variants");
-        return new PreparedQuest(key, (string?)o["title"] ?? key, (string?)o["hint"] ?? "", variants)
+        return new PreparedQuest(key, (string?)o["title"] ?? key, variants)
             { Craft = o["craft"] is JObject craft ? StoneCraft.Parse(craft, key) : null };
     }
 

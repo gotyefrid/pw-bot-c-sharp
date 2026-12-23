@@ -22,7 +22,6 @@ public class PreparedQuestsTests
     {
         var jade = Jade;
         Assert.Equal(70, jade.Ids.Count());
-        Assert.Equal("30–99 ур.", jade.Levels);
         Assert.Equal("(30-99)", jade.LevelLabel);
         Assert.DoesNotContain(25960, jade.Ids);
         Assert.Empty(PreparedQuests.Embedded.For("pwclassic136"));
@@ -94,6 +93,8 @@ public class PreparedQuestsTests
         queue.Add(7342, false, links, id => $"{id}");
         Assert.Contains("уже в очереди: строка 2 (7342)", Assert.Throws<ControlException>(() => queue.Add(7518, false, links, id => $"{id}")).Message);
         Assert.Contains("Первым", queue.MakeFirst(7464, false, links, id => $"{id}"));
+        // И по номеру строки, хоть уровень уже другой
+        Assert.Contains("Первым", queue.MakeFirst(queue.State.Rows[0].Id, false, links, id => $"{id}"));
         Assert.Equal([7342, 1179], queue.State.Rows.Select(r => r.Id));
     }
 

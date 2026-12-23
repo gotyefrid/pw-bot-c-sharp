@@ -950,7 +950,7 @@ public class QuestBehaviorQueueTests
     // Подготовленный квест: 40 ур. — задание 50 и камень 5292, 41 ур. — задание 60 и камень 5293
     private void Prepared()
     {
-        _prepared = [new PreparedQuest("jade", "Камень", "", [new PreparedVariant(40, 40, [5292], [50]), new PreparedVariant(41, 41, [5293], [60])])];
+        _prepared = [new PreparedQuest("jade", "Камень", [new PreparedVariant(40, 40, [5292], [50]), new PreparedVariant(41, 41, [5293], [60])])];
         _world.Level = 40;
         _world.AvailableQuests = [Talk(50, Elder), Talk(60, Guard)];
     }

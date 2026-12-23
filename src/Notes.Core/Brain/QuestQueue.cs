@@ -244,7 +244,7 @@ public sealed class QuestQueue
         lock (_gate)
         {
             // Звено строки — наверх её строка
-            if (State.Rows.FirstOrDefault(r => links(r).Contains(id)) is { } row)
+            if (State.Rows.FirstOrDefault(r => r.Id == id || links(r).Contains(id)) is { } row)
                 return First(row.Id, links, title);
             Add(id, chain, links, title);
             First(id, links, title);

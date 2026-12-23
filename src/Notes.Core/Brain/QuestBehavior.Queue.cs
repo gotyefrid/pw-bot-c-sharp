@@ -189,7 +189,8 @@ public sealed partial class QuestBehavior
             }
             if (variants is not null && pending.Count > 0 && ClosedToday(c, PreparedOf(c, row.Id)!, pending, taken) is { } no)
             {
-                queue.Complete(row, done: false);
+                // Вариант прошлого уровня в этот запуск сдан — строка сделана, хоть новый сегодня и не взять
+                queue.Complete(row, done: PreparedOf(c, row.Id)!.Ids.Any(_handed.ContainsKey));
                 _closed.Add($"{LinkTitle(pending[0])} — {no}");
                 c.Log.Warning($"Очередь: {_closed.Last()}, строку закрываю (задание {pending[0]})");
                 continue;
