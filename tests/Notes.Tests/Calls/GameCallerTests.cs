@@ -5,7 +5,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Notes.Core.Actions;
-using Notes.Core.Brain.Quests;
 using Notes.Core.Calls;
 using Notes.Core.Memory;
 using Notes.Core.Profiles;

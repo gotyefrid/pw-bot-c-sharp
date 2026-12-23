@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
-using Notes.Core.Brain.Quests;
 using Notes.Core.Calls;
 using Notes.Core.Profiles;
 using Notes.Core.World;

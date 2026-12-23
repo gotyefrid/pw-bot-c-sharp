@@ -7,18 +7,14 @@
 
 ```bash
 MSB=$(ls /c/Program\ Files*/Microsoft\ Visual\ Studio/*/*/MSBuild/Current/Bin/MSBuild.exe | head -1)
-"$MSB" PwBot.sln -restore -t:Build -p:Configuration=Release -m -v:minimal -nologo                    # публичная сборка
-"$MSB" PwBot.sln -restore -t:Build -p:Configuration=Release -p:Edition=Full -m -v:minimal -nologo  # полная — для владельца
+"$MSB" PwBot.sln -restore -t:Build -p:Configuration=Release -m -v:minimal -nologo
 tests/Notes.Tests/bin/Release/net48/Notes.Tests.exe            # все тесты; -class / -method — выборочно
 tools/Notes.Probe/bin/Release/net48/Notes.Probe.exe            # без аргументов — список команд; без --server — профиль pwclassic136
 ```
 
-Издание: без параметра — публичное («Выполнение квестов» делает только подготовленные квесты, `Brain/Quests/QuestGate` и
-`Builds/prepared-quests.jsonc`; страницы заданий и канала управления нет), `-p:Edition=Full` — полное, версия в заголовке с
-«-full». `#if FULL_EDITION` — только в `QuestGate`; остальное спрашивает правило, тесты проходят в обеих сборках (гонять обе).
-Перед выкладкой проверить версию exe: с «-full» не выкладывать. Публичная: вкладка «Задания» (`Panels/PreparedPanel`, состояние —
-`Brain/Quests/PreparedView`), очередь при «Старт» из включённых, вариант по уровню и сумка перед взятием (`QuestBehavior.Prepared`);
-камни до взятия добывает `StoneSupplyBehavior` (расчёт — `StoneSupply`, пара торговец → алхимик — `StoneRoute`, `craft` в каталоге).
+Подготовленные квесты («Яшма», `Builds/prepared-quests.jsonc`) — обычные строки очереди, пока только без группы: вариант по уровню и сумка
+перед взятием (`QuestBehavior.Prepared`); камни до взятия добывает `StoneSupplyBehavior` (расчёт — `StoneSupply`, пара торговец → алхимик —
+`StoneRoute`, `craft` в каталоге).
 Изготовление — пока `packets.makeItemService` в профиле не пуст (1.4.6 — проверено; другой клиент — Probe `act make РЕЦЕПТ 1 --service N`
 у алхимика): одна команда на рецепт, новая команда, ход или удар до конца серии её обрывают (сервер).
 MSB3027 при сборке — `Notes.exe` занят запущенным ботом, остальное собралось. Тесты на файлах настоящего клиента

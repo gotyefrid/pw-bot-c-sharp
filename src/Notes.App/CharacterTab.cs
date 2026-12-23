@@ -829,8 +829,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     public ClientPatchPanel Patch { get; }
 
     /// <summary>
-    /// Версия бота (Directory.Build.props) — в шапке окна: по ней видно, какой релиз запущен; у полной сборки — с меткой «-full»
-    /// (такую не выкладывать).
+    /// Версия бота (Directory.Build.props) — в шапке окна: по ней видно, какой релиз запущен.
     /// </summary>
     public string Version { get; } = typeof(CharacterTab).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
                                      ?? typeof(CharacterTab).Assembly.GetName().Version?.ToString(3) ?? "";
