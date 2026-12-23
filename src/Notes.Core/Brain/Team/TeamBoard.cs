@@ -683,7 +683,7 @@ public sealed class TeamBoard
     private static TeamTask Advance(TeamTask task, IReadOnlyList<QuestFacts> members, int gather, DateTime now)
     {
         var expected = members.Where(m => task.RoleOf(m.Nick)?.Kind != TeamRoleKind.Cannot).ToList();
-        var arrived = expected.Count(m => m.Position.HorizontalDistanceTo(task.At) <= gather);
+        var arrived = expected.Count(m => m.AtEdge == task.Step.Root || m.Position.HorizontalDistanceTo(task.At) <= gather);
         task = task with { Arrived = arrived, Expected = expected.Count };
         if (task.Phase != TeamPhase.Gather)
             return task;

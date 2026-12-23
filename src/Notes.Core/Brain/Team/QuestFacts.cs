@@ -86,6 +86,9 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// ждёт тех, кто ещё копает.</summary>
     public int NothingToDig { get; init; }
 
+    /// <summary>Ключ шага группы, у места которого сильный моб, а он встал у края его зоны (0 — нет): для сбора он на месте.</summary>
+    public int AtEdge { get; init; }
+
     /// <summary>У него идёт «подождать» (задание засчитается само — по времени или на месте): скоро будет что делать.</summary>
     public bool Waits { get; init; }
 

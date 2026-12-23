@@ -45,6 +45,9 @@ public partial class QuestBehaviorTeamTests
     private int? _cultivation;
     // Ресурсы, дающие предметы заданий; null — не читали
     private MineSources? _mines;
+    // Где в справочнике растёт куст (tid 3605); null — не знаем
+    private Position? _bushPlace;
+    private Land _land = FakeLand.Flat();
     // Правило заданий режима: публичная сборка — только список (группа заданий не делает)
     private QuestGate _gate = QuestGate.Open;
 
@@ -102,6 +105,8 @@ public partial class QuestBehaviorTeamTests
         // Автосбор берёт задание, только если знает, где его NPC
         if (_queued)
             points[(int)Elder] = [new Position(-30, 0, 0)];
+        if (_bushPlace is { } bush)
+            points[3605] = [bush];
         var guide = new QuestGuide(_maps is null ? new GuidePoints(points) : GuidePoints.OfMaps(new() { ["world"] = points }, _maps))
         {
             Card = id => _cardOf is not null ? _cardOf(id) : id == 1204 ? new QuestCard(KillMoths() with { GiverNpc = _queued ? Elder : 0 }) { Teamwork = _personal ? false : true, NeedPeriod = _cultivation }
@@ -117,7 +122,7 @@ public partial class QuestBehaviorTeamTests
             BotModes.Create(BotMode.LevelUp,
                 new ActionRunner(new GameControl(actions, driver: driver), NullLogger.Instance), new ClassSkills(),
                 settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(log)).For("мозг"), random: new Random(1),
-                quests: guide, groups: _groups, team: _team, land: FakeLand.Flat(), masters: _masters is null ? null : _ => _masters, vendors: vendors,
+                quests: guide, groups: _groups, team: _team, land: _land, masters: _masters is null ? null : _ => _masters, vendors: vendors,
                 alert: _alerts.Add), log);
         _members.Add(member);
         return member;
@@ -266,6 +271,117 @@ public partial class QuestBehaviorTeamTests
             Round(1);
         Assert.Contains(alpha.Actions.Calls, c => c.EndsWith("— Куст трав") || c.StartsWith("gather"));
         Assert.NotNull(_team.Current("1"));
+    }
+
+    // Один куст на двоих, у него сильный моб; куст — ресурс самого задания. Альфа своё собрал
+    private (Member Alpha, Member Beta) OneBush(bool alphaDone)
+    {
+        _bushPlace = new Position(80, 0, 0);
+        var (alpha, beta) = HerbTeam(alphaDigs: false);
+        _mines = new MineSources(new Dictionary<uint, List<uint>>(), new Dictionary<int, List<uint>> { [500] = [3605] });
+        alpha.World.Ground.AddRange(beta.World.Ground);
+        alpha.World.Npcs.Add(beta.World.Npcs.Last());
+        if (alphaDone)
+            alpha.World.QuestItems = [new InventoryItem(0, 3098, 0, 50, null, null)];
+        return (alpha, beta);
+    }
+
+    // Моб ушёл в любой миг ожидания: куст достаётся тому, кому он нужен, а не тому, кто своё собрал
+    [Theory]
+    [MemberData(nameof(LeaveMoments))]
+    public void Queue_Gather_DoneMemberLeavesBushToNeeder(int moment)
+    {
+        var (alpha, beta) = OneBush(alphaDone: true);
+        for (var i = 0; i < moment; i++)
+            Round(1);
+        foreach (var m in _members)
+            m.World.Npcs.RemoveAll(n => n.Wid == MothB);
+        for (var i = 0; i < 60; i++)
+            Round(1);
+
+        Assert.Contains("gather C0100F00", beta.Actions.Calls);
+        Assert.DoesNotContain("gather C0100F00", alpha.Actions.Calls);
+        Assert.Equal(0u, _team.Of(Roster, alpha.World.Time).Single(f => f.Nick == "Альфа").Digging);
+    }
+
+    public static TheoryData<int> LeaveMoments() => new(Enumerable.Range(0, 12).Select(i => 60 + i * 7));
+
+    // Моб стоит у единственного места полчаса: шаг начинается снова и снова, но в зону не входит никто, и сбор у её края не ждёт GatherWait
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Queue_Gather_MobStays_NobodyEntersZone(bool alphaDone)
+    {
+        var (alpha, beta) = OneBush(alphaDone);
+        var mob = beta.World.Npcs.Last();
+        var (entered, gathering, longest) = (new List<string>(), 0, 0);
+        for (var i = 0; i < 1800; i++)
+        {
+            Round(1);
+            entered.AddRange(_members.Where(m => DangerZones.Inside(mob, m.World.Position, 5)).Select(m => $"{m.World.Name} {i}"));
+            gathering = _team.Current("1")?.Phase == TeamPhase.Gather ? gathering + 1 : 0;
+            longest = Math.Max(longest, gathering);
+        }
+
+        Assert.Empty(entered);
+        Assert.InRange(longest, 0, 10);
+        Assert.True(beta.Log.Count(e => e.Message.Contains("откладываю")) >= 4);
+        Assert.DoesNotContain(_members.SelectMany(m => m.Actions.Calls), c => c.StartsWith("gather"));
+        // Моб ушёл — группа копает
+        foreach (var m in _members)
+            m.World.Npcs.RemoveAll(n => n.Wid == MothB);
+        for (var i = 0; i < 60; i++)
+            Round(1);
+        Assert.Contains("gather C0100F00", _members.SelectMany(m => m.Actions.Calls));
+    }
+
+    // Оба выбрали один куст в один миг — идёт старший по группе, второй уступает
+    [Fact]
+    public void Gather_SameBush_SeniorKeepsIt()
+    {
+        _walk = true;
+        var (alpha, beta) = OneBush(alphaDone: false);
+        foreach (var m in _members)
+            m.World.Npcs.RemoveAll(n => n.Wid == MothB);
+        for (var i = 0; i < 20; i++)
+            Round(1);
+        // Все у места: сбор кончился
+        (alpha.World.Position, beta.World.Position) = (new Position(70, 0, 0), new Position(71, 0, 0));
+        for (var i = 0; i < 20; i++)
+            Round(1);
+
+        var facts = _team.Of(Roster, alpha.World.Time);
+        Assert.Equal(0xC0100F00, facts.Single(f => f.Nick == "Альфа").Digging);
+        Assert.Equal(0u, facts.Single(f => f.Nick == "Бета").Digging);
+
+        // Альфа своё набрал — куст за собой не держит
+        alpha.World.QuestItems = [new InventoryItem(0, 3098, 0, 50, null, null)];
+        for (var i = 0; i < 3; i++)
+            Round(1);
+        Assert.Equal(0xC0100F00, _team.Of(Roster, alpha.World.Time).Single(f => f.Nick == "Бета").Digging);
+    }
+
+    // Отойти некуда (зона шире поиска) — место ищем не каждый ход
+    [Fact]
+    public void Gather_NoWayOut_SearchedOncePerTwoSeconds()
+    {
+        var asked = 0;
+        _land = new Land((_, _) => { asked++; return 0; }, [], null);
+        var (alpha, beta) = OneBush(alphaDone: false);
+        foreach (var m in _members)
+            m.World.Npcs[m.World.Npcs.Count - 1] = m.World.Npcs.Last() with { AggroRadius = 200 };
+        for (var i = 0; i < 40; i++)
+            Round(1);
+        // 10 с по 4 хода в секунду, двое: ходов с поиском (тысячи вопросов о земле; остальные — вода под ногами) — не больше 6 у каждого
+        var searched = 0;
+        for (var i = 0; i < 40; i++)
+        {
+            asked = 0;
+            Round();
+            searched += asked > 1000 ? 1 : 0;
+        }
+
+        Assert.InRange(searched, 1, 12);
     }
 
     [Fact]

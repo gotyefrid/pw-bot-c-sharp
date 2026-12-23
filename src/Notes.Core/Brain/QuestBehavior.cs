@@ -211,6 +211,13 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private int _nothingToDig;
     // Отходим сюда из зоны сильного моба, чтобы ждать вне её; null — не отходим
     private Position? _retreat;
+    // Отойти некуда — снова ищем место не раньше (перебор сотен точек)
+    private DateTime _noWayOutUntil;
+    private static readonly TimeSpan NoWayOutPause = TimeSpan.FromSeconds(2);
+    // Группа у шага «собрать»: место (Goal) в зоне сильного моба — встаём рядом, у края зоны (Stand); null — место свободно
+    private (Position Goal, Position Stand)? _aside;
+    // Встали у края зоны: ключ шага (QuestFacts.AtEdge) — на табло и на этом ходу
+    private int _atEdge, _edgeNow;
     // На этом ходу задания собирали (или ждали, пока моб уйдёт от ресурса)
     private bool _gathering;
     // Какой ресурс цели копаем (идём к нему)
@@ -345,7 +352,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         // Публичная сборка делает только очередь подготовленных: без очереди — ничего, даже если «Старт» её не дал
         if (_guide.Gate.Limited && _guide.Queue is null)
             return c.RequestStop("Подготовленные квесты: очереди персонажа нет — нажмите «Старт» ещё раз");
-        (_hunting, _teamTicked, _gathering) = (false, false, false);
+        (_hunting, _teamTicked, _gathering, _edgeNow) = (false, false, false, 0);
         if (c.Teleport.Arrivals != _arrivals)
             (_arrivals, _plan) = (c.Teleport.Arrivals, null);
         var busy = Step(c);
@@ -358,8 +365,10 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             _mobWid = 0;
             c.Fight.Orders.Withdraw(this);
         }
+        // Не собираем — ресурс за собой не держим: иначе его не возьмут другие (QuestFacts.Digging)
         if (!_gathering)
-            (_nothingToDig, _retreat) = (0, null);
+            (_nothingToDig, _retreat, _mineId) = (0, null, 0);
+        _atEdge = _edgeNow;
 
         return busy;
     }
@@ -909,7 +918,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     // новое — только если к нему подошёл сильный моб или туда не дойти
     private bool Retreat(BrainContext c, QuestInfo quest, List<NpcInfo> strong)
     {
-        var (w, here, margin) = (c.World, c.World.Host.Position, c.Settings.Walk.AggroMargin);
+        var (here, margin) = (c.World.Host.Position, c.Settings.Walk.AggroMargin);
         if (_retreat is { } was && (DangerZones.Guard(strong, was, margin) is not null || _unreachable.Contains(was)
                                     || DangerZones.Guard(strong, here, margin + DangerZones.WayOutSpare - (int)SpotTolerance) is null))
             _retreat = null;
@@ -917,8 +926,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         {
             if (DangerZones.Guard(strong, here, margin) is not { } mob)
                 return false;
-            _retreat = DangerZones.WayOut(strong, here, margin, p => _unreachable.Contains(p) ? null : w.Host.Flying == true ? p
-                : c.Land.FootingNear(p.X, p.Y, p.Height) is { } floor && new Position(p.X, floor, p.Y) is var at && !_unreachable.Contains(at) ? at : null);
+            _retreat = WayOut(c, strong, here);
             if (_retreat is null)
             {
                 c.Say("quest-no-way-out", $"Отойти некуда: {Guarding(c, quest, mob, here)}", LogLevel.Warning, 300);
@@ -930,15 +938,30 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         return DriveWalk.To(c, _retreat.Value, new DriveOptions { What = "месту в стороне от моба", AvoidAggro = true }, choose: false, teleport: false);
     }
 
+    // Ближайшее к from место вне зон сильных мобов, где можно встать; null — нет (снова ищем через NoWayOutPause)
+    private Position? WayOut(BrainContext c, List<NpcInfo> strong, Position from)
+    {
+        if (c.Now < _noWayOutUntil)
+            return null;
+        var way = DangerZones.WayOut(strong, from, c.Settings.Walk.AggroMargin, p => _unreachable.Contains(p) ? null : c.World.Host.Flying == true ? p
+            : c.Land.FootingNear(p.X, p.Y, p.Height) is { } floor && new Position(p.X, floor, p.Y) is var at && !_unreachable.Contains(at) ? at : null);
+        if (way is null)
+            _noWayOutUntil = c.Now + NoWayOutPause;
+        return way;
+    }
+
     // Группа ждёт задание, отложенное из-за сильных мобов (мной или другим «нужным»): годный ресурс увидел любой (QuestFacts.Digging) —
-    // отложившие снимают отсрочку; ждём вне зон сильных мобов
+    // отложившие снимают отсрочку; ждём вне зон сильных мобов. Своё уже собрал — ресурс не ищет и не занимает
     private bool WaitMobsGone(BrainContext c, IReadOnlyList<QuestInfo> quests)
     {
         if (quests.FirstOrDefault(q => HeldByMobs(c, q.Id) || Needers(q.Id).Any(n => n.Mate.Held.Any(h => h.Id == q.Id && h.Why == StrongMobs))) is not { } quest)
             return false;
         _gathering = true;
         var strong = DangerZones.Strong(c.World, GatherLevel(c, quest.Id));
-        var free = FreeMine(c, quest, Mines(quest, quest.Items.Where(i => c.World.QuestItemHave(i) < i.Need)), strong);
+        var left = quest.Items.Where(i => c.World.QuestItemHave(i) < i.Need).ToList();
+        var free = left.Count > 0 ? FreeMine(c, quest, Mines(quest, left), strong) : null;
+        if (left.Count == 0)
+            _mineId = 0;
         if ((free is not null || Needers(quest.Id).Any(n => n.Mate.Digging != 0)) && _later.Remove(quest.Id))
         {
             c.Log.Info($"Задание {QuestPlanner.Title(quest)}: есть ресурс без сильных мобов рядом — продолжаем");
@@ -978,8 +1001,10 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         // Выбранный ресурс держим, пока он на земле: на краю SeeRange (выше нас, путь в обход уводит дальше) иначе мечемся между
         // ним и местом из справочника. SeeRange — по горизонтали: ресурс в небе (ящики «Полет» на 87 м над местом из справочника,
         // у которого высота — земля) иначе не виден и бот висит под ним, летая к месту
+        // Выбрали один ресурс в один миг — он остаётся у старшего по группе (как мобы, TeamMob)
         bool Wanted(GroundItem i) => i.Kind == GroundItemKind.Resource && mines.Contains(i.Tid) && !_badMines.Contains(i.Id) && !Skips(_farMines, i, c.Now)
-                                     && !Skips(_digBanned, i, c.Now) && !Skips(_guardedMines, i, c.Now) && _mates.All(m => m.Digging != i.Id);
+                                     && !Skips(_digBanned, i, c.Now) && !Skips(_guardedMines, i, c.Now)
+                                     && _mates.All(m => m.Digging != i.Id || i.Id == _mineId && !_seniors.Contains(m.Nick));
         // В зоне агра сильного моба — не берём GuardedBan. Каждый ход, и для выбранного: издалека мобов не видно, и они ходят
         if (strong.Count > 0)
             foreach (var item in w.GroundItems.Where(i => Wanted(i) && (i.Id == _mineId || i.Offset.Horizontal <= SeeRange)))
@@ -1316,7 +1341,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         var facts = QuestFacts.Of(c.World, Firsts(plan), s => CanDo(c, s), _refusedCodes, held,
             TeamCard, Status ?? _doing,
             run is null ? null : q => QueueLink(c, q) is { } link ? (run.Rank[link], run.LinkAt[link]) : null)
-            with { Digging = _mineId, NothingToDig = _nothingToDig, Guarded = _guardedTime is { } g && c.Now - g.Last < DigLimit, Errand = c.Errand, Fighting = c.Fight.Phase == FightPhase.Fighting, Revives = c.Settings.PartyHeal.Revive, Flushing = run is not null && _flushing, Rows = run?.Held ?? [], Links = run?.Links, Edits = run?.Edits, RowIds = run?.RowIds,
+            with { Digging = _mineId, NothingToDig = _nothingToDig, AtEdge = _atEdge, Guarded = _guardedTime is { } g && c.Now - g.Last < DigLimit, Errand = c.Errand, Fighting = c.Fight.Phase == FightPhase.Fighting, Revives = c.Settings.PartyHeal.Revive, Flushing = run is not null && _flushing, Rows = run?.Held ?? [], Links = run?.Links, Edits = run?.Edits, RowIds = run?.RowIds,
                 Choices = run?.Choices ?? new Dictionary<int, string>() };
         // Журнал сменился после плана (сдал или взял у NPC, план — на следующем ходу): шаги старого плана с новым журналом врут — сданное
         // выглядит «сдать, а не может», и группа откладывала строку у всех и уходила к другой, пока остальные ещё не сдали. Шаги и
@@ -1567,8 +1592,38 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         var (goal, what) = owner is not null ? (owner.Position, $"{owner.Nick} ({task.Step.What})") : (task.At, $"месту шага группы ({task.Step.What})");
         // Место шага или ведущий на другой карте — туда через дверь (автопуть), как одиночка
         var map = owner is null ? task.Step.Map : OtherMap(w, owner);
+        if ((map is null || w.Map is not { } mine || mine.Id == map) && StandAside(c, task, goal, gather, what) is { } busy)
+            return busy;
         if (w.Host.Position.HorizontalDistanceTo(goal) > gather || map is { } to && w.Map is { } on && on.Id != to)
             return DriveWalk.To(c, goal, new DriveOptions { Tolerance = gather / 2f, What = what, Map = map });
+        DriveWalk.Forget(c);
+        return true;
+    }
+
+    // Шаг «собрать», а место (или мы сами) в зоне сильного моба: встаём у края зоны, как можно ближе к месту, — и для сбора мы пришли;
+    // кто уже рядом вне зоны — стоит, где есть. Дорогу ведёт автопуть в обход агра. null — место свободно
+    private bool? StandAside(BrainContext c, TeamTask task, Position goal, int gather, string what)
+    {
+        var (here, margin) = (c.World.Host.Position, c.Settings.Walk.AggroMargin);
+        // Младший из тех, кому шаг нужен (в миг отсрочки они уже «не могут»), и я сам — мне здесь стоять
+        var strong = task.Step.Kind != QuestStepKind.Do || task.Candidate.Targets.Count > 0 || TeamCard(task.Step.Quest)?.Quest.Goal != QuestGoals.Collect ? []
+            : DangerZones.Strong(c.World, _mates.Where(m => task.RoleOf(m.Nick)?.Kind is TeamRoleKind.Need or TeamRoleKind.Cannot)
+                .Select(m => m.Level).Append(c.World.Host.Level).Min());
+        // Отходим — до места с запасом, а не до самого края
+        var inside = DangerZones.Guard(strong, here, margin + (_aside is null ? 0 : DangerZones.WayOutSpare - (int)SpotTolerance)) is not null;
+        if (!inside && (goal.HorizontalDistanceTo(here) > SeeRange || DangerZones.Guard(strong, goal, margin + DangerZones.WayOutSpare) is null))
+        {
+            _aside = null;
+            return null;
+        }
+        if (_aside is not { } was || was.Goal.HorizontalDistanceTo(goal) > SpotTolerance || DangerZones.Guard(strong, was.Stand, margin) is not null
+            || _unreachable.Contains(was.Stand))
+            _aside = WayOut(c, strong, goal) is { } stand ? (goal, stand) : null;
+        // Встать негде — стоим, где есть
+        if (_aside is { } aside && (inside || here.HorizontalDistanceTo(goal) > aside.Stand.HorizontalDistanceTo(goal) + gather))
+            return DriveWalk.To(c, aside.Stand, new DriveOptions { What = $"краю зоны моба у {what}", AvoidAggro = true });
+        _edgeNow = task.Step.Root;
+        Status += $" — стою в стороне: {StrongMobs}";
         DriveWalk.Forget(c);
         return true;
     }
@@ -2189,7 +2244,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         _digFails.Clear();
         _digBanned.Clear();
         _guardedMines.Clear();
-        (_guardedTime, _nothingToDig, _retreat) = (null, 0, null);
+        (_guardedTime, _nothingToDig, _retreat, _aside, _atEdge, _noWayOutUntil) = (null, 0, null, null, 0, default);
         (_digRetry, _digFailing, _digQuest) = (null, null, 0);
         _mineId = 0;
         _mineReached = 0;
