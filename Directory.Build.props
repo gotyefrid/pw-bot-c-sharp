@@ -16,14 +16,6 @@
     <Version>1.11.0</Version>
   </PropertyGroup>
 
-  <!-- Издание. По умолчанию — публичное: «Выполнение квестов» берёт и сдаёт только подготовленные квесты (Brain/Quests/QuestGate),
-       страницы заданий и управления извне нет. Полное — только с -p:Edition=Full: константа FULL_EDITION и метка «-full» в версии
-       (заголовок окна, свойства exe). Перед выкладкой проверить версию exe: есть «-full» — не выкладывать -->
-  <PropertyGroup Condition="'$(Edition)' == 'Full'">
-    <DefineConstants>$(DefineConstants);FULL_EDITION</DefineConstants>
-    <InformationalVersion>$(Version)-full</InformationalVersion>
-  </PropertyGroup>
-
   <!-- Релиз без отладочных данных: в готовом exe (и во вшитой в него Notes.Core.dll) не остаётся пути к папке сборки -->
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <DebugType>none</DebugType>
