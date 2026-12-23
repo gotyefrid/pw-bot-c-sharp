@@ -416,6 +416,25 @@ public sealed class PortalJumpTests
     }
 
     [Fact]
+    public void SkillReadyMidWay_EstimateFromHere()
+    {
+        // Мастера выключены, полёт включён, скилл в откате: шли пешком, не решая
+        (_settings.Walk.Teleport, _settings.Walk.UseFlight) = (false, true);
+        (_world.Flying, _world.HasFlyer) = (false, true);
+        _driver.Estimates = (from, to) => (from.HorizontalDistanceTo(to) / 5, null);
+        _world.SetCooldown(Portal, 60_000);
+        Tick(2);
+        _world.Position = new Position(40, 0, 0);
+        Tick(2);
+        _world.Position = new Position(75, 0, 0);
+        Tick(1);
+        _world.SetCooldown(Portal, 0);
+        Tick(3);
+
+        Assert.Contains(_log, e => e.Message.Contains("начинаю в (75") && e.Message.Contains("против ~985 с"));
+    }
+
+    [Fact]
     public void Attacked_WhilePreparing_BodyFreed_NoSecondUntilTimeout()
     {
         Begin();

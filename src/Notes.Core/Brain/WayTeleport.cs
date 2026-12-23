@@ -27,6 +27,8 @@ public sealed class WayTeleport(JumpMemory? jumps = null)
     private DateTime _askedAt;
     // Способ переноса занят ненадолго: своим ходом — до этого времени, потом решить заново
     private DateTime _again = DateTime.MaxValue;
+    // Переносов не было, шли своим ходом, не решая: появятся — время пути считать отсюда
+    private bool _noWays;
     private int _rides;
     // О какой цели уже написали «напали — телепорт не ищу» (решим, когда отстанут)
     private Position? _attackedFor;
@@ -91,7 +93,10 @@ public sealed class WayTeleport(JumpMemory? jumps = null)
                 return false;
             var ways = _jump.Ways(c, goal, out var later);
             if (!TeleportRide.Allowed(c) && ways.Count == 0)
+            {
+                _noWays = true;
                 return false;
+            }
             if (c.Aggressor is not null)
             {
                 if (_attackedFor is not { } told || told.HorizontalDistanceTo(goal) >= Trip.TeleportFrom)
@@ -99,6 +104,9 @@ public sealed class WayTeleport(JumpMemory? jumps = null)
                 _attackedFor = goal;
                 return false;
             }
+            if (_noWays && ways.Count > 0)
+                c.Flight.Moved();
+            _noWays = false;
             var go = _ride.Begin(c, goal, what, useFlight, ways);
             if (go is null)
                 return true;
@@ -172,6 +180,6 @@ public sealed class WayTeleport(JumpMemory? jumps = null)
     {
         _ride.Reset();
         _jump.Reset();
-        (_decided, _attackedFor, _again) = (null, null, DateTime.MaxValue);
+        (_decided, _attackedFor, _again, _noWays) = (null, null, DateTime.MaxValue, false);
     }
 }
