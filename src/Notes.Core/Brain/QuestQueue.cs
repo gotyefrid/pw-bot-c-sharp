@@ -52,6 +52,7 @@ public sealed class QuestQueue
     private QuestQueueState _state = QuestQueueState.Empty;
     private readonly ConcurrentDictionary<int, QuestStuck> _stuck = new();
     private readonly ConcurrentDictionary<int, byte> _doneOnce = new();
+    private readonly ConcurrentDictionary<(string Nick, int Id), bool> _asked = new();
     private IReadOnlyDictionary<int, string> _notes = new Dictionary<int, string>();
     private int _done;
     // Один объект: бот читает его без замка
@@ -77,9 +78,11 @@ public sealed class QuestQueue
     /// <summary>
     /// Звено застряло ещё раз: повтор через <see cref="StuckRetry"/>, с <see cref="StuckTries"/>-го раза — только по «Повторить».
     /// <paramref name="once"/> — уже застрявшее ещё раз не считать: одно и то же отмечают несколько участников группы.
+    /// <paramref name="forever"/> — сразу только по «Повторить».
     /// </summary>
-    public QuestStuck MarkStuck(int id, string why, DateTime now, bool once = false)
-        => _stuck.AddOrUpdate(id, _ => new QuestStuck(why, now + StuckRetry, 1),
+    public QuestStuck MarkStuck(int id, string why, DateTime now, bool once = false, bool forever = false)
+        => forever ? _stuck.AddOrUpdate(id, _ => new QuestStuck(why, null, 1), (_, was) => was.Until is null ? was : new QuestStuck(why, null, was.Tries + 1))
+            : _stuck.AddOrUpdate(id, _ => new QuestStuck(why, now + StuckRetry, 1),
             (_, was) => once && (was.Until is null || now < was.Until) ? was
                 : was.Tries + 1 is var tries && tries >= StuckTries ? new QuestStuck(why, null, tries) : new QuestStuck(why, now + StuckRetry, tries));
 
@@ -111,6 +114,24 @@ public sealed class QuestQueue
     public bool DoneOnce(int id) => _doneOnce.ContainsKey(id);
 
     public void MarkDoneOnce(int id) => _doneOnce[id] = 0;
+
+    /// <summary>
+    /// Повторяемое, которое выполняется при взятии («Рейс» — за деньги), персонаж <paramref name="nick"/> уже просил у NPC: true — сделано,
+    /// false — чем кончилось, ещё не видно; null — не просил. Игра даёт его снова и снова, поэтому второй раз не просим. Запись — здесь,
+    /// а не у бота: переживает «Стоп → Старт». Забывается, когда игрок ставит задание заново, у неясного — по «Повторить».
+    /// </summary>
+    public bool? Asked(string nick, int id) => _asked.TryGetValue((nick, id), out var done) ? done : null;
+
+    public void MarkAsked(string nick, int id, bool done) => _asked[(nick, id)] = done;
+
+    /// <summary>Что персонаж так уже сделал.</summary>
+    public IEnumerable<int> AskedDone(string nick) => _asked.Where(a => a.Value && a.Key.Nick == nick).Select(a => a.Key.Id);
+
+    private void ForgetAsked(int id, bool done)
+    {
+        foreach (var asked in _asked.Where(a => a.Key.Id == id && a.Value == done))
+            _asked.TryRemove(asked.Key, out _);
+    }
 
     /// <summary>
     /// «Сделано» у задания считается по журналу, а не по списку сданных: игра его туда не пишет (дневные) или оно повторяемое (64250
@@ -146,7 +167,12 @@ public sealed class QuestQueue
             }
             var eaten = rows.Where(r => links(r).All(mine.Contains)).ToList();
             foreach (var link in mine)
+            {
                 _doneOnce.TryRemove(link, out _);
+                // Звено стояло и раньше (строку вобрала новая) — кто его купил, второй раз не покупает
+                if (!have.Contains(link))
+                    ForgetAsked(link, done: true);
+            }
             Set(rows.Except(eaten).Append(row).ToList());
             _emptiedByPlayer = false;
             var what = row.Chain ? $"цепочка {title(id)} ({mine.Count} {Plural(mine.Count)})" : title(id);
@@ -251,6 +277,7 @@ public sealed class QuestQueue
         {
             _stuck.Clear();
             _doneOnce.Clear();
+            _asked.Clear();
             Notes = new Dictionary<int, string>();
             Set([]);
             _emptiedByPlayer = true;
@@ -285,7 +312,8 @@ public sealed class QuestQueue
     private void Release(IReadOnlyList<int> ids)
     {
         foreach (var id in ids)
-            _stuck.TryRemove(id, out _);
+            if (_stuck.TryRemove(id, out _))
+                ForgetAsked(id, done: false);
         Volatile.Write(ref _retried, new QuestRetry(Retried.Serial + 1, ids.ToList()));
     }
 

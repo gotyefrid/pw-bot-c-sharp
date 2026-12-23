@@ -168,6 +168,10 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private int _dealTask;
     private bool _dealAccept;
     private int _tries;
+    // Просьба взять то, что выполняется при взятии: сколько было денег и вещей награды — по ним видно, что взятие прошло
+    private (int? Money, int Rewards) _dealBefore;
+    // Просили повторяемое, которое выполняется при взятии (AskOnce), — второй раз не просим
+    private bool _dealOnce;
     // Не дали (NPC не дал, в зоне не выдали, не дойти до зоны) — больше не просить в этот запуск (из очереди — повтор застрявшей строки)
     private readonly Dictionary<int, Hold> _refused = [];
     // Задания, которые можно взять (проверка игры): до сделки или смены журнала
@@ -1583,6 +1587,16 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private static bool DoneOnTake(BrainContext c, int task)
         => c.Executor.Control.Calls.QuestChecks([task]) is { Ok: true, Values: { Count: 1 } codes } && codes[0] != 0;
 
+    // Выполнилось при взятии: сняли плату или пришла награда
+    private bool Paid(BrainContext c, int task)
+        => Card(task) is { DoneByTaking: true } card
+           && (card.NeedMoney is > 0 and var price && _dealBefore.Money is { } before && c.World.Host.Money is { } now && before - now >= price
+               || RewardsHave(c, task) > _dealBefore.Rewards);
+
+    private int RewardsHave(BrainContext c, int task)
+        => Card(task) is { DoneByTaking: true, Quest.RewardChoices: { } choices }
+            ? c.World.Inventory.Where(i => choices.Any(choice => choice.Any(r => r.Tid == i.Tid))).Sum(i => i.Count) : 0;
+
     // Подойти к NPC и заговорить; потом (Dialog) — взять или сдать задание и закрыть окно
     private bool Visit(BrainContext c, uint npcTid, int task, bool accept, string what)
     {
@@ -1768,13 +1782,18 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
                 return true;
             }
             _hellos = 0;
-            c.Send(_dealAccept ? new NpcAcceptTaskAction(_dealTask) : new NpcReturnTaskAction(_dealTask, RewardChoice(c, quests)));
+            _dealBefore = (c.World.Host.Money, RewardsHave(c, _dealTask));
+            var sent = c.Send(_dealAccept ? new NpcAcceptTaskAction(_dealTask) : new NpcReturnTaskAction(_dealTask, RewardChoice(c, quests)));
+            // Вызов не удался — мог и дойти: тоже считаем просьбой
+            _dealOnce = _dealAccept && _queueRun is not null && AskOnce(_dealTask) && sent is SubmitStatus.Sent or SubmitStatus.Failed;
+            if (_dealOnce)
+                _queueRun!.Queue.MarkAsked(c.World.Host.Name, _dealTask, done: false);
             (_stage, _stageAt) = (Stage.Deal, c.Now);
             return true;
         }
 
         var has = quests.Any(q => q.Id == _dealTask);
-        var instant = _dealAccept && !has && c.Now - _stageAt >= DialogWait && DoneOnTake(c, _dealTask);
+        var instant = _dealAccept && !has && (Paid(c, _dealTask) || c.Now - _stageAt >= DialogWait && DoneOnTake(c, _dealTask));
         var done = _dealAccept ? has || instant : !has;
         Status = _dealAccept ? $"задания: беру {_dealTask}" : $"задания: сдаю {_dealTask}";
         if (!done && c.Now - _stageAt < DealWait)
@@ -1786,6 +1805,11 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
                 : _dealAccept ? $"Взял задание {Title(quests, _dealTask)}" : $"Сдал задание {_dealTask}");
             _tries = 0;
             (_offers, _plan) = (null, null);
+            // Мелькнёт в журнале и пропадёт, пока идёт разговор, — QueueTick увидит, что оно там было
+            if (_dealOnce && has)
+                _journalSeen[_dealTask] = null;
+            else if (_dealOnce)
+                _queueRun?.Queue.MarkAsked(c.World.Host.Name, _dealTask, done: true);
             if (instant || !_dealAccept)
                 HandedIn(quests, instant ? DeferKey(_dealTask, accept: true) : _dealTask, c.Now);
             if (!_dealAccept && _guide.Scripts?.TryGetValue(_dealTask, out var script) == true && script.After.Count > 0)
@@ -1800,6 +1824,12 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
                 (_stage, _stageAt) = (Stage.After, c.Now);
                 return true;
             }
+        }
+        else if (_dealOnce)
+        {
+            // Не видно, прошло ли, — строка «застряла» (QueueTick), ещё раз не просим
+            _queueRun?.Queue.MarkAsked(c.World.Host.Name, _dealTask, done: false);
+            (_tries, _offers, _plan) = (0, null, null);
         }
         else if (++_tries >= DealTries)
         {

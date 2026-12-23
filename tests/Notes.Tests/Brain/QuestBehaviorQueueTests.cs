@@ -425,6 +425,137 @@ public class QuestBehaviorQueueTests
         Assert.Null(_stopped);
     }
 
+    // «Рейс»: повторяемое за деньги, выполняется при взятии. Перс рядом со Старейшиной
+    private void AddTrip(bool? canRedo = true)
+    {
+        var q = new QuestInfo(77, "Рейс", 0, QuestGoals.Instant, 0, [], []) { GiverNpc = Elder };
+        _cards[77] = new QuestCard(q) { ByNpc = false, CanRedo = canRedo, RecordsDone = false, WaitSeconds = 0, NeedMoney = 20000 };
+        _world.Money = 100000;
+        _world.QuestsDone = [];
+        AddNpc(0x801000FD, Elder, "Старейшина", 2);
+        Add(77);
+    }
+
+    private int Trips => _actions.Calls.Count(c => c == "accept-task 77");
+
+    private void AskTrip()
+    {
+        for (var i = 0; i < 20 && Trips == 0; i++)
+            Tick();
+        Assert.Equal(1, Trips);
+    }
+
+    // В журнал не попало: видно по деньгам
+    [Fact]
+    public void Paid_instant_quest_is_bought_once_when_money_is_taken()
+    {
+        AddTrip();
+        AskTrip();
+        _world.Money -= 20000;
+        for (var i = 0; i < 60; i++)
+            Tick(1);
+
+        Assert.Equal(1, Trips);
+        Assert.Empty(_queue.State.Rows);
+        Assert.Equal(1, _queue.DoneCount);
+
+        // Игрок поставил снова — покупает ещё раз
+        Add(77);
+        Assert.Null(_queue.Asked(_world.Name, 77));
+    }
+
+    // Мелькнуло в журнале (во время разговора) и пропало — сделано сразу, без ожидания
+    [Fact]
+    public void Paid_instant_quest_seen_in_journal_is_done_when_gone()
+    {
+        AddTrip();
+        AskTrip();
+        _world.Quests = [_cards[77].Quest];
+        Tick();
+        _world.Quests = [];
+        for (var i = 0; i < 8; i++)
+            Tick();
+
+        Assert.Equal(1, Trips);
+        Assert.Empty(_queue.State.Rows);
+        Assert.Equal(1, _queue.DoneCount);
+    }
+
+    // С «Рейсом» опустел весь журнал — это перезаход, а не «сделано»: сразу строку не закрываем и второй раз не просим
+    [Fact]
+    public void Paid_instant_quest_waits_when_whole_journal_is_gone()
+    {
+        var other = Talk(90, Guard);
+        AddTrip();
+        _world.Quests = [other];
+        AskTrip();
+        _world.Quests = [other, _cards[77].Quest];
+        for (var i = 0; i < 4; i++)
+            Tick();
+        _world.Quests = [];
+        for (var i = 0; i < 8; i++)
+            Tick();
+        Assert.Single(_queue.State.Rows);
+
+        _world.Quests = [other];
+        for (var i = 0; i < 4; i++)
+            Tick();
+        Assert.Empty(_queue.State.Rows);
+        Assert.Equal(1, Trips);
+    }
+
+    // Неясно, прошло ли взятие: застряла без повтора по времени и после «Стоп → Старт»; «Повторить» — ещё одна просьба
+    [Fact]
+    public void Paid_instant_quest_unclear_is_stuck_until_retry()
+    {
+        AddTrip();
+        AskTrip();
+        for (var i = 0; i < 10; i++)
+            Tick(1);
+        Assert.Null(_queue.Stuck[77].Until);
+        Assert.Contains("прошло ли взятие", _queue.Stuck[77].Why);
+        _brain = null;
+        for (var i = 0; i < 40; i++)
+            Tick(20);
+        Assert.Equal(1, Trips);
+        Assert.Single(_queue.State.Rows);
+
+        _brain = null;
+        _queue.Retry(77, QuestQueue.LinksOf(null, null, new HashSet<int>()), i => i.ToString());
+        for (var i = 0; i < 40; i++)
+            Tick(1);
+        Assert.Equal(2, Trips);
+        Assert.Null(_queue.Stuck[77].Until);
+    }
+
+    // Остановили посреди просьбы — после «Старт» второй раз не платим
+    [Fact]
+    public void Paid_instant_quest_stopped_in_deal_is_not_asked_again()
+    {
+        AddTrip();
+        AskTrip();
+        _brain = null;
+        for (var i = 0; i < 40; i++)
+            Tick(1);
+
+        Assert.Equal(1, Trips);
+        Assert.Null(_queue.Stuck[77].Until);
+    }
+
+    // Не повторяемое с тем же видом цели — по-прежнему: игра больше не даёт — сделано, даёт — просим до трёх раз
+    [Theory]
+    [InlineData(false)]
+    [InlineData(null)]
+    public void Ordinary_instant_quest_keeps_three_tries(bool? canRedo)
+    {
+        AddTrip(canRedo);
+        for (var i = 0; i < 40; i++)
+            Tick(1);
+
+        Assert.Equal(3, Trips);
+        Assert.NotNull(_queue.Stuck[77].Until);
+    }
+
     // Застрявшее звено через 5 мин — снова в работе
     [Fact]
     public void Stuck_link_is_tried_again_after_five_minutes()

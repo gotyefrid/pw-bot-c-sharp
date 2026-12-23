@@ -102,6 +102,7 @@ public sealed partial class QuestBehavior
             return;
         var w = c.World;
         var group = GroupKey(c);
+        var was = _journalNow;
         _journalNow = quests;
         PreparedRepick(c, queue, quests);
         // Отсрочки, снятые игроком («Повторить», «Сделать первым»), и вышедший срок застрявшего — снять и у себя
@@ -121,8 +122,9 @@ public sealed partial class QuestBehavior
         var listed = w.QuestsDone?.Where(d => !d.Failed).Select(d => d.Id).ToHashSet();
         var done = listed?.Where(id => _donePrev.Contains(id) && chains?.Exists(id) != false && !ByJournal(id, false)).ToHashSet() ?? [];
         _donePrev = listed ?? [];
-        WatchJournal(queue, quests, c.Now, listed is null, group.Length > 0);
+        WatchJournal(queue, quests, was ?? [], c, listed is null, group.Length > 0);
         done.UnionWith(group.Length > 0 ? _doneOnceMine : queue.DoneOnceIds);
+        done.UnionWith(queue.AskedDone(w.Host.Name));
         // Сделанный выбор (развилка, «одно из») — сданные вместе с взятыми
         var taken = quests.Select(q => q.Id).ToHashSet();
         foreach (var back in _handed.Keys.Where(taken.Contains).ToList())
@@ -216,7 +218,13 @@ public sealed partial class QuestBehavior
         foreach (var failed in w.QuestsDone?.Where(d => group.Length == 0 && d.Failed && rank.ContainsKey(d.Id) && !taken.Contains(d.Id) && !queue.IsStuck(d.Id, c.Now)
                                                         && w.AvailableQuests?.Any(q => q.Id == d.Id) != true && _offers?.Any(q => q.Id == d.Id) != true) ?? [])
             Stuck(c, failed.Id, "провалено");
+        // Просили повторяемое, которое выполняется при взятии, а чем кончилось — не видно: второй раз не просим (деньги), решает игрок
+        foreach (var id in rank.Keys.Where(id => queue.Asked(w.Host.Name, id) == false && !taken.Contains(id) && !_journalSeen.ContainsKey(id)
+                                                 && !queue.IsStuck(id, c.Now)).ToList())
+            Stuck(c, id, Unclear, once: true, forever: true);
     }
+
+    private const string Unclear = "просил один раз, но не видно, прошло ли взятие, — проверьте в игре; не прошло — нажмите «Повторить»";
 
     // Сдал (или выполнилось сразу при взятии): задание и его родители, которые ушли из журнала вместе с ним. Журнал весь пуст, хотя в нём
     // было и другое, — это не сдача, а непрочитанный журнал
@@ -259,23 +267,35 @@ public sealed partial class QuestBehavior
         return false;
     }
 
-    // Сделано «по журналу»: задание было в журнале, а теперь его нет JournalGone (одно пустое чтение — не в счёт); в группе — только у себя
-    private void WatchJournal(QuestQueue queue, IReadOnlyList<QuestInfo> quests, DateTime now, bool noList, bool mine)
+    // Сделано «по журналу»: задание было в журнале, а теперь его нет JournalGone (одно пустое чтение — не в счёт); в группе — только у себя.
+    // Которое выполняется при взятии — сразу, как пропало; не сразу, только если с ним опустел весь журнал (was — прошлый): это перезаход
+    private void WatchJournal(QuestQueue queue, IReadOnlyList<QuestInfo> quests, IReadOnlyList<QuestInfo> was, BrainContext c, bool noList, bool mine)
     {
+        var now = c.Now;
         foreach (var q in quests.Where(q => q.ParentId == 0 && ByJournal(q.Id, noList)))
             _journalSeen[q.Id] = null;
         foreach (var id in _journalSeen.Keys.Where(id => quests.All(q => q.Id != id)).ToList())
         {
+            var first = _journalSeen[id] is null;
             var since = _journalSeen[id] ??= now;
-            if (now - since < JournalGone)
+            var byTaking = Card(id)?.DoneByTaking == true;
+            if (now - since < JournalGone && !(byTaking && (quests.Count > 0 || first && was.All(q => q.Id == id))))
                 continue;
             _journalSeen.Remove(id);
+            if (byTaking && AskOnce(id))
+            {
+                queue.MarkAsked(c.World.Host.Name, id, done: true);
+                continue;
+            }
             if (mine)
                 _doneOnceMine.Add(id);
             else
                 queue.MarkDoneOnce(id);
         }
     }
+
+    // Повторяемое, которое выполняется при взятии: игра даёт его снова, и по её ответу не понять, взял ли, — просим один раз
+    private bool AskOnce(int id) => Card(id) is { DoneByTaking: true, CanRedo: true };
 
     // Игра не пишет задание в сданные (дневные, повторяемые) или списка сданных нет — «сделано» по журналу
     private bool ByJournal(int id, bool noList)
@@ -335,14 +355,14 @@ public sealed partial class QuestBehavior
 
     // Звено застряло: строка ждёт повтора (QuestQueue.StuckRetry; с третьего раза — «Повторить»), бот идёт к следующей
     // В группе застревает строка у всей группы (всё вместе): в причине — у кого (whole — причина общая, ник не нужен)
-    private void Stuck(BrainContext c, int link, string why, bool whole = false, bool once = false)
+    private void Stuck(BrainContext c, int link, string why, bool whole = false, bool once = false, bool forever = false)
     {
         if (_queueRun!.Group.Length > 0 && !whole)
             why = $"у {c.World.Host.Name}: {why}";
-        var stuck = _queueRun.Queue.MarkStuck(link, why, c.Now, once);
+        var stuck = _queueRun.Queue.MarkStuck(link, why, c.Now, once, forever);
         _stuckMarked.Add(link);
         c.Log.Warning($"Очередь: {ShownTitle(link)} застряло — {why}; "
-                      + (stuck.Until is { } until ? $"повтор в {until.ToLocalTime():HH:mm}" : $"{stuck.Tries} раза подряд — только по «Повторить»")
+                      + (stuck.Until is { } until ? $"повтор в {until.ToLocalTime():HH:mm}" : (forever ? "" : $"{stuck.Tries} раза подряд — ") + "только по «Повторить»")
                       + ", иду к следующему");
         (_plan, _offers) = (null, null);
     }
@@ -401,7 +421,8 @@ public sealed partial class QuestBehavior
     private List<QuestInfo> QueueOffers(BrainContext c)
     {
         var run = _queueRun!;
-        return run.Rank.Keys.Where(id => c.World.Quests?.Any(q => q.Id == id) != true && !run.Queue.IsStuck(id, c.Now))
+        return run.Rank.Keys.Where(id => c.World.Quests?.Any(q => q.Id == id) != true && !run.Queue.IsStuck(id, c.Now)
+                                         && run.Queue.Asked(c.World.Host.Name, id) is null)
             .Select(id => Card(id)?.Quest).OfType<QuestInfo>().ToList();
     }
 

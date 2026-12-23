@@ -924,6 +924,52 @@ public partial class QuestBehaviorTeamTests
         Assert.All(_members, m => Assert.DoesNotContain(m.Actions.Calls, c => c.Contains("1310")));
     }
 
+    // «Рейс» отдельной строкой: каждый покупает один раз, чем бы ни было видно взятие (деньги или журнал); неясно — строка застряла у всех
+    [Theory]
+    [InlineData("деньги")]
+    [InlineData("журнал")]
+    [InlineData("неясно")]
+    public void Queue_Group_PaidInstant_AskedOnceByEach(string sign)
+    {
+        var trip = new QuestInfo(1310, "Рейс", 0, QuestGoals.Instant, 0, [], []) { GiverNpc = Elder };
+        _cardOf = id => id == 1310 ? new QuestCard(trip) { ByNpc = false, CanRedo = true, RecordsDone = false, WaitSeconds = 0, NeedMoney = 20000 } : null;
+        var queue = GroupQueue();
+        queue.Add(1310, chain: false, QuestQueue.LinksOf(null, null, new HashSet<int>()), n => $"задание {n}");
+        Add("Альфа", 0x100, new Position(-28, 0, 0), quest: false);
+        Add("Бета", 0x200, new Position(-28, 0, 0), quest: false);
+        foreach (var m in _members)
+            (m.World.Money, m.World.QuestsDone) = (100000, []);
+        int Asked(Member m) => m.Actions.Calls.Count(c => c == "accept-task 1310");
+        var seen = new Dictionary<Member, int>();
+        for (var i = 0; i < 300; i++)
+        {
+            Round(0.5);
+            foreach (var m in _members)
+            {
+                m.World.Quests = [];
+                if (Asked(m) == (seen.TryGetValue(m, out var was) ? was : 0))
+                    continue;
+                seen[m] = Asked(m);
+                if (sign == "деньги")
+                    m.World.Money -= 20000;
+                if (sign == "журнал")
+                    m.World.Quests = [trip];
+            }
+        }
+
+        if (sign == "неясно")
+        {
+            Assert.All(_members, m => Assert.InRange(Asked(m), 0, 1));
+            Assert.Contains(_members, m => Asked(m) == 1);
+            Assert.Null(queue.Stuck[1310].Until);
+            Assert.Single(queue.State.Rows);
+            return;
+        }
+        Assert.All(_members, m => Assert.Equal(1, Asked(m)));
+        Assert.Empty(queue.State.Rows);
+        Assert.Equal(1, queue.DoneCount);
+    }
+
     // Цепочка другого класса: первое звено — не Беты, второе (без ограничения класса) даётся только после него — Бета помогает, а не держит
     // (кончается развилкой — выбирать ветку тоже не ему)
     [Theory]
