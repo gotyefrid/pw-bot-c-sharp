@@ -169,7 +169,7 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
         var chosen = new HashSet<int>(done.Concat(taken.Select(q => q.Id)));
         var links = QuestQueue.LinksOf(chains, w.Host.Class, chosen);
         var given = offers.ToList();
-        var next = queue.State.Rows.Select(r => links(r).FirstOrDefault(id => !done.Contains(id))).Where(id => id != 0 && !chosen.Contains(id))
+        var next = queue.State.Rows.Select(r => links(r).FirstOrDefault(id => !done.Contains(id) && chains?.CanReach(id, w.Host.Class, done) != false)).Where(id => id != 0 && !chosen.Contains(id))
             .Where(id => given.All(o => o.Id != id)).Select(id => card(id)?.Quest).OfType<QuestInfo>().Where(q => q.GiverNpc != 0);
         var named = queue.State.Rows.SelectMany(links).Select(id => card(id)?.Quest.Name).OfType<string>().ToList();
         var mine = new QuestSettings { SkipNames = rules.SkipNames.Where(n => !named.Any(q => string.Equals(q.Trim(), n.Trim(), StringComparison.OrdinalIgnoreCase))).ToList() };

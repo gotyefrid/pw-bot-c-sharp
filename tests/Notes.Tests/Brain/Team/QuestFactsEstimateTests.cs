@@ -55,6 +55,21 @@ public class QuestFactsEstimateTests
         Assert.Equal([3], facts.Held.Select(h => h.Id));
     }
 
+    // Строка задания другого класса — не его шаг: в прикидке он помогает
+    [Fact]
+    public void ByQueue_other_class_quest_is_not_offered()
+    {
+        Kill(1, "Волки", Wolf);
+        var queue = new QuestQueue();
+        queue.Add(1, true, r => [r.Id], i => i.ToString());
+        IEnumerable<int> Steps(int cls) => QuestFacts.EstimateByQueue(new FakeWorld { Name = "Альфа", Class = cls, Quests = [], QuestsDone = [] }.Snapshot(), [],
+            id => _cards.TryGetValue(id, out var c) ? c : null, (card, at) => QuestPlaces.Of(card, _guide, MineSources.Empty, at),
+            new QuestSettings { SkipNames = [] }, queue, new QuestChains([new QuestLink(1, 0, [], 0, [4])]))!.Steps.Select(s => s.Quest);
+
+        Assert.Equal([1], Steps(4));
+        Assert.Empty(Steps(3));
+    }
+
     // Журнал не читали — фактов нет
     [Fact]
     public void No_journal_no_facts()

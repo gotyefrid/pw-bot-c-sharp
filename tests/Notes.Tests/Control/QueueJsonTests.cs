@@ -99,8 +99,8 @@ public class QueueJsonTests
 
         var (available, taken) = QueueJson.Outside(Facts(), quests.Where(q => q.Id is 3 or 10 or 20), quests.Where(q => q.Id == 20));
 
-        // 3 — звено строки 1, уже в очереди
-        Assert.Equal([10, 20], available.Select(a => (int)a["id"]!));
+        // 3 — звено строки 1, уже в очереди; 20 взято — только в «Взято»
+        Assert.Equal([10], available.Select(a => (int)a["id"]!));
         Assert.Equal([20], taken.Select(t => (int)t["id"]!));
         _queue.Clear();
         var (again, _) = QueueJson.Outside(Facts(), quests.Where(q => q.Id == 3), []);
@@ -174,6 +174,63 @@ public class QueueJsonTests
         var facts = Facts() with { Chains = chains, Class = 4 };
 
         Assert.Equal(("help", "не его класс — помогает"), QueueJson.Member(facts, _queue.State.Rows[0]));
+    }
+
+    // Из игры (23.12): задание о полёте у каждой расы своё; 31 и 33 — классов 3 и 4, за ними 32 и 34 без ограничения класса
+    private static readonly QuestChains Races = new([new QuestLink(31, 0, [], 0, [3]), new QuestLink(32, 0, [31], 0, []),
+        new QuestLink(33, 0, [], 0, [4]), new QuestLink(34, 0, [33], 0, [])]);
+
+    private QueueFacts Of(int cls, params int[] offered)
+    {
+        foreach (var id in new[] { 31, 32, 33, 34 })
+            _cards[id] = new QuestCard(new QuestInfo(id, $"Полёт {id}", 0, QuestGoals.Parts, 100, [], []) { GiverNpc = 100 });
+        return Facts() with { Chains = Races, Class = cls, Offered = new HashSet<int>(offered) };
+    }
+
+    // «Доступные» группы — у всех участников: классовое задание игра предлагает не тому, чья страница
+    [Fact]
+    public void Outside_group_lists_available_of_every_member()
+    {
+        var (lead, mate) = (Of(3, 31, 10), Of(4, 33, 10));
+        QuestInfo[] Offers(params int[] ids) => ids.Select(id => _cards[id].Quest).ToArray();
+
+        var (available, _) = QueueJson.Outside(lead, Offers(31, 10), [], [(mate, [], Offers(33, 10))]);
+
+        Assert.Equal([31, 10, 33], available.Select(a => (int)a["id"]!));
+        // Место в цепочке — по тому, кому предложили
+        Assert.Equal((1, 2), ((int)available[2]!["n"]!, (int)available[2]!["of"]!));
+        Assert.Equal("можно взять", QueueJson.OutsideCell(mate, 33, 0).Text);
+        Assert.Equal("не его класс", QueueJson.OutsideCell(lead, 33, 0).Text);
+
+        // В очереди — из списка уходит; взял кто-то — строка только в «Взято»
+        _queue.Add(33, true, r => Races.Path(r.Id, 3, new HashSet<int>()).Links, i => i.ToString());
+        Assert.Equal([31, 10], QueueJson.Outside(lead, Offers(31, 10), [], [(mate, [], Offers(33, 10))]).Available.Select(a => (int)a["id"]!));
+        var (rest, taken) = QueueJson.Outside(lead, Offers(31, 10), [], [(mate with { Taken = new HashSet<int> { 10 } }, Offers(10), [])]);
+        Assert.Equal([31], rest.Select(a => (int)a["id"]!));
+        Assert.Equal([10], taken.Select(a => (int)a["id"]!));
+    }
+
+    // Строка чужой расы: он помогает — не «пока не даёт» по звену после неё, номер его звена строку не держит
+    [Fact]
+    public void Chain_row_of_other_race_is_not_mine()
+    {
+        var (lead, mate) = (Of(3, 31), Of(4, 33));
+        _queue.Add(33, true, r => Races.Path(r.Id, 4, new HashSet<int>()).Links, i => i.ToString());
+        var row = _queue.State.Rows[0];
+
+        Assert.Equal(("help", "не его класс"), (QueueJson.Status(lead, row).Kind, QueueJson.Status(lead, row).Text));
+        Assert.Null(QueueJson.LinkIndex(lead, row));
+        Assert.Empty(QueueJson.FirstLinks(lead));
+        Assert.Equal((0, 2), QueueJson.LinkIndex(mate, row));
+        Assert.Equal("Полёт 33", QueueJson.GroupTitle([lead, mate], row)!.Value.Name);
+
+        // Состояние строки — по тому, кому она нужна, а не по персонажу страницы
+        var cells = new JArray(new[] { lead, mate }.Select(f => QueueJson.Status(f, row)).Select(c => new JObject { ["kind"] = c.Kind, ["text"] = c.Text, ["why"] = c.Why }));
+        var view = (JObject)QueueJson.Build(lead, [])["rows"]![0]!;
+        QueueJson.GroupState(view, cells, ["Альфа", "Бета"], "Альфа");
+        Assert.Equal(("queued", "Бета: можно взять"), ((string?)view["state"], (string?)view["why"]));
+        QueueJson.GroupState(view, cells, ["Альфа", "Бета"], "Бета");
+        Assert.Equal("Бета: можно взять", (string?)view["why"]);
     }
 
     // Из игры (22.12): три сделанных «поговорить» в очереди показывались «взято» — у такого задания считать нечего, взято — значит готово
@@ -376,7 +433,7 @@ public class QueueJsonTests
         var main = OnPart(Master);
         var mate = OnPart(Wolf);
 
-        var (_, taken) = QueueJson.Outside(main, [], [Parent], [(mate, [Parent])]);
+        var (_, taken) = QueueJson.Outside(main, [], [Parent], [(mate, [Parent], [])]);
 
         Assert.Equal([("Мастер полетов", "50:52"), ("Безумный волк", "50:51")], taken.Select(t => ((string)t["name"]!, (string)t["key"]!)));
         Assert.All(taken, t => Assert.Equal((50, "Сяо Хуа и Сяо Цао"), ((int)t["id"]!, (string)t["partOf"]!)));
@@ -384,7 +441,7 @@ public class QueueJsonTests
         Assert.Equal([null, "Логово бешеных волков"], taken.Select(t => (string?)t["other"]));
         // Готово к сдаче — у каждого этапа своё
         Assert.All(taken, t => Assert.True((bool?)t["ready"]));
-        Assert.Null(QueueJson.Outside(main, [], [Parent], [(OnPart(Wolf, "Волк: 3 из 7"), [Parent])]).Taken[1]!["ready"]);
+        Assert.Null(QueueJson.Outside(main, [], [Parent], [(OnPart(Wolf, "Волк: 3 из 7"), [Parent], [])]).Taken[1]!["ready"]);
 
         // Клетки: кто на другом подзадании — приглушённо, где он
         var other = QueueJson.OutsideCell(mate, 50, 52);
@@ -398,14 +455,14 @@ public class QueueJsonTests
     {
         var main = OnPart(Master);
         var mate = OnPart(Wolf);
-        var (_, taken) = QueueJson.Outside(main, [], [Parent], [(mate, [Parent])]);
+        var (_, taken) = QueueJson.Outside(main, [], [Parent], [(mate, [Parent], [])]);
 
         _queue.Add((int)taken[1]!["id"]!, false, row => [row.Id], i => i.ToString());
         // Вторая строка этапа — тот же квест: второй строки в очереди нет
         Assert.Throws<ControlException>(() => _queue.Add((int)taken[0]!["id"]!, false, row => [row.Id], i => i.ToString()));
 
         Assert.Equal([50], _queue.State.Rows.Select(r => r.Id));
-        Assert.Empty(QueueJson.Outside(main, [], [Parent], [(mate, [Parent])]).Taken);
+        Assert.Empty(QueueJson.Outside(main, [], [Parent], [(mate, [Parent], [])]).Taken);
     }
 
     // Одинаковые названия разных подзаданий — разные этапы (сравнение по номерам)
@@ -417,7 +474,7 @@ public class QueueJsonTests
         _cards[53] = new QuestCard(twin);
         var mate = Facts() with { Taken = new HashSet<int> { 50 }, Current = id => id == 50 ? twin : null, Progress = _ => null };
 
-        var (_, taken) = QueueJson.Outside(main, [], [Parent], [(mate, [Parent]), (OnPart(Wolf), [Parent])]);
+        var (_, taken) = QueueJson.Outside(main, [], [Parent], [(mate, [Parent], []), (OnPart(Wolf), [Parent], [])]);
 
         Assert.Equal(["50:51", "50:53"], taken.Select(t => (string)t["key"]!).OrderBy(k => k));
         Assert.Equal("part", QueueJson.OutsideCell(mate, 50, 51).Kind);

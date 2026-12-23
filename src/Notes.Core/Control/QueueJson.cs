@@ -117,12 +117,13 @@ public static class QueueJson
     {
         var path = PathOf(f, row);
         var links = path?.Links ?? [row.Id];
-        if (!links.Any(id => f.Taken.Contains(id) || f.Chains?.Fits(id, f.Class) != false))
+        // Своих звеньев не осталось, а чужие есть (не его класс или даются только после таких) — помогает
+        if (links.Any(id => !f.Done.Contains(id)) && !links.Any(id => !f.Done.Contains(id) && Mine(f, id)))
             return new QueueCell("help", "не его класс", "", "не его класс — помогает");
         // Как у строки: до обрыва цепочки (другая локация, «не брать»), звенья не его класса — не его
         var cut = links.Select((id, i) => (id, i)).FirstOrDefault(x => x.id != row.Id && !f.Done.Contains(x.id) && !f.Taken.Contains(x.id) && Stop(f, x.id) is not null);
         var cutAt = cut.id == 0 ? links.Count : cut.i;
-        var pending = links.Take(cutAt).Where(id => !f.Done.Contains(id) && (f.Taken.Contains(id) || f.Chains?.Fits(id, f.Class) != false)).ToList();
+        var pending = links.Take(cutAt).Where(id => !f.Done.Contains(id) && Mine(f, id)).ToList();
         if (pending.Count == 0)
         {
             var (end, text) = State(f with { Running = false, Doing = null }, row, path, pending, cutAt < links.Count ? Stop(f, links[cutAt]) : null, 0);
@@ -181,11 +182,32 @@ public static class QueueJson
     public static IReadOnlyList<bool>? ForkHolders(string? note, IReadOnlyList<string> nicks)
         => note is not null && note.StartsWith(Notes.Core.Brain.Team.TeamPlanner.ForkWait) ? nicks.Select(n => note.Contains($": {n} — ")).ToList() : null;
 
-    /// <summary>Номер звена строки, на котором персонаж (первое несделанное, с 0), и сколько в строке звеньев; всё сделано — null.</summary>
+    // Звено — дело персонажа: взято, игра даёт или его класс до него дойдёт (как у бота в группе)
+    private static bool Mine(QueueFacts f, int id)
+        => f.Taken.Contains(id) || f.Offered.Contains(id) || f.Chains?.CanReach(id, f.Class, f.Done) != false;
+
+    /// <summary>
+    /// Состояние строки очереди у группы, когда персонаж страницы (<paramref name="lead"/>) в ней только помогает или своё уже сделал, —
+    /// по первому участнику, у кого в ней есть дело («Бета: можно взять»), а не «пока не даёт» по тому, кому она не нужна.
+    /// <paramref name="cells"/> — клетки участников <paramref name="nicks"/>.
+    /// </summary>
+    public static void GroupState(JObject row, JArray cells, IReadOnlyList<string> nicks, string lead)
+    {
+        static bool Busy(JToken c) => (string?)c["kind"] is "queued" or "wait" or "stuck";
+        var at = nicks.ToList().FindIndex(n => string.Equals(n, lead, StringComparison.OrdinalIgnoreCase));
+        if (at < 0 || at >= cells.Count || (string?)cells[at]["kind"] is not ("help" or "done") || cells.FirstOrDefault(Busy) is not { } cell)
+            return;
+        row["state"] = cell["kind"];
+        row["why"] = $"{nicks[cells.IndexOf(cell)]}: {(string?)cell["why"] ?? (string?)cell["text"]}";
+    }
+
+    /// <summary>
+    /// Номер звена строки, на котором персонаж (первое своё несделанное, с 0), и сколько в строке звеньев; своих несделанных нет — null.
+    /// </summary>
     public static (int Index, int Count)? LinkIndex(QueueFacts f, QuestQueueRow row)
     {
         var links = (PathOf(f, row)?.Links ?? [row.Id]).ToList();
-        var at = links.FindIndex(id => !f.Done.Contains(id));
+        var at = links.FindIndex(id => !f.Done.Contains(id) && Mine(f, id));
         return at < 0 ? null : (at, links.Count);
     }
 
@@ -208,12 +230,13 @@ public static class QueueJson
             lagging);
     }
 
-    /// <summary>Звено строки, на котором персонаж (первое несделанное); всё сделано — 0.</summary>
-    public static int CurrentLink(QueueFacts f, QuestQueueRow row) => (PathOf(f, row)?.Links ?? [row.Id]).FirstOrDefault(id => !f.Done.Contains(id));
+    /// <summary>Звено строки, на котором персонаж (первое своё несделанное); таких нет — 0.</summary>
+    public static int CurrentLink(QueueFacts f, QuestQueueRow row)
+        => (PathOf(f, row)?.Links ?? [row.Id]).FirstOrDefault(id => !f.Done.Contains(id) && Mine(f, id));
 
     /// <summary>Первые несделанные звенья строк очереди у персонажа (<paramref name="f"/> — его факты), кроме взятых: их спросить у игры «можно взять».</summary>
     public static IReadOnlyList<int> FirstLinks(QueueFacts f)
-        => f.Queue.State.Rows.Select(row => (PathOf(f, row)?.Links ?? [row.Id]).FirstOrDefault(id => !f.Done.Contains(id)))
+        => f.Queue.State.Rows.Select(row => CurrentLink(f, row))
             .Where(id => id != 0 && !f.Taken.Contains(id)).Distinct().ToList();
 
     /// <summary>
@@ -334,23 +357,26 @@ public static class QueueJson
     }
 
     /// <summary>
-    /// Задания вне очереди: из «Доступных» (<paramref name="available"/>) и взятые (<paramref name="taken"/>, только верхнего уровня) —
+    /// Задания вне очереди: из «Доступных» (<paramref name="available"/>, у группы — и «Доступные» остальных участников: классовое игра
+    /// предлагает только своему классу) и взятые (<paramref name="taken"/>, только верхнего уровня) —
     /// с местом в цепочке (номер звена и сколько их), чтобы поставить всю цепочку от любого звена или только его. Взятое — по этапам, как
     /// в журнале игры: строка — текущее подзадание (родитель — мелко, <c>partOf</c>), у группы — и этапы других участников
-    /// (<paramref name="mates"/>: их факты и взятые): кто на другом подзадании того же задания — своя строка. Этапы — по номерам, не по
+    /// (<paramref name="mates"/>: их факты, взятые и «Доступные»): кто на другом подзадании того же задания — своя строка. Этапы — по номерам, не по
     /// названиям. «+» у любой строки ставит в очередь задание целиком (<c>id</c>), <c>key</c> — ключ клеток участников.
     /// </summary>
     public static (JArray Available, JArray Taken) Outside(QueueFacts f, IEnumerable<QuestInfo> available, IEnumerable<QuestInfo> taken,
-        IReadOnlyList<(QueueFacts Facts, IEnumerable<QuestInfo> Taken)>? mates = null)
+        IReadOnlyList<(QueueFacts Facts, IEnumerable<QuestInfo> Taken, IEnumerable<QuestInfo> Available)>? mates = null)
     {
-        var inQueue = f.Queue.State.Rows.SelectMany(r => PathOf(f, r)?.Links ?? [r.Id]).ToHashSet();
-        var chosen = new HashSet<int>(f.Done.Concat(f.Taken));
+        var all = (mates ?? []).Select(m => (m.Facts, m.Available)).Prepend((Facts: f, Available: available)).ToList();
+        // Звенья строк — у каждого участника свои: по цепочке чужого класса у персонажа страницы продолжения нет
+        var inQueue = all.SelectMany(x => f.Queue.State.Rows.SelectMany(r => PathOf(x.Facts, r)?.Links ?? [r.Id])).ToHashSet();
         // Взятое готово к сдаче: ход цели «готов…» или «поговорить» (считать нечего)
         static bool Ready(QueueFacts g, QuestInfo q) => g.Ready(q.Id) || g.Progress?.Invoke(q.Id) is null && q.Goal == QuestGoals.Talk;
-        JObject Item(QuestInfo q)
+        // Место в цепочке — по тому, у кого задание есть: у классового для чужого класса цепочка другая
+        JObject Item(QuestInfo q, QueueFacts g)
         {
-            var item = new JObject { ["id"] = q.Id, ["name"] = Name(q), ["other"] = f.Elsewhere(q.Id), ["cat"] = Cat(f.Card(q.Id)) };
-            if (f.Chains?.Path(q.Id, f.Class, chosen) is { Links.Count: > 1 } path)
+            var item = new JObject { ["id"] = q.Id, ["name"] = Name(q), ["other"] = g.Elsewhere(q.Id), ["cat"] = Cat(g.Card(q.Id)) };
+            if (g.Chains?.Path(q.Id, g.Class, new HashSet<int>(g.Done.Concat(g.Taken))) is { Links.Count: > 1 } path)
                 (item["n"], item["of"]) = (path.Links.ToList().IndexOf(q.Id) + 1, path.Links.Count);
             return item;
         }
@@ -370,15 +396,19 @@ public static class QueueJson
             }
         }
         Collect(f, taken);
-        foreach (var (facts, list) in mates ?? [])
+        foreach (var (facts, list, _) in mates ?? [])
             Collect(facts, list);
 
-        return (new JArray(available.Where(q => !inQueue.Contains(q.Id) && q.Name.Trim().Length > 0).GroupBy(q => q.Id).Select(g => Item(g.First()))),
+        return (new JArray(all.SelectMany(x => x.Available.Select(q => (Quest: q, x.Facts)))
+                .Where(x => !inQueue.Contains(x.Quest.Id) && x.Quest.Name.Trim().Length > 0)
+                .GroupBy(x => x.Quest.Id).Select(g => g.First())
+                // Кто-то уже взял — строка одна, в «Взято»; остальным её клетки скажут «можно взять»
+                .Where(x => stages.All(s => s.Root.Id != x.Quest.Id)).Select(x => Item(x.Quest, x.Facts))),
             // Готовые к сдаче (у всех, кто на этом этапе) — первыми и с пометкой: бот сдаёт только из очереди, их надо добавить
             new JArray(stages.Select(x => (Stage: x, Ready: x.Who.All(g => Ready(g, x.Root)))).OrderBy(x => x.Ready ? 0 : 1).Select(x =>
             {
                 var (root, part, who) = x.Stage;
-                var item = Item(root);
+                var item = Item(root, who[0]);
                 if (part is not null)
                 {
                     (item["name"], item["partOf"], item["part"]) = (Name(part), Name(root), part.Id);

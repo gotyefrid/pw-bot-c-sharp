@@ -241,11 +241,11 @@ internal static class QuestPageState
         {
             var own = QuestQueues.Shared.OfCharacter(ui.Server, nick);
             var shared = ui.Group > 0 ? QuestQueues.Shared.OfGroup(ui.Group.ToString()) : own;
-            // Группа: «Взято, не в очереди» — этапы всех участников (кто на другом подзадании — своя строка)
+            // Группа: «не в очереди» — взятое (кто на другом подзадании — своя строка) и «Доступные» всех участников
             var mates = ui.Group > 0
                 ? ui.Crew.Where(m => !string.Equals(m.Nick, nick, StringComparison.OrdinalIgnoreCase))
-                    .Select(m => MemberFacts(m, shared, DateTime.UtcNow)).OfType<(QueueFacts Facts, IReadOnlyList<QuestInfo> Journal)>()
-                    .Select(mf => (mf.Facts, (IEnumerable<QuestInfo>)mf.Journal)).ToList()
+                    .Select(m => MemberFacts(m, shared, DateTime.UtcNow)).OfType<(QueueFacts Facts, IReadOnlyList<QuestInfo> Journal, IReadOnlyList<QuestInfo> Available)>()
+                    .Select(mf => (mf.Facts, (IEnumerable<QuestInfo>)mf.Journal, (IEnumerable<QuestInfo>)mf.Available)).ToList()
                 : null;
             var queue = Queue(shared, conn, world, ui, open, lookup, mates);
             queue["owner"] = ui.Group > 0
@@ -253,7 +253,7 @@ internal static class QuestPageState
                   + (own.State.Rows.Count > 0 ? $". Своя очередь {nick} ({own.State.Rows.Count} стр.) ждёт: пока он в группе, действует очередь группы" : "")
                 : $"Своя очередь {nick}";
             if (ui.Group > 0)
-                Crew(queue, QuestQueues.Shared.OfGroup(ui.Group.ToString()), ui, open);
+                Crew(queue, QuestQueues.Shared.OfGroup(ui.Group.ToString()), ui, open, nick);
             view["queue"] = queue;
         }
         view["available"] = new JArray(offers.Select(q => Offer(q, conn, lookup, marks)));
@@ -285,7 +285,7 @@ internal static class QuestPageState
 
     // Вкладка «Очередь»: строки (бот стоит — состояния считаем сами), «Доступные» и «взято» вне очереди, что бот делает
     private static JObject Queue(QuestQueue queue, ClientConnection conn, WorldState world, UiState ui, ISet<int> open, AgentLookup lookup,
-        IReadOnlyList<(QueueFacts Facts, IEnumerable<QuestInfo> Taken)>? mates)
+        IReadOnlyList<(QueueFacts Facts, IEnumerable<QuestInfo> Taken, IEnumerable<QuestInfo> Available)>? mates)
     {
         // Карточки — один раз на ответ: названия и места нужны по нескольку раз
         var cards = new Dictionary<int, QuestCard?>();
@@ -323,7 +323,7 @@ internal static class QuestPageState
     // Очередь группы: у каждой строки и у заданий «не в очереди» — клетка на участника (как на «Все задания»: коротко, цвет, причина при
     // наведении), кто держит строку; у раскрытых строк — блок «Персонажи». Бот участника стоит — ответ игры «можно взять» спрашиваем в
     // фоне и редко (ClientConnection.PageChecks)
-    private static void Crew(JObject view, QuestQueue queue, UiState ui, ISet<int> open)
+    private static void Crew(JObject view, QuestQueue queue, UiState ui, ISet<int> open, string lead)
     {
         var rows = view["rows"] as JArray ?? [];
         var outside = (view["available"] as JArray ?? []).Concat(view["takenOutside"] as JArray ?? []).OfType<JObject>().ToList();
@@ -343,6 +343,9 @@ internal static class QuestPageState
             if (data["rows"]?[(string?)row["id"] ?? ""] is not JArray cells)
                 continue;
             row["cells"] = cells;
+            // Делает сейчас или есть заметка бота — состояние строки уже общее
+            if ((string?)row["state"] != "act" && !(ui.Running && queue.Notes.ContainsKey((int)row["id"]!)))
+                QueueJson.GroupState(row, cells, data["crew"]!.Select(c => (string)c["nick"]!).ToList(), lead);
             // Название — этап самого отставшего (с него группа начнёт), а не того, чья страница
             if (data["titles"]?[(string?)row["id"] ?? ""] is JObject title)
                 (row["name"], row["partOf"], row["other"]) = (title["name"], title["partOf"], title["other"]);
@@ -359,7 +362,7 @@ internal static class QuestPageState
 
     // Статусы участников: строки очереди (у цепочки — о звене группы: самом раннем, на нём отставших дотягивают) и задания «не в очереди»
     // Факты участника для очереди (журнал, ход цели по текущему подзаданию, места); клиента или журнала нет — null
-    private static (QueueFacts Facts, IReadOnlyList<QuestInfo> Journal)? MemberFacts(Mate m, QuestQueue queue, DateTime now)
+    private static (QueueFacts Facts, IReadOnlyList<QuestInfo> Journal, IReadOnlyList<QuestInfo> Available)? MemberFacts(Mate m, QuestQueue queue, DateTime now)
     {
         if (m.Conn is not { LastWorld: { Quests: { } journal } w } c)
             return null;
@@ -372,7 +375,7 @@ internal static class QuestPageState
             Current = id => QueueJson.CurrentPart(journal, id),
             Failed = (w.QuestsDone ?? []).Where(d => d.Failed).Select(d => d.Id).ToHashSet(),
             Status = w.Host.Status,
-        }, journal);
+        }, journal, w.AvailableQuests ?? []);
     }
 
     private static JObject CrewData(QuestQueue queue, UiState ui, IReadOnlyList<(string Key, int Root, int Part)> outside, DateTime now)

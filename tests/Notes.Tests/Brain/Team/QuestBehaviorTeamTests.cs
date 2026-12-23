@@ -896,6 +896,31 @@ public partial class QuestBehaviorTeamTests
     }
 
     // Строка закрывается, когда в ней никому больше нечего делать: сдал один — строка ждёт второго
+    // Цепочка другого класса: первое звено — не Беты, второе (без ограничения класса) даётся только после него — Бета помогает, а не держит
+    // (кончается развилкой — выбирать ветку тоже не ему)
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Queue_Group_OtherClassChain_HelperDoesNotHoldRow(bool fork)
+    {
+        _chains = new QuestChains([new QuestLink(1204, 0, [], 0, [4]), new QuestLink(1310, 0, [1204], 0, []), .. fork ? [new QuestLink(1311, 0, [1204], 0, [])] : Array.Empty<QuestLink>()]);
+        var queue = GroupQueue();
+        queue.Add(1204, chain: true, QuestQueue.LinksOf(_chains, 4, new HashSet<int>()), n => $"задание {n}");
+        var alpha = Add("Альфа", 0x100, Spot);
+        var beta = Add("Бета", 0x200, Spot, quest: false);
+        (alpha.World.Class, beta.World.Class) = (4, 3);
+        (alpha.World.QuestsDone, beta.World.QuestsDone) = ([], []);
+        for (var i = 0; i < 4; i++)
+            Round();
+
+        var facts = _team.Of(["Альфа", "Бета"], alpha.World.Time).ToDictionary(f => f.Nick);
+        Assert.Equal([1204], facts["Альфа"].Rows);
+        Assert.Empty(facts["Бета"].Rows);
+        Assert.Empty(facts["Бета"].Links!);
+        Assert.Empty(facts["Бета"].Choices);
+        Assert.Equal(1204, _team.Current("1")!.Step.Quest);
+    }
+
     [Fact]
     public void Queue_Group_RowClosesWhenNobodyHolds()
     {

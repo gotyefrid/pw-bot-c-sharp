@@ -161,8 +161,10 @@ public sealed partial class QuestBehavior
             var pending = new List<int>();
             var chain = path?.Links ?? (behind ? before! : [row.Id]);
             links.UnionWith(order);
-            // В группе звено не моего класса — не моё: делают другие, я помогаю
-            foreach (var id in chain.Where(l => !done.Contains(l) && (group.Length == 0 || taken.Contains(l) || chains?.Fits(l, w.Host.Class) != false)))
+            // В группе звено не моего класса (и то, что даётся только после него) — не моё: делают другие, я помогаю
+            var mine = chain.Where(l => !done.Contains(l) && (group.Length == 0 || taken.Contains(l) || w.AvailableQuests?.Any(q => q.Id == l) == true
+                                                              || chains?.CanReach(l, w.Host.Class, done) != false)).ToList();
+            foreach (var id in mine)
             {
                 if (never.Contains(id))
                     break;
@@ -183,14 +185,16 @@ public sealed partial class QuestBehavior
             }
             if (pending.Count == 0 && !notes.ContainsKey(row.Id))
             {
+                // Развилка в конце чужой цепочки — не мой выбор
+                var fork = path is { End: QuestChainEnd.Fork } && chain.All(l => done.Contains(l) || mine.Contains(l)) ? path : null;
                 // В группе выбора ждёт строка всех: я её держу, ветку другого группа без меня не делает и строку не закрывает
-                if (path is { End: QuestChainEnd.Fork } fork && group.Length > 0)
+                if (fork is not null && group.Length > 0)
                 {
                     notes[row.Id] = choices[i] = $"{Notes.Core.Brain.Team.TeamPlanner.ForkWait}: {w.Host.Name} — {string.Join(" или ", fork.Branches.Select(LinkTitle))}";
                     held.Add(row.Id);
                 }
-                else if (path is { End: QuestChainEnd.Fork } solo)
-                    notes[row.Id] = $"{Notes.Core.Brain.Team.TeamPlanner.ForkWait}: дальше {string.Join(" или ", solo.Branches.Select(LinkTitle))}";
+                else if (fork is not null)
+                    notes[row.Id] = $"{Notes.Core.Brain.Team.TeamPlanner.ForkWait}: дальше {string.Join(" или ", fork.Branches.Select(LinkTitle))}";
                 // Цепочки ещё читаются — по одному заданию строку не закрываем; в группе — пока в ней есть дело у другого участника
                 else if (!(row.Chain && chains is null && _guide.Chains is not null) && !order.Any(unsure.Contains) && !Mates(c, group, row.Id))
                 {

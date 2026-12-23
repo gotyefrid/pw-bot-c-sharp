@@ -207,6 +207,22 @@ public class QuestChainsTests
         Assert.Equal(QuestChainEnd.Fork, chains.Path(1, null, None).End);
     }
 
+    // Из игры: «Рейс» (2) открыт всем классам, но нужен сданный полёт своей расы (1) — чужому классу он недоступен никогда
+    [Fact]
+    public void Link_after_other_class_quest_is_never_reached()
+    {
+        var chains = new QuestChains([L(1, classes: [3]), L(2, previous: [1]), L(3, previous: [2]),
+            L(4, next: 6, classes: [3]), L(5, next: 6, classes: [7]), L(6), L(7, next: 8), L(8, next: 7)]);
+
+        Assert.All([1, 2, 3], id => Assert.True(chains.CanReach(id, 3, None)));
+        Assert.All([1, 2, 3], id => Assert.False(chains.CanReach(id, 7, None)));
+        Assert.True(chains.CanReach(3, 7, new HashSet<int> { 2 }));
+        // Выдаётся после любого из двух — хватит своего; кольцо не зависает; класс не знаем — подходит
+        Assert.True(chains.CanReach(6, 7, None));
+        Assert.True(chains.CanReach(7, 7, None));
+        Assert.True(chains.CanReach(2, null, None));
+    }
+
     [Fact]
     public void Quest_without_links_is_alone()
     {

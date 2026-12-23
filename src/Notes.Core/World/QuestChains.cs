@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -248,4 +249,32 @@ public sealed class QuestChains
 
     /// <summary>Задание подходит классу <paramref name="cls"/> (null — любой; задания нет в таблице — подходит).</summary>
     public bool Fits(int id, int? cls) => cls is not { } c || !_classes.TryGetValue(id, out var classes) || classes.Contains(c);
+
+    /// <summary>
+    /// Класс <paramref name="cls"/> когда-нибудь дойдёт до задания: оно ему подходит, и нужные до него сданы (<paramref name="done"/>)
+    /// или тоже достижимы. «Рейс» открыт всем, но только после задания о полёте своей расы: чужой расе его не дадут никогда.
+    /// </summary>
+    public bool CanReach(int id, int? cls, ICollection<int> done) => cls is null || CanReach(id, cls, done, []);
+
+    private bool CanReach(int id, int? cls, ICollection<int> done, Dictionary<int, bool> known)
+    {
+        if (done.Contains(id))
+            return true;
+        if (known.TryGetValue(id, out var was))
+            return was;
+        // Пока считаем — «дойдёт»: кольцо назад само себя не запрещает
+        known[id] = true;
+        return known[id] = Fits(id, cls) && Opened(id, p => CanReach(p, cls, done, known));
+    }
+
+    // Нужные до задания открыты: предыдущие из записи (все или сколько хватит), нет их — хоть одно из тех, после кого его выдают
+    private bool Opened(int id, Func<int, bool> open)
+    {
+        if (_required.TryGetValue(id, out var required))
+        {
+            var least = _links.TryGetValue(id, out var link) ? link.LeastPrevious : 0;
+            return required.Count(open) >= (least > 0 && least < required.Count ? least : required.Count);
+        }
+        return !_givers.TryGetValue(id, out var givers) || givers.Any(open);
+    }
 }
