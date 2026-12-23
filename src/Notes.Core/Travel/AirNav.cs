@@ -711,7 +711,7 @@ public sealed class AirNav
     private static float Distance(Position a, Position b) => a.DistanceTo(b);
 
     // Расстояние от точки до отрезка по горизонтали
-    private static float FlatSegmentDistance(Position a, Position b, Position p)
+    internal static float FlatSegmentDistance(Position a, Position b, Position p)
     {
         float vx = b.X - a.X, vy = b.Y - a.Y, wx = p.X - a.X, wy = p.Y - a.Y;
         var len2 = vx * vx + vy * vy;

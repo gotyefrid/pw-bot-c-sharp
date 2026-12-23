@@ -14,7 +14,7 @@ namespace Notes.Core.Actions;
 public sealed class DriveAction(Position goal, DriveOptions? options = null) : GameAction
 {
     // Без предела в настройках похода — 3000 м пешком
-    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(15);
+    internal static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(15);
 
     private IDriver? _driver;
 

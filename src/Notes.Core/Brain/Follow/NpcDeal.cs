@@ -25,6 +25,8 @@ public sealed record NpcAsk(string What, Func<GameAction> Request, Func<WorldSta
 /// В полёте (ближе <see cref="TraceRange"/>) и пешком, когда ближе не подойти (NPC этажом выше или ниже), подход и «привет» отдаём
 /// игре — как второй клик по NPC (<see cref="TalkToAction"/>): она сама летит к NPC по прямой, снижаясь, и заговаривает; дальность
 /// разговора — её. Перс встал (<see cref="StillTime"/>) — дошли, окно открыто, дальше — как после своего «привет».
+/// Игра летит по прямой сквозь тела NPC, а в теле «Камня грез» сервер откидывает назад: камень на прямой, игра не довела или окно
+/// после неё не открылось — летим сами, водителем.
 /// Пешком к NPC на модели (помост, балкон) — водителем на его пол (<see cref="Reach.OtherFloor"/>).
 /// </summary>
 public sealed class NpcDeal
@@ -133,6 +135,8 @@ public sealed class NpcDeal
                     if (++_hellos >= HelloTries)
                         return Fail($"окно NPC не открылось ({HelloTries} раза)");
                     c.Log.Warning($"{What}: окно NPC не открылось — «привет» ещё раз");
+                    // В полёте игра могла встать, не долетев: дальше разговора — подлетим сами
+                    _noTrace |= w.Host.Flying == true;
                     _stage = Stage.Walk;
                     return DealStep.Going;
                 }
@@ -185,9 +189,11 @@ public sealed class NpcDeal
 
         // Под (над) NPC: на другой этаж, куда можно дойти, — водителем на его пол; иначе — подход игрой
         var drove = _drive is not null && !c.Mine.Contains(_drive);
+        var flying = w.Host.Flying == true;
         var cannotWalk = npc.Offset.WithinOnFoot(Reach.Npc, NpcStop)
-                         && (w.Host.Flying == true || drove || !Reach.OtherFloor(c.Land, w.Host.Position, npc.Position));
-        if (!_noTrace && (w.Host.Flying == true ? npc.Offset.Direct <= TraceRange : cannotWalk))
+                         && (drove || !flying && !Reach.OtherFloor(c.Land, w.Host.Position, npc.Position));
+        var byGame = !_noTrace && !(flying && StoneOnWay(w, npc));
+        if (byGame && (flying ? npc.Offset.Direct <= TraceRange : cannotWalk))
         {
             var traced = StartTrace(c, npc);
             if (traced is not null)
@@ -196,6 +202,8 @@ public sealed class NpcDeal
 
         if (cannotWalk)
             return Fail($"{npc.Name} {(npc.Offset.Vertical > 0 ? "выше" : "ниже")} на {Math.Abs(npc.Offset.Vertical):0} м — не подойти");
+        if (flying && !byGame && drove && npc.Offset.Direct <= TraceRange)
+            return Fail($"не долететь до {npc.Name}: {npc.Offset.Direct:0} м");
 
         if (c.Mine.Any(a => a is DriveAction))
             return DealStep.Going;
@@ -247,6 +255,11 @@ public sealed class NpcDeal
         }
     }
 
+    // «Камень грез» на прямой к NPC (по горизонтали, с полушириной перса): игра повела бы сквозь него
+    private static bool StoneOnWay(WorldState w, NpcInfo npc)
+        => w.Npcs.Any(n => n.Tid == NavNpc.DreamStone && n.Wid != npc.Wid
+                           && AirNav.FlatSegmentDistance(w.Host.Position, npc.Position, n.Position) <= NavNpc.DreamStoneRadius + 0.5f);
+
     // Ждём, пока игра доведёт перса до NPC: встал — заговорил (окно открывает ответ сервера)
     private DealStep Trace(BrainContext c)
     {
@@ -259,7 +272,13 @@ public sealed class NpcDeal
             return DealStep.Going;
         }
 
-        return c.Now - _at < TraceWait ? DealStep.Going : Fail("игра не довела до NPC");
+        if (c.Now - _at < TraceWait)
+            return DealStep.Going;
+        if (c.World.Host.Flying != true)
+            return Fail("игра не довела до NPC");
+        c.Log.Warning($"{What}: игра не довела до NPC — лечу сам");
+        (_stage, _noTrace) = (Stage.Walk, true);
+        return DealStep.Going;
     }
 
     private DealStep Fail(string why)

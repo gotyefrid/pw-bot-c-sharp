@@ -24,7 +24,8 @@ public enum RideStep
 /// Телепорт по дороге к дальней цели (автопуть <see cref="WayTeleport"/>, дальние походы <see cref="Trip"/>): раз решить, быстрее ли через
 /// мастера (<see cref="TeleportPlan.Choose"/>: открытые точки, мастера из <see cref="BrainContext.Masters"/> — и за краем снимка),
 /// дойти до мастера водителем, попросить точку (<see cref="NpcDeal"/>). Не вышло — мастера нет на месте или отказал: он (точка) в
-/// списке «больше не просим», дальше пешком. Мастера в списке «нет на месте» и отказавшие точки живут, пока жив этот объект.
+/// списке «больше не просим», дальше пешком. Разговор не начался (не долетел, окно не открылось) — не отказ: мастер рядом ответить
+/// обязан, это задержка — просим его же снова. Мастера в списке «нет на месте» и отказавшие точки живут, пока жив этот объект.
 /// </summary>
 public sealed class TeleportRide
 {
@@ -37,7 +38,7 @@ public sealed class TeleportRide
     private const int WalkFails = 3;
 
     /// <summary>
-    /// Точку, куда мастер не перенёс, столько не просим. Отказ бывает и сбоем (лаг, окно не открылось): на ферме, что идёт часами,
+    /// Точку, куда мастер не перенёс, столько не просим. Отказ бывает и сбоем (лаг): на ферме, что идёт часами,
     /// рабочую точку навсегда не терять; отказ настоящий — лишний крюк к мастеру не чаще раза в полчаса.
     /// </summary>
     public static readonly TimeSpan RefuseFor = TimeSpan.FromMinutes(30);
@@ -57,6 +58,10 @@ public sealed class TeleportRide
     // Оценка до мастера дольше этого (сетка там грузится) — верим прямой
     private static readonly TimeSpan MasterEstimateWait = TimeSpan.FromSeconds(5);
     private NpcDeal? _deal;
+    // Разговор не начался: с каких пор (null — неудач не было) и когда снова
+    private static readonly TimeSpan TalkPause = TimeSpan.FromSeconds(5);
+    private DateTime? _silentSince;
+    private DateTime _talkAt;
     private int _walkFails;
 
     /// <summary>Телепорт выбран и ещё не кончился (идём к мастеру, говорим с ним).</summary>
@@ -64,6 +69,9 @@ public sealed class TeleportRide
 
     /// <summary>Последний телепорт был до пересадки: у точки решить ещё раз (<see cref="Begin"/>) — к тамошнему мастеру.</summary>
     public bool More { get; private set; }
+
+    /// <summary>Мастер молчал дольше срока похода: к этой цели — своим ходом, но ни он, ни точка не отложены.</summary>
+    public bool TimedOut { get; private set; }
 
     /// <summary>Где мастер, к которому идём (по файлу клиента); null — телепорт не выбран.</summary>
     public Position? MasterAt => _choice?.Master.At;
@@ -114,7 +122,7 @@ public sealed class TeleportRide
         Forget();
         c.Log.Info($"{what} — {why}");
         _choice = choice;
-        More = false;
+        (More, TimedOut, _silentSince) = (false, false, null);
         return choice is not null;
     }
 
@@ -154,8 +162,17 @@ public sealed class TeleportRide
     {
         var (master, point) = (_choice!.Master, _choice.Point);
         Status = $"телепорт в «{point.Name}» — {master.Name}";
+        // Срок — как у обычного похода
+        if (_silentSince is { } silent && c.Now - silent >= DriveAction.DefaultTimeout)
+        {
+            c.Log.Warning($"Телепорт в «{point.Name}»: {master.Name} не отвечает {(c.Now - silent).TotalMinutes:0} мин — иду своим ходом");
+            TimedOut = true;
+            return Stop(c, closeWindow: true);
+        }
         if (_deal is null)
         {
+            if (_silentSince is not null && c.Now < _talkAt)
+                return RideStep.Going;
             var w = c.World;
             var npc = w.Npcs.Where(n => n.Tid == master.Tid && !n.IsDead && n.Position.HorizontalDistanceTo(master.At) <= MasterSearch)
                 .OrderBy(n => n.Offset.Direct).FirstOrDefault();
@@ -168,6 +185,9 @@ public sealed class TeleportRide
                     DriveWalk.To(c, master.At, new DriveOptions { Reach = Reach.NpcApproach, Near = master.At, What = master.Name }, teleport: false);
                     return RideStep.Going;
                 }
+                // Уже видели его в этом походе — моргнул снимок
+                if (_silentSince is not null)
+                    return RideStep.Going;
                 return Abandon(c, $"{master.Name} у места из файла клиента нет — иду пешком", master);
             }
             DriveWalk.Forget(c);
@@ -180,6 +200,12 @@ public sealed class TeleportRide
         switch (_deal.Tick(c))
         {
             case DealStep.Going:
+                return RideStep.Going;
+            case DealStep.Failed when _deal.Refusals < NpcDeal.Tries:
+                _silentSince ??= c.Now;
+                c.Say("teleport-silent", $"Телепорт в «{point.Name}»: разговор с {master.Name} не начался ({_deal.Failed}), "
+                                         + $"уже {(c.Now - _silentSince.Value).TotalSeconds:0} с — прошу снова", LogLevel.Warning);
+                (_deal, _talkAt) = (null, c.Now + TalkPause);
                 return RideStep.Going;
             case DealStep.Failed:
                 c.Log.Warning($"Телепорт в «{point.Name}» не вышел ({_deal.Failed}) — {RefuseFor.TotalMinutes:0} мин её не прошу, иду пешком");

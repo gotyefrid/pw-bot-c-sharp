@@ -31,6 +31,10 @@ public class TripTeleportTests
     // Мастер переносит (false — берёт просьбу и ничего не делает)
     private bool _masterWorks = true;
     private Position _pointAt;
+    // Воскрес уже в полёте
+    private bool _flying;
+    // Мастер отвечает на «привет» с этого времени (окно открывается); null — окна не знаем
+    private DateTime? _answersFrom;
 
     private FakeDriver Driver => _driver ??= new(_actions, _world) { Teleport = true };
 
@@ -75,7 +79,10 @@ public class TripTeleportTests
             {
                 _world.Hp = _world.MaxHp;
                 _world.Position = Town;
+                _world.Flying = _flying;
             }
+            else if (_answersFrom is { } from && (call == "npc-hello" || call.StartsWith("talk ")))
+                _world.NpcDialogOpen = _world.Snapshot().Time >= from;
             else if (call == "teleport 2" && _masterWorks)
                 _world.Position = _pointAt;
         }
@@ -147,6 +154,95 @@ public class TripTeleportTests
     }
 
     private const int NpcDealTries = 3;
+
+    // Мастер рядом долго не открывает окно (пинг, подвисла игра): просим его же, ни точку, ни мастера не откладываем, пешком не уходим
+    [Fact]
+    public void MasterSilent_AsksAgainUntilHeAnswers()
+    {
+        Setup(2300);
+        _world.NpcDialogOpen = false;
+        _answersFrom = _world.Snapshot().Time.AddSeconds(150);
+
+        Die();
+        TickFor(100);
+        Assert.DoesNotContain("teleport 2", _actions.Calls);
+        Assert.DoesNotContain(Drives, d => d.Contains("2300"));
+        Assert.True(Logged("не начался"));
+        // С паузой, а не каждый ход
+        Assert.InRange(_actions.Calls.Count(c => c == "npc-hello"), 10, 40);
+
+        TickFor(60);
+        Assert.Single(_actions.Calls, c => c == "teleport 2");
+        Assert.False(Logged("её не прошу"));
+        Assert.True(Logged("Вернулся на место"));
+    }
+
+    // Молчит дольше срока обычного похода — своим ходом; в следующем походе просим его и ту же точку снова
+    [Fact]
+    public void MasterSilentTooLong_GoesOwnWay_NextTripAsksHimAgain()
+    {
+        Setup(2300);
+        _world.NpcDialogOpen = false;
+        _answersFrom = DateTime.MaxValue;
+
+        Die();
+        TickFor(DriveAction.DefaultTimeout.TotalSeconds + 30);
+        Assert.True(Logged("не отвечает 15 мин"));
+        Assert.True(Logged("Вернулся на место"));
+        Assert.DoesNotContain("teleport 2", _actions.Calls);
+
+        _answersFrom = DateTime.MinValue;
+        Die();
+        TickFor(DeathReturnBehavior.PauseStep.TotalSeconds + 30);
+        Assert.Single(_actions.Calls, c => c == "teleport 2");
+    }
+
+    private void FlyingNearMaster()
+    {
+        Setup(2300);
+        _flying = true;
+        var master = new Position(Town.X + 12, 0, 0);
+        _masters[0] = _masters[0] with { At = master };
+        _world.Npcs[0] = _world.Npcs[0] with { Position = master };
+    }
+
+    // В полёте подход к мастеру ведёт игра, по прямой. «Камень грез» на прямой — сквозь него сервер не пускает: летим сами
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FlyingToMaster_StoneOnTheLine_FliesItself(bool stone)
+    {
+        FlyingNearMaster();
+        if (stone)
+            _world.Npcs.Add(new NpcInfo(0x80107000, 0x80107000, NpcKind.Npc, NpcState.Standing, 0, new Position(Town.X + 5, 0, 1), "Камень грез", 0)
+                { Tid = NavNpc.DreamStone });
+
+        Die();
+
+        Assert.Equal(!stone, _actions.Calls.Any(c => c.StartsWith("talk ")));
+        Assert.Equal(stone, Drives.Any(d => d.Contains("воздух дальность") && d.Contains("Мастер")));
+        Assert.Contains("teleport 2", _actions.Calls);
+    }
+
+    // Игра повела и не довела (упёрлась, топчется на месте): летим сами, точку не теряем
+    [Fact]
+    public void GameDoesNotBringToMaster_FliesItself()
+    {
+        FlyingNearMaster();
+
+        _world.Hp = 0;
+        for (var t = 0.0; t < 60; t += 0.25)
+        {
+            Tick();
+            if (_actions.Calls.Any(c => c.StartsWith("talk ")) && !Drives.Any(d => d.Contains("Мастер")) && _world.Position.X < 1000)
+                _world.Position = Town with { X = Town.X + (_world.Position.X > Town.X ? 0 : 0.5f) };
+        }
+
+        Assert.Single(_actions.Calls, c => c.StartsWith("talk "));
+        Assert.True(Logged("игра не довела до NPC — лечу сам"));
+        Assert.Contains("teleport 2", _actions.Calls);
+        Assert.False(Logged("её не прошу"));
+    }
 
     // Решает автопуть (WayTeleport, одно на мозг): точку, которую мастер не дал в одном походе, в следующем не просим — но решаем заново
     [Fact]
