@@ -214,6 +214,7 @@ public static class TeamJson
         var (text, tone, why) = held is not null ? (held.Until is { } until ? $"отложено до {until.ToLocalTime():HH:mm}" : "не берёт", "warn", held.Why)
             : step?.Kind == QuestStepKind.Take ? (step.Ready ? "можно взять" : "пока не взять", step.Ready ? "blue" : "", (string?)null)
             : step?.Kind == QuestStepKind.TurnIn ? ("готово к сдаче", "ok", null)
+            : step?.Kind == QuestStepKind.Wait ? (step.Progress ?? "ждёт", "", null)
             : step is not null ? (step.Targets.Count > 0 ? step.Progress ?? "выполняет" : "делает", "warn", null)
             : code is { } refused ? (Refusal(refused).Text, Refusal(refused).Tone, QuestRefusals.Text(refused))
             : f.Journal.Contains(root) ? ("взято", "", null)

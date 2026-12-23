@@ -28,9 +28,16 @@ internal static class QuestQueueCommands
         var world = conn?.LastWorld;
         var chains = conn?.Chains();
         var group = tab.GroupId;
-        // Подготовленный квест: строка одна на все уровни, цепочкой он не бывает. В группе — как обычное задание
-        var ready = group != 0 || conn is null ? [] : conn.Prepared;
-        var prepared = PreparedQuests.Links(ready, world?.Quests, world?.Host.Level ?? 0);
+        // Кто собирает: персонаж или все участники группы с подключённым клиентом (правила — копии: окно их правит)
+        var members = (group != 0 ? tab.AllTabs().Where(t => t.GroupId == group) : [tab])
+            .Select(t => (Nick: t.CharacterNick ?? "", Conn: t.Connection, World: t.Connection?.LastWorld,
+                Rules: new QuestSettings { SkipNames = t.Settings.Quests.SkipNames.ToList() }))
+            .Where(m => m.Nick.Length > 0 && m.Conn is not null && m.World?.Quests is not null).ToList();
+        // Звенья строк — у группы всех участников, сначала персонажа страницы
+        var worlds = members.Select(m => m.World).Where(w => w != world).Prepend(world).ToList();
+        // Подготовленный квест: строка одна на все уровни (в группе — и на всех участников), цепочкой он не бывает
+        var ready = conn?.Prepared ?? [];
+        var prepared = PreparedQuests.Links(ready, worlds.Select(w => (w?.Quests, w?.Host.Level ?? 0)).ToList());
         if (request["id"] is JValue { Type: JTokenType.Integer } number && prepared((int)number) is not null)
             (request = (JObject)request.DeepClone())["chain"] = false;
         var asked = (string?)(request["do"] as JValue) == "add" && (bool?)(request["chain"] as JValue) != false;
@@ -41,15 +48,10 @@ internal static class QuestQueueCommands
         // Есть в игре: карточка или полная таблица (задания, которые выдаёт сервер, карточкой по номеру не находятся)
         bool Known(int id) => conn?.QuestCard(id) is not null || chains?.Exists(id) == true;
         var queue = group != 0 ? QuestQueues.Shared.OfGroup(group.ToString()) : QuestQueues.Shared.OfCharacter(tab.Remembered.Server, nick);
-        // Кто собирает: персонаж или все участники группы с подключённым клиентом (правила — копии: окно их правит)
-        var members = (group != 0 ? tab.AllTabs().Where(t => t.GroupId == group) : [tab])
-            .Select(t => (Nick: t.CharacterNick ?? "", Conn: t.Connection, World: t.Connection?.LastWorld,
-                Rules: new QuestSettings { SkipNames = t.Settings.Quests.SkipNames.ToList() }))
-            .Where(m => m.Nick.Length > 0 && m.Conn is not null && m.World?.Quests is not null).ToList();
-        // Звенья строк — у группы всех участников; сделанный выбор — сданные вместе с взятыми
+        // Сделанный выбор — сданные вместе с взятыми
         static (int? Class, ICollection<int> Chosen) Side(WorldState? w)
             => (w?.Host.Class, (w?.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id).Concat((w?.Quests ?? []).Select(q => q.Id)).ToHashSet());
-        var links = QuestQueue.LinksOf(chains, members.Select(m => m.World).Where(w => w != world).Prepend(world).Select(Side).ToList(), prepared);
+        var links = QuestQueue.LinksOf(chains, worlds.Select(Side).ToList(), prepared);
         var scope = group != 0 ? Notes.Core.Brain.Team.TeamScopes.Valid(tab.GroupService.Book.ById(group)?.Scope ?? default) : default;
 
         // «Собрать автоматически»: план по взятым и «Доступным» игры (из потока окна игру не зовём) — в фоне, окно не замирает; строки
@@ -74,7 +76,7 @@ internal static class QuestQueueCommands
                         return new MemberFill(m.Nick, w.Host.Level, QuestAutoFill.Collect(new GatherFacts(w, w.Quests!, w.AvailableQuests ?? [], c.QuestCard,
                             c.QuestPlaces, m.Rules, id => c.QuestCard(id) is { } card ? c.Where(card) : null, queue, c.Chains(), done) { Prepared = ready }));
                     }).ToList();
-                    var fill = group != 0 ? QuestAutoFill.Merge(fills, scope, conn.QuestCard) : fills[0].Fill;
+                    var fill = group != 0 ? QuestAutoFill.Merge(fills, scope, conn.QuestCard, ready) : fills[0].Fill;
                     QuestAutoFill.Gather(queue, fill, links, Title, DateTime.UtcNow);
                     log.Info($"{who}: {QuestAutoFill.Text(queue.Gathered!)}");
                 }

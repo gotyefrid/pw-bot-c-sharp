@@ -200,7 +200,8 @@ internal static class QuestPageState
         // «Все задания» группы — с категорией, как в окне игры, и уровнем
         var team = group?["team"] as JObject;
         QueueJson.AddCats(team?["quests"] as JArray, conn.QuestCard, "quest");
-        TeamJson.AddLevels(team, conn.Levels);
+        // У отложенного виден только общий номер подготовленного квеста — уровни всего квеста
+        TeamJson.AddLevels(team, (id, root) => conn.Prepared.FirstOrDefault(q => q.Common == id)?.Levels ?? conn.Levels(id, root));
 
         var view = new JObject
         {
@@ -323,7 +324,7 @@ internal static class QuestPageState
             current is null ? null : current.Quest.ParentId != 0 ? current.Quest.ParentId : current.Quest.Id,
             id => journal.FirstOrDefault(q => q.Id == id) is { } q ? GoalProgress(QueueJson.CurrentPart(journal, id) ?? q, world, lookup) : null)
             { Current = id => QueueJson.CurrentPart(journal, id), Inside = id => Card(id) is { } c ? conn.Where(c).Inside : null,
-                Prepared = ui.Group > 0 ? null : PreparedQuests.Links(conn.Prepared, journal, world.Host.Level),
+                Prepared = PreparedQuests.Links(conn.Prepared, journal, world.Host.Level),
                 ChainsReading = conn.ChainsKnown && chains is null };
         var view = QueueJson.Build(facts, open);
         var (available, taken) = QueueJson.Outside(facts, world.AvailableQuests ?? [], world.Quests ?? [], mates);
@@ -412,6 +413,7 @@ internal static class QuestPageState
             Inside = id => Card(id) is { } card ? c.Where(card).Inside : null,
             Failed = (w.QuestsDone ?? []).Where(d => d.Failed).Select(d => d.Id).ToHashSet(),
             Status = w.Host.Status,
+            Prepared = PreparedQuests.Links(c.Prepared, journal, w.Host.Level),
             ChainsReading = c.ChainsKnown && chains is null,
         }, journal, w.AvailableQuests ?? []);
     }
@@ -514,7 +516,7 @@ internal static class QuestPageState
     // Прикидка участника без бота по очереди группы — как сделает его бот (QuestFacts.EstimateByQueue)
     private static QuestFacts? ByQueue(Mate m, QuestQueue queue)
         => m.Conn is { LastWorld: { } w } c
-            ? QuestFacts.EstimateByQueue(w, w.AvailableQuests ?? [], c.QuestCard, c.QuestPlaces, m.Rules, queue, c.Chains())
+            ? QuestFacts.EstimateByQueue(w, w.AvailableQuests ?? [], c.QuestCard, c.QuestPlaces, m.Rules, queue, c.Chains(), c.Prepared)
             : null;
 
     // Копия правил из окна: страница читает их не в потоке окна, а окно может править их в это время

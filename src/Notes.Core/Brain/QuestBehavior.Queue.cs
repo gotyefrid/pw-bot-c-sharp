@@ -178,7 +178,8 @@ public sealed partial class QuestBehavior
             var behind = before is not null && (_refusedCodes.TryGetValue(row.Id, out var notYet) && notYet == NotYet || before.Any(id => id != row.Id && taken.Contains(id)));
             var pending = new List<int>();
             var chain = variants ?? path?.Links ?? (behind ? before! : [row.Id]);
-            links.UnionWith(variants is null ? order : PreparedOf(c, row.Id)!.Ids);
+            var jade = variants is null ? null : PreparedOf(row.Id)!;
+            links.UnionWith(jade is null ? order : jade.Ids);
             // В группе звено не моего класса (и то, что даётся только после него) — не моё: делают другие, я помогаю
             var mine = chain.Where(l => !done.Contains(l) && (group.Length == 0 || taken.Contains(l) || w.AvailableQuests?.Any(q => q.Id == l) == true
                                                               || chains?.CanReach(l, w.Host.Class, done) != false)).ToList();
@@ -196,18 +197,25 @@ public sealed partial class QuestBehavior
                 if (!rank.ContainsKey(id))
                     (rank[id], linkAt[id]) = (i, order.IndexOf(id));
             }
-            if (group.Length > 0 && Holds(pending, taken, w.Host.Status))
+            if (group.Length > 0 && (jade is null ? Holds(pending, taken, w.Host.Status) : pending.Count > 0 && !Helps(c, jade, pending, taken)))
             {
                 held.Add(row.Id);
-                at[i] = (order.IndexOf(pending[0]), pending[0]);
+                at[i] = jade is null ? (order.IndexOf(pending[0]), pending[0]) : (0, jade.Common);
             }
-            if (!unread && variants is not null && pending.Count > 0 && ClosedToday(c, PreparedOf(c, row.Id)!, pending, taken) is { } no)
+            // В группе — когда строку не держит никто: до того я помогаю
+            if (!unread && jade is not null && pending.Count > 0 && !Mates(c, group, row.Id))
             {
-                // Вариант прошлого уровня в этот запуск сдан — строка сделана, хоть новый сегодня и не взять
-                queue.Complete(row, done: PreparedOf(c, row.Id)!.Ids.Any(_handed.ContainsKey));
-                _closed.Add($"{LinkTitle(pending[0])} — {no}");
-                c.Log.Warning($"Очередь: {_closed.Last()}, строку закрываю (задание {pending[0]})");
-                continue;
+                if (ClosedToday(c, jade, pending, taken) is { } no)
+                {
+                    // Вариант прошлого уровня в этот запуск сдан (в группе — и чей-то ещё) — строка сделана, хоть новый сегодня и не взять
+                    queue.Complete(row, done: group.Length > 0 || jade.Ids.Any(_handed.ContainsKey));
+                    if (group.Length == 0)
+                        _closed.Add($"{LinkTitle(pending[0])} — {no}");
+                    c.Log.Warning($"Очередь: {LinkTitle(pending[0])} — {no}, строку закрываю (задание {pending[0]})");
+                    continue;
+                }
+                if (group.Length > 0 && !held.Contains(row.Id) && jade.VariantAt(w.Host.Level) is null)
+                    notes[row.Id] = "никому в группе не по уровню";
             }
             // Список заданий ещё не готов (вход в мир) — что у меня сделано, не знаю: строку держу, чтобы группа не закрыла её без меня
             if (group.Length > 0 && unread)
@@ -400,11 +408,15 @@ public sealed partial class QuestBehavior
     {
         foreach (var (task, link, why) in _turnInRefused.Select(r => (r.Key, r.Value.Link, r.Value.Why)).ToList())
         {
-            if (step is { Step.Kind: QuestStepKind.TurnIn } && step.Step.Quest == task && _mates.Any(m => m.Steps.Any(s => s is { Ready: true, Kind: QuestStepKind.TurnIn } && s.Quest == task)))
+            // У подготовленного квеста номера у всех свои — по общему
+            var common = PreparedOf(link)?.Common;
+            if (step is { Step.Kind: QuestStepKind.TurnIn } && Same(step.Step) && _mates.Any(m => m.Steps.Any(s => s is { Ready: true, Kind: QuestStepKind.TurnIn } && Same(s))))
                 continue;
             _turnInRefused.Remove(task);
             if (_queueRun is { Group.Length: > 0 })
                 Stuck(c, link, why, once: true);
+
+            bool Same(Team.TeamStep s) => common is null ? s.Quest == task : s.Root == common;
         }
     }
 
@@ -460,7 +472,7 @@ public sealed partial class QuestBehavior
             return;
         var notes = run.Queue.Notes.ToDictionary(n => n.Key, n => n.Value);
         foreach (var b in blocked)
-            if (run.Rows.FirstOrDefault(r => r.Row.Id == b.Root || r.Pending.Contains(b.Root) || QueueLinkOf(c, b.Root) is { } l && r.Pending.Contains(l)) is { } row)
+            if (run.Rows.FirstOrDefault(r => r.Row.Id == b.Root || PreparedOf(b.Root)?.VariantOf(r.Row.Id) is not null || r.Pending.Contains(b.Root) || QueueLinkOf(c, b.Root) is { } l && r.Pending.Contains(l)) is { } row)
                 notes[row.Row.Id] = b.Why;
         run.Queue.Notes = notes;
     }
@@ -475,7 +487,7 @@ public sealed partial class QuestBehavior
         var planned = plan.Steps.Select(s => QueueLink(c, s.Quest)).OfType<int>().ToHashSet();
         foreach (var (row, path, pending) in run.Rows.Where(r => r.Pending.Count > 0 && !notes.ContainsKey(r.Row.Id)))
         {
-            var quest = PreparedOf(c, row.Id);
+            var quest = PreparedOf(row.Id);
             if (pending.Any(id => planned.Contains(id) && !_preparedWhy.ContainsKey(id) && !(quest is not null && run.Queue.IsStuck(id, c.Now))))
                 continue;
             // У подготовленного квеста звенья независимы (уровень прошлый и нынешний): почему ждёт каждое
@@ -528,7 +540,7 @@ public sealed partial class QuestBehavior
             return false;
         }
         // В группе — и у остальных: я своё сдал, а строка ждёт того, кому NPC не принял
-        var held = run.Group.Length > 0 ? _mates.SelectMany(m => m.Links?.Values.Select(l => l.Quest) ?? []) : [];
+        var held = run.Group.Length > 0 ? _mates.SelectMany(m => m.Links?.Values.SelectMany(l => PreparedOf(l.Quest)?.Ids ?? [l.Quest]) ?? []) : [];
         var retry = run.Rank.Keys.Concat(held).Select(id => run.Queue.Stuck.TryGetValue(id, out var s) ? s.Until : null).Where(u => u > c.Now).Min();
         if (retry is { } at)
         {
@@ -640,8 +652,8 @@ public sealed partial class QuestBehavior
     private void GatherGroup(BrainContext c, QuestQueue queue, string group, IReadOnlyList<string> late)
     {
         var fills = _team!.Fills(_groups!.Members(group).Select(m => m.Nick), c.Now);
-        var fill = QuestAutoFill.Merge(fills, _groups.ScopeOf(group), Card);
-        QuestAutoFill.Gather(queue, fill, QuestQueue.LinksOf(_guide.Chains?.Invoke(), c.World.Host.Class, _chosen), LinkTitle, c.Now);
+        var fill = QuestAutoFill.Merge(fills, _groups.ScopeOf(group), Card, _guide.Prepared);
+        QuestAutoFill.Gather(queue, fill, QuestQueue.LinksOf(_guide.Chains?.Invoke(), c.World.Host.Class, _chosen, PreparedLinks(c)), LinkTitle, c.Now);
         if (late.Count > 0)
             queue.Gathered = queue.Gathered! with { Late = late };
         c.Log.Info($"Группа {group}: {QuestAutoFill.Text(queue.Gathered!)} (сборы: {string.Join(", ", fills.Select(f => f.Nick))})");
@@ -658,7 +670,7 @@ public sealed partial class QuestBehavior
         var chains = _guide.Chains?.Invoke();
         return QuestAutoFill.Collect(new GatherFacts(w, quests, offers, Card,
             (card, at) => QuestPlaces.Of(card, _guide.Points, mines, at, w.MapFolder, w.Host.Level), c.Settings.Quests, WhereOf, queue, chains, _chosen)
-            { Reached = _reached, Prepared = GroupKey(c).Length > 0 ? [] : _guide.Prepared });
+            { Reached = _reached, Prepared = _guide.Prepared });
     }
 
     private void QueueReset()

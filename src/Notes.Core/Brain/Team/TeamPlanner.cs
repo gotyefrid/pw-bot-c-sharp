@@ -356,7 +356,13 @@ public static class TeamPlanner
         {
             var (m, s) = (members[i], all[i]);
             var held = m.Held.FirstOrDefault(h => h.Id == root || h.Id == s?.Quest);
-            if (s is { Ready: false })
+            // Ждёт своё время: кто-то ещё на стадии раньше — делаем её; догнали — ждём его, а пока другие строки
+            if (s is { Kind: QuestStepKind.Wait })
+            {
+                if (steps.All(o => TeamStep.Compare(o, s) >= 0))
+                    unable.Add(($"{m.Nick}: {s.Progress}", true));
+            }
+            else if (s is { Ready: false })
                 unable.Add(($"{m.Nick}: {held?.Why ?? "шаг пока не сделать"}", held?.Until is not null));
             // Строку не держит (сдал, провалил без повтора, не его) — помогает
             else if (s is null && place is not null && m.Links is { } holds && !holds.ContainsKey(place.Value))

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Notes.Core.Brain.Quests;
 using Notes.Core.Settings;
 using Notes.Core.World;
 
@@ -89,7 +90,10 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// <summary>Ключ шага группы, у места которого сильный моб, а он встал у края его зоны (0 — нет): для сбора он на месте.</summary>
     public int AtEdge { get; init; }
 
-    /// <summary>У него идёт «подождать» (задание засчитается само — по времени или на месте): скоро будет что делать.</summary>
+    /// <summary>
+    /// У него идёт «подождать» (задание засчитается само — по времени или на месте): скоро будет что делать. Ожидание подготовленного
+    /// квеста — не здесь, а шагом <see cref="QuestStepKind.Wait"/>: ждёт только его строка, другие идут.
+    /// </summary>
     public bool Waits { get; init; }
 
     /// <summary>Ушёл по своему делу («занят: иду за банками»; <see cref="BrainContext.Errand"/>): группа ждёт его, как выпавшего.</summary>
@@ -177,19 +181,25 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// не отсеивает, места шагов — по очереди (<see cref="ByQueue"/>). null — журнал не читали.
     /// </summary>
     public static QuestFacts? EstimateByQueue(WorldState w, IEnumerable<QuestInfo> offers, Func<int, QuestCard?> card,
-        Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, QuestSettings rules, QuestQueue queue, QuestChains? chains)
+        Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, QuestSettings rules, QuestQueue queue, QuestChains? chains,
+        IReadOnlyList<PreparedQuest>? prepared = null)
     {
         if (w.Quests is not { } taken)
             return null;
         var done = (w.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id).ToHashSet();
         var chosen = new HashSet<int>(done.Concat(taken.Select(q => q.Id)));
-        var links = QuestQueue.LinksOf(chains, w.Host.Class, chosen);
+        var links = QuestQueue.LinksOf(chains, w.Host.Class, chosen, PreparedQuests.Links(prepared ?? [], taken, w.Host.Level));
         var given = offers.ToList();
         var next = queue.State.Rows.Select(r => links(r).FirstOrDefault(id => !done.Contains(id) && chains?.CanReach(id, w.Host.Class, done) != false)).Where(id => id != 0 && !chosen.Contains(id))
             .Where(id => given.All(o => o.Id != id)).Select(id => card(id)?.Quest).OfType<QuestInfo>().Where(q => q.GiverNpc != 0);
         var named = queue.State.Rows.SelectMany(links).Select(id => card(id)?.Quest.Name).OfType<string>().ToList();
         var mine = new QuestSettings { SkipNames = rules.SkipNames.Where(n => !named.Any(q => string.Equals(q.Trim(), n.Trim(), StringComparison.OrdinalIgnoreCase))).ToList() };
-        return Estimate(w, given.Concat(next), card, places, mine)?.ByQueue(QuestQueue.Places(queue.State.Rows, links));
+        var at = QuestQueue.Places(queue.State.Rows, links).ToDictionary(p => p.Key, p => p.Value);
+        for (var i = 0; i < queue.State.Rows.Count; i++)
+            if (prepared?.FirstOrDefault(q => q.VariantOf(queue.State.Rows[i].Id) is not null) is { } quest)
+                foreach (var id in quest.Ids)
+                    at[id] = (i, 0);
+        return Estimate(w, given.Concat(next), card, places, mine, prepared: prepared)?.ByQueue(at);
     }
 
     /// <summary>Шаг участника по ключу задания: самая ранняя стадия среди его первых шагов; нет — null.</summary>
@@ -203,13 +213,56 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     }
 
     /// <summary>
+    /// Первые шаги плана по заданиям. Отдать предметы подготовленного квеста — одна стадия «сдать», лежат они уже в сумке или их ещё
+    /// добывать: каждый добывает себе сам, общего похода и сбора ради этого нет.
+    /// </summary>
+    public static IReadOnlyList<QuestPlanStep> Firsts(QuestPlan plan, IReadOnlyList<PreparedQuest> prepared, IReadOnlyList<QuestInfo> journal)
+        => plan.Steps.GroupBy(s => s.Quest.Id).Select(g => g.First() is { Kind: QuestStepKind.Do } first && PreparedQuests.Of(prepared, first.Quest, journal) is not null
+            ? g.FirstOrDefault(s => s.Kind == QuestStepKind.TurnIn) ?? first : g.First()).ToList();
+
+    /// <summary>
+    /// Подготовленные квесты — под общим номером (<see cref="PreparedQuest.Common"/>): варианты участников разных уровней — одно дело.
+    /// Уровень не для квеста (мал или перерос) или сегодня уже сделал — «никогда»: помогает, строку не держит. Вариантов у участника два,
+    /// а один сейчас не сделать — делаем другой.
+    /// </summary>
+    private QuestFacts Common(IReadOnlyList<PreparedQuest> prepared)
+    {
+        var facts = this;
+        foreach (var quest in prepared)
+        {
+            var (ids, key) = (quest.Ids.ToHashSet(), quest.Common);
+            var taken = Journal.Any(ids.Contains);
+            uint? code = taken ? null
+                : quest.VariantAt(Level)?.IdAt(Level) is not { } mine ? Level < quest.Variants.Min(v => v.From) ? 7u : 8u
+                : Refused.TryGetValue(mine, out var no) ? no : null;
+            var helps = code is { } c && (quest.VariantAt(Level) is null || QuestRefusals.NotToday(c));
+            bool Live(TeamStep s) => s.Ready || s.Kind == QuestStepKind.Wait;
+            var live = Steps.Any(s => ids.Contains(s.Root) && Live(s));
+            var refused = facts.Refused.Where(r => !ids.Contains(r.Key)).ToDictionary(r => r.Key, r => r.Value);
+            if (code is { } known)
+                refused[key] = known;
+            facts = facts with
+            {
+                Steps = facts.Steps.Where(s => !ids.Contains(s.Root) || !helps && (!live || Live(s)))
+                    .Select(s => ids.Contains(s.Root) ? s with { Root = key, Link = 0 } : s).ToList(),
+                Journal = taken ? facts.Journal.Append(key).Distinct().ToList() : facts.Journal,
+                Refused = refused,
+                Held = facts.Held.Where(h => !ids.Contains(h.Id) || !helps && !live).Select(h => ids.Contains(h.Id) ? h with { Id = key } : h).ToList(),
+                Never = helps ? facts.Never.Append(key).ToList() : facts.Never,
+            };
+        }
+        return facts;
+    }
+
+    /// <summary>
     /// Факты со снимка <paramref name="w"/>: <paramref name="firsts"/> — первые шаги плана по заданиям (по порядку плана),
     /// <paramref name="ready"/> — можно ли делать шаг сейчас, <paramref name="card"/> — карточка задания (порядок подзаданий; null — не знаем).
     /// </summary>
     /// <param name="queue">Место задания в очереди группы: строка и звено (null — не из очереди); null — очереди нет.</param>
+    /// <param name="prepared">Подготовленные квесты: их варианты — одно дело под общим номером.</param>
     public static QuestFacts Of(WorldState w, IEnumerable<QuestPlanStep> firsts, Func<QuestPlanStep, bool> ready, IReadOnlyDictionary<int, uint> refused,
         IReadOnlyList<QuestHold> held, Func<int, QuestCard?> card, string? doing,
-        Func<QuestInfo, (int Row, int Link)?>? queue = null)
+        Func<QuestInfo, (int Row, int Link)?>? queue = null, IReadOnlyList<PreparedQuest>? prepared = null)
     {
         var journal = w.Quests ?? [];
         // Ключ и путь подзадания по дереву: поднимаемся к верхнему; подзадание «одно из» — отдельный ключ (путь — от него)
@@ -225,7 +278,8 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
         }
 
         var plan = firsts.ToList();
-        var steps = plan.Where(s => s.Kind != QuestStepKind.Wait).Select(s =>
+        bool Own(QuestPlanStep s) => PreparedQuests.Of(prepared ?? [], s.Quest, journal) is not null;
+        var steps = plan.Where(s => s.Kind != QuestStepKind.Wait || Own(s)).Select(s =>
         {
             var (root, part) = KeyOf(s.Quest);
             var left = s.Kind == QuestStepKind.Do ? s.Quest.Monsters.Where(m => !QuestBehavior.Enough(w, s.Quest, m)).ToList() : [];
@@ -235,12 +289,14 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
             return new TeamStep(s.Kind, s.Quest.Id, QuestPlanner.Title(s.Quest), root, s.Place?.At,
                 journal.Any(q => q.Id == s.Quest.Id) && (s.Quest.TimeLimit > 0 || s.Quest.TimeLimitInside > 0))
             {
-                Part = part, Ready = ready(s), Queue = place?.Row, Link = place?.Link ?? 0,
+                Part = part, Ready = s.Kind != QuestStepKind.Wait && ready(s), Queue = place?.Row, Link = place?.Link ?? 0,
                 Later = s.Quest.TimeLimit > 0 || s.Quest.TimeLimitInside > 0 || card(s.Quest.Id)?.Frequency is > 0,
                 // У места мира номера нет, пока перс в мире: участнику в подземелье он нужен — идти через выход
                 Map = s.Place?.Map ?? (s.Place?.At is not null && w.Map?.Id == GameFiles.GameMaps.WorldId ? GameFiles.GameMaps.WorldId : null),
                 Targets = left.Select(m => (int)m.Tid).ToList(),
-                Progress = left.Count + items.Count > 0
+                Progress = s.Kind == QuestStepKind.Wait
+                    ? s.Quest.TakenAt is { } from && card(s.Quest.Id)?.WaitSeconds is { } seconds ? $"ждёт до {from.AddSeconds(seconds).ToLocalTime():HH:mm}" : "ждёт своё время"
+                    : left.Count + items.Count > 0
                     ? string.Join(", ", left.Select(m => $"{QuestBehavior.MobName(w, m.Tid)} {QuestBehavior.Progress(w, m)}")
                         .Concat(items.Select(i => $"собрано {w.QuestItemHave(i)}/{i.Need}")))
                     : null,
@@ -250,9 +306,9 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
             journal.Select(q => q.Id).ToList(), refused, held, doing)
         {
             Never = refused.Where(r => QuestRefusals.Never(r.Value, w.Host.Status, card(r.Key))).Select(r => r.Key).ToList(),
-            Wid = w.Host.Wid, Target = w.Host.TargetWid, Waits = plan.Any(s => s.Kind == QuestStepKind.Wait), Map = w.Map?.Id,
+            Wid = w.Host.Wid, Target = w.Host.TargetWid, Waits = plan.Any(s => s.Kind == QuestStepKind.Wait && !Own(s)), Map = w.Map?.Id,
             Mobs = w.Mobs.Where(m => !m.IsDead && m.Offset.Direct <= MobsRange).Select(m => new TeamMob(m.Wid, m.Tid, m.Position, m.TargetWid)).ToList(),
-        };
+        }.Common(prepared ?? []);
     }
 
     /// <summary>
@@ -263,7 +319,8 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// и без отсева «только с полётом» — в прикидке бывает задание, которое бот не возьмёт.
     /// </summary>
     public static QuestFacts? Estimate(WorldState w, IEnumerable<QuestInfo> offers, Func<int, QuestCard?> card,
-        Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, QuestSettings rules, IReadOnlyDictionary<int, uint>? refused = null)
+        Func<QuestCard, Position, IReadOnlyList<QuestPlace>> places, QuestSettings rules, IReadOnlyDictionary<int, uint>? refused = null,
+        IReadOnlyList<PreparedQuest>? prepared = null)
     {
         if (w.Quests is not { } taken)
             return null;
@@ -271,6 +328,6 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
         var plan = QuestRules.Plan(w, taken, given, card, places, rules);
         var held = given.Select(q => (Quest: q, Why: QuestRules.CannotDo(q, rules))).Where(x => x.Why is not null && !rules.Skips(x.Quest.Name))
             .Select(x => new QuestHold(x.Quest.Id, x.Quest.Name, x.Why!, null)).ToList();
-        return Of(w, plan.Steps.GroupBy(s => s.Quest.Id).Select(g => g.First()), _ => true, refused ?? new Dictionary<int, uint>(), held, card, null);
+        return Of(w, Firsts(plan, prepared ?? [], taken), _ => true, refused ?? new Dictionary<int, uint>(), held, card, null, prepared: prepared);
     }
 }

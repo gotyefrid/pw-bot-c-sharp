@@ -92,4 +92,23 @@ public class QuestFactsEstimateTests
         var choice = TeamPlanner.Choose([facts, facts with { Nick = "Бета" }], queued: true);
         Assert.Equal(1, choice.Step!.Step.Quest);
     }
+
+    // Боты стоят: варианты подготовленного квеста у разных уровней — один шаг группы; мал уровень — помогает
+    [Fact]
+    public void ByQueue_prepared_variants_are_one_step()
+    {
+        var jade = Notes.Core.Brain.Quests.PreparedQuests.Embedded.For("comeback146").Single(q => q.Key == "jade");
+        int Id(int level) => jade.VariantAt(level)!.IdAt(level)!.Value;
+        var queue = new QuestQueue();
+        queue.Add(Id(60), false, r => [r.Id], i => i.ToString());
+        QuestCard Card(int id) => new(new QuestInfo(id, $"Камень {id}", 0, QuestGoals.Parts, 0, [], []) { GiverNpc = 100 });
+        QuestFacts Of(string nick, int level) => QuestFacts.EstimateByQueue(new FakeWorld { Name = nick, Level = level, Quests = [], QuestsDone = [] }.Snapshot(), [],
+            Card, (card, at) => QuestPlaces.Of(card, _guide, MineSources.Empty, at), new QuestSettings { SkipNames = [] }, queue, null, [jade])!;
+
+        var step = TeamPlanner.Choose([Of("Альфа", 45), Of("Бета", 52), Of("Гамма", 20)], queued: true).Step!;
+
+        Assert.Equal((QuestStepKind.Take, Id(45), 0), (step.Step.Kind, step.Step.Quest, step.Step.Queue));
+        Assert.Equal(["Альфа", "Бета"], step.Needers);
+        Assert.Equal("помогает (мал уровень)", step.Roles.Single(r => r.Nick == "Гамма").Text);
+    }
 }

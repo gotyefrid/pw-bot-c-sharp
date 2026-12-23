@@ -7,9 +7,10 @@ using Notes.Core.World;
 
 namespace Notes.Core.Brain;
 
-// Подготовленные квесты (QuestGuide.Prepared), пока только без группы: та же очередь и тот же движок, перед взятием — вариант по уровню и
-// предметы в сумке. Не хватает — добываем сами (StoneErrand), нельзя — ждём и пишем почему (заметка строки, итог очереди), ход у
-// следующих строк; это ожидание, а не «строка застряла»
+// Подготовленные квесты (QuestGuide.Prepared): та же очередь и тот же движок, перед взятием — вариант по уровню и предметы в сумке. Не
+// хватает — добываем сами (StoneErrand), нельзя — ждём и пишем почему (заметка строки, итог очереди), ход у следующих строк; это
+// ожидание, а не «строка застряла». В группе строка одна на все уровни (общий номер — PreparedQuest.Common, QuestFacts), предметы каждый
+// добывает себе сам, а не хватает денег или места хоть одному — строка отложена у всех
 public sealed partial class QuestBehavior
 {
     // Почему вариант ждёт предметов — по номеру (заметка строки) и что добыть; каждый ход заново: появились деньги — оживает сам
@@ -17,12 +18,25 @@ public sealed partial class QuestBehavior
     private readonly List<StoneErrand.Job> _stoneJobs = [];
     private readonly StoneErrand _stones;
 
-    private PreparedQuest? PreparedOf(BrainContext c, int id)
-        => GroupKey(c).Length > 0 ? null : _guide.Prepared.FirstOrDefault(q => q.VariantOf(id) is not null);
+    private PreparedQuest? PreparedOf(int id) => _guide.Prepared.FirstOrDefault(q => q.VariantOf(id) is not null);
 
-    // Звенья строк подготовленных квестов сейчас; в группе — как обычные задания
-    private Func<int, IReadOnlyList<int>?>? PreparedLinks(BrainContext c)
-        => GroupKey(c).Length > 0 ? null : PreparedQuests.Links(_guide.Prepared, c.World.Quests, c.World.Host.Level);
+    // Звенья строк подготовленных квестов сейчас
+    private Func<int, IReadOnlyList<int>?> PreparedLinks(BrainContext c) => PreparedQuests.Links(_guide.Prepared, c.World.Quests, c.World.Host.Level);
+
+    // Взятый пропал из журнала не сдачей — похоже на перезаход: журнал ещё не прочитан
+    private bool Lost(PreparedQuest quest) => quest.Ids.Any(q => _journalSeen.TryGetValue(q, out var gone) && gone is not null && !_handed.ContainsKey(q));
+
+    // В группе: строку не держу, хожу со всеми и помогаю — уровень не для квеста (мал, перерос) или сегодня уже сделал. Взятое — держу
+    private bool Helps(BrainContext c, PreparedQuest quest, IReadOnlyList<int> pending, ICollection<int> taken)
+        => !pending.Any(taken.Contains) && !Lost(quest)
+           && (quest.VariantAt(c.World.Host.Level) is null || _refusedCodes.TryGetValue(pending[pending.Count - 1], out var code) && QuestRefusals.NotToday(code));
+
+    // Почему вариант подготовленного квеста сейчас не делаю (нет денег или места, застрял) — группе: строка отложена у всех
+    private IEnumerable<QuestHold> PreparedHolds(BrainContext c)
+        => _queueRun is not { } run ? [] : run.Rank.Keys.Where(id => PreparedOf(id) is not null).Select(id =>
+            _preparedWhy.TryGetValue(id, out var lack) ? new QuestHold(id, NameOf(c, id), lack, null)
+            : run.Queue.IsStuck(id, c.Now) && run.Queue.Stuck.TryGetValue(id, out var stuck)
+                ? new QuestHold(id, NameOf(c, id), "застряло: " + stuck.Why.Replace($"у {c.World.Host.Name}: ", ""), stuck.Until) : null).OfType<QuestHold>();
 
     // Отказ «сегодня нельзя» держится столько — строка закрывается: сразу после сдачи прежнего уровня ответ игры ещё старый. Меньше
     // QueueIdleWait: сначала закрыть строку, потом решать, что очередь кончилась
@@ -36,9 +50,7 @@ public sealed partial class QuestBehavior
     private string? ClosedToday(BrainContext c, PreparedQuest quest, IReadOnlyList<int> pending, ICollection<int> taken)
     {
         var id = pending[pending.Count - 1];
-        // Взятый пропал из журнала не сдачей — похоже на перезаход: журнал ещё не прочитан
-        var lost = quest.Ids.Any(q => _journalSeen.TryGetValue(q, out var gone) && gone is not null && !_handed.ContainsKey(q));
-        if (lost || pending.Any(taken.Contains) || !_refusedCodes.TryGetValue(id, out var code) || !QuestRefusals.NotToday(code))
+        if (Lost(quest) || pending.Any(taken.Contains) || !_refusedCodes.TryGetValue(id, out var code) || !QuestRefusals.NotToday(code))
         {
             _notToday.Remove(id);
             return null;
@@ -62,7 +74,7 @@ public sealed partial class QuestBehavior
         _stoneJobs.Clear();
         foreach (var row in _queueRun?.Rows ?? [])
         {
-            if (PreparedOf(c, row.Row.Id) is not { } quest)
+            if (PreparedOf(row.Row.Id) is not { } quest)
                 continue;
             var taken = PreparedQuests.Taken(quest, journal);
             var (active, missing) = (new List<int>(), new List<int>());
@@ -110,6 +122,6 @@ public sealed partial class QuestBehavior
 
     // Для шага взять или отдать сначала добыть камни; null — всё есть
     private StoneErrand.Job? StonesFor(BrainContext c, QuestPlanStep step)
-        => _stoneJobs.Count > 0 && step.Kind is QuestStepKind.Take or QuestStepKind.Do && QueueLink(c, step.Quest) is { } link
+        => _stoneJobs.Count > 0 && QueueLink(c, step.Quest) is { } link
             ? _stoneJobs.FirstOrDefault(j => j.Ids.Contains(link)) : null;
 }

@@ -22,7 +22,7 @@ public class PreparedQuestsTests
     {
         var jade = Jade;
         Assert.Equal(70, jade.Ids.Count());
-        Assert.Equal("(30-99)", jade.LevelLabel);
+        Assert.Equal("(30-99)", jade.Levels.Label);
         Assert.DoesNotContain(25960, jade.Ids);
         Assert.Empty(PreparedQuests.Embedded.For("pwclassic136"));
     }

@@ -24,6 +24,9 @@ public sealed record PreparedQuest(string Key, string Title, IReadOnlyList<Prepa
 
     public IEnumerable<int> Ids => Variants.SelectMany(v => v.Ids);
 
+    /// <summary>Общий номер квеста в группе: у участников разных уровней варианты разные, а дело одно.</summary>
+    public int Common => Variants[0].Ids[0];
+
     /// <summary>Предметы всех вариантов, а с добычей — и камни ниже нужных: из них бот делает нужные.</summary>
     public IEnumerable<uint> Stones => Variants.SelectMany(v => v.Items).Concat(Craft?.Chains.SelectMany(c => c.Tids) ?? []);
 
@@ -36,7 +39,7 @@ public sealed record PreparedQuest(string Key, string Title, IReadOnlyList<Prepa
     public PreparedVariant? VariantOf(int id) => Variants.FirstOrDefault(v => v.Ids.Contains(id));
 
     /// <summary>Уровни всех вариантов — подпись у названия.</summary>
-    public string? LevelLabel => new QuestLevels(Variants.Min(v => v.From), Variants.Max(v => v.To)).Label;
+    public QuestLevels Levels => new(Variants.Min(v => v.From), Variants.Max(v => v.To));
 }
 
 /// <summary>Предмет подготовленного квеста в сумке: сколько есть и сколько нужно до взятия.</summary>
@@ -120,6 +123,17 @@ public sealed class PreparedQuests
     /// </summary>
     public static Func<int, IReadOnlyList<int>?> Links(IReadOnlyList<PreparedQuest> quests, IReadOnlyList<QuestInfo>? journal, int level)
         => id => quests.FirstOrDefault(q => q.VariantOf(id) is not null) is { } quest ? Todo(quest, journal, level) : null;
+
+    /// <summary>То же у группы: звенья всех участников <paramref name="members"/>, сначала первого.</summary>
+    public static Func<int, IReadOnlyList<int>?> Links(IReadOnlyList<PreparedQuest> quests, IReadOnlyList<(IReadOnlyList<QuestInfo>? Journal, int Level)> members)
+        => id => quests.FirstOrDefault(q => q.VariantOf(id) is not null) is { } quest ? members.SelectMany(m => Todo(quest, m.Journal, m.Level)).Distinct().ToList() : null;
+
+    /// <summary>Квест каталога, к которому относится задание (само или его часть в журнале); не из каталога — null.</summary>
+    public static PreparedQuest? Of(IReadOnlyList<PreparedQuest> quests, QuestInfo quest, IReadOnlyList<QuestInfo> journal)
+    {
+        var top = Top(quest, journal);
+        return quests.FirstOrDefault(q => q.VariantOf(top) is not null);
+    }
 
     /// <summary>Какие варианты взяты сейчас (сами или подзадание в журнале), по порядку уровней.</summary>
     public static IReadOnlyList<int> Taken(PreparedQuest quest, IReadOnlyList<QuestInfo>? journal)

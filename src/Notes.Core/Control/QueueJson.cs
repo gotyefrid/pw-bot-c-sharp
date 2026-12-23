@@ -127,6 +127,8 @@ public static class QueueJson
     /// </summary>
     public static QueueCell Status(QueueFacts f, QuestQueueRow row, IReadOnlyDictionary<int, uint>? refused = null, int groupLink = 0)
     {
+        if (Helps(f, row, refused) is { } helps)
+            return helps;
         var path = PathOf(f, row);
         var links = LinksOf(f, row);
         // Своих звеньев не осталось, а чужие есть (не его класс или даются только после таких) — помогает
@@ -143,7 +145,7 @@ public static class QueueJson
         }
         var first = pending[0];
         // На другом звене цепочки, чем группа, — номер его звена
-        var link = groupLink != 0 && first != groupLink && links.Count > 1 ? $" · звено {links.ToList().IndexOf(first) + 1}" : "";
+        var link = groupLink != 0 && first != groupLink && links.Count > 1 && f.Prepared?.Invoke(row.Id) is null ? $" · звено {links.ToList().IndexOf(first) + 1}" : "";
         if (!f.Taken.Contains(first) && f.Failed.Contains(first) && !f.Offered.Contains(first) && refused?.TryGetValue(first, out var again) != true)
             return new QueueCell("wait", "провалено" + link, "red", $"{Title(f, first)}: провалено");
         if (!f.Taken.Contains(first) && refused is not null && refused.TryGetValue(first, out var code) && QuestRefusals.Text(code, f.Card(first)) is { } no)
@@ -174,6 +176,21 @@ public static class QueueJson
             _ => ("ждёт", "warn"),
         };
         return new QueueCell(kind, shortText + link, shortTone, why);
+    }
+
+    // Подготовленный квест в группе: не по уровню или сегодня игра его уже не даёт — помогает, строку не держит (как у бота); взятый — его.
+    // null — нужен или строка обычная
+    private static QueueCell? Helps(QueueFacts f, QuestQueueRow row, IReadOnlyDictionary<int, uint>? refused)
+    {
+        if (f.Prepared?.Invoke(row.Id) is not { Count: > 0 } links || links.Any(f.Taken.Contains) || f.Queue.IsStuck(links[links.Count - 1], f.Now))
+            return null;
+        var id = links[links.Count - 1];
+        var card = f.Card(id);
+        uint? code = card?.MinLevel > f.Level ? 7u : card?.MaxLevel is > 0 and var max && max < f.Level ? 8u
+            : refused?.TryGetValue(id, out var no) == true ? no : null;
+        if (code is { } known && (known == 7 || QuestRefusals.NotToday(known)))
+            return new QueueCell("help", TeamJson.Refusal(known).Text, "", $"{Title(f, id)}: {QuestRefusals.Text(known, card)} — помогает");
+        return code is null && f.Offered.Count > 0 && !f.Offered.Contains(id) ? new QueueCell("help", "не дают", "", $"{Title(f, id)}: игра сейчас не даёт — помогает") : null;
     }
 
     /// <summary>
@@ -218,6 +235,9 @@ public static class QueueJson
     /// </summary>
     public static (int Index, int Count)? LinkIndex(QueueFacts f, QuestQueueRow row)
     {
+        // Варианты подготовленного квеста — не звенья цепочки: никто не отстал
+        if (f.Prepared?.Invoke(row.Id) is not null)
+            return Helps(f, row, null) is null && CurrentLink(f, row) != 0 ? (0, 1) : null;
         var links = LinksOf(f, row).ToList();
         var at = links.FindIndex(id => !f.Done.Contains(id) && Mine(f, id));
         return at < 0 ? null : (at, links.Count);
@@ -488,7 +508,9 @@ public static class QueueJson
         if (stages.OfType<(int Link, IReadOnlyList<int> Order, int LinkId, QuestInfo? Part, QueueFacts F)>().OrderBy(s => s.Link)
                 .ThenBy(s => s.Order, QuestCard.PathOrder).FirstOrDefault() is not { F: not null } first)
             return null;
-        bool Same((int Link, IReadOnlyList<int> Order, int LinkId, QuestInfo? Part, QueueFacts F) s) => s.LinkId == first.LinkId && s.Part?.Id == first.Part?.Id
+        // У подготовленного квеста номера у всех свои: этап — по месту части в дереве
+        bool Same((int Link, IReadOnlyList<int> Order, int LinkId, QuestInfo? Part, QueueFacts F) s) => s.F.Prepared?.Invoke(row.Id) is not null
+            ? QuestCard.PathOrder.Compare(s.Order, first.Order) == 0 : s.LinkId == first.LinkId && s.Part?.Id == first.Part?.Id
                                                                                           && s.F.Taken.Contains(s.LinkId) == first.F.Taken.Contains(first.LinkId);
         var labels = stages.Select(s => s is { } x && !Same(x) && x.F.Taken.Contains(x.LinkId)
             ? x.Part is { } p ? Name(p) : Name(x.F, x.LinkId) : null).ToList();

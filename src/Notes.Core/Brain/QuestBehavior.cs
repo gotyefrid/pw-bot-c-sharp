@@ -1361,11 +1361,12 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             return _task = null;
         var settings = c.Settings.Quests;
         var held = _report is { } report ? report.Deferred.Concat(report.NotTaken).ToList() : [];
+        held.AddRange(PreparedHolds(c));
         // С очередью группы порядок — её: места в ней
         var run = _queueRun is { Group.Length: > 0 } queued ? queued : null;
-        var facts = QuestFacts.Of(c.World, Firsts(plan), s => CanDo(c, s), _refusedCodes, held,
+        var facts = QuestFacts.Of(c.World, QuestFacts.Firsts(plan, _guide.Prepared, c.World.Quests), s => CanDo(c, s), _refusedCodes, held,
             TeamCard, Status ?? _doing,
-            run is null ? null : q => QueueLink(c, q) is { } link ? (run.Rank[link], run.LinkAt[link]) : null)
+            run is null ? null : q => QueueLink(c, q) is { } link ? (run.Rank[link], run.LinkAt[link]) : null, _guide.Prepared)
             with { Digging = _mineId, NothingToDig = _nothingToDig, AtEdge = _atEdge, Guarded = _guardedTime is { } g && c.Now - g.Last < DigLimit, Errand = c.Errand ?? (run is not null && _unreadSince is not null ? Unread : null), Fighting = c.Fight.Phase == FightPhase.Fighting, Revives = c.Settings.PartyHeal.Revive, Flushing = run is not null && _flushing, Rows = run?.Held ?? [], Links = run?.Links, Edits = run?.Edits, RowIds = run?.RowIds,
                 Choices = run?.Choices ?? new Dictionary<int, string>() };
         // Журнал сменился после плана (сдал или взял у NPC, план — на следующем ходу): шаги старого плана с новым журналом врут — сданное
@@ -1572,7 +1573,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         if (task.RoleOf(c.World.Host.Name)?.Kind != TeamRoleKind.Need
             || _facts?.Steps.FirstOrDefault(s => s.Ready && s.Root == task.Step.Root && TeamStep.Compare(s, task.Step) == 0) is not { } mine)
             return null;
-        var step = Firsts(plan).FirstOrDefault(s => s.Kind == mine.Kind && s.Quest.Id == mine.Quest);
+        var step = QuestFacts.Firsts(plan, _guide.Prepared, c.World.Quests ?? []).FirstOrDefault(s => s.Kind == mine.Kind && s.Quest.Id == mine.Quest);
         if (step is not null && (step.Kind, step.Quest.Id) != _current)
         {
             _current = (step.Kind, step.Quest.Id);

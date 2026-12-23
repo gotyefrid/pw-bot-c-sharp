@@ -675,4 +675,27 @@ public class QueueJsonTests
         Assert.Equal(("Безумный волк", "(21-55)"), ((string?)QueueJson.Build(facts, [])["rows"]![0]!["name"], (string?)QueueJson.Build(facts, [])["rows"]![0]!["lv"]));
         Assert.Equal("(21-55)", QueueJson.GroupTitle([facts], _queue.State.Rows[0])!.Value.Level);
     }
+
+    // Подготовленный квест у группы: варианты разные — никто не «отстал на звено»; кому не по уровню или сегодня не дают — помогает и
+    // строку не держит; название — этап того, кому она нужна
+    [Fact]
+    public void Prepared_group_cells_variants_are_not_links()
+    {
+        foreach (var (id, min) in new[] { (70, 30), (71, 45), (72, 52) })
+            _cards[id] = new QuestCard(new QuestInfo(id, $"Камень {min}", 0, QuestGoals.Parts, 0, [], []) { GiverNpc = 100 }) { MinLevel = min, MaxLevel = min };
+        Add(70, chain: false);
+        var row = _queue.State.Rows[0];
+        QueueFacts On(int level, int[] links, int[] taken, int[] offered) => Facts() with
+        {
+            Level = level, Taken = taken.ToHashSet(), Offered = offered.ToHashSet(), Prepared = id => id is 70 or 71 or 72 ? links : null, Current = id => taken.Contains(id) ? new QuestInfo(90, "Отдать", id, QuestGoals.Collect, 100, [], []) : null,
+        };
+        var crew = new[] { On(20, [70], [], [1]), On(45, [71], [], [1]), On(52, [71, 72], [71], [1]), On(52, [72], [], [1, 72]) };
+
+        Assert.Equal([("help", "мал уровень"), ("help", "не дают"), ("queued", "взято"), ("queued", "можно взять")],
+            crew.Select(f => QueueJson.Status(f, row, null, 71)).Select(c => (c.Kind, c.Text)));
+        Assert.Equal([null, null, (0, 1), (0, 1)], crew.Select(f => QueueJson.LinkIndex(f, row)));
+        Assert.Equal("Камень 52", QueueJson.GroupTitle(crew, row)!.Value.Name);
+        // Бот стоит — ответ игры: сегодня уже был
+        Assert.Equal(("help", "сдал"), QueueJson.Status(crew[3], row, new Dictionary<int, uint> { [72] = 6 }) is var c ? (c.Kind, c.Text) : default);
+    }
 }
