@@ -123,7 +123,7 @@
                                 ToolTip="Сверху — то, что сейчас на персонаже" />
             </Grid>
             <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,12"
-                       Text="По значку вижу, что баф есть. Не знаю значок — бафну один раз и запомню сам; не определится — попрошу выбрать." />
+                       Text="По значку вижу, что баф есть. Не знаю значок — бафну один раз и запомню сам; не определится (баф уже висит или значков два) — попрошу выбрать." />
 
             <TextBlock Text="Куда" FontWeight="SemiBold" Margin="0,0,0,6" />
             <Border Background="{StaticResource Track}" CornerRadius="9" Padding="3" HorizontalAlignment="Left">

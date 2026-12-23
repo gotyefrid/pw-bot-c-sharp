@@ -125,17 +125,21 @@ public static class PartyBuffs
     public static IReadOnlyList<RowLook> Look(WorldState w, BuffSettings s, Func<uint, bool>? checkedMate = null)
         => s.Rows.Where(r => r.Enabled).Select(r => new RowLook(r, w.Skill(r.SkillId) is not null,
             r.Buff == 0 || w.MyBuffs is null ? null : w.MyBuffs.Contains(r.Buff),
-            r.Buff == 0 || r.Where == BuffWhere.Self ? [] : Mates(w, s, r.Buff, checkedMate))).ToList();
+            r.Buff == 0 || r.Where == BuffWhere.Self ? [] : Mates(w, r, Reach(w, s, r), checkedMate))).ToList();
 
-    private static List<MateLook> Mates(WorldState w, BuffSettings s, int buff, Func<uint, bool>? checkedMate)
+    // На цель дальше дальности скилла не достать; у баффа по области радиус неизвестен — только «Рядом, м»
+    private static float Reach(WorldState w, BuffSettings s, BuffRow row)
+        => row.Where == BuffWhere.Each && w.Skill(row.SkillId)?.Range is > 0 and { } range ? Math.Min(range, s.PartyRadius) : s.PartyRadius;
+
+    private static List<MateLook> Mates(WorldState w, BuffRow row, float reach, Func<uint, bool>? checkedMate)
         => w.Party.Members.Where(m => m.Wid != w.Host.Wid).Select(m =>
         {
             var player = w.Players.FirstOrDefault(p => p.Wid == m.Wid);
             var distance = player is null ? (float?)null : w.Host.Position.DistanceTo(player.Position);
             var state = m.MaxHp > 0 && m.Hp <= 0 ? MateBuff.Dead
                 : player?.Buffs is not { } buffs ? MateBuff.Unseen
-                : distance > s.PartyRadius ? MateBuff.Far
-                : buffs.Contains(buff) ? MateBuff.Has
+                : distance > reach ? MateBuff.Far
+                : buffs.Contains(row.Buff) ? MateBuff.Has
                 : buffs.Count == 0 && checkedMate?.Invoke(m.Wid) == false ? MateBuff.Unsure
                 : MateBuff.Lacks;
             return new MateLook(m.Name.Length > 0 ? m.Name : player?.Name is { Length: > 0 } name ? name : "участник", m.Wid, distance, state);

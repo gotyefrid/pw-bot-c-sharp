@@ -140,6 +140,19 @@ public class PartyBuffsTests
         Idle("Все бафы на месте", Decide());
     }
 
+    // На цель — не дальше дальности скилла; по области радиус скилла неизвестен
+    [Fact]
+    public void Each_NotBeyondSkillRange()
+    {
+        Row(BuffWhere.Each);
+        _world.Skills[0] = _world.Skills[0] with { Range = 15 };
+        _world.MyBuffs = [AuraIcon];
+        Mate(Beta, "Бета", 20, [7]);
+        Assert.Null(Decide().Act);
+        _buffs.Rows[0].Where = BuffWhere.Party;
+        Assert.NotNull(Decide().Act);
+    }
+
     // Вернувшийся в видимость виден с пустым списком значков: сначала проверить, а не кастовать
     [Fact]
     public void EmptyIcons_AreCheckedFirst()
