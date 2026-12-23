@@ -641,14 +641,6 @@ public sealed class QuestSettings : SettingsPart
     /// <summary>Названия заданий, как в окне «Задания» (без учёта регистра).</summary>
     public List<string> SkipNames { get => _skipNames; set => Set(ref _skipNames, value); }
 
-    private List<string> _prepared = [];
-
-    /// <summary>
-    /// Публичная сборка: какие подготовленные квесты включены (ключи каталога, <see cref="Brain.Quests.PreparedQuests"/>) — вкладка
-    /// «Задания». При «Старт» из них собирается очередь.
-    /// </summary>
-    public List<string> Prepared { get => _prepared; set => Set(ref _prepared, value); }
-
     /// <summary>Задание с таким названием не брать.</summary>
     public bool Skips(string name) => Has(SkipNames, name);
 
@@ -1439,7 +1431,7 @@ public static class LootFilter
 
     /// <summary>
     /// Убрать ли предмет сумки в банк: «Убирать в банк» включено, и предмет (название или группа) в его списке. <paramref name="keep"/> —
-    /// что не трогать никогда (камни включённых подготовленных квестов, <see cref="Brain.Quests.PreparedQuests.Kept(QuestSettings)"/>).
+    /// что не трогать никогда (камни подготовленных квестов, <see cref="Brain.Quests.PreparedQuests.Kept"/>).
     /// </summary>
     public static bool Stashes(LootSettings loot, InventoryItem item, IReadOnlyCollection<uint>? keep = null)
         => loot.StashToBank && Listed(loot.StashNames, item.Name, item.Group) && keep?.Contains(item.Tid) != true;

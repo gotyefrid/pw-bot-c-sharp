@@ -950,7 +950,7 @@ public class QuestBehaviorQueueTests
         Assert.Contains("«Потерянная память» (часть «Любовь без памяти»)", _stopped);
     }
 
-    // Публичная сборка: галка автосбора из старых настроек не действует — пустая очередь — стоп с подсказкой про вкладку
+    // Публичная сборка: галка автосбора из старых настроек не действует — пустая очередь — стоп
     [Fact]
     public void Prepared_only_ignores_auto_gather()
     {
@@ -964,19 +964,7 @@ public class QuestBehaviorQueueTests
 
         Assert.Empty(_queue.State.Rows);
         Assert.Null(Drive);
-        Assert.Equal("Квесты не выбраны — включите их на вкладке «Задания»", _stopped);
-    }
-
-    // Сервер без подготовленных квестов: включать нечего — так и сказать
-    [Fact]
-    public void Prepared_server_without_catalog_says_so()
-    {
-        _gate = QuestGate.Only([]);
-
-        for (var i = 0; i < 8; i++)
-            Tick(1);
-
-        Assert.Equal("Для этого сервера подготовленных квестов пока нет", _stopped);
+        Assert.StartsWith("Очередь пуста — добавьте квесты", _stopped);
     }
 
     // Подготовленный квест: 40 ур. — задание 50 и камень 5292, 41 ур. — задание 60 и камень 5293

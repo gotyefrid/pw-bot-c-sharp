@@ -101,47 +101,11 @@ public sealed class PreparedQuests
         return new PreparedVariant(levels[0], levels[1], o["items"]?.Values<uint>().ToList() ?? [], ids);
     }
 
-    /// <summary>
-    /// Что бот не продаёт и не убирает в банк: предметы всех вариантов включённых квестов <paramref name="keys"/> (на любом сервере —
-    /// ключи у квестов свои). Пусто — беречь нечего.
-    /// </summary>
-    public IReadOnlyCollection<uint> Kept(IEnumerable<string> keys)
-    {
-        var on = keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        // С добычей — и камни ниже нужного: из них бот делает нужные
-        return _servers.Values.SelectMany(q => q).Where(q => on.Contains(q.Key))
-            .SelectMany(q => q.Variants.SelectMany(v => v.Items).Concat(q.Craft?.Chains.SelectMany(c => c.Tids) ?? [])).ToHashSet();
-    }
+    /// <summary>Что не продавать и не убирать в банк: камни всех квестов каталога, с добычей — и ниже нужного: из них бот делает нужные.</summary>
+    public IReadOnlyCollection<uint> Kept => _kept ??= _servers.Values.SelectMany(q => q)
+        .SelectMany(q => q.Variants.SelectMany(v => v.Items).Concat(q.Craft?.Chains.SelectMany(c => c.Tids) ?? [])).ToHashSet();
 
-    /// <summary>
-    /// Что беречь от продажи и банка у персонажа: в публичной сборке — камни его включённых квестов, в полной — камни всех квестов
-    /// каталога (в очереди ли квест, здесь не знаем).
-    /// </summary>
-    public static IReadOnlyCollection<uint> Kept(QuestSettings quests)
-    {
-        var keys = QuestGate.PublicEdition ? quests.Prepared : Embedded._servers.Values.SelectMany(q => q).Select(q => q.Key).ToList();
-        // Спрашивают на каждый предмет сумки каждый ход — помним последний ответ
-        var key = string.Join("|", keys);
-        var last = _kept;
-        if (last?.Item1 != key)
-            _kept = last = Tuple.Create(key, Embedded.Kept(keys));
-        return last!.Item2;
-    }
-
-    // Один объект: читают без замка из ботов разных вкладок
-    private static Tuple<string, IReadOnlyCollection<uint>>? _kept;
-
-    /// <summary>
-    /// Очередь к «Старт»: включённые квесты <paramref name="enabled"/> по порядку каталога, номера — <see cref="Todo"/> (пусто: уровень не
-    /// из вариантов — первый: бот скажет, для каких уровней квест). Прежние строки убираются: очередь — ровно переключатели вкладки.
-    /// </summary>
-    public static void Fill(QuestQueue queue, IReadOnlyList<PreparedQuest> quests, IReadOnlyCollection<string> enabled, IReadOnlyList<QuestInfo>? journal, int level)
-    {
-        queue.Clear();
-        foreach (var quest in quests.Where(q => enabled.Contains(q.Key, StringComparer.OrdinalIgnoreCase)))
-            foreach (var id in Todo(quest, journal, level).DefaultIfEmpty(quest.Ids.First()))
-                queue.Add(id, false, row => [row.Id], i => $"«{quest.Title}» ({i})");
-    }
+    private IReadOnlyCollection<uint>? _kept;
 
     /// <summary>
     /// Какие номера делать, по порядку: сначала взятые (<see cref="Taken"/>, любого уровня — повысил уровень, а старый висит), потом — для

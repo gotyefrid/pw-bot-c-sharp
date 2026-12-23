@@ -251,10 +251,6 @@ public sealed partial class ClientConnection : IDisposable
                 _log.Warning($"Функция {name} недоступна: {why}");
             calls.Caller.Quests = gate;
             calls.Caller.QuestCards = QuestCard;
-            // Подготовленные квесты сервера; в публичной сборке очередь — ровно включённые на вкладке «Задания», номер — по уровню
-            var prepared = Brain.Quests.PreparedQuests.Embedded.For(_profile.Id);
-            if (mode == BotMode.LevelUp && gate.Limited && queue is not null)
-                Brain.Quests.PreparedQuests.Fill(queue, prepared, settings.Quests.Prepared, _lastWorld?.Quests, _lastWorld?.Host.Level ?? 0);
 
             var map = _lastWorld?.Map;
             if (map is not null)
@@ -271,7 +267,7 @@ public sealed partial class ClientConnection : IDisposable
                 {
                     Card = QuestCard, Mines = Mines, Gear = gear, RewardGear = _profile.RewardGear, Orders = orders ?? new Brain.QuestOrders(),
                     Queue = queue, GroupQueue = queue is null || gate.Limited ? null : Brain.QuestQueues.Shared.OfGroup,
-                    Chains = ChainsKnown && !gate.Limited ? Chains : null, Gate = gate, Prepared = prepared, ItemName = ItemName,
+                    Chains = ChainsKnown && !gate.Limited ? Chains : null, Gate = gate, Prepared = Brain.Quests.PreparedQuests.Embedded.For(_profile.Id), ItemName = ItemName,
                     Makers = Makers, CanMake = _profile.Packets.MakeItemService != 0,
                 },
                 // «Следовать»: только выбор награды по классу

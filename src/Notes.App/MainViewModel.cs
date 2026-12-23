@@ -8,7 +8,6 @@ using Notes.App.Mvvm;
 using Notes.Core.Clients;
 using Notes.Core.Control;
 using Notes.Core.Brain.Group;
-using Notes.Core.Brain.Quests;
 using Notes.Core.Brain.Team;
 using Notes.Core.Logging;
 using Notes.Core.Notify;
@@ -104,9 +103,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     // режиме). Потом — страница окна на «Очереди», выбор в адресе: вкладка (свободная) или её группа
     private void OpenQuests(CharacterTab tab)
     {
-        // Публичная сборка: страницы нет — задания на своей вкладке окна
-        if (QuestGate.PublicEdition)
-            return;
         if (tab.CharacterNick is { } nick && _services.Groups.Of(nick) is { } group)
         {
             var tabs = group.Members.Select(n => Tabs.FirstOrDefault(t => string.Equals(t.CharacterNick, n, StringComparison.OrdinalIgnoreCase)))
@@ -191,12 +187,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         if (!_services.Settings.Value.Connection.Control)
             return;
-        // Публичная сборка: канал не запускается, даже если включён в settings.json
-        if (QuestGate.PublicEdition)
-        {
-            Selected.WindowLog.Info("Управления извне в этой сборке нет (settings.json → connection.control не действует)");
-            return;
-        }
         using var process = System.Diagnostics.Process.GetCurrentProcess();
         var agent = _services.Settings.Value.Connection.Agent;
         _control = new ControlServer(process.Id, new ControlCommands(this, agent).Handle, Selected.WindowLog);

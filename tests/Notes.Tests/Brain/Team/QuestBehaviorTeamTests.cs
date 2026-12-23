@@ -1789,7 +1789,7 @@ public partial class QuestBehaviorTeamTests
         // Сторож пати в группе остаётся; заданий группой — нет
         Assert.DoesNotContain(alpha.Log, e => e.Message.StartsWith("Группа 1: шаг"));
         Assert.Null(_team.Current("1"));
-        Assert.Contains(alpha.Log, e => e.Message.Contains("Для этого сервера подготовленных квестов пока нет"));
+        Assert.Contains(alpha.Log, e => e.Message.Contains("Очередь пуста"));
     }
 
     // Сдача у группы — одна строка всеми, потом следующая (лог 23.12: шестеро, две готовые строки у разных NPC). Сдал один — табло не

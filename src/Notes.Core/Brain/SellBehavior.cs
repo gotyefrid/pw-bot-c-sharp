@@ -91,7 +91,7 @@ public sealed class SellBehavior : IBehavior, IMultiStepBehavior
         if (c.Catalog?.Invoke() is not { } catalog || c.Now < _retryAt || !Short(c) || attacked || c.Fight.Busy || w.NpcDialogOpen == true
             || c.InMiddle is not null || _gaveUpOn == BagPrint(w))
             return false;
-        var junk = Junk(w, c.Settings.Loot, catalog, PreparedQuests.Kept(c.Settings.Quests));
+        var junk = Junk(w, c.Settings.Loot, catalog, PreparedQuests.Embedded.Kept);
         if (junk.Count == 0)
             return false;
 

@@ -178,10 +178,6 @@ public sealed class CharacterTab : ObservableObject, IDisposable
             () => IsRunning ? _connection?.Bot?.Brain.Part<DevelopBehavior>()?.SkillNote : null,
             () => _allGear is { Count: > 0 } all && _gearFor is { } connection ? (all, connection.RewardGear) : null);
         Repair = new RepairPanel(() => Settings, _log, SettingsEdited);
-        Prepared = new PreparedPanel(() => Settings, SettingsEdited, () => _profile.Id, () => new PreparedFacts(_lastWorld, IsRunning,
-            ids => _connection?.PageChecks(ids),
-            CharacterNick is { } nick ? QuestQueues.Shared.OfCharacter(_profile.Id, nick).Notes : new Dictionary<int, string>(),
-            tid => _connection?.ItemName(tid), _profile.Data.Packets.MakeItemService != 0));
         Farm = new FarmPanel(() => Settings, () => _lastWorld, () => _profile, id => _connection?.SkillIcons.Get(id),
             _log, SettingsEdited, () =>
         {
@@ -997,9 +993,6 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     /// <summary>Карточка «Развитие»: очки характеристик и скиллы.</summary>
     public DevelopPanel Develop { get; }
 
-    /// <summary>Вкладка «Задания» публичной сборки: подготовленные квесты.</summary>
-    public PreparedPanel Prepared { get; }
-
     /// <summary>Окно «Ограничения скиллов» и подпись его кнопки в карточке «Развитие».</summary>
     public SkillLimitsPanel SkillLimits { get; }
 
@@ -1542,8 +1535,6 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Potions.Observe(w, _connection.Bot?.Brain.Part<IPotionFallback>());
         Develop.Observe(w);
         Repair.Observe(w);
-        if (ShowPreparedTab)
-            Prepared.Observe();
         Farm.Observe(w);
         var h = w.Host;
         if (h.Name.Length > 0)
@@ -1741,8 +1732,6 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         _lastWorld = null;
         Develop.Refresh();
         Buffs.Observe();
-        if (QuestGate.PublicEdition)
-            Prepared.Refresh();
         _spots.Forget();
         Status.Clear();
     }
@@ -1788,9 +1777,6 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Pets.Rebind();
         Potions.Rebind();
         Develop.Rebind();
-        // Полная сборка вкладки не показывает: ни строк, ни проверки игры «можно взять»
-        if (QuestGate.PublicEdition)
-            Prepared.Refresh();
         SkillLimits.Observe();
         Repair.Rebind();
         Farm.Load();
@@ -1848,9 +1834,6 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     public bool ShowMobsTab => Settings.Mode == BotMode.FarmMobs;
     public bool ShowClickerTab => Settings.Mode == BotMode.Clicker;
     public bool ShowQuestsTab => Settings.Mode == BotMode.LevelUp;
-    // Задания: полная сборка — щелчок открывает страницу в браузере, публичная — своя вкладка с подготовленными квестами
-    public bool ShowQuestsPage => ShowQuestsTab && !QuestGate.PublicEdition;
-    public bool ShowPreparedTab => ShowQuestsTab && QuestGate.PublicEdition;
     public bool ShowFollowTab => Settings.Mode == BotMode.Follow;
     // Кликер — только свои шаги: бой, лут, банки и пет из «Общего» он не использует
     public bool ShowCommonTab => Settings.Mode != BotMode.Clicker;
@@ -1862,13 +1845,11 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowClickerTab));
         OnPropertyChanged(nameof(ShowMobsTab));
         OnPropertyChanged(nameof(ShowQuestsTab));
-        OnPropertyChanged(nameof(ShowQuestsPage));
-        OnPropertyChanged(nameof(ShowPreparedTab));
         OnPropertyChanged(nameof(ShowFollowTab));
         OnPropertyChanged(nameof(ShowCommonTab));
         // Вкладка исчезла — на «Бот»
         if ((Tab == TabResources && !ShowResourcesTab) || (Tab == TabClicker && !ShowClickerTab) || (Tab == TabMobs && !ShowMobsTab)
-            || (Tab == TabFollow && !ShowFollowTab) || (Tab == TabCommon && !ShowCommonTab) || (Tab == TabPrepared && !ShowPreparedTab))
+            || (Tab == TabFollow && !ShowFollowTab) || (Tab == TabCommon && !ShowCommonTab))
             Tab = 0;
     }
 
@@ -1878,7 +1859,6 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     public const int TabCommon = 5;
     public const int TabFollow = 8;
     public const int TabGroup = 9;
-    public const int TabPrepared = 10;
 
     /// <summary>Чьи настройки сейчас на вкладках «Мобы» и «Общее».</summary>
     public string SettingsOwner => _config.Character is null ? "Общие настройки (персонаж не выбран)" : $"Настройки персонажа {_config.Character}";

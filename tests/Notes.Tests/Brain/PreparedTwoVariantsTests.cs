@@ -68,7 +68,8 @@ public class PreparedTwoVariantsTests
                 return _brain;
             var vendor = new Vendor(VendorTid, "Торговец", new Position(20, 0, 0),
                 Jade.Craft!.Chains.Select((c, i) => new ShopGood(2, "III", i, 72 + i, c.Tids[0], "яшма")).ToList()) { Service = 2673 };
-            PreparedQuests.Fill(_queue, [Jade], ["jade"], _world.Quests, _world.Level);
+            foreach (var id in PreparedQuests.Todo(Jade, _world.Quests, _world.Level))
+                _queue.Add(id, false, r => [r.Id], i => $"{i}");
             _brain = BotModes.Create(BotMode.LevelUp,
                 new ActionRunner(new GameControl(_actions, requests: new WorldRequests(), driver: new FakeDriver(_actions, _world) { Teleport = true }), NullLogger.Instance),
                 new ClassSkills(), _settings, NullLogger.Instance, random: new Random(1),

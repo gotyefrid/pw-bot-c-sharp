@@ -65,7 +65,7 @@ public class PreparedQuestsTests
         Assert.Equal(7345, Pick(Jade, [new QuestInfo(1179, "Другое", 0, QuestGoals.Talk, 0, [], [])], 41));
     }
 
-    // Висит вариант 79 ур., перс уже 81: сначала взятый, потом вариант нынешнего уровня — и в очереди «Старта» так же
+    // Висит вариант 79 ур., перс уже 81: сначала взятый, потом вариант нынешнего уровня 
     [Fact]
     public void Todo_TakenOldFirst_ThenCurrentLevel()
     {
@@ -76,10 +76,6 @@ public class PreparedQuestsTests
         Assert.Equal([7458], PreparedQuests.Todo(Jade, journal, 100));
         Assert.True(PreparedQuests.Asks(Jade, 7458, journal));
         Assert.False(PreparedQuests.Asks(Jade, 7464, journal));
-
-        var queue = new QuestQueues(isPublic: true).OfCharacter("comeback146", "Персонаж");
-        PreparedQuests.Fill(queue, PreparedQuests.Embedded.For("comeback146"), ["jade"], journal, 81);
-        Assert.Equal([7458, 7464], queue.State.Rows.Select(r => r.Id));
     }
 
     [Fact]
@@ -108,27 +104,12 @@ public class PreparedQuestsTests
         => Assert.Contains(why, Assert.Throws<FormatException>(() => PreparedQuests.Parse(json)).Message);
 
     [Fact]
-    public void Kept_AllStonesOfEnabledQuests()
+    public void Kept_AllStonesOfCatalog()
     {
-        var kept = PreparedQuests.Embedded.Kept(["jade"]);
+        var kept = PreparedQuests.Embedded.Kept;
         Assert.Equal(20, kept.Count);
         Assert.Contains(5292u, kept);
         Assert.Contains(5323u, kept);
-        Assert.Empty(PreparedQuests.Embedded.Kept([]));
-    }
-
-    // «Старт»: очередь — ровно включённые квесты, номер по уровню; прежние строки убраны
-    [Fact]
-    public void Fill_QueueIsEnabledQuestsByLevel()
-    {
-        var queue = new QuestQueues(isPublic: true).OfCharacter("comeback146", "Персонаж");
-        queue.Add(7320, false, r => [r.Id], id => $"{id}");
-
-        PreparedQuests.Fill(queue, PreparedQuests.Embedded.For("comeback146"), ["jade"], [], 61);
-        Assert.Equal([new QuestQueueRow(7404, false)], queue.State.Rows);
-
-        PreparedQuests.Fill(queue, PreparedQuests.Embedded.For("comeback146"), [], [], 61);
-        Assert.Empty(queue.State.Rows);
     }
 
     [Fact]
