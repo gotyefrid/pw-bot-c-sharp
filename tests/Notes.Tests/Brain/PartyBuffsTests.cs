@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Notes.Tests.Brain;
 
-/// <summary>Решение «кого и чем бафать» по снимку: значки свои и пати, причины ожидания, очередь баферов.</summary>
+/// <summary>Решение «кого и чем бафать» по снимку: значки свои и пати, причины ожидания.</summary>
 public class PartyBuffsTests
 {
     private const int Aura = 10, Bless = 20, AuraIcon = 65, BlessIcon = 31;
