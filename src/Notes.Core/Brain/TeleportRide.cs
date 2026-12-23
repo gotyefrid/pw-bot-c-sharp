@@ -58,7 +58,7 @@ public sealed class TeleportRide
     // Оценка до мастера дольше этого (сетка там грузится) — верим прямой
     private static readonly TimeSpan MasterEstimateWait = TimeSpan.FromSeconds(5);
     private NpcDeal? _deal;
-    // Разговор не начался: с каких пор (null — неудач не было) и когда снова
+    // Говорим с мастером: с каких пор (null — ещё не начинали) и когда снова, если разговор не вышел
     private static readonly TimeSpan TalkPause = TimeSpan.FromSeconds(5);
     private DateTime? _silentSince;
     private DateTime _talkAt;
@@ -162,10 +162,16 @@ public sealed class TeleportRide
     {
         var (master, point) = (_choice!.Master, _choice.Point);
         Status = $"телепорт в «{point.Name}» — {master.Name}";
-        // Срок — как у обычного похода
+        // Просьба ушла, а перенесло позже, чем её ждали: мастер «пропал», но мы уже у точки
+        if (_deal is null && _silentSince is not null && c.World.Host.Position.HorizontalDistanceTo(point.Position) <= AtPoint)
+        {
+            c.Log.Info($"Телепорт в «{point.Name}» ✓ (с опозданием)");
+            return Ridden();
+        }
+        // Срок — как у обычного похода: мастер молчит или виден, но до него не дойти
         if (_silentSince is { } silent && c.Now - silent >= DriveAction.DefaultTimeout)
         {
-            c.Log.Warning($"Телепорт в «{point.Name}»: {master.Name} не отвечает {(c.Now - silent).TotalMinutes:0} мин — иду своим ходом");
+            c.Log.Warning($"Телепорт в «{point.Name}»: не вышло поговорить с {master.Name} за {(c.Now - silent).TotalMinutes:0} мин — иду своим ходом");
             TimedOut = true;
             return Stop(c, closeWindow: true);
         }
@@ -191,6 +197,7 @@ public sealed class TeleportRide
                 return Abandon(c, $"{master.Name} у места из файла клиента нет — иду пешком", master);
             }
             DriveWalk.Forget(c);
+            _silentSince ??= c.Now;
             // Номер строки — из списка видимого мастера (у мастера по файлу он тот же)
             var p = npc.Teleports?.FirstOrDefault(t => t.Id == point.Id) ?? point;
             _deal = new NpcDeal(npc.Tid, p.Id, $"телепорт в «{p.Name}»", () => new NpcTeleportAction(p.Index, p.Name),
@@ -202,7 +209,6 @@ public sealed class TeleportRide
             case DealStep.Going:
                 return RideStep.Going;
             case DealStep.Failed when _deal.Refusals < NpcDeal.Tries:
-                _silentSince ??= c.Now;
                 c.Say("teleport-silent", $"Телепорт в «{point.Name}»: разговор с {master.Name} не начался ({_deal.Failed}), "
                                          + $"уже {(c.Now - _silentSince.Value).TotalSeconds:0} с — прошу снова", LogLevel.Warning);
                 (_deal, _talkAt) = (null, c.Now + TalkPause);
@@ -213,7 +219,12 @@ public sealed class TeleportRide
                 // NpcDeal сам закрыл окно мастера
                 return Stop(c, closeWindow: false);
         }
-        // Перс у точки
+        return Ridden();
+    }
+
+    // Перс у точки
+    private RideStep Ridden()
+    {
         More = _choice!.Then is not null;
         (_choice, _deal, _walkFails) = (null, null, 0);
         return RideStep.Done;

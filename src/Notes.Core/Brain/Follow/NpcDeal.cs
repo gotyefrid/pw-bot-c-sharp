@@ -136,7 +136,8 @@ public sealed class NpcDeal
                         return Fail($"окно NPC не открылось ({HelloTries} раза)");
                     c.Log.Warning($"{What}: окно NPC не открылось — «привет» ещё раз");
                     // В полёте игра могла встать, не долетев: дальше разговора — подлетим сами
-                    _noTrace |= w.Host.Flying == true;
+                    if (w.Host.Flying == true)
+                        (_noTrace, _drive) = (true, null);
                     _stage = Stage.Walk;
                     return DealStep.Going;
                 }
@@ -277,7 +278,8 @@ public sealed class NpcDeal
         if (c.World.Host.Flying != true)
             return Fail("игра не довела до NPC");
         c.Log.Warning($"{What}: игра не довела до NPC — лечу сам");
-        (_stage, _noTrace) = (Stage.Walk, true);
+        // Прошлый подлёт (издалека) — не попытка долететь самим
+        (_stage, _noTrace, _drive) = (Stage.Walk, true, null);
         return DealStep.Going;
     }
 

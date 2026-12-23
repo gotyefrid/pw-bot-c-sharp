@@ -187,7 +187,7 @@ public class TripTeleportTests
 
         Die();
         TickFor(DriveAction.DefaultTimeout.TotalSeconds + 30);
-        Assert.True(Logged("не отвечает 15 мин"));
+        Assert.True(Logged("не вышло поговорить с Мастер за 15 мин"));
         Assert.True(Logged("Вернулся на место"));
         Assert.DoesNotContain("teleport 2", _actions.Calls);
 
@@ -195,6 +195,80 @@ public class TripTeleportTests
         Die();
         TickFor(DeathReturnBehavior.PauseStep.TotalSeconds + 30);
         Assert.Single(_actions.Calls, c => c == "teleport 2");
+    }
+
+    // Просьба ушла, а перенесло позже, чем её ждали (4 с), — уже за повторным «приветом»: мы у точки, а не «мастер молчит, идём к нему обратно»
+    [Theory]
+    [InlineData(2)]
+    [InlineData(4.5)]
+    [InlineData(6)]
+    [InlineData(10)]
+    public void TransferredLate_GoesOnFromPoint(double late)
+    {
+        Setup(2300);
+        _world.NpcDialogOpen = false;
+        (_answersFrom, _masterWorks) = (DateTime.MinValue, false);
+        _world.Hp = 0;
+        for (var t = 0.0; t < 40 && !_actions.Calls.Contains("teleport 2"); t += 0.25)
+            Tick();
+        _answersFrom = DateTime.MaxValue;
+        _world.NpcDialogOpen = false;
+        TickFor(late);
+
+        var before = _actions.Calls.Count;
+        _world.Position = _pointAt;
+        _world.Npcs.Clear();
+        TickFor(30);
+
+        Assert.Single(_actions.Calls, c => c == "teleport 2");
+        Assert.DoesNotContain(_actions.Calls.Skip(before), c => c.StartsWith("drive") && c.Contains("Мастер"));
+        Assert.True(Logged("Вернулся на место"));
+    }
+
+    // Мастер виден, а водитель до него не доходит: срок идёт и тогда, потом своим ходом
+    [Fact]
+    public void MasterSeenButUnreachable_GoesOwnWayAfterLimit()
+    {
+        Setup(2300);
+        Driver.Teleport = false;
+        _world.Hp = 0;
+        for (var t = 0.0; t < DriveAction.DefaultTimeout.TotalSeconds + 60 && !Drives.Any(d => d.Contains("2300")); t += 0.25)
+        {
+            Tick();
+            if (Driver.State is { Done: false, What: "Мастер" })
+                Driver.Finish(DriveStatus.Failed, "не дойти");
+        }
+
+        Assert.True(Logged("не вышло поговорить с Мастер за 15 мин"));
+        Assert.Contains(Drives, d => d.Contains("2300"));
+    }
+
+    // К мастеру летели издалека, последние метры вела игра — и не довела или окно не открылось: летим сами тут же, прошлый подлёт не в счёт
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FlewFromAfar_GameFails_FliesItself(bool stuck)
+    {
+        Setup(2300);
+        _flying = true;
+        Driver.Teleport = false;
+        _world.NpcDialogOpen = false;
+        _answersFrom = DateTime.MaxValue;
+        var near = new Position(Town.X + 28, 0, 0);
+        _world.Hp = 0;
+        bool Talked() => _actions.Calls.Any(c => c.StartsWith("talk "));
+        int ToMaster() => Drives.Count(d => d.Contains("Мастер"));
+        for (var t = 0.0; t < 60 && ToMaster() < 2; t += 0.25)
+        {
+            Tick();
+            if (ToMaster() == 1)
+                _world.Position = stuck && Talked() && _world.Position.X == near.X ? near with { X = near.X + 0.5f } : near;
+        }
+
+        Assert.Single(_actions.Calls, c => c.StartsWith("talk "));
+        Assert.Equal(2, ToMaster());
+        Assert.False(Logged("не долететь"));
+        Assert.False(Logged("не начался"));
     }
 
     private void FlyingNearMaster()
