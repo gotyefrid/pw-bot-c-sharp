@@ -880,10 +880,20 @@ public sealed class WorldReader
         return QuestTableWhole(table.Count) ? table : null;
     }
 
-    // Прочитано столько записей, сколько в таблице по счётчику игры: при входе в мир она выбрасывает таблицу и грузит заново
-    private bool QuestTableWhole(int read)
-        => _p.Quests.TableCount == 0 || _roots.QuestLists() is { } variable && _memory.TryReadUInt32(variable, out var lists)
-            && _memory.TryReadUInt32(lists + _p.Quests.TableCount, out var count) && count == read;
+    // Прочитано столько записей, сколько в таблице по счётчику игры, — пока читали, она не менялась
+    private bool QuestTableWhole(int read) => _p.Quests.TableCount == 0 || QuestTableStamp() is { } stamp && stamp.Count == read;
+
+    /// <summary>
+    /// Отпечаток полной таблицы заданий — дешёвая сверка «та же ли она» (<see cref="QuestChainsWatch"/>). null — в профиле таблицы или
+    /// её счётчика нет либо не читается.
+    /// </summary>
+    public QuestTableStamp? QuestTableStamp()
+    {
+        var q = _p.Quests;
+        return q.Table != 0 && q.TableCount != 0 && _roots.QuestLists() is { } variable && _memory.TryReadUInt32(variable, out var lists) && lists != 0
+               && _memory.TryReadUInt32(lists + q.Table, out var begin) && _memory.TryReadUInt32(lists + q.Table + 4, out var end)
+               && _memory.TryReadUInt32(lists + q.TableCount, out var count) ? new QuestTableStamp(begin, end, count) : null;
+    }
 
     /// <summary>
     /// Связи всех заданий полной таблицы для цепочек (<see cref="QuestChains"/>): следующее после сдачи, предыдущие, классы.
@@ -915,8 +925,8 @@ public sealed class WorldReader
                              && GivesSameAgain(at, previous.Where(table.ContainsKey).Select(p => table[p])),
             });
         }
-        // Пока читали записи, игра могла начать грузить таблицу заново
-        return QuestTableWhole(table.Count) ? links : null;
+        // Запись не прочиталась или чужая, счётчик уже другой — игра начала грузить таблицу заново
+        return links.Count == table.Count && QuestTableWhole(table.Count) ? links : null;
     }
 
     // Всё, что даёт задание, уже дали предыдущие (наградой или при взятии)
@@ -1054,6 +1064,9 @@ public sealed class WorldReader
     private Dictionary<int, uint>? _questIndex;
     // Полная таблица заданий (номер → запись) для тех, кого нет среди «всех» и в журнале; null — ещё не читали
     private IReadOnlyDictionary<int, uint>? _table;
+    // Какой таблица была при чтении: сменилась — прочитать заново. Не вышло (грузится) — не раньше _tableRetryAt: обход тяжёлый
+    private QuestTableStamp? _tableStamp;
+    private DateTime _tableRetryAt;
     // Начало списка всех заданий, при котором запомнены адреса записей
     private uint _questListBegin;
 
@@ -1113,11 +1126,35 @@ public sealed class WorldReader
             foreach (var (number, template) in JournalTemplates())
                 IndexTree(index, number, template);
         }
-        // Нет и в журнале — в полной таблице игры (звенья цепочек, которые выдаёт сервер): она читается раз до перезахода
-        if (!index.ContainsKey(id) && (_table ??= ReadQuestTable()) is { } table && table.TryGetValue(id, out var listed)
-            && _memory.TryReadUInt32(listed + _p.Quests.Id, out var tableId) && tableId == id)
+        // Нет и в журнале — в полной таблице игры (звенья цепочек, которые выдаёт сервер)
+        if (!index.ContainsKey(id) && InQuestTable(id) is { } listed)
             index[id] = listed;
         return index.TryGetValue(id, out var at) ? at : null;
+    }
+
+    // Запись задания по полной таблице. Таблица сменилась или по адресу уже другая запись (вход заново) — таблицу читаем ещё раз
+    private uint? InQuestTable(int id)
+    {
+        for (var wrong = false; ; wrong = true)
+        {
+            if ((_table is null || wrong || QuestTableStamp() != _tableStamp) && DateTime.UtcNow >= _tableRetryAt)
+            {
+                var stamp = QuestTableStamp();
+                if (ReadQuestTable() is { } read)
+                    (_table, _tableStamp) = (read, stamp);
+                else
+                    _tableRetryAt = DateTime.UtcNow + QuestChainsWatch.Retry;
+            }
+            if (_table is null || !_table.TryGetValue(id, out var at))
+                return null;
+            if (_memory.TryReadUInt32(at + _p.Quests.Id, out var stored) && stored == id)
+                return at;
+            if (wrong)
+            {
+                _tableRetryAt = DateTime.UtcNow + QuestChainsWatch.Retry;
+                return null;
+            }
+        }
     }
 
     // Запомнить запись и все её подзадания вглубь

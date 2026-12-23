@@ -52,6 +52,8 @@ internal static class QuestQueueCommands
         {
             if (conn is null || world?.Quests is null || members.Count == 0)
                 throw new ControlException("Журнал заданий ещё не прочитан — подождите пару секунд");
+            if (members.FirstOrDefault(m => m.Conn!.ChainsKnown && m.Conn.Chains() is null) is { Conn: not null } unread)
+                throw new ControlException($"{unread.Nick}: игра ещё грузит список заданий — повторите через пару секунд");
             if (!queue.TryStartGather())
                 return "Уже собираю — строки появятся через пару секунд";
             var log = tab.WindowLog;

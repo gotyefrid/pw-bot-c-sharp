@@ -156,7 +156,7 @@ public sealed class TeamBoard
     private readonly Dictionary<string, IReadOnlyList<TeamAbsent>> _notBack = [];
 
     // Выпал не сам: бот на связи, но остановлен игроком или не в заданиях (TeamAbsent.Why)
-    private static bool StoppedBot(string why) => why is "бот остановлен" or "бот не в заданиях";
+    private static bool StoppedBot(string why) => why is "бот остановлен" or "бот не в заданиях" or QuestFacts.Unread;
     // Выпавшие по группам: ник → с какого времени; последние «кто выпал»; ожидание выпавших; где был последний NPC группы
     private readonly Dictionary<string, Dictionary<string, DateTime>> _lostSince = [];
     private readonly Dictionary<string, IReadOnlyList<TeamLost>> _lost = [];

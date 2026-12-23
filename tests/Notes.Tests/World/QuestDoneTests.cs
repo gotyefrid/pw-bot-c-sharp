@@ -120,6 +120,53 @@ public class QuestDoneTests
         Table((22359, first), (22360, second));
 
         Assert.Equal([22359, 22360], reader.ReadQuestLinks()!.Select(l => l.Id));
+        // Прошлый читатель после неудачи ждёт пару секунд: обход тяжёлый
+        Assert.NotNull(Reader().ReadQuestCard(22360));
+    }
+
+    // Запись не прочиталась — связей меньше, чем записей: не берём
+    [Fact]
+    public void Links_with_unread_record_are_not_taken()
+    {
+        var q = Profile.Quests;
+        _memory.Map(0x0D00_0000, 0x600);
+        _memory.WriteUInt32(0x0D00_0000 + q.Id, 22359);
+        _memory.Map(0x0D00_1000, 0x600);
+        Table((22359, 0x0D00_0000), (22360, 0x0D00_1000));
+        Assert.Null(Reader().ReadQuestLinks());
+    }
+
+    // Между файлом заданий и заданиями сервера таблица стоит на месте: счётчик равен прочитанному
+    [Fact]
+    public void Card_of_quest_added_after_table_was_read()
+    {
+        var q = Profile.Quests;
+        foreach (var (at, id) in new[] { (0x0D00_0000u, 22359u), (0x0D00_1000u, 60000u) })
+        {
+            _memory.Map(at, 0x600);
+            _memory.WriteUInt32(at + q.Id, id);
+        }
+        var reader = Reader();
+        Table((22359, 0x0D00_0000));
+        Assert.Null(reader.ReadQuestCard(60000));
+        Table((22359, 0x0D00_0000), (60000, 0x0D00_1000));
+        Assert.NotNull(reader.ReadQuestCard(60000));
+    }
+
+    // Вход заново в том же процессе: записи на новых адресах, начало списка «всех» прежнее
+    [Fact]
+    public void Card_after_relogin_in_same_process()
+    {
+        var q = Profile.Quests;
+        _memory.Map(0x0D00_0000, 0x600);
+        _memory.WriteUInt32(0x0D00_0000 + q.Id, 22360);
+        var reader = Reader();
+        Table((22360, 0x0D00_0000));
+        Assert.NotNull(reader.ReadQuestCard(22360));
+        _memory.WriteUInt32(0x0D00_0000 + q.Id, 0);
+        _memory.Map(0x0D00_1000, 0x600);
+        _memory.WriteUInt32(0x0D00_1000 + q.Id, 22360);
+        Table((22360, 0x0D00_1000));
         Assert.NotNull(reader.ReadQuestCard(22360));
     }
 
@@ -139,11 +186,11 @@ public class QuestDoneTests
     }
 
     [Fact]
-    public void Links_skip_wrong_record_cap_previous_and_drop_wild_next()
+    public void Links_cap_previous_and_drop_wild_next()
     {
         var q = Profile.Quests;
-        const uint good = 0x0D00_0000, wrong = 0x0D00_1000, award = 0x0D00_2000;
-        Table((1357, good), (1358, wrong));
+        const uint good = 0x0D00_0000, award = 0x0D00_2000;
+        Table((1357, good));
         _memory.Map(good, 0x600);
         _memory.WriteUInt32(good + q.Id, 1357);
         // Мусорное число предыдущих — берём не больше 20; следующее больше номера задания — нет
@@ -154,9 +201,6 @@ public class QuestDoneTests
         _memory.WriteUInt32(good + q.Award, award);
         _memory.Map(award, 0x40);
         _memory.WriteUInt32(award + q.AwardNextQuest, 70000);
-        // Номер в записи не совпал с таблицей — запись не та
-        _memory.Map(wrong, 0x600);
-        _memory.WriteUInt32(wrong + q.Id, 999);
 
         var link = Assert.Single(Reader().ReadQuestLinks()!);
 
