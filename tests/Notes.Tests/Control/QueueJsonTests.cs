@@ -484,6 +484,20 @@ public class QueueJsonTests
         Assert.Equal("готово к сдаче", QueueJson.OutsideCell(main, 50, 52).Text);
     }
 
+    // Название строки очереди — от подзадания, и плашка — от него же, а не от всего квеста
+    [Fact]
+    public void Queue_row_mark_is_of_current_part()
+    {
+        var master = OnPart(Master);
+        var wolf = OnPart(Wolf);
+        _where[50] = "Логово бешеных волков";
+        Add(50, chain: false);
+        JToken Row(QueueFacts f) => QueueJson.Build(f with { Inside = id => id == 52 ? "Нора" : null }, new HashSet<int>())["rows"]![0]!;
+
+        Assert.Equal(("Мастер полетов", null, "Нора"), ((string?)Row(master)["name"], (string?)Row(master)["other"], (string?)Row(master)["inside"]));
+        Assert.Equal(("Безумный волк", "Логово бешеных волков", null), ((string?)Row(wolf)["name"], (string?)Row(wolf)["other"], (string?)Row(wolf)["inside"]));
+    }
+
     // «+» у любой из строк этапов ставит квест целиком: строка в очереди одна, обе уходят из «Взято»
     [Fact]
     public void Add_from_any_stage_row_one_queue_row_both_leave_taken()

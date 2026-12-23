@@ -128,7 +128,7 @@ public static class QuestPlaces
 public sealed record QuestWhere(string? Elsewhere, bool Unknown)
 {
     /// <summary>
-    /// Бот пойдёт в мир (или места не знаем), но моб цели живёт и в другой локации — её название: только для плашки, на выбор заданий и
+    /// Бот пойдёт в мир (или места не знаем), но моб цели живёт и в другой локации, или туда ведёт другой вариант из «одно из», — её название: только для плашки, на выбор заданий и
     /// цепочки не влияет. Нет такого или задание и так в другой локации — null.
     /// </summary>
     public string? Inside { get; init; }
@@ -151,5 +151,6 @@ public sealed record QuestWhere(string? Elsewhere, bool Unknown)
             : list.Any(p => p.Unknown) ? NotKnown with { Inside = InsideOf(list) } : list[0];
     }
 
-    private static string? InsideOf(List<QuestWhere> parts) => parts.Select(p => p.Inside).FirstOrDefault(i => i is not null);
+    // Вариант «одного из» целиком в другой локации — тоже «есть и там» (у «нужно всё» такой до сюда не доходит)
+    private static string? InsideOf(List<QuestWhere> parts) => parts.Select(p => p.Inside ?? p.Elsewhere).FirstOrDefault(i => i is not null);
 }

@@ -173,7 +173,8 @@ public class QuestPlacesTests
     {
         QuestCard Collect(uint item) => new(new QuestInfo(2, "Сбор", 0, QuestGoals.Collect, 4100, [], [new QuestTarget(item, 5, null)])) { ByNpc = true };
 
-        Assert.Equal(QuestWhere.World, QuestPlaces.Where(Collect(800), _ => null, Mixed, MixedMines));
+        // Второй ресурс — в норе: бот копает в мире, плашка с норой
+        Assert.Equal(QuestWhere.World with { Inside = "Волчья нора" }, QuestPlaces.Where(Collect(800), _ => null, Mixed, MixedMines));
         Assert.Equal("Волчья нора", QuestPlaces.Where(Collect(801), _ => null, Mixed, MixedMines).Elsewhere);
     }
 
@@ -187,9 +188,12 @@ public class QuestPlacesTests
         // Подзадания по порядку — нужно всё
         var parts = new QuestCard(parent) { ByNpc = false, Parts = [cards[11].Quest, cards[12].Quest] };
         Assert.Equal("Волчья нора", QuestPlaces.Where(parts, Card, Mixed, MixedMines).Elsewhere);
-        // «Одно из подзаданий» — одно в мире: задание в мире
+        // «Одно из подзаданий» — одно в мире: задание в мире, но плашка есть — другое в норе
         var options = new QuestCard(parent with { Options = [cards[11].Quest, cards[12].Quest] }) { ByNpc = false, Parts = [cards[11].Quest, cards[12].Quest] };
-        Assert.Equal(QuestWhere.World, QuestPlaces.Where(options, Card, Mixed, MixedMines));
+        Assert.Equal(QuestWhere.World with { Inside = "Волчья нора" }, QuestPlaces.Where(options, Card, Mixed, MixedMines));
+        // Место первого не знаем, второе в норе
+        cards[11] = Kill(11, 9999);
+        Assert.Equal(QuestWhere.NotKnown with { Inside = "Волчья нора" }, QuestPlaces.Where(options, Card, Mixed, MixedMines));
     }
 
     [Fact]

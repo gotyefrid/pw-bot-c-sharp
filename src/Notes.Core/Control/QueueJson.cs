@@ -281,8 +281,9 @@ public static class QueueJson
             ["of"] = links.Count,
             ["state"] = kind,
             ["why"] = why,
-            ["other"] = f.Elsewhere(row.Id),
-            ["inside"] = f.Inside?.Invoke(row.Id),
+            // Другая локация — по тому, чьё название в строке: у подзадания своя
+            ["other"] = f.Elsewhere(part?.Id ?? row.Id),
+            ["inside"] = f.Inside?.Invoke(part?.Id ?? row.Id),
             ["cat"] = Cat(f.Card(row.Id)),
         };
         if (path is not null && links.Count > 1)
