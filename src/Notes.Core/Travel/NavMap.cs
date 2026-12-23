@@ -199,7 +199,14 @@ public sealed class NavMap : IDriveMap, IDisposable
             // Город: ~90 NPC, мобы, места застреваний — с запасом (DtTileCache хранит препятствия списком, номер — 16 бит)
             maxObstacles = 1024,
         };
-        _cache = new DtTileCache(cacheParams, NavTileBuilder.Storage, _mesh, DtTileCacheCompressorFactory.Shared.Create(0), new WalkFlags(_links));
+        _cache = new DtTileCache(cacheParams, NavTileBuilder.Storage, _mesh, DtTileCacheCompressorFactory.Shared.Create(0), new WalkFlags(_links))
+        {
+            Share = (tile, build) =>
+            {
+                _links.TryGetValue((tile.header.tx, tile.header.ty), out var links);
+                return NavShared.Mesh(tile.data, s, links ?? [], build);
+            },
+        };
         _query = new NavQuery(_mesh);
         _owner = new Thread(Loop) { IsBackground = true, Name = "Навсетка" };
         _owner.Start();
@@ -212,7 +219,8 @@ public sealed class NavMap : IDriveMap, IDisposable
         var grid = new NavGrid(files.Width, files.Height, settings);
         var prints = new ConcurrentDictionary<int, string>();
         string Print(int quad) => prints.GetOrAdd(quad, q => NavStore.Fingerprint(files, grid, q));
-        return new NavMap(grid, (quad, part) => store.ReadPart(server, files.Map, quad, part, settings, Print(quad)), land, options, log,
+        return new NavMap(grid, (quad, part) => NavShared.Part($"{store.PartPath(server, files.Map, quad, part)}|{settings.ToJson()}|{Print(quad)}",
+                () => store.ReadPart(server, files.Map, quad, part, settings, Print(quad))), land, options, log,
             (quad, part) => store.IsBuilt(server, files.Map, quad, part, settings, Print(quad)));
     }
 
@@ -573,7 +581,7 @@ public sealed class NavMap : IDriveMap, IDisposable
         {
             try
             {
-                part.Data = _readPart(slot.Quad, part.Part);
+                part.Source = part.Data = _readPart(slot.Quad, part.Part);
             }
             catch (Exception e)
             {
@@ -1288,6 +1296,8 @@ public sealed class NavMap : IDriveMap, IDisposable
         public NavPlace State = NavPlace.Loading;
         public DateTime Checked;
         public NavPart? Data;
+        // Часть склада, пока загружена: по ней другие сетки процесса берут те же слои и готовые куски (NavShared)
+        public NavPart? Source;
         public int Tile, Layer;
         public readonly List<long> Refs = new();
         // Куски, куда разложены переходы части

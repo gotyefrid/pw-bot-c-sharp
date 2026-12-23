@@ -53,6 +53,17 @@ namespace DotRecast.Detour
             neis = new int[maxVertsPerPoly];
         }
 
+        // Notes: копия для другой сетки — свои только связи (firstLink); вершины и соседи после сборки не меняются — общие
+        public DtPoly(DtPoly from)
+        {
+            index = from.index;
+            verts = from.verts;
+            neis = from.neis;
+            flags = from.flags;
+            vertCount = from.vertCount;
+            areaAndtype = from.areaAndtype;
+        }
+
         /// Sets the user defined area id. [Limit: < #DT_MAX_AREAS]
         public void SetArea(int a)
         {

@@ -48,6 +48,10 @@ namespace DotRecast.Detour.TileCache
         private readonly IRcCompressor m_tcomp;
         private readonly IDtTileCacheMeshProcess m_tmproc;
 
+        // Notes: готовый кусок без препятствий можно взять у другой такой же сетки процесса: получает кусок и сборку, отдаёт данные
+        // (свои у каждой сетки) или null — кусок пуст; не задано — собирается всегда
+        public Func<DtCompressedTile, Func<DtMeshData>, DtMeshData> Share { get; set; }
+
         private readonly List<DtTileCacheObstacle> m_obstacles = new List<DtTileCacheObstacle>();
         private DtTileCacheObstacle m_nextFreeObstacle;
 
@@ -659,6 +663,35 @@ namespace DotRecast.Detour.TileCache
                 throw new Exception("Invalid tile salt");
             }
 
+            DtMeshData meshData = Share != null && !HasObstacles(refs)
+                ? Share(tile, () => BuildMeshData(tile, refs))
+                : BuildMeshData(tile, refs);
+            // Remove existing tile.
+            m_navmesh.RemoveTile(m_navmesh.GetTileRefAt(tile.header.tx, tile.header.ty, tile.header.tlayer));
+            // Add new tile, or leave the location empty.
+            if (meshData != null)
+            {
+                m_navmesh.AddTile(meshData, 0, 0, out var result);
+            }
+        }
+
+        // Notes: размечает ли BuildMeshData на куске хоть одно препятствие
+        private bool HasObstacles(long refs)
+        {
+            foreach (DtTileCacheObstacle ob in m_obstacles)
+            {
+                if (ob.state != DtObstacleState.DT_OBSTACLE_EMPTY && ob.state != DtObstacleState.DT_OBSTACLE_REMOVING && Contains(ob.touched, refs))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        // Notes: вынесено из BuildNavMeshTile; null — кусок пуст
+        private DtMeshData BuildMeshData(DtCompressedTile tile, long refs)
+        {
             int walkableClimbVx = (int)(m_params.walkableClimb / m_params.ch);
 
             // Decompress tile layer data.
@@ -705,8 +738,7 @@ namespace DotRecast.Detour.TileCache
             // Early out if the mesh tile is empty.
             if (polyMesh.npolys == 0)
             {
-                m_navmesh.RemoveTile(m_navmesh.GetTileRefAt(tile.header.tx, tile.header.ty, tile.header.tlayer));
-                return;
+                return null;
             }
 
             DtNavMeshCreateParams option = new DtNavMeshCreateParams();
@@ -733,14 +765,7 @@ namespace DotRecast.Detour.TileCache
                 m_tmproc.Process(option);
             }
 
-            DtMeshData meshData = DtNavMeshBuilder.CreateNavMeshData(option);
-            // Remove existing tile.
-            m_navmesh.RemoveTile(m_navmesh.GetTileRefAt(tile.header.tx, tile.header.ty, tile.header.tlayer));
-            // Add new tile, or leave the location empty. if (navData) { // Let the
-            if (meshData != null)
-            {
-                m_navmesh.AddTile(meshData, 0, 0, out var result);
-            }
+            return DtNavMeshBuilder.CreateNavMeshData(option);
         }
 
         public DtTileCacheLayer DecompressTile(DtCompressedTile tile)
