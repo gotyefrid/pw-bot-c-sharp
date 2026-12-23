@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Notes.Core.World;
@@ -255,6 +256,14 @@ public sealed class Driver : IDriver, IDisposable
         }
     }
 
+    // «Камень грез» дальше этого полёту не помеха: чем дальше шар, тем длиннее участок, который ищется заново из-за мобов, м
+    private const float StoneRange = 40f;
+
+    /// <summary>Шары для пути в воздухе: агр мобов (если обходим) и камни рядом — их обходим всегда.</summary>
+    internal static IReadOnlyList<NavMob> AirBalls(DriveWorld world, DriveOptions options, Position at)
+        => [.. options.AvoidAggro ? world.Mobs : [],
+            .. world.Npcs.Where(n => n.Stone && n.Feet.HorizontalDistanceTo(at) <= StoneRange).Select(n => n.AirBall(options.AggroMargin))];
+
     private void Step()
     {
         lock (_gate)
@@ -269,7 +278,7 @@ public sealed class Driver : IDriver, IDisposable
             {
                 _obstaclesAt = now;
                 if ((drive is ViaDrive via ? via.Current : drive) is AirDrive air)
-                    air.SetMobs(drive.Options.AvoidAggro ? world.Mobs : [], drive.Options.LandAwayFromGuard ? world.Guards ?? [] : []);
+                    air.SetMobs(AirBalls(world, drive.Options, host.At), drive.Options.LandAwayFromGuard ? world.Guards ?? [] : []);
                 else
                 {
                     _map.SetNpcs(world.Npcs);

@@ -1436,4 +1436,64 @@ public class AirDriveTests
         Assert.True(state.Status == DriveStatus.Arrived, $"{state.Status}: {state.Reason}\n{log}");
         Assert.DoesNotContain(commands, c => c.Move == DriveMove.Run);
     }
+
+    // «Камень грез» у мастера телепорта (в 8 м, как у Ю Мин, и в 5 м): в теле камня (1,2 м и полуширина перса) — ни с места, а в карте его нет.
+    // Свой полёт обходит камень настоящим поиском с любой стороны, ни разу не упёршись, и с выключенным обходом агра
+    [Theory]
+    [InlineData(8, 1.2f, true)]
+    [InlineData(8, 1.2f, false)]
+    [InlineData(1.9f, 4.6f, true)]
+    public void DreamStoneOnTheWayIsFlownAround(float stoneX, float stoneY, bool avoid)
+    {
+        Position master = new(0, 200, 0), stone = new(stoneX, 200, stoneY);
+        var (world, nav) = (StoneAt(stone), Nav());
+        var options = new DriveOptions { Air = new AirCosts(), Reach = Reach.NpcApproach, Near = master, AvoidAggro = avoid, AggroMargin = 5 };
+        var bad = new List<string>();
+        foreach (var range in new[] { 14f, 28f, 60f })
+            foreach (var height in new[] { 201.6f, 203, 206, 215 })
+                for (var step = -3; step <= 3; step++)
+                {
+                    // Стороны — вокруг направления на камень: камень между персом и мастером или сбоку от прямой
+                    var angle = Math.Atan2(stoneY, stoneX) + step * Math.PI / 24;
+                    var from = new Position(range * (float)Math.Cos(angle), height, range * (float)Math.Sin(angle));
+                    var body = new AirBody(from, 200) { Flying = true, Unseen = p => InStone(p, stone) };
+                    var drive = new AirDrive(nav, Bricks.Flat(200), master, options, background: false);
+                    var stuck = 0;
+                    Fly(drive, body, 40, _ =>
+                    {
+                        stuck = Math.Max(stuck, drive.State.Stuck);
+                        drive.SetMobs(Driver.AirBalls(world, options, body.At));
+                    });
+                    if (drive.State.Status != DriveStatus.Arrived || stuck > 0)
+                        bad.Add($"от {from}: {drive.State.Status} {drive.State.Reason}, застрял {stuck}");
+                }
+        Assert.True(bad.Count == 0, $"{bad.Count}: {string.Join("; ", bad)}");
+    }
+
+    // Стоящий камень не заставляет искать заново: появился рядом — один поиск, и тот участком, а не весь путь; прочие NPC — ни одного
+    [Fact]
+    public void DreamStoneCostsOneNearSearch()
+    {
+        var nav = Nav();
+        var stone = new Position(-60, 200, 0);
+        var world = StoneAt(stone);
+        var body = new AirBody(new Position(-120, 202, 0), 200) { Flying = true, Unseen = p => InStone(p, stone) };
+        var options = new DriveOptions { Air = new AirCosts() };
+        var drive = new AirDrive(nav, Bricks.Flat(200), new Position(900, 202, 0), options, background: false);
+        Fly(drive, body, 9, _ => drive.SetMobs(Driver.AirBalls(world, options, body.At)));
+
+        Assert.Equal(2, nav.Searches);
+        Assert.Equal(1, nav.NearSearches);
+        Assert.Equal(0, drive.State.Stuck);
+    }
+
+    private static DriveWorld StoneAt(Position at)
+    {
+        NavNpc Npc(uint wid, int tid, Position p)
+            => NavNpc.Of(new NpcInfo(wid, wid, NpcKind.Npc, NpcState.Standing, 0, p, "", 100) { Tid = tid, Body = new NpcBody(0.4f, 1.7f) });
+        return new DriveWorld([Npc(1, NavNpc.DreamStone, at), Npc(2, 2, at with { Y = at.Y + 6 })], []);
+    }
+
+    private static bool InStone(Position p, Position stone)
+        => p.HorizontalDistanceTo(stone) < 1.7f && p.Height < stone.Height + 3.9f && p.Height + 2.1f > stone.Height;
 }

@@ -714,7 +714,7 @@ public sealed class AirDrive : IDrive
             return "внизу не встать";
         foreach (var m in _mobs.Concat(_guards))
             if (at.HorizontalDistanceTo(m.At) <= m.AggroRadius + _options.AggroMargin)
-                return $"рядом агр моба ({at.HorizontalDistanceTo(m.At):0} м, агр {m.AggroRadius:0} м)";
+                return m.Id < 0 ? "рядом «Камень грез»" : $"рядом агр моба ({at.HorizontalDistanceTo(m.At):0} м, агр {m.AggroRadius:0} м)";
         return null;
     }
 

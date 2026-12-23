@@ -93,7 +93,8 @@ public sealed record NavRoute(NavRouteStatus Status, string Reason, IReadOnlyLis
 }
 
 /// <summary>NPC — запрет для пути: ноги и тело по модели (0 — неизвестно). Id — свой у каждого (WID).</summary>
-public readonly record struct NavNpc(long Id, Position Feet, float Radius, float Height)
+/// <param name="Stone">«Камень грез»: его обходит и полёт (<see cref="AirBall"/>), остальных NPC — только путь по земле.</param>
+public readonly record struct NavNpc(long Id, Position Feet, float Radius, float Height, bool Stone = false)
 {
     /// <summary>
     /// «Камень грез» (номер вида общий у серверов): стоит в городах рядом с мастерами телепорта, в его теле сервер откидывает назад.
@@ -105,7 +106,20 @@ public readonly record struct NavNpc(long Id, Position Feet, float Radius, float
 
     /// <summary>Препятствие по NPC из снимка мира.</summary>
     public static NavNpc Of(NpcInfo n)
-        => new(n.Wid, n.Position, n.Tid == DreamStone ? Math.Max(n.Body?.Radius ?? 0, DreamStoneRadius) : n.Body?.Radius ?? 0, n.Body?.Height ?? 0);
+        => new(n.Wid, n.Position, n.Tid == DreamStone ? Math.Max(n.Body?.Radius ?? 0, DreamStoneRadius) : n.Body?.Radius ?? 0, n.Body?.Height ?? 0,
+            n.Tid == DreamStone);
+
+    // Модель камня — до стольких метров от ног; запас на срезанный поворот: точка обхода считается пройденной за AirDrive.PointReached до неё, м
+    private const float DreamStoneHeight = 3.9f, CornerCut = 1f;
+
+    /// <summary>
+    /// Камень для полёта — неподвижный шар, как место застревания: ноги перса вне его — тело (полуширина 0,5 м) камня не задевает. Радиус — без запаса от агра (поиск прибавляет запас ко всем шарам). Id отрицательный: не моб.
+    /// </summary>
+    internal NavMob AirBall(float margin)
+    {
+        const float half = DreamStoneHeight / 2, side = DreamStoneRadius + 0.5f;
+        return new NavMob(-Id, Feet with { Height = Feet.Height + half }, (float)Math.Sqrt(side * side + half * half) + CornerCut - margin, OnGround: false);
+    }
 }
 
 /// <summary>
