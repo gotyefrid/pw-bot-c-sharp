@@ -32,10 +32,21 @@ public static class DangerZones
 
     /// <summary>Ближайший опасный моб, в зоне которого точка (запас <paramref name="margin"/>, м); null — точка безопасна.</summary>
     public static NpcInfo? Guard(WorldState world, Position point, RouteSettings route, int margin)
-        => world.Mobs
-            .Where(m => IsDangerous(m, route) && Inside(m, point, margin))
-            .OrderBy(m => m.Position.HorizontalDistanceTo(point))
-            .FirstOrDefault();
+        => Guard(world.Mobs.Where(m => IsDangerous(m, route)), point, margin);
+
+    /// <summary>Ближайший из <paramref name="mobs"/>, в зоне которого точка; null — ни в чьей.</summary>
+    public static NpcInfo? Guard(IEnumerable<NpcInfo> mobs, Position point, int margin)
+        => mobs.Where(m => Inside(m, point, margin)).OrderBy(m => m.Position.HorizontalDistanceTo(point)).FirstOrDefault();
+
+    /// <summary>Ресурс для задания: моб старше персонажа больше чем на столько уровней — в его зоне не копаем.</summary>
+    public const int MaxAbove = 5;
+
+    /// <summary>
+    /// Сильные мобы для ресурсов заданий: нападают сами и старше <paramref name="level"/> больше чем на <see cref="MaxAbove"/>.
+    /// Агрессивность, радиус или уровень неизвестны — не сильный.
+    /// </summary>
+    public static List<NpcInfo> Strong(WorldState world, int level)
+        => world.Mobs.Where(m => Aggressive(m) && m.Level > level + MaxAbove).ToList();
 
     /// <summary>Нападает сам: живой агрессивный моб с известным радиусом агра — опасный он или нет.</summary>
     public static bool Aggressive(NpcInfo mob) => mob is { Kind: NpcKind.Mob, IsDead: false, Aggressive: true, AggroRadius: > 0 };

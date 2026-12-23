@@ -43,6 +43,8 @@ public partial class QuestBehaviorTeamTests
     private bool _walk;
     // Какая ступень культивации нужна «Мотылькам» (карточка); null — не нужна
     private int? _cultivation;
+    // Ресурсы, дающие предметы заданий; null — не читали
+    private MineSources? _mines;
     // Правило заданий режима: публичная сборка — только список (группа заданий не делает)
     private QuestGate _gate = QuestGate.Open;
 
@@ -108,6 +110,7 @@ public partial class QuestBehaviorTeamTests
             Queue = _queued ? new QuestQueue() : null,
             GroupQueue = _queued ? _queues.OfGroup : null,
             Gate = _gate,
+            Mines = _mines is null ? null : () => _mines,
         };
         var driver = _drivers[nick] = new FakeDriver(actions, world) { Teleport = !_walk };
         var member = new Member(world, actions,
@@ -152,6 +155,35 @@ public partial class QuestBehaviorTeamTests
         Assert.True(alpha.Selected(MothA));
         Assert.DoesNotContain(alpha.Log, e => e.Message.StartsWith("Группа 1: шаг"));
         Assert.Null(_team.Current("1"));
+    }
+
+    // Группа с разными уровнями: сильный моб — от младшего из тех, кому ресурс нужен; кому не нужен (помогает) — не в счёт
+    [Theory]
+    [InlineData(10, true, false)]
+    [InlineData(11, true, true)]
+    [InlineData(10, false, true)]
+    public void GatherStep_StrongMobByLowestLevelOfNeeders(int betaLevel, bool betaNeeds, bool dug)
+    {
+        const uint herb = 3098, bush = 3605;
+        var herbs = new QuestInfo(500, "Травы", 0, QuestGoals.Collect, Elder, [], [new QuestTarget(herb, 5, null)]);
+        _cardOf = id => id == 500 ? new QuestCard(herbs) : null;
+        _mines = new MineSources(new Dictionary<uint, List<uint>> { [herb] = [bush] }, new Dictionary<int, List<uint>>());
+        var alpha = Add("Альфа", 0x100, Spot);
+        var beta = Add("Бета", 0x200, new Position(52, 0, 0));
+        (alpha.World.Level, beta.World.Level) = (30, betaLevel);
+        foreach (var m in _members)
+        {
+            m.World.Quests = m == beta && !betaNeeds ? [] : [herbs];
+            m.World.QuestItems = [];
+        }
+        alpha.World.Ground.Add(new GroundItem(1, 0xC0100001, bush, GroundItemKind.Resource, new Position(51, 0, 0), "Куст трав"));
+        alpha.World.Npcs.Add(Mob(MothB, new Position(56, 0, 0)) with { Level = 16, Aggressive = true, AggroRadius = 8 });
+
+        for (var i = 0; i < 8; i++)
+            Round();
+
+        Assert.Equal(TeamPhase.Work, _team.Current("1")!.Phase);
+        Assert.Equal(dug, alpha.Actions.Calls.Contains("gather C0100001"));
     }
 
     [Fact]

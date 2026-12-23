@@ -1396,6 +1396,128 @@ public class QuestBehaviorTests
         Assert.Null(_stopped);
     }
 
+    private static GroundItem Bush(uint id, float x) => new(id, id, HerbBush, GroundItemKind.Resource, new Position(x, 0, 0), "Куст трав");
+
+    private void HerbQuest(params GroundItem[] ground)
+    {
+        _world.Quests = [Herbs()];
+        _world.QuestItems = [];
+        HerbsGrowIn(HerbBush);
+        _world.Ground.AddRange(ground);
+    }
+
+    // Моб у ресурса: перс в FakeWorld 10 уровня, агр 8 м + запас 5 м
+    private static NpcInfo Ogre(float x, int level, bool? aggressive = true, uint wid = 0x80104444)
+        => new(wid, wid, NpcKind.Mob, NpcState.Standing, 0, new Position(x, 0, 0), "Огр", 0) { Tid = 77, Level = level, Aggressive = aggressive, AggroRadius = 8 };
+
+    [Theory]
+    [InlineData(15, true, 14, true)] // ровно +5 — можно
+    [InlineData(16, true, 14, false)] // +6 — нет
+    [InlineData(16, true, 15.5, true)] // +6, но ресурс вне агра с запасом (13 м)
+    [InlineData(60, false, 3, true)] // мирный
+    [InlineData(60, null, 3, true)] // агрессивность неизвестна — как мирный
+    [InlineData(0, true, 3, true)] // уровень неизвестен
+    public void CollectGoal_StrongMobAtResource_NotDug(int level, bool? aggressive, double mobAt, bool dug)
+    {
+        HerbQuest(Bush(0xC0100001, 2));
+        _world.Npcs.Add(Ogre((float)mobAt, level, aggressive));
+
+        Tick();
+
+        Assert.Equal(dug, _actions.Calls.Contains("gather C0100001"));
+        Assert.Equal(dug ? 0 : 1, _log.Count(e => e.Message.StartsWith("Не копаю Куст трав: рядом сильный Огр (ур. 16, можно до 15) — в 12 м, агр 8 м + запас 5 м")));
+    }
+
+    [Fact]
+    public void CollectGoal_StrongMobAtNearest_TakesOther_NoSwitchingBack()
+    {
+        HerbQuest(Bush(0xC0100001, 30), Bush(0xC0100002, -40));
+        var ogre = Ogre(34, 20);
+        _world.Npcs.Add(ogre);
+        Tick();
+
+        // Моб отошёл — до срока к ближнему не возвращаемся
+        _world.Npcs.Remove(ogre);
+        for (var i = 0; i < 20; i++)
+            Tick();
+
+        Assert.Equal(["drive (-40,0; 0,0; h 0,0) дальность 3,5 — Куст трав"], _actions.Calls);
+        Assert.Single(_log, e => e.Message.StartsWith("Не копаю"));
+    }
+
+    [Fact]
+    public void CollectGoal_StrongMobComesBeforeDig_NotDug()
+    {
+        HerbQuest(Bush(0xC0100001, 30));
+        Tick();
+        Assert.Equal(["drive (30,0; 0,0; h 0,0) дальность 3,5 — Куст трав"], _actions.Calls);
+
+        // Дошли, а к ресурсу подошёл сильный моб
+        _world.Position = new Position(28, 0, 0);
+        _world.Npcs.Add(Ogre(40, 20));
+        for (var i = 0; i < 8; i++)
+            Tick();
+
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("gather"));
+        Assert.Contains("у ресурсов сильные мобы", Brain.Status);
+    }
+
+    [Fact]
+    public void CollectGoal_AllGuarded_WaitsOutside_Defers_MobLeft_Digs()
+    {
+        // Оба места справочника — у сильных мобов: не летим в агр и не мечемся между ними, стоим, потом откладываем
+        HerbQuest(Bush(0xC0100001, 40), Bush(0xC0100002, -40));
+        _points[(int)HerbBush] = [new Position(40, 0, 0), new Position(-40, 0, 0)];
+        _world.Npcs.AddRange([Ogre(42, 20), Ogre(-42, 20, wid: 0x80104445)]);
+        for (var i = 0; i < 180; i++)
+            Tick(1);
+
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive (") && !c.EndsWith("стоять"));
+        Assert.Single(_log, e => e.Message == "Задание «Собрать травы»: у ресурсов сильные мобы — откладываю на 5 мин");
+        Assert.Contains("отложено: у ресурсов сильные мобы", Brain.Status);
+        Assert.True(_log.Count(e => e.Message.Contains("сильный Огр")) <= 4);
+        Assert.Null(_stopped);
+
+        // Третий круг (минута ожидания, 5 мин отложено): смотрим на ресурсы заново, а не откладываем сразу; моб ушёл — копаем
+        for (var i = 0; i < 560; i++)
+            Tick(1);
+        Assert.Contains("жду: у ресурсов сильные мобы", Brain.Status);
+        _world.Npcs.Clear();
+        for (var i = 0; i < 40; i++)
+            Tick(1);
+        Assert.Contains(_actions.Calls, c => c.EndsWith("— Куст трав"));
+    }
+
+    [Fact]
+    public void CollectGoal_GuardedPlace_GoesToNextPlace()
+    {
+        // Ресурса у места не видно, а сильный моб у него есть — сразу к следующему месту
+        HerbQuest();
+        _points[(int)HerbBush] = [new Position(40, 0, 0), new Position(150, 0, 0)];
+        _world.Npcs.Add(Ogre(42, 20));
+
+        Tick();
+
+        Assert.Equal(["drive (150,0; 0,0; h 0,0) — месту ресурса для «Собрать травы»"], _actions.Calls);
+    }
+
+    [Fact]
+    public void CollectGoal_GuardedPlacesInTurn_NotCircledForever()
+    {
+        // Места далеко друг от друга, у каждого сильный моб: облетаем не дольше 10 мин, потом откладываем и стоим
+        HerbQuest();
+        _points[(int)HerbBush] = [new Position(100, 0, 0), new Position(-100, 0, 0)];
+        _world.Npcs.AddRange([Ogre(100, 20), Ogre(-100, 20, wid: 0x80104445)]);
+        for (var i = 0; i < 640; i++)
+        {
+            _world.Position = new Position(i / 30 % 2 == 0 ? 50 : -50, 0, 0);
+            Tick(1);
+        }
+
+        Assert.Contains(_log, e => e.Message == "Задание «Собрать травы»: 10 мин нечего копать, у ресурсов сильные мобы — откладываю на 5 мин");
+        Assert.Contains("отложено: у ресурсов сильные мобы", Brain.Status);
+    }
+
     [Fact]
     public void CollectGoal_FarResource_DriverIntoGatherReach()
     {
