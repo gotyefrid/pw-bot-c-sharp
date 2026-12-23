@@ -195,7 +195,7 @@ public static class TeamPlanner
         bool queued = false)
     {
         var uncommon = new List<TeamUncommon>();
-        var queue = new List<(TeamCandidate Candidate, int Rank, int Link, int Owner, int Index)>();
+        var queue = new List<(TeamCandidate Candidate, int Rank, int Link, int Owner, int Index, int? Place)>();
         var notTaken = new List<string>();
         var waiting = new HashSet<int>();
         var tooYoung = new HashSet<int>();
@@ -271,7 +271,7 @@ public static class TeamPlanner
                 (row, why) = (TeamRow.Timed, "идёт время задания");
             else if (queued)
                 (row, why) = earliest.Kind == QuestStepKind.TurnIn && members.Any(m => m.Flushing)
-                    ? (TeamRow.Flush, $"досдаём готовое (строка {(place ?? 0) + 1})" + (top != place ? $", потом строка {(top ?? 0) + 1}" : ""))
+                    ? (TeamRow.Flush, $"досдаём готовое (строка {(place ?? 0) + 1})")
                     : (TeamRow.Queued, $"очередь, строка {(place ?? 0) + 1}" + (Behind(members, mine, earliest) is { Length: > 0 } lag ? $"; дотягиваем {lag}"
                         : needers.Count == members.Count ? "" : $"; нужно: {string.Join(", ", needers)}"));
             else if (earliest.Kind == QuestStepKind.Take && Who(YoungLevel) is { Count: > 0 } young)
@@ -300,8 +300,14 @@ public static class TeamPlanner
             var rank = row == TeamRow.Queued ? place ?? 0 : row == TeamRow.Flush ? place == top ? 0 : 1 : 0;
             var candidate = new TeamCandidate(row, step, members[owner].Nick, why, Roles(members, step)) { Rank = rank, Hold = row == TeamRow.Timed };
             var link = row == TeamRow.Queued ? members.SelectMany(m => m.Steps).Where(s => s.Root == root && s.Queue == place).Min(s => s.Link) : 0;
-            queue.Add((candidate, rank, link, owner, IndexOf(members[owner].Steps, step)));
+            queue.Add((candidate, rank, link, owner, IndexOf(members[owner].Steps, step), place));
         }
+
+        // Куда вернёмся после сдачи готового: верхняя строка, которую группа может делать (отложенные сюда не попали)
+        var next = queue.Min(q => q.Place);
+        for (var i = 0; i < queue.Count; i++)
+            if (queue[i] is { Candidate: { Row: TeamRow.Flush } flush } q && q.Place != next)
+                queue[i] = q with { Candidate = flush with { Why = $"{flush.Why}, потом строка {next + 1}" } };
 
         return new TeamChoice(queue.OrderBy(q => q.Candidate.Row).ThenBy(q => q.Rank).ThenBy(q => q.Link).ThenBy(q => q.Owner).ThenBy(q => q.Index)
             .Select(q => q.Candidate).ToList(), notTaken)

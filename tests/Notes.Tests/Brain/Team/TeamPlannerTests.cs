@@ -421,6 +421,23 @@ public class TeamPlannerTests
         Assert.Equal("досдаём готовое (строка 1)", choice.Queue[0].Why);
     }
 
+    // «Потом» — строка, к которой группа правда вернётся: отложенная у всех (одному мал уровень) не в счёт; делать больше нечего — без «потом»
+    [Fact]
+    public void Queue_Flush_ThenRowGroupCanDo()
+    {
+        TeamStep blocked = Q(Take, 1, row: 0), doing = Q(Do, 2, row: 1), ready = Q(TurnIn, 3, row: 2);
+        string Why(params TeamStep[] steps)
+        {
+            var choice = TeamPlanner.Choose([M("Альфа", steps, journal: [2, 3]) with { Flushing = true }, M("Бета", refused: [(1, 7)])], queued: true);
+            Assert.Equal([1], choice.Blocked.Select(b => b.Root));
+            Assert.Equal(3, choice.Step!.Step.Quest);
+            return choice.Step.Why;
+        }
+
+        Assert.Equal("досдаём готовое (строка 3), потом строка 2", Why(blocked, doing, ready));
+        Assert.Equal("досдаём готовое (строка 3)", Why(blocked, ready));
+    }
+
     [Fact]
     public void NothingReady_NoStep()
         => Assert.Null(TeamPlanner.Choose([M("Альфа"), M("Бета")]).Step);
