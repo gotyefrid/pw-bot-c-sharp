@@ -140,10 +140,10 @@ public sealed class Driver : IDriver, IDisposable
     }
 
     /// <summary>
-    /// Сколько секунд от <paramref name="from"/> до <paramref name="to"/> пешком и лётом — по сетке и воздушной карте, скорости перса
+    /// Сколько секунд от <paramref name="from"/> до <paramref name="to"/> пешком и лётом и сколько метров дорога пешком — по сетке и воздушной карте, скорости перса
     /// с последнего шага, цены земли (прыжки) и обход агра — последнего похода; перса не двигает. null — пути нет или не узнать (сетка не готова, полёта у водителя нет).
     /// </summary>
-    public Task<(float? Ground, float? Air)> Estimate(Position from, Position to, float reach = 0)
+    public Task<(float? Ground, float? Air, float? Road)> Estimate(Position from, Position to, float reach = 0)
     {
         var host = _lastHost;
         var world = _world?.Invoke();
@@ -163,7 +163,7 @@ public sealed class Driver : IDriver, IDisposable
         var air = _air is { } nav
             ? Task.Run(() => nav.FindPath(from, to, mobs, new AirCosts { FlySpeed = host?.Fly ?? new AirCosts().FlySpeed }))
             : Task.FromResult(NavRoute.Fail(NavRouteStatus.NoMesh, "полёта нет"));
-        return Task.WhenAll(ground, air).ContinueWith(_ => (Seconds(ground), Seconds(air)));
+        return Task.WhenAll(ground, air).ContinueWith(_ => (Seconds(ground), Seconds(air), Seconds(ground) is null ? (float?)null : ground.Result.Length));
 
         float? Seconds(Task<NavRoute> route) => route.Status == TaskStatus.RanToCompletion ? route.Result.SecondsTo(to, reach) : null;
     }

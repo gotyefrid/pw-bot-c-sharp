@@ -49,7 +49,7 @@ public sealed class TeleportRide
     private TeleportChoice? _choice;
     // Решаем (Begin): секунды до мастеров (tid) по оценке водителя; оценка, которая считается, — к кому и с каких пор
     private readonly Dictionary<int, float> _toMasters = [];
-    private (int Tid, Task<(float? Ground, float? Air)> Estimate, DateTime Since)? _masterEstimate;
+    private (int Tid, Task<(float? Ground, float? Air, float? Road)> Estimate, DateTime Since)? _masterEstimate;
     // Откуда решаем и когда спрашивали в последний раз: решение брошено (напали, цель сменилась, бот стоял) или перс сдвинулся —
     // оценки до мастеров от старого места не годятся, считаем заново
     private (Position At, DateTime Last)? _asking;
@@ -110,34 +110,33 @@ public sealed class TeleportRide
         if ((masters.Count > 0 || ways is { Count: > 0 }) && !c.Flight.Seconds(c, goal, out direct, useFlight))
             return null;
         // Плечи — как пойдёт перс: летит (или полетит) — по воздуху
-        var flies = c.Flight.Flies(c, useFlight);
-        float? fly = flies ? w.Host.FlySpeed ?? new AirCosts().FlySpeed : null;
+        var (fly, flyFrom) = c.Flight.Leg(c, useFlight);
         var refused = _refused.Where(r => c.Now < r.Value).Select(r => r.Key).ToList();
         TeleportChoice? choice;
         string why;
         // Плечо к выбранному мастеру — по оценке водителя, а не по прямой: долгий (мастер на плато над ущельем, 316 м по прямой — больше
         // 2 км в обход) — выбор заново (другой мастер или своим ходом). Пока водитель считает — спросить на следующем ходу
         while ((choice = TeleportPlan.Choose(w.Host.Position, goal, masters, w.Host.Money, w.Host.RunSpeed ?? NavCosts.RunSpeed, refused,
-                   out why, w.OpenWaypoints, direct, fly, _toMasters, w.Map?.Id)) is { } picked && !_toMasters.ContainsKey(picked.Master.Tid))
+                   out why, w.OpenWaypoints, direct, fly, _toMasters, w.Map?.Id, flyFrom)) is { } picked && !_toMasters.ContainsKey(picked.Master.Tid))
         {
-            if (!ToMaster(c, picked.Master, flies, out var seconds))
+            if (!ToMaster(c, picked.Master, out var seconds))
                 return null;
             _toMasters[picked.Master.Tid] = seconds;
         }
         Forget();
         c.Log.Info($"{what} — {(Allowed(c) ? why : "своим ходом: «Телепорт в дальнем пути» выключен")}");
         if (ways is { Count: > 0 })
-            Jump = TeleportPlan.ChooseJump(goal, ways, choice?.Seconds ?? direct ?? TeleportPlan.StraightLeg(w.Host.Position, goal, w.Host.RunSpeed ?? NavCosts.RunSpeed, fly),
-                masters, w.Host.Money, w.Host.RunSpeed ?? NavCosts.RunSpeed, refused, w.OpenWaypoints, fly, w.Map?.Id);
+            Jump = TeleportPlan.ChooseJump(goal, ways, choice?.Seconds ?? direct ?? TeleportPlan.StraightLeg(w.Host.Position, goal, w.Host.RunSpeed ?? NavCosts.RunSpeed, fly, flyFrom),
+                masters, w.Host.Money, w.Host.RunSpeed ?? NavCosts.RunSpeed, refused, w.OpenWaypoints, fly, w.Map?.Id, flyFrom);
         _choice = choice;
         (More, TimedOut, _silentSince) = (false, false, null);
         return choice is not null;
     }
 
-    // Время до мастера по оценке водителя (пешком или лётом — как пойдёт перс): false — ещё считает. Оценки нет (водителя нет, сетка
+    // Время до мастера по оценке водителя (к нему ведёт DriveWalk.To — пешком или лётом по «Использовать полёт», и в дальнем походе): false — ещё считает. Оценки нет (водителя нет, сетка
     // грузится, пути не нашёл), упала или считается дольше MasterEstimateWait — плечо по прямой, как раньше: недостижимого мастера
     // отсеет поход к нему (WalkFails)
-    private bool ToMaster(BrainContext c, TeleportMaster master, bool flies, out float seconds)
+    private bool ToMaster(BrainContext c, TeleportMaster master, out float seconds)
     {
         seconds = 0;
         if (_masterEstimate is not { } asked || asked.Tid != master.Tid)
@@ -150,17 +149,15 @@ public sealed class TeleportRide
             return c.Now - asked.Since >= MasterEstimateWait && Straight(out seconds);
         if (asked.Estimate.Status != TaskStatus.RanToCompletion)
             return Straight(out seconds);
-        var (ground, air) = asked.Estimate.Result;
-        var byAir = flies && air is { } a ? a + (c.World.Host.Flying == true ? 0 : FlightChoice.TakeOffSeconds) : (float?)null;
-        if ((ground is { } g && (byAir is null || g < byAir) ? g : byAir) is not { } known)
+        if (c.Flight.Own(c, master.At, asked.Estimate.Result) is not { } known)
             return Straight(out seconds);
         seconds = known;
         return true;
 
         bool Straight(out float s)
         {
-            s = TeleportPlan.StraightLeg(c.World.Host.Position, master.At, c.World.Host.RunSpeed ?? NavCosts.RunSpeed,
-                flies ? c.World.Host.FlySpeed ?? new AirCosts().FlySpeed : null);
+            var (fly, from) = c.Flight.Leg(c);
+            s = TeleportPlan.StraightLeg(c.World.Host.Position, master.At, c.World.Host.RunSpeed ?? NavCosts.RunSpeed, fly, from);
             return true;
         }
     }

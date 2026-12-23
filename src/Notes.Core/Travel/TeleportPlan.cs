@@ -66,13 +66,14 @@ public static class TeleportPlan
     /// <paramref name="open"/> — открытые у перса (null — не знаем: пробуем любую); <paramref name="direct"/> — секунды до цели без
     /// телепорта по оценке водителя (пешком или лётом; null — нет: по прямой × <see cref="Detour"/>); <paramref name="flySpeed"/> — скорость
     /// полёта, если перс полетит (плечи длиннее <see cref="FlightChoice.MinDistance"/> — лётом, со взлётом <see cref="FlightChoice.TakeOffSeconds"/>);
-    /// null — плечи бегом; <paramref name="toMasters"/> — секунды до мастеров (tid) по оценке водителя: у них плечо к мастеру — это
+    /// null — плечи бегом; <paramref name="flyFrom"/> — «путь более, м»: лётом плечи с дорогой (по прямой × <see cref="Detour"/>) длиннее этого,
+    /// короче — как быстрее (<see cref="FlightChoice.Chooses"/>), 0 — все; <paramref name="toMasters"/> — секунды до мастеров (tid) по оценке водителя: у них плечо к мастеру — это
     /// время, а не по прямой (мастер на плато над ущельем: 316 м по прямой — больше 2 км в обход); <paramref name="map"/> — карта перса
     /// (<see cref="MapInfo.Id"/>): точки других карт (Морай, подземелья — координаты там свои) не берём; null — не знаем.
     /// </summary>
     public static TeleportChoice? Choose(Position here, Position goal, IEnumerable<TeleportMaster> masters, int? money, float runSpeed,
         ICollection<int> refused, out string why, IReadOnlyCollection<int>? open = null, float? direct = null, float? flySpeed = null,
-        IReadOnlyDictionary<int, float>? toMasters = null, int? map = null)
+        IReadOnlyDictionary<int, float>? toMasters = null, int? map = null, float flyFrom = 0)
     {
         var speed = Math.Max(1f, runSpeed);
         var walk = direct ?? here.HorizontalDistanceTo(goal) * Detour / speed;
@@ -93,8 +94,8 @@ public static class TeleportPlan
                     poor = true;
                     continue;
                 }
-                var start = (known ?? Leg(toMaster, speed, flySpeed)) + Overhead;
-                Offer(point, null, start + Leg(point.Position.HorizontalDistanceTo(goal), speed, flySpeed));
+                var start = (known ?? Leg(toMaster, speed, flySpeed, flyFrom)) + Overhead;
+                Offer(point, null, start + Leg(point.Position.HorizontalDistanceTo(goal), speed, flySpeed, flyFrom));
                 // Пересадка: мастер у точки и его точка ближе к цели
                 foreach (var next in masters)
                 {
@@ -110,8 +111,8 @@ public static class TeleportPlan
                             poor = true;
                             continue;
                         }
-                        Offer(point, then, start + Leg(toNext, speed, flySpeed) + Overhead
-                            + Leg(then.Position.HorizontalDistanceTo(goal), speed, flySpeed));
+                        Offer(point, then, start + Leg(toNext, speed, flySpeed, flyFrom) + Overhead
+                            + Leg(then.Position.HorizontalDistanceTo(goal), speed, flySpeed, flyFrom));
                     }
                 }
 
@@ -156,13 +157,13 @@ public static class TeleportPlan
     /// <see cref="MinGain"/>. null — ни один не стоит того. Остальное — как у <see cref="Choose"/>.
     /// </summary>
     public static JumpChoice? ChooseJump(Position goal, IEnumerable<JumpWay> ways, float usual, IReadOnlyCollection<TeleportMaster> masters,
-        int? money, float runSpeed, ICollection<int> refused, IReadOnlyCollection<int>? open = null, float? flySpeed = null, int? map = null)
+        int? money, float runSpeed, ICollection<int> refused, IReadOnlyCollection<int>? open = null, float? flySpeed = null, int? map = null, float flyFrom = 0)
     {
         var speed = Math.Max(1f, runSpeed);
         JumpChoice? best = null;
         foreach (var way in ways)
         {
-            var own = Leg(way.At.HorizontalDistanceTo(goal), speed, flySpeed);
+            var own = Leg(way.At.HorizontalDistanceTo(goal), speed, flySpeed, flyFrom);
             var ride = own;
             foreach (var master in masters)
             {
@@ -171,7 +172,8 @@ public static class TeleportPlan
                     continue;
                 foreach (var point in master.Points)
                     if (Usable(point, master, refused, open, map) && !(point.Fee > money))
-                        ride = Math.Min(ride, Leg(toMaster, speed, flySpeed) + Overhead + Leg(point.Position.HorizontalDistanceTo(goal), speed, flySpeed));
+                        ride = Math.Min(ride, Leg(toMaster, speed, flySpeed, flyFrom) + Overhead
+                            + Leg(point.Position.HorizontalDistanceTo(goal), speed, flySpeed, flyFrom));
             }
             var seconds = Overhead + (own - ride >= MinGain ? ride : own);
             if (usual - seconds >= way.MinGain && (best is null || seconds < best.Seconds))
@@ -181,12 +183,15 @@ public static class TeleportPlan
     }
 
     /// <summary>Плечо от <paramref name="here"/> до <paramref name="at"/> по прямой, как его считает <see cref="Choose"/>, с.</summary>
-    public static float StraightLeg(Position here, Position at, float runSpeed, float? flySpeed)
-        => Leg(here.HorizontalDistanceTo(at), Math.Max(1f, runSpeed), flySpeed);
+    public static float StraightLeg(Position here, Position at, float runSpeed, float? flySpeed, float flyFrom = 0)
+        => Leg(here.HorizontalDistanceTo(at), Math.Max(1f, runSpeed), flySpeed, flyFrom);
 
     // Плечо как его пройдёт бот: длинное лётом (по прямой, со взлётом и посадкой), короткое — бегом с обходами
-    private static float Leg(float meters, float runSpeed, float? flySpeed)
-        => flySpeed is { } fly && meters > FlightChoice.MinDistance
-            ? meters / Math.Max(1f, fly) + FlightChoice.TakeOffSeconds
-            : meters * Detour / runSpeed;
+    private static float Leg(float meters, float runSpeed, float? flySpeed, float flyFrom)
+    {
+        var (road, air) = (meters * Detour, meters / Math.Max(1f, flySpeed ?? 1f));
+        return flySpeed is not null && meters > FlightChoice.MinDistance && FlightChoice.Chooses(road / runSpeed, air, road, flyFrom)
+            ? air + FlightChoice.TakeOffSeconds
+            : road / runSpeed;
+    }
 }

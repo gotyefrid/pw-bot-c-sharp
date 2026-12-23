@@ -64,6 +64,7 @@ public class SettingsTests
         var s = SettingsJson.Parse("""{ "walk": { "jumps": false, "teleport": true }, "route": { "chooseTravel": false } }""");
 
         Assert.False(s.Walk.UseFlight);
+        Assert.Equal(100, s.Walk.FlyFrom);
         Assert.False(s.Route.ChooseTravel);
     }
 
@@ -114,6 +115,19 @@ public class SettingsTests
         s.Walk.UseFlight = true;
 
         Assert.True(SettingsJson.Parse(SettingsJson.Serialize(s)).Walk.UseFlight);
+    }
+
+    [Theory]
+    [InlineData(250, 250)]
+    [InlineData(0, 0)]
+    [InlineData(-5, 0)]
+    [InlineData(100000, 9999)]
+    public void FlyFrom_SavedWithinLimits(int value, int expected)
+    {
+        var s = new BotSettings();
+        SettingsPath.Write(s, "walk.flyFrom", value);
+
+        Assert.Equal(expected, SettingsJson.Parse(SettingsJson.Serialize(s)).Walk.FlyFrom);
     }
 
     [Fact]

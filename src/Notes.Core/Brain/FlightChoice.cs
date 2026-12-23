@@ -8,7 +8,8 @@ using Notes.Core.World;
 namespace Notes.Core.Brain;
 
 /// <summary>
-/// «Использовать полёт» (вкладка «Общее», «Автопуть»): идти к цели или лететь — что быстрее по оценке водителя
+/// «Использовать полёт» (вкладка «Общее», «Автопуть»): идти к цели или лететь. Дорога пешком длиннее «путь более, м»
+/// (<see cref="Settings.WalkSettings.FlyFrom"/>) — лётом, хоть пешком и быстрее; короче — что быстрее. Дорога и время — по оценке водителя
 /// (<see cref="IDriver.Estimate"/>: сетка и воздушная карта со скоростями перса и обходом агра) плюс взлёт. Одна на мозг
 /// (<see cref="BrainContext.Flight"/>): поход спрашивает каждый ход, оценка — одна на цель; пока считается — пешком, посчитал
 /// «лётом» — поход сменится на полёт (водитель взлетит сам). Уже в воздухе — лётом, как всегда. Не взлетел — <see cref="NoFlyFor"/>
@@ -17,8 +18,14 @@ namespace Notes.Core.Brain;
 /// </summary>
 public sealed class FlightChoice
 {
-    /// <summary>Ближе этого по горизонтали — пешком, не считая: взлёт и посадка не окупятся (к мобу, к луту, к пету), м.</summary>
+    /// <summary>
+    /// Ближе этого по горизонтали (и порога «путь более, м», если он меньше) — пешком, не считая: взлёт и посадка не окупятся (к луту, к
+    /// пету), м. Дорога туда длинная (другой ярус, обрыв) — видно по пути, которым уже идём (<see cref="LongRoad"/>).
+    /// </summary>
     public const float MinDistance = 30f;
+
+    /// <summary>Цель уходит от идущего пешком (ведущий группы): порог для этого похода больше на столько — не взлетать у границы, м.</summary>
+    public const float OnFootSpare = 50f;
 
     /// <summary>Взлёт (около секунды) и торможение у цели — сверх времени пути по воздуху, с.</summary>
     public const float TakeOffSeconds = 1.5f;
@@ -39,9 +46,13 @@ public sealed class FlightChoice
     // shortcut: одна цель на мозг — два поведения, идущие к разным дальним целям по очереди, считали бы заново каждый ход; сейчас
     // поход один (ход у одного поведения до конца похода), понадобится — кэш на несколько целей
     private Position? _goal;
-    private Task<(float? Ground, float? Air)>? _estimate;
+    private Task<(float? Ground, float? Air, float? Road)>? _estimate;
     private DateTime _since;
     private DateTime _askedAt;
+    // О какой цели спрашивали в прошлый раз: движется понемногу — тот же поход
+    private Position? _asked;
+    // Поход уже идёт пешком, а цель ушла: порог — с запасом OnFootSpare
+    private bool _onFoot;
     private bool? _fly;
     private DateTime _noFlyUntil;
     // Карта, где не взлетели: сменил карту (вышел из подземелья) — запрет снят
@@ -50,8 +61,8 @@ public sealed class FlightChoice
     private (Position Goal, DateTime Until)? _refused;
 
     /// <summary>
-    /// Как идти к <paramref name="goal"/>: в воздухе — лётом; «Использовать полёт» включено, лететь можно и лётом заметно быстрее —
-    /// лётом; иначе (и пока водитель считает) — null, пешком.
+    /// Как идти к <paramref name="goal"/>: в воздухе — лётом; «Использовать полёт» включено, лететь можно и дорога длиннее порога или лётом
+    /// заметно быстрее — лётом; иначе (и пока водитель считает) — null, пешком. Решение — одно на поход.
     /// </summary>
     public AirCosts? Air(BrainContext c, Position goal)
     {
@@ -60,43 +71,72 @@ public sealed class FlightChoice
             return new AirCosts();
         if (!c.Settings.Walk.UseFlight || host.InWater == true || NoFly(c) || !Trip.CanFly(c) || Refused(c, goal))
             return null;
-        if (!Same(c, goal) && host.Position.HorizontalDistanceTo(goal) < MinDistance)
+        if (!Same(c, goal) && Near(c, goal) && !LongRoad(c, goal))
             return null;
-        if (!Track(c, goal, out var ground, out var air))
-            return null;
-        if (_fly is null)
+        if (!Track(c, goal, out var way))
+            return _fly == true ? new AirCosts() : null;
+        // Решили лететь, а цель ушла туда, куда лётного пути нет, — решить заново
+        if (_fly is null || _fly == true && way.Air is null)
         {
-            _fly = Faster(ground, air);
-            var walk = ground is { } g ? $"пешком {g:0} с" : "пешком пути нет";
-            var fly = air is { } a ? $"лётом {a + TakeOffSeconds:0} с" : "лётом пути нет";
-            c.Log.Info($"До цели в {host.Position.HorizontalDistanceTo(goal):0} м: {walk}, {fly} — {(_fly == true ? "лечу" : "иду пешком")}");
+            var from = From(c, goal);
+            _fly = Chooses(way.Ground, way.Air, way.Road, from);
+            var walk = way.Ground is { } g ? $"пешком {g:0} с ({way.Road:0} м)" : "пешком пути нет";
+            var fly = way.Air is { } a ? $"лётом {a + TakeOffSeconds:0} с" : "лётом пути нет";
+            var why = _fly == true && !Faster(way.Ground, way.Air) ? $" (дорога длиннее {from:0} м)" : "";
+            c.Log.Info($"До цели в {host.Position.HorizontalDistanceTo(goal):0} м: {walk}, {fly} — {(_fly == true ? "лечу" : "иду пешком")}{why}");
         }
         return _fly == true ? new AirCosts() : null;
     }
 
     /// <summary>
-    /// Время до <paramref name="goal"/> по оценке водителя: пешком, а с «Использовать полёт» — быстрейшее из пешком и лётом (со
-    /// взлётом). false — водитель ещё считает (спросить на следующем ходу); <paramref name="seconds"/> null — оценки нет.
+    /// Время до <paramref name="goal"/> по оценке водителя тем способом, которым перс пойдёт (<see cref="Own"/>). false — водитель ещё
+    /// считает (спросить на следующем ходу); <paramref name="seconds"/> null — оценки нет.
     /// </summary>
     /// <param name="useFlight">Как идёт тот, кто спрашивает: true — лётом, если можно (дальний поход режима летит всегда), false — только
     /// пешком; null — как велит «Использовать полёт».</param>
     public bool Seconds(BrainContext c, Position goal, out float? seconds, bool? useFlight = null)
     {
         seconds = null;
-        if (!Track(c, goal, out var ground, out var air))
+        if (!Track(c, goal, out var way))
             return c.Now - _since >= EstimateWait;
-        var byAir = Flies(c, useFlight) && air is { } a ? a + (c.World.Host.Flying == true ? 0 : TakeOffSeconds) : (float?)null;
-        seconds = ground is { } g && (byAir is null || g < byAir) ? g : byAir;
+        seconds = Own(c, goal, way, useFlight);
         return true;
     }
 
     /// <summary>
-    /// Пойдёт ли перс лётом: уже в воздухе или лететь можно (полётник, сервер умеет, не в воде, не «не взлетел» недавно) и
+    /// Время пути <paramref name="way"/> (оценка водителя до <paramref name="goal"/>) тем способом, которым перс пойдёт: в воздухе и
+    /// в дальнем походе режима — лётом, иначе — как выберет <see cref="Air"/>. null — этим способом пути нет.
+    /// </summary>
+    public float? Own(BrainContext c, Position goal, (float? Ground, float? Air, float? Road) way, bool? useFlight = null)
+    {
+        if (way.Air is not { } air || !Flies(c, useFlight) || useFlight is null && Refused(c, goal))
+            return way.Ground;
+        var fly = Always(c, useFlight) || (!Near(c, goal) || Long(c, way.Road)) && Chooses(way.Ground, air, way.Road, From(c, goal));
+        return fly ? air + (c.World.Host.Flying == true ? 0 : TakeOffSeconds) : way.Ground;
+    }
+
+    /// <summary>
+    /// Можно ли персу лётом: уже в воздухе или лететь можно (полётник, сервер умеет, не в воде, не «не взлетел» недавно) и
     /// <paramref name="useFlight"/> (null — «Использовать полёт») разрешает.
     /// </summary>
     public bool Flies(BrainContext c, bool? useFlight = null)
         => c.World.Host.Flying == true
            || (useFlight ?? c.Settings.Walk.UseFlight) && !NoFly(c) && Trip.CanFly(c) && c.World.Host.InWater != true;
+
+    /// <summary>
+    /// Для пути, который водитель не считал (от мастера, от города до цели): скорость полёта (null — только пешком) и с какой длины дороги
+    /// лётом (0 — с любой: перс в воздухе или дальний поход режима).
+    /// </summary>
+    public (float? Speed, float From) Leg(BrainContext c, bool? useFlight = null)
+        => (Flies(c, useFlight) ? c.World.Host.FlySpeed ?? new AirCosts().FlySpeed : null, Always(c, useFlight) ? 0 : c.Settings.Walk.FlyFrom);
+
+    private static bool Always(BrainContext c, bool? useFlight) => c.World.Host.Flying == true || useFlight == true;
+
+    /// <summary>
+    /// Лететь ли: лётный путь есть, и дорога пешком (<paramref name="road"/>, м) длиннее <paramref name="from"/> или лётом быстрее
+    /// (<see cref="Faster"/>).
+    /// </summary>
+    public static bool Chooses(float? ground, float? air, float? road, float from) => air is not null && (road > from || Faster(ground, air));
 
     /// <summary>Лётом (со взлётом) быстрее пешего хотя бы на <see cref="Gain"/>; пешком пути нет, а лётом есть — лететь.</summary>
     public static bool Faster(float? ground, float? air)
@@ -119,7 +159,7 @@ public sealed class FlightChoice
             || outcome.Status is ActionStatus.Confirmed or ActionStatus.Cancelled || c.World.Host.Flying == true)
             return;
         (_noFlyUntil, _noFlyMap, _fly) = (c.Now + NoFlyFor, c.World.Map?.Id, false);
-        c.Log.Warning($"Не взлетел ({outcome.Details}) — {NoFlyFor.TotalMinutes:0} мин хожу пешком");
+        c.Log.Warning($"Не взлетел ({outcome.Details}) — {(InWorld(c) ? $"{NoFlyFor.TotalMinutes:0} мин" : "до выхода отсюда")} хожу пешком");
     }
 
     /// <summary>
@@ -130,13 +170,35 @@ public sealed class FlightChoice
         => outcome is { Action: DriveAction { Options.Air: not null, Options.Land: false } refused, Status: ActionStatus.Rejected }
            && c.World.Host.Flying == true ? refused : null;
 
-    // «Не взлетел» недавно и на той же карте
-    private bool NoFly(BrainContext c) => c.Now < _noFlyUntil && c.World.Map?.Id == _noFlyMap;
+    // «Не взлетел» недавно и на той же карте; в подземелье — пока не вышли: там не летают, каждая проба — 10 с на месте
+    private bool NoFly(BrainContext c)
+        => _noFlyUntil != default && c.World.Map?.Id == _noFlyMap && (c.Now < _noFlyUntil || !InWorld(c));
 
-    public void Reset() => (_goal, _estimate, _fly, _noFlyUntil, _refused) = (null, null, null, default, null);
+    private static bool InWorld(BrainContext c) => c.World.MapFolder == MapInfo.MainWorld;
+
+    // Порог для похода, о котором решаем
+    private float From(BrainContext c, Position goal) => c.Settings.Walk.FlyFrom + (_onFoot && Same(c, goal) ? OnFootSpare : 0);
+
+    private static bool Near(BrainContext c, Position goal)
+        => c.World.Host.Position.HorizontalDistanceTo(goal) < Math.Min(MinDistance, c.Settings.Walk.FlyFrom);
+
+    // Цель рядом, а путь, которым водитель уже ведёт к ней, длиннее порога: тогда и считать полёт (своего поиска не нужно)
+    private static bool LongRoad(BrainContext c, Position goal)
+    {
+        if (c.Executor.Control.Driver?.State is not { Status: DriveStatus.Walking } state || state.Goal.HorizontalDistanceTo(goal) > SameGoal)
+            return false;
+        var road = 0f;
+        for (var i = 1; i < state.Points.Count; i++)
+            road += state.Points[i - 1].At.DistanceTo(state.Points[i].At);
+        return Long(c, road);
+    }
+
+    private static bool Long(BrainContext c, float? road) => road > Math.Max(MinDistance, c.Settings.Walk.FlyFrom);
+
+    public void Reset() => (_goal, _estimate, _fly, _noFlyUntil, _refused, _asked, _onFoot) = (null, null, null, default, null, null, false);
 
     /// <summary>Перса перенесло: время до цели от старого места не годится.</summary>
-    public void Moved() => (_goal, _estimate, _fly) = (null, null, null);
+    public void Moved() => (_goal, _estimate, _fly, _asked, _onFoot) = (null, null, null, null, false);
 
     /// <summary>К <paramref name="goal"/> полёт недавно отказал (<see cref="NoFlyFor"/>): идти пешком, летящему — сначала сесть.</summary>
     public bool Refused(BrainContext c, Position goal)
@@ -147,18 +209,23 @@ public sealed class FlightChoice
         => _goal is { } g && g.HorizontalDistanceTo(goal) <= SameGoal && c.Now - _askedAt <= Forget;
 
     // Оценка до цели: та же цель — прежняя, другая — новая у водителя. false — ещё считает
-    private bool Track(BrainContext c, Position goal, out float? ground, out float? air)
+    private bool Track(BrainContext c, Position goal, out (float? Ground, float? Air, float? Road) way)
     {
-        (ground, air) = (null, null);
+        way = default;
         if (!Same(c, goal))
-            (_goal, _estimate, _since, _fly) = (goal, c.Executor.Control.Driver?.Estimate(c.World.Host.Position, goal), c.Now, null);
-        _askedAt = c.Now;
+        {
+            // Цель ушла понемногу — поход тот же: решили лететь — летим, идём пешком — порог с запасом
+            var moved = c.Now - _askedAt <= Forget && _asked?.HorizontalDistanceTo(goal) <= SameGoal;
+            (_onFoot, _fly) = (moved && (_onFoot || _fly == false), moved && _fly == true ? true : null);
+            (_goal, _estimate, _since) = (goal, c.Executor.Control.Driver?.Estimate(c.World.Host.Position, goal), c.Now);
+        }
+        (_askedAt, _asked) = (c.Now, goal);
         if (_estimate is null)
             return true;
         if (!_estimate.IsCompleted)
             return false;
         if (_estimate.Status == TaskStatus.RanToCompletion)
-            (ground, air) = _estimate.Result;
+            way = _estimate.Result;
         return true;
     }
 }

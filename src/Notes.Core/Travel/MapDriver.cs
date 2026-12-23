@@ -104,7 +104,7 @@ public sealed class MapDriver : IDriver, IDisposable
         }
     }
 
-    public Task<(float? Ground, float? Air)> Estimate(Position from, Position to, float reach = 0) => Here.Estimate(from, to, reach);
+    public Task<(float? Ground, float? Air, float? Road)> Estimate(Position from, Position to, float reach = 0) => Here.Estimate(from, to, reach);
 
     /// <summary>Остановить водителей всех карт (поток каждого кончен).</summary>
     public void Dispose()

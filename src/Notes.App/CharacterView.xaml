@@ -1074,8 +1074,15 @@
                       ToolTip="Карта места строится при первом походе туда (до минуты). Включено — пока её нет, бот идёт напрямик. Выключено — стоит и ждёт карту, потом идёт по умному пути: напрямик он может забрести в расщелину, откуда потом не выйти" />
             <CheckBox Style="{StaticResource Switch}" Content="Обходить агр мобов везде" IsChecked="{Binding Settings.Walk.AvoidAggro}"
                       ToolTip="И к мобу, которого бить, — в обход агра других мобов. Выключено — агр обходится только в полёте, к ресурсам и по точкам маршрута" />
-            <CheckBox Style="{StaticResource Switch}" Content="Использовать полёт" IsChecked="{Binding Settings.Walk.UseFlight}"
-                      ToolTip="Задания, лут и другие походы сами выбирают: идти или лететь — что быстрее. Рядом (до 30 м) и к мобу на земле — пешком. Не вышло взлететь — 10 минут пешком. Сбор по маршруту, перелёты к фарму, ремонту и банку летают по своим настройкам" />
+            <DockPanel Style="{StaticResource SettingRow}">
+              <CheckBox Style="{StaticResource Switch}" Content="Использовать полёт" IsChecked="{Binding Settings.Walk.UseFlight}" VerticalAlignment="Center"
+                        ToolTip="Задания, лут и другие походы сами выбирают: идти или лететь. Дорога пешком длиннее указанной — лететь, короче — что быстрее. К мобу на земле — пешком. Не вышло взлететь — 10 минут пешком, в подземелье — до выхода. Сбор по маршруту, перелёты к фарму, ремонту и банку летают по своим настройкам" />
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" IsEnabled="{Binding Settings.Walk.UseFlight}"
+                          ToolTip="Дорога пешком (по карте, с обходами) длиннее этого — лететь, даже если пешком быстрее. 0 — лететь всегда, когда можно, даже к луту рядом">
+                <TextBlock Style="{StaticResource Muted}" Text="путь более, м" VerticalAlignment="Center" />
+                <TextBox Style="{StaticResource Number}" Text="{Binding Settings.Walk.FlyFrom, UpdateSourceTrigger=PropertyChanged}" />
+              </StackPanel>
+            </DockPanel>
             <CheckBox Style="{StaticResource Switch}" Content="Телепорт в дальнем пути" IsChecked="{Binding Settings.Walk.Teleport}"
                       ToolTip="Агент: до дальней цели — через мастера телепортации рядом, если он переносит заметно ближе (быстрее хотя бы на полминуты). Стоит денег; точка, куда не перенесло (не открыта), больше не просится" />
             <StackPanel Visibility="{Binding CanJumpFar, Converter={StaticResource Visible}}">

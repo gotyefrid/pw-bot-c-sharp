@@ -252,6 +252,7 @@ public sealed class BotSettings
         Follow.Leader = Follow.Leader?.Trim() ?? "";
         Follow.Distance = Clamp(Follow.Distance, FollowSettings.MinDistance, FollowSettings.MaxDistance);
         Walk.AggroMargin = Clamp(Walk.AggroMargin, 0, 30);
+        Walk.FlyFrom = Clamp(Walk.FlyFrom, 0, 9999);
         ExpDrain.MaxLevel = Clamp(ExpDrain.MaxLevel, 1, 150);
         ExpDrain.StartPercent = Clamp(ExpDrain.StartPercent, 1, 100);
         // «До» не меньше «от» — не правим молча (окно поменяло бы второе поле само), слив пишет об этом в лог
@@ -706,11 +707,15 @@ public sealed class WalkSettings : SettingsPart
 
     private bool _useFlight;
     /// <summary>
-    /// Походы мозга (задания, лут, пет…) сами выбирают: идти или лететь — что быстрее (<see cref="Brain.FlightChoice"/>). Выключено по
+    /// Походы мозга (задания, лут, пет…) сами выбирают: идти или лететь — по <see cref="FlyFrom"/>, а короче — что быстрее (<see cref="Brain.FlightChoice"/>). Выключено по
     /// умолчанию: у старых персонажей ключа нет — ходят как раньше. Обход ресурсов, сбор, перелёты к фарму, ремонту и банку летают по
     /// своим настройкам, этот переключатель их не трогает.
     /// </summary>
     public bool UseFlight { get => _useFlight; set => Set(ref _useFlight, value); }
+
+    private int _flyFrom = 100;
+    /// <summary>«путь более, м»: дорога пешком длиннее этого — лететь, даже если пешком быстрее; 0 — лететь всегда, когда можно.</summary>
+    public int FlyFrom { get => _flyFrom; set => Set(ref _flyFrom, value); }
 }
 
 /// <summary>

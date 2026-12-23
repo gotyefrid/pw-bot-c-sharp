@@ -562,7 +562,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             return false;
         }
         _takeOffFor = resource.Id;
-        var (ground, air) = estimate.Status == TaskStatus.RanToCompletion ? estimate.Result : (null, null);
+        var (ground, air, _) = estimate.Status == TaskStatus.RanToCompletion ? estimate.Result : default;
         if (air is not { } airSeconds)
             return false;
         var flying = airSeconds + TakeOffSeconds;
@@ -581,7 +581,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     // К какому ресурсу решили лететь; время пешком и лётом — для какого ресурса и задача водителя
     private uint? _flyTo;
     private uint? _estimateFor;
-    private Task<(float? Ground, float? Air)>? _estimate;
+    private Task<(float? Ground, float? Air, float? Road)>? _estimate;
 
     // Взлёт решён. Пет «на время боя» призван, а боя нет — сначала отозвать: отзыв через 3 с после взлёта отменил бы полёт
     // (05.12: перс висел 1,5–2 с). true — отзываем (ход занят); взлетит водитель на подходе

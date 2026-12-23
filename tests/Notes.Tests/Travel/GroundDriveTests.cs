@@ -1655,14 +1655,17 @@ public class DriverTests
         }, (_, _) => 0);
         using var driver = new Driver(map, Bricks.Flat(0), control, () => new DriveHost(control.At), air: air);
 
-        var (ground, flight) = driver.Estimate(new Position(0, 0, 0), new Position(51, 0, 0)).Result;
+        var (ground, flight, road) = driver.Estimate(new Position(0, 0, 0), new Position(51, 0, 0)).Result;
         Assert.Equal(10, ground!.Value, 1);
+        Assert.Equal(51, road!.Value, 1);
         Assert.InRange(flight!.Value, 51 / 5.5f - 0.5f, 51 / 5.5f + 3);
         Assert.Null(control.Last);
 
         // Пути нет — null
         map.PathTo = (_, _) => NavRoute.Fail(NavRouteStatus.NoMesh, "нет сетки", 2);
-        Assert.Null(driver.Estimate(new Position(0, 0, 0), new Position(51, 0, 0)).Result.Ground);
+        var (none, _, noRoad) = driver.Estimate(new Position(0, 0, 0), new Position(51, 0, 0)).Result;
+        Assert.Null(none);
+        Assert.Null(noRoad);
     }
 
     [Fact]

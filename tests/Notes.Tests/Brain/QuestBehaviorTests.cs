@@ -2356,9 +2356,10 @@ public class QuestBehaviorTests
     }
 
     [Fact]
-    public void UseFlightOn_FlyingNotMuchFaster_Walks()
+    public void UseFlightOn_RoadWithinLimitAndFlyingNotMuchFaster_Walks()
     {
-        // Лётом 52 + 1,5 с против 56 с пешком — выигрыш меньше 5 с: пешком
+        // Дорога не длиннее «путь более, м»; лётом 52 + 1,5 с против 56 с пешком — выигрыш меньше 5 с: пешком
+        _settings.Walk.FlyFrom = 200;
         _settings.Walk.UseFlight = true;
         AddNpc(0x80103F91, Mentor, "Наставница", 200);
         Driver.Estimates = (_, _) => (56f, 52f);

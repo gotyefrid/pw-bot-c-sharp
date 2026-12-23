@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Notes.Core.Travel;
 using Notes.Core.World;
@@ -68,8 +69,21 @@ internal sealed class FakeDriver(FakeActions actions, FakeWorld world) : IDriver
     /// <summary>Оценка задачей (ещё считается — незавершённая); null — сразу по <see cref="Estimates"/>.</summary>
     public Func<Position, Position, Task<(float? Ground, float? Air)>?>? EstimateTasks { get; set; }
 
-    public Task<(float? Ground, float? Air)> Estimate(Position from, Position to, float reach = 0)
-        => EstimateTasks?.Invoke(from, to) ?? Task.FromResult(Estimates(from, to));
+    /// <summary>Длина дороги пешком, м, когда пешком путь есть; по умолчанию — по прямой.</summary>
+    public Func<Position, Position, float> Roads { get; set; } = (from, to) => from.HorizontalDistanceTo(to);
+
+    /// <summary>Сколько раз спрашивали оценку.</summary>
+    public int Asked { get; private set; }
+
+    public Task<(float? Ground, float? Air, float? Road)> Estimate(Position from, Position to, float reach = 0)
+    {
+        Asked++;
+        return (EstimateTasks?.Invoke(from, to) ?? Task.FromResult(Estimates(from, to))).ContinueWith(
+            t => (t.Result.Ground, t.Result.Air, t.Result.Ground is null ? (float?)null : Roads(from, to)), TaskContinuationOptions.ExecuteSynchronously);
+    }
+
+    /// <summary>Путь, которым водитель ведёт текущий поход.</summary>
+    public void Route(params Position[] points) => State = State with { Points = [.. points.Select(p => new NavPoint(p, default, p.Height))] };
 
     /// <summary>Итог текущего похода (дошёл, не дойти и почему).</summary>
     public void Finish(DriveStatus status, string reason = "") => State = State with { Status = status, Reason = reason };

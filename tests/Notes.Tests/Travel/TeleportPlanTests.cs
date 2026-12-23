@@ -130,6 +130,19 @@ public class TeleportPlanTests
         Assert.InRange(fly!.Seconds, 44f, 46f);
     }
 
+    [Fact]
+    public void FlyFrom_ShoulderCountedAsItWillBeTravelled()
+    {
+        // Плечо 100 м по прямой — дорога ~140 м: бегом (6 м/с) 23,3 с, лётом 5 м/с — 21,5 с, выигрыш мал. Порог короче дороги — лётом, длиннее — бегом
+        var at = new Position(100, 0, 0);
+        Assert.Equal(21.5f, TeleportPlan.StraightLeg(Here, at, 6, 5, flyFrom: 139), 1);
+        Assert.Equal(23.3f, TeleportPlan.StraightLeg(Here, at, 6, 5, flyFrom: 141), 1);
+        // Лётом быстрее заметно — лётом и за порогом
+        Assert.Equal(11.5f, TeleportPlan.StraightLeg(Here, at, 6, 10, flyFrom: 1000), 1);
+        // Лететь нельзя — бегом
+        Assert.Equal(23.3f, TeleportPlan.StraightLeg(Here, at, 6, null, flyFrom: 0), 1);
+    }
+
     // Мастер рядом ведёт только в город на полпути; у города свой мастер — он ведёт к цели
     private static TeleportMaster[] Chain(int fee = 200) =>
     [
