@@ -106,7 +106,7 @@ public sealed class PortalJump
         var skill = walk.PortalSkill && !Off(c, JumpKind.Skill) && SkillReady(c);
         var scroll = walk.PortalScroll && !Off(c, JumpKind.Scroll) && w.TownScrolls.Count > 0;
         // Без списка открытых точек руну не тратим: закрытая не сработает
-        var open = walk.PortalRune && !Off(c, JumpKind.Rune) && w.TeleportRunes.Count > 0 ? w.OpenWaypoints : null;
+        var open = walk.PortalRune && !Off(c, JumpKind.Rune) && w.WayRunes.Count > 0 ? w.OpenWaypoints : null;
         // Откат у предмета и руны общий
         if ((scroll || open is not null) && !ItemReady(c))
             (scroll, open, later) = (false, null, _itemAt + ItemCooldown);
@@ -137,7 +137,7 @@ public sealed class PortalJump
     private static IReadOnlyList<InventoryItem> Items(BrainContext c, JumpKind kind) => kind switch
     {
         JumpKind.Scroll => c.World.TownScrolls,
-        JumpKind.Rune => c.World.TeleportRunes,
+        JumpKind.Rune => c.World.WayRunes,
         _ => [],
     };
 
@@ -213,8 +213,7 @@ public sealed class PortalJump
         }
         if (way.Kind == JumpKind.Rune)
         {
-            // Ценная — в начале списка: берём с конца
-            var rune = c.World.TeleportRunes[c.World.TeleportRunes.Count - 1];
+            var rune = c.World.WayRunes[0];
             return control => control.Calls.TeleportRune(rune, way.Point);
         }
         var skill = c.Skills.TownPortal;

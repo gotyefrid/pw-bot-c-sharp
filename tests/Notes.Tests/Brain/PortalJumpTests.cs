@@ -393,7 +393,7 @@ public sealed class PortalJumpTests
     private void Runes(int map = 1)
     {
         (_settings.Walk.PortalRune, _settings.Walk.PortalSkill) = (true, false);
-        _world.Runes.AddRange([69449, 36905]);
+        _world.WayRunes.AddRange([36905, 69449]);
         _world.Bag.Add(new InventoryItem(5, 69449, 9, 4, null, null));
         _world.Bag.Add(new InventoryItem(6, 36905, 9, 9, null, null));
         _world.Waypoints.Add(new TeleportPoint(0, 7, "У цели", new Position(4900, 0, 0), 0, map));
@@ -439,10 +439,16 @@ public sealed class PortalJumpTests
         Assert.Empty(RunesUsed);
     }
 
-    // «Следовать» берёт руну с начала списка: проверенная 69449 остаётся первой, что бы ни добавили автопути
+    // «Следовать» тратит только проверенную 69449, автопуть — её последней; два других сервера не проверены
     [Fact]
-    public void Profile_FollowStillSpendsSameRune()
-        => Assert.Equal(69449u, new ProfileCatalog().Load("comeback146").Data.Packets.TeleportRunes[0]);
+    public void Profile_FollowSpendsOnlyItsRune_WaySpendsItLast()
+    {
+        var packets = new ProfileCatalog().Load("comeback146").Data.Packets;
+        Assert.Equal([69449u], packets.TeleportRunes);
+        Assert.Equal((59410u, 69449u), (packets.WayRunes[0], packets.WayRunes.Last()));
+        foreach (var other in new[] { "comeback136", "pwclassic136" })
+            Assert.Empty(new ProfileCatalog().Load(other).Data.Packets.WayRunes);
+    }
 
     [Fact]
     public void RuneAndScroll_ShareCooldown()

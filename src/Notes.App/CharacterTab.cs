@@ -1065,9 +1065,9 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     public int TownScrollsLeft { get => _townScrollsLeft; private set => SetProperty(ref _townScrollsLeft, value); }
     private int _townScrollsLeft;
 
-    /// <summary>Сколько рун переноса в сумке.</summary>
-    public int TeleportRunesLeft { get => _teleportRunesLeft; private set => SetProperty(ref _teleportRunesLeft, value); }
-    private int _teleportRunesLeft;
+    /// <summary>Сколько рун переноса в сумке (тех, что тратит автопуть).</summary>
+    public int WayRunesLeft { get => _wayRunesLeft; private set => SetProperty(ref _wayRunesLeft, value); }
+    private int _wayRunesLeft;
 
     /// <summary>
     /// Любая правка настройки (привязкой — сообщают сами настройки, из кода — так же или явным вызовом): через 0,5 с после
@@ -1537,7 +1537,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         else if (_connection.Bot is null)
             _connection.Requests.Quests = false;
         TownScrollsLeft = w.TownScrolls.Sum(i => i.Count);
-        TeleportRunesLeft = w.TeleportRunes.Sum(i => i.Count);
+        WayRunesLeft = w.WayRunes.Sum(i => i.Count);
         Pets.Observe(w);
         Potions.Observe(w, _connection.Bot?.Brain.Part<IPotionFallback>());
         Develop.Observe(w);

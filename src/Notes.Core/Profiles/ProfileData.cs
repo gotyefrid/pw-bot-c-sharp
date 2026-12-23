@@ -241,8 +241,11 @@ public sealed class PacketFormats
     /// <summary>Команда «использовать предмет с параметром» (руна переноса — номер точки). 0 — не найдено.</summary>
     public uint UseItemWithArg { get; init; }
 
-    /// <summary>Руны переноса (tid): «Следовать» берёт с начала списка, автопуть — с конца (самую ценную — последней). Пусто — нет.</summary>
+    /// <summary>Руны переноса (tid) — порядок: какую брать первой (обычная раньше идеальной). Пусто — нет.</summary>
     public List<uint> TeleportRunes { get; init; } = new();
+
+    /// <summary>Руны, которые тратит автопуть в дальнем пути (tid), дешёвая первой; пусто — не тратит.</summary>
+    public List<uint> WayRunes { get; init; } = new();
 
     /// <summary>Какие предметы — «Портал в город» (tid), по порядку, в котором тратить; пусто — не знаем.</summary>
     public List<uint> TownScrolls { get; init; } = new();
