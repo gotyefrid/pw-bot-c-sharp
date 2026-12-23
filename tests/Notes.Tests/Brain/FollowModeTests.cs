@@ -486,6 +486,24 @@ public class FollowModeTests
         Assert.Equal([$"apply {Portal} 0"], _actions.Calls);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Portal_WaitsWholeCast_ButNotOneThatNeverStarted(bool starts)
+    {
+        _me.AddSkill(Portal);
+        _leader.CastingSkillId = Portal;
+        Tick();
+        _me.CastingSkillId = starts ? Portal : 0;
+
+        // Подготовка 10 с — дольше прежних 5 с ожидания: своё действие ждёт до конца
+        for (var i = 0; i < 40; i++)
+            Tick();
+
+        Assert.Equal(starts, ((BotBrain)Brain).Pending.OfType<SkillAction>().Any());
+        Assert.Single(_actions.Calls, c => c == $"apply {Portal} 0");
+    }
+
     [Fact]
     public void LeaderCastsPortal_MineOnCooldown_Stays()
     {
