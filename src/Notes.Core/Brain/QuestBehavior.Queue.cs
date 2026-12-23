@@ -151,17 +151,19 @@ public sealed partial class QuestBehavior
         var notes = new Dictionary<int, string>();
         var state = queue.State;
         _queueHadRows |= state.Rows.Count > 0;
+        var prepared = PreparedLinks(c);
         for (var i = 0; i < state.Rows.Count; i++)
         {
             var row = state.Rows[i];
-            var path = row.Chain && chains is not null ? chains.Path(row.Id, w.Host.Class, chosen) : null;
+            var variants = prepared?.Invoke(row.Id);
+            var path = variants is null && row.Chain && chains is not null ? chains.Path(row.Id, w.Host.Class, chosen) : null;
             // В группе у задания «только это» номера звеньев — по цепочке до него; игра не даёт его без предыдущих (или одно из них
             // уже взято) — дотягивают через них
             var before = group.Length > 0 && !row.Chain && chains is not null ? QuestQueue.Before(chains, row.Id, w.Host.Class, chosen) : null;
-            var order = (path?.Links ?? before ?? [row.Id]).ToList();
+            var order = (variants ?? path?.Links ?? before ?? [row.Id]).ToList();
             var behind = before is not null && (_refusedCodes.TryGetValue(row.Id, out var no) && no == NotYet || before.Any(id => id != row.Id && taken.Contains(id)));
             var pending = new List<int>();
-            var chain = path?.Links ?? (behind ? before! : [row.Id]);
+            var chain = variants ?? path?.Links ?? (behind ? before! : [row.Id]);
             links.UnionWith(order);
             // В группе звено не моего класса (и то, что даётся только после него) — не моё: делают другие, я помогаю
             var mine = chain.Where(l => !done.Contains(l) && (group.Length == 0 || taken.Contains(l) || w.AvailableQuests?.Any(q => q.Id == l) == true
@@ -171,7 +173,7 @@ public sealed partial class QuestBehavior
                 if (never.Contains(id))
                     break;
                 // Звено в другой локации или в «не брать» обрывает цепочку; само задание строки игрок выбрал сам — делаем всегда
-                if (id != row.Id && !taken.Contains(id) && LinkStop(c, id) is { } why)
+                if (variants is null && id != row.Id && !taken.Contains(id) && LinkStop(c, id) is { } why)
                 {
                     notes[row.Id] = $"дальше {why} — добавьте это звено отдельной строкой";
                     break;
@@ -448,11 +450,19 @@ public sealed partial class QuestBehavior
         var planned = plan.Steps.Select(s => QueueLink(c, s.Quest)).OfType<int>().ToHashSet();
         foreach (var (row, path, pending) in run.Rows.Where(r => r.Pending.Count > 0 && !notes.ContainsKey(r.Row.Id)))
         {
-            if (pending.Any(planned.Contains))
+            var quest = PreparedOf(c, row.Id);
+            if (pending.Any(id => planned.Contains(id) && !(quest is not null && run.Queue.IsStuck(id, c.Now))))
                 continue;
-            var id = pending[0];
+            // У подготовленного квеста звенья независимы (уровень прошлый и нынешний): почему ждёт каждое
+            notes[row.Id] = quest is not null && pending.Count > 1
+                ? string.Join("; ", pending.Select(id => $"{quest.LevelOf(id)} ур. — {Why(id, path)}")) : Why(pending[0], path);
+        }
+        run.Queue.Notes = notes;
+
+        string Why(int id, QuestChain? path)
+        {
             var code = _refusedCodes.TryGetValue(id, out var refused) ? refused : (uint?)null;
-            notes[row.Id] = _preparedWhy.TryGetValue(id, out var lack) ? lack
+            return _preparedWhy.TryGetValue(id, out var lack) ? lack
                 : run.Queue.Stuck.TryGetValue(id, out var stuck) && run.Queue.IsStuck(id, c.Now) ? $"застряло: {stuck.Why}"
                 : c.World.Quests?.Any(q => q.Id == id) == true ? $"{LinkTitle(id)} взято — жду"
                 : code is 4 or 5 ? $"{LinkTitle(id)}: {QuestRefusals.Text(code.Value, Card(id))} — сдайте готовое: бот сдаёт только из очереди, добавьте готовые задания в очередь"
@@ -461,7 +471,6 @@ public sealed partial class QuestBehavior
                 : code is 15 ? $"{LinkTitle(id)}: {QuestRefusals.Text(15, Card(id))}"
                 : $"{LinkTitle(id)} придёт само после прошлого звена";
         }
-        run.Queue.Notes = notes;
     }
 
     // По очереди делать нечего: застрявшее ждёт повтора по времени или взятое засчитается само — ждём; иначе стоп с итогом. Сразу
@@ -580,7 +589,7 @@ public sealed partial class QuestBehavior
     private int GatherQueue(BrainContext c, IReadOnlyList<QuestInfo> quests)
     {
         var queue = _queueRun!.Queue;
-        var added = QuestAutoFill.Gather(queue, CollectMine(c, quests), QuestQueue.LinksOf(_guide.Chains?.Invoke(), c.World.Host.Class, _chosen), LinkTitle, c.Now);
+        var added = QuestAutoFill.Gather(queue, CollectMine(c, quests), QuestQueue.LinksOf(_guide.Chains?.Invoke(), c.World.Host.Class, _chosen, PreparedLinks(c)), LinkTitle, c.Now);
         c.Log.Info($"Очередь: {QuestAutoFill.Text(queue.Gathered!)}");
         return added;
     }
@@ -608,7 +617,7 @@ public sealed partial class QuestBehavior
         var chains = _guide.Chains?.Invoke();
         return QuestAutoFill.Collect(new GatherFacts(w, quests, offers, Card,
             (card, at) => QuestPlaces.Of(card, _guide.Points, mines, at, w.MapFolder, w.Host.Level), c.Settings.Quests, WhereOf, queue, chains, _chosen)
-            { Reached = _reached });
+            { Reached = _reached, Prepared = GroupKey(c).Length > 0 ? [] : _guide.Prepared });
     }
 
     private void QueueReset()

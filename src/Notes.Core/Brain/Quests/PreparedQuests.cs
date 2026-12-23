@@ -109,10 +109,23 @@ public sealed class PreparedQuests
 
     /// <summary>
     /// Какие номера делать, по порядку: сначала взятые (<see cref="Taken"/>, любого уровня — повысил уровень, а старый висит), потом — для
-    /// уровня <paramref name="level"/>. Даст ли игра второй, пока взят первый, решает её проверка «можно взять».
+    /// уровня <paramref name="level"/>. Даст ли игра второй, пока взят первый, решает её проверка «можно взять». Уровень вне каталога и
+    /// ничего не взято — крайний вариант: почему его не взять, скажет игра.
     /// </summary>
     public static IReadOnlyList<int> Todo(PreparedQuest quest, IReadOnlyList<QuestInfo>? journal, int level)
-        => Taken(quest, journal).Concat(quest.VariantAt(level)?.IdAt(level) is { } id ? [id] : []).Distinct().ToList();
+    {
+        var taken = Taken(quest, journal);
+        if (quest.VariantAt(level)?.IdAt(level) is { } now)
+            return taken.Append(now).Distinct().ToList();
+        return taken.Count > 0 ? taken : [level < quest.Variants.Min(v => v.From) ? quest.Ids.First() : quest.Ids.Last()];
+    }
+
+    /// <summary>
+    /// Звенья строки очереди у подготовленных квестов <paramref name="quests"/> (<see cref="QuestQueue.LinksOf(QuestChains?, int?, ICollection{int}, Func{int, IReadOnlyList{int}?}?)"/>):
+    /// какой бы номер ни добавили, строка — весь квест (<see cref="Todo"/>). Задание не из каталога — null.
+    /// </summary>
+    public static Func<int, IReadOnlyList<int>?> Links(IReadOnlyList<PreparedQuest> quests, IReadOnlyList<QuestInfo>? journal, int level)
+        => id => quests.FirstOrDefault(q => q.VariantOf(id) is not null) is { } quest ? Todo(quest, journal, level) : null;
 
     /// <summary>Какие варианты взяты сейчас (сами или подзадание в журнале), по порядку уровней.</summary>
     public static IReadOnlyList<int> Taken(PreparedQuest quest, IReadOnlyList<QuestInfo>? journal)

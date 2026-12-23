@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Brain;
 using Notes.Core.Brain.Quests;
+using Notes.Core.Control;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
@@ -47,9 +48,9 @@ public class PreparedQuestsTests
     }
 
     [Theory]
-    [InlineData(29)]
-    [InlineData(100)]
-    public void Pick_OutOfLevels_None(int level) => Assert.Null(Pick(Jade, [], level));
+    [InlineData(29, 7320)]
+    [InlineData(100, 7518)]
+    public void Pick_OutOfLevels_NearestVariant(int level, int id) => Assert.Equal(id, Pick(Jade, [], level));
 
     [Fact]
     public void Pick_TakenWins_EvenAfterLevelUp()
@@ -76,6 +77,24 @@ public class PreparedQuestsTests
         Assert.Equal([7458], PreparedQuests.Todo(Jade, journal, 100));
         Assert.True(PreparedQuests.Asks(Jade, 7458, journal));
         Assert.False(PreparedQuests.Asks(Jade, 7464, journal));
+    }
+
+    // Строка — весь квест: какой номер ни добавь, звенья — взятый и нынешнего уровня; второй раз не добавить
+    [Fact]
+    public void Row_IsWholeQuest_AnyNumberIsTheSameRow()
+    {
+        QuestInfo[] journal = [new QuestInfo(7446, "Безумный камень", 0, QuestGoals.Parts, 0, [], [])];
+        var links = QuestQueue.LinksOf(null, null, [], PreparedQuests.Links([Jade], journal, 81));
+
+        Assert.Equal([7446, 7464], links(new QuestQueueRow(7320, false)));
+        Assert.Equal([1179], links(new QuestQueueRow(1179, false)));
+
+        var queue = new QuestQueue();
+        queue.Add(1179, false, links, id => $"{id}");
+        queue.Add(7342, false, links, id => $"{id}");
+        Assert.Contains("уже в очереди: строка 2 (7342)", Assert.Throws<ControlException>(() => queue.Add(7518, false, links, id => $"{id}")).Message);
+        Assert.Contains("Первым", queue.MakeFirst(7464, false, links, id => $"{id}"));
+        Assert.Equal([7342, 1179], queue.State.Rows.Select(r => r.Id));
     }
 
     [Fact]

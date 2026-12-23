@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Brain;
+using Notes.Core.Brain.Quests;
+using Notes.Core.GameFiles;
 using Notes.Core.Settings;
 using Notes.Core.World;
 using Xunit;
@@ -83,6 +85,32 @@ public class QuestAutoFillTests
         Assert.Equal("Собрать нечего; не взяты: развилка — выбираете вы — 2", QuestAutoFill.Text(new QuestGather(DateTime.UtcNow, 0, fill.Skipped)));
         // Игрок взял ветку 2 — выбор сделан: она в очереди
         Assert.Contains(QuestAutoFill.Collect(Facts(Q(2))).Rows, r => r.Id == 2);
+    }
+
+    // «Яшма»: взят вариант 79 ур., игра даёт и 81 — строка одна и не цепочка; мест у камней в справочнике нет — «место неизвестно» не ставим
+    [Fact]
+    public void Prepared_quest_is_one_row_with_known_place()
+    {
+        var jade = PreparedQuests.Embedded.For("comeback146").Single();
+        const int old = 7458, now = 7464, giver = 12970, trader = 4447;
+        QuestInfo Top(int id) => new(id, "Безумный камень", 0, QuestGoals.Parts, 0, [], []) { GiverNpc = giver };
+        QuestInfo Give(int id) => new(id + 1, "Отдать", id, QuestGoals.Collect, trader, [], jade.VariantOf(id)!.Items.Select(t => new QuestTarget(t, 1, null)).ToList());
+        QuestCard? Card(int id) => id is old or now ? new QuestCard(Top(id)) { ByNpc = true, Parts = [Give(id)] }
+            : id is old + 1 or now + 1 ? new QuestCard(Give(id - 1)) { ByNpc = true } : null;
+        var points = new GuidePoints(new Dictionary<int, List<Position>> { [giver] = [new Position(80, 0, 0)], [trader] = [new Position(60, 0, 0)] });
+        GatherFacts Facts(QuestQueue queue, params QuestInfo[] taken) => new(new Notes.Tests.Fakes.FakeWorld { Level = 81, Quests = [.. taken] }.Snapshot(), taken, [Top(now)],
+            Card, (card, at) => QuestPlaces.Of(card, points, MineSources.Empty, at), new QuestSettings { SkipNames = [] },
+            id => Card(id) is { } c ? QuestPlaces.Where(c, Card, points, MineSources.Empty) : null, queue, null, new HashSet<int>(taken.Select(t => t.Id)))
+            { Prepared = [jade] };
+
+        Assert.Equal([new QuestQueueRow(now, false)], QuestAutoFill.Collect(Facts(new QuestQueue())).Rows);
+        var both = QuestAutoFill.Collect(Facts(new QuestQueue(), Top(old), Give(old)));
+        Assert.Equal([new QuestQueueRow(old, false)], both.Rows);
+        Assert.Empty(both.Skipped);
+        // Уже в очереди номером другого уровня
+        var queued = new QuestQueue();
+        queued.Add(7320, false, r => [r.Id], i => $"{i}");
+        Assert.Empty(QuestAutoFill.Collect(Facts(queued)).Rows);
     }
 
     // Повторная покупка («Рейс» после полёта) — не сама: ни цепочкой, ни отдельной строкой; уже взятая — как любое взятое

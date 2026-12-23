@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Notes.Core.Settings;
 using Newtonsoft.Json.Linq;
 using Notes.Core.Brain;
+using Notes.Core.Brain.Quests;
 using Notes.Core.Control;
 using Notes.Core.Logging;
 using Notes.Core.World;
@@ -26,6 +27,12 @@ internal static class QuestQueueCommands
         var conn = tab.Connection;
         var world = conn?.LastWorld;
         var chains = conn?.Chains();
+        var group = tab.GroupId;
+        // Подготовленный квест: строка одна на все уровни, цепочкой он не бывает. В группе — как обычное задание
+        var ready = group != 0 || conn is null ? [] : conn.Prepared;
+        var prepared = PreparedQuests.Links(ready, world?.Quests, world?.Host.Level ?? 0);
+        if (request["id"] is JValue { Type: JTokenType.Integer } number && prepared((int)number) is not null)
+            (request = (JObject)request.DeepClone())["chain"] = false;
         var asked = (string?)(request["do"] as JValue) == "add" && (bool?)(request["chain"] as JValue) != false;
         if (asked && chains is null && conn?.ChainsKnown == true)
             throw new ControlException("Цепочки заданий ещё читаются — повторите через пару секунд");
@@ -33,7 +40,6 @@ internal static class QuestQueueCommands
 
         // Есть в игре: карточка или полная таблица (задания, которые выдаёт сервер, карточкой по номеру не находятся)
         bool Known(int id) => conn?.QuestCard(id) is not null || chains?.Exists(id) == true;
-        var group = tab.GroupId;
         var queue = group != 0 ? QuestQueues.Shared.OfGroup(group.ToString()) : QuestQueues.Shared.OfCharacter(tab.Remembered.Server, nick);
         // Кто собирает: персонаж или все участники группы с подключённым клиентом (правила — копии: окно их правит)
         var members = (group != 0 ? tab.AllTabs().Where(t => t.GroupId == group) : [tab])
@@ -43,7 +49,7 @@ internal static class QuestQueueCommands
         // Звенья строк — у группы всех участников; сделанный выбор — сданные вместе с взятыми
         static (int? Class, ICollection<int> Chosen) Side(WorldState? w)
             => (w?.Host.Class, (w?.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id).Concat((w?.Quests ?? []).Select(q => q.Id)).ToHashSet());
-        var links = QuestQueue.LinksOf(chains, members.Select(m => m.World).Where(w => w != world).Prepend(world).Select(Side).ToList());
+        var links = QuestQueue.LinksOf(chains, members.Select(m => m.World).Where(w => w != world).Prepend(world).Select(Side).ToList(), prepared);
         var scope = group != 0 ? Notes.Core.Brain.Team.TeamScopes.Valid(tab.GroupService.Book.ById(group)?.Scope ?? default) : default;
 
         // «Собрать автоматически»: план по взятым и «Доступным» игры (из потока окна игру не зовём) — в фоне, окно не замирает; строки
@@ -64,7 +70,7 @@ internal static class QuestQueueCommands
                         var (c, w) = (m.Conn!, m.World!);
                         var done = (w.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id).Concat(w.Quests!.Select(q => q.Id)).ToHashSet();
                         return new MemberFill(m.Nick, w.Host.Level, QuestAutoFill.Collect(new GatherFacts(w, w.Quests!, w.AvailableQuests ?? [], c.QuestCard,
-                            c.QuestPlaces, m.Rules, id => c.QuestCard(id) is { } card ? c.Where(card) : null, queue, c.Chains(), done)));
+                            c.QuestPlaces, m.Rules, id => c.QuestCard(id) is { } card ? c.Where(card) : null, queue, c.Chains(), done) { Prepared = ready }));
                     }).ToList();
                     var fill = group != 0 ? QuestAutoFill.Merge(fills, scope, conn.QuestCard) : fills[0].Fill;
                     QuestAutoFill.Gather(queue, fill, links, Title, DateTime.UtcNow);

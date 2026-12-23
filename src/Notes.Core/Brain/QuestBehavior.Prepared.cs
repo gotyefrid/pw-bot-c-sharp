@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Brain.Quests;
@@ -15,6 +16,10 @@ public sealed partial class QuestBehavior
 
     private PreparedQuest? PreparedOf(BrainContext c, int id)
         => GroupKey(c).Length > 0 ? null : _guide.Prepared.FirstOrDefault(q => q.VariantOf(id) is not null);
+
+    // Звенья строк подготовленных квестов сейчас; в группе — как обычные задания
+    private Func<int, IReadOnlyList<int>?>? PreparedLinks(BrainContext c)
+        => GroupKey(c).Length > 0 ? null : PreparedQuests.Links(_guide.Prepared, c.World.Quests, c.World.Host.Level);
 
     // Варианты, которые видели взятыми в этот запуск: сданный заново в очередь не ставим
     private readonly HashSet<int> _preparedTaken = [];

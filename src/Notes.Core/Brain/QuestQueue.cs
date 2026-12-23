@@ -154,7 +154,8 @@ public sealed class QuestQueue
             var have = rows.SelectMany(links).ToHashSet();
             if (mine.All(have.Contains))
             {
-                var at = rows.Select((r, i) => (r, i)).First(x => links(x.r).Contains(id));
+                // Подготовленный квест добавляют и номером другого уровня: в звеньях его нет, но это та же строка
+                var at = rows.Select((r, i) => (r, i)).OrderBy(x => links(x.r).Contains(id) ? 0 : 1).First(x => links(x.r).Any(l => l == id || mine.Contains(l)));
                 throw new ControlException($"{title(id)} уже в очереди: строка {at.i + 1} ({title(at.r.Id)})");
             }
             var eaten = rows.Where(r => links(r).All(mine.Contains)).ToList();
@@ -320,17 +321,20 @@ public sealed class QuestQueue
     /// <summary>
     /// Звенья строки сейчас: «вся цепочка» — по <see cref="QuestChains.Path"/> для класса <paramref name="cls"/> и сделанного выбора
     /// <paramref name="chosen"/> (сданные вместе с взятыми: иначе строка от задания, чей источник взят, а не сдан, ждала бы вечно);
-    /// «только этот» или цепочек на сервере нет — само задание.
+    /// «только этот» или цепочек на сервере нет — само задание. Подготовленный квест — по уровню и взятым
+    /// (<paramref name="prepared"/>: <see cref="PreparedQuests.Links"/>), в любой его строке.
     /// </summary>
-    public static Func<QuestQueueRow, IReadOnlyList<int>> LinksOf(QuestChains? chains, int? cls, ICollection<int> chosen)
-        => row => row.Chain && chains is not null ? chains.Path(row.Id, cls, chosen).Links : [row.Id];
+    public static Func<QuestQueueRow, IReadOnlyList<int>> LinksOf(QuestChains? chains, int? cls, ICollection<int> chosen,
+        Func<int, IReadOnlyList<int>?>? prepared = null)
+        => row => prepared?.Invoke(row.Id) ?? (row.Chain && chains is not null ? chains.Path(row.Id, cls, chosen).Links : [row.Id]);
 
     /// <summary>
     /// Звенья строки у группы: у классового задания цепочка у каждого класса своя — все вместе, сначала первого из
     /// <paramref name="members"/> (персонаж страницы).
     /// </summary>
-    public static Func<QuestQueueRow, IReadOnlyList<int>> LinksOf(QuestChains? chains, IReadOnlyList<(int? Class, ICollection<int> Chosen)> members)
-        => row => members.SelectMany(m => LinksOf(chains, m.Class, m.Chosen)(row)).Distinct().ToList();
+    public static Func<QuestQueueRow, IReadOnlyList<int>> LinksOf(QuestChains? chains, IReadOnlyList<(int? Class, ICollection<int> Chosen)> members,
+        Func<int, IReadOnlyList<int>?>? prepared = null)
+        => row => prepared?.Invoke(row.Id) ?? members.SelectMany(m => LinksOf(chains, m.Class, m.Chosen)(row)).Distinct().ToList();
 
     /// <summary>
     /// Звенья строки «только это» в группе: предыдущие задания по цепочке и само оно (отставшего, у кого их нет, дотягивают через них);

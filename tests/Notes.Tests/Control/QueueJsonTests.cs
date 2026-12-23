@@ -49,6 +49,26 @@ public class QueueJsonTests
         Assert.Null(row["links"]);
     }
 
+    // Подготовленный квест: в строке — взятый вариант и вариант нынешнего уровня, хоть добавляли другой номер; оба — не «вне очереди»
+    [Fact]
+    public void Prepared_row_shows_taken_and_current_variant()
+    {
+        Add(30, chain: false);
+        _taken.Add(10);
+        _offered.Add(20);
+        var facts = Facts() with { Prepared = id => id is 10 or 20 or 30 ? [10, 20] : null };
+
+        var row = (JObject)QueueJson.Build(facts, [30])["rows"]![0]!;
+
+        Assert.Equal([10, 20], row["links"]!.Select(l => (int)l["id"]!));
+        Assert.Equal((1, 2, "queued"), ((int)row["n"]!, (int)row["of"]!, (string?)row["state"]));
+        Assert.StartsWith("«Задание 10»", (string?)row["why"]);
+        Assert.False((bool)row["chain"]!);
+        Assert.Empty(QueueJson.Outside(facts, [_cards[20].Quest], [_cards[10].Quest]).Available);
+        // Старый сдан — дальше нынешний, если игра его ещё не дала
+        Assert.Equal(20, QueueJson.CurrentLink(facts with { Done = new HashSet<int> { 10 }, Taken = new HashSet<int>() }, _queue.State.Rows[0]));
+    }
+
     [Fact]
     public void Open_row_lists_links_with_states()
     {

@@ -67,6 +67,9 @@ public sealed record QueueFacts(QuestQueue Queue, QuestChains? Chains, int? Clas
         return true;
     }
 
+    /// <summary>Звенья строк подготовленных квестов (<see cref="Brain.Quests.PreparedQuests.Links"/>); null — все строки обычные.</summary>
+    public Func<int, IReadOnlyList<int>?>? Prepared { get; init; }
+
     /// <summary>Проваленные (отметка в списке сданных) — для клетки «провалено».</summary>
     public ISet<int> Failed { get; init; } = new HashSet<int>();
 
@@ -122,7 +125,7 @@ public static class QueueJson
     public static QueueCell Status(QueueFacts f, QuestQueueRow row, IReadOnlyDictionary<int, uint>? refused = null, int groupLink = 0)
     {
         var path = PathOf(f, row);
-        var links = path?.Links ?? [row.Id];
+        var links = LinksOf(f, row);
         // Своих звеньев не осталось, а чужие есть (не его класс или даются только после таких) — помогает
         if (links.Any(id => !f.Done.Contains(id)) && !links.Any(id => !f.Done.Contains(id) && Mine(f, id)))
             return new QueueCell("help", "не его класс", "", "не его класс — помогает");
@@ -212,7 +215,7 @@ public static class QueueJson
     /// </summary>
     public static (int Index, int Count)? LinkIndex(QueueFacts f, QuestQueueRow row)
     {
-        var links = (PathOf(f, row)?.Links ?? [row.Id]).ToList();
+        var links = LinksOf(f, row).ToList();
         var at = links.FindIndex(id => !f.Done.Contains(id) && Mine(f, id));
         return at < 0 ? null : (at, links.Count);
     }
@@ -238,7 +241,7 @@ public static class QueueJson
 
     /// <summary>Звено строки, на котором персонаж (первое своё несделанное); таких нет — 0.</summary>
     public static int CurrentLink(QueueFacts f, QuestQueueRow row)
-        => (PathOf(f, row)?.Links ?? [row.Id]).FirstOrDefault(id => !f.Done.Contains(id) && Mine(f, id));
+        => LinksOf(f, row).FirstOrDefault(id => !f.Done.Contains(id) && Mine(f, id));
 
     /// <summary>Первые несделанные звенья строк очереди у персонажа (<paramref name="f"/> — его факты), кроме взятых: их спросить у игры «можно взять».</summary>
     public static IReadOnlyList<int> FirstLinks(QueueFacts f)
@@ -259,12 +262,15 @@ public static class QueueJson
 
     /// <summary>Звенья строки по сданному и взятому — как у бота.</summary>
     public static QuestChain? PathOf(QueueFacts f, QuestQueueRow row)
-        => row.Chain && f.Chains is { } chains ? chains.Path(row.Id, f.Class, new HashSet<int>(f.Done.Concat(f.Taken))) : null;
+        => f.Prepared?.Invoke(row.Id) is null && row.Chain && f.Chains is { } chains ? chains.Path(row.Id, f.Class, new HashSet<int>(f.Done.Concat(f.Taken))) : null;
+
+    // Все звенья строки: подготовленный квест — по уровню и взятым, цепочка — по пути, иначе само задание
+    private static IReadOnlyList<int> LinksOf(QueueFacts f, QuestQueueRow row) => f.Prepared?.Invoke(row.Id) ?? PathOf(f, row)?.Links ?? [row.Id];
 
     private static JObject Row(QueueFacts f, QuestQueueRow row, int index, bool open)
     {
         var path = PathOf(f, row);
-        var links = path?.Links ?? [row.Id];
+        var links = LinksOf(f, row);
         // Обрыв цепочки: звено в другой локации или в «не брать» (кроме самого задания строки и взятого)
         var cut = links.Select((id, i) => (id, i)).FirstOrDefault(x => x.id != row.Id && !f.Done.Contains(x.id) && !f.Taken.Contains(x.id) && Stop(f, x.id) is not null);
         var cutAt = cut.id == 0 ? links.Count : cut.i;
@@ -344,7 +350,8 @@ public static class QueueJson
 
     // Звено обрывает цепочку: в «не брать» или в другой локации
     private static string? Stop(QueueFacts f, int id)
-        => f.Card(id) is { } card && f.Never(card.Quest.Name) ? $"{Title(f, id)} в «не брать»"
+        => f.Prepared?.Invoke(id) is not null ? null
+            : f.Card(id) is { } card && f.Never(card.Quest.Name) ? $"{Title(f, id)} в «не брать»"
             : f.Elsewhere(id) is { } where ? $"{Title(f, id)} в другой локации ({where})"
             : null;
 
@@ -357,7 +364,7 @@ public static class QueueJson
         var rowOf = new Dictionary<int, int>();
         var rows = f.Queue.State.Rows;
         for (var i = rows.Count - 1; i >= 0; i--)
-            foreach (var id in PathOf(f, rows[i])?.Links ?? [rows[i].Id])
+            foreach (var id in LinksOf(f, rows[i]))
                 rowOf[id] = i;
         int? Row(QuestInfo q) => rowOf.TryGetValue(q.Id, out var r) || q.ParentId != 0 && rowOf.TryGetValue(q.ParentId, out r) ? r : null;
         if (steps.Select(s => Row(s.Quest)).Where(r => r is not null).Min() is not { } main)
@@ -381,7 +388,7 @@ public static class QueueJson
     {
         var all = (mates ?? []).Select(m => (m.Facts, m.Available)).Prepend((Facts: f, Available: available)).ToList();
         // Звенья строк — у каждого участника свои: по цепочке чужого класса у персонажа страницы продолжения нет
-        var inQueue = all.SelectMany(x => f.Queue.State.Rows.SelectMany(r => PathOf(x.Facts, r)?.Links ?? [r.Id])).ToHashSet();
+        var inQueue = all.SelectMany(x => f.Queue.State.Rows.SelectMany(r => LinksOf(x.Facts, r))).ToHashSet();
         // Взятое готово к сдаче: ход цели «готов…» или «поговорить» (считать нечего)
         static bool Ready(QueueFacts g, QuestInfo q) => g.Ready(q.Id) || g.Progress?.Invoke(q.Id) is null && q.Goal == QuestGoals.Talk;
         // Место в цепочке — по тому, у кого задание есть: у классового для чужого класса цепочка другая

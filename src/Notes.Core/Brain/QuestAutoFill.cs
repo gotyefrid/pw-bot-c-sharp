@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Notes.Core.Brain.Quests;
 using Notes.Core.Brain.Team;
 using Notes.Core.Control;
 using Notes.Core.Settings;
@@ -23,6 +24,9 @@ public sealed record GatherFacts(WorldState World, IReadOnlyList<QuestInfo> Take
     Func<QuestCard, Position, IReadOnlyList<QuestPlace>> Places, QuestSettings Rules, Func<int, QuestWhere?> Where, QuestQueue Queue,
     QuestChains? Chains, ICollection<int> Chosen)
 {
+    /// <summary>Подготовленные квесты: строка одна на все уровни (<see cref="PreparedQuests.Links"/>).</summary>
+    public IReadOnlyList<PreparedQuest> Prepared { get; init; } = [];
+
     /// <summary>«Дойти до места», где уже побывали (у бота); страница — null.</summary>
     public ICollection<int>? Reached { get; init; }
 }
@@ -57,7 +61,8 @@ public static class QuestAutoFill
         var w = f.World;
         var offers = f.Offers.Where(q => q.GiverNpc != 0 && f.Taken.All(t => t.Id != q.Id)).GroupBy(q => q.Id).Select(g => g.First()).ToList();
         var plan = QuestPlanner.Plan(w, f.Taken, offers, f.Card, f.Places, w.Host.Position, f.Reached);
-        var links = QuestQueue.LinksOf(f.Chains, w.Host.Class, f.Chosen);
+        var prepared = PreparedQuests.Links(f.Prepared, f.Taken, w.Host.Level);
+        var links = QuestQueue.LinksOf(f.Chains, w.Host.Class, f.Chosen, prepared);
         IReadOnlyList<int> ChainOf(int id) => links(new QuestQueueRow(id, true));
         string Title(int id) => f.Card(id)?.Quest is { } q ? QuestPlanner.Title(q) : $"задание {id}";
         string? Fork(QuestInfo q)
@@ -65,7 +70,7 @@ public static class QuestAutoFill
                     .FirstOrDefault(b => b is not null) is { } branches
                 ? $"развилка — выбираете вы: {string.Join(" или ", branches.Select(Title))}"
                 : null;
-        return Fill(plan,
+        var fill = Fill(plan,
             q => Why(q, f.Rules, f.Where(q.Id), f.Queue.Stuck.TryGetValue(q.Id, out var stuck) && stuck.Until is null)
                  ?? (f.Taken.Any(t => t.Id == q.Id) ? null
                      : f.Chains?.Repurchase(q.Id) == true ? "повторная покупка за деньги"
@@ -73,6 +78,8 @@ public static class QuestAutoFill
                      : f.Card(q.Id) is { DoneByTaking: true, CanRedo: true } ? "выполняется при взятии, повторяемое — добавьте сами" : null)
                  ?? Fork(q),
             ChainOf, f.Queue.State.Rows.SelectMany(links).ToHashSet(), id => f.Taken.FirstOrDefault(t => t.Id == id));
+        // Два уровня подготовленного квеста — не цепочка
+        return fill with { Rows = fill.Rows.Select(r => prepared(r.Id) is null ? r : r with { Chain = false }).ToList() };
     }
 
     /// <param name="plan">План без очереди: взятые и доступные (как без правил игрока).</param>
