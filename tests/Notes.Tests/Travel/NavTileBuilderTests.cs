@@ -41,6 +41,27 @@ public class NavTileBuilderTests
     }
 
     [Fact]
+    public void LinkUnderSlopeIsNotTiedToItsTop()
+    {
+        // Наклонная плита (верх 14,3 м у x = 32 … 0,3 м у x = 60, там под ней яма) над площадью в соседнем куске: коробка её многоугольника достаёт до земли,
+        // но конец перехода под ней — на земле, а не на плите в 14 м выше
+        const float k = 0.5f;
+        var slab = new ConvexBrush(32, -0.2f, 4, 60, 14.3f, 28,
+        [
+            new ConvexBrush.Plane(k, 1, 0, 14.3f + k * 32), new ConvexBrush.Plane(-k, -1, 0, -(13.8f + k * 32)),
+            new ConvexBrush.Plane(1, 0, 0, 60), new ConvexBrush.Plane(-1, 0, 0, -32),
+            new ConvexBrush.Plane(0, 0, 1, 28), new ConvexBrush.Plane(0, 0, -1, -4),
+        ]);
+        var builder = new NavTileBuilder(new FakeMap((x, _) => x > 56 ? -3 : 0, null, slab), Settings);
+        var mesh = new NavProbe(builder.Grid, [builder.BuildTile(32, 32), builder.BuildTile(33, 32)],
+            [new NavLink(NavLinkKind.Descent, 28, 0, 16, 34, 0, 16, NavLinkFinder.Radius)]);
+
+        Assert.Equal(NavArea.Ground, mesh.AreaAt(40, 16, 10.3f));
+        Assert.True(mesh.PathExists(28, 16, 0, 36, 16, 0));
+        Assert.False(mesh.PathExists(28, 16, 0, 40, 16, 10.3f));
+    }
+
+    [Fact]
     public void FloorUnderDeckNeedsClearanceOfTallestHost()
     {
         // Рост — у самого высокого перса (2,1 м): под настилом с просветом 2,0 сетки нет, с 2,2 — есть

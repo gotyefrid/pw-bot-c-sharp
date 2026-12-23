@@ -236,14 +236,16 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
 
     /// <summary>
     /// Свяжет ли Detour конец перехода в (x; y; h) — его же правилом: ближайший многоугольник куска точки в допуске по высоте
-    /// (<see cref="DtDetour.DT_OFFMESH_CON_CLIMB"/>), по горизонтали — не дальше радиуса перехода.
+    /// (<see cref="DtDetour.DT_OFFMESH_CON_CLIMB"/>), по горизонтали — не дальше радиуса перехода, по высоте — не другой этаж
+    /// (<see cref="DtDetour.DT_OFFMESH_CON_FLOOR"/>).
     /// </summary>
     private bool Connects(DtNavMeshQuery mesh, (int X, int Y) tile, float x, float y, float h)
     {
         var r = NavLinkFinder.Radius;
         var extents = new RcVec3f(r, Math.Max(NavMap.Climb(settings), DtDetour.DT_OFFMESH_CON_CLIMB), r);
         mesh.FindNearestPoly(new RcVec3f(x, h, y), extents, new InTile(tile), out var poly, out var at, out _);
-        return poly != 0 && (at.X - x) * (at.X - x) + (at.Z - y) * (at.Z - y) <= r * r;
+        return poly != 0 && (at.X - x) * (at.X - x) + (at.Z - y) * (at.Z - y) <= r * r
+               && Math.Abs(at.Y - h) <= DtDetour.DT_OFFMESH_CON_FLOOR;
     }
 
     // Многоугольники слоя — как их соберёт бот (DtTileCache.BuildNavMeshTile, без препятствий); области уже построены. null — пусто

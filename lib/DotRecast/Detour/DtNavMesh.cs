@@ -830,7 +830,8 @@ namespace DotRecast.Detour
                 // findNearestPoly may return too optimistic results, further check
                 // to make sure.
 
-                if (RcMath.Sqr(nearestPt.X - p.X) + RcMath.Sqr(nearestPt.Z - p.Z) > RcMath.Sqr(targetCon.rad))
+                if (RcMath.Sqr(nearestPt.X - p.X) + RcMath.Sqr(nearestPt.Z - p.Z) > RcMath.Sqr(targetCon.rad)
+                    || MathF.Abs(nearestPt.Y - p.Y) > DT_OFFMESH_CON_FLOOR) // Notes: другой этаж
                 {
                     continue;
                 }
@@ -1015,7 +1016,8 @@ namespace DotRecast.Detour
                 RcVec3f[] p = con.pos; // First vertex
                 // findNearestPoly may return too optimistic results, further check
                 // to make sure.
-                if (RcMath.Sqr(nearestPt.X - p[0].X) + RcMath.Sqr(nearestPt.Z - p[0].Z) > RcMath.Sqr(con.rad))
+                if (RcMath.Sqr(nearestPt.X - p[0].X) + RcMath.Sqr(nearestPt.Z - p[0].Z) > RcMath.Sqr(con.rad)
+                    || MathF.Abs(nearestPt.Y - p[0].Y) > DT_OFFMESH_CON_FLOOR) // Notes: другой этаж
                 {
                     continue;
                 }
