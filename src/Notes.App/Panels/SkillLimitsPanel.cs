@@ -22,7 +22,9 @@ public sealed class SkillLimitsPanel : ObservableObject
     private readonly Func<WorldState?> _world;
     private readonly Func<int, IReadOnlyList<TeachSkill>> _classSkills;
     private readonly Func<int, ImageSource?> _image;
-    private Choice? _picked;
+    private IReadOnlyList<TeachSkill> _skills = [];
+    private string? _picked;
+    private string? _pickedText;
     private int _newMax;
 
     public SkillLimitsPanel(Func<BotSettings> settings, Action edited, Func<WorldState?> world,
@@ -38,8 +40,6 @@ public sealed class SkillLimitsPanel : ObservableObject
             Changed();
         });
     }
-
-    public sealed record Choice(int Id, string Name, string Title, ImageSource? Icon);
 
     public sealed class Row(SkillLimitsPanel owner, SkillLimit limit, ImageSource? icon, string learned) : ObservableObject
     {
@@ -67,14 +67,22 @@ public sealed class SkillLimitsPanel : ObservableObject
     }
 
     public ObservableCollection<Row> Rows { get; } = new();
-    public ObservableCollection<Choice> Choices { get; } = new();
+    public ObservableCollection<PickOption> Choices { get; } = new();
     public ICommand Add { get; }
     public ICommand Remove { get; }
 
-    public Choice? Picked
+    /// <summary>ID выбранного скилла (<see cref="PickOption.Name"/>).</summary>
+    public string? Picked
     {
         get => _picked;
         set => SetProperty(ref _picked, value);
+    }
+
+    /// <summary>Подпись выбранного: её пишет список, а сбрасывать надо вместе с выбором — иначе после «Добавить» останется прежний скилл.</summary>
+    public string? PickedText
+    {
+        get => _pickedText;
+        set => SetProperty(ref _pickedText, value);
     }
 
     public int NewMax
@@ -95,7 +103,7 @@ public sealed class SkillLimitsPanel : ObservableObject
     public void Observe()
     {
         var w = _world();
-        var skills = w?.Host.Class is { } cls ? _classSkills(cls) : [];
+        var skills = _skills = w?.Host.Class is { } cls ? _classSkills(cls) : [];
         Missing = w?.Host.Class is null ? "Подключите персонажа — список скиллов класса берётся из игры"
             : skills.Count == 0 ? "Список скиллов класса не прочитан: описания скиллов ещё грузятся или на этом сервере не найдены" : null;
         string Learned(int id) => w?.LearnedSkill(id) is { Level: > 0 } s ? $"сейчас ур. {s.Level}" : w is null ? "" : "не выучен";
@@ -106,14 +114,14 @@ public sealed class SkillLimitsPanel : ObservableObject
             Rows.Add(new Row(this, limit, _image(limit.Skill), Learned(limit.Skill)));
         Choices.Clear();
         foreach (var skill in skills.Where(s => limits.All(l => l.Skill != s.Id)).OrderBy(s => s.Name, StringComparer.CurrentCulture))
-            Choices.Add(new Choice(skill.Id, skill.Name, Learned(skill.Id) is { Length: > 0 } learned ? $"{skill.Name} — {learned}" : skill.Name, _image(skill.Id)));
-        Picked = null;
+            Choices.Add(new PickOption(skill.Id.ToString(), Learned(skill.Id) is { Length: > 0 } learned ? $"{skill.Name} — {learned}" : skill.Name, _image(skill.Id)));
+        Picked = PickedText = null;
         OnPropertyChanged(string.Empty);
     }
 
     private void AddPicked()
     {
-        if (Picked is not { } pick)
+        if (_skills.FirstOrDefault(s => s.Id.ToString() == Picked) is not { } pick)
             return;
         _settings().Develop.SkillLimits.Add(new SkillLimit { Skill = pick.Id, Name = pick.Name, MaxLevel = NewMax });
         Changed();
