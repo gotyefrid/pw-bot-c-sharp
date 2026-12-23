@@ -48,6 +48,41 @@ public static class DangerZones
     public static List<NpcInfo> Strong(WorldState world, int level)
         => world.Mobs.Where(m => Aggressive(m) && m.Level > level + MaxAbove).ToList();
 
+    /// <summary>Почему задание не копает: причина в логе, состоянии и отсрочке — одна.</summary>
+    public const string AtMines = "у ресурсов сильные мобы";
+
+    // Уйти из зоны: на столько дальше её края (моб топчется — не отходить каждый его шаг); дальше WayOutMax не ищем, м
+    public const int WayOutSpare = 5;
+    private const int WayOutMax = 80, WayOutStep = 4, WayOutTurns = 16;
+
+    /// <summary>
+    /// Куда отойти из зон <paramref name="mobs"/>: ближайшее место вне их всех (с <see cref="WayOutSpare"/>), прямая к которому не
+    /// заходит в зону моба, в чьей ещё не стоим. <paramref name="stand"/> — где там встать (null — негде). null — некуда.
+    /// </summary>
+    public static Position? WayOut(IReadOnlyList<NpcInfo> mobs, Position from, int margin, Func<Position, Position?> stand)
+    {
+        var others = mobs.Where(m => !Inside(m, from, margin)).ToList();
+        for (var far = WayOutStep; far <= WayOutMax; far += WayOutStep)
+        {
+            // Из мест на этом удалении — самое дальнее от ближнего моба
+            var best = Enumerable.Range(0, WayOutTurns).Select(i => 2 * Math.PI * i / WayOutTurns)
+                .Select(a => stand(new Position(from.X + far * (float)Math.Cos(a), from.Height, from.Y + far * (float)Math.Sin(a))))
+                .OfType<Position>()
+                .Where(p => Guard(mobs, p, margin + WayOutSpare) is null && !Crosses(others, from, p, margin))
+                .OrderByDescending(p => mobs.Min(m => m.Position.DistanceTo(p) - m.AggroRadius)).Cast<Position?>().FirstOrDefault();
+            if (best is not null)
+                return best;
+        }
+        return null;
+    }
+
+    private static bool Crosses(List<NpcInfo> mobs, Position from, Position to, int margin)
+    {
+        var steps = Math.Max(1, (int)Math.Ceiling(from.DistanceTo(to) / PathStep));
+        return mobs.Count > 0 && Enumerable.Range(0, steps + 1).Select(i => (float)i / steps).Any(t => Guard(mobs,
+            new Position(from.X + (to.X - from.X) * t, from.Height + (to.Height - from.Height) * t, from.Y + (to.Y - from.Y) * t), margin) is not null);
+    }
+
     /// <summary>Нападает сам: живой агрессивный моб с известным радиусом агра — опасный он или нет.</summary>
     public static bool Aggressive(NpcInfo mob) => mob is { Kind: NpcKind.Mob, IsDead: false, Aggressive: true, AggroRadius: > 0 };
 

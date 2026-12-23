@@ -79,6 +79,13 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// <summary>Какой ресурс задания он копает или к какому идёт (0 — никакой).</summary>
     public uint Digging { get; init; }
 
+    /// <summary>Не копает из-за сильных мобов у ресурсов (<see cref="DangerZones.Strong"/>) — недавно.</summary>
+    public bool Guarded { get; init; }
+
+    /// <summary>Задание, для которого он не нашёл, что копать, за отведённое время — у ресурсов сильные мобы (0 — нет): отложил бы, но
+    /// ждёт тех, кто ещё копает.</summary>
+    public int NothingToDig { get; init; }
+
     /// <summary>У него идёт «подождать» (задание засчитается само — по времени или на месте): скоро будет что делать.</summary>
     public bool Waits { get; init; }
 

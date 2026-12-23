@@ -1519,6 +1519,155 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void CollectGoal_DeadStrongMob_DoesNotMatter()
+    {
+        HerbQuest(Bush(0xC0100001, 2));
+        _world.Npcs.Add(Ogre(3, 60) with { State = NpcState.Dead });
+
+        Tick();
+
+        Assert.Contains("gather C0100001", _actions.Calls);
+    }
+
+    [Fact]
+    public void CollectGoal_MobLeft_ResourceTakenAfterPause()
+    {
+        HerbQuest(Bush(0xC0100001, 2));
+        var ogre = Ogre(14, 20);
+        _world.Npcs.Add(ogre);
+        Tick();
+        _world.Npcs.Remove(ogre);
+
+        for (var i = 0; i < 28; i++)
+            Tick(1);
+        Assert.DoesNotContain("gather C0100001", _actions.Calls);
+        for (var i = 0; i < 4; i++)
+            Tick(1);
+        Assert.Contains("gather C0100001", _actions.Calls);
+    }
+
+    [Fact]
+    public void CollectGoal_MobComesToResourceOnTheWay_TripStopped()
+    {
+        HerbQuest(Bush(0xC0100001, 40));
+        Tick();
+        _world.Npcs.Add(Ogre(42, 20));
+        Tick();
+
+        Assert.Equal(["drive (40,0; 0,0; h 0,0) дальность 3,5 — Куст трав", "drive (0,0; 0,0; h 0,0) стоять"], _actions.Calls);
+    }
+
+    [Fact]
+    public void CollectGoal_SeenResourceOutOfSight_StrongMobThere_NotReturning()
+    {
+        HerbQuest(Bush(0xC0100001, 50));
+        _points[(int)HerbBush] = [new Position(-150, 0, 0)];
+        Tick();
+
+        // Ресурс ушёл из вида, а у его места виден сильный моб — к месту из справочника
+        _world.Ground.Clear();
+        _world.Npcs.Add(Ogre(52, 20));
+        Tick();
+
+        Assert.StartsWith("drive (-150,0", _actions.Calls.Last());
+    }
+
+    [Fact]
+    public void CollectGoal_WaitsOutsideStrongMobZone_RetreatsOnce()
+    {
+        // Дошли, а к ресурсу подошёл сильный моб, с другой стороны — ещё один: отходим автопутём вне обеих зон, один раз, и ждём там
+        HerbQuest(Bush(0xC0100001, 30));
+        _points[(int)HerbBush] = [new Position(30, 0, 0)];
+        _world.Position = new Position(28, 0, 0);
+        Driver.Teleport = true;
+        var mobs = new[] { Ogre(33, 20), Ogre(12, 20, wid: 0x80104445) };
+        _world.Npcs.AddRange(mobs);
+
+        for (var i = 0; i < 360; i++)
+            Tick(1);
+
+        Assert.Single(_actions.Calls, c => c.StartsWith("drive (") && !c.EndsWith("стоять"));
+        Assert.EndsWith("месту в стороне от моба", _actions.Calls.First());
+        Assert.True(Driver.Options!.AvoidAggro);
+        Assert.All(mobs, m => Assert.False(DangerZones.Inside(m, _world.Position, 5)));
+        Assert.Contains("у ресурсов сильные мобы", Brain.Status);
+    }
+
+    [Fact]
+    public void CollectGoal_Deferred_StrongMobComesToUs_Retreats()
+    {
+        HerbQuest(Bush(0xC0100001, 40));
+        _world.Npcs.Add(Ogre(42, 20));
+        for (var i = 0; i < 90; i++)
+            Tick(1);
+        Assert.Contains("отложено", Brain.Status);
+        _world.Npcs.Add(Ogre(-5, 20, wid: 0x80104445));
+        Tick(1);
+
+        Assert.EndsWith("месту в стороне от моба", _actions.Calls.Last());
+    }
+
+    [Fact]
+    public void CollectGoal_Deferred_MobLeft_DigsVisibleAtOnce_NotFlyingToPlaces()
+    {
+        HerbQuest(Bush(0xC0100001, 2));
+        _points[(int)HerbBush] = [new Position(2, 0, 0)];
+        var ogre = Ogre(14, 20);
+        _world.Npcs.Add(ogre);
+        for (var i = 0; i < 90; i++)
+            Tick(1);
+        Assert.Contains("отложено: у ресурсов сильные мобы", Brain.Status);
+
+        _world.Npcs.Remove(ogre);
+        _points[(int)HerbBush].Add(new Position(150, 0, 0));
+        for (var i = 0; i < 35; i++)
+            Tick(1);
+
+        Assert.Contains("gather C0100001", _actions.Calls);
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive (150"));
+    }
+
+    [Fact]
+    public void CollectGoal_TenMinutesOfStrongMobs_GoodResourceChosen_NotDeferred()
+    {
+        HerbQuest();
+        _points[(int)HerbBush] = [new Position(100, 0, 0), new Position(-100, 0, 0)];
+        _world.Npcs.AddRange([Ogre(100, 20), Ogre(-100, 20, wid: 0x80104445)]);
+        for (var i = 0; i < 590; i++)
+        {
+            _world.Position = new Position(i / 30 % 2 == 0 ? 50 : -50, 0, 0);
+            Tick(1);
+        }
+        _world.Position = new Position(0, 0, 0);
+        _world.Ground.Add(Bush(0xC0100001, 30));
+        for (var i = 0; i < 20; i++)
+            Tick(1);
+
+        Assert.DoesNotContain(_log, e => e.Message.Contains("откладываю"));
+        Assert.EndsWith("— Куст трав", _actions.Calls.Last());
+    }
+
+    [Fact]
+    public void WayOut_NearestPlaceOutsideAllZones_NotThroughOther_NoneWhenNowhere()
+    {
+        var mobs = new List<NpcInfo> { Ogre(5, 20), Ogre(-20, 20, wid: 0x80104445) };
+        var from = new Position(0, 0, 0);
+
+        var way = DangerZones.WayOut(mobs, from, 5, p => p)!.Value;
+
+        Assert.All(mobs, m => Assert.False(DangerZones.Inside(m, way, 5 + DangerZones.WayOutSpare)));
+        for (var t = 0f; t <= 1; t += 0.05f)
+            Assert.False(DangerZones.Inside(mobs[1], new Position(way.X * t, 0, way.Y * t), 5));
+        Assert.Null(DangerZones.WayOut(mobs, from, 5, _ => null));
+
+        // Коридор: ближайший выход — за зоной другого моба, сквозь неё не идём
+        static Position? Corridor(Position p) => Math.Abs(p.Y) < 1 ? p : null;
+        var big = Ogre(-40, 20) with { AggroRadius = 45 };
+        Assert.NotNull(DangerZones.WayOut([big], from, 5, Corridor));
+        Assert.Null(DangerZones.WayOut([big, Ogre(12, 20, wid: 0x80104445) with { AggroRadius = 1 }], from, 5, Corridor));
+    }
+
+    [Fact]
     public void CollectGoal_FarResource_DriverIntoGatherReach()
     {
         _world.Quests = [Herbs()];

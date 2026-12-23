@@ -398,6 +398,25 @@ public class TeamBoardTests
         Assert.Empty(board.TakeStalled("1"));
     }
 
+    // Счётчики стоят, а кто-то из «нужных» не копал из-за сильных мобов — это и есть причина
+    [Theory]
+    [InlineData(true, ", у ресурсов сильные мобы")]
+    [InlineData(false, "")]
+    public void Queue_Stall_SaysStrongMobs(bool guarded, string because)
+    {
+        var board = new TeamBoard();
+        for (var at = T0; at <= T0 + TeamBoard.StallLimit + TimeSpan.FromSeconds(5); at = at.AddSeconds(1))
+        {
+            QuestFacts[] members = [M("Альфа", [Q(Do, 1, row: 0) with { Progress = "собрано 1/5" }], journal: [1], pos: Spot),
+                M("Бета", [Q(Do, 1, row: 0) with { Progress = "собрано 2/5" }], journal: [1], pos: Spot) with { Guarded = guarded }];
+            foreach (var m in members)
+                board.Publish(m);
+            board.Step("1", members, Gather, at, queue: 1);
+        }
+
+        Assert.Equal(because, board.Deferred("1", T0 + TeamBoard.StallLimit + TimeSpan.FromSeconds(5)).Single().Because);
+    }
+
     [Fact]
     public void View_ShowsStepInWork()
     {

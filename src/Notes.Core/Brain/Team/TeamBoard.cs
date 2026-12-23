@@ -18,7 +18,14 @@ public enum TeamPhase
 /// предела от места нет.
 /// </summary>
 /// <summary>Задание (ключ <paramref name="Root"/>), которое группа отложила до <paramref name="Until"/>.</summary>
-public sealed record TeamDeferral(int Root, string Title, DateTime Until);
+public sealed record TeamDeferral(int Root, string Title, DateTime Until)
+{
+    /// <summary>Кто-то из «нужных» не копал из-за сильных мобов у ресурсов.</summary>
+    public bool Guarded { get; init; }
+
+    /// <summary>Добавка к причине «счётчик не растёт»: из-за кого; не знаем — пусто.</summary>
+    public string Because => Guarded ? $", {DangerZones.AtMines}" : "";
+}
 
 public sealed record TeamTask(string Group, TeamCandidate Candidate, Position At, TeamPhase Phase, DateTime Since)
 {
@@ -399,19 +406,21 @@ public sealed class TeamBoard
 
         _flat.Remove(group);
         _tasks.Remove(group);
+        var stall = new TeamDeferral(task.Step.Root, task.Step.Title, now)
+            { Guarded = task.Candidate.Needers.Any(n => _facts.TryGetValue(n, out var f) && f.Guarded) };
         var times = _stalls[(group, task.Step.Root)] = (_stalls.TryGetValue((group, task.Step.Root), out var was) ? was : 0) + 1;
         if (times >= 2 && queued)
         {
             if (!_stalled.TryGetValue(group, out var list))
                 _stalled[group] = list = [];
-            list.Add(new TeamDeferral(task.Step.Root, task.Step.Title, now));
+            list.Add(stall);
             return null;
         }
         if (times >= 2)
-            return $"{task.Step.Title}: счётчик снова не растёт {StallLimit.TotalMinutes:0} мин — задание не выходит, без него группа не сдаёт";
+            return $"{task.Step.Title}: счётчик снова не растёт {StallLimit.TotalMinutes:0} мин{stall.Because} — задание не выходит, без него группа не сдаёт";
         if (!_deferred.TryGetValue(group, out var deferred))
             _deferred[group] = deferred = [];
-        deferred[task.Step.Root] = new TeamDeferral(task.Step.Root, task.Step.Title, now + DeferFor);
+        deferred[task.Step.Root] = stall with { Until = now + DeferFor };
         return null;
     }
 

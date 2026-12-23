@@ -178,8 +178,8 @@ public sealed class DriveWalk
             return way;
         if (teleport && c.Teleport.Step(c, goal, $"Путь к {options.What}"))
             return true;
-        // Обход агра и запас — по настройке «Автопуть», как у боя и сбора
-        options = options with { Costs = Costs(c), AvoidAggro = c.Settings.Walk.AvoidAggro, AggroMargin = c.Settings.Walk.AggroMargin };
+        // Обход агра и запас — по настройке «Автопуть», как у боя и сбора (поведение может попросить обход и без неё)
+        options = options with { Costs = Costs(c), AvoidAggro = options.AvoidAggro || c.Settings.Walk.AvoidAggro, AggroMargin = c.Settings.Walk.AggroMargin };
         // Полёт к цели отказал (цель в теле: воздушная карта не видит места у неё) — сесть здесь, дальше пешком: сетка на земле знает
         // этажи и входы. Иначе — отказ, пауза, снова лётом по кругу
         if (c.World.Host.Flying == true && c.Flight.Refused(c, goal))

@@ -186,6 +186,88 @@ public partial class QuestBehaviorTeamTests
         Assert.Equal(dug, alpha.Actions.Calls.Contains("gather C0100001"));
     }
 
+    // Группа с очередью собирает «Травы»; у куста Беты — сильный моб, других мест нет. Кусты Альфы — alphaDigs
+    private (Member Alpha, Member Beta) HerbTeam(bool alphaDigs)
+    {
+        const uint herb = 3098, bush = 3605;
+        var herbs = new QuestInfo(500, "Травы", 0, QuestGoals.Collect, Elder, [], [new QuestTarget(herb, 50, null)]);
+        _cardOf = id => id == 500 ? new QuestCard(herbs) : null;
+        _mines = new MineSources(new Dictionary<uint, List<uint>> { [herb] = [bush] }, new Dictionary<int, List<uint>>());
+        GroupQueue(500);
+        var (alpha, beta) = (Add("Альфа", 0x100, Spot), Add("Бета", 0x200, new Position(52, 0, 0)));
+        foreach (var m in _members)
+        {
+            m.World.Quests = [herbs];
+            m.World.QuestItems = [];
+        }
+        alpha.World.Gather = new GatherProgress(false, 0, 0);
+        if (alphaDigs)
+            Grow(alpha, 0);
+        beta.World.Ground.Add(new GroundItem(9, 0xC0100F00, bush, GroundItemKind.Resource, new Position(80, 0, 0), "Куст трав"));
+        beta.World.Npcs.Add(Mob(MothB, new Position(82, 0, 0)) with { Level = 40, Aggressive = true, AggroRadius = 8 });
+        return (alpha, beta);
+    }
+
+    private static void Grow(Member m, int i)
+    {
+        m.World.Ground.Clear();
+        m.World.Ground.Add(new GroundItem(1, 0xC0100001 + (uint)i, 3605, GroundItemKind.Resource, m.World.Position, "Куст трав"));
+    }
+
+    // Альфа выкапывает куст каждые 10 с
+    private void Dig(Member alpha, int seconds)
+    {
+        for (var i = 1; i <= seconds; i++)
+        {
+            alpha.World.Gather = new GatherProgress(i % 10 > 2, 1000, 8000);
+            if (i % 10 == 0)
+            {
+                alpha.World.QuestItems = [new InventoryItem(0, 3098, 0, i / 10, null, null)];
+                Grow(alpha, i / 10);
+            }
+            Round(1);
+        }
+    }
+
+    [Fact]
+    public void Queue_Gather_OneSeesOnlyGuarded_OthersKeepDigging()
+    {
+        var (alpha, beta) = HerbTeam(alphaDigs: true);
+        Dig(alpha, 300);
+
+        Assert.True(alpha.Actions.Calls.Count(c => c.StartsWith("gather")) >= 28);
+        Assert.DoesNotContain(_members.SelectMany(m => m.Log), e => e.Message.Contains("откладываю"));
+        Assert.Contains("у ресурсов сильные мобы, копают другие", beta.Brain.Status);
+
+        // Своё Альфа набрал — копать больше некому: Бета откладывает
+        alpha.World.QuestItems = [new InventoryItem(0, 3098, 0, 50, null, null)];
+        alpha.World.Ground.Clear();
+        for (var i = 0; i < 10; i++)
+            Round(1);
+        Assert.Contains(beta.Log, e => e.Message == "Задание «Травы»: у ресурсов сильные мобы — откладываю на 5 мин");
+    }
+
+    [Fact]
+    public void Queue_Gather_AllSeeOnlyGuarded_DeferredTogether_ResumedWhenMobLeaves()
+    {
+        var (alpha, beta) = HerbTeam(alphaDigs: false);
+        alpha.World.Ground.AddRange(beta.World.Ground);
+        alpha.World.Npcs.Add(beta.World.Npcs.Last());
+        for (var i = 0; i < 80; i++)
+            Round(1);
+
+        Assert.Contains(_members.SelectMany(m => m.Log), e => e.Message == "Задание «Травы»: у ресурсов сильные мобы — откладываю на 5 мин");
+        Assert.Null(_team.Current("1"));
+        Assert.Contains("у ресурсов сильные мобы", _team.Blocked("1").Single().Why);
+
+        // Свободный куст видит один — снимают отсрочку все
+        alpha.World.Npcs.RemoveAll(n => n.Wid == MothB);
+        for (var i = 0; i < 40; i++)
+            Round(1);
+        Assert.Contains(alpha.Actions.Calls, c => c.EndsWith("— Куст трав") || c.StartsWith("gather"));
+        Assert.NotNull(_team.Current("1"));
+    }
+
     [Fact]
     public void KillStep_GatherFirst_ThenEachOwnMob()
     {
