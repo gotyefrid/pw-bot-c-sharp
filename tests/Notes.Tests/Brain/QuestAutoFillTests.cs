@@ -181,4 +181,21 @@ public class QuestAutoFillTests
 
         Assert.Equal([5, 1], fill.Rows.Select(r => r.Id));
     }
+
+    // Подготовленный квест у разных уровней — одна строка; кому не по уровню, тот помогает и не в счёт; кто по уровню, а не нужен, — в счёт
+    [Theory]
+    [InlineData(new[] { 45, 52 }, new[] { true, true }, true)]
+    [InlineData(new[] { 45, 52, 20 }, new[] { true, true, false }, true)]
+    [InlineData(new[] { 45, 52, 60 }, new[] { true, true, false }, false)]
+    public void Merge_prepared_variants_are_one_row(int[] levels, bool[] needs, bool common)
+    {
+        var jade = Notes.Core.Brain.Quests.PreparedQuests.Embedded.For("comeback146").Single(q => q.Key == "jade");
+        int Id(int level) => jade.VariantAt(level)!.IdAt(level)!.Value;
+        var members = levels.Select((l, i) => Member($"Н{i}", l, needs[i] ? [Id(l), 1] : [1])).ToList();
+
+        var fill = QuestAutoFill.Merge(members, Notes.Core.Brain.Team.TeamScope.Common, id => new QuestCard(Q(id)) { MinLevel = jade.LevelOf(id) ?? 1 }, [jade]);
+
+        Assert.Equal(common ? [Id(45), 1] : new[] { 1 }, fill.Rows.Select(r => r.Id));
+        Assert.Equal(common ? [] : new[] { "не общее: нужно Н0, Н1 (2 из 3)" }, fill.Skipped.Select(s => s.Why));
+    }
 }

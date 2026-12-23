@@ -150,26 +150,30 @@ public static class QuestAutoFill
     /// Автосбор группы: сборы участников (<paramref name="members"/>, в порядке группы) — в одну очередь. Строки — в порядке первого
     /// появления у участников; не берётся строка, где кому-то мал уровень (младшему оно скоро понадобится — растим младших), и не общая
     /// по «Заданиям группы» (<paramref name="scope"/>: нужна каждому / больше чем половине; «любые» — хоть одному). Причины пропуска
-    /// участников — тоже (одна у всех — без ников).
+    /// участников — тоже (одна у всех — без ников). Подготовленный квест (<paramref name="prepared"/>) — один на все уровни: сливается под
+    /// общим номером, а кому он не по уровню, тот помогает и в счёт «нужен каждому» не идёт.
     /// </summary>
-    public static QuestFill Merge(IReadOnlyList<MemberFill> members, TeamScope scope, Func<int, QuestCard?> card)
+    public static QuestFill Merge(IReadOnlyList<MemberFill> members, TeamScope scope, Func<int, QuestCard?> card, IReadOnlyList<PreparedQuest>? prepared = null)
     {
+        PreparedQuest? Ready(int id) => prepared?.FirstOrDefault(q => q.VariantOf(id) is not null);
+        int Key(int id) => Ready(id)?.Common ?? id;
         var rows = new List<QuestQueueRow>();
         var skipped = new List<QuestSkip>();
         string Title(int id) => card(id)?.Quest is { } q ? QuestPlanner.Title(q) : $"задание {id}";
-        foreach (var row in members.SelectMany(m => m.Fill.Rows).GroupBy(r => r.Id).Select(g => g.First()))
+        foreach (var row in members.SelectMany(m => m.Fill.Rows).GroupBy(r => Key(r.Id)).Select(g => g.First()))
         {
-            var need = members.Where(m => m.Fill.Rows.Any(r => r.Id == row.Id)).Select(m => m.Nick).ToList();
-            var young = card(row.Id)?.MinLevel is > 0 and var min ? members.Where(m => m.Level < min).Select(m => m.Nick).ToList() : [];
+            var need = members.Where(m => m.Fill.Rows.Any(r => Key(r.Id) == Key(row.Id))).Select(m => m.Nick).ToList();
+            var of = Ready(row.Id) is { } quest ? members.Count(m => quest.VariantAt(m.Level) is not null || need.Contains(m.Nick)) : members.Count;
+            var young = Ready(row.Id) is null && card(row.Id)?.MinLevel is > 0 and var min ? members.Where(m => m.Level < min).Select(m => m.Nick).ToList() : [];
             if (young.Count > 0)
                 skipped.Add(new QuestSkip(row.Id, Title(row.Id), $"мал уровень: {string.Join(", ", young)}"));
-            else if (scope == TeamScope.Common ? need.Count < members.Count : scope == TeamScope.Most && need.Count * 2 <= members.Count)
-                skipped.Add(new QuestSkip(row.Id, Title(row.Id), $"не общее: нужно {string.Join(", ", need)} ({need.Count} из {members.Count})"));
+            else if (scope == TeamScope.Common ? need.Count < of : scope == TeamScope.Most && need.Count * 2 <= of)
+                skipped.Add(new QuestSkip(row.Id, Title(row.Id), $"не общее: нужно {string.Join(", ", need)} ({need.Count} из {of})"));
             else
                 rows.Add(row);
         }
-        var taken = rows.Select(r => r.Id).Concat(skipped.Select(s => s.Id)).ToHashSet();
-        foreach (var same in members.SelectMany(m => m.Fill.Skipped.Select(s => (m.Nick, Skip: s))).Where(x => !taken.Contains(x.Skip.Id)).GroupBy(x => x.Skip.Id))
+        var taken = rows.Select(r => r.Id).Concat(skipped.Select(s => s.Id)).Select(Key).ToHashSet();
+        foreach (var same in members.SelectMany(m => m.Fill.Skipped.Select(s => (m.Nick, Skip: s))).Where(x => !taken.Contains(Key(x.Skip.Id))).GroupBy(x => Key(x.Skip.Id)))
         {
             var list = same.ToList();
             var why = list.Select(x => x.Skip.Why).Distinct().Count() == 1 ? list[0].Skip.Why : "у участников разное: " + string.Join("; ", list.Select(x => $"{x.Nick} — {x.Skip.Why}"));
