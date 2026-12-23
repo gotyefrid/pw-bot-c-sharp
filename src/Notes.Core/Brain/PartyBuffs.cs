@@ -64,6 +64,9 @@ public sealed record BuffSituation
     /// <summary>Сколько уже держится нужда по скиллу.</summary>
     public Func<int, TimeSpan> Wanted { get; init; } = _ => TimeSpan.MaxValue;
 
+    /// <summary>Почему скилл не наложить из-за облика персонажа (<see cref="BuffForm.WhyNot"/>); null — можно.</summary>
+    public Func<SkillInfo, string?> Form { get; init; } = _ => null;
+
     /// <summary>Учебный каст был, значок не определился.</summary>
     public Func<int, bool> LearnFailed { get; init; } = _ => false;
 }
@@ -204,6 +207,8 @@ public static class PartyBuffs
             }
             else if (w.SkillShortage(skill) is { } lack)
                 Wait(lack, dot);
+            else if (now.Form(skill) is { } form)
+                Wait(form, dot);
             else if (wanted < Settle)
                 Wait(need, dot);
             else

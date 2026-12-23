@@ -21,7 +21,7 @@ public enum MateCastStep
 /// <summary>
 /// Каст по участнику пати или по себе посреди любого дела: остановить поход, чей бы он ни был (в воздухе — зависнуть), постоять
 /// <see cref="Stand"/>, взять участника в цель, скилл. Без цели сервер каст по чужому молча не принимает: ни каста, ни перезарядки
-/// (проверено в игре на 1.4.6, с земли и с воздуха). По себе цель не нужна. Дело сделано — <see cref="Restore"/> вернёт прежнюю цель,
+/// (проверено в игре на 1.4.6, с земли и с воздуха). По себе и без цели (WID 0) — не нужна. Дело сделано — <see cref="Restore"/> вернёт прежнюю цель,
 /// хозяин похода сам пойдёт дальше. Один на поведение.
 /// </summary>
 public sealed class MateCast
@@ -40,7 +40,7 @@ public sealed class MateCast
         if (!digging && c.Runner.BodyBusy(c.World) is not null)
             return MateCastStep.Busy;
         var target = c.World.Host.TargetWid;
-        if (cast.TargetWid != c.World.Host.Wid && target != cast.TargetWid)
+        if (cast.TargetWid != 0 && cast.TargetWid != c.World.Host.Wid && target != cast.TargetWid)
         {
             if (_mate == 0 || target != _mate)
                 _before = target;
