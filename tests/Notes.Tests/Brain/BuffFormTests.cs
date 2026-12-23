@@ -31,6 +31,10 @@ public class BuffFormTests
     private readonly BotSettings _settings = new();
     private readonly BotBrain _brain;
     private bool _shifts = true;
+    // Через сколько ходов после нажатия меняется значок облика
+    private int _lag;
+    private readonly List<(int At, int Icon)> _late = [];
+    private int _now;
 
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
     {
@@ -79,10 +83,14 @@ public class BuffFormTests
         for (var i = 0; i < count; i++)
         {
             var before = _actions.Calls.Count;
+            _now++;
+            foreach (var (_, icon) in _late.Where(l => l.At <= _now).ToList())
+                Toggle(icon);
+            _late.RemoveAll(l => l.At <= _now);
             _brain.Tick(_world.Wait(0.25).Snapshot());
             foreach (var skill in _world.Skills.ToList())
                 _world.SetCooldown(skill.Id, Math.Max(0, skill.CooldownLeftMs - 250));
-            foreach (var call in _actions.Calls.Skip(before).Where(c => c.StartsWith("cast ")).ToList())
+            foreach (var call in _actions.Calls.Skip(before).Where(c => c.StartsWith("cast ") && !_actions.Refuse.Any(c.StartsWith)).ToList())
                 Accept(int.Parse(call.Split(' ')[1]));
         }
     }
@@ -95,9 +103,16 @@ public class BuffFormTests
             return;
         _world.SetCooldown(id, 3000);
         _world.Mp -= (int)(skill.ManaCost ?? 0);
-        var icon = Icons[id];
-        _world.MyBuffs = shift && InForm ? [.. _world.MyBuffs!.Where(b => b != icon)] : [.. _world.MyBuffs!, icon];
+        if (!shift)
+            _world.MyBuffs = [.. _world.MyBuffs!, Icons[id]];
+        else if (_lag == 0)
+            Toggle(Icons[id]);
+        else
+            _late.Add((_now + _lag, Icons[id]));
     }
+
+    private void Toggle(int icon)
+        => _world.MyBuffs = _world.MyBuffs!.Contains(icon) ? [.. _world.MyBuffs.Where(b => b != icon)] : [.. _world.MyBuffs, icon];
 
     private bool InForm => _world.MyBuffs!.Contains(TigerIcon) || _world.MyBuffs!.Contains(FoxIcon);
     private List<int> Casts => _actions.Calls.Where(c => c.StartsWith("cast ")).Select(c => int.Parse(c.Split(' ')[1])).ToList();
@@ -113,10 +128,12 @@ public class BuffFormTests
     [Fact]
     public void Tiger_LeavesBuffsReturns()
     {
+        _world.TargetWid = Wolf;
         Tick(40);
 
         Assert.Equal([Tiger, Roar, Tiger], Casts);
-        // Превращение — без цели, баф — на себя
+        // Превращение — без цели, баф — на себя; в цель никого не берём
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("select"));
         Assert.Equal([$"cast {Tiger} 0", $"cast {Roar} {Me:X}", $"cast {Tiger} 0"], _actions.Calls.Where(c => c.StartsWith("cast")));
         Assert.True(InForm);
         Assert.Equal((1, 1), (Logged("выхожу из облика"), Logged("возвращаюсь в облик")));
@@ -218,8 +235,11 @@ public class BuffFormTests
         Assert.Equal([Tiger, Tiger], Casts);
         Assert.True(InForm);
 
+        // Вернулись — снова выходим не раньше чем через 30 с
         _world.Npcs.Clear();
-        Tick(40);
+        Tick(4 * 20);
+        Assert.Equal(2, Casts.Count);
+        Tick(4 * 20);
         Assert.Equal([Tiger, Tiger, Tiger, Roar, Tiger], Casts);
     }
 
@@ -235,16 +255,130 @@ public class BuffFormTests
         Assert.True(_below.Turns > 4 * 90, $"ходов ниже {_below.Turns}");
     }
 
-    // Не пускает обратно: три попытки, строка в лог, больше не жмём
+    // Не пускает обратно: три попытки с паузами, строка в лог, потом раз в 10 минут; отпустило — вернулся
     [Fact]
-    public void ReturnRefused_ThreeTries()
+    public void ReturnRefused_KeepsTryingRarely()
     {
         TickUntilHuman();
         _shifts = false;
         Tick(4 * 120);
-
         Assert.Equal([Tiger, Roar, Tiger, Tiger, Tiger], Casts);
         Assert.Equal(1, Logged("не вернулся в облик 3-й раз"));
+
+        _shifts = true;
+        Tick(4 * 600);
+        Assert.Equal(6, Casts.Count);
+        Assert.True(InForm);
+    }
+
+    // Порог маны проверен до выхода: выход уронил процент ниже — баф всё равно кладём
+    [Fact]
+    public void ManaFloor_CheckedOnlyBeforeLeaving()
+    {
+        _settings.Buffs.ManaFloor = 30;
+        _world.Mp = 145;
+        Tick(4 * 120);
+        Assert.Empty(Casts);
+
+        _world.Mp = 160;
+        Tick(4 * 120);
+        Assert.Equal([Tiger, Roar, Tiger], Casts);
+    }
+
+    // На второй баф и возврат маны не хватает — возвращаемся без него
+    [Fact]
+    public void Mana_ForReturnIsKept()
+    {
+        Learn(Blood, 1, 50);
+        _settings.Buffs.Rows.Add(Row(Blood));
+        _world.Mp = 175;
+        Tick(4 * 60);
+
+        Assert.Equal([Tiger, Roar, Tiger], Casts);
+        Assert.True(InForm);
+    }
+
+    // Игра приняла, а значок опоздал на 5 с: выход — долг цел, возврат — второго нажатия нет
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LateIcon_NoSecondPress_DebtKept(bool onLeave)
+    {
+        if (onLeave)
+            _lag = 20;
+        else
+            TickUntilHuman();
+        while (!_world.MyBuffs!.Contains(RoarIcon))
+            Tick();
+        _lag = onLeave ? 0 : 20;
+        Tick(4 * 60);
+
+        Assert.Equal([Tiger, Roar, Tiger], Casts);
+        Assert.True(InForm);
+        Assert.Equal(0, Logged("не вернулся"));
+    }
+
+    // Баф снова нужен сразу после возврата — 30 с в облике
+    [Fact]
+    public void AfterReturn_StaysInFormForAWhile()
+    {
+        Tick(40);
+        Assert.Equal(3, Casts.Count);
+        _world.MyBuffs = [TigerIcon];
+        Tick(4 * 15);
+        Assert.Equal(3, Casts.Count);
+        Assert.Contains("в облике — выйду через", _buffs.View.Note);
+
+        Tick(4 * 30);
+        Assert.Equal(6, Casts.Count);
+    }
+
+    // Умер человеком — после воскрешения в облик вернётся
+    [Fact]
+    public void Death_KeepsDebt()
+    {
+        TickUntilHuman();
+        Tick();
+        _world.Hp = 0;
+        Tick(8);
+        _world.Hp = 400;
+        Tick(60);
+
+        Assert.Equal(2, Casts.Count(id => id == Tiger));
+        Assert.True(InForm);
+    }
+
+    // Ждём облик, а на нас напали: ход у боя
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WaitingForm_FightGetsTurn(bool leaving)
+    {
+        _shifts = !leaving;
+        while (Casts.Count(id => id == Tiger) < 1)
+            Tick();
+        if (!leaving)
+        {
+            Tick();
+            _shifts = false;
+        }
+        _world.AddMob(Wolf, "Волк", 3, targetWid: Me);
+        while (!leaving && Casts.Count(id => id == Tiger) < 2)
+            Tick();
+        var turns = _below.Turns;
+        Tick(8);
+
+        Assert.InRange(_below.Turns - turns, 7, 8);
+    }
+
+    // Вызов превращения не ушёл — баф в облике не жмём
+    [Fact]
+    public void LeaveCallFails_BuffIsNotPressed()
+    {
+        _actions.Refuse.Add($"cast {Tiger}");
+        Tick(40);
+
+        Assert.DoesNotContain(Roar, Casts);
     }
 
     // Тело занято или кончилась мана — возврат ждёт сколько нужно, попыткой не считается

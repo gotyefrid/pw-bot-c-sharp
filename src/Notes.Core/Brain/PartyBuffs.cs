@@ -67,6 +67,11 @@ public sealed record BuffSituation
     /// <summary>Почему скилл не наложить из-за облика персонажа (<see cref="BuffForm.WhyNot"/>); null — можно.</summary>
     public Func<SkillInfo, string?> Form { get; init; } = _ => null;
 
+    /// <summary>
+    /// Вышел из облика ради бафа: порог маны проверен до выхода, а сам выход её тратит — второй раз не смотрим, иначе вернулись бы без бафа.
+    /// </summary>
+    public bool LeftForm { get; init; }
+
     /// <summary>Учебный каст был, значок не определился.</summary>
     public Func<int, bool> LearnFailed { get; init; } = _ => false;
 }
@@ -229,7 +234,7 @@ public static class PartyBuffs
 
     // Почему сейчас нельзя ни одну строку; null — можно
     private static string? Common(WorldState w, BuffSettings s, BuffSituation now)
-        => w.Host.MpPercent < s.ManaFloor ? $"Мана {w.Host.MpPercent} % — жду {s.ManaFloor} %"
+        => w.Host.MpPercent < s.ManaFloor && !now.LeftForm ? $"Мана {w.Host.MpPercent} % — жду {s.ManaFloor} %"
             : now.Fighting && !s.InCombat ? "Бой — бафну после"
             : now.Busy is { } busy ? $"Жду: {busy}"
             : now.Fighting && now.Walking ? "Жду: подхожу к мобу"

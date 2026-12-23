@@ -14,8 +14,14 @@ namespace Notes.Core.Brain;
 /// </summary>
 internal sealed class BuffForm
 {
-    /// <summary>Нажали — столько ждём, пока значок облика пропадёт или появится; нет — не прошло.</summary>
-    public static readonly TimeSpan IconWait = TimeSpan.FromSeconds(3);
+    /// <summary>
+    /// Нажали — столько ждём, пока значок облика пропадёт или появится; нет — не прошло. Игра нажатие приняла (пошёл откат), а значок
+    /// опаздывает, — <see cref="LateIcon"/>: второе нажатие переключило бы облик обратно.
+    /// </summary>
+    public static readonly TimeSpan IconWait = TimeSpan.FromSeconds(3), LateIcon = TimeSpan.FromSeconds(10);
+
+    /// <summary>Вернулись — столько не выходим снова: баф, который то нужен, то нет, не должен дёргать облик.</summary>
+    public static readonly TimeSpan ReturnPause = TimeSpan.FromSeconds(30);
 
     private readonly MateCast _cast = new();
     // Скилл облика, в который надо вернуться; null — не выходили
@@ -23,11 +29,17 @@ internal sealed class BuffForm
     // С какого времени пробуем встать и нажать; когда нажали и что: выход или возврат
     private DateTime? _preparing, _sent;
     private bool _leaving;
-    // Не вышло подряд; до какого времени не выходим
+    // Последнее нажатие и приняла ли его игра
+    private SkillAction? _press;
+    private bool _accepted;
+    // Не вышло подряд; до какого времени облик не трогаем
     private int _fails;
     private DateTime _pausedUntil;
     // Для строки при «Стоп»: контекста там нет
     private ILogger? _log;
+
+    /// <summary>Вышли ради бафа и ещё не вернулись.</summary>
+    public bool Owes => _owed is not null;
 
     /// <summary>Значок облика: в узнавании значка бафа не участвует.</summary>
     public static bool IsIcon(BrainContext c, int buff) => c.Skills.Forms.Any(f => f.Icon == buff);
@@ -55,14 +67,14 @@ internal sealed class BuffForm
         if (Shift(c, Worn(c)!) is not { } shift)
             return "в облике не работает, а чем из него выйти, не знаю";
         return fighting ? "в облике — бафну после боя"
-            : c.Now < _pausedUntil ? "в облике, выйти не вышло — попробую позже"
+            : c.Now < _pausedUntil ? $"в облике — выйду через {Math.Ceiling((_pausedUntil - c.Now).TotalSeconds):0} с"
             : !shift.IsReady ? "в облике — откат превращения"
             : c.World.Host.Mp < mana + 2 * (shift.ManaCost ?? 0) ? "в облике — мало маны на выход, баф и возврат"
             : null;
     }
 
     /// <summary>
-    /// Каждый ход до решения: сменился ли облик после нажатия. true — ещё ждём, ход занят (возврат в бою ход не держит).
+    /// Каждый ход до решения: сменился ли облик после нажатия. true — ещё ждём, ход занят (в бою и дольше <see cref="IconWait"/> — не держим).
     /// </summary>
     public bool Waits(BrainContext c)
     {
@@ -70,21 +82,29 @@ internal sealed class BuffForm
         if (_sent is not { } sent)
         {
             // Облик уже есть: вернул игрок
-            if (worn)
-                _owed = null;
+            if (worn && Owes)
+                (_owed, _fails, _pausedUntil) = (null, 0, default);
             return false;
         }
         if (worn != _leaving)
         {
             (_sent, _fails) = (null, 0);
             if (!_leaving)
-                _owed = null;
+                (_owed, _pausedUntil) = (null, c.Now + ReturnPause);
             return false;
         }
-        if (c.Now - sent < IconWait)
-            return _leaving || c.Aggressor is null;
-        Failed(c);
-        return false;
+        if (c.Now - sent >= (_accepted ? LateIcon : IconWait))
+            Failed(c);
+        return _sent is not null && c.Now - sent < IconWait && c.Aggressor is null;
+    }
+
+    /// <summary>Итог превращения; false — действие не наше.</summary>
+    public bool OnOutcome(ActionOutcome outcome)
+    {
+        if (outcome.Action != _press)
+            return false;
+        _accepted = outcome.Status == ActionStatus.Confirmed;
+        return true;
     }
 
     /// <summary>Выйти из облика, если баф иначе не наложить. true — выходим, ход занят.</summary>
@@ -103,7 +123,7 @@ internal sealed class BuffForm
         return true;
     }
 
-    /// <summary>Бафать нечего — вернуться в облик. true — ход занят. Занят, откат или мало маны — ждём, ход свободен.</summary>
+    /// <summary>Бафать нечего — вернуться в облик. true — ход занят. Занят, откат, пауза или мало маны — ждём, ход свободен.</summary>
     /// <param name="busy">Чем занят персонаж; null — ничем или идёт.</param>
     public bool Return(BrainContext c, string? busy)
     {
@@ -112,7 +132,8 @@ internal sealed class BuffForm
         var lack = _owed is { } form ? c.World.SkillShortage(form.Id) : null;
         if (lack is not null)
             c.Say("buff-form", $"Бафы: в облик «{_owed!.Name}» вернусь позже — {lack}", seconds: 300);
-        if (_owed is not { } owed || lack is not null || busy is not null || c.World.Skill(owed.Id) is not { IsReady: true } shift)
+        if (_owed is not { } owed || lack is not null || busy is not null || c.Now < _pausedUntil
+            || c.World.Skill(owed.Id) is not { IsReady: true } shift)
         {
             _preparing = null;
             return false;
@@ -129,8 +150,8 @@ internal sealed class BuffForm
     private bool Press(BrainContext c, SkillInfo shift)
     {
         _preparing ??= c.Now;
-        var step = c.Now - _preparing > PartyBuffBehavior.PrepareLimit ? MateCastStep.Failed
-            : _cast.Step(c, new SkillAction(shift.Id, 0, approach: false, $"превращение «{shift.Name}»", IconWait), "");
+        (_press, _accepted) = (new SkillAction(shift.Id, 0, approach: false, $"превращение «{shift.Name}»", IconWait), false);
+        var step = c.Now - _preparing > PartyBuffBehavior.PrepareLimit ? MateCastStep.Failed : _cast.Step(c, _press, "");
         switch (step)
         {
             case MateCastStep.Preparing:
@@ -151,18 +172,13 @@ internal sealed class BuffForm
     {
         (_preparing, _sent) = (null, null);
         var last = ++_fails >= PartyBuffBehavior.FailLimit;
+        _pausedUntil = c.Now + (last ? PartyBuffBehavior.LongPause : PartyBuffBehavior.FailPause);
+        if (last)
+            c.Log.Warning($"Бафы: не {(_leaving ? "вышел из облика" : "вернулся в облик")} {_fails}-й раз подряд — 10 мин не пробую"
+                          + (_leaving ? "" : ", вернись сам"));
+        // Не вернулись — долг остаётся
         if (_leaving)
-        {
             _owed = null;
-            _pausedUntil = c.Now + (last ? PartyBuffBehavior.LongPause : PartyBuffBehavior.FailPause);
-            if (last)
-                c.Log.Warning($"Бафы: не вышел из облика {_fails}-й раз подряд — 10 мин не пробую");
-        }
-        else if (last)
-        {
-            c.Log.Warning($"Бафы: не вернулся в облик {_fails}-й раз подряд — больше не пробую, вернись сам");
-            (_owed, _fails) = (null, 0);
-        }
     }
 
     /// <summary>Ход был у другого поведения или персонаж погиб: срок «встать» — заново.</summary>

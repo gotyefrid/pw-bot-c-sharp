@@ -29,7 +29,8 @@ public interface IBuffKeeper
 /// <summary>
 /// Держит бафы на себе и на пати по решению <see cref="PartyBuffs.Decide"/>: останавливает поход (в воздухе — зависает), кастует
 /// (<see cref="MateCast"/>), ждёт значок и отпускает ход — дальше идёт тот, кто вёл. Чужой каст, копание, медитацию, разговор и дела из
-/// нескольких шагов не прерывает. Баф работает только в человеке, а персонаж в облике — выходит и потом возвращается (<see cref="BuffForm"/>). Стоит сразу после «выжить» и лечения: они важнее. Строк нет или выключено — ничего не делает.
+/// нескольких шагов не прерывает. Баф работает только в человеке, а персонаж в облике — выходит и потом возвращается
+/// (<see cref="BuffForm"/>). Стоит сразу после «выжить» и лечения: они важнее. Строк нет или выключено — ничего не делает.
 /// </summary>
 public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatchingBehavior, IBuffKeeper
 {
@@ -120,7 +121,7 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
             _wanted.Clear();
             var off = PartyBuffs.Decide(c.World, settings, [], new BuffSituation());
             Show(off.Note, [], off.Rows);
-            return Finish(c, Situation(c));
+            return Finish(c);
         }
 
         Watch(c);
@@ -143,14 +144,13 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
             Remember(c, looks);
         }
 
-        var now = Situation(c);
-        var plan = PartyBuffs.Decide(c.World, settings, looks, now);
+        var plan = PartyBuffs.Decide(c.World, settings, looks, Situation(c));
         Show(plan.Note, looks, plan.Rows);
         LogReason(c, plan);
         if (plan.Act is not { } act)
         {
             _preparing = null;
-            return Finish(c, now);
+            return Finish(c);
         }
         if (act.Kind == BuffActKind.Check)
             return Check(c, act);
@@ -311,6 +311,7 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
                 : _refusedBy.TryGetValue(wid, out var until) && until > c.Now ? new BuffPause(until - c.Now, true, false) : null,
             Wanted = skill => _wanted.TryGetValue(skill, out var since) ? c.Now - since : TimeSpan.Zero,
             Form = skill => _form.WhyNot(c, skill),
+            LeftForm = _form.Owes,
             LearnFailed = _learnFailed.Contains,
         };
     }
@@ -381,11 +382,13 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
     }
 
     // Бафать нечего — вернуть прежнюю цель, потом облик, из которого вышли. true — ход занят
-    private bool Finish(BrainContext c, BuffSituation now)
+    private bool Finish(BrainContext c)
     {
         if (Restore(c))
             return true;
-        if (!_form.Return(c, now.Busy))
+        if (!_form.Owes)
+            _form.Interrupted();
+        if (!_form.Owes || !_form.Return(c, Situation(c).Busy))
             return false;
         Status = "возвращаюсь в облик";
         return true;
@@ -432,8 +435,8 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
 
     public void OnOutcome(BrainContext context, ActionOutcome outcome)
     {
-        // Превращение — не баф: сменился ли облик, смотрим по значку
-        if (outcome.Action is not SkillAction cast || cast.Skill != _casting?.Act.Row.SkillId)
+        // Превращение — не баф
+        if (outcome.Action is not SkillAction || _form.OnOutcome(outcome))
             return;
         var casting = _casting;
         _casting = null;
