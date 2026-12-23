@@ -55,13 +55,14 @@ public class DeathRevivalTests
     }
 
     // Жрец в пати и на табло окна: живой, скилл воскрешения выучен, рядом
-    private void PriestNear(bool alive = true, float distance = 20, bool? revives = null, bool knows = true, MapInfo? map = null)
+    private void PriestNear(bool alive = true, float distance = 20, bool? revives = null, bool knows = true, MapInfo? map = null, bool skillsRead = true)
     {
         _world.Party = new PartyInfo(_world.Wid, [new PartyMember(_world.Wid, "", 10, 0, 500, 0, 500, null),
             new PartyMember(PriestWid, "Бета", 10, 400, 500, 300, 500, new Position(50 + distance, 0, 0))]);
         var priest = new FakeWorld { Name = "Бета", Wid = PriestWid, Position = new Position(50 + distance, 0, 0), Hp = alive ? 400 : 0 };
         priest.Wait((_world.Time - priest.Time).TotalSeconds);
-        priest.AddSkill(knows ? Prayer : 1);
+        if (skillsRead)
+            priest.AddSkill(knows ? Prayer : 1);
         priest.Map = map;
         var w = priest.Snapshot();
         _leaders.Publish(w);
@@ -135,8 +136,8 @@ public class DeathRevivalTests
         }
         Assert.DoesNotContain("revive-town", _actions.Calls);
 
-        // Лекарь погиб или ушёл: обещание прожило свои 5 с и пропало
-        for (var i = 0; i < 14; i++)
+        // Лекарь погиб или ушёл: обещание прожило свои 5 с и пропало, ещё 3 с — вдруг вернётся
+        for (var i = 0; i < 20; i++)
             Tick();
 
         Assert.Contains("revive-town", _actions.Calls);
@@ -222,6 +223,31 @@ public class DeathRevivalTests
         Tick();
         Assert.Contains("revive-town", _actions.Calls);
         Assert.True(Logged("Бета больше не воскрешает — встаю в ближнем городе"));
+    }
+
+    // Обещания нет (пауза между попытками), а данные о лекаре пропали ненадолго — ждём дальше: из города уже не вернуться
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PriestDataGapWhileWaited_StillWaits(bool snapshots)
+    {
+        Die();
+        for (var i = 0; i < 10; i++)
+        {
+            PriestNear(revives: true);
+            Tick();
+        }
+        // Снимков нет 5 с (последний живёт 3 с) или они есть, но скиллы не прочитаны
+        for (var i = 0; i < (snapshots ? 4 : 10); i++)
+        {
+            if (snapshots)
+                PriestNear(revives: true, skillsRead: false);
+            Tick();
+        }
+        PriestNear(revives: true);
+        Tick();
+        Assert.DoesNotContain("revive-town", _actions.Calls);
+        Assert.Contains("жду воскрешения от Бета", Brain.Status);
     }
 
     [Theory]
