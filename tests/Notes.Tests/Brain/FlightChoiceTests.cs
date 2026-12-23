@@ -17,6 +17,8 @@ namespace Notes.Tests.Brain;
 /// <summary>«Использовать полёт», «путь более, м»: дорога длиннее порога — лётом, хоть пешком и быстрее (<see cref="FlightChoice"/>).</summary>
 public class FlightChoiceTests
 {
+    private const int Portal = 167;
+    private Position? _town;
     private readonly FakeWorld _world = new() { Flying = false, HasFlyer = true, OpenWaypoints = [7] };
     private readonly FakeActions _actions = new();
     private readonly FakeDriver _driver;
@@ -47,8 +49,8 @@ public class FlightChoiceTests
         _settings.Walk.UseFlight = true;
         _driver = new FakeDriver(_actions, _world);
         var runner = new ActionRunner(new GameControl(_actions, driver: _driver), NullLogger.Instance);
-        _context = new BrainContext(runner, new ClassSkills(), new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), new Random(1))
-            { Settings = _settings, Land = FakeLand.Flat(), Masters = _ => _masters };
+        _context = new BrainContext(runner, new ClassSkills { TownPortal = Portal }, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), new Random(1))
+            { Settings = _settings, Land = FakeLand.Flat(), Masters = _ => _masters, TownPoint = _ => _town };
         _brain = new BotBrain(_context, [_walker], _walker);
         // Пешком быстрее: без порога бот шёл бы
         _driver.Estimates = (_, _) => (20f, 25f);
@@ -199,16 +201,19 @@ public class FlightChoiceTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void DidNotTakeOff_WalksTenMinutes_InDungeonUntilExit(bool dungeon)
+    public void DidNotTakeOff_WalksTenMinutes_InDungeonAfterSecondTimeUntilExit(bool dungeon)
     {
         _world.Map = dungeon ? new MapInfo(108, "a08", "Подземелье") : new MapInfo(1, MapInfo.MainWorld, null);
-        Go(500);
-        Assert.True(Flies);
-        _driver.Finish(DriveStatus.Failed, "не взлетел за 2 раза");
-        Tick(1);
-        Assert.False(Flies);
+        for (var i = 0; i < 2; i++)
+        {
+            Go(500 + 50 * i);
+            Assert.True(Flies);
+            _driver.Finish(DriveStatus.Failed, "не взлетел за 2 раза");
+            Tick(1);
+            Assert.False(Flies);
+            _world.Wait(11 * 60);
+        }
 
-        _world.Wait(11 * 60);
         Go(700);
         Assert.Equal(!dungeon, Flies);
 
@@ -230,6 +235,120 @@ public class FlightChoiceTests
         _driver.Finish(DriveStatus.Arrived);
         Tick(60);
         Assert.False(Flies);
+    }
+
+    [Fact]
+    public void GoalWalksAway_FlightRefused_OneTakeOff()
+    {
+        // Ведущий идёт 2 м/с, полёт к нему каждый раз отказывает в воздухе: сели — и дальше пешком, а не взлёт через каждые 10 м
+        var (takeOffs, landings, seen) = (0, 0, 0);
+        for (var t = 0.0; t < 120; t += 0.25)
+        {
+            Go(200 + (float)(2 * t));
+            foreach (var call in _actions.Calls.Skip(seen).Where(c => c.StartsWith("drive (") && c.Contains("воздух")).ToList())
+                if (call.Contains("посадке"))
+                {
+                    landings++;
+                    _world.Flying = false;
+                    _driver.Finish(DriveStatus.Arrived);
+                }
+                else
+                {
+                    takeOffs++;
+                    _world.Flying = true;
+                    _driver.Finish(DriveStatus.Failed, "застрял 6 раз");
+                }
+            seen = _actions.Calls.Count;
+        }
+
+        Assert.Equal((1, 1), (takeOffs, landings));
+        Assert.False(Flies);
+    }
+
+    [Theory]
+    [InlineData(60, false)]
+    [InlineData(400, true)]
+    public void FlightRefused_ThenFight_GoalMovedAsFarAsItCouldRun_StaysOnFoot(float moved, bool flies)
+    {
+        // Десять секунд ход был у боя, ведущий отбежал — тот же поход, пешком; так далеко уйти он не мог — новое место
+        Refuse(500);
+        _world.Wait(10);
+        Go(500 + moved);
+
+        Assert.Equal(flies, Flies);
+    }
+
+    [Fact]
+    public void TwoPlacesRefused_BothRemembered()
+    {
+        Refuse(500);
+        Refuse(-500);
+        Go(500);
+        Assert.False(Flies);
+        Go(-500);
+        Assert.False(Flies);
+    }
+
+    // Взлетел к месту, полёт отказал в воздухе, сел
+    private void Refuse(float x)
+    {
+        Go(x);
+        Assert.True(Flies);
+        _world.Flying = true;
+        _driver.Finish(DriveStatus.Failed, "застрял 6 раз");
+        Tick(0.5);
+        _world.Flying = false;
+        _driver.Finish(DriveStatus.Arrived);
+        Tick(0.5);
+        Assert.False(Flies);
+    }
+
+    [Fact]
+    public void GoalRuns_SlowEstimateIsAwaited()
+    {
+        // Ведущий бежит 5 м/с, оценка считается 2,5 с — дождаться её, а не заказывать новую каждые 10 м
+        var pending = new TaskCompletionSource<(float?, float?)>();
+        _driver.EstimateTasks = (_, _) => pending.Task;
+        for (var t = 0.0; t < 2.5; t += 0.25)
+            Go(200 + (float)(5 * t));
+        Assert.False(Flies);
+        Assert.Equal(1, _driver.Asked);
+
+        pending.SetResult((20f, 25f));
+        Go(212);
+        Assert.True(Flies);
+        Assert.Equal(1, _driver.Asked);
+    }
+
+    [Fact]
+    public void AirWayGoneWhileTakingOff_Walks()
+    {
+        Go(150);
+        Assert.True(Flies);
+        _driver.Estimates = (_, _) => (20f, null);
+        Go(158);
+        Go(162);
+
+        Assert.False(Flies);
+    }
+
+    [Fact]
+    public void LimitBelowThirtyMetres_AppliesToNearGoal()
+    {
+        _settings.Walk.FlyFrom = 10;
+        Go(20);
+        Assert.True(Flies);
+    }
+
+    [Fact]
+    public void OwnTime_NearOrRefused_IsOnFoot()
+    {
+        Refuse(500);
+        Assert.Equal(60f, _context.Flight.Own(_context, new Position(500, 0, 0), (60, 5, 500)));
+        Assert.Equal(6.5f, _context.Flight.Own(_context, new Position(-500, 0, 0), (60, 5, 500)));
+        // Рядом (20 м) взлетать не будет, хоть лётом и быстрее; дорога туда длиннее порога — будет
+        Assert.Equal(60f, _context.Flight.Own(_context, new Position(20, 0, 0), (60, 5, 90)));
+        Assert.Equal(6.5f, _context.Flight.Own(_context, new Position(20, 0, 0), (60, 5, 150)));
     }
 
     [Fact]
@@ -266,7 +385,57 @@ public class FlightChoiceTests
         Go(1000);
         Tick(0.5);
 
-        Assert.Equal(rides, _log.Any(e => e.Message.StartsWith("Путь к цели — телепорт:")));
+        Assert.Equal(rides, Rides);
         Assert.False(Flies);
+    }
+
+    private bool Rides => _log.Any(e => e.Message.StartsWith("Путь к цели — телепорт:"));
+
+    [Theory]
+    [InlineData(100, false)]
+    [InlineData(9999, true)]
+    public void Teleport_LegFromPoint_CountedByLimit(int from, bool rides)
+    {
+        // Своим ходом 91,5 с. От точки 100 м (дорога 140): бегом 27 с, медленным полётом 51,5 — с ним телепорт уже не быстрее на 30 с
+        (_settings.Walk.FlyFrom, _world.FlySpeed) = (from, 2);
+        _masters.Add(new TeleportMaster(4000, "Мастер", new Position(20, 0, 0), [new TeleportPoint(2, 7, "У цели", new Position(900, 0, 0), 0)]));
+        _driver.Estimates = (_, to) => to.X > 100 ? (null, 90f) : (5f, 9f);
+        Go(1000);
+        Tick(0.5);
+
+        Assert.Equal(rides, Rides);
+    }
+
+    [Theory]
+    [InlineData(100, false)]
+    [InlineData(9999, true)]
+    public void Teleport_LegToMaster_CountedByLimit(int from, bool rides)
+    {
+        // Своим ходом 101,5 с. До мастера дорога 150 м: пешком 10 с, лётом 100 — к нему пойдём так, как велит порог
+        _settings.Walk.FlyFrom = from;
+        _masters.Add(new TeleportMaster(4000, "Мастер", new Position(120, 0, 0), [new TeleportPoint(2, 7, "У цели", new Position(940, 0, 0), 0)]));
+        _driver.Roads = (_, _) => 150;
+        _driver.Estimates = (_, to) => to.X > 200 ? (null, 100f) : (10f, 100f);
+        Go(1000);
+        Tick(0.5);
+
+        Assert.Equal(rides, Rides);
+    }
+
+    [Theory]
+    [InlineData(100, false)]
+    [InlineData(9999, true)]
+    public void Portal_LegFromTown_CountedByLimit(int from, bool jumps)
+    {
+        // Своим ходом 116,5 с. От города 100 м: бегом 27 с, медленным полётом 51,5 — с ним портал уже не быстрее на минуту
+        (_settings.Walk.FlyFrom, _world.FlySpeed) = (from, 2);
+        _settings.Walk.PortalSkill = true;
+        _world.AddSkill(Portal);
+        _town = new Position(900, 0, 0);
+        _driver.Estimates = (_, _) => (null, 115f);
+        Go(1000);
+        Tick(0.5);
+
+        Assert.Equal(jumps, _log.Any(e => e.Message.Contains("«Городской портал» быстрее")));
     }
 }

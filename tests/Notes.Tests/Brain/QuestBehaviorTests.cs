@@ -2512,6 +2512,37 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void ReachGoal_FlightRefusedInAir_LandsAndWalksThere()
+    {
+        // Место в 405 м — взлетели; полёт в воздухе отказал: место не «недостижимое», а сесть и дойти пешком. Не дошли и пешком — откладываем
+        _settings.Walk.UseFlight = true;
+        var walk = new QuestInfo(600, "Дойти до холма", 0, QuestGoals.Reach, Elder, [], []);
+        _world.Quests = [walk];
+        _cards[600] = new QuestCard(walk) { Zones = [new QuestZone(new Position(400, 0, -5), new Position(410, 10, 5))] };
+        Driver.Estimates = (_, _) => (80f, 78f);
+        Tick();
+        Assert.Contains("воздух сесть — месту задания", LastDrive);
+
+        _world.Flying = true;
+        Driver.Finish(DriveStatus.Failed, "застрял 6 раз");
+        Tick();
+        Tick();
+        Assert.Contains("воздух сесть — посадке (месту задания", LastDrive);
+
+        _world.Flying = false;
+        Driver.Finish(DriveStatus.Arrived);
+        Tick();
+        Tick();
+        Assert.Equal("drive (405,0; 0,0; h 5,0) — месту задания «Дойти до холма»", LastDrive);
+        Assert.Null(_stopped);
+
+        Driver.Finish(DriveStatus.Failed, "не дойти");
+        Tick();
+        Tick();
+        Assert.NotNull(_stopped);
+    }
+
+    [Fact]
     public void Flying_GroundQuestMobNotAttacking_LandsBeforeFirstCast()
     {
         // Прилетели к мобу задания (наземный, стоит): заявка на бой есть, бой ещё не начат — сначала сесть, скилл не кастовать в воздухе.

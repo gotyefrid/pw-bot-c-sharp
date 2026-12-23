@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Notes.Core.Actions;
 using Notes.Core.Logging;
@@ -57,19 +59,34 @@ public sealed class FlightChoice
     private DateTime _noFlyUntil;
     // Карта, где не взлетели: сменил карту (вышел из подземелья) — запрет снят
     private int? _noFlyMap;
-    // К этой цели полёт отказал — до срока к ней пешком
-    private (Position Goal, DateTime Until)? _refused;
+    // Сколько раз подряд не взлетели на ней
+    private int _noFlyTimes;
+
+    // К этим целям полёт отказал — до срока к ним пешком. Цель ходит (ведущий группы) — место отказа за ней
+    private sealed class Refusal(string what, Position goal, DateTime at)
+    {
+        public readonly string What = what;
+        public readonly DateTime Until = at + NoFlyFor;
+        public Position Goal = goal;
+        public DateTime SeenAt = at;
+    }
+
+    private readonly List<Refusal> _refused = [];
+    // Ход был у других (бой) не дольше этого — та же цель могла уйти на столько, сколько пробегает за это время, м/с
+    private static readonly TimeSpan SeenGap = TimeSpan.FromSeconds(30);
+    private const float GoalSpeed = 6f;
 
     /// <summary>
     /// Как идти к <paramref name="goal"/>: в воздухе — лётом; «Использовать полёт» включено, лететь можно и дорога длиннее порога или лётом
     /// заметно быстрее — лётом; иначе (и пока водитель считает) — null, пешком. Решение — одно на поход.
     /// </summary>
-    public AirCosts? Air(BrainContext c, Position goal)
+    /// <param name="what">К чему идём (<see cref="DriveOptions.What"/>): отказ полёта помнится и за ушедшей целью.</param>
+    public AirCosts? Air(BrainContext c, Position goal, string what)
     {
         var host = c.World.Host;
         if (host.Flying == true)
             return new AirCosts();
-        if (!c.Settings.Walk.UseFlight || host.InWater == true || NoFly(c) || !Trip.CanFly(c) || Refused(c, goal))
+        if (!c.Settings.Walk.UseFlight || host.InWater == true || NoFly(c) || !Trip.CanFly(c) || Refused(c, goal, what))
             return null;
         if (!Same(c, goal) && Near(c, goal) && !LongRoad(c, goal))
             return null;
@@ -149,17 +166,20 @@ public sealed class FlightChoice
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
         // Полёт к цели отказал, а перс в воздухе (взлетел — значит, не «не взлетел»): к ней — пешком, сначала сесть
-        if (WalksOn(c, outcome) is { } refused && !Refused(c, refused.Goal))
+        if (WalksOn(c, outcome) is { } refused && !Refused(c, refused.Goal, refused.Options.What))
         {
-            _refused = (refused.Goal, c.Now + NoFlyFor);
+            _refused.Add(new Refusal(refused.Options.What, refused.Goal, c.Now));
             c.Log.Warning($"Не долететь к {refused.Options.What} ({outcome.Details}) — сяду и пойду пешком");
             return;
         }
+        if (outcome is { Action: DriveAction { Options.Air: not null }, Status: ActionStatus.Confirmed })
+            _noFlyTimes = 0;
         if (_fly != true || c.Now - _askedAt > Forget || outcome.Action is not DriveAction { Options.Air: not null }
             || outcome.Status is ActionStatus.Confirmed or ActionStatus.Cancelled || c.World.Host.Flying == true)
             return;
+        _noFlyTimes = c.World.Map?.Id == _noFlyMap ? _noFlyTimes + 1 : 1;
         (_noFlyUntil, _noFlyMap, _fly) = (c.Now + NoFlyFor, c.World.Map?.Id, false);
-        c.Log.Warning($"Не взлетел ({outcome.Details}) — {(InWorld(c) ? $"{NoFlyFor.TotalMinutes:0} мин" : "до выхода отсюда")} хожу пешком");
+        c.Log.Warning($"Не взлетел ({outcome.Details}) — {(NoFlyHere(c) ? "до выхода отсюда" : $"{NoFlyFor.TotalMinutes:0} мин")} хожу пешком");
     }
 
     /// <summary>
@@ -167,14 +187,15 @@ public sealed class FlightChoice
     /// null — не этот случай.
     /// </summary>
     public static DriveAction? WalksOn(BrainContext c, ActionOutcome outcome)
-        => outcome is { Action: DriveAction { Options.Air: not null, Options.Land: false } refused, Status: ActionStatus.Rejected }
-           && c.World.Host.Flying == true ? refused : null;
+        => outcome is { Action: DriveAction { Options.Air: not null } refused, Status: ActionStatus.Rejected }
+           && (!refused.Options.Land || refused.Options.OrWalk) && c.World.Host.Flying == true ? refused : null;
 
-    // «Не взлетел» недавно и на той же карте; в подземелье — пока не вышли: там не летают, каждая проба — 10 с на месте
+    // «Не взлетел» недавно и на той же карте
     private bool NoFly(BrainContext c)
-        => _noFlyUntil != default && c.World.Map?.Id == _noFlyMap && (c.Now < _noFlyUntil || !InWorld(c));
+        => _noFlyUntil != default && c.World.Map?.Id == _noFlyMap && (c.Now < _noFlyUntil || NoFlyHere(c));
 
-    private static bool InWorld(BrainContext c) => c.World.MapFolder == MapInfo.MainWorld;
+    // В подземелье не взлетели дважды подряд — пешком, пока не вышли: там не летают, каждая проба — 10 с на месте
+    private bool NoFlyHere(BrainContext c) => _noFlyTimes >= 2 && c.World.MapFolder != MapInfo.MainWorld;
 
     // Порог для похода, о котором решаем
     private float From(BrainContext c, Position goal) => c.Settings.Walk.FlyFrom + (_onFoot && Same(c, goal) ? OnFootSpare : 0);
@@ -195,14 +216,31 @@ public sealed class FlightChoice
 
     private static bool Long(BrainContext c, float? road) => road > Math.Max(MinDistance, c.Settings.Walk.FlyFrom);
 
-    public void Reset() => (_goal, _estimate, _fly, _noFlyUntil, _refused, _asked, _onFoot) = (null, null, null, default, null, null, false);
+    public void Reset()
+    {
+        (_goal, _estimate, _fly, _noFlyUntil, _noFlyTimes, _asked, _onFoot) = (null, null, null, default, 0, null, false);
+        _refused.Clear();
+    }
 
     /// <summary>Перса перенесло: время до цели от старого места не годится.</summary>
     public void Moved() => (_goal, _estimate, _fly, _asked, _onFoot) = (null, null, null, null, false);
 
-    /// <summary>К <paramref name="goal"/> полёт недавно отказал (<see cref="NoFlyFor"/>): идти пешком, летящему — сначала сесть.</summary>
-    public bool Refused(BrainContext c, Position goal)
-        => _refused is { } r && c.Now < r.Until && r.Goal.HorizontalDistanceTo(goal) <= SameGoal;
+    /// <summary>
+    /// К <paramref name="goal"/> полёт недавно отказал (<see cref="NoFlyFor"/>): идти пешком, летящему — сначала сесть.
+    /// <paramref name="what"/> задано (идём к ней) — отказ переезжает за целью, которая сдвинулась с прошлого раза: иначе через каждые
+    /// 10 м её пути снова взлёт, отказ и посадка.
+    /// </summary>
+    public bool Refused(BrainContext c, Position goal, string? what = null)
+    {
+        _refused.RemoveAll(r => c.Now >= r.Until);
+        if (_refused.OrderBy(r => r.Goal.HorizontalDistanceTo(goal)).FirstOrDefault(r => r.Goal.HorizontalDistanceTo(goal) <= Reached(r)) is not { } same)
+            return false;
+        if (same.What == what)
+            (same.Goal, same.SeenAt) = (goal, c.Now);
+        return true;
+
+        float Reached(Refusal r) => r.What == what && c.Now - r.SeenAt <= SeenGap ? SameGoal + GoalSpeed * (float)(c.Now - r.SeenAt).TotalSeconds : SameGoal;
+    }
 
     // Оценка для этой цели уже есть или считается (спрашивали недавно)
     private bool Same(BrainContext c, Position goal)
@@ -216,8 +254,13 @@ public sealed class FlightChoice
         {
             // Цель ушла понемногу — поход тот же: решили лететь — летим, идём пешком — порог с запасом
             var moved = c.Now - _askedAt <= Forget && _asked?.HorizontalDistanceTo(goal) <= SameGoal;
-            (_onFoot, _fly) = (moved && (_onFoot || _fly == false), moved && _fly == true ? true : null);
-            (_goal, _estimate, _since) = (goal, c.Executor.Control.Driver?.Estimate(c.World.Host.Position, goal), c.Now);
+            // Оценка ещё считается — дождаться её: за бегущим новая каждые 10 м не успевала бы никогда
+            if (!moved || _estimate is not { IsCompleted: false })
+            {
+                (_onFoot, _fly) = (moved && (_onFoot || _fly == false), moved && _fly == true ? true : null);
+                (_estimate, _since) = (c.Executor.Control.Driver?.Estimate(c.World.Host.Position, goal), c.Now);
+            }
+            _goal = goal;
         }
         (_askedAt, _asked) = (c.Now, goal);
         if (_estimate is null)

@@ -156,6 +156,12 @@ public sealed record DriveOptions
     /// (<see cref="Brain.MapWay"/>); null — цель на карте перса. Водителю не нужен: ему — только своя карта.
     /// </summary>
     public int? Map { get; init; }
+
+    /// <summary>
+    /// Полёт откажет — автопуть мозга сядет и поведёт туда же пешком (<see cref="Brain.FlightChoice.WalksOn"/>); false — дальний поход режима и
+    /// сама посадка. Водителю не нужен.
+    /// </summary>
+    public bool OrWalk { get; init; }
 }
 
 /// <summary>Снимок водителя: что видят поведения (статус, почему, к чему идём, точки пути и номер следующей).</summary>

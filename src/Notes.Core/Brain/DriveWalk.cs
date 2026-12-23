@@ -151,7 +151,7 @@ public sealed class DriveWalk
             AvoidAggro = avoidAggro || c.Settings.Walk.AvoidAggro,
             AggroMargin = c.Settings.Walk.AggroMargin,
             Costs = Costs(c),
-            Air = air || c.World.Host.Flying == true ? new AirCosts() : choose is { } goal ? c.Flight.Air(c, goal) : null,
+            Air = air || c.World.Host.Flying == true ? new AirCosts() : choose is { } goal ? c.Flight.Air(c, goal, what) : null,
         };
 
     /// <summary>
@@ -182,12 +182,12 @@ public sealed class DriveWalk
         options = options with { Costs = Costs(c), AvoidAggro = options.AvoidAggro || c.Settings.Walk.AvoidAggro, AggroMargin = c.Settings.Walk.AggroMargin };
         // Полёт к цели отказал (цель в теле: воздушная карта не видит места у неё) — сесть здесь, дальше пешком: сетка на земле знает
         // этажи и входы. Иначе — отказ, пауза, снова лётом по кругу
-        if (c.World.Host.Flying == true && c.Flight.Refused(c, goal))
+        if (c.World.Host.Flying == true && c.Flight.Refused(c, goal, options.What))
         {
-            if (c.Mine.OfType<DriveAction>().Any(d => d.Options is { Land: true, Air: not null }))
-                return true;
             var here = c.World.Host.Position;
             var land = new DriveOptions { What = $"посадке ({options.What})", Air = new AirCosts(), Land = true, Costs = options.Costs };
+            if (c.Mine.OfType<DriveAction>().Any(d => d.Options.What == land.What))
+                return true;
             if (c.Refusals.Refused(c, here, land.What, true) is not null)
                 return true;
             return c.Replace(new DriveAction(here, land)) is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
@@ -195,9 +195,9 @@ public sealed class DriveWalk
         if (c.World.Host.Flying == true)
             options = options with { Air = new AirCosts() };
         else if (choose)
-            options = options with { Air = c.Flight.Air(c, goal) };
+            options = options with { Air = c.Flight.Air(c, goal, options.What) };
         // Сесть у цели — только лётом (пешком и так на земле)
-        options = options with { Land = options.Land && options.Air is not null };
+        options = options with { Land = options.Land && options.Air is not null, OrWalk = options.Air is not null };
         if (c.Mine.OfType<DriveAction>().FirstOrDefault() is { } going && going.Options == options)
         {
             if (going.Goal != goal)
