@@ -113,16 +113,18 @@ public sealed class PreparedQuests
             .SelectMany(q => q.Variants.SelectMany(v => v.Items).Concat(q.Craft?.Chains.SelectMany(c => c.Tids) ?? [])).ToHashSet();
     }
 
-    /// <summary>Что беречь от продажи и банка у персонажа: в публичной сборке — камни его включённых квестов, в полной — ничего.</summary>
+    /// <summary>
+    /// Что беречь от продажи и банка у персонажа: в публичной сборке — камни его включённых квестов, в полной — камни всех квестов
+    /// каталога (в очереди ли квест, здесь не знаем).
+    /// </summary>
     public static IReadOnlyCollection<uint> Kept(QuestSettings quests)
     {
-        if (!QuestGate.PublicEdition || quests.Prepared.Count == 0)
-            return [];
+        var keys = QuestGate.PublicEdition ? quests.Prepared : Embedded._servers.Values.SelectMany(q => q).Select(q => q.Key).ToList();
         // Спрашивают на каждый предмет сумки каждый ход — помним последний ответ
-        var key = string.Join("|", quests.Prepared);
+        var key = string.Join("|", keys);
         var last = _kept;
         if (last?.Item1 != key)
-            _kept = last = Tuple.Create(key, Embedded.Kept(quests.Prepared));
+            _kept = last = Tuple.Create(key, Embedded.Kept(keys));
         return last!.Item2;
     }
 

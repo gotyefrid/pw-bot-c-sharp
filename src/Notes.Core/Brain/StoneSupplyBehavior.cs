@@ -11,7 +11,7 @@ using Notes.Core.World;
 namespace Notes.Core.Brain;
 
 /// <summary>
-/// Добыча камней подготовленного квеста до взятия (<see cref="PreparedQuest.Craft"/>, публичная сборка): строка очереди, которую бот
+/// Добыча камней подготовленного квеста до взятия (<see cref="PreparedQuest.Craft"/>): строка очереди, которую бот
 /// возьмёт, а в сумке не всё (<see cref="PreparedQuests.Items"/>), — купить недостающие 1 ур. у торговца одним разговором и
 /// изготовить старшие у алхимика, уровни снизу вверх, рецепт за рецептом в одном разговоре (<see cref="StoneSupply"/>, пара NPC —
 /// <see cref="StoneRoute"/>, дорога — автопуть). Задания этот ход не берут: взять разрешит та же проверка сумки
@@ -29,7 +29,8 @@ namespace Notes.Core.Brain;
 /// дело в очереди кончает нынешнее без камня). Поэтому, пока камни не в сумке, ход держит разговор
 /// (<see cref="NpcDeal"/>); сделано меньше (сумка полна, кончились материалы) — расчёт от сумки доделает остальное.</para>
 /// </summary>
-public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiStepBehavior
+/// <param name="inGroup">Персонаж в группе: там действует очередь группы, а камни кладёт игрок — не добываем.</param>
+public sealed class StoneSupplyBehavior(QuestGuide guide, Func<BrainContext, bool>? inGroup = null) : IBehavior, IMultiStepBehavior
 {
     /// <summary>Разговор без итога: ждать перемены в сумке не дольше этого — ответ сервера на покупку бывает поздним.</summary>
     public static readonly TimeSpan Settle = TimeSpan.FromSeconds(5);
@@ -89,6 +90,8 @@ public sealed class StoneSupplyBehavior(QuestGuide guide) : IBehavior, IMultiSte
         if (c.Aggressor is not null || c.Fight.Busy || c.World.NpcDialogOpen == true || c.InMiddle is not null)
             return false;
         guide.StoneNotes.Clear();
+        if (inGroup?.Invoke(c) == true)
+            return false;
         if (Next(c) is not { } job)
         {
             _trip = null;

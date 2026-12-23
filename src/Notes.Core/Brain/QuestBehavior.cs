@@ -60,7 +60,7 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
     public Quests.QuestGate Gate { get; init; } = Quests.QuestGate.Open;
 
     /// <summary>
-    /// Подготовленные квесты сервера (публичная сборка): перед взятием — вариант по уровню и предметы в сумке
+    /// Подготовленные квесты сервера: перед взятием — вариант по уровню и предметы в сумке
     /// (<see cref="Quests.PreparedQuests"/>). Пусто — нет такой проверки.
     /// </summary>
     public IReadOnlyList<Quests.PreparedQuest> Prepared { get; init; } = [];

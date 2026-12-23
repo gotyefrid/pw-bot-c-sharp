@@ -69,15 +69,12 @@ public class PreparedTwoVariantsTests
             var vendor = new Vendor(VendorTid, "Торговец", new Position(20, 0, 0),
                 Jade.Craft!.Chains.Select((c, i) => new ShopGood(2, "III", i, 72 + i, c.Tids[0], "яшма")).ToList()) { Service = 2673 };
             PreparedQuests.Fill(_queue, [Jade], ["jade"], _world.Quests, _world.Level);
-            // Запрет — как в публичной сборке: подзадания проходят по родителю из карточки
-            (_actions.Gate, _actions.Cards) = (QuestGate.Edition(true, "comeback146"), Card);
             _brain = BotModes.Create(BotMode.LevelUp,
                 new ActionRunner(new GameControl(_actions, requests: new WorldRequests(), driver: new FakeDriver(_actions, _world) { Teleport = true }), NullLogger.Instance),
                 new ClassSkills(), _settings, NullLogger.Instance, random: new Random(1),
                 quests: new QuestGuide(new GuidePoints(new Dictionary<int, List<Position>> { [GiverTid] = [new Position(80, 0, 0)], [TraderTid] = [new Position(60, 0, 0)] }))
                 {
                     Card = Card, Queue = _queue, Prepared = [Jade], CanMake = true,
-                    Gate = _actions.Gate,
                     Makers = (_, _) => [new ServiceNpc(MakerTid, "Алхимик", new Position(40, 0, 0))],
                 }, land: FakeLand.Flat(), alert: _alerts.Add, vendors: _ => [vendor]);
             _brain.StopRequested += reason => _stopped ??= reason;

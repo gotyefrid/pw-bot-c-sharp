@@ -251,8 +251,8 @@ public sealed partial class ClientConnection : IDisposable
                 _log.Warning($"Функция {name} недоступна: {why}");
             calls.Caller.Quests = gate;
             calls.Caller.QuestCards = QuestCard;
-            // Публичная сборка: очередь — ровно включённые на вкладке «Задания» квесты, номер — по уровню
-            var prepared = gate.Limited ? Brain.Quests.PreparedQuests.Embedded.For(_profile.Id) : [];
+            // Подготовленные квесты сервера; в публичной сборке очередь — ровно включённые на вкладке «Задания», номер — по уровню
+            var prepared = Brain.Quests.PreparedQuests.Embedded.For(_profile.Id);
             if (mode == BotMode.LevelUp && gate.Limited && queue is not null)
                 Brain.Quests.PreparedQuests.Fill(queue, prepared, settings.Quests.Prepared, _lastWorld?.Quests, _lastWorld?.Host.Level ?? 0);
 

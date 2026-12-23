@@ -6,14 +6,15 @@ using Notes.Core.World;
 
 namespace Notes.Core.Brain;
 
-// Подготовленные квесты (публичная сборка, QuestGuide.Prepared): та же очередь и тот же движок, перед взятием — вариант по уровню и
+// Подготовленные квесты (QuestGuide.Prepared), пока только без группы: та же очередь и тот же движок, перед взятием — вариант по уровню и
 // предметы в сумке. Не хватает — не берём и пишем, чего (заметка строки, итог очереди); это ожидание, а не «строка застряла»
 public sealed partial class QuestBehavior
 {
     // Почему подготовленный квест сейчас не взять — по номеру (заметка строки); пересчитывается перед каждым взятием
     private readonly Dictionary<int, string> _preparedWhy = [];
 
-    private PreparedQuest? PreparedOf(int id) => _guide.Prepared.FirstOrDefault(q => q.VariantOf(id) is not null);
+    private PreparedQuest? PreparedOf(BrainContext c, int id)
+        => GroupKey(c).Length > 0 ? null : _guide.Prepared.FirstOrDefault(q => q.VariantOf(id) is not null);
 
     // Варианты, которые видели взятыми в этот запуск: сданный заново в очередь не ставим
     private readonly HashSet<int> _preparedTaken = [];
@@ -25,7 +26,7 @@ public sealed partial class QuestBehavior
         if (_guide.Prepared.Count == 0)
             return;
         var level = c.World.Host.Level;
-        foreach (var quest in queue.State.Rows.Select(r => PreparedOf(r.Id)).OfType<PreparedQuest>().Distinct().ToList())
+        foreach (var quest in queue.State.Rows.Select(r => PreparedOf(c, r.Id)).OfType<PreparedQuest>().Distinct().ToList())
         {
             string Title(int id) => $"{quest.Title}, {quest.LevelOf(id)} ур.";
             var taken = PreparedQuests.Taken(quest, journal);
@@ -50,7 +51,7 @@ public sealed partial class QuestBehavior
     private bool PreparedReady(BrainContext c, int id)
     {
         // Взятый (камни могли уже уйти торговцу) — не проверяем
-        if (PreparedOf(id) is not { } quest || PreparedQuests.Taken(quest, c.World.Quests).Contains(id))
+        if (PreparedOf(c, id) is not { } quest || PreparedQuests.Taken(quest, c.World.Quests).Contains(id))
             return true;
         if (quest.VariantAt(c.World.Host.Level) is null)
             _preparedWhy[id] = $"квест для {quest.Levels}, у персонажа {c.World.Host.Level}";
@@ -62,6 +63,6 @@ public sealed partial class QuestBehavior
 
     // Не хватало предметов, а теперь все в сумке (добыл сам, положил игрок) — «можно взять» спросить заново: ответ «не хватает» запомнен
     private bool PreparedArrived(BrainContext c)
-        => _preparedWhy.Keys.Any(id => PreparedOf(id) is { } quest && quest.VariantAt(c.World.Host.Level) is not null
+        => _preparedWhy.Keys.Any(id => PreparedOf(c, id) is { } quest && quest.VariantAt(c.World.Host.Level) is not null
                                        && PreparedQuests.Items(quest, id, c.World).All(i => !i.Missing));
 }

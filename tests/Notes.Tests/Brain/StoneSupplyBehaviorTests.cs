@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain;
+using Notes.Core.Brain.Group;
 using Notes.Core.Brain.Quests;
 using Notes.Core.GameFiles;
 using Notes.Core.Logging;
@@ -27,6 +28,7 @@ public class StoneSupplyBehaviorTests
     private readonly FakeActions _actions = new() { Capabilities = Capabilities.All.Without(Capability.RemoteBuy, "тест") };
     private readonly BotSettings _settings = new();
     private readonly QuestQueue _queue = new();
+    private readonly GroupBoard _groups = new();
     private readonly List<string> _alerts = [];
     private readonly List<LogEntry> _log = [];
     private readonly List<Vendor> _vendors = [];
@@ -79,7 +81,6 @@ public class StoneSupplyBehaviorTests
         {
             if (_brain is not null)
                 return _brain;
-            (_actions.Gate, _actions.Cards) = (QuestGate.Only([Quest, Quest41]), id => id == Quest ? Card : id == Quest41 ? Card41 : null);
             _driver = new FakeDriver(_actions, _world) { Teleport = _teleport };
             _brain = BotModes.Create(BotMode.LevelUp,
                 new ActionRunner(new GameControl(_actions, requests: new WorldRequests(), driver: _driver), NullLogger.Instance),
@@ -88,11 +89,10 @@ public class StoneSupplyBehaviorTests
                 {
                     Card = id => id == Quest ? Card : id == Quest41 ? Card41 : null,
                     Queue = _queue,
-                    Gate = QuestGate.Only([Quest, Quest41]),
                     Prepared = [Jade],
                     Makers = (_, service) => service == 5396 ? [new ServiceNpc(MakerTid, "Алхимик", new Position(25, 0, 0))] : [],
                     CanMake = true,
-                }, land: FakeLand.Flat(), alert: _alerts.Add, vendors: _ => _vendors);
+                }, land: FakeLand.Flat(), alert: _alerts.Add, vendors: _ => _vendors, groups: _groups);
             _brain.StopRequested += reason => _stopped ??= reason;
             return _brain;
         }
@@ -209,6 +209,16 @@ public class StoneSupplyBehaviorTests
         Assert.Equal(["make 671x1"], Calls("make"));
     }
 
+    // В группе своя очередь не действует — камни по ней не покупает
+    [Fact]
+    public void InGroup_BuysNothing()
+    {
+        _groups.SetGroups([new GroupInfo { Id = 1, Server = "comeback146", Members = [_world.Name, "Бета"] }]);
+        Ticks(20);
+
+        Assert.Empty(Calls("buy"));
+    }
+
     // Денег меньше на 1 — не начинает, причина числами; задания идут дальше (очередь кончилась — стоп с причиной)
     [Fact]
     public void NotEnoughMoney_DoesNotStart()
@@ -274,7 +284,7 @@ public class StoneSupplyBehaviorTests
         _brain = BotModes.Create(BotMode.LevelUp,
             new ActionRunner(new GameControl(_actions, requests: new WorldRequests(), driver: new FakeDriver(_actions, _world)), NullLogger.Instance),
             new ClassSkills(), _settings, NullLogger.Instance, random: new Random(1),
-            quests: new QuestGuide(GuidePoints.Empty) { Card = id => id == Quest ? Card : null, Queue = _queue, Gate = QuestGate.Only([Quest]), Prepared = [Jade] },
+            quests: new QuestGuide(GuidePoints.Empty) { Card = id => id == Quest ? Card : null, Queue = _queue, Prepared = [Jade] },
             land: FakeLand.Flat(), vendors: _ => _vendors);
         _brain.StopRequested += reason => _stopped ??= reason;
         Ticks(20);
