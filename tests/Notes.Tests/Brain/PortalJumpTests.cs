@@ -742,6 +742,21 @@ public sealed class PortalJumpTests
     }
 
     [Fact]
+    public void Restart_HourLater_OldStartForgotten()
+    {
+        Scrolls(5);
+        _settings.Walk.PortalSkill = false;
+        Tick(3);
+        _brain.Reset();
+        _world.Wait(3600).Consume(5);
+        (_context, _brain) = Create();
+        Tick(3);
+
+        Assert.False(Warned("потрачен зря"));
+        Assert.Equal(2, Used);
+    }
+
+    [Fact]
     public void Restart_WrongTownRemembered()
     {
         Begin();

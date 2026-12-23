@@ -46,6 +46,8 @@ public sealed class PortalJump(JumpMemory memory)
     private static readonly TimeSpan PrepareLimit = TimeSpan.FromSeconds(10);
     // Место после переноса бывает не сразу верным (загрузка): «не туда» — только если и через столько не там
     private static readonly TimeSpan Settle = TimeSpan.FromSeconds(3);
+    // Начатое давнее этого (бота останавливали) забываем молча: что было с тех пор, не знаем
+    private static readonly TimeSpan Old = TimeSpan.FromMinutes(1);
     // Поведение не ходило дольше этого (ход был у боя, лечения) — решаем заново
     private static readonly TimeSpan StepGap = TimeSpan.FromSeconds(2);
 
@@ -264,6 +266,11 @@ public sealed class PortalJump(JumpMemory memory)
             Reached(c);
         if (_memory.Sent is not { } sent)
             return false;
+        if (c.Now - sent.At > Old)
+        {
+            Clear();
+            return true;
+        }
         if (host.IsDead)
         {
             Drop(c, "перс погиб", own: false);
