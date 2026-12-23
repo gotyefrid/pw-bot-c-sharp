@@ -295,6 +295,18 @@ public sealed class PortalJumpTests
     }
 
     [Fact]
+    public void SwitchedOffBeforeStart_NotStarted()
+    {
+        // Окно NPC не закрывается — начать не успели
+        _world.NpcDialogOpen = true;
+        Tick(1);
+        _settings.Walk.PortalSkill = false;
+        _world.NpcDialogOpen = false;
+        Tick(5);
+        Assert.Equal(0, Casts);
+    }
+
+    [Fact]
     public void GoalChanged_Dropped()
     {
         Begin();

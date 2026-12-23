@@ -46,7 +46,7 @@ public sealed class PortalJump(JumpMemory memory)
     private static readonly TimeSpan PrepareLimit = TimeSpan.FromSeconds(10);
     // Место после переноса бывает не сразу верным (загрузка): «не туда» — только если и через столько не там
     private static readonly TimeSpan Settle = TimeSpan.FromSeconds(3);
-    // Поведение не ходило дольше этого (ход был у боя, лечения) — готовимся заново
+    // Поведение не ходило дольше этого (ход был у боя, лечения) — решаем заново
     private static readonly TimeSpan StepGap = TimeSpan.FromSeconds(2);
 
     /// <summary>Применили и ждём.</summary>
@@ -138,7 +138,15 @@ public sealed class PortalJump(JumpMemory memory)
         _ => [],
     };
 
-    private bool Ready(BrainContext c, JumpKind kind) => kind == JumpKind.Skill ? SkillReady(c) : Items(c, kind).Count > 0 && ItemReady(c);
+    private bool Ready(BrainContext c, JumpKind kind)
+        => Enabled(c, kind) && (kind == JumpKind.Skill ? SkillReady(c) : Items(c, kind).Count > 0 && ItemReady(c));
+
+    private static bool Enabled(BrainContext c, JumpKind kind) => kind switch
+    {
+        JumpKind.Skill => c.Settings.Walk.PortalSkill,
+        JumpKind.Scroll => c.Settings.Walk.PortalScroll,
+        _ => c.Settings.Walk.PortalRune,
+    };
 
     /// <summary>
     /// Почему сейчас не начинать: бой, напали или рядом (в зоне агра с запасом) агрессивный моб — удар сорвёт подготовку, а откат может
@@ -149,7 +157,7 @@ public sealed class PortalJump(JumpMemory memory)
             : c.World.Mobs.FirstOrDefault(m => DangerZones.Aggressive(m) && DangerZones.Inside(m, c.World.Host.Position, c.Settings.Walk.AggroMargin)) is { } mob
                 ? $"рядом агрессивный моб ({mob.Name})" : null;
 
-    public void Start(BrainContext c, JumpChoice choice, Position goal) => (_choice, _goal, _since) = (choice, goal, c.Now);
+    public void Start(BrainContext c, JumpChoice choice, Position goal) => (_choice, _goal, _since, _steppedAt) = (choice, goal, c.Now, c.Now);
 
     /// <summary>Шаг: true — ход занят; false — передумали или не вышло (причина в логе), решать путь заново.</summary>
     public bool Step(BrainContext c)
@@ -158,7 +166,10 @@ public sealed class PortalJump(JumpMemory memory)
             return true;
         var way = _choice!.Way;
         if (c.Now - _steppedAt > StepGap)
-            _since = c.Now;
+        {
+            _choice = null;
+            return false;
+        }
         _steppedAt = c.Now;
         if ((Unsafe(c) ?? (Ready(c, way.Kind) ? null : "уже не готов")) is { } why)
         {
