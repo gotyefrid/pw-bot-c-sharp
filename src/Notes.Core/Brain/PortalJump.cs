@@ -13,7 +13,7 @@ namespace Notes.Core.Brain;
 /// Перенос в дальнем пути (автопуть <see cref="WayTeleport"/>): скилл «Городской портал», предмет «Портал в город», руна переноса. Что готово сейчас (<see cref="Ways"/>), как применить
 /// (<see cref="Step"/>: закрыть окно NPC, встать, начать, стоять до конца подготовки) и чем кончилось (<see cref="Watch"/>, каждый снимок).
 /// Куда попали, судим только по месту перса. Не перенесло за <see cref="Wait"/> — неудача, что бы ей ни помешало (мог и потратиться);
-/// вторая подряд — способ отложен на <see cref="RefuseFor"/>. Попали не туда — тоже отложен. К одной цели — один перенос, пока до неё не
+/// вторая подряд или предмет ушёл впустую — способ отложен на <see cref="RefuseFor"/>; бросили сами — не неудача. Попали не туда — тоже отложен. К одной цели — один перенос, пока до неё не
 /// дошли: по кругу не прыгаем.
 /// </summary>
 public sealed class PortalJump
@@ -54,6 +54,8 @@ public sealed class PortalJump
     {
         /// <summary>Почему бросили (напали, цель сменилась); null — стоим и ждём.</summary>
         public string? Broken { get; init; }
+        /// <summary>Бросили сами (цель сменилась, поход отменён), а не помешали: способ исправен, в неудачи не идёт.</summary>
+        public bool Own { get; init; }
         /// <summary>Когда видели каст первый и последний раз; null — не видели.</summary>
         public (DateTime First, DateTime Last)? Cast { get; init; }
     }
@@ -224,7 +226,8 @@ public sealed class PortalJump
     /// Бросить: напали, цель сменилась, погиб. Подготовку игра отменяет (<see cref="PortalAction.Dropped"/>), но самый её конец отменить
     /// нельзя: ещё <see cref="Wait"/> перенос может случиться — следим (<see cref="Watch"/>).
     /// </summary>
-    public void Drop(BrainContext c, string why)
+    /// <param name="own">Сами передумали — не неудача способа.</param>
+    public void Drop(BrainContext c, string why, bool own)
     {
         if (_choice is not { } choice)
             return;
@@ -233,7 +236,7 @@ public sealed class PortalJump
             c.Forget(action);
         _action = null;
         if (_sent is { } sent)
-            _sent = sent with { Broken = $"{why} на {(c.Now - sent.At).TotalSeconds:0.0} с" };
+            _sent = sent with { Broken = $"{why} на {(c.Now - sent.At).TotalSeconds:0.0} с", Own = own };
         c.Log.Info($"{choice.Way.Title}: {why} — {(_sent is null ? "не начинаю" : "бросаю")}");
     }
 
@@ -250,7 +253,7 @@ public sealed class PortalJump
             return false;
         if (host.IsDead)
         {
-            Drop(c, "перс погиб");
+            Drop(c, "перс погиб", own: false);
             Failed(c, _sent);
             return true;
         }
@@ -276,7 +279,7 @@ public sealed class PortalJump
             _sent = sent = sent with { Cast = (sent.Cast?.First ?? c.Now, c.Now) };
         if (_choice is not null && c.Aggressor is { } mob)
         {
-            Drop(c, $"напал {mob.Name}");
+            Drop(c, $"напал {mob.Name}", own: false);
             return true;
         }
         if (c.Now - sent.At < Wait)
@@ -312,7 +315,17 @@ public sealed class PortalJump
     private void Failed(BrainContext c, Sent sent)
     {
         var cast = sent.Cast is { } seen ? $"каст видел с {(seen.First - sent.At).TotalSeconds:0.0} по {(seen.Last - sent.At).TotalSeconds:0.0} с" : "каста не видел";
-        Count(c, sent.Choice.Way, $"не перенесло за {(c.Now - sent.At).TotalSeconds:0} с ({(sent.Broken is { } why ? why + ", " : "")}{cast}), был в {At(sent.From)}, сейчас в {At(c.World.Host.Position)}{Left(c, sent)}");
+        var text = $"не перенесло за {(c.Now - sent.At).TotalSeconds:0} с ({(sent.Broken is { } why ? why + ", " : "")}{cast}), был в {At(sent.From)}, сейчас в {At(c.World.Host.Position)}{Left(c, sent)}";
+        // Предмет ушёл, а переноса нет — второй не тратить, кто бы ни был виноват
+        if (Items(c, sent.Choice.Way.Kind).Sum(i => i.Count) < sent.Had)
+        {
+            _off[sent.Choice.Way.Kind] = c.Now + RefuseFor;
+            c.Log.Warning($"{sent.Choice.Way.Title}: {text} — потрачен зря, {RefuseFor.TotalMinutes:0} мин так не переношусь");
+        }
+        else if (sent.Own)
+            c.Log.Info($"{sent.Choice.Way.Title}: {text}");
+        else
+            Count(c, sent.Choice.Way, text);
         Clear();
     }
 

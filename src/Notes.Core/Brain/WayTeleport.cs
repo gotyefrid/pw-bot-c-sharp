@@ -66,7 +66,10 @@ public sealed class WayTeleport
             (_decided, same) = (null, false);
         }
         if (_jump.Active && !same)
-            _jump.Drop(c, "цель сменилась");
+        {
+            _jump.Drop(c, "цель сменилась", own: true);
+            _decided = null;
+        }
         if (_jump.Active)
         {
             if (_jump.Step(c))
@@ -149,7 +152,7 @@ public sealed class WayTeleport
     {
         if (_jump.Active)
         {
-            _jump.Drop(c, why);
+            _jump.Drop(c, why, own: true);
             _decided = null;
         }
         if (!_ride.Active)

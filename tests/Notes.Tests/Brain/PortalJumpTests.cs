@@ -317,6 +317,24 @@ public sealed class PortalJumpTests
     }
 
     [Fact]
+    public void GoalChangedTwice_NotAFailure_StillJumps()
+    {
+        for (var i = 1; i <= 2; i++)
+        {
+            _walker.Goal = Far;
+            Tick(3);
+            Assert.Equal(i, Casts);
+            _walker.Goal = new Position(100, 0, 0);
+            Tick(25);
+        }
+        Assert.DoesNotContain(_log, e => e.Level >= LogLevel.Warning);
+
+        _walker.Goal = Far;
+        Tick(3);
+        Assert.Equal(3, Casts);
+    }
+
+    [Fact]
     public void Died_CountsAsFailure()
     {
         Begin();
@@ -410,6 +428,19 @@ public sealed class PortalJumpTests
         Assert.Equal(2, Used);
         Tick(25 * 60);
         Assert.Equal(2, Used);
+    }
+
+    [Fact]
+    public void Scroll_GoneWithoutJump_OffAtOnce()
+    {
+        Scrolls(5);
+        _settings.Walk.PortalSkill = false;
+        Tick(3);
+        _world.Consume(5);
+        Tick(60);
+
+        Assert.True(Warned("потрачен зря"));
+        Assert.Equal(1, Used);
     }
 
     [Fact]
