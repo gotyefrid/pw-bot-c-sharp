@@ -234,10 +234,8 @@ public sealed partial class ClientConnection : IDisposable
                 return new StartResult(StartStatus.Failed, "бот уже работает или ещё останавливается");
         }
 
-        // Какие задания брать и сдавать: последний рубеж — у вызовов игры. Публичная сборка — только подготовленные, «Следовать» — любые.
-        // Публичная без очереди персонажа (ник ещё не прочитан) не стартует: иначе режим квестов пошёл бы по всем заданиям
-        var gate = Brain.Quests.QuestGate.ForServer(_profile.Id).For(mode);
-        if (mode == BotMode.LevelUp && gate.Limited && queue is null)
+        // Без очереди персонажа (ник ещё не прочитан) режим квестов пошёл бы по всем заданиям
+        if (mode == BotMode.LevelUp && queue is null)
             return new StartResult(StartStatus.NotReady, "персонаж ещё не прочитан — нажмите «Старт» через пару секунд");
 
         var calls = GameCalls.Open(_game, _roots, _profile, transport, out var problem);
@@ -249,8 +247,6 @@ public sealed partial class ClientConnection : IDisposable
         {
             foreach (var (name, why) in calls.Caller.Problems)
                 _log.Warning($"Функция {name} недоступна: {why}");
-            calls.Caller.Quests = gate;
-            calls.Caller.QuestCards = QuestCard;
 
             var map = _lastWorld?.Map;
             if (map is not null)
@@ -266,8 +262,8 @@ public sealed partial class ClientConnection : IDisposable
                 BotMode.LevelUp => LoadQuestGuide() with
                 {
                     Card = QuestCard, Mines = Mines, Gear = gear, RewardGear = _profile.RewardGear, Orders = orders ?? new Brain.QuestOrders(),
-                    Queue = queue, GroupQueue = queue is null || gate.Limited ? null : Brain.QuestQueues.Shared.OfGroup,
-                    Chains = ChainsKnown && !gate.Limited ? Chains : null, Gate = gate, Prepared = Brain.Quests.PreparedQuests.Embedded.For(_profile.Id), ItemName = ItemName,
+                    Queue = queue, GroupQueue = queue is null ? null : Brain.QuestQueues.Shared.OfGroup,
+                    Chains = ChainsKnown ? Chains : null, Prepared = Brain.Quests.PreparedQuests.Embedded.For(_profile.Id), ItemName = ItemName,
                     Makers = Makers, CanMake = _profile.Packets.MakeItemService != 0,
                 },
                 // «Следовать»: только выбор награды по классу

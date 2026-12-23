@@ -29,7 +29,6 @@ public class QuestBehaviorQueueTests
     private readonly QuestOrders _orders = new();
     private readonly List<string> _alerts = [];
     private QuestChains? _chains;
-    private QuestGate _gate = QuestGate.Open;
     private IReadOnlyList<PreparedQuest> _prepared = [];
     private FakeDriver? _driver;
     private FakeDriver Driver => _driver ??= new FakeDriver(_actions, _world);
@@ -58,7 +57,6 @@ public class QuestBehaviorQueueTests
         {
             if (_brain is not null)
                 return _brain;
-            (_actions.Gate, _actions.Cards) = (_gate, id => _cards.TryGetValue(id, out var known) ? known : null);
             _brain = BotModes.Create(BotMode.LevelUp, new ActionRunner(new GameControl(_actions, requests: new WorldRequests(), driver: Driver), NullLogger.Instance),
                 new ClassSkills(), _settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1),
                 quests: new QuestGuide(new GuidePoints(_points))
@@ -67,7 +65,6 @@ public class QuestBehaviorQueueTests
                     Queue = _queue,
                     Orders = _orders,
                     Chains = () => _chains,
-                    Gate = _gate,
                     Prepared = _prepared,
                 }, land: FakeLand.Flat(), alert: _alerts.Add);
             _brain.StopRequested += reason => _stopped = reason;
@@ -950,28 +947,10 @@ public class QuestBehaviorQueueTests
         Assert.Contains("«Потерянная память» (часть «Любовь без памяти»)", _stopped);
     }
 
-    // Публичная сборка: галка автосбора из старых настроек не действует — пустая очередь — стоп
-    [Fact]
-    public void Prepared_only_ignores_auto_gather()
-    {
-        _gate = QuestGate.Only([50]);
-        _prepared = [new PreparedQuest("jade", "Камень", "", [new PreparedVariant(40, 40, [], [50])])];
-        _settings.Quests.AutoGather = true;
-        _world.AvailableQuests = [Talk(50, Elder), Talk(60, Guard)];
-
-        for (var i = 0; i < 8; i++)
-            Tick(1);
-
-        Assert.Empty(_queue.State.Rows);
-        Assert.Null(Drive);
-        Assert.StartsWith("Очередь пуста — добавьте квесты", _stopped);
-    }
-
     // Подготовленный квест: 40 ур. — задание 50 и камень 5292, 41 ур. — задание 60 и камень 5293
     private void Prepared()
     {
         _prepared = [new PreparedQuest("jade", "Камень", "", [new PreparedVariant(40, 40, [5292], [50]), new PreparedVariant(41, 41, [5293], [60])])];
-        _gate = QuestGate.Only(_prepared[0].Ids);
         _world.Level = 40;
         _world.AvailableQuests = [Talk(50, Elder), Talk(60, Guard)];
     }

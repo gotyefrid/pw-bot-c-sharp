@@ -14,10 +14,9 @@ namespace Notes.Core.Brain;
 /// «Понятно.», сверено в игре). Каждое окно (текст и варианты) — один раз. Ждём <see cref="OpenFor"/>, чтобы не тронуть окно,
 /// которое игра только что открыла. Трогаем только окно, которое открылось вместе с переменой в журнале заданий (задание пришло
 /// или ушло — в пределах <see cref="Together"/>): так игра выдаёт сообщение; следующие страницы того же окна — тоже. Окно, открытое
-/// игроком руками (журнал тот же), не трогаем. Ход не занимает. С <c>closeOnly</c> (публичная сборка: задания только из списка) не
-/// отвечает никогда — только закрывает: ответ мог бы взять чужое задание.
+/// игроком руками (журнал тот же), не трогаем. Ход не занимает.
 /// </summary>
-public sealed class GameDialogBehavior(bool closeOnly = false) : IBehavior
+public sealed class GameDialogBehavior : IBehavior
 {
     private static readonly TimeSpan OpenFor = TimeSpan.FromSeconds(1);
 
@@ -77,7 +76,7 @@ public sealed class GameDialogBehavior(bool closeOnly = false) : IBehavior
         if (_done == 2)
             return false;
 
-        if (_done == 0 && talk is { Options.Count: 1 } && !closeOnly)
+        if (_done == 0 && talk is { Options.Count: 1 })
         {
             if (c.Send(new NpcDialogChooseAction(0, talk.Options[0])) == SubmitStatus.Sent)
             {

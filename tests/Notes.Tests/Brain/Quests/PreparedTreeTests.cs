@@ -16,8 +16,8 @@ using Xunit;
 namespace Notes.Tests.Brain.Quests;
 
 /// <summary>
-/// Подготовленные квесты и последний рубеж на настоящем дереве заданий клиента 1.4.6: карточки читает настоящий читатель из записей
-/// в памяти, а не тест, — так запрет видит родителя подзадания тем же путём, что в игре.
+/// Подготовленные квесты на настоящем дереве заданий клиента 1.4.6: карточки читает настоящий читатель из записей
+/// в памяти, а не тест, — родитель подзадания виден тем же путём, что в игре.
 /// </summary>
 public class PreparedTreeTests
 {
@@ -31,8 +31,6 @@ public class PreparedTreeTests
         + "7455:7456,7457 7458:7459,7460 7461:7462,7463 7464:7465,7466 7467:7468,7469 7470:7471,7472 7473:7474,7475 7476:7477,7478 "
         + "7479:7480,7481 7482:7483,7484 7485:7486,7487 7488:7489,7490 7491:7492,7493 7494:7495,7496 7497:7498,7499 7500:7501,7502 "
         + "7503:7504,7505 7506:7507,7508 7509:7510,7511 7512:7513,7514 7515:7516,7517 7518:7519,7520";
-    // Чужие по соседству: верхнее и его подзадания
-    private const string Foreign = "7300:7316,7317 7301:7318,7319";
 
     private const int Quest = 7345, HandIn = 7346, Reward = 7347;
     private const uint Giver = 12970, Trader = 4461;
@@ -53,7 +51,7 @@ public class PreparedTreeTests
         _memory.WriteUInt32(Game + Profile.Host.Struct, Host);
         _memory.WriteUInt32(Host + Profile.Host.Quests, Book);
         _memory.Map(Book, 0x20);
-        foreach (var (top, parts) in Parse(Tree).Concat(Parse(Foreign)))
+        foreach (var (top, parts) in Parse(Tree))
         {
             Record(top, 0);
             foreach (var part in parts)
@@ -95,24 +93,13 @@ public class PreparedTreeTests
         => Assert.Equal(PreparedQuests.Embedded.For("comeback146").SelectMany(q => q.Ids).OrderBy(i => i), Parse(Tree).Select(t => t.Top).OrderBy(i => i));
 
     [Fact]
-    public void EveryPartOfEveryVariant_PassesGate()
+    public void EveryPartOfEveryVariant_KnowsItsParent()
     {
-        var gate = QuestGate.Edition(true, "comeback146");
-
-        Assert.All(Parse(Tree), t => Assert.All(t.Parts.Prepend(t.Top), id => Assert.Null(gate.Refusal(id, _reader.ReadQuestCard))));
+        Assert.All(Parse(Tree), t => Assert.All(t.Parts, id => Assert.Equal(t.Top, _reader.ReadQuestCard(id)!.Quest.ParentId)));
         Assert.Equal(210, Parse(Tree).Sum(t => 1 + t.Parts.Length));
     }
 
-    [Fact]
-    public void ForeignQuestsAndParts_Refused()
-    {
-        var gate = QuestGate.Edition(true, "comeback146");
-
-        Assert.All(Parse(Foreign).SelectMany(t => t.Parts.Prepend(t.Top)),
-            id => Assert.Equal($"задание {id} не из списка подготовленных квестов", gate.Refusal(id, _reader.ReadQuestCard)));
-    }
-
-    // Проба 23.12: 7345 взято, камни в сумке, а сдать 7346 рубеж не дал. Весь остаток квеста — мозгом, через рубеж и настоящие карточки
+    // 7345 взято, камни в сумке: весь остаток квеста — мозгом по настоящим карточкам
     [Fact]
     public void TakenQuest_HandsInBothParts()
     {
@@ -147,8 +134,7 @@ public class PreparedTreeTests
         world.AddSkill(settings.Combat.AttackSkillId);
         foreach (var tid in new[] { Giver, Trader })
             world.Npcs.Add(new NpcInfo(0x5000 + tid, 0x5000 + tid, NpcKind.Npc, NpcState.Standing, 0, new Position(3, 0, 0), $"NPC {tid}", 0) { Tid = (int)tid });
-        var gate = QuestGate.Edition(true, "comeback146");
-        var actions = new FakeActions { Gate = gate, Cards = _reader.ReadQuestCard };
+        var actions = new FakeActions();
         var queue = new QuestQueue();
         queue.Add(Quest, false, r => [r.Id], id => $"{id}");
         var brain = BotModes.Create(BotMode.LevelUp,
@@ -156,7 +142,7 @@ public class PreparedTreeTests
             new ClassSkills(), settings, NullLogger.Instance, random: new Random(1),
             quests: new QuestGuide(GuidePoints.Empty)
             {
-                Card = _reader.ReadQuestCard, Queue = queue, Gate = gate, Prepared = PreparedQuests.Embedded.For("comeback146"),
+                Card = _reader.ReadQuestCard, Queue = queue, Prepared = PreparedQuests.Embedded.For("comeback146"),
             }, land: FakeLand.Flat());
         string? stopped = null;
         brain.StopRequested += reason => stopped ??= reason;

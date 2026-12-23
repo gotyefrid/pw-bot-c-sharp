@@ -152,23 +152,6 @@ public class QuestQueueTests
         Assert.NotSame(queues.OfCharacter("comeback146", "Персонаж"), queues.OfCharacter("comeback136", "Персонаж"));
     }
 
-    [Fact]
-    public void Public_queue_takes_only_prepared_and_only_this_quest()
-    {
-        var queues = new QuestQueues(isPublic: true);
-        var own = queues.OfCharacter("comeback146", "Персонаж");
-
-        Assert.Contains("не из списка подготовленных квестов", Assert.Throws<ControlException>(() => own.Add(1179, false, Links, Title)).Message);
-        Assert.Throws<ControlException>(() => own.MakeFirst(1179, true, Links, Title));
-        // Номер из списка — строкой «только это», даже если просили цепочку
-        own.Add(7345, true, Links, Title);
-        Assert.Equal([new QuestQueueRow(7345, false)], own.State.Rows);
-        // У группы в публичной сборке квестов нет
-        Assert.Throws<ControlException>(() => queues.OfGroup("1").Add(7345, false, Links, Title));
-        // Полная — любые
-        new QuestQueues().OfCharacter("comeback146", "Персонаж").Add(1179, true, Links, Title);
-    }
-
     // Правки игрока считаются отдельно: строку, которую бот сделал и закрыл сам, группа не примет за правку
     [Fact]
     public void Edits_count_player_changes_not_completed_rows()

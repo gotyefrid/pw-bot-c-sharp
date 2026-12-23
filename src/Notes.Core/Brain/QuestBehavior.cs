@@ -54,12 +54,6 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
     public Func<QuestChains?>? Chains { get; init; }
 
     /// <summary>
-    /// Какие задания можно (<see cref="Quests.QuestGate"/>). Ограничено списком (публичная сборка) — режим без группы, автосбора и
-    /// «не брать»: делает только очередь из подготовленных квестов.
-    /// </summary>
-    public Quests.QuestGate Gate { get; init; } = Quests.QuestGate.Open;
-
-    /// <summary>
     /// Подготовленные квесты сервера: перед взятием — вариант по уровню и предметы в сумке
     /// (<see cref="Quests.PreparedQuests"/>). Пусто — нет такой проверки.
     /// </summary>
@@ -349,9 +343,6 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
 
     public bool Tick(BrainContext c)
     {
-        // Публичная сборка делает только очередь подготовленных: без очереди — ничего, даже если «Старт» её не дал
-        if (_guide.Gate.Limited && _guide.Queue is null)
-            return c.RequestStop("Подготовленные квесты: очереди персонажа нет — нажмите «Старт» ещё раз");
         (_hunting, _teamTicked, _gathering, _edgeNow) = (false, false, false, 0);
         if (c.Teleport.Arrivals != _arrivals)
             (_arrivals, _plan) = (c.Teleport.Arrivals, null);
@@ -629,7 +620,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     // Само задание или его родитель в списке «не брать» — уже взятое не делаем и не сдаём (игрок откажется сам
     // или оставит); выполнилось само — сдаём, если NPC по пути (QuestPlanStep.Along)
     private bool Skipped(BrainContext c, QuestInfo quest)
-        => !_guide.Gate.Limited && QuestRules.Skipped(quest, c.Settings.Quests, id => ParentOf(c, id));
+        => QuestRules.Skipped(quest, c.Settings.Quests, id => ParentOf(c, id));
 
     // Шаг не делаем: без очереди — задание в «не брать»; с очередью — делаем только её, а готовое
     // сдаём любое

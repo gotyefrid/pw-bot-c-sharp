@@ -151,11 +151,8 @@ public static class BotModes
     // задания (шаг группы с табло); одиночка — стоп, как было
     private static BotBrain LevelUp(BrainContext context, QuestGuide guide, LeaderBoard leaders, GroupBoard groups, TeamBoard team)
     {
-        // Публичная сборка (задания — только список): без заданий группой — ни табло, ни лекаря, смерть — как у одиночки, окна от игры
-        // только закрывать; пати сторож собирает, как в любом режиме
-        var solo = guide.Gate.Limited;
-        var quests = solo ? new QuestBehavior(guide) : new QuestBehavior(guide, team, groups);
-        string GroupOf(BrainContext c) => solo ? "" : groups.GroupOf(c.World.Host.Name);
+        var quests = new QuestBehavior(guide, team, groups);
+        string GroupOf(BrainContext c) => groups.GroupOf(c.World.Host.Name);
         var revival = new Revival(leaders, team, c => GroupOf(c) is { Length: > 0 } group ? groups.ReviveWaitOf(group) : TimeSpan.Zero);
         // Лечить пати — только в группе, когда в заданиях двое и больше (механика общая, включается режимом)
         var heal = new PartyHealBehavior(leaders, c => GroupOf(c) is { Length: > 0 } group
@@ -164,7 +161,7 @@ public static class BotModes
             [new PartyKeeperBehavior(leaders, groups), new DeathReturnBehavior(reviveOnly: c => GroupOf(c).Length > 0, revival: revival),
              new SurvivalBehavior(), heal, new PartyBuffBehavior(), new RepairBehavior(_ => null, _ => null, bagOnly: true), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(),
              new CombatBehavior(defendOnly: true), new LootBehavior(),
-             new GameDialogBehavior(closeOnly: solo), .. Supply(guide, c => GroupOf(c).Length > 0), quests],
+             new GameDialogBehavior(), .. Supply(guide, c => GroupOf(c).Length > 0), quests],
             main: quests);
     }
 

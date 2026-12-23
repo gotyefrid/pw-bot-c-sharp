@@ -48,8 +48,6 @@ public partial class QuestBehaviorTeamTests
     // Где в справочнике растёт куст (tid 3605); null — не знаем
     private Position? _bushPlace;
     private Land _land = FakeLand.Flat();
-    // Правило заданий режима: публичная сборка — только список (группа заданий не делает)
-    private QuestGate _gate = QuestGate.Open;
 
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
     {
@@ -114,7 +112,6 @@ public partial class QuestBehaviorTeamTests
             Chains = _chains is null ? null : () => _chains,
             Queue = _queued ? new QuestQueue() : null,
             GroupQueue = _queued ? _queues.OfGroup : null,
-            Gate = _gate,
             Mines = _mines is null ? null : () => _mines,
         };
         var driver = _drivers[nick] = new FakeDriver(actions, world) { Teleport = !_walk };
@@ -1773,23 +1770,6 @@ public partial class QuestBehaviorTeamTests
 
         Assert.Contains(alpha.Log, e => e.Message.StartsWith("Задания: «Мотыльки»"));
         Assert.Null(_team.Stopped("1"));
-    }
-
-    // Публичная сборка: группа из groups.json заданий не объединяет — у каждого своя очередь, общего шага и стопа группы нет
-    [Fact]
-    public void Prepared_only_ignores_group_queue_and_board()
-    {
-        _gate = QuestGate.Only([7345]);
-        GroupQueue(1204);
-        var alpha = Add("Альфа", 0x100, Spot);
-        Add("Бета", 0x200, Spot);
-        for (var i = 0; i < 4; i++)
-            Round();
-
-        // Сторож пати в группе остаётся; заданий группой — нет
-        Assert.DoesNotContain(alpha.Log, e => e.Message.StartsWith("Группа 1: шаг"));
-        Assert.Null(_team.Current("1"));
-        Assert.Contains(alpha.Log, e => e.Message.Contains("Очередь пуста"));
     }
 
     // Сдача у группы — одна строка всеми, потом следующая (лог 23.12: шестеро, две готовые строки у разных NPC). Сдал один — табло не

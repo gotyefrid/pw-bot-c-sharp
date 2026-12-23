@@ -60,12 +60,6 @@ public sealed class QuestQueue
 
     public QuestQueueState State => Volatile.Read(ref _state);
 
-    /// <summary>
-    /// Какие задания можно ставить (<see cref="QuestGate"/>): ограничено списком — только его номера и только «это задание»
-    /// (цепочка привела бы чужие звенья). По умолчанию — любые.
-    /// </summary>
-    public QuestGate Gate { get; init; } = QuestGate.Open;
-
     /// <summary>Сколько строк сделано (строка уходит из очереди).</summary>
     public int DoneCount => Volatile.Read(ref _done);
 
@@ -152,11 +146,9 @@ public sealed class QuestQueue
     /// </summary>
     public string Add(int id, bool chain, Func<QuestQueueRow, IReadOnlyList<int>> links, Func<int, string> title)
     {
-        if (Gate.Refusal(id, null) is { } refused)
-            throw new ControlException($"{title(id)}: {refused}");
         lock (_gate)
         {
-            var row = new QuestQueueRow(id, chain && !Gate.Limited);
+            var row = new QuestQueueRow(id, chain);
             var mine = links(row);
             var rows = State.Rows;
             var have = rows.SelectMany(links).ToHashSet();
@@ -247,12 +239,10 @@ public sealed class QuestQueue
 
     /// <summary>
     /// Заменить номер строки задания <paramref name="id"/> на <paramref name="with"/> на том же месте — другой вариант того же
-    /// подготовленного квеста (уровень вырос). Нет такой строки или замену правило не пускает — ничего.
+    /// подготовленного квеста (уровень вырос). Нет такой строки — ничего.
     /// </summary>
     public void Replace(int id, int with)
     {
-        if (Gate.Refusal(with, null) is not null)
-            return;
         lock (_gate)
             if (State.Rows.Any(r => r.Id == id) && State.Rows.All(r => r.Id != with))
                 Set(State.Rows.Select(r => r.Id == id ? r with { Id = with } : r).ToList());
@@ -374,22 +364,12 @@ public sealed class QuestQueue
 /// </summary>
 public sealed class QuestQueues
 {
-    /// <summary>Очереди окна — по правилу этой сборки (<see cref="QuestGate.PublicEdition"/>).</summary>
-    public static QuestQueues Shared { get; } = new(QuestGate.PublicEdition);
-
-    private readonly bool _public;
-
-    /// <param name="isPublic">Публичная сборка: в очередь — только подготовленные квесты (<see cref="QuestGate.Edition"/>); нет — любые.</param>
-    public QuestQueues(bool isPublic = false) => _public = isPublic;
+    /// <summary>Очереди окна.</summary>
+    public static QuestQueues Shared { get; } = new();
 
     private readonly ConcurrentDictionary<string, QuestQueue> _queues = new(StringComparer.OrdinalIgnoreCase);
 
-    public QuestQueue Of(string key) => _queues.GetOrAdd(key, _ => new QuestQueue { Gate = GateOf(key) });
-
-    // Правило для очереди: у персонажа — подготовленные квесты его сервера (ключ «сервер/ник»), у группы — ничего (в публичной
-    // сборке группа заданий не делает)
-    private QuestGate GateOf(string key)
-        => QuestGate.Edition(_public, key.StartsWith(QuestPageFor.GroupPrefix, StringComparison.OrdinalIgnoreCase) || key.IndexOf('/') is not (> 0 and var at) ? "" : key.Substring(0, at));
+    public QuestQueue Of(string key) => _queues.GetOrAdd(key, _ => new QuestQueue());
 
     /// <summary>Очередь персонажа: сервер и ник (одинаковые ники на разных серверах — разные персонажи, номера заданий у серверов свои).</summary>
     public QuestQueue OfCharacter(string server, string nick) => Of($"{server}/{QuestPageFor.NickPrefix}{nick.Trim()}");

@@ -70,8 +70,6 @@ public class QuestBehaviorTests
         _world.AddSkill(_settings.Combat.AttackSkillId);
     }
 
-    // Правило заданий режима (публичная сборка — только список)
-    private QuestGate _gate = QuestGate.Open;
 
     private IBotRunner Brain
     {
@@ -79,7 +77,6 @@ public class QuestBehaviorTests
         {
             if (_brain is not null)
                 return _brain;
-            (_actions.Gate, _actions.Cards) = (_gate, id => _cards.TryGetValue(id, out var known) ? known : null);
 
             _brain = BotModes.Create(BotMode.LevelUp, new ActionRunner(new GameControl(_actions, requests: _requests, driver: Driver), NullLogger.Instance),
                 new ClassSkills(), _settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1),
@@ -90,7 +87,6 @@ public class QuestBehaviorTests
                     Masters = _masters is null ? null : _ => _masters,
                     Orders = _orders,
                     Hints = _hints,
-                    Gate = _gate,
                 }, land: _land);
             _brain.StopRequested += reason => _stopped = reason;
             return _brain;
@@ -310,50 +306,6 @@ public class QuestBehaviorTests
 
         Assert.Equal("npc-choose 0", _actions.Calls.Last());
         Assert.Single(_actions.Calls, "npc-choose 0");
-    }
-
-    // Публичное правило без очереди (ник не прочитан при «Старт» — ClientConnection такой «Старт» не даёт): ни чужого NPC, ни
-    // чужого задания из журнала — стоп с причиной
-    [Fact]
-    public void LimitedWithoutQueue_DoesNotGoToForeignGiver()
-    {
-        _gate = QuestGate.Only([7345]);
-        AddNpc(0x80103F91, Mentor, "Наставница", 30);
-        Tick();
-        Tick();
-        Assert.Empty(_actions.Calls);
-        Assert.Contains("очереди персонажа нет", _stopped);
-    }
-
-    [Fact]
-    public void LimitedWithoutQueue_DoesNotWorkForeignJournalQuest()
-    {
-        _gate = QuestGate.Only([7345]);
-        _world.Quests = [KillMoths(3)];
-        _points[(int)Moth] = [new Position(200, 0, 0)];
-        Tick();
-        Tick();
-        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive"));
-        Assert.Contains("очереди персонажа нет", _stopped);
-    }
-
-    // Публичная сборка: окно от игры только закрываем — ответ мог бы взять задание не из списка
-    [Fact]
-    public void PreparedOnly_GameWindowWithOneOption_Closed()
-    {
-        _gate = QuestGate.Only([KillMoths(3).Id]);
-        _world.Quests = [KillMoths(3)];
-        _points[(int)Moth] = [new Position(200, 0, 0)];
-        Tick();
-
-        _world.Quests = [KillMoths(3), new QuestInfo(2671, "В Портовый город", 2653, QuestGoals.Talk, 3377, [], [])];
-        _world.NpcDialogOpen = true;
-        _world.NpcTalk = new NpcTalk("Отправляйтесь к Портовому городу", ["Хорошо."]);
-        Tick();
-        Tick(1.1);
-
-        Assert.DoesNotContain("npc-choose 0", _actions.Calls);
-        Assert.Equal("npc-back", _actions.Calls.Last());
     }
 
     // Окно NPC в своём разговоре (взяли задание — журнал сменился) — его закрывает разговор, а не ответ «единственным вариантом»

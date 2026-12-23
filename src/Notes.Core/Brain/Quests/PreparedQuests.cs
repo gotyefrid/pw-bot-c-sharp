@@ -47,7 +47,7 @@ public sealed record PreparedItem(uint Tid, int Have, int Need)
 
 /// <summary>
 /// Каталог подготовленных квестов (<c>Builds/prepared-quests.jsonc</c>): только вшитый в exe, файл рядом с ботом его не подменяет.
-/// Публичная сборка делает только их (<see cref="QuestGate"/>).
+/// Такой квест — обычная строка очереди, но до взятия бот сам выбирает вариант по уровню и добывает предметы.
 /// </summary>
 public sealed class PreparedQuests
 {

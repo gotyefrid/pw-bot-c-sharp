@@ -343,8 +343,6 @@ internal static class ActCommands
             Console.WriteLine($"❌ вызовы не подключились: {callsProblem}");
             return 3;
         }
-        // Probe — инструмент разработки, в релиз не входит: задания любые и в публичной сборке
-        calls.Caller.Quests = Notes.Core.Brain.Quests.QuestGate.Open;
         // Номер услуги «изготовить» для пробы, пока в профиле пусто
         if (rest.SkipWhile(a => a != "--service").Skip(1).FirstOrDefault() is { } service)
             calls.Caller.MakeItemService = service.StartsWith("0x", StringComparison.OrdinalIgnoreCase)

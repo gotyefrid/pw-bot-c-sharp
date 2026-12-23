@@ -113,14 +113,12 @@ public class PreparedQuestsTests
     }
 
     [Fact]
-    public void Replace_KeepsPlace_RefusesOutsideList()
+    public void Replace_KeepsPlace()
     {
-        var queue = new QuestQueues(isPublic: true).OfCharacter("comeback146", "Персонаж");
+        var queue = new QuestQueue();
         queue.Add(7342, false, r => [r.Id], id => $"{id}");
 
         queue.Replace(7342, 7345);
-        Assert.Equal([7345], queue.State.Rows.Select(r => r.Id));
-        queue.Replace(7345, 1179);
         Assert.Equal([7345], queue.State.Rows.Select(r => r.Id));
     }
 }
