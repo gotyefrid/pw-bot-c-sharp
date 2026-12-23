@@ -29,6 +29,9 @@ public sealed record QueueFacts(QuestQueue Queue, QuestChains? Chains, int? Clas
     /// </summary>
     public Func<int, QuestInfo?>? Current { get; init; }
 
+    /// <summary>Задание в мире, но моб цели живёт и в другой локации — её название (<see cref="QuestWhere.Inside"/>): только для плашки.</summary>
+    public Func<int, string?>? Inside { get; init; }
+
     /// <summary>Ступень культивации персонажа (<see cref="WorldState.Status"/>): код игры 14 — «никогда» или «подрастёт»; null — не прочитана.</summary>
     public int? Status { get; init; }
 
@@ -279,6 +282,7 @@ public static class QueueJson
             ["state"] = kind,
             ["why"] = why,
             ["other"] = f.Elsewhere(row.Id),
+            ["inside"] = f.Inside?.Invoke(row.Id),
             ["cat"] = Cat(f.Card(row.Id)),
         };
         if (path is not null && links.Count > 1)
@@ -292,11 +296,12 @@ public static class QueueJson
             ["name"] = Name(f, id),
             ["s"] = f.Done.Contains(id) ? "done" : i >= cutAt ? "cut" : id == current ? "act" : f.Elsewhere(id) is not null ? "other" : "next",
             ["where"] = f.Elsewhere(id),
+            ["inside"] = f.Inside?.Invoke(id),
         }));
         // Варианты: ветки развилки на конце и «одно из» сбоку — поставить в очередь игрок может любой
         var choices = (path?.Branches ?? []).Concat(path?.Side ?? []).Distinct().ToList();
         if (choices.Count > 0)
-            view["choices"] = new JArray(choices.Select(id => new JObject { ["id"] = id, ["name"] = Name(f, id), ["where"] = f.Elsewhere(id) }));
+            view["choices"] = new JArray(choices.Select(id => new JObject { ["id"] = id, ["name"] = Name(f, id), ["where"] = f.Elsewhere(id), ["inside"] = f.Inside?.Invoke(id) }));
         return view;
     }
 
@@ -375,7 +380,7 @@ public static class QueueJson
         // Место в цепочке — по тому, у кого задание есть: у классового для чужого класса цепочка другая
         JObject Item(QuestInfo q, QueueFacts g)
         {
-            var item = new JObject { ["id"] = q.Id, ["name"] = Name(q), ["other"] = g.Elsewhere(q.Id), ["cat"] = Cat(g.Card(q.Id)) };
+            var item = new JObject { ["id"] = q.Id, ["name"] = Name(q), ["other"] = g.Elsewhere(q.Id), ["inside"] = g.Inside?.Invoke(q.Id), ["cat"] = Cat(g.Card(q.Id)) };
             if (g.Chains?.Path(q.Id, g.Class, new HashSet<int>(g.Done.Concat(g.Taken))) is { Links.Count: > 1 } path)
                 (item["n"], item["of"]) = (path.Links.ToList().IndexOf(q.Id) + 1, path.Links.Count);
             return item;
@@ -414,7 +419,7 @@ public static class QueueJson
                     (item["name"], item["partOf"], item["part"]) = (Name(part), Name(root), part.Id);
                     item["key"] = Key(root.Id, part.Id);
                     // Другая локация — по этому подзаданию, а не по заданию целиком (там — место любой его части)
-                    item["other"] = who[0].Elsewhere(part.Id);
+                    (item["other"], item["inside"]) = (who[0].Elsewhere(part.Id), who[0].Inside?.Invoke(part.Id));
                 }
                 if (x.Ready)
                     item["ready"] = true;
@@ -449,7 +454,7 @@ public static class QueueJson
     /// на другом подзадании или звене) — его название, над статусом в клетке; все на одном — пусто. Этапы — по номерам. Фактов нет ни
     /// у кого — null.
     /// </summary>
-    public static (string Name, string? PartOf, string? Other, IReadOnlyList<string?> Labels)? GroupTitle(IReadOnlyList<QueueFacts?> crew, QuestQueueRow row)
+    public static (string Name, string? PartOf, string? Other, string? Inside, IReadOnlyList<string?> Labels)? GroupTitle(IReadOnlyList<QueueFacts?> crew, QuestQueueRow row)
     {
         var stages = crew.Select(f =>
         {
@@ -469,8 +474,8 @@ public static class QueueJson
         var labels = stages.Select(s => s is { } x && !Same(x) && x.F.Taken.Contains(x.LinkId)
             ? x.Part is { } p ? Name(p) : Name(x.F, x.LinkId) : null).ToList();
         return first.Part is { } part
-            ? (Name(part), Name(first.F, first.LinkId), first.F.Elsewhere(part.Id), labels)
-            : (Name(first.F, first.LinkId), null, first.F.Elsewhere(first.LinkId), labels);
+            ? (Name(part), Name(first.F, first.LinkId), first.F.Elsewhere(part.Id), first.F.Inside?.Invoke(part.Id), labels)
+            : (Name(first.F, first.LinkId), null, first.F.Elsewhere(first.LinkId), first.F.Inside?.Invoke(first.LinkId), labels);
     }
 
     /// <summary>

@@ -764,6 +764,16 @@
     function setText(id, text) { $(id).textContent = text == null ? "" : text; }
     function show(id, on) { $(id).hidden = !on; }
     function tag(text, cls) { return el("span", "tag " + (cls || ""), text); }
+    // Другая локация: only — бот пойдёт туда; inside — моб есть и там, и снаружи, бот пойдёт к нему снаружи. Нет ни того ни другого — null
+    function placeTag(only, inside, cls) {
+      if (!only && !inside) return null;
+      const t = tag("другая локация: " + (only || inside), cls);
+      t.title = only ? "Место этого квеста — только там" : "Моб этого квеста есть и там, и снаружи — бот пойдёт к нему снаружи";
+      return t;
+    }
+    function placeText(l) {
+      return l.where ? " (другая локация: " + l.where + ")" : l.inside ? " (другая локация: " + l.inside + ", есть и снаружи)" : "";
+    }
     // Категория задания, как раздел окна «Задания» игры: цветная точка (цвет игры) и название обычным текстом; нет — ничего
     function catTag(c) {
       if (!c || !c.name) return document.createTextNode("");
@@ -873,7 +883,8 @@
     // Другая локация или «место неизвестно» и место в цепочке
     function placeTags(q) {
       const out = [];
-      if (q.dungeon) out.push(tag("другая локация: " + q.dungeon));
+      const place = placeTag(q.dungeon, q.inside);
+      if (place) out.push(place);
       if (q.placeUnknown) out.push(tag("место неизвестно"));
       if (q.chain) out.push(tag(q.chain.n + "-й из " + q.chain.of + " в цепочке" + (q.chain.fork ? ", дальше развилка" : "")));
       return out;
@@ -1182,7 +1193,8 @@
       const rowWide = !crew || r.state === "act" || r.state === "wait" || r.state === "stuck";
       const st = QSTATE[r.state] || [r.state, ""];
       if (rowWide) title.appendChild(tag(st[0], st[1]));
-      if (r.other) title.appendChild(tag("другая локация: " + r.other, "warn"));
+      const place = placeTag(r.other, r.inside, "warn");
+      if (place) title.appendChild(place);
       body.appendChild(title);
       if (r.partOf) body.appendChild(el("div", "qsub", "часть квеста «" + r.partOf + "»"));
       const what = r.chain ? "вся цепочка, " + r.n + "-й из " + r.of : "только этот квест";
@@ -1213,7 +1225,7 @@
       const d = el("div", "qdet");
       const ol = el("ol");
       r.links.forEach(l => {
-        const li = el("li", l.s === "cut" ? "next" : l.s, l.name + (l.where ? " (другая локация: " + l.where + ")" : ""));
+        const li = el("li", l.s === "cut" ? "next" : l.s, l.name + placeText(l));
         if (l.s === "cut") li.title = "Цепочка до него не дойдёт: добавьте его отдельной строкой";
         ol.appendChild(li);
       });
@@ -1238,7 +1250,7 @@
         d.appendChild(el("div", "title", "Варианты — выбирает игрок"));
         r.choices.forEach(c => {
           const line = el("div", "row");
-          line.appendChild(el("span", "", c.name + (c.where ? " (другая локация: " + c.where + ")" : "")));
+          line.appendChild(el("span", "", c.name + placeText(c)));
           line.appendChild(flatBtn("+", "Добавить в очередь: " + c.name, b => queueCmd({ do: "add", id: c.id }, b)));
           d.appendChild(line);
         });
@@ -1331,7 +1343,8 @@
       li.appendChild(el("div"));
       const left = el("div", "qmainc");
       const name = el("div", "name", q.name);
-      if (q.other) name.appendChild(tag("другая локация: " + q.other, "warn"));
+      const place = placeTag(q.other, q.inside, "warn");
+      if (place) name.appendChild(place);
       // Готовое не из очереди бот не сдаёт — его надо добавить; у группы это видно в столбцах участников
       if (q.ready && !(crew && q.cells)) name.appendChild(tag("готово к сдаче", "ok"));
       left.appendChild(name);

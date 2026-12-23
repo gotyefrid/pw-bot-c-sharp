@@ -297,7 +297,7 @@ internal static class QuestPageState
             Card, id => Card(id) is { } c ? conn.Where(c).Elsewhere : null, ui.Rules.Skips, ui.Running, DateTime.UtcNow,
             current is null ? null : current.Quest.ParentId != 0 ? current.Quest.ParentId : current.Quest.Id,
             id => journal.FirstOrDefault(q => q.Id == id) is { } q ? GoalProgress(QueueJson.CurrentPart(journal, id) ?? q, world, lookup) : null)
-            { Current = id => QueueJson.CurrentPart(journal, id) };
+            { Current = id => QueueJson.CurrentPart(journal, id), Inside = id => Card(id) is { } c ? conn.Where(c).Inside : null };
         var view = QueueJson.Build(facts, open);
         var (available, taken) = QueueJson.Outside(facts, world.AvailableQuests ?? [], world.Quests ?? [], mates);
         view["available"] = available;
@@ -348,7 +348,7 @@ internal static class QuestPageState
                 QueueJson.GroupState(row, cells, data["crew"]!.Select(c => (string)c["nick"]!).ToList(), lead);
             // Название — этап самого отставшего (с него группа начнёт), а не того, чья страница
             if (data["titles"]?[(string?)row["id"] ?? ""] is JObject title)
-                (row["name"], row["partOf"], row["other"]) = (title["name"], title["partOf"], title["other"]);
+                (row["name"], row["partOf"], row["other"], row["inside"]) = (title["name"], title["partOf"], title["other"], title["inside"]);
             if ((int?)row["id"] is { } id && open.Contains(id))
                 row["members"] = new JArray(cells.OfType<JObject>().Select((c, n) => new JObject
                 {
@@ -376,6 +376,7 @@ internal static class QuestPageState
             id => journal.FirstOrDefault(q => q.Id == id) is { } q ? GoalProgress(QueueJson.CurrentPart(journal, id) ?? q, w, lookup) : null)
         {
             Current = id => QueueJson.CurrentPart(journal, id),
+            Inside = id => Card(id) is { } card ? c.Where(card).Inside : null,
             Failed = (w.QuestsDone ?? []).Where(d => d.Failed).Select(d => d.Id).ToHashSet(),
             Status = w.Host.Status,
         }, journal, w.AvailableQuests ?? []);
@@ -429,7 +430,7 @@ internal static class QuestPageState
             var title = QueueJson.GroupTitle(states.Select(s => s.Facts).ToList(), row);
             rows[row.Id.ToString()] = Cells(row, group, title?.Labels);
             if (title is { } t)
-                titles[row.Id.ToString()] = new JObject { ["name"] = t.Name, ["partOf"] = t.PartOf, ["other"] = t.Other };
+                titles[row.Id.ToString()] = new JObject { ["name"] = t.Name, ["partOf"] = t.PartOf, ["other"] = t.Other, ["inside"] = t.Inside };
         }
         // «Не в очереди» — по этапам: у кого другое подзадание того же задания — «сейчас: …»
         var others = new JObject();
@@ -512,6 +513,7 @@ internal static class QuestPageState
             if (!_known.TryGetValue(q.Id, out var known))
                 _known[q.Id] = known = (where(q.Id), chain(q.Id));
             view["dungeon"] = known.Where?.Elsewhere;
+            view["inside"] = known.Where?.Inside;
             view["placeUnknown"] = known.Where?.Unknown == true;
             view["chain"] = known.Chain is { Links.Count: > 1 } c
                 ? new JObject { ["n"] = c.Links.ToList().IndexOf(q.Id) + 1, ["of"] = c.Links.Count, ["fork"] = c.End == QuestChainEnd.Fork }

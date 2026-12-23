@@ -473,7 +473,8 @@ internal static class WorldCommands
         string Where(int id) => Card(id) is not { } card ? "" : QuestPlaces.Where(card, Card, guide, mines) switch
         {
             { Elsewhere: { } map } => $" — другая локация: {map}",
-            { Unknown: true } => " — место неизвестно",
+            { Unknown: true, Inside: var inside } => " — место неизвестно" + (inside is null ? "" : $", есть и в: {inside}"),
+            { Inside: { } inside } => $" — в мире, есть и в: {inside}",
             _ => "",
         };
         string Mark(int id) => done.Contains(id) ? "сдано " : taken.Contains(id) ? "взято " : "";

@@ -88,13 +88,15 @@ public static class QuestPlaces
     /// Где задание целиком — с подзаданиями вглубь (карточки — <paramref name="cards"/>), считая из основного мира: ответ не зависит
     /// от того, где стоит перс. Нужное всё (мобы, NPC, подзадания по порядку) — хватает одного не в мире; «одно из» (ресурсы одного
     /// предмета, зоны, варианты подзаданий) — только если все варианты не в мире. Места не знаем — «неизвестно», если ничего не
-    /// в другой локации.
+    /// в другой локации. Моб цели стоит в мире, но живёт и на другой карте — <see cref="QuestWhere.Inside"/>.
     /// </summary>
     public static QuestWhere Where(QuestCard card, Func<int, QuestCard?> cards, GuidePoints guide, MineSources mines, int depth = 0)
     {
         var maps = guide.Maps;
+        string Name(int id) => maps.Name(id) ?? $"карта {id}";
         QuestWhere One(QuestPlace p) => p.Known == 0 ? QuestWhere.NotKnown
-            : p.Map is { } id && id != GameMaps.WorldId ? new QuestWhere(maps.Name(id) ?? $"карта {id}", false)
+            : p.Map is { } id && id != GameMaps.WorldId ? new QuestWhere(Name(id), false)
+            : p.Kind == QuestPlaceKind.Monster && guide.AlsoOn((int)p.Tid) is { } inside ? QuestWhere.World with { Inside = Name(inside) }
             : QuestWhere.World;
 
         var parts = Of(card, guide, mines, default)
@@ -125,6 +127,12 @@ public static class QuestPlaces
 /// <summary>Где задание: в мире (<see cref="World"/>), в другой локации (<see cref="Elsewhere"/> — её название) или место не знаем.</summary>
 public sealed record QuestWhere(string? Elsewhere, bool Unknown)
 {
+    /// <summary>
+    /// Бот пойдёт в мир (или места не знаем), но моб цели живёт и в другой локации — её название: только для плашки, на выбор заданий и
+    /// цепочки не влияет. Нет такого или задание и так в другой локации — null.
+    /// </summary>
+    public string? Inside { get; init; }
+
     public static readonly QuestWhere World = new(null, false);
     public static readonly QuestWhere NotKnown = new(null, true);
 
@@ -132,14 +140,16 @@ public sealed record QuestWhere(string? Elsewhere, bool Unknown)
     public static QuestWhere All(IEnumerable<QuestWhere> parts)
     {
         var list = parts.ToList();
-        return list.FirstOrDefault(p => p.Elsewhere is not null) ?? (list.Any(p => p.Unknown) ? NotKnown : World);
+        return list.FirstOrDefault(p => p.Elsewhere is not null) ?? (list.Any(p => p.Unknown) ? NotKnown : World) with { Inside = InsideOf(list) };
     }
 
     /// <summary>Нужно одно из: в мире, если хоть один вариант в мире; иначе неизвестно, если такой вариант есть; иначе другая локация.</summary>
     public static QuestWhere Any(IEnumerable<QuestWhere> parts)
     {
         var list = parts.ToList();
-        return list.Count == 0 || list.Any(p => p.Elsewhere is null && !p.Unknown) ? World
-            : list.Any(p => p.Unknown) ? NotKnown : list[0];
+        return list.Count == 0 || list.Any(p => p.Elsewhere is null && !p.Unknown) ? World with { Inside = InsideOf(list) }
+            : list.Any(p => p.Unknown) ? NotKnown with { Inside = InsideOf(list) } : list[0];
     }
+
+    private static string? InsideOf(List<QuestWhere> parts) => parts.Select(p => p.Inside).FirstOrDefault(i => i is not null);
 }

@@ -428,6 +428,23 @@ public class QueueJsonTests
         Assert.Equal(last ? true : null, (bool?)QueueJson.Outside(facts, [], [parent]).Taken[0]!["ready"]);
     }
 
+    // Моб и снаружи, и в норе: плашка есть, но звено цепочку не обрывает
+    [Fact]
+    public void Inside_is_only_a_mark_chain_goes_on()
+    {
+        Add(2);
+        _where.Remove(4);
+        var facts = Facts() with { Inside = id => id is 2 or 4 or 10 ? "Волчья нора" : null };
+
+        var row = QueueJson.Build(facts, new HashSet<int> { 2 })["rows"]![0]!;
+
+        Assert.Equal((null, "Волчья нора"), ((string?)row["other"], (string?)row["inside"]));
+        Assert.Equal([null, "Волчья нора", null, "Волчья нора"], row["links"]!.Select(l => (string?)l["inside"]));
+        Assert.DoesNotContain("o", (string?)row["segs"]);
+        Assert.Equal("Волчья нора", (string?)QueueJson.Outside(facts, [_cards[10].Quest], []).Available[0]!["inside"]);
+        Assert.Equal("Волчья нора", QueueJson.GroupTitle([facts], new QuestQueueRow(10, false))!.Value.Inside);
+    }
+
     // ── Этапы одного квеста у группы (из игры 23.12: главный — на «Мастер полетов», остальные — на «Безумном волке») ──
 
     // Квест 50 из подзаданий: 51 «Безумный волк» (у волков, другая локация), 52 «Мастер полетов»

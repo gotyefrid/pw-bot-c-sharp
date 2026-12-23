@@ -36,13 +36,13 @@ public sealed class GuidePoints
     // Порядок важен: что прочитано позже, то и верно (configs2 — поверх configs)
     private static readonly string[] Archives = ["configs.pck", "configs2.pck"];
 
-    // Точка в мире у входа в подземелье дальше этого от края ящика входа — уже не вход, а место вида в мире, м. В coord_data 1.4.6
-    // точки-входы — до 46 м от края (у «Логова» — центр ящика и место у пещеры), настоящие места в мире — от 190 м
-    private const float EntranceSlack = 50;
+    // Точка в мире дальше этого от края ящика входа — уже не вход, а место вида в мире, м: у входа стоят и свои мобы («Заколдованный
+    // скелет» — в 28 м от «Могильника героя»). Входы дальше от двери узнаём по общей точке (EntranceKinds)
+    private const float EntranceSlack = 10;
     // В подземелье точка-вход в следующее — в самой двери (у Чистилища в Землях — 0,6 м от центра); мобы у выхода — уже места
     private const float InnerSlack = 5;
     // Общая точка-вход: её делят не меньше стольких видов, и живут на той карте почти все (доля). В coord_data 1.4.6 точку входа делят
-    // от 12 до 422 видов, настоящее место — не больше 6
+    // от 12 до 422 видов (на 1.3.6 и PW Classic — от 11), настоящее место — не больше 6
     private const int EntranceKinds = 10;
     private const float EntranceShare = 0.9f;
 
@@ -123,28 +123,36 @@ public sealed class GuidePoints
     /// </summary>
     public (string Map, IReadOnlyList<Position> Points) Find(int tid, string here)
     {
-        var lives = _maps.Where(m => m.Value.ContainsKey(tid)).Select(m => m.Key).ToList();
-        List<Position> Places(string map)
-        {
-            var doors = Maps.Id(map) is { } id
-                ? Maps.DoorsOn(id).Where(d => Maps.Folder(d.To) is { } to && lives.Any(m => Same(m, to))).ToList()
-                : [];
-            var slack = Same(map, MainWorld) ? EntranceSlack : InnerSlack;
-            // Карты в клиенте нет — вести туда нечем: точка мира остаётся местом
-            var shared = _entrances.Value.TryGetValue(map, out var found) ? found : null;
-            return Of(tid, map).Where(p => !(shared is not null && shared.TryGetValue(p, out var to) && lives.Any(m => to.Contains(m) && Maps.Id(m) is not null))
-                                           && !doors.Any(d => d.Center.HorizontalDistanceTo(p) <= Math.Max(d.Extents.X, d.Extents.Y) + slack)).ToList();
-        }
-
-        if (Places(here) is { Count: > 0 } local)
+        if (Places(tid, here) is { Count: > 0 } local)
             return (here, local);
-        if (!Same(here, MainWorld) && Places(MainWorld) is { Count: > 0 } world)
+        if (!Same(here, MainWorld) && Places(tid, MainWorld) is { Count: > 0 } world)
             return (MainWorld, world);
-        var best = lives.Where(m => !Same(m, here) && !Same(m, MainWorld)).Select(m => (Map: m, Points: Places(m)))
-            .Where(x => x.Points.Count > 0).OrderByDescending(x => x.Points.Count).ThenBy(x => x.Map, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
-        if (best.Map is null)
-            return (MainWorld, []);
-        return (best.Map, best.Points);
+        return Inner(tid, here) ?? (MainWorld, []);
+    }
+
+    /// <summary>Номер карты, кроме основного мира, где вид тоже живёт (мест больше всего); нигде или карты в клиенте нет — null.</summary>
+    public int? AlsoOn(int tid) => Inner(tid, MainWorld) is { } inner ? Maps.Id(inner.Map) : null;
+
+    // Не мир и не here: карта, где мест вида больше всего
+    private (string Map, IReadOnlyList<Position> Points)? Inner(int tid, string here)
+        => Lives(tid).Where(m => !Same(m, here) && !Same(m, MainWorld)).Select(m => (Map: m, Points: (IReadOnlyList<Position>)Places(tid, m)))
+            .Where(x => x.Points.Count > 0).OrderByDescending(x => x.Points.Count).ThenBy(x => x.Map, StringComparer.OrdinalIgnoreCase)
+            .Select(x => ((string, IReadOnlyList<Position>)?)x).FirstOrDefault();
+
+    private List<string> Lives(int tid) => _maps.Where(m => m.Value.ContainsKey(tid)).Select(m => m.Key).ToList();
+
+    // Точки вида на карте без входов на другие карты, где он водится
+    private List<Position> Places(int tid, string map)
+    {
+        var lives = Lives(tid);
+        var doors = Maps.Id(map) is { } id
+            ? Maps.DoorsOn(id).Where(d => Maps.Folder(d.To) is { } to && lives.Any(m => Same(m, to))).ToList()
+            : [];
+        var slack = Same(map, MainWorld) ? EntranceSlack : InnerSlack;
+        // Карты в клиенте нет — вести туда нечем: точка мира остаётся местом
+        var shared = _entrances.Value.TryGetValue(map, out var found) ? found : null;
+        return Of(tid, map).Where(p => !(shared is not null && shared.TryGetValue(p, out var to) && lives.Any(m => to.Contains(m) && Maps.Id(m) is not null))
+                                       && !doors.Any(d => d.Center.HorizontalDistanceTo(p) <= Math.Max(d.Extents.X, d.Extents.Y) + slack)).ToList();
     }
 
     /// <summary>

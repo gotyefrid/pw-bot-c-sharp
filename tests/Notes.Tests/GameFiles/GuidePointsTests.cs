@@ -191,6 +191,17 @@ public class GuidePointsTests
         Assert.Equal(("a23", 1), (points.Find(9314, "a23").Map, points.Find(9314, "a23").Points.Count));
     }
 
+    [Fact]
+    public void MobStandingOutsideNearEntranceIsInWorld()
+    {
+        // Как «Заколдованный скелет»: общая точка входа — в двери, своя — в 28 м от края ящика (±10 м), остальные — в подземелье
+        var points = GuidePoints.OfMaps(GuidePoints.Parse(DungeonData + "1636\tworld\t-303.40\t310.85\t708.19\r\n" +
+            "1636\tworld\t-265.40\t300.00\t708.19\r\n1636\ta06\t-200.00\t330.00\t250.00\r\n1636\ta06\t-210.00\t330.00\t250.00\r\n"), GameMapsTests.Sample());
+
+        Assert.Equal([new Position(-265.40f, 300, 708.19f)], points.WorldPlaces(1636));
+        Assert.Equal("a06", points.Find(1636, "a06").Map);
+    }
+
     // Обитатели кургана (108): в мире у всех одна точка — вход, прямой двери в курган из мира нет
     private static string Barrow(int kinds) => string.Concat(Enumerable.Range(8240, kinds).Select(tid =>
         $"{tid}\tworld\t1673.29\t244.04\t1932.46\r\n{tid}\ta08\t-{tid - 8000}.00\t355.61\t89.29\r\n"));
@@ -238,6 +249,8 @@ public class GuidePointsTests
         // Призрак в синем — «Зеленый курган» за «Могильником героя»; Воин Эола — «Лабиринт времени», дверь в 150 м от точки
         Assert.Equal("a08", points.Find(8245, "world").Map);
         Assert.Equal("a33", points.Find(20500, "world").Map);
+        // «Заколдованный скелет» стоит снаружи, у входа в «Могильник героя»
+        Assert.Equal("world", points.Find(1636, "world").Map);
         // Бабочки и ресурсы, которые есть и в мире, и в Землях, — в мире
         Assert.Equal("world", points.Find(3094, "world").Map);
         Assert.Equal("world", points.Find(BlackIron, "world").Map);

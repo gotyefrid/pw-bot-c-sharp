@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.Linq;
+using Notes.Core.Brain;
 using Notes.Core.GameFiles;
+using Notes.Core.Settings;
 using Notes.Core.World;
 using Notes.Tests.GameFiles;
 using Xunit;
@@ -146,6 +148,24 @@ public class QuestPlacesTests
             new GameMaps(new Dictionary<int, (string, string)> { [1] = ("world", "Мир"), [108] = ("a08", "Курган") }, []));
 
         Assert.Equal("Курган", QuestPlaces.Where(Kill(1, 8245), _ => null, guide, MineSources.Empty).Elsewhere);
+    }
+
+    [Fact]
+    public void Mob_outside_and_inside_is_in_world_with_dungeon_named()
+    {
+        // Волк — и снаружи норы, и внутри: бот идёт в мир (автосбор берёт), плашка — с норой; то же — из подзадания
+        var guide = GuidePoints.OfMaps(GuidePoints.Parse("4100\tworld\t-250.00\t300.00\t800.00\r\n5000\tworld\t1.00\t300.00\t1.00\r\n" +
+            "6360\tworld\t500.00\t300.00\t500.00\r\n6360\ta06\t-200.00\t330.00\t250.00\r\n7777\ta06\t-200.00\t330.00\t250.00\r\n"), GameMapsTests.Sample());
+        QuestWhere Of(QuestCard card) => QuestPlaces.Where(card, id => id == 11 ? Kill(11, 6360) : null, guide, MineSources.Empty);
+
+        Assert.Equal(new QuestWhere(null, false) { Inside = "Волчья нора" }, Of(Kill(1, 5000, 6360)));
+        Assert.Equal("Волчья нора", Of(new QuestCard(new QuestInfo(10, "Испытание", 0, QuestGoals.Parts, 0, [], [])) { ByNpc = false, Parts = [Kill(11, 6360).Quest] }).Inside);
+        Assert.Null(QuestAutoFill.Why(Kill(1, 6360).Quest, new QuestSettings(), Of(Kill(1, 6360)), false));
+        // Другой моб — только в норе: бот пойдёт туда, это и говорим
+        Assert.Equal(new QuestWhere("Волчья нора", false), Of(Kill(1, 6360, 7777)));
+        // Место одного не знаем, другой есть и в норе — видно и то и другое
+        Assert.Equal((true, "Волчья нора"), Of(Kill(1, 6360, 9999)) is var w ? (w.Unknown, w.Inside) : default);
+        Assert.Null(Of(Kill(1, 5000)).Inside);
     }
 
     [Fact]
