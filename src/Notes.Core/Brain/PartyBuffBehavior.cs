@@ -324,7 +324,7 @@ public sealed class PartyBuffBehavior(LeaderBoard? leaders = null) : IBehavior, 
         {
             Fighting = c.Aggressor is not null || c.Fight.Busy,
             Walking = walking,
-            Busy = c.World.Host.IsCasting || c.World.Host.CastingSkillId > 0 ? "кастую"
+            Busy = c.World.Host.IsCasting || body is null && c.World.Host.CastingSkillId > 0 && c.Runner.BodyBusy(c.World) is not null ? "кастую"
                 : c.World.Host.Gather is { Active: true } || pending.Any(a => a is GatherAction) ? "копаю"
                 : pending.Any(a => a is PickupAction) ? "подбираю"
                 : pending.Any(a => a is FlyAction) ? "взлетаю или сажусь"

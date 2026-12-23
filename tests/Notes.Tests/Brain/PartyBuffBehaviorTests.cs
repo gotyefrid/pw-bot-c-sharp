@@ -296,6 +296,18 @@ public class PartyBuffBehaviorTests
         Assert.Equal(0, Logged("не прошло"));
     }
 
+    // Номер скилла остался от сорванного каста — ждём не дольше самого долгого каста, а не вечно
+    [Fact]
+    public void StuckCastingSkill_DoesNotHoldBuffsForever()
+    {
+        _walker.Do = _ => false;
+        _world.CastingSkillId = 115;
+        Tick(4 * 15);
+        Assert.Equal((0, "Жду: кастую"), (Casts, _buffs.View.Note));
+        Tick(4 * 10);
+        Assert.Equal(1, Casts);
+    }
+
     // Участник не выделяется (или толкают) — не держать ход вечно
     [Fact]
     public void CannotSelect_GivesUp()
