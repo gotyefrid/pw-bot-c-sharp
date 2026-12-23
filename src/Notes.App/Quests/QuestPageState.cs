@@ -4,6 +4,7 @@ using System.Linq;
 using Notes.Core.Brain;
 using Notes.Core.Brain.Follow;
 using Notes.Core.Brain.Group;
+using Notes.Core.Brain.Quests;
 using Notes.Core.Brain.Team;
 using Notes.Core.Control;
 using Notes.Core.Logging;
@@ -141,11 +142,24 @@ internal static class QuestPageState
             return;
         }
         var mates = ui.Mates.Where(m => m.Own).ToList();
-        view["skips"] = new JArray(ui.Rules.SkipNames);
+        // «Не брать» — тоже от низких к высоким; в настройках порядок прежний
+        JArray Skips(IEnumerable<JObject> items)
+        {
+            var list = items.ToList();
+            var levels = tab.Connection?.LevelsByName(list.Select(i => (string)i["name"]!)) ?? (_ => QuestLevels.None);
+            foreach (var item in list)
+                item["lv"] = levels((string)item["name"]!).Label;
+            return new JArray(QuestLevels.Sort(list, i => levels((string)i["name"]!), i => (string?)i["name"]));
+        }
+        view["skips"] = Skips(ui.Rules.SkipNames.Select(n => new JObject { ["name"] = n.Trim() }));
         view["rules"] = QuestCommand.Rules(ui.Rules);
         view["members"] = Members(tab.CharacterNick ?? "", ui.Rules, mates);
         if (mates.Count > 0)
-            view["groupRules"] = QuestCommand.GroupRules(mates.Select(m => (m.Nick, m.Rules)).ToList());
+        {
+            var rules = QuestCommand.GroupRules(mates.Select(m => (m.Nick, m.Rules)).ToList());
+            rules["never"] = Skips(rules["never"]!.Children<JObject>());
+            view["groupRules"] = rules;
+        }
     }
 
     // mine — страница этой вкладки (в группе — «вся группа»: с общим журналом); иначе — участник, выбранный в полоске
@@ -183,8 +197,14 @@ internal static class QuestPageState
                                    ?? ByQueue(m, QuestQueues.Shared.OfGroup(ui.Group.ToString()))).OfType<QuestFacts>().ToList()
             : null;
         var group = ControlCommands.OnUi(() => Tuple.Create(GroupOf(tab, estimate))).Item1;
-        // «Все задания» группы — с категорией, как в окне игры
-        QueueJson.AddCats(group?["team"]?["quests"] as JArray, conn.QuestCard, "quest");
+        // «Все задания» группы — с категорией, как в окне игры, и уровнем; очередь шагов — порядок дел, её не сортируем
+        var team = group?["team"] as JObject;
+        QueueJson.AddCats(team?["quests"] as JArray, conn.QuestCard, "quest");
+        foreach (var key in new[] { "quests", "uncommon", "notTakenRows" })
+            QueueJson.AddLevels(team, key, conn.Levels, sort: true);
+        QueueJson.AddLevels(team, "queue", conn.Levels, sort: false);
+        if (team?["step"] is JObject teamStep)
+            teamStep["lv"] = conn.Levels((int)teamStep["quest"]!, (int)teamStep["root"]!).Label;
 
         var view = new JObject
         {
@@ -215,7 +235,9 @@ internal static class QuestPageState
         var lookup = conn.Lookup();
         var chains = conn.Chains();
         var done = new HashSet<int>((world.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id));
-        var marks = new Marks(ui.Rules, id => conn.QuestCard(id) is { } c ? conn.Where(c) : null,
+        // Подзадание — по уровню верхнего: в записи родитель виден не на всех серверах, в журнале — на всех
+        QuestLevels Levels(QuestInfo q) => conn.Levels(q.Id, PreparedQuests.Top(taken.FirstOrDefault(t => t.Id == q.Id) ?? q, taken));
+        var marks = new Marks(ui.Rules, Levels, id => conn.QuestCard(id) is { } c ? conn.Where(c) : null,
             id => chains?.Path(id, world.Host.Class, done));
         var offers = (world.AvailableQuests ?? []).Where(q => !ui.Rules.Skips(q.Name)).ToList();
         var report = ui.Report;
@@ -228,9 +250,12 @@ internal static class QuestPageState
         };
         // Взятые — как в журнале игры: у задания с подзаданиями — текущее подзадание (его имя, цель, кому сдать), родитель — мелко рядом;
         // кнопки — по родителю (в очередь ставится оно, «не брать» — по его названию)
-        view["taken"] = new JArray(taken.Where(q => q.ParentId == 0 || taken.All(p => p.Id != q.ParentId)).Select(q =>
+        // Списки — от низких уровней к высоким (план и очередь — в порядке дел)
+        view["taken"] = new JArray(QuestLevels.Sort(taken.Where(q => q.ParentId == 0 || taken.All(p => p.Id != q.ParentId))
+            .Select(q => (Quest: q, Part: QueueJson.CurrentPart(taken, q.Id))), x => Levels(x.Part ?? x.Quest), x => (x.Part ?? x.Quest).Name).Select(x =>
         {
-            if (QueueJson.CurrentPart(taken, q.Id) is not { } part)
+            var q = x.Quest;
+            if (x.Part is not { } part)
                 return Brief(q, conn, world, lookup, marks);
             var brief = Brief(part, conn, world, lookup, marks);
             (brief["id"], brief["rule"], brief["partOf"], brief["never"]) = (q.Id, q.Name, q.Name, ui.Rules.Skips(q.Name));
@@ -256,16 +281,18 @@ internal static class QuestPageState
                 Crew(queue, QuestQueues.Shared.OfGroup(ui.Group.ToString()), ui, open, nick);
             view["queue"] = queue;
         }
-        view["available"] = new JArray(offers.Select(q => Offer(q, conn, lookup, marks)));
-        view["deferred"] = new JArray((report?.Deferred ?? []).Select(h => Hold(h, marks)));
+        IEnumerable<QuestHold> ByLevel(IEnumerable<QuestHold> holds) => QuestLevels.Sort(holds, h => Levels(HoldQuest(h)), h => h.Name);
+        view["available"] = new JArray(QuestLevels.Sort(offers, Levels, q => q.Name).Select(q => Offer(q, conn, lookup, marks)));
+        view["deferred"] = new JArray(ByLevel(report?.Deferred ?? []).Select(h => Hold(h, marks)));
         // Бот стоит — сами показываем то, что он не станет брать из-за цели
-        view["notTaken"] = new JArray((report?.NotTaken ?? offers.Select(q => (Quest: q, Why: QuestRules.CannotDo(q, ui.Rules)))
+        view["notTaken"] = new JArray(ByLevel(report?.NotTaken ?? offers.Select(q => (Quest: q, Why: QuestRules.CannotDo(q, ui.Rules)))
             .Where(x => x.Why is not null).Select(x => new QuestHold(x.Quest.Id, x.Quest.Name, x.Why!, null)).ToList()).Select(h => Hold(h, marks)));
         view["gameRefused"] = new JArray((report?.GameRefused ?? []).Select(g => new JObject
         {
             ["why"] = g.Why,
             ["count"] = g.Quests.Count,
-            ["quests"] = new JArray(g.Quests.Select(q => new JObject { ["id"] = q.Id, ["name"] = q.Name })),
+            ["quests"] = new JArray(QuestLevels.Sort(g.Quests, Levels, q => q.Name)
+                .Select(q => new JObject { ["id"] = q.Id, ["name"] = q.Name, ["lv"] = Levels(q).Label })),
         }));
 
         if ((report?.Current ?? plan.Steps.FirstOrDefault()) is { } first)
@@ -276,7 +303,8 @@ internal static class QuestPageState
                 ["step"] = Step(first, 1, lookup, marks),
                 ["quest"] = card is null ? null : AgentView.Card(card, conn.QuestPlaces(card, world.Host.Position), world, lookup, null, null),
                 ["reward"] = Reward(first.Quest, world, conn, lookup, ui.Rules.StoneNames),
-                ["why"] = new JArray(Why(first, card, lookup, marks)),
+                ["why"] = new JArray(Why(first, card, lookup, conn.Levels)),
+                ["thenLv"] = card?.Award is { NextQuest: not 0 and var then } ? conn.Levels(then).Label : null,
             };
         }
 
@@ -304,9 +332,14 @@ internal static class QuestPageState
         view["takenOutside"] = taken;
         view["running"] = ui.Running;
         view["doing"] = current?.What;
+        view["doingName"] = current?.Quest.Name;
+        view["doingLv"] = current is null ? null : facts.Levels(current.Quest.ParentId != 0 ? current.Quest.ParentId : current.Quest.Id, current.Quest).Label;
         // Группа: делаем общий шаг — его и причину (строка очереди, кто нужен)
         if (ui.Running && ui.Group > 0 && TeamBoard.Shared.Current(ui.Group.ToString()) is { } task)
+        {
             (view["doing"], view["doingWhy"]) = (task.Step.What, task.Candidate.Why);
+            (view["doingName"], view["doingLv"]) = (task.Step.Title, conn.Levels(task.Step.Quest, task.Step.Root).Label);
+        }
         view["autoGather"] = ui.Group > 0 ? ui.GroupAuto : ui.Rules.AutoGather;
         view["group"] = ui.Group > 0 ? ui.Group : null;
         view["emptiedByPlayer"] = queue.EmptiedByPlayer;
@@ -348,7 +381,7 @@ internal static class QuestPageState
                 QueueJson.GroupState(row, cells, data["crew"]!.Select(c => (string)c["nick"]!).ToList(), lead);
             // Название — этап самого отставшего (с него группа начнёт), а не того, чья страница
             if (data["titles"]?[(string?)row["id"] ?? ""] is JObject title)
-                (row["name"], row["partOf"], row["other"], row["inside"]) = (title["name"], title["partOf"], title["other"], title["inside"]);
+                (row["name"], row["lv"], row["partOf"], row["other"], row["inside"]) = (title["name"], title["lv"], title["partOf"], title["other"], title["inside"]);
             if ((int?)row["id"] is { } id && open.Contains(id))
                 row["members"] = new JArray(cells.OfType<JObject>().Select((c, n) => new JObject
                 {
@@ -430,7 +463,7 @@ internal static class QuestPageState
             var title = QueueJson.GroupTitle(states.Select(s => s.Facts).ToList(), row);
             rows[row.Id.ToString()] = Cells(row, group, title?.Labels);
             if (title is { } t)
-                titles[row.Id.ToString()] = new JObject { ["name"] = t.Name, ["partOf"] = t.PartOf, ["other"] = t.Other, ["inside"] = t.Inside };
+                titles[row.Id.ToString()] = new JObject { ["name"] = t.Name, ["lv"] = t.Level, ["partOf"] = t.PartOf, ["other"] = t.Other, ["inside"] = t.Inside };
         }
         // «Не в очереди» — по этапам: у кого другое подзадание того же задания — «сейчас: …»
         var others = new JObject();
@@ -501,8 +534,8 @@ internal static class QuestPageState
         }));
 
     // Правила у задания — для кнопок и пометок на странице: не брать;
-    // другая локация или «место неизвестно»; место в цепочке
-    private sealed class Marks(QuestSettings rules, Func<int, QuestWhere?> where,
+    // уровень; другая локация или «место неизвестно»; место в цепочке
+    private sealed class Marks(QuestSettings rules, Func<QuestInfo, QuestLevels> levels, Func<int, QuestWhere?> where,
         Func<int, QuestChain?> chain)
     {
         // Одно задание бывает на странице несколько раз (план, взятые) — место и цепочку считаем раз
@@ -519,8 +552,11 @@ internal static class QuestPageState
                 ? new JObject { ["n"] = c.Links.ToList().IndexOf(q.Id) + 1, ["of"] = c.Links.Count, ["fork"] = c.End == QuestChainEnd.Fork }
                 : null;
             view["never"] = rules.Skips(q.Name);
+            view["lv"] = levels(q).Label;
         }
     }
+
+    private static QuestInfo HoldQuest(QuestHold h) => new(h.Id, h.Name, 0, QuestGoals.Parts, 0, [], []);
 
     private static JObject Hold(QuestHold h, Marks marks)
     {
@@ -531,7 +567,7 @@ internal static class QuestPageState
             ["why"] = h.Why,
             ["until"] = h.Until?.ToLocalTime().ToString("HH:mm"),
         };
-        marks.Add(view, new QuestInfo(h.Id, h.Name, 0, QuestGoals.Parts, 0, [], []));
+        marks.Add(view, HoldQuest(h));
         return view;
     }
 
@@ -585,7 +621,7 @@ internal static class QuestPageState
     };
 
     // Почему план поставил этот шаг первым — только то, что действительно известно: лимит, цепочка, попутность
-    private static IEnumerable<string> Why(QuestPlanStep s, QuestCard? card, AgentLookup lookup, Marks marks)
+    private static IEnumerable<string> Why(QuestPlanStep s, QuestCard? card, AgentLookup lookup, Func<int, int, QuestLevels> levels)
     {
         yield return "Первый в плане: бот ставит вперёд срочные и ближайшие дела.";
         if (s.Quest.TimeLimit > 0 || s.Quest.TimeLimitInside > 0)
@@ -594,7 +630,7 @@ internal static class QuestPageState
         {
             var name = lookup.Card?.Invoke(next)?.Quest.Name;
             yield return name is { Length: > 0 }
-                ? $"После сдачи сразу придёт «{name}» — цепочка."
+                ? $"После сдачи сразу придёт «{name}»{(levels(next, 0).Label is { } lv ? $" {lv}" : "")} — цепочка."
                 : $"После сдачи сразу придёт следующее задание ({next}).";
         }
         if (s.Along)
@@ -666,8 +702,6 @@ internal static class QuestPageState
             ["name"] = q.Name,
             ["goal"] = QuestGoals.Text(q.Goal),
             ["giver"] = q.GiverNpc == 0 ? null : lookup.Name(q.GiverNpc),
-            ["levelMin"] = card is { MinLevel: > 0 } ? card.MinLevel : null,
-            ["levelMax"] = card is { MaxLevel: > 0 } ? card.MaxLevel : null,
             ["frequency"] = card?.FrequencyText,
             ["limit"] = q.TimeLimitInside > 0 ? q.TimeLimitInside : null,
             ["hasChoice"] = q.RewardChoices is { Count: > 1 },

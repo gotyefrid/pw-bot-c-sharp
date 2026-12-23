@@ -138,7 +138,7 @@ public class QueueJsonTests
         Add(20, chain: false);
         QuestPlanStep Step(int id) => new(QuestStepKind.TurnIn, _cards[id].Quest, null, "");
 
-        Assert.Equal("Задание 20", QueueJson.Along(Facts(), [Step(1), Step(20), Step(10)], current: 1));
+        Assert.Equal("Задание 20 (30+)", QueueJson.Along(Facts(), [Step(1), Step(20), Step(10)], current: 1));
         Assert.Null(QueueJson.Along(Facts(), [Step(10), Step(20)], current: 10));
         Assert.Null(QueueJson.Along(Facts(), [Step(1)], current: 1));
     }
@@ -196,9 +196,9 @@ public class QueueJsonTests
 
         var (available, _) = QueueJson.Outside(lead, Offers(31, 10), [], [(mate, [], Offers(33, 10))]);
 
-        Assert.Equal([31, 10, 33], available.Select(a => (int)a["id"]!));
+        Assert.Equal([31, 33, 10], available.Select(a => (int)a["id"]!));
         // Место в цепочке — по тому, кому предложили
-        Assert.Equal((1, 2), ((int)available[2]!["n"]!, (int)available[2]!["of"]!));
+        Assert.Equal((1, 2), ((int)available[1]!["n"]!, (int)available[1]!["of"]!));
         Assert.Equal("можно взять", QueueJson.OutsideCell(mate, 33, 0).Text);
         Assert.Equal("не его класс", QueueJson.OutsideCell(lead, 33, 0).Text);
 
@@ -568,5 +568,75 @@ public class QueueJsonTests
         Assert.Equal("G1", QueueJson.GroupTitle([On(g2), On(g1)], row)!.Value.Name);
         Assert.Equal(["G2", null], QueueJson.GroupTitle([On(g2), On(g1)], row)!.Value.Labels);
         Assert.Equal([1, 1], QueueJson.PartPath(On(g2), 60, g2));
+    }
+
+    private void Card(int id, string name, int min, int max = 0)
+        => _cards[id] = new QuestCard(new QuestInfo(id, name, 0, QuestGoals.Kill, 100, [], []) { GiverNpc = 100 }) { MinLevel = min, MaxLevel = max };
+
+    private void Leveled()
+    {
+        Card(101, "Высокий", 60);
+        Card(102, "Средний", 21, 55);
+        Card(103, "Низкий", 5, 150);
+        Card(104, "Без уровня", 0);
+    }
+
+    // Порядок строк очереди — приоритет игрока: уровень показан, но не сортирует; добавление остальных строк не двигает
+    [Fact]
+    public void Queue_rows_keep_player_order_and_show_level()
+    {
+        Leveled();
+        foreach (var id in new[] { 101, 103, 102, 104 })
+            Add(id, chain: false);
+        string?[][] Rows() => QueueJson.Build(Facts(), [])["rows"]!.Select(r => new[] { (string?)r["name"], (string?)r["lv"] }).ToArray();
+
+        Assert.Equal([["Высокий", "(60+)"], ["Низкий", "(5+)"], ["Средний", "(21-55)"], ["Без уровня", null]], Rows());
+        Add(2);
+        Add(10, chain: false);
+        Assert.Equal([101, 103, 102, 104, 2, 10], _queue.State.Rows.Select(r => r.Id));
+        Assert.Equal(["Высокий", "Низкий", "Средний", "Без уровня"], Rows().Take(4).Select(r => r[0]));
+    }
+
+    // Звенья — в порядке прохождения, даже когда уровни идут не по возрастанию; варианты на развилке — по уровню
+    [Fact]
+    public void Links_in_chain_order_choices_by_level()
+    {
+        foreach (var (id, level) in new[] { (201, 30), (202, 10), (203, 50), (204, 40) })
+            Card(id, $"Звено {id}", level);
+        var chains = new QuestChains([new QuestLink(201, 202, [], 0, []), new QuestLink(202, 0, [], 0, []), new QuestLink(203, 0, [202], 0, []), new QuestLink(204, 0, [202], 0, [])]);
+        _queue.Add(201, true, row => chains.Path(row.Id, null, new HashSet<int>()).Links, i => i.ToString());
+
+        var row = QueueJson.Build(Facts() with { Chains = chains }, [201])["rows"]![0]!;
+
+        Assert.Equal(["(30+)", "(10+)"], row["links"]!.Select(l => (string?)l["lv"]));
+        Assert.Equal([204, 203], row["choices"]!.Select(c => (int)c["id"]!));
+    }
+
+    // Вне очереди — от низких к высоким; готовые к сдаче — по-прежнему первыми
+    [Fact]
+    public void Outside_is_sorted_by_level()
+    {
+        Leveled();
+        var quests = new[] { 101, 102, 103, 104 }.Select(id => _cards[id].Quest).ToList();
+
+        var (available, _) = QueueJson.Outside(Facts(), quests, []);
+        var (_, taken) = QueueJson.Outside(Facts() with { Progress = id => id == 101 ? QueueFacts.ReadyText : "Волк: 1 из 5" }, [], quests);
+
+        Assert.Equal([104, 103, 102, 101], available.Select(a => (int)a["id"]!));
+        Assert.Equal([null, "(5+)", "(21-55)", "(60+)"], available.Select(a => (string?)a["lv"]));
+        Assert.Equal([101, 104, 103, 102], taken.Select(a => (int)a["id"]!));
+    }
+
+    // Подзадание без своих границ — с уровнем квеста, по которому его взяли
+    [Fact]
+    public void Part_shows_level_of_its_quest()
+    {
+        var facts = OnPart(Wolf);
+        _cards[50] = _cards[50] with { MinLevel = 21, MaxLevel = 55 };
+        Assert.Equal("(21-55)", (string?)QueueJson.Outside(facts, [], [Parent]).Taken[0]!["lv"]);
+        Add(50, chain: false);
+
+        Assert.Equal(("Безумный волк", "(21-55)"), ((string?)QueueJson.Build(facts, [])["rows"]![0]!["name"], (string?)QueueJson.Build(facts, [])["rows"]![0]!["lv"]));
+        Assert.Equal("(21-55)", QueueJson.GroupTitle([facts], _queue.State.Rows[0])!.Value.Level);
     }
 }

@@ -38,6 +38,9 @@ public sealed record QueueFacts(QuestQueue Queue, QuestChains? Chains, int? Clas
     /// <summary>Ход цели <see cref="Progress"/>, когда всё набрано: ровно эта строка (в остальных — названия предметов, там бывает «готов»).</summary>
     public const string ReadyText = "готов к сдаче";
 
+    /// <summary>Уровни задания <paramref name="id"/> для показа; у подзадания <paramref name="part"/> — его (своих нет — задания).</summary>
+    public QuestLevels Levels(int id, QuestInfo? part = null) => QuestLevels.Of(part?.Id ?? id, Card, id);
+
     /// <summary>
     /// Взятое задание <paramref name="id"/> готово к сдаче: ход цели — ровно <see cref="ReadyText"/>; хода нет — у «поговорить» (считать
     /// нечего, взято — значит готово). Из подзаданий — по текущей части (<see cref="Current"/>): «поговорить» и последняя на каждом уровне
@@ -276,6 +279,7 @@ public static class QueueJson
             ["id"] = row.Id,
             ["name"] = part is not null ? Name(part) : Name(f, row.Id),
             ["partOf"] = part is not null ? Name(f, current) : null,
+            ["lv"] = (part is not null ? f.Levels(current, part) : f.Levels(row.Id)).Label,
             ["chain"] = path is not null,
             ["n"] = current == 0 ? links.Count : links.ToList().IndexOf(current) + 1,
             ["of"] = links.Count,
@@ -295,6 +299,7 @@ public static class QueueJson
         {
             ["id"] = id,
             ["name"] = Name(f, id),
+            ["lv"] = f.Levels(id).Label,
             ["s"] = f.Done.Contains(id) ? "done" : i >= cutAt ? "cut" : id == current ? "act" : f.Elsewhere(id) is not null ? "other" : "next",
             ["where"] = f.Elsewhere(id),
             ["inside"] = f.Inside?.Invoke(id),
@@ -302,7 +307,7 @@ public static class QueueJson
         // Варианты: ветки развилки на конце и «одно из» сбоку — поставить в очередь игрок может любой
         var choices = (path?.Branches ?? []).Concat(path?.Side ?? []).Distinct().ToList();
         if (choices.Count > 0)
-            view["choices"] = new JArray(choices.Select(id => new JObject { ["id"] = id, ["name"] = Name(f, id), ["where"] = f.Elsewhere(id), ["inside"] = f.Inside?.Invoke(id) }));
+            view["choices"] = new JArray(QuestLevels.Sort(choices, id => f.Levels(id), id => Name(f, id)).Select(id => new JObject { ["id"] = id, ["name"] = Name(f, id), ["lv"] = f.Levels(id).Label, ["where"] = f.Elsewhere(id), ["inside"] = f.Inside?.Invoke(id) }));
         return view;
     }
 
@@ -358,7 +363,8 @@ public static class QueueJson
         if (steps.Select(s => Row(s.Quest)).Where(r => r is not null).Min() is not { } main)
             return null;
         var along = steps.TakeWhile(s => Row(s.Quest) != main).Where(s => s.Quest.Id != current && s.Quest.ParentId != current)
-            .Select(s => Name(s.Quest)).Distinct().Take(5).ToList();
+            .Select(s => f.Levels(s.Quest.ParentId != 0 ? s.Quest.ParentId : s.Quest.Id, s.Quest).Label is { } lv ? $"{Name(s.Quest)} {lv}" : Name(s.Quest))
+            .Distinct().Take(5).ToList();
         return along.Count > 0 ? string.Join(", ", along) : null;
     }
 
@@ -368,7 +374,7 @@ public static class QueueJson
     /// с местом в цепочке (номер звена и сколько их), чтобы поставить всю цепочку от любого звена или только его. Взятое — по этапам, как
     /// в журнале игры: строка — текущее подзадание (родитель — мелко, <c>partOf</c>), у группы — и этапы других участников
     /// (<paramref name="mates"/>: их факты, взятые и «Доступные»): кто на другом подзадании того же задания — своя строка. Этапы — по номерам, не по
-    /// названиям. «+» у любой строки ставит в очередь задание целиком (<c>id</c>), <c>key</c> — ключ клеток участников.
+    /// названиям. Порядок — по уровню того, чьё название в строке (<see cref="QuestLevels.Sort{T}"/>). «+» у любой строки ставит в очередь задание целиком (<c>id</c>), <c>key</c> — ключ клеток участников.
     /// </summary>
     public static (JArray Available, JArray Taken) Outside(QueueFacts f, IEnumerable<QuestInfo> available, IEnumerable<QuestInfo> taken,
         IReadOnlyList<(QueueFacts Facts, IEnumerable<QuestInfo> Taken, IEnumerable<QuestInfo> Available)>? mates = null)
@@ -381,7 +387,7 @@ public static class QueueJson
         // Место в цепочке — по тому, у кого задание есть: у классового для чужого класса цепочка другая
         JObject Item(QuestInfo q, QueueFacts g)
         {
-            var item = new JObject { ["id"] = q.Id, ["name"] = Name(q), ["other"] = g.Elsewhere(q.Id), ["inside"] = g.Inside?.Invoke(q.Id), ["cat"] = Cat(g.Card(q.Id)) };
+            var item = new JObject { ["id"] = q.Id, ["name"] = Name(q), ["lv"] = g.Levels(q.Id).Label, ["other"] = g.Elsewhere(q.Id), ["inside"] = g.Inside?.Invoke(q.Id), ["cat"] = Cat(g.Card(q.Id)) };
             if (g.Chains?.Path(q.Id, g.Class, new HashSet<int>(g.Done.Concat(g.Taken))) is { Links.Count: > 1 } path)
                 (item["n"], item["of"]) = (path.Links.ToList().IndexOf(q.Id) + 1, path.Links.Count);
             return item;
@@ -405,19 +411,19 @@ public static class QueueJson
         foreach (var (facts, list, _) in mates ?? [])
             Collect(facts, list);
 
-        return (new JArray(all.SelectMany(x => x.Available.Select(q => (Quest: q, x.Facts)))
+        return (new JArray(QuestLevels.Sort(all.SelectMany(x => x.Available.Select(q => (Quest: q, x.Facts)))
                 .Where(x => !inQueue.Contains(x.Quest.Id) && x.Quest.Name.Trim().Length > 0)
                 .GroupBy(x => x.Quest.Id).Select(g => g.First())
                 // Кто-то уже взял — строка одна, в «Взято»; остальным её клетки скажут «можно взять»
-                .Where(x => stages.All(s => s.Root.Id != x.Quest.Id)).Select(x => Item(x.Quest, x.Facts))),
+                .Where(x => stages.All(s => s.Root.Id != x.Quest.Id)), x => x.Facts.Levels(x.Quest.Id), x => Name(x.Quest)).Select(x => Item(x.Quest, x.Facts))),
             // Готовые к сдаче (у всех, кто на этом этапе) — первыми и с пометкой: бот сдаёт только из очереди, их надо добавить
-            new JArray(stages.Select(x => (Stage: x, Ready: x.Who.All(g => Ready(g, x.Root)))).OrderBy(x => x.Ready ? 0 : 1).Select(x =>
+            new JArray(QuestLevels.Sort(stages, x => x.Who[0].Levels(x.Root.Id, x.Part), x => Name(x.Root)).Select(x => (Stage: x, Ready: x.Who.All(g => Ready(g, x.Root)))).OrderBy(x => x.Ready ? 0 : 1).Select(x =>
             {
                 var (root, part, who) = x.Stage;
                 var item = Item(root, who[0]);
                 if (part is not null)
                 {
-                    (item["name"], item["partOf"], item["part"]) = (Name(part), Name(root), part.Id);
+                    (item["name"], item["lv"], item["partOf"], item["part"]) = (Name(part), who[0].Levels(root.Id, part).Label, Name(root), part.Id);
                     item["key"] = Key(root.Id, part.Id);
                     // Другая локация — по этому подзаданию, а не по заданию целиком (там — место любой его части)
                     (item["other"], item["inside"]) = (who[0].Elsewhere(part.Id), who[0].Inside?.Invoke(part.Id));
@@ -455,7 +461,7 @@ public static class QueueJson
     /// на другом подзадании или звене) — его название, над статусом в клетке; все на одном — пусто. Этапы — по номерам. Фактов нет ни
     /// у кого — null.
     /// </summary>
-    public static (string Name, string? PartOf, string? Other, string? Inside, IReadOnlyList<string?> Labels)? GroupTitle(IReadOnlyList<QueueFacts?> crew, QuestQueueRow row)
+    public static (string Name, string? PartOf, string? Other, string? Inside, IReadOnlyList<string?> Labels, string? Level)? GroupTitle(IReadOnlyList<QueueFacts?> crew, QuestQueueRow row)
     {
         var stages = crew.Select(f =>
         {
@@ -475,8 +481,8 @@ public static class QueueJson
         var labels = stages.Select(s => s is { } x && !Same(x) && x.F.Taken.Contains(x.LinkId)
             ? x.Part is { } p ? Name(p) : Name(x.F, x.LinkId) : null).ToList();
         return first.Part is { } part
-            ? (Name(part), Name(first.F, first.LinkId), first.F.Elsewhere(part.Id), first.F.Inside?.Invoke(part.Id), labels)
-            : (Name(first.F, first.LinkId), null, first.F.Elsewhere(first.LinkId), first.F.Inside?.Invoke(first.LinkId), labels);
+            ? (Name(part), Name(first.F, first.LinkId), first.F.Elsewhere(part.Id), first.F.Inside?.Invoke(part.Id), labels, first.F.Levels(first.LinkId, part).Label)
+            : (Name(first.F, first.LinkId), null, first.F.Elsewhere(first.LinkId), first.F.Inside?.Invoke(first.LinkId), labels, first.F.Levels(first.LinkId).Label);
     }
 
     /// <summary>
@@ -492,6 +498,22 @@ public static class QueueJson
         foreach (var item in items?.OfType<JObject>() ?? [])
             if (item[key]?.Type == JTokenType.Integer && Cat(card((int)item[key]!)) is { } cat)
                 item["cat"] = cat;
+    }
+
+    /// <summary>
+    /// Уровни заданиям списка <paramref name="key"/> блока (номер — <c>quest</c>, верхнее — <c>root</c>) — поле <c>lv</c>;
+    /// <paramref name="sort"/> — и порядок по уровню (списку, где порядок — не очередь дел).
+    /// </summary>
+    public static void AddLevels(JObject? block, string key, Func<int, int, QuestLevels> levels, bool sort)
+    {
+        if (block?[key] is not JArray items)
+            return;
+        QuestLevels Of(JObject i) => levels((int)i["quest"]!, (int?)i["root"] ?? 0);
+        var list = items.OfType<JObject>().ToList();
+        foreach (var item in list)
+            item["lv"] = Of(item).Label;
+        if (sort)
+            block[key] = new JArray(QuestLevels.Sort(list, Of, i => (string?)i["name"] ?? (string?)i["title"] ?? (string?)i["text"]));
     }
 
     // Название для текстов: взятое с подзаданиями — «Подзадание» (часть «Родитель»), как в журнале игры

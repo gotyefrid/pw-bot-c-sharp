@@ -211,6 +211,42 @@ public sealed partial class ClientConnection
         return by;
     }
 
+    // Уровни для страницы: у задания (номер и верхнее) и у названия из «не брать»; данные заданий не меняются — читаем раз
+    private readonly Dictionary<(int Id, int Root), QuestLevels> _levels = [];
+    private readonly Dictionary<string, QuestLevels> _namedLevels = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Уровни задания для показа (<see cref="QuestLevels.Of(int, Func{int, QuestCard}, int)"/>); запоминаются по номеру.</summary>
+    public QuestLevels Levels(int id, int root = 0)
+    {
+        lock (_levels)
+            if (_levels.TryGetValue((id, root), out var known))
+                return known;
+        // Карточки ещё нет (игра грузится) — не запоминаем
+        if (QuestCard(id) is not { } card)
+            return QuestLevels.None;
+        var levels = QuestLevels.Of(id, n => n == id ? card : QuestCard(n), root);
+        lock (_levels)
+            _levels[(id, root)] = levels;
+        return levels;
+    }
+
+    /// <summary>Уровни заданий по названиям (<see cref="WorldReader.ReadQuestLevels"/>): список игры обходим только ради новых названий.</summary>
+    public Func<string, QuestLevels> LevelsByName(IEnumerable<string> names)
+    {
+        lock (_namedLevels)
+        {
+            var unknown = names.Where(n => !_namedLevels.ContainsKey(n)).ToList();
+            if (unknown.Count > 0 && NewReader().ReadQuestLevels(unknown) is { } read)
+                foreach (var name in unknown)
+                    _namedLevels[name] = read.TryGetValue(name, out var levels) ? levels : QuestLevels.None;
+        }
+        return name =>
+        {
+            lock (_namedLevels)
+                return _namedLevels.TryGetValue(name, out var levels) ? levels : QuestLevels.None;
+        };
+    }
+
     // Где задание (из мира — от перса не зависит): номер → ответ
     private readonly Dictionary<int, QuestWhere> _where = [];
 

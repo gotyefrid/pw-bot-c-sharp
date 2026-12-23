@@ -141,6 +141,9 @@ public sealed record TeamChoice(IReadOnlyList<TeamCandidate> Queue, IReadOnlyLis
     /// </summary>
     public IReadOnlyList<TeamBlocked> Blocked { get; init; } = [];
 
+    /// <summary>Ключ задания (<see cref="TeamStep.Root"/>) каждой строки <see cref="NotTaken"/>, в том же порядке.</summary>
+    public IReadOnlyList<int> NotTakenRoots { get; init; } = [];
+
     /// <summary>Ключи заданий (<see cref="TeamStep.Root"/>) из <see cref="NotTaken"/>: группа их ждёт — в одиночку их не делают.</summary>
     public IReadOnlyCollection<int> Waiting { get; init; } = [];
 
@@ -197,6 +200,7 @@ public static class TeamPlanner
         var uncommon = new List<TeamUncommon>();
         var queue = new List<(TeamCandidate Candidate, int Rank, int Link, int Owner, int Index, int? Place)>();
         var notTaken = new List<string>();
+        var notTakenRoots = new List<int>();
         var waiting = new HashSet<int>();
         var tooYoung = new HashSet<int>();
         var tooYoungText = new List<string>();
@@ -208,6 +212,12 @@ public static class TeamPlanner
         foreach (var root in members.SelectMany(m => m.Steps).GroupBy(s => s.Root)
                      .OrderBy(g => g.Min(s => s.Queue) ?? int.MaxValue).ThenBy(g => g.Min(s => s.Link)).Select(g => g.Key))
         {
+            void NotTake(string text)
+            {
+                notTaken.Add(text);
+                notTakenRoots.Add(root);
+            }
+
             var all = members.Select(m => m.StepOf(root)).ToList();
             // С очередью — только её строки: задание не из очереди группа не делает и не сдаёт
             if (queued && all.All(s => s?.Queue is null))
@@ -221,7 +231,7 @@ public static class TeamPlanner
                 if (!rowOff.ContainsKey(line) && rowLink.TryGetValue(line, out var lag) && lag.Text.Length > 0 && at > lag.Link)
                 {
                     var wait = $"{title}: ждёт — дотягиваем {lag.Text}";
-                    notTaken.Add(wait);
+                    NotTake(wait);
                     blocked.Add(new TeamBlocked(root, title, wait));
                     waiting.Add(root);
                     continue;
@@ -235,7 +245,7 @@ public static class TeamPlanner
                 {
                     if (rowLink.TryGetValue(line, out var first) && first.Link == at)
                         rowOff[line] = off;
-                    notTaken.Add(off.Text.StartsWith(ForkWait) ? off.Text : $"{title}: {off.Text}");
+                    NotTake(off.Text.StartsWith(ForkWait) ? off.Text : $"{title}: {off.Text}");
                     blocked.Add(new TeamBlocked(root, title, notTaken[notTaken.Count - 1]));
                     // Отсрочка на время — делать больше нечего, группа ждёт её срока, а не встаёт
                     if (off.Later)
@@ -252,7 +262,7 @@ public static class TeamPlanner
             if (owner < 0)
             {
                 var whom = members.Where((_, i) => AtEarliest(mine[i])).Select(m => m.Nick).ToList();
-                notTaken.Add($"{earliest.Title}: ждём, пока {string.Join(", ", whom)} {(whom.Count == 1 ? "сможет" : "смогут")}");
+                NotTake($"{earliest.Title}: ждём, пока {string.Join(", ", whom)} {(whom.Count == 1 ? "сможет" : "смогут")}");
                 waiting.Add(root);
                 continue;
             }
@@ -276,7 +286,7 @@ public static class TeamPlanner
                         : needers.Count == members.Count ? "" : $"; нужно: {string.Join(", ", needers)}"));
             else if (earliest.Kind == QuestStepKind.Take && Who(YoungLevel) is { Count: > 0 } young)
             {
-                notTaken.Add($"{step.Title}: не по уровню для {string.Join(", ", young)}");
+                NotTake($"{step.Title}: не по уровню для {string.Join(", ", young)}");
                 tooYoungText.Add(notTaken[notTaken.Count - 1]);
                 waiting.Add(root);
                 tooYoung.Add(root);
@@ -284,7 +294,7 @@ public static class TeamPlanner
             }
             else if (scope != TeamScope.Any && started?.Contains(root) != true && Uncommon(members, all, root, step, scope) is { } no)
             {
-                notTaken.Add(no.Text);
+                NotTake(no.Text);
                 uncommon.Add(no);
                 waiting.Add(root);
                 continue;
@@ -313,6 +323,7 @@ public static class TeamPlanner
             .Select(q => q.Candidate).ToList(), notTaken)
         {
             Waiting = waiting, TooYoung = tooYoung, TooYoungText = tooYoungText, Pending = members.Any(m => m.Waits), Uncommon = uncommon, Blocked = blocked,
+            NotTakenRoots = notTakenRoots,
         };
     }
 

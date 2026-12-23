@@ -271,4 +271,27 @@ public class TeamJsonTests
         board.Publish(M("Бета", [S(Take, 2) with { Queue = 0 }]));
         Assert.StartsWith("шаг (прикидка): взять «2» (очередь, строка 1)", TeamView.Add(View("Альфа", "Бета"), board, T0, queue: queue).Step);
     }
+
+    // Странице — уровни и порядок: таблица, «не общие» и «не берёт» от низких к высоким, очередь шагов — как решила группа
+    [Fact]
+    public void Levels_SortListsButNotStepQueue()
+    {
+        var board = new TeamBoard();
+        board.Publish(M("Альфа", [S(Take, 1), S(Take, 2), S(Take, 3), S(Take, 4)]));
+        board.Publish(M("Бета", [S(Take, 1), S(Take, 2)], refused: [(3, 7), (4, 7)]));
+        var block = TeamJson.Build(View("Альфа", "Бета"), board, T0);
+        // Чем выше номер, тем ниже уровень
+        QuestLevels Of(int quest, int root) => new(50 - quest * 10, 0);
+
+        foreach (var key in new[] { "quests", "notTakenRows" })
+            QueueJson.AddLevels(block, key, Of, sort: true);
+        QueueJson.AddLevels(block, "queue", Of, sort: false);
+
+        Assert.Equal([4, 3, 2, 1], block["quests"]!.Select(q => (int)q["quest"]!));
+        Assert.Equal([("4", "(10+)", "«4»: не по уровню для Бета"), ("3", "(20+)", "«3»: не по уровню для Бета")],
+            block["notTakenRows"]!.Select(q => ((string)q["name"]!, (string)q["lv"]!, (string)q["text"]!)));
+        Assert.Equal([(1, "(40+)"), (2, "(30+)")], block["queue"]!.Select(q => ((int)q["quest"]!, (string)q["lv"]!)));
+        // Агенту — прежние строки без уровня
+        Assert.Equal(["«3»: не по уровню для Бета", "«4»: не по уровню для Бета"], block["notTaken"]!.Select(x => (string)x!));
+    }
 }

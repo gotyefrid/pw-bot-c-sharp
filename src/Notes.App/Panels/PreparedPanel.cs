@@ -98,7 +98,7 @@ public sealed class PreparedPanel : ObservableObject
 public sealed record PreparedFacts(WorldState? World, bool Running, Func<IReadOnlyList<int>, IReadOnlyDictionary<int, uint>?> Checks,
     IReadOnlyDictionary<int, string> Notes, Func<uint, string?> ItemName, bool CanMake);
 
-/// <summary>Строка вкладки «Задания»: переключатель, название, состояние.</summary>
+/// <summary>Строка вкладки «Задания»: переключатель, название с уровнями, состояние.</summary>
 public sealed class PreparedRow : ObservableObject
 {
     private readonly Action<PreparedRow, bool> _toggle;
@@ -111,6 +111,8 @@ public sealed class PreparedRow : ObservableObject
 
     public PreparedQuest Quest { get; }
     public string Title => Quest.Title;
+    /// <summary>Уровни квеста после названия: «(30-99)».</summary>
+    public string? Level => Quest.LevelLabel;
 
     public bool On
     {

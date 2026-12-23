@@ -998,6 +998,35 @@ public sealed class WorldReader
         return result;
     }
 
+    /// <summary>
+    /// Уровни заданий верхнего уровня по названиям <paramref name="names"/> (правило «не брать» помнит только название); одно название у
+    /// нескольких — от самого низкого до самого высокого. Обходит весь список — звать раз на название. null — списка нет (экран входа).
+    /// </summary>
+    public IReadOnlyDictionary<string, QuestLevels>? ReadQuestLevels(IEnumerable<string> names)
+    {
+        var q = _p.Quests;
+        if (q.All == 0 || q.MinLevel == 0 || q.MaxLevel == 0 || _roots.QuestLists() is not { } variable
+            || !_memory.TryReadUInt32(variable, out var lists) || lists == 0
+            || !_memory.TryReadUInt32(lists + q.All, out var begin) || !_memory.TryReadUInt32(lists + q.All + 4, out var end) || end <= begin
+            || !MemoryBlock.TryRead(_memory, begin, (int)Math.Min((end - begin) / 4, MaxAllQuests) * 4, out var pointers))
+            return null;
+
+        var wanted = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+        var found = new Dictionary<string, QuestLevels>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0u; i < Math.Min((end - begin) / 4, MaxAllQuests); i++)
+        {
+            var address = pointers.UInt32(i * 4);
+            var name = Color.Replace(_memory.ReadUnicodeString(address + q.Name, 32), "").Trim();
+            if (!wanted.Contains(name) || !MemoryBlock.TryRead(_memory, address, BlockSize(q.MinLevel, q.MaxLevel), out var t))
+                continue;
+            var levels = QuestLevels.Of(t.Int32(q.MinLevel), t.Int32(q.MaxLevel));
+            found[name] = !found.TryGetValue(name, out var was) || was == QuestLevels.None ? levels
+                : levels == QuestLevels.None ? was
+                : new(Math.Min(was.Min, levels.Min), was.Max == 0 || levels.Max == 0 ? 0 : Math.Max(was.Max, levels.Max));
+        }
+        return found;
+    }
+
     // Открытые точки перса: указатель на номера (по 2 байта), следом — их число
     private HashSet<int>? ReadOpenWaypoints(uint host)
     {

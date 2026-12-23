@@ -101,6 +101,7 @@ public static class TeamJson
             ["uncommon"] = new JArray(uncommon.Take(full ? int.MaxValue : BriefQueue).Select(u => new JObject
             {
                 ["quest"] = u.Quest,
+                ["root"] = u.Root,
                 ["name"] = NameOf(u.Title),
                 ["title"] = u.Title,
                 ["need"] = new JArray(u.Need),
@@ -117,6 +118,7 @@ public static class TeamJson
                 ["why"] = step.Why,
                 ["row"] = RowText(step),
                 ["quest"] = step.Step.Quest,
+                ["root"] = step.Step.Root,
                 ["name"] = NameOf(step.Step.Title),
                 ["hold"] = step.Hold,
                 ["progress"] = step.Progress,
@@ -153,13 +155,24 @@ public static class TeamJson
             ["tone"] = c.Row switch { TeamRow.CatchUp or TeamRow.Timed => "warn", TeamRow.Common when RowText(c) == "вместе" => "ok", _ => "" },
             ["current"] = task is not null && c.Step.Root == task.Step.Root && TeamStep.Compare(c.Step, task.Step) == 0,
             ["quest"] = c.Step.Quest,
+            ["root"] = c.Step.Root,
             ["name"] = NameOf(c.Step.Title),
             ["need"] = new JArray(c.Roles.Where(r => r.Kind == TeamRoleKind.Need).Select(r => r.Nick)),
             ["help"] = new JArray(c.Roles.Where(r => r.Kind is TeamRoleKind.Help or TeamRoleKind.Done).Select(r => r.Nick)),
             ["cannot"] = new JArray(c.Roles.Where(r => r.Kind == TeamRoleKind.Cannot).Select(r => $"{r.Nick}: {r.Why}")),
         }));
         if (full)
+        {
+            // «Не берёт» с номером задания — странице для уровня и порядка
+            block["notTakenRows"] = new JArray((choice?.NotTaken ?? []).Select((text, i) => (Text: text, Root: choice!.NotTakenRoots[i]))
+                .Where(x => uncommon.All(u => u.Text != x.Text)).Select(x => new JObject
+                {
+                    ["quest"] = x.Root,
+                    ["name"] = x.Text.IndexOf("»:", StringComparison.Ordinal) is > 0 and var end ? NameOf(x.Text.Substring(0, end + 1)) : null,
+                    ["text"] = x.Text,
+                }));
             block["quests"] = Matrix(facts, nicks, uncommon.Select(u => u.Root).ToHashSet());
+        }
         return block;
     }
 
@@ -178,6 +191,7 @@ public static class TeamJson
         return new JArray(rows.Select(r => new JObject
         {
             ["quest"] = r.Quest,
+            ["root"] = r.Root,
             ["title"] = r.Title,
             ["name"] = NameOf(r.Title),
             ["taken"] = facts.Any(f => f.Journal.Contains(r.Root) || f.Journal.Contains(r.Quest)),

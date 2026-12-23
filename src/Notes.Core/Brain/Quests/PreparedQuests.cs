@@ -32,6 +32,9 @@ public sealed record PreparedQuest(string Key, string Title, string Hint, IReadO
     /// <summary>Вариант задания <paramref name="id"/> (номер — из списка вариантов); null — не этого квеста.</summary>
     public PreparedVariant? VariantOf(int id) => Variants.FirstOrDefault(v => v.Ids.Contains(id));
 
+    /// <summary>Уровни всех вариантов — подпись у названия.</summary>
+    public string? LevelLabel => new QuestLevels(Variants.Min(v => v.From), Variants.Max(v => v.To)).Label;
+
     /// <summary>Уровни всех вариантов словами: «30–99 ур.».</summary>
     public string Levels => $"{Variants.Min(v => v.From)}–{Variants.Max(v => v.To)} ур.";
 }
@@ -163,8 +166,8 @@ public sealed class PreparedQuests
     public static IReadOnlyList<PreparedItem> Items(PreparedQuest quest, int id, WorldState w)
         => quest.VariantOf(id)?.Items.Select(tid => new PreparedItem(tid, w.Inventory.Where(i => i.Tid == tid).Sum(i => i.Count), 1)).ToList() ?? [];
 
-    // Верхнее задание взятого: по родителям в журнале; родителя в журнале нет — его номер
-    private static int Top(QuestInfo q, IReadOnlyList<QuestInfo> journal)
+    /// <summary>Верхнее задание взятого: по родителям в журнале; родителя в журнале нет — его номер.</summary>
+    public static int Top(QuestInfo q, IReadOnlyList<QuestInfo> journal)
     {
         for (var depth = 0; q.ParentId != 0 && depth < 8; depth++)
         {

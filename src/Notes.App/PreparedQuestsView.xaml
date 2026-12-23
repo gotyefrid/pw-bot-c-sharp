@@ -29,7 +29,10 @@
                             IsEnabled="{Binding DataContext.CanToggle, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                             ToolTip="Включённые квесты бот делает после «Старт» сверху вниз и останавливается. Включить или выключить — когда бот стоит" />
                   <StackPanel x:Name="Body">
-                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+                    <TextBlock TextWrapping="Wrap">
+                      <Run Text="{Binding Title, Mode=OneWay}" FontWeight="SemiBold" />
+                      <Run Text="{Binding Level, Mode=OneWay}" Foreground="{StaticResource MutedText}" />
+                    </TextBlock>
                     <TextBlock x:Name="State" Text="{Binding Text}" TextWrapping="Wrap" Margin="0,2,0,0" />
                     <TextBlock Text="{Binding Hint}" Style="{StaticResource Muted}" TextWrapping="Wrap" FontSize="12"
                                Visibility="{Binding HasHint, Converter={StaticResource Visible}}" />
