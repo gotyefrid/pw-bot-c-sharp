@@ -272,6 +272,43 @@ public sealed class NavLinkFinder(Land land, float ford = NavSettings.Ford)
     }
 
     /// <summary>
+    /// Переходы через ступеньку, на которую шагом не подняться (<see cref="HeldStep"/>): по месту на метр — прыжок вверх и спуск
+    /// обратно, прямо поперёк кромки. С начала в <see cref="Look"/> м от неё (край сетки — в 1 м) до стольких же за ней.
+    /// </summary>
+    internal IEnumerable<NavLink> Over(HeldStep step, (float MinX, float MinY, float MaxX, float MaxY) tile, Func<float, float, float, bool>? off = null)
+    {
+        var last = float.MinValue;
+        foreach (var point in step.Points)
+        {
+            if (point.Along - last < EdgeStep - 1e-3f)
+                continue;
+            last = point.Along;
+            var (lx, ly) = step.At(point, Look);
+            var (tx, ty) = step.At(point, -Look);
+            bool low = Inside(lx, ly), high = Inside(tx, ty);
+            if (!low && !high || land.Footing(lx, ly, point.Foot) is not { } foot || land.Footing(tx, ty, point.Top) is not { } top
+                || Math.Abs(foot - point.Foot) > Climb || Math.Abs(top - point.Top) > Climb || off?.Invoke(lx, ly, foot) == true || off?.Invoke(tx, ty, top) == true)
+                continue;
+            if (low && Onto(Liftoff) && Onto(0))
+                yield return new NavLink(NavLinkKind.Jump, lx, foot, ly, tx, top, ty, Radius, NavLinkFlags.OntoModel);
+            if (high && Clear())
+                yield return new NavLink(NavLinkKind.Descent, tx, top, ty, lx, foot, ly, Radius);
+
+            bool Onto(float delay) => Arc(lx, ly, foot, -step.NX, -step.NY, NavLinkKind.Jump, delay, out _, 2 * Look) is { } end && Math.Abs(end.H - top) <= Climb;
+
+            bool Clear()
+            {
+                for (var r = Step; r < 2 * Look; r += Step)
+                    if (land.Blocked(tx + step.NX * r, ty + step.NY * r, top, Box))
+                        return false;
+                return true;
+            }
+        }
+
+        bool Inside(float x, float y) => x >= tile.MinX && x < tile.MaxX && y >= tile.MinY && y < tile.MaxY;
+    }
+
+    /// <summary>
     /// Дуга прыжка со старта (sx; sy) с полом hs в сторону (dx; dy), вперёд — бегом с <paramref name="delay"/> с после нажатия; шаг
     /// <see cref="Dt"/>. Сели — ноги дошли до пола на спуске дуги не выше <see cref="JumpArc.MaxRise"/>, туда можно сесть
     /// (<see cref="Lands"/>; вода — только если <paramref name="water"/>). Нельзя:

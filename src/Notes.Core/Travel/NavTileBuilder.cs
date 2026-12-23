@@ -91,7 +91,7 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
     {
         var (minX, minY, maxX, maxY) = Grid.PartBounds(quad, part);
         var pad = settings.BorderCells * settings.Cell + 1;
-        var bodies = Bodies.Collect(map.BodiesIn(minX - pad, minY - pad, maxX + pad, maxY + pad), settings);
+        var bodies = Bodies.Collect(map.BodiesIn(minX - pad, minY - pad, maxX + pad, maxY + pad), settings, land);
         var tiles = Grid.TilesIn(minX, minY, maxX, maxY).ToList();
         var built = new NavTile[tiles.Count];
         var links = new List<NavLink>[tiles.Count];
@@ -129,7 +129,7 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
         var pad = settings.BorderCells * settings.Cell + 1;
         var ticks = 0L;
         var found = links is null ? null : new List<NavLink>();
-        var tile = BuildTile(tx, ty, Bodies.Collect(map.BodiesIn(minX - pad, minY - pad, maxX + pad, maxY + pad), settings), found, ref ticks, out var mesh);
+        var tile = BuildTile(tx, ty, Bodies.Collect(map.BodiesIn(minX - pad, minY - pad, maxX + pad, maxY + pad), settings, land), found, ref ticks, out var mesh);
         if (found is not null)
             links!.AddRange(OnMesh(found, new DtNavMeshQuery(Mesh(mesh ?? [])), [(tx, ty)]));
         return tile;
@@ -166,6 +166,9 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
         RcFilters.FilterLedgeSpans(ctx, height, climb, hf);
         RcFilters.FilterWalkableLowHeightSpans(ctx, height, hf);
         var chf = RcCompacts.BuildCompactHeightfield(ctx, height, climb, hf);
+        // Ступенька, на которую игра шагом не пускает, — край, как стена; через неё — переходы
+        foreach (var step in bodies.Held)
+            step.Cut(chf);
         ErodeWithBand(ctx, chf);
 
         RcHeightfieldLayerSet? set;
@@ -217,7 +220,7 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
             var own = new DtNavMeshQuery(Mesh(mesh!));
             // Здесь известна только своя сетка: в своём куске Detour не свяжет — не берём; концы у соседей проверит OnMesh
             bool Off(float x, float y, float h) => TileAt(x, y) == (tx, ty) && !Connects(own, (tx, ty), x, y, h);
-            links.AddRange([.. _links.Find(chf, bounds, Off), .. _slopes!.Find(bounds, Off)]);
+            links.AddRange([.. _links.Find(chf, bounds, Off), .. _slopes!.Find(bounds, Off), .. bodies.Held.SelectMany(s => _links.Over(s, bounds, Off))]);
             Interlocked.Add(ref ticks, clock.ElapsedTicks);
         }
         return new NavTile(tx, ty, layers, errors.Count > 0 ? string.Join("; ", errors) : null, regions);
@@ -597,9 +600,12 @@ public sealed class NavTileBuilder(IMapGeometry map, NavSettings settings, Land?
         private readonly List<ConvexBrush> _wires = [];
         private readonly List<ConvexBrush> _solids = [];
 
-        public static Bodies Collect(IReadOnlyList<ConvexBrush> brushes, NavSettings settings)
+        /// <summary>Ступеньки, на которые шагом не подняться (без местности — не ищем).</summary>
+        public IReadOnlyList<HeldStep> Held { get; private set; } = [];
+
+        public static Bodies Collect(IReadOnlyList<ConvexBrush> brushes, NavSettings settings, Land? land)
         {
-            var result = new Bodies();
+            var result = new Bodies { Held = land is null ? [] : HeldStep.Find(brushes, land) };
             var flat = (float)Math.Cos(settings.ModelSlope * Math.PI / 180);
             foreach (var brush in brushes.Where(b => !b.Wire).OrderBy(b => b.Kind == BrushKind.Tree ? 1 : 0))
             {

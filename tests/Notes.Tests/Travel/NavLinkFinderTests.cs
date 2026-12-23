@@ -62,6 +62,53 @@ public class NavLinkFinderTests
         }
     }
 
+    // Плита 0,25 м над площадью, южный бок (y = 12) с наклоном lean (минус — нависает), остальные отвесные
+    private static ConvexBrush Curb(float lean, bool bevel = false)
+    {
+        List<ConvexBrush.Plane> planes =
+        [
+            new(0, 1, 0, 0.25f), new(0, -1, 0, 1), new(1, 0, 0, 40), new(-1, 0, 0, 8), new(0, 0, 1, 24), new(0, lean, -1, -12 + lean * 0.25f),
+        ];
+        if (bevel)
+            planes.Add(new ConvexBrush.Plane(0, 0, -1, -12, true));
+        return new ConvexBrush(-8, -1, 12, 40, 0.25f, 24, planes);
+    }
+
+    // Пешком с площади (16; 6) на плиту (16; 18): прыжков в пути нет
+    private static bool WalksOnto(ConvexBrush curb)
+    {
+        var (builder, _) = Build((_, _) => 0, null, curb);
+        return new NavProbe(builder.Grid, [builder.BuildTile(32, 32)]).PathExists(16, 6, 0, 16, 18, 0.25f);
+    }
+
+    [Fact]
+    public void LowStepWithOverhangingSideIsJumpedNotWalked()
+    {
+        // Бок нависает на волос (наклон — как у плиты в Городе Драконов): игра шагом не пускает, хотя уступ — 0,25 м
+        var curb = Curb(-0.000126f);
+        Assert.False(WalksOnto(curb));
+
+        // Через кромку — прыжок вверх и спуск обратно, по ним путь есть
+        var (builder, links) = Build((_, _) => 0, null, curb);
+        Assert.Contains(links, l => l.Kind == NavLinkKind.Jump && l.FromY < 12 && l.ToY > 12 && l.ToH > 0.2f);
+        Assert.Contains(links, l => l.Kind == NavLinkKind.Descent && l.FromY > 12 && l.ToY < 12);
+        var tile = builder.BuildTile(32, 32);
+        var mesh = new NavProbe(builder.Grid, [tile], links);
+        Assert.True(mesh.PathExists(16, 6, 0, 16, 18, 0.25f));
+        Assert.True(mesh.PathExists(16, 18, 0.25f, 16, 6, 0));
+    }
+
+    [Theory]
+    [InlineData(0f, false)]
+    [InlineData(0.000126f, false)]
+    // Заметный наклон: в файле есть отвесный скос, перс упирается в него — подъём свободен
+    [InlineData(-0.05f, true)]
+    public void OrdinaryLowStepIsWalked(float lean, bool bevel)
+    {
+        Assert.True(WalksOnto(Curb(lean, bevel)));
+        Assert.DoesNotContain(Links((_, _) => 0, Curb(lean, bevel)), l => Jump(l) && l.ToY > 12 && l.FromY < 12);
+    }
+
     [Theory]
     [InlineData(1.4f)]
     [InlineData(3f)]
