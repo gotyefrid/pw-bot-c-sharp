@@ -32,7 +32,6 @@ public class StoneErrandTests
     private readonly List<string> _alerts = [];
     private readonly List<LogEntry> _log = [];
     private readonly List<Vendor> _vendors = [];
-    private readonly List<ServiceNpc> _farMakers = [];
     private string? _stopped;
     private IBotRunner? _brain;
     private FakeDriver? _driver;
@@ -91,7 +90,7 @@ public class StoneErrandTests
                     Card = id => id == Quest ? Card : id == Quest41 ? Card41 : null,
                     Queue = _queue,
                     Prepared = [Jade],
-                    Makers = (_, service) => service == 5396 ? [new ServiceNpc(MakerTid, "Алхимик", new Position(25, 0, 0)), .. _farMakers] : [],
+                    Makers = (_, service) => service == 5396 ? [new ServiceNpc(MakerTid, "Алхимик", new Position(25, 0, 0))] : [],
                     CanMake = true,
                 }, land: FakeLand.Flat(), alert: _alerts.Add, vendors: _ => _vendors, groups: _groups);
             _brain.StopRequested += reason => _stopped ??= reason;
@@ -327,22 +326,32 @@ public class StoneErrandTests
         Assert.Contains("изготовление камней на этом сервере ещё не проверено", _stopped);
     }
 
-    // Пока добыть нельзя, бот ушёл далеко — пару NPC выбирает от места, где до камней дошла очередь, а не от старта
+    // Пару NPC выбирает от нынешнего места, пока поход не начат; начал — держит; шаг сменился — снова от нового места
     [Fact]
     public void PairIsPickedWhenTurnComes()
     {
         VendorAt(2002, 900);
-        _farMakers.Add(new ServiceNpc(3002, "Дальний алхимик", new Position(905, 0, 0)));
-        (_world.Money, _teleport) = (0, true);
-        _queue.Add(999, false, r => [r.Id], id => $"{id}");
-        _queue.MarkStuck(999, "тест", _world.Snapshot().Time);
-        Ticks(4);
-        (_world.Position, _world.Money) = (new Position(890, 0, 0), 10000);
-        for (var i = 0; i < 20 && !Calls("buy").Any(); i++)
-            Tick();
+        _world.Money = 10000;
+        var c = new BrainContext(new ActionRunner(new GameControl(_actions, requests: new WorldRequests(), driver: new FakeDriver(_actions, _world)), NullLogger.Instance),
+            new ClassSkills(), NullLogger.Instance, new Random(1)) { Settings = _settings, Vendors = _ => _vendors, World = _world.Snapshot(), Owner = new QuestBehavior(new QuestGuide(GuidePoints.Empty)) };
+        var errand = new StoneErrand(new QuestGuide(GuidePoints.Empty)
+        {
+            Prepared = [Jade], CanMake = true,
+            Makers = (_, _) => [new ServiceNpc(MakerTid, "Алхимик", new Position(25, 0, 0)), new ServiceNpc(3002, "Дальний алхимик", new Position(905, 0, 0))],
+        }, (_, _, _) => { });
+        StoneErrand.Job Plan(float x)
+        {
+            _world.Position = new Position(x, 0, 0);
+            c.World = _world.Wait(0.5).Snapshot();
+            return errand.Plan(c, Jade, [Quest], new Dictionary<int, string>())!;
+        }
 
-        Assert.Contains(_log, e => e.Message.Contains("Торговец 2002"));
-        Assert.DoesNotContain(_log, e => e.Message.Contains("Торговец 2001"));
+        Assert.Equal((2001, MakerTid), (Plan(0).Trip!.Vendor!.Tid, Plan(0).Trip!.Maker!.Tid));
+        Assert.Equal((2002, 3002), (Plan(850).Trip!.Vendor!.Tid, Plan(850).Trip!.Maker!.Tid));
+        errand.Go(c, Plan(850));
+        Assert.Equal(2002, Plan(0).Trip!.Vendor!.Tid);
+        errand.Forget();
+        Assert.Equal(2001, Plan(0).Trip!.Vendor!.Tid);
     }
 
     // Напали посреди разговора, а бой хода не взял: разговор бросает и окно закрывает, ход свободен

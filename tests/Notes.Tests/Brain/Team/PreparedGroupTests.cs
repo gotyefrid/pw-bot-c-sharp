@@ -59,6 +59,8 @@ public class PreparedGroupTests
         public bool Offline { get; set; }
         // Игра ещё грузит список заданий (вход в мир)
         public bool Unread { get; set; }
+        // Перезашёл: журнал игры ещё пуст
+        public bool Blank { get; set; }
         // Торговец не принимает камни
         public bool Refused { get; set; }
         public List<string> Log { get; } = [];
@@ -180,10 +182,15 @@ public class PreparedGroupTests
         for (var i = 0; i < ticks && _heroes.Any(h => h.Stopped is null) && until?.Invoke() != true; i++)
             foreach (var h in _heroes)
             {
+                var journal = h.World.Quests;
+                if (h.Blank)
+                    h.World.Quests = [];
                 h.Server();
                 h.World.Wait(0.5);
                 if (!h.Offline && h.Stopped is null)
                     h.Brain.Tick(h.World.Snapshot());
+                if (h.Blank)
+                    h.World.Quests = journal;
             }
         foreach (var h in _heroes)
             h.Server();
@@ -399,5 +406,46 @@ public class PreparedGroupTests
 
         Assert.Empty(_queue.State.Rows);
         Assert.Empty(_calls);
+    }
+
+    // Один сегодня уже сделал, второй ждёт награду и перезашёл: пока его журнал пуст, строку не закрывают
+    [Fact]
+    public void RelogWhileOthersDone_RowKept_RewardTaken()
+    {
+        Add("Альфа", 45).Today.Add(IdAt(45));
+        var beta = Add("Бета", 52);
+        Row(Jade.Ids.First());
+        Run(() => Did($"Бета return-task {IdAt(52) + 1}"));
+        Run(ticks: 40);
+
+        beta.Blank = true;
+        Run(ticks: 8);
+        Assert.Single(_queue.State.Rows);
+        beta.Blank = false;
+        Run();
+
+        At($"Бета return-task {IdAt(52) + 2}");
+        Assert.Empty(_queue.State.Rows);
+    }
+
+    // У одного 10 минут уже идут, другой ещё не взял: второй берёт и отдаёт камни сразу, а не после первого; награда — вместе
+    [Fact]
+    public void OneWaits_OtherHasNotTaken_GoesAtOnce()
+    {
+        var alpha = Add("Альфа", 45);
+        Add("Бета", 52);
+        var start = alpha.World.Time;
+        alpha.World.Quests = [Top(IdAt(45)), Reward(IdAt(45)) with { TakenAt = new DateTimeOffset(start) }];
+        alpha.Today.Add(IdAt(45));
+        Row(Jade.Ids.First());
+
+        Run(() => Did($"Бета return-task {IdAt(52) + 1}"));
+        At($"Бета return-task {IdAt(52) + 1}");
+        Assert.True(alpha.World.Time < start.AddMinutes(5), $"прошло {alpha.World.Time - start}");
+        Run();
+
+        At($"Альфа return-task {IdAt(45) + 2}");
+        At($"Бета return-task {IdAt(52) + 2}");
+        Assert.Empty(_queue.State.Rows);
     }
 }
