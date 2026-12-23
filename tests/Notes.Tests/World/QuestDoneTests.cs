@@ -170,6 +170,35 @@ public class QuestDoneTests
         Assert.NotNull(reader.ReadQuestCard(22360));
     }
 
+    // Карточку спрашивают чаще паузы между чтениями таблицы — пауза всё равно кончается
+    [Theory]
+    [InlineData(250)]
+    [InlineData(1000)]
+    public void Card_asked_often_while_table_loads_comes_back(int everyMs)
+    {
+        var q = Profile.Quests;
+        _memory.Map(0x0D00_0000, 0x600);
+        _memory.WriteUInt32(0x0D00_0000 + q.Id, 22360);
+        var reader = Reader();
+        Table((22360, 0x0D00_0000));
+        Assert.NotNull(reader.ReadQuestCard(22360));
+        // Прежняя запись удалена, таблица грузится: счётчик не сходится
+        _memory.WriteUInt32(0x0D00_0000 + q.Id, 0);
+        _memory.WriteUInt32(Lists + q.TableCount, 2);
+        Assert.Null(reader.ReadQuestCard(22360));
+        // Загрузилась
+        _memory.Map(0x0D00_1000, 0x600);
+        _memory.WriteUInt32(0x0D00_1000 + q.Id, 22360);
+        Table((22360, 0x0D00_1000));
+        QuestCard? card = null;
+        for (var left = 10000; left > 0 && card is null; left -= everyMs)
+        {
+            System.Threading.Thread.Sleep(everyMs);
+            card = reader.ReadQuestCard(22360);
+        }
+        Assert.NotNull(card);
+    }
+
     // Задание, которое выдаёт сервер (нет среди «всех» и в журнале), — карточка по полной таблице
     [Fact]
     public void Card_of_quest_only_in_full_table_is_found()

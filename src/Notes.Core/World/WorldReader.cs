@@ -1151,7 +1151,9 @@ public sealed class WorldReader
                 return at;
             if (wrong)
             {
-                _tableRetryAt = DateTime.UtcNow + QuestChainsWatch.Retry;
+                // Срок ещё не наступил — таблицу сейчас не читали: не сдвигать, иначе при частых запросах он не наступит никогда
+                if (DateTime.UtcNow >= _tableRetryAt)
+                    _tableRetryAt = DateTime.UtcNow + QuestChainsWatch.Retry;
                 return null;
             }
         }
