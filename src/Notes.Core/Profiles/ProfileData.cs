@@ -1228,6 +1228,9 @@ public sealed class SkillRangeOffsets
     /// <summary>Описание: стоимость в ярости (int); 0 — не требует.</summary>
     public uint ChiCost { get; init; }
 
+    /// <summary>Описание: в каких обликах скилл работает, байт (1 человек, 2 облик класса, 4 чужое превращение, 3 — первые два).</summary>
+    public uint Forms { get; init; }
+
     /// <summary>Таблица описания [stub]: функция стоимости маны (float; обычно A × уровень + B).</summary>
     public uint ManaCostFunction { get; init; }
 
@@ -1320,6 +1323,16 @@ public sealed class ClassSkills
 
     /// <summary>Скиллы воскрешения игрока (цель — труп участника пати). Пусто — не знаем: воскрешать нечем.</summary>
     public List<int> Revive { get; init; } = new();
+
+    /// <summary>Облики классов (тигр, лиса). Пусто — не знаем: бафы об облике не думают.</summary>
+    public List<FormSkills> Forms { get; init; } = new();
+}
+
+/// <summary>Облик класса: свой значок и скиллы, которыми в него входят и из него выходят, сильные первыми.</summary>
+public sealed class FormSkills
+{
+    public int Icon { get; init; }
+    public List<int> Skills { get; init; } = new();
 }
 
 /// <summary>Строка лечения по умолчанию: скилл <see cref="Skill"/> — тому, у кого HP ниже <see cref="Below"/> %.</summary>

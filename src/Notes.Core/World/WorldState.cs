@@ -814,6 +814,12 @@ public sealed record SkillInfo(int Id, int Level, int CooldownLeftMs, int Cooldo
     /// <summary>Сколько маны тратит; null — не знаем (код функции маны незнакомый) или на этом сервере не найдено.</summary>
     public float? ManaCost { get; init; }
 
+    /// <summary>В каких обликах работает: 1 — человек, 2 — облик своего класса (тигр, лиса), 4 — чужое превращение; null — не знаем.</summary>
+    public int? Forms { get; init; }
+
+    /// <summary>Работает в человеке, а в тигре и лисе — нет.</summary>
+    public bool HumanOnly => Forms is { } forms && (forms & 3) == 1;
+
     /// <summary>Тип скилла из библиотеки скиллов клиента; <see cref="SkillKind.Unknown"/> — не знаем.</summary>
     public SkillKind Kind { get; init; }
 

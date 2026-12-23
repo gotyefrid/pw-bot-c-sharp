@@ -1627,6 +1627,7 @@ public sealed class WorldReader
                 Range = _ranges.Read(skill, level),
                 ChiCost = cost.Chi,
                 ManaCost = cost.Mana,
+                Forms = cost.Forms,
                 Kind = _skillKind(id),
                 Passive = passive,
             });

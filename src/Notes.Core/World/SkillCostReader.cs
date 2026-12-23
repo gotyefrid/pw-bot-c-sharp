@@ -7,7 +7,7 @@ namespace Notes.Core.World;
 /// <summary>
 /// Сколько стоит скилл: ярость — число в описании скилла (<see cref="SkillRangeOffsets.ChiCost"/>), мана — функция в таблице
 /// описания (<see cref="SkillRangeOffsets.ManaCostFunction"/>), её код считаем сами (<see cref="SkillFunctionRunner"/>).
-/// Цепочка та же, что у дальности: объект скилла → <see cref="SkillRangeOffsets.Element"/> → <see cref="SkillRangeOffsets.Stub"/>.
+/// Заодно — в каких обликах скилл работает (<see cref="SkillRangeOffsets.Forms"/>). Цепочка та же, что у дальности: объект скилла → <see cref="SkillRangeOffsets.Element"/> → <see cref="SkillRangeOffsets.Stub"/>.
 /// </summary>
 public sealed class SkillCostReader(IMemory memory, SkillRangeOffsets offsets)
 {
@@ -45,9 +45,12 @@ public sealed class SkillCostReader(IMemory memory, SkillRangeOffsets offsets)
             && SkillFunctionRunner.Run(memory, function, element, stub) is { } value && value is >= 0 and <= MaxMana)
             mana = (float)value;
 
-        return new SkillCost(chi, mana);
+        var forms = new byte[1];
+        int? mask = offsets.Forms != 0 && memory.TryRead(stub + offsets.Forms, forms, 1) && forms[0] is > 0 and < 8 ? forms[0] : null;
+
+        return new SkillCost(chi, mana, mask);
     }
 }
 
-/// <summary>Стоимость скилла: ярость (100 — одна капля) и мана; null — не знаем (поле не найдено, код функции незнакомый).</summary>
-public readonly record struct SkillCost(int? Chi, float? Mana);
+/// <summary>Стоимость скилла — ярость (100 — одна капля) и мана — и маска обликов; null — не знаем (поле не найдено, код функции незнакомый).</summary>
+public readonly record struct SkillCost(int? Chi, float? Mana, int? Forms = null);

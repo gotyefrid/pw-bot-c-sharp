@@ -725,7 +725,7 @@
     // [[stub]+0x20] и [[stub]+0x24]
     "range": {
       "element": "0x4", "stub": "0x4", "kind": "0x1C", "rangeKind": "0x80", "scaled": "0x58", "function": "0x1C",
-      "chiCost": "0x34", "manaCostFunction": "0x20", "attackTimeFunction": "0x24"
+      "forms": "", "chiCost": "0x34", "manaCostFunction": "0x20", "attackTimeFunction": "0x24"
     },
     // Что нужно для изучения (что это и как найти — в comeback146.jsonc): здесь не проверено
     "learn": { "spirit": "", "level": "", "book": "", "money": "", "maxLevel": "", "class": "", "status": "" }
@@ -894,7 +894,9 @@
     "notAttack": [ 167, 329, 330 ],
     // Лечение пати и воскрешение — как найти, см. comeback146.jsonc; здесь не проверено
     "heal": [],
-    "revive": []
+    "revive": [],
+    // Облики (что это и как найти — в comeback146.jsonc, там же range.forms): здесь не проверено
+    "forms": []
   },
 
   // Probe port 08.10: название и расстояние +4 от comeback136 — «Каменная шахта», «Агератум», «Молочай», «Монета»;

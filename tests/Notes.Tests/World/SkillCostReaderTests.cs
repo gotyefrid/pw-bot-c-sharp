@@ -28,7 +28,7 @@ public class SkillCostReaderTests
         m.WriteUInt32(Element + 4, Stub);
         m.WriteUInt32(Element + 0x28, (uint)level);
         m.WriteUInt32(Stub, Table);
-        // Как в памяти: +0x34 — тип скилла (байт), стоимость — dword сразу за ним, не выровнена
+        // Как в памяти: +0x34 — маска обликов (байт), стоимость — dword сразу за ним, не выровнена
         m.TryWrite(Stub + 0x34, [1]);
         m.TryWrite(Stub + 0x35, BitConverter.GetBytes(apCost));
         m.WriteUInt32(Table + 0x20, Function);
@@ -63,6 +63,19 @@ public class SkillCostReaderTests
         m.WriteUInt32(Element + 0x28, 3);
         Assert.Equal(2f, reader.Read(Skill, 1).Mana);
         Assert.Equal(12f, reader.Read(Skill, 3).Mana);
+    }
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(3, 3)]
+    [InlineData(0, null)]
+    [InlineData(200, null)]
+    public void FormsMaskIsRead(int inMemory, int? expected)
+    {
+        var m = Memory(0, 1);
+        m.TryWrite(Stub + 0x34, [(byte)inMemory]);
+        Assert.Equal(expected, new SkillCostReader(m, new SkillRangeOffsets { Element = 4, Stub = 4, Forms = 0x34 }).Read(Skill, 1).Forms);
+        Assert.Null(new SkillCostReader(m, Offsets).Read(Skill, 1).Forms);
     }
 
     [Fact]
