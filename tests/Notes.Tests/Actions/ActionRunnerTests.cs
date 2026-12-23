@@ -494,6 +494,49 @@ public class ActionRunnerTests
         Assert.Equal(["cancel"], _actions.Calls);
     }
 
+    // Каст пакетом: байта «кастует» нет, виден только номер скилла. Перезарядка пошла — каст ещё не кончился, следующий игра молча не
+    // примет: ждём, не прерывая
+    [Fact]
+    public void PacketCastTail_NextCastAndMoveWait()
+    {
+        _world.AddSkill(115);
+        _world.AddSkill(113);
+        SkillAction Heal(int skill) => new(skill, 0x200, approach: false);
+        Assert.True(_runner.Submit(Bot, Heal(115), _world.Snapshot()).Sent);
+        _world.CastingSkillId = 115;
+        _world.SetCooldown(115, 3000);
+        Assert.Equal(ActionStatus.Confirmed, Single(_runner.Update(_world.Wait(1).Snapshot())).Status);
+
+        Assert.Equal("персонаж кастует", _runner.BodyBusy(_world.Snapshot()));
+        Assert.Equal("персонаж кастует", _runner.Submit(Bot, Heal(113), _world.Snapshot()).Busy);
+        Assert.Equal("персонаж кастует", _runner.Submit(Bot, new MoveAction(new Position(5, 0, 0)), _world.Snapshot()).Busy);
+        _world.AddSkill(330);
+        Assert.Equal("персонаж кастует", _runner.Submit(Bot, UrgentHeal(), _world.Snapshot()).Busy);
+
+        _world.CastingSkillId = 0;
+        Assert.True(_runner.Submit(Bot, Heal(113), _world.Wait(1).Snapshot()).Sent);
+        Assert.Equal(["cast 115 200", "cast 113 200"], _actions.Calls);
+    }
+
+    // Каст сорвали, а номер скилла остался: дольше самого долгого каста ему не верим. Новый каст — счёт заново
+    [Fact]
+    public void StuckCastingSkill_DoesNotHoldBodyForever()
+    {
+        _world.CastingSkillId = 115;
+        _runner.Update(_world.Snapshot());
+        _runner.Update(_world.Wait(12).Snapshot());
+        Assert.NotNull(_runner.BodyBusy(_world.Snapshot()));
+
+        _runner.Update(_world.Wait(9).Snapshot());
+        Assert.Null(_runner.BodyBusy(_world.Snapshot()));
+        Assert.True(_runner.Submit(Bot, new MoveAction(new Position(5, 0, 0)), _world.Snapshot()).Sent);
+        _runner.Clear();
+
+        _world.CastingSkillId = 113;
+        _runner.Update(_world.Wait(1).Snapshot());
+        Assert.NotNull(_runner.BodyBusy(_world.Snapshot()));
+    }
+
     [Fact]
     public void UnknownCastIsNeverBroken()
     {

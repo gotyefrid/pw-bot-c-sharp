@@ -67,7 +67,8 @@ public sealed record SubmitResult(SubmitStatus Status, ActionOutcome? Outcome = 
 /// </list>
 /// Чужое ждущее (в слоте или в теле) ниже по важности забывается — итог «отменено» его хозяину: игра сама заменит его работу
 /// новой; такое же или важнее — «занято». Копание в игре прерывается отменой (как Esc) ради обычного и срочного, чужой
-/// каст — только ради срочного и только если известно, какой скилл кастуется (свой же каст не сбиваем).
+/// каст — только ради срочного и только если известно, какой скилл кастуется (свой же каст не сбиваем); каст пакетом
+/// (<see cref="Casting"/>) не прерываем — ждём конца.
 /// </summary>
 public sealed class ActionRunner(GameControl control, ILogger log) : IPendingActions
 {
@@ -133,9 +134,31 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
         }
     }
 
+    /// <summary>
+    /// Каст пакетом дольше не идёт (самый долгий — воскрешение пета, ~11 с): номер скилла всё ещё виден — остался от сорванного каста.
+    /// </summary>
+    public static readonly TimeSpan LongestCast = TimeSpan.FromSeconds(20);
+
+    // Каст пакетом: какой скилл и с какого времени его видим
+    private int _castSkill;
+    private DateTime _castSince;
+
+    // Кастует ли. При касте пакетом байт «кастует» 0, виден только номер скилла — и ещё 0,6–3,5 с после начала перезарядки: до его
+    // конца игра следующий каст молча не принимает
+    private bool Casting(WorldState now)
+    {
+        lock (_lock)
+        {
+            var skill = now.Host.IsCasting ? 0 : now.Host.CastingSkillId ?? 0;
+            if (skill != _castSkill)
+                (_castSkill, _castSince) = (skill, now.Time);
+            return now.Host.IsCasting || skill != 0 && now.Time - _castSince < LongestCast;
+        }
+    }
+
     public string? BodyBusy(WorldState now)
         => BodyAction is { } action ? action.Name
-            : now.Host.IsCasting ? "персонаж кастует"
+            : Casting(now) ? "персонаж кастует"
             : now.Host.Gather is { Active: true } ? "персонаж копает"
             : null;
 
@@ -233,7 +256,7 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
             return holder;
 
         var digging = now.Host.Gather is { Active: true };
-        if (!now.Host.IsCasting && !digging)
+        if (!Casting(now) && !digging)
             return null;
 
         // Хозяин отмены — тот, ради чьего действия прерываем
@@ -245,7 +268,7 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
         var casting = now.Host.CastingSkillId ?? 0;
         if (!digging && action.CastsSkill != 0 && casting == action.CastsSkill)
             return "кастуется этот же скилл";
-        var canBreak = digging ? action.Priority > ActionPriority.Background : action.Priority == ActionPriority.Urgent && casting != 0;
+        var canBreak = digging ? action.Priority > ActionPriority.Background : action.Priority == ActionPriority.Urgent && casting != 0 && now.Host.IsCasting;
         if (!canBreak || !Capabilities.Has(Capability.Cancel))
             return digging ? "персонаж копает" : "персонаж кастует";
 
@@ -285,6 +308,7 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
         var done = new List<ActionOutcome>();
         lock (_lock)
         {
+            Casting(now);
             for (var i = _pending.Count - 1; i >= 0; i--)
             {
                 var waiting = _pending[i];

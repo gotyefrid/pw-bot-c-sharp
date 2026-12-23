@@ -360,6 +360,29 @@ public class PartyHealWalkTests
         Assert.Contains(_log, e => e.Message.StartsWith("Не догнал Гамма"));
     }
 
+    // Вылечил одного — перезарядка пошла, но каст ещё идёт: второго — когда кончится, и с места до тех пор не сходим
+    [Fact]
+    public void SecondHealWaitsForEndOfFirstCast()
+    {
+        _world.AddSkill(Heal + 1);
+        _rows.Add(new HealDefault { Skill = Heal + 1, Below = 50 });
+        _brain = Brain(_walker);
+        Mate(300, 10);
+        Tick(8);
+        Assert.Equal(1, Casts(Heal));
+
+        _world.CastingSkillId = Heal;
+        _world.SetCooldown(Heal, 30000);
+        var calls = _actions.Calls.Count;
+        Tick(8);
+        Assert.Equal(0, Casts(Heal + 1));
+        Assert.DoesNotContain(_actions.Calls.Skip(calls), c => c.StartsWith("drive"));
+
+        _world.CastingSkillId = 0;
+        Tick(8);
+        Assert.Equal(1, Casts(Heal + 1));
+    }
+
     private void AddNpc(float x) => _world.Npcs.Add(new NpcInfo(0x80103F91, 0x80103F91, NpcKind.Npc, NpcState.Standing, 0, new Position(x, 0, 0), "Старейшина", 0) { Tid = 2206 });
 
     // Снижались к NPC задания и по дороге лечили: поход прерван, а не «не довёл» — снова к NPC, а не откладывать его на 5 мин
