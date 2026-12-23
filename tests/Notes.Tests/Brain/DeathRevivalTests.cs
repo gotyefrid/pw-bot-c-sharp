@@ -250,6 +250,34 @@ public class DeathRevivalTests
         Assert.Contains("жду воскрешения от Бета", Brain.Status);
     }
 
+    // Лекарь сдался: 5 с погибшему на «принять», потом город. Бот лекаря остановлен — может воскресить игрок, ждём; новое обещание и
+    // новая жизнь отметку снимают
+    [Theory]
+    [InlineData("сдался", true)]
+    [InlineData("бот остановлен", false)]
+    [InlineData("обещал снова", false)]
+    [InlineData("вставал", false)]
+    public void PriestGaveUp_TownAfterFiveSeconds(string what, bool town)
+    {
+        bool? revives = what == "бот остановлен" ? null : true;
+        Die();
+        PriestNear(revives: revives);
+        Tick();
+        _leaders.GiveUpRevive("Бета", "Гамма", _world.Time);
+        if (what == "обещал снова")
+            _leaders.PromiseRevive("Бета", "Гамма", _world.Time);
+        if (what == "вставал")
+            _leaders.Publish(new FakeWorld { Name = "Гамма", Hp = 100 }.Snapshot());
+        for (var i = 0; i < 16; i++)
+        {
+            PriestNear(revives: revives);
+            Tick();
+            if (i < 8)
+                Assert.DoesNotContain("revive-town", _actions.Calls);
+        }
+        Assert.Equal(town, _actions.Calls.Contains("revive-town"));
+    }
+
     [Theory]
     [InlineData(false, 60)]
     [InlineData(true, 0)]

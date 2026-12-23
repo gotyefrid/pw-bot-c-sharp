@@ -196,6 +196,28 @@ public class PartyHealTeamTests
         Assert.Contains("revive-town", beta.Actions.Calls);
     }
 
+    // Обе попытки не прошли (по 10 с и 20 с паузы между ними) — погибший не ждёт до конца срока (60 с)
+    [Fact]
+    public void HealerGaveUp_TheDeadGoesToTown()
+    {
+        _lands = false;
+        var alpha = Add("Альфа", 0x100, new Position(50, 0, 0), healer: true);
+        var beta = Add("Бета", 0x200, new Position(60, 0, 0));
+        Add("Гамма", 0x300, new Position(52, 0, 0));
+        Round();
+        beta.World.Hp = 0;
+
+        for (var i = 0; i < 70; i++)
+            Round();
+        Assert.DoesNotContain("revive-town", beta.Actions.Calls);
+        for (var i = 0; i < 36; i++)
+            Round();
+
+        Assert.Equal(2, alpha.Actions.Calls.Count(c => c == $"cast {Prayer} 200"));
+        Assert.Contains("revive-town", beta.Actions.Calls);
+        Assert.True(beta.Logged("Альфа больше не воскрешает"));
+    }
+
     [Fact]
     public void HealerDead_TheDeadGoesToTown()
     {

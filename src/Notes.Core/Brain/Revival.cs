@@ -10,7 +10,7 @@ namespace Notes.Core.Brain;
 /// Воскрешение погибшего лекарем пати — что знает о нём мёртвый (<see cref="DeathReturnBehavior"/>): сколько ждать (настройка группы)
 /// и кто воскрешает. Воскрешает тот, кто обещал на табло окна (<see cref="LeaderBoard.PromiseRevive"/>), а без обещания — живой
 /// участник пати из этого окна на той же карте, у которого выучен скилл воскрешения, не дальше <see cref="Range"/>. Его бот в заданиях
-/// говорит «Воскрешать» выключено (<see cref="QuestFacts.Revives"/>) — не ждём; бот молчит (стоит, другой режим) — жрецом может
+/// говорит «Воскрешать» выключено (<see cref="QuestFacts.Revives"/>) или сдался (<see cref="LeaderBoard.GiveUpRevive"/>) — не ждём; бот молчит (стоит, другой режим) — жрецом может
 /// воскрешать игрок, ждём.
 /// </summary>
 public sealed class Revival(LeaderBoard leaders, TeamBoard team, Func<BrainContext, TimeSpan> wait)
@@ -48,7 +48,7 @@ public sealed class Revival(LeaderBoard leaders, TeamBoard team, Func<BrainConte
         var me = c.World;
         if (w.Host.IsDead || w.Map is { } his && me.Map is { } mine && his.Id != mine.Id
             || w.Host.Position.HorizontalDistanceTo(me.Host.Position) > Range
-            || team.Of([nick], c.Now).Any(f => f.Revives == false))
+            || team.Of([nick], c.Now).Any(f => f.Revives == false || leaders.GaveUpRevive(nick, me.Host.Name, c.Now)))
             return false;
         return w.Skills.Count == 0 ? null : w.Skills.Any(s => c.Skills.Revive.Contains(s.Id));
     }

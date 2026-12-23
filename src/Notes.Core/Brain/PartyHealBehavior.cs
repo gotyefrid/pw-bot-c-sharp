@@ -169,6 +169,8 @@ public sealed class PartyHealBehavior(LeaderBoard leaders, Func<BrainContext, bo
     {
         var tries = dead ? _tries[wid] = (_tries.TryGetValue(wid, out var was) ? was : 0) + 1 : 0;
         var over = tries >= ReviveTries;
+        if (over)
+            leaders.GiveUpRevive(c.World.Host.Name, NickOf(c, wid), c.Now);
         _paused[(wid, dead)] = over ? DateTime.MaxValue : c.Now + FailPause;
         c.Log.Info(over ? $"{why} — это {tries}-я попытка, больше не воскрешаю"
             : $"{why} — {FailPause.TotalSeconds:0} с его не {(dead ? "воскрешаю" : "лечу")}");

@@ -50,6 +50,8 @@ public sealed class LeaderBoard
     private readonly Dictionary<string, DateTime> _questsWanted = new(StringComparer.OrdinalIgnoreCase);
     // Мёртвый → кто обещал его воскресить и когда последний раз
     private readonly Dictionary<string, (string Healer, DateTime At)> _promises = new(StringComparer.OrdinalIgnoreCase);
+    // Мёртвый → кто его воскрешал, не вышло, и больше не будет; когда сдался
+    private readonly Dictionary<string, Dictionary<string, DateTime>> _gaveUp = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Свежий снимок персонажа. Ника нет (ещё не вошёл в игру) — пропускаем.</summary>
     public void Publish(WorldState world)
@@ -64,6 +66,9 @@ public sealed class LeaderBoard
                 WatchSkills(was, world);
             }
             _worlds[world.Host.Name] = world;
+            // Встал — следующая смерть с чистого листа
+            if (!world.Host.IsDead)
+                _gaveUp.Remove(world.Host.Name);
         }
     }
 
@@ -166,6 +171,8 @@ public sealed class LeaderBoard
             if (_promises.TryGetValue(dead, out var was) && now - was.At <= PromiseLife && !string.Equals(was.Healer, healer, StringComparison.OrdinalIgnoreCase))
                 return false;
             _promises[dead] = (healer, now);
+            if (_gaveUp.TryGetValue(dead, out var gaveUp))
+                gaveUp.Remove(healer);
             return true;
         }
     }
@@ -176,6 +183,24 @@ public sealed class LeaderBoard
         lock (_lock)
             if (_promises.TryGetValue(dead, out var was) && string.Equals(was.Healer, healer, StringComparison.OrdinalIgnoreCase))
                 _promises.Remove(dead);
+    }
+
+    /// <summary><paramref name="healer"/> больше не воскрешает <paramref name="dead"/> (попытки кончились) — до новой смерти или нового обещания.</summary>
+    public void GiveUpRevive(string healer, string dead, DateTime now)
+    {
+        lock (_lock)
+        {
+            if (!_gaveUp.TryGetValue(dead, out var by))
+                _gaveUp[dead] = by = new(StringComparer.OrdinalIgnoreCase);
+            by[healer] = now;
+        }
+    }
+
+    /// <summary>Сдался ли <paramref name="healer"/>; через <see cref="PromiseLife"/>: последний каст мог пройти — погибшему ещё принять.</summary>
+    public bool GaveUpRevive(string healer, string dead, DateTime now)
+    {
+        lock (_lock)
+            return _gaveUp.TryGetValue(dead, out var by) && by.TryGetValue(healer, out var at) && now - at > PromiseLife;
     }
 
     /// <summary>Кто сейчас обещает воскресить <paramref name="dead"/>; null — никто (или обещание старше <see cref="PromiseLife"/>).</summary>
