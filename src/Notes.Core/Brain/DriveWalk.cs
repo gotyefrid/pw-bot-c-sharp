@@ -223,6 +223,17 @@ public sealed class DriveWalk
             c.Forget(walking);
     }
 
+    /// <summary>
+    /// Забыть любые ходы и походы, чьи бы ни были (погиб, лечить посреди чужого похода): водитель встаёт. Итога хозяину нет — на своём
+    /// следующем ходу он начинает поход к той же цели заново, от места перса. true — было что останавливать.
+    /// </summary>
+    public static bool StopAll(BrainContext c)
+    {
+        var walks = c.Runner.Pending.Where(a => a is MoveAction or DriveAction).ToList();
+        walks.ForEach(c.Forget);
+        return walks.Count > 0;
+    }
+
     /// <summary>Итог своего действия (поведение отдаёт все свои итоги — чужие походы здесь не в счёт).</summary>
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {

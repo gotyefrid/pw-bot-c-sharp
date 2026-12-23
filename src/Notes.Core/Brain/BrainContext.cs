@@ -177,6 +177,12 @@ public sealed class BrainContext
     /// </summary>
     public bool HelloTooEarly => Now - _helloAt < HelloGap || Now - _movedAt < HelloStand;
 
+    /// <summary>Разговор с NPC начат («привет» только что) или его окно открыто: уйти — здороваться заново.</summary>
+    public bool Talking => World.NpcDialogOpen == true || Teleport.Talking || Now - _helloAt < HelloGap;
+
+    /// <summary>Сколько перс уже стоит на месте.</summary>
+    public TimeSpan Standing => Now - _movedAt;
+
     /// <summary>
     /// Кто сейчас напал на перса или пета — ближайший (<see cref="TargetSelector.Aggressor"/>), кроме отставших с застрявшей целью
     /// (<see cref="FightState.Shaken"/>). Одно «напали» на все поведения: отставший не должен ни держать ход у боя, ни стопорить копание,

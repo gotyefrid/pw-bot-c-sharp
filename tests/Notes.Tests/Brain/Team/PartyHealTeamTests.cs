@@ -89,11 +89,16 @@ public class PartyHealTeamTests
             _leaders.Publish(w);
             var calls = m.Actions.Calls.Count;
             m.Brain.Tick(w);
+            foreach (var call in m.Actions.Calls.Skip(calls).Where(c => c.StartsWith("select ")))
+                m.World.TargetWid = Convert.ToUInt32(call.Split(' ')[1], 16);
+            if (m.Actions.Calls.Skip(calls).Contains("unselect"))
+                m.World.TargetWid = 0;
             foreach (var call in m.Actions.Calls.Skip(calls).Where(c => c.StartsWith("cast ")))
             {
                 var parts = call.Split(' ');
                 var (skill, wid) = (int.Parse(parts[1]), Convert.ToUInt32(parts[2], 16));
-                if (skill != Heal && skill != Prayer || !_lands)
+                // По участнику не в цели сервер каст молча не принимает
+                if (skill != Heal && skill != Prayer || !_lands || wid != m.World.Wid && wid != m.World.TargetWid)
                     continue;
                 m.World.SetCooldown(skill, 3000);
                 var target = _members.Single(o => o.World.Wid == wid).World;

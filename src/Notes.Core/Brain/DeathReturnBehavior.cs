@@ -156,8 +156,7 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null, 
             _prep = null;
             // Поход, начатый до смерти (свой или чужой), — бросить: иначе после «Ближнего города» он повёл бы перса к старой цели, а
             // поход на место ждал бы его конца (до 15 мин)
-            foreach (var drive in c.Runner.Pending.OfType<DriveAction>().ToList())
-                c.Forget(drive);
+            DriveWalk.StopAll(c);
             // И телепорт по дороге: разговор с мастером иначе держал бы «посреди дела» (ремонт, закрытие окон) до следующего похода
             c.Teleport.Cancel(c, "перс погиб", "бросаю");
             _expBefore = _expAlive;

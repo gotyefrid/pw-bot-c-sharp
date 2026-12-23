@@ -9,10 +9,10 @@ using Notes.Core.Travel;
 namespace Notes.Core.Brain;
 
 /// <summary>
-/// Лекарь пати: лечит и воскрешает участников своей пати по решению <see cref="PartyHeal.Decide"/> — скилл пакетом по WID участника
-/// (цель боя не сбивается), дальше дальности — подойти автопутём (<see cref="DriveWalk.To"/>). Стоит выше боя: пока есть кого лечить,
-/// ход у лечения; свой каст боя не прерывает (тело занято — ход дальше). Берётся воскресить — каждый ход обещание на табло окна
-/// (<see cref="LeaderBoard.PromiseRevive"/>): погибший его видит и ждёт, а не встаёт в городе; другой лекарь этот труп не берёт.
+/// Лекарь пати: лечит и воскрешает участников своей пати по решению <see cref="PartyHeal.Decide"/> — взять в цель и скилл
+/// (<see cref="MateCast"/>; прежнюю цель потом вернуть), дальше дальности — подойти автопутём (<see cref="DriveWalk.To"/>). Стоит выше боя: пока есть кого лечить,
+/// ход у лечения; свой каст боя не прерывает (тело занято — ход дальше). Чужой поход (задания, бой, лут) останавливает, в воздухе —
+/// зависает: вылечил — хозяин похода идёт дальше к той же цели. От NPC посреди разговора не уходит. Берётся воскресить — каждый ход обещание на табло окна (<see cref="LeaderBoard.PromiseRevive"/>): погибший его видит и ждёт, а не встаёт в городе; другой лекарь этот труп не берёт.
 /// Механика общая; где лечить, решает режим (<paramref name="on"/>): сейчас — только задания в группе.
 /// </summary>
 /// <param name="on">Лечить сейчас: режим и обстановка (в группе с двумя и больше в заданиях).</param>
@@ -28,10 +28,21 @@ public sealed class PartyHealBehavior(LeaderBoard leaders, Func<BrainContext, bo
     /// </summary>
     public static readonly TimeSpan FailPause = TimeSpan.FromSeconds(20);
 
+    /// <summary>
+    /// Раненый идёт так же быстро, как лекарь: не догнали за столько — <see cref="FailPause"/> его не лечим, иначе лекарь ходил бы за
+    /// ним, а не по заданию. К погибшему (стоит на месте, до <see cref="Revival.Range"/>) идём дольше.
+    /// </summary>
+    public static readonly TimeSpan ChaseWounded = TimeSpan.FromSeconds(10), ChaseDead = TimeSpan.FromSeconds(60);
+
+    // Кого догоняем (или ждём, пока сами встанем) и с какого времени; каст ушёл или лечить некого — null
+    private (uint Wid, bool Dead, DateTime Since)? _chase;
+
+    private readonly MateCast _cast = new();
+
     // Кому обещали воскрешение (снимаем, когда передумали); последнее записанное в лог — без повторов каждый ход
     private string? _promised;
     private string? _said;
-    // Скилл + WID участника, которые не прошли, — до какого времени их не пробуем
+    // Скилл + WID участника, которые не прошли (скилл 0 — любой: не догнали), — до какого времени их не пробуем
     private readonly Dictionary<(int Skill, uint Wid), DateTime> _failed = [];
 
     public string Name => "лечение пати";
@@ -44,13 +55,14 @@ public sealed class PartyHealBehavior(LeaderBoard leaders, Func<BrainContext, bo
         if (!on(c) || c.World.Host.IsDead)
         {
             Drop(me);
-            return false;
+            _chase = null;
+            return !c.World.Host.IsDead && _cast.Restore(c);
         }
 
         foreach (var gone in _failed.Where(f => f.Value <= c.Now).Select(f => f.Key).ToList())
             _failed.Remove(gone);
         var plan = PartyHeal.Decide(c.World, c.Settings.PartyHeal, c.Skills, c.Aggressor is not null, dead => leaders.Reviver(dead, c.Now),
-            (skill, wid) => _failed.ContainsKey((skill, wid)), nick => Elsewhere(c, nick));
+            (skill, wid) => _failed.ContainsKey((skill, wid)) || _failed.ContainsKey((0, wid)), nick => Elsewhere(c, nick));
         if (plan.Corpse is { } corpse && leaders.PromiseRevive(me, corpse, c.Now))
         {
             if (_promised is not null && !string.Equals(_promised, corpse, StringComparison.OrdinalIgnoreCase))
@@ -71,31 +83,69 @@ public sealed class PartyHealBehavior(LeaderBoard leaders, Func<BrainContext, bo
         {
             if (c.Mine.OfType<DriveAction>().Any())
                 DriveWalk.Forget(c);
-            _said = null;
-            return false;
+            (_said, _chase) = (null, null);
+            return _cast.Restore(c);
         }
+
+        // Подойти — потом, разговор — секунды (иначе NPC просить заново); лечить с места он не мешает
+        if (act.Kind is HealKind.ApproachWounded or HealKind.ApproachDead && c.Talking || Chased(c, act))
+            return _cast.Restore(c);
 
         switch (act.Kind)
         {
             case HealKind.ApproachWounded or HealKind.ApproachDead:
                 var dead = act.Kind == HealKind.ApproachDead;
+                // С земли — пешком и без телепорта: он один на мозг, и просьба к другой цели бросила бы телепорт заданий
+                if (!c.Mine.OfType<DriveAction>().Any())
+                    DriveWalk.StopAll(c);
+                if (!DriveWalk.To(c, act.At, new DriveOptions { Tolerance = Math.Max(1, act.Range - 2), What = dead ? $"трупу {act.Nick}" : act.Nick },
+                        choose: false, teleport: false))
+                {
+                    _chase = null;
+                    return _cast.Restore(c);
+                }
                 Status = dead ? $"иду воскрешать {act.Nick}, {c.World.Host.Position.DistanceTo(act.At):0} м"
                     : $"иду лечить {act.Nick} (HP {act.Percent} %), {c.World.Host.Position.DistanceTo(act.At):0} м";
                 Say(c, Status);
-                return DriveWalk.To(c, act.At, new DriveOptions { Tolerance = Math.Max(1, act.Range - 2), What = dead ? $"трупу {act.Nick}" : act.Nick });
+                return true;
 
             default:
                 var revive = act.Kind == HealKind.Revive;
-                if (c.Mine.OfType<DriveAction>().Any())
-                    DriveWalk.Forget(c);
                 var cast = new SkillAction(act.Skill, act.Wid, approach: false, $"{act.SkillTitle} → {act.Nick}", revive ? ReviveCastWait : null);
-                if (c.Send(cast) != SubmitStatus.Sent)
-                    return false;
+                switch (_cast.Step(c, cast, act.Nick))
+                {
+                    case MateCastStep.Preparing:
+                        Status = $"останавливаюсь: {(revive ? "воскресить" : "лечить")} {act.Nick}";
+                        return true;
+                    case MateCastStep.Busy:
+                        // Свой каст боя: ему нужна его цель
+                        _chase = null;
+                        return _cast.Restore(c);
+                }
+                _chase = null;
                 Status = revive ? $"воскрешаю {act.Nick}" : $"лечу {act.Nick} (HP {act.Percent} %)";
                 _said = Status;
                 c.Log.Info(revive ? $"Воскрешаю {act.Nick}: {act.SkillTitle}" : $"Лечу {act.Nick} (HP {act.Percent} %): {act.SkillTitle}");
                 return true;
         }
+    }
+
+    // Догоняем одного и того же слишком долго — пауза на него: ход у заданий
+    private bool Chased(BrainContext c, HealAct act)
+    {
+        var dead = act.Kind is HealKind.ApproachDead or HealKind.Revive;
+        if (_chase is not { } chase || chase.Wid != act.Wid || chase.Dead != dead)
+        {
+            _chase = (act.Wid, dead, c.Now);
+            return false;
+        }
+        var limit = dead ? ChaseDead : ChaseWounded;
+        if (c.Now - chase.Since < limit)
+            return false;
+        DriveWalk.Forget(c);
+        (_chase, _failed[(0, act.Wid)]) = (null, c.Now + FailPause);
+        c.Log.Info($"Не догнал {act.Nick} за {limit.TotalSeconds:0} с — {FailPause.TotalSeconds:0} с его не {(dead ? "воскрешаю" : "лечу")}");
+        return true;
     }
 
     // Подход — одна строка в лог на цель, а не каждый ход
@@ -131,7 +181,8 @@ public sealed class PartyHealBehavior(LeaderBoard leaders, Func<BrainContext, bo
 
     public void Reset()
     {
-        (_promised, _said, Status) = (null, null, null);
+        (_promised, _said, _chase, Status) = (null, null, null, null);
         _failed.Clear();
+        _cast.Reset();
     }
 }
