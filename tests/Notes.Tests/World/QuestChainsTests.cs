@@ -223,6 +223,25 @@ public class QuestChainsTests
         Assert.True(chains.CanReach(2, null, None));
     }
 
+    // Из игры: «Рейс» (2) за деньги снова даёт то, что уже дало задание о полёте (1), — цепочку не продолжает
+    [Fact]
+    public void Repurchase_does_not_continue_chain()
+    {
+        var again = L(2, previous: [1]) with { Repurchase = true };
+        var chains = new QuestChains([L(1), again]);
+        Assert.Equal([1], chains.Path(1, null, None).Links);
+        // И взятое не возвращается в строку; само от себя — с предыдущим: отставшего ведут через него
+        Assert.Equal([1], chains.Path(1, null, new HashSet<int> { 1, 2 }).Links);
+        Assert.Equal([1, 2], chains.Path(2, null, None).Links);
+        Assert.True(chains.Repurchase(2));
+        Assert.False(chains.Repurchase(1));
+
+        // Рядом с настоящим продолжением — не развилка
+        var fork = new QuestChains([L(1), again, L(3, previous: [1])]).Path(1, null, None);
+        Assert.Equal([1, 3], fork.Links);
+        Assert.Equal(QuestChainEnd.End, fork.End);
+    }
+
     [Fact]
     public void Quest_without_links_is_alone()
     {

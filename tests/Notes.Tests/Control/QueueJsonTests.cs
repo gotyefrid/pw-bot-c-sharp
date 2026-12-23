@@ -210,6 +210,24 @@ public class QueueJsonTests
         Assert.Equal([10], taken.Select(a => (int)a["id"]!));
     }
 
+    // «Рейс» после полёта строку не держит: полёт сдан — сделано; взял его сам — виден во «Взято», отдельной строкой добавить можно
+    [Fact]
+    public void Repurchase_leaves_row_and_is_seen_when_taken()
+    {
+        var flight = Of(3);
+        var facts = flight with
+        {
+            Chains = new QuestChains([new QuestLink(31, 0, [], 0, [3]), new QuestLink(32, 0, [31], 0, []) { Repurchase = true }]),
+            Done = new HashSet<int> { 31 }, Taken = new HashSet<int> { 32 },
+        };
+        _queue.Add(31, true, r => [r.Id], i => i.ToString());
+
+        Assert.Equal("done", (string?)QueueJson.Build(facts, [])["rows"]![0]!["state"]);
+        Assert.Equal([32], QueueJson.Outside(facts, [], [_cards[32].Quest]).Taken.Select(t => (int)t["id"]!));
+        _queue.Add(32, false, r => [r.Id], i => i.ToString());
+        Assert.Equal([31, 32], _queue.State.Rows.Select(r => r.Id));
+    }
+
     // Строка чужой расы: он помогает — не «пока не даёт» по звену после неё, номер его звена строку не держит
     [Fact]
     public void Chain_row_of_other_race_is_not_mine()

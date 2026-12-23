@@ -85,6 +85,22 @@ public class QuestAutoFillTests
         Assert.Contains(QuestAutoFill.Collect(Facts(Q(2))).Rows, r => r.Id == 2);
     }
 
+    // Повторная покупка («Рейс» после полёта) — не сама: ни цепочкой, ни отдельной строкой; уже взятая — как любое взятое
+    [Fact]
+    public void Repurchase_is_not_gathered()
+    {
+        var chains = new QuestChains([new QuestLink(1, 0, [], 0, []), new QuestLink(2, 0, [1], 0, []) { Repurchase = true }]);
+        QuestFill Collect(QuestInfo[] taken, params QuestInfo[] offers) => QuestAutoFill.Collect(new GatherFacts(new Notes.Tests.Fakes.FakeWorld().Snapshot(), taken, offers,
+            id => new QuestCard(Q(id)) { ByNpc = true }, (_, _) => [], new QuestSettings { SkipNames = [] }, _ => QuestWhere.World,
+            new QuestQueue(), chains, new HashSet<int>(taken.Select(t => t.Id))));
+
+        Assert.Equal([new QuestQueueRow(1, false)], Collect([], Q(1)).Rows);
+        var fill = Collect([], Q(2));
+        Assert.Empty(fill.Rows);
+        Assert.Equal((2, "повторная покупка за деньги"), (fill.Skipped.Single().Id, fill.Skipped.Single().Why));
+        Assert.Contains(Collect([Q(2)]).Rows, r => r.Id == 2);
+    }
+
     // Ошибка фонового сбора — в итоге автосбора, а не прошлый итог
     [Fact]
     public void Text_Error()

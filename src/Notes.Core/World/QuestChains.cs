@@ -9,7 +9,14 @@ namespace Notes.Core.World;
 /// задания надо сдать раньше (<see cref="Previous"/>; <see cref="LeastPrevious"/> — сколько из них минимум, 0 — все), каким
 /// классам можно (пусто — любому).
 /// </summary>
-public sealed record QuestLink(int Id, int Next, IReadOnlyList<int> Previous, int LeastPrevious, IReadOnlyList<int> Classes);
+public sealed record QuestLink(int Id, int Next, IReadOnlyList<int> Previous, int LeastPrevious, IReadOnlyList<int> Classes)
+{
+    /// <summary>
+    /// Повторная покупка: за деньги и сколько угодно раз — то же, что уже дало предыдущее задание («Рейс» после задания о полёте).
+    /// Цепочку не продолжает, автосбор не берёт; поставить в очередь отдельной строкой может игрок.
+    /// </summary>
+    public bool Repurchase { get; init; }
+}
 
 /// <summary>Чем кончается цепочка: последним звеном, развилкой (выбирает игрок) или кольцом (звено ссылается назад).</summary>
 public enum QuestChainEnd { End, Fork, Ring }
@@ -38,10 +45,13 @@ public sealed class QuestChains
     // Классы заданий с ограничением по классу (и вне цепочек: одиночное задание тоже бывает классовым)
     private readonly Dictionary<int, IReadOnlyList<int>> _classes;
 
+    private readonly HashSet<int> _repurchases;
+
     public QuestChains(IEnumerable<QuestLink> links)
     {
         var all = links.GroupBy(l => l.Id).ToDictionary(g => g.Key, g => g.First());
         _all = [.. all.Keys];
+        _repurchases = [.. all.Values.Where(l => l.Repurchase).Select(l => l.Id)];
         _classes = all.Values.Where(l => l.Classes.Count > 0).ToDictionary(l => l.Id, l => l.Classes);
         foreach (var l in all.Values)
         {
@@ -61,6 +71,9 @@ public sealed class QuestChains
 
     /// <summary>Такое задание есть в полной таблице игры.</summary>
     public bool Exists(int id) => _all.Contains(id);
+
+    /// <summary>Повторная покупка того, что уже дало предыдущее задание (<see cref="QuestLink.Repurchase"/>).</summary>
+    public bool Repurchase(int id) => _repurchases.Contains(id);
 
     /// <summary>
     /// Задание — ветка развилки, где выбор не сделан (ни одна ветка не сдана и не взята — <paramref name="chosen"/>): ветки развилки;
@@ -110,7 +123,7 @@ public sealed class QuestChains
             // Дальше — от последнего звена по порядку: обычно это само задание или выбранное следующее; у кольца с продолжением
             // (звено вернулось назад и пошло дальше) — то, от которого идёт продолжение
             order = Order(members, cls);
-            var all = Next(order[order.Count - 1], cls);
+            var all = Onward(order[order.Count - 1], cls);
             var next = all.Where(n => !members.Contains(n)).ToList();
             if (next.Count == 0)
             {
@@ -169,7 +182,7 @@ public sealed class QuestChains
         while (queue.Count > 0 && steps.Count < MaxDepth)
         {
             var at = queue.Dequeue();
-            foreach (var n in Next(at, cls).Where(n => !steps.ContainsKey(n)))
+            foreach (var n in Onward(at, cls).Where(n => !steps.ContainsKey(n)))
             {
                 steps[n] = steps[at] + 1;
                 queue.Enqueue(n);
@@ -184,7 +197,7 @@ public sealed class QuestChains
         var taken = next.Where(done.Contains).ToList();
         if (taken.Count == 1)
             return taken[0];
-        var alive = next.Where(n => Next(n, cls).Count > 0).ToList();
+        var alive = next.Where(n => Onward(n, cls).Count > 0).ToList();
         return alive.Count == 1 ? alive[0] : null;
     }
 
@@ -242,6 +255,8 @@ public sealed class QuestChains
     }
 
     private List<int> Next(int id, int? cls) => Of(_after, id, cls);
+    // Куда цепочка идёт дальше: повторная покупка — не продолжение
+    private List<int> Onward(int id, int? cls) => Next(id, cls).Where(n => !_repurchases.Contains(n)).ToList();
     private List<int> Before(int id, int? cls) => Of(_before, id, cls);
 
     private List<int> Of(Dictionary<int, List<int>> map, int id, int? cls)

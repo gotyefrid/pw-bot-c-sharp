@@ -879,7 +879,7 @@ public sealed class WorldReader
             return null;
 
         var size = BlockSize(q.Id, q.PreviousCount, q.Previous + MaxPreviousQuests * 4, q.ClassCount, q.Classes + MaxQuestClasses * 4,
-            q.LeastPrevious, q.Award);
+            q.LeastPrevious, q.Award, q.CanRedo, q.NeedMoney);
         var links = new List<QuestLink>(table.Count);
         foreach (var (id, at) in table.Select(t => (t.Key, t.Value)))
         {
@@ -890,10 +890,26 @@ public sealed class WorldReader
                     : Enumerable.Range(0, Math.Min(Math.Max(t.Int32(count), 0), max)).Select(i => t.Int32(first + (uint)i * 4)).ToList();
             var next = q.Award != 0 && q.AwardNextQuest != 0 && t.UInt32(q.Award) is var award and not 0
                        && _memory.TryReadUInt32(award + q.AwardNextQuest, out var n) && n <= ushort.MaxValue ? (int)n : 0;
-            links.Add(new QuestLink(id, next, Numbers(q.PreviousCount, q.Previous, MaxPreviousQuests),
-                q.LeastPrevious == 0 ? 0 : Math.Max(t.Int32(q.LeastPrevious), 0), Numbers(q.ClassCount, q.Classes, MaxQuestClasses)));
+            var previous = Numbers(q.PreviousCount, q.Previous, MaxPreviousQuests);
+            links.Add(new QuestLink(id, next, previous,
+                q.LeastPrevious == 0 ? 0 : Math.Max(t.Int32(q.LeastPrevious), 0), Numbers(q.ClassCount, q.Classes, MaxQuestClasses))
+            {
+                Repurchase = q.CanRedo != 0 && q.NeedMoney != 0 && t.Byte(q.CanRedo) != 0 && t.Int32(q.NeedMoney) > 0
+                             && GivesSameAgain(at, previous.Where(table.ContainsKey).Select(p => table[p])),
+            });
         }
         return links;
+    }
+
+    // Всё, что даёт задание, уже дали предыдущие (наградой или при взятии)
+    private bool GivesSameAgain(uint quest, IEnumerable<uint> previous)
+    {
+        static IEnumerable<int> Rewards(QuestCard card) => (card.Quest.RewardChoices ?? []).SelectMany(c => c).Select(r => (int)r.Tid);
+        if (ReadQuestCard(quest) is not { } card || Rewards(card).ToList() is not { Count: > 0 } rewards)
+            return false;
+        var had = previous.Select(ReadQuestCard).OfType<QuestCard>()
+            .SelectMany(p => Rewards(p).Concat((p.GivenItems ?? []).Select(i => (int)i.Tid))).ToHashSet();
+        return rewards.All(had.Contains);
     }
 
     /// <summary>

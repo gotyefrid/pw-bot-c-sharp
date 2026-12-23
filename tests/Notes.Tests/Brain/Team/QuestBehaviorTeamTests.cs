@@ -896,6 +896,34 @@ public partial class QuestBehaviorTeamTests
     }
 
     // Строка закрывается, когда в ней никому больше нечего делать: сдал один — строка ждёт второго
+    // «Рейс» (1310) — повторная покупка: строка всей цепочкой закрывается после самого задания, «Рейс» не берут, хотя игра его предлагает
+    [Fact]
+    public void Queue_Group_Repurchase_RowClosesWithoutIt()
+    {
+        var again = new QuestInfo(1310, "Рейс", 0, QuestGoals.Instant, 0, [], []) { GiverNpc = Elder };
+        _chains = new QuestChains([new QuestLink(1204, 0, [], 0, []), new QuestLink(1310, 0, [1204], 0, []) { Repurchase = true }]);
+        var queue = GroupQueue();
+        queue.Add(1204, chain: true, QuestQueue.LinksOf(_chains, null, new HashSet<int>()), n => $"задание {n}");
+        Add("Альфа", 0x100, Spot);
+        Add("Бета", 0x200, Spot);
+        foreach (var m in _members)
+            m.World.QuestsDone = [];
+        Round();
+        Assert.Single(queue.State.Rows);
+
+        foreach (var m in _members)
+        {
+            Done(m, 1204);
+            m.World.AvailableQuests = [again];
+        }
+        for (var i = 0; i < 6; i++)
+            Round();
+
+        Assert.Empty(queue.State.Rows);
+        Assert.Equal(1, queue.DoneCount);
+        Assert.All(_members, m => Assert.DoesNotContain(m.Actions.Calls, c => c.Contains("1310")));
+    }
+
     // Цепочка другого класса: первое звено — не Беты, второе (без ограничения класса) даётся только после него — Бета помогает, а не держит
     // (кончается развилкой — выбирать ветку тоже не ему)
     [Theory]

@@ -137,6 +137,42 @@ public class QuestDoneTests
         Assert.Equal((1357, 0, 20, 100, 2), (link.Id, link.Next, link.Previous.Count, link.Previous[0], link.LeastPrevious));
     }
 
+    // Из игры: «Рейс» за 20000 даёт ту же вещь, что задание о полёте, — повторная покупка. Другая вещь (обмен камней), бесплатное
+    // или одноразовое — обычное звено
+    [Theory]
+    [InlineData(12791, 20000, 1, true)]
+    [InlineData(3637, 20000, 1, false)]
+    [InlineData(12791, 0, 1, false)]
+    [InlineData(12791, 20000, 0, false)]
+    public void Links_mark_repurchase_of_same_reward(int item, int money, byte redo, bool expected)
+    {
+        var q = Profile.Quests;
+        const uint flight = 0x0D00_0000, again = 0x0D00_1000, awards = 0x0E00_0000;
+        Table((731, flight), (7709, again));
+        _memory.Map(awards, 0x3000);
+        void Quest(uint at, uint id, uint award, int tid)
+        {
+            _memory.Map(at, 0x600);
+            _memory.WriteUInt32(at + q.Id, id);
+            _memory.WriteUInt32(at + q.Award, award);
+            _memory.WriteUInt32(award + q.AwardChoiceCount, 1);
+            _memory.WriteUInt32(award + q.AwardChoices, award + 0x800);
+            _memory.WriteUInt32(award + 0x800 + q.AwardChoiceItemCount, 1);
+            _memory.WriteUInt32(award + 0x800 + q.AwardChoiceItems, award + 0xC00);
+            _memory.WriteUInt32(award + 0xC00, (uint)tid);
+        }
+        Quest(flight, 731, awards, 12791);
+        Quest(again, 7709, awards + 0x1000, item);
+        _memory.WriteUInt32(again + q.PreviousCount, 1);
+        _memory.WriteUInt32(again + q.Previous, 731);
+        _memory.WriteUInt32(again + q.NeedMoney, (uint)money);
+        _memory.WriteBytes(again + q.CanRedo, [redo]);
+
+        var links = Reader().ReadQuestLinks()!.ToDictionary(l => l.Id);
+
+        Assert.Equal((false, expected), (links[731].Repurchase, links[7709].Repurchase));
+    }
+
     [Fact]
     public void Table_reads_all_buckets_and_survives_ring_in_chain()
     {
