@@ -214,6 +214,172 @@ public sealed class PortalJumpTests
     }
 
     [Fact]
+    public void SameGoalNotReached_DecidedAnew_StillNoSecondJump()
+    {
+        Begin();
+        Land(Town);
+        _world.Position = new Position(0, 0, 0);
+        _world.SetCooldown(Portal, 0);
+        // Новый поход: к той же цели решают заново — держит только память «к ней уже прыгали»
+        _context.Teleport.NewTrip();
+        Tick(60);
+        Assert.Equal(1, Casts);
+
+        // Дошли — к ней снова можно
+        _world.Position = new Position(4950, 0, 0);
+        Tick();
+        _world.Position = new Position(0, 0, 0);
+        _context.Teleport.NewTrip();
+        Tick(5);
+        Assert.Equal(2, Casts);
+    }
+
+    // Чужое поведение выше похода: срочное дело с телом и «посреди дела» мозга
+    private sealed class Rival : IBehavior
+    {
+        public bool Urgent;
+        public string? InMiddle;
+        public string Name => "соперник";
+        public string? Status => null;
+        public bool Tick(BrainContext c)
+        {
+            InMiddle = c.InMiddle;
+            // Как лечение пета: срочный каст
+            if (Urgent)
+                c.Send(new SkillAction(Heal, 0, approach: false, "лечение пета", null) { Priority = ActionPriority.Urgent });
+            return false;
+        }
+        public void OnOutcome(BrainContext c, ActionOutcome outcome) { }
+        public void Reset() { }
+    }
+
+    [Fact]
+    public void UrgentPetHeal_DoesNotBreakPreparation_OthersSeeWeAreBusy()
+    {
+        var rival = new Rival();
+        _brain = new BotBrain(_context, [rival, _walker], _walker);
+        Tick();
+        Assert.Null(rival.InMiddle);
+        Begin();
+        rival.Urgent = true;
+        Tick(9);
+
+        Assert.Equal("переношусь", rival.InMiddle);
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("cast") || c == "cancel");
+    }
+
+    [Fact]
+    public void StillMoving_NotStartedUntilStands()
+    {
+        // Идёт к ближней цели, она сменилась дальней — а перса ещё несёт
+        _walker.Goal = new Position(100, 0, 0);
+        for (var i = 1; i <= 20; i++)
+        {
+            if (i == 5)
+                _walker.Goal = Far;
+            _world.Position = new Position(i, 0, 0);
+            Tick();
+        }
+        Assert.Equal(0, Casts);
+        Tick(2);
+        Assert.Equal(1, Casts);
+    }
+
+    [Fact]
+    public void PlaceBlinked_NotALanding()
+    {
+        Begin();
+        Tick(9);
+        // Загрузка: место на миг чужое, потом — город
+        _world.Position = new Position(-3000, 0, 0);
+        Tick(1);
+        Land(Town);
+
+        Assert.False(Warned("а ждали"));
+        Assert.True(Logged("куда ждали"));
+    }
+
+    // Поход режима (после смерти, ремонт): перенос решает тот же автопуть
+    private sealed class Tripper : IBehavior
+    {
+        public Trip? Trip;
+        public bool Stop;
+        public string Name => "поход";
+        public string? Status => null;
+        public bool Tick(BrainContext c)
+        {
+            if (Stop)
+            {
+                Trip?.Cancel(c);
+                Trip = null;
+                return false;
+            }
+            Trip ??= new Trip(c, new Spot(Far, TripEnd.Ground), 0, walkUpTo: 600, what: "места");
+            return Trip.Step(c) == TripStep.Going;
+        }
+        public void OnOutcome(BrainContext c, ActionOutcome outcome) => Trip?.OnOutcome(c, outcome);
+        public void Reset() { }
+    }
+
+    private Tripper OnTrip()
+    {
+        (_world.Flying, _world.HasFlyer) = (false, true);
+        var tripper = new Tripper();
+        _brain = new BotBrain(_context, [tripper], tripper);
+        return tripper;
+    }
+
+    [Fact]
+    public void Trip_SeesLanding_NearGoalWalks()
+    {
+        OnTrip();
+        Begin();
+        Land(Town);
+        Tick(1);
+
+        // От города 500 м — ближе «пешком до»: без перелёта
+        Assert.Equal("drive (5000,0; 0,0; h 0,0) — места", LastDrive);
+    }
+
+    [Fact]
+    public void TripCancelled_JumpCancelledInGame()
+    {
+        var tripper = OnTrip();
+        Begin();
+        tripper.Stop = true;
+        Tick();
+
+        Assert.Contains("cancel", _actions.Calls);
+        Assert.True(Logged("поход отменён"));
+    }
+
+    [Fact]
+    public void DroppedJump_ThenMasterCarried_NotOurLanding()
+    {
+        var master = new Position(40, 0, 0);
+        _masters.Add(new(4000, "Мастер", master, [new TeleportPoint(2, 7, "У цели", new Position(4900, 0, 0), 0)]));
+        _world.Npcs.Add(new NpcInfo(0x80104000, 0x80104000, NpcKind.Npc, NpcState.Standing, 0, master, "Мастер", 0) { Tid = 4000 });
+        // Сначала прыжок (мастера «нет»), потом бросили и увёз мастер
+        var hidden = _masters.ToList();
+        _masters.Clear();
+        Begin();
+        _walker.Goal = new Position(100, 0, 0);
+        Tick();
+        _masters.AddRange(hidden);
+        _walker.Goal = Far;
+        _driver.Teleport = true;
+        for (var i = 0; i < 60 && !_actions.Calls.Contains("teleport 2"); i++)
+            Tick();
+        Assert.Contains("teleport 2", _actions.Calls);
+        _driver.Teleport = false;
+        _world.Position = new Position(4900, 0, 0);
+        Tick(10);
+
+        Assert.False(Warned("а ждали"));
+        Assert.DoesNotContain(_log, e => e.Message.Contains("«Городской портал»: не перенесло"));
+    }
+
+    [Fact]
     public void MobNear_NotStarted_LaterStarts()
     {
         var mob = _world.AddMob(0x300, "Волк", 10);
