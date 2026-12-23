@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
+using Notes.Core.Brain.Follow;
 using Notes.Core.Logging;
 using Notes.Core.Settings;
 using Notes.Core.World;
@@ -31,7 +32,8 @@ public interface IBuffKeeper
 /// (<see cref="MateCast"/>), ждёт значок и отпускает ход — дальше идёт тот, кто вёл. Чужой каст, копание, медитацию, разговор и дела из
 /// нескольких шагов не прерывает. Стоит сразу после «выжить» и лечения: они важнее. Строк нет или выключено — ничего не делает.
 /// </summary>
-public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatchingBehavior, IBuffKeeper
+/// <param name="leaders">Снимки других вкладок окна: кто из пати уже кастует тот же баф; нет — только очередь.</param>
+public sealed class PartyBuffBehavior(LeaderBoard? leaders = null) : IBehavior, IWatchingBehavior, IDeadWatchingBehavior, IBuffKeeper
 {
     /// <summary>Каст прошёл — столько ждём значок: в игре он появляется через 0,1–1 с, у сопартийцев — в ту же секунду.</summary>
     public static readonly TimeSpan IconWait = TimeSpan.FromSeconds(3);
@@ -49,13 +51,13 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
     /// <summary>Взяли участника в цель — столько ждём его значки: в игре приходят за ~0,5 с. Список так и пуст — бафов нет.</summary>
     public static readonly TimeSpan CheckWait = TimeSpan.FromSeconds(1.2);
 
-    private sealed record Fail(int Count, DateTime Until, bool Refused);
-
     /// <summary>
     /// Столько после отправки нет ни каста, ни перезарядки — игра баф не приняла (далеко, стена): не стоим весь срок действия, он держал
     /// бы бой и лечение. Принятый каст виден по кастуемому скиллу через 0,2 с.
     /// </summary>
     public static readonly TimeSpan StartWait = TimeSpan.FromSeconds(2);
+
+    private sealed record Fail(int Count, DateTime Until, bool Refused);
 
     /// <summary>Каст, итога которого ждём; <paramref name="Before"/> — свои значки до него.</summary>
     /// <param name="Alive">Когда последний раз видели, что каст идёт (сначала — когда отправили).</param>
@@ -80,6 +82,10 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
     private readonly Dictionary<uint, DateTime> _refusedBy = [];
     // Скилл → с какого времени баф нужен
     private readonly Dictionary<int, DateTime> _wanted = [];
+    // Очередь баферов: сколько отстояли, прошлый ход и у кого тогда не было бафа (скилл, WID; 0 — у себя)
+    private TimeSpan _queued;
+    private DateTime _queueAt;
+    private HashSet<(int Skill, uint Wid)> _lacking = [];
     // Чьему пустому списку значков верим; ушёл из видимости — проверять заново
     private readonly HashSet<uint> _checked = [];
     // Узнанные значки, пока их не записало в настройки окно; скиллы, у которых узнать не вышло
@@ -112,6 +118,7 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
         {
             (_casting, _preparing) = (null, null);
             _wanted.Clear();
+            _lacking.Clear();
             var off = PartyBuffs.Decide(c.World, settings, [], new BuffSituation());
             Show(off.Note, [], off.Rows);
             return Restore(c);
@@ -137,7 +144,9 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
             Remember(c, looks);
         }
 
-        var plan = PartyBuffs.Decide(c.World, settings, looks, Situation(c));
+        var now = Situation(c);
+        now = now with { Queued = Queue(c, settings, looks, now) };
+        var plan = PartyBuffs.Decide(c.World, settings, looks, now);
         Show(plan.Note, looks, plan.Rows);
         LogReason(c, plan);
         if (plan.Act is not { } act)
@@ -202,6 +211,15 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
             foreach (var mate in look.Mates.Where(m => m.State == MateBuff.Has))
                 _fails.Remove((skill, mate.Wid));
         }
+
+        // Кому баф только что лёг не от нас — положил другой бафер
+        var own = _casting?.Act;
+        bool Got((int Skill, uint Wid) lack) => looks.Any(l => l.Row.SkillId == lack.Skill
+            && (lack.Wid == 0 ? l.SelfHas == true : l.Mates.Any(m => m.Wid == lack.Wid && m.State == MateBuff.Has)));
+        if (_lacking.Any(l => Got(l) && !(own?.Row.SkillId == l.Skill && own.Expect.Contains(l.Wid))))
+            _queued = TimeSpan.Zero;
+        _lacking = [.. looks.Where(l => l.Needed && l.Row.Where != BuffWhere.Self).SelectMany(l => l.Lacking.Select(m => (l.Row.SkillId, m.Wid))
+            .Concat(l.SelfHas == false ? [(l.Row.SkillId, 0u)] : []))];
     }
 
     // Ждём итога каста и значка; false — дождались или срок вышел
@@ -273,6 +291,20 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
         Failed(c, act.Row, act.Wid, $"не прошло{(act.Nick.Length > 0 ? ": " + act.Nick : "")}{(details.Length > 0 ? $" ({details})" : "")}", refused: true);
     }
 
+    // Очередь идёт, пока баф нужен и бафать можно (бой её только останавливает: иначе на фарме последний не бафнул бы никогда). Баф, которого
+    // не было, положил кто-то другой или другой бафер сейчас кастует — он работает, наша очередь сначала
+    private TimeSpan Queue(BrainContext c, BuffSettings s, IReadOnlyList<RowLook> looks, BuffSituation now)
+    {
+        var step = c.Now - _queueAt;
+        _queueAt = c.Now;
+        if (_lacking.Count == 0 || looks.Any(l => now.CastBy(l.Row.SkillId) is not null))
+            _queued = TimeSpan.Zero;
+        // Ход был не у нас (лечение, свой каст) — не больше полусекунды
+        else if (PartyBuffs.Common(c.World, s, now) is null)
+            _queued += step < TimeSpan.FromSeconds(0.5) ? step : TimeSpan.FromSeconds(0.5);
+        return _queued;
+    }
+
     private void Failed(BrainContext c, BuffRow row, uint wid, string what, bool refused)
     {
         var count = (_fails.TryGetValue((row.SkillId, wid), out var was) ? was.Count : 0) + 1;
@@ -304,6 +336,8 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
                 : _refusedBy.TryGetValue(wid, out var until) && until > c.Now ? new BuffPause(until - c.Now, true, false) : null,
             Wanted = skill => _wanted.TryGetValue(skill, out var since) ? c.Now - since : TimeSpan.Zero,
             LearnFailed = _learnFailed.Contains,
+            CastBy = skill => c.World.Party.Members.Where(m => m.Wid != c.World.Host.Wid && m.Name.Length > 0)
+                .FirstOrDefault(m => leaders?.Find(m.Name, c.Now)?.Host.CastingSkillId == skill)?.Name,
         };
     }
 
@@ -429,6 +463,7 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
     {
         (_casting, _preparing, _check) = (null, null, null);
         _wanted.Clear();
+        _lacking.Clear();
         _cast.Reset();
         _view = _view with { Note = "Персонаж мёртв" };
     }
@@ -441,6 +476,7 @@ public sealed class PartyBuffBehavior : IBehavior, IWatchingBehavior, IDeadWatch
         _refusedBy.Clear();
         _wanted.Clear();
         _checked.Clear();
+        _lacking.Clear();
         _learnFailed.Clear();
         _cast.Reset();
         _view = BuffView.Empty;

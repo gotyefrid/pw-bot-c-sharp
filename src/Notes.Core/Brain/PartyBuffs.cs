@@ -64,6 +64,12 @@ public sealed record BuffSituation
     /// <summary>Сколько уже держится нужда по скиллу.</summary>
     public Func<int, TimeSpan> Wanted { get; init; } = _ => TimeSpan.MaxValue;
 
+    /// <summary>Сколько уже отстояли в очереди баферов.</summary>
+    public TimeSpan Queued { get; init; } = TimeSpan.MaxValue;
+
+    /// <summary>Кто из пати прямо сейчас кастует этот скилл (ник); null — никто или не знаем.</summary>
+    public Func<int, string?> CastBy { get; init; } = _ => null;
+
     /// <summary>Учебный каст был, значок не определился.</summary>
     public Func<int, bool> LearnFailed { get; init; } = _ => false;
 }
@@ -116,7 +122,8 @@ public static class PartyBuffs
 
     /// <summary>
     /// Очередь баферов: каждый ждёт столько на каждого, кто в пати перед ним, — иначе два бафера с одним бафом кастуют его в один такт
-    /// каждый раз, когда он кончается. Хватает на каст и на то, чтобы значок увидели остальные.
+    /// каждый раз, когда он кончается. Хватает на обычный каст (до 2 с) и на то, чтобы значок увидели остальные. Считает поведение: только пока
+    /// бафать можно, и заново, когда баф положил кто-то другой, — первый работает.
     /// </summary>
     public static readonly TimeSpan QueueStep = TimeSpan.FromSeconds(3);
 
@@ -212,7 +219,9 @@ public static class PartyBuffs
                 Wait(lack, dot);
             else if (wanted < Settle)
                 Wait(need, dot);
-            else if (target.Kind == BuffActKind.Cast && Queue(w, look) - wanted is var left && left > TimeSpan.Zero)
+            else if (target.Kind == BuffActKind.Cast && row.Where != BuffWhere.Self && now.CastBy(row.SkillId) is { } other)
+                Wait($"уже бафает {other}", dot);
+            else if (target.Kind == BuffActKind.Cast && Queue(w, look) - now.Queued is var left && left > TimeSpan.Zero)
                 Wait($"жду {Math.Ceiling(left.TotalSeconds):0} с — вдруг бафнет другой", dot);
             else
             {
@@ -230,8 +239,8 @@ public static class PartyBuffs
         return new BuffPlan(act, note, act is null && (commonNote is not null || waiting), rows);
     }
 
-    // Почему сейчас нельзя ни одну строку; null — можно
-    private static string? Common(WorldState w, BuffSettings s, BuffSituation now)
+    /// <summary>Почему сейчас нельзя ни одну строку; null — можно.</summary>
+    public static string? Common(WorldState w, BuffSettings s, BuffSituation now)
         => w.Host.MpPercent < s.ManaFloor ? $"Мана {w.Host.MpPercent} % — жду {s.ManaFloor} %"
             : now.Fighting && !s.InCombat ? "Бой — бафну после"
             : now.Busy is { } busy ? $"Жду: {busy}"

@@ -99,11 +99,11 @@ public static class BotModes
         var tools = gatherTools ?? [];
         return mode switch
         {
-            BotMode.GatherResources => GatherResources(context, tools, routeStart, Keeper(leaders, groups)),
+            BotMode.GatherResources => GatherResources(context, tools, routeStart, Keeper(leaders, groups), new PartyBuffBehavior(leaders ?? LeaderBoard.Shared)),
             BotMode.Clicker => Clicker(context, Keeper(leaders, groups)),
             BotMode.LevelUp => LevelUp(context, quests ?? new QuestGuide(GuidePoints.Empty), leaders ?? LeaderBoard.Shared, groups ?? GroupBoard.Shared, team ?? TeamBoard.Shared),
             BotMode.Follow => Follow(context, leaders ?? LeaderBoard.Shared, Keeper(leaders, groups), quests),
-            _ => FarmMobs(context, tools, Keeper(leaders, groups)),
+            _ => FarmMobs(context, tools, Keeper(leaders, groups), new PartyBuffBehavior(leaders ?? LeaderBoard.Shared)),
         };
     }
 
@@ -159,7 +159,7 @@ public static class BotModes
                                                        && team.Of(groups.Members(group).Select(m => m.Nick), c.Now).Count >= 2);
         return new BotBrain(context,
             [new PartyKeeperBehavior(leaders, groups), new DeathReturnBehavior(reviveOnly: c => GroupOf(c).Length > 0, revival: revival),
-             new SurvivalBehavior(), heal, new PartyBuffBehavior(), new RepairBehavior(_ => null, _ => null, bagOnly: true), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(),
+             new SurvivalBehavior(), heal, new PartyBuffBehavior(leaders), new RepairBehavior(_ => null, _ => null, bagOnly: true), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(),
              new CombatBehavior(defendOnly: true), new LootBehavior(),
              new GameDialogBehavior(closeOnly: solo), .. Supply(guide), quests],
             main: quests);
@@ -178,7 +178,7 @@ public static class BotModes
     {
         var follow = new FollowBehavior(leaders);
         return new BotBrain(context,
-            [keeper, new FollowJumpBehavior(leaders), new FollowFlightBehavior(leaders), new SurvivalBehavior(), new FollowPortalBehavior(leaders), new PartyBuffBehavior(), new UselessCastBehavior(), new PetSkillBehavior(), new PetBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true),
+            [keeper, new FollowJumpBehavior(leaders), new FollowFlightBehavior(leaders), new SurvivalBehavior(), new FollowPortalBehavior(leaders), new PartyBuffBehavior(leaders), new UselessCastBehavior(), new PetSkillBehavior(), new PetBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true),
              new LootBehavior(), new FollowTeleportBehavior(leaders), new AssistBehavior(leaders), new FollowQuestBehavior(leaders, quests), new FollowSkillsBehavior(leaders), new GameDialogBehavior(), follow],
             main: follow);
     }
@@ -190,14 +190,14 @@ public static class BotModes
     /// «встать и вернуться»; пока встаёт и летит, ход у него.
     /// Слив опыта — за ним: пока он идёт, ход всегда у него, остальные не ходят (и пета не зовут, и банки не пьют).
     /// </summary>
-    private static BotBrain FarmMobs(BrainContext context, IReadOnlyCollection<uint> tools, PartyKeeperBehavior keeper)
+    private static BotBrain FarmMobs(BrainContext context, IReadOnlyCollection<uint> tools, PartyKeeperBehavior keeper, PartyBuffBehavior buffs)
     {
         // Центр фарма и радиус — только у этого режима: пет не призвался — отойти в центр, бить — в радиусе, после смерти и ремонта — назад
         var home = new FarmHome();
         var combat = new CombatBehavior(area: home.InArea);
         var afterDeath = new DeathReturnBehavior(home.FarmSpot);
         return new BotBrain(context,
-            [keeper, home, afterDeath, new RepairBehavior(home.FarmSpot, SavedRepairNpc), new StartTripBehavior(home), new ExpDrainBehavior(new DeathDrain(afterDeath), home.FarmSpot), new SurvivalBehavior(), new PartyBuffBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(home), new PetSkillBehavior(), new PetBehavior(home.Center), new MeditationBehavior(home.FarmSpot, MeditationPoint), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(), new GatherBehavior(tools, new FarmAreaScope(home)),
+            [keeper, home, afterDeath, new RepairBehavior(home.FarmSpot, SavedRepairNpc), new StartTripBehavior(home), new ExpDrainBehavior(new DeathDrain(afterDeath), home.FarmSpot), new SurvivalBehavior(), buffs, new UselessCastBehavior(), new FarmStanceBehavior(home), new PetSkillBehavior(), new PetBehavior(home.Center), new MeditationBehavior(home.FarmSpot, MeditationPoint), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(), new GatherBehavior(tools, new FarmAreaScope(home)),
              combat, new LootBehavior(), new ReturnBehavior(home)],
             main: combat);
     }
@@ -209,12 +209,12 @@ public static class BotModes
     /// (бьём только напавших, опасных — никогда) → лут → к следующей точке. «После смерти» — включено «встать и вернуться»: встать в городе и долететь
     /// до точки, у которой погибли (дальше обход как обычно); выключено — стоп; пока встаёт и летит, ход у него.
     /// </summary>
-    private static BotBrain GatherResources(BrainContext context, IReadOnlyCollection<uint> tools, int routeStart, PartyKeeperBehavior keeper)
+    private static BotBrain GatherResources(BrainContext context, IReadOnlyCollection<uint> tools, int routeStart, PartyKeeperBehavior keeper, PartyBuffBehavior buffs)
     {
         var combat = new CombatBehavior(defendOnly: true, leaveDangerous: true);
         var route = new RouteBehavior(tools, routeStart);
         return new BotBrain(context,
-            [keeper, new DeathReturnBehavior(route.AfterDeath), new RepairBehavior(_ => null, SavedRepairNpc), new SurvivalBehavior(), new UselessCastBehavior(), new EscapeBehavior(route), new PartyBuffBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(stepAside: true),
+            [keeper, new DeathReturnBehavior(route.AfterDeath), new RepairBehavior(_ => null, SavedRepairNpc), new SurvivalBehavior(), new UselessCastBehavior(), new EscapeBehavior(route), buffs, new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(stepAside: true),
              new MeditationBehavior(seat: MeditationPoint), new TicketBehavior(), new StashBehavior(), new GatherBehavior(tools, route, petAhead: true), combat, new LootBehavior(), route],
             main: combat);
     }

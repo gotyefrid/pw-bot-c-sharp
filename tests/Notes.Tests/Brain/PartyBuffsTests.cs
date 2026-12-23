@@ -242,9 +242,10 @@ public class PartyBuffsTests
     {
         Row(BuffWhere.Party);
         Mate(0x050, "Первый", 10, [7]);
-        BuffSituation After(double s) => new() { Wanted = _ => TimeSpan.FromSeconds(s) };
+        BuffSituation After(double s) => new() { Queued = TimeSpan.FromSeconds(s) };
         Idle("«Аура»: жду 2 с — вдруг бафнет другой", Decide(After(1)));
         Assert.NotNull(Decide(After(3)).Act);
+        Idle("«Аура»: уже бафает Первый", Decide(After(3) with { CastBy = _ => "Первый" }));
 
         _buffs.Rows[0].Where = BuffWhere.Self;
         Assert.NotNull(Decide(After(1)).Act);
