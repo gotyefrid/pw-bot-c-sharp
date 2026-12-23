@@ -189,7 +189,7 @@ public sealed class NpcDeal
         }
 
         // Под (над) NPC: на другой этаж, куда можно дойти, — водителем на его пол; иначе — подход игрой
-        var drove = _drive is not null && !c.Mine.Contains(_drive);
+        var drove = _drive is { Interrupted: false } && !c.Mine.Contains(_drive);
         var flying = w.Host.Flying == true;
         var cannotWalk = npc.Offset.WithinOnFoot(Reach.Npc, NpcStop)
                          && (drove || !flying && !Reach.OtherFloor(c.Land, w.Host.Position, npc.Position));

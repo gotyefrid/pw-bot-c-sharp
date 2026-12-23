@@ -12,8 +12,10 @@ public enum MateCastStep
     Preparing,
     /// <summary>Каст ушёл: итог придёт хозяину, как у любого действия.</summary>
     Sent,
-    /// <summary>Тело занято другим (каст боя, копание) или не ушло — ход свободен.</summary>
+    /// <summary>Тело занято другим (каст боя, копание) — ход свободен.</summary>
     Busy,
+    /// <summary>Игра не приняла вызов (цель или скилл): сразу снова — то же самое, хозяин ставит паузу на участника.</summary>
+    Failed,
 }
 
 /// <summary>
@@ -43,11 +45,16 @@ public sealed class MateCast
             if (_mate == 0 || target != _mate)
                 _before = target;
             _mate = cast.TargetWid;
-            return c.Send(new SelectPlayerAction(cast.TargetWid, nick)) == SubmitStatus.Failed ? MateCastStep.Busy : MateCastStep.Preparing;
+            return c.Send(new SelectPlayerAction(cast.TargetWid, nick)) == SubmitStatus.Failed ? MateCastStep.Failed : MateCastStep.Preparing;
         }
         if (stopped || !digging && c.Standing < Stand)
             return MateCastStep.Preparing;
-        return c.Send(cast) == SubmitStatus.Sent ? MateCastStep.Sent : digging ? MateCastStep.Preparing : MateCastStep.Busy;
+        return c.Send(cast) switch
+        {
+            SubmitStatus.Sent => MateCastStep.Sent,
+            SubmitStatus.Failed => MateCastStep.Failed,
+            _ => digging ? MateCastStep.Preparing : MateCastStep.Busy,
+        };
     }
 
     /// <summary>

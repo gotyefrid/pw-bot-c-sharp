@@ -29,6 +29,9 @@ public sealed class DriveAction(Position goal, DriveOptions? options = null) : G
     /// <summary>Номер похода у водителя (после отправки).</summary>
     public int Trip { get; private set; }
 
+    /// <summary>Поход прервали посреди пути (забыли или вытеснили), а не водитель его кончил: до цели не пробовали — идти заново.</summary>
+    public bool Interrupted { get; private set; }
+
     public override string Name => $"{(Options.Air is null ? "идти" : "лететь")}{(What.Length > 0 ? " к " + What : "")} в {Goal}";
     public override ActionSlot Slot => ActionSlot.Movement;
     public override ActionResource Resource => ActionResource.Body;
@@ -67,6 +70,7 @@ public sealed class DriveAction(Position goal, DriveOptions? options = null) : G
 
     public override void Dropped(GameControl control, bool stop)
     {
+        Interrupted = true;
         if (_driver is not { } driver)
             return;
         if (stop && driver.State.Trip == Trip)

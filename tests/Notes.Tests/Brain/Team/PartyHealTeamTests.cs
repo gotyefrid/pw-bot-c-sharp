@@ -111,7 +111,7 @@ public class PartyHealTeamTests
         }
     }
 
-    // Каст по участнику не проходит — лекарь не держит ход вечно: 20 с этот скилл по нему не пробует, потом снова
+    // Каст по участнику не проходит — лекарь не держит ход вечно: 20 с его не лечит, потом снова
     [Fact]
     public void HealThatDoesNotLand_IsPaused()
     {
@@ -126,7 +126,7 @@ public class PartyHealTeamTests
         for (var i = 0; i < 20; i++)
             Round();
         Assert.True(alpha.Logged("не прошло"));
-        Assert.True(alpha.Logged("20 с этот скилл по нему не пробую"));
+        Assert.True(alpha.Logged("20 с его не лечу"));
         var casts = alpha.Actions.Calls.Count(c => c == $"cast {Heal} 200");
         Assert.Equal(1, casts);
         Assert.DoesNotContain("лечу", alpha.Brain.Status);

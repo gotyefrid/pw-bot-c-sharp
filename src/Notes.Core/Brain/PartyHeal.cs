@@ -62,10 +62,10 @@ public static class PartyHeal
 
     /// <param name="attacked">Лекаря бьют — воскрешение ждёт (обещание держим), лечение — нет.</param>
     /// <param name="promisedBy">Кто обещал воскресить этого погибшего (ник); null — никто.</param>
-    /// <param name="skip">Скилл по этому участнику (WID) сейчас не пробовать: недавно не прошёл; null — пробовать всё.</param>
+    /// <param name="skip">Участника (WID; мёртв ли) сейчас не трогать: недавно не вышло или уже воскрешали; null — никого не пропускать.</param>
     /// <param name="elsewhere">Участник на другой карте (подземелье): его координаты не наши — не лечим и не воскрешаем; null — не знаем.</param>
     public static HealPlan Decide(WorldState w, PartyHealSettings settings, ClassSkills skills, bool attacked, Func<string, string?> promisedBy,
-        Func<int, uint, bool>? skip = null, Func<string, bool>? elsewhere = null)
+        Func<uint, bool, bool>? skip = null, Func<string, bool>? elsewhere = null)
     {
         skip ??= (_, _) => false;
         var mates = Mates(w).Where(m => elsewhere?.Invoke(m.Nick) != true).ToList();
@@ -74,7 +74,7 @@ public static class PartyHeal
         var me = w.Host.Name;
         var revive = settings.Revive ? skills.Revive.Select(w.Skill).FirstOrDefault(s => s is not null) : null;
         var corpse = revive is null || !revive.IsReady || w.SkillShortage(revive) is not null ? null
-            : mates.Where(m => m.Dead && w.Host.Position.DistanceTo(m.At) <= Revival.Range && !skip(revive.Id, m.Wid)
+            : mates.Where(m => m.Dead && w.Host.Position.DistanceTo(m.At) <= Revival.Range && !skip(m.Wid, true)
                                && (promisedBy(m.Nick) is not { } by || string.Equals(by, me, StringComparison.OrdinalIgnoreCase)))
                 .OrderBy(m => w.Host.Position.DistanceTo(m.At)).FirstOrDefault();
         if (heal is not null || corpse is null || attacked)
@@ -86,7 +86,7 @@ public static class PartyHeal
     }
 
     // Первая строка, у которой есть кого лечить и скилл можно жать; из раненых ниже порога — самый раненый (поровну — ближний)
-    private static HealAct? Heal(WorldState w, IReadOnlyList<HealRow> rows, IReadOnlyList<Mate> mates, Func<int, uint, bool> skip)
+    private static HealAct? Heal(WorldState w, IReadOnlyList<HealRow> rows, IReadOnlyList<Mate> mates, Func<uint, bool, bool> skip)
     {
         var alive = mates.Where(m => !m.Dead && w.Host.Position.DistanceTo(m.At) <= HealReach).ToList();
         foreach (var row in rows.Where(r => r.Enabled))
@@ -94,7 +94,7 @@ public static class PartyHeal
             // Атака или проклятие в строке лечения (поставили по ошибке) — по своему не жмём
             if (w.Skill(row.SkillId) is not { IsReady: true } skill || skill.Kind.HitsEnemy() || w.SkillShortage(skill) is not null)
                 continue;
-            var target = alive.Where(m => m.Percent < row.Below && !skip(skill.Id, m.Wid))
+            var target = alive.Where(m => m.Percent < row.Below && !skip(m.Wid, false))
                 .OrderBy(m => m.Percent).ThenBy(m => w.Host.Position.DistanceTo(m.At)).FirstOrDefault();
             if (target is null)
                 continue;

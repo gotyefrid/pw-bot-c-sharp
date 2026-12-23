@@ -42,39 +42,35 @@ public class PartyHealTests
         _world.Party = new PartyInfo(_world.Wid, [new PartyMember(_world.Wid, "", 10, 0, 0, 0, 0, null), .. _mates]);
     }
 
-    private readonly HashSet<(int, uint)> _failed = [];
+    private readonly HashSet<(uint, bool)> _paused = [];
     private readonly HashSet<string> _away = [];
 
     private HealPlan Decide(bool attacked = false)
         => PartyHeal.Decide(_world.Snapshot(), _settings, Skills, attacked, nick => _promises.TryGetValue(nick, out var by) ? by : null,
-            (skill, wid) => _failed.Contains((skill, wid)), _away.Contains);
+            (wid, dead) => _paused.Contains((wid, dead)), _away.Contains);
 
-    // Скилл по участнику недавно не прошёл — по нему другой строкой; по другому участнику — тем же; воскрешение так же
+    // По участнику недавно не вышло — его не лечим ни одной строкой, лечим другого; мёртвый — отдельно от живого
     [Fact]
-    public void FailedSkillOnMate_IsSkipped()
+    public void PausedMate_IsSkipped()
     {
         Mate("Бета", 0x200, 300, 10);
         Mate("Гамма", 0x300, 400, 10);
-        _failed.Add((Fast, 0x200));
+        _paused.Add((0x200, false));
+        _paused.Add((0x300, true));
 
         var act = Decide().Act!;
         Assert.Equal(("Гамма", Fast), (act.Nick, act.Skill));
 
-        _failed.Add((Fast, 0x300));
-        act = Decide().Act!;
-        Assert.Equal(("Бета", Slow), (act.Nick, act.Skill));
-
-        _failed.Add((Slow, 0x200));
-        _failed.Add((Slow, 0x300));
+        _paused.Add((0x300, false));
         Assert.Null(Decide().Act);
     }
 
     [Fact]
-    public void FailedRevive_IsSkipped()
+    public void PausedDead_IsNotRevived()
     {
         Learn(Prayer, 25);
         Mate("Гамма", 0x300, 0, 10);
-        _failed.Add((Prayer, 0x300));
+        _paused.Add((0x300, true));
 
         Assert.Equal(HealPlan.None, Decide());
     }

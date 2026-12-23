@@ -1631,7 +1631,9 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
 
         // Под (над) NPC, а он на другом этаже (помост, балкон) — водитель ведёт на его пол; на том же (вершина скалы над нами) —
         // подождать (идём по лестнице, падаем), потом отложить: другие задания не ждут
-        if (npc is not null && npc.Offset.WithinOnFoot(Reach.Npc, NpcStop) && !DiveTo(c, npc)
+        // Поход прервали (лечили пати, бой) — водитель ещё не сказал, дойти ли: снова поход
+        var interrupted = _npcDrive is { Interrupted: true };
+        if (npc is not null && npc.Offset.WithinOnFoot(Reach.Npc, NpcStop) && !interrupted && !DiveTo(c, npc)
             && (w.Host.Flying == true || _npcDrive is { } drove && !c.Mine.Contains(drove)
                 || !Reach.OtherFloor(c.Land, w.Host.Position, npc.Position)))
         {
@@ -1672,7 +1674,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             return DeferNpc(c, task, accept, what, $"не дойти до {name}");
         }
         var walking = DriveWalk.To(c, point.Value, new DriveOptions { Reach = Reach.NpcApproach, Near = point, What = name, Map = map });
-        _npcDrive = c.Mine.OfType<DriveAction>().FirstOrDefault();
+        // Тело занято (каст ещё идёт) — помним прерванный
+        _npcDrive = c.Mine.OfType<DriveAction>().FirstOrDefault() ?? (interrupted ? _npcDrive : null);
         return walking;
     }
 

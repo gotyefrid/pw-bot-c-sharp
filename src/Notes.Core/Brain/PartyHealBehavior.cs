@@ -22,28 +22,36 @@ public sealed class PartyHealBehavior(LeaderBoard leaders, Func<BrainContext, bo
     public static readonly TimeSpan ReviveCastWait = TimeSpan.FromSeconds(10);
 
     /// <summary>
-    /// Скилл по участнику не прошёл (нет перезарядки за срок, отказ) — этот скилл по нему столько не пробуем: иначе лекарь, у
-    /// которого каст по чужому не проходит, держал бы ход вечно и задания стояли. 20 с — два-три цикла лечения: задания и бой
-    /// успевают сдвинуться, а случайная помеха (цель за стеной, бежит) проходит быстро — пробуем снова. Мёртвый ждёт 60 с: две попытки.
+    /// По участнику не вышло (нет перезарядки за срок, отказ, не догнали) или его уже воскрешали — столько его не трогаем, никаким
+    /// скиллом: иначе лекарь, у которого каст по чужому не проходит, держал бы ход вечно и задания стояли. 20 с — два-три цикла
+    /// лечения: задания и бой успевают сдвинуться, а случайная помеха (цель за стеной, бежит) проходит быстро — пробуем снова.
     /// </summary>
     public static readonly TimeSpan FailPause = TimeSpan.FromSeconds(20);
 
     /// <summary>
-    /// Раненый идёт так же быстро, как лекарь: не догнали за столько — <see cref="FailPause"/> его не лечим, иначе лекарь ходил бы за
-    /// ним, а не по заданию. К погибшему (стоит на месте, до <see cref="Revival.Range"/>) идём дольше.
+    /// Столько раз за одну смерть пробуем воскресить (мёртвый ждёт 60 с — больше и не успеть): каст прошёл, а он не встал — без бота или
+    /// не принимает. Встал и погиб снова — заново.
+    /// </summary>
+    public const int ReviveTries = 2;
+
+    /// <summary>
+    /// Раненый идёт так же быстро, как лекарь: за столько ни одного каста — <see cref="FailPause"/> не лечим всех, за кем ходили, иначе лекарь
+    /// ходил бы за ними, а не по заданию. К погибшему (стоит на месте, до <see cref="Revival.Range"/>) идём дольше.
     /// </summary>
     public static readonly TimeSpan ChaseWounded = TimeSpan.FromSeconds(10), ChaseDead = TimeSpan.FromSeconds(60);
 
-    // Кого догоняем (или ждём, пока сами встанем) и с какого времени; каст ушёл или лечить некого — null
-    private (uint Wid, bool Dead, DateTime Since)? _chase;
+    // Догоняем (или ждём, пока сами встанем) раненых и мёртвых: с какого времени и кого — самый раненый меняется, а счёт один; каст
+    // ушёл или лечить некого — пусто
+    private readonly Dictionary<bool, (DateTime Since, HashSet<uint> Wids)> _chase = [];
 
     private readonly MateCast _cast = new();
 
     // Кому обещали воскрешение (снимаем, когда передумали); последнее записанное в лог — без повторов каждый ход
     private string? _promised;
     private string? _said;
-    // Скилл + WID участника, которые не прошли (скилл 0 — любой: не догнали), — до какого времени их не пробуем
-    private readonly Dictionary<(int Skill, uint Wid), DateTime> _failed = [];
+    // WID участника (мёртвый отдельно: воскрешённого сразу лечим) — до какого времени его не трогаем; сколько раз воскрешали за эту смерть
+    private readonly Dictionary<(uint Wid, bool Dead), DateTime> _paused = [];
+    private readonly Dictionary<uint, int> _tries = [];
 
     public string Name => "лечение пати";
     public string? Status { get; private set; }
@@ -52,17 +60,22 @@ public sealed class PartyHealBehavior(LeaderBoard leaders, Func<BrainContext, bo
     {
         Status = null;
         var me = c.World.Host.Name;
+        foreach (var alive in c.World.Party.Members.Where(m => m.Hp > 0))
+        {
+            _paused.Remove((alive.Wid, true));
+            _tries.Remove(alive.Wid);
+        }
         if (!on(c) || c.World.Host.IsDead)
         {
             Drop(me);
-            _chase = null;
+            _chase.Clear();
             return !c.World.Host.IsDead && _cast.Restore(c);
         }
 
-        foreach (var gone in _failed.Where(f => f.Value <= c.Now).Select(f => f.Key).ToList())
-            _failed.Remove(gone);
+        foreach (var gone in _paused.Where(f => f.Value <= c.Now).Select(f => f.Key).ToList())
+            _paused.Remove(gone);
         var plan = PartyHeal.Decide(c.World, c.Settings.PartyHeal, c.Skills, c.Aggressor is not null, dead => leaders.Reviver(dead, c.Now),
-            (skill, wid) => _failed.ContainsKey((skill, wid)) || _failed.ContainsKey((0, wid)), nick => Elsewhere(c, nick));
+            (wid, dead) => _paused.ContainsKey((wid, dead)), nick => Elsewhere(c, nick));
         if (plan.Corpse is { } corpse && leaders.PromiseRevive(me, corpse, c.Now))
         {
             if (_promised is not null && !string.Equals(_promised, corpse, StringComparison.OrdinalIgnoreCase))
@@ -83,7 +96,8 @@ public sealed class PartyHealBehavior(LeaderBoard leaders, Func<BrainContext, bo
         {
             if (c.Mine.OfType<DriveAction>().Any())
                 DriveWalk.Forget(c);
-            (_said, _chase) = (null, null);
+            _said = null;
+            _chase.Clear();
             return _cast.Restore(c);
         }
 
@@ -101,7 +115,7 @@ public sealed class PartyHealBehavior(LeaderBoard leaders, Func<BrainContext, bo
                 if (!DriveWalk.To(c, act.At, new DriveOptions { Tolerance = Math.Max(1, act.Range - 2), What = dead ? $"трупу {act.Nick}" : act.Nick },
                         choose: false, teleport: false))
                 {
-                    _chase = null;
+                    _chase.Clear();
                     return _cast.Restore(c);
                 }
                 Status = dead ? $"иду воскрешать {act.Nick}, {c.World.Host.Position.DistanceTo(act.At):0} м"
@@ -119,10 +133,13 @@ public sealed class PartyHealBehavior(LeaderBoard leaders, Func<BrainContext, bo
                         return true;
                     case MateCastStep.Busy:
                         // Свой каст боя: ему нужна его цель
-                        _chase = null;
+                        _chase.Clear();
+                        return _cast.Restore(c);
+                    case MateCastStep.Failed:
+                        Pause(c, act.Wid, revive, $"{act.Nick}: игра не приняла {act.SkillTitle}");
                         return _cast.Restore(c);
                 }
-                _chase = null;
+                _chase.Clear();
                 Status = revive ? $"воскрешаю {act.Nick}" : $"лечу {act.Nick} (HP {act.Percent} %)";
                 _said = Status;
                 c.Log.Info(revive ? $"Воскрешаю {act.Nick}: {act.SkillTitle}" : $"Лечу {act.Nick} (HP {act.Percent} %): {act.SkillTitle}");
@@ -130,23 +147,35 @@ public sealed class PartyHealBehavior(LeaderBoard leaders, Func<BrainContext, bo
         }
     }
 
-    // Догоняем одного и того же слишком долго — пауза на него: ход у заданий
+    // Слишком долго без каста — пауза на всех, за кем ходили: ход у заданий
     private bool Chased(BrainContext c, HealAct act)
     {
         var dead = act.Kind is HealKind.ApproachDead or HealKind.Revive;
-        if (_chase is not { } chase || chase.Wid != act.Wid || chase.Dead != dead)
-        {
-            _chase = (act.Wid, dead, c.Now);
-            return false;
-        }
+        if (!_chase.TryGetValue(dead, out var chase))
+            _chase[dead] = chase = (c.Now, []);
+        chase.Wids.Add(act.Wid);
         var limit = dead ? ChaseDead : ChaseWounded;
         if (c.Now - chase.Since < limit)
             return false;
         DriveWalk.Forget(c);
-        (_chase, _failed[(0, act.Wid)]) = (null, c.Now + FailPause);
-        c.Log.Info($"Не догнал {act.Nick} за {limit.TotalSeconds:0} с — {FailPause.TotalSeconds:0} с его не {(dead ? "воскрешаю" : "лечу")}");
+        _chase.Remove(dead);
+        foreach (var wid in chase.Wids)
+            Pause(c, wid, dead, $"Не догнал {NickOf(c, wid)} за {limit.TotalSeconds:0} с");
         return true;
     }
+
+    // Не вышло или уже воскрешали — участника не трогаем FailPause; мёртвого после ReviveTries раз — до следующей смерти
+    private void Pause(BrainContext c, uint wid, bool dead, string why)
+    {
+        var tries = dead ? _tries[wid] = (_tries.TryGetValue(wid, out var was) ? was : 0) + 1 : 0;
+        var over = tries >= ReviveTries;
+        _paused[(wid, dead)] = over ? DateTime.MaxValue : c.Now + FailPause;
+        c.Log.Info(over ? $"{why} — это {tries}-я попытка, больше не воскрешаю"
+            : $"{why} — {FailPause.TotalSeconds:0} с его не {(dead ? "воскрешаю" : "лечу")}");
+    }
+
+    private static string NickOf(BrainContext c, uint wid)
+        => wid == c.World.Host.Wid ? c.World.Host.Name : c.World.Party.Members.FirstOrDefault(m => m.Wid == wid)?.Name ?? $"0x{wid:X8}";
 
     // Подход — одна строка в лог на цель, а не каждый ход
     private void Say(BrainContext c, string what)
@@ -172,17 +201,22 @@ public sealed class PartyHealBehavior(LeaderBoard leaders, Func<BrainContext, bo
 
     public void OnOutcome(BrainContext context, ActionOutcome outcome)
     {
-        // Не прошёл — этот скилл по этому участнику на паузу: решим заново другим скиллом или по другому участнику
-        if (outcome.Action is not SkillAction { TargetWid: not 0 } cast || outcome.Status is not (ActionStatus.Timeout or ActionStatus.Rejected))
+        if (outcome.Action is not SkillAction { TargetWid: not 0 } cast)
             return;
-        _failed[(cast.Skill, cast.TargetWid)] = context.Now + FailPause;
-        context.Log.Info($"{cast.Name}: не прошло{(outcome.Details.Length > 0 ? $" ({outcome.Details})" : "")} — {FailPause.TotalSeconds:0} с этот скилл по нему не пробую");
+        var revive = context.Skills.Revive.Contains(cast.Skill);
+        if (outcome.Status is ActionStatus.Timeout or ActionStatus.Rejected)
+            Pause(context, cast.TargetWid, revive, $"{cast.Title}: не прошло{(outcome.Details.Length > 0 ? $" ({outcome.Details})" : "")}");
+        // Прошло — теперь дело за погибшим: принять
+        else if (revive && outcome.Status == ActionStatus.Confirmed)
+            Pause(context, cast.TargetWid, true, $"{cast.Title}: прошло, жду, пока встанет");
     }
 
     public void Reset()
     {
-        (_promised, _said, _chase, Status) = (null, null, null, null);
-        _failed.Clear();
+        (_promised, _said, Status) = (null, null, null);
+        _chase.Clear();
+        _paused.Clear();
+        _tries.Clear();
         _cast.Reset();
     }
 }
