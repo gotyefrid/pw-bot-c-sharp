@@ -1065,11 +1065,11 @@
                       ToolTip="И к мобу, которого бить, — в обход агра других мобов. Выключено — агр обходится только в полёте, к ресурсам и по точкам маршрута" />
             <DockPanel Style="{StaticResource SettingRow}">
               <CheckBox Style="{StaticResource Switch}" Content="Использовать полёт" IsChecked="{Binding Settings.Walk.UseFlight}" VerticalAlignment="Center"
-                        ToolTip="Задания, лут и другие походы сами выбирают: идти или лететь. Дорога пешком длиннее указанной — лететь, короче — что быстрее. К мобу на земле — пешком. Не вышло взлететь — 10 минут пешком, в подземелье — до выхода. Сбор по маршруту, перелёты к фарму, ремонту и банку летают по своим настройкам" />
+                        ToolTip="Задания, лут и другие походы сами выбирают: идти или лететь. Дорога пешком длиннее указанной — лететь, короче — что быстрее. К мобу на земле — пешком. Не вышло взлететь — 10 минут пешком, в подземелье после второго раза — до выхода. Сбор по маршруту, перелёты к фарму, ремонту и банку летают по своим настройкам" />
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" IsEnabled="{Binding Settings.Walk.UseFlight}"
                           ToolTip="Дорога пешком (по карте, с обходами) длиннее этого — лететь, даже если пешком быстрее. 0 — лететь всегда, когда можно, даже к луту рядом">
                 <TextBlock Style="{StaticResource Muted}" Text="путь более, м" VerticalAlignment="Center" />
-                <TextBox Style="{StaticResource Number}" Text="{Binding Settings.Walk.FlyFrom, UpdateSourceTrigger=PropertyChanged}" />
+                <TextBox Style="{StaticResource Number}" Text="{Binding Settings.Walk.FlyFrom, UpdateSourceTrigger=LostFocus}" />
               </StackPanel>
             </DockPanel>
             <CheckBox Style="{StaticResource Switch}" Content="Телепорт в дальнем пути" IsChecked="{Binding Settings.Walk.Teleport}"

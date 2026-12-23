@@ -85,6 +85,7 @@ public class QuestDoneTests
         _memory.WriteUInt32(Lists, Lists);
         _memory.WriteUInt32(Lists + q.Table, buckets);
         _memory.WriteUInt32(Lists + q.Table + 4, buckets + 4);
+        _memory.WriteUInt32(Lists + q.TableCount, (uint)records.Length);
         _memory.Map(buckets, 0x10);
         _memory.WriteUInt32(buckets, nodes);
         for (var i = 0u; i < records.Length; i++)
@@ -95,6 +96,31 @@ public class QuestDoneTests
             _memory.WriteUInt32(node + q.TableNodeId, records[i].Id);
             _memory.WriteUInt32(node + q.TableNodeTemplate, records[i].Template);
         }
+    }
+
+    // Из игры: перезашёл, а бот прочитал таблицу посреди загрузки — цепочка из одного звена, «сдал» вместо «можно взять» до перезапуска
+    [Fact]
+    public void Half_loaded_table_is_not_taken_and_read_again_later()
+    {
+        var q = Profile.Quests;
+        const uint first = 0x0D00_0000, second = 0x0D00_1000;
+        foreach (var (at, id) in new[] { (first, 22359u), (second, 22360u) })
+        {
+            _memory.Map(at, 0x600);
+            _memory.WriteUInt32(at + q.Id, id);
+        }
+        var reader = Reader();
+        Table((22359, first));
+        _memory.WriteUInt32(Lists + q.TableCount, 2);
+
+        Assert.Null(reader.ReadQuestTable());
+        Assert.Null(reader.ReadQuestLinks());
+        Assert.Null(reader.ReadQuestCard(22360));
+
+        Table((22359, first), (22360, second));
+
+        Assert.Equal([22359, 22360], reader.ReadQuestLinks()!.Select(l => l.Id));
+        Assert.NotNull(reader.ReadQuestCard(22360));
     }
 
     // Задание, которое выдаёт сервер (нет среди «всех» и в журнале), — карточка по полной таблице
@@ -183,6 +209,7 @@ public class QuestDoneTests
         _memory.WriteUInt32(Lists, Lists);
         _memory.WriteUInt32(Lists + q.Table, buckets);
         _memory.WriteUInt32(Lists + q.Table + 4, buckets + 8);
+        _memory.WriteUInt32(Lists + q.TableCount, 3);
         _memory.Map(buckets, 0x10);
         _memory.WriteUInt32(buckets, a);
         _memory.WriteUInt32(buckets + 4, ring);
