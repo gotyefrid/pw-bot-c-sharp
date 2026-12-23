@@ -317,5 +317,28 @@ public class PreparedTwoVariantsTests
 
         Assert.Empty(Calls("buy"));
         Assert.Contains("сегодня уже сделано", _stopped);
+        Assert.Empty(_queue.State.Rows);
+    }
+
+    // Перезаход: журнал на время пустой, а игра отвечает «несовместимо» (старый взят) — строку не закрываем
+    [Fact]
+    public void Relog_EmptyJournal_KeepsRow()
+    {
+        _world.Level = 81;
+        Take(79, waiting: true);
+        _queue.Add(1179, false, r => [r.Id], i => $"{i}");
+        var journal = _world.Quests!;
+        for (var i = 0; i < 4; i++)
+            Brain.Tick(_world.Wait(0.5).Snapshot());
+        _actions.QuestCheckAnswers[IdAt(81)] = 23;
+        _world.Quests = [];
+        for (var i = 0; i < 8; i++)
+            Brain.Tick(_world.Wait(0.5).Snapshot());
+
+        Assert.Contains(_queue.State.Rows, r => Jade.VariantOf(r.Id) is not null);
+        _world.Quests = journal;
+        for (var i = 0; i < 8; i++)
+            Brain.Tick(_world.Wait(0.5).Snapshot());
+        Assert.Contains(_queue.State.Rows, r => Jade.VariantOf(r.Id) is not null);
     }
 }

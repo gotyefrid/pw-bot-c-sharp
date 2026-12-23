@@ -276,14 +276,18 @@ public sealed class QuestQueue
         }
     }
 
-    /// <summary>Строка сделана (бот): уходит из очереди, счётчик сделанного растёт.</summary>
-    public void Complete(QuestQueueRow row)
+    /// <summary>
+    /// Строка сделана (бот): уходит из очереди, счётчик сделанного растёт. <paramref name="done"/> — нет: делать её сегодня нельзя, уходит
+    /// без счёта.
+    /// </summary>
+    public void Complete(QuestQueueRow row, bool done = true)
     {
         lock (_gate)
         {
             if (!State.Rows.Contains(row))
                 return;
-            Interlocked.Increment(ref _done);
+            if (done)
+                Interlocked.Increment(ref _done);
             Set(State.Rows.Where(r => r != row).ToList(), edit: false);
             _emptiedByPlayer = false;
         }

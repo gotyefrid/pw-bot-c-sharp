@@ -971,7 +971,7 @@ public class QuestBehaviorQueueTests
         Assert.Contains("не хватает: предмет 5292", _stopped);
     }
 
-    // Сегодня уже сделан (игра отвечает 21), камней нет — в итоге «не его время», а не «не хватает»
+    // Сегодня уже сделан (игра отвечает 21), камней нет — строка закрыта с «не его время», а не «не хватает»; сделанной не считается
     [Fact]
     public void Prepared_game_refusal_wins_over_missing_items()
     {
@@ -985,6 +985,56 @@ public class QuestBehaviorQueueTests
         Assert.Null(Drive);
         Assert.Contains("не его время", _stopped);
         Assert.DoesNotContain("не хватает", _stopped);
+        Assert.Empty(_queue.State.Rows);
+        Assert.Equal(0, _queue.DoneCount);
+    }
+
+    // Незнакомый отказ — строка ждёт с номером кода, а не уходит
+    [Fact]
+    public void Prepared_unknown_refusal_keeps_row()
+    {
+        Prepared();
+        _actions.QuestCheckAnswers[50] = 77;
+        Add(50);
+
+        for (var i = 0; i < 8; i++)
+            Tick(1);
+
+        Assert.Contains("код 77", _stopped);
+        Assert.Single(_queue.State.Rows);
+    }
+
+    // Отказ сменился на «можно», пока ждали, — строка остаётся и берётся
+    [Fact]
+    public void Prepared_refusal_gone_row_is_taken()
+    {
+        Prepared();
+        _world.Bag.Add(new InventoryItem(0, 5292, 0, 1, null, null));
+        _actions.QuestCheckAnswers[50] = 23;
+        Add(50);
+        Tick(1);
+        Tick(1);
+        _actions.QuestCheckAnswers.Remove(50);
+        for (var i = 0; i < 4; i++)
+            Tick(1);
+
+        Assert.Single(_queue.State.Rows);
+        Assert.Contains("(150,0; 0,0; h 0,0)", Drive);
+        Assert.Null(_stopped);
+    }
+
+    // Обычное задание с тем же отказом строку не закрывает
+    [Fact]
+    public void Ordinary_refusal_keeps_row()
+    {
+        _world.AvailableQuests = [Talk(50, Elder)];
+        _actions.QuestCheckAnswers[50] = 21;
+        Add(50);
+        for (var i = 0; i < 8; i++)
+            Tick(1);
+
+        Assert.Single(_queue.State.Rows);
+        Assert.Contains("не его время", _stopped);
     }
 
     [Fact]

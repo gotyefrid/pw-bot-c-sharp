@@ -161,10 +161,10 @@ public sealed partial class QuestBehavior
             // уже взято) — дотягивают через них
             var before = group.Length > 0 && !row.Chain && chains is not null ? QuestQueue.Before(chains, row.Id, w.Host.Class, chosen) : null;
             var order = (variants ?? path?.Links ?? before ?? [row.Id]).ToList();
-            var behind = before is not null && (_refusedCodes.TryGetValue(row.Id, out var no) && no == NotYet || before.Any(id => id != row.Id && taken.Contains(id)));
+            var behind = before is not null && (_refusedCodes.TryGetValue(row.Id, out var notYet) && notYet == NotYet || before.Any(id => id != row.Id && taken.Contains(id)));
             var pending = new List<int>();
             var chain = variants ?? path?.Links ?? (behind ? before! : [row.Id]);
-            links.UnionWith(order);
+            links.UnionWith(variants is null ? order : PreparedOf(c, row.Id)!.Ids);
             // В группе звено не моего класса (и то, что даётся только после него) — не моё: делают другие, я помогаю
             var mine = chain.Where(l => !done.Contains(l) && (group.Length == 0 || taken.Contains(l) || w.AvailableQuests?.Any(q => q.Id == l) == true
                                                               || chains?.CanReach(l, w.Host.Class, done) != false)).ToList();
@@ -186,6 +186,13 @@ public sealed partial class QuestBehavior
             {
                 held.Add(row.Id);
                 at[i] = (order.IndexOf(pending[0]), pending[0]);
+            }
+            if (variants is not null && pending.Count > 0 && ClosedToday(c, PreparedOf(c, row.Id)!, pending, taken) is { } no)
+            {
+                queue.Complete(row, done: false);
+                _closed.Add($"{LinkTitle(pending[0])} — {no}");
+                c.Log.Warning($"Очередь: {_closed.Last()}, строку закрываю (задание {pending[0]})");
+                continue;
             }
             if (pending.Count == 0 && !notes.ContainsKey(row.Id))
             {
@@ -579,9 +586,11 @@ public sealed partial class QuestBehavior
         var text = rows.Count > 0
             ? $"Очередь: делать больше нечего (сделано строк {queue.DoneCount}); ждут: "
               + string.Join("; ", rows.Select(r => $"{ShownTitle(r.Id)} — {(notes.TryGetValue(r.Id, out var note) ? note : "делать нечего")}"))
-            : queue.DoneCount > 0 ? $"Очередь пройдена: сделано строк {queue.DoneCount}"
+            : queue.DoneCount > 0 || _closed.Count > 0 ? $"Очередь пройдена: сделано строк {queue.DoneCount}"
             : auto ? "Очередь пуста"
             : "Очередь пуста — добавьте квесты на странице заданий (вкладка «Очередь») или включите там «Собирать автоматически по окончании»";
+        if (_closed.Count > 0)
+            text += $"; закрыты: {string.Join("; ", _closed)}";
         return gathered && queue.Gathered is { } gather ? $"{text}. {QuestAutoFill.Text(gather)}" : text;
     }
 
@@ -626,6 +635,8 @@ public sealed partial class QuestBehavior
         _queueOf = null;
         _doneOnceMine.Clear();
         _preparedTaken.Clear();
+        _notToday.Clear();
+        _closed.Clear();
         _handed.Clear();
         _donePrev = [];
         _journalSeen.Clear();

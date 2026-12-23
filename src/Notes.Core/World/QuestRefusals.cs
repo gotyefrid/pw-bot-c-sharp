@@ -22,6 +22,12 @@ public static class QuestRefusals
     public static bool Never(uint code, int? status = null, QuestCard? card = null)
         => code is 6 or 8 or 12 or 13 || code == 14 && status is { } have && card?.NeedPeriod is > 0 and var need && have >= need;
 
+    /// <summary>
+    /// Ежедневный сегодня (или по уровню уже никогда) не взять: уже сдано, перерос, не его время, сегодня брали соседний уровень. Ждать
+    /// нечего — строка подготовленного квеста закрывается.
+    /// </summary>
+    public static bool NotToday(uint code) => code is 6 or 8 or 21 or Conflict;
+
     /// <summary>Причина одной строкой; код 0 — null (можно взять). Подробности (какой уровень, какие задания) — из карточки, если она есть.</summary>
     public static string? Text(uint code, QuestCard? card = null) => code switch
     {

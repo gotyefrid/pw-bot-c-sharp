@@ -51,6 +51,36 @@ public sealed partial class QuestBehavior
         }
     }
 
+    // Отказ «сегодня нельзя» держится столько — строка закрывается: сразу после сдачи прежнего уровня ответ игры ещё старый. Меньше
+    // QueueIdleWait: сначала закрыть строку, потом решать, что очередь кончилась
+    private static readonly TimeSpan NotTodaySure = TimeSpan.FromSeconds(3);
+    // С какого времени игра отвечает «сегодня нельзя» — по номеру
+    private readonly Dictionary<int, DateTime> _notToday = [];
+    // Строки, закрытые в этот запуск без дела, и почему — для итога очереди
+    private readonly List<string> _closed = [];
+
+    // Строку подготовленного квеста закрыть: ничего не взято, а нынешний уровень игра сегодня не даст (спрашиваем ещё раз). null — рано
+    private string? ClosedToday(BrainContext c, PreparedQuest quest, IReadOnlyList<int> pending, ICollection<int> taken)
+    {
+        var id = pending[pending.Count - 1];
+        // Взятый пропал из журнала не сдачей — похоже на перезаход: журнал ещё не прочитан
+        var lost = quest.Ids.Any(q => _journalSeen.TryGetValue(q, out var gone) && gone is not null && !_handed.ContainsKey(q));
+        if (lost || pending.Any(taken.Contains) || !_refusedCodes.TryGetValue(id, out var code) || !QuestRefusals.NotToday(code))
+        {
+            _notToday.Remove(id);
+            return null;
+        }
+        if (!_notToday.TryGetValue(id, out var since))
+            _notToday[id] = since = c.Now;
+        if (c.Now - since < NotTodaySure)
+            return null;
+        _notToday.Remove(id);
+        if (c.Executor.Control.Calls.QuestChecks([id]) is { Ok: true, Values: { Count: 1 } now } && QuestRefusals.NotToday(now[0]))
+            return QuestRefusals.Text(now[0], Card(id));
+        (_offers, _plan) = (null, null);
+        return null;
+    }
+
     // Проверка перед взятием — одна, после ответа игры «можно взять»: вариант для уровня есть и предметы в сумке
     // (PreparedQuests.Items — список «есть / нужно»). Нет — не берём, почему — в заметку строки
     private bool PreparedReady(BrainContext c, int id)
