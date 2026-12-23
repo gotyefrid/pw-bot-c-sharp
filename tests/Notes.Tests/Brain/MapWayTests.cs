@@ -116,6 +116,29 @@ public sealed class MapWayTests
     }
 
     [Fact]
+    public void Door_straight_into_next_door_goal_map_is_ordered_too()
+    {
+        // Мир → могильник (102) → курган (108): дверь могильника высаживает прямо в ящик кургана, хода на 102 не было
+        var way = new MapWay(new Notes.Core.GameFiles.GameMaps(new System.Collections.Generic.Dictionary<int, (string, string)> { [102] = ("a02", "Могильник"), [108] = ("a08", "Курган") },
+        [
+            new Notes.Core.GameFiles.MapTransfer(102, 1, 0, new Position(1823, 284, 2067), new Position(2.5f, 2.5f, 2.5f), new Position(75, 223, -21)),
+            new Notes.Core.GameFiles.MapTransfer(108, 102, 0, new Position(75, 223, -21), new Position(5, 5, 5), new Position(-25, 333, -71)),
+        ]));
+        var runner = new ActionRunner(new GameControl(_actions, driver: new FakeDriver(_actions, _world)), NullLogger.Instance);
+        var brain = new BotBrain(new BrainContext(runner, new ClassSkills(), NullLogger.Instance, new Random(1))
+            { Settings = new BotSettings(), Land = FakeLand.Flat(), MapWay = way }, [_walker], _walker);
+        _walker.Map = 108;
+
+        var w = _world.Wait(0.25).Snapshot() with { Map = World };
+        brain.Tick(w);
+
+        Assert.True(way.Expects(102, w.Time));
+        Assert.True(way.Expects(108, w.Time));
+        Assert.False(way.Expects(107, w.Time));
+        Assert.False(way.Expects(108, w.Time + TimeSpan.FromMinutes(1)));
+    }
+
+    [Fact]
     public void Unknown_map_of_host_walks_as_before()
     {
         _brain.Tick(_world.Wait(0.25).Snapshot() with { Map = null });

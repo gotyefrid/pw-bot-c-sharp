@@ -19,6 +19,7 @@ public sealed class MapWay(GameMaps maps)
     private static readonly TimeSpan Hold = TimeSpan.FromSeconds(30);
 
     private int _to;
+    private int _goal;
     private DateTime _at;
     private MapTransfer? _told;
     private int _lost;
@@ -28,8 +29,11 @@ public sealed class MapWay(GameMaps maps)
     /// <summary>Карты клиента и ящики переноса.</summary>
     public GameMaps Maps => maps;
 
-    /// <summary>Перс перешёл на карту <paramref name="map"/>, а автопуть только что вёл к двери на неё — переход заказан.</summary>
-    public bool Expects(int map, DateTime now) => _to == map && now - _at <= Hold;
+    /// <summary>
+    /// Перс перешёл на карту <paramref name="map"/>, а автопуть только что вёл к двери на неё или к цели на ней — переход заказан. Цель —
+    /// потому что дверь может высадить прямо в следующий ящик, и карту по дороге бот не увидит или не успеет на ней сходить.
+    /// </summary>
+    public bool Expects(int map, DateTime now) => (_to == map || _goal == map) && now - _at <= Hold;
 
     /// <summary>
     /// До карты <paramref name="map"/> отсюда есть дверь по уровню перса (или перс на ней, или его карта не прочитана). Нет — туда
@@ -58,7 +62,7 @@ public sealed class MapWay(GameMaps maps)
         }
 
         _lost = 0;
-        (_to, _at) = (door.To, c.Now);
+        (_to, _goal, _at) = (door.To, map, c.Now);
         var what = door.To == GameMaps.WorldId ? $"выходу из {Name(here.Id)}" : $"входу в {Name(door.To)}";
         if (_told != door)
         {
