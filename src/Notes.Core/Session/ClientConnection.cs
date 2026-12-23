@@ -216,6 +216,9 @@ public sealed partial class ClientConnection : IDisposable
     /// <summary>Подготовленные квесты сервера клиента.</summary>
     public IReadOnlyList<Brain.Quests.PreparedQuest> Prepared => Brain.Quests.PreparedQuests.Embedded.For(_profile.Id);
 
+    /// <summary>Изготовление у NPC на этом сервере проверено (номер услуги есть в профиле).</summary>
+    public bool CanMake => _profile.Packets.MakeItemService != 0;
+
     /// <summary>
     /// Запустить бота. Основной способ вызовов не подключился — <see cref="StartStatus.WindowFailed"/>: спросить пользователя и,
     /// если согласен, позвать ещё раз с <see cref="CallTransport.Thread"/>. Сам на запасной не переходит.
@@ -266,7 +269,7 @@ public sealed partial class ClientConnection : IDisposable
                 {
                     Card = QuestCard, Mines = Mines, Gear = gear, RewardGear = _profile.RewardGear, Orders = orders ?? new Brain.QuestOrders(),
                     Chains = ChainsKnown ? Chains : null, ItemName = ItemName,
-                    Makers = Makers, CanMake = _profile.Packets.MakeItemService != 0,
+                    Makers = Makers, CanMake = CanMake,
                 },
                 // «Следовать»: только выбор награды по классу
                 BotMode.Follow => new QuestGuide(GuidePoints.Empty) { Gear = gear, RewardGear = _profile.RewardGear },

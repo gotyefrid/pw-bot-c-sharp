@@ -1211,6 +1211,7 @@
       const what = r.chain ? "вся цепочка, " + r.n + "-й из " + r.of : "только этот квест";
       const why = r.why === "делаю" || crew && !(r.state === "wait" || r.state === "stuck") ? null : r.why;
       body.appendChild(el("div", "qsub" + (r.state === "stuck" || r.state === "wait" ? " warn" : ""), [why, what].filter(Boolean).join(" · ")));
+      if (r.stones && !crew) body.appendChild(el("div", "qsub", "Камни: " + r.stones));
       if (r.segs) {
         const segs = el("div", "segs");
         segs.setAttribute("aria-hidden", "true");

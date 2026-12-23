@@ -144,6 +144,25 @@ public static class StoneSupply
             : plan.Slots > free ? $"нужно {plan.Slots} {Cells(plan.Slots)}, есть {free}"
             : null;
 
+    /// <summary>
+    /// Для страницы: что бот сделает, чтобы у вариантов <paramref name="ids"/> квеста были предметы, — «купит и изготовит сам: 2 650
+    /// монет, 5 свободных ячеек»; не хватает денег или места — чего (<see cref="Short"/>). null — всё есть, уже отдано или добывать не умеем.
+    /// </summary>
+    public static string? Text(PreparedQuest quest, IReadOnlyList<int> ids, WorldState w, bool canMake)
+    {
+        var journal = w.Quests ?? [];
+        var taken = PreparedQuests.Taken(quest, journal);
+        var items = ids.Where(id => !taken.Contains(id) || PreparedQuests.Asks(quest, id, journal)).SelectMany(id => PreparedQuests.Items(quest, id, w))
+            .GroupBy(i => i.Tid).Select(g => g.First() with { Need = g.Sum(i => i.Need) }).ToList();
+        if (quest.Craft is not { } craft || items.All(i => !i.Missing) || Plan(craft, items, w.Inventory) is not { Unknown.Count: 0 } plan)
+            return null;
+        if (plan.Make.Count > 0 && !canMake)
+            return "изготовление камней на этом сервере ещё не проверено — положите камни в сумку сами";
+        var what = plan.Buy.Count == 0 ? "изготовит" : plan.Make.Count == 0 ? "купит" : "купит и изготовит";
+        return Short(plan, w.Host.Money ?? 0, Math.Max(0, w.InventorySlots - w.Inventory.Count))
+               ?? $"{what} сам: {(plan.Coins > 0 ? $"{Coins(plan.Coins)} монет, " : "")}{plan.Slots} {Cells(plan.Slots)}";
+    }
+
     public static string Coins(int n) => n.ToString("#,0", new NumberFormatInfo { NumberGroupSeparator = " " });
 
     private static string Cells(int n) => (n % 10, n % 100) switch

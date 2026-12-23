@@ -324,7 +324,7 @@ internal static class QuestPageState
             current is null ? null : current.Quest.ParentId != 0 ? current.Quest.ParentId : current.Quest.Id,
             id => journal.FirstOrDefault(q => q.Id == id) is { } q ? GoalProgress(QueueJson.CurrentPart(journal, id) ?? q, world, lookup) : null)
             { Current = id => QueueJson.CurrentPart(journal, id), Inside = id => Card(id) is { } c ? conn.Where(c).Inside : null,
-                Prepared = PreparedQuests.Links(conn.Prepared, journal, world.Host.Level),
+                Prepared = PreparedQuests.Links(conn.Prepared, journal, world.Host.Level), Stones = Stones(conn, world),
                 ChainsReading = conn.ChainsKnown && chains is null };
         var view = QueueJson.Build(facts, open);
         var (available, taken) = QueueJson.Outside(facts, world.AvailableQuests ?? [], world.Quests ?? [], mates);
@@ -347,6 +347,11 @@ internal static class QuestPageState
             view["along"] = QueueJson.Along(facts, report.Plan.Steps, current.Quest.Id);
         return view;
     }
+
+    // Камни подготовленного квеста строки: сколько монет и ячеек уйдёт
+    private static Func<int, string?> Stones(ClientConnection conn, WorldState w)
+        => id => conn.Prepared.FirstOrDefault(q => q.VariantOf(id) is not null) is { } quest
+            ? StoneSupply.Text(quest, PreparedQuests.Todo(quest, w.Quests, w.Host.Level), w, conn.CanMake) : null;
 
     // Колонки участников во «Очереди» (статусы считаются раз в CrewEvery на группу, между ними — прошлые): ответ страницы раз в секунду
     // не тяжелеет, бот не нагружается
@@ -414,6 +419,7 @@ internal static class QuestPageState
             Failed = (w.QuestsDone ?? []).Where(d => d.Failed).Select(d => d.Id).ToHashSet(),
             Status = w.Host.Status,
             Prepared = PreparedQuests.Links(c.Prepared, journal, w.Host.Level),
+            Stones = Stones(c, w),
             ChainsReading = c.ChainsKnown && chains is null,
         }, journal, w.AvailableQuests ?? []);
     }

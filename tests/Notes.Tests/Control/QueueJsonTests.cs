@@ -698,4 +698,24 @@ public class QueueJsonTests
         // Бот стоит — ответ игры: сегодня уже был
         Assert.Equal(("help", "сдал"), QueueJson.Status(crew[3], row, new Dictionary<int, uint> { [72] = 6 }) is var c ? (c.Kind, c.Text) : default);
     }
+
+    // Строку добавили одним номером, а делает бот вариант своего уровня: название и уровень — его, рядом — камни
+    [Fact]
+    public void Prepared_row_shows_current_variant_name_level_and_stones()
+    {
+        foreach (var (id, min) in new[] { (70, 20), (71, 30) })
+            _cards[id] = new QuestCard(new QuestInfo(id, $"Камень {min}", 0, QuestGoals.Parts, 0, [], []) { GiverNpc = 100 }) { MinLevel = min, MaxLevel = min };
+        Add(71, chain: false);
+        _offered.Add(70);
+        var facts = Facts() with { Prepared = id => id is 70 or 71 ? [70] : null, Stones = _ => "нужно 2 650 монет, есть 100" };
+        JObject Of(QueueFacts f) => (JObject)QueueJson.Build(f, [])["rows"]![0]!;
+
+        Assert.Equal((71, "Камень 20", "(20-20)", "нужно 2 650 монет, есть 100"),
+            Of(facts) is var row ? ((int)row["id"]!, (string?)row["name"], (string?)row["lv"], (string?)row["stones"]) : default);
+        Assert.EndsWith("· нужно 2 650 монет, есть 100", QueueJson.Status(facts, _queue.State.Rows[0]).Why);
+        // Бот уже написал ту же причину — второй раз не пишем; не по уровню — камни ни к чему
+        _queue.Notes = new Dictionary<int, string> { [71] = "нужно 2 650 монет, есть 100" };
+        Assert.Null((string?)Of(facts with { Running = true })["stones"]);
+        Assert.Null((string?)Of(facts with { Level = 10 })["stones"]);
+    }
 }

@@ -73,6 +73,9 @@ public sealed record QueueFacts(QuestQueue Queue, QuestChains? Chains, int? Clas
     /// <summary>Звенья строк подготовленных квестов (<see cref="Brain.Quests.PreparedQuests.Links"/>); null — все строки обычные.</summary>
     public Func<int, IReadOnlyList<int>?>? Prepared { get; init; }
 
+    /// <summary>Камни подготовленного квеста по номеру строки (<see cref="Brain.Quests.StoneSupply.Text"/>); null — не нужны или не знаем.</summary>
+    public Func<int, string?>? Stones { get; init; }
+
     /// <summary>Проваленные (отметка в списке сданных) — для клетки «провалено».</summary>
     public ISet<int> Failed { get; init; } = new HashSet<int>();
 
@@ -175,7 +178,7 @@ public static class QueueJson
             _ when why.StartsWith("игра пока не даёт") => ("пока не даёт", ""),
             _ => ("ждёт", "warn"),
         };
-        return new QueueCell(kind, shortText + link, shortTone, why);
+        return new QueueCell(kind, shortText + link, shortTone, f.Stones?.Invoke(row.Id) is { } stones ? $"{why} · {stones}" : why);
     }
 
     // Подготовленный квест в группе: не по уровню или сегодня игра его уже не даёт — помогает, строку не держит (как у бота); взятый — его.
@@ -303,17 +306,23 @@ public static class QueueJson
 
         // Взятое с подзаданиями — имя текущего подзадания, как в журнале игры; родитель — мелко рядом
         var part = current != 0 && f.Taken.Contains(current) ? f.Current?.Invoke(current) : null;
+        // Подготовленный квест — вариант, который делаем сейчас, а не номер, которым строку добавили
+        var ready = f.Prepared?.Invoke(row.Id) is not null;
+        var shown = ready && current != 0 ? current : row.Id;
+        var stones = ready && kind != "stuck" && Helps(f, row, null) is null ? f.Stones?.Invoke(row.Id) : null;
         var view = new JObject
         {
             ["id"] = row.Id,
-            ["name"] = part is not null ? Name(part) : Name(f, row.Id),
+            ["name"] = part is not null ? Name(part) : Name(f, shown),
             ["partOf"] = part is not null ? Name(f, current) : null,
-            ["lv"] = (part is not null ? f.Levels(current, part) : f.Levels(row.Id)).Label,
+            ["lv"] = (part is not null ? f.Levels(current, part) : f.Levels(shown)).Label,
             ["chain"] = path is not null,
             ["n"] = current == 0 ? links.Count : links.ToList().IndexOf(current) + 1,
             ["of"] = links.Count,
             ["state"] = kind,
             ["why"] = why,
+            // Та же нехватка уже в причине — не повторяем
+            ["stones"] = stones is not null && why?.Contains(stones) != true ? stones : null,
             // Другая локация — по тому, чьё название в строке: у подзадания своя
             ["other"] = f.Elsewhere(part?.Id ?? row.Id),
             ["inside"] = f.Inside?.Invoke(part?.Id ?? row.Id),

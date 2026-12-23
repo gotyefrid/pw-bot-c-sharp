@@ -95,6 +95,28 @@ public class StoneSupplyTests
         Assert.Subset(new HashSet<int>(Craft.Chains.SelectMany(c => c.Recipes)), recipes);
     }
 
+    // Для страницы: монеты и ячейки на то, чего не хватает; отдал торговцу — камни больше не нужны
+    [Fact]
+    public void Text_ForPage()
+    {
+        var id = Jade.VariantAt(40)!.IdAt(40)!.Value;
+        var give = new QuestInfo(id + 1, "Отдать", id, QuestGoals.Collect, 1, [], Jade.VariantOf(id)!.Items.Select(t => new QuestTarget(t, 1, null)).ToList());
+        var world = new Notes.Tests.Fakes.FakeWorld { Level = 40, BagSlots = 30, Money = 3000, Quests = [] };
+        string? Text(bool canMake = true) => StoneSupply.Text(Jade, [id], world.Snapshot(), canMake);
+
+        Assert.Equal("купит сам: 2 650 монет, 5 свободных ячеек", Text(canMake: false));
+        world.Money = 100;
+        Assert.Equal("нужно 2 650 монет, есть 100", Text());
+        world.Quests = [give];
+        Assert.Equal("нужно 2 650 монет, есть 100", Text());
+        world.Quests = [new QuestInfo(id + 2, "Награда", id, QuestGoals.Instant, 1, [], [])];
+        Assert.Null(Text());
+        var high = Jade.VariantAt(99)!.IdAt(99)!.Value;
+        (world.Money, world.Quests) = (3000000, []);
+        Assert.Equal("купит и изготовит сам: 71 550 монет, 7 свободных ячеек", StoneSupply.Text(Jade, [high], world.Snapshot(), true));
+        Assert.StartsWith("изготовление камней", StoneSupply.Text(Jade, [high], world.Snapshot(), false));
+    }
+
     // Денег меньше на 1 или ячеек меньше на 1 — не начинать, причина числами
     [Fact]
     public void Short_MoneyAndSlots()
