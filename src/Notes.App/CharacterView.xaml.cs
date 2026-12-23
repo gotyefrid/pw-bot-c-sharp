@@ -210,6 +210,21 @@ public partial class CharacterView : UserControl
         _develop.Show();
     }
 
+    // «Бафы → Настройка»: живое окно, рядом с ботом; уже открыто — вперёд
+    private BuffsWindow? _buffs;
+
+    private void OpenBuffs(object sender, RoutedEventArgs e)
+    {
+        if (_buffs is { } open)
+        {
+            open.Activate();
+            return;
+        }
+        _buffs = new BuffsWindow { Owner = Owner, DataContext = _model };
+        _buffs.Closed += (_, _) => _buffs = null;
+        _buffs.Show();
+    }
+
     // «Развитие → Ограничения…»: таблица исключений скиллов; правки сразу в настройки
     private void OpenSkillLimits(object sender, RoutedEventArgs e)
     {

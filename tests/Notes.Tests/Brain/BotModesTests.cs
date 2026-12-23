@@ -60,6 +60,15 @@ public class BotModesTests
             Assert.Null(Create(mode).Part<StashBehavior>());
     }
 
+    // Бафы — везде, кроме кликера, и сразу после лечения: оно важнее
+    [Fact]
+    public void BuffsInAllModesButClicker()
+    {
+        foreach (var mode in new[] { BotMode.LevelUp, BotMode.FarmMobs, BotMode.GatherResources, BotMode.Follow })
+            Assert.NotNull(Create(mode).Part<IBuffKeeper>());
+        Assert.Null(Create(BotMode.Clicker).Part<IBuffKeeper>());
+    }
+
     [Fact]
     public void OnlyQuestsHealTheParty()
     {

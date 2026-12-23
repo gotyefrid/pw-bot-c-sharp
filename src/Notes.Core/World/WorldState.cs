@@ -500,6 +500,13 @@ public sealed record PlayerInfo(uint Address, uint Wid, string Name, Position Po
     /// <summary>Класс, номер как в игре (<see cref="PlayerClasses"/>); null — поле не найдено для сервера.</summary>
     public int? Class { get; init; }
 
+    /// <summary>
+    /// Номера бафов и дебафов (как <see cref="WorldState.MyBuffs"/>) — только у участников своей пати; null — неизвестно: не в пати, не
+    /// прочитались или на этом сервере не найдены. Пусто — ещё не «бафов нет»: у вернувшегося в видимость список пуст, пока его не выделить
+    /// (<see cref="Brain.MateBuff.Unsure"/>).
+    /// </summary>
+    public IReadOnlyList<int>? Buffs { get; init; }
+
     /// <summary>Убийца: умеет уходить в инвиз — пока он невидим, игра его не показывает вовсе.</summary>
     public bool IsAssassin => Class == PlayerClasses.Assassin;
 }

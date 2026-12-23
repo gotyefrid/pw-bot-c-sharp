@@ -968,6 +968,8 @@ public sealed class PlayerOffsets
     public uint Target { get; init; }
     /// <summary>Класс (int, номер как в игре: 0 воин … 5 убийца … 7 жрец, см. <see cref="World.PlayerClasses"/>).</summary>
     public uint Class { get; init; }
+    /// <summary>Бафы и дебафы игрока — как <see cref="HostOffsets.Buffs"/>, клиент знает их у участников своей пати; 0 — не найдено.</summary>
+    public uint Buffs { get; init; }
 }
 
 /// <summary>

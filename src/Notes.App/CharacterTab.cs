@@ -206,6 +206,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
                 () => PickLists.Foods(_lastWorld?.Inventory ?? []), () => PickLists.Skills(_lastWorld?.Skills ?? []),
                 () => PickLists.PartyMembers(_lastWorld), () => PickLists.PartyTargets(_lastWorld), buffs), SettingsEdited, dialogs);
         Heal = new HealPanel(() => Settings, () => _lastWorld, () => _profile, SettingsEdited);
+        Buffs = new BuffsPanel(() => Settings, () => _lastWorld, () => _profile.Data.Player.Buffs != 0, () => IsRunning,
+            () => _connection?.Bot?.Brain.Part<IBuffKeeper>(), buffs, Farm.SkillImage, id => _connection?.Buffs.Name(id), SettingsEdited);
         Chat = new ChatPanel(() => _config.App.ChatNotify, () => _profile, SaveSettings, _chatLog);
         Farm.Load();
         Route.Load();
@@ -213,6 +215,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         PetSkills.Load();
         Clicker.Load();
         Heal.Load();
+        Buffs.Load();
         OpenQuestsCommand = new RelayCommand(OpenQuests);
 
         // Пока подключены, список заперт: обновление могло бы выбрать в нём не того клиента, к которому подключены
@@ -275,6 +278,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
             OnPropertyChanged(nameof(CanRepairFromBag));
             OnPropertyChanged(nameof(CanMeditate));
             Heal.Load();
+            Buffs.Load();
             OnPropertyChanged(nameof(Summary));
             OnPropertyChanged(nameof(Remembered));
             Chat.Refresh();
@@ -1039,6 +1043,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
     /// <summary>Карточка «Лечение пати»: строки «скилл + порог HP» лекаря в заданиях группой.</summary>
     public HealPanel Heal { get; }
+    public BuffsPanel Buffs { get; }
 
     /// <summary>Галочка «Пет только на время боя» — только у сервера, где найден отзыв пета.</summary>
     public bool CanRecallPet => _profile.Capabilities.Has(Capability.RecallPet);
@@ -1071,6 +1076,9 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     private void SettingsEdited()
     {
         ReportGroup();
+        // Персонаж не подключён — снимков нет, карточка бафов обновляется от самой правки
+        if (_lastWorld is null)
+            Buffs?.Observe();
         _saveTimer.Stop();
         _saveTimer.Start();
     }
@@ -1536,6 +1544,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Combos.Observe();
         PetSkills.Observe();
         Heal.Observe();
+        Buffs.Observe();
         Route.ShowDistances(w);
         Clicker.ShowCurrent();
         ShowLeaderChoices(w);
@@ -1717,6 +1726,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     {
         _lastWorld = null;
         Develop.Refresh();
+        Buffs.Observe();
         if (QuestGate.PublicEdition)
             Prepared.Refresh();
         _spots.Forget();
@@ -1775,6 +1785,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         PetSkills.Load();
         Clicker.Load();
         Heal.Load();
+        Buffs.Load();
         ModeChanged();
     }
 

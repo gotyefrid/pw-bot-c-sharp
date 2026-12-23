@@ -309,14 +309,17 @@ internal static class WorldCommands
     }
 
     /// <summary>
-    /// Бафы и дебафы: справочник клиента (сколько названий и иконок), значки перса и выделенной цели с названиями — сверить с
-    /// окном игры. buffs ID... — названия и файлы иконок этих номеров. Только чтение.
+    /// Бафы и дебафы: справочник клиента (сколько названий и иконок), значки перса, участников пати (или «не вижу») и выделенной цели с
+    /// названиями — сверить с окном игры. buffs ID... — названия и файлы иконок этих номеров. Только чтение.
     /// </summary>
     public static int Buffs(ServerProfile profile, GameProcess game, string[] args)
     {
         var catalog = BuffCatalog.Load(game, profile.Data, out var problem);
         Console.WriteLine($"Справочник: {catalog.All.Count} названий, иконок {catalog.IconCount}" + (problem is null ? "" : $"  ⚠️ {problem}"));
         string Show(int id) => $"{id} «{catalog.Name(id) ?? "?"}» {catalog.FileOf(id) ?? "без описания"}{(catalog.Icon(id) is null ? "" : " ✓")}";
+
+        if (args.Contains("watch"))
+            return WatchBuffs(CreateReader(profile, game, out _));
 
         var ids = args.Where(a => int.TryParse(a, out var n) && n != game.Pid).Select(int.Parse).ToList();
         foreach (var id in ids)
@@ -333,9 +336,46 @@ internal static class WorldCommands
         else
             Console.WriteLine($"Перс: вектор бафов не прочитался ([перс + 0x{at:X}] = {(MemoryBlock.TryRead(game, world.Host.Address + at, 16, out var raw) ? $"0x{raw.UInt32(0):X} 0x{raw.UInt32(4):X} {raw.Int32(8)} {raw.Int32(12)}" : "не читается")})");
 
+        Console.WriteLine(world.Party.InParty ? "Пати:" : "Не в пати");
+        foreach (var m in world.Party.Members.Where(m => m.Wid != world.Host.Wid))
+        {
+            var seen = world.Players.FirstOrDefault(p => p.Wid == m.Wid);
+            var where = seen is not null ? $"{seen.Offset.Direct:0.0} м" : m.Position is { } at0 ? $"не вижу, по записи пати {at0.DistanceTo(world.Host.Position):0.0} м" : "не вижу";
+            Console.WriteLine($"  {m.Name} ({where}, HP {m.Hp}/{m.MaxHp}): " + (seen is null ? "—"
+                : profile.Data.Player.Buffs == 0 ? "место бафов в профиле не найдено (player.buffs)"
+                : seen.Buffs is not { } theirs ? "не прочитались" : theirs.Count == 0 ? "нет" : string.Join(", ", theirs.Select(Show))));
+        }
+
         var target = world.Target;
         Console.WriteLine(target is null ? "Цель: не моб и не пет (или нет)"
             : $"Цель {target.Name}: " + (world.TargetBuffs is not { } buffs ? "не прочитались" : buffs.Count == 0 ? "нет" : string.Join(", ", buffs.Select(Show))));
+        return 0;
+    }
+
+    // Раз в 0,1 с, 60 с: только перемены — кого из пати видно и у кого какие значки (появился, ушёл из видимости, телепорт)
+    private static int WatchBuffs(WorldReader reader)
+    {
+        var watch = Stopwatch.StartNew();
+        var last = new Dictionary<string, string>();
+        while (watch.Elapsed < TimeSpan.FromSeconds(60))
+        {
+            var lines = new Dictionary<string, (string State, string Where)>();
+            try
+            {
+                var w = reader.Read();
+                lines["я"] = (w.MyBuffs is { } mine ? $"[{string.Join(",", mine)}]" : "не прочитались", $"{w.Host.Position}");
+                foreach (var m in w.Party.Members.Where(m => m.Wid != w.Host.Wid))
+                    lines[m.Name] = w.Players.FirstOrDefault(p => p.Wid == m.Wid) is not { } seen ? ("не вижу", "")
+                        : (seen.Buffs is { } theirs ? $"[{string.Join(",", theirs)}]" : "не прочитались", $"{seen.Offset.Direct:0.0} м");
+            }
+            catch (Exception e) when (e is MemoryAccessException or WorldNotReadyException)
+            {
+                lines["я"] = ("мир не читается", "");
+            }
+            foreach (var line in lines.Where(l => !last.TryGetValue(l.Key, out var was) || was != l.Value.State))
+                Console.WriteLine($"{DateTime.Now:HH:mm:ss.f} {line.Key}: {last[line.Key] = line.Value.State} {line.Value.Where}");
+            Thread.Sleep(100);
+        }
         return 0;
     }
 

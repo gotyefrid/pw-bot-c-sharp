@@ -32,10 +32,11 @@ public sealed class BotSettings
     private WalkSettings _walk = new();
     private PartyHealSettings _partyHeal = new();
     private DevelopSettings _develop = new();
+    private BuffSettings _buffs = new();
 
     public BotSettings()
     {
-        foreach (var part in new SettingsPart[] { _target, _combat, _loot, _potions, _meditation, _pet, _route, _clicker, _quests, _expDrain, _repair, _follow, _walk, _partyHeal, _develop })
+        foreach (var part in new SettingsPart[] { _target, _combat, _loot, _potions, _meditation, _pet, _route, _clicker, _quests, _expDrain, _repair, _follow, _walk, _partyHeal, _develop, _buffs })
             part.PropertyChanged += PartChanged;
     }
 
@@ -80,6 +81,7 @@ public sealed class BotSettings
 
     /// <summary>Лечение и воскрешение участников пати (лекарь: жрец, мистик).</summary>
     public PartyHealSettings PartyHeal { get => _partyHeal; set => Part(ref _partyHeal, value); }
+    public BuffSettings Buffs { get => _buffs; set => Part(ref _buffs, value); }
 
     /// <summary>Развитие персонажа: очки характеристик и скиллы.</summary>
     public DevelopSettings Develop { get => _develop; set => Part(ref _develop, value); }
@@ -194,6 +196,10 @@ public sealed class BotSettings
         Develop.Migrate();
         Develop.SkillLimits = SkillLimit.Clean(Develop.SkillLimits);
         PartyHeal.Rows = HealRow.Clean(PartyHeal.Rows);
+        Buffs ??= new();
+        Buffs.Rows = BuffRow.Clean(Buffs.Rows);
+        Buffs.ManaFloor = Clamp(Buffs.ManaFloor, 0, 100);
+        Buffs.PartyRadius = Clamp(Buffs.PartyRadius, 5, 60);
 
         Target.MobNames = MobNameFilter.Clean(Target.MobNames);
         Target.MobTimeoutSeconds = Clamp(Target.MobTimeoutSeconds, 10, 3600);
@@ -1035,6 +1041,76 @@ public sealed class HealRow
         => (rows ?? []).Where(r => r is not null && r.SkillId > 0)
             .Select(r => new HealRow { SkillId = r!.SkillId, SkillName = r.SkillName?.Trim() ?? "", Below = Math.Max(1, Math.Min(100, r.Below)), Enabled = r.Enabled })
             .ToList();
+}
+
+/// <summary>
+/// Бафы на себе и на пати: бот смотрит значки и накладывает, чего нет (<see cref="Brain.PartyBuffs"/>). Строки — по одной на скилл.
+/// </summary>
+public sealed class BuffSettings : SettingsPart
+{
+    private bool _enabled;
+    /// <summary>Держать бафы строками <see cref="Rows"/>.</summary>
+    public bool Enabled { get => _enabled; set => Set(ref _enabled, value); }
+
+    private bool _inCombat;
+    /// <summary>Бафать и в бою (подход к мобу и каст боя не прерываются); нет — ждать конца боя.</summary>
+    public bool InCombat { get => _inCombat; set => Set(ref _inCombat, value); }
+
+    private int _manaFloor = 20;
+    /// <summary>Не бафать, когда MP ниже стольких процентов.</summary>
+    public int ManaFloor { get => _manaFloor; set => Set(ref _manaFloor, value); }
+
+    private int _partyRadius = 25;
+    /// <summary>Кто из пати «рядом»: не дальше стольких метров от персонажа (с высотой). Одно на все бафы.</summary>
+    public int PartyRadius { get => _partyRadius; set => Set(ref _partyRadius, value); }
+
+    private List<BuffRow> _rows = [];
+    public List<BuffRow> Rows { get => _rows; set => Set(ref _rows, value); }
+}
+
+/// <summary>Кому баф. Названия — в файле настроек: не переименовывать.</summary>
+public enum BuffWhere
+{
+    /// <summary>Только себе.</summary>
+    Self,
+    /// <summary>Скилл по области: один каст — себе и всем рядом.</summary>
+    Party,
+    /// <summary>Скилл на цель: по касту себе и каждому рядом.</summary>
+    Each,
+}
+
+/// <summary>Строка бафа: скилл <see cref="SkillId"/>, по значку <see cref="Buff"/> видно, что баф есть.</summary>
+public sealed class BuffRow
+{
+    public int SkillId { get; set; }
+
+    /// <summary>Название скилла, запомненное при выборе: для окна и лога, когда перс не в игре.</summary>
+    public string SkillName { get; set; } = "";
+
+    /// <summary>Номер значка бафа; 0 — не знаем: бот кастует раз на себя и запоминает новый значок.</summary>
+    public int Buff { get; set; }
+    public string BuffName { get; set; } = "";
+
+    public BuffWhere Where { get; set; }
+
+    /// <summary>Выключенная строка пропускается.</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>«Аура стали» — по запомненному названию; названия нет — «скилл 115».</summary>
+    [Newtonsoft.Json.JsonIgnore]
+    public string Title => SkillName.Length > 0 ? $"«{SkillName}»" : $"скилл {SkillId}";
+
+    public BuffRow Copy() => (BuffRow)MemberwiseClone();
+
+    /// <summary>Без пустых строк и повторов скилла (остаётся первая).</summary>
+    public static List<BuffRow> Clean(IEnumerable<BuffRow?>? rows)
+        => (rows ?? []).Where(r => r is not null && r.SkillId > 0).GroupBy(r => r!.SkillId).Select(g => g.First()!.Copy())
+            .Select(r =>
+            {
+                (r.SkillName, r.BuffName, r.Buff) = (r.SkillName?.Trim() ?? "", r.BuffName?.Trim() ?? "", Math.Max(0, r.Buff));
+                r.Where = Enum.IsDefined(typeof(BuffWhere), r.Where) ? r.Where : BuffWhere.Self;
+                return r;
+            }).ToList();
 }
 
 public sealed class PotionSettings : SettingsPart
