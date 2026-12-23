@@ -41,6 +41,9 @@ internal static class ActCommands
           act npc-bank          открыть банк у банкира, стоя рядом с ним (разговор не нужен)
           act hello-test [имя] [--stop] [--run МС]  опыт: «привет» NPC отсюда — открылось ли окно и через сколько мс, дальность;
                                 --stop — сразу перед ним «стоять»; --run — сначала бежать к NPC столько мс
+          act buff-test СКИЛЛ [--on НИК] [--run dx dy dh МС] [--pause МС]  опыт: скилл-баф пакетом — стоя, в полёте, в воде, на ходу; --run —
+                                сначала двигаться туда столько мс, --pause — «стоять» и подождать столько мс (без него — на ходу); печатает,
+                                когда начался каст, пошла перезарядка и у кого из пати какие значки появились
           act packet HEX        опыт: пакет серверу как есть (команда 2 байта + данные, little-endian), без проверок
           act npc-back           закрыть окно разговора с NPC, как кнопкой «Назад» (разговор сервер помнит)
           act npc-choose НОМЕР   ответить вариантом окна NPC (с 1, как в ui) — и на задание-сообщение без NPC рядом
@@ -146,6 +149,70 @@ internal static class ActCommands
 
         Console.WriteLine($"❌ окно не открылось за 3 с; {Where(w)}");
         return 4;
+    }
+
+    // Опыт: проходит ли каст бафа отсюда (воздух, вода, на ходу, сразу после «стоять») и через сколько мс виден значок
+    private static int BuffTest(WorldReader reader, GameCaller caller, string[] args)
+    {
+        var w = reader.Read();
+        string? After(string key, int n = 1) => Array.IndexOf(args, key) is var at and >= 0 && at + n < args.Length ? args[at + n] : null;
+        float Number(string? text) => float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var f) ? f : 0;
+        if (args.Length == 0 || !int.TryParse(args[0], out var skill) || w.Skill(skill) is not { } known)
+        {
+            Console.WriteLine("❌ нужно: act buff-test СКИЛЛ — выученный");
+            return 2;
+        }
+        var nick = After("--on");
+        var mate = nick is null ? null : w.Party.Members.FirstOrDefault(m => m.Name.Equals(nick, StringComparison.OrdinalIgnoreCase));
+        if (nick is not null && mate is null)
+        {
+            Console.WriteLine($"❌ в пати нет «{nick}»");
+            return 2;
+        }
+
+        // Движение — в среде перса: в воздухе лететь, в воде плыть, на земле бежать
+        CallResult Move(WorldState s, Position to) => s.Host.Flying == true || s.Host.InWater == true ? caller.FlyTo(to) : caller.MoveTo(to);
+        string Where(WorldState s) => $"{(s.Host.Flying == true ? "в воздухе" : s.Host.InWater == true ? "в воде" : "на земле")} {s.Host.Position}";
+        Dictionary<string, IReadOnlyList<int>?> Icons(WorldState s) => s.Party.Members.Where(m => m.Wid != s.Host.Wid)
+            .ToDictionary(m => m.Name, m => s.Players.FirstOrDefault(p => p.Wid == m.Wid)?.Buffs).Concat([new("я", s.MyBuffs)]).ToDictionary(p => p.Key, p => p.Value);
+
+        Console.WriteLine($"{known.Name}: {Where(w)}, MP {w.Host.Mp}, перезарядка {known.CooldownLeftMs} мс");
+        if (After("--run", 4) is { } run)
+        {
+            var p = w.Host.Position;
+            Console.WriteLine($"Двигаюсь {run} мс: {Move(w, new Position(p.X + Number(After("--run")), p.Height + Number(After("--run", 3)), p.Y + Number(After("--run", 2)))).Details}");
+            Thread.Sleep((int)Number(run));
+            w = reader.Read();
+            if (After("--pause") is { } pause)
+            {
+                Console.WriteLine($"Стоять: {Move(w, w.Host.Position).Details}, жду {pause} мс");
+                Thread.Sleep((int)Number(pause));
+            }
+            w = reader.Read();
+        }
+
+        var icons = Icons(w);
+        var watch = Stopwatch.StartNew();
+        Console.WriteLine($"Каст из {Where(w)}: {caller.CastSkill(skill, mate?.Wid ?? 0).Details}");
+        var from = w.Host.Position;
+        var (casting, cooling, mp) = (w.Host.IsCasting, false, w.Host.Mp);
+        while (watch.Elapsed < TimeSpan.FromSeconds(3.5))
+        {
+            Thread.Sleep(50);
+            var s = reader.Read();
+            var ms = watch.ElapsedMilliseconds;
+            if (s.Host.IsCasting != casting)
+                Console.WriteLine($"  {ms,5} мс  каст {((casting = s.Host.IsCasting) ? "начался" : "кончился")}, сдвиг {s.Host.Position.DistanceTo(from):0.0} м");
+            if (!cooling && s.Skill(skill) is { IsReady: false })
+                Console.WriteLine($"  {ms,5} мс  {((cooling = true) ? "пошла перезарядка" : "")}, MP {mp} → {s.Host.Mp}");
+            var now = Icons(s);
+            foreach (var pair in now.Where(n => icons.TryGetValue(n.Key, out var was) && !(was ?? []).SequenceEqual(n.Value ?? [])))
+                Console.WriteLine($"  {ms,5} мс  значки {pair.Key}: {string.Join(",", icons[pair.Key] ?? [])} → {(pair.Value is null ? "не вижу" : string.Join(",", pair.Value))}");
+            icons = now;
+            w = s;
+        }
+        Console.WriteLine($"{(cooling ? "✅ каст прошёл" : "❌ каст не прошёл")}; {Where(w)}, MP {w.Host.Mp}");
+        return cooling ? 0 : 4;
     }
 
     // Опыт: пакет серверу байтами, одной строкой hex (act packet 0600…): подбор 06, копание 36, бросить деньги 14 — без подхода игры
@@ -291,6 +358,8 @@ internal static class ActCommands
             return Whisper(calls.Caller, rest);
         if (name == "hello-test")
             return HelloTest(reader, calls.Caller, rest);
+        if (name == "buff-test")
+            return BuffTest(reader, calls.Caller, rest);
         if (name == "packet")
             return Packet(calls.Caller, rest);
         if (name == "bag-merge")
