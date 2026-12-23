@@ -27,7 +27,7 @@ public sealed class PortalJumpTests
     private readonly List<LogEntry> _log = [];
     private readonly Walker _walker = new();
     private readonly BotSettings _settings = new();
-    private readonly ClassSkills _skills = new() { TownPortal = Portal, Heal = [new HealDefault { Skill = Heal, Below = 50 }] };
+    private readonly ClassSkills _skills = new() { TownPortal = Portal, Heal = [new HealDefault { Skill = Heal, Below = 50 }], Revive = [18] };
     private readonly List<TeleportMaster> _masters = [];
     private Position? _town = Town;
     private readonly BrainContext _context;
@@ -345,19 +345,17 @@ public sealed class PortalJumpTests
     }
 
     [Fact]
-    public void HealAndBuff_DoNotBreakPreparation()
+    public void Buff_DoesNotBreakPreparation()
     {
         _world.AddSkill(300);
         _world.MyBuffs = [];
         _settings.Buffs.Enabled = true;
         _settings.Buffs.Rows = [new BuffRow { SkillId = 300, SkillName = "Аура", Buff = 9, Where = BuffWhere.Self }];
-        // Баф сначала на месте — начинаем перенос; потом спал, и участник ранен
+        // Баф сначала на месте — начинаем перенос; потом спал
         _world.MyBuffs = [9];
-        Mate(1000);
         Begin();
         var before = _actions.Calls.Count;
         _world.MyBuffs = [];
-        Mate(300);
         Tick(9);
 
         // Ни каста, ни шага, ни отмены: стоим до конца
@@ -366,6 +364,30 @@ public sealed class PortalJumpTests
         Land(Town);
         Tick(5);
         Assert.Contains(_actions.Calls.Skip(before), c => c.StartsWith("cast"));
+    }
+
+    [Theory]
+    [InlineData(50, "cast 115 200")]
+    [InlineData(0, "cast 18 200")]
+    public void MateNeedsHealer_JumpCancelled_Cast(int hp, string cast)
+    {
+        _world.AddSkill(18);
+        Mate(1000);
+        Begin();
+        _world.CastingSkillId = Portal;
+        Tick(1);
+        Mate(hp);
+        Tick();
+        Assert.Contains("cancel", _actions.Calls);
+
+        _world.CastingSkillId = 0;
+        Tick();
+        _world.TargetWid = 0x200;
+        Tick(1);
+        Assert.Contains(cast, _actions.Calls);
+        // Сами бросили — не неудача
+        Tick(25);
+        Assert.False(Warned("портал"));
     }
 
     private const uint ScrollTid = 2100;
