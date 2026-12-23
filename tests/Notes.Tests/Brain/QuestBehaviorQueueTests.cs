@@ -485,6 +485,20 @@ public class QuestBehaviorQueueTests
         Assert.Null(_queue.Asked(_world.Name, 77));
     }
 
+    // Потрачено не столько, сколько стоит (игрок купил что-то сам) — это не «сделано»
+    [Fact]
+    public void Other_spending_is_not_a_paid_instant_quest()
+    {
+        AddTrip();
+        AskTrip();
+        _world.Money -= 30000;
+        for (var i = 0; i < 10; i++)
+            Tick(1);
+
+        Assert.Equal(1, Trips);
+        Assert.True(_queue.IsStuck(77, _world.Time));
+    }
+
     // Мелькнуло в журнале (во время разговора) и пропало — сделано сразу, без ожидания
     [Fact]
     public void Paid_instant_quest_seen_in_journal_is_done_when_gone()

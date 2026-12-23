@@ -1590,7 +1590,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     // Выполнилось при взятии: сняли плату или пришла награда
     private bool Paid(BrainContext c, int task)
         => Card(task) is { DoneByTaking: true } card
-           && (card.NeedMoney is > 0 and var price && _dealBefore.Money is { } before && c.World.Host.Money is { } now && before - now >= price
+           && (card.NeedMoney is > 0 and var price && _dealBefore.Money is { } before && c.World.Host.Money is { } now && before - now == price
                || RewardsHave(c, task) > _dealBefore.Rewards);
 
     private int RewardsHave(BrainContext c, int task)
