@@ -153,7 +153,7 @@ public static class BotModes
         var solo = guide.Gate.Limited;
         var quests = solo ? new QuestBehavior(guide) : new QuestBehavior(guide, team, groups);
         string GroupOf(BrainContext c) => solo ? "" : groups.GroupOf(c.World.Host.Name);
-        var revival = new Revival(leaders, c => GroupOf(c) is { Length: > 0 } group ? groups.ReviveWaitOf(group) : TimeSpan.Zero);
+        var revival = new Revival(leaders, team, c => GroupOf(c) is { Length: > 0 } group ? groups.ReviveWaitOf(group) : TimeSpan.Zero);
         // Лечить пати — только в группе, когда в заданиях двое и больше (механика общая, включается режимом)
         var heal = new PartyHealBehavior(leaders, c => GroupOf(c) is { Length: > 0 } group
                                                        && team.Of(groups.Members(group).Select(m => m.Nick), c.Now).Count >= 2);

@@ -36,11 +36,11 @@ public sealed record DeathRecord(int? ExpBefore, int? ExpAfter, double? PercentB
 /// табло); да — так и делаем, без паузы и полёта на место.</param>
 /// <param name="revival">Там, где режим разрешил (задания в группе, <paramref name="reviveOnly"/>): прежде города — дать лекарю пати
 /// воскресить. Воскрешают (игра предлагает) — принять; кто-то воскрешает (<see cref="Brain.Revival.Who"/>) — ждать до
-/// <see cref="Brain.Revival.Wait"/>; некому <see cref="NoReviver"/> после смерти, он пропал или время вышло — город. Нет — сразу город.</param>
+/// <see cref="Brain.Revival.Wait"/>; точно некому (<see cref="Brain.Revival.Nobody"/>), никто не взялся за <see cref="NoReviver"/>, он пропал или время вышло — город. Нет — сразу город.</param>
 public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null, Func<BrainContext, bool>? reviveOnly = null,
     Revival? revival = null) : IDeathBehavior
 {
-    /// <summary>Столько после смерти ждём, что кто-то возьмётся воскрешать; никого — встаём в городе.</summary>
+    /// <summary>Столько после смерти ждём, что кто-то возьмётся воскрешать, если про кого-то в пати не знаем; никого — встаём в городе.</summary>
     public static readonly TimeSpan NoReviver = TimeSpan.FromSeconds(3);
 
     /// <summary>Принять воскрешение: столько ждём, что перс ожил, до следующей попытки.</summary>
@@ -212,7 +212,7 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null, 
         var who = revival!.Who(c);
         var waited = c.Now - _diedAt;
         var total = _waitUntil!.Value - _diedAt;
-        if (c.Now < _waitUntil && (who is not null || _reviver is null && waited < NoReviver))
+        if (c.Now < _waitUntil && (who is not null || _reviver is null && waited < NoReviver && !revival.Nobody(c)))
         {
             if (who is not null && who != _reviver)
                 c.Log.Info($"Воскрешать будет {who} — жду (до {total.TotalSeconds:0} с)");
@@ -225,7 +225,7 @@ public sealed class DeathReturnBehavior(Func<BrainContext, Spot?>? home = null, 
             : c.Now >= _waitUntil ? $"{_reviver ?? "Никто"} не воскресил за {total.TotalSeconds:0} с — встаю в ближнем городе"
             : _reviver is not null ? $"{_reviver} больше не воскрешает — встаю в ближнем городе"
             : "Воскресить некому — встаю в ближнем городе");
-        (_toTown, _onSpot, _reviveAt) = (true, false, c.Now);
+        (_toTown, _onSpot) = (true, false);
         return false;
     }
 

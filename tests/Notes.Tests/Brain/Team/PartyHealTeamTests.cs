@@ -50,12 +50,13 @@ public class PartyHealTeamTests
 
     private static QuestInfo KillMoths() => new(1204, "Мотыльки", 0, QuestGoals.Kill, Elder, [new QuestTarget(Moth, 10, 3)], []);
 
-    private Member Add(string nick, uint wid, Position at, bool healer = false)
+    private Member Add(string nick, uint wid, Position at, bool healer = false, bool revives = true)
     {
         var world = new FakeWorld { Name = nick, Wid = wid, Position = at, Hp = 1000, MaxHp = 1000, Quests = [KillMoths()], AvailableQuests = [] };
         var actions = new FakeActions();
         var settings = new BotSettings();
         settings.Pet.Enabled = false;
+        settings.PartyHeal.Revive = revives;
         settings.Potions.UseHp = false;
         settings.Potions.MpPercent = 0;
         world.AddSkill(settings.Combat.AttackSkillId);
@@ -177,6 +178,22 @@ public class PartyHealTeamTests
             Round();
         Assert.True(beta.Logged("Воскрешён на месте — дальше ведут задания"));
         Assert.DoesNotContain("revive-town", beta.Actions.Calls);
+    }
+
+    // «Воскрешать» у лекаря выключено — погибший это знает с табло заданий и не ждёт
+    [Fact]
+    public void HealerSwitchedOff_TheDeadGoesToTownAtOnce()
+    {
+        Add("Альфа", 0x100, new Position(50, 0, 0), healer: true, revives: false);
+        var beta = Add("Бета", 0x200, new Position(60, 0, 0));
+        Add("Гамма", 0x300, new Position(52, 0, 0));
+        Round();
+        beta.World.Hp = 0;
+
+        for (var i = 0; i < 6; i++)
+            Round();
+
+        Assert.Contains("revive-town", beta.Actions.Calls);
     }
 
     [Fact]

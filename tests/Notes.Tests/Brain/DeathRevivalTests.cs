@@ -4,6 +4,7 @@ using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain;
 using Notes.Core.Brain.Follow;
+using Notes.Core.Brain.Team;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
@@ -21,10 +22,12 @@ public class DeathRevivalTests
 {
     private const int Prayer = 18;
     private const uint PriestWid = 0x200;
+    private static readonly MapInfo World = new(1, "world", null), Dungeon = new(8, "a08", null);
 
     private readonly FakeWorld _world = new() { Name = "Гамма", Wid = 0x300, Position = new Position(50, 0, 0) };
     private readonly FakeActions _actions = new();
     private readonly LeaderBoard _leaders = new();
+    private readonly TeamBoard _team = new();
     private readonly List<LogEntry> _log = [];
     private TimeSpan _wait = TimeSpan.FromSeconds(60);
     private bool _inGroup = true;
@@ -44,7 +47,7 @@ public class DeathRevivalTests
                 return _brain;
             var context = new BrainContext(new ActionRunner(new GameControl(_actions), NullLogger.Instance), new ClassSkills { Revive = [Prayer] },
                 new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), new Random(1)) { Settings = new BotSettings() };
-            var afterDeath = new DeathReturnBehavior(reviveOnly: _ => _inGroup, revival: new Revival(_leaders, _ => _wait));
+            var afterDeath = new DeathReturnBehavior(reviveOnly: _ => _inGroup, revival: new Revival(_leaders, _team, _ => _wait));
             _brain = new BotBrain(context, [afterDeath], afterDeath);
             _brain.StopRequested += reason => _stop = reason;
             return _brain;
@@ -52,14 +55,19 @@ public class DeathRevivalTests
     }
 
     // Жрец в пати и на табло окна: живой, скилл воскрешения выучен, рядом
-    private void PriestNear(bool alive = true, float distance = 20)
+    private void PriestNear(bool alive = true, float distance = 20, bool? revives = null, bool knows = true, MapInfo? map = null)
     {
         _world.Party = new PartyInfo(_world.Wid, [new PartyMember(_world.Wid, "", 10, 0, 500, 0, 500, null),
             new PartyMember(PriestWid, "Бета", 10, 400, 500, 300, 500, new Position(50 + distance, 0, 0))]);
         var priest = new FakeWorld { Name = "Бета", Wid = PriestWid, Position = new Position(50 + distance, 0, 0), Hp = alive ? 400 : 0 };
         priest.Wait((_world.Time - priest.Time).TotalSeconds);
-        priest.AddSkill(Prayer);
-        _leaders.Publish(priest.Snapshot());
+        priest.AddSkill(knows ? Prayer : 1);
+        priest.Map = map;
+        var w = priest.Snapshot();
+        _leaders.Publish(w);
+        // Бот жреца в заданиях: воскрешает он или нет; null — бота нет
+        if (revives is not null)
+            _team.Publish(new QuestFacts("Бета", _world.Time, 10, null, w.Host.Position, alive, [], [], new Dictionary<int, uint>(), [], null) { Revives = revives });
     }
 
     private void Tick(double seconds = 0.5) => Brain.Tick(_world.Wait(seconds).Snapshot());
@@ -170,6 +178,50 @@ public class DeathRevivalTests
             Tick();
         }
         Assert.Contains("revive-town", _actions.Calls);
+    }
+
+    // Точно некому — в город сразу (2 с — пока появится окно смерти), а не через 3 с и не через 60
+    [Theory]
+    [InlineData("выключено")]
+    [InlineData("мёртв")]
+    [InlineData("далеко")]
+    [InlineData("не выучен")]
+    [InlineData("другая карта")]
+    public void PriestCannot_TownAtOnce(string why)
+    {
+        _world.Map = World;
+        Die();
+        for (var i = 0; i < 6; i++)
+        {
+            PriestNear(alive: why != "мёртв", distance: why == "далеко" ? Revival.Range + 10 : 20, revives: why != "выключено", knows: why != "не выучен",
+                map: why == "другая карта" ? Dungeon : World);
+            Tick();
+            if (i < 3)
+                Assert.DoesNotContain("revive-town", _actions.Calls);
+        }
+        Assert.Contains("revive-town", _actions.Calls);
+        Assert.True(Logged("Воскресить некому — встаю в ближнем городе"));
+    }
+
+    // Обещал и ждём, а он погиб или выключил «Воскрешать»: обещание на табло ещё живо, но больше не ждём
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void PriestStopsReviving_WhileWaited_TownAtOnce(bool alive, bool revives)
+    {
+        Die();
+        for (var i = 0; i < 10; i++)
+        {
+            _leaders.PromiseRevive("Бета", "Гамма", _world.Time);
+            PriestNear(revives: true);
+            Tick();
+        }
+        Assert.DoesNotContain("revive-town", _actions.Calls);
+
+        PriestNear(alive, revives: revives);
+        Tick();
+        Assert.Contains("revive-town", _actions.Calls);
+        Assert.True(Logged("Бета больше не воскрешает — встаю в ближнем городе"));
     }
 
     [Theory]

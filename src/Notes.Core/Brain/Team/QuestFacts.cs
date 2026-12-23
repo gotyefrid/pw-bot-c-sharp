@@ -88,6 +88,9 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// <summary>Дерётся (у боя идёт бой): ведущий охоты не уходит от него искать дальше.</summary>
     public bool Fighting { get; init; }
 
+    /// <summary>Его бот воскрешает погибших («Воскрешать» включено); null — не знаем (прикидка без бота).</summary>
+    public bool? Revives { get; init; }
+
     /// <summary>По очереди сдаёт всё готовое (набралось 5, <see cref="QuestPlan.Flushing"/>): группа идёт сдавать.</summary>
     public bool Flushing { get; init; }
 
