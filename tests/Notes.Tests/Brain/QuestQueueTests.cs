@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Brain;
 using Notes.Core.Control;
+using Notes.Core.World;
 using Xunit;
 
 namespace Notes.Tests.Brain;
@@ -51,6 +52,28 @@ public class QuestQueueTests
 
         Assert.Equal([10, 3], Rows);
         Assert.Contains("убраны строки: «2»", done);
+    }
+
+    // Цепочка 31 → 32 другого класса, чем персонаж страницы: звенья строки — по всем участникам, иначе «Повторить», «Сделать первым»
+    // и «уже в очереди» второе звено не видят
+    [Fact]
+    public void Group_links_are_of_all_members()
+    {
+        var now = new DateTime(2026, 12, 22, 12, 0, 0, DateTimeKind.Utc);
+        var chains = new QuestChains([new QuestLink(31, 0, [], 0, [4]), new QuestLink(32, 0, [31], 0, [4])]);
+        var links = QuestQueue.LinksOf(chains, [(3, new HashSet<int>()), (4, new HashSet<int>())]);
+        Assert.Contains("2 звена", _queue.Add(31, true, links, Title));
+        _queue.Add(10, false, links, Title);
+
+        Assert.Contains("строка 1", Assert.Throws<ControlException>(() => _queue.Add(32, false, links, Title)).Message);
+        _queue.MarkStuck(32, "не дойти", now);
+        _queue.Retry(31, links, Title);
+        Assert.False(_queue.IsStuck(32, now));
+        _queue.MarkStuck(32, "не дойти", now);
+        _queue.Move(10, 31, links, Title);
+        _queue.MakeFirst(32, false, links, Title);
+        Assert.Equal([31, 10], Rows);
+        Assert.False(_queue.IsStuck(32, now));
     }
 
     [Fact]

@@ -336,6 +336,13 @@ public sealed class QuestQueue
         => row => row.Chain && chains is not null ? chains.Path(row.Id, cls, chosen).Links : [row.Id];
 
     /// <summary>
+    /// Звенья строки у группы: у классового задания цепочка у каждого класса своя — все вместе, сначала первого из
+    /// <paramref name="members"/> (персонаж страницы).
+    /// </summary>
+    public static Func<QuestQueueRow, IReadOnlyList<int>> LinksOf(QuestChains? chains, IReadOnlyList<(int? Class, ICollection<int> Chosen)> members)
+        => row => members.SelectMany(m => LinksOf(chains, m.Class, m.Chosen)(row)).Distinct().ToList();
+
+    /// <summary>
     /// Звенья строки «только это» в группе: предыдущие задания по цепочке и само оно (отставшего, у кого их нет, дотягивают через них);
     /// в цепочке его нет — только оно.
     /// </summary>

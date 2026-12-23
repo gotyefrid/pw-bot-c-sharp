@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Notes.Core.Settings;
@@ -6,6 +7,7 @@ using Newtonsoft.Json.Linq;
 using Notes.Core.Brain;
 using Notes.Core.Control;
 using Notes.Core.Logging;
+using Notes.Core.World;
 
 namespace Notes.App.Quests;
 
@@ -27,9 +29,6 @@ internal static class QuestQueueCommands
         var asked = (string?)(request["do"] as JValue) == "add" && (bool?)(request["chain"] as JValue) != false;
         if (asked && chains is null && conn?.ChainsKnown == true)
             throw new ControlException("Цепочки заданий ещё читаются — повторите через пару секунд");
-        // Сделанный выбор — сданные вместе с взятыми
-        var chosen = (world?.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id).Concat((world?.Quests ?? []).Select(q => q.Id)).ToHashSet();
-        var links = QuestQueue.LinksOf(chains, world?.Host.Class, chosen);
         string Title(int id) => conn?.QuestCard(id)?.Quest is { } q ? QuestPlanner.Title(q) : $"задание {id}";
 
         // Есть в игре: карточка или полная таблица (задания, которые выдаёт сервер, карточкой по номеру не находятся)
@@ -41,6 +40,10 @@ internal static class QuestQueueCommands
             .Select(t => (Nick: t.CharacterNick ?? "", Conn: t.Connection, World: t.Connection?.LastWorld,
                 Rules: new QuestSettings { SkipNames = t.Settings.Quests.SkipNames.ToList() }))
             .Where(m => m.Nick.Length > 0 && m.Conn is not null && m.World?.Quests is not null).ToList();
+        // Звенья строк — у группы всех участников; сделанный выбор — сданные вместе с взятыми
+        static (int? Class, ICollection<int> Chosen) Side(WorldState? w)
+            => (w?.Host.Class, (w?.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id).Concat((w?.Quests ?? []).Select(q => q.Id)).ToHashSet());
+        var links = QuestQueue.LinksOf(chains, members.Select(m => m.World).Where(w => w != world).Prepend(world).Select(Side).ToList());
         var scope = group != 0 ? Notes.Core.Brain.Team.TeamScopes.Valid(tab.GroupService.Book.ById(group)?.Scope ?? default) : default;
 
         // «Собрать автоматически»: план по взятым и «Доступным» игры (из потока окна игру не зовём) — в фоне, окно не замирает; строки
