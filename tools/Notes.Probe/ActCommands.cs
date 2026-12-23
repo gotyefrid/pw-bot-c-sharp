@@ -196,11 +196,14 @@ internal static class ActCommands
         Console.WriteLine($"Каст из {Where(w)}: {caller.CastSkill(skill, mate?.Wid ?? 0).Details}");
         var from = w.Host.Position;
         var (casting, cooling, mp) = (w.Host.IsCasting, false, w.Host.Mp);
-        while (watch.Elapsed < TimeSpan.FromSeconds(3.5))
+        var state = "";
+        while (watch.Elapsed < TimeSpan.FromSeconds(7))
         {
             Thread.Sleep(50);
             var s = reader.Read();
             var ms = watch.ElapsedMilliseconds;
+            if ($"мана {s.Host.Mp}, кастуется {s.Host.CastingSkillId?.ToString() ?? "?"}, состояние {s.Host.Status}" is var seen && seen != state)
+                Console.WriteLine($"  {ms,5} мс  {state = seen}");
             if (s.Host.IsCasting != casting)
                 Console.WriteLine($"  {ms,5} мс  каст {((casting = s.Host.IsCasting) ? "начался" : "кончился")}, сдвиг {s.Host.Position.DistanceTo(from):0.0} м");
             if (!cooling && s.Skill(skill) is { IsReady: false })
