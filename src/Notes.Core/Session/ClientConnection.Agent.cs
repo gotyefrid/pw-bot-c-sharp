@@ -212,7 +212,10 @@ public sealed partial class ClientConnection
         lock (_guideGate)
             if (_byJournal.TryGetValue(id, out var known))
                 return known;
-        var by = Brain.QuestQueue.ByJournal(QuestCard(id));
+        // Карточки ещё нет (игра грузится) — не запоминаем: иначе повторяемое навсегда «сдано»
+        if (QuestCard(id) is not { } card)
+            return false;
+        var by = Brain.QuestQueue.ByJournal(card);
         lock (_guideGate)
             _byJournal[id] = by;
         return by;
@@ -299,32 +302,41 @@ public sealed partial class ClientConnection
     /// <summary>На этом сервере есть полная таблица заданий — цепочки читаются (<see cref="Chains"/>).</summary>
     public bool ChainsKnown => _profile.Quests.Table != 0;
 
-    // Цепочки заданий: читаются раз, в фоне (десятки тысяч записей); не прочитались (экран входа, игра грузит таблицу) — снова не чаще
-    // ChainsRetry: меньше, чем бот ждёт с «делать нечего», прежде чем встать
-    private System.Threading.Tasks.Task<QuestChains?>? _chains;
-    private DateTime _chainsStarted;
-    private static readonly TimeSpan ChainsRetry = TimeSpan.FromSeconds(2);
+    private QuestChainsWatch? _chains;
 
     /// <summary>
-    /// Цепочки заданий по полной таблице игры (<see cref="World.QuestChains"/>); ещё читаются или на этом сервере их нет — null
-    /// (не прочиталось — читается заново, не чаще раза в 2 с).
+    /// Цепочки заданий по полной таблице игры (<see cref="World.QuestChains"/>); таблица ещё не готова (<see cref="QuestChainsWatch"/>)
+    /// или на этом сервере её нет (<see cref="ChainsKnown"/>) — null.
     /// </summary>
     public QuestChains? Chains()
     {
-        if (_profile.Quests.Table == 0)
+        if (!ChainsKnown)
             return null;
         lock (_guideGate)
         {
-            if (_chains is { IsCompleted: true } && (_chains.Status != System.Threading.Tasks.TaskStatus.RanToCompletion || _chains.Result is null)
-                && DateTime.UtcNow - _chainsStarted >= ChainsRetry)
-                _chains = null;
             if (_chains is null)
             {
-                _chainsStarted = DateTime.UtcNow;
-                _chains = System.Threading.Tasks.Task.Run(() => NewReader().ReadQuestLinks() is { Count: > 0 } links ? new QuestChains(links) : null);
+                var reader = NewReader();
+                _chains = new QuestChainsWatch(reader.QuestTableStamp, () => NewReader().ReadQuestLinks() is { Count: > 0 } links ? new QuestChains(links) : null,
+                    ForgetQuests, () => DateTime.UtcNow, load => System.Threading.Tasks.Task.Run(load));
             }
-            return _chains.Status == System.Threading.Tasks.TaskStatus.RanToCompletion ? _chains.Result : null;
         }
+        return _chains.Current();
+    }
+
+    // Таблица заданий стала другой (догрузилась, вход заново): посчитанное по прежней — по неполным карточкам — забыть
+    private void ForgetQuests()
+    {
+        lock (_guideGate)
+        {
+            _byJournal.Clear();
+            _where.Clear();
+        }
+        lock (_levels)
+            _levels.Clear();
+        lock (_namedLevels)
+            _namedLevels.Clear();
+        _log.Info("Список заданий игры прочитан");
     }
 
     // Ответ игры «можно взять» для страницы: по какому журналу, уровню и списку заданий спрашивали, ответ; идёт ли проверка

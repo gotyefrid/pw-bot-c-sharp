@@ -64,7 +64,7 @@ public class QuestBehaviorQueueTests
                     Card = id => _cards.TryGetValue(id, out var card) ? card : null,
                     Queue = _queue,
                     Orders = _orders,
-                    Chains = () => _chains,
+                    Chains = _chains is null ? null : () => _chains,
                     Prepared = _prepared,
                 }, land: FakeLand.Flat(), alert: _alerts.Add);
             _brain.StopRequested += reason => _stopped = reason;

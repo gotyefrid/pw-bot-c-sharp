@@ -32,7 +32,7 @@ public sealed record QueueFacts(QuestQueue Queue, QuestChains? Chains, int? Clas
     /// <summary>Задание в мире, но моб цели живёт и в другой локации — её название (<see cref="QuestWhere.Inside"/>): только для плашки.</summary>
     public Func<int, string?>? Inside { get; init; }
 
-    /// <summary>Цепочки ещё читаются (<see cref="Chains"/> — null, но на сервере они есть): строка-цепочка — не «сделано», даже если само задание сдано.</summary>
+    /// <summary>Список заданий игры ещё не готов (<see cref="Chains"/> — null, но на сервере они есть): «сделано» не говорим ни о какой строке.</summary>
     public bool ChainsReading { get; init; }
 
     /// <summary>Ступень культивации персонажа (<see cref="WorldState.Status"/>): код игры 14 — «никогда» или «подрастёт»; null — не прочитана.</summary>
@@ -323,8 +323,8 @@ public static class QueueJson
     // Состояние строки и почему — простыми словами
     private static (string Kind, string? Why) State(QueueFacts f, QuestQueueRow row, QuestChain? path, List<int> pending, string? cut, int index)
     {
-        if (pending.Count == 0 && row.Chain && f.ChainsReading)
-            return ("wait", "цепочка ещё читается");
+        if (pending.Count == 0 && f.ChainsReading)
+            return ("wait", "игра ещё грузит список заданий");
         if (pending.Count == 0)
             return path is { End: QuestChainEnd.Fork } fork ? ("wait", $"ждёт выбора: дальше {string.Join(" или ", fork.Branches.Select(id => Title(f, id)))} — добавьте ветку")
                 : cut is not null ? ("wait", $"дальше {cut} — добавьте его отдельной строкой")

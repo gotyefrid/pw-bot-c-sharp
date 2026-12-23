@@ -73,6 +73,11 @@ public sealed partial class QuestBehavior
     // Пока клиент перезаходит или грузит карту, журнал читается пустым (объекта заданий ещё нет) — несколько секунд, а сторож связи
     // ждёт разрыв 5 с, прежде чем остановить бота: «пропало» засчитываем с запасом
     private static readonly TimeSpan JournalGone = TimeSpan.FromSeconds(30);
+    // С какого времени список заданий игры не готов (вход в мир: цепочек и части карточек ещё нет); null — готов
+    private DateTime? _unreadSince;
+    private QuestChains? _chainsWas;
+    private const string Unread = Notes.Core.Brain.Team.QuestFacts.Unread;
+    private static readonly TimeSpan UnreadLimit = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan QueueIdleWait = TimeSpan.FromSeconds(5);
     // Автосбор группы ждёт сборы участников с запущенным ботом не дольше: потом собирает из тех, что есть
     private static readonly TimeSpan FillWait = TimeSpan.FromSeconds(30);
@@ -119,6 +124,15 @@ public sealed partial class QuestBehavior
         }
 
         var chains = _guide.Chains?.Invoke();
+        var unread = chains is null && _guide.Chains is not null;
+        _unreadSince = unread ? _unreadSince ?? c.Now : null;
+        // Таблица заданий прочитана (или перечитана) — посчитанное по неполным карточкам забыть
+        if (!ReferenceEquals(chains, _chainsWas))
+        {
+            _chainsWas = chains;
+            _byJournal.Clear();
+            _whereOf.Clear();
+        }
         var listed = w.QuestsDone?.Where(d => !d.Failed).Select(d => d.Id).ToHashSet();
         var done = listed?.Where(id => _donePrev.Contains(id) && chains?.Exists(id) != false && !ByJournal(id, false)).ToHashSet() ?? [];
         _donePrev = listed ?? [];
@@ -187,7 +201,7 @@ public sealed partial class QuestBehavior
                 held.Add(row.Id);
                 at[i] = (order.IndexOf(pending[0]), pending[0]);
             }
-            if (variants is not null && pending.Count > 0 && ClosedToday(c, PreparedOf(c, row.Id)!, pending, taken) is { } no)
+            if (!unread && variants is not null && pending.Count > 0 && ClosedToday(c, PreparedOf(c, row.Id)!, pending, taken) is { } no)
             {
                 // Вариант прошлого уровня в этот запуск сдан — строка сделана, хоть новый сегодня и не взять
                 queue.Complete(row, done: PreparedOf(c, row.Id)!.Ids.Any(_handed.ContainsKey));
@@ -195,8 +209,8 @@ public sealed partial class QuestBehavior
                 c.Log.Warning($"Очередь: {_closed.Last()}, строку закрываю (задание {pending[0]})");
                 continue;
             }
-            // Цепочки ещё читаются (вход в мир) — своих звеньев не знаю: строку держу, чтобы группа не закрыла её без меня
-            if (group.Length > 0 && row.Chain && chains is null && _guide.Chains is not null)
+            // Список заданий ещё не готов (вход в мир) — что у меня сделано, не знаю: строку держу, чтобы группа не закрыла её без меня
+            if (group.Length > 0 && unread)
                 held.Add(row.Id);
             if (pending.Count == 0 && !notes.ContainsKey(row.Id))
             {
@@ -211,7 +225,7 @@ public sealed partial class QuestBehavior
                 else if (fork is not null)
                     notes[row.Id] = $"{Notes.Core.Brain.Team.TeamPlanner.ForkWait}: дальше {string.Join(" или ", fork.Branches.Select(LinkTitle))}";
                 // Цепочки ещё читаются — по одному заданию строку не закрываем; в группе — пока в ней есть дело у другого участника
-                else if (!(row.Chain && chains is null && _guide.Chains is not null) && !order.Any(unsure.Contains) && !Mates(c, group, row.Id))
+                else if (!unread && !order.Any(unsure.Contains) && !Mates(c, group, row.Id))
                 {
                     queue.Complete(row);
                     c.Log.Info($"Очередь: {LinkTitle(row.Id)} — сделано");
@@ -315,10 +329,10 @@ public sealed partial class QuestBehavior
     {
         if (noList)
             return true;
-        // Карточки нет (задание выдаёт сервер) — тоже запоминаем: иначе поиск записи в памяти клиента на каждом ходу
-        if (!_byJournal.TryGetValue(id, out var by))
-            _byJournal[id] = by = QuestQueue.ByJournal(Card(id));
-        return by;
+        if (_byJournal.TryGetValue(id, out var by))
+            return by;
+        // Карточки ещё нет (игра грузится) — не запоминаем: иначе повторяемое до «Стоп» считалось бы сданным
+        return Card(id) is { } card && (_byJournal[id] = QuestQueue.ByJournal(card));
     }
 
     // Почему звено обрывает строку-цепочку: в «не брать» или в другой локации; null — не обрывает
@@ -484,6 +498,20 @@ public sealed partial class QuestBehavior
         }
     }
 
+    // Список заданий игры не готов: что сделано и что дальше, не знаю — стою, а не «делать нечего». В группе с готовыми участниками сюда не
+    // доходит: для них я выпавший с этой причиной (QuestFacts.Errand). Дольше UnreadLimit — стоп с причиной
+    private bool QueueUnread(BrainContext c)
+    {
+        Status = $"очередь: {Unread}";
+        if (c.Now - _unreadSince < UnreadLimit)
+            return false;
+        var text = $"Очередь: список заданий игры не готов уже {UnreadLimit.TotalMinutes:0} мин — перезапустите клиент и нажмите «Старт»";
+        if (_queueRun!.Group is { Length: > 0 } group && _team is not null)
+            return QueueEndGroup(c, group, text, tell: true);
+        c.Alarm("quest-queue-end", text);
+        return c.RequestStop(text);
+    }
+
     // По очереди делать нечего: застрявшее ждёт повтора по времени или взятое засчитается само — ждём; иначе стоп с итогом. Сразу
     // после сдачи следующее звено может ещё не прийти — стоп только после QueueIdleWait подряд
     private bool QueueIdle(BrainContext c, IReadOnlyList<QuestInfo> quests)
@@ -645,6 +673,7 @@ public sealed partial class QuestBehavior
         _journalSeen.Clear();
         _byJournal.Clear();
         _whereOf.Clear();
+        _unreadSince = null;
         _queueHadRows = false;
         _stuckMarked.Clear();
         _queueIdleSince = null;

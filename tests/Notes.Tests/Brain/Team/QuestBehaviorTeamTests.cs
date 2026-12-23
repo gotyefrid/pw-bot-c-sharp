@@ -36,6 +36,8 @@ public partial class QuestBehaviorTeamTests
     private GameMaps? _maps;
     // Цепочки заданий клиента; null — не читали
     private QuestChains? _chains;
+    // Свои цепочки участника (у других таблица ещё грузится)
+    private readonly Dictionary<string, Func<QuestChains?>> _chainsOf = [];
     // Карточки заданий вместо обычных; null — обычные
     private Func<int, QuestCard?>? _cardOf;
     // Водители персонажей (по нику) и ходят ли сами: true — перса двигает тест, false — сразу у цели
@@ -109,7 +111,7 @@ public partial class QuestBehaviorTeamTests
         {
             Card = id => _cardOf is not null ? _cardOf(id) : id == 1204 ? new QuestCard(KillMoths() with { GiverNpc = _queued ? Elder : 0 }) { Teamwork = _personal ? false : true, NeedPeriod = _cultivation }
                 : id == Prologue().Id ? new QuestCard(Prologue()) : null,
-            Chains = _chains is null ? null : () => _chains,
+            Chains = _chainsOf.TryGetValue(nick, out var own) ? own : _chains is null ? null : () => _chains,
             Queue = _queued ? new QuestQueue() : null,
             GroupQueue = _queued ? _queues.OfGroup : null,
             Mines = _mines is null ? null : () => _mines,
@@ -1236,6 +1238,98 @@ public partial class QuestBehaviorTeamTests
             Round();
 
         Assert.Equal([1204], Assert.Single(_team.Of(["Альфа"], alpha.World.Time)).Rows);
+    }
+
+    // Повторяемое задание «только это» когда-то сдано; карточка в первые ходы не читается (таблица грузится)
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Queue_Group_Repeatable_CardLate_HoldsRow(bool late)
+    {
+        var ready = !late;
+        _cardOf = id => ready && id == 1204 ? new QuestCard(KillMoths() with { GiverNpc = Elder }) { RecordsDone = true, CanRedo = true } : null;
+        _chains = new QuestChains([new QuestLink(1204, 0, [], 0, [])]);
+        var queue = GroupQueue();
+        queue.Add(1204, chain: false, r => [r.Id], n => $"задание {n}");
+        var full = _chains;
+        var alpha = Add("Альфа", 0x100, Spot, quest: false);
+        var beta = Add("Бета", 0x200, Spot);
+        beta.World.QuestsDone = [];
+        alpha.World.QuestsDone = [new QuestDone(1204, false)];
+        if (late) _chains = null;
+        for (var i = 0; i < 6; i++) Round();
+        ready = true;
+        _chains = full;
+        for (var i = 0; i < 40; i++) Round();
+        Assert.Contains(1204, _team.Of(["Альфа"], alpha.World.Time).Single().Rows);
+    }
+
+    // Цепочки читаются дольше 5 с: группа не должна встать
+    [Fact]
+    public void Queue_Group_LongLoad_NoStop()
+    {
+        _chains = new QuestChains([new QuestLink(1204, 0, [], 0, []), new QuestLink(1310, 0, [1204], 0, [])]);
+        var queue = GroupQueue();
+        queue.Add(1204, chain: true, QuestQueue.LinksOf(_chains, null, new HashSet<int>()), n => $"задание {n}");
+        var alpha = Add("Альфа", 0x100, Spot);
+        _chains = null;
+        Done(alpha, 1204);
+        for (var i = 0; i < 10; i++) Round(1);
+        Assert.True(_team.Stopped("1") is null, _team.Stopped("1") + " | " + string.Join(" / ", _alerts));
+    }
+
+    // Не готов никогда: без вечного ожидания — стоп с этой причиной, а не с «делать нечего»
+    [Fact]
+    public void Queue_Group_NeverLoaded_StopsWithReason()
+    {
+        var alpha = Unread("Альфа");
+        for (var i = 0; i < 130; i++)
+            Round(1);
+
+        Assert.Contains("список заданий игры не готов", _team.Stopped("1"));
+        Assert.Single(_alerts);
+    }
+
+    // У одного список не готов — для остальных он выпавший с этой причиной: ждут «Ждать вылетевшего», потом стоп; готов — делают дальше
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Queue_Group_OneNotLoaded_IsWaitedLikeLost(bool loads)
+    {
+        _waitMinutes = 1;
+        var alpha = Unread("Альфа");
+        var full = _chainsWas;
+        // У Беты своя готовая таблица
+        _chainsOf["Бета"] = () => full;
+        var beta = Add("Бета", 0x200, Spot);
+        Done(beta, 1204);
+        for (var i = 0; i < 30; i++)
+            Round(1);
+
+        Assert.Null(_team.Stopped("1"));
+        Assert.Contains(beta.Log, e => e.Message.Contains("жду выпавших: Альфа (жду список заданий игры)"));
+        Assert.Single(_queues.OfGroup("1").State.Rows);
+
+        if (loads)
+            _chains = full;
+        for (var i = 0; i < 45 && _team.Stopped("1") is null; i++)
+            Round(1);
+        if (loads)
+            Assert.DoesNotContain("список заданий", _team.Stopped("1") ?? "");
+        else
+            Assert.Contains("Альфа: жду список заданий игры", _team.Stopped("1"));
+    }
+
+    // Сдавший 1204 участник, таблица заданий его клиента ещё грузится; строка — цепочка 1204 → 1310
+    private QuestChains? _chainsWas;
+    private Member Unread(string nick)
+    {
+        _chains = _chainsWas = new QuestChains([new QuestLink(1204, 0, [], 0, []), new QuestLink(1310, 0, [1204], 0, [])]);
+        GroupQueue().Add(1204, chain: true, QuestQueue.LinksOf(_chains, null, new HashSet<int>()), n => $"задание {n}");
+        var member = Add(nick, 0x100, Spot);
+        _chains = null;
+        Done(member, 1204);
+        return member;
     }
 
     [Fact]

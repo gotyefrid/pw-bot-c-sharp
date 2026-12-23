@@ -69,11 +69,12 @@ public class QueueJsonTests
         Assert.Equal(20, QueueJson.CurrentLink(facts with { Done = new HashSet<int> { 10 }, Taken = new HashSet<int>() }, _queue.State.Rows[0]));
     }
 
-    // Перезашёл, цепочки ещё не прочитаны: само задание строки сдано, а дальше — не знаем; без цепочек на сервере — сделано
+    // Перезашёл, игра ещё грузит список заданий: что сделано, не знаем — и у «только это»; на сервере без таблицы — сделано
     [Theory]
     [InlineData(true, true, "wait")]
     [InlineData(true, false, "done")]
-    [InlineData(false, true, "done")]
+    [InlineData(false, true, "wait")]
+    [InlineData(false, false, "done")]
     public void Chain_not_read_yet_is_not_done(bool chain, bool reading, string kind)
     {
         Add(2, chain);
