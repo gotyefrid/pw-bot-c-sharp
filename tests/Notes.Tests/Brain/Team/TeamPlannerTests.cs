@@ -286,7 +286,7 @@ public class TeamPlannerTests
 
         Assert.Equal([4, 3, 1, 2], choice.Queue.Select(c => c.Step.Quest));
         Assert.Equal([TeamRow.Timed, TeamRow.Flush, TeamRow.Queued, TeamRow.Queued], choice.Queue.Select(c => c.Row));
-        Assert.Equal("сдаём готовое, строка 3: у Альфа набралось 5", choice.Queue[1].Why);
+        Assert.Equal("досдаём готовое (строка 3), потом строка 1", choice.Queue[1].Why);
         Assert.Equal("очередь, строка 1", choice.Queue[2].Why);
     }
 
@@ -417,6 +417,8 @@ public class TeamPlannerTests
         var choice = TeamPlanner.Choose([alpha, M("Бета")], queued: true);
 
         Assert.Equal([1, 9, 3], choice.Queue.Select(c => c.Step.Quest));
+        // Сдаём саму верхнюю — без «потом»
+        Assert.Equal("досдаём готовое (строка 1)", choice.Queue[0].Why);
     }
 
     [Fact]

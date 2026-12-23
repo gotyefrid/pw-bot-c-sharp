@@ -270,8 +270,8 @@ public static class TeamPlanner
             if (all.Any(s => s?.Timed == true))
                 (row, why) = (TeamRow.Timed, "идёт время задания");
             else if (queued)
-                (row, why) = earliest.Kind == QuestStepKind.TurnIn && members.Where(m => m.Flushing).Select(m => m.Nick).ToList() is { Count: > 0 } flush
-                    ? (TeamRow.Flush, $"сдаём готовое, строка {(place ?? 0) + 1}: у {string.Join(", ", flush)} набралось {QuestPlanner.FlushTurnIns}")
+                (row, why) = earliest.Kind == QuestStepKind.TurnIn && members.Any(m => m.Flushing)
+                    ? (TeamRow.Flush, $"досдаём готовое (строка {(place ?? 0) + 1})" + (top != place ? $", потом строка {(top ?? 0) + 1}" : ""))
                     : (TeamRow.Queued, $"очередь, строка {(place ?? 0) + 1}" + (Behind(members, mine, earliest) is { Length: > 0 } lag ? $"; дотягиваем {lag}"
                         : needers.Count == members.Count ? "" : $"; нужно: {string.Join(", ", needers)}"));
             else if (earliest.Kind == QuestStepKind.Take && Who(YoungLevel) is { Count: > 0 } young)
