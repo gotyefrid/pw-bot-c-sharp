@@ -57,6 +57,8 @@ public class PreparedGroupTests
         public HashSet<int> Today { get; } = [];
         public string? Stopped { get; set; }
         public bool Offline { get; set; }
+        // Игра ещё грузит список заданий (вход в мир)
+        public bool Unread { get; set; }
         // Торговец не принимает камни
         public bool Refused { get; set; }
         public List<string> Log { get; } = [];
@@ -161,7 +163,7 @@ public class PreparedGroupTests
             new ClassSkills(), settings, new Logger().AddSink(new ListSink(hero.Log)).For("мозг"), random: new Random(1),
             quests: new QuestGuide(new GuidePoints(Places.ToDictionary(p => p.Key, p => new List<Position> { new(p.Value, 0, 0) })))
             {
-                Card = Card, Queue = new QuestQueue(), GroupQueue = _ => _queue, Prepared = [Jade], CanMake = true,
+                Chains = () => hero.Unread ? null : new QuestChains([]), Card = Card, Queue = new QuestQueue(), GroupQueue = _ => _queue, Prepared = [Jade], CanMake = true,
                 Makers = (_, _) => [new ServiceNpc(MakerTid, "Алхимик", new Position(Places[MakerTid], 0, 0))],
             }, groups: _groups, team: _team, land: FakeLand.Flat(), alert: _alerts.Add, vendors: _ => [vendor]);
         hero.Brain.StopRequested += reason => hero.Stopped ??= reason;
@@ -378,5 +380,24 @@ public class PreparedGroupTests
         At($"Альфа return-task {IdAt(45) + 2}");
         At($"Бета return-task {IdAt(52) + 2}");
         Assert.Empty(_queue.State.Rows);
+    }
+
+    // Все уже сделали, но у одного список заданий ещё не готов: строка не закрывается, пока он не прочитан
+    [Fact]
+    public void UnreadList_RowNotClosed()
+    {
+        foreach (var (nick, level) in new[] { ("Альфа", 45), ("Бета", 52) })
+            Add(nick, level).Today.Add(IdAt(level));
+        _heroes[1].Unread = true;
+        Row(Jade.Ids.First());
+
+        Run(ticks: 60);
+        Assert.Single(_queue.State.Rows);
+        Assert.All(_heroes, h => Assert.Null(h.Stopped));
+        _heroes[1].Unread = false;
+        Run();
+
+        Assert.Empty(_queue.State.Rows);
+        Assert.Empty(_calls);
     }
 }
