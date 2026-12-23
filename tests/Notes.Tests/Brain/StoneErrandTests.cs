@@ -180,10 +180,43 @@ public class StoneErrandTests
         Assert.Equal(3, Calls("buy").Count());
         Assert.Contains("не вышло 3 раза подряд", _stopped);
         Assert.Single(_alerts, a => a.StartsWith("«Камень»: добыть камни не вышло 3 раза подряд"));
+        Assert.True(_queue.IsStuck(Quest, DateTime.UtcNow));
 
         (_brain, _stopped) = (null, null);
         Ticks(6);
         Assert.Equal(4, Calls("buy").Count());
+    }
+
+    // Застряла после трёх неудач, бот делает другое — «Повторить» снова ведёт к торговцу
+    [Fact]
+    public void RefusedThreeTimes_RetryBuysAgain()
+    {
+        // Вторая строка держит бота в работе: ждёт повтора по времени
+        _queue.Add(999, false, r => [r.Id], id => $"{id}");
+        _queue.MarkStuck(999, "тест", _world.Snapshot().Time);
+        Ticks(120);
+        Assert.Equal(3, Calls("buy").Count());
+        Assert.Null(_stopped);
+
+        _queue.Retry(Quest, r => [r.Id], id => $"{id}");
+        Ticks(8);
+        Assert.Equal(4, Calls("buy").Count());
+    }
+
+    // Погиб после покупки: новый «Старт» продолжает от сумки — докупать нечего
+    [Fact]
+    public void DiedAfterPurchase_ContinuesFromBag()
+    {
+        while (!Calls("buy").Any())
+            Tick();
+        Bought();
+        _world.Hp = 0;
+        Tick();
+        (_world.Hp, _brain, _stopped) = (400, null, null);
+        Ticks(12);
+
+        Assert.Single(Calls("buy"));
+        Assert.Equal(["make 671x1"], Calls("make"));
     }
 
     // «Стоп» по дороге к торговцу: новый «Старт» покупает

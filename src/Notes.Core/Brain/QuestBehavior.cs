@@ -318,7 +318,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     /// <param name="team">Табло заданий: бот кладёт туда свои факты каждый ход (<see cref="QuestFacts"/>); null — не кладёт.</param>
     /// <param name="groups">Составы групп: с ними — в лог прикидка общего шага своей группы (<see cref="TeamPlanner"/>); ходит бот, как одиночка.</param>
     public QuestBehavior(QuestGuide guide, TeamBoard? team = null, GroupBoard? groups = null)
-        => (_guide, _team, _groups, _stones) = (guide, team, groups, new StoneErrand(guide));
+        => (_guide, _team, _groups, _stones) = (guide, team, groups, new StoneErrand(guide, StonesGaveUp));
 
     public string Name => "задания";
     public string? Status { get; private set; }

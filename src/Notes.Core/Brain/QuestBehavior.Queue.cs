@@ -97,6 +97,7 @@ public sealed partial class QuestBehavior
         {
             QueueReset();
             _queueOf = queue;
+            queue?.Started();
         }
         if (queue is null)
             return;

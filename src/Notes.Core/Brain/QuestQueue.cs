@@ -31,7 +31,11 @@ public sealed record QuestRetry(int Serial, IReadOnlyCollection<int> Ids)
 }
 
 /// <summary>Звено застряло: почему, когда повтор (null — только по «Повторить») и сколько раз уже застревало.</summary>
-public sealed record QuestStuck(string Why, DateTime? Until, int Tries);
+public sealed record QuestStuck(string Why, DateTime? Until, int Tries)
+{
+    /// <summary>Снимает и новый «Старт», а не только «Повторить».</summary>
+    public bool UntilStart { get; init; }
+}
 
 /// <summary>
 /// Очередь заданий персонажа, которую собирает игрок: бот делает только то, что в ней, сверху вниз (попутное — по дороге). Строки
@@ -79,6 +83,16 @@ public sealed class QuestQueue
             : _stuck.AddOrUpdate(id, _ => new QuestStuck(why, now + StuckRetry, 1),
             (_, was) => once && (was.Until is null || now < was.Until) ? was
                 : was.Tries + 1 is var tries && tries >= StuckTries ? new QuestStuck(why, null, tries) : new QuestStuck(why, now + StuckRetry, tries));
+
+    /// <summary>Застряло до «Повторить» или нового «Старт» (<see cref="Started"/>).</summary>
+    public QuestStuck MarkStuckUntilStart(int id, string why) => _stuck[id] = new QuestStuck(why, null, 1) { UntilStart = true };
+
+    /// <summary>Бот запущен заново: что застряло до «Старт» — снова в работе.</summary>
+    public void Started()
+    {
+        foreach (var stuck in _stuck.Where(s => s.Value.UntilStart).ToList())
+            _stuck.TryRemove(stuck.Key, out _);
+    }
 
     private QuestGather? _gathered;
     private volatile bool _emptiedByPlayer;

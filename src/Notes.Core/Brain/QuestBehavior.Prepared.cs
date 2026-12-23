@@ -92,6 +92,18 @@ public sealed partial class QuestBehavior
         }
     }
 
+    // Добыть не вышло несколько раз подряд: строка застряла до «Повторить» или «Старт»
+    private void StonesGaveUp(BrainContext c, StoneErrand.Job job, string why)
+    {
+        foreach (var id in job.Ids)
+        {
+            _queueRun?.Queue.MarkStuckUntilStart(id, why);
+            _stuckMarked.Add(id);
+        }
+        _plan = null;
+        c.Alarm($"stones-{job.Quest.Key}", $"«{job.Quest.Title}»: {why}");
+    }
+
     // Задание — вариант (или его часть), который ждёт предметов: его шаг не делаем
     private bool WaitsStones(BrainContext c, QuestInfo quest)
         => _preparedWhy.Count > 0 && QueueLink(c, quest) is { } link && _preparedWhy.ContainsKey(link);

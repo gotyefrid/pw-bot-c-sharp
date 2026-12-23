@@ -20,14 +20,15 @@ namespace Notes.Core.Brain;
 /// <para>Не начинает: денег или свободных ячеек меньше расчёта, изготовление на сервере не проверено, NPC не знаем — причина в заметке
 /// строки, ход у других строк. Состояния нет — каждый раз от сумки: после вылета, смерти или «Стоп» докупает только разницу.</para>
 /// <para>Разговор без итога — ждём, пока в сумке что-то сменится, но не дольше <see cref="Settle"/>, и только потом расчёт заново по
-/// сумке. Не вышло <see cref="Failures"/> раза подряд — строка встаёт с причиной до следующего «Старт». Учёта трат нет: камни дёшевы,
+/// сумке. Не вышло <see cref="Failures"/> раза подряд — строка застревает до «Повторить» или «Старт». Учёта трат нет: камни дёшевы,
 /// редкая лишняя покупка (ответ опоздал ещё больше) не страшна.</para>
 /// <para>Изготовление — одна команда на рецепт с полным числом: сервер делает камни по одному шагами таймера рецепта (замер 23.12:
 /// первый через 0,3 с, следующие через 65 мс) и обрывает серию, если за это время придёт новая команда, ход или удар (следующее
 /// дело в очереди кончает нынешнее без камня). Поэтому, пока камни не в сумке, ход держит разговор
 /// (<see cref="NpcDeal"/>); сделано меньше (сумка полна, кончились материалы) — расчёт от сумки доделает остальное.</para>
 /// </summary>
-public sealed class StoneErrand(QuestGuide guide)
+/// <param name="gaveUp">Не вышло <see cref="Failures"/> раза подряд: что добывали и почему не вышло.</param>
+public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErrand.Job, string> gaveUp)
 {
     /// <summary>Разговор без итога: ждать перемены в сумке не дольше этого — ответ сервера на покупку бывает поздним.</summary>
     public static readonly TimeSpan Settle = TimeSpan.FromSeconds(5);
@@ -59,9 +60,9 @@ public sealed class StoneErrand(QuestGuide guide)
     private string _settleBag = "";
     private DateTime _closeUntil;
     private DateTime _closeAt;
-    private PreparedQuest? _dealQuest;
-    // Разговоров без итога подряд и последняя причина — по ключу квеста, до «Стоп»
-    private readonly Dictionary<string, (int Count, string Why)> _failed = [];
+    private Job? _dealJob;
+    // Разговоров без итога подряд — по ключу квеста
+    private readonly Dictionary<string, int> _failed = [];
     private readonly HashSet<int> _absent = [];
 
     /// <summary>Идёт разговор с торговцем или алхимиком: не перебивать.</summary>
@@ -130,11 +131,6 @@ public sealed class StoneErrand(QuestGuide guide)
             if (lack.Count == 0)
                 return null;
             var ids = active.Take(n).Where(id => quest.VariantOf(id)!.Items.Any(lack.Contains)).ToList();
-            if (_failed.TryGetValue(quest.Key, out var failed) && failed.Count >= Failures)
-            {
-                Note(note, ids, GaveUp(failed.Why));
-                return null;
-            }
             var plan = StoneSupply.Plan(craft, items, w.Inventory);
             if (plan.Unknown.Count > 0)
                 continue;
@@ -185,7 +181,7 @@ public sealed class StoneErrand(QuestGuide guide)
         var lines = job.Plan.Buy.Select(b => (b.Tid, vendor.Goods.First(g => g.Tid == b.Tid).Index, b.Count)).ToList();
         var want = lines.ToDictionary(l => l.Tid, l => Count(c.World, l.Tid) + l.Count);
         var text = $"{job.Plan.BuyCount} шт. ({StoneSupply.Coins(job.Plan.Coins)} монет)";
-        _dealQuest = job.Quest;
+        _dealJob = job;
         _deal = new NpcDeal(vendor.Tid, job.Id, $"купить камни у {vendor.Name}", () => new NpcBuyAction(lines, $"камни: {text}"),
             w => want.All(x => Count(w, x.Key) >= x.Value), $"Купил камни у {vendor.Name}: {text}", "продал камни", tries: 1);
         return Deal(c);
@@ -195,7 +191,7 @@ public sealed class StoneErrand(QuestGuide guide)
     {
         var ask = MakeAsk(c, job, maker);
         _deal = new NpcDeal(maker.Tid, job.Id, ask.What, ask.Request, ask.Done, ask.DoneLog, "изготовил камни", tries: 1, next: after => NextMake(after, job, maker));
-        _dealQuest = job.Quest;
+        _dealJob = job;
         return Deal(c);
     }
 
@@ -217,11 +213,11 @@ public sealed class StoneErrand(QuestGuide guide)
 
     private bool Deal(BrainContext c)
     {
-        var quest = _dealQuest!;
+        var job = _dealJob!;
         switch (_deal!.Tick(c))
         {
             case DealStep.Done:
-                _failed.Remove(quest.Key);
+                _failed.Remove(job.Quest.Key);
                 // Итог уже в сумке — дальше сразу
                 Finish(c, wait: false);
                 return true;
@@ -229,10 +225,12 @@ public sealed class StoneErrand(QuestGuide guide)
                 var why = _deal.Failed ?? "не вышло";
                 Finish(c, wait: true);
                 c.Log.Warning($"Камни: {why} — пересчитаю по сумке");
-                var count = _failed.TryGetValue(quest.Key, out var known) ? known.Count + 1 : 1;
-                _failed[quest.Key] = (count, why);
+                var count = _failed[job.Quest.Key] = _failed.TryGetValue(job.Quest.Key, out var known) ? known + 1 : 1;
                 if (count >= Failures)
-                    c.Alarm($"stones-{quest.Key}", $"«{quest.Title}»: {GaveUp(why)}");
+                {
+                    _failed.Remove(job.Quest.Key);
+                    gaveUp(c, job, $"добыть камни не вышло {Failures} раза подряд ({why}) — нажмите «Повторить» или «Старт»");
+                }
                 return true;
             default:
                 Status = $"камни: {_deal.What}";
@@ -254,8 +252,6 @@ public sealed class StoneErrand(QuestGuide guide)
         var tids = guide.Prepared.SelectMany(q => q.Craft?.Chains.SelectMany(ch => ch.Tids) ?? []).ToHashSet();
         return string.Join(",", w.Inventory.Where(i => tids.Contains(i.Tid)).GroupBy(i => i.Tid).OrderBy(g => g.Key).Select(g => $"{g.Key}:{g.Sum(i => i.Count)}"));
     }
-
-    private static string GaveUp(string why) => $"добыть камни не вышло {Failures} раза подряд ({why}) — нажмите «Старт», чтобы попробовать ещё";
 
     private static void Note(IDictionary<int, string> note, IEnumerable<int> ids, string text)
     {
@@ -299,7 +295,7 @@ public sealed class StoneErrand(QuestGuide guide)
 
     public void Reset()
     {
-        (_deal, _dealQuest, _trip, _settleUntil, _closeUntil) = (null, null, null, default, default);
+        (_deal, _dealJob, _trip, _settleUntil, _closeUntil) = (null, null, null, default, default);
         _failed.Clear();
         _absent.Clear();
         _told = null;
