@@ -1255,6 +1255,20 @@
           </StackPanel>
         </Border>
 
+        <Border Style="{StaticResource Card}" Visibility="{Binding Buffs.Visible, Converter={StaticResource Visible}}">
+          <StackPanel>
+            <TextBlock Text="БАФЫ" Style="{StaticResource CardTitle}" />
+            <DockPanel>
+              <Button DockPanel.Dock="Right" Style="{StaticResource ButtonBase}" Content="Настройка" Click="OpenBuffs"
+                      ToolTip="Какие бафы держать, кому и по какому значку" />
+              <CheckBox Style="{StaticResource Switch}" Content="Держать бафы" IsChecked="{Binding Settings.Buffs.Enabled}" VerticalAlignment="Center"
+                        ToolTip="На себе и на пати рядом. Бот смотрит значки: бафа нет — останавливается и накладывает. Во всех режимах, кроме кликера" />
+            </DockPanel>
+            <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,0" Text="{Binding Buffs.Summary}" />
+            <TextBlock TextWrapping="Wrap" Margin="0,2,0,0" Text="{Binding Buffs.Note}" />
+          </StackPanel>
+        </Border>
+
         <Border Style="{StaticResource Card}" Visibility="{Binding CanMeditate, Converter={StaticResource Visible}}">
           <StackPanel>
             <TextBlock Text="МЕДИТАЦИЯ" Style="{StaticResource CardTitle}" />
