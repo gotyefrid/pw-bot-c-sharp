@@ -635,6 +635,15 @@ public sealed class CharacterTab : ObservableObject, IDisposable
             return;
         }
 
+        if (connection.ClientExited && _crashes.Repeats(connection.LastSent?.GetType(), DateTime.UtcNow))
+        {
+            var text = $"клиент второй раз подряд закрылся на одном и том же: «{connection.LastSent!.Name}» — заново не вхожу, бот остановлен";
+            _log.Warning(Capitalize(text));
+            Alarm(text);
+            Stop();
+            return;
+        }
+
         var resume = new Resume(connection.Pid, connection.Bot?.Brain.Part<IRouteProgress>()?.Index);
         _holdStarted = true;
         Disconnect();
@@ -643,6 +652,9 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         BotState = "Переподключение…";
         Launch(account, profile, resume);
     }
+
+    // Клиент падает на одном действии — не ходить по кругу «вход — падение»
+    private readonly CrashLoop _crashes = new();
 
     private CancellationTokenSource? _launchCancel;
 

@@ -65,6 +65,7 @@ public sealed partial class ClientConnection : IDisposable
     // Строки окон игры (шаблон «Вы говорите с …») — читаются при первом шёпоте
     private volatile UiStrings? _uiStrings;
     private RunningBot? _bot;
+    private volatile ActionRunner? _runner;
     private LinkWatch? _watch;
     private LoginScreen? _screen;
     private Task _stopping = Task.CompletedTask;
@@ -150,6 +151,12 @@ public sealed partial class ClientConnection : IDisposable
     /// потока сторожа, один раз за запуск бота. Бот при этом не останавливается — решает окно.
     /// </summary>
     public event Action<string>? LinkLost;
+
+    /// <summary>Процесс клиента закрылся (сам, упал или закрыт игроком).</summary>
+    public bool ClientExited => _game.HasExited;
+
+    /// <summary>Последнее действие, которое бот послал игре; null — ещё ничего.</summary>
+    public GameAction? LastSent => _runner?.LastSent;
 
     /// <summary>Иконки скиллов клиента; пока не загрузились (или их нет) — пусто.</summary>
     public SkillIcons SkillIcons => _skillIcons;
@@ -285,6 +292,7 @@ public sealed partial class ClientConnection : IDisposable
             var way = new MapWay(quests.Points.Maps);
             driver = new MapDriver(MapNow, at => OpenDriver(Travel(at), calls.Caller, () => (made as BotBrain)?.AggroMargin ?? settings.Walk.AggroMargin));
             var runner = new ActionRunner(new GameControl(calls.Caller, new WindowKeys(_game.Pid), _requests, driver), _logger.For(LogSources.Actions));
+            _runner = runner;
             var brain = made = BotModes.Create(mode, runner, _profile.Skills, settings, _logger.For(LogSources.Brain), _profile.GatherTools, routeStart,
                 quests: quests, stats: stats, gone: gone,
                 drainMark: drainMark, alert: alert, land: travel.Land, killedByPlayer: killedByPlayer, masters: TeleportMasters,

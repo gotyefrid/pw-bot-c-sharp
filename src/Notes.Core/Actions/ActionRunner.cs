@@ -104,6 +104,9 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
 
     public Capabilities Capabilities => Control.Calls.Capabilities;
 
+    /// <summary>Последнее действие, которое бот послал игре (даже если игра его не взяла): на чём закрылся клиент.</summary>
+    public GameAction? LastSent { get; private set; }
+
     /// <summary>Результат каждого действия (и неотправленного, и отменённого); хозяин — в <see cref="GameAction.Owner"/>.</summary>
     public event Action<ActionOutcome>? Completed;
 
@@ -229,6 +232,7 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
         }
         else
         {
+            LastSent = action;
             var call = action.Send(Control, now);
             if (call.Ok)
             {
