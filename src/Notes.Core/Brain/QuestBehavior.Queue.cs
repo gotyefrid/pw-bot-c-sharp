@@ -548,6 +548,13 @@ public sealed partial class QuestBehavior
             _queueIdleSince = null;
             return false;
         }
+        // У участника задание строки засчитается само — ждём его: своё я сделал, а строка не закрыта
+        if (run.Group.Length > 0 && _mates.FirstOrDefault(m => m.Waits && m.Rows.Count > 0) is { } waits)
+        {
+            Status = $"очередь группы: жду — у {waits.Nick} задание засчитается само";
+            _queueIdleSince = null;
+            return false;
+        }
         // Галка «собирать по окончании» (у группы — своя, в groups.json) — новая очередь, если эта кончилась сама или была пуста при
         // «Старт»; строки убрал игрок на ходу («Очистить», ✕) — встать: он, скорее всего, составит свою. Собрать нечего —
         // стоп, а не круг (собранное уже в очереди второй раз не берётся)
@@ -627,9 +634,13 @@ public sealed partial class QuestBehavior
     {
         var rows = queue.State.Rows;
         var notes = queue.Notes;
+        // В группе строку держит и другой: что мешает ему — по его фактам
+        var ids = rows.Select(r => r.Id).ToList();
+        var members = _queueRun!.Group.Length > 0 && _facts is { } mine ? _mates.Append(mine).Select(m => m.InRows(ids)).ToList() : [];
+        string Why(int id) => notes.TryGetValue(id, out var note) ? note : Notes.Core.Brain.Team.TeamPlanner.RowWhy(members, ids.IndexOf(id)) ?? "делать нечего";
         var text = rows.Count > 0
             ? $"Очередь: делать больше нечего (сделано строк {queue.DoneCount}); ждут: "
-              + string.Join("; ", rows.Select(r => $"{ShownTitle(r.Id)} — {(notes.TryGetValue(r.Id, out var note) ? note : "делать нечего")}"))
+              + string.Join("; ", rows.Select(r => $"{ShownTitle(r.Id)} — {Why(r.Id)}"))
             : queue.DoneCount > 0 || _closed.Count > 0 ? $"Очередь пройдена: сделано строк {queue.DoneCount}"
             : auto ? "Очередь пуста"
             : "Очередь пуста — добавьте квесты на странице заданий (вкладка «Очередь») или включите там «Собирать автоматически по окончании»";
