@@ -554,6 +554,7 @@ public sealed class NpcLearnSkillAction(int skillId) : GameAction
     public override string Name => $"выучить скилл {skillId}";
     public override ActionSlot Slot => ActionSlot.Bank;
     public override TimeSpan Timeout => TimeSpan.FromSeconds(2);
+    public override string? Precondition(WorldState now) => now.WhyNotLearn(skillId);
     public override CallResult Send(GameControl control, WorldState now) => control.Calls.NpcLearnSkill(skillId);
     public override Verdict Check(WorldState start, WorldState now) => Verdict.Confirmed();
 }
@@ -605,7 +606,7 @@ public sealed class CloseSkillDialogAction : GameAction
 /// <summary>
 /// Выучить скилл персонажу (тот же пакет, что у учителя, — услуга «выучить скилл»). Где сервер учит без учителя
 /// (<see cref="Profiles.Capability.LearnAnywhere"/>), — из открытого окна «Умения» (<see cref="OpenSkillDialogAction"/>) и без
-/// разговора с NPC, иначе «Служба недоступна»; на остальных серверах — в разговоре с учителем.
+/// разговора с NPC, иначе «Служба недоступна»; на остальных — только в разговоре с учителем этого скилла (<see cref="WorldState.WhyNotLearn"/>).
 /// Подтверждение — скилл (активный или пассивный) появился у перса или вырос его уровень; нет за 2 с — отказ (мало денег или духа, не тот уровень, бой).
 /// </summary>
 public sealed class LearnSkillAction(int skillId) : GameAction
@@ -614,6 +615,7 @@ public sealed class LearnSkillAction(int skillId) : GameAction
     public override ActionSlot Slot => ActionSlot.Bank;
     public override TimeSpan Timeout => TimeSpan.FromSeconds(2);
     public override ActionStatus TimeoutStatus => ActionStatus.Rejected;
+    public override string? Precondition(WorldState now) => now.WhyNotLearn(skillId);
     public override CallResult Send(GameControl control, WorldState now) => control.Calls.NpcLearnSkill(skillId);
 
     public override Verdict Check(WorldState start, WorldState now)

@@ -369,17 +369,13 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         return result;
     }
 
-    // Сервер учит только у учителя (Capability.LearnAnywhere нет) — услуга идёт тому, с кем открыт разговор: сначала talk. Учит где
+    // Сервер учит только у учителя (Capability.LearnAnywhere нет) — сначала talk с ним, иначе действие само откажет. Учит где
     // угодно — без разговора с NPC и при открытом окне «Умения», иначе «Служба недоступна»: закрыть окно NPC, открыть окно
     // умений, если оно закрыто (открытое не трогать: та же функция игры его прячет), и только потом учить
     private static JToken Learn(Place place, int id)
     {
-        if (place.Tab.SelectedServer.Capabilities.WhyNot(Capability.LearnAnywhere) is { } no)
-        {
-            return Now(place).NpcDialogOpen == true
-                ? Act(place, new LearnSkillAction(id))
-                : throw new ControlException($"Не учу: {no} — сначала заговорите с ним (talk)");
-        }
+        if (!place.Tab.SelectedServer.Capabilities.Has(Capability.LearnAnywhere))
+            return Act(place, new LearnSkillAction(id));
         Act(place, new NpcDialogCloseAction());
         if (Now(place).SkillDialogOpen == false)
         {

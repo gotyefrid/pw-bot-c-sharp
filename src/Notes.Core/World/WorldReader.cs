@@ -54,6 +54,7 @@ public sealed class WorldReader
     private readonly SkillCostReader _costs;
     private readonly TeleportReader _teleports;
     private readonly ShopReader _shops;
+    private readonly TeacherReader _teachers;
     private readonly NpcTalkReader _talk;
     private readonly MapReader _maps;
     private readonly ElementRecords _records;
@@ -101,6 +102,7 @@ public sealed class WorldReader
         _costs = new SkillCostReader(memory, profile.Skill.Range);
         _teleports = new TeleportReader(memory, roots, profile);
         _shops = new ShopReader(memory, roots, profile);
+        _teachers = new TeacherReader(memory, roots, profile);
         _talk = new NpcTalkReader(memory, roots, profile);
         _maps = new MapReader(memory, profile.World.Maps);
         _records = new ElementRecords(memory, roots, profile);
@@ -108,7 +110,7 @@ public sealed class WorldReader
         var h = profile.Host;
         _hostSize = BlockSize(h.NamePointer, h.CastFlag, h.Wid, h.Level, h.Hp, h.Mp, h.MaxHp, h.MaxMp, h.TargetId, h.PetFoodCooldown,
             h.HpPotionCooldown, h.HpPotionCooldownFull, h.MpPotionCooldown, h.MpPotionCooldownFull,
-            h.Location + 8, h.Inventory, h.Bank, h.Equipment, h.QuestItems, h.Skills, h.SkillsCount, h.PassiveSkills, h.PassiveSkillsCount, h.PetManager, h.GatherTarget, h.WorkMan, h.GatherElapsed, h.GatherTotal, h.CastingSkill, h.MoveEnv, h.Sitting, h.ReviveOffer + 4, h.Exp, h.Chi, h.Money, h.StatPoints, h.Spirit, h.Status, h.Stats + 16, h.Class, h.JumpCount, h.JumpSpeed, h.RunSpeed, h.SwimSpeed, h.FlySpeed, h.AttackRange);
+            h.Location + 8, h.Inventory, h.Bank, h.Equipment, h.QuestItems, h.Skills, h.SkillsCount, h.PassiveSkills, h.PassiveSkillsCount, h.PetManager, h.GatherTarget, h.WorkMan, h.GatherElapsed, h.GatherTotal, h.CastingSkill, h.MoveEnv, h.Sitting, h.ReviveOffer + 4, h.Exp, h.Chi, h.Money, h.StatPoints, h.Spirit, h.Status, h.Stats + 16, h.Class, h.JumpCount, h.JumpSpeed, h.RunSpeed, h.SwimSpeed, h.FlySpeed, h.AttackRange, h.TalkNpc);
         _driveHostSize = BlockSize(h.Location + 8, h.MoveEnv, h.RunSpeed, h.SwimSpeed, h.FlySpeed, h.JumpCount, h.JumpSpeed);
         var n = profile.Npc;
         // Расстояние из памяти не читаем — считаем из координат (WorldState); его смещение нужно только сверке в Probe selftest
@@ -178,6 +180,7 @@ public sealed class WorldReader
             Attacks = ReadAttacks(world),
             Chat = ReadChat(),
             NpcDialogOpen = dialogOpen,
+            TalkNpc = _p.Host.TalkNpc == 0 ? null : hostBlock.UInt32(_p.Host.TalkNpc),
             NpcTalk = dialogOpen == true ? _talk.Read() : null,
             SkillDialogOpen = ReadSkillDialogOpen(),
             Party = party,
@@ -437,6 +440,8 @@ public sealed class WorldReader
             npc = npc with { Teleports = teleports };
         if (kind == NpcKind.Npc && n.Essence != 0 && _shops.Goods(b.UInt32(n.Essence)) is { Count: > 0 } goods)
             npc = npc with { Shop = goods };
+        if (kind == NpcKind.Npc && n.Essence != 0 && _teachers.Skills(b.UInt32(n.Essence)) is { } skills)
+            npc = npc with { Teaches = skills };
         return n.Essence != 0 && ReadMonster(b.UInt32(n.Essence)) is { } m
             ? npc with { Aggressive = m.Aggressive, AggroRadius = m.Radius, Habitat = m.Habitat }
             : npc;

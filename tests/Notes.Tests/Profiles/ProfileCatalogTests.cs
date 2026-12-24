@@ -108,6 +108,8 @@ public class ProfileCatalogTests
         Assert.Equal(hasRemoteBank, profile.Capabilities.Has(Capability.RemoteBank));
         Assert.Equal(hasRemoteBank, profile.Capabilities.Has(Capability.RemoteRepair));
         Assert.Equal(id == "comeback146", profile.Capabilities.Has(Capability.LearnAnywhere));
+        // Учат только у учителя — профиль обязан уметь его узнать, иначе «выучить» уйдёт любому NPC
+        Assert.Equal(id != "comeback146", profile.Data.Host.TalkNpc != 0 && profile.Data.Teacher is { NpcService: not 0, ServiceKind: not 0, Skills: not 0, SkillCount: not 0 });
         Assert.False(profile.Capabilities.Has(Capability.RemoteSell));
         Assert.False(profile.Capabilities.Has(Capability.RemoteBuy));
         // Группы лута — данные игры, одни на всех; их названия хранятся в настройках персонажа

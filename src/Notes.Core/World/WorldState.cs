@@ -166,6 +166,14 @@ public sealed record WorldState(
     /// </summary>
     public bool? NpcDialogOpen { get; init; }
 
+    /// <summary>WID NPC, с которым идёт разговор (0 — ни с кем); null — на этом сервере не читаем: скиллы учат и без учителя.</summary>
+    public uint? TalkNpc { get; init; }
+
+    /// <summary>Почему сейчас не просить выучить скилл: разговор не с тем, кто ему учит. null — можно.</summary>
+    public string? WhyNotLearn(int skill)
+        => TalkNpc is not { } wid || wid != 0 && Npcs.Any(n => n.Wid == wid && n.Teaches?.Contains(skill) == true) ? null
+            : $"на этом сервере скиллы учат только у учителя: сначала заговорите с тем, кто учит скиллу {skill}";
+
     /// <summary>
     /// Текст и варианты ответа открытого окна разговора с NPC; null — окно закрыто или на этом сервере его содержимое не найдено.
     /// </summary>
@@ -561,6 +569,9 @@ public sealed record NpcInfo(
 
     /// <summary>Торговец: товары его лавки (без цен — см. <see cref="ShopReader.WithPrices"/>); null — не торгует или не найдено для сервера.</summary>
     public IReadOnlyList<ShopGood>? Shop { get; init; }
+
+    /// <summary>Учитель: номера скиллов, которым учит; null — не учит или не найдено для сервера.</summary>
+    public IReadOnlyList<int>? Teaches { get; init; }
 
     /// <summary>Живёт здесь (по справочнику); неизвестно — false.</summary>
     public bool Lives(Habitat where) => Habitat is { } h && (h & where) != 0;

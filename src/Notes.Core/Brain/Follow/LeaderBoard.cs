@@ -15,7 +15,7 @@ namespace Notes.Core.Brain.Follow;
 /// Награда на выбор: игра не говорит, какую выбрал игрок, — табло видит это по его сумке. Задание с выбором пропало из журнала
 /// (сдал) — сравнивает сумку с той, что была до сдачи, пока не прибавятся предметы одного из вариантов (не дольше
 /// <see cref="RewardWait"/>); узнанный номер — <see cref="RewardChoice"/>.
-/// Скиллы: у персонажа появился скилл или вырос уровень — табло запоминает, у какого NPC (ближайший, не дальше
+/// Скиллы: у персонажа появился скилл или вырос уровень — табло запоминает, у какого NPC (ближайший — где это известно, из тех, кто ему учит, — не дальше
 /// <see cref="TeacherNear"/>): <see cref="Teacher"/>. NPC рядом нет (скилл дала игра сама) — учитель неизвестен.
 /// </summary>
 public sealed class LeaderBoard
@@ -97,7 +97,8 @@ public sealed class LeaderBoard
 
         foreach (var skill in now.Skills.Where(s => s.Level > (was.Skill(s.Id)?.Level ?? 0)))
         {
-            var npc = now.Npcs.Where(n => n.Kind == NpcKind.Npc && n.Offset.Direct <= TeacherNear).OrderBy(n => n.Offset.Direct).FirstOrDefault();
+            var npc = now.Npcs.Where(n => n.Kind == NpcKind.Npc && n.Offset.Direct <= TeacherNear
+                                               && (now.TalkNpc is null || n.Teaches?.Contains(skill.Id) == true)).OrderBy(n => n.Offset.Direct).FirstOrDefault();
             if (npc is { Tid: > 0 })
                 _teachers[(now.Host.Name.ToLowerInvariant(), skill.Id)] = npc.Tid;
         }

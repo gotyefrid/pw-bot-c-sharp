@@ -1533,6 +1533,20 @@ public class FollowModeTests
         Assert.Equal((int)Teacher, _board.Teacher("Главный", Swarm));
     }
 
+    // Рядом с учителем — другой NPC, ближе: где учителей видно, табло берёт того, кто учит этому скиллу
+    [Fact]
+    public void Board_NearerNpcDoesNotTeach_TakesTheTeacher()
+    {
+        _leader.TalkNpc = 0;
+        AddNpc(_leader, 4001, 1);
+        AddNpc(_leader, Teacher, 3);
+        _leader.Npcs[_leader.Npcs.Count - 1] = _leader.Npcs[_leader.Npcs.Count - 1] with { Teaches = [Swarm] };
+
+        LeaderLearns(1);
+
+        Assert.Equal((int)Teacher, _board.Teacher("Главный", Swarm));
+    }
+
     [Fact]
     public void Board_SkillWithoutNpcNearby_TeacherUnknown()
     {

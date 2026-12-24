@@ -13,6 +13,32 @@ public class LearnSkillTests
     private static SkillInfo Skill(int id, int level, bool passive = false)
         => new(id, level, 0, 0, 0, null) { Passive = passive };
 
+    // На 1.3.6 скиллы учат только у NPC: просьба уходит, лишь пока разговор — с учителем этого скилла
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(0u, false)]
+    [InlineData(1u, false)]
+    [InlineData(2u, true)]
+    [InlineData(3u, false)]
+    public void Only_the_teacher_in_talk_is_asked(uint? talkNpc, bool asks)
+    {
+        _world.Npcs.Add(new NpcInfo(0, 1, NpcKind.Npc, NpcState.Standing, 0, default, "Торговец", 0));
+        _world.Npcs.Add(new NpcInfo(0, 2, NpcKind.Npc, NpcState.Standing, 0, default, "Учитель", 0) { Teaches = [329, 330] });
+        _world.Npcs.Add(new NpcInfo(0, 3, NpcKind.Npc, NpcState.Standing, 0, default, "Другой учитель", 0) { Teaches = [1] });
+        _world.TalkNpc = talkNpc;
+        // Окно открыто и у торговца: одного окна мало
+        _world.NpcDialogOpen = true;
+
+        foreach (GameAction learn in new GameAction[] { new LearnSkillAction(330), new NpcLearnSkillAction(330) })
+        {
+            var why = learn.Precondition(_world.Snapshot());
+            if (asks)
+                Assert.Null(why);
+            else
+                Assert.Contains("только у учителя", why);
+        }
+    }
+
     [Fact]
     public void Active_skill_appeared()
     {

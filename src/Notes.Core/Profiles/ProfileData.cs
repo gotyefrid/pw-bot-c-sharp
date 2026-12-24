@@ -47,6 +47,7 @@ public sealed class ProfileData
     public TeleportOffsets Teleports { get; init; } = new();
     public ElementDataOffsets ElementData { get; init; } = new();
     public ShopOffsets Shop { get; init; } = new();
+    public TeacherOffsets Teacher { get; init; } = new();
     public GearOffsets Gear { get; init; } = new();
     public RewardGearData RewardGear { get; init; } = new();
     /// <summary>Что сделать у NPC сразу после сдачи задания: номер задания → шаги.</summary>
@@ -269,6 +270,18 @@ public sealed class PacketFormats
 
     /// <summary>Какие предметы — «Портал в город» (tid), по порядку, в котором тратить; пусто — не знаем.</summary>
     public List<uint> TownScrolls { get; init; } = new();
+}
+
+/// <summary>
+/// Чему учит NPC: запись справочника вида <see cref="ServiceKind"/>, её номер — в записи NPC на <see cref="NpcService"/>, в ней
+/// <see cref="SkillCount"/> мест с номерами скиллов. 0 — не найдено для сервера.
+/// </summary>
+public sealed class TeacherOffsets
+{
+    public uint NpcService { get; init; }
+    public uint ServiceKind { get; init; }
+    public uint Skills { get; init; }
+    public uint SkillCount { get; init; }
 }
 
 /// <summary>
@@ -602,6 +615,8 @@ public sealed class HostOffsets
     /// −1 — нет. 0 в профиле — не найдено.
     /// </summary>
     public uint ReviveOffer { get; init; }
+    /// <summary>[перс + TalkNpc] — WID NPC, с которым идёт разговор; 0 — ни с кем. 0 в профиле — не найдено.</summary>
+    public uint TalkNpc { get; init; }
 }
 
 public sealed class PetManagerOffsets
