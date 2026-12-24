@@ -51,6 +51,7 @@ public class ActionRunnerTests
     [Fact]
     public void LastSentCountsSameActionPerRun()
     {
+        _world.AddSkill(299);
         Assert.Null(_runner.LastSent);
         for (var i = 1; i <= 2; i++)
         {
