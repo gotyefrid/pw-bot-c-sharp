@@ -10,6 +10,7 @@ using Notes.Core.GameFiles;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
+using Notes.Core.Travel;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
@@ -29,7 +30,11 @@ public class PreparedGroupTests
     // Обычное задание «поговорить» после «Яшмы»
     private const int After = 1201;
     private static readonly PreparedQuest Jade = PreparedQuests.Embedded.For("comeback146").Single(q => q.Key == "jade");
-    private static readonly Dictionary<int, float> Places = new() { [VendorTid] = 20, [MakerTid] = 40, [TraderTid] = 60, [OtherTrader] = 95, [GiverTid] = 80, [FarTid] = -300 };
+    private readonly Dictionary<int, float> Places = new() { [VendorTid] = 20, [MakerTid] = 40, [TraderTid] = 60, [OtherTrader] = 95, [GiverTid] = 80, [FarTid] = -300 };
+
+    // Ещё места NPC, который даёт квест, и мастера телепортации (точки — номер строки и место)
+    private readonly List<float> _moreGivers = [];
+    private readonly List<TeleportMaster> _masters = [];
 
     private readonly TeamBoard _team = new();
     private readonly GroupBoard _groups = new();
@@ -52,7 +57,7 @@ public class PreparedGroupTests
             : Jade.VariantOf(id - 1) is not null ? new QuestCard(Give(id - 1)) { ByNpc = true }
             : Jade.VariantOf(id - 2) is not null ? new QuestCard(Reward(id - 2)) { ByNpc = true, WaitSeconds = 600 } : null;
 
-    private sealed class Hero(FakeWorld world, FakeActions actions, List<string> calls, Func<int, QuestInfo> give)
+    private sealed class Hero(FakeWorld world, FakeActions actions, List<string> calls, Func<int, QuestInfo> give, List<TeleportMaster> masters)
     {
         public FakeWorld World { get; } = world;
         public FakeActions Actions { get; } = actions;
@@ -66,6 +71,8 @@ public class PreparedGroupTests
         public bool Blank { get; set; }
         // Торговец не принимает камни
         public bool Refused { get; set; }
+        // Алхимик не изготавливает
+        public bool NotMade { get; set; }
         public List<string> Log { get; } = [];
         private int _seen;
 
@@ -85,12 +92,16 @@ public class PreparedGroupTests
             for (; _seen < Actions.Calls.Count; _seen++)
             {
                 var call = Actions.Calls[_seen].Split(' ');
-                if (call[0] is "buy" or "make" or "accept-task" or "return-task")
+                if (call[0] is "buy" or "make" or "accept-task" or "return-task" or "teleport")
                     calls.Add($"{World.Name} {call[0]} {call[1]}");
                 switch (call[0])
                 {
                     case "npc-hello": World.NpcDialogOpen = true; break;
                     case "npc-back": World.NpcDialogOpen = false; break;
+                    case "teleport":
+                        Assert.True(World.NpcDialogOpen, $"{World.Name}: телепорт без окна мастера");
+                        World.Position = masters.SelectMany(m => m.Points).First(p => p.Index == int.Parse(call[1])).Position;
+                        break;
                     case "buy":
                         foreach (var x in call.Skip(1).Select(g => g.Split('@', 'x')))
                         {
@@ -98,6 +109,7 @@ public class PreparedGroupTests
                             World.Money -= 530 * int.Parse(x[2]);
                         }
                         break;
+                    case "make" when NotMade: break;
                     case "make":
                         var (recipe, count) = (int.Parse(call[1].Split('x')[0]), int.Parse(call[1].Split('x')[1]));
                         var chain = Jade.Craft!.Chains.First(c => c.Recipes.Contains(recipe));
@@ -153,8 +165,9 @@ public class PreparedGroupTests
     private Hero Add(string nick, int level, int money = 3000000)
     {
         var world = new FakeWorld { Name = nick, Wid = 0x100u * (uint)(_heroes.Count + 1), Level = level, BagSlots = 30, Money = money, Quests = [], NpcDialogOpen = false };
-        foreach (var (tid, x) in Places.Select(p => (p.Key, p.Value)))
-            world.Npcs.Add(new((uint)(0x5000 + tid), (uint)(0x5000 + tid), NpcKind.Npc, NpcState.Standing, 0, new Position(x, 0, 0), $"NPC {tid}", 0) { Tid = tid });
+        var npcs = Places.Select(p => (p.Key, p.Value)).Concat(_moreGivers.Select(x => (GiverTid, x))).Concat(_masters.Select(m => (m.Tid, m.At.X)));
+        foreach (var ((tid, x), n) in npcs.Select((p, n) => (p, (uint)n << 16)))
+            world.Npcs.Add(new(n + (uint)(0x5000 + tid), n + (uint)(0x5000 + tid), NpcKind.Npc, NpcState.Standing, 0, new Position(x, 0, 0), $"NPC {tid}", 0) { Tid = tid });
         var actions = new FakeActions { Capabilities = Capabilities.All.Without(Capability.RemoteBuy, "тест") };
         var settings = new BotSettings();
         settings.Pet.Enabled = false;
@@ -162,15 +175,15 @@ public class PreparedGroupTests
         world.AddSkill(settings.Combat.AttackSkillId);
         var vendor = new Vendor(VendorTid, "Торговец", new Position(Places[VendorTid], 0, 0),
             Jade.Craft!.Chains.Select((c, i) => new ShopGood(2, "III", i, 72 + i, c.Tids[0], "яшма")).ToList()) { Service = 2673 };
-        var hero = new Hero(world, actions, _calls, Give);
+        var hero = new Hero(world, actions, _calls, Give, _masters);
         hero.Brain = BotModes.Create(BotMode.LevelUp,
             new ActionRunner(new GameControl(actions, requests: new WorldRequests(), driver: _drivers[nick] = new FakeDriver(actions, world) { Teleport = true }), NullLogger.Instance),
             new ClassSkills(), settings, new Logger().AddSink(new ListSink(hero.Log)).For("мозг"), random: new Random(1),
-            quests: new QuestGuide(new GuidePoints(Places.ToDictionary(p => p.Key, p => new List<Position> { new(p.Value, 0, 0) })))
+            quests: new QuestGuide(new GuidePoints(Places.ToDictionary(p => p.Key, p => new[] { p.Value }.Concat(p.Key == GiverTid ? _moreGivers : []).Select(x => new Position(x, 0, 0)).ToList())))
             {
                 Chains = () => hero.Unread ? null : new QuestChains([]), Card = Card, Queue = new QuestQueue(), GroupQueue = _ => _queue, Prepared = [Jade], CanMake = true,
                 Makers = (_, _) => [new ServiceNpc(MakerTid, "Алхимик", new Position(Places[MakerTid], 0, 0))],
-            }, groups: _groups, team: _team, land: FakeLand.Flat(), alert: _alerts.Add, vendors: _ => [vendor]);
+            }, groups: _groups, team: _team, land: FakeLand.Flat(), alert: _alerts.Add, vendors: _ => [vendor], masters: _ => _masters);
         hero.Brain.StopRequested += reason => hero.Stopped ??= reason;
         _heroes.Add(hero);
         _groups.SetGroups([new GroupInfo { Id = 1, Server = "comeback146", Members = _heroes.Select(h => h.World.Name).ToList(), WaitMinutes = _waitMinutes }]);
@@ -473,5 +486,97 @@ public class PreparedGroupTests
 
         Assert.Empty(_queue.State.Rows);
         Assert.Contains($"Бета return-task {IdAt(second) + 1}", _calls);
+    }
+
+    // Алхимик далеко, к нему — телепортом: мастер в 10 м. Квест дают в двух местах: у алхимика и там, куда со старта быстрее всего
+    private void FarMaker()
+    {
+        (Places[MakerTid], Places[TraderTid], Places[GiverTid]) = (3000, 3060, 3150);
+        _moreGivers.Add(-3000);
+        _masters.Add(new TeleportMaster(4000, "Мастер", new Position(10, 0, 0),
+            [new TeleportPoint(1, 7, "Город алхимика", new Position(2900, 0, 0), 500), new TeleportPoint(2, 8, "Другой город", new Position(-2990, 0, 0), 1000)]));
+    }
+
+    private void Fill(Hero hero, int level)
+    {
+        foreach (var tid in Jade.VariantAt(level)!.Items)
+            hero.World.Bag.Add(new InventoryItem(hero.World.Bag.Count, tid, 0, 1, null, null));
+    }
+
+    // Весь поход группой: у одного камни готовы, другому изготовить у далёкого алхимика — по дороге телепорт, окно мастера открыл сам
+    // автопуть. Место квеста выбирают, когда камни готовы, и от алхимика: в другой город не летит никто
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MakerFar_TeleportOnTheWay_ThenAllGoToGiverNearMaker(bool makerLeads)
+    {
+        FarMaker();
+        foreach (var nick in makerLeads ? new[] { "Бета", "Альфа" } : ["Альфа", "Бета"])
+        {
+            var hero = Add(nick, nick == "Бета" ? 52 : 45);
+            hero.World.OpenWaypoints = [7, 8];
+            if (nick == "Альфа")
+                Fill(hero, 45);
+        }
+        Row(Jade.Ids.First());
+
+        Run();
+
+        var made = _calls.FindLastIndex(c => c.StartsWith("Бета make"));
+        Assert.True(made > At("Бета teleport 1"), string.Join(", ", _calls));
+        // Первый ждёт камней, а не летит заранее
+        Assert.True(At("Альфа teleport 1") > made, string.Join(", ", _calls));
+        Assert.DoesNotContain(_calls, c => c.EndsWith("teleport 2"));
+        At($"Альфа return-task {IdAt(45) + 2}");
+        At($"Бета return-task {IdAt(52) + 2}");
+        Assert.Empty(_queue.State.Rows);
+    }
+
+    // Изготовить не вышло: тот, кто ждал его камней, не ждёт вечно: группа встаёт с причиной
+    [Fact]
+    public void MakerFails_OtherDoesNotWaitForever()
+    {
+        FarMaker();
+        foreach (var (nick, level) in new[] { ("Альфа", 45), ("Бета", 52) })
+            Add(nick, level).World.OpenWaypoints = [7, 8];
+        Fill(_heroes[0], 45);
+        _heroes[1].NotMade = true;
+        Row(Jade.Ids.First());
+
+        Run(() => _queue.Stuck.Count > 0);
+        Run();
+
+        Assert.All(_heroes, h => Assert.Contains("добыть камни не вышло 3 раза подряд", h.Stopped));
+    }
+
+    // Окно NPC открыл игрок: ждём недолго, потом строка отложена у всех с причиной и идёт другая (её разговор окно закроет — камни
+    // оживают); другой нет — группа встаёт и говорит почему
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PlayerWindowOpen_RowPutOffWithReason(bool other)
+    {
+        const string why = "отложено у всей группы — Альфа: открыто окно NPC — закройте его в игре";
+        Add("Альфа", 45).World.NpcDialogOpen = true;
+        Fill(Add("Бета", 52), 52);
+        Row(Jade.Ids.First());
+        if (other)
+            Row(After);
+
+        Run(ticks: 40);
+        Assert.DoesNotContain(_calls, c => c.StartsWith("Альфа"));
+        Assert.Contains("открыто окно NPC", _heroes[0].Brain.Status);
+        Run();
+
+        Assert.Contains(_heroes[0].Log, m => m.Contains(why));
+        Assert.Contains(_heroes[0].Log, m => m.StartsWith("Открыто окно NPC, открыл его не я"));
+        if (other)
+        {
+            Assert.True(At($"Альфа accept-task {After}") < _calls.FindIndex(c => c.StartsWith("Альфа buy")));
+            At($"Альфа return-task {IdAt(45) + 2}");
+            Assert.Empty(_queue.State.Rows);
+        }
+        else
+            Assert.Contains(why, _heroes[0].Stopped);
     }
 }

@@ -181,23 +181,23 @@ public static class StoneRoute
 {
     /// <param name="vendors">Торговцы с камнями (лавки каталога).</param>
     /// <param name="makers">NPC с услугой изготовления каталога.</param>
-    /// <param name="quest">Где NPC квеста; null — не знаем (последний отрезок не считаем).</param>
+    /// <param name="quest">Места NPC квеста (идти к ближнему от алхимика); пусто — не знаем (последний отрезок не считаем).</param>
     /// <param name="absent">Кого не оказалось на месте (tid) — мимо, следующая пара.</param>
     /// <returns>null — нужного NPC нет (все пропали или карта без них).</returns>
-    public static StoneTrip? Pick(Position here, IReadOnlyList<Vendor> vendors, IReadOnlyList<ServiceNpc> makers, Position? quest, bool buy, bool make,
+    public static StoneTrip? Pick(Position here, IReadOnlyList<Vendor> vendors, IReadOnlyList<ServiceNpc> makers, IReadOnlyList<Position> quest, bool buy, bool make,
         IReadOnlyCollection<int> absent)
     {
         var vs = buy ? vendors.Where(v => !absent.Contains(v.Tid)).Select(v => (Vendor?)v).ToList() : [null];
         var ms = make ? makers.Where(m => !absent.Contains(m.Tid)).Select(m => (ServiceNpc?)m).ToList() : [null];
-        return vs.SelectMany(v => ms.Select(m => (Trip: new StoneTrip(v, m), Length: Length(here, v?.At, m?.At, quest))))
+        return vs.SelectMany(v => ms.Select(m => (Trip: new StoneTrip(v, m), Length: Length(here, quest, v?.At, m?.At))))
             .OrderBy(x => x.Length).Select(x => x.Trip).FirstOrDefault();
     }
 
-    private static float Length(Position here, params Position?[] stops)
+    private static float Length(Position here, IReadOnlyList<Position> quest, params Position?[] stops)
     {
         var (at, sum) = (here, 0f);
         foreach (var stop in stops.OfType<Position>())
             (sum, at) = (sum + at.HorizontalDistanceTo(stop), stop);
-        return sum;
+        return quest.Count == 0 ? sum : sum + quest.Min(at.HorizontalDistanceTo);
     }
 }

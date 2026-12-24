@@ -36,10 +36,6 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
     // что делать нечего. Не закрылось за CloseAgain — «закрыть» ещё раз
     private static readonly TimeSpan CloseWait = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan CloseAgain = TimeSpan.FromSeconds(1);
-    // Чужое окно NPC (открыл игрок) ждём столько, потом строка отложена с причиной, пока его не закроют
-    private static readonly TimeSpan WindowWait = TimeSpan.FromSeconds(30);
-    // Не смотрели на окно дольше этого (свой разговор, бой) — считать заново
-    private static readonly TimeSpan WindowGap = TimeSpan.FromSeconds(2);
     // Поход к NPC — до стольких метров от его места: дальше его видно в снимке, подойдёт разговор
     private const float TripTolerance = 10f;
     // Разговоров без итога подряд на вариант — столько, и строка встаёт
@@ -53,6 +49,8 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
     {
         public int Id => Ids[0];
         public StoneTrip? Trip { get; init; }
+        /// <summary>Где камни будут готовы: у последнего NPC похода.</summary>
+        public Position? ReadyAt => Trip?.Maker?.At ?? Trip?.Vendor?.At;
     }
 
     private NpcDeal? _deal;
@@ -69,8 +67,6 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
     // Разговоров без итога подряд — по ключу квеста
     private readonly Dictionary<string, int> _failed = [];
     private readonly HashSet<int> _absent = [];
-    // Открыто чужое окно NPC: с какого времени и когда видели последний раз
-    private (DateTime Since, DateTime Last)? _window;
     // Почему команда NPC (купить, изготовить) не ушла в игру — в причину неудачи
     private string? _unsent;
 
@@ -108,7 +104,8 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
     {
         if (Lack(c, quest, active, note) is not { } job)
             return null;
-        if (Window(c) >= WindowWait)
+        // Чужое окно ждём недолго, потом строка отложена с причиной, пока его не закроют
+        if (c.StrangeWindow >= BrainContext.StrangeWindowWait)
         {
             Note(note, job.Ids, "открыто окно NPC — закройте его в игре");
             return null;
@@ -130,19 +127,6 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
             }
         }
         return job with { Trip = picked };
-    }
-
-    // Сколько открыто чужое окно NPC. Окно мастера, к которому привёл автопуть, — своё
-    private TimeSpan Window(BrainContext c)
-    {
-        if (c.World.NpcDialogOpen != true || c.Teleport.Riding(c))
-        {
-            _window = null;
-            return TimeSpan.Zero;
-        }
-        var since = _window is { } seen && c.Now - seen.Last <= WindowGap ? seen.Since : c.Now;
-        _window = (since, c.Now);
-        return c.Now - since;
     }
 
     // Чего не хватает вариантам и как это получить: сначала на все сразу; не вышло — без последнего (взятые — первыми)
@@ -185,13 +169,10 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
             Status = "камни: жду, пока закончится бой";
             return false;
         }
-        var riding = c.Teleport.Riding(c);
-        if (w.NpcDialogOpen == true && !riding)
+        // Окно мастера, к которому привёл автопуть, — своё
+        if (w.NpcDialogOpen == true && !c.Teleport.Riding(c))
         {
             Status = "камни: открыто окно NPC, жду, пока его закроют";
-            // Своё после разговора закрывается не сразу — это не повод писать
-            if (Window(c) >= WindowGap)
-                c.Say("stones-window", $"Камни: открыто окно NPC, открыл его не я — жду {WindowWait.TotalSeconds:0} с, потом отложу");
             return false;
         }
         var buy = job.Plan.Buy.Count > 0;
@@ -309,9 +290,9 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
             note[id] = text;
     }
 
-    // Где NPC, который даёт задание (последний отрезок дороги); null — не знаем
-    private Position? QuestNpc(int id)
-        => guide.Card?.Invoke(id)?.Quest.GiverNpc is > 0 and var npc && guide.Points.WorldPlaces((int)npc) is { Count: > 0 } places ? places[0] : null;
+    // Места NPC, который даёт задание (последний отрезок дороги); пусто — не знаем
+    private IReadOnlyList<Position> QuestNpc(int id)
+        => guide.Card?.Invoke(id)?.Quest.GiverNpc is > 0 and var npc ? guide.Points.WorldPlaces((int)npc) : [];
 
     // Напали: разговор бросаем, окно закрываем; продолжим от сумки после боя
     private bool Drop(BrainContext c)
@@ -350,7 +331,7 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
         (_deal, _dealJob, _trip, _unsent, _settleUntil, _closeUntil) = (null, null, null, null, default, default);
         _failed.Clear();
         _absent.Clear();
-        (_told, _window) = (null, null);
+        _told = null;
         Status = null;
     }
 }

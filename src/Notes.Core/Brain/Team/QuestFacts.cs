@@ -35,6 +35,12 @@ public sealed record TeamStep(QuestStepKind Kind, int Quest, string Title, int R
     /// <summary>NPC (tid), к которому шаг «взять» или «сдать»; 0 — не к NPC.</summary>
     public uint Npc { get; init; }
 
+    /// <summary>
+    /// Для шага участнику сначала добыть камни подготовленного квеста: где они будут готовы; null — всё есть. Место NPC группа выбирает,
+    /// когда готовы у всех, — оттуда.
+    /// </summary>
+    public Position? Stones { get; init; }
+
     /// <summary>Место задания в очереди группы (0 — верхняя строка); null — очереди нет.</summary>
     public int? Queue { get; init; }
 
@@ -263,9 +269,11 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// </summary>
     /// <param name="queue">Место задания в очереди группы: строка и звено (null — не из очереди); null — очереди нет.</param>
     /// <param name="prepared">Подготовленные квесты: их варианты — одно дело под общим номером.</param>
+    /// <param name="stones">Где будут готовы камни, без которых шаг не сделать; null — всё есть.</param>
     public static QuestFacts Of(WorldState w, IEnumerable<QuestPlanStep> firsts, Func<QuestPlanStep, bool> ready, IReadOnlyDictionary<int, uint> refused,
         IReadOnlyList<QuestHold> held, Func<int, QuestCard?> card, string? doing,
-        Func<QuestInfo, (int Row, int Link)?>? queue = null, IReadOnlyList<PreparedQuest>? prepared = null)
+        Func<QuestInfo, (int Row, int Link)?>? queue = null, IReadOnlyList<PreparedQuest>? prepared = null,
+        Func<QuestPlanStep, Position?>? stones = null)
     {
         var journal = w.Quests ?? [];
         // Ключ и путь подзадания по дереву: поднимаемся к верхнему; подзадание «одно из» — отдельный ключ (путь — от него)
@@ -292,7 +300,7 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
             return new TeamStep(s.Kind, s.Quest.Id, QuestPlanner.Title(s.Quest), root, s.Place?.At,
                 journal.Any(q => q.Id == s.Quest.Id) && (s.Quest.TimeLimit > 0 || s.Quest.TimeLimitInside > 0))
             {
-                Part = part, Ready = s.Kind != QuestStepKind.Wait && ready(s), Queue = place?.Row, Link = place?.Link ?? 0,
+                Part = part, Ready = s.Kind != QuestStepKind.Wait && ready(s), Queue = place?.Row, Link = place?.Link ?? 0, Stones = stones?.Invoke(s),
                 Later = s.Quest.TimeLimit > 0 || s.Quest.TimeLimitInside > 0 || card(s.Quest.Id)?.Frequency is > 0,
                 // У места мира номера нет, пока перс в мире: участнику в подземелье он нужен — идти через выход
                 Map = s.Place?.Map ?? (s.Place?.At is not null && w.Map?.Id == GameFiles.GameMaps.WorldId ? GameFiles.GameMaps.WorldId : null),

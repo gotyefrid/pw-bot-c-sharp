@@ -268,6 +268,9 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private (uint Tid, Position At, DateTime Asked)? _npcSpot;
     private readonly Dictionary<Position, string> _npcMissed = [];
     private static readonly TimeSpan SpotForget = TimeSpan.FromSeconds(60);
+    // Место NPC шага группы ещё не выбирали: у кого ждём камни (ник); и где их сделает последний — отсюда потом выбирать (в шаге Step)
+    private string? _stonesWait;
+    private (DateTime Step, Position At)? _stonesFrom;
     // Стоим на месте NPC, а его не видно: с каких пор и сколько ждём, пока появится
     private DateTime? _npcGoneSince;
     private static readonly TimeSpan NpcGoneWait = TimeSpan.FromSeconds(10);
@@ -495,6 +498,10 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             Status = _stones.Status ?? "камни: ищу другого NPC";
             return going;
         }
+
+        // У меня всё есть, а место NPC ещё не выбрано: ждём камни других
+        if (task is not null && _stonesWait is not null)
+            return Accompany(c, task);
 
         var quest = step.Quest;
         switch (step.Kind)
@@ -1364,7 +1371,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     {
         var me = c.World.Host.Name;
         _teamTicked = true;
-        (_groupWaits, _groupHolds, _hold) = ([], false, null);
+        (_groupWaits, _groupHolds, _hold, _stonesWait) = ([], false, null, null);
         c.InTeamStep = false;
         if (_team is null || plan is null || c.World.Quests is null || me.Length == 0)
             return _task = null;
@@ -1375,7 +1382,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         var run = _queueRun is { Group.Length: > 0 } queued ? queued : null;
         var facts = QuestFacts.Of(c.World, QuestFacts.Firsts(plan, _guide.Prepared, c.World.Quests), s => CanDo(c, s), _refusedCodes, held,
             TeamCard, Status ?? _doing,
-            run is null ? null : q => QueueLink(c, q) is { } link ? (run.Rank[link], run.LinkAt[link]) : null, _guide.Prepared)
+            run is null ? null : q => QueueLink(c, q) is { } link ? (run.Rank[link], run.LinkAt[link]) : null, _guide.Prepared, s => StonesFor(c, s)?.ReadyAt)
             with { Digging = _mineId, NothingToDig = _nothingToDig, AtEdge = _atEdge, Guarded = _guardedTime is { } g && c.Now - g.Last < DigLimit, Errand = c.Errand ?? (run is not null && _unreadSince is not null ? Unread : null), Fighting = c.Fight.Phase == FightPhase.Fighting, Revives = c.Settings.PartyHeal.Revive, Flushing = run is not null && _flushing, Rows = run?.Held ?? [], Links = run?.Links, Edits = run?.Edits, RowIds = run?.RowIds,
                 Choices = run?.Choices ?? new Dictionary<int, string>() };
         // Журнал сменился после плана (сдал или взял у NPC, план — на следующем ходу): шаги старого плана с новым журналом врут — сданное
@@ -1415,7 +1422,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             _groups.ScopeOf(group), queue?.Edits, queue?.Rows.Select(r => r.Id).ToList());
         // У NPC шага мест несколько — куда идти всем, выбирает первый, кто спросил. shortcut: по своему времени пути, а не по самому
         // медленному из группы; станет мешать — время до мест класть в факты
-        if (task is { Step.Npc: not 0 })
+        if (task is { Step.Npc: not 0 } && !StonesAwaited(c, task, members))
             TeamSpotOf(c, ref task, task.Step.Npc, task.Step.What);
         Defer(c, group);
         TurnInRefused(c, task);
@@ -1625,6 +1632,12 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     // Держаться рядом (радиус сбора): в работе над «убить» — у ведущего охоты, иначе — у места шага
     private bool KeepUp(BrainContext c, TeamTask task)
     {
+        if (_stonesWait is { } nick)
+        {
+            Status += $" — место выберем, когда камни будут у {nick}";
+            DriveWalk.Forget(c);
+            return true;
+        }
         var w = c.World;
         var gather = _groups?.GatherRadiusOf(task.Group) ?? GroupBook.DefaultGather;
         var owner = Lead(task);
@@ -1972,10 +1985,10 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private static Position Nearest(IReadOnlyList<Position> points, Position to) => points.OrderBy(p => p.HorizontalDistanceTo(to)).First();
 
     // Быстрейшее из мест NPC — по времени пути, которое считает автопуть
-    private static Position Quickest(BrainContext c, IReadOnlyList<Position> spots, string what)
+    private static Position Quickest(BrainContext c, IReadOnlyList<Position> spots, string what, Position? from = null)
     {
-        var (at, seconds) = c.Teleport.Quickest(c, spots);
-        c.Log.Info($"Задания: {what} — мест у NPC {spots.Count}, быстрее всего в {at.HorizontalDistanceTo(c.World.Host.Position):0} м отсюда: ~{seconds:0} с");
+        var (at, seconds) = c.Teleport.Quickest(c, spots, from);
+        c.Log.Info($"Задания: {what} — мест у NPC {spots.Count}, быстрее всего в {at.HorizontalDistanceTo(from ?? c.World.Host.Position):0} м {(from is null ? "отсюда" : "от места, где изготовили камни")}: ~{seconds:0} с");
         return at;
     }
 
@@ -1992,6 +2005,18 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         return at;
     }
 
+    // Мест у NPC шага несколько, выбора ещё нет, а кому-то сначала добывать камни: выбирать рано — выберем, когда готовы у всех, и от того
+    // места, где их сделает последний. Застрял или отложил — его шаг не «готов», не ждём
+    private bool StonesAwaited(BrainContext c, TeamTask task, IReadOnlyList<QuestFacts> members)
+    {
+        if (task.SpotOf(task.Step.Npc).At is not null || Places(c, [task.Step.Npc]) is not { Map: null, Points.Count: > 1 })
+            return false;
+        foreach (var m in members)
+            if (m.Steps.FirstOrDefault(s => s.Ready && s.Root == task.Step.Root && TeamStep.Compare(s, task.Step) == 0)?.Stones is { } at)
+                (_stonesWait, _stonesFrom) = (m.Nick, (task.Since, at));
+        return _stonesWait is not null;
+    }
+
     // Место NPC в шаге группы: выбранное; ещё нет — выбрать из тех, где не пробовали. NPC не тот, что у владельца шага (свой вариант
     // задания), — ближайшее к месту группы: не разойтись по городам. null — мест не знаем, они на другой карте или кончились
     private Position? TeamSpotOf(BrainContext c, ref TeamTask task, uint tid, string what)
@@ -2002,7 +2027,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         if (Places(c, [tid]) is not { Map: null, Points: var all } || all.Where(p => !missed.ContainsKey(p)).ToList() is not { Count: > 0 } left)
             return null;
         task = _team!.Place(task, tid, left.Count == 1 ? left[0]
-            : tid != task.Step.Npc && task.SpotOf(task.Step.Npc).At is { } group ? Nearest(left, group) : Quickest(c, left, what));
+            : tid != task.Step.Npc && task.SpotOf(task.Step.Npc).At is { } group ? Nearest(left, group)
+            : Quickest(c, left, what, _stonesFrom is { } from && from.Step == task.Since ? from.At : null));
         return task.SpotOf(tid).At;
     }
 
@@ -2392,7 +2418,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         _later.Clear();
         (_rules, _report, _gameRefused) = (null, null, []);
         (_refusedCodes, _teamLine, _task, _mates, _facts, _groupWaits, _groupHolds, _hold) = (new Dictionary<int, uint>(), null, null, [], null, [], false, null);
-        _uncommonTold = null;
+        (_uncommonTold, _stonesWait, _stonesFrom) = (null, null, null);
         _cards.Clear();
         _credit.Clear();
         _struck.Clear();

@@ -155,7 +155,7 @@ public class StoneRouteTests
     public void ShortestWholeTrip_NotNearestVendor()
     {
         // Ближний торговец в 10 м позади, дальний — в 100 м по дороге к алхимику и NPC квеста
-        var trip = StoneRoute.Pick(Here, [V(1, -10), V(2, 100)], [M(11, 300), M(12, 110)], new Position(120, 0, 0), buy: true, make: true, []);
+        var trip = StoneRoute.Pick(Here, [V(1, -10), V(2, 100)], [M(11, 300), M(12, 110)], [new Position(-900, 0, 0), new Position(120, 0, 0)], buy: true, make: true, []);
 
         Assert.Equal(2, trip!.Vendor!.Tid);
         Assert.Equal(12, trip.Maker!.Tid);
@@ -164,17 +164,17 @@ public class StoneRouteTests
     [Fact]
     public void Absent_NextPair()
     {
-        var trip = StoneRoute.Pick(Here, [V(1, 10), V(2, 100)], [M(12, 110)], null, buy: true, make: true, [1]);
+        var trip = StoneRoute.Pick(Here, [V(1, 10), V(2, 100)], [M(12, 110)], [], buy: true, make: true, [1]);
         Assert.Equal(2, trip!.Vendor!.Tid);
-        Assert.Null(StoneRoute.Pick(Here, [V(1, 10)], [M(12, 110)], null, buy: true, make: true, [12]));
+        Assert.Null(StoneRoute.Pick(Here, [V(1, 10)], [M(12, 110)], [], buy: true, make: true, [12]));
     }
 
     [Fact]
     public void OnlyWhatIsNeeded()
     {
-        var buyOnly = StoneRoute.Pick(Here, [V(1, 10)], [], null, buy: true, make: false, []);
+        var buyOnly = StoneRoute.Pick(Here, [V(1, 10)], [], [], buy: true, make: false, []);
         Assert.Equal((1, (ServiceNpc?)null), (buyOnly!.Vendor!.Tid, buyOnly.Maker));
-        var makeOnly = StoneRoute.Pick(Here, [], [M(12, 110)], null, buy: false, make: true, []);
+        var makeOnly = StoneRoute.Pick(Here, [], [M(12, 110)], [], buy: false, make: true, []);
         Assert.Equal(((Vendor?)null, 12), (makeOnly!.Vendor, makeOnly.Maker!.Tid));
     }
 }
