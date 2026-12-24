@@ -28,5 +28,9 @@ public class TroubleTimerTests
         Assert.True(timer.Due(Start, "а"));
         Assert.False(timer.Due(Start.AddSeconds(1), "а"));
         Assert.True(timer.Due(Start.AddSeconds(2), "б"));
+        // Чередуются — о каждой раз в минуту, а не на каждом снимке
+        Assert.False(timer.Due(Start.AddSeconds(3), "а"));
+        Assert.False(timer.Due(Start.AddSeconds(4), "б"));
+        Assert.True(timer.Due(Start.AddSeconds(60), "а"));
     }
 }

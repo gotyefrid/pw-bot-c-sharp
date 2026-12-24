@@ -261,7 +261,7 @@ internal sealed class FakeActions : IGameActions, IGameKeys
     public CallResult NpcOpenBank() => Record("npc-bank");
     public CallResult NpcReturnTask(int taskId, int choice = 0) => Record(choice == 0 ? $"return-task {taskId}" : $"return-task {taskId} награда {choice}");
     public CallResult NpcAcceptTask(int taskId) => Record($"accept-task {taskId}");
-    public CallResult NpcMakeItem(int recipe, int count, int skill = 0) 
+    public CallResult NpcMakeItem(int recipe, int count, int skill = 0)
     {
         var recorded = Record($"make {recipe}x{count}");
         return recorded.Ok && Make is { } make ? make(recipe, count) : recorded;
