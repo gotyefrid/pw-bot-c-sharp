@@ -421,7 +421,7 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
         return slot;
     }
 
-    // Бит «привязывается при надевании» в маске proc_type; места в профиле нет — не знаем (false)
+    // Бит «привязывается при надевании» в маске свойств вещи; места в профиле нет — не знаем (false)
     private const uint BindOnEquip = 0x40;
     private static bool Binds(MemoryBlock b, uint at) => at != 0 && (b.UInt32(at) & BindOnEquip) != 0;
 
