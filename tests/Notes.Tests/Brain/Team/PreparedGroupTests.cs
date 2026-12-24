@@ -22,11 +22,14 @@ namespace Notes.Tests.Brain.Team;
 /// </summary>
 public class PreparedGroupTests
 {
-    private const int VendorTid = 4445, MakerTid = 6637, GiverTid = 12970, TraderTid = 4447, FarTid = 5000;
+    private const int VendorTid = 4445, MakerTid = 6637, GiverTid = 12970, TraderTid = 4447, FarTid = 5000, OtherTrader = 4461;
+    // Кому отдаёт камни вариант старше 40: у вариантов торговцы бывают разные
+    private int _olderTrader = TraderTid;
+    private readonly Dictionary<string, FakeDriver> _drivers = [];
     // Обычное задание «поговорить» после «Яшмы»
     private const int After = 1201;
     private static readonly PreparedQuest Jade = PreparedQuests.Embedded.For("comeback146").Single(q => q.Key == "jade");
-    private static readonly Dictionary<int, float> Places = new() { [VendorTid] = 20, [MakerTid] = 40, [TraderTid] = 60, [GiverTid] = 80, [FarTid] = -300 };
+    private static readonly Dictionary<int, float> Places = new() { [VendorTid] = 20, [MakerTid] = 40, [TraderTid] = 60, [OtherTrader] = 95, [GiverTid] = 80, [FarTid] = -300 };
 
     private readonly TeamBoard _team = new();
     private readonly GroupBoard _groups = new();
@@ -38,18 +41,18 @@ public class PreparedGroupTests
     private int _waitMinutes = 10;
 
     private static int IdAt(int level) => Jade.VariantAt(level)!.IdAt(level)!.Value;
-    private static QuestInfo Give(int id) => new(id + 1, $"Отдать {id}", id, QuestGoals.Collect, TraderTid, [], Jade.VariantOf(id)!.Items.Select(t => new QuestTarget(t, 1, null)).ToList());
+    private QuestInfo Give(int id) => new(id + 1, $"Отдать {id}", id, QuestGoals.Collect, (uint)(Jade.LevelOf(id) > 40 ? _olderTrader : TraderTid), [], Jade.VariantOf(id)!.Items.Select(t => new QuestTarget(t, 1, null)).ToList());
     private static QuestInfo Reward(int id) => new(id + 2, $"Награда {id}", id, QuestGoals.Instant, GiverTid, [], []);
     private static QuestInfo Top(int id) => new(id, $"Безумный камень {id}", 0, QuestGoals.Parts, 0, [], []) { GiverNpc = GiverTid };
     private static QuestInfo Talk() => new(After, "Поговорить", 0, QuestGoals.Talk, FarTid, [], []) { GiverNpc = FarTid };
 
-    private static QuestCard? Card(int id)
+    private QuestCard? Card(int id)
         => id == After ? new QuestCard(Talk()) { ByNpc = true }
             : Jade.VariantOf(id) is { } v ? new QuestCard(Top(id)) { ByNpc = true, Frequency = 1, RecordsDone = false, Parts = [Give(id), Reward(id)], MinLevel = Jade.LevelOf(id)!.Value }
             : Jade.VariantOf(id - 1) is not null ? new QuestCard(Give(id - 1)) { ByNpc = true }
             : Jade.VariantOf(id - 2) is not null ? new QuestCard(Reward(id - 2)) { ByNpc = true, WaitSeconds = 600 } : null;
 
-    private sealed class Hero(FakeWorld world, FakeActions actions, List<string> calls)
+    private sealed class Hero(FakeWorld world, FakeActions actions, List<string> calls, Func<int, QuestInfo> give)
     {
         public FakeWorld World { get; } = world;
         public FakeActions Actions { get; } = actions;
@@ -104,7 +107,7 @@ public class PreparedGroupTests
                         break;
                     case "accept-task" when int.Parse(call[1]) is var id:
                         Assert.Equal(0u, Actions.QuestCheckAnswers[id]);
-                        World.Quests = id == After ? [.. World.Quests!, Talk() with { TakenAt = Now }] : [.. World.Quests!, Top(id), Give(id) with { TakenAt = Now }];
+                        World.Quests = id == After ? [.. World.Quests!, Talk() with { TakenAt = Now }] : [.. World.Quests!, Top(id), give(id) with { TakenAt = Now }];
                         Today.Add(id);
                         break;
                     case "return-task" when int.Parse(call[1]) is var part:
@@ -159,9 +162,9 @@ public class PreparedGroupTests
         world.AddSkill(settings.Combat.AttackSkillId);
         var vendor = new Vendor(VendorTid, "Торговец", new Position(Places[VendorTid], 0, 0),
             Jade.Craft!.Chains.Select((c, i) => new ShopGood(2, "III", i, 72 + i, c.Tids[0], "яшма")).ToList()) { Service = 2673 };
-        var hero = new Hero(world, actions, _calls);
+        var hero = new Hero(world, actions, _calls, Give);
         hero.Brain = BotModes.Create(BotMode.LevelUp,
-            new ActionRunner(new GameControl(actions, requests: new WorldRequests(), driver: new FakeDriver(actions, world) { Teleport = true }), NullLogger.Instance),
+            new ActionRunner(new GameControl(actions, requests: new WorldRequests(), driver: _drivers[nick] = new FakeDriver(actions, world) { Teleport = true }), NullLogger.Instance),
             new ClassSkills(), settings, new Logger().AddSink(new ListSink(hero.Log)).For("мозг"), random: new Random(1),
             quests: new QuestGuide(new GuidePoints(Places.ToDictionary(p => p.Key, p => new List<Position> { new(p.Value, 0, 0) })))
             {
@@ -447,5 +450,28 @@ public class PreparedGroupTests
         At($"Альфа return-task {IdAt(45) + 2}");
         At($"Бета return-task {IdAt(52) + 2}");
         Assert.Empty(_queue.State.Rows);
+    }
+
+    // У вариантов разные торговцы, второй идёт к своему дольше: первый успел отдать камни — второй отдаёт своему, а не стоит у чужого
+    [Theory]
+    [InlineData(35, 45)]
+    [InlineData(45, 35)]
+    public void DifferentTraders_SecondLate_GoesToOwn(int first, int second)
+    {
+        _olderTrader = OtherTrader;
+        Add("Альфа", first);
+        var beta = Add("Бета", second);
+        Row(Jade.Ids.First());
+        Run(() =>
+        {
+            var late = _team.Current("1") is { Step.Kind: QuestStepKind.TurnIn } && !Did("Альфа return-task");
+            _drivers["Бета"].Teleport = !late;
+            if (late)
+                beta.World.Position = new Position(300, 0, 0);
+            return false;
+        });
+
+        Assert.Empty(_queue.State.Rows);
+        Assert.Contains($"Бета return-task {IdAt(second) + 1}", _calls);
     }
 }

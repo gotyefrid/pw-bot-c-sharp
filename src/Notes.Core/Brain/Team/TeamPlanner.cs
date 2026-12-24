@@ -407,6 +407,24 @@ public static class TeamPlanner
         return (links, off);
     }
 
+    /// <summary>
+    /// Почему в строке очереди <paramref name="row"/> (место) никто ничего не делает: кто её держит и что ему мешает; не держит никто — null.
+    /// </summary>
+    public static string? RowWhy(IEnumerable<QuestFacts> members, int row)
+    {
+        var why = members.Where(m => m.Links?.ContainsKey(row) == true).Select(m =>
+        {
+            var quest = m.Links![row].Quest;
+            var step = m.Steps.FirstOrDefault(s => s.Queue == row);
+            return $"{m.Nick}: " + (m.Held.FirstOrDefault(h => h.Id == quest || h.Id == step?.Quest) is { } held ? held.Why
+                : step is not null ? "шаг пока не сделать"
+                : m.Journal.Contains(quest) ? NoStep
+                : m.Refused.TryGetValue(quest, out var code) && QuestRefusals.Text(code) is { } refused ? refused
+                : "игра задание пока не даёт");
+        }).ToList();
+        return why.Count == 0 ? null : string.Join("; ", why);
+    }
+
     // Код проверки игры, с которым строку не начинаем: «пока нельзя» (мал уровень, нет предметов, денег, репутации, не сданы
     // предыдущие, журнал полон, незнакомый код); «никогда» (сдал, уровень выше, класс, пол, культивация) — он помогает
     private static bool Blocks(QuestFacts m, int quest, uint code) => code is not (QuestRefusals.Allowed or 3) && !m.NeverFor(quest, code);

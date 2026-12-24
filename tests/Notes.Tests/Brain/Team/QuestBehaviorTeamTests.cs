@@ -49,6 +49,8 @@ public partial class QuestBehaviorTeamTests
     private MineSources? _mines;
     // Где в справочнике растёт куст (tid 3605); null — не знаем
     private Position? _bushPlace;
+    // Ещё места справочника (tid → точки)
+    private readonly Dictionary<int, List<Position>> _morePlaces = [];
     private Land _land = FakeLand.Flat();
 
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
@@ -107,6 +109,8 @@ public partial class QuestBehaviorTeamTests
             points[(int)Elder] = [new Position(-30, 0, 0)];
         if (_bushPlace is { } bush)
             points[3605] = [bush];
+        foreach (var more in _morePlaces)
+            points[more.Key] = more.Value;
         var guide = new QuestGuide(_maps is null ? new GuidePoints(points) : GuidePoints.OfMaps(new() { ["world"] = points }, _maps))
         {
             Card = id => _cardOf is not null ? _cardOf(id) : id == 1204 ? new QuestCard(KillMoths() with { GiverNpc = _queued ? Elder : 0 }) { Teamwork = _personal ? false : true, NeedPeriod = _cultivation }

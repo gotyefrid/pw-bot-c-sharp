@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Notes.Core.Actions;
 using Notes.Core.Logging;
 using Notes.Core.World;
@@ -147,6 +148,13 @@ public sealed class WayTeleport(JumpMemory? jumps = null)
                 return false;
         }
     }
+
+    /// <summary>
+    /// К какому из мест (все на карте перса) быстрее добраться: своим ходом, через мастеров или переносом. Режим знает только «куда»,
+    /// как туда идти и сколько это займёт — автопуть.
+    /// </summary>
+    public (Position At, float Seconds) Quickest(BrainContext c, IReadOnlyList<Position> places)
+        => _ride.Quickest(c, places, p => _jump.Ways(c, p, out _));
 
     /// <summary>Итог действия мозга (все): к мастеру не дошли — считает поездка; чужие походы (посадка, бой) не в счёт.</summary>
     public void OnOutcome(ActionOutcome outcome)

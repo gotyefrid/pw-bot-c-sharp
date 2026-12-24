@@ -1158,6 +1158,42 @@ public class QuestBehaviorTests
         Assert.Equal([$"drive (2000,0; 0,0; h 0,0) дальность 3 — NPC {Elder}"], _actions.Calls);
     }
 
+    // У NPC два места: ближнее по прямой — своим ходом, у дальнего точка телепорта — к нему быстрее. Идём туда и по дороге не передумываем
+    [Fact]
+    public void NpcOfTwoPlaces_QuickestByWay_AndKeptWhileGoing()
+    {
+        FarTurnInWithMaster(7);
+        _points[(int)Elder] = [new Position(-1500, 0, 0), new Position(2000, 0, 0)];
+
+        Tick();
+        Assert.Equal(["drive (60,0; 0,0; h 0,0) дальность 3 — Мастер"], _actions.Calls);
+
+        // Оказались ближе к другому месту: выбор прежний
+        _world.Position = new Position(-1000, 0, 0);
+        for (var i = 0; i < 12; i++)
+            Tick(1);
+        Assert.DoesNotContain(_actions.Calls, c => c.Contains("(-1500"));
+        Assert.Single(_log, e => e.Message.Contains("быстрее всего"));
+    }
+
+    // На выбранном месте NPC нет — к другому; нет и там — задание отложено, а не стоим
+    [Fact]
+    public void NpcNotAtPlace_GoesToAnother_ThenDefers()
+    {
+        _world.Quests = [KillMoths(10)];
+        _points[(int)Elder] = [new Position(20, 0, 0), new Position(300, 0, 0)];
+        _world.Position = new Position(20, 0, 0);
+
+        for (var i = 0; i < 14; i++)
+            Tick(1);
+        Assert.Contains($"drive (300,0; 0,0; h 0,0) дальность 3 — NPC {Elder}", _actions.Calls);
+
+        _world.Position = new Position(300, 0, 0);
+        for (var i = 0; i < 14; i++)
+            Tick(1);
+        Assert.Contains(_log, e => e.Message.Contains("пробовал все места (2) — на месте нет"));
+    }
+
     // NPC 3 раза не принял сдачу — не стоим: задание в «не брать» (окно), строка в лог, больше его не сдаём, идём к другим
     [Fact]
     public void NpcDoesNotTakeQuest_ThreeTimes_NeverTakeAndGoesOn()
