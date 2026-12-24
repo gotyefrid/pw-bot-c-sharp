@@ -36,9 +36,12 @@ public sealed record TeamTask(string Group, TeamCandidate Candidate, Position At
     public DateTime? ArrivedSince { get; init; }
 
     /// <summary>
-    /// <see cref="At"/> — выбранное место NPC (<see cref="TeamBoard.Place"/>): все идут туда; false — ещё ближайшее по прямой к владельцу шага.
+    /// Места NPC этого шага (tid): у одного NPC — одно на всех, кому к нему. NPC у участников бывают разные (варианты задания по уровню):
+    /// у каждого NPC место своё, <see cref="At"/> — место NPC владельца шага.
     /// </summary>
-    public bool Placed { get; init; }
+    public IReadOnlyDictionary<uint, TeamSpot> Spots { get; init; } = new Dictionary<uint, TeamSpot>();
+
+    public TeamSpot SpotOf(uint npc) => Spots.TryGetValue(npc, out var spot) ? spot : TeamSpot.None;
 
     /// <summary>Правка очереди группы игроком, при которой шаг выбран (<see cref="QuestQueueState.Edits"/>); null — очереди нет.</summary>
     public int? Queue { get; init; }
@@ -65,6 +68,14 @@ public sealed record TeamTask(string Group, TeamCandidate Candidate, Position At
 
     /// <summary>«сбор 2 из 3» / «работа».</summary>
     public string PhaseText => Phase == TeamPhase.Gather ? $"сбор {Arrived} из {Expected}" : "работа";
+}
+
+/// <summary>
+/// Куда группа идёт к NPC (<paramref name="At"/>; null — ещё не выбрали) и места, где у кого-то из неё уже не вышло: место → почему.
+/// </summary>
+public sealed record TeamSpot(Position? At, IReadOnlyDictionary<Position, string> Missed)
+{
+    public static readonly TeamSpot None = new(null, new Dictionary<Position, string>());
 }
 
 /// <summary>Участник группы, которого нет в заданиях (нет свежих живых фактов), и почему: нет на связи, погиб, бот остановлен…</summary>
@@ -331,6 +342,7 @@ public sealed class TeamBoard
             // Шаг, который давно никто не спрашивал, — от прошлого запуска: начинаем заново (со сбором)
             if (_tasks.TryGetValue(group, out var task) && now - task.Asked > Fresh)
                 task = null;
+            var npc0 = task?.Step.Npc;
             // Тот же шаг (задание и стадия) ещё в очереди — не закончен
             var top = choice?.Step;
             var same = task is null || choice is null ? null
@@ -374,6 +386,9 @@ public sealed class TeamBoard
                 started.Add(next.Step.Root);
             }
 
+            // Владелец шага теперь другой, и NPC у него свой — место прошлого NPC ему чужое
+            if (task.Step.Npc != npc0)
+                task = task with { At = task.SpotOf(task.Step.Npc).At ?? task.Step.At ?? task.At };
             task = Advance(task with { Asked = now }, members, gather, now);
             _tasks[group] = task;
             _stopped.Remove(group);
@@ -384,18 +399,27 @@ public sealed class TeamBoard
     }
 
     /// <summary>
-    /// Место шага у NPC — <paramref name="at"/>, одно на всю группу: выбрал первый, остальным — его выбор. <paramref name="seen"/> — шаг, каким его
-    /// видел спросивший: место с тех пор уже выбрал (сменил) другой — остаётся то.
+    /// Место NPC <paramref name="npc"/> в шаге — <paramref name="at"/>, одно на всех, кому к нему: выбрал первый, остальным — его выбор.
+    /// Возвращает шаг, какой он сейчас на табло.
     /// </summary>
-    public TeamTask Place(TeamTask seen, Position at)
+    public TeamTask Place(TeamTask seen, uint npc, Position at)
+        => Change(seen, npc, s => s.At is null && !s.Missed.ContainsKey(at) ? s with { At = at } : s);
+
+    /// <summary>В этом месте NPC не вышло (его нет, не дойти) — для всей группы, до конца шага; шли туда — место выбирать заново.</summary>
+    public TeamTask Miss(TeamTask seen, uint npc, Position missed, string why)
+        => Change(seen, npc, s => new TeamSpot(s.At == missed ? null : s.At,
+            s.Missed.Where(m => m.Key != missed).Append(new(missed, why)).ToDictionary(m => m.Key, m => m.Value)));
+
+    private TeamTask Change(TeamTask seen, uint npc, Func<TeamSpot, TeamSpot> change)
     {
         lock (_lock)
         {
+            // Шаг с тех пор сменился — его места не трогаем
             if (!_tasks.TryGetValue(seen.Group, out var task) || task.Since != seen.Since)
                 return seen;
-            if ((task.Placed, task.At) == (seen.Placed, seen.At))
-                _tasks[seen.Group] = task = task with { At = at, Placed = true };
-            return seen with { At = task.At, Placed = task.Placed };
+            var spot = change(task.SpotOf(npc));
+            var spots = task.Spots.Where(s => s.Key != npc).Append(new(npc, spot)).ToDictionary(s => s.Key, s => s.Value);
+            return _tasks[seen.Group] = task with { Spots = spots, At = npc == task.Step.Npc && spot.At is { } at ? at : task.At };
         }
     }
 

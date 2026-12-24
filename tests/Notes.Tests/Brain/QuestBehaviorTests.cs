@@ -1191,7 +1191,7 @@ public class QuestBehaviorTests
         _world.Position = new Position(300, 0, 0);
         for (var i = 0; i < 14; i++)
             Tick(1);
-        Assert.Contains(_log, e => e.Message.Contains("нет ни на одном из мест"));
+        Assert.Contains(_log, e => e.Message.Contains("пробовал все места (2) — на месте нет"));
     }
 
     // NPC 3 раза не принял сдачу — не стоим: задание в «не брать» (окно), строка в лог, больше его не сдаём, идём к другим

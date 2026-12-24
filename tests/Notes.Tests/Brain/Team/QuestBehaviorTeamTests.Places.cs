@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Travel;
@@ -39,7 +40,6 @@ public partial class QuestBehaviorTeamTests
         for (var i = 0; i < 4; i++)
             Round();
 
-        Assert.True(_team.Current("1") is { Placed: true });
         Assert.Equal(ByTeleport, _team.Current("1")!.At);
         // Альфа, хоть у него и открыт «Порт», и Бета — оба через мастера к «Печи»
         Assert.All(_members, m => Assert.Contains(m.Log, e => e.Message.Contains("точка «Печь»")));
@@ -64,5 +64,62 @@ public partial class QuestBehaviorTeamTests
 
         Assert.Equal(NearByLine, _team.Current("1")!.At);
         Assert.All(_members, m => Assert.Contains(m.Actions.Calls, c => c.StartsWith("drive (2300")));
+    }
+
+    // Группа с заданием у NPC, места — по списку; ходы по секунде, «дошёл» — сразу. Какие места по очереди выбирала
+    private List<float> Walk(int seconds, Position[] places, Func<Member, Position, bool>? reach = null, bool queue = false)
+    {
+        const uint giver = 2974;
+        var talk = new QuestInfo(7656, "Поручение", 0, QuestGoals.Talk, giver, [], []);
+        _cardOf = id => id == 7656 ? new QuestCard(talk) { ByNpc = true } : null;
+        _morePlaces[(int)giver] = [.. places];
+        _walk = true;
+        if (queue)
+            GroupQueue(7656);
+        foreach (var (nick, wid) in new[] { ("Альфа", 0x100u), ("Бета", 0x200u) })
+            Add(nick, wid, new Position(0, 0, 0)).World.Quests = [talk];
+        var went = new List<float>();
+        for (var i = 0; i < seconds; i++)
+        {
+            Round(1);
+            if (_team.Current("1")?.At is { } at && (went.Count == 0 || went[went.Count - 1] != at.X))
+                went.Add(at.X);
+            foreach (var m in _members)
+                if (_drivers[m.World.Name].State is { Done: false, Goal: { } goal })
+                    if (reach?.Invoke(m, goal) == false)
+                        _drivers[m.World.Name].Finish(DriveStatus.Failed, "пути нет");
+                    else
+                        m.World.Position = goal;
+        }
+        return went;
+    }
+
+    // NPC нет нигде: каждое место — один раз, потом задание отложено у обоих с причиной, а не хождение по кругу
+    [Theory]
+    [InlineData(2, false)]
+    [InlineData(3, false)]
+    [InlineData(4, false)]
+    [InlineData(3, true)]
+    public void NpcNowhere_EachPlaceOnce_ThenDeferredForAll(int places, bool queue)
+    {
+        var went = Walk(120, Enumerable.Range(1, places).Select(i => new Position(300 * i, 0, 0)).ToArray(), queue: queue);
+
+        Assert.Equal(Enumerable.Range(1, places).Select(i => 300f * i), went.Take(places));
+        Assert.True(went.Count == places, string.Join(" ", went));
+        Assert.Contains(_members.SelectMany(m => m.Log), e => e.Message.Contains($"NPC 2974: пробовал все места ({places}) — на месте нет"));
+        Assert.Null(_team.Current("1"));
+        if (queue)
+            Assert.Contains("пробовал все места", Assert.Single(_team.Blocked("1")).Why);
+    }
+
+    // Одному не дойти до первого места, другому — до второго: тоже не по кругу
+    [Fact]
+    public void EachCannotReachOther_DeferredForAll()
+    {
+        var went = Walk(120, [new Position(300, 0, 0), new Position(600, 0, 0)], (m, goal) => goal.X != (m.World.Name == "Альфа" ? 300 : 600));
+
+        Assert.Equal([300f, 600f], went);
+        Assert.Contains(_members.SelectMany(m => m.Log), e => e.Message.Contains("пробовал все места (2) — не дойти"));
+        Assert.Null(_team.Current("1"));
     }
 }

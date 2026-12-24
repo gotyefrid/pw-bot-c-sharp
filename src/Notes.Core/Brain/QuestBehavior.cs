@@ -263,9 +263,10 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private Position? _npcFailed;
     private const float NpcFailedNear = 8f;
     // Куда идём к NPC, у которого мест несколько: выбор — один на поход (от каждого нового места ближе другое — ходили бы туда-сюда);
-    // не спрашивали SpotForget — выбираем заново. Места этого NPC, где его не оказалось или куда не дойти
+    // не спрашивали SpotForget — выбираем заново. Места этого NPC, где его не оказалось или куда не дойти, — и почему. В группе и то и
+    // другое общее (TeamTask.Spots)
     private (uint Tid, Position At, DateTime Asked)? _npcSpot;
-    private readonly HashSet<Position> _npcMissed = [];
+    private readonly Dictionary<Position, string> _npcMissed = [];
     private static readonly TimeSpan SpotForget = TimeSpan.FromSeconds(60);
     // Стоим на месте NPC, а его не видно: с каких пор и сколько ждём, пока появится
     private DateTime? _npcGoneSince;
@@ -1414,8 +1415,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             _groups.ScopeOf(group), queue?.Edits, queue?.Rows.Select(r => r.Id).ToList());
         // У NPC шага мест несколько — куда идти всем, выбирает первый, кто спросил. shortcut: по своему времени пути, а не по самому
         // медленному из группы; станет мешать — время до мест класть в факты
-        if (task is { Placed: false, Step.Npc: not 0 and var npcOf } && Places(c, [npcOf]) is { Map: null, Points: { Count: > 0 } known })
-            task = _team.Place(task, known.Count == 1 ? known[0] : Quickest(c, known, task.Step.What));
+        if (task is { Step.Npc: not 0 })
+            TeamSpotOf(c, ref task, task.Step.Npc, task.Step.What);
         Defer(c, group);
         TurnInRefused(c, task);
         // Счётчики у группы встали второй раз — строка очереди застряла (помечает один участник), группа идёт к следующей
@@ -1862,10 +1863,14 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private bool Visit(BrainContext c, uint npcTid, int task, bool accept, string what)
     {
         var w = c.World;
-        // Группа идёт к одному месту: такой же NPC, увиденный у другого места по дороге, — не наш, если не стоим рядом с ним
-        var shared = _task is { Placed: true } team && team.Step.Npc == npcTid ? team.At : (Position?)null;
+        // Группа идёт к одному месту: такой же NPC, увиденный у другого места по дороге, — не наш, если не стоим рядом с ним; и там, где
+        // уже не вышло, — не наш
+        var (spots, map) = Places(c, [npcTid]);
+        var shared = _task is null ? null : TeamSpotOf(c, ref _task, npcTid, what);
+        var missed = _task is null ? _npcSpot?.Tid == npcTid ? _npcMissed : TeamSpot.None.Missed : _task.SpotOf(npcTid).Missed;
         var npc = w.Npcs.Where(n => n.Kind == NpcKind.Npc && n.Tid == npcTid
-                                    && (shared is null || n.Offset.Direct <= Reach.Npc || Places(c, [npcTid]).Points is { Count: > 0 } all && Nearest(all, n.Position) == shared))
+                                    && (n.Offset.Direct <= Reach.Npc || map is not null || spots.Count < 2
+                                        || Nearest(spots, n.Position) is var by && (shared is null ? !missed.ContainsKey(by) : by == shared)))
             .OrderBy(n => n.Offset.Direct).FirstOrDefault();
         var name = npc?.Name ?? (npcTid == 0 ? "NPC, который его принимает" : $"NPC {npcTid}");
         Status = $"задания: {what} — {name}";
@@ -1926,7 +1931,12 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         }
         (_highSince, _npcDriveSince) = (null, null);
 
-        var (spots, map) = npc is null ? Places(c, [npcTid]) : ([], null);
+        // NPC видно, а в справочнике он на другой карте: её мест здесь нет
+        if (npc is not null && map is not null)
+            (spots, map) = ([], null);
+        // В группе места кончились (не вышло у меня или у других)
+        if (_task is not null && shared is null && spots.Count > 0 && spots.All(missed.ContainsKey))
+            return DeferNpc(c, task, accept, what, NoSpots(name, missed));
         var point = npc?.Position ?? (spots.Count == 0 ? null : shared ?? Spot(c, npcTid, spots, map, what));
         if (point is null)
             return StopOrStuck(c, DeferKey(task, accept), $"Не знаю, где {name} ({what}) — останавливаюсь", $"не знаю, где {name}");
@@ -1937,8 +1947,9 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         {
             _npcFailed = null;
             _unreachable.Remove(failed);
-            if (npc is null && NextSpot(c, npcTid, spots, map, point.Value, $"к {name} сюда не дойти", what))
-                return true;
+            if (spots.Count > 1)
+                return NextSpot(c, npcTid, spots, npc is null ? point.Value : shared ?? Nearest(spots, point.Value), "не дойти", name, what)
+                       is not { } no || DeferNpc(c, task, accept, what, no);
             return DeferNpc(c, task, accept, what, $"не дойти до {name}");
         }
         // Пришли, а NPC здесь нет — к другому его месту
@@ -1947,7 +1958,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             if (c.Now - (_npcGoneSince ??= c.Now) >= NpcGoneWait)
             {
                 _npcGoneSince = null;
-                return NextSpot(c, npcTid, spots, map, point.Value, $"{name} на месте нет", what) || DeferNpc(c, task, accept, what, $"{name} нет ни на одном из мест");
+                return NextSpot(c, npcTid, spots, point.Value, "на месте нет", name, what) is not { } no || DeferNpc(c, task, accept, what, no);
             }
         }
         else
@@ -1973,33 +1984,51 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     {
         if (_npcSpot?.Tid != tid)
             _npcMissed.Clear();
-        var at = _npcSpot is { } was && was.Tid == tid && c.Now - was.Asked <= SpotForget && spots.Contains(was.At) ? was.At
-            : spots.Where(s => !_npcMissed.Contains(s)).ToList() is not { Count: > 0 } left ? spots[0]
+        var at = _npcSpot is { } was && was.Tid == tid && c.Now - was.Asked <= SpotForget && !_npcMissed.ContainsKey(was.At) && spots.Contains(was.At) ? was.At
+            : spots.Where(s => !_npcMissed.ContainsKey(s)).ToList() is not { Count: > 0 } left ? spots[0]
             : left.Count == 1 ? left[0]
             : map is null ? Quickest(c, left, what) : Nearest(left, c.World.Host.Position);
         _npcSpot = (tid, at, c.Now);
         return at;
     }
 
-    // На этом месте NPC не вышло — к другому (в группе — всем); false — мест больше нет
-    private bool NextSpot(BrainContext c, uint tid, IReadOnlyList<Position> spots, int? map, Position missed, string why, string what)
+    // Место NPC в шаге группы: выбранное; ещё нет — выбрать из тех, где не пробовали. NPC не тот, что у владельца шага (свой вариант
+    // задания), — ближайшее к месту группы: не разойтись по городам. null — мест не знаем, они на другой карте или кончились
+    private Position? TeamSpotOf(BrainContext c, ref TeamTask task, uint tid, string what)
     {
-        _npcMissed.Add(missed);
-        if (spots.All(_npcMissed.Contains))
-        {
-            _npcSpot = null;
-            _npcMissed.Clear();
-            return false;
-        }
-        c.Log.Warning($"Задания: {what} — {why}, иду к другому месту");
-        _npcSpot = (tid, missed, DateTime.MinValue);
-        var next = Spot(c, tid, spots, map, what);
-        if (_task is { Placed: true } team && team.Step.Npc == tid)
-            _task = _team!.Place(team, next);
+        if (task.SpotOf(tid) is { At: { } known })
+            return known;
+        var missed = task.SpotOf(tid).Missed;
+        if (Places(c, [tid]) is not { Map: null, Points: var all } || all.Where(p => !missed.ContainsKey(p)).ToList() is not { Count: > 0 } left)
+            return null;
+        task = _team!.Place(task, tid, left.Count == 1 ? left[0]
+            : tid != task.Step.Npc && task.SpotOf(task.Step.Npc).At is { } group ? Nearest(left, group) : Quickest(c, left, what));
+        return task.SpotOf(tid).At;
+    }
+
+    // На этом месте NPC не вышло (в группе — ни у кого): дальше — другое место (null) или, если мест больше нет, причина
+    private string? NextSpot(BrainContext c, uint tid, IReadOnlyList<Position> spots, Position at, string why, string name, string what)
+    {
+        IReadOnlyDictionary<Position, string> missed = _npcMissed;
+        if (_task is not null)
+            missed = (_task = _team!.Miss(_task, tid, at, why)).SpotOf(tid).Missed;
+        else
+            _npcMissed[at] = why;
         DriveWalk.Forget(c);
         _npcDrive = null;
-        return true;
+        if (spots.All(missed.ContainsKey))
+        {
+            var all = NoSpots(name, missed);
+            _npcSpot = null;
+            _npcMissed.Clear();
+            return all;
+        }
+        c.Log.Warning($"Задания: {what} — {name}: {why}, иду к другому его месту");
+        return null;
     }
+
+    private static string NoSpots(string name, IReadOnlyDictionary<Position, string> missed)
+        => $"{name}: пробовал все места ({missed.Count}) — {string.Join(", ", missed.Values.Distinct())}";
 
     // NPC под водой под нами, а похода к нему не было (остались над ним после откладки, пришли по другому делу) — поход: водитель нырнёт
     private bool DiveTo(BrainContext c, NpcInfo npc)
