@@ -221,6 +221,21 @@ public sealed class BrainContext
     /// </summary>
     public string? InMiddle { get; internal set; }
 
+    /// <summary>Чужое окно NPC (открыл игрок) — столько ждём, потом говорим о нём и откладываем то, чему оно мешает.</summary>
+    public static readonly TimeSpan StrangeWindowWait = TimeSpan.FromSeconds(30);
+    private DateTime? _strangeSince;
+
+    /// <summary>Сколько подряд открыто окно NPC, которое открыли не мы (не разговор поведения и не мастер по дороге).</summary>
+    public TimeSpan StrangeWindow => _strangeSince is { } since ? Now - since : TimeSpan.Zero;
+
+    /// <summary>Каждый снимок, до хода поведений (мозг), когда <see cref="InMiddle"/> уже известно.</summary>
+    internal void WatchWindow()
+    {
+        _strangeSince = World.NpcDialogOpen != true || InMiddle is not null || Teleport.Riding(this) ? null : _strangeSince ?? Now;
+        if (StrangeWindow >= StrangeWindowWait)
+            Say("strange-window", "Открыто окно NPC, открыл его не я, — закройте его в игре: пока оно открыто, ремонт, банк, продажа, покупки и камни ждут", LogLevel.Warning, 600);
+    }
+
     /// <summary>Поведение просит остановить бота (маршрут пуст, нет кирки…); мозг остановит после этого шага.</summary>
     public string? StopReason { get; internal set; }
 

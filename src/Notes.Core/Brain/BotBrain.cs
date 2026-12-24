@@ -89,6 +89,7 @@ public sealed class BotBrain : IBotRunner
             _context.Teleport.Watch(_context);
             _context.InMiddle = _behaviors.OfType<IMultiStepBehavior>().Select(b => b.InMiddle).FirstOrDefault(s => s is not null)
                                 ?? (_context.Teleport.Talking ? "говорю с мастером телепортации" : _context.Teleport.Jumping ? "переношусь" : null);
+            _context.WatchWindow();
 
             if (world.Host.IsDead)
             {
