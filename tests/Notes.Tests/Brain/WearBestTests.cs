@@ -49,7 +49,17 @@ public sealed class WearBestTests
 
     private WearPick? Pick(List<(InventoryItem, string)>? skipped = null) => WearBest.Pick(_world.Snapshot(), _catalog, Data, skipped);
 
-    public WearBestTests() => _world.Equipment.Add(Item(4, Worn));
+    public WearBestTests()
+    {
+        _settings.Loot.WearBetter = true;
+        _world.Equipment.Add(Item(4, Worn));
+    }
+
+    // Нет записи — выключено; записанный выбор игрока остаётся
+    [Theory]
+    [InlineData("{}", false)]
+    [InlineData("{ \"loot\": { \"wearBetter\": true } }", true)]
+    public void OffByDefault_SavedChoiceStays(string json, bool on) => Assert.Equal(on, SettingsJson.Parse(json).Loot.WearBetter);
 
     [Fact]
     public void BetterInEverythingImportant_Wears()

@@ -944,10 +944,10 @@ public sealed class LootSettings : SettingsPart
     /// </summary>
     public bool OpenTickets { get => _openTickets; set => Set(ref _openTickets, value); }
 
-    private bool _wearBetter = true;
+    private bool _wearBetter;
     /// <summary>
     /// Надевать из сумки оружие и броню лучше надетого по всему важному классу и «своё» украшение в пустое место
-    /// (<see cref="Brain.WearBest"/>). Снятое остаётся в сумке и не продаётся.
+    /// (<see cref="Brain.WearBest"/>). Снятое остаётся в сумке и не продаётся. По умолчанию выключено.
     /// </summary>
     public bool WearBetter { get => _wearBetter; set => Set(ref _wearBetter, value); }
 }
