@@ -293,6 +293,7 @@ public sealed class PageServer : IDisposable
         var key = string.Join("&", query.Select(p => Uri.EscapeDataString(p.Key) + "=" + Uri.EscapeDataString(p.Value)));
         lock (_stateLock)
         {
+            // Копий запроса за время сборки накопилось сколько угодно — всем один ответ: возраст считаем от конца сборки
             var now = DateTime.UtcNow;
             if (_states.TryGetValue(key, out var last) && now - last.At <= StateAge)
                 return last.Json;
@@ -300,7 +301,7 @@ public sealed class PageServer : IDisposable
             foreach (var old in _states.Where(s => now - s.Value.At > StateAge).Select(s => s.Key).ToList())
                 _states.Remove(old);
             var json = JsonConvert.SerializeObject(_state(query));
-            _states[key] = (json, now);
+            _states[key] = (json, DateTime.UtcNow);
             return json;
         }
     }

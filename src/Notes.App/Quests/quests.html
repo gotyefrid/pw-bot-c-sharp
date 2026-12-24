@@ -2183,7 +2183,7 @@
     document.documentElement.addEventListener("mouseleave", () => { mouseAt = null; tipBox.hidden = true; });
     window.addEventListener("scroll", showTip, { passive: true });
 
-    async function tick() {
+    async function ask() {
       try {
         const asked = params();
         const r = await fetch("/state" + asked, { cache: "no-store" });
@@ -2220,6 +2220,22 @@
       }
     }
 
+    // Один запрос за раз: следующий — через секунду после ответа. Попросили раньше (кнопка, выбор) — спросим ещё раз сразу после
+    // текущего: его ответ мог быть собран до нажатия
+    let asking = null, again = false, timer = null;
+    function tick() {
+      again = true;
+      return asking = asking || (async () => {
+        clearTimeout(timer);
+        while (again) {
+          again = false;
+          await ask();
+        }
+        asking = null;
+        timer = setTimeout(tick, 1000);
+      })();
+    }
+
     function go(tab) {
       document.querySelectorAll(".panel").forEach(p => p.classList.toggle("on", p.id === "p-" + tab));
       document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x.dataset.tab === tab));
@@ -2229,7 +2245,6 @@
     if (location.hash.length > 1 && $("p-" + location.hash.slice(1))) go(location.hash.slice(1));
 
     tick();
-    setInterval(tick, 1000);
   })();
 </script>
 </body>

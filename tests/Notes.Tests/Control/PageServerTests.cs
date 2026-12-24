@@ -107,6 +107,35 @@ public class PageServerTests : IDisposable
         Assert.Equal(1, _states);
     }
 
+    // Сборка дольше, чем живёт копия: запросы, пришедшие за это время, получают её ответ, а не пересобирают по очереди каждый
+    [Fact]
+    public async System.Threading.Tasks.Task Requests_waiting_for_slow_state_share_one_answer()
+    {
+        var built = 0;
+        using var started = new ManualResetEventSlim();
+        using var finish = new ManualResetEventSlim();
+        using var server = new PageServer("<html></html>", _ =>
+        {
+            started.Set();
+            finish.Wait(TimeSpan.FromSeconds(30));
+            return new JObject { ["n"] = Interlocked.Increment(ref built) };
+        }, _ => null, ["quest_rule"], new NoLog()) { StateAge = TimeSpan.FromSeconds(2) };
+        async System.Threading.Tasks.Task<string> Ask()
+        {
+            using var client = new WebClient();
+            return await client.DownloadStringTaskAsync(server.Url + "state");
+        }
+
+        var first = Ask();
+        Assert.True(started.Wait(TimeSpan.FromSeconds(10)));
+        var waiting = new[] { Ask(), Ask(), Ask() };
+        await System.Threading.Tasks.Task.Delay(2500);
+        finish.Set();
+
+        Assert.Equal(await first, (await System.Threading.Tasks.Task.WhenAll(waiting))[0]);
+        Assert.Equal(1, built);
+    }
+
     // Порт прошлого запуска — тот же адрес; занят (другим окном бота или обычной программой) — свободный, страница всё равно открывается
     [Fact]
     public void Remembered_port_is_reused_and_busy_one_gives_a_free_port()
