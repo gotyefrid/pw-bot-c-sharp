@@ -47,6 +47,22 @@ public class ActionRunnerTests
         Assert.Equal(["apply 299 0"], _actions.Calls);
     }
 
+    // На чём закрылся клиент: последнее посланное, даже если вызов не вышел; рецепты — одно действие, скиллы — разные
+    [Fact]
+    public void LastSentCountsSameActionPerRun()
+    {
+        Assert.Null(_runner.LastSent);
+        for (var i = 1; i <= 2; i++)
+        {
+            _runner.Submit(Bot, new NpcMakeItemAction(670 + i, 1, 5293), _world.Snapshot());
+            Assert.Equal(i, _runner.LastSent!.Times);
+            _runner.Clear();
+        }
+        _runner.Submit(Bot, new SkillButtonAction(299, "удар"), _world.Snapshot());
+        Assert.Equal(1, _runner.LastSent!.Times);
+        Assert.IsType<SkillButtonAction>(_runner.LastSent.Action);
+    }
+
     [Fact]
     public void SkillWithoutChiIsNotSent()
     {

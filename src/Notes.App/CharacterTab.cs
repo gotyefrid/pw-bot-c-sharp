@@ -635,12 +635,15 @@ public sealed class CharacterTab : ObservableObject, IDisposable
             return;
         }
 
-        if (connection.ClientExited && _crashes.Repeats(connection.LastSent?.GetType(), DateTime.UtcNow))
+        if (_crashes.Repeats(connection.HasExited ? connection.LastSent : null, DateTime.UtcNow))
         {
-            var text = $"клиент второй раз подряд закрылся на одном и том же: «{connection.LastSent!.Name}» — заново не вхожу, бот остановлен";
+            var text = $"клиент второй раз подряд закрылся на одном и том же: «{connection.LastSent!.Action.Name}» — заново не вхожу, бот остановлен";
             _log.Warning(Capitalize(text));
             Alarm(text);
-            Stop();
+            Disconnect();
+            RefreshClients();
+            // После списка клиентов: он стирает подсказку
+            ShowHint(null, Capitalize(text));
             return;
         }
 
@@ -902,13 +905,21 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         private set => SetProperty(ref _isStopping, value);
     }
 
-    public void Start() => Start(CallTransport.Window);
+    public void Start()
+    {
+        _crashes.Reset();
+        Start(CallTransport.Window);
+    }
 
     /// <summary>
     /// Старт по команде извне (канал управления): без вопросов в окне — запасной способ вызовов не предлагается, причину
     /// отказа видно в ответе и в логе. null — запущен.
     /// </summary>
-    internal string? StartQuietly() => Start(CallTransport.Window, quiet: true);
+    internal string? StartQuietly()
+    {
+        _crashes.Reset();
+        return Start(CallTransport.Window, quiet: true);
+    }
 
     /// <summary>Подключение к клиенту (команды агента извне); null — не подключены.</summary>
     internal ClientConnection? Connection => _connection;

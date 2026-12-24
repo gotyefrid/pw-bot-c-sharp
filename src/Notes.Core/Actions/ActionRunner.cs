@@ -49,6 +49,9 @@ public enum SubmitStatus
     Failed,
 }
 
+/// <summary>Посланное действие: когда и который раз за запуск бота.</summary>
+public sealed record SentAction(GameAction Action, DateTime At, int Times);
+
 /// <param name="Busy">При <see cref="SubmitStatus.Busy"/> — чем занято тело («бег …», «персонаж кастует»).</param>
 public sealed record SubmitResult(SubmitStatus Status, ActionOutcome? Outcome = null, string? Busy = null)
 {
@@ -105,7 +108,10 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
     public Capabilities Capabilities => Control.Calls.Capabilities;
 
     /// <summary>Последнее действие, которое бот послал игре (даже если игра его не взяла): на чём закрылся клиент.</summary>
-    public GameAction? LastSent { get; private set; }
+    public SentAction? LastSent { get; private set; }
+
+    // Сколько раз послано каждое действие (вид и номер, например скилла)
+    private readonly Dictionary<(Type, ActionKey), int> _sent = [];
 
     /// <summary>Результат каждого действия (и неотправленного, и отменённого); хозяин — в <see cref="GameAction.Owner"/>.</summary>
     public event Action<ActionOutcome>? Completed;
@@ -232,7 +238,9 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
         }
         else
         {
-            LastSent = action;
+            var kind = (action.GetType(), action.Key);
+            _sent[kind] = _sent.TryGetValue(kind, out var times) ? times + 1 : 1;
+            LastSent = new SentAction(action, now.Time, _sent[kind]);
             var call = action.Send(Control, now);
             if (call.Ok)
             {

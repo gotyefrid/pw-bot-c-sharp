@@ -152,11 +152,8 @@ public sealed partial class ClientConnection : IDisposable
     /// </summary>
     public event Action<string>? LinkLost;
 
-    /// <summary>Процесс клиента закрылся (сам, упал или закрыт игроком).</summary>
-    public bool ClientExited => _game.HasExited;
-
     /// <summary>Последнее действие, которое бот послал игре; null — ещё ничего.</summary>
-    public GameAction? LastSent => _runner?.LastSent;
+    public SentAction? LastSent => _runner?.LastSent;
 
     /// <summary>Иконки скиллов клиента; пока не загрузились (или их нет) — пусто.</summary>
     public SkillIcons SkillIcons => _skillIcons;
