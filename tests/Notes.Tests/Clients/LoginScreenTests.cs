@@ -1,5 +1,6 @@
 using System.Linq;
 using Notes.Core.Clients;
+using Notes.Core.Profiles;
 using Notes.Tests.Fakes;
 using Xunit;
 
@@ -51,12 +52,12 @@ public class LoginScreenTests
     [Fact]
     public void SelectListsRolesAndTheChecked()
     {
-        _client.Show(false, FakeLoginMemory.Select(2, "Купец", "Флай"), new FakeDialog("Win_Manage"));
+        _client.Show(false, FakeLoginMemory.Select(2, "Купец", "Лютик"), new FakeDialog("Win_Manage"));
 
         var view = Read();
 
         Assert.Equal(LoginStage.Select, view.Stage);
-        Assert.Equal([new LoginRole(1, "Купец", "Друид Ур. 46"), new LoginRole(2, "Флай", "Друид Ур. 46")], view.Roles);
+        Assert.Equal([new LoginRole(1, "Купец", "Друид Ур. 46"), new LoginRole(2, "Лютик", "Друид Ур. 46")], view.Roles);
         Assert.Equal(2, view.Selected);
     }
 
@@ -84,10 +85,12 @@ public class LoginScreenTests
         Assert.Equal(LoginStage.Login, new LoginScreen(client.Memory, client.Roots, client.Profile).Read().Stage);
     }
 
-    [Fact]
-    public void ComebackLoginWithoutFocusTellsWhereTheAccountFieldIs()
+    [Theory]
+    [InlineData("comeback136")]
+    [InlineData("pwclassic136")]
+    public void LoginWithoutFocusTellsWhereTheAccountFieldIs(string server)
     {
-        var client = new FakeLoginMemory("comeback136");
+        var client = new FakeLoginMemory(server);
         client.Show(false, FakeLoginMemory.LoginWindow(account: "probetest", focus: null));
 
         var view = new LoginScreen(client.Memory, client.Roots, client.Profile).Read();
@@ -127,8 +130,11 @@ public class LoginScreenTests
     public void NoPositionsInProfileNoClickPoint()
     {
         _client.Show(false, FakeLoginMemory.LoginWindow());
+        var json = System.Text.RegularExpressions.Regex.Replace(new ProfileCatalog().ReadJson("pwclassic136"),
+            "\"dialogPosition\"\\s*:\\s*\"[^\"]*\"", "\"dialogPosition\": \"\"");
 
-        Assert.Null(Read().AccountAt);
+        Assert.NotNull(Read().AccountAt);
+        Assert.Null(new LoginScreen(_client.Memory, _client.Roots, ProfileJson.Parse(json)).Read().AccountAt);
     }
 
     [Fact]
