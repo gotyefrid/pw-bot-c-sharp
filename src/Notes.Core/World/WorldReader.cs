@@ -55,6 +55,7 @@ public sealed class WorldReader
     private readonly TeleportReader _teleports;
     private readonly ShopReader _shops;
     private readonly TeacherReader _teachers;
+    private readonly TurnInReader _turnIns;
     private readonly NpcTalkReader _talk;
     private readonly MapReader _maps;
     private readonly ElementRecords _records;
@@ -103,6 +104,7 @@ public sealed class WorldReader
         _teleports = new TeleportReader(memory, roots, profile);
         _shops = new ShopReader(memory, roots, profile);
         _teachers = new TeacherReader(memory, roots, profile);
+        _turnIns = new TurnInReader(memory, roots, profile);
         _talk = new NpcTalkReader(memory, roots, profile);
         _maps = new MapReader(memory, profile.World.Maps);
         _records = new ElementRecords(memory, roots, profile);
@@ -1410,7 +1412,7 @@ public sealed class WorldReader
     private QuestInfo? ReadQuestTemplate(uint address, int? id, int parent, Func<int, int>? kills)
     {
         var q = _p.Quests;
-        var templateSize = BlockSize(q.Id, q.Goal, q.GiverNpc, q.AwardNpc, q.MonsterCount, q.Monsters, q.ItemCount, q.Items, q.TimeLimit);
+        var templateSize = BlockSize(q.Id, q.Goal, q.GiverNpc, q.AwardNpc, q.MonsterCount, q.Monsters, q.ItemCount, q.Items, q.TimeLimit, q.FinishType);
         if (!MemoryBlock.TryRead(_memory, address, templateSize, out var t))
             return null;
         var number = t.Int32(q.Id);
@@ -1422,9 +1424,13 @@ public sealed class WorldReader
             k => goal == QuestGoals.Kill && kills is not null ? kills(k) : null, q.MonsterDrop, q.MonsterDropNeed);
         var items = ReadQuestTargets(t.Int32(q.ItemCount), t.UInt32(q.Items), q.ItemSize, q.ItemNeed, _ => null);
         var name = Color.Replace(_memory.ReadUnicodeString(address + q.Name, 32), "").Trim();
-        return new QuestInfo(number, name, parent, goal, Field(t, q.AwardNpc), monsters, items)
+        var (giver, award) = (Field(t, q.GiverNpc), Field(t, q.AwardNpc));
+        // Сдаётся у NPC, а кому — в записи пусто (так у многих заданий, которые выдаёт сервер): кто принимает, знают списки NPC
+        if (award == 0 && q.FinishType != 0 && t.Byte(q.FinishType) == 1)
+            award = _turnIns.Npc(number, giver);
+        return new QuestInfo(number, name, parent, goal, award, monsters, items)
         {
-            GiverNpc = Field(t, q.GiverNpc),
+            GiverNpc = giver,
             RewardChoices = ReadRewardChoices(address),
             TimeLimit = q.TimeLimit == 0 ? 0 : Math.Max(0, t.Int32(q.TimeLimit)),
         };

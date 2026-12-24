@@ -48,6 +48,7 @@ public sealed class ProfileData
     public ElementDataOffsets ElementData { get; init; } = new();
     public ShopOffsets Shop { get; init; } = new();
     public TeacherOffsets Teacher { get; init; } = new();
+    public TurnInOffsets TurnIn { get; init; } = new();
     public GearOffsets Gear { get; init; } = new();
     public RewardGearData RewardGear { get; init; } = new();
     /// <summary>Что сделать у NPC сразу после сдачи задания: номер задания → шаги.</summary>
@@ -282,6 +283,19 @@ public sealed class TeacherOffsets
     public uint ServiceKind { get; init; }
     public uint Skills { get; init; }
     public uint SkillCount { get; init; }
+}
+
+/// <summary>
+/// Какие задания принимает NPC: запись справочника вида <see cref="ServiceKind"/>, её номер — в записи NPC (вид <see cref="NpcKind"/>) на
+/// <see cref="NpcService"/>, в ней <see cref="QuestCount"/> мест с номерами заданий. 0 — не найдено для сервера.
+/// </summary>
+public sealed class TurnInOffsets
+{
+    public uint NpcKind { get; init; }
+    public uint NpcService { get; init; }
+    public uint ServiceKind { get; init; }
+    public uint Quests { get; init; }
+    public uint QuestCount { get; init; }
 }
 
 /// <summary>
