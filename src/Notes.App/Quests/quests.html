@@ -2120,8 +2120,8 @@
       setText("h1", team ? "Задания группы" : "Задания");
       // Открытых страниц бывает несколько — во вкладке браузера видно, чья это
       const f = s.for || state.for || "";
-      document.title = "Задания — " + (f.indexOf("group:") === 0 ? "Группа " + f.slice(6) : f.indexOf("nick:") === 0 ? f.slice(5) : ch.name || s.tab || "бот");
       const ch = s.character || {};
+      document.title = "Задания — " + (f.indexOf("group:") === 0 ? "Группа " + f.slice(6) : f.indexOf("nick:") === 0 ? f.slice(5) : ch.name || s.tab || "бот");
       setText("cname", ch.name || s.tab || "—");
       const cls = ch.level ? ch.level + " уровень" + (ch.class ? " · " + ch.class : "") : (ch.class || "");
       setText("cclass", cls);
@@ -2180,7 +2180,8 @@
     async function ask() {
       try {
         const asked = params();
-        const r = await fetch("/state" + asked, { cache: "no-store" });
+        // Бот завис и не отвечает — не ждём вечно: иначе страница молча показывала бы старое
+        const r = await fetch("/state" + asked, { cache: "no-store", signal: AbortSignal.timeout(60000) });
         if (!r.ok) throw new Error("HTTP " + r.status);
         const data = await r.json();
         if (asked !== params()) return;
@@ -2221,12 +2222,16 @@
       again = true;
       return asking = asking || (async () => {
         clearTimeout(timer);
-        while (again) {
-          again = false;
-          await ask();
+        try {
+          while (again) {
+            again = false;
+            await ask();
+          }
+        } finally {
+          // И после ошибки отрисовки: иначе опрос остановится навсегда
+          asking = null;
+          timer = setTimeout(tick, 1000);
         }
-        asking = null;
-        timer = setTimeout(tick, 1000);
       })();
     }
 
