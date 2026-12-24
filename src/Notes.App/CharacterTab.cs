@@ -971,7 +971,10 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     }
 
     /// <summary>Остановить бота: сразу «Останавливаю…», ожидание его хода — в фоне, окно не замирает.</summary>
-    public void Stop()
+    public void Stop() => Stop(null);
+
+    // Бот встал сам — причина остаётся в окне до следующего «Старт»
+    private void Stop(string? reason)
     {
         if (!IsRunning || _connection is not { } connection)
             return;
@@ -984,7 +987,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         {
             _log.Info("Стоп");
             IsStopping = false;
-            BotState = "Ожидание";
+            BotState = reason is null ? "Ожидание" : $"Остановлен: {reason}";
             CommandManager.InvalidateRequerySuggested();
         }));
     }
@@ -1404,7 +1407,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
                     MapState = status is null ? null : Capitalize(status);
             });
             // Из хода бота — остановку не здесь, а в потоке окна (бот ждёт как раз этот ход)
-            connection.BotStopRequested += _ => UiThread.Run(Stop);
+            connection.BotStopRequested += reason => UiThread.Run(() => Stop(reason));
             connection.LinkLost += reason => UiThread.Run(() => Reconnect(connection, reason));
             connection.RestartRequested += reason => UiThread.Run(() => Reconnect(connection, $"{reason} — перезапускаю клиент"));
 

@@ -122,7 +122,7 @@ public sealed partial class ClientConnection : IDisposable
         {
             var at = $"{e.TargetSite?.DeclaringType?.Name}.{e.TargetSite?.Name}";
             if (_handlerTrouble.Due(DateTime.UtcNow, at))
-                _log.Error($"Сбой хода, мир при этом читается: {e.Message} ({e.GetType().Name}, {at})");
+                _log.Error($"Сбой на снимке (мир читается): {e.Message} ({e.GetType().Name}, {at})");
         };
         _buffs = new Lazy<BuffCatalog>(LoadBuffs);
     }
@@ -320,7 +320,7 @@ public sealed partial class ClientConnection : IDisposable
             if (inspector.QueryFreeMemory() is FreeMemory free)
                 memoryLog.Info($"Свободно у игры {free.TotalMb} МБ, кусок подряд {free.Largest / 1024} КБ");
 
-            var bot = new RunningBot(_monitor, brain, calls, guard.Check, () => calls.Broken, _log, driver, map, way.Expects);
+            var bot = new RunningBot(_monitor, brain, calls, guard.Check, () => calls.Broken, _log, driver, map, way.Expects, alert);
             bot.StatusChanged += status => BotStatusChanged?.Invoke(status);
             // Новая карта — места бота и заданий на ней в очередь сетки
             bot.MapChanged += now => PrepareMap(Travel(now.Folder), mode, settings, mode == BotMode.LevelUp ? quests : null);

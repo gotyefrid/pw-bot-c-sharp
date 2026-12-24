@@ -251,6 +251,58 @@ public class RunningBotTests
         Assert.Equal(["вызов"], Events());
     }
 
+    // Каждый ход срывается — бот не числится запущенным: одна просьба остановиться, одно письмо, ходов больше нет, вызовы закрыты
+    [Fact]
+    public void EveryMoveFailsAsksToStopOnce()
+    {
+        var (reasons, alerts, moves) = (new List<string>(), new List<string>(), 0);
+        var bot = new RunningBot(_feed, _brain, _calls, alert: alerts.Add);
+        bot.Start();
+        bot.StopRequested += reasons.Add;
+        bot.StopRequested += _ => bot.Dispose();
+        _brain.DuringTick = () =>
+        {
+            moves++;
+            throw new InvalidOperationException("тест");
+        };
+
+        for (var i = 0; i < RunningBot.MaxFailures; i++)
+        {
+            Assert.Empty(reasons);
+            Assert.Throws<InvalidOperationException>(() => _feed.Push(_world));
+        }
+        _feed.Push(_world);
+
+        Assert.Contains("тест", Assert.Single(reasons));
+        Assert.Contains("бот остановлен", Assert.Single(alerts));
+        Assert.Equal(RunningBot.MaxFailures, moves);
+        Assert.Equal(["сброс", "закрыты"], Events());
+    }
+
+    // Сбои, после которых ход прошёл, бота не останавливают, сколько бы их ни набралось
+    [Fact]
+    public void FailuresWithGoodMoveBetweenDoNotStop()
+    {
+        using var bot = Start();
+        var reasons = new List<string>();
+        bot.StopRequested += reasons.Add;
+
+        for (var i = 1; i < 3 * RunningBot.MaxFailures; i++)
+        {
+            if (i % RunningBot.MaxFailures == 0)
+            {
+                _brain.DuringTick = null;
+                _feed.Push(_world);
+                continue;
+            }
+            _brain.DuringTick = () => throw new InvalidOperationException("тест");
+            Assert.Throws<InvalidOperationException>(() => _feed.Push(_world));
+        }
+
+        Assert.Empty(reasons);
+        Assert.Equal(["вызов", "вызов"], Events());
+    }
+
     [Fact]
     public void OtherMapStopsWithoutMoves()
     {

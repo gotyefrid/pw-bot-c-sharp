@@ -21,6 +21,12 @@ namespace Notes.Core.Session;
 /// </summary>
 public sealed class RunningBot : IDisposable
 {
+    /// <summary>
+    /// Столько ходов подряд сорвалось — бот не работает, а только числится запущенным: остановка. При снимке раз в 0,25 с это не меньше
+    /// 10 с. Считаем ходы, а не время: пока грузится карта, мир не читается и ходов нет, такая пауза в счёт не идёт.
+    /// </summary>
+    public const int MaxFailures = 40;
+
     private readonly object _tick = new();
     private readonly IWorldFeed _feed;
     private readonly IBotRunner _brain;
@@ -41,6 +47,9 @@ public sealed class RunningBot : IDisposable
     private int _closed;
     // Бот сам попросил остановку или перезапуск (кончается память игры, потеряна связь с окном) — ходов больше нет
     private bool _halted;
+    // Сорвалось ходов подряд
+    private int _failures;
+    private readonly Action<string>? _alert;
 
     /// <param name="calls">Транспорт вызовов (<see cref="GameCalls"/>); закрывается последним.</param>
     /// <param name="memory">Память игры по времени снимка (<see cref="GameMemoryGuard"/>): мало или критично — перезапуск клиента.</param>
@@ -49,9 +58,12 @@ public sealed class RunningBot : IDisposable
     /// <param name="map">Карта, на которой запущен: перс ушёл на другую — остановка (места и путь у карт свои); null — не следить.</param>
     /// <param name="ordered">Перешёл ли перс на карту (номер) по заказу автопути (шёл к двери туда, <see cref="MapWay.Expects"/>): да — бот
     /// идёт дальше на новой карте (<see cref="MapChanged"/>); null — любая смена карты — остановка.</param>
+    /// <param name="alert">Написать игроку, что бот встал из-за сбоев (Telegram); null — только в лог.</param>
     public RunningBot(IWorldFeed feed, IBotRunner brain, IDisposable calls, Func<DateTime, GameMemoryState>? memory = null,
-        Func<string?>? broken = null, ILogger? log = null, IDriver? driver = null, MapInfo? map = null, Func<int, DateTime, bool>? ordered = null)
+        Func<string?>? broken = null, ILogger? log = null, IDriver? driver = null, MapInfo? map = null, Func<int, DateTime, bool>? ordered = null,
+        Action<string>? alert = null)
     {
+        _alert = alert;
         _map = map;
         _ordered = ordered ?? ((_, _) => false);
         _driver = driver;
@@ -100,7 +112,20 @@ public sealed class RunningBot : IDisposable
         if (_stopping)
             return;
 
-        bool closeNow;
+        try
+        {
+            Turn(world);
+        }
+        finally
+        {
+            // Остановили из самого хода, в том числе сорвавшегося
+            if (_closeAfterTick)
+                Close();
+        }
+    }
+
+    private void Turn(WorldState world)
+    {
         lock (_tick)
         {
             if (_stopping)
@@ -153,16 +178,25 @@ public sealed class RunningBot : IDisposable
                         _waitingFor = busy;
                     }
                 }
+                _failures = 0;
+            }
+            // Сам сбой пишет в лог лента снимков
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                if (!_halted && ++_failures >= MaxFailures)
+                {
+                    var why = $"ходы бота срываются {_failures} раз подряд: {e.Message}";
+                    _log.Error($"{char.ToUpper(why[0])}{why.Substring(1)} — бот остановлен, нажмите «Старт»");
+                    _alert?.Invoke($"{why} — бот остановлен");
+                    Halt(why);
+                }
+                throw;
             }
             finally
             {
                 _ticking = null;
-                closeNow = _closeAfterTick;
             }
         }
-
-        if (closeNow)
-            Close();
     }
 
     // Просим остановку один раз; ходов больше нет — остановит тот, кто подписан
