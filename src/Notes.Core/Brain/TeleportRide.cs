@@ -133,6 +133,29 @@ public sealed class TeleportRide
         return choice is not null;
     }
 
+    /// <summary>
+    /// Быстрейшее из мест (на карте перса): путь своим ходом, через мастера (с пересадкой) или переносом — те же, из которых потом выберет
+    /// <see cref="Begin"/>, но по прямой, без водителя: оценка сразу и недорогая, спрашивать раз на поход.
+    /// </summary>
+    /// <param name="ways">Переносы, готовые сейчас, к этому месту.</param>
+    public (Position At, float Seconds) Quickest(BrainContext c, IReadOnlyList<Position> places, Func<Position, IReadOnlyList<JumpWay>> ways)
+    {
+        var w = c.World;
+        var masters = Allowed(c) ? c.Masters!(w).Where(m => !_noMaster.Contains(m.Tid)).ToList() : [];
+        var (fly, flyFrom) = c.Flight.Leg(c);
+        var run = w.Host.RunSpeed ?? NavCosts.RunSpeed;
+        var refused = _refused.Where(r => c.Now < r.Value).Select(r => r.Key).ToList();
+        return places.Select(p => (At: p, Seconds: Seconds(p))).OrderBy(p => p.Seconds).First();
+
+        float Seconds(Position goal)
+        {
+            var own = TeleportPlan.StraightLeg(w.Host.Position, goal, run, fly, flyFrom);
+            var usual = TeleportPlan.Choose(w.Host.Position, goal, masters, w.Host.Money, run, refused, out _, w.OpenWaypoints, own, fly,
+                map: w.Map?.Id, flyFrom: flyFrom)?.Seconds ?? own;
+            return TeleportPlan.ChooseJump(goal, ways(goal), usual, masters, w.Host.Money, run, refused, w.OpenWaypoints, fly, w.Map?.Id, flyFrom)?.Seconds ?? usual;
+        }
+    }
+
     // Время до мастера по оценке водителя (к нему ведёт DriveWalk.To — пешком или лётом по «Использовать полёт», и в дальнем походе): false — ещё считает. Оценки нет (водителя нет, сетка
     // грузится, пути не нашёл), упала или считается дольше MasterEstimateWait — плечо по прямой, как раньше: недостижимого мастера
     // отсеет поход к нему (WalkFails)
