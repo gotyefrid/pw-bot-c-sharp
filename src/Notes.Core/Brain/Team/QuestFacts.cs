@@ -32,6 +32,9 @@ public sealed record TeamStep(QuestStepKind Kind, int Quest, string Title, int R
     /// <summary>Номер карты места <see cref="At"/> (подземелье, основной мир); null — не знаем: на карте участника.</summary>
     public int? Map { get; init; }
 
+    /// <summary>NPC (tid), к которому шаг «взять» или «сдать»; 0 — не к NPC.</summary>
+    public uint Npc { get; init; }
+
     /// <summary>Место задания в очереди группы (0 — верхняя строка); null — очереди нет.</summary>
     public int? Queue { get; init; }
 
@@ -293,6 +296,7 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
                 Later = s.Quest.TimeLimit > 0 || s.Quest.TimeLimitInside > 0 || card(s.Quest.Id)?.Frequency is > 0,
                 // У места мира номера нет, пока перс в мире: участнику в подземелье он нужен — идти через выход
                 Map = s.Place?.Map ?? (s.Place?.At is not null && w.Map?.Id == GameFiles.GameMaps.WorldId ? GameFiles.GameMaps.WorldId : null),
+                Npc = s.Place is { Kind: QuestPlaceKind.Giver or QuestPlaceKind.Award } npc ? npc.Tid : 0,
                 Targets = left.Select(m => (int)m.Tid).ToList(),
                 Progress = s.Kind == QuestStepKind.Wait
                     ? s.Quest.TakenAt is { } from && card(s.Quest.Id)?.WaitSeconds is { } seconds ? $"ждёт до {from.AddSeconds(seconds).ToLocalTime():HH:mm}" : "ждёт своё время"

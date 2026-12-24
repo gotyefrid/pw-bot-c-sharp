@@ -35,6 +35,11 @@ public sealed record TeamTask(string Group, TeamCandidate Candidate, Position At
     public DateTime Asked { get; init; } = Since;
     public DateTime? ArrivedSince { get; init; }
 
+    /// <summary>
+    /// <see cref="At"/> — выбранное место NPC (<see cref="TeamBoard.Place"/>): все идут туда; false — ещё ближайшее по прямой к владельцу шага.
+    /// </summary>
+    public bool Placed { get; init; }
+
     /// <summary>Правка очереди группы игроком, при которой шаг выбран (<see cref="QuestQueueState.Edits"/>); null — очереди нет.</summary>
     public int? Queue { get; init; }
 
@@ -375,6 +380,22 @@ public sealed class TeamBoard
             if (task.Step.Kind != QuestStepKind.Do)
                 _lastNpc[group] = task.At;
             return task;
+        }
+    }
+
+    /// <summary>
+    /// Место шага у NPC — <paramref name="at"/>, одно на всю группу: выбрал первый, остальным — его выбор. <paramref name="seen"/> — шаг, каким его
+    /// видел спросивший: место с тех пор уже выбрал (сменил) другой — остаётся то.
+    /// </summary>
+    public TeamTask Place(TeamTask seen, Position at)
+    {
+        lock (_lock)
+        {
+            if (!_tasks.TryGetValue(seen.Group, out var task) || task.Since != seen.Since)
+                return seen;
+            if ((task.Placed, task.At) == (seen.Placed, seen.At))
+                _tasks[seen.Group] = task = task with { At = at, Placed = true };
+            return seen with { At = task.At, Placed = task.Placed };
         }
     }
 
