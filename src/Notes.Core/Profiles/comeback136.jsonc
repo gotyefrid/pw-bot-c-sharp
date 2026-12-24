@@ -981,7 +981,10 @@
   // живого клиента: по ui+0xA20 лежит окно с именем «Win_SkillAction» (имя в поле окна +0x4C, ANSI)
   // Строка «Вы говорите с &%s&: %s» — номер 233 в interfaces\ingame.stf, как в 1.4.6 (что это и как найти — там); тот же текст
   // и в interfaces.pck
+  // Окно изготовления (что это, зачем и как найти — в comeback146.jsonc): смещения те же, код rva 0x2CAC65 → 0x1BED20. Проверено
+  // чтением живых клиентов: по пути окно с именем «Win_Produce»; где его не открывали — услуга 0, а в номере рецепта мусор
   "ui": { "managers": "0x10", "inGame": "0x8", "active": "0xC", "npcDialog": "0x734", "shopDialog": "0x7E0", "skillDialog": "0xA20",
+          "makeDialog": "0x768", "makeDialogService": "0xF8", "makeDialogRecipe": "0x24C",
           "skillDialogNameFormat": "", "skillDialogNameMaxClass": "", "whisperSentText": "233" },
 
   // Что внутри окна разговора с NPC (Win_NPC, см. "ui"): текст и варианты ответа. Проверено 23.12 чтением живого клиента:

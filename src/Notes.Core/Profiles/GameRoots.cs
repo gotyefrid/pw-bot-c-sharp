@@ -140,6 +140,9 @@ public sealed class GameRoots
     /// <summary>Окно «Умения»; false — не в мире, не читается или <see cref="UiOffsets.SkillDialog"/> нет в профиле.</summary>
     public bool TrySkillDialog(out uint dialog) => TryDialog(_profile.Ui.SkillDialog, out dialog);
 
+    /// <summary>Окно изготовления у NPC; false — не в мире, не читается или <see cref="UiOffsets.MakeDialog"/> нет в профиле.</summary>
+    public bool TryMakeDialog(out uint dialog) => TryDialog(_profile.Ui.MakeDialog, out dialog);
+
     /// <summary>Окна мира (CECGameUIMan); false — не в мире, не читается или <see cref="UiOffsets"/> нет в профиле.</summary>
     public bool TryGameUi(out uint gameUi) => TryUiManager(out gameUi, out var inWorld) && inWorld && gameUi != 0;
 

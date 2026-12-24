@@ -93,6 +93,12 @@ public sealed class UiOffsets
     public uint NpcDialog { get; init; }
     public uint ShopDialog { get; init; }
     public uint SkillDialog { get; init; }
+    /// <summary>Окно изготовления у NPC: [окна в мире + MakeDialog]; его поля — ниже (<see cref="Calls.GameCaller.NpcMakeItem"/>).</summary>
+    public uint MakeDialog { get; init; }
+    /// <summary>Поле окна изготовления: запись услуги NPC, для которого его открывали; 0 — в этом клиенте ещё не открывали.</summary>
+    public uint MakeDialogService { get; init; }
+    /// <summary>Поле окна изготовления: номер выбранного рецепта; меньше 0 — не выбран.</summary>
+    public uint MakeDialogRecipe { get; init; }
     /// <summary>
     /// Имя окна умений для классов не выше <see cref="SkillDialogNameMaxClass"/> (формат string.Format, например «Win_Skill{0}»):
     /// такое окно ищется в списке окон по имени (<see cref="LoginScreenOffsets.Dialogs"/>), потому что в CECGameUIMan у него

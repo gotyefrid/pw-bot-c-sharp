@@ -159,7 +159,9 @@ public class GameCallerTests
     {
         PutHost();
         var (sell, send) = SendPacketProfile();
-        var profile = new ProfileData { Base = sell.Base, Host = sell.Host, Packets = new() { MakeItemService = 0xC }, Functions = sell.Functions };
+        PutMakeWindow(service: 0, recipe: 0);
+        var profile = new ProfileData { Base = sell.Base, Host = sell.Host, Ui = Profile.Ui, LoginScreen = Profile.LoginScreen,
+            Packets = new() { MakeItemService = 0xC }, Functions = sell.Functions };
         _memory.WriteBytes(ModuleBase + send.Rva, CodeFor(send.Signature!));
 
         var result = Caller(profile).NpcMakeItem(671, 3);
@@ -178,12 +180,55 @@ public class GameCallerTests
         PutHost();
         var (sell, send) = SendPacketProfile();
         _memory.WriteBytes(ModuleBase + send.Rva, CodeFor(send.Signature!));
-        var caller = Caller(sell);
+        PutMakeWindow(service: 0, recipe: 0);
+        var caller = Caller(new ProfileData { Base = sell.Base, Host = sell.Host, Ui = Profile.Ui, LoginScreen = Profile.LoginScreen,
+            Packets = sell.Packets, Functions = sell.Functions });
 
         Assert.Contains("makeItemService", caller.NpcMakeItem(671, 1).Details);
         Assert.Empty(_runner.Runs);
         caller.MakeItemService = 0xC;
         Assert.True(caller.NpcMakeItem(671, 1).Ok);
+    }
+
+    private const uint MakeWindow = 0x3700_0000;
+
+    // Окно изготовления в окнах мира: запись услуги NPC (0 — не открывали) и номер рецепта
+    private void PutMakeWindow(uint service, uint recipe, string name = "Win_Produce", ProfileData? of = null)
+    {
+        const uint game = 0x1001_0000, managers = 0x1002_0000, nameAt = 0x3701_0000;
+        var (ui, login) = ((of ?? Profile).Ui, (of ?? Profile).LoginScreen);
+        _memory.WriteUInt32(game + ui.Managers, managers);
+        _memory.WriteUInt32(managers + ui.Active, 1);
+        _memory.WriteUInt32(managers + ui.InGame, GameUi);
+        _memory.WriteUInt32(GameUi + ui.MakeDialog, MakeWindow);
+        _memory.WriteUInt32(MakeWindow + login.DialogName, nameAt);
+        _memory.WriteBytes(nameAt, System.Text.Encoding.ASCII.GetBytes(name + "\0"));
+        _memory.WriteUInt32(MakeWindow + ui.MakeDialogService, service);
+        _memory.WriteUInt32(MakeWindow + ui.MakeDialogRecipe, recipe);
+    }
+
+    // Окно изготовления не открывали: в номере рецепта мусор, на ответе «окончено» игра упала бы — до пакета ставим «не выбран».
+    // Открывали — номер настоящий, не трогаем. Окно не то — не пишем и не изготавливаем
+    [Theory]
+    [InlineData("comeback136", 0u, 0x360034u, "Win_Produce", true, 0xFFFF_FFFFu)]
+    [InlineData("comeback146", 0u, 0x360034u, "Win_Produce1", true, 0xFFFF_FFFFu)]
+    [InlineData("pwclassic136", 0u, 0x360034u, "Win_Produce", true, 0xFFFF_FFFFu)]
+    [InlineData("comeback136", 0x0FB8_5B10u, 5u, "Win_Produce", true, 5u)]
+    [InlineData("comeback136", 0u, 0x360034u, "Win_Shop", false, 0x360034u)]
+    public void MakeItemClearsGarbageRecipeOfNeverOpenedWindow(string server, uint service, uint recipe, string name, bool sent, uint left)
+    {
+        PutHost();
+        var (sell, send) = SendPacketProfile();
+        var data = new ProfileCatalog().Load(server).Data;
+        PutMakeWindow(service, recipe, name, data);
+        _memory.WriteBytes(ModuleBase + send.Rva, CodeFor(send.Signature!));
+        var profile = new ProfileData { Base = sell.Base, Host = sell.Host, Ui = data.Ui, LoginScreen = data.LoginScreen,
+            Packets = data.Packets, Functions = sell.Functions };
+
+        Assert.Equal(sent, Caller(profile).NpcMakeItem(671, 3).Ok);
+
+        Assert.Equal(sent ? 1 : 0, _runner.Runs.Count);
+        Assert.Equal(left, _memory.ReadUInt32(MakeWindow + data.Ui.MakeDialogRecipe));
     }
 
     [Fact]

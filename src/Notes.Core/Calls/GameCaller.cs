@@ -336,12 +336,36 @@ public sealed class GameCaller : IGameActions
     /// <summary>
     /// Изготовить у NPC, с которым начат разговор (<see cref="NpcHello"/>), как кнопкой окна изготовления: рецепт и сколько раз;
     /// <paramref name="skill"/> — навык из записи услуги изготовления (у алхимика камней — 0). Окно открывать не нужно (так строит
-    /// пакет и клиент). Деньги, материалы и место в сумке проверяет сервер.
+    /// пакет и клиент), но подготовить его надо (<see cref="PrepareMakeDialog"/>). Деньги, материалы и место в сумке проверяет сервер.
     /// </summary>
     public CallResult NpcMakeItem(int recipe, int count, int skill = 0)
         => recipe <= 0 || count <= 0 || skill < 0
             ? CallResult.Refused($"изготовить: неверный рецепт {recipe} или число {count}")
-            : NpcService(MakeItemService, "изготовить (packets.makeItemService)", (uint)skill, (uint)recipe, (uint)count);
+            : MakeItemService != 0 && !PrepareMakeDialog()
+                ? CallResult.Refused("изготовить: окно изготовления не найдено (ui.makeDialog) — без него игра упадёт")
+                : NpcService(MakeItemService, "изготовить (packets.makeItemService)", (uint)skill, (uint)recipe, (uint)count);
+
+    /// <summary>
+    /// На ответ сервера «изготовление окончено» игра обновляет окно изготовления, даже закрытое. Пока его в этом клиенте не
+    /// открывали, номер рецепта в нём — мусор из памяти, а услуги NPC нет: мусор не меньше 0 — игра берёт рецепт по нулевому
+    /// указателю и падает. Ставим «рецепт не выбран» (-1): такое окно она не заполняет; откроет окно игрок — номер поставит она сама.
+    /// Окна пересоздаются при входе в мир, поэтому — перед каждым изготовлением. false — окна нет: изготавливать нельзя.
+    /// </summary>
+    private bool PrepareMakeDialog()
+    {
+        var ui = _profile.Ui;
+        var actual = new byte[MakeDialogName.Length];
+        return ui.MakeDialogService != 0 && ui.MakeDialogRecipe != 0
+               && _roots.TryMakeDialog(out var dialog)
+               // Пишем в память игры — только в то самое окно
+               && _memory.TryReadUInt32(dialog + _profile.LoginScreen.DialogName, out var name)
+               && _memory.TryRead(name, actual, actual.Length) && actual.SequenceEqual(MakeDialogName)
+               && _memory.TryReadUInt32(dialog + ui.MakeDialogService, out var service)
+               && (service != 0 || _memory.TryWrite(dialog + ui.MakeDialogRecipe, BitConverter.GetBytes(-1)));
+    }
+
+    // Начало имени: окон два — Win_Produce и Win_Produce1
+    private static readonly byte[] MakeDialogName = System.Text.Encoding.ASCII.GetBytes("Win_Produce");
 
     /// <summary>
     /// Телепорт у мастера телепортации, с которым начат разговор (<see cref="NpcHello"/>), как выбором точки в его окне: номер строки

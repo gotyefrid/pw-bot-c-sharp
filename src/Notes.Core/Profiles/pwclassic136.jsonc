@@ -989,7 +989,11 @@
   // что создаёт все окна мира, — RTTI CDlgShop (.?AVCDlgShop@@): «push» его, dynamic_cast, результат кладётся в [this+0x74C]
   // Строка «Вы говорите с &%s&: %s» — номер 233, как в Comeback 1.4.6 (что это и как найти — там); отдельного
   // interfaces\ingame.stf здесь нет — он внутри interfaces2.pck
+  // Окно изготовления (что это, зачем и как найти — в comeback146.jsonc): код rva 0x385404 → 0x21EF20, запись услуги — в +0x100
+  // («mov eax,[edi+0x100]» в начале 0x21EF20). Проверено чтением живых клиентов: по пути окно с именем «Win_Produce», услуга 0,
+  // в номере рецепта мусор
   "ui": { "managers": "0x14", "inGame": "0x8", "active": "0xC", "npcDialog": "0x69C", "shopDialog": "0x74C",
+          "makeDialog": "0x6D0", "makeDialogService": "0x100", "makeDialogRecipe": "0x254",
           // Окно «Умения»: для классов 8/9 это Win_SkillAction, конструктор окон (0x395386) пушит "Win_SkillAction" и кладёт
           // результат в [esi+0x990]. Для классов 0..7 обработчик кнопки (0x259580) ищет в списке окон Win_Skill<класс>
           // (CDlgSkillTree); в CECGameUIMan отдельного поля у него нет, поэтому имя задаётся форматом. Проверено в игре:

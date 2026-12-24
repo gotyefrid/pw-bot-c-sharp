@@ -1301,7 +1301,16 @@
   // клиенте: в функции, что создаёт все окна мира, — строка "Win_SkillAction" и RTTI CDlgSkillAction, результат dynamic_cast
   // кладётся в [this+0xA20]. Проверено чтением живого клиента: по пути лежит окно «Win_SkillAction», флаг показа — как у всех
   // окон (loginScreen.dialogShown), в Probe ui — то же окно
+  // Окно изготовления (CDlgProduce, имя «Win_Produce» или «Win_Produce1») — поле makeDialog того же CECGameUIMan. Нужно не для
+  // показа: на ответ сервера «изготовление окончено» клиент обновляет это окно, даже если его не открывали, и берёт из него
+  // makeDialogRecipe — номер выбранного рецепта (создание окна его не заполняет: там мусор) и makeDialogService — запись услуги
+  // NPC (0, пока окно не открывали); номер >= 0 при услуге 0 — чтение по адресу 0x48, клиент падает. Как найти на другом
+  // клиенте: строка "ptr_NPC_MAKE_SERVICE" → функция окон мира, где после неё «push [ecx+makeDialogRecipe]; push [ecx+0x248];
+  // call» (ecx = [окна мира + makeDialog]); внутри вызванной — «test ebx,ebx; js; mov ecx,[ebp-0xD4]; cmp [ecx+0x48],0»;
+  // makeDialogService — функция, что вернула запись по этой строке: «mov esi,[esi+0xF8]».
+  // Найдено по коду (rva 0x2E953F → 0x1D62B0)
   "ui": { "managers": "0x10", "inGame": "0x8", "active": "0xC", "npcDialog": "0x734", "shopDialog": "0x7E0", "skillDialog": "0xA20",
+          "makeDialog": "0x768", "makeDialogService": "0xF8", "makeDialogRecipe": "0x24C",
           "skillDialogNameFormat": "", "skillDialogNameMaxClass": "", "whisperSentText": "233" },
 
   // Что внутри окна разговора с NPC (Win_NPC, см. "ui"): текст и варианты ответа. То же окно сервер открывает и без NPC —
