@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -84,9 +85,13 @@ public sealed class GameMaps
     /// — не путь (игра не перенесёт); null — уровень не смотрим. Та же карта или пути нет — null.
     /// </summary>
     public MapTransfer? Door(int from, int to, Position at, int? level = null)
+        => from == to ? null : _doors.GetOrAdd((from, to, level), x => FirstDoors(x.From, x.To, x.Level)).OrderBy(t => t.Center.HorizontalDistanceTo(at)).FirstOrDefault();
+
+    // Двери первого перехода: ящики не меняются, а план заданий спрашивает их для каждого места на другой карте
+    private readonly ConcurrentDictionary<(int From, int To, int? Level), List<MapTransfer>> _doors = new();
+
+    private List<MapTransfer> FirstDoors(int from, int to, int? level)
     {
-        if (from == to)
-            return null;
         // Сколько переходов до цели — назад от неё по слоям
         var steps = new Dictionary<int, int> { [to] = 0 };
         var doors = Transfers.Where(t => t.To != t.From && Math.Max(t.Extents.X, t.Extents.Y) <= MaxDoor && (level is null || t.Level <= level)).ToList();
@@ -94,12 +99,11 @@ public sealed class GameMaps
         {
             var next = doors.Where(t => !steps.ContainsKey(t.From) && steps.TryGetValue(t.To, out var s) && s == layer).Select(t => t.From).Distinct().ToList();
             if (next.Count == 0)
-                return null;
+                return [];
             foreach (var map in next)
                 steps[map] = layer + 1;
         }
-        return doors.Where(t => t.From == from && steps.TryGetValue(t.To, out var s) && s == steps[from] - 1)
-            .OrderBy(t => t.Center.HorizontalDistanceTo(at)).FirstOrDefault();
+        return doors.Where(t => t.From == from && steps.TryGetValue(t.To, out var s) && s == steps[from] - 1).ToList();
     }
 
     /// <summary>Список карт из instance.txt и ящики из maps\*\region.clt папки element; не прочиталось — что есть и причина в <see cref="Problem"/>.</summary>

@@ -74,6 +74,28 @@ public class QuestPlannerTests
         Assert.Equal(Bear, plan.Steps[0].Place!.Tid);
     }
 
+    // Страница строит план по всем «Доступным» (сотни): пока берём пачкой у одного NPC, места остальных заново не ищем
+    [Fact]
+    public void Many_offers_at_one_npc_look_for_places_once()
+    {
+        var offers = Enumerable.Range(1, 100).Select(id => new QuestInfo(id, $"Дело {id}", 0, QuestGoals.Parts, 0, [], []) { GiverNpc = Elder }).ToList();
+        foreach (var q in offers)
+            _cards[q.Id] = new QuestCard(q);
+        var asked = 0;
+
+        var plan = QuestPlanner.Plan(_world.Snapshot(), [], offers, id => _cards[id], (card, at) =>
+        {
+            asked++;
+            return QuestPlaces.Of(card, _guide, MineSources.Empty, at);
+        }, new Position(0, 0, 0));
+
+        Assert.Equal(100, plan.Steps.Count);
+        // Раз с места персонажа, раз — от NPC
+        Assert.InRange(asked, 100, 200);
+        // Точки вида на карте ищутся один раз
+        Assert.Same(_guide.Find((int)Elder, GuidePoints.MainWorld).Points, _guide.Find((int)Elder, GuidePoints.MainWorld).Points);
+    }
+
     [Fact]
     public void Nearest_first_and_same_npc_in_one_visit()
     {

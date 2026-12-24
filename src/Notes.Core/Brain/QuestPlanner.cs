@@ -217,6 +217,9 @@ public static class QuestPlanner
         var steps = new List<QuestPlanStep>();
         var done = new HashSet<Node>();
         var here = from;
+        // Места шагов от here: у одного NPC — пачка шагов, пока стоим на месте, второй раз не ищем
+        var spots = new Dictionary<Node, QuestPlace?>();
+        QuestPlace? Spot(Node n) => spots.TryGetValue(n, out var known) ? known : spots[n] = Where(n, card, places, here);
         Node? rush = null;
         var unknown = new HashSet<int>();
         // Очередь: идём сдавать всё готовое (набралось FlushTurnIns) — до нуля
@@ -232,7 +235,7 @@ public static class QuestPlanner
                 var top = important.Min(n => rank[n]);
                 ready = important.Where(n => rank[n] == top).ToList();
             }
-            var ranked = ready.Select(n => (Node: n, Place: Where(n, card, places, here)))
+            var ranked = ready.Select(n => (Node: n, Place: Spot(n)))
                 .Select(x => (x.Node, x.Place, Distance: x.Node.Where is null ? 0f : x.Place?.Near is { } at ? at.HorizontalDistanceTo(here) : (float?)null))
                 .OrderBy(x => x.Distance ?? float.MaxValue).ToList();
             var best = ranked.First();
@@ -260,8 +263,11 @@ public static class QuestPlanner
                             ? Detour(here, npc, goal) : npc.HorizontalDistanceTo(here)) <= AlongDetour;
             steps.Add(new QuestPlanStep(best.Node.Kind, best.Node.Quest, best.Place, best.Node.What + (along ? " попутно: в «не брать», выполнено" : ""))
                 { Distance = best.Distance, Along = along });
-            if (best.Place is { NoDoor: false, At: { } next })
+            if (best.Place is { NoDoor: false, At: { } next } && next != here)
+            {
                 here = next;
+                spots.Clear();
+            }
             rush = best.Node.Kind == QuestStepKind.Take && (best.Node.Quest.TimeLimit > 0 || best.Node.Quest.TimeLimitInside > 0) ? best.Node
                 : rush is not null && best.Node.Quest.Id == rush.Quest.Id ? rush : null;
         }

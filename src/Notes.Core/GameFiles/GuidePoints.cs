@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -121,7 +122,12 @@ public sealed class GuidePoints
     /// <see cref="EntranceSlack"/> от ящика, в подземелье — в самой двери, как вход в Чистилище в Землях небожителей) или одна точка на
     /// всех обитателей той карты (<see cref="EntranceKinds"/>). Не знаем вид — основной мир и пусто.
     /// </summary>
-    public (string Map, IReadOnlyList<Position> Points) Find(int tid, string here)
+    public (string Map, IReadOnlyList<Position> Points) Find(int tid, string here) => _found.GetOrAdd((tid, here), x => Search(x.Tid, x.Here));
+
+    // Ответы Find: точки и карты не меняются, а план заданий спрашивает одно и то же десятки тысяч раз
+    private readonly ConcurrentDictionary<(int Tid, string Here), (string Map, IReadOnlyList<Position> Points)> _found = new();
+
+    private (string Map, IReadOnlyList<Position> Points) Search(int tid, string here)
     {
         if (Places(tid, here) is { Count: > 0 } local)
             return (here, local);
