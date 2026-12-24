@@ -73,6 +73,13 @@ public sealed class PreparedQuests
         var servers = new Dictionary<string, IReadOnlyList<PreparedQuest>>(StringComparer.OrdinalIgnoreCase);
         foreach (var server in JObject.Parse(json).Properties())
         {
+            // Имя другого сервера выше по файлу — квесты те же
+            if (server.Value.Type == JTokenType.String)
+            {
+                servers[server.Name] = servers.TryGetValue((string)server.Value!, out var shared) ? shared
+                    : throw new FormatException($"{server.Name}: нет сервера {server.Value} выше по файлу");
+                continue;
+            }
             var quests = ((JArray)server.Value).Children<JObject>().Select(ParseQuest).ToList();
             if (quests.GroupBy(q => q.Key).FirstOrDefault(g => g.Count() > 1) is { } twice)
                 throw new FormatException($"{server.Name}: ключ {twice.Key} дважды");

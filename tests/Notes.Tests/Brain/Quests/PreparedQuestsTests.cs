@@ -24,7 +24,7 @@ public class PreparedQuestsTests
         Assert.Equal(70, jade.Ids.Count());
         Assert.Equal("(30-99)", jade.Levels.Label);
         Assert.DoesNotContain(25960, jade.Ids);
-        Assert.Empty(PreparedQuests.Embedded.For("pwclassic136"));
+        Assert.Empty(PreparedQuests.Embedded.For("другой сервер"));
     }
 
     [Theory]
@@ -122,6 +122,17 @@ public class PreparedQuestsTests
     [InlineData("""{ "s": [ { "key": "a", "variants": [ { "levels": [1, 1], "ids": [5] } ] }, { "key": "b", "variants": [ { "levels": [2, 2], "ids": [5] } ] } ] }""", "задание 5 дважды")]
     public void Parse_BrokenFile_Throws(string json, string why)
         => Assert.Contains(why, Assert.Throws<FormatException>(() => PreparedQuests.Parse(json)).Message);
+
+    // «Яшма» на 1.3.6 — те же номера, камни и рецепты; ссылка на сервер, которого выше нет, — ошибка файла
+    [Theory]
+    [InlineData("comeback136")]
+    [InlineData("pwclassic136")]
+    public void SameQuests_OtherServer(string server)
+        => Assert.Same(PreparedQuests.Embedded.For("comeback146"), PreparedQuests.Embedded.For(server));
+
+    [Fact]
+    public void SameQuests_UnknownServer_Throws()
+        => Assert.Throws<FormatException>(() => PreparedQuests.Parse("""{ "a": "b", "b": [] }"""));
 
     [Fact]
     public void Stones_AllLevels()
