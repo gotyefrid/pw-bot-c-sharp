@@ -80,7 +80,8 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
         Status = null;
         if (_deal is not null)
             return c.Aggressor is not null ? Drop(c) : Deal(c);
-        if (c.World.NpcDialogOpen == true && c.Now < _closeUntil && c.Aggressor is null)
+        // Мастер телепортации по дороге от торговца — уже другое окно
+        if (c.World.NpcDialogOpen == true && c.Now < _closeUntil && c.Aggressor is null && !c.Teleport.Riding(c))
         {
             if (c.Now - _closeAt >= CloseAgain && c.Send(new NpcDialogCloseAction()) == SubmitStatus.Sent)
                 _closeAt = c.Now;

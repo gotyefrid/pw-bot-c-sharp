@@ -44,10 +44,10 @@ public sealed class WayTeleport(JumpMemory? jumps = null)
     public bool Jumping => _jump.Casting;
 
     /// <summary>
-    /// Идёт перенос по дороге: говорим с мастером, его окно ещё закрывается или готовим портал. Поход, который туда ведёт, продолжать —
+    /// Идёт перенос по дороге: говорим с мастером (или ждём, чтобы заговорить снова), его окно ещё закрывается или готовим портал. Поход, который туда ведёт, продолжать —
     /// открытое окно NPC не чужое.
     /// </summary>
-    public bool Riding(BrainContext c) => Talking || Jumping || c.Now - _rodeAt < WindowClose;
+    public bool Riding(BrainContext c) => _ride.Asked || Jumping || c.Now - _rodeAt < WindowClose;
 
     /// <summary>Что делает телепорт («телепорт в «Точка» — Мастер») или перенос; null — не идут.</summary>
     public string? Status => _ride.Active ? _ride.Status : _jump.Status;

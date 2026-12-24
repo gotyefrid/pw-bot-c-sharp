@@ -79,6 +79,12 @@ public sealed class TeleportRide
     /// <summary>Говорим с мастером: окно NPC — наше, его не трогают.</summary>
     public bool Talking => _deal is not null;
 
+    /// <summary>
+    /// С мастером уже заговорили, и поездка не кончена — в том числе пауза перед новой попыткой: он может ответить позже всех «приветов»,
+    /// и окно, которое откроется, — наше.
+    /// </summary>
+    public bool Asked => _choice is not null && _silentSince is not null;
+
     /// <summary>Что делали на последнем шаге («телепорт в «Точка» — Мастер»); null — телепорт ещё не шёл.</summary>
     public string? Status { get; private set; }
 
@@ -305,7 +311,7 @@ public sealed class TeleportRide
     private RideStep Stop(BrainContext c, bool closeWindow)
     {
         DriveWalk.Forget(c);
-        if (closeWindow && _deal is not null)
+        if (closeWindow && Asked)
             c.Send(new NpcDialogCloseAction());
         (_choice, _deal, _walkFails) = (null, null, 0);
         return RideStep.Abandoned;

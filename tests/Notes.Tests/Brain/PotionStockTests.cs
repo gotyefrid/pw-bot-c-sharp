@@ -125,8 +125,11 @@ public sealed class PotionStockTests
     }
 
     // Торговец далеко, к нему — телепортом: окно мастера открыл сам поход, он его не прерывает
-    [Fact]
-    public void Urgent_TeleportOnTheWay_Buys()
+    // Мастер отвечает сразу или когда бот уже ждёт перед новой попыткой
+    [Theory]
+    [InlineData(0)]
+    [InlineData(15)]
+    public void Urgent_TeleportOnTheWay_Buys(double masterLate)
     {
         Potions(SmallHp, 1);
         _world.NpcDialogOpen = false;
@@ -136,14 +139,19 @@ public sealed class PotionStockTests
         _vendors.Add(new Vendor(2192, "Торговец", new Position(3000, 0, 0), Goods));
         Vendor(3000);
 
-        for (var (i, seen) = (0, 0); i < 80 && Buy is null; i++)
+        DateTime? opensAt = null;
+        for (var (i, seen) = (0, 0); i < 120 && Buy is null; i++)
         {
             Tick();
             for (; seen < _actions.Calls.Count; seen++)
-                if (_actions.Calls[seen] is "npc-hello" or "npc-back")
+                if (_actions.Calls[seen] == "npc-hello" && masterLate > 0 && _world.Position.X < 100)
+                    opensAt ??= _world.Time.AddSeconds(masterLate);
+                else if (_actions.Calls[seen] is "npc-hello" or "npc-back")
                     _world.NpcDialogOpen = _actions.Calls[seen] == "npc-hello";
                 else if (_actions.Calls[seen] == "teleport 1")
                     _world.Position = new Position(2900, 0, 0);
+            if (opensAt <= _world.Time)
+                (_world.NpcDialogOpen, opensAt) = (true, null);
         }
 
         Assert.Contains("teleport 1", _actions.Calls);
