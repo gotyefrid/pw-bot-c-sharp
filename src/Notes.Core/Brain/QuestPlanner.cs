@@ -174,7 +174,8 @@ public static class QuestPlanner
                 steps.Add(work);
         }
 
-        if (c?.ByNpc != false && q.AwardNpc != 0)
+        // Сдаётся NPC, а кому — не знаем: шаг всё равно есть, по нему видно, что мешает
+        if (c?.ByNpc ?? q.AwardNpc != 0)
             steps.Add(new Node(QuestStepKind.TurnIn, q, c, $"сдать {Title(q)}", p => p.Kind == QuestPlaceKind.Award) { After = work ?? taken });
         else if (done)
             notes.Add($"{Title(q)}: выполнено, засчитается само");

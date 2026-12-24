@@ -102,6 +102,20 @@ public class QuestBehaviorQueueTests
         Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("npc-hello"));
     }
 
+    // Готово, сдаётся NPC, а кому — не знаем: строка застряла с причиной, а не «засчитается само» без конца
+    [Fact]
+    public void Turn_in_npc_unknown_row_is_stuck_with_reason()
+    {
+        _world.Quests = [Talk(50, 0)];
+        _world.QuestsDone = [];
+        Add(50);
+
+        for (var i = 0; i < 8; i++)
+            Tick();
+
+        Assert.Equal("не знаю, где NPC, который его принимает", _queue.Stuck[50].Why);
+    }
+
     [Fact]
     public void Link_missing_from_available_is_taken_after_game_check()
     {

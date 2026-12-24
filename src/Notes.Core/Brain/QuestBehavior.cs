@@ -1851,7 +1851,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     {
         var w = c.World;
         var npc = w.Npcs.Where(n => n.Kind == NpcKind.Npc && n.Tid == npcTid).OrderBy(n => n.Offset.Direct).FirstOrDefault();
-        var name = npc?.Name ?? $"NPC {npcTid}";
+        var name = npc?.Name ?? (npcTid == 0 ? "NPC, который его принимает" : $"NPC {npcTid}");
         Status = $"задания: {what} — {name}";
 
         // Говорить — по прямой, с высотой: NPC на этаж выше или под нами сервер не слышит («Служба недоступна»). «Стоять» (забыть
