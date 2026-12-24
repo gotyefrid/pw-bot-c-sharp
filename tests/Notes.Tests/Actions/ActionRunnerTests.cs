@@ -108,6 +108,19 @@ public class ActionRunnerTests
         Assert.False(_runner.IsPending(new ActionKey(ActionSlot.Skill, 299)));
     }
 
+    // Команда упала с исключением — такой же отказ с причиной, ход бота не сорван и повторить можно
+    [Fact]
+    public void CommandThatThrowsIsRefusalWithReason()
+    {
+        _actions.Make = (_, _) => throw new InvalidOperationException("нет доступа");
+
+        var result = _runner.Submit(Bot, new NpcMakeItemAction(671, 1, 5293), _world.Snapshot());
+
+        Assert.Equal(SubmitStatus.Failed, result.Status);
+        Assert.Equal((ActionStatus.Failed, "сбой: нет доступа"), (result.Outcome!.Status, result.Outcome.Details));
+        Assert.Empty(_runner.Pending);
+    }
+
     [Fact]
     public void SkillOnChangedTargetIsRejected()
     {

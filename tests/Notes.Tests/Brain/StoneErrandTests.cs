@@ -5,6 +5,7 @@ using Notes.Core.Actions;
 using Notes.Core.Brain;
 using Notes.Core.Brain.Group;
 using Notes.Core.Brain.Quests;
+using Notes.Core.Calls;
 using Notes.Core.GameFiles;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
@@ -471,6 +472,67 @@ public class StoneErrandTests
         Assert.Equal(playerClosesWindow ? ["npc-hello", "make 671x3", "npc-hello", "make 672x1", "npc-back"] : ["npc-hello", "make 671x3", "make 672x1", "npc-back"],
             _actions.Calls.Where(c => c.StartsWith("npc-") || c.StartsWith("make")));
         Assert.Null(_stopped);
+    }
+
+    // Сеанс целиком на PW Classic, окно изготовления ни разу не открывали: настоящее подключение к процессу (самих тестов), как у бота.
+    // Перед командой в окне «рецепт не выбран», команды уходят, оба рецепта готовы одним разговором
+    [Fact]
+    public void MakeWindowNeverOpened_WholeSession()
+    {
+        using var client = new OwnClient("pwclassic136");
+        _world.Level = 41;
+        Put(Low, 9);
+        _world.NpcDialogOpen = false;
+        // Что ушло в игру: рецепт в пакете и номер рецепта в окне. «Сервер» отвечает только на это
+        List<(int Sent, int Window)> made = [];
+        _actions.Make = (recipe, count) =>
+        {
+            var result = client.Caller.NpcMakeItem(recipe, count);
+            if (result.Ok)
+                made.Add((client.SentRecipe, client.WindowRecipe));
+            return result;
+        };
+        var (seen, answered) = (0, 0);
+        for (var i = 0; i < 40 && !_actions.Calls.Any(c => c.StartsWith("drive (150,0")); i++)
+        {
+            Tick();
+            for (; seen < _actions.Calls.Count; seen++)
+                switch (_actions.Calls[seen])
+                {
+                    case "npc-hello":
+                        _world.NpcDialogOpen = true;
+                        break;
+                    case "npc-back":
+                        _world.NpcDialogOpen = false;
+                        break;
+                }
+            for (; answered < made.Count; answered++)
+            {
+                Take(made[answered].Sent == 671 ? Low : High, made[answered].Sent == 671 ? 9 : 3);
+                Put(made[answered].Sent == 671 ? High : Top, made[answered].Sent == 671 ? 3 : 1);
+            }
+        }
+
+        Assert.Equal([(671, -1), (672, -1)], made);
+        Assert.Equal(["npc-hello", "make 671x3", "make 672x1", "npc-back"], _actions.Calls.Where(c => c.StartsWith("npc-") || c.StartsWith("make")));
+        Assert.Null(_stopped);
+    }
+
+    // Команда изготовления не уходит (отказ или сбой) — не висим: три раза, причина в логе, строка отложена с причиной
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MakeNotSent_RowIsStuckWithReason(bool throws)
+    {
+        Put(Low, 3);
+        _actions.Make = (_, _) => throws ? throw new InvalidOperationException("нет доступа") : CallResult.Refused("нет доступа");
+
+        Ticks(120);
+
+        Assert.Equal(3, Calls("make").Count());
+        Assert.Contains(_log, e => e.Level == LogLevel.Warning && e.Message.StartsWith("Камни: NPC не изготовил камни") && e.Message.Contains("нет доступа"));
+        Assert.Contains("нет доступа", Assert.Single(_alerts, a => a.StartsWith("«Камень»: добыть камни не вышло 3 раза подряд")));
+        Assert.True(_queue.IsStuck(Quest, DateTime.UtcNow));
     }
 
     // Напали между рецептами — дерётся; после боя доделывает по сумке

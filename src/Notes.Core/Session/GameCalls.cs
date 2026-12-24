@@ -49,7 +49,7 @@ public sealed class GameCalls : IDisposable
     public Capabilities Capabilities => Caller.Capabilities;
 
     /// <summary>Подключить вызовы. null — не вышло, причина для пользователя — в <paramref name="problem"/>.</summary>
-    /// <param name="game">Дескриптор чтения: им же читается память при вызовах.</param>
+    /// <param name="game">Подключённый клиент; для вызовов открывается свой дескриптор, с правом записи.</param>
     public static GameCalls? Open(GameProcess game, GameRoots roots, ProfileData profile, CallTransport transport, out string problem)
     {
         GameProcess exec;
@@ -76,7 +76,8 @@ public sealed class GameCalls : IDisposable
 
         problem = "";
         var watch = window is null ? null : new WindowLossWatch(window);
-        var caller = new GameCaller(game, watch ?? (IRemoteRunner)new ThreadCallRunner(exec), game.MainModuleBase, roots, profile);
+        // Память — тоже с правом записи: дескриптор game только читает, а перед изготовлением пишем в окно игры
+        var caller = new GameCaller(exec, watch ?? (IRemoteRunner)new ThreadCallRunner(exec), game.MainModuleBase, roots, profile);
         return new GameCalls(exec, window, watch, caller, transport);
     }
 

@@ -65,6 +65,8 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
     // Разговоров без итога подряд — по ключу квеста
     private readonly Dictionary<string, int> _failed = [];
     private readonly HashSet<int> _absent = [];
+    // Почему команда NPC (купить, изготовить) не ушла в игру — в причину неудачи
+    private string? _unsent;
 
     /// <summary>Идёт разговор с торговцем или алхимиком: не перебивать.</summary>
     public bool Talking => _deal is not null;
@@ -228,7 +230,7 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
                 Finish(c, wait: false);
                 return true;
             case DealStep.Failed:
-                var why = _deal.Failed ?? "не вышло";
+                var why = (_deal.Failed ?? "не вышло") + (_unsent is null ? "" : $": {_unsent}");
                 Finish(c, wait: true);
                 c.Log.Warning($"Камни: {why} — пересчитаю по сумке");
                 var count = _failed[job.Quest.Key] = _failed.TryGetValue(job.Quest.Key, out var known) ? known + 1 : 1;
@@ -248,7 +250,7 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
     private void Finish(BrainContext c, bool wait)
     {
         _settleBag = wait ? Stones(c.World) : "";
-        (_deal, _settleUntil) = (null, wait ? c.Now + Settle : default);
+        (_deal, _unsent, _settleUntil) = (null, null, wait ? c.Now + Settle : default);
         (_closeAt, _closeUntil) = (c.Now, c.Now + CloseWait);
     }
 
@@ -283,6 +285,8 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
     /// <summary>Итог похода к торговцу или алхимику; false — не наш.</summary>
     public bool OnOutcome(BrainContext c, ActionOutcome outcome)
     {
+        if (outcome is { Action: NpcMakeItemAction or NpcBuyAction, Status: ActionStatus.Failed })
+            _unsent = outcome.Details;
         // Водитель не довёл до NPC — другая пара
         if (outcome is { Action: DriveAction drive, Status: ActionStatus.Rejected } && _trip is { } trip
             && (trip.Trip.Vendor?.At == drive.Goal || trip.Trip.Maker?.At == drive.Goal))
@@ -301,7 +305,7 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
 
     public void Reset()
     {
-        (_deal, _dealJob, _trip, _settleUntil, _closeUntil) = (null, null, null, default, default);
+        (_deal, _dealJob, _trip, _unsent, _settleUntil, _closeUntil) = (null, null, null, null, default, default);
         _failed.Clear();
         _absent.Clear();
         _told = null;

@@ -241,7 +241,17 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
             var kind = (action.GetType(), action.Key);
             _sent[kind] = _sent.TryGetValue(kind, out var times) ? times + 1 : 1;
             LastSent = new SentAction(action, now.Time, _sent[kind]);
-            var call = action.Send(Control, now);
+            CallResult call;
+            try
+            {
+                call = action.Send(Control, now);
+            }
+            // Сбой команды — такой же отказ с причиной в логе: иначе он сорвал бы весь ход, и бот молча повторял бы его вечно
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                call = CallResult.Refused($"сбой: {e.Message}");
+            }
+
             if (call.Ok)
             {
                 RateSent(action, now);
