@@ -58,6 +58,9 @@ public sealed partial class ClientConnection : IDisposable
     private readonly GameRoots _roots;
     private readonly ClientLock? _clientLock;
     private readonly WorldMonitor _monitor;
+    // Мир не читается при запущенном боте: загрузка карты — не беда, дольше — пишем. Сбой хода — пишем сразу
+    private readonly TroubleTimer _worldTrouble = new(TimeSpan.FromSeconds(15));
+    private readonly TroubleTimer _handlerTrouble = new(TimeSpan.Zero);
     private volatile SkillNames _skillNames = SkillNames.Empty;
     private volatile SkillIcons _skillIcons = SkillIcons.Empty;
     // Справочник бафов нужен только окну (выбор бафа в условии) — читается при первом вопросе
@@ -103,9 +106,24 @@ public sealed partial class ClientConnection : IDisposable
         _monitor.Updated += world =>
         {
             _lastWorld = world;
+            _worldTrouble.Over();
             WorldUpdated?.Invoke(world);
         };
-        _monitor.Failed += message => WorldFailed?.Invoke(message);
+        _monitor.Failed += message =>
+        {
+            // Без бота молчим: на экране входа персонажа и не должно быть
+            if (Bot is null)
+                _worldTrouble.Over();
+            else if (_worldTrouble.Due(DateTime.UtcNow, "мир"))
+                _log.Warning($"Бот запущен, но мир не читается уже {_worldTrouble.Lasts.TotalSeconds:0} с — жду: {message}");
+            WorldFailed?.Invoke(message);
+        };
+        _monitor.HandlerFailed += e =>
+        {
+            var at = $"{e.TargetSite?.DeclaringType?.Name}.{e.TargetSite?.Name}";
+            if (_handlerTrouble.Due(DateTime.UtcNow, at))
+                _log.Error($"Сбой хода, мир при этом читается: {e.Message} ({e.GetType().Name}, {at})");
+        };
         _buffs = new Lazy<BuffCatalog>(LoadBuffs);
     }
 

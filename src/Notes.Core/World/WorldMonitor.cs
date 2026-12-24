@@ -5,7 +5,8 @@ namespace Notes.Core.World;
 
 /// <summary>
 /// Читает снимок мира в фоне раз в <see cref="Period"/> и раздаёт его подписчикам (окну, позже — мозгу).
-/// Ошибка чтения не останавливает цикл: приходит <see cref="Failed"/>, через период — новая попытка.
+/// Ошибка чтения не останавливает цикл: приходит <see cref="Failed"/>, через период — новая попытка. Ошибка подписчика — не ошибка
+/// чтения: приходит <see cref="HandlerFailed"/>, остальные подписчики снимок получают.
 /// События приходят из фонового потока.
 /// </summary>
 public sealed class WorldMonitor(Func<WorldState> read, TimeSpan period) : IWorldFeed, IDisposable
@@ -23,6 +24,9 @@ public sealed class WorldMonitor(Func<WorldState> read, TimeSpan period) : IWorl
 
     /// <summary>Чтение не удалось: текст для пользователя («Персонаж не в мире…»).</summary>
     public event Action<string>? Failed;
+
+    /// <summary>Подписчик <see cref="Updated"/> (ход бота, окно) не справился со снимком; сам мир прочитан.</summary>
+    public event Action<Exception>? HandlerFailed;
 
     public bool IsRunning
     {
@@ -66,11 +70,10 @@ public sealed class WorldMonitor(Func<WorldState> read, TimeSpan period) : IWorl
     {
         while (!stop.IsCancellationRequested)
         {
+            WorldState? state = null;
             try
             {
-                var state = read();
-                Last = state;
-                Updated?.Invoke(state);
+                Last = state = read();
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
@@ -78,7 +81,24 @@ public sealed class WorldMonitor(Func<WorldState> read, TimeSpan period) : IWorl
                 Failed?.Invoke(e.Message);
             }
 
+            if (state is not null)
+                Hand(state);
             stop.WaitHandle.WaitOne(Period);
+        }
+    }
+
+    private void Hand(WorldState state)
+    {
+        foreach (var handler in Updated?.GetInvocationList() ?? [])
+        {
+            try
+            {
+                ((Action<WorldState>)handler)(state);
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                HandlerFailed?.Invoke(e);
+            }
         }
     }
 }

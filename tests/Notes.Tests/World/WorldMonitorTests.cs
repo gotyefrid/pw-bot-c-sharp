@@ -63,6 +63,28 @@ public class WorldMonitorTests
         Assert.Equal(50, monitor.Last!.Host.Hp);
     }
 
+    // Сбой хода бота — не «персонаж не в мире»: мир прочитан, остальные подписчики снимок получают
+    [Fact]
+    public void HandlerErrorIsNotReadFailure()
+    {
+        var failed = 0;
+        var updates = 0;
+        var errors = new ConcurrentQueue<string>();
+        using var monitor = new WorldMonitor(() => State(50), TimeSpan.FromMilliseconds(10));
+        monitor.Updated += _ => throw new InvalidOperationException("сбой хода");
+        monitor.Updated += _ => Interlocked.Increment(ref updates);
+        monitor.Failed += _ => Interlocked.Increment(ref failed);
+        monitor.HandlerFailed += e => errors.Enqueue(e.Message);
+
+        monitor.Start();
+        WaitFor(() => Volatile.Read(ref updates) >= 2);
+        monitor.Stop();
+
+        Assert.Equal(0, failed);
+        Assert.NotNull(monitor.Last);
+        Assert.Equal("сбой хода", errors.First());
+    }
+
     [Fact]
     public void StopIsQuickAndRepeatable()
     {
