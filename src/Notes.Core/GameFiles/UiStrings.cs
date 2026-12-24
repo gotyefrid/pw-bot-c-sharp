@@ -55,12 +55,13 @@ public sealed class UiStrings
         return null;
     }
 
-    /// <summary>Архивы окон, где лежит ingame.stf, если отдельного файла в папке нет (у PW Classic — только там).</summary>
-    private static readonly string[] Archives = ["interfaces.pck", "interfaces2.pck"];
+    /// <summary>Архивы окон, где лежит ingame.stf, если отдельного файла в папке нет (у PW Classic — только там; в interfaces.pck — старая
+    /// копия, клиент берёт interfaces2.pck).</summary>
+    private static readonly string[] Archives = ["interfaces2.pck", "interfaces.pck"];
 
     /// <summary>
     /// Строки окон мира из папки клиента (там, где ElementClient.exe): отдельный файл <see cref="InGameFile"/>, а если его нет —
-    /// ingame.stf из interfaces.pck. Не прочитались — null и причина в <paramref name="problem"/>.
+    /// ingame.stf из архива окон (<see cref="Archives"/>). Не прочитались — null и причина в <paramref name="problem"/>.
     /// </summary>
     /// <param name="format">Ключи .pck этого клиента — из профиля сервера.</param>
     public static UiStrings? LoadFromGameDirectory(string gameDirectory, PckFormat format, out string? problem)

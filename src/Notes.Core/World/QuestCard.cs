@@ -144,12 +144,12 @@ public sealed record QuestCategory(int Id, string? Name = null, string? Color = 
 {
     /// <summary>
     /// Название и цвет из строк окон игры: <paramref name="names"/> + номер, <paramref name="colors"/> + номер. Нет названия
-    /// (неизвестный номер, строки не прочитались) — null. Номера категорий — 100…199: за ними в тех же строках лежат коды цвета и
-    /// чужие строки окон (битая запись дала бы мусорное название).
+    /// (неизвестный номер, строки не прочитались) — null. Номера категорий — 100…199, у PW Classic ещё 0…9: за ними в тех же строках
+    /// лежат коды цвета и чужие строки окон (битая запись дала бы мусорное название).
     /// </summary>
     public QuestCategory? Named(UiStrings? strings, uint names, uint colors)
     {
-        if (strings is null || names == 0 || Id is < 100 or > 199 || strings.Get(names + (uint)Id) is not { Length: > 0 } name || name.TrimStart().StartsWith("^"))
+        if (strings is null || names == 0 || Id is not (>= 0 and <= 9 or >= 100 and <= 199) || strings.Get(names + (uint)Id) is not { Length: > 0 } name || name.TrimStart().StartsWith("^"))
             return null;
         var color = colors == 0 ? null : strings.Get(colors + (uint)Id);
         return this with

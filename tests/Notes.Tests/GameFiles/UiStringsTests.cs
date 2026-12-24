@@ -47,7 +47,7 @@ public class UiStringsTests
     }
 
     // На файлах настоящих клиентов (папка element — в переменной окружения, нет — пропуск). Comeback — отдельный файл в папке
-    // interfaces, PW Classic — только внутри interfaces.pck
+    // interfaces, PW Classic — только внутри interfaces2.pck
     [Theory]
     [InlineData("comeback146", "NOTES_COMEBACK146_DIR")]
     [InlineData("comeback136", "NOTES_COMEBACK136_DIR")]
@@ -82,5 +82,24 @@ public class UiStringsTests
         Assert.Equal(new QuestCategory(103, "Основные", "#FFFFFF"), Named(103));
         Assert.Equal(new QuestCategory(107, "Функции", "#78FF78"), Named(107));
         Assert.Equal(new QuestCategory(108, "Сюжет", "#FF0000"), Named(108));
+        // Разделов 0…9 на Comeback нет: 0 — неизвестный номер
+        Assert.Null(Named(0));
+    }
+
+    // PW Classic: ещё разделы 0…9 (без цвета), и всё это — только в новом архиве interfaces2.pck
+    [Fact]
+    public void RealPwClassicHasQuestCategories()
+    {
+        var directory = Environment.GetEnvironmentVariable("NOTES_PWCLASSIC136_DIR") ?? "";
+        Assert.SkipUnless(Directory.Exists(directory), "Не задана NOTES_PWCLASSIC136_DIR — папка element клиента pwclassic136");
+
+        var profile = new ProfileCatalog().Load("pwclassic136").Data;
+        var q = profile.Quests;
+        var strings = UiStrings.LoadFromGameDirectory(directory, profile.GameFiles.Pck, out _);
+        QuestCategory? Named(int id) => new QuestCategory(id).Named(strings, q.CategoryNames, q.CategoryColors);
+
+        Assert.Equal(new QuestCategory(0, "Оснв."), Named(0));
+        Assert.Equal(new QuestCategory(4, "Вызов"), Named(4));
+        Assert.Equal(new QuestCategory(103, "Основные", "#FFFFFF"), Named(103));
     }
 }

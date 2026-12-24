@@ -1281,7 +1281,7 @@ public sealed class WorldReader
             return null;
         for (var depth = 0; q.Parent != 0 && depth < 8 && _memory.TryReadUInt32(address + q.Parent, out var up) && up != 0; depth++)
             address = up;
-        return _memory.TryReadUInt32(address + q.Category, out var id) && id is > 0 and < 1000 ? new QuestCategory((int)id) : null;
+        return _memory.TryReadUInt32(address + q.Category, out var id) && id < 1000 ? new QuestCategory((int)id) : null;
     }
 
     // Зоны задания: по 6 float — угол «от» (x, h, y) и угол «до»

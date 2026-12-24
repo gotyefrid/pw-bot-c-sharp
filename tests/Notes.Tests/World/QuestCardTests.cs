@@ -212,8 +212,19 @@ public class QuestCardTests
         // Битый номер: строка-код цвета (99 → «^00e83aNEW») или чужая строка окна за разделами (200+) — не категория
         Assert.Null(Named(new QuestCategory(99)));
         Assert.Null(Named(new QuestCategory(200)));
-        // Записи без номера категории — тоже
+        // Записи без номера категории — тоже: названия у раздела 0 в этих строках нет
         Record(Template, 1177, "Первое приключение", QuestGoals.Parts);
-        Assert.Null(Reader().ReadQuestCard(Template)!.Category);
+        Assert.Null(Named(Reader().ReadQuestCard(Template)!.Category));
+    }
+
+    // PW Classic: разделы 0…9 — свои названия (3001 + номер), цвета у них нет
+    [Fact]
+    public void Category_zero_named_where_client_has_it()
+    {
+        var strings = UiStrings.Parse("3001\t\"Оснв.\"\n3010\t\"Общий\"\n3011\t\"Чужая строка\"\n");
+
+        Assert.Equal(new QuestCategory(0, "Оснв."), new QuestCategory(0).Named(strings, 3001, 3021));
+        Assert.Equal(new QuestCategory(9, "Общий"), new QuestCategory(9).Named(strings, 3001, 3021));
+        Assert.Null(new QuestCategory(10).Named(strings, 3001, 3021));
     }
 }
