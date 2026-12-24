@@ -23,6 +23,7 @@ public sealed class PotionStockTests
     private readonly List<string> _alerts = [];
     private readonly BotSettings _settings = new();
     private readonly List<Vendor> _vendors = [];
+    private readonly List<TeleportMaster> _masters = [];
     private IBotRunner? _brain;
 
     private sealed class ListSink(List<LogEntry> entries) : ILogSink
@@ -43,7 +44,7 @@ public sealed class PotionStockTests
     private IBotRunner Brain => _brain ??= BotModes.Create(BotMode.FarmMobs,
         new ActionRunner(new GameControl(_actions, driver: new FakeDriver(_actions, _world) { Teleport = true }), NullLogger.Instance), new ClassSkills(), _settings,
         new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1), alert: _alerts.Add,
-        land: FakeLand.Flat(), vendors: _ => _vendors);
+        land: FakeLand.Flat(), vendors: _ => _vendors, masters: _ => _masters);
 
     private void Tick(double seconds = 0.5) => Brain.Tick(_world.Wait(seconds).Snapshot());
 
@@ -121,6 +122,32 @@ public sealed class PotionStockTests
         for (var i = 0; i < 6; i++)
             Tick();
         Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive") || c.StartsWith("buy"));
+    }
+
+    // Торговец далеко, к нему — телепортом: окно мастера открыл сам поход, он его не прерывает
+    [Fact]
+    public void Urgent_TeleportOnTheWay_Buys()
+    {
+        Potions(SmallHp, 1);
+        _world.NpcDialogOpen = false;
+        _world.OpenWaypoints = [7];
+        _masters.Add(new TeleportMaster(4000, "Мастер", new Position(10, 0, 0), [new TeleportPoint(1, 7, "Город", new Position(2900, 0, 0), 200)]));
+        _world.Npcs.Add(new NpcInfo(0x6000, 0x6000, NpcKind.Npc, NpcState.Standing, 0, new Position(10, 0, 0), "Мастер", 0) { Tid = 4000 });
+        _vendors.Add(new Vendor(2192, "Торговец", new Position(3000, 0, 0), Goods));
+        Vendor(3000);
+
+        for (var (i, seen) = (0, 0); i < 80 && Buy is null; i++)
+        {
+            Tick();
+            for (; seen < _actions.Calls.Count; seen++)
+                if (_actions.Calls[seen] is "npc-hello" or "npc-back")
+                    _world.NpcDialogOpen = _actions.Calls[seen] == "npc-hello";
+                else if (_actions.Calls[seen] == "teleport 1")
+                    _world.Position = new Position(2900, 0, 0);
+        }
+
+        Assert.Contains("teleport 1", _actions.Calls);
+        Assert.NotNull(Buy);
     }
 
     // Меньше десятой части — автопутём к ближайшему торговцу карты, там купить

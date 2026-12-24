@@ -31,6 +31,9 @@ public sealed class WayTeleport(JumpMemory? jumps = null)
     // Переносов не было, шли своим ходом, не решая: появятся — время пути считать отсюда
     private bool _noWays;
     private int _rides;
+    // Перенёс мастер: его окно закрывается не сразу — столько оно ещё наше
+    private static readonly TimeSpan WindowClose = TimeSpan.FromSeconds(3);
+    private DateTime _rodeAt;
     // О какой цели уже написали «напали — телепорт не ищу» (решим, когда отстанут)
     private Position? _attackedFor;
 
@@ -39,6 +42,12 @@ public sealed class WayTeleport(JumpMemory? jumps = null)
 
     /// <summary>Стоим и ждём переноса: своё дело (банк, продажа, скиллы) подождёт.</summary>
     public bool Jumping => _jump.Casting;
+
+    /// <summary>
+    /// Идёт перенос по дороге: говорим с мастером, его окно ещё закрывается или готовим портал. Поход, который туда ведёт, продолжать —
+    /// открытое окно NPC не чужое.
+    /// </summary>
+    public bool Riding(BrainContext c) => Talking || Jumping || c.Now - _rodeAt < WindowClose;
 
     /// <summary>Что делает телепорт («телепорт в «Точка» — Мастер») или перенос; null — не идут.</summary>
     public string? Status => _ride.Active ? _ride.Status : _jump.Status;
@@ -135,6 +144,7 @@ public sealed class WayTeleport(JumpMemory? jumps = null)
                 return true;
             case RideStep.Done:
                 _rides++;
+                _rodeAt = c.Now;
                 _jump.RodeInstead();
                 // Пересадка — у точки решить ещё раз
                 if (_ride.More)
@@ -188,6 +198,6 @@ public sealed class WayTeleport(JumpMemory? jumps = null)
     {
         _ride.Reset();
         _jump.Reset();
-        (_decided, _attackedFor, _again, _noWays) = (null, null, DateTime.MaxValue, false);
+        (_decided, _attackedFor, _again, _noWays, _rodeAt) = (null, null, DateTime.MaxValue, false, default);
     }
 }

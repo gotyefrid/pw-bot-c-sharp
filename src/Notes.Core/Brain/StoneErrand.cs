@@ -36,6 +36,10 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
     // что делать нечего. Не закрылось за CloseAgain — «закрыть» ещё раз
     private static readonly TimeSpan CloseWait = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan CloseAgain = TimeSpan.FromSeconds(1);
+    // Чужое окно NPC (открыл игрок) ждём столько, потом строка отложена с причиной, пока его не закроют
+    private static readonly TimeSpan WindowWait = TimeSpan.FromSeconds(30);
+    // Не смотрели на окно дольше этого (свой разговор, бой) — считать заново
+    private static readonly TimeSpan WindowGap = TimeSpan.FromSeconds(2);
     // Поход к NPC — до стольких метров от его места: дальше его видно в снимке, подойдёт разговор
     private const float TripTolerance = 10f;
     // Разговоров без итога подряд на вариант — столько, и строка встаёт
@@ -65,6 +69,8 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
     // Разговоров без итога подряд — по ключу квеста
     private readonly Dictionary<string, int> _failed = [];
     private readonly HashSet<int> _absent = [];
+    // Открыто чужое окно NPC: с какого времени и когда видели последний раз
+    private (DateTime Since, DateTime Last)? _window;
     // Почему команда NPC (купить, изготовить) не ушла в игру — в причину неудачи
     private string? _unsent;
 
@@ -102,6 +108,11 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
     {
         if (Lack(c, quest, active, note) is not { } job)
             return null;
+        if (Window(c) >= WindowWait)
+        {
+            Note(note, job.Ids, "открыто окно NPC — закройте его в игре");
+            return null;
+        }
         var (buy, make) = (job.Plan.Buy.Count > 0, job.Plan.Make.Count > 0);
         var picked = _trip?.Trip;
         if (_trip is not { } known || known.Id != job.Id || buy && known.Trip.Vendor is null || !buy && make && known.Trip.Maker is null)
@@ -119,6 +130,19 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
             }
         }
         return job with { Trip = picked };
+    }
+
+    // Сколько открыто чужое окно NPC. Окно мастера, к которому привёл автопуть, — своё
+    private TimeSpan Window(BrainContext c)
+    {
+        if (c.World.NpcDialogOpen != true || c.Teleport.Riding(c))
+        {
+            _window = null;
+            return TimeSpan.Zero;
+        }
+        var since = _window is { } seen && c.Now - seen.Last <= WindowGap ? seen.Since : c.Now;
+        _window = (since, c.Now);
+        return c.Now - since;
     }
 
     // Чего не хватает вариантам и как это получить: сначала на все сразу; не вышло — без последнего (взятые — первыми)
@@ -156,9 +180,18 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
     public bool Go(BrainContext c, Job job)
     {
         var w = c.World;
-        if (c.Aggressor is not null || c.Fight.Busy || w.NpcDialogOpen == true)
+        if (c.Aggressor is not null || c.Fight.Busy)
         {
-            Status = "камни: жду, пока закончится бой или закроется окно NPC";
+            Status = "камни: жду, пока закончится бой";
+            return false;
+        }
+        var riding = c.Teleport.Riding(c);
+        if (w.NpcDialogOpen == true && !riding)
+        {
+            Status = "камни: открыто окно NPC, жду, пока его закроют";
+            // Своё после разговора закрывается не сразу — это не повод писать
+            if (Window(c) >= WindowGap)
+                c.Say("stones-window", $"Камни: открыто окно NPC, открыл его не я — жду {WindowWait.TotalSeconds:0} с, потом отложу");
             return false;
         }
         var buy = job.Plan.Buy.Count > 0;
@@ -173,7 +206,16 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
         var to = job.Trip!;
         var (tid, name, at) = buy ? (to.Vendor!.Tid, to.Vendor.Name, to.Vendor.At) : (to.Maker!.Tid, to.Maker.Name, to.Maker.At);
         if (w.Npcs.Any(n => n.Kind == NpcKind.Npc && n.Tid == tid && n.Offset.Direct <= SellBehavior.VendorRange))
+        {
+            // Пришли раньше, чем автопуть договорил с мастером: его окно закрыть, иначе попросим не того
+            c.Teleport.Cancel(c, $"{name} уже рядом", "говорю с ним");
+            if (w.NpcDialogOpen == true)
+            {
+                Status = "камни: закрывается окно мастера телепортации";
+                return true;
+            }
             return buy ? StartBuy(c, job, to.Vendor!) : StartMake(c, job, to.Maker!);
+        }
         if (at.HorizontalDistanceTo(w.Host.Position) <= TripTolerance)
         {
             c.Log.Warning($"Камни: {name} нет на месте — другая пара");
@@ -308,7 +350,7 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
         (_deal, _dealJob, _trip, _unsent, _settleUntil, _closeUntil) = (null, null, null, null, default, default);
         _failed.Clear();
         _absent.Clear();
-        _told = null;
+        (_told, _window) = (null, null);
         Status = null;
     }
 }

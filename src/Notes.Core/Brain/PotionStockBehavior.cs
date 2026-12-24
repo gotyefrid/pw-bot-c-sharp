@@ -96,7 +96,8 @@ public sealed class PotionStockBehavior : IBehavior, IMultiStepBehavior
             Done(c);
             return false;
         }
-        if (attacked || c.Fight.Busy || w.NpcDialogOpen == true || c.InMiddle is not null)
+        // Окно мастера и портал по дороге к торговцу — часть нашего же похода, а не чужое дело
+        if (attacked || c.Fight.Busy || !(_trip is not null && c.Teleport.Riding(c)) && (w.NpcDialogOpen == true || c.InMiddle is not null))
             return false;
         if (_broke is { } broke)
         {
