@@ -94,7 +94,9 @@ public class ProfileCatalogTests
         Assert.All(Enum.GetValues(typeof(Capability)).Cast<Capability>()
                 .Where(c => hasRemoteBank || c is not (Capability.RemoteBank or Capability.RemoteRepair))
                 // Продажа и покупка из сумки — нигде пока не проверены в игре: продаём и покупаем у торговца
-                .Where(c => c is not (Capability.RemoteSell or Capability.RemoteBuy)),
+                .Where(c => c is not (Capability.RemoteSell or Capability.RemoteBuy))
+                // Скиллы без учителя — только 1.4.6: на 1.3.6 их учат у NPC
+                .Where(c => id == "comeback146" || c is not Capability.LearnAnywhere),
             c => Assert.Null(profile.Capabilities.WhyNot(c)));
         Assert.True(profile.Capabilities.Has(Capability.Party));
         Assert.True(profile.Capabilities.Has(Capability.PartyLeader));
@@ -105,6 +107,7 @@ public class ProfileCatalogTests
         Assert.Equal(id == "pwclassic136" ? 0x288u : 0x28Cu, profile.Data.Gear.WeaponAttackRange);
         Assert.Equal(hasRemoteBank, profile.Capabilities.Has(Capability.RemoteBank));
         Assert.Equal(hasRemoteBank, profile.Capabilities.Has(Capability.RemoteRepair));
+        Assert.Equal(id == "comeback146", profile.Capabilities.Has(Capability.LearnAnywhere));
         Assert.False(profile.Capabilities.Has(Capability.RemoteSell));
         Assert.False(profile.Capabilities.Has(Capability.RemoteBuy));
         // Группы лута — данные игры, одни на всех; их названия хранятся в настройках персонажа

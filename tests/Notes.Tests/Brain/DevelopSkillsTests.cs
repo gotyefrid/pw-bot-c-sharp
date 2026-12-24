@@ -297,6 +297,16 @@ public sealed class DevelopSkillsTests
         Assert.Equal(["skills-open", "skills-open"], Calls);
     }
 
+    // Сервер учит только у учителя (1.3.6): окно «Умения» не открываем и не учим, причина — в окне
+    [Fact]
+    public void OnlyAtTeacher_NothingWithReason()
+    {
+        _actions.Capabilities = Capabilities.All.Without(Capability.LearnAnywhere, "на этом сервере скиллы учат только у учителя");
+        Tick(30);
+        Assert.Empty(Calls);
+        Assert.Equal(new DevelopNote("Скиллы не учу: на этом сервере скиллы учат только у учителя", DevelopNoteKind.Problem), Develop.SkillNote);
+    }
+
     [Fact]
     public void AutoOff_Nothing()
     {

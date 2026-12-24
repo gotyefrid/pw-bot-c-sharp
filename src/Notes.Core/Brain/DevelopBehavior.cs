@@ -4,6 +4,7 @@ using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain.Develop;
 using Notes.Core.Logging;
+using Notes.Core.Profiles;
 using Notes.Core.World;
 
 namespace Notes.Core.Brain;
@@ -18,7 +19,7 @@ namespace Notes.Core.Brain;
 /// пришли разными пакетами и снимок между ними. И только когда уровень, очки, характеристики и надетое не менялись <see cref="Steady"/>:
 /// сменённая вещь видна сразу, а характеристики с её бонусом приходят следом. Почему сейчас не вкладывает — <see cref="Note"/> (для окна).
 /// <para>
-/// Скиллы — при <see cref="Settings.DevelopSettings.AutoSkills"/> раз в <see cref="SkillsEvery"/>: все скиллы класса
+/// Скиллы — где сервер учит без учителя (<see cref="Capability.LearnAnywhere"/>), при <see cref="Settings.DevelopSettings.AutoSkills"/> раз в <see cref="SkillsEvery"/>: все скиллы класса
 /// (<see cref="BrainContext.SkillsOfClass"/>), кроме ограничений <see cref="Settings.DevelopSettings.SkillLimits"/>; какой учить —
 /// <see cref="NextSkill"/> (требования — из клиента, <see cref="BrainContext.SkillNeed"/>); строка для окна — <see cref="SkillNote"/>;
 /// открыть окно «Умения» (на 1.4.6 без
@@ -205,6 +206,11 @@ public sealed class DevelopBehavior : IBehavior, IMultiStepBehavior, IWatchingBe
         if (!settings.AutoSkills)
         {
             (_saving, SkillNote) = (null, new DevelopNote("Скиллы не учу — учите сами", DevelopNoteKind.Idle));
+            return false;
+        }
+        if (c.Runner.Capabilities.WhyNot(Capability.LearnAnywhere) is { } no)
+        {
+            (_saving, SkillNote) = (null, new DevelopNote($"Скиллы не учу: {no}", DevelopNoteKind.Problem));
             return false;
         }
         if (c.Now < _skillsAt || c.Aggressor is not null || c.Fight.Busy || w.NpcDialogOpen == true || c.InMiddle is not null)

@@ -201,6 +201,12 @@ public sealed class PacketFormats
     /// <summary>Номер услуги NPC «выучить скилл» (данные — номер скилла). 0 — не найдено.</summary>
     public uint LearnSkillService { get; init; }
 
+    /// <summary>
+    /// 1 — сервер учит скиллам где угодно, из окна «Умения», без учителя рядом (проверено в игре); 0 — только у учителя: сам бот
+    /// скиллы не учит.
+    /// </summary>
+    public uint LearnAnywhere { get; init; }
+
     /// <summary>Номер услуги NPC «вывести питомца из яйца» (данные — ячейка яйца в сумке и его tid). 0 — не найдено.</summary>
     public uint HatchPetService { get; init; }
 

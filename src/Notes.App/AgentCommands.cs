@@ -9,6 +9,7 @@ using Notes.Core.Brain;
 using Notes.Core.Brain.Follow;
 using Notes.Core.Control;
 using Notes.Core.Logging;
+using Notes.Core.Profiles;
 using Notes.Core.Session;
 using Notes.Core.Settings;
 using Notes.Core.Travel;
@@ -368,10 +369,17 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         return result;
     }
 
-    // Скилл учится без разговора с NPC и (1.4.6) при открытом окне «Умения» — иначе «Служба недоступна»: закрыть окно NPC,
-    // открыть окно умений, если оно закрыто (открытое не трогать: та же функция игры его прячет), и только потом учить
+    // Сервер учит только у учителя (Capability.LearnAnywhere нет) — услуга идёт тому, с кем открыт разговор: сначала talk. Учит где
+    // угодно — без разговора с NPC и при открытом окне «Умения», иначе «Служба недоступна»: закрыть окно NPC, открыть окно
+    // умений, если оно закрыто (открытое не трогать: та же функция игры его прячет), и только потом учить
     private static JToken Learn(Place place, int id)
     {
+        if (place.Tab.SelectedServer.Capabilities.WhyNot(Capability.LearnAnywhere) is { } no)
+        {
+            return Now(place).NpcDialogOpen == true
+                ? Act(place, new LearnSkillAction(id))
+                : throw new ControlException($"Не учу: {no} — сначала заговорите с ним (talk)");
+        }
         Act(place, new NpcDialogCloseAction());
         if (Now(place).SkillDialogOpen == false)
         {

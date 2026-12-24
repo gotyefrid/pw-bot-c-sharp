@@ -60,6 +60,11 @@ public enum Capability
     /// <summary>Передать лидерство в пати игроку (команда); «Собирать пати» (<see cref="Party"/>) от неё не зависит.</summary>
     PartyLeader,
 
+    /// <summary>
+    /// Учить скиллы где угодно, без учителя рядом (<see cref="PacketFormats.LearnAnywhere"/>); нет — сам бот скиллы не учит.
+    /// </summary>
+    LearnAnywhere,
+
     /// <summary>Принять воскрешение от другого игрока (кнопка «Принять» окна смерти): команда и число «вас воскрешают».</summary>
     ReviveAccept,
 }
@@ -132,6 +137,8 @@ public sealed class Capabilities
             : profile.Party.InvitesFind is null || profile.Party.InviteEntrySize == 0 ? "приглашения в пати не читаются на этом сервере"
             : First(GameFunctions.SendPacket));
         Set(Capability.PartyLeader, p.TeamLeaderCommand == 0 ? "команда «передать лидерство» не найдена для этого сервера" : First(GameFunctions.SendPacket));
+        Set(Capability.LearnAnywhere, p.LearnAnywhere == 0 ? "на этом сервере скиллы учат только у учителя"
+            : p.LearnSkillService == 0 ? "услуга «выучить скилл» не найдена" : First(GameFunctions.SendPacket));
         Set(Capability.ReviveAccept, p.ReviveAcceptCommand == 0 ? "команда «принять воскрешение» не найдена для этого сервера"
             : profile.Host.ReviveOffer == 0 ? "признак «вас воскрешают» не найден для этого сервера" : First(GameFunctions.SendPacket));
         return new Capabilities(missing);
