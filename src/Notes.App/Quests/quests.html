@@ -1652,12 +1652,6 @@
       });
       if (!names.length) $(id).appendChild(el("span", "muted small", "Список пуст."));
     }
-    // Задание по номеру — номер и название из того, что есть на странице
-    function questTitle(s, id) {
-      const all = [].concat((s.plan && s.plan.steps) || [], s.taken || [], s.available || [], s.deferred || [], s.notTaken || []);
-      const found = all.find(x => (x.questId || x.id) === id);
-      return "№" + id + (found && (found.questName || found.name) ? " — " + (found.questName || found.name) : "");
-    }
     function renderSettings(s) {
       const rules = s.rules || {};
       renderGroupSettings(s);

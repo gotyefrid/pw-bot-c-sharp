@@ -240,11 +240,6 @@ internal static class QuestPageState
         var report = ui.Report;
         var plan = report?.Plan ?? QuestRules.Plan(world, taken, offers, conn.QuestCard, conn.QuestPlaces, ui.Rules);
 
-        view["plan"] = new JObject
-        {
-            ["steps"] = new JArray(plan.Steps.Select((s, i) => Step(s, i + 1, lookup, marks))),
-            ["notes"] = new JArray(plan.Notes),
-        };
         // Взятые — как в журнале игры: у задания с подзаданиями — текущее подзадание (его имя, цель, кому сдать), родитель — мелко рядом;
         // кнопки — по родителю (в очередь ставится оно, «не брать» — по его названию)
         // Списки — от низких уровней к высоким (план и очередь — в порядке дел)
