@@ -163,8 +163,9 @@ public sealed class WayTeleport(JumpMemory? jumps = null)
     /// К какому из мест (все на карте перса) быстрее добраться: своим ходом, через мастеров или переносом. Режим знает только «куда»,
     /// как туда идти и сколько это займёт — автопуть.
     /// </summary>
-    public (Position At, float Seconds) Quickest(BrainContext c, IReadOnlyList<Position> places)
-        => _ride.Quickest(c, places, p => _jump.Ways(c, p, out _));
+    /// <param name="from">Откуда пойдём; null — отсюда.</param>
+    public (Position At, float Seconds) Quickest(BrainContext c, IReadOnlyList<Position> places, Position? from = null)
+        => _ride.Quickest(c, places, p => _jump.Ways(c, p, out _), from);
 
     /// <summary>Итог действия мозга (все): к мастеру не дошли — считает поездка; чужие походы (посадка, бой) не в счёт.</summary>
     public void OnOutcome(ActionOutcome outcome)

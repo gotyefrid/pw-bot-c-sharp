@@ -1176,6 +1176,18 @@ public class QuestBehaviorTests
         Assert.Single(_log, e => e.Message.Contains("быстрее всего"));
     }
 
+    // Одно место в 199 м, к другому телепорт быстрее всего на 18 с: ради нескольких секунд не платим — идём к близкому
+    [Fact]
+    public void NpcOfTwoPlaces_TeleportGainSmall_GoesToNear()
+    {
+        FarTurnInWithMaster(7);
+        _points[(int)Elder] = [new Position(-199, 0, 0), new Position(2000, 0, 0)];
+
+        Tick();
+
+        Assert.Equal([$"drive (-199,0; 0,0; h 0,0) дальность 3 — NPC {Elder}"], _actions.Calls);
+    }
+
     // На выбранном месте NPC нет — к другому; нет и там — задание отложено, а не стоим
     [Fact]
     public void NpcNotAtPlace_GoesToAnother_ThenDefers()
