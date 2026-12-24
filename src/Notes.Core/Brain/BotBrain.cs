@@ -177,6 +177,7 @@ public sealed class BotBrain : IBotRunner
         {
             Record(_stats.End());
             _context.Executor.Clear();
+            _context.CloseOwnWindow();
             _context.TakeOutcomes();
             _context.StopReason = null;
             _context.Fight.Abort();

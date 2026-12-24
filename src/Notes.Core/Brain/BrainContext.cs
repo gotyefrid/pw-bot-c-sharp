@@ -228,9 +228,23 @@ public sealed class BrainContext
     /// <summary>Сколько подряд открыто окно NPC, которое открыли не мы (не разговор поведения и не мастер по дороге).</summary>
     public TimeSpan StrangeWindow => _strangeSince is { } since ? Now - since : TimeSpan.Zero;
 
+    // Окно NPC открыл наш «привет» (ещё не закрылось; не открылось за StrangeWindowWait — уже не наше) и видели ли его открытым
+    private bool _ownWindow, _ownSeen;
+
+    /// <summary>«Стоп»: окно NPC, которое открыл бот, закрыть — после «Старт» оно было бы чужим. Окно игрока не трогаем.</summary>
+    internal void CloseOwnWindow()
+    {
+        if (_ownWindow && _ownSeen)
+            Executor.Control.Calls.NpcDialogClose();
+        _ownWindow = false;
+    }
+
     /// <summary>Каждый снимок, до хода поведений (мозг), когда <see cref="InMiddle"/> уже известно.</summary>
     internal void WatchWindow()
     {
+        var open = World.NpcDialogOpen == true;
+        _ownWindow &= open || !_ownSeen && Now - _helloAt < StrangeWindowWait;
+        _ownSeen = _ownWindow && open;
         _strangeSince = World.NpcDialogOpen != true || InMiddle is not null || Teleport.Riding(this) ? null : _strangeSince ?? Now;
         if (StrangeWindow >= StrangeWindowWait)
             Say("strange-window", "Открыто окно NPC, открыл его не я, — закройте его в игре: пока оно открыто, ремонт, банк, продажа, покупки и камни ждут", LogLevel.Warning, 600);
@@ -260,7 +274,7 @@ public sealed class BrainContext
     {
         var sent = Said(action, Executor.Submit(Me, action, World));
         if (sent == SubmitStatus.Sent && action is NpcHelloAction or TalkToAction or OpenSkillDialogAction)
-            _helloAt = Now;
+            (_helloAt, _ownWindow, _ownSeen) = (Now, true, false);
         return sent;
     }
 

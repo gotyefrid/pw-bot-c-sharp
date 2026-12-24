@@ -73,6 +73,9 @@ public class PreparedGroupTests
         public bool Refused { get; set; }
         // Алхимик не изготавливает
         public bool NotMade { get; set; }
+        // Через сколько секунд после первого «привета» отвечает мастер телепортации
+        public double MasterLate { get; set; }
+        private DateTime? _opensAt;
         public List<string> Log { get; } = [];
         private int _seen;
 
@@ -96,6 +99,9 @@ public class PreparedGroupTests
                     calls.Add($"{World.Name} {call[0]} {call[1]}");
                 switch (call[0])
                 {
+                    case "npc-hello" when MasterLate > 0 && masters.Any(m => m.At.HorizontalDistanceTo(World.Position) < 6):
+                        _opensAt ??= World.Time.AddSeconds(MasterLate);
+                        break;
                     case "npc-hello": World.NpcDialogOpen = true; break;
                     case "npc-back": World.NpcDialogOpen = false; break;
                     case "teleport":
@@ -141,6 +147,8 @@ public class PreparedGroupTests
                         break;
                 }
             }
+            if (_opensAt <= World.Time)
+                (World.NpcDialogOpen, _opensAt) = (true, null);
             Rules();
         }
 
@@ -530,6 +538,78 @@ public class PreparedGroupTests
         At($"Альфа return-task {IdAt(45) + 2}");
         At($"Бета return-task {IdAt(52) + 2}");
         Assert.Empty(_queue.State.Rows);
+    }
+
+    // Мастер ответил, когда бот уже отчаялся (три «привета») и ждёт перед новой попыткой: окно всё равно своё, поход продолжается
+    [Theory]
+    [InlineData(6)]
+    [InlineData(14)]
+    [InlineData(15)]
+    [InlineData(16)]
+    [InlineData(17)]
+    public void MasterAnswersLate_WindowIsOurs(double seconds)
+    {
+        FarMaker();
+        foreach (var (nick, level) in new[] { ("Альфа", 45), ("Бета", 52) })
+            Add(nick, level).World.OpenWaypoints = [7, 8];
+        Fill(_heroes[0], 45);
+        _heroes[1].MasterLate = seconds;
+        Row(Jade.Ids.First());
+
+        Run();
+
+        At($"Бета return-task {IdAt(52) + 2}");
+        Assert.Empty(_queue.State.Rows);
+    }
+
+    // «Стоп» посреди разговора: окно, которое открыл бот, он закрывает
+    [Theory]
+    [InlineData(4000)]
+    [InlineData(VendorTid)]
+    [InlineData(MakerTid)]
+    public void StopWhileTalking_ClosesOwnWindow(int npc)
+    {
+        FarMaker();
+        var hero = Add("Альфа", 45);
+        Fill(Add("Бета", 52), 52);
+        hero.World.OpenWaypoints = [7, 8];
+        Row(Jade.Ids.First());
+        var at = npc == 4000 ? 10 : Places[npc];
+        // Окно прошлого разговора закрылось, этого — открылось
+        foreach (var open in new[] { false, true })
+            Run(() => hero.World.NpcDialogOpen == open && Math.Abs(hero.World.Position.X - at) < 5);
+        hero.Brain.Tick(hero.World.Wait(0.25).Snapshot());
+        Assert.True(hero.World.NpcDialogOpen);
+        var before = hero.Actions.Calls.Count;
+
+        hero.Brain.Reset();
+
+        Assert.Contains("npc-back", hero.Actions.Calls.Skip(before));
+    }
+
+    // «Стоп», а окно открыл игрок: до «Старт» или после разговора бота — не трогаем
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Stop_KeepsPlayerWindow(bool fromStart)
+    {
+        var hero = Add("Альфа", 45);
+        hero.World.NpcDialogOpen = fromStart;
+        Fill(Add("Бета", 52), 52);
+        Row(Jade.Ids.First());
+        if (!fromStart)
+        {
+            Run(() => Did("Альфа accept-task"));
+            Run(() => hero.World.NpcDialogOpen == false);
+            hero.Brain.Tick(hero.World.Wait(0.25).Snapshot());
+            hero.World.NpcDialogOpen = true;
+        }
+        hero.Brain.Tick(hero.World.Wait(0.25).Snapshot());
+        var before = hero.Actions.Calls.Count;
+
+        hero.Brain.Reset();
+
+        Assert.DoesNotContain("npc-back", hero.Actions.Calls.Skip(before));
     }
 
     // Изготовить не вышло: тот, кто ждал его камней, не ждёт вечно: группа встаёт с причиной
