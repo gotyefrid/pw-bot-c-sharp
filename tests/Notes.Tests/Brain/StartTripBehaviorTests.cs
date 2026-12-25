@@ -416,9 +416,9 @@ public class StartTripBehaviorTests
         Assert.True(Logged("сливаю"));
     }
 
-    // Пет «только на время боя» призван — перед взлётом отозвать: отзыв — каст, он сбил бы полёт
+    // Пет «только на время боя» призван — летим сразу: наземного в полёте уберёт сама игра
     [Fact]
-    public void RecallsPetBeforeTakeOff()
+    public void TakesOffWithPetWithoutRecall()
     {
         _settings.Pet.Enabled = true;
         _settings.Pet.OnlyForFight = true;
@@ -427,8 +427,6 @@ public class StartTripBehaviorTests
 
         Tick();
 
-        Assert.Equal(["recall"], _actions.Calls);
-        Assert.True(Logged("перед взлётом отзываю пета"));
+        Assert.StartsWith("drive (500,0; 0,0; h 0,0) воздух", _actions.Calls.Single());
     }
 }
-

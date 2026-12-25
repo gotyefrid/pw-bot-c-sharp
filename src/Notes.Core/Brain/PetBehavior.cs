@@ -13,8 +13,8 @@ namespace Notes.Core.Brain;
 /// (мёртв — воскресить), HP ниже порога — вылечить, голоден — покормить (если включено; чем — <see cref="Settings.PetSettings.Food"/>).
 /// Выключен в настройках или петов нет (не друид) — поведение молча пропускается. «Только на время боя»
 /// (<see cref="Settings.PetSettings.OnlyForFight"/>): без боя не призываем и не кормим, а через <see cref="CalmBeforeRecall"/>
-/// после боя (вылечив) отзываем — когда перс и так стоит: отзыв — каст, на нём перс встаёт (бег и полёт не перебиваем). Перед
-/// взлётом поведения отзывают пета сами (<see cref="RecallBeforeTakeOff"/>). Идёт ли бой — из <see cref="FightState"/>, как и у копания.
+/// после боя (вылечив) отзываем — когда перс и так стоит: отзыв — каст, на нём перс встаёт (бег и полёт не перебиваем). Взлёту пет не
+/// мешает: наземного в полёте уберёт сама игра. Идёт ли бой — из <see cref="FightState"/>, как и у копания.
 /// Лечение и воскрешение — срочные (<see cref="ActionPriority.Urgent"/>): что их пропускает вперёд, решает исполнитель.
 /// </summary>
 /// <param name="retreat">Куда отойти, если пет отсюда не призывается (обычно — центр фарма); null — некуда (или режим не даёт):
@@ -28,8 +28,8 @@ namespace Notes.Core.Brain;
 public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, bool stepAside = false, TimeSpan? pauseAfterFailedSummon = null,
     Func<BrainContext, bool>? airPost = null) : IBehavior
 {
-    // Боя нет столько — отзываем (не сразу: моб мог отойти на шаг, лут ещё собирается)
-    private static readonly TimeSpan CalmBeforeRecall = TimeSpan.FromSeconds(3);
+    // Боя нет столько — отзываем. Не сразу: в заданиях 9 из 10 боёв начинаются раньше, а новый призыв — 4 с
+    public static readonly TimeSpan CalmBeforeRecall = TimeSpan.FromSeconds(60);
     private DateTime? _calmSince;
 
     // Где перс был на прошлом ходу: сдвинулся меньше этого — стоит, м
@@ -66,7 +66,7 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
         if (!settings.Enabled || pet is null)
             return false;
 
-        // «Только на время боя», а боя нет: пет скоро отзовём — не тот не меняем (отзыв, призыв, через 3 с снова отзыв — впустую)
+        // «Только на время боя», а боя нет: пета отзовём — не тот не меняем (сменит следующий бой)
         var calm = false;
         if (settings.OnlyForFight && c.Runner.Capabilities.Has(Capability.RecallPet))
         {
@@ -106,7 +106,7 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
         var inCage = PetPicker.Pick(pet, settings, where, out var problem);
         // Призван другой (позвали руками), но он здесь живёт — он и есть наш пет; летающий на земле — только если и выбранный не наземный.
         // Позван заранее у агрессивных мобов (летающий — в полёте) — не меняем, пока здесь может быть: смена у мобов — без пета.
-        // «Только на время боя» и боя нет — не меняем совсем: скоро отзовём (04.12: взлёт после ресурса — смена на пчелу и через 3 с отзыв)
+        // «Только на время боя» и боя нет — не меняем совсем
         if (pet.ActiveCage is int active && pet.InCage(active) is { } summoned
             && (summoned.Lives(where) || inCage is not null && !inCage.Lives(where) && summoned.CanSummon(where)
                 || c.PetAhead && summoned.CanSummon(where) || calm))
@@ -238,27 +238,10 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
     private static bool Needed(BrainContext c)
         => c.Aggressor is not null || c.Fight.Busy || c.PetAhead || c.Fight.Orders.Any;
 
-    /// <summary>
-    /// Перед взлётом: пет «только на время боя» призван, а боя нет (и он не нужен заранее) — сначала отозвать, потом взлетать.
-    /// Отзыв — каст: через 3 с после взлёта он отменил бы уже идущий полёт (05.12: перс висел 1,5–2 с). true — отзываем,
-    /// взлёт подождёт (ход занят).
-    /// </summary>
-    public static bool RecallBeforeTakeOff(BrainContext c)
-    {
-        var settings = c.Settings.Pet;
-        if (!settings.Enabled || !settings.OnlyForFight || c.World.Pet is not { IsSummoned: true } || !c.Runner.Capabilities.Has(Capability.RecallPet)
-            || c.Aggressor is not null || c.Fight.Busy || c.PetAhead)
-            return false;
-        var sent = c.Send(new RecallPetAction());
-        if (sent == SubmitStatus.Sent)
-            c.Log.Info("Боя нет — перед взлётом отзываю пета");
-        return sent != SubmitStatus.Failed;
-    }
-
-    // Копание и каст не прерываем (отзыв важнее копания и сбил бы его); фоновый перелёт (обход, возврат в центр) — можно:
-    // отзыв его заменит, а поход потом начнётся снова
+    // Копание и каст не прерываем (отзыв важнее копания и сбил бы его); фоновый поход пешком (обход, возврат в центр) — можно:
+    // отзыв его заменит, а поход потом начнётся снова. Перелёт — нет: отзыв его сбил бы
     private static bool FreeForRecall(BrainContext c)
-        => c.Runner.BodyAction is DriveAction { Priority: ActionPriority.Background } or MoveAction { Priority: ActionPriority.Background }
+        => c.World.Host.Flying != true && c.Runner.BodyAction is DriveAction { Priority: ActionPriority.Background } or MoveAction { Priority: ActionPriority.Background }
             ? !c.World.Host.IsCasting && c.World.Host.Gather is not { Active: true }
             : c.Runner.BodyBusy(c.World) is null;
 

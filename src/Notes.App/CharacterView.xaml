@@ -1473,7 +1473,7 @@
               </DockPanel>
               <CheckBox Style="{StaticResource Switch}" Content="Пет только на время боя" IsChecked="{Binding Settings.Pet.OnlyForFight}"
                         Visibility="{Binding CanRecallPet, Converter={StaticResource Visible}}"
-                        ToolTip="Напали — призвать, боя нет 3 с — отозвать (сначала вылечив). Отозванного не нужно кормить. Удобно при обходе ресурсов; копание и каст отзыв не прерывает" />
+                        ToolTip="Напали — призвать, боя нет 60 с — отозвать (сначала вылечив). Отозванного не нужно кормить. Удобно при обходе ресурсов; копание и каст отзыв не прерывает" />
               <CheckBox Style="{StaticResource Switch}" Content="Снимать мобов с меня петом" IsChecked="{Binding Settings.Target.PetTakesAggro}"
                         ToolTip="Моб бьёт персонажа — бой сразу переходит на него, и пет тоже: он прочнее, пусть держит всех. Прежний моб подождёт. Без пета не действует" />
               <DockPanel Style="{StaticResource SettingRow}">

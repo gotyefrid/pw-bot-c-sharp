@@ -401,13 +401,16 @@ public class BrainScenarioTests
     [Fact]
     public void OnlyForFight_WrongPetWithoutFightIsRecalledNotSwapped()
     {
-        // 04.12: бой кончился, на земле призвана пчела — меняли на скорпиона (отзыв, призыв) и через 3 с отзывали.
+        // 04.12: бой кончился, на земле призвана пчела — меняли на скорпиона (отзыв, призыв), а потом отзывали и его.
         // «Только на время боя», боя нет — не меняем, просто отзываем
         _settings.Pet.Enabled = true;
         _settings.Pet.OnlyForFight = true;
         _world.SetPets(2, Scorpion, Bee);
 
-        for (var i = 0; i < 5; i++)
+        for (var i = 0; i < 59; i++)
+            Tick(1);
+        Assert.Empty(_actions.Calls);
+        for (var i = 0; i < 3; i++)
             Tick(1);
 
         Assert.Equal(["recall"], _actions.Calls);

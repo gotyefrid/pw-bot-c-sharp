@@ -83,15 +83,8 @@ public sealed class ReturnBehavior(FarmHome home) : IBehavior
         if (c.Now - _idleSince < (inside && !_afterDig ? IdleInside : IdleBefore))
             return false;
 
-        // Под центром в воздухе на земле — взлететь (водитель) и к нему; пет «на время боя» призван — сначала отозвать: отзыв после
-        // взлёта отменил бы полёт
+        // Под центром в воздухе на земле — взлететь (водитель) и к нему
         var takeOff = below && w.Host.Flying != true;
-        if (takeOff && PetBehavior.RecallBeforeTakeOff(c))
-        {
-            Status = "отзываю пета, потом взлетаю к центру фарма";
-            return true;
-        }
-
         if (takeOff || c.Settings.Target.ReturnPath == ApproachPath.Smart)
         {
             c.Log.Info(takeOff ? $"{NoTargets()}, центр фарма в воздухе — взлетаю к нему"

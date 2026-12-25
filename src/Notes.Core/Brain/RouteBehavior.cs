@@ -282,8 +282,8 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
     }
 
     /// <summary>
-    /// Подготовить способ хода к точке: точка в воздухе — лететь (взлетит водитель; призванного «на время боя» пета — сначала
-    /// отозвать); полётник потеряли, а точка в воздухе — остановиться. true — ход занят (отзыв пета или остановка), дальше не идём.
+    /// Подготовить способ хода к точке: точка в воздухе — лететь (взлетит водитель); полётник потеряли, а точка в воздухе —
+    /// остановиться. true — остановка, дальше не идём.
     /// </summary>
     private bool PrepareTravel(BrainContext c, RoutePoint point)
     {
@@ -314,14 +314,6 @@ public sealed class RouteBehavior(IReadOnlyCollection<uint> tools, int start = 0
         {
             _inAir = false;
             c.Log.Info($"Точка {_index + 1} на земле — дальше пешком");
-        }
-
-        // Точка в воздухе, а перс не в воздухе (слез у прошлой точки, упал). Пет «на время боя» призван, а боя нет — сначала отозвать:
-        // отзыв после взлёта отменил бы полёт
-        if (_inAir == true && w.Host.Flying != true && PetBehavior.RecallBeforeTakeOff(c))
-        {
-            Status = "отзываю пета, потом взлетаю";
-            return true;
         }
 
         return false;

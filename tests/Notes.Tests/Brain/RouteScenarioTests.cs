@@ -337,7 +337,7 @@ public class RouteScenarioTests
     {
         // 04.12: выкопали ресурс с наземным петом, позванным заранее, взлетели к следующей точке — «здесь нужен из
         // клетки 2»: отозвали скорпиона, позвали пчелу и через 3 с отозвали и её (120 раз за день). Ресурс выкопан — пет заранее
-        // не нужен: не меняем, просто отзываем
+        // не нужен: в полёте не трогаем — наземного уберёт игра
         ResourceWithAggressiveWolf(Habitat.Ground);
         var ground = new PetInCage(1, 1, 0) { Habitat = Habitat.Ground };
         var air = new PetInCage(2, 1, 0) { Habitat = Habitat.Air };
@@ -368,8 +368,7 @@ public class RouteScenarioTests
             Tick(1);
 
         Assert.DoesNotContain("summon 2", _actions.Calls);
-        Assert.Contains("recall", _actions.Calls);
-        Assert.DoesNotContain(_log, e => e.Message.Contains("позову нужного"));
+        Assert.DoesNotContain("recall", _actions.Calls);
     }
 
     [Fact]
@@ -681,9 +680,9 @@ public class RouteScenarioTests
     }
 
     [Fact]
-    public void TakeOffToResourceRecallsPetFirst()
+    public void TakeOffToResourceDoesNotRecallPet()
     {
-        // Сели (бой), пет «на время боя» остался: к руде лётом — сначала отозвать пета, потом взлёт (отзыв после взлёта отменил бы полёт)
+        // Сели (бой), пет «на время боя» остался: к руде лётом — сразу взлёт, без отзыва (наземного в полёте уберёт игра)
         AirRoute(0);
         _settings.Route.ChooseTravel = false;
         _settings.Pet.Enabled = true;
@@ -694,17 +693,11 @@ public class RouteScenarioTests
         Tick();
 
         _world.Flying = false;
-        Tick();
         _world.SetPets(2, Bee());
-        _actions.Calls.Clear();
-        Tick();
-        Assert.Equal("recall", Acts()[0]);
-        Assert.DoesNotContain(_actions.Calls, c => c.Contains("воздух"));
-
-        _world.SetPets(null, Bee());
-        Tick();
-        Tick();
+        for (var i = 0; i < 4; i++)
+            Tick();
         Assert.Equal("drive (20,0; 0,0; h 0,0) воздух дальность 3,5 — Железная руда", _actions.Calls.Last());
+        Assert.DoesNotContain("recall", _actions.Calls);
     }
 
     [Fact]
@@ -1904,7 +1897,7 @@ public class RouteScenarioTests
     }
 
     [Fact]
-    public void AttackedSummonsPetThenRecallsItWhenCalmAndStanding()
+    public void AttackedSummonsPetThenRecallsItAfterMinuteOfCalmWhenStanding()
     {
         PetOnlyForFight();
         _world.SetPets(null, Bee());
@@ -1913,42 +1906,76 @@ public class RouteScenarioTests
         Tick();
         Assert.Equal(["summon 2"], _actions.Calls);
 
-        // Пет пришёл, кабан убит и исчез; обход пошёл дальше. Отзыв — каст, перс на нём встаёт: пока идём — не отзываем
-        // (05.12: отзыв отменял бег и полёт, перс стоял 1,5–2 с), встали — через 3 с без боя пет уходит
+        // Пет пришёл, кабан убит и исчез; обход пошёл дальше. На 50-й секунде напал другой — минута считается заново
         _world.SetPets(2, Bee());
         _world.Npcs.Remove(boar);
+        Tick();
+        for (var i = 0; i < 50; i++)
+            Tick(1);
+        boar = _world.AddMob(0x80000003, "Кабан", 5, targetWid: FakeWorld.HostWid);
+        Tick();
+        _world.Npcs.Remove(boar);
+        _world.TargetWid = 0;
+        for (var i = 0; i < 50; i++)
+            Tick(1);
+        Assert.DoesNotContain("recall", _actions.Calls);
+
+        // Минута вышла, а перс идёт: отзыв — каст, перс на нём встаёт — ждём остановки
         for (var i = 0; i < 30; i++)
         {
-            Tick();
             _world.Position = new Position(_world.Position.X + 1, 0, 0);
+            Tick(1);
         }
         Assert.DoesNotContain("recall", _actions.Calls);
 
-        for (var i = 0; i < 80 && !_actions.Calls.Contains("recall"); i++)
-            Tick();
+        Tick();
+        Tick();
         Assert.Contains("recall", _actions.Calls);
-        Assert.Contains(_log, e => e.Message == "Боя нет 3 с — отзываю пета");
+        Assert.Contains(_log, e => e.Message == "Боя нет 60 с — отзываю пета");
     }
 
     [Fact]
-    public void PetIsRecalledBeforeTakeOffNotAfter()
+    public void TakeOffWithPet_NoRecallUntilFlightEnds()
     {
-        // 05.12: после копки взлетели к следующей точке, а через 3 с отзыв пета отменил полёт — перс висел 1,5–2 с. Сначала отзыв,
-        // потом взлёт
+        // Отзыв в полёте сбил бы его (05.12: перс висел 1,5–2 с), а перед взлётом он не нужен: минута вышла в полёте — отзываем, когда
+        // долетел и завис
         _settings.Pet.Enabled = true;
         _settings.Pet.OnlyForFight = true;
         AirRoute(0, 300);
         _world.Flying = false;
         _world.SetPets(2, Bee());
 
-        Tick();
-        Assert.Equal(["recall"], _actions.Calls);
-        Assert.Contains(_log, e => e.Message == "Боя нет — перед взлётом отзываю пета");
+        for (var i = 0; i < 3; i++)
+            Tick();
+        Assert.Equal("drive (300,0; 0,0; h 0,0) воздух — точки 2", _actions.Calls.Last());
+        _world.Flying = true;
+        for (var i = 0; i < 70; i++)
+            Tick(1); // и на миг не сдвинулся — поход идёт, не сбиваем
+        Assert.DoesNotContain("recall", _actions.Calls);
 
-        _world.SetPets(null, Bee());
-        Tick();
-        Tick();
-        Assert.Equal(["recall", "drive (300,0; 0,0; h 0,0) воздух — точки 2"], _actions.Calls);
+        _world.Position = new Position(300, 0, 0);
+        Driver.Finish(DriveStatus.Arrived);
+        for (var i = 0; i < 40 && !_actions.Calls.Contains("recall"); i++)
+            Tick();
+        Assert.Contains("recall", _actions.Calls);
+    }
+
+    [Fact]
+    public void WoundedPetIsHealedBeforeRecall()
+    {
+        PetOnlyForFight();
+        var heal = Skills.HealPet;
+        _world.AddSkill(heal);
+        _world.SetPets(2, new PetInCage(2, 0.3f, 0) { Name = "Пчела", Habitat = Habitat.Ground | Habitat.Air });
+        for (var i = 0; i < 70; i++)
+            Tick(1);
+        Assert.Contains(_actions.Calls, c => c.StartsWith($"apply {heal} "));
+        Assert.DoesNotContain("recall", _actions.Calls);
+
+        _world.SetPets(2, Bee());
+        for (var i = 0; i < 5; i++)
+            Tick(1);
+        Assert.Contains("recall", _actions.Calls);
     }
 
     [Fact]

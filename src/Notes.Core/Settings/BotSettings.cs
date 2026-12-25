@@ -1270,7 +1270,7 @@ public sealed class PetSettings : SettingsPart
 
     private bool _onlyForFight;
     /// <summary>
-    /// Пет только на время боя: напали (или бот начал бой) — призвать, боя нет несколько секунд — отозвать. Отозванного не
+    /// Пет только на время боя: напали (или бот начал бой) — призвать, боя нет минуту — отозвать. Отозванного не
     /// кормим. Для обхода ресурсов: пет не ест между боями.
     /// </summary>
     public bool OnlyForFight { get => _onlyForFight; set => Set(ref _onlyForFight, value); }

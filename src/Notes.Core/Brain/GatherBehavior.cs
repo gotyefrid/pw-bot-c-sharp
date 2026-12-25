@@ -159,8 +159,7 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         if (AskGuardFight(c, resource))
             return false;
 
-        if (TakeOff(c, resource))
-            return true;
+        TakeOff(c, resource);
 
         // Сначала подходим (подлетаем) водителем на дальность копания в обход агра, потом копаем. Поход фоновый, как сам бег к
         // ресурсу: нападут — бой его перебьёт. Решили лететь — водитель взлетит сам
@@ -516,24 +515,22 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
     // Взлёт на земле у точки «в воздухе» (сели для боя или ради пета): к ресурсу лётом, если так быстрее, чем пешком — время обоих
     // путей у водителя (по скоростям перса) плюс взлёт; разница меньше TakeOffGain — пешком. Пока водитель считает — идём пешком;
     // решаем один раз на ресурс. Наземный пет, позванный заранее, — пешком: он должен идти рядом. Решили лететь — подход лётом (взлетит
-    // водитель); true — ход занят (сначала отзываем пета)
-    private bool TakeOff(BrainContext c, GroundItem resource)
+    // водитель)
+    private void TakeOff(BrainContext c, GroundItem resource)
     {
         var w = c.World;
         if (!_scope.AirPoint(c) || w.Host.Flying != false || w.Host.InWater == true
             || w.HasFlyer == false || !c.Runner.Capabilities.Has(Capability.FlyTo))
-            return false;
-        if (_flyTo == resource.Id)
-            return Up(c, resource);
-        if (_takeOffFor == resource.Id)
-            return false;
+            return;
+        if (_flyTo == resource.Id || _takeOffFor == resource.Id)
+            return;
 
         var host = w.Host.Position;
         if (c.PetAhead && w.Pet is { ActiveCage: int active } pet && pet.InCage(active) is { Habitat: not null } summoned && !summoned.Lives(Habitat.Air))
         {
             _takeOffFor = resource.Id;
             c.Log.Info($"К {resource.Name} — пешком: с наземным петом");
-            return false;
+            return;
         }
         // Сели ради сторожа этого ресурса, а он ещё здесь — к ресурсу пешком с петом, какой бы ни была среда пета: правило выше
         // берёт только пета, который по справочнику живёт на земле и не в воздухе (у «и там, и там» среды нет — взлетали в агр без пета).
@@ -544,10 +541,10 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         {
             _takeOffFor = resource.Id;
             if (host.HorizontalDistanceTo(resource.Position) <= Reach.Gather + 1)
-                return false;
+                return;
             c.Log.Info($"К {resource.Name} — лётом (всё лётом)");
             _flyTo = resource.Id;
-            return Up(c, resource);
+            return;
         }
 
         // Время пешком и лётом — у водителя (без хода); пока считает — идём пешком, решим, когда посчитает
@@ -557,40 +554,28 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
         {
             if (_estimate is null)
                 _takeOffFor = resource.Id;
-            return false;
+            return;
         }
         _takeOffFor = resource.Id;
         var (ground, air, _) = estimate.Status == TaskStatus.RanToCompletion ? estimate.Result : default;
         if (air is not { } airSeconds)
-            return false;
+            return;
         var flying = airSeconds + TakeOffSeconds;
         var walkText = ground is { } g ? $"пешком {g:0} с" : "пешком пути нет";
         if (ground is { } walk && (landed || walk - flying < TakeOffGain))
         {
             c.Log.Info($"К {resource.Name}: {walkText}, лётом {flying:0} с — иду пешком{(landed ? " (сели ради сторожа)" : "")}");
-            return false;
+            return;
         }
 
         c.Log.Info($"К {resource.Name}: {walkText}, лётом {flying:0} с — взлетаю");
         _flyTo = resource.Id;
-        return Up(c, resource);
     }
 
     // К какому ресурсу решили лететь; время пешком и лётом — для какого ресурса и задача водителя
     private uint? _flyTo;
     private uint? _estimateFor;
     private Task<(float? Ground, float? Air, float? Road)>? _estimate;
-
-    // Взлёт решён. Пет «на время боя» призван, а боя нет — сначала отозвать: отзыв через 3 с после взлёта отменил бы полёт
-    // (05.12: перс висел 1,5–2 с). true — отзываем (ход занят); взлетит водитель на подходе
-    private bool Up(BrainContext c, GroundItem resource)
-    {
-        if (!PetBehavior.RecallBeforeTakeOff(c))
-            return false;
-        _walk.Stop(c);
-        Status = $"отзываю пета, потом взлетаю к {resource.Name}";
-        return true;
-    }
 
     // Взлёт — около секунды; лётом должно выйти быстрее хотя бы на столько, иначе пешком (не взлетать ради мелочи)
     private const float TakeOffSeconds = 1.5f;
