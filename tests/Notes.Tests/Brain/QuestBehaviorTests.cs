@@ -2679,6 +2679,45 @@ public class QuestBehaviorTests
     }
 
     [Fact]
+    public void Landing_WrongPetIsSwappedOnlyOnGround_FightWaits()
+    {
+        // Садимся к наземному мобу с летающим петом: слезли с полётника — до земли ещё падать. Отзыв и призыв в падении игра сбивает,
+        // а удар подвешивает перса: ход держим, пока водитель не сел
+        _settings.Pet.Enabled = true;
+        _settings.Combat.UseSword = true;
+        _world.Quests = [KillMoths(3)];
+        _world.Flying = true;
+        _world.Position = new Position(0, 10, 0);
+        PetInCage ground = new(1, 1, 0) { Habitat = Habitat.Ground }, air = new(2, 1, 0) { Habitat = Habitat.Air };
+        _world.SetPets(2, ground, air);
+        _world.Npcs.Add(new NpcInfo(0x80103FA0, 0x80103FA0, NpcKind.Mob, NpcState.Standing, 0, new Position(3, 0, 0),
+            "Малахитовый мотыль", 0) { Tid = (int)Moth, Habitat = Habitat.Ground });
+        for (var i = 0; i < 5 && !_actions.Calls.Any(c => c.Contains("сесть")); i++)
+            Tick();
+        Assert.Contains(_actions.Calls, c => c.Contains("сесть"));
+        _actions.Calls.Clear();
+
+        _world.Flying = false;
+        foreach (var height in new[] { 9f, 6f, 3f })
+        {
+            (_world.Position, _world.JumpSpeed) = (new Position(0, height, 0), -5);
+            Tick();
+        }
+        Assert.Empty(_actions.Calls);
+
+        (_world.Position, _world.JumpSpeed) = (new Position(0, 0, 0), 0);
+        Driver.Finish(DriveStatus.Arrived);
+        Tick();
+        Tick();
+        Assert.Equal("recall", _actions.Calls[0]);
+        _world.SetPets(null, ground, air);
+        Tick();
+        Tick();
+        Assert.Contains("summon 1", _actions.Calls);
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("attack"));
+    }
+
+    [Fact]
     public void FarStep_FlyingByEstimateFasterThanTeleport_Flies()
     {
         // По прямой 2000 м пешком ~550 с — телепорт; по оценке водителя лётом 50 с — телепорт (~37 с) не быстрее заметно: летим

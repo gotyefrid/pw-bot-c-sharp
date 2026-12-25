@@ -694,6 +694,7 @@ public class RouteScenarioTests
         Tick();
 
         _world.Flying = false;
+        Tick();
         _world.SetPets(2, Bee());
         _actions.Calls.Clear();
         Tick();

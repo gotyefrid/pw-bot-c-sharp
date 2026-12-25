@@ -68,6 +68,7 @@ public sealed record SubmitResult(SubmitStatus Status, ActionOutcome? Outcome = 
 /// (<see cref="GameAction.SameInGame"/>) — «уже ждёт», чужое — см. ниже;</item>
 /// <item>тело (<see cref="ActionResource.Body"/>) занимает одно действие за раз; пока персонаж кастует или копает — тоже занято.</item>
 /// </list>
+/// Каст пета (<see cref="GameAction.NeedsFooting"/>) в падении — «занято», какой бы ни была важность: игра его сбивает.
 /// Чужое ждущее (в слоте или в теле) ниже по важности забывается — итог «отменено» его хозяину: игра сама заменит его работу
 /// новой; такое же или важнее — «занято». Копание в игре прерывается отменой (как Esc) ради обычного и срочного, чужой
 /// каст — только ради срочного и только если известно, какой скилл кастуется (свой же каст не сбиваем); каст пакетом
@@ -165,6 +166,9 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
         }
     }
 
+    // Падает ли — ради действий, которые в падении не проходят (NeedsFooting)
+    private readonly FallWatch _fall = new();
+
     public string? BodyBusy(WorldState now)
         => BodyAction is { } action ? action.Name
             : Casting(now) ? "персонаж кастует"
@@ -215,14 +219,15 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
     private SubmitResult SubmitLocked(GameAction action, WorldState now, List<ActionOutcome> reports)
     {
         var inSlot = _pending.FindIndex(p => p.Action.Key == action.Key);
-        if (inSlot >= 0)
-        {
-            var holder = _pending[inSlot].Action;
-            if (holder.Owner == action.Owner || action.SameInGame(holder))
-                return new SubmitResult(SubmitStatus.AlreadyPending);
-            if (Displace(inSlot, action, now, reports) is { } slotBusy)
-                return new SubmitResult(SubmitStatus.Busy, Busy: slotBusy);
-        }
+        if (inSlot >= 0 && _pending[inSlot].Action is var holder && (holder.Owner == action.Owner || action.SameInGame(holder)))
+            return new SubmitResult(SubmitStatus.AlreadyPending);
+
+        // До вытеснения: ждать земли — не повод сбивать чужое
+        if (action.NeedsFooting && _fall.See(now))
+            return new SubmitResult(SubmitStatus.Busy, Busy: "персонаж падает");
+
+        if (inSlot >= 0 && Displace(inSlot, action, now, reports) is { } slotBusy)
+            return new SubmitResult(SubmitStatus.Busy, Busy: slotBusy);
 
         if (action.Resource == ActionResource.Body && FreeBody(action, now, reports) is { } busy)
             return new SubmitResult(SubmitStatus.Busy, Busy: busy);
@@ -331,6 +336,7 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
         lock (_lock)
         {
             Casting(now);
+            _fall.See(now);
             for (var i = _pending.Count - 1; i >= 0; i--)
             {
                 var waiting = _pending[i];

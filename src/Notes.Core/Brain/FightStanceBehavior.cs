@@ -32,9 +32,12 @@ public sealed class FightStanceBehavior : IBehavior
     {
         Status = null;
         var w = c.World;
-        // Сели — посадка кончилась (итог водителя может прийти и позже)
-        if (_land.Active && w.Host.Flying == false)
-            _land.Stop(c);
+        // Слезли, но ещё падаем — ход держим и когда бьют: удар и каст пета в падении только подвешивают перса
+        if (_land.Landing(c))
+        {
+            Status = "сажусь — моб наземный";
+            return true;
+        }
         if (Mob(c) is not { Habitat: not null } mob || w.Host.InWater == true || _gaveUp.Contains(mob.Wid)
             || DangerZones.Flee(mob, c.Settings.Route))
         {

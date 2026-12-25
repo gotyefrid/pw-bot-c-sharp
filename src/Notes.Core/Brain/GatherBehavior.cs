@@ -262,10 +262,8 @@ public sealed class GatherBehavior(IReadOnlyCollection<uint> tools, IGatherScope
             (_petFor, _petSince, _petAsked, _petGaveUp, _landFor) = (resource.Id, null, false, false, null);
             _land.Stop(c);
         }
-        // Сели — посадка кончилась, когда её кончил водитель: слез с полётника — ещё падает, а «стоять» и призыв на лету игра
-        // сбивает (пет «не подтвердился за 8 с»)
-        if (_land.Active && w.Host.Flying == false && _land.State(c) is not { Done: false })
-            _land.Stop(c);
+        // Сели — посадка кончилась
+        _land.Landing(c);
         // Уже звали ради этого ресурса — пет нужен до конца (пришёл — не отзываем, даже если мобы ушли)
         if (_petAsked)
             c.PetAheadUntil = c.Now + PetHold;

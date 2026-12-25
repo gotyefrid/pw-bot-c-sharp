@@ -157,13 +157,13 @@ public sealed class DeathDrain(DeathReturnBehavior afterDeath) : IExpDrainMethod
         Status = "отзываю пета";
         if (c.Mine.OfType<RecallPetAction>().Any())
             return true;
-        if (c.World.Pet is { IsSummoned: true } && c.Runner.Capabilities.Has(Capability.RecallPet)
-            && c.Send(new RecallPetAction()) == SubmitStatus.Sent)
-        {
+        if (c.World.Pet is not { IsSummoned: true } || !c.Runner.Capabilities.Has(Capability.RecallPet))
+            return false;
+        var sent = c.Send(new RecallPetAction());
+        if (sent == SubmitStatus.Sent)
             c.Log.Info("Слив опыта: отзываю пета");
-            return true;
-        }
-        return false;
+        // Занято (падает, кастует) — подождать: иначе слив пошёл бы с петом
+        return sent != SubmitStatus.Failed;
     }
 
     private void NewRound(BrainContext c)

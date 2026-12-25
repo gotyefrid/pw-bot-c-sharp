@@ -52,6 +52,20 @@ public sealed class DriveWalk
         => _drive is { } drive && c.Executor.Control.Driver?.State is { } state && state.Trip == drive.Trip ? state : null;
 
     /// <summary>
+    /// Посадка своим походом: слез с полётника, а водитель ещё не сел (падает) — true: ждать, поход не бросать («стоять» и каст пета на
+    /// лету игра сбивает). Кончил — поход отпущен.
+    /// </summary>
+    public bool Landing(BrainContext c)
+    {
+        if (!Active || c.World.Host.Flying != false)
+            return false;
+        if (State(c) is { Done: false })
+            return true;
+        Stop(c);
+        return false;
+    }
+
+    /// <summary>
     /// Ход к <paramref name="goal"/>: <see cref="DriveStatus.Walking"/> — идём (и когда тело занято другим: ход занят),
     /// <see cref="DriveStatus.Arrived"/> — дошли, <see cref="DriveStatus.Failed"/> — не дойти (<see cref="Failure"/>).
     /// </summary>

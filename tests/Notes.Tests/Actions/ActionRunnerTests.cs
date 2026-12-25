@@ -365,6 +365,8 @@ public class ActionRunnerTests
     [Fact]
     public void LandingConfirmedOnlyWhenFallEnds()
     {
+        // Скорость падения сервер не показывает — судим по высоте
+        _world.JumpSpeed = null;
         _world.Flying = true;
         _world.Position = new Position(0, 100, 0);
         Assert.True(_runner.Submit(Bot, new FlyAction(up: false), _world.Snapshot()).Sent);
@@ -381,6 +383,102 @@ public class ActionRunnerTests
         Assert.Empty(_runner.Update(_world.Wait(0.25).Snapshot()));
         Assert.Equal(ActionStatus.Confirmed, Single(_runner.Update(_world.Wait(0.25).Snapshot())).Status);
         Assert.Equal(["fly-toggle"], _actions.Calls);
+    }
+
+    // ── Каст пета в падении ────────────────────────────────────────────────────
+
+    public static TheoryData<GameAction> PetCasts() => [new SummonPetAction(1), new RecallPetAction(), new RevivePetAction(1, 100)];
+
+    [Theory]
+    [MemberData(nameof(PetCasts), DisableDiscoveryEnumeration = true)]
+    public void PetCastWaitsForGroundWhileFalling(GameAction action)
+    {
+        _world.SetPet(1, summoned: action is RecallPetAction, hpRatio: action is RevivePetAction ? 0 : 1);
+        _world.AddSkill(100);
+        _world.Flying = true;
+        _world.Position = new Position(0, 20, 0);
+        _runner.Update(_world.Snapshot());
+
+        // Слез: на первом снимке скорость бывает ещё 0 (замер PW Classic)
+        _world.Flying = false;
+        foreach (var (height, speed) in new[] { (20f, 0f), (19.5f, -3f), (15f, -10f) })
+        {
+            (_world.Position, _world.JumpSpeed) = (new Position(0, height, 0), speed);
+            _runner.Update(_world.Wait(0.25).Snapshot());
+            var result = _runner.Submit(Bot, action, _world.Snapshot());
+            Assert.Equal(SubmitStatus.Busy, result.Status);
+            Assert.Equal("персонаж падает", result.Busy);
+        }
+
+        // Земля: скорость 0, высота та же
+        (_world.Position, _world.JumpSpeed) = (new Position(0, 10, 0), 0);
+        _runner.Update(_world.Wait(0.25).Snapshot());
+        _runner.Update(_world.Wait(0.25).Snapshot());
+        Assert.True(_runner.Submit(Bot, action, _world.Snapshot()).Sent);
+    }
+
+    [Fact]
+    public void PetCastWaitsForGroundByHeightWhenSpeedIsUnknown()
+    {
+        _world.JumpSpeed = null;
+        _world.SetPet(1, summoned: false);
+        _world.Flying = true;
+        _world.Position = new Position(0, 20, 0);
+        _runner.Update(_world.Snapshot());
+        _world.Flying = false;
+
+        SubmitStatus Try(float height)
+        {
+            _world.Position = new Position(0, height, 0);
+            _runner.Update(_world.Wait(0.25).Snapshot());
+            return _runner.Submit(Bot, new SummonPetAction(1), _world.Snapshot()).Status;
+        }
+
+        Assert.Equal(SubmitStatus.Busy, Try(18));
+        Assert.Equal(SubmitStatus.Busy, Try(10));
+        Assert.Equal(SubmitStatus.Busy, Try(10));
+        Assert.Equal(SubmitStatus.Sent, Try(10));
+    }
+
+    [Fact]
+    public void PetCastGoesAtOnceInAirInWaterAndWhenFlightIsUnknown()
+    {
+        _world.SetPet(1, summoned: false);
+        _world.JumpSpeed = -5;
+        foreach (var (flying, water) in new (bool?, bool?)[] { (true, false), (false, true), (null, null) })
+        {
+            (_world.Flying, _world.InWater) = (flying, water);
+            var runner = new ActionRunner(new GameControl(_actions), NullLogger.Instance);
+            Assert.True(runner.Submit(Bot, new SummonPetAction(1), _world.Wait(1).Snapshot()).Sent);
+        }
+    }
+
+    [Fact]
+    public void StuckFallSpeedDoesNotHoldPetCast()
+    {
+        // Скорость не ноль, а высота не меняется — поле залипло
+        _world.SetPet(1, summoned: false);
+        _world.JumpSpeed = -5;
+        for (var i = 0; i < 3; i++)
+        {
+            _runner.Update(_world.Wait(0.25).Snapshot());
+            Assert.Equal(SubmitStatus.Busy, _runner.Submit(Bot, new SummonPetAction(1), _world.Snapshot()).Status);
+        }
+        _runner.Update(_world.Wait(0.25).Snapshot());
+        Assert.True(_runner.Submit(Bot, new SummonPetAction(1), _world.Snapshot()).Sent);
+    }
+
+    [Fact]
+    public void WaitingForGroundDoesNotDisplaceOtherAction()
+    {
+        _world.SetPet(1);
+        Assert.True(_runner.Submit(Other, new MoveAction(new Position(30, 0, 0)), _world.Snapshot()).Sent);
+        _world.JumpSpeed = -5;
+        _runner.Update(_world.Wait(0.25).Snapshot());
+
+        var recall = _runner.Submit(Bot, new RecallPetAction { Priority = ActionPriority.Urgent }, _world.Snapshot());
+        Assert.Equal(SubmitStatus.Busy, recall.Status);
+        Assert.True(_runner.IsPending(ActionSlot.Movement));
     }
 
     [Fact]

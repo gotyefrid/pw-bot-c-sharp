@@ -368,6 +368,23 @@ public class ExpDrainBehaviorTests
     }
 
     [Fact]
+    public void PetRecallWaitsForGround_NotLost()
+    {
+        // Начали слив в падении: отзыв ждёт земли, а не теряется (слив шёл бы с петом)
+        _settings.Pet.Enabled = true;
+        _world.SetPet(1);
+        AddGroundMobs();
+        _world.JumpSpeed = -5;
+        _world.Position = new Position(0, 3, 0);
+        TickFor(0.25);
+        Assert.Empty(_actions.Calls);
+
+        (_world.Position, _world.JumpSpeed) = (new Position(0, 0, 0), 0);
+        TickFor(1);
+        Assert.Equal("recall", _actions.Calls[0]);
+    }
+
+    [Fact]
     public void InterruptedCastIsShotAgainThenNextMob()
     {
         _hits = false;

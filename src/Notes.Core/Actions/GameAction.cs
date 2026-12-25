@@ -146,6 +146,12 @@ public abstract class GameAction
     /// <summary>Удачный итог — в подробный лог: действие шлётся часто (обычная атака — раз в секунду), строка на каждое забила бы лог.</summary>
     public virtual bool Quiet => false;
 
+    /// <summary>
+    /// В падении игра это действие сбивает (каст пета: перс зависает, а команда пропадает) — исполнитель ответит «занято», пока перс не
+    /// на земле. В полёте — можно.
+    /// </summary>
+    public virtual bool NeedsFooting => false;
+
     /// <summary>Важность за тело. По умолчанию обычное; задаётся при создании (<c>{ Priority = ActionPriority.Urgent }</c>).</summary>
     public virtual ActionPriority Priority { get; init; } = ActionPriority.Normal;
 
@@ -1339,24 +1345,10 @@ public sealed class MoveAction(Position point, float tolerance = 2f, bool fly = 
 /// </summary>
 public sealed class FlyAction(bool up) : GameAction
 {
-    /// <summary>
-    /// Слез с полётника — «не летит», но ещё падает до земли (с высоты в десятки метров — дольше 5 с): высота между снимками
-    /// меняется меньше этого (как в памяти: 0,05 — 5 мм) — стоит. Флага «на земле» в снимке нет.
-    /// </summary>
-    public const float StillFall = 0.05f;
-
-    /// <summary>Столько снимков подряд высота стоит — посадка закончена.</summary>
-    public const int StillSnapshots = 2;
-
     /// <summary>«Не летит» после нажатия — за 0,3…1,1 с (1.4.6); не слез за столько — игра не приняла, путь жмёт снова.</summary>
     public static readonly TimeSpan DismountMax = TimeSpan.FromSeconds(10);
 
-    /// <summary>Падение не кончилось за столько — считаем, что сел (не ждать вечно и не жать «Полёт» снова — взлетит).</summary>
-    public static readonly TimeSpan FallMax = TimeSpan.FromSeconds(60);
-
-    private float? _lastHeight;
-    private int _still;
-    private DateTime? _dismountedAt;
+    private readonly FallWatch _fall = new();
 
     public bool Up { get; } = up;
     public override string Name => Up ? "взлететь" : "сесть";
@@ -1365,7 +1357,7 @@ public sealed class FlyAction(bool up) : GameAction
     public override ActionResource Resource => ActionResource.Body;
 
     // Взлёт ~1 с. «Сесть» — пока не встал на землю: слезть и долететь вниз (сроки — в Check, этот — с запасом)
-    public override TimeSpan Timeout => Up ? TimeSpan.FromSeconds(5) : DismountMax + FallMax + TimeSpan.FromSeconds(5);
+    public override TimeSpan Timeout => Up ? TimeSpan.FromSeconds(5) : DismountMax + FallWatch.FallMax + TimeSpan.FromSeconds(5);
 
     public override string? Precondition(WorldState now)
         => now.Host.Flying switch
@@ -1376,7 +1368,11 @@ public sealed class FlyAction(bool up) : GameAction
             _ => null,
         };
 
-    public override CallResult Send(GameControl control, WorldState now) => control.Calls.ToggleFly();
+    public override CallResult Send(GameControl control, WorldState now)
+    {
+        _fall.See(now);
+        return control.Calls.ToggleFly();
+    }
 
     /// <summary>
     /// «Взлететь» — в воздухе. «Сесть» — сделано, когда стоит на земле: слез с полётника и высота перестала меняться (в воде — сразу:
@@ -1386,18 +1382,14 @@ public sealed class FlyAction(bool up) : GameAction
     {
         if (Up)
             return now.Host.Flying == true ? Verdict.Confirmed() : Verdict.Pending;
+        var falling = _fall.See(now);
         if (now.Host.Flying != false)
             return now.Time - start.Time >= DismountMax ? Verdict.Rejected("не слез с полётника") : Verdict.Pending;
         if (now.Host.InWater == true)
             return Verdict.Confirmed("в воде");
-
-        _dismountedAt ??= now.Time;
-        var height = now.Host.Position.Height;
-        _still = _lastHeight is { } was && Math.Abs(was - height) <= StillFall ? _still + 1 : 0;
-        _lastHeight = height;
-        if (_still >= StillSnapshots)
-            return Verdict.Confirmed();
-        return now.Time - _dismountedAt >= FallMax ? Verdict.Confirmed($"падение не кончилось за {FallMax.TotalSeconds:0} с") : Verdict.Pending;
+        return falling ? Verdict.Pending
+            : _fall.TooLong ? Verdict.Confirmed($"падение не кончилось за {FallWatch.FallMax.TotalSeconds:0} с")
+            : Verdict.Confirmed();
     }
 }
 
@@ -1407,6 +1399,7 @@ public sealed class SummonPetAction(int cage) : GameAction
     public int Cage { get; } = cage;
     public override string Name => $"призвать пета из клетки {Cage}";
     public override ActionSlot Slot => ActionSlot.Pet;
+    public override bool NeedsFooting => true;
     public override ActionResource Resource => ActionResource.Body;
     public override TimeSpan Timeout => TimeSpan.FromSeconds(8);
 
@@ -1429,6 +1422,7 @@ public sealed class RecallPetAction : GameAction
 {
     public override string Name => "отозвать пета";
     public override ActionSlot Slot => ActionSlot.Pet;
+    public override bool NeedsFooting => true;
     public override bool SameInGame(GameAction pending) => pending is RecallPetAction;
     public override ActionResource Resource => ActionResource.Body;
     public override TimeSpan Timeout => TimeSpan.FromSeconds(5);
@@ -1452,6 +1446,7 @@ public sealed class RevivePetAction(int cage, int skill) : GameAction
     public int Cage { get; } = cage;
     public override string Name => $"воскресить пета (клетка {Cage})";
     public override ActionSlot Slot => ActionSlot.Pet;
+    public override bool NeedsFooting => true;
     public override ActionResource Resource => ActionResource.Body;
     public override ActionPriority Priority { get; init; } = ActionPriority.Urgent;
     public override int CastsSkill => skill;

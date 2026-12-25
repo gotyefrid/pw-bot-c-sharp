@@ -348,6 +348,31 @@ public class BrainScenarioTests
     }
 
     [Fact]
+    public void PetIsNeitherRecalledNorSummonedWhileFalling()
+    {
+        _settings.Pet.Enabled = true;
+        _world.SetPets(2, Scorpion, Bee);
+        _world.JumpSpeed = -5;
+        for (var height = 20; height > 0; height -= 5)
+        {
+            _world.Position = new Position(0, height, 0);
+            Tick();
+        }
+        Assert.Empty(_actions.Calls);
+
+        (_world.Position, _world.JumpSpeed) = (new Position(0, 0, 0), 0);
+        Tick();
+        Assert.Equal(["recall"], _actions.Calls);
+        _world.SetPets(null, Scorpion, Bee);
+        _world.JumpSpeed = -5; // прыгнул
+        Tick();
+        Assert.Equal(["recall"], _actions.Calls);
+        _world.JumpSpeed = 0;
+        Tick();
+        Assert.Equal(["recall", "summon 1"], _actions.Calls);
+    }
+
+    [Fact]
     public void FlyingPetOnGroundIsKeptWithoutGroundOne()
     {
         // Наземного нет (только карп и пчела) — пчелу на земле оставляем
