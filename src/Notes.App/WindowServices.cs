@@ -7,7 +7,7 @@ using Notes.Core.Settings;
 namespace Notes.App;
 
 /// <summary>
-/// Одно на окно, общее у всех вкладок: общие настройки (settings.json), группы персонажей (groups.json) и отправка в Telegram.
+/// Одно на окно, общее у всех вкладок: общие настройки (settings.json), группы и очереди персонажей (groups.json) и отправка в Telegram.
 /// Освобождается окном после того, как закрыты все вкладки.
 /// </summary>
 public sealed class WindowServices : IDisposable

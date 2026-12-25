@@ -258,9 +258,11 @@ public sealed partial class ClientConnection : IDisposable
     /// <param name="alert">Куда писать «бот стоит, нужна помощь» (Telegram); нет — только в лог.</param>
     /// <param name="orders">Связь бота заданий с окном («не брать» по просьбе бота); нет — без неё.</param>
     /// <param name="queue">Очередь заданий персонажа (<see cref="Brain.QuestQueue"/>); нет — без очереди.</param>
+    /// <param name="ownQueue">Очередь по нику: в клиент вошёл другой персонаж (<see cref="Brain.QuestGuide.OwnQueue"/>).</param>
     public StartResult StartBot(BotMode mode, BotSettings settings, int routeStart, CallTransport transport, IStatsSink? stats = null,
         Resources.IGoneResources? gone = null, Brain.IExpDrainMark? drainMark = null, Action<string>? alert = null,
-        Func<DateTime, bool>? killedByPlayer = null, Brain.QuestOrders? orders = null, Brain.QuestQueue? queue = null)
+        Func<DateTime, bool>? killedByPlayer = null, Brain.QuestOrders? orders = null, Brain.QuestQueue? queue = null,
+        Func<string, Brain.QuestQueue>? ownQueue = null)
     {
         lock (_lock)
         {
@@ -305,7 +307,7 @@ public sealed partial class ClientConnection : IDisposable
             }) with
             {
                 // Очередь и каталог — всем режимам: что нужно заданиям, не продают и не убирают в банк (QuestGuide.Kept)
-                Queue = queue, GroupQueue = queue is null ? null : Brain.QuestQueues.Shared.OfGroup, Prepared = Prepared, Journal = QuestJournal,
+                Queue = queue, OwnQueue = ownQueue, GroupQueue = queue is null ? null : Brain.QuestQueues.Shared.OfGroup, Prepared = Prepared, Journal = QuestJournal,
             };
             // Запас агра — из настроек мозга (их меняют на ходу); мозга ещё нет — из настроек запуска
             IBotRunner? made = null;

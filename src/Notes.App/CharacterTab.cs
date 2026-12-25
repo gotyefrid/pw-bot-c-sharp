@@ -944,6 +944,9 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     /// <summary>Подключение к клиенту (команды агента извне); null — не подключены.</summary>
     internal ClientConnection? Connection => _connection;
 
+    // Сервер — этого запуска: в списке его могут сменить раньше, чем бот встанет
+    private static Func<string, QuestQueue> OwnQueue(string server) => name => QuestQueues.Shared.OfCharacter(server, name);
+
     /// <param name="routeStart">Обход: с какой точки (переподключение — где был); null — выбранная в списке (не выбрана — ближайшая к персонажу).</param>
     /// <param name="quiet">Без окон с вопросами и сообщениями (команда извне): только лог.</param>
     /// <returns>Почему не запущен; null — запущен (или уже работает).</returns>
@@ -957,7 +960,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
             time => _killer?.KillerAt(time));
         var result = _connection.StartBot(Settings.Mode, Settings, routeStart ?? Route.StartIndex, transport, stats, _spots,
             _config.DrainMark(), Alarm, time => _killer?.PlayerKilledAt(time) == true, QuestOrders,
-            CharacterNick is { Length: > 0 } nick ? QuestQueues.Shared.OfCharacter(_profile.Id, nick) : null);
+            CharacterNick is { Length: > 0 } nick ? QuestQueues.Shared.OfCharacter(_profile.Id, nick) : null,
+            OwnQueue(_profile.Id));
         switch (result.Status)
         {
             case StartStatus.Started:

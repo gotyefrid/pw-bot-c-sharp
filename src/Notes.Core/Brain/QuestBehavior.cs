@@ -47,6 +47,15 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
     /// </summary>
     public QuestQueue? Queue { get; init; }
 
+    /// <summary>
+    /// Своя очередь по нику (<see cref="QuestQueues.OfCharacter"/>): в клиент под работающим ботом вошёл другой персонаж — бот делает его очередь, а
+    /// не закрывает строки прежнего. null — всегда <see cref="Queue"/>.
+    /// </summary>
+    public Func<string, QuestQueue>? OwnQueue { get; init; }
+
+    /// <summary>Очередь без группы у персонажа <paramref name="nick"/>; ник не прочитан — та, с которой запущен бот.</summary>
+    public QuestQueue? QueueOf(string nick) => nick.Length > 0 && OwnQueue is { } own ? own(nick) : Queue;
+
     /// <summary>Очередь группы по её ключу (<see cref="QuestQueues.OfGroup"/>): в группе действует она, а не своя. null — у группы очереди нет.</summary>
     public Func<string, QuestQueue>? GroupQueue { get; init; }
 
@@ -71,7 +80,7 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
     {
         var needed = new Dictionary<uint, int>();
         var asked = Prepared.Where(q => q.Stones.Any(listed.Contains)).ToList();
-        var states = new[] { Queue, group.Length > 0 ? GroupQueue?.Invoke(group) : null }.OfType<QuestQueue>().Distinct().Select(q => q.State).Where(s => s.Rows.Count > 0).ToList();
+        var states = new[] { QueueOf(w.Host.Name), group.Length > 0 ? GroupQueue?.Invoke(group) : null }.OfType<QuestQueue>().Distinct().Select(q => q.State).Where(s => s.Rows.Count > 0).ToList();
         if (listed.Count == 0 || asked.Count == 0 && states.Count == 0)
             return needed;
         var ids = states.SelectMany(s => s.Rows).Select(r => r.Id).ToHashSet();

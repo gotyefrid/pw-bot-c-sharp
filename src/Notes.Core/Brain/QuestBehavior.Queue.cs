@@ -104,7 +104,7 @@ public sealed partial class QuestBehavior
 
     // Очередь действует всегда: в группе — очередь группы, без группы — своя
     private QuestQueue? ActiveQueue(BrainContext c)
-        => GroupKey(c) is { Length: > 0 } group ? _guide.GroupQueue?.Invoke(group) : _guide.Queue;
+        => GroupKey(c) is { Length: > 0 } group ? _guide.GroupQueue?.Invoke(group) : _guide.QueueOf(c.World.Host.Name);
 
     private string GroupKey(BrainContext c) => _groups?.GroupOf(c.World.Host.Name) ?? "";
 

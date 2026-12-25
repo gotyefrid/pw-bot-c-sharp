@@ -268,7 +268,7 @@ public class GroupBookTests : IDisposable
         var file = new GroupFile(_folder);
         File.WriteAllText(file.Path, "{ \"Groups\": [ { \"Id\": 1, \"Server\": \"s\", " + scope + " \"Members\": [\"Альфа\", \"Бета\"], \"WaitMinutes\": 15 } ] }");
 
-        var groups = file.Load(out var problem);
+        var groups = file.Load(out var problem).Groups;
 
         Assert.Null(problem);
         Assert.Equal((1, expected, 15), (groups.Single().Id, groups.Single().Scope, groups.Single().WaitMinutes));

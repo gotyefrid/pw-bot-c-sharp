@@ -35,6 +35,8 @@ public sealed class GroupBook
     private readonly object _lock = new();
     private readonly GroupFile? _file;
     private List<GroupInfo> _groups = [];
+    // Свои очереди персонажей; пустая — то же, что нет записи
+    private List<CharacterQueue> _characters = [];
     // Последняя правка не записалась: в файле её нет, перечитывать его нельзя — пишем своё целиком
     private bool _unsaved;
     // Файл перечитан, а в нём правки другого окна, о которых ещё не сказано (Changed)
@@ -46,8 +48,9 @@ public sealed class GroupBook
         if (file is null)
             return;
         using var held = file.Lock();
-        _groups = file.Load(out var problem).ToList();
-        Problem = problem is null ? null : $"Список групп испорчен — групп нет. {problem}";
+        var data = file.Load(out var problem);
+        (_groups, _characters) = (data.Groups, data.Characters);
+        Problem = problem is null ? null : $"Файл групп и очередей заданий испорчен — групп и сохранённых очередей нет. {problem}";
     }
 
     /// <summary>Файл групп не прочитался (испорчен) — что сказать в лог; null — всё хорошо.</summary>
@@ -258,28 +261,67 @@ public sealed class GroupBook
         lock (_lock)
         {
             using var held = _file?.Lock();
-            var groups = Fresh();
-            if (groups.FirstOrDefault(g => g.Id == id && g.Uid == uid) is not { } group)
+            var (groups, characters) = Fresh();
+            if (groups.FirstOrDefault(g => g.Id == id && g.Uid == uid) is not { } group
+                || Write(group, was, now, groups, characters) is not { } written)
                 return null;
-            var rows = MergeQueue(group.Queue, was.Rows, now.Rows);
-            var picks = MergePicks(group.Picks, was.Picks, now.Picks);
-            if (!rows.SequenceEqual(group.Queue) || !picks.SequenceEqual(group.Picks))
-            {
-                var before = (group.Queue, group.Picks);
-                (group.Queue, group.Picks) = (rows, picks);
-                if (!Save(groups))
-                {
-                    // Группа может быть своя, а не из файла: останься в ней незаписанное — потом сошло бы за правку другого окна
-                    (group.Queue, group.Picks) = before;
-                    return null;
-                }
-                // Незаписанная правка группы ушла в файл вместе с очередью
-                _unsaved = false;
-            }
             if (_groups.FirstOrDefault(g => g.Id == id && g.Uid == uid) is { } mine)
-                (mine.Queue, mine.Picks) = ([.. rows], [.. picks]);
-            return (rows, picks);
+                (mine.Queue, mine.Picks) = ([.. written.Rows], [.. written.Picks]);
+            return written;
         }
+    }
+
+    /// <summary>Своя очередь персонажа, какой её сохранили в последний раз (и другое окно — тоже); не сохраняли — пустая.</summary>
+    public (IReadOnlyList<QuestQueueRow> Rows, IReadOnlyList<QuestPick> Picks) QueueOf(string server, string nick)
+    {
+        lock (_lock)
+        {
+            using var held = _file?.Lock();
+            return Of(Fresh().Characters, server, nick) is { } saved ? ([.. saved.Queue], [.. saved.Picks]) : ([], []);
+        }
+    }
+
+    /// <summary>Сохранить свою очередь персонажа — так же, как очередь группы: разница поверх файла; групп не касается.</summary>
+    public (IReadOnlyList<QuestQueueRow> Rows, IReadOnlyList<QuestPick> Picks)? SaveQueue(string server, string nick,
+        (IReadOnlyList<QuestQueueRow> Rows, IReadOnlyList<QuestPick> Picks) was, (IReadOnlyList<QuestQueueRow> Rows, IReadOnlyList<QuestPick> Picks) now)
+    {
+        lock (_lock)
+        {
+            using var held = _file?.Lock();
+            var (groups, characters) = Fresh();
+            if (Of(characters, server, nick) is not { } saved)
+                characters.Add(saved = new CharacterQueue { Server = server, Nick = nick });
+            if (Write(saved, was, now, groups, characters) is not { } written)
+                return null;
+            _characters = characters;
+            return written;
+        }
+    }
+
+    private static CharacterQueue? Of(IEnumerable<CharacterQueue> characters, string server, string nick)
+        => characters.FirstOrDefault(c => Same(c.Server, server) && Same(c.Nick, nick));
+
+    // Под замком: внести разницу в очередь из свежего файла и записать его; не записалось — null, очередь прежняя
+    private (IReadOnlyList<QuestQueueRow> Rows, IReadOnlyList<QuestPick> Picks)? Write(SavedQueue saved,
+        (IReadOnlyList<QuestQueueRow> Rows, IReadOnlyList<QuestPick> Picks) was, (IReadOnlyList<QuestQueueRow> Rows, IReadOnlyList<QuestPick> Picks) now,
+        List<GroupInfo> groups, List<CharacterQueue> characters)
+    {
+        var rows = MergeQueue(saved.Queue, was.Rows, now.Rows);
+        var picks = MergePicks(saved.Picks, was.Picks, now.Picks);
+        if (!rows.SequenceEqual(saved.Queue) || !picks.SequenceEqual(saved.Picks))
+        {
+            var before = (saved.Queue, saved.Picks);
+            (saved.Queue, saved.Picks) = (rows, picks);
+            if (!Save(groups, characters))
+            {
+                // Очередь может быть своя, а не из файла: останься в ней незаписанное — потом сошло бы за правку другого окна
+                (saved.Queue, saved.Picks) = before;
+                return null;
+            }
+            // Незаписанная правка группы ушла в файл вместе с очередью
+            _unsaved = false;
+        }
+        return (rows, picks);
     }
 
     /// <summary>
@@ -323,22 +365,27 @@ public sealed class GroupBook
     // Под замком: сохранить и сказать «изменилось» (событие — уже вне замка не получится, но подписчики только копируют состав)
     private GroupChange Done(string text, IReadOnlyList<string> left, int id, bool disbanded = false)
     {
-        _unsaved = !Save(_groups);
+        _unsaved = !Save(_groups, _characters);
         _news = false;
         Changed?.Invoke();
         return new GroupChange(true, text, left, id, disbanded);
     }
 
-    private bool Save(IReadOnlyList<GroupInfo> groups)
+    private bool Save(IReadOnlyList<GroupInfo> groups, IReadOnlyList<CharacterQueue> characters)
     {
-        if (_file?.TrySave(groups) is not { } problem)
+        if (_file?.TrySave(groups, characters) is not { } problem)
             return true;
-        SaveFailed?.Invoke($"Не удалось сохранить группы: {problem}");
+        SaveFailed?.Invoke($"Не удалось сохранить группы и очереди заданий: {problem}");
         return false;
     }
 
-    // Группы по файлу: их могло поменять другое окно из той же папки. Файла нет, не читается или в нём нет нашей правки — свои
-    private List<GroupInfo> Fresh() => _unsaved ? _groups : _file?.Read() ?? _groups;
+    // Группы и очереди персонажей по файлу: их могло поменять другое окно из той же папки. Файла нет, не читается или в нём нет нашей
+    // правки групп — свои (у очередей незаписанное помнит сама очередь: оно уйдёт со следующей правкой)
+    private (List<GroupInfo> Groups, List<CharacterQueue> Characters) Fresh()
+    {
+        var data = _file?.Read();
+        return (_unsaved ? _groups : data?.Groups ?? _groups, data?.Characters ?? _characters);
+    }
 
     // Правка групп: до её конца заняты и список, и файл, а список — свежий из файла
     private IDisposable Edit()
@@ -348,7 +395,7 @@ public sealed class GroupBook
         try
         {
             held = _file?.Lock();
-            var fresh = Fresh();
+            (var fresh, _characters) = Fresh();
             _news = !ReferenceEquals(fresh, _groups) && JsonConvert.SerializeObject(fresh) != JsonConvert.SerializeObject(_groups);
             _groups = fresh;
             return new Editing(this, held);

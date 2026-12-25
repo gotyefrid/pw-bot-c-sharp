@@ -60,7 +60,7 @@ public delegate (IReadOnlyList<QuestQueueRow> Rows, IReadOnlyList<QuestPick> Pic
 /// меняются целиком (<see cref="State"/>), звенья цепочек не хранятся — их каждый раз считает <see cref="QuestChains.Path"/> по сданным,
 /// поэтому состав строки сам меняется по мере сдачи. Рядом — что застряло (по номеру звена), заметки бота по строкам («ждёт выбора
 /// игрока», «ждёт уровня») и счётчик сделанного: их видят страница и агент. Живёт, пока открыто окно (<see cref="QuestQueues.Shared"/>):
-/// переживает «Стоп → Старт». Перезапуск окна переживают только строки и выбор игрока и только у очереди группы (<see cref="QuestQueues.Keep"/>).
+/// переживает «Стоп → Старт». Перезапуск окна переживают только строки и выбор игрока (<see cref="QuestQueues.Keep"/>).
 /// </summary>
 /// <param name="rows">Строки, сохранённые в прошлый раз.</param>
 /// <param name="save">
@@ -515,28 +515,34 @@ public sealed class QuestQueues
     public QuestQueue Of(string key) => _queues.GetOrAdd(key, _ => new QuestQueue());
 
     /// <summary>Очередь персонажа: сервер и ник (одинаковые ники на разных серверах — разные персонажи, номера заданий у серверов свои).</summary>
-    public QuestQueue OfCharacter(string server, string nick) => Of($"{server}/{QuestPageFor.NickPrefix}{nick.Trim()}");
+    public QuestQueue OfCharacter(string server, string nick)
+    {
+        nick = nick.Trim();
+        return _queues.GetOrAdd($"{server}/{QuestPageFor.NickPrefix}{nick}", _ => _book is { } book
+            ? Kept(book.QueueOf(server, nick), (_, was, now) => book.SaveQueue(server, nick, was, now))
+            : new QuestQueue());
+    }
 
     /// <summary>
     /// Очередь группы по её ключу (номер в книге групп; у разных серверов группы разные). Группы нет в книге — пустая и ничья: новой
     /// группе с тем же номером не достанется.
     /// </summary>
     public QuestQueue OfGroup(string group)
-        => !_kept ? Of(GroupKey(group)) : _queues.TryGetValue(GroupKey(group), out var queue) ? queue : new QuestQueue();
+        => _book is null ? Of(GroupKey(group)) : _queues.TryGetValue(GroupKey(group), out var queue) ? queue : new QuestQueue();
 
-    private volatile bool _kept;
+    private volatile GroupBook? _book;
 
     private static string GroupKey(string group) => $"{QuestPageFor.GroupPrefix}{group.Trim()}";
 
     /// <summary>
-    /// Хранить очереди групп в книге (<see cref="GroupInfo.Queue"/> в groups.json): сохранённые — сразу на месте, каждая правка строк
-    /// сразу в файле, группы не стало — нет и её очереди.
+    /// Хранить очереди в книге (<see cref="SavedQueue.Queue"/> в groups.json): сохранённые — сразу на месте, каждая правка строк сразу
+    /// в файле. Группы не стало — нет и её очереди; своя очередь персонажа от групп не зависит.
     /// </summary>
     public void Keep(GroupBook book)
     {
         var uids = new Dictionary<string, string?>();
         Sync();
-        _kept = true;
+        _book = book;
         book.Changed += Sync;
 
         void Sync()
@@ -549,22 +555,22 @@ public sealed class QuestQueues
             foreach (var g in groups.Where(g => !_queues.ContainsKey(g.Key)))
             {
                 uids[g.Key] = g.Value.Uid;
-                _queues[g.Key] = Kept(g.Key, g.Value);
+                var (key, group) = (g.Key, g.Value);
+                // Очередь распущенной группы (бот ещё держит её до следующего хода) никуда не пишет
+                _queues[key] = Kept((group.Queue, group.Picks), (queue, was, now) =>
+                    _queues.TryGetValue(key, out var current) && ReferenceEquals(current, queue) ? book.SaveQueue(group.Id, group.Uid, was, now) : null);
             }
         }
-
-        QuestQueue Kept(string key, GroupInfo group)
-        {
-            // Что из этой очереди уже в файле: не записалось — разница уйдёт со следующей правкой
-            (IReadOnlyList<QuestQueueRow> Rows, IReadOnlyList<QuestPick> Picks) saved = (group.Queue, group.Picks);
-            return new QuestQueue(saved.Rows, (queue, rows, picks) =>
-            {
-                // Очередь распущенной группы (бот ещё держит её до следующего хода) никуда не пишет
-                if (rows.SequenceEqual(saved.Rows) && picks.SequenceEqual(saved.Picks) || !_queues.TryGetValue(key, out var now) || !ReferenceEquals(now, queue)
-                    || book.SaveQueue(group.Id, group.Uid, saved, (rows, picks)) is not { } written)
-                    return (rows, picks);
-                return saved = written;
-            }, saved.Picks);
-        }
     }
+
+    // saved — что из очереди уже в файле: не записалось — разница уйдёт со следующей правкой
+    private static QuestQueue Kept((IReadOnlyList<QuestQueueRow> Rows, IReadOnlyList<QuestPick> Picks) saved,
+        Func<QuestQueue, (IReadOnlyList<QuestQueueRow> Rows, IReadOnlyList<QuestPick> Picks), (IReadOnlyList<QuestQueueRow> Rows, IReadOnlyList<QuestPick> Picks),
+            (IReadOnlyList<QuestQueueRow> Rows, IReadOnlyList<QuestPick> Picks)?> save)
+        => new(saved.Rows, (queue, rows, picks) =>
+        {
+            if (rows.SequenceEqual(saved.Rows) && picks.SequenceEqual(saved.Picks) || save(queue, saved, (rows, picks)) is not { } written)
+                return (rows, picks);
+            return saved = written;
+        }, saved.Picks);
 }

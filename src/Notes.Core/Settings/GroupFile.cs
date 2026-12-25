@@ -12,18 +12,105 @@ using Notes.Core.Clients;
 
 namespace Notes.Core.Settings;
 
+/// <summary>Сохранённая очередь заданий — группы (<see cref="GroupInfo"/>) или персонажа (<see cref="CharacterQueue"/>) — и её сервер (id профиля).</summary>
+public abstract class SavedQueue
+{
+    public string Server { get; set; } = "";
+
+    /// <summary>
+    /// Очередь заданий: только выбор игрока — строки по порядку и «вся цепочка / только это». Что сделано и что застряло, бот
+    /// каждый раз выводит из игры.
+    /// </summary>
+    [JsonConverter(typeof(QueueConverter))]
+    public List<QuestQueueRow> Queue { get; set; } = [];
+
+    /// <summary>Что игрок выбрал в строках очереди (<see cref="QuestQueueState.Picks"/>).</summary>
+    [JsonConverter(typeof(PicksConverter))]
+    public List<QuestPick> Picks { get; set; } = [];
+
+    // Негодная запись — мимо: строка просто снова ждёт выбора
+    private sealed class PicksConverter : JsonConverter<List<QuestPick>>
+    {
+        public override bool CanWrite => false;
+
+        public override void WriteJson(JsonWriter writer, List<QuestPick>? value, JsonSerializer serializer) => throw new NotSupportedException();
+
+        public override List<QuestPick> ReadJson(JsonReader reader, Type objectType, List<QuestPick>? existingValue, bool hasExistingValue, JsonSerializer serializer)
+            => Tolerant.Read<QuestPick>(reader, pick => pick is { Nick.Length: > 0, Options: { } options } && options.Contains(pick.Id));
+    }
+
+    // Читает терпимо: негодная строка — мимо, а не весь groups.json в .bad
+    private sealed class QueueConverter : JsonConverter<List<QuestQueueRow>>
+    {
+        public override bool CanWrite => false;
+
+        public override void WriteJson(JsonWriter writer, List<QuestQueueRow>? value, JsonSerializer serializer) => throw new NotSupportedException();
+
+        public override List<QuestQueueRow> ReadJson(JsonReader reader, Type objectType, List<QuestQueueRow>? existingValue, bool hasExistingValue, JsonSerializer serializer)
+            => (JToken.ReadFrom(reader) as JArray ?? []).OfType<JObject>()
+                .Select(row => new QuestQueueRow(
+                    row.GetValue("Id", StringComparison.OrdinalIgnoreCase) is JValue { Type: JTokenType.Integer } id && int.TryParse(id.ToString(), out var number) ? number : 0,
+                    row.GetValue("Chain", StringComparison.OrdinalIgnoreCase) is not JValue { Value: false }))
+                .Where(row => row.Id > 0).GroupBy(row => row.Id).Select(same => same.First()).ToList();
+    }
+}
+
+/// <summary>Своя очередь персонажа: действует, пока он не в группе. Ник — вместе с сервером: одинаковые ники бывают на разных.</summary>
+public sealed class CharacterQueue : SavedQueue
+{
+    public string Nick { get; set; } = "";
+}
+
+/// <summary>Всё, что в файле групп.</summary>
+public sealed class GroupData
+{
+    public List<GroupInfo> Groups { get; set; } = [];
+
+    /// <summary>Очереди персонажей (пустых в файле нет).</summary>
+    [JsonConverter(typeof(CharactersConverter))]
+    public List<CharacterQueue> Characters { get; set; } = [];
+
+    private sealed class CharactersConverter : JsonConverter<List<CharacterQueue>>
+    {
+        public override bool CanWrite => false;
+
+        public override void WriteJson(JsonWriter writer, List<CharacterQueue>? value, JsonSerializer serializer) => throw new NotSupportedException();
+
+        public override List<CharacterQueue> ReadJson(JsonReader reader, Type objectType, List<CharacterQueue>? existingValue, bool hasExistingValue, JsonSerializer serializer)
+            => Tolerant.Read<CharacterQueue>(reader, c => !string.IsNullOrWhiteSpace(c.Nick) && !string.IsNullOrWhiteSpace(c.Server));
+    }
+}
+
+/// <summary>Список из файла, который могли править руками: негодная запись — мимо, остальные целы.</summary>
+internal static class Tolerant
+{
+    public static List<T> Read<T>(JsonReader reader, Func<T, bool> good) where T : class
+        => (JToken.ReadFrom(reader) as JArray ?? []).Select(One<T>).OfType<T>().Where(good).ToList();
+
+    private static T? One<T>(JToken item) where T : class
+    {
+        try
+        {
+            return item.ToObject<T>();
+        }
+        catch (Exception e) when (e is JsonException or FormatException or OverflowException or ArgumentException)
+        {
+            return null;
+        }
+    }
+}
+
 /// <summary>
 /// Группа персонажей: номер, сервер (id профиля), ники (первый — лидер), «ждать вылетевшего» в минутах, радиус сбора в метрах,
 /// «ждать воскрешения» в секундах.
 /// </summary>
-public sealed class GroupInfo
+public sealed class GroupInfo : SavedQueue
 {
     public int Id { get; set; }
 
     /// <summary>Метка группы: номер после роспуска достаётся другой группе, метка — нет. null — собрана прошлой версией.</summary>
     public string? Uid { get; set; }
 
-    public string Server { get; set; } = "";
     public List<string> Members { get; set; } = [];
     public int WaitMinutes { get; set; } = 10;
 
@@ -42,55 +129,6 @@ public sealed class GroupInfo
 
     /// <summary>Очередь группы кончилась — собрать новую автоматически (<see cref="Brain.QuestAutoFill.Merge"/>); выключено — встать.</summary>
     public bool AutoGather { get; set; }
-
-    /// <summary>
-    /// Очередь заданий группы: только выбор игрока — строки по порядку и «вся цепочка / только это». Что сделано и что застряло, бот
-    /// каждый раз выводит из игры.
-    /// </summary>
-    [JsonConverter(typeof(QueueConverter))]
-    public List<QuestQueueRow> Queue { get; set; } = [];
-
-    /// <summary>Что игрок выбрал в строках очереди (<see cref="QuestQueueState.Picks"/>).</summary>
-    [JsonConverter(typeof(PicksConverter))]
-    public List<QuestPick> Picks { get; set; } = [];
-
-    // Негодная запись — мимо: строка просто снова ждёт выбора
-    private sealed class PicksConverter : JsonConverter<List<QuestPick>>
-    {
-        public override bool CanWrite => false;
-
-        public override void WriteJson(JsonWriter writer, List<QuestPick>? value, JsonSerializer serializer) => throw new NotSupportedException();
-
-        public override List<QuestPick> ReadJson(JsonReader reader, Type objectType, List<QuestPick>? existingValue, bool hasExistingValue, JsonSerializer serializer)
-            => (JToken.ReadFrom(reader) as JArray ?? []).Select(Read).OfType<QuestPick>().ToList();
-
-        private static QuestPick? Read(JToken item)
-        {
-            try
-            {
-                return item.ToObject<QuestPick>() is { Nick.Length: > 0, Options: { } options } pick && options.Contains(pick.Id) ? pick : null;
-            }
-            catch (Exception e) when (e is JsonException or FormatException or OverflowException or ArgumentException)
-            {
-                return null;
-            }
-        }
-    }
-
-    // Читает терпимо: негодная строка — мимо, а не весь groups.json в .bad
-    private sealed class QueueConverter : JsonConverter<List<QuestQueueRow>>
-    {
-        public override bool CanWrite => false;
-
-        public override void WriteJson(JsonWriter writer, List<QuestQueueRow>? value, JsonSerializer serializer) => throw new NotSupportedException();
-
-        public override List<QuestQueueRow> ReadJson(JsonReader reader, Type objectType, List<QuestQueueRow>? existingValue, bool hasExistingValue, JsonSerializer serializer)
-            => (JToken.ReadFrom(reader) as JArray ?? []).OfType<JObject>()
-                .Select(row => new QuestQueueRow(
-                    row.GetValue("Id", StringComparison.OrdinalIgnoreCase) is JValue { Type: JTokenType.Integer } id && int.TryParse(id.ToString(), out var number) ? number : 0,
-                    row.GetValue("Chain", StringComparison.OrdinalIgnoreCase) is not JValue { Value: false }))
-                .Where(row => row.Id > 0).GroupBy(row => row.Id).Select(same => same.First()).ToList();
-    }
 
     // Пишет словом (Common); читает терпимо: незнакомое слово или не то значение — «любые», а не весь groups.json в .bad
     private sealed class ScopeConverter : StringEnumConverter
@@ -118,18 +156,13 @@ public sealed class GroupInfo
 }
 
 /// <summary>
-/// Группы окна (groups.json в папке бота, рядом с tabs.json): пишут окно и, строки очереди, боты. Нет файла или испорчен — групп
+/// Группы окна и очереди персонажей (groups.json в папке бота, рядом с tabs.json): пишут окно и, строки очередей, боты. Нет файла или испорчен — групп
 /// нет. Файл общий у всех окон из одной папки: читать и писать — под <see cref="Lock"/>.
 /// Группа помнит персонажей (ники), а не вкладки: переживает закрытие окна и вкладки.
 /// </summary>
 public sealed class GroupFile(string folder)
 {
     public const string FileName = "groups.json";
-
-    private sealed class FileData
-    {
-        public List<GroupInfo> Groups { get; set; } = [];
-    }
 
     public string Path { get; } = System.IO.Path.Combine(folder, FileName);
 
@@ -161,12 +194,12 @@ public sealed class GroupFile(string folder)
         }
     }
 
-    /// <summary>Группы в файле сейчас; файла нет или не читается — null.</summary>
-    public List<GroupInfo>? Read()
+    /// <summary>Что в файле сейчас; файла нет или не читается — null.</summary>
+    public GroupData? Read()
     {
         try
         {
-            return File.Exists(Path) && Load(out var problem) is var groups && problem is null ? groups.ToList() : null;
+            return File.Exists(Path) && Load(out var problem) is var data && problem is null ? data : null;
         }
         catch (UnauthorizedAccessException)
         {
@@ -174,19 +207,20 @@ public sealed class GroupFile(string folder)
         }
     }
 
-    public IReadOnlyList<GroupInfo> Load(out string? problem)
+    public GroupData Load(out string? problem)
     {
-        var data = JsonFile.Load(Path, text => JsonConvert.DeserializeObject<FileData>(text) ?? new FileData(), () => new FileData(), out problem);
+        var data = JsonFile.Load(Path, text => JsonConvert.DeserializeObject<GroupData>(text) ?? new GroupData(), () => new GroupData(), out problem);
         // Битая запись (нет ников, меньше двух) группой не считается
-        return data.Groups.Where(g => g is { Members.Count: >= 2 } && g.Id > 0 && g.Members.All(m => !string.IsNullOrWhiteSpace(m))).ToList();
+        data.Groups = data.Groups.Where(g => g is { Members.Count: >= 2 } && g.Id > 0 && g.Members.All(m => !string.IsNullOrWhiteSpace(m))).ToList();
+        return data;
     }
 
     /// <summary>Сохранить; не вышло — причина (окно пишет её в лог и работает дальше).</summary>
-    public string? TrySave(IReadOnlyList<GroupInfo> groups)
+    public string? TrySave(IReadOnlyList<GroupInfo> groups, IReadOnlyList<CharacterQueue> characters)
     {
         try
         {
-            JsonFile.Save(Path, JsonConvert.SerializeObject(new FileData { Groups = groups.ToList() }, Formatting.Indented));
+            JsonFile.Save(Path, JsonConvert.SerializeObject(new GroupData { Groups = groups.ToList(), Characters = characters.Where(c => c.Queue.Count > 0).ToList() }, Formatting.Indented));
             return null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
