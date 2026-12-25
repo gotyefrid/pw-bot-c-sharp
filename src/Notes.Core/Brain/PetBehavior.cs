@@ -12,26 +12,20 @@ namespace Notes.Core.Brain;
 /// Пет для среды, где персонаж (<see cref="PetPicker"/>: в воздухе — летающий, на земле — наземный): не призван — призвать
 /// (мёртв — воскресить), HP ниже порога — вылечить, голоден — покормить (если включено; чем — <see cref="Settings.PetSettings.Food"/>).
 /// Выключен в настройках или петов нет (не друид) — поведение молча пропускается. «Только на время боя»
-/// (<see cref="Settings.PetSettings.OnlyForFight"/>): без боя не призываем и не кормим, а через <see cref="CalmBeforeRecall"/>
+/// (<see cref="Settings.PetSettings.OnlyForFight"/>): без боя не призываем и не кормим, а через <see cref="PetKeeper.CalmBeforeRecall"/>
 /// после боя (вылечив) отзываем — когда перс и так стоит: отзыв — каст, на нём перс встаёт (бег и полёт не перебиваем). Взлёту пет не
-/// мешает: наземного в полёте уберёт сама игра. Идёт ли бой — из <see cref="FightState"/>, как и у копания.
+/// мешает: наземного в полёте уберёт сама игра. Призывает и отзывает <see cref="PetKeeper"/>: нужен ли пет, когда можно, пауза после неудачи.
 /// Лечение и воскрешение — срочные (<see cref="ActionPriority.Urgent"/>): что их пропускает вперёд, решает исполнитель.
 /// </summary>
 /// <param name="retreat">Куда отойти, если пет отсюда не призывается (обычно — центр фарма); null — некуда (или режим не даёт):
 /// зовём снова там, где стоим.</param>
-/// <param name="pauseAfterFailedSummon">Пет не призвался (нет подтверждения) — не звать снова столько и никуда не идти (задания: ход остаётся
-/// у главного дела, пета зовём позже); null — по <paramref name="retreat"/> и <paramref name="stepAside"/>.</param>
 /// <param name="stepAside">Центра нет, а пет не призвался — отойти на 5–20 м (подальше от воды) и звать там (сбор ресурсов); false —
 /// звать снова там, где стоим («Следовать»: держимся за главным).</param>
 /// <param name="airPost">Перс в полёте на своём месте, а не в пути («Бить мобов»: центр фарма в воздухе), — летающего пета зовём и без боя;
 /// null — полёт без боя всегда перелёт.</param>
-public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, bool stepAside = false, TimeSpan? pauseAfterFailedSummon = null,
-    Func<BrainContext, bool>? airPost = null) : IBehavior
+public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, bool stepAside = false, Func<BrainContext, bool>? airPost = null)
+    : IBehavior
 {
-    // Боя нет столько — отзываем. Не сразу: в заданиях 9 из 10 боёв начинаются раньше, а новый призыв — 4 с
-    public static readonly TimeSpan CalmBeforeRecall = TimeSpan.FromSeconds(60);
-    private DateTime? _calmSince;
-
     // Где перс был на прошлом ходу: сдвинулся меньше этого — стоит, м
     private Position? _lastPlace;
     private const float StandStill = 0.1f;
@@ -49,8 +43,8 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
     // месте звать бесполезно (бот так звал часами) — идём туда, куда велит режим (retreat: центр фарма), и зовём оттуда
     private bool _toCenter;
     private const float AtCenter = 2f;
-    // Режим не велит ходить к пету (pauseAfterFailedSummon): после неудачи звать снова не раньше этого времени
-    private DateTime? _pausedUntil;
+    // Шли звать на другое место: дошли — пробуем сразу
+    private bool _walked;
 
     public string Name => "пет";
     public string? Status { get; private set; }
@@ -70,25 +64,19 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
         var calm = false;
         if (settings.OnlyForFight && c.Runner.Capabilities.Has(Capability.RecallPet))
         {
-            if (Needed(c))
-                _calmSince = null;
-            else
+            if (!PetKeeper.Needed(c))
             {
                 calm = true;
-                _calmSince ??= c.Now;
                 if (!pet.IsSummoned)
-                {
-                    Status = null;
                     return false;
-                }
                 // Отзыв — каст (~1 с), перс на нём встаёт: бег и полёт им не перебиваем — отзываем, когда перс и так стоит (докопал,
                 // дошёл; фоновый поход водителя ждёт, а перс стоит — тоже). 05.12: отзыв отменял полёт к следующей точке и бег к руде —
                 // перс висел 1,5–2 с, путь пересчитывался
-                if (c.Now - _calmSince >= CalmBeforeRecall && !NeedsHeal(c, pet) && still && FreeForRecall(c))
+                if (c.Pet.Calm(c) >= PetKeeper.CalmBeforeRecall && !NeedsHeal(c, pet) && still && FreeForRecall(c))
                 {
                     Status = "отзываю пета";
-                    if (c.Send(new RecallPetAction()) == SubmitStatus.Sent)
-                        c.Log.Info($"Боя нет {CalmBeforeRecall.TotalSeconds:0} с — отзываю пета");
+                    if (c.Pet.Recall(c) == SubmitStatus.Sent)
+                        c.Log.Info($"Боя нет {PetKeeper.CalmBeforeRecall.TotalSeconds:0} с — отзываю пета");
                     return false;
                 }
             }
@@ -98,7 +86,7 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
 
         // Перелёт без боя: летающего не зовём и на него не меняем — на посадке почти всегда нужен наземный, сменили бы снова. Наземного,
         // что остался внизу, и лечить не летим: игра уберёт его сама
-        if (c.World.Host.Flying == true && !Needed(c) && airPost?.Invoke(c) != true
+        if (c.World.Host.Flying == true && !PetKeeper.Needed(c) && airPost?.Invoke(c) != true
             && (!pet.IsSummoned || pet.Summoned is { Habitat: not null } left && !left.Lives(Habitat.Air)))
             return false;
 
@@ -138,18 +126,22 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
         {
             if (inCage.IsAlive)
             {
-                if (_pausedUntil is { } until && c.Now < until)
-                    return false;
-                if (_toCenter && GoToCenter(c))
+                // В бою за местом для призыва не ходим (начатый поход держал бы тело у боя): дерёмся без пета
+                var fighting = c.Fight.Busy || c.Aggressor is not null;
+                if (fighting)
+                    _center.Stop(c);
+                if (_toCenter && !fighting && GoToCenter(c))
                 {
-                    Status = "иду в центр фарма — отсюда пет не призывается";
+                    Status = "иду туда, откуда пет призывается";
                     return true;
                 }
 
+                if (c.Pet.Bring(c, inCage) != SubmitStatus.Sent)
+                    return false;
                 Status = "призываю пета";
                 if (inCage.Name is { } name)
                     c.Say($"pet-summon-{inCage.Cage}", $"Зову {name} (клетка {inCage.Cage}, {PetPicker.Text(where)})", seconds: 60);
-                return c.Submit(new SummonPetAction(inCage.Cage));
+                return true;
             }
 
             if (c.World.Skill(c.Skills.RevivePet) is not { IsReady: true })
@@ -159,7 +151,7 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
             }
 
             Status = "воскрешаю пета";
-            if (!c.Affords(c.Skills.RevivePet) || c.Send(new RevivePetAction(inCage.Cage, c.Skills.RevivePet)) != SubmitStatus.Sent)
+            if (!c.Affords(c.Skills.RevivePet) || c.Pet.Bring(c, inCage) != SubmitStatus.Sent)
                 return false;
             c.Log.Info("Пет мёртв — воскрешаю");
             return true;
@@ -171,12 +163,16 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
             if (inCage.IsAlive && c.Runner.Capabilities.Has(Capability.RecallPet) && !c.Fight.Busy
                 && c.Aggressor is null && FreeForRecall(c))
             {
-                Status = "меняю пета";
-                if (c.Send(new RecallPetAction()) == SubmitStatus.Sent)
+                var recall = c.Pet.Recall(c);
+                if (recall == SubmitStatus.Sent)
                     c.Log.Info($"Призван пет из клетки {pet.ActiveCage}, а здесь нужен из клетки {inCage.Cage} — отзываю, позову нужного");
-                return true;
+                if (recall != SubmitStatus.Failed)
+                {
+                    Status = "меняю пета";
+                    return true;
+                }
             }
-            c.Say("pet-other-cage", $"Призван пет из клетки {pet.ActiveCage}, а нужен из клетки {inCage.Cage} — сменю после боя", seconds: 300);
+            c.Say("pet-other-cage", $"Призван пет из клетки {pet.ActiveCage}, а нужен из клетки {inCage.Cage} — сменю, когда освобожусь", seconds: 300);
             return false;
         }
 
@@ -233,17 +229,12 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
         return c.Submit(feed);
     }
 
-    // Пет нужен для боя: кто-то бьёт перса или пета, бой/лут уже идёт, моб выбран (заявка на бой) или сбор позвал пета заранее (у ресурса
-    // агрессивные мобы)
-    private static bool Needed(BrainContext c)
-        => c.Aggressor is not null || c.Fight.Busy || c.PetAhead || c.Fight.Orders.Any;
-
     // Копание и каст не прерываем (отзыв важнее копания и сбил бы его); фоновый поход пешком (обход, возврат в центр) — можно:
     // отзыв его заменит, а поход потом начнётся снова. Перелёт — нет: отзыв его сбил бы
     private static bool FreeForRecall(BrainContext c)
-        => c.World.Host.Flying != true && c.Runner.BodyAction is DriveAction { Priority: ActionPriority.Background } or MoveAction { Priority: ActionPriority.Background }
+        => !PetKeeper.HandsBusy(c) && (c.World.Host.Flying != true && c.Runner.BodyAction is DriveAction { Priority: ActionPriority.Background } or MoveAction { Priority: ActionPriority.Background }
             ? !c.World.Host.IsCasting && c.World.Host.Gather is not { Active: true }
-            : c.Runner.BodyBusy(c.World) is null;
+            : c.Runner.BodyBusy(c.World) is null);
 
     // Призванного пета нужно вылечить, и лечение есть (готово или скоро): отзываем потом
     private static bool NeedsHeal(BrainContext c, World.PetState pet)
@@ -287,17 +278,22 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
             || w.Host.Position.HorizontalDistanceTo(center) <= AtCenter || c.Runner.BodyBusy(w) is not null && !_center.Active)
         {
             _center.Reset();
-            _toCenter = false;
-            return false;
+            return Here(c);
         }
 
         // В воздухе — к центру на своей высоте, как раньше: пет зовётся там, где перс
         var goal = w.Host.Flying == true ? center with { Height = w.Host.Position.Height } : center;
         if (!_center.Active)
             c.Log.Info($"Пет отсюда не призывается — иду в центр фарма, {w.Host.Position.HorizontalDistanceTo(center):0} м");
-        if (Walk(c, goal, "центра фарма"))
-            return true;
-        _toCenter = false;
+        return Walk(c, goal, "центра фарма") ? _walked = true : Here(c);
+    }
+
+    // Дальше не идём; хоть сколько-то прошли — зовём сразу, иначе ждём паузу
+    private bool Here(BrainContext c)
+    {
+        if (_walked)
+            c.Pet.TryHere();
+        (_toCenter, _walked, _aside) = (false, false, null);
         return false;
     }
 
@@ -308,24 +304,15 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
     {
         var w = c.World;
         if (!c.Runner.Capabilities.Has(Capability.Move) || c.Runner.BodyBusy(w) is not null && !_center.Active)
-        {
-            (_toCenter, _aside) = (false, null);
-            return false;
-        }
+            return Here(c);
         if (_aside is null)
         {
             _aside = c.Land?.NearestDry(w.Host.Position, AwaySearch) ?? c.Land?.NearestDry(w.Host.Position, AwaySearch, clear: 0);
             if (_aside is not { } to)
-            {
-                _toCenter = false;
-                return false;
-            }
+                return Here(c);
             c.Log.Info($"Пет отсюда не призывается — отхожу на {w.Host.Position.HorizontalDistanceTo(to):0} м и зову там");
         }
-        if (Walk(c, _aside.Value, "места, откуда позвать пета"))
-            return true;
-        (_toCenter, _aside) = (false, null);
-        return false;
+        return Walk(c, _aside.Value, "места, откуда позвать пета") ? _walked = true : Here(c);
     }
 
     // Поход к центру фарма (или от воды, в сторону)
@@ -333,14 +320,9 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
-        // Не призвался — в центр фарма; дошли или не дошли до центра — зовём снова оттуда, где стоим
+        // Не призвался — в центр фарма или в сторону; некуда — ждём паузу и зовём снова оттуда, где стоим
         if (outcome.Action is SummonPetAction && outcome.Status is ActionStatus.Rejected or ActionStatus.Timeout)
-        {
-            if (pauseAfterFailedSummon is { } pause)
-                _pausedUntil = c.Now + pause;
-            else
-                _toCenter = true;
-        }
+            _toCenter = true;
         _center.OnOutcome(c, outcome);
         _walk.OnOutcome(c, outcome);
         if (outcome.Action is UseItemAction { Use: ItemUse.PetFood } feed && outcome.Status != ActionStatus.Failed)
@@ -353,11 +335,9 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
     {
         _walk.Reset();
         _center.Reset();
-        _pausedUntil = null;
         Status = null;
-        _calmSince = null;
         _lastPlace = null;
-        _toCenter = false;
+        _toCenter = _walked = false;
         _dryAt = null;
         _aside = null;
     }

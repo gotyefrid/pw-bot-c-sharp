@@ -155,11 +155,7 @@ public sealed class DeathDrain(DeathReturnBehavior afterDeath) : IExpDrainMethod
     private bool RecallPet(BrainContext c)
     {
         Status = "отзываю пета";
-        if (c.Mine.OfType<RecallPetAction>().Any())
-            return true;
-        if (c.World.Pet is not { IsSummoned: true } || !c.Runner.Capabilities.Has(Capability.RecallPet))
-            return false;
-        var sent = c.Send(new RecallPetAction());
+        var sent = c.Pet.Dismiss(c);
         if (sent == SubmitStatus.Sent)
             c.Log.Info("Слив опыта: отзываю пета");
         // Занято (падает, кастует) — подождать: иначе слив пошёл бы с петом

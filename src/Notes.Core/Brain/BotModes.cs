@@ -138,9 +138,6 @@ public static class BotModes
     /// плану: найти моба цели и подойти к нему, копать ресурс цели, дойти до места, ходить «умно», брать и сдавать у NPC. Окна, которые
     /// открыла игра (задание-сообщение), — перед заданиями: один вариант — ответить им, несколько — закрыть (<see cref="GameDialogBehavior"/>).
     /// </summary>
-    // Пет не призвался (после телепорта в город так бывает) — не звать снова 30 с
-    private static readonly TimeSpan PetPause = TimeSpan.FromSeconds(30);
-
     // NPC ремонта из настроек («Общее → Ремонт»): его передают режимы, где бот чинит у NPC (фарм, обход); в квестах — только из сумки
     private static RepairNpc? SavedRepairNpc(BrainContext c) => c.Settings.Repair.Npc;
 
@@ -161,7 +158,7 @@ public static class BotModes
                                                        && team.Of(groups.Members(group).Select(m => m.Nick), c.Now).Count >= 2);
         return new BotBrain(context,
             [new PartyKeeperBehavior(leaders, groups), new DeathReturnBehavior(reviveOnly: c => GroupOf(c).Length > 0, revival: revival),
-             new SurvivalBehavior(), heal, new PartyBuffBehavior(), new RepairBehavior(_ => null, _ => null, bagOnly: true), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(team: team, groups: groups),
+             new SurvivalBehavior(), heal, new PartyBuffBehavior(), new RepairBehavior(_ => null, _ => null, bagOnly: true), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(team: team, groups: groups),
              new CombatBehavior(defendOnly: true), new LootBehavior(),
              new GameDialogBehavior(), quests],
             main: quests);

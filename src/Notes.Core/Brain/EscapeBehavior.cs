@@ -37,7 +37,6 @@ public sealed class EscapeBehavior(RouteBehavior route) : IBehavior
     private DateTime _since;
     private DateTime _lastHit;
     private float _startHeight;
-    private bool _recallTried;
     // Уйти вверх не вышло — бросили точку, этого моба больше не обходим вверх, пока не отстанет
     private bool _gaveUp;
     private MoveAction? _climb;
@@ -66,7 +65,7 @@ public sealed class EscapeBehavior(RouteBehavior route) : IBehavior
 
         if (_from is null || crowdStarts || !_crowd && _from.Wid != threat.Wid && !_gaveUp)
         {
-            (_from, _since, _lastHit, _startHeight, _recallTried, _gaveUp, _climb, _fly) = (threat, c.Now, c.Now, w.Host.Position.Height, false, false, null, null);
+            (_from, _since, _lastHit, _startHeight, _gaveUp, _climb, _fly) = (threat, c.Now, c.Now, w.Host.Position.Height, false, null, null);
             c.Fight.Abort();
             var attackers = Attackers(c);
             c.Log.Warning(_crowd
@@ -100,14 +99,11 @@ public sealed class EscapeBehavior(RouteBehavior route) : IBehavior
             return false;
         }
 
-        // Пет не должен остаться драться один
-        if (w.Pet is { IsSummoned: true } && c.Runner.Capabilities.Has(Capability.RecallPet) && !_recallTried)
+        // Пет не должен остаться драться один. Падаем — не ждём земли: взлетаем и отзываем уже в воздухе
+        if (c.Pet.Dismiss(c, ActionPriority.Urgent) is SubmitStatus.Sent or SubmitStatus.AlreadyPending)
         {
             Status = "отзываю пета";
-            var recall = c.Send(new RecallPetAction { Priority = ActionPriority.Urgent });
-            _recallTried = recall is not SubmitStatus.Busy;
-            if (recall is SubmitStatus.Sent or SubmitStatus.AlreadyPending)
-                return true;
+            return true;
         }
 
         if (w.Host.Flying == false)

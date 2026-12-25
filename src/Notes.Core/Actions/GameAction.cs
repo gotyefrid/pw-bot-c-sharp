@@ -1401,7 +1401,8 @@ public sealed class SummonPetAction(int cage) : GameAction
     public override ActionSlot Slot => ActionSlot.Pet;
     public override bool NeedsFooting => true;
     public override ActionResource Resource => ActionResource.Body;
-    public override TimeSpan Timeout => TimeSpan.FromSeconds(8);
+    // Удачный призыв — до 5,3 с (логи)
+    public override TimeSpan Timeout => TimeSpan.FromSeconds(6);
 
     public override string? Precondition(WorldState now)
         => now.Pet?.InCage(Cage) switch

@@ -108,6 +108,9 @@ public sealed class BrainContext
     /// <summary>Переход между картами — решает автопуть (<see cref="DriveWalk.To"/>): к двери на другую карту (<see cref="Brain.MapWay"/>).</summary>
     public MapWay MapWay { get; init; } = MapWay.None;
 
+    /// <summary>Пет: призвать, воскресить, отозвать — одно решение на всех (<see cref="PetKeeper"/>).</summary>
+    public PetKeeper Pet { get; } = new();
+
     /// <summary>Отказ водителя: тот же поход сразу не повторять (<see cref="DriveRefusals"/>).</summary>
     public DriveRefusals Refusals { get; } = new();
 

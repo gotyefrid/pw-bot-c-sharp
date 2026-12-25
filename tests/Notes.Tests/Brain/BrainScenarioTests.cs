@@ -316,10 +316,35 @@ public class BrainScenarioTests
         Assert.Equal(["summon 1"], _actions.Calls);
 
         _world.Position = new Position(20, 0, 0);
-        Tick(9); // призыв не подтвердился за 8 с — в центр (водитель — сразу у цели)
+        Tick(9); // призыв не подтвердился за 6 с — в центр (водитель — сразу у цели)
         Tick();
         Assert.Equal(["summon 1", "drive (0,0; 0,0; h 0,0) — центра фарма", "summon 1"], _actions.Calls);
         Assert.Contains(_log, e => e.Message.StartsWith("Пет отсюда не призывается — иду в центр фарма"));
+    }
+
+    [Fact]
+    public void AttackedOnTheWayToPetPlace_DropsTheWalkAndFights()
+    {
+        // Начатый поход к центру держал бы тело, и бой не мог бы ударить
+        Driver.Teleport = false;
+        _settings.Pet.Enabled = true;
+        _settings.Target.KillMobs = true;
+        _settings.Combat.UseSkill = true;
+        _world.AddSkill(299);
+        _world.SetPets(null, Scorpion);
+        Tick();
+        _world.Position = new Position(20, 0, 0);
+        Tick(9);
+        Tick();
+        Assert.Equal("drive (0,0; 0,0; h 0,0) — центра фарма", LastCall);
+
+        _world.TargetWid = _world.AddMob(0x80000001, "Волк", 22, targetWid: FakeWorld.HostWid).Wid;
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.Contains(_actions.Calls, call => call.EndsWith("стоять"));
+        Assert.Contains("apply 299 0", _actions.Calls);
+        Assert.Single(_actions.Calls, "summon 1");
     }
 
     [Fact]

@@ -779,7 +779,7 @@ public class FollowModeTests
         Assert.Equal(["summon 1"], _actions.Calls);
 
         _me.Position = _leader.Position = new Position(20, 0, 0);
-        Tick(9); // призыв не подтвердился за 8 с
+        Tick(9); // призыв не подтвердился за 6 с
         Tick();
         Tick();
 

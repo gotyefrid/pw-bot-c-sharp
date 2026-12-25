@@ -63,7 +63,7 @@ public sealed class PetPrep(Habitat where, DateTime started)
             if (inCage.IsAlive)
             {
                 Status = "призываю пета, чтобы вылечить";
-                c.Submit(new SummonPetAction(inCage.Cage));
+                c.Pet.Bring(c, inCage);
                 return false;
             }
 
@@ -73,7 +73,7 @@ public sealed class PetPrep(Habitat where, DateTime started)
             Status = "воскрешаю пета";
             if (!revive.IsReady || !c.Affords(c.Skills.RevivePet))
                 return false;
-            if (c.Send(new RevivePetAction(inCage.Cage, c.Skills.RevivePet)) == SubmitStatus.Sent)
+            if (c.Pet.Bring(c, inCage) == SubmitStatus.Sent)
                 c.Log.Info("Пет мёртв — воскрешаю в городе");
             return false;
         }
@@ -102,7 +102,7 @@ public sealed class PetPrep(Habitat where, DateTime started)
         if (c.Runner.Capabilities.WhyNot(Capability.RecallPet) is { } no)
             return Done(c, $"{(why is null ? "пет вылечен" : why)}, а отозвать нельзя ({no}) — лечу с петом", LogLevel.Info);
         Status = "отзываю пета";
-        if (c.Send(new RecallPetAction()) == SubmitStatus.Sent)
+        if (c.Pet.Recall(c) == SubmitStatus.Sent)
             c.Log.Info(why is null ? "Пет вылечен — отзываю, на месте только призову" : $"{char.ToUpper(why[0])}{why.Substring(1)} — отзываю пета");
         return false;
     }

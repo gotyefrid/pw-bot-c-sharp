@@ -2908,7 +2908,7 @@ public class QuestBehaviorTests
         Tick(); // «Старт» в (0; 0): пет зовётся
         Assert.Contains("summon 1", _actions.Calls);
 
-        // Телепорт далеко от места старта; призыв не подтвердился за 8 с
+        // Телепорт далеко от места старта; призыв не подтвердился за 6 с
         _world.Position = new Position(900, 0, 0);
         Tick(9);
         Tick();
@@ -2938,7 +2938,8 @@ public class QuestBehaviorTests
         Assert.Equal(["summon 1"], _actions.Calls);
 
         _world.Position = new Position(900, 0, 0);
-        Tick(9); // 8 с без подтверждения
+        Tick();
+        Tick(9); // 6 с без подтверждения
         for (var i = 0; i < 5; i++)
             Tick(5);
         Assert.Equal(["summon 1"], _actions.Calls);

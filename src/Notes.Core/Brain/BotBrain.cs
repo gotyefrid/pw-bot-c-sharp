@@ -90,6 +90,7 @@ public sealed class BotBrain : IBotRunner
             _context.InMiddle = _behaviors.OfType<IMultiStepBehavior>().Select(b => b.InMiddle).FirstOrDefault(s => s is not null)
                                 ?? (_context.Teleport.Talking ? "говорю с мастером телепортации" : _context.Teleport.Jumping ? "переношусь" : null);
             _context.WatchWindow();
+            _context.Pet.Watch(_context);
 
             if (world.Host.IsDead)
             {
@@ -186,6 +187,7 @@ public sealed class BotBrain : IBotRunner
             _context.Fight.LootSpots.Clear();
             _context.Flight.Reset();
             _context.Teleport.Reset();
+            _context.Pet.Reset();
             _context.Refusals.Reset();
             _busy = null;
             foreach (var behavior in _behaviors)
@@ -234,6 +236,7 @@ public sealed class BotBrain : IBotRunner
         {
             _context.Flight.OnOutcome(_context, outcome);
             _context.Teleport.OnOutcome(outcome);
+            _context.Pet.OnOutcome(_context, outcome);
             _context.Refusals.OnOutcome(_context, outcome);
             if (outcome.Action.Owner is not IBehavior owner)
                 continue;
