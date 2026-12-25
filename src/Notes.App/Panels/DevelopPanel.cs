@@ -37,6 +37,7 @@ public sealed class DevelopPanel : ObservableObject
     private readonly Func<string, bool> _confirm;
     private readonly Func<HostStats, HostState, Task<AgentResult>> _invest;
     private readonly StatSpend _spend;
+    private readonly Func<StatHold?> _hold;
     private string? _shown;
     // Окно «Своя раскачка» открыто
     private StatPlanPanel? _editing;
@@ -45,7 +46,7 @@ public sealed class DevelopPanel : ObservableObject
         Func<Func<InventoryItem, IEnumerable<string>>?>? addons = null, Func<bool>? running = null, Func<DevelopNote?>? note = null,
         Func<DevelopNote?>? skillNote = null, Func<(IReadOnlyList<GearInfo> All, Core.Profiles.RewardGearData Classes)?>? gear = null,
         Func<string, bool>? owns = null, Func<string>? server = null, Func<string, bool>? confirm = null,
-        Func<HostStats, HostState, Task<AgentResult>>? invest = null, ILogger? log = null)
+        Func<HostStats, HostState, Task<AgentResult>>? invest = null, ILogger? log = null, Func<StatHold?>? hold = null)
     {
         _settings = settings;
         _edited = edited;
@@ -59,6 +60,7 @@ public sealed class DevelopPanel : ObservableObject
         _server = server ?? (() => "");
         _confirm = confirm ?? (_ => true);
         _invest = invest ?? ((_, _) => Task.FromResult(new AgentResult(false, "клиент не подключён")));
+        _hold = hold ?? (() => null);
         _spend = new StatSpend(log ?? NullLogger.Instance);
         Refresh();
     }
@@ -279,7 +281,7 @@ public sealed class DevelopPanel : ObservableObject
         _editing?.Refresh();
 
         _spend.Look(CanPlan ? _world() : null, w =>
-            StatStep.Of(develop, w, _addons(), () => _gear()?.All, _gear()?.Classes, _server()));
+            StatStep.Of(develop, w, _addons(), () => _gear()?.All, _gear()?.Classes, _server()), _hold());
         var sheet = Sheet();
         var skill = !_settings().Develop.AutoSkills ? new DevelopNote("Выключено — скиллы учите сами", DevelopNoteKind.Idle)
             : !_running() ? new DevelopNote("Бот стоит — скиллы учу только в работе", DevelopNoteKind.Idle)

@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using Notes.Core.Actions;
+using Notes.Core.Brain.Develop;
 using Notes.Core.Calls;
 using Notes.Core.Control;
 using Notes.Core.GameFiles;
@@ -18,8 +19,8 @@ namespace Notes.Core.Session;
 /// <summary>Чем кончилось действие агента: подтвердили ли снимки, что сработало, и подробности.</summary>
 public sealed record AgentResult(bool Ok, string Text)
 {
-    /// <summary>В игру ушло, а подтверждения не видели: ещё может сработать — сразу не повторять.</summary>
-    public bool Unsure { get; init; }
+    /// <summary>Итог без названия действия и времени — для окна; null — как <see cref="Text"/>.</summary>
+    public string? Reason { get; init; }
 }
 
 /// <summary>
@@ -485,20 +486,23 @@ public sealed partial class ClientConnection
             var world = read();
             var submit = runner.Submit(new ActionOwner("агент"), action, world);
             if (!submit.Sent)
-                return new AgentResult(false, $"не отправлено: {submit.Outcome?.Details ?? submit.Busy}");
+                return new AgentResult(false, $"не отправлено: {submit.Outcome?.Details ?? submit.Busy}") { Reason = submit.Outcome?.Details ?? submit.Busy };
 
             var clock = Stopwatch.StartNew();
             while (clock.Elapsed < action.Timeout + TimeSpan.FromSeconds(1))
             {
                 Thread.Sleep(200);
                 if (runner.Update(read()).FirstOrDefault() is { } outcome)
-                    return new AgentResult(outcome.Status == ActionStatus.Confirmed, outcome.ToString()) { Unsure = outcome.Status != ActionStatus.Confirmed };
+                    return new AgentResult(outcome.Status == ActionStatus.Confirmed, outcome.ToString()) { Reason = outcome.Details };
             }
-            return new AgentResult(false, $"{action.Name}: нет ответа за {clock.Elapsed.TotalSeconds:0} с") { Unsure = true };
+            return new AgentResult(false, $"{action.Name}: нет ответа за {clock.Elapsed.TotalSeconds:0} с") { Reason = "игра не ответила" };
         }
     }
 
-    // Ходов у бота нет (грузится карта) — дольше не ждём
+    /// <summary>Отправленные очки без ответа: одно на подключение, «Стоп» и «Старт» не сбрасывают.</summary>
+    public StatHold StatHold { get; } = new();
+
+    // Бой, разговор с NPC или ходов у бота нет (грузится карта) — дольше не ждём
     private static readonly TimeSpan InvestWait = TimeSpan.FromSeconds(10);
 
     /// <summary>
@@ -507,9 +511,12 @@ public sealed partial class ClientConnection
     /// </summary>
     public AgentResult Invest(HostStats add, HostState from)
     {
-        var action = new AddStatsAction(add.Vitality, add.Energy, add.Strength, add.Agility, from);
+        var action = new AddStatsAction(add.Vitality, add.Energy, add.Strength, add.Agility, from, StatHold);
         if (Bot?.Brain.Part<Brain.Develop.StatOrderBehavior>() is not { } orders)
-            return Act(action);
+        {
+            var result = Act(action);
+            return result with { Text = result.Reason ?? result.Text };
+        }
         var order = orders.Order(action);
         if (!order.Wait(InvestWait))
             orders.Cancel("бот занят или игра не отвечает");

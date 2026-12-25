@@ -17,12 +17,12 @@ public sealed class StatSpend(ILogger log)
     private StatStep? _step;
     private WorldState? _world;
     private string? _nick;
-    private bool _busy;
+    // Нажали (в том числе ещё висит вопрос); очки уже отправляем
+    private bool _busy, _sending;
+    private StatHold? _hold;
     // Чем кончилось, когда и при каких уровне и очках
     private (string Text, bool Ok, DateTime Time, (int Level, int? Points) At)? _result;
     private static readonly TimeSpan DoneShown = TimeSpan.FromMinutes(1);
-    // Очки ушли, а ответа не видели: пакет ещё может дойти — второй раз не шлём
-    private DateTime _retryAt;
 
     /// <summary>Кнопку можно нажать: есть что вложить и расчёт верен.</summary>
     public bool Ready { get; private set; }
@@ -34,14 +34,15 @@ public sealed class StatSpend(ILogger log)
 
     /// <summary>Каждый снимок и правка настроек.</summary>
     /// <param name="world">Снимок персонажа, чьи это настройки; null — не в мире.</param>
-    public void Look(WorldState? world, Func<WorldState, StatStep> step)
+    /// <param name="hold">Отправленное без ответа (<see cref="StatHold"/>) — то же, что у бота.</param>
+    public void Look(WorldState? world, Func<WorldState, StatStep> step, StatHold? hold = null)
     {
-        _world = world;
+        (_world, _hold) = (world, hold);
         _step = null;
         if (world is not null)
         {
             if (world.Host.Name != _nick)
-                (_nick, _result, _retryAt) = (world.Host.Name, null, default);
+                (_nick, _result) = (world.Host.Name, null);
             _steady.Look(world);
             _step = step(world);
         }
@@ -52,16 +53,18 @@ public sealed class StatSpend(ILogger log)
     {
         var why = _world is not { } w ? NoHost
             : w.Host.IsDead ? new DevelopNote("Персонаж погиб — очки вложу, когда встанет", DevelopNoteKind.Waiting)
-            : _step is { Add: null, Note: { } note } ? StatStep.Unready(w) ?? _steady.Wait(w.Time) ?? note
-            : _steady.Wait(w.Time);
-        Ready = !_busy && why is null && _world!.Time >= _retryAt;
+            : StatStep.Unready(w) ?? StatStep.Busy(w, TargetSelector.Aggressor(w) is not null)
+              ?? (_hold?.Why(w) is { } held ? StatStep.Wait(held) : null) ?? _steady.Wait(w.Time) ?? (_step!.Add is null ? _step.Note : null);
+        Ready = !_busy && why is null;
         // Удача на виду минуту, если нет ничего важнее; неудача — пока персонаж прежний
         if (_result is { } last && _world is { } now
             && (last.Ok ? Ready || why?.Kind == DevelopNoteKind.Problem || now.Time - last.Time > DoneShown : last.At != At))
             _result = null;
-        Note = _busy ? new DevelopNote("Вкладываю…", DevelopNoteKind.Doing)
-            : _world is not null && _result is { } r ? new DevelopNote(r.Text, r.Ok ? DevelopNoteKind.Doing : DevelopNoteKind.Problem)
-            : why ?? new DevelopNote($"Сейчас вложу: {StatBuild.Text(_step!.Add!)}{_step.Why}", DevelopNoteKind.Waiting);
+        var next = why ?? new DevelopNote($"Сейчас вложу: {StatBuild.Text(_step!.Add!)}{_step.Why}", DevelopNoteKind.Waiting);
+        // После неудачи — и что дальше: когда можно снова и сколько вложу
+        Note = _sending ? new DevelopNote("Вкладываю…", DevelopNoteKind.Doing)
+            : _world is null || _result is not { } r ? next
+            : r.Ok ? new DevelopNote(r.Text, DevelopNoteKind.Doing) : new DevelopNote($"{r.Text}. {next.Text}", DevelopNoteKind.Problem);
     }
 
     private (int, int?) At => (_world?.Host.Level ?? 0, _world?.Host.StatPoints);
@@ -86,6 +89,7 @@ public sealed class StatSpend(ILogger log)
                 _result = ("Очки не вложены: пока вы отвечали, персонаж или его характеристики сменились — нажмите ещё раз", false, _world?.Time ?? default, At);
                 return;
             }
+            _sending = true;
             Show();
             shown();
             AgentResult result;
@@ -95,7 +99,7 @@ public sealed class StatSpend(ILogger log)
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
-                result = new AgentResult(false, e.Message) { Unsure = true };
+                result = new AgentResult(false, e.Message);
             }
             if (result.Ok)
                 log.Info($"Вложено кнопкой: {text}{why}");
@@ -105,14 +109,12 @@ public sealed class StatSpend(ILogger log)
             if (_nick != nick)
                 return;
             _result = (result.Ok ? $"Вложено: {text}" : $"Очки вложить не вышло: {result.Text}", result.Ok, world.Time, At);
-            if (result.Unsure)
-                _retryAt = DateTime.UtcNow + DevelopBehavior.FailPause;
             // Снимок в окне ещё может быть прежним: со старыми числами кнопку не включать
             _steady.Reset();
         }
         finally
         {
-            _busy = false;
+            _busy = _sending = false;
             Show();
             shown();
         }
@@ -128,6 +130,8 @@ public sealed class StatOrderBehavior : IBehavior
     private readonly object _lock = new();
     private (AddStatsAction Action, TaskCompletionSource<AgentResult> Done)? _order;
     private bool _sent;
+    // Чего ждёт неотправленное
+    private string? _waits;
 
     public string Name => "очки по кнопке";
     public string? Status => null;
@@ -141,7 +145,7 @@ public sealed class StatOrderBehavior : IBehavior
                 return Task.FromResult(new AgentResult(false, "прошлое нажатие ещё не кончилось"));
             // Продолжение окна не должно идти внутри хода мозга
             var done = new TaskCompletionSource<AgentResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-            (_order, _sent) = ((action, done), false);
+            (_order, _sent, _waits) = ((action, done), false, null);
             return done.Task;
         }
     }
@@ -150,7 +154,7 @@ public sealed class StatOrderBehavior : IBehavior
     public void Cancel(string why)
     {
         lock (_lock)
-            End(new AgentResult(false, why) { Unsure = _sent });
+            End(new AgentResult(false, _sent ? "игра не ответила" : _waits ?? why));
     }
 
     public bool Tick(BrainContext c)
@@ -159,10 +163,10 @@ public sealed class StatOrderBehavior : IBehavior
         {
             if (_order is not { } order || _sent)
                 return false;
-            if (c.Now < c.StatsRetryAt)
-                End(new AgentResult(false, "игра только что не приняла очки — попробуйте через минуту"));
-            else
-                // Место занято (бот вкладывает сам) — на следующем ходу; отказ — в OnOutcome
+            _waits = c.Aggressor is not null || c.Fight.Busy ? "идёт бой" : c.World.NpcDialogOpen == true ? "открыт разговор с NPC"
+                : c.InMiddle is { } busy ? $"бот занят: {busy}" : null;
+            // Место занято (бот вкладывает сам) — на следующем ходу; отказ — в OnOutcome
+            if (_waits is null)
                 _sent = c.Send(order.Action) == SubmitStatus.Sent;
             return false;
         }
@@ -172,11 +176,8 @@ public sealed class StatOrderBehavior : IBehavior
     {
         lock (_lock)
         {
-            var unsure = outcome.Status is not (ActionStatus.Confirmed or ActionStatus.Failed);
-            if (outcome.Action is AddStatsAction && unsure)
-                c.StatsRetryAt = c.Now + DevelopBehavior.FailPause;
             if (_order is { } order && ReferenceEquals(order.Action, outcome.Action))
-                End(new AgentResult(outcome.Status == ActionStatus.Confirmed, outcome.Details) { Unsure = unsure });
+                End(new AgentResult(outcome.Status == ActionStatus.Confirmed, outcome.Details));
         }
     }
 

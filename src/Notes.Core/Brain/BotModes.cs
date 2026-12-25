@@ -84,6 +84,7 @@ public static class BotModes
     /// <param name="townPoint">Куда с места перенесёт «в город»; нет — без переносов в дальнем пути.</param>
     /// <param name="jumps">Память о потраченных переносах, одна на подключение.</param>
     /// <param name="teachers">Учителя скиллов на всех картах; нет — к учителю не ходим.</param>
+    /// <param name="statHold">Отправленные очки без ответа, одни на подключение; нет — только на этот запуск.</param>
     /// <param name="landNow">Местность карты, на которой перс сейчас; нет — одна, <paramref name="land"/>.</param>
     public static IBotRunner Create(BotMode mode, ActionRunner runner, ClassSkills skills, BotSettings settings, ILogger log,
         IReadOnlyCollection<uint>? gatherTools = null, int routeStart = 0, Random? random = null, QuestGuide? quests = null,
@@ -92,13 +93,15 @@ public static class BotModes
         Func<WorldState, IReadOnlyList<Travel.TeleportMaster>>? masters = null, TeamBoard? team = null, Func<GearCatalog?>? catalog = null,
         RewardGearData? rewardGear = null, Func<WorldState, IReadOnlyList<Vendor>>? vendors = null, Func<int, int, SkillNeed?>? skillNeed = null,
         Func<int, IReadOnlyList<Develop.TeachSkill>>? skillsOfClass = null, MapWay? mapWay = null, Func<Travel.Land?>? landNow = null,
-        Func<Position, Position?>? townPoint = null, JumpMemory? jumps = null, Func<WorldState, IReadOnlyList<SkillTeacher>>? teachers = null)
+        Func<Position, Position?>? townPoint = null, JumpMemory? jumps = null, Func<WorldState, IReadOnlyList<SkillTeacher>>? teachers = null,
+        StatHold? statHold = null)
     {
         // Копия настроек: окно может менять свои дальше (новые мозг получит через UpdateSettings)
         var context = new BrainContext(runner, skills, log, random ?? new Random())
         {
             Settings = settings.Clone(), Stats = stats, GoneResources = gone, DrainMark = drainMark, Alert = alert,
             Land = land, KilledByPlayer = killedByPlayer, Masters = masters ?? quests?.Masters, Catalog = catalog, Vendors = vendors, SkillNeed = skillNeed, SkillsOfClass = skillsOfClass, Teachers = teachers,
+            StatHold = statHold ?? new StatHold(),
             RewardGear = rewardGear ?? quests?.RewardGear ?? new RewardGearData(),
             NeededOf = quests is null ? null : (w, listed) => quests.Needed(w, (groups ?? GroupBoard.Shared).GroupOf(w.Host.Name), listed),
             MapWay = mapWay ?? (quests is null ? MapWay.None : new MapWay(quests.Points.Maps)), LandNow = landNow, TownPoint = townPoint, Teleport = new WayTeleport(jumps),

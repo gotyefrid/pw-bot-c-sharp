@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
+using Notes.Core.Brain.Develop;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
@@ -234,8 +235,8 @@ public sealed class BrainContext
 
     public DateTime Now => World.Time;
 
-    /// <summary>Очки характеристик игра не приняла: до этого времени не вкладываем снова — ни сами, ни по кнопке.</summary>
-    public DateTime StatsRetryAt { get; set; }
+    /// <summary>Очки характеристик уже отправлены, а исход неизвестен, — снова не шлём ни сами, ни по кнопке.</summary>
+    public StatHold StatHold { get; init; } = new();
 
     /// <summary>Перс и вода: плывёт или стоит в воде (по файлам клиента — и мелкой, которую память не показывает). Ставит мозг перед ходом.</summary>
     public WaterHere Water { get; internal set; } = WaterHere.Dry;

@@ -15,7 +15,7 @@ namespace Notes.Core.Brain;
 /// вещей класса своего уровня (<see cref="StatFloor"/>, справочник — <see cref="GearCatalog.All"/>; вещь своего уровня должна
 /// надеваться), остальное — в выносливость (<see cref="StatBuild.Plan"/>), или по целям игрока
 /// (<see cref="Settings.DevelopSettings.OwnPlan"/>, <see cref="StatPlan"/>), одним действием <see cref="AddStatsAction"/>. Галочка
-/// выключена или требований вещей нет — ничего (вложенное не вынуть). Вне боя, не посреди другого дела и разговора с NPC. Не вышло — снова через <see cref="FailPause"/>.
+/// выключена или требований вещей нет — ничего (вложенное не вынуть). Вне боя, не посреди другого дела и разговора с NPC. Не вышло — снова через <see cref="StatHold.Pause"/>.
 /// Игра показывает характеристики с вещами: считаем от своих (<see cref="StatBuild.Own"/>) и вкладываем, только если свои и свободные
 /// сходятся с уровнем (<see cref="StatBuild.Total"/>) — иначе бонус не тот (комплект, баф, свойство без текста) или уровень и очки
 /// пришли разными пакетами и снимок между ними. И только когда уровень, очки, характеристики и надетое не менялись <see cref="StatSteady.Time"/>:
@@ -52,7 +52,7 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
     // Окно «Умения» показывается сразу, а ответ сервера на разговор с «учителем умений» — следом
     private static readonly TimeSpan OpenPause = TimeSpan.FromMilliseconds(300);
     private const int CloseTries = 3;
-    internal static readonly TimeSpan FailPause = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan FailPause = TimeSpan.FromMinutes(1);
 
     private GameAction? _sent;
     private SkillStep? _learn;
@@ -132,14 +132,10 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
             return Not(new DevelopNote("Очки не трогаю — распределяете сами", DevelopNoteKind.Idle));
         if (StatStep.Unready(w) is { } unready)
             return Not(unready);
-        if (c.Aggressor is not null || c.Fight.Busy)
-            return Not(Wait("бой — вложу, когда закончится"));
-        if (w.NpcDialogOpen == true)
-            return Not(Wait("открыт разговор с NPC"));
-        if (c.InMiddle is { } busy)
-            return Not(Wait($"бот занят: {busy}"));
-        if (c.Now < c.StatsRetryAt)
-            return Not(Wait($"игра не приняла очки — повторю через {Math.Max(1, (c.StatsRetryAt - c.Now).TotalSeconds):0} с"));
+        if (StatStep.Busy(w, c.Aggressor is not null || c.Fight.Busy, c.InMiddle) is { } busy)
+            return Not(busy);
+        if (c.StatHold.Why(w) is { } held)
+            return Not(Wait(held));
         if (_steady.Wait(c.Now) is { } steady)
             return Not(steady);
 
@@ -164,7 +160,7 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
 
     private bool Invest(BrainContext c, HostStats add, string why)
     {
-        var action = new AddStatsAction(add.Vitality, add.Energy, add.Strength, add.Agility);
+        var action = new AddStatsAction(add.Vitality, add.Energy, add.Strength, add.Agility, hold: c.StatHold);
         if (c.Send(action) != SubmitStatus.Sent)
             return Not(Wait("игра занята — пробую снова"));
         _sent = action;
@@ -214,9 +210,7 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
         var w = c.World;
         Note = !c.Settings.Develop.AutoStats ? new DevelopNote("Очки не трогаю — распределяете сами", DevelopNoteKind.Idle)
             : StatStep.Unready(w) is { } unready ? unready
-            : c.Aggressor is not null || c.Fight.Busy ? Wait("бой — вложу, когда закончится")
-            : w.NpcDialogOpen == true ? Wait("открыт разговор с NPC")
-            : Wait($"бот занят: {acted?.Status ?? acted?.Name ?? "другим делом"}");
+            : StatStep.Busy(w, c.Aggressor is not null || c.Fight.Busy, acted?.Status ?? acted?.Name ?? "другим делом");
     }
 
     private static DevelopNote SkillWait(string text) => new($"Скиллы: {text}", DevelopNoteKind.Waiting);
@@ -575,7 +569,6 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
         {
             case AddStatsAction when !ok:
                 c.Say("develop-failed", $"Очки вложить не вышло: {outcome.Details}", LogLevel.Warning, 600);
-                c.StatsRetryAt = c.Now + FailPause;
                 break;
             case OpenSkillDialogAction when _learn is { } step:
                 if (ok)
@@ -623,7 +616,7 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
         (_joined, _needAt) = (null, default);
         if (_c is not null)
         {
-            (_c.Learn, _c.StatsRetryAt) = (null, default);
+            _c.Learn = null;
             team?.ForgetLearner(_c.World.Host.Name);
         }
         _schedule.Reset();

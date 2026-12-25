@@ -37,6 +37,13 @@ public sealed record StatStep
         => w.Host.StatPoints is not > 0 ? new DevelopNote("Свободных очков нет", DevelopNoteKind.Idle)
             : w.Host.Stats is null ? Wait("характеристики персонажа ещё не прочитаны") : null;
 
+    /// <summary>Не время вкладывать — одно правило у бота и кнопки; null — можно.</summary>
+    /// <param name="busy">Чем занят бот; null — свободен.</param>
+    public static DevelopNote? Busy(WorldState w, bool fight, string? busy = null)
+        => fight ? Wait("бой — вложу, когда закончится")
+            : w.NpcDialogOpen == true ? Wait("открыт разговор с NPC")
+            : busy is not null ? Wait($"бот занят: {busy}") : null;
+
     /// <param name="addons">Свойства вещи текстом; null — каталог ещё не загружен.</param>
     /// <param name="gear">Справочник вещей для «Фулл-кон»; спрашиваем, только когда нужен.</param>
     /// <param name="server">Сервер — сверить начало своей раскачки; null — не сверяем (<see cref="StatPlan.StartOf"/>).</param>

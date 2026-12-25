@@ -28,6 +28,8 @@ public sealed class StatSpendTests
     private readonly BotSettings _settings = new();
     private readonly List<LogEntry> _log = [];
     private readonly StatSpend _spend;
+    // Одно на подключение: у кнопки и у каждого запуска бота
+    private readonly StatHold _hold = new();
     private readonly List<HostStats> _sent = [];
     private AgentResult _answer = new(true, "");
 
@@ -40,7 +42,7 @@ public sealed class StatSpendTests
 
     private StatStep Step(WorldState w) => StatStep.Of(_settings.Develop, w, _ => [], () => _gear, ClassGear, "сервер");
 
-    private void Look(double seconds = 0.5) => _spend.Look(_world.Wait(seconds).Snapshot(), Step);
+    private void Look(double seconds = 0.5) => _spend.Look(_world.Wait(seconds).Snapshot(), Step, _hold);
 
     private void Settle()
     {
@@ -132,15 +134,49 @@ public sealed class StatSpendTests
         Assert.Contains("нажмите ещё раз", _spend.Note.Text);
     }
 
+    // Неудача на виду вместе с тем, что кнопка вложит теперь
     [Fact]
-    public async Task Failed_ShownAndLogged_UnsureWaits()
+    public async Task Failed_ShownAndLogged()
     {
         Settle();
-        _answer = new AgentResult(false, "нет ответа") { Unsure = true };
+        _answer = new AgentResult(false, "нет ответа");
         await Press();
         Settle();
-        Assert.Equal(new DevelopNote("Очки вложить не вышло: нет ответа", DevelopNoteKind.Problem), _spend.Note);
+        Assert.StartsWith("Очки вложить не вышло: нет ответа. Сейчас вложу: сила +1, ловкость +4", _spend.Note.Text);
+        Assert.Equal(DevelopNoteKind.Problem, _spend.Note.Kind);
         Assert.Contains(_log, e => e.Level == LogLevel.Warning && e.Message.Contains("нет ответа"));
+    }
+
+    // Вопрос ещё на экране — не «Вкладываю…»
+    [Fact]
+    public async Task Asking_NotSpendingYet()
+    {
+        Settle();
+        await Press(_ =>
+        {
+            Look();
+            Assert.False(_spend.Ready);
+            Assert.StartsWith("Сейчас вложу", _spend.Note.Text);
+            return false;
+        });
+    }
+
+    [Fact]
+    public void Fight_OrNpcWindow_Waits()
+    {
+        Settle();
+        _world.NpcDialogOpen = true;
+        Look();
+        Assert.False(_spend.Ready);
+        Assert.Contains("открыт разговор с NPC", _spend.Note.Text);
+        _world.NpcDialogOpen = false;
+        _world.AddMob(7, "Волк", 3, targetWid: _world.Snapshot().Host.Wid);
+        Look();
+        Assert.False(_spend.Ready);
+        Assert.Contains("бой", _spend.Note.Text);
+        _world.Npcs.Clear();
+        Look();
+        Assert.True(_spend.Ready);
     }
 
     [Fact]
@@ -170,13 +206,13 @@ public sealed class StatSpendTests
         _settings.Potions.MpPercent = 0;
         return BotModes.Create(mode, new ActionRunner(new GameControl(_actions), NullLogger.Instance), new ClassSkills(), _settings,
             NullLogger.Instance, random: new Random(1), quests: new QuestGuide(new GuidePoints(new Dictionary<int, List<Position>>())),
-            catalog: () => new GearCatalog(_ => null, _ => [], _ => 0, All: () => _gear), rewardGear: ClassGear);
+            catalog: () => new GearCatalog(_ => null, _ => [], _ => 0, All: () => _gear), rewardGear: ClassGear, statHold: _hold);
     }
 
     private IEnumerable<string> Stats => _actions.Calls.Where(c => c.StartsWith("stats"));
 
     private Task<AgentResult> Order(IBotRunner brain, HostState from)
-        => brain.Part<StatOrderBehavior>()!.Order(new AddStatsAction(0, 0, 1, 4, from));
+        => brain.Part<StatOrderBehavior>()!.Order(new AddStatsAction(0, 0, 1, 4, from, _hold));
 
     private void Tick(IBotRunner brain, int times = 1)
     {
@@ -222,18 +258,146 @@ public sealed class StatSpendTests
         Assert.Equal(!botFirst, done.Result.Ok);
     }
 
-    // Игра не ответила — пакет ещё может дойти: ни бот, ни вторая кнопка минуту не повторяют
-    [Fact]
-    public void Running_NoAnswer_NobodyRepeats()
+    // Кнопка при стоящем боте — свой исполнитель, как у ClientConnection.Act
+    private Task PressIdle() => _spend.Press(null, (add, world) =>
     {
+        var runner = new ActionRunner(new GameControl(_actions), NullLogger.Instance);
+        var sent = runner.Submit(new Owner(), new AddStatsAction(add.Vitality, add.Energy, add.Strength, add.Agility, world.Host, _hold), world);
+        return Task.FromResult(new AgentResult(false, sent.Outcome?.Details ?? "игра не ответила"));
+    }, () => { });
+
+    private sealed class Owner : IActionOwner
+    {
+        public string Name => "окно";
+    }
+
+    // Своя раскачка: вложить 3, свободных 10 — повтор сервер бы принял
+    private void Lagging()
+    {
+        OwnPlan(new StatGoal { Level = 23, Strength = 39, Agility = 17, Vitality = 5, Energy = 5 });
+        (_world.Level, _world.StatPoints) = (14, 10);
         _settings.Develop.AutoStats = true;
+    }
+
+    private const int PauseTicks = 125;
+
+    // Вызов завис (отказ, но в очереди игры остался) или ответа нет: ни бот, ни кнопка минуту не повторяют
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Running_NoAnswer_NobodyRepeats(bool hung)
+    {
+        Lagging();
+        if (hung)
+            _actions.Refuse.Add("stats");
+        var brain = Brain(BotMode.LevelUp);
+        var from = _world.Snapshot().Host;
+        var done = brain.Part<StatOrderBehavior>()!.Order(new AddStatsAction(0, 0, 2, 1, from, _hold));
+        Tick(brain, 20);
+        Assert.False(done.Result.Ok);
+        var again = brain.Part<StatOrderBehavior>()!.Order(new AddStatsAction(0, 0, 2, 1, from, _hold));
+        Tick(brain, 10);
+        Assert.Contains("прошлые очки могли уйти", again.Result.Text);
+        Assert.Equal(["stats 0 0 2 1"], Stats);
+        // Пауза прошла, числа прежние — бот пробует снова
+        Tick(brain, PauseTicks);
+        Assert.Equal(2, Stats.Count());
+    }
+
+    // Зависший вызов всё-таки выполнился: дальше — от новых чисел, второй раз те же очки не уходят
+    [Fact]
+    public void Running_LateSpent_NotRepeated()
+    {
+        Lagging();
+        _actions.Refuse.Add("stats");
+        var brain = Brain(BotMode.LevelUp);
+        Tick(brain, 10);
+        Assert.Single(Stats);
+        (_world.StatPoints, _world.Stats) = (7, new HostStats(44, 5, 21, 8));
+        Tick(brain, 1);
+        Assert.Null(_hold.Why(_world.Snapshot()));
+        Tick(brain, PauseTicks);
+        Assert.Single(Stats);
+    }
+
+    [Fact]
+    public async Task Idle_Hung_ButtonWaits()
+    {
+        Lagging();
+        _actions.Refuse.Add("stats");
+        Settle();
+        await PressIdle();
+        Settle();
+        Assert.False(_spend.Ready);
+        Assert.Contains("прошлые очки могли уйти", _spend.Note.Text);
+        await PressIdle();
+        Assert.Single(Stats);
+        Look(60);
+        Assert.True(_spend.Ready);
+    }
+
+    // Пауза переживает «Стоп» и «Старт»: бот → кнопка и новый запуск, кнопка → бот
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Hold_SurvivesStopAndStart(bool botFirst)
+    {
+        Lagging();
+        _actions.Refuse.Add("stats");
+        if (botFirst)
+        {
+            var first = Brain(BotMode.LevelUp);
+            Tick(first, 10);
+            first.Reset();
+        }
+        else
+        {
+            Settle();
+            await PressIdle();
+        }
+        Assert.Single(Stats);
+
+        Settle();
+        Assert.False(_spend.Ready);
+        await PressIdle();
+        var next = Brain(BotMode.LevelUp);
+        Tick(next, 20);
+        Assert.Single(Stats);
+        Tick(next, PauseTicks);
+        Assert.True(Stats.Count() >= 2);
+    }
+
+    // Пока ждали ответа, вырос уровень: +5 свободных — не «не вышло»
+    [Fact]
+    public void LevelUpWhileWaiting_Confirmed()
+    {
         var brain = Brain(BotMode.LevelUp);
         var done = Order(brain, _world.Snapshot().Host);
-        Tick(brain, 20);
-        Assert.True(done.Result is { Ok: false, Unsure: true });
-        var again = Order(brain, _world.Snapshot().Host);
-        Tick(brain, 10);
-        Assert.False(again.Result.Ok);
+        Tick(brain);
+        (_world.Level, _world.StatPoints) = (14, 5);
+        Tick(brain);
+        Assert.False(done.IsCompleted);
+        _world.Stats = new HostStats(44, 5, 20, 11);
+        Tick(brain);
+        Assert.True(done.Result.Ok);
+    }
+
+    // Окно NPC открыто — ждёт, как бот; не дождалась — отказ с причиной, и очки потом не уходят
+    [Fact]
+    public void Running_NpcWindow_WaitsThenRefuses()
+    {
+        var brain = Brain(BotMode.Clicker);
+        _world.NpcDialogOpen = true;
+        var done = Order(brain, _world.Snapshot().Host);
+        Tick(brain, 3);
+        Assert.False(done.IsCompleted);
+        brain.Part<StatOrderBehavior>()!.Cancel("не дождались");
+        Assert.Equal(new AgentResult(false, "открыт разговор с NPC"), done.Result);
+        _world.NpcDialogOpen = false;
+        Tick(brain, 3);
+        Assert.Empty(Stats);
+        done = Order(brain, _world.Snapshot().Host);
+        Tick(brain);
         Assert.Single(Stats);
     }
 

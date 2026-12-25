@@ -182,7 +182,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
             nick => nick == _config.Character && _profile.Id == _config.Server, () => _profile.Id,
             question => _dialogs.AskYesNo(question, enterIsNo: true),
             (add, from) => _connection is { } connection ? Task.Run(() => connection.Invest(add, from))
-                : Task.FromResult(new AgentResult(false, "клиент не подключён")), _log);
+                : Task.FromResult(new AgentResult(false, "клиент не подключён")), _log, () => _connection?.StatHold);
         Repair = new RepairPanel(() => Settings, _log, SettingsEdited);
         Farm = new FarmPanel(() => Settings, () => _lastWorld, () => _profile, id => _connection?.SkillIcons.Get(id),
             _log, SettingsEdited, () =>

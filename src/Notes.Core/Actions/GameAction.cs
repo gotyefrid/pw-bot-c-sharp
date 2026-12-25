@@ -1052,11 +1052,12 @@ public sealed class EquipItemAction(InventoryItem item, int equipSlot) : GameAct
 }
 
 /// <summary>
-/// Вложить свободные очки в характеристики. Подтверждение — свободных очков стало меньше на вложенное (без поля — характеристики
-/// выросли).
+/// Вложить свободные очки в характеристики. Подтверждение — <see cref="Spent"/>.
 /// </summary>
 /// <param name="from">Персонаж, для которого считали: уровень, очки или характеристики уже другие — не отправлять; null — не сверять.</param>
-public sealed class AddStatsAction(int vitality, int energy, int strength, int agility, HostState? from = null) : GameAction
+/// <param name="hold">Прошлые очки могли уйти без ответа — не отправлять (<see cref="Brain.Develop.StatHold"/>).</param>
+public sealed class AddStatsAction(int vitality, int energy, int strength, int agility, HostState? from = null, Brain.Develop.StatHold? hold = null)
+    : GameAction
 {
     public override string Name => $"характеристики: +{vitality} внсл, +{energy} интл, +{strength} сила, +{agility} ловк";
     public override ActionSlot Slot => ActionSlot.Bank;
@@ -1067,20 +1068,31 @@ public sealed class AddStatsAction(int vitality, int energy, int strength, int a
 
     public override string? Precondition(WorldState now)
         => Total <= 0 ? "нечего вкладывать"
+            : hold?.Why(now) is { } wait ? wait
             : from is not null && (from.Name, from.Level, from.StatPoints, from.Stats) != (now.Host.Name, now.Host.Level, now.Host.StatPoints, now.Host.Stats)
                 ? "характеристики уже другие (бот вложил сам или сменился уровень)"
             : now.Host.StatPoints is { } free && free < Total ? $"свободных очков {free}, а вложить {Total}" : null;
 
-    public override CallResult Send(GameControl control, WorldState now) => control.Calls.AddStats(vitality, energy, strength, agility);
+    public override CallResult Send(GameControl control, WorldState now)
+    {
+        hold?.Sent(now, Total);
+        return control.Calls.AddStats(vitality, energy, strength, agility);
+    }
 
     public override Verdict Check(WorldState start, WorldState now)
+        => Spent(start.Host, now.Host, Total) == false ? Verdict.Pending
+            : start.Host.StatPoints is { } before && now.Host.StatPoints is { } after ? Verdict.Confirmed($"свободных {before} → {after}") : Verdict.Confirmed();
+
+    /// <summary>
+    /// Вложено ли <paramref name="total"/> очков: свободных стало меньше, а если тем временем вырос уровень (он сам даёт очки) — выросли
+    /// характеристики. null — ни очков, ни характеристик не видно.
+    /// </summary>
+    public static bool? Spent(HostState start, HostState now, int total)
     {
-        if (start.Host.StatPoints is { } before && now.Host.StatPoints is { } after)
-            return after <= before - Total ? Verdict.Confirmed($"свободных {before} → {after}") : Verdict.Pending;
-        if (start.Host.Stats is { } was && now.Host.Stats is { } stats)
-            return stats.Vitality + stats.Energy + stats.Strength + stats.Agility >= was.Vitality + was.Energy + was.Strength + was.Agility + Total
-                ? Verdict.Confirmed() : Verdict.Pending;
-        return Verdict.Confirmed();
+        if (start.Level == now.Level && start.StatPoints is { } before && now.StatPoints is { } after)
+            return after <= before - total;
+        return start.Stats is { } was && now.Stats is { } stats
+            ? stats.Vitality + stats.Energy + stats.Strength + stats.Agility >= was.Vitality + was.Energy + was.Strength + was.Agility + total : null;
     }
 }
 

@@ -319,7 +319,7 @@ public sealed partial class ClientConnection : IDisposable
                 drainMark: drainMark, alert: alert, land: travel.Land, killedByPlayer: killedByPlayer, masters: TeleportMasters,
                 catalog: () => Catalog().Catalog, rewardGear: _profile.RewardGear, vendors: Vendors,
                 skillNeed: (skill, level) => skillNeeds.Read(_skillIcons.StubOf(skill), level), skillsOfClass: SkillsOfClass,
-                mapWay: way, landNow: () => Travel(MapNow()).Land, townPoint: TownPoint, jumps: _jumps, teachers: Teachers);
+                mapWay: way, landNow: () => Travel(MapNow()).Land, townPoint: TownPoint, jumps: _jumps, teachers: Teachers, statHold: StatHold);
             var memoryLog = _logger.For(LogSources.Memory);
             var inspector = new ProcessInspector(_game);
             var guard = new GameMemoryGuard(inspector.QueryFreeMemory, memoryLog);

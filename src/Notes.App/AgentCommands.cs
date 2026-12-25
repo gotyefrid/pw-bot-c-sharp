@@ -102,7 +102,7 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
             "pickup" => Act(place, new PickupAction(Ground(place, request))),
             "gather" => Act(place, new GatherAction(Ground(place, request))),
             "equip" => Equip(place, request),
-            "stats" => Act(place, new AddStatsAction(Opt(request, "vitality"), Opt(request, "energy"), Opt(request, "strength"), Opt(request, "agility"))),
+            "stats" => Act(place, new AddStatsAction(Opt(request, "vitality"), Opt(request, "energy"), Opt(request, "strength"), Opt(request, "agility"), hold: place.Connection.StatHold)),
             "hunt" => Hunt(place, request),
             "hunt_stop" => HuntStop(place),
             "wait" => Wait(place, request),
