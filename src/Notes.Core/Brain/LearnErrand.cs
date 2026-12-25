@@ -16,7 +16,10 @@ namespace Notes.Core.Brain;
 /// <para>Учитель — тот, кто учит большему числу готовых скиллов; из равных — на этой карте и быстрейший по времени пути.</para>
 /// <para>Рядом с учителем нет ответа — это лаг: здороваемся снова до <see cref="SilentLimit"/>, потом пауза <see cref="SilentPause"/>;
 /// учителя не бросаем. До места не дойти или там никого — другое место. Скилл не дался после повторов разговора — отказ
-/// (<c>refused</c>), учим остальные; отказы подряд (<see cref="RefusedInRow"/>) — поход кончен.</para>
+/// (<c>refused</c>), учим остальные; отказы подряд (<see cref="RefusedInRow"/>) — поход кончен. Дверь на карту учителя не пускает
+/// (<see cref="DoorWait"/>) — на эту карту в этом походе больше не ходим. Погиб <see cref="MaxDeaths"/> раза — поход кончен.</para>
+/// <para>Итог похода — один из двух. <see cref="Result"/>: ступень закрыта (выучил; не дойти; отказы; смерти). Без него поход просто
+/// прекращён (<see cref="Leave"/>), учёба остаётся наступившей: по дороге кончились деньги или дух, учитель молчит, взяли в группу.</para>
 /// <para>У режима есть «дом» (<paramref name="home"/>, «Бить мобов») — ходим только по своей карте и возвращаемся сами: дороги домой с
 /// другой карты у режима нет.</para>
 /// </summary>
@@ -34,10 +37,21 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
     private static readonly TimeSpan CloseWait = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan CloseAgain = TimeSpan.FromSeconds(1);
     public const int RefusedInRow = 3;
+    public const int MaxDeaths = 3;
+    // Перс у двери, а карта всё та же: столько своих ходов — не пускает (бой и лечение у двери не в счёт)
+    public static readonly TimeSpan DoorWait = TimeSpan.FromSeconds(20);
+    private const float DoorNear = 10f;
+    private static readonly TimeSpan LongestTurn = TimeSpan.FromSeconds(1);
 
     private SkillTeacher? _teacher;
     private (int Map, Position At) _place;
     private readonly HashSet<(int Tid, int Map, Position At)> _missed = [];
+    // Карты, куда дверь не пустила или до неё не дойти
+    private readonly HashSet<int> _shut = [];
+    private Position _door;
+    private TimeSpan _atDoor;
+    private DateTime _doorTick;
+    private string? _missedWhy;
     private NpcDeal? _deal;
     private DevelopBehavior.SkillStep? _step;
     // «Что учить дальше» этого хода: разговор живёт много ходов, а считать надо по свежему снимку — иначе просил бы выученное снова
@@ -46,15 +60,18 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
     private Trip? _trip;
     private DateTime? _silentSince, _goneSince;
     private DateTime _pauseUntil, _closeUntil, _closeAt;
-    private int _learned, _spirit, _money, _refusedRow;
+    private int _learned, _spirit, _money, _refusedRow, _deaths;
 
     /// <summary>Поход начат и не кончен (и закрыть окно, и дорога домой).</summary>
     public bool Active => _started || _back || Talking;
 
+    /// <summary>Идёт к учителю или учится: поход ещё можно прервать (<see cref="Interrupt"/>).</summary>
+    public bool Going => _started;
+
     /// <summary>Идёт разговор с учителем или закрывается его окно: не перебивать.</summary>
     public bool Talking => _deal is not null || _closeUntil != default;
 
-    /// <summary>Чем кончился поход; null — ещё идёт. Читает развитие и забывает (<see cref="Forget"/>).</summary>
+    /// <summary>Чем кончился поход, если ступень на этом закрыта; null — ещё идёт или прекращён. Читает развитие и забывает (<see cref="Forget"/>).</summary>
     public string? Result { get; private set; }
 
     /// <summary>Поход кончился не так, как надо (для цвета строки в окне).</summary>
@@ -110,11 +127,24 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
 
         if (!_started)
         {
-            (_started, _learned, _spirit, _money, _refusedRow, _silentSince) = (true, 0, 0, 0, 0, null);
+            (_started, _learned, _spirit, _money, _refusedRow, _deaths, _silentSince, _missedWhy) = (true, 0, 0, 0, 0, 0, null, null);
             _missed.Clear();
+            _shut.Clear();
         }
+        if (_deaths >= MaxDeaths)
+            return Finish(c, $"погиб {_deaths} раза по дороге к учителю{(_learned > 0 ? $", выучил {_learned}" : "")}", problem: true);
         if (_teacher is null && Choose(c, teachers, ready()) is { } why)
-            return Finish(c, why.Length > 0 ? why : Summary(), problem: why.Length > 0 && _learned == 0);
+        {
+            // Ничего не выучил и нечего: деньги или дух ушли по дороге либо сервер отказал. Закрыть ступень или копить дальше — решит развитие
+            if (why.Length == 0 && _learned == 0)
+            {
+                c.Log.Info("Скиллы: учить сейчас не на что или нечего — поход прекращаю");
+                DriveWalk.Forget(c);
+                Leave();
+                return true;
+            }
+            return Finish(c, why.Length > 0 ? why : $"выучил {_learned}", problem: why.Length > 0 && _learned == 0);
+        }
         var teacher = _teacher!;
 
         if (w.Npcs.Any(n => n.Kind == NpcKind.Npc && n.Tid == teacher.Tid && n.Offset.Direct <= SellBehavior.VendorRange))
@@ -146,12 +176,42 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
             return true;
         }
         _goneSince = null;
+        if (DoorShut(c))
+            return true;
         Status = $"скиллы: иду к {teacher.Name}";
         return DriveWalk.To(c, _place.At, new DriveOptions { Tolerance = TripTolerance, What = teacher.Name, Map = _place.Map });
     }
 
     /// <summary>На какой карте перс: не прочитана — основной мир.</summary>
     public static int Here(WorldState w) => w.Map?.Id ?? GameFiles.GameMaps.WorldId;
+
+    // Дверь на пути к карте учителя
+    private GameFiles.MapTransfer? Door(BrainContext c)
+        => _teacher is null || Here(c.World) == _place.Map ? null
+            : c.MapWay.Maps.Door(Here(c.World), _place.Map, c.World.Host.Position, c.World.Host.Level);
+
+    // Стоим у двери, а карта не меняется: в ящике игра переносит сразу, значит, не пускает
+    private bool DoorShut(BrainContext c)
+    {
+        if (Door(c) is not { } door || door.Center.HorizontalDistanceTo(c.World.Host.Position) > DoorNear)
+            return false;
+        if (_door != door.Center)
+            (_door, _atDoor, _doorTick) = (door.Center, default, c.Now);
+        var turn = c.Now - _doorTick;
+        (_atDoor, _doorTick) = (_atDoor + (turn < LongestTurn ? turn : LongestTurn), c.Now);
+        if (_atDoor < DoorWait)
+            return false;
+        Shut(c, "не пускает");
+        return true;
+    }
+
+    // На карту учителя не попасть: все учителя на ней — мимо
+    private void Shut(BrainContext c, string why)
+    {
+        _shut.Add(_place.Map);
+        Miss(c, $"вход в «{c.MapWay.Maps.Name(_place.Map) ?? $"карта №{_place.Map}"}» {why}");
+        _door = default;
+    }
 
     // Выбрать учителя и место: null — выбран; пусто — учить больше нечего; иначе — почему идти некуда
     private string? Choose(BrainContext c, IReadOnlyList<SkillTeacher> teachers, IReadOnlyCollection<int> ready)
@@ -162,9 +222,9 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
         if (fit.Count == 0)
             return "";
         var all = fit.SelectMany(x => x.Teacher.Places.Select(p => (x.Teacher, x.Count, Place: p))).ToList();
-        var left = all.Where(x => !_missed.Contains((x.Teacher.Tid, x.Place.Map, x.Place.At))).ToList();
+        var left = all.Where(x => !_missed.Contains((x.Teacher.Tid, x.Place.Map, x.Place.At)) && !_shut.Contains(x.Place.Map)).ToList();
         if (left.Count == 0)
-            return "ни до одного учителя не дойти";
+            return $"ни до одного учителя не дойти{(_missedWhy is null ? "" : $" ({_missedWhy})")}";
         var maps = left.Where(x => x.Place.Map == here || home is null && c.MapWay.Reaches(w, x.Place.Map)).ToList();
         if (maps.Count == 0)
         {
@@ -174,10 +234,11 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
         }
         var best = maps.Where(x => x.Count == maps.Max(m => m.Count)).ToList();
         var near = best.Where(x => x.Place.Map == here).ToList();
-        // На другой карте время пути не посчитать — ближайшая дверь
+        // На другой карте время пути не посчитать — своя ветвь (учителя обеих учат одному и тому же), потом ближайшая дверь
+        var branch = (w.Host.Status ?? 0) / 10;
         var pick = near.Count > 0
             ? c.Teleport.Quickest(c, near.Select(x => x.Place.At).ToList()).At is var at ? near.First(x => x.Place.At == at) : near[0]
-            : best.OrderBy(x => c.MapWay.Maps.Door(here, x.Place.Map, w.Host.Position, w.Host.Level)?.Center.HorizontalDistanceTo(w.Host.Position) ?? 0).First();
+            : best.OrderBy(x => x.Teacher.Branch == branch ? 0 : x.Teacher.Branch == 0 ? 1 : 2).ThenBy(x => c.MapWay.Maps.Door(here, x.Place.Map, w.Host.Position, w.Host.Level)?.Center.HorizontalDistanceTo(w.Host.Position) ?? 0).First();
         (_teacher, _place) = (pick.Teacher, pick.Place);
         c.Log.Info($"Скиллы: пора учиться, доступно {ready.Count} — иду к {pick.Teacher.Name}"
                    + (pick.Place.Map == here ? $" ({pick.Place.At.HorizontalDistanceTo(w.Host.Position):0} м)" : $" на карту «{c.MapWay.Maps.Name(pick.Place.Map)}»"));
@@ -208,7 +269,11 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
                 _teacher = null;
                 Close(c);
                 return true;
-            case DealStep.Failed when !deal.Silent && deal.Refusals > 0 && _step is { } step:
+            // Не отказ: перса откинуло или учитель пропал из снимка — поищем его или подойдём снова
+            case DealStep.Failed when !deal.Silent && !c.World.Npcs.Any(n => n.Kind == NpcKind.Npc && n.Tid == _teacher!.Tid):
+                Close(c);
+                return true;
+            case DealStep.Failed when !deal.Silent && deal.Refusals >= NpcDeal.Tries && _step is { } step:
                 c.Log.Warning($"{_teacher!.Name} не выучил «{step.Goal.Name}» до {step.Level} ({deal.Failed}) — до нового уровня не прошу");
                 refused(step.Goal.Id);
                 Close(c);
@@ -220,8 +285,8 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
                 if (c.Now - _silentSince < SilentLimit)
                     return true;
                 c.Alarm("learn-silent", $"Скиллы: {_teacher!.Name} не отвечает — попробую снова через {SilentPause.TotalMinutes:0} мин");
-                (_teacher, _started, _pauseUntil, RetryAt) = (null, false, default, c.Now + SilentPause);
-                _back = home is not null;
+                RetryAt = c.Now + SilentPause;
+                Leave();
                 return true;
             case DealStep.Failed:
                 Close(c);
@@ -240,20 +305,41 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
         c.Log.Warning($"Скиллы: {_teacher!.Name} — {why}, ищу другого учителя");
         DriveWalk.Forget(c);
         _missed.Add((_teacher.Tid, _place.Map, _place.At));
-        (_teacher, _goneSince) = (null, null);
+        (_teacher, _goneSince, _missedWhy) = (null, null, why);
     }
 
-    private string Summary() => _learned == 0 ? "выучить ничего не вышло" : $"выучил {_learned}";
+    // Поход прекращён, ступень не закрыта
+    private void Leave() => (_teacher, _started, _pauseUntil, _back) = (null, false, default, home is not null);
+
+    /// <summary>Прервать поход: перс встаёт, окно учителя закрывается, учёба остаётся наступившей.</summary>
+    public void Interrupt(BrainContext c)
+    {
+        DriveWalk.Forget(c);
+        if (_deal is not null)
+        {
+            if (c.World.NpcDialogOpen == true)
+                c.Send(new NpcDialogCloseAction());
+            Close(c);
+        }
+        Leave();
+    }
+
+    /// <summary>Перс погиб (раз на смерть): смерти за поход считаем.</summary>
+    public void Died()
+    {
+        if (_started)
+            _deaths++;
+    }
 
     private bool Finish(BrainContext c, string result, bool problem)
     {
-        (Result, Problem, _started, _teacher) = (result, problem, false, null);
+        (Result, Problem) = (result, problem);
+        Leave();
         var text = $"Скиллы: {result}{(_learned > 0 ? $"; потрачено: дух {_spirit}, деньги {_money}" : "")}";
         if (problem)
             c.Alarm("learn-failed", text);
         else
             c.Log.Info(text);
-        _back = home is not null;
         return true;
     }
 
@@ -315,10 +401,12 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
     {
         _trip?.OnOutcome(c, outcome);
         // Водитель не довёл до учителя или до двери на его карту — другое место
-        if (_deal is null && _teacher is not null && outcome is { Action: DriveAction drive, Status: ActionStatus.Rejected }
-            && (drive.Goal == _place.At
-                || c.MapWay.Maps.Door(Here(c.World), _place.Map, c.World.Host.Position, c.World.Host.Level)?.Center == drive.Goal))
+        if (_deal is not null || _teacher is null || c.Flight.GaveUp(outcome) is not { } drive)
+            return;
+        if (drive.Goal == _place.At)
             Miss(c, $"не дойти ({outcome.Details})");
+        else if (Door(c)?.Center == drive.Goal)
+            Shut(c, $"— не дойти ({outcome.Details})");
     }
 
     public void Reset()
@@ -326,6 +414,8 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
         (_teacher, _deal, _step, _trip, _started, _back) = (null, null, null, null, false, false);
         (_silentSince, _goneSince, _pauseUntil, _closeUntil, RetryAt) = (null, null, default, default, default);
         (Result, Problem, Status) = (null, false, null);
+        (_door, _atDoor, _missedWhy, _deaths) = (default, default, null, 0);
         _missed.Clear();
+        _shut.Clear();
     }
 }

@@ -108,7 +108,7 @@ public static class BotModes
             BotMode.Clicker => Clicker(context, Keeper(leaders, groups)),
             BotMode.LevelUp => LevelUp(context, quests ?? new QuestGuide(GuidePoints.Empty), leaders ?? LeaderBoard.Shared, groups ?? GroupBoard.Shared, team ?? TeamBoard.Shared),
             BotMode.Follow => Follow(context, leaders ?? LeaderBoard.Shared, Keeper(leaders, groups), quests),
-            _ => FarmMobs(context, tools, Keeper(leaders, groups)),
+            _ => FarmMobs(context, tools, Keeper(leaders, groups), groups ?? GroupBoard.Shared),
         };
     }
 
@@ -161,11 +161,15 @@ public static class BotModes
                                                        && team.Of(groups.Members(group).Select(m => m.Nick), c.Now).Count >= 2);
         return new BotBrain(context,
             [new PartyKeeperBehavior(leaders, groups), new DeathReturnBehavior(reviveOnly: c => GroupOf(c).Length > 0, revival: revival),
-             new SurvivalBehavior(), heal, new PartyBuffBehavior(), new RepairBehavior(_ => null, _ => null, bagOnly: true), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(stay: c => GroupOf(c).Length > 0 ? "в группе к учителю не хожу — чтобы учиться, запустите персонажа без группы" : null),
+             new SurvivalBehavior(), heal, new PartyBuffBehavior(), new RepairBehavior(_ => null, _ => null, bagOnly: true), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(stay: NotFromGroup(groups)),
              new CombatBehavior(defendOnly: true), new LootBehavior(),
              new GameDialogBehavior(), quests],
             main: quests);
     }
+
+    // Участник группы один к учителю не уходит: группа осталась бы без него
+    private static Func<BrainContext, string?> NotFromGroup(GroupBoard groups)
+        => c => groups.GroupOf(c.World.Host.Name).Length > 0 ? "в группе к учителю не хожу — чтобы учиться, уберите персонажа из группы" : null;
 
     /// <summary>
     /// Следовать за главным (персонаж другой вкладки): прыгнуть, как он (хода не занимает) → выжить → «Городской портал», если его кастует главный → бафы → (прервать каст без цели) → пет → открыть счастливые билеты → бой (напавших — первыми, потом
@@ -189,14 +193,14 @@ public static class BotModes
     /// «встать и вернуться»; пока встаёт и летит, ход у него.
     /// Слив опыта — за ним: пока он идёт, ход всегда у него, остальные не ходят (и пета не зовут, и банки не пьют).
     /// </summary>
-    private static BotBrain FarmMobs(BrainContext context, IReadOnlyCollection<uint> tools, PartyKeeperBehavior keeper)
+    private static BotBrain FarmMobs(BrainContext context, IReadOnlyCollection<uint> tools, PartyKeeperBehavior keeper, GroupBoard groups)
     {
         // Центр фарма и радиус — только у этого режима: пет не призвался — отойти в центр, бить — в радиусе, после смерти и ремонта — назад
         var home = new FarmHome();
         var combat = new CombatBehavior(area: home.InArea);
         var afterDeath = new DeathReturnBehavior(home.FarmSpot);
         return new BotBrain(context,
-            [keeper, home, afterDeath, new RepairBehavior(home.FarmSpot, SavedRepairNpc), new StartTripBehavior(home), new ExpDrainBehavior(new DeathDrain(afterDeath), home.FarmSpot), new SurvivalBehavior(), new PartyBuffBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(home), new PetSkillBehavior(), new PetBehavior(home.Center), new MeditationBehavior(home.FarmSpot, MeditationPoint), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(home: home.FarmSpot), new GatherBehavior(tools, new FarmAreaScope(home)),
+            [keeper, home, afterDeath, new RepairBehavior(home.FarmSpot, SavedRepairNpc), new StartTripBehavior(home), new ExpDrainBehavior(new DeathDrain(afterDeath), home.FarmSpot), new SurvivalBehavior(), new PartyBuffBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(home), new PetSkillBehavior(), new PetBehavior(home.Center), new MeditationBehavior(home.FarmSpot, MeditationPoint), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(home: home.FarmSpot, stay: NotFromGroup(groups)), new GatherBehavior(tools, new FarmAreaScope(home)),
              combat, new LootBehavior(), new ReturnBehavior(home)],
             main: combat);
     }

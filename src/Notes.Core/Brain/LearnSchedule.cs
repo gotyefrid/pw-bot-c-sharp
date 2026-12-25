@@ -33,6 +33,9 @@ public sealed class LearnSchedule
 
     public void Done() => Due = false;
 
+    /// <summary>На каком уровне наступит следующая учёба: уровень потерян — та, что уже была, второй раз не наступит.</summary>
+    public int NextLevel => Next(_level ?? 0, Math.Max(1, _every));
+
     /// <summary>Следующий уровень учёбы после <paramref name="level"/>.</summary>
     public static int Next(int level, int every) => (level / every + 1) * every;
 

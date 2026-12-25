@@ -9,6 +9,7 @@ using Notes.Core.GameFiles;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
+using Notes.Core.Travel;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
@@ -264,7 +265,7 @@ public sealed class LearnErrandTests
         _world.Npcs.Clear();
         _world.Level = 30;
         Tick(100);
-        Assert.Equal(new DevelopNote("Скиллы: ни до одного учителя не дойти; следующая учёба на 35-м уровне", DevelopNoteKind.Problem), Note);
+        Assert.Equal(new DevelopNote("Скиллы: ни до одного учителя не дойти (на месте нет); следующая учёба на 35-м уровне", DevelopNoteKind.Problem), Note);
     }
 
     // Остались скиллы, которым учит другой, — к нему в том же походе (книга в сумке)
@@ -404,6 +405,205 @@ public sealed class LearnErrandTests
         _world.NpcDialogOpen = true;
         Tick(60);
         Assert.Equal((1, 1), (_world.Skills.Single(x => x.Id == Roar).Level, Learned.Length));
+    }
+
+    // Полёт отказал, а пешком ещё пойдём — учителя не бросаем
+    [Fact]
+    public void FlightRefused_KeepsTeacher()
+    {
+        _world.Flying = true;
+        _ = Brain;
+        _driver!.Teleport = false;
+        for (var i = 0; i < 40 && _driver.State.Status != DriveStatus.Walking; i++)
+            Tick();
+        _driver.Finish(DriveStatus.Failed, "не долететь");
+        Tick(4);
+        Assert.Contains("сяду и пойду пешком", Log);
+        Assert.DoesNotContain("ищу другого учителя", Log);
+    }
+
+    // Деньги ушли по дороге: ступень не закрыта — появились, и учимся
+    [Fact]
+    public void MoneySpentOnWay_StudyStaysDue()
+    {
+        _world.Money = 100;
+        _ = Brain;
+        _driver!.Teleport = false;
+        for (var i = 0; i < 40 && Trips == 0; i++)
+            Tick();
+        _world.Money = 60;
+        _driver.Teleport = true;
+        _world.Position = new Position(295, 0, 0);
+        Tick(30);
+        Assert.Empty(Learned);
+        Assert.StartsWith("Скиллы: коплю на", Note!.Text);
+        _world.Money = 5000;
+        Tick(60);
+        Assert.NotEmpty(Learned);
+    }
+
+    // «Ограничения»: 0 — за скиллом не ходим; N — в разговоре не просим выше
+    [Fact]
+    public void Limits_NoEmptyTrip()
+    {
+        foreach (var s in new[] { Roar, Blade, Armor })
+            _settings.Develop.SkillLimits.Add(new SkillLimit { Skill = s, MaxLevel = 0 });
+        Tick(60);
+        Assert.Equal(0, Trips);
+    }
+
+    [Fact]
+    public void Limits_InTalk_StopsAtLimit()
+    {
+        LearnOnly(Roar, 2);
+        Tick(60);
+        Assert.Equal([Roar, Roar], Learned);
+    }
+
+    [Theory]
+    [InlineData(BotMode.LevelUp)]
+    [InlineData(BotMode.FarmMobs)]
+    public void InGroup_NoTrip_AnyMode(BotMode mode)
+    {
+        _mode = mode;
+        _groups.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = [_world.Name, "Другой"] }]);
+        Tick(30);
+        Assert.Equal(0, Trips);
+        Assert.Contains("в группе к учителю не хожу", Note!.Text);
+    }
+
+    // Взяли в группу по дороге — встаёт, причина в окне; убрали из группы — идёт снова
+    [Fact]
+    public void GroupMadeOnTheWay_StopsAndResumes()
+    {
+        _ = Brain;
+        _driver!.Teleport = false;
+        for (var i = 0; i < 40 && Trips == 0; i++)
+            Tick();
+        _groups.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = [_world.Name, "Другой"] }]);
+        Tick(10);
+        Assert.DoesNotContain("иду к", Brain.Status);
+        Assert.Contains("в группе к учителю не хожу", Note!.Text);
+        _groups.SetGroups([]);
+        _driver.Teleport = true;
+        Tick(100);
+        Assert.Equal(4, Learned.Length);
+    }
+
+    [Fact]
+    public void GroupMadeInTalk_ClosesWindow()
+    {
+        for (var i = 0; i < 60 && Learned.Length == 0; i++)
+            Tick();
+        _groups.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = [_world.Name, "Другой"] }]);
+        Tick(10);
+        Assert.False(_world.NpcDialogOpen);
+        Assert.Contains("в группе к учителю не хожу", Note!.Text);
+    }
+
+    [Fact]
+    public void Stop_InTalk_ClosesWindow()
+    {
+        for (var i = 0; i < 60 && Learned.Length == 0; i++)
+            Tick();
+        Assert.True(_world.NpcDialogOpen);
+        Brain.Reset();
+        Assert.Equal("npc-back", _actions.Calls.Last());
+    }
+
+    // Дверь на карту учителя не пускает — не стоим у неё вечно: причина в окне, до следующей ступени
+    [Fact]
+    public void DoorDoesNotLetIn_Reason()
+    {
+        OnlyInHeaven();
+        Tick(200);
+        Assert.Contains("вход в «Земли небожителей» не пускает", Note!.Text);
+        Assert.Contains("следующая учёба", Note.Text);
+        Assert.Single(_alerts);
+        Assert.Equal(1, Trips);
+    }
+
+    // Учителя обеих ветвей учат одному и тому же: идём к своей, хоть дверь к чужой ближе
+    [Theory]
+    [InlineData(20, "Земли небожителей")]
+    [InlineData(30, "Земли магов и демонов")]
+    public void OwnBranchTeacher(int status, string map)
+    {
+        OnlyInHeaven();
+        _way = new MapWay(new GameMaps(new Dictionary<int, (string, string)>
+            {
+                [1] = ("world", "Мир"), [121] = ("a21", "Земли небожителей"), [122] = ("a22", "Земли магов и демонов"),
+            },
+            [
+                new MapTransfer(121, 1, 0, new Position(status == 20 ? 90 : 50, 0, 0), new Position(3, 3, 3), default),
+                new MapTransfer(122, 1, 0, new Position(status == 20 ? 50 : 90, 0, 0), new Position(3, 3, 3), default),
+            ]));
+        _teachers[0] = _teachers[0] with { Branch = 2 };
+        _teachers.Add(new SkillTeacher(10347, "Демон", new HashSet<int> { High }, [(122, new Position(700, 0, 0))]) { Branch = 3 });
+        _world.Status = status;
+        Tick(20);
+        Assert.Contains($"на карту «{map}»", _log.First(e => e.Message.StartsWith("Скиллы: пора учиться")).Message);
+    }
+
+    // Учитель пропал из снимка после просьбы — не отказ: вернулся, доучиваем
+    [Fact]
+    public void TeacherOutOfSight_NotRefusal()
+    {
+        LearnOnly(Roar, 1);
+        _refuse.Add(Roar);
+        for (var i = 0; i < 60 && Learned.Length == 0; i++)
+            Tick();
+        var npc = _world.Npcs.Single(n => n.Tid == MasterTid);
+        _world.Npcs.Remove(npc);
+        for (var i = 0; i < 40 && !_actions.Calls.Contains("npc-back"); i++)
+            Tick();
+        Tick(2);
+        _world.Npcs.Add(npc);
+        _refuse.Clear();
+        Tick(100);
+        Assert.DoesNotContain("до нового уровня не прошу", Log);
+        Assert.Equal(1, _world.Skills.Single(s => s.Id == Roar).Level);
+    }
+
+    [Fact]
+    public void Digging_NotInterrupted()
+    {
+        _world.Gather = new GatherProgress(true, 1000, 60000);
+        Tick(30);
+        Assert.Equal(0, Trips);
+        _world.Gather = null;
+        Tick(60);
+        Assert.Equal(4, Learned.Length);
+    }
+
+    // Умер и потерял уровень: учёба 25-го второй раз не наступит — в окне 30-й
+    [Fact]
+    public void LevelLost_NoteTellsRealNext()
+    {
+        Tick(60);
+        _world.Level = 24;
+        Tick(20);
+        Assert.EndsWith("следующая учёба на 30-м уровне", Note!.Text);
+    }
+
+    // Три смерти за поход — хватит до следующей ступени
+    [Fact]
+    public void ThreeDeaths_GiveUp()
+    {
+        _mode = BotMode.FarmMobs;
+        _ = Brain;
+        _driver!.Teleport = false;
+        for (var i = 0; i < 40 && Trips == 0; i++)
+            Tick();
+        for (var death = 0; death < LearnErrand.MaxDeaths; death++)
+        {
+            _world.Hp = 0;
+            Tick(4);
+            _world.Hp = 400;
+            Tick(death + 1 < LearnErrand.MaxDeaths ? 4 : 60);
+        }
+        Assert.Contains("погиб 3 раза по дороге к учителю; следующая учёба на 30-м", Note!.Text);
+        Assert.Empty(Learned);
     }
 
     [Theory]

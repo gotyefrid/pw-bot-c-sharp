@@ -35,7 +35,7 @@ namespace Notes.Core.Brain;
 /// <param name="home">Куда вернуться от учителя («Бить мобов»): тогда на другую карту не ходим. null — ведёт сам режим.</param>
 /// <param name="stay">Почему сейчас к учителю не ходить (группа); null — можно.</param>
 public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func<BrainContext, string?>? stay = null)
-    : IBehavior, IMultiStepBehavior, IWatchingBehavior
+    : IBehavior, IMultiStepBehavior, IWatchingBehavior, IDeadWatchingBehavior
 {
     /// <summary>Что учить: уровень <see cref="Level"/> скилла <see cref="Goal"/>; <see cref="Saving"/> — не хватает духа или денег (копим).</summary>
     public sealed record SkillStep(TeachSkill Goal, int Level, SkillNeed? Need, string? Saving);
@@ -67,6 +67,7 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
     // Чем кончилась прошлая учёба — в строку окна до следующей; учили ли что-то в этой
     private string? _last;
     private bool _lastProblem, _learnedAny;
+    private bool _dead;
     private DateTime _retryAt;
     private string? _seen;
     private DateTime _seenAt;
@@ -193,9 +194,17 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
         return Not(new DevelopNote($"Не вкладываю: {why}", DevelopNoteKind.Problem));
     }
 
+    public void ObserveDead(BrainContext c)
+    {
+        if (!_dead)
+            _errand.Died();
+        _dead = true;
+    }
+
     // Ход занял кто-то выше (бой, ремонт, задание…) — до Points не дошло: причина отсюда
     public void Observe(BrainContext c, IBehavior? acted)
     {
+        _dead = false;
         if (_ticked)
         {
             _ticked = false;
@@ -228,16 +237,27 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
             (_saving, SkillNote) = (null, new DevelopNote($"Скиллы не учу: {no}", DevelopNoteKind.Problem));
             return false;
         }
+        // Взяли в группу посреди похода: к учителю не идём, учёба остаётся наступившей
+        if (_errand.Going && stay?.Invoke(c) is { } leave)
+        {
+            _errand.Interrupt(c);
+            Stay(c, leave);
+            // Закрытие окна сменит строку: вернуть причину сразу после него
+            _skillsAt = DateTime.MinValue;
+        }
         if (!_errand.Active)
         {
             if (!_schedule.Due)
             {
                 (_saving, _skillsAt) = (null, DateTime.MinValue);
-                SkillNote = new DevelopNote($"Скиллы: {(_last is null ? "" : _last + "; ")}следующая учёба на {LearnSchedule.Next(w.Host.Level, settings.LearnEvery)}-м уровне",
+                SkillNote = new DevelopNote($"Скиллы: {(_last is null ? "" : _last + "; ")}следующая учёба на {_schedule.NextLevel}-м уровне",
                     _lastProblem ? DevelopNoteKind.Problem : DevelopNoteKind.Idle);
                 return false;
             }
             if (c.Now < _skillsAt || c.Aggressor is not null || c.Fight.Busy || w.NpcDialogOpen == true || c.InMiddle is not null)
+                return false;
+            // Копка важнее только стоянки: поход её оборвал бы
+            if (!here && (w.Host.Gather is { Active: true } || c.Runner.Pending.Any(a => a is GatherAction)))
                 return false;
             _skillsAt = c.Now + SkillsEvery;
         }
@@ -529,7 +549,7 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
         }
         (_sent, _retryAt, _seen, _learn, _saving, _skillsAt, _offLevel, Status) = (null, DateTime.MinValue, null, null, null, DateTime.MinValue, null, null);
         (Note, SkillNote, _ticked) = (null, null, false);
-        (_last, _lastProblem, _learnedAny) = (null, false, false);
+        (_last, _lastProblem, _learnedAny, _dead) = (null, false, false, false);
         _schedule.Reset();
         _errand.Reset();
         _refused.Clear();
