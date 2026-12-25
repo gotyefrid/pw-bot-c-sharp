@@ -295,6 +295,17 @@ public sealed class DevelopBehavior : IBehavior, IMultiStepBehavior, IWatchingBe
         return null;
     }
 
+    /// <summary>
+    /// «Добавить все» в «Ограничениях»: строки для скиллов класса, которых в <paramref name="limits"/> ещё нет, по названию — предел равен
+    /// нынешнему уровню (не выучен — 0), поэтому учить нечего, пока предел не поднят.
+    /// </summary>
+    public static List<Settings.SkillLimit> MissingLimits(IReadOnlyList<TeachSkill> skills, IReadOnlyList<Settings.SkillLimit> limits, WorldState w)
+    {
+        var have = new HashSet<int>(limits.Select(l => l.Skill));
+        return skills.Where(s => have.Add(s.Id)).OrderBy(s => s.Name, StringComparer.CurrentCulture)
+            .Select(s => new Settings.SkillLimit { Skill = s.Id, Name = s.Name, MaxLevel = w.LearnedSkill(s.Id)?.Level ?? 0 }).ToList();
+    }
+
     private static List<string> Lack(WorldState w, SkillNeed n, int keepMoney)
     {
         var lack = new List<string>();

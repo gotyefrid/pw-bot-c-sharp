@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:app="clr-namespace:Notes.App"
-        Title="Ограничения скиллов" Width="620" Height="480" MinWidth="480" MinHeight="320"
+        Title="Ограничения скиллов" Width="660" Height="640" MinWidth="650" MinHeight="420"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         Style="{StaticResource AppWindow}">
   <!-- Ограничения скиллов: DataContext — Panels.SkillLimitsPanel. Правки сразу уходят в настройки персонажа — «Готово» только закрывает -->
@@ -19,6 +19,7 @@
     <Grid>
       <Grid.RowDefinitions>
         <RowDefinition Height="Auto" />
+        <RowDefinition Height="Auto" />
         <RowDefinition Height="*" />
         <RowDefinition Height="Auto" />
         <RowDefinition Height="Auto" />
@@ -28,7 +29,28 @@
       <TextBlock TextWrapping="Wrap" Style="{StaticResource Muted}" Margin="0,0,0,8"
                  Text="Бот учит все скиллы класса, которые можно выучить сейчас (уровень, дух, деньги, книга). Здесь — исключения: «0» — не учить вовсе, число — не учить выше этого уровня. Строки — у этого персонажа." />
 
-      <Grid Grid.Row="1">
+      <DockPanel Grid.Row="1" Margin="0,0,0,8">
+        <Button DockPanel.Dock="Right" Style="{StaticResource ButtonBase}" Content="Добавить все" Margin="6,0,0,0"
+                Command="{Binding AddAll}" ToolTip="{Binding AddAllHint}" ToolTipService.ShowOnDisabled="True" />
+        <Grid>
+          <TextBox x:Name="Search" Text="{Binding Filter, UpdateSourceTrigger=PropertyChanged}"
+                   ToolTip="Показать только скиллы, в названии которых есть этот текст" />
+          <TextBlock Text="Найти по названию…" Margin="9,0" VerticalAlignment="Center" IsHitTestVisible="False">
+            <TextBlock.Style>
+              <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
+                <Setter Property="Visibility" Value="Collapsed" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding Text, ElementName=Search}" Value="">
+                    <Setter Property="Visibility" Value="Visible" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </TextBlock.Style>
+          </TextBlock>
+        </Grid>
+      </DockPanel>
+
+      <Grid Grid.Row="2">
         <ListView ItemsSource="{Binding Rows}" BorderThickness="0" Background="Transparent"
                   ScrollViewer.HorizontalScrollBarVisibility="Disabled">
           <ListView.ItemContainerStyle>
@@ -86,9 +108,11 @@
         <TextBlock Style="{StaticResource Muted}" Margin="4,34,0,0" VerticalAlignment="Top"
                    Text="Ограничений нет — бот учит все скиллы класса"
                    Visibility="{Binding Empty, Converter={StaticResource Visible}}" />
+        <TextBlock Style="{StaticResource Muted}" Margin="4,34,0,0" VerticalAlignment="Top" Text="Ничего не найдено"
+                   Visibility="{Binding NothingFound, Converter={StaticResource Visible}}" />
       </Grid>
 
-      <DockPanel Grid.Row="2" Margin="0,8,0,0">
+      <DockPanel Grid.Row="3" Margin="0,8,0,0">
         <Button DockPanel.Dock="Right" Style="{StaticResource ButtonBase}" Content="Добавить" Margin="6,0,0,0"
                 Command="{Binding Add}" ToolTip="Добавить выбранный скилл с этим наибольшим уровнем" />
         <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Width="50" Margin="6,0,0,0"
@@ -99,10 +123,10 @@
                           ToolTip="Скиллы класса персонажа — из игры, ищутся по названию; кто уже в таблице, здесь нет" />
       </DockPanel>
 
-      <TextBlock Grid.Row="3" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,0" Text="{Binding Missing}"
+      <TextBlock Grid.Row="4" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,0" Text="{Binding Missing}"
                  Visibility="{Binding HasMissing, Converter={StaticResource Visible}}" />
 
-      <Button Grid.Row="4" Style="{StaticResource PrimaryButton}" Content="Готово" HorizontalAlignment="Right" Margin="0,12,0,0"
+      <Button Grid.Row="5" Style="{StaticResource PrimaryButton}" Content="Готово" HorizontalAlignment="Right" Margin="0,12,0,0"
               IsCancel="True" Click="Done" ToolTip="Правки уже сохранены — просто закрыть" />
     </Grid>
   </Border>

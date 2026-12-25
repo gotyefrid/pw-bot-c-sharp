@@ -152,6 +152,42 @@ public sealed class DevelopSkillsTests
         Assert.Equal((Clarity, 2, null), Pick());
     }
 
+    // «Добавить все»: изученный — с нынешним уровнем (и пассивный), остальные — 0, стоящая строка не тронута; повтор ничего не добавляет
+    [Fact]
+    public void AddAll_CurrentLevels_KeepsExisting()
+    {
+        _limits.Add(new SkillLimit { Skill = Pet, MaxLevel = 5 });
+        var world = _world.Snapshot() with { PassiveSkills = [new SkillInfo(Life, 3, 0, 0, 0, null)] };
+        _limits.AddRange(DevelopBehavior.MissingLimits(Skills, _limits, world));
+        Assert.Equal([(Pet, 5), (Innate, 0), (Life, 3), (Clarity, 1)], _limits.Select(l => (l.Skill, l.MaxLevel)));
+        Assert.Empty(DevelopBehavior.MissingLimits(Skills, _limits, world));
+    }
+
+    // После «Добавить все» (и перезапуска) бот не учит ничего; поднял предел одному — учится только он и только до предела
+    [Fact]
+    public void AddAll_NothingLearned_UntilOneRaised()
+    {
+        _world.Level = 30;
+        (_world.Spirit, _world.Money) = (1_000_000, 1_000_000);
+        _world.Bag.Add(new InventoryItem(0, BookTid, 0, 1, null, null));
+        _settings.Develop.SkillLimits.AddRange(DevelopBehavior.MissingLimits(Skills, _settings.Develop.SkillLimits, _world.Snapshot()));
+        var saved = SettingsJson.Parse(SettingsJson.Serialize(_settings));
+        Assert.Equal(3, saved.Develop.SkillLimits.Count(l => l.MaxLevel == 0));
+        Brain.UpdateSettings(saved);
+        Tick(60);
+        Assert.Empty(Calls);
+
+        saved.Develop.SkillLimits.Single(l => l.Skill == Clarity).MaxLevel = 2;
+        Brain.UpdateSettings(saved);
+        Tick(60);
+        Assert.Equal([$"learn-skill {Clarity}"], Calls.Where(c => c.StartsWith("learn-skill")));
+
+        saved.Develop.SkillLimits.Single(l => l.Skill == Pet).MaxLevel = 1;
+        Brain.UpdateSettings(saved);
+        Tick(60);
+        Assert.Equal([$"learn-skill {Clarity}", $"learn-skill {Pet}"], Calls.Where(c => c.StartsWith("learn-skill")));
+    }
+
     // На ранний не хватает духа — учим тот, на который хватает
     [Fact]
     public void Next_NotEnoughForFirst_LearnsAffordable()

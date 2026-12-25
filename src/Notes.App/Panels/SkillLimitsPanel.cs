@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using Notes.App.Mvvm;
+using Notes.Core.Brain;
 using Notes.Core.Brain.Develop;
 using Notes.Core.Settings;
 using Notes.Core.World;
@@ -14,6 +16,7 @@ namespace Notes.App.Panels;
 /// <summary>
 /// Окно «Ограничения скиллов»: бот учит все скиллы класса, кроме строк таблицы — «0» не учить, число — не выше. Строки — в настройках
 /// персонажа (<see cref="DevelopSettings.SkillLimits"/>), правки уходят сразу. Выбор скилла — из скиллов класса персонажа (из игры).
+/// «Добавить все» — остальные скиллы класса с нынешним уровнем. Фильтр по названию только прячет строки.
 /// </summary>
 public sealed class SkillLimitsPanel : ObservableObject
 {
@@ -26,18 +29,25 @@ public sealed class SkillLimitsPanel : ObservableObject
     private string? _picked;
     private string? _pickedText;
     private int _newMax;
+    private string _filter = "";
 
     public SkillLimitsPanel(Func<BotSettings> settings, Action edited, Func<WorldState?> world,
         Func<int, IReadOnlyList<TeachSkill>> classSkills, Func<int, ImageSource?> image)
     {
         (_settings, _edited, _world, _classSkills, _image) = (settings, edited, world, classSkills, image);
         Add = new RelayCommand(AddPicked, () => Picked is not null);
+        AddAll = new RelayCommand(AddMissing, () => Missing is null);
+        CollectionViewSource.GetDefaultView(Rows).Filter = row => Matches(((Row)row).Name);
         Remove = new RelayCommand<Row>(row =>
         {
             if (row is null)
                 return;
             _settings().Develop.SkillLimits.Remove(row.Limit);
-            Changed();
+            _edited();
+            // Только эта строка: таблица заново — прокрутка прыгнет в начало
+            Rows.Remove(row);
+            FillChoices(_world());
+            OnPropertyChanged(string.Empty);
         });
     }
 
@@ -69,6 +79,7 @@ public sealed class SkillLimitsPanel : ObservableObject
     public ObservableCollection<Row> Rows { get; } = new();
     public ObservableCollection<PickOption> Choices { get; } = new();
     public ICommand Add { get; }
+    public ICommand AddAll { get; }
     public ICommand Remove { get; }
 
     /// <summary>ID выбранного скилла (<see cref="PickOption.Name"/>).</summary>
@@ -91,10 +102,29 @@ public sealed class SkillLimitsPanel : ObservableObject
         set => SetProperty(ref _newMax, Math.Max(0, Math.Min(99, value)));
     }
 
-    /// <summary>Скиллов класса нет (персонаж не подключён или описания не прочитаны) — почему нечего выбрать.</summary>
+    /// <summary>Часть названия: в таблице видны только подходящие строки. На настройки и «Добавить все» не влияет.</summary>
+    public string Filter
+    {
+        get => _filter;
+        set
+        {
+            if (!SetProperty(ref _filter, value))
+                return;
+            CollectionViewSource.GetDefaultView(Rows).Refresh();
+            OnPropertyChanged(nameof(NothingFound));
+        }
+    }
+
+    private bool Matches(string name) => name.IndexOf(_filter.Trim(), StringComparison.CurrentCultureIgnoreCase) >= 0;
+
+    /// <summary>Скиллы класса или уровни не прочитаны (персонаж не подключён, описания грузятся) — почему нечего выбрать и добавить.</summary>
     public string? Missing { get; private set; }
     public bool HasMissing => Missing is not null;
     public bool Empty => Rows.Count == 0;
+    public bool NothingFound => !Empty && !Rows.Any(r => Matches(r.Name));
+
+    public string AddAllHint => Missing
+        ?? "Добавить остальные скиллы класса: изученные — с нынешним уровнем, неизученные — с 0. Бот не будет учить ничего, пока не поднимете уровень у нужного скилла";
 
     /// <summary>Подпись кнопки в карточке.</summary>
     public string Title => _settings().Develop.SkillLimits.Count is var n and > 0 ? $"Ограничения… ({n})" : "Ограничения…";
@@ -103,20 +133,52 @@ public sealed class SkillLimitsPanel : ObservableObject
     public void Observe()
     {
         var w = _world();
-        var skills = _skills = w?.Host.Class is { } cls ? _classSkills(cls) : [];
-        Missing = w?.Host.Class is null ? "Подключите персонажа — список скиллов класса берётся из игры"
-            : skills.Count == 0 ? "Список скиллов класса не прочитан: описания скиллов ещё грузятся или на этом сервере не найдены" : null;
-        string Learned(int id) => w?.LearnedSkill(id) is { Level: > 0 } s ? $"сейчас ур. {s.Level}" : w is null ? "" : "не выучен";
-
-        var limits = _settings().Develop.SkillLimits;
+        _skills = w?.Host.Class is { } cls ? _classSkills(cls) : [];
+        Missing = WhyMissing(w, _skills);
         Rows.Clear();
-        foreach (var limit in limits)
-            Rows.Add(new Row(this, limit, _image(limit.Skill), Learned(limit.Skill)));
-        Choices.Clear();
-        foreach (var skill in skills.Where(s => limits.All(l => l.Skill != s.Id)).OrderBy(s => s.Name, StringComparer.CurrentCulture))
-            Choices.Add(new PickOption(skill.Id.ToString(), Learned(skill.Id) is { Length: > 0 } learned ? $"{skill.Name} — {learned}" : skill.Name, _image(skill.Id)));
-        Picked = PickedText = null;
+        foreach (var limit in _settings().Develop.SkillLimits)
+            Rows.Add(new Row(this, limit, _image(limit.Skill), Learned(w, limit.Skill)));
+        FillChoices(w);
         OnPropertyChanged(string.Empty);
+    }
+
+    /// <summary>Пока окно открыто: персонаж подключился, отключился или скиллы дочитались — показать заново; иначе ничего не трогать.</summary>
+    public void Refresh()
+    {
+        var w = _world();
+        if (WhyMissing(w, w?.Host.Class is { } cls ? _classSkills(cls) : []) == Missing)
+            return;
+        Observe();
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    // Ни одного скилла у персонажа не бывает: пустой список — ещё не прочитан, а не «всё не выучено»
+    private static string? WhyMissing(WorldState? w, IReadOnlyList<TeachSkill> skills)
+        => w?.Host.Class is null ? "Подключите персонажа — список скиллов класса берётся из игры"
+            : skills.Count == 0 ? "Список скиллов класса не прочитан: описания скиллов ещё грузятся или на этом сервере не найдены"
+            : w.Skills.Count == 0 ? "Уровни скиллов персонажа ещё не прочитаны — подождите, пока он войдёт в мир" : null;
+
+    private static string Learned(WorldState? w, int id)
+        => w?.LearnedSkill(id) is { Level: > 0 } s ? $"сейчас ур. {s.Level}" : w is null || w.Skills.Count == 0 ? "" : "не выучен";
+
+    private void FillChoices(WorldState? w)
+    {
+        var limited = new HashSet<int>(_settings().Develop.SkillLimits.Select(l => l.Skill));
+        Choices.Clear();
+        foreach (var skill in _skills.Where(s => !limited.Contains(s.Id)).OrderBy(s => s.Name, StringComparer.CurrentCulture))
+            Choices.Add(new PickOption(skill.Id.ToString(), Learned(w, skill.Id) is { Length: > 0 } learned ? $"{skill.Name} — {learned}" : skill.Name, _image(skill.Id)));
+        Picked = PickedText = null;
+    }
+
+    private void AddMissing()
+    {
+        // Уровни — из снимка на момент нажатия: персонаж мог отключиться, а бот — выучить ещё
+        Observe();
+        if (Missing is not null || _world() is not { } w)
+            return;
+        var limits = _settings().Develop.SkillLimits;
+        limits.AddRange(DevelopBehavior.MissingLimits(_skills, limits, w));
+        Changed();
     }
 
     private void AddPicked()
@@ -124,6 +186,9 @@ public sealed class SkillLimitsPanel : ObservableObject
         if (_skills.FirstOrDefault(s => s.Id.ToString() == Picked) is not { } pick)
             return;
         _settings().Develop.SkillLimits.Add(new SkillLimit { Skill = pick.Id, Name = pick.Name, MaxLevel = NewMax });
+        // Новая строка не должна остаться спрятанной
+        if (!Matches(pick.Name))
+            Filter = "";
         Changed();
     }
 
