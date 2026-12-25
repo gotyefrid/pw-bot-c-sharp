@@ -737,6 +737,41 @@ public sealed class LearnErrandTests
         Tick(60);
         Assert.Equal(0, Trips);
         Assert.Empty(_alerts);
+        Assert.Contains("только учителя другой ветви", Note!.Text);
+    }
+
+    // За поход разово ушло много — на новой ступени это уже не в счёт
+    [Fact]
+    public void BigSpendOnWay_NewStepStartsClean()
+    {
+        _mode = BotMode.FarmMobs;
+        _settings.Target.ReturnToCenter = false;
+        _world.Money = 1_000_000;
+        for (var i = 0; i < 60 && _world.Position.X < 200; i++)
+            Tick();
+        _world.Money = 0;
+        Tick(60);
+        (_world.Level, _world.Money) = (26, 500_000);
+        Tick(200);
+        Assert.Empty(Learned);
+        _world.Level = 30;
+        Tick(200);
+        Assert.NotEmpty(Learned);
+    }
+
+    // Стоит на карте чужой ветви, свой учитель в мире — идёт к нему, это не подземелье
+    [Fact]
+    public void OnForeignBranchMap_GoesToOwnTeacher()
+    {
+        OnlyInHeaven();
+        _teachers[0] = _teachers[0] with { Branch = 2 };
+        _teachers.Add(new(MasterTid, "Наставник", new HashSet<int> { Roar }, [(1, new Position(300, 0, 0))]));
+        _way = new MapWay(new GameMaps(new Dictionary<int, (string, string)> { [1] = ("world", "Мир"), [121] = ("a21", "Земли небожителей") },
+            [new MapTransfer(1, 121, 0, new Position(50, 0, 0), new Position(3, 3, 3), default)]));
+        _world.Status = 30;
+        _world.Map = new MapInfo(121, "a21", "Земли небожителей");
+        Tick(30);
+        Assert.Equal(1, Trips);
     }
 
     // Умер и потерял уровень: учёба 25-го второй раз не наступит — в окне 30-й

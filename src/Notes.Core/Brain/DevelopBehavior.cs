@@ -90,7 +90,9 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
         Status = null;
         var w = c.World;
         var develop = c.Settings.Develop;
-        _schedule.Look(w.Host.Level, develop.LearnEvery, $"{develop.KeepMoney}|{string.Join(",", develop.SkillLimits.Select(l => $"{l.Skill}:{l.MaxLevel}"))}");
+        // Новая ступень: пустые походы и запас на дорогу — с нуля, хоть прошлая учёба и не закончена
+        if (_schedule.Look(w.Host.Level, develop.LearnEvery, $"{develop.KeepMoney}|{string.Join(",", develop.SkillLimits.Select(l => $"{l.Skill}:{l.MaxLevel}"))}"))
+            _errand.Forget();
         if (_sent is not null)
         {
             if (!c.Mine.Any(a => ReferenceEquals(a, _sent)))
@@ -280,7 +282,8 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
         }
         var keepMoney = settings.KeepMoney ?? AutoKeepMoney(w.Host.Level);
         bool Refused(int skill) => _refused.TryGetValue(skill, out var level) && level == w.Host.Level;
-        IReadOnlyList<SkillTeacher> teachers = [];
+        IReadOnlyList<SkillTeacher> teachers = [], everyone = [];
+        var ofClass = skills;
         if (!here)
         {
             teachers = c.Teachers?.Invoke(w) ?? [];
@@ -290,11 +293,14 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
                 return false;
             }
             // Учителя другой ветви стоят на своей карте, пускают ли туда чужих — не проверено: не ходим
+            everyone = teachers;
             if (w.Host.Status is { } status)
                 teachers = teachers.Where(t => t.Branch == 0 || t.Branch == status / 10).ToList();
             // Чему не учит никто (пустышки в описаниях, скиллы только по событиям) — не в счёт
             skills = skills.Where(s => teachers.Any(t => t.Skills.Contains(s.Id))).ToList();
         }
+        // Свои не учат, а чужая ветвь научила бы
+        bool OnlyForeign() => NextSkill(ofClass.Where(s => everyone.Any(t => t.Skills.Contains(s.Id))).ToList(), settings.SkillLimits, w, c.SkillNeed, Refused, 0, !here) is not null;
         SkillStep? Next(IReadOnlyList<Settings.SkillLimit> limits, IReadOnlyCollection<int>? taught = null, int road = 0)
             => NextSkill(taught is null ? skills : skills.Where(s => taught.Contains(s.Id)).ToList(), limits, w, c.SkillNeed, Refused, keepMoney + road, !here);
         if (_errand.Active)
@@ -306,7 +312,8 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
             // Без ограничений было бы что учить (или на что копить) — держат они
             return Finished(settings.SkillLimits.Count > 0 && Next([]) is not null
                 ? "держат «Ограничения» — поднимите уровень у нужного скилла"
-                : _refused.Values.Contains(w.Host.Level) ? "сервер дал не всё, причина в логе" : "всё доступное выучено");
+                : _refused.Values.Contains(w.Host.Level) ? "сервер дал не всё, причина в логе"
+                : OnlyForeign() ? "остальному учат только учителя другой ветви развития" : "всё доступное выучено");
         }
         // Учили и на остальное не хватает — остальное на следующей учёбе
         if (step.Saving is not null && _learnedAny)
@@ -329,7 +336,7 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
             return false;
         }
         if (!here)
-            return WhyStay(c, teachers) is { } why ? Stay(c, why) : AtTeacher();
+            return WhyStay(c, everyone) is { } why ? Stay(c, why) : AtTeacher();
         SkillNote = new DevelopNote($"Скиллы: учу «{step.Goal.Name}» ур. {step.Level}", DevelopNoteKind.Doing);
         c.Log.Info($"Учу «{step.Goal.Name}» до {step.Level}");
         (_learn, _stage, _closeTries) = (step, Stage.Open, 0);
@@ -360,7 +367,7 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
         return false;
     }
 
-    // Почему к учителю пока не идём: учёба не закрывается, причина пройдёт — пойдём
+    // Почему к учителю пока не идём (teachers — все, и чужой ветви: на их карте не подземелье, выход знаем): учёба не закрывается, причина пройдёт — пойдём
     private string? WhyStay(BrainContext c, IReadOnlyList<SkillTeacher> teachers)
     {
         var w = c.World;

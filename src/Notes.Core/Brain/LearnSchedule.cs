@@ -21,14 +21,15 @@ public sealed class LearnSchedule
     /// Каждый ход: уровень персонажа, «на каждом N-м» и правила игрока одной строкой (ограничения, запас денег). Игрок сменил правила на
     /// уровне учёбы — она снова наступила, как при «Старт».
     /// </summary>
-    public void Look(int level, int every, string rules = "")
+    /// <returns>Наступила новая ступень (и когда прошлая ещё не закрыта).</returns>
+    public bool Look(int level, int every, string rules = "")
     {
-        if (_level is not { } was || _every != every)
-            Due = level % every == 0;
-        else
-            Due |= level / every > was / every || rules != _rules && level % every == 0;
+        var start = _level is null || _every != every;
+        var came = start ? level % every == 0 : level / every > _level / every || rules != _rules && level % every == 0;
+        Due = came || !start && Due;
         // Уровень потерян и набран снова — той же учёбы второй раз нет
         (_level, _every, _rules) = (Math.Max(level, _every == every ? _level ?? 0 : 0), every, rules);
+        return came;
     }
 
     public void Done() => Due = false;
