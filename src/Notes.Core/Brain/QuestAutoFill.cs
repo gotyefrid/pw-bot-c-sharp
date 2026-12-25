@@ -15,12 +15,15 @@ public sealed record QuestSkip(int Id, string Name, string Why);
 /// <summary>Что собрал автосбор: строки по порядку и что пропустил.</summary>
 public sealed record QuestFill(IReadOnlyList<QuestQueueRow> Rows, IReadOnlyList<QuestSkip> Skipped)
 {
-    /// <summary>Строки цепочек, разложенных по одному заданию: дальше в них звено чужой категории (<see cref="QuestCut"/>).</summary>
-    public IReadOnlyCollection<int> Split { get; init; } = [];
+    /// <summary>
+    /// Какое несданное звено чужого раздела сделал бы этот персонаж ради строки (своей или другого участника группы): у «только это» —
+    /// раньше задания, у цепочки — любое; null — никакого.
+    /// </summary>
+    public Func<QuestQueueRow, QuestSkip?>? Alien { get; init; }
 }
 
 /// <summary>
-/// Цепочка со звеном чужой категории: какие звенья ставим отдельными строками (<see cref="Own"/>) и на каком остановились
+/// Цепочка со звеном чужого раздела: какие звенья ставим отдельными строками (<see cref="Own"/>) и на каком остановились
 /// (<see cref="Stop"/>; null — чужое звено раньше самого задания).
 /// </summary>
 public sealed record QuestCut(IReadOnlyList<int> Own, QuestSkip? Stop);
@@ -56,20 +59,26 @@ public sealed record QuestGather(DateTime At, int Added, IReadOnlyList<QuestSkip
 
 /// <summary>
 /// «Собрать автоматически»: один прогон имеющегося планировщика (взятые и те, что можно взять) — строки в порядке первого появления
-/// задания в плане; подзадание — строкой своего задания верхнего уровня; звено цепочки — всей цепочкой, а если в ней есть звено чужой
-/// категории — отдельными строками до него. Не берёт (и взятые тоже): категорию не из <see cref="Categories"/>, «не брать», цель, которую
+/// задания в плане; подзадание — строкой своего задания верхнего уровня; звено цепочки — всей цепочкой, а если в ней есть звено чужого
+/// раздела — отдельными строками до него. Не берёт (и взятые тоже): раздел не из <see cref="Sections"/>, «не брать», цель, которую
 /// бот не умеет, другую локацию (цель или NPC), место неизвестно, застрявшее окончательно, повторную покупку за деньги, повторяемое,
 /// которое отдаёт монеты или вещи и засчитывается само; уже в очереди — мимо, без причины.
 /// </summary>
 public static class QuestAutoFill
 {
-    // Названия разделов окна «Задания», как их пишут клиенты: Comeback — «Престиж» и «Основные», PW Classic — «Уважение», «Оснв.» и «Основные»
-    private static readonly HashSet<string> Categories = ["Престиж", "Уважение", "Основные", "Оснв."];
+    // Разделы окна «Задания», которые ставит автосбор, — как их пишут клиенты: Comeback — «Престиж» и «Основные», PW Classic —
+    // «Уважение», «Оснв.» и «Основные». Новый раздел — дописать только здесь: подсказки страницы и MCP берут список отсюда
+    private static readonly string[] Sections = ["Престиж", "Уважение", "Основные", "Оснв."];
 
-    /// <summary>Почему автосбор не берёт задание по категории (у подзадания в карточке — категория верхнего); null — берёт.</summary>
-    public static string? CategoryWhy(QuestCard? card)
-        => card?.Category?.Name is not { } name ? "категория не прочиталась — добавьте сами"
-            : Categories.Contains(name) ? null : $"категория «{name}» — добавьте сами";
+    /// <summary>Разделы автосбора для подсказок: «Престиж», «Уважение»…</summary>
+    public static string SectionsText => string.Join(", ", Sections.Select(s => $"«{s}»"));
+
+    private const string OtherSection = "раздел «", AlienBefore = "раньше другой раздел";
+
+    /// <summary>Почему автосбор не берёт задание по разделу (у подзадания в карточке — раздел верхнего); null — берёт.</summary>
+    public static string? SectionWhy(QuestCard? card)
+        => card?.Category?.Name is not { } name ? "раздел не прочитался — добавьте сами"
+            : Sections.Contains(name) ? null : $"{OtherSection}{name}» — добавьте сами";
 
     /// <summary>
     /// Собрать по фактам (<see cref="GatherFacts"/>): план по взятым и тем, что можно взять (выдаёт NPC), строки и причины пропуска,
@@ -93,7 +102,7 @@ public static class QuestAutoFill
         QuestInfo? Option(QuestInfo q) => QuestChoices.Option(q, [], f.Card, w.Host.Class, w.Host.Level);
         string OptionWhy(QuestInfo q) => QuestChoices.Fit(q, f.Card, w.Host.Class, w.Host.Level) is { Count: > 0 } fit
             ? $"развилка — выбираете вы: {string.Join(" или ", fit.Select(QuestPlanner.Title))}" : "ни один вариант не подходит по уровню или классу";
-        string? Skip(QuestInfo q) => CategoryWhy(f.Card(q.Id)) ?? Why(q, f.Rules, f.Where(q.Id), f.Queue.Stuck.TryGetValue(q.Id, out var stuck) && stuck.Until is null)
+        string? Skip(QuestInfo q) => SectionWhy(f.Card(q.Id)) ?? Why(q, f.Rules, f.Where(q.Id), f.Queue.Stuck.TryGetValue(q.Id, out var stuck) && stuck.Until is null)
             ?? (f.Taken.Any(t => t.Id == q.Id) ? null
                 : f.Chains?.Repurchase(q.Id) == true ? "повторная покупка за деньги"
                 : q.Options.Count > 0 && Option(q) is null ? OptionWhy(q)
@@ -102,34 +111,46 @@ public static class QuestAutoFill
                     ? "засчитывается само, повторяемое — добавьте сами" : null)
             ?? Fork(q);
         var done = (w.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id).ToHashSet();
-        // Строка-цепочка сделала бы и звено чужой категории: ставим только своё — по порядку до первого, которое автосбор не берёт
+        // Строка-цепочка сделала бы и звено чужого раздела: ставим только своё — по порядку до первого, которое автосбор не берёт
         QuestCut? Cut(int id, IReadOnlyList<int> chain)
         {
             var todo = chain.Where(l => l != id && !done.Contains(l)).ToList();
-            if (todo.All(l => CategoryWhy(f.Card(l)) is null))
+            if (todo.All(l => SectionWhy(f.Card(l)) is null))
                 return null;
-            string? LinkSkip(int l) => f.Card(l) is { } card ? Skip(card.Quest) : CategoryWhy(null);
+            string? LinkSkip(int l) => f.Card(l) is { } card ? Skip(card.Quest) : SectionWhy(null);
             var stop = todo.First(l => LinkSkip(l) is not null);
             var own = chain.TakeWhile(l => l != stop).SkipWhile(l => l != id).Where(l => l == id || todo.Contains(l)).ToList();
             // Чужое стоит раньше самого задания — дальше без него можно не пройти: только само задание
             return own.Count > 0 ? new QuestCut(own, new QuestSkip(stop, Title(stop), LinkSkip(stop)!)) : new QuestCut([id], null);
         }
-        var fill = Fill(plan, Skip, ChainOf, f.Queue.State.Rows.SelectMany(links).ToHashSet(), id => f.Taken.FirstOrDefault(t => t.Id == id), Cut);
+        var queued = f.Queue.State.Rows.SelectMany(links).ToHashSet();
+        var open = f.Taken.Concat(f.Offers).Concat(w.AvailableQuests ?? []).Select(q => q.Id).ToHashSet();
+        // В группе отставшего дотягивают через предыдущие звенья (QuestQueue.Before): какое из них — чужого раздела. Игра уже даёт задание
+        // или класс не тот — предыдущие не нужны; чужое звено игрок сам поставил в очередь — согласен
+        QuestSkip? Alien(QuestQueueRow row)
+        {
+            if (f.Chains is not { } chains || prepared(row.Id) is not null
+                || !row.Chain && (done.Contains(row.Id) || open.Contains(row.Id) || !chains.CanReach(row.Id, w.Host.Class, done)))
+                return null;
+            return (row.Chain ? ChainOf(row.Id) : QuestQueue.Before(chains, row.Id, w.Host.Class, f.Chosen))
+                .Where(l => !done.Contains(l) && (row.Chain || !queued.Contains(l)) && chains.CanReach(l, w.Host.Class, done))
+                .Select(l => SectionWhy(f.Card(l)) is { } why ? new QuestSkip(l, Title(l), why) : null).FirstOrDefault(s => s is not null);
+        }
+        var fill = Fill(plan, Skip, ChainOf, queued, id => f.Taken.FirstOrDefault(t => t.Id == id), Cut);
         // Два уровня подготовленного квеста — не цепочка
-        return fill with { Rows = fill.Rows.Select(r => prepared(r.Id) is null ? r : r with { Chain = false }).ToList() };
+        return fill with { Rows = fill.Rows.Select(r => prepared(r.Id) is null ? r : r with { Chain = false }).ToList(), Alien = Alien };
     }
 
     /// <param name="plan">План без очереди: взятые и доступные (как без правил игрока).</param>
     /// <param name="why">Почему задание не берём (<see cref="Why"/>); null — берём.</param>
     /// <param name="chainOf">Звенья цепочки задания (одно — не в цепочке).</param>
     /// <param name="inQueue">Номера звеньев, уже стоящих в очереди.</param>
-    /// <param name="cut">Задание и звенья его цепочки → как разложить цепочку со звеном чужой категории; null — ставить целиком.</param>
+    /// <param name="cut">Задание и звенья его цепочки → как разложить цепочку со звеном чужого раздела; null — ставить целиком.</param>
     public static QuestFill Fill(QuestPlan plan, Func<QuestInfo, string?> why, Func<int, IReadOnlyList<int>> chainOf, ICollection<int> inQueue,
         Func<int, QuestInfo?> parent, Func<int, IReadOnlyList<int>, QuestCut?>? cut = null)
     {
         var rows = new List<QuestQueueRow>();
         var skipped = new List<QuestSkip>();
-        var split = new HashSet<int>();
         var covered = new HashSet<int>(inQueue);
         var seen = new HashSet<int>();
         // Готовые к сдаче взятые — выше прочих: бот сдаёт только из очереди
@@ -146,11 +167,7 @@ public static class QuestAutoFill
             var links = chainOf(quest.Id);
             if (cut?.Invoke(quest.Id, links) is { } part)
             {
-                foreach (var id in part.Own.Where(covered.Add))
-                {
-                    rows.Add(new QuestQueueRow(id, false));
-                    split.Add(id);
-                }
+                rows.AddRange(part.Own.Where(covered.Add).Select(id => new QuestQueueRow(id, false)));
                 if (part.Stop is { } stop && !covered.Contains(stop.Id) && seen.Add(stop.Id))
                     skipped.Add(stop);
                 continue;
@@ -158,7 +175,7 @@ public static class QuestAutoFill
             rows.Add(new QuestQueueRow(quest.Id, links.Count > 1));
             covered.UnionWith(links);
         }
-        return new QuestFill(rows, skipped) { Split = split };
+        return new QuestFill(rows, skipped);
     }
 
     /// <summary>
@@ -202,7 +219,8 @@ public static class QuestAutoFill
     /// <summary>
     /// Автосбор группы: сборы участников (<paramref name="members"/>, в порядке группы) — в одну очередь. Строки — в порядке первого
     /// появления у участников; не берётся строка, где кому-то мал уровень (младшему оно скоро понадобится — растим младших), и не общая
-    /// по «Заданиям группы» (<paramref name="scope"/>: нужна каждому / больше чем половине; «любые» — хоть одному). Причины пропуска
+    /// по «Заданиям группы» (<paramref name="scope"/>: нужна каждому / больше чем половине; «любые» — хоть одному), и до которой
+    /// кому-то сначала делать задание чужого раздела (<see cref="QuestFill.Alien"/>). Причины пропуска
     /// участников — тоже (одна у всех — без ников). Подготовленный квест (<paramref name="prepared"/>) — один на все уровни: сливается под
     /// общим номером, а кому он не по уровню, тот помогает и в счёт «нужен каждому» не идёт.
     /// </summary>
@@ -222,9 +240,11 @@ public static class QuestAutoFill
                 skipped.Add(new QuestSkip(row.Id, Title(row.Id), $"мал уровень: {string.Join(", ", young)}"));
             else if (scope == TeamScope.Common ? need.Count < of : scope == TeamScope.Most && need.Count * 2 <= of)
                 skipped.Add(new QuestSkip(row.Id, Title(row.Id), $"не общее: нужно {string.Join(", ", need)} ({need.Count} из {of})"));
+            else if (members.Select(m => (m.Nick, Skip: m.Fill.Alien?.Invoke(row with { Chain = false }))).Where(a => a.Skip is not null).ToList() is { Count: > 0 } aliens)
+                skipped.Add(new QuestSkip(row.Id, Title(row.Id), $"{AlienBefore}: {string.Join("; ", aliens.Select(a => $"{a.Nick} — {a.Skip!.Name}, {a.Skip.Why}"))}"));
             else
-                // Хоть у одного дальше чужая категория — у всех без цепочки: звенья строки группы общие
-                rows.Add(members.Any(m => m.Fill.Split.Contains(row.Id)) ? row with { Chain = false } : row);
+                // Хоть у одного в цепочке чужой раздел — у всех без цепочки: звенья строки группы общие
+                rows.Add(row.Chain && members.Any(m => m.Fill.Alien?.Invoke(row) is not null) ? row with { Chain = false } : row);
         }
         var taken = rows.Select(r => r.Id).Concat(skipped.Select(s => s.Id)).Select(Key).ToHashSet();
         foreach (var same in members.SelectMany(m => m.Fill.Skipped.Select(s => (m.Nick, Skip: s))).Where(x => !taken.Contains(Key(x.Skip.Id))).GroupBy(x => Key(x.Skip.Id)))
@@ -236,15 +256,19 @@ public static class QuestAutoFill
         return new QuestFill(rows, skipped);
     }
 
-    /// <summary>Итог автосбора одной строкой: сколько добавлено и сколько не взято по каким причинам.</summary>
+    /// <summary>Итог автосбора одной строкой: сколько добавлено и сколько не взято по каким причинам, другие разделы — вместе в конце.</summary>
     public static string Text(QuestGather gather)
     {
         if (gather.Error is { } error)
             return $"Собрать не вышло: {error}";
         string Key(string why) => why.StartsWith("другая локация") ? "другая локация" : why.StartsWith("развилка") ? "развилка — выбираете вы"
-            : why.StartsWith("мал уровень") ? "мал уровень" : why.StartsWith("не общее") ? "не общее" : why.StartsWith("у участников разное") ? "у участников разное" : why;
-        var why = gather.Skipped.GroupBy(s => Key(s.Why))
-            .Select(g => $"{g.Key} — {g.Count()}").ToList();
+            : why.StartsWith("мал уровень") ? "мал уровень" : why.StartsWith("не общее") ? "не общее" : why.StartsWith("у участников разное") ? "у участников разное"
+            : why.StartsWith(AlienBefore) ? AlienBefore : why;
+        static IEnumerable<string> Counts(IEnumerable<string> keys) => keys.GroupBy(k => k).Select(g => $"{g.Key} — {g.Count()}");
+        var other = gather.Skipped.Where(s => s.Why.StartsWith(OtherSection)).ToList();
+        var why = Counts(gather.Skipped.Except(other).Select(s => Key(s.Why))).ToList();
+        if (other.Count > 0)
+            why.Add($"другие разделы (добавьте сами): {string.Join(", ", Counts(other.Select(s => s.Why.Substring(OtherSection.Length - 1, s.Why.IndexOf('»') - OtherSection.Length + 2))))}");
         return (gather.Added > 0 ? $"Собрано строк: {gather.Added}" : "Собрать нечего")
                + (why.Count > 0 ? $"; не взяты: {string.Join(", ", why)}" : "")
                + (gather.Late.Count > 0 ? $"; не дождался сборов: {string.Join(", ", gather.Late)}" : "");

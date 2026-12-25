@@ -260,6 +260,30 @@ public class QuestChoiceTests
         Assert.Null(_stopped);
     }
 
+    // Автосбор поставил цепочку до развилки (там всё своё); ветку игрок нажал сам — это согласие и на чужой раздел за ней
+    [Fact]
+    public void Gathered_chain_goes_into_other_section_after_player_chose_branch()
+    {
+        foreach (var id in new[] { 1, 2, 3, 4, 5, 6 })
+        {
+            Talk(id, Master);
+            _cards[id] = _cards[id] with { Category = id == 4 ? new QuestCategory(100, "Ежедневные") : new QuestCategory(103, "Основные") };
+        }
+        _chains = new QuestChains([new QuestLink(1, 0, [], 0, []), new QuestLink(6, 0, [1], 0, []), new QuestLink(2, 4, [6], 0, []), new QuestLink(3, 5, [6], 0, []), new QuestLink(4, 0, [], 0, []), new QuestLink(5, 0, [], 0, [])]);
+        _settings.Quests.AutoGather = true;
+        _world.AvailableQuests = [Quest(1)];
+        Ticks(12, 1);
+        Assert.Equal([new QuestQueueRow(1, true)], _queue.State.Rows);
+
+        (_world.QuestsDone, _world.AvailableQuests) = ([new QuestDone(1, false), new QuestDone(6, false)], []);
+        Ticks(12);
+        Run("""{"do":"choose","id":2}""");
+        (_world.QuestsDone, _world.AvailableQuests) = ([new QuestDone(1, false), new QuestDone(6, false), new QuestDone(2, false)], [Quest(4)]);
+        _actions.Calls.Clear();
+        Ticks(20);
+        Assert.Contains("accept-task 4", Accepts);
+    }
+
     // Пока ждали, появилось дело — следующее ожидание новое; ждать нечего — обычный стоп
     [Fact]
     public void Second_wait_is_told_again_and_removed_row_stops()

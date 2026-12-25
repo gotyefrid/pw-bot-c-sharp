@@ -14,6 +14,6 @@ internal static class QuestPage
         if (stream is null)
             return "<!doctype html><meta charset=\"utf-8\"><p>Страница заданий не вшита в сборку.</p>";
         using var reader = new StreamReader(stream, Encoding.UTF8);
-        return reader.ReadToEnd();
+        return reader.ReadToEnd().Replace("{{autoSections}}", Notes.Core.Brain.QuestAutoFill.SectionsText);
     }
 }

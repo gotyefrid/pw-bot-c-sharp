@@ -162,17 +162,16 @@ public class QuestAutoFillTests
             id => $"З{id}" == elsewhere ? new QuestWhere("Нора", false) : QuestWhere.World, rows, chains, new HashSet<int>(taken.Concat(done ?? []))));
     }
 
-    // Только «Престиж» («Уважение») и «Основные» («Оснв.») — и взятое, и то, что можно взять; остальное — с названием категории
+    // Только «Престиж» («Уважение») и «Основные» («Оснв.») — и взятое, и то, что можно взять; остальное — с названием раздела
     [Theory]
     [InlineData("Престиж", null)]
     [InlineData("Уважение", null)]
     [InlineData("Основные", null)]
     [InlineData("Оснв.", null)]
-    [InlineData("Ежедневные", "категория «Ежедневные» — добавьте сами")]
-    [InlineData("Событие", "категория «Событие» — добавьте сами")]
-    [InlineData("Главная линия", "категория «Главная линия» — добавьте сами")]
-    [InlineData("Повторяется", "категория «Повторяется» — добавьте сами")]
-    [InlineData(null, "категория не прочиталась — добавьте сами")]
+    [InlineData("Ежедневные", "раздел «Ежедневные» — добавьте сами")]
+    [InlineData("Событие", "раздел «Событие» — добавьте сами")]
+    [InlineData("Повторяется", "раздел «Повторяется» — добавьте сами")]
+    [InlineData(null, "раздел не прочитался — добавьте сами")]
     public void Only_two_categories_are_gathered(string? category, string? why)
     {
         foreach (var fill in new[] { Gather(_ => category, [], [10]), Gather(_ => category, [10], []) })
@@ -180,10 +179,10 @@ public class QuestAutoFillTests
             Assert.Equal(why is null ? [10] : Array.Empty<int>(), fill.Rows.Select(r => r.Id));
             Assert.Equal(why, fill.Skipped.SingleOrDefault()?.Why);
         }
-        Assert.Equal("категория не прочиталась — добавьте сами", QuestAutoFill.CategoryWhy(null));
+        Assert.Equal("раздел не прочитался — добавьте сами", QuestAutoFill.SectionWhy(null));
     }
 
-    // Цепочка со звеном чужой категории — отдельными строками до него; своя — одной строкой, сданное чужое не мешает
+    // Цепочка со звеном чужого раздела — отдельными строками до него; своя — одной строкой, сданное чужое не мешает
     [Fact]
     public void Chain_stops_before_link_of_other_category()
     {
@@ -191,7 +190,7 @@ public class QuestAutoFillTests
 
         var cut = Gather(Cat, [], [2], chain: [1, 2, 3, 4, 5], done: [1]);
         Assert.Equal([new QuestQueueRow(2, false), new QuestQueueRow(3, false)], cut.Rows);
-        Assert.Equal((4, "категория «Ежедневные» — добавьте сами"), (Assert.Single(cut.Skipped).Id, cut.Skipped[0].Why));
+        Assert.Equal((4, "раздел «Ежедневные» — добавьте сами"), (Assert.Single(cut.Skipped).Id, cut.Skipped[0].Why));
         // Чужое сдано — остаток цепочки свой
         Assert.Equal([new QuestQueueRow(5, true)], Gather(Cat, [], [5], chain: [1, 2, 3, 4, 5], done: [1, 2, 3, 4]).Rows);
         // Чужое раньше задания, а сданным не записано (повторяемое) — только само задание
@@ -206,14 +205,40 @@ public class QuestAutoFillTests
         Assert.Equal([2], Gather(Cat, [], [2], chain: [1, 2, 3, 4], done: [1], queue: [3]).Rows.Select(r => r.Id));
     }
 
-    // Группа: у одного дальше чужая категория — цепочкой строка не ставится никому
+    // Группа, цепочка 1 → 2 («Ежедневные») → 3 → 4: Альфа чужое звено прошёл, Бета нет — ради строки Альфы его сделали бы у Беты
     [Fact]
-    public void Merge_split_chain_is_split_for_all()
+    public void Merge_row_after_alien_link_of_laggard_is_not_gathered()
     {
-        MemberFill Fill(string nick, params int[] split) => new(nick, 10, new QuestFill([new QuestQueueRow(1, split.Length == 0)], []) { Split = split });
+        string? Cat(int id) => id == 2 ? "Ежедневные" : "Основные";
+        int[] chain = [1, 2, 3, 4];
+        QuestFill Merge(QuestFill alpha, QuestFill beta)
+            => QuestAutoFill.Merge([new("Альфа", 10, alpha), new("Бета", 10, beta)], Notes.Core.Brain.Team.TeamScope.Any, id => new QuestCard(Q(id)));
+        var alpha = Gather(Cat, [], [3], chain, done: [1, 2]);
+        Assert.Equal([new QuestQueueRow(3, true)], alpha.Rows);
 
-        Assert.Equal([new QuestQueueRow(1, false)], QuestAutoFill.Merge([Fill("Альфа"), Fill("Бета", 1)], Notes.Core.Brain.Team.TeamScope.Any, id => new QuestCard(Q(id))).Rows);
-        Assert.Equal([new QuestQueueRow(1, true)], QuestAutoFill.Merge([Fill("Альфа"), Fill("Бета")], Notes.Core.Brain.Team.TeamScope.Any, id => new QuestCard(Q(id))).Rows);
+        // Бета перед чужим звеном: игра даёт ему ежедневное
+        var fill = Merge(alpha, Gather(Cat, [], [2], chain, done: [1]));
+        Assert.Empty(fill.Rows);
+        Assert.Equal([(3, "раньше другой раздел: Бета — «З2», раздел «Ежедневные» — добавьте сами"), (2, "раздел «Ежедневные» — добавьте сами")], fill.Skipped.Select(s => (s.Id, s.Why)));
+        Assert.Equal("Собрать нечего; не взяты: раньше другой раздел — 1, другие разделы (добавьте сами): «Ежедневные» — 1",
+            QuestAutoFill.Text(new QuestGather(DateTime.UtcNow, 0, fill.Skipped)));
+        // Бета ещё раньше — своё до чужого звена ставим
+        Assert.Equal([new QuestQueueRow(1, false)], Merge(alpha, Gather(Cat, [], [1], chain)).Rows);
+        // Чужое звено прошли оба или игра и так даёт задание (ежедневное в сданные не пишется) — ставим; во втором случае без цепочки
+        Assert.Equal([new QuestQueueRow(3, true)], Merge(alpha, Gather(Cat, [], [3], chain, done: [1, 2])).Rows);
+        Assert.Equal([new QuestQueueRow(3, false)], Merge(alpha, Gather(Cat, [], [3], chain, done: [1])).Rows);
+        // Игрок сам поставил чужое звено — дотягивать через него согласен
+        Assert.Equal([3], Merge(alpha, Gather(Cat, [], [2], chain, done: [1], queue: [2])).Rows.Select(r => r.Id));
+    }
+
+    // Итог: другие разделы — одним куском, без «добавьте сами» у каждого
+    [Fact]
+    public void Text_other_sections_together()
+    {
+        QuestSkip Skip(int id, string why) => new(id, $"«З{id}»", why);
+        Assert.Equal("Собрано строк: 2; не взяты: место неизвестно — 1, другие разделы (добавьте сами): «Ежедневные» — 2, «Сюжет» — 1",
+            QuestAutoFill.Text(new QuestGather(DateTime.UtcNow, 2, [Skip(1, "раздел «Ежедневные» — добавьте сами"), Skip(2, "место неизвестно"),
+                Skip(3, "раздел «Сюжет» — добавьте сами"), Skip(4, "раздел «Ежедневные» — добавьте сами")])));
     }
 
     // Ошибка фонового сбора — в итоге автосбора, а не прошлый итог

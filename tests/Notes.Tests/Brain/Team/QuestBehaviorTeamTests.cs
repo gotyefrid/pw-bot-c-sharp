@@ -1431,6 +1431,36 @@ public partial class QuestBehaviorTeamTests
         Assert.Contains(_members.SelectMany(m => m.Log), e => e.Message == "Группа 1: Собрано строк: 1 (сборы: Альфа, Бета)");
     }
 
+    // Перед общим заданием у Беты несданное ежедневное: сама группа строку не ставит; игрок поставил — дотягивают через него, как раньше
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Queue_Group_AutoGather_LaggardBehindOtherSection(bool byPlayer)
+    {
+        _chains = new QuestChains([new QuestLink(1203, 0, [], 0, []), new QuestLink(1204, 0, [1203], 0, [])]);
+        _cardOf = id => id == 1204 ? new QuestCard(KillMoths() with { GiverNpc = Elder }) { Category = _category }
+            : id == 1203 ? new QuestCard(Prologue()) { Category = new(100, "Ежедневные") } : null;
+        var queue = byPlayer ? GroupQueue(1204) : GroupQueue();
+        _autoGather = !byPlayer;
+        Group(Roster);
+        var alpha = Add("Альфа", 0x100, Spot, quest: false);
+        var beta = Add("Бета", 0x200, Spot, quest: false);
+        (alpha.World.QuestsDone, alpha.World.AvailableQuests) = ([new QuestDone(1203, false)], [KillMoths() with { GiverNpc = Elder }]);
+        (beta.World.QuestsDone, beta.World.AvailableQuests) = ([], [Prologue()]);
+        beta.Actions.QuestCheckAnswers[1204] = 15;
+        for (var i = 0; i < 12; i++)
+            Round(byPlayer ? 0.25 : 1);
+
+        if (byPlayer)
+        {
+            Assert.Equal((QuestStepKind.Take, 1203), (_team.Current("1")!.Step.Kind, _team.Current("1")!.Step.Quest));
+            return;
+        }
+        Assert.Empty(queue.State.Rows);
+        Assert.Contains(queue.Gathered!.Skipped, s => s.Id == 1204 && s.Why == "раньше другой раздел: Бета — «Пролог», раздел «Ежедневные» — добавьте сами");
+        Assert.StartsWith("Очередь пуста. Собрать нечего", _team.Stopped("1"));
+    }
+
     // Ежедневное не ставит и группа — даже взятое: собрать нечего, стоп с названием категории
     [Fact]
     public void Queue_Group_AutoGather_OtherCategory_IsNotGathered()
@@ -1446,7 +1476,7 @@ public partial class QuestBehaviorTeamTests
             Round(1);
 
         Assert.Empty(queue.State.Rows);
-        Assert.Equal("Очередь пуста. Собрать нечего; не взяты: категория «Ежедневные» — добавьте сами — 1", _team.Stopped("1"));
+        Assert.Equal("Очередь пуста. Собрать нечего; не взяты: другие разделы (добавьте сами): «Ежедневные» — 1", _team.Stopped("1"));
     }
 
     // Повторяемое, которое выполняется при взятии, автосбор группы не ставит — покупали бы по кругу
