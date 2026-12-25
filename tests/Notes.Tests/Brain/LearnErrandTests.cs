@@ -371,6 +371,41 @@ public sealed class LearnErrandTests
         Assert.Equal(4, Learned.Length);
     }
 
+    private void LearnOnly(int skill, int max)
+    {
+        _needs.Clear();
+        for (var l = 1; l <= max + 4; l++)
+            _needs[(skill, l)] = new(1, 10, 100, 0);
+        _settings.Develop.SkillLimits.Add(new SkillLimit { Skill = skill, MaxLevel = max });
+        _teachers.RemoveAt(1);
+    }
+
+    private string Log => string.Join("\n", _log.Select(e => e.Message));
+
+    // Сервер завис посреди учёбы: разговор кончился молчанием, начат новый — и тут пришёл старый ответ. Второй просьбы (уровень выше
+    // «Ограничений») нет
+    [Fact]
+    public void LateAnswer_AfterSilentDeal_NotAskedTwice()
+    {
+        LearnOnly(Roar, 1);
+        _refuse.Add(Roar);
+        for (var i = 0; i < 60 && Learned.Length == 0; i++)
+            Tick();
+        _silent = true;
+        for (var i = 0; i < 400 && !Log.Contains("окно NPC не открылось"); i++)
+            Tick();
+        Tick(60);
+        var hellos = _actions.Calls.Count(c => c == "npc-hello");
+        for (var i = 0; i < 60 && _actions.Calls.Count(c => c == "npc-hello") == hellos; i++)
+            Tick();
+        _refuse.Clear();
+        _silent = false;
+        Learn(Roar);
+        _world.NpcDialogOpen = true;
+        Tick(60);
+        Assert.Equal((1, 1), (_world.Skills.Single(x => x.Id == Roar).Level, Learned.Length));
+    }
+
     [Theory]
     [InlineData(23, 5, false, 25)]
     [InlineData(25, 5, true, 30)]
