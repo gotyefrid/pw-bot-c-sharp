@@ -52,7 +52,7 @@ public sealed class PageServer : IDisposable
     /// <param name="command">Выполнить команду страницы — обработчик того же вида, что у <see cref="ControlServer"/>: результат или
     /// <see cref="ControlException"/> с текстом для страницы.</param>
     /// <param name="allowed">Какие команды (поле <c>command</c>) страница может слать; остальные — отказ, обработчик не зовётся (даже с ключом:
-    /// «старт», «стоп» и игровые команды агента через страницу не пройдут).</param>
+    /// команды канала и игровые команды агента через страницу не пройдут).</param>
     public PageServer(string page, Func<JObject> state, Func<JObject, JToken?> command, IEnumerable<string> allowed, ILogger log)
         : this(page, _ => state(), command, allowed, log)
     {

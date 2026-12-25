@@ -2,10 +2,12 @@
 using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json.Linq;
+using Notes.Core.Brain;
 using Notes.Core.Brain.Follow;
 using Notes.Core.Brain.Group;
 using Notes.Core.Brain.Team;
 using Notes.Core.Control;
+using Notes.Core.Settings;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
@@ -28,12 +30,14 @@ public class GroupServiceTests
         public List<string> Started { get; } = [];
         public List<string> Stopped { get; } = [];
         public List<string> Idle { get; } = [];
+        public List<string> Quests { get; } = [];
         public List<string> Logs { get; } = [];
         public string? StartProblem { get; set; }
         public IReadOnlyList<GroupTabInfo> Tabs => TabList;
         public WorldState? Snapshot(string nick) => Worlds.TryGetValue(nick, out var w) ? w : null;
         public string? Start(string nick) { Started.Add(nick); return StartProblem; }
         public void Stop(string nick) => Stopped.Add(nick);
+        public void ToQuests(string nick) => Quests.Add(nick);
         public void LeaveIdle(string nick) => Idle.Add(nick);
         public void Log(string? nick, string text) => Logs.Add($"{nick}: {text}");
     }
@@ -374,6 +378,108 @@ public class GroupServiceTests
         Assert.Contains("меняет только группу своего персонажа", Assert.Throws<ControlException>(() => _service.Run(R(GroupDo.Remove, nick: "Альфа"), "Страница заданий", pageNick: "Йота")).Message);
         Assert.Contains("меняет только группу своего персонажа", Assert.Throws<ControlException>(() => _service.Run(R(GroupDo.Leader, nick: "Бета"), "Страница заданий", pageNick: "Нет такого")).Message);
         Assert.Equal(["Бета", "Альфа", "Гамма"], _book.ById(1)!.Members);
+    }
+
+    // ── «Старт» и «Стоп» страницы заданий ──
+
+    private JObject Press(string what, string @for, string? who = null)
+        => _service.PageRun(new JObject { ["do"] = what, ["for"] = @for, ["who"] = who });
+
+    [Fact]
+    public void Page_start_and_stop_of_one_character_touch_only_him()
+    {
+        var state = _service.PageRunState("nick:Альфа", null);
+        Assert.Equal(("Альфа", true, false), ((string?)state["who"], (bool)state["canStart"]!, (bool)state["canStop"]!));
+
+        Assert.Equal("Запущены: Альфа", (string?)Press("start", "nick:Альфа")["done"]);
+        Assert.Equal(["Альфа"], _host.Started);
+        Assert.Empty(_host.Quests);
+
+        // Второе нажатие: уже работает — не запускаем ещё раз
+        _host.TabList[0] = _host.TabList[0] with { Running = true };
+        var again = Press("start", "nick:Альфа");
+        Assert.Equal(("Уже работают: Альфа", false), ((string?)again["done"], (bool)again["bad"]!));
+        Assert.Equal(["Альфа"], _host.Started);
+
+        Press("stop", "nick:Альфа");
+        _host.TabList[0] = _host.TabList[0] with { Running = false, Stopping = true };
+        Assert.Equal("Никто не работает", (string?)Press("stop", "nick:Альфа")["done"]);
+        Assert.Equal(["Альфа"], _host.Stopped);
+        var early = Press("start", "nick:Альфа");
+        Assert.True((bool)early["bad"]!);
+        Assert.Contains("ещё останавливается", (string?)early["done"]);
+        Assert.Equal(["Альфа"], _host.Started);
+    }
+
+    // Работают не все: доступны обе кнопки, «Старт» запускает остальных, причина — у каждого своя
+    [Fact]
+    public void Page_start_of_group_runs_the_rest_and_says_why_others_did_not()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета", "Гамма", "Дельта"]), "т");
+        _host.TabList[0] = _host.TabList[0] with { Running = true };
+        _host.TabList[2] = _host.TabList[2] with { InWorld = false };
+        _host.TabList[3] = _host.TabList[3] with { Connected = false, State = "Остановлен: очередь пуста" };
+
+        var state = _service.PageRunState("group:1", null);
+        Assert.Null((string?)state["who"]);
+        Assert.Equal((1, true, true), ((int)state["running"]!, (bool)state["canStart"]!, (bool)state["canStop"]!));
+        Assert.Equal(["работает", "остановлен", "остановлен · персонаж не в мире", "остановлен: очередь пуста · клиент не подключён"],
+            state["members"]!.Select(m => (string)m["text"]!));
+
+        var reply = Press("start", "group:1");
+        Assert.Equal(["Бета"], _host.Started);
+        Assert.True((bool)reply["bad"]!);
+        Assert.Equal("Запущены: Бета; уже работают: Альфа; не запущены: Гамма (персонаж не в мире), Дельта (клиент не подключён)", (string?)reply["done"]);
+
+        Press("stop", "group:1");
+        Assert.Equal(["Альфа"], _host.Stopped);
+    }
+
+    [Fact]
+    public void Page_buttons_for_chosen_member_touch_only_him()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета"]), "т");
+
+        Assert.Equal("Бета", (string?)_service.PageRunState("group:1", "Бета")["who"]);
+        Press("start", "group:1", "Бета");
+        Assert.Equal(["Бета"], _host.Started);
+
+        // Чужой участник и персонаж, которого тем временем взяли в группу, — отказ, никого не запускаем
+        Assert.Throws<ControlException>(() => Press("start", "group:1", "Гамма"));
+        Assert.Contains("теперь в группе", Assert.Throws<ControlException>(() => Press("start", "nick:Альфа")).Message);
+        Assert.Throws<ControlException>(() => Press("restart", "group:1"));
+        Assert.Equal(["Бета"], _host.Started);
+    }
+
+    // Другой режим: стоит — предупреждаем и переключаем на «Выполнение квестов»; работает — не трогаем и говорим, в каком
+    [Fact]
+    public void Page_start_switches_idle_bot_to_quests_and_leaves_running_one_alone()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета"]), "т");
+        _host.TabList[0] = _host.TabList[0] with { Mode = BotMode.FarmMobs };
+        _host.TabList[1] = _host.TabList[1] with { Mode = BotMode.FarmMobs, Running = true };
+        var farm = BotModes.Title(BotMode.FarmMobs);
+
+        var state = _service.PageRunState("group:1", null);
+        Assert.Equal($"«Старт» переключит режим на «Выполнение квестов»: Альфа (сейчас «{farm}»)", (string?)state["hint"]);
+        Assert.Equal($"работает в режиме «{farm}»", (string?)state["members"]![1]!["text"]);
+
+        var reply = Press("start", "group:1");
+        Assert.Equal(["Альфа"], _host.Quests);
+        Assert.Equal(["Альфа"], _host.Started);
+        Assert.Equal($"Запущены: Альфа; уже работают: Бета (режим «{farm}»)", (string?)reply["done"]);
+    }
+
+    [Fact]
+    public void Page_start_tells_why_the_bot_did_not_start()
+    {
+        _host.StartProblem = "бот не может управлять этим клиентом";
+
+        var reply = Press("start", "nick:Альфа");
+
+        Assert.True((bool)reply["bad"]!);
+        Assert.Equal("Не запущены: Альфа (бот не может управлять этим клиентом)", (string?)reply["done"]);
+        Assert.Contains("вкладка закрыта", (string?)Press("start", "nick:Нет такого")["done"]);
     }
 
     // Страница группы показывает любого участника своей группы (ник — как в книге), чужого — нет

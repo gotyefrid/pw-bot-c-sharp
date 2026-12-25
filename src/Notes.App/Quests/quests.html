@@ -198,6 +198,10 @@
   .crown{color:var(--warn)}
   .pill.wait{background:#EEF1FE;color:var(--accent)}
   .pill.red{background:#FDECEC;color:var(--bad)}
+  .runbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+  .btn.go{background:var(--accent);color:#fff}
+  .btn.go:hover:not(:disabled){background:var(--accent-hover)}
+  .runbar .btn:disabled{opacity:.45;cursor:default}
   .banner{border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:12.5px;font-weight:600;background:#EEF1FE;color:var(--accent)}
   .roles{margin-top:12px;border:1px solid var(--border);border-radius:8px;overflow:hidden}
   .rrow{display:grid;grid-template-columns:120px 150px minmax(0,1fr) 80px;gap:10px;align-items:center;padding:8px 11px;
@@ -380,6 +384,14 @@
 
   <!-- Полоска участников группы: «Вся группа» — общий шаг и задания всех; участник — его личные задания -->
   <div class="strip" id="strip" hidden></div>
+  <!-- Старт и стоп выбранного: персонажа или всей группы -->
+  <div class="runbar" id="runbar" hidden>
+    <button class="btn go" type="button" id="runStart">Старт</button>
+    <button class="btn" type="button" id="runStop">Стоп</button>
+    <span class="pill" id="runPill"></span>
+    <span class="small" id="runWhy"></span>
+    <span class="muted small" id="runHint"></span>
+  </div>
   <div class="banner" id="whoBanner" hidden></div>
 
   <div class="card charbar" id="charbar">
@@ -726,7 +738,7 @@
   </section>
 
   <div class="muted" style="font-size:11.5px;margin-top:16px">
-    Страница живёт на этом компьютере (localhost). Кнопки меняют очередь бота и его настройки («не брать»).
+    Страница живёт на этом компьютере (localhost). Кнопки запускают и останавливают бота, меняют его очередь и настройки («не брать»).
     Очередь персонажа живёт, пока открыто окно бота, очередь группы сохраняется и после перезапуска.
   </div>
 
@@ -865,7 +877,7 @@
           body: JSON.stringify(Object.assign({ command: command || "quest_rule", for: state.for }, !command && state.who ? { who: state.who } : {}, body)),
         });
         const j = await r.json().catch(() => ({ ok: false, error: "HTTP " + r.status }));
-        showMsg(j.ok ? (j.result && j.result.done) || "Готово" : (j.error || "HTTP " + r.status), !j.ok);
+        showMsg(j.ok ? (j.result && j.result.done) || "Готово" : (j.error || "HTTP " + r.status), !j.ok || !!(j.result && j.result.bad));
         // Не вышло — страницу сразу по состоянию бота: строка, перетащенная мышью, не остаётся на месте, куда она не встала
         if (!j.ok) state.key = null;
         await tick();
@@ -1741,6 +1753,39 @@
       });
     }
 
+    // «Старт» и «Стоп»: кого касаются, решает бот (run.for, run.who) — команда уходит именно тем, кто подписан на кнопках
+    function renderRun(s) {
+      const r = s.run;
+      show("runbar", !!r);
+      if (!r) return;
+      const group = !r.who, idle = state.running || state.offline;
+      setText("runStart", group ? "Старт группы" : "Старт");
+      setText("runStop", group ? "Стоп группы" : "Стоп");
+      $("runStart").disabled = idle || !r.canStart;
+      $("runStop").disabled = idle || !r.canStop;
+      const whom = group ? "все персонажи группы: " + r.members.map(m => m.nick).join(", ") : r.who;
+      $("runStart").title = "Запустить «Выполнение квестов» — " + whom + (r.hint ? ". " + r.hint : "");
+      $("runStop").title = "Остановить бота — " + whom;
+      $("runPill").className = "pill " + (r.running ? "run" : "stop");
+      setText("runPill", !group ? r.members[0].text : r.running ? "работают " + r.running + " из " + r.members.length : "остановлены");
+      setText("runWhy", group ? r.members.filter(m => !m.plain).map(m => m.nick + ": " + m.text).join("; ") : "");
+      setText("runHint", r.hint);
+    }
+    async function run(what) {
+      const r = state.data && state.data.run;
+      if (!r || state.running) return;
+      state.running = true;
+      renderRun(state.data);
+      try {
+        await send({ do: what, for: r.for, who: r.for.indexOf("group:") === 0 ? r.who : null }, null, "quest_run");
+      } finally {
+        state.running = false;
+        renderRun(state.data);
+      }
+    }
+    $("runStart").addEventListener("click", () => run("start"));
+    $("runStop").addEventListener("click", () => run("stop"));
+
     function renderStrip(s) {
       if (groupOf(s)) state.lastGroup = groupOf(s);
       else if (!state.who) state.lastGroup = null;
@@ -1754,7 +1799,7 @@
       if (!g) return;
       if (state.who) setText("whoBanner", "Показаны задания: " + state.who + " — его журнал, его награда по классу, его отложенные. Кнопки правил действуют только на него.");
       else if (idle) setText("whoBanner", "Общего шага нет: в «Выполнении квестов» работает меньше двух участников. Показаны задания "
-        + (((s.character || {}).name) || "лидера") + "; общий шаг появится после «Старт группы» (меню персонажа в окне бота).");
+        + (((s.character || {}).name) || "лидера") + "; общий шаг появится после «Старт группы».");
       box.appendChild(el("span", "gmark", String(g.id)));
       const all = el("button", "mem" + (state.who ? "" : " on"), "Вся группа");
       all.type = "button";
@@ -2135,6 +2180,7 @@
       state.data = s;
       renderPick(s);
       renderStrip(s);
+      renderRun(s);
       const team = groupMode(s);
       const g = groupOf(s);
       show("charbar", !team);

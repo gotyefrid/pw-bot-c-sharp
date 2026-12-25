@@ -274,6 +274,24 @@ public class PageServerTests : IDisposable
         Assert.Equal(2, _states);
     }
 
+    // «Старт» и «Стоп» страницы: с ключом — да; чужой сайт (без ключа, с чужим, по чужому имени хоста) — нет, обработчик не зовётся
+    [Fact]
+    public void Run_command_needs_the_key_and_local_host_name()
+    {
+        const string start = """{ "command": "quest_run", "do": "start", "for": "group:1" }""";
+
+        Assert.Equal(403, Send("POST", "command", null, start).Status);
+        Assert.Equal(403, Command(start, "чужой".GetHashCode().ToString()).Status);
+        Assert.Equal(405, Send("GET", "command", _token).Status);
+        var foreign = (HttpWebRequest)WebRequest.Create(_server.Url);
+        foreign.Host = "example.com:" + _server.Port;
+        Assert.Equal(HttpStatusCode.BadRequest, ((HttpWebResponse)Assert.Throws<WebException>(() => foreign.GetResponse()).Response!).StatusCode);
+        Assert.Empty(_commands);
+
+        Assert.Equal(200, Command(start).Status);
+        Assert.Equal("quest_run", (string?)Assert.Single(_commands)["command"]);
+    }
+
     // Очередь заданий — команда страницы
     [Fact]
     public void Queue_command_reaches_handler()

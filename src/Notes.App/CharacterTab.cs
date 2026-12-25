@@ -1836,6 +1836,9 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
     private WorldState? _lastWorld;
 
+    /// <summary>Мир персонажа читается (вошёл в игру).</summary>
+    internal bool InWorld => _lastWorld is not null;
+
     public sealed record ModeChoice(BotMode Mode, string Title);
 
     /// <summary>

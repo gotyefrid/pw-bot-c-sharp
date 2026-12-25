@@ -97,6 +97,8 @@ internal static class QuestCommands
     public static JToken? Page(GroupService groups, IEnumerable<CharacterTab> tabs, JObject request)
         => ControlCommands.OnUi(() =>
         {
+            if ((string?)request["command"] == QuestPageFor.RunCommand)
+                return groups.PageRun(request);
             var (nick, _) = QuestPageFor.Tab(groups, request["for"]?.Type == JTokenType.String ? (string?)request["for"] : null);
             // Настройки группы — без вкладки и клиента: от них не зависят
             if ((string?)request["command"] == GroupCommand.Name)

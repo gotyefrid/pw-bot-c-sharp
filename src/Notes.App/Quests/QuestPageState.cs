@@ -80,11 +80,26 @@ internal static class QuestPageState
                 : NoTab(groups, pick.Nick!);
             view["for"] = pick.For;
             view["choices"] = pick.Choices;
+            if (pick.Problem is null)
+                view["run"] = RunState(groups, pick.For, who);
             return view;
         }
         catch (Exception e)
         {
             return Problem(e is ControlException ? e.Message : $"Не удалось собрать состояние: {e.Message}");
+        }
+    }
+
+    // Кнопки «Старт» и «Стоп»; выбранного участника в группе уже нет — null
+    private static JObject? RunState(GroupService groups, string? @for, string? who)
+    {
+        try
+        {
+            return ControlCommands.OnUi(() => groups.PageRunState(@for, who));
+        }
+        catch (ControlException)
+        {
+            return null;
         }
     }
 

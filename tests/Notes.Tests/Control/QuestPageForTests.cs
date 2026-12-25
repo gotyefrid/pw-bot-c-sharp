@@ -19,6 +19,7 @@ public class QuestPageForTests
         public WorldState? Snapshot(string nick) => null;
         public string? Start(string nick) => null;
         public void Stop(string nick) { }
+        public void ToQuests(string nick) { }
         public void LeaveIdle(string nick) { }
         public void Log(string? nick, string text) { }
     }
