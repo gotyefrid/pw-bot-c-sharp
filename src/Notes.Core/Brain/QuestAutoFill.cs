@@ -67,9 +67,10 @@ public sealed record QuestGather(DateTime At, int Added, IReadOnlyList<QuestSkip
 /// </summary>
 public static class QuestAutoFill
 {
-    // Разделы окна «Задания», которые ставит автосбор, — как их пишут клиенты: Comeback — «Престиж», «Главная линия» и «Основные», PW Classic —
-    // «Уважение», «Оснв.» и «Основные». Новый раздел — дописать только здесь: подсказки страницы и MCP берут список отсюда
-    private static readonly string[] Sections = ["Престиж", "Уважение", "Главная линия", "Основные", "Оснв."];
+    // Разделы окна «Задания», которые ставит автосбор, — как их пишут клиенты: Comeback — «Престиж» и «Основные», PW Classic —
+    // «Уважение», «Оснв.» и «Основные». Новый раздел — дописать только здесь: подсказки страницы и MCP берут список отсюда.
+    // «Главной линии» здесь нет намеренно: на Comeback 1.3.6 в ней праздничные задания
+    private static readonly string[] Sections = ["Престиж", "Уважение", "Основные", "Оснв."];
 
     /// <summary>Разделы автосбора для подсказок: «Престиж», «Уважение»…</summary>
     public static string SectionsText => string.Join(", ", Sections.Select(s => $"«{s}»"));

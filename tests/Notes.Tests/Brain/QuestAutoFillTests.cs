@@ -178,11 +178,11 @@ public class QuestAutoFillTests
             id => $"З{id}" == elsewhere ? new QuestWhere("Нора", false) : QuestWhere.World, rows, chains, new HashSet<int>(taken.Concat(done ?? []))));
     }
 
-    // Только «Престиж» («Уважение»), «Главная линия» и «Основные» («Оснв.») — и взятое, и то, что можно взять; остальное — с названием раздела
+    // Только «Престиж» («Уважение») и «Основные» («Оснв.») — и взятое, и то, что можно взять; остальное — с названием раздела
     [Theory]
     [InlineData("Престиж", null)]
     [InlineData("Уважение", null)]
-    [InlineData("Главная линия", null)]
+    [InlineData("Главная линия", "раздел «Главная линия» — добавьте сами")]
     [InlineData("Основные", null)]
     [InlineData("Оснв.", null)]
     [InlineData("Ежедневные", "раздел «Ежедневные» — добавьте сами")]

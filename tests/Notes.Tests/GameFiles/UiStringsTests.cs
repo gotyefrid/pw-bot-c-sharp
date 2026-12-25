@@ -84,7 +84,7 @@ public class UiStringsTests
         Assert.Equal(new QuestCategory(102, "Главная линия", "#FF96FF"), Named(102));
         Assert.Equal(new QuestCategory(107, "Функции", "#78FF78"), Named(107));
         // Автосбор знает эти разделы по названию из файлов клиента — остальные не ставит
-        Assert.Equal([101, 102, 103], Enumerable.Range(100, 11).Where(id => Notes.Core.Brain.QuestAutoFill.SectionWhy(
+        Assert.Equal([101, 103], Enumerable.Range(100, 11).Where(id => Notes.Core.Brain.QuestAutoFill.SectionWhy(
             new QuestCard(new QuestInfo(1, "", 0, 0, 0, [], [])) { Category = Named(id) }) is null));
         Assert.Equal(new QuestCategory(108, "Сюжет", "#FF0000"), Named(108));
         // Разделов 0…9 на Comeback нет: 0 — неизвестный номер
