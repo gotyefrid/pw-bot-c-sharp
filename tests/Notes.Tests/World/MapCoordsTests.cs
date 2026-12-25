@@ -5,7 +5,7 @@ namespace Notes.Tests.World;
 
 public class MapCoordsTests
 {
-    // Флай на PW Classic: снимок из памяти и миникарта в тот же момент
+    // Персонаж на PW Classic: снимок из памяти и миникарта в тот же момент
     [Fact]
     public void MatchesMinimapInGame()
     {

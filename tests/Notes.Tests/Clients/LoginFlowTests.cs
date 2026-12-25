@@ -24,7 +24,7 @@ public class LoginFlowTests
             GameFunctions.DialogCommand,
         ];
 
-    private LoginResult Enter(string nick = "Флай", string password = "secret", CancellationToken token = default)
+    private LoginResult Enter(string nick = "Лютик", string password = "secret", CancellationToken token = default)
         => Flow().Enter("login", password, nick, null, token);
 
     [Fact]
@@ -35,10 +35,10 @@ public class LoginFlowTests
         var result = Enter();
 
         Assert.Equal(LoginOutcome.InWorld, result.Outcome);
-        Assert.Equal("Флай", result.Nick);
-        Assert.Equal("Флай", _client.Host);
+        Assert.Equal("Лютик", result.Nick);
+        Assert.Equal("Лютик", _client.Host);
         Assert.Equal("secret", _client.TypedPassword);
-        // Флай — второй: одна стрелка вниз
+        // Лютик — второй: одна стрелка вниз
         Assert.Contains("↓", _client.Input.SkipWhile(i => i != "Enter").Skip(1).First());
     }
 
@@ -197,7 +197,7 @@ public class LoginFlowTests
         var result = Enter(nick: "Чужой");
 
         Assert.Equal(LoginOutcome.NoCharacter, result.Outcome);
-        Assert.Contains("Купец, Флай", result.Text);
+        Assert.Contains("Купец, Лютик", result.Text);
     }
 
     [Fact]
@@ -221,7 +221,7 @@ public class LoginFlowTests
         var waits = new List<string>();
 
         // Сервер вернулся к концу первой паузы
-        var run = runner.Run("login", "secret", "Флай", text =>
+        var run = runner.Run("login", "secret", "Лютик", text =>
         {
             waits.Add(text);
             if (text.Contains("ещё раз через"))
@@ -249,7 +249,7 @@ public class LoginFlowTests
             return launches.Last();
         }, closed.Add);
 
-        var run = runner.Run("login", "secret", "Флай");
+        var run = runner.Run("login", "secret", "Лютик");
 
         Assert.True(run.Result.Ok);
         Assert.Equal([100, 101], launches);
@@ -261,10 +261,10 @@ public class LoginFlowTests
     public void RunnerStopsOnWrongPasswordAndAfterLastAttempt()
     {
         var runner = Runner(() => 1, _ => { });
-        Assert.Equal(1, runner.Run("login", "wrong", "Флай").Attempts);
+        Assert.Equal(1, runner.Run("login", "wrong", "Лютик").Attempts);
 
         _client.ServerDown = true;
-        var run = runner.Run("login", "secret", "Флай");
+        var run = runner.Run("login", "secret", "Лютик");
         Assert.Equal(LoginOutcome.NoServer, run.Result.Outcome);
         Assert.Equal(4, run.Attempts);
         Assert.Contains("попыток: 4", run.Result.Text);
@@ -277,7 +277,7 @@ public class LoginFlowTests
         var runner = Runner(() => throw new InvalidOperationException("запускать не надо"),
             _ => throw new InvalidOperationException("чужой клиент не закрываем"));
 
-        var run = runner.Run("login", "secret", "Флай", running: 77);
+        var run = runner.Run("login", "secret", "Лютик", running: 77);
 
         Assert.Equal(LoginOutcome.Stuck, run.Result.Outcome);
         Assert.Equal(77, run.Pid);

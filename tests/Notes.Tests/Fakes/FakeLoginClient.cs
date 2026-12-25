@@ -28,7 +28,7 @@ public sealed class FakeLoginClient : ILoginScreen, ILoginKeys, ILoginClock, ILo
 
     public string Login { get; set; } = "login";
     public string Password { get; set; } = "secret";
-    public List<string> Roles { get; } = ["Купец", "Флай"];
+    public List<string> Roles { get; } = ["Купец", "Лютик"];
 
     /// <summary>Экран логина появится в это время (до него — загрузка).</summary>
     public DateTime LoginScreenAt { get; set; }
