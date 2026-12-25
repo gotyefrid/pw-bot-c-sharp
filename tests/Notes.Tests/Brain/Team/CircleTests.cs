@@ -654,4 +654,27 @@ public class CircleTests
         Assert.True(_heroes.All(h => h.Item == Token), Dump());
         Assert.Empty(_queue.State.Rows);
     }
+
+    // Один выбыл, пока другой ждёт выбора награды: строка не застревает, выбрали — награда сдана без «Повторить» и «Старт»
+    [Fact]
+    public void Group_OneOut_WhileOtherChooses()
+    {
+        _choice = true;
+        var alpha = Add("Альфа", 75, Tome(28));
+        alpha.Done.Add(8397);
+        alpha.Refused.Add(8347 + 28);
+        var beta = Add("Бета", 95, House);
+        beta.Done.Add(8397);
+        Group();
+        Row(8397);
+        Run(ticks: 3000);
+        Assert.Empty(_queue.Stuck);
+
+        _queue.Choose(Chain.RewardPick("Бета", 95, [], Card)! with { Id = 47435 }, i => $"{i}");
+        Run(ticks: 3000);
+
+        Assert.True(beta.Item == Token, Dump());
+        // Больше делать некому — теперь застряла
+        Assert.Contains("том 28", _queue.Stuck[8397].Why);
+    }
 }

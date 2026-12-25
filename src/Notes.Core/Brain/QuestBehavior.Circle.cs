@@ -92,8 +92,8 @@ public sealed partial class QuestBehavior
         {
             Run(false, $"{w.Host.Name}: {gone} — остальные доделают без него");
             _circleAside = ("stuck", "не может", gone);
-            // Делать больше некому — «Повторить» у всех
-            if (GroupCircles(c, group).Count == 0)
+            // Делать больше некому — «Повторить» у всех; ждущий выбора награды ещё доделает
+            if (GroupCircles(c, group).Count == 0 && !GroupChooses(c, group))
                 Stuck(c, quest.Common, gone, forever: true, queue: queue, group: group);
             return true;
         }
@@ -182,6 +182,11 @@ public sealed partial class QuestBehavior
             : _groups.Members(group).Where(m => !string.Equals(m.Nick, c.World.Host.Name, StringComparison.OrdinalIgnoreCase))
                 .Select(m => (m.Nick, Circle: _team.Last(m.Nick)?.Circle)).Where(m => m.Circle is not null)
                 .Select(m => (m.Nick, m.Circle!.Value.Stage, m.Circle.Value.Round)).ToList();
+
+    // Кто-то ещё с наградой на руках ждёт выбора игрока: его круг — не в счёт (Circle — null), а строка — его
+    private bool GroupChooses(BrainContext c, string group)
+        => _groups?.Members(group).Any(m => !string.Equals(m.Nick, c.World.Host.Name, StringComparison.OrdinalIgnoreCase)
+            && _team?.Last(m.Nick) is { } f && (f.Choices.Count > 0 || f.Steps.Any(s => s.Apart))) == true;
 
     // Мой шаг круга — на табло: он один и тот же у всех, кто его делает
     private QuestFacts CircleFacts(QuestFacts facts)
