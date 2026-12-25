@@ -16,6 +16,10 @@ public sealed record ShopGood(int Page, string? PageTitle, int Slot, int Index, 
 {
     public int? Price { get; init; }
     public GearInfo? Gear { get; init; }
+    /// <summary>Сколько сервер возьмёт за штуку, по справочнику (лавку открывать не нужно); null — цену этого вида вещей не знаем.</summary>
+    public int? Cost { get; init; }
+    /// <summary>Кроме монет нужен вклад гильдии или репутация.</summary>
+    public bool NeedsMore { get; init; }
     /// <summary>Что лечит, если это банка (<see cref="PotionOffsets.Kind"/>).</summary>
     public PotionInfo? Potion { get; init; }
 }
@@ -262,15 +266,42 @@ public sealed class ShopReader(IMemory memory, GameRoots roots, ProfileData prof
             var at = record + s.Pages + page * s.PageSize;
             var block = MemoryBlock.Read(memory, at, (int)(s.Goods + count * s.GoodSize));
             var title = Text(block, s.PageTitle, 16);
+            var pageNeeds = s.PageNeeds != 0 && Enumerable.Range(0, 3).Any(i => block.Int32(s.PageNeeds + (uint)i * 4) != 0);
             for (uint slot = 0; slot < count; slot++)
             {
                 var tid = block.UInt32(s.Goods + slot * s.GoodSize);
                 if (tid == 0)
                     continue;
-                goods.Add(new ShopGood((int)page, title, (int)slot, (int)(page * count + slot), tid, Name(tid)) { Gear = Gear(tid), Potion = Potion(tid) });
+                goods.Add(new ShopGood((int)page, title, (int)slot, (int)(page * count + slot), tid, Name(tid))
+                {
+                    Gear = Gear(tid), Potion = Potion(tid), Cost = Cost(tid),
+                    NeedsMore = pageNeeds || s.GoodNeeds != 0 && (block.Int32(s.Goods + slot * s.GoodSize + s.GoodNeeds) | block.Int32(s.Goods + slot * s.GoodSize + s.GoodNeeds + 4)) != 0,
+                });
             }
         }
         return goods;
+    }
+
+    // Цена покупки по справочнику: у экипировки — её поле, у остальных видов — своё (ShopOffsets.ItemPrices)
+    private int? Cost(uint tid)
+    {
+        var price = Wearable(tid)?.ShopPrice ?? 0;
+        if (price <= 0 && _records.Find(tid, out var kind) is { } record && profile.Shop.ItemPrices.TryGetValue((int)kind, out var at) && at != 0)
+            price = memory.ReadInt32(record + at);
+        return price > 0 ? Brain.Quests.QuestGoods.Charge(price) : null;
+    }
+
+    /// <summary>Запись <paramref name="tid"/> — NPC (вид — <see cref="TurnInOffsets.NpcKind"/>).</summary>
+    public bool IsNpc(int tid)
+    {
+        try
+        {
+            return tid > 0 && profile.TurnIn.NpcKind != 0 && _records.Find((uint)tid, out var kind) is not null && kind == profile.TurnIn.NpcKind;
+        }
+        catch (MemoryAccessException)
+        {
+            return false;
+        }
     }
 
     // Цены с открытой лавки: место товара → цена штуки; null — лавка не открыта или в ней товары другого NPC

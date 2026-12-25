@@ -360,6 +360,12 @@ public sealed class ShopOffsets
     public uint GoodSize { get; init; }
     public uint HostPacks { get; init; }
     public uint ItemBuyPrice { get; init; }
+    /// <summary>В заголовке вкладки — три числа подряд: какой вклад гильдии и репутация нужны, чтобы покупать с неё; 0 — таких лавок нет.</summary>
+    public uint PageNeeds { get; init; }
+    /// <summary>У товара за tid — два числа подряд: сколько вклада он стоит, кроме монет; 0 — таких лавок нет.</summary>
+    public uint GoodNeeds { get; init; }
+    /// <summary>Цена покупки в справочнике по виду записи вещи (кроме экипировки — она в <see cref="GearOffsets"/>); вида нет — цену не знаем.</summary>
+    public Dictionary<int, uint> ItemPrices { get; init; } = new();
     /// <summary>1 — сервер покупает из сумки (лавка кнопкой сумки, вдали от NPC): проверено в игре; 0 — продаём у торговца.</summary>
     public uint SellFromBag { get; init; }
     /// <summary>1 — сервер продаёт из сумки (банки, лавка кнопкой сумки): проверено в игре; 0 — покупаем у торговца.</summary>

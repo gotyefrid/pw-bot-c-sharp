@@ -155,7 +155,7 @@ public sealed partial class ClientConnection
         var shops = Catalog().Shops;
         lock (_guideGate)
         {
-            if (_vendors is null && world.Npcs.FirstOrDefault(n => n.Kind == NpcKind.Npc && n.Tid > 0)?.Tid is { } sample)
+            if (_vendors is null && (world.Npcs.FirstOrDefault(n => n.Kind == NpcKind.Npc && n.Tid > 0)?.Tid ?? guide.Tids.FirstOrDefault(shops.IsNpc)) is > 0 and var sample)
             {
                 var all = new List<Vendor>();
                 foreach (var tid in guide.Tids)
