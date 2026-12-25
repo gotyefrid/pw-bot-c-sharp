@@ -136,6 +136,8 @@ internal static class Program
                     return WithClient(rest, (profile, game) => UiCommands.Run(profile, game, rest));
                 case "speed":
                     return WithClient(rest, (profile, game) => SpeedCommand.Run(profile, game, rest));
+                case "teachers":
+                    return WithClient(rest, (profile, game) => TeachersCommand.Run(profile, game, rest));
                 case "maps":
                     return WithClient(rest, (profile, game) => MapsCommand.Run(profile, game, rest));
                 case "sight":
@@ -196,7 +198,7 @@ internal static class Program
         Console.WriteLine("  shop [имя]  лавка торговца: вкладки, товары с ценой; оружие и броня — лучше ли надетого; без имени — все торговцы рядом");
         Console.WriteLine("  elem НОМЕР [0xОТ 0xДО]  запись справочника игры по номеру (tid вещи, NPC, услуги): вид, размер, числа");
         Console.WriteLine("  elems ВИД  все записи справочника этого вида (как «вид» у elem): номер и название");
-        Console.WriteLine(MapsCommand.Usage);
+        Console.WriteLine(TeachersCommand.Usage + "\n" + MapsCommand.Usage);
         Console.WriteLine("  statfloor [КЛАСС]  очки «под вещи»: по уровням требования вещей класса, что вложит бот, влезает ли в очки; какие вещи не в счёт");
         Console.WriteLine("  gear [TID…]  что из сумки и наград заданий лучше надетого у этого перса (по классу), какую награду на выбор взял бы; с TID — из этих вещей");
         Console.WriteLine("  memints 0xАДРЕС [0xОТ 0xДО]  числа по любому адресу, int и float (объект, таблица функций, описание)");

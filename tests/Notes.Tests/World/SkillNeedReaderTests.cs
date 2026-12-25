@@ -67,6 +67,35 @@ public sealed class SkillNeedReaderTests
         Assert.Equal(new SkillNeed(null, null, null, null, 2), reader.Read(Stub, 3));
     }
 
+    // Одноуровневые скиллы и скиллы после возвышения: «mov eax, число; ret 4»
+    [Fact]
+    public void Constant_SameForAnyLevel()
+    {
+        _memory.WriteBytes(Code + 0x20, [0xB8, 89, 0, 0, 0, 0xC2, 0x04, 0x00]);
+        Assert.Equal(89, new SkillNeedReader(_memory, Offsets).Read(Stub, 1)!.Level);
+        // Похоже на константу, но дальше не «ret 4» — не знаем
+        _memory.WriteBytes(Code + 0x20, [0xB8, 89, 0, 0, 0, 0xC3, 0x04, 0x00]);
+        Assert.Null(new SkillNeedReader(_memory, Offsets).Read(Stub, 1)!.Level);
+    }
+
+    // Предыдущие скиллы — пары «номер, уровень»; номер 0 — пустая пара; мусор вместо списка и сервер без смещения — «никаких»
+    [Fact]
+    public void Previous_PairsFromStub()
+    {
+        var offsets = new SkillLearnOffsets { Spirit = 0x4, Level = 0x8, Book = 0x10, Money = 0x14, Previous = 0x42 };
+        const uint pairs = Tables + 0x400;
+        _memory.WriteUInt32(Stub + 0x42, pairs);
+        _memory.WriteUInt32(Stub + 0x46, pairs + 16);
+        _memory.WriteBytes(pairs, [.. new[] { 112, 3, 0, 0 }.SelectMany(BitConverter.GetBytes)]);
+
+        Assert.Equal([(112, 3)], new SkillNeedReader(_memory, offsets).Read(Stub, 1)!.Previous);
+        Assert.Empty(new SkillNeedReader(_memory, Offsets).Read(Stub, 1)!.Previous);
+        _memory.WriteUInt32(Stub + 0x46, pairs + 13);
+        Assert.Empty(new SkillNeedReader(_memory, offsets).Read(Stub, 1)!.Previous);
+        _memory.WriteUInt32(Stub + 0x46, pairs + 0x1000);
+        Assert.Empty(new SkillNeedReader(_memory, offsets).Read(Stub, 1)!.Previous);
+    }
+
     [Fact]
     public void OtherCode_Unknown()
     {

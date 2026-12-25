@@ -1,9 +1,13 @@
 using System.Collections.Generic;
 using System.Linq;
+using Notes.Core.GameFiles;
 using Notes.Core.Memory;
 using Notes.Core.Profiles;
 
 namespace Notes.Core.World;
+
+/// <summary>Учитель скиллов: tid, имя, чему учит и места по картам (номер карты клиента).</summary>
+public sealed record SkillTeacher(int Tid, string Name, IReadOnlyCollection<int> Skills, IReadOnlyList<(int Map, Position At)> Places);
 
 /// <summary>Каким скиллам учит NPC — из справочника игры (<see cref="TeacherOffsets"/>); он не меняется, каждого читаем один раз.</summary>
 public sealed class TeacherReader(IMemory memory, GameRoots roots, ProfileData profile)
@@ -30,5 +34,32 @@ public sealed class TeacherReader(IMemory memory, GameRoots roots, ProfileData p
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// Все учителя справочника мест на всех картах. NPC без имени — служебные (стоят в пустом углу мира и учат всему сразу), без места —
+    /// идти некуда: пропускаем. <paramref name="sameKindAs"/> — tid любого NPC: запись другого вида (моб, вещь) не читаем.
+    /// </summary>
+    public List<SkillTeacher> All(GuidePoints guide, ShopReader names, int sameKindAs)
+    {
+        var all = new List<SkillTeacher>();
+        try
+        {
+            if (profile.Teacher.NpcService == 0 || _records.Find((uint)sameKindAs, out var npcKind) is null)
+                return all;
+            foreach (var tid in guide.AllTids)
+            {
+                if (_records.Find((uint)tid, out var kind) is not { } record || kind != npcKind || Skills(record) is not { Count: > 0 } skills)
+                    continue;
+                var places = guide.Everywhere(tid).SelectMany(m => m.Points.Select(at => (m.Map, at))).ToList();
+                if (places.Count > 0 && names.Name((uint)tid)?.Trim() is { Length: > 0 } name)
+                    all.Add(new SkillTeacher(tid, name, new HashSet<int>(skills), places));
+            }
+        }
+        catch (MemoryAccessException)
+        {
+            all.Clear();
+        }
+        return all;
     }
 }

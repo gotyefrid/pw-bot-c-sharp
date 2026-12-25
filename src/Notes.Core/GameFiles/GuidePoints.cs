@@ -109,6 +109,14 @@ public sealed class GuidePoints
     /// <summary>Все виды (tid), у которых знаем места.</summary>
     public IEnumerable<int> Tids => _points.Keys;
 
+    /// <summary>Все виды (tid) на всех картах.</summary>
+    public IEnumerable<int> AllTids => _maps.Values.SelectMany(m => m.Keys).Distinct();
+
+    /// <summary>Места вида на каждой карте клиента, где он есть (номер карты), без входов на другие карты, где он водится.</summary>
+    public IEnumerable<(int Map, IReadOnlyList<Position> Points)> Everywhere(int tid)
+        => Lives(tid).Where(m => Same(m, MainWorld) || Maps.Id(m) is not null)
+            .Select(m => (Maps.Id(m) ?? GameMaps.WorldId, (IReadOnlyList<Position>)Places(tid, m))).Where(x => x.Item2.Count > 0);
+
     /// <summary>Все точки вида на основной карте; нет — пусто.</summary>
     public IReadOnlyList<Position> Of(int tid) => _points.TryGetValue(tid, out var list) ? list : [];
 

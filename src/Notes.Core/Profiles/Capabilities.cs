@@ -61,9 +61,13 @@ public enum Capability
     PartyLeader,
 
     /// <summary>
-    /// Учить скиллы где угодно, без учителя рядом (<see cref="PacketFormats.LearnAnywhere"/>); нет — сам бот скиллы не учит.
+    /// Учить скиллы где угодно, без учителя рядом (<see cref="PacketFormats.LearnAnywhere"/>); нет — бот ходит к учителю
+    /// (<see cref="LearnAtTeacher"/>).
     /// </summary>
     LearnAnywhere,
+
+    /// <summary>Учить скиллы у учителя: кто чему учит (<see cref="TeacherOffsets"/>), разговор с NPC и команда «выучить».</summary>
+    LearnAtTeacher,
 
     /// <summary>Принять воскрешение от другого игрока (кнопка «Принять» окна смерти): команда и число «вас воскрешают».</summary>
     ReviveAccept,
@@ -139,6 +143,9 @@ public sealed class Capabilities
         Set(Capability.PartyLeader, p.TeamLeaderCommand == 0 ? "команда «передать лидерство» не найдена для этого сервера" : First(GameFunctions.SendPacket));
         Set(Capability.LearnAnywhere, p.LearnAnywhere == 0 ? "на этом сервере скиллы учат только у учителя"
             : p.LearnSkillService == 0 ? "услуга «выучить скилл» не найдена" : First(GameFunctions.SendPacket));
+        Set(Capability.LearnAtTeacher, profile.Teacher.NpcService == 0 ? "кто учит скиллам, на этом сервере не найдено"
+            : p.LearnSkillService == 0 ? "услуга «выучить скилл» не найдена"
+            : First(GameFunctions.NpcHello, GameFunctions.NpcDialogClose, GameFunctions.SendPacket));
         Set(Capability.ReviveAccept, p.ReviveAcceptCommand == 0 ? "команда «принять воскрешение» не найдена для этого сервера"
             : profile.Host.ReviveOffer == 0 ? "признак «вас воскрешают» не найден для этого сервера" : First(GameFunctions.SendPacket));
         return new Capabilities(missing);

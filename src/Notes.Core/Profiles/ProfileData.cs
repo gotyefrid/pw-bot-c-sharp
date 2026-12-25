@@ -1278,6 +1278,9 @@ public sealed class SkillLearnOffsets
 
     /// <summary>Требуемый статус перса (int) — поле самого описания.</summary>
     public uint Status { get; init; }
+
+    /// <summary>Предыдущие скиллы — поле самого описания: начало и конец массива пар (номер, уровень) по 8 байт. 0 — не найдено.</summary>
+    public uint Previous { get; init; }
 }
 
 public sealed class SkillRangeOffsets

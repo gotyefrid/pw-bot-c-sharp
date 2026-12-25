@@ -96,7 +96,7 @@ public class ProfileCatalogTests
                 // Продажа и покупка из сумки — нигде пока не проверены в игре: продаём и покупаем у торговца
                 .Where(c => c is not (Capability.RemoteSell or Capability.RemoteBuy))
                 // Скиллы без учителя — только 1.4.6: на 1.3.6 их учат у NPC
-                .Where(c => id == "comeback146" || c is not Capability.LearnAnywhere),
+                .Where(c => c != (id == "comeback146" ? Capability.LearnAtTeacher : Capability.LearnAnywhere)),
             c => Assert.Null(profile.Capabilities.WhyNot(c)));
         Assert.True(profile.Capabilities.Has(Capability.Party));
         Assert.True(profile.Capabilities.Has(Capability.PartyLeader));
@@ -108,6 +108,9 @@ public class ProfileCatalogTests
         Assert.Equal(hasRemoteBank, profile.Capabilities.Has(Capability.RemoteBank));
         Assert.Equal(hasRemoteBank, profile.Capabilities.Has(Capability.RemoteRepair));
         Assert.Equal(id == "comeback146", profile.Capabilities.Has(Capability.LearnAnywhere));
+        Assert.Equal(id != "comeback146", profile.Capabilities.Has(Capability.LearnAtTeacher));
+        // Какой скилл нужен раньше — чтобы не просить у учителя того, что он не даст
+        Assert.Equal(id != "comeback146", profile.Data.Skill.Learn.Previous != 0);
         // Учат только у учителя — профиль обязан уметь его узнать, иначе «выучить» уйдёт любому NPC
         Assert.Equal(id != "comeback146", profile.Data.Host.TalkNpc != 0 && profile.Data.Teacher is { NpcService: not 0, ServiceKind: not 0, Skills: not 0, SkillCount: not 0 });
         Assert.False(profile.Capabilities.Has(Capability.RemoteSell));
