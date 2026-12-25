@@ -610,4 +610,48 @@ public class CircleTests
 
         Assert.True(alpha.Item == Token && beta.Item == Token, Dump());
     }
+
+    // Один не дошёл ни до одного места Ли Мэнбая — это его беда: второй сдаёт награду
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Group_OneCannotReachHost_OtherGetsReward(bool twoPlaces)
+    {
+        _secondHost = twoPlaces ? 3000 : null;
+        var alpha = Add("Альфа", 75, Token);
+        alpha.NoWay = true;
+        Start(alpha);
+        alpha.World.Position = new Position(-2000, 0, 0);
+        var beta = Add("Бета", 75, Tome(20));
+        beta.Done.Add(8397);
+        Group();
+        Row(8397);
+
+        Run();
+
+        Assert.True(beta.Item == Token, Dump());
+    }
+
+    // Не дошёл, а через 5 минут дорога нашлась: места пробует заново и круг доделывает
+    [Fact]
+    public void Group_CouldNotReachHost_RetriesAllPlaces()
+    {
+        _secondHost = 3000;
+        var alpha = Add("Альфа", 75, Token);
+        alpha.NoWay = true;
+        Start(alpha);
+        alpha.World.Position = new Position(-2000, 0, 0);
+        Add("Бета", 75, Tome(1)).Done.Add(8397);
+        Group();
+        Row(8397);
+        Run(() => alpha.Log.Any(l => l.Contains("попробую снова через")));
+        Assert.Contains(alpha.Log, l => l.Contains("попробую снова через"));
+
+        alpha.NoWay = false;
+        alpha.Driver.Teleport = true;
+        Run();
+
+        Assert.True(_heroes.All(h => h.Item == Token), Dump());
+        Assert.Empty(_queue.State.Rows);
+    }
 }

@@ -231,7 +231,8 @@ public sealed partial class QuestBehavior
     // Ход круга: своё звено или ожидание остальных. task — шаг группы (null — один)
     private bool Circle(BrainContext c, TeamTask? task)
     {
-        (_hunting, _circleActs) = (false, true);
+        // Ждали зачёта на месте другого задания — круг важнее: иначе ремонт, банк и учёба считали бы нас занятыми
+        (_hunting, _circleActs, _zoneWait) = (false, true, null);
         var group = GroupKey(c);
         var mates = GroupCircles(c, group);
         if (_circle is not { Due: true } run)
@@ -260,25 +261,34 @@ public sealed partial class QuestBehavior
             var quest = c.World.Quests!.First(q => q.Id == at.Quest);
             // Выданное и тут же засчитанное мелькает в журнале — сдавать нечего
             return quest.AwardNpc == 0 ? Stand($"{name}: жду, пока игра засчитает награду")
-                : Room(c, quest) ?? Visit(c, quest.AwardNpc, quest.Id, accept: false, $"{name}: сдать награду");
+                : Room(c, quest) ?? Go(quest.AwardNpc, quest.Id, accept: false, $"{name}: сдать награду");
         }
         if (card is null)
             return Stand($"{name}: игра ещё грузит задания");
         if (at.Stage == ItemChainStage.Final && Room(c, card.Quest) is { } busy)
             return busy;
         var what = at.Stage == ItemChainStage.Tomes ? $"{name}: отдать том {at.Tome}" : at.Stage == ItemChainStage.Final ? $"{name}: награда" : $"{name}: {LinkTitle(at.Quest)}";
-        // К томам каждый идёт сам — место NPC не общее
-        var shared = _task;
-        if (at.Stage == ItemChainStage.Tomes)
+        return Go(card.Quest.GiverNpc, at.Quest, accept: true, what);
+
+        // Место NPC — моё: куда не дошёл я, дойдут другие. Общее (сбор в начале и у награды) — первым, пока сам там не пробовал
+        bool Go(uint npc, int quest, bool accept, string what)
+        {
+            var shared = _task;
+            if (shared?.SpotOf(npc).At is { } meet && (_npcSpot is not { } spot || spot.Tid != npc || c.Now - spot.Asked > SpotForget))
+            {
+                if (_npcSpot?.Tid != npc)
+                    _npcMissed.Clear();
+                _npcSpot = (npc, meet, c.Now);
+            }
             _task = null;
-        try
-        {
-            return Visit(c, card.Quest.GiverNpc, at.Quest, accept: true, what);
-        }
-        finally
-        {
-            if (at.Stage == ItemChainStage.Tomes)
+            try
+            {
+                return Visit(c, npc, quest, accept, what);
+            }
+            finally
+            {
                 _task = shared;
+            }
         }
 
         bool Stand(string status)
