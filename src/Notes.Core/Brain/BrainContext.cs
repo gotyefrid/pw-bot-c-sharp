@@ -169,7 +169,7 @@ public sealed class BrainContext
     /// <summary>Пора к учителю скиллов, а перс в группе: пишет развитие, задания кладут в свои факты — группа пойдёт вся вместе. null — не пора.</summary>
     public Team.LearnNeed? Learn { get; internal set; }
 
-    /// <summary>Идёт общий шаг группы (задания): своё дело (<see cref="Errand"/>) — только когда его нет, между шагами.</summary>
+    /// <summary>Идёт общий шаг группы (задания): своё дело (<see cref="Errand"/>) — только когда его нет, между шагами. Шаг врозь (<see cref="Team.TeamStep.Apart"/>) — не в счёт.</summary>
     public bool InTeamStep { get; internal set; }
 
     public WorldState World

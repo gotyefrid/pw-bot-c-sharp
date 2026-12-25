@@ -10,6 +10,7 @@ using Notes.Core.GameFiles;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
+using Notes.Core.Travel;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
@@ -36,6 +37,9 @@ public class CircleTests
     private readonly List<string> _alerts = [], _calls = [];
     // 1.4.6 от 90 уровня: награда на выбор, сдаётся отдельно
     private bool _choice;
+    private Func<WorldState, IReadOnlyList<Vendor>>? _vendors;
+    // Второе место Ли Мэнбая
+    private float? _secondHost;
 
     private static readonly Dictionary<int, float> Places = Enumerable.Range(1, 30).ToDictionary(TomeNpc, n => 100f + 30 * n)
         .Concat(new Dictionary<int, float> { [Elder] = 20, [Host] = 50, [Second] = 80, [FarTid] = -300 }).ToDictionary(p => p.Key, p => p.Value);
@@ -65,6 +69,9 @@ public class CircleTests
         public HashSet<int> Done { get; } = [];
         public string? Stopped { get; set; }
         public bool Offline { get; set; }
+        // Водитель никуда не доводит
+        public bool NoWay { get; set; }
+        public FakeDriver Driver { get; set; } = null!;
         // Сумка заданий после входа ещё не прочитана
         public bool Unread { get; set; }
         // Предмет отдан, а следующий игра не положила
@@ -149,7 +156,7 @@ public class CircleTests
         var world = new FakeWorld { Name = nick, Wid = 0x100u * (uint)(_heroes.Count + 1), Level = level, BagSlots = 30, Money = 1000000, Quests = [], NpcDialogOpen = false };
         foreach (var (place, n) in Places.Select((p, n) => (p, (uint)n << 16)))
             world.Npcs.Add(new(n + 0x5000, n + 0x5000, NpcKind.Npc, NpcState.Standing, 0, new Position(place.Value, 0, 0), $"NPC {place.Key}", 0) { Tid = place.Key });
-        var actions = new FakeActions();
+        var actions = new FakeActions { Capabilities = Capabilities.All.Without(Capability.RemoteBuy, "тест") };
         var settings = new BotSettings();
         settings.Pet.Enabled = false;
         (settings.Potions.MpPercent, settings.Potions.HpPercent) = (0, 0);
@@ -167,12 +174,13 @@ public class CircleTests
     {
         hero.Stopped = null;
         hero.Brain = BotModes.Create(BotMode.LevelUp,
-            new ActionRunner(new GameControl(hero.Actions, requests: new WorldRequests(), driver: new FakeDriver(hero.Actions, hero.World) { Teleport = true }), NullLogger.Instance),
+            new ActionRunner(new GameControl(hero.Actions, requests: new WorldRequests(), driver: hero.Driver = new FakeDriver(hero.Actions, hero.World) { Teleport = !hero.NoWay }), NullLogger.Instance),
             new ClassSkills(), hero.Settings, new Logger().AddSink(new ListSink(hero.Log)).For("мозг"), random: new Random(1),
-            quests: new QuestGuide(new GuidePoints(Places.ToDictionary(p => p.Key, p => new List<Position> { new(p.Value, 0, 0) })))
+            quests: new QuestGuide(new GuidePoints(Places.ToDictionary(p => p.Key, p => new[] { p.Value, p.Key == Host ? _secondHost : null }
+                .OfType<float>().Select(x => new Position(x, 0, 0)).ToList())))
             {
                 Chains = () => new QuestChains([]), Card = Card, Queue = _queue, GroupQueue = _ => _queue, Prepared = [Geo], ItemName = t => t == 47435 ? "Амулет" : t == 47443 ? "Идол" : null,
-            }, groups: _groups, team: _team, land: FakeLand.Flat(), alert: _alerts.Add);
+            }, groups: _groups, team: _team, land: FakeLand.Flat(), alert: _alerts.Add, vendors: _vendors);
         hero.Brain.StopRequested += reason => hero.Stopped ??= reason;
     }
 
@@ -187,6 +195,8 @@ public class CircleTests
             {
                 h.Server();
                 h.World.Wait(0.5);
+                if (h.NoWay && h.Driver.State.Status == DriveStatus.Walking)
+                    h.Driver.Finish(DriveStatus.Failed, "не дойти");
                 if (h.Offline || h.Stopped is not null)
                     continue;
                 var bag = h.World.QuestItems;
@@ -565,5 +575,39 @@ public class CircleTests
 
         At("Альфа return-task 8390");
         Assert.Empty(_queue.State.Rows);
+    }
+
+    private string Dump() => string.Join("\n", _heroes.Select(h => $"{h.World.Name}: {h.Brain.Status} | стоп: {h.Stopped} | предмет {h.Item}"))
+        + $"\n{string.Join("; ", _queue.Stuck.Select(x => $"{x.Key} {x.Value.Why}"))}\n{string.Join("; ", _queue.Notes.Values)}\n{string.Join(", ", _calls)}\n{string.Join(" / ", _alerts)}";
+
+    // Кончились банки посреди круга: идёт к торговцу сразу, выпавшим не считается, хоть дорога дольше «ждать вылетевшего»; потом несёт том дальше
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Group_PotionsLow_GoesAtOnce_NotLost(bool low)
+    {
+        var potion = new PotionInfo(1, 25, 10, 0, 0);
+        _vendors = _ => [new Vendor(2192, "Торговец", new Position(1500, 0, 0), [new ShopGood(0, null, 0, 0, 1796, "Зелье") { Potion = potion }])];
+        var alpha = Add("Альфа", 75, Tome(1));
+        var beta = Add("Бета", 75, Tome(1));
+        foreach (var h in _heroes)
+            h.Done.Add(8397);
+        alpha.Settings.Potions.KeepHp = 20;
+        Start(alpha);
+        alpha.World.Bag.Add(new InventoryItem(0, 1796, 8, 20, potion, null) { Name = "Зелье" });
+        Group();
+        Row(8397);
+        Run(() => alpha.Item == Tome(3));
+        if (low)
+            alpha.World.Bag.Clear();
+        alpha.Driver.Teleport = false;
+
+        Run(ticks: 2600);
+        Assert.True(_heroes.All(h => h.Stopped is null), Dump());
+        Assert.Equal(low, alpha.Actions.Calls.Any(x => x.StartsWith("drive (1500")));
+        alpha.Driver.Teleport = true;
+        Run();
+
+        Assert.True(alpha.Item == Token && beta.Item == Token, Dump());
     }
 }

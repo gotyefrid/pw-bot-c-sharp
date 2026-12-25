@@ -320,6 +320,11 @@ public sealed partial class TeamBoard
                 if (deferred.Count > 0)
                     members = members.Select(m => m with { Steps = m.Steps.Where(s => !deferred.ContainsKey(s.Root)).ToList() }).ToList();
             }
+            // Ждёт конца шага, чтобы уйти по своему делу (за банками), — ещё здесь: срок — с того, как шаг кончился и он ушёл
+            if (_tasks.TryGetValue(group, out var going) && now - going.Asked <= Fresh && _lostSince.TryGetValue(group, out var since))
+                foreach (var a in absent ?? [])
+                    if (a.Why != QuestFacts.Unread && _facts.TryGetValue(a.Nick, out var his) && his.Errand == a.Why)
+                        since.Remove(a.Nick);
             var lost = Lose(group, (absent ?? []).Concat(dead), wait, now);
             if (joining.Count > 0)
                 _lost[group] = lost = lost.Select(l => joining.Contains(l.Nick, StringComparer.OrdinalIgnoreCase)

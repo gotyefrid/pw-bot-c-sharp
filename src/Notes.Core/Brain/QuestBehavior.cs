@@ -1451,8 +1451,10 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         }
         var tabs = _groups!.Members(group);
         var members = _team.Of(tabs.Select(m => m.Nick), c.Now);
-        // Ушедшие по своему делу (за банками) — как выпавшие: начатый шаг доделываем, новый без них не начинаем
-        var away = members.Where(m => m.Errand is not null).ToList();
+        // Ушедшие по своему делу (за банками) — как выпавшие: начатый шаг доделываем, новый без них не начинаем. В шаге врозь каждый и так
+        // ходит сам — он участник
+        var apart = _team.Current(group)?.Step.Apart == true;
+        var away = members.Where(m => m.Errand is not null && !(apart && m.Errand != QuestFacts.Unread)).ToList();
         members = members.Except(away).ToList();
         _mates = members.Where(m => m.Alive && !string.Equals(m.Nick, me, StringComparison.OrdinalIgnoreCase)).ToList();
         // Кого нет в заданиях и почему (погибших табло узнаёт по их фактам); их группа ждёт, как вылетевших
@@ -1536,7 +1538,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             _teamLine = line;
         }
         TeamProgress(c, group, task);
-        c.InTeamStep = task is not null;
+        c.InTeamStep = task is { Step.Apart: false };
         return _task = task;
     }
 

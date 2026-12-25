@@ -552,6 +552,32 @@ public class TeamBoardTests
         Assert.Equal("Гамма не вернулся за 2 мин, группа стоит", board.Stopping("1", after));
     }
 
+    // Ждёт конца долгого шага, чтобы пойти за банками, — не «не вернулся»: срок идёт с того, как шаг кончился и он ушёл
+    [Fact]
+    public void Queue_Errand_ClockStartsWhenStepEnds()
+    {
+        const string errand = "занят: иду за банками";
+        var board = new TeamBoard();
+        var wait = TimeSpan.FromMinutes(2);
+        QuestFacts Busy(string nick) => M(nick, [Q(Do, 1, row: 0)], journal: [1], pos: Spot);
+        board.Step("1", [Busy("Альфа"), Busy("Бета"), Busy("Гамма")], Gather, T0, [], wait, queue: 1);
+        board.Publish(Busy("Гамма") with { Errand = errand, Rows = [1] });
+        TeamAbsent[] gone = [new("Гамма", errand)];
+
+        var end = T0.AddMinutes(10);
+        for (var at = T0.AddSeconds(2); at < end; at = at.AddSeconds(2))
+            Assert.NotNull(board.Step("1", [Busy("Альфа"), Busy("Бета")], Gather, at, gone, wait, queue: 1));
+
+        // Шаг кончился: новый без него не начинаем, не вернулся за «ждать» — стоп
+        QuestFacts Next(string nick) => M(nick, [Q(Take, 2, row: 1)]);
+        for (var at = end; at < end + wait; at = at.AddSeconds(2))
+            board.Step("1", [Next("Альфа"), Next("Бета")], Gather, at, gone, wait, queue: 1);
+        Assert.Null(board.Current("1"));
+        Assert.Null(board.Stopping("1", end + wait - TimeSpan.FromSeconds(1)));
+        board.Step("1", [Next("Альфа"), Next("Бета")], Gather, end + wait, gone, wait, queue: 1);
+        Assert.Contains("Гамма не вернулся", board.Stopping("1", end + wait));
+    }
+
     // Шаг очереди, начатый группой: две строки, первая — у всех, кроме того, что сказано
     private static TeamTask? Row(TeamBoard board, double seconds, QuestFacts a, QuestFacts b, int queue = 1) => board.Step("1", [a, b], Gather, T0.AddSeconds(seconds), queue: queue);
 
