@@ -51,6 +51,16 @@ public class ItemChainTests
         Assert.False(geo.Has(8399));
     }
 
+    // На PW Classic в игре он называется иначе, остальное — то же
+    [Fact]
+    public void Title_AsInGame()
+    {
+        PreparedQuest On(string server) => PreparedQuests.Embedded.For(server).Single(q => q.Key == "geo");
+        Assert.Equal("Дом за скрепку (Гео)", On("pwclassic136").Title);
+        Assert.Equal("Погнутая брошь за виллу (Гео)", On("comeback136").Title);
+        Assert.Same(On("comeback146").Chain, On("pwclassic136").Chain);
+    }
+
     // Не прочитано — не «ничего нет»; награда в журнале важнее сумки
     [Fact]
     public void Unread_IsUnknown_TakenRewardFirst()

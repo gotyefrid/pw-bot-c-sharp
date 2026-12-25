@@ -89,12 +89,12 @@ public sealed class PreparedQuests
                     : throw new FormatException($"{server.Name}: нет сервера {server.Value} выше по файлу");
                 continue;
             }
-            // То же, но круг доступен до другого уровня
+            // То же, но круг доступен до другого уровня или называется в игре иначе
             if (server.Value is JObject like)
             {
                 var name = (string?)like["like"] ?? "";
                 var from = servers.TryGetValue(name, out var others) ? others : throw new FormatException($"{server.Name}: нет сервера {name} выше по файлу");
-                servers[server.Name] = from.Select(q => q.Chain is { } chain && (int?)like["maxLevel"]?[q.Key] is { } max ? q with { Chain = chain with { MaxLevel = max } } : q).ToList();
+                servers[server.Name] = from.Select(q => (string?)like["title"]?[q.Key] is { } title ? q with { Title = title } : q).Select(q => q.Chain is { } chain && (int?)like["maxLevel"]?[q.Key] is { } max ? q with { Chain = chain with { MaxLevel = max } } : q).ToList();
                 continue;
             }
             var quests = ((JArray)server.Value).Children<JObject>().Select(ParseQuest).ToList();
