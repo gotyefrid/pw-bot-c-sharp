@@ -1003,6 +1003,10 @@ public sealed class SkillLimit
     public string Name { get; set; } = "";
     public int MaxLevel { get; set; }
 
+    /// <summary>Можно ли боту выучить уровень <paramref name="level"/> скилла: строки нет — можно. Спрашивает всё, что учит само.</summary>
+    public static bool Allows(IEnumerable<SkillLimit> limits, int skill, int level)
+        => limits.FirstOrDefault(l => l.Skill == skill) is not { } limit || level <= limit.MaxLevel;
+
     /// <summary>Без пустых и повторов (по номеру — последняя), уровень в 0…99.</summary>
     public static List<SkillLimit> Clean(IEnumerable<SkillLimit?>? limits)
         => (limits ?? []).Where(l => l is not null && l.Skill > 0).Reverse().GroupBy(l => l!.Skill).Select(g => g.First()!).Reverse()

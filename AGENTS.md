@@ -148,7 +148,7 @@ MSB3027 при сборке — `Notes.exe` занят запущенным бо
 вкладываю» — `DevelopBehavior.Note`;
 от своих характеристик (в памяти — с вещами, бонус надетого вычитается) и только если свои + свободные = 20 + 5·(L−1) и снимок
 устоялся: вложенное не вынуть. Скиллы — где сервер учит без учителя (`packets.learnAnywhere`, только 1.4.6; на 1.3.6 — у NPC, бот сам не учит, а «выучить» уходит лишь учителю этого скилла в разговоре: `WorldState.WhyNotLearn`, `teacher` и `host.talkNpc` профиля), при галочке «Учить скиллы сам» (`AutoSkills`) все скиллы класса (`SkillsOfClass`: класс
-описания — `skill.learn.class` профиля, Probe `skillclass`), кроме «Ограничений» (`SkillLimits`: 0 — не учить, N — не выше); выбор —
+описания — `skill.learn.class` профиля, Probe `skillclass`), кроме «Ограничений» (`SkillLimits`: 0 — не учить, N — не выше; `SkillLimit.Allows` спрашивают и «Следовать», и шаг `LearnSkill` после задания); выбор —
 `DevelopBehavior.NextSkill`, строка в окне — `DevelopBehavior.SkillNote`. Требования (уровень, дух, деньги, книга) — из таблиц
 описания скилла в `elementskill.dll` (`SkillNeedReader`, `skill.learn` профиля, Probe `skillneed`).
 

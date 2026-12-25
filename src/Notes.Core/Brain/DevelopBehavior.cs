@@ -239,12 +239,16 @@ public sealed class DevelopBehavior : IBehavior, IMultiStepBehavior, IWatchingBe
             SkillNote = SkillWait("после банок — их меньше, чем «держать»");
             return false;
         }
-        var step = NextSkill(skills, settings.SkillLimits, w, c.SkillNeed, skill => _refused.TryGetValue(skill, out var level) && level == w.Host.Level,
-            settings.KeepMoney ?? AutoKeepMoney(w.Host.Level));
+        SkillStep? Next(IReadOnlyList<Settings.SkillLimit> limits) => NextSkill(skills, limits, w, c.SkillNeed,
+            skill => _refused.TryGetValue(skill, out var level) && level == w.Host.Level, settings.KeepMoney ?? AutoKeepMoney(w.Host.Level));
+        var step = Next(settings.SkillLimits);
         _saving = step?.Saving;
         if (step is null)
         {
-            SkillNote = new DevelopNote("Скиллы: всё, что можно сейчас, выучено — жду уровня, духа или книги", DevelopNoteKind.Idle);
+            // Без ограничений было бы что учить (или на что копить) — держат они
+            SkillNote = new DevelopNote(settings.SkillLimits.Count > 0 && Next([]) is not null
+                ? "Скиллы не учу: держат «Ограничения» — поднимите уровень у нужного скилла"
+                : "Скиллы: всё, что можно сейчас, выучено — жду уровня, духа или книги", DevelopNoteKind.Idle);
             return false;
         }
         if (step.Saving is { } saving)
@@ -276,7 +280,7 @@ public sealed class DevelopBehavior : IBehavior, IMultiStepBehavior, IWatchingBe
         {
             var learned = w.LearnedSkill(skill.Id)?.Level ?? 0;
             var level = learned + 1;
-            if (limits.FirstOrDefault(l => l.Skill == skill.Id) is { } limit && level > limit.MaxLevel || refused(skill.Id))
+            if (!Settings.SkillLimit.Allows(limits, skill.Id, level) || refused(skill.Id))
                 continue;
             if (need?.Invoke(skill.Id, level) is not { } n || n.MaxLevel is { } max && level > max)
                 continue;

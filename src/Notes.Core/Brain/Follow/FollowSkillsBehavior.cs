@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Logging;
+using Notes.Core.Settings;
 using Notes.Core.World;
 
 namespace Notes.Core.Brain.Follow;
@@ -11,7 +12,7 @@ namespace Notes.Core.Brain.Follow;
 /// <see cref="LeaderBoard.Teacher"/>), и учим, по уровню за разговор, пока не сравняемся. Учитель должен быть виден рядом
 /// (<see cref="FollowQuestBehavior.NpcRange"/>): главный только что учился у него, мы идём следом. Учителя не знаем (скилл дала
 /// игра) — не учим. NPC не научил <see cref="NpcDeal.Tries"/> раза (денег, очков, уровня или книги не хватает) — пишем в лог и
-/// не пробуем, пока главный не поднимет этот скилл выше.
+/// не пробуем, пока главный не поднимет этот скилл выше. Выше предела из «Ограничений» (<see cref="SkillLimit"/>) не учим.
 /// </summary>
 public sealed class FollowSkillsBehavior(LeaderBoard board) : IBehavior
 {
@@ -45,7 +46,8 @@ public sealed class FollowSkillsBehavior(LeaderBoard board) : IBehavior
         foreach (var skill in leader.Skills)
         {
             var mine = c.World.Skill(skill.Id)?.Level ?? 0;
-            if (skill.Level <= mine || _failed.TryGetValue(skill.Id, out var failedAt) && failedAt >= skill.Level)
+            if (skill.Level <= mine || _failed.TryGetValue(skill.Id, out var failedAt) && failedAt >= skill.Level
+                || !SkillLimit.Allows(c.Settings.Develop.SkillLimits, skill.Id, mine + 1))
                 continue;
 
             var title = skill.Name is { Length: > 0 } name ? $"«{name}»" : $"{skill.Id}";

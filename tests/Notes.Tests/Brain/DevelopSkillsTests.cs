@@ -176,6 +176,7 @@ public sealed class DevelopSkillsTests
         Brain.UpdateSettings(saved);
         Tick(60);
         Assert.Empty(Calls);
+        Assert.Equal("Скиллы не учу: держат «Ограничения» — поднимите уровень у нужного скилла", Develop.SkillNote!.Text);
 
         saved.Develop.SkillLimits.Single(l => l.Skill == Clarity).MaxLevel = 2;
         Brain.UpdateSettings(saved);
@@ -358,6 +359,16 @@ public sealed class DevelopSkillsTests
         Tick(2);
         Assert.Equal(new DevelopNote("Скиллы: учу «Молитва о ясности» ур. 2", DevelopNoteKind.Doing), Develop.SkillNote);
         Tick(30);
+        Assert.Equal("Скиллы: всё, что можно сейчас, выучено — жду уровня, духа или книги", Develop.SkillNote!.Text);
+    }
+
+    // Ограничения есть, но держат не они: 113 до 3 — с 10-го уровня персонажа
+    [Fact]
+    public void LimitsNotTheReason_NoteWaitsForLevel()
+    {
+        _settings.Develop.SkillLimits.Add(new SkillLimit { Skill = Clarity, MaxLevel = 2 });
+        Tick(30);
+        Assert.Equal(2, _world.Skills[0].Level);
         Assert.Equal("Скиллы: всё, что можно сейчас, выучено — жду уровня, духа или книги", Develop.SkillNote!.Text);
     }
 

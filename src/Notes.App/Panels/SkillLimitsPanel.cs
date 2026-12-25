@@ -124,7 +124,7 @@ public sealed class SkillLimitsPanel : ObservableObject
     public bool NothingFound => !Empty && !Rows.Any(r => Matches(r.Name));
 
     public string AddAllHint => Missing
-        ?? "Добавить остальные скиллы класса: изученные — с нынешним уровнем, неизученные — с 0. Бот не будет учить ничего, пока не поднимете уровень у нужного скилла";
+        ?? "Добавить остальные скиллы класса: изученные — с нынешним уровнем, неизученные — с 0. Бот не будет их учить, пока не поднимете уровень. Строки, которые уже стоят, не меняются";
 
     /// <summary>Подпись кнопки в карточке.</summary>
     public string Title => _settings().Develop.SkillLimits.Count is var n and > 0 ? $"Ограничения… ({n})" : "Ограничения…";
@@ -140,16 +140,15 @@ public sealed class SkillLimitsPanel : ObservableObject
             Rows.Add(new Row(this, limit, _image(limit.Skill), Learned(w, limit.Skill)));
         FillChoices(w);
         OnPropertyChanged(string.Empty);
+        CommandManager.InvalidateRequerySuggested();
     }
 
     /// <summary>Пока окно открыто: персонаж подключился, отключился или скиллы дочитались — показать заново; иначе ничего не трогать.</summary>
     public void Refresh()
     {
         var w = _world();
-        if (WhyMissing(w, w?.Host.Class is { } cls ? _classSkills(cls) : []) == Missing)
-            return;
-        Observe();
-        CommandManager.InvalidateRequerySuggested();
+        if (WhyMissing(w, w?.Host.Class is { } cls ? _classSkills(cls) : []) != Missing)
+            Observe();
     }
 
     // Ни одного скилла у персонажа не бывает: пустой список — ещё не прочитан, а не «всё не выучено»
@@ -185,7 +184,8 @@ public sealed class SkillLimitsPanel : ObservableObject
     {
         if (_skills.FirstOrDefault(s => s.Id.ToString() == Picked) is not { } pick)
             return;
-        _settings().Develop.SkillLimits.Add(new SkillLimit { Skill = pick.Id, Name = pick.Name, MaxLevel = NewMax });
+        // Первой: таблица строится заново с начала, в конце сотен строк новую не видно
+        _settings().Develop.SkillLimits.Insert(0, new SkillLimit { Skill = pick.Id, Name = pick.Name, MaxLevel = NewMax });
         // Новая строка не должна остаться спрятанной
         if (!Matches(pick.Name))
             Filter = "";

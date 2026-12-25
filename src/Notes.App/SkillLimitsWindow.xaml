@@ -27,7 +27,7 @@
       </Grid.RowDefinitions>
 
       <TextBlock TextWrapping="Wrap" Style="{StaticResource Muted}" Margin="0,0,0,8"
-                 Text="Бот учит все скиллы класса, которые можно выучить сейчас (уровень, дух, деньги, книга). Здесь — исключения: «0» — не учить вовсе, число — не учить выше этого уровня. Строки — у этого персонажа." />
+                 Text="Бот учит все скиллы класса, которые можно выучить сейчас (уровень, дух, деньги, книга). Здесь — исключения: «0» — не учить вовсе, число — не учить выше этого уровня. Действует и в режиме «Следовать», и на скиллы после заданий. Строки — у этого персонажа." />
 
       <DockPanel Grid.Row="1" Margin="0,0,0,8">
         <Button DockPanel.Dock="Right" Style="{StaticResource ButtonBase}" Content="Добавить все" Margin="6,0,0,0"
@@ -63,10 +63,10 @@
               <GridViewColumn Header="Скилл" Width="230">
                 <GridViewColumn.CellTemplate>
                   <DataTemplate>
-                    <StackPanel Orientation="Horizontal">
+                    <DockPanel>
                       <Image Source="{Binding Icon}" Style="{StaticResource SkillIcon}" />
                       <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
-                    </StackPanel>
+                    </DockPanel>
                   </DataTemplate>
                 </GridViewColumn.CellTemplate>
               </GridViewColumn>

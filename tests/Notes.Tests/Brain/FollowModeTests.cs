@@ -1592,6 +1592,30 @@ public class FollowModeTests
         Assert.Equal(2, _actions.Calls.Count(x => x == $"learn-skill {Swarm}"));
     }
 
+    // «Ограничения скиллов»: 0 — за главным не учим вовсе, 2 — поднимаем с 1 до 2 и дальше не качаем
+    [Theory]
+    [InlineData(0, 0, 0)]
+    [InlineData(1, 1, 0)]
+    [InlineData(1, 2, 1)]
+    public void SkillLimit_StopsLearningAfterLeader(int mine, int max, int learned)
+    {
+        _settings.Develop.SkillLimits.Add(new SkillLimit { Skill = Swarm, MaxLevel = max });
+        if (mine > 0)
+            _me.Skills.Add(new SkillInfo(Swarm, mine, 0, 3000, 0, "Исцеление питомца"));
+        LeaderLearns(3);
+        AddNpc(_me, Teacher, 3);
+
+        for (var i = 0; i < 20; i++)
+        {
+            Tick(1.1);
+            if (_actions.Calls.Count(x => x == $"learn-skill {Swarm}") is > 0 and var count)
+                _me.Skills[_me.Skills.Count - 1] = new SkillInfo(Swarm, mine + count, 0, 3000, 0, "Исцеление питомца");
+        }
+
+        Assert.Equal(learned, _actions.Calls.Count(x => x == $"learn-skill {Swarm}"));
+        Assert.Null(_stopped);
+    }
+
     [Fact]
     public void TeacherRefuses_GivesUpUntilLeaderGoesHigher()
     {

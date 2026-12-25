@@ -998,6 +998,28 @@ public class QuestBehaviorTests
         Assert.Equal(["npc-hello", "return-task 5913", "learn-skill 330", "hatch-pet 3 10712", "npc-back"], _actions.Calls);
     }
 
+    // В «Ограничениях скиллов» 0 — шаг пропущен с причиной в логе, следующий шаг и закрытие окна идут как обычно
+    [Fact]
+    public void ScriptSkillLimitedToZero_SkippedAndScriptGoesOn()
+    {
+        _settings.Develop.SkillLimits.Add(new SkillLimit { Skill = 330, MaxLevel = 0 });
+        _scripts[1204] = new QuestScript
+        {
+            After = [JObject.Parse("""{ "kind": "LearnSkill", "skill": 330 }"""), JObject.Parse("""{ "kind": "LearnSkill", "skill": 329 }""")],
+        };
+        _world.Quests = [KillMoths(10)];
+        AddNpc(0x801000FD, Elder, "Старейшина Города Оборотней", 2);
+
+        Tick();
+        Tick(1.1);
+        _world.Quests = [];
+        for (var i = 0; i < 5; i++)
+            Tick(1.6);
+
+        Assert.Equal(["npc-hello", "return-task 1204", "learn-skill 329", "npc-back"], _actions.Calls);
+        Assert.Contains(_log, e => e.Message == "Задание 1204: скилл 330 не учу — в «Ограничениях скиллов» у него 0");
+    }
+
     [Fact]
     public void ScriptSkillNotLearned_AsksOnceThenClosesWindow()
     {
