@@ -312,9 +312,12 @@ public sealed class DevelopBehaviorTests
     {
         (_world.Class, _gear) = (null, []);
         OwnPlan(Goal(23, 39, 17));
+        // Вкладывать нечего — видно сразу, без «жду, пока характеристики устоятся»
+        Tick();
+        Assert.Equal(new DevelopNote("Сейчас вкладывать нечего: по своей раскачке для 13-го уровня всё вложено, свободные (5) ждут следующих. "
+            + "На 14-м вложу: сила +2, ловкость +1", DevelopNoteKind.Waiting), Note);
         Settle();
         Assert.Empty(Stats);
-        Assert.Equal(new DevelopNote("Своя раскачка. На 14-м вложу: сила +2, ловкость +1", DevelopNoteKind.Waiting), Note);
 
         (_world.Level, _world.StatPoints) = (14, 10);
         Settle();

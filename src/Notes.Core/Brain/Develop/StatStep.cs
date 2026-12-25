@@ -84,7 +84,9 @@ public sealed record StatStep
         if (plan.Done)
             return Not(new DevelopNote(PlanDoneText, DevelopNoteKind.Idle)) with { PlanDone = true };
         var add = plan.Add;
-        return (StatBuild.Text(add).Length == 0 ? Not(new DevelopNote($"Своя раскачка. {plan.Next}", DevelopNoteKind.Waiting))
+        return (StatBuild.Text(add).Length == 0 ? Not(new DevelopNote(
+                $"Сейчас вкладывать нечего: по своей раскачке для {now.Level}-го уровня всё вложено, свободные ({now.Free}) ждут следующих. {plan.Next}",
+                DevelopNoteKind.Waiting))
             : new StatStep { Add = add, Why = " — своя раскачка" }) with { PlanDone = false };
     }
 }

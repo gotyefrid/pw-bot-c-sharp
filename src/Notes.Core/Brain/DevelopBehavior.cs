@@ -119,7 +119,7 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
         }
         // Уровень, очки, характеристики и надетое: сменилось что-то — ждём (в любом состоянии, чтобы смена во время боя тоже считалась)
         _steady.Look(w);
-        if (!_errand.Active && Points(c) || Skills(c))
+        if (Points(c) || Skills(c))
             return true;
         Status ??= _saving;
         return false;
@@ -134,13 +134,15 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
             return Not(unready);
         if (StatStep.Busy(w, c.Aggressor is not null || c.Fight.Busy, c.InMiddle) is { } busy)
             return Not(busy);
+        if (_errand.Active)
+            return Not(Wait("иду учить скиллы — очки после"));
         if (c.StatHold.Why(w) is { } held)
             return Not(Wait(held));
-        if (_steady.Wait(c.Now) is { } steady)
-            return Not(steady);
-
         var catalog = c.Catalog?.Invoke();
         var step = StatStep.Of(c.Settings.Develop, w, catalog?.Addons, () => catalog?.All?.Invoke(), c.RewardGear);
+        // Вкладывать нечего — так и говорим: ждать, пока устоятся, незачем
+        if ((step.Add is not null || step.Refused is not null) && _steady.Wait(c.Now) is { } steady)
+            return Not(steady);
         if (step.PlanDone is { } done)
         {
             if (done && !_planDone)

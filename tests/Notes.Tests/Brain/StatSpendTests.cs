@@ -66,9 +66,7 @@ public sealed class StatSpendTests
     [Fact]
     public async Task ByGear_AutoOff_Invested_Once()
     {
-        Look();
-        Assert.False(_spend.Ready);
-        Look(3);
+        Settle();
         Assert.True(_spend.Ready);
         Assert.StartsWith("Сейчас вложу: сила +1, ловкость +4 — под вещи", _spend.Note.Text);
 
@@ -99,7 +97,8 @@ public sealed class StatSpendTests
         OwnPlan(new StatGoal { Level = 23, Strength = 39, Agility = 17, Vitality = 5, Energy = 5 });
         Settle();
         Assert.False(_spend.Ready);
-        Assert.Equal("Своя раскачка. На 14-м вложу: сила +2, ловкость +1", _spend.Note.Text);
+        Assert.Equal("Сейчас вкладывать нечего: по своей раскачке для 13-го уровня всё вложено, свободные (5) ждут следующих. "
+            + "На 14-м вложу: сила +2, ловкость +1", _spend.Note.Text);
         (_world.Level, _world.StatPoints) = (14, 10);
         Settle();
         await Press();
@@ -117,6 +116,60 @@ public sealed class StatSpendTests
         Assert.StartsWith("Вложить сейчас очки: 5.\n\nКуда: сила +1, ловкость +4 — под вещи", asked);
         await Press(_ => true);
         Assert.Single(_sent);
+    }
+
+    // Характеристики только что сменились: кнопка живая, ждём после нажатия, отправляем один раз
+    [Fact]
+    public async Task NotSettled_ReadyAtOnce_WaitsAfterPress()
+    {
+        Look();
+        Assert.True(_spend.Ready);
+        var press = Press();
+        Look(1);
+        Assert.False(_spend.Ready);
+        Assert.Contains("жду пару секунд", _spend.Note.Text);
+        await Press();
+        Assert.Empty(_sent);
+        Look(3);
+        await press;
+        Assert.Equal([ByGear], _sent);
+        // Снимок ещё со старыми числами
+        Look();
+        Assert.False(_spend.Ready);
+    }
+
+    // Пока ждали, числа стали другими — согласие было не на них; вышли из игры — не отправляем
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NotSettled_ChangedOrGone_NotSent(bool gone)
+    {
+        Look();
+        var press = Press();
+        if (gone)
+            _spend.Look(null, Step, _hold);
+        else
+        {
+            (_world.StatPoints, _world.Stats) = (0, new HostStats(44, 5, 20, 11));
+            Settle();
+        }
+        await press;
+        Assert.Empty(_sent);
+    }
+
+    // Вещь сменили, а характеристики ещё старые: не «не сходятся», а «жду»; пришли — кнопка сразу живая
+    [Fact]
+    public void SumMismatch_FirstWaits()
+    {
+        _world.Stats = new HostStats(44, 5, 20, 7);
+        Look();
+        Assert.False(_spend.Ready);
+        Assert.Contains("устоятся", _spend.Note.Text);
+        Look(3);
+        Assert.Contains("не сходятся", _spend.Note.Text);
+        _world.Stats = new HostStats(44, 5, 19, 7);
+        Look();
+        Assert.True(_spend.Ready);
     }
 
     // Пока висел вопрос, бот вложил сам

@@ -19,6 +19,11 @@ public sealed class StatSpend(ILogger log)
     private string? _nick;
     // Нажали (в том числе ещё висит вопрос); очки уже отправляем
     private bool _busy, _sending;
+    // Нажали, а характеристики ещё не устоялись — ждём снимка, где устоялись
+    private TaskCompletionSource<bool>? _settling;
+    private static readonly TimeSpan SettleLimit = TimeSpan.FromSeconds(15);
+    // Только что отправили: снимок в окне ещё может быть прежним, со старыми числами кнопку не включать
+    private bool _justSent;
     private StatHold? _hold;
     // Чем кончилось, когда и при каких уровне и очках
     private (string Text, bool Ok, DateTime Time, (int Level, int? Points) At)? _result;
@@ -46,6 +51,11 @@ public sealed class StatSpend(ILogger log)
             _steady.Look(world);
             _step = step(world);
         }
+        if (world is null || _steady.Wait(world.Time) is null)
+        {
+            _justSent = false;
+            _settling?.TrySetResult(true);
+        }
         Show();
     }
 
@@ -54,7 +64,9 @@ public sealed class StatSpend(ILogger log)
         var why = _world is not { } w ? NoHost
             : w.Host.IsDead ? new DevelopNote("Персонаж погиб — очки вложу, когда встанет", DevelopNoteKind.Waiting)
             : StatStep.Unready(w) ?? StatStep.Busy(w, TargetSelector.Aggressor(w) is not null)
-              ?? (_hold?.Why(w) is { } held ? StatStep.Wait(held) : null) ?? _steady.Wait(w.Time) ?? (_step!.Add is null ? _step.Note : null);
+              ?? (_hold?.Why(w) is { } held ? StatStep.Wait(held) : null)
+              // Есть что вложить — кнопка живая, устояться ждём после нажатия; расчёт не сошёлся — вещь могли сменить только что
+              ?? (_justSent || _step!.Refused is not null ? _steady.Wait(w.Time) : null) ?? (_step!.Add is null ? _step.Note : null);
         Ready = !_busy && why is null;
         // Удача на виду минуту, если нет ничего важнее; неудача — пока персонаж прежний
         if (_result is { } last && _world is { } now
@@ -62,7 +74,8 @@ public sealed class StatSpend(ILogger log)
             _result = null;
         var next = why ?? new DevelopNote($"Сейчас вложу: {StatBuild.Text(_step!.Add!)}{_step.Why}", DevelopNoteKind.Waiting);
         // После неудачи — и что дальше: когда можно снова и сколько вложу
-        Note = _sending ? new DevelopNote("Вкладываю…", DevelopNoteKind.Doing)
+        Note = _settling is not null ? new DevelopNote("Сейчас вложу — жду пару секунд, пока характеристики устоятся", DevelopNoteKind.Doing)
+            : _sending ? new DevelopNote("Вкладываю…", DevelopNoteKind.Doing)
             : _world is null || _result is not { } r ? next
             : r.Ok ? new DevelopNote(r.Text, DevelopNoteKind.Doing) : new DevelopNote($"{r.Text}. {next.Text}", DevelopNoteKind.Problem);
     }
@@ -83,10 +96,19 @@ public sealed class StatSpend(ILogger log)
         {
             if (confirm?.Invoke(StatQuestions.Now(add, why)) == false)
                 return;
-            // Пока отвечали, снимки шли: вопрос был про другие числа
+            if (_world is { } seen && _steady.Wait(seen.Time) is not null)
+            {
+                // Продолжение — не внутри Look
+                _settling = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                Show();
+                shown();
+                await Task.WhenAny(_settling.Task, Task.Delay(SettleLimit));
+                _settling = null;
+            }
+            // Пока отвечали и ждали, снимки шли: согласие было на другие числа
             if (_nick != nick || _world is not { } world || _step?.Add != add || _steady.Wait(world.Time) is not null)
             {
-                _result = ("Очки не вложены: пока вы отвечали, персонаж или его характеристики сменились — нажмите ещё раз", false, _world?.Time ?? default, At);
+                _result = ("Очки не вложены: персонаж или его характеристики за это время сменились — нажмите ещё раз", false, _world?.Time ?? default, At);
                 return;
             }
             _sending = true;
@@ -109,12 +131,13 @@ public sealed class StatSpend(ILogger log)
             if (_nick != nick)
                 return;
             _result = (result.Ok ? $"Вложено: {text}" : $"Очки вложить не вышло: {result.Text}", result.Ok, world.Time, At);
-            // Снимок в окне ещё может быть прежним: со старыми числами кнопку не включать
             _steady.Reset();
+            _justSent = true;
         }
         finally
         {
             _busy = _sending = false;
+            _settling = null;
             Show();
             shown();
         }
