@@ -575,6 +575,12 @@ internal static class WorldCommands
                     Console.WriteLine($"{indent}    награда на выбор {c + 1}: {string.Join(", ", choices[c].Select(r => $"{r.Tid} ×{r.Count}"))}");
         }
 
+        // Круг обменов («Гео»): где персонаж по сумке заданий
+        foreach (var quest in Notes.Core.Brain.Quests.PreparedQuests.Embedded.For(profile.Id).Where(q => q.Chain is not null))
+            Console.WriteLine($"«{quest.Title}», уровень {world.Host.Level} (нужен {quest.Chain!.MinLevel}–{quest.Chain.MaxLevel}): " + (quest.Chain.At(world.QuestItems, quests, world.Host.Level) is not { } at
+                ? "сумка заданий не прочитана" : $"{at.Stage}, задание {at.Quest}, отдать предмет {at.Item}"
+                + (at.Tome > 0 && quest.Chain.Left(at.Tome) is var left ? $", том {at.Tome} из {quest.Chain.Count}, осталось сдач {left.Min}–{left.Max}, в среднем {left.Usual:0.0}" : "")));
+
         var available = reader.ReadAvailableQuests();
         if (available is null)
         {
