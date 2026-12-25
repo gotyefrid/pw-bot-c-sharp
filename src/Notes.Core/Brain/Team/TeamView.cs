@@ -28,7 +28,7 @@ public static class TeamView
         var group = view.Id.ToString();
         var facts = team.Of(view.Members.Select(m => m.Nick), now).Where(f => f.Alive).ToList();
         var hold = team.Hold(group);
-        var trip = team.Trip(group, now);
+        var trip = team.ShownTrip(group, now);
         if (facts.Count < 2 && hold is null && trip is null)
             return team.Stopped(group) is { } stopped ? view with { Step = $"группа остановлена: {stopped}" }
                 // Боты стоят — шага не прикинуть (планы участников считает страница), но что в очереди — видно

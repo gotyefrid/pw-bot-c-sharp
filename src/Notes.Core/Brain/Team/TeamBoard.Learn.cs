@@ -32,10 +32,15 @@ public sealed partial class TeamBoard
     private readonly Dictionary<(string Group, string Nick, int Stage), int> _emptyTrips = [];
 
     /// <summary>Учёба, на которую группа идёт сейчас; null — нет (или её давно никто не спрашивал: прошлый запуск).</summary>
-    public LearnTrip? Trip(string group, DateTime now)
+    public LearnTrip? Trip(string group, DateTime now) => Trip(group, now, LearnKeep);
+
+    /// <summary>Учёба для показа: группу остановили — её сразу нет, хотя поход ещё помним (<see cref="LearnKeep"/>).</summary>
+    public LearnTrip? ShownTrip(string group, DateTime now) => Trip(group, now, Fresh);
+
+    private LearnTrip? Trip(string group, DateTime now, TimeSpan keep)
     {
         lock (_lock)
-            return _trips.TryGetValue(group, out var trip) && _runs.TryGetValue(group, out var run) && now - run.Last <= LearnKeep ? trip : null;
+            return _trips.TryGetValue(group, out var trip) && _runs.TryGetValue(group, out var run) && now - run.Last <= keep ? trip : null;
     }
 
     /// <summary>Город выбрал первый, кто спросил; остальным — его выбор. Возвращает поход, какой он сейчас на табло.</summary>

@@ -757,4 +757,23 @@ public class LearnTripTests
         Assert.Equal(master, a.World.NpcDialogOpen == true);
         Until(() => a.Learned.Length == 2);
     }
+
+    // Группу остановили посреди учёбы — окно и страница «учёба» больше не пишут
+    [Fact]
+    public void StoppedGroup_NotShownLearning()
+    {
+        Teacher(1, East);
+        var (a, _, _) = Three();
+        a.Driver.Teleport = false;
+        Until(() => Trip?.City is not null);
+        Assert.Contains("учёба", Window);
+        foreach (var m in _members)
+        {
+            m.Brain.Reset();
+            m.Off = true;
+        }
+        Round(20);
+        Assert.DoesNotContain("учёба", Window);
+        Assert.NotEqual("learn", (string?)Notes.Core.Control.TeamJson.Build(View, _team, a.World.Time)["state"]);
+    }
 }

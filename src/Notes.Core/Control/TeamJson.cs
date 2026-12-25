@@ -56,7 +56,7 @@ public static class TeamJson
         var task = team.Current(group);
         var hold = team.Hold(group);
         var lost = team.Lost(group).Select(l => l.Reviving(reviver?.Invoke(l.Nick))).ToList();
-        var trip = team.Trip(group, now);
+        var trip = team.ShownTrip(group, now);
         var stopped = team.Stopped(group);
         // Начатые группой — как у бота: доводит, не «не общие»
         var choice = facts.Count >= 2 ? TeamPlanner.Choose(facts, scope, team.Started(group), groupQueue is not null) : null;
