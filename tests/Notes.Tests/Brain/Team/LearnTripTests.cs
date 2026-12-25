@@ -55,6 +55,8 @@ public class LearnTripTests
         public int Applied;
         // Не ходит (нет связи), не отвечает учитель, сервер каждый раз забирает деньги по дороге
         public bool Off, Silent;
+        // Окно на «привет» не открывается сразу, а когда скажет тест (ответ сервера опоздал или окно открыл игрок)
+        public Func<bool>? Late;
         // Грузит карту: сколько ещё ходов стоит и куда попадёт
         public int Loading;
         public MapTransfer? Door;
@@ -144,11 +146,13 @@ public class LearnTripTests
                 m.World.Wait(seconds);
                 if (m.Off || Loads(m))
                     continue;
+                if (m.Late?.Invoke() == true)
+                    (m.World.NpcDialogOpen, m.Late) = (true, null);
                 m.Brain.Tick(m.World.Snapshot());
                 for (; m.Applied < m.Actions.Calls.Count; m.Applied++)
                     switch (m.Actions.Calls[m.Applied])
                     {
-                        case "npc-hello" when !m.Silent:
+                        case "npc-hello" when !m.Silent && m.Late is null:
                             m.World.NpcDialogOpen = true;
                             break;
                         case "npc-back":
@@ -775,5 +779,79 @@ public class LearnTripTests
         Round(20);
         Assert.DoesNotContain("учёба", Window);
         Assert.NotEqual("learn", (string?)Notes.Core.Control.TeamJson.Build(View, _team, a.World.Time)["state"]);
+    }
+
+    // Альфа поздоровался с мастером, а поход к нему бросили раньше, чем открылось окно
+    private Member CancelledRide()
+    {
+        Teacher(1, West);
+        Teacher(2, 3000);
+        Teacher(3, 3000);
+        _masters.Add(new TeleportMaster(4000, "Мастер", new Position(10, 0, 0), [new TeleportPoint(1, 7, "Город", new Position(2900, 0, 0), 200)]));
+        var (a, _, _) = Three(levelC: 25);
+        a.World.Npcs.Add(Npc(4000, 10));
+        a.Late = () => false;
+        Until(() => a.Log.Contains("поход больше не нужен"));
+        Assert.Contains("npc-hello", a.Actions.Calls);
+        return a;
+    }
+
+    private static int Closed(Member m) => m.Actions.Calls.Count(c => c == "npc-back");
+
+    // Окно мастера открылось после отмены (мастер отвечал и через 17 с) — оно наше: закрываем и идём учиться
+    [Theory]
+    [InlineData(0)]
+    [InlineData(15)]
+    public void WindowOpensAfterCancel_Closed(int seconds)
+    {
+        var a = CancelledRide();
+        // Окно позже — Альфа тем временем уже в пути к учителю, пешком
+        a.Driver.Teleport = seconds == 0;
+        var open = a.World.Time.AddSeconds(seconds);
+        a.Late = () => a.World.Time >= open;
+        Until(() => a.Late is null);
+        Until(() => a.World.NpcDialogOpen == false, 10);
+        if (seconds == 0)
+            Until(() => a.Learned.Length == 2);
+    }
+
+    // Окно у того же мастера открыл игрок (мастер у него в цели): сколько бы ни прошло после отмены, не закрываем — ни сами, ни по «Стоп»; закрыл игрок — учимся
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    [InlineData(10)]
+    [InlineData(25)]
+    [InlineData(60)]
+    public void PlayerWindowAfterCancel_Kept(int seconds)
+    {
+        var a = CancelledRide();
+        // До учителя пока не дойти: иначе Альфа доучился бы раньше
+        a.Driver.Teleport = false;
+        a.World.TargetWid = 4000;
+        var open = a.World.Time.AddSeconds(seconds);
+        a.Late = () => a.World.Time >= open;
+        Until(() => a.Late is null);
+        var closed = Closed(a);
+        Round(240);
+        Assert.True(a.World.NpcDialogOpen);
+        Assert.Equal(closed, Closed(a));
+
+        a.Brain.Reset();
+        Assert.Equal(closed, Closed(a));
+
+        (a.World.NpcDialogOpen, a.Driver.Teleport) = (false, true);
+        Until(() => a.Learned.Length == 2);
+    }
+
+    // Окно игрок открыл до всякого разговора бота
+    [Fact]
+    public void PlayerWindow_NeverClosed()
+    {
+        Teacher(1, East);
+        var (a, _, _) = Three();
+        a.World.NpcDialogOpen = true;
+        Round(400);
+        Assert.True(a.World.NpcDialogOpen);
+        Assert.Equal(0, Closed(a));
     }
 }

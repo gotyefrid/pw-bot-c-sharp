@@ -236,6 +236,8 @@ public sealed class BrainContext
 
     // Окно NPC открыл наш «привет» (ещё не закрылось; не открылось за StrangeWindowWait — уже не наше) и видели ли его открытым
     private bool _ownWindow, _ownSeen;
+    // Наше окно никто не ведёт (открылось, когда поход уже бросили) — столько ждём и закрываем
+    private static readonly TimeSpan LeftWindowWait = TimeSpan.FromSeconds(2);
 
     /// <summary>«Стоп»: окно NPC, которое открыл бот, закрыть — после «Старт» оно было бы чужим. Окно игрока не трогаем.</summary>
     internal void CloseOwnWindow()
@@ -249,9 +251,16 @@ public sealed class BrainContext
     internal void WatchWindow()
     {
         var open = World.NpcDialogOpen == true;
-        _ownWindow &= open || !_ownSeen && Now - _helloAt < StrangeWindowWait;
+        // Игрок, чтобы заговорить, берёт NPC в цель (второй клик — по цели), а мы здороваемся без цели: открылось при NPC в цели — окно
+        // игрока, даже если мы только что здоровались с тем же NPC
+        _ownWindow &= open ? _ownSeen || World.Target is not { Kind: NpcKind.Npc } : !_ownSeen && Now - _helloAt < StrangeWindowWait;
         _ownSeen = _ownWindow && open;
         _strangeSince = World.NpcDialogOpen != true || InMiddle is not null || Teleport.Riding(this) ? null : _strangeSince ?? Now;
+        if (_ownSeen && StrangeWindow >= LeftWindowWait)
+        {
+            Log.Info("Окно NPC открылось, а разговор уже не нужен — закрываю");
+            CloseOwnWindow();
+        }
         if (StrangeWindow >= StrangeWindowWait)
             Say("strange-window", "Открыто окно NPC, открыл его не я, — закройте его в игре: пока оно открыто, ремонт, банк, продажа, покупки и камни ждут", LogLevel.Warning, 600);
     }
