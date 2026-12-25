@@ -71,7 +71,7 @@ public sealed class DevelopPanel : ObservableObject
         get => _settings().Develop.AutoStats;
         set
         {
-            if (value == _settings().Develop.AutoStats || value && _world() is not null && !Agreed(OwnPlan))
+            if (value == _settings().Develop.AutoStats || value && !Agreed(OwnPlan))
                 return;
             _settings().Develop.AutoStats = value;
             _edited();

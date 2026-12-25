@@ -7,7 +7,8 @@ namespace Notes.App.Mvvm;
 public interface IDialogs
 {
     /// <summary>Вопрос «да/нет».</summary>
-    bool AskYesNo(string text);
+    /// <param name="enterIsNo">Enter отвечает «Нет» — для того, что не вернуть.</param>
+    bool AskYesNo(string text, bool enterIsNo = false);
 
     /// <summary>Сообщить об ошибке.</summary>
     void Tell(string text);

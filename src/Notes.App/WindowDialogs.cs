@@ -9,8 +9,9 @@ public sealed class WindowDialogs(Window owner) : IDialogs
 {
     private const string Caption = "Заметки";
 
-    public bool AskYesNo(string text)
-        => MessageBox.Show(owner, text, Caption, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+    public bool AskYesNo(string text, bool enterIsNo = false)
+        => MessageBox.Show(owner, text, Caption, MessageBoxButton.YesNo, MessageBoxImage.Question,
+            enterIsNo ? MessageBoxResult.No : MessageBoxResult.Yes) == MessageBoxResult.Yes;
 
     public void Tell(string text) => MessageBox.Show(owner, text, Caption, MessageBoxButton.OK, MessageBoxImage.Error);
 

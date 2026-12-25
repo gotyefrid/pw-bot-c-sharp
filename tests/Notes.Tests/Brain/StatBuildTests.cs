@@ -411,11 +411,11 @@ public sealed class DevelopBehaviorTests
     [Fact]
     public void SpendQuestion()
     {
-        string? Ask(bool own, bool connected = true, bool running = true)
+        string? Ask(bool own, bool connected = true, bool running = true, bool counted = true)
         {
             var world = connected ? _world.Snapshot() : null;
-            var now = StatPlan.Now(world, _catalog!.Addons);
-            var sheet = StatSheet.Make(_settings.Develop, world, _catalog.Addons, running, null, _gear, ClassGear);
+            var now = counted ? StatPlan.Now(world, _catalog!.Addons) : null;
+            var sheet = StatSheet.Make(_settings.Develop, world, _catalog!.Addons, running, null, _gear, ClassGear);
             return StatQuestions.Spend(_settings.Develop, own, world, now, sheet, "сервер", running);
         }
 
@@ -430,11 +430,19 @@ public sealed class DevelopBehaviorTests
 
         // Своя: отстал от прямой — уйдёт отставание; цели новые — сразу ничего
         Assert.Contains("вложит очки по своей раскачке: 3.\n\nКуда: сила +2, ловкость +1.", Ask(own: true));
+        // Свои пока не посчитать или персонажа нет, а начало уже есть — без числа
+        foreach (var unknown in new[] { Ask(own: true, counted: false), Ask(own: true, connected: false) })
+            Assert.StartsWith("Бот сразу вложит очки по своей раскачке.\n\nКуда: к целям своей раскачки.", unknown);
         _settings.Develop.StatGoals = [Goal(24, 39, 17)];
         Assert.Null(Ask(own: true));
+        var start = _settings.Develop.StatStart;
+        _settings.Develop.StatStart = null;
+        Assert.Null(Ask(own: true, counted: false));
+        _settings.Develop.StatStart = start;
 
         (_world.StatPoints, _world.Stats) = (0, new HostStats(44, 5, 29, 7));
         Assert.Null(Ask(own: false));
         Assert.Null(Ask(own: true));
+        Assert.Null(Ask(own: true, counted: false));
     }
 }
