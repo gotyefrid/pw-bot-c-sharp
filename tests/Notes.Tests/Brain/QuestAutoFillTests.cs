@@ -150,7 +150,7 @@ public class QuestAutoFillTests
     }
 
     // Сбор: у задания id — раздел cat(id) (null — не прочитался); chain — цепочка по порядку
-    private static QuestFill Gather(Func<int, string?> cat, int[] taken, int[] offers, int[]? chain = null, int[]? done = null, string? elsewhere = null, int[]? queue = null)
+    private static QuestFill Gather(Func<int, string?> cat, int[] taken, int[] offers, int[]? chain = null, int[]? done = null, string? elsewhere = null, int[]? queue = null, int[]? redo = null)
     {
         var chains = chain is null ? null : new QuestChains(chain.Select((id, i) => new QuestLink(id, 0, i == 0 ? [] : [chain[i - 1]], 0, [])));
         var world = new Notes.Tests.Fakes.FakeWorld { QuestsDone = (done ?? []).Select(id => new QuestDone(id, false)).ToList() };
@@ -158,7 +158,7 @@ public class QuestAutoFillTests
         foreach (var id in queue ?? [])
             rows.Add(id, false, r => [r.Id], i => $"{i}");
         return QuestAutoFill.Collect(new GatherFacts(world.Snapshot(), taken.Select(id => Q(id)).ToList(), offers.Select(id => Q(id)).ToList(),
-            id => new QuestCard(Q(id)) { ByNpc = true, Category = new QuestCategory(id, cat(id)) }, (_, _) => [], new QuestSettings { SkipNames = [] },
+            id => new QuestCard(Q(id)) { ByNpc = true, CanRedo = redo?.Contains(id), Category = new QuestCategory(id, cat(id)) }, (_, _) => [], new QuestSettings { SkipNames = [] },
             id => $"З{id}" == elsewhere ? new QuestWhere("Нора", false) : QuestWhere.World, rows, chains, new HashSet<int>(taken.Concat(done ?? []))));
     }
 
@@ -230,6 +230,40 @@ public class QuestAutoFillTests
         // Игрок сам поставил чужое звено — дотягивать через него согласен
         Assert.Equal([3], Merge(alpha, Gather(Cat, [], [2], chain, done: [1], queue: [2])).Rows.Select(r => r.Id));
     }
+
+    // Чужое звено у Беты взято, а следующее задание игра уже даёт: бот дотягивал бы через взятое — строку не ставим
+    [Fact]
+    public void Merge_row_with_taken_alien_link_before_is_not_gathered()
+    {
+        string? Cat(int id) => id == 2 ? "Ежедневные" : "Основные";
+        int[] chain = [1, 2, 3, 4];
+        QuestFill Merge(int[]? queue) => QuestAutoFill.Merge([new("Альфа", 10, Gather(Cat, [], [3], chain, done: [1, 2], queue: queue)),
+            new("Бета", 10, Gather(Cat, [2], [3], chain, done: [1], queue: queue))], Notes.Core.Brain.Team.TeamScope.Any, id => new QuestCard(Q(id)));
+
+        var fill = Merge(null);
+        Assert.Empty(fill.Rows);
+        Assert.Contains(fill.Skipped, s => s.Id == 3 && s.Why == "раньше другой раздел: Бета — «З2», раздел «Ежедневные» — добавьте сами");
+        // Взятое чужое игрок поставил в очередь сам — согласен
+        Assert.Equal([3], Merge([2]).Rows.Select(r => r.Id));
+    }
+
+    // Чьего сбора нет: что у него сдано, не знаем — строку, до которой есть чужой раздел, не ставим; прочие — как обычно, в счёт он не идёт
+    [Fact]
+    public void Merge_unknown_member_blocks_only_rows_behind_other_section()
+    {
+        string? Cat(int id) => id == 2 ? "Ежедневные" : "Основные";
+        var alpha = new MemberFill("Альфа", 10, Gather(Cat, [], [3, 10], [1, 2, 3, 4], done: [1, 2]));
+
+        var fill = QuestAutoFill.Merge([alpha], Notes.Core.Brain.Team.TeamScope.Common, id => new QuestCard(Q(id)), unknown: ["Бета"]);
+
+        Assert.Equal([10], fill.Rows.Select(r => r.Id));
+        Assert.Equal((3, "раньше другой раздел: Бета (не проверен) — «З2», раздел «Ежедневные» — добавьте сами"), (Assert.Single(fill.Skipped).Id, fill.Skipped[0].Why));
+    }
+
+    // Повторяемое чужое звено записано в сданные: бот всё равно делал бы его снова — цепочкой не ставим
+    [Fact]
+    public void Redoable_alien_link_in_done_list_is_not_done()
+        => Assert.Equal([new QuestQueueRow(3, false)], Gather(id => id == 2 ? "Ежедневные" : "Основные", [], [3], chain: [1, 2, 3, 4], done: [1, 2], redo: [2]).Rows);
 
     // Итог: другие разделы — одним куском, без «добавьте сами» у каждого
     [Fact]

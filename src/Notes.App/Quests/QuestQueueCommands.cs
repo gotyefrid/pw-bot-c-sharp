@@ -54,7 +54,10 @@ internal static class QuestQueueCommands
                 (w?.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id).Concat((w?.Quests ?? []).Select(q => q.Id)).ToHashSet()));
         // Каждый раз заново: выбор в этой же команде меняет цепочку
         IReadOnlyList<int> links(QuestQueueRow row) => QuestQueue.LinksOf(chains, worlds.Select(Side).ToList(), prepared)(row);
-        var scope = group != 0 ? Notes.Core.Brain.Team.TeamScopes.Valid(tab.GroupService.Book.ById(group)?.Scope ?? default) : default;
+        var book = group != 0 ? tab.GroupService.Book.ById(group) : null;
+        var scope = Notes.Core.Brain.Team.TeamScopes.Valid(book?.Scope ?? default);
+        // Кто в группе, а собрать за него нельзя: клиент не подключён или журнал не прочитан
+        var unknown = (book?.Members ?? []).Except(members.Select(m => m.Nick), StringComparer.OrdinalIgnoreCase).ToList();
 
         // «Собрать автоматически»: план по взятым и «Доступным» игры (из потока окна игру не зовём) — в фоне, окно не замирает; строки
         // и итог (что не взято и почему) страница покажет при следующем обновлении. Группа — сборы участников вместе (QuestAutoFill.Merge)
@@ -78,7 +81,7 @@ internal static class QuestQueueCommands
                         return new MemberFill(m.Nick, w.Host.Level, QuestAutoFill.Collect(new GatherFacts(w, w.Quests!, w.AvailableQuests ?? [], c.QuestCard,
                             c.QuestPlaces, m.Rules, id => c.QuestCard(id) is { } card ? c.Where(card) : null, queue, c.Chains(), done) { Prepared = ready }));
                     }).ToList();
-                    var fill = group != 0 ? QuestAutoFill.Merge(fills, scope, conn.QuestCard, ready) : fills[0].Fill;
+                    var fill = group != 0 ? QuestAutoFill.Merge(fills, scope, conn.QuestCard, ready, unknown) : fills[0].Fill;
                     QuestAutoFill.Gather(queue, fill, links, Title, DateTime.UtcNow);
                     log.Info($"{who}: {QuestAutoFill.Text(queue.Gathered!)}");
                 }

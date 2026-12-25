@@ -786,8 +786,9 @@ public sealed partial class QuestBehavior
     // группы»; итог — в лог
     private void GatherGroup(BrainContext c, QuestQueue queue, string group, IReadOnlyList<string> late)
     {
-        var fills = _team!.Fills(_groups!.Members(group).Select(m => m.Nick), c.Now);
-        var fill = QuestAutoFill.Merge(fills, _groups.ScopeOf(group), Card, _guide.Prepared);
+        var nicks = _groups!.Members(group).Select(m => m.Nick).ToList();
+        var fills = _team!.Fills(nicks, c.Now);
+        var fill = QuestAutoFill.Merge(fills, _groups.ScopeOf(group), Card, _guide.Prepared, nicks.Except(fills.Select(f => f.Nick), StringComparer.OrdinalIgnoreCase).ToList());
         QuestAutoFill.Gather(queue, fill, QuestQueue.LinksOf(_guide.Chains?.Invoke(), c.World.Host.Class, _chosen, PreparedLinks(c)), LinkTitle, c.Now);
         if (late.Count > 0)
             queue.Gathered = queue.Gathered! with { Late = late };

@@ -1691,6 +1691,25 @@ public partial class QuestBehaviorTeamTests
         Assert.Equal("Собрано строк: 1; не дождался сборов: Бета", QuestAutoFill.Text(queue.Gathered));
     }
 
+    // Сбора Беты нет (не ответил или бот стоит), а перед общим заданием — ежедневное: группа взяла бы его ради Беты
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Queue_Group_AutoGather_NoFill_RowBehindOtherSectionIsNotGathered(bool started)
+    {
+        _chains = new QuestChains([new QuestLink(1203, 0, [], 0, []), new QuestLink(1204, 0, [1203], 0, [])]);
+        _cardOf = id => id == 1204 ? new QuestCard(KillMoths() with { GiverNpc = Elder }) { Category = _category }
+            : id == 1203 ? new QuestCard(Prologue()) { Category = new(100, "Ежедневные") } : null;
+        var queue = AutoGatherTwo(betaLate: true);
+        _members[0].World.QuestsDone = [new QuestDone(1203, false)];
+        _groups.Report("Бета", started);
+        for (var i = 0; i < 60 && queue.Gathered is null; i++)
+            Round(1);
+
+        Assert.Empty(queue.State.Rows);
+        Assert.Contains(queue.Gathered!.Skipped, s => s.Id == 1204 && s.Why == "раньше другой раздел: Бета (не проверен) — «Пролог», раздел «Ежедневные» — добавьте сами");
+    }
+
     [Fact]
     public void Queue_Group_AutoGather_LateMemberWaitedFor()
     {

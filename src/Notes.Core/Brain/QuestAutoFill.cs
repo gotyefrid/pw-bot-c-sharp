@@ -17,9 +17,10 @@ public sealed record QuestFill(IReadOnlyList<QuestQueueRow> Rows, IReadOnlyList<
 {
     /// <summary>
     /// Какое несданное звено чужого раздела сделал бы этот персонаж ради строки (своей или другого участника группы): у «только это» —
-    /// раньше задания, у цепочки — любое; null — никакого.
+    /// раньше задания, у цепочки — любое; null — никакого. Второе — за него самого (true) или за участника, о котором ничего не знаем
+    /// (false): что сдано и какой класс — неизвестно, считаем все звенья.
     /// </summary>
-    public Func<QuestQueueRow, QuestSkip?>? Alien { get; init; }
+    public Func<QuestQueueRow, bool, QuestSkip?>? Alien { get; init; }
 }
 
 /// <summary>
@@ -110,11 +111,13 @@ public static class QuestAutoFill
                 : f.Card(q.Id)?.CanRedo == true && f.Card(q.Options.Count > 0 ? Option(q)!.Id : q.Id)?.Gives == true
                     ? "засчитывается само, повторяемое — добавьте сами" : null)
             ?? Fork(q);
-        var done = (w.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id).ToHashSet();
+        var listed = (w.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id).ToHashSet();
+        // Как у бота: повторяемое, хоть и записано в сданные, он сделал бы снова
+        bool Done(int id) => listed.Contains(id) && !QuestQueue.ByJournal(f.Card(id));
         // Строка-цепочка сделала бы и звено чужого раздела: ставим только своё — по порядку до первого, которое автосбор не берёт
         QuestCut? Cut(int id, IReadOnlyList<int> chain)
         {
-            var todo = chain.Where(l => l != id && !done.Contains(l)).ToList();
+            var todo = chain.Where(l => l != id && !Done(l)).ToList();
             if (todo.All(l => SectionWhy(f.Card(l)) is null))
                 return null;
             string? LinkSkip(int l) => f.Card(l) is { } card ? Skip(card.Quest) : SectionWhy(null);
@@ -126,14 +129,17 @@ public static class QuestAutoFill
         var queued = f.Queue.State.Rows.SelectMany(links).ToHashSet();
         var open = f.Taken.Concat(f.Offers).Concat(w.AvailableQuests ?? []).Select(q => q.Id).ToHashSet();
         // В группе отставшего дотягивают через предыдущие звенья (QuestQueue.Before): какое из них — чужого раздела. Игра уже даёт задание
-        // или класс не тот — предыдущие не нужны; чужое звено игрок сам поставил в очередь — согласен
-        QuestSkip? Alien(QuestQueueRow row)
+        // или класс не тот — предыдущие не нужны, если ни одно из них не взято; чужое звено игрок сам поставил в очередь — согласен
+        QuestSkip? Alien(QuestQueueRow row, bool mine)
         {
-            if (f.Chains is not { } chains || prepared(row.Id) is not null
-                || !row.Chain && (done.Contains(row.Id) || open.Contains(row.Id) || !chains.CanReach(row.Id, w.Host.Class, done)))
+            if (f.Chains is not { } chains || prepared(row.Id) is not null)
                 return null;
-            return (row.Chain ? ChainOf(row.Id) : QuestQueue.Before(chains, row.Id, w.Host.Class, f.Chosen))
-                .Where(l => !done.Contains(l) && (row.Chain || !queued.Contains(l)) && chains.CanReach(l, w.Host.Class, done))
+            var cls = mine ? w.Host.Class : null;
+            var path = row.Chain ? chains.Path(row.Id, cls, f.Chosen).Links : QuestQueue.Before(chains, row.Id, cls, f.Chosen);
+            if (mine && !row.Chain && (Done(row.Id) || open.Contains(row.Id) || !chains.CanReach(row.Id, cls, listed))
+                && !path.Any(l => l != row.Id && f.Taken.Any(t => t.Id == l)))
+                return null;
+            return path.Where(l => (!mine || !Done(l)) && (row.Chain || !queued.Contains(l)) && chains.CanReach(l, cls, listed))
                 .Select(l => SectionWhy(f.Card(l)) is { } why ? new QuestSkip(l, Title(l), why) : null).FirstOrDefault(s => s is not null);
         }
         var fill = Fill(plan, Skip, ChainOf, queued, id => f.Taken.FirstOrDefault(t => t.Id == id), Cut);
@@ -224,13 +230,21 @@ public static class QuestAutoFill
     /// участников — тоже (одна у всех — без ников). Подготовленный квест (<paramref name="prepared"/>) — один на все уровни: сливается под
     /// общим номером, а кому он не по уровню, тот помогает и в счёт «нужен каждому» не идёт.
     /// </summary>
-    public static QuestFill Merge(IReadOnlyList<MemberFill> members, TeamScope scope, Func<int, QuestCard?> card, IReadOnlyList<PreparedQuest>? prepared = null)
+    /// <param name="unknown">Участники, чьих сборов нет (не ответил, бот стоит, не подключён): строку, до которой есть чужой раздел, без
+    /// них не ставим; в остальном не в счёт.</param>
+    public static QuestFill Merge(IReadOnlyList<MemberFill> members, TeamScope scope, Func<int, QuestCard?> card, IReadOnlyList<PreparedQuest>? prepared = null,
+        IReadOnlyList<string>? unknown = null)
     {
         PreparedQuest? Ready(int id) => prepared?.FirstOrDefault(q => q.VariantOf(id) is not null);
         int Key(int id) => Ready(id)?.Common ?? id;
         var rows = new List<QuestQueueRow>();
         var skipped = new List<QuestSkip>();
         string Title(int id) => card(id)?.Quest is { } q ? QuestPlanner.Title(q) : $"задание {id}";
+        // Чужое звено строки у каждого, у кого оно есть; о ком не знаем — по цепочкам любого из собравших
+        List<(string Nick, QuestSkip Skip)> Aliens(QuestQueueRow row)
+            => members.Select(m => (m.Nick, Skip: m.Fill.Alien?.Invoke(row, true)))
+                .Concat((unknown ?? []).Select(n => (Nick: $"{n} (не проверен)", Skip: members.Select(m => m.Fill.Alien?.Invoke(row, false)).FirstOrDefault(s => s is not null))))
+                .Where(a => a.Skip is not null).Select(a => (a.Nick, a.Skip!)).ToList();
         foreach (var row in members.SelectMany(m => m.Fill.Rows).GroupBy(r => Key(r.Id)).Select(g => g.First()))
         {
             var need = members.Where(m => m.Fill.Rows.Any(r => Key(r.Id) == Key(row.Id))).Select(m => m.Nick).ToList();
@@ -240,11 +254,11 @@ public static class QuestAutoFill
                 skipped.Add(new QuestSkip(row.Id, Title(row.Id), $"мал уровень: {string.Join(", ", young)}"));
             else if (scope == TeamScope.Common ? need.Count < of : scope == TeamScope.Most && need.Count * 2 <= of)
                 skipped.Add(new QuestSkip(row.Id, Title(row.Id), $"не общее: нужно {string.Join(", ", need)} ({need.Count} из {of})"));
-            else if (members.Select(m => (m.Nick, Skip: m.Fill.Alien?.Invoke(row with { Chain = false }))).Where(a => a.Skip is not null).ToList() is { Count: > 0 } aliens)
-                skipped.Add(new QuestSkip(row.Id, Title(row.Id), $"{AlienBefore}: {string.Join("; ", aliens.Select(a => $"{a.Nick} — {a.Skip!.Name}, {a.Skip.Why}"))}"));
+            else if (Aliens(row with { Chain = false }) is { Count: > 0 } aliens)
+                skipped.Add(new QuestSkip(row.Id, Title(row.Id), $"{AlienBefore}: {string.Join("; ", aliens.Select(a => $"{a.Nick} — {a.Skip.Name}, {a.Skip.Why}"))}"));
             else
                 // Хоть у одного в цепочке чужой раздел — у всех без цепочки: звенья строки группы общие
-                rows.Add(row.Chain && members.Any(m => m.Fill.Alien?.Invoke(row) is not null) ? row with { Chain = false } : row);
+                rows.Add(row.Chain && Aliens(row).Count > 0 ? row with { Chain = false } : row);
         }
         var taken = rows.Select(r => r.Id).Concat(skipped.Select(s => s.Id)).Select(Key).ToHashSet();
         foreach (var same in members.SelectMany(m => m.Fill.Skipped.Select(s => (m.Nick, Skip: s))).Where(x => !taken.Contains(Key(x.Skip.Id))).GroupBy(x => Key(x.Skip.Id)))
