@@ -11,6 +11,30 @@ namespace Notes.Core.Brain;
 public static class QuestOffers
 {
     /// <summary>
+    /// Проверка игры частями по <paramref name="size"/>, <paramref name="pause"/> — между ними: все кандидаты (до тысячи) разом — один
+    /// вызов в главном потоке игры. <paramref name="ready"/> — перед каждой частью: персонаж вышел или грузится карта — дальше не спрашиваем.
+    /// </summary>
+    public static CallResult InParts(IReadOnlyList<int> ids, int size, Func<IReadOnlyList<int>, CallResult> check, Func<bool> ready, Action pause)
+    {
+        var codes = new List<uint>(ids.Count);
+        for (var from = 0; from < ids.Count; from += size)
+        {
+            if (from > 0)
+                pause();
+            if (!ready())
+                return CallResult.Refused("персонаж не в мире");
+            var part = ids.Skip(from).Take(size).ToList();
+            var answer = check(part);
+            if (answer is not { Ok: true, Values: { } values })
+                return answer;
+            if (values.Count != part.Count)
+                return CallResult.Refused("игра ответила не про все задания");
+            codes.AddRange(values);
+        }
+        return CallResult.Done with { Values = codes };
+    }
+
+    /// <summary>
     /// Кандидаты по уровню (<see cref="WorldState.QuestCandidates"/>), которые разрешает проверка игры <paramref name="check"/>,
     /// кроме названий из «не брать». Проверка не вышла — сохранённый список игры (бывает устаревшим: выполненное ещё там),
     /// причина — в <paramref name="problem"/>. null — заданий не читали. <paramref name="refused"/> — куда сложить задания, которые игра

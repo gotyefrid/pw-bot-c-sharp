@@ -59,7 +59,7 @@ internal static class QuestQueueCommands
         // Кто в группе, а собрать за него нельзя: клиент не подключён или журнал не прочитан
         var unknown = (book?.Members ?? []).Except(members.Select(m => m.Nick), StringComparer.OrdinalIgnoreCase).ToList();
 
-        // «Собрать автоматически»: план по взятым и «Доступным» игры (из потока окна игру не зовём) — в фоне, окно не замирает; строки
+        // «Собрать автоматически»: план по взятым и тому, что игра даёт сейчас (её проверка, как у бота), — в фоне, окно не замирает; строки
         // и итог (что не взято и почему) страница покажет при следующем обновлении. Группа — сборы участников вместе (QuestAutoFill.Merge)
         string Gather()
         {
@@ -74,9 +74,17 @@ internal static class QuestQueueCommands
             {
                 try
                 {
-                    var fills = members.Select(m =>
+                    // Проверка у каждого клиента — до пары секунд: у всех сразу
+                    var fresh = members.AsParallel().AsOrdered().WithDegreeOfParallelism(members.Count).Select(m =>
                     {
-                        var (c, w) = (m.Conn!, m.World!);
+                        var offers = QuestOffers.Takeable(m.World!, ids => m.Conn!.QuestChecksGently(m.World!, ids), new QuestSettings { SkipNames = [] }, out var problem);
+                        if (problem is not null)
+                            log.Warning($"{m.Nick}: проверка «можно взять» не вышла ({problem}) — беру из списка игры");
+                        return m.World! with { AvailableQuests = offers };
+                    }).ToList();
+                    var fills = members.Zip(fresh, (m, w) =>
+                    {
+                        var c = m.Conn!;
                         var done = (w.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id).Concat(w.Quests!.Select(q => q.Id)).ToHashSet();
                         return new MemberFill(m.Nick, w.Host.Level, QuestAutoFill.Collect(new GatherFacts(w, w.Quests!, w.AvailableQuests ?? [], c.QuestCard,
                             c.QuestPlaces, m.Rules, id => c.QuestCard(id) is { } card ? c.Where(card) : null, queue, c.Chains(), done) { Prepared = ready }));

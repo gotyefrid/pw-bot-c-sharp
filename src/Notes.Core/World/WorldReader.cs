@@ -964,8 +964,10 @@ public sealed class WorldReader
     /// <summary>
     /// Доступные задания — как вкладка «Доступные» окна «Задания», по порядку (прогресса у них нет). Не входит в снимок мира —
     /// по требованию. null — в профиле их нет или код с переменной не нашёлся.
-    /// Игра перестраивает этот список, только когда открывают или обновляют её окно «Задания», поэтому сданное (<see cref="ReadQuestsDone"/>)
-    /// убираем сами — кроме того, что берётся снова (<see cref="Brain.QuestQueue.ByJournal"/>).
+    /// Игра сверяет этот список раз в несколько секунд, но заменяет, только когда появилось новое, — и «новое» ищет по минимальному
+    /// уровню, а не по номеру; её окно «Задания» строит свой и этот не трогает. Поэтому сданное (<see cref="ReadQuestsDone"/>) убираем
+    /// сами — кроме того, что берётся снова (<see cref="Brain.QuestQueue.ByJournal"/>), а точный ответ — у проверки игры
+    /// (<see cref="Brain.QuestOffers"/>, для страницы — <see cref="Brain.PageOffers"/>).
     /// </summary>
     public IReadOnlyList<QuestInfo>? ReadAvailableQuests()
     {
@@ -993,6 +995,10 @@ public sealed class WorldReader
         }
         return result;
     }
+
+    /// <summary>Задание с лимитом времени подзаданий (<see cref="QuestInfo.TimeLimitInside"/>): у кандидатов его не читаем — их сотни.</summary>
+    public QuestInfo WithTimeLimitInside(QuestInfo quest)
+        => QuestTemplateOf(quest.Id) is { } at ? quest with { TimeLimitInside = SubtreeTimeLimit(at, quest.TimeLimit, 0) } : quest;
 
     /// <summary>
     /// Кандидаты в «Доступные» (<see cref="WorldState.QuestCandidates"/>): все задания верхнего уровня, у которых уровень персонажа

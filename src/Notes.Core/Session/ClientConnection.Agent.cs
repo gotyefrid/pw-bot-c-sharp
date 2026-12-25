@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using Notes.Core.Actions;
+using Notes.Core.Brain;
 using Notes.Core.Brain.Develop;
 using Notes.Core.Calls;
 using Notes.Core.Control;
@@ -380,7 +381,7 @@ public sealed partial class ClientConnection
         var key = $"{w.Host.Level}|{string.Join(",", journal.Select(q => q.Id))}|{string.Join(",", ids.OrderBy(i => i))}";
         lock (_guideGate)
         {
-            if (_pageChecks?.Item1 != key && _pageChecking is not { IsCompleted: false } && DateTime.UtcNow - _pageCheckedAt >= PageCheckGap)
+            if (_pageChecks?.Item1 != key && _pageChecking is not { IsCompleted: false } && DateTime.UtcNow - _pageCheckedAt >= PageCheckGap && InWorld(w))
             {
                 _pageCheckedAt = DateTime.UtcNow;
                 var asked = ids.ToList();
@@ -396,6 +397,55 @@ public sealed partial class ClientConnection
             }
             return _pageChecks?.Item2;
         }
+    }
+
+    // Проверка «можно взять» всех кандидатов идёт частями: сколько вызов держит главный поток игры, не измерено — берём с запасом (сама игра
+    // раз в несколько секунд обходит всех разом)
+    private const int OfferPart = 50;
+    private static readonly TimeSpan OfferPause = TimeSpan.FromMilliseconds(100);
+    private PageOffers? _pageOffers;
+
+    // Последнее чтение мира удалось и свежее, персонаж и карта те же: не выбор персонажа и не загрузка карты (LastWorld там остаётся прежним)
+    private bool InWorld(WorldState w) => !_disposed && _monitor.Last is { } last && DateTime.UtcNow - last.Time < TimeSpan.FromSeconds(2)
+                                          && last.Host.Wid == w.Host.Wid && last.MapFolder == w.MapFolder;
+
+    /// <summary>
+    /// <see cref="QuestChecks"/> для всех кандидатов снимка <paramref name="w"/> — частями с паузами (тысяча заданий — около 2 с) и только пока
+    /// его персонаж в мире. Можно и рядом с работающим ботом: вызовы идут через обработчик окна игры по очереди. Звать не из потока окна.
+    /// </summary>
+    public CallResult QuestChecksGently(WorldState w, IReadOnlyList<int> taskIds)
+    {
+        if (!InWorld(w))
+            return CallResult.Refused("персонаж не в мире");
+        try
+        {
+            using var calls = GameCalls.Open(_game, _roots, _profile, CallTransport.Window, out var problem);
+            return calls is null ? CallResult.Refused(problem)
+                : QuestOffers.InParts(taskIds, OfferPart, calls.Caller.QuestChecks, () => InWorld(w), () => Thread.Sleep(OfferPause));
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            return CallResult.Refused(e.Message);
+        }
+    }
+
+    /// <summary>
+    /// Снимок для страницы заданий: «Доступные» — по проверке игры (<see cref="PageOffers"/>), и при стоящем, и при работающем боте; пока
+    /// ответа нет — прежние.
+    /// </summary>
+    public WorldState WithOffers(WorldState w)
+    {
+        PageOffers offers;
+        lock (_guideGate)
+            offers = _pageOffers ??= new PageOffers(QuestChecksGently, ByJournal, WithTimeLimit, () => DateTime.UtcNow,
+                ask => System.Threading.Tasks.Task.Run(ask));
+        return w with { AvailableQuests = offers.Of(w) };
+    }
+
+    private QuestInfo WithTimeLimit(QuestInfo quest)
+    {
+        lock (_guideGate)
+            return (_cards ??= NewReader()).WithTimeLimitInside(quest);
     }
 
     /// <summary>Какие ресурсы дают предметы заданий (<see cref="MineSources"/>) — читается при первом вопросе.</summary>

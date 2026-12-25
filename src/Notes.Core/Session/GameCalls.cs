@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using Notes.Core.Actions;
 using Notes.Core.Calls;
 using Notes.Core.Clients;
@@ -24,6 +25,7 @@ public enum CallTransport
 /// </summary>
 public sealed class GameCalls : IDisposable
 {
+    private static readonly ConcurrentDictionary<int, object> Attaching = new();
     private readonly GameProcess _exec;
     private readonly WindowCallRunner? _window;
     private readonly WindowLossWatch? _watch;
@@ -66,7 +68,9 @@ public sealed class GameCalls : IDisposable
         WindowCallRunner? window = null;
         if (transport == CallTransport.Window)
         {
-            window = WindowCallRunner.Attach(exec, NativeWindows.FindMainWindow(game.Pid, includeHidden: true), out problem);
+            // Страница спрашивает игру из нескольких фоновых потоков, а бот — из своего: разом поставили бы два обработчика
+            lock (Attaching.GetOrAdd(game.Pid, _ => new object()))
+                window = WindowCallRunner.Attach(exec, NativeWindows.FindMainWindow(game.Pid, includeHidden: true), out problem);
             if (window is null)
             {
                 exec.Dispose();

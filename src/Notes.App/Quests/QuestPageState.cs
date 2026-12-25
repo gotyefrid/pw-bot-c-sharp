@@ -244,6 +244,7 @@ internal static class QuestPageState
             return view;
         }
 
+        world = conn.WithOffers(world);
         var lookup = conn.Lookup();
         var chains = conn.Chains();
         var done = new HashSet<int>((world.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id));
@@ -423,8 +424,9 @@ internal static class QuestPageState
     // Факты участника для очереди (журнал, ход цели по текущему подзаданию, места); клиента или журнала нет — null
     private static (QueueFacts Facts, IReadOnlyList<QuestInfo> Journal, IReadOnlyList<QuestInfo> Available)? MemberFacts(Mate m, QuestQueue queue, DateTime now)
     {
-        if (m.Conn is not { LastWorld: { Quests: { } journal } w } c)
+        if (m.Conn is not { LastWorld: { Quests: { } journal } last } c)
             return null;
+        var w = c.WithOffers(last);
         var lookup = c.Lookup();
         // Карточка — из памяти клиента: на один ответ читаем раз
         var cards = new Dictionary<int, QuestCard?>();
@@ -551,7 +553,7 @@ internal static class QuestPageState
     // Прикидка участника без бота по очереди группы — как сделает его бот (QuestFacts.EstimateByQueue)
     private static QuestFacts? ByQueue(Mate m, QuestQueue queue)
         => m.Conn is { LastWorld: { } w } c
-            ? QuestFacts.EstimateByQueue(w, w.AvailableQuests ?? [], c.QuestCard, c.QuestPlaces, m.Rules, queue, c.Chains(), c.Prepared)
+            ? QuestFacts.EstimateByQueue(w, c.WithOffers(w).AvailableQuests ?? [], c.QuestCard, c.QuestPlaces, m.Rules, queue, c.Chains(), c.Prepared)
             : null;
 
     // Копия правил из окна: страница читает их не в потоке окна, а окно может править их в это время
