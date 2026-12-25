@@ -289,6 +289,8 @@ public sealed class TeacherOffsets
     public uint ServiceKind { get; init; }
     public uint Skills { get; init; }
     public uint SkillCount { get; init; }
+    /// <summary>Карта учителей каждой ветви после возвышения: десятка статуса перса → номер карты; пусто — не знаем.</summary>
+    public Dictionary<int, int> BranchMaps { get; init; } = new();
 }
 
 /// <summary>

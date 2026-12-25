@@ -109,6 +109,7 @@ public class ProfileCatalogTests
         Assert.Equal(hasRemoteBank, profile.Capabilities.Has(Capability.RemoteRepair));
         Assert.Equal(id == "comeback146", profile.Capabilities.Has(Capability.LearnAnywhere));
         Assert.Equal(id != "comeback146", profile.Capabilities.Has(Capability.LearnAtTeacher));
+        Assert.Equal(id != "comeback146" ? [(2, 121), (3, 122)] : [], profile.Data.Teacher.BranchMaps.Select(b => (b.Key, b.Value)).OrderBy(b => b.Key));
         // Какой скилл нужен раньше — чтобы не просить у учителя того, что он не даст
         Assert.Equal(id != "comeback146", profile.Data.Skill.Learn.Previous != 0);
         // Учат только у учителя — профиль обязан уметь его узнать, иначе «выучить» уйдёт любому NPC

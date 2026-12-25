@@ -103,5 +103,14 @@ public class TeacherReaderTests
         Assert.Equal((teacher, "Наставник"), (found.Tid, found.Name));
         Assert.Equal([328, 330], found.Skills.OrderBy(s => s));
         Assert.Equal([(GameMaps.WorldId, at)], found.Places);
+        Assert.Equal(0, found.Branch);
+
+        // Стоит только на карте своей ветви — учитель этой ветви
+        foreach (var (branch, map) in profile.Teacher.BranchMaps.Select(b => (b.Key, b.Value)))
+        {
+            var maps = new GameMaps(new Dictionary<int, (string, string)> { [GameMaps.WorldId] = ("world", "Мир"), [map] = ("own", "Своя") }, []);
+            var own = GuidePoints.OfMaps(new() { ["own"] = new() { [teacher] = [at] } }, maps);
+            Assert.Equal(branch, Assert.Single(new TeacherReader(memory, roots, profile).All(own, new ShopReader(memory, roots, profile), vendor)).Branch);
+        }
     }
 }

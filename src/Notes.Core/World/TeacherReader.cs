@@ -7,7 +7,11 @@ using Notes.Core.Profiles;
 namespace Notes.Core.World;
 
 /// <summary>Учитель скиллов: tid, имя, чему учит и места по картам (номер карты клиента).</summary>
-public sealed record SkillTeacher(int Tid, string Name, IReadOnlyCollection<int> Skills, IReadOnlyList<(int Map, Position At)> Places);
+public sealed record SkillTeacher(int Tid, string Name, IReadOnlyCollection<int> Skills, IReadOnlyList<(int Map, Position At)> Places)
+{
+    /// <summary>Чьей ветви карта учителя: десятка статуса перса (2 — небожители, 3 — маги и демоны); 0 — для всех или не знаем.</summary>
+    public int Branch { get; init; }
+}
 
 /// <summary>Каким скиллам учит NPC — из справочника игры (<see cref="TeacherOffsets"/>); он не меняется, каждого читаем один раз.</summary>
 public sealed class TeacherReader(IMemory memory, GameRoots roots, ProfileData profile)
@@ -53,7 +57,8 @@ public sealed class TeacherReader(IMemory memory, GameRoots roots, ProfileData p
                     continue;
                 var places = guide.Everywhere(tid).SelectMany(m => m.Points.Select(at => (m.Map, at))).ToList();
                 if (places.Count > 0 && names.Name((uint)tid)?.Trim() is { Length: > 0 } name)
-                    all.Add(new SkillTeacher(tid, name, new HashSet<int>(skills), places));
+                    all.Add(new SkillTeacher(tid, name, new HashSet<int>(skills), places)
+                        { Branch = profile.Teacher.BranchMaps.FirstOrDefault(b => places.All(p => p.Map == b.Value)).Key });
             }
         }
         catch (MemoryAccessException)
