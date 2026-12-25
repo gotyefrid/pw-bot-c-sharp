@@ -32,10 +32,8 @@ public sealed record LearnTrip(string Group, DateTime Since)
     public IReadOnlyList<LearnPlace> Choices { get; init; } = [];
     /// <summary>Кто ещё не доучился.</summary>
     public IReadOnlyList<string> Learners { get; init; } = [];
-    /// <summary>Чьи ступени: поход пустой — он в счёт каждой.</summary>
-    public IReadOnlyCollection<int> Stages { get; init; } = [];
-    /// <summary>Кто-то в этом походе что-то выучил.</summary>
-    public bool Learned { get; init; }
+    /// <summary>Кто шёл учиться (и уже доучился), на какой ступени и выучил ли что-то в этом походе.</summary>
+    public IReadOnlyDictionary<string, (int Stage, bool Learned)> Went { get; init; } = new Dictionary<string, (int, bool)>(StringComparer.OrdinalIgnoreCase);
 
     public string Text => $"учёба — {(City is null ? "выбираю город" : $"город, где {City.Name}")}; учатся: {string.Join(", ", Learners)}";
 

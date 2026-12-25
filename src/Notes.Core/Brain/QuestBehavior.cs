@@ -1575,12 +1575,14 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     // Группа учится: кому пора — ведёт развитие (оно раньше заданий), остальные — в тот же город и ждут там; напали на своего — помогаем
     private bool WaitLearn(BrainContext c, LearnTrip trip)
     {
-        _hunting = false;
+        // Ждали зачёта на месте задания — учёба важнее: иначе развитие считало бы нас занятыми
+        (_hunting, _zoneWait) = (false, null);
         Status = $"группа: {trip.Text}";
         if (Hitting(c) is { } hit)
             return Strike(c, hit, FightRank.Together);
         var gather = _groups?.GatherRadiusOf(trip.Group) ?? GroupBook.DefaultGather;
-        if (trip.City is { } city && (LearnErrand.Here(c.World) != city.Map || city.At.HorizontalDistanceTo(c.World.Host.Position) > gather))
+        // К моему учителю ведёт развитие: свой поход ему только мешал бы
+        if (trip.City is { } city && c.Learn?.Places.Any(p => city.Near(p.Map, p.At)) != true && (LearnErrand.Here(c.World) != city.Map || city.At.HorizontalDistanceTo(c.World.Host.Position) > gather))
             return DriveWalk.To(c, city.At, new DriveOptions { Tolerance = gather / 2f, What = $"учителям ({city.Name})", Map = city.Map });
         DriveWalk.Forget(c);
         return true;

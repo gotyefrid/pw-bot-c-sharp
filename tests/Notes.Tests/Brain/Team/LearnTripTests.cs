@@ -33,6 +33,8 @@ public class LearnTripTests
     private readonly List<SkillTeacher> _teachers = [];
     private BotMode _mode = BotMode.LevelUp;
     private bool _anywhere;
+    // Карты и двери; null — всё в мире
+    private GameMaps? _maps;
     // Очередь группы: одна строка — «Мотыльки»
     private QuestQueues? _queues;
 
@@ -51,6 +53,11 @@ public class LearnTripTests
         public int Applied;
         // Не ходит (нет связи), не отвечает учитель, сервер каждый раз забирает деньги по дороге
         public bool Off, Silent;
+        // Грузит карту: сколько ещё ходов стоит и куда попадёт
+        public int Loading;
+        public MapTransfer? Door;
+        // Сколько ходов у него грузится карта
+        public int LoadRounds = 2;
         public string Note => brain.Part<DevelopBehavior>()?.SkillNote?.Text ?? "";
         public int[] Learned => actions.Calls.Where(c => c.StartsWith("learn-skill ")).Select(c => int.Parse(c.Substring(12))).ToArray();
         public bool In(float city) => Math.Abs(world.Position.X - city) <= LearnPlace.CityRadius;
@@ -62,8 +69,8 @@ public class LearnTripTests
         => _groups.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = nicks.ToList(), WaitMinutes = 10 }]);
 
     // Учитель класса: его скиллы — 10 × класс + 1, + 2
-    private void Teacher(int cls, float x, int branch = 0)
-        => _teachers.Add(new SkillTeacher(5000 + _teachers.Count, $"Учитель {cls}", new HashSet<int> { cls * 10 + 1, cls * 10 + 2 }, [(1, new Position(x, 0, 0))]) { Branch = branch });
+    private void Teacher(int cls, float x, int branch = 0, int map = 1)
+        => _teachers.Add(new SkillTeacher(5000 + _teachers.Count, $"Учитель {cls}", new HashSet<int> { cls * 10 + 1, cls * 10 + 2 }, [(map, new Position(x, 0, 0))]) { Branch = branch });
 
     private Member Add(string nick, int cls, int level = 25, int status = 0, float x = 0, bool quest = false)
     {
@@ -79,9 +86,9 @@ public class LearnTripTests
         (settings.Potions.UseHp, settings.Potions.UseMp) = (false, false);
         (settings.Develop.AutoSkills, settings.Develop.KeepMoney) = (true, 0);
         settings.Quests.AutoGather = false;
-        foreach (var t in _teachers)
-            world.Npcs.Add(Npc((uint)t.Tid, t.Places[0].At.X));
-        world.Npcs.Add(Npc(Elder, -30));
+        if (_maps is not null)
+            world.Map = new MapInfo(1, "world", "Мир");
+        Show(world, 1);
         var log = new List<LogEntry>();
         var driver = new FakeDriver(actions, world) { Teleport = true };
         var brain = BotModes.Create(_mode, new ActionRunner(new GameControl(actions, driver: driver), NullLogger.Instance), new ClassSkills(), settings,
@@ -90,10 +97,36 @@ public class LearnTripTests
                 { Card = id => id == 1204 ? new QuestCard(Kill(0)) : null, Queue = _queues is null ? null : new QuestQueue(), GroupQueue = _queues is null ? null : _queues.OfGroup },
             land: FakeLand.Flat(), skillNeed: (s, l) => l == 1 ? new SkillNeed(1, 10, 100, 0) : null,
             skillsOfClass: k => [new TeachSkill(k * 10 + 1, $"Первый {k}"), new TeachSkill(k * 10 + 2, $"Второй {k}")],
-            teachers: _ => _teachers, groups: _groups, team: _team);
+            teachers: _ => _teachers, groups: _groups, team: _team, mapWay: _maps is null ? null : new MapWay(_maps));
         var member = new Member(world, actions, driver, brain, log);
         _members.Add(member);
         return member;
+    }
+
+    // Кто виден на карте
+    private void Show(FakeWorld world, int map)
+    {
+        world.Npcs.Clear();
+        foreach (var t in _teachers.Where(t => t.Places[0].Map == map))
+            world.Npcs.Add(Npc((uint)t.Tid, t.Places[0].At.X));
+        if (map == 1)
+            world.Npcs.Add(Npc(Elder, -30));
+    }
+
+    // Встал в ящик двери — карта грузится (ходов нет), потом он на другой карте. true — грузит
+    private bool Loads(Member m)
+    {
+        if (m.Door is null && _maps is not null)
+            (m.Door, m.Loading) = (_doors.FirstOrDefault(d => d.From == m.World.Map!.Id && d.Center.HorizontalDistanceTo(m.World.Position) < 3), m.LoadRounds);
+        if (m.Door is not { } door)
+            return false;
+        if (m.Loading-- > 0)
+            return true;
+        m.World.Map = door.To == 1 ? new MapInfo(1, "world", "Мир") : new MapInfo(121, "a21", "Земли небожителей");
+        m.World.Position = door.Target;
+        Show(m.World, door.To);
+        m.Door = null;
+        return false;
     }
 
     private static NpcInfo Npc(uint tid, float x) => new(tid, tid, NpcKind.Npc, NpcState.Standing, 0, new Position(x, 0, 0), $"NPC {tid}", 0) { Tid = (int)tid };
@@ -107,7 +140,7 @@ public class LearnTripTests
             foreach (var m in _members)
             {
                 m.World.Wait(seconds);
-                if (m.Off)
+                if (m.Off || Loads(m))
                     continue;
                 m.Brain.Tick(m.World.Snapshot());
                 for (; m.Applied < m.Actions.Calls.Count; m.Applied++)
@@ -157,6 +190,7 @@ public class LearnTripTests
         Until(() => Trip is not null);
         Assert.Equal(["Альфа", "Бета"], Trip!.Learners);
         Until(() => Trip is null);
+        Round(2);
 
         Assert.Equal([11, 12], a.Learned);
         Assert.Equal([21, 22], b.Learned);
@@ -205,6 +239,39 @@ public class LearnTripTests
         }
         Assert.Equal((2, 2), (a.Learned.Length, b.Learned.Length));
         Assert.Equal(2, together.Count);
+    }
+
+    private static readonly MapTransfer[] _doors =
+        [new(121, 1, 0, new Position(50, 0, 0), new Position(3, 3, 3), new Position(500, 0, 0)), new(1, 121, 0, new Position(450, 0, 0), new Position(3, 3, 3), new Position(100, 0, 0))];
+
+    // На другую карту за учителем двоих, потом обратно в мир за учителем третьего: идут все, карту грузят кто секунду, кто 7, кто 20 — поход
+    // один, пустых нет
+    [Fact]
+    public void OtherMapAndBack_LoadsAtDifferentTimes()
+    {
+        _maps = new GameMaps(new Dictionary<int, (string, string)> { [1] = ("world", "Мир"), [121] = ("a21", "Земли небожителей") }, _doors);
+        Teacher(1, 700, map: 121);
+        Teacher(2, 750, map: 121);
+        Teacher(3, East);
+        var (a, b, c) = Three(levelC: 25);
+        (a.LoadRounds, b.LoadRounds, c.LoadRounds) = (2, 14, 40);
+        var heaven = new HashSet<string>();
+        Until(() =>
+        {
+            heaven.UnionWith(_members.Where(m => m.World.Map!.Id == 121).Select(m => m.World.Name));
+            return c.Learned.Length == 2;
+        });
+        Until(() => Trip is null);
+        Round(40);
+
+        Assert.Equal(3, heaven.Count);
+        Assert.Equal((2, 2, 2), (a.Learned.Length, b.Learned.Length, c.Learned.Length));
+        Assert.All(_members, m => Assert.Equal(1, m.World.Map!.Id));
+        Assert.All(_members, m => Assert.True(m.In(East)));
+        Assert.DoesNotContain("пустой", a.Log + b.Log + c.Log);
+        Assert.All(_members, m => Assert.DoesNotContain("без толку", m.Note));
+        Assert.All(_members, m => Assert.Equal(1, m.Log.Split('\n').Count(l => l.StartsWith("Скиллы: пора учиться"))));
+        Assert.Empty(_alerts);
     }
 
     // Начатый шаг группа доделывает, «сдать» — раньше учёбы
@@ -358,6 +425,67 @@ public class LearnTripTests
         Assert.Contains("следующая учёба на 30-м", b.Note);
     }
 
+    // Предел исчерпан, учителя починили: «Стоп» и «Старт» — счёт пустых с нуля, хоть группа и не останавливалась
+    [Fact]
+    public void Spent_StopStart_TriesAgain()
+    {
+        Teacher(1, East);
+        var (a, _, _) = Three();
+        a.Silent = true;
+        Until(() => Trips(a) == 2, 6000);
+        Until(() => Trip is null, 2000);
+        a.Silent = false;
+        Round(1500);
+        Assert.Empty(a.Learned);
+        a.Brain.Reset();
+        Until(() => a.Learned.Length == 2);
+    }
+
+    // Дважды пропал дольше, чем его держат в походе: группа поход кончает, но пустыми ему они не считаются — вернулся и учится
+    [Fact]
+    public void GoneLong_Twice_NotEmpty()
+    {
+        Teacher(1, East);
+        var (a, _, _) = Three();
+        a.Driver.Teleport = false;
+        for (var i = 0; i < 2; i++)
+        {
+            Until(() => Trip?.City is not null);
+            Round(5);
+            Assert.Contains("иду к Учитель", a.Brain.Status);
+            a.Off = true;
+            Until(() => _team.Trip("1", _members[1].World.Time) is null);
+            (a.Off, a.Driver.Teleport) = (false, i == 1);
+        }
+        Until(() => a.Learned.Length == 2);
+    }
+
+    // Одного убивают раз за разом — ступень закрыта только ему: второй после паузы учится, и группа идёт с ним
+    [Fact]
+    public void KilledOne_OtherStillLearns()
+    {
+        Teacher(1, East);
+        Teacher(2, East);
+        var (a, b, _) = Three();
+        (a.Driver.Teleport, b.Driver.Teleport) = (false, false);
+        Until(() => a.Log.Contains("иду к Учитель"));
+        var since = Trip!.Since;
+        for (var i = 0; i < 3; i++)
+        {
+            b.World.Hp = 0;
+            Round(6);
+            b.World.Hp = 1000;
+            Round(6);
+        }
+        Assert.Null(Trip);
+        Assert.False(_team.TripEnded("1", since, "Альфа").Empty);
+        (a.Driver.Teleport, b.Driver.Teleport) = (true, true);
+        Until(() => a.Learned.Length == 2, 1500);
+        Until(() => Trip is null);
+        Assert.True(b.In(East));
+        Assert.Empty(b.Learned);
+    }
+
     // Пропал со связи: поход без него кончается, ждём его там же обычные «Ждать вылетевшего»; вернулся — снова в тот же город
     [Fact]
     public void LostMember_WaitedAfterTrip_ComesBackAndLearns()
@@ -405,7 +533,8 @@ public class LearnTripTests
         var (a, _, _) = Three();
         for (var i = 0; i < 6; i++)
         {
-            a.World.Money = 100_000;
+            // После пустого похода выходит, только накопив с запасом на дорогу
+            a.World.Money = i == 0 ? 100_000 : 10_000_000;
             a.Driver.Teleport = false;
             a.World.Position = new Position(0, 0, 0);
             for (var r = 0; r < 300 && Trip?.City is null; r++)
@@ -481,5 +610,131 @@ public class LearnTripTests
         Assert.Equal([100f], LearnTrip.Cities([new(25, [At(100, 1), At(5000, 9)]), new(25, [At(100, 1)])]).Select(p => p.At.X));
         Assert.Equal([1000f], LearnTrip.Cities([First]).Select(p => p.At.X));
         Assert.Empty(LearnTrip.Cities([]));
+    }
+
+    // Загрузка карты у того, кто идёт учиться: ходов нет 6 с. Два раза за поход
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void LearnerLoadsMap_StillLearns(int loads)
+    {
+        Teacher(1, East);
+        var (a, _, _) = Three();
+        a.Driver.Teleport = false;
+        Until(() => a.Log.Contains("иду к Учитель"));
+        for (var i = 0; i < loads; i++)
+        {
+            a.Off = true;
+            Round(13);
+            a.Off = false;
+            Round(40);
+        }
+        a.Driver.Teleport = true;
+        // Поход заданий «к учителям», начатый до того, дошёл
+        a.World.Position = new Position(East, 0, 0);
+        a.Driver.Finish(Notes.Core.Travel.DriveStatus.Arrived, "");
+        Round(400);
+        Assert.True(a.Learned.Length == 2, $"ИТОГ1 загрузок {loads}, выучил {a.Learned.Length}, походов {Trips(a)}; {a.Note}; занято: {a.Log.Split('\n').Count(l => l.Contains("занято"))}");
+    }
+
+    // Альфа на 25-м сходил впустую дважды; Гамма дорос до 25-го позже
+    [Fact]
+    public void SpentByOne_OtherReachesStageLater()
+    {
+        Teacher(1, East);
+        Teacher(3, East);
+        var (a, _, c) = Three();
+        a.Silent = true;
+        Until(() => Trips(a) == 2, 6000);
+        Until(() => Trip is null, 2000);
+        Round(1500);
+        c.World.Level = 25;
+        Round(600);
+        Assert.True(c.Learned.Length == 2, $"ИТОГ2 {c.Note}");
+    }
+
+    // Один в группе остался в заданиях (второй выключен, ждать не ждут): идёт время
+    [Fact]
+    public void Alone_TimedFirst()
+    {
+        Teacher(1, East);
+        var a = Add("Альфа", 1);
+        _groups.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = ["Альфа", "Бета"], WaitMinutes = 0 }]);
+        a.World.Quests = [Kill(3) with { TimeLimit = 600, TakenAt = a.World.Time }];
+        Round(60);
+        Assert.True(a.Learned.Length == 0, $"ИТОГ3 выучил {a.Learned.Length}, походов {Trips(a)}");
+    }
+
+    // Все грузят карту разом
+    [Fact]
+    public void AllLoad_LimitKept()
+    {
+        Teacher(1, East);
+        var (a, _, _) = Three();
+        a.Driver.Teleport = false;
+        Until(() => Trip?.City is not null);
+        var since = Trip!.Since;
+        foreach (var m in _members) m.Off = true;
+        Round(13);
+        foreach (var m in _members) m.Off = false;
+        Round(60);
+        Assert.True(Trip?.Since == since, $"ИТОГ4 {since:T} -> {Trip?.Since:T}");
+    }
+
+    // Застрявший навсегда: сколько походов до следующей ступени, за 5 часов
+    [Fact]
+    public void StuckForever_Bounded()
+    {
+        Teacher(1, East);
+        Teacher(2, East);
+        var (a, b, _) = Three();
+        b.Driver.Teleport = false;
+        Round(36000);
+        Assert.True(Trips(a) <= 3 && Trip is null, $"ИТОГ5 {Trips(a)}");
+    }
+
+    // Очередь: после учёбы та же строка и тот же шаг
+    [Fact]
+    public void Queue_ContinuesAfter()
+    {
+        _queues = new QuestQueues();
+        _queues.OfGroup("1").Add(1204, chain: false, row => [row.Id], n => $"задание {n}");
+        Teacher(1, East);
+        var (a, b, _) = (Add("Альфа", 1, quest: true), Add("Бета", 2, level: 23, quest: true), Add("Гамма", 3, level: 23, quest: true));
+        Until(() => a.Learned.Length == 2);
+        Until(() => Trip is null);
+        Until(() => _team.Current("1") is { Step.Root: 1204 });
+        Round(200);
+        Assert.Single(_queues.OfGroup("1").State.Rows);
+        Assert.Equal(1, Trips(a));
+        Assert.Empty(_alerts);
+    }
+
+    // Игрок держит открытым чужое окно у того, кому учиться
+    [Fact]
+    public void WindowOpen_LimitWorks()
+    {
+        Teacher(1, East);
+        var (a, _, _) = Three();
+        a.Driver.Teleport = false;
+        Until(() => a.Log.Contains("иду к Учитель"));
+        a.World.NpcDialogOpen = true;
+        a.Applied = a.Actions.Calls.Count;
+        for (var i = 0; i < 2600; i++) { a.World.NpcDialogOpen = true; Round(); }
+        Assert.True(Trip is null, $"ИТОГ7 {Trip?.Text}");
+    }
+
+    // Обычный поход, дорога долгая: пока задания ведут «к учителям», развитие свой поход начать не может
+    [Fact]
+    public void QuestDriveBlocksErrand()
+    {
+        Teacher(1, East);
+        Teacher(2, East + 200);
+        var (a, b, _) = Three();
+        foreach (var m in _members) m.Driver.Teleport = false;
+        Until(() => Trip?.City is not null);
+        Round(60);
+        Assert.True(!(a.Log + b.Log).Contains("занято"), "ИТОГ8\n" + a.Log + "\n---\n" + b.Log);
     }
 }

@@ -286,11 +286,13 @@ public sealed partial class TeamBoard
         {
             var dead = members.Where(m => !m.Alive).Select(m => new TeamAbsent(m.Nick, "погиб")).ToList();
             var killed = Deaths(group, dead.Select(d => d.Nick), now);
-            if (!_runs.TryGetValue(group, out var run) || now - run.Last > Fresh)
+            // Карту грузят все разом — ходов нет ни у кого, а поход тот же
+            if (_runs.TryGetValue(group, out var run) && now - run.Last > LearnKeep)
+                ForgetLearning(group);
+            if (run is null || now - run.Last > Fresh)
             {
                 _runs[group] = run = new Run(now);
                 _deferred.Remove(group);
-                ForgetLearning(group);
                 foreach (var key in _stalls.Keys.Where(k => k.Group == group).ToList())
                     _stalls.Remove(key);
             }
@@ -298,7 +300,7 @@ public sealed partial class TeamBoard
             run.Seen.UnionWith(members.Select(m => m.Nick));
             // Идёт учёба: шага нет, выпавших не ждём (их срок — после неё), смерти кончают поход, а не группу
             var studying = _trips.ContainsKey(group);
-            var trip = Learning(group, members.Concat((absent ?? []).Select(a => _facts.TryGetValue(a.Nick, out var f) && now - f.Time <= Fresh ? f : null)
+            var trip = Learning(group, members.Concat((absent ?? []).Select(a => _facts.TryGetValue(a.Nick, out var f) && now - f.Time <= LearnKeep ? f : null)
                 .OfType<QuestFacts>()).ToList(), killed, now);
             if (studying)
                 killed = null;
@@ -340,7 +342,7 @@ public sealed partial class TeamBoard
             _waiting[group] = choice?.Waiting ?? [];
             _blocked[group] = choice?.Blocked ?? [];
             _uncommon[group] = choice?.Uncommon ?? [];
-            if (Stops(group, waited.Count == 0 && trip is null ? choice : null, now, killed ?? stalled ?? notBack))
+            if (Stops(group, waited.Count == 0 && trip is null ? choice : null, now, killed?.Why ?? stalled ?? notBack))
             {
                 _tasks.Remove(group);
                 _trips.Remove(group);
@@ -569,14 +571,14 @@ public sealed partial class TeamBoard
     }
 
     // Новые смерти (участник мёртв, на прошлом шаге — нет): одного участника DeathLimit раз за DeathWindow — причина остановки группы
-    private string? Deaths(string group, IEnumerable<string> dead, DateTime now)
+    private (string Nick, string Why)? Deaths(string group, IEnumerable<string> dead, DateTime now)
     {
         if (!_deadNow.TryGetValue(group, out var was))
             _deadNow[group] = was = new(StringComparer.OrdinalIgnoreCase);
         if (!_deaths.TryGetValue(group, out var deaths))
             _deaths[group] = deaths = new(StringComparer.OrdinalIgnoreCase);
         var fresh = new HashSet<string>(dead, StringComparer.OrdinalIgnoreCase);
-        string? why = null;
+        (string, string)? why = null;
         foreach (var nick in fresh.Where(n => !was.Contains(n)))
         {
             if (!deaths.TryGetValue(nick, out var times))
@@ -586,7 +588,7 @@ public sealed partial class TeamBoard
             if (times.Count >= DeathLimit)
             {
                 // Счёт с нуля: после «Старт» владельца — снова DeathLimit смертей, а не стоп с первой
-                why = $"{nick} погиб {times.Count} раза за {DeathWindow.TotalMinutes:0} мин — у места шага его убивают раз за разом";
+                why = (nick, $"{nick} погиб {times.Count} раза за {DeathWindow.TotalMinutes:0} мин — у места шага его убивают раз за разом");
                 times.Clear();
             }
         }

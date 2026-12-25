@@ -19,17 +19,23 @@ public sealed partial class TeamBoard
     /// <summary>Поход сорвался — новый не раньше: между ними группа делает задания.</summary>
     public static readonly TimeSpan LearnPause = TimeSpan.FromMinutes(10);
 
+    /// <summary>
+    /// Кто шёл учиться и пропал с табло, остаётся в походе столько: пока грузится карта, ходов у него нет. Дольше — поход кончается без
+    /// него, и пустым ему не считается.
+    /// </summary>
+    public static readonly TimeSpan LearnKeep = TimeSpan.FromSeconds(60);
+
     private readonly Dictionary<string, LearnTrip> _trips = [];
-    // Чем кончился последний поход: который (Since), почему (null — все доучились) и до какого времени новый не начинаем
-    private readonly Dictionary<string, (DateTime Trip, string? Why, DateTime Pause)> _tripEnds = [];
-    // Походы, в которых никто ничего не выучил, — по ступеням
-    private readonly Dictionary<(string Group, int Stage), int> _emptyTrips = [];
+    // Чем кончился последний поход: который (Since), почему (null — все доучились), до какого времени новый не начинаем и кому он пустой
+    private readonly Dictionary<string, (DateTime Trip, string? Why, DateTime Pause, IReadOnlyCollection<string> Empty)> _tripEnds = [];
+    // Пустые походы участника на ступени: пределы у каждого свои
+    private readonly Dictionary<(string Group, string Nick, int Stage), int> _emptyTrips = [];
 
     /// <summary>Учёба, на которую группа идёт сейчас; null — нет (или её давно никто не спрашивал: прошлый запуск).</summary>
     public LearnTrip? Trip(string group, DateTime now)
     {
         lock (_lock)
-            return _trips.TryGetValue(group, out var trip) && _runs.TryGetValue(group, out var run) && now - run.Last <= Fresh ? trip : null;
+            return _trips.TryGetValue(group, out var trip) && _runs.TryGetValue(group, out var run) && now - run.Last <= LearnKeep ? trip : null;
     }
 
     /// <summary>Город выбрал первый, кто спросил; остальным — его выбор. Возвращает поход, какой он сейчас на табло.</summary>
@@ -43,19 +49,23 @@ public sealed partial class TeamBoard
         }
     }
 
-    /// <summary>Участник выучил скилл: поход не пустой.</summary>
-    public void LearnedSkill(string group)
+    /// <summary>Участник выучил скилл: ему поход не пустой.</summary>
+    public void LearnedSkill(string group, string nick)
     {
         lock (_lock)
-            if (_trips.TryGetValue(group, out var trip))
-                _trips[group] = trip with { Learned = true };
+            if (_trips.TryGetValue(group, out var trip) && trip.Went.TryGetValue(nick, out var went) && !went.Learned)
+                _trips[group] = trip with { Went = Set(trip.Went, nick, (went.Stage, true)) };
     }
 
-    /// <summary>Поход, начатый в <paramref name="since"/>, группа закончила; <c>Why</c> — что сорвалось, null — ничего.</summary>
-    public (bool Ended, string? Why) TripEnded(string group, DateTime since)
+    /// <summary>
+    /// Поход, начатый в <paramref name="since"/>, группа закончила; <c>Why</c> — что сорвалось, null — ничего; <c>Empty</c> — участнику
+    /// он в счёт пустых (пропадал со связи — нет).
+    /// </summary>
+    public (bool Ended, string? Why, bool Empty) TripEnded(string group, DateTime since, string nick)
     {
         lock (_lock)
-            return _tripEnds.TryGetValue(group, out var end) && end.Trip == since ? (true, end.Why) : (false, null);
+            return _tripEnds.TryGetValue(group, out var end) && end.Trip == since
+                ? (true, end.Why, end.Empty.Contains(nick, StringComparer.OrdinalIgnoreCase)) : (false, null, false);
     }
 
     /// <summary>Последняя учёба сорвалась и до какого времени новой нет; null — нет такого.</summary>
@@ -65,14 +75,27 @@ public sealed partial class TeamBoard
             return _tripEnds.TryGetValue(group, out var end) && end.Why is { } why && now < end.Pause ? (why, end.Pause) : null;
     }
 
-    /// <summary>На этой ступени группа уже сходила впустую столько раз, сколько можно (<see cref="LearnErrand.MaxEmpty"/>).</summary>
-    public bool LearnSpent(string group, int stage)
+    /// <summary>На этой ступени участник уже сходил с группой впустую столько раз, сколько можно (<see cref="LearnErrand.MaxEmpty"/>).</summary>
+    public bool LearnSpent(string group, string nick, int stage)
     {
         lock (_lock)
-            return Spent(group, stage);
+            return Spent(group, nick, stage);
     }
 
-    private bool Spent(string group, int stage) => _emptyTrips.TryGetValue((group, stage), out var empty) && empty >= LearnErrand.MaxEmpty;
+    /// <summary>«Стоп» у участника: после «Старт» его пустые походы — с нуля, как у одиночки.</summary>
+    public void ForgetLearner(string nick)
+    {
+        lock (_lock)
+            foreach (var key in _emptyTrips.Keys.Where(k => k.Nick == nick.ToLowerInvariant()).ToList())
+                _emptyTrips.Remove(key);
+    }
+
+    private bool Spent(string group, string nick, int stage) => Empty(group, nick, stage) >= LearnErrand.MaxEmpty;
+
+    private int Empty(string group, string nick, int stage) => _emptyTrips.TryGetValue((group, nick.ToLowerInvariant(), stage), out var empty) ? empty : 0;
+
+    private static Dictionary<string, (int Stage, bool Learned)> Set(IReadOnlyDictionary<string, (int Stage, bool Learned)> went, string nick, (int, bool) value)
+        => new(went.ToDictionary(w => w.Key, w => w.Value), StringComparer.OrdinalIgnoreCase) { [nick] = value };
 
     private void ForgetLearning(string group)
     {
@@ -83,38 +106,53 @@ public sealed partial class TeamBoard
     }
 
     private List<(string Nick, LearnNeed Need)> Needs(string group, IEnumerable<QuestFacts> members)
-        => members.Where(m => m.Learn is { Places.Count: > 0 } need && !Spent(group, need.Stage)).Select(m => (m.Nick, m.Learn!)).ToList();
+        => members.Where(m => m.Learn is { Places.Count: > 0 } need && !Spent(group, m.Nick, need.Stage)).Select(m => (m.Nick, m.Learn!)).ToList();
 
-    // Идущий поход: дальше, следующий город или конец (null). members — все на связи, и погибшие, и отошедшие за банками: их ждём.
-    // killed — участника убивают раз за разом: поход кончен, а не группа
-    private LearnTrip? Learning(string group, IReadOnlyList<QuestFacts> members, string? killed, DateTime now)
+    // Идущий поход: дальше, следующий город или конец (null). members — все, кто был на табло не дольше LearnKeep назад: и погибшие, и
+    // отошедшие за банками, и грузящие карту — их ждём. killed — участника убивают раз за разом: поход кончен, а не группа
+    private LearnTrip? Learning(string group, IReadOnlyList<QuestFacts> members, (string Nick, string Why)? killed, DateTime now)
     {
         if (!_trips.TryGetValue(group, out var trip))
             return null;
-        var needs = Needs(group, members);
-        if (killed is not null)
-            return EndLearning(trip, now, $"{killed} — дальше не идём", spent: true);
+        if (killed is { } dead)
+        {
+            // Шёл учиться — на этой ступени ему хватит, остальным поход не в счёт; провожал — в счёт тем, кто шёл: иначе водили бы его без конца
+            var learner = trip.Went.TryGetValue(dead.Nick, out var his);
+            if (learner)
+                _emptyTrips[(group, dead.Nick.ToLowerInvariant(), his.Stage)] = LearnErrand.MaxEmpty;
+            return EndLearning(trip, learner ? [] : members, now, $"{dead.Why} — дальше не идём");
+        }
         if (now - trip.Since >= LearnLimit)
-            return EndLearning(trip, now, $"не уложились в {LearnLimit.TotalMinutes:0} мин, не закончили: {string.Join(", ", trip.Learners)}");
+            return EndLearning(trip, members, now, $"не уложились в {LearnLimit.TotalMinutes:0} мин, не закончили: {string.Join(", ", trip.Learners)}");
+        var needs = Needs(group, members);
         if (trip.City is not { } city || !needs.Any(n => n.Need.Places.Any(p => city.Near(p.Map, p.At))))
         {
             var cities = LearnTrip.Cities(needs.Select(n => n.Need).ToList());
             if (cities.Count == 0)
-                // Кто-то пропал со связи — поход не пустой: вернётся, и пойдём снова
-                return EndLearning(trip, now, null, empty: trip.Learners.All(n => members.Any(m => string.Equals(m.Nick, n, StringComparison.OrdinalIgnoreCase))));
+                return EndLearning(trip, members, now, null);
             trip = trip with { City = null, Choices = cities };
         }
-        return _trips[group] = trip with { Learners = needs.Select(n => n.Nick).ToList(), Stages = trip.Stages.Union(needs.Select(n => n.Need.Stage)).ToList() };
+        return _trips[group] = Going(trip, needs);
     }
 
-    private LearnTrip? EndLearning(LearnTrip trip, DateTime now, string? why, bool spent = false, bool empty = true)
+    private static LearnTrip Going(LearnTrip trip, List<(string Nick, LearnNeed Need)> needs)
+        => trip with
+        {
+            Learners = needs.Select(n => n.Nick).ToList(),
+            Went = needs.Aggregate(trip.Went, (went, n) => went.TryGetValue(n.Nick, out var was) && was.Stage == n.Need.Stage ? went
+                : Set(went, n.Nick, (n.Need.Stage, was.Learned))),
+        };
+
+    // Пустой поход — тем, кто шёл, ничего не выучил и сейчас на табло: кто пропал со связи, пойдёт снова
+    private LearnTrip? EndLearning(LearnTrip trip, IReadOnlyList<QuestFacts> members, DateTime now, string? why)
     {
         var group = trip.Group;
+        var empty = trip.Went.Where(w => !w.Value.Learned
+            && members.Any(m => now - m.Time <= Fresh && string.Equals(m.Nick, w.Key, StringComparison.OrdinalIgnoreCase))).ToList();
+        foreach (var e in empty)
+            _emptyTrips[(group, e.Key.ToLowerInvariant(), e.Value.Stage)] = Empty(group, e.Key, e.Value.Stage) + 1;
         _trips.Remove(group);
-        _tripEnds[group] = (trip.Since, why, why is null ? now : now + LearnPause);
-        if (spent || empty && !trip.Learned)
-            foreach (var stage in trip.Stages)
-                _emptyTrips[(group, stage)] = spent ? LearnErrand.MaxEmpty : (_emptyTrips.TryGetValue((group, stage), out var was) ? was : 0) + 1;
+        _tripEnds[group] = (trip.Since, why, why is null ? now : now + LearnPause, empty.Select(e => e.Key).ToList());
         // Кого нет, ждём в этом городе, и «Ждать вылетевшего» — заново: пока группа училась, его никто не ждал
         if (trip.City is { } city)
             _lastNpc[group] = city.At;
@@ -126,15 +164,14 @@ public sealed partial class TeamBoard
     private bool StartLearning(string group, IReadOnlyList<QuestFacts> members, DateTime now, params TeamCandidate?[] next)
     {
         if (next.Any(s => s is { Row: TeamRow.Timed } or { Step.Kind: QuestStepKind.TurnIn })
-            || _tripEnds.TryGetValue(group, out var end) && now < end.Pause)
+            || _tripEnds.TryGetValue(group, out var end) && now < end.Pause
+            // Один в заданиях — общего шага нет, а время задания идёт
+            || members.Count < 2 && members.Any(m => m.Steps.Any(s => s.Timed)))
             return false;
         var needs = Needs(group, members);
         if (LearnTrip.Cities(needs.Select(n => n.Need).ToList()) is not { Count: > 0 } cities)
             return false;
-        _trips[group] = new LearnTrip(group, now)
-        {
-            Choices = cities, Learners = needs.Select(n => n.Nick).ToList(), Stages = needs.Select(n => n.Need.Stage).Distinct().ToList(),
-        };
+        _trips[group] = Going(new LearnTrip(group, now) { Choices = cities }, needs);
         _tasks.Remove(group);
         return true;
     }

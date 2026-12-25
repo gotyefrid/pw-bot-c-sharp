@@ -381,15 +381,15 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
 
     /// <summary>
     /// Группа закончила учёбу, а этот поход ещё идёт (<paramref name="why"/> — что сорвалось; null — ничего): что выучил — то выучил;
-    /// ничего — поход пустой, учёба остаётся наступившей.
+    /// ничего — поход пустой (<paramref name="empty"/> false — не в счёт: пропадал со связи), учёба остаётся наступившей.
     /// </summary>
-    public void Conclude(BrainContext c, string? why)
+    public void Conclude(BrainContext c, string? why, bool empty)
     {
         Interrupt(c);
         why = why is null ? "" : $"учёба группы сорвалась: {why}";
         if (_learned > 0)
             Finish(c, $"выучил {_learned}{(why.Length > 0 ? $"; {why}" : "")}", problem: false);
-        else if (++_empty >= MaxEmpty)
+        else if (empty && ++_empty >= MaxEmpty)
             Finish(c, $"второй поход без толку{(why.Length > 0 ? $"; {why}" : "")}", problem: true);
     }
 

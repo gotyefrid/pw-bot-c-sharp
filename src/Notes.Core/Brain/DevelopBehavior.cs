@@ -264,8 +264,8 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
         // Группа учёбу закончила — и этот поход кончен; в группу взяли по дороге — дальше только с ней
         if (_errand.Going && group.Length > 0 && (trip is null || _joined != trip.Since))
         {
-            if (_joined is { } was && team!.TripEnded(group, was) is { Ended: true } end)
-                _errand.Conclude(c, end.Why);
+            if (_joined is { } was && team!.TripEnded(group, was, w.Host.Name) is { Ended: true } end)
+                _errand.Conclude(c, end.Why, end.Empty);
             else
                 _errand.Interrupt(c);
             if (_errand.Result is { } how)
@@ -284,8 +284,10 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
                     _lastProblem ? DevelopNoteKind.Problem : DevelopNoteKind.Idle);
                 return false;
             }
+            // Группа уже идёт в мой город — не ждём: пока не начали мы, поход стоит
+            var called = trip?.City is { } to && trip.Learners.Contains(w.Host.Name) && need?.Places.Any(p => to.Near(p.Map, p.At)) == true;
             // Копка важнее только стоянки: поход её оборвал бы
-            if (c.Now < _skillsAt || c.Aggressor is not null || c.Fight.Busy || w.NpcDialogOpen == true || c.InMiddle is not null
+            if (c.Now < _skillsAt && !called || c.Aggressor is not null || c.Fight.Busy || w.NpcDialogOpen == true || c.InMiddle is not null
                 || !here && (w.Host.Gather is { Active: true } || c.Runner.Pending.Any(a => a is GatherAction)))
             {
                 c.Learn = need;
@@ -381,8 +383,8 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
         // Пора и есть на что: сказать группе; пойдёт она — учиться в её городе
         bool WithGroup()
         {
-            if (team!.LearnSpent(group, _schedule.Stage))
-                return Finished($"группа ходила к учителям без толку, до следующей ступени не иду{(team.LearnFailed(group, c.Now) is { } spent ? $": {spent.Why}" : "")}", problem: true);
+            if (team!.LearnSpent(group, w.Host.Name, _schedule.Stage))
+                return Finished($"ходил с группой к учителям без толку, до следующей ступени не иду{(team.LearnFailed(group, c.Now) is { } spent ? $": {spent.Why}" : "")}", problem: true);
             var places = _errand.Places(c, teachers, CanLearn());
             // Дороги нет ни к кому: почему — скажет сам поход
             if (places.Count == 0)
@@ -403,7 +405,7 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
         {
             var busy = _errand.Tick(c, teachers, taught => Next(settings.SkillLimits, taught), CanLearn, skill => _refused[skill] = w.Host.Level);
             if (group.Length > 0 && _errand is { Going: true, Learned: > 0 })
-                team!.LearnedSkill(group);
+                team!.LearnedSkill(group, w.Host.Name);
             Status = _errand.Status;
             if (Status is { } doing)
                 SkillNote = new DevelopNote(char.ToUpper(doing[0]) + doing.Substring(1), DevelopNoteKind.Doing);
@@ -629,7 +631,10 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
         (_last, _lastProblem, _learnedAny, _dead) = (null, false, false, false);
         (_joined, _needAt) = (null, default);
         if (_c is not null)
+        {
             _c.Learn = null;
+            team?.ForgetLearner(_c.World.Host.Name);
+        }
         _schedule.Reset();
         _errand.Reset();
         _refused.Clear();
