@@ -41,8 +41,10 @@ public sealed class PotionStockTests
         _settings.Potions.KeepHp = 20;
     }
 
-    private IBotRunner Brain => _brain ??= BotModes.Create(BotMode.FarmMobs,
-        new ActionRunner(new GameControl(_actions, driver: new FakeDriver(_actions, _world) { Teleport = true }), NullLogger.Instance), new ClassSkills(), _settings,
+    private IBotRunner Brain => _brain ??= Create(new FakeDriver(_actions, _world) { Teleport = true });
+
+    private IBotRunner Create(FakeDriver driver) => BotModes.Create(BotMode.FarmMobs,
+        new ActionRunner(new GameControl(_actions, driver: driver), NullLogger.Instance), new ClassSkills(), _settings,
         new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1), alert: _alerts.Add,
         land: FakeLand.Flat(), vendors: _ => _vendors, masters: _ => _masters);
 
@@ -156,6 +158,24 @@ public sealed class PotionStockTests
 
         Assert.Contains("teleport 1", _actions.Calls);
         Assert.NotNull(Buy);
+    }
+
+    // Полёт отказал, а пешком ещё пойдём — торговца не бросаем
+    [Fact]
+    public void Urgent_FlightRefused_KeepsVendor()
+    {
+        Potions(SmallHp, 1);
+        _world.Flying = true;
+        _vendors.Add(new Vendor(2193, "Торговец", new Position(400, 0, 0), Goods));
+        var driver = new FakeDriver(_actions, _world);
+        _brain = Create(driver);
+        for (var i = 0; i < 40 && driver.State.Status != DriveStatus.Walking; i++)
+            Tick();
+        driver.Finish(DriveStatus.Failed, "не долететь");
+        Tick();
+        Tick();
+        Assert.Contains(_log, e => e.Message.Contains("сяду и пойду пешком"));
+        Assert.DoesNotContain(_log, e => e.Message.Contains("не дойти до торговца"));
     }
 
     // Меньше десятой части — автопутём к ближайшему торговцу карты, там купить

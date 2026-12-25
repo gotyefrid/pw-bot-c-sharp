@@ -249,7 +249,7 @@ public sealed class PotionStockBehavior : IBehavior, IMultiStepBehavior
             _stage = Stage.Closing;
         }
         // Водитель не довёл до торговца
-        if (outcome is { Action: DriveAction drive, Status: ActionStatus.Rejected } && _trip is { } trip && drive.Goal == trip.At)
+        if (c.Flight.GaveUp(outcome) is { } drive && _trip is { } trip && drive.Goal == trip.At)
             Failed(c, $"не дойти до торговца {trip.Name} ({outcome.Details})");
     }
 

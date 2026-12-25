@@ -312,7 +312,7 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
         if (outcome is { Action: NpcMakeItemAction or NpcBuyAction, Status: ActionStatus.Failed })
             _unsent = outcome.Details;
         // Водитель не довёл до NPC — другая пара
-        if (outcome is { Action: DriveAction drive, Status: ActionStatus.Rejected } && _trip is { } trip
+        if (c.Flight.GaveUp(outcome) is { } drive && _trip is { } trip
             && (trip.Trip.Vendor?.At == drive.Goal || trip.Trip.Maker?.At == drive.Goal))
         {
             _absent.Add(trip.Trip.Vendor?.At == drive.Goal ? trip.Trip.Vendor.Tid : trip.Trip.Maker!.Tid);

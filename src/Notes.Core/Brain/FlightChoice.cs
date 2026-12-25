@@ -199,6 +199,10 @@ public sealed class FlightChoice
     /// <summary>Поход отказал, но к цели продолжим другим способом (пешком вместо полёта или наоборот): она ещё не «недостижимая».</summary>
     public bool GoesOn(DriveAction drive) => ReferenceEquals(drive, _goesOn);
 
+    /// <summary>Поход, который водитель не довёл окончательно (другим способом к цели тоже не пойдём); null — итог о другом.</summary>
+    public DriveAction? GaveUp(ActionOutcome outcome)
+        => outcome is { Action: DriveAction drive, Status: ActionStatus.Rejected } && !GoesOn(drive) ? drive : null;
+
     /// <summary>К цели полёт отказал, а пешком не дойти или сесть негде: ещё раз лётом, его отказ — уже «не дойти».</summary>
     public bool NoWayOnFoot(BrainContext c, Position goal, string what) => Find(c, goal, what) is { NoWayOnFoot: true };
 
