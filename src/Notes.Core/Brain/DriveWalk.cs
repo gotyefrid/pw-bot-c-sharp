@@ -53,13 +53,13 @@ public sealed class DriveWalk
 
     /// <summary>
     /// Посадка своим походом: слез с полётника, а водитель ещё не сел (падает) — true: ждать, поход не бросать («стоять» и каст пета на
-    /// лету игра сбивает). Кончил — поход отпущен.
+    /// лету игра сбивает). Кончил или мы уже в воде — поход отпущен.
     /// </summary>
     public bool Landing(BrainContext c)
     {
         if (!Active || c.World.Host.Flying != false)
             return false;
-        if (State(c) is { Done: false })
+        if (State(c) is { Done: false } && c.World.Host.InWater != true)
             return true;
         Stop(c);
         return false;

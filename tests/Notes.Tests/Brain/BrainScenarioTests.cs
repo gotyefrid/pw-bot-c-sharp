@@ -348,6 +348,55 @@ public class BrainScenarioTests
     }
 
     [Fact]
+    public void AttackedAtFarmCenter_PetIsCalledEveryHalfMinuteAndBotFights()
+    {
+        // Перс стоит в центре, моб бьёт и сбивает призыв: паузы не растут до 5 мин, а между попытками — бой
+        _settings.Pet.Enabled = true;
+        _settings.Target.KillMobs = true;
+        _settings.Combat.UseSkill = true;
+        _world.AddSkill(299);
+        _world.SetPets(null, Scorpion);
+        _world.TargetWid = _world.AddMob(0x80000001, "Волк", 2, targetWid: FakeWorld.HostWid).Wid;
+
+        for (var i = 0; i < 700; i++)
+            Tick(1);
+
+        Assert.InRange(_actions.Calls.Count(c => c == "summon 1"), 18, 20);
+        Assert.Contains("apply 299 0", _actions.Calls);
+    }
+
+    [Fact]
+    public void AttackedWhileFallingToFarmCenter_GroundFirst()
+    {
+        // Садимся у центра фарма, слезли — и тут напали: удар в падении подвешивает перса, а пета там не позвать
+        _settings.Pet.Enabled = true;
+        _settings.Combat.UseSkill = true;
+        _settings.Target.KillMobs = true;
+        _world.AddSkill(299);
+        _world.SetPets(1, Scorpion);
+        _settings.Target.FarmPoints = [FarmPoint.At("Поляна", new Position(0, 0, 0))];
+        _settings.Target.FarmCenter = "Поляна";
+        _world.Flying = true;
+        _world.Position = new Position(0, 10, 0);
+        Tick();
+        Assert.Equal("fly-toggle", LastCall);
+
+        _world.Flying = false;
+        _world.TargetWid = _world.AddMob(0x80000001, "Волк", 2, targetWid: FakeWorld.HostWid).Wid;
+        foreach (var height in new[] { 9f, 6f, 2f })
+        {
+            (_world.Position, _world.JumpSpeed) = (new Position(0, height, 0), -8);
+            Tick();
+        }
+        Assert.Equal("fly-toggle", LastCall);
+
+        (_world.Position, _world.JumpSpeed) = (new Position(0, 0, 0), 0);
+        Tick();
+        Tick();
+        Assert.Contains("apply 299 0", _actions.Calls);
+    }
+
+    [Fact]
     public void OnGroundFlyingPetIsSummonedToo()
     {
         // Летающих призывают и на земле; водного (карп в клетке раньше пчелы) — нет

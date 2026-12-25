@@ -136,8 +136,9 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
                     return true;
                 }
 
-                if (c.Pet.Bring(c, inCage) != SubmitStatus.Sent)
-                    return false;
+                var summon = c.Pet.Bring(c, inCage);
+                if (summon != SubmitStatus.Sent)
+                    return WaitGround(c, summon);
                 Status = "призываю пета";
                 if (inCage.Name is { } name)
                     c.Say($"pet-summon-{inCage.Cage}", $"Зову {name} (клетка {inCage.Cage}, {PetPicker.Text(where)})", seconds: 60);
@@ -151,8 +152,11 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
             }
 
             Status = "воскрешаю пета";
-            if (!c.Affords(c.Skills.RevivePet) || c.Pet.Bring(c, inCage) != SubmitStatus.Sent)
+            if (!c.Affords(c.Skills.RevivePet))
                 return false;
+            var revive = c.Pet.Bring(c, inCage);
+            if (revive != SubmitStatus.Sent)
+                return WaitGround(c, revive);
             c.Log.Info("Пет мёртв — воскрешаю");
             return true;
         }
@@ -227,6 +231,15 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
             c.Say("pet-food-other", $"{char.ToUpper(why[0])}{why.Substring(1)} — кормлю {(food.Name is { } name ? $"«{name}»" : "другим")}", seconds: 300);
         Status = "кормлю пета";
         return c.Submit(feed);
+    }
+
+    // Не ушло, потому что падаем, — держим ход до земли: иначе бой ударил бы раньше пета. Занято другим — ход не держим
+    private bool WaitGround(BrainContext c, SubmitStatus sent)
+    {
+        if (sent != SubmitStatus.Busy || !PetKeeper.Falling(c))
+            return false;
+        Status = "жду земли, чтобы позвать пета";
+        return true;
     }
 
     // Копание и каст не прерываем (отзыв важнее копания и сбил бы его); фоновый поход пешком (обход, возврат в центр) — можно:

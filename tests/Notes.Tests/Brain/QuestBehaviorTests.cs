@@ -2786,6 +2786,56 @@ public class QuestBehaviorTests
         Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("attack"));
     }
 
+    [Theory]
+    [InlineData(1)] // призвать
+    [InlineData(0)] // воскресить
+    public void DriverLandedEarlierThanSnapshotShows_PetStillComesBeforeHit(float petHp)
+    {
+        // Водитель сел, а на снимке ещё падаем (снимок запоздал): призыв ждёт земли — ход держим, удар не раньше пета
+        _settings.Pet.Enabled = true;
+        _settings.Combat.UseSword = true;
+        var revive = new ClassSkills().RevivePet;
+        _world.AddSkill(revive);
+        _world.Quests = [KillMoths(3)];
+        _world.Flying = true;
+        _world.Position = new Position(0, 10, 0);
+        _world.SetPets(null, new PetInCage(1, petHp, 0) { Habitat = Habitat.Ground });
+        _world.Npcs.Add(new NpcInfo(0x80103FA0, 0x80103FA0, NpcKind.Mob, NpcState.Attacking, FakeWorld.HostWid, new Position(3, 0, 0),
+            "Малахитовый мотыль", 0) { Tid = (int)Moth, Habitat = Habitat.Ground });
+        _world.TargetWid = 0x80103FA0;
+        Tick();
+        Assert.Contains(_actions.Calls, c => c.Contains("сесть"));
+        _actions.Calls.Clear();
+
+        _world.Flying = false;
+        (_world.Position, _world.JumpSpeed) = (new Position(0, 5, 0), -8);
+        Tick();
+        (_world.Position, _world.JumpSpeed) = (new Position(0, 0.5f, 0), -12);
+        Driver.Finish(DriveStatus.Arrived);
+        Tick();
+        Assert.Empty(_actions.Calls);
+
+        (_world.Position, _world.JumpSpeed) = (new Position(0, 0, 0), 0);
+        Tick();
+        Assert.Equal(petHp > 0 ? "summon 1" : $"cast {revive} 0", _actions.Calls[0]);
+    }
+
+    [Fact]
+    public void LandedInWater_LandingIsDroppedAtOnce()
+    {
+        // Под персом оказалась вода: там качает, водитель ждал бы покоя до минуты — а моб бьёт
+        _world.Quests = [KillMoths(3)];
+        _world.Flying = true;
+        _world.Npcs.Add(new NpcInfo(0x80103FA0, 0x80103FA0, NpcKind.Mob, NpcState.Attacking, FakeWorld.HostWid, new Position(3, 0, 0),
+            "Малахитовый мотыль", 0) { Tid = (int)Moth, Habitat = Habitat.Ground });
+        Tick();
+        Assert.Contains(_actions.Calls, c => c.Contains("сесть"));
+
+        (_world.Flying, _world.InWater) = (false, true);
+        Tick();
+        Assert.Contains(_actions.Calls, c => c.EndsWith("стоять"));
+    }
+
     [Fact]
     public void FarStep_FlyingByEstimateFasterThanTeleport_Flies()
     {

@@ -508,7 +508,8 @@ public class ActionRunnerTests
     [Fact]
     public void EndlessFallCountsAsLanded()
     {
-        // Высота меняется всё время (качает, скользит) — не ждать вечно и не жать «Полёт» снова: взлетел бы
+        // Высота меняется всё время (качает, скользит), а скорости сервер не показывает — не ждать вечно и не жать «Полёт» снова: взлетел бы
+        _world.JumpSpeed = null;
         _world.Flying = true;
         _world.Position = new Position(0, 100, 0);
         Assert.True(_runner.Submit(Bot, new FlyAction(up: false), _world.Snapshot()).Sent);
