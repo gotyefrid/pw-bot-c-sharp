@@ -313,6 +313,7 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
     /// <summary>Прервать поход: перс встаёт, окно учителя закрывается, учёба остаётся наступившей.</summary>
     public void Interrupt(BrainContext c)
     {
+        c.Teleport.Cancel(c, "к учителю не иду", "остаюсь");
         DriveWalk.Forget(c);
         if (_deal is not null)
         {
@@ -390,6 +391,8 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
     public void Cancel(BrainContext c)
     {
         _trip?.Cancel(c);
+        if (_started)
+            c.Teleport.Cancel(c, "к учителю не иду", "остаюсь");
         DriveWalk.Forget(c);
         if (_deal is not null && c.World.NpcDialogOpen == true)
             c.Send(new NpcDialogCloseAction());

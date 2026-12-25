@@ -46,6 +46,7 @@ public sealed class LearnErrandTests
     };
     private readonly HashSet<int> _refuse = [], _passive = [];
     private readonly GroupBoard _groups = new();
+    private readonly List<TeleportMaster> _masters = [];
     private MapWay? _way;
     private BotMode _mode = BotMode.LevelUp;
     private bool _silent;
@@ -78,7 +79,7 @@ public sealed class LearnErrandTests
         new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1), alert: _alerts.Add,
         quests: _mode == BotMode.LevelUp ? new QuestGuide(GuidePoints.Empty) : null,
         land: FakeLand.Flat(), skillNeed: (s, l) => _needs.TryGetValue((s, l), out var n) ? n : null, skillsOfClass: _ => Skills, teachers: _ => _teachers,
-        mapWay: _way, groups: _groups);
+        masters: _ => _masters, mapWay: _way, groups: _groups);
 
     private DevelopNote? Note => Brain.Part<DevelopBehavior>()!.SkillNote;
 
@@ -595,6 +596,31 @@ public sealed class LearnErrandTests
         _driver.Finish(DriveStatus.Failed, "пути нет");
         Tick(4);
         Assert.Contains("ищу другого учителя", Log);
+    }
+
+    // Прервали посреди разговора с мастером телепортации (группа или снятая галочка) — его окно закрыто, бот свободен
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StoppedWhileTalkingToMaster_ClosesWindow(bool group)
+    {
+        _teachers.Clear();
+        _teachers.Add(new(MasterTid, "Наставник", new HashSet<int> { Roar }, [(1, new Position(3000, 0, 0))]));
+        _masters.Add(new TeleportMaster(4000, "Мастер", new Position(10, 0, 0), [new TeleportPoint(1, 7, "Город", new Position(2900, 0, 0), 200)]));
+        Show(4000, 10);
+        for (var i = 0; i < 80 && _world.NpcDialogOpen != true; i++)
+            Tick();
+        Assert.True(_world.NpcDialogOpen);
+        if (group)
+            _groups.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = [_world.Name, "Другой"] }]);
+        else
+        {
+            _settings.Develop.AutoSkills = false;
+            Brain.UpdateSettings(_settings);
+        }
+        Tick(20);
+        Assert.False(_world.NpcDialogOpen);
+        Assert.Null(Brain.Busy);
     }
 
     // Есть только учитель чужой ветви — не идём
