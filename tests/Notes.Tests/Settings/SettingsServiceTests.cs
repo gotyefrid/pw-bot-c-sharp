@@ -59,6 +59,20 @@ public class SettingsServiceTests : IDisposable
         Assert.False(config.Current.Combat.UseSword);
     }
 
+    // Своя раскачка в общих настройках новому персонажу не достаётся
+    [Fact]
+    public void NewCharacterHasNoOwnStatPlan()
+    {
+        var config = Service();
+        config.App.Develop.OwnPlan = true;
+        config.App.Develop.StatGoals = [new StatGoal { Level = 70, Strength = 39 }];
+
+        config.SwitchTo(Server, "Ромашка");
+
+        Assert.False(config.Current.Develop.OwnPlan);
+        Assert.Empty(config.Current.Develop.StatGoals);
+    }
+
     [Fact]
     public void OldCharacterKeepsItsAttackSkill()
     {

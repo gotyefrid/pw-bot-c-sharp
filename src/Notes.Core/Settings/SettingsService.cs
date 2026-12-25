@@ -79,6 +79,8 @@ public sealed class SettingsService
             Current.Combat.UseCombo = false;
             Current.Combat.AttackSkillId = CombatSettings.NormalAttack;
             Current.Combat.UseSword = false;
+            // Своя раскачка — у каждого своя
+            (Current.Develop.OwnPlan, Current.Develop.StatGoals) = (false, []);
             SaveCurrent();
         }
 

@@ -13,7 +13,8 @@ namespace Notes.Core.Brain;
 /// <summary>
 /// Развитие персонажа: свободные очки характеристик, если включено <see cref="Settings.DevelopSettings.AutoStats"/>, — до требований
 /// вещей класса своего уровня (<see cref="StatFloor"/>, справочник — <see cref="GearCatalog.All"/>; вещь своего уровня должна
-/// надеваться), остальное — в выносливость (<see cref="StatBuild.Plan"/>), одним действием <see cref="AddStatsAction"/>. Галочка
+/// надеваться), остальное — в выносливость (<see cref="StatBuild.Plan"/>), или по целям игрока
+/// (<see cref="Settings.DevelopSettings.OwnPlan"/>, <see cref="StatPlan"/>), одним действием <see cref="AddStatsAction"/>. Галочка
 /// выключена или требований вещей нет — ничего (вложенное не вынуть). Вне боя, не посреди другого дела и разговора с NPC. Не вышло — снова через <see cref="FailPause"/>.
 /// Игра показывает характеристики с вещами: считаем от своих (<see cref="StatBuild.Own"/>) и вкладываем, только если свои и свободные
 /// сходятся с уровнем (<see cref="StatBuild.Total"/>) — иначе бонус не тот (комплект, баф, свойство без текста) или уровень и очки
@@ -150,7 +151,8 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
         if (c.Now - _seenAt < Steady)
             return Not(Wait($"жду, пока характеристики устоятся ({Steady.TotalSeconds:0} с после смены вещей, уровня или очков)"));
 
-        if (w.Host.Class is not { } cls)
+        var ownPlan = c.Settings.Develop.OwnPlan;
+        if (w.Host.Class is null && !ownPlan)
             return Refuse(c, "develop-class", "класс персонажа неизвестен");
         var own = StatBuild.Own(stats, w.Equipment, c.Catalog?.Invoke()?.Addons);
         if (own is null || own.Vitality + own.Energy + own.Strength + own.Agility + free != StatBuild.Total(w.Host.Level))
@@ -160,17 +162,48 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
                 : $"характеристики без вещей ({own.Strength}/{own.Agility}/{own.Vitality}/{own.Energy}) и {free} свободных"
                   + $" не сходятся с уровнем {w.Host.Level} (должно быть {StatBuild.Total(w.Host.Level)})");
         }
-        var floor = StatFloor.For(c.Catalog?.Invoke()?.All?.Invoke(), cls, c.RewardGear);
+        if (ownPlan)
+            return Planned(c, new StatNow(w.Host.Level, own, free));
+        var floor = StatFloor.For(c.Catalog?.Invoke()?.All?.Invoke(), w.Host.Class!.Value, c.RewardGear);
         if (floor.Stats(w.Host.Level) is not { } need)
             return Refuse(c, "develop-gear", StatSheet.GearUnknown);
         var add = StatBuild.Plan(own, free, need);
+        return Invest(c, add, GearNote(floor, w.Host.Level, add));
+    }
+
+    // «Своя раскачка»: до прямой к целям игрока, остальное ждёт следующих уровней
+    private bool Planned(BrainContext c, StatNow now)
+    {
+        var develop = c.Settings.Develop;
+        var start = StatPlan.StartOf(develop, develop.StatGoals, now.Level);
+        var plan = new StatPlan(develop.StatGoals, start, now);
+        if (plan.Problem is { } problem)
+            return Refuse(c, "develop-plan", problem);
+        if (start is null)
+            return Not(Wait("запоминаю, с чего начать свою раскачку"));
+        var done = plan.Done;
+        if (done && !_planDone)
+            c.Log.Info(PlanDone);
+        _planDone = done;
+        if (done)
+            return Not(new DevelopNote(PlanDone, DevelopNoteKind.Idle));
+        var add = plan.Add;
+        return StatBuild.Text(add).Length == 0 ? Not(new DevelopNote($"Своя раскачка. {plan.Next}", DevelopNoteKind.Waiting))
+            : Invest(c, add, " — своя раскачка");
+    }
+
+    private const string PlanDone = "Своя раскачка: все цели пройдены — очки больше не вкладываю";
+    // Про пройденные цели в лог уже сказали
+    private bool _planDone;
+
+    private bool Invest(BrainContext c, HostStats add, string why)
+    {
         var action = new AddStatsAction(add.Vitality, add.Energy, add.Strength, add.Agility);
         if (c.Send(action) != SubmitStatus.Sent)
             return Not(Wait("игра занята — пробую снова"));
         _sent = action;
-        var gear = GearNote(floor, w.Host.Level, add);
-        Note = new DevelopNote($"Вкладываю: {StatBuild.Text(add)}{gear}", DevelopNoteKind.Doing);
-        c.Log.Info($"Вкладываю очки: {StatBuild.Text(add)}{gear}");
+        Note = new DevelopNote($"Вкладываю: {StatBuild.Text(add)}{why}", DevelopNoteKind.Doing);
+        c.Log.Info($"Вкладываю очки: {StatBuild.Text(add)}{why}");
         Status = $"вкладываю очки: {StatBuild.Text(add)}";
         return true;
     }

@@ -177,7 +177,9 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         Develop = new DevelopPanel(() => Settings, SettingsEdited, () => _lastWorld, GearAddons, () => IsRunning,
             () => IsRunning ? _connection?.Bot?.Brain.Part<DevelopBehavior>()?.Note : null,
             () => IsRunning ? _connection?.Bot?.Brain.Part<DevelopBehavior>()?.SkillNote : null,
-            () => _allGear is { Count: > 0 } all && _gearFor is { } connection ? (all, connection.RewardGear) : null);
+            () => _allGear is { Count: > 0 } all && _gearFor is { } connection ? (all, connection.RewardGear) : null,
+            // Снимок нового персонажа приходит раньше его настроек (SwitchCharacter)
+            nick => nick == _config.Character && _profile.Id == _config.Server);
         Repair = new RepairPanel(() => Settings, _log, SettingsEdited);
         Farm = new FarmPanel(() => Settings, () => _lastWorld, () => _profile, id => _connection?.SkillIcons.Get(id),
             _log, SettingsEdited, () =>

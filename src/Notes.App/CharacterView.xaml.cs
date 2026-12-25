@@ -212,6 +212,20 @@ public partial class CharacterView : UserControl
         _develop.Show();
     }
 
+    // «Развитие → Настроить»: цели своей раскачки; в настройки — только по «Готово»
+    private void OpenStatPlan(object sender, RoutedEventArgs e)
+    {
+        var develop = _model.Develop;
+        try
+        {
+            new StatPlanWindow { Owner = Owner, DataContext = develop.EditPlan() }.ShowDialog();
+        }
+        finally
+        {
+            develop.EndEdit();
+        }
+    }
+
     // «Бафы → Настройка»: живое окно, рядом с ботом; уже открыто — вперёд
     private BuffsWindow? _buffs;
 

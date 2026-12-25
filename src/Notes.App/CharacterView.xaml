@@ -1288,8 +1288,48 @@
           <StackPanel>
             <TextBlock Text="РАЗВИТИЕ" Style="{StaticResource CardTitle}" />
             <CheckBox Style="{StaticResource Switch}" Content="Вкладывать очки сам" IsChecked="{Binding Develop.AutoStats}"
-                      ToolTip="Свободные очки характеристик бот вкладывает сам — в «Выполнении квестов» и «Бить мобов», вне боя: столько, чтобы надевалась любая вещь своего класса своего уровня (под будущую вещь — заранее), остальное — в выносливость. Вложенное не вынуть: выключено — очки не трогает" />
-            <DockPanel Margin="0,8,0,2">
+                      ToolTip="Свободные очки характеристик бот вкладывает сам — в «Выполнении квестов» и «Бить мобов», вне боя, — как выбрано ниже. Вложенное не вынуть: выключено — очки не трогает" />
+            <Border Background="{StaticResource Track}" CornerRadius="9" Padding="3" Margin="0,8,0,0" HorizontalAlignment="Left">
+              <StackPanel Orientation="Horizontal">
+                <RadioButton Style="{StaticResource Segment}" Content="Авто, под вещи" IsChecked="{Binding Develop.ByGear}"
+                             ToolTip="Столько, чтобы надевалась любая вещь своего класса своего уровня (под будущую вещь — заранее), остальное — в выносливость" />
+                <RadioButton Style="{StaticResource Segment}" Content="Своя раскачка" IsChecked="{Binding Develop.OwnPlan}"
+                             IsEnabled="{Binding Develop.CanPlan}" ToolTipService.ShowOnDisabled="True"
+                             ToolTip="Вы задаёте, сколько чего должно быть к уровню, бот ведёт к этому равномерно. У каждого персонажа своя — выбирается, когда он подключён" />
+              </StackPanel>
+            </Border>
+            <StackPanel Margin="0,8,0,2" Visibility="{Binding Develop.OwnPlan, Converter={StaticResource Visible}}">
+              <ItemsControl ItemsSource="{Binding Develop.PlanLines}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <TextBlock TextWrapping="Wrap" FontSize="12" Margin="0,0,0,3">
+                      <Run Text="{Binding Text, Mode=OneWay}" /><Run Text="{Binding State, Mode=OneWay}">
+                        <Run.Style>
+                          <Style TargetType="Run">
+                            <Setter Property="Foreground" Value="#1F7A4D" />
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding Kind}" Value="Waiting">
+                                <Setter Property="Foreground" Value="#9A6206" />
+                              </DataTrigger>
+                              <DataTrigger Binding="{Binding Kind}" Value="Problem">
+                                <Setter Property="Foreground" Value="#B3261E" />
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </Run.Style>
+                      </Run>
+                    </TextBlock>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock Text="Цели не заданы — нажмите «Настроить»." Style="{StaticResource Muted}" FontSize="11.5"
+                         Visibility="{Binding Develop.HasNoPlan, Converter={StaticResource Visible}}" />
+              <TextBlock Text="{Binding Develop.Note}" Style="{StaticResource Muted}" TextWrapping="Wrap" FontSize="11.5" />
+              <Button Style="{StaticResource ButtonBase}" Content="Настроить" Click="OpenStatPlan" HorizontalAlignment="Left" Margin="0,6,0,0"
+                      IsEnabled="{Binding Develop.CanPlan}" ToolTipService.ShowOnDisabled="True"
+                      ToolTip="Цели по уровням, что получится и график. Нужен подключённый персонаж" />
+            </StackPanel>
+            <DockPanel Margin="0,8,0,2" Visibility="{Binding Develop.ByGear, Converter={StaticResource Visible}}">
               <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="Подробнее" Click="OpenDevelop" VerticalAlignment="Top"
                       ToolTip="Окно с подробностями: итог на 105-м, свои и «в игре», что вложу и почему сейчас не вкладываю, график и таблица по уровням. Только смотреть — ничего не меняет" />
               <TextBlock TextWrapping="Wrap" Style="{StaticResource Muted}" FontSize="11.5"

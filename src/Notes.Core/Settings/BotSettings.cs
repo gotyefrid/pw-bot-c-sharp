@@ -195,6 +195,7 @@ public sealed class BotSettings
         Develop ??= new();
         Develop.Migrate();
         Develop.SkillLimits = SkillLimit.Clean(Develop.SkillLimits);
+        Develop.StatGoals = StatGoal.Clean(Develop.StatGoals);
         PartyHeal.Rows = HealRow.Clean(PartyHeal.Rows);
         Buffs ??= new();
         Buffs.Rows = BuffRow.Clean(Buffs.Rows);
@@ -981,6 +982,18 @@ public sealed class DevelopSettings : SettingsPart
     /// <summary>Настройки до галочки: сценарий был выбран — бот вкладывал сам, галочка включена.</summary>
     internal void Migrate() => _autoStats ??= _hadBuild;
 
+    private bool _ownPlan;
+    /// <summary>Очки — по своей раскачке (<see cref="StatGoals"/>), а не под вещи класса.</summary>
+    public bool OwnPlan { get => _ownPlan; set => Set(ref _ownPlan, value); }
+
+    private List<StatGoal> _statGoals = [];
+    /// <summary>Своя раскачка: сколько своих характеристик должно быть к уровню (<see cref="Brain.Develop.StatPlan"/>).</summary>
+    public List<StatGoal> StatGoals { get => _statGoals; set => Set(ref _statGoals, value ?? []); }
+
+    private StatStart? _statStart;
+    /// <summary>Откуда идёт прямая к целям; ставит окно, когда цели сменились (<see cref="Brain.Develop.StatPlan.KeepStart"/>).</summary>
+    public StatStart? StatStart { get => _statStart; set => Set(ref _statStart, value); }
+
     private bool _autoSkills;
     /// <summary>Учить скиллы класса самому: всё, что можно выучить сейчас, кроме ограничений <see cref="SkillLimits"/>.</summary>
     public bool AutoSkills { get => _autoSkills; set => Set(ref _autoSkills, value); }
@@ -998,6 +1011,37 @@ public sealed class DevelopSettings : SettingsPart
     /// <summary>Сколько денег оставлять на ремонт и банки (скилл учится, только если после покупки останется не меньше); null — по уровню
     /// (<see cref="Brain.DevelopBehavior.AutoKeepMoney"/>).</summary>
     public int? KeepMoney { get => _keepMoney; set => Set(ref _keepMoney, value is { } v ? Math.Max(0, v) : null); }
+}
+
+/// <summary>Цель своей раскачки: к уровню <see cref="Level"/> — столько своих характеристик, без прибавки вещей.</summary>
+public class StatGoal
+{
+    public const int MaxValue = 9999;
+
+    public int Level { get; set; }
+    public int Strength { get; set; }
+    public int Agility { get; set; }
+    public int Vitality { get; set; }
+    public int Energy { get; set; }
+
+    [JsonIgnore]
+    public World.HostStats Stats => new(Vitality, Energy, Strength, Agility);
+
+    /// <summary>Без пустых строк, числа — 0…<see cref="MaxValue"/>.</summary>
+    public static List<StatGoal> Clean(IEnumerable<StatGoal?>? goals)
+    {
+        static int Fit(int value) => Math.Max(0, Math.Min(MaxValue, value));
+        return (goals ?? []).OfType<StatGoal>().Select(g => new StatGoal
+        {
+            Level = Fit(g.Level), Strength = Fit(g.Strength), Agility = Fit(g.Agility), Vitality = Fit(g.Vitality), Energy = Fit(g.Energy),
+        }).ToList();
+    }
+}
+
+/// <summary>Начало прямой: уровень и свои характеристики, когда задали цели <see cref="Goals"/> (сменились — начало уже не то).</summary>
+public sealed class StatStart : StatGoal
+{
+    public string Goals { get; set; } = "";
 }
 
 /// <summary>Ограничение скилла <see cref="Skill"/>: учить не выше <see cref="MaxLevel"/> (0 — не учить вовсе).</summary>

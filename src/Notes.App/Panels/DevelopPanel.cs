@@ -12,7 +12,8 @@ namespace Notes.App.Panels;
 
 /// <summary>
 /// «Развитие»: галочка «Вкладывать очки сам»; как бот распределит очки — под вещи класса, остальное в выносливость
-/// (<see cref="StatSheet"/>) — в окне «Подробнее» (только смотреть). Скиллы: галочка «Учить скиллы сам» и строка, что бот делает со скиллами (<see cref="SkillState"/>).
+/// (<see cref="StatSheet"/>) — в окне «Подробнее» (только смотреть); «Своя раскачка» — цели игрока, правятся в окне
+/// (<see cref="StatPlanPanel"/>). Скиллы: галочка «Учить скиллы сам» и строка, что бот делает со скиллами (<see cref="SkillState"/>).
 /// </summary>
 public sealed class DevelopPanel : ObservableObject
 {
@@ -28,11 +29,15 @@ public sealed class DevelopPanel : ObservableObject
     private readonly Func<DevelopNote?> _note;
     private readonly Func<DevelopNote?> _skillNote;
     private readonly Func<(IReadOnlyList<GearInfo> All, Core.Profiles.RewardGearData Classes)?> _gear;
+    private readonly Func<string, bool> _owns;
     private string? _shown;
+    // Окно «Своя раскачка» открыто
+    private StatPlanPanel? _editing;
 
     public DevelopPanel(Func<BotSettings> settings, Action edited, Func<WorldState?>? world = null,
         Func<Func<InventoryItem, IEnumerable<string>>?>? addons = null, Func<bool>? running = null, Func<DevelopNote?>? note = null,
-        Func<DevelopNote?>? skillNote = null, Func<(IReadOnlyList<GearInfo> All, Core.Profiles.RewardGearData Classes)?>? gear = null)
+        Func<DevelopNote?>? skillNote = null, Func<(IReadOnlyList<GearInfo> All, Core.Profiles.RewardGearData Classes)?>? gear = null,
+        Func<string, bool>? owns = null)
     {
         _settings = settings;
         _edited = edited;
@@ -42,6 +47,7 @@ public sealed class DevelopPanel : ObservableObject
         _note = note ?? (() => null);
         _skillNote = skillNote ?? (() => null);
         _gear = gear ?? (() => null);
+        _owns = owns ?? (_ => true);
         Refresh();
     }
 
@@ -52,6 +58,9 @@ public sealed class DevelopPanel : ObservableObject
     public sealed record LevelRow(string Level, string Strength, string Agility, string Vitality, string Energy, string Total, bool Current);
 
     public sealed record ChartLine(PointCollection Points, Brush Color, string Name, double LabelY);
+
+    /// <summary>Отметка на графике: «вы здесь», уровень цели.</summary>
+    public sealed record ChartMark(double X, string Text);
 
     public bool AutoStats
     {
@@ -66,6 +75,46 @@ public sealed class DevelopPanel : ObservableObject
             Refresh();
         }
     }
+
+    // Переключатель «Авто, под вещи / Своя раскачка»: слушаем только включённую половину — погашенную WPF пишет и при смене вкладки,
+    // в настройки прошлого персонажа
+    public bool ByGear { get => !OwnPlan; set => Choose(value, own: false); }
+    public bool OwnPlan { get => _settings().Develop.OwnPlan; set => Choose(value, own: true); }
+
+    private void Choose(bool on, bool own)
+    {
+        if (!on || own == OwnPlan)
+            return;
+        _settings().Develop.OwnPlan = own;
+        _edited();
+        Refresh();
+    }
+
+    /// <summary>Подключён персонаж, чьи это настройки: раскачка — у каждого своя, общие настройки достались бы новым персонажам.</summary>
+    public bool CanPlan { get; private set; }
+
+    /// <summary>«К 70-му: сила 39, ловкость 5…» и остаток или нехватка — для карточки.</summary>
+    public sealed record PlanLine(string Text, string State, DevelopNoteKind Kind);
+
+    public IReadOnlyList<PlanLine> PlanLines { get; private set; } = [];
+    public bool HasNoPlan => PlanLines.Count == 0;
+
+    /// <summary>Правка целей в окне: в настройки уходит только по «Готово» — недописанное число бот не видит.</summary>
+    public StatPlanPanel EditPlan()
+    {
+        var edited = _settings();
+        return _editing = new StatPlanPanel(edited.Develop, () => ReferenceEquals(edited, _settings()), Character, goals =>
+        {
+            edited.Develop.StatGoals = goals;
+            _edited();
+            Refresh();
+        });
+    }
+
+    public void EndEdit() => _editing = null;
+
+    // Подключён чужой (настройки ещё прежнего) — как будто никого
+    private StatNow? Character() => _world() is { } w && _owns(w.Host.Name) ? StatPlan.Now(w, _addons()) : null;
 
     public bool AutoSkills
     {
@@ -152,15 +201,19 @@ public sealed class DevelopPanel : ObservableObject
     public IReadOnlyList<StatRow> Rows { get; private set; } = [];
     public IReadOnlyList<LevelRow> Levels { get; private set; } = [];
     public IReadOnlyList<ChartLine> Chart { get; private set; } = [];
-    /// <summary>Отметка «вы здесь» на графике; NaN — персонажа нет.</summary>
-    public double ChartMarkX { get; private set; } = double.NaN;
-    public bool HasChartMark => !double.IsNaN(ChartMarkX);
-    public string ChartMarkText { get; private set; } = "";
+    /// <summary>Отметка «вы здесь» на графике; персонажа нет — пусто.</summary>
+    public IReadOnlyList<ChartMark> ChartMarks { get; private set; } = [];
+    public int ChartFrom => 1;
+    public int ChartTo => StatSheet.MaxLevel;
+    /// <summary>Последний столбец таблицы «по уровням».</summary>
+    public string LevelsEnd => "всего";
 
     /// <summary>Выбор в окне ← настройки (сменился персонаж).</summary>
     public void Rebind()
     {
         OnPropertyChanged(nameof(AutoStats));
+        OnPropertyChanged(nameof(OwnPlan));
+        OnPropertyChanged(nameof(ByGear));
         OnPropertyChanged(nameof(AutoSkills));
         OnPropertyChanged(nameof(KeepMoney));
         OnPropertyChanged(nameof(LearnEvery));
@@ -173,12 +226,23 @@ public sealed class DevelopPanel : ObservableObject
     /// <summary>Пересчитать «как распределит» (снимок, настройки, строка бота); не изменилось — окно не трогаем.</summary>
     public void Refresh()
     {
+        var develop = _settings().Develop;
+        CanPlan = _world() is { } world && _owns(world.Host.Name);
+        var now = develop.OwnPlan ? Character() : null;
+        if (CanPlan)
+            StatPlan.KeepStart(develop, now);
+        PlanLines = !develop.OwnPlan ? []
+            : now is null ? develop.StatGoals.Select(g => new PlanLine(PlanText(g), "", DevelopNoteKind.Idle)).ToList()
+            : new StatPlan(develop.StatGoals, StatPlan.StartOf(develop, develop.StatGoals, now.Level), now).Goals
+                .Select(l => new PlanLine(PlanText(l.Goal), $"({l.Text})", l.Kind)).ToList();
+        _editing?.Refresh();
+
         var gear = _gear();
         var sheet = StatSheet.Make(_settings().Develop, _world(), _addons(), _running(), _note(), gear?.All, gear?.Classes);
         var skill = !_settings().Develop.AutoSkills ? new DevelopNote("Выключено — скиллы учите сами", DevelopNoteKind.Idle)
             : !_running() ? new DevelopNote("Бот стоит — скиллы учу только в работе", DevelopNoteKind.Idle)
             : _skillNote() ?? new DevelopNote("Скиллы: жду своей очереди (вне боя и разговора с NPC)", DevelopNoteKind.Waiting);
-        var key = string.Join("|", KeepMoneyHint, LearnEveryHint, skill.Text, skill.Kind, sheet.Problem, sheet.Level, sheet.Free, sheet.OwnUnknown, sheet.Next, sheet.Note,
+        var key = string.Join("|", develop.OwnPlan, CanPlan, string.Join(";", PlanLines), KeepMoneyHint, LearnEveryHint, skill.Text, skill.Kind, sheet.Problem, sheet.Level, sheet.Free, sheet.OwnUnknown, sheet.Next, sheet.Note,
             string.Join(";", sheet.Lines), string.Join(";", sheet.Levels));
         if (key == _shown)
             return;
@@ -199,11 +263,14 @@ public sealed class DevelopPanel : ObservableObject
         Rows = sheet.Lines.Select(Row).ToList();
         Levels = sheet.Levels.Select(l => new LevelRow(l.Current ? $"{l.Level} — вы здесь" : l.Level.ToString(), l.Strength.ToString(),
             l.Agility.ToString(), l.Vitality.ToString(), l.Energy.ToString(), l.Total.ToString(), l.Current)).ToList();
-        (Chart, ChartMarkX, ChartMarkText) = Draw(sheet);
+        (Chart, ChartMarks) = Draw(sheet);
         OnPropertyChanged(string.Empty);
     }
 
-    private static readonly Dictionary<Stat, Brush> Colors = new()
+    private static string PlanText(StatGoal g)
+        => $"К {g.Level}-му: сила {g.Strength}, ловкость {g.Agility}, выносливость {g.Vitality}, интеллект {g.Energy} ";
+
+    internal static readonly Dictionary<Stat, Brush> Colors = new()
     {
         [Stat.Strength] = Frozen("#4F6BED"), [Stat.Agility] = Frozen("#1B9AAA"), [Stat.Vitality] = Frozen("#8E5BD9"), [Stat.Energy] = Frozen("#9AA3B4"),
     };
@@ -228,20 +295,29 @@ public sealed class DevelopPanel : ObservableObject
     }
 
     // Линии характеристик по уровням 1…105 и отметка уровня персонажа
-    private static (IReadOnlyList<ChartLine>, double, string) Draw(StatSheet sheet)
+    private static (IReadOnlyList<ChartLine>, IReadOnlyList<ChartMark>) Draw(StatSheet sheet)
     {
         if (!sheet.Floor.Known)
-            return ([], double.NaN, "");
-        var all = Enumerable.Range(1, StatSheet.MaxLevel).Select(level => StatSheet.Expected(level, sheet.Floor)).ToList();
-        var top = Math.Max(1, all.Max(s => Math.Max(Math.Max(s.Strength, s.Agility), Math.Max(s.Vitality, s.Energy))));
-        double X(int level) => ChartLeft + (level - 1) / (double)(StatSheet.MaxLevel - 1) * (ChartWidth - ChartLeft - ChartRight);
+            return ([], []);
+        var lines = Draw([.. Enumerable.Range(1, StatSheet.MaxLevel).Select(level => (level, StatSheet.Expected(level, sheet.Floor)))]);
+        return (sheet.Lines.Select(l => lines[l.Stat] with { Name = l.Name.ToLowerInvariant() }).ToList(),
+            sheet.Level is { } me ? [new ChartMark(ChartX(Math.Min(me, StatSheet.MaxLevel), 1, StatSheet.MaxLevel), $"{me} — вы здесь")] : []);
+    }
+
+    internal static double ChartX(int level, int from, int to)
+        => ChartLeft + (level - from) / (double)Math.Max(1, to - from) * (ChartWidth - ChartLeft - ChartRight);
+
+    /// <summary>Линия каждой характеристики по уровням <paramref name="steps"/> (подряд), без подписей.</summary>
+    internal static Dictionary<Stat, ChartLine> Draw(IReadOnlyList<(int Level, HostStats Stats)> steps)
+    {
+        var (from, to) = (steps[0].Level, steps[steps.Count - 1].Level);
+        var top = Math.Max(1, steps.Max(s => Colors.Keys.Max(stat => StatBuild.Of(s.Stats, stat))));
         double Y(int value) => ChartTop + (1 - value / (double)top) * (ChartHeight - ChartTop - ChartBottom);
-        var lines = sheet.Lines.Select(l =>
+        return Colors.ToDictionary(c => c.Key, c =>
         {
-            var points = new PointCollection(all.Select((s, i) => new Point(X(i + 1), Y(Core.Brain.Develop.StatBuild.Of(s, l.Stat)))));
+            var points = new PointCollection(steps.Select(s => new Point(ChartX(s.Level, from, to), Y(StatBuild.Of(s.Stats, c.Key)))));
             points.Freeze();
-            return new ChartLine(points, Colors[l.Stat], l.Name.ToLowerInvariant(), Y(l.Final) - 14);
-        }).ToList();
-        return sheet.Level is { } level ? (lines, X(Math.Min(level, StatSheet.MaxLevel)), $"{level} — вы здесь") : (lines, double.NaN, "");
+            return new ChartLine(points, c.Value, "", Y(StatBuild.Of(steps[steps.Count - 1].Stats, c.Key)) - 14);
+        });
     }
 }

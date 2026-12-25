@@ -286,4 +286,108 @@ public sealed class DevelopBehaviorTests
         Assert.Equal(DevelopNoteKind.Problem, Note!.Kind);
         Assert.Contains("не сходятся с уровнем 20", Note.Text);
     }
+
+    // ---- своя раскачка ----
+
+    // Свои 44/5/19/7 и 5 свободных на 13-м; цель к 23-му: сила 39, ловкость 17 — по 2 и 1 за уровень
+    private void OwnPlan(params StatGoal[] goals)
+    {
+        _settings.Develop.OwnPlan = true;
+        _settings.Develop.StatGoals = [.. goals];
+        KeepStart();
+    }
+
+    private void KeepStart()
+    {
+        StatPlan.KeepStart(_settings.Develop, StatPlan.Now(_world.Snapshot(), _catalog!.Addons));
+        Brain.UpdateSettings(_settings);
+    }
+
+    private static StatGoal Goal(int level, int strength, int agility, int vitality = 5, int energy = 5)
+        => new() { Level = level, Strength = strength, Agility = agility, Vitality = vitality, Energy = energy };
+
+    // Свободные очки на старте ждут; уровень пришёл — по прямой; класс и вещи не нужны
+    [Fact]
+    public void OwnPlan_StartWaits_ThenByLine()
+    {
+        (_world.Class, _gear) = (null, []);
+        OwnPlan(Goal(23, 39, 17));
+        Settle();
+        Assert.Empty(Stats);
+        Assert.Equal(new DevelopNote("Своя раскачка. На 14-м вложу: сила +2, ловкость +1", DevelopNoteKind.Waiting), Note);
+
+        (_world.Level, _world.StatPoints) = (14, 10);
+        Settle();
+        Assert.Equal(["stats 0 0 2 1"], Stats);
+        Assert.Contains(_log, e => e.Message == "Вкладываю очки: сила +2, ловкость +1 — своя раскачка");
+        (_world.StatPoints, _world.Stats) = (7, new HostStats(44, 5, 21, 8));
+        Settle();
+        Assert.Single(Stats);
+    }
+
+    // Цели сменились, а начало прямой ещё от старых — ждём, пока окно запомнит новое
+    [Fact]
+    public void OwnPlan_GoalsChanged_WaitsForNewStart()
+    {
+        OwnPlan(Goal(23, 39, 17));
+        (_world.Level, _world.StatPoints) = (14, 10);
+        _settings.Develop.StatGoals = [Goal(24, 59, 7)];
+        Brain.UpdateSettings(_settings);
+        Settle();
+        Assert.Empty(Stats);
+        KeepStart();
+        Settle();
+        Assert.Empty(Stats);
+        (_world.Level, _world.StatPoints) = (15, 15);
+        Settle();
+        Assert.Equal(["stats 0 0 4 0"], Stats);
+    }
+
+    [Fact]
+    public void OwnPlan_NotEnoughForOneGoal_NothingInvested()
+    {
+        OwnPlan(Goal(23, 39, 17), Goal(30, 300, 17));
+        (_world.Level, _world.StatPoints) = (14, 10);
+        Settle();
+        Assert.Empty(Stats);
+        Assert.Equal(DevelopNoteKind.Problem, Note!.Kind);
+        Assert.Contains("цель «к 30-му»: не хватает очков: ", Note.Text);
+    }
+
+    [Fact]
+    public void OwnPlan_NoGoals_NothingInvested()
+    {
+        OwnPlan();
+        Settle();
+        Assert.Empty(Stats);
+        Assert.Contains("нет ни одной цели", Note!.Text);
+    }
+
+    [Fact]
+    public void OwnPlan_AllPassed_SaidOnce()
+    {
+        OwnPlan(Goal(14, 20, 7));
+        (_world.Level, _world.StatPoints) = (14, 10);
+        Settle();
+        Assert.Equal(["stats 0 0 1 0"], Stats);
+        (_world.StatPoints, _world.Stats) = (9, new HostStats(44, 5, 20, 7));
+        Settle();
+        (_world.Level, _world.StatPoints) = (15, 14);
+        Settle();
+        Settle();
+        Assert.Single(Stats);
+        Assert.Equal("Своя раскачка: все цели пройдены — очки больше не вкладываю", Note!.Text);
+        Assert.Single(_log, e => e.Message == Note.Text);
+    }
+
+    // Прибавка вещей — не свои: сумма не сходится — не вкладываем, как и под вещи
+    [Fact]
+    public void OwnPlan_SumMismatch_NothingInvested()
+    {
+        OwnPlan(Goal(23, 39, 17));
+        (_world.Level, _world.StatPoints) = (14, 9);
+        Settle();
+        Assert.Empty(Stats);
+        Assert.Contains("не сходятся с уровнем 14", Note!.Text);
+    }
 }
