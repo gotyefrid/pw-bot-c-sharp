@@ -438,7 +438,8 @@ public sealed partial class ClientConnection
         PageOffers offers;
         lock (_guideGate)
             offers = _pageOffers ??= new PageOffers(QuestChecksGently, ByJournal, WithTimeLimit, () => DateTime.UtcNow,
-                ask => System.Threading.Tasks.Task.Run(ask));
+                ask => System.Threading.Tasks.Task.Run(ask),
+                why => _log.Info($"Страница заданий: игра не ответила, что можно взять ({why}), — «Доступные» прежние, спрошу снова"));
         return w with { AvailableQuests = offers.Of(w) };
     }
 

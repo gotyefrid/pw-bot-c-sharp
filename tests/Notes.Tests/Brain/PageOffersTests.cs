@@ -19,16 +19,16 @@ public class PageOffersTests
     private readonly PageOffers _offers;
     private DateTime _now = new(2026, 12, 25, 12, 0, 0, DateTimeKind.Utc);
     private bool _fails;
-    private int _checks;
+    private readonly List<string> _told = [];
+    private string _why = "персонаж не в мире";
 
     public PageOffersTests()
     {
         _offers = new PageOffers((_, ids) =>
         {
-            _checks++;
-            return _fails ? CallResult.Refused("персонаж не в мире")
+            return _fails ? CallResult.Refused(_why)
                 : CallResult.Done with { Values = ids.Select(id => _codes.TryGetValue(id, out var code) ? code : 0u).ToList() };
-        }, _again.Contains, q => q with { TimeLimitInside = q.Id }, () => _now, _background.Add);
+        }, _again.Contains, q => q with { TimeLimitInside = q.Id }, () => _now, _background.Add, _told.Add);
         _world.Quests = [];
         _world.QuestsDone = [];
         // Список игры отстал: 1 сегодня уже сделано, 3 только что открылось
@@ -136,6 +136,27 @@ public class PageOffersTests
         Shown();
         Answer();
         Assert.Equal([3], Shown());
+    }
+
+    // Причина отказа — в лог один раз, а не при каждом повторе; другая причина или отказ после удачи — снова
+    [Fact]
+    public void Failure_reason_is_told_once_until_check_succeeds()
+    {
+        void Check(bool fails, string why)
+        {
+            (_fails, _why, _now) = (fails, why, _now + PageOffers.Again);
+            Shown();
+            Answer();
+        }
+
+        Check(true, "нет окна");
+        Check(true, "нет окна");
+        Check(true, "не в мире");
+        Check(true, "нет окна");
+        Assert.Equal(["нет окна", "не в мире"], _told);
+        Check(false, "");
+        Check(true, "нет окна");
+        Assert.Equal(["нет окна", "не в мире", "нет окна"], _told);
     }
 
     [Fact]

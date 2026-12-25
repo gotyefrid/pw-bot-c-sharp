@@ -15,7 +15,9 @@ namespace Notes.Core.Brain;
 /// <param name="byJournal">Задание берётся снова, хоть и записано в сданные (<see cref="QuestQueue.ByJournal"/>).</param>
 /// <param name="finish">Дочитать задание, которое игра даёт (в фоне, раз на проверку).</param>
 /// <param name="run">Выполнить в фоне.</param>
-public sealed class PageOffers(Func<WorldState, IReadOnlyList<int>, CallResult> check, Func<int, bool> byJournal, Func<QuestInfo, QuestInfo> finish, Func<DateTime> now, Action<Action> run)
+/// <param name="failed">Проверка не вышла — почему (в лог); та же причина снова — только после удачной проверки.</param>
+public sealed class PageOffers(Func<WorldState, IReadOnlyList<int>, CallResult> check, Func<int, bool> byJournal, Func<QuestInfo, QuestInfo> finish, Func<DateTime> now, Action<Action> run,
+    Action<string> failed)
 {
     /// <summary>Между началами проверок: проверка — вызов в главном потоке игры.</summary>
     public static readonly TimeSpan Gap = TimeSpan.FromSeconds(10);
@@ -29,6 +31,7 @@ public sealed class PageOffers(Func<WorldState, IReadOnlyList<int>, CallResult> 
     private string? _key;
     private DateTime? _askedAt;
     private bool _asking;
+    private readonly HashSet<string> _told = [];
 
     /// <summary>Что показать по снимку <paramref name="w"/>; null — заданий не читали. Зовут, только пока страница открыта.</summary>
     public IReadOnlyList<QuestInfo>? Of(WorldState w)
@@ -59,26 +62,34 @@ public sealed class PageOffers(Func<WorldState, IReadOnlyList<int>, CallResult> 
     private void Ask(WorldState w)
     {
         IReadOnlyList<QuestInfo>? found = null;
+        string? problem;
         try
         {
-            var takeable = QuestOffers.Takeable(w, ids => check(w, ids), new QuestSettings { SkipNames = [] }, out var problem);
+            var takeable = QuestOffers.Takeable(w, ids => check(w, ids), new QuestSettings { SkipNames = [] }, out problem);
             if (problem is null)
                 found = takeable?.Select(finish).ToList();
         }
-        finally
+        catch (Exception e) when (e is not OutOfMemoryException)
         {
-            lock (_gate)
+            problem = e.Message;
+        }
+        bool tell;
+        lock (_gate)
+        {
+            _asking = false;
+            if (problem is null)
+                _told.Clear();
+            tell = problem is not null && _told.Add(problem);
+            // Вошёл другой персонаж — ответ не о нём
+            if (_nick == w.Host.Name)
             {
-                _asking = false;
-                // Вошёл другой персонаж — ответ не о нём
-                if (_nick == w.Host.Name)
-                {
-                    if (found is not null)
-                        _list = found;
-                    else
-                        _key = null;
-                }
+                if (found is not null)
+                    _list = found;
+                else
+                    _key = null;
             }
         }
+        if (tell)
+            failed(problem!);
     }
 }
