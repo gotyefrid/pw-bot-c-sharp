@@ -6,6 +6,7 @@ using System.Threading;
 using Notes.Core.Brain.Group;
 using Notes.Core.Brain.Quests;
 using Notes.Core.Control;
+using Notes.Core.Settings;
 using Notes.Core.World;
 
 namespace Notes.Core.Brain;
@@ -46,8 +47,11 @@ public sealed record QuestStuck(string Why, DateTime? Until, int Tries)
 /// переживает «Стоп → Старт». Перезапуск окна переживают только строки и только у очереди группы (<see cref="QuestQueues.Keep"/>).
 /// </summary>
 /// <param name="rows">Строки, сохранённые в прошлый раз.</param>
-/// <param name="changed">Строки изменились (зовётся под замком очереди, поэтому по порядку правок) — сохранить.</param>
-public sealed class QuestQueue(IReadOnlyList<QuestQueueRow>? rows = null, Action<QuestQueue>? changed = null)
+/// <param name="save">
+/// Строки меняются (зовётся под замком очереди, поэтому по порядку правок) — сохранить и вернуть, какими они стали: вместе с правками
+/// другого окна.
+/// </param>
+public sealed class QuestQueue(IReadOnlyList<QuestQueueRow>? rows = null, Func<QuestQueue, IReadOnlyList<QuestQueueRow>, IReadOnlyList<QuestQueueRow>>? save = null)
 {
     /// <summary>Застряло столько раз — дальше только по «Повторить».</summary>
     public const int StuckTries = 3;
@@ -277,7 +281,8 @@ public sealed class QuestQueue(IReadOnlyList<QuestQueueRow>? rows = null, Action
             _asked.Clear();
             Notes = new Dictionary<int, string>();
             Set([]);
-            _emptiedByPlayer = true;
+            // Строки могло добавить другое окно — они остаются
+            _emptiedByPlayer = State.Rows.Count == 0;
             return "Очередь очищена";
         }
     }
@@ -320,8 +325,31 @@ public sealed class QuestQueue(IReadOnlyList<QuestQueueRow>? rows = null, Action
 
     private void Set(IReadOnlyList<QuestQueueRow> rows, bool edit = true)
     {
+        if (save is not null && !_together)
+            rows = save(this, rows);
         Volatile.Write(ref _state, new QuestQueueState(rows, State.Version + 1) { Edits = State.Edits + (edit ? 1 : 0) });
-        changed?.Invoke(this);
+    }
+
+    private bool _together;
+
+    /// <summary>Много правок подряд (автосбор) — сохранить один раз, в конце.</summary>
+    public void Together(Action edits)
+    {
+        lock (_gate)
+        {
+            var version = State.Version;
+            _together = true;
+            try
+            {
+                edits();
+            }
+            finally
+            {
+                _together = false;
+                if (State.Version != version)
+                    Set(State.Rows, edit: false);
+            }
+        }
     }
 
     private static string Plural(int n) => (n % 10, n % 100) switch
@@ -408,23 +436,37 @@ public sealed class QuestQueues
     /// </summary>
     public void Keep(GroupBook book)
     {
+        var uids = new Dictionary<string, string?>();
         Sync();
         _kept = true;
         book.Changed += Sync;
 
         void Sync()
         {
-            var groups = book.Groups;
-            var keys = groups.Select(g => GroupKey(g.Id.ToString())).ToHashSet();
-            foreach (var gone in _queues.Keys.Where(k => k.StartsWith(QuestPageFor.GroupPrefix, StringComparison.Ordinal) && !keys.Contains(k)).ToList())
+            var groups = book.Groups.GroupBy(g => GroupKey(g.Id.ToString())).ToDictionary(g => g.Key, g => g.First());
+            // Группы больше нет или под её номером уже другая
+            foreach (var gone in _queues.Keys.Where(k => k.StartsWith(QuestPageFor.GroupPrefix, StringComparison.Ordinal)
+                                                         && !(groups.TryGetValue(k, out var g) && uids.TryGetValue(k, out var uid) && uid == g.Uid)).ToList())
                 _queues.TryRemove(gone, out _);
-            foreach (var g in groups)
-                _queues.GetOrAdd(GroupKey(g.Id.ToString()), key => new QuestQueue(g.Queue, queue =>
-                {
-                    // Очередь распущенной группы (бот ещё держит её до следующего хода) в новую группу с тем же номером не пишет
-                    if (_queues.TryGetValue(key, out var now) && ReferenceEquals(now, queue))
-                        book.SaveQueue(g.Id, queue.State.Rows);
-                }));
+            foreach (var g in groups.Where(g => !_queues.ContainsKey(g.Key)))
+            {
+                uids[g.Key] = g.Value.Uid;
+                _queues[g.Key] = Kept(g.Key, g.Value);
+            }
+        }
+
+        QuestQueue Kept(string key, GroupInfo group)
+        {
+            // Что из этой очереди уже в файле: не записалось — разница уйдёт со следующей правкой
+            IReadOnlyList<QuestQueueRow> saved = group.Queue;
+            return new QuestQueue(saved, (queue, rows) =>
+            {
+                // Очередь распущенной группы (бот ещё держит её до следующего хода) никуда не пишет
+                if (rows.SequenceEqual(saved) || !_queues.TryGetValue(key, out var now) || !ReferenceEquals(now, queue)
+                    || book.SaveQueue(group.Id, group.Uid, saved, rows) is not { } written)
+                    return rows;
+                return saved = written;
+            });
         }
     }
 }

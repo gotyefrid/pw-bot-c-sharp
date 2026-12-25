@@ -1128,17 +1128,35 @@ public partial class QuestBehaviorTeamTests
         m.World.QuestsDone = [new QuestDone(id, false)];
     }
 
-    // Строка из прошлого запуска, а такого задания в игре больше нет: убирается с записью в лог и не в счёт сделанного, остальные — в работе
+    // Список заданий у Альфы прочитан не весь (заданий сервера в нём ещё нет): строка на месте, в лог — один раз, остальные в работе, и Бета
+    // со своим полным списком её не закрывает, хоть сама и сделала; дочитался — строка снова в работе
     [Fact]
-    public void Queue_Group_RowOfUnknownQuest_IsDroppedOthersStay()
+    public void Queue_Group_QuestNotInList_RowStaysUntilListIsWhole()
     {
+        const int late = 1203;
+        var whole = new QuestChains([new QuestLink(1204, 0, [], 0, []), new QuestLink(late, 0, [], 0, [])]);
+        var read = false;
+        _cardOf = id => id == 1204 ? new QuestCard(KillMoths()) : id == late && read ? new QuestCard(Prologue()) : null;
         _chains = new QuestChains([new QuestLink(1204, 0, [], 0, [])]);
-        var queue = GroupQueue(999, 1204);
+        _chainsOf["Бета"] = () => whole;
+        var queue = GroupQueue(late, 1204);
         var alpha = Add("Альфа", 0x100, Spot);
-        Round();
+        var beta = Add("Бета", 0x200, Spot);
+        beta.World.QuestsDone = [new QuestDone(late, false)];
+        for (var i = 0; i < 20; i++)
+            Round();
 
-        Assert.Equal((1204, 0), (queue.State.Rows.Single().Id, queue.DoneCount));
-        Assert.Contains(alpha.Log, e => e.Message.Contains("задания 999 в игре нет"));
+        Assert.Equal([late, 1204], queue.State.Rows.Select(r => r.Id));
+        Assert.Equal(1204, _team.Current("1")!.Step.Quest);
+        Assert.Single(alpha.Log, e => e.Message.Contains($"задания {late} в игре нет"));
+
+        (read, _chains) = (true, whole);
+        alpha.World.Quests = [KillMoths(), Prologue()];
+        for (var i = 0; i < 4; i++)
+            Round();
+
+        Assert.Equal([late, 1204], queue.State.Rows.Select(r => r.Id));
+        Assert.Contains(_team.Of(["Альфа"], alpha.World.Time).Single().Steps, step => step.Quest == late);
     }
 
     // Строка закрывается, когда в ней никому больше нечего делать: сдал один — строка ждёт второго

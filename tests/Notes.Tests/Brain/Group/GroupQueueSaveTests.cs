@@ -153,4 +153,130 @@ public class GroupQueueSaveTests : IDisposable
 
         Assert.Equal([Two[1]], Launch().Queues.OfGroup("1").State.Rows);
     }
+
+    private int[] InFile(string group = "1") => Launch().Queues.OfGroup(group).State.Rows.Select(r => r.Id).ToArray();
+
+    // Два окна из одной папки, у каждого своя группа: бот второго закрыл свою строку — правки первого целы, группа 3 на месте
+    [Fact]
+    public void Other_window_saving_its_queue_keeps_our_edits()
+    {
+        var (book, queues) = Saved();
+        book.Create(Server, ["Гамма", "Дельта"]);
+        Add(queues.OfGroup("2"), 50);
+        var other = Launch();
+
+        Add(queues.OfGroup("1"), 11);
+        queues.OfGroup("1").Remove(10, Links, Title);
+        book.Create(Server, ["Эпсилон", "Дзета"]);
+        other.Queues.OfGroup("2").Complete(new QuestQueueRow(50, false));
+
+        Assert.Equal([20, 11], InFile());
+        Assert.Empty(InFile("2"));
+        Assert.Equal([1, 2, 3], Launch().Book.Groups.Select(g => g.Id));
+    }
+
+    // Группу распустили в одном окне: правка очереди и настроек в другом её не возвращает, а в новую с тем же номером старое не попадает
+    [Fact]
+    public void Group_disbanded_in_other_window_does_not_return()
+    {
+        var (book, _) = Saved();
+        var other = Launch();
+        var changes = 0;
+        other.Book.Changed += () => changes++;
+        book.Disband(1);
+
+        Add(other.Queues.OfGroup("1"), 60);
+        Assert.Empty(Launch().Book.Groups);
+
+        book.Create(Server, ["Альфа", "Гамма"]);
+        Add(other.Queues.OfGroup("1"), 61);
+        Assert.Empty(InFile());
+
+        // Окно узнаёт о чужих правках со своей: группа другая — и очередь другая
+        Assert.False(other.Book.SetWait(9, 15).Ok);
+        Assert.Equal(1, changes);
+        Assert.Equal(["Альфа", "Гамма"], other.Book.ById(1)!.Members);
+        Assert.Empty(other.Queues.OfGroup("1").State.Rows);
+    }
+
+    // Правки групп в двух окнах складываются: номера не совпадают, персонаж — в одной группе
+    [Fact]
+    public void Groups_edited_in_two_windows_add_up()
+    {
+        var first = Launch().Book;
+        var second = Launch().Book;
+        first.Create(Server, ["Альфа", "Бета"]);
+
+        Assert.Equal(2, second.Create(Server, ["Гамма", "Дельта"]).GroupId);
+        Assert.False(second.Create(Server, ["Альфа", "Эпсилон"]).Ok);
+        first.SetWait(1, 15);
+        second.SetGather(1, 30);
+
+        var groups = Launch().Book.Groups;
+        Assert.Equal([1, 2], groups.Select(g => g.Id));
+        Assert.Equal((15, 30), (groups[0].WaitMinutes, groups[0].GatherRadius));
+    }
+
+    // Одну очередь правят оба окна: чужие строки приходят со своей правкой, убранные не возвращаются
+    [Fact]
+    public void Same_queue_edited_in_two_windows_merges()
+    {
+        var first = Saved().Queues.OfGroup("1");
+        var second = Launch().Queues.OfGroup("1");
+        first.Remove(10, Links, Title);
+        Add(first, 11);
+
+        Add(second, 12);
+
+        Assert.Equal([20, 11, 12], second.State.Rows.Select(r => r.Id));
+        Assert.Equal([20, 11, 12], InFile());
+    }
+
+    [Theory]
+    [InlineData("1,2,3", "1,2,3", "3,1,2", "3,1,2")] // переставили мы
+    [InlineData("3,1,2", "1,2,3", "1,3", "3,1")] // переставили там, мы убрали
+    [InlineData("3,1,2", "1,2,3", "1,2,3,4", "3,1,2,4")]
+    [InlineData("1,3,5", "1,2,3", "3,2,1", "3,1,5")] // там убрали 2 и добавили 5, мы переставили
+    [InlineData("1,4", "1", "1,4", "1,4")] // одно и то же добавили оба
+    public void Queue_edit_is_applied_over_the_file(string disk, string was, string now, string expected)
+    {
+        static List<QuestQueueRow> Rows(string ids) => ids.Split(',').Select(i => new QuestQueueRow(int.Parse(i), true)).ToList();
+
+        Assert.Equal(Rows(expected), GroupBook.MergeQueue(Rows(disk), Rows(was), Rows(now)));
+    }
+
+    // Не записалось (файл занят) — правка не теряется: уходит в файл со следующей
+    [Fact]
+    public void Failed_save_goes_with_the_next_edit()
+    {
+        var (book, queues) = Saved();
+        var failed = 0;
+        book.SaveFailed += _ => failed++;
+        var path = new GroupFile(_folder).Path;
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Add(queues.OfGroup("1"), 11);
+            queues.OfGroup("1").Remove(10, Links, Title);
+            book.SetWait(1, 15);
+        }
+        Assert.Equal(3, failed);
+        Assert.Equal([20, 11], queues.OfGroup("1").State.Rows.Select(r => r.Id));
+
+        Add(queues.OfGroup("1"), 12);
+
+        Assert.Equal([20, 11, 12], InFile());
+        Assert.Equal(15, Launch().Book.ById(1)!.WaitMinutes);
+    }
+
+    [Fact]
+    public void Many_edits_together_are_saved_once()
+    {
+        var rows = new List<int>();
+        var queue = new QuestQueue(null, (_, now) => { rows.Add(now.Count); return now; });
+
+        queue.Together(() => { Add(queue, 1); Add(queue, 2); });
+        queue.Together(() => { });
+
+        Assert.Equal([2], rows);
+    }
 }

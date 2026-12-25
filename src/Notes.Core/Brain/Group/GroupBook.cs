@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using Newtonsoft.Json;
 using Notes.Core.Brain.Team;
 using Notes.Core.Settings;
 
@@ -17,7 +19,7 @@ public sealed record GroupChange(bool Ok, string Text, IReadOnlyList<string> Lef
 
 /// <summary>
 /// Группы окна: чистые правки списка «номер → сервер, ники (первый — лидер), сколько ждать вылетевшего». Группа помнит персонажей, а не
-/// вкладки. После каждой правки — сохранить в <see cref="GroupFile"/> и сказать <see cref="Changed"/>. Одна на окно. Ничего не знает
+/// вкладки. Правка — поверх свежего <see cref="GroupFile"/> (его пишут все окна из этой папки), потом сохранить и сказать <see cref="Changed"/>. Одна на окно. Ничего не знает
 /// о ботах и режимах: сборку и удержание пати делает сторож (<see cref="PartyKeeper"/>).
 /// </summary>
 public sealed class GroupBook
@@ -33,13 +35,18 @@ public sealed class GroupBook
     private readonly object _lock = new();
     private readonly GroupFile? _file;
     private List<GroupInfo> _groups = [];
+    // Последняя правка не записалась: в файле её нет, перечитывать его нельзя — пишем своё целиком
+    private bool _unsaved;
+    // Файл перечитан, а в нём правки другого окна, о которых ещё не сказано (Changed)
+    private bool _news;
 
     public GroupBook(GroupFile? file = null)
     {
         _file = file;
         if (file is null)
             return;
-        _groups = file.Load(out var problem).Select(g => g.Copy()).ToList();
+        using var held = file.Lock();
+        _groups = file.Load(out var problem).ToList();
         Problem = problem is null ? null : $"Список групп испорчен — групп нет. {problem}";
     }
 
@@ -84,12 +91,12 @@ public sealed class GroupBook
             return GroupChange.Fail($"В группе не больше {MaxSize} персонажей");
         if (nicks.Distinct(StringComparer.OrdinalIgnoreCase).Count() != nicks.Count)
             return GroupChange.Fail("Один и тот же персонаж назван дважды");
-        lock (_lock)
+        using (Edit())
         {
             if (nicks.FirstOrDefault(n => _groups.Any(g => Has(g, n))) is { } busy)
                 return GroupChange.Fail($"{busy} уже в группе {_groups.First(g => Has(g, busy)).Id}");
             var id = Enumerable.Range(1, int.MaxValue).First(i => _groups.All(g => g.Id != i));
-            _groups.Add(new GroupInfo { Id = id, Server = server, Members = nicks, WaitMinutes = DefaultWait });
+            _groups.Add(new GroupInfo { Id = id, Uid = Guid.NewGuid().ToString("N"), Server = server, Members = nicks, WaitMinutes = DefaultWait });
             return Done($"Группа {id}: {string.Join(", ", nicks)}, лидер {nicks[0]}", [], id);
         }
     }
@@ -98,7 +105,7 @@ public sealed class GroupBook
     public GroupChange Add(int id, string server, string nick)
     {
         nick = nick.Trim();
-        lock (_lock)
+        using (Edit())
         {
             if (_groups.FirstOrDefault(g => g.Id == id) is not { } group)
                 return GroupChange.Fail($"Нет группы {id}");
@@ -121,7 +128,7 @@ public sealed class GroupBook
     /// </summary>
     public GroupChange Remove(string nick)
     {
-        lock (_lock)
+        using (Edit())
         {
             if (_groups.FirstOrDefault(g => Has(g, nick)) is not { } group)
                 return GroupChange.Fail($"{nick} не в группе");
@@ -141,7 +148,7 @@ public sealed class GroupBook
     /// <summary>Сделать лидером: ставится первым в составе.</summary>
     public GroupChange MakeLeader(string nick)
     {
-        lock (_lock)
+        using (Edit())
         {
             if (_groups.FirstOrDefault(g => Has(g, nick)) is not { } group)
                 return GroupChange.Fail($"{nick} не в группе");
@@ -157,7 +164,7 @@ public sealed class GroupBook
     /// <summary>Распустить: все участники выходят из пати.</summary>
     public GroupChange Disband(int id)
     {
-        lock (_lock)
+        using (Edit())
         {
             if (_groups.FirstOrDefault(g => g.Id == id) is not { } group)
                 return GroupChange.Fail($"Нет группы {id}");
@@ -168,7 +175,7 @@ public sealed class GroupBook
 
     public GroupChange SetWait(int id, int minutes)
     {
-        lock (_lock)
+        using (Edit())
         {
             if (_groups.FirstOrDefault(g => g.Id == id) is not { } group)
                 return GroupChange.Fail($"Нет группы {id}");
@@ -183,7 +190,7 @@ public sealed class GroupBook
     /// <summary>Радиус сбора перед боем (м) у группы.</summary>
     public GroupChange SetGather(int id, int meters)
     {
-        lock (_lock)
+        using (Edit())
         {
             if (_groups.FirstOrDefault(g => g.Id == id) is not { } group)
                 return GroupChange.Fail($"Нет группы {id}");
@@ -198,7 +205,7 @@ public sealed class GroupBook
     /// <summary>Сколько секунд погибшему ждать воскрешения у группы (0 — не ждать).</summary>
     public GroupChange SetReviveWait(int id, int seconds)
     {
-        lock (_lock)
+        using (Edit())
         {
             if (_groups.FirstOrDefault(g => g.Id == id) is not { } group)
                 return GroupChange.Fail($"Нет группы {id}");
@@ -213,7 +220,7 @@ public sealed class GroupBook
     /// <summary>«Задания группы»: какие задания группа делает в «Выполнении квестов».</summary>
     public GroupChange SetScope(int id, TeamScope scope)
     {
-        lock (_lock)
+        using (Edit())
         {
             if (_groups.FirstOrDefault(g => g.Id == id) is not { } group)
                 return GroupChange.Fail($"Нет группы {id}");
@@ -227,7 +234,7 @@ public sealed class GroupBook
     /// <summary>Галка очереди группы «собирать автоматически по окончании».</summary>
     public GroupChange SetAutoGather(int id, bool on)
     {
-        lock (_lock)
+        using (Edit())
         {
             if (_groups.FirstOrDefault(g => g.Id == id) is not { } group)
                 return GroupChange.Fail($"Нет группы {id}");
@@ -240,24 +247,48 @@ public sealed class GroupBook
     }
 
     /// <summary>
-    /// Сохранить строки очереди группы (зовёт сама очередь при каждой правке, в том числе из потока бота). <see cref="Changed"/> не
-    /// зовётся: состав и настройки группы те же.
+    /// Сохранить строки очереди группы (зовёт сама очередь при каждой правке, в том числе из потока бота): в файл вносится только
+    /// разница <paramref name="was"/> → <paramref name="now"/> (<see cref="MergeQueue"/>). <see cref="Changed"/> не зовётся: состав и
+    /// настройки группы те же.
     /// </summary>
-    public void SaveQueue(int id, IReadOnlyList<QuestQueueRow> rows)
+    /// <returns>Строки, которые теперь в файле; null — не сохранено: группы больше нет (распустило другое окно) или файл не пишется.</returns>
+    public IReadOnlyList<QuestQueueRow>? SaveQueue(int id, string? uid, IReadOnlyList<QuestQueueRow> was, IReadOnlyList<QuestQueueRow> now)
     {
         lock (_lock)
         {
-            if (_groups.FirstOrDefault(g => g.Id == id) is not { } group || group.Queue.SequenceEqual(rows))
-                return;
-            group.Queue = [.. rows];
-            Save();
+            using var held = _file?.Lock();
+            var groups = Fresh();
+            if (groups.FirstOrDefault(g => g.Id == id && g.Uid == uid) is not { } group)
+                return null;
+            var rows = MergeQueue(group.Queue, was, now);
+            if (!rows.SequenceEqual(group.Queue))
+            {
+                group.Queue = rows;
+                if (!Save(groups))
+                    return null;
+            }
+            if (_groups.FirstOrDefault(g => g.Id == id && g.Uid == uid) is { } mine)
+                mine.Queue = [.. rows];
+            return rows;
         }
+    }
+
+    /// <summary>
+    /// Правка строк <paramref name="was"/> → <paramref name="now"/> поверх файла <paramref name="disk"/>, где строки могло поменять другое
+    /// окно: убранное кем угодно не возвращается, добавленное кем угодно остаётся. Порядок — наш, если меняли его мы, иначе как в файле.
+    /// </summary>
+    public static List<QuestQueueRow> MergeQueue(IReadOnlyList<QuestQueueRow> disk, IReadOnlyList<QuestQueueRow> was, IReadOnlyList<QuestQueueRow> now)
+    {
+        var moved = !was.Where(now.Contains).SequenceEqual(now.Where(was.Contains));
+        var ours = now.Where(r => disk.Contains(r) || !was.Contains(r));
+        var theirs = disk.Where(r => now.Contains(r) || !was.Contains(r));
+        return (moved ? ours.Concat(theirs) : theirs.Concat(ours)).GroupBy(r => r.Id).Select(same => same.First()).ToList();
     }
 
     /// <summary>Включить или выключить «возвращать лидерство само» у группы.</summary>
     public GroupChange SetKeepLeader(int id, bool on)
     {
-        lock (_lock)
+        using (Edit())
         {
             if (_groups.FirstOrDefault(g => g.Id == id) is not { } group)
                 return GroupChange.Fail($"Нет группы {id}");
@@ -278,15 +309,61 @@ public sealed class GroupBook
     // Под замком: сохранить и сказать «изменилось» (событие — уже вне замка не получится, но подписчики только копируют состав)
     private GroupChange Done(string text, IReadOnlyList<string> left, int id, bool disbanded = false)
     {
-        Save();
+        _unsaved = !Save(_groups);
+        _news = false;
         Changed?.Invoke();
         return new GroupChange(true, text, left, id, disbanded);
     }
 
-    private void Save()
+    private bool Save(IReadOnlyList<GroupInfo> groups)
     {
-        if (_file?.TrySave(_groups) is { } problem)
-            SaveFailed?.Invoke($"Не удалось сохранить группы: {problem}");
+        if (_file?.TrySave(groups) is not { } problem)
+            return true;
+        SaveFailed?.Invoke($"Не удалось сохранить группы: {problem}");
+        return false;
+    }
+
+    // Группы по файлу: их могло поменять другое окно из той же папки. Файла нет, не читается или в нём нет нашей правки — свои
+    private List<GroupInfo> Fresh() => _unsaved ? _groups : _file?.Read() ?? _groups;
+
+    // Правка групп: до её конца заняты и список, и файл, а список — свежий из файла
+    private IDisposable Edit()
+    {
+        Monitor.Enter(_lock);
+        IDisposable? held = null;
+        try
+        {
+            held = _file?.Lock();
+            var fresh = Fresh();
+            _news = !ReferenceEquals(fresh, _groups) && JsonConvert.SerializeObject(fresh) != JsonConvert.SerializeObject(_groups);
+            _groups = fresh;
+            return new Editing(this, held);
+        }
+        catch
+        {
+            held?.Dispose();
+            Monitor.Exit(_lock);
+            throw;
+        }
+    }
+
+    private sealed class Editing(GroupBook book, IDisposable? held) : IDisposable
+    {
+        public void Dispose()
+        {
+            try
+            {
+                // Правка не прошла, а из файла пришло новое
+                if (book._news)
+                    book.Changed?.Invoke();
+                book._news = false;
+            }
+            finally
+            {
+                held?.Dispose();
+                Monitor.Exit(book._lock);
+            }
+        }
     }
 
     private static bool Has(GroupInfo g, string nick) => g.Members.Any(m => Same(m, nick));

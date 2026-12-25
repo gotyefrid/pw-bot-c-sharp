@@ -130,18 +130,21 @@ public static class QuestAutoFill
     public static int Gather(QuestQueue queue, QuestFill fill, Func<QuestQueueRow, IReadOnlyList<int>> links, Func<int, string> title, DateTime now)
     {
         var added = 0;
-        foreach (var row in fill.Rows)
+        queue.Together(() =>
         {
-            try
+            foreach (var row in fill.Rows)
             {
-                queue.Add(row.Id, row.Chain, links, title);
-                added++;
+                try
+                {
+                    queue.Add(row.Id, row.Chain, links, title);
+                    added++;
+                }
+                catch (ControlException)
+                {
+                    // Уже в очереди (другая страница добавила) — мимо
+                }
             }
-            catch (ControlException)
-            {
-                // Уже в очереди (другая страница добавила) — мимо
-            }
-        }
+        });
         queue.Gathered = new QuestGather(now, added, fill.Skipped);
         return added;
     }

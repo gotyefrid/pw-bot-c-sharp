@@ -47,6 +47,9 @@ public sealed partial class QuestBehavior
     // игра даёт, когда прошлое уже в сданных)
     private string _doneKey = "";
 
+    // Строки, заданий которых в списке игры нет: в лог — один раз
+    private readonly HashSet<int> _unknown = [];
+
     private QueueRun? _queueRun;
     // Код проверки игры «не сданы предыдущие задания» (QuestRefusals)
     private const uint NotYet = 15;
@@ -170,13 +173,20 @@ public sealed partial class QuestBehavior
         {
             var row = state.Rows[i];
             var variants = prepared?.Invoke(row.Id);
-            // Строка из прошлого запуска, а такого задания в игре больше нет
+            // В списке игры задания нет. Не удаляю: при входе в мир список грузится в два приёма и мог прочитаться не весь. Строку пропускаю,
+            // а в группе держу, чтобы её не закрыли без меня
             if (variants is null && chains?.Exists(row.Id) == false && Card(row.Id) is null)
             {
-                queue.Complete(row, done: false);
-                c.Log.Warning($"Очередь: задания {row.Id} в игре нет — строку убираю");
+                notes[row.Id] = "такого задания в игре нет";
+                links.Add(row.Id);
+                if (group.Length > 0)
+                    held.Add(row.Id);
+                if (_unknown.Add(row.Id))
+                    c.Log.Warning($"Очередь: задания {row.Id} в игре нет — строку пропускаю");
+                rows.Add(new QueueRow(row, null, []));
                 continue;
             }
+            _unknown.Remove(row.Id);
             var path = variants is null && row.Chain && chains is not null ? chains.Path(row.Id, w.Host.Class, chosen) : null;
             // В группе у задания «только это» номера звеньев — по цепочке до него; игра не даёт его без предыдущих (или одно из них
             // уже взято) — дотягивают через них

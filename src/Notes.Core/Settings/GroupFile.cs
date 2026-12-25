@@ -2,11 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using Newtonsoft.Json.Linq;
 using Notes.Core.Brain;
 using Notes.Core.Brain.Team;
+using Notes.Core.Clients;
 
 namespace Notes.Core.Settings;
 
@@ -17,6 +19,10 @@ namespace Notes.Core.Settings;
 public sealed class GroupInfo
 {
     public int Id { get; set; }
+
+    /// <summary>Метка группы: номер после роспуска достаётся другой группе, метка — нет. null — собрана прошлой версией.</summary>
+    public string? Uid { get; set; }
+
     public string Server { get; set; } = "";
     public List<string> Members { get; set; } = [];
     public int WaitMinutes { get; set; } = 10;
@@ -79,13 +85,14 @@ public sealed class GroupInfo
 
     public GroupInfo Copy() => new()
     {
-        Id = Id, Server = Server, Members = [.. Members], WaitMinutes = WaitMinutes, KeepLeader = KeepLeader, GatherRadius = GatherRadius,
+        Id = Id, Uid = Uid, Server = Server, Members = [.. Members], WaitMinutes = WaitMinutes, KeepLeader = KeepLeader, GatherRadius = GatherRadius,
         ReviveWaitSeconds = ReviveWaitSeconds, Scope = Scope, AutoGather = AutoGather, Queue = [.. Queue],
     };
 }
 
 /// <summary>
-/// Группы окна (groups.json в папке бота, рядом с tabs.json): пишет только окно. Нет файла или испорчен — групп нет.
+/// Группы окна (groups.json в папке бота, рядом с tabs.json): пишут окно и, строки очереди, боты. Нет файла или испорчен — групп
+/// нет. Файл общий у всех окон из одной папки: читать и писать — под <see cref="Lock"/>.
 /// Группа помнит персонажей (ники), а не вкладки: переживает закрытие окна и вкладки.
 /// </summary>
 public sealed class GroupFile(string folder)
@@ -98,6 +105,47 @@ public sealed class GroupFile(string folder)
     }
 
     public string Path { get; } = System.IO.Path.Combine(folder, FileName);
+
+    // Дольше — другое окно зависло; пишем без очереди
+    private static readonly TimeSpan LockWait = TimeSpan.FromSeconds(5);
+
+    /// <summary>Занять файл, чтобы другое окно не писало между чтением и записью; освобождает тот же поток.</summary>
+    public IDisposable Lock()
+    {
+        var mutex = new Mutex(initiallyOwned: false, MutexNames.For("groups", System.IO.Path.GetFullPath(Path).ToLowerInvariant()));
+        try
+        {
+            return new Held(mutex, mutex.WaitOne(LockWait));
+        }
+        catch (AbandonedMutexException)
+        {
+            // Другое окно упало посреди записи: файл всё равно целый (запись атомарная)
+            return new Held(mutex, true);
+        }
+    }
+
+    private sealed class Held(Mutex mutex, bool owned) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (owned)
+                mutex.ReleaseMutex();
+            mutex.Dispose();
+        }
+    }
+
+    /// <summary>Группы в файле сейчас; файла нет или не читается — null.</summary>
+    public List<GroupInfo>? Read()
+    {
+        try
+        {
+            return File.Exists(Path) && Load(out var problem) is var groups && problem is null ? groups.ToList() : null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 
     public IReadOnlyList<GroupInfo> Load(out string? problem)
     {
